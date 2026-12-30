@@ -99,7 +99,7 @@ test("with the full picture every pose is the same as without a pace", () => {
   sane(b);
 });
 
-for (const fps of [60, 30]) {
+for (const fps of [60, 30, 20]) {
   test(`players set at the line are posed less often and hand back at the snap, ${fps} fps`, () => {
     const a = show(null), b = show(true);
     a.frame(0); b.frame(0);
@@ -118,7 +118,7 @@ for (const fps of [60, 30]) {
         assert.ok(Math.abs(m.dt - 1 / fps) < 1e-6);
       }
     }
-    assert.ok(b.count("idle") > 0.3 * 22 * 1.4 * fps, `${b.count("idle")} poses spared`);
+    assert.ok(b.count("idle") > (fps < 30 ? 0.15 : 0.3) * 22 * 1.4 * fps, `${b.count("idle")} poses spared`);
     assert.ok(moved > 0, "drawn gliding between poses");
     assert.ok(worst < 0.03, `off by ${worst}`);
     assert.ok(most < 0.01, `stepped ${most}`);
@@ -145,15 +145,18 @@ test("the huddle idles through a change of frame rate and lets go when it breaks
   step(0);
   const last = new Map();
   let most = 0;
-  for (let i = 0; i < 100; i++) {
-    const d = step(i < 50 ? 1 / 60 : 1 / 30);
+  let slow = 0;
+  for (let i = 0; i < 140; i++) {
+    if (i === 100) slow = b.count("idle");
+    const d = step(i < 50 ? 1 / 60 : i < 100 ? 1 / 30 : i % 3 ? 0.05 : 0.062);
     for (const m of d.men) {
       const J = joints(m), was = last.get(m.id);
       if (was && was.on && idling(m)) most = Math.max(most, apart(J, was.J));
       last.set(m.id, { J, on: idling(m) });
     }
   }
-  assert.ok(b.count("idle") > 400, `${b.count("idle")} poses spared`);
+  assert.ok(slow > 400, `${slow} poses spared`);
+  assert.ok(b.count("idle") - slow > 100, `${b.count("idle") - slow} poses spared at 20 fps`);
   assert.ok(most < 0.06, `stepped ${most}`);
   sane(b);
   // A held frame keeps what is drawn.
@@ -164,6 +167,30 @@ test("the huddle idles through a change of frame rate and lets go when it breaks
   step(1 / 30);
   assert.ok(!b.d.men.some(idling));
   for (let i = 2; i < 20; i++) { put(i / 48); step(1 / 30); }
+  sane(b);
+});
+
+test("frames of 50 to 70 ms before the snap keep idling and keep soften's memory", () => {
+  const b = show(true, 6);
+  b.frame(0);
+  b.run(1, 30);
+  const lens = [0.05, 0.067, 0.05, 0.058, 0.07, 0.05, 0.045, 0.066];
+  let n = 0, spared = 0;
+  for (let i = 0; i < 60; i++) {
+    const was = b.count("idle"), veiled = b.count("veil");
+    for (let j = 0; j < 3; j++) b.play.tick();
+    b.frame(lens[i % lens.length]);
+    if (i < 10) continue;
+    n += b.d.men.length; spared += b.count("idle") - was;
+    assert.ok(b.count("veil") > veiled, "the bridge under a stance is still left out");
+    for (const m of b.d.men) if (m.pace.veiled) assert.ok(m.soft.seen >= 2 || m.pace.nKept >= 2, `${m.id} forgot`);
+  }
+  assert.ok(spared > 0.2 * n, `${spared} of ${n} poses spared`);
+  for (const m of b.d.men) if (!m.intent.eyes && !m.pace.veiled) assert.ok(m.soft.seen >= 2, `${m.id} forgot`);
+  while (b.s.phase === "presnap") { for (let j = 0; j < 4; j++) b.play.tick(); b.frame(4 / 60); }
+  assert.ok(!b.d.men.some(idling));
+  for (const m of b.d.men) if (!m.intent.eyes) assert.ok(m.soft.seen >= 2, `${m.id} forgot at the snap`);
+  b.run(0.3);
   sane(b);
 });
 

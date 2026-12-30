@@ -49,9 +49,10 @@ const t = v3(), tv = v3(), direct = v3(), gap = v3(), dv = v3(), eased = v3(), a
 // `fading`: whether a fade is under way this frame. `loose`: 0..1, how much
 // the hands must stay put (reaching for the ball). Works on m.base and m.fk.
 // `long`: a long step of a player standing idle, whose memory is kept.
-export function soften(S, m, fading, loose, dt, long = false) {
+// `most`: the longest step it works over.
+export function soften(S, m, fading, loose, dt, long = false, most = 0.06) {
   const sk = m.sk, base = m.base, fk = m.fk, f = m.frame;
-  if (m.cut || !(dt > 0) || (dt > 0.06 && !(long && !fading && !S.live)) || (S.seen && jumped(m, dt))) S.seen = S.live = 0;
+  if (m.cut || !(dt > 0) || (dt > most && !(long && !fading && !S.live)) || (S.seen && jumped(m, dt))) S.seen = S.live = 0;
   if (S.seen < 2 || (!fading && !S.live)) {
     S.live = fading ? LINGER : 0;
     const c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k, g = fk.gp;

@@ -380,7 +380,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (!(wL > 0 && wL < 1)) m.knees[0] = m.knees[1] = null;
     if (!(wA > 0 && wA < 1)) m.elbow = null;
     // Hands closing on the ball keep up with it.
-    if (soft && !I.eyes && !veiled) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt, pace !== null && !!m.pace && m.pace.long);
+    if (soft && !I.eyes && !veiled) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt, pace !== null && !!m.pace && m.pace.long, pace !== null && m.pace ? m.pace.most : 0.06);
     if (m.qb) applyQb(m.qb, m, F, dt);
     else if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
     if (m.reach && m.reach.w > 0) applyReach(m.reach, m, dt);

@@ -16,10 +16,10 @@
 // root moves on with them and their limbs are drawn part way across. Near
 // players, the quarterback, the ball carrier, the target of a pass and
 // anyone in contact keep every frame. Frames longer than 1/40 s are never
-// thinned that way.
+// thinned that way. Back at every frame, limbs catch up over a moment.
 //
 // Also with `lean`, whoever stands waiting in the huddle or set at the line
-// is posed 10 to 20 times a second, near or far and at 30 fps too, and
+// is posed 10 to 20 times a second, near or far and at 30 or 20 fps too, and
 // drawn gliding between poses (idle.js). The snap, the break of the huddle,
 // a call or any move of his own hands him back at once.
 import { hypot2, hypot3 } from "../../js/gameday/hypot.js";
@@ -28,7 +28,7 @@ import { readIntent, FREE } from "./intent.js";
 import { bridge, createBridgeMemo } from "./bridge.js";
 import { soften } from "./soften.js";
 import { flightSeen } from "./layers/catch/flight.js";
-import { LONGEST, createTurns, nextTurn, foresee, createIdle, idling, easing, measure, gapFor, framesFor, waits, settles, enter, rekey, leave, drop, show, restore, midway } from "./idle.js";
+import { LONGEST, SLOWEST, STRETCH, createTurns, nextTurn, foresee, createIdle, idling, easing, measure, gapFor, framesFor, waits, settles, enter, rekey, leave, drop, show, restore, midway, catching, catchUp as regain } from "./idle.js";
 
 const STEP = 0.05; // longest step a thinned visible player takes
 const HALF = 1 / 30; // seconds between poses of a thinned player
@@ -41,6 +41,7 @@ const REF = Math.tan((35 * Math.PI) / 180); // apparent yards are at a 70 degree
 
 const REST = 1, HIDE = 2, IDLE = 3;
 const underway = (ph) => ph === "live" || ph === "air" || ph === "yac";
+const LATE = 0.1 + 1e-6; // longest frame soften works over with `lean` before the snap
 const STIR = 0.4; // seconds everyone keeps every frame after a call at the line
 const CLOSE = 1.5; // yards from the camera inside which even the idle keep every frame
 
@@ -51,7 +52,7 @@ function stateOf(m) {
     veil: false, veiled: false, kept: null, nKept: 0,
     J: null, jx: 0, jy: 0, jowed: 0, jwall: 0, jkind: "", jheld: false, arms: new Float64Array(12),
     locoOwed: 0, lost: 0, hidden: 0, calm: 0, still: 0, wary: 0,
-    info: null, ix: 0, iy: 0, idle: null, long: false, may: false, rested: false, mid: 0,
+    info: null, ix: 0, iy: 0, idle: null, long: false, most: 0.06, may: false, rested: false, mid: 0,
   });
 }
 
@@ -100,6 +101,9 @@ function busy(m, it) {
   return !!(m.runner && m.runner.on) || !!m.offX || !!m.offZ;
 }
 
+// Whether his hands must be where the core has them.
+const tied = (m) => m.grip.on > 0 || m.intent.ball.on || !!(m.catcher && m.catcher.mode) || !!(m.reach && (m.reach.on || m.reach.w > 0)) || !!m.offX || !!m.offZ;
+
 const record = () => ({ J: null, f: { x: 0, y: 0, face: 0, k: 1 }, memo: createBridgeMemo(), ctx: { about: [0, 0], down: 0, leanOnly: true, eyes: null }, dt: 0 });
 
 export function createPace(core, { lean = false } = {}) {
@@ -108,7 +112,7 @@ export function createPace(core, { lean = false } = {}) {
   let n = 0, go = false, ctx = null, play = null, dt = 0, wall = 0, scale = 1, holder = null, phase = "", huddle = false, replay = false, now = 0;
   let eyeX = 0, eyeY = 0, eyed = false, target = null, target2 = null, bx = 0, by = 0, ax = 0, ay = 0, air = false, hx = 0, hy = 0, chased = false;
   let kit = null, F = null, spare = null, flight = null;
-  let calm = false, broke = false, stir = 0, mark = 0, call = null, concept = null, of = null, avg = 1 / 60;
+  let on = false, slow = false, calm = false, broke = false, stir = 0, mark = 0, call = null, concept = null, of = null, avg = 1 / 60;
   const turns = createTurns();
   const drawn = [];
   let easingAny = false;
@@ -189,7 +193,7 @@ export function createPace(core, { lean = false } = {}) {
     mark = mk; call = s.call; concept = s.concept;
     if (stir > 0) stir -= dt;
     if (huddle && !broke && s.offense) for (let i = 0; i < s.offense.length; i++) { const p = s.offense[i]; if (p.vx || p.vy) { broke = true; break; } }
-    calm = pace.lean && go && phase === "presnap" && !replay && !f.tape && !s.tape && !broke && stir <= 0 && avg < 0.04;
+    calm = pace.lean && go && phase === "presnap" && !replay && !f.tape && !s.tape && !broke && stir <= 0 && avg < SLOWEST;
   }
   // Whether nothing asked of him this frame has changed.
   function unmoved(m, it, S, G) {
@@ -225,7 +229,7 @@ export function createPace(core, { lean = false } = {}) {
 
   function plan(m, it, S) {
     S.may = false;
-    if (!pace.lean || !go || m.fresh || m.cut || S.wary > 0 || mine(m, it)) return 0;
+    if (!pace.lean || !go || m.fresh || m.cut || S.wary > 0 || catching(S.idle) || mine(m, it)) return 0;
     if (calm) {
       const G = S.idle || (S.idle = createIdle(m.sk));
       S.may = unmoved(m, it, S, G);
@@ -255,6 +259,9 @@ export function createPace(core, { lean = false } = {}) {
     return (n + S.slot) % 3 !== 0;
   }
 
+  // How long the source figure may go without a step.
+  const owedJ = () => (calm && wall > 0.04 ? STRETCH : HIDDEN + 1e-4);
+
   function figure(it, S) {
     const cap = core.driver.captured, was = ctx.playDt;
     if (S.jowed > 0) ctx.playDt = was + S.jowed;
@@ -272,10 +279,10 @@ export function createPace(core, { lean = false } = {}) {
     // locomotion takes some of it, to read his speed over the right span.
     const t = cut || m.fresh || (idle && !S.may) ? step : S.owed + step;
     S.lost = idle && !S.may && !cut && !m.fresh && !huddle ? S.owed : 0;
-    S.mid = S.rested && go && t > step && step > 0 ? step / t : 0; S.rested = false;
+    S.mid = S.rested && on && t > step && step > 0 ? step / t : 0; S.rested = false;
     S.owed = 0; S.mode = 0; S.dt = t; S.veil = false; S.info = null;
     if (cut || m.fresh) { S.locoOwed = 0; S.nKept = 0; S.hidden = 0; }
-    S.long = idle && S.may;
+    S.long = idle && S.may; S.most = slow ? LATE : 0.06;
     kit.step(m, it, t, cut, old);
     S.long = false; S.lost = 0;
     if (G) { G.keyed = true; G.px = it.p.x; G.py = it.p.y; G.ix = it.x; G.iy = it.y; G.face = faceOf(it); G.look = it.pose.look || 0; G.chest = it.pose.chest || 0; }
@@ -311,7 +318,7 @@ export function createPace(core, { lean = false } = {}) {
     for (let i = Math.min(2, S.nKept) - 1; i >= 0; i--) {
       const R = S.kept[i];
       ghost.sk = m.sk; ghost.base = spare; ghost.fk = bridge(m.sk, spare, R.J, R.f, R.memo, R.ctx).fk; ghost.frame = ghost.before = R.f;
-      soften(soft, ghost, false, 0, R.dt);
+      soften(soft, ghost, false, 0, R.dt, false, S.most);
     }
     S.nKept = 0;
   }
@@ -326,8 +333,10 @@ export function createPace(core, { lean = false } = {}) {
       n++; ctx = c; play = c.state; dt = d; wall = w; now = t; scale = k; holder = h;
       const same = (play.phase === phase || (underway(play.phase) && underway(phase))) && !!c.huddle === huddle && !!c.replay === replay;
       phase = play.phase; huddle = !!c.huddle; replay = !!c.replay;
-      go = same && !cut && d > 0 && w > 0 && !f.handover && !f.seek && !(f.tape && f.tape.paused);
+      on = !cut && d > 0 && w > 0 && !f.handover && !f.seek && !(f.tape && f.tape.paused); go = same && on;
       aim(lens);
+      // Frames of 1/20 s and a little more before the snap, and the one that ends it.
+      slow = pace.lean && (phase === "presnap" || (slow && underway(phase) && !same));
       if (pace.lean || calm) watch(f, same);
       eyed = false;
       const e = f.eyes;
@@ -359,7 +368,7 @@ export function createPace(core, { lean = false } = {}) {
         counts.kept++;
         return S.J;
       }
-      if (pace.lean && go && S.J && !S.J.release && it.pose.kind !== "down" && S.jowed + 2 * (ctx.playDt || 0) <= HIDDEN + 1e-4 && S.jwall + 2 * wall <= HIDDEN + 1e-4 &&
+      if (pace.lean && go && S.J && !S.J.release && it.pose.kind !== "down" && S.jowed + 2 * (ctx.playDt || 0) <= owedJ() && S.jwall + 2 * wall <= owedJ() &&
         hypot2(it.x - S.jx, it.y - S.jy) < 0.8 && !nearEye(it.x, it.y, 5) && (S.plan ? (it.pose.kind || "stand") === S.jkind : spareJ(m, it, S)) && !cap.down(it.p.id)) {
         const dx = it.x - S.jx, dy = it.y - S.jy;
         if (dx || dy) { shift(S.J, dx, dy); S.jx = it.x; S.jy = it.y; }
@@ -383,18 +392,25 @@ export function createPace(core, { lean = false } = {}) {
         const m = list[i], S = m.pace;
         if (!S) continue;
         let G = S.idle;
-        if (S.mid > 0) {
-          const u = S.mid;
-          S.mid = 0;
-          if (!easing(G) && !m.cut && S.calm > 0 && !busy(m, m.it)) {
-            if (!G) G = S.idle = createIdle(m.sk);
-            drop(G);
-            midway(G, m, u);
-            drawn.push(m);
-            continue;
-          }
+        const u = S.mid;
+        S.mid = 0;
+        if (u > 0 && go && !easing(G) && !m.cut && S.calm > 0 && !busy(m, m.it)) {
+          if (!G) G = S.idle = createIdle(m.sk);
+          drop(G);
+          midway(G, m, u);
+          drawn.push(m);
+          continue;
         }
         if (!G) continue;
+        if ((u > 0 || G.lag) && !easing(G)) {
+          G.lag = false;
+          if (on && !m.cut && !S.mode && !tied(m)) regain(G, m, u);
+        }
+        if (catching(G)) {
+          if (m.cut || !(dt > 0) || S.mode || tied(m)) drop(G);
+          else { show(G, m, dt); if (G.shown) drawn.push(m); if (catching(G)) easingAny = true; }
+          if (catching(G)) { G.keyed = false; G.known = false; G.speed = 0; G.quiet = 0; S.may = false; continue; }
+        }
         if (m.cut || !(dt > 0)) { drop(G); continue; }
         if (G.keyed) {
           G.keyed = false;
@@ -464,9 +480,9 @@ export function createPace(core, { lean = false } = {}) {
     // have been given is kept for soften's memory.
     veils(m, wL, cut, t, soft) {
       const S = m.pace;
-      if (!S.veil || wL > 0 || cut || m.soft.live || !(t > 0) || t > (S.long ? LONGEST + 0.05 : 0.06) || (m.reach && m.reach.turned) || (m.qb && m.qb.on) || (m.pass && m.pass.on) || m.it.J.release) {
+      if (!S.veil || wL > 0 || cut || m.soft.live || !(t > 0) || t > (S.long ? STRETCH + 0.04 : S.most) || (m.reach && m.reach.turned) || (m.qb && m.qb.on) || (m.pass && m.pass.on) || m.it.J.release) {
         S.veil = false;
-        if (S.nKept) { if (cut || !(t > 0) || t > 0.06) S.nKept = 0; else catchUp(m, S); }
+        if (S.nKept) { if (cut || !(t > 0) || t > S.most) S.nKept = 0; else catchUp(m, S); }
         return false;
       }
       counts.veil++;

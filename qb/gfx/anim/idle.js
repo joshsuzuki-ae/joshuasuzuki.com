@@ -13,12 +13,15 @@ import { createShape, resetShape, DROP, SHIFT, FORE, LIFT, LEAN, ROUND, TWIST, T
 export const SLOW = 0.1; // seconds between poses of a quiet player
 export const BRISK = 0.05; // ... and of one gesturing
 export const LONGEST = 0.12; // longest step an idle player takes
+export const SLOWEST = 0.075; // longest frames, on average, at which anyone idles
+export const STRETCH = 0.16; // longest step when frames come about 20 a second
 const QUIET = 0.3; // rig units a second his fastest joint may move at SLOW
 const LIVELY = 0.9; // ... and at BRISK
 const SETTLE = 0.3; // seconds he stands quiet before he is slowed
 const EASE = 0.12; // seconds a hand-back takes
 
-const OFF = 0, ON = 1, BACK = 2;
+const OFF = 0, ON = 1, BACK = 2, CATCH = 3;
+const CATCHUP = 0.1; // seconds a thinned runner takes to catch up
 const WATCH = [1, 4, 6, 9, 10, 11, 13, 14, 19, 20, 21, 23, 24];
 const NW = WATCH.length + 1;
 const ID = [0, 0, 0, 1], tq = new Float64Array(4), tv = new Float64Array(3);
@@ -30,7 +33,7 @@ export function nextTurn(T, n) { T.n = n; T.due[n % RING] = 0; }
 
 export function createIdle(sk) {
   return {
-    state: OFF, quiet: 0, speed: 0, age: 0, span: 0, t: 0, keyed: false, shown: false, known: false, back: 0, ease: EASE,
+    state: OFF, quiet: 0, speed: 0, age: 0, span: 0, t: 0, keyed: false, shown: false, known: false, back: 0, ease: EASE, most: LONGEST, lag: false,
     px: 0, py: 0, ix: 0, iy: 0, face: 0, look: 0, chest: 0,
     from: newPose(sk), to: newPose(sk), out: newPose(sk), own: newPose(sk), fk: makeFK(),
     at: { x: 0, y: 0, face: 0, k: 1 }, seen: new Float64Array(NW * 3),
@@ -39,7 +42,8 @@ export function createIdle(sk) {
 
 const keep = (o, f) => { o.x = f.x; o.y = f.y; o.face = f.face; o.k = f.k; };
 export const idling = (G) => G !== null && G.state === ON;
-export const easing = (G) => G !== null && G.state !== OFF;
+export const easing = (G) => G !== null && (G.state === ON || G.state === BACK);
+export const catching = (G) => G !== null && G.state === CATCH;
 
 // How fast his fastest joint moved over the ground since the last look.
 export function measure(G, m, dt) {
@@ -106,18 +110,22 @@ export function gapFor(G, near, ahead) {
   return v > QUIET * near ? BRISK : SLOW;
 }
 
+// Longest span at a frame time of `avg`: slow frames may span two.
+const longest = (avg) => (avg > 0.04 ? Math.min(STRETCH, Math.max(LONGEST, 2.5 * avg)) : LONGEST);
+
 // Frames between poses at a frame time of `avg`.
 export function framesFor(gap, avg) {
   if (!(gap > 0)) return 1;
   let per = Math.round(gap / avg);
-  while (per > 1 && per * avg > LONGEST - 0.005) per--;
+  const most = longest(avg) - 0.005;
+  while (per > 1 && per * avg > most) per--;
   return Math.max(1, per);
 }
 
 // Books the least crowded frame between `lo` and `hi` from now, the one
 // nearest `per` among equals. Returns the seconds until then.
 function book(T, per, lo, hi, avg) {
-  const most = Math.max(1, Math.min(RING - 2, Math.floor((LONGEST - 0.005) / avg)));
+  const most = Math.max(1, Math.min(RING - 2, Math.floor((longest(avg) - 0.005) / avg)));
   hi = Math.min(hi, most); lo = Math.max(1, Math.min(lo, hi)); per = Math.max(lo, Math.min(per, hi));
   let best = per, cost = Infinity;
   for (let k = lo; k <= hi; k++) {
@@ -129,7 +137,7 @@ function book(T, per, lo, hi, avg) {
 }
 
 // Whether a frame of `dt` may pass without posing him.
-export const waits = (G, dt) => G.age + dt < G.span - 0.5 * dt && G.age + 1.5 * dt <= LONGEST;
+export const waits = (G, dt) => G.age + dt < G.span - 0.5 * dt && G.age + 1.5 * dt <= G.most;
 
 // After a full-rate pose of a player who may idle: whether he starts now.
 export function settles(G, dt, gap, avg) {
@@ -140,7 +148,7 @@ export function settles(G, dt, gap, avg) {
 export function enter(G, m, gap, T, avg) {
   G.state = ON; G.age = G.t = 0; G.keyed = false;
   const per = framesFor(gap, avg);
-  G.span = book(T, per, 1, per, avg);
+  G.span = book(T, per, 1, per, avg); G.most = longest(avg);
   copy(G.from, m.pose); copy(G.to, m.pose); copy(G.out, m.pose);
   keep(G.at, m.frame);
 }
@@ -152,7 +160,7 @@ export function rekey(G, m, gap, took, T, avg) {
   keep(G.at, m.frame);
   // The glide lasts about as long as the motion it shows.
   const per = framesFor(gap, avg), lo = Math.max(2, per - 1, Math.ceil(Math.round(took / avg) * 0.75));
-  G.age = G.t = 0; G.span = book(T, per, lo, Math.max(lo, per + 1), avg);
+  G.age = G.t = 0; G.span = book(T, per, lo, Math.max(lo, per + 1), avg); G.most = longest(avg);
 }
 
 // Back to every frame: how far what was drawn lagged the core fades out.
@@ -174,7 +182,7 @@ export function leave(G, m, share) {
   G.ease = EASE + Math.min(0.1, Math.sqrt(most) * 0.8);
 }
 
-export function drop(G) { G.state = OFF; G.quiet = 0; G.known = false; G.speed = 0; G.keyed = false; }
+export function drop(G) { G.lag = false; G.state = OFF; G.quiet = 0; G.known = false; G.speed = 0; G.keyed = false; }
 
 // Puts the pose to draw into m.pose and m.fk.
 export function show(G, m, dt) {
@@ -209,6 +217,7 @@ function stash(G, m) {
 export function restore(G, m) {
   if (!G.shown) return;
   G.shown = false;
+  if (G.lag) copy(G.out, m.pose);
   copy(m.pose, G.own);
   m.fk.gq.set(G.fk.gq); m.fk.gp.set(G.fk.gp);
   m.offX = m.offZ = 0;
@@ -219,6 +228,7 @@ export function restore(G, m) {
 // every frame. His root goes on with him; a turn of it is shared out too.
 export function midway(G, m, u) {
   stash(G, m);
+  G.lag = true;
   blend(m.pose, m.prev, G.own, u);
   const f = m.frame;
   let d = m.before.face - f.face;
@@ -228,4 +238,16 @@ export function midway(G, m, u) {
     rebase(m.pose, G.at, f);
   }
   fkOf(m.sk, m.pose, m.fk);
+}
+
+// Back at every frame, a thinned runner makes up what his limbs lagged
+// over a few frames. `u` > 0: he was last drawn at `m.prev` and is due
+// `u` of the way on; else he was last drawn midway.
+export function catchUp(G, m, u) {
+  const D = G.from, O = G.out, P = u > 0 ? m.pose : G.own;
+  if (u > 0) blend(O, m.prev, P, u);
+  for (let i = 4; i < 108; i += 4) qmulinv(D.q, i, O.q, i, P.q, i);
+  for (let i = 0; i < 3; i++) D.p[i] = O.p[i] - P.p[i];
+  D.c[0] = O.c[0] - P.c[0]; D.c[1] = O.c[1] - P.c[1];
+  G.state = CATCH; G.back = 0; G.ease = CATCHUP; G.lag = false;
 }
