@@ -6,6 +6,7 @@ import { CARRY, CATCH, UNDER, MESH, TUCK, REST, THROWS, SHOVEL, PUSHES } from ".
 import { across } from "./view.js";
 import { ballFrame } from "./clutch.js";
 import { restEdge, restAt, underEdge } from "./rest.js";
+import { offerSpot, offerPose } from "./turned.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -162,6 +163,13 @@ export function carry(K, S, o) {
     turnHold(A, qa(UP, -(0.2 + 0.1 * feed) * S.side));
     A.twist = -(0.25 + 0.1 * feed) * S.side; A.lean = 0.2 + 0.05 * feed;
     mixLayout(o, o, A, S.ride);
+  }
+
+  // The same on a play fake he turns his head for (turned.js).
+  if (S.offer > 0.001) {
+    keyed(K, MESH, A, ...offerSpot(S.offerAim, S.offerFeed));
+    offerPose(A, S.offerAim, S.offerFeed);
+    mixLayout(o, o, A, S.offer);
   }
 
   // Tucked on the run, locked to the body. The free arm swings.

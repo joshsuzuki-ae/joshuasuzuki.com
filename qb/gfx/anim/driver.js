@@ -106,7 +106,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     }
     if (!loose) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
-      if (frame.eyes !== undefined && frame.eyes !== null && !ctx.huddle && !frame.coach) lanes.update(list, play, { eyes: frame.eyes, lens, scale, dt: playDt || (tape && !cut ? Math.max(0, shift) : 0), lead: pLead, cut: !!ctx.snap || first || rewound });
+      if (frame.eyes !== undefined && frame.eyes !== null && !ctx.huddle && !frame.coach) lanes.update(list, play, { eyes: frame.eyes, lens, scale, dt: playDt || (tape && !cut ? Math.max(0, shift) : 0), lead: pLead, cut: !!ctx.snap || first || rewound, frame });
       else lanes.reset();
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();

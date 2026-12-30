@@ -12,6 +12,7 @@
 import { aheadX, aheadY } from "../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../js/gameday/ball.js";
 import { clamp, smooth, wrap, damp } from "./locomotion/math.js";
+import { withTurnRoom } from "../camera/turn-room.js";
 
 // Yards between the camera and his middle as he passes, and the furthest
 // he is moved.
@@ -129,7 +130,9 @@ function holdTo(list, it, nx, vx, vy, k, late) {
 
 // One for each picture. update() moves backs in `list` before they are
 // spaced and posed; get(id) is how far one was moved.
-export function createLanes() {
+// On a fake he turns his head for, backs keep further off (turn-room.js).
+export const createLanes = () => withTurnRoom(plainLanes(), sideFor, (s) => snapDuration(s) <= SNAP_TIME.center);
+function plainLanes() {
   const lanes = new Map(), off = [0, 0];
   let of = null, fresh = true, tick = 0;
   const reset = () => { lanes.clear(); off[0] = off[1] = 0; fresh = true; };
@@ -137,7 +140,7 @@ export function createLanes() {
     reset,
     get(id) { const L = lanes.get(id); return L && L.off > 0 ? [L.nx * L.off, 0] : null; },
     // lens: the camera, or null. dt: seconds of play.
-    update(list, s, { eyes, lens = null, scale = 1, dt = 0, lead = 0, cut = false }) {
+    update(list, s, { eyes, lens = null, scale = 1, dt = 0, lead = 0, cut = false, pass = null }) {
       const q = s.qb;
       if (!q || eyes !== q.id || s.phase === "presnap" || !faking(s)) { if (of || lanes.size) { reset(); of = null; } return; }
       if (cut || of !== s.offense) reset();
@@ -181,7 +184,8 @@ export function createLanes() {
         const pvx = p.vx || 0, pvy = p.vy || 0, sp = Math.hypot(pvx, pvy);
         const rvx = (pvx - (q.vx || 0)) / k, rvy = (pvy - (q.vy || 0)) / k;
         let l = (dx * L.nx) / k;
-        if (!L.took && a < 0.5) {
+        if (pass && pass.id === p.id && !L.took) { L.nx = pass.nx; l = (dx * L.nx) / k; }
+        else if (!L.took && a < 0.5) {
           // Until he has moved aside he may take the side he is headed for.
           // Judged by the quarterback's middle, so that eyes off to one
           // side of it do not turn him.
