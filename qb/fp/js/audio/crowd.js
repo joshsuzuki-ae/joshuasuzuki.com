@@ -91,7 +91,7 @@ export function likelyReactions(s = {}) {
 
 // dest: where the crowd goes (the shared engine's crowd bus).
 // game(): what main.js lends, or null.
-export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {}, game = () => null } = {}) {
+export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {}, game = () => null, light = null } = {}) {
   const gainNode = (v, to) => {
     const g = ctx.createGain();
     g.gain.value = v;
@@ -110,7 +110,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
   const beds = gainNode(1, dip);
   const shots = gainNode(1, out);
 
-  const bed = createBed(ctx, beds, bank, { dice, log, game });
+  const bed = createBed(ctx, beds, bank, { dice, log, game, light });
   let on = false;
   let situation = {};
   let lift = 0; // added while the play builds
@@ -169,7 +169,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
     if (!first) return;
     const asked = ctx.currentTime;
     const mine = gen;
-    const go = (c) => {
+    const go = (c, paired) => {
       if (!c || mine !== gen) return;
       const now = ctx.currentTime;
       const late = now - asked;
@@ -181,12 +181,25 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       const skip = lead != null && sh.clip === "react.rise" ? Math.max(0, Math.min(c.hit - 0.5, c.hit - lead)) : 0;
       // A stereo take is wide already.
       if (c.buf.numberOfChannels > 1) return void voice(c, at, level * 0.84, 0, skip, weight);
-      const other = bank.takes(sh.clip).find((o) => o !== c && o.buf);
+      const other = paired !== undefined ? paired : bank.takes(sh.clip).find((o) => o !== c && o.buf);
       const side = dice() < 0.5 ? -1 : 1;
       voice(c, at, level * 0.72, side * 0.55, skip, weight);
       if (other) voice(other, at + 0.04, level * 0.7, -side * 0.55, skip, weight);
       else voice(c, at + 0.07, level * 0.66, -side * 0.55, skip, weight);
     };
+    if (light) {
+      const { got, other } = light.pair(first);
+      // (Held here, in case the cache lets them go meanwhile.)
+      const held = (c) => (c && c.buf ? { ...c } : null);
+      if (!(got && got.then) && !(other && other.then)) return go(got, held(other));
+      const now = (x) => (x && x.then ? x.then(held) : held(x));
+      waiting++;
+      Promise.all([now(got), now(other)]).then(([c, o]) => {
+        waiting--;
+        go(c, o);
+      });
+      return;
+    }
     const got = bank.cut(first);
     if (got && got.then) {
       waiting++;
@@ -280,6 +293,14 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       lift = 0;
       last = null;
       apply(1.5);
+    },
+    // A reaction is due in a moment.
+    expect(kind, o = {}) {
+      if (!light || !on) return;
+      for (const sh of reactionTo(kind, { ...situation, ...o }).shots) light.expect(sh.or && !bank.knows(sh.clip) ? sh.or : sh.clip);
+    },
+    get sounding() {
+      return waiting > 0 || live.some((v) => v.end > ctx.currentTime);
     },
     prepare() {
       bank.warm(likelyReactions(situation));

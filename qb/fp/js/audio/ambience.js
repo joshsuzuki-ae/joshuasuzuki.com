@@ -22,7 +22,7 @@ export function weatherOf(game, theme) {
 // dB against the bank's -20 LUFS.
 const LEVEL = { rain: -10, wind: -10 };
 
-export function createAmbience(mixer, bank, { dice = Math.random, log = () => {} } = {}) {
+export function createAmbience(mixer, bank, { dice = Math.random, log = () => {}, light = null } = {}) {
   const ctx = mixer.ctx;
   const loops = {}; // name -> { g, p, srcs, level, gone }
   let now = weatherOf(null, null);
@@ -49,6 +49,23 @@ export function createAmbience(mixer, bank, { dice = Math.random, log = () => {}
     const l = (loops[name] = { g: gainNode(0, mixer.amb), srcs: [], level: 0, gone: false, p: null });
     const c = bank.takes(`amb.${name}`)[0];
     if (!c) return l;
+    if (light && light.streams(c)) {
+      l.p = panner(0, l.g);
+      for (const [pan, frac] of [[-0.7, 0], [0.7, 0.5]]) {
+        const s = light.stream(ctx, gainNode(0.707, panner(pan, l.p)), c, { offset: c.d * ((frac + dice() * 0.3) % 1) - ctx.currentTime });
+        s.start();
+        l.srcs.push({
+          stop(at) {
+            const done = light.watch(() => {
+              if (ctx.currentTime < at) return;
+              s.stop();
+              done();
+            });
+          },
+        });
+      }
+      return l;
+    }
     Promise.resolve(bank.cut(c)).then((got) => {
       if (!got || l.gone) return;
       // Two copies apart in time and space.
@@ -85,6 +102,9 @@ export function createAmbience(mixer, bank, { dice = Math.random, log = () => {}
   return {
     get weather() {
       return now;
+    },
+    get on() {
+      return !!(loops.rain || loops.wind);
     },
     // Follows the game; null for no weather.
     follow(game, theme) {

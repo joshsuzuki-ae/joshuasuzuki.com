@@ -41,12 +41,14 @@ async function get(url, as = "json", ms = 0) {
 // `keep`: seconds of clips decoded on demand that stay held.
 // `packs`: see packs/index.js. load("field") and load("stadium") bring the
 // packs of that kind along. A download that takes over `patience` ms fails.
-export function createBank(engine, { dice = Math.random, files = FILES, open = null, lazy = () => false, resident = () => true, keep = Infinity, packs = [], patience = 30000 } = {}) {
+// `light` (optional, light-bank.js) holds less of it decoded.
+export function createBank(engine, { dice = Math.random, files = FILES, open = null, lazy = () => false, resident = () => true, keep = Infinity, packs = [], patience = 30000, light = null } = {}) {
   let index = null;
   const packed = new Map(packs.filter((p) => p.index && p.sprite).map((p) => [p.name, p]));
   const indexes = new Map(); // pack -> Promise of its index, or null
   const under = new Map(); // group -> the old takes a pack replaced
   const stays = (c) => {
+    if (light && (light.owns(c) || c.loop)) return false;
     const p = packed.get(c.sprite);
     return p && p.resident ? p.resident(c) : resident(c);
   };
@@ -110,6 +112,7 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
 
   function hold(clip) {
     if (!sprites[clip.sprite] || !sprites[clip.sprite].cut || stays(clip)) return;
+    if (light && light.owns(clip)) return;
     held.delete(clip);
     held.set(clip, clip.d);
     let total = 0;
@@ -129,7 +132,7 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
     }
     let p = coming.get(clip.id);
     if (!p) {
-      p = sprites[clip.sprite].cut({ s: clip.at, d: clip.d }).then(
+      p = sprites[clip.sprite].cut({ s: clip.at, d: clip.d, group: clip.group }).then(
         (got) => {
           coming.delete(clip.id);
           clip.buf = got.buf;
@@ -148,20 +151,34 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
     return p;
   }
 
+  function shuffled(all, after) {
+    const deck = all.slice();
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(dice() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    // (Dealt off the end.)
+    if (deck[deck.length - 1] === after) [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
+    return deck;
+  }
+
   function deal(group) {
-    const all = groups.get(group);
     let deck = decks.get(group);
     if (!deck || !deck.length) {
-      deck = all.slice();
-      for (let i = deck.length - 1; i > 0; i--) {
-        const j = Math.floor(dice() * (i + 1));
-        [deck[i], deck[j]] = [deck[j], deck[i]];
-      }
-      // (Dealt off the end.)
-      if (deck[deck.length - 1] === last.get(group)) [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
+      deck = shuffled(groups.get(group), last.get(group));
       decks.set(group, deck);
     }
     return deck;
+  }
+
+  // The next `n` takes pick() will deal, the next first.
+  function upcoming(group, n) {
+    const all = groups.get(group);
+    if (!all) return [];
+    if (all.length === 1) return [all[0]];
+    let deck = deal(group);
+    if (deck.length < Math.min(n, all.length)) decks.set(group, (deck = [...shuffled(all, deck[0]), ...deck]));
+    return deck.slice(-n).reverse();
   }
 
   function warmNext() {
@@ -191,11 +208,13 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
       const ab = await get(file(), "arrayBuffer", patience);
       if (ab instanceof ArrayBuffer && info.bytes && ab.byteLength < info.bytes) throw new Error(`${name}: cut short`);
       const sliced = pack ? pack.lazy ?? pack.kind === "stadium" : lazy(name);
-      const pieces = open && sliced ? await open(ab, { marker: info.marker, decode: engine.decode, markerShift: engine.markerShift, make: engine.make }) : null;
+      const how = { marker: info.marker, decode: engine.decode, markerShift: engine.markerShift, make: engine.make };
+      const kind = pack ? pack.kind : name;
+      const pieces = light ? await light.open(ab, how, { name, kind, sliced, clips: m.clips }) : open && sliced ? await open(ab, how) : null;
       if (pieces) {
         let whole = null;
         sprites[name] = {
-          bytes: ab.byteLength,
+          bytes: pieces.bytes ?? ab.byteLength,
           cut: (c) =>
             pieces.clip(c).catch(() => {
               whole ||= engine.decode(ab.slice(0)).then((buf) => ({ buf, shift: engine.markerShift(buf, info.marker) }));
@@ -204,6 +223,7 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
         };
         add(name, {}, m);
         const first = await Promise.all([...clips.values()].filter((c) => c.sprite === name && stays(c)).map(cut));
+        if (light) first.push(...(await light.fill([...clips.values()].filter((c) => c.sprite === name))));
         if (first.some((c) => !c)) throw new Error(`${name}: clips would not decode`);
       } else {
         const buf = await engine.decode(ab);
@@ -261,7 +281,7 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
     return true;
   }
 
-  return {
+  const bank = {
     // Resolves true once the sprite can be played.
     load(name) {
       if (packed.has(name) || !packed.size) return one(name);
@@ -279,6 +299,12 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
     pick(group) {
       const all = groups.get(group);
       if (!all) return null;
+      if (light && light.owns(all[0])) {
+        const c = all.length === 1 ? all[0] : light.deal(deal(group), all);
+        last.set(group, c);
+        light.took(c);
+        return c;
+      }
       if (all.length === 1) return all[0];
       const c = deal(group).pop();
       last.set(group, c);
@@ -294,19 +320,20 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
     },
     // Decodes the next take of each group in the background, one at a time.
     warm(names) {
+      if (light) names = light.warm(names);
       queue = names.map((g) => this.peek(g)).filter(Boolean);
       warmNext();
     },
     // The clip with its sound, now or as a Promise.
     cut,
     async idle() {
-      while (coming.size || warming) await Promise.all([...coming.values(), warming]);
+      while (coming.size || warming || (light && light.busy)) await Promise.all([...coming.values(), warming, light && light.idle()]);
     },
     get busy() {
-      return coming.size > 0 || !!warming;
+      return coming.size > 0 || !!warming || !!(light && light.busy);
     },
     memory() {
-      let n = 0;
+      let n = light ? light.memory() : 0;
       const seen = new Set();
       for (const sp of Object.values(sprites)) n += sp.bytes || 0;
       for (const c of clips.values()) {
@@ -317,4 +344,19 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
       return n;
     },
   };
+  if (light) {
+    light.join(bank, {
+      upcoming,
+      groups: () => [...groups.keys()],
+      // Whether a clip is decoded by itself.
+      cuttable: (c) => !!(sprites[c.sprite] && sprites[c.sprite].cut),
+      read: (c, from, d) => sprites[c.sprite].cut({ s: c.at + from, d, group: c.group }),
+      release() {
+        for (const c of held.keys()) c.buf = null;
+        held.clear();
+        queue = [];
+      },
+    });
+  }
+  return bank;
 }

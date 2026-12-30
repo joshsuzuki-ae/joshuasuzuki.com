@@ -193,8 +193,9 @@ const VOICES = new Set(["coach", "coach-hot", "qb", "qb-hot", "relay"]);
 const ALWAYS = /^q\.(hut|slide|spike)(\.|@|$)/;
 
 // The engine's `host.voices`: decoded clips across the voice sprites, held to
-// `seconds` of sound.
-export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
+// `seconds` of sound. `always`: which clips stay decoded. `spare`: seconds
+// left free beside the clips prepared.
+export function createVoiceCache({ seconds = 60, open = openSprite, always = ALWAYS, spare = null } = {}) {
   const sprites = new Map(); // name -> { clip(c), bytes }
   const held = new Map(); // id -> { buf, s, len }, oldest first
   const coming = new Map();
@@ -210,12 +211,18 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
 
   const meta = (id) => api.manifest.clips[id];
   const size = (buf) => buf.length / buf.sampleRate;
-  const stays = (id) => ALWAYS.test(id) || kept.has(id);
+  const stays = (id) => always.test(id) || kept.has(id);
 
   function trim() {
-    if (total <= seconds) return;
+    let cap = seconds;
+    if (spare !== null) {
+      cap = spare;
+      for (const [id, c] of held) if (stays(id)) cap += c.len;
+      cap = Math.min(cap, seconds);
+    }
+    if (total <= cap) return;
     for (const [id, c] of held) {
-      if (total <= seconds) break;
+      if (total <= cap) break;
       if (stays(id)) continue;
       held.delete(id);
       total -= c.len;
@@ -287,7 +294,7 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
             return whole.then(({ buf, shift }) => ({ buf, s: c.s + shift, whole: true }));
           }),
       });
-      const first = Object.keys(api.manifest.clips).filter((id) => ALWAYS.test(id) && meta(id).sprite === name);
+      const first = Object.keys(api.manifest.clips).filter((id) => always.test(id) && meta(id).sprite === name);
       await Promise.all(first.map(fetchClip));
       return true;
     },
@@ -339,12 +346,12 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
       tell = fn;
     },
     // Seconds of speech these clips take once decoded.
-    cost: (ids) => (api ? ids.reduce((n, id) => n + (meta(id) && !ALWAYS.test(id) ? meta(id).d + 2 * EDGE : 0), 0) : 0),
+    cost: (ids) => (api ? ids.reduce((n, id) => n + (meta(id) && !always.test(id) ? meta(id).d + 2 * EDGE : 0), 0) : 0),
     // Seconds of speech left for prepare() beside what always stays.
     room() {
-      let always = 0;
-      for (const [id, c] of held) if (ALWAYS.test(id)) always += c.len;
-      return seconds - always;
+      let fixed = 0;
+      for (const [id, c] of held) if (always.test(id)) fixed += c.len;
+      return seconds - fixed;
     },
     // Decodes these in the background and holds them until the next set.
     prepare(ids) {

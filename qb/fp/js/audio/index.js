@@ -13,9 +13,17 @@ import { packCredits } from "./packs/index.js";
 import { createVoiceCache } from "./voice-cache.js";
 import { createVoiceAhead } from "./voice-ahead.js";
 import { createStage } from "./stage.js";
-import { fpAudio, guardMenuSliders, uiInner } from "./ui.js";
+import { fpAudio, gainOf, guardMenuSliders, uiInner } from "./ui.js";
+import { createRest } from "./idle-rest.js";
+import { withLightSfx } from "./light-sfx.js";
+import { ALWAYS_LIGHT, VOICE_SECONDS, VOICE_SPARE } from "./voice-stages.js";
 
 const GESTURES = ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown", "keyup"];
+const PRESSES = ["pointerdown", "keydown", "wheel", "touchstart"];
+// Under the lighter default the context asks for a 20 ms buffer: a little
+// later sound for noticeably less work. A number keeps it near 20 ms
+// everywhere, where "playback" may mean far more.
+export const LEAN_LATENCY = 0.02;
 const RETRY_MS = [3000, 8000, 20000];
 export const CREDIT = "Crowd, field and weather sounds: public-domain (CC0) recordings from Freesound contributors.";
 // Lines the licenses of recorded sounds ask to be shown in the game.
@@ -36,7 +44,10 @@ export function createSoundLog(limit = 300, echo = false) {
 }
 
 // `context` lets an offline render supply its own AudioContext.
-export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, voices = createVoiceCache(), bank = {} } = {}) {
+// `light`: hold less decoded and let an idle context sleep. On unless a
+// context is supplied. `weight`: { lean, on } (js/gameday/weight.js), here or
+// in what attach() is given.
+export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, light = !context, voices = light ? withLightSfx(createVoiceCache({ seconds: VOICE_SECONDS, always: ALWAYS_LIGHT, spare: VOICE_SPARE })) : createVoiceCache(), bank = {}, weight = null } = {}) {
   const log = createSoundLog(300, params.has("audiolog"));
   let mixer = null;
   let stage = null;
@@ -52,6 +63,9 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   let ended = null;
   let lastTick = 0;
   let firstIn = null; // lets the bank's download go once the first call's clips are in
+  let rest = null;
+  const lean = () => !!(weight && weight.lean);
+  const hidden = () => typeof document !== "undefined" && !!document.hidden;
 
   const sleep = (ms) => {
     clearTimeout(sleepTimer);
@@ -69,10 +83,16 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   const host = {
     pendingMs: 4000,
     voices,
+    light,
     context() {
       if (context) return context;
       const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
       if (!AC) return null;
+      try {
+        return new AC({ latencyHint: light && lean() ? LEAN_LATENCY : "interactive" });
+      } catch {
+        if (!light || !lean()) return null;
+      }
       try {
         return new AC({ latencyHint: "interactive" });
       } catch {
@@ -80,25 +100,47 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       }
     },
     wire(ctx, api) {
-      mixer = createMixer(ctx);
+      mixer = createMixer(ctx, { light });
       mixer.setVolumes(volumes, true);
       mixer.setScene(sceneNow(), 0.01);
-      stage = createStage(mixer, api, raw, { log: log.add, live: () => audio.enabled && running(), bank });
+      stage = createStage(mixer, api, raw, { log: log.add, live: () => audio.enabled && running(), bank, light: light ? { active: inGame(), lost: () => voices.standIn && voices.standIn() } : null });
       stage.setRate(mixer.rate);
       if (game) stage.attach(game);
+      if (light) {
+        rest = createRest({
+          ctx,
+          mixer,
+          lean,
+          log: log.add,
+          able: () => audio.enabled && !hidden(),
+          silent: () => {
+            const heard = (id) => gainOf(volumes[id] ?? 1) > 0;
+            return !heard("master") || !((heard("crowd") && stage.hasCrowd) || (heard("effects") && stage.ambience.on));
+          },
+          // (Paused, the field is muted and the voices held; a reaction fades with the crowd.)
+          busy: () => !paused && (stage.sounding || gate.calling || audio.relaying || audio.voiceLeft > 0),
+          onRest: (on) => stage.light.rest(on),
+        });
+        rest.scene(mixer.scene);
+      }
       if (!context) mixer.warm((fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 200)));
       return { radio: mixer.voice, voice: mixer.voice, sfx: mixer.legacy, crowd: mixer.crowd };
     },
     hold(on, hidden) {
       if (hidden) {
+        if (rest) rest.reset();
         mixer.fade(false, 0.05);
         sleep(90);
       } else wake();
       applyScene();
+      if (rest && !hidden) rest.resume();
     },
     enable(on) {
-      if (on) wake();
-      else {
+      if (on) {
+        wake();
+        if (rest) rest.resume();
+      } else {
+        if (rest) rest.reset();
         mixer.fade(false, 0.05);
         sleep(90);
       }
@@ -123,12 +165,17 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   const rawCalling = Object.getOwnPropertyDescriptor(audio, "calling").get;
   const hosted = audio.hosted;
 
-  const ahead = createVoiceAhead({ voices, audio, hosted, game: () => game, log: log.add });
+  const ahead = createVoiceAhead({ voices, audio, hosted, game: () => game, log: log.add, staged: light });
   const prepare = () => ahead.prepare();
 
   // ------------------------------------------------------------ starting up
 
-  const running = () => !!mixer && (mixer.ctx.state === "running" || !!context);
+  // (A context waking from rest plays what is scheduled on it now.)
+  const running = () => !!mixer && (rest && rest.resting ? rest.waking : mixer.ctx.state === "running" || !!context);
+  const inGame = () => !game || !!(game.app && game.app.game) || !!(game.loadingScreen && game.loadingScreen());
+  const need = () => {
+    if (rest && rest.resting) rest.need();
+  };
   const covered = () => !!game && game.covered();
   const gate = createCallGate(
     { playCall: ahead.wrap ? ahead.wrap(raw.playCall) : raw.playCall, stopCall: raw.stopCall, cutRadio: raw.cutRadio, callDuration: audio.callDuration, calling: () => rawCalling.call(audio) },
@@ -209,12 +256,17 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       stage.setRate(mixer.rate);
       log.add("mix", { scene: next });
     }
+    if (rest) {
+      rest.scene(next);
+      stage.setActive(inGame());
+    }
   }
 
   // ------------------------------------------------------------ interface
 
   function playCue(name, opts) {
     if (!mixer || !audio.enabled) return false;
+    if (rest) rest.cue();
     if (!running()) {
       // The press that unlocked sound: its cue follows as soon as it runs.
       const asked = performance.now();
@@ -227,6 +279,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   }
 
   function transition(name, opts) {
+    if (rest && audio.enabled) rest.cue();
     if (!mixer || !audio.enabled || !running()) return;
     const src = stage.move(name) ? null : mixer.cue(name, { game: true, ...opts });
     log.add(name, src && src.pack ? { pack: src.pack } : undefined);
@@ -234,6 +287,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
 
   let previewAt = 0;
   function preview(id) {
+    if (rest && !paused && audio.enabled && (id === "effects" || id === "voice")) rest.cue();
     if (!mixer || !running() || paused) return false;
     const now = performance.now();
     if (now - previewAt < 700) return true;
@@ -254,6 +308,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     apply(v) {
       volumes = { ...v };
       if (mixer) mixer.setVolumes(volumes);
+      if (rest) rest.reweigh();
     },
     enabled: () => audio.enabled,
     setEnabled: (on) => (game && game.setSound ? game.setSound(on) : audio.setEnabled(on)),
@@ -262,7 +317,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     status() {
       if (!audio.enabled) return "off";
       if (hosted.failed) return "failed";
-      if (!running()) return "locked";
+      if (!running() && !(rest && rest.resting)) return "locked";
       return hosted.has("coach") && hosted.has("sfx") ? "ready" : "loading";
     },
   });
@@ -272,7 +327,18 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   Object.defineProperty(audio, "calling", { get: () => gate.calling, configurable: true });
   Object.assign(audio, {
     load,
-    playCall: gate.playCall,
+    // (The menus call this on each key they take.)
+    unlock() {
+      if (rest && audio.enabled) {
+        rest.input();
+        if (rest.resting) return;
+      }
+      raw.unlock();
+    },
+    playCall: (c, o) => {
+      need();
+      return gate.playCall(c, o);
+    },
     stopCall: gate.stopCall,
     cutRadio: gate.cutRadio,
     stopPlayCall() {
@@ -311,6 +377,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       slowed = slow;
     },
     sfx(name, opts) {
+      need();
       const own = stage ? stage.sfx(name, opts || {}) : null;
       if (own !== null) return own;
       if (audio.enabled && running()) log.add(`sfx.${name}`);
@@ -318,11 +385,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     },
     // Without the bank a kick is a dull thump, not shoulder pads.
     kick(kind) {
+      need();
       if (stage && stage.kick(kind)) return;
       audio.sfx("bounce");
       audio.sfx("catch", { gainValue: 0.8 });
     },
     react(kind, extra) {
+      need();
       if (stage && stage.cheer(kind, extra || {}) !== null) return;
       if (audio.enabled && running()) log.add(`crowd.${kind}`);
       return raw.react(kind, extra);
@@ -336,6 +405,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   for (const k of Object.keys(audio.qb)) {
     const say = audio.qb[k];
     audio.qb[k] = (...a) => {
+      need();
       if (CUTS_CALL.has(k) && gate.holding) gate.stopCall("stopped");
       const r = say(...a);
       if (audio.enabled && (k === "relayCall" ? r && r.duration : r > 0)) log.add(`qb.${k}`);
@@ -382,6 +452,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     attach(g) {
       game = g;
       if (stage) stage.attach(g);
+      if (g.weight) weight = g.weight;
+      if (light && weight && weight.on) weight.on(() => rest && rest.reweigh());
       hud = createHudCues({ game: g, inner: ui.inner, api: ui.api, transition, stage: () => stage, log: log.add, doc: !context && typeof document !== "undefined" ? document : null });
       g.events.on(EV.DOWN_START, () => {
         ended = null;
@@ -401,12 +473,14 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
         if (params.has("audiolog")) {
           ui.api.voiceMemory = () => voices.memory();
           ui.api.bankMemory = () => (stage ? stage.bank.memory() : 0);
+          ui.api.cueMemory = () => (mixer ? mixer.memory() : 0);
         }
         const credit = (m) => m && typeof m.credits === "function" && m.credits(CREDITS.length ? CREDIT.replace("public-domain (CC0) recordings", "also public-domain (CC0) recordings") : CREDIT);
         if (window.fpMenus) credit(window.fpMenus);
         else window.addEventListener("fp-menus-ready", (e) => credit(e.detail || window.fpMenus), { once: true });
         const unlock = (ev) => {
           if (!audio.enabled) return;
+          if (rest && rest.resting) return;
           const act = navigator.userActivation;
           // A touch or a bare modifier grants nothing yet: the next event will.
           if (!running() && act && !act.isActive && !act.hasBeenActive && ev.type !== "click" && ev.type !== "touchend") return;
@@ -414,6 +488,11 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
           audio.unlock();
         };
         for (const type of GESTURES) window.addEventListener(type, unlock, { capture: true, passive: true });
+        if (light) {
+          const press = () => rest && rest.input();
+          for (const type of PRESSES) window.addEventListener(type, press, { capture: true, passive: true });
+          window.addEventListener("pointermove", () => rest && rest.input(true), { capture: true, passive: true });
+        }
         window.addEventListener("online", () => {
           retries = 0;
           retryNow();

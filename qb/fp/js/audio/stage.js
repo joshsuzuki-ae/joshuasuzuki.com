@@ -7,6 +7,7 @@ import { createAmbience } from "./ambience.js";
 import { createDirector } from "./director.js";
 import { sideOf } from "./space.js";
 import { openSprite } from "./voice-cache.js";
+import { createLightBank, KEEP as LIGHT_KEEP } from "./light-bank.js";
 import { PACKS, filled, merged } from "./packs/index.js";
 import { spikeBounces } from "./bounces.js";
 import { kickSound, playKick } from "./kicks.js";
@@ -25,24 +26,27 @@ const FIELD_TRIES = 3;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // raw: the shared engine's { sfx, react }. live(): sound is on and running.
-export function createStage(mixer, hosted, raw, { log = () => {}, live = () => true, dice = Math.random, bank: bankOpts = {} } = {}) {
+// light: options for light-bank.js, to hold less decoded.
+export function createStage(mixer, hosted, raw, { log = () => {}, live = () => true, dice = Math.random, bank: bankOpts = {}, light: lightOpts = null } = {}) {
   const ctx = mixer.ctx;
   let game = null;
   const packs = filled(bankOpts.packs || PACKS);
+  const light = lightOpts && createLightBank({ open: bankOpts.open || openSprite, ...lightOpts });
   const bank = createBank(hosted, {
     dice,
     packs,
     open: openSprite,
     lazy: (name) => name === "stadium",
-    resident: (c) => c.group.startsWith("bed."),
-    keep: KEEP,
+    resident: (c) => !light && c.group.startsWith("bed."),
+    keep: light ? LIGHT_KEEP : KEEP,
+    light,
     ...bankOpts,
   });
   // (The shared engine builds its crowd bus after this.)
   const toCrowd = ctx.createGain();
-  const crowd = createCrowd(ctx, toCrowd, bank, { dice, log, game: () => game });
-  const field = createField(mixer, bank, { dice, onImpact: (dip, at) => crowd.on && crowd.dip(dip, at) });
-  const ambience = createAmbience(mixer, bank, { dice, log });
+  const crowd = createCrowd(ctx, toCrowd, bank, { dice, log, game: () => game, light });
+  const field = createField(mixer, bank, { dice, onImpact: (dip, at) => crowd.on && crowd.dip(dip, at), light });
+  const ambience = createAmbience(mixer, bank, { dice, log, light });
   const ear = field.ear;
   const before = { ...ear }; // the ear on the play's last live frame
 
@@ -56,6 +60,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
   let steps = 0;
   let clap = null;
   let kicked = { kind: null, at: -9 };
+  let fedAt = 0;
   let aside = false; // on the sideline, where the last play's replay is out of sight
   const frame = { s: null, frames: null, film: null, tape: null, dt: 0, tempo: 1, ready: false };
   const tape = { t: 0, holding: false, paused: false, key: null, duration: 0 };
@@ -90,7 +95,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     fieldLost = false;
     return bank.load("field").then((ok) => {
       fieldLost = !ok;
-      if (!ok) return;
+      if (!ok) return light && lightOpts.lost ? lightOpts.lost() : undefined;
       const got = packs.filter((p) => p.kind === "field" && bank.has(p.name)).map((p) => p.name);
       log("loaded", got.length ? { sprite: "field", packs: got.join("+") } : { sprite: "field" });
     });
@@ -162,6 +167,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
       cut: () => field.hush(0.12, false, true),
       cutReplay: () => field.hushReplay(),
       react: (kind, facts) => react(kind, { ...facts, offenseHome: home() }),
+      expect: light ? (kind, facts) => live() && crowd.expect(kind, { ...facts, offenseHome: home() }) : null,
       play(c, delay, scale, again) {
         const from = c.held && !again ? before : ear;
         let pan = c.pan || 0;
@@ -239,10 +245,18 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     return sound(name, at);
   }
 
+  // Decodes what a game needs, or lets it go at the menu.
+  function setActive(on) {
+    if (!light || light.active === on) return;
+    light.setActive(on);
+    if (on && crowd.on) crowd.prepare();
+  }
+
   // Returns the length sounded, 0 when it was left out, or null to leave it
   // to the shared engine.
   function sfx(name, o = {}) {
     if (!hasField()) return null;
+    if (light && !light.active && game && game.app.game) setActive(true);
     if (!live()) return 0;
     if (name === "tick") {
       field.beat(!!o.accent);
@@ -275,6 +289,16 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
 
   return {
     bank,
+    light,
+    setActive,
+    // Whether the crowd is heard, or will be once it has loaded.
+    get hasCrowd() {
+      return crowd.on || !crowdLost || hosted.has("crowd");
+    },
+    // Whether a one-off sound is playing or about to.
+    get sounding() {
+      return crowd.sounding || field.count > 0;
+    },
     field,
     crowd,
     ambience,
@@ -337,6 +361,10 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     },
     // A new down.
     down() {
+      if (light) {
+        setActive(true);
+        light.down();
+      }
       if (steps) log("steps", { n: steps });
       kicked = { kind: null, at: -9 };
       steps = 0;
@@ -360,6 +388,13 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
       const { app } = game;
       listen();
       ambience.follow(app.game && app.state ? app.game : null, app.theme);
+      if (light) {
+        light.steps(ambience.weather.step);
+        if (ctx.currentTime >= fedAt) {
+          fedAt = ctx.currentTime + 0.25;
+          light.feed();
+        }
+      }
       if (crowd.on) {
         ambience.tick(ear);
         crowd.tick(ear);

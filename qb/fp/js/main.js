@@ -4593,7 +4593,7 @@ function syncAudio() {
   fpSound.tick();
 }
 fpSound.attach({
-  app, view, flow, events, overlay,
+  app, view, flow, events, overlay, weight,
   covered: () => !overlay.hidden || pendingCloseOverlay || !!lostLayer || app.paused,
   menuOpen: () => !overlay.hidden,
   loadingScreen: () => !overlay.hidden && (overlayName === "loading" || overlayName === "slow"),
