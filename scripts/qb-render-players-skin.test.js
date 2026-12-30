@@ -48,30 +48,18 @@ test("other skin colors keep the shared rule", () => {
   for (const r of tintOf(look(), "#777777")) r.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-5));
 });
 
-test("the pore map holds varied relief", () => {
-  const n = 64, d = M.skin.skinPores(n);
-  assert.equal(d.length, n * n * 4);
-  let lo = 255, hi = 0;
-  for (let i = 0; i < d.length; i += 4) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
-  assert.ok(hi - lo > 60);
-});
-
-test("the shader builds for every kind of light, with and without the pore map", () => {
+test("the shader builds for every kind of light and adds no texture", () => {
   const { THREE } = M.shared;
-  const maps = M.skin.default.maps({ maps: { fine: M.mat.detailMap(16) } });
-  assert.ok(maps.skinPores && maps.skinPores.isDataTexture);
   const bank = (key) => ({ dir: [0, 0, 1], at: [0, 0, 50], color: [1, 1, 1], key, glint: 0 });
   const night = { weather: M.weather.createWeatherInputs({ active: true, relit: true, night: 1, banks: [bank(true), bank(false)] }) };
   const rig = { apply: true, given: true, key: { player: 0.7 }, pool: 0.5, banks: [{}], floods: { player: 0.7 }, overcast: 0.2 };
-  for (const more of [{ look: {} }, { look: night }, { look: {}, version: 2 }, { look: {}, version: 2, rig }]) for (const m of [{}, maps]) {
+  for (const more of [{ look: {} }, { look: night }, { look: {}, version: 2 }, { look: {}, version: 2, rig }]) {
     const asked = [], shade = (mat, o) => (asked.push(o), mat);
     const light = { U: {}, shade, std: (p, o) => shade(new THREE.MeshStandardMaterial(p), o), ...more };
-    M.mat.createMaterials(light, { head, maps: m }, new THREE.DataTexture(new Float32Array(4), 1, 1)).body(M.mat.playerUniforms());
+    M.mat.createMaterials(light, { head, maps: {} }, new THREE.DataTexture(new Float32Array(4), 1, 1)).body(M.mat.playerUniforms());
     const o = asked[0], src = o.color + o.light + o.fPars;
-    assert.ok(src.includes("skinBleed"));
+    assert.ok(o.light.includes("skinFair"));
     assert.ok(!/NaN|undefined|Infinity/.test(src));
-    assert.equal(src.includes("tSkinPores"), !!m.skinPores);
-    assert.equal(!!o.uniforms.tSkinPores, !!m.skinPores);
-    if (m.skinPores) assert.ok(src.indexOf("vec3 clothN") >= 0 && src.indexOf("vec3 clothN") < src.indexOf("abs(clothN);"));
   }
+  assert.ok(!M.skin.default.maps && !M.skin.default.shared);
 });

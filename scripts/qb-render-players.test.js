@@ -257,4 +257,7 @@ test("the committed pack holds every piece that builds into it", () => {
   assert.ok(head.arms && head.arms.band && has("arms"), "arms");
   assert.ok(head.deform, "deform");
   assert.ok(has("gearKit"), "gear");
+  const { index, nor } = src.A;
+  const flat = [...new Set(index)].filter((i) => !nor[i * 4] && !nor[i * 4 + 1] && !nor[i * 4 + 2]);
+  assert.equal(flat.length, 0, "every drawn vertex has a normal");
 });

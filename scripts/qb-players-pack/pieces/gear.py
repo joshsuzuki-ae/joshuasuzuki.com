@@ -146,6 +146,11 @@ def fit(src, G, k=10, soft=(1.0, 1.0), mode='nearest'):
 
 
 def piece(P, N, aux, W, M, L, sway=None, cast=True):
+    # Vertices only a coarser level uses take their normals from it.
+    for l in L[1:]:
+        bare = ~N.any(1)
+        if not bare.any(): break
+        N = np.where(bare[:, None], normals(P, l), N)
     return dict(P=P, N=N, aux=np.c_[aux, np.zeros(len(P))], D=np.asarray(W, np.float32), L=L,
                 morphs={n: (np.round(a / 2.5e-4) * 2.5e-4, np.zeros_like(a)) for n, a in M.items() if np.abs(a).max() > 6e-4},
                 sway=np.zeros(len(P)) if sway is None else sway, cast=cast)
