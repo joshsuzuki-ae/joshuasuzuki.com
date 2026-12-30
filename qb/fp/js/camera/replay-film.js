@@ -5,9 +5,9 @@
 // It opens on the whole formation, follows it as the routes develop, and
 // once the ball is thrown (or handed off, or carried out of the pocket)
 // closes gently on the ball and whoever has it, holds a steady line across
-// the field through his cuts and comes to rest as the tape ends. Every moment is solved so
-// that what matters sits inside the part of the picture the replay bar and
-// the side panel leave open.
+// the field through his cuts and comes to rest as the tape ends. Every
+// moment is solved so that what matters sits inside the part of the
+// picture the replay bar and the side panel leave open.
 import { CENTER_X, FIELD_WIDTH, DOWNFIELD, BODY, clamp, lerp, smooth, smoother, tanHalf, fovOf, openArea, blur, envelope, sampleAt, grid } from "./replay-tape.js";
 import { steady, settle, sampleTo } from "./film-settle.js";
 
@@ -326,9 +326,10 @@ export function bakeFilm(play, shape) {
       Ds = bs.map((v) => -v);
     }
   } else {
-    // A narrow picture has to follow the flight itself.
+    // Steadied from the throw, or on a narrow picture, which has to follow
+    // the flight itself, from just before the catch.
     const from = go === Infinity ? -1 : Math.ceil(G.at(play.thrown ? lerp(goFrom, Math.max(goFrom, play.arrive - 0.6), narrow) : goFrom));
-    [Rs, Vs, Ds] = settle([blur(steady(R, from, slack, G.hz), 0.42 * G.hz), blur(V, 0.42 * G.hz), blur(D, 0.5 * G.hz)], G.hz, C.settle, C.gain);
+    [Rs, Vs, Ds] = settle([blur(steady(R, from, slack), 0.42 * G.hz), blur(V, 0.42 * G.hz), blur(D, 0.5 * G.hz)], G.hz, C.settle, C.gain);
   }
 
   // Smoothing cuts corners. Pull back just enough that the subject, the
@@ -374,7 +375,7 @@ export function bakeFilm(play, shape) {
     }
   }
 
-  // What the pull back moved comes to rest with the rest.
+  // What the pull back moved comes to rest too.
   if (pulled && !calm) [Rs, Vs, Ds] = settle([Rs, Vs, Ds], G.hz, C.settle / 2, C.gain / 2);
 
   // ---- Into the world, clear of the stands.
@@ -415,7 +416,6 @@ export function bakeFilm(play, shape) {
     fy[i] = y + (k.cp + cU * k.sp) * depth;
   }
   const Ls = calm ? blur(L, 2) : settle([blur(L, 2)], G.hz, C.settle / 2)[0];
-
   const read = calm ? sampleAt : sampleTo;
 
   return {

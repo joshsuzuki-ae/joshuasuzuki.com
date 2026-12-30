@@ -1,6 +1,6 @@
 // Shaping for the All-22 replay's baked path: a steady line across the
 // field, and a stop on the last frame.
-import { clamp, smooth, blur, sampleAt } from "./replay-tape.js";
+import { clamp, sampleAt } from "./replay-tape.js";
 
 // The nearest path to a[i0..] that goes only one way between its two ends,
 // which stay where they are.
@@ -31,8 +31,9 @@ function oneWay(a, i0) {
 // The whole run is known, so where the man with the ball cuts one way and
 // comes back the path holds its line and lets him move inside the picture.
 // `slack[i]` is how many yards it may leave him off his usual place; a cut
-// wider than that is followed part of the way. The end stays put.
-export function steady(a, i0, slack, hz) {
+// wider than that is followed part of the way. Both ends stay put. The
+// result is meant to be smoothed.
+export function steady(a, i0, slack) {
   const n = a.length - 1;
   if (i0 < 0 || n - i0 < 4) return a;
   const flat = oneWay(a, i0);
@@ -44,9 +45,8 @@ export function steady(a, i0, slack, hz) {
   }
   if (most < 1e-3) return a;
   const k = Math.min(1, 1 / most);
-  const soft = blur(off, 0.3 * hz);
   const out = Float64Array.from(a);
-  for (let i = 0; i < n; i++) out[i] = a[i] + k * soft[i] * smooth((n - i) / (0.5 * hz));
+  for (let i = i0; i < n; i++) out[i] = a[i] + k * off[i];
   return out;
 }
 
@@ -72,11 +72,11 @@ export function settle(paths, hz, time = 4, most = 4) {
     run++;
   }
   w = clamp(run, Math.min(w, Math.round(2.5 * hz)), w);
-  // The correction peaks near 0.186 of the ground covered at full pace.
-  const keep = Math.min(1, most / (0.186 * pace * w));
+  // The correction peaks near a fifth of the ground covered at full pace.
+  const keep = Math.min(1, most / (0.2 * pace * w));
   return paths.map((a, q) => {
     const v = speed[q] * w;
-    const short = 0.2 * (1 - keep) * v;
+    const short = 0.3 * (1 - keep) * v;
     const out = Float64Array.from(a);
     for (let j = 1; j <= w; j++) {
       const u = j / w;
