@@ -413,6 +413,7 @@ test("the grade lesson explains what moving cost", async () => {
   const cases = [
     ["feet-hard", 0, "incomplete", { ...right, feet: { fault: "hard" } }, "Through the sticks in the air: 9 yards. Threw on the run in a clean pocket."],
     ["feet-left", -0.5, "complete", { feet: { fault: "left" } }, "Left a clean pocket with the play still on. 5 yards in the air."],
+    ["feet-left-saved", 0, "complete", { feet: { fault: "left" } }, "Left a clean pocket with the play still on. Through the sticks in the air: 13 yards."],
     ["feet-missed", 0, "incomplete", { feet: { fault: null, off: true } }, "Incomplete on the move: the expected play."],
     ["feet-into", -0.5, "sack", { feet: { fault: "into" } }, "Ran into the defense from a clean pocket."],
     ["feet-left-sack", -0.5, "sack", { feet: { fault: "left" } }, "Left a clean pocket with the play still on and was sacked."],

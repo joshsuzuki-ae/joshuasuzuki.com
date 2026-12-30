@@ -104,6 +104,7 @@ const fault = (f) => f.c.feet.fault;
 export const FEET_LINES = [
   ["feet-hard", (f) => f.thrown && fault(f) === "hard", "Good read. Running with no pressure on you cost a little."],
   ["feet-left", (f) => f.thrown && fault(f) === "left" && f.v < 0, "You left the pocket too soon, with no pressure on you."],
+  ["feet-left-saved", (f) => f.thrown && fault(f) === "left" && f.v >= 0, "You left the pocket early, but the completion made up for it."],
   ["feet-missed", (f) => f.thrown && f.missed && f.v === 0 && /^Incomplete on the move/.test(f.why), "On the run, only a completed pass earns extra."],
   ["feet-into", (f) => f.sack && fault(f) === "into" && f.v < 0, "You ran toward the rush. Stay in a clean pocket and throw."],
   ["feet-left-sack", (f) => f.sack && fault(f) === "left" && f.v < 0, "You left the pocket with no pressure on you and got tackled."],
