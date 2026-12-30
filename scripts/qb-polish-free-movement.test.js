@@ -669,12 +669,14 @@ test("carry lingers briefly after he lets go", () => {
   const s = go(set({}, true), 1, 0, 1.2);
   const v = speed(s);
   within(s.free.carry.speed, v - 0.01, v + 0.01, "carry at speed");
-  stop(s, 0.05);
+  stop(s, 0.15);
+  assert.ok(speed(s) < v - 2);
   within(s.free.carry.speed, v - 0.01, v + 0.01, "carry just after");
   assert.ok(s.free.carry.vx > 7);
-  stop(s, 0.25);
-  within(s.free.carry.speed, 2, v - 1, "fading");
-  stop(s, 0.6);
+  // Then it fades 10 yd/s a second, from 0.2 s on.
+  stop(s, 0.35);
+  within(s.free.carry.speed, v - 3.4, v - 2.6, "fading");
+  stop(s, 0.5);
   assert.equal(s.free.carry.speed, 0);
   assert.equal(s.free.effort, 0);
   assert.equal(s.free.held, 0);
@@ -683,7 +685,7 @@ test("carry lingers briefly after he lets go", () => {
   go(c, 0, 1, 0.08);
   assert.ok(speed(c) < v - 0.5);
   stop(c, 0.15);
-  within(c.free.carry.speed, v - 1, v, "carry after a cut");
+  within(c.free.carry.speed, v - 0.01, v + 0.01, "carry after a cut");
   // The drop's own pace is not carried.
   const d = snap({ formation: "ucDoubles" });
   wait(d, 3, freeReady);
