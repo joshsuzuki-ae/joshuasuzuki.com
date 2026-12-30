@@ -100,6 +100,8 @@ export function snapDetail(x) {
       if (sec.id === "reads") {
         const lead = sec.rows.find((r) => r.lead);
         if (lead) answer = { title: lead.tag || "Answer", who: lead.who, route: lead.route, at: lead.odds ? lead.odds[4].replace(/s$/, " s") : lead.at || "", worth: lead.worth || "", hit: lead.thrown };
+        // (The answer's calls come with the reads when it is folded into them.)
+        note(sec.calls);
         if (sec.hasOpen) reads = sec.rows.filter((r) => r.open).map((r) => ({ who: r.who, route: r.route, word: r.open.word, fill: r.open.fill, thrown: r.thrown }));
       }
       const a = sec.answer;

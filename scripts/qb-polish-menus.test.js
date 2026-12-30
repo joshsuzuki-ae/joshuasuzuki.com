@@ -564,6 +564,21 @@ test("the pause menu agrees with the score bug and the card in play", async () =
   assert.equal(at({ clock: 100, untimedDown: true }, {}, 2).clock, "1:40");
 });
 
+test("what a situation still needs counts the points scored and the goal it is judged on", async () => {
+  const { needLive, situationCards, situationCard } = await menus("model.js");
+  for (const c of situationCards()) assert.equal(needLive(c.sit, c.sit.start), c.need, c.id);
+  const after = (sit, us, them) => needLive(sit, { ...sit.start, us: sit.start.us + us, them: sit.start.them + them });
+  const td = situationCard("2016-wc-packers-q2-halftime-td").sit;
+  assert.equal(after(td, 7, 0), "No more points");
+  assert.equal(after(td, 3, 0), "Field goal before the half");
+  assert.equal(after(td, 3, 7), "Touchdown before the half");
+  assert.equal(after(situationCard("sb57-eagles-q2-halftime-fg").sit, 7, 7), "No more points");
+  const win = situationCards().find((c) => c.sit.goal.kind === "win").sit;
+  assert.equal(after(win, 0, 3), "Touchdown to win");
+  assert.equal(after(win, 0, 7), "Touchdown and two to win");
+  assert.equal(after(win, 0, 8), "Two scores");
+});
+
 test("a snap whose film is still running counts in the question about leaving", async () => {
   const { leaveAsk } = await menus("model.js");
   const g = daily();

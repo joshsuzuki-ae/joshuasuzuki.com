@@ -314,7 +314,9 @@ export const situationCards = () => ALL.map((s) => situationCard(s.id));
 const scoresFor = (short) => (short > 16 ? "Three scores" : short > 8 ? "Two scores" : short === 8 ? "Touchdown and two" : short > 3 ? "Touchdown" : "Field goal");
 
 // What a situation asks for with the score as it stands, reckoned as the
-// card in play reckons it (needNow in ui/situations-ui.js).
+// card in play reckons it (needNow in ui/situations-ui.js). Off a try it
+// also counts points already scored before the half, and asks for the win
+// where a tie doesn't clear the situation.
 export function needLive(sit, s, goingForTwo = false) {
   const goal = sit.goal || {};
   const margin = s.us - s.them;
@@ -337,8 +339,16 @@ export function needLive(sit, s, goingForTwo = false) {
     }
     return `${scoresFor(short - pts)} after the try`;
   }
+  if (goal.kind === "score_half") {
+    const short = Math.max(goal.targetPoints ?? 3, s.them - sit.start.them) - (s.us - sit.start.us);
+    return short <= 0 ? "No more points" : `${scoresFor(short)} before the half`;
+  }
   if (s.quarter === 2 && regime.mode === "hurry") return regime.need === "fg" ? "Field goal before the half" : "Touchdown before the half";
   if (margin > 0) return regime.mode === "run-out" ? "Run out the clock" : `Hold the ${margin}-point lead`;
+  if (goal.kind === "win" || goal.kind === "hold_lead") {
+    const short = 1 - margin;
+    return short > 8 ? scoresFor(short) : `${scoresFor(short)} to win`;
+  }
   if (margin < -16) return "Three scores";
   if (margin < -8) return "Two scores";
   if (margin === -8) return "Touchdown and two to tie";
