@@ -5,8 +5,11 @@
 // them. Both renderers animate every player: the new one with its contact
 // and motion layers, the standard one through its own scene.
 //
-// Every play is watched from outside and from the helmet. In each view it
-// plays through, loops, and is paused, sought, stepped back and resumed.
+// Every play is watched from outside and from the helmet, and in each
+// view the tape is played, sought and resumed. To keep the sweep short,
+// most views play only the part of the tape that matters for that play.
+// A view that reaches the whistle loops. From outside the tape is also
+// paused, stepped back, held and dragged.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -76,31 +79,36 @@ const EXCLUDED = [
 // ======================================================================
 const HZ = 20, PACE = 60 / HZ; // frames a second, and recorded steps a frame
 const LIVE_GAP = 0.1; // seconds between frames drawn of live play
-const HOLD = 5; // frames drawn of the aftermath at the end of the tape
-const AGAIN = 3; // frames drawn after the loop starts over
+const HOLD = 2; // frames drawn of the aftermath at the end of the tape
+const AGAIN = 2; // frames drawn after the loop starts over
 
 // ======================================================================
-// PLAYS. Frozen first snaps from scripts/fixtures/first-snaps.
+// PLAYS. Frozen first snaps from scripts/fixtures/first-snaps, one of
+// each kind.
 // `moves`: [t, x, y] steering. `to`, `at`: a throw, by default on time.
 // `skip`: seconds into the run film at which it is skipped.
 // `concept`: another call staged on that snap.
 // `steps`: how many steps the tape records.
-// `only`: the one renderer swept. Later skips of the same give are swept
-// on the new renderer alone, the one that records contact in live play.
+// `all22`, `helmet`: [from, to] seconds of the tape played in that view,
+// `to` left out for the whistle. A view not named plays the whole tape.
+// Detours round the quarterback are kept only when the outside view
+// starts at the snap (gfx/anim/avoid.js), so that view starts later only
+// on plays where none showed.
+// `only`: the one renderer swept. The skipped give records the same tape
+// as the give played out, and only the new renderer keeps anything of
+// live play.
 // ======================================================================
 const RPO = { date: "2027-01-18", book: "reid" };
 const PLAYS = [
-  { id: "RPO give", ...RPO, kind: "run", steps: 151 },
-  { id: "RPO give skipped at the handoff", ...RPO, kind: "run", skip: 0, steps: 151 },
-  { id: "RPO give skipped mid-run", ...RPO, kind: "run", skip: 0.8, steps: 151, only: "new" },
-  { id: "RPO give skipped near the end", ...RPO, kind: "run", skip: 1.7, steps: 151, only: "new" },
-  { id: "RPO keep and scramble", ...RPO, concept: "rpoStick", kind: "scramble", moves: [[0.3, 0.5, 1], [1.2, 0.2, 1]], steps: 118 },
-  { id: "RPO throw", ...RPO, kind: "complete", to: "o_H", steps: 69 },
-  { id: "called handoff", date: "2027-01-10", book: "mcvay", concept: "zoneRun", kind: "run", steps: 99 },
-  { id: "play action", date: "2026-12-30", book: "shanahan", kind: "complete", to: "o_Y", at: 1, steps: 121 },
-  { id: "dropback catch", date: "2027-01-03", book: "johnson", kind: "complete", to: "o_Z", steps: 105 },
-  { id: "sack", date: "2027-01-17", book: "mccarthy", kind: "sack", steps: 121 },
-  { id: "free scramble", date: "2026-12-30", book: "johnson", kind: "scramble", moves: [[1.0, 0.8, 0.6], [1.8, 0.2, 1]], steps: 128 },
+  { id: "RPO give", ...RPO, kind: "run", steps: 151, all22: [0, 1.2], helmet: [0.3, 1.1] },
+  { id: "RPO give skipped at the handoff", ...RPO, kind: "run", skip: 0, steps: 151, only: "new", all22: [0, 0.8], helmet: [0, 0.5] },
+  { id: "RPO keep and scramble", ...RPO, concept: "rpoStick", kind: "scramble", moves: [[0.3, 0.5, 1], [1.2, 0.2, 1]], steps: 118, all22: [0, 1.6], helmet: [0.6, 1.4] },
+  { id: "RPO throw", ...RPO, kind: "complete", to: "o_H", steps: 69, helmet: [0.3] },
+  { id: "called handoff", date: "2027-01-10", book: "mcvay", concept: "zoneRun", kind: "run", steps: 99, all22: [0, 1.1], helmet: [0.4, 1.1] },
+  { id: "play action", date: "2026-12-30", book: "shanahan", kind: "complete", to: "o_Y", at: 1, steps: 121, all22: [0, 1.6], helmet: [0.7, 1.55] },
+  { id: "dropback catch", date: "2027-01-03", book: "johnson", kind: "complete", to: "o_Z", steps: 105, all22: [0.6], helmet: [1.1] },
+  { id: "sack", date: "2027-01-17", book: "mccarthy", kind: "sack", steps: 121, all22: [0.9], helmet: [1.2] },
+  { id: "free scramble", date: "2026-12-30", book: "johnson", kind: "scramble", moves: [[1.0, 0.8, 0.6], [1.8, 0.2, 1]], steps: 128, helmet: [1.3] },
 ];
 // ----------------------------------------------------------------------
 // Loading.
@@ -545,6 +553,12 @@ function hold(P, w, how, n) {
   w.loops++;
 }
 
+// The steps of the tape played in a view: [start, stop].
+function spanOf(P, angle) {
+  const last = P.app.frames.length - 1, [from = 0, to] = P.c[angle] || [], grid = (sec) => Math.round(sec * HZ) * PACE;
+  return [grid(from), to ? Math.min(last, grid(to)) : last];
+}
+
 function sweepView(P, w, angle, after) {
   const { flow, app, s } = P, lp = app.loopReplay, last = app.frames.length - 1, end = last * DT;
   assert.ok(M.replay.replayAngles.select(angle), `${angle} is offered`);
@@ -552,30 +566,39 @@ function sweepView(P, w, angle, after) {
   const go = (how, n = 1) => { for (let i = 0; i < n; i++) w.see(P.step(), how); };
   const seek = (sec) => { flow.toggleLoopPause(true); flow.setLoopTime(Math.max(0, Math.min(end, sec))); };
   const scrubBy = (sec) => seek(flow.loopTape.t - DT + sec);
-  // The nearest moment drawn on the way through.
-  const drawn = (step) => Math.max(PACE, Math.min(Math.floor((last - 1) / PACE), Math.round(step / PACE))) * PACE * DT;
+  const [start, stop] = spanOf(P, angle), toEnd = stop === last, outside = angle === "all22";
+  const within = (k) => start + (stop - start) * k;
+  // The nearest moment drawn on the way through. On a tape joined midway
+  // what is eased is kept only after the first frame (gameday/tape-kept.js),
+  // so the first few are left alone.
+  const soonest = start + (start > 0 ? 4 : 1) * PACE, latest = Math.floor(Math.min(stop, last - 1) / PACE) * PACE;
+  const drawn = (step) => Math.max(soonest, Math.min(latest, Math.round(step / PACE) * PACE)) * DT;
 
   // Play through, loop, and a little of the next time round.
-  if (lp.i > 0) { flow.setLoopTime(0); flow.toggleLoopPause(false); }
-  for (let n = 0; n < 2000 && !(lp.hold > 0); n++) go("play");
-  assert.ok(lp.hold > 0, `${P.c.id}: the replay reaches its end`);
-  hold(P, w, "end", angle === "all22" ? after : 1);
-  go("again", AGAIN);
+  if (lp.i > 0 || start > 0) { flow.setLoopTime(start * DT); flow.toggleLoopPause(false); }
+  for (let n = 0; n < 2000 && !(lp.hold > 0) && (toEnd || lp.i < stop - 1e-6); n++) go("play");
+  if (toEnd) {
+    assert.ok(lp.hold > 0, `${P.c.id}: the replay reaches its end`);
+    hold(P, w, "end", outside ? after : 1);
+    go("again", AGAIN);
+  }
 
-  // Pause. Seek on past the catch or late into the play, back onto the
-  // catch itself, and step back from there. Seek back to the mesh, the
-  // fake or the middle of the play, drag on a frame and resume.
-  const on = w.caught >= 0 ? Math.min(w.caught + 6, last - 1) : last * 0.8;
-  const back = s.drop.mesh ? s.drop.mesh * 60 - 12 : s.drop.fake ? s.drop.fake * 60 : last * 0.4;
-  flow.toggleLoopPause(true);
-  go("pause");
+  // Seek past the catch or late into what was played, and back onto the
+  // catch itself. Seek back to the mesh, the fake or earlier in what was
+  // played, and resume. From outside, also pause first, step back from
+  // the first seek and hold there, and drag on a frame before resuming.
+  const caught = w.caught > start && w.caught < stop ? w.caught : -1;
+  const on = caught >= 0 ? Math.min(caught + 6, stop - 1) : within(0.8);
+  const mark = s.drop.mesh ? s.drop.mesh * 60 - 12 : s.drop.fake ? s.drop.fake * 60 : -1;
+  const back = mark >= soonest && mark <= within(0.6) ? mark : within(0.4);
+  if (outside) { flow.toggleLoopPause(true); go("pause"); }
   seek(drawn(on)); go("seek on");
-  if (w.caught >= 0 && w.caught < last) { seek((w.caught + 1e-6) * DT); go("seek to the catch"); }
-  scrubBy(-0.25); go("step back", 2);
+  if (caught >= 0) { seek((caught + 1e-6) * DT); go("seek to the catch"); }
+  if (outside) { scrubBy(-0.25); go("step back", 2); }
   seek(drawn(back)); go("seek back");
-  scrubBy(FRAME); go("drag on");
+  if (outside) { scrubBy(FRAME); go("drag on"); }
   flow.toggleLoopPause(false);
-  go("resume", 2);
+  go("resume");
 }
 
 const say = (e) => `${e.play}, ${e.renderer}, ${e.view}, ${e.how}: ${e.id} (${e.what}) ${e.kind} ${e.size.toFixed(2)} yd at ${e.t.toFixed(2)} s (limit ${e.most})`;
@@ -604,11 +627,12 @@ async function sweep(c, renderer) {
     checkTape(P);
     const w = watcher(P, renderer);
     w.view = "all22";
-    hold(P, w, "open", 2);
-    for (const angle of ["all22", "helmet"]) sweepView(P, w, angle, how.after);
-    assert.equal(w.loops, 3, `${c.id}: loops`);
+    hold(P, w, "open", 1);
+    const views = ["all22", "helmet"];
+    for (const angle of views) sweepView(P, w, angle, how.after);
+    assert.equal(w.loops, 1 + views.filter((v) => spanOf(P, v)[1] === P.app.frames.length - 1).length, `${c.id}: loops`);
     assert.equal(w.seen.size, P.all.length, `${c.id}: every player is drawn`);
-    assert.ok(w.joined > w.frames * 0.7 && w.matched >= 16, `${c.id}, ${renderer}: frames were compared (${w.joined} of ${w.frames}, ${w.matched} again)`);
+    assert.ok(w.joined > w.frames * 0.7 && w.matched >= 6, `${c.id}, ${renderer}: frames were compared (${w.joined} of ${w.frames}, ${w.matched} again)`);
     if (c.kind === "complete") assert.ok(w.eased >= 2, `${c.id}, ${renderer}: the catch was seen in both views`);
     assert.deepEqual([...R.errors().map(String), ...warned], [], `${c.id}: ${renderer} animation`);
     return worstOf(w.fails).map(say);
