@@ -5,7 +5,9 @@ import { THREE } from "../render/shared.js";
 import { SKY } from "../render/assets.js";
 import * as lighting from "../render/lighting.js";
 import { shadowTarget } from "../render/lighting-shadows.js";
-import { BANKS, weatherFor, fieldsFor } from "./looks.js";
+import { BANKS, weatherFor, fieldsFor, groupOf } from "./looks.js";
+import { forVenue } from "./venues.js";
+import { EFFECTS, createEffects } from "./effects.js";
 import { wrap, swap, num } from "./glsl.js";
 import { skyFields, createWindClouds, loadClouds, flatSky, createSkyDrift } from "./sky.js";
 import { withAirIf } from "./air.js";
@@ -13,7 +15,7 @@ import { turfMaterial } from "./turf.js";
 import { specFor, rigFor, dirOf } from "./spec.js";
 import { createWeatherInputs, blowInputs, ownsWeather } from "./inputs.js";
 import { sharedGlsl, dress, rawGlsl } from "./surfaces.js";
-import { createCrossShadows } from "./cross.js";
+import { createCrossShadows, weightsFor } from "./cross.js";
 import { createFall } from "./fall.js";
 import { createCloth, streamerVertex, findFlags, flagGeometry, flagOptions } from "./cloth.js";
 import { createGlow, createFaces, createBeams, fixturesOf } from "./lamps.js";
@@ -30,7 +32,11 @@ export function weatherLook(name, base = {}) {
   const L = weatherFor(name);
   if (!L) throw new Error(`weather: no look "${name}"`);
   const clouds = () => loadClouds(L.skyLook.pic);
-  const make = (ctx = {}) => prepare(L, ctx.options || {}, L.relit ? {} : ctx.look || base, name, ctx.clouds);
+  const make = (ctx = {}) => {
+    const V = forVenue(L, ctx.theme);
+    const out = prepare(V, ctx.options || {}, L.relit ? {} : ctx.look || base, name, ctx.clouds);
+    return L.relit && V.tuned ? { ...fieldsFor(V, SKY.avg), ...skyFields(V), ...out } : out;
+  };
   if (L.relit) return { id: name, ...fieldsFor(L, SKY.avg), ...skyFields(L), load: clouds, setup: (ctx = {}) => make({ ...ctx, clouds: ctx.loaded && ctx.loaded.isTexture ? ctx.loaded : null }) };
   // What the base look loads is handed on to it untouched.
   let coming = null;
@@ -78,7 +84,7 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
   let shell = null;
   const bodies = new WeakMap(), made = new Map(), own = new WeakSet();
   const hook = {
-    key: `wx-${name}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
+    key: `wx-${name}${L.tuned ? `@${L.tuned}` : ""}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
     uniforms,
     glsl: (src) => {
       const g = under.glsl ? under.glsl(src) : src;
@@ -161,7 +167,7 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
       }
       if (L.cross) {
         const dirs = W.banks.map(({ dir: [x, y, z] }) => ({ x, y, z }));
-        cross = createCrossShadows(renderer, dirs, W.banks.map((b) => Math.min(1, (b.key ? L.shadow : L.bankShadow))));
+        cross = createCrossShadows(renderer, dirs, weightsFor(L, W.banks), L);
         cross.warm();
         W.uniforms.tWxShade.value = cross.texture;
         W.uniforms.uWxShadeBox.value = cross.box;
@@ -192,16 +198,16 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
     }
     const found_ = shell && st.group.children.find((m) => m.geometry && m.geometry.attributes.aFin);
     const main = found_ && readable(found_.geometry) ? found_ : null;
-    if (L.relit && (st.lamps || main)) {
-      const fixtures = fixturesOf(st.lamps || main.geometry);
+    const fixtures = st.lamps || main ? fixturesOf(st.lamps || main.geometry) : [];
+    if (L.relit) {
       if (fixtures.length) {
         const faces = createFaces(fixtures, L);
         if (faces) { group.add(faces); free(faces); }
-        const glow = createGlow(fixtures, L);
+        const glow = createGlow(fixtures, L, st);
         // Glare off the day's floodlights is faint, and named apart.
         if (!L.night) glow.name = "lamp glare";
         addTo(glow); free(glow);
-        beams = createBeams(fixtures, L, parts.assets.noise, st.screens);
+        beams = createBeams(fixtures, L, parts.assets.noise, st.screens, st);
         if (beams) { addTo(beams); free(beams); }
       }
     }
@@ -209,16 +215,21 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
       ? st.flags.map((f) => ({ root: f.at, len: f.len ?? 2.4, tall: f.tall ?? 1.6, col: f.color || [0.6, 0.6, 0.6], trim: f.trim, kind: f.kind || "flag" }))
       : main ? findFlags(main.geometry) : [];
     if (found.length) {
-      const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }, flagOptions(cloth.U, L)));
+      const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }, flagOptions(cloth.U, L, st)));
       flags.frustumCulled = false;
       flags.name = "flags";
       group.add(flags);
       free(flags);
     }
 
+    const effects = createEffects([groupOf(L).effect, ...EFFECTS.map((m) => m.effect)], {
+      L, W, uniforms, renderer, scene: ctx.scene, light, parts, stadium: st, venue: st.venue || null, theme: ctx.theme || {},
+      noise: parts.assets.noise, precipitation, rigged, fixtures, base,
+    }, group, hide, owned);
+
     return {
       group, hide,
-      quality(to, Q) { level = to; if (first.quality) first.quality(to, Q); if (fall) fall.quality(to); if (beams) beams.visible = to < 2; },
+      quality(to, Q) { level = to; if (first.quality) first.quality(to, Q); if (fall) fall.quality(to); if (beams) beams.visible = to < 2; effects.quality(to); },
       update(frame, camera, ctx) {
         if (first.update) first.update(frame, camera, ctx);
         const s = frame.state, now = frame.now || 0, wind = (s.weather && s.weather.wind) || null;
@@ -226,6 +237,7 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
         blowInputs(W, now, wind);
         drift(now, wind);
         if (fall) fall.move(now, wind);
+        effects.update(frame, camera, ctx, wind);
         if (beams) {
           beams.material.uniforms.uT.value = now % 3600;
           // Shafts of light would wash over QB1's vision cone.
