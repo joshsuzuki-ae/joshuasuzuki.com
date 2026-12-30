@@ -849,7 +849,7 @@ export function* build(S, v) {
     // Middle: the home side's name, large, between fans of bunting.
     const h0 = c - 15.67, h1 = c + 15.67, wh = bh - 0.5, wm = (wh * WA) / 2 + 0.3;
     pier(c - wm - 1.0, c - wm); pier(c + wm, c + wm + 1.0);
-    inset(c - wm, c + wm, bay(c - wm, c + wm), z0, z1, wh, WA, word(0, 0), S.ex(M.lit, 1.1), IRONP);
+    inset(c - wm, c + wm, bay(c - wm, c + wm), z0, z1, wh, WA, word(0), S.ex(M.lit, 1.1), IRONP);
     // Arches of the gallery: lit windows or ivy.
     const arches = (p, q, w, k) => arcade(p, q, dW, z0, z1, { bay: w, head: 0.5, rise: 0.6, deep: 0.6, n: 8, rw: 0.45, key: false, impost: false, m: brick ? BRICK : WALL,
       pick: (i, s) => {
