@@ -8,6 +8,7 @@ import { shippedSnaps, atLine } from "./qb-sim/hud-snaps.mjs";
 import { command } from "../qb/js/sim/engine.js";
 import { CONCEPTS, FORMATIONS } from "../qb/js/sim/offense.js";
 import { PLAYBOOKS } from "../qb/js/sim/playbooks.js";
+import { dailyPlays } from "../qb/js/sim/daily-plays.js";
 import { playDiagram, layoutCardMarkers, CARD_FRAME } from "../qb/fp/js/play-card.js";
 import { arrange } from "../qb/fp/js/hud/presnap-model.js";
 import { headSpec, planHead, headRoom, nameStyle, tagsWidth, textWidth, tagWord, cardTags, TAG_STYLE, STRIP_ROW, BESIDE_GAP } from "../qb/fp/js/hud/card-head.js";
@@ -21,7 +22,7 @@ const card = (title, set, formation = "Shotgun") => ({ title, formation, tags: s
 
 const NAMES = new Set(Object.values(CONCEPTS).map((c) => c.name));
 for (const b of Object.values(PLAYBOOKS)) {
-  for (const p of b.plays) NAMES.add(p.name);
+  for (const p of [...b.plays, ...(dailyPlays(b.id) || [])]) NAMES.add(p.name);
   for (const v of Object.values(b.conceptNames || {})) NAMES.add(v);
 }
 

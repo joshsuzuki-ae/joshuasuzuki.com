@@ -10,6 +10,7 @@ import { command } from "../qb/js/sim/engine.js";
 import { FORMATIONS } from "../qb/js/sim/offense.js";
 import { AUDIBLE_PLAYS } from "../qb/js/sim/audible-codes.js";
 import { PLAYBOOK_ORDER, bookSetup } from "../qb/js/sim/playbooks.js";
+import { dailyBookSetup } from "../qb/js/sim/daily-plays.js";
 import { layoutCardMarkers } from "../qb/fp/js/play-card.js";
 import { keyCode } from "../qb/fp/js/controls/keys.js";
 import { PREVIEW, PREVIEW_TOUCH, audibleModel, audiblePreview, audibleKey, capsWidth, nameFit } from "../qb/fp/js/hud/presnap-model.js";
@@ -244,6 +245,7 @@ test("every play name in every playbook fits on one line, on every screen", () =
       const m = audibleModel({ book: id && bookSetup(id, null, formation), formation, audibles: AUDIBLE_PLAYS, playClock: 20 });
       assert.equal(m.rows.length, AUDIBLE_PLAYS.length);
       for (const r of m.rows) check(r, `${id} ${formation}`);
+      if (id) for (const r of audibleModel({ book: dailyBookSetup(id, null, formation), formation, audibles: AUDIBLE_PLAYS, playClock: 20 }).rows) check(r, `${id} ${formation} in the Daily`);
     }
   }
   assert.ok(seen.size > 12);
