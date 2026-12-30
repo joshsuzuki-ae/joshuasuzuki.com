@@ -48,8 +48,9 @@ def atlas(ss=4):
     for d in range(10):
         im = np.zeros((CH*ss, CW*ss), np.uint8)
         f = lambda p: np.array([[(x+PAD)*sx*ss, (H+PAD-y)*sy*ss] for x, y in p], np.int32)
-        cv2.fillPoly(im, [f(p) for p in G[d][0]], 255)
-        if G[d][1]: cv2.fillPoly(im, [f(p) for p in G[d][1]], 0)
+        # One at a time: filled together, overlaps cancel out.
+        for p in G[d][0]: cv2.fillPoly(im, [f(p)], 255)
+        for p in G[d][1]: cv2.fillPoly(im, [f(p)], 0)
         # soften corners a touch
         im = (cv2.GaussianBlur(im, (0, 0), 5) > 127).astype(np.uint8)
         din = cv2.distanceTransform(im, cv2.DIST_L2, 5); dout = cv2.distanceTransform(1-im, cv2.DIST_L2, 5)
