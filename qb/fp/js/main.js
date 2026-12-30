@@ -762,10 +762,9 @@ function sitHush() {
   if (audio.enabled) audio.stopPlayCall?.();
 }
 
-// The foot meeting the ball: a dull thump, not shoulder pads.
+// The foot meeting the ball.
 function sitKick() {
-  audio.sfx("bounce");
-  audio.sfx("catch", { gainValue: 0.8 });
+  audio.kick();
 }
 
 // The crowd answers a kick once the ball has come down.

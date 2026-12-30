@@ -120,8 +120,9 @@ line.
 `host` argument of `createGameAudio`. QB1 passes none and is unchanged.
 
 - `index.js` unlocks sound ahead of the press that starts a game, holds the
-  first call until it can be heard (`call-gate.js`), retries failed downloads
-  and picks the mix for each state of the game.
+  first call until it can be heard (`call-gate.js`; more than a second late,
+  the call is joined where its captions are), retries failed downloads and
+  picks the mix for each state of the game.
 - `mixer.js` is the mixing desk: volumes, scenes (pause, slow motion, replay),
   one compressor and a soft ceiling.
 - `ui.js` is the small surface for menus: `fpAudio.cue(name)`,
@@ -134,6 +135,15 @@ line.
   down is likely to need. A browser whose decoder can't cut MP3s this way
   decodes the sprites whole. `scripts/qb-audio/fp/slices.mjs` compares every
   clip decoded alone with the whole sprite.
+- First Person has its own recorded field, crowd and weather in
+  `qb/fp/audio/` (sources in `CREDITS.md` there, built by
+  `scripts/qb-audio/fp/bank/`). `bank.js` loads the two sprites after the
+  first call's clips and decodes crowd reactions as needed. `director.js`
+  reads each play off the simulation and keeps its cues for the replay,
+  `field.js` and `space.js` place them around the listener, `crowd.js` runs
+  the beds and reactions and `ambience.js` the weather. `stage.js` joins them
+  to the game. `wireSound`'s `ownsPlay` option hands it the play; until a
+  sprite is in, or if one fails, the shared sounds stand in.
 
 `?audiolog` prints each cue to the console; `window.fpAudio.log` keeps the
 latest. `PUPPETEER=<path to puppeteer-core> node scripts/qb-audio/fp/bench.mjs`
