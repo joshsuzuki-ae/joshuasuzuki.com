@@ -4,7 +4,7 @@ import { h, icon, button, link, mark, over, chip, stats, teamTag, legend, scroll
 import { cue } from "./bridge.js";
 import { press, spoken, copyButton, shareBox } from "./parts.js";
 import { focusOn, reveal } from "./nav.js";
-import { dailyFinal, history, matchup, playGrade, plural, toneOf, tier, downWords, spotWords, situationCount } from "./model.js";
+import { dailyFinal, finalActs, history, matchup, playGrade, plural, toneOf, tier, downWords, spotWords, situationCount } from "./model.js";
 import { BANDS, TIER_LABEL, tierOf } from "../../../js/sim/grading.js";
 import { dailyNumber } from "../../../js/sim/game.js";
 import { outcomeOf, reasonOf, breakdownOf, tidy } from "../hud/result-model.js";
@@ -381,7 +381,20 @@ function dateKeyOf(f, game, info) {
   return dayAt(k) !== null && f.over === `Daily No. ${dailyNumber(k)}` ? k : null;
 }
 
-export function dailyFinalScreen(f, { again, menu, href, share, info = null, situations = null }) {
+// The end screen's actions. `next`: { number, go } for a newer day's Daily.
+function actionsFor({ again, menu, href, situations }, next) {
+  const how = {
+    daily: { glyph: "play", sound: "start", go: next && next.go },
+    situations: { glyph: "flag", cls: "dsum-onward", go: () => situations(), title: `${situationCount} real finishes to play` },
+    again: { glyph: "restart", sound: "start", go: again },
+    menu: { sound: "back", go: menu },
+  };
+  const acts = finalActs({ next: next ? next.number : null, situations: !!situations });
+  const buttons = acts.map(({ id, label, lead }) => button({ label, nav: id, ...how[id], ...(lead ? { kind: "primary", hint: "Space" } : {}) }));
+  return { buttons: [...buttons, link({ label: "Main game", href, kind: "ghost" })], first: buttons[0], go: how[acts[0].id].go };
+}
+
+export function dailyFinalScreen(f, { again, menu, href, share, info = null, situations = null, next = null }) {
   const game = gameOf(f, info);
   const look = dayLook(f);
   const near = closeness(f);
@@ -432,10 +445,9 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
   const lead = div("dsum-lead", side, shareView(f, share, copy, out));
   const main = div("dsum-body", lead, board);
 
-  const againBtn = button({ label: "Play it again", kind: "primary", nav: "again", glyph: "restart", sound: "start", hint: "Space", go: again });
-  const onward = situations ? button({ label: "Situations", nav: "situations", glyph: "flag", cls: "dsum-onward", go: () => situations(), title: `${situationCount} real finishes to play` }) : null;
-  const acts = [againBtn, onward, button({ label: "Menu", nav: "menu", sound: "back", go: menu }), link({ label: "Main game", href, kind: "ghost" })].filter(Boolean);
-  const foot = h("footer", { class: "qm-final-foot dsum-foot" }, h("div", { class: "qm-acts", "data-nav-list": "x" }, acts), legend([["✥", "Move"], pressable.length ? ["Enter", "Snap details"] : null, ["Esc", "Menu"]]));
+  let acts = actionsFor({ again, menu, href, situations }, next);
+  const bar = h("div", { class: "qm-acts", "data-nav-list": "x", "data-many": next ? "" : null }, acts.buttons);
+  const foot = h("footer", { class: "qm-final-foot dsum-foot" }, bar, legend([["✥", "Move"], pressable.length ? ["Enter", "Snap details"] : null, ["Esc", "Menu"]]));
 
   const el = h(
     "section",
@@ -471,8 +483,16 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
     guard: 450,
     still: true,
     box,
-    first: () => againBtn,
-    go: again,
+    first: () => acts.first,
+    go: () => acts.go(),
+    // The day turned while this screen was up.
+    offer(later) {
+      const had = bar.contains(document.activeElement);
+      acts = actionsFor({ again, menu, href, situations }, later);
+      bar.toggleAttribute("data-many", !!later);
+      bar.replaceChildren(...acts.buttons);
+      if (had) focusOn(acts.first, { scroll: false });
+    },
     back: () => (cue("back"), menu()),
     shown(back2) {
       if (back2) el.setAttribute("data-settled", "");
@@ -483,7 +503,7 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
     keys(ev, code, focus) {
       if (focus && focus.tagName === "TEXTAREA") {
         if (code === "Tab") return false;
-        if (code === "ArrowDown") return go(ev, againBtn);
+        if (code === "ArrowDown") return go(ev, acts.first);
         return true;
       }
       const up = code === "ArrowUp";
@@ -503,7 +523,7 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
         return go(ev, stacked ? pressable[pressable.length - 1] || copy : entry() || copy);
       }
       if (focus === copy) {
-        if (down) return below ? roll(ev, code) : go(ev, stacked && pressable.length ? pressable[0] : againBtn);
+        if (down) return below ? roll(ev, code) : go(ev, stacked && pressable.length ? pressable[0] : acts.first);
         if (code === "ArrowRight" && !stacked && pressable.length) return go(ev, entry());
         const pick = picks && picks.getClientRects().length ? picks.querySelector("button") : null;
         if (up && pick) return go(ev, pick);
@@ -525,7 +545,7 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
       }
       const i = pressable.indexOf(focus);
       if (i < 0) return false;
-      if (down && i === pressable.length - 1) return go(ev, againBtn);
+      if (down && i === pressable.length - 1) return go(ev, acts.first);
       if (up && i === 0) return stacked ? go(ev, copy) : (ev.preventDefault(), true);
       if (code === "ArrowLeft" && !stacked) return go(ev, copy);
       if (code === "ArrowRight" && !stacked) return (ev.preventDefault(), true);

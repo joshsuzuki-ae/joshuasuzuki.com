@@ -1072,7 +1072,7 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app, flow\) \|\| snapIsKept\(flow\) \? flow\.doSnap\(\) : undefined;/);
   assert.match(main, /bench\.wait <= 0 && keyIsHere\(app, flow\)\) \{\s*flow\.doSnap\(\);/);
   assert.ok(!/keyIsHere\(app\)/.test(main), "every question about the key asks the flow too");
-  assert.match(main, /if \(!verdictsIn\) \{\s*showLoading\("Building today's five…"\);\s*await Promise\.race\(\[verdictsRead, new Promise\(\(r\) => setTimeout\(r, VERDICTS_WAIT_MS\)\)\]\);\s*\}\s*return flow\.newGame\(\{ gameOptions: \{ snapOptions \}, firstSnap: firstSnapFor\(verdicts, dateKey, flow\.currentBook\(\), snapOptions\) \}\)/, "the page reads the verdicts before it starts a game (behind the loading box, with a cap), and hands a replacement drawn under the game's own options to the flow");
+  assert.match(main, /if \(!verdictsIn\) \{\s*showLoading\("Building today's five…"\);\s*await Promise\.race\(\[verdictsRead, new Promise\(\(r\) => setTimeout\(r, VERDICTS_WAIT_MS\)\)\]\);\s*\}\s*return flow\.newGame\(\{ dateKey: day, gameOptions: \{ snapOptions \}, firstSnap: firstSnapFor\(verdicts, day, flow\.currentBook\(\), snapOptions\) \}\)/, "the page reads the verdicts before it starts a game (behind the loading box, with a cap), and hands a replacement drawn under the game's own options to the flow");
   // Every call at the line goes through the flow, which keys it: first person makes no key of its own.
   assert.ok(!/\bcommand\(s, \{ type: "(kill|audible|maxProtect|hardCount|dummy)"/.test(main), "no call at the line made past the flow");
   assert.ok(!/oracle\.analyze\(/.test(main), "and no key asked for here");
@@ -2073,7 +2073,7 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
 
   // 1. Unified controls retire the split keys/mouse scheme while keeping clean modal keyboard badges & click/hold throwing.
   assert.doesNotMatch(mainSrc, /function mouseScheme|const mouseScheme|const scheme =/, "Split keys/mouse scheme is retired");
-  assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
+  assert.match(mainSrc, /"Menu", kbd\("Space"\)/, "Daily summary's leading button shows Space");
   assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
   assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
   assert.match(mainSrc, /btn\("Throw away", null, \(\) => throwAwaySoon\(\)\)/, "Live Throw away micro-button exists");
@@ -2089,7 +2089,7 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   // 4. S1: visible loading indicator from frame 0, workers warmed on landing, no blank flash between stages, no 404 on unshipped dates.
   assert.match(html, /<div class="overlay" data-overlay>\s*<div class="tv">\s*<div class="tv-third tv-loading" role="status">[\s\S]*?<p class="tv-wait">Setting the field…<\/p>/, "Static HTML shows Setting the field from frame 0");
   assert.match(mainSrc, /flow\.warmKeys\(\);\s*flow\.buildDaily\(dateKey\);/, "warmDaily warms both the keys and daily workers");
-  assert.match(mainSrc, /const weather = rollWeather\(createRng\(`daily:\$\{dateKey\}`\)\);/, "Preview uses today's dateKey and weather so Play does not repaint the field");
+  assert.match(mainSrc, /const weather = rollWeather\(createRng\(`daily:\$\{day\}`\)\);/, "Preview uses today's dateKey and weather so Play does not repaint the field");
   assert.match(mainSrc, /if \(!game\.options\.snapOptions \|\| \(game\.keyed && game\.keyed\[game\.index\]\)\) closeOverlay\(\);/, "Unshipped date keeps loading overlay up until keySlot finishes");
   assert.match(mainSrc, /if \(verdicts && !verdicts\.dates\.has\(day\)\) return null;/, "Unshipped date skips 404 fetch for missing first-snaps file");
   assert.match(mainSrc, /if \(picture && !clock\.manual && !stageReady\(\)\) \{[\s\S]*pendingCloseOverlay = true;/, "Shipped and unshipped dates keep the loading overlay up until the first full frame with players ready is drawn");

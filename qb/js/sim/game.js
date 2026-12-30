@@ -135,6 +135,7 @@ export function dailyNumber(key) {
 
 // QB1 has one mode: the Daily Five, the same five situations for everyone
 // who picked the same playbook that day.
+export const DAILY_DRAW = 2;
 export function createGame(mode, knobs, options = {}) {
   const seedKey = `daily:${options.dateKey || todayKey()}`;
   const rng = createRng(seedKey);
