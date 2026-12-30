@@ -9,6 +9,7 @@ import { bankAt, M, dye, blend, grey } from "./parts.js";
 import { sideSpan, lowerBowl } from "./common.js";
 import { backdrop } from "./backdrop.js";
 import { signUV, ribbonRun } from "./signs.js";
+import { spline } from "./forms.js";
 
 export const sceneryKind = "palms";
 
@@ -64,6 +65,7 @@ const CEIL = [[0.5, 0.36, 0.24], K.soffit];
 const GRAPH = [[0.04, 0.042, 0.05], K.paint];
 const HEDGE = [[0.08, 0.14, 0.04], K.hedge];
 const SOFT = { cast: false };
+const AISLE = grey(0.06, 0.03);
 
 // ---- Shape helpers ---------------------------------------------------------
 
@@ -126,15 +128,19 @@ const REF = 40, QLEN = runAt(0, PERIMETER, REF), QUART = QLEN / 4;
 const LEGQ = [];
 LEGS.reduce((q, L) => { const g = L.c ? 1 + REF / 24 : 1; LEGQ.push({ t: L.t, q, l: L.len, g }); return q + L.len * g; }, 0);
 const qOf = (t) => {
-  const w = ((t % PERIMETER) + PERIMETER) % PERIMETER;
-  let L = LEGQ[7];
-  for (const l of LEGQ) if (w < l.t + l.l) { L = l; break; }
+  const w = t >= 0 && t < PERIMETER ? t : ((t % PERIMETER) + PERIMETER) % PERIMETER;
+  let i = w < LEGQ[4].t ? 0 : 4;
+  if (w >= LEGQ[i + 2].t) i += 2;
+  if (w >= LEGQ[i + 1].t) i++;
+  const L = LEGQ[i];
   return L.q + (w - L.t) * L.g - 50;
 };
 const tOfQ = (q) => {
   const w = (((q + 50) % QLEN) + QLEN) % QLEN;
-  let L = LEGQ[7];
-  for (const l of LEGQ) if (w < l.q + l.l * l.g) { L = l; break; }
+  let i = w < LEGQ[4].q ? 0 : 4;
+  if (w >= LEGQ[i + 2].q) i += 2;
+  if (w >= LEGQ[i + 1].q) i++;
+  const L = LEGQ[i];
   return L.t + (w - L.q) / L.g;
 };
 // 0 at the middle of a long side, 1 at the middle of an end.
@@ -167,39 +173,44 @@ const next = (S, key, start = 0) => {
 // Seats on a raked surface up to rowsAt(t), which changes smoothly; the
 // surface is cut along that line and a wall there hides the cut.
 function flowDeck(S, K0, t0, t1, { rows, rowsAt = () => rows, w = 15, pitch = 0.62, tone, club }) {
-  const { B, P } = S, { D, Z, rise } = K0;
+  const { B, P } = S, { D, Z, rise, run } = K0;
   const R = (t) => clamp(rowsAt(t), 1.5, rows);
   const dm = D((t0 + t1) / 2, rows / 2);
   const ns = Math.max(1, Math.round(runAt(t0, t1, dm) / w)), cs = cuts(t0, t1, ns);
   const secs = [];
-  const foot = (t, r) => at(t, D(t, r), Z(t, r) - rise * 0.6);
+  const foot = (c, r) => at(c.t, c.d + r * run, c.z + (r - 0.6) * rise);
   for (let s = 0; s < ns; s++) {
     const a = cs[s], b = cs[s + 1], m = (a + b) / 2, id = next(S, "sec", 5000);
     const dmid = D(m, rows / 2), ga = tU(qU(a) + 0.5), gb = tU(qU(b) - 0.5);
     const sec = { a, b, m, k: s, n: ns, id };
     secs.push(sec);
-    const isClub = club && club(sec), col = isClub ? P.clubSeat : (tone && tone(sec)) || P.seat;
+    const isClub = club && club(sec), col0 = isClub ? P.clubSeat : (tone && tone(sec)) || P.seat;
     const ts = cuts(ga, gb, Math.max(2, Math.ceil(runAt(a, b, dmid) / 5)));
+    // Each column of the deck: its front and how many rows it holds.
+    const col = (t) => ({ t, d: D(t, 0), z: Z(t, 0), r: R(t) });
+    const mid = ts.map(col), left = [col(a), mid[0]], right = [mid[mid.length - 1], col(b)];
     let rmax = 0;
-    for (const t of [a, ...ts, b]) { rmax = Math.max(rmax, R(t)); }
-    const slope = (tt, ra, rb) => {
-      const lo = tt.map((t) => foot(t, Math.min(ra, R(t)))), hi = tt.map((t) => foot(t, Math.min(rb, R(t))));
+    for (const c of [left[0], ...mid, right[1]]) rmax = Math.max(rmax, c.r);
+    const slope = (cc, ra, rb) => {
+      const lo = cc.map((c) => foot(c, Math.min(ra, c.r))), hi = cc.map((c) => foot(c, Math.min(rb, c.r)));
       let u = 0; const us = lo.map((p, i) => (i ? (u += dist(p, lo[i - 1])) : 0));
-      B.sheet([lo, hi], UP, { uv: (j, i) => [us[i], Math.min(j ? rb : ra, R(tt[i]))] });
+      B.sheet([lo, hi], UP, { uv: (j, i) => [us[i], Math.min(j ? rb : ra, cc[i].r)] });
     };
     for (let r = 0; r < rmax; r += 6) {
       const r1 = Math.min(rmax, r + 6);
-      B.use(col, K.seat); slope(ts, r, r1);
-      B.use(grey(0.06, 0.03), K.floor);
-      slope([a, ga], r, r1); slope([gb, b], r, r1);
+      B.use(col0, K.seat); slope(mid, r, r1);
+      B.use(AISLE, K.floor);
+      slope(left, r, r1); slope(right, r, r1);
     }
+    // Seats read the deck's shape from a table across the section.
+    const qa = qU(ga), qb = qU(gb), N = 12, tab = range(N, (u) => col(tU(mix(qa, qb, u)))), cm = col(m);
     for (let r = 0; r < rmax; r++) {
-      const len = runAt(ga, gb, D(m, r)), n = Math.floor(len / (isClub ? pitch * 1.15 : pitch));
-      const qa = qU(ga), qb = qU(gb);
+      const len = runAt(ga, gb, cm.d + r * run), n = Math.floor(len / (isClub ? pitch * 1.15 : pitch));
       for (let k = 0; k < n; k++) {
-        const t = tU(mix(qa, qb, (k + 0.5) / n));
-        if (R(t) < r + 0.9) continue;
-        const z = Z(t, r), p = at(t, D(t, r + 0.6), z);
+        const f = ((k + 0.5) / n) * N, i = Math.min(N - 1, Math.floor(f)), u = f - i, c0 = tab[i], c1 = tab[i + 1];
+        if (c0.r + (c1.r - c0.r) * u < r + 0.9) continue;
+        const t = c0.t + (c1.t - c0.t) * u, z = c0.z + (c1.z - c0.z) * u + r * rise;
+        const p = at(t, c0.d + (c1.d - c0.d) * u + (r + 0.6) * run, z);
         const st = { x: p[0], y: p[1], z, yaw: normalAt(t) + PI, sky: 1, section: id, upper: true, row: r };
         if (isClub) st.club = true;
         S.seats.push(st);
@@ -234,7 +245,7 @@ function cardRun(C, pts, z0, z1, uv, e, loc) {
 }
 
 // Ribbon boards along a flowing front.
-function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95, plain } = {}) {
+function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95 } = {}) {
   const dm = dF((t0 + t1) / 2);
   const run = (a, b, C, uv, e) => {
     const ts = stations(a, b, dm, 4).reverse();
@@ -255,7 +266,6 @@ function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95, plain } = {
     parts.forEach(({ share, uv }, i) => {
       const e = i ? tU(q) : b; q -= share * (qb - qa);
       const s = i + 1 < parts.length ? tU(q) : a;
-      if (plain && plain(s, e, dF, zf, h)) return;
       run(s, e, S.signs, uv, S.ex(M.ribbon, gain, S.rnd()));
     });
   };
@@ -532,11 +542,42 @@ function shellPanel(S, F, path, len, sg, zt, zb, { deep = 3, back = SILVER } = {
   return { on, fill, card, cell, edge, xy, nrm };
 }
 
+// A sculpted band through points [x, z, y] in a frame's elevation, with
+// the same section as the halo. `k(u)` scales its width along the way.
+function sweepF(S, F, pts, { w = 1.5, d = 1.2, mats, k = () => 1, n = 6, flip = 1 }) {
+  const path = n ? spline(pts, n) : pts, N = path.length;
+  loft(S, path.map(([x, z, y], i) => {
+    const a = path[Math.max(0, i - 1)], b = path[Math.min(N - 1, i + 1)];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = ((b[1] - a[1]) / l) * flip, nz = (-(b[0] - a[0]) / l) * flip;
+    const s = k(i / (N - 1)), P2 = (r, o) => F.P(x + nx * r * w * s, y + o * d * (0.35 + 0.65 * s), z + nz * r * w * s);
+    return [P2(-0.35, -1), P2(0.35, -1), P2(1, -0.5), P2(1, 0.5), P2(0.35, 1), P2(-0.35, 1), P2(-1, 0.5), P2(-1, -0.5)];
+  }), mats);
+}
+
+// A round emblem in a frame's elevation: a lit rim round a disc that
+// carries three stacked chevrons.
+function emblem(S, F, x, z, y, r, { glow, trimS, trim2S }) {
+  const { B, use, P } = S, n = 28;
+  const ring = (s, o) => range(n, (u) => F.P(x + Math.cos(u * TAU) * r * s, y + o, z + Math.sin(u * TAU) * r * s));
+  use([P.trimD[0], K.paint, { glow: 0.3 }]); B.poly(ring(1, 0.3).slice(0, n), F.H(0, -1));
+  use(SILVER); B.poly(ring(1, 2.2).slice(0, n), F.H(0, 1));
+  B.sheet([ring(1, 0.3), ring(1, 2.2)], (j, i) => F.H(Math.cos((i / n) * TAU), 0, Math.sin((i / n) * TAU)));
+  loft(S, range(n * 1.5, (u) => {
+    const a = u * TAU, c = Math.cos(a), s = Math.sin(a), P2 = (q, o) => F.P(x + c * (r + q * r * 0.17), y + o, z + s * (r + q * r * 0.17));
+    return [P2(-0.35, -1), P2(0.35, -1), P2(1, -0.5), P2(1, 0.8), P2(0.35, 1.6), P2(-0.35, 1.6), P2(-1, 0.8), P2(-1, -0.5)];
+  }), [glow, PEARL, PEARL, trimS, PEARL, PEARL, trimS, trimS], { caps: false });
+  for (let i = 0; i < 3; i++) {
+    const o = (i - 1) * r * 0.42, w = r * (i === 1 ? 0.62 : 0.5), h = r * 0.2, lift = r * 0.3;
+    use(i === 1 ? glow : trim2S);
+    for (const sg of [-1, 1]) F.slab([[x, z + o + lift], [x + sg * w, z + o], [x + sg * w, z + o - h], [x, z + o + lift - h]], y - 0.4, y + 0.3);
+  }
+}
+
 function buildBoard(S, end, zFloor, glow, J) {
-  const { B, use, P } = S;
+  const { use, P } = S;
   const R = S.mainScreen(end, { lip: 0.7, body: GRAPH, thick: 4 });
   const F = R.F, ki = end > 0 ? 0 : 1;
-  const trimS = [P.trim[0], K.paint, { rough: 0.35 }];
+  const trimS = [P.trim[0], K.paint, { rough: 0.35 }], trim2S = [P.trim2[0], K.paint, { rough: 0.35 }];
   const frameM = [glow, trimS, PEARL, PEARL, PEARL, CHAMP, GRAPH];
 
   // Crest over the screen.
@@ -556,7 +597,14 @@ function buildBoard(S, end, zFloor, glow, J) {
       return [[0.7, -0.25], [0.8 - w * 0.8, 0], [0.8 - w, h * 0.6], [0.8 - w * 0.5, h * 1.3], [4, h * 1.4], [7.4, h * 0.6], [7, -0.6]].map(([y, dz]) => F.P(x, y, z + dir * dz));
     }), frameM);
   }
+  (end > 0 ? haloSurround : wingSurround)(S, F, { TOP, BOT, zFloor, glow, trimS, trim2S, frameM });
+  podium(S, end > 0 ? NORTH : SOUTH, zFloor, glow, J);
+  return R;
+}
 
+// North: a lens-shaped board inside a ring of light, crowned by a round emblem.
+function haloSurround(S, F, { TOP, BOT, zFloor, glow, trimS, trim2S, frameM }) {
+  const { B, use, P } = S;
   // Wings: curved shells set behind the core, sweeping toward the field
   // and rolling away at their tips.
   const WL = 22.6, path = planPath(20.5, 2.0, WL, (a) => -0.42 * smooth(0, 4, a) + 1.25 * smooth(12, WL, a));
@@ -568,11 +616,11 @@ function buildBoard(S, end, zFloor, glow, J) {
     const W = shellPanel(S, F, path, WL, sg, wt, wb, { deep: (a) => mix(4.5, 1.6, kw(a)) });
     const a0 = 1.9, wh = 18, a1 = a0 + wh * 0.6, wz = 29.6;
     W.fill(0, a0, wb, wt);
-    W.cell(a0, a1, wz, wz + wh, signUV("wing", ki * 2 + (sg > 0 ? 1 : 0)));
+    W.cell(a0, a1, wz, wz + wh, signUV("wing", sg > 0 ? 1 : 0));
     W.fill(a1, a1 + 0.8, wb, wt);
     // Outer bay: a banner lit like a screen.
     const b0 = a1 + 0.8, bh = 10.8, b1 = b0 + bh / 2, bz = 39.6 - bh / 2;
-    W.cell(b0, b1, bz, bz + bh, signUV("banner", (ki * 2 + (sg > 0 ? 1 : 0)) % 3), M.video, 0.85);
+    W.cell(b0, b1, bz, bz + bh, signUV("banner", sg > 0 ? 1 : 0), M.video, 0.85);
     W.fill(b1, b1 + 0.6, wb, wt);
     W.fill(b1 + 0.6, b1 + 1.1, wb, wt, glow);
     W.fill(b1 + 1.1, WL, wb, wt, [P.trim[0], K.fins]);
@@ -583,30 +631,93 @@ function buildBoard(S, end, zFloor, glow, J) {
     B.tube(bez(W.on(7, -2.5, zFloor), W.on(7, -3, 24), W.on(10, -2, wb(10) + 1), 5), (u) => 1.0 - 0.4 * u, 8);
   }
 
-  // Hoods: a pearl brow close over the crest and a second, wider shell behind.
-  const hoodZ = (x) => TOP + 0.4 + 2.6 * (1 - (x / 30) ** 2);
-  canopyF(S, F, { half: 30, y0: -3.4, y1: 9, zf: hoodZ, th: 1.7, lip: glow, sweep: 5, tilt: 0.8 });
-  const hood2 = (x) => TOP - 2 + 11 * (1 - (x / 36) ** 2);
-  canopyF(S, F, { half: 36, y0: 2.5, y1: 10, zf: hood2, th: 1.8, m: trimS, under: CHAMP, lip: glow, sweep: 3 });
-  // Slender posts carry the second hood.
+  // A pearl brow close over the crest.
+  const hoodZ = (x) => TOP + 0.5 + 0.8 * (1 - (x / 30) ** 2);
+  canopyF(S, F, { half: 30, y0: -2.2, y1: 8, zf: hoodZ, th: 1.2, lip: glow, sweep: 4, tilt: 0.4 });
   use(BONE);
-  for (const x of [-18, -9, 0, 9, 18]) F.bar([x, 6, TOP], [x, 6, hood2(x)], 0.3, 5);
   for (const x of [-14, 0, 14]) F.bar([x, 4, TOP], [x, 4, hoodZ(x)], 0.45, 6);
 
   // The halo: a ring of light round the whole board, bent in plan to
   // follow the bowl so that it stands clear of the seats.
-  const H = { rx: 49, rz: 27, cz: 44, y: 10.5, bend: 0.004 };
+  const H = { rx: 49, rz: 29.5, cz: 45.5, y: 10.5, bend: 0.004 };
   nimbus(S, F, { ...H, a0: -1.05, a1: PI + 1.05, w: 2.0, d: 1.6, mats: [glow, PEARL, PEARL, trimS, PEARL, PEARL, CHAMP, trimS] });
-  nimbus(S, F, { rx: 45, rz: 23.2, cz: 43.8, y: 9.5, bend: 0.004, a0: -0.75, a1: PI + 0.75, w: 0.6, d: 0.8, mats: [glow, glow, trimS, trimS, trimS, trimS, trimS, glow], taper: true });
+  const I = { rx: 45, rz: 26, cz: 45.3, y: 9.5, bend: 0.004 };
+  nimbus(S, F, { ...I, a0: -0.75, a1: PI + 0.75, w: 0.6, d: 0.8, mats: [glow, glow, trimS, trimS, trimS, trimS, trimS, glow], taper: true });
+
+  // The crown: a round emblem standing over the brow, with broad swept
+  // blades reaching from it to the ring.
+  const ez = TOP + 9.4, ey = 2.6, er = 5.8;
+  emblem(S, F, 0, ez, ey, er, { glow, trimS, trim2S });
+  use(trimS); F.box(-3, 3, ey + 0.8, ey + 3.5, TOP - 0.5, ez, { bot: false });
+  const inner = (sg, a) => { const x = I.rx * 0.99 * Math.cos(a); return [sg * x, I.cz + I.rz * 0.99 * Math.sin(a), I.y - I.bend * x * x - 1.0]; };
+  for (const sg of [-1, 1]) {
+    [[0.45, 1.12, 1.7, -1.2], [-0.35, 0.86, 1.9, -2.2]].forEach(([e0, a, w, sag], i) => {
+      const p0 = [sg * (er - 0.5) * Math.cos(e0), ez + (er - 0.5) * Math.sin(e0), ey + 1.6];
+      const p2 = inner(sg, a);
+      const p1 = [mix(p0[0], p2[0], 0.45), mix(p0[1], p2[1], 0.45) + sag, mix(p0[2], p2[2], 0.5)];
+      const m = i ? trim2S : PEARL;
+      sweepF(S, F, [p0, p1, p2], { w, d: 0.9, n: 7, flip: sg, mats: [glow, m, m, trimS, m, m, trimS, trimS], k: (u) => Math.max(0.1, Math.sin(PI * (0.15 + 0.85 * u)) ** 0.7) });
+    });
+  }
   // Spokes tying the halo to the body.
   use(BONE);
-  for (const sg of [-1, 1]) for (const a of [0.6, 1.0, 1.32]) {
+  for (const sg of [-1, 1]) for (const a of [0.55, 0.95]) {
     const aa = sg > 0 ? a : PI - a, x = H.rx * Math.cos(aa), z = H.cz + H.rz * Math.sin(aa);
     B.bar(F.P(sg * 16, 7, 44), F.P(x, H.y - H.bend * x * x + 0.5, z), 0.3, 5);
   }
+}
 
-  podium(S, end > 0 ? NORTH : SOUTH, zFloor, glow, J);
-  return R;
+// South: a gateway. Two tall pylons flank the screen and flare apart
+// over it, cradling a second screen, while swept wings spread outward
+// and upward from their feet.
+function wingSurround(S, F, { TOP, BOT, zFloor, glow, trimS, trim2S, frameM }) {
+  const { B, use, P } = S;
+  const ringM = [glow, PEARL, PEARL, trimS, PEARL, PEARL, CHAMP, trimS];
+  const ring2 = [glow, trim2S, trim2S, trimS, trimS, trimS, trimS, trimS];
+  const taper = (u) => (0.75 + 0.45 * Math.sin(Math.min(1, u * 1.15) * PI)) * (1 - 0.93 * smooth(0.6, 1, u));
+  const leaf = (u) => Math.max(0.07, Math.sin(u * PI) ** 0.75);
+
+  // The second screen over the crest, held in a cradle that springs
+  // from the pylons.
+  const hh = 10.5, hw = hh * 2, hz = TOP + 4.2;
+  const A = S.housing(F, 0, 1.5, 6, hz, hh, [[hw, S.sign(F, "hero", 1, M.video, 0.95)]], { lip: 0.6, deep: 0.3, body: GRAPH });
+  use([P.trim[0], K.lattice, { extra: 0.5 }]); F.slab([[-9, TOP - 0.5], [9, TOP - 0.5], [hw / 2, A.z0 + 0.4], [-hw / 2, A.z0 + 0.4]], 3.2, 5.6, { rear: true });
+  sweepF(S, F, [[-23, TOP + 0.5, 3.4], [-12, A.z0 - 0.6, 2.2], [0, A.z0 - 1.0, 2.0], [12, A.z0 - 0.6, 2.2], [23, TOP + 0.5, 3.4]], { w: 1.0, d: 1.4, mats: ringM, k: (u) => 1.3 - 0.5 * Math.sin(u * PI) });
+  sweepF(S, F, [[-hw / 2 - 3, A.z1 - 2.5, 3.6], [-hw / 2, A.z1 + 1.0, 3.0], [0, A.z1 + 2.2, 2.8], [hw / 2, A.z1 + 1.0, 3.0], [hw / 2 + 3, A.z1 - 2.5, 3.6]], { w: 1.1, d: 1.4, mats: ringM, flip: -1, k: (u) => 0.25 + 0.95 * Math.sin(u * PI) });
+  use(BONE);
+  for (const sg of [-1, 1]) F.bar([sg * (hw / 2), 4, hz + hh * 0.5], [sg * 22.5, 3.5, hz + hh * 0.3], 0.35, 5);
+
+  const WL = 22, path = planPath(25.5, 3.5, WL, (a) => -0.38 - 0.25 * smooth(12, WL, a));
+  const kw = (a) => clamp(a / WL);
+  const wb = (a) => BOT + 4 + 2.5 * kw(a) + 14 * Math.pow(clamp((a - 16.5) / 5.5), 1.5);
+  const wt = (a) => mix(46.5, 49, kw(a));
+  for (const sg of [-1, 1]) {
+    const X = (pts) => pts.map(([x, z, y]) => [sg * x, z, y]);
+    // Pylon.
+    sweepF(S, F, X([[19, zFloor, 5], [22.5, 27, 3.5], [23.8, 38, 2.5], [23.2, 50, 2.5], [21.5, 60, 3], [24, 69, 4], [30, 77, 5]]), { w: 2.1, d: 2.2, mats: ringM, flip: sg, k: (u) => (0.8 + 0.4 * Math.sin(u * PI)) * (1 - 0.93 * smooth(0.72, 1, u)) });
+    sweepF(S, F, X([[25.5, 47, 6], [25.5, 58, 6], [29, 66, 6.5], [36, 72, 7]]), { w: 1.1, d: 1.1, mats: ring2, flip: sg, k: leaf });
+
+    // Wing.
+    const W = shellPanel(S, F, path, WL, sg, wt, wb, { deep: (a) => mix(4, 1.2, kw(a)) });
+    const a0 = 1.2, mh = 10.4, a1 = a0 + mh * 1.5, mz = 35.4, rh = (mh * 1.5) / 16, rz = mz - 0.5 - rh;
+    W.fill(0, a0, wb, wt);
+    W.card(a0, a1, mz, mz + mh, signUV("mural", sg > 0 ? 1 : 0), M.video, 0.95);
+    W.fill(a0, a1, mz + mh, wt);
+    W.card(a0, a1, rz, rz + rh, signUV("ribbon", sg > 0 ? 7 : 2), M.ribbon, 0.95);
+    W.fill(a0, a1, rz + rh, mz);
+    W.fill(a0, a1, wb, rz, [P.trim[0], K.fins]);
+    W.fill(a1, a1 + 0.6, wb, wt);
+    W.fill(a1 + 0.6, a1 + 1.2, wb, wt, glow);
+    W.fill(a1 + 1.2, WL, wb, wt, [P.trim[0], K.lattice, { extra: 0.6 }]);
+    const size = (a) => [mix(0.9, 0.4, kw(a)), mix(0.9, 0.45, kw(a))];
+    W.edge(wt, 1, size, frameM); W.edge(wb, -1, size, frameM);
+
+    // Blades sweeping out under the wing and up past its tip.
+    sweepF(S, F, X([[22, 25.5, 6], [32, 28.5, 3], [42, 33.5, -1.5], [50, 43, -5], [54, 55, -6.5], [55, 66, -7]]), { w: 2.1, d: 1.6, mats: ringM, k: taper, flip: sg });
+    sweepF(S, F, X([[34, 27.5, 6], [45, 32.5, 1.5], [53.5, 42, -2.5], [58, 54, -4]]), { w: 1.2, d: 1.0, mats: ring2, k: leaf, flip: sg });
+    use(RIB);
+    B.tube(bez(W.on(2, -2.5, zFloor), W.on(3, -3, 26), W.on(9, -2, wb(9) + 1), 5), (u) => 1.0 - 0.4 * u, 8);
+  }
 }
 
 // An upright elliptical ring in a frame, bent in plan. Its section runs
@@ -624,26 +735,26 @@ function nimbus(S, F, { rx, rz, cz, y, bend = 0, a0, a1, w, d, mats, taper = fal
 }
 
 // The base under the board. It carries on the line of the middle deck,
-// curving back under the screen, and holds the live strip well above
+// easing back in front of the screen, and holds the live strip well above
 // the plaza so that the rail in front never hides it.
 // `J` gives the deck's front where the two meet: { cut, d, zt, zb, lo }.
 function podium(S, c, z0, glow, J) {
   const { B, use, P } = S;
   const q0 = qOf(c), T = (f) => tOfQ(q0 + f);
   const k = (f) => smooth(J.cut, J.cut - 16, Math.abs(f));
-  const D = (f) => mix(J.d, 33.2 + 0.6 * (1 - (f / J.cut) ** 2), k(f));
+  const D = (f) => mix(J.d, 29.6 + 0.8 * (1 - (f / J.cut) ** 2), k(f));
   const sh = 3.0, sw = sh * 8, top = 25.9;
   const zT = (f) => mix(J.zt, top, k(f)), zB = (f) => mix(J.zb, top - 0.4 - sh - 0.2, k(f));
-  const zL = (f) => mix(J.lo, zB(f) - 1.3, k(f));
+  const zL = (f) => mix(J.lo, zB(f) - 0.75, k(f));
   const run = (a, b, step = 2) => range(Math.max(1, Math.ceil((b - a) / step)), (u) => mix(a, b, u));
   const pt = (f, o, z) => at(T(f), D(f) + o, z);
   const strip = (fs, f0, f1, m, hint = "in") => { use(m); band(S, fs.map(T), (t, i) => [D(fs[i]) + f0(fs[i])[0], f0(fs[i])[1]], (t, i) => [D(fs[i]) + f1(fs[i])[0], f1(fs[i])[1]], hint); };
   const wall = (fs, za, zb, m, o = 0) => strip(fs, (f) => [o, za(f)], (f) => [o, zb(f)], m);
-  const card = (C, fs, za, zb, uv, e, loc) => {
+  const card = (C, fs, za, zb, uv, e, loc, o = 0) => {
     const r = [...fs].reverse();
     for (let i = 0; i + 1 < r.length; i++) {
       const a = r[i], b = r[i + 1], s0 = (r[0] - a) / (r[0] - r[r.length - 1]), s1 = (r[0] - b) / (r[0] - r[r.length - 1]);
-      C.quad(pt(a, 0, za(a)), pt(b, 0, za(b)), pt(b, 0, zb(b)), pt(a, 0, zb(a)), [mix(uv[0], uv[2], s0), uv[1], mix(uv[0], uv[2], s1), uv[3]], e, loc || [s0 * sw, 0, s1 * sw, sh]);
+      C.quad(pt(a, o, za(a)), pt(b, o, za(b)), pt(b, o, zb(b)), pt(a, o, zb(a)), [mix(uv[0], uv[2], s0), uv[1], mix(uv[0], uv[2], s1), uv[3]], e, loc || [s0 * sw, 0, s1 * sw, sh]);
     }
   };
   const all = run(-J.cut, J.cut), mid = run(-sw / 2, sw / 2, 3);
@@ -659,23 +770,72 @@ function podium(S, c, z0, glow, J) {
     const g0 = sw / 2 + 0.8, g1 = J.cut - 1.2, n = 3;
     for (let i = 0; i < n; i++) {
       const a = mix(g0, g1, i / n), b = mix(g0, g1, (i + 1) / n), fs = seg(a, b), w = b - a, h = ib((a + b) / 2) - ia((a + b) / 2);
-      card(S.glass, fs, ia, ib, [0, 0, w, h], [w, h, S.rnd() * 50, 0], [1, 0, 1, 0]);
+      if (i === 0) {
+        // A lit word beside the score.
+        const kk = next(S, "rib") + (c === SOUTH ? 2 : 0), uv = ribbonRun(1 / 3, () => kk)[0].uv, hh = (w * 3) / 16, m = (ia(a) + ib(a)) / 2;
+        card(S.signs, fs, () => m - hh / 2, () => m + hh / 2, uv, S.ex(M.ribbon, 1, S.rnd()));
+        const tm = [P.trim[0], K.paint, { glow: 0.4 }];
+        wall(fs, ia, () => m - hh / 2, tm); wall(fs, () => m + hh / 2, ib, tm);
+      } else card(S.glass, fs, ia, ib, [0, 0, w, h], [w, h, S.rnd() * 50, 0], [1, 0, 1, 0]);
       use(CHAMP_S); B.bar(pt(sg * a, -0.2, ia(a)), pt(sg * a, -0.2, ib(a)), 0.22, 5);
     }
     use(CHAMP_S); B.bar(pt(sg * g1, -0.2, ia(g1)), pt(sg * g1, -0.2, ib(g1)), 0.22, 5);
     wall(seg(g1, J.cut), ia, ib, GRAPH);
   }
-  // Chin and a recessed wall under it.
-  const nose = (f) => -0.25 - 0.3 * k(f);
+  // A slim chin, so that the club front under it shows from the field.
+  const nose = (f) => -0.25 - 0.2 * k(f);
   strip(all, (f) => [-0.25, zB(f) - 0.3], (f) => [0, zB(f)], glow, "inup");
   strip(all, (f) => [nose(f), mix(zB(f) - 0.3, zL(f), 0.4)], (f) => [-0.25, zB(f) - 0.3], PEARL);
   strip(all, (f) => [0.8, zL(f)], (f) => [nose(f), mix(zB(f) - 0.3, zL(f), 0.4)], PEARL, "indown");
-  strip(all, (f) => [1.8, zL(f) - 0.1], (f) => [0.8, zL(f)], PEARL, DOWN);
-  wall(all, () => z0, (f) => zL(f), [P.trimD[0], K.fins], 1.6);
+  strip(all, (f) => [1.8, zL(f) - 0.1], (f) => [0.8, zL(f)], CEIL, DOWN);
+  clubFront(S, { c, z0, cut: J.cut, zL, pt, run, strip, wall, card, T, rail: J.rail });
   // Top, running back to close under the board.
   strip(all, (f) => [0, zT(f)], (f) => [0.7, zT(f)], PEARL, UP);
   use(P.floor); band(S, all.map(T), (t, i) => [D(all[i]) + 0.7, zT(all[i])], () => [J.back, top - 0.3], UP);
   use(SILVER); S.T.rear(T(-J.cut), T(J.cut), J.back, z0, top - 0.3);
+}
+
+// The front of the club under the podium: lit words and chevrons, warm
+// glass and planted bays between pearl piers, with fans in front.
+function clubFront(S, { c, z0, cut, zL, pt, run, wall, card, T, rail }) {
+  const { B, use, P } = S, south = c === SOUTH;
+  const O = 0.7, head = (f) => zL(f) + 0.1, foot = () => z0, sill = () => z0 + 0.7;
+  const trimS = [P.trim[0], K.paint, { rough: 0.4, glow: 0.35 }], hot = [P.trim2[0], K.paint, { rough: 0.4, glow: 0.3 }];
+  const leaf = [[0.13, 0.25, 0.06], K.hedge, { glow: 0.3 }];
+  const glass = (a, b) => {
+    const fs = run(a, b, 2.5), w = b - a, h = zL((a + b) / 2) - sill();
+    wall(fs, foot, sill, hot, O);
+    // The pane shows the upper part of a taller room, where the lights are.
+    card(S.glass, fs, sill, head, [0, 0.5, w, h + 0.5], [w, h + 0.5, 7 + S.rnd() * 60, 0], [1, 0, 1, 0], O);
+  };
+  // `n` copies of a lit panel `h` tall, held high in the bay.
+  const lit = (a, b, h, uv, n = 1) => {
+    const fs = run(a, b, 2.5), z1 = Math.min(zL(a), zL(b)) - 0.3, e = S.ex(M.ribbon, 1.0, S.rnd());
+    for (let i = 0; i < n; i++) card(S.signs, run(mix(a, b, i / n), mix(a, b, (i + 1) / n), 2.5), () => z1 - h, () => z1, uv, e, null, O);
+    wall(fs, foot, () => z1 - h, trimS, O); wall(fs, () => z1, head, trimS, O);
+  };
+  const words = (a, b, n, i) => lit(a, b, ((b - a) * 3) / (16 * n), ribbonRun(n / 3, () => i)[0].uv);
+  const chev = (a, b) => {
+    const n = Math.max(1, Math.round((b - a) / 7.5)), k = (16 * 216) / 1019;
+    lit(a, b, (b - a) / n / k, signUV("ribbon", 7, 21.5 / 1019, 237.5 / 1019), n);
+  };
+  const green = (a, b) => { const fs = run(a, b, 2.5); wall(fs, foot, sill, PEARL, O); wall(fs, sill, head, leaf, O); };
+  const pier = (a, b) => {
+    wall([a, b], foot, head, GRAPH, O);
+    const m = (a + b) / 2;
+    use(PEARL); B.bar(pt(m, O - 0.3, z0), pt(m, O - 0.3, zL(m) + 0.1), 0.42, 6);
+  };
+
+  const mid = south ? 11 : 11.5;
+  if (south) chev(-mid, mid); else words(-mid, mid, 2, 0);
+  const lay = south ? [[glass, 6.5], [(a, b) => words(a, b, 1, 3), 10.5], [green, 0]] : [[glass, 6.5], [chev, 7.5], [glass, 0]];
+  for (const sg of [-1, 1]) {
+    let f = mid;
+    const take = (w) => { const s = sg > 0 ? [f, f + w] : [-f - w, -f]; f += w; return s; };
+    for (const [bay, w] of lay) { pier(...take(1)); bay(...take(w || cut - f)); }
+  }
+  // Fans in loose groups along the rail, clear of the words.
+  for (const [a, b] of south ? [[-19, -12.5], [12.5, 19]] : [[-19.5, -13], [13, 19.5], [-34, -29], [29, 34]]) S.standArc(T(a), T(b), rail, rail + 1.6, z0, { gap: 1.2, rows: 2, upper: true });
 }
 
 // ---- The venue -------------------------------------------------------------------
@@ -708,20 +868,25 @@ export function* build(S, v) {
   const sd = 37.5, zs = zc + 1.4, z3 = zs + 4.2, m2 = sd + 4;
   const zu0 = z3 + 2.6;
   const fall = (t) => smooth(130, 50, fe(t)), hide = (t) => smooth(72, 26, fe(t));
+  // The front runs level wherever it carries ribbons, then sweeps down
+  // behind the boards. LEVEL fits six whole ribbons to each side.
+  const LEVEL = QUART - 96, dive = (t) => smooth(LEVEL, 24, fe(t));
   const UR = rake({
     d0: (t) => 35 + 5 * fall(t) + 13 * hide(t),
-    z0: (t) => zu0 + 0.8 * smooth(0.3, 0, e(t)) - 1.5 * fall(t) - 8 * hide(t),
+    z0: (t) => zu0 + 0.5 - 10.5 * dive(t),
     rise: 0.7, run: 0.9,
   });
-  const uRows = (t) => 22 - 6 * smooth(140, 50, fe(t)) - 13 * smooth(84, 28, fe(t));
+  const uRows = (t) => 22 - 8 * smooth(140, 56, fe(t)) - 11 * smooth(84, 28, fe(t));
 
+  // Where the front sweeps down it wears a lit fascia in place of words.
   const plain = (a, b, dF, zf, h) => {
-    if (fe((a + b) / 2) > 56) return false;
     const ts = stations(a, b, 45, 3);
-    use(GRAPH); band(S, ts, (t) => [dF(t), zf(t)], (t) => [dF(t), zf(t) + h * 0.3], "in");
-    use(glow); band(S, ts, (t) => [dF(t), zf(t) + h * 0.3], (t) => [dF(t), zf(t) + h * 0.55], "in");
-    use(fins); band(S, ts, (t) => [dF(t), zf(t) + h * 0.55], (t) => [dF(t), zf(t) + h], "in");
-    return true;
+    const swell = (t) => 0.5 + 0.5 * Math.cos((fe(t) - LEVEL) * 0.22);
+    const l0 = (t) => zf(t) + h * (0.12 + 0.3 * swell(t)), l1 = (t) => l0(t) + h * 0.4;
+    const lit = [P.trim[0], K.paint, { rough: 0.4, glow: 0.5 }];
+    use(lit); band(S, ts, (t) => [dF(t), zf(t)], (t) => [dF(t), l0(t)], "in");
+    use(glow); band(S, ts, (t) => [dF(t), l0(t)], (t) => [dF(t), l1(t)], "in");
+    use(lit); band(S, ts, (t) => [dF(t), l1(t)], (t) => [dF(t), zf(t) + h], "in");
   };
   yield;
   const U = flowDeck(S, UR, EAST, EAST + PERIMETER, { rows: 22, rowsAt: uRows, w: 16, tone: (s) => (s.k % 2 ? P.seat2 : null) });
@@ -729,7 +894,10 @@ export function* build(S, v) {
   const umeet = (t) => Math.max(m2, U.D(t, 0) + 3.5);
   const UF = deckFront(S, U, {
     meet: umeet, base: (t) => mix(z3, z1, smooth(SCUT, SCUT - 20, fe(t))), swell: (t) => wave(t, PI), lineM: P.trim, h: 2.0, drop: 1.4, under: false,
-    ribbon: (fd, z0, h) => flowRibbon(S, EAST, EAST + PERIMETER, fd, z0, h, { gain: 0.85, plain, pick: (i) => [2, 0, 6, 3, 9, 7, 1, 8][i % 8] }),
+    ribbon: (fd, z0, h) => {
+      for (const c of [EAST, WEST]) flowRibbon(S, ...sideCut(c, LEVEL), fd, z0, h, { gain: 0.85, pick: (i) => [2, 0, 6, 3, 9, 7, 1, 8][i % 8] });
+      for (const c of [NORTH, SOUTH]) plain(...endCut(c, LEVEL), fd, z0, h);
+    },
   });
 
   let J;
@@ -740,7 +908,7 @@ export function* build(S, v) {
     use(P.floor); T.deck(a, b, cD, meet, z2);
     const C = flowDeck(S, CR, a, b, { rows: 9, rowsAt: cRows, w: 14, club: (s) => e(s.m) < 0.28, tone: (s) => (s.k % 2 ? P.seat2 : null) });
     const CF = deckFront(S, C, { meet, base: z2, swell: (t) => wave(t) * (1 - tip(t)), lineM: glow, h: 2.2, ribbon: (fd, z0, h) => flowRibbon(S, a, b, fd, z0, h, { game: c }) });
-    J = { cut: CUT, d: CF.fd(a), zt: CF.zt(a), zb: CF.zb(a), lo: CF.low(a), back: 46 };
+    J = { cut: CUT, d: CF.fd(a), zt: CF.zt(a), zb: CF.zb(a), lo: CF.low(a), back: 46, rail: cD - 0.8 };
     for (const [t, dir] of [[a, -1], [b, 1]]) deckCheek(S, C, CF, t, dir, { foot: z1, back: umeet(t) + 0.5 });
     const cB = (t) => [C.D(t, C.R(t)), C.Z(t, C.R(t)) - 0.4];
 
