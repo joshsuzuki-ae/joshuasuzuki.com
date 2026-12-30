@@ -249,6 +249,35 @@ test("leaving an earlier day's Daily says it can't be resumed", async () => {
   assert.throws(() => leaveAsk(g, "nope", { dateKey: NEXT }));
 });
 
+test("leaving a replay of an earlier day's Daily says the finished result is safe", async () => {
+  const { leaveAsk, isReplay } = await load("fp/js/menus/model.js");
+  const done = { done: true, grade: 71.2 };
+  const prefs = { daily: { [DAY]: done } };
+  assert.equal(isReplay(daily(0), prefs), true, "known before the first snap");
+  assert.equal(isReplay(daily(1, DAY, { kept: done }), {}), true);
+  assert.equal(isReplay(daily(1), { daily: { [DAY]: { done: false } } }), false);
+  assert.equal(isReplay(daily(1, NEXT), prefs), false);
+  assert.equal(isReplay(daily(1, DAY, { mode: "situation" }), prefs), false);
+  assert.equal(isReplay(null, prefs), false);
+  for (const what of ["quit", "main", "switch"]) {
+    for (const n of [0, 1, 3]) {
+      for (const more of [{}, { pending: true }, { filmed: true }]) {
+        const q = leaveAsk(daily(n), what, { dateKey: NEXT, to: "x", replay: true, ...more });
+        assert.equal(q.danger, false, what);
+        assert.match(q.say, /practice replay/);
+        assert.match(q.say, /Daily No\. 22 is safe/);
+        assert.doesNotMatch(q.say, /won't count|saved|Resume/);
+        assert.equal(q.title, leaveAsk(daily(n), what, { dateKey: NEXT, to: "x" }).title);
+      }
+    }
+  }
+  assert.match(leaveAsk(daily(1, DAY, { kept: done }), "quit", { dateKey: NEXT }).say, /is safe/);
+  assert.deepEqual(leaveAsk(daily(1), "quit", { dateKey: DAY, replay: true }), leaveAsk(daily(1), "quit", { dateKey: DAY }));
+  assert.throws(() => leaveAsk(daily(1), "nope", { dateKey: NEXT, replay: true }));
+  const calls = read("fp/js/menus/index.js").match(/leaveAsk\([^\n]*/g);
+  assert.ok(calls.length && calls.every((c) => c.includes("isReplay(")), "every way out knows about replays");
+});
+
 test("the end screen leads on, and keeps the replay beside it", async () => {
   const { finalActs } = await load("fp/js/menus/model.js");
   const ids = (o) => finalActs(o).map((a) => a.id);

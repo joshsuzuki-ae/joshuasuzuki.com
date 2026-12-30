@@ -200,19 +200,20 @@ function snapTile({ label, down, ball, los, togo, us, them, clock = "", call, cl
 }
 
 const bookCache = new Map();
-function bookOf(id) {
+function bookOf(id, pool) {
   if (!id) return null;
-  if (!bookCache.has(id)) bookCache.set(id, safe(() => bookCard(id)));
-  return bookCache.get(id);
+  const k = `${pool}:${id}`;
+  if (!bookCache.has(k)) bookCache.set(k, safe(() => bookCard(id, pool)));
+  return bookCache.get(k);
 }
 
-function bookTile(id) {
-  const b = bookOf(id);
+function bookTile(id, pool) {
+  const b = bookOf(id, pool);
   if (!b) return null;
   return h(
     "div",
     { class: "pz-tile pz-book", vars: wearVars(b.look) },
-    h("div", { class: "pz-book-head" }, h("div", {}, eyebrow("Playbook"), h("b", { text: b.name }), h("small", { text: `${b.style} · ${plural(b.plays.length, "play")}` })), h("div", { class: "pz-art pz-book-art" }, playArt(id, 0))),
+    h("div", { class: "pz-book-head" }, h("div", {}, eyebrow("Playbook"), h("b", { text: b.name }), h("small", { text: `${b.style} · ${plural(b.plays.length, "play")}` })), h("div", { class: "pz-art pz-book-art" }, playArt(id, 0, b.pool))),
     h("p", { class: "pz-say", text: b.say }),
     h("dl", { class: "pz-tends" }, tendenciesOf(b).map((t) => h("div", {}, h("dt", { text: t.label }), h("dd", { text: t.text }))))
   );
@@ -311,7 +312,7 @@ function dailyNow(g, x) {
       h("div", { class: "pz-head" }, h("div", { class: "pz-head-words" }, h("div", { class: "pz-kicker" }, over(g.over, "qm-over-hot"), x.kept ? chip("Replay") : null), h("h2", { class: "qm-title", text: g.title })), marks),
       m ? matchupBanner(m) : null,
       h("p", { class: "pz-ask" }, icon("trophy"), h("span", { text: x.kept ? `${x.kept} This run is for practice.` : "Five snaps, the same for everyone on your playbook today. Read the defense and earn a grade on every throw. Your first finished five is the day's result." })),
-      h("div", { class: "pz-cols" }, now, bookTile(g.bookId)),
+      h("div", { class: "pz-cols" }, now, bookTile(g.bookId, g.pool)),
     ];
   }
 

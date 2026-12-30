@@ -8,7 +8,7 @@ import { createShell, firstInput } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
-import { mainGameHref, matchup, dailyState, history, bookCard, situationCard, situationCount, featuredFor, gameState, leaveAsk, pastDay, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
+import { mainGameHref, matchup, dailyState, history, bookCard, poolFor, situationCard, situationCount, featuredFor, gameState, leaveAsk, pastDay, isReplay, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
 import { situations } from "./parts.js";
 import { createBackdrop } from "./backdrop-view.js";
 import { integrate } from "./integration.js";
@@ -198,7 +198,7 @@ export function createMenus(host) {
     const was = live();
     const { pending, filmed } = was ? settle(was) : { pending: false, filmed: false };
     if (was && !live()) return host.result();
-    const q = leaveAsk(was, what, { dateKey: roll(), pending, filmed, ...more });
+    const q = leaveAsk(was, what, { dateKey: roll(), pending, filmed, replay: isReplay(was, prefs), ...more });
     ask(q && { ...q, what, game: was, pending }, () => {
       if (!was || was.mode !== "daily") return yes();
       host.settle();
@@ -286,7 +286,7 @@ export function createMenus(host) {
     if (!g && ev.detail && shell.has("pause") && shell.fresh(600)) return ev.preventDefault();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const { pending, filmed } = settle(g);
-    const q = leaveAsk(g, "main", { dateKey: roll(), pending, filmed });
+    const q = leaveAsk(g, "main", { dateKey: roll(), pending, filmed, replay: isReplay(g, prefs) });
     if (!q) return;
     ev.preventDefault();
     ask({ ...q, what: "main", game: g, pending }, () => {
@@ -390,7 +390,7 @@ export function createMenus(host) {
       lead,
       state: st,
       match: today(),
-      book: bookCard(host.book()),
+      book: bookCard(host.book(), poolFor(day)),
       past,
       count: situationCount,
       featured: pick,
@@ -499,6 +499,8 @@ export function createMenus(host) {
         info: info(),
         open: (what, arg) => api.open(what, arg),
         current: g ? g.options.playbook : host.book(),
+        // The plays of the game this was opened over, as its pause menu counts them.
+        pool: poolFor(dateKey, held()),
         pick: pickBook,
         back,
         kicker: kicker(),

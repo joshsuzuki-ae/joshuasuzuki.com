@@ -27,6 +27,17 @@ async function world() {
   return { B, G, createRng, CENTER_X, PLAYBOOKS, PLAYBOOK_ORDER, snap };
 }
 
+test("the stand-in draws from the same list of plays the scene is picked from", async () => {
+  const { B, CENTER_X, PLAYBOOKS, PLAYBOOK_ORDER } = await world();
+  const { bookPlays } = await load("fp/js/menus/model.js");
+  const view = fs.readFileSync(path.join(ROOT, "qb/fp/js/menus/backdrop-view.js"), "utf8");
+  const pool = (view.match(/bookDiagram\(book, i, "(\w+)"\)/) || [])[1];
+  for (const book of PLAYBOOK_ORDER) {
+    const spot = B.backdropSpot({ dateKey: "2026-12-29", book, centerX: CENTER_X });
+    assert.equal(bookPlays(book, pool)[spot.play], PLAYBOOKS[book].plays[spot.play], book);
+  }
+});
+
 test("the backdrop's scene is fixed for a day and playbook and changes across both", async () => {
   const { B, CENTER_X, PLAYBOOKS, PLAYBOOK_ORDER, snap } = await world();
   const args = { dateKey: "2026-12-29", book: "mccarthy", centerX: CENTER_X };

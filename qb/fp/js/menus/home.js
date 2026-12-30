@@ -268,7 +268,7 @@ function playbookTile(ctx) {
     "qm-tile st-card st-book",
     () => ctx.open("playbook"),
     { vars: wearVars(b.look), "aria-label": `Playbook: ${b.name}. Change playbook` },
-    h("span", { class: "st-art", "aria-hidden": "true" }, playArt(b.id, 0)),
+    h("span", { class: "st-art", "aria-hidden": "true" }, playArt(b.id, 0, b.pool)),
     h("span", { class: "st-book-words" }, head("book", "Playbook"), h("b", { class: "st-name", text: b.name }), h("span", { class: "st-sub", text: `${b.style} · ${plural(b.plays.length, "play")}` })),
     h("span", { class: "st-go" }, icon("next"))
   );

@@ -7,6 +7,8 @@ import { CENTER_X, downLabel } from "../../../js/sim/field.js";
 import { clockText, clockRegime } from "../../../js/sim/series.js";
 import { passerRating, bandOf, playText, dayCeiling, tierOf } from "../../../js/sim/grading.js";
 import { dailyNumber, gameGrade } from "../../../js/sim/game.js";
+import { dailyPlays, dailyPackage } from "../../../js/sim/daily-plays.js";
+import { hasDailyPlan } from "../../../js/sim/daily-plan.js";
 import { TEAMS, PLAYBOOK_TEAMS, teamByCode } from "../../../js/render/teams.js";
 import { ALL, GROUPS, byId, teamLook } from "../situation-words.js";
 import { gfxFlag } from "../../../js/gameday/gfx-gate.js";
@@ -194,12 +196,29 @@ export function history(prefs, dateKey, most = 5) {
 const KIND = { quick: "Quick game", dropback: "Dropback", pa: "Play action", screen: "Screen", rpo: "RPO", run: "Run", trick: "Trick play" };
 const pct = (v) => `${Math.round(v * 100)}%`;
 
-export function bookCard(id) {
+// A book has two lists of plays: "daily", the wider one the Daily calls from,
+// and "book", the book's own, which Situations and the Dailies from before
+// the planned draw call from.
+export function poolFor(dateKey = null, g = null) {
+  if (g && g.mode === "situation") return "book";
+  const day = (g && g.options && g.options.dateKey) || dateKey;
+  return !day || PLAYBOOK_ORDER.some((id) => hasDailyPlan(day, id)) ? "daily" : "book";
+}
+export function bookPlays(id, pool = "daily") {
+  const b = PLAYBOOKS[id];
+  if (!b) return [];
+  return (pool === "daily" && dailyPlays(id)) || b.plays;
+}
+const callName = (id, p, pool) =>
+  pool === "daily" && dailyPlays(id) ? dailyPackage(id, { concept: p.concept, formation: p.formations[0] }).play.name : fitPlayName(p.name, { formation: p.formations[0], motion: p.motion || null });
+
+export function bookCard(id, pool = "daily") {
   const b = PLAYBOOKS[id];
   const team = TEAMS[PLAYBOOK_TEAMS[id]] || { label: "", primary: b.colors.primary, secondary: b.colors.secondary };
   const t = b.tendencies;
   return {
     id,
+    pool,
     name: b.displayName,
     short: b.displayName.replace(/-style$/, ""),
     style: b.qbStyle,
@@ -212,17 +231,17 @@ export function bookCard(id) {
       { label: "Motion", value: t.motion, text: pct(t.motion) },
     ],
     personnel: Object.entries(b.personnelWeights || {}).sort((x, y) => y[1] - x[1]).map(([k]) => k),
-    plays: b.plays.map((p, i) => ({ i, name: fitPlayName(p.name, { formation: p.formations[0], motion: p.motion || null }), kind: KIND[p.type] || p.type, type: p.type, formation: formationWord(id, p.formations[0]) })),
+    plays: bookPlays(id, pool).map((p, i) => ({ i, name: callName(id, p, pool), kind: KIND[p.type] || p.type, type: p.type, formation: formationWord(id, p.formations[0]) })),
   };
 }
-export const bookCards = () => PLAYBOOK_ORDER.map(bookCard);
+export const bookCards = (pool = "daily") => PLAYBOOK_ORDER.map((id) => bookCard(id, pool));
 
 // One play of a book drawn from above, in yards from the ball: x across, y downfield.
 export const DIAGRAM = { half: 24, back: 9, ahead: 21 };
 // The routes and the outlet as the game calls them (game.js snapSetup).
 export const bookRoutes = (concept, form) => calledRoutes(concept, form, { protection: CONCEPTS[concept].checkRelease ? "check" : null });
-export function bookDiagram(id, i = 0) {
-  const p = PLAYBOOKS[id].plays[i];
+export function bookDiagram(id, i = 0, pool = "daily") {
+  const p = bookPlays(id, pool)[i];
   const form = p.formations[0];
   const c = CONCEPTS[p.concept];
   const los = 40;
@@ -375,7 +394,7 @@ export function needLive(sit, s, goingForTwo = false) {
 // situation play that its clock has yet to take off.
 export function gameState(g, theme, dateKey, elapsed = null) {
   const book = PLAYBOOKS[g.options && g.options.playbook];
-  const base = { book: book ? book.displayName : "", bookId: book ? book.id : null, match: matchup(theme, g.weather), snaps: g.snaps.map(snapRow), stats: statLine(g.stats), played: g.snaps.length };
+  const base = { book: book ? book.displayName : "", bookId: book ? book.id : null, pool: poolFor(dateKey, g), match: matchup(theme, g.weather), snaps: g.snaps.map(snapRow), stats: statLine(g.stats), played: g.snaps.length };
   if (g.mode === "situation") {
     const card = situationCard(g.situation.id);
     const sg = g.sitGame || {};
@@ -450,13 +469,22 @@ export function finalActs({ next = null, situations = true } = {}) {
   return ids.map((id) => ({ ...acts[id], lead: id === lead }));
 }
 
+// Whether `g` replays a Daily whose result is already in. (The game itself
+// learns that only with its first snap.)
+export function isReplay(g, prefs) {
+  if (!g || g.mode !== "daily" || g.over) return false;
+  const day = g.options && g.options.dateKey;
+  const saved = prefs && prefs.daily && day ? prefs.daily[day] : null;
+  return !!g.kept || !!(saved && saved.done);
+}
+
 // The same question for a Daily whose day is over: leaving ends it for good.
-function pastAsk(g, what, { name, to, pending, lost }) {
+function pastAsk(g, what, { name, to, pending, lost, replay }) {
   const n = g.snaps.length;
   const no = `Daily No. ${dailyNumber(g.options.dateKey)}`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
-  const gone = `A new day has started, so you can't come back to ${no} if you leave. ${n ? `${n === 1 ? "Your first snap" : `Your ${n} snaps`} won't count.` : "You haven't finished a snap yet."}${pending ? " The snap being graded won't count either." : ""}`;
-  const risk = !!n || pending;
+  const gone = replay ? `Leaving ends this practice replay. Your finished result for ${no} is safe.` : `A new day has started, so you can't come back to ${no} if you leave. ${n ? `${n === 1 ? "Your first snap" : `Your ${n} snaps`} won't count.` : "You haven't finished a snap yet."}${pending ? " The snap being graded won't count either." : ""}`;
+  const risk = !replay && (!!n || pending);
   switch (what) {
     case "restart":
       return ask(`Restart ${no}?`, lost, "Restart");
@@ -476,7 +504,8 @@ function pastAsk(g, what, { name, to, pending, lost }) {
 // What is asked before `what` ends the game in progress, or null when nothing
 // would be lost. `what`: "restart", "quit", "switch", "book", "main".
 // `filmed`: one more snap is over and will count as he leaves.
-export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = false, filmed = false } = {}) {
+// `replay`: the day's result is already in (isReplay).
+export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = false, filmed = false, replay = false } = {}) {
   if (!g || g.over) return null;
   if (filmed && g.mode === "daily") g = { ...g, index: g.index + 1, snaps: [...g.snaps, { result: {}, grade: {} }] };
   const sit = g.mode === "situation";
@@ -485,7 +514,7 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
   const lost = sit ? "Your progress in this situation will be lost." : n ? (n === 1 ? "Your first snap will be cleared." : `The ${plural(n, "snap")} you've played will be cleared.`) : "The snap in progress will be dropped.";
   const kept = n === 1 ? "Your first snap is" : `Your ${n} snaps are`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
-  if (pastDay(g, dateKey)) return pastAsk(g, what, { name, to, pending, lost });
+  if (pastDay(g, dateKey)) return pastAsk(g, what, { name, to, pending, lost, replay: replay || !!g.kept });
   if (pending && !sit && (what === "quit" || what === "main" || what === "switch")) {
     const wait = `This snap is still being graded and won't count if you leave now.${n ? ` The ${n === 1 ? "snap" : plural(n, "snap")} before it ${n === 1 ? "is" : "are"} saved.` : ""}`;
     if (what === "quit") return ask("Quit to the main menu?", wait, "Quit to menu");
