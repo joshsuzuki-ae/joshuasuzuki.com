@@ -744,11 +744,17 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
       ring.hidden = true;
       if (shared) shared.invalidate();
     },
-    reset() {
+    reset(resized = false) {
       anchor = null;
       kept = null;
-      scene = "";
       margins = null;
+      // A card that stays up through a resize isn't drawn again, so it keeps
+      // its scene and looks for its place afresh.
+      if (resized && copy) {
+        settle = 0.6;
+        yields = true;
+        stale = true;
+      } else scene = "";
     },
   };
 }
