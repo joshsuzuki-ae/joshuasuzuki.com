@@ -7,7 +7,8 @@ import os, copy, json, argparse
 import numpy as np, cv2
 from scipy.spatial import cKDTree
 from pack import *
-from arm import fit_arm, arm_maps, grow, wrist_weights, tuck_socks
+from arm import fit_arm, arm_maps, grow, widen, wrist_weights, tuck_socks
+import fingers, hooks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEGACY = os.environ.get('LEGACY', os.path.join(HERE, '../../qb/gfx/render/assets/characters'))
@@ -185,28 +186,18 @@ def old_extremities(S3, fit, body, skip=()):
     return src
 
 
-def load_hands(path, fit, seat=True):
+def load_hands(path, fit):
     """New hands, gloves and cleats. First-person hands need only their full mesh."""
-    src = Src(path, 'ends-' + fit); src.seat = {}
-    holds = src.ex.get('holds', {})
-    for p in src.prims:
-        if re.match('(fp)?(hand|glove)_', p['part']): p['D'] = wrist_weights(p['P'], p['D'], p['part'][-1])
-        if seat and re.match('(fp)?(hand|glove)_', p['part']):
-            # Holds authored with the hand moved off the ball keep the wrist straight.
-            M = dict(p['morphs'])
-            for k, h in holds.items():
-                if k in M and 'hand_move' in h and 'fit_' in k:
-                    to = k.replace('fit_', '_')
-                    if fit == 'heavy' and to.startswith('eyes'): continue
-                    M[to] = M[k]; src.seat[to] = [round(v, 4) for v in h['hand_move']]
-            p['morphs'] = M
-            if any('fit_' in k and k in M for k in holds): p['seat'] = seat_weight(p['P'], not p['part'].startswith('glove'))
-        if p['part'].startswith('fphand'):
-            p['mid'] = p['far'] = p['I'][:0]
-            p['morphs'] = {k: v for k, v in p['morphs'].items() if not k.startswith(('grip_', 'tuck_'))}
-        elif any(q['part'] == 'fp' + p['part'] for q in src.prims): p['morphs'] = {k: v for k, v in p['morphs'].items() if not k.startswith('eyes_')}
-        if p['part'] == 'glove_r': p['morphs'] = {k: v for k, v in p['morphs'].items() if not k.startswith('eyes_')}
-        if fit == 'heavy': p['morphs'] = {k: v for k, v in p['morphs'].items() if not k.startswith('eyes_')}
+    src = Src(path, 'ends-' + fit); src.rigged = False
+    hands = [p for p in src.prims if re.match('(fp)?(hand|glove)_[lr]$', p['part'])]
+    W = [fingers.weights(p['P'], fit, p['part'][-1]) for p in hands]
+    # Hands built on the reference mannequins get finger bones.
+    src.rigged = bool(hands) and all(d < 0.8 for _, d in W)
+    if hands and not src.rigged: print(f'  ! {path}: hands do not match the finger rig and stay rigid')
+    for p, (w, _) in zip(hands, W):
+        p['D'] = wrist_weights(p['P'], p['D'], p['part'][-1]); p['morphs'] = {}
+        if src.rigged: p['fing'] = w; p['seat'] = seat_weight(p['P'], not p['part'].startswith('glove'))
+        if p['part'].startswith('fphand'): p['mid'] = p['far'] = p['I'][:0]
     # One map serves both pairs of hands where they were painted alike.
     base = lambda m: src.mats[m].get('pbrMetallicRoughness', {}).get('baseColorTexture', {}).get('index')
     if 'skin@fp' in src.mats and 'skin' in src.mats and base('skin') is not None and base('skin@fp') is not None:
@@ -283,13 +274,18 @@ def fill_collar(head, parts, fit):
 
 
 # ------------------------------------------------------------------ new parts
+def where(root, rel):
+    return hooks.chain('path', f'{root}/{rel}', rel)
+
+
 def load_faces(root):
-    fs = json.load(open(f'{root}/faces/faces/faces.json'))
+    at = where(root, 'faces/faces/faces.json'); here = os.path.dirname(at)
+    fs = json.load(open(at))
     if isinstance(fs, dict): fs = fs['faces']
     for f in fs:
         for k in ('albedo', 'normal', 'orm', 'hairmask'):
-            if f.get(k): f[k] = f'{root}/faces/faces/{f[k]}'
-    return fs
+            if f.get(k): f[k] = os.path.join(here, f[k])
+    return hooks.chain('faces', fs)
 
 
 def main():
@@ -300,9 +296,11 @@ def main():
     ap.add_argument('--drop', default='mouthguard', help='parts to leave out'); ap.add_argument('--face', type=int, default=448)
     ap.add_argument('--body', type=int, default=1344); ap.add_argument('--helmet', type=int, default=832)
     ap.add_argument('--qa', type=int, default=86); ap.add_argument('--qb', type=int, default=84)
-    ap.add_argument('--scale', type=float, default=1.0); ap.add_argument('--no-seat', action='store_true', help='keep hands on their bones when holding the ball')
+    ap.add_argument('--scale', type=float, default=1.0)
     ap.add_argument('--most', type=int, default=3712, help='tallest atlas; 3712 rows hold about 97 MB')
+    ap.add_argument('--bscale', type=float, default=0.5)
     A = ap.parse_args()
+    hooks.call('args', A)
     drop = set(filter(None, A.drop.split(',')))
     keep = lambda src: setattr(src, 'prims', [p for p in src.prims if p['part'] not in drop and not (not A.hair and p['part'].startswith('hair'))]) or src
 
@@ -312,7 +310,7 @@ def main():
     for src in S3.values():
         k = [p for p in src.prims if p['mat'] == 'skin'][0]
         skin_uvs.append((k['UV'], np.concatenate([k[l][np.abs(k['P'][k[l]].mean(1)[:, 0]) > 0.27] for l in ('I', 'mid', 'far')])))
-    heads = {f: keep(Src(f'{A.parts}/faces/head_{f}.glb', 'head-' + f)) for f in ('lean', 'heavy')}
+    heads = {f: keep(Src(where(A.parts, f'faces/head_{f}.glb'), 'head-' + f)) for f in ('lean', 'heavy')}
     hp = heads['lean'].prims[0]; face_uvs = [(hp['UV'], np.concatenate([hp[l] for l in ('I', 'mid', 'far') if hp.get(l) is not None]))]
 
     def add_head(src, prefix, fit):
@@ -321,10 +319,10 @@ def main():
                opts=dict(share={3: 'eyes'}, gear_share='hair', face_uvs=face_uvs, outside=True, arms=False, all_faces=faces))
         return [dict(name=f['name'], tones=f['tones'], morph=i, at=pk.shared['faces'][faces.index(f)], **({'hair': f['hair']} if 'hair' in f else {})) for i, f in enumerate(mine)]
 
-    ends = {}; seats = {}
+    ends = {}; grips = {}
     def hands_of(fit):
-        hf = f'{A.parts}/{A.hands}/hands_{fit}.glb'
-        if fit not in ends: ends[fit] = keep(load_hands(hf, fit, not A.no_seat)) if A.hands and os.path.exists(hf) else None
+        hf = where(A.parts, f'{A.hands}/hands_{fit}.glb')
+        if fit not in ends: ends[fit] = keep(load_hands(hf, fit)) if A.hands and os.path.exists(hf) else None
         return ends[fit]
 
     def add_ends(fit, ext=None):
@@ -332,23 +330,30 @@ def main():
         if src is None: return set()
         if ('ends-' + fit) not in done:
             if ext: src.prims = [grow(p, fit, *ext) if re.match('(fp)?(hand|glove)_', p['part']) else p for p in src.prims]
+            if src.rigged:
+                grown = (lambda P: widen(P, fit, *ext)) if ext and (abs(ext[0] - 1) > 1e-3 or abs(ext[1] - 1) > 1e-3) else None
+                G = fingers.describe(fit, grown); G['surf'] = {}
+                for kind in ('hand', 'glove'):
+                    own = [p for p in src.prims if p['part'] in (kind + '_l', 'fp' + kind + '_l')]
+                    if own:
+                        own = max(own, key=lambda p: len(p['P']))
+                        G['surf'][kind] = fingers.surface(own['P'], own['fing'], fit, 'l', grown)
+                grips['ends-' + fit] = G
             pk.add(src, 'ends-' + fit, size=768, skin=448, opts=dict(skin_sizes={p['part']: 896 for p in src.prims if p['mat'] == 'skin@fp'}))
-            if src.seat: seats['ends-' + fit] = src.seat
             done['ends-' + fit] = 1
         return {p['part'] for p in src.prims}
 
     for f in ('lean', 'heavy'):
-        pk.add(keep(Src(f'{A.parts}/helmet/helmet_{f}.glb', 'helmet-' + f)), 'helmet-' + f, size=A.helmet, opts=dict(outside=True))
+        pk.add(keep(Src(where(A.parts, f'helmet/helmet_{f}.glb'), 'helmet-' + f)), 'helmet-' + f, size=A.helmet, opts=dict(outside=True))
 
     new = {}
-    if A.bodies:
-        for b in ('receiver', 'backer', 'lineman'):
-            p = f'{A.parts}/{A.bodies}/body_{b}.glb'
-            if os.path.exists(p) and (not A.only or b in A.only.split(',')): new[b] = p
+    for b in ('receiver', 'backer', 'lineman'):
+        p = where(A.parts, f'{A.bodies or "bodies"}/body_{b}.glb')
+        if (A.bodies or p != f'{A.parts}/bodies/body_{b}.glb') and os.path.exists(p) and (not A.only or b in A.only.split(',')): new[b] = p
     bodies = {}; done = {}
     for b, path in new.items():
         src = keep(Src(path, b)); fit = src.ex.get('fit', FIT[b])
-        if hands_of(fit) is not None and hands_of(fit).seat:
+        if hands_of(fit) is not None and hands_of(fit).rigged:
             for p in src.prims:
                 if p['mat'].startswith('skin') or p['part'] == 'wristband': p['seat'] = seat_weight(p['P']) * (np.abs(p['P'][:, 0]) > 0.3)
                 if p['mat'].startswith('skin'):
@@ -394,7 +399,9 @@ def main():
         bodies[b] = dict(sets=[b, hn, 'helmet-' + fit, *more], faces=fl, base=base, span=span, cuff=cuff_of(src.prims), taped=b == 'lineman')
 
     rigs = {b: dict(extras=cal[b]['extras'], calibration=cal[b]['calibration']) for b in cal}
-    pk.write(A.out, dict(bodies=bodies, rigs=rigs, pick=pick, seats=seats), width=4096, qa=A.qa, qb=A.qb, scale=A.scale, most=A.most)
+    meta = dict(bodies=bodies, rigs=rigs, pick=pick, grips=grips)
+    hooks.call('extra', pk, meta, A)
+    pk.write(A.out, meta, width=4096, bscale=A.bscale, qa=A.qa, qb=A.qb, scale=A.scale, most=A.most)
 
 
 if __name__ == '__main__': main()
