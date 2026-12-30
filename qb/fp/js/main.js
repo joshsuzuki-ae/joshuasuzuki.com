@@ -51,6 +51,7 @@ import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
+import { withRecording } from "./motion/replay-jumps-mesh.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
@@ -4862,6 +4863,7 @@ function frame(now, paint = true) {
     // Seconds since the last simulation step, as the main game passes it:
     // the world draws the players and the ball that far on, and so does his eye.
     const activeTape = app.replay ? flow.tape : flow.loopTape;
+    withRecording(activeTape, s, app.frames);
     const isReplaying = !!(app.replay || flow.loopTape);
     const ahead = isReplaying ? 0 : flow.lead;
     const k = app.flow && s.phase === "presnap" && !app.sitSnap && !app.sideline ? lineProgress(app.flow) : 1;
