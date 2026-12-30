@@ -61,22 +61,10 @@ export function samples(K, t0, t1, n = 10) {
 }
 const postPts = (wide = 1.5) => [[MID - POSTS.half - wide, POSTS.y, 0], [MID + POSTS.half + wide, POSTS.y, 0], [MID - POSTS.half, POSTS.y, 12.5], [MID + POSTS.half, POSTS.y, 12.5]];
 
-// Lowest point of the far screen in the picture, or null.
-export function footOf(cam, aspect, board) {
-  if (!board || !board.at) return null;
-  const [x, y, z] = board.at;
-  let foot = null;
-  for (const k of [-0.5, 0, 0.5]) {
-    const s = seen(cam, aspect, [x + k * board.w, y, z - board.h / 2]);
-    if (s.d >= 0.3 && (foot === null || s.y > foot)) foot = s.y;
-  }
-  return foot;
-}
-
 // Plans the camera for kick K. base: the resting camera. `plan` is the
 // kick the opening shot is chosen for, the same however it turns out.
 // Returns { at(t, base) -> cam, leave, gone }.
-export function planCamera(K, base, { w = 1280, h = 720, clear = null, board = null, plan = K, hold = 0.7 } = {}) {
+export function planCamera(K, base, { w = 1280, h = 720, clear = null, plan = K, hold = 0.7 } = {}) {
   const aspect = w / Math.max(1, h), box = clearBox(w, h), narrow = aspect < 1;
   const inward = base.x < MID ? 1 : -1;
   const X = (off) => (inward > 0 ? off : FIELD_WIDTH - off);
@@ -115,7 +103,6 @@ export function planCamera(K, base, { w = 1280, h = 720, clear = null, board = n
   const follow = best.need > most;
   // Too wide for one frame: open on the start and follow it in.
   const open = follow ? fit(e, samples(P, 0, P.land * 0.5, 6), aspect, box, lim) : best;
-  keepHigh(open, base, aspect, h, board);
   // A long way home, the camera rides part of it alongside the ball.
   const far = Math.hypot(e[0] - base.x, e[1] - base.y);
   // It stays well behind where the ball comes down.
@@ -166,20 +153,6 @@ function keepIn(cam, p, aspect, box) {
   const x = clamp(s.x, box.l, box.r), y = clamp(s.y, box.t, box.b);
   cam.yaw -= Math.atan((2 * s.x - 1) * t * aspect) - Math.atan((2 * x - 1) * t * aspect);
   cam.pitch -= Math.atan((2 * s.y - 1) * t) - Math.atan((2 * y - 1) * t);
-}
-
-// The page seats its banner under the far screen as the first frame shows
-// it. Tilting down a little keeps the screen no lower than at rest.
-function keepHigh(cam, base, aspect, h, board) {
-  const was = footOf(base, aspect, board);
-  if (was === null) return;
-  const top = Math.max(was, 0.43 - clamp(h * 0.03, 10, 28) / h);
-  for (let i = 0; i < 3; i++) {
-    const f = footOf(cam, aspect, board);
-    if (f === null || f <= top) return;
-    const t = tanOf(cam.fov);
-    cam.pitch -= Math.atan((2 * f - 1) * t) - Math.atan((2 * top - 1) * t);
-  }
 }
 
 // Eases in and out, with a lower top speed than a smoother curve.
