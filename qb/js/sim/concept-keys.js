@@ -1,5 +1,5 @@
 import { CONCEPTS } from "./offense.js";
-import { DT, autoThrowType, leadPoint } from "./engine.js";
+import { DT, autoThrowType, leadPoint, armFor } from "./engine.js";
 import { throwSpeed } from "./ball.js";
 import { hypot } from "./math.js";
 
@@ -144,7 +144,7 @@ function lateTo(state, d, r) {
   const C = leadPoint(state, r, type);
   const dist = hypot(C.x - state.qb.x, C.y - state.qb.y);
   const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
-  return react + reachTime(d, C, react) - dist / throwSpeed(type, dist, state.knobs.arm);
+  return react + reachTime(d, C, react) - dist / throwSpeed(type, dist, state.free ? armFor(state, r, C, type) : state.knobs.arm);
 }
 
 // What the engine itself has him on this tick, where it keeps such a thing,
