@@ -48,12 +48,12 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { installControls, loadControlStyles } from "./controls/api.js";
 import { createGuide } from "./controls/guide.js";
 import { createInput, OVER_UI } from "./controls/input.js";
+import { attachControls } from "./controls/host.js";
 import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { legacyBindings } from "./controls/bindings.js";
-import { attachControls } from "./controls/host.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
@@ -4469,27 +4469,6 @@ const guide = createGuide({
   checkdown: (s) => checkdownBack(s),
 });
 controls.attachGuide(guide);
-// What the further parts of the controls may use of the page (controls/host.js).
-const more = attachControls({
-  app, view, flow, events, stage, overlay, marks: marksEl, actions, params, prefs, clock, clearOf, controls, input, stick, guide, hudLayout, playCard,
-  bench: !!bench,
-  storage: (() => { try { return window.localStorage; } catch { return null; } })(),
-  canvas: () => canvas,
-  picture: () => picture,
-  aspect: () => aspectNow(),
-  hudScale: () => hudScale,
-  calm: () => reduceMotion.matches,
-  held: () => app.paused || pendingCloseOverlay || !!lostLayer || !overlay.hidden,
-  overlayName: () => (overlay.hidden ? null : closeSheet ? "sheet" : overlayName),
-  live, canPass, atTheLine, act, primary, throwTo, throwToEyes, scramble, pocketMove, dismissChoice, keepSoon, refuse,
-  throwAway: throwAwaySoon,
-  beginHold: beginHoldThrow, finishHold: finishHoldThrow, cancelHold: cancelHoldThrow,
-  holding: () => holdThrow,
-  checkdown: checkdownBack, eligible, mikeCandidates,
-  pointMike, setSlide, openAudibles, pickAudible, closeAudibles: closeMenu, toggleDrawer, closeDrawer,
-  togglePlayCard, holdPlayCard, toggleCam, toggleLines, holdLook, letGoOfAll, refreshAll, showBark, showMenu, showHelp, closeOverlay, scrubBy,
-  isSituation, sitCtrl, situationHold, replayActive: postPlayAll22Active,
-});
 // Until the menus offer it themselves: the guide again, from the controls sheet.
 function replayGuideButton() {
   if (controls.ownSettings || bench || guide.available === false) return null;
@@ -4525,6 +4504,28 @@ function firstHints(s) {
     showBark("Mouse to look, WASD to move. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
+
+// What the further parts of the controls may use of the page (controls/host.js).
+const more = attachControls({
+  app, view, flow, events, stage, overlay, marks: marksEl, actions, params, prefs, clock, clearOf, controls, input, stick, guide, hudLayout, playCard,
+  bench: !!bench,
+  storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+  canvas: () => canvas,
+  picture: () => picture,
+  aspect: () => aspectNow(),
+  hudScale: () => hudScale,
+  calm: () => reduceMotion.matches,
+  held: () => app.paused || pendingCloseOverlay || !!lostLayer || !overlay.hidden,
+  overlayName: () => (overlay.hidden ? null : closeSheet ? "sheet" : overlayName),
+  live, canPass, atTheLine, act, primary, throwTo, throwToEyes, scramble, pocketMove, dismissChoice, keepSoon, refuse,
+  throwAway: throwAwaySoon,
+  beginHold: beginHoldThrow, finishHold: finishHoldThrow, cancelHold: cancelHoldThrow,
+  holding: () => holdThrow,
+  checkdown: checkdownBack, eligible, mikeCandidates,
+  pointMike, setSlide, openAudibles, pickAudible, closeAudibles: closeMenu, toggleDrawer, closeDrawer,
+  togglePlayCard, holdPlayCard, toggleCam, toggleLines, holdLook, letGoOfAll, refreshAll, showBark, showMenu, showHelp, closeOverlay, scrubBy,
+  isSituation, sitCtrl, situationHold, replayActive: postPlayAll22Active,
+});
 
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
