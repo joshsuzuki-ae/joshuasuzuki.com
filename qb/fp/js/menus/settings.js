@@ -7,7 +7,8 @@
 //   onSettingChange((id, value) => ...);
 //
 // A value is kept in this browser under its id unless the setting brings its
-// own get() and set(). This module touches no page, so it loads anywhere.
+// own get() and set(). `override()` may give a value held for this visit
+// until set() lets it go. This module touches no page, so it loads anywhere.
 
 const STORE = "qb-fp:settings:v1";
 export const GROUPS = ["Game", "Controls", "Audio", "Graphics"];
@@ -29,7 +30,8 @@ function store() {
   return kept;
 }
 function keep(id, value) {
-  store()[id] = value;
+  if (value === undefined) delete store()[id];
+  else store()[id] = value;
   try {
     globalThis.localStorage.setItem(STORE, JSON.stringify(kept));
   } catch {
@@ -101,7 +103,7 @@ export function registerSetting(spec) {
 export function settingValue(id) {
   const def = registry.get(id);
   if (!def || def.type === "action") return undefined;
-  const v = fitValue(def, def.get ? def.get() : store()[id]);
+  const v = fitValue(def, def.get ? def.get() : (def.override && def.override()) ?? store()[id]);
   return v === undefined ? def.default : v;
 }
 
@@ -116,6 +118,21 @@ export function setSetting(id, value) {
   if (def.onChange) def.onChange(v);
   tell(changed, id, v);
   return v;
+}
+
+// Puts a setting back to its default. One whose default follows the device
+// (`follows`) forgets what was kept, so it goes on following.
+export function restoreSetting(id, value) {
+  const def = registry.get(id);
+  if (!def || !def.follows || def.get) return setSetting(id, value);
+  const was = settingValue(id);
+  if (def.set) def.set(def.default);
+  keep(id, undefined);
+  if (was !== def.default) {
+    if (def.onChange) def.onChange(def.default);
+    tell(changed, id, def.default);
+  }
+  return def.default;
 }
 
 // Says a value changed somewhere else, so an open settings screen follows.

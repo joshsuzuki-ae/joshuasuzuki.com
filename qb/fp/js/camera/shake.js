@@ -14,7 +14,8 @@
 //   fov                share added to the lens (0.02 is 2% wider)
 // The host bounds every channel, scales it by the player's setting and
 // eases it in and out. While it is on it stands in for the older weight and
-// jolt of feel.js.
+// jolt of feel.js. A model that throws is dropped and the older weight
+// comes back.
 import { clamp, ease, smooth, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./shake-model.js";
 
@@ -29,6 +30,9 @@ export const SHAKE_LIMITS = Object.freeze({
 });
 const FADE = 0.25; // seconds to come in or go out
 const SLOW_GAIN = 0.5; // what is left in full slow motion
+// The walk from the huddle covers its yards in about a second and is given
+// a sprinter's speed to animate the legs. The head takes it as a walk.
+const WALK = { share: 0.2, most: 2.5 };
 
 const zero = () => ({ right: 0, ahead: 0, up: 0, yaw: 0, pitch: 0, roll: 0, fov: 0 });
 
@@ -58,6 +62,7 @@ export function shakePhase(s) {
 export function createShake(make = createModel) {
   return {
     model: make(),
+    broken: false,
     of: null,
     on: 0, // 0..1, how far in
     gain: 0,
@@ -80,7 +85,7 @@ export function createShake(make = createModel) {
       phase: "line",
       since: 0, // seconds in this phase
       canThrow: false,
-      speed: 0, // yards a second
+      speed: 0, // yards a second (an easy walk's at most before the snap)
       ahead: 0, // of that, along his look
       right: 0, // and to his right
       push: 0, // acceleration along his look, yards a second squared
@@ -95,7 +100,7 @@ export function createShake(make = createModel) {
       nearFrom: 0,
       drop: 1, // 0..1 through the drop
       eye: 1.8, // height of his eyes
-      fov: 66, // degrees top to bottom
+      fov: 66, // degrees top to bottom, before an upright phone widens it
       aspect: 16 / 9,
       holding: false, // a throw is being wound up
       events: [], // [{ kind, strength, from }] this frame
@@ -113,6 +118,24 @@ function seedOf(s) {
 
 function clear(h) {
   for (const c of CHANNELS) h.out[c] = h.raw[c] = 0;
+}
+
+function rest(h) {
+  if (h.live) { clear(h); h.live = false; h.on = 0; }
+}
+
+// Another camera has the picture.
+export function dropShake(h) {
+  if (!h) return;
+  rest(h);
+  h.idle = null;
+}
+
+function broke(h, e) {
+  console.error(e);
+  h.broken = true;
+  h.i.s = null;
+  rest(h);
 }
 
 function begin(h, s, view) {
@@ -182,17 +205,22 @@ function gather(h, s, view, phase, man) {
 
 // Once a frame, after the view has moved. `cut` is a jump to a new shot.
 export function stepShake(h, view, s, ctx, dt, cut) {
+  if (h.broken) return;
   const want = SHAKE_LEVELS[ctx.shake] || 0;
   const usable = view.mode !== "sky" && !!s.qb && !ctx.taped && !ctx.film && !(ctx.under > 0);
   const of = s.offense || s;
   const idle = h.idle === of;
   h.idle = usable && !want ? of : null;
   if (!usable || (!want && (!h.live || cut || !(dt > 0)))) {
-    if (h.live) { clear(h); h.live = false; h.on = 0; }
+    rest(h);
     return;
   }
   if (!h.live || h.of !== of || cut) {
-    begin(h, s, view);
+    try {
+      begin(h, s, view);
+    } catch (e) {
+      return broke(h, e);
+    }
     h.live = true;
     h.on = idle && !cut ? 0 : 1;
     h.gain = h.want = want;
@@ -228,7 +256,12 @@ export function stepShake(h, view, s, ctx, dt, cut) {
   i.canThrow = phase === "drop" || phase === "pocket" || phase === "scramble";
 
   const moving = s.phase !== "dead" || (s.result && s.result.kind === "run");
-  const vx = moving ? s.qb.vx || 0 : 0, vy = moving ? s.qb.vy || 0 : 0;
+  let vx = moving ? s.qb.vx || 0 : 0, vy = moving ? s.qb.vy || 0 : 0;
+  if (s.phase === "presnap" && (vx || vy)) {
+    const w = Math.min(WALK.share, WALK.most / Math.hypot(vx, vy));
+    vx *= w;
+    vy *= w;
+  }
   const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
   i.speed = Math.hypot(vx, vy);
   i.ahead = vx * cy + vy * sy;
@@ -271,7 +304,11 @@ export function stepShake(h, view, s, ctx, dt, cut) {
   i.s = s;
 
   for (const c of CHANNELS) h.raw[c] = 0;
-  h.model.step(i, h.raw);
+  try {
+    h.model.step(i, h.raw);
+  } catch (e) {
+    return broke(h, e);
+  }
   i.s = null;
 
   // Running hard opens more room, also behind the line.
