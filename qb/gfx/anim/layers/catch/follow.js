@@ -15,14 +15,16 @@ export function resetFollow(C) {
   W.dt = W.still = W.vx = W.vy = W.sp = W.d = W.rot = W.home = W.g = W.over = 0;
 }
 
-// Seconds a miss moves on this frame. After the whistle a tape hands out
-// the picture's clock; the miss keeps to the tape's own, so a slowed
-// replay slows it too. A tape whose clock has stopped at its end leaves
-// it the picture's clock again.
+// Seconds a miss moves on this frame. After the whistle the picture's
+// clock is handed out; the miss keeps to the play's own, so a slowed
+// replay slows it too and a long frame after a pause does not run it
+// ahead of the live tail. A clock that has stopped at its end leaves it
+// the picture's clock again.
 export function missDt(C, F, dt) {
-  const W = C.follow;
-  if (!W.missed || !F.tape || F.play.phase !== "dead") return (W.dt = dt);
-  const s = F.shift || 0;
+  const W = C.follow, tail = F.play.incompleteTail;
+  const live = !F.tape && !F.ctx.replay && !!tail && !!tail.active && F.ctx.playDt !== undefined;
+  if (!W.missed || !(F.tape || live) || F.play.phase !== "dead") return (W.dt = dt);
+  const s = (live ? F.ctx.playDt : F.shift) || 0;
   if (s > 0) {
     W.moved = true; W.still = 0;
     return (W.dt = Math.min(s, 0.1));

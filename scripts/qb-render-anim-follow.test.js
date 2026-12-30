@@ -113,6 +113,18 @@ test("held, dragged and cut tapes, and one whose clock stops", () => {
   assert.ok(!C.mode || C.mode === "out", `still ${C.mode} after the tape stopped`);
 });
 
+test("a long frame after a pause keeps a live miss on the tail's clock", () => {
+  const { resetFollow, missDt } = M.follow, C = {};
+  resetFollow(C); C.follow.missed = true;
+  const F = { tape: null, shift: 0, play: { phase: "dead", incompleteTail: { active: true } }, ctx: { replay: false, playDt: DT } };
+  assert.equal(missDt(C, F, 0.1), DT);
+  F.ctx.playDt = 0;
+  for (let i = 0; i < 6; i++) missDt(C, F, DT);
+  assert.equal(missDt(C, F, DT), DT, "a tail left standing does not hold the miss");
+  F.play.incompleteTail.active = false;
+  assert.equal(missDt(C, F, 0.1), 0.1);
+});
+
 test("he comes home the way he turned out", () => {
   const { wayHome } = M.follow;
   assert.ok(Math.abs(wayHome(1, 0.2) + 0.8) < 1e-9);
