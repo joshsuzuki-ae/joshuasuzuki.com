@@ -9,17 +9,18 @@ import { bendTrunk, strideOf, tuck, freeArm } from "./carry/pose.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
 const FREE = new Set(["", "catch", "shoved", "shed"]);
+const TIED = new Set(["block", "set", "help", "chip"]); // contact kinds of a man tied up in a block
 const sp = () => ({ x: 0, v: 0 });
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
 const ramp = (v, g, up, down, dt) => clamp(g, v - dt / down, v + dt / up);
 
-const createRunner = () => ({
-  w: 0, body: 0, on: false, move: "", foe: null, held: 0, rest: 0, broken: false,
+export const createRunner = () => ({
+  w: 0, body: 0, on: false, move: "", foe: null, shoved: null, held: 0, rest: 0, broken: false,
   stiff: 0, cover: 0, aim: sp(), far: sp(), side: sp(), ride: 0, yaw: 0,
   bend: { b: [null, null], dt: 0 }, into: null, dt: 0, size: 0, share: 1,
 });
 function reset(R) {
-  R.w = R.body = 0; R.on = false; R.move = ""; R.foe = null; R.held = R.rest = 0; R.ride = 0;
+  R.w = R.body = 0; R.on = false; R.move = ""; R.foe = R.shoved = null; R.held = R.rest = 0; R.ride = 0;
   R.stiff = R.cover = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
   R.bend.b[0] = R.bend.b[1] = null;
 }
@@ -53,35 +54,48 @@ export const moveFor = (off, speed) => (off > 0.25 && off < 1.8 && speed > 3 ? "
 
 const me = { x: 0, y: 0, vx: 0, vy: 0 };
 const sideOf = (off) => clamp(Math.sin(off) * 1.3, -1, 1);
-function read(R, m, F, dt, cut) {
+// Whether tackler `it` is tied up with someone other than the carrier.
+function tied(it, m, F) {
+  if (it.pose && it.pose.engaged) return true;
+  const o = F.last(it.p.id);
+  return !!o && o.owned > 0 && !!o.took && TIED.has(o.took.kind) && o.took.partner !== m.id;
+}
+// Chooses and weighs his answer to the tacklers around him.
+export function read(R, m, F, dt, cut) {
   const I = m.intent, k = F.scale || 1, face = m.frame.face + R.yaw;
   me.x = m.frame.x; me.y = m.frame.y; me.vx = I.vx; me.vy = I.vy;
   const offOf = (it) => wrap(Math.atan2(it.y - me.y, it.x - me.x) - face);
   const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
-  let foe = null, best = 0, mine = null, kept = 0;
+  let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
   for (const it of F.items) {
     const p = it.p;
     if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down")) continue;
     let v = pressing(me, it, k);
-    if (it.pose && it.pose.engaged) v *= 0.5;
+    const held = v > 0 && tied(it, m, F);
+    if (held) v *= 0.5;
     if (p.id === R.foe) { mine = it; kept = v; }
-    if (v > best) { best = v; foe = it; }
+    // The man he has shoved off gets no second answer while he stays near.
+    if (p.id === R.shoved && v > 0.1) { still = true; continue; }
+    if (v > best) { best = v; foe = it; busy = held; }
   }
+  if (!still) R.shoved = null;
   let off = mine ? offOf(mine) : 0;
   R.rest = Math.max(0, R.rest - dt);
   if (R.move) {
     R.held += dt;
-    // A stiff arm is one shove, over once he is past or it has been out a while.
-    const spent = R.move === "stiff" && R.held > 0.35 && (off > 2.2 || off < -0.1 || R.held > 0.8);
-    if (!mine || spent || (kept < 0.15 && R.held > 0.45) || (foe !== mine && best > kept + 0.5 && R.held > 0.5)) {
-      if (spent) R.rest = 0.6;
+    const stiff = R.move === "stiff";
+    // A stiff arm is one shove, over once he is past. It stays out while
+    // he keeps running alongside.
+    const spent = stiff && ((R.held > 0.35 && (off > 2.2 || off < -0.1)) || R.held > (mine && farOf(mine) < 2 ? 1.6 : 0.8));
+    if (!mine || spent || (kept < 0.15 && R.held > 0.45) || (foe && foe !== mine && best > kept + 0.5 && R.held > 0.5)) {
+      if (stiff && mine) { R.rest = 0.6; R.shoved = R.foe; if (foe === mine) foe = null; }
       R.move = ""; R.foe = null;
     }
   }
   if (!R.move && foe && best > 0.45) {
     off = offOf(foe);
     let move = moveFor(off, I.speed);
-    if (move === "stiff" && R.rest > 0) move = "cover";
+    if (move === "stiff" && (R.rest > 0 || busy)) move = "cover";
     // The arm waits until he is nearly in reach.
     if (move === "cover" || farOf(foe) < 3.3 / Math.sqrt(k)) {
       R.move = move; R.foe = foe.p.id; R.held = 0; mine = foe; kept = best;
@@ -90,7 +104,7 @@ function read(R, m, F, dt, cut) {
     }
   }
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
-  const gs = R.move === "stiff" ? goal : 0, gc = R.move === "cover" ? goal : 0;
+  const gs = R.move === "stiff" ? (kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
   R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
   R.cover = cut ? gc : ramp(R.cover, gc, 0.28, 0.4, dt);
   if (R.move === "stiff") {
