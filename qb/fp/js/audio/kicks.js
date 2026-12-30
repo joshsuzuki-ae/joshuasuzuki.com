@@ -7,7 +7,12 @@
 // Return false to leave the kick to the shared engine.
 export function playKick(kind, { sound, bank, game }) {
   if (!bank.knows("kick")) return false;
-  sound("kick", {});
+  // Without the ball pack every kick sounds as it did.
+  if (!bank.knows("punt")) sound("kick", {});
+  else if (kind === "punt") sound("punt", { note: { kind } });
+  // An onside kick is a short, checked strike into the turf.
+  else if (kind === "onside") sound("kick", { gain: 0.8, speed: 1.08, note: { kind } });
+  else sound("kick", kind ? { note: { kind } } : {});
   return true;
 }
 
