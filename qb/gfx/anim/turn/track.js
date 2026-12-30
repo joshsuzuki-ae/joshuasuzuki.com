@@ -73,7 +73,7 @@ export function backOf(s) {
 }
 
 // ---- The offer.
-export const createOffer = () => ({ aim: 0, v: 0, set: false, keep: 1, lean: 0 });
+export const createOffer = () => ({ aim: 0, v: 0, set: false, keep: 1, lean: 0, size: -1, came: 0 });
 
 // How much of the fake is shown at `t`: out from `go` over `reach`, held
 // until `back`, home by `home`.
@@ -82,7 +82,7 @@ export const offerAt = (P, t) => smooth(P.go, P.go + P.reach, t) * (1 - smooth(P
 // The spot the ball is offered to, from the camera at (x, y). It lies on
 // the side of him the turn says the back goes by on (`T.side`), and keeps
 // pace with the back up and down the field. `list` holds the drawn players.
-export const MESH_OUT = 1.2, MESH_FAR = 1.6, MESH_AHEAD = 2.2;
+export const MESH_OUT = 0.95, MESH_FAR = 1.35, MESH_AHEAD = 2.2;
 export function meshSpot(T, s, list, x, y) {
   const rb = backOf(s), q = s.qb;
   let it = null;
@@ -125,6 +125,31 @@ export function aimOffer(O, T, s, list, x, y, face, dt, still = false) {
   O.v += clamp(want - O.v, -55 * dt, 55 * dt);
   O.aim = clamp(O.aim + O.v * dt, -1, 1);
   return O.aim;
+}
+
+// How much of the reach to show: all of it when the back comes by while
+// the ball is out, a token when he clearly will not (a quick fake, a back
+// held to check before he releases). `left` is seconds until the reach
+// ends. Judged by where he is and how fast he closes.
+export const TOKEN = 0.45;
+export function arrives(s, left) {
+  const rb = backOf(s), q = s.qb;
+  if (!rb) return 1;
+  const dx = rb.x - q.x, dy = rb.y - q.y, vx = (rb.vx || 0) - (q.vx || 0), vy = (rb.vy || 0) - (q.vy || 0);
+  const h = Math.max(0, left) + 0.12, vv = vx * vx + vy * vy;
+  // The nearest he comes before then, allowing for him picking up speed.
+  const at = vv > 0.25 ? clamp(-(dx * vx + dy * vy) / vv, 0, h) : 0;
+  const miss = Math.hypot(0.7 * (dx + vx * at), dy + vy * at) - (dy < 0 && vy > 3.5 ? 1.2 * h : 0);
+  return 1 - smooth(2, 3.3, miss);
+}
+export function sizeOffer(O, P, s, t, dt) {
+  if (O.size >= 0 && t > P.back) return O.size;
+  // Once he has been there the reach stays whole.
+  const now = arrives(s, P.back - t);
+  if (t > P.go) O.came = Math.max(O.came, now);
+  const want = TOKEN + (1 - TOKEN) * Math.max(now, O.came);
+  O.size = O.size < 0 || t <= P.go ? want : O.size + clamp(want - O.size, -2 * dt, 2 * dt);
+  return O.size;
 }
 
 // The share of the offer left after the fake was cut short.

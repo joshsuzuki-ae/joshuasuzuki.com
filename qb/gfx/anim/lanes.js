@@ -130,8 +130,8 @@ function holdTo(list, it, nx, vx, vy, k, late) {
 
 // One for each picture. update() moves backs in `list` before they are
 // spaced and posed; get(id) is how far one was moved.
-// On a fake he turns his head for, backs keep further off (turn-room.js).
-export const createLanes = () => withTurnRoom(plainLanes(), sideFor, (s) => snapDuration(s) <= SNAP_TIME.center);
+// On a fake he turns his head for, backs keep a little further off (turn-room.js).
+export const createLanes = () => withTurnRoom(plainLanes(), (s) => snapDuration(s) <= SNAP_TIME.center);
 function plainLanes() {
   const lanes = new Map(), off = [0, 0];
   let of = null, fresh = true, tick = 0;
@@ -140,7 +140,7 @@ function plainLanes() {
     reset,
     get(id) { const L = lanes.get(id); return L && L.off > 0 ? [L.nx * L.off, 0] : null; },
     // lens: the camera, or null. dt: seconds of play.
-    update(list, s, { eyes, lens = null, scale = 1, dt = 0, lead = 0, cut = false, pass = null }) {
+    update(list, s, { eyes, lens = null, scale = 1, dt = 0, lead = 0, cut = false, pass = null, room = null }) {
       const q = s.qb;
       if (!q || eyes !== q.id || s.phase === "presnap" || !faking(s)) { if (of || lanes.size) { reset(); of = null; } return; }
       if (cut || of !== s.offense) reset();
@@ -189,15 +189,17 @@ function plainLanes() {
           // Until he has moved aside he may take the side he is headed for.
           // Judged by the quarterback's middle, so that eyes off to one
           // side of it do not turn him.
-          const j = fresh ? ((it.x - qx) * L.nx) / k : l;
+          const j = fresh ? ((it.x - qx) * L.nx) : l;
           const meet = j + (rvy > 1 && a < 0 ? rvx * L.nx * Math.min(0.6, -a / rvy) : 0);
           if ((meet < -0.3 && j < 0.1) || (j < -0.15 && meet < -0.1)) { L.nx = -L.nx; l = -l; }
         }
         // Closing fast, he starts out sooner, unless he is already headed clear.
         const closing = a < 0 ? Math.max(0, rvy) : 0;
         const clear = closing > 1 ? Math.max(0, rvx * L.nx) * Math.min(0.5, -a / closing) * smooth(2, 3.5, -a) : 0;
-        const most = MOST[kind] * k;
+        let most = MOST[kind] * k;
         let want = w > 0 ? w * k * bendAt(l + clear, a < 0 ? Math.min(0, a + Math.min(2.5, closing * 0.2)) : a, PASS[kind], MOST[kind], PAST[kind]) : 0;
+        const W = room && room.lay(p, L, l + clear, a, rvx, rvy, w, want, most, k, el);
+        if (W) ({ want, most } = W);
         // Past the camera he only comes back.
         if (a > BESIDE && !fresh) want = Math.min(want, L.off);
         let hard = most, press = 0;
@@ -211,9 +213,9 @@ function plainLanes() {
           const hurry = busy || aimed || runs;
           // He comes back as he runs; standing, he drifts back slowly.
           const left = aimed ? ti.t + b.T - t : 1;
-          const easy = blocks ? BACK : clamp(1 + 0.25 * sp, 1, HOME);
+          const easy = W ? W.back : blocks ? BACK : clamp(1 + 0.25 * sp, 1, HOME);
           const home = hurry ? Math.max(HURRY, Math.min(9, L.off / Math.max(0.06, left))) : easy + (SOON - easy) * press;
-          if (want > L.off) follow(L, want, (OUT - 1.5 * steer) * k, GRIP * k, el);
+          if (want > L.off) follow(L, want, ((W ? W.out : OUT) - 1.5 * steer) * k, GRIP * k, el);
           else follow(L, want, home * k, (hurry ? 60 : (blocks ? 50 : EASY) + 30 * press) * k, el);
         }
         if (L.off > hard) {

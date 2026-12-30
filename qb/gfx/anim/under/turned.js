@@ -5,7 +5,7 @@
 // drawn back in at once.
 import { clamp, lerp, smooth, wrap } from "../locomotion/math.js";
 import { mix } from "../vec.js";
-import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, keepOffer, trailOf } from "../turn/track.js";
+import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf } from "../turn/track.js";
 import { createRound, roundAngle, roundPath } from "../../football/snap-turn.js";
 import { inView, fromView } from "../../football/snap-eyes.js";
 import { BELLY, GATHER, OFFER, key } from "./keys.js";
@@ -43,7 +43,7 @@ export function createTurnedFake(F, hit, pull) {
       if (why) cutTrack(T, why);
       // Once the real hands are taking over, their blend carries it home.
       keep = keepOffer(O, T, dt, S.hurried && S.back >= 0 ? 0.6 : 0.22);
-      if (!O.set || (!T.cut && S.el < P.home)) aimOffer(O, T, s, d.list, at[0], at[1], yaw, dt);
+      if (!O.set || (!T.cut && S.el < P.home)) { aimOffer(O, T, s, d.list, at[0], at[1], yaw, dt); sizeOffer(O, P, s, S.el, dt); }
       trail = trailOf(O, T, dt, 0.03);
       clock = T.cut ? T.cutAt : S.el;
     },
@@ -56,8 +56,9 @@ export function createTurnedFake(F, hit, pull) {
       const { f, size, spot, hold, blend, spline, v0 } = kit;
       const a = O.aim, side = Math.abs(a), O2 = OFFER[a < 0 ? -1 : 1], stick = a < 0 ? V.tall * side : 0;
       const wide = lerp(1, 0.8, V.tall) * lerp(1, 0.75, stick);
-      const out = [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.06, side)];
-      const fed = [out[0] * 0.96, out[1] + 0.05, out[2] + 0.06];
+      const much = O.size < 0 ? 1 : O.size, B = BELLY.at;
+      const out = mix(B, [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.06, side)], much);
+      const fed = [out[0] * 0.96, out[1] + 0.05 * much, out[2] + 0.06 * much];
       const top = P.go + P.reach, seatAt = Math.min(P.go, pull);
       const K = [[hit, meet], [seatAt, BELLY.at]];
       if (P.go - seatAt > 0.08) K.push([P.go, [BELLY.at[0] + (out[0] - BELLY.at[0]) * 0.12, BELLY.at[1], BELLY.at[2]]]);
@@ -65,7 +66,7 @@ export function createTurnedFake(F, hit, pull) {
       K.push([top, out], [P.back, fed], [P.home, BELLY.at], [P.up, GATHER.at]);
       // Cut short, it comes straight back from where it was.
       const t = T.cut ? Math.max(Math.min(el, clock), Math.min(el, seatAt)) : el;
-      let c = spline(K, t, v0), offer = offerAt(P, t), up = smooth(P.home - 0.08, P.up, t);
+      let c = spline(K, t, v0), offer = offerAt(P, t) * much, up = smooth(P.home - 0.08, P.up, t);
       if (T.cut && keep < 1) {
         c = mix(GATHER.at, c, keep); offer *= keep; up = lerp(1, up, keep);
       }

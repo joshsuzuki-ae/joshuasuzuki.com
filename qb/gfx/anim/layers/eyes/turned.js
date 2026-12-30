@@ -5,7 +5,7 @@
 // The ball is held out toward the back and brought back to the chest.
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 import { qv, qa, UP } from "../../vec.js";
-import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, keepOffer, trailOf } from "../../turn/track.js";
+import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf } from "../../turn/track.js";
 import { REST_PITCH } from "./view.js";
 
 // When the ball goes out to the back and comes home. In the gun he is
@@ -80,7 +80,8 @@ export function createTurnedEyes() {
         const keep = keepOffer(O, T, dt, T.cut === "throw" ? 0.4 : 0.3);
         // First told partway through, it eases in.
         come = Math.min(1, come + dt / 0.25);
-        const w = own ? offerAt(P, T.cut ? Math.min(S.t, T.cutAt) : S.t) * keep * smooth(0, 1, come) : 0;
+        if (own && (O.size < 0 || !T.cut)) sizeOffer(O, P, s, S.t, dt);
+        const w = own ? offerAt(P, T.cut ? Math.min(S.t, T.cutAt) : S.t) * keep * smooth(0, 1, come) * O.size : 0;
         if (!O.set || (w > 0 && !T.cut) || S.t < P.go) aimOffer(O, T, s, F.items, V.at[0], V.at[1], V.face, dt);
         S.offer = w; S.offerAim = O.aim;
         if (!T.cut) S.offerFeed = smooth(P.go + P.reach * 0.6, P.back, S.t);

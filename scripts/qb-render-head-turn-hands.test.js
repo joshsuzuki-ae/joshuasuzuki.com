@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DT, loadTree, makeSnap, run, measure, parity, reachSide, swing, spin } from "./qb-head-turn-hands.js";
-import { createTrack, createOffer, meshSpot, aimOffer, keepOffer, cutTrack } from "../qb/gfx/anim/turn/track.js";
+import { createTrack, createOffer, meshSpot, aimOffer, keepOffer, cutTrack, sizeOffer, TOKEN } from "../qb/gfx/anim/turn/track.js";
 import { turningSettle, createTurnAim, createRound, roundAngle, roundSnap, roundPath, clearOfEye } from "../qb/gfx/football/snap-turn.js";
 import { createAim, createSettle } from "../qb/gfx/football/handling.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
@@ -106,6 +106,21 @@ test("hands reach toward headTurn.side", () => {
   for (const name of [GUN, GUN2]) {
     const off = reachSide(run(M, name, { until: 0.7 }), 0.55, 0.65), on = reachSide(run(M, name, { curve: SLIGHT, until: 0.7 }), 0.55, 0.65);
     assert.ok((on.across - off.across) * on.told > 0.1, `${name}: ${on.across - off.across}`);
+  }
+});
+
+test("the reach is smaller when the back will not arrive in time", () => {
+  const P = { go: 0.4, back: 1 }, qb = { id: "q", x: 0, y: 0 };
+  const size = (rb) => sizeOffer(createOffer(), P, { qb, byRole: { rb } }, 0.4, DT);
+  assert.equal(size({ id: "b", x: 0, y: -4.8, vx: 0, vy: 5.6 }), 1);
+  assert.equal(size({ id: "b", x: 0, y: -5.6, vx: 0, vy: 2.2 }), TOKEN);
+  // A quick fake, and a back held back to check.
+  for (const name of ["2026-12-28:shanahan", "2026-12-30:johnson"]) {
+    let F = null;
+    const r = run(M, name, { curve: SLIGHT, until: 1.8, each: (q, { s }) => { F ||= M.under.fakeOf(s); } });
+    clean(r, name);
+    const on = reachSide(r, F.go + F.reach, F.back + 0.05), far = on.across * on.told;
+    assert.ok(far > 0.2 && far < 0.5, `${name}: ${far}`);
   }
 });
 
