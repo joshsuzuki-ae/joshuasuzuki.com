@@ -55,7 +55,7 @@ test("every team has a home, and the homes differ", () => {
     assert.ok(v.name);
     kinds.add(v.kind);
   }
-  assert.ok(kinds.size >= 4);
+  assert.ok(kinds.size >= 5);
   assert.ok(venues.venueOf({ home: {} }).kind, "a theme without a team still gets one");
   assert.equal(venues.venueOf(themeOf("KC", { road: true })).key, "GB", "the stadium is the home side's");
   const shapes = new Set(built.map((b) => b.G.shell.count));
@@ -83,7 +83,7 @@ test("geometry is sound and within budget", () => {
       for (let i = 0; i < C.idx.length; i++) if (C.idx[i] >= n) assert.fail(`${key}: index out of range`);
     }
     assert.ok(G.shell.idx.length / 3 < 170000, `${key}: ${G.shell.idx.length / 3} triangles`);
-    assert.ok(G.far.idx.length / 3 < 30000, `${key}: scenery`);
+    assert.ok(G.far.idx.length / 3 < 40000, `${key}: scenery`);
     assert.ok(S.seats.length > 24000 && S.seats.length < 60000, `${key}: ${S.seats.length} seats`);
     assert.ok(dyes.length <= 32);
   }

@@ -12,7 +12,7 @@ import * as cauldron from "./venue-cauldron.js";
 
 export const VENUES = { mast, halo, span, open, heritage, cauldron };
 // Where a kind's teams play while its own venue is still a stand-in.
-const STAND_IN = { halo: "mast", open: "mast" };
+const STAND_IN = { halo: "mast" };
 const built = (kind) => (STAND_IN[kind] && VENUES[kind].build === mast.build ? STAND_IN[kind] : kind);
 
 const HOMES = {

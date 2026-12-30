@@ -161,7 +161,7 @@ const steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => mix(a, b, i /
 
 // ---- The bowl -------------------------------------------------------------------
 
-export function build(S, v) {
+export function* build(S, v) {
   const { B, T, P, use } = S;
   // The team's bright color on painted steel, and a deeper body color.
   const bright = dye((a, b, c) => { const l = luma(c); return l > 0.34 ? k3(c, 0.34 / l) : c; });
@@ -204,6 +204,8 @@ export function build(S, v) {
   loft(S, ts, (t) => { const d = rimD(t), zz = rimZ(t), h = rimH(t); return [[d, zz - 0.3], [d, zz + h - 0.35], [d - 0.15, zz + h - 0.35], [d - 0.15, zz + h], [d + 0.7, zz + h], [d + 0.7, -1]]; }, [RUST_F, TRIM, TRIM, CONC_L, CONC_D]);
   for (let i = 0; i + 1 < ts.length; i++) S.rail(at(ts[i], rimD(ts[i]) + 0.4, rimZ(ts[i]) + rimH(ts[i])), at(ts[i + 1], rimD(ts[i + 1]) + 0.4, rimZ(ts[i + 1]) + rimH(ts[i + 1])), 0.8, 1, i * 3);
 
+  yield;
+
   // ---- Suites and upper decks ----
   const meet = cD + 3.5;
   const FH = 3.9, zS = z + 3 * FH;
@@ -227,10 +229,13 @@ export function build(S, v) {
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(CONC); T.sideBox(t, dir, cD - 1.7, meet, z - 1, zS, 6); }
     headhouse(S, tip, tipFirst ? -1 : 1, { cD, meet, z, zS, U, backD, roof, i: tipFirst ? 0 : 1 }, kit);
     use(CONC_D); T.sideBox(inner, tipFirst ? 1 : -1, meet, backD + 1, z, zS, 6);
+    yield;
   }
 
   southEnd(S, s0, s1, { cD, z, backD, roof }, kit);
+  yield;
   buildRoof(S, roof, kit);
+  yield;
   northBoard(S, kit);
   northYard(S, { n0, n1, m0, m1, rimD, rimZ, rimH });
 
@@ -239,6 +244,7 @@ export function build(S, v) {
   const over = (b) => roof.z(roofT(b.t), BANK_D);
   hangBanks(S, BANK_D, (b) => over(b) - 4.4, { up: (b) => over(b) + 0.2, w: 13, h: 3.6, body: IRON });
 
+  yield;
   vista(S, v);
   return { top: 52, depth: 66 };
 }
