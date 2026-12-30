@@ -6,15 +6,19 @@ import { LIGHT_GLSL } from "../../render/lighting.js";
 import { weatherInputs } from "../../weather/inputs.js";
 import { dressCrowd, FLAG } from "./dress.js";
 import { dataTexture, pack3, packColor, prepare, SHEETS, sheetOf } from "./atlas.js";
-import { createMood, moodOf, TICKS } from "./react.js";
+import { createReactions, moodOf, TICKS } from "./react.js";
 import { arrange, createSelector } from "./pick.js";
 import { FANS_W, TUNE, lightFor, crowdShaders } from "./shade.js";
 
-const u8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+const u8 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
 
 // Four texels per spectator: place and facing; top, trousers, skin, head;
 // trim, average, figures and flags, temper; seed, size, sky, turn.
 export function packFans(F, order) {
+  return fansTexture(packRows(F, order));
+}
+const fansTexture = (T) => dataTexture(T, FANS_W * 4, T.length / (FANS_W * 16));
+function packRows(F, order) {
   const rows = Math.max(1, Math.ceil(F.n / FANS_W)), T = new Float32Array(rows * FANS_W * 16), C = F.col;
   const col = (o) => packColor(C[o], C[o + 1], C[o + 2]);
   for (let j = 0; j < F.n; j++) {
@@ -24,11 +28,23 @@ export function packFans(F, order) {
     T[o + 8] = col(c + 3); T[o + 9] = col(c + 15);
     T[o + 10] = F.idle[i] + F.act[i] * 64 + F.flag[i] * 4096;
     // About half take a loss to heart.
-    const glum = (F.seed[i] * 7.31) % 1;
+    let glum = F.seed[i] * 7.31; glum -= glum | 0;
     T[o + 11] = pack3(u8(F.eager[i]), u8(F.delay[i]), glum < 0.55 ? u8(0.05 + glum * 0.8) : 255);
     T[o + 12] = F.seed[i]; T[o + 13] = F.scale[i]; T[o + 14] = F.sky[i]; T[o + 15] = F.turn[i];
   }
-  return dataTexture(T, FANS_W * 4, rows);
+  return T;
+}
+
+function seatCrowd(seats, theme, how) {
+  const F = dressCrowd(seats, theme, how);
+  const { order, chunks } = arrange(F.pos, F.n);
+  const pos = new Float32Array(F.n * 3), kind = new Uint8Array(F.n);
+  for (let j = 0; j < F.n; j++) {
+    const i = order[j], fl = F.flag[i];
+    pos[j * 3] = F.pos[i * 4]; pos[j * 3 + 1] = F.pos[i * 4 + 1]; pos[j * 3 + 2] = F.pos[i * 4 + 2];
+    kind[j] = fl & FLAG.empty ? 0 : fl & FLAG.terrace ? 2 : 1;
+  }
+  return { rows: packRows(F, order), pos, kind, chunks, count: F.count, seat: F.seat, clubSeat: F.clubSeat };
 }
 
 const SHAPES = SHEETS.map(sheetOf);
@@ -36,17 +52,10 @@ const SHAPES = SHEETS.map(sheetOf);
 export function buildCrowd(light, seats, theme, density, data) {
   const wx = weatherInputs(light), how = lightFor(light, wx), glsl = light.glsl || LIGHT_GLSL;
   const own = !data.shared, S = data.shared || prepare(data.meta);
-  const F = dressCrowd(seats || [], theme || {}, { density, wet: wx.wet, snow: wx.snow, night: wx.night, cast: S.meta.cast });
-  const { order, chunks } = arrange(F.pos, F.n);
-  const fans = packFans(F, order);
-  const pos = new Float32Array(F.n * 3), kind = new Uint8Array(F.n);
-  for (let j = 0; j < F.n; j++) {
-    const i = order[j], fl = F.flag[i];
-    pos[j * 3] = F.pos[i * 4]; pos[j * 3 + 1] = F.pos[i * 4 + 1]; pos[j * 3 + 2] = F.pos[i * 4 + 2];
-    kind[j] = fl & FLAG.empty ? 0 : fl & FLAG.terrace ? 2 : 1;
-  }
-  const sel = createSelector(pos, chunks, kind);
-  const mood = createMood();
+  const F = seatCrowd(seats || [], theme || {}, { density, wet: wx.wet, snow: wx.snow, night: wx.night, cast: S.meta.cast });
+  const fans = fansTexture(F.rows);
+  const sel = createSelector(F.pos, F.chunks, F.kind);
+  const R = createReactions(), mood = R.mood;
 
   const U = {
     ...(light.more || {}), ...light.U, ...wx.uniforms,
@@ -101,28 +110,27 @@ export function buildCrowd(light, seats, theme, density, data) {
   });
 
   const show = () => {
-    casters.forEach((m, i) => { m.geometry.instanceCount = sel.counts[i]; m.visible = sel.counts[i] > 0 && sel.budget.cast > 0; });
+    for (let i = 0; i < 2; i++) { const m = casters[i]; m.geometry.instanceCount = sel.counts[i]; m.visible = sel.counts[i] > 0 && sel.budget.cast > 0; }
     const u = U.uFrom.value;
     u.x = sel.from[0]; u.y = sel.from[1]; u.z = sel.from[2];
-    meshes.forEach((mesh, i) => {
-      const g = mesh.geometry, n = sel.counts[i], a = g.attributes.iFan;
+    for (let i = 0; i < 4; i++) {
+      const mesh = meshes[i], g = mesh.geometry, n = sel.counts[i], a = g.attributes.iFan;
       g.instanceCount = n;
       mesh.visible = n > 0;
       if (n) { a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true; }
-    });
+    }
   };
   show();
 
   const M = new THREE.Matrix4(), eye = [0, 0, 0];
   let watched = false, fresh = false, L = null, calm = 0;
 
-  function feel(now, cheer, cut) {
-    mood.step(now, moodOf(L, cheer), cut);
+  function feel(clock) {
     let glum = 0;
     if (!mood.still) for (let i = 0; i < TICKS; i++) if (mood.hist[i * 4 + 2] > 0.01 || mood.hist[i * 4 + 3] > 0.01) { glum = 1; break; }
     U.uMood.value.set(mood.phase, mood.still ? 0 : 1, glum, 1 - 0.5 * calm);
     U.uLook.value.x = calm;
-    U.uLook.value.y = now % 3600;
+    U.uLook.value.y = ((clock % 3600) + 3600) % 3600;
   }
 
   return {
@@ -141,23 +149,22 @@ export function buildCrowd(light, seats, theme, density, data) {
         U.uLook.value.z = k * (L.height || 720) * 0.5;
         if (sel.select(M.elements, eye, k * 360, first || L.cut)) show();
       }
-      if (L.ball) {
-        const b = U.uBall.value, t = first || L.cut ? 1 : Math.min(1, (L.dt || 0) * 2.5);
-        b.x += (L.ball[0] - b.x) * t; b.y += (L.ball[1] - b.y) * t; b.w = 1 - 0.4 * calm;
-      }
-      feel(L.now, L.cheer, L.cut);
+      R.watch(L);
+      if (L.ball) U.uBall.value.set(R.ball[0], R.ball[1], 1, 1 - 0.4 * calm);
+      feel(R.clock);
       fresh = true;
     },
     update(now, cheer) {
       if (fresh) { fresh = false; return; }
-      feel(now, cheer, false);
+      mood.step(now, moodOf(L, cheer), false);
+      feel(now);
     },
     quality(level) {
       const b = sel.quality(level);
       U.uLook.value.w = b.soft; U.uFrom.value.w = b.blend;
     },
     // What the last frame drew.
-    stats: () => ({ sheets: sel.counts.slice(), from: sel.from.slice(), triangles: SHAPES.reduce((s, g, i) => s + g.tris * sel.counts[i], 0) + casters.reduce((s, m) => s + (m.visible ? 2 * m.geometry.instanceCount : 0), 0), mood: [...mood.level] }),
+    stats: () => ({ sheets: sel.counts.slice(), from: sel.from.slice(), triangles: SHAPES.reduce((s, g, i) => s + g.tris * sel.counts[i], 0) + casters.reduce((s, m) => s + (m.visible ? 2 * m.geometry.instanceCount : 0), 0), mood: [...mood.level], at: R.at, outcome: R.outcome }),
     dispose() {
       group.removeFromParent();
       for (const m of [...meshes, ...casters]) m.geometry.dispose();

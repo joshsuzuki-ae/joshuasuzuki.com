@@ -66,7 +66,7 @@ export function crowdShaders(glsl, wx, how, S) {
   const M = S.meta, V = M.views, [GX, GY] = M.grid, P = M.pivot;
   const B0 = (V[0][0] + V[1][0]) / 2, B1 = (V[1][0] + V[2][0]) / 2, B2 = (V[3][0] + V[4][0]) / 2, BT = (V[0][1] + V[3][1]) / 2 + 0.02;
   const VARY = `varying vec4 vUv, vLoc, vTop, vPants, vSkin, vHead, vTrim, vL, vKey, vAmb, vAdd, vUp, vSplit;`;
-  const NL = Math.log2(M.nscale || 0.5);
+  const NL = Math.log2(M.nscale || 0.5), ML = Math.log2(M.mscale || 1);
   const out = {
     vertexShader: /* glsl */ `
 attribute vec4 aV;
@@ -108,10 +108,26 @@ vec3 crCalm(vec3 c, vec3 avg, float k){
   return mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), uLook.x * 0.12 + wxSnow * 0.12);
 }
 
-// The baked view for an angle.
-int crView(float turn, float tilt){
-  if (tilt > ${f(BT)}) return turn < ${f(B2)} ? 3 : 4;
-  return turn < ${f(B0)} ? 0 : turn < ${f(B1)} ? 1 : 2;
+// The baked view for an angle, the one beside it, and how far into the
+// narrow band between the two the angle lies.
+int crView(float turn, float tilt, out int other, out float mixv){
+  float band = 0.07;
+  int lo = turn < ${f(B0)} ? 0 : turn < ${f(B1)} ? 1 : 2, hi = turn < ${f(B2)} ? 3 : 4;
+  float dt = tilt - ${f(BT)};
+  if (abs(dt) < band) {
+    mixv = smoothstep(-band, band, dt);
+    other = hi;
+    return lo;
+  }
+  if (dt > 0.0) {
+    float d = turn - ${f(B2)};
+    if (abs(d) < band) { mixv = smoothstep(-band, band, d); other = 4; return 3; }
+    other = hi; mixv = 0.0; return hi;
+  }
+  float d0 = turn - ${f(B0)}, d1 = turn - ${f(B1)};
+  if (abs(d0) < band) { mixv = smoothstep(-band, band, d0); other = 1; return 0; }
+  if (abs(d1) < band) { mixv = smoothstep(-band, band, d1); other = 2; return 1; }
+  other = lo; mixv = 0.0; return lo;
 }
 
 struct Layer { vec4 uv; vec4 rc; vec4 pl; vec4 vw; float flip; vec2 map; };
@@ -236,19 +252,28 @@ void main(){
       k = crFollow(c, e.x, e.y);
       if (uMood.z > 0.5 && e.z < 0.99) glum = crFollow(c + 2, e.z, e.y) * (1.0 - k);
     }
-    int va = crView(abs(rel) + jit, tilt + jit * 0.5);
+    int vb; float across;
+    int va = crView(abs(rel) + jit, tilt + jit * 0.5, vb, across);
     float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, k) : step(0.5, k), w = 0.0;
     int fa = k > 0.5 ? act : idle, fb = fa;
-    if (pose > 0.0 && pose < 1.0) { fa = idle; fb = act; w = pose; }
-    int ca = fa * 5 + va, cb = fb * 5 + va;
+    bool posing = pose > 0.0 && pose < 1.0;
+    if (posing) { fa = idle; fb = act; w = pose; vb = va; }
+    else if (vb != va) {
+      // The same two layers carry one angle over into the next.
+      if (uFrom.w > 0.5 && across > 0.02 && across < 0.98) w = across;
+      else { if (across > 0.5) va = vb; vb = va; }
+    }
+    int ca = fa * 5 + va, cb = fb * 5 + vb;
     Layer A = crLayer(ca, side, own), B = A;
     vec4 figA = crTab(${S.figsAt} + fa), figB = figA;
     bool two = w > 0.002;
     if (two) { B = crLayer(cb, side, own); figB = crTab(${S.figsAt} + fb); }
     if (k > 0.0 && k < 1.0) {
-      float h0 = crHead(crTab(${S.figsAt} + idle), A), h1 = crHead(crTab(${S.figsAt} + act), A), h = mix(h0, h1, k);
+      vec4 fi = crTab(${S.figsAt} + idle), fc = crTab(${S.figsAt} + act);
+      float h0 = crHead(fi, A), h1 = crHead(fc, A), h = mix(h0, h1, k);
       A.map = crMap(fa == idle ? h0 : h1, h);
-      B.map = crMap(fb == idle ? h0 : h1, h);
+      if (posing) B.map = crMap(h1, h);
+      else if (two) { float g0 = crHead(fi, B), g1 = crHead(fc, B); B.map = crMap(fb == idle ? g0 : g1, mix(g0, g1, k)); }
     }
     vec4 box = crBox(A);
     if (two) { vec4 o = crBox(B); box = vec4(min(box.xy, o.xy), max(box.zw, o.zw)); }
@@ -271,6 +296,12 @@ void main(){
     float fr = yaw + rel + clamp((bakedYaw - rel) * hold, -0.3, 0.3);
     float tl = clamp(tilt, bakedTilt - 0.25, bakedTilt + 0.3);
     tl = mix(tl, clamp(tl, bakedTilt - 0.12, bakedTilt + 0.12), hold);
+    if (two && !posing) {
+      float bt = B.vw.y, t2 = clamp(tilt, bt - 0.25, bt + 0.3);
+      t2 = mix(t2, clamp(t2, bt - 0.12, bt + 0.12), hold);
+      fr = mix(fr, yaw + rel + clamp((B.vw.x * B.flip - rel) * hold, -0.3, 0.3), w);
+      tl = mix(tl, t2, w);
+    }
     vec3 tc = vec3(cos(fr), sin(fr), 0.0);
     right = vec3(-tc.y, tc.x, 0.0);
     upv = vec3(0.0, 0.0, cos(tl)) - tc * sin(tl);
@@ -317,9 +348,11 @@ void main(){
 #endif
 
     float texels = mix(A.vw.z, B.vw.z, w) / sc * depth / uLook.z;
-    float lod = clamp(log2(max(texels, 1e-3)) + far * 0.4 + uLook.w + uLook.x * 0.2 * far, 0.0, 3.5);
+    // Near figures read a little sharper than one texel a pixel.
+    float raw = log2(max(texels, 1e-3));
+    float lod = clamp(raw - 0.6 * (1.0 - far) + far * 0.4 + uLook.w + uLook.x * 0.2 * far, 0.0, 3.5);
     // Height on each layer above which the shared mask means the head.
-    vSplit = vec4(A.pl.w, B.pl.w, castK, 0.0);
+    vSplit = vec4(A.pl.w, B.pl.w, castK, 1.0 - smoothstep(-0.8, 1.6, raw));
     vUv = vec4(crUv(A, la), crUv(B, lb));
     vLoc = vec4(la, lb);
     vec4 c1 = crFan(id, 1);
@@ -347,9 +380,12 @@ const vec3 CR_SNOW = vec3(${(wx.snowColor || [0.6, 0.62, 0.66]).map(f).join(", "
 float crIn(vec2 l){ return step(0.0, l.x) * step(l.x, 1.0) * step(0.0, l.y) * step(l.y, 1.0); }
 // m: trousers, head, trim, as shares of what is not skin.
 void crRead(vec2 uv, float lod, float flip, float up, out vec3 m, out vec2 n){
-  vec2 b = textureLod(tMask, uv, lod).rg;
+  vec2 b = textureLod(tMask, uv, max(lod + ${f(ML)}, 0.0)).rg;
   float hi = step(0.0, up);
-  m = vec3(b.r * (1.0 - hi), b.r * hi, smoothstep(0.1, 0.9, b.g));
+  // Cloth changes hands along a crisp seam up close.
+  vec2 e = mix(vec2(0.3, 0.7), vec2(0.0, 1.0), clamp(lod * 0.5, 0.0, 1.0));
+  b = smoothstep(e.x, e.y, b);
+  m = vec3(b.r * (1.0 - hi), b.r * hi, b.g);
   n = (textureLod(tNor, uv, clamp(lod + ${f(NL)}, 0.0, 2.5)).rg * 2.0 - 1.0) * vec2(flip, 1.0);
 }
 void main(){
@@ -379,7 +415,9 @@ void main(){
   } else {
     float lod = vTop.w, b = vPants.w;
     vec3 s = textureLod(tAtlas, vUv.xy, lod).rgb;
-    float cov = s.b, skin = s.g, sh = s.r, wb = 0.0;
+    float cov = s.b, skin = s.g, sh = s.r, wb = 0.0, crisp = vSplit.w;
+    // Folds and features stand out from the blur around them.
+    if (crisp > 0.01 && b <= 0.0) sh = clamp(sh + (sh - textureLod(tAtlas, vUv.xy, lod + 2.0).r) * 0.7 * crisp, 0.0, 1.0);
     if (b > 0.0) {
       vec3 s2 = textureLod(tAtlas, vUv.zw, lod).rgb;
       float ca = s.b * crIn(vLoc.xy) * (1.0 - b), cb = s2.b * crIn(vLoc.zw) * b;
@@ -392,7 +430,7 @@ void main(){
     // Coverage thins in the smaller mip levels; lift it back, and let
     // the edge widen with distance.
     cov *= 1.0 + max(lod - 0.5, 0.0) * 0.26;
-    float edge = mix(max(fwidth(cov), 0.08), 0.7, far);
+    float edge = mix(max(fwidth(cov), mix(0.08, 0.03, crisp)), 0.7, far);
     alpha = clamp((cov - 0.45) / edge + 0.5, 0.0, 1.0);
     if (alpha < 0.04) discard;
     vec3 m; vec2 nxy;
@@ -400,12 +438,12 @@ void main(){
     if (b > 0.0) { vec3 m2; vec2 n2; crRead(vUv.zw, lod, vAmb.w, vLoc.w - vSplit.y, m2, n2); m = mix(m, m2, wb); nxy = mix(nxy, n2, wb); }
     float sum = m.x + m.y + m.z;
     vec3 worn = (vPants.rgb * m.x + vHead.rgb * m.y + vTrim.rgb * m.z) / max(sum, 1.0) + vTop.rgb * max(1.0 - sum, 0.0);
-    alb = mix(worn, vSkin.rgb, skin);
+    alb = mix(worn, vSkin.rgb, mix(skin, smoothstep(0.25, 0.75, skin), crisp));
     nxy *= 1.0 - far * 0.6;
     n = normalize(vec3(nxy, sqrt(max(0.03, 1.0 - dot(nxy, nxy)))));
     up = dot(n, vUp.xyz);
     alb = mix(alb, CR_SNOW, vUp.w * 0.2 * smoothstep(0.35, 0.85, up) * (1.0 - 0.5 * far));
-    ao = mix(min(sh * 1.2, 1.15), 0.7, far * 0.7) * low;
+    ao = mix(min(sh * 1.22, 1.22), 0.7, far * 0.7) * low;
     // Sky from above and the open bowl ahead shape the body even in shade.
     form = mix(1.0, 0.62 + 0.42 * n.z + 0.22 * up, uCalm.w * (1.0 - 0.6 * far));
   }

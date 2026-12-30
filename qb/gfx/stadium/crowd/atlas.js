@@ -27,7 +27,8 @@ export function dataTexture(data, w, h, format = THREE.RGBAFormat, type = THREE.
 
 // Three bytes in one float.
 export const pack3 = (a, b, c) => a + b * 256 + c * 65536;
-const byte = (v) => Math.max(0, Math.min(255, Math.round(Math.sqrt(Math.max(0, v)) * 255)));
+const BYTES = Uint8Array.from({ length: 4097 }, (_, i) => Math.round(Math.sqrt(i / 4096) * 255));
+const byte = (v) => (v >= 1 ? 255 : v > 0 ? BYTES[(v * 4096) | 0] : 0);
 export const packColor = (r, g, b) => pack3(byte(r), byte(g), byte(b));
 
 export const usable = (meta) => !!meta && Array.isArray(meta.cast) && Array.isArray(meta.figs) && Array.isArray(meta.cells) && Array.isArray(meta.views) && meta.views.length === 5;

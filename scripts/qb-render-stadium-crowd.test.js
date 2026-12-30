@@ -9,9 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, teams, crowd, dress, react, atlas, pick, shade, looks, inputs] = await Promise.all(
+const [shared, lighting, teams, crowd, dress, react, atlas, pick, shade, looks, inputs, venues] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "js/render/teams.js", "gfx/render/crowd.js", "gfx/stadium/crowd/dress.js", "gfx/stadium/crowd/react.js",
-    "gfx/stadium/crowd/atlas.js", "gfx/stadium/crowd/pick.js", "gfx/stadium/crowd/shade.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js"].map(load),
+    "gfx/stadium/crowd/atlas.js", "gfx/stadium/crowd/pick.js", "gfx/stadium/crowd/shade.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js", "gfx/stadium/venues.js"].map(load),
 );
 const { THREE, CENTER_X, MID_Y } = shared;
 const { FLAG } = dress;
@@ -71,9 +71,9 @@ test("the atlas, its relief and its budget hold together", () => {
   }
   const bytes = fs.readdirSync(dir).reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0);
   assert.ok(bytes < 1.1e6, `${bytes} bytes to download`);
-  // Four bytes a texel for the atlas, two for masks, two at half size for
-  // normals, a third more for mipmaps, and 64 bytes for each of 60,000.
-  const texels = m.size[0] * m.size[1], gpu = texels * (6 + 2 * m.nscale ** 2) * 4 / 3 + 60000 * 64;
+  // Four bytes a texel for the atlas, two each for masks and normals, a
+  // third more for mipmaps, and 64 bytes for each of 45,000.
+  const texels = m.size[0] * m.size[1], gpu = texels * (4 + 2 * (m.mscale ?? 1) ** 2 + 2 * m.nscale ** 2) * 4 / 3 + 45000 * 64;
   assert.ok(gpu < 34e6, `${gpu} bytes on the GPU`);
   for (const t of [data.atlas, data.masks, data.normals, data.shared.table, data.shared.grid]) assert.equal(t.userData.freeAfterUpload, true);
   assert.equal(data.masks.format, THREE.RGFormat);
@@ -186,7 +186,8 @@ test("relief goes to the nearest, within budget, and less at lower quality", () 
     tris.push(s.triangles);
   }
   assert.ok(tris[0] > tris[1] && tris[1] > tris[2] && tris[2] <= tris[0] / 2, tris.join(" "));
-  assert.ok(tris[0] < 200000);
+  assert.ok(tris[0] <= 110000, `${tris[0]} triangles`);
+  atlas.SHEETS.forEach((s, i) => assert.ok(atlas.sheetOf(s).tris + (i < 2 ? 2 : 0) <= pick.COST[i]));
   for (const [m, v] of mats) assert.equal(m.version, v);
   c.dispose();
 });
@@ -203,4 +204,92 @@ test("lighting's newer functions are used only where it has them", () => {
   assert.ok(src.indexOf("#ifdef GX_LIGHT") >= 0 && src.indexOf("#ifdef GX_LIGHT") < src.indexOf("gxSpill"));
   const night = inputs.createWeatherInputs({ active: true, relit: true, night: 1, stands: [1, 1, 1], banks: [{ dir: [0, 0, 1], at: [0, 0, 50], color: [1, 1, 1] }] });
   assert.ok(shade.lightFor(light, night).flood);
+});
+
+test("visitor and loud sections keep a sensible size in every venue", () => {
+  const check = (list, th, what) => {
+    const F = dress.dressCrowd(list, th, { cast, density: 1 });
+    const loud = each(F, (i) => F.flag[i] & FLAG.loud) / F.count, away = each(F, (i) => F.flag[i] & FLAG.away) / F.count;
+    const want = dress.BLOCKS.loud + (F.crowd.share > 0.4 ? dress.BLOCKS.loud2 : 0);
+    assert.ok(loud > want * 0.7 && loud < want * 1.35, `${what}: ${loud} loud`);
+    assert.ok(away > dress.BLOCKS.visit * 0.7 && away < dress.BLOCKS.visit * 1.35 + 0.012, `${what}: ${away} visiting`);
+  };
+  for (const team of ["KC", "TEN", "GB"]) {
+    const th = themeOf(team, "SF");
+    check(venues.buildVenue(venues.venueOf(th)).S.seats, th, team);
+  }
+  // One section a side, and sections of a handful.
+  check(seats.map((s) => ({ ...s, section: Math.floor(s.section / 10) })), theme, "whole sides");
+  check(seats.map((s, i) => ({ ...s, section: Math.floor(i / 30) })), theme, "slivers");
+});
+
+test("a calm crowd stays quiet until the whistle of a big play", () => {
+  const calm = (o) => react.moodOf(state({ calm: true, ...o }), 0.9);
+  const none = [0, 0, 0, 0];
+  assert.deepEqual(calm({ phase: "air", ball: [CENTER_X, 95, 5] }), none);
+  assert.deepEqual(calm({ phase: "yac", ball: [CENTER_X, 95, 1] }), none);
+  assert.deepEqual(calm({ phase: "yac", ball: [CENTER_X, 70, 1], outcome: { side: "D", size: 1, kind: "int", home: false } }), none);
+  assert.deepEqual(calm({ road: true, down: 4, los: 90 }), none);
+  assert.deepEqual(calm({ phase: "dead", won: { side: "O", size: 0.6, kind: "complete", home: true } }), none);
+  assert.ok(calm({ phase: "dead", won: { side: "O", size: 0.75, kind: "complete", home: true } })[0] > 0.3);
+});
+
+test("a replay shows each moment the same way however it is reached", () => {
+  const R = react.createReactions(), len = 6;
+  const won = { side: "O", size: 1, kind: "td", home: true };
+  const at = (t) => ({ t, phase: t >= len ? "dead" : t >= 3 ? "yac" : t >= 2 ? "air" : "live", ball: [CENTER_X, 40 + Math.min(t, len) * 10, 1] });
+  let now = 10;
+  const frame = (o) => R.watch({ ...state({ camera: null, calm: true }), now: (now += 0.05), ...o });
+  frame({});
+  for (let t = 0; t < len; t += 0.05) {
+    frame(at(t));
+    assert.ok(R.mood.still, `quiet at ${t}`);
+  }
+  for (let i = 0; i < 20; i++) frame({ ...at(len), won, outcome: won, since: i * 0.05 });
+  const live = react.progressOf(R.mood.hist, 0, 0.2, 0.1, R.mood.phase);
+  assert.ok(live > 0.8, `up a second after the whistle: ${live}`);
+
+  // First Person's replay carries no outcome and opens on the last frame.
+  const tape = (t, o = {}) => frame({ ...at(t), replay: true, length: len, ...o });
+  tape(len, { cut: true, dt: 0 });
+  assert.ok(R.replay && R.outcome.kind === "td");
+  assert.ok(Math.abs(react.progressOf(R.mood.hist, 0, 0.2, 0.1, R.mood.phase) - live) < 0.25, "carried over the cut");
+
+  const look = () => [...R.mood.hist, R.mood.phase, R.clock, R.ball[0], R.ball[1]];
+  for (let i = 0; i <= 116; i++) tape(i / 20);
+  const played = look();
+  assert.ok(R.mood.level[0] > 0.2);
+  tape(5.8, { paused: true });
+  for (let i = 0; i < 10; i++) tape(5.8, { paused: true });
+  assert.deepEqual(look(), played, "held while paused");
+  tape(1, { paused: true, cut: true, dt: 0 });
+  assert.ok(R.mood.still, "scrubbed back to the snap");
+  tape(5.8, { paused: true, cut: true, dt: 0 });
+  assert.deepEqual(look(), played, "scrubbed forward again");
+  tape(len, { paused: true, cut: true, dt: 0 });
+  for (let i = 0; i < 10; i++) tape(len, { paused: true });
+  const end = look();
+  tape(len, { paused: true, cut: true, dt: 0 });
+  assert.deepEqual(look(), end, "a camera cut changes nothing");
+  tape(len);
+  for (let i = 0; i < 10; i++) tape(len);
+  assert.ok(R.at > len + 0.4, "the crowd carries on past the last frame");
+  const held = R.at;
+  tape(len, { cut: true, dt: 0 });
+  assert.equal(R.at, held);
+});
+
+test("a replay never seen live reads its outcome from the link or the ball", () => {
+  const run = (outcome, y) => {
+    const R = react.createReactions();
+    for (let i = 0; i < 30; i++) R.watch(state({ camera: null, calm: true, now: 5 + i * 0.05, replay: true, phase: "dead", t: 3, length: 3, outcome, ball: [CENTER_X, y, 1] }));
+    return R;
+  };
+  assert.ok(run({ side: "D", size: 1, kind: "int", home: false }, 50).mood.level[1] > 0.3);
+  assert.equal(run(null, 36).outcome.kind, "sack");
+  assert.ok(run(null, 101).mood.level[0] > 0.3);
+  // A snap watched from outside with no tape is followed live.
+  const R = react.createReactions();
+  R.watch(state({ camera: null, replay: true, phase: "live", t: 1, length: 0 }));
+  assert.equal(R.replay, false);
 });
