@@ -112,7 +112,7 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, go: [0, 0] };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, go: [0, 0], fake: 0 };
   const gait = createGait();
   const lay = newLayout(), from = newLayout();
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
@@ -130,6 +130,7 @@ export default function create() {
     S.lean = 0;
     if (t < S.snap + 0.6 && Number.isFinite(s.ballX + s.los) && s.los - I.y > 1) S.lean = clamp(wrap(Math.atan2(s.los - I.y, s.ballX - I.x) - V.face), -0.8, 0.8);
     S.set = d.setTime > 0 && !d.boot ? d.setTime : 0;
+    S.fake = Number.isFinite(d.fake) ? d.fake : 0;
     const broke = s.free && scrambling(s) ? freeSince(s.free) : -1;
     S.broke = broke;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
@@ -145,9 +146,6 @@ export default function create() {
     vel[0] = ease(vel[0], left, 0.12); vel[1] = ease(vel[1], fwd, 0.12);
     kick[0] = ease(kick[0], clamp((left - vel[0]) * 0.02, -0.08, 0.08), 0.04);
     kick[1] = ease(kick[1], clamp((fwd - vel[1]) * 0.012, -0.05, 0.05), 0.04);
-    S.sway[0] = clamp(-kick[0] - left * 0.008 - V.turn * 0.012, -0.12, 0.12);
-    S.sway[1] = -Math.abs(kick[1]) * 0.6;
-    S.sway[2] = -kick[1];
 
     const live = s.phase === "live";
     if (live || cut) {
@@ -156,6 +154,8 @@ export default function create() {
       const running = broke >= 0 ? freeRunner(s) || (!s.tape && I.kind === "carry") : s.tape ? s.qbRunner && !s.tucked && (I.y > s.los || (I.vy > 2 && t > (d.setTime || 0))) : s.qbRunner || I.kind === "carry";
       const tuck = live && (tucked || running) ? 1 : 0;
       const guard = live && !tuck && (scr || (!s.tape && s.escapeDir)) ? 1 : broke >= 0 && live && !tuck ? 0.7 * freeRun(sp) : 0;
+      // Which way he scrambles, from the first steps out of the pocket.
+      const roam = !live ? 0 : scr || (!s.tape && s.escapeDir) ? 1 : s.free && (broke >= 0 || t > (d.setTime || 0)) ? smooth(3.4, 5.5, sp) : 0;
       const kept = s.tape && s.optionKeep && s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : -1;
       if (kept >= 0) S.tuck = live ? smooth(kept, kept + 0.3, t) : 0;
       else if (s.tape && tucked && typeof s.tucked === "number") S.tuck = smooth(s.tucked, s.tucked + 0.3, t);
@@ -164,7 +164,7 @@ export default function create() {
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
       S.guard = ease(S.guard, guard, 0.12);
-      S.go[0] = ease(S.go[0], clamp(-left / 5, -1, 1), 0.15); S.go[1] = ease(S.go[1], clamp(fwd / 5, -1, 1), 0.15);
+      S.go[0] = ease(S.go[0], roam * clamp(-left / 5, -1, 1), 0.12); S.go[1] = ease(S.go[1], roam * clamp(fwd / 5, -1, 1), 0.12);
       // The mesh: the ball held out for the back until it is pulled or given.
       let ride = 0, feed = 0;
       if (live && meshed(d) && (s.tape || d.run || d.option || d.shovel || !s.qbRunner)) {
@@ -175,6 +175,11 @@ export default function create() {
       S.ride = s.tape ? ride : ease(S.ride, ride, 0.05);
       S.feed = s.tape ? feed : ease(S.feed, feed, 0.05);
     }
+    // Taking off, the ball goes with him sooner than it trails a step.
+    const trail = 1 - 0.8 * Math.min(1, Math.abs(S.go[0]) * 2);
+    S.sway[0] = clamp((-kick[0] - left * 0.008) * trail - V.turn * 0.012, -0.12, 0.12);
+    S.sway[1] = -Math.abs(kick[1]) * 0.6;
+    S.sway[2] = -kick[1];
     if (!live) { if (cut) S.gather = S.push = S.aim = 0; return; }
 
     // The shovel, gathered and pushed out.
@@ -313,8 +318,8 @@ export default function create() {
         cock0 = cut || s.tape ? (s.tape ? 1 : 0) : S.cock;
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
-        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; }
-        go0 = S.go[0] * S.guard;
+        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.go[0] = S.go[1] = 0; }
+        go0 = S.go[0];
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;

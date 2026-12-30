@@ -71,6 +71,12 @@ export function onBall(i, { deg, at = 0, way = -1, tip = 0, cup = 0, seat = [0, 
   return make(i, f, palm, on, off, fit);
 }
 
+// A whole grip between two others.
+export function between(a, b, t) {
+  const g = mixGrip(newGrip(), a, b, t);
+  return { i: a.i, ...g, fwd: qv(g.q, UP), palm: qv(g.q, LEFT) };
+}
+
 // ---- Grips carried in a layout.
 export const newGrip = () => ({ q: [0, 0, 0, 1], on: [0, 0, 0], off: [0, 0, 0], fit: fingers() });
 export function setGrip(o, g) {

@@ -1,7 +1,7 @@
 // The ball in the quarterback's hands: taking a long snap, how a held
 // ball sits in the grip, and the wind-up and release.
 // `c` and what a stage returns are described in stage.js.
-import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
+import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, swing, drawnPath, spinSign } from "./flight.js";
 import { rollAt, rateAt } from "./spiral.js";
 import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
@@ -165,8 +165,8 @@ export function createHands() {
     // Leaving the hand ({ since, hand, passer, steady0, eyesThrow, span }):
     // sets shot.path (and shot.phase) and returns an
     // entry for the settle, or null.
-    release(c, shot, { since, hand, steady0, eyesThrow, span }) {
-      const { arc, lag } = shot;
+    release(c, shot, { since, hand, passer, steady0, eyesThrow, span }) {
+      const { arc, lag, st } = shot;
       if (!shot.wound) {
         const p = endToward(shot.from, steady0.nose);
         shot.phase = angleAbout(steady0.lace, carry(p.lace, p.nose, steady0.nose), steady0.nose);
@@ -193,7 +193,7 @@ export function createHands() {
     // drawn ball. Returns `out` or a replacement.
     fly(c, shot, F, out) {
       if (!shot.held || F.tt >= shot.onto) return out;
-      const u = clamp(F.tt / shot.onto), nose = blendPose(shot.held, out.pose, 1 - (1 - u) * (1 - u)).nose;
+      const u = clamp(F.tt / shot.onto), nose = swing(shot.held.nose, out.pose.nose, 1 - (1 - u) * (1 - u));
       return { ...out, pose: { nose, lace: carry(out.pose.lace, out.pose.nose, nose) } };
     },
   };
