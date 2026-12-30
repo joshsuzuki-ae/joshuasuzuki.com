@@ -12,6 +12,7 @@ export function createContact(centerX) {
   const dyn = gray(N, N, 2), trample = createTrample(centerX);
   const box = new THREE.Vector4(0, 0, 0, 0);
   let list = [], scale = 1, dirty = true, empty = true;
+  let spread = 1, weight = 0.6;
   let bones = null, scanIn = 0;
   const bodies = [], shoes = [], limbs = [], shod = [];
 
@@ -122,6 +123,8 @@ export function createContact(centerX) {
   return {
     map: dyn.t, box, liveMap: trample.map, liveBox: trample.box, trample, bodies, shoes, limbs, ballC, ballA, placeBall,
     ball(b) { given = b; if (b === undefined) ballIn = 0; },
+    // How wide and how deep the shade under each body is stamped.
+    widen(k, w) { spread = k; weight = w; dirty = true; },
     set(l, s) { list = l || []; scale = s || 1; dirty = true; },
     clear() { trample.clear(); },
     // cx, cy: the middle of the ground in view.
@@ -137,8 +140,8 @@ export function createContact(centerX) {
       const put = (x, y, rx, ry, ax, ay, k, c, run = 0) => blot(dyn.data, N, N, (x - ox) * PER, (y - oy) * PER, rx * PER, ry * PER, ax, ay, k, 2, c, run * PER);
       for (let i = 0; i < bodies.length; i += 4) {
         const k = bodies[i + 3], low = Math.max(0, 0.9 - bodies[i + 2]);
-        const r = (0.72 + 0.2 * low) * k;
-        put(bodies[i], bodies[i + 1], r, r, 1, 0, 0.6, 0);
+        const r = (0.72 + 0.2 * low) * k * spread;
+        put(bodies[i], bodies[i + 1], r, r, 1, 0, weight, 0);
       }
       for (let i = 0; i < limbs.length; i += 7) {
         const x = limbs[i], y = limbs[i + 1], z = (limbs[i + 2] + limbs[i + 5]) / 2, r = limbs[i + 6];
@@ -216,7 +219,21 @@ float bNear = uBallA.w * (1.0 - smoothstep(0.3, 0.9, distance(gp, uBall.xy)));`;
 export const touchSun = (W) => /* glsl */ `
 float touch = mix(1.0, con, 0.42 + 0.28 * bNear) * mix(1.0, sole, 0.8);`;
 
+// Floodlit snow hides white uniforms. A wider, cooler shade around each
+// player sets them off it.
+const overSnow = (W) => !!(W && W.snow && (W.night || ((W.wx && W.wx.night) || 0) >= 0.5));
+
 // Declarations and statements added to the turf's shaders (see glsl.js).
-export const hooks = (W) => ({});
+export const hooks = (W) => (overSnow(W) ? {
+  after: /* glsl */ `{
+  // It levels off where several players stand together.
+  float tAround = 1.0 - exp(-3.2 * (1.0 - op.x));
+  tAround *= (1.0 - bNear) * mix(0.4, 1.0, smoothstep(4.5, 8.0, cameraPosition.z));
+  lit *= mix(vec3(1.0), vec3(0.68, 0.71, 0.79), tAround);
+}`,
+} : {});
 // Runtime state of this part (see turf.js).
-export const part = (ctx) => null;
+export const part = (ctx) => {
+  if (ctx && overSnow(ctx.W) && ctx.touch && ctx.touch.widen) ctx.touch.widen(1.4, 0.7);
+  return null;
+};
