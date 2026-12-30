@@ -331,7 +331,7 @@ test("the bundled pages load in a browser", async (t) => {
         await new Promise((r) => setTimeout(r, 200));
       }
       const own = gfxFiles();
-      for (const s of seen) assert.ok(!own.has(s.file), `${e.page} fetched ${s.file} of the new renderer without ?gfx=new`);
+      for (const s of seen) assert.ok(!own.has(s.file), `${e.page} fetched ${s.file} of the new renderer unasked`);
       for (const [source, lazy] of Object.entries(e.chunks)) {
         const names = await evaluate(`import(${JSON.stringify(`/${PREFIX}/${lazy}`)}).then((m) => Object.keys(m))`);
         if (source === "qb/js/gameday/index.js") assert.ok(names.includes("createGameday"));
@@ -377,6 +377,19 @@ const STAND_IN = `export function createWorld(canvas) {
   };
 }`;
 
+// Makes this machine pass for a desktop with a GPU, so that the rules
+// about the device let the new renderer in without ?gfx=force.
+const CAPABLE = `(() => {
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, o) { return get.call(this, kind, o && { ...o, failIfMajorPerformanceCaveat: false }); };
+  for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const param = C.prototype.getParameter;
+    C.prototype.getParameter = function (p) { return p === 0x9246 ? "Test GPU" : param.call(this, p); };
+  }
+  for (const k of ["width", "height"]) Object.defineProperty(Screen.prototype, k, { get: () => 1200 });
+  Object.defineProperty(Navigator.prototype, "deviceMemory", { get: () => 8 });
+})()`;
+
 test("in a browser the new renderer loads only when chosen, and fails back to today's", async (t) => {
   const chrome = findChrome();
   if (!chrome) {
@@ -395,7 +408,7 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
   const shown = `(() => { const q = window.qbFp; return !!q && !!q.app.state && !!q.picture && q.picture.stats().players.ready && document.querySelector("[data-overlay]").hidden; })()`;
   const choice = `(window.qbFp.picture.choice || { renderer: "default", reason: "" })`;
   try {
-    const open = async (query) => {
+    const open = async (query, { capable = false } = {}) => {
       seen.length = 0;
       const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
@@ -403,7 +416,11 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
       browser.listeners.length = 0;
       browser.listeners.push((m) => m.sessionId === sessionId && m.method === "Runtime.exceptionThrown" && errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
       await browser.send("Runtime.enable", {}, sessionId);
-      await browser.send("Emulation.setDeviceMetricsOverride", { width: 640, height: 400, deviceScaleFactor: 0.5, mobile: false }, sessionId);
+      await browser.send("Emulation.setDeviceMetricsOverride", { width: capable ? 1000 : 640, height: 400, deviceScaleFactor: 0.5, mobile: false }, sessionId);
+      if (capable) {
+        await browser.send("Page.enable", {}, sessionId);
+        await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: CAPABLE }, sessionId);
+      }
       const evaluate = async (expression) => {
         const r = await browser.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -425,25 +442,29 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
 
     let p = await open(GFX_DEFAULT ? "gfx=old" : "");
     assert.equal((await p.evaluate(choice)).renderer, "default");
-    assert.deepEqual(fetched(), [], "nothing of the new renderer without the flag");
+    assert.deepEqual(fetched(), [], "nothing of the new renderer unasked");
     await p.done();
 
     // Software rendering and a short window each keep today's renderer.
     instead.set(chunk, null);
-    p = await open("gfx=new");
+    const asked = GFX_DEFAULT ? "" : "gfx=new";
+    p = await open(asked);
     assert.deepEqual(await p.evaluate(choice), { renderer: "current", look: null, reason: (await p.evaluate(choice)).reason });
     assert.notEqual((await p.evaluate(choice)).reason, "load-failed");
     assert.deepEqual(fetched(), [], "nothing of the new renderer when a rule says no");
     await p.done();
 
-    p = await open("gfx=force");
+    // The same page on a device that may have it. A fixed level keeps the
+    // pace of this machine out of it.
+    const able = { capable: true }, fixed = `${asked}&level=0`;
+    p = await open(fixed, able);
     assert.equal((await p.evaluate(choice)).reason, "load-failed");
     assert.deepEqual(fetched(), [chunk]);
     await p.done();
 
     instead.set(chunk, STAND_IN);
-    p = await open("gfx=force");
-    assert.equal((await p.evaluate(choice)).renderer, "new");
+    p = await open(fixed, able);
+    assert.deepEqual([(await p.evaluate(choice)).renderer, (await p.evaluate(choice)).reason], ["new", GFX_DEFAULT ? "default" : "flag"]);
     await p.until("window.__standIn.draws > 0");
     await p.evaluate(`(window.__old = document.querySelector("[data-canvas]"), window.__standIn.lose())`);
     await p.until(`${choice}.reason === "context-lost" && ${shown}`);

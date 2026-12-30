@@ -313,7 +313,7 @@ async function inPage(search, fn) {
 test("look.js follows the row from 2D into 3D and out again", async () => {
   assert.match(src("js/main.js"), /\{ name: "settings", closed \}\n\s*\);\n\s*followGraphics\(overlay, tv\.choice, syncMore\);/);
   assert.match(src("js/main.js"), /\{ label: "Look",[^\n]*\n\s*\.\.\.\[lookGraphics\(\)\]/, "the row sits under Look");
-  await inPage("?look=classic&gfx=new", async (look, ready) => {
+  await inPage(GFX_DEFAULT ? "?look=classic" : "?look=classic&gfx=new", async (look, ready) => {
     const S = openSheet(look.lookGraphics());
     look.followGraphics(S.overlay, tv.choice, () => {});
     assert.equal(S.labels(), "Look,Camera");
