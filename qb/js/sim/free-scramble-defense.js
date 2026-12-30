@@ -33,7 +33,28 @@ export const DEFEND = {
   wakePath: 11,
   charge: 3, // yards behind the line inside which a committed run at it wakes them at once
   chargeSpeed: 3.5,
+  // At any pace they read where he is and where he is going: once his own
+  // feet have taken him this far that way, pauses included, and the spot
+  // `look` yards along his heading (plus `lookTime` seconds of his pace) is
+  // this far off the ball, this near the line or this far behind his drop.
+  look: 0.6,
+  lookTime: 0.1,
+  lookMin: 1, // yd/s under which he has no heading
+  lookWay: 0.4, // share of his heading that must point that way
+  driftOut: 4,
+  driftOutGain: 2.5,
+  driftUp: 2.6,
+  driftUpGain: 2.6,
+  driftBack: 3.3,
+  driftBackGain: 2.4,
+  driftNear: 1.6, // yards behind the line inside which any climb at it wakes them
+  // Under pressure, a step one way and a committed run back the other
+  // wakes them sooner than a straight break would.
+  fakeStep: 0.6, // yards the first step must cover
+  fakeFor: 1.2, // seconds after it that the run back counts
+  fakeBack: 2.4, // yards back from the end of that step
   settle: 0.5, // seconds set again inside the pocket before the defense stands down
+  settleSpeed: 1.5,
   vary: 0.25, // share each player's recognition varies by, either way
 
   // Rush recognition and shedding (seconds).
@@ -69,14 +90,17 @@ export const DEFEND = {
   longBurst: 0.5, // added late in a chase or against a fleeing quarterback
   containFrom: 2.2, // yards away inside which he just tackles
   containMin: 1.5, // yd/s sideways from which the quarterback has a side
+  containWay: 0.5, // and the share of his heading that must be sideways
   cutoff: 0.5, // extra seconds of lead the second chaser takes
   flee: 4, // yards behind his drop from which he is fleeing
   fleeOver: 4, // and over how many more the chase is all out
+  fleeStay: 0.6, // share of that kept while he stays back there going any way
+  fleeStayFrom: 2, // extra yards behind his drop from which that counts
   fleeBoost: 0.12, // extra share of speed chasers find against a fleeing quarterback
   fleeClose: 3.4, // yd/s they try to close on him by, all out
   fleeMax: 1.22, // the most of their top speed that takes
   fleeBurst: 0.8, // extra share of acceleration against him
-  longFrom: 1.8, // seconds into the chase after which it tightens
+  longFrom: 1.5, // seconds into the chase after which it tightens
   longOver: 1.8,
   longBoost: 0.1,
   boostMax: 1.16,
@@ -98,6 +122,7 @@ export const DEFEND = {
   threatDepth: 5.5, // yards behind the line inside which it reads as a run
   threatOut: 7.5, // and outside the pocket
   threatTime: 0.9, // or seconds from the line at this pace
+  threatSlow: 3, // yards behind the line inside which even a walk at it reads as a run
   threatClear: 0.45, // seconds off the attack before the threat clears
 
   // Coverage recognition and triggering.
@@ -206,9 +231,24 @@ export const DEFEND = {
   drillUp: 5, // yards a short receiver climbs
   drillCome: 6, // yards a deep one comes back
   drillRoam: 1.5, // yards a receiver against man keeps working past his spot
+  // The deep option: one receiver on his side takes the rail and keeps
+  // climbing while he has room. A second may go deep inside him.
+  rail: 24, // yards downfield the rail starts
+  railOut: 7, // yards toward his side
+  railClimb: 4, // yd/s it goes on climbing
+  railMax: 34, // and the deepest it goes
+  railPace: 1,
+  railFrom: 12, // yards downfield from which a receiver best takes it
+  railRoom: 5, // yards of grass over him he needs to keep climbing
+  railSeek: 5, // yards either way he works across when capped
+  post: 25,
+  postPull: 4, // how strongly a second deep man is wanted
+  nearPull: 4, // and the two spots under the rail
+  drillMid: 12.5,
 
   // Blockers.
   blockTrail: 0.7,
+  chipFor: 0.8, // seconds into a chase that a spare blocker still chips
 };
 
 // ---------------------------------------------------------------- helpers
@@ -257,7 +297,7 @@ export function freeDefenseTick(state, dt) {
   if (state.optionKeep || state.drop.run || state.drop.option) return;
   let D = f.def;
   const h = f.home || { x: 0, y: 0 };
-  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0 };
+  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0 };
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
   const left = !!(state.scramble || state.tucked || state.qbRunner);
@@ -272,6 +312,8 @@ export function freeDefenseTick(state, dt) {
     D.x0 = D.px = hx;
     D.y0 = D.py = hy;
     D.rode = true;
+    D.rodeX = hx;
+    D.rodeY = hy;
     return;
   }
   // (Breaking out of a ridden drop starts the count over.)
@@ -279,6 +321,10 @@ export function freeDefenseTick(state, dt) {
     D.rode = false;
     D.x0 = D.px = hx;
     D.y0 = D.py = hy;
+    // Ground stepped over the drop counts toward a drift out of it.
+    const kept = hypot(hx, hy) > 0.05;
+    D.ax = kept ? 0 : -D.rodeX;
+    D.ay = kept ? 0 : -D.rodeY;
   }
   D.path += hypot(hx - D.px, hy - D.py);
   D.px = hx;
@@ -287,14 +333,23 @@ export function freeDefenseTick(state, dt) {
   const set = state.setPoint || state.dropTarget;
   if (D.awake === null) {
     if (!left) {
-      if (state.drop.boot) return;
-      if (sp < 1) {
-        // Set again after a step: the next one is measured from here.
-        D.x0 = hx;
-        D.y0 = hy;
-        D.path = Math.max(0, D.path - dt * 2);
+      if (state.drop.boot) {
+        // On a boot only leaving its roll wakes them early.
+        if (!leavesRoll(state, D, sp, own)) return;
+      } else {
+        if (sp < 1) {
+          // Set again after a step: the next one is measured from here.
+          D.x0 = hx;
+          D.y0 = hy;
+          D.path = Math.max(0, D.path - dt * 2);
+        }
+        // The engine's own hitches and climbs are pocket footwork.
+        if (assisted(state)) {
+          D.ax = hx;
+          D.ay = hy;
+        }
+        if (!breaks(state, D, set, sp, own) && !drifts(state, D, set, sp, own) && !fakes(state, D, sp, own)) return;
       }
-      if (!breaks(state, D, set, sp, own)) return;
     }
     D.awake = t;
     D.still = 0;
@@ -306,14 +361,15 @@ export function freeDefenseTick(state, dt) {
     D.low = !D.escape && state.los - qb.y < DEFEND.shallow;
   } else if (!left) {
     // Back under control inside the pocket: the rush goes back to work.
-    D.still = sp < 2 ? D.still + dt : 0;
+    D.still = sp < DEFEND.settleSpeed ? D.still + dt : 0;
     if (D.still > DEFEND.settle) return standDown(state, D);
   }
 
   // Which way he is going, held through brief pauses.
   const off = qb.x - state.ballX;
-  if (Math.abs(qb.vx) > DEFEND.containMin) D.side = Math.sign(qb.vx);
-  else if (!D.side && Math.abs(off) > 1.5) D.side = Math.sign(off);
+  const way = wayOf(qb);
+  if (Math.abs(qb.vx) > DEFEND.containMin && Math.abs(way) > DEFEND.containWay * 0.5) D.side = Math.sign(qb.vx);
+  else if (Math.abs(off) > 1.5 && (!D.side || way * Math.sign(off) > DEFEND.containWay)) D.side = Math.sign(off);
   D.flow += (qb.vx - D.flow) * Math.min(1, dt * 4);
   // His course over the last moments, and how hard he is cutting off it.
   const off2 = hypot(qb.vx - D.tvx, qb.vy - D.tvy);
@@ -324,8 +380,9 @@ export function freeDefenseTick(state, dt) {
   D.juke = Math.max(cutting, D.juke - dt * DEFEND.jukeFade);
 
   const age = t - D.awake;
-  // Fleeing: well behind his drop and still giving ground.
-  const deep = state.qbRunner ? 0 : clamp((set.y - qb.y - DEFEND.flee) / DEFEND.fleeOver, 0, 1) * clamp((-qb.vy - 1) / 3, 0, 1);
+  // Fleeing: well behind his drop and still giving ground, or staying there.
+  const behind = (f.boot ? f.boot.y : set.y) - qb.y;
+  const deep = state.qbRunner ? 0 : Math.max(clamp((behind - DEFEND.flee) / DEFEND.fleeOver, 0, 1) * clamp((-qb.vy - 1) / 3, 0, 1), DEFEND.fleeStay * clamp((behind - DEFEND.flee - DEFEND.fleeStayFrom) / DEFEND.fleeOver, 0, 1));
   D.flee += clamp(deep - D.flee, -dt * 2, dt * 3);
   const clock = clamp((t - DEFEND.clockFrom) / DEFEND.clockOver, 0, 1) * clamp((age - DEFEND.clockGrace) / 0.6, 0, 1);
   D.long = state.qbRunner ? 0 : Math.max(clamp((age - DEFEND.longFrom) / DEFEND.longOver, 0, 1), clock);
@@ -353,6 +410,61 @@ function breaks(state, D, set, sp, v) {
   return v.vy < -3 && (set.y - qb.y > DEFEND.wakeBack || D.y0 - D.py > DEFEND.wakeBail);
 }
 
+const assisted = (state) => (state.hitchUntil > state.t) || (!!state.moveUntil && !!state.moveInput && !state.moveInput.manual);
+
+// The sideways share of his heading, or 0 when he has none.
+function wayOf(v) {
+  const sp = hypot(v.vx, v.vy);
+  return sp < DEFEND.lookMin ? 0 : v.vx / sp;
+}
+
+// Whether where he is and where he is headed take him out of the pocket,
+// up to the line or deep, at whatever pace.
+function drifts(state, D, set, sp, v) {
+  const f = state.free;
+  if (sp < DEFEND.lookMin || (f.top ?? 1) <= 0 || assisted(state)) return false;
+  const qb = state.qb;
+  const ux = v.vx / sp;
+  const uy = v.vy / sp;
+  const look = DEFEND.look + sp * DEFEND.lookTime;
+  const gx = D.px - D.ax;
+  const gy = D.py - D.ay;
+  const off = qb.x - state.ballX;
+  const side = Math.sign(off) || Math.sign(ux);
+  if (ux * side > DEFEND.lookWay && gx * side > DEFEND.driftOutGain && Math.abs(off) + ux * side * look > DEFEND.driftOut) return true;
+  const depth = state.los - qb.y;
+  if (uy > DEFEND.lookWay) {
+    if (gy > DEFEND.driftUpGain && depth - uy * look < DEFEND.driftUp) return true;
+    if (gy > 0.5 && depth < DEFEND.driftNear) return true;
+  }
+  return -uy > DEFEND.lookWay && -gy > DEFEND.driftBackGain && set.y - qb.y - uy * look > DEFEND.driftBack;
+}
+
+// A step one way and a committed run back the other, under pressure.
+function fakes(state, D, sp, v) {
+  const f = state.free;
+  if (assisted(state)) return false;
+  const gx = D.px - D.ax;
+  if (Math.abs(gx) > DEFEND.fakeStep && v.vx * gx > 0 && Math.abs(v.vx) > 2 && (!D.fake || D.fake * gx > 0 || state.t - D.fakeAt > DEFEND.fakeFor)) {
+    D.fake = Math.sign(gx);
+    D.fakeAt = state.t;
+    D.fakeX = D.px;
+    return false;
+  }
+  if (!D.fake || state.t - D.fakeAt > DEFEND.fakeFor) return false;
+  if ((D.px - D.fakeX) * D.fake > 0) D.fakeX = D.px;
+  const hot = !!f.go && (f.go.pressure !== "clean" || f.go.ttc < DEFEND.pressed);
+  return hot && sp > DEFEND.wakeSpeed && v.vx * D.fake < 0 && (D.fakeX - D.px) * D.fake > DEFEND.fakeBack;
+}
+
+function leavesRoll(state, D, sp, v) {
+  const b = state.free.boot;
+  if (!b || sp < DEFEND.lookMin) return false;
+  const gx = (D.px - D.ax) * b.side;
+  const gy = D.py - D.ay;
+  return (-gy > DEFEND.driftBackGain && v.vy / sp < -DEFEND.lookWay) || (-gx > DEFEND.driftOutGain + 1 && (v.vx / sp) * b.side < -DEFEND.lookWay);
+}
+
 function standDown(state, D) {
   for (const r of state.rushers) {
     const m = D.men[r.id];
@@ -363,7 +475,7 @@ function standDown(state, D) {
     if (m.cut0) Object.assign(m, { on: null, chase: null, why: null, shedAt: null, mark: null });
     else delete D.men[id];
   }
-  Object.assign(D, { awake: null, x0: D.px, y0: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0, low: false, forced: false });
+  Object.assign(D, { awake: null, x0: D.px, y0: D.py, ax: D.px, ay: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0, low: false, forced: false, fake: 0 });
   state.free.threat = null;
 }
 
@@ -380,7 +492,8 @@ function readThreat(state, D, dt) {
   const reach = outside ? DEFEND.threatOut : DEFEND.threatDepth;
   const up = qb.vy > DEFEND.threatSpeed && qb.vy > sp * (outside ? 0.45 : 0.6);
   const near = depth < reach || depth / Math.max(qb.vy, 0.1) < DEFEND.threatTime;
-  const going = (up && near) || (!!state.tucked && qb.vy > 1);
+  const walks = sp > DEFEND.lookMin && qb.vy > sp * 0.6 && depth < DEFEND.threatSlow;
+  const going = (up && near) || walks || (!!state.tucked && qb.vy > 1);
   if (going) {
     D.calm = 0;
     if (f.threat === null) f.threat = state.t;
@@ -450,12 +563,17 @@ function shed(state, D, r, b, m, keep) {
   r.vy *= keep;
 }
 
+// Whether he is headed out to his side, at any pace.
+const goingOut = (state, D) => !!D.side && (state.qb.vx * D.side > DEFEND.containMin || wayOf(state.qb) * D.side > DEFEND.containWay);
+
 const edgeOf = (D, r) => !!D.side && (r.id === D.edge || (!!r.rush.edge && r.rush.side === D.side));
 
 function inLane(state, r, D) {
   const qb = state.qb;
   if (D && D.sneak && Math.abs(qb.x + qb.vx * 0.3 - r.x) < DEFEND.sneakLane) return true;
-  return qb.vy > 2.5 && Math.abs(qb.x + qb.vx * 0.3 - r.x) < DEFEND.lane && gap(qb, r) < DEFEND.laneFrom;
+  const sp = speedOf(qb);
+  const climbs = qb.vy > 2.5 || (sp > DEFEND.lookMin && qb.vy > sp * 0.6 && state.los - qb.y < DEFEND.threatSlow);
+  return climbs && Math.abs(qb.x + qb.vx * 0.3 - r.x) < DEFEND.lane && gap(qb, r) < DEFEND.laneFrom;
 }
 
 // One clock for the contain man against a break from a clean pocket,
@@ -465,7 +583,7 @@ const looseAt = (D, r) => D.awake + (D.low ? DEFEND.containLow : DEFEND.containA
 function shedTime(state, D, r) {
   const qb = state.qb;
   let k = DEFEND.shed * vary(r);
-  const toward = (r.x - qb.x) * qb.vx > 0 && Math.abs(qb.vx) > DEFEND.containMin;
+  const toward = (r.x - qb.x) * qb.vx > 0 && (Math.abs(qb.vx) > DEFEND.containMin || Math.abs(wayOf(qb)) > DEFEND.containWay);
   const lane = inLane(state, r, D);
   if (lane && D.sneak) return DEFEND.sneakShed * vary(r);
   const edge = edgeOf(D, r);
@@ -516,7 +634,7 @@ export function freeRush(state, r, dt, kit) {
     const push = DEFEND.push * (state.runBlocking ? 0.5 : 1);
     r.vx = (dx / l) * push + qb.vx * 0.25;
     r.vy = (dy / l) * push;
-    if (edge && qb.vx * D.side > DEFEND.containMin) r.vx = D.side * DEFEND.pushEdge;
+    if (edge && goingOut(state, D)) r.vx = D.side * DEFEND.pushEdge;
     return true;
   }
 
@@ -524,7 +642,7 @@ export function freeRush(state, r, dt, kit) {
     const g = gap(b, r);
     // The quarterback is bailing outside before this end is blocked: he
     // widens with him and keeps contain.
-    const widen = r.id === D.edge && !D.escape && t >= looseAt(D, r) && qb.vx * D.side > 3 && (qb.x + qb.vx * 0.5 - r.x) * D.side > -1;
+    const widen = r.id === D.edge && !D.escape && t >= looseAt(D, r) && goingOut(state, D) && (qb.x + qb.vx * 0.5 - r.x) * D.side > -1.5;
     if (widen) {
       rs.phase = "free";
       if (b.block) b.block.engaged = false;
@@ -619,7 +737,7 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
 
   // Contain: keep the outside shoulder, so he has to come back inside.
   if (edge && D.side && g > DEFEND.containFrom && !state.qbRunner) {
-    const k = clamp((g - DEFEND.containFrom) / 4, 0, 1);
+    const k = clamp((g - DEFEND.containFrom) / 4, 0, 1) * (1 - tight);
     tx += D.side * DEFEND.contain * k;
   }
   // The pursuers behind the first fill either side of him, so a cut away
@@ -1072,10 +1190,12 @@ function plaster(state, d, r, dt) {
 // A blocker's step.
 export function freeBlock(state, b, dt) {
   const D = awake(state);
-  if (!D || !b.block || state.phase !== "live" || !state.scramble) return false;
+  if (!D || !b.block || state.phase !== "live") return false;
   const r = b.block.rusherId ? state.byId[b.block.rusherId] : null;
   if (r && r.rush && r.rush.phase !== "free") return false;
-  if (b.block.help && !r && state.t - D.awake < 1) return false;
+  // A spare blocker gets one chip in, and then the chase has gone by him.
+  const helper = b.block.help && !r;
+  if (helper ? state.t - D.awake < DEFEND.chipFor : !state.scramble) return false;
   // Beaten: trail the play after his man, as linemen do on a scramble.
   const qb = state.qb;
   const to = r || qb;
@@ -1089,13 +1209,15 @@ export function freeBlock(state, b, dt) {
 
 // Spots in his vision: [yards toward the side he goes, yards downfield].
 const SPOTS = [
-  { o: 9, d: 17, k: "rail" },
+  { o: 7, d: 24, k: "rail" },
   { o: 8, d: 6, k: "flat" },
-  { o: 2, d: 11.5, k: "mid" },
-  { o: -1, d: 21, k: "post" },
+  { o: 2, d: 12.5, k: "mid" },
+  { o: -1, d: 25, k: "post" },
   { o: -5, d: 7, k: "trail" },
   { o: -9, d: 15, k: "back" },
 ];
+const RAIL = 0;
+const spotDepth = (s) => (s.k === "rail" ? DEFEND.rail : s.k === "post" ? DEFEND.post : s.k === "mid" ? DEFEND.drillMid : s.d);
 
 function frameX(state, D, side) {
   const qb = state.qb;
@@ -1115,29 +1237,69 @@ function spotAt(state, D, slot) {
   const s = SPOTS[slot];
   const F = D.frame;
   // Near the sideline the frame folds back inside.
-  let x = F.x + F.side * s.o;
+  let x = F.x + F.side * (s.k === "rail" ? DEFEND.railOut : s.o);
   const e = DEFEND.drillEdge;
   if (x > FIELD_WIDTH - e) x = FIELD_WIDTH - e - (x - (FIELD_WIDTH - e)) * 0.5;
   if (x < e) x = e + (e - x) * 0.5;
   const room = drillTop() - state.los;
   const squeeze = room < 24 ? Math.max(0.3, room / 24) : 1;
-  return { x: inField(x, e), y: Math.min(drillTop(), state.los + s.d * squeeze) };
+  return { x: inField(x, e), y: Math.min(drillTop(), state.los + spotDepth(s) * squeeze) };
 }
+
+// Yards of grass over a receiver headed for (x, y), leaving out defenders
+// trailing him.
+function roomOver(state, r, x, y) {
+  let room = 12;
+  for (const d of state.defense) {
+    if (!isCover(d) || d.y < r.y - 1) continue;
+    room = Math.min(room, hypot(d.x + d.vx * 0.6 - x, Math.max(0, d.y + d.vy * 0.6 - y)));
+  }
+  return room;
+}
+
+// Who takes the rail: a receiver on his side. Short goes long and deep
+// comes back, unless nobody is over the deep man.
+function railMan(state, D, recs) {
+  const at = spotAt(state, D, RAIL);
+  let pick = null;
+  let best = Infinity;
+  for (const r of recs) {
+    if (r.pos === "RB" || r.pos === "FB") continue;
+    const over = r.y - state.los - DEFEND.railFrom;
+    const free = over > 0 && roomOver(state, r, lerp(r.x, at.x, 0.5), Math.max(r.y + 8, at.y)) > DEFEND.railRoom;
+    let k = Math.abs(r.x + r.vx * 0.6 - at.x) * 0.8 + (free ? 0 : Math.abs(over)) - r.vy * 0.5;
+    const was = D.drill[r.id];
+    if (was && was.slot === RAIL) k -= 6;
+    if (k < best) {
+      best = k;
+      pick = r;
+    }
+  }
+  return pick;
+}
+
+// How deep the rail has climbed by `t`.
+const railY = (s, t) => Math.min(s.top, s.y0 + s.climb * Math.max(0, t - s.t0));
 
 function assign(state, D) {
   const recs = state.receivers.filter(out);
   const pairs = [];
+  const deep = railMan(state, D, recs);
+  if (deep) pairs.push({ r: deep, i: RAIL, k: -Infinity });
   for (const r of recs) {
+    if (r === deep) continue;
     const px = r.x + r.vx * 0.6;
     const py = r.y + r.vy * 0.6;
     const dep = r.y - state.los;
     // Short goes long, deep comes back.
     const want = dep < 8 ? dep + DEFEND.drillUp + 3 : dep > 16 ? dep - DEFEND.drillCome : dep;
     SPOTS.forEach((s, i) => {
+      if (i === RAIL) return;
       const p = spotAt(state, D, i);
       let k = hypot(p.x - px, p.y - py) + Math.abs(p.y - state.los - want) * 0.8;
-      if (dep < 8 && s.k === "rail" && (r.x - state.qb.x) * D.frame.side > 0) k -= 5;
-      if (dep > 16 && s.k === "post") k += 3;
+      if (s.k === "post") k -= DEFEND.postPull;
+      // The spots on his side come first.
+      if (s.k === "flat" || s.k === "mid") k -= DEFEND.nearPull;
       if (r.pos === "RB" || r.pos === "FB") k += s.d > 14 ? 8 : -2;
       if (i >= recs.length) k += 6;
       const was = D.drill[r.id];
@@ -1154,7 +1316,15 @@ function assign(state, D) {
     done.add(p.r.id);
     const at = spotAt(state, D, p.i);
     const vsMan = state.defense.some((d) => isCover(d) && d.ai.assign.t === "man" && d.ai.assign.targetId === p.r.id);
-    D.drill[p.r.id] = { slot: p.i, x: at.x, y: at.y, wx: 0, wy: 0, look: state.t + DEFEND.drillLook * 0.5, man: vsMan, roam: 1 };
+    const s = (D.drill[p.r.id] = { slot: p.i, x: at.x, y: at.y, wx: 0, wy: 0, look: state.t + DEFEND.drillLook * 0.5, man: vsMan, roam: 1 });
+    if (p.i === RAIL) {
+      // Read once, so the ball is led where he is going: with grass over
+      // him he keeps climbing, capped he works across at the rail's depth.
+      const climbs = roomOver(state, p.r, at.x, Math.max(at.y, p.r.y + 6)) > DEFEND.railRoom;
+      const top = climbs ? Math.max(at.y, Math.min(drillTop(), state.los + DEFEND.railMax)) : at.y;
+      const y0 = climbs ? Math.max(at.y, Math.min(top, p.r.y + 6)) : at.y;
+      Object.assign(s, { t0: state.t, y0, top, climb: DEFEND.railClimb, y: y0, now: state.t, climbs });
+    }
   }
 }
 
@@ -1182,6 +1352,11 @@ function readDrill(state, D, dt) {
     const s = D.drill[id];
     const r = state.byId[id];
     const at = spotAt(state, D, s.slot);
+    const rail = s.slot === RAIL;
+    if (rail) {
+      at.y = railY(s, t);
+      s.now = t;
+    }
     if (t >= s.look) {
       s.look = t + DEFEND.drillLook;
       findWindow(state, D, r, s, at);
@@ -1201,6 +1376,7 @@ function readDrill(state, D, dt) {
 
 // Slide off the spot into the open grass near it, clear of teammates.
 function findWindow(state, D, r, s, at) {
+  if (s.slot === RAIL) return seekDeep(state, D, r, s, at);
   if (hypot(r.x - at.x, r.y - at.y) > 10) {
     s.wx = 0;
     s.wy = 0;
@@ -1242,15 +1418,41 @@ function findWindow(state, D, r, s, at) {
   s.wy = by;
 }
 
+// Capped and near his depth, the deep man works across into a window.
+function seekDeep(state, D, r, s, at) {
+  if (s.climbs || at.y - r.y > 4) return;
+  let best = -Infinity;
+  let bx = s.wx;
+  for (let i = -2; i <= 2; i++) {
+    const ox = (i / 2) * DEFEND.railSeek;
+    const x = inField(at.x + ox, DEFEND.drillEdge);
+    let room = 8;
+    for (const d of state.defense) {
+      if (isCover(d)) room = Math.min(room, hypot(d.x + d.vx * 0.5 - x, d.y + d.vy * 0.5 - at.y));
+    }
+    for (const id in D.drill) {
+      if (id === r.id) continue;
+      const o = D.drill[id];
+      room = Math.min(room, hypot(o.x - x, o.y - at.y));
+    }
+    const k = room - Math.abs(ox) * 0.15 + (ox === s.wx ? 1.5 : 0);
+    if (k > best) {
+      best = k;
+      bx = ox;
+    }
+  }
+  s.wx = bx;
+}
+
 const drilling = (state, r) => {
   const D = awake(state);
   return D && D.drill && D.drill[r.id] && out(r) ? D.drill[r.id] : null;
 };
 
 // One step toward his spot. The live step and the prediction share it.
-function drillStep(p, tx, ty, dt) {
+function drillStep(p, tx, ty, dt, rail) {
   const g = hypot(tx - p.x, ty - p.y);
-  const pace = lerp(DEFEND.drillNear, DEFEND.drillPace, clamp((g - 2) / 6, 0, 1));
+  const pace = lerp(DEFEND.drillNear, rail ? DEFEND.railPace : DEFEND.drillPace, clamp((g - 2) / 6, 0, 1));
   steer(p, tx, ty, dt, { arrive: true, speedFrac: pace, brakeScale: 0.7 });
   // Never carried out of bounds.
   const stop = (p.vx * p.vx) / (2 * p.attrs.decel);
@@ -1263,7 +1465,7 @@ export function freeReceiver(state, r, dt) {
   if (!s) return false;
   if (r.route.sideline) r.route.sideline = null;
   r.status = "route";
-  drillStep(r, s.x, s.y, dt);
+  drillStep(r, s.x, s.y, dt, s.slot === RAIL);
   // Settled in his window, he shows the quarterback his numbers.
   const near = hypot(s.x - r.x, s.y - r.y) < 1.5 && speedOf(r) < 2.5;
   r.faceTarget = near ? { x: state.qb.x, y: state.qb.y } : null;
@@ -1285,7 +1487,8 @@ function drillAhead(r, s, T) {
   const dt = 1 / 60;
   for (let t = 0; t < T - 1e-9; t += dt) {
     const h = Math.min(dt, T - t);
-    drillStep(p, s.x, s.y, h);
+    const rail = s.slot === RAIL;
+    drillStep(p, s.x, rail ? Math.max(s.y, railY(s, s.now + t)) : s.y, h, rail);
     p.x += p.vx * h;
     p.y += p.vy * h;
   }
