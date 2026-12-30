@@ -56,8 +56,8 @@ export function moveInput(way, label) {
 }
 
 // Keys tell a step from a scramble by time held, the thumbstick by how far
-// it is dragged, and a gamepad's stick by how hard it is pushed. Only the
-// scramble counts as escaping the rush, so only it is called that.
+// it is dragged, and a gamepad's stick by how hard it is pushed. A single
+// step doesn't escape the rush, so only the scramble is called that.
 const BOTH = {
   keys: "Tap: adjust in the pocket. Hold when the rush comes: escape and throw on the run.",
   stick: "Short drag: adjust in the pocket. Longer drag when the rush comes: escape and throw on the run.",
