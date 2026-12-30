@@ -1,7 +1,7 @@
 // Posing pieces for a catch: the trunk over planted feet, the head, and
 // hands laid on a ball.
 import { P, Q, at, setQ, place, fkOf, setArm, setLeg, handQ } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, len, norm, perp, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
+import { add, sub, mul, mad, mix, len, norm, perp, cross, dot, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, wrap, smooth, qnlerp } from "../../locomotion/math.js";
 import { yawOf } from "../../twist.js";
 
@@ -97,7 +97,10 @@ export function layTrunk(sk, pose, fk, o) {
       fq = qm(tip, qs(F.q, qa(UP, hip), k * 0.7)); tq = qm(tip, qs(F.t, qa(UP, hip), k * 0.7));
     }
     const n = norm(hips ? sub(T, H) : sub(F.p, F.h), [0, -1, 0]);
-    const pole = mad(perp(sub(knee, hips ? H : F.h), n), add(fwd, mul(left, S.sg * 0.15)), 0.04 + 0.5 * Math.max(air, o.knee * w));
+    // A nearly straight leg says little about where its knee points.
+    const bent = perp(sub(knee, hips ? H : F.h), n), sure = smooth(0.03, 0.15, len(bent));
+    const ahead = norm(perp(cross(n, left), n), fwd);
+    const pole = mad(mad(bent, add(ahead, mul(left, S.sg * 0.15)), 0.04 + 0.3 * (1 - sure)), add(fwd, mul(left, S.sg * 0.15)), 0.5 * Math.max(air, o.knee * w));
     setLeg(sk, pose, fk, i, T, pole, fq, tq, 0.004);
   }
   fkOf(sk, pose, fk);
@@ -164,6 +167,9 @@ export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null) {
     H = qs(Q(fk, S.hand), q, smooth(0, 0.8, w));
     E = norm(mix(poleOf(sk, fk, i), norm(pole), smooth(0, 0.7, w)), pole);
   }
+  // Where the arm points along the elbow's hint, lean the hint outward.
+  const n = norm(sub(T, P(fk, S.arm.a)), [0, -1, 0]), along = smooth(0.6, 0.95, Math.abs(dot(n, norm(E))));
+  if (along > 0) E = mad(norm(E), qv(Q(fk, 4), [S.sg * 0.8, -0.4, -0.5]), along);
   const sol = setArm(sk, pose, fk, i, T, E, { hand: H, curl, soft: 0.012 });
   // A wrist bends only so far.
   const fa = norm(sub(sol.end, sol.mid)), d = qv(H, S.fwd), bent = within(fa, d, 1.4);

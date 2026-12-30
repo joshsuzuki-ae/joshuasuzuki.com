@@ -141,7 +141,7 @@ test("an interception and a drop are played through", () => {
   const drop = watch(DROP, { fps: 30, after: 1.4, extra: { tail: true }, each: ({ core, s, d, since, ball }) => {
     if (since > 0.55 && Number.isNaN(off)) {
       const C = core.men.get(s.throwInfo.targetId).catcher, i = d.info.get(s.throwInfo.targetId);
-      assert.ok(C.way, "he turns after the ball");
+      assert.ok(C.round, "he turns after the ball");
       const b = ball ? { x: ball[0], y: ball[1] } : M.tail.sampleTailBall(s.incompleteTail, 0.8), a = Math.atan2(i.look[1], i.look[0]) - Math.atan2(b.y - i.eye[1], b.x - i.eye[0]);
       off = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
     }
