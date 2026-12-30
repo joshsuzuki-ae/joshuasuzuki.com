@@ -80,6 +80,8 @@ const rulesFor = (state, r) => {
   return R && R.id === r.id ? R : null;
 };
 
+const drilling = (state) => !!state.scramble && state.t - state.scramble.t0 > 0.3;
+
 // ---------------------------------------------------------------- the route
 
 // Sets up the screen man's movement. `state.screen` is already made and his
@@ -181,8 +183,7 @@ function mayTurn(state, R) {
   return !(q && q.id === R.id && q.t0 <= R.turnAt);
 }
 
-// The screen man's step. He keeps to his own path in a scramble too, so a
-// late throw leads him no farther there.
+// The screen man's step. False when the usual scramble drill has him.
 export function screenManStep(state, r, dt) {
   const R = rulesFor(state, r);
   if (!R) return false;
@@ -193,6 +194,8 @@ export function screenManStep(state, r, dt) {
     r.route.idx = r.route.pts.length;
     r.status = "route";
   }
+  // Once upfield, a scramble drill takes him as it takes any receiver.
+  if (R.turned && drilling(state)) return false;
   const g = ghost(r);
   move(state, r, g, state.t, dt, turn);
   r.vx = g.vx;
@@ -211,15 +214,19 @@ export function screenManAhead(state, r, T, thrown) {
   if (!R) return null;
   const held = thrown && (state.t <= R.turnAt || R.safe);
   if (R.turned && held) return { x: r.x, y: Math.min(r.y, R.holdY) };
+  if (R.turned && drilling(state)) return null;
   const g = ghost(r);
   for (let t = 0; t < T - 1e-9; t += STEP) {
     const h = Math.min(STEP, T - t);
     move(state, r, g, state.t + t + h, h, !held);
     integrate(g, h);
   }
-  const y = thrown && !held ? Math.min(g.y, r.y + SCREEN.upLead) : g.y;
-  return { x: clamp(g.x, 0.5, FIELD_WIDTH - 0.5), y };
+  const at = { x: clamp(g.x, 0.5, FIELD_WIDTH - 0.5), y: g.y };
+  return thrown && !held ? screenLead(r, at) : at;
 }
+
+// A late throw's aim at `at`, led no more than `upLead` upfield of him.
+export const screenLead = (r, at) => ({ x: at.x, y: Math.min(at.y, r.y + SCREEN.upLead) });
 
 // Caught behind the line, he takes the ball already turning upfield.
 export function screenCarry(state, r) {

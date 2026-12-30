@@ -17,7 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
+import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -3887,7 +3887,13 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   if (r.route && r.route.legal) {
     const at = screenManAhead(state, r, T, thrown);
     if (at) return at;
+    // (In the scramble drill a late throw leads him no farther.)
+    if (thrown) return screenLead(r, predictPath(r, T, state, thrown));
   }
+  return predictPath(r, T, state, thrown);
+}
+
+function predictPath(r, T, state, thrown) {
   // Scramble drill: he has left his route and is working to a spot in the
   // QB's vision (see receiverStep), so that's where the ball has to go.
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
