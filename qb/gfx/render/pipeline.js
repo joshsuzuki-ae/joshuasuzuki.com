@@ -6,6 +6,7 @@ import { THREE } from "./shared.js";
 import { VERT, AO, BLUR, DOWN, UP, METER, LENS, FINAL } from "./pipeline-passes.js";
 import { makeLut } from "./pipeline-grade.js";
 import { lensFor } from "./pipeline-lens.js";
+import { sampleCounts, sampleChooser } from "./lighting-memory.js";
 import { kitFor, keepKit, releaseKit, warmShadows, warmOverlay, warmed } from "./lighting-warm.js";
 
 export { makeLut };
@@ -50,6 +51,8 @@ export function createPipeline(renderer, opts = {}) {
   const finP = pass(FINAL, { tColor: null, tAo: null, tBloom: null, tLocal: null, tMeter: null, tLens: null, uFilm: new THREE.Vector4(), uMore: new THREE.Vector4(), tDepth: null, tLut: makeLut(), uProj: aoP.uniforms.uProj.value, uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
 
   const light = lightFormat(renderer);
+  const bytes = light.format === THREE.RGBFormat ? 4 : 8, choose = sampleChooser({ bytes, counts: sampleCounts(renderer, bytes) });
+  let asked = 4;
   const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { ...light, depthBuffer: false, ...o });
   const two = { format: THREE.RGFormat, type: THREE.HalfFloatType };
   let started = false, W = 0, H = 0, samples = 4, useAo = true, useBloom = true;
@@ -113,12 +116,14 @@ export function createPipeline(renderer, opts = {}) {
     // is run once with every draw turned into a compile.
     adopt(overlay) { if (overlay && overlay !== known) known = adopted = overlay; },
     resize(w, h, q = {}) {
-      const s = q.samples ?? samples;
+      const s = q.samples ?? asked;
       useAo = q.ao ?? useAo;
       useBloom = q.bloom ?? useBloom;
       level = q.level ?? (useAo ? 0 : 2);
-      if (w === W && h === H && s === samples && hdr) return;
-      samples = s;
+      asked = s;
+      const n = choose(s, w, h, q.scale);
+      if (w === W && h === H && n === samples && hdr) return;
+      samples = n;
       build(w, h);
     },
     // Another look's settings and grade.
