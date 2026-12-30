@@ -323,7 +323,11 @@ test("the bundled pages load in a browser", async (t) => {
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
         return r.result.value;
       };
-      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + (GFX_DEFAULT ? "/?gfx=old" : "/") }, sessionId);
+      // First Person opens on a date whose Daily is shipped.
+      const shipped = e.page === "qb/fp/index.html" ? built.files.find((f) => /\/bundles\/dailies-[0-9a-f]+\/\d{4}-\d\d-\d\d-mccarthy\.json$/.test(f)) : null;
+      if (e.page === "qb/fp/index.html") assert.ok(shipped, "the shipped Dailies are bundled");
+      const query = [GFX_DEFAULT && "gfx=old", shipped && `debug&date=${path.posix.basename(shipped).slice(0, 10)}`].filter(Boolean).join("&");
+      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + (query ? `/?${query}` : "/") }, sessionId);
       const until = Date.now() + 90000;
       while (!(await evaluate(READY[e.page]).catch(() => false))) {
         assert.deepEqual(errors, [], e.page);
@@ -346,6 +350,16 @@ test("the bundled pages load in a browser", async (t) => {
         assert.ok(s.status === 200 && hashed.has(s.file), `${e.page} fetched ${s.file} (${s.status})`);
       }
       assert.ok(seen.some((s) => s.file === e.file));
+      if (shipped) {
+        const dailies = () => seen.filter((s) => /\/bundles\/dailies-/.test(s.file)).map((s) => s.file);
+        assert.deepEqual(dailies(), [shipped], "First Person fetched the one Daily it needs");
+        assert.ok(!workers.some((w) => /oracle-worker/.test(w)), "and started no worker for it");
+        // A date with none is drawn by the worker.
+        await evaluate(`(window.qbFp.flow.buildDaily("2020-01-01"), true)`);
+        const by = Date.now() + 20000;
+        while (!workers.some((w) => /oracle-worker/.test(w)) && Date.now() < by) await new Promise((r) => setTimeout(r, 100));
+        assert.ok(workers.some((w) => /oracle-worker/.test(w)), `${e.page} started no oracle worker for an unshipped date`);
+      }
       if (e.page.startsWith("qb/")) {
         assert.ok(workers.length > 0, `${e.page} started no worker`);
         for (const w of workers) assert.ok(hashed.has(new URL(w).pathname.slice(PREFIX.length + 2)), w);
