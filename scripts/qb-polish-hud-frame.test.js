@@ -84,6 +84,8 @@ function fakePage(width, height, { context = true } = {}) {
     createElement: (tag) => ({
       tag,
       attrs: {},
+      on: {},
+      addEventListener(type, fn) { this.on[type] = fn; },
       setAttribute(k, v) { this.attrs[k] = v; },
       getContext: (kind) => (context && kind === "2d" ? { putImageData: (im) => page.paints.push(im) } : null),
     }),
@@ -132,6 +134,24 @@ test("the frame goes on a canvas beside the element the game toggles, and repain
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(page.paints.length, 2);
   assert.ok(frame.el.height > frame.el.width);
+});
+
+test("the frame is painted again when its canvas comes back from a GPU reset", async () => {
+  const [{ createFrame }] = await mods;
+  const page = fakePage(1440, 900);
+  const frame = createFrame(page.el);
+  await settle(() => page.paints.length === 1);
+  frame.el.on.contextrestored();
+  await settle(() => page.paints.length === 2);
+  assert.deepEqual(page.paints[1].data, page.paints[0].data);
+
+  // A reset during a repaint ends on the newer shape.
+  page.el.clientWidth = 390;
+  page.el.clientHeight = 844;
+  page.listeners.resize();
+  frame.el.on.contextrestored();
+  await settle(() => page.paints.length === 3);
+  assert.ok(page.paints[2].height > page.paints[2].width);
 });
 
 test("without a canvas the page keeps its own frame", async () => {
