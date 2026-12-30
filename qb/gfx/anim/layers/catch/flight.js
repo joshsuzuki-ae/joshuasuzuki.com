@@ -29,6 +29,9 @@ function flightOf(F) {
   return f;
 }
 
+// The flight as last stepped for F, or null.
+export const flightSeen = (F) => shared.get(F) || null;
+
 // Where the ball is drawn `t` seconds after the release.
 export function flightAt(f, t, o = [0, 0, 0]) {
   const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);

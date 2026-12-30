@@ -99,7 +99,7 @@ function inertial(core, spec) {
     step(a, b, exit) {
       if (n === 0 && spec.enter) {
         core.step(a, b, outcome);
-        for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
+        for (let k = 0; k < 2; k++) now[k].take(core.poses[k]);
         core.step(a, b, outcome);
         // A man nobody saw starts where the exchange has him.
         const [A, Z] = now.map((P) => P.p[1]), gap = Math.hypot(Z[0] - A[0], Z[1] - A[1]);
@@ -110,10 +110,10 @@ function inertial(core, spec) {
           // `enterLate`: the entry pose was on screen a step ago.
           inn[k].start(E, now[k], { fromV: [E0, E], toV: [now[k], core.poses[k]], ahead: !!spec.enterLate, toward: toward && (k ? [-toward[0], -toward[1]] : toward) });
         }
-        if (spec.enterLate) { for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]); core.step(a, b, outcome); }
+        if (spec.enterLate) { for (let k = 0; k < 2; k++) now[k].take(core.poses[k]); core.step(a, b, outcome); }
       } else {
         if (n === 0) core.step(a, b, outcome);
-        for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
+        for (let k = 0; k < 2; k++) now[k].take(core.poses[k]);
         core.step(a, b, outcome);
       }
       if (outcome) {
@@ -125,13 +125,14 @@ function inertial(core, spec) {
       if (api.leaving && exit && n > 0) phase = Math.min(3, phase + 1);
       else if (phase > 0 && !exit) phase = 3;
       for (let k = 0; k < 2; k++) {
-        prev[k].copy(out[k]);
+        // Only a handover reads it, or update().
+        if (shown || phase === 1 || phase === 2) prev[k].take(out[k]);
         if (phase < 2) {
           inn[k].apply(out[k], now[k]);
           if (phase === 1) {
             // Remembered until the next step: the exit pose and this one.
-            seen[k].exit = exit[k].clone();
-            seen[k].older = prev[k].clone();
+            seen[k].exit = exit[k].twin();
+            seen[k].older = prev[k].twin();
           }
         } else {
           const to = exit ? exit[k] : now[k];
@@ -161,7 +162,7 @@ function inertial(core, spec) {
       let k = 0;
       while (acc >= DT - 1e-9 && k++ < 6 && !api.done) { acc -= DT; api.step(a, b, exit); }
       if (acc > DT) acc = 0;
-      shown = shown || make();
+      if (!shown) { shown = make(); for (let i = 0; i < 2; i++) prev[i].take(out[i]); }
       for (let i = 0; i < 2; i++) blendPose(shown[i], prev[i], out[i], Math.min(1, acc / DT));
       return shown;
     },

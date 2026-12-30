@@ -103,7 +103,7 @@ function own(arr) {
 // Writes a sampled frame into a world Pose owned by the sampler, with the
 // clip's origin at (x, y) turned by `yaw`.
 export function writePose(P, F, x, y, yaw, socket) {
-  if (!owned.has(P)) { own(P); owned.add(P); }
+  if (!owned.has(P)) { own(P); owned.add(P); P.inPlace = true; }
   const c = Math.cos(yaw), s = Math.sin(yaw), hz = Math.sin(yaw / 2), hw = Math.cos(yaw / 2), k = P.k;
   const px = x + c * F[0] - s * F[1], py = y + s * F[0] + c * F[1], fy = yaw + F[3];
   P.root[0] = px; P.root[1] = py; P.root[2] = 0; P.yaw = fy;

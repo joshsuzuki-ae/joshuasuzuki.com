@@ -28,7 +28,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-  let lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
+  let pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
   const lastSeen = { play: null, t: null, phase: null, replay: false };
 
   // frame: as scene.js and the renderer take it.
@@ -118,8 +118,9 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     wasLoose = loose;
     lying.length = 0;
     owners.length = 0;
+    if (pace) pace.begin(frame, ctx, list, lens, animDt(ctx, dt), dt, !!ctx.snap || first || rewound, now, scale, ballHolder(play));
     for (const it of list) {
-      const J = (it.J = captured.joints(it, ctx, now, scale));
+      const J = (it.J = pace ? pace.joints(it) : captured.joints(it, ctx, now, scale));
       if (J.release) {
         after.place(it.p.id, J.release[0], J.release[1]);
         // Take the move under him now, so his root never trails a frame.
@@ -148,5 +149,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie, look(l) { lens = l; } };
+  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; } };
 }

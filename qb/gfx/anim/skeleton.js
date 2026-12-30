@@ -4,6 +4,7 @@
 import { BONES, B, NB, PARENT, makeRig, makePose, makeFK, forward, forwardBone } from "./locomotion/rig.js";
 import { add, sub, mul, mad, mix, dot, cross, len, norm, perp, get3, get4, put3, put4, ID, qi, qm, qv, qa, qs, between, frame, angleAbout, UP, LEFT, FWD } from "./vec.js";
 import { clamp, qnlerp } from "./locomotion/math.js";
+import { v3, v4, set3, set4, copy3, addTo, subTo, mulTo, madTo, crossTo, normTo, perpTo, get3To, get4To, pTo, qTo, qmTo, qvTo, qaTo, qsTo, betweenTo, frameTo } from "./scratch.js";
 
 export { BONES, B, NB, PARENT, makeFK };
 export const SIDES = ["l", "r"];
@@ -116,7 +117,14 @@ export function measure(model) {
 
 // ---------------------------------------------------------------- poses
 export function newPose(sk) { const p = makePose(); p.s = Float32Array.from(sk.socket); return p; }
-export function copy(o, a) { o.q.set(a.q); o.p.set(a.p); o.c.set(a.c); if (a.s) o.s.set(a.s); return o; }
+export function copy(o, a) {
+  o.q.set(a.q);
+  const p = o.p, ap = a.p; p[0] = ap[0]; p[1] = ap[1]; p[2] = ap[2];
+  o.c[0] = a.c[0]; o.c[1] = a.c[1];
+  if (a.s) { const s = o.s, as = a.s; s[0] = as[0]; s[1] = as[1]; s[2] = as[2]; }
+  return o;
+}
+function blendRow(o, a, b, k) { for (let i = 0; i < o.length; i++) o[i] = a[i] + (b[i] - a[i]) * k; }
 // o = mix(a, b, t); `mask` scales t per bone.
 export function blend(o, a, b, t, mask = null) {
   for (let i = 1; i < NB; i++) {
@@ -124,23 +132,28 @@ export function blend(o, a, b, t, mask = null) {
     if (k <= 0) { if (o !== a) { o.q[j] = a.q[j]; o.q[j + 1] = a.q[j + 1]; o.q[j + 2] = a.q[j + 2]; o.q[j + 3] = a.q[j + 3]; } }
     else qnlerp(o.q, j, a.q, j, b.q, j, k);
   }
-  const m = (key, k) => { for (let i = 0; i < o[key].length; i++) o[key][i] = a[key][i] + (b[key][i] - a[key][i]) * k; };
-  m("p", mask ? t * mask[1] : t); m("c", mask ? t * mask[1] : t);
-  if (a.s && b.s) m("s", mask ? t * mask[27] : t);
+  const k = mask ? t * mask[1] : t;
+  blendRow(o.p, a.p, b.p, k); blendRow(o.c, a.c, b.c, k);
+  if (a.s && b.s) blendRow(o.s, a.s, b.s, mask ? t * mask[27] : t);
   return o;
 }
+// Working arrays of the functions below. None of them leaves this file.
+const tv = v3(), tq = v4(), S0 = v3(), u0 = v3(), v0 = v3(), a0 = v3(), a1 = v3(), q0 = v4(), q1 = v4(), lq = v4(), hq0 = v4();
 export const fkOf = (sk, pose, fk) => {
   forward(sk.rig, pose, fk);
-  if (pose.s) put3(fk.gp, 81, add(get3(fk.gp, 60), qv(get4(fk.gq, 80), get3(pose.s, 0))));
+  if (pose.s) { const g = fk.gp; qvTo(tv, get4To(tq, fk.gq, 80), pose.s); g[81] = g[60] + tv[0]; g[82] = g[61] + tv[1]; g[83] = g[62] + tv[2]; }
   return fk;
 };
 export const P = (fk, i) => get3(fk.gp, i * 3);
 export const Q = (fk, i) => get4(fk.gq, i * 4);
-export const at = (fk, i, off) => add(P(fk, i), qv(Q(fk, i), off));
+export const at = (fk, i, off) => { const g = fk.gp, o = i * 3; qvTo(tv, qTo(tq, fk, i), off); return [g[o] + tv[0], g[o + 1] + tv[1], g[o + 2] + tv[2]]; };
 // Sets a bone's rig-space rotation, writing its local one.
 export function setQ(sk, pose, fk, i, q) {
   put4(fk.gq, i * 4, q);
-  put4(pose.q, i * 4, i === 1 ? q : qm(qi(Q(fk, PARENT[i])), q));
+  if (i === 1) { put4(pose.q, 4, q); return; }
+  const g = fk.gq, o = PARENT[i] * 4;
+  set4(tq, -g[o], -g[o + 1], -g[o + 2], g[o + 3]);
+  put4(pose.q, i * 4, qmTo(tq, tq, q));
 }
 export const place = (sk, pose, fk, i) => forwardBone(sk.rig, pose.q, fk, i);
 
@@ -148,10 +161,17 @@ export const place = (sk, pose, fk, i) => forwardBone(sk.rig, pose.q, fk, i);
 export function rebase(pose, from, to) {
   const d = from.face - to.face, dx = from.x - to.x, dy = from.y - to.y;
   if (Math.abs(d) < 1e-7 && Math.abs(dx) + Math.abs(dy) < 1e-7) return pose;
-  const w = toWorld(from, get3(pose.p, 0));
-  put3(pose.p, 0, toLocal(to, w));
-  put4(pose.q, 4, qm(qa(UP, d), get4(pose.q, 4)));
+  put3(pose.p, 0, toLocalTo(tv, to, toWorldTo(tv, from, pose.p)));
+  put4(pose.q, 4, qmTo(tq, qaTo(tq, UP, d), get4To(q0, pose.q, 4)));
   return pose;
+}
+export function toWorldTo(o, f, v) {
+  const c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k;
+  return set3(o, f.x + v[2] * c - v[0] * s, f.y + v[2] * s + v[0] * c, v[1] * f.k);
+}
+export function toLocalTo(o, f, v) {
+  const c = Math.cos(f.face), s = Math.sin(f.face), dx = (v[0] - f.x) / f.k, dy = (v[1] - f.y) / f.k;
+  return set3(o, -dx * s + dy * c, v[2] / f.k, dx * c + dy * s);
 }
 export function toWorld(f, v) {
   const c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k;
@@ -169,55 +189,70 @@ export function toLocal(f, v) {
 // ---------------------------------------------------------------- IK
 // Two-bone solve. Returns { mid, end, hinge }. `pole` is the direction the
 // middle joint bends toward; `l2` may reach past the second bone.
-export function solve2(S, T, l1, l2, pole, soft = 0.025, minR = 0.12) {
-  const d = sub(T, S);
-  let r = len(d);
-  const n = r > 1e-6 ? mul(d, 1 / r) : [0, -1, 0], max = l1 + l2 - 0.001;
+const solved = () => ({ mid: v3(), end: v3(), hinge: v3(), n: v3(), b: v3() });
+const SOL = solved();
+function solveTo(o, S, T, l1, l2, pole, soft, minR) {
+  const n = subTo(o.n, T, S), b = o.b;
+  let r = len(n);
+  if (r > 1e-6) mulTo(n, n, 1 / r); else set3(n, 0, -1, 0);
+  const max = l1 + l2 - 0.001;
   if (soft > 0 && r > max - soft) r = max - soft + soft * (1 - Math.exp((max - soft - r) / soft));
   r = clamp(r, Math.max(Math.abs(l1 - l2) + 0.01, minR), max);
-  let b = perp(pole, n);
-  if (dot(b, b) < 1e-10) b = perp(cross(n, LEFT), n);
-  b = norm(b, FWD);
+  perpTo(b, pole, n);
+  if (dot(b, b) < 1e-10) perpTo(b, crossTo(b, n, LEFT), n);
+  normTo(b, b, FWD);
   const x = (l1 * l1 - l2 * l2 + r * r) / (2 * r), h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-  return { mid: mad(mad(S, n, x), b, h), end: mad(S, n, r), hinge: cross(b, n), n, b };
+  madTo(o.mid, madTo(o.mid, S, n, x), b, h); madTo(o.end, S, n, r); crossTo(o.hinge, b, n);
+  return o;
 }
+const c3 = (v) => [v[0], v[1], v[2]];
+export function solve2(S, T, l1, l2, pole, soft = 0.025, minR = 0.12) {
+  const o = solveTo(SOL, S, T, l1, l2, pole, soft, minR);
+  return { mid: c3(o.mid), end: c3(o.end), hinge: c3(o.hinge), n: c3(o.n), b: c3(o.b) };
+}
+// The same, in arrays that hold only until the next solve.
+export const solveNow = (S, T, l1, l2, pole, soft = 0.025, minR = 0.12) => solveTo(SOL, S, T, l1, l2, pole, soft, minR);
 function setLimb(sk, pose, fk, L, S, sol) {
-  const u = norm(sub(sol.mid, S)), v = norm(sub(sol.end, sol.mid));
-  setQ(sk, pose, fk, L.a, qm(frame(u, sol.hinge), L.invU));
+  const u = normTo(u0, subTo(u0, sol.mid, S)), v = normTo(v0, subTo(v0, sol.end, sol.mid));
+  setQ(sk, pose, fk, L.a, qmTo(q0, frameTo(q0, u, sol.hinge), L.invU));
   put3(fk.gp, L.b * 3, sol.mid);
-  setQ(sk, pose, fk, L.b, qm(frame(v, sol.hinge), L.invL));
-  put3(fk.gp, L.c * 3, mad(sol.mid, v, L.ll));
+  setQ(sk, pose, fk, L.b, qmTo(q0, frameTo(q0, v, sol.hinge), L.invL));
+  put3(fk.gp, L.c * 3, madTo(u0, sol.mid, v, L.ll));
   return v;
 }
 export function setLeg(sk, pose, fk, i, T, pole, footQ, toeQ = null, soft = 0.02) {
-  const s = sk.sides[i], S = P(fk, s.leg.a), sol = solve2(S, T, s.leg.lu, s.leg.ll, pole, soft);
+  const s = sk.sides[i], S = pTo(S0, fk, s.leg.a), sol = solveTo(SOL, S, T, s.leg.lu, s.leg.ll, pole, soft, 0.12);
   setLimb(sk, pose, fk, s.leg, S, sol);
-  setQ(sk, pose, fk, s.foot, footQ || Q(fk, s.foot));
-  put3(fk.gp, s.toe * 3, add(sol.end, qv(Q(fk, s.foot), s.toeOff)));
+  if (footQ) setQ(sk, pose, fk, s.foot, footQ); else setQ(sk, pose, fk, s.foot, qTo(q1, fk, s.foot));
+  put3(fk.gp, s.toe * 3, addTo(u0, sol.end, qvTo(u0, qTo(q0, fk, s.foot), s.toeOff)));
   if (toeQ) setQ(sk, pose, fk, s.toe, toeQ); else place(sk, pose, fk, s.toe);
 }
-export const handQ = (s, fwd, palm) => qm(frame(norm(fwd), palm), s.invHand);
+const hv = v3();
+export const handQTo = (o, s, fwd, palm) => qmTo(o, frameTo(o, normTo(hv, fwd), palm), s.invHand);
+export const handQ = (s, fwd, palm) => handQTo([0, 0, 0, 1], s, fwd, palm);
 // Rotation whose +Z is `nose` and +Y near `palm` (the ball socket's frame).
 export function socketQ(nose, y) {
-  const Z = norm(nose); let Y = perp(y, Z);
-  Y = norm(Y, norm(perp(UP, Z), FWD));
-  return frame(Y, cross(Y, Z));
+  const Z = normTo(u0, nose), Y = perpTo(v0, y, Z);
+  if (len(Y) > 1e-9) normTo(Y, Y); else normTo(Y, perpTo(a0, UP, Z), FWD);
+  return frameTo([0, 0, 0, 1], Y, crossTo(a0, Y, Z));
 }
 
 // Arms. T is the wrist, or the middle of the palm when `palm` is set.
 // hand: rig-space hand rotation, or null for a straight wrist.
-// Returns the forearm direction.
+// Returns the solve, in arrays that hold only until the next solve.
 export function setArm(sk, pose, fk, i, T, pole, { palm = false, hand = null, curl = 0.15, soft = 0.025, twist = 0.55 } = {}) {
-  const s = sk.sides[i], L = s.arm, S = P(fk, L.a), l2 = L.ll + (palm ? s.palmLen : 0);
-  const sol = solve2(S, T, L.lu, l2, pole, soft, 0.16);
+  const s = sk.sides[i], L = s.arm, S = pTo(S0, fk, L.a), l2 = L.ll + (palm ? s.palmLen : 0);
+  const sol = solveTo(SOL, S, T, L.lu, l2, pole, soft, 0.16);
   const fa = setLimb(sk, pose, fk, L, S, sol);
   let hq = hand;
-  if (!hq) hq = handQ(s, fa, mul(sol.hinge, s.sg)); // thumb leads the bend
+  if (!hq) hq = handQTo(hq0, s, fa, mulTo(a0, sol.hinge, s.sg)); // thumb leads the bend
   else {
     // The forearm takes part of the hand's roll.
-    const lq = Q(fk, L.b), a0 = perp(qv(lq, s.thumb), fa), a1 = perp(qv(qm(between(qv(hq, s.fwd), fa), hq), s.thumb), fa);
+    qTo(lq, fk, L.b);
+    perpTo(a0, qvTo(a0, lq, s.thumb), fa);
+    perpTo(a1, qvTo(a1, qmTo(q0, betweenTo(q0, qvTo(a1, hq, s.fwd), fa), hq), s.thumb), fa);
     const ang = clamp(angleAbout(a0, a1, fa), -1.7, 1.7) * twist;
-    setQ(sk, pose, fk, L.b, qm(qa(fa, ang), lq));
+    setQ(sk, pose, fk, L.b, qmTo(q0, qaTo(q0, fa, ang), lq));
   }
   setQ(sk, pose, fk, s.hand, hq);
   setCurl(sk, pose, fk, i, curl);
@@ -226,12 +261,12 @@ export function setArm(sk, pose, fk, i, T, pole, { palm = false, hand = null, cu
 }
 export function setCurl(sk, pose, fk, i, ang) {
   const s = sk.sides[i];
-  put4(pose.q, s.fingers * 4, qa(s.curl, ang));
+  put4(pose.q, s.fingers * 4, qaTo(tq, s.curl, ang));
   place(sk, pose, fk, s.fingers);
 }
 const PAD = 0.45;
 export function setPad(sk, pose, fk, i) {
-  const s = sk.sides[i], sw = between(s.arm.U, qv(get4(pose.q, s.arm.a * 4), s.arm.U));
-  put4(pose.q, s.pad * 4, qs(ID, sw, PAD));
+  const s = sk.sides[i], sw = betweenTo(tq, s.arm.U, qvTo(tv, get4To(tq, pose.q, s.arm.a * 4), s.arm.U));
+  put4(pose.q, s.pad * 4, qsTo(tq, ID, sw, PAD));
   place(sk, pose, fk, s.pad);
 }

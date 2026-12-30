@@ -19,6 +19,7 @@ import { DT, UP, osc as fol, drive as to, onTrunk, trunkAngle } from "../approac
 import { spanOf, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import { BLOCK } from "./styles.js";
+import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const folV = (p = [0, 0, 0]) => p.map(fol);
 const toV = (o, g, w) => [to(o[0], g[0], w), to(o[1], g[1], w), to(o[2], g[2], w)];
@@ -58,13 +59,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   let hit = null, cool = rr(0.1, 0.3), lastHit = null;
 
   function score(o, I, f) {
-    const dx = o.x - I.x, dy = o.y - I.y, d = Math.hypot(dx, dy) || 1e-3, range = RANGE[o.kind];
+    const dx = o.x - I.x, dy = o.y - I.y, d = hypot2(dx, dy) || 1e-3, range = RANGE[o.kind];
     if (d > range) return 0;
     const front = (dx * f[0] + dy * f[1]) / d;
     if (front < -0.4 && o.kind !== "free" && o.kind !== "own") return 0;
     const closing = -((o.vx - I.vx) * dx + (o.vy - I.vy) * dy) / d;
     // One standing about out there is less pressing.
-    const idle = o.kind === "free" && d > 3 ? lerp(0.45, 1, sat(Math.hypot(o.vx, o.vy) / 2.5)) : 1;
+    const idle = o.kind === "free" && d > 3 ? lerp(0.45, 1, sat(hypot2(o.vx, o.vy) / 2.5)) : 1;
     return idle * WEIGHT[o.kind] * (1.2 - d / range) * (0.5 + 0.5 * sat(front + 0.5)) * (1 + 0.1 * clamp(closing, -2, 5));
   }
   function choose(I) {
@@ -82,7 +83,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     if (cur) {
       const urgent = best !== cur && (best.kind === "own" || best.kind === "free") && bs > cs * 1.2;
       if (!urgent && (foeFor < H.scan || bs < cs * 1.4)) pick = cur;
-      if (!urgent && alt && foeFor > H.scan * 1.8 && cur.kind !== "own" && (cur.kind !== "free" || Math.hypot(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
+      if (!urgent && alt && foeFor > H.scan * 1.8 && cur.kind !== "own" && (cur.kind !== "free" || hypot2(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
     }
     if (hit && hit.t < hit.len) pick = I.foes.find((o) => o.id === hit.id) || pick;
     const id = pick ? pick.id : null;
@@ -95,7 +96,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   const G0 = { x: 0, y: 0, vx: 0, vy: 0 };
   function follow(I) {
     if (first) { G0.x = I.x; G0.y = I.y; G0.vx = I.vx; G0.vy = I.vy; return; }
-    const ex = I.x - (G0.x + G0.vx * DT), ey = I.y - (G0.y + G0.vy * DT), e = Math.hypot(ex, ey);
+    const ex = I.x - (G0.x + G0.vx * DT), ey = I.y - (G0.y + G0.vy * DT), e = hypot2(ex, ey);
     const pull = clampLen([ex * 9, ey * 9, 0], 3 + e * 4);
     const dv = clampLen([I.vx + pull[0] - G0.vx, I.vy + pull[1] - G0.vy, 0], 0.55 + 6 * sat((e - 0.3) / 0.5));
     G0.vx += dv[0]; G0.vy += dv[1];
@@ -106,12 +107,12 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     follow(given);
     const I = { x: G0.x, y: G0.y, vx: G0.vx, vy: G0.vy, yaw: given.yaw, foes: given.foes, around: given.around };
     if (first) { C.vx.x = I.vx; C.vy.x = I.vy; }
-    const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = Math.hypot(vx, vy);
+    const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = hypot2(vx, vy);
     const o = choose(I);
     let yaw = I.yaw, d = 99, closing = 0, across = 0;
     if (o) {
       const dx = o.x - I.x, dy = o.y - I.y;
-      d = Math.hypot(dx, dy) || 1e-3;
+      d = hypot2(dx, dy) || 1e-3;
       closing = -((o.vx - vx) * dx + (o.vy - vy) * dy) / d;
       const l0 = left(I.yaw);
       across = (o.vx - vx) * l0[0] + (o.vy - vy) * l0[1];
@@ -140,7 +141,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       let bd = 1.5;
       for (const q of I.foes) {
         if (q.kind === "near" || (q.pass && t < 1)) continue;
-        const dx = q.x - I.x, dy = q.y - I.y, e = Math.hypot(dx, dy), b = wrap(Math.atan2(dy, dx) - face);
+        const dx = q.x - I.x, dy = q.y - I.y, e = hypot2(dx, dy), b = wrap(Math.atan2(dy, dx) - face);
         // A man somebody else has is helped on from close by and in front.
         const held = q.kind === "held", far = held ? e + 0.15 : e;
         if (far < bd && Math.abs(b) < (held ? 1.3 : 1.6)) { bd = far; tgt = q; }
@@ -155,7 +156,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     if (hit) {
       hit.t += DT;
       if (tgt && hit.t < hit.len) {
-        const dx = tgt.x - I.x, dy = tgt.y - I.y, e = Math.hypot(dx, dy) || 1e-3, b = wrap(Math.atan2(dy, dx) - face);
+        const dx = tgt.x - I.x, dy = tgt.y - I.y, e = hypot2(dx, dy) || 1e-3, b = wrap(Math.atan2(dy, dx) - face);
         if (e < (tgt.kind === "held" ? 1.6 : 1.75) && (Math.abs(b) < 1.9 || (e < 0.5 && hit.t > DT))) {
           on = true;
           // He stays on a loose man for as long as that one stays close.
@@ -171,7 +172,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     }
     const hw = sat(to(C.hit, on ? 1 : 0, on ? 22 : 10)), one = to(C.one, hit ? hit.side : 0, 14);
     // How little room is left between him and the man he hits.
-    const gapTo = on ? Math.hypot(tgt.x - I.x, tgt.y - I.y) : 9, jam = sat(to(C.jam, sat((1.25 - gapTo) / 0.5), 10));
+    const gapTo = on ? hypot2(tgt.x - I.x, tgt.y - I.y) : 9, jam = sat(to(C.jam, sat((1.25 - gapTo) / 0.5), 10));
 
     // Where he stands: out of other bodies, shading toward his man.
     let px = 0, py = 0;
@@ -244,7 +245,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       const ft = g.feet[S.i], h = P.p[S.leg.a];
       const out = clamp(((ft.at[0] - h[0]) * l[0] + (ft.at[1] - h[1]) * l[1]) * S.sg, -0.1, 0.5);
       ft.pole = norm(add(madd(f, l, (0.3 + out * 0.8) * S.sg), [0, 0, 0.15]));
-      const max = (S.leg.lu + S.leg.ll) * k * 0.95, hd = Math.min(max * 0.97, Math.hypot(ft.at[0] - h[0], ft.at[1] - h[1]));
+      const max = (S.leg.lu + S.leg.ll) * k * 0.95, hd = Math.min(max * 0.97, hypot2(ft.at[0] - h[0], ft.at[1] - h[1]));
       drop = Math.max(drop, h[2] - ft.at[2] - Math.sqrt(max * max - hd * hd));
     }
     g.pos = [pos[0], pos[1], pos[2] - Math.max(0, to(C.drop, Math.min(drop, 0.1), 20))];

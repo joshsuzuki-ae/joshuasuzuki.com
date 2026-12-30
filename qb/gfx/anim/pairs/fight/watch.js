@@ -15,6 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
+import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
 // The get-off belongs to whoever draws stances.
@@ -42,7 +43,7 @@ export function createWatch(host) {
     if (!L || !L.set || s.phase !== "live" || s.run || p === s.qb || p.id === s.carrier) return false;
     if (p.block && p.block.engaged) return false;
     if (p.screenBlock && p.screenBlock.released) return false;
-    return Math.hypot(L.vx, L.vy) / scale < most;
+    return hypot2(L.vx, L.vy) / scale < most;
   }
 
   // Everyone he may watch or must keep clear of. Defenders the game does
@@ -55,7 +56,7 @@ export function createWatch(host) {
       const P = shown.get(d.id);
       let x = L.x / scale, y = L.y / scale;
       if (P) { x = (P.p[1][0] + P.p[4][0]) / 2; y = (P.p[1][1] + P.p[4][1]) / 2; }
-      const g = Math.hypot(x - I.x, y - I.y);
+      const g = hypot2(x - I.x, y - I.y);
       if (g > 10) continue;
       const r = d.rush && d.rush.phase !== "dropped" ? d.rush : null;
       const held = !!r && r.phase === "engaged";
@@ -85,7 +86,7 @@ export function createWatch(host) {
   function facing(p, I) {
     let best = null, near = 2.5;
     for (const f of I.foes) {
-      const d = Math.hypot(f.x - I.x, f.y - I.y);
+      const d = hypot2(f.x - I.x, f.y - I.y);
       if (f.kind === "own" && d < 7 && f.y > I.y - 1.5) return Math.atan2(f.y - I.y, f.x - I.x);
       if (f.kind === "free" && d < near && (f.pass || (p.block && p.block.help && !p.block.rusherId))) { best = f; near = d; }
     }
