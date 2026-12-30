@@ -2,9 +2,7 @@
 import { h, kbd } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
 
-export const setText = (el, t) => {
-  if (el.textContent !== t) el.textContent = t;
-};
+export { setText } from "./text.js";
 export const setAttr = (el, k, v) => {
   if (v === null || v === undefined || v === false) {
     if (el.hasAttribute(k)) el.removeAttribute(k);

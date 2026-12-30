@@ -32,7 +32,12 @@ export function createMomentStrip({ app, stage, bar, bug }) {
     if (text !== undefined) n.textContent = text;
     return n;
   };
-  const words = () => stripWords(app, stage.clientWidth || undefined, stage.clientHeight || undefined);
+  // The stage's size is read only where it decides, since reading it lays the page out.
+  const words = () => {
+    const w = stripWords(app);
+    if (!w || app.huddle) return w;
+    return radioShape(stage.clientWidth || 1280, stage.clientHeight || 720) === "wide" ? w : null;
+  };
 
   // The HUD's layout watches the bar's class, not what hangs inside it.
   const nudge = () => bar.classList.toggle("dm-moved");

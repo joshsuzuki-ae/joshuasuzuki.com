@@ -1,5 +1,6 @@
 // The scramble choice, pressure cues and the helmet frame.
 import { clamp } from "./live-kit.js";
+import { setText } from "./text.js";
 import { h, kbd } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
 import { findSpot } from "./live-spot.js";
@@ -63,6 +64,7 @@ export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, 
       if (v !== g.v || g.el.style.opacity !== v) {
         g.v = v;
         g.el.style.opacity = v;
+        g.el.classList.toggle("dark", v === "0");
       }
       if (k !== "back" && n[k] > 0) {
         const at = (n.at * 100).toFixed(1);
@@ -134,13 +136,13 @@ export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, 
         moves[id].b.dataset.hot = side === dir ? "1" : "";
       }
     }
-    mode.textContent = pocket.slow ? "Slow motion" : "";
+    setText(mode, pocket.slow ? "Slow motion" : "");
     mode.hidden = !pocket.slow;
-    moves.climb.hint.textContent = can.climb ? MOVES.climb.hint : "No room";
+    setText(moves.climb.hint, can.climb ? MOVES.climb.hint : "No room");
     for (const id of ["left", "right"]) {
       const hot = can.escape && moves[id].b.dataset.hot === "1";
       moves[id].b.classList.toggle("hot", hot);
-      moves[id].hint.textContent = !can.escape ? "Unavailable" : hot ? "Pressure" : MOVES[id].hint;
+      setText(moves[id].hint, !can.escape ? "Unavailable" : hot ? "Pressure" : MOVES[id].hint);
     }
     countdown(pocket);
     arrange();

@@ -346,5 +346,5 @@ export function createPresnap(deps) {
     if (dirty) deps.sync();
   }
 
-  return { show, update, tools, drawer, audibles, unmount, syncCard, invalidate, relayout };
+  return { show, update, tools, drawer, audibles, unmount, syncCard, invalidate, relayout, places: (s) => !!panel || deps.card.isOpen(s) };
 }
