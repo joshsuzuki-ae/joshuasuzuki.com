@@ -73,17 +73,21 @@ export function turningTake(inner = createTake()) {
 // step() takes and gives the target from `anchor`.
 export function createTurnAim() {
   const aim = createAim();
-  let on = false;
+  let on = false, was = null, gap = null, k0 = 0;
   return {
-    reset() { aim.reset(); on = false; },
+    reset() { aim.reset(); on = false; was = gap = null; },
     get on() { return on; },
     step(c, aim0, rel, anchor, k, dt) {
       const told = c.inEyes ? toldOf(c) : null;
-      if (!on && !told) return aim0.step(rel, k, dt, false);
-      on = true;
+      if (!on && !told) return (was = aim0.step(rel, k, dt, false));
       const yaw = told ? told.yaw : 0, E = sub(c.view.at, anchor);
       const r = spin(aim.step(spin(sub(rel, E), -yaw), k, dt, true), yaw);
-      return [r[0] + E[0], r[1] + E[1], r[2] + E[2]];
+      const out = [r[0] + E[0], r[1] + E[1], r[2] + E[2]];
+      // Taken over partway, it leaves from where the usual aim had it.
+      if (!on) { on = true; k0 = k; gap = was ? spin(sub(was, out), -yaw) : null; }
+      if (!gap) return out;
+      const left = 1 - smooth((k - k0) / Math.max(0.05, Math.min(0.4, 0.95 - k0))), g = spin(gap, yaw);
+      return [out[0] + g[0] * left, out[1] + g[1] * left, out[2] + g[2] * left];
     },
   };
 }
@@ -134,19 +138,19 @@ export function roundPath(E, d, a, b, u, plain) {
 // bowed out round it. `path` as drawnPath() gives.
 export function clearOfEye(c, path, room = 0.5) {
   if (!toldOf(c) || !path) return path;
-  const E = c.view.at, span = Math.min(0.3, path.span), n = 24;
+  const E = c.view.at, span = Math.min(0.3, path.span), n = 24, lag = path.lag || 0;
   let near = 9, at = 0;
   for (let i = 0; i <= n; i++) {
-    const t = (span * i) / n, p = path.at(t), r = Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2]);
+    const t = (span * i) / n, p = path.at(lag + t), r = Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2]);
     if (r < near) { near = r; at = t; }
   }
-  const p0 = path.at(0), r0 = Math.hypot(p0[0] - E[0], p0[1] - E[1], p0[2] - E[2]);
+  const p0 = path.at(lag), r0 = Math.hypot(p0[0] - E[0], p0[1] - E[1], p0[2] - E[2]);
   const want = Math.min(room, r0);
   if (near >= want - 0.01 || at <= 0) return path;
-  const v = path.vel(at), l = Math.hypot(v[0], v[1]) || 1, p = path.at(at);
+  const v = path.vel(lag + at), l = Math.hypot(v[0], v[1]) || 1, p = path.at(lag + at);
   let sx = -v[1] / l, sy = v[0] / l;
   if ((p[0] - E[0]) * sx + (p[1] - E[1]) * sy < 0) { sx = -sx; sy = -sy; }
   const push = want - near + 0.08, end = Math.min(path.span, at * 2.5 + 0.06);
   const bow = (t) => (t <= 0 || t >= end ? 0 : push * smooth(t < at ? t / at : 1 - (t - at) / (end - at)));
-  return { ...path, at(t) { const q = path.at(t), b = bow(t); q[0] += sx * b; q[1] += sy * b; return q; } };
+  return { ...path, at(t) { const q = path.at(t), b = bow(t - lag); q[0] += sx * b; q[1] += sy * b; return q; } };
 }

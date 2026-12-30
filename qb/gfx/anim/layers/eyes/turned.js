@@ -33,7 +33,7 @@ export function offerPose(o, aim, feed) {
 
 export function createTurnedEyes() {
   const track = createTrack();
-  let T = null, O = createOffer(), P = null, owed = 0, tilt = 0, own = false, first = -1, firm = 0, base = 0;
+  let T = null, O = createOffer(), P = null, owed = 0, tilt = 0, own = false, first = -1, firm = 0, base = 0, come = 1;
   const drop = (S) => { O = createOffer(); P = null; owed = 0; tilt = 0; own = false; first = -1; firm = 0; if (S) S.offer = 0; };
 
   return {
@@ -69,7 +69,7 @@ export function createTurnedEyes() {
       if (!T || !V.seen) return;
       const s = F.play;
       if (holding) { const why = broken(s, F.windup, S.broke >= 0); if (why) cutTrack(T, why); }
-      if (first < 0) { first = S.t; own = !S.under || first < S.snap + 0.2; P = planOf(T.fake, S.snap); }
+      if (first < 0) { first = S.t; own = !S.under || first < S.snap + 0.2; P = planOf(T.fake, S.snap); come = first > P.go && !cut ? 0 : 1; }
       V.yaw += base; V.face += base; V.trunk += base;
       const d = V.pitch - REST_PITCH, soft = 0.1 * Math.tanh(d / 0.12) * 0.9 + 0.22 * d, hard = clamp(d, -0.5, 0.5) * 0.85;
       const more = clamp(REST_PITCH + lerp(soft, hard, Math.max(firmNow, firm)), -0.45, 0.45) - clamp(REST_PITCH + lerp(soft, hard, firmNow), -0.45, 0.45);
@@ -78,7 +78,9 @@ export function createTurnedEyes() {
       if (holding) {
         // A windup takes the ball straight back from where it is held out.
         const keep = keepOffer(O, T, dt, T.cut === "throw" ? 0.4 : 0.3);
-        const w = own ? offerAt(P, T.cut ? Math.min(S.t, T.cutAt) : S.t) * keep : 0;
+        // First told partway through, it eases in.
+        come = Math.min(1, come + dt / 0.25);
+        const w = own ? offerAt(P, T.cut ? Math.min(S.t, T.cutAt) : S.t) * keep * smooth(0, 1, come) : 0;
         if (!O.set || (w > 0 && !T.cut) || S.t < P.go) aimOffer(O, T, s, F.items, V.at[0], V.at[1], V.face, dt);
         S.offer = w; S.offerAim = O.aim;
         if (!T.cut) S.offerFeed = smooth(P.go + P.reach * 0.6, P.back, S.t);

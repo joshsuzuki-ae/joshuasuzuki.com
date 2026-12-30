@@ -5,12 +5,12 @@
 // and drifts home once he is past. It adds to what anim/lanes.js does and
 // is carried the same way (`it.lane`), so his stride stays his own.
 import { aheadX, aheadY } from "../../js/gameday/motion.js";
-import { clamp, smooth, damp } from "../anim/locomotion/math.js";
+import { clamp, lerp, smooth, damp } from "../anim/locomotion/math.js";
 import { createTrack, backOf } from "../anim/turn/track.js";
 
 // Yards from the camera to a back's middle as he passes, the furthest he
 // is moved, and yards a second out and back.
-export const TURN_ROOM = Object.freeze({ free: 1.95, block: 1.7, gun: 1.6, most: 1.25, beside: 0.8, ahead: 3.6, past: 3.0, out: 4.5, back: 2.6, hurry: 6, grip: 36 });
+export const TURN_ROOM = Object.freeze({ free: 1.95, block: 1.7, gun: 1.6, most: 1.25, gunMost: 0.65, beside: 0.8, ahead: 3.6, past: 3.0, out: 4.5, back: 2.6, hurry: 6, grip: 36 });
 const BUSY = new Set(["carry", "catch", "down", "mesh", "ride", "flip"]);
 
 // How far aside a back `l` toward his side and `a` upfield of the camera
@@ -92,12 +92,19 @@ export function withTurnRoom(lanes, sideFor, under) {
         const room = deep ? R.gun : blocks ? R.block : R.free;
         const closing = a < 0 ? Math.max(0, rvy) : 0;
         const soon = a < 0 ? Math.min(0, a + Math.min(1.6, closing * 0.18)) : a;
-        let want = w * k * roomAt(dx * L.nx, soon, room);
+        let want = w * k * roomAt(dx * L.nx, soon, room, deep ? R.gunMost : R.most);
+        // In the gun a back already sprinting clear is left on his line.
+        if (deep) want *= 1 - smooth(3, 6, rvy) * smooth(-0.3, 0.5, a);
+        // Past the camera, a blocker heads home before he meets his man.
+        if (blocks && a > 0 && want > 0 && p.block.rusherId) {
+          const man = list.find((o) => o.p.id === p.block.rusherId);
+          if (man) want *= lerp(1, smooth(1.2, 4.5, Math.hypot(man.x - (it.x - had), man.y - it.y) / k), smooth(0, 1.2, a));
+        }
         if (a > R.beside && !(deep && a < 1.2)) want = Math.min(want, L.off);
         const hurry = busy || aimed || runs;
         if (dt > 0) {
-          if (want > L.off) follow(L, want, R.out * k, R.grip * k, dt);
-          else follow(L, want, (hurry ? R.hurry : R.back) * k, (hurry ? 60 : 14) * k, dt);
+          if (want > L.off) follow(L, want, (deep ? 3 : R.out) * k, (deep ? 24 : R.grip) * k, dt);
+          else follow(L, want, (hurry ? R.hurry : blocks ? 3.6 : R.back) * k, (hurry ? 60 : blocks ? 24 : 14) * k, dt);
         }
         if (L.off < 1e-4 && want <= 0) L.off = L.v = 0;
         if (L.off > 0) L.took = true;
