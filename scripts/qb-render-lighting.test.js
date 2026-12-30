@@ -251,10 +251,10 @@ test("only long-lens replays get shallow focus", async () => {
   const long = eye(m, [-20, 40, 14], [26, 50, 1], 14), wide = eye(m, [26, 5, 21], [26, 60, 0], 50), steep = eye(m, [26, 45, 60], [26, 50, 0], 14);
   const f = { replay: true, focus: [26, 50] };
   const on = lensFor(f, long, {});
-  assert.ok(on.dof > 0.9 && Math.abs(on.focus - 48.8) < 1);
+  assert.ok(on.dof > 0.4 && Math.abs(on.focus - 48.8) < 1);
   for (const [fr, c] of [[{ ...f, replay: false }, long], [{ ...f, eyes: 3 }, long], [{ ...f, vision: { v: {} } }, long], [{ ...f, lens: false }, long], [f, wide], [f, steep], [{ ...f, art: { tele: {} } }, long], [{ ...f, art: { aids: true, coach: false }, lines: true }, long]]) assert.equal(lensFor(fr, c, {}).dof, 0);
   assert.equal(lensFor(f, long, { dof: 0 }).dof, 0);
-  assert.ok(lensFor({ ...f, coach: true, lines: false, art: null }, long, {}).dof > 0.9, "QB1's directed replay");
+  assert.ok(lensFor({ ...f, coach: true, lines: false, art: null }, long, {}).dof > 0.4, "QB1's directed replay");
   const asked = lensFor({ ...f, lens: { focus: 30, dof: 0.5 } }, wide, {});
   assert.equal(asked.focus, 30); assert.equal(asked.dof, 0.5);
 });

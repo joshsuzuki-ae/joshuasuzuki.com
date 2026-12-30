@@ -14,10 +14,14 @@ export const GRADE = {
   mid: [0, 0, 0], reach: 0,
   // How far clear blues, such as sky, are spared the mid and high tints.
   spare: 0,
+  // How far bright, near-neutral colors, such as white kit, are spared
+  // the mid and high tints and drawn back toward neutral.
+  clean: 0,
 };
 
 const sm = (a, b, x) => ((x = Math.min(1, Math.max(0, (x - a) / (b - a)))), x * x * (3 - 2 * x));
 const sat1 = (v) => Math.min(1, Math.max(0, v));
+const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
 const made = new Map();
 
@@ -48,9 +52,22 @@ function bake(size, G) {
         R = l + (R - l) * vib + green * G.olive;
         Gr = l + (Gr - l) * vib;
         B = l + (B - l) * vib + green * G.teal;
-        const keep = G.spare ? 1 - sat1(G.spare) * sm(0.06, 0.2, B - R) : 1;
+        let keep = G.spare ? 1 - sat1(G.spare) * sm(0.06, 0.2, B - R) : 1, spared = 0;
+        if (G.clean > 0) {
+          // Measured against brightness, since the same cast spreads wider up high.
+          const pale = sat1(G.clean) * sm(0.4, 0.72, l) * (1 - sm(0.2, 0.4, chroma / Math.max(l, 0.05)));
+          const back = 0.6 * pale, m = 0.2126 * R + 0.7152 * Gr + 0.0722 * B;
+          R += (m - R) * back; Gr += (m - Gr) * back; B += (m - B) * back;
+          // What the tints would have added in brightness stays.
+          spared = keep * pale;
+          keep -= spared;
+        }
         const sh = (1 - sm(0.0, 0.45, l)) * sm(0, 0.1, l), hi = sm(from, to, l) * (1 - 0.6 * sm(0.92, 1, l)) * keep;
         const md = sm(0.08, 0.4, l) * (1 - sm(0.55, 0.9, l)) * keep;
+        if (spared > 0) {
+          const y = spared * (sm(from, to, l) * (1 - 0.6 * sm(0.92, 1, l)) * luma(H0) + sm(0.08, 0.4, l) * (1 - sm(0.55, 0.9, l)) * luma(M0));
+          R += y; Gr += y; B += y;
+        }
         R = sat1(R + S0[0] * sh + M0[0] * md + H0[0] * hi);
         Gr = sat1(Gr + S0[1] * sh + M0[1] * md + H0[1] * hi);
         B = sat1(B + S0[2] * sh + M0[2] * md + H0[2] * hi);

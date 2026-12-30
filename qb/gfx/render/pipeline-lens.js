@@ -7,6 +7,10 @@ const ramp = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t *
 const num = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 
 export const LENS_LIMITS = { long: 16, wide: 36, steep: 0.5, steeper: 0.7 };
+// How strongly an automatic replay lens blurs at full strength, and how
+// deep a band around the subject stays sharp: at least `near` yards, or
+// `band` times half the height of the frame at the subject.
+export const LENS_LOOK = { dof: 0.55, near: 4.5, band: 1.6 };
 
 // Fills `out` ({ dof, motion, focus, keep }) for this frame and returns
 // it. `dof` and `motion` are 0 when the frame stays sharp.
@@ -46,9 +50,11 @@ export function lensFor(frame, camera, settings = {}, out = {}) {
   }
   if (!(focus > 0)) focus = fz < -0.04 ? Math.min(120, (ez - 1.1 * scale) / -fz) : 25;
   out.focus = Math.max(2, Math.min(200, focus));
-  // Keep the players around the subject sharp.
-  out.keep = Math.max(2.5, out.focus * tanV * 0.9) * Math.max(1, scale * 0.9);
-  out.dof = k * clamp01(num(settings.dof, 1)) * clamp01(num(ask && ask.dof, 1));
+  // Keep the players around the subject sharp, and the turf before them.
+  out.keep = Math.max(LENS_LOOK.near, out.focus * tanV * LENS_LOOK.band) * Math.max(1, scale * 0.9);
+  // A lens asked for outright blurs as much as it asks.
+  const full = ask && ask.dof !== undefined ? 1 : LENS_LOOK.dof;
+  out.dof = k * full * clamp01(num(settings.dof, 1)) * clamp01(num(ask && ask.dof, 1));
   out.motion = k * clamp01(num(settings.motion, 1)) * clamp01(num(ask && ask.motion, 1));
   return out;
 }
