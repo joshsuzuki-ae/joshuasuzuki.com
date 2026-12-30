@@ -90,6 +90,34 @@ test("every kind of scenery builds behind every venue", () => {
   }
 });
 
+test("hills stay low and woods nearly flat, whatever the rim", () => {
+  // Yards above the field: the ground, and anything standing on it.
+  const caps = { hills: { ground: 110, all: 120 }, trees: { ground: 25, all: 40 } };
+  const cases = [...shapes.values()].filter(({ v }) => v.kind !== "open" && caps[v.scenery]);
+  assert.ok(cases.length >= 4);
+  for (const kind of ["cauldron", "mast", "halo", "heritage", "span"]) for (const scenery of Object.keys(caps)) {
+    const v = { kind, scenery, water: scenery === "hills", variant: 1 };
+    cases.push({ v, C: sceneryOf(v).C });
+  }
+  for (const { v, C } of cases) {
+    const cap = caps[v.scenery], name = `${v.kind} ${v.scenery}${v.water ? " by water" : ""}`;
+    // The span venue alone keeps a modest skyline behind its country.
+    const most = v.kind === "span" ? 190 : cap.all;
+    let ground = 0, all = 0, rise = 0;
+    for (let i = 0; i < C.count; i++) {
+      const z = C.pos[i * 3 + 2], k = C.mat[i * 4];
+      if (k === shade.F.rock) assert.fail(`${name}: bare rock`);
+      all = Math.max(all, z);
+      if (k !== kit.K.hill && k !== shade.F.wood) continue;
+      ground = Math.max(ground, z);
+      rise = Math.max(rise, z / Math.hypot(C.pos[i * 3] - CENTER_X, C.pos[i * 3 + 1] - MID_Y));
+    }
+    assert.ok(ground <= cap.ground, `${name}: ground ${ground.toFixed(0)} yd high`);
+    assert.ok(rise < 0.2, `${name}: ground rises ${rise.toFixed(2)} over its distance`);
+    assert.ok(all <= most, `${name}: scenery ${all.toFixed(0)} yd high`);
+  }
+});
+
 test("the shader answers every finish in every weather", () => {
   const looks = [{}, { time: "dusk" }, { night: 1, time: "night" }, { wet: 1, overcast: 1, kind: "rain" }, { snow: 1, overcast: 1, kind: "snow" }, { snow: 1, overcast: 1, night: 1 }];
   for (const spec of looks) {

@@ -3,9 +3,9 @@
 // in backdrop-open.js, whose builders these views share.
 import { CENTER_X, MID_Y } from "../render/shared.js";
 import { PERIMETER, at, outside } from "./bowl.js";
-import { K, add, sub, mix, UP, DOWN } from "./kit.js";
+import { K, add, sub, mix, smooth, UP, DOWN } from "./kit.js";
 import { F } from "./backdrop-shade.js";
-import { k3, polar, stream, fbm, farTree, LEAVES, AUTUMN, PINE, range, massif, alpine, wooded, lodge, prism, ngon, block3, gable, nightLight, glowAt, TOWERS, BRICKS, tower, riverboat, barge, sailboat } from "./backdrop-open.js";
+import { k3, polar, stream, fbm, land, farTree, LEAVES, AUTUMN, PINE, range, massif, alpine, wooded, lodge, prism, ngon, block3, gable, nightLight, glowAt, TOWERS, BRICKS, tower, riverboat, barge, sailboat } from "./backdrop-open.js";
 
 const PI = Math.PI, DEG = PI / 180;
 const MATTE = { rough: 0.95 };
@@ -231,36 +231,81 @@ function downtown(V, { n = 40, r0 = 330, r1 = 560, lift = 1, cols = TOWERS, hero
   }
 }
 
-// Rolling country in layers, the farthest clearing the rim.
-function country(V, { cols, lift = 1, r = 520, trees = 300, pine = 0.4, gold = 0.1, kind = F.wood, rough = 0.6 }) {
-  const { G, rnd, turn, rim, half, seed, gaps } = V, span = Math.min(110, half + 40);
-  // Summits over the gaps and lesser ones between.
-  const pk = (top, w, off) => {
-    const L = gaps.map((g, i) => [g + off + (rnd() - 0.5) * 6, top * (i % 2 ? 0.9 : 1), w]);
-    for (let a = -span + 12 + off; a < span - 8; a += w * 1.7) if (L.every((q) => Math.abs(q[0] - a) > w * 1.1)) L.push([a + rnd() * 6, top * (0.62 + rnd() * 0.25), w]);
-    return L;
+// The most that low country may rise, in yards, whatever the rim hides.
+const HILLS_TOP = 110, WOODS_TOP = 22, SKYLINE_TOP = 180;
+
+// A ring of broad, rounded hills all round the horizon. Its crest runs
+// near `r` and never rises above `top` yards. `n` hills go round the ring.
+function swell(V, { r, depth, top, n, low = 0.5, seed = 0, ni = 180, nj = 10, col, kind = K.hill, bump = 0, back = 1, foot }) {
+  const ph = (V.seed + seed) * 1.7;
+  // Whole waves round the ring, so that it closes on itself.
+  const wave = (a, k, o) => Math.sin(a * DEG * k + ph * o);
+  const pos = (a, s) => {
+    const crest = 0.5 + 0.3 * wave(a, n, 1) + 0.14 * wave(a, n * 2 + 1, 2.3) + 0.06 * wave(a, n * 4 + 1, 3.1);
+    const c = 0.68 + 0.08 * wave(a, n + 1, 1.3);
+    const prof = s < c ? smooth(0, 1, s / c) : smooth(0, 1, 1 - (back * (s - c)) / (1 - c));
+    // Soft shoulders down the face.
+    const fold = 1 - 0.16 * Math.sin(PI * Math.min(1, s / c)) * (0.5 + 0.5 * wave(a, n * 3, 0.7));
+    const rr = r + depth * (s - 0.68) + depth * 0.12 * wave(a, n - 1, 4.1);
+    let z = top * mix(low, 1, crest) * prof * fold;
+    if (bump) z += bump * prof * (0.5 + 0.5 * wave(a, 71, 5) * wave(a, 43, 6));
+    const p = V.P(a, rr, 0);
+    if (V.water) { const [x, y] = V.local(p); z *= Math.max(smooth(0, 60, y - V.farB(x) - 20), smooth(0, 60, V.nearB(x) - 20 - y)); }
+    p[2] = Math.min(z, top) - 2 * (1 - prof) - 0.5;
+    return p;
   };
-  const H = (d, k) => d * rim * lift * k, hill = { turn, core: 55, kind, o: MATTE, facet: 0, tex: 1, saddle: 0.62, slope: 1, lift: 0.1, crag: rough };
-  massif(G, { ...hill, a0: -span, a1: span, r: r + 260, depth: 300, h: H(r + 170, 1.35), seed, ni: 120, nj: 10, facet: 0.35,
-    peaks: pk(1, 24, 6), col: alpine({ rock: cols[1], wood: cols[0], meadow: cols[1], treeAt: 0.8, air: 0.16 }) });
-  const mid = massif(G, { ...hill, a0: -span, a1: span, r: r + 60, depth: 280, h: H(r - 20, 1.12), seed: seed + 5, ni: 150, nj: 16,
-    peaks: pk(1, 20, -5), col: (p, n, f, hol) => wooded(cols[2], cols[3])(p).map((c) => c * Math.min(1.3, Math.max(0.55, 1 - hol * 0.06))) });
-  const fore = V.water ? null : range(G, { a0: -span, a1: span, turn, r: r - 170, depth: 140, h: H(r - 220, 0.75), seed: seed + 9, ni: 100, nj: 8, base: 0.8, rough, peaks: pk(1, 30, 8), kind, o: MATTE, lift: 0.15, col: wooded(cols[4], cols[5]) });
-  // Trees gather in stands.
+  // The foot of the slope fades into the ground before it.
+  const tone = foot ? (p) => { const c = col(p), t = smooth(0, top * 0.35, p[2]); return c.map((x, i) => mix(foot[i], x, t)); } : col;
+  land(V.G, ni, nj, (u, s) => pos(u * 360 - 180, s), tone, { kind, o: MATTE, lift: 0.2 });
+  return pos;
+}
+
+// Rolling country in three low layers, with stands of trees.
+function country(V, { cols, foot, trees = 240 }) {
+  const { G, rnd } = V;
+  swell(V, { r: 660, depth: 400, top: HILLS_TOP, n: 7, low: 0.65, back: 0.4, ni: 160, nj: 8, col: wooded(cols[0], cols[1]) });
+  const mid = swell(V, { r: 510, depth: 300, top: HILLS_TOP * 0.68, n: 9, low: 0.45, seed: 5, ni: 180, nj: 10, col: wooded(cols[2], cols[3]) });
+  const fore = swell(V, { r: 380, depth: 220, top: HILLS_TOP * 0.36, n: 11, low: 0.15, seed: 9, ni: 180, nj: 8, foot, col: wooded(cols[4], cols[5]) });
   let at0, s0;
   for (let i = 0; i < trees; i++) {
-    const onFore = fore && (i >> 3) % 3;
-    if (i % 8 === 0) { at0 = (rnd() + rnd() - 1) * (half + 10); s0 = 0.2 + rnd() * 0.4; }
-    const p = (onFore ? fore : mid)(at0 + (rnd() - 0.5) * 5, s0 + (rnd() - 0.5) * 0.12);
-    if (p[2] < 0 || !V.dry(p)) continue;
-    const h = (onFore ? 9 : 12) + rnd() * 7;
-    const amber = fbm(p[0] / 30 + 9, p[1] / 30, 2) > 0.75 - gold, conifer = !amber && rnd() < pine;
-    const c = amber ? AUTUMN[i % 3] : conifer ? PINE[i % 3] : k3(LEAVES[i % 5], 0.8 + rnd() * 0.5);
-    farTree(G, add(p, DOWN, 4), h, c, conifer, 5);
+    const onFore = (i >> 3) % 3;
+    if (i % 8 === 0) { at0 = (rnd() + rnd() - 1) * 150; s0 = 0.25 + rnd() * 0.4; }
+    const p = (onFore ? fore : mid)(at0 + (rnd() - 0.5) * 6, s0 + (rnd() - 0.5) * 0.14);
+    if (!V.dry(p, 30)) continue;
+    farTree(G, add(p, DOWN, 2), (onFore ? 9 : 11) + rnd() * 6, k3(LEAVES[i % 5], 0.8 + rnd() * 0.5), false, 5);
   }
-  if (fore) for (const g of gaps) for (let i = 0; i < 6; i++) {
-    const a = g + (rnd() - 0.5) * 12;
-    lodge(G, add(fore(a, 0.35 + rnd() * 0.2), DOWN, 1), 8 + rnd() * 5, 5 + rnd() * 3, -(a + turn) * DEG + (rnd() - 0.5), i);
+  for (const g of V.gaps) for (let i = 0; i < 5; i++) {
+    const a = g + (rnd() - 0.5) * 12, p = fore(a, 0.3 + rnd() * 0.2);
+    if (V.dry(p, 30)) lodge(G, add(p, DOWN, 1), 8 + rnd() * 5, 5 + rnd() * 3, -(a + V.turn) * DEG + (rnd() - 0.5), i);
+  }
+}
+
+// Woods on nearly flat ground: belts of canopy with trees along them.
+function woods(V, { cols, foot, trees = 420 }) {
+  const { G, rnd } = V, belt = { kind: F.wood, low: 0.75, bump: 5 };
+  swell(V, { ...belt, r: 640, depth: 240, top: WOODS_TOP, n: 8, back: 0.4, ni: 240, nj: 5, col: wooded(cols[0], cols[1]) });
+  const mid = swell(V, { ...belt, r: 450, depth: 160, top: WOODS_TOP * 0.85, n: 10, seed: 5, ni: 300, nj: 5, col: wooded(cols[2], cols[3]) });
+  const fore = swell(V, { ...belt, r: 320, depth: 110, top: WOODS_TOP * 0.7, n: 12, low: 0.2, seed: 9, foot, ni: 300, nj: 5, col: wooded(cols[4], cols[5]) });
+  for (let i = 0; i < trees; i++) {
+    const onFore = i % 3, a = (rnd() + rnd() - 1) * 180;
+    const p = (onFore ? fore : mid)(a, 0.3 + rnd() * 0.45);
+    if (!V.dry(p, 30)) continue;
+    const amber = fbm(p[0] / 30 + 9, p[1] / 30, 2) > 0.66, conifer = !amber && rnd() < 0.45;
+    const c = amber ? AUTUMN[i % 3] : conifer ? PINE[i % 3] : k3(LEAVES[i % 5], 0.8 + rnd() * 0.5);
+    farTree(G, add(p, DOWN, 4), (onFore ? 13 : 15) + rnd() * 6, c, conifer, 5);
+  }
+}
+
+// A modest cluster of towers off to one side of low country.
+function outskirts(V, { at = -18, r = 440, n = 18 } = {}) {
+  const { G, rnd } = V, cols = [0, 7, 5, 4, 2, 7].map((k) => TOWERS[k]);
+  for (let i = 0; i < n; i++) {
+    const q = i < 2 ? (i ? 0.35 : -0.2) : ((i - 2) / (n - 3)) * 2 - 1 + (rnd() - 0.5) * 0.15;
+    let d = r + rnd() * 140, p = V.P(at + q * 20, d, -1);
+    while (!V.dry(p, 30) && d < 640) p = V.P(at + q * 20, (d += 15), -1);
+    const top = SKYLINE_TOP * (i < 2 ? 1 - i * 0.12 : (0.6 + 0.4 * rnd()) * (1 - 0.4 * Math.abs(q)));
+    // Crowns and spires add up to a quarter to a tower's body.
+    tower(G, p, 24 + rnd() * 14, top / 1.25, [0, 2, 6, 5, 1, 2, 6, 5][i % 8], k3(cols[(i + V.seed) % cols.length], 0.9 + rnd() * 0.3), V.yaw + (i % 2) * 0.25, i < 4);
   }
 }
 
@@ -308,8 +353,8 @@ function behind(V, c = [0.08, 0.1, 0.07], h = 80) {
   range(V.G, { a0: -100, a1: 100, turn: V.turn + 180, r: 760, depth: 200, h, seed: V.seed + 3, ni: 60, nj: 6, base: 0.7, lift: 0.3, col: wooded(c, k3(c, 1.4)) });
 }
 
-const GREEN = [[0.05, 0.09, 0.08], [0.1, 0.12, 0.1], [0.04, 0.08, 0.035], [0.12, 0.13, 0.05], [0.045, 0.085, 0.03], [0.16, 0.15, 0.06]];
-const GOLDEN = [[0.06, 0.075, 0.06], [0.15, 0.12, 0.08], [0.045, 0.065, 0.025], [0.17, 0.115, 0.04], [0.035, 0.06, 0.02], [0.13, 0.1, 0.04]];
+const GREEN = [[0.04, 0.1, 0.035], [0.08, 0.14, 0.035], [0.03, 0.08, 0.022], [0.09, 0.14, 0.03], [0.035, 0.085, 0.02], [0.1, 0.15, 0.035]];
+const GOLDEN = [[0.09, 0.09, 0.03], [0.2, 0.13, 0.035], [0.05, 0.08, 0.022], [0.21, 0.13, 0.03], [0.04, 0.075, 0.02], [0.19, 0.125, 0.03]];
 const PASTEL = [[0.5, 0.46, 0.4], [0.05, 0.17, 0.2], [0.5, 0.34, 0.26], [0.1, 0.2, 0.3], [0.52, 0.44, 0.3], [0.04, 0.12, 0.16], [0.42, 0.4, 0.42], [0.45, 0.28, 0.24]];
 const CITY = [0.085, 0.085, 0.08], GRASS = [0.06, 0.09, 0.04];
 
@@ -330,11 +375,12 @@ function dress(V) {
     town(V, 40, { r1: 260, h: 7, skip: 50, homes: true });
     behind(V, [0.13, 0.13, 0.14], 140);
   } else if (kind === "hills") {
-    floor(V, [0.08, 0.09, 0.045], K.hill);
-    country(V, { cols: V.cols || GOLDEN, lift: lift * 1.15, trees: 240, pine: 0.2, gold: 0, kind: K.hill, rough: 0.5 });
+    const cols = V.green ? GREEN : GOLDEN, foot = cols[4].map((x, i) => mix(x, cols[5][i], 0.4));
+    floor(V, foot, K.hill);
+    country(V, { cols, foot });
+    if (V.over) outskirts(V);
     grove(V, 110, { r1: 230 });
     town(V, 50, { r1: 260, h: 7, skip: 50, homes: true });
-    behind(V, [0.16, 0.14, 0.09], 110);
   } else if (kind === "palms") {
     floor(V, [0.11, 0.11, 0.08], F.town);
     downtown(V, { n: 30, lift: lift * 1.1, cols: PASTEL, r0: 340, r1: 520 });
@@ -344,10 +390,10 @@ function dress(V) {
     behind(V, [0.07, 0.12, 0.07], 70);
   } else {
     floor(V, GRASS, K.hill);
-    country(V, { cols: V.cols || GREEN, lift, trees: 380, pine: 0.45, gold: 0.08, rough: 0.7 });
-    grove(V, 130, { r1: 220, kind: "mixed", h: 15 });
+    woods(V, { cols: GREEN, foot: GRASS });
+    if (V.over) outskirts(V);
+    grove(V, 130, { r1: 240, kind: "mixed", h: 15 });
     town(V, 40, { r1: 260, h: 7, skip: 50, homes: true });
-    behind(V);
   }
 }
 
@@ -359,7 +405,7 @@ export function scenery(S, kind, toward = PI / 2, { water = false } = {}) {
 // Each venue's own view. `v` is as venueOf() gives it.
 const VIEWS = {
   // Over both ends, between the canopies.
-  cauldron: (S, v) => dress(view(S, v, { turn: 0, rim: 0.44, gaps: [-26, 26], half: 50, cols: v.scenery === "hills" ? [[0.07, 0.1, 0.1], [0.1, 0.12, 0.1], [0.04, 0.075, 0.03], [0.11, 0.12, 0.05], [0.04, 0.08, 0.03], [0.13, 0.14, 0.06]] : undefined })),
+  cauldron: (S, v) => dress(view(S, v, { turn: 0, rim: 0.44, gaps: [-26, 26], half: 50, green: true })),
   // Widest over the low side under the sails and beside the far board.
   mast: (S, v) => dress(view(S, v, { turn: -15, rim: 0.4, gaps: [-14, 42, -50], half: 80 })),
   // Through the slots either side of the halo.
