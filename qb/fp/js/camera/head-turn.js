@@ -208,7 +208,7 @@ function hurryHome(h, why) {
   // The nearer way round, leaning to the way he is already turning and to
   // the way the turn was going to end.
   const lean = h.off + h.speed * 0.15 + (h.end - h.off) * 0.2;
-  const to = Math.round(lean / TAU) * TAU;
+  const to = h.model.unwind ? h.end : Math.round(lean / TAU) * TAU;
   const left = h.off - to;
   const H = HURRY[why];
   let T = clamp(Math.abs(left) / H.speed + 0.12, H.least, H.most);
