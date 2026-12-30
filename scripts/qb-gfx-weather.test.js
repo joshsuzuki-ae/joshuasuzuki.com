@@ -297,7 +297,7 @@ for (const [time, kind] of BUILT) {
     const m = await all();
     const b = await build(m, time, kind);
     const anyOwn = Object.values(b.owned).some(Boolean);
-    assert.ok(b.shaders.length > (anyOwn ? 0 : 10));
+    assert.ok(b.shaders.length > 10);
     for (const s of b.shaders) for (const src of [s.vertexShader, s.fragmentShader]) {
       assert.doesNotMatch(src, /NaN|undefined|Infinity/);
       assert.equal(src.split("{").length, src.split("}").length);
@@ -395,7 +395,9 @@ test("zooming or climbing moves no drop through the world", async () => {
 
 test("the surfaces these looks read are still there", () => {
   if (!playersOwn()) for (const tag of ["gear-mask", "gear-pbr", "gear-low"]) assert.match(declared(tag), /varying\s+vec4\s+vSurf\b/);
-  if (!playersOwn() && !reads("gfx/football") && !reads("gfx/anim/ball.js")) assert.ok(source("gfx/anim/players.js").includes('tag: "ball"'));
+  // The ball's material, wherever it is made.
+  const ball = ["gfx/anim/players.js", "gfx/anim/ball.js", ...(fs.existsSync(path.join(qb, "gfx/football")) ? fs.readdirSync(path.join(qb, "gfx/football"), { recursive: true }).map((f) => `gfx/football/${f}`) : [])];
+  assert.ok(ball.some((f) => f.endsWith(".js") && fs.existsSync(path.join(qb, f)) && source(f).includes('tag: "ball"')), 'no ball material tagged "ball"');
   // The joints cross shadows are drawn from.
   const caught = source("js/gameday/captured.js");
   const has = (head, names) => {
