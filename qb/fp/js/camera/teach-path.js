@@ -23,6 +23,7 @@ export const TEACH_CAM = Object.freeze({
   closeWide: 9, // and least half width
   around: 6, // room around the men a beat is about
   move: 1.3, // longest move into a beat
+  pace: 0.7, // most the picture travels per second between beats, in half heights
   share: 0.45, // beats nearer in time than this share one framing
   follow: 1.4, // time to leave the last beat for the ball
   hold: 50, // yards from the quarterback the backfield is kept after the last beat
@@ -123,11 +124,15 @@ export function bakeTeach(play, beats, shape) {
   let fov = lerp(TEACH_CAM.fov, TEACH_CAM.tallFov, smooth((1.15 - (shape.aspect || 16 / 9)) / 0.6));
   // Where the camera would stand in the stands or too high, a wider lens
   // brings it in.
-  for (let n = 0; ; n++) {
-    const path = bakeWith(play, beats, shape, fov);
-    if (path.over <= 0.5 || fov >= TEACH_CAM.mostFov || n > 3) return path;
+  let path = bakeWith(play, beats, shape, fov);
+  for (let n = 0; n < 4 && path.over > 0.5 && fov < TEACH_CAM.mostFov; n++) {
     fov = Math.min(TEACH_CAM.mostFov, fovOf(tanHalf(fov) * Math.min(1.5, 1 + path.over / path.depth)));
+    const next = bakeWith(play, beats, shape, fov);
+    // Past some width a high ball is harder to hold, not easier.
+    if (next.over / next.depth > (path.over / path.depth) * 0.9) break;
+    path = next;
   }
+  return path;
 }
 
 function bakeWith(play, beats, shape, fov) {
@@ -294,6 +299,32 @@ function bakeWith(play, beats, shape, fov) {
     k.fr = open ? frame(k.S, { min: wide, seat: -0.3 }) : frame(k.S, { min: Math.max(least, wide * 0.55), seat: -0.1 });
   }
 
+  // Where beats come close, a long way is not travelled: the later framing
+  // stays nearer the one before, as far as what it holds allows.
+  const blend = (a, b, w) => ({ r: lerp(a.r, b.r, w), u: lerp(a.u, b.u, w), d: Math.exp(lerp(Math.log(a.d), Math.log(b.d), w)) });
+  const holds = (S, fr) => {
+    const c = camOf(fr);
+    if (c.f > S.closest() + 1e-6) return false;
+    S.box(c.f, box);
+    return c.r >= box.rLo - 1e-6 && c.r <= box.rHi + 1e-6 && c.u >= box.uLo - 1e-6 && c.u <= box.uHi + 1e-6;
+  };
+  // How far the picture travels, in half heights of the view.
+  const travel = (a, b) => (Math.hypot(a.r - b.r, (a.u - b.u) * sp) / ((a.d + b.d) / 2) + Math.abs(Math.log(a.d / b.d)) * 0.5) / tv;
+  for (let n = 1; n < keys.length; n++) {
+    const a = keys[n - 1], b = keys[n];
+    const most = (calm ? C.pace / 2 : C.pace) * Math.min(b.t0 - a.t1, C.move);
+    const way = travel(a.fr, b.fr);
+    if (way <= most) continue;
+    const to = b.fr;
+    for (let w = most / way; w < 1; w += 0.05) {
+      const fr = blend(a.fr, to, w);
+      if (holds(b.S, fr)) {
+        b.fr = fr;
+        break;
+      }
+    }
+  }
+
   // ---- What must stay in view between and after the beats.
   const lastKey = keys[keys.length - 1];
   const thrown = play.thrown;
@@ -379,7 +410,6 @@ function bakeWith(play, beats, shape, fov) {
     b.m0 = b.t0 - len + (len === gap ? spare : 0);
     b.m1 = b.t0 - spare;
   }
-  const blend = (a, b, w) => ({ r: lerp(a.r, b.r, w), u: lerp(a.u, b.u, w), d: Math.exp(lerp(Math.log(a.d), Math.log(b.d), w)) });
   const base = (t) => {
     for (let n = 1; n < keys.length; n++) {
       const b = keys[n];
@@ -437,38 +467,52 @@ function bakeWith(play, beats, shape, fov) {
     if (n < 4) return;
     const sets = [];
     for (let i = 0; i < n; i++) sets.push(mustAt(G.t(i0 + i)));
-    const win = (i) => smooth(i / Math.max(2, n * 0.25)) * (freeEnd ? 1 : smooth((n - 1 - i) / Math.max(2, n * 0.25)));
     const sig = Math.min((calm ? 0.8 : 0.35) * G.hz, n / 5);
-    for (let pass = 0; pass < 3; pass++) {
+    const far = sets.map((S) => S.closest());
+    // Holds each correction out to either side and lets it fall away gently.
+    const fall = (calm ? 0.5 : 0.9) / G.hz; // per sample, in half heights of the view
+    const spread = (a, unit) => {
+      const o = new Float64Array(n);
+      const rad = Math.round(sig * 1.2);
+      const step = fall * unit;
+      for (let i = 0; i < n; i++) {
+        let m = 0;
+        for (let j = Math.max(0, i - rad); j <= Math.min(n - 1, i + rad); j++) if (Math.abs(a[j]) > Math.abs(m)) m = a[j];
+        o[i] = m;
+      }
+      const ease = (x, y) => (Math.abs(x) > Math.abs(y) + step ? x - Math.sign(x) * step : y);
+      for (let i = 1; i < n; i++) o[i] = ease(o[i - 1], o[i]);
+      for (let i = n - 2; i >= 0; i--) o[i] = ease(o[i + 1], o[i]);
+      let top = 0;
+      for (let i = 0; i < n; i++) top = Math.max(top, Math.abs(o[i]));
+      const ramp = Math.max(2, Math.min(n * 0.4, Math.max(Math.min(n * 0.25, 0.5 * G.hz), (1.5 * top) / step)));
+      const out = blur(o, sig);
+      for (let i = 0; i < n; i++) out[i] *= smooth(i / ramp) * (freeEnd ? 1 : smooth((n - 1 - i) / ramp));
+      return out;
+    };
+    const unit = Math.exp(D[i0]) * tv;
+    for (let pass = 0; pass < 5; pass++) {
       const dr = new Float64Array(n), du = new Float64Array(n), dd = new Float64Array(n);
       let any = false;
       for (let i = 0; i < n; i++) {
         const g = i0 + i;
         const fr = { r: R[g], u: V[g], d: Math.exp(D[g]) };
-        const need = K.F(fr.u, 0) - sets[i].closest() + 1;
-        const d = Math.max(fr.d, need);
-        const c = camOf({ r: fr.r, u: fr.u, d });
-        sets[i].box(c.f, box);
-        const r = box.rLo > box.rHi ? c.r : clamp(c.r, box.rLo, box.rHi);
-        const u = box.uLo > box.uHi ? c.u : clamp(c.u, box.uLo, box.uHi);
-        dr[i] = r - c.r; du[i] = u - c.u; dd[i] = Math.log(d / fr.d);
-        if (Math.abs(dr[i]) + Math.abs(du[i]) + dd[i] * 20 > 0.02) any = true;
+        const c = camOf(fr);
+        // Back off along the middle ray until the set fits, then slide in.
+        const f = Math.min(c.f, far[i] - 1);
+        const back = c.f - f;
+        const r0 = c.r - cR * back, u0 = c.u - cU * back;
+        sets[i].box(f, box);
+        const r = box.rLo > box.rHi ? r0 : clamp(r0, box.rLo, box.rHi);
+        const u = box.uLo > box.uHi ? u0 : clamp(u0, box.uLo, box.uHi);
+        const o = frOf(r, u, f);
+        dr[i] = o.r - fr.r; du[i] = o.u - fr.u; dd[i] = Math.log(o.d / fr.d);
+        if (Math.abs(dr[i]) + Math.abs(du[i]) + Math.abs(dd[i]) * 20 > 0.05) any = true;
       }
       if (!any) break;
-      const spread = (a) => {
-        const o = new Float64Array(n);
-        const rad = Math.round(sig * 1.5);
-        for (let i = 0; i < n; i++) {
-          let m = 0;
-          for (let j = Math.max(0, i - rad); j <= Math.min(n - 1, i + rad); j++) if (Math.abs(a[j]) > Math.abs(m)) m = a[j];
-          o[i] = m;
-        }
-        return blur(o, sig);
-      };
-      const a = spread(dr), b = spread(du), c = spread(dd);
+      const a = spread(dr, unit), b = spread(du, unit / sp), c = spread(dd, tv * 2);
       for (let i = 0; i < n; i++) {
-        const w = win(i);
-        R[i0 + i] += a[i] * w; V[i0 + i] += b[i] * w; D[i0 + i] += c[i] * w;
+        R[i0 + i] += a[i]; V[i0 + i] += b[i]; D[i0 + i] += c[i];
       }
     }
   };
