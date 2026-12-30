@@ -371,7 +371,7 @@ function setBasis(m, x, y, z, sx, sy, sz, px, py, pz) {
 // Shared instanced gear manager used by both skinned.js and bodies.js.
 // Lives inside its own child Group ("gear") so direct-child helmet invariants
 // on the parent group stay unchanged.
-export function createGearLayer({ cap = 22, shadows = false, materials = {} }) {
+export function createGearLayer({ cap = 22, shadows = false, materials = {}, keptColors = false }) {
   const group = new THREE.Group();
   group.name = "gear";
   const fallback = materials.gear || materials.stripe || materials.mask || new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
@@ -519,7 +519,7 @@ export function createGearLayer({ cap = 22, shadows = false, materials = {} }) {
         m.visible = counts[k] > 0;
         if (m.count > 0) {
           m.instanceMatrix.needsUpdate = true;
-          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+          if (m.instanceColor && !keptColors) m.instanceColor.needsUpdate = true;
         }
       }
       group.visible = all.some((m) => m.count > 0);

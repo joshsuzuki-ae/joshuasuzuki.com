@@ -3,7 +3,8 @@ import * as THREE from "./vendor/three.module.min.js";
 // Flat art on the turf: route lines, rings, the landing spot, coverage after
 // the play. One mesh, refilled each frame, drawn after the players so they
 // stand in front of it.
-export function createTurfArt(maxVerts = 9000) {
+// pack: weight-uploads.js, which sends what was drawn in fewer uploads.
+export function createTurfArt(maxVerts = 9000, pack = null) {
   const pos = new Float32Array(maxVerts * 3);
   const col = new Float32Array(maxVerts * 4);
   const soft = new Float32Array(maxVerts * 2);
@@ -21,6 +22,7 @@ export function createTurfArt(maxVerts = 9000) {
   geo.setAttribute("color", aCol);
   geo.setAttribute("soft", aSoft);
   geo.setIndex(aIdx);
+  const packed = pack ? pack(geo) : null;
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   // `soft` runs -1..1 across a blob and is 0 everywhere else, so other art
   // keeps its flat color.
@@ -213,6 +215,7 @@ export function createTurfArt(maxVerts = 9000) {
       geo.setDrawRange(0, ni);
       mesh.visible = ni > 0;
       if (!ni) return;
+      if (packed) return packed(nv, ni);
       send(aPos, nv * 3);
       send(aCol, nv * 4);
       send(aSoft, nv * 2);

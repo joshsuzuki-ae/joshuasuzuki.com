@@ -928,6 +928,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         },
         numbers: plates,
         store: slim && slim.held,
+        fewer: slim && slim.fewer,
       });
       skinned.group.visible = false;
       skinned.gearShadows(rung.gear);
@@ -955,7 +956,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
 
   const ball = createBall(slim ? slim.ball(std) : std);
   scene.add(ball.group);
-  const art = createTurfArt();
+  const art = createTurfArt(undefined, slim && slim.fewer.art);
   scene.add(art.mesh);
 
   // Light: the sun or the first bank (with shadows), a second bank and a rim
@@ -1666,7 +1667,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     return { info, ballAt };
   }
 
-  const firstDraws = createFirstDraws([ghosts.group, ball.group]);
+  const firstDraws = createFirstDraws(slim ? slim.fewer.warmup(ghosts.group, ball.group) : [ghosts.group, ball.group]);
 
   return {
     update,

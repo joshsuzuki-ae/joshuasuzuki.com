@@ -946,12 +946,15 @@ export function createSkinned(opts) {
   const shell = inst(helmetShell(), opts.materials.helmet);
   const stripe = inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet);
   const chinstrap = inst(helmetChinstrap(), opts.materials.cloth || opts.materials.stripe || opts.materials.helmet);
-  const gearLayer = createGearLayer({ cap, shadows: !!opts.shadows, materials: opts.materials });
+  // (weight-uploads.js: fewer uploads a frame.)
+  const fewer = opts.fewer || null;
+  const gearLayer = createGearLayer({ cap, shadows: !!opts.shadows, materials: opts.materials, keptColors: !!fewer });
   group.add(gearLayer.group);
   // (Whether instances have colors of their own is part of their program.
   // Given them now, a part first worn in the middle of a play doesn't stop
   // it to compile.)
   for (const m of Object.values(gearLayer.parts)) m.setColorAt(0, new THREE.Color("#ffffff"));
+  const sendColors = fewer ? fewer.instances([shell, stripe, chinstrap, ...Object.values(gearLayer.parts)], [shell, stripe, chinstrap]) : null;
   // Seen only by the lights: the helmet of the player the camera sits in,
   // who is drawn without his head, and everyone's bodies (below).
   const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -975,7 +978,11 @@ export function createSkinned(opts) {
   const FAR_I = model.far.tris * 3;
   const PLATE_V = PU * PV * 2;
   const PLATE_I = pi.length;
-  const bones = new BoneSheet(cap * nb);
+  // With `fewer`, whole bodies read the same sheet, and one more run holds
+  // the bones of the body whose trunk is tucked away.
+  const bones = new BoneSheet((fewer ? cap + 1 : cap) * nb);
+  const shared = fewer ? fewer.bones(opts.materials.body, bones) : null;
+  const spare = shared ? bones.boneMatrices.subarray(cap * nb * 16, (cap + 1) * nb * 16) : null;
   const each = (src) => {
     const out = new src.constructor(src.length * cap);
     for (let n = 0; n < cap; n++) out.set(src, n * src.length);
@@ -1124,7 +1131,8 @@ export function createSkinned(opts) {
     const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
     mesh.name = "whole body";
     mesh.receiveShadow = farBodies.receiveShadow;
-    mesh.bind(new BoneSheet(nb), new THREE.Matrix4());
+    if (shared) shared.bind(mesh, pl.n * nb);
+    else mesh.bind(new BoneSheet(nb), new THREE.Matrix4());
     still(mesh);
     mesh.visible = false;
     group.add(mesh);
@@ -1786,6 +1794,7 @@ export function createSkinned(opts) {
     seat(list);
     let painted = false;
     let n = -1;
+    let spared = false;
     for (const it of list) {
       const p = it.p;
       const pl = placeOf.get(p.id);
@@ -1829,9 +1838,24 @@ export function createSkinned(opts) {
         pl.near.mesh.visible = true;
         const faces = tucked && (it.spare || hideBody) && holding.w >= 1 ? armFaces() : base.index;
         if (pl.near.mesh.geometry.index !== faces) pl.near.mesh.geometry.setIndex(faces);
-        pl.near.mesh.skeleton.boneMatrices.set(pl.bones);
-        if (tucked) tuckTrunk(pl.near.mesh.skeleton.boneMatrices, k);
-        pl.near.mesh.skeleton.boneTexture.needsUpdate = true;
+        const mesh = pl.near.mesh;
+        if (shared && !(tucked && spared)) {
+          mesh.skeleton = bones;
+          shared.read(mesh, (tucked ? cap : pl.n) * nb);
+          if (tucked) {
+            spared = true;
+            spare.set(pl.bones);
+            tuckTrunk(spare, k);
+          }
+        } else {
+          if (shared) {
+            mesh.skeleton = pl.near.own ||= new BoneSheet(nb);
+            shared.read(mesh, 0);
+          }
+          mesh.skeleton.boneMatrices.set(pl.bones);
+          if (tucked) tuckTrunk(mesh.skeleton.boneMatrices, k);
+          mesh.skeleton.boneTexture.needsUpdate = true;
+        }
       }
       // (His hidden body, and its shadow, stay as they are.)
       if (hideBody && holding) pose(pl.bones, J, k, false, true);
@@ -1915,6 +1939,7 @@ export function createSkinned(opts) {
       stripe.instanceColor.needsUpdate = true;
     }
     gearLayer.end();
+    if (sendColors) sendColors();
     group.visible = n > 0;
     return info;
   }

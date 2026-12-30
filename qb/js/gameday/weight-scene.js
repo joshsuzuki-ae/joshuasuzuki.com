@@ -2,6 +2,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import { forgetSkins } from "../../gfx/football/index.js";
 import { createHeld, freeGeometry, dropGeometry } from "./weight-buffers.js";
 import { createFieldPaint } from "./weight-field.js";
+import { FEWER } from "./weight-uploads.js";
 
 // What the standard scene (scene.js) does to weigh less when a game hands
 // it a weight (weight.js). Savings nobody can see apply always: shadow maps
@@ -110,6 +111,7 @@ export function createSlim(weight, renderer) {
   let field = null;
   return {
     held,
+    fewer: FEWER,
     get lean() {
       return !!weight.lean;
     },
