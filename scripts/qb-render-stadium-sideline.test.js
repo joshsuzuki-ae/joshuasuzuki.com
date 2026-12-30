@@ -1,6 +1,7 @@
 // The sideline of the new renderer (qb/gfx/sideline/): skinned people,
 // shade the chain crew and walkers carry with them, how people walk and
-// take a play, and what all of it costs.
+// take a play, how each club sets out and dresses its side, and what all
+// of it costs.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,10 +11,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs, gait, watch, react] = await Promise.all(
+const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs, gait, watch, react, colors] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "js/render/teams.js", "gfx/sideline/index.js", "gfx/sideline/rig.js", "gfx/sideline/skin.js",
     "gfx/sideline/motion.js", "gfx/sideline/shade.js", "gfx/sideline/layout.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js",
-    "gfx/sideline/gait.js", "gfx/sideline/watch.js", "gfx/sideline/react.js"].map(load),
+    "gfx/sideline/gait.js", "gfx/sideline/watch.js", "gfx/sideline/react.js", "gfx/sideline/colors.js"].map(load),
 );
 const { THREE, BAKED_SHADOW } = shared;
 
@@ -223,8 +224,11 @@ const insideWall = (x, y, m = 1) => {
 };
 
 test("walkers have clear stretches off the field and inside the wall", () => {
-  for (const los of [8, 35, 52, 70, 94]) {
-    const plan = layout.layout({ los, togo: 6, down: 2, ballX: 26 }, shared.dice(41));
+  const keys = teams.TEAM_KEYS;
+  const plans = [8, 35, 52, 70, 94].map((los) => [los, {}]);
+  keys.forEach((k, i) => plans.push([10 + ((i * 13) % 80), { seeds: [colors.teamSeed(k), colors.teamSeed(keys[(i + 7) % keys.length])], weather: i % 5 ? "clear" : "snow" }]));
+  for (const [los, clubs] of plans) {
+    const plan = layout.layout({ los, togo: 6, down: 2, ballX: 26 }, shared.dice(41), clubs);
     const roles = plan.lanes.map((l) => l.role);
     for (const r of ["coach", "pace", "drift", "camera"]) assert.ok(roles.includes(r), r);
     assert.ok(plan.people.filter((p) => p.look.kind === "coach").length >= 10, `coaches at ${los}`);
@@ -240,7 +244,7 @@ test("walkers have clear stretches off the field and inside the wall", () => {
         assert.ok(offLane(l, p.x, p.y) > 0.9, `${p.fig} stands in a ${l.role}'s way at ${los}`);
       }
       for (const p of plan.props) {
-        if (p.z || p.post !== undefined || p.big) continue;
+        if (p.z || p.post !== undefined || p.big || offLane(l, p.x, p.y) > 5) continue;
         const b = loaded.props[p.name].box, c = Math.cos(p.yaw), n = Math.sin(p.yaw);
         for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
           const fx = b[0] + ((b[3] - b[0]) * i) / 6, fy = b[1] + ((b[4] - b[1]) * j) / 6;
@@ -249,6 +253,77 @@ test("walkers have clear stretches off the field and inside the wall", () => {
       }
     }
   }
+});
+
+// How far a spot is from a prop's footprint.
+const offProp = (p, x, y) => {
+  const b = loaded.props[p.name].box, c = Math.cos(p.yaw), n = Math.sin(p.yaw), dx = x - p.x, dy = y - p.y;
+  const u = c * dx + n * dy, v = c * dy - n * dx;
+  return Math.hypot(Math.max(0, b[0] - u, u - b[3]), Math.max(0, b[1] - v, v - b[4]));
+};
+
+test("each club sets out its side its own way, with nobody inside anything", () => {
+  const keys = teams.TEAM_KEYS.filter((_, i) => i % 3 === 0), seen = new Set();
+  for (const k of keys) {
+    const clubs = { seeds: [colors.teamSeed(k), colors.teamSeed("GB")] };
+    const plan = layout.layout(snap, shared.dice(41), clubs);
+    const men = plan.people.filter((p) => p.fig !== "helmet");
+    for (const p of men) assert.ok(loaded.figs[p.fig], p.fig);
+    for (const p of plan.props) assert.ok(loaded.props[p.name], p.name);
+    assert.ok(new Set(men.map((p) => p.fig)).size > 75, `${k}: too few poses`);
+    const count = {};
+    for (const p of men) if (p.look.kind === "player" && p.look.team === 0) count[p.fig] = (count[p.fig] || 0) + 1;
+    assert.ok(Math.max(...Object.values(count)) <= 5, `${k}: one pose too often`);
+    assert.ok(men.length > 120 && men.length < 175, `${k}: ${men.length} people`);
+    const kit = plan.props.filter((p) => !p.z && !p.big && p.post === undefined);
+    const still = men.filter((p) => !p.z && !p.lane && p.post === undefined);
+    for (const p of still) {
+      assert.ok(insideWall(p.x, p.y, 0.5), `${p.fig} outside the wall`);
+      assert.ok(p.x < -2 || p.x > shared.FIELD_WIDTH + 2 || p.y > 112 || p.y < -12, `${p.fig} on the field`);
+      for (const o of still) if (o !== p) assert.ok(Math.hypot(o.x - p.x, o.y - p.y) > 0.8, `${p.fig} inside ${o.fig}`);
+      if (/sit|stool|bike|f_oper/.test(p.fig)) continue;
+      for (const o of kit) assert.ok(offProp(o, p.x, p.y) > 0.15, `${p.fig} inside ${o.name}`);
+    }
+    for (const p of men) if (p.fig.startsWith("f_stool")) assert.ok(kit.some((o) => o.name === "stool" && Math.hypot(o.x - p.x, o.y - p.y) < 0.2), "no stool");
+    // Photographers at the far end stand at several heights and depths.
+    const press = men.filter((p) => p.look.kind === "media" && !p.lane && p.y > 110 && p.fig !== "f_oper");
+    const ys = press.map((p) => p.y), hs = press.map((p) => loaded.figs[p.fig].head[2]);
+    assert.ok(press.length >= 12 && Math.max(...ys) - Math.min(...ys) > 1.5 && Math.max(...hs) - Math.min(...hs) > 0.3, `${k}: a flat row of photographers`);
+    seen.add(men.filter((p) => p.look.team === 0).slice(0, 12).map((p) => `${p.fig}${p.y.toFixed(0)}`).join());
+    assert.deepEqual(layout.layout(snap, shared.dice(41), clubs).people.map((p) => p.fig), plan.people.map((p) => p.fig));
+  }
+  assert.equal(seen.size, keys.length);
+});
+
+test("poses made at load share the loaded meshes", () => {
+  const made = Object.values(loaded.figs).filter((f) => f.made), own = new Set(Object.values(loaded.figs).filter((f) => !f.made).map((f) => f.meshes));
+  assert.ok(made.length > 50);
+  for (const f of made) assert.ok(own.has(f.meshes), f.name);
+});
+
+test("clubs dress differently, and for the weather", () => {
+  const F = loaded.figs, key = (c) => (c ? c.map((v) => v.toFixed(2)).join() : "-");
+  const kits = new Set();
+  for (const k of teams.TEAM_KEYS) {
+    const t = teams.resolveTheme({ team: k, opponent: k === "GB" ? "KC" : "GB", kickoff: "day" }), d = colors.createWardrobe(t);
+    const a = d({ kind: "coach", team: 0, n: 10 }, F.c_sheet), b = d({ kind: "coach", team: 1, n: 13 }, F.c_sheet2);
+    assert.notEqual(key(a.top), key(b.top), `${k}: both staffs alike`);
+    kits.add([a.top, a.top2, a.pants].map(key).join("|"));
+    for (const c of colors.teamPaint(t.home, true)) assert.ok(c.every((v) => v >= 0 && v <= 1));
+  }
+  assert.ok(kits.size > 25);
+  const squad = (wx) => { const d = colors.createWardrobe(theme, wx); return Array.from({ length: 40 }, (_, i) => d({ kind: "player", team: 0, n: 20 + i * 11 }, F.p_stand)); };
+  const dry = squad("clear"), snow = squad("snow");
+  assert.equal(new Set(dry.map((c) => key(c.top))).size, 1, "one uniform");
+  assert.ok(new Set(dry.map((c) => [c.shoes, c.glove, c.arm_r, c.socks].map(key).join("|"))).size > 8, "players dressed alike");
+  const sleeved = (s) => s.filter((c) => c.arm_r).length;
+  assert.ok(sleeved(snow) > sleeved(dry), "no sleeves in the snow");
+  const d = colors.createWardrobe(theme, "rain");
+  for (let i = 0; i < 10; i++) assert.ok(d({ kind: "coach", team: 1, n: 40 + i }, F.c_nod).arm_l, "bare arms in the rain");
+  // Bare forearms and hands have slots of their own; faces keep theirs.
+  const S = loaded.slots, has = (m, s) => m.surf.some((v, i) => !(i & 3) && v === s);
+  assert.ok(has(F.c_nod.meshes[0][0], S.arm_l) && has(F.c_nod.meshes[0][0], S.hand));
+  assert.ok(!has(F.p_bare5.meshes[0][1], S.arm_l));
 });
 
 test("steps plant their feet and never pop", () => {
@@ -393,7 +468,7 @@ test("people walk, follow the ball and take sides", async () => {
   const start = roamers.map((it) => [it.x, it.y]);
   F.run(6);
   assert.ok(roamers.filter((it, i) => Math.hypot(it.x - start[i][0], it.y - start[i][1]) > 1).length >= 3, "nobody walks");
-  for (const it of roamers) assert.ok(Math.hypot(it.caster.x - it.x, it.caster.y - it.y) < 1, "shade stays behind");
+  for (const it of roamers) assert.ok(!it.caster.on || Math.hypot(it.caster.x - it.x, it.caster.y - it.y) < 1, "shade stays behind");
 
   const camMan = roamers.find((it) => it.lane.role === "camera" && it.x < 0 && it.y < 100), y0 = camMan.y;
   const shooter = people(s).find((it) => it.traits && it.traits.camera && !it.walker && it.y > 110);

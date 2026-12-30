@@ -3,7 +3,8 @@
 // chosen per view inside one budget.
 import { THREE, BAKED_SHADOW, CENTER_X, FIELD_WIDTH, dice } from "../render/shared.js";
 import { createBatch, createChooser, settle } from "./batch.js";
-import { createWardrobe, teamPaint } from "./colors.js";
+import { createWardrobe, teamPaint, teamSeed } from "./colors.js";
+import { weatherInputs } from "../weather/inputs.js";
 import { layout, crewSpots, crewDown } from "./layout.js";
 import { createMotion, traitsOf } from "./motion.js";
 import { createWatch } from "./watch.js";
@@ -24,6 +25,7 @@ const LOD0_KEPT = new Set(["bench", "tripodcam", "camcart"]);
 // Front rows and the far end line keep full detail for low replay shots.
 const keepsDetail = (p) => p.look.kind === "coach" || p.look.kind === "chains" || !!p.lane || (Math.max(-p.x, p.x - FIELD_WIDTH) < 6.5 && p.y < 100) || p.y > 110;
 const ROUGH = { skin: 0.55, top: 0.82, pants: 0.7, hair: 0.75, shoes: 0.5, hat: 0.8, white: 0.45, dark: 0.45, top2: 0.85, top3: 0.8, trim: 0.8, ptrim: 0.65, socks: 0.9, helmet: 0.3, stripe: 0.3, mask: 0.4, sleeve: 0.75, glove: 0.6, helmet2: 0.3, orange: 0.4 };
+const LIMBS = new Set(["arm_l", "arm_r", "hand"]);
 const GREYS = [[0.06, 0.062, 0.068], [0.25, 0.25, 0.26], [0.04, 0.04, 0.045]];
 
 function place(it, x, y, z = 0) {
@@ -35,7 +37,8 @@ export function createSideline({ light, theme, snap, loaded }) {
   const { props, palette, blob, figs, skins, slots, maps } = loaded;
   const group = new THREE.Group();
   group.name = "sideline";
-  const plan = layout(snap, dice(41));
+  const wx = weatherInputs(light).kind, weather = wx === "rain" || wx === "snow" ? wx : theme.weather;
+  const plan = layout(snap, dice(41), { seeds: [teamSeed(theme.homeKey || theme.home.abbr), teamSeed(theme.awayKey || theme.away.abbr)], weather });
   const time = { value: 0 };
 
   // ---- equipment
@@ -109,10 +112,12 @@ export function createSideline({ light, theme, snap, loaded }) {
     const t = S.clock, slow = GRADES[grade][2];
     for (const it of men) {
       if (!it.traits) continue;
+      if (it.lane) it.caster.on = !it.away;
       if (!all) {
         if (it.level < 0) {
           // Out of view, only a shadow that may reach into it.
-          if (!it.caster || (it.walker && !near(it))) continue;
+          if (!it.caster) continue;
+          if (it.walker && !near(it)) { if (it.lane) it.caster.on = false; continue; }
         }
         let every = (it.scale > 60 ? 0 : it.scale > 25 ? 1 / 30 : it.scale > 10 ? 1 / 15 : 1 / 8) * slow;
         // Steps and cheers want more frames than breathing does.
@@ -130,15 +135,15 @@ export function createSideline({ light, theme, snap, loaded }) {
   const menBatch = createSkinBatch(men, runs, BUDGET + 4000);
 
   function setTheme(t) {
-    const tints = [teamPaint(t.home), teamPaint(t.away), GREYS];
+    const tints = [teamPaint(t.home, true), teamPaint(t.away, true), GREYS];
     tints.forEach((tint, k) => palette.forEach((e, i) => {
       if (k && !e.slot) return;
       propPal.set(k * NP + i, ...(e.slot ? tint[e.slot - 1] : e.color), Math.max(0.05, e.rough), e.metal, e.glow, 0, 0);
     }));
-    const dress = createWardrobe(t);
+    const dress = createWardrobe(t, wx === "rain" || wx === "snow" ? wx : t.weather);
     for (const it of men) {
       const c = dress(it.look, it.f);
-      names.forEach((n, i) => menPal.set(it.id * NS + i, ...(c[n] || c.top), ROUGH[n] || 0.8));
+      names.forEach((n, i) => menPal.set(it.id * NS + i, ...(c[n] || (LIMBS.has(n) ? c.skin : c.top)), (c[n] === c.skin || (LIMBS.has(n) && !c[n]) ? ROUGH.skin : ROUGH[n]) || 0.8));
     }
   }
   setTheme(theme);
@@ -221,6 +226,10 @@ export function createSideline({ light, theme, snap, loaded }) {
         // A lens that comes right up to a walker looks past them.
         it.away = tooNear(it, camera.position);
         it.caster.on = !it.away;
+        // Shade left where a walker was while out of view catches up.
+        if (it.lane && it.caster.on && Math.hypot(it.caster.x - it.x, it.caster.y - it.y) > 0.5) {
+          if (near(it)) { motion.pose(it, S.clock); motion.done(); } else it.caster.on = false;
+        }
       }
       chooser.choose(camera);
       pin(men, api.pinPeople); pin(kit, api.pinProps);

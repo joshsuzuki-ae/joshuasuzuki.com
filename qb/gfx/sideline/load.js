@@ -4,7 +4,8 @@ import { THREE } from "../render/shared.js";
 import { packChannels } from "../render/assets.js";
 import { readBody, progressed } from "../render/progress.js";
 import { parseGlb } from "./glb.js";
-import { buildSkins } from "./skin.js";
+import { buildSkins, limbSlots } from "./skin.js";
+import { addPoses } from "./poses.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
@@ -125,10 +126,11 @@ function readPeople(g) {
     for (let c = 0; c < 3; c++) mats[o + r * 4 + c] = raw[o + perm[r] * 4 + perm[c]];
     mats[o + r * 4 + 3] = raw[o + perm[r] * 4 + 3];
   }
-  const slots = g.json.materials[0].extras.slots;
+  const slots = limbSlots(g.json.materials[0].extras.slots);
   // Bodies dressed as players wear a pants stripe.
   const kitParts = new Set(Object.keys(e.rest).map(Number).filter((i) => parts[i][0].surf.some((v, k) => !(k & 3) && v === slots.ptrim)));
-  const skins = buildSkins({ parts, figs: e.figs, rest: e.rest, mats, joints: e.joints, kitParts });
+  const skins = buildSkins({ parts, figs: e.figs, rest: e.rest, mats, joints: e.joints, kitParts, slots });
+  addPoses(skins.figs);
   progressed();
   return { figs: skins.figs, skins, slots };
 }
