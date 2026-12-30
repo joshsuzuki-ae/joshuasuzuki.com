@@ -195,9 +195,92 @@ test("two slow snaps never give the renderer up; a lasting crawl does", () => {
     }
   }
   for (const ms of [40, 80, 300]) assert.equal(verdict(ms), 3);
-  assert.equal(verdict(60, {}, 1.8), 5, "brief snaps need more of them, still within a Daily");
-  assert.equal(verdict(24, { start: 2 }), 4);
+  assert.equal(verdict(60, {}, 1.8), 3);
+  assert.equal(verdict((l) => (l < 2 ? 30 : 24), { start: 2 }), 4);
   assert.equal(verdict((l) => (l < 2 ? 60 : 16.7)), 0);
+});
+
+test("very short snaps on a crawling device still give up within a Daily", () => {
+  for (const ms of [40, 60, 100, 150]) {
+    for (const secs of [0.8, 1, 1.3, 1.8, 2.2]) {
+      const at = verdict(ms, {}, secs);
+      assert.ok(at >= 3 && at <= 4, `${ms} ms over ${secs} s: ${at}`);
+    }
+    for (const start of [0, 2]) {
+      assert.equal(verdict((_, i) => (i < 2 ? ms : 16.7), { start }, 1), 0, "two short slow snaps");
+      assert.equal(verdict((_, i) => (i % 3 < 2 ? ms : 16.7), { start }, 1), 0, "a good short snap in between");
+    }
+  }
+  assert.equal(verdict((l) => (l < 2 ? 100 : 16.7), {}, 1), 0, "the lowest level may cure it");
+  // Hitches as a short play starts are no crawl.
+  for (const burst of [(i) => (i < 3 ? 200 : 16.7), (i) => (i > 0 && i < 7 ? 45 : 16.7), (i) => (i === 20 ? 400 : 16.7)]) {
+    const p = pace.createNextPacer({ onTooSlow: assert.fail });
+    for (let i = 0; i < 12; i++) snapAt(p, burst, 1.2);
+    assert.equal(p.level, 0);
+  }
+});
+
+test("the last play of a game is judged when the game ends", () => {
+  const p = pace.createNextPacer();
+  snapAt(p, 80); snapAt(p, 80);
+  for (let i = 0; i < 50; i++) p.tick(80, true);
+  assert.equal(p.spent, false);
+  p.finish();
+  assert.equal(p.spent, true);
+  assert.equal(p.finish(), false, "once");
+  assert.deepEqual([null, { over: false }, { over: true }, { over: false, sitGame: { over: {} } }].map(pace.gameOver), [false, false, true, true]);
+});
+
+test("a retry at the lowest level accepts a capped display", () => {
+  const past = { retry: true, held() {} };
+  for (const ms of [25, 33.3]) {
+    for (const secs of [1.2, 4]) {
+      const p = pace.createNextPacer({ past, onTooSlow: assert.fail });
+      for (let i = 0; i < 12; i++) snapAt(p, ms, secs);
+      assert.equal(Math.round(p.cap), Math.round(ms));
+    }
+  }
+  assert.equal(verdict((l) => [34, 27, 23][l], { past }), 4, "a slow device is given up as soon as before");
+  assert.equal(verdict((l) => [60, 45, 30][l], { past }), 4);
+  assert.equal(verdict((_, i) => (i < 2 ? 25 : 16.7), { past }), 0, "slowness that passed");
+
+  // Frames drawn while nothing is on screen tell the same without a trial.
+  const p = pace.createNextPacer({ past, onTooSlow: assert.fail });
+  for (let i = 0; i < 30; i++) p.idle(i % 2 ? 20 : 90);
+  assert.equal(p.cap, 0, "unsteady frames say nothing");
+  for (let i = 0; i < 30; i++) p.idle(33.3);
+  assert.equal(p.cap, 33.3);
+  for (let i = 0; i < 5; i++) assert.equal(snapAt(p, 33.3), false);
+});
+
+test("First Person judges the last play under the summary and before the next game", () => {
+  let on = true, still = true, falls = 0;
+  const today = { level: 0, tick: assert.fail };
+  const g = next.createSplitGovernor(today, pace.createNextPacer({ onTooSlow: () => falls++ }), () => on, () => still);
+  const run = () => { for (let i = 0; i < 50; i++) g.tick(80, true); };
+  run();
+  assert.equal(g.rest(16.7, { over: false }), false, "a pause mid-game judges nothing");
+  assert.ok(g.tick(16.7, false) && g.level === 2);
+  run(); g.tick(16.7, false);
+  run();
+  g.rest(16.7, { over: true });
+  assert.equal(falls, 1);
+  g.next.clear();
+  run(); g.tick(16.7, false); run(); g.tick(16.7, false); run();
+  g.end();
+  assert.equal(falls, 2);
+
+  still = false;
+  for (let i = 0; i < 60; i++) g.rest(33.3, null);
+  assert.equal(g.cap, 0);
+  still = true;
+  for (let i = 0; i < 60; i++) g.rest(33.3, null);
+  assert.equal(g.cap, 33.3);
+  on = false;
+  assert.equal(g.rest(16.7, { over: true }) || g.end(), false);
+  const main = src("fp/js/main.js");
+  assert.match(main, /governor\.rest\(gap, app\.game\)/);
+  assert.match(main, /governor\.end\(\)[^]*?picture\.prepare\(/);
 });
 
 test("on a 120 Hz screen 60 fps stays the target", () => {
@@ -245,11 +328,22 @@ test("a retry starts at the lowest level, and holding up there clears the record
   assert.equal(pace.createNextPacer({ past: g.past, enabled: false, start: 1 }).level, 1, "a pinned level stands");
   const p = pace.createNextPacer({ past: g.past });
   assert.equal(p.level, 2);
-  for (let i = 0; i < 4; i++) snapAt(p, 16.7);
+  for (let i = 0; i < 3; i++) snapAt(p, 16.7);
   assert.ok(gfxFellAt(storage) > 0);
   snapAt(p, 16.7);
   assert.equal(gfxFellAt(storage), 0);
   assert.equal(pace.createNextPacer({ past: g.past }).level, 0);
+
+  // One Daily is enough, also with short snaps or one rough start.
+  for (const [secs, first] of [[4, 16.7], [1, 16.7], [4, 25]]) {
+    let cleared = 0;
+    const q = pace.createNextPacer({ past: { retry: true, held: () => cleared++ } });
+    for (let i = 0; i < 5; i++) {
+      for (let t = 0, ms = i ? 16.7 : first; t < secs * 1000; t += ms) q.tick(ms, true);
+      if (i < 4) q.tick(16.7, false); else q.finish();
+    }
+    assert.equal(cleared, 1, `${secs} s snaps after one at ${first} ms`);
+  }
 
   // A record from before falls were counted rests one day.
   const old = memory();

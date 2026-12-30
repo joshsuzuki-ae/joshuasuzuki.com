@@ -6,7 +6,7 @@ import { createPicture } from "./picture.js";
 import { createWorld, THREE } from "../../js/gameday/world.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createGate, createSwitchingWorld, probeDevice, deviceSide, gfxFlag, gfxAsked, GFX_CREDITS, GFX_CHOICES } from "../../js/gameday/gfx-gate.js";
-import { NEXT_LEVELS, createNextPacer } from "../../js/gameday/gfx-pace.js";
+import { NEXT_LEVELS, createNextPacer, gameOver } from "../../js/gameday/gfx-pace.js";
 import { h } from "../../js/ui/dom.js";
 
 export { NEXT_LEVELS, createNextPacer };
@@ -60,9 +60,11 @@ export const creditsWith = (gate, credits) => (gate ? [...credits, ...GFX_CREDIT
 export const nextLevel = (quality, fixed = null) => (fixed !== null ? Math.max(0, Math.min(NEXT_LEVELS - 1, Math.round(fixed) || 0)) : NEXT_FIXED[quality] ?? null);
 
 // Stands in for perf.js's governor while either renderer may draw. Each
-// keeps its own level.
-export function createSplitGovernor(today, next, isNext) {
+// keeps its own level. `still()` says whether a held frame draws and
+// builds nothing.
+export function createSplitGovernor(today, next, isNext, still = () => true) {
   const on = () => (isNext() ? next : today);
+  let rested = 0;
   return {
     today, next,
     get level() { return on().level; },
@@ -70,7 +72,17 @@ export function createSplitGovernor(today, next, isNext) {
     get enabled() { return on().enabled; },
     set enabled(v) { today.enabled = next.enabled = v; },
     get cap() { return on().cap; },
-    tick: (ms, live) => on().tick(ms, live),
+    tick: (ms, live) => { rested = 0; return on().tick(ms, live); },
+    // A frame while `game` is held under a menu or its summary. The last
+    // play of a finished game is judged here.
+    rest(ms, game) {
+      if (!isNext()) return false;
+      rested = still() ? rested + 1 : 0;
+      if (rested > 10) next.idle(ms);
+      return gameOver(game) && next.finish();
+    },
+    // Before another game's renderer is chosen.
+    end: () => isNext() && next.finish(),
   };
 }
 
