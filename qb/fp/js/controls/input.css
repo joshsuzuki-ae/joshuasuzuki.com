@@ -4,3 +4,171 @@
 .fp .fp-stage.fp-lob-timed .fp-mark.fp-target.holding {
   animation-duration: var(--fp-lob-ms, 0.26s);
 }
+
+/* After Tab the pointer may rest on another man's tag, and a click there
+   still goes to the one picked. The other tags let the pointer through, so
+   none of them takes the hover look of the lit one. */
+.fp:not(.touch) .fp-marks.fp-cycled .fp-mark.fp-target:not(.on, .holding) {
+  pointer-events: none;
+}
+
+/* The thumbstick for moving in the pocket, over the camera button. */
+.fp-stick {
+  --stick: 108px;
+  --knob: 44px;
+  position: absolute;
+  left: max(var(--ds-space-3, 12px), env(safe-area-inset-left));
+  bottom: calc(var(--fp-bot, 56px) + var(--edge, 12px) + var(--ds-space-1, 4px));
+  z-index: 6;
+  padding: 10px;
+  margin: -10px;
+  margin-bottom: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+  transition: opacity var(--ds-mid, 200ms) var(--ds-ease, ease);
+}
+
+.fp-stick[hidden] {
+  display: none;
+}
+
+.fp-stick-base {
+  position: relative;
+  width: var(--stick);
+  height: var(--stick);
+  box-sizing: border-box;
+  border: 1px solid var(--ds-border-max, rgba(255, 255, 255, 0.36));
+  border-radius: 50%;
+  background: var(--ds-glass-soft, rgba(12, 14, 19, 0.62));
+  box-shadow: var(--ds-shadow, 0 6px 20px rgba(0, 0, 0, 0.32)), var(--ds-sheen, inset 0 1px 0 rgba(255, 255, 255, 0.08));
+  pointer-events: none;
+  animation: fp-stick-in var(--ds-slow, 320ms) var(--ds-ease, ease-out);
+}
+
+@keyframes fp-stick-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The track the knob runs in. */
+.fp-stick-base::before {
+  content: "";
+  position: absolute;
+  inset: 24%;
+  border: 1px solid var(--ds-border-strong, rgba(255, 255, 255, 0.2));
+  border-radius: 50%;
+  background: var(--ds-fill, rgba(255, 255, 255, 0.06));
+}
+
+.fp-stick-ways {
+  position: absolute;
+  inset: 0;
+  color: var(--ds-text-muted, #c2c7d0);
+  transition: opacity var(--ds-fast, 120ms) var(--ds-ease, ease);
+}
+
+.fp-stick-ways svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The lit stretch of rim the way he is going. */
+.fp-stick-arc {
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  background: conic-gradient(from -40deg, var(--ds-accent, #ffc83d) 0 80deg, transparent 80deg);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  opacity: 0;
+  transition: opacity var(--ds-fast, 120ms) var(--ds-ease, ease);
+}
+
+.fp-stick i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--knob);
+  height: var(--knob);
+  margin: calc(var(--knob) / -2) 0 0 calc(var(--knob) / -2);
+  box-sizing: border-box;
+  border: 1px solid var(--ds-border-max, rgba(255, 255, 255, 0.36));
+  border-radius: 50%;
+  background: var(--ds-text, #f5f6f8);
+  box-shadow: var(--ds-shadow, 0 6px 20px rgba(0, 0, 0, 0.32));
+  transition: transform var(--ds-mid, 200ms) var(--ds-ease-pop, ease-out);
+}
+
+.fp-stick i::after {
+  content: "";
+  position: absolute;
+  inset: 30%;
+  border: 2px solid var(--ds-text-faint, #959ca9);
+  border-radius: 50%;
+}
+
+.fp-stick.held i {
+  background: var(--ds-accent, #ffc83d);
+  border-color: var(--ds-accent-hi, #ffd76e);
+  transition: none;
+}
+
+.fp-stick.held i::after {
+  border-color: var(--ds-accent-ink, #17110a);
+  opacity: 0.55;
+}
+
+.fp-stick.held .fp-stick-base {
+  background: var(--ds-glass, rgba(12, 14, 19, 0.8));
+}
+
+.fp-stick.going .fp-stick-arc {
+  opacity: 1;
+}
+
+.fp-stick.going .fp-stick-ways {
+  opacity: 0.35;
+}
+
+.fp-stick.wait:not(.held) {
+  opacity: 0.45;
+}
+
+.fp-stick.aside {
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+/* Sideways it sits beside the camera button, under the tags. */
+@media (max-height: 520px) {
+  .fp-stick {
+    --stick: 92px;
+    --knob: 38px;
+    left: calc(max(var(--ds-space-3, 12px), env(safe-area-inset-left)) + 70px);
+    bottom: calc(var(--edge, 12px) + max(0px, env(safe-area-inset-bottom) - 12px) - 10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-stick,
+  .fp-stick-ways,
+  .fp-stick-arc,
+  .fp-stick i {
+    transition: none;
+  }
+
+  .fp-stick-base {
+    animation: none;
+  }
+}

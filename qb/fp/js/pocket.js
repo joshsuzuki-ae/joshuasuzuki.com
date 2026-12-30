@@ -23,6 +23,17 @@ export function openChoice(p, at = null) {
   return true;
 }
 
+// Closed again at once with nothing picked, as by a double tap: the slow
+// motion is kept for the next opening, once a snap.
+const FUMBLE = 0.35; // real seconds
+export function backOut(p) {
+  if (p.mode === "choose" && p.slow && !p.refunded && CHOOSE_FOR - p.left < FUMBLE) {
+    p.used = false;
+    p.refunded = true;
+  }
+  closeChoice(p);
+}
+
 export function closeChoice(p) {
   p.mode = "play";
   p.left = 0;
