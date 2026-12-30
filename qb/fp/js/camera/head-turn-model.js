@@ -19,7 +19,7 @@ const TAU = Math.PI * 2;
 export const TURNS = Object.freeze({
   center: Object.freeze({
     // `far` is used only when a boot has no side to boot to.
-    boot: Object.freeze({ round: true, far: 120, calm: 45, from: 0.02, out: 0.62, hold: 0.05, due: 0.66, top: 360, dip: 6 }),
+    boot: Object.freeze({ round: true, far: 120, calm: 45, from: 0, out: 0.62, hold: 0.05, due: 0.66, top: 360, dip: 6 }),
     // On a dropback shot the safety's deciding move can start 1 s before
     // he is set, so he is back well ahead of the first throw.
     deep: Object.freeze({ far: 140, calm: 42, from: 0.02, out: 0.8, hold: 0.05, due: 0.85, top: 290, dip: 6 }),
@@ -58,12 +58,11 @@ export const FEEL = Object.freeze({
   most: 175, // degrees off downfield an out-and-back never passes
   narrow: 0.8, // share of `far` in the gun on an upright phone
   empty: 0.6, // share of `far` with no back in the backfield
-  mesh: 0.75, // speed through the mesh of a full turn, as a share of its cruise
+  mesh: 0.55, // speed through the mesh of a full turn, as a share of its cruise
   meet: 168, // degrees into a full turn where he slows for the mesh
   commit: 165, // degrees into a full turn after which an early throw carries on round
   wide: 0.08, // share added to the lens through a full turn
   late: 0.06, // seconds a full turn may run past `due` to stay under `top`
-  phoneRound: true, // false: on an upright phone a boot turns part way and back
 });
 
 // ------------------------------------------------------------ legs
@@ -189,7 +188,7 @@ export function planTurn(play) {
   const up = upright(play.aspect);
   const back = hasBack(play);
   const full = clamp((play.gain - 0.5) * 2, 0, 1); // 0 reduced, 1 full
-  const round = !!K.round && !!play.boot && play.gain >= 0.99 && (FEEL.phoneRound || up < 0.5);
+  const round = !!K.round && !!play.boot && play.gain >= 0.99;
   if (up > 0) {
     const U = under ? UPRIGHT[play.kind] : { far: K.far * FEEL.narrow, calm: K.calm * FEEL.narrow };
     K = { ...K };
