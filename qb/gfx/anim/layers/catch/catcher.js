@@ -849,6 +849,8 @@ export function holdCatch(C, m, F, dt, size, below) {
   if (first || grip.on < 1) { stepGrip(grip, "tuck", 1, 0, 0, true); m.grab = [0, 0, 0]; }
   copy(C.under, pose);
   below();
+  // The carry layer may lay out the hold this tuck ends in.
+  if (C.into) { C.into(); C.into = null; }
   grip.on = 1;
   const endC = P(fk, 27), endQ = Q(fk, 27);
   stash(pose, 0, C.arms[0]); stash(pose, 1, C.arms[1]);
