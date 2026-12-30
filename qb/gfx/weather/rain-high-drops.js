@@ -16,7 +16,8 @@ const COUNT = BOXES * EACH;
 // How far a camera is from the eye's view: 0 at eye level, 1 once it
 // stands well above the players or looks through a long lens. The helmet
 // camera stays under 4.5 yards and wider than 35 degrees.
-export const RAISED = `max(smoothstep(4.6, 7.6, cameraPosition.z), smoothstep(3.3, 4.6, projectionMatrix[1][1]))`;
+const RISE = [4.6, 7.6], ZOOM = [3.3, 4.6];
+export const RAISED = `max(smoothstep(${num(RISE[0])}, ${num(RISE[1])}, cameraPosition.z), smoothstep(${num(ZOOM[0])}, ${num(ZOOM[1])}, projectionMatrix[1][1]))`;
 
 // strength, light, length and share of drops for each light.
 const LOOKS = {
@@ -45,36 +46,78 @@ function litGlsl(L) {
   return `vec3 lit = uCol.rgb * (0.85 + 0.3 * r3);`;
 }
 
+// One texel a drop, box after box and in each by rank, so that only the
+// drops a camera can show need drawing.
+const WIDE = 256;
 function seeds() {
-  const rnd = dice(4211), s = new Float32Array(COUNT * 4);
+  const rnd = dice(4211), list = [];
   for (let i = 0; i < COUNT; i++) {
-    // Boxes take turns, so that drawing fewer thins each alike.
-    const box = i % BOXES, rank = (Math.floor(i / BOXES) * 0.6180339887 + box * 0.137) % 1;
-    s.set([rnd(), rnd(), rnd(), (box + Math.min(rank, 0.999)) / BOXES], i * 4);
+    const box = i % BOXES, rank = Math.min((Math.floor(i / BOXES) * 0.6180339887 + box * 0.137) % 1, 0.999);
+    list.push([rnd(), rnd(), rnd(), (box + rank) / BOXES]);
   }
+  list.sort((p, q) => p[3] - q[3]);
+  const tall = Math.ceil(COUNT / WIDE), data = new Float32Array(WIDE * tall * 4);
+  list.forEach((v, i) => data.set(v, i * 4));
+  const t = new THREE.DataTexture(data, WIDE, tall, THREE.RGBAFormat, THREE.FloatType);
+  t.needsUpdate = true;
+  return t;
+}
+
+function quad() {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
   g.setIndex([0, 1, 2, 2, 1, 3]);
-  g.setAttribute("aSeed", new THREE.InstancedBufferAttribute(s, 4));
   g.instanceCount = COUNT;
   g.userData.freeAfterUpload = true;
   return g;
 }
 
-// Returns { mesh, quality(level), dispose() }. `U` holds the fall's uniforms.
-export function createHighRain(L, U) {
-  const g = seeds();
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// Which drops a camera can show: [first box, last box, share of each], or
+// null at eye level. The shader's reckoning, with room to spare.
+export function boxesFor(camera, share = 1) {
+  const e = camera.matrixWorld.elements, P = camera.projectionMatrix.elements, z = e[14];
+  if (z <= RISE[0] && P[5] <= ZOOM[0]) return null;
+  const lift = Math.max(z - 1.2, 0.3), most = 16 + 3 * Math.max(z, 0), down = Math.max(e[10], 0);
+  const seen = Math.min(lift / Math.sqrt(down * down + (lift / most) ** 2), 160), far = 13 * ((seen / 13) ** 4 + 1) ** 0.25;
+  const span = 1 / Math.sqrt(Math.max(P[0] * P[5], 0.01));
+  const level = (k) => clamp(Math.log2(Math.max(far * k * span * 4, 0.01) / FIRST), 0, BOXES - 1);
+  const lo = level(0.25 + 0.15 * smooth(0.05, 0.35, down)) - 0.03, hi = level(0.9) + 0.03;
+  const all = share * (0.4 + 0.5 * smooth(0.06, 0.6, span));
+  let first = BOXES, last = -1, top = 0;
+  for (let b = 0; b < BOXES; b++) {
+    let k = 0;
+    for (let i = 0; i <= 16; i++) {
+      const off = b - clamp(lo + ((hi - lo) * i) / 16, 0, BOXES - 1);
+      if (Math.abs(off) < 1) k = Math.max(k, all * (1 - Math.abs(off)) * 4 ** -off);
+    }
+    if (k <= 0) continue;
+    first = Math.min(first, b); last = b; top = Math.max(top, k);
+  }
+  return last < 0 ? null : [first, last, Math.min(1, top + 0.04)];
+}
+
+// Returns { mesh, quality(level), dispose() }. `U` holds the fall's
+// uniforms; `before` is the fall mesh's onBeforeRender.
+export function createHighRain(L, U, before = null) {
+  const g = quad(), t = seeds();
+  const pick = new THREE.Vector2(0, EACH);
   const look = LOOKS[L.night ? "night" : L.time === "dusk" ? "dusk" : "day"];
   const mat = new THREE.ShaderMaterial({
-    uniforms: { ...U, uHigh: { value: new THREE.Vector4(...look) } },
+    uniforms: { ...U, uHigh: { value: new THREE.Vector4(...look) }, uPick: { value: pick }, tSeed: { value: t } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     vertexShader: /* glsl */ `
-      attribute vec4 aSeed; uniform float uNow, uTall; uniform vec2 uDrift, uShift; uniform vec4 uCol, uHigh;
+      uniform float uNow, uTall; uniform vec2 uDrift, uShift; uniform vec4 uCol, uHigh; uniform vec2 uPick; uniform highp sampler2D tSeed;
       varying vec4 vDrop; varying vec3 vCol;
       void main(){
         vDrop = vec4(0.0); vCol = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         float on = ${RAISED};
         if (on <= 0.0) return;
+        int each = int(uPick.y + 0.5);
+        int id = (int(uPick.x + 0.5) + gl_InstanceID / each) * ${EACH} + gl_InstanceID % each;
+        vec4 aSeed = texelFetch(tSeed, ivec2(id % ${WIDE}, id / ${WIDE}), 0);
         float slot = aSeed.w * ${num(BOXES)};
         float box = floor(slot);
         float rank = fract(slot);
@@ -182,9 +225,17 @@ export function createHighRain(L, U) {
   mesh.name = "raised rain";
   mesh.frustumCulled = false;
   mesh.renderOrder = 20;
+  let each = EACH;
+  mesh.onBeforeRender = (r, scene, camera, ...rest) => {
+    if (before) before(r, scene, camera, ...rest);
+    const span = camera && camera.projectionMatrix ? boxesFor(camera, mat.uniforms.uHigh.value.w) : [0, BOXES - 1, 1];
+    const n = span ? Math.max(1, Math.min(each, Math.ceil(span[2] * EACH))) : 1;
+    g.instanceCount = span ? (span[1] - span[0] + 1) * n : 0;
+    pick.set(span ? span[0] : 0, n);
+  };
   return {
     mesh,
-    quality(level) { g.instanceCount = Math.round(COUNT * (SHARE[level] ?? 1)); },
-    dispose() { g.dispose(); mat.dispose(); },
+    quality(level) { each = Math.round(EACH * (SHARE[level] ?? 1)); pick.y = each; g.instanceCount = each * BOXES; },
+    dispose() { g.dispose(); mat.dispose(); t.dispose(); },
   };
 }

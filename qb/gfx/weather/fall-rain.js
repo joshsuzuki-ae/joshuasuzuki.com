@@ -103,8 +103,7 @@ export function createRain(L, noise = null) {
         gl_FragColor = vec4(vCol, min(vDrop.z * s, 1.0));
       }`,
   });
-  const mesh = fallMesh(g, mat, U), high = createHighRain(L, U);
-  high.mesh.onBeforeRender = mesh.onBeforeRender;
+  const mesh = fallMesh(g, mat, U), high = createHighRain(L, U, mesh.onBeforeRender);
   mesh.add(high.mesh);
   return {
     mesh, uniforms: U,

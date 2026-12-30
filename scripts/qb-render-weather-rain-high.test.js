@@ -42,7 +42,9 @@ test("every rain look draws raised rain with the fall's own clock and wind", asy
     const { f, high } = await make(name);
     assert.ok(high, name);
     for (const k of ["uNow", "uDrift", "uShift", "uTall", "uCol"]) assert.equal(high.material.uniforms[k], f.uniforms[k], k);
-    assert.equal(high.onBeforeRender, f.mesh.onBeforeRender);
+    f.uniforms.uTall.value = 1;
+    high.onBeforeRender({ getRenderTarget: () => ({ height: 900 }) }, null, null);
+    assert.equal(f.uniforms.uTall.value, 900);
     assert.equal(high.geometry.userData.freeAfterUpload, true);
     assert.equal(high.frustumCulled, false);
     const src = high.material.vertexShader + high.material.fragmentShader;
@@ -70,26 +72,41 @@ test("zooming or climbing moves no raised drop through the world", async () => {
     };
     const from = roots("p"), box = roots("reach");
     assert.ok(from.has("aSeed") && from.has("uNow") && from.has("reach") && from.has("cameraPosition"), name);
-    for (const n of ["projectionMatrix", "uTall", "uHigh"]) assert.ok(!from.has(n), `a drop's place follows ${n}`);
+    for (const n of ["projectionMatrix", "uTall", "uHigh", "uPick"]) assert.ok(!from.has(n), `a drop's place follows ${n}`);
     assert.ok(box.has("aSeed"));
     for (const n of ["cameraPosition", "viewMatrix", "projectionMatrix"]) assert.ok(!box.has(n), `the size of a box follows ${n}`);
   }
 });
 
-test("lower quality thins every box alike, and disposing frees the drops", async () => {
+async function cameraAt(at, to, fov) {
+  const { THREE } = await load("../render/shared.js");
+  const c = new THREE.PerspectiveCamera(fov, 16 / 9, 0.06, 2000);
+  c.position.set(...at); c.lookAt(...to); c.updateMatrixWorld();
+  return c;
+}
+
+test("only the boxes a camera can show are drawn, and none at eye level", async () => {
+  const { boxesFor } = await load("rain-high-drops.js");
+  const { high } = await make("night-rain");
+  const r = { getRenderTarget: () => ({ height: 900 }) };
+  high.onBeforeRender(r, null, await cameraAt([27, 40, 1.85], [27, 80, 1], 60));
+  assert.equal(high.geometry.instanceCount, 0);
+  const wide = boxesFor(await cameraAt([-21, 60, 18], [30, 68, 1], 50)), long = boxesFor(await cameraAt([-21, 60, 18], [30, 68, 1], 6));
+  assert.ok(long[1] < wide[1] && long[0] < wide[0]);
+  high.onBeforeRender(r, null, await cameraAt([27, 37, 21], [27, 72, 0], 50));
+  const n = high.geometry.instanceCount;
+  assert.ok(n > 0 && n < high.material.uniforms.tSeed.value.image.data.length / 4);
+});
+
+test("lower quality draws fewer drops, and disposing frees them", async () => {
   const { f, high } = await make("day-rain");
-  const g = high.geometry, s = g.attributes.aSeed.array, full = g.instanceCount;
-  assert.equal(full, s.length / 4);
+  const g = high.geometry, full = g.instanceCount;
   f.quality(2);
-  const few = g.instanceCount;
-  assert.ok(few > 0 && few < full);
-  const per = new Array(10).fill(0);
-  for (let i = 0; i < few; i++) per[Math.floor(s[i * 4 + 3] * 10)]++;
-  assert.ok(Math.max(...per) < Math.min(...per) * 1.6);
+  assert.ok(g.instanceCount > 0 && g.instanceCount < full);
   f.quality(0);
   assert.equal(g.instanceCount, full);
   let freed = 0;
-  for (const x of [g, high.material]) x.addEventListener("dispose", () => freed++);
+  for (const x of [g, high.material, high.material.uniforms.tSeed.value]) x.addEventListener("dispose", () => freed++);
   f.dispose();
-  assert.equal(freed, 2);
+  assert.equal(freed, 3);
 });
