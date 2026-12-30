@@ -220,3 +220,23 @@ test("the squad draws each man once and spends less at lower quality", () => {
   assert.ok(me.inside && me.main.geometry.drawRange.count > 0);
   assert.ok([...me.u.uPlSeat.value].every(Number.isFinite));
 });
+
+test("faces do not depend on the camera, and a full squad lets go of absent men", () => {
+  const d = core.update({ state: play.state, theme, now: 1.3, cut: true });
+  const faces = (sign) => {
+    const squad = M.body.createSquad({ light: fakeLight(), theme, data, numbers: null });
+    d.men.forEach((m, i) => (m.it.tall = 300 + sign * i));
+    squad.update(d.men);
+    return d.men.map((m) => squad.men.get(m.id).look.face).join();
+  };
+  assert.equal(faces(1), faces(-1));
+  const squad = M.body.createSquad({ light: fakeLight(), theme, data, numbers: null });
+  for (let k = 0; k < 4; k++) {
+    const wave = d.men.map((m) => ({ ...m, id: `${m.id}${k}`, it: { ...m.it, p: { ...m.it.p, id: `${m.id}${k}` } } }));
+    squad.update(wave);
+    for (const m of wave) assert.ok(squad.men.get(m.id).root.visible);
+  }
+  const all = [...squad.men.values()];
+  assert.ok(all.length <= 48);
+  assert.equal(new Set(all.map((me) => me.row)).size, all.length);
+});

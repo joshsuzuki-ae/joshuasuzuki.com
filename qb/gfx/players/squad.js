@@ -131,8 +131,16 @@ export function createPackedSquad({ light, theme, data }) {
 
   function listOf(keys, levels) {
     const key = `${levels}|${keys}`;
-    if (!built.has(key)) { const a = assemble(pack, keys, levels); built.set(key, { attr: new THREE.BufferAttribute(a.index, 1), ranges: a.ranges }); }
-    return built.get(key);
+    if (!built.has(key)) { const a = assemble(pack, keys, levels); built.set(key, { key, users: 0, attr: new THREE.BufferAttribute(a.index, 1), ranges: a.ranges }); }
+    const l = built.get(key);
+    l.users++;
+    return l;
+  }
+  // Frees a geometry's hold on its index list and leaves the shared vertices.
+  function release(g, list) {
+    for (const k in pack.attrs) g.deleteAttribute(k);
+    if (list && --list.users === 0) { built.delete(list.key); g.setIndex(list.attr); } else g.setIndex(null);
+    g.dispose();
   }
 
   function make(man) {
@@ -156,7 +164,7 @@ export function createPackedSquad({ light, theme, data }) {
     const w = man.sk.rig.world;
     const sk = new THREE.Skeleton(bones, BONES.map((_, i) => new THREE.Matrix4().makeTranslation(-w[i * 3], -w[i * 3 + 1], -w[i * 3 + 2])));
 
-    const { attr, ranges } = listOf(L.pieces, [FULL, MID, FAR, CAST]);
+    const list = listOf(L.pieces, [FULL, MID, FAR, CAST]), { attr, ranges } = list;
 
     const u = mats.uniforms(), faces = body.faces || [], F = faces[L.face];
     u.uPlFace.value.set(F ? F.at[0] - faces[0].at[0] : 0, F ? F.at[1] - faces[0].at[1] : 0, F ? F.morph || 0 : 0, row);
@@ -175,13 +183,13 @@ export function createPackedSquad({ light, theme, data }) {
     if (L.visor) {
       const v = listOf(L.visor, [FULL, MID, FAR]);
       visor = mesh(geometry(v.attr, v.ranges[FAR]), mats.visor(), sk);
-      visor.userData.ranges = v.ranges; visor.receiveShadow = false;
+      visor.userData.ranges = v.ranges; visor.userData.list = v; visor.receiveShadow = false;
       tilt.add(visor);
     }
     const me = {
       id: p.id, side: p.side, name: man.build, build: man.build, num: p.num, root, tilt, bones, skeleton: sk, lods: [[main], [main], [main]], lod: -1, atlas: true, inner: [main], inside: false, shown: null,
       slots: BONES.map((_, i) => i), odd: false,
-      look: L, row, main, cast, visor, attr, ranges, u, seen: -1, of: null,
+      look: L, row, main, cast, visor, attr, ranges, list, u, seen: -1, of: null,
       bends: ["hip_l", "hip_r", "knee_l", "knee_r", "arm_l", "arm_r"].some((k) => has.has(k)),
       grip: gripsOf(head, L.pieces), has, dt: 0, snap: false, moved: false,
       sways: L.worn.some((n) => /^(towel|hair)/.test(n)) || L.pieces.some((k) => head.pieces[k].sway), towel: (L.worn.find((n) => n.startsWith("towel_")) || "").slice(6), trail: [0, 0, 0], swing: L.phase,
@@ -204,6 +212,10 @@ export function createPackedSquad({ light, theme, data }) {
     group.remove(me.root);
     me.skeleton.dispose();
     me.main.material.dispose();
+    release(me.main.geometry, me.list);
+    release(me.cast.geometry, null);
+    if (me.innerList) release(geometry(me.innerList.attr), me.innerList);
+    if (me.visor) release(me.visor.geometry, me.visor.userData.list);
     free.push(me.row);
     men.delete(me.id);
   }
@@ -260,7 +272,7 @@ export function createPackedSquad({ light, theme, data }) {
     me.lod = lod;
     me.inside = lod === -2;
     // Only the body the camera sits in needs the headless list.
-    const list = me.inside ? listOf(me.look.pieces, [INSIDE]) : me, r = list.ranges[me.inside ? INSIDE : lod], g = me.main.geometry;
+    const list = me.inside ? (me.innerList ||= listOf(me.look.pieces, [INSIDE])) : me, r = list.ranges[me.inside ? INSIDE : lod], g = me.main.geometry;
     if (g.index !== list.attr) g.setIndex(list.attr);
     g.setDrawRange(r[0], r[1]);
     me.main.frustumCulled = lod !== -2;
@@ -281,11 +293,12 @@ export function createPackedSquad({ light, theme, data }) {
     for (const man of list) { order.push(man); present.add(man.id); }
     if (!ball || !ball.parent) ball = findBall(group);
     each("update", list);
+    // Faces avoid those already taken, so new men are made in a fixed order.
+    const fresh = order.filter((man) => { const me = men.get(man.id); return !me || me.build !== man.build || me.num !== man.it.p.num; });
+    if (fresh.length) for (const man of fresh.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))) { const me = men.get(man.id); if (me) drop(me); make(man); }
     order.sort((a, b) => b.it.tall - a.it.tall);
     for (const man of order) {
-      let me = men.get(man.id);
-      if (me && (me.build !== man.build || me.num !== man.it.p.num)) { drop(me); me = null; }
-      me ||= make(man);
+      const me = men.get(man.id) || make(man);
       wear(me, man);
       me.root.visible = true;
       const tall = man.it.tall || 0;
