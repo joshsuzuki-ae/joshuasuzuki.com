@@ -144,6 +144,28 @@ test("past midnight the next day's Daily is fetched and the game under way keeps
   assert.deepEqual(o.asked, []);
 });
 
+test("past the last shipped date the Daily is drawn and keyed live, as without the files", async () => {
+  const last = shippedDates().at(-1);
+  const next = new Date(Date.parse(`${last}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const fetched = [];
+  const o = canned(DAY, BOOK);
+  const h = pageFlow({ dateKey: last, book: BOOK, oracle: o, shippedDaily: shipped({ fetchImpl: (u) => (fetched.push(String(u)), diskFetch(u)) }) });
+  await h.start(last);
+  await playOut(h, { stopAt: 1 });
+  assert.deepEqual(o.asked, []);
+  await h.start(next);
+  assert.equal(h.app.game.options.dateKey, next);
+  const got = await playOut(h);
+  assert.deepEqual(fetched, [String(dailyUrl(last, BOOK))]);
+  assert.equal(o.asked[0], "daily");
+  assert.equal(o.asked.filter((a) => a === "analyze").length, 5);
+  const l = pageFlow({ dateKey: next, book: BOOK, oracle: canned(DAY, BOOK) });
+  await l.start();
+  const want = await playOut(l);
+  const saved = (r) => JSON.parse(r.saved)[next];
+  assert.deepStrictEqual({ ...got, saved: saved(got) }, { ...want, saved: saved(want) });
+});
+
 test("a replayed down, a call at the line and other options are keyed live", async () => {
   const o = canned(DAY, BOOK);
   const h = pageFlow({ dateKey: DAY, book: BOOK, oracle: o, shippedDaily: shipped() });
