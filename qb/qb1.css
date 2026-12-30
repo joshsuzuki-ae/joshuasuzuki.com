@@ -375,6 +375,8 @@ html .modal[data-postgame] .modal-close { border-radius: 0; }
   html .modal[data-postgame] .cta { gap: 6px; }
   html .modal[data-postgame] .cta .btn { flex: 1 1 0; padding: 0 8px; font-size: 16px; letter-spacing: 0.02em; white-space: nowrap; }
   html .modal[data-postgame] .cta .btn.primary { flex: 1.3 1 0; }
+  html .modal[data-postgame] .cta[data-many] { flex-wrap: wrap; }
+  html .modal[data-postgame] .cta[data-many] .btn.primary { flex-basis: 100%; }
 }
 @media (max-height: 520px) and (min-width: 681px) {
   html .modal.summary[data-postgame] { --pad: 16px; }

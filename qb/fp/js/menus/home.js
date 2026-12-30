@@ -198,15 +198,20 @@ function hero(ctx, rec) {
     const when = h("b");
     const whenLabel = h("span");
     const live = !!untilNext(info.dateKey);
-    tick = () => {
-      const t = untilNext(info.dateKey);
-      const due = live && !t;
-      whenLabel.textContent = t ? `Daily No. ${st.number + 1} in` : `Daily No. ${st.number + 1}`;
-      when.textContent = t || (due ? "Ready" : "Tomorrow");
-    };
-    tick();
+    // A date held by the address has no next Daily to wait for.
+    if (!ctx.pinned) {
+      tick = () => {
+        const t = untilNext(info.dateKey);
+        const due = live && !t;
+        whenLabel.textContent = t ? `Daily No. ${st.number + 1} in` : `Daily No. ${st.number + 1}`;
+        when.textContent = t || (due ? "Ready" : "Tomorrow");
+        if (!t && ctx.turned) queueMicrotask(ctx.turned);
+      };
+      tick();
+    }
     const facts = [r.rating === null ? null : fact("Passer rating", r.rating.toFixed(1)), kept.perfect ? fact("Best possible", r.text) : kept.best === null ? null : fact("Best possible", kept.best.toFixed(1))].filter(Boolean);
-    side = h("div", { class: "st-panel st-next" }, h("p", { class: "st-clock" }, icon("clock"), h("span", { class: "st-clock-words" }, whenLabel, when)), facts.length ? h("dl", { class: "st-facts" }, facts) : null);
+    const clock = tick ? h("p", { class: "st-clock" }, icon("clock"), h("span", { class: "st-clock-words" }, whenLabel, when)) : null;
+    side = clock || facts.length ? h("div", { class: "st-panel st-next" }, clock, facts.length ? h("dl", { class: "st-facts" }, facts) : null) : null;
     say = h("p", { class: "st-say", text: `${kept.book ? `Played on ${kept.book}. ` : ""}Your first finish counts; replays are for practice.` });
     strip = st.marks.some((t) => t !== "open") ? track(st.marks) : null;
     acts = [start("Play again", ctx.play), copyButton(ctx.share, { cls: "qm-btn-lg st-alt", fallback: out.show })];
@@ -394,9 +399,10 @@ export function homeScreen(ctx) {
     still: true,
     first: () => main.lead,
     go: () => main.lead.click(),
-    shown() {
+    shown(back) {
       sound.sync();
       stop();
+      if (back && ctx.turned) queueMicrotask(ctx.turned);
       if (main.tick) {
         main.tick();
         timer = setInterval(main.tick, 20000);

@@ -8,6 +8,7 @@ import { shellLabel } from "../sim/defense.js";
 import { killWord } from "../sim/audible-codes.js";
 import { tierOf, playText } from "../sim/grading.js";
 import { LATE } from "../sim/read-ladder.js";
+import { DAILY_DRAW } from "../sim/game.js";
 import { snapPlayName } from "../app/snap-flow.js";
 import { codesBlock, everyThrowTable, filmRoom, readCard, routeName, scoreText, situationLine, weatherLabel } from "./panels.js";
 
@@ -255,6 +256,7 @@ export function keepDaily(game) {
   if (!game || game.mode !== "daily" || game.over || !game.snaps.length || game.snaps.length !== game.index) return null;
   return {
     dateKey: game.options.dateKey,
+    draw: DAILY_DRAW,
     playbook: game.options.playbook,
     total: game.total,
     stats: { ...game.stats },
@@ -273,7 +275,7 @@ export function keepDaily(game) {
 
 export function keptDaily(prefs, dateKey, playbook) {
   const k = prefs && prefs.resume;
-  if (!k || k.dateKey !== dateKey || k.playbook !== playbook || !k.stats || !Array.isArray(k.snaps)) return null;
+  if (!k || k.draw !== DAILY_DRAW || k.dateKey !== dateKey || k.playbook !== playbook || !k.stats || !Array.isArray(k.snaps)) return null;
   if (!k.snaps.length || k.snaps.length >= k.total || k.snaps.some((x) => !x || !x.grade || !x.result || !x.scenario)) return null;
   return k;
 }

@@ -183,7 +183,7 @@ export function wristbandRows(s, scenario, dice = flowDice(s)) {
   return { num, rows, found: false };
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null }) {
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null, syncPrefs = null }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -581,6 +581,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function saveDaily() {
     const g = app.game;
     const day = g.options.dateKey || dateKey;
+    // (Another tab may have finished this day meanwhile.)
+    if (syncPrefs) syncPrefs();
     prefs.daily = prefs.daily || {};
     if (prefs.daily[day] && prefs.daily[day].done) {
       g.kept = prefs.daily[day];

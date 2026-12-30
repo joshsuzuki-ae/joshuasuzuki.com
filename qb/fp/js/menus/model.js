@@ -315,7 +315,9 @@ export const gentle = (c) => c.difficulty <= 2;
 export function featuredFor(cards, number, newcomer = false) {
   const easy = newcomer ? cards.filter(gentle) : [];
   const from = easy.length ? easy : cards;
-  return from[(number * 7) % from.length];
+  // (Days before the first Daily have numbers below zero.)
+  const n = Number.isFinite(number) ? Math.trunc(number) : 0;
+  return from[(((n * 7) % from.length) + from.length) % from.length];
 }
 
 // ------------------------------------------------------------ in a game
@@ -413,22 +415,63 @@ export function gameState(g, theme, dateKey, elapsed = null) {
   const grade = g.snaps.length ? gameGrade(g) : null;
   const next = Math.min(g.index, g.total - 1);
   const today = g.options.dateKey || dateKey;
+  const past = pastDay(g, dateKey);
   return {
     ...base,
     kind: "daily",
     over: `Daily No. ${dailyNumber(today)}`,
-    title: "Today's five",
+    title: past ? dateText(today, { weekday: true }) : "Today's five",
     snap: next + 1,
     total: g.total,
     grade: grade === null ? null : one(grade),
     band: grade === null ? "" : bandOf(grade),
     tone: toneOf(grade),
     marks: pips(base.snaps.map((x) => x.tier), g.total, g.over ? -1 : next),
-    kept: !!snapshotDaily(g, dateKey),
+    kept: !past && !!snapshotDaily(g, dateKey),
   };
 }
 
 // ------------------------------------------------------------ leaving a game
+
+// Whether a Daily's day is over: `today` has moved past the day it began on.
+export const pastDay = (g, today) => !!g && g.mode === "daily" && !!today && !!g.options && !!g.options.dateKey && g.options.dateKey < today;
+
+// What follows a finished Daily on its end screen, the leading action first.
+// `next`: the number of a newer day's Daily waiting to be played.
+export function finalActs({ next = null, situations = true } = {}) {
+  const lead = next !== null ? "daily" : situations ? "situations" : "menu";
+  const acts = {
+    daily: { id: "daily", label: `Play Daily No. ${next}` },
+    situations: { id: "situations", label: lead === "situations" ? "Play Situations" : "Situations" },
+    again: { id: "again", label: "Play it again" },
+    menu: { id: "menu", label: "Menu" },
+  };
+  const ids = [lead, ...["situations", "again", "menu"].filter((id) => id !== lead && (situations || id !== "situations"))];
+  return ids.map((id) => ({ ...acts[id], lead: id === lead }));
+}
+
+// The same question for a Daily whose day is over: leaving ends it for good.
+function pastAsk(g, what, { name, to, pending, lost }) {
+  const n = g.snaps.length;
+  const no = `Daily No. ${dailyNumber(g.options.dateKey)}`;
+  const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
+  const gone = `A new day has started, so you can't come back to ${no} if you leave. ${n ? `${n === 1 ? "Your first snap" : `Your ${n} snaps`} won't count.` : "You haven't finished a snap yet."}${pending ? " The snap being graded won't count either." : ""}`;
+  const risk = !!n || pending;
+  switch (what) {
+    case "restart":
+      return ask(`Restart ${no}?`, lost, "Restart");
+    case "quit":
+      return ask("Quit to the main menu?", gone, "Quit to menu", risk);
+    case "book":
+      return ask(`Switch to ${name}?`, `${no} starts again with the new playbook. ${lost}`, "Switch and restart");
+    case "main":
+      return ask("Leave for the main game?", gone, "Go to main game", risk);
+    case "switch":
+      return ask(`Leave for ${to}?`, gone, "Leave and play", risk);
+    default:
+      throw new Error(`unknown way out: ${what}`);
+  }
+}
 
 // What is asked before `what` ends the game in progress, or null when nothing
 // would be lost. `what`: "restart", "quit", "switch", "book", "main".
@@ -442,6 +485,7 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
   const lost = sit ? "Your progress in this situation will be lost." : n ? (n === 1 ? "Your first snap will be cleared." : `The ${plural(n, "snap")} you've played will be cleared.`) : "The snap in progress will be dropped.";
   const kept = n === 1 ? "Your first snap is" : `Your ${n} snaps are`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
+  if (pastDay(g, dateKey)) return pastAsk(g, what, { name, to, pending, lost });
   if (pending && !sit && (what === "quit" || what === "main" || what === "switch")) {
     const wait = `This snap is still being graded and won't count if you leave now.${n ? ` The ${n === 1 ? "snap" : plural(n, "snap")} before it ${n === 1 ? "is" : "are"} saved.` : ""}`;
     if (what === "quit") return ask("Quit to the main menu?", wait, "Quit to menu");

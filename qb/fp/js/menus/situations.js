@@ -62,7 +62,7 @@ export function featuredId(all, { featured = null, at = null, known = null, date
   if (!at || (featured && featured !== at)) return featured || null;
   if (known) return known;
   const n = dateKey ? dailyNumber(dateKey) : NaN;
-  const s = Number.isFinite(n) && n >= 0 ? all[(n * 7) % all.length] : null;
+  const s = Number.isFinite(n) && all.length ? all[(((n * 7) % all.length) + all.length) % all.length] : null;
   return s ? s.id : null;
 }
 
@@ -176,12 +176,18 @@ function field(s, k) {
 let lastId = null;
 let lastSort = "date";
 let knownFeatured = null;
+let knownDay = null;
 
 // Where the list and the pane cover the stadium behind them.
 const COVERED = "(max-width: 999px), (max-height: 520px)";
 
 export function situationsScreen({ play, back, preview = null, kicker, playing = null, info = null, featured = null, at: asked = null }) {
   const all = situations();
+  const day = (info && info.dateKey) || null;
+  if (day !== knownDay) {
+    knownFeatured = null;
+    knownDay = day;
+  }
   const pick = featuredId(all, { featured, at: asked, known: knownFeatured, dateKey: info && info.dateKey });
   if (!asked && featured) knownFeatured = featured;
   let raw = null;
