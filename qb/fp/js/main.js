@@ -1690,7 +1690,7 @@ function throwTo(id, throwType = "bullet") {
 }
 
 function holdTargetRect(rec) {
-  const el = (turnTags.takes && turnTags.held(rec)) || holdTargetEl(rec);
+  const el = turnTags.held(rec) || holdTargetEl(rec);
   if (!el || !el.isConnected || el.hidden) return null;
   return el.getBoundingClientRect();
 }

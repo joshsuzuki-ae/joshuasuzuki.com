@@ -31,6 +31,7 @@ export const TURN_TAGS = Object.freeze({
   take: 12 * DEG, // from here presses go to the drawn tags
   takeSlow: 120 * DEG, // if the head turns slower than this (radians a second)
   takeSure: 5 * DEG, // or from here at any speed
+  small: 50 * DEG, // a turn no further than this, in the gun or Reduced, clicks on drawn tags alone
   thumbLeave: 4 * DEG, // until here a thumb's tap still counts
   thumbTake: 30 * DEG, // from here home, the field in view again, taps go to the drawn tags
   thumbShare: 0.6, // or from this share of a smaller turn
@@ -602,6 +603,10 @@ export function createTurnTags(page) {
   function carry(items, each) {
     U = B;
     const f = B.f, dt = B.dt, box = B.box, k = B.k, row = (B.z.h + B.z.gap) * k;
+    // (tags.js still has this hook for the rest of the frame, so the marks
+    // are handed on here even on the frame it lets go.)
+    for (const m of items) if (m.kind === "chip" && !m.cue && !m.tucked) each(m, page.els.get(m.id) || I.elFor(m.id, false));
+    T.prompt = B.prompt;
     if (!(dt <= LAYOUT.cut) || B.of !== after.of || B.key !== after.key || f.sky) { done(); return items; }
     after.t += dt;
     const placed = items.filter((m) => !after.men.has(m.id));
@@ -649,7 +654,6 @@ export function createTurnTags(page) {
       placed.push(d);
     }
     if (!after.men.size) { done(); return items; }
-    for (const m of items) if (m.kind === "chip" && !m.cue && !m.tucked) each(m, page.els.get(m.id) || I.elFor(m.id, false));
     out.length = 0;
     T.marks = [];
     for (const m of items) {
@@ -659,7 +663,6 @@ export function createTurnTags(page) {
     }
     T.trail.push({ at: f.now, marks: T.marks.map((t) => ({ id: t.id, x: t.x, y: t.y })) });
     while (T.trail.length > 1 && T.trail[1].at < f.now - 400) T.trail.shift();
-    T.prompt = B.prompt;
     return out;
   }
 
@@ -794,7 +797,8 @@ export function createTurnTags(page) {
       const agree = out.every((d) => d.side === d.m.side);
       if (P.locked || (agree && (P.far < K.takeSure || (P.far < K.take * Math.max(0.6, P.size) && P.speed < K.takeSlow)))) P.took = true;
     }
-    T.clicks = P.took ? "drawn" : "unseen";
+    const small = of.stance === "gun" || of.level === "reduced" || (!!P.plan && !P.plan.end && P.peak <= K.small);
+    T.clicks = P.took || (small && P.away) ? "drawn" : P.away ? "first" : "unseen";
     const glance = !!P.plan && !P.plan.end && P.peak <= K.glance;
     // A tap ignored is a throw lost, so thumbs have the drawn tags back as
     // soon as the field is in view again.
@@ -802,13 +806,13 @@ export function createTurnTags(page) {
     if (P.back && P.far < reach) P.taps = true;
     T.thumbs = P.took || P.taps || (glance && P.away) ? "drawn" : !P.back && P.gone < K.thumbLeave && P.tilt < K.thumbLeave ? "unseen" : "none";
     T.marks = [];
-    // (Where they were just before counts too, as it does for any moving tag.)
-    if (T.thumbs === "drawn" || T.clicks === "drawn" || f.hold || (T.touch && P.back && P.far < reach * 1.5)) {
+    if (T.thumbs === "drawn" || (!T.touch && T.clicks !== "unseen") || f.hold || (T.touch && P.back && P.far < reach * 1.5)) {
       for (const d of out) {
-        if (d.kind !== "chip" || d.cue || d.tucked) continue;
+        if (d.kind !== "chip" || d.cue || d.tucked || (d.side && !T.touch && T.clicks === "first")) continue;
         T.marks.push({ id: d.id, label: d.label, x: d.cx, y: d.cy, el: I.elFor(d.id, true), body: !d.side && d.at ? bodyOf(d.at, seen) : null });
       }
-      T.trail.push({ at: f.now, marks: T.marks.map((t) => ({ id: t.id, x: t.x, y: t.y })) });
+      // (Where they were just before counts too, as it does for any moving tag.)
+      if (T.touch || f.hold) T.trail.push({ at: f.now, marks: T.marks.map((t) => ({ id: t.id, x: t.x, y: t.y })) });
       while (T.trail.length > 1 && T.trail[1].at < f.now - 400) T.trail.shift();
     }
 
@@ -862,7 +866,7 @@ export function createTurnTags(page) {
 
   // After tags.js has drawn one.
   function drew(d, r) {
-    if (after) {
+    if (!T.on) {
       // The pointer passes through a tag the board hasn't let in yet.
       const inert = !!d.m && !!d.m.side && !d.hold && !T.touch;
       if (d.m) { r.turnId = d.id; touched.add(r); }
@@ -914,7 +918,7 @@ export function createTurnTags(page) {
     draw,
     drew,
     under: I.under,
-    held: (rec) => (T.on || I.onDrawnHold(rec) ? I.held(rec) : null),
+    held: I.held,
     press: I.press,
   };
   return api;

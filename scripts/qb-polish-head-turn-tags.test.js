@@ -112,11 +112,12 @@ function rig(s, { make = null, w = 1280, h = 720, touch = false, shake = "off", 
       trail.push({ id: t.id, x: t.cx, y: t.cy });
     };
     const items = M.endFrame(B);
-    R.drawn = frame.turn ? frame.turn.draw(B, items, each) : items;
+    const hook = frame.turn; // (tags.js keeps its own copy for the frame)
+    R.drawn = hook ? hook.draw(B, items, each) : items;
     for (const it of R.drawn) {
       if (it.kind !== "chip") continue;
       if (!recs.has(it.id)) { const e = element(it.id); els.set(it.id, e); recs.set(it.id, { e, line: null }); }
-      if (frame.turn) frame.turn.drew(it, recs.get(it.id));
+      if (hook) hook.drew(it, recs.get(it.id));
       else if (!it.cue && !it.tucked) each(it, els.get(it.id));
     }
     R.chips.trail.push({ at: R.now, marks: trail });
@@ -134,7 +135,8 @@ function rig(s, { make = null, w = 1280, h = 720, touch = false, shake = "off", 
     const tag = (e) => {
       if (R.turn.takes && R.turn.press(e, tag, field, true)) return;
       got.how = "tag";
-      begin(e.target.closest(".fp-target[data-target-id]").dataset.targetId);
+      const id = e.target.closest(".fp-target[data-target-id]").dataset.targetId;
+      begin(((touch ? null : input.onTag(id, x, y)) || { id }).id);
     };
     const field = (e) => {
       if (R.turn.takes && R.turn.press(e, tag, field, false)) return;
@@ -324,22 +326,89 @@ test("on the frame after switching to film cam the marks read the same", () => {
   }
 });
 
-test("a click while away goes where it would without the turn", () => {
+// A drawn tag in view, well away from where the unseen board has that man.
+const apart = (A) => A.turn.state.marks.find((t) => t.body && A.app.visibleTargets.every((u) => Math.hypot(u.x - t.x, u.y - t.y) > 160));
+const coming = (A) => A.turn.on && A.turn.phase.back && A.turn.state.clicks === "first" && !!apart(A);
+
+test("a click during the turn takes the receiver drawn under the pointer", () => {
+  const { s, A, B } = pair(DEEP, {}, 0.3);
+  until(s, [A, B], () => coming(A));
+  const marks = A.app.visibleTargets, t = apart(A);
+  assert.deepEqual(A.press(t.x, t.y), { how: "tag", id: t.id });
+  assert.notEqual(B.press(t.x, t.y).id, t.id);
+  assert.equal(A.app.visibleTargets, marks, "the controls keep the unseen marks");
+  A.hold = B.hold = null;
+  assert.deepEqual(A.press(t.body.x, t.body.bottom - 16), { how: "field", id: t.id }, "his body counts");
+  A.hold = null;
+  const d = A.drawn.find((d) => d.id === t.id);
+  assert.equal(A.press(t.x, t.y - d.h / 2 - 20).id, t.id, "with the usual reach");
+});
+
+test("with no drawn receiver there a click does what it would without the turn", () => {
   const { s, A, B } = pair(DEEP, {}, 0.7);
   until(s, [A, B], () => away(A));
-  assert.equal(A.turn.state.clicks, "unseen");
+  assert.equal(A.turn.state.clicks, "first");
   const m = B.app.visibleTargets[0];
   assert.ok(m);
   const a = A.press(m.x, m.y), b = B.press(m.x, m.y);
   assert.deepEqual(a, b);
   assert.equal(a.id, m.id);
   A.hold = B.hold = null;
-  // Wherever a drawn tag is, the answer is the unturned one.
-  for (const d of A.drawn) {
-    const x = d.cx, y = d.cy;
-    assert.deepEqual(A.press(x, y), B.press(x, y));
+  A.app.aimId = B.app.aimId = m.id;
+  assert.deepEqual(A.press(640, 700), { how: "field", id: m.id }, "open grass throws to the lit man");
+  A.hold = null;
+  for (const d of A.drawn.filter((d) => d.side)) {
+    assert.deepEqual(A.press(d.cx, d.cy), B.press(d.cx, d.cy), "edge cues stay out");
     A.hold = B.hold = null;
   }
+});
+
+test("a man picked with Tab keeps the click", () => {
+  const { s, A, B } = pair(DEEP, {}, 0.3);
+  until(s, [A, B], () => coming(A));
+  const t = apart(A);
+  for (const R of [A, B]) {
+    R.input.point(t.x, t.y, true, null);
+    do R.input.cycle(s, 1, 16 / 9); while (R.input.st.cycled === t.id);
+  }
+  assert.equal(A.press(t.x, t.y).id, A.input.st.cycled);
+  assert.equal(B.press(t.x, t.y).id, A.hold.id);
+});
+
+test("on a small turn the drawn tags alone take clicks", () => {
+  for (const o of [{ make: outAndBack(70), gun: true }, { make: outAndBack(80), level: "reduced" }, { make: outAndBack(40) }]) {
+    const { s, A } = pair(DEEP, o, 0.3);
+    if (o.gun) v.turnHost(A.c.view).play.stance = "gun";
+    let n = 0;
+    run(s, [A], 1.5, () => { if (A.turn.on && A.turn.phase.away) { assert.equal(A.turn.state.clicks, "drawn"); n++; } });
+    assert.ok(n > 30);
+  }
+  const { s, A } = pair(DEEP, { make: outAndBack(45) }, 0.3);
+  const empty = () => A.turn.on && A.app.visibleTargets.find((u) => A.turn.state.marks.every((m) => Math.hypot(m.x - u.x, m.y - u.y) > 200));
+  until(s, [A], () => !!apart(A) && !!empty());
+  const t = apart(A), u = empty();
+  A.app.aimId = t.id;
+  // Where the unseen board has a man is open grass now.
+  assert.deepEqual(A.press(u.x, u.y), { how: "field", id: t.id });
+  A.hold = null;
+  assert.deepEqual(A.press(t.x, t.y), { how: "tag", id: t.id });
+});
+
+test("a hold begun on a drawn tag survives the end of the turn", () => {
+  const { s, A } = pair(DEEP, {}, 0.3);
+  until(s, [A], () => coming(A));
+  const t = apart(A), x = t.x, y = t.y;
+  assert.equal(A.press(x, y).id, t.id);
+  const off = (dx) => v.shouldCancelHoldThrow({ downX: x, downY: y, x: x + dx, y, rect: A.turn.held(A.hold).getBoundingClientRect() });
+  let moved = 0;
+  run(s, [A], 1, () => {
+    assert.ok(!off(24), "a small drift keeps the hold");
+    const d = A.drawn.find((d) => d.id === t.id);
+    if (d) moved = Math.max(moved, Math.hypot(d.cx - x, d.cy - y));
+  });
+  assert.ok(!A.turn.on && moved > 100);
+  assert.ok(off(200), "dragging off still cancels");
+  assert.equal(A.turn.held({ id: t.id }), null, "any later hold reads the page");
 });
 
 test("near the end of the way home the drawn tags take clicks again", () => {
@@ -367,14 +436,15 @@ test("a sweeping tag starts no thumb hold, and a drag still turns the view", () 
   until(s, [A], () => A.turn.state.thumbs === "drawn");
   const P = A.turn.phase;
   assert.ok(P.back && P.far < TURN_TAGS.thumbTake && P.far > TURN_TAGS.take, `taps count again ${P.far / DEG}° from home`);
-  assert.equal(A.turn.state.clicks, "unseen");
+  assert.equal(A.turn.state.clicks, "first");
   assert.ok(A.turn.state.trail.length > 1);
   const d = A.drawn.find((t) => !t.side) || A.drawn[0];
+  const x = d.cx;
   assert.equal(A.press(d.cx, d.cy).id, d.id);
   run(s, [A], 0.1);
   assert.equal(v.turnHost(A.c.view).why, "throw");
-  const held = A.drawn.find((t) => t.id === d.id), r = A.turn.held(A.hold).getBoundingClientRect();
-  assert.ok(Math.abs(r.left + r.width / 2 - held.cx) < 0.5, "the hold follows the drawn tag");
+  const r = A.turn.held(A.hold).getBoundingClientRect();
+  assert.ok(Math.abs(r.left + r.width / 2 - x) < 0.5, "the hold is measured where it began");
 });
 
 test("a small glance leaves thumbs alone", () => {
@@ -413,6 +483,12 @@ test("a turn is foreseen, and a model that won't say is followed as it goes", ()
   assert.ok(Math.abs(F.peak - 150 * DEG) < 0.02 && Math.abs(F.T - 1.4) < 0.05 && F.end === 0);
   assert.ok(F.backAt > 0.65 && F.backAt < 1.1);
   assert.ok(Math.abs(foresee({ look: 0 }, spin(1)).end - 2 * Math.PI) < 1e-9);
+  // A spin that names its end only past 165°.
+  const late = () => { const m = spin(-1)(); return { begin: m.begin, step(i, o) { m.step(i, o); if (Math.abs(o.yaw) < 165 * DEG) o.home = 0; } }; };
+  assert.ok(Math.abs(foresee({ look: 0 }, late).end + 2 * Math.PI) < 1e-9);
+  const spun = pair(BOOT, { make: late });
+  until(spun.s, [spun.A], () => spun.A.turn.on && spun.A.turn.phase.gone > 90 * DEG);
+  assert.ok(spun.A.turn.phase.round && spun.A.turn.phase.far > 180 * DEG);
   assert.equal(foresee({ look: 0 }, () => ({ begin: () => true, step() {} })), null);
   assert.equal(foresee({ look: 0 }, () => { throw new Error("no"); }), null);
   const P = createPhase(null), h = { t: 0, off: 0, end: 0, speed: 0, pitch: 0, roll: 0, fov: 0, home: null, play: { fake: 0.75 } };
@@ -491,14 +567,14 @@ test("a man the board lets in just after the turn doesn't blink to an edge", () 
     assert.equal(A.drawn, A.tags.board.items);
     assert.equal(d.rec.e.style.pointerEvents, "");
 
-    // A press on him meanwhile is his, and the hold keeps to the drawn tag.
+    // A press on him meanwhile is his, and the hold keeps to where he was drawn.
     const two = pair(at, { make: outAndBack(160, way), ...o });
     until(two.s, [two.A], () => !!kept(two.A));
-    const e = kept(two.A);
+    const e = kept(two.A), at0 = e.cx;
     assert.equal(two.A.press(e.cx, e.cy).id, id);
     run(two.s, [two.A], 0.05);
     const r = two.A.turn.held(two.A.hold).getBoundingClientRect();
-    assert.ok(Math.abs(r.left + r.width / 2 - e.cx) < 0.5 && e.hold);
+    assert.ok(Math.abs(r.left + r.width / 2 - at0) < 0.5 && e.hold);
     // Clearing the tags lets go of him.
     two.A.frame.turn.end();
     assert.ok(!two.A.turn.takes && !two.A.frame.turn);
@@ -551,6 +627,7 @@ test("main.js wires the unseen board in", () => {
   const src = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(src, /turnTags\.hold\(cam, picture,[^\n]*\n\s*placeMarks\([^\n]*\n\s*turnTags\.release\(\)/);
   assert.match(src, /turnTags\.on \? turnTags\.under\(ev\)/);
+  assert.match(src, /turnTags\.held\(rec\) \|\| holdTargetEl\(rec\)/);
   assert.match(src, /turnTags\.press\(ev, pressTag, pressCanvas, true\)/);
   assert.match(src, /turnTags\.press\(ev, pressTag, pressCanvas, false\)/);
   assert.match(src, /turned: \(\) => headTurn\(view\)/);

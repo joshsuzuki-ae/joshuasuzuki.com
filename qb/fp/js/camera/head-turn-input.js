@@ -4,9 +4,13 @@
 // answers for those tags as the page's own would have, and sends a press to
 // whichever board has presses at that moment.
 //
-//   Mouse   While the head is away a click goes where it would have gone
-//           without the turn, so tags sweeping under the pointer can't take
-//           it. Near the end of the way home the drawn tags have it again.
+//   Mouse   Hover and steering read the unseen board. A click takes the
+//           receiver drawn under the pointer, tag or body, with the usual
+//           reach. With none there it does what it would have done without
+//           the turn, so open grass still throws to the lit man. A man
+//           picked with Tab comes first. On a small turn, and near the end
+//           of the way home, the drawn tags alone decide, save that open
+//           grass still throws to a lit man drawn past an edge.
 //   Thumb   While the head is away a touch on the field starts no throw. A
 //           thumb taps what it sees, and a touch meant to drag the view
 //           round would otherwise land on an unseen tag and cut the turn
@@ -14,7 +18,9 @@
 //           the head leaves taps work as ever, and once the field is back
 //           in view on the way home they go to the tags as drawn.
 //
-// A hold begun before the turn keeps the tag it began on.
+// A hold begun before the turn keeps the tag it began on. One begun on a
+// drawn tag is measured against where that tag was pressed, through the end
+// of the turn, so the head coming home can't pull the tag out from under it.
 
 const CHIP = ".fp-target[data-target-id]";
 const RADIUS = 6; // --ds-radius
@@ -87,7 +93,7 @@ export function createTurnInput(page, T) {
   const { app, input, els, root } = page;
   const stand = new Map();
   let inside = false;
-  let pinned = null; // { rec, drawn }: the board a hold was begun on
+  let pinned = null; // { rec, el }: a hold begun on a drawn tag, and where
   let origin = { left: 0, top: 0 };
 
   const measure = () => { origin = root.getBoundingClientRect(); return origin; };
@@ -148,6 +154,13 @@ export function createTurnInput(page, T) {
     return tagAt(list, ev.clientX - o.left, ev.clientY - o.top, { lights: T.lit, k: T.k, touch: T.touch, cycled: root.classList.contains("fp-cycled"), order: rankOf });
   };
 
+  // A fixed box standing in for the tag a hold was begun on.
+  const spot = (id) => {
+    const t = T.itemOf(id, true), o = measure();
+    const r = t ? boxOf(t, o.left, o.top) : boxOf({ cx: 0, cy: 0, w: 0, h: 0 });
+    return { isConnected: true, hidden: false, getBoundingClientRect: () => r };
+  };
+
   function run(fn, ev) {
     inside = true;
     try { return fn(ev); } finally { inside = false; }
@@ -162,16 +175,26 @@ export function createTurnInput(page, T) {
     // The tag the pointer last came to rest on is the unseen board's.
     if (chip && !T.marks.some((m) => m.id === chip && Math.hypot(m.x - input.st.x, m.y - input.st.y) < 60)) input.st.chip = null;
     const swapped = input.st.chip;
-    try { return run(fn, ev); } finally {
+    inside = "drawn";
+    try { return fn(ev); } finally {
+      inside = false;
       if (app.visibleTargets === T.marks) app.visibleTargets = marks;
       if (page.chips.trail === T.trail) page.chips.trail = trail;
       if (input.st.chip === swapped) input.st.chip = chip;
       const now = page.holding();
-      if (now && now !== was) pinned = { rec: now, drawn: true };
+      if (now && now !== was) pinned = { rec: now, el: spot(now.id) };
     }
   }
 
-  const drawnHold = (rec) => !!pinned && pinned.drawn && !!rec && (pinned.rec === rec || (rec.pointerId === undefined && rec.id === pinned.rec.id));
+  // Whether a receiver is drawn within reach of x, y.
+  function drawnNear(x, y) {
+    const marks = app.visibleTargets, chip = input.st.chip;
+    app.visibleTargets = T.marks;
+    input.st.chip = null;
+    try { return !!input.pointed(x, y); } finally { app.visibleTargets = marks; input.st.chip = chip; }
+  }
+
+  const drawnHold = (rec) => !!pinned && !!rec && pinned.rec === rec;
 
   return {
     elFor,
@@ -188,14 +211,21 @@ export function createTurnInput(page, T) {
     // The element a hold is measured against.
     held(rec) {
       if (!rec || !rec.id) return null;
-      if (inside === "drawn" || drawnHold(rec)) return elFor(rec.id, true);
-      return elFor(rec.id, false);
+      if (inside === "drawn") return elFor(rec.id, true);
+      if (drawnHold(rec)) return pinned.el;
+      return T.on ? elFor(rec.id, false) : null;
     },
     // Sends a press on. True when it has been dealt with here.
     press(ev, tag, field, fromTag) {
       if (inside) return false;
       const thumb = byThumb(ev);
-      const mode = thumb ? T.thumbs : T.clicks; // "unseen", "drawn" or "none"
+      let mode = thumb ? T.thumbs : T.clicks; // "unseen", "first" (drawn, else unseen), "drawn" or "none"
+      if (!thumb && mode !== "unseen") {
+        const o = measure(), x = ev.clientX - o.left, y = ev.clientY - o.top;
+        if (ev.button !== 0 || input.cycledAt(x, y)) mode = "unseen";
+        else if (find(T.drawn, ev) || drawnNear(x, y)) mode = "drawn";
+        else if (mode === "first" || (T.on && app.aimId && !T.marks.some((m) => m.id === app.aimId))) mode = "unseen";
+      }
       if (thumb) {
         const t = page.thumbs.get(ev.pointerId);
         if (mode === "none") {
@@ -206,10 +236,7 @@ export function createTurnInput(page, T) {
       }
       const drawn = mode === "drawn";
       const hit = find(drawn ? T.drawn : T.unseen, ev);
-      const go = (fn, e) => {
-        if (!drawn) return run(fn, e);
-        return onDrawn((x) => { inside = "drawn"; return fn(x); }, e);
-      };
+      const go = drawn ? onDrawn : run;
       if (hit) go(tag, sent(ev, elFor(hit.id, drawn)));
       else {
         if (thumb) { const t = page.thumbs.get(ev.pointerId); if (t) t.field = true; }
