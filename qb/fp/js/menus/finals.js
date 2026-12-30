@@ -90,21 +90,12 @@ export function snapDetail(x) {
     let key = "";
     const tag = (v) => v && v.text && !tags.some((t) => t.text === v.text) && tags.push({ text: v.text, tone: v.tone || "" });
     const note = (n) => str(n) && !notes.includes(n) && notes.push(n);
-    // The result card leaves out a verdict its own wording of the reason
-    // gives. The row here shows the reason as written, so faults come back.
-    const k = g.checks || {};
-    if (str(g.why) && (k.timing || k.decision)) {
-      const bare = breakdownOf(s, { ...entry, grade: { ...entry.grade, why: "-" } }).sections;
-      const said = sections.some((sec) => sec.verdict && /read$|^Best left$/.test(sec.verdict.text));
-      for (const v of bare.flatMap((sec) => [sec.verdict, sec.timing])) {
-        if (v && (v.tone === "warn" || v.tone === "bad") && !(said && v.text === "Worse read")) tag(v);
-      }
-    }
     for (const sec of sections) {
       tag(sec.verdict);
       tag(sec.timing);
       if (sec.schedule) tag({ text: sec.schedule, tone: "good" });
       for (const st of list(sec.stats)) facts.push(st);
+      note(sec.why);
       note(sec.basis);
       if (sec.id === "reads") {
         const lead = sec.rows.find((r) => r.lead);
@@ -149,7 +140,6 @@ export function snapCards(f, game = null) {
       left: ceiling === null ? null : ceiling - play,
       full: ceiling !== null && play >= ceiling,
       yards: num(r.yards) || 0,
-      first: !!(x && x.firstDown && !r.td),
       where,
       // (A resumed snap keeps its reason here alone.)
       why: tidy(row.why) || "",
@@ -363,7 +353,7 @@ function snapView(c, i, toggle) {
   const kids = [
     h("span", { class: "dsum-chip" }, h("small", {}, h("span", { class: "qm-sr", text: "Snap " }), String(c.n)), h("b", { text: c.grade })),
     h("span", { class: "dsum-play" }, h("b", { text: c.play }), call ? h("span", { class: "dsum-call", "data-call": c.call }, icon(call[1]), call[0]) : null, span("dsum-cov", [c.coverage ? `vs ${c.coverage}` : "", c.why ? "" : c.where].filter(Boolean).join(" · "))),
-    h("span", { class: "dsum-out" }, h("b", { text: c.outcome }), span("", c.first ? "First down" : TIER_LABEL[c.tier] || c.label, { "data-first": c.first ? "" : null })),
+    h("span", { class: "dsum-out" }, h("b", { text: c.outcome }), span("", c.label || TIER_LABEL[c.tier])),
     c.why ? span("dsum-why", c.why) : null,
     c.value === null ? null : h("span", { class: "dsum-scale-row" }, meter(c), worth(c)),
     c.more ? icon("down", "dsum-caret") : null,
