@@ -28,7 +28,7 @@ export function endState(s, f) {
 
 // Runs `run` with the players themselves on frame `f`, for code that holds
 // on to them, and puts them back.
-function onFrame(s, f, run) {
+export function onFrame(s, f, run) {
   const all = [...s.offense, ...s.defense], b = s.ball, o = all.length * SLOTS;
   const kept = all.map((p) => KEYS.map((k) => [has(p, k), p[k]]));
   const ball = ["x", "y", "z"].map((k) => [has(b, k), b[k]]);
@@ -43,12 +43,39 @@ function onFrame(s, f, run) {
   }
 }
 
+// The frame showing this play's fall on the All-22 hold
+// (anim/aftermath.js), or null.
+export function shownFall(core, s) {
+  const f = core && core.drawn;
+  return f && f.pacedFall && f.state && f.state.offense === s.offense ? f : null;
+}
+
+// The view the animation core last gave its contact slot (anim/core.js),
+// given again without a cut so that playback keeps its blends.
+export function shownView(core, d, f) {
+  const men = new Set(d.men || []);
+  return {
+    state: d.play, live: f.state, frame: f, ctx: d.ctx, holder: d.holder, dt: 0, cut: false, scale: f.scale || 1, list: d.men || [],
+    deadFor: d.ctx.deadFor, replay: true, tape: d.tape || null, rewound: false,
+    get: (id) => { const m = core.men && core.men.get(id); return m && men.has(m) && !(m.intent && m.intent.eyes) ? m : null; },
+  };
+}
+
+// Finishes the recording while that fall is on screen.
+function finishShown(core, d, s) {
+  const f = shownFall(core, s);
+  if (!f || !f.contactReplay || !d || !d.ctx) return false;
+  const { frame, ...view } = shownView(core, d, f);
+  core.contact.update(view);
+  return true;
+}
+
 // The fall contact animation recorded for this play, if there is one.
 export function fallOf(world, s, f) {
   if (!world) return null;
   try {
     const pl = world.parts && world.parts.players;
-    if (pl && pl.core) return readFall(pl.core, s, pl.frame, { need: SPAN, place: (run) => onFrame(s, f, run) });
+    if (pl && pl.core) return readFall(pl.core, s, pl.frame, { need: SPAN, place: (run) => onFrame(s, f, run), finish: () => finishShown(pl.core, pl.frame, s) });
     // A stand-in world that only answers `fall`.
     return !world.parts && typeof world.fall === "function" ? world.fall(s, 1) || null : null;
   } catch (err) {

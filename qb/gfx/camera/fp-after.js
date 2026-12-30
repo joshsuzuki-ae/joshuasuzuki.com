@@ -2,6 +2,7 @@
 // and the seconds it may run on past the end of the tape while the hit or
 // the catch plays out. fp-replay.js calls these in order.
 import { castOf, driftOf, fallOf, SPAN } from "./fp-after-drift.js";
+import { waitForFall } from "./fp-after-fall.js";
 import { BODY, clamp, lerp, smooth, wrap, postBlocks } from "./geom.js";
 
 export const TAIL = 1.2; // seconds shown past the whistle
@@ -38,6 +39,12 @@ function runsOn(s, frames) {
 export function afterOptions(world, s, frames, { calm }) {
   if (runsOn(s, frames)) asked.set(frames[0], world || null);
   return {};
+}
+
+// Holds the build back while the fall is still being recorded: (ms) =>
+// whether to wait this frame, or null.
+export function afterWait(world, s, frames, o) {
+  return runsOn(s, frames) ? waitForFall(world, s, frames, o) : null;
 }
 
 function ending(tape, A) {

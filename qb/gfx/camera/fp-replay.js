@@ -18,7 +18,7 @@
 // of the picture, so opening a panel moves the framing and keeps the shots.
 import { replayJob, readTape } from "./replay.js";
 import { forwardEdit, candidates, lean, CROWD } from "./fp-edit.js";
-import { afterOptions, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
+import { afterOptions, afterWait, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
 import { stageFor } from "./venue.js";
 import { operate, samples, bodyOf, steadyLens } from "./fp-edit-frame.js";
 import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, blur, postBlocks } from "./geom.js";
@@ -340,7 +340,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     out.fov = fovOf(Math.exp(lerp(Math.log(tanHalf(a.fov)), Math.log(tanHalf(b.fov)), w)));
     return out;
   };
-  let now = null;
+  let now = null, wait = null;
 
   return {
     get ready() { return !!replay; },
@@ -354,7 +354,8 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     work(ms, sh = { aspect: 16 / 9, under: 0.2, over: 0.08 }) {
       if (replay || failed) return;
       try {
-        if (!work) { work = build(sh); return; }
+        if (!work) { work = build(sh); wait = afterWait(world, s, frames, { calm, clock }); return; }
+        if (wait) { if (wait(ms)) return; wait = null; }
         const t0 = clock();
         // The count holds where the clock stands still.
         for (let n = 0, most = Math.max(2, Math.round(ms * 6)); n < most; n++) {

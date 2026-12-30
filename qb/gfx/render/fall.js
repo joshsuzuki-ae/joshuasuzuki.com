@@ -54,13 +54,17 @@ function bodyOf(P) {
 // is carried through only once that frame is a replay of this play, with
 // `place(run)` putting the players where the whistle found them; until
 // then, and when the whistle was never shown live, the answer is null.
-export function readFall(core, s, shown, { need = 1.6, place = (run) => run() } = {}) {
+// While the replay plays the fall out on its opening hold, `finish()`
+// carries it through and says whether it could.
+export function readFall(core, s, shown, { need = 1.6, place = (run) => run(), finish = null } = {}) {
   const slot = core && core.contact, rec = slot && slot.recording;
   if (!rec || typeof rec.at !== "function" || s.phase !== "dead") return null;
   if (!shown || !shown.play || shown.play.offense !== s.offense) return null;
   if (rec.deadAt === null || rec.deadAt === undefined || Math.abs(rec.deadAt - s.t) > 0.1) return null;
   try {
-    if (rec.end < s.t + need) {
+    if (rec.end < s.t + need && finish && core.drawn && core.drawn.pacedFall) {
+      if (!shown.ctx || !place(finish)) return null;
+    } else if (rec.end < s.t + need) {
       if (!shown.ctx || !shown.ctx.replay) return null;
       const view = { state: s, live: s, dt: 0, scale: rec.scale || 1, cut: true, replay: true, deadFor: 0.02, get: () => null };
       place(() => slot.update(view));
