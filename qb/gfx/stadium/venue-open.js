@@ -245,7 +245,7 @@ export function* build(S, v) {
   hangBanks(S, BANK_D, (b) => over(b) - 4.4, { up: (b) => over(b) + 0.2, w: 13, h: 3.6, body: IRON });
 
   yield;
-  vista(S, v);
+  yield* vista(S, v);
   return { top: 52, depth: 66 };
 }
 
@@ -776,10 +776,10 @@ function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, co
   return pos;
 }
 
-function vista(S, v) {
+function* vista(S, v) {
   const kind = v.scenery || sceneryKind, flip = v.variant ? -1 : 1;
   if (v.water) riverView(S, kind, flip);
-  else if (kind === "peaks") mountainView(S, flip);
+  else if (kind === "peaks") yield* mountainView(S, flip);
   else countryView(S, kind, flip);
 }
 
@@ -808,27 +808,30 @@ const wooded = (a, b, air = 0) => (p) => {
   return mix3(k3(mix3(a, b, smooth(0.42, 0.62, q)), 0.75 + 0.5 * q2), AIR, air);
 };
 
-function mountainRanges(S, flip, { r0 = 0, k = 1 } = {}) {
+function* mountainRanges(S, flip, { r0 = 0, k = 1 } = {}) {
   const G = S.far;
   const pk = (list) => list.map(([a, h, w]) => [a * flip, h, w]);
   // The farthest, bluest wall.
   massif(G, { a0: -100, a1: 100, r: 680 + r0 * 0.6, depth: 200, h: 215 * k, seed: 3, ni: 150, nj: 12, facet: 0.4, saddle: 0.55, o: null, lift: 0.2,
     peaks: pk([[-80, 0.7, 16], [-55, 0.85, 14], [-34, 0.95, 12], [-13, 0.85, 11], [2, 0.9, 12], [14, 0.95, 10], [36, 1.0, 13], [60, 0.8, 14], [85, 0.7, 14]]),
     col: alpine({ rock: [0.12, 0.14, 0.2], wood: [0.05, 0.07, 0.1], snowAt: 0.55, treeAt: 0.3, kind: K.hill, leaf: K.hill, ice: K.hill }) });
+  yield;
   // The main range, its two great summits either side of the board.
   massif(G, { a0: -105, a1: 105, r: 520 + r0, depth: 190, h: 160 * k, seed: 8, ni: 210, nj: 22, saddle: 0.45, slope: 1.2,
     peaks: pk([[-85, 0.6, 14], [-62, 0.75, 13], [-41, 0.78, 11], [-24, 1.08, 12], [-11, 0.62, 9], [2, 0.66, 10], [12, 0.6, 8], [24.5, 1.18, 12], [41, 0.82, 11], [62, 0.85, 14], [86, 0.65, 14]]),
     col: alpine({ rock: [0.14, 0.125, 0.12], wood: [0.03, 0.055, 0.035], snowAt: 0.64, treeAt: 0.38, air: 0.1 }) });
+  yield;
   // A nearer, lower ridge of red rock over forest.
   return massif(G, { a0: -110, a1: 110, r: 380 + r0, depth: 130, h: 82 * k, seed: 5, ni: 170, nj: 12, saddle: 0.5, slope: 1.0,
     peaks: pk([[-80, 0.8, 16], [-52, 1.0, 14], [-33, 0.95, 11], [-17, 0.7, 9], [-5, 0.55, 10], [7, 0.6, 10], [16, 0.7, 8], [34, 1.0, 12], [58, 0.9, 14], [82, 0.8, 16]]),
     col: alpine({ rock: [0.22, 0.13, 0.09], wood: [0.035, 0.07, 0.03], meadow: [0.12, 0.12, 0.05], treeAt: 0.7, air: 0.03 }) });
 }
 
-function mountainView(S, flip) {
+function* mountainView(S, flip) {
   const G = S.far, rnd = S.rnd;
   S.ground([0.08, 0.1, 0.045]);
-  const fore = mountainRanges(S, flip);
+  const fore = yield* mountainRanges(S, flip);
+  yield;
   // Near foothills with meadows and stands of pine.
   const near = range(G, { a0: -120, a1: 120, r: 270, depth: 120, h: 30, seed: 12, ni: 120, nj: 8, base: 0.6, rough: 0.6, kind: K.hedge, tex: 0.25, o: MATTE,
     peaks: [[-40 * flip, 1.2, 22], [36 * flip, 1.1, 20], [4 * flip, 0.8, 14], [80, 1, 20], [-80, 1, 20]],
@@ -839,6 +842,7 @@ function mountainView(S, flip) {
     const gold = fbm(p[0] / 30 + 9, p[1] / 30, 2) > 0.66;
     farTree(G, add(p, DOWN, 1.2), 6 + rnd() * 5, gold ? AUTUMN[i % 3] : k3(PINE[i % 3], 0.8 + rnd() * 0.5), !gold, 5);
   }
+  yield;
   for (let i = 0; i < 350; i++) {
     const a = (rnd() - 0.5) * 90, p = fore(a, 0.06 + rnd() * 0.35);
     if (p[2] > 45) continue;
@@ -1152,7 +1156,8 @@ function riverView(S, kind, flip) {
     range(G, { a0: -100, a1: 100, r: 860, depth: 180, h: 110, seed: 4, ni: 80, nj: 6, base: 0.7, rough: 0.4, col: wooded([0.07, 0.1, 0.06], [0.12, 0.12, 0.08]) });
     S.skyline(-PI / 2, 420, { n: 14, spread: 0.9, h: 70 });
   } else if (kind === "peaks") {
-    mountainRanges(S, flip, { r0: 220, k: 1.35 });
+    const it = mountainRanges(S, flip, { r0: 220, k: 1.35 });
+    while (!it.next().done);
     for (let i = 0; i < 200; i++) { const x = (rnd() - 0.5) * 900, dd = 50 + rnd() * 200; farTree(G, onFar(x, dd), 12 + rnd() * 10, PINE[i % 3], true, 5); }
   } else {
     const palm = kind === "palms";
