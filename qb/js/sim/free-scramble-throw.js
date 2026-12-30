@@ -107,8 +107,6 @@ export const THROW = {
   stand: 0.6,
   // Yards short of his drop's depth from which abandoning it costs on an early sack.
   short: 1.5,
-  // Yards within that depth at which a sack is at the drop's depth anyway.
-  shortNear: 1,
   // What leaving a clean pocket, cutting the drop short, running into a
   // rusher, drifting and circling cost.
   fault: 0.5,
@@ -475,17 +473,13 @@ export function commitment(state) {
 // When he abandoned his drop well short of its depth, and how short:
 // { t, short } from state.free.abandoned, or null. Read as it stands, since
 // a breakout he lets go of may go back to the drop. Null too when the rush
-// made him break out, or when he is about as deep as the drop now.
+// made him break out. Backing up to that depth afterwards doesn't undo it.
 export function cutShort(state) {
   const f = state.free;
   const a = f && f.abandoned;
   if (!a || !Number.isFinite(a.t) || !Number.isFinite(a.short) || a.short < THROW.short) return null;
   const m = f.footwork;
-  if (m && m.out) {
-    if (pressed(m.outAt)) return null;
-    const rest = f.body && f.body.rest;
-    if (rest && state.qb.y - rest.y <= THROW.shortNear) return null;
-  }
+  if (m && m.out && pressed(m.outAt)) return null;
   // (The assisted choice breaks out a moment after it is made.)
   if (Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;
   return { t: a.t, short: a.short };

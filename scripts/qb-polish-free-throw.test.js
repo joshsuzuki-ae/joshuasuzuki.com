@@ -794,7 +794,7 @@ test("a sack after cutting the drop short is his", () => {
   const broke = (at) => (s, m) => Object.assign(m, { out: true, outAt: at(s) });
   assert.equal(cut({ t: 0.4, short: 3 }, (s, m) => (broke(() => CLEAN(0.4))(s, m), (m.dodge = RUSHED(s, 0.45)))).why, FEET_WORDS.short(3));
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => outside(s, RUSHED(s, 0.45))).why, FEET_WORDS.short(3));
-  // Pressure that made him break out does, and so does reaching the depth anyway.
+  // Pressure that made him break out does. Reaching the depth afterwards doesn't.
   assert.equal(cut({ t: 0.4, short: 3 }, broke((s) => RUSHED(s, 0.4))).play, 0);
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => ((s.decidedAt = 0.3), outside(s, RUSHED(s, 0.3)))).play, 0);
   sack((s, m) => {
@@ -803,11 +803,8 @@ test("a sack after cutting the drop short is his", () => {
     const was = s.free.body.rest;
     s.free.body.rest = { x: s.qb.x, y: s.qb.y - 0.5 };
     const near = cutShort(s);
-    s.free.body.rest = { x: s.qb.x, y: s.qb.y - 2 };
-    const far = cutShort(s);
     s.free.body.rest = was;
-    assert.equal(near, null);
-    assert.ok(far);
+    assert.ok(near);
   });
   // Other charges stand, and a hold is still a hold.
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => outside(s, CLEAN(0.45))).why, FEET_WORDS.leftSack);
