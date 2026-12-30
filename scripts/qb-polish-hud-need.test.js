@@ -24,7 +24,7 @@ function* sweep() {
       for (let margin = -30; margin <= 14; margin++) scores.push([40 + margin, 40]);
       scores.push([sit.start.us, sit.start.them]);
     }
-    for (const clock of [60, 280, 500, 800]) {
+    for (const clock of [sit.start.clock, 60, 280, 500, 800]) {
       for (const [us, them] of scores) {
         for (const [pendingTry, two] of [[null, false], [{}, false], [{}, true]]) {
           Object.assign(s, { us, them, clock, pendingTry });
