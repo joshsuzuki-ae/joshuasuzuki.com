@@ -98,6 +98,27 @@ export function loadBallLook(opts) {
   return loading.then((d) => ({ ...d, aniso }));
 }
 
+// Floodlit snow is as bright as snow by day, and a camera above the play
+// sees the ball against it. There the ball and its trail go deep leather;
+// from eye level, against stands and sky, they keep their light edge.
+const OVER_SNOW = {
+  from: 4.5, over: 3.5, // camera height in yards where it starts, and how far it takes
+  keep: [0.5, 0.36, 0.3], // share of the ball's light kept
+  most: 0.16, // and the most it may give off, as a share of the light around it
+  lift: 0.3, rim: 0.04, marks: 0.06,
+  core: [0.14, 0.05, 0.025], body: 0.5, gain: 1.55,
+  trail: { width: 0.95, tail: 0.45, paleFar: 0, coreFar: 1, soft: [0.2, 1], fall: 1.1, endOn: 0.4 },
+};
+const glf = (v) => v.toFixed(4);
+const OVER_POST = /* glsl */ `
+if (uFbOver > 0.0) {
+  vec3 fbDeep = outgoingLight * vec3(${OVER_SNOW.keep.map(glf).join(", ")});
+  float fbMost = max(dot(uFbLevel, vec3(0.3333)) * ${glf(OVER_SNOW.most)}, 1e-4);
+  float fbL = dot(fbDeep, vec3(0.2126, 0.7152, 0.0722)) / fbMost;
+  fbDeep /= sqrt(1.0 + fbL * fbL);
+  outgoingLight = mix(outgoingLight, fbDeep, uFbOver);
+}`;
+
 // light: the renderer's light (std, shade, U, glsl, look, version?).
 // wx: weatherInputs(light). aniso: texture anisotropy.
 // stripes: half-round stripes over the two panels beside the laces, which
@@ -116,7 +137,7 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
   const L = lightAround(light, wx);
   const glow = num(wx.ball, 1), snow = num(wx.snow), night = num(wx.night), wet = num(wx.wet);
   // Over snow the ball reads by being dark.
-  const snowy = snow > 0, daySnow = snowy && night < 0.5;
+  const snowy = snow > 0, daySnow = snowy && night < 0.5, litSnow = snowy && !daySnow;
 
   const U = {
     tFbGrain: { value: grain },
@@ -130,7 +151,8 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     uFbGlow: { value: new THREE.Vector3(...L.glow) },
     uFbHand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
   };
-  const rimK = U.uFbLook.value.z;
+  const rimK = U.uFbLook.value.z, liftK = U.uFbLook.value.y, markK = U.uFbFar.value.y;
+  if (litSnow) U.uFbOver = { value: 0 };
   const rig = rigOf(light);
   const rigged = rig ? `\n#define FB_RIG\n#define FB_KEY ${(rig.given === false ? 1 : role(rig.key)).toFixed(4)}\n` : "";
   const flood = typeof wx.stdLight === "function" ? wx.stdLight({ player: true, gloss: 0.6 }) : "";
@@ -139,9 +161,10 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     gloss: 0.6, occ: "gxAo", fill: 0.7, rim: 0.6, wrap: 0.5, cloth: "0.35",
     uniforms: { ...U, ...(wx.uniforms || {}) },
     vPars: V_PARS, vMain: V_MAIN,
-    fPars: (wx.glsl || "") + rigged + F_PARS,
+    fPars: (wx.glsl || "") + rigged + F_PARS + (litSnow ? "\nuniform float uFbOver;\n" : ""),
     color: COLOR, surface: SURFACE, normal: NORMAL,
     light: `${flood}\n${LIGHT}`,
+    ...(litSnow ? { post: OVER_POST } : {}),
   });
   mat.userData.weather = "own";
 
@@ -196,6 +219,10 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
 
   const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
   let quality = 0, eye = null;
+  // 0..1 how far this frame's ball goes dark over floodlit snow.
+  let overSnow = 0;
+  const lean = (a, b) => a + (b - a) * overSnow;
+  const deepCore = OVER_SNOW.core.map((v, i) => v * L.level[i]);
   // Help asked for and help given on the last frame, and where that was.
   let asked = 0, given = 0;
   const was = [0, 0, 0];
@@ -255,6 +282,17 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
       const help = Math.max(want, cam ? 0.4 * (1 - smooth((share - 0.03) / 0.05)) : 0) * small * (1 - eyes);
       const cue = want * (1 - smooth((share - 0.045) / 0.08)) * (1 - eyes);
       const mark = stripes === true ? 1 : stripes === false ? 0 : cue;
+      if (litSnow) {
+        // Kicks tune their own look and cross the stands.
+        const up = cam ? num(cam.position.z) : 0;
+        // A ball above the camera is seen against the stands or the sky.
+        const high = cam && !tune ? smooth((up - OVER_SNOW.from) / OVER_SNOW.over) * smooth((up - at[2] + 1) / 3) : 0;
+        overSnow = high * (1 - eyes);
+        U.uFbOver.value = overSnow * Math.max(cue, help);
+        U.uFbLook.value.y = lean(liftK, OVER_SNOW.lift);
+        U.uFbLook.value.z = lean(U.uFbLook.value.z, OVER_SNOW.rim);
+        U.uFbFar.value.y = lean(markK, OVER_SNOW.marks);
+      }
 
       // Past a certain size on screen, or while it spins, the raised laces
       // give way to their painted stand-in.
@@ -295,7 +333,9 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
         blur.show({
           at: (k) => { const b = back * (1 - k); return [at[0] - d[0] * b, at[1] - d[1] * b, at[2] - d[2] * b]; },
           size, camera: cam, alpha: 0.5 * smooth(run / (size * 0.3)), close: 0.8, width: 0.6, tail: 0.6, least: 0.1,
+          ...(overSnow > 0 ? { paleFar: lean(1, 0) } : {}),
         });
+        if (overSnow > 0) blur.mesh.material.uniforms.uBody.value.multiplyScalar(lean(1, OVER_SNOW.body));
       }
     },
     // Called after show(), only while a trail is wanted.
@@ -305,6 +345,21 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     //   fields or goes on to the smear (look-trail.js).
     trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff, tune = null }) {
       const gain = tune ? clamp(num(tune.gain, 1), 0, 3) : 1;
+      if (overSnow > 0 && !tune) {
+        const T = OVER_SNOW.trail;
+        const on = trail.show({
+          ...TRAIL, width: lean(TRAIL.width, T.width), tail: lean(TRAIL.tail, T.tail), paleFar: lean(TRAIL.paleFar, T.paleFar),
+          coreFar: lean(TRAIL.coreFar, T.coreFar), soft: [lean(TRAIL.soft[0], T.soft[0]), T.soft[1]], fall: lean(1.8, T.fall), endOn: lean(0, T.endOn),
+          at, size, camera, alpha: strengthK * lean(1, OVER_SNOW.gain) * clamp(num(strength, 1)), tint,
+        });
+        if (on) {
+          const S = trail.mesh.material.uniforms, c = S.uCore.value;
+          c.set(lean(c.x, deepCore[0]), lean(c.y, deepCore[1]), lean(c.z, deepCore[2]), c.w);
+          S.uBody.value.multiplyScalar(lean(1, OVER_SNOW.body));
+          blur.hide();
+        }
+        return on;
+      }
       const on = trail.show({ ...TRAIL, ...tune, at, size, camera, alpha: strengthK * gain * clamp(num(strength, 1)), tint });
       if (on) blur.hide();
       return on;

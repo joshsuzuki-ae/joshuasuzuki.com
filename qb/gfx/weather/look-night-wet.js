@@ -66,9 +66,9 @@ const NIGHT_SNOW = {
   night: true, yaw: 212 * DEG, elev: 42 * DEG,
   // Less direct light on the snow and a wider exposure, so what the snow
   // throws back fills the bowl while the field keeps its detail.
-  sunColor: [1, 0.98, 0.955], sun: 2.5, shadow: 0.85, onPlayers: 0.76, lift: 0.06,
+  sunColor: [1, 0.98, 0.955], sun: 2.5, shadow: 0.85, onPlayers: 0.9, lift: 0.06,
   banks: [1.22, 0.85, 0.85], bankShadow: 1, pool: 0.55,
-  env: 1.1, exposure: 0.82, fill: 0.45, rim: 1.3,
+  env: 1.1, exposure: 0.82, fill: 0.45, rim: 1.5,
   skyAvg: [0.16, 0.175, 0.21], probeFill: [0.12, 0.135, 0.17], bounce: [0.65, 0.67, 0.72],
   skyLook: {
     pic: "storm", lift: 0.26, bias: -0.2, contrast: 0.95, cloud: 0.9, relief: 0.7, clear: 0.3,
