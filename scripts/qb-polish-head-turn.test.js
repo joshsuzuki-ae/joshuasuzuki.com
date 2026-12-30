@@ -184,7 +184,7 @@ test("an early throw and a scramble in play bring the head home", () => {
       v.updateView(c.view, s, see(c.ctx, s), DT);
       const t = v.headTurn(c.view);
       if (t && t.cut) cut = t.cut;
-      if (s.t > 1.6) assert.equal(t, undefined);
+      if (s.t > 1.8) assert.equal(t, undefined);
     }
     assert.ok(cut === "throw" || cut === "move", cut);
   }

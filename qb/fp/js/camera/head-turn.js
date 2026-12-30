@@ -32,11 +32,11 @@ export const TURN_LIMITS = Object.freeze({ pitch: 0.3, roll: 0.06, fov: 0.12 });
 // Coming home early: the least and most seconds, and the mean speed aimed
 // for (radians a second).
 export const HURRY = Object.freeze({
-  throw: Object.freeze({ least: 0.22, most: 0.42, speed: 420 * DEG }),
-  move: Object.freeze({ least: 0.25, most: 0.5, speed: 330 * DEG }),
-  choose: Object.freeze({ least: 0.25, most: 0.45, speed: 360 * DEG }),
-  down: Object.freeze({ least: 0.3, most: 0.55, speed: 300 * DEG }),
-  off: Object.freeze({ least: 0.25, most: 0.5, speed: 330 * DEG }),
+  throw: Object.freeze({ least: 0.22, most: 0.6, speed: 320 * DEG }),
+  move: Object.freeze({ least: 0.25, most: 0.65, speed: 290 * DEG }),
+  choose: Object.freeze({ least: 0.25, most: 0.6, speed: 300 * DEG }),
+  down: Object.freeze({ least: 0.3, most: 0.65, speed: 280 * DEG }),
+  off: Object.freeze({ least: 0.25, most: 0.65, speed: 290 * DEG }),
 });
 const LATE = 0.2; // seconds after the snap past which no turn begins
 const TAU = Math.PI * 2;
