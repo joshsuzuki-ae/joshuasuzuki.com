@@ -675,7 +675,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (f.handover) (handover ||= createHandover())(list, F, dt);
     const seenFrom = f.eyes ?? null, from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
-    keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut);
+    keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut, view, F.lens);
     for (const m of list) info.set(m.id, report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
