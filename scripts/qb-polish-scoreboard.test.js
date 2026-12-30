@@ -10,6 +10,8 @@ import { createScoreboard } from "../qb/fp/js/scoreboard/index.js";
 import { applyPlay } from "../qb/js/sim/series.js";
 import { resolveTheme, teamByCode, TEAMS } from "../qb/js/render/teams.js";
 import { situationScorebug, updateSituationClockHud } from "../qb/js/ui/situations-ui.js";
+import { situationLine } from "../qb/js/ui/panels.js";
+import { dailySpot } from "../qb/fp/js/scoreboard/spot.js";
 import { h } from "../qb/js/ui/dom.js";
 import { FakeEl, ID, gameOf, themeOf, appOf } from "./qb-scoreboard/dom.mjs";
 
@@ -250,4 +252,51 @@ test("main.js hands the scoreboard its parts", () => {
   assert.match(main, /function enterSideline\([^]*?flow\.stopReplay\(\);\s*flow\.stopLoopReplay\(\);[^]*?app\.sideline = /);
   assert.match(main, /scoreboard\.place\(picture, clearOf, hudScale\)/);
   assert.match(main, /ui\.dirty && scoreboard\.stale\(app\)/);
+});
+
+test("a Daily spot reads in the score bug as it does on the board", () => {
+  for (let los = 1; los < 100; los += 0.5) {
+    const { spot } = situationLine({ down: 1, togo: 10, los }, { mode: "daily" });
+    const [cell] = dress([h("span", { text: spot })], { mode: "daily" });
+    assert.equal(cell.textContent, dailySpot(los), spot);
+  }
+  assert.equal(dress([h("span", { text: "Your 24" })], { mode: "daily" })[0].textContent, "OWN 24");
+  const g = gameOf(ID, { los: 24 });
+  assert.equal(dress(situationScorebug(g), g)[4].textContent, "OWN 24");
+});
+
+test("the clock keeps its room through the quarter it began long in", () => {
+  const mark = (g) => dress(situationScorebug(g), g)[2].getAttribute("data-sb");
+  const g = gameOf(ID, { quarter: 4, clock: 605 });
+  assert.equal(mark(g), "clock-long");
+  g.sitGame.series.clock = 590;
+  assert.equal(mark(g), "clock-long");
+  const q3 = gameOf(ID, { quarter: 3, clock: 30 });
+  assert.equal(mark(q3), "clock");
+  Object.assign(q3.sitGame.series, { quarter: 4, clock: 500 });
+  assert.equal(mark(q3), "clock-long");
+});
+
+test("the play clock goes away while a spike or kneel is played", () => {
+  const el = () => new FakeEl("div");
+  const app = appOf(), clock = el();
+  const sb = createScoreboard({ app, stage: el(), bar: el(), bug: el(), clock, banner: el(), card: el() });
+  const parts = () => [h("span", { class: "playclock", "data-playclock": "", text: "25" })];
+  assert.equal(sb.showClock(parts()), 1);
+  app.sitSnap = { kind: "spike", t: 0 };
+  assert.equal(sb.showClock(parts()), 0);
+  assert.equal(clock.children.length, 0);
+  sb.tickClock();
+  app.sitSnap = null;
+  assert.equal(sb.showClock(parts()), 1);
+  assert.match(read("qb/fp/js/main.js"), /hudTr\.hidden = !scoreboard\.showClock\(right\)/);
+});
+
+test("the down's cell has room for goal to go on one row", () => {
+  const css = read("qb/fp/scoreboard.css");
+  const room = [...css.matchAll(/\[data-sb="down"\] \{\s*min-width: calc\(([\d.]+)em/g)].map((m) => +m[1]);
+  assert.equal(room.length, 2);
+  // ("2nd & Goal" measures 4.63em in full and 4.53em tight.)
+  assert.ok(room[0] >= 4.64 && room[1] >= 4.54, room.join());
+  assert.ok(!/is-situation\) [^{]*data-sb="spot"/.test(css), "the Daily's spot takes the same room");
 });

@@ -25,6 +25,7 @@
 .fp .fp-topbar .clockbug {
   --sb-face: "Scoreboard Figures", var(--ds-font-display);
   --sb-pad: 11px;
+  --sb-dd-pad: 8px;
   height: var(--ds-control-sm);
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius);
@@ -146,10 +147,12 @@
 /* ------------------------------------------------------------ down and spot */
 /* The band the stadium's board gives the down, in the same gold. */
 .fp .fp-topbar .scorebug > .dd {
+  padding: 0 var(--sb-dd-pad);
   border-right: 0;
   background: var(--ds-accent);
   color: var(--ds-accent-ink);
   font-weight: 800;
+  letter-spacing: 0.02em;
 }
 
 .fp .fp-topbar .scorebug > .dd[data-tone="good"] {
@@ -170,7 +173,8 @@
   color: var(--ds-text-muted);
 }
 
-/* Room for the widest thing each cell says, so the bug keeps its size. */
+/* Room for the widest thing each cell says while a drive goes on ("2nd &
+   Goal", "OWN 44"), so the bug keeps its size. */
 .fp .fp-topbar .scorebug [data-sb="clock"] {
   min-width: calc(3.54em + 2 * var(--sb-pad));
 }
@@ -180,15 +184,11 @@
 }
 
 .fp .fp-topbar .scorebug [data-sb="down"] {
-  min-width: calc(3.94em + 2 * var(--sb-pad));
+  min-width: calc(4.66em + 2 * var(--sb-dd-pad));
 }
 
 .fp .fp-topbar .scorebug [data-sb="spot"] {
   min-width: calc(3.14em + 2 * var(--sb-pad));
-}
-
-.fp .fp-stage:not(.is-situation) .fp-topbar .scorebug [data-sb="spot"] {
-  min-width: calc(3.64em + 2 * var(--sb-pad));
 }
 
 /* ------------------------------------------------------------ play clock and menu */
@@ -239,6 +239,7 @@
   .fp .fp-topbar .scorebug,
   .fp .fp-topbar .clockbug {
     --sb-pad: 8px;
+    --sb-dd-pad: 7px;
   }
 
   .fp .fp-topbar .fp-top-right {
@@ -265,6 +266,7 @@
 /* Tighter first, then on two rows. */
 .fp .fp-topbar .scorebug[data-fit] {
   --sb-pad: 5px;
+  --sb-dd-pad: 5px;
   font-size: var(--ds-text-sm);
   letter-spacing: 0.01em;
 }
@@ -279,7 +281,7 @@
 }
 
 .fp .fp-topbar .scorebug[data-fit] > .dd {
-  padding: 0 7px;
+  letter-spacing: inherit;
 }
 
 .fp .fp-topbar .scorebug[data-fit] .team > b {
@@ -319,22 +321,43 @@
   height: auto;
 }
 
-.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"],
-.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
-  min-width: 0;
+.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"] {
+  min-width: calc(4.56em + 2 * var(--sb-dd-pad));
 }
 
+.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+  min-width: calc(2.96em + 2 * var(--sb-pad));
+}
+
+/* Short windows: timeouts go under the score, which keeps the bug clear of
+   the stadium's screen. */
 @media (max-height: 520px) and (min-width: 640px) {
-  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"] {
-    min-width: calc(3.7em + 14px);
+  .fp .fp-topbar .scorebug[data-fit="tight"] > .team {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 2px 5px;
+    padding: 0 7px 2px;
   }
 
-  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
-    min-width: calc(2.96em + 2 * var(--sb-pad));
+  .fp .fp-topbar .scorebug[data-fit="tight"] .team > b {
+    grid-row: 1 / span 2;
   }
 
-  .fp .fp-stage:not(.is-situation) .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
-    min-width: calc(3.4em + 2 * var(--sb-pad));
+  .fp .fp-topbar .scorebug[data-fit="tight"] .team > i {
+    line-height: 0.9;
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="tight"] .team .to-pips {
+    grid-column: 2;
+    justify-content: center;
+    margin-left: 0;
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="tight"] .team .to-pips i {
+    width: 5px;
+    height: 3px;
   }
 }
 
