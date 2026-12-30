@@ -17,7 +17,7 @@ const AFTER = 40; // frames watched past the handoff
 
 // One picture of a snap. Two balls follow the same bodies: `fp` as First
 // Person draws it and `plain` as any other game does.
-function picture(s, { helmet = false } = {}) {
+function picture(s, { helmet = false, unseen = false } = {}) {
   const core = M.core.createCore({ clips: M.clips, theme: M.theme, builds: M.builds });
   const fp = M.ball.createBallMotion({ eyesBall: core.eyesBall }), plain = M.ball.createBallMotion({ eyesBall: core.eyesBall });
   const keep = new Set([s.qb.id, s.byRole.rb.id, "o_C"]);
@@ -28,7 +28,8 @@ function picture(s, { helmet = false } = {}) {
     now += DT;
     const at = helmet ? eye : [s.ballX + 8, s.los - 14, 9], fwd = helmet ? [0, 0.997, -0.07] : [-0.5, 0.62, -0.6];
     core.look({ x: at[0], y: at[1], z: at[2], fwd, fov: 66, aspect: 16 / 9 });
-    const f = { theme: M.theme, now, lead: 0, hide, steadyEye: true, ...(helmet ? { eyes: s.qb.id, eyesUp: 0 } : null), ...frame };
+    // The helmet replay leaves out the quarterback's body under center.
+    const f = { theme: M.theme, now, lead: 0, hide: unseen ? new Set([...hide, s.qb.id]) : hide, steadyEye: true, ...(helmet ? { eyes: s.qb.id, eyesUp: 0 } : null), ...frame };
     const d = core.update(f);
     assert.deepEqual(core.layerErrors.map((e) => String(e.err)), []);
     const view = { at, ...M.handling.viewFrame(fwd), half, perYard: 720 / (2 * half), pxH: 720 };
@@ -66,8 +67,8 @@ function play(name, { protect = false, give = null, helmet = false } = {}) {
 }
 
 // The tape, drawn a step a frame.
-function replay(P, { helmet = false, scrubbable = true } = {}) {
-  const { s, frames } = P, draw = picture(s, { helmet }), all = [...s.offense, ...s.defense], overlay = M.view.createStateOverlay();
+function replay(P, { helmet = false, unseen = false, scrubbable = true } = {}) {
+  const { s, frames } = P, draw = picture(s, { helmet, unseen }), all = [...s.offense, ...s.defense], overlay = M.view.createStateOverlay();
   const show = (i, more = {}) => {
     const f = frames[i];
     all.forEach((p, k) => Object.assign(p, { x: f[k * 7], y: f[k * 7 + 1], facing: f[k * 7 + 2], vx: f[k * 7 + 3], vy: f[k * 7 + 4], down: f[k * 7 + 5] }));
@@ -135,6 +136,10 @@ test("G pressed during the snap is tossed too", () => {
     assert.ok(most(rows, P, "plain") > 3);
     assert.ok(most(rows, P) < 0.5, `tossed (${most(rows, P)})`);
   }
+  // In the helmet replay the snap is still on its way at 0.2 s.
+  const rows = watch(play("ucDoubles/rpo", { give: 0.2 }), { helmet: true, unseen: true });
+  assert.equal(rows[5].fp.stage, "snap");
+  assert.ok(most(rows, P) < 0.5, `tossed through the helmet (${most(rows, P)})`);
 });
 
 test("through the helmet the toss keeps clear of the eye", () => {

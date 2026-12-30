@@ -1,12 +1,13 @@
 // Handing the ball off and shovelling it on. `c` is described in stage.js.
 import { clamp } from "./flight.js";
 import { gapOf } from "./stage.js";
-import { createToss, LONG } from "./toss.js";
+import { createToss, tossed, LONG } from "./toss.js";
 
 export function createExchange() {
   const toss = createToss();
   return {
     reset() { toss.reset(); },
+    tossed,
 
     // The first frame in other hands, when the ball came neither from a
     // throw nor from the snap. Returns { take, entry } as hands.js describes.

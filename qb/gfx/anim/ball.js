@@ -234,7 +234,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
       // quarterback comes back into view after the ball has gone.
       if (fresh) came = under && !broken && !d.cut && qb && who === qb.id && center.back ? "center" : null;
       const h = hands.hold(c, `hold:${who}`, (to, hv) => {
-        came = last.stage === "fly" ? "catch" : last.stage === "snap" ? (under ? "center" : "snap") : "swap";
+        came = last.stage === "fly" ? "catch" : last.stage === "snap" && !swap.tossed(c, to) ? (under ? "center" : "snap") : "swap";
         if (came === "catch") return catching.arrival(c, shot, to, hv);
         if (came === "center") return center.arrival(c, to, hv);
         if (came === "snap") return hands.arrival(c, to, hv);

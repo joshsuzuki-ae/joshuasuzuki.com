@@ -3,7 +3,7 @@
 // The simulation gives the ball at once. In First Person it is drawn
 // tossed across, so it does not jump several yards in one frame.
 import { clamp, smooth, dot, sub, mix, unit, turn, flipped, blendPose } from "./flight.js";
-import { GRAVITY, gapOf } from "./stage.js";
+import { gapOf } from "./stage.js";
 
 export const LONG = 3; // yards; shorter handoffs are eased as before
 const ROOM = 0.6; // yards kept between the toss and the viewer's eye
@@ -16,9 +16,13 @@ function handedOff(c) {
   return last.stage === `hold:${qb.id}` || last.stage === "snap" || last.stage === "set";
 }
 
+// Whether a ball coming straight from the snap is such a handoff.
+export const tossed = (c, to) => handedOff(c) && gapOf(c.last.at, to.at) >= LONG;
+
 // How far to bow the path out sideways so that it goes round the eye.
+// `past`: the path goes by the viewer.
 function bowRound(c, from, to) {
-  const bow = { x: 0, y: 0, at: 0.5 };
+  const bow = { x: 0, y: 0, at: 0.5, past: false };
   if (c.eyesId === null) return bow;
   const E = c.view.at, way = sub(to, from), L = Math.hypot(way[0], way[1]) || 1;
   const ux = way[0] / L, uy = way[1] / L;
@@ -26,12 +30,14 @@ function bowRound(c, from, to) {
   if (at <= 0.02 || at >= 0.98) return bow;
   const p = mix(from, to, at), want = Math.min(ROOM * c.scale, gapOf(from, E));
   const up = p[2] - E[2];
+  bow.past = Math.hypot(p[0] - E[0], p[1] - E[1]) < c.scale;
   if (Math.abs(up) >= want) return bow;
   const off = (p[0] - E[0]) * -uy + (p[1] - E[1]) * ux;
   const need = Math.sqrt(want * want - up * up) - Math.abs(off);
   if (need <= 0) return bow;
   const side = off < 0 ? -1 : 1;
-  return { x: -uy * side * need, y: ux * side * need, at };
+  // Spread over enough of the way that it does not dart aside.
+  return { x: -uy * side * need, y: ux * side * need, at: clamp(at, 0.15, 0.85), past: true };
 }
 
 export function createToss() {
@@ -41,14 +47,15 @@ export function createToss() {
     const from = c.last, gap = gapOf(from.at, to.at);
     if (gap < LONG) return null;
     const T = clamp(0.2 + 0.04 * gap, 0.3, 0.45);
-    const way = unit([to.at[0] - from.at[0], to.at[1] - from.at[1], 0]);
+    const way = unit([to.at[0] - from.at[0], to.at[1] - from.at[1], 0]), bow = bowRound(c, from.at, to.at);
     return {
       stage: `hold:${c.who}`, t0: c.now - c.dt, T, from: from.at, size: from.size, eyes: !!from.inEyes,
-      // A little more loft than true gravity gives, so it reads as a toss.
-      lift: clamp((1.5 * GRAVITY * T * T) / 8, 0.2, 0.45),
+      // Loftier than true gravity would make so short a flight, to read as
+      // a toss. Going by the viewer it stays down at the hip.
+      lift: bow.past ? 0.1 * c.scale : clamp(0.1 * gap, 0.3, 0.5) * c.scale,
       pose: dot(from.pose.nose, to.pose.nose) < 0 ? flipped(from.pose) : from.pose,
       axis: [way[1], -way[0], 0],
-      bow: bowRound(c, from.at, to.at),
+      bow,
     };
   }
 
