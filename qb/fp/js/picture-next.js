@@ -294,6 +294,7 @@ export function createNextPicture(canvas, opts, host) {
     },
     screen: outer.screen,
     ground: outer.ground,
+    instead: outer.instead,
   };
 }
 
