@@ -1,0 +1,394 @@
+/* The scramble choice, pressure cues and the helmet frame. */
+
+/* ------------------------------------------------------------ helmet frame */
+body.fp .fp-stage .fp-helmet.hud-frame {
+  background: none;
+  contain: strict;
+}
+
+/* ------------------------------------------------------------ rush */
+body.fp .fp-stage .fp-edge.hud-rush {
+  z-index: var(--hud-z-frame);
+  overflow: hidden;
+  background: none;
+  transition: opacity 60ms linear;
+  will-change: opacity;
+  --rush: 255, 104, 48;
+  --rush-at: 50;
+}
+
+body.fp .fp-stage .fp-edge.hud-rush.urgent {
+  --rush: 255, 52, 40;
+}
+
+body.fp .fp-stage .fp-edge.hud-rush:is(.left, .right) {
+  width: max(110px, 22%);
+}
+
+body.fp .fp-stage .fp-edge.hud-rush.back {
+  height: 30%;
+}
+
+.hud-rush-glow,
+.hud-rush-arc {
+  position: absolute;
+  display: block;
+}
+
+body.fp .fp-stage .hud-rush:is(.left, .right) .hud-rush-glow {
+  top: calc(var(--rush-at) * 1% - 50%);
+  height: 100%;
+  width: 100%;
+}
+
+body.fp .fp-stage .hud-rush.left .hud-rush-glow {
+  left: 0;
+  background: radial-gradient(100% 50% at 0 50%, rgba(var(--rush), 0.9), rgba(var(--rush), 0.5) 38%, rgba(var(--rush), 0) 100%);
+}
+
+body.fp .fp-stage .hud-rush.right .hud-rush-glow {
+  right: 0;
+  background: radial-gradient(100% 50% at 100% 50%, rgba(var(--rush), 0.9), rgba(var(--rush), 0.5) 38%, rgba(var(--rush), 0) 100%);
+}
+
+.hud-rush-arc {
+  overflow: visible;
+}
+
+.hud-rush-arc .halo {
+  fill: rgba(40, 4, 0, 0.55);
+  stroke: rgba(40, 4, 0, 0.45);
+  stroke-width: 6;
+  stroke-linejoin: round;
+}
+
+.hud-rush-arc .core {
+  fill: rgb(var(--rush));
+}
+
+.hud-rush-arc .inner {
+  fill: rgb(var(--rush));
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.hud-rush.urgent .hud-rush-arc .inner {
+  opacity: 0.85;
+}
+
+body.fp .fp-stage .hud-rush:is(.left, .right) .hud-rush-arc {
+  top: calc(var(--rush-at) * 1% - 12%);
+  height: 24%;
+  width: clamp(30px, 3.4vw, 52px);
+}
+
+body.fp .fp-stage .hud-rush.left .hud-rush-arc {
+  left: max(12px, 2.4vw);
+}
+
+body.fp .fp-stage .hud-rush.right .hud-rush-arc {
+  right: max(12px, 2.4vw);
+  transform: scaleX(-1);
+}
+
+body.fp .fp-stage .hud-rush.back .hud-rush-glow {
+  inset: 0;
+  background: radial-gradient(50% 100% at 50% 100%, rgba(var(--rush), 0.8), rgba(var(--rush), 0.36) 45%, rgba(var(--rush), 0) 100%);
+}
+
+body.fp .fp-stage .hud-rush.back .hud-rush-arc {
+  left: 50%;
+  bottom: calc(max(16px, 4vh) + 20px);
+  width: clamp(26px, 3vw, 44px);
+  height: 24vh;
+  transform-origin: 50% 50%;
+  translate: -50% 50%;
+  transform: rotate(-90deg);
+}
+
+body.fp .fp-stage .hud-rush.urgent .hud-rush-arc {
+  animation: hud-rush-beat 0.36s ease-in-out infinite alternate;
+}
+
+@keyframes hud-rush-beat {
+  to {
+    opacity: 0.5;
+  }
+}
+
+/* ------------------------------------------------------------ scramble choice */
+body.fp .fp-stage > .fp-choice.hud-choice {
+  inset: 0;
+}
+
+body.fp .fp-stage > .fp-choice.hud-choice[hidden] {
+  display: none;
+}
+
+.hud-ch-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(75% 70% at 50% 45%, rgba(6, 10, 18, 0) 45%, rgba(6, 10, 18, 0.55) 100%), linear-gradient(0deg, rgba(6, 10, 18, 0.6), rgba(6, 10, 18, 0) 40%);
+  animation: hud-fade var(--hud-mid) ease both;
+  pointer-events: none;
+}
+
+.hud-ch {
+  position: absolute;
+  left: var(--hud-x, 12px);
+  bottom: var(--hud-y, var(--hud-edge));
+  box-sizing: border-box;
+  width: 680px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: var(--hud-sheen), var(--hud-shadow-lg);
+  pointer-events: auto;
+  animation: hud-rise var(--hud-mid) var(--hud-ease) both;
+}
+
+.hud-ch-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 0 14px;
+  font: 800 15px / 1 var(--hud-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+
+.hud-ch-mode {
+  padding: 3px 7px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-info-soft);
+  color: var(--hud-info);
+  font-size: 12px;
+}
+
+.hud-ch-pad {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-areas: "left up down right";
+  gap: 6px;
+  padding: 8px;
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button {
+  position: static;
+  inset: auto;
+  transform: none;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: auto;
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button[data-move] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--hud-ctl-lg);
+  padding: 0 10px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-r);
+  background: var(--hud-raised);
+  color: var(--hud-text);
+  font: 800 18px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-align: left;
+  transition: background-color var(--hud-fast) ease, border-color var(--hud-fast) ease, color var(--hud-fast) ease;
+}
+
+body.fp .fp-stage .hud-choice .up { grid-area: up; }
+body.fp .fp-stage .hud-choice .left { grid-area: left; }
+body.fp .fp-stage .hud-choice .right { grid-area: right; }
+body.fp .fp-stage .hud-choice .down { grid-area: down; }
+
+body.fp .fp-stage .fp-choice.hud-choice button.right {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.hud-ch-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hud-ch-words b {
+  font-weight: 800;
+}
+
+.hud-ch-words small {
+  font: 500 13px / 1.1 var(--hud-body);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--hud-text-3);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button .hud-ico {
+  font-size: 18px;
+  color: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button.hot {
+  border-color: color-mix(in srgb, var(--hud-bad) 60%, transparent);
+  background: var(--hud-bad-soft);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button.hot :is(small, .hud-ico) {
+  color: color-mix(in srgb, var(--hud-bad) 70%, #fff);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button kbd {
+  border: 1px solid var(--ds-key-border);
+  border-bottom-width: 2px;
+  background: var(--ds-key-bg);
+  color: var(--ds-key-text);
+  font: 700 14px / 1 var(--hud-body);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button kbd .hud-ico {
+  font-size: 12px;
+  color: inherit;
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button:focus-visible {
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--ds-focus);
+}
+
+@media (hover: hover) {
+  body.fp .fp-stage .fp-choice.hud-choice button[data-move]:not([disabled]):hover {
+    background: var(--hud-accent);
+    border-color: var(--hud-accent);
+    color: var(--hud-accent-ink);
+  }
+
+  body.fp .fp-stage .fp-choice.hud-choice button[data-move]:not([disabled]):hover :is(small, .hud-ico, kbd) {
+    color: var(--hud-accent-ink);
+    border-color: rgba(11, 13, 17, 0.4);
+  }
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button[data-move]:not([disabled]):active {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button[disabled] {
+  opacity: 0.38;
+  cursor: default;
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button.hud-ch-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--hud-r-sm);
+  background: none;
+  color: var(--hud-text-3);
+  font: 700 13px / 1 var(--hud-display);
+  letter-spacing: 0.08em;
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button.hud-ch-cancel:hover {
+  color: var(--hud-text);
+  background: var(--hud-raised);
+}
+
+body.fp .fp-stage .fp-choice.hud-choice button.hud-ch-cancel kbd {
+  font: var(--ds-key-font);
+}
+
+.hud-ch-timer {
+  height: 4px;
+  background: var(--hud-raised-2);
+}
+
+.hud-ch-timer i {
+  display: block;
+  height: 100%;
+  background: var(--hud-accent);
+  transform-origin: 0 50%;
+}
+
+.hud-ch.ending .hud-ch-timer i {
+  background: var(--hud-warn);
+}
+
+/* ------------------------------------------------------------ touch and small screens */
+body.fp.touch .fp-stage .fp-choice.hud-choice button.hud-ch-cancel {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+@media (max-width: 760px) {
+  .hud-ch {
+    width: 420px;
+  }
+
+  .hud-ch-pad {
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-areas: "up down" "left right";
+  }
+
+  body.fp .fp-stage .fp-choice.hud-choice button[data-move] {
+    min-height: 56px;
+    padding: 0 12px;
+  }
+}
+
+@media (max-height: 520px) {
+  body.fp .fp-stage .hud-ch,
+  body.fp.touch .fp-stage .hud-ch {
+    width: 380px;
+  }
+
+  .hud-ch-head {
+    padding-top: 4px;
+  }
+
+  .hud-ch-pad {
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-areas: "left up down right";
+    padding: 4px 6px 6px;
+  }
+
+  body.fp .fp-stage .fp-choice.hud-choice button[data-move] {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 4px;
+    font-size: 16px;
+    text-align: center;
+  }
+
+  .hud-ch-words {
+    flex: none;
+    align-items: center;
+  }
+
+  body.fp.touch .fp-stage .fp-choice.hud-choice button.hud-ch-cancel {
+    min-height: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage :is(.hud-ch, .hud-ch-veil, .hud-rush-arc, .hud-ch.hud-ch),
+  body.fp .fp-stage .hud-rush.urgent .hud-rush-arc {
+    animation: none;
+  }
+}

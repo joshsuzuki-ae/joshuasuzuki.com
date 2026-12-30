@@ -11,8 +11,12 @@
 //   veil(on)      covers the field while a stadium is built
 //   options       passed on to the new renderer's createNext()
 //
+// page.game(), if given, is the game being played: each new one is judged
+// again, also in the same stadium.
 // page.wayOut(offer), if given, shows the player a way out of a long load
 // ({ say, leave, wait, go() }) and takes it away again with null.
+
+import { followRow } from "./gfx-row.js";
 
 const keyOf = (t) => `${t.key}|${t.road ? 1 : 0}`;
 export const WAY_OUT_MS = 10000;
@@ -31,12 +35,15 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   let choice = { renderer: "current", look: null, reason: "pending" };
 
   let offerIn = null, offered = false;
-  let theme = null, again = false;
+  let theme = null, again = false, game = null, due = false;
+  // Whoever shows setting() hears when it may have changed.
+  const watchers = new Set();
+  const tell = (left = false) => { for (const fn of [...watchers]) fn(left); };
   // The player's choice in the settings applies on the next frame, behind
-  // a menu too.
+  // a menu too. Until then setting() already shows it.
   const detach = gate.attach ? gate.attach({
-    now: () => ({ theme, drawing: choice.renderer === "new" && !down && !gate.failed }),
-    apply: (value) => { again = !(value === "enhanced" && choice.renderer === "new" && !down && !gate.failed); },
+    now: () => ({ theme, drawing: !again && choice.renderer === "new" && !down && !gate.failed }),
+    apply: (value) => { again = !(value === "enhanced" && choice.renderer === "new" && !down && !gate.failed); tell(); },
   }) : () => {};
 
   // The offer comes after WAY_OUT_MS of a load the player waits on, and
@@ -79,6 +86,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
     turn++;
     down = false;
     choice = { renderer: "current", look: null, reason };
+    tell();
     free(coming);
     coming = null;
     wait(false);
@@ -102,15 +110,18 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
     gate.fail(why, reason);
     if (!soon) return toCurrent(reason);
     down = true;
+    tell();
     const mine = ++turn;
     // Never from inside the renderer's own frame.
     later(() => { if (!gone && mine === turn) toCurrent(reason); });
   }
   function decide(t, s) {
     want = keyOf(t);
+    due = false;
     const pick = gate.choose(t);
     if (pick.renderer !== "new") return toCurrent(pick.reason);
     choice = pick;
+    tell();
     const mine = ++turn;
     const live = () => !gone && mine === turn;
     coming ||= cur;  // rebuilt in place, so its compiled programs stay
@@ -126,10 +137,13 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
         const made = mod.createNext({
           ...options, strict: !gate.forced, forced: gate.forced, page, past: gate.past,
           onLost: () => !h.dead && fall("context-lost", "the WebGL context was lost"),
-          onSpent: () => {
+          // `ended`: on a game's last play. The next game gets today's.
+          onSpent: (ended = false) => {
             if (h.dead || down || gone) return;
             gate.tooSlow();
+            if (ended && page.game) { due = true; return; }
             down = true;
+            tell();
             const at = ++turn;
             later(() => { if (!gone && at === turn) toCurrent("too-slow"); });
           },
@@ -152,13 +166,23 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   function consider(t, s) {
     if (!t || gone || down) return;
     theme = t;
-    if (again) { again = false; return decide(t, s); }
+    const now = page.game ? page.game() : null;
+    if (again) { again = false; game = now; return decide(t, s); }
     // A switch made after an earlier failure (3D turned on again) still
     // decides once, for today's renderer.
     if (gate.failed && want !== null) return;
     // Behind a menu the field is scenery, and browsing Situations asks for
     // other teams on every row: the picture there stays.
-    if (want !== null && (page.covered() || want === keyOf(t))) return;
+    if (want !== null && page.covered()) return;
+    const fresh = !!now && now !== game;
+    if (now) game = now;
+    if (fresh && due) { due = false; want = keyOf(t); return toCurrent("too-slow"); }
+    if (want === keyOf(t)) {
+      // Another game in the same stadium: the window may have changed.
+      if (!fresh) return;
+      const pick = gate.choose(t);
+      if (pick.renderer === choice.renderer) { choice = pick; tell(); return; }
+    }
     decide(t, s);
   }
 
@@ -170,7 +194,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   }
   const back = () => (cur && cur.kind === "new" && !busy && !down ? cur.back : null);
 
-  return {
+  const api = {
     // True while the new renderer draws or loads: it minds its own pace.
     get paced() { return !cur || cur.kind === "new" || busy; },
     // True while the game should wait for its picture.
@@ -197,9 +221,18 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
     drawn: () => (cur ? cur.host.drawn() : {}),
     stats: () => ({ ...NONE, renderer: cur ? cur.kind : "new", ...(cur ? cur.host.stats() : null), why: choice.reason, loading: busy }),
     setting: () => (gate.setting ? gate.setting() : null),
+    // Calls fn() when setting() may have changed, and fn(true) on dispose.
+    watch(fn) {
+      watchers.add(fn);
+      return () => watchers.delete(fn);
+    },
+    // Keeps the row of an open settings sheet current (gfx-row.js).
+    follow: (ask) => followRow(ask, api),
     dispose() {
       gone = true;
       detach();
+      tell(true);
+      watchers.clear();
       turn++;
       wait(false);
       free(coming);
@@ -207,6 +240,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
       cur = coming = null;
     },
   };
+  return api;
 }
 
 // The cover over the field while a stadium is built. It wears the

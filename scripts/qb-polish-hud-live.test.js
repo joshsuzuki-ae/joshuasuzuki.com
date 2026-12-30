@@ -120,6 +120,11 @@ test("banners, toasts and yardage over hundreds of finished snaps", async () => 
     if (early) assert.equal(early, big, "the early banner agrees with the graded one");
     if (r.kind === "int" || r.td) assert.ok(early, `${r.kind} is announced at once`);
     const yd = Y.yardageState(s, { view: s, entry });
+    if (r.kind === "sack" && yd) {
+      const on = (tape) => Y.yardageState(s, { view: V.replayViewState(s, tape), entry, replay: true, tape, frameCount: 100 });
+      assert.equal(on({ step: 0, t: 0, phase: "live" }), null, "a sack's tape starts without yardage");
+      assert.equal(on({ step: 99, t: s.t, phase: "dead" }).yards, yd.yards, "and ends on the loss");
+    }
     const timing = V.postPlayTiming(s);
     if (big) {
       const b = W.bannerOf(big);
@@ -262,5 +267,5 @@ test("the HUD's styles read the shared design tokens and load nothing from elsew
     assert.ok(!/https?:\/\/|data:|blob:/.test(css), `${f} loads nothing from elsewhere`);
     assert.ok(!/backdrop-filter\s*:/.test(css), `${f} blurs nothing behind it`);
   }
-  for (const [, name] of src("qb/fp/hud-live.css").matchAll(/var\((--(?:hud|ds)-[\w-]+)\)/g)) assert.ok((shared + tokens).includes(`${name}:`), `${name} exists`);
+  for (const [, name] of fs.readdirSync(dir).filter((n) => /^hud-live.*\.css$/.test(n)).map((n) => src(`qb/fp/${n}`)).join("\n").matchAll(/var\((--(?:hud|ds)-[\w-]+)\)/g)) assert.ok((shared + tokens).includes(`${name}:`), `${name} exists`);
 });

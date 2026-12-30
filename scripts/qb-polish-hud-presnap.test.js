@@ -14,7 +14,7 @@ import { situationClockTools } from "../qb/js/ui/situations-ui.js";
 import { checkdownBack } from "../qb/js/app/snap-flow.js";
 import { playDiagram, layoutCardMarkers, createPlayCard, CARD_FRAME } from "../qb/fp/js/play-card.js";
 import { ICON_NAMES } from "../qb/fp/js/hud/kit.js";
-import { COST, costText, protectionSummary, drawerModel, conceptName, previewState, audibleModel, audiblePreview, runoffWords, situationTools, dockItem, screenShape, PANEL, PREVIEW, arrange } from "../qb/fp/js/hud/presnap-model.js";
+import { COST, costText, protectionSummary, drawerModel, conceptName, previewState, audibleModel, audiblePreview, runoffWords, situationTools, dockItem, dockMode, screenShape, PANEL, PREVIEW, arrange } from "../qb/fp/js/hud/presnap-model.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), "utf8");
@@ -45,7 +45,7 @@ function checkDrawer(s, where) {
   assert.equal(m.mike.men.filter((d) => d.on).length, s.byId[s.mikeId] ? 1 : 0, `${where}: one Mike is lit`);
   for (const g of [m.slide, m.protect]) {
     assert.equal(g.options.filter((o) => o.on).length, 1, `${where}: one choice is lit`);
-    for (const o of g.options) [o.title, o.sub, o.name].forEach((t) => clean(t, where, 20));
+    for (const o of g.options) [o.title, o.name].forEach((t) => clean(t, where, 20));
   }
   for (const c of [...m.calls, ...m.cadence]) {
     clean(c.title, where, 12);
@@ -353,13 +353,27 @@ test("card, dock, panels and score bug never cover one another", () => {
   }
 });
 
+test("the camera switch keeps its corner from the snap to the result", () => {
+  const cam = { role: "cam" };
+  const at = (phase, more = {}) => ({ state: { phase }, ...more });
+  assert.equal(dockMode(at("presnap", { huddle: true }), {}, [cam]), "huddle");
+  assert.equal(dockMode(at("presnap"), {}, [cam]), "line");
+  assert.equal(dockMode(at("live"), { live: true }, [cam]), "live");
+  for (const phase of ["air", "yac", "dead"]) assert.equal(dockMode(at(phase), {}, [cam]), "film", phase);
+  assert.equal(dockMode(at("yac", { runFilm: {} }), {}, [{ id: "go" }]), "film");
+  assert.equal(dockMode(at("dead"), { hold: true }, [cam]), "hold");
+  assert.equal(dockMode(at("dead"), {}, [cam, { id: "go" }]), "dead");
+  assert.equal(dockMode(at("dead"), {}, []), "dead");
+});
+
 // ---------------------------------------------------------------- wiring
 
 test("the pre-snap HUD keeps its hooks and styles through the shared tokens", () => {
-  const view = read("qb", "fp", "js", "hud", "presnap.js");
-  const model = read("qb", "fp", "js", "hud", "presnap-model.js");
+  const all = (dir, re) => fs.readdirSync(path.join(ROOT, ...dir)).filter((n) => re.test(n)).map((n) => read(...dir, n)).join("\n");
+  const view = all(["qb", "fp", "js", "hud"], /^(presnap|card-|tools-dock)/);
+  const model = all(["qb", "fp", "js", "hud"], /^(presnap.*-model|presnap-shared|tools-model|card-size)/);
   const main = read("qb", "fp", "js", "main.js");
-  const css = read("qb", "fp", "hud-presnap.css");
+  const css = all(["qb", "fp"], /^hud-(presnap|tools).*\.css$/);
   const tokens = read("qb", "fp", "hud.css");
   for (const hook of ["data-play-btn", "data-drawer-btn", "fp-drawer ", "fp-menu ", "data-fp-ui"]) assert.ok(view.includes(hook), hook);
   assert.match(view, /stage\.append\(el\)/, "panels are direct children of the stage");

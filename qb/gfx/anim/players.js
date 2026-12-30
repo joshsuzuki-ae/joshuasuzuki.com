@@ -11,7 +11,7 @@ import { createBodies } from "../../js/gameday/bodies.js";
 import { loadLibrary } from "./locomotion/library.js";
 import { loadModels, createSquad, adoptSculpted } from "./body.js";
 import { createCore, describeBuilds } from "./core.js";
-import { createAnimBall } from "./ball.js";
+import { createAnimBall, loadAnimBall } from "./ball.js";
 
 export { adoptSculpted };
 
@@ -28,6 +28,7 @@ const bundledContact = () => import("./bundled.js").then((m) => m.loadContact())
 // to createCore().
 export async function loadPlayers(standIn, opts = {}) {
   if (standIn) return old.loadPlayers(true);
+  loadAnimBall();
   const bundled = opts.contact === undefined || opts.contact === true;
   const [clips, lib, data, pairs] = await Promise.all([loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null]);
   return { model: null, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs } };
