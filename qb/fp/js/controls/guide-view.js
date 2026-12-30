@@ -2,7 +2,7 @@
 // it points at. Only the Skip button takes the pointer.
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon as hudIcon, ICON_NAMES } from "../hud/kit.js";
-import { placeCard, stripRooms, rowSpot, shareLine, isShort } from "./guide-place.js";
+import { placeCard, besideHeld, stripRooms, rowSpot, shareLine, isShort } from "./guide-place.js";
 
 let svgNs = null;
 function svg(tag, attrs, ...kids) {
@@ -358,7 +358,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
   }
 
   function unfit() {
-    card.classList.remove("fpg-tight", "fpg-tighter", "fpg-wide", "fpg-flat");
+    card.classList.remove("fpg-tight", "fpg-tighter", "fpg-wide", "fpg-flat", "fpg-snug");
     card.style.width = "";
     unshare();
   }
@@ -434,6 +434,9 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     for (const t of (scene !== "post" && ctxNow && ctxNow.targets) || []) {
       const chip = t.el && t.el.isConnected ? rectOf(t.el, all) : null;
       soft.push(chip || { left: t.x - 34, right: t.x + 34, top: t.y - 30, bottom: t.y + 30 });
+      // On a phone on its side the cue sits among the linemen's feet, where
+      // following bodies would only slide it about.
+      if (short && scene === "live" && ctxNow.cam !== "sky") continue;
       if (t.body && Number.isFinite(t.body.top)) soft.push({ left: t.body.x - t.body.halfW, right: t.body.x + t.body.halfW, top: t.body.top, bottom: t.body.bottom });
     }
     const choice = scene === "live" ? rects.find((r) => r.name === "choice-panel") || null : null;
@@ -454,20 +457,38 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
       sized();
       // In play, room is kept for a wider prompt so the next one lands in the same spot.
       const own = !!choice || !!(anchor && anchor.after);
-      const cw = scene === "live" && !own ? Math.max(size.w, Math.min(W - 2 * edge, (short ? 290 : W < 600 ? 300 : 360) * z)) : size.w;
+      // On a phone on its side a prompt wraps to two lines to stay low,
+      // between the stick and the held ball.
+      let snug = card.classList.contains("fpg-snug");
+      let most = Infinity;
+      if (short && scene === "live" && !own && !isCard && !snug && ctxNow.cam !== "sky" && (settle > 0 || !anchor || anchor.ax === 1)) {
+        const free = besideHeld({ w: W, h: H, ch: 60 * z, hard, inset, gap });
+        if (size.w <= free) most = free;
+        else if (!copy.pair && free >= 160 * z && free >= size.w * 0.6) {
+          card.classList.add("fpg-snug");
+          card.style.width = `${Math.floor(free / z)}px`;
+          if (sized().h > 68 * z) {
+            unfit();
+            sized();
+          } else snug = true;
+        }
+      }
+      const cw = scene === "live" && !own && !snug ? Math.max(size.w, Math.min(W - 2 * edge, most, (short ? 290 : W < 600 ? 300 : 360) * z)) : size.w;
       const ch = scene === "live" && !own ? Math.max(size.h, (short ? 40 : 52) * z) : size.h;
       const args = { w: W, h: H, cw, ch, hard, soft: choice ? [] : soft, near, keep: settle > 0 || choice ? null : anchor, scene, cam: ctxNow.cam, edge, inset, gap, align, low: (partNow === "huddle" && !giveWay) || (radioUp && !giveWay), corner: partNow === "huddle" && giveWay };
       let spot = placeCard(args);
       let room = cw;
       // Where the wider room doesn't fit low, the prompt's own width may.
-      if (short && cw > size.w && !args.keep && spot.top + ch < H - inset.bottom - 4) {
+      if ((short || (W > H && ctxNow.cam !== "sky")) && cw > size.w && !args.keep && spot.top + ch < H - inset.bottom - 4) {
         const own = placeCard({ ...args, cw: size.w, keep: null });
         if (own.clear && own.top > spot.top + 20) {
           spot = own;
           room = size.w;
         }
       }
-      return { ...spot, left: spot.left + (room - size.w) / 2, top: spot.top + (ch - size.h) };
+      // Beside the held ball the prompt keeps to the side nearer it.
+      const side = scene === "live" && !own && ctxNow.cam !== "sky" ? (spot.anchor.ax ?? 0.5) : 0.5;
+      return { ...spot, left: spot.left + (room - size.w) * side, top: spot.top + (ch - size.h) };
     };
 
     // On a phone on its side a card lies low and wide, off the field.
