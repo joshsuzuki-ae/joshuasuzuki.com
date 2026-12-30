@@ -392,15 +392,15 @@ function stand(S, W, c, reach, reach2, cD, z1) {
   bays(a2, b2, td, 27).forEach((s, i) => {
     if (!i) return;
     const w = 0.9 / grow(s.a + 0.01, td);
-    use(IRON); T.block(s.a - w, s.a + w, td - 1.7, td, zc, z2, { cell: 6, top: false });
-    use(W.team2); T.block(s.a - w * 0.35, s.a + w * 0.35, td - 2.2, td - 1.7, zc + 0.5, z2 - 0.8, { cell: 6 });
+    use(IRON); T.block(s.a - w, s.a + w, td - 1.7, td, zc, z2 - 1.2, { cell: 6 });
+    use(W.team2); T.block(s.a - w * 0.35, s.a + w * 0.35, td - 2.2, td - 1.7, zc + 0.5, z2 - 1.5, { cell: 6 });
   });
-  const meet2 = td + 2.5;
+  // The upper deck oversails the suites, its soffit clear of their slab.
+  const meet2 = td + 0.6, drop2 = 1.6;
   use(P.floor); T.deck(a2, b2, td, meet2, z2);
-  const U = deckAt(z2, meet2, { d0: td + 0.3, rows: 17, rise: 0.7, run: 0.84, clear: 1.6, drop });
-  const D2 = S.upperDeck(U, a2, b2, { ...common, meet: meet2, portals: 3, portalRow: 6, tint: (s) => (s.k % 2 ? P.seat2 : null) });
-  undercroft(S, D2, a2, b2, meet2, z2);
-  braces(S, W, D2, meet2, z2);
+  const U = deckAt(z2, meet2, { d0: td - 2.2, rows: 19, rise: 0.7, run: 0.84, clear: 2.9, drop: drop2 });
+  const D2 = S.upperDeck(U, a2, b2, { ...common, drop: drop2, meet: meet2, portals: 3, portalRow: 7, tint: (s) => (s.k % 2 ? P.seat2 : null) });
+  use(LOUVRE); T.wall(a2, b2, meet2, z2, D2.under(meet2) + 0.05);
   for (const [t, dir] of [[a2, -1], [b2, 1]]) {
     use(CLAD); T.sideBox(t, dir, td - 1.2, meet2, 0, z2);
     T.side(t, dir, [[meet2, 0], [U.dEnd + 0.8, 0], [U.dEnd + 0.8, D2.under(U.dEnd)], [meet2, D2.under(meet2)]], 8);
