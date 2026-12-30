@@ -212,7 +212,7 @@ function clipsDue() {
   if (clips.wanted && audio.enabled) loadClips();
 }
 const events = createGameEvents();
-wireSound(events, audio, fpSound.wiring);
+const wired = wireSound(events, audio, fpSound.wiring);
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -1394,6 +1394,7 @@ const sitUiCtrl = {
 function startSituationGame(situationOrId) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -1481,6 +1482,7 @@ let pendingResume = null;
 async function newGame({ resume = null, fresh = false } = {}) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -3681,6 +3683,7 @@ function quitGame() {
   cancelHoldThrow();
   holdLook();
   clearWasd(false);
+  wired.quiet();
   sitHush();
   clearBark();
   clearSitBanner();

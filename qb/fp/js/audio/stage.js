@@ -313,10 +313,22 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
         loadField();
       }
     },
-    leave() {
-      director.reset();
-      field.hush(0.2);
-      crowd.hush();
+    // Sound went off: all goes quiet, and the play is followed unheard so
+    // that its replay keeps its sounds. `off` false: sound is coming back.
+    leave(off = true) {
+      if (off) {
+        field.hush(0.2);
+        crowd.hush();
+      }
+      const s = director.owned;
+      if (!game || !s) return director.reset();
+      const { app } = game;
+      const follow = (dt) => {
+        if (app.state !== s || app.sitSnap) return director.reset();
+        this.tick(dt, { paused: !!app.paused });
+      };
+      if (!off) follow(0);
+      director.owns(s, false, framesNow(), off ? () => follow(0.05) : null);
     },
     tick(dt, { paused = false, slow = false } = {}) {
       if (!game) return;
