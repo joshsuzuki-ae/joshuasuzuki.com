@@ -332,7 +332,20 @@ export function freeAim(s, p = s.qb) {
 
 // ---- The Gameday quarterback's hips, chest and eyes.
 
-export const createFreeBody = () => ({ side: 0, dir: DOWNFIELD, v: 0, vx: 0, vy: 0, ax: 0, ay: 0, run: 0, aim: null, shape: null, thrown: null, t: 0, mode: "", hips: 0, look: 0, chest: 0, lean: [0, 0], since: 0, carry: 0 });
+export const createFreeBody = () => ({ side: 0, dir: DOWNFIELD, v: 0, vx: 0, vy: 0, ax: 0, ay: 0, run: 0, aim: null, shape: null, thrown: null, t: 0, mode: "", hips: 0, look: 0, chest: 0, lean: [0, 0], since: 0, carry: 0, past: 0, coast: 1 });
+
+// A pass that dies before he has finished throwing. Returns the seconds
+// his follow-through has run on past a stopped clock, or -1 once it is
+// over. `B` is the body he threw with, or null after a cut; `rolls` is
+// whether the play's clock still runs. `lets` is when the picture takes
+// him off to walk back, if it does.
+export function freeFinish(B, s, dt, rolls, lets = Infinity) {
+  const ti = s.throwInfo;
+  if (s.phase !== "dead" || !ti || s.carrier || !s.ball || s.ball.state !== "dead" || !freeThrown(s, ti)) return -1;
+  const past = rolls ? 0 : B ? B.past + dt : 0;
+  const since = s.t - ti.t + past;
+  return since >= 0 && since < 0.5 && past <= lets ? past : -1;
+}
 
 // Steers `B` for one frame. `face` is where his hips point now. Fills
 // B.hips (goal), B.look (where his eyes go), B.mode, B.rate.
