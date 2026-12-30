@@ -32,7 +32,9 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
-import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createShakeSetting } from "./camera/shake-setting.js";
+import { createStill } from "./camera/shake-still.js";
+import { createView, updateView, ballAhead, cameraOf, stopShake, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
@@ -320,6 +322,7 @@ const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 let picture = null;
 const view = createView();
+const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake"), changed: () => (previewDirty = true) });
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
@@ -1860,17 +1863,19 @@ const SKY_DOWNFIELD = 10; // yards past the line
 const onHalfYard = (v) => Math.round(v * 2) / 2;
 function steerEyesFromSky(s) {
   const at = { x: ((app.mouse.nx + 1) / 2) * stage.clientWidth, y: ((app.mouse.ny + 1) / 2) * stage.clientHeight };
+  // (On the frame after a switch from the helmet, the picture is still his.)
+  const lens = stillCam.lens(picture);
   if (s.phase === "presnap" && !app.huddle) {
-    const men = mikeCandidates(s).map((d) => ({ id: d.id, ...picture.screen(d.x, d.y, 1.1) }));
+    const men = mikeCandidates(s).map((d) => ({ id: d.id, ...lens.screen(d.x, d.y, 1.1) }));
     const d = nearestMark(men, at.x, at.y, SKY_AIM_PX);
     app.aimMikeId = d && d.id !== s.mikeId ? d.id : null;
     return;
   }
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
-  const chip = nearestMark(app.visibleTargets, at.x, at.y, SKY_AIM_PX);
+  const chip = nearestMark(stillCam.marks(app.visibleTargets, picture, lens, tagFrame.players), at.x, at.y, SKY_AIM_PX);
   app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: chip ? chip.id : null });
   if (chip) return command(s, { type: "look", id: chip.id });
-  const spot = picture.ground(at.x, at.y);
+  const spot = lens.ground(at.x, at.y);
   if (!spot) return;
   const x = onHalfYard(clamp(spot.x, 0, FIELD_WIDTH));
   const y = onHalfYard(spot.y < s.los ? s.los + SKY_DOWNFIELD : Math.min(spot.y, s.los + 45));
@@ -2628,7 +2633,7 @@ const liveHud = hudLive.createLiveHud({
   app,
   board: hudLive.createBoardWatch({
     picture: () => picture,
-    camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect)),
+    camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect, true)),
     los: () => (app.state ? app.state.los : NaN),
   }),
   els: { radio, radioText, radioMeta, toast: bark, banner: hudCenter, yardage: yardageEl, choice: choiceEl, helmet: helmetEl, edges },
@@ -4117,6 +4122,7 @@ let perfTimer = 0;
 const viewCtx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
 const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
 const sidelineDrift = createSidelineDrift();
+const stillCam = createStill();
 const carryOn = createCarryOn();
 const hidden = new Set();
 // The post-whistle replay's own cameras (camera/replay.js).
@@ -4292,6 +4298,7 @@ function syncYardage(yd) {
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false, gainMark = null } = {}) {
+  stillCam.forget();
   const ser = !app.postPlay && !incompletionTailActive(s) && isSituation() && app.game && app.game.sitGame && !carryOn.holds(s) ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
@@ -4376,6 +4383,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     if (sideRoom.x) cam.yaw -= Math.atan(sideRoom.x * half * (picture.size.w / picture.size.h));
   }
   picture.aim(cam);
+  if (!filmed && !preview) stillCam.hold(view, cam, picture.size.w / picture.size.h);
   // (The world is told how far over his eyes the view is carried, so the
   // ball he holds comes up with it: nothing, unless the page was asked for
   // the tall view.)
@@ -4447,6 +4455,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.eyeOff = null;
   }
   app.qbHidden = hideQb;
+  stillCam.release();
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
@@ -4783,6 +4792,7 @@ function frame(now, paint = true) {
     viewCtx.qbX = app.preview.qb.x;
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
+    viewCtx.shake = "off";
     updateView(view, app.preview, viewCtx, 0);
     // The first time, the game's own view is drawn too, under the turned one:
     // what only that shows would otherwise hold up the first frames after Play.
@@ -4830,6 +4840,9 @@ function frame(now, paint = true) {
     viewCtx.deadFor = isReplaying ? 0 : deadFor;
     if (!isReplaying) ballAhead(s, ahead, viewCtx.ball);
     viewCtx.calm = reduceMotion.matches;
+    viewCtx.shake = shakeSetting.level();
+    viewCtx.pace = app.pocket.scale;
+    viewCtx.holding = !!holdThrow && !holdThrow.fired;
     viewCtx.aspect = picture.size.w / picture.size.h;
     // A frame that isn't drawn leaves the world's word on his eyes a frame
     // older. A frame or two old it is still his eyes (a capture that draws
@@ -4856,6 +4869,7 @@ function frame(now, paint = true) {
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
     if (!replayCam.update(s, held ? 0 : dtReal) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    else stopShake(view);
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));

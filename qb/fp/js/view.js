@@ -8,6 +8,7 @@ import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
+import { dropShake } from "./camera/shake.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -1221,8 +1222,9 @@ export function lensFor(fov, aspect) {
 
 // The camera to render with: the eased view plus bob and shake. With the
 // picture's `aspect` (width over height), through the lens that shape needs;
-// the film camera's own is already worked out for it (skyFrame).
-export function cameraOf(view, time, out, aspect = 0) {
+// the film camera's own is already worked out for it (skyFrame). `still`
+// leaves out the shake (camera/shake.js): what decides anything reads that.
+export function cameraOf(view, time, out, aspect = 0, still = false) {
   const f = feels.get(view);
   if (f) {
     const gl = glides.get(view);
@@ -1233,7 +1235,7 @@ export function cameraOf(view, time, out, aspect = 0) {
     out.pitch = view.pitch + (gl ? gl.aim.pitch : 0);
     out.roll = view.roll;
     out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
-    return feelOn(f, view, out);
+    return feelOn(f, view, out, still);
   }
   const b = view.stride || 0;
   const sh = view.shake;
@@ -1251,6 +1253,17 @@ export function cameraOf(view, time, out, aspect = 0) {
   }
   out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
   return out;
+}
+
+// Whether cameraOf() is adding shake now.
+export function shaking(view) {
+  const f = feels.get(view);
+  return !!(f && f.body && f.body.live && view.mode !== "sky");
+}
+// For frames another camera places the view in.
+export function stopShake(view) {
+  const f = feels.get(view);
+  if (f) dropShake(f.body);
 }
 
 // Which side of his view a bearing is on, for the pressure cue: -1 left,
