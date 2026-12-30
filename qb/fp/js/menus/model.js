@@ -407,7 +407,7 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
   const sit = g.mode === "situation";
   const n = g.snaps.length;
   const name = book && PLAYBOOKS[book] ? PLAYBOOKS[book].displayName : "";
-  const lost = sit ? "Your progress in this situation will be lost." : n ? `The ${n === 1 ? "snap" : plural(n, "snap")} you've played will be cleared.` : "The snap in progress will be dropped.";
+  const lost = sit ? "Your progress in this situation will be lost." : n ? (n === 1 ? "Your first snap will be cleared." : `The ${plural(n, "snap")} you've played will be cleared.`) : "The snap in progress will be dropped.";
   const kept = n === 1 ? "Your first snap is" : `Your ${n} snaps are`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
   if (pending && !sit && (what === "quit" || what === "main" || what === "switch")) {
@@ -426,6 +426,8 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
       return ask(`Switch to ${name}?`, `${sit ? "This situation starts again" : "Today's five starts again"} with the new playbook. ${lost}`, "Switch and restart");
     case "main":
       if (!sit && snapshotDaily(g, dateKey)) return ask("Leave for the main game?", `${kept} saved for when you come back.`, "Go to main game", false);
+      // (Asked even with nothing to lose: on a phone the link can open under the Menu button.)
+      if (!sit && !n) return ask("Leave for the main game?", "You haven't finished a snap yet, so there's nothing to save.", "Go to main game", false);
       return sit ? ask("Leave for the main game?", lost, "Go to main game") : null;
     case "switch":
       if (!sit && snapshotDaily(g, dateKey)) return ask(`Leave for ${to}?`, `${kept} saved. Resume today's five from the main menu.`, "Leave and play", false);

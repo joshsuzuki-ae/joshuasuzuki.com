@@ -4,6 +4,7 @@ import { spoken, press, soundButton, mainLink, scoreboard, playArt } from "./par
 import { DIAGRAM, bookCard, situationCard, verdictOf, toneOf, downWords, plural, signed } from "./model.js";
 import { cue } from "./bridge.js";
 import { DIRS, move, focusOn } from "./nav.js";
+import { tendenciesOf } from "./pickers.js";
 import { dayCeiling, bandOf } from "../../../js/sim/grading.js";
 import { gameGrade } from "../../../js/sim/game.js";
 import { downLabel } from "../../../js/sim/field.js";
@@ -212,7 +213,7 @@ function bookTile(id) {
     { class: "pz-tile pz-book", vars: wearVars(b.look) },
     h("div", { class: "pz-book-head" }, h("div", {}, eyebrow("Playbook"), h("b", { text: b.name }), h("small", { text: `${b.style} · ${plural(b.plays.length, "play")}` })), h("div", { class: "pz-art pz-book-art" }, playArt(id, 0))),
     h("p", { class: "pz-say", text: b.say }),
-    h("dl", { class: "pz-tends" }, b.tendencies.map((t) => h("div", {}, h("dt", { text: t.label }), h("dd", { text: t.text }))))
+    h("dl", { class: "pz-tends" }, tendenciesOf(b).map((t) => h("div", {}, h("dt", { text: t.label }), h("dd", { text: t.text }))))
   );
 }
 

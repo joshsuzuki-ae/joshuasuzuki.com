@@ -4,7 +4,7 @@
 export { wear } from "../broadcast.js";
 export { tellSnap } from "./model.js";
 import { h, wear } from "./kit.js";
-import { createShell } from "./shell.js";
+import { createShell, firstInput } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
@@ -31,7 +31,7 @@ let menus = null;
 // The page a wait or a sheet is put on.
 export function page(...kids) {
   const wait = kids.some((k) => k && k.classList && k.classList.contains("tv-loading"));
-  const el = h("div", { class: "tv qm", dataset: { kind: wait ? "loading" : "slow", input: "keys" } }, h("div", { class: "qm-shade", "aria-hidden": "true" }), ...kids);
+  const el = h("div", { class: "tv qm", dataset: { kind: wait ? "loading" : "slow", input: firstInput() } }, h("div", { class: "qm-shade", "aria-hidden": "true" }), ...kids);
   if (!wait) sheetKeys(el);
   return el;
 }
@@ -254,6 +254,7 @@ export function createMenus(host) {
 
   function toMain(ev) {
     const g = live();
+    if (!g && ev.detail && shell.has("pause") && shell.fresh(600)) return ev.preventDefault();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const { pending, filmed } = settle(g);
     const q = leaveAsk(g, "main", { dateKey, pending, filmed });

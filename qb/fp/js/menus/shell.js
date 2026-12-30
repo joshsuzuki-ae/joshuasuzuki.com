@@ -16,13 +16,17 @@ function codeOf(ev) {
   return code.replace(/^NumpadEnter$/, "Enter");
 }
 
+// A phone starts without the keyboard's focus ring.
+export const firstInput = () => (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches ? "touch" : "keys");
+
 export function createShell({ overlay, open, close, blocked = () => false, help = null, wake = () => {}, onChange = () => {}, key = null }) {
   const stack = [];
   let root = null;
   let layer = null;
   let ask = null;
-  let input = "keys";
+  let input = firstInput();
   let openedAt = 0;
+  let pressed = null; // the screen the first of two quick presses landed on
 
   const live = () => !!root && root.parentNode === overlay && !overlay.hidden;
   const top = () => (live() ? stack[stack.length - 1] || null : null);
@@ -219,6 +223,8 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
     },
 
     focus: (el) => focusOn(el),
+    // Whether the top screen opened less than `ms` ago.
+    fresh: (ms) => live() && performance.now() - openedAt < ms,
 
     // True when the key was the menu's.
     key(ev, code = codeOf(ev)) {
@@ -306,6 +312,9 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
   // Space presses a button as it comes up; it was pressed on the way down.
   window.addEventListener("keyup", (ev) => live() && codeOf(ev) === "Space" && document.activeElement.tagName !== "TEXTAREA" && ev.preventDefault(), true);
   window.addEventListener("pointerdown", (ev) => setInput(ev.pointerType === "mouse" ? "mouse" : "touch"), true);
+  // A double press that opened a screen doesn't also act on what it opened.
+  window.addEventListener("click", (ev) => { if (ev.detail === 1) pressed = top(); }, true);
+  window.addEventListener("dblclick", (ev) => { if (live() && pressed !== top()) ev.stopPropagation(); }, true);
   window.addEventListener("pointermove", (ev) => ev.pointerType === "mouse" && (ev.movementX || ev.movementY) && setInput("mouse"), { capture: true, passive: true });
   new MutationObserver(() => root && !live() && drop()).observe(overlay, { childList: true, attributes: true, attributeFilter: ["hidden"] });
   return shell;

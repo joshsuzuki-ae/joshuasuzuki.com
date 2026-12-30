@@ -134,7 +134,7 @@ test("leaving a game asks first, and says whether progress is kept", async () =>
   assert.equal(leaveAsk(g, "book", { dateKey: DAY, book: "reid" }).danger, true);
   assert.equal(leaveAsk(g, "quit", { dateKey: DAY }).danger, false);
   assert.match(leaveAsk(g, "quit", { dateKey: DAY }).say, /saved/);
-  assert.equal(leaveAsk(daily(), "main", { dateKey: DAY }), null);
+  assert.equal(leaveAsk(daily(), "main", { dateKey: DAY }).danger, false);
   for (const what of ["quit", "main", "switch"]) assert.equal(leaveAsk(g, what, { dateKey: DAY, to: "x", pending: true }).danger, true, what);
   assert.equal(leaveAsk(daily([], { over: true }), "quit", { dateKey: DAY }), null);
   assert.equal(leaveAsk(null, "quit", { dateKey: DAY }), null);
