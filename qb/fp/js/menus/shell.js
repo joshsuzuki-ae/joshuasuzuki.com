@@ -316,7 +316,7 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
   // Keys and gamepads click with a detail of 0.
   window.addEventListener("click", (ev) => {
     if (ev.detail === 1) pressed = top();
-    else if (ev.detail > 1 && input !== "touch" && live() && !blocked() && (pressed ? pressed.id : null) !== top().id) {
+    else if (ev.detail > 1 && input !== "touch" && top() && !blocked() && (pressed ? pressed.id : null) !== top().id) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
     }
