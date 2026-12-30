@@ -35,6 +35,7 @@ import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
 import { createShakeSetting } from "./camera/shake-setting.js";
 import { createStill } from "./camera/shake-still.js";
+import { laneOn, laneKeeps, laneHides } from "./camera/head-turn-lane.js";
 import { createTurnSetting, turnAsked } from "./camera/head-turn-setting.js";
 import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
@@ -4446,7 +4447,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     }
   }
   if (helmet && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && (!!app.postPlay || incompletionTailActive(s)) && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
-    for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
+    for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && laneHides(nearLensMem, p, cam)) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
   if (filmed) replayCam.hide(hidden);
@@ -4455,9 +4456,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
-  if (wasCut || s.phase !== "live") nearLensMem.clear();
+  if (wasCut || (s.phase !== "live" && (replay || !laneKeeps(nearLensMem, s)))) nearLensMem.clear();
   const filmShifts = filmed ? replayCam.shift(drawState) : null;
-  const nearShifts = !filmed && !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
+  const turned = !filmed && !preview && !replay ? headTurn(view) : undefined;
+  const nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: !filmed && !preview && !replay ? headTurn(view) : undefined, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
