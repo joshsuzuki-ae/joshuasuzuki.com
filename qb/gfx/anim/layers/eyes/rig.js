@@ -26,8 +26,9 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
 // forward), leans forward and rolls. `low` (0..1) hangs the throwing
 // forearm from the wrist along `hang` and moves the shoulders to suit.
-// Neither is carried by mixLayout or copyLayout.
-export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3) });
+// `out` (0..1) lets it leave by the side edge instead. None is carried by
+// mixLayout or copyLayout.
+export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
 const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend"], HD = ["out", "along", "fwd", "palm", "pole"];
 export function mixLayout(o, a, b, t) {
@@ -168,7 +169,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     // Once the wrist itself is down at the edge the body may come home.
     const k = lay.low * smooth(-0.6, 0.5, need);
     // A soft maximum of the two that levels off short of straight down.
-    const more = need - own, room = 0.97 - own;
+    const more = need * (1 - 0.6 * lay.out) - own, room = 0.97 - own;
     const c = own + room * Math.tanh((0.5 * (more + Math.sqrt(more * more + 0.01))) / room);
     const flat = norm([-lay.hang[0], on[1] * lay.hang[2], on[2] * lay.hang[2]], on);
     const hang = add(mul(fl, -c), mul(flat, Math.sqrt(1 - c * c)));
