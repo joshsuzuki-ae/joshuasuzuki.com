@@ -11,7 +11,7 @@ import { snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { gradeSnap, FEET_WORDS } from "../qb/js/sim/grading.js";
 import { keyView, readWorth, keepsWorth, keepsWorthFree, LATE } from "../qb/js/sim/read-ladder.js";
 import { freeReady, freeFrom, startFree } from "../qb/js/sim/free-scramble.js";
-import { THROW, freeThrow, pressThrow, trackFeet, commitment, pressed, offSchedule, ranInto, circled, ridesRoll } from "../qb/js/sim/free-scramble-throw.js";
+import { THROW, freeThrow, pressThrow, trackFeet, commitment, pressed, offSchedule, ranInto, circled, ridesRoll, dodgeAt } from "../qb/js/sim/free-scramble-throw.js";
 import { reasonOf, outcomeOf, breakdownOf, tapeCaption } from "../qb/fp/js/hud/result-model.js";
 import { TAPE_ROOM } from "../qb/fp/js/hud/tape-words.js";
 import { shippedSnaps, BROKEN } from "./qb-sim/hud-snaps.mjs";
@@ -90,7 +90,7 @@ test("the cost grows with pace and depth, and across the body or retreating", ()
     const across = cost(s, -7, 0, 14, air);
     const back = cost(s, 0, -5.8, 14, air);
     assert.deepEqual([flowing.info.way, across.info.way, back.info.way], ["flow", "across", "back"]);
-    assert.deepEqual([flowing.label, across.label, back.label], ["throwing on the run", "throwing across his body", "throwing across his body"]);
+    assert.deepEqual([flowing.label, across.label, back.label], ["throwing on the run", "throwing across his body", "throwing on the retreat"]);
     for (const off of [across, back]) {
       assert.equal(off.info.gait, "run");
       assert.ok(off.sd > flowing.sd && off.arm < flowing.arm && off.reach < flowing.reach);
@@ -375,7 +375,7 @@ function look(s) {
   const ti = s.throwInfo;
   const run = (ti && ti.run) || null;
   const m = s.free.footwork;
-  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(s, s.result.by), circled: circled(s), none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
+  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(s, s.result.by), circled: circled(s), dodge: s.result.kind === "sack" ? dodgeAt(s, s.result.t) : run && run.dodge, none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
 }
 
 // ------------------------------------------------------------ the rules
@@ -427,7 +427,7 @@ test("running hard in a clean pocket takes half a point off a plus", () => {
   wait(s, 0.6);
   const at = s.free.footwork.hardAt;
   assert.ok(Math.abs(at - s.t) < 0.05);
-  carry(s, THROW.hardGrade - 0.4, 0);
+  carry(s, (THROW.hard + THROW.hardGrade) / 2, 0);
   assert.equal(freeThrow(s, aim, "bullet").info.needless, true);
   s.free.footwork.hardAt = at - THROW.hardFor - 0.1;
   assert.equal(freeThrow(s, aim, "bullet").info.needless, false);
@@ -487,7 +487,7 @@ function sacked() {
       s.steered.retreated = 0;
       Object.assign(s.result, { t: p.c.a.idealT, fumble: false, yards: -6, oob: false });
       s.t = s.result.t;
-      Object.assign(s.free.footwork, { go: null, up: 0, into: {}, drift: 0, path: 0, turns: 0 });
+      Object.assign(s.free.footwork, { go: null, dodge: null, up: 0, into: {}, drift: 0, path: 0, turns: 0 });
       change(s, s.free.footwork);
     });
 }
@@ -530,25 +530,95 @@ test("sacks his feet brought on", () => {
   assert.match(after((s) => CLEAN(holdAt(s) - 0.4)).why, /^Held it/);
 });
 
-test("a late throw after escaping in the pocket never grades below the key's", () => {
+test("every on-time right read inside the pocket stays protected", () => {
+  const ways = new Set();
+  for (const p of [...of("hard"), ...of("across"), ...of("back")]) {
+    if (!p.k || !thrown(p.s) || p.s.throwInfo.run.off || !p.s.setup.noPickOnRightRead) continue;
+    const ti = p.s.throwInfo;
+    const kept = keepsWorth(p.s, p.s.analysis, p.c.a, ti.commandT);
+    assert.equal(p.prot, kept, `${p.way}: ${ti.run.way}`);
+    if (!kept) continue;
+    if (ti.run.gait === "run") ways.add(ti.run.way);
+    assert.notEqual(p.s.result.kind, "int");
+    assert.equal(p.k.inside, false);
+    // An escape before it changes nothing either.
+    const { g } = regrade(p.s, (s) => (s.throwInfo.run.dodge = RUSHED(s, Math.max(0, ti.commandT - 0.5))));
+    assert.deepEqual([g.play, g.why, g.checks.feet.inside], [p.g.play, p.g.why, false]);
+  }
+  assert.deepEqual([...ways].sort(), ["across", "back", "flow"]);
+  const back = of("back").find((p) => thrown(p.s) && p.s.throwInfo.run && p.s.throwInfo.run.label === "throwing on the retreat");
+  assert.ok(back && back.s.ball.error.parts.some((x) => x.label === "throwing on the retreat"));
+});
+
+test("the first escape inside the pocket is the one recorded", () => {
+  const s = set();
+  const m = s.free.footwork;
+  const first = { t: s.t - 1, pressure: "muddy", ttc: 0.8, rusherId: null };
+  const next = { t: s.t - 0.2, pressure: "hurried", ttc: 0.4, rusherId: null };
+  Object.assign(m, { dodge: first, go: next, went: THROW.dodge });
+  trackFeet(s, DT);
+  assert.equal(dodgeAt(s, s.t).t, first.t);
+  assert.equal(dodgeAt(s, first.t + THROW.escapeFor + 0.1), null);
+  assert.equal(cost(s, 7, 0, 8, 12).info.dodge.t, first.t);
+  // Once that one has run out, a new one counts.
+  m.dodge = { ...first, t: next.t - THROW.escapeFor - 0.1 };
+  trackFeet(s, DT);
+  assert.equal(dodgeAt(s, s.t).t, next.t);
+});
+
+test("a late throw after escaping in the pocket is graded as one outside it, up to 0", () => {
   let n = 0;
-  for (const p of [...of("late"), ...of("dodge")]) {
-    if (!p.k || !thrown(p.s) || p.s.throwInfo.run.off) continue;
+  let none = 0;
+  for (const p of all()) {
+    if (!p.k || !thrown(p.s) || !p.s.throwInfo.run || p.s.throwInfo.run.off) continue;
     const t = p.s.throwInfo.commandT;
     const keyed = regrade(p.s, (s) => (s.throwInfo.run.dodge = null)).g;
-    const { g } = regrade(p.s, (s) => (s.throwInfo.run.dodge = RUSHED(s, t - 0.6)));
-    assert.ok(g.play >= keyed.play);
-    if (g.checks.feet.inside) {
-      n++;
-      assert.ok(g.play > keyed.play && g.play <= 0);
-      assert.ok(t > holdAt(p.s));
-      assert.ok(g.notes.some((x) => / s from you when you moved at /.test(x)));
-    } else assert.equal(g.why, keyed.why);
+    const at = p.none ? t - 0.6 : Math.min(t - 0.6, holdAt(p.s) - 0.1);
+    const inside = (c) => regrade(p.s, (s) => (s.throwInfo.run.dodge = c)).g;
+    const out = (c) =>
+      regrade(p.s, (s) => {
+        s.throwInfo.run.off = true;
+        outside(s, c);
+      }).g;
+    const c = RUSHED(p.s, at);
+    const g = inside(c);
+    const due = !keyed.checks.keeps && !p.s.result.savedPick && (p.none || t > holdAt(p.s));
+    assert.equal(g.checks.feet.inside, due, `${p.way}: ${keyed.why}`);
+    if (!due) {
+      assert.equal(g.why, keyed.why);
+      continue;
+    }
+    n++;
+    if (p.none) none++;
+    assert.equal(g.checks.feet.leftAt, at);
+    assert.ok(g.notes.some((x) => / s from you when you moved at /.test(x)));
+    assert.equal(g.play, Math.min(0, out(c).play), `${g.why} / ${out(c).why}`);
+    if (p.none) continue;
+    const late = RUSHED(p.s, holdAt(p.s) + 0.05);
+    assert.match(inside(late).why, /^Held it/);
+    assert.equal(inside(late).play, Math.min(0, out(late).play));
   }
-  assert.ok(n >= 1);
-  // On time it changes nothing.
-  const p = of("step").find((x) => x.k && thrown(x.s));
-  assert.equal(regrade(p.s, (s) => (s.throwInfo.run.dodge = RUSHED(s, 0.5))).g.why, p.g.why);
+  assert.ok(n >= 6 && none >= 1, `${n} escapes, ${none} with no answer`);
+});
+
+test("a sack after escaping in the pocket is timed at the escape", () => {
+  const sack = sacked();
+  const after = (lead, more = () => {}) =>
+    sack((s, m) => {
+      s.result.t = holdAt(s) + 0.8;
+      m.dodge = RUSHED(s, holdAt(s) + lead);
+      more(s, m);
+    }).g;
+  const g = after(-0.4);
+  assert.deepEqual([g.play, g.why], [0, FEET_WORDS.escaped]);
+  assert.deepEqual([g.checks.feet.inside, g.checks.feet.off, g.checks.feet.pressed], [true, false, true]);
+  assert.ok(g.notes.some((x) => / s from you when you moved at /.test(x)));
+  assert.ok(!g.notes.some((x) => /You got to the last beat/.test(x)));
+  assert.match(after(0.2).why, /^Held it/);
+  // Drifting back or wandering is no escape, and neither is one long past.
+  assert.match(after(-0.4, (s, m) => (m.drift = 3)).why, /^Held it/);
+  assert.match(after(-0.4, (s, m) => Object.assign(m, { path: 12, turns: 3 })).why, /^Held it/);
+  assert.match(after(0.8 - THROW.escapeFor - 0.1).why, /^Held it/);
 });
 
 // ------------------------------------------------------------ the wording
@@ -567,12 +637,12 @@ const TRUE = {
   left: (v) => v.off && clean(v.left) && !v.none && v.left.t <= v.holdAt && v.r.kind !== "sack",
   missed: (v, g) => missed(v) && g.checks.feet.off && g.play === 0,
   dodged: (v, g) => v.thrown && v.r.kind === "complete" && !v.off && pressed(v.run.dodge) && g.play === 0,
-  dodgeNote: (v, g, m) => !v.off && pressed(v.run.dodge) && m[3] === v.run.dodge.t.toFixed(2) && Math.abs(Number(m[2]) - v.run.dodge.ttc) < 0.06,
+  dodgeNote: (v, g, m) => !v.off && pressed(v.dodge) && m[3] === v.dodge.t.toFixed(2) && Math.abs(Number(m[2]) - v.dodge.ttc) < 0.06,
   into: (v) => v.r.kind === "sack" && v.into && clean(v.off ? v.left : v.m.go),
   leftSack: (v) => v.r.kind === "sack" && v.off && clean(v.left),
   drift: (v, g, m) => v.r.kind === "sack" && !v.off && v.m.drift >= THROW.drift && Number(m[1]) === Math.round(v.m.drift),
   circle: (v, g, m) => v.r.kind === "sack" && !v.off && v.circled && Number(m[1]) === Math.round(v.m.path),
-  escaped: (v, g) => v.r.kind === "sack" && v.off && pressed(v.left) && !v.r.oob && g.play === 0,
+  escaped: (v, g) => v.r.kind === "sack" && (v.off ? pressed(v.left) : pressed(v.dodge) && v.m.drift < THROW.drift && !v.circled) && !v.r.oob && g.play === 0,
   noneLeft: (v) => v.none && v.thrown && v.off && clean(v.left),
   across: (v) => missed(v) && v.run.gait === "run" && v.run.way === "across" && v.run.vx * (v.ti.aim.x - v.ti.qb.x) < 0,
   back: (v) => missed(v) && v.run.gait === "run" && v.run.way === "back" && v.run.vy < 0,
@@ -590,6 +660,7 @@ function staged() {
   out.push(sack((s, m) => Object.assign(m, { path: 12, turns: 3 })));
   out.push(sack((s) => outside(s, CLEAN(0.5))));
   out.push(sack((s) => outside(s, RUSHED(s, 0.5))));
+  out.push(sack((s, m) => (m.dodge = RUSHED(s, Math.max(0, s.result.t - 0.5)))));
   const miss = (s, way) => {
     Object.assign(s.result, { kind: "incomplete", why: "dropped", yards: 0, td: false });
     const dx = s.throwInfo.aim.x - s.throwInfo.qb.x || 1;
@@ -611,8 +682,8 @@ function staged() {
       }));
     }
     if (p.way === "late" || p.way === "dodge") {
-      out.push(regrade(p.s, (s) => Object.assign(s.free.footwork, { drift: 3, path: 0 })));
-      out.push(regrade(p.s, (s) => Object.assign(s.free.footwork, { path: 12, turns: 3 })));
+      out.push(regrade(p.s, (s) => ((s.throwInfo.run.dodge = null), Object.assign(s.free.footwork, { drift: 3, path: 0 }))));
+      out.push(regrade(p.s, (s) => ((s.throwInfo.run.dodge = null), Object.assign(s.free.footwork, { path: 12, turns: 3 }))));
       out.push(regrade(p.s, (s) => {
         s.throwInfo.run.dodge = RUSHED(s, Math.min(t - 0.6, holdAt(s) - 0.1));
         Object.assign(s.result, { kind: "complete", yards: 12, td: false, catcher: s.throwInfo.targetId });
@@ -667,7 +738,7 @@ test("the result card reads the new wording", () => {
     if (!p.k) continue;
     const { why, stats, b } = card(p.s, p.entry);
     if (p.k.fault === "left" && p.g.play < 0) assert.ok(!b.sections.some((x) => x.verdict && /^(Right|Sound) read$/.test(x.verdict.text)));
-    if (p.k.off) assert.ok(stats.some((x) => x.label === (p.k.inside ? "Escaped" : "Took off")));
+    if (p.k.off || p.k.inside) assert.ok(stats.some((x) => x.label === (p.k.inside ? "Escaped" : "Took off")));
     if (thrown(p.s) && p.k.gait === "run") assert.ok(stats.some((x) => x.label === "Your feet"));
     if (p.k.off && thrown(p.s) && p.s.result.kind === "incomplete" && p.g.play === 0) {
       assert.equal(why.tag, "Graded on the decision");
@@ -701,6 +772,9 @@ test("the card words each charge on a sack", () => {
   assert.match(show((s, m) => Object.assign(m, { path: 12, turns: 3 })).why.text, /^Wandered 12 yd around the pocket/);
   assert.match(show((s) => outside(s, CLEAN(0.5))).why.text, /^Left a clean pocket too soon/);
   assert.match(show((s) => outside(s, RUSHED(s, 0.5))).why.text, /^Escaped the rush, then got run down/);
+  const inside = show((s, m) => (m.dodge = RUSHED(s, Math.max(0, s.result.t - 0.5))));
+  assert.match(inside.why.text, /^Escaped the rush, then got run down/);
+  assert.ok(inside.stats.some((x) => x.label === "Escaped"));
   const into = show((s, m) => Object.assign(m, { go: CLEAN(0.5), up: THROW.charge }));
   assert.match(into.why.text, /^Ran into the defense from a clean pocket/);
   assert.ok(!strings(into.b).includes("Beaten"));
