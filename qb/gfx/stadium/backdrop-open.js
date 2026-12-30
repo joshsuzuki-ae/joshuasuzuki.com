@@ -150,7 +150,7 @@ function range(G, { a0, a1, r, depth, h, peaks = [], rough = 0.5, seed = 1, ni =
 // A range of mountains built from ridges: each summit sends spurs down
 // toward the field, and the ground falls away from the nearest ridge.
 // peaks: [[deg, height 0..1, half width in degrees], ...]
-function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, col, facet = 0.45, saddle = 0.5, slope = 1.1, tex = 0.08, lift = 0.12, o = MATTE, turn = 0, core = 42 }) {
+function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, col, facet = 0.45, saddle = 0.5, slope = 1.1, tex = 0.08, lift = 0.12, o = MATTE, turn = 0, core = 42, crag = 1, kind }) {
   const rnd = (k) => hash2(k * 7 + seed * 131, seed * 17 + k);
   const X = (a) => a * DEG * r;
   const segs = [];
@@ -161,7 +161,7 @@ function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, co
     let p = A;
     const len = Math.hypot(Bq[0] - A[0], Bq[1] - A[1]) || 1, nx = -(Bq[1] - A[1]) / len, ny = (Bq[0] - A[0]) / len;
     for (let i = 1; i <= n; i++) {
-      const u = i / n, w = i < n ? (rnd(key++) - 0.5) * len * 0.22 : 0, dz = i < n ? (rnd(key++) - 0.4) * h * jag : 0;
+      const u = i / n, w = i < n ? (rnd(key++) - 0.5) * len * 0.22 : 0, dz = i < n ? (rnd(key++) - 0.4) * h * jag * crag : 0;
       const q = [mix(A[0], Bq[0], u) + nx * w, mix(A[1], Bq[1], u) + ny * w, mix(A[2], Bq[2], u) + dz];
       seg(...p, ...q, k); p = q;
     }
@@ -215,13 +215,13 @@ function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, co
     let z = height(x + (fbm(x / 80 + seed, y / 80, 2) - 0.5) * 30, y);
     const q = Math.min(1, (z / h) * 3);
     // Gullies running down the fall line, and crags.
-    z += (ridged(x / 40 + seed * 3 + y / 140, y / 90 + seed, 3) - 0.42) * h * 0.15 * q;
-    z += (noise(x / 13 + seed, y / 13) - 0.5) * h * 0.035 * q;
+    z += (ridged(x / 40 + seed * 3 + y / 140, y / 90 + seed, 3) - 0.42) * h * 0.15 * q * crag;
+    z += (noise(x / 13 + seed, y / 13) - 0.5) * h * 0.035 * q * crag;
     z *= env * smooth(0, 0.1, s) * (1 - 0.6 * smooth(0.85, 1, s));
     const rr = r - depth + y;
     return polar(a + turn, rr, Math.max(0, z) - 4);
   };
-  land(G, ni, nj, (u, s) => pos(focused(u, a1, core), s), (p, n, hol) => col(p, n, p[2] / h, hol), { facet, tex, o, lift });
+  land(G, ni, nj, (u, s) => pos(focused(u, a1, core), s), (p, n, hol) => col(p, n, p[2] / h, hol), { facet, tex, o, lift, kind });
   return pos;
 }
 
@@ -402,7 +402,7 @@ function tower(G, c, w, h, style, col, yaw, rich = false) {
   const skin = { c: col, pat };
   const body = (o, z0, z1, opt) => prism(G, c, o, z0, z1, { ao: z0 < 1 ? 0.6 : 1, skin, ...opt });
   const cap = (o, z0, z1, opt, cc = trim) => { G.use(cc, F.plain, MATTE); return prism(G, c, o, z0, z1, opt); };
-  const lit = (o, z0, z1, opt = {}) => { G.use(k3(col, 1.1), F.lamp, glowAt(0.35, glassy ? 0.5 : 0)); return prism(G, c, o, z0, z1, opt); };
+  const lit = (o, z0, z1, opt = {}) => { G.use(k3(col, 1.1), F.lamp, glowAt(0.22, glassy ? 0.5 : 0)); return prism(G, c, o, z0, z1, opt); };
   const spire = (z, len, r = w * 0.06) => {
     G.use([0.45, 0.45, 0.47], F.plain, MATTE); G.bar(add(c, UP, z), add(c, UP, z + len), Math.max(0.8, r), 4, 0.2);
     if (rich) nightLight(G, add(c, UP, z + len), 2.4, 2.4, [0.3, 0.05, 0.04], 1, 1);

@@ -112,17 +112,17 @@ function oak(G, p, h, c, i) {
 
 // A slender observation tower with a pod and a needle.
 function needle(G, p, h) {
-  const c = [0.5, 0.48, 0.45];
+  const c = [0.42, 0.4, 0.37], part = (w, z0, z1, o) => prism(G, p, ngon(h * w, 12), h * z0, h * z1, o);
   G.use(c, F.plain, MATTE);
-  prism(G, p, ngon(h * 0.07, 8), 0, h * 0.72, { k: 0.35, top: false, ao: 0.7 });
-  prism(G, p, ngon(h * 0.03, 12), h * 0.68, h * 0.74, { k: 3, top: false });
+  part(0.06, 0, 0.72, { k: 0.35, top: false, ao: 0.7 });
+  part(0.025, 0.7, 0.75, { k: 3, top: false });
   G.use([0.1, 0.12, 0.15], F.lamp, glowAt(0.45, 0.5));
-  prism(G, p, ngon(h * 0.09, 12), h * 0.74, h * 0.78, { top: false });
+  part(0.075, 0.75, 0.78, { top: false });
   G.use([0.55, 0.3, 0.1], F.plain, MATTE);
-  prism(G, p, ngon(h * 0.1, 12), h * 0.78, h * 0.8);
+  part(0.085, 0.78, 0.8);
   G.use(c, F.plain, MATTE);
-  prism(G, p, ngon(h * 0.07, 12), h * 0.8, h * 0.85, { k: 0.3 });
-  G.bar(add(p, UP, h * 0.84), add(p, UP, h), h * 0.008, 4, 0.3);
+  part(0.06, 0.8, 0.84, { k: 0.3 });
+  G.bar(add(p, UP, h * 0.83), add(p, UP, h), h * 0.008, 4, 0.3);
   nightLight(G, add(p, UP, h), 3, 3, [0.3, 0.05, 0.04], 1, 1);
 }
 
@@ -220,7 +220,8 @@ function downtown(V, { n = 40, r0 = 330, r1 = 560, lift = 1, cols = TOWERS, hero
       tower(G, p, (30 + rnd() * 10) * wide, H, styles[(gi * 2 + j + V.seed) % 6], cols[(k += 3) % cols.length], V.yaw + (j % 2) * 0.2, true);
     }
   });
-  if (spire) { const [p, r] = spot(gaps[0] + (gaps[0] < 0 ? -11 : 11), r0 + 10); needle(G, p, Math.min(r, 520) * rim * lift * 1.6); }
+  if (V.over) for (const [a, t, st] of [[-7, 1.45, 0], [8, 1.35, 3]]) { const [p, r] = spot(a, 500); tower(G, p, 40 * wide, r * rim * lift * t, st, cols[(k += 3) % cols.length], V.yaw, true); }
+  if (spire) { const [p, r] = spot(gaps[0] + (gaps[0] < 0 ? -9 : 9), 460); needle(G, p, r * rim * lift * 1.3); }
   for (let i = 0; i < n; i++) {
     const g = gaps[i % gaps.length], a = i % 4 === 3 ? (rnd() - 0.5) * 2 * V.half : g + (rnd() + rnd() - 1) * 26;
     const [p, r] = spot(a, mix(r0, r1, rnd()));
@@ -231,32 +232,36 @@ function downtown(V, { n = 40, r0 = 330, r1 = 560, lift = 1, cols = TOWERS, hero
 }
 
 // Rolling country in layers, the farthest clearing the rim.
-function country(V, { cols, lift = 1, r = 520, trees = 300, pine = 0.4, gold = 0.1, kind = F.wood, hamlets = true, palms = 0, rough = 0.6, crags = false }) {
-  const { G, rnd, turn, rim, half, seed, gaps } = V;
-  const pk = (s) => gaps.map((g, i) => [g + (rnd() - 0.5) * 8, s * (i % 2 ? 0.93 : 1), 38 + rnd() * 14]);
-  const span = Math.min(150, half + 50);
-  if (crags) {
-    const sp = Math.min(110, span), L = gaps.map((g) => [g, 1, 24]);
-    for (let a = -sp + 15; a < sp - 10; a += 30) if (gaps.every((g) => Math.abs(g - a) > 20)) L.push([a + rnd() * 8, 0.75 + rnd() * 0.15, 24]);
-    massif(G, { a0: -sp, a1: sp, turn, core: 50, r: r + 200, depth: 220, h: (r + 130) * rim * lift * 1.3, seed, ni: 120, nj: 10, facet: 0.35, saddle: 0.7, slope: 0.9, lift: 0.25,
-      peaks: L, col: alpine({ rock: k3(cols[1], 1.3), wood: cols[0], treeAt: 0.6 }) });
-  } else range(G, { a0: -span, a1: span, turn, r: r + 200, depth: 220, h: (r + 130) * rim * lift * 1.2, seed, ni: 110, nj: 8, base: 0.8, rough, peaks: pk(1), lift: 0.15, col: wooded(cols[0], cols[1]) });
-  const mid = range(G, { a0: -span, a1: span, turn, r, depth: 200, h: (r - 70) * rim * lift * 1.12, seed: seed + 5, ni: 130, nj: 12, base: 0.72, rough, peaks: pk(1), kind, o: MATTE, lift: 0.15, col: wooded(cols[2], cols[3]) });
-  const fore = V.water ? null : range(G, { a0: -span, a1: span, turn, r: r - 190, depth: 130, h: (r - 235) * rim * lift * 0.8, seed: seed + 9, ni: 110, nj: 9, base: 0.7, rough, peaks: pk(1), kind, o: MATTE, lift: 0.15, col: wooded(cols[4], cols[5]) });
+function country(V, { cols, lift = 1, r = 520, trees = 300, pine = 0.4, gold = 0.1, kind = F.wood, rough = 0.6 }) {
+  const { G, rnd, turn, rim, half, seed, gaps } = V, span = Math.min(110, half + 40);
+  // Summits over the gaps and lesser ones between.
+  const pk = (top, w, off) => {
+    const L = gaps.map((g, i) => [g + off + (rnd() - 0.5) * 6, top * (i % 2 ? 0.9 : 1), w]);
+    for (let a = -span + 12 + off; a < span - 8; a += w * 1.7) if (L.every((q) => Math.abs(q[0] - a) > w * 1.1)) L.push([a + rnd() * 6, top * (0.62 + rnd() * 0.25), w]);
+    return L;
+  };
+  const H = (d, k) => d * rim * lift * k, hill = { turn, core: 55, kind, o: MATTE, facet: 0, tex: 1, saddle: 0.62, slope: 1, lift: 0.1, crag: rough };
+  massif(G, { ...hill, a0: -span, a1: span, r: r + 260, depth: 300, h: H(r + 170, 1.35), seed, ni: 120, nj: 10, facet: 0.35,
+    peaks: pk(1, 24, 6), col: alpine({ rock: cols[1], wood: cols[0], meadow: cols[1], treeAt: 0.8, air: 0.16 }) });
+  const mid = massif(G, { ...hill, a0: -span, a1: span, r: r + 60, depth: 280, h: H(r - 20, 1.12), seed: seed + 5, ni: 150, nj: 16,
+    peaks: pk(1, 20, -5), col: (p, n, f, hol) => wooded(cols[2], cols[3])(p).map((c) => c * Math.min(1.3, Math.max(0.55, 1 - hol * 0.06))) });
+  const fore = V.water ? null : range(G, { a0: -span, a1: span, turn, r: r - 170, depth: 140, h: H(r - 220, 0.75), seed: seed + 9, ni: 100, nj: 8, base: 0.8, rough, peaks: pk(1, 30, 8), kind, o: MATTE, lift: 0.15, col: wooded(cols[4], cols[5]) });
+  // Trees gather in stands.
+  let at0, s0;
   for (let i = 0; i < trees; i++) {
-    const a = (rnd() + rnd() - 1) * (half + 20), onFore = fore && i % 3, p = onFore ? fore(a, 0.15 + rnd() * 0.6) : mid(a, 0.15 + rnd() * 0.4);
-    if (fbm(p[0] / 50, p[1] / 50, 3) > 0.6 || !V.dry(p)) continue;
+    const onFore = fore && (i >> 3) % 3;
+    if (i % 8 === 0) { at0 = (rnd() + rnd() - 1) * (half + 10); s0 = 0.2 + rnd() * 0.4; }
+    const p = (onFore ? fore : mid)(at0 + (rnd() - 0.5) * 5, s0 + (rnd() - 0.5) * 0.12);
+    if (p[2] < 0 || !V.dry(p)) continue;
     const h = (onFore ? 9 : 12) + rnd() * 7;
-    if (rnd() < palms) { palm(G, add(p, DOWN, 1), h * 1.4); continue; }
     const amber = fbm(p[0] / 30 + 9, p[1] / 30, 2) > 0.75 - gold, conifer = !amber && rnd() < pine;
     const c = amber ? AUTUMN[i % 3] : conifer ? PINE[i % 3] : k3(LEAVES[i % 5], 0.8 + rnd() * 0.5);
     farTree(G, add(p, DOWN, 4), h, c, conifer, 5);
   }
-  if (hamlets && fore) for (const g of gaps) for (let i = 0; i < 10; i++) {
+  if (fore) for (const g of gaps) for (let i = 0; i < 6; i++) {
     const a = g + (rnd() - 0.5) * 12;
-    lodge(G, add(fore(a, 0.3 + rnd() * 0.25), DOWN, 1), 9 + rnd() * 7, 6 + rnd() * 5, -(a + turn) * DEG + (rnd() - 0.5), i);
+    lodge(G, add(fore(a, 0.35 + rnd() * 0.2), DOWN, 1), 8 + rnd() * 5, 5 + rnd() * 3, -(a + turn) * DEG + (rnd() - 0.5), i);
   }
-  return { mid, fore };
 }
 
 // Mountains in three ranks, the great summits over the gaps.
@@ -303,8 +308,8 @@ function behind(V, c = [0.08, 0.1, 0.07], h = 80) {
   range(V.G, { a0: -100, a1: 100, turn: V.turn + 180, r: 760, depth: 200, h, seed: V.seed + 3, ni: 60, nj: 6, base: 0.7, lift: 0.3, col: wooded(c, k3(c, 1.4)) });
 }
 
-const GREEN = [[0.07, 0.1, 0.1], [0.11, 0.13, 0.11], [0.04, 0.08, 0.035], [0.12, 0.13, 0.05], [0.045, 0.085, 0.03], [0.16, 0.15, 0.06]];
-const GOLDEN = [[0.07, 0.08, 0.08], [0.12, 0.1, 0.08], [0.06, 0.07, 0.03], [0.17, 0.12, 0.045], [0.04, 0.065, 0.025], [0.14, 0.11, 0.045]];
+const GREEN = [[0.05, 0.09, 0.08], [0.1, 0.12, 0.1], [0.04, 0.08, 0.035], [0.12, 0.13, 0.05], [0.045, 0.085, 0.03], [0.16, 0.15, 0.06]];
+const GOLDEN = [[0.06, 0.075, 0.06], [0.15, 0.12, 0.08], [0.045, 0.065, 0.025], [0.17, 0.115, 0.04], [0.035, 0.06, 0.02], [0.13, 0.1, 0.04]];
 const PASTEL = [[0.5, 0.46, 0.4], [0.05, 0.17, 0.2], [0.5, 0.34, 0.26], [0.1, 0.2, 0.3], [0.52, 0.44, 0.3], [0.04, 0.12, 0.16], [0.42, 0.4, 0.42], [0.45, 0.28, 0.24]];
 const CITY = [0.085, 0.085, 0.08], GRASS = [0.06, 0.09, 0.04];
 
@@ -313,7 +318,7 @@ function dress(V) {
   const kind = V.v.scenery, lift = V.lift || 1;
   if (kind === "city") {
     floor(V, CITY, F.town);
-    downtown(V, { lift, spire: V.spire, r0: V.water ? 340 : 300 });
+    downtown(V, { lift, spire: V.spire, r0: V.over ? 420 : V.water ? 340 : 300, r1: V.over ? 600 : 560, tall: V.over ? 1.35 : 1.5 });
     town(V, 150, { r1: 520, h: 22 });
     grove(V, 60, { r1: 260 });
     behind(V, [0.09, 0.11, 0.09], 110);
@@ -326,7 +331,7 @@ function dress(V) {
     behind(V, [0.13, 0.13, 0.14], 140);
   } else if (kind === "hills") {
     floor(V, [0.08, 0.09, 0.045], K.hill);
-    country(V, { cols: V.cols || GOLDEN, lift: lift * 1.15, trees: 160, pine: 0.2, gold: 0, kind: K.hill, rough: 0.4, crags: true });
+    country(V, { cols: V.cols || GOLDEN, lift: lift * 1.15, trees: 240, pine: 0.2, gold: 0, kind: K.hill, rough: 0.5 });
     grove(V, 110, { r1: 230 });
     town(V, 50, { r1: 260, h: 7, skip: 50, homes: true });
     behind(V, [0.16, 0.14, 0.09], 110);
@@ -339,7 +344,7 @@ function dress(V) {
     behind(V, [0.07, 0.12, 0.07], 70);
   } else {
     floor(V, GRASS, K.hill);
-    country(V, { cols: V.cols || GREEN, lift, trees: 380, pine: 0.45, gold: 0.08, rough: 0.5, crags: true });
+    country(V, { cols: V.cols || GREEN, lift, trees: 380, pine: 0.45, gold: 0.08, rough: 0.7 });
     grove(V, 130, { r1: 220, kind: "mixed", h: 15 });
     town(V, 40, { r1: 260, h: 7, skip: 50, homes: true });
     behind(V);
@@ -372,7 +377,7 @@ const VIEWS = {
   heritage: (S, v) => dress(view(S, v, { turn: v.variant ? -10 : 10, rim: 0.44, gaps: v.variant ? [-20, 42] : [-42, 20], half: 80 })),
   // Beyond the open south end.
   span(S, v) {
-    const V = view(S, v, { turn: 180, rim: 0.4, gaps: [-24, 24], half: 60, lift: 1.15, spire: !!v.water, peaks: { rock: [0.2, 0.11, 0.075], wood: [0.05, 0.065, 0.035], fore: [0.24, 0.11, 0.06], snowAt: 0.78 } });
+    const V = view(S, v, { turn: 180, rim: 0.4, gaps: [-24, 24], half: 60, lift: 1.15, spire: !!v.water, over: true, peaks: { rock: [0.2, 0.11, 0.075], wood: [0.05, 0.065, 0.035], fore: [0.24, 0.11, 0.06], snowAt: 0.78 } });
     dress(V);
   },
 };

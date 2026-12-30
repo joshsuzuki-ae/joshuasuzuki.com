@@ -74,12 +74,12 @@ export const FAR_COLOR = (wx) => `  } else if (k == 16 || k == 41) {
     vec4 s = textureGrad(tN, g / 70.0, gx / 70.0, gy / 70.0);
     c *= 0.72 + 0.56 * l.r;
     c = mix(c, c * vec3(1.2, 1.08, 0.82), smoothstep(0.4, 0.7, l.g));
-    float crown = k == 45 ? 1.0 : 0.45;
+    float crown = k == 45 ? 1.0 : 0.6;
     c *= mix(1.0, 0.45 + 1.1 * s.b, crown);
     bump = (vec2(s.b, l.b) - 0.5) * 1.6 * crown;
     stGrain = s.b;
     if (k == 45) stOpen *= 0.55;
-    stHaze = 1.2; farFill = 0.5;
+    stHaze = 1.0; farFill = 0.6;
   } else if (k == 43) {
     // Rock: strata and streaks down the fall line.
     vec2 g = vec2(vGxW.x + vGxW.y * 0.7, vGxW.z);
@@ -124,8 +124,8 @@ export const FAR_COLOR = (wx) => `  } else if (k == 16 || k == 41) {
 // Aerial perspective per condition: yards over which the air hides
 // about two thirds, and the most it may hide.
 function airOf(wx) {
-  if (wx.snow > 0) return { reach: 900, most: 0.62, blue: 0 };
-  if (wx.wet > 0) return { reach: 1000, most: 0.58, blue: 0 };
+  if (wx.snow > 0) return { reach: 520, most: 0.72, blue: 0 };
+  if (wx.wet > 0) return { reach: 650, most: 0.66, blue: 0 };
   if (wx.overcast > 0) return { reach: 1400, most: 0.5, blue: 0.3 };
   if (wx.night > 0.6) return { reach: 1500, most: 0.45, blue: 0 };
   return { reach: wx.time === "dusk" ? 1500 : 1900, most: 0.48, blue: 1 };
@@ -150,8 +150,9 @@ export const FAR_LIGHT = (wx) => {
     float had = 1.0 - keep.g;
     vec3 air = had > 0.02 ? off / had : uHazeCol;
     float d = max(length(cameraPosition - vGxW) - 100.0, 0.0);
-    float low = mix(1.35, 0.7, smoothstep(0.0, 200.0, vGxW.z));
+    float low = mix(1.3, ${wx.overcast > 0 ? "0.9" : "0.7"}, smoothstep(0.0, 200.0, vGxW.z));
     float a = min(${f(A.most)}, 1.0 - exp(-d * low * stHaze / ${f(A.reach)}));
+    col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))), 0.45 * wxOvercast);
     // Close by the walls the renderer's own air holds.
     a = mix(had, a, smoothstep(90.0, 200.0, length(vGxW.xy - ${MID})));
     vec3 tr = pow(vec3(1.0 - a), mix(vec3(1.0), vec3(0.85, 1.0, 1.2), ${f(A.blue)}));
