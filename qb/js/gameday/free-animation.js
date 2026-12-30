@@ -76,6 +76,15 @@ export function freeHelmet(s, p, yaw) {
   return Number.isFinite(yaw) ? yaw : freeEyes(s, p);
 }
 
+// Just after the throw the simulation's facing may still be coming round
+// from the run. Until it has, he goes on turning to where he threw.
+export function freeHelmetAfter(s, p, H) {
+  const ti = s.throwInfo;
+  if (!H || s.phase !== "air" || !freeThrown(s, ti) || s.t - ti.t > 0.4) return null;
+  const aim = freeAim(s, p);
+  return aim === null || Math.abs(wrap(aim - p.facing)) < 0.1 ? null : aim;
+}
+
 // How far the helmet body turns this frame toward `swing` radians off.
 // It comes round gently at first and then stays close behind the view.
 export function freeHelmetTurn(H, swing, dt, loading = false) {

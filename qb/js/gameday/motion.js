@@ -2,7 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetTurn } from "./free-animation.js";
+import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -6096,9 +6096,11 @@ export function createMotion() {
         if (p === S.qb) {
           if (ctx.eyes === p.id && !isFlip(S) && !meshWith(S)) {
             helmet = freeHelmet(S, p, ctx.eyesYaw);
+            if (helmet === null && r.helmet) helmet = freeHelmetAfter(S, p, r.helmet);
             if (helmet !== null) {
               want = helmet;
               if (!r.helmet) r.helmet = { t: 0 };
+              r.helmet.load = !!S.throwQueue || S.phase !== "live";
             }
           }
           if (ctx.eyes !== p.id && !isFlip(S) && !meshWith(S) && (S.phase === "live" || (S.phase === "air" && S.throwInfo && S.t - S.throwInfo.t < 1.2))) {
@@ -6200,7 +6202,7 @@ export function createMotion() {
         r.faceV = 0;
         if (helmet !== null) r.helmet = { t: 1, near: true };
       } else if (helmet !== null) {
-        r.face += freeHelmetTurn(r.helmet, swing, dt, !!ctx.state.throwQueue);
+        r.face += freeHelmetTurn(r.helmet, swing, dt, r.helmet.load);
         if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       } else if (trenchTurn) {
         if (turnDt > 0) {
