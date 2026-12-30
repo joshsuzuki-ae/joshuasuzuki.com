@@ -43,6 +43,10 @@
     linear-gradient(rgba(var(--bd-ink), var(--bd-dim)), rgba(var(--bd-ink), var(--bd-dim)));
 }
 
+/* The start menu's dark surround goes the moment another screen opens, so
+   the shade that replaces it arrives at once. */
+.qm[data-kind="home"]:not([data-top="home"]) .qm-shade { transition: none; }
+
 /* Behind the other screens of the main menu. Situations, pause and the end
    screens keep their own. */
 .qm[data-kind="home"][data-drawn][data-bd-light="day"]:is([data-top="playbook"], [data-top="settings"], [data-top="controls"], [data-top="credits"]) .qm-shade {
@@ -64,6 +68,10 @@
   transition: opacity 1100ms var(--ds-ease) 80ms;
 }
 .qm[data-drawn] .bd-window .bd-veil { opacity: 0; }
+/* Coming back from a game, the stadium is simply there. */
+.qm .bd-window[data-bd-back] :is(.bd-standin, .bd-veil) { transition: none; }
+.qm .bd-window[data-bd-back] .bd-standin { background: var(--ds-bg); }
+.qm .bd-window[data-bd-back] .bd-lights { display: none; }
 
 /* ------------------------------------------------------------ stand-in */
 .qm .bd-window .bd-standin {

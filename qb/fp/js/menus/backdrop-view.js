@@ -362,6 +362,7 @@ export function createBackdrop({ redraw, rebuild, info }) {
   let room = null;
   let root = null;
   let win = null;
+  let seen = false; // the stadium has shown once on this page
   const know = () => {
     try {
       return (info && info()) || {};
@@ -388,6 +389,11 @@ export function createBackdrop({ redraw, rebuild, info }) {
     dressLight(root, theme);
     // Once the stadium shows, the drawing under it is never seen again.
     if (root.hasAttribute("data-drawn")) return;
+    // Back from a game the stadium is a frame or two away: cover it plainly.
+    if (seen) {
+      win.setAttribute("data-bd-back", "");
+      return;
+    }
     try {
       const stand = win.querySelector(".bd-standin");
       const old = stand.querySelector(".bd-scene");
@@ -430,9 +436,11 @@ export function createBackdrop({ redraw, rebuild, info }) {
       }
       if (s && s.window) win = s.window;
       const i = know();
+      if (i.game && i.app && i.app.state) seen = true;
       if (!r.hasAttribute("data-bd-light") && !i.game) dressLight(r, lightOf(i.dateKey, i.book));
     },
     cam(cam, s, aim, aspect) {
+      seen = true;
       const i = know();
       if (i.theme && !s.board) {
         dressLight(root, i.theme);
