@@ -91,7 +91,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const keepOut = createDrawnGuard(), seat = createSeat();
   let guardT = 0;
   const over = createLayers(locomotion ? layers : false, { builds, theme, eyes: { ...EYES, ...eyes } }), hooks = over.on;
-  let lens = null;
+  let lens = null, pace = null;
   Object.assign(F, { frame: null, tape: null, rewound: false, shift: 0, items: [], eye: null, lens: null, windup: null, contact: null,
     // A player posed this frame, or null.
     man: (id) => { const m = men.get(id); return m && m.tick === tick ? m : null; },
@@ -326,7 +326,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     m.wL = wL; m.wT = wT;
 
     let B0 = null;
-    if (wL < 1 || wT < 1 || wA > 0) {
+    const veiled = pace !== null && m.pace && pace.veils(m, wL, cut, dt, soft && !I.eyes);
+    if (!veiled && (wL < 1 || wT < 1 || wA > 0)) {
       B0 = bridge(sk, m.src, it.J, sourceFrame(m), m.memo, { about: [I.x + m.about[0], I.y + m.about[1]], down: m.low, leanOnly: it.p !== F.play.qb, eyes: old ? { sh: reachIn(m, old, it.J, dt, cut), ...eyes } : null });
       m.srcFk.gq.set(B0.fk.gq); m.srcFk.gp.set(B0.fk.gp);
       if (hooks.src.length) over.call("src", m, F, dt, B0);
@@ -339,18 +340,22 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         // Cut down mid-stride: he falls from the stride he was in.
         rebase(m.run, { ...m.frame, face: m.before.face }, m.frame);
         fkOf(sk, m.run, m.runFk);
-      } else if (wL > 0 || wantL) runLoco(m, dt, cut ? null : m.prev);
+      } else if (wL > 0 || wantL) {
+        const t = pace !== null && m.pace ? pace.loco(m, dt, cut) : dt;
+        if (t >= 0) runLoco(m, t, cut ? null : m.prev);
+      }
       else if (I.stance && !I.eyes && I.speed < 0.5) {
         if (!m.warm) m.anim.reseed(m.seed);
-        const a = m.anim, inp = m.inp;
+        const a = m.anim, inp = m.inp, t = pace !== null && m.pace ? pace.warm(m, dt, I.x, I.y, I.face) : dt;
         Object.assign(inp, { x: I.x - (m.carry ? m.carry[0] : 0), y: I.y - (m.carry ? m.carry[1] : 0), vx: 0, vy: 0, face: I.face, match: null, sink: 0, route: null, flags: I.stance === "three" || I.stance === "two" ? FLAG.STANCE_LOW : FLAG.STANCE_WR });
-        a.scale = m.frame.k; a.update(inp, dt);
+        a.scale = m.frame.k; if (t >= 0) a.update(inp, t);
         m.dressed = false;
         m.warm = true;
       } else if (m.anim.started) { m.anim.reseed(m.seed); m.warm = m.dressed = false; }
       if (wL > 0 || wantL) m.warm = false;
     }
-    if (!B0) { copy(m.base, m.run); m.fk.gq.set(m.runFk.gq); m.fk.gp.set(m.runFk.gp); }
+    if (veiled) { /* the stance covers all of him */ }
+    else if (!B0) { copy(m.base, m.run); m.fk.gq.set(m.runFk.gq); m.fk.gp.set(m.runFk.gp); }
     else if (wL <= 0) { copy(m.base, m.src); m.fk.gq.set(m.srcFk.gq); m.fk.gp.set(m.srcFk.gp); }
     else {
       mixSources(m, wL, wT, wA);
@@ -368,7 +373,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (!(wL > 0 && wL < 1)) m.knees[0] = m.knees[1] = null;
     if (!(wA > 0 && wA < 1)) m.elbow = null;
     // Hands closing on the ball keep up with it.
-    if (soft && !I.eyes) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt);
+    if (soft && !I.eyes && !veiled) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt);
     if (m.qb) applyQb(m.qb, m, F, dt);
     else if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
     if (m.reach && m.reach.w > 0) applyReach(m.reach, m, dt);
@@ -382,6 +387,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     deadFor: 0, replay: false, tape: null, rewound: false,
     get(id) { const m = men.get(id); return m && m.tick === tick && !m.intent.eyes ? m : null; },
   };
+  // With a pace (pace.js), whoever reads a man's own pose has it made.
+  const peek = view.get, need = (id) => pace.need(peek(id));
   // A slot that throws is dropped for good, and play goes on without it.
   function fail(err) {
     console.warn("[anim] contact failed and is off:", err);
@@ -406,7 +413,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     const bodies = out.bodies || slot.bodies;
     if (bodies instanceof Map) {
       for (const [id, b] of bodies) {
-        const c = out.get(id), m = view.get(id);
+        const c = out.get(id), m = peek(id);
         if (!b || !c || !m || !m.owned || m.over || (m.took && (m.took.kind === "clear" || m.took.kind === "second"))) continue;
         const fell = c.kind === "tackle" || c.kind === "sack";
         if (!fell && !b.down && !(c.kind == null)) continue;
@@ -432,6 +439,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       let c = out && !m.intent.eyes ? out.get(m.id) : null;
       // Whoever is on the man we look out of stays where the eye guard has him.
       if (c && watcher !== null && c.partner === watcher) c = null;
+      if (pace !== null) pace.settle(m, c);
       copy(m.pose, m.base);
       if (m.cut) { m.owned = 0; m.leaving = 0; resetContactBlend(m); }
       const over = !!c && (c.over ?? OVERLAID.has(c.kind));
@@ -645,6 +653,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut, scale, ballK: f.ballScale || scale,
       frame: f, tape: d.tape, rewound: d.rewound, shift: d.shift, items: d.list, eye: old ? old.eye : null, lens: cam, windup: f.windup || null, contact: slot });
     if (hooks.frame.length) over.call("frame", F, dt, d.cut);
+    if (pace !== null) pace.framed();
     list = [];
     for (const it of d.list) {
       if (it.headless && (it.hideBody || it.pose.kind === "down")) {
@@ -659,7 +668,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       // Back in view: nothing from before he left carries over.
       if (m.tick < tick - 1) m.fresh = true;
       if (back && m.anim && m.anim.started) m.anim.body.back = true;
-      step(m, it, dt, d.cut, m.old);
+      if (pace !== null) pace.step(m, it, dt, d.cut, m.old);
+      else step(m, it, dt, d.cut, m.old);
       list.push(m);
     }
     // `shift` is the time a tape scrubbed forward covers when dt is zero.
@@ -680,7 +690,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     const seenFrom = f.eyes ?? null, from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
     keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut, view, F.lens);
-    for (const m of list) info.set(m.id, report(m, m.size));
+    for (const m of list) info.set(m.id, pace !== null ? pace.report(m, report) : report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
       info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind, owned: 0, contact: null });
@@ -698,6 +708,13 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     get layerErrors() { return over.errors; },
     // The camera the next frames are drawn from (see layers/index.js).
     look(l) { lens = l || null; },
+    // How often each player is posed (pace.js); null poses all of them.
+    get pace() { return pace; },
+    set pace(p) {
+      pace = p || null; driver.setPace(pace);
+      if (pace) { pace.bind({ F, step, tick: () => tick }); view.get = need; view.peek = peek; }
+      else { view.get = peek; delete view.peek; for (const m of men.values()) m.pace = null; }
+    },
     setContact(c) {
       try { if (slot && slot.reset) slot.reset(); } catch (err) { fail(err); }
       slot = c || null; broke = null; held = null; field = again = null;

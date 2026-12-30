@@ -6,6 +6,7 @@
 // origin at the wrist, x toward the thumb, y along the hand, z out of the
 // palm. The right hand is the left one mirrored.
 import { add, sub, mul, mad, dot, cross, len, norm, get3, get4, ID, qi, qm, qv, qa, qs, between } from "../anim/vec.js";
+import { v3, v4, set3, set4, copy3, addTo, subTo, mulTo, madTo, normTo, qmTo, qvTo, qaTo, qsTo, betweenTo } from "../anim/scratch.js";
 
 const CM = 91.44, RAD = Math.PI / 180;
 export const FINGER_TEXELS = 60; // two texels for each of 30 bones
@@ -130,15 +131,29 @@ export function toHand(rig, i, v, k = CM) { const R = rig.sides[i].R; return [do
 export function fromHand(rig, i, v, k = 1 / CM) { return mul(rig.sides[i].out(v), k); }
 
 const aim = (a, e) => { a *= RAD; e *= RAD; return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)]; };
+function aimTo(o, a, e) { a *= RAD; e *= RAD; const c = Math.cos(e); return set3(o, Math.sin(a) * c, Math.cos(a) * c, Math.sin(e)); }
+// side.out(v) and fromHand() into `o`.
+function outTo(o, side, v) {
+  const R = side.R, a = R[0], b = R[1], c = R[2], x = v[0], y = v[1], z = v[2];
+  o[0] = a[0] * x + b[0] * y + c[0] * z; o[1] = a[1] * x + b[1] * y + c[1] * z; o[2] = a[2] * x + b[2] * y + c[2] * z;
+  return o;
+}
+const fromHandTo = (o, side, v) => mulTo(o, outTo(o, side, v), 1 / CM);
+
+// Working arrays. The turns below hold only until the next call.
+const TURNS = [v4(), v4(), v4()], tD = v3(), tS = v3(), tV = v3(), tA = v4(), tB = v4(), tC = v4(), ACROSS = aim(34, 56);
 
 // Turns of the thumb's three bones from the bound pose.
 function thumbTurns(rig, p, o = 0) {
-  const tw = p[o + 2] * RAD, d = aim(p[o], p[o + 1]), tY = rig.tY;
-  const R1 = qm(qa(d, tw), between(tY[1], d)), side = qv(qm(R1, rig.T[1]), X);
-  const R2 = qm(qa(side, p[o + 4] * RAD), qm(R1, between(tY[2], tY[1])));
-  let R0 = qm(qa(side, -p[o + 3] * RAD), qm(qa(d, tw * 0.5), between(tY[1], norm(mad(mul(tY[1], 0.2), d, 0.8)))));
-  if (p[o + 5] > 0) { const m = aim(34, 56); R0 = qs(R0, qm(qa(m, tw * 0.4), between(tY[0], m)), Math.min(1, p[o + 5])); }
-  return [qm(R0, rig.tInv[0]), qm(R1, rig.tInv[1]), qm(R2, rig.tInv[2])];
+  const tw = p[o + 2] * RAD, d = aimTo(tD, p[o], p[o + 1]), tY = rig.tY, R0 = TURNS[0], R1 = TURNS[1], R2 = TURNS[2];
+  qmTo(R1, qaTo(tA, d, tw), betweenTo(tB, tY[1], d));
+  const side = qvTo(tS, qmTo(tA, R1, rig.T[1]), X);
+  qmTo(R2, qaTo(tA, side, p[o + 4] * RAD), qmTo(tB, R1, betweenTo(tB, tY[2], tY[1])));
+  qmTo(tC, qaTo(tA, d, tw * 0.5), betweenTo(tB, tY[1], normTo(tV, madTo(tV, mulTo(tV, tY[1], 0.2), d, 0.8))));
+  qmTo(R0, qaTo(tA, side, -p[o + 3] * RAD), tC);
+  if (p[o + 5] > 0) qsTo(R0, R0, qmTo(tA, qaTo(tA, ACROSS, tw * 0.4), betweenTo(tB, tY[0], ACROSS)), Math.min(1, p[o + 5]));
+  qmTo(R0, R0, rig.tInv[0]); qmTo(R1, R1, rig.tInv[1]); qmTo(R2, R2, rig.tInv[2]);
+  return TURNS;
 }
 
 // Joints of finger i (1..4) into out[0..11].
@@ -157,16 +172,14 @@ function fingerJoints(rig, i, s, a, b, out) {
 }
 function fingerTurns(rig, i, s, a, b) {
   // A frame with y along the spread direction and z out of the palm.
-  let F = qm(rig.roll[i], qa([0, 0, 1], -s * RAD));
-  const out = [];
-  for (let k = 0; k < 3; k++) { F = qm(F, qa(X, (k === 0 ? a : k === 1 ? b : b * TIP) * RAD)); out.push(qm(F, rig.inv[i * 3 + k])); }
-  return out;
+  const F = qmTo(tC, rig.roll[i], qaTo(tA, Z, -s * RAD));
+  for (let k = 0; k < 3; k++) { qmTo(F, F, qaTo(tA, X, (k === 0 ? a : k === 1 ? b : b * TIP) * RAD)); qmTo(TURNS[k], F, rig.inv[i * 3 + k]); }
+  return TURNS;
 }
 function thumbJoints(rig, p, o, out) {
-  const R = thumbTurns(rig, p, o);
-  let j = rig.J[0][0];
+  const R = thumbTurns(rig, p, o), j = copy3(tV, rig.J[0][0]);
   out[0] = j[0]; out[1] = j[1]; out[2] = j[2];
-  for (let k = 0; k < 3; k++) { j = add(j, qv(R[k], rig.seg[0][k])); out[k * 3 + 3] = j[0]; out[k * 3 + 4] = j[1]; out[k * 3 + 5] = j[2]; }
+  for (let k = 0; k < 3; k++) { addTo(j, j, qvTo(tD, R[k], rig.seg[0][k])); out[k * 3 + 3] = j[0]; out[k * 3 + 4] = j[1]; out[k * 3 + 5] = j[2]; }
   return R;
 }
 
@@ -570,10 +583,12 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
 export const seatOf = (H) => mul(H.off, -H.on);
 
 // Spheres over a posed hand, for the other hand to keep clear of.
+const SK = [0, 1, 1, 2], ST = [0.7, 0.3, 0.9, 0.6];
 export function spheresOf(H, out) {
   let n = 0;
   const J = H.J, rad = H.S.rad;
-  for (let i = 0; i < 5; i++) for (const [k, t] of [[0, 0.7], [1, 0.3], [1, 0.9], [2, 0.6]]) {
+  for (let i = 0; i < 5; i++) for (let e = 0; e < 4; e++) {
+    const k = SK[e], t = ST[e];
     if (!i && !k) continue;
     const o = i * 12 + k * 3;
     for (let c = 0; c < 3; c++) out[n * 4 + c] = J[o + c] + (J[o + 3 + c] - J[o + c]) * t;
@@ -584,27 +599,28 @@ export function spheresOf(H, out) {
 
 // Writes the hand's 15 bone transforms, as dual quaternions in rig space,
 // into `out` from float `at`.
+const wJ = v3(), wT = v3(), wX = v3(), wQ = v4();
 export function writeHand(H, out, at) {
   const { rig, p, J } = H, side = rig.sides[H.i], base = at + H.i * 120;
   for (let i = 0; i < 5; i++) {
     const o = 6 + (i - 1) * 3;
     const R = i ? fingerTurns(rig, i, p[o], p[o + 1], p[o + 2]) : thumbTurns(rig, p, 0);
-    let j = rig.J[i][0];
+    const j = copy3(wJ, rig.J[i][0]);
     J[i * 12] = j[0]; J[i * 12 + 1] = j[1]; J[i * 12 + 2] = j[2];
     for (let k = 0; k < 3; k++) {
       const q = R[k], b = i * 3 + k, w = base + b * 8;
-      const t = sub(j, qv(q, rig.J[i][k]));
+      const t = subTo(wT, j, qvTo(wT, q, rig.J[i][k]));
       // Into rig space: x' = Q x + T.
-      const ax = side.out(q), sg = (q[3] < 0 ? -1 : 1), h = side.hand * sg;
+      const ax = outTo(wX, side, q), sg = (q[3] < 0 ? -1 : 1), h = side.hand * sg;
       const qx = ax[0] * h, qy = ax[1] * h, qz = ax[2] * h, qw = q[3] * sg;
-      const A = side.at, tr = fromHand(rig, H.i, t), ra = qv([qx, qy, qz, qw], A);
+      const A = side.at, tr = fromHandTo(wT, side, t), ra = qvTo(wX, set4(wQ, qx, qy, qz, qw), A);
       const tx = tr[0] + A[0] - ra[0], ty = tr[1] + A[1] - ra[1], tz = tr[2] + A[2] - ra[2];
       out[w] = qx; out[w + 1] = qy; out[w + 2] = qz; out[w + 3] = qw;
       out[w + 4] = 0.5 * (tx * qw + ty * qz - tz * qy);
       out[w + 5] = 0.5 * (ty * qw + tz * qx - tx * qz);
       out[w + 6] = 0.5 * (tz * qw + tx * qy - ty * qx);
       out[w + 7] = -0.5 * (tx * qx + ty * qy + tz * qz);
-      j = add(j, qv(q, rig.seg[i][k]));
+      addTo(j, j, qvTo(wT, q, rig.seg[i][k]));
       J[i * 12 + k * 3 + 3] = j[0]; J[i * 12 + k * 3 + 4] = j[1]; J[i * 12 + k * 3 + 5] = j[2];
     }
   }
@@ -614,7 +630,7 @@ export function writeHand(H, out, at) {
 export function createPair(rig, kinds) {
   return { rig, hands: [0, 1].map((i) => createHand(rig, i, kinds[i])), seat: [[0, 0, 0], [0, 0, 0]], fresh: true };
 }
-const avoid = new Float64Array(4 * 24), mines = [null, null], invs = [ID, ID];
+const avoid = new Float64Array(4 * 24), mines = [null, null], invs = [ID, ID], ORDER = [1, 0], STILL = [0, 0, 0];
 
 // Steps both hands of one man and writes their bones. at, turn: each
 // wrist's place and rotation in rig space. free: [open, fist] per hand.
@@ -637,22 +653,23 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
   }
   let both = 0;
   if (mines[0] && mines[1]) both = Math.min(reach(hands[0], mines[0].c, mines[0].n, mines[0].L, mines[0].hold), reach(hands[1], mines[1].c, mines[1].n, mines[1].L, mines[1].hold));
-  for (const i of [1, 0]) {
+  for (let n0 = 0; n0 < 2; n0++) {
+    const i = ORDER[n0];
     const H = hands[i], mine = mines[i], inv = invs[i];
     H.both = snap || !H.fitted ? both : H.both + (both - H.both) * (1 - Math.exp(-dt * 12));
     let n = 0;
     if (i === 0 && count && mine) {
       const R = hands[1], s = seatOf(R);
       for (let m = 0; m < count * 4; m += 4) {
-        const w = add(at[1], qv(turn[1], fromHand(rig, 1, [avoid[m] + s[0], avoid[m + 1] + s[1], avoid[m + 2] + s[2]])));
-        const l = toHand(rig, 0, qv(inv, sub(w, at[0])));
-        avoid[m] = l[0]; avoid[m + 1] = l[1]; avoid[m + 2] = l[2];
+        const w = addTo(wT, at[1], qvTo(wT, turn[1], fromHandTo(wT, rig.sides[1], set3(wT, avoid[m] + s[0], avoid[m + 1] + s[1], avoid[m + 2] + s[2]))));
+        const l = qvTo(wT, inv, subTo(wT, w, at[0])), M = rig.sides[0].R;
+        avoid[m] = dot(M[0], l) * CM; avoid[m + 1] = dot(M[1], l) * CM; avoid[m + 2] = dot(M[2], l) * CM;
       }
       n = count;
     }
     const was = H.on, moved = stepHand(H, free[i], mine, dt, snap, n ? avoid : null, n);
     if (snap || moved > 0.02 || was !== H.on) { writeHand(H, out, o); wrote = true; }
-    pair.seat[i] = H.on > 0 ? qv(turn[i], fromHand(rig, i, seatOf(H))) : [0, 0, 0];
+    pair.seat[i] = H.on > 0 ? qv(turn[i], fromHandTo(wT, rig.sides[i], mulTo(wT, H.off, -H.on))) : STILL;
     if (i === 1 && H.on > 0.3 && b && b.hold[0] > 0.01) count = spheresOf(H, avoid);
   }
   pair.fresh = false;

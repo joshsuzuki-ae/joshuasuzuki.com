@@ -9,6 +9,7 @@ import { loadPack } from "./pack.js";
 import { clamp, smooth } from "./util.js";
 import { call, chain, merged, hooked, layout } from "./hooks.js";
 import { FINGER_TEXELS } from "./hands.js";
+import { keepBones, turnBones, driveArms } from "../weight/anim-bones.js";
 import { readyGrips, gripsOf, handShape, findBall, noteGrip, holds, stepGrip } from "./grip.js";
 
 export { handShape };
@@ -128,6 +129,8 @@ export function createPackedSquad({ light, theme, data }) {
   const ctx = { head, pack, maps: pack.maps, theme, light, wx, group, mats, kits, cold, D, at: mats.at, pal, men, touch: () => (palette.needsUpdate = true), data: (me, i) => (me.row * width + i) * 4, level: () => level, ball: () => ball };
   const parts = hooked("squad").map((p) => p.squad(ctx) || {});
   const each = (k, ...a) => { for (const p of parts) if (p[k]) p[k](...a); };
+  const wearers = parts.filter((p) => p.wear);
+  const armsOnly = ["hip_l", "hip_r", "knee_l", "knee_r"].every((k) => k in D);
 
   function listOf(keys, levels) {
     const key = `${levels}|${keys}`;
@@ -200,6 +203,7 @@ export function createPackedSquad({ light, theme, data }) {
     group.add(root);
     men.set(p.id, me);
     each("make", me, man);
+    me.kept = keepBones(me);
     return me;
   }
 
@@ -238,17 +242,19 @@ export function createPackedSquad({ light, theme, data }) {
     me.root.position.set(x, y, 0);
     me.root.rotation.set(0, 0, f.face + Math.PI / 2);
     me.root.scale.setScalar(f.k);
-    for (let i = 1; i < NB; i++) me.bones[i].quaternion.fromArray(pose.q, i * 4);
+    const K = me.kept;
+    if (K) turnBones(K, pose.q, me.grip ? man.sk.sides[0].fingers : -1, me.grip ? man.sk.sides[1].fingers : -1);
+    else for (let i = 1; i < NB; i++) me.bones[i].quaternion.fromArray(pose.q, i * 4);
     me.bones[1].position.set(pose.p[0] - ox, pose.p[1], pose.p[2] - oz);
     me.bones[27].position.fromArray(pose.s);
 
     const W = me.u.uPlDrive.value;
-    if (me.bends) drive(man.sk, pose.q, W, D);
+    if (me.bends) { if (me.deform && armsOnly && man.sk.sides[0].s === "l") driveArms(man.sk, pose.q, W, D.arm_l, D.arm_r); else drive(man.sk, pose.q, W, D); }
     const fresh = me.of !== man || man.tick < me.seen, moved = fresh || man.tick !== me.seen;
     const dt = moved ? man.dt || 0 : 0, snap = fresh || (moved && man.cut);
     me.of = man; me.seen = man.tick;
     me.dt = dt; me.snap = snap; me.moved = moved;
-    if (me.grip) for (const S of man.sk.sides) me.bones[S.fingers].quaternion.identity();
+    if (me.grip && !K) for (const S of man.sk.sides) me.bones[S.fingers].quaternion.identity();
     if (me.sways && moved) {
       const I = man.intent, c = Math.cos(f.face), s = Math.sin(f.face), gust = 0.4 + 0.3 * (wx.wind.gust || 0);
       // Air past him: against his run and along the wind.
@@ -265,7 +271,7 @@ export function createPackedSquad({ light, theme, data }) {
       me.swing = (me.swing + dt * (6 + sp * 1.6)) % 6283;
       me.u.uPlSway.value.set(T[0], T[1], T[2], me.swing);
     }
-    each("wear", me, man, dt, snap, moved);
+    for (let i = 0; i < wearers.length; i++) wearers[i].wear(me, man, dt, snap, moved);
   }
 
   function show(me, lod) {
@@ -290,6 +296,9 @@ export function createPackedSquad({ light, theme, data }) {
   }
 
   const order = [], present = new Set();
+  const taller = (a, b) => b.it.tall - a.it.tall;
+  const over = (me, tall, l, px) => tall * (me.lod >= 0 && me.lod <= l ? 1.15 : 1) > px;
+  const isNew = (man) => { const me = men.get(man.id); return !me || me.build !== man.build || me.num !== man.it.p.num; };
   function update(list) {
     const Q = DETAIL[level];
     let full = 0, mid = 0;
@@ -300,19 +309,17 @@ export function createPackedSquad({ light, theme, data }) {
     if (!ball || !ball.parent) ball = findBall(group);
     each("update", list);
     // Faces avoid those already taken, so new men are made in a fixed order.
-    const fresh = order.filter((man) => { const me = men.get(man.id); return !me || me.build !== man.build || me.num !== man.it.p.num; });
-    if (fresh.length) for (const man of fresh.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))) { const me = men.get(man.id); if (me) drop(me); make(man); }
-    order.sort((a, b) => b.it.tall - a.it.tall);
+    if (order.some(isNew)) for (const man of order.filter(isNew).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))) { const me = men.get(man.id); if (me) drop(me); make(man); }
+    order.sort(taller);
     for (const man of order) {
       const me = men.get(man.id) || make(man);
       wear(me, man);
       me.root.visible = true;
       const tall = man.it.tall || 0;
-      const over = (l, px) => tall * (me.lod >= 0 && me.lod <= l ? 1.15 : 1) > px;
       let lod = FAR;
       if (man.intent.eyes) lod = -2;
-      else if (full < Q.full && over(FULL, Q.fullPx)) lod = FULL;
-      else if (mid < Q.mid && over(MID, Q.midPx)) lod = MID;
+      else if (full < Q.full && over(me, tall, FULL, Q.fullPx)) lod = FULL;
+      else if (mid < Q.mid && over(me, tall, MID, Q.midPx)) lod = MID;
       if (picks.length) lod = chain("pick", lod, man, me, { Q, full, mid, tall, level });
       if (lod === FULL) full++; else if (lod === MID) mid++;
       if (lod < FAR) drawn.near++;
@@ -320,7 +327,7 @@ export function createPackedSquad({ light, theme, data }) {
       if (me.grip && (me.moved || me.grip.pair.fresh || (!me.grip.near && lod < FAR)) && noteGrip(me.grip, man, me.dt, me.snap, lod < FAR)) {
         if (!ball || me.grip.pair.fresh || !holds(me.grip)) fingers(me);
       }
-      me.root.updateMatrixWorld(true);
+      if (me.kept) me.kept.build(); else me.root.updateMatrixWorld(true);
     }
     return men;
   }

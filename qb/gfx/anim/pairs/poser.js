@@ -6,8 +6,11 @@
 //   hands: [{ at, f, n, pole, q?, wrist }]  palm targets (wrist if wrist: true)
 //   reach: [l, r] clavicle follow, curl: [l, r], shrug
 // }
-import { B, SIDES, BONES, solveLimb, handFrame, finish, upright, leftOf, upOf, fwdOf } from "./rig.js";
+import { B, SIDES, BONES, solveLimb, handFrame, finish, upright, uprightTo, leftOf, upOf, fwdOf } from "./rig.js";
 import { add, sub, mul, madd, dot, cross, len, norm, clamp, qm, qi, qa, qrot, qrv, rv, slerp, reject, clampLen, frameYX } from "./math.js";
+import { v3, v4, X1, Y1, Z1, QI, addTo, subTo, mulTo, maddTo, crossTo, normTo, rejectTo, clampLenTo, qiTo, qmTo, qrelTo, qrel, qaTo, qrotTo, qrvTo, rvTo, frameYXTo } from "./scratch.js";
+
+const t1 = v3(), t2 = v3(), t3 = v3(), t4 = v3(), t5 = v3(), q1 = v4(), q2 = v4(), q3 = v4();
 
 export const ANKLE = 0.105;
 
@@ -25,12 +28,12 @@ export function setTrunk(P, f) {
   for (const S of SIDES) {
     P.place(S.clav);
     const h = f.hands && f.hands[S.i];
-    let local = qa([0, 0, 1], (S.sg * (f.shrug || 0)));
+    const local = qaTo(q1, Z1, (S.sg * (f.shrug || 0)));
     if (h && (f.reach ?? 0.5) > 0) {
-      const d = norm(qrot(qi(f.chest), sub(h.at, P.at(S.clav, BONES[S.arm.a].at))));
+      const d = normTo(t1, qrotTo(t1, qiTo(q2, f.chest), subTo(t1, h.at, P.atTo(t2, S.clav, BONES[S.arm.a].at))));
       // Protract toward the target, limited.
       const fwd = clamp(d[2], -0.3, 1) * 0.16, up = clamp(d[1] + 0.2, -0.4, 1) * 0.22, k = f.reach ?? 0.5;
-      local = qm(local, qm(qa([0, 1, 0], -S.sg * fwd * k * 2), qa([0, 0, 1], S.sg * up * k * 2)));
+      qmTo(local, local, qmTo(q2, qaTo(q2, Y1, -S.sg * fwd * k * 2), qaTo(q3, Z1, S.sg * up * k * 2)));
     }
     P.q[S.clav] = qm(f.chest, local);
     P.place(S.arm.a);
@@ -38,21 +41,40 @@ export function setTrunk(P, f) {
   }
 }
 
+// setTrunk() again on a pose it has just set, where only `f.pos` has changed.
+export function moveTrunk(P, f) {
+  P.p[1] = f.pos.slice();
+  P.root = f.root ? f.root.slice() : [f.pos[0], f.pos[1], 0];
+  P.p[0] = P.root.slice();
+  for (let i = 2; i <= 6; i++) P.place(i);
+  for (const S of SIDES) {
+    P.place(S.clav);
+    const h = f.hands && f.hands[S.i];
+    if (h && (f.reach ?? 0.5) > 0) {
+      const d = normTo(t1, qrotTo(t1, qiTo(q2, f.chest), subTo(t1, h.at, P.atTo(t2, S.clav, BONES[S.arm.a].at))));
+      const fwd = clamp(d[2], -0.3, 1) * 0.16, up = clamp(d[1] + 0.2, -0.4, 1) * 0.22, k = f.reach ?? 0.5;
+      P.q[S.clav] = qm(f.chest, qmTo(q1, qaTo(q1, Z1, (S.sg * (f.shrug || 0))), qmTo(q2, qaTo(q2, Y1, -S.sg * fwd * k * 2), qaTo(q3, Z1, S.sg * up * k * 2))));
+    }
+    P.place(S.arm.a);
+    P.place(S.leg.a);
+  }
+}
+
 export function footFrame(ft) {
   if (ft.q) return ft.q;
-  return qm(upright(ft.yaw), qa([1, 0, 0], ft.pitch || 0));
+  return qm(uprightTo(q1, ft.yaw), qaTo(q2, X1, ft.pitch || 0));
 }
 
 export function setLeg(P, S, ft, hip = P.q[1]) {
-  const pole = ft.pole || norm(add(fwdOf(hip), mul(leftOf(hip), 0.25 * S.sg)));
+  const pole = ft.pole || normTo(t1, addTo(t1, qrotTo(t1, hip, Z1), mulTo(t2, qrotTo(t2, hip, X1), 0.25 * S.sg)));
   solveLimb(P, S.leg, ft.at, pole, ft.soft ?? 0.015);
   let q = footFrame(ft);
   // Keep the ankle inside a plausible range of the shin.
-  const rel = qm(qi(P.q[S.leg.b]), q), r = rv(rel), l = len(r), lim = ft.limit ?? 1.25;
-  if (l > lim) q = qm(P.q[S.leg.b], qrv(mul(r, lim / l)));
+  const rel = qrelTo(q1, P.q[S.leg.b], q), r = rvTo(t1, rel), l = len(r), lim = ft.limit ?? 1.25;
+  if (l > lim) q = qm(P.q[S.leg.b], qrvTo(q1, mulTo(t1, r, lim / l)));
   P.q[S.foot] = q;
   P.place(S.ball);
-  P.q[S.ball] = ft.flat ? qm(q, qa([1, 0, 0], -Math.max(0, ft.pitch || 0) * 0.8)) : q;
+  P.q[S.ball] = ft.flat ? qm(q, qaTo(q1, X1, -Math.max(0, ft.pitch || 0) * 0.8)) : q;
 }
 
 export function setArm(P, S, h) {
@@ -60,27 +82,25 @@ export function setArm(P, S, h) {
   let hq = h.q;
   if (!hq && h.f) hq = handFrame(S, h.f, h.n);
   let wrist = h.at;
-  const fore = () => norm(sub(P.p[S.hand], P.p[S.arm.b]));
-  const pole = h.pole || norm(add(add(mul(upOf(chest), -1), mul(leftOf(chest), 0.7 * S.sg)), mul(fwdOf(chest), -0.3)));
-  if (!h.wrist) wrist = hq ? madd(h.at, qrot(hq, S.palmAt), -P.k) : madd(h.at, norm(sub(h.at, P.p[S.arm.a])), -0.09 * P.k);
+  const pole = h.pole || normTo(t3, addTo(t3, addTo(t3, mulTo(t3, qrotTo(t3, chest, Y1), -1), mulTo(t2, qrotTo(t2, chest, X1), 0.7 * S.sg)), mulTo(t2, qrotTo(t2, chest, Z1), -0.3)));
+  if (!h.wrist) wrist = hq ? maddTo(t4, h.at, qrotTo(t4, hq, S.palmAt), -P.k) : maddTo(t4, h.at, normTo(t4, subTo(t4, h.at, P.p[S.arm.a])), -0.09 * P.k);
   solveLimb(P, S.arm, wrist, pole, h.soft ?? 0.03);
-  const L = fore();
   if (!hq) {
     P.q[S.hand] = P.q[S.arm.b];
   } else {
     // Limit wrist bend, and pass half the twist to the forearm.
-    const fd = qrot(hq, S.handDir);
+    const L = normTo(t5, subTo(t5, P.p[S.hand], P.p[S.arm.b]));
+    const fd = qrotTo(t1, hq, S.handDir);
     const bend = Math.acos(clamp(dot(fd, L), -1, 1)), lim = h.limit ?? 1.25;
     if (bend > lim) {
-      const ax = norm(cross(L, fd), qrot(P.q[S.arm.b], S.arm.H));
-      hq = qm(qa(ax, lim - bend), hq);
+      const ax = normTo(t1, crossTo(t1, L, fd), qrotTo(t2, P.q[S.arm.b], S.arm.H));
+      hq = qm(qaTo(q1, ax, lim - bend), hq);
     }
     P.q[S.hand] = hq;
-    const o = qrot(P.q[S.arm.b], S.palm), w = qrot(hq, S.palm);
-    const o2 = reject(o, L), w2 = reject(w, L);
+    const o2 = rejectTo(t1, qrotTo(t1, P.q[S.arm.b], S.palm), L), w2 = rejectTo(t2, qrotTo(t2, hq, S.palm), L);
     if (len(o2) > 0.2 && len(w2) > 0.2) {
-      const tw = Math.atan2(dot(cross(o2, w2), L), dot(o2, w2));
-      P.q[S.arm.b] = qm(qa(L, clamp(tw, -2.2, 2.2) * 0.55), P.q[S.arm.b]);
+      const tw = Math.atan2(dot(crossTo(t3, o2, w2), L), dot(o2, w2));
+      P.q[S.arm.b] = qm(qaTo(q1, L, clamp(tw, -2.2, 2.2) * 0.55), P.q[S.arm.b]);
     }
   }
 }
@@ -112,9 +132,9 @@ export function readFig(P) {
 
 // Head frame looking along `look`, kept within `lim` radians of the chest.
 export function lookFrame(chest, look, lim = 1.1, upHint) {
-  const up = upHint || upOf(chest);
-  const F = norm(look), L = norm(cross(up, F), leftOf(chest)), U = cross(F, L);
-  const want = qm(frameYX(U, L), [0, 0, 0, 1]);
-  const r = rv(qm(want, qi(chest)));
-  return qm(qrv(clampLen(r, lim)), chest);
+  const up = upHint || qrotTo(t1, chest, Y1);
+  const F = normTo(t2, look), L = normTo(t3, crossTo(t3, up, F), qrotTo(t4, chest, X1)), U = crossTo(t1, F, L);
+  const want = qmTo(q1, frameYXTo(q1, U, L), QI);
+  const r = rvTo(t1, qmTo(q1, want, qiTo(q2, chest)));
+  return qm(qrvTo(q1, clampLenTo(t1, r, lim)), chest);
 }

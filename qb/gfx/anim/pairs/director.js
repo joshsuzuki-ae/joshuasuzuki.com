@@ -779,7 +779,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       // Who could be hit on the next frame.
       const who = s.phase === "yac" ? s.byId[s.carrier] : s.phase === "live" ? s.qb : s.phase === "air" && s.throwInfo ? s.byId[s.throwInfo.targetId] : null;
       if (lastT === null || t > lastT + 1e-6) {
-        const h = new Map(), note = (id) => { const P = seen.has(id) ? seen.get(id) : read(id); if (P) h.set(id, seen.has(id) ? P : P.clone()); };
+        const h = new Map(), note = (id) => { const P = seen.has(id) ? seen.get(id) : read(id, true); if (P) h.set(id, seen.has(id) ? P : P.clone()); };
         for (const id of seen.keys()) note(id);
         if (who) for (const p of who.side === "D" ? [who, ...s.offense] : [who, ...s.defense]) if (!h.has(p.id) && gapOf(p, who) <= 4 * scale) note(p.id);
         // And blockers about to meet a man.

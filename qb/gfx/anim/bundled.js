@@ -22,7 +22,13 @@ export function fitContact(slot) {
   const fitOf = (sk) => { if (!fits.has(sk)) fits.set(sk, poseFit(REST, sk)); return fits.get(sk); };
   const there = (m) => {
     const F = m && fitOf(m.sk);
-    if (!F) return m;
+    if (!F) {
+      if (!m || !view.peek || !m.pace || !m.pace.mode) return m;
+      const o = Object.create(m);
+      o.need = () => view.get(m.id);
+      return o;
+    }
+    if (view.peek) return lazily(m, F);
     const o = Object.create(m), k = 1 / F.k;
     const pose = (a) => { const q = Float32Array.from(a.q); F.out(q); return { q, p: [a.p[0] * k, a.p[1] * k, a.p[2] * k], s: F.socketOut(a.s) }; };
     o.frame = { ...m.frame, k: m.frame.k * F.k };
@@ -32,7 +38,22 @@ export function fitContact(slot) {
     Object.defineProperties(o, { base: { value: base }, prev: { get: () => (prev ||= pose(m.prev)) } });
     return o;
   };
-  const get = (id) => { if (!seen.has(id)) seen.set(id, there(view.get(id))); return seen.get(id); };
+  // The same, made as it is read, since reading his pose may pose him.
+  const lazily = (m, F) => {
+    const o = Object.create(m), k = 1 / F.k;
+    const pose = (a) => { const q = Float32Array.from(a.q); F.out(q); return { q, p: [a.p[0] * k, a.p[1] * k, a.p[2] * k], s: F.socketOut(a.s) }; };
+    let frame = null, before = null, base = null, prev = null;
+    Object.defineProperties(o, {
+      frame: { get: () => (frame ||= { ...m.frame, k: m.frame.k * F.k }) },
+      before: { get: () => (before ||= { ...m.before, k: m.before.k * F.k }) },
+      base: { get: () => base || (base = pose(view.get(m.id).base)) },
+      prev: { get: () => (prev ||= pose(m.prev)) },
+      carried: { get: () => base || pose(m.base) },
+      need: { value: () => { view.get(m.id); return o; } },
+    });
+    return o;
+  };
+  const get = (id) => { if (!seen.has(id)) seen.set(id, there(view.peek ? view.peek(id) : view.get(id))); return seen.get(id); };
   return {
     get pairs() { return slot.pairs; },
     get bodies() { return slot.bodies; },
@@ -45,7 +66,7 @@ export function fitContact(slot) {
       view = v; seen.clear();
       const out = slot.update({ ...v, get });
       for (const [id, o] of out) {
-        const m = o.w > 0 && v.get(id), F = m && fitOf(m.sk);
+        const m = o.w > 0 && (v.peek ? v.peek(id) : v.get(id)), F = m && fitOf(m.sk);
         if (!F) continue;
         const q = o.local.rot, k = o.mix ?? 1;
         F.into(q);
