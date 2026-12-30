@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { REST, canRest, createRest, restScene } from "../qb/js/gameday/weight-rest.js";
+import { REST, canRest, createRest, fenceOf, restScene } from "../qb/js/gameday/weight-rest.js";
 import { createWeight, FULL } from "../qb/js/gameday/weight.js";
 import { hooks } from "../qb/gfx/weight/present.js";
 import { createPipeline } from "../qb/gfx/render/pipeline.js";
@@ -136,6 +136,58 @@ test("rests cut short lengthen the wait, and steady drawing shortens it", () => 
   assert.equal(r.rest.wait, REST.after * 2);
   for (let i = 0; i < REST.run; i++) r.frame();
   assert.equal(r.rest.wait, REST.after);
+});
+
+test("leaving a rest for play keeps the wait short", () => {
+  const r = rig();
+  r.frame();
+  for (let i = 0; i < 3; i++) {
+    r.S.resting = true;
+    r.c.pass(REST.after + 1);
+    assert.ok(r.rest.resting);
+    r.S.resting = false;
+    r.frame();
+    assert.equal(r.rest.wait, REST.after);
+  }
+});
+
+test("the canvas shrinks once the GPU has drawn the copied frame", () => {
+  const F = { done: false, live: 0 };
+  const r = rig({ fence: () => (F.live++, { done: () => F.done, end: () => F.live-- }) });
+  r.frame(); r.c.pass(REST.after + REST.poll * 3);
+  assert.ok(r.still());
+  assert.equal(r.size(), "800x500");
+  assert.ok(!r.log.includes("release"));
+  F.done = true;
+  r.c.pass(REST.poll);
+  assert.equal(r.size(), "1x1");
+  assert.equal(r.log.at(-1), "release");
+  assert.equal(F.live, 0);
+
+  F.done = false;
+  const again = () => { r.frame(); r.c.pass(r.rest.wait + 1); assert.equal(F.live, 1); };
+  again(); r.frame();
+  assert.deepEqual([F.live, r.still(), r.size()], [0, null, "800x500"]);
+  again(); r.rest.ahead();
+  assert.deepEqual([F.live, r.log.at(-1)], [0, "copy 800x500"]);
+  r.c.pass(REST.ahead + 1);
+  assert.equal(r.size(), "1x1");
+  again(); r.c.pass(REST.poll * (REST.polls + 1));
+  assert.equal(r.size(), "1x1", "a fence that never comes is given up on");
+  again(); r.S.resting = false; F.done = true; r.c.pass(REST.poll);
+  assert.equal(r.size(), "800x500", "kept for the frame about to come");
+  r.S.resting = true;
+  again(); r.rest.end();
+  assert.deepEqual([F.live, r.c.pending, r.still()], [0, 0, null]);
+
+  assert.equal(fenceOf({}), null);
+  const gl = { SYNC_STATUS: 1, SIGNALED: 2, SYNC_GPU_COMMANDS_COMPLETE: 3, at: 0, fenceSync: () => ({}), flush() {}, getSyncParameter: () => gl.at, deleteSync: () => { gl.at = -1; } };
+  const f = fenceOf(gl);
+  assert.equal(f.done(), false);
+  gl.at = 2;
+  assert.equal(f.done(), true);
+  f.end();
+  assert.equal(gl.at, -1);
 });
 
 test("a changed scene isn't redrawn, and a resize keeps its own size", () => {

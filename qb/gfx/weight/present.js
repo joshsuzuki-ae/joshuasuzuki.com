@@ -2,7 +2,7 @@
 // picture: the pipeline's targets and the canvas's buffers. The world
 // stays built, and the next frame makes them again.
 // (js/gameday/weight-rest.js does the waiting and holds the picture.)
-import { canRest, keepView, restFor } from "../../js/gameday/weight-rest.js";
+import { canRest, fenceOf, keepView, restFor } from "../../js/gameday/weight-rest.js";
 
 // Calls this module takes in a world's life (perf/hooks.js lists them).
 // world.weight.resting() says whether the game holds its picture.
@@ -30,6 +30,7 @@ export function hooks(world) {
     release: () => pipe.rest(),
     lost: () => gl.isContextLost(),
     flush: () => gl.flush(),
+    fence: () => fenceOf(gl),
   });
   canvas.addEventListener("webglcontextlost", rest.gone);
 

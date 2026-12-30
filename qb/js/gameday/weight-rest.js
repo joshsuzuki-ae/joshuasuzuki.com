@@ -12,10 +12,12 @@
 export const REST = Object.freeze({
   after: 1200, // ms without a frame before letting go
   most: 9600, // longest wait, reached when rests keep being cut short
-  brief: 5000, // a rest shorter than this doubles the next wait
+  brief: 5000, // a rest cut shorter than this, the host still resting, doubles the next wait
   run: 120, // frames in a row after which the wait is short again
   asks: 5, // times "soon" is asked again
   ahead: 4000, // ms things brought back early wait for a frame
+  poll: 30, // ms between looks at whether the GPU has drawn the copied frame
+  polls: 40,
 });
 
 const shrunk = (c) => c.width === 1 && c.height === 1;
@@ -36,18 +38,34 @@ export function keepView() {
   };
 }
 
+// Marks the work sent to `gl` so far. Returns { done(), end() }, or null
+// where that can't be told.
+export function fenceOf(gl) {
+  const f = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+  if (!f) return null;
+  gl.flush();
+  return { done: () => gl.getSyncParameter(f, gl.SYNC_STATUS) === gl.SIGNALED, end: () => gl.deleteSync(f) };
+}
+
 // canvas        the WebGL canvas
 // resting()     whether the host holds its picture
 // redraw()      draws the last frame again, unchanged; false if it can't
 // release()     lets go of whatever else only drawing needs
 // lost()        whether the WebGL context is gone
 // flush()       sends what was asked of the GPU
-export function createRest({ canvas, resting, redraw, release = () => {}, lost = () => false, flush = () => {}, now = () => performance.now(), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
+// fence()       see fenceOf()
+export function createRest({ canvas, resting, redraw, release = () => {}, lost = () => false, flush = () => {}, fence = () => null, now = () => performance.now(), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
   let timer = 0, last = 0, wait = REST.after, since = 0, run = 0, asked = 0;
   let still = null, w = 0, h = 0, held = false, early = false, tried = false, fresh = false, off = false;
+  let mark = null, polls = 0;
 
-  const arm = (ms) => { if (!timer && !off) timer = later(check, ms); };
-  const disarm = () => { if (timer) cancel(timer); timer = 0; };
+  const arm = (ms, fn = check) => { if (!timer && !off) timer = later(fn, ms); };
+  const disarm = () => {
+    if (timer) cancel(timer);
+    timer = 0;
+    if (mark) mark.end();
+    mark = null;
+  };
 
   function grow() {
     if (!w) return;
@@ -97,6 +115,17 @@ export function createRest({ canvas, resting, redraw, release = () => {}, lost =
     try { release(); flush(); } catch { give(); }
   }
 
+  // Resizing a canvas waits for the GPU to finish what it was sent, so
+  // the wait is spent off the main thread.
+  function settle() {
+    timer = 0;
+    if (lost()) return disarm();
+    if (!mark.done() && ++polls < REST.polls) return arm(REST.poll, settle);
+    disarm();
+    if (resting() === true) letGo();
+    else { early = true; last = now(); arm(REST.ahead); }
+  }
+
   function rest() {
     if (!fresh || canvas.isConnected === false || lost() || canvas.width < 2 || canvas.height < 2) return;
     try {
@@ -111,8 +140,9 @@ export function createRest({ canvas, resting, redraw, release = () => {}, lost =
     held = true;
     tried = false;
     since = now();
-    run = 0;
-    letGo();
+    run = polls = 0;
+    mark = fence();
+    if (mark) arm(REST.poll, settle); else letGo();
   }
 
   function check() {
@@ -134,7 +164,7 @@ export function createRest({ canvas, resting, redraw, release = () => {}, lost =
     if (!held) return;
     held = early = false;
     disarm();
-    wait = now() - since < REST.brief ? Math.min(REST.most, wait * 2) : REST.after;
+    wait = now() - since < REST.brief && resting() ? Math.min(REST.most, wait * 2) : REST.after;
   }
 
   return {
@@ -158,8 +188,10 @@ export function createRest({ canvas, resting, redraw, release = () => {}, lost =
     ahead() {
       if (!held || tried || off || lost()) return;
       tried = early = true;
+      disarm();
       last = now();
       arm(REST.ahead);
+      if (!w) return; // nothing was let go yet
       grow();
       try { redraw(); flush(); } catch { give(); }
     },
@@ -202,6 +234,7 @@ export function restScene(scene, canvas, weight) {
     redraw: () => { if (!eye || !view.same(eye)) return false; render.call(scene, eye); return true; },
     lost: () => gl.isContextLost(),
     flush: () => gl.flush(),
+    fence: () => fenceOf(gl),
   });
   canvas.addEventListener("webglcontextlost", rest.gone);
   scene.render = (camera) => {
