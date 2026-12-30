@@ -605,10 +605,40 @@ export function tackleEase(state, fallers, deadFor) {
 // momentum into the turf (see tackleCarry).
 const plans = new WeakMap();
 const CARRY_T = { back: 0.56, front: 0.45 };
+
+// A game that marks where a play ended may ask for the man with the ball
+// to come to rest there and stay. `ask` is kept by the play's result and
+// may hold `fall(plan, carrier, tackler, k)`, which returns the plan to
+// draw (its `carry.at(deadFor)` gives { dx, dy, vx, vy }); `alone(carrier,
+// k, slid)`, the same kind of carry for a man down by himself; `out(carrier,
+// far)`, the share kept of the `far` yards downfield a man run out of
+// bounds goes; `coast(man, vy, dt)`, the speed downfield left to one who
+// pulls up; `ids`, the men who stay down; `stays`, those who remain where
+// they stop. Without one, nothing here changes.
+const spots = new WeakMap();
+let staying = null; // the men of the play being posed who stay down
+export function holdSpot(result, ask) {
+  if (!result || typeof result !== "object") return;
+  if (ask) {
+    spots.set(result, ask);
+    return;
+  }
+  spots.delete(result);
+}
+export const spotHeld = (result) => (result && spots.get(result)) || null;
+const heldPlan = (ask, plan, state) => {
+  if (!plan || !ask.fall) return plan;
+  if (!ask.plan) {
+    const c = state.byId[plan.carrier];
+    ask.plan = ask.fall(plan, c, state.byId[plan.tackler], buildOf(c).h || 1);
+  }
+  return ask.plan;
+};
 export function tacklePlan(state, fallers) {
   const r = state.result;
   if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r || r.oob) return null;
-  if (plans.has(r)) return plans.get(r);
+  const ask = spots.get(r);
+  if (plans.has(r)) return ask ? heldPlan(ask, plans.get(r), state) : plans.get(r);
   let plan = null;
   const c = downedWith(state);
   let d = null;
@@ -664,7 +694,7 @@ export function tacklePlan(state, fallers) {
     plan = { carrier: c.id, tackler: d.id, from, way, back, side, carry };
   }
   plans.set(r, plan);
-  return plan;
+  return ask ? heldPlan(ask, plan, state) : plan;
 }
 
 // Smooth shared one-mass displacement and velocity for tackler and carrier
@@ -674,6 +704,7 @@ export function tackleCarry(plan, id, deadFor, scale = 1) {
   const zero = { dx: 0, dy: 0, vx: 0, vy: 0 };
   if (!plan || !plan.carry || deadFor <= 0) return zero;
   if (id !== plan.tackler && id !== plan.carrier) return zero;
+  if (plan.carry.at) return plan.carry.at(deadFor, scale);
   const { wx, wy, v0, T } = plan.carry;
   if (v0 <= 1e-6 || T <= 1e-6) return zero;
   const s = clamp(deadFor / T, 0, 1);
@@ -708,7 +739,7 @@ export const GET_UP = { front: 2.1, back: 2.7 };
 export function upTimes(pose, id, stays = false) {
   const tackler = pose.role === "tackler";
   const down = pose.back ? SETTLE[1] : SETTLE[0] + (tackler && pose.wrap && pose.wrap.back ? FALL_BACK - FALL : 0);
-  const rise = stays ? Infinity : down + (pose.role === "slid" ? LIES_SLID : LIES[tackler ? 0 : 1]) + (hashId(id) % 5) * 0.07;
+  const rise = stays ? Infinity : down + (pose.role === "slid" ? LIES_SLID : LIES[tackler ? 0 : 1]) + (hashId(id) % 5) * 0.07 + (staying && staying.has(id) ? 3600 : 0);
   return { rise, up: rise + (pose.back ? GET_UP.back : GET_UP.front) };
 }
 
@@ -1985,6 +2016,7 @@ export function createAfter() {
       if (opts.replay) return;
       if (state.phase === "dead" && state.result) {
         const fresh = play !== state.result;
+        const ask = spots.get(state.result);
         if (fresh) {
           play = state.result;
           recs.clear();
@@ -2004,6 +2036,10 @@ export function createAfter() {
             const gl = (opts.apart && opts.apart.gliding && opts.apart.gliding(p.id)) || null;
             const initV = fell && plan && plan.carry && (p.id === plan.tackler || p.id === plan.carrier) ? [plan.carry.wx * plan.carry.v0 * scale, plan.carry.wy * plan.carry.v0 * scale] : fell ? [0, 0] : [p.vx || 0, p.vy || 0];
             const r = { x: ax + (gl ? gl[0] * opts.dt : 0), y: ay + (gl ? gl[1] * opts.dt : 0), ax, ay, gl: gl ? [gl[0], gl[1]] : null, vx: initV[0], vy: initV[1], carried: [0, 0], mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
+            if (ask && ask.stays && ask.stays.has(p.id)) {
+              [r.stays, r.fixed] = [true, true];
+              if (fell && !plan && ask.alone) r.alone = ask.alone(p, buildOf(p).h || 1, slides(state));
+            }
             // (After a touchdown or a takeaway he has something else to do.)
             if (roles && roles.has(p.id)) Object.assign(r, roles.get(p.id));
             if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(Math.hypot(r.vx, r.vy), SCORE.jog * r.pace)];
@@ -2039,7 +2075,7 @@ export function createAfter() {
           // (A man run out of bounds is run out first, and walks back
           // from where that leaves him.)
           const sh = opts.shoved && opts.shoved.find((e) => e.id === p.id);
-          if (sh && opts.deadFor < 1.2) {
+          if (sh && (opts.deadFor < 1.2 || r.stays)) {
             [r.x, r.y, r.vx, r.vy, r.mode] = [sh.dx + r.ax, sh.dy + r.ay, sh.vx, sh.vy, "wait"];
             continue;
           }
@@ -2062,11 +2098,16 @@ export function createAfter() {
               r.y += c.dy - r.carried[1];
               [r.carried[0], r.carried[1]] = [c.dx, c.dy];
               [r.vx, r.vy] = [c.vx, c.vy];
+            } else if (r.alone) {
+              const c = r.alone.at(opts.deadFor || 0, scale);
+              r.x += c.dx - r.carried[0];
+              r.y += c.dy - r.carried[1];
+              [r.carried[0], r.carried[1]] = [c.dx, c.dy];
             } else [r.vx, r.vy] = [0, 0];
             // (Down until he has been seen down and is up again; with
             // nobody to say, for as long as getting up takes.)
             if (down && down(p.id)) r.seen = true;
-            else if (r.seen || opts.deadFor > DOWN_FOR) [r.mode, r.wait, r.carriedDone] = ["wait", 0.3, true];
+            else if (!r.stays && (r.seen || opts.deadFor > DOWN_FOR)) [r.mode, r.wait, r.carriedDone] = ["wait", 0.3, true];
           } else if (r.mode === "coast") {
             // Slowing: he runs on the way he was going, round a man in
             // front of him, and pulls up sooner for one.
@@ -2100,10 +2141,16 @@ export function createAfter() {
                 r.y += r.vy * dt;
               }
             }
+            if (r.stays && ask && ask.coast && now >= 0.2) {
+              const most = ask.coast(p, r.vy, dt);
+              r.y -= (r.vy - most) * dt;
+              r.vy = most;
+            }
             if (now < 0.2) [r.vx, r.vy, r.mode] = [0, 0, "wait"];
           } else if (r.mode === "wait") {
             [r.vx, r.vy] = [0, 0];
             if (r.ring) pulledUp(p, r);
+            if (r.stays) continue;
             // (How long he stands first is counted from when the picture
             // lets go of the play, LETS_GO. Nobody reacts before that: a
             // man already standing at the whistle began at once, a third
@@ -2671,12 +2718,15 @@ export function shoveEase(state, deadFor) {
   // Down the field: from the speed he had to none, most of it lost early.
   const on = (T * (1 - Math.pow(1 - u, 2.2))) / 2.2;
   const left = u < 1 ? Math.pow(1 - u, 1.2) : 0;
+  const ask = spots.get(r);
+  const share = ask && ask.out ? ask.out(c, ((c.vy || 0) * T) / 2.2) : 1;
   const put = (o, who, across) => {
     o.id = who ? who.id : "";
     o.dx = who ? edge * across * k : 0;
     o.vx = who ? edge * across * rate : 0;
     o.dy = who ? (who.vy || 0) * on : 0;
     o.vy = who ? (who.vy || 0) * left : 0;
+    if (ask) [o.dy, o.vy] = [o.dy * share, o.vy * share];
   };
   put(shoved[0], c, far);
   const d = r.by ? state.byId[r.by] : null;
@@ -3344,6 +3394,8 @@ function target(p, ctx, r, now) {
     // own helmet that carries the picture up through the men standing over
     // him. He gets up once they have gone, slowly: captured.js, SLOW_RISE.
     // With the takes not to be had he stays down.)
+    const asked = ctx.replay ? null : spotHeld(state.result);
+    staying = (asked && asked.ids) || null;
     const t = upTimes(o, p.id, ctx.eyes === p.id);
     const g = smooth(clamp((ctx.deadFor - t.rise) / (t.up - t.rise), 0, 1));
     o.fall *= 1 - g;

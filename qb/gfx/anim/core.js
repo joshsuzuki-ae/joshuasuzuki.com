@@ -9,6 +9,7 @@ import { socketQ, NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, 
 import { within, add, sub, mul, mad, len, mix, norm, perp, put3, put4, get4, ID, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "./vec.js";
 import { ballInHands } from "../../js/gameday/rig.js";
 import { createDriver } from "./driver.js";
+import { holdFall } from "../camera/hold-fall.js";
 import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
 import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
 import { createIntent, readIntent } from "./intent.js";
@@ -388,7 +389,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (slot) try { out = slot.update(view); } catch (err) { fail(err); }
     ground.clear();
     if (out) {
-      try { take(out); if (F.loose) groundOf(out); return; } catch (err) {
+      try { out = holdFall(out, slot, view); take(out); if (F.loose) groundOf(out); return; } catch (err) {
         fail(err);
         for (const m of list) { m.owned = m.leaving = m.mix = 0; copy(m.pose, m.base); fkOf(m.sk, m.pose, m.fk); }
         return;
@@ -399,7 +400,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   // Where the bodies contact has taken down lie, for bystanders to avoid.
   function groundOf(out) {
     ground.clear();
-    const bodies = slot.bodies;
+    const bodies = out.bodies || slot.bodies;
     if (bodies instanceof Map) {
       for (const [id, b] of bodies) {
         const c = out.get(id), m = view.get(id);

@@ -8,6 +8,11 @@ import { clamp, smoother } from "./track.js";
 // `far` yards off is another shot and is cut to.
 export const HAND = Object.freeze({ time: 0.9, most: 1, pace: 22, near: 0.25, level: 3, far: 18 });
 const HANDED = ["x", "y", "z", "pitch", "fov"];
+// The game state that holds the replay's loop, by the snap's offense.
+const games = new WeakMap();
+export function handLoop(s, app) {
+  if (s && s.offense && s.phase === "dead") games.set(s.offense, app);
+}
 // Takes the handover's offset back off the view, leaving view.js its own.
 export function handOff(f, view) {
   const h = f.hand;
@@ -29,6 +34,14 @@ export function handOn(f, view, dt) {
     h.T = clamp((1.875 * far) / HAND.pace, HAND.time, HAND.most);
     h.fresh = false;
   }
+  if (h.still) {
+    for (const c of HANDED) {
+      h.own[c] = view[c];
+      view[c] = h.shown[c];
+    }
+    h.on = true;
+    return;
+  }
   h.t += dt;
   if (h.t >= h.T) {
     f.hand = null;
@@ -38,6 +51,7 @@ export function handOn(f, view, dt) {
   for (const c of HANDED) {
     h.own[c] = view[c];
     view[c] += h.off[c] * k;
+    h.shown[c] = view[c];
   }
   h.on = true;
 }
@@ -49,6 +63,14 @@ export function handStart(f, view, s, ctx, fresh, keep) {
   else if (!f.kept && f.free && f.what === "chase" && !ctx.calm && Math.abs(s.t - f.at) < HAND.near) {
     const from = {};
     for (const c of HANDED) from[c] = view[c];
-    f.hand = { from, off: {}, own: {}, t: 0, T: 1, fresh: true, on: false };
+    f.hand = { from, off: {}, own: {}, shown: {}, at: s.t, t: 0, T: 1, fresh: true, on: false, still: false };
   } else if (f.hand && view.snapped) f.hand = null;
+  else if (f.hand && !f.hand.fresh) {
+    // A scrub ends it with the cut that puts the players back on the tape.
+    // A pause holds it where it is.
+    const app = s.offense && games.get(s.offense);
+    const lp = app && app.loopReplay;
+    if (Math.abs(s.t - f.hand.at) > 1e-6 || (lp && !(lp.hold > 0))) f.hand = null;
+    else f.hand.still = !!lp && !!lp.paused;
+  }
 }
