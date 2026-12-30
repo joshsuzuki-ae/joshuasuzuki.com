@@ -183,10 +183,11 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
 }
 export const ARRIVE = Object.freeze({ time: 0.32, helmet: 0.05, sky: -0.06 });
 
-// Adds the feel to the drawn camera.
-export function feelOn(f, view, out) {
+// Adds the feel to the drawn camera. `still` gives the camera as it is with
+// the shake off, for whatever decides from it.
+export function feelOn(f, view, out, still = false) {
   const sky = view.mode === "sky";
-  const left = shakeLeft(f.body);
+  const left = still ? 1 : shakeLeft(f.body);
   if (left < 1 && !sky) {
     if (left > 0) {
       const z = out.z, yaw = out.yaw, pitch = out.pitch, roll = out.roll;
