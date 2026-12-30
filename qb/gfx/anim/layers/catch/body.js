@@ -1,7 +1,7 @@
 // Posing pieces for a catch: the trunk over planted feet, the head, and
 // hands laid on a ball.
 import { P, Q, at, setQ, place, fkOf, setArm, setLeg, handQ } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, len, norm, perp, cross, dot, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
+import { add, sub, mul, mad, mix, len, norm, perp, cross, dot, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, wrap, smooth, qnlerp } from "../../locomotion/math.js";
 import { yawOf } from "../../twist.js";
 
@@ -153,7 +153,9 @@ export function stash(pose, i, A = keep) { const L = ARM[i]; for (let j = 0; j <
 
 // Moves arm i from where it is toward `wrist`, by way of a point in front
 // of the chest so it never swings through the body. `via` in rig space.
-export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null) {
+// `mem` ({ b: [l, r], dt }), when given, keeps the elbow from swinging round
+// the arm faster than an elbow can.
+export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null, mem = null) {
   if (w <= 1e-3) return;
   const S = sk.sides[i];
   let T = wrist, H = q, E = pole;
@@ -167,9 +169,26 @@ export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null) {
     H = qs(Q(fk, S.hand), q, smooth(0, 0.8, w));
     E = norm(mix(poleOf(sk, fk, i), norm(pole), smooth(0, 0.7, w)), pole);
   }
-  // Where the arm points along the elbow's hint, lean the hint outward.
-  const n = norm(sub(T, P(fk, S.arm.a)), [0, -1, 0]), along = smooth(0.6, 0.95, Math.abs(dot(n, norm(E))));
-  if (along > 0) E = mad(norm(E), qv(Q(fk, 4), [S.sg * 0.8, -0.4, -0.5]), along);
+  // Where the arm points along the elbow's hint, the hint says little, so
+  // lean on a second one square to it, out and down.
+  const n = norm(sub(T, P(fk, S.arm.a)), [0, -1, 0]), e = norm(E);
+  let b = perp(e, n);
+  const unsure = 1 - smooth(0.15, 0.7, len(b));
+  if (unsure > 0) {
+    const cq = Q(fk, 4), a1 = perp(qv(cq, [S.sg * 0.6, -0.8, 0]), e);
+    const alt = norm(mad(a1, perp(qv(cq, [S.sg * 0.3, 0, 1]), e), 0.5 * (1 - smooth(0.2, 0.6, len(a1)))), qv(cq, FWD));
+    b = mad(b, alt, unsure);
+  }
+  b = norm(perp(b, n), norm(perp(cross(n, LEFT), n), FWD));
+  if (mem) {
+    const was = mem.b[i];
+    if (was) {
+      const o = norm(perp(was, n), b), ang = angleAbout(o, b, n), most = (14 - 8 * unsure) * mem.dt;
+      if (Math.abs(ang) > most) b = qv(qa(n, Math.sign(ang) * most), o);
+    }
+    mem.b[i] = b;
+  }
+  E = b;
   const sol = setArm(sk, pose, fk, i, T, E, { hand: H, curl, soft: 0.012 });
   // A wrist bends only so far.
   const fa = norm(sub(sol.end, sol.mid)), d = qv(H, S.fwd), bent = within(fa, d, 1.4);

@@ -38,7 +38,7 @@ export function createCatcher(m, def) {
     trunk: { w: 0, twist: 0, pitch: 0, roll: 0, shift: [0, 0, 0], lift: 0, knee: 0, leg: 0, hips: 0 },
     hop: 0, rel: [0, 0, 0.4], c: [0, 0, 0], c0: [0, 0, 0], v0: [0, 0, 0], f0: 0, fresh: true, set: false,
     one: -1, two: 1, foeSide: 0, miss: "", other: "",
-    arms: [new Float32Array(24), new Float32Array(24)],
+    arms: [new Float32Array(24), new Float32Array(24)], bend: { b: [null, null], dt: 0 },
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
     way: 0, shed: false, chases: false, draw: [0, 0, 0], guard: 0, watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1,
@@ -49,6 +49,7 @@ export function resetCatcher(C) {
   C.mode = ""; C.locked = false; C.lane = false; C.turned = C.twist = C.ox = C.oy = 0;
   C.eyes = C.body = C.hands = C.reach = C.lock = C.w = C.hop = C.hit = 0; C.live = 1; C.stays = false; C.shed = false; C.guard = C.watch = C.round = C.home = C.rise = 0; C.draw[0] = C.draw[1] = C.draw[2] = 0;
   C.look.yaw = C.look.pitch = 0; C.fresh = true; C.set = false; C.predAt = -1; C.one = -1; C.two = 1; C.other = "";
+  C.bend.b[0] = C.bend.b[1] = null;
   C.way = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
 }
@@ -622,6 +623,7 @@ export function poseTrunk(C, m, F, f, dt) {
   } else C.looked = false;
 
   if (C.mode !== "held" && C.hands * live > 1e-3) poseReach(C, m, F, f, dt, base);
+  else if (C.mode !== "held") C.bend.b[0] = C.bend.b[1] = null;
 }
 
 function chase(C, m, F, f) {
@@ -678,7 +680,7 @@ function arms(C, m, pose, c, mid, lv, w, spread, curl, two, hold = null) {
   for (let i = 0; i < 2; i++) {
     let wt = w * (C.one < 0 || C.one === i ? 1 : two);
     if (hold && !i) wt *= 1 - hold.off;
-    if (wt <= 1e-3) continue;
+    if (wt <= 1e-3) { C.bend.b[i] = null; continue; }
     const H = handFor(C, i), sg = i ? -1 : 1;
     let out = norm(qv(L, mirror(H.out, i))), along = norm(qv(L, mirror(H.along, i)));
     let el = norm(qv(lv, mirror(S.elbow, i)));
@@ -696,7 +698,7 @@ function arms(C, m, pose, c, mid, lv, w, spread, curl, two, hold = null) {
     const sh = P(fk, sk.sides[i].arm.a), n = dist(sh, h.wrist) / z.arm;
     layClav(sk, pose, fk, i, (0.22 + 0.15 * across) * smooth(0.75, 1.05, n) * wt, 0.2 * smooth(0.1, 0.7, rel[1] / z.arm) * wt);
     const via = add(mid, qv(lv, [sg * 0.4 * z.arm, -0.45 * z.arm, 0.5 * z.arm]));
-    layArm(sk, pose, fk, i, h.wrist, h.q, el, curl, wt, via);
+    layArm(sk, pose, fk, i, h.wrist, h.q, el, curl, wt, via, C.bend);
   }
 }
 
@@ -800,6 +802,7 @@ function poseReach(C, m, F, f, dt, pose) {
     c = avoid(C, m, F, add(mid, qv(lv, r)), dt);
   }
   C.c = c;
+  C.bend.dt = dt; if (m.cut) C.bend.b[0] = C.bend.b[1] = null;
   arms(C, m, pose, c, mid, lv, w, spread, curl, C.two);
   fkOf(sk, pose, fk);
 }
@@ -892,6 +895,7 @@ export function holdCatch(C, m, F, dt, size, below) {
   const on = lerp(C.hands0, 1, smooth(0, 0.06 + 0.12 * (1 - C.hands0), t));
   const curl = lerp(-0.1, -0.06, sec);
   const off = Math.max(smooth(keep * 0.7, keep + TUCK, t), smooth(0, 1, C.hit));
+  C.bend.dt = dt; if (m.cut) C.bend.b[0] = C.bend.b[1] = null;
   // Underhand catches keep their palms under it through the scoop.
   arms(C, m, pose, c, mid, lv, on, 0, curl, two, { q: fq, k: S.dip ? smooth(keep * 0.4, keep + 0.12, t) : sec, tuck: k, off });
   if (k > 0) {
