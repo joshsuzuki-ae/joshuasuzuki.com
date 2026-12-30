@@ -195,3 +195,49 @@ test("a back runs to the handoff on his own legs and keeps his hands where the b
   assert.ok(off < 0.12, `hands ${off} yd off`);
   assert.deepEqual(a.layerErrors, []);
 });
+
+test("linemen firing out on play action meet without driving through each other", () => {
+  const c = core(), play = snap(0.3, { date: "2027-01-20", book: "shanahan", pick: "best" }), s = play.state;
+  const chest = (m) => { const j = joints(m); return [(j[6] + j[15]) / 2, (j[7] + j[16]) / 2, (j[8] + j[17]) / 2]; };
+  const nearest = (d) => {
+    let e = 9;
+    for (const a of d.men) if (a.it.p.pos === "OL") for (const b of d.men) {
+      if (b.it.p.side === "O" || (a.layer !== "stance" && b.layer !== "stance")) continue;
+      const p = chest(a), q = chest(b);
+      e = Math.min(e, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+    }
+    return e;
+  };
+  let now = 0, first = true, live = 9, tape = 9, cut = 9;
+  while (s.phase === "presnap" || s.t < 0.7) {
+    play.tick(); now += DT;
+    const d = c.update({ state: s, theme: env.theme, now, lead: 0, cut: first });
+    first = false;
+    if (s.phase !== "presnap") live = Math.min(live, nearest(d));
+  }
+  assert.ok(s.drop && (s.drop.fake || s.drop.boot), "a play-action snap");
+  play.finish();
+  const show = (k, from) => {
+    play.show(k - 1); now += DT;
+    return c.update({ state: s, theme: env.theme, now, lead: 0, replay: true, cut: from, tape: { t: k / 60, step: k - 1, fraction: 0, phase: "live", holding: false, paused: false, duration: play.frames.length / 60 } });
+  };
+  for (let k = 1; k <= 40; k++) tape = Math.min(tape, nearest(show(k, k === 1)));
+  for (let k = 20; k <= 30; k++) cut = Math.min(cut, nearest(show(k, k === 20)));
+  for (const [what, e] of [["live", live], ["replay", tape], ["cut", cut]]) assert.ok(e > 0.3 && e < 1, `${what}: chests ${e} yd apart`);
+  assert.deepEqual(c.layerErrors, []);
+});
+
+test("a rusher with open grass ahead keeps his full drive", () => {
+  const reach = (room) => {
+    const G = posed("edge3", 5);
+    M.getoff.launch(G, "rush", 0, 0, false);
+    G.room = room;
+    let x = 0;
+    for (let i = 1; i <= 24; i++) { const v = i / 6; x += v * DT; M.getoff.drive(G, x, 0, v, 0, 0, i * DT, DT); }
+    M.getoff.draw(G, { x, y: 0, face: 0, k: 1 }, DT, true);
+    return (G.fk.gp[26] + G.fk.gp[56]) / 2;
+  };
+  const open = reach(M.getoff.OPEN), met = reach(1);
+  assert.equal(reach(2.2), open);
+  assert.ok(met < open - 0.15 && met < 0.3, `${met} against ${open}`);
+});

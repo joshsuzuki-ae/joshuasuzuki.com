@@ -24,6 +24,11 @@ export const MODES = {
   cover: { hip: 0.9, lean: 0.58, z: -0.05, rise: 0.3, push: 0.06, wide: 0.25, stag: 0.06, swing: 0.18, lift: 0.09, stride: 0.22, first: 0.06, arms: "ready", hands: 0.26, turn: 10, hold: 0.08, fade: 0.28, toe: 0.15, knee: 0.2, heel: 0.15 },
 };
 
+// Room ahead of a man with nobody in his way, and the least gap kept
+// between his chest and the chest of the man he meets.
+export const OPEN = 3;
+const GAP = 0.64;
+
 const newFoot = () => ({ x: 0, y: 0, yaw: 0, heel: 0, lift: 0, toe: 0, knee: 0, down: 1, hx: 0, hz: 0, hyaw: 0, hheel: 0,
   on: false, t: 0, dur: 0.2, fx: 0, fy: 0, fyaw: 0, fheel: 0, flift: 0, tx: 0, ty: 0, tyaw: 0, theel: 0, up: 0.05, kick: 0, rest: 0, lead: 0, ox: 0, oy: 0 });
 
@@ -35,7 +40,7 @@ export function createBody(B, k) {
     x: 0, y: 0, h: 0, hv: 0, h0: 0, x0: 0, y0: 0, // body on the field
     vx: 0, vy: 0, v: 0, acc: 0, lx: 0, lz: 0, // velocity, world and body (rig units)
     t: -1, mode: "", M: MODES.cover, delay: 0, steps: 0, last: -1, first: -1,
-    go: 0, strike: 0, strikeTo: 0, hit: { x: 0, v: 0 }, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
+    go: 0, strike: 0, strikeTo: 0, hit: { x: 0, v: 0 }, room: OPEN, give: { x: 0, v: 0 }, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
     snap: 0, snapUnder: false, both: false, t0: 0, switched: false, j: new Float64Array(8), inside: 1, edge: false, big: false, aim: 0, idleFor: 0, want: -1, waits: false,
   };
 }
@@ -52,7 +57,7 @@ export function settle(G, S, x, y, face) {
   G.S = S; G.x = G.x0 = x; G.y = G.y0 = y; G.h = G.h0 = face + yaw; G.hv = 0;
   G.vx = G.vy = G.v = G.acc = G.lx = G.lz = 0;
   G.t = -1; G.mode = ""; G.steps = 0; G.last = G.first = -1; G.go = G.strike = G.strikeTo = G.swing = G.drop = G.px = G.pz = 0;
-  G.hit.x = G.hit.v = 0;
+  G.hit.x = G.hit.v = 0; G.room = OPEN; G.give.x = G.give.v = 0;
   G.look = G.lookTo = G.twist = G.twistTo = G.idleFor = 0; G.snap = 0; G.t0 = 0; G.switched = false; G.both = !!S.both;
   G.inside = S.inside; G.edge = S.role === "tackle" || S.role === "tight2" || S.role === "tight3" || S.role === "wing";
   G.big = G.B.girth > 0.5;
@@ -520,6 +525,26 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   const ox = s[PX] - mx, oz = s[PZ] - mz;
   const fixX = ox - soft(ox, lim), fixZ = oz - soft(oz, lim);
   s[PX] -= fixX * e; s[PZ] -= fixZ * e;
+  makeRoom(G, s, mz, lim, dt);
+}
+
+// Two men meeting with their roots a yard apart would drive through each
+// other at full lean. Each keeps his chest in his own half of the gap:
+// the hips sit back and the trunk comes up, with the knees bent to stay low.
+function makeRoom(G, s, mz, lim, dt) {
+  const B = G.B, u = B.u, T = B.torso;
+  const reach = s[PZ] + T * Math.sin(s[LEAN] + B.rest), most = (G.room - GAP * u) / 2;
+  // Eased in from the stance, and held back while the center has the ball.
+  const on = smooth(G.snap * 0.5, G.snap * 0.5 + 0.12, G.t);
+  const want = clamp(reach - most, 0, 0.6 * u) * on;
+  const give = Math.max(0, spring(G.give, want, want > G.give.x ? 0.07 : 0.1, dt));
+  if (give < 1e-4) return;
+  const back = Math.min(give * 0.5, Math.max(0, s[PZ] - (mz - lim * 0.9)), 0.2 * u);
+  const left = Math.max(0, give - back), lean0 = s[LEAN];
+  const lean = Math.max(Math.min(lean0, 0.3), Math.asin(clamp(Math.sin(lean0 + B.rest) - left / T, -1, 1)) - B.rest);
+  s[PZ] -= back; s[LEAN] = lean;
+  s[PY] -= Math.min(0.1 * u, T * (Math.cos(lean) - Math.cos(lean0)) * 0.8);
+  s[NOD] -= (lean0 - lean) * 0.25;
 }
 
 // Lays the body out in rig frame `f` and poses it into G.out and G.fk.
