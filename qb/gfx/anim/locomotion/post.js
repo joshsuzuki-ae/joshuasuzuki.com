@@ -1,6 +1,6 @@
 // The layers every selector shares: inertialization, orientation and stride
 // warping, lean and foot locking.
-import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring, qexpV, qrotV } from "./math.js";
+import { clamp, smooth, damp, qmul, qmulinv, qaxis, qlog, decay, springIn, aimSpring, springNow, qexpV, qrotV } from "./math.js";
 import { createFollow, followIn, followNow, settleNow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLegAt, rotateGlobal } from "./rig.js";
@@ -130,22 +130,23 @@ export function postProcess(body, a, src, dt, opt) {
     for (let s = 0; s < 2; s++) for (let j = 0; j < 2; j++) for (let m = 0; m < 3; m++) was[s * 6 + j * 3 + m] = (was[s * 6 + j * 3 + m] - B[(rig.legs[s].ca + j) * 3 + m]) / dt;
   }
 
+  springIn[2] = dt;
   // Orientation warp: hips and legs turn toward travel, chest stays.
   let warp = opt.warp ? a.ctl.warp : 0;
   if (a.steer && a.steer.live && !a.steer.given) {
     // Hips turn no faster in all than a body can: the warp gives way to the turn.
     const w0 = body.warp.x, most = (a.steer.flipT < 0.7 ? 12 : 14) * dt, turn = a.face.v * dt;
-    warp = spring(body.warp, warp, 0.09, dt);
+    aimSpring(warp, 0.09); springNow(body.warp); warp = body.warp.x;
     const dw = clamp(warp - w0, Math.min(0, -most - turn), Math.max(0, most - turn));
     if (dt > 0 && dw !== warp - w0) { warp = body.warp.x = w0 + dw; body.warp.v = dw / dt; }
-  } else warp = spring(body.warp, warp, 0.09, dt);
-  const sx = spring(body.sdx, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
-  const sz = spring(body.sdz, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
-  const stride = 1 + sx + sz, keep = spring(body.keep, a.ctl.keepChest, 0.1, dt);
+  } else { aimSpring(warp, 0.09); springNow(body.warp); warp = body.warp.x; }
+  aimSpring(opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07); springNow(body.sdx); const sx = body.sdx.x;
+  aimSpring(opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07); springNow(body.sdz); const sz = body.sdz.x;
+  aimSpring(a.ctl.keepChest, 0.1); springNow(body.keep); const stride = 1 + sx + sz, keep = body.keep.x;
   const E = a.effort && a.effort.live ? a.effort : null;
   if (E && !(dt > 0) && !body.feet[0].seen && opt.plant) { body.sink.x = a.ctl.sink; body.tiltX.x = E.tx; body.tiltZ.x = E.tz; }
-  const sink = spring(body.sink, opt.plant ? a.ctl.sink : 0, 0.07, dt);
-  const splay = spring(body.splay, opt.plant ? a.ctl.splay : 0, 0.07, dt);
+  aimSpring(opt.plant ? a.ctl.sink : 0, 0.07); springNow(body.sink); const sink = body.sink.x;
+  aimSpring(opt.plant ? a.ctl.splay : 0, 0.07); springNow(body.splay); const splay = body.splay.x;
   // Lean into acceleration, in rig space.
   const g = opt.lean ? a.ctl.lean : 0;
   let gx = clamp(a.accX * 0.028 * g, -0.27, 0.27), gz = clamp(a.accZ * 0.016 * g, -0.14, 0.14);
@@ -154,8 +155,8 @@ export function postProcess(body, a, src, dt, opt) {
     if (gz < 0) gz *= 1 - E.upright;
     gx = clamp(gx + E.tx, -0.36, 0.36); gz = clamp(gz + E.tz, -0.16, 0.22);
   }
-  const tx = spring(body.tiltX, gx, 0.08, dt);
-  const tz = spring(body.tiltZ, gz, 0.1, dt);
+  aimSpring(gx, 0.08); springNow(body.tiltX); const tx = body.tiltX.x;
+  aimSpring(gz, 0.1); springNow(body.tiltZ); const tz = body.tiltZ.x;
 
   const c = Math.cos(warp), s_ = Math.sin(warp);
   // Stride warp along travel in the clip's own frame, then turn.
@@ -179,24 +180,24 @@ export function postProcess(body, a, src, dt, opt) {
   // Whole-body tilt about the ground under the hips.
   const tilt = hypot2(tx, tz);
   if (tilt > 1e-4) {
-    qexp(R, 0, tz * 0.6, 0, -tx * 0.6);
+    tv[0] = tz * 0.6; tv[1] = 0; tv[2] = -tx * 0.6; qexpV(R, 0, tv, 0);
     qrotV(tv, 0, R, 0, P.p);
     P.p[0] = tv[0]; P.p[1] = tv[1] + (P.p[1] - tv[1]) * 0.5; P.p[2] = tv[2];
     qmul(P.q, 4, R, 0, P.q, 4);
     chainSpine(P, fk);
-    qexp(R, 0, tz * 0.25, 0, -tx * 0.25);
+    tv[0] = tz * 0.25; tv[1] = 0; tv[2] = -tx * 0.25; qexpV(R, 0, tv, 0);
     rotateGlobal(P, fk, 2, R); forwardBone(rig, P.q, fk, 2);
     rotateGlobal(P, fk, 3, R); forwardBones(rig, P.q, fk, 3, 6);
-    qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
+    tv[0] = -tz * 0.3; tv[1] = 0; tv[2] = tx * 0.35; qexpV(R, 0, tv, 0); rotateGlobal(P, fk, 6, R);
   }
   if (E) shapeUpper(E, rig, P);
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {
-    qexp(R, 0, tz * 0.6, 0, -tx * 0.6);
+    tv[0] = tz * 0.6; tv[1] = 0; tv[2] = -tx * 0.6; qexpV(R, 0, tv, 0);
     for (let s = 0; s < 2; s++) {
       const o = s * 3, k = (1 - clamp(src.c[s], 0, 1)) * smooth(0.12, 0.3, tg[o + 1]);
-      qrot(tv, 0, R, 0, tg[o], Math.max(tg[o + 1], 0.6), tg[o + 2]);
+      tv[0] = tg[o]; tv[1] = Math.max(tg[o + 1], 0.6); tv[2] = tg[o + 2]; qrotV(tv, 0, R, 0, tv);
       tg[o] += (tv[0] - tg[o]) * k; tg[o + 2] += (tv[2] - tg[o + 2]) * k;
     }
   }
@@ -295,7 +296,7 @@ export function postProcess(body, a, src, dt, opt) {
     const w = clamp(body.feet[s].on ? 1 : src.c[s], 0, 1);
     need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * w);
   }
-  P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
+  aimSpring(clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1); springNow(body.drop); P.p[1] -= body.drop.x;
   forwardLegs(rig, P, fk);
   if (opt.lock && opt.steady !== false) {
     legsIn[0] = dt; legsIn[1] = c; legsIn[2] = s_;

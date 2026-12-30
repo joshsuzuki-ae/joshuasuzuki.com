@@ -187,3 +187,14 @@ export function springAngle(s, goal, half, dt, maxRate = Infinity) {
   if (Math.abs(s.v) > maxRate) s.v = Math.sign(s.v) * maxRate;
   return s.x;
 }
+// spring() with its goal, half-life and step laid in `springIn` by
+// aimSpring(), for callers too large for V8 to inline spring() into.
+export const springIn = new Float64Array(3);
+export const aimSpring = (goal, half) => { springIn[0] = goal; springIn[1] = half; };
+export function springNow(s) {
+  const goal = springIn[0], half = springIn[1], dt = springIn[2];
+  const y = (2 * 0.693147) / (half + 1e-5);
+  const j0 = s.x - goal, j1 = s.v + j0 * y, e = Math.exp(-y * dt);
+  s.x = e * (j0 + j1 * dt) + goal;
+  s.v = e * (s.v - j1 * y * dt);
+}

@@ -1,7 +1,8 @@
 // Lays out the ball and both hands in view space and fits the body to them.
-import { B, NB, P, Q, setQ, place, setArm, handQ, socketQ, fkOf, newPose, makeFK } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
-import { GIRTH, ballFrame, placeOn } from "./clutch.js";
+import { B, NB, setQ, place, setArm, fkOf, newPose, makeFK } from "../../skeleton.js";
+import { add as add0, mix as mix0, norm as norm0, get3 } from "../../vec.js";
+import { mark, release, own3, own4, vec, add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, ID, qi, qm, qv, qa, qs, between, within, frame, P, Q, handQ, socketQ, UP, LEFT, FWD } from "../borrow.js";
+import { GIRTH, placeOn } from "./clutch.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
 import { hypot3 } from "../../locomotion/hypot.js";
@@ -35,7 +36,8 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 export const newLayout = () => ({ show: 0, wait: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
 const HN = ["on", "slide", "gap", "curl", "pull", "bend", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
-const HELD = new Set(["slide", "gap", "reach", "side"]);
+const HELD = ["slide", "gap", "reach", "side"], HOLDS = HN.map((k) => HELD.includes(k));
+const ballFrame = (nose, lace) => frame(norm(nose), lace);
 // A direction on the ball, turned from one attitude of it toward another
 // in the ball's own frame, so a grip both share stays put on the laces.
 function onBallInto(o, a, ia, b, ib, q, t) {
@@ -47,6 +49,7 @@ function onBallInto(o, a, ia, b, ib, q, t) {
 export function mixLayout(o, a, b, t) {
   if (t <= 0) return a === o ? o : copyLayout(o, a);
   if (t >= 1) return b === o ? o : copyLayout(o, b);
+  const m = mark();
   const from = ballFrame(a.nose, a.lace), to = ballFrame(b.nose, b.lace), q = qs(from, to, t), ia = qi(from), ib = qi(to);
   into(o.c, a.c, b.c, t); set(o.nose, qv(q, UP)); set(o.lace, qv(q, LEFT));
   into(o.body, a.body, b.body, t);
@@ -56,31 +59,33 @@ export function mixLayout(o, a, b, t) {
     // A side that is wholly on or off the ball takes the other's other half.
     const wa = A.on <= 0 && C.on > 0 ? 1 : C.on <= 0 && A.on > 0 ? 0 : t;
     const wf = A.on >= 1 && C.on < 1 ? 1 : C.on >= 1 && A.on < 1 ? 0 : t;
-    for (const k of HN) H[k] = lerp(A[k], C[k], HELD.has(k) ? wa : t);
+    for (let j = 0; j < HN.length; j++) { const k = HN[j]; H[k] = lerp(A[k], C[k], HOLDS[j] ? wa : t); }
     onBallInto(H.out, A.out, ia, C.out, ib, q, wa); onBallInto(H.along, A.along, ia, C.along, ib, q, wa);
     onBallInto(H.seat, A.seat, ia, C.seat, ib, q, wa);
     H.fit = wa < 0.5 ? A.fit : C.fit;
     into(H.at, A.at, C.at, wf); dirInto(H.fwd, A.fwd, C.fwd, wf); dirInto(H.palm, A.palm, C.palm, wf);
     dirInto(H.pole, A.pole, C.pole, t);
   }
+  release(m);
   return o;
 }
 // Sets how far hand `i` (the throwing hand unless told) has moved on the
 // ball from `a` to `b`. `up` may lead with its place along the ball.
 export function regrip(o, a, b, t, i = 1, up = t) {
   const H = o.hands[i], A = a.hands[i], C = b.hands[i];
-  const ia = qi(ballFrame(a.nose, a.lace)), ib = qi(ballFrame(b.nose, b.lace)), q = ballFrame(o.nose, o.lace);
-  for (const k of HELD) H[k] = lerp(A[k], C[k], k === "slide" ? up : t);
+  const m = mark(), ia = qi(ballFrame(a.nose, a.lace)), ib = qi(ballFrame(b.nose, b.lace)), q = ballFrame(o.nose, o.lace);
+  for (let j = 0; j < HELD.length; j++) { const k = HELD[j]; H[k] = lerp(A[k], C[k], k === "slide" ? up : t); }
   onBallInto(H.out, A.out, ia, C.out, ib, q, t); onBallInto(H.along, A.along, ia, C.along, ib, q, t);
   onBallInto(H.seat, A.seat, ia, C.seat, ib, q, t);
+  release(m);
 }
 export function copyLayout(o, a) {
   set(o.c, a.c); set(o.nose, a.nose); set(o.lace, a.lace); set(o.body, a.body);
   o.twist = a.twist; o.lean = a.lean; o.roll = a.roll;
   for (let i = 0; i < 2; i++) {
     const H = o.hands[i], A = a.hands[i];
-    for (const k of HN) H[k] = A[k];
-    for (const k of HD) set(H[k], A[k]);
+    for (let j = 0; j < HN.length; j++) H[HN[j]] = A[HN[j]];
+    for (let j = 0; j < HD.length; j++) set(H[HD[j]], A[HD[j]]);
     set(H.at, A.at); H.fit = A.fit;
   }
   return o;
@@ -92,8 +97,8 @@ export function fitOf(sk) {
   let f = fits.get(sk);
   if (f) return f;
   const S = sk.sides[1], L = S.arm.lu + S.arm.ll, w = (i) => get3(sk.rig.world, i * 3);
-  const mid = mix(w(B.upperarm_l), w(B.upperarm_r), 0.5), neck = w(B.neck_01), head = w(B.head);
-  const eye = add(head, sk.head.eye);
+  const mid = mix0(w(B.upperarm_l), w(B.upperarm_r), 0.5), neck = w(B.neck_01), head = w(B.head);
+  const eye = add0(head, sk.head.eye);
   // The shoulders hang lower than under a real eye, so the collar stays
   // out of the picture, and a little behind it.
   const drop = Math.max(eye[1] - mid[1], neck[1] - mid[1] + 0.2 * L) + 0.13 * L;
@@ -117,44 +122,45 @@ export function handOf(f, lay, i, size, out) {
   gripOf(f, H, lay.c, lay.nose, size, G, i);
   if (H.on >= 1) { out.wrist = G.wrist; out.fwd = G.fwd; out.palm = G.palm; return out; }
   const t = smooth(0, 1, H.on);
-  out.wrist = mix(H.at, G.wrist, t);
-  out.fwd = norm(mix(H.fwd, G.fwd, t), G.fwd); out.palm = norm(mix(H.palm, G.palm, t), G.palm);
+  out.wrist = mix0(H.at, G.wrist, t);
+  out.fwd = norm0(mix0(H.fwd, G.fwd, t), G.fwd); out.palm = norm0(mix0(H.palm, G.palm, t), G.palm);
   return out;
 }
 
 export const createRig = (sk) => ({ sk, pose: newPose(sk), fk: makeFK(), h: [{}, {}], c: [0, 0, 0], q: ID, short: 0 });
 
-const UPPER = norm([0.05, -0.5, -0.4]);
+const UPPER = norm0([0.05, -0.5, -0.4]);
 // max(0, x) with the corner rounded over `r`.
 const soft = (x, r) => (x >= r ? x : x <= -r ? 0 : ((x + r) * (x + r)) / (4 * r));
 const LEGS = [12, 13, 14, 15, 22, 23, 24, 25];
-const SPINE = [[1, 0.3], [2, 0.55], [3, 0.8], [4, 1]];
+const SPINE = [0.3, 0.55, 0.8, 1];
+const reach = [0.5, 0.5], sh = [null, null], poles = [null, null];
+const armOpt = { hand: null, curl: 0.5, soft: 0.012, twist: 0.6 };
+const gain = (h, f, i) => mul(norm(sub(h[i].wrist, sh[i])), f.half * Math.sin(reach[i]) * 0.8);
 
 // Poses R.pose from a layout. `O` is the camera in rig space and `yaw` the
 // turn from rig space to view space; `trunk` turns the chest further.
 // `src` is the pose underneath, whose legs and head are kept.
 export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   const { sk, pose, fk, h } = R, f = fitOf(sk), L = f.L;
-  const Y = qa(UP, yaw), W = (v) => add(O, qv(Y, v)), D = (v) => qv(Y, v);
+  const lent = mark(), Y = qa(UP, yaw);
   for (let i = 0; i < 2; i++) handOf(f, lay, i, size, h[i]);
 
   // Chest and shoulders in view space.
   const turnQ = qa(UP, trunk + lay.twist);
   const chest = qm(turnQ, qm(qa(LEFT, lay.lean), qa(FWD, lay.roll)));
   let mid = mad(f.home, lay.body, L);
-  const side = qv(chest, [f.half, 0, 0]);
-  const sh = [add(mid, side), sub(mid, side)];
+  const side = qv(chest, vec(f.half, 0, 0));
+  sh[0] = add(mid, side); sh[1] = sub(mid, side);
   // Collarbones reach after the hands.
-  const reach = [0, 0];
   for (let i = 0; i < 2; i++) reach[i] = smooth(0.6, 1.0, len(sub(h[i].wrist, sh[i])) / L) * 0.42;
-  const gain = (i) => mul(norm(sub(h[i].wrist, sh[i])), f.half * Math.sin(reach[i]) * 0.8);
   // The body gives way toward a hand it cannot reach.
   const most = L * 0.95;
-  let give = [0, 0, 0];
-  for (let pass = 0; pass < 3; pass++) for (const i of [0, 1]) {
+  let give = vec(0, 0, 0);
+  for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 2; i++) {
     const wt = lay.hands[i].pull;
     if (wt <= 0) continue;
-    const s = add(add(sh[i], give), gain(i)), d = sub(h[i].wrist, s), n = len(d);
+    const s = add(add(sh[i], give), gain(h, f, i)), d = sub(h[i].wrist, s), n = len(d);
     if (n > most) give = mad(give, d, ((n - most) / n) * wt);
   }
   const g = len(give), cap = 0.4 * L;
@@ -168,17 +174,17 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   // an even width. `hang` is [out, down, on] against the lower edge. From
   // a high wrist the forearm drops more steeply through that edge, so the
   // elbow stays near it, and the shoulders go wherever that puts them.
-  const poles = [lay.hands[0].pole, lay.hands[1].pole];
+  poles[0] = lay.hands[0].pole; poles[1] = lay.hands[1].pole;
   let shift = null;
   if (lay.low > 0) {
-    const A = sk.sides[1].arm, w = h[1].wrist, on = [0, -fl[2], fl[1]];
+    const A = sk.sides[1].arm, w = h[1].wrist, on = vec(0, -fl[2], fl[1]);
     const own = lay.hang[1] / len(lay.hang), need = (dot(w, fl) - 0.04 * L) / A.ll;
     // Once the wrist itself is down at the edge the body may come home.
     const k = lay.low * smooth(-0.6, 0.5, need);
     // A soft maximum of the two that levels off short of straight down.
     const more = need * (1 - 0.6 * lay.out) - own, room = 0.97 - own;
     const c = own + room * Math.tanh((0.5 * (more + Math.sqrt(more * more + 0.01))) / room);
-    const flat = norm([-lay.hang[0], on[1] * lay.hang[2], on[2] * lay.hang[2]], on);
+    const flat = norm(vec(-lay.hang[0], on[1] * lay.hang[2], on[2] * lay.hang[2]), on);
     const hang = add(mul(fl, -c), mul(flat, Math.sqrt(1 - c * c)));
     const E = mad(w, hang, A.ll);
     // The upper arm runs back toward where the shoulder was, never up.
@@ -198,10 +204,10 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   // What is still out of reach draws the ball in.
   let c = lay.c;
   R.short = 0;
-  for (const i of [0, 1]) {
+  for (let i = 0; i < 2; i++) {
     const wt = lay.hands[i].on;
     if (wt <= 0.01) continue;
-    const s = add(add(sh[i], give), gain(i)), d = sub(add(h[i].wrist, sub(c, lay.c)), s), n = len(d), over = n - L * 0.975;
+    const s = add(add(sh[i], give), gain(h, f, i)), d = sub(add(h[i].wrist, sub(c, lay.c)), s), n = len(d), over = n - L * 0.975;
     if (over > 0) { c = mad(c, d, (-over / n) * wt); R.short = Math.max(R.short, over); }
   }
   if (c !== lay.c) {
@@ -210,17 +216,18 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     lay.c = keep;
   }
   // The other arm, out of sight, goes along with the shoulders.
-  if (shift) h[0].wrist = add(h[0].wrist, shift);
+  if (shift) h[0].wrist = add0(h[0].wrist, shift);
 
   // Trunk.
   const q = pose.q;
   for (let i = 0; i < NB; i++) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; }
-  for (const b of LEGS) for (let k = 0; k < 4; k++) q[b * 4 + k] = src.q[b * 4 + k];
+  for (let j = 0; j < LEGS.length; j++) { const b = LEGS[j]; for (let k = 0; k < 4; k++) q[b * 4 + k] = src.q[b * 4 + k]; }
   pose.c[0] = src.c[0]; pose.c[1] = src.c[1];
   const base = qa(UP, yaw + trunk), full = qm(Y, chest);
   pose.p[0] = pose.p[1] = pose.p[2] = 0;
   fk.gp[3] = fk.gp[4] = fk.gp[5] = 0;
-  for (const [b, k] of SPINE) {
+  for (let b = 1; b <= 4; b++) {
+    const k = SPINE[b - 1];
     if (b > 1) place(sk, pose, fk, b);
     setQ(sk, pose, fk, b, qs(base, full, k));
   }
@@ -229,7 +236,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     place(sk, pose, fk, S.clav); place(sk, pose, fk, S.arm.a);
   }
   const now = mix(P(fk, B.upperarm_l), P(fk, B.upperarm_r), 0.5);
-  put3(pose.p, 0, sub(W(mid), now));
+  put3(pose.p, 0, sub(add(O, qv(Y, mid)), now));
   fkOf(sk, pose, fk);
 
   // The head, never drawn, looks where the game's does.
@@ -239,23 +246,24 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
 
   // Arms.
   let moved = null;
-  for (const i of [1, 0]) {
-    const S = sk.sides[i], H = lay.hands[i], T = W(h[i].wrist);
+  for (let i = 1; i >= 0; i--) {
+    const S = sk.sides[i], H = lay.hands[i], T = add(O, qv(Y, h[i].wrist));
     const cl = qv(qi(full), sub(T, P(fk, S.arm.a))), ax = norm(f.clav[i]);
-    const to = norm([cl[0], cl[1] * 0.6, cl[2]], ax);
+    const to = norm(vec(cl[0], cl[1] * 0.6, cl[2]), ax);
     const swing = within(ax, to, reach[i]);
     if (swing !== ax) { put4(q, S.clav * 4, between(ax, swing)); place(sk, pose, fk, S.clav); place(sk, pose, fk, S.arm.a); }
-    const fwd = D(h[i].fwd), palm = D(h[i].palm);
+    const fwd = qv(Y, h[i].fwd), palm = qv(Y, h[i].palm);
     const hq = handQ(S, fwd, palm);
-    const sol = setArm(sk, pose, fk, i, T, D(poles[i]), { hand: hq, curl: H.curl, soft: 0.012, twist: 0.6 });
+    armOpt.hand = hq; armOpt.curl = H.curl;
+    const sol = setArm(sk, pose, fk, i, T, qv(Y, poles[i]), armOpt);
     const fa = norm(sub(sol.end, sol.mid)), bent = within(fa, fwd, H.bend);
     if (bent !== fwd) setQ(sk, pose, fk, S.hand, qm(between(fwd, bent), hq));
     if (i === 1 && H.on > 0.5) moved = sub(sol.end, T);
   }
   fkOf(sk, pose, fk);
-  R.c = W(c);
-  if (moved && len(moved) > 1e-4) R.c = add(R.c, moved);
-  R.q = socketQ(D(lay.nose), mul(D(lay.lace), -1));
+  R.c = own3(moved && len(moved) > 1e-4 ? add(add(O, qv(Y, c)), moved) : add(O, qv(Y, c)));
+  R.q = own4(socketQ(qv(Y, lay.nose), mul(qv(Y, lay.lace), -1)));
+  release(lent);
   if (held) setSocket(sk, pose, fk, R.c, R.q, 1);
   else { put3(pose.s, 0, sk.socket); put4(q, B.socket_ball * 4, ID); fkOf(sk, pose, fk); }
   return R;

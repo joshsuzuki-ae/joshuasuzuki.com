@@ -6,7 +6,7 @@
 // hands ready as a blocker nears his man, a rusher bent into his rush.
 // It is laid under the stance layer's handover and under contact, so
 // both ease across it by themselves.
-import { clamp, lerp, smooth, wrap, spring } from "../locomotion/math.js";
+import { clamp, lerp, smooth, wrap, springIn, aimSpring, springNow } from "../locomotion/math.js";
 import { createSteerInput } from "../locomotion/steer.js";
 import { jit } from "./stance/roles.js";
 import { bodyOf } from "./stance/body.js";
@@ -176,9 +176,9 @@ export default function create() {
     } else T.on = false;
   }
 
-  function go(sp, goal, half, dt, fresh) {
-    if (fresh) { sp.x = goal; sp.v = 0; return goal; }
-    return spring(sp, goal, half, dt);
+  function go(sp, fresh) {
+    if (fresh) { sp.x = springIn[0]; sp.v = 0; return; }
+    springNow(sp);
   }
 
   function run(m, F, dt) {
@@ -187,6 +187,7 @@ export default function create() {
     if (o.w <= 0) { o.fresh = o.set = false; return; }
     const I = m.intent, p = m.it.p, s = F.play, a = m.anim, sk = m.sk, fk = m.runFk, C = o.C, k = m.frame.k;
     const fresh = o.fresh || !o.set; o.fresh = false; o.set = true;
+    springIn[2] = dt;
     const w = ease(o.w);
     const yaw = chestYaw(fk), head = m.frame.face + yaw, hc = Math.cos(head), hs = Math.sin(head);
     const v = I.speed / k, along = v > 0.05 ? (I.vx * hc + I.vy * hs) / I.speed : 0;
@@ -288,25 +289,25 @@ export default function create() {
       off *= smooth(0.05, 0.5, best) * (1 - smooth(1.3, 2, Math.abs(off)));
       // The game's own look already turns him.
       const own = 1 - smooth(0.2, 0.6, Math.abs(I.look) + Math.abs(I.chest));
-      go(o.lean, lean, 0.1, dt, fresh);
-      go(o.sink, sink, 0.1, dt, fresh);
-      go(o.guard, guard, guard > o.guard.x ? 0.06 : 0.12, dt, fresh);
-      go(o.punch, punch * clear, punch > o.punch.x ? 0.05 : 0.12, dt, fresh);
-      go(o.high, high, 0.1, dt, fresh);
-      go(o.bank, bank * clear, 0.12, dt, fresh);
-      go(o.aim, clamp(off * 0.3, -0.25, 0.25) * own, 0.12, dt, fresh);
-      go(o.look, clamp(off * 0.45, -0.5, 0.5) * own, 0.1, dt, fresh);
+      aimSpring(lean, 0.1); go(o.lean, fresh);
+      aimSpring(sink, 0.1); go(o.sink, fresh);
+      aimSpring(guard, guard > o.guard.x ? 0.06 : 0.12); go(o.guard, fresh);
+      aimSpring(punch * clear, punch > o.punch.x ? 0.05 : 0.12); go(o.punch, fresh);
+      aimSpring(high, 0.1); go(o.high, fresh);
+      aimSpring(bank * clear, 0.12); go(o.bank, fresh);
+      aimSpring(clamp(off * 0.3, -0.25, 0.25) * own, 0.12); go(o.aim, fresh);
+      aimSpring(clamp(off * 0.45, -0.5, 0.5) * own, 0.1); go(o.look, fresh);
     }
 
-    const tight = clamp(go(o.room, crowd, 0.08, dt, fresh), 0, 1);
+    aimSpring(crowd, 0.08); go(o.room, fresh); const tight = clamp(o.room.x, 0, 1);
     const gl = Math.sqrt(gx * gx + gy * gy), gk = (gl > GIVE * o.u ? (GIVE * o.u) / gl : 1) * clear;
-    const wx = go(o.gx, gx * gk, 0.08, dt, fresh), wy = go(o.gy, gy * gk, 0.08, dt, fresh);
+    aimSpring(gx * gk, 0.08); go(o.gx, fresh); aimSpring(gy * gk, 0.08); go(o.gy, fresh); const wx = o.gx.x, wy = o.gy.x;
 
     // Whatever lean the stride already has counts toward his.
     const have = leanOf(sk, fk, yaw);
     // Contact's reach-in edits tip him and lower him over this pose.
     const K = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && K !== "space" && K !== "set" ? m.mix : 0;
-    const under = go(o.under, edit, 0.05, dt, fresh);
+    aimSpring(edit, 0.05); go(o.under, fresh); const under = o.under.x;
     let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, 0.55), lost = 0;
     if (more > 0 && o.ahead < OPEN) {
       const g = fk.gp, B = o.B, sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
@@ -315,10 +316,10 @@ export default function create() {
       fits = leanRoom(fits, tilt, g[18] * sx + g[20] * sz, o.ahead, B.torso + (sk.headAt[1] - sk.shoulder[1]), B.u, HEADS);
       lost = more - fits; more = fits;
     }
-    const add = go(o.add, more, more < o.add.x ? 0.05 : 0.1, dt, fresh);
+    aimSpring(more, more < o.add.x ? 0.05 : 0.1); go(o.add, fresh); const add = o.add.x;
     // What he can't lean he takes in the knees.
-    const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
-    const beat = go(o.beat, clamp(strideOf(fk, yaw) / (0.7 * o.u), -1, 1) * fwd, 0.03, dt, fresh);
+    aimSpring(Math.min(0.04, lost * 0.1), 0.1); go(o.sit, fresh); const sit = o.sit.x;
+    aimSpring(clamp(strideOf(fk, yaw) / (0.7 * o.u), -1, 1) * fwd, 0.03); go(o.beat, fresh); const beat = o.beat.x;
 
     // Hands another pose has are left to it.
     const H = I.hands;

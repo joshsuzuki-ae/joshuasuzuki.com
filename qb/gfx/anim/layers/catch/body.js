@@ -1,7 +1,7 @@
 // Posing pieces for a catch: the trunk over planted feet, the head, and
 // hands laid on a ball.
-import { P, Q, at, setQ, place, fkOf, setArm, setLeg, handQ } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, len, norm, perp, cross, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../../vec.js";
+import { setQ, place, fkOf, setArm, setLeg } from "../../skeleton.js";
+import { mark, release, own3, own4, vec, P, Q, at, handQ, add, sub, mul, mad, mix, len, norm, perp, cross, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../borrow.js";
 import { clamp, wrap, smooth, qnlerp } from "../../locomotion/math.js";
 import { yawOf } from "../../twist.js";
 import { hypot2, hypot3 } from "../../locomotion/hypot.js";
@@ -38,11 +38,21 @@ const trunkQ = (yaw, pitch, roll) => qm(qa(UP, yaw), qm(qa(LEFT, pitch), qa(FWD,
 // Lays the trunk. o: { w, twist (chest off hips), pitch, roll, shift [x,y,z]
 // of the pelvis, lift (feet off the turf), knee (0..1 drive of leg `leg`),
 // hips (extra hip turn) }.
+const DOWN = [0, -1, 0], was = [null, null, null, null];
+const feet = [0, 1].map(() => ({ p: null, q: null, t: null, k: null, h: null }));
 export function layTrunk(sk, pose, fk, o) {
+  if (o.w <= 1e-3) return;
+  const lent = mark();
+  trunkNow(sk, pose, fk, o);
+  release(lent);
+}
+function trunkNow(sk, pose, fk, o) {
   const w = o.w;
-  if (w <= 1e-3) return;
-  const was = [Q(fk, 1), Q(fk, 2), Q(fk, 3), Q(fk, 4), Q(fk, 5), Q(fk, 6)];
-  const feet = sk.sides.map((S) => ({ p: P(fk, S.foot), q: Q(fk, S.foot), t: Q(fk, S.toe), k: P(fk, S.leg.b), h: P(fk, S.leg.a) }));
+  for (let i = 0; i < 4; i++) was[i] = Q(fk, i + 1);
+  for (let i = 0; i < 2; i++) {
+    const S = sk.sides[i], F = feet[i];
+    F.p = P(fk, S.foot); F.q = Q(fk, S.foot); F.t = Q(fk, S.toe); F.k = P(fk, S.leg.b); F.h = P(fk, S.leg.a);
+  }
   const h0 = hipYaw(fk), c0 = chestYaw(fk);
   const hips = o.hips * w, lift = o.lift * w;
   const sx = o.shift[0] * w, sy = o.shift[1] * w, sz = o.shift[2] * w;
@@ -52,9 +62,9 @@ export function layTrunk(sk, pose, fk, o) {
     pose.p[0] += sx; pose.p[1] += sy + lift; pose.p[2] += sz;
     // Keep the pelvis where the planted feet can still reach.
     let drop = 0;
-    const R = qa(UP, hips), pel = [pose.p[0], pose.p[1], pose.p[2]];
+    const R = qa(UP, hips), pel = vec(pose.p[0], pose.p[1], pose.p[2]);
     for (let i = 0; i < 2; i++) {
-      const S = sk.sides[i], F = feet[i], H = add(pel, qv(R, sub(F.h, [pel[0] - sx, pel[1] - sy - lift, pel[2] - sz])));
+      const S = sk.sides[i], F = feet[i], H = add(pel, qv(R, sub(F.h, vec(pel[0] - sx, pel[1] - sy - lift, pel[2] - sz))));
       const dx = H[0] - F.p[0], dz = H[2] - F.p[2], most = Math.max(S.leg.reach * 0.985, len(sub(F.h, F.p)));
       const room = Math.sqrt(Math.max(0, most * most - dx * dx - dz * dz));
       drop = Math.max(drop, H[1] - (F.p[1] + lift) - room);
@@ -80,10 +90,10 @@ export function layTrunk(sk, pose, fk, o) {
     // A foot kicked up high comes down with the hips, so that leg is
     // folded no tighter.
     const down = Math.min(0, sy) * smooth(0.3, 0.6, F.p[1] - S.ankle);
-    let T = [F.p[0], F.p[1] + lift + down, F.p[2]], fq = F.q, tq = F.t, knee = F.k;
+    let T = vec(F.p[0], F.p[1] + lift + down, F.p[2]), fq = F.q, tq = F.t, knee = F.k;
     if (hips) {
       // A foot in the air comes round with the hips; one on the turf less.
-      const k = 0.25 + 0.6 * smooth(0.03, 0.25, F.p[1] - S.ankle), at1 = [pose.p[0], 0, pose.p[2]];
+      const k = 0.25 + 0.6 * smooth(0.03, 0.25, F.p[1] - S.ankle), at1 = vec(pose.p[0], 0, pose.p[2]);
       const R1 = qa(UP, hips * k), R2 = qa(UP, hips * (0.35 + k * 0.6));
       T = add(at1, qv(R1, sub(T, at1))); fq = qm(R2, fq); tq = qm(R2, tq);
       knee = add(at1, qv(qa(UP, hips * 0.7), sub(F.k, at1)));
@@ -92,15 +102,15 @@ export function layTrunk(sk, pose, fk, o) {
     if (air > 0 || o.knee > 0) {
       // In the air one knee drives up and the other leg trails.
       const drive = i === o.leg;
-      const hang = drive ? add(H, add(mul(fwd, 0.14 * z.leg), [left[0] * S.sg * 0.04, -0.6 * z.leg, left[2] * S.sg * 0.04]))
-        : add(H, add(mul(fwd, -0.2 * z.leg), [left[0] * S.sg * 0.03, -0.95 * z.leg, left[2] * S.sg * 0.03]));
+      const hang = drive ? add(H, add(mul(fwd, 0.14 * z.leg), vec(left[0] * S.sg * 0.04, -0.6 * z.leg, left[2] * S.sg * 0.04)))
+        : add(H, add(mul(fwd, -0.2 * z.leg), vec(left[0] * S.sg * 0.03, -0.95 * z.leg, left[2] * S.sg * 0.03)));
       const k = Math.max(air * (drive ? 0.6 : 0.9), o.knee * w * (drive ? 1 : 0.9));
       T = mix(T, hang, k);
       T[1] = Math.max(T[1], S.ankle);
       const tip = qa(left, (drive ? 0.35 : 0.6) * k);
       fq = qm(tip, qs(F.q, qa(UP, hip), k * 0.7)); tq = qm(tip, qs(F.t, qa(UP, hip), k * 0.7));
     }
-    const n = norm(hips ? sub(T, [H[0], H[1] + down, H[2]]) : sub(F.p, F.h), [0, -1, 0]);
+    const n = norm(hips ? sub(T, vec(H[0], H[1] + down, H[2])) : sub(F.p, F.h), DOWN);
     // A nearly straight leg says little about where its knee points.
     const bent = perp(sub(knee, hips ? H : F.h), n), sure = smooth(0.03, 0.15, len(bent));
     const ahead = norm(perp(cross(n, left), n), fwd);
@@ -115,43 +125,61 @@ export function layTrunk(sk, pose, fk, o) {
 // `given`, when set, is the yaw off the chest already worked out; `most`
 // caps how far the yaw moves this frame.
 export function lookAt(sk, fk, target, st, k, side, over = 2.3, given = NaN, most = Infinity) {
-  const c = chestYaw(fk), eye = at(fk, 6, sk.head.eye), d = sub(target, eye);
+  const lent = mark(), c = chestYaw(fk), eye = at(fk, 6, sk.head.eye), d = sub(target, eye);
   let yaw = given === given ? given : wrap(Math.atan2(d[0], d[2]) - c);
   if (side && yaw * side < -over) yaw += side * 2 * Math.PI;
   yaw = clamp(yaw, -1.25, 1.25);
   const pitch = clamp(-Math.atan2(d[1], Math.max(0.25, hypot2(d[0], d[2]))), -0.6, 0.7);
   st.yaw += clamp((yaw - st.yaw) * k, -most, most); st.pitch += (pitch - st.pitch) * k;
+  release(lent);
 }
 export function layHead(sk, pose, fk, st, w) {
   if (w <= 1e-3) return;
-  const c = chestYaw(fk), q5 = Q(fk, 5), q6 = Q(fk, 6);
+  const lent = mark(), c = chestYaw(fk), q5 = Q(fk, 5), q6 = Q(fk, 6);
   const head = qm(qa(UP, c + st.yaw), qa(LEFT, st.pitch));
   setQ(sk, pose, fk, 5, qs(q5, qs(Q(fk, 4), head, 0.45), w));
   setQ(sk, pose, fk, 6, qs(q6, head, w));
   place(sk, pose, fk, 6);
+  release(lent);
 }
 
 // Brings the shoulders forward or up after a long reach.
 export function layClav(sk, pose, fk, i, fwd, up) {
   if (Math.abs(fwd) + Math.abs(up) < 1e-3) return;
-  const S = sk.sides[i], cq = Q(fk, 4);
+  const lent = mark(), S = sk.sides[i], cq = Q(fk, 4);
   const r = qm(qa(qv(cq, UP), -S.sg * fwd), qa(qv(cq, FWD), S.sg * up));
   setQ(sk, pose, fk, S.clav, qm(r, Q(fk, S.clav)));
-  for (const b of ARM[i]) if (b !== S.clav) place(sk, pose, fk, b);
+  const L = ARM[i];
+  for (let j = 0; j < 6; j++) if (L[j] !== S.clav) place(sk, pose, fk, L[j]);
+  release(lent);
 }
 
 export const fitOf = (size) => Math.max(size, 0.6 * size + 0.12);
 
 // A hand on a ball at `c`: { wrist, q, d, out }.
 export function handOn(sk, i, c, out, along, size, spread = 0) {
+  const lent = mark(), h = handNow(sk, i, c, out, along, size, spread);
+  const r = { wrist: own3(h.wrist), q: own4(h.q), d: own3(h.d), out: own3(h.out) };
+  release(lent);
+  return r;
+}
+const hand = { wrist: null, q: null, d: null, out: null };
+// handOn() in arrays lent until the caller's release().
+export function handNow(sk, i, c, out, along, size, spread = 0) {
   const S = sk.sides[i], fit = fitOf(size), o = norm(out), d = norm(perp(along, o), norm(perp(FWD, o), UP));
-  const wrist = mad(mad(c, o, 0.265 * fit + spread), d, -0.316 * fit);
-  return { wrist, q: handQ(S, d, mul(o, -1)), d, out: o };
+  hand.wrist = mad(mad(c, o, 0.265 * fit + spread), d, -0.316 * fit);
+  hand.q = handQ(S, d, mul(o, -1)); hand.d = d; hand.out = o;
+  return hand;
 }
 
 export function poleOf(sk, fk, i) {
-  const S = sk.sides[i], sh = P(fk, S.arm.a), n = norm(sub(P(fk, S.hand), sh), [0, -1, 0]);
-  return norm(mad(perp(sub(P(fk, S.arm.b), sh), n), qv(Q(fk, 4), [S.sg * 0.5, -0.7, -0.5]), 0.08));
+  const lent = mark(), r = own3(poleNow(sk, fk, i));
+  release(lent);
+  return r;
+}
+function poleNow(sk, fk, i) {
+  const S = sk.sides[i], sh = P(fk, S.arm.a), n = norm(sub(P(fk, S.hand), sh), DOWN);
+  return norm(mad(perp(sub(P(fk, S.arm.b), sh), n), qv(Q(fk, 4), vec(S.sg * 0.5, -0.7, -0.5)), 0.08));
 }
 
 const keep = new Float32Array(24);
@@ -161,28 +189,30 @@ export function stash(pose, i, A = keep) { const L = ARM[i]; for (let j = 0; j <
 // of the chest so it never swings through the body. `via` in rig space.
 // `mem` ({ b: [l, r], dt }), when given, keeps the elbow from swinging round
 // the arm faster than an elbow can.
+const armOpt = { hand: null, curl: 0.5, soft: 0.012 };
 export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null, mem = null) {
   if (w <= 1e-3) return;
-  const S = sk.sides[i];
+  const lent = mark(), S = sk.sides[i];
   let T = wrist, H = q, E = pole;
   if (w < 1) {
     stash(pose, i);
     const a = P(fk, S.hand);
     if (via) {
       const u = 1 - w;
-      T = [0, 1, 2].map((c) => u * u * a[c] + 2 * u * w * via[c] + w * w * wrist[c]);
+      T = vec(0, 0, 0);
+      for (let c = 0; c < 3; c++) T[c] = u * u * a[c] + 2 * u * w * via[c] + w * w * wrist[c];
     } else T = mix(a, wrist, w);
     H = qs(Q(fk, S.hand), q, smooth(0, 0.8, w));
-    E = norm(mix(poleOf(sk, fk, i), norm(pole), smooth(0, 0.7, w)), pole);
+    E = norm(mix(poleNow(sk, fk, i), norm(pole), smooth(0, 0.7, w)), pole);
   }
   // Where the arm points along the elbow's hint, the hint says little, so
   // lean on a second one square to it, out and down.
-  const n = norm(sub(T, P(fk, S.arm.a)), [0, -1, 0]), e = norm(E);
+  const n = norm(sub(T, P(fk, S.arm.a)), DOWN), e = norm(E);
   let b = perp(e, n);
   const unsure = 1 - smooth(0.15, 0.7, len(b));
   if (unsure > 0) {
-    const cq = Q(fk, 4), a1 = perp(qv(cq, [S.sg * 0.6, -0.8, 0]), e);
-    const alt = norm(mad(a1, perp(qv(cq, [S.sg * 0.3, 0, 1]), e), 0.5 * (1 - smooth(0.2, 0.6, len(a1)))), qv(cq, FWD));
+    const cq = Q(fk, 4), a1 = perp(qv(cq, vec(S.sg * 0.6, -0.8, 0)), e);
+    const alt = norm(mad(a1, perp(qv(cq, vec(S.sg * 0.3, 0, 1)), e), 0.5 * (1 - smooth(0.2, 0.6, len(a1)))), qv(cq, FWD));
     b = mad(b, alt, unsure);
   }
   b = norm(perp(b, n), norm(perp(cross(n, LEFT), n), FWD));
@@ -192,10 +222,11 @@ export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null, mem
       const o = norm(perp(was, n), b), ang = angleAbout(o, b, n), most = (14 - 8 * unsure) * mem.dt;
       if (Math.abs(ang) > most) b = qv(qa(n, Math.sign(ang) * most), o);
     }
-    mem.b[i] = b;
+    mem.b[i] = own3(b);
   }
   E = b;
-  const sol = setArm(sk, pose, fk, i, T, E, { hand: H, curl, soft: 0.012 });
+  armOpt.hand = H; armOpt.curl = curl;
+  const sol = setArm(sk, pose, fk, i, T, E, armOpt);
   // A wrist bends only so far.
   const fa = norm(sub(sol.end, sol.mid)), d = qv(H, S.fwd), bent = within(fa, d, 1.4);
   if (bent !== d) setQ(sk, pose, fk, S.hand, qm(between(d, bent), H));
@@ -203,14 +234,16 @@ export function layArm(sk, pose, fk, i, wrist, q, pole, curl, w, via = null, mem
     const k = smooth(0, 0.25, w), L = ARM[i];
     for (let j = 1; j < 6; j++) qnlerp(pose.q, L[j] * 4, keep, j * 4, pose.q, L[j] * 4, k);
   }
-  for (const b of ARM[i]) place(sk, pose, fk, b);
+  const A = ARM[i];
+  for (let j = 0; j < 6; j++) place(sk, pose, fk, A[j]);
+  release(lent);
 }
 
 // Pushes a ball at `c` (chest level frame, from between the shoulders)
 // out of the trunk and helmet. `give` 0..1 relaxes the margin.
 export function clearBody(sk, c, size, give = 0) {
   const z = sizeOf(sk), r = size * 0.3;
-  let [x, y, f] = c;
+  let x = c[0], y = c[1], f = c[2];
   // Trunk.
   const a = z.wide + r, front = z.front + r * (1.1 - 0.5 * give), back = sk.chest.back + r + 0.05;
   const inY = smooth(-sk.torso * 1.5, -sk.torso * 1.2, y) * (1 - smooth(0.05, 0.2, y));
@@ -223,9 +256,10 @@ export function clearBody(sk, c, size, give = 0) {
   const dx = x, dy = y - hy, dz = f - 0.03, n = hypot3(dx, dy, dz);
   if (n < R) {
     // Out the front and to the side it is on.
-    const dir = norm([dx * 1.2, dy * 0.5, Math.max(dz, 0) + R * 0.6], FWD);
+    const lent = mark(), dir = norm(vec(dx * 1.2, dy * 0.5, Math.max(dz, 0) + R * 0.6), FWD);
     const k = R - n;
     x += dir[0] * k; y += dir[1] * k; f += dir[2] * k;
+    release(lent);
   }
   return [x, y, f];
 }

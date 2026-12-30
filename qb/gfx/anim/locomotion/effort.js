@@ -2,7 +2,7 @@
 // gather before a break, the load and bank through it, the drive out of it,
 // a receiver's head fake, the lower, harder stride of a ball carrier or a
 // defender closing on the ball, and each player's own way of running.
-import { clamp, smooth, wrap, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
+import { clamp, smooth, wrap, springIn, aimSpring, springNow, qrot, qmul, qinvmul, qexpV, qrotV } from "./math.js";
 
 const S = () => ({ x: 0, v: 0 });
 const SPRINGS = ["brake", "load", "bend", "push", "fake", "lead", "flip", "fwd", "back", "side", "own", "carry", "urge", "w", "arms"];
@@ -54,11 +54,12 @@ export function resetEffort(E) {
   E.live = false; E.fresh = true; E.held = 0; E.side0 = 0; E.known = 0; E.fakeFor = 0; E.fakeOn = 0; E.top = 0;
   E.cadence = 1; E.drive = 0; E.sink = E.splay = E.tx = E.tz = E.upright = 0;
 }
-function ease(E, s, goal, half, dt) {
-  if (E.fresh) { s.x = goal; s.v = 0; return goal; }
+function ease(E, s) {
+  const goal = springIn[0];
+  if (E.fresh) { s.x = goal; s.v = 0; return; }
   const d = s.x - goal;
-  if (d > -1e-4 && d < 1e-4 && s.v > -1e-3 && s.v < 1e-3) { s.x = goal; s.v = 0; return goal; }
-  return spring(s, goal, half, dt);
+  if (d > -1e-4 && d < 1e-4 && s.v > -1e-3 && s.v < 1e-3) { s.x = goal; s.v = 0; return; }
+  springNow(s);
 }
 
 // Before the gait is chosen. I is inp.steer or null.
@@ -76,22 +77,23 @@ export function stepEffort(a, I, dt) {
     if (seed !== E.seed || heavy !== E.heavy || slot !== E.slot) { E.seed = seed; E.heavy = heavy; E.slot = slot; E.style = styleOf(seed, heavy, slot); }
   }
   const Y = E.style, st = a.sel.st, v = a.speed, inv = 1 / a.scale;
-  const w = ease(E, E.w, want, want > E.w.x ? 0.08 : 0.06, dt);
+  springIn[2] = dt;
+  aimSpring(want, want > E.w.x ? 0.08 : 0.06); ease(E, E.w); const w = E.w.x;
   if (want <= 0 && w < 0.01) { resetEffort(E); return; }
-  const arms = ease(E, E.arms, I ? clamp(I.arms ?? 1, 0, 1) : 0, 0.06, dt);
-  const carry = ease(E, E.carry, I && I.carry ? 1 : 0, 0.1, dt);
-  const urge = ease(E, E.urge, I ? clamp((I.press || 0) + (I.threat || 0), 0, 1) : 0, 0.12, dt);
+  aimSpring(I ? clamp(I.arms ?? 1, 0, 1) : 0, 0.06); ease(E, E.arms); const arms = E.arms.x;
+  aimSpring(I && I.carry ? 1 : 0, 0.1); ease(E, E.carry); const carry = E.carry.x;
+  aimSpring(I ? clamp((I.press || 0) + (I.threat || 0), 0, 1) : 0, 0.12); ease(E, E.urge); const urge = E.urge.x;
   if (I) E.cover = !!I.cover;
   const cover = E.cover;
 
   // Which gait has him, eased across changes.
   const mode = st.mode, cyc = mode === "loco" || !mode, sec = mode ? st.sector : a.steer.way > 0 && !a.steer.given ? a.steer.way : 0;
   const move = smooth(0.6, 2.2, v), run = smooth(2.2, 4.5, v);
-  const fwd = ease(E, E.fwd, (cyc ? sec === 0 : mode !== "idle" && mode !== "turn") ? move : 0, 0.08, dt);
-  const back = ease(E, E.back, cyc && sec === 3 && cover ? move : 0, 0.1, dt);
-  const side = ease(E, E.side, cyc && (sec === 1 || sec === 2) && cover ? move : 0, 0.1, dt);
+  aimSpring((cyc ? sec === 0 : mode !== "idle" && mode !== "turn") ? move : 0, 0.08); ease(E, E.fwd); const fwd = E.fwd.x;
+  aimSpring(cyc && sec === 3 && cover ? move : 0, 0.1); ease(E, E.back); const back = E.back.x;
+  aimSpring(cyc && (sec === 1 || sec === 2) && cover ? move : 0, 0.1); ease(E, E.side); const side = E.side.x;
   // How much of the shaping is left to this: authored clips bring their own.
-  const own = ease(E, E.own, cyc ? 1 : mode === "cut" ? 0.45 : mode === "stop" ? 0.4 : mode === "start" ? 0.15 : 0, 0.07, dt);
+  aimSpring(cyc ? 1 : mode === "cut" ? 0.45 : mode === "stop" ? 0.4 : mode === "start" ? 0.15 : 0, 0.07); ease(E, E.own); const own = E.own.x;
 
   // What the path asks of him.
   const sp = Math.max(0.3, v * a.scale);
@@ -127,18 +129,18 @@ export function stepEffort(a, I, dt) {
   } else if (E.known > 0 && !cover) lead = E.side0 * clamp(wrap(E.out - a.heading) * E.side0, 0, 1.6) * 0.6;
   if (!R && E.known <= 0) lead = clamp(rate * 0.16, -0.5, 0.5) * bend;
 
-  const load = ease(E, E.load, bend, bend > E.load.x ? 0.05 : 0.12, dt);
-  const dirB = ease(E, E.bend, sign * bend, 0.06, dt);
-  const gather = ease(E, E.brake, brake, brake > E.brake.x ? 0.05 : 0.1, dt);
+  aimSpring(bend, bend > E.load.x ? 0.05 : 0.12); ease(E, E.load); const load = E.load.x;
+  aimSpring(sign * bend, 0.06); ease(E, E.bend); const dirB = E.bend.x;
+  aimSpring(brake, brake > E.brake.x ? 0.05 : 0.1); ease(E, E.brake); const gather = E.brake.x;
   // The harder he worked into a break, the harder he drives out of it.
   E.held = Math.max(E.held - dt * 1.3, Math.max(load, gather * 0.8));
   const St = a.steer, flipping = St.live && St.flipT < 0.5 && St.way === 0;
-  const flip = ease(E, E.flip, flipping ? 1 - smooth(0.25, 0.5, St.flipT) : 0, 0.05, dt);
+  aimSpring(flipping ? 1 - smooth(0.25, 0.5, St.flipT) : 0, 0.05); ease(E, E.flip); const flip = E.flip.x;
   if (flipping) E.held = Math.max(E.held, 0.6);
   const out = E.held * smooth(1, 6, a.surge) * (1 - 0.6 * gather) * run * (1 - 0.6 * smooth(8, 10.5, v));
-  const push = ease(E, E.push, out, out > E.push.x ? 0.07 : 0.1, dt);
-  const fk = ease(E, E.fake, fake, 0.06, dt);
-  const ld = ease(E, E.lead, lead, 0.06, dt);
+  aimSpring(out, out > E.push.x ? 0.07 : 0.1); ease(E, E.push); const push = E.push.x;
+  aimSpring(fake, 0.06); ease(E, E.fake); const fk = E.fake.x;
+  aimSpring(lead, 0.06); ease(E, E.lead); const ld = E.lead.x;
   E.fresh = false;
 
   // Gait.
@@ -196,8 +198,9 @@ function turnBy(q, i, at) {
   qinvmul(L, 0, G, at, R, 0); qmul(L, 0, L, 0, G, at);
   qmul(q, i * 4, L, 0, q, i * 4);
 }
-function bend(q, i, x, y, z) {
-  qexp(R, 0, x, y, z); turnBy(q, i, i * 4 - 4);
+const rv = new Float64Array(3);
+function bend(q, i) {
+  qexpV(R, 0, rv, 0); turnBy(q, i, i * 4 - 4);
   qmul(G, i * 4, R, 0, G, i * 4);
 }
 function axes() {
@@ -207,10 +210,10 @@ const ID = new Float64Array([0, 0, 0, 1]), CL = new Float64Array(4), UP = new Fl
 // The upper arm's direction U, and with `both` the forearm's F.
 function armOf(r, q, A, both) {
   qmul(CL, 0, G, 16, q, A.cl * 4); qmul(UP, 0, CL, 0, q, A.up * 4);
-  let o = A.lo * 3; qrot(U, 0, UP, 0, r[o], r[o + 1], r[o + 2]);
+  let o = A.lo * 3; qrotV(U, 0, UP, 0, r, o);
   if (!both) return;
   qmul(LO, 0, UP, 0, q, A.lo * 4);
-  o = A.ha * 3; qrot(F, 0, LO, 0, r[o], r[o + 1], r[o + 2]);
+  o = A.ha * 3; qrotV(F, 0, LO, 0, r, o);
 }
 const swingOf = () => Math.atan2(U[0] * az[0] + U[1] * az[1] + U[2] * az[2], -(U[0] * ay[0] + U[1] * ay[1] + U[2] * ay[2]));
 function turnArm(q, i, par) {
@@ -241,15 +244,15 @@ export function shapeUpper(E, rig, P) {
     for (let i = 0; i < 3; i++) {
       const s = SPINE_W[i], b = 2 + i;
       if (i) qmul(G, b * 4, G, b * 4 - 4, q, b * 4);
-      bend(q, b, x * s, yaw * s, z * s);
+      rv[0] = x * s; rv[1] = yaw * s; rv[2] = z * s; bend(q, b);
     }
   }
   // The head stays steadier than the shoulders and looks where it means to.
   const hp = E.nod - pitch * 0.7, hy = E.head - (yaw - E.yaw) * 0.8, hr = -roll * 0.6;
   if (Math.abs(hp) + Math.abs(hy) + Math.abs(hr) > 1e-3) {
     const x = lx * hp - fx * hr, z = lz * hp - fz * hr;
-    qmul(G, 20, G, 16, q, 20); bend(q, 5, x * 0.4, hy * 0.4, z * 0.4);
-    bend(q, 6, x * 0.6, hy * 0.6, z * 0.6);
+    qmul(G, 20, G, 16, q, 20); rv[0] = x * 0.4; rv[1] = hy * 0.4; rv[2] = z * 0.4; bend(q, 5);
+    rv[0] = x * 0.6; rv[1] = hy * 0.6; rv[2] = z * 0.6; bend(q, 6);
   }
 
   if (bent) axes();
@@ -271,7 +274,7 @@ export function shapeUpper(E, rig, P) {
     const cross = E.cross * k * (0.4 + 0.6 * clamp(sw, 0, 1));
     // About +X the arm goes back; about +Z the left arm goes out; about +Y it goes out in front.
     const rx = -fore, rz = sg * out, ry = -sg * cross;
-    qexp(R, 0, ax[0] * rx + ay[0] * ry + az[0] * rz, ax[1] * rx + ay[1] * ry + az[1] * rz, ax[2] * rx + ay[2] * ry + az[2] * rz);
+    rv[0] = ax[0] * rx + ay[0] * ry + az[0] * rz; rv[1] = ax[1] * rx + ay[1] * ry + az[1] * rz; rv[2] = ax[2] * rx + ay[2] * ry + az[2] * rz; qexpV(R, 0, rv, 0);
     turnArm(q, A.up, CL);
     if (hinged) {
       // Hinge of the elbow, from the two bones as they were.
@@ -281,8 +284,8 @@ export function shapeUpper(E, rig, P) {
         const len = Math.sqrt((U[0] * U[0] + U[1] * U[1] + U[2] * U[2]) * (F[0] * F[0] + F[1] * F[1] + F[2] * F[2]));
         const c = (hinge * k * smooth(0.15, 0.5, n / len)) / n;
         // In the upper arm's own frame the hinge stays put as that arm turns.
-        qinvmul(T, 0, UP, 0, ID, 0); qrot(T, 0, T, 0, nx * c, ny * c, nz * c);
-        qexp(L, 0, T[0], T[1], T[2]);
+        qinvmul(T, 0, UP, 0, ID, 0); rv[0] = nx * c; rv[1] = ny * c; rv[2] = nz * c; qrotV(T, 0, T, 0, rv);
+        qexpV(L, 0, T, 0);
         qmul(q, A.lo * 4, L, 0, q, A.lo * 4);
       }
     }

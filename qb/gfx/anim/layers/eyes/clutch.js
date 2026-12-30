@@ -4,6 +4,7 @@
 // The ball's frame: x out through the laces, y toward the nose, z = x × y.
 // An angle `round` the ball runs right-handed about the nose from the laces.
 import { add, mul, mad, cross, dot, norm, perp, qv, qa, frame, UP, LEFT, FWD } from "../../vec.js";
+import { mark, release, mul as mulB, mad as madB, cross as crossB, norm as normB, perp as perpB, own3 } from "../borrow.js";
 
 const RAD = Math.PI / 180;
 export const GIRTH = 0.305;
@@ -74,10 +75,11 @@ export function laidOn(att, toward, along, more) {
 // directions already turned into the space of `c` and `nose`.
 // `knuckle`: wrist to knuckles. `off`: how far it is held off the ball.
 export function placeOn(knuckle, H, i, c, nose, size, off, out) {
-  const seat = norm(perp(H.seat, nose), H.out), o = H.out, d = norm(perp(H.along, o), nose);
-  const thumb = i ? cross(o, d) : cross(d, o);
-  const at = mad(mad(c, nose, H.slide * size), seat, girthAt(H.slide) * size);
-  out.wrist = mad(mad(mad(at, o, FACE * knuckle + off), d, -H.reach * knuckle), thumb, -H.side * knuckle);
-  out.fwd = d; out.palm = mul(o, -1);
+  const m = mark(), seat = normB(perpB(H.seat, nose), H.out), o = H.out, d = normB(perpB(H.along, o), nose);
+  const thumb = i ? crossB(o, d) : crossB(d, o);
+  const at = madB(madB(c, nose, H.slide * size), seat, girthAt(H.slide) * size);
+  out.wrist = own3(madB(madB(madB(at, o, FACE * knuckle + off), d, -H.reach * knuckle), thumb, -H.side * knuckle));
+  out.fwd = own3(d); out.palm = own3(mulB(o, -1));
+  release(m);
   return out;
 }

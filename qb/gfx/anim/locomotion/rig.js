@@ -1,7 +1,7 @@
 // The 28-bone skeleton of the characters drop. Rig space: yards, +Y up,
 // +Z forward, +X to the player's left. The rest pose has identity rotations.
-import { qmul, qinvmul, qrot, qrotV, qfromtoV } from "./math.js";
-import { hypot3 } from "./hypot.js";
+import { qmul, qinvmul, qrotV, qfromtoV } from "./math.js";
+import { hypot3, hypotInto } from "./hypot.js";
 
 export const BONES = ["root", "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
   "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "fingers_l", "thigh_l", "calf_l", "foot_l", "ball_l", "pad_l",
@@ -79,6 +79,7 @@ export function forwardLegs(rig, pose, fk) {
 export { chain as forwardBone };
 
 const t1 = new Float64Array(4), t2 = new Float64Array(4), foot = new Float64Array(4), tv = new Float64Array(3);
+const hv = new Float64Array(4), AHEAD = Float64Array.of(0, 0, 1);
 const legIn = new Float64Array(4), old = new Float64Array(3), now = new Float64Array(3), to = new Float64Array(3);
 
 // Two-bone IK that moves the ankle of `leg` to (tx, ty, tz), keeps the
@@ -103,10 +104,11 @@ function solveNow(rig, pose, fk, leg, fq, bend) {
   if (fq) { foot[0] = fq[0]; foot[1] = fq[1]; foot[2] = fq[2]; foot[3] = fq[3]; } else for (let k = 0; k < 4; k++) foot[k] = gq[ft * 4 + k];
   // Old hip->ankle.
   let ox = ax - hx, oy = ay - hy, oz = az - hz;
-  const od = hypot3(ox, oy, oz) || 1e-6;
+  hv[0] = ox; hv[1] = oy; hv[2] = oz; hypotInto(hv, 0, hv, 3);
+  const od = hv[3] || 1e-6;
   ox /= od; oy /= od; oz /= od;
   // Pole: knee's offset from that line, steadied by the thigh's own forward.
-  qrot(tv, 0, gq, th * 4, 0, 0, 1);
+  qrotV(tv, 0, gq, th * 4, AHEAD);
   let px = kx - hx, py = ky - hy, pz = kz - hz;
   let d = px * ox + py * oy + pz * oz;
   px -= ox * d; py -= oy * d; pz -= oz * d;
@@ -114,11 +116,13 @@ function solveNow(rig, pose, fk, leg, fq, bend) {
   px += tv[0] * mix; py += tv[1] * mix; pz += tv[2] * mix;
   d = px * ox + py * oy + pz * oz;
   px -= ox * d; py -= oy * d; pz -= oz * d;
-  let l = hypot3(px, py, pz) || 1;
+  hv[0] = px; hv[1] = py; hv[2] = pz; hypotInto(hv, 0, hv, 3);
+  let l = hv[3] || 1;
   px /= l; py /= l; pz /= l;
   // New direction.
   let nx = tx - hx, ny = ty - hy, nz = tz - hz;
-  let nd = hypot3(nx, ny, nz) || 1e-6;
+  hv[0] = nx; hv[1] = ny; hv[2] = nz; hypotInto(hv, 0, hv, 3);
+  let nd = hv[3] || 1e-6;
   nx /= nd; ny /= nd; nz /= nd;
   // Soft limit so the knee never snaps straight.
   const max = (l1 + l2) * 0.995, soft = Math.max(max - 0.03, Math.min(od, max - 0.004));
@@ -135,17 +139,20 @@ function solveNow(rig, pose, fk, leg, fq, bend) {
   }
   d = qx * nx + qy * ny + qz * nz;
   qx -= nx * d; qy -= ny * d; qz -= nz * d;
-  l = hypot3(qx, qy, qz) || 1;
+  hv[0] = qx; hv[1] = qy; hv[2] = qz; hypotInto(hv, 0, hv, 3);
+  l = hv[3] || 1;
   qx /= l; qy /= l; qz /= l;
   if (bend && bend[3] > 0) {
     let bx = bend[0] - hx, by = bend[1] - hy, bz = bend[2] - hz;
     d = bx * nx + by * ny + bz * nz;
     bx -= nx * d; by -= ny * d; bz -= nz * d;
-    l = hypot3(bx, by, bz);
+    hv[0] = bx; hv[1] = by; hv[2] = bz; hypotInto(hv, 0, hv, 3);
+    l = hv[3];
     if (l > 1e-3) {
       const w = bend[3] * Math.min(1, l / 0.08);
       bx = qx + (bx / l - qx) * w; by = qy + (by / l - qy) * w; bz = qz + (bz / l - qz) * w;
-      l = hypot3(bx, by, bz);
+      hv[0] = bx; hv[1] = by; hv[2] = bz; hypotInto(hv, 0, hv, 3);
+      l = hv[3];
       if (l > 1e-3) { qx = bx / l; qy = by / l; qz = bz / l; }
     }
   }
@@ -169,7 +176,9 @@ function solveNow(rig, pose, fk, leg, fq, bend) {
 const ta = new Float64Array(4), tb = new Float64Array(3);
 // Turns t2 so that `child` lies along `to`.
 function aim(rig, child) {
-  const r = rig.rest, o = child * 3, l = 1 / len3(r, o);
+  const r = rig.rest, o = child * 3;
+  hypotInto(r, o, hv, 0);
+  const l = 1 / hv[0];
   tb[0] = r[o] * l; tb[1] = r[o + 1] * l; tb[2] = r[o + 2] * l;
   qrotV(tb, 0, t2, 0, tb);
   qfromtoV(ta, 0, tb, to);
