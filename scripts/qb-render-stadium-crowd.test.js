@@ -206,6 +206,62 @@ test("lighting's newer functions are used only where it has them", () => {
   assert.ok(shade.lightFor(light, night).flood);
 });
 
+test("shaded stands take lighting's lift from a block lighting can replace", () => {
+  const wx = inputs.weatherInputs(light);
+  const names = ["uGxTune", "uGxForm", "uGxForm2", "uGxForm3"];
+  const U = { ...light.U, ...Object.fromEntries(names.map((n) => [n, { value: new THREE.Vector4(1, 1, 1, 1) }])) };
+  const rig = { apply: true, stadiumShadow: true, given: false, floodlit: false, key: { stands: 1 }, ambient: { stands: 1 }, floods: { stands: 0 } };
+  const glslMore = "#define GX_LIGHT 2\n#define GX_FLOODLIT 0";
+  const day = { ...light, version: 2, glslMore, rig, U };
+  const shaders = (l) => shade.crowdShaders(l.glsl, wx, shade.lightFor(l, wx), data.shared);
+  const OPEN = "// <gx-crowd-lift>", SHUT = "// </gx-crowd-lift>", SIG = "vec3 gxCrowdLift(vec3 w, vec3 face, float sky, float vis) {";
+  const CALL = "amb += gxCrowdLift(w, face, sky, vis);", OLD = "amb *= 1.0 + uGxTune.z";
+  const count = (s, x) => s.split(x).length - 1;
+
+  const c = crowd.createCrowd({ light: day, seats: seats.slice(0, 400), theme, data });
+  const mats = new Map(c.mesh.children.map((m) => [m.material.userData.gxTag, m.material]));
+  assert.deepEqual([...mats.keys()].sort(), ["crowd", "crowd-shade"]);
+  for (const m of mats.values()) {
+    const src = m.vertexShader, a = src.indexOf(OPEN), z = src.indexOf(SHUT);
+    assert.ok(a > 0 && z > a && count(src, OPEN) === 1 && count(src, SHUT) === 1);
+    const above = src.slice(0, a), block = src.slice(a, z + SHUT.length), below = src.slice(z + SHUT.length);
+    assert.ok(above.includes(glslMore) && /uniform vec3 uSunDir/.test(above) && /uniform vec3 uSunCol/.test(above) && /uniform vec3 uSkyAvg/.test(above));
+    assert.ok(block.includes("uniform vec4 uGxTune, uGxForm, uGxForm2, uGxForm3;") && block.includes(SIG));
+    for (const u of ["uGxTune.z", "uGxForm.y", "uGxForm2.z", "uGxForm2.w", "uGxForm3.x", "gxStandAt(", "gxStandFill("]) assert.ok(block.includes(u), u);
+    assert.ok(below.includes(CALL) && below.includes("uGxTune.w") && !src.includes(OLD));
+    // A replacement of lighting's own leaves nothing behind that leans on the default.
+    const rest = above + below;
+    assert.ok(!/gxStand|uGxForm|uniform vec4 uGxTune/.test(rest));
+    assert.ok(!/gxCrowdLift|uGxTune/.test(m.fragmentShader));
+    for (const n of Object.keys(U)) assert.equal(m.uniforms[n], U[n], n);
+  }
+  c.dispose();
+
+  // Earlier lighting, and rigs outside clear daylight, keep what they had.
+  const without = (n) => { const o = { ...U }; delete o[n]; return o; };
+  for (const l of [
+    ...names.slice(1).map((n) => ({ ...day, U: without(n) })),
+    { ...day, rig: { ...rig, stadiumShadow: false } }, { ...day, rig: { ...rig, given: true } },
+  ]) {
+    const src = shaders(l).vertexShader;
+    assert.ok(!src.includes(OPEN) && !src.includes("gxCrowdLift") && src.includes(OLD) && count(src, "uniform vec4 uGxTune;") === 1);
+  }
+  for (const l of [{ ...day, rig: { ...rig, floodlit: true } }, { ...day, rig: { ...rig, apply: false } }, { ...day, version: 1 }, { ...day, U: without("uGxTune") }]) {
+    assert.ok(!shaders(l).vertexShader.includes("gxCrowdLift"));
+  }
+  // The same lighting's night is brightened as a whole; earlier nights are left alone.
+  const night = { ...day, rig: { ...rig, given: true, stadiumShadow: false, floodlit: true } };
+  const nightSrc = (l) => shaders(l).vertexShader;
+  assert.ok(shade.lightFor(day, wx).sun > 1 && shade.lightFor(day, wx).gain === 1);
+  assert.ok(shade.lightFor(night, wx).gain > 1 && /key \*= [\d.]+; amb \*= [\d.]+;/.test(nightSrc(night)));
+  for (const l of [{ ...night, U: without("uGxForm2") }, { ...night, version: 1 }, { ...day, U: without("uGxForm2") }]) {
+    const how = shade.lightFor(l, wx);
+    assert.ok(how.sun === 1 && how.gain === 1 && !/key \*= [\d.]+;/.test(nightSrc(l)));
+  }
+  // On a tree that carries the newer lighting, its own daylight gets the block.
+  if (light.version >= 2 && names.every((n) => light.U[n])) assert.ok(shaders(light).vertexShader.includes(OPEN));
+});
+
 test("visitor and loud sections keep a sensible size in every venue", () => {
   const check = (list, th, what) => {
     const F = dress.dressCrowd(list, th, { cast, density: 1 });
@@ -277,6 +333,31 @@ test("a replay shows each moment the same way however it is reached", () => {
   const held = R.at;
   tape(len, { cut: true, dt: 0 });
   assert.equal(R.at, held);
+});
+
+test("a calm crowd is up by the last frame of a replay", () => {
+  const up = (R) => each(dressed, (i) => {
+    if (dressed.flag[i] & FLAG.away) return false;
+    const b = dressed.rows[i * 16 + 11];
+    return react.progressOf(R.mood.hist, 0, (b % 256) / 255, (Math.floor(b / 256) % 256) / 255, R.mood.phase, true) > 0.5;
+  }) / each(dressed, (i) => !(dressed.flag[i] & FLAG.away));
+  const len = 4;
+  const play = (outcome, road, at) => {
+    const R = react.createReactions();
+    let now = 10;
+    const frame = (o) => R.watch({ ...state({ camera: null, calm: true, road }), now: (now += 0.05), ...o });
+    frame({});
+    for (let t = 0; t < len; t += 0.05) frame(at(t));
+    frame({ ...at(len), replay: true, length: len, outcome, cut: true, dt: 0 });
+    frame({ ...at(len / 2), replay: true, length: len, outcome, paused: true, cut: true, dt: 0 });
+    assert.equal(up(R), 0, "at rest mid-play");
+    frame({ ...at(len), replay: true, length: len, outcome, paused: true, cut: true, dt: 0 });
+    return up(R);
+  };
+  const sack = play({ side: "D", size: 0.7, kind: "sack", home: true }, true, (t) => ({ t, phase: t >= len ? "dead" : "live", ball: [CENTER_X, 40 - Math.min(t, len) * 2, 1] }));
+  assert.ok(sack > 0.2, `sack ${sack}`);
+  const td = play({ side: "O", size: 1, kind: "td", home: true }, false, (t) => ({ t, phase: t >= len ? "dead" : t >= 2 ? "yac" : t >= 1 ? "air" : "live", ball: [CENTER_X, 40 + Math.min(t, len) * 15, 1] }));
+  assert.ok(td > 0.45, `touchdown ${td}`);
 });
 
 test("a replay never seen live reads its outcome from the link or the ball", () => {

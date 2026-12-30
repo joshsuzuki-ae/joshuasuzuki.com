@@ -5,13 +5,18 @@
 // sheet lies flat. The relief eases out before the sheets change.
 import { CENTER_X, MID_Y } from "../../render/shared.js";
 import { TAB_W, CELL, ACROSS } from "./atlas.js";
-import { SPAN, TICKS, LAG } from "./react.js";
+import { SPAN, TICKS, LAG, CALM_SPREAD } from "./react.js";
 
 const f = (v) => { const r = +(+v).toFixed(5); return Number.isInteger(r) ? r.toFixed(1) : String(r); };
 export const FANS_W = 256; // spectators per row of the table, four texels each
 
 // How the light and the sheets are shaped.
 export const TUNE = { sun: 1.0, amb: 1.15, flood: 1.25, low: 0.36, gain: 1.0, pull: 0.1, anchor: 0.6, relief: 1.0, calm: 0.5, hold: 0.5, cast: 0.6, form: 1.0 };
+
+// Strength of the lift in shaded stands, of sunlight and of all light at
+// night, matched to the crowd that lighting was tuned on.
+const LIFT = 1.5, SUN = 1.2, NIGHT = 1.16;
+const LIFT_UNIFORMS = ["uGxTune", "uGxForm", "uGxForm2", "uGxForm3"];
 
 const roleScale = (v) => (typeof v === "number" ? v : (v && v.stands) ?? 1);
 
@@ -20,40 +25,77 @@ const roleScale = (v) => (typeof v === "number" ? v : (v && v.stands) ?? 1);
 export function lightFor(light, wx) {
   const more = light.version >= 2 && typeof light.glslMore === "string" ? light.glslMore : "";
   const rig = more && light.rig && light.rig.apply !== false && (wx.rigged || !wx.relit) ? light.rig : null;
+  const newer = !!(light.version >= 2 && rig && rig.apply && light.U && LIFT_UNIFORMS.every((u) => light.U[u]));
+  const lifted = newer && !!rig.stadiumShadow && !rig.given && !rig.floodlit;
   return {
     more: rig ? more : "", rig, flood: rig ? !!rig.floodlit : !!wx.lit,
     key: rig ? roleScale(rig.key) : 1, amb: rig ? roleScale(rig.ambient) : 1,
     banks: rig && rig.floods ? roleScale(rig.floods) : 0,
-    tuned: !!(rig && light.U && light.U.uGxTune),
+    tuned: !!(rig && light.U && light.U.uGxTune), lifted,
+    sun: lifted ? SUN : 1, gain: newer && rig.floodlit ? NIGHT : 1,
     wrap: 0.2 + 0.2 * ((rig ? rig.overcast : wx.overcast) || 0),
   };
 }
 
-function lightGlsl({ more, rig, flood, key, amb, banks, tuned }) {
+// Light that keeps shaded stands readable in daylight. Lighting may replace
+// all between the two markers, so long as it declares uGxTune and a
+// gxCrowdLift of the same signature. By default it follows lighting's own
+// lift for the earlier crowd, taken once for the whole body.
+const liftGlsl = () => `// <gx-crowd-lift>
+uniform vec4 uGxTune, uGxForm, uGxForm2, uGxForm3;
+// How much of the lift reaches a point in the stands: more in the end
+// stands the offense looks at, higher up, and toward the lit side.
+float gxStandAt(vec3 w, vec3 toSun) {
+  vec2 q = (w.xy - vec2(${f(CENTER_X)}, ${f(MID_Y)})) / vec2(40.0, 74.0);
+  float ends = smoothstep(0.7, 1.1, abs(q.y)) * (1.0 - 0.7 * smoothstep(0.6, 1.5, abs(q.x)));
+  float across = clamp(-dot(q * vec2(1.0, 1.4), normalize(toSun.xy + 1e-4)), -1.0, 1.0);
+  return mix(0.75, 1.15, smoothstep(2.0, 36.0, w.z)) * mix(1.0, 0.35 + 0.85 * ends, uGxForm2.w) * max(1.0 + uGxForm3.x * across, 0.1);
+}
+// Light that keeps shaded stands readable: sky and sunlight thrown back
+// across the bowl, in radiance. \`open\` is how much of the bowl it sees.
+vec3 gxStandFill(vec3 amb, vec3 key, float open) {
+  const vec3 W = vec3(0.3, 0.6, 0.1);
+  float sy = dot(amb, W);
+  vec3 sky = mix(amb, vec3(sy), 0.5);
+  vec3 sun = key / max(dot(key, W), 1e-3) * sy;
+  return max(mix(sky, sun, uGxForm.y), 0.0) * (uGxTune.z * open);
+}
+vec3 gxCrowdLift(vec3 w, vec3 face, float sky, float vis) {
+  // One normal for the whole body, eased so a side-lit body takes part.
+  vec3 n = normalize(face + vec3(0.0, 0.0, 0.3));
+  float gnl = clamp(dot(n, uSunDir) * 0.8 + 0.2, 0.0, 1.0);
+  float gshade = 1.0 - vis * clamp(gnl * 1.4, 0.0, 1.0);
+  float gopen = (0.3 + 0.7 * sky) * gxStandAt(w, uSunDir) * uGxForm2.z * ${f(LIFT)};
+  return max(gxStandFill(uSkyAvg, uSunCol, gshade * gopen), 0.0);
+}
+// </gx-crowd-lift>`;
+
+function lightGlsl({ more, rig, flood, key, amb, banks, tuned, lifted, sun, gain }) {
   const plain = flood && !rig
     ? `key = wxStandsAt(w) * (0.3183 * (0.35 + 0.65 * sky) * uTune.z);
   dir = spillDir; vis = 1.0;`
     : `vis = gxBaked(w + vec3(0.0, 0.0, 0.3), vec3(0.0));
   key = uSunCol * (0.3183 * vis * uTune.x);`;
   const rigged = !rig ? plain : `#ifdef GX_LIGHT
-  amb = (gxAmbient(w, face) + gxBounce(w, face) * 0.3) * (sky * ${f(amb)} * uTune.y);
+  amb = (gxAmbient(w, toward) + gxBounce(w, toward) * 0.3) * (sky * ${f(amb)} * uTune.y);
 #if GX_FLOODLIT
   vis = 1.0; dir = spillDir;
   key = gxSpill(w, spillDir) * (1.0 * (0.35 + 0.65 * sky) * uTune.z);
   ${key > 0 ? `key += gxKey(w, uSunDir, 1.0) * ${f(key * 0.6)};` : ""}
   ${banks > 0 ? `key += gxFloods(w, spillDir) * ${f(banks)};` : ""}
+  ${gain !== 1 ? `key *= ${f(gain)}; amb *= ${f(gain)};` : ""}
 #else
   vis = gxBaked(w + vec3(0.0, 0.0, 0.3), vec3(0.0));
-  key = gxKey(w, uSunDir, vis) * (${f(key)} * uTune.x${tuned ? " * uGxTune.w" : ""});
-  ${tuned ? "amb *= 1.0 + uGxTune.z * (1.0 - vis) * 0.6;" : ""}
+  key = gxKey(w, uSunDir, vis) * (${f(key * sun)} * uTune.x${tuned ? " * uGxTune.w" : ""});
+  ${lifted ? "amb += gxCrowdLift(w, face, sky, vis);" : tuned ? "amb *= 1.0 + uGxTune.z * (1.0 - vis) * 0.6;" : ""}
 #endif
 #else
   ${plain}
 #endif`;
   return `${more}
-${tuned ? "uniform vec4 uGxTune;" : ""}
+${lifted ? liftGlsl() : tuned ? "uniform vec4 uGxTune;" : ""}
 // key: radiance off a white face turned to dir. amb: the same from the sky.
-void crLight(vec3 w, vec3 face, float sky, out vec3 key, out vec3 amb, out vec3 dir, out float vis){
+void crLight(vec3 w, vec3 face, vec3 toward, float sky, out vec3 key, out vec3 amb, out vec3 dir, out float vis){
   vec3 spillDir = normalize(vec3((vec2(${f(CENTER_X)}, ${f(MID_Y)}) - w.xy) * vec2(1.0, 0.5), 0.0) + vec3(1e-3, 0.0, 0.0));
   spillDir = normalize(spillDir + vec3(0.0, 0.0, 1.2));
   dir = uSunDir;
@@ -96,7 +138,7 @@ float crWrap(float a){ return mod(a + 3.14159265, 6.2831853) - 3.14159265; }
 // channel c ran above their threshold.
 float crOver(int i, int c, float eager){ return smoothstep(eager - 0.02, eager + 0.02, uHist[i][c]); }
 float crFollow(int c, float eager, float delay){
-  float at = delay * ${f((LAG / SPAN) * TICKS)} + 1.0 - uMood.x;
+  float at = delay * ${f((LAG / SPAN) * TICKS)} * mix(1.0, ${f(CALM_SPREAD)}, uLook.x) + 1.0 - uMood.x;
   int i0 = int(at);
   float fr = fract(at), s = crOver(i0, c, eager) * (1.0 - fr) + crOver(i0 + 8, c, eager) * fr;
   for (int i = 1; i < 8; i++) s += crOver(i0 + i, c, eager);
@@ -194,7 +236,7 @@ void main(){
   vec3 fwd = vec3(cos(at.w), sin(at.w), 0.0);
 
   vec3 key, amb, dir; float vis;
-  crLight(mid, normalize(toCam + vec3(0.0, 0.0, 0.15)), sky, key, amb, dir, vis);
+  crLight(mid, toCam, normalize(toCam + vec3(0.0, 0.0, 0.15)), sky, key, amb, dir, vis);
   // The air between, folded so each fragment does one multiply-add.
   vec3 add = gxAir(vec3(0.0), mid), thru = (gxAir(vec3(1.0), mid) - add) * (uSheet.x * (1.0 - 0.06 * uLook.x) * (1.0 - 0.15 * wxWet));
   key *= thru; amb *= thru;

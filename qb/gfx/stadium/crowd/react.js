@@ -10,7 +10,8 @@ const STEP = SPAN / TICKS;
 const UP = 2.5, DOWN = 0.45;
 // First Person shows the whistle for about a second before its replay,
 // so a calm crowd gets up sooner and closer together.
-const CALM_PACE = 1.7;
+const CALM_PACE = 2.0;
+export const CALM_SPREAD = 0.45; // share of each spectator's delay kept
 export const BIG = 0.7;    // the least a calm crowd gets up for
 
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
@@ -128,8 +129,8 @@ export function createMood() {
 }
 
 // How far one spectator is into a reaction, as the shaders work it out.
-export function progressOf(hist, c, eager, delay, phase = 0) {
-  const at = delay * LAG / STEP + 1 - phase, i0 = Math.floor(at), fr = at - i0, n = Math.round(RISE / STEP);
+export function progressOf(hist, c, eager, delay, phase = 0, calm = false) {
+  const at = delay * (calm ? CALM_SPREAD : 1) * LAG / STEP + 1 - phase, i0 = Math.floor(at), fr = at - i0, n = Math.round(RISE / STEP);
   const over = (i) => { const t = clamp((hist[i * 4 + c] - eager + 0.02) / 0.04); return t * t * (3 - 2 * t); };
   let s = over(i0) * (1 - fr) + over(i0 + n) * fr;
   for (let i = 1; i < n; i++) s += over(i0 + i);
@@ -195,11 +196,11 @@ export function createReactions() {
 
   // A replay holds its last frame for half a second and whoever watches
   // it knows how it ends, so there the crowd starts a moment early, once
-  // the ball is in someone's hands.
+  // the ball is in someone's hands or a sack is closing in.
   const lead = () => {
     const p = play, o = p.outcome;
     if (!o || !o.side || p.len <= 0) return 0;
-    const from = p.yacAt >= 0 ? p.yacAt : p.runAt;
+    const from = p.yacAt >= 0 ? p.yacAt : o.kind === "sack" ? 0 : p.runAt;
     return from >= 0 ? clamp(p.len - from - 0.1, 0, Math.min(0.6, p.len * 0.3)) : 0;
   };
 
