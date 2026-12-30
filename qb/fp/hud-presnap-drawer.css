@@ -1,0 +1,649 @@
+/* The Adjust drawer and the frame it shares with the audible menu. */
+
+/* ------------------------------------------------------------ panels */
+body.fp .fp-stage .ps-panel {
+  position: absolute;
+  z-index: var(--hud-z-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  transform: none;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: inset 0 2px 0 var(--hud-team), var(--hud-shadow-lg);
+  color: var(--hud-text);
+  font: 500 13px / 1.3 var(--hud-body);
+  animation: ps-fade var(--hud-fast) ease both;
+}
+
+body.fp .fp-stage .ps-panel.scrolls {
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+body.fp .fp-stage .ps-panel button {
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+body.fp .fp-stage .ps-head {
+  order: -1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .ps-head h2 {
+  margin: 0;
+  font: 800 18px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track-tight);
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .ps-by {
+  padding: 4px 7px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-raised-2);
+  color: var(--hud-text-2);
+  font: 700 var(--hud-t-xs) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track-wide);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-by.mine {
+  background: var(--hud-info-soft);
+  color: var(--hud-info);
+}
+
+body.fp .fp-stage .ps-panel .ps-hear,
+body.fp .fp-stage .ps-panel .ps-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 32px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--hud-r);
+  background: transparent;
+  color: var(--hud-text-2);
+  font: 700 var(--hud-t-sm) / 1 var(--hud-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-panel .ps-hear {
+  margin-left: auto;
+}
+
+body.fp .fp-stage .ps-panel .ps-x {
+  padding: 0 6px;
+}
+
+body.fp .fp-stage .ps-panel .ps-hear:hover,
+body.fp .fp-stage .ps-panel .ps-x:hover {
+  background: var(--hud-raised-2);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+
+body.fp .fp-stage .ps-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px 10px;
+}
+
+body.fp .fp-stage .ps-col + .ps-col {
+  border-left: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .ps-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.fp .fp-stage .ps-ghead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+}
+
+body.fp .fp-stage .ps-ghead .hud-label {
+  font-size: 13px;
+}
+
+body.fp .fp-stage .ps-ghead kbd {
+  margin-left: auto;
+}
+
+body.fp .fp-stage .ps-state {
+  font: 800 16px / 1 var(--hud-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .ps-ghead .ps-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-note {
+  margin: 0;
+  color: var(--hud-text-2);
+  font: 500 13.5px / 1.2 var(--hud-body);
+}
+
+/* Mike. */
+body.fp .fp-stage .ps-mikes {
+  display: flex;
+  gap: 4px;
+}
+
+body.fp .fp-stage .ps-panel .ps-mike {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--hud-r);
+  background: var(--hud-raised);
+  box-shadow: inset 0 0 0 1px var(--hud-line);
+  color: var(--hud-text-2);
+  font: 700 17px / 1 var(--hud-display);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Segmented choices. */
+body.fp .fp-stage .ps-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--hud-r);
+  background: var(--hud-raised);
+  box-shadow: inset 0 0 0 1px var(--hud-line);
+}
+
+body.fp .fp-stage .ps-panel .ps-opt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--hud-r-sm);
+  background: transparent;
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .ps-panel .o-left {
+  justify-content: flex-start;
+}
+
+body.fp .fp-stage .ps-panel .o-right {
+  justify-content: flex-end;
+}
+
+body.fp .fp-stage .o-right .ps-seg-t {
+  align-items: flex-end;
+}
+
+body.fp .fp-stage .ps-seg-t {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+body.fp .fp-stage .o-base .ps-seg-t,
+body.fp .fp-stage .o-max .ps-seg-t {
+  align-items: center;
+}
+
+body.fp .fp-stage .ps-seg-t b {
+  font: 800 16px / 0.9 var(--hud-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .ps-seg-t span {
+  font: 500 var(--hud-t-xs) / 1 var(--hud-body);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-opt .hud-ico {
+  width: 16px;
+  height: 16px;
+}
+
+body.fp .fp-stage .ps-panel .ps-mike:hover,
+body.fp .fp-stage .ps-panel .ps-opt:hover {
+  background: var(--hud-raised-2);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-panel .ps-mike[aria-pressed="true"],
+body.fp .fp-stage .ps-panel .ps-opt[aria-pressed="true"] {
+  background: var(--ps-sel);
+  box-shadow: none;
+  color: var(--ps-sel-ink);
+  cursor: default;
+}
+
+body.fp .fp-stage .ps-opt[aria-pressed="true"] kbd {
+  border-color: var(--ps-sel-soft);
+  background: transparent;
+  color: var(--ps-sel-ink);
+}
+
+body.fp .fp-stage .ps-panel .ps-opt[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Calls. */
+body.fp .fp-stage .ps-col.c2 > .ps-group,
+body.fp .fp-stage .ps-col.c2 .ps-calls {
+  flex: 1 1 auto;
+}
+
+body.fp .fp-stage .ps-calls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+body.fp .fp-stage .ps-panel .ps-call {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "t c c" "n n k";
+  align-content: center;
+  align-items: center;
+  gap: 5px 4px;
+  padding: 7px 8px 7px 10px;
+  border-radius: var(--hud-r);
+  background: var(--hud-raised);
+  box-shadow: inset 0 0 0 1px var(--hud-line);
+  transition: transform var(--hud-fast) var(--hud-ease);
+}
+
+body.fp .fp-stage .ps-panel .ps-call:hover {
+  background: var(--hud-raised-2);
+  box-shadow: inset 0 0 0 1px var(--hud-line-2);
+}
+
+body.fp .fp-stage .ps-panel .ps-call:active {
+  transform: scale(0.98);
+}
+
+body.fp .fp-stage .ps-call .ps-cost { grid-area: c; justify-self: end; }
+body.fp .fp-stage .ps-call kbd { grid-area: k; justify-self: end; }
+
+body.fp .fp-stage .ps-call-t {
+  grid-area: t;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 800 17px / 1 var(--hud-display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-word {
+  color: var(--hud-info);
+  font-size: 0.88em;
+  letter-spacing: 0;
+}
+
+body.fp .fp-stage .ps-call .ps-note {
+  grid-area: n;
+  font-size: 13px;
+}
+
+body.fp .fp-stage .ps-cost {
+  padding: 3px 5px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-raised-2);
+  color: var(--hud-text-2);
+  font: 700 13px / 1 var(--hud-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-call.warn .ps-note {
+  color: var(--hud-warn);
+}
+
+body.fp .fp-stage .ps-call.spent .ps-call-t {
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .ps-call.spent .ps-note {
+  color: var(--hud-text-3);
+}
+
+body.fp .fp-stage .ps-panel .ps-call.off {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--hud-line);
+  cursor: default;
+  transform: none;
+}
+
+body.fp .fp-stage .ps-call.off .ps-call-t,
+body.fp .fp-stage .ps-call.off .ps-word,
+body.fp .fp-stage .ps-call.off .ps-note {
+  color: var(--hud-text-3);
+}
+
+body.fp .fp-stage .ps-call.off .ps-cost,
+body.fp .fp-stage .ps-call.off kbd {
+  visibility: hidden;
+}
+
+/* Touch panels. */
+body.fp.touch .fp-stage .ps-panel .ps-hear,
+body.fp.touch .fp-stage .ps-panel .ps-x {
+  min-width: 44px;
+  height: 40px;
+}
+
+body.fp.touch .fp-stage .ps-panel .ps-mike {
+  height: 42px;
+}
+
+body.fp.touch .fp-stage .ps-panel .ps-opt {
+  height: 42px;
+}
+
+/* Phones: shorter notes, and the calls speak for themselves. */
+body.fp .fp-stage .ps-note.brief,
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) :is(.g-slide, .g-protect) .ps-note:not(.brief),
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) :is(.g-calls, .g-cadence) .ps-ghead,
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-hear span {
+  display: none;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) :is(.g-slide, .g-protect) .ps-note.brief {
+  display: block;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-body {
+  padding: 8px 10px 10px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-col {
+  display: contents;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-group {
+  gap: 4px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-ghead {
+  gap: 7px;
+  height: 16px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-ghead .hud-label {
+  flex: none;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-mike,
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-opt {
+  height: 38px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-opt {
+  gap: 3px;
+  padding: 0 4px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="narrow"] :is(.o-left, .o-right) {
+  padding: 0 7px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-opt .hud-ico {
+  width: 14px;
+  height: 14px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-calls {
+  gap: 4px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-call {
+  grid-template-areas: "t c" "n n";
+  gap: 5px 4px;
+  min-height: 46px;
+  padding: 5px 9px;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-call-t {
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-call.off .ps-cost {
+  display: none;
+}
+
+body.fp:not(.touch) .fp-stage .ps-panel:not([data-shape="wide"]) .ps-call {
+  grid-template-areas: "t c" "n k";
+}
+
+body.fp:not(.touch) .fp-stage .ps-panel:not([data-shape="wide"]) .ps-ghead {
+  height: 20px;
+}
+
+body.fp:not(.touch) .fp-stage .ps-panel:not([data-shape="wide"]) .ps-ghead kbd {
+  min-width: 20px;
+  height: 20px;
+}
+
+/* Upright phones: slide and protection share a row. */
+body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-head {
+  min-height: 38px;
+  padding-left: 12px;
+}
+
+body.fp.touch .fp-stage .ps-panel[data-shape="narrow"] :is(.ps-hear, .ps-x) {
+  height: 38px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "mike mike" "slide prot" "calls calls" "cadence cadence";
+  gap: 7px 10px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="narrow"] .g-calls {
+  margin-top: 2px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="narrow"] .g-cadence {
+  margin-top: -4px;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .g-mike,
+body.fp .fp-stage [data-shape="short"] .g-mike { grid-area: mike; }
+body.fp .fp-stage :is([data-shape="narrow"], [data-shape="short"]) .g-slide { grid-area: slide; }
+body.fp .fp-stage :is([data-shape="narrow"], [data-shape="short"]) .g-protect { grid-area: prot; }
+body.fp .fp-stage :is([data-shape="narrow"], [data-shape="short"]) .g-calls { grid-area: calls; }
+body.fp .fp-stage :is([data-shape="narrow"], [data-shape="short"]) .g-cadence { grid-area: cadence; }
+
+body.fp:not(.touch) .fp-stage .ps-panel[data-shape="narrow"] .ps-opt .hud-ico {
+  display: none;
+}
+
+/* Sideways phones: one low band of four columns. */
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-head {
+  min-height: 30px;
+  padding-left: 12px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-head h2 {
+  font-size: 18px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-by {
+  padding: 3px 6px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] :is(.ps-hear, .ps-x) {
+  height: 30px;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas: "head slide calls cadence rail" "mike slide calls cadence rail" "mike prot calls cadence rail";
+  gap: 6px 10px;
+  padding: 8px 4px 8px 10px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-body {
+  display: contents;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-head {
+  display: contents;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-head h2 {
+  grid-area: head;
+  align-self: center;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-by {
+  grid-area: head;
+  place-self: center end;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-x {
+  grid-area: 1 / 5 / 3 / 6;
+  align-self: start;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-hear {
+  grid-area: 3 / 5 / 4 / 6;
+  align-self: end;
+  margin: 0;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] :is(.ps-hear, .ps-x) {
+  width: 40px;
+  min-width: 40px;
+  height: 44px;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-hear kbd {
+  display: none;
+}
+
+body.fp .fp-stage .fp-drawer.ps-panel[data-shape="short"] .ps-x kbd {
+  display: none;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .g-mike .ps-state,
+body.fp .fp-stage .ps-panel[data-shape="short"] .g-mike .ps-note:not(.brief) {
+  display: none;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .g-mike .ps-note.brief {
+  display: block;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-note {
+  font-size: 13px;
+  line-height: 1.1;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-mikes {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  grid-auto-rows: minmax(32px, 1fr);
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-mike {
+  height: auto;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-opt {
+  height: 34px;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-calls {
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
+}
+
+body.fp .fp-stage .ps-panel[data-shape="short"] .ps-call {
+  padding: 4px 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage .ps-panel {
+    animation: none;
+  }
+
+  body.fp .fp-stage .ps-panel .ps-call {
+    transition: none;
+  }
+
+  body.fp .fp-stage .ps-panel .ps-call:active {
+    transform: none;
+  }
+}
+
+@media (max-width: 380px) {
+  body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-body {
+    column-gap: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-opt {
+    padding: 0 2px;
+  }
+
+  body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-seg-t span {
+    letter-spacing: -0.02em;
+  }
+}

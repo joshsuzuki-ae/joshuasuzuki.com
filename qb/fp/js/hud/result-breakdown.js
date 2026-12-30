@@ -1,22 +1,13 @@
 // The breakdown of a finished play, drawn from result-model.js.
-import { h } from "../../../js/ui/dom.js";
+import { chip, stats, notes } from "./result-kit.js";
+import { h, clear } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
+import { breakdownOf } from "./result-model.js";
+import { ownCard } from "./result-situation-card.js";
+export { chip } from "./result-kit.js";
+export { situationCard } from "./result-situation-card.js";
 
 const ICON = { decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", notes: "info" };
-
-export const chip = (text, tone = "") => h("span", { class: `rs-chip${tone ? ` ${tone}` : ""}`, text });
-
-const stats = (list) =>
-  list && list.length
-    ? h(
-        "dl",
-        { class: "rs-stats" },
-        list.map((x) => h("div", { class: `rs-stat${x.tone ? ` ${x.tone}` : ""}` }, h("dt", { text: x.label }), h("dd", { class: "hud-num", text: x.value })))
-      )
-    : null;
-
-const notes = (list) => (list && list.length ? h("ul", { class: "rs-notes" }, list.map((n) => h("li", { text: n }))) : null);
-
 const man = (who) => h("b", { class: "rs-man", text: who });
 const worth = (r) => (r.worth ? h("span", { class: "rs-answer-worth hud-num", dataset: { tier: r.tier }, title: "What this throw grades", text: r.worth }) : null);
 
@@ -184,4 +175,62 @@ export function breakdownBody(model) {
     return h("div", { class: "rs-band" }, cols);
   });
   return h("div", { class: "rs-body", dataset: { tier: model.grade.tier } }, bands);
+}
+
+// The side panel: the breakdown, or a drive's card alone.
+export function createPanel(host) {
+  const { app, panel, scroll, foot } = host;
+  const head = h("div", { class: "rs-head" });
+  let card = null;
+  let cardFor = null;
+
+  function breakdown(s, entry) {
+    if (cardFor !== entry) {
+      const model = breakdownOf(s, entry, { eyes: host.eyes(s) });
+      cardFor = entry;
+      card = breakdownBody(model);
+      clear(head).append(...breakdownHead(model, () => host.toggleBreakdown()));
+      panel.dataset.tier = model.grade.tier;
+    }
+    return card;
+  }
+
+  // Put the cards in the side panel. The same breakdown stays as it is,
+  // scrolled where it was. True when something new went in.
+  function fill(cards, own) {
+    panel.classList.toggle("rs-panel", !!own);
+    panel.classList.toggle("rs-drive", !own);
+    if (own) {
+      if (head.parentNode !== panel) panel.prepend(head);
+    } else {
+      head.remove();
+      delete panel.dataset.tier;
+    }
+    if (scroll.parentNode !== panel) panel.append(scroll, foot);
+    const list = cards.filter(Boolean).map((el) => ownCard(app, el));
+    if (own && scroll.firstChild === own) {
+      const rest = [...scroll.children].slice(1);
+      const want = list.slice(1);
+      if (rest.map((e) => e.outerHTML).join() !== want.map((e) => e.outerHTML).join()) {
+        for (const e of rest) e.remove();
+        scroll.append(...want);
+      }
+      return false;
+    }
+    clear(scroll).append(...list);
+    scroll.scrollTop = 0;
+    return true;
+  }
+
+  // True when the key was the panel's.
+  function key(code, take) {
+    if ((code === "ArrowUp" || code === "ArrowDown" || code === "PageUp" || code === "PageDown") && !panel.hidden && panel.classList.contains("rs-panel")) {
+      const by = code.startsWith("Page") ? 320 : 90;
+      take(() => scroll.scrollBy({ top: code.endsWith("Up") ? -by : by }), true);
+      return true;
+    }
+    return false;
+  }
+
+  return { breakdown, fill, key };
 }

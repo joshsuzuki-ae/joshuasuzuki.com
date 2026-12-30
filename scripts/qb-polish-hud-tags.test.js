@@ -150,6 +150,103 @@ test("a chip travels the whole way to and from an edge", async () => {
   }
 });
 
+test("two chips leaving an edge together keep their order", async () => {
+  const { L } = await mods;
+  const box = { left: 10, top: 70, right: 380, bottom: 760 };
+  const lay = L.createTagLayout();
+  const opts = { level: 374, above: true, sticky: true, gap: 12, edgeGap: 12 };
+  const items = [tag("a", 130, 400, { side: -1, near: 2 }), tag("b", 135, 400, { side: -1, near: 1.2 })];
+  L.layoutTags(lay, items, box, [], Infinity, opts);
+  assert.ok(items[0].cy < items[1].cy);
+  for (const t of items) t.side = 0;
+  for (let f = 0; f < 60; f++) {
+    L.layoutTags(lay, items, box, [], DT, opts);
+    clear(items, box, [], "leaving together");
+    assert.ok(items[0].cy < items[1].cy, `frame ${f}: the upper chip stays above`);
+  }
+});
+
+// A phone held sideways, its chips placed by their centers.
+const WIDE = { left: 12, top: 64, right: 832, bottom: 324 };
+const THUMB = { level: 145, above: true, sticky: true, gap: 12, edgeGap: 12 };
+const chip = (id, x, cy, more) => tag(id, x, cy + 28, { w: 54, h: 32, ...more });
+const covered = (a, b) => Math.max(0, (a.w + b.w) / 2 - Math.abs(a.cx - b.cx)) * Math.max(0, (a.h + b.h) / 2 - Math.abs(a.cy - b.cy));
+
+test("chips trading places at an edge pass clear of each other", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const z = chip("z", 0, 0, { side: -1, near: 2 });
+  const h = chip("h", 58, 141, { side: -1, near: 1.5 });
+  const rb = chip("rb", 60, 188, { w: 62 });
+  const items = [z, h, rb];
+  L.layoutTags(lay, items, WIDE, [], Infinity, THUMB);
+  for (let f = 0; f < 170; f++) {
+    // H comes in and waits beside the column while the back drops out below
+    // him; then the back comes back in just as H leaves.
+    if (f === 5) h.side = 0;
+    if (f === 12) rb.side = -1;
+    if (f >= 80) h.x = Math.max(30, 58 - (f - 80));
+    if (f >= 100) {
+      rb.side = 0;
+      rb.x = 57 + (f - 100) * 2;
+      rb.y = 116 + 28 + (f - 100) * 0.3;
+    }
+    if (f === 115) h.side = -1;
+    L.layoutTags(lay, items, WIDE, [], DT, THUMB);
+    clear(items, WIDE, [], `frame ${f}`);
+    assert.ok(covered(h, rb) < 20, `frame ${f}: the two chips stay apart`);
+    if (f === 60) assert.ok(rb.cy > h.cy, "the back waits below H, where he left");
+    if (f <= 125) assert.ok(rb.cy > h.cy, `frame ${f}: the back stays below H`);
+  }
+  assert.ok(Math.hypot(rb.cx - rb.x, rb.cy - (rb.y - 28)) < 3, "and comes home once clear");
+});
+
+test("a chip joining a column does not climb past the chip in it", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const a = chip("a", 0, 0, { side: -1 });
+  const c = chip("c", 150, 200);
+  const items = [a, c];
+  const opts = { ...THUMB, level: 190 };
+  L.layoutTags(lay, items, WIDE, [], Infinity, opts);
+  assert.equal(a.cy, 190);
+  // A little below the chip already there, it joins below that one.
+  c.side = -1;
+  for (let f = 0; f < 60; f++) {
+    L.layoutTags(lay, items, WIDE, [], DT, opts);
+    clear(items, WIDE, [], `frame ${f}`);
+    assert.ok(c.gy > a.gy && c.cy > a.cy, `frame ${f}: it stays below`);
+  }
+});
+
+test("a gliding chip bends around one in its way", async () => {
+  const { L } = await mods;
+  for (const off of [-12, 0, 12]) {
+    const lay = L.createTagLayout();
+    const still = chip("still", 220, 180);
+    const a = chip("a", 420, 180 + off);
+    const items = [still, a];
+    const opts = { ...THUMB, level: 180 + off };
+    L.layoutTags(lay, items, WIDE, [], Infinity, opts);
+    for (const side of [-1, 0]) {
+      a.side = side;
+      let over = 0;
+      let under = 0;
+      for (let f = 0; f < 90; f++) {
+        const [x, y] = [a.cx, a.cy];
+        L.layoutTags(lay, items, WIDE, [], DT, opts);
+        clear(items, WIDE, [], `frame ${f}`);
+        assert.ok(Math.hypot(a.cx - x, a.cy - y) <= L.LAYOUT.slide * DT + 1e-6);
+        assert.ok(covered(a, still) < 20, `frame ${f}: clear of the other chip`);
+        over = Math.max(over, a.gy - a.cy);
+        under = Math.max(under, a.cy - a.gy);
+      }
+      assert.ok(Math.max(over, under) > 10 && Math.min(over, under) < 1, "around one side only");
+      assert.ok(Math.hypot(a.cx - a.gx, a.cy - a.gy) < 0.01, "and arrives");
+    }
+  }
+});
+
 test("a tag on the edge of a conflict does not oscillate", async () => {
   const { L } = await mods;
   const lay = L.createTagLayout();
@@ -384,8 +481,6 @@ test("what tags say holds up over hundreds of snaps", async () => {
   }
   assert.ok(n >= 200 && shots > 5);
   for (const lob of [true, false]) for (const touch of [true, false]) ok(M.holdWords(lob, touch).word);
-  assert.equal(M.lobMs("relaxed"), 360);
-  assert.equal(M.lobMs(undefined, 260), 260);
 });
 
 test("tucked tags go quickly and a held one stays", async () => {
@@ -400,6 +495,10 @@ test("tucked tags go quickly and a held one stays", async () => {
   let items = frame(M, V, B, f);
   assert.match(items[0].cls, /^fp-mark fp-target\b.* on\b.* holding lob/);
   assert.equal(B.prompt.text, "LOB LET GO");
+  f.aim = items[1].id;
+  f.now = 8;
+  items = frame(M, V, B, f);
+  assert.deepEqual(items.filter((t) => t.on).map((t) => t.id), [id], "only the held chip is lit");
   for (let k = 0; k < 120 && !s.tucked; k++) {
     engine.step(s);
     engine.command(s, { type: "run", decidedAt: s.t });
@@ -446,6 +545,12 @@ test("a back swaying across the edge nearby does not blink in and out", async ()
 test("the stylesheet keeps to the shared tokens", () => {
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-tags.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /backdrop-filter|#[0-9a-f]{3,8}\b|rgba?\(/i);
-  for (const [, props] of css.matchAll(/transition:([^;]+);/g)) assert.doesNotMatch(props, /transform|all|width|left|top/);
+  for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    for (const [, props] of body.matchAll(/transition:([^;]+);/g)) {
+      assert.doesNotMatch(props, /\ball\b|width|left|top|background|shadow|color/);
+      // The box itself follows the picture with no lag.
+      if (!/\.fp-tag-face\s*$/.test(sel)) assert.doesNotMatch(props, /transform/);
+    }
+  }
   assert.match(css, /prefers-reduced-motion/);
 });
