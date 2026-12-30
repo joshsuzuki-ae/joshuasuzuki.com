@@ -32,7 +32,7 @@ export function palette(v) {
   };
 }
 
-export function build(S, v) {
+export function* build(S, v) {
   const { B, T, P, use } = S;
   const brick = v.variant === 1;
 
@@ -738,9 +738,10 @@ export function build(S, v) {
 
   // ---- Lower bowl ----
   const L = tier({ rows: 29, z0: 2.9, rise: 0.47 });
-  const TT = 8.6;
+  const TT = 7.8;
   [3, 7, 1, 5].forEach((leg, i) => S.tunnel(L, corner(leg, 45), { label: i % 2 ? SIGN.visitors : SIGN.home, style: "arch", body: BASE, ring: DRESS, trim: DRESS, top: TT }));
   S.seating(L, 0, PERIMETER, { club: (s) => (s.leg === 0 || s.leg === 4) && s.k > 1 && s.k < s.n - 2, portals: 2, w: 12.5 });
+  yield;
   // Padded walls along the sidelines, ivy behind the end zones.
   const capM = brick ? IRONP : DRESS;
   for (const c of [EAST, WEST]) S.fieldWall(L, ...sideSpan(c, 45), { cap: capM, railStyle: 0 });
@@ -775,6 +776,8 @@ export function build(S, v) {
     cornice(F, -W - 0.1, W + 0.1, dF - 0.6, TT + 0.1, 0.45, { back: 0.6 });
   }
 
+  yield;
+
   // ---- Club level ----
   const reach = 62;
   const sides = [[EAST, ...sideSpan(EAST, reach)], [WEST, ...sideSpan(WEST, reach)]];
@@ -797,7 +800,10 @@ export function build(S, v) {
     });
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(WALL); T.sideBox(t, dir, cD, gd + 3.2, z, top); }
     clubTop = top;
+    yield;
   }
+
+  yield;
 
   // ---- Upper decks ----
   const meet = cD + 5.2;
@@ -809,6 +815,7 @@ export function build(S, v) {
     S.upperDeck(U, a, b, { meet, base: clubTop, lipM: DRESS, fascia: IRONP, cheek: WALL, soffit: brick ? WOODC : CEIL, backH: 0, portals: 3, portalRow: 7, flankM: WALL2, underM: LOUVRE, w: 16, railStyle: 0, tint: (s) => (s.curved && s.k % 2 ? P.seat2 : null) });
     const dR = U.dEnd + 3;
     decks[east ? "e" : "w"] = { U, a, b, c, dR, d: dR + 1.6, zc: walk(S, U, a, b, dR) };
+    yield;
   }
 
   // The rim of one side: colonnade broken by pedestals that carry the
@@ -835,6 +842,8 @@ export function build(S, v) {
     T.wall(a - ext, a, d - 1.6, z, zc); T.wall(b, b + ext, d - 1.6, z, zc);
     return rimHeight(opts);
   }
+
+  yield;
 
   // ---- East: a glass press box held between masonry pylons ----
   {
@@ -940,6 +949,8 @@ export function build(S, v) {
     use(P.clad); F.rear(-half, half, back, zb, zp); F.rear(-cw, cw, back, zp, zr);
   }
 
+  yield;
+
   // ---- West: open colonnade and a temple front ----
   {
     const dk = decks.w, { c, d, zc } = dk, half = 17;
@@ -972,6 +983,8 @@ export function build(S, v) {
     const pk = pediment(F, 0, half, 0.3, ztop, 7.6, { deep: deep - 0.3, k: 1, emblem: brick ? clock : roundel, sill: 1.2 });
     pennant(F.P(0, 1, pk), { pole: 6, len: 8 });
   }
+
+  yield;
 
   // ---- Ends ----
   for (const [end, c] of [[1, NORTH], [-1, SOUTH]]) {
@@ -1092,6 +1105,7 @@ export function build(S, v) {
       clockCrown(F.turn(0, -3.2, 0), ah, 14.4, zE, 84.7);
     }
 
+    yield;
     // Flanking towers, squared to the ends of the decks they close.
     for (const s of [-1, 1]) {
       // Seen from the field, +x runs toward smaller t.
@@ -1126,6 +1140,7 @@ export function build(S, v) {
     use(IVY); T.wall(a + 3, b - 3, 60, z, zw, 8);
     sweepMould(a + 3, b - 3, 60, zw, corniceProf(1), { back: 1.5 });
     use(P.clad); T.rear(a + 3, b - 3, 61.5, 0, zw + 1.6);
+    yield;
   }
 
   scenery(S, v.scenery, PI / 2 + 0.2, { water: v.water });

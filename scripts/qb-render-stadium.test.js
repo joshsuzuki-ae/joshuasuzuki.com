@@ -55,7 +55,7 @@ test("every team has a home, and the homes differ", () => {
     assert.ok(v.name);
     kinds.add(v.kind);
   }
-  assert.ok(kinds.size >= 3);
+  assert.ok(kinds.size >= 4);
   assert.ok(venues.venueOf({ home: {} }).kind, "a theme without a team still gets one");
   assert.equal(venues.venueOf(themeOf("KC", { road: true })).key, "GB", "the stadium is the home side's");
   const shapes = new Set(built.map((b) => b.G.shell.count));
