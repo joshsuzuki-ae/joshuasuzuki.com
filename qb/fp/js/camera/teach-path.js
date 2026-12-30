@@ -441,9 +441,28 @@ function bakeWith(play, beats, shape, fov) {
     b.m0 = b.t0 - len + (len === gap ? spare : 0);
     b.m1 = b.t0 - spare;
   }
+  // Under a thrown-away arc the camera backs off ahead of the ball, only as
+  // early as it takes to keep it in view.
+  const arcBlend = (a, b, k, lead) => {
+    const fr = blend(a, b, smoother(k));
+    fr.d = Math.exp(lerp(Math.log(a.d), Math.log(b.d), smoother(1 - Math.pow(1 - clamp(k, 0, 1), lead))));
+    return fr;
+  };
+  for (let n = 1; n < keys.length && !still; n++) {
+    const a = keys[n - 1], b = keys[n];
+    if (!b.arc || b.fr.d <= a.fr.d) continue;
+    const len = Math.max(1e-3, b.m1 - b.m0);
+    const sets = [];
+    for (let t = Math.max(play.release, b.m0); t < Math.min(play.arrive, b.m1); t += 3 / HZ) sets.push([(t - b.m0) / len, mustAt(t)]);
+    for (let lead = 1; lead < 2.25; lead += 0.1) {
+      b.lead = lead;
+      if (sets.every(([k, S]) => holds(S, arcBlend(a.fr, b.fr, k, lead)))) break;
+    }
+  }
   const base = (t) => {
     for (let n = 1; n < keys.length; n++) {
       const b = keys[n];
+      if (t < b.t0 && b.lead > 1) return arcBlend(keys[n - 1].fr, b.fr, (t - b.m0) / Math.max(1e-3, b.m1 - b.m0), b.lead);
       if (t < b.t0) return blend(keys[n - 1].fr, b.fr, smoother((t - b.m0) / Math.max(1e-3, b.m1 - b.m0)));
     }
     return lastKey.fr;

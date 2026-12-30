@@ -10,6 +10,7 @@ const WIDER = 1.25; // most the lens opens
 const LENS = 100; // widest lens, degrees
 const EASE = 0.9; // seconds of tape the turn takes
 const SHARE = 0.25; // beats nearer in time than this share one turn
+const BRISK = 1.7; // and so do beats under EASE apart that would turn faster, radians per second on average
 const NEAR = 0.75; // bodies nearer the lens than this are left out
 const HIT = 0.55; // and the man who brings him down
 
@@ -28,7 +29,7 @@ export function bakeTeachHelmet(play, beats, shape) {
   }
 
   // The turn and the opening each beat asks for.
-  const keys = groups.map((g) => {
+  const solve = (g) => {
     const offs = [];
     for (let n = g.length - 1; n >= 0; n--) {
       const b = g[n];
@@ -67,6 +68,16 @@ export function bakeTeachHelmet(play, beats, shape) {
       }
     }
     return key;
+  };
+  const keys = [];
+  groups.forEach((g) => {
+    const key = solve(g);
+    const prev = keys[keys.length - 1];
+    const gap = prev ? key.t - prev.end : Infinity;
+    if (gap < EASE && Math.abs(key.turn - prev.turn) / gap > BRISK) {
+      prev.g = prev.g.concat(g);
+      keys[keys.length - 1] = Object.assign(solve(prev.g), { g: prev.g });
+    } else keys.push(Object.assign(key, { g }));
   });
   // After the last beat the look goes back to the replay's.
   if (keys.length) {
