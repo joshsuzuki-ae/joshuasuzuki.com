@@ -340,6 +340,22 @@ test("under the lighter weight a running clock counts in coarser steps, the bar 
   assert.match(read("qb/fp/js/hud/result-tape-view.js"), /lean: thins\(host\)/);
 });
 
+test("on a touch screen the range input keeps up with a running bar", () => {
+  globalThis.matchMedia = () => ({ matches: true });
+  try {
+    for (const lean of [() => false, () => true]) {
+      const tr = transport({ what: "replay", onToggle() {}, onRestart() {}, onSpeed() {}, onSeek() {}, onGrab() {}, onDrop() {}, lean });
+      tr.track.setup(10, []);
+      let t = 1;
+      for (let i = 0; i < 20; i++) {
+        pass(1000 / 60); t += 1 / 60;
+        tr.draw(t, 10, "pause", false, 1);
+        assert.equal(tr.track.range.value, t.toFixed(3));
+      }
+    }
+  } finally { delete globalThis.matchMedia; }
+});
+
 test("under the lighter weight the radio's words light up without a fade", () => {
   const stage = new El("div");
   stage.toggleAttribute = (k, on) => { if (on) stage.attrs[k] = ""; else delete stage.attrs[k]; };

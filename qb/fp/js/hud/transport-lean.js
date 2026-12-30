@@ -19,3 +19,7 @@ export function leanTenth(t, dur, rate) {
   const n = Math.round(Math.min(dur, Math.max(0, t)) * 10);
   return n - (n % step);
 }
+
+// On a touch screen a drag may have to begin on the range input's own
+// thumb, so there the input keeps up with the bar.
+export const touched = () => typeof matchMedia === "function" && !!matchMedia("(any-pointer: coarse)").matches;

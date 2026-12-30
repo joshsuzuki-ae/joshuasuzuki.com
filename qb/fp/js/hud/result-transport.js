@@ -5,7 +5,7 @@ import { cue, icon, replayAngles } from "./kit.js";
 import { timelineMarks, transportState, clockOf } from "./result-transport-model.js";
 import { putText } from "./text.js";
 import { createGlide, GLIDE } from "./transport-glide.js";
-import { LEAN, thins, leanTenth } from "./transport-lean.js";
+import { LEAN, thins, leanTenth, touched } from "./transport-lean.js";
 
 const speedText = (v) => `${v}×`;
 
@@ -28,6 +28,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   let owed = null; // where a running bar is, not yet told to the range
   let toldAt = 0;
   let thinned = false; // whether the range input is being left behind
+  const always = touched();
   const tell = () => {
     if (owed === null) return;
     range.value = owed.toFixed(3);
@@ -94,7 +95,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
         owed = t;
         thinned = false;
         const now = glide.now();
-        if (!was || now - toldAt >= GLIDE.range) {
+        if (always || !was || now - toldAt >= GLIDE.range) {
           toldAt = now;
           tell();
         }
@@ -107,7 +108,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
       if (thin) {
         owed = t;
         const now = performance.now();
-        if (!thinned || now - toldAt >= LEAN.range) {
+        if (always || !thinned || now - toldAt >= LEAN.range) {
           toldAt = now;
           tell();
         }
