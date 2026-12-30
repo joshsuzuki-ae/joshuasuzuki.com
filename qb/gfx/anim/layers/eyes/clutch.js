@@ -3,7 +3,7 @@
 //
 // The ball's frame: x out through the laces, y toward the nose, z = x × y.
 // An angle `round` the ball runs right-handed about the nose from the laces.
-import { add, mul, mad, cross, dot, norm, perp, qv, qa, frame, UP, LEFT, FWD } from "../../vec.js";
+import { add, mul, cross, dot, norm, perp, qv, qa, frame, UP, LEFT, FWD } from "../../vec.js";
 import { mark, release, mul as mulB, mad as madB, cross as crossB, norm as normB, perp as perpB, own3 } from "../borrow.js";
 
 const RAD = Math.PI / 180;

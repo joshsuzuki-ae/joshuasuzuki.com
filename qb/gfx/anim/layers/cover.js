@@ -8,9 +8,9 @@
 // catches and contact.
 // See index.js for the hooks a layer may have.
 import { scrambling, freeRunner } from "../../../js/gameday/free-animation.js";
-import { clamp, wrap, smooth, damp, spring, springIn, aimSpring, springNow } from "../locomotion/math.js";
+import { clamp, wrap, smooth, damp, springIn, aimSpring, springNow } from "../locomotion/math.js";
 import { q4, v3, yawOf, vnorm, vset, getG, fk1, vcopy } from "./react/kin.js";
-import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm, bendIn, lowerNow, bendTrunkNow, bendHeadNow, armIn, carryArmNow } from "./cover/pose.js";
+import { refresh, seat, createArm, bendIn, lowerNow, bendTrunkNow, bendHeadNow, armIn, carryArmNow } from "./cover/pose.js";
 
 const S = () => ({ x: 0, v: 0 });
 const toward = (v, goal, up, down, dt) => clamp(goal, v - dt / down, v + dt / up);

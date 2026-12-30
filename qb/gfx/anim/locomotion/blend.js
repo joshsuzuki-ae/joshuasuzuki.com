@@ -2,7 +2,7 @@
 // direction, and a state machine that splices in authored or captured
 // starts, stops, cuts and backpedal turns.
 import { clamp, smooth, wrap, damp, qnlerp, springIn, aimSpring, springNow } from "./math.js";
-import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf, sampleIn, sampleNow } from "./library.js";
+import { clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf, sampleIn, sampleNow } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
 import { hypot2 } from "./hypot.js";

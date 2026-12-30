@@ -1,6 +1,6 @@
 // The layers every selector shares: inertialization, orientation and stride
 // warping, lean and foot locking.
-import { clamp, smooth, damp, qmul, qmulinv, qaxis, qlog, decay, springIn, aimSpring, springNow, qexpV, qrotV, load3, decayIn, decayNow } from "./math.js";
+import { clamp, smooth, damp, qmul, qmulinv, qaxis, qlog, springIn, aimSpring, springNow, qexpV, qrotV, load3, decayIn, decayNow } from "./math.js";
 import { createFollow, followIn, followNow, settleNow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLegAt, rotateGlobal } from "./rig.js";
