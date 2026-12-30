@@ -21,7 +21,8 @@ const on = (values) => !values || values[SWIPE_ID] !== "off";
 
 export function bindings(device, values, groups) {
   if (device === "touch" || !on(values)) return groups;
-  const row = { id: SWIPE_ID, keys: [], gesture: "Two-finger swipe", action: "Look around on a trackpad", hint: "Swipe left or right" };
+  // ("scroll" is the word the menus draw a wheel for.)
+  const row = { id: SWIPE_ID, keys: [], gesture: "Two-finger scroll", action: "Look around on a trackpad", hint: "Swipe left or right" };
   return groups.map((g) => {
     if (g.id !== "basics") return g;
     const rows = [...g.rows];
