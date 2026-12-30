@@ -38,7 +38,7 @@ const themeOf = (team, more = {}) => teams.resolveTheme({ team, opponent: team =
 // One team for every distinct venue, and every variant of it.
 const homes = new Map();
 for (const key of teams.TEAM_KEYS) {
-  const v = venues.venueOf({ homeKey: key }), id = `${Object.keys(venues.VENUES).find((k) => venues.VENUES[k].build === venues.VENUES[v.kind].build)}|${v.variant}`;
+  const v = venues.venueOf({ homeKey: key }), id = `${v.kind}|${v.variant}`;
   if (!homes.has(id)) homes.set(id, key);
 }
 const built = [...homes.values()].map((key) => {
@@ -55,11 +55,11 @@ test("every team has a home, and the homes differ", () => {
     assert.ok(v.name);
     kinds.add(v.kind);
   }
-  assert.ok(kinds.size >= 5);
+  assert.equal(kinds.size, 6);
   assert.ok(venues.venueOf({ home: {} }).kind, "a theme without a team still gets one");
   assert.equal(venues.venueOf(themeOf("KC", { road: true })).key, "GB", "the stadium is the home side's");
   const shapes = new Set(built.map((b) => b.G.shell.count));
-  assert.ok(shapes.size >= 2);
+  assert.ok(shapes.size >= kinds.size);
 });
 
 test("the bowl's outline holds together", () => {

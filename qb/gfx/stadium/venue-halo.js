@@ -699,7 +699,7 @@ function towers(S, a, r, n, spread, h) {
 
 // ---- The venue -------------------------------------------------------------------
 
-export function build(S, v) {
+export function* build(S, v) {
   const { B, T, P, use } = S;
   const glow = [P.accent[0], K.glow, { glow: 1.5, extra: 1 }];
   const fins = [P.trim[0], K.fins], slats = [P.trimD[0], K.slat];
@@ -710,6 +710,7 @@ export function build(S, v) {
   const endCut = (c, f) => [tU(qU(c) - f), tU(qU(c) + f)];
 
   const { cD, z } = lowerBowl(S, { rows: 24, z0: 2.8, rise: 0.47, walk: 4, tunnel: { style: "arch", body: [[0.6, 0.58, 0.55], K.concrete], ring: P.trim2 }, wall: { cap: PEARL, railStyle: 2, led: true } });
+  yield;
   const suiteO = { fh: 4.0, lip: 1.6, slab: PEARL_P, ceil: TEAK, people: true, pier: CHAMP_S, edge: 0.7 };
   const z1 = S.suites(0, PERIMETER, cD, z, { ...suiteO, floors: 1 });
   const wave = (t, ph = 0) => 0.5 + 0.5 * Math.cos(e(t) * 9 + ph);
@@ -741,7 +742,9 @@ export function build(S, v) {
     use(fins); band(S, ts, (t) => [dF(t), zf(t) + h * 0.55], (t) => [dF(t), zf(t) + h], "in");
     return true;
   };
+  yield;
   const U = flowDeck(S, UR, EAST, EAST + PERIMETER, { rows: 22, rowsAt: uRows, w: 16, tone: (s) => (s.k % 2 ? P.seat2 : null) });
+  yield;
   const umeet = (t) => Math.max(m2, U.D(t, 0) + 3.5);
   const UF = deckFront(S, U, {
     meet: umeet, base: (t) => mix(z3, z1, smooth(SCUT, SCUT - 20, fe(t))), swell: (t) => wave(t, PI), lineM: P.trim, h: 2.0, drop: 1.4, under: false,
@@ -750,6 +753,7 @@ export function build(S, v) {
 
   let J;
   for (const c of [EAST, WEST]) {
+    yield;
     const [a, b] = sideCut(c, CUT), [ua, ub] = sideCut(c, SCUT);
     S.suites(a, b, cD, z1, { ...suiteO, floors: 1, accent: P.trim });
     use(P.floor); T.deck(a, b, cD, meet, z2);
@@ -787,6 +791,7 @@ export function build(S, v) {
     }
   }
 
+  yield;
   const UB = deckBack(S, U, { h: (t) => mix(3.2, 2.0, hide(t)), m: fins, line: glow, ts: stations(EAST, EAST + PERIMETER, 52, 4) });
   const outer = (t) => Math.max(Rf.backD(t) + 0.5, UB.dB(t) + 2);
   use(P.floor); band(S, stations(EAST, EAST + PERIMETER, 58, 6), (t) => [UB.dB(t) + 1, UB.zT(t) - 1.5], (t) => [outer(t), UB.zT(t) - 1.5], UP);
@@ -805,6 +810,7 @@ export function build(S, v) {
 
   // ---- Ends ----
   for (const [end, c] of [[1, NORTH], [-1, SOUTH]]) {
+    yield;
     const [a, b] = endCut(c, CUT), ts = stations(a, b, 45, 4);
     use(P.floor); band(S, ts, () => [cD, z1], (t) => [umeet(t), z1], UP);
     use(slats); band(S, ts, (t) => [umeet(t), z1 - 0.2], (t) => [umeet(t), UF.zu(t) + 0.05], "in");
@@ -832,7 +838,9 @@ export function build(S, v) {
   }
 
   // ---- Roof and its columns ----
+  yield;
   const roof = buildRoof(S, Rf, glow);
+  yield;
   for (let i = 0; i < roof.NR; i += 2) {
     const t = roof.tq(i + 1, 0);
     if (e(t) > 0.82) continue;
@@ -845,6 +853,7 @@ export function build(S, v) {
     const F = S.mainBank(i, at(k.t, d, zz), { w: 12, h: 3.6, body: PEARL });
     use(BONE); for (const s of [-4, 4]) F.bar([s, 0.5, zz + 1.6], [s, 0.5, zz + 3.4], 0.2, 5);
   }
+  yield;
   scenery(S, v.scenery, PI / 2 + 0.2, { water: v.water });
   towers(S, PI / 2 - 0.5, 420, 12, 0.2, 222);
   towers(S, PI / 2 + 0.52, 460, 9, 0.16, 218);
