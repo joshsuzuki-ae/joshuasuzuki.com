@@ -124,7 +124,7 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
   const runs = !!s.qbRunner || !!s.scramble;
   const broke = runs || !!s.tucked || !!(f && (f.broke != null || Number.isFinite(f.firstBroke)));
   // Which way across the player is taking him.
-  const steer = mv && mv.manual && t >= s.drop.fake - 0.05 && !(s.drop.boot && mv.x * s.bootSide > 0 && mv.y >= -0.2) ? mv.x || 0 : 0;
+  const steer = !dead && mv && mv.manual && t >= s.drop.fake - 0.05 && !(s.drop.boot && mv.x * s.bootSide > 0 && mv.y >= -0.2) ? mv.x || 0 : 0;
   const until = Math.max(s.drop.setTime || 1.5, s.drop.fake + 1) + 0.4;
   const on = span(t, L.from, L.from + (L.under ? 0.3 : 0.12)) * (1 - span(t, until, until + 0.6));
   const stays = dead ? 1 : on;
@@ -157,7 +157,7 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     const soon = l + Math.min(0, rvx * r.side) * 0.2;
     // Well clear on the other side, there is nothing to pull him across for.
     const far = 1 - span(-l, 1.6, 2.8);
-    const core = Math.min(LANE.hold, coreBend(soon, a)) * stays * far;
+    const core = Math.min(LANE.hold, coreBend(soon, a, dead ? LANE.core + 0.1 : LANE.core)) * stays * far;
     let want = Math.max(core, laneBend(l, ahead, room) * on * far);
     const engaged = !!(p.block && p.block.engaged);
     const aimed = s.phase === "air" && !!ti && ti.targetId === p.id;
@@ -177,13 +177,13 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       if (r.past || runs) want = Math.max(core, Math.min(want, r.shift));
     }
     // Run at by the quarterback, he gives way and goes round.
-    if (!dead && !r.cross && r.took && !aimed && l < 0.4 && Math.abs(a) < 3.2 && (steer * r.side > 0.3 || (broke && rvx * r.side < -2 && soon < -0.3))) {
+    if (!r.cross && r.took && !aimed && l < 0.4 && Math.abs(a) < 3.2 && (steer * r.side > 0.3 || (broke && rvx * r.side < -2 && soon < -0.3))) {
       r.cross = a + rvy * 0.15 < 0 ? -1 : 1;
       r.gives = true;
     }
     // Pulled well across to the other side, he goes round in front or
     // behind rather than through the lens.
-    if (!dead && !r.cross && r.took && l < -0.6 && Math.abs(a) < LANE.core + 0.6 && !aimed) r.cross = a < 0.4 ? -1 : 1;
+    if (!r.cross && r.took && l < -0.6 && Math.abs(a) < LANE.core + 0.6 && !aimed) r.cross = a < 0.4 ? -1 : 1;
     if (r.gives) {
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.2, LANE.core + 0.15);
       const gone = aimed || p.id === s.carrier || p.down > 0;
@@ -196,7 +196,7 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       if (clear < 0.5) hurry = false;
     }
     // After the whistle he only comes back, as far as leaves room.
-    if (dead) want = Math.min(want, r.shift);
+    if (dead && !r.cross) want = Math.max(core, Math.min(want, r.shift));
     if (el > 0) {
       if (want > r.shift) follow(r, want, LANE.out, LANE.grip, el);
       else follow(r, want, hurry ? LANE.hurry : LANE.home, hurry ? 70 : 25, el);
@@ -208,7 +208,6 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       const x = x0 * x1 < 0 ? 0 : Math.min(Math.abs(x0), Math.abs(x1));
       const over = Math.max(0, LANE.core + 0.45 - (a + rvy * 0.15) * r.cross, LANE.core + 0.45 - a * r.cross);
       deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(3, over) * stays * (1 - span(x, LANE.core, LANE.core + 1.5));
-      if (dead) deep = Math.min(deep, r.deep.shift);
       if (el > 0) follow(r.deep, deep, deep > r.deep.shift ? 7 : 4, deep > r.deep.shift ? 60 : LANE.grip, el);
       deep = r.deep.shift;
     } else if (r.cross) {
@@ -216,7 +215,6 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       const round = LANE.core + 0.3;
       const over = Math.max(0, round - a * r.cross) * (1 - span(-a * r.cross, 0.6, 1.8));
       deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(LANE.most, over) * stays * (1 - span(Math.abs(x), LANE.core * 0.7, LANE.core + 1));
-      if (dead) deep = Math.min(deep, r.deep.shift);
       if (el > 0) follow(r.deep, deep, deep > r.deep.shift ? LANE.out : LANE.home, LANE.grip, el);
       deep = r.deep.shift;
     }
