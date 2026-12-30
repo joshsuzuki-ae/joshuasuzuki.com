@@ -30,7 +30,7 @@ const CARRY = 0.3; // seconds the feet take to join locomotion's stride
 export default function create() {
   const men = new Map();
   const plays = new WeakMap();
-  let mem = null, of = null, clock = 0, t = 0, pre = false, live = false, swayIn = 0, seed = 0;
+  let mem = null, of = null, clock = 0, t = 0, pre = false, live = false, swayIn = 0, seed = 0, scrub = false;
   const at = { qbUnder: false, teL: false, teR: false };
   const spot = [0, 0];
 
@@ -56,6 +56,9 @@ export default function create() {
   function frame(F, dt, cut) {
     const s = F.play, ctx = F.ctx;
     const key = s.offense || s;
+    const tape = F.tape;
+    // A short seek or a dragged tape is no cut, but held turns end there.
+    scrub = key !== of || !!F.rewound || !!(F.frame && F.frame.seek) || !!(tape && F.shift && (tape.paused || F.shift < 0 || !F.dt));
     if (key !== of) { of = key; mem = memory(s); clock = 0; swayIn = s.atLine ? 1 : 0; }
     else if (cut && s.phase === "presnap") swayIn = s.atLine ? 1 : 0;
     seed = playSeed(s);
@@ -93,7 +96,7 @@ export default function create() {
       P = { m, B, G: createBody(B, m.frame.k), state: OFF, w: 0, wl: 0, wa: 0, inn: 0, out: 0, rate: 0, leaving: false, fresh: true,
         S: null, key: "", R: null, forced: false, under: false, sway: 0, sway0: 0, hold: 0, fade: 0.25, swapped: false,
         carry: createCarry(), pocket: 0, lagX: 0, lagY: 0, laneX: 0, laneY: 0, rides: false, lo: 0, lr: 0,
-        ghost: null, ghostFk: null, g: 0, still: 0, legsLead: 0, C: null, cx: 0, cy: 0, kx: 0, ky: 0, kat: 0, ox: 0, oy: 0 };
+        ghost: null, ghostFk: null, g: 0, still: 0, legsLead: 0, C: null, cx: 0, cy: 0, kx: 0, ky: 0, kat: 0, ox: 0, oy: 0, held: { on: false, d: 0 } };
       men.set(m.id, P);
     }
     return P;
@@ -152,7 +155,7 @@ export default function create() {
     else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
     launch(G, mode, delay, snap, under);
     P.state = GO; P.out = 0; P.leaving = false; P.rate = 0; P.swapped = false; P.still = 0; P.forced = false;
-    P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
+    P.carry.on = P.held.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
     P.hold = G.M.hold + (j - 0.5) * 0.06; P.fade = G.M.fade;
     if (mode === "burst" && (S.low || S.kind === "two")) { P.hold = 0.16; P.fade = 0.3; }
     if (mode === "rush" && !G.big) { P.hold = 0.3; P.fade = 0.26; }
@@ -250,7 +253,8 @@ export default function create() {
   // From when on he is let go early, or 0.
   function released(G, I, p, t) {
     const line = G.mode === "set" || G.mode === "fire";
-    if (line && I.legs && !I.stance && (p.pos !== "OL" || I.speed > 2.5)) return 0.12;
+    // A lineman turned more than a quarter turn away goes too.
+    if (line && I.legs && !I.stance && (p.pos !== "OL" || I.speed > 2.5 || Math.abs(G.turned) > 1.6)) return 0.12;
     if (line && p.pos !== "OL" && I.speed / G.k > 4.2) return 0.12;
     if (G.mode === "rush" && I.kind !== "rush" && !I.stance && t > 0.2) return 0.2;
     return 0;
@@ -291,6 +295,7 @@ export default function create() {
     }
     P = man(m);
     const G = P.G;
+    if (cut || scrub) { P.held.on = false; G.turned = 0; }
 
     if (pre) {
       const set = !!I.stance && !F.ctx.huddle && !I.down && I.speed < 0.6;
@@ -561,7 +566,7 @@ export default function create() {
       if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1]);
       carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u);
     }
-    mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry);
+    mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry, P.state === GO ? P.held : null);
   }
 
   return { frame, intent, loco, run, base };
