@@ -20,7 +20,7 @@ export const OPTIONS = Object.freeze(withOptions([
   { id: "clickAway", kind: "choice", label: "Click on open field", hint: "Whether a click away from every receiver throws to the highlighted one.", default: "anywhere", choices: pick(["anywhere", "Throws to lit receiver"], ["near", "Does nothing"]), device: "desktop" },
   { id: "rightClickAway", kind: "toggle", label: "Right-click throws away", hint: "Right-clicking in play throws the ball away. T always does.", default: false, device: "desktop" },
   { id: "dragStyle", kind: "choice", label: "Drag to look", hint: "Whether your head or the field follows your finger.", default: "steer", choices: pick(["steer", "Head follows"], ["grab", "Field follows"]), device: "touch" },
-  { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner: push lightly to step in the pocket, firmly to scramble.", default: true, device: "touch" },
+  { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner for moving in the pocket.", default: true, device: "touch" },
   { id: "moveRelative", kind: "choice", label: "Forward moves me", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
   { id: "openingTurn", kind: "toggle", label: "Auto-turn toward play at snap", hint: "The view can turn toward the play at the snap when your reads are off to one side.", default: true, device: "all" },
 ]));

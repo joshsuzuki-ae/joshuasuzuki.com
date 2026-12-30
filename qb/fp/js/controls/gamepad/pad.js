@@ -70,7 +70,7 @@ export const STRIDE = Object.freeze({
   rest: 0.17, // and stops him back under this
   at: Object.freeze([0.48, 0.56, 0.64, 0.72]), // where each quarter of pace begins: a pocket step before, a full scramble after
   back: 0.06, // how much nearer the middle before it eases off again
-  slack: 0.05, // sideways tremor that keeps his line
+  slack: 0.09, // sideways tremor that keeps his line
 });
 
 // Direction and pace for the left stick, or null at rest. `was` is the

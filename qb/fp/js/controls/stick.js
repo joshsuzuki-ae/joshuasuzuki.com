@@ -36,18 +36,22 @@ export function stickVector(dx, dy, was = null) {
   return { x: round(cos(way * STEP)), y: round(sin(way * STEP)), way, ...knob };
 }
 
-// The same stick where he may scramble freely: a longer throw, with room
-// in it for a light push and a firm one.
+// The same stick where he may scramble freely: a longer throw with two
+// gears, a pocket step and a full scramble.
 export const FREE_STICK = Object.freeze({
-  travel: 50, // pixels from the middle to the rim
-  dead: 9, // pixels of rest in the middle
-  rest: 7, // back under this a moving thumb has stopped
-  at: Object.freeze([30, 36]), // pixels at which a pocket step becomes a half run, then a full scramble
-  back: 7, // pixels nearer the middle before it eases off again
+  travel: 48, // pixels from the middle to the rim
+  dead: 10, // pixels of rest in the middle
+  rest: 8, // back under this a moving thumb has stopped
+  at: Object.freeze([34]), // pixels at which a pocket step becomes a full scramble
+  back: 8, // pixels nearer the middle before it eases off again
   leash: 56, // past this the middle follows the thumb
-  slack: 2.5, // pixels sideways a thumb may tremble on one line
-  drawn: 30, // pixels the knob is drawn from the middle at full travel
+  slack: 6, // pixels sideways a thumb may tremble on one line
+  drawn: 0.34, // share of the base's width the knob is drawn out at full travel
 });
+
+// How far in from the base's edge, in percent, the ring lies where the run
+// begins: under the knob's middle at that push.
+export const ringInset = () => 50 - 100 * FREE_STICK.drawn * (FREE_STICK.at[0] / FREE_STICK.travel);
 
 // Direction and pace for a thumb `dx`, `dy` pixels from the middle. `was` is
 // the answer held before ({ way, pace }), or null.
@@ -74,7 +78,8 @@ export function stickState(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble) return "off";
   if (canManualMove(s)) return "on";
   const d = s.drop || {};
-  if (d.run || (d.rpo && !s.qbPulled && s.t < d.mesh)) return "off";
+  // (Where he scrambles freely, steering through an RPO's mesh keeps the ball.)
+  if (d.run || (d.rpo && !s.qbPulled && s.t < d.mesh && !freeOn(s))) return "off";
   if (d.option && !s.qbPulled && s.t > d.mesh) return "off";
   return "wait";
 }
@@ -141,14 +146,11 @@ export function createStick(stage) {
   const draw = (kx, ky) => {
     if (free) {
       drawnAt = { x: kx, y: ky };
-      const k = (box ? Math.min(1, (box.right - box.left) / 108) : 1) * (FREE_STICK.drawn / FREE_STICK.travel);
+      const k = ((base.offsetWidth || 120) * FREE_STICK.drawn) / FREE_STICK.travel;
       knob.style.transform = `translate(${(kx * k).toFixed(1)}px, ${(ky * k).toFixed(1)}px)`;
       el.classList.toggle("going", way !== null);
       el.classList.toggle("firm", way !== null && (runner || pace >= 1));
-      if (way !== null) {
-        arc.style.transform = `rotate(${(90 - wayDegrees(way)).toFixed(1)}deg)`;
-        el.style.setProperty("--stick-pace", String(runner ? 1 : pace));
-      }
+      if (way !== null) arc.style.transform = `rotate(${(90 - wayDegrees(way)).toFixed(1)}deg)`;
       return;
     }
     // (A smaller stick draws the same push shorter.)
@@ -224,17 +226,20 @@ export function createStick(stage) {
       if (next !== "off") {
         const f = freeOn(s);
         if (f !== free) {
+          el.classList.toggle("runner", f && !!(s.tucked || s.qbRunner));
           release();
           free = f;
           el.classList.toggle("free", f);
-          if (!f) {
-            el.classList.remove("firm");
-            el.style.removeProperty("--stick-pace");
+          if (f) el.style.setProperty("--stick-ring", `${ringInset().toFixed(1)}%`);
+          else {
+            el.classList.remove("firm", "runner");
+            el.style.removeProperty("--stick-ring");
           }
         }
         const runs = !!(s.tucked || s.qbRunner);
         if (runs !== runner) {
           runner = runs;
+          el.classList.toggle("runner", free && runs);
           if (free && way !== null) draw(drawnAt.x, drawnAt.y);
         }
       }

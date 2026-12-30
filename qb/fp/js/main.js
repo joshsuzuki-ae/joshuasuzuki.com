@@ -39,7 +39,7 @@ import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
@@ -1755,6 +1755,13 @@ function throwToEyes(throwType = "bullet") {
   else showBark(input.noTarget(s, app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw."));
 }
 
+// A throw pressed just after he ran over the line doesn't slide him.
+function lateThrow(s, begun = false) {
+  const late = input.lateThrow(s, begun);
+  if (late && late !== "drop") showBark(late, 1300);
+  return !!late;
+}
+
 function refuse(text) {
   if (text && !sitNews && input.mayRefuse()) showBark(text, 1300);
 }
@@ -1807,6 +1814,7 @@ function primary(throwType = "bullet") {
   // (Not before the snap's key is there: the button says so for the moment it takes.)
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
+    if (pocketMoves(s).slide && lateThrow(s)) return;
     if (pocketMoves(s).slide) return pocketMove("slide");
     if (s.drop.option && !s.qbPulled) return keepSoon();
     return throwToEyes(throwType);
@@ -2075,7 +2083,7 @@ function clearWasd(stop = false) {
 function syncWasdMove(s) {
   const keys = input.keyed(wasdVector(app.wasd), s, app.pocket.mode === "choose");
   const v = keys.x || keys.y ? input.move(keys, s, "keys") : input.move(stick.vector(), s, "stick");
-  const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
+  const active = (v.x !== 0 || v.y !== 0) && (canManualMove(s) || canPull(s));
   if (active) {
     if (app.pocket.mode === "choose") {
       closeChoice(app.pocket);
@@ -2115,6 +2123,7 @@ function pocketMove(move) {
   if (ok) {
     input.drop();
     input.rest();
+    input.helped(move, s);
     guide.note("move", { move });
     more.note("move", { move });
     // Tucked on his way downfield, he goes on the way he is steered.
@@ -2496,8 +2505,8 @@ function refreshActions() {
     if (can.slide) {
       out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
       hasPrimary = true;
-    } else if (can.plant) {
-      out.push(btn("Set feet", null, () => pocketMove("plant")));
+    } else if (can.plant || (can.run && ownExit(s))) {
+      if (can.plant) out.push(btn("Set feet", null, () => pocketMove("plant")));
       out.push(btn("Run", null, () => pocketMove("run")));
     } else if (can.climb || can.escape || can.run) {
       out.push(btn("Scramble", null, () => scramble()));
@@ -3349,6 +3358,7 @@ onCanvas("pointerdown", (ev) => {
   if (app.runFilm) return flow.skipFilm();
   if (s.phase === "live") {
     if (input.stray(ev)) return;
+    if (pocketMoves(s).slide && lateThrow(s)) return;
     if (pocketMoves(s).slide) return pocketMove("slide");
     if (s.drop.option && !s.qbPulled) return keepSoon();
     if (canPass(s)) {
@@ -3430,6 +3440,7 @@ function tapField(body = null) {
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
   if (app.runFilm) return flow.skipFilm();
   if (s.phase !== "live") return;
+  if (pocketMoves(s).slide && lateThrow(s, !!body)) return;
   if (pocketMoves(s).slide) return pocketMove("slide");
   if (s.drop.option && !s.qbPulled) keepSoon();
   else if (body && live(s) && eligible(s, s.byId[body])) throwTo(body, "bullet");
@@ -3475,6 +3486,7 @@ function tickInput(s, dt) {
   else if (due === "run") pocketMove("run");
   else if (due === "keep") act({ type: "keep" });
   else if (due === "away") throwAwaySoon();
+  if (input.feet(s, dt * app.pocket.scale, aspectNow(), !!holdThrow && !holdThrow.fired)) throwTo(holdThrow.id, "bullet");
   stick.sync(s, app.touch && ctl.touchStick && !app.runFilm && !app.sideline, app.pocket.mode === "choose");
   if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) seeDock();
 }

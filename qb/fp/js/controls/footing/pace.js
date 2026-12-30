@@ -24,6 +24,12 @@ export function keepPace(v, was) {
   return out;
 }
 
+// With the ball tucked or across the line there are no pocket steps: any
+// push runs.
+export function runnerPace(v, s) {
+  return v && v.pace !== undefined && v.pace < 1 && s && (s.tucked || s.qbRunner) && (v.x || v.y) ? { ...v, pace: 1 } : v;
+}
+
 // The pace for a push `far` out on a stick's `curve`: 0 a pocket step, 1 a
 // full scramble. `at` lists where each level up begins, the last of them
 // full pace; `back` is how much nearer the middle a level is left again, so

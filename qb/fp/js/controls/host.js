@@ -151,7 +151,7 @@ export function attachControls(page, makers = MAKERS) {
       input.turn(dYaw, dPitch);
     },
     // A movement vector from another device, used while no key or thumb moves him.
-    // `pace` (0..1, 1 when left out) is how hard he is pushed.
+    // `pace` (0..1) is a stick's push; left out, it moves as a key does.
     drive(x = 0, y = 0, pace) {
       const p = cleanPace(pace);
       input.st.drive = x || y ? (p === undefined ? { x, y } : { x, y, pace: p }) : null;

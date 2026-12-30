@@ -315,7 +315,9 @@ export function create(host) {
       case "next":
         return host.cycle(1);
       case "slide":
-        return can.slide ? tap("Space") : undefined;
+        if (!can.slide) return;
+        // The D-pad throws to nobody: it slides at once.
+        return b === "down" && freeOn(s) ? host.pocketMove("slide") : tap("Space");
     }
     if (what === "Space" && echo.rests(now())) return;
     // A second press meant for the moment before.

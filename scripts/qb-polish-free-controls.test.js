@@ -1,7 +1,8 @@
 "use strict";
 
 // Controls for free scrambling in First Person: analog pace on the sticks,
-// taps and early presses on the keys, and living beside the assisted choice.
+// taps and early presses on the keys, living beside the assisted choice,
+// pulling on an RPO, and throws and slides at the line.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -51,9 +52,34 @@ async function rig(over = {}) {
   const [{ createInput }, { createControlSettings }, { createHooks }, v] = await Promise.all([ctl("input.js"), ctl("settings.js"), ctl("host.js"), load("fp/js/view.js")]);
   const app = { look: { yaw: 0, pitch: 0 }, lookSource: "mouse", mouseLook: v.createMouseLook(), held: {}, visibleTargets: [], aimId: null, ease: null, touch: false, state: null, pocket: { mode: "play" }, ...over };
   const settings = createControlSettings();
-  const input = createInput({ app, view: { mode: "helmet" }, values: settings.values, now: () => 1000, manual: () => true });
+  const clock = { t: 1000 };
+  const view = { mode: "helmet" };
+  const input = createInput({ app, view, values: settings.values, now: () => clock.t, manual: () => true });
   input.hooks = createHooks();
-  return { app, settings, input };
+  return { app, settings, input, clock, view };
+}
+
+const FREE = { scramble: true, freeScramble: true };
+// A snap as the contract with the engine describes it.
+const snapOf = (over = {}) => ({
+  setup: FREE, phase: "live", ball: { state: "held" }, t: 2, los: 30, ballX: 26,
+  qb: { x: 26, y: 25, vx: 0, vy: 0 }, drop: { setTime: 1 }, steered: { since: 0.5 },
+  free: { since: 0.5, held: 1, effort: 1, gait: "run", runAt: 0.8, top: 7, left: null, go: null, threat: null, carry: { vx: 0, vy: 0, speed: 0 } },
+  moveInput: null, ...over,
+});
+const outOf = (over = {}) => {
+  const s = snapOf({ scramble: { t0: 1.5, dir: 1 }, moveInput: { x: 1, y: 0, manual: true }, ...over });
+  s.free.left = { t: 1, pressure: "clean", ttc: 3, rusherId: null };
+  return s;
+};
+
+// One function of main.js, run against stand-ins for the page.
+function fromMain(name, scope) {
+  const src = mainSrc();
+  const at = src.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, name);
+  const body = src.slice(at, src.indexOf("\n}\n", at) + 2);
+  return new Function(...Object.keys(scope), `${body}; return ${name};`)(...Object.values(scope));
 }
 
 const speed = (s) => Math.hypot(s.qb.vx, s.qb.vy);
@@ -95,8 +121,8 @@ test("pace: a light push steps, a firm one scrambles, and a steady stick holds o
   assert.equal(wayFor(-1, -0.02, seam.way).way, seam.way, "across the seam behind");
 });
 
-test("the thumbstick has room for both pushes and turns smoothly", async () => {
-  const { FREE_STICK: K, freeStickVector, leashed, stickState } = await ctl("stick.js");
+test("the thumbstick has two gears and turns smoothly", async () => {
+  const { FREE_STICK: K, freeStickVector, leashed, stickState, ringInset } = await ctl("stick.js");
   const full = K.at[K.at.length - 1];
   assert.ok(K.travel >= 40 && K.travel <= 64, "comfortable travel");
   assert.ok(K.at[0] - K.dead >= 16, "a light band a thumb can find");
@@ -107,8 +133,15 @@ test("the thumbstick has room for both pushes and turns smoothly", async () => {
   assert.deepEqual([light.x, light.y, light.pace], [0, 1, 0]);
   const firm = freeStickVector(40, 0);
   assert.deepEqual([firm.x, firm.y, firm.pace], [1, 0, 1]);
-  const mid = freeStickVector((K.at[0] + full) / 2, 0).pace;
-  assert.ok(mid > 0 && mid < 1);
+  assert.equal(K.travel, 48);
+  for (let px = K.dead; px <= 60; px++) assert.equal(freeStickVector(px, 0).pace, px < 34 ? 0 : 1, `two gears only, at ${px}`);
+  assert.equal(freeStickVector(27, 0, firm).pace, 1, "the run holds until well back");
+  assert.equal(freeStickVector(25, 0, firm).pace, 0);
+  assert.equal(freeStickVector(30, 0, light).pace, 0);
+  assert.ok(Math.abs(50 - ringInset() - 100 * K.drawn * (34 / 48)) < 1e-9, "the ring lies where the run begins");
+  const css = fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/input.css"), "utf8");
+  assert.match(css, /\.fp-stick\.free \{[^}]*--arc: 2px/);
+  assert.match(css, /\.fp-stick\.free\.firm \{[^}]*--arc: 5px/);
   assert.equal(freeStickVector(8, 0, firm).way, firm.way, "a held push doesn't flicker at the edge");
   assert.equal(freeStickVector(8, 0).way, null);
   assert.equal(freeStickVector(200, 0).kx, K.travel);
@@ -120,11 +153,11 @@ test("the thumbstick has room for both pushes and turns smoothly", async () => {
     const n = freeStickVector(Math.cos(r) * 44, -Math.sin(r) * 44, was);
     if (was && n.way !== was.way) {
       turns++;
-      assert.ok(Math.hypot(n.x - was.x, n.y - was.y) < 0.15, "no coarse jumps");
+      assert.ok(Math.hypot(n.x - was.x, n.y - was.y) < 0.25, "no coarse jumps");
     }
     was = n;
   }
-  assert.ok(turns >= 36);
+  assert.ok(turns >= 32);
   const held = freeStickVector(14, 0);
   assert.equal(freeStickVector(14, 1, held).way, held.way, "a pixel of tremor near the middle");
   assert.deepEqual(leashed({ x: 0, y: 0 }, 200, 0, K.leash), { x: 200 - K.leash, y: 0 });
@@ -143,6 +176,9 @@ test("the gamepad's left stick: dead zone, curve and full pace", async () => {
   assert.deepEqual([light.x, light.y, light.pace], [0, 1, 0]);
   const mid = strideBy(0.6, 0);
   assert.ok(mid.pace > 0 && mid.pace < 1);
+  assert.equal(strideBy(0.21, 0), null);
+  assert.deepEqual([0.23, 0.47, 0.49, 0.57, 0.65, 0.73].map((x) => strideBy(x, 0).pace), [0, 0, 0.25, 0.5, 0.75, 1]);
+  assert.equal(strideBy(0.68, 0, strideBy(0.8, 0)).pace, 1);
   assert.equal(strideBy(-0.75, 0).pace, 1);
   assert.equal(strideBy(0.7, 0.7).pace, 1);
   assert.ok(STRIDE.dead >= FEEL.dead && STRIDE.rest < STRIDE.dead && STRIDE.at[0] - STRIDE.dead >= 0.2 && STRIDE.at[STRIDE.at.length - 1] <= 0.75);
@@ -178,6 +214,8 @@ test("pace survives every path to the engine", async () => {
   const out = input.move({ x: 0, y: 0 }, {}, "stick");
   assert.equal(out.pace, 0.5, "through the turn and a hook that drops it");
   assert.deepEqual(seen, [[0.5, "drive"]]);
+  assert.equal(input.move(v, { setup: { scramble: true, freeScramble: true }, qbRunner: true }, "stick").pace, 1, "a runner always runs");
+  assert.ok(!("pace" in input.move({ x: 1, y: 0 }, { setup: FREE, qbRunner: true }, "keys")), "not as a runner either");
   more.hooks.add("slow", { move: (m) => ({ ...m, pace: 0.2 }) });
   assert.equal(input.move(v, {}, "stick").pace, 0.2, "a hook may set its own");
   input.lifted();
@@ -189,6 +227,7 @@ test("pace survives every path to the engine", async () => {
   const src = mainSrc();
   assert.match(src, /app\.wasdLastPace !== v\.pace/);
   assert.match(src, /manual: true, pace: v\.pace/);
+  assert.match(src, /v\.pace === undefined \? \{ type: "move", x: v\.x, y: v\.y, manual: true \}/, "keys name no pace");
   assert.match(src, /if \(!app\.replay\) syncWasdMove\(s\);/);
   assert.match(src, /function letGoOfKeys\(\) \{[^}]*clearWasd\(true\);/);
   assert.match(fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/gamepad/index.js"), "utf8"), /host\.drive\(stride\.x, stride\.y, stride\.pace\)/);
@@ -211,7 +250,7 @@ test("the engine walks on a light push and runs on a firm one", async () => {
   }
 });
 
-test("keys: an early press waits for his feet, a quick tap still steps", async () => {
+test("keys: a held press waits for his feet, a quick tap still steps", async () => {
   const { live, to, step, go, F } = await engine();
   const { canManualMove, wasdVector, pressWasd } = await load("fp/js/pocket.js");
   const { FEET } = await ctl("footing/feet.js");
@@ -244,24 +283,22 @@ test("keys: an early press waits for his feet, a quick tap still steps", async (
   assert.equal(input.keyed(none, s), none);
   assert.ok(s.free);
 
-  // Finished just before his feet are free.
+  // Let go just before his feet are free: not kept.
   s = (app.state = live("verts"));
-  to(s, Math.max(0, F.freeFrom(s) - FEET.early / 2));
+  to(s, Math.max(0, F.freeFrom(s) - 0.08));
   input.pressed("up", s);
   input.lifted("up");
   assert.ok(!canManualMove(s));
   assert.equal(input.keyed(none, s), none);
   to(s, F.freeFrom(s) + 0.02);
+  assert.equal(input.keyed(none, s), none);
+  input.pressed("up", s);
+  input.lifted("up");
   assert.deepEqual(input.keyed(none, s), { x: 0, y: 1 });
   input.lifted();
   assert.equal(input.keyed(none, s), none, "blur drops a kept tap");
 
-  // Long before, or in the choice, or on another snap.
-  s = (app.state = live("verts"));
-  input.pressed("up", s);
-  input.lifted("up");
-  to(s, F.freeFrom(s) + FEET.early + 0.1);
-  assert.equal(input.keyed(none, s), none);
+  // In the choice, or on another snap.
   input.pressed("up", s);
   input.lifted("up");
   assert.equal(input.keyed(none, s, true), none);
@@ -288,6 +325,7 @@ test("every device's steering is told to the guide and the other parts", async (
   const n = input.steered(v, s, true);
   assert.deepEqual([n.move, n.direct, n.from, n.device, n.pace, n.analog, n.first], ["keys", true, "keys", "desktop", 1, false, true]);
   go(s, v);
+  to(s, s.t + 0.05);
   assert.equal(input.steered(v, s, false), null, "once each time he sets off");
   app.touch = true;
   v = input.move({ x: 1, y: 0, pace: 0.4 }, s, "stick");
@@ -310,6 +348,8 @@ test("the turn of the head lives with early steering", async () => {
   assert.equal(keepsTurn(opening, s), true);
   assert.equal(keepsTurn(opening, s, { tied: true }), false);
   assert.equal(keepsTurn(opening, { ...s, scramble: {} }), false);
+  assert.equal(keepsTurn(opening, { ...s, free: { gait: "step" } }), true, "a step leaves the opening turn");
+  assert.equal(keepsTurn(opening, { ...s, free: { gait: "run" } }), false, "a run ends it");
   assert.equal(keepsTurn({ to: 0.4 }, s), false, "taking over from an escape takes the head");
   assert.equal(keepsTurn({ to: 0.4 }, { ...s, scramble: {} }, { picked: true }), true, "a picked receiver comes into view");
   assert.equal(keepsTurn(opening, { setup: { scramble: true } }), false);
@@ -317,20 +357,17 @@ test("the turn of the head lives with early steering", async () => {
   app.ease = { ...opening };
   input.steered({ x: 1, y: 0 }, s, true);
   assert.ok(app.ease);
-  input.steered({ x: 1, y: 0 }, { ...s, scramble: {} }, false);
+  input.steered({ x: 1, y: 0 }, { ...s, free: { gait: "run" } }, false);
   assert.equal(app.ease, null);
 });
 
 test("the assisted choice and his own steering share the snap", async () => {
   const { live, to, run, go, command } = await engine();
   const { pocketMoves } = await load("fp/js/pocket.js");
-  const { choiceWords } = await load("fp/js/hud/live-choice.js");
   const { keepsThroughTuck } = await ctl("footing/feet.js");
-  const { choiceMove } = await ctl("moves.js");
 
   // Take over from an assisted escape.
   let s = to(live("verts"), 1.5);
-  assert.equal(choiceWords(s, pocketMoves(s)).cancel, "Stay in the pocket");
   assert.ok(command(s, { type: "escape", dir: 1 }));
   run(s, 0.3);
   assert.ok(pocketMoves(s).plant);
@@ -345,10 +382,7 @@ test("the assisted choice and his own steering share the snap", async () => {
   run(s, 3, () => !!s.scramble);
   assert.ok(s.scramble);
   can = pocketMoves(s);
-  assert.ok(can.escape && can.run && !can.climb);
-  assert.deepEqual(choiceWords(s, can), { climb: "Out of pocket", cancel: "Close" });
-  assert.equal(choiceWords({ scramble: {} }, can).climb, "No room", "unsteered snaps read as before");
-  assert.equal(choiceMove("up", can), null, "W there closes the choice and runs");
+  assert.deepEqual(can, { climb: false, escape: false, run: true, plant: false, slide: false }, "Run in place of Scramble");
 
   // Past the line he can slide.
   go(s, { x: 0, y: 1 });
@@ -414,4 +448,256 @@ test("early presses for the assisted moves still land while he steers, on every 
   assert.ok(input.later("run", s));
   input.steered({ x: 0, y: 1 }, s, true);
   assert.ok(input.st.early, "a kept tuck stands");
+});
+
+test("out of the pocket on his own, Scramble becomes Run", async () => {
+  const { pocketMoves, ownExit } = await load("fp/js/pocket.js");
+  const { passMap } = await ctl("gamepad/pad.js");
+  const { input } = await rig();
+  const s = outOf();
+  assert.ok(ownExit(s));
+  const can = pocketMoves(s);
+  assert.deepEqual(can, { climb: false, escape: false, run: true, plant: false, slide: false });
+  assert.equal(passMap([], can).down, "KeyE");
+  assert.equal(passMap([], can).up, "KeyR");
+  assert.match(mainSrc(), /\} else if \(can\.plant \|\| \(can\.run && ownExit\(s\)\)\) \{\s*if \(can\.plant\) out\.push\(btn\("Set feet"[^\n]*\n\s*out\.push\(btn\("Run"/);
+
+  // Inside the pocket the choice stays.
+  assert.ok(pocketMoves(snapOf()).escape);
+  // An assisted escape after a free step is the assist's.
+  const helped = snapOf();
+  input.helped("right", helped);
+  helped.scramble = { t0: 2, dir: 1 };
+  helped.free.left = { t: 2 };
+  assert.ok(!ownExit(helped) && pocketMoves(helped).escape);
+  // Unless he took over before leaving.
+  const again = snapOf();
+  input.helped("left", again);
+  input.steered({ x: 1, y: 0 }, again, true);
+  again.scramble = { t0: 2, dir: 1 };
+  again.free.left = { t: 2 };
+  assert.ok(ownExit(again));
+  // Left by the assist before he ever steered.
+  assert.ok(!ownExit(outOf({ scramble: { t0: 0.4, dir: 1 } })));
+  assert.ok(!ownExit(outOf({ escapeDir: 1 })));
+  assert.ok(!ownExit(outOf({ setup: { scramble: true } })));
+  // Decided once: nothing later changes it.
+  s.escapeDir = 1;
+  assert.ok(ownExit(s));
+});
+
+test("an upright phone turns after his own way out", async () => {
+  const { exitTurn, keepsTurn, FEET } = await ctl("footing/feet.js");
+  const { escapeYaw } = await load("fp/js/view.js");
+  const phone = { touch: true, aspect: 390 / 844, yaw: 0 };
+  const turn = exitTurn(outOf(), phone);
+  assert.equal(turn.to, escapeYaw(1));
+  assert.equal(turn.rate, 5);
+  assert.equal(exitTurn(outOf({ scramble: { t0: 1.5, dir: -1 }, moveInput: { x: -1, y: 0, manual: true } }), phone).to, escapeYaw(-1));
+  assert.ok(keepsTurn(turn, outOf()), "steering on doesn't cancel it");
+  assert.equal(exitTurn(outOf(), { ...phone, since: 300 }), null, "he just looked himself");
+  assert.ok(exitTurn(outOf(), { ...phone, since: FEET.looked + 1 }));
+  assert.equal(exitTurn(outOf(), { ...phone, aspect: 844 / 390 }), null);
+  assert.equal(exitTurn(outOf(), { ...phone, touch: false }), null);
+  assert.equal(exitTurn(outOf(), { ...phone, yaw: -0.8 }), null, "already looking that way");
+  assert.equal(exitTurn(outOf({ moveInput: { x: 0, y: -1, manual: true } }), phone), null, "straight back");
+  assert.equal(exitTurn(outOf({ escapeDir: 1 }), phone), null);
+
+  const { app, input, clock } = await rig({ lookSource: "touch", touch: true });
+  const s = outOf();
+  input.feet(s, 1 / 60, phone.aspect);
+  assert.equal(app.ease.to, escapeYaw(1));
+  input.steered({ x: 1, y: 0, pace: 1 }, s, false);
+  assert.ok(app.ease);
+  app.ease = null;
+  input.feet(s, 1 / 60, phone.aspect);
+  assert.equal(app.ease, null, "once a snap");
+  input.thumb(20, 0);
+  clock.t += 200;
+  input.feet(outOf(), 1 / 60, phone.aspect);
+  assert.equal(app.ease, null);
+});
+
+test("tied to the view, a push keeps the bearing it began with", async () => {
+  const { app, settings, input } = await rig();
+  const s = snapOf();
+  assert.deepEqual(input.move({ x: 0, y: 1 }, (app.look.yaw = 0.5, s), "keys"), { x: 0, y: 1 }, "downfield by default");
+  settings.set("moveRelative", "view");
+  app.look.yaw = 0;
+  const first = { ...input.move({ x: 0, y: 1 }, s, "keys") };
+  app.look.yaw = 0.8;
+  assert.deepEqual(input.move({ x: 0, y: 1 }, s, "keys"), first);
+  input.move({ x: 0, y: 0 }, s, "keys");
+  assert.ok(input.move({ x: 0, y: 1 }, s, "keys").x < -0.5, "a new push takes the new bearing");
+});
+
+// The page's own sending of steering, against an engine kept to the contract.
+async function sender(s) {
+  const P = await load("fp/js/pocket.js");
+  const r = await rig({ state: s, wasd: {}, wasdSent: false, wasdLastX: 0, wasdLastY: 0 });
+  const sent = [];
+  const stick = { v: { x: 0, y: 0 }, vector: () => stick.v };
+  const sync = fromMain("syncWasdMove", {
+    ...P, app: r.app, input: r.input, stick, refreshAll() {}, guide: { note() {} }, more: { note() {} },
+    command: (st, cmd) => (sent.push({ t: st.t, ...cmd }), (st.moveInput = cmd.x || cmd.y ? { ...cmd } : null), true),
+  });
+  return { ...r, sent, stick, sync: () => sync(s) };
+}
+
+test("RPO: steering held through the mesh is sent so the engine can pull", async () => {
+  const { canPull, canManualMove } = await load("fp/js/pocket.js");
+  const { stickState } = await ctl("stick.js");
+  const rpo = (over = {}) => snapOf({ t: 0.3, drop: { rpo: true, mesh: 0.65, setTime: 0.5 }, free: undefined, steered: undefined, ...over });
+  assert.ok(canPull(rpo()));
+  assert.ok(canPull(rpo({ t: 0.25 })));
+  assert.ok(!canPull(rpo({ t: 0.24 })));
+  assert.ok(!canPull(rpo({ t: 0.65 })));
+  assert.ok(!canPull(rpo({ qbPulled: true })));
+  assert.ok(canPull(rpo({ pullRequested: true })), "held on until the mesh");
+  assert.ok(!canPull(rpo({ drop: { rpo: true, run: true, mesh: 0.6 } })));
+  assert.ok(!canPull(rpo({ drop: { option: true, mesh: 0.8 } })));
+  assert.ok(!canPull(rpo({ phase: "dead" })));
+  assert.ok(!canPull(rpo({ ball: { state: "air" } })));
+  assert.ok(!canPull(rpo({ setup: { scramble: true } })));
+  assert.ok(!canPull(null));
+  assert.ok(!canManualMove(rpo()), "his feet still wait for the mesh");
+  assert.equal(stickState(rpo()), "wait");
+  assert.equal(stickState(rpo({ t: 0.1 })), "wait");
+  assert.equal(stickState(rpo({ setup: { scramble: true } })), "off");
+  assert.equal(stickState(rpo({ drop: { rpo: true, run: true, mesh: 0.6 } })), "off");
+
+  // The contract: steering in the window pulls at the mesh.
+  const play = async (hold) => {
+    const s = rpo({ t: 0 });
+    const page = await sender(s);
+    let pulled = false;
+    for (let i = 0; i < 60; i++) {
+      s.t = i / 60;
+      hold(page, s.t);
+      page.sync();
+      if (s.t < s.drop.mesh) {
+        if (s.t >= 0.25 && s.moveInput && s.moveInput.manual) pulled = true;
+      } else if (!s.qbPulled) {
+        if (!pulled) {
+          s.phase = "yac";
+          break;
+        }
+        s.qbPulled = true;
+      }
+    }
+    return { s, sent: page.sent };
+  };
+  let out = await play((p) => (p.app.wasd.right = true));
+  assert.ok(out.s.qbPulled);
+  assert.equal(out.sent.length, 1, "one command carries through the mesh");
+  assert.ok(out.sent[0].t >= 0.25 && out.sent[0].t < 0.27);
+  assert.ok(!("pace" in out.sent[0]));
+  out = await play((p) => (p.stick.v = { x: 1, y: 0, pace: 0 }));
+  assert.ok(out.s.qbPulled);
+  assert.equal(out.sent[0].pace, 0, "a stick names its pace");
+  out = await play((p) => (p.input.st.drive = { x: 0, y: 1, pace: 1 }));
+  assert.ok(out.s.qbPulled);
+  out = await play((p) => (p.app.wasd.right = p.app.state.t < 0.2));
+  assert.equal(out.sent.length, 0, "let go before the window");
+  assert.equal(out.s.phase, "yac");
+});
+
+test("the line: a charging throw goes just before he crosses", async () => {
+  const { throwBeforeLine, willCross, LINE } = await ctl("footing/line.js");
+  const { wayFor } = await ctl("footing/pace.js");
+  const { input } = await rig();
+  const at = (far, vy = 7.4, mv = { x: 0, y: 1, manual: true }, over = {}) => snapOf({ qb: { x: 26, y: 30 + LINE.cross - far, vx: 0, vy }, moveInput: mv, ...over });
+  assert.ok(!throwBeforeLine(at(1), 1 / 60));
+  assert.ok(throwBeforeLine(at(0.35), 1 / 60));
+  assert.ok(throwBeforeLine(at(0.8), 0.1), "a slow frame lets go sooner");
+  assert.ok(!throwBeforeLine(at(0.1, 0), 1 / 60));
+  assert.ok(!throwBeforeLine(at(0.1, 7, undefined, { throwQueue: {} }), 1 / 60));
+  assert.ok(!throwBeforeLine(at(0.1, 7, undefined, { tucked: 1 }), 1 / 60));
+  assert.ok(!throwBeforeLine(at(0.1, 7, undefined, { free: undefined }), 1 / 60));
+  assert.ok(!throwBeforeLine(at(0.1, 7, undefined, { setup: { scramble: true } }), 1 / 60));
+  assert.ok(willCross({ x: 0.707, y: 0.707, manual: true }));
+  assert.ok(willCross({ x: 0, y: 1, manual: true, pace: 0.5 }));
+  assert.ok(!willCross(null), "coasting stays behind");
+  assert.ok(!willCross({ x: 0.92, y: 0.38, manual: true, pace: 1 }), "a shallow angle stays behind");
+  assert.ok(!willCross({ x: 0, y: 1, manual: true, pace: 0.25 }), "a light push stays behind");
+  assert.ok(!throwBeforeLine(at(0.4, 3.3, { x: 0, y: 1, manual: true, pace: 0 }), 0.1));
+  assert.ok(!throwBeforeLine(at(0.2, 4, null), 1 / 60));
+  assert.ok(willCross({ ...wayFor(Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)), manual: true, pace: 1 }), "exactly 30° crosses");
+  assert.ok(!input.feet(at(0.2), 1 / 60, 1.7, false), "only a charging throw");
+  assert.ok(input.feet(at(0.2), 1 / 60, 1.7, true));
+  assert.match(mainSrc(), /if \(input\.feet\(s, [^;]*!!holdThrow && !holdThrow\.fired\)\) throwTo\(holdThrow\.id, "bullet"\);/);
+
+  // Run at the line at any frame rate: it always goes in time.
+  for (const fps of [10, 20, 30, 60, 144]) {
+    for (const vy of [3.4, 5.2, 7.4]) {
+      const s = at(5 + fps / 100, vy);
+      let went = false;
+      for (let i = 0; i < 1000 && !went; i++) {
+        went = throwBeforeLine(s, 1 / fps);
+        if (!went) s.qb.y += vy / fps;
+        assert.ok(s.qb.y <= s.los + LINE.cross, `${fps} fps at ${vy}`);
+      }
+      assert.ok(went);
+    }
+  }
+});
+
+test("the line: a late throw input doesn't slide and says so once", async () => {
+  const { justCrossed, PAST_LINE } = await ctl("footing/line.js");
+  const { pocketMoves } = await load("fp/js/pocket.js");
+  const { input } = await rig();
+  const s = snapOf({ qbRunner: true, crossedAt: 2, t: 2.1, qb: { x: 26, y: 31, vx: 0, vy: 7 } });
+  assert.ok(justCrossed(s));
+  const said = [];
+  const slid = [];
+  const lateThrow = fromMain("lateThrow", { input, showBark: (t) => said.push(t) });
+  const tapField = fromMain("tapField", { app: { state: s, pocket: { mode: "play" } }, situationHold: () => null, pocketMoves, lateThrow, pocketMove: (m) => slid.push(m) });
+  tapField();
+  tapField();
+  assert.deepEqual(slid, []);
+  assert.deepEqual(said, [PAST_LINE]);
+  assert.equal(PAST_LINE, "Past the line");
+  s.t = 2.41;
+  assert.ok(!justCrossed(s));
+  tapField("X");
+  assert.deepEqual(slid, [], "a tap begun before he crossed never slides");
+  tapField();
+  assert.deepEqual(slid, ["slide"]);
+
+  const crossed = (over) => snapOf({ qbRunner: true, crossedAt: 2, t: 2.1, ...over });
+  assert.ok(!justCrossed(crossed({ free: undefined })), "nobody steered");
+  assert.ok(!justCrossed(crossed({ tucked: 1.5 })), "tucked on purpose");
+  assert.ok(!justCrossed(crossed({ optionKeep: true })));
+  assert.ok(!justCrossed(crossed({ setup: { scramble: true } })));
+
+  const src = mainSrc();
+  assert.equal((src.match(/if \(pocketMoves\(s\)\.slide && lateThrow\(s[^)]*\)\) return;\s*if \(pocketMoves\(s\)\.slide\) return pocketMove\("slide"\);/g) || []).length, 3, "Space, click and field tap");
+  assert.match(src, /btn\("Slide", null, \(\) => pocketMove\("slide"\), "primary"\)/, "the button slides at once");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/gamepad/index.js"), "utf8"), /b === "down" && freeOn\(s\) \? host\.pocketMove\("slide"\) : tap\("Space"\)/);
+});
+
+test("the line: a quiet cue as he closes on it", async () => {
+  const { lineAhead, createCue, LINE_AHEAD } = await ctl("footing/line.js");
+  const { liftOver } = await ctl("footing/index.js");
+  const at = (far, vy = 6, over = {}) => snapOf({ qb: { x: 26, y: 30 - far, vx: 0, vy }, ...over });
+  assert.equal(LINE_AHEAD, "Line ahead");
+  assert.equal(lineAhead(at(4.5)), 0);
+  assert.ok(lineAhead(at(3.9)) > 0 && lineAhead(at(3.9)) < 0.3);
+  assert.ok(lineAhead(at(2.5)) > lineAhead(at(3.5)));
+  assert.equal(lineAhead(at(1)), 1);
+  assert.equal(lineAhead(at(2, 1.9)), 0);
+  assert.equal(lineAhead(at(2, -4)), 0);
+  assert.equal(lineAhead(at(2, 6, { free: undefined })), 0, "only after steering");
+  assert.equal(lineAhead(at(2, 6, { qbRunner: true })), 0);
+  assert.equal(lineAhead(at(2, 6, { throwQueue: {} })), 0);
+  const cue = createCue();
+  const first = cue.step(at(1), 1 / 60);
+  assert.ok(first > 0 && first < 1);
+  for (let i = 0; i < 10; i++) cue.step(at(1), 1 / 60);
+  assert.equal(cue.step(at(1), 1 / 60), 1);
+  for (let i = 0; i < 10; i++) cue.step(at(1, 0), 1 / 60);
+  assert.equal(cue.step(at(1, 0), 1 / 60), 0);
+  const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  assert.equal(liftOver([box(1100, 660, 160, 40)], 1280, 720), 14);
+  assert.equal(liftOver([box(150, 780, 160, 44)], 390, 844), 74, "over the buttons under it");
 });

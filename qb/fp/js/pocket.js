@@ -62,16 +62,42 @@ export function tickPocket(p, dtReal) {
   return true;
 }
 
+// Whose way out of the pocket it was, by snap. An assisted escape or run
+// called for before he left makes the exit the assist's, unless he steers
+// himself again first.
+const exits = new WeakMap();
+
+// An assisted escape or run was taken (`helped`), or he steers himself.
+export function noteFeet(s, helped) {
+  if (!freeOn(s) || s.scramble) return;
+  const e = exits.get(s);
+  if (e) e.helped = helped;
+  else if (helped) exits.set(s, { helped, own: null });
+}
+
+// Whether he left the pocket under his own steering. From there the
+// scramble button tucks the ball.
+export function ownExit(s) {
+  if (!freeOn(s) || !s.free || !s.free.left || !s.scramble) return false;
+  const e = exits.get(s);
+  if (e && e.own !== null) return e.own;
+  const own = !(e && e.helped) && !s.escapeDir && !s.tucked && !s.optionKeep && !(s.scramble.t0 < s.free.since);
+  exits.set(s, { helped: false, own });
+  return own;
+}
+
 // What he can do with his feet right now, for the HUD and the keys. The
 // engine has the last word (its commands return false when a move is off).
 export function pocketMoves(s) {
   const none = { climb: false, escape: false, run: false, plant: false, slide: false };
   if (!s || s.phase !== "live" || s.ball.state !== "held" || !s.setup.scramble) return none;
   // A runner he has steered can slide behind the line too, once he has crossed it.
+  const own = !!s.free && ownExit(s);
   if (s.qbRunner) return { ...none, slide: s.qb.y > s.los || (!!s.steered && s.crossedAt !== undefined) };
   const ready = s.t >= s.drop.setTime * 0.6 && !s.blind && !s.drop.option && !s.drop.run && !(s.drop.rpo && s.t < s.drop.mesh);
   if (!ready) return none;
   if (s.tucked) return none;
+  if (own) return { ...none, run: true };
   const out = !!(s.scramble || s.escapeDir);
   const booting = !!(s.drop.boot && !s.scramble && !s.bootPlanted && s.t < s.drop.setTime + 1.8);
   return {
@@ -95,6 +121,16 @@ export function canManualMove(s) {
   if (s.drop.option) return !!s.optionKeep;
   if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) return false;
   return s.t >= (s.drop.setTime || 0) * 0.6 && !s.blind;
+}
+
+export const PULL_FROM = 0.25; // seconds after the snap from which steering pulls on an RPO
+
+// Whether steering held now pulls the ball from an RPO's mesh. The engine
+// does the pulling; his feet are his after the mesh.
+export function canPull(s) {
+  if (!freeOn(s) || s.phase !== "live" || !s.ball || s.ball.state !== "held") return false;
+  const d = s.drop;
+  return !!d && !!d.rpo && !d.run && !s.qbPulled && s.t >= PULL_FROM && s.t < d.mesh;
 }
 
 // A WASD key going down. Only a fresh press counts: the repeats of a key held

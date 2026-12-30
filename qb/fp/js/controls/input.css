@@ -150,12 +150,25 @@
   pointer-events: none;
 }
 
-/* Where he may scramble freely. A light push steps in the pocket: the knob
-   stays pale and the rim is faint. A firm push, out over the dashed ring,
-   runs: both light up. */
+/* Where he may scramble freely the stick has two gears. Inside the ring a
+   push steps: knob and rim stay pale. Out over the ring he runs: both take
+   the accent and the rim thickens. */
+.fp-stick.free {
+  --stick: 120px;
+  --knob: 36px;
+  --arc: 2px;
+}
+
 .fp-stick.free .fp-stick-base::before {
-  inset: 22%;
-  border-style: dashed;
+  inset: var(--stick-ring, 26%);
+  box-sizing: border-box;
+  border: 1.5px dashed rgba(255, 255, 255, 0.55);
+}
+
+.fp-stick.free .fp-stick-arc {
+  background: conic-gradient(from -40deg, var(--ds-text, #f5f6f8) 0 80deg, transparent 80deg);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - var(--arc) - 0.5px), #000 calc(100% - var(--arc)));
+  mask: radial-gradient(closest-side, transparent calc(100% - var(--arc) - 0.5px), #000 calc(100% - var(--arc)));
 }
 
 .fp-stick.free.held:not(.firm) i {
@@ -168,8 +181,12 @@
   opacity: 1;
 }
 
-.fp-stick.free.going:not(.firm) .fp-stick-arc {
-  opacity: calc(0.3 + 0.4 * var(--stick-pace, 0));
+.fp-stick.free.firm {
+  --arc: 5px;
+}
+
+.fp-stick.free.firm .fp-stick-arc {
+  background: conic-gradient(from -40deg, var(--ds-accent, #ffc83d) 0 80deg, transparent 80deg);
 }
 
 .fp-stick.free.firm .fp-stick-base {
@@ -177,8 +194,18 @@
 }
 
 .fp-stick.free.firm .fp-stick-base::before {
+  border-style: solid;
   border-color: var(--ds-accent, #ffc83d);
-  opacity: 0.6;
+}
+
+.fp-stick.free.firm i::after {
+  inset: 24%;
+  background: var(--ds-accent-ink, #17110a);
+}
+
+/* As a runner every push runs. */
+.fp-stick.free.runner .fp-stick-base::before {
+  display: none;
 }
 
 /* Sideways it sits beside the camera button, under the tags. */
@@ -188,6 +215,11 @@
     --knob: 38px;
     left: calc(max(var(--ds-space-3, 12px), env(safe-area-inset-left)) + 70px);
     bottom: calc(var(--edge, 12px) + max(0px, env(safe-area-inset-bottom) - 12px) - 10px);
+  }
+
+  .fp-stick.free {
+    --stick: 100px;
+    --knob: 30px;
   }
 }
 

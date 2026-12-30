@@ -4,8 +4,10 @@ import { AIM, GUARD, pickTarget, centeredTarget, cycleOrder, cycleTarget, yawToS
 import { LOOK, steerMouse, edgeTurn, steerThumb, steerKeys, restLook } from "./look.js";
 import { keepEarly, earlyNow, turnMove } from "./moves.js";
 import { LOB_HOLD } from "./settings.js";
-import { keepPace } from "./footing/pace.js";
-import { createTaps, keepsTurn, steerNote } from "./footing/feet.js";
+import { keepPace, runnerPace } from "./footing/pace.js";
+import { createTaps, createBearing, keepsTurn, exitTurn, steerNote, takesSteer } from "./footing/feet.js";
+import { justCrossed, throwBeforeLine, PAST_LINE } from "./footing/line.js";
+import { noteFeet } from "../pocket.js";
 import { freeOn } from "../../../js/sim/free-scramble.js";
 import { LOOK_LIMIT, clamp, anchorMouseLook, eligible, halfAcross } from "../view.js";
 
@@ -18,6 +20,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
   const guard = createGuard();
   const ramp = { t: 0, way: 0 };
   const taps = createTaps();
+  const bearing = createBearing();
   const st = {
     x: null, // the pointer in the picture's pixels
     y: null,
@@ -38,6 +41,9 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     drive: null, // a movement vector from another device
     from: "", // what moved him last: "keys", "stick" or "drive"
     asking: false, // steering is held, whether or not his feet are free yet
+    looked: -Infinity, // when the player last turned his head
+    left: null, // the snap on which he has been seen out of the pocket
+    warned: null, // the snap on which a late throw was answered
   };
   // Hooks of the further parts (host.js), once the page has attached them.
   const ask = (k, ...a) => (api.hooks && api.hooks.has(k) ? api.hooks.first(k, ...a) : undefined);
@@ -68,8 +74,9 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     reset() {
-      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null, from: "", asking: false });
+      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null, from: "", asking: false, looked: -Infinity, left: null, warned: null });
       taps.clear();
+      bearing.clear();
       ramp.t = 0;
     },
 
@@ -299,6 +306,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
     // Steering by hand gives the pick back to the view.
     letGo() {
+      st.looked = now();
       if (!st.cycled) return;
       const f = st.cycledFrom;
       if (app.lookSource === "mouse" && f && st.x !== null && !leftSpot(st.x, st.y)) return;
@@ -311,7 +319,12 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       if (out === st.drive) from = "drive";
       st.from = from;
       st.asking = !!(out.x || out.y);
-      if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) out = turnMove(out, app.look.yaw);
+      if (out.pace !== undefined && freeOn(s)) out = runnerPace(out, s);
+      if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) {
+        // (A bearing is only kept once his feet take it.)
+        const yaw = freeOn(s) && takesSteer(s) ? bearing.yaw(out, app.look.yaw) : app.look.yaw;
+        out = turnMove(out, yaw);
+      }
       return has("move") ? pass("move", out, s, from) : keepPace(out);
     },
     // A fresh press of a movement key, and the keys' vector with any tap
@@ -324,10 +337,37 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       const free = freeOn(s);
       const tied = values.moveRelative === "view" && view.mode === "helmet";
       if (!keepsTurn(app.ease, s, { picked: !!st.cycled, tied })) app.ease = null; // on his own feet now
-      if (!free || !began) return null;
+      if (!free) return null;
+      noteFeet(s, false);
+      if (!began) return null;
       // Setting off himself after an early press for the choice: the later wish wins.
       if (st.early && st.early.kind === "scramble" && st.early.of === s && !st.early.moving) st.early = null;
-      return steerNote(v, st.from, app.inputDevice || (app.touch ? "touch" : "desktop"), !s.steered);
+      return steerNote(v, st.from, app.inputDevice || (app.touch ? "touch" : "desktop"), !s.steered && !s.free);
+    },
+    // An assisted move was taken.
+    helped(move, s) {
+      if (move === "left" || move === "right" || move === "run") noteFeet(s, true);
+    },
+    // Each frame before he moves: the turn after his own way out, and
+    // whether a throw being charged has to go before the line.
+    feet(s, dt, aspect, charging = false) {
+      if (!freeOn(s) || s.phase !== "live") return false;
+      if (s.scramble && st.left !== s) {
+        st.left = s;
+        const helmet = view.mode === "helmet";
+        const turn = helmet && exitTurn(s, { touch: app.lookSource === "touch", aspect, yaw: app.look.yaw, since: now() - st.looked, tied: values.moveRelative === "view", picked: !!st.cycled });
+        if (turn) app.ease = turn;
+      }
+      return charging && throwBeforeLine(s, dt);
+    },
+    // A throw input where it would slide him. "" slides; otherwise it is
+    // dropped, with the words to show the first time. `begun`: the press
+    // came down before he crossed.
+    lateThrow(s, begun = false) {
+      if (!justCrossed(s) && !(begun && freeOn(s) && s.free && s.qbRunner && !s.tucked && !s.optionKeep)) return "";
+      if (st.warned === s) return "drop";
+      st.warned = s;
+      return PAST_LINE;
     },
     // The key that picked in the choice does nothing more by itself. A second
     // key across it, pressed with it, makes the pair a diagonal.
@@ -344,6 +384,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       if (dir !== null) taps.lift(dir, app.state);
       if (dir === null) {
         taps.clear();
+        bearing.clear();
         st.drive = null;
         st.asking = false;
         if (has("release")) api.hooks.all("release");

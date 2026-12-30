@@ -20,16 +20,6 @@ export function rushSide(s) {
   return Math.abs(x) < 0.35 ? 0 : x < 0 ? -1 : 1;
 }
 
-// The words of the choice that depend on where he is. Out of the pocket on
-// his own feet, there is no pocket left to step up in or stay in.
-export function choiceWords(s, can) {
-  const out = !!(s && s.free && s.scramble);
-  return {
-    climb: can.climb ? MOVES.climb.hint : out ? "Out of pocket" : "No room",
-    cancel: out ? "Close" : "Stay in the pocket",
-  };
-}
-
 // placer: see live-kit.js.
 export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, app }) {
   const { layout, scale, edge, fixed, topOf, arrange } = placer;
@@ -146,9 +136,7 @@ export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, 
     }
     mode.textContent = pocket.slow ? "Slow motion" : "";
     mode.hidden = !pocket.slow;
-    const words = choiceWords(s, can);
-    moves.climb.hint.textContent = words.climb;
-    if (cancelBtn.getAttribute("aria-label") !== words.cancel) cancelBtn.setAttribute("aria-label", words.cancel);
+    moves.climb.hint.textContent = can.climb ? MOVES.climb.hint : "No room";
     for (const id of ["left", "right"]) {
       const hot = can.escape && moves[id].b.dataset.hot === "1";
       moves[id].b.classList.toggle("hot", hot);
