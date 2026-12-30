@@ -81,6 +81,36 @@ def weights_from(prims, P, k=8):
     dist, nn = cKDTree(Q).query(P, k=k); w = 1 / (dist + 0.01) ** 2; w /= w.sum(1, keepdims=True)
     return (D[nn] * w[..., None]).sum(1)
 
+def morphs_from(prims, P, k=8):
+    """Morph deltas at points P taken from the nearest points of other primitives."""
+    Q = np.concatenate([p['P'] for p in prims]); dist, nn = cKDTree(Q).query(P, k=k)
+    w = 1 / (dist + 0.01) ** 2; w /= w.sum(1, keepdims=True); out = {}
+    for name in sorted({n for p in prims for n in p['morphs']}):
+        X = np.concatenate([p['morphs'][name][0] if name in p['morphs'] else np.zeros_like(p['P']) for p in prims])
+        out[name] = ((X[nn] * w[..., None]).sum(1), None)
+    return out
+
+def bake(prims, vals, w, h):
+    """Rasterizes per-vertex values (one (n, c) array per primitive) into UV space.
+    Returns the filled (h, w, c) map and the covered mask."""
+    c = np.asarray(vals[0]).reshape(len(vals[0]), -1).shape[1]
+    out = np.zeros((h, w, c), np.float32); m = np.zeros((h, w), bool)
+    for p, v in zip(prims, vals):
+        v = np.asarray(v, np.float32).reshape(len(p['P']), c); U = p['UV'] * [w, h] - 0.5
+        for t in p['I']:
+            (ax, ay), (bx, by), (cx, cy) = U[t]
+            x0, x1 = max(int(np.floor(min(ax, bx, cx))), 0), min(int(np.ceil(max(ax, bx, cx))), w - 1)
+            y0, y1 = max(int(np.floor(min(ay, by, cy))), 0), min(int(np.ceil(max(ay, by, cy))), h - 1)
+            d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if x1 < x0 or y1 < y0 or abs(d) < 1e-9: continue
+            X, Y = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+            l0 = ((by - cy) * (X - cx) + (cx - bx) * (Y - cy)) / d; l1 = ((cy - ay) * (X - cx) + (ax - cx) * (Y - cy)) / d; l2 = 1 - l0 - l1
+            e = -0.6 / max(np.sqrt(abs(d)), 1)
+            on = (l0 >= e) & (l1 >= e) & (l2 >= e)
+            L = np.stack([l0[on], l1[on], l2[on]], 1).clip(0, 1); L /= L.sum(1, keepdims=True) + 1e-9
+            out[Y[on], X[on]] = L @ v[t]; m[Y[on], X[on]] = True
+    return dilate(out, m), m
+
 def prep(p):
     p['P'] = np.asarray(p['P'], np.float64); p['N'] = np.asarray(p['N'], np.float64)
     if p.get('UV') is None: p['UV'] = np.zeros((len(p['P']), 2)); p['nouv'] = True
@@ -699,6 +729,7 @@ class Pack:
                 a = np.concatenate(l).ravel() if l else np.zeros(0, int); idx.append(a); rec += [ni, len(a)]; ni += len(a)
             pieces[name] = dict(r=rec, m=sorted({int(x) for q in qs for x in np.unique(q['mat'])}),
                                 d=sorted({k for q in qs for k, (a, _) in q['morphs'].items() if k in DRV and np.abs(a).max() > 2e-4}))
+            if any(q.get('sways') for q in qs): pieces[name]['sway'] = 1
         C = {k: np.concatenate(v) for k, v in V.items()}
         idx = np.concatenate(idx).astype(np.uint32)
         M = np.concatenate(morph) if morph else np.zeros((1, 8), np.float32)

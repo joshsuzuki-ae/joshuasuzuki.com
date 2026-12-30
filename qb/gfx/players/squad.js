@@ -125,7 +125,7 @@ export function createPackedSquad({ light, theme, data }) {
   const men = new Map(), drawn = { near: 0 };
   let level = 0, ball = null;
   const picks = hooked("pick");
-  const ctx = { head, pack, maps: pack.maps, theme, light, wx, group, mats, kits, cold, D, at: mats.at, pal, men, touch: () => (palette.needsUpdate = true), data: (me, i) => (me.row * width + i) * 4, level: () => level };
+  const ctx = { head, pack, maps: pack.maps, theme, light, wx, group, mats, kits, cold, D, at: mats.at, pal, men, touch: () => (palette.needsUpdate = true), data: (me, i) => (me.row * width + i) * 4, level: () => level, ball: () => ball };
   const parts = hooked("squad").map((p) => p.squad(ctx) || {});
   const each = (k, ...a) => { for (const p of parts) if (p[k]) p[k](...a); };
 
@@ -143,7 +143,7 @@ export function createPackedSquad({ light, theme, data }) {
     const L = lookOf(head, p, uni, { build: man.build, cold: cold || !!man.it.cold, colors: kits[p.side] || kits.O, others });
     const body = head.bodies[L.body];
     const used = new Set(), has = new Set();
-    for (const k of new Set([...L.pieces, ...L.pieces.map((k) => swap(head, k, INSIDE))])) { for (const m of head.pieces[k].m) used.add(m); for (const d of head.pieces[k].d) has.add(d); }
+    for (const k of new Set([...L.pieces, ...[FULL, MID, FAR, INSIDE].flatMap((l) => L.pieces.map((k) => swap(head, k, l)))])) { for (const m of head.pieces[k].m) used.add(m); for (const d of head.pieces[k].d) has.add(d); }
     pal.fill(0, row * width * 4, (row + 1) * width * 4);
     paint(head, L, used, pal, row * width * 4);
     palette.needsUpdate = true;
@@ -184,7 +184,7 @@ export function createPackedSquad({ light, theme, data }) {
       look: L, row, main, cast, visor, attr, ranges, u, seen: -1, of: null,
       bends: ["hip_l", "hip_r", "knee_l", "knee_r", "arm_l", "arm_r"].some((k) => has.has(k)),
       grip: gripsOf(head, L.pieces), has, dt: 0, snap: false, moved: false,
-      sways: L.worn.some((n) => /^(towel|hair)/.test(n)), towel: (L.worn.find((n) => n.startsWith("towel_")) || "").slice(6), trail: [0, 0, 0], swing: L.phase,
+      sways: L.worn.some((n) => /^(towel|hair)/.test(n)) || L.pieces.some((k) => head.pieces[k].sway), towel: (L.worn.find((n) => n.startsWith("towel_")) || "").slice(6), trail: [0, 0, 0], swing: L.phase,
     };
     // The ball is placed after the players, so a holder's fingers wait
     // until he is drawn.

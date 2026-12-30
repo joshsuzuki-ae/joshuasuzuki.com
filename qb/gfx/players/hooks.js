@@ -35,7 +35,8 @@
 //                 show(me, lod), drop(me), update(list), quality(level) }
 //     c is { head, pack, maps, theme, light, wx, group, mats, kits, cold,
 //            D (driver indices), at, men, pal, data(me, i) -> offset in
-//            c.pal of texel i, touch() after writing pal, level() }.
+//            c.pal of texel i, touch() after writing pal, level(), ball() }.
+//     In tests c.theme may be null and image maps may be missing.
 //     me is squad.js's record: look, u (uniforms), bones, main, has, ...
 import { PIECES } from "./pieces/index.js";
 import { FINISH } from "./util.js";
