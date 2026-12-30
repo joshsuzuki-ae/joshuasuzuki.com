@@ -2,13 +2,17 @@
 // and the seconds it may run on past the end of the tape while the hit or
 // the catch plays out. fp-replay.js calls these in order.
 import { castOf, driftOf, fallOf, SPAN } from "./fp-after-drift.js";
-import { BODY, lerp, smooth, blocked, postBlocks } from "./geom.js";
+import { BODY, clamp, lerp, smooth, postBlocks } from "./geom.js";
 
 export const TAIL = 1.2; // seconds shown past the whistle
 export const CHEER = 1.6; // and past a touchdown or a takeaway
 const BRAKE = 0.7; // seconds a shot that ends with the tape takes to stop
 const REST = 0.4; // seconds past the tail the picture may stay
 const OPENS = 0.6; // seconds before the whistle that room starts to open
+// When the view of the ending is judged, as shares of the tail, and how
+// much each counts: most once the camera rests on it.
+const WATCHED = [[0.3, 0.6], [0.55, 1], [0.8, 1.3], [1.05, 1.5]];
+const HIDDEN = 2.2; // what a view wholly blocked costs a candidate
 const KINDS = ["complete", "sack", "scramble", "run", "int", "fumble"];
 
 // What afterOptions() was given, by the tape's first frame.
@@ -184,29 +188,57 @@ export function endBeat(beat, tape, A, kit, { calm, tail }) {
   return beat;
 }
 
+// How much of a point others on their feet hide from the eye `e`, 0 to 1.
+// Wider than a man, as where bystanders stop is only roughly known.
+function hidden(e, x, y, z, others) {
+  const dx = x - e.x, dy = y - e.y, len = Math.hypot(dx, dy) || 1;
+  let c = 0;
+  for (const o of others) {
+    const ox = o.x - e.x, oy = o.y - e.y, along = (ox * dx + oy * dy) / len;
+    if (along <= 0.5 || along > len - 0.3) continue;
+    const k = len / along, off = (Math.abs(ox * dy - oy * dx) / len) * k;
+    if (off >= 1.3) continue;
+    const over = e.z + (2 - e.z) * k - z;
+    c = Math.max(c, (1 - smooth((off - 0.3) / 1)) * clamp((over + 0.1) / 0.8, 0, 1));
+  }
+  return c;
+}
+
+// The moments of the ending a candidate is judged at.
+function watched(E, tail) {
+  const D = E.read(), skip = new Set(E.ids), all = 1 + 0.5 * (E.ids.length - 1);
+  return WATCHED.map(([share, w]) => {
+    const at = Math.min(E.rest, share * tail), pts = [];
+    E.ids.forEach((id, j) => {
+      const b = D.at(id, at), k = (j ? 0.5 : 1) / (3 * all);
+      for (let i = 0; i < 3; i++) pts.push([b.pts[i][0], b.pts[i][1], i < 2 ? Math.max(0.3, b.pts[i][2]) : D.fell(id) ? 0.3 : 0.6, k]);
+    });
+    return { at, w, q: D.at(E.ids[0], at), others: D.all(at).filter((o) => !skip.has(o.id) && !o.down), pts };
+  });
+}
+
 // Added to the score of a candidate for the last shot.
 export function endLean(shot, beat, tape) {
   const E = endings.get(beat) || endings.get(tape);
   if (!E || !E.settle || !(beat.tail > 0)) return 0;
   E.settle();
-  const D = E.read(), clock = brake(shot.dur, Math.min(beat.tail, E.brake)), u0 = Math.max(0, shot.dur - beat.tail);
-  const skip = new Set(E.ids), e = {}, M = 4;
-  let cost = 0;
-  for (let m = 1; m <= M; m++) {
-    const t = (E.rest * m) / M;
-    shot.poseAt(clock ? clock(Math.min(shot.dur, u0 + t)) : shot.dur, e);
-    const all = D.all(t), q = D.at(E.ids[0], t), far = Math.hypot(q.x - e.x, q.y - e.y);
+  const clock = brake(shot.dur, Math.min(beat.tail, E.brake)), u0 = Math.max(0, shot.dur - beat.tail), e = {};
+  E.watched ||= watched(E, beat.tail);
+  let cost = 0, sum = 0;
+  for (const { at, w, q, others, pts } of E.watched) {
+    shot.poseAt(clock ? clock(Math.min(shot.dur, u0 + at)) : shot.dur, e);
+    const far = Math.hypot(q.x - e.x, q.y - e.y);
     let hid = 0;
-    for (let i = 0; i < 3; i++) { const p = q.pts[i]; if (blocked(e.x, e.y, e.z, p[0], p[1], Math.max(0.3, p[2]), all, q.id, 1, skip)) hid += 1 / 3; }
-    cost += (1.6 * hid) / M;
-    if (postBlocks(e.x, e.y, e.z, q.x, q.y, q.pts[1][2])) cost += 2 / M;
-    if (e.z < 6) for (const o of all) {
-      if (skip.has(o.id)) continue;
+    for (const p of pts) hid += p[3] * hidden(e, p[0], p[1], p[2], others);
+    sum += w;
+    cost += w * HIDDEN * clamp((hid - 0.1) / 0.7, 0, 1);
+    if (postBlocks(e.x, e.y, e.z, q.x, q.y, q.pts[1][2])) cost += w * 2;
+    if (e.z < 6) for (const o of others) {
       const d = Math.hypot(o.x - e.x, o.y - e.y);
-      if (d < 3 || (d < far * 0.5 && blocked(e.x, e.y, e.z, q.x, q.y, 1, [o], null))) { cost += 0.8 / M; break; }
+      if (d < 3 || (d < far * 0.5 && hidden(e, q.x, q.y, 1, [o]) > 0.5)) { cost += w * 0.8; break; }
     }
   }
-  return -cost;
+  return -cost / sum;
 }
 
 // A clock that slows to a stop over the last `over` seconds before `dur`.

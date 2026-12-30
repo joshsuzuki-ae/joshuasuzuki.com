@@ -113,26 +113,6 @@ export function driftOf(s, f, { fall = null, home = "O", cast = castOf(s, f) } =
   const after = createAfter(), down = (id) => fallers.has(id);
   const near = (p) => p.id === mate || Math.hypot(p.x - mid.x, p.y - mid.y) < NEAR;
   const close = all.map(near);
-  let run = e;
-  for (let i = 0; i <= N; i++) {
-    const t = i / HZ;
-    after.update(run, { deadFor: t, dt: 1 / HZ, replay: false, fallers, down, scale: 1, shoved: shoveEase(e, t) || [], home });
-    // Everyone is given his part; only those near by are walked through it.
-    if (!i) run = { ...e, offense: e.offense.filter(near), defense: e.defense.filter(near) };
-    const lunge = tackleEase(e, fallers, t);
-    for (let j = 0; j < n; j++) {
-      const p = all[j], c = (i * n + j) * 2;
-      if (close[j]) {
-        const a = after.get(p.id);
-        if (a) { D[c] = a.dx; D[c + 1] = a.dy; }
-        if (lunge && lunge.id === p.id) { D[c] += lunge.dx; D[c + 1] += lunge.dy; }
-      } else {
-        const v = Math.hypot(p.vx, p.vy);
-        if (v > 0.2) { const u = Math.min(t, v / SLOWS), k = u - (SLOWS * u * u) / (2 * v); D[c] = p.vx * k; D[c + 1] = p.vy * k; }
-      }
-    }
-  }
-
   // How each man without recorded contact goes down.
   const lies = all.map((p) => {
     if (!fallers.has(p.id) || known.has(p.id)) return null;
@@ -170,6 +150,33 @@ export function driftOf(s, f, { fall = null, home = "O", cast = castOf(s, f) } =
     }
     return Object.assign(r, { id, f: p.facing, vx: 0, vy: 0 });
   };
+  // Those on their feet go round the men on the ground, as in driver.js.
+  const fallen = all.map((_, j) => j).filter((j) => lies[j] || known.has(all[j].id)), lying = [];
+  let run = e;
+  for (let i = 0; i <= N; i++) {
+    const t = i / HZ;
+    after.update(run, { deadFor: t, dt: 1 / HZ, replay: false, fallers, down, bodies: lying, scale: 1, shoved: shoveEase(e, t) || [], home });
+    // Everyone is given his part; only those near by are walked through it.
+    if (!i) run = { ...e, offense: e.offense.filter(near), defense: e.defense.filter(near) };
+    const lunge = tackleEase(e, fallers, t);
+    for (let j = 0; j < n; j++) {
+      const p = all[j], c = (i * n + j) * 2;
+      if (close[j]) {
+        const a = after.get(p.id);
+        if (a) { D[c] = a.dx; D[c + 1] = a.dy; }
+        if (lunge && lunge.id === p.id) { D[c] += lunge.dx; D[c + 1] += lunge.dy; }
+      } else {
+        const v = Math.hypot(p.vx, p.vy);
+        if (v > 0.2) { const u = Math.min(t, v / SLOWS), k = u - (SLOWS * u * u) / (2 * v); D[c] = p.vx * k; D[c + 1] = p.vy * k; }
+      }
+    }
+    lying.length = 0;
+    for (const j of fallen) {
+      const { pts } = body(j, t), [h, m, f1, f2 = f1] = pts;
+      if (!lies[j] && m[2] > 0.8 && h[2] > 1.3) continue;
+      lying.push(h[0], h[1], m[0], m[1], (f1[0] + f2[0]) / 2, (f1[1] + f2[1]) / 2);
+    }
+  }
   // Kept on the grid they were worked out on.
   const rows = new Array((N + 1) * n), everyone = [];
   const one = (i, j) => (rows[i * n + j] ||= body(j, i / HZ));
