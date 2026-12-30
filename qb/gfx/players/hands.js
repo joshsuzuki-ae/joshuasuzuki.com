@@ -509,7 +509,8 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     // settling is searched for afresh once the ball has come to rest
     // somewhere else in the hand.
     const held = H.fitted && !snap;
-    const anew = eyes && held && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
+    // An authored grip moves on purpose, so its fingers follow along.
+    const anew = eyes && held && !grip && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
     const keep = held && moved < 6 && !anew && !H.relaid;
     if (!keep || moved > 0.08 || H.stale) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
