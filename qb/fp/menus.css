@@ -59,8 +59,6 @@
 }
 .qm:not([data-drawn]) .qm-shade { background-color: var(--ds-bg); }
 .qm[data-top="home"] .qm-shade { opacity: 0; }
-/* (The start menu's dark surround goes at once, so the shade takes its place at once.) */
-.qm[data-kind="home"]:not([data-top="home"]) .qm-shade { transition: none; }
 .qm[data-top="pause"] .qm-shade { background: radial-gradient(80% 80% at 50% 50%, rgba(6, 7, 10, 0.5), rgba(6, 7, 10, 0.86)); }
 .qm[data-kind="final"][data-top^="final"] .qm-shade {
   background:
