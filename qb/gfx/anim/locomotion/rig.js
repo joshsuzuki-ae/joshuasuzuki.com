@@ -1,6 +1,6 @@
 // The 28-bone skeleton of the characters drop. Rig space: yards, +Y up,
 // +Z forward, +X to the player's left. The rest pose has identity rotations.
-import { qmul, qinvmul, qrot, qfromto } from "./math.js";
+import { qmul, qinvmul, qrot, qrotV, qfromtoV } from "./math.js";
 import { hypot3 } from "./hypot.js";
 
 export const BONES = ["root", "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
@@ -79,13 +79,24 @@ export function forwardLegs(rig, pose, fk) {
 export { chain as forwardBone };
 
 const t1 = new Float64Array(4), t2 = new Float64Array(4), foot = new Float64Array(4), tv = new Float64Array(3);
+const legIn = new Float64Array(4), old = new Float64Array(3), now = new Float64Array(3), to = new Float64Array(3);
 
 // Two-bone IK that moves the ankle of `leg` to (tx, ty, tz), keeps the
 // bend plane of the animated pose (turning it by `twist` radians about Y)
 // and keeps the foot's orientation `fq` (defaults to the current one).
 // With `bend` [x, y, z, w] the knee bends toward that rig-space point by w.
 export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, bend = null) {
-  const { th, ca, ft, ba, l1, l2 } = leg, gp = fk.gp, gq = fk.gq;
+  legIn[0] = tx; legIn[1] = ty; legIn[2] = tz; legIn[3] = twist || 0;
+  solveNow(rig, pose, fk, leg, fq, bend);
+}
+// solveLeg() toward the point at T[ti], with no twist.
+export function solveLegAt(rig, pose, fk, leg, T, ti, fq = null, bend = null) {
+  legIn[0] = T[ti]; legIn[1] = T[ti + 1]; legIn[2] = T[ti + 2]; legIn[3] = 0;
+  solveNow(rig, pose, fk, leg, fq, bend);
+}
+function solveNow(rig, pose, fk, leg, fq, bend) {
+  const tx = legIn[0], ty = legIn[1], tz = legIn[2], twist = legIn[3];
+  const th = leg.th, ca = leg.ca, ft = leg.ft, ba = leg.ba, l1 = leg.l1, l2 = leg.l2, gp = fk.gp, gq = fk.gq;
   const hx = gp[th * 3], hy = gp[th * 3 + 1], hz = gp[th * 3 + 2];
   const kx = gp[ca * 3], ky = gp[ca * 3 + 1], kz = gp[ca * 3 + 2];
   const ax = gp[ft * 3], ay = gp[ft * 3 + 1], az = gp[ft * 3 + 2];
@@ -113,8 +124,10 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, b
   const max = (l1 + l2) * 0.995, soft = Math.max(max - 0.03, Math.min(od, max - 0.004));
   if (nd > soft) { const span = max - soft; nd = soft + span * (1 - Math.exp(-(nd - soft) / span)); }
   nd = Math.max(nd, 0.2);
-  qfromto(t1, 0, ox, oy, oz, nx, ny, nz);
-  qrot(tv, 0, t1, 0, px, py, pz);
+  old[0] = ox; old[1] = oy; old[2] = oz; now[0] = nx; now[1] = ny; now[2] = nz;
+  qfromtoV(t1, 0, old, now);
+  tv[0] = px; tv[1] = py; tv[2] = pz;
+  qrotV(tv, 0, t1, 0, tv);
   let qx = tv[0], qy = tv[1], qz = tv[2];
   if (twist) {
     const c = Math.cos(twist), s = Math.sin(twist), x = qx * c + qz * s;
@@ -141,23 +154,26 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, b
   const ex = hx + nx * nd, ey = hy + ny * nd, ez = hz + nz * nd;
   // Thigh: carry over by the swing, then aim.
   qmul(t2, 0, t1, 0, gq, th * 4);
-  aim(rig, t2, ca, (mx - hx) / l1, (my - hy) / l1, (mz - hz) / l1);
+  to[0] = (mx - hx) / l1; to[1] = (my - hy) / l1; to[2] = (mz - hz) / l1;
+  aim(rig, ca);
   qinvmul(pose.q, th * 4, gq, 4, t2, 0);
-  chain(rig, pose.q, fk, th);
+  chainAll(rig, pose.q, fk, th, th + 1);
   qmul(t2, 0, t1, 0, gq, ca * 4);
-  aim(rig, t2, ft, (ex - mx) / l2, (ey - my) / l2, (ez - mz) / l2);
+  to[0] = (ex - mx) / l2; to[1] = (ey - my) / l2; to[2] = (ez - mz) / l2;
+  aim(rig, ft);
   qinvmul(pose.q, ca * 4, gq, th * 4, t2, 0);
-  chain(rig, pose.q, fk, ca);
+  chainAll(rig, pose.q, fk, ca, ca + 1);
   qinvmul(pose.q, ft * 4, gq, ca * 4, foot, 0);
-  chain(rig, pose.q, fk, ft);
-  chain(rig, pose.q, fk, ba);
+  chainAll(rig, pose.q, fk, ft, ba + 1);
 }
 const ta = new Float64Array(4), tb = new Float64Array(3);
-function aim(rig, g, child, x, y, z) {
+// Turns t2 so that `child` lies along `to`.
+function aim(rig, child) {
   const r = rig.rest, o = child * 3, l = 1 / len3(r, o);
-  qrot(tb, 0, g, 0, r[o] * l, r[o + 1] * l, r[o + 2] * l);
-  qfromto(ta, 0, tb[0], tb[1], tb[2], x, y, z);
-  qmul(g, 0, ta, 0, g, 0);
+  tb[0] = r[o] * l; tb[1] = r[o + 1] * l; tb[2] = r[o + 2] * l;
+  qrotV(tb, 0, t2, 0, tb);
+  qfromtoV(ta, 0, tb, to);
+  qmul(t2, 0, ta, 0, t2, 0);
 }
 
 // Rotates bone i by the rig-space rotation R.

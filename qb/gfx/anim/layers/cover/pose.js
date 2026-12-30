@@ -2,7 +2,7 @@
 // feet, the trunk and head turned, and an arm carried to a spot.
 import { clamp, smooth, wrap } from "../../locomotion/math.js";
 import { forwardBone, forwardBones } from "../../locomotion/rig.js";
-import { q4, v3, qcopy, qput, qmul, qrel, qrot, qaxis, qmix, qfromto, qframe, vnorm, vset, vperp, fk1, setG, getG } from "../react/kin.js";
+import { q4, v3, qcopy, qput, qmul, qrel, qrot, qaxis, qmix, vnorm, vset, vperp, fk1, setG, getG, qaxisV, qframeV, qfromtoV, qrotV, vcopy, vnormV, vsub } from "../react/kin.js";
 
 const R = q4(), G = q4(), H = q4(), W = q4(), D = q4(), U = v3(), V = v3(), N = v3(), E = v3(), M = v3(), F = v3(), P = v3(), O = v3();
 const feet = new Float64Array(6);
@@ -27,14 +27,15 @@ export function lower(sk, pose, fk, drop) {
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s];
     forwardBones(rig, pose.q, fk, L.th, L.ba + 1);
-    reachLeg(sk, pose, fk, L, feet[s * 3], feet[s * 3 + 1], feet[s * 3 + 2]);
+    reachLeg(sk, pose, fk, L, s * 3);
   }
   forwardBone(rig, pose.q, fk, 2);
 }
 
-// Brings the ankle exactly to (x, y, z), bending the knee the way it bends
+// Brings the ankle exactly to feet[o], bending the knee the way it bends
 // and keeping the foot as it lies.
-function reachLeg(sk, pose, fk, L, x, y, z) {
+function reachLeg(sk, pose, fk, L, o) {
+  const x = feet[o], y = feet[o + 1], z = feet[o + 2];
   const g = fk.gp, h = L.th * 3, k = L.ca * 3, a = L.ft * 3, l1 = L.l1, l2 = L.l2;
   const hx = g[h], hy = g[h + 1], hz = g[h + 2];
   const ux = g[k] - hx, uy = g[k + 1] - hy, uz = g[k + 2] - hz;
@@ -43,18 +44,18 @@ function reachLeg(sk, pose, fk, L, x, y, z) {
   getG(D, fk, L.th); getG(W, fk, L.ca); getG(H, fk, L.ft);
   qrot(F, D, 0, 0, 1);
   vperp(vset(E, ux + F[0] * 0.06, uy + F[1] * 0.06, uz + F[2] * 0.06), O);
-  vnorm(E, F[0], F[1], F[2]);
+  vnormV(E, F);
   vset(N, x - hx, y - hy, z - hz);
   const r = clamp(Math.sqrt(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]), 0.2, (l1 + l2) * 0.9995);
   vnorm(N);
-  qrot(E, qfromto(R, O[0], O[1], O[2], N[0], N[1], N[2]), E[0], E[1], E[2]);
+  qrotV(E, qfromtoV(R, O, N), E);
   vnorm(vperp(E, N), 0, 0, 1);
   const along = (l1 * l1 - l2 * l2 + r * r) / (2 * r), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   for (let c = 0; c < 3; c++) { M[c] = N[c] * along + E[c] * out; P[c] = (N[c] * r - M[c]) / l2; M[c] /= l1; }
   vnorm(vset(U, ux, uy, uz));
-  setG(sk, pose, fk, L.th, qmul(D, qfromto(R, U[0], U[1], U[2], M[0], M[1], M[2]), D));
+  setG(sk, pose, fk, L.th, qmul(D, qfromtoV(R, U, M), D));
   vnorm(vset(U, vx, vy, vz));
-  setG(sk, pose, fk, L.ca, qmul(W, qfromto(R, U[0], U[1], U[2], P[0], P[1], P[2]), W));
+  setG(sk, pose, fk, L.ca, qmul(W, qfromtoV(R, U, P), W));
   setG(sk, pose, fk, L.ft, H);
   fk1(sk, pose, fk, L.ba);
 }
@@ -84,7 +85,7 @@ export function refresh(sk, pose, fk) {
 export function seat(sk, pose, fk) {
   forwardBone(sk.rig, pose.q, fk, 27);
   if (pose.s) {
-    qrot(U, getG(G, fk, 20), pose.s[0], pose.s[1], pose.s[2]);
+    qrotV(U, getG(G, fk, 20), pose.s);
     fk.gp[81] = fk.gp[60] + U[0]; fk.gp[82] = fk.gp[61] + U[1]; fk.gp[83] = fk.gp[62] + U[2];
   }
 }
@@ -111,9 +112,9 @@ function follow(mem, j, now, dt, lim = 3.7, pace = 8) {
   return (mem.ang[j] = was + Math.sign(gap) * step);
 }
 // Turns unit vector v about unit n by `ang`, in place.
-function spin(v, n, ang) { return qrot(v, qaxis(R, n[0], n[1], n[2], ang), v[0], v[1], v[2]); }
+function spin(v, n, ang) { return qrotV(v, qaxisV(R, n, ang), v); }
 // Carries v round with the turn from a to b.
-function carry(v, a, b) { return vnorm(vperp(qrot(v, qfromto(R, a[0], a[1], a[2], b[0], b[1], b[2]), v[0], v[1], v[2]), b), v[0], v[1], v[2]); }
+function carry(v, a, b) { return vnormV(vperp(qrotV(v, qfromtoV(R, a, b), v), b), v); }
 
 // Carries arm i's wrist toward (x, y, z) by `w`, its elbow toward `pole`.
 // `fingers` and `palm` say how the hand lies there; `curl` closes it.
@@ -126,27 +127,27 @@ export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w,
   const a = L.a * 3, b = L.b * 3, c = L.c * 3, sx = g[a], sy = g[a + 1], sz = g[a + 2];
   getG(D, fk, L.a); getG(W, fk, L.b);
   vnorm(vset(A0, g[b] - sx, g[b + 1] - sy, g[b + 2] - sz));
-  vnorm(vset(B0, g[c] - g[b], g[c + 1] - g[b + 1], g[c + 2] - g[b + 2]));
+  vnorm(vsub(B0, g, c, g, b));
   vset(O, g[c] - sx, g[c + 1] - sy, g[c + 2] - sz);
   const r0 = clamp(Math.sqrt(dot(O, O)), Math.abs(l1 - l2) + 0.01, max);
   vnorm(O);
   // Where the elbow points now; a straight arm says so by its hinge.
-  qrot(K, D, L.H[0], L.H[1], L.H[2]);
+  qrotV(K, D, L.H);
   cross(E, O, K);
-  vperp(vset(V, A0[0], A0[1], A0[2]), O);
-  vnorm(vset(E, V[0] + E[0] * 0.08, V[1] + E[1] * 0.08, V[2] + E[2] * 0.08), guide[0], guide[1], guide[2]);
+  vperp(vcopy(V, A0), O);
+  vnormV(vset(E, V[0] + E[0] * 0.08, V[1] + E[1] * 0.08, V[2] + E[2] * 0.08), guide);
 
   vset(T1, x - sx, y - sy, z - sz);
   let r1 = Math.sqrt(dot(T1, T1));
-  vnorm(T1, O[0], O[1], O[2]);
+  vnormV(T1, O);
   const soft = 0.03;
   if (r1 > max - soft) r1 = max - soft + soft * (1 - Math.exp((max - soft - r1) / soft));
   r1 = clamp(r1, 0.4 * (l1 + l2), max);
-  vnorm(vperp(vset(E1, pole[0], pole[1], pole[2]), T1), E[0], E[1], E[2]);
+  vnormV(vperp(vcopy(E1, pole), T1), E);
 
   // Along the arc.
   const opp = 1 - dot(O, T1), bow = 0.5 * opp * opp * w * (1 - w);
-  vnorm(vset(N, O[0] + (T1[0] - O[0]) * w + guide[0] * bow, O[1] + (T1[1] - O[1]) * w + guide[1] * bow, O[2] + (T1[2] - O[2]) * w + guide[2] * bow), guide[0], guide[1], guide[2]);
+  vnormV(vset(N, O[0] + (T1[0] - O[0]) * w + guide[0] * bow, O[1] + (T1[1] - O[1]) * w + guide[1] * bow, O[2] + (T1[2] - O[2]) * w + guide[2] * bow), guide);
   const r = r0 + (r1 - r0) * w;
   carry(E, O, N); carry(E1, T1, N);
   spin(E, N, follow(mem, 0, about(E, E1, N), dt) * w);
@@ -159,44 +160,44 @@ export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w,
   const dx = B1[0], dy = B1[1], dz = B1[2];
 
   // The upper arm swings there and rolls with its elbow.
-  qfromto(Q0, A0[0], A0[1], A0[2], A1[0], A1[1], A1[2]);
+  qfromtoV(Q0, A0, A1);
   qmul(D, Q0, D);
-  qrot(V, D, L.H[0], L.H[1], L.H[2]);
-  vnorm(vperp(V, A1), K[0], K[1], K[2]);
-  qaxis(R, A1[0], A1[1], A1[2], follow(mem, 1, about(V, K, A1), dt) * w);
+  qrotV(V, D, L.H);
+  vnormV(vperp(V, A1), K);
+  qaxisV(R, A1, follow(mem, 1, about(V, K, A1), dt) * w);
   qmul(Q0, R, Q0);
   setG(sk, pose, fk, L.a, qmul(D, R, D));
   // The forearm goes with it.
   qmul(W, Q0, W);
-  qrot(V, Q0, B0[0], B0[1], B0[2]);
-  qmul(W, qfromto(R, V[0], V[1], V[2], dx, dy, dz), W);
+  qrotV(V, Q0, B0);
+  qmul(W, qfromtoV(R, V, B1), W);
   setG(sk, pose, fk, L.b, W);
   fk1(sk, pose, fk, L.c);
 
   // The hand, its wrist bent only so far.
-  vnorm(vset(F, fingers[0], fingers[1], fingers[2]), dx, dy, dz);
+  vnormV(vcopy(F, fingers), B1);
   const off = dot(F, B1);
   if (off < 0.4) {
     vperp(F, B1);
     // Bent far back, it leans the way the elbow folds.
     const k = 0.6 * (1 - smooth(-0.7, 0.3, off));
     cross(V, K, B1);
-    vnorm(vperp(vset(F, F[0] + V[0] * k, F[1] + V[1] * k, F[2] + V[2] * k), B1), V[0], V[1], V[2]);
+    vnormV(vperp(vset(F, F[0] + V[0] * k, F[1] + V[1] * k, F[2] + V[2] * k), B1), V);
     const o = Math.sqrt(1 - 0.16);
     vset(F, dx * 0.4 + F[0] * o, dy * 0.4 + F[1] * o, dz * 0.4 + F[2] * o);
   }
   // The palm as asked, or as it hangs when that lies along the fingers.
-  vperp(vset(P, palm[0], palm[1], palm[2]), F);
+  vperp(vcopy(P, palm), F);
   const lean = 0.5 * (1 - smooth(0.1, 0.6, Math.sqrt(dot(P, P)))) * -S.sg;
   vset(P, P[0] + K[0] * lean, P[1] + K[1] * lean, P[2] + K[2] * lean);
-  qmul(H, qframe(H, F[0], F[1], F[2], P[0], P[1], P[2]), S.invHand);
+  qmul(H, qframeV(H, F, P), S.invHand);
   // The forearm takes part of the hand's roll.
-  qrot(U, getG(G, fk, L.c), S.palm[0], S.palm[1], S.palm[2]);
-  qrot(V, H, S.palm[0], S.palm[1], S.palm[2]);
+  qrotV(U, getG(G, fk, L.c), S.palm);
+  qrotV(V, H, S.palm);
   vperp(U, B1); vperp(V, B1);
   // Barely carried, it may still pick the other way round.
   const roll = clamp(follow(mem, 2, about(U, V, B1), dt, w < 0.4 ? 3.3 : 3.5, w < 0.4 ? 40 : 16), -1.6, 1.6);
-  setG(sk, pose, fk, L.b, qmul(W, qaxis(R, dx, dy, dz, roll * 0.5 * w), W));
+  setG(sk, pose, fk, L.b, qmul(W, qaxisV(R, B1, roll * 0.5 * w), W));
   fk1(sk, pose, fk, L.c);
   // The hand turns the same way round as the frame before. `wr` holds
   // the turn back; until it starts, the hand takes the short way.
@@ -225,11 +226,11 @@ export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w,
   qcopy(spun, Q2);
   setG(sk, pose, fk, L.c, qmul(Q3, G, Q2));
   mem.on = true;
-  qput(q, S.fingers * 4, qmix(Q1, qcopy(Q1, q, S.fingers * 4), qaxis(R, S.curl[0], S.curl[1], S.curl[2], curl), w));
+  qput(q, S.fingers * 4, qmix(Q1, qcopy(Q1, q, S.fingers * 4), qaxisV(R, S.curl, curl), w));
   fk1(sk, pose, fk, S.fingers);
   // The pad follows the upper arm part of the way.
-  qrot(U, qcopy(G, q, L.a * 4), L.U[0], L.U[1], L.U[2]);
-  qfromto(R, L.U[0], L.U[1], L.U[2], U[0], U[1], U[2]);
+  qrotV(U, qcopy(G, q, L.a * 4), L.U);
+  qfromtoV(R, L.U, U);
   H[0] = H[1] = H[2] = 0; H[3] = 1;
   qput(q, S.pad * 4, qmix(Q1, qcopy(Q1, q, S.pad * 4), qmix(R, H, R, 0.45), w));
   forwardBone(sk.rig, q, fk, S.pad);

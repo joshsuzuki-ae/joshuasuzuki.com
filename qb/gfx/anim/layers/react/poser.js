@@ -1,6 +1,6 @@
 // Builds a pose from a few numbers: how a man stands, bends and holds his
 // hands. Every length comes from his skeleton, so another sculpt fits.
-import { clamp, lerp, ease, ramp, damp, wrap, q4, v3, qcopy, qput, qmul, qrel, qrot, qunrot, qaxis, qypr, qmix, qfromto, qframe, yawOf, vnorm, vset, vmix, vperp, fk1, setG, getG, getP, atG, limb } from "./kin.js";
+import { clamp, lerp, ease, ramp, damp, wrap, q4, v3, qcopy, qput, qmul, qrel, qrot, qaxis, qypr, qmix, qframe, yawOf, vnorm, vset, vmix, vperp, fk1, setG, getG, getP, limbIn, limbV, atGV, qaxisV, qframeV, qfromtoV, qrotV, qunrotV, vcopy, vnormV, vsub } from "./kin.js";
 import { hypot2 } from "../../locomotion/hypot.js";
 
 // ---- Body channels. Lengths are shares of his leg; angles radians.
@@ -110,7 +110,8 @@ function mixLocal(q, i, from, o, w) {
 // Resolves an anchor to a rig-space point. `isPalm` says
 // whether it is the palm's middle.
 let isPalm = false;
-function spot(o, sk, fk, i, at, x, y, z, F) {
+function spot(o, sk, fk, i, a, k, F) {
+  const at = a[k], x = a[k + 1], y = a[k + 2], z = a[k + 3];
   const S = sk.sides[i], sg = S.sg, L = S.arm.lu + S.arm.ll, C = sk.chest;
   isPalm = true;
   switch (at) {
@@ -138,7 +139,7 @@ function spot(o, sk, fk, i, at, x, y, z, F) {
       return o;
     case KNEE: {
       const h = S.leg.a * 3, k = S.leg.b * 3, g = fk.gp, th = S.leg.lu;
-      vset(t4, g[k] - g[h], g[k + 1] - g[h + 1], g[k + 2] - g[h + 2]); vnorm(t4);
+      vsub(t4, g, k, g, h); vnorm(t4);
       // Off the top of the thigh.
       qrot(o, uq, 0, 0.6, 1); vnorm(vperp(o, t4), 0, 0, 1);
       const ox = o[0] * z * th, oy = o[1] * z * th, oz = o[2] * z * th;
@@ -163,9 +164,9 @@ const R = { p: v3(), e: v3(), q: q4(), w: 0, curl: 0 };
 const from = v3(), sp0 = v3(), sp1 = v3(), dirF = v3(), dirN = v3(), rq = q4(), rq2 = q4();
 
 // Keeps a wrist out of the trunk.
-function clearTrunk(sk, fk, o, r) {
-  const C = sk.chest, g = fk.gp;
-  qunrot(t4, cq, o[0] - g[12], o[1] - g[13], o[2] - g[14]);
+function clearTrunk(sk, fk, o, i) {
+  const C = sk.chest, g = fk.gp, arm = sk.sides[i].arm, r = 0.07 * (arm.lu + arm.ll);
+  qunrotV(t4, cq, vsub(t4, o, 0, g, 12));
   const top = sk.shoulder[1] - sk.chestAt[1];
   const w = ramp(-0.45 * sk.torso - 0.1, -0.3 * sk.torso, t4[1]) * (1 - ramp(top * 0.85, top * 1.25, t4[1]));
   if (w <= 0) return;
@@ -191,26 +192,26 @@ function resolve(sk, fk, i, a) {
     qrot(dirF, F, sg * a[A_FX], a[A_FX + 1], a[A_FX + 2]); vnorm(dirF);
     qrot(dirN, F, sg * a[A_NX], a[A_NX + 1], a[A_NX + 2]); vnorm(dirN, -sg, 0, 0);
   }
-  spot(sp0, sk, fk, i, a[A_AT], a[A_X], a[A_X + 1], a[A_X + 2], fq);
+  spot(sp0, sk, fk, i, a, A_AT, fq);
   if (isPalm) backOff(sp0, S, g, sh, given);
   if (a[A_BW] > 0) {
-    spot(sp1, sk, fk, i, a[A_B], a[A_B + 1], a[A_B + 2], a[A_B + 3], fq);
+    spot(sp1, sk, fk, i, a, A_B, fq);
     if (isPalm) backOff(sp1, S, g, sh, given);
     vmix(sp0, sp0, sp1, a[A_BW]);
   }
-  if (a[A_AT] !== KNEE) clearTrunk(sk, fk, sp0, 0.07 * L);
-  vset(R.p, sp0[0] - g[sh], sp0[1] - g[sh + 1], sp0[2] - g[sh + 2]);
+  if (a[A_AT] !== KNEE) clearTrunk(sk, fk, sp0, i);
+  vsub(R.p, sp0, 0, g, sh);
   qrot(R.e, fq, sg * a[A_PX], a[A_PX + 1], a[A_PX + 2]);
-  vnorm(vset(t0, R.p[0], R.p[1], R.p[2]));
+  vnorm(vcopy(t0, R.p));
   vnorm(vperp(R.e, t0), sg, 0, 0);
   // A straight wrist, thumb leading the bend, unless told otherwise.
   const r = clamp(Math.sqrt(R.p[0] ** 2 + R.p[1] ** 2 + R.p[2] ** 2), 0.3 * L, L * 0.99);
   const x = (S.arm.lu ** 2 - S.arm.ll ** 2 + r * r) / (2 * r), h = Math.sqrt(Math.max(0, S.arm.lu ** 2 - x * x));
   vnorm(vset(t1, t0[0] * (r - x) - R.e[0] * h, t0[1] * (r - x) - R.e[1] * h, t0[2] * (r - x) - R.e[2] * h));
   vset(t2, (R.e[1] * t0[2] - R.e[2] * t0[1]) * sg, (R.e[2] * t0[0] - R.e[0] * t0[2]) * sg, (R.e[0] * t0[1] - R.e[1] * t0[0]) * sg);
-  qmul(R.q, qframe(rq, t1[0], t1[1], t1[2], t2[0], t2[1], t2[2]), S.invHand);
+  qmul(R.q, qframeV(rq, t1, t2), S.invHand);
   if (given) {
-    qmul(rq2, qframe(rq, dirF[0], dirF[1], dirF[2], dirN[0], dirN[1], dirN[2]), S.invHand);
+    qmul(rq2, qframeV(rq, dirF, dirN), S.invHand);
     qmix(R.q, R.q, rq2, a[A_HW]);
   }
   R.w = a[A_ON]; R.curl = a[A_CURL];
@@ -218,7 +219,7 @@ function resolve(sk, fk, i, a) {
 }
 function backOff(o, S, g, sh, given) {
   if (given) { o[0] -= dirF[0] * S.palmLen; o[1] -= dirF[1] * S.palmLen; o[2] -= dirF[2] * S.palmLen; return; }
-  vnorm(vset(t4, o[0] - g[sh], o[1] - g[sh + 1], o[2] - g[sh + 2]));
+  vnorm(vsub(t4, o, 0, g, sh));
   o[0] -= t4[0] * S.palmLen; o[1] -= t4[1] * S.palmLen; o[2] -= t4[2] * S.palmLen;
 }
 
@@ -227,7 +228,9 @@ const aq = q4(), bq = q4(), fa = v3(), hf = v3(), th0 = v3(), th1 = v3();
 
 // The way a hand goes from a to b: bowed out and forward of the shoulder,
 // and never through it. In rig space, `sg` the side.
-function swing(o, a, b, w, sg, L, r0, r1) {
+function swing(o, a, b, S) {
+  const w = layIn[1], sg = S.sg, L = S.arm.lu + S.arm.ll;
+  const r0 = Math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) || 1e-3, r1 = Math.sqrt(b[0] ** 2 + b[1] ** 2 + b[2] ** 2) || 1e-3;
   const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, mz = (a[2] + b[2]) / 2;
   const half = Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2) / 2;
   const mid = Math.sqrt(mx * mx + my * my + mz * mz), want = Math.max((r0 + r1) / 2 * 0.9, 0.55 * L);
@@ -242,89 +245,93 @@ function swing(o, a, b, w, sg, L, r0, r1) {
 }
 
 const ROLL = 2.25; // radians a hand rolls off the elbow's neutral
-// How far hand `aq` is rolled about forearm `fa`.
+const rolled = new Float64Array(1);
+// How far hand `aq` is rolled about forearm `fa`, into `rolled`.
 function rollOf(S) {
-  qrot(th1, qmul(q1, qfromto(q1, hf[0], hf[1], hf[2], fa[0], fa[1], fa[2]), aq), S.thumb[0], S.thumb[1], S.thumb[2]);
-  vnorm(vperp(th1, fa), th0[0], th0[1], th0[2]);
+  qrotV(th1, qmul(q1, qfromtoV(q1, hf, fa), aq), S.thumb);
+  vnormV(vperp(th1, fa), th0);
   const cr = (th0[1] * th1[2] - th0[2] * th1[1]) * fa[0] + (th0[2] * th1[0] - th0[0] * th1[2]) * fa[1] + (th0[0] * th1[1] - th0[1] * th1[0]) * fa[2];
-  return Math.atan2(cr, th0[0] * th1[0] + th0[1] * th1[1] + th0[2] * th1[2]);
+  rolled[0] = Math.atan2(cr, th0[0] * th1[0] + th0[1] * th1[1] + th0[2] * th1[2]);
 }
 
 // Lays one arm by IK, mixed over what the pose has by `w`.
 // p: wrist from the shoulder. `mem` is the caller's memory of the elbow
 // (0..2), of the hand's roll (3) and of the hand against its forearm (4..7).
-function layArm(sk, pose, fk, i, p, e, q, curl, w, mem, dt, keepCurl) {
+const layIn = new Float64Array(3); // curl, w, dt of layArm()
+function layArm(sk, pose, fk, i, p, e, q, mem, keepCurl) {
+  const curl = layIn[0], w = layIn[1], dt = layIn[2];
   const S = sk.sides[i], sg = S.sg, L = S.arm.lu + S.arm.ll, g = fk.gp, sh = S.arm.a * 3, el = S.arm.b * 3, wr = S.hand * 3;
   const ids = ARM_BONES[i];
   for (let k = 0; k < 5; k++) for (let c = 0; c < 4; c++) keep[k * 4 + c] = pose.q[ids[k] * 4 + c];
-  vset(sp0, g[wr] - g[sh], g[wr + 1] - g[sh + 1], g[wr + 2] - g[sh + 2]);
+  vsub(sp0, g, wr, g, sh);
   getG(aq, fk, S.hand);
   if (w < 1) {
     // Round the outside of the shoulder, never through it.
-    const r0 = Math.sqrt(sp0[0] ** 2 + sp0[1] ** 2 + sp0[2] ** 2) || 1e-3, r1 = Math.sqrt(p[0] ** 2 + p[1] ** 2 + p[2] ** 2) || 1e-3;
-    vnorm(vset(t0, sp0[0], sp0[1], sp0[2]));
+    vnorm(vcopy(t0, sp0));
     const far = clamp(Math.sqrt((p[0] - sp0[0]) ** 2 + (p[1] - sp0[1]) ** 2 + (p[2] - sp0[2]) ** 2) / L, 0, 1.4), bow = 4 * w * (1 - w) * far;
-    vperp(vset(t2, g[el] - g[sh], g[el + 1] - g[sh + 1], g[el + 2] - g[sh + 2]), t0);
+    vperp(vsub(t2, g, el, g, sh), t0);
     qrot(t3, uq, sg * 0.5, -0.5, -0.6);
     t2[0] += t3[0] * 0.08 * L; t2[1] += t3[1] * 0.08 * L; t2[2] += t3[2] * 0.08 * L;
     vnorm(vperp(t2, t0), sg, 0, 0);
-    swing(sp1, sp0, p, w, sg, L, r0, r1);
+    swing(sp1, sp0, p, S);
     qrot(t3, uq, sg * 0.6, -0.6, -0.2);
     for (let c = 0; c < 3; c++) t2[c] = lerp(t2[c], e[c], w) + t3[c] * 0.4 * bow;
     qmix(aq, aq, q, w);
-  } else { vset(sp1, p[0], p[1], p[2]); vset(t2, e[0], e[1], e[2]); qcopy(aq, q); }
-  vnorm(vset(t0, sp1[0], sp1[1], sp1[2]));
+  } else { vcopy(sp1, p); vcopy(t2, e); qcopy(aq, q); }
+  vnorm(vcopy(t0, sp1));
   vnorm(vperp(t2, t0), sg, 0, 0);
   const known = mem && dt > 0 && (mem[0] || mem[1] || mem[2]);
   if (known) {
     // Elbows turn only so fast.
-    vnorm(vperp(qrot(t3, uq, mem[0], mem[1], mem[2]), t0), t2[0], t2[1], t2[2]);
+    vnormV(vperp(qrotV(t3, uq, mem), t0), t2);
     const d = clamp(t3[0] * t2[0] + t3[1] * t2[1] + t3[2] * t2[2], -1, 1), ang = Math.acos(d), max = 16 * dt;
-    if (ang > max) vnorm(vperp(vmix(t2, t3, t2, max / ang), t0), t3[0], t3[1], t3[2]);
+    if (ang > max) vnormV(vperp(vmix(t2, t3, t2, max / ang), t0), t3);
   }
-  if (mem) qunrot(mem, uq, t2[0], t2[1], t2[2]);
-  const sol = limb(sk, pose, fk, S.arm, g[sh] + sp1[0], g[sh + 1] + sp1[1], g[sh + 2] + sp1[2], t2, 0.03 * L, 0.28 * L);
-  vset(fa, sol.dir[0], sol.dir[1], sol.dir[2]);
+  if (mem) qunrotV(mem, uq, t2);
+  limbIn[0] = g[sh] + sp1[0]; limbIn[1] = g[sh + 1] + sp1[1]; limbIn[2] = g[sh + 2] + sp1[2]; limbIn[3] = 0.03 * L; limbIn[4] = 0.28 * L;
+  const sol = limbV(sk, pose, fk, S.arm, t2);
+  vcopy(fa, sol.dir);
   // A wrist bends only so far.
-  qrot(hf, aq, S.fwd[0], S.fwd[1], S.fwd[2]);
+  qrotV(hf, aq, S.fwd);
   const d = clamp(hf[0] * fa[0] + hf[1] * fa[1] + hf[2] * fa[2], -1, 1), bend = Math.acos(d);
   if (bend > 1.15) {
-    qfromto(bq, hf[0], hf[1], hf[2], fa[0], fa[1], fa[2]);
+    qfromtoV(bq, hf, fa);
     qmix(bq, ID, bq, (bend - 1.15) / bend);
     qmul(aq, bq, aq);
-    qrot(hf, aq, S.fwd[0], S.fwd[1], S.fwd[2]);
+    qrotV(hf, aq, S.fwd);
   }
   // The forearm takes part of the roll.
   getG(bq, fk, S.arm.b);
-  vnorm(vperp(qrot(th0, bq, S.thumb[0], S.thumb[1], S.thumb[2]), fa), 1, 0, 0);
+  vnorm(vperp(qrotV(th0, bq, S.thumb), fa), 1, 0, 0);
   // A wrist rolls only so far and turns only so fast, so that two poses
   // mixed half a turn apart never flip the hand.
-  let roll = rollOf(S), to = clamp(roll, -ROLL, ROLL);
+  rollOf(S);
+  let roll = rolled[0], to = clamp(roll, -ROLL, ROLL);
   if (known) {
     const was = mem[3], on = was + wrap(roll - was), most = 22 * dt;
     // Past the limit it waits there, until it is far enough round to come back.
     if (Math.abs(to) >= ROLL && Math.abs(on) < 3.8) to = clamp(on, -ROLL, ROLL);
     to = was + clamp(to - was, -most, most);
   }
-  if (to !== roll) { qmul(aq, qaxis(q1, fa[0], fa[1], fa[2], to - roll), aq); roll = to; }
+  if (to !== roll) { qmul(aq, qaxisV(q1, fa, to - roll), aq); roll = to; }
   qrel(q2, bq, aq);
   if (known) {
     qcopy(q3, mem, 4);
     const ang = 2 * Math.acos(Math.min(1, Math.abs(q3[0] * q2[0] + q3[1] * q2[1] + q3[2] * q2[2] + q3[3] * q2[3]))), most = 26 * dt;
     if (ang > most) {
       qmix(q2, q3, q2, most / ang);
-      qmul(aq, bq, q2); qrot(hf, aq, S.fwd[0], S.fwd[1], S.fwd[2]);
-      roll = rollOf(S);
+      qmul(aq, bq, q2); qrotV(hf, aq, S.fwd);
+      rollOf(S); roll = rolled[0];
     }
   }
   if (mem) { mem[3] = roll; qput(mem, 4, q2); }
   roll = clamp(roll, -1.7, 1.7) * 0.55;
-  setG(sk, pose, fk, S.arm.b, qmul(bq, qaxis(q1, fa[0], fa[1], fa[2], roll), bq));
+  setG(sk, pose, fk, S.arm.b, qmul(bq, qaxisV(q1, fa, roll), bq));
   setG(sk, pose, fk, S.hand, aq);
-  if (!keepCurl) qput(pose.q, S.fingers * 4, qaxis(q1, S.curl[0], S.curl[1], S.curl[2], curl));
+  if (!keepCurl) qput(pose.q, S.fingers * 4, qaxisV(q1, S.curl, curl));
   qcopy(q1, pose.q, S.arm.a * 4);
-  qrot(t3, q1, S.arm.U[0], S.arm.U[1], S.arm.U[2]);
-  qput(pose.q, S.pad * 4, qmix(q1, ID, qfromto(q1, S.arm.U[0], S.arm.U[1], S.arm.U[2], t3[0], t3[1], t3[2]), 0.45));
+  qrotV(t3, q1, S.arm.U);
+  qput(pose.q, S.pad * 4, qmix(q1, ID, qfromtoV(q1, S.arm.U, t3), 0.45));
   // Meet the pose beneath exactly.
   const k = Math.min(1, w / 0.25);
   if (w < 1) for (let j = 0; j < 5; j++) mixLocal(pose.q, ids[j], keep, j * 4, j === 3 ? w : k);
@@ -332,7 +339,8 @@ function layArm(sk, pose, fk, i, p, e, q, curl, w, mem, dt, keepCurl) {
 }
 
 // ---- Feet on the turf.
-function homeOf(o, B, c, sk, i, f, yaw) {
+function homeOf(o, B, c, sk, i, f) {
+  const yaw = B.yaw;
   const S = sk.sides[i], L = S.leg.reach, lead = B.flip;
   const x = S.sg * Math.max(c[WIDE] * L, sk.hip[0] * 0.9), z = S.sg * lead * c[STAG] * L * 0.5;
   const cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -345,7 +353,7 @@ function stepFeet(B, sk, f, dt, snap) {
   let busy = -1, worst = -1, far = 0;
   for (let i = 0; i < 2; i++) {
     const F = B.feet[i];
-    homeOf(home, B, c, sk, i, f, B.yaw);
+    homeOf(home, B, c, sk, i, f);
     if (snap) { F.x = home[0]; F.y = home[1]; F.yaw = home[2]; F.u = -1; F.lift = 0; continue; }
     const dx = home[0] - F.x, dy = home[1] - F.y, off = hypot2(dx, dy) / L, turn = wrap(home[2] - F.yaw);
     if (F.u >= 0) {
@@ -482,7 +490,7 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
     // No higher than the legs reach.
     for (let i = 0; i < 2; i++) {
       const Sd = sk.sides[i], o = Sd.leg.a * 3, r = sk.rest;
-      qrot(t0, N6[1], r[o], r[o + 1], r[o + 2]);
+      qrotV(t0, N6[1], r, o);
       const dx = footT[i][0] - tx - t0[0], dz = footT[i][2] - tz - t0[2], rr = legL * 0.985;
       ty = Math.min(ty, footT[i][1] + Math.sqrt(Math.max(0.2 * rr * rr, rr * rr - dx * dx - dz * dz)) - t0[1]);
     }
@@ -531,15 +539,15 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
       const Sd = sk.sides[i], o = Sd.leg.a * 3;
       fk1(sk, pose, fk, Sd.leg.a);
       const b = baseFoot[i], T = footT[i];
-      if (B.keepFeet) { vset(T, b[0], b[1], b[2]); qcopy(footQ[i], baseFootQ[i]); qcopy(toeQ[i], baseToeQ[i]); }
-      vnorm(vset(t0, b[0] - g[o], b[1] - g[o + 1], b[2] - g[o + 2]));
+      if (B.keepFeet) { vcopy(T, b); qcopy(footQ[i], baseFootQ[i]); qcopy(toeQ[i], baseToeQ[i]); }
+      vnorm(vsub(t0, b, 0, g, o));
       vperp(baseKnee[i], t0);
       const fy = B.keepFeet ? yaw : B.feet[i].yaw - f.face + Sd.sg * c[KNEES];
       vset(t1, Math.sin(fy), 0.1, Math.cos(fy));
       vnorm(vperp(t1, t0), 0, 0, 1);
       baseKnee[i][0] += t1[0] * 0.05; baseKnee[i][1] += t1[1] * 0.05; baseKnee[i][2] += t1[2] * 0.05;
       vnorm(baseKnee[i], 0, 0, 1);
-      if (B.keepFeet) vset(kneeP[i], baseKnee[i][0], baseKnee[i][1], baseKnee[i][2]);
+      if (B.keepFeet) vcopy(kneeP[i], baseKnee[i]);
       else {
         const far = hypot2(T[0] - b[0], T[2] - b[2]);
         vmix(T, b, T, st);
@@ -548,7 +556,8 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
         qmix(footQ[i], baseFootQ[i], footQ[i], st); qmix(toeQ[i], baseToeQ[i], toeQ[i], st);
         pose.c[i] = lerp(pose.c[i], B.feet[i].u >= 0 || c[LIFT] > 0.01 ? 0 : 1, st);
       }
-      limb(sk, pose, fk, Sd.leg, T[0], T[1], T[2], kneeP[i], 0.012, 0.2);
+      limbIn[0] = T[0]; limbIn[1] = T[1]; limbIn[2] = T[2]; limbIn[3] = 0.012; limbIn[4] = 0.2;
+      limbV(sk, pose, fk, Sd.leg, kneeP[i]);
       setG(sk, pose, fk, Sd.foot, footQ[i]);
       setG(sk, pose, fk, Sd.toe, toeQ[i]);
     }
@@ -573,7 +582,7 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
 
     resolve(sk, fk, i, a);
     // Carried in the upright chest frame between moves.
-    qunrot(t0, uq, R.p[0], R.p[1], R.p[2]); qunrot(t1, uq, R.e[0], R.e[1], R.e[2]); qrel(q0, uq, R.q);
+    qunrotV(t0, uq, R.p); qunrotV(t1, uq, R.e); qrel(q0, uq, R.q);
     if (first || !M.live) { M.dp.fill(0); M.de.fill(0); qcopy(M.dq, ID); M.dw = M.dc = 0; M.pole.fill(0); M.live = true; }
     else if (jump) {
       for (let k = 0; k < 3; k++) { M.dp[k] = M.p[k] - t0[k]; M.de[k] = M.e[k] - t1[k]; }
@@ -593,14 +602,15 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
       qmix(q0, q0, M.dq, k);
       R.w = clamp(R.w + M.dw * k, 0, 1); R.curl += M.dc * k;
     }
-    vset(M.p, t0[0], t0[1], t0[2]); vset(M.e, t1[0], t1[1], t1[2]); qcopy(M.q, q0); M.w = R.w; M.curl = R.curl;
+    vcopy(M.p, t0); vcopy(M.e, t1); qcopy(M.q, q0); M.w = R.w; M.curl = R.curl;
     const ww = R.w * B.freeArm[i] * w;
     if (ww <= 0.002) { M.pole.fill(0); continue; }
-    qrot(R.p, uq, t0[0], t0[1], t0[2]); qrot(R.e, uq, t1[0], t1[1], t1[2]); qmul(R.q, uq, q0);
-    layArm(sk, pose, fk, i, R.p, R.e, R.q, R.curl, Math.min(1, ww), M.pole, first ? 0 : dt, false);
+    qrotV(R.p, uq, t0); qrotV(R.e, uq, t1); qmul(R.q, uq, q0);
+    layIn[0] = R.curl; layIn[1] = Math.min(1, ww); layIn[2] = first ? 0 : dt;
+    layArm(sk, pose, fk, i, R.p, R.e, R.q, M.pole, false);
   }
   fk1(sk, pose, fk, 27);
-  if (pose.s) { atG(t0, fk, 20, pose.s[0], pose.s[1], pose.s[2]); g[81] = t0[0]; g[82] = t0[1]; g[83] = t0[2]; }
+  if (pose.s) { atGV(t0, fk, 20, pose.s); g[81] = t0[0]; g[82] = t0[1]; g[83] = t0[2]; }
 }
 const LEGS = [12, 13, 14, 15, 22, 23, 24, 25];
 
@@ -624,7 +634,7 @@ function frames(sk, fk, B) {
   qaxis(uq, 0, 1, 0, yawOf(cq));
   qmix(pq, qaxis(q3, 0, 1, 0, yawOf(pq)), pq, 0.5);
   vset(mid, (g[24] + g[54]) / 2, (g[25] + g[55]) / 2, (g[26] + g[56]) / 2);
-  atG(headC, fk, 6, sk.head.mid[0], sk.head.mid[1], sk.head.mid[2]);
+  atGV(headC, fk, 6, sk.head.mid);
   const ay = yawOf(cq) + B.aimRel, up = B.aimHi;
   vset(aimD, Math.sin(ay) * Math.cos(up), Math.sin(up), Math.cos(ay) * Math.cos(up));
 }
@@ -638,23 +648,24 @@ export function carryBall(B, sk, pose, fk, f, dt, w, size, fresh) {
   if (w <= 0.002) { B.ballPole.fill(0); H.live = H.jump = false; return; }
   frames(sk, fk, B);
   resolve(sk, fk, 1, ballArm);
-  qunrot(t0, uq, R.p[0], R.p[1], R.p[2]); qunrot(t1, uq, R.e[0], R.e[1], R.e[2]);
+  qunrotV(t0, uq, R.p); qunrotV(t1, uq, R.e);
   if (!H.live || fresh) { H.dp.fill(0); H.de.fill(0); H.live = true; }
   else if (H.jump) for (let j = 0; j < 3; j++) { H.dp[j] = H.p[j] - t0[j]; H.de[j] = H.e[j] - t1[j]; }
   H.jump = false;
   if (B.carry > 0) for (let j = 0; j < 3; j++) { t0[j] += H.dp[j] * B.carry; t1[j] += H.de[j] * B.carry; }
-  vset(H.p, t0[0], t0[1], t0[2]); vset(H.e, t1[0], t1[1], t1[2]);
-  qrot(R.p, uq, t0[0], t0[1], t0[2]); qrot(R.e, uq, t1[0], t1[1], t1[2]);
-  layArm(sk, pose, fk, 1, R.p, R.e, R.q, 0, Math.min(1, w), B.ballPole, fresh ? 0 : dt, true);
+  vcopy(H.p, t0); vcopy(H.e, t1);
+  qrotV(R.p, uq, t0); qrotV(R.e, uq, t1);
+  layIn[0] = 0; layIn[1] = Math.min(1, w); layIn[2] = fresh ? 0 : dt;
+  layArm(sk, pose, fk, 1, R.p, R.e, R.q, B.ballPole, true);
   // Cupped in the palm, the nose leading on from the fingers.
   const S = sk.sides[1], fit = Math.max(size, 0.6 * size + 0.12), k = ease(w * 1.4);
   for (let j = 0; j < 3; j++) pose.s[j] = lerp(pose.s[j], S.fwd[j] * 0.33 * fit + S.palm[j] * 0.27 * fit + S.thumb[j] * 0.05 * fit, k);
   vnorm(vset(t0, S.fwd[0] + S.palm[0] * 0.25, S.fwd[1] + S.palm[1] * 0.25, S.fwd[2] + S.palm[2] * 0.25));
-  vnorm(vperp(vset(t1, S.palm[0], S.palm[1], S.palm[2]), t0), 0, 1, 0);
+  vnorm(vperp(vcopy(t1, S.palm), t0), 0, 1, 0);
   // Socket: +Z the nose, +Y into the palm.
   qframe(q0, t1[0], t1[1], t1[2], t1[1] * t0[2] - t1[2] * t0[1], t1[2] * t0[0] - t1[0] * t0[2], t1[0] * t0[1] - t1[1] * t0[0]);
   qput(pose.q, 108, qmix(q1, qcopy(q1, pose.q, 108), q0, k));
   fk1(sk, pose, fk, 27);
-  atG(t0, fk, 20, pose.s[0], pose.s[1], pose.s[2]);
+  atGV(t0, fk, 20, pose.s);
   fk.gp[81] = t0[0]; fk.gp[82] = t0[1]; fk.gp[83] = t0[2];
 }

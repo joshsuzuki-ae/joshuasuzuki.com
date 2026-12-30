@@ -89,22 +89,80 @@ export function qfromto(o, oi, ax, ay, az, bx, by, bz) {
   o[oi] = ay * bz - az * by; o[oi + 1] = az * bx - ax * bz; o[oi + 2] = ax * by - ay * bx; o[oi + 3] = 1 + d;
   qnorm(o, oi);
 }
-// Rotation from orthonormal columns X, Y, Z.
+// Rotation from orthonormal columns X, Y, Z. Written once at the end, the
+// function stays small enough for V8 to inline.
 export function qbasis(o, oi, xx, xy, xz, yx, yy, yz, zx, zy, zz) {
   const tr = xx + yy + zz;
+  let x, y, z, w;
   if (tr > 0) {
     const s = 0.5 / Math.sqrt(tr + 1);
-    o[oi + 3] = 0.25 / s; o[oi] = (yz - zy) * s; o[oi + 1] = (zx - xz) * s; o[oi + 2] = (xy - yx) * s;
+    w = 0.25 / s; x = (yz - zy) * s; y = (zx - xz) * s; z = (xy - yx) * s;
   } else if (xx > yy && xx > zz) {
     const s = 2 * Math.sqrt(1 + xx - yy - zz);
-    o[oi + 3] = (yz - zy) / s; o[oi] = 0.25 * s; o[oi + 1] = (yx + xy) / s; o[oi + 2] = (zx + xz) / s;
+    w = (yz - zy) / s; x = 0.25 * s; y = (yx + xy) / s; z = (zx + xz) / s;
   } else if (yy > zz) {
     const s = 2 * Math.sqrt(1 + yy - xx - zz);
-    o[oi + 3] = (zx - xz) / s; o[oi] = (yx + xy) / s; o[oi + 1] = 0.25 * s; o[oi + 2] = (zy + yz) / s;
+    w = (zx - xz) / s; x = (yx + xy) / s; y = 0.25 * s; z = (zy + yz) / s;
   } else {
     const s = 2 * Math.sqrt(1 + zz - xx - yy);
-    o[oi + 3] = (xy - yx) / s; o[oi] = (zx + xz) / s; o[oi + 1] = (zy + yz) / s; o[oi + 2] = 0.25 * s;
+    w = (xy - yx) / s; x = (zx + xz) / s; y = (zy + yz) / s; z = 0.25 * s;
   }
+  o[oi + 3] = w; o[oi] = x; o[oi + 1] = y; o[oi + 2] = z;
+}
+
+// ---- The same sums with each vector given as an array. A number handed
+// to a call V8 does not inline is boxed on the heap; an array is not.
+
+// qrot() of the vector at v[vi].
+export function qrotV(o, oi, q, qi, v, vi = 0) {
+  const qx = q[qi], qy = q[qi + 1], qz = q[qi + 2], qw = q[qi + 3], x = v[vi], y = v[vi + 1], z = v[vi + 2];
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  o[oi] = x + qw * tx + qy * tz - qz * ty;
+  o[oi + 1] = y + qw * ty + qz * tx - qx * tz;
+  o[oi + 2] = z + qw * tz + qx * ty - qy * tx;
+}
+export function qaxisV(o, oi, v, ang) {
+  const s = Math.sin(ang / 2);
+  o[oi] = v[0] * s; o[oi + 1] = v[1] * s; o[oi + 2] = v[2] * s; o[oi + 3] = Math.cos(ang / 2);
+}
+export function qexpV(o, oi, v, vi) {
+  const x = v[vi], y = v[vi + 1], z = v[vi + 2], a = Math.sqrt(x * x + y * y + z * z);
+  if (a < 1e-8) { o[oi] = x / 2; o[oi + 1] = y / 2; o[oi + 2] = z / 2; o[oi + 3] = 1; return; }
+  const s = Math.sin(a / 2) / a;
+  o[oi] = x * s; o[oi + 1] = y * s; o[oi + 2] = z * s; o[oi + 3] = Math.cos(a / 2);
+}
+export function qfromtoV(o, oi, a, b) {
+  const ax = a[0], ay = a[1], az = a[2], bx = b[0], by = b[1], bz = b[2];
+  const d = ax * bx + ay * by + az * bz;
+  if (d < -0.99999) {
+    let x = -az, y = 0, z = ax, l = hypot2(x, z);
+    if (l < 1e-3) { x = 0; y = az; z = -ay; l = hypot2(y, z); }
+    o[oi] = x / l; o[oi + 1] = y / l; o[oi + 2] = z / l; o[oi + 3] = 0;
+    return;
+  }
+  o[oi] = ay * bz - az * by; o[oi + 1] = az * bx - ax * bz; o[oi + 2] = ax * by - ay * bx; o[oi + 3] = 1 + d;
+  qnorm(o, oi);
+}
+// qbasis() of the orthonormal columns X and Y and their cross product.
+export function qbasisV(o, oi, X, Y) {
+  const xx = X[0], xy = X[1], xz = X[2], yx = Y[0], yy = Y[1], yz = Y[2];
+  const zx = xy * yz - xz * yy, zy = xz * yx - xx * yz, zz = xx * yy - xy * yx;
+  const tr = xx + yy + zz;
+  let x, y, z, w;
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1);
+    w = 0.25 / s; x = (yz - zy) * s; y = (zx - xz) * s; z = (xy - yx) * s;
+  } else if (xx > yy && xx > zz) {
+    const s = 2 * Math.sqrt(1 + xx - yy - zz);
+    w = (yz - zy) / s; x = 0.25 * s; y = (yx + xy) / s; z = (zx + xz) / s;
+  } else if (yy > zz) {
+    const s = 2 * Math.sqrt(1 + yy - xx - zz);
+    w = (zx - xz) / s; x = (yx + xy) / s; y = 0.25 * s; z = (zy + yz) / s;
+  } else {
+    const s = 2 * Math.sqrt(1 + zz - xx - yy);
+    w = (xy - yx) / s; x = (zx + xz) / s; y = (zy + yz) / s; z = 0.25 * s;
+  }
+  o[oi + 3] = w; o[oi] = x; o[oi + 1] = y; o[oi + 2] = z;
 }
 
 // Critically damped decay of an offset x and its velocity v toward zero,

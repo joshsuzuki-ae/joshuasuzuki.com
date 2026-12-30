@@ -1,12 +1,12 @@
 // The layers every selector shares: inertialization, orientation and stride
 // warping, lean and foot locking.
-import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
-import { createFollow, follow, settleFollow } from "./steady.js";
+import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring, qexpV, qrotV } from "./math.js";
+import { createFollow, followIn, followNow, settleNow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
-import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
+import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLegAt, rotateGlobal } from "./rig.js";
 import { hypot2, hypot3 } from "./hypot.js";
 
-export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
+export const copyPose = (o, a) => { o.q.set(a.q); const p = o.p, r = a.p; p[0] = r[0]; p[1] = r[1]; p[2] = r[2]; o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
 const tq = new Float64Array(4), tr = new Float64Array(4), tv = new Float64Array(3);
 const S = (x = 0) => ({ x, v: 0 });
 
@@ -43,7 +43,10 @@ export function transition(I, target, before, dt, half = 0.1) {
   I.half = half; I.live = half * 7; I.fall = I.X[85] > 0 && target.fall > 1 ? target.fall : 1;
 }
 export function applyInertia(I, target, dt) {
-  if (!I.fresh) copyPose(I.prev, I.out);
+  if (!I.fresh) {
+    // The pose before last is free to take the new one.
+    if (target !== I.prev && target !== I.out) { const t = I.prev; I.prev = I.out; I.out = t; } else copyPose(I.prev, I.out);
+  }
   copyPose(I.out, target);
   if (I.fresh) { copyPose(I.prev, target); I.fresh = false; return I.out; }
   if (I.live > 0) {
@@ -53,7 +56,7 @@ export function applyInertia(I, target, dt) {
       const x = X[i], v = V[i], y = i === 85 ? y1 : y0, e = i === 85 ? e1 : e0, j = v + x * y;
       X[i] = e * (x + j * dt); V[i] = e * (v - j * y * dt);
     }
-    for (let i = 1; i < 27; i++) { qexp(tr, 0, X[i * 3], X[i * 3 + 1], X[i * 3 + 2]); qmul(q, i * 4, tr, 0, q, i * 4); }
+    for (let i = 1; i < 27; i++) { qexpV(tr, 0, X, i * 3); qmul(q, i * 4, tr, 0, q, i * 4); }
     limitKnee(q, 13 * 4); limitKnee(q, 23 * 4);
     I.out.p[0] += X[84]; I.out.p[1] += X[85]; I.out.p[2] += X[86];
     I.live -= dt;
@@ -177,7 +180,7 @@ export function postProcess(body, a, src, dt, opt) {
   const tilt = hypot2(tx, tz);
   if (tilt > 1e-4) {
     qexp(R, 0, tz * 0.6, 0, -tx * 0.6);
-    qrot(tv, 0, R, 0, P.p[0], P.p[1], P.p[2]);
+    qrotV(tv, 0, R, 0, P.p);
     P.p[0] = tv[0]; P.p[1] = tv[1] + (P.p[1] - tv[1]) * 0.5; P.p[2] = tv[2];
     qmul(P.q, 4, R, 0, P.q, 4);
     chainSpine(P, fk);
@@ -203,7 +206,7 @@ export function postProcess(body, a, src, dt, opt) {
   const sc = a.scale;
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s], F = body.feet[s], O = body.feet[1 - s], f = fqs[s], o = F.o, ov = F.ov;
-    qrot(tv, 0, f, 0, rig.rest[L.ba * 3], rig.rest[L.ba * 3 + 1], rig.rest[L.ba * 3 + 2]);
+    qrotV(tv, 0, f, 0, rig.rest, L.ba * 3);
     let x = tg[s * 3] + tv[0], y = tg[s * 3 + 1] + tv[1], z = tg[s * 3 + 2] + tv[2];
     const floor = Math.max(L.ballH, L.ankleH + tv[1] - 0.01);
     y = Math.max(y, floor);
@@ -294,8 +297,11 @@ export function postProcess(body, a, src, dt, opt) {
   }
   P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
   forwardLegs(rig, P, fk);
-  if (opt.lock && opt.steady !== false) steadyLegs(body, a, P, fk, dt, jumped && dt > 0 && !!a.prior, c, s_);
-  else for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s]);
+  if (opt.lock && opt.steady !== false) {
+    legsIn[0] = dt; legsIn[1] = c; legsIn[2] = s_;
+    steadyLegs(body, a, P, fk, jumped && dt > 0 && !!a.prior);
+  }
+  else for (let s = 0; s < 2; s++) solveLegAt(rig, P, fk, rig.legs[s], tg, s * 3, fqs[s]);
   // The legs are placed already.
   gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
   forwardBones(rig, P.q, fk, 2, 12); forwardBones(rig, P.q, fk, 16, 22); forwardBones(rig, P.q, fk, 26, 28);
@@ -304,7 +310,9 @@ export function postProcess(body, a, src, dt, opt) {
 // Acceleration knees and ankles may take while a change is under way, and
 // otherwise, in rig units a second squared. 400 is about 10 cm a 1/60 s step.
 const EASE = 300, CALM = 450, EASE_FOR = 0.45;
-function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
+const legsIn = new Float64Array(3), legTo = new Float64Array(3);
+function steadyLegs(body, a, P, fk, jumped) {
+  const dt = legsIn[0], c = legsIn[1], s_ = legsIn[2];
   const rig = body.rig, gp = fk.gp, sc = a.scale, co = a.cos, si = a.sin, ox = a.x / sc, oy = a.y / sc;
   const bx = dt > 0 ? a.dx / sc / dt : 0, by = dt > 0 ? a.dy / sc / dt : 0;
   let busy = body.age < EASE_FOR;
@@ -332,30 +340,35 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
     // A foot set down in a steady stride stops dead, as it should. One set
     // down at a run through a change is held firmer than a swinging one.
     const lim = !F.on || F.grip ? acc : body.ease <= 0 && !A.off ? 0 : acc * (1 + 0.4 * smooth(4, 7, a.speed));
-    if (follow(A, ox + z * co - x * si, oy + z * si + x * co, y, lim, dt, !jumped, gx, gy, gz)) {
+    followIn[0] = ox + z * co - x * si; followIn[1] = oy + z * si + x * co; followIn[2] = y; followIn[3] = lim; followIn[4] = dt;
+    followIn[5] = gx; followIn[6] = gy; followIn[7] = gz; followIn[8] = 0.3;
+    if (followNow(A, !jumped)) {
       const ex = A.p[0] - ox, ey = A.p[1] - oy;
       x = -ex * si + ey * co; z = ex * co + ey * si;
       // Held back from where it belongs, it skims clear of the turf.
       const lag = hypot2(x - tg[o], z - tg[o + 2]);
       const low = Math.min(y, L.ankleH) + (F.on ? 0 : 0.05 * smooth(0.03, 0.12, lag) * smooth(2, 5, a.speed));
       y = Math.max(A.p[2], Math.min(low, A.p[2] + 1.5 * dt), Math.min(y, L.ankleH));
-      if (dt > 0 && y !== A.p[2]) settleFollow(A, A.p[0], A.p[1], y, dt);
+      if (dt > 0 && y !== A.p[2]) { followIn[0] = A.p[0]; followIn[1] = A.p[1]; followIn[2] = y; settleNow(A); }
     }
     const q0 = L.th * 4, k3 = L.ca * 3;
     for (let m = 0; m < 12; m++) keepQ[m] = P.q[q0 + m];
-    solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s]);
-    if (A.off && dt > 0) settleFollow(A, ox + gp[k3 + 5] * co - gp[k3 + 3] * si, oy + gp[k3 + 5] * si + gp[k3 + 3] * co, gp[k3 + 4], dt);
+    legTo[0] = x; legTo[1] = y; legTo[2] = z;
+    solveLegAt(rig, P, fk, L, legTo, 0, fqs[s]);
+    if (A.off && dt > 0) { followIn[0] = ox + gp[k3 + 5] * co - gp[k3 + 3] * si; followIn[1] = oy + gp[k3 + 5] * si + gp[k3 + 3] * co; followIn[2] = gp[k3 + 4]; settleNow(A); }
     if (jumped) {
       const vx = was[w] * c + was[w + 2] * s_, vz = -was[w] * s_ + was[w + 2] * c;
       gx = bx + vz * co - vx * si; gy = by + vz * si + vx * co; gz = was[w + 1];
     }
-    if (follow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], acc, dt, !jumped, gx, gy, gz)) {
+    followIn[0] = ox + gp[k3 + 2] * co - gp[k3] * si; followIn[1] = oy + gp[k3 + 2] * si + gp[k3] * co; followIn[2] = gp[k3 + 1]; followIn[3] = acc;
+    followIn[5] = gx; followIn[6] = gy; followIn[7] = gz;
+    if (followNow(K, !jumped)) {
       const ex = K.p[0] - ox, ey = K.p[1] - oy;
       aim[0] = -ex * si + ey * co; aim[1] = K.p[2]; aim[2] = ex * co + ey * si; aim[3] = 1;
       for (let m = 0; m < 12; m++) P.q[q0 + m] = keepQ[m];
-      for (let b = L.th; b <= L.ba; b++) forwardBone(rig, P.q, fk, b);
-      solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s], aim);
-      if (dt > 0) settleFollow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], dt);
+      forwardBones(rig, P.q, fk, L.th, L.ba + 1);
+      solveLegAt(rig, P, fk, L, legTo, 0, fqs[s], aim);
+      if (dt > 0) { followIn[0] = ox + gp[k3 + 2] * co - gp[k3] * si; followIn[1] = oy + gp[k3 + 2] * si + gp[k3] * co; followIn[2] = gp[k3 + 1]; settleNow(K); }
     }
   }
 }

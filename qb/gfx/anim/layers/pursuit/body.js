@@ -1,9 +1,9 @@
 // Lays a pursuer's posture over locomotion's pose: a harder drive on the
 // way, a low, wide gather in front of the carrier, or one arm laid out
 // after him from the side or behind. Rig space: +Y up, +Z forward, +X left.
-import { clamp, smooth, wrap, damp, qrot, qexp, qnlerp, qfromto } from "../../locomotion/math.js";
-import { forward, forwardBones, forwardBone, rotateGlobal, solveLeg } from "../../locomotion/rig.js";
-import { q4, v3, qframe, qmul as qm, qaxis as qa, setG, limb, solved, vnorm, vset, vmix, vperp, qmix, getG } from "../react/kin.js";
+import { clamp, smooth, wrap, damp, qrot, qexpV, qnlerp, qfromtoV, qrotV } from "../../locomotion/math.js";
+import { forward, forwardBones, forwardBone, rotateGlobal, solveLegAt } from "../../locomotion/rig.js";
+import { q4, v3, qmul as qm, qaxisV, setG, limbIn, limbV, solved, vnorm, vset, vmix, vperp, qmix, getG, qframeV } from "../react/kin.js";
 
 const R = new Float64Array(4), V = new Float64Array(3), W = new Float64Array(3);
 const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)], knees = new Float64Array(6);
@@ -25,8 +25,10 @@ function sizeOf(sk) {
 // world yards over scale.
 export const createFeet = () => ({ x: new Float64Array(2), y: new Float64Array(2), any: false, sw: new Float64Array(2), had: NaN, fresh: true, off: 0, hipOff: 0, aim: 0 });
 
-function turn(rig, pose, fk, b, x, y, z) {
-  qexp(R, 0, x, y, z);
+const tv = new Float64Array(3);
+const turnBy = (x, y, z) => { tv[0] = x; tv[1] = y; tv[2] = z; };
+function turn(rig, pose, fk, b) {
+  qexpV(R, 0, tv, 0);
   rotateGlobal(pose, fk, b, R);
   if (b === 1) { for (let k = 0; k < 4; k++) fk.gq[4 + k] = pose.q[4 + k]; } else forwardBone(rig, pose.q, fk, b);
 }
@@ -108,16 +110,16 @@ export function shape(m, o, F, dt, snap) {
   pose.p[1] -= sink;
   g[4] = pose.p[1];
   const P0 = 0.3;
-  turn(rig, pose, fk, 1, lx * P0, 0, lz * P0);
+  turnBy(lx * P0, 0, lz * P0); turn(rig, pose, fk, 1);
   for (let b = 2; b <= 4; b++) {
     forwardBone(rig, q, fk, b);
-    turn(rig, pose, fk, b, (lx * (1 - P0)) / 3, myTwist / 3, (lz * (1 - P0)) / 3);
+    turnBy((lx * (1 - P0)) / 3, myTwist / 3, (lz * (1 - P0)) / 3); turn(rig, pose, fk, b);
   }
   // Eyes stay up and on the carrier.
   const look = clamp(off - twist, -0.9, 0.9) * o.look * (1 - 0.6 * rush);
   const back = -0.75;
-  forwardBone(rig, q, fk, 5); turn(rig, pose, fk, 5, lx * back * 0.4, look * 0.4, lz * back * 0.4);
-  forwardBone(rig, q, fk, 6); turn(rig, pose, fk, 6, lx * back * 0.6, look * 0.6, lz * back * 0.6);
+  forwardBone(rig, q, fk, 5); turnBy(lx * back * 0.4, look * 0.4, lz * back * 0.4); turn(rig, pose, fk, 5);
+  forwardBone(rig, q, fk, 6); turnBy(lx * back * 0.6, look * 0.6, lz * back * 0.6); turn(rig, pose, fk, 6);
   forwardBones(rig, q, fk, 7, 28);
 
   // Legs back onto their feet, knees pushed out in the gather.
@@ -126,8 +128,8 @@ export function shape(m, o, F, dt, snap) {
     if (gather > 0.01) {
       bend[0] = knees[j] + hz * sg * 0.35 + hx * 0.4; bend[1] = knees[j + 1]; bend[2] = knees[j + 2] - hx * sg * 0.35 + hz * 0.4;
       bend[3] = 0.45 * gather;
-      solveLeg(rig, pose, fk, L, feet[j], feet[j + 1], feet[j + 2], 0, fq[i], bend);
-    } else solveLeg(rig, pose, fk, L, feet[j], feet[j + 1], feet[j + 2], 0, fq[i]);
+      solveLegAt(rig, pose, fk, L, feet, j, fq[i], bend);
+    } else solveLegAt(rig, pose, fk, L, feet, j, fq[i]);
   }
 
   // Arms.
@@ -154,7 +156,7 @@ export function shape(m, o, F, dt, snap) {
       // Mostly the elbow driving back; in front the hand stays under the chin.
       const more = clamp(e < 0 ? e * 0.3 : e * 0.15, -0.26, 0.1) * pump, out = 0.08 * pump * sg;
       qrot(V, 0, gq, 16, 1, 0, 0);
-      turn(rig, pose, fk, a, -V[0] * more + W[0] * out, -V[1] * more + W[1] * out, -V[2] * more + W[2] * out);
+      turnBy(-V[0] * more + W[0] * out, -V[1] * more + W[1] * out, -V[2] * more + W[2] * out); turn(rig, pose, fk, a);
       forwardBones(rig, q, fk, b, h + 2);
     }
     if (w < 0.005) continue;
@@ -189,21 +191,22 @@ export function shape(m, o, F, dt, snap) {
       const bow = 0.2 * A * 4 * w * (1 - w), bx = sx * sg * bow + fx * 0.5 * bow, bz = sz * sg * bow + fz * 0.5 * bow;
       gx = ox + (gx - ox) * w + bx; gy = oy + (gy - oy) * w - 0.5 * bow; gz = oz + (gz - oz) * w + bz;
     }
-    limb(sk, pose, fk, S.arm, shx + gx, shy + gy, shz + gz, POLE, 0.03 * w, 0.3 * A * (0.6 + 0.4 * w));
+    limbIn[0] = shx + gx; limbIn[1] = shy + gy; limbIn[2] = shz + gz; limbIn[3] = 0.03 * w; limbIn[4] = 0.3 * A * (0.6 + 0.4 * w);
+    limbV(sk, pose, fk, S.arm, POLE);
     // Fingers on along the forearm and a little up; palms to the carrier.
     const fa = solved.dir;
     vnorm(vset(D, fa[0], fa[1] + 0.45 * share, fa[2]));
     const inn = 0.75 - 0.2 * share;
-    vnorm(vset(N, -sx * sg * inn + fx * (0.3 + 0.6 * share), -0.5 * (1 - share) - 0.1, -sz * sg * inn + fz * (0.3 + 0.6 * share)), 0, -1, 0);
-    qm(HQ, qframe(HQ, D[0], D[1], D[2], N[0], N[1], N[2]), S.invHand);
+    vnorm(vset(N, -sx * sg * inn + fx * (0.3 + 0.6 * share), -0.5 * (1 - share) - 0.1, -sz * sg * inn + fz * (0.3 + 0.6 * share)));
+    qm(HQ, qframeV(HQ, D, N), S.invHand);
     if (w < 0.999) qmix(HQ, H0, HQ, smooth(0, 0.8, w));
     setG(sk, pose, fk, h, HQ);
-    qa(PQ, S.curl[0], S.curl[1], S.curl[2], 0.25 + 0.3 * close);
+    qaxisV(PQ, S.curl, 0.25 + 0.3 * close);
     qnlerp(q, S.fingers * 4, keep, 12, PQ, 0, w);
     // The pad follows the upper arm part of the way.
     const U = S.arm.U;
-    qrot(T, 0, q, a * 4, U[0], U[1], U[2]);
-    qfromto(R, 0, U[0], U[1], U[2], T[0], T[1], T[2]);
+    qrotV(T, 0, q, a * 4, U);
+    qfromtoV(R, 0, U, T);
     qnlerp(q, S.pad * 4, ID, 0, R, 0, 0.45);
     // What the solve alone changes comes in gently.
     if (w < 0.3) {

@@ -2,8 +2,8 @@
 // forward, eyes up, shoulders working with the stride, and hands brought
 // up to strike. Feet stay where locomotion planted them. Works on flat
 // arrays in rig space (+X left, +Y up, +Z forward).
-import { clamp, smooth, qmul, qinvmul, qrot, qnlerp, qaxis, qexp, qfromto, qbasis } from "../../locomotion/math.js";
-import { PARENT, forwardBone, forwardBones, solveLeg, rotateGlobal } from "../../locomotion/rig.js";
+import { clamp, smooth, qmul, qinvmul, qrot, qnlerp, qaxis, qfromto, qbasisV, qexpV, qaxisV, qfromtoV, qrotV } from "../../locomotion/math.js";
+import { PARENT, forwardBone, forwardBones, solveLegAt, rotateGlobal } from "../../locomotion/rig.js";
 import { bodyOf } from "../stance/body.js";
 
 // What `shape` lays over a pose. `w` scales all of it.
@@ -35,8 +35,13 @@ export function strideOf(fk, yaw) {
   return (g[42] - g[72]) * Math.sin(yaw) + (g[44] - g[74]) * Math.cos(yaw);
 }
 
-function turn(rig, pose, fk, i, x, y, z) {
-  qexp(R, 0, x, y, z);
+// Numbers handed between the functions here, kept in arrays so that no
+// call boxes them.
+const tv = new Float64Array(3), fY = new Float64Array(3), fX = new Float64Array(3), ask = new Float64Array(7), da = new Float64Array(3);
+const turnBy = (x, y, z) => { tv[0] = x; tv[1] = y; tv[2] = z; };
+// Turns bone i by the rotation vector in tv.
+function turn(rig, pose, fk, i) {
+  qexpV(R, 0, tv, 0);
   if (i === 1) {
     // The hips sit at pose.p, which forwardBone() would overwrite.
     qmul(pose.q, 4, R, 0, pose.q, 4);
@@ -48,37 +53,43 @@ function turn(rig, pose, fk, i, x, y, z) {
   forwardBone(rig, pose.q, fk, i);
 }
 
-function norm(a, o, fx, fy, fz) {
-  const l = Math.sqrt(a[o] * a[o] + a[o + 1] * a[o + 1] + a[o + 2] * a[o + 2]);
-  if (l < 1e-6) { a[o] = fx; a[o + 1] = fy; a[o + 2] = fz; return 0; }
-  a[o] /= l; a[o + 1] /= l; a[o + 2] /= l;
+function norm(a, fx, fy, fz) {
+  const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  if (l < 1e-6) { a[0] = fx; a[1] = fy; a[2] = fz; return 0; }
+  a[0] /= l; a[1] /= l; a[2] /= l;
   return l;
+}
+function perpV(a, n) {
+  const nx = n[0], ny = n[1], nz = n[2], d = a[0] * nx + a[1] * ny + a[2] * nz;
+  a[0] -= nx * d; a[1] -= ny * d; a[2] -= nz * d;
 }
 function perp(a, nx, ny, nz) {
   const d = a[0] * nx + a[1] * ny + a[2] * nz;
   a[0] -= nx * d; a[1] -= ny * d; a[2] -= nz * d;
 }
-// Aims bone `i`'s rig-space turn in G so that its child lies along (x, y, z).
-function aimAt(rig, child, x, y, z) {
-  const r = rig.rest, o = child * 3;
-  qrot(w3, 0, G, 0, r[o], r[o + 1], r[o + 2]); norm(w3, 0, 0, -1, 0);
-  qfromto(R2, 0, w3[0], w3[1], w3[2], x, y, z);
+// Aims bone `i`'s rig-space turn in G so that its child lies along fY.
+function aimAt(rig, child) {
+  qrotV(w3, 0, G, 0, rig.rest, child * 3); norm(w3, 0, -1, 0);
+  qfromtoV(R2, 0, w3, fY);
   qmul(G, 0, R2, 0, G, 0);
 }
 
-function lay(rig, pose, fk, i, child, x, y, z, hx, hy, hz, inv, o, k) {
-  const gq = fk.gq;
-  if (k < 1) { qmul(G, 0, H, 0, gq, i * 4); aimAt(rig, child, x, y, z); }
-  frameQ(tq, x, y, z, hx, hy, hz);
+// Lays bone i along fY, its hinge near fX.
+function lay(rig, pose, fk, i, child, inv, o) {
+  const gq = fk.gq, k = ask[6];
+  if (k < 1) { qmul(G, 0, H, 0, gq, i * 4); aimAt(rig, child); }
+  frameQ(tq);
   qmul(tq, 0, tq, 0, inv, o);
-  if (k < 1) qnlerp(G, 0, G, 0, tq, 0, k); else G.set(tq);
+  if (k < 1) qnlerp(G, 0, G, 0, tq, 0, k); else { G[0] = tq[0]; G[1] = tq[1]; G[2] = tq[2]; G[3] = tq[3]; }
   qinvmul(pose.q, i * 4, gq, PARENT[i] * 4, G, 0);
   forwardBone(rig, pose.q, fk, i);
 }
 
 // Moves arm i's wrist toward (tx, ty, tz) by k, the elbow toward pole
 // (px, py, pz), carrying over the arm as it was so that k = 0 changes nothing.
-function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv) {
+// These seven numbers come in `ask`.
+function carryArm(sk, pose, fk, i, inv) {
+  const tx = ask[0], ty = ask[1], tz = ask[2], px = ask[3], py = ask[4], pz = ask[5], k = ask[6];
   const rig = sk.rig, S = sk.sides[i], L = S.arm, g = fk.gp, gq = fk.gq;
   const a = L.a * 3, b = L.b * 3, c = L.c * 3;
   const sx = g[a], sy = g[a + 1], sz = g[a + 2];
@@ -86,17 +97,17 @@ function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv) {
   const od = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1e-6;
   ox /= od; oy /= od; oz /= od;
   // The way the elbow bends now, steadied by the upper arm's hinge.
-  qrot(u3, 0, gq, L.a * 4, L.H[0], L.H[1], L.H[2]);
+  qrotV(u3, 0, gq, L.a * 4, L.H);
   v[0] = g[b] - sx; v[1] = g[b + 1] - sy; v[2] = g[b + 2] - sz; perp(v, ox, oy, oz);
   v[0] += (oy * u3[2] - oz * u3[1]) * 0.08; v[1] += (oz * u3[0] - ox * u3[2]) * 0.08; v[2] += (ox * u3[1] - oy * u3[0]) * 0.08;
-  perp(v, ox, oy, oz); norm(v, 0, 0, 0, -1);
+  perp(v, ox, oy, oz); norm(v, 0, 0, -1);
   const bx = v[0], by = v[1], bz = v[2];
   // Travel round the shoulder rather than through it.
   let nx = tx - sx, ny = ty - sy, nz = tz - sz;
   let nd = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1e-6;
   nx /= nd; ny /= nd; nz /= nd;
   v[0] = ox + (nx - ox) * k; v[1] = oy + (ny - oy) * k; v[2] = oz + (nz - oz) * k;
-  norm(v, 0, nx, ny, nz);
+  norm(v, nx, ny, nz);
   nx = v[0]; ny = v[1]; nz = v[2];
   // The elbow stays bent: a straight arm held out blends badly into contact.
   const l1 = L.lu, l2 = L.ll, max = (l1 + l2) * 0.8;
@@ -104,32 +115,32 @@ function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv) {
   nd = clamp(nd, Math.min(od, 0.3 * (l1 + l2)), Math.max(od, max));
   v[0] = bx + (px - bx) * k; v[1] = by + (py - by) * k; v[2] = bz + (pz - bz) * k;
   perp(v, nx, ny, nz);
-  if (norm(v, 0, 0, -1, 0) < 1e-4) { perp(v, nx, ny, nz); norm(v, 0, S.sg, 0, 0); }
+  if (norm(v, 0, -1, 0) < 1e-4) { perp(v, nx, ny, nz); norm(v, S.sg, 0, 0); }
   const along = (l1 * l1 - l2 * l2 + nd * nd) / (2 * nd), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   const mx = nx * along + v[0] * out, my = ny * along + v[1] * out, mz = nz * along + v[2] * out;
   const ex = nx * nd - mx, ey = ny * nd - my, ez = nz * nd - mz;
   // Swing the whole arm over, then roll it onto the new bend.
   qfromto(H, 0, ox, oy, oz, nx, ny, nz);
-  qrot(u3, 0, H, 0, bx, by, bz); perp(u3, nx, ny, nz); norm(u3, 0, v[0], v[1], v[2]);
+  qrot(u3, 0, H, 0, bx, by, bz); perp(u3, nx, ny, nz); norm(u3, v[0], v[1], v[2]);
   const cr = (u3[1] * v[2] - u3[2] * v[1]) * nx + (u3[2] * v[0] - u3[0] * v[2]) * ny + (u3[0] * v[1] - u3[1] * v[0]) * nz;
   qaxis(R2, 0, nx, ny, nz, Math.atan2(cr, u3[0] * v[0] + u3[1] * v[1] + u3[2] * v[2]));
   qmul(H, 0, R2, 0, H, 0);
   // Fully carried, the bones take the twist other poses give them, so
   // that mixing with those never turns the long way round.
-  const hx = v[1] * nz - v[2] * ny, hy = v[2] * nx - v[0] * nz, hz = v[0] * ny - v[1] * nx;
+  fX[0] = v[1] * nz - v[2] * ny; fX[1] = v[2] * nx - v[0] * nz; fX[2] = v[0] * ny - v[1] * nx;
   const el = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
-  lay(rig, pose, fk, L.a, L.b, mx / l1, my / l1, mz / l1, hx, hy, hz, inv, 0, k);
-  lay(rig, pose, fk, L.b, L.c, ex / el, ey / el, ez / el, hx, hy, hz, inv, 4, k);
+  fY[0] = mx / l1; fY[1] = my / l1; fY[2] = mz / l1;
+  lay(rig, pose, fk, L.a, L.b, inv, 0);
+  fY[0] = ex / el; fY[1] = ey / el; fY[2] = ez / el;
+  lay(rig, pose, fk, L.b, L.c, inv, 4);
   forwardBone(rig, pose.q, fk, L.c);
 }
 
-// Rotation with +Y along y and +X near x.
-function frameQ(o, yx, yy, yz, xx, xy, xz) {
-  v[0] = yx; v[1] = yy; v[2] = yz; norm(v, 0, 0, 1, 0);
-  yx = v[0]; yy = v[1]; yz = v[2];
-  v[0] = xx; v[1] = xy; v[2] = xz; perp(v, yx, yy, yz); norm(v, 0, 1, 0, 0);
-  xx = v[0]; xy = v[1]; xz = v[2];
-  qbasis(o, 0, xx, xy, xz, yx, yy, yz, xy * yz - xz * yy, xz * yx - xx * yz, xx * yy - xy * yx);
+// Rotation with +Y along fY and +X near fX.
+function frameQ(o) {
+  v[0] = fY[0]; v[1] = fY[1]; v[2] = fY[2]; norm(v, 0, 1, 0);
+  tv[0] = fX[0]; tv[1] = fX[1]; tv[2] = fX[2]; perpV(tv, v); norm(tv, 1, 0, 0);
+  qbasisV(o, 0, tv, v);
 }
 
 const SHARE = [0.42, 0.26, 0.2, 0.14];
@@ -151,15 +162,15 @@ export function shape(sk, pose, fk, C) {
   g[3] = pose.p[0]; g[4] = pose.p[1]; g[5] = pose.p[2];
   // About +X tips forward; about -Z tips left.
   const ax = lx * pitch - fx * bank, az = lz * pitch - fz * bank;
-  turn(rig, pose, fk, 1, ax * SHARE[0], 0, az * SHARE[0]);
+  turnBy(ax * SHARE[0], 0, az * SHARE[0]); turn(rig, pose, fk, 1);
   const beat = C.beat, tw = (C.aim - C.twist * beat) * w, rk = C.rock * beat * w;
   const rx = -fx * rk, rz = -fz * rk;
-  for (let i = 1; i < 4; i++) turn(rig, pose, fk, i + 1, ax * SHARE[i] + rx / 3, tw / 3, az * SHARE[i] + rz / 3);
+  for (let i = 1; i < 4; i++) { turnBy(ax * SHARE[i] + rx / 3, tw / 3, az * SHARE[i] + rz / 3); turn(rig, pose, fk, i + 1); }
   // The head holds its eyes up and on his man.
   const hp = -0.8, hb = -0.6, hx = (lx * pitch * hp - fx * bank * hb) - rx * 0.7, hz = (lz * pitch * hp - fz * bank * hb) - rz * 0.7;
   const hy = (C.look + C.twist * beat * 0.8) * w;
-  turn(rig, pose, fk, 5, hx * 0.4, hy * 0.4, hz * 0.4);
-  turn(rig, pose, fk, 6, hx * 0.6, hy * 0.6, hz * 0.6);
+  turnBy(hx * 0.4, hy * 0.4, hz * 0.4); turn(rig, pose, fk, 5);
+  turnBy(hx * 0.6, hy * 0.6, hz * 0.6); turn(rig, pose, fk, 6);
 
   // Legs back onto the planted feet.
   for (let i = 0; i < 2; i++) {
@@ -167,7 +178,7 @@ export function shape(sk, pose, fk, C) {
     forwardBones(rig, q, fk, L.th, L.ba + 1);
     const k = smooth(0, 0.15, w);
     if (k < 1) for (let j = 0; j < 12; j++) legs[j] = q[L.th * 4 + j];
-    solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], 0, fq[i]);
+    solveLegAt(rig, pose, fk, L, feet, i * 3, fq[i]);
     if (k < 1) {
       // A straight leg gives a little under the solver alone.
       for (let j = 0; j < 12; j += 4) qnlerp(q, L.th * 4 + j, legs, j, q, L.th * 4 + j, k);
@@ -189,7 +200,7 @@ export function shape(sk, pose, fk, C) {
     // through the stride and ride wider of a broad trunk.
     const p = i ? beat : -beat;
     const swing = -pitch * 0.35 - C.pump * p * w, out = C.wide * w * sg;
-    turn(rig, pose, fk, L.a, c2 * swing + s2 * out, 0, -s2 * swing + c2 * out);
+    turnBy(c2 * swing + s2 * out, 0, -s2 * swing + c2 * out); turn(rig, pose, fk, L.a);
     forwardBones(rig, q, fk, L.b, L.c + 1);
     if (guard > 1e-3) {
       // Hands in front of the chest, elbows in; out to strike when close.
@@ -202,9 +213,11 @@ export function shape(sk, pose, fk, C) {
       // Wrist sits a palm's length under and behind the palm.
       const wx = ox - dx * S.palmLen, wy = oy - dy * S.palmLen, wz = oz - dz * S.palmLen;
       const ex = 0.45 * sg, ey = -1, ez = -0.35, el = Math.sqrt(ex * ex + ey * ey + ez * ez);
-      carryArm(sk, pose, fk, i, g[a] + wx * c2 + wz * s2, g[a + 1] + wy, g[a + 2] + wz * c2 - wx * s2,
-        (ex * c2 + ez * s2) / el, ey / el, (ez * c2 - ex * s2) / el, guard, B.sides[i].arm);
-      frameQ(tq, dx * c2 + dz * s2, dy, dz * c2 - dx * s2, nx * c2 + nz * s2, ny, nz * c2 - nx * s2);
+      ask[0] = g[a] + wx * c2 + wz * s2; ask[1] = g[a + 1] + wy; ask[2] = g[a + 2] + wz * c2 - wx * s2;
+      ask[3] = (ex * c2 + ez * s2) / el; ask[4] = ey / el; ask[5] = (ez * c2 - ex * s2) / el; ask[6] = guard;
+      carryArm(sk, pose, fk, i, B.sides[i].arm);
+      fY[0] = dx * c2 + dz * s2; fY[1] = dy; fY[2] = dz * c2 - dx * s2; fX[0] = nx * c2 + nz * s2; fX[1] = ny; fX[2] = nz * c2 - nx * s2;
+      frameQ(tq);
       qmul(tq, 0, tq, 0, B.sides[i].hand, 0);
       for (let j = 0; j < 4; j++) hq[j] = gq[L.c * 4 + j];
       qnlerp(hq, 0, hq, 0, tq, 0, 0.9 * guard);
@@ -212,25 +225,26 @@ export function shape(sk, pose, fk, C) {
       const b = L.b * 3;
       let dxa = g[h] - g[b], dya = g[h + 1] - g[b + 1], dza = g[h + 2] - g[b + 2];
       const dl = Math.sqrt(dxa * dxa + dya * dya + dza * dza) || 1; dxa /= dl; dya /= dl; dza /= dl;
-      qrot(u3, 0, gq, L.b * 4, S.thumb[0], S.thumb[1], S.thumb[2]); perp(u3, dxa, dya, dza);
-      qrot(w3, 0, hq, 0, S.fwd[0], S.fwd[1], S.fwd[2]);
-      qfromto(R2, 0, w3[0], w3[1], w3[2], dxa, dya, dza); qmul(R2, 0, R2, 0, hq, 0);
-      qrot(v, 0, R2, 0, S.thumb[0], S.thumb[1], S.thumb[2]); perp(v, dxa, dya, dza);
+      da[0] = dxa; da[1] = dya; da[2] = dza;
+      qrotV(u3, 0, gq, L.b * 4, S.thumb); perpV(u3, da);
+      qrotV(w3, 0, hq, 0, S.fwd);
+      qfromtoV(R2, 0, w3, da); qmul(R2, 0, R2, 0, hq, 0);
+      qrotV(v, 0, R2, 0, S.thumb); perpV(v, da);
       const cr = (u3[1] * v[2] - u3[2] * v[1]) * dxa + (u3[2] * v[0] - u3[0] * v[2]) * dya + (u3[0] * v[1] - u3[1] * v[0]) * dza;
       const roll = clamp(Math.atan2(cr, u3[0] * v[0] + u3[1] * v[1] + u3[2] * v[2]), -1.6, 1.6) * 0.5 * smooth(0, 0.3, guard);
-      qaxis(R, 0, dxa, dya, dza, roll); rotateGlobal(pose, fk, L.b, R); forwardBone(rig, q, fk, L.b);
+      qaxisV(R, 0, da, roll); rotateGlobal(pose, fk, L.b, R); forwardBone(rig, q, fk, L.b);
       qinvmul(q, L.c * 4, gq, L.b * 4, hq, 0);
       forwardBone(rig, q, fk, L.c);
-      qaxis(R, 0, S.curl[0], S.curl[1], S.curl[2], 0.25);
+      qaxisV(R, 0, S.curl, 0.25);
       qnlerp(q, S.fingers * 4, q, S.fingers * 4, R, 0, guard);
     }
     forwardBone(rig, q, fk, S.fingers);
-    qrot(v, 0, q, L.a * 4, L.U[0], L.U[1], L.U[2]);
-    qfromto(R, 0, L.U[0], L.U[1], L.U[2], v[0], v[1], v[2]);
+    qrotV(v, 0, q, L.a * 4, L.U);
+    qfromtoV(R, 0, L.U, v);
     qnlerp(R, 0, ID, 0, R, 0, 0.45);
     qnlerp(q, S.pad * 4, q, S.pad * 4, R, 0, smooth(0, 0.3, w));
     forwardBone(rig, q, fk, S.pad);
   }
   forwardBone(rig, q, fk, 27);
-  if (pose.s) { qrot(g, 81, gq, 80, pose.s[0], pose.s[1], pose.s[2]); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
+  if (pose.s) { qrotV(g, 81, gq, 80, pose.s); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
 }

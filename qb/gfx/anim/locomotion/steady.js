@@ -15,13 +15,22 @@ const SPAN = 1 / 480;
 // the target jumped this step and its motion is taken from `guess`.
 // Leaves the result in f.p and returns whether it differs from the target.
 export function follow(f, x, y, z, acc, dt, known, gx, gy, gz, slack = 0.3) {
+  followIn[0] = x; followIn[1] = y; followIn[2] = z; followIn[3] = acc; followIn[4] = dt;
+  followIn[5] = gx; followIn[6] = gy; followIn[7] = gz; followIn[8] = slack;
+  return followNow(f, known);
+}
+// follow() with x, y, z, acc, dt, gx, gy, gz and slack laid in `followIn`.
+export const followIn = new Float64Array(9);
+export function followNow(f, known) {
+  const I = followIn, x = I[0], y = I[1], z = I[2], dt = I[4], gx = I[5], gy = I[6], gz = I[7], slack = I[8];
+  let acc = I[3];
   const p = f.p, v = f.v, t = f.t, tv = f.tv;
   if (!(dt > 0) || f.n < 1) {
     if (!(dt > 0) && f.n) return f.off;
     p[0] = t[0] = x; p[1] = t[1] = y; p[2] = t[2] = z; v.fill(0); tv.fill(0); f.n = 1; f.off = false; f.seen = 0;
     return false;
   }
-  if (dt < SPAN) return creep(f, x, y, z, acc, dt, known, gx, gy, gz, slack);
+  if (dt < SPAN) return creep(f, known);
   const inv = 1 / dt;
   if (known) { tv[0] = (x - t[0]) * inv; tv[1] = (y - t[1]) * inv; tv[2] = (z - t[2]) * inv; }
   else { tv[0] = gx; tv[1] = gy; tv[2] = gz; }
@@ -45,7 +54,9 @@ export function follow(f, x, y, z, acc, dt, known, gx, gy, gz, slack = 0.3) {
 }
 // follow() over a step shorter than SPAN: velocities move only as far as
 // that share of SPAN says.
-function creep(f, x, y, z, acc, dt, known, gx, gy, gz, slack) {
+function creep(f, known) {
+  const I = followIn, x = I[0], y = I[1], z = I[2], dt = I[4], gx = I[5], gy = I[6], gz = I[7], slack = I[8];
+  let acc = I[3];
   const p = f.p, v = f.v, t = f.t, tv = f.tv, inv = 1 / dt;
   const fresh = f.n < 2;
   if (fresh) f.seen += dt;
@@ -72,6 +83,12 @@ function creep(f, x, y, z, acc, dt, known, gx, gy, gz, slack) {
 }
 // Where the joint ended up, when reach or the floor held it elsewhere.
 export function settleFollow(f, x, y, z, dt) {
+  followIn[0] = x; followIn[1] = y; followIn[2] = z; followIn[4] = dt;
+  settleNow(f);
+}
+// settleFollow() with x, y, z and dt laid in `followIn`.
+export function settleNow(f) {
+  const x = followIn[0], y = followIn[1], z = followIn[2], dt = followIn[4];
   const p = f.p, v = f.v, inv = 1 / Math.max(dt, SPAN);
   v[0] += (x - p[0]) * inv; v[1] += (y - p[1]) * inv; v[2] += (z - p[2]) * inv;
   p[0] = x; p[1] = y; p[2] = z;
