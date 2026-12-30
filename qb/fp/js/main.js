@@ -322,12 +322,13 @@ const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLe
 const gfx = nextGate(location.search);
 const CREDITS = creditsWith(gfx, WORLD_CREDITS);
 const governor = gfx
-  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew))
+  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew), () => !picture.building && !previewDirty && !pendingCloseOverlay)
   : createGovernor(paced);
 
 
 function preparePicture(snap = null, list = false) {
   if (!gfx || !picture || !app.theme) return;
+  if (governor.end()) applyScale();
   picture.prepare(app.theme, snap, list);
   firstFrameState = null;
   previewDirty = true;
@@ -4711,7 +4712,8 @@ function frame(now, paint = true) {
   const t0 = performance.now();
   const phaseNow = app.state ? app.state.phase : "";
   const inPlay = !!app.replay || !!app.sitSnap || phaseNow === "live" || phaseNow === "air" || phaseNow === "yac" || (!!app.postPlay && !app.postPlay.settled) || !!flow.loopTape;
-  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay)) applyScale();
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay, app.sideline ? null : app.state)) applyScale();
+  else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
   if (lostLayer) app.paused = true;
