@@ -6,13 +6,16 @@
 import { SLOTS, HZ, clamp, lerp, smooth, smoother, blur, grid } from "./replay-tape.js";
 
 export const SIGHT = Object.freeze({
-  top: 2.05, // height of a standing man
-  see: 1.15, // height on the subject the look should reach
-  body: 0.42, // half width of a man in the way
+  top: 2.15, // height of a standing man as drawn
+  big: 0.2, // linemen stand this much taller
+  see: 1.2, // height on the subject the look should reach
+  over: 1.7, // and the height a rise tries to clear
+  body: 0.48, // half width of a man in the way
+  wide: 0.12, // and how much wider a lineman is
   spread: 0.3, // and of the subject
-  most: 1.1, // furthest a man is eased aside, yards
-  pace: 1.3, // fastest he is eased, yards a second
-  back: 0.6, // and fastest he comes back
+  most: 1.3, // furthest a man is eased aside, yards
+  pace: 1.4, // fastest he is eased, yards a second
+  back: 0.7, // and fastest he comes back
   gap: 0.8, // men nearer the subject than this are part of the contest
   pair: 1.5, // men this close together go aside together
   hz: 15,
@@ -20,20 +23,22 @@ export const SIGHT = Object.freeze({
 
 // How much a man `along` yards down a look `d` long, from an eye at `z`,
 // stands in it by height alone: 0 when the look passes over his head.
-function stands(z, along, d) {
-  const zl = z + ((SIGHT.see - z) * along) / d;
-  return smooth((SIGHT.top + 0.1 - zl) / 0.45);
+function stands(z, along, d, big, see = SIGHT.see) {
+  const zl = z + ((see - z) * along) / d;
+  return smooth((SIGHT.top + big * SIGHT.big + 0.1 - zl) / 0.5);
 }
-const room = (along, d) => SIGHT.body + (SIGHT.spread * along) / d;
+const room = (along, d, big) => SIGHT.body + big * SIGHT.wide + (SIGHT.spread * along) / d;
+const BIG = new Set(["OL", "DL", "EDGE"]);
+const builds = (play) => play.all.map((p) => (p.role === "ol" || BIG.has(p.pos) ? 1 : 0));
 
 // How far a man this far short of the subject may be moved, 0..1. Men
 // contesting the catch and the man making the tackle stay true.
 function leeway(play, j, t, short) {
   let k = smooth((short - SIGHT.gap) / 1.2);
-  if (play.thrown && (j === play.other || j === play.target || !play.caught)) {
+  if (play.thrown && (j === play.other || j === play.target)) {
     const after = play.caught ? smooth((t - play.arrive - 0.3) / 0.5) : 0;
-    k *= Math.max(after, smooth((short - 4) / 3));
-  }
+    k *= Math.max(after, smooth((short - (play.caught ? 2.5 : 4)) / 2.5));
+  } else if (play.thrown && !play.caught) k *= smooth((short - 1.5) / 2);
   if (j === play.tackler && (play.caught || play.handed)) k *= Math.max(smooth((play.end - t - 0.4) / 0.6), smooth((short - 5) / 3));
   return k;
 }
@@ -55,7 +60,7 @@ const skipped = (play, j) => j === play.qb || j === play.subject || j === play.c
 
 // What the men in the way cost a look from (x, y, z): what easing them
 // aside leaves covered, and a share for the easing itself.
-function cost(play, f, t, x, y, z, sx, sy, most) {
+function cost(play, big, f, t, x, y, z, sx, sy, most) {
   const dx = sx - x;
   const dy = sy - y;
   const d = Math.hypot(dx, dy);
@@ -71,9 +76,9 @@ function cost(play, f, t, x, y, z, sx, sy, most) {
     const along = (ox * dx + oy * dy) / d;
     if (along < 0.3 || along > d - 1) continue;
     const off = Math.abs(ox * dy - oy * dx) / d;
-    const r = room(along, d);
+    const r = room(along, d, big[j]);
     if (off > r + 0.4) continue;
-    const h = stands(z, along, d);
+    const h = stands(z, along, d, big[j], SIGHT.over);
     if (h <= 0) continue;
     const give = most * leeway(play, j, t, d - along);
     const need = clamp(r - off, 0, give);
@@ -81,7 +86,7 @@ function cost(play, f, t, x, y, z, sx, sy, most) {
     const v = (1 - smooth((off + need - r * 0.6) / (r * 0.4 + 0.3))) * h;
     if (v > left) left = v;
   }
-  return left + 0.12 * Math.min(3, work);
+  return left + 0.18 * Math.min(3, work);
 }
 
 // Chooses where the view stands once the ball is gone. `eye(t, out)` is
@@ -90,10 +95,11 @@ function cost(play, f, t, x, y, z, sx, sy, most) {
 export function chooseStand(play, { gone, toss, eye, lift, aside, most = SIGHT.most }) {
   const P = {};
   const E = {};
+  const big = builds(play);
   const from = toss ? play.arrive : gone + 0.6;
   // Unhurried: the move takes most of the flight and is done by the catch.
   const start = Math.max(0, gone - 0.1);
-  const span = clamp(toss ? (play.arrive - start) * 1.0 : 1.4, 1.1, 2.0);
+  const span = clamp(toss ? play.arrive - start : 1.4, 1.1, 2.0);
   const w = (t) => smoother((t - start) / span);
   const aimT = toss ? play.arrive : Math.min(play.len, gone + 1);
   eye(gone, E);
@@ -121,10 +127,10 @@ export function chooseStand(play, { gone, toss, eye, lift, aside, most = SIGHT.m
   let best = { c: Infinity, up: 0, side: 0 };
   for (const up of lifts) {
     for (const sd of sides) {
-      let c = up * 0.1 + Math.abs(sd) * 0.08;
+      let c = up * 0.25 + Math.abs(sd) * 0.06;
       for (const m of samples) {
         if (c >= best.c) break;
-        c += (m.k * cost(play, m.f, m.t, m.x + nx * sd * m.w, m.y + ny * sd * m.w, m.z + up * m.w, m.sx, m.sy, most)) / tot;
+        c += (m.k * cost(play, big, m.f, m.t, m.x + nx * sd * m.w, m.y + ny * sd * m.w, m.z + up * m.w, m.sx, m.sy, most)) / tot;
       }
       if (c < best.c) best = { c, up, side: sd };
     }
@@ -156,6 +162,7 @@ export function clearSight(play, shifts, { gone, toss, cam, most = SIGHT.most, p
 
   // Each man's place across the look, and how far clear he should be.
   const men = [];
+  const big = builds(play);
   for (let j = 0; j < play.n; j++) {
     if (skipped(play, j)) continue;
     const off = G.make();
@@ -170,10 +177,10 @@ export function clearSight(play, shifts, { gone, toss, cam, most = SIGHT.most, p
       const along = ox * L.ux + oy * L.uy;
       off[k] = ox * L.uy - oy * L.ux;
       if (k < k0 || L.d < 4 || along < 0.3 || along > L.d - SIGHT.gap || L.f[c + 5] > 0) continue;
-      const h = stands(L.z, along, L.d);
+      const h = stands(L.z, along, L.d, big[j]);
       if (h <= 0) continue;
       give[k] = most * leeway(play, j, L.t, L.d - along);
-      want[k] = room(along, L.d) * smooth(h / 0.5);
+      want[k] = room(along, L.d, big[j]) * smooth(h / 0.5);
       any += clamp(want[k] - Math.abs(off[k]), 0, give[k]);
     }
     men.push({ j, off, want, give, any, move: G.make(), done: false });

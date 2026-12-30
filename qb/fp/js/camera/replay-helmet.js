@@ -112,8 +112,10 @@ export function bakeHelmet(play, shape) {
   }
   // The hit on a sack or a scramble is laid on later, so its height waits.
   const hitEnd = !calm && (play.kind === "sack" || (play.kind === "scramble" && play.tackler >= 0)) && play.other >= 0 && !watches && !toss && !play.away;
-  X.set(rest(X, G.hz, C.settle));
-  Y.set(rest(Y, G.hz, C.settle));
+  // Carrying the ball himself, he stops shorter so the view stays with him.
+  const halt = watches || play.away ? C.settle : 0.3;
+  X.set(rest(X, G.hz, halt));
+  Y.set(rest(Y, G.hz, halt));
   if (!hitEnd) Z.set(rest(Z, G.hz, C.settle));
 
   // ---- The read.
@@ -224,8 +226,12 @@ export function bakeHelmet(play, shape) {
     const near = clamp(fromYaw, lo, hi);
     // Coming from the landing's side he stops at the landing; coming from
     // the receiver's side he goes most of the way.
-    const aim = (fromYaw - landYaw) * (landYaw - manYaw) >= 0 ? landYaw : Math.abs(fromYaw - landYaw) < Math.abs(castYaw - landYaw) ? near : castYaw;
-    castYaw = manYaw + clamp(aim - manYaw, -reach, reach);
+    const beyond = (fromYaw - landYaw) * (landYaw - manYaw) >= 0;
+    const aim = beyond ? landYaw : Math.abs(fromYaw - landYaw) < Math.abs(castYaw - landYaw) ? near : castYaw;
+    // Stopping short of the receiver's side would only turn him back, so
+    // there the receiver may sit a little further out.
+    const most = beyond ? (aspect < 1 || area.right < 1 ? 0.6 : 0.72) * halfW : reach;
+    castYaw = manYaw + clamp(aim - manYaw, -most, most);
     // What is left between that look and the landing is closed only as far
     // as the lens at the catch needs.
     play.at(sub, play.arrive, Q);
@@ -233,7 +239,8 @@ export function bakeHelmet(play, shape) {
     Q.x = lerp(Q.x, play.land.x, 0.5);
     Q.y = lerp(Q.y, play.land.y, 0.5);
     catchYaw = endYaw = aimYaw(ia, Q.x, Q.y);
-    const slack = 0.12 * Math.atan(Math.exp(fit(far(ia, Q.x, Q.y))) * aspect * (area.right - area.left));
+    const turnsBack = (endYaw - castYaw) * (castYaw - fromYaw) < 0;
+    const slack = (turnsBack ? 0.3 : 0.12) * Math.atan(Math.exp(fit(far(ia, Q.x, Q.y))) * aspect * (area.right - area.left));
     endYaw += clamp(castYaw - endYaw, -slack, slack);
   }
 
@@ -244,6 +251,14 @@ export function bakeHelmet(play, shape) {
     const th = Math.max(0, play.end - 0.6);
     play.at(hitter, th, Q);
     hitYaw = bearing(idx(th), Q.x, Q.y);
+  }
+  // A handoff or shovel: he turns early to the side the back comes out on.
+  let giveYaw = 0;
+  if (watches && !toss) {
+    const tg = Math.min(play.len, gone + 0.9);
+    play.at(sub, tg, Q);
+    const ig = idx(tg);
+    giveYaw = clamp(wrap(Math.atan2(Math.max(Q.y - Y[ig], 3), Q.x - X[ig]) - DOWNFIELD), -0.9, 0.9) * (calm ? 0.5 : 0.8);
   }
   const base = -0.05 - 0.06 * uprightness(aspect);
   let lastYaw = 0;
@@ -284,7 +299,7 @@ export function bakeHelmet(play, shape) {
         const high = Math.atan2(B.z - Z[i], Math.max(8, far(i, B.x, B.y)));
         const room = 0.75 * Math.exp(lerp(lens(C.read - 3), fit(d), smooth((u - 0.15) / 0.85)));
         const need = Math.atan2(B.z - Z[i], Math.max(4, far(i, B.x, B.y))) - low - Math.atan(room * (area.bottom - area.top));
-        p = lerp(base, low, smooth(u / 0.6)) + clamp(Math.max((high - low) * 0.6, need), 0, calm ? 0.2 : 0.3) * smooth(u / 0.2);
+        p = lerp(base, low, smooth(u / 0.6)) + clamp(Math.max((high - low) * 0.6, need), 0, calm ? 0.22 : 0.34) * smooth(u / 0.15);
         l = lerp(lens(C.read - 3), fit(d), smooth((u - 0.15) / 0.85));
       } else {
         play.at(sub, t, P);
@@ -310,10 +325,12 @@ export function bakeHelmet(play, shape) {
       play.at(sub, t, P);
       const d = far(i, P.x, P.y);
       // He watches the back go once the back is out in front.
-      const w = smooth((t - gone) / 0.7) * smooth((P.y - Y[i] - 0.5) / 4);
-      y = lerp(y, clamp(bearing(i, P.x, P.y), -1.1, 1.1), w);
-      p = lerp(p, lookPitch(i, P.x, P.y, 1.2), w);
-      l = lerp(l, fit(d, C.half * 1.25), w);
+      const ready = smoother((t - gone + 0.6) / 0.9);
+      const w = smooth((t - gone) / 0.6) * smooth((P.y - Y[i] + 0.5) / 3);
+      const ahead = clamp(wrap(Math.atan2(Math.max(P.y - Y[i], 2.5), P.x - X[i]) - DOWNFIELD), -1.1, 1.1);
+      y = lerp(lerp(y, giveYaw, ready), lerp(ahead, clamp(bearing(i, P.x, P.y), -1.1, 1.1), smooth((d - 5) / 5)), w);
+      p = lerp(lerp(p, base - (calm ? 0.06 : 0.12), ready), lookPitch(i, P.x, P.y, 1.1), w);
+      l = lerp(lerp(l, lens(calm ? 66 : 70), ready), fit(d, C.half * 1.25), w * smooth((t - gone - 0.6) / 1));
     } else {
       if (t >= runs - 0.3) {
         const hd = heading(Math.max(t, runs));
@@ -343,7 +360,7 @@ export function bakeHelmet(play, shape) {
       }
     }
     yaw[i] = lastYaw = i ? lastYaw + wrap(y - lastYaw) : y;
-    pit[i] = clamp(p, -0.5, 0.32);
+    pit[i] = clamp(p, -0.5, 0.36);
     fov[i] = l;
   }
 
@@ -376,11 +393,10 @@ export function bakeHelmet(play, shape) {
   // Seat what he watches in the middle of the open part of the picture.
   const lift = area.top + area.bottom - 1; // negative: above the middle
   const lean = area.left + area.right - 1; // negative: left of the middle
+  const seat = rest(G.make().map((_, i) => (watches ? lerp(0.75, 1, smooth((G.t(i) - gone) / 0.6)) : 0.75)), G.hz, C.settle);
   for (let i = 0; i < N; i++) {
-    const t = G.t(i);
-    const w = watches ? lerp(0.75, 1, smooth((t - gone) / 0.6)) : 0.75;
     const tv = Math.exp(sf[i]);
-    sp[i] -= Math.atan(-lift * tv) * w;
+    sp[i] -= Math.atan(-lift * tv) * seat[i];
     sy[i] += Math.atan(lean * tv * aspect);
   }
 
@@ -418,6 +434,7 @@ export function bakeHelmet(play, shape) {
     clearSight(play, shifts, {
       gone,
       toss,
+      pace: calm ? SIGHT.pace * 0.7 : SIGHT.pace,
       cam: (t, out) => {
         const g = G.at(t);
         out.x = sampleAt(X, g);
