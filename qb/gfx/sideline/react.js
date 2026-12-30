@@ -52,7 +52,7 @@ export function rise(it, P, w) {
     to(P, PITCH, 0.04, w);
     P[PITCH] += sin(PI * clamp(w, 0, 1)) * 0.45;
     for (let s = 0; s < 2; s++) { const k = KNEE[s]; to(P, k, 1, w); to(P, k + 1, 0.15, w); to(P, k + 2, 0, w); }
-  } else if (T.kneel) {
+  } else if (T.kneel || T.lunge) {
     to(P, PX, 0.12, w); to(P, PZ, body.hip - 0.01, ease(w));
     to(P, PITCH, 0.04, w);
     P[PITCH] += sin(PI * clamp(w, 0, 1)) * 0.35;
@@ -128,7 +128,7 @@ export function react(it, P, won, size, w, t, id) {
     if (T.sit) {
       if (big && pick < 0.6 && K.kind === "player") { rise(it, P, ease(t / 0.6) * min(1, w * 1.5)); up = true; }
       else { to(P, PITCH, 0.08, w); }
-    } else if (T.kneel || T.knees) rise(it, P, ease(t / 0.55) * min(1, w * 1.5));
+    } else if (T.kneel || T.knees || T.lunge) rise(it, P, ease(t / 0.55) * min(1, w * 1.5));
     to(P, HPITCH, -0.12, w);
     to(P, ROLL, 0, w * 0.7);
     let style;
@@ -195,6 +195,7 @@ export function react(it, P, won, size, w, t, id) {
   if (T.knees) { to(P, HPITCH, 0.35, w); to(P, HYAW, shake, w); return; }
   let style = big ? floor(pick * 4) : pick < 0.4 ? 1 : pick < 0.75 ? 2 : 4;
   if ((K.kind !== "player" || (it.walker && it.walker.len > 0)) && style === 3) style = 2;
+  if (T.lunge) { to(P, HPITCH, 0.45, w); to(P, HYAW, shake, w); to(P, PITCH, 0.25, w); return; }
   if (!both && (style === 0 || style === 3)) style = style === 0 && any ? 5 : 2;
   switch (style) {
     case 0: // hands on the head

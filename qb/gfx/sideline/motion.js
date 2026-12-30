@@ -27,6 +27,7 @@ export function traitsOf(f) {
     sheet: n.startsWith("c_sheet"), clip: n.endsWith("clip"), drink: n === "p_drink", chin: n === "c_chin",
     camera: style === FOLLOW,
   };
+  if (f.more) Object.assign(t, f.more);
   if (t.grip >= 0) t.free[t.grip] = false;
   if (t.fixed || t.bike) t.free[0] = t.free[1] = false;
   return (f.traits = t);
@@ -147,6 +148,7 @@ export function writeBones(it, P, D, o, keep = null) {
   const f = it.f, F = it.frame, c = cos(it.yaw), s = sin(it.yaw);
   frameInto(F, it.x, it.y, it.z || 0, c, s, it.k);
   D.set(F, o + B.plant * 12);
+  if (f.hold && f.hold.plant) { D[o + B.plant * 12 + 3] += F[0] * f.hold.plant; D[o + B.plant * 12 + 7] += F[4] * f.hold.plant; }
   if (!f.body) { D.set(F, o + B.held * 12); return; }
   solve(f.body, P, ENDS);
   worldInto(f.body, D, o, it.x, it.y, it.z || 0, c, s, it.k);
