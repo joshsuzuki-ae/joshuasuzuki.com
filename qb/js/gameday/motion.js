@@ -6200,7 +6200,7 @@ export function createMotion() {
         r.faceV = 0;
         if (helmet !== null) r.helmet = { t: 1, near: true };
       } else if (helmet !== null) {
-        r.face += freeHelmetTurn(r.helmet, swing, dt);
+        r.face += freeHelmetTurn(r.helmet, swing, dt, !!ctx.state.throwQueue);
         if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       } else if (trenchTurn) {
         if (turnDt > 0) {

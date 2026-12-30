@@ -402,7 +402,9 @@ test("standard: from inside his helmet the ball stays in front of the view", () 
   s.free = { since: 0.5 };
   assert.equal(freeHelmet(s, s.qb, 1.2), 1.2);
   assert.equal(freeHelmet(s, s.qb), UP, "without a camera, where his eyes are");
-  assert.equal(freeHelmet({ ...s, throwQueue: { id: "x" } }, s.qb, UP), null, "a throw turns him to his man");
+  assert.equal(freeHelmet({ ...s, throwQueue: { id: "x" }, qbEyes: { angle: 2 } }, s.qb, UP), 2, "a throw turns him with his eyes to his man");
+  const H = { t: 1, near: true };
+  assert.ok(M.free.freeHelmetTurn(H, 1, DT, true) < 0.25, "and does not snap there");
   assert.equal(freeHelmet({ ...s, qbRunner: true }, s.qb, UP), null);
 
   const R = older(), P = snap(RIGHT), hide = only(P), eyes = P.s.qb.id;
