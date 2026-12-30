@@ -14,7 +14,7 @@ export function parallel(renderer) {
 // pipeline promises to release it; until then each build frees its own.
 export function kitFor(renderer) {
   let kit = kits.get(renderer);
-  if (!kit) kits.set(renderer, (kit = { kept: false, pmrem: null, jobs: [], shared: new Map(), held: new Map(), target: null, eye: null }));
+  if (!kit) kits.set(renderer, (kit = { kept: false, pmrem: null, jobs: [], shared: new Map(), held: new Map(), target: null, eye: null, ahead: null }));
   return kit;
 }
 export function keepKit(renderer) { kitFor(renderer).kept = true; }
@@ -22,7 +22,7 @@ export function releaseKit(renderer) {
   const kit = kits.get(renderer);
   if (!kit) return;
   kits.delete(renderer);
-  kit.kept = false;
+  kit.kept = false; kit.ahead = null;
   if (kit.pmrem) kit.pmrem.dispose();
   if (kit.target) kit.target.dispose();
   for (const m of [...kit.shared.values(), ...kit.held.values()]) m.dispose();

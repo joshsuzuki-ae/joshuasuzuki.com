@@ -1,25 +1,16 @@
 // Shadow filtering and the map of sunlight lying on the field.
 import { THREE, CENTER_X, MID_Y } from "./shared.js";
 import { shared, unshare, warmUp } from "./lighting-warm.js";
+import { shadowTarget } from "./lighting-memory.js";
+
+export { shadowTarget, BAKED_MOST, bakedSize } from "./lighting-memory.js";
+export { clearElev } from "./lighting-venue.js";
 
 export const LIVE_HALF = 30;
 export const LIVE_RANGE = 160;
 // The stretch of ground the prefiltered map covers.
 export const GROUND = { x0: CENTER_X - 44, y0: MID_Y - 78, w: 88, h: 156 };
 const GW = 512, GH = 1024;
-
-// A shadow map: 16-bit depth read by comparison, and no color. Each step
-// is at most a sixteenth of the bias. three.js wants a color texture on
-// every target, so its handle is left empty.
-export function shadowTarget(renderer, size, tall = size) {
-  const depth = new THREE.DepthTexture(size, tall, THREE.UnsignedShortType);
-  depth.compareFunction = THREE.LessEqualCompare;
-  depth.minFilter = depth.magFilter = THREE.LinearFilter;
-  const t = new THREE.WebGLRenderTarget(size, tall, { depthTexture: depth, generateMipmaps: false });
-  renderer.initTexture(depth);
-  renderer.setRenderTargetTextures(t, null, renderer.properties.get(depth).__webglTexture);
-  return t;
-}
 
 const fix = (v) => v.toFixed(6);
 const v2 = ([x, y]) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
@@ -177,15 +168,6 @@ export function fitBox(scene, cam, margin = 4) {
   if (!seen) return null;
   const cap = 220;
   return { left: Math.max(-cap, lo[0] - margin), right: Math.min(cap, hi[0] + margin), bottom: Math.max(-cap, lo[1] - margin), top: Math.min(cap, hi[1] + margin), near: Math.max(1, -hi[2] - margin), far: -lo[2] + margin };
-}
-
-// Texels for a box of that size: up to 13 to the yard, within 10 MB.
-export const BAKED_MOST = 2560 * 2048;
-export function bakedSize(box, most = BAKED_MOST) {
-  const w = box.right - box.left, h = box.top - box.bottom;
-  const k = Math.min(13, Math.sqrt(most / (w * h)), 4096 / Math.max(w, h));
-  const r = (x) => Math.max(512, Math.floor((x * k) / 64) * 64);
-  return [r(w), r(h)];
 }
 
 // Bakes that map from the stadium's depth as the sun sees it. Programs

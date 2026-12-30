@@ -6,7 +6,7 @@ import { THREE } from "./shared.js";
 import { VERT, AO, BLUR, DOWN, UP, METER, LENS, FINAL } from "./pipeline-passes.js";
 import { makeLut } from "./pipeline-grade.js";
 import { lensFor } from "./pipeline-lens.js";
-import { keepKit, releaseKit, warmShadows, warmOverlay, warmed } from "./lighting-warm.js";
+import { kitFor, keepKit, releaseKit, warmShadows, warmOverlay, warmed } from "./lighting-warm.js";
 
 export { makeLut };
 
@@ -151,6 +151,8 @@ export function createPipeline(renderer, opts = {}) {
     // draws onto the graded picture, with nothing cleared. `color` is the
     // scene's light before grading and `exposure` what it was scaled by.
     render(scene, camera, over = null) {
+      const kit = kitFor(renderer);
+      if (kit.ahead) { const ahead = kit.ahead; kit.ahead = null; ahead(hdr); }
       renderer.autoClear = true;
       renderer.setRenderTarget(hdr);
       const info = renderer.info.render;

@@ -4,10 +4,16 @@
 // haze, the vision cone, bounce light and fill for the players go in.
 import { THREE, CENTER_X, MID_Y, LIVE_SHADOW, BAKED_SHADOW } from "./shared.js";
 import { SKY } from "./assets.js";
-import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_WAS, LIVE_SOFT_WAS, GROUND_GLSL, liveNearGlsl, liveSoftGlsl, createGroundMap, shadowTarget, fitBox, bakedSize } from "./lighting-shadows.js";
-import { ROLES, glf, roleOf, resolveRig, groundShare, rigUniforms, rigGlsl, createCross } from "./lighting-rig.js";
-import { SHADE_PARS, bankPars, keyGlsl, shadeGlsl, fieldPost } from "./lighting-shade.js";
-import { skyLook, SKY_LOOK_PARS, SKY_LOOK_GLSL, SKY_PROBE_GLSL } from "./lighting-sky.js";
+import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_WAS, LIVE_SOFT_WAS, GROUND_GLSL, liveNearGlsl, liveSoftGlsl, createGroundMap, fitBox } from "./lighting-shadows.js";
+import { shadowTarget, bakedSize, PROBE_SIZE } from "./lighting-memory.js";
+import { ROLES, roleOf, resolveRig, groundShare, rigUniforms, rigGlsl } from "./lighting-rig.js";
+import { SHADE_PARS, keyGlsl, shadeGlsl } from "./lighting-shade.js";
+import { rawStands } from "./lighting-stands.js";
+import { bankPars, nightExt } from "./lighting-night.js";
+import { createCross, fieldPost, crossExt } from "./lighting-cross.js";
+import { TUNE, tuneUniforms, airFor, dayExt } from "./lighting-day.js";
+import { castElev, venueExt } from "./lighting-venue.js";
+import { skyLook, skyUniforms, SKY_LOOK_PARS, SKY_LOOK_GLSL, SKY_PROBE_GLSL } from "./lighting-sky.js";
 import { parallel, kitFor, shared, unshare, letGo, warmUp, compiling, warmed, generatorFor, restGenerator, blankCapture, captureInto, rehearseCapture, warmShadows } from "./lighting-warm.js";
 
 // 2: looks may carry a `rig` (lighting-rig.js) and materials the shared
@@ -41,11 +47,11 @@ export const LOOK = {
   //   rig        overcast and floodlight inputs: see lighting-rig.js
   //   skyFinish  how the sky on screen is finished: see lighting-sky.js.
   //              Given beside skyGlsl, it finishes what skyGlsl drew.
-  //   tune       { bowl, rim, stands, standsSun }: bounce around the bowl,
-  //              rim light on players, lift of shade in the stands, and
-  //              the share of sunlight the stands take
+  //   tune       strengths of bounce, rim, fill and form: see lighting-day.js
+  //   shadeElev  elevation the stadium casts its shade from, when higher
+  //              than the sun's; shadeClear: see castElev in lighting-venue.js
+  //   extend     more shading for one look: see createLighting()
 };
-const TUNE = { bowl: 0.5, rim: 1, stands: 0.15, standsSun: 1 };
 
 export const sunDir = (look = LOOK) => new THREE.Vector3(Math.cos(look.elev) * Math.cos(look.yaw), Math.cos(look.elev) * Math.sin(look.yaw), Math.sin(look.elev));
 
@@ -165,6 +171,10 @@ const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin
 		#else
 		${shadowLine}
 		#endif`);
+// The same where the stadium casts from another height than the sun's:
+// the ray's lean comes from the depth axis of the baked map.
+const LEAN_PARS = EXTRA_PARS.replace("vec2 g = gxGround(w.xy - uSunDir.xy / max(uSunDir.z, 0.2) * w.z).rg;",
+  "vec3 ray = -normalize(vec3(uBakedM[0].z, uBakedM[1].z, uBakedM[2].z));\n    vec2 g = gxGround(w.xy - ray.xy / max(ray.z, 0.2) * w.z).rg;");
 // Without the stadium's shade the ground map's sampler is free.
 const OPEN_PARS = EXTRA_PARS.replace(/vec3 gxGround\(vec2 p\) \{[\s\S]*?\n\}/, "vec3 gxGround(vec2 p) { return vec3(1.0); }");
 
@@ -178,31 +188,12 @@ const vec = (v) => `vec3(${v.map(f).join(", ")})`;
 const AIR_FN = /vec3 gxAir\(vec3 col, vec3 w\) \{[\s\S]*?\n\}/;
 const BAKED_FN = /float gxBaked\(vec3 w, vec3 n\) \{[\s\S]*?\n\}/;
 
-// Haze through the air over the field.
-function airFor(rig) {
-  const A = rig.air, day = !rig.given;
-  const height = day ? 90 : A.height, start = day ? 20 : A.start;
-  const glow = A.scatter > 0 ? ` + uSunCol * ${day ? "" : `${glf(A.scatter)} * `}(0.03 * toward * toward + 0.08 * pow(toward, 8.0))` : "";
-  return `vec3 gxAir(vec3 col, vec3 w) {
-  vec3 d = w - cameraPosition;
-  float dist = length(d);
-  ${glow ? "float toward = max(dot(d / max(dist, 1e-3), uSunDir), 0.0);" : ""}
-  float path = max(dist - ${glf(start)}, 0.0);
-  ${height > 0 ? `// Air thins with height: the mean density along the ray.
-  float z0 = max(cameraPosition.z, 0.0) / ${glf(height)}, z1 = max(w.z, 0.0) / ${glf(height)}, dz = z1 - z0;
-  path *= abs(dz) > 1e-3 ? (exp(-z0) - exp(-z1)) / dz : exp(-z0);` : ""}
-  float f = 1.0 - exp(-path * uHaze);
-  vec3 air = uHazeCol${A.rise > 0 ? ` * (1.0 + ${glf(A.rise)} * smoothstep(8.0, 50.0, w.z))` : ""}${glow};
-  return mix(col, air, f);
-}`;
-}
-
 // What a look changes in the shared GLSL.
 function sharedFor(look, rig) {
   let g = LIGHT_GLSL;
   if (rig.apply) {
     g = rig.stadiumShadow ? SHADOW_FIT + AIR_PARS : LIGHT_GLSL.replace(BAKED_FN, "float gxBaked(vec3 w, vec3 n) { return 1.0; }");
-    g = g.replace(AIR_FN, () => airFor(rig));
+    g = g.replace(AIR_FN, () => airFor(rig, look));
   } else if (look.hazeScatter !== undefined && look.hazeScatter !== 1) g = g.replace("uHazeCol + uSunCol * (", `uHazeCol + uSunCol * ${f(look.hazeScatter)} * (`);
   const v = look.vision;
   if (v) g = g.replace("mix(mix(col, vec3(g), 0.9), vec3(0.007, 0.01, 0.02), 0.5)", `mix(mix(col, vec3(g), ${f(num(v.grey, 0.9))}), ${vec(v.tint || [0.007, 0.01, 0.02])}, ${f(num(v.amount, 0.5))})`);
@@ -225,6 +216,19 @@ function skyFor(look) {
 //                       "led", "glass", "xs-props", "crowd", "rails", ...
 // shade() also takes role, fill, rim, wrap, bounce, flood, gloss, occ,
 // cloth, post, air, vertexLight and ownFloods (see lighting-shade.js).
+// `extend` on a look, like dayExt, nightExt, crossExt and venueExt, is a
+// function ({ renderer, scene, assets, look, rig, T, U, dir, sunCol, skyAvg })
+// returning null or any of:
+//   uniforms          more shared uniforms
+//   pars              GLSL declarations for every shaded material
+//   shade(o, m)       changed options for shade(), after the look's hook
+//   key(o, role, tag) GLSL factor on the key light
+//   lit(o, role, tag) GLSL after shade()'s own lighting
+//   post(o, role, tag) GLSL editing outgoingLight
+//   edit(sh, tag, m)  last edit of every shaded or tagged material
+//   finish(root)      called by finish()
+//   cast(elev, scene, cam)  elevation the stadium casts from
+//   frame(fr, camera, ctx), dispose()
 export function createLighting(renderer, scene, assets, look = LOOK) {
   const meta = look.skyMap || SKY;
   const rig = resolveRig(look);
@@ -233,9 +237,9 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const open = rig.apply && !rig.stadiumShadow;
   const crossed = rig.floods.shadows > 0;
   const glslMore = rigGlsl(rig);
-  const extra = (open ? OPEN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "");
-  // Programs are shared by cache key, so a look with GLSL of its own needs its own.
-  const hookKey = look.hook ? `|#${hook.key ?? ++hooked}` : `|#${keyOf(`${glsl}${extra}${rig.softness}`)}`;
+  // `shadeElev` lets the stadium cast its shade as from a higher sun on
+  // the same bearing, so a low sun still reaches the field.
+  const lifted = rig.apply && !open && Number.isFinite(look.shadeElev);
   const dir = sunDir(look);
   const sunCol = new THREE.Vector3(...look.sunColor).multiplyScalar(look.sun);
   const tint = new THREE.Vector3(...look.skyTint);
@@ -249,9 +253,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const cross = crossed ? createCross(renderer, rig) : null;
   const center = new THREE.Vector3(CENTER_X, MID_Y, 0);
   const cam = new THREE.OrthographicCamera(-BAKED_HALF, BAKED_HALF, BAKED_HALF, -BAKED_HALF, 50, 650);
-  cam.position.copy(center).addScaledVector(dir, 350);
-  cam.lookAt(center);
-  cam.updateMatrixWorld(true);
+  const aim = (d) => { cam.position.copy(center).addScaledVector(d, 350); cam.lookAt(center); cam.updateMatrixWorld(true); };
+  aim(lifted ? sunDir({ yaw: look.yaw, elev: look.shadeElev }) : dir);
   cam.layers.set(BAKED_SHADOW);
   const bakedM = new THREE.Matrix4();
   // `bias` in yards keeps a lit surface clear of its own depth.
@@ -287,12 +290,21 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     // Sunlight off the turf, its green held back so uniforms keep color.
     uGxBounce: { value: rig.bounce ? new THREE.Vector3(...rig.bounce) : new THREE.Vector3(...(look.bounce || [0.1, 0.13, 0.055])).multiply(sunCol).multiplyScalar(dir.z / Math.PI) },
     uGxAmb: { value: new THREE.Vector2(1, 0) },
-    uGxTune: { value: new THREE.Vector4(T.bowl, T.rim, T.stands, T.standsSun) },
+    ...tuneUniforms(T),
     ...hook.uniforms,
   };
   const more = rigUniforms(rig, U, { ambient: look.env ?? 1, around: rig.stadiumShadow ? 0.9 : 1 });
   if (cross) { more.uGxRCross.value = cross.texture; more.uGxRBox.value = cross.box; cross.draw([]); }
   Object.assign(U, more, hook.uniforms);
+  const ctx = { renderer, scene, assets, look, rig, T, U, dir, sunCol, skyAvg };
+  const ext = rig.apply ? [rig.given ? nightExt : dayExt, crossed ? crossExt : null, venueExt, ...[].concat(look.extend || [])].map((make) => make && make(ctx)).filter(Boolean) : [];
+  for (const x of ext) Object.assign(U, x.uniforms || {});
+  const each = (name) => ext.filter((x) => x[name]).map((x) => x[name]);
+  const [xShade, xKey, xLit, xPost, xEdit, xFinish, xCast, xFrame, xFree] = ["shade", "key", "lit", "post", "edit", "finish", "cast", "frame", "dispose"].map(each);
+  const gather = (list, o, role, tag, by = "\n") => list.map((fn) => fn(o, role, tag)).filter(Boolean).join(by);
+  const extra = (open ? OPEN_PARS : lifted ? LEAN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "") + each("pars").join("\n");
+  // Programs are shared by cache key, so a look with GLSL of its own needs its own.
+  const hookKey = look.hook ? `|#${hook.key ?? ++hooked}${ext.length ? `|${keyOf(extra)}` : ""}` : `|#${keyOf(`${glsl}${extra}${rig.softness}`)}`;
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
   sun.castShadow = true;
@@ -315,14 +327,17 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   // straight from three.js, so its share of the rig goes in there and
   // every other surface divides it back out.
   const share = rig.apply ? groundShare(rig, sunCol.toArray(), dir.toArray()) * rig.floods.field : 0;
-  const envK = rig.given ? Math.max(rig.ambient.field, 0.01) : 1;
+  // In clear daylight tune.fieldSun and tune.fieldAmb go the same way.
+  const day = rig.apply && !rig.given;
+  const envK = rig.given ? Math.max(rig.ambient.field, 0.01) : day ? Math.max(T.fieldAmb, 0.05) : 1;
   more.uGxRMix.value.w = envK;
   const keyScale = (k) => { more.uGxRMix.value.z = Math.max(k, 0.01); sun.intensity = look.sun * more.uGxRMix.value.z; };
   if (rig.given) keyScale(rig.key.field);
+  else if (day && T.fieldSun !== 1) keyScale(T.fieldSun);
   // Tells the pipeline which light this scene was built for.
   // `middle` is about what a frame meters under this light, in stops.
   const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-  const level = (lum(sunCol.toArray()) * dir.z * (1 + share) * (rig.given ? rig.key.field : 1)) / Math.PI + lum(skyAvg.toArray()) * (look.env ?? 1);
+  const level = (lum(sunCol.toArray()) * dir.z * (1 + share) * (rig.given ? rig.key.field : day ? T.fieldSun : 1)) / Math.PI + lum(skyAvg.toArray()) * (look.env ?? 1) * (day ? envK : 1);
   const albedo = look.overlay && look.overlay.snow ? 0.4 : 0.13;
   scene.userData.gxLight = { hand: rig.hand, given: rig.given, overcast: rig.overcast, floodlit: rig.floodlit, middle: Math.log2(Math.max(level * albedo, 1e-3)) };
 
@@ -340,7 +355,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const skyExtra = look.skyGlsl ? { ...hook.uniforms } : {};
   const skyB = new THREE.Vector4(S.warm, S.glow, Math.max(0.02, 0.2126 * skyAvg.x + 0.7152 * skyAvg.y + 0.0722 * skyAvg.z), 0);
   const ownSky = finished || rig.probe ? {
-    uGxSkyA: { value: new THREE.Vector4(S.gain, S.deep, S.cloud, S.haze) }, uGxSkyB: { value: skyB },
+    uGxSkyA: { value: new THREE.Vector4(S.gain, S.deep, S.cloud, S.haze) }, uGxSkyB: { value: skyB }, ...skyUniforms(S),
     uGxSkyHaze: U.uHazeCol, uGxSkyProbe: { value: new THREE.Vector3(...(rig.probe || [0, 0, 0])) },
   } : null;
   const skyMat = (disc) =>
@@ -378,18 +393,20 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     const asked = ROLES.includes(o.role);
     o = { ...o, role: roleOf(o) };
     if (hook.shade) o = hook.shade(o, material) || o;
+    for (const fn of xShade) o = fn(o, material) || o;
     const role = roleOf(o);
-    if (hook.edit) shaded.set(material, o.tag || (o.player ? "player" : "plain"));
+    if (hook.edit || xEdit.length) shaded.set(material, o.tag || (o.player ? "player" : "plain"));
     const tag = o.tag || (o.player ? "player" : "plain");
     const before = material.onBeforeCompile;
     const had = material.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey;
     const prior = had ? material.customProgramCacheKey() : "";
     const own = role === "field" && o.body !== undefined;
     if (own && !o.ownFloods && share > 0) keyScale(rig.key.field * (1 + share));
-    const key = keyGlsl(rig, role, o);
+    const xk = gather(xKey, o, role, tag, " * ");
+    const key = keyGlsl(rig, role, o) + (xk ? `\n\t\tdirectLight.color *= ${xk};` : "");
     const lights = key ? LIGHTS_BEGIN.replace("directLight.color *= gxSun;", `directLight.color *= gxSun;${key}`) : LIGHTS_BEGIN;
-    const lit = shadeGlsl(rig, { ...o, asked }, role);
-    const post = [own ? fieldPost(rig, o, share) : "", o.post || ""].filter(Boolean).join("\n");
+    const lit = [shadeGlsl(rig, { ...o, asked }, role), gather(xLit, o, role, tag)].filter(Boolean).join("\n");
+    const post = [own ? fieldPost(rig, o, share) : "", gather(xPost, o, role, tag), o.post || ""].filter(Boolean).join("\n");
     const seen = o.vision === false ? "outgoingLight" : "gxVision(outgoingLight, vGxW)";
     const out = `${post ? `${post}\n` : ""}outgoingLight = ${o.air === false ? seen : `gxAir(${seen}, vGxW)`};\n#include <opaque_fragment>`;
     const body = o.player || (asked && (role === "player" || role === "ball"));
@@ -441,13 +458,31 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
 
   // Runs the look's last edit over everything in `root`. Call once the
   // parts are built, since some edit their materials after shade().
+  const filled = new WeakSet(), tuned = Object.keys(tuneUniforms(T));
+  function lift(m) {
+    if (filled.has(m) || !m.isShaderMaterial) return;
+    filled.add(m);
+    const tag = m.userData.gxTag;
+    if (rawStands(tag, m.fragmentShader) === null) return;
+    editLast(m, "gx-stands", (src) => rawStands(tag, src) ?? src);
+    const before = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => { before.call(m, sh, r); for (const u of tuned) sh.uniforms[u] = U[u]; for (const x of ext) Object.assign(sh.uniforms, x.uniforms || {}); };
+    m.needsUpdate = true;
+  }
   function finish(root) {
-    if (!hook.edit) return;
+    if (rig.apply && rig.stadiumShadow && !rig.given && T.stands > 0) root.traverse((o) => o.material && o.material.userData && o.material.userData.gxTag && lift(o.material));
+    for (const fn of xFinish) fn(root);
+    if (!hook.edit && !xEdit.length) return;
     const done = (m, tag) => {
       if (!m || m.userData.gxHooked) return;
       m.userData.gxHooked = true;
       const before = m.onBeforeCompile, key = m.customProgramCacheKey();
-      m.onBeforeCompile = (sh, r) => { before.call(m, sh, r); Object.assign(sh.uniforms, hook.uniforms || {}); hook.edit(sh, tag, m); };
+      m.onBeforeCompile = (sh, r) => {
+        before.call(m, sh, r);
+        Object.assign(sh.uniforms, hook.uniforms || {});
+        if (hook.edit) hook.edit(sh, tag, m);
+        for (const x of ext) if (x.edit) { Object.assign(sh.uniforms, x.uniforms || {}); x.edit(sh, tag, m); }
+      };
       m.customProgramCacheKey = () => `${key}|hooked${hookKey}`;
       m.needsUpdate = true;
     };
@@ -474,12 +509,13 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     }
     if (cross) cross.warm();
     warmUp(renderer, sky, null, scene);
-    rehearseCapture(renderer, clear, 0.02, 256);
+    rehearseCapture(renderer, clear, 0.02, PROBE_SIZE);
   }
   function bake() {
     if (open) return;
     if (!caster) {
       caster = casterMat();
+      if (lifted) aim(sunDir({ yaw: look.yaw, elev: xCast.reduce((e, fn) => fn(e, scene, cam) ?? e, castElev(look, scene, cam)) }));
       const box = rig.apply ? fitBox(scene, cam, 6) : null;
       const size = box ? bakedSize(box) : [BAKED_SIZE, BAKED_SIZE];
       if (box) {
@@ -535,7 +571,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       return t;
     };
     // An empty stand-in lets every material compile before any capture.
-    const blank = warm && parallel(renderer) ? blankCapture(renderer, 256) : null;
+    const blank = warm && parallel(renderer) ? blankCapture(renderer, PROBE_SIZE) : null;
     let first = blank ? null : skyOnly();
     envMap = blank || first;
     scene.environment = envMap.texture;
@@ -571,7 +607,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     // The capture sees the sky as scanned, as the first one did.
     const shown = sky.material;
     if (finished) sky.material = kept.material;
-    const env = captureInto(renderer, blank, scene, 0.02, 0.5, 900, { position: new THREE.Vector3(spot[0], spot[1], 3), size: 256 });
+    const env = captureInto(renderer, blank, scene, 0.02, 0.5, 900, { position: new THREE.Vector3(spot[0], spot[1], 3), size: PROBE_SIZE });
     sky.material = shown;
     skyB.w = 0;
     hide.forEach((h, i) => (h.visible = was[i]));
@@ -597,9 +633,17 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     sun.target.updateMatrixWorld();
   }
   // Each frame, before it is drawn. ctx.out.list holds the players drawn.
+  const kit = kitFor(renderer);
+  let drawn = null, drawnK = 1;
+  const drawCross = (then) => { cross.draw(drawn, drawnK, then); drawn = null; };
   function frame(fr, camera, ctx) {
     if (owed) payOwed();
-    if (cross && fr && !fr.blind) cross.draw((ctx && ctx.out && ctx.out.list) || [], fr.scale || 1);
+    for (const fn of xFrame) fn(fr, camera, ctx);
+    if (!cross || !fr || fr.blind) return;
+    drawn = (ctx && ctx.out && ctx.out.list) || []; drawnK = fr.scale || 1;
+    // A pipeline draws it just ahead of the scene. Binding the canvas in
+    // between costs some GPUs half a millisecond.
+    if (kit.kept) kit.ahead = drawCross; else drawCross();
   }
   function vision(v) {
     if (!v) return void (U.uVis.value.w = 0);
@@ -621,6 +665,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   }
   function dispose() {
     gone = true; owed = null;
+    if (kit.ahead === drawCross) kit.ahead = null;
+    for (const fn of xFree) fn();
     scene.remove(sun, sun.target, sky);
     delete scene.userData.gxLight;
     if (envMap && scene.environment === envMap.texture) scene.environment = null;

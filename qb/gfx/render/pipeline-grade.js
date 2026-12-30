@@ -10,6 +10,10 @@ export const GRADE = {
   // Off unless a look asks: calm saturated reds and blues, soften the
   // deepest blacks, and scale the three channels.
   red: 0, blue: 0, toe: 0, balance: [1, 1, 1],
+  // A tint through the mid-tones, and how early the highlights' tint begins.
+  mid: [0, 0, 0], reach: 0,
+  // How far clear blues, such as sky, are spared the mid and high tints.
+  spare: 0,
 };
 
 const sm = (a, b, x) => ((x = Math.min(1, Math.max(0, (x - a) / (b - a)))), x * x * (3 - 2 * x));
@@ -19,7 +23,8 @@ const made = new Map();
 
 function bake(size, G) {
   const balanced = Array.isArray(G.balance) && G.balance.some((v) => v !== 1);
-  const { contrast, toe, lift } = G, span = G.gain - G.lift, S0 = G.shadow, H0 = G.high;
+  const { contrast, toe, lift } = G, span = G.gain - G.lift, S0 = G.shadow, H0 = G.high, M0 = G.mid || [0, 0, 0];
+  const from = 0.4 - 0.25 * sat1(G.reach || 0), to = 0.95 - 0.2 * sat1(G.reach || 0);
   // S curve on brightness, keeping most of the hue.
   const S = toe
     ? (v) => { const o = v + (v * v * (3 - 2 * v) - v) * contrast * (1 - toe * (1 - sm(0.05, 0.4, v))); return o + toe * 0.03 * sm(0, 0.1, v) * (1 - sm(0.1, 0.4, v)); }
@@ -43,10 +48,12 @@ function bake(size, G) {
         R = l + (R - l) * vib + green * G.olive;
         Gr = l + (Gr - l) * vib;
         B = l + (B - l) * vib + green * G.teal;
-        const sh = (1 - sm(0.0, 0.45, l)) * sm(0, 0.1, l), hi = sm(0.4, 0.95, l) * (1 - 0.6 * sm(0.92, 1, l));
-        R = sat1(R + S0[0] * sh + H0[0] * hi);
-        Gr = sat1(Gr + S0[1] * sh + H0[1] * hi);
-        B = sat1(B + S0[2] * sh + H0[2] * hi);
+        const keep = G.spare ? 1 - sat1(G.spare) * sm(0.06, 0.2, B - R) : 1;
+        const sh = (1 - sm(0.0, 0.45, l)) * sm(0, 0.1, l), hi = sm(from, to, l) * (1 - 0.6 * sm(0.92, 1, l)) * keep;
+        const md = sm(0.08, 0.4, l) * (1 - sm(0.55, 0.9, l)) * keep;
+        R = sat1(R + S0[0] * sh + M0[0] * md + H0[0] * hi);
+        Gr = sat1(Gr + S0[1] * sh + M0[1] * md + H0[1] * hi);
+        B = sat1(B + S0[2] * sh + M0[2] * md + H0[2] * hi);
         const m = 0.2126 * R + 0.7152 * Gr + 0.0722 * B, off = S(m) - m;
         data[i++] = out(R, off); data[i++] = out(Gr, off); data[i++] = out(B, off);
         data[i++] = 255;

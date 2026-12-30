@@ -22,6 +22,7 @@
 import { LOOK } from "../lighting.js";
 import afternoon from "./afternoon.js";
 import midday from "./midday.js";
+import { venueLook } from "../lighting-venue.js";
 import { gfxLook } from "../../../js/gameday/policy.js";
 
 // Entries are looks, or functions that resolve to one, such as
@@ -55,7 +56,7 @@ export async function resolveLook(which, theme) {
   const whole = { ...under, ...look, id: name };
   // A sky of its own keeps the finish only if it brings one.
   if (look.skyGlsl && look.skyFinish === undefined) delete whole.skyFinish;
-  return whole;
+  return theme && typeof which !== "object" ? venueLook(whole, theme) || whole : whole;
 }
 
 // What tells one theme's choice of look from another's, before loading.

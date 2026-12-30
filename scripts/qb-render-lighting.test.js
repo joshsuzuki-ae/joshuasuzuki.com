@@ -73,11 +73,12 @@ test("the names other parts use are still exported", async () => {
   assert.equal(light.version, m.lighting.LIGHT_VERSION);
 });
 
-test("daylight comes from behind the offense, so the stands ahead are lit", async () => {
+test("daylight rakes across the field, so shadows fall in view", async () => {
   const m = await all();
   for (const name of ["midday", "afternoon"]) {
     const look = await m.looks.resolveLook(name), d = m.lighting.sunDir(look);
-    assert.ok(d.y < -0.3 && d.z > 0.6, name);
+    assert.ok(Math.abs(d.x) > Math.abs(d.y) && d.z > 0.5, name);
+    assert.ok(look.shadeElev >= look.elev, `${name}: the stadium casts from no lower than the sun`);
     const file = fileURLToPath(look.skyMap.url);
     assert.ok(fs.statSync(file).size < 400000, name);
     assert.ok(fs.readFileSync(path.join(dir, "CREDITS.md"), "utf8").includes(path.basename(file)), `${name}: sky is credited`);
