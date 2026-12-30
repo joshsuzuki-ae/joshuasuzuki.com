@@ -294,6 +294,7 @@ export function stepTurn(h, view, s, ctx, dt, cut) {
       i.lookRate = (look - i.look) / real;
       i.look = look;
       i.byHand = !ctx.softLook;
+      i.eased = ctx.eased === undefined ? !!ctx.softLook : !!ctx.eased; // the game itself is turning the look
       const rb = h.play.rb;
       i.back = rb ? { yaw: wrap(Math.atan2(rb.y - view.y, rb.x - view.x) - DOWNFIELD), far: Math.hypot(rb.x - view.x, rb.y - view.y) } : null;
       i.s = s;
