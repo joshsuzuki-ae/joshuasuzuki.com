@@ -23,6 +23,7 @@ import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 import { createQb, stepQb, applyQb, holdQb } from "./qb.js";
 import { createLayers } from "./layers/index.js";
 import { createAftermath } from "./aftermath.js";
+import { createHandover } from "../camera/handover-ease.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -601,7 +602,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
 
   // f: the frame scene.js and the renderer take. Returns the driven frame
   // with `men` (one per drawn player) and `info`.
-  let held = null, after = null, drawn = null;
+  let held = null, after = null, drawn = null, handover = null;
   function update(f) {
     drawn = f;
     if (after) try { f = after.frame(f) || f; } catch (err) { console.warn("[anim] aftermath failed and is off:", err); after = null; f = drawn; }
@@ -669,6 +670,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       m.size = size;
     }
     if (hooks.all.length) over.call("all", list, F, dt);
+    if (f.handover) (handover ||= createHandover())(list, F, dt);
     const seenFrom = f.eyes ?? null, from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
     keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut);
