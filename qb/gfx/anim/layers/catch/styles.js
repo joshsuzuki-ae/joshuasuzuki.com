@@ -16,6 +16,10 @@ import { clamp } from "../../locomotion/math.js";
 // ready: where the hands wait before they go out.
 // give: how far the hands ride with the ball; keep: seconds held in both
 //   hands before the tuck; hold: where it is secured.
+// dip: how far under its path the ball is carried on the way in; fold:
+//   how far he bends over it then; late: seconds later the hands go out.
+// draw: yards he takes the ball above or below its arc when the drawn
+//   ball bends in to meet his hands.
 export const STYLES = {
   // Thumbs together behind the ball, fingers up and in.
   high: {
@@ -26,46 +30,46 @@ export const STYLES = {
   },
   // Pinkies together under it, fingers out and down.
   low: {
-    at: [0, -0.36, 0.7], open: 0.8, turn: 0.95, twist: 0.88, pitch: 0.04, roll: 0, hop: 0,
-    hand: { out: [0.88, -0.42, -0.2], along: [-0.2, -0.3, 0.93] },
-    elbow: [0.35, -0.9, -0.25], ready: [0, -0.5, 0.5], spread: 0.12,
-    give: 0.22, keep: 0.22, hold: [-0.08, -0.5, 0.46],
+    at: [0, -0.4, 0.78], open: 0.8, turn: 0.95, twist: 0.88, pitch: -0.04, roll: 0, hop: 0,
+    hand: { out: [0.7, -0.68, -0.2], along: [-0.28, -0.12, 0.95] },
+    elbow: [0.2, -0.95, -0.2], ready: [0, -0.85, 0.62], spread: 0.12,
+    give: 0.22, keep: 0.26, hold: [-0.08, -0.55, 0.46], dip: 0.45, fold: 0.26, draw: -0.24,
   },
   // Over the shoulder at a run: a basket held out to the ball's side.
   basket: {
     at: [0.4, -0.2, 0.74], open: 0.3, turn: 0.45, twist: 0.72, pitch: 0.02, roll: -0.1, hop: 0,
     hand: { out: [0.86, -0.5, -0.08], along: [-0.12, 0.05, 0.99] },
     elbow: [0.35, -0.92, -0.15], ready: [0.25, -0.42, 0.55], spread: 0.1,
-    give: 0.12, keep: 0.22, hold: [-0.05, -0.36, 0.44],
+    give: 0.12, keep: 0.22, hold: [-0.05, -0.36, 0.44], draw: -0.12,
   },
   // Back across the body for a ball thrown behind him.
   back: {
-    at: [0.5, -0.12, 0.55], open: 1, turn: 1.4, twist: 0.95, pitch: -0.04, roll: 0.16, hop: 0,
-    hand: { out: [0.92, -0.28, -0.26], along: [-0.15, 0.5, 0.85] },
-    far: { out: [0.88, -0.4, -0.24], along: [-0.35, 0.2, 0.9] },
-    elbow: [0.6, -0.8, -0.1], ready: [0.2, -0.35, 0.5], spread: 0.14,
-    give: 0.16, keep: 0.24, hold: [-0.05, -0.36, 0.45],
+    at: [0.85, -0.15, 0.55], open: 0.75, turn: 1.05, twist: 0.84, pitch: 0.02, roll: 0.28, hop: 0,
+    hand: { out: [0.9, -0.35, -0.25], along: [-0.1, 0.35, 0.93] },
+    far: { out: [0.8, -0.5, -0.3], along: [-0.5, 0.15, 0.85] },
+    elbow: [0.7, -0.7, -0.1], ready: [-0.05, -0.5, 0.5], spread: 0.14,
+    give: 0.14, keep: 0.3, hold: [-0.05, -0.38, 0.45], late: 0.06, fold: 0.16, draw: -0.06,
   },
   // Up at its highest point, arms long.
   point: {
     at: [0.05, 0.66, 0.64], open: 0.9, turn: 1.2, twist: 0.88, pitch: -0.04, roll: 0, hop: 0.18,
     hand: { out: [0.95, -0.12, -0.26], along: [-0.08, 0.97, 0.22] },
     elbow: [0.8, -0.35, 0.45], ready: [0, -0.2, 0.52], spread: 0.14,
-    give: 0.14, keep: 0.26, hold: [-0.08, -0.3, 0.43],
+    give: 0.14, keep: 0.26, hold: [-0.08, -0.3, 0.43], draw: 0.12,
   },
   // Down under a ball at his knees.
   scoop: {
-    at: [0, -0.7, 0.7], open: 0.8, turn: 0.95, twist: 0.85, pitch: 0.5, roll: 0, hop: 0,
-    hand: { out: [0.84, -0.52, -0.12], along: [-0.2, -0.55, 0.8] },
-    elbow: [0.7, -0.6, -0.4], ready: [0, -0.7, 0.55], spread: 0.12,
-    give: 0.2, keep: 0.26, hold: [-0.06, -0.55, 0.46],
+    at: [0, -0.7, 0.82], open: 0.8, turn: 0.95, twist: 0.85, pitch: 0.5, roll: 0, hop: 0,
+    hand: { out: [0.62, -0.76, -0.18], along: [-0.3, -0.25, 0.92] },
+    elbow: [0.45, -0.85, -0.3], ready: [0, -1.1, 0.6], spread: 0.14,
+    give: 0.2, keep: 0.32, hold: [-0.06, -0.58, 0.46], dip: 0.85, fold: 0.45, late: 0.05, draw: -0.36,
   },
   // Through traffic: strong hands, elbows wide, ripped in and covered.
   contest: {
     at: [0.12, 0.3, 0.66], open: 0.9, turn: 1.1, twist: 0.88, pitch: 0.1, roll: 0.1, hop: 0.14,
     hand: { out: [0.95, -0.18, -0.25], along: [-0.12, 0.85, 0.5] },
     elbow: [0.95, -0.3, 0.1], ready: [0, -0.25, 0.5], spread: 0.18,
-    give: 0.1, keep: 0.34, hold: [-0.05, -0.36, 0.4],
+    give: 0.1, keep: 0.34, hold: [-0.05, -0.36, 0.4], fold: 0.28,
   },
   // A defender's near hand chopped through the catch point.
   swat: {

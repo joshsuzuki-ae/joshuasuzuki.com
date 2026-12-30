@@ -3,9 +3,10 @@
 // receiver he chops his near hand through the catch point; standing in
 // the lane he gets his hands up as the ball comes by. The motion itself
 // is the catcher's (layers/catch/catcher.js), driven by the catch layer.
-import { clamp, wrap } from "./locomotion/math.js";
-import { flightAt, flightVel, closesIn } from "./layers/catch/flight.js";
-import { createCatcher, resetCatcher, start, startLane, stepCatcher, resume } from "./layers/catch/catcher.js";
+import { wrap } from "./locomotion/math.js";
+import { flightAt, flightVel, closesIn, laneAt } from "./layers/catch/flight.js";
+import { DT } from "../../js/sim/engine.js";
+import { createCatcher, resetCatcher, start, startLane, aimLane, stepCatcher, resume } from "./layers/catch/catcher.js";
 
 const OPEN = 0.8; // seconds before the ball arrives that he may commit
 const NEAR = 1.5; // yards he expects to be from where it comes down
@@ -51,6 +52,11 @@ export function defend(R, m, F, f, dt, cut) {
     else {
       // Called off when he can no longer get there.
       if (C.mode === "go" && !C.lane && f.air && C.left > 0.3 && closesIn(f, F.play, m.it) > NEAR + 0.8) C.mode = "out";
+      // In the lane he keeps adjusting as he moves.
+      if (C.mode === "go" && C.lane && f.air && C.meetT - f.now > 0.03) {
+        const t = laneAt(f, p.x, p.y, p.vx || 0, p.vy || 0, reachOf(p), 0.7);
+        if (t > 0) { const u = Math.max(0, t - dt); flightAt(f, u, at); flightVel(f, u, vel); aimLane(C, at, vel, t, cut ? 1 : Math.min(1, dt * 20)); }
+      }
       stepCatcher(C, m, F, f, dt, cut);
     }
   } else if (f.on && !f.flip && !I.eyes) {
@@ -72,7 +78,8 @@ export function defend(R, m, F, f, dt, cut) {
           if (t > 0) {
             C = R.C ||= createCatcher(m, true);
             R.tried = f.key;
-            flightAt(f, t, at); flightVel(f, t, vel);
+            const u = Math.max(0, t - (dt || DT));
+            flightAt(f, u, at); flightVel(f, u, vel);
             startLane(C, m, f, at, vel, t);
             stepCatcher(C, m, F, f, dt, cut);
           }
@@ -85,24 +92,21 @@ export function defend(R, m, F, f, dt, cut) {
     }
   }
   if (!C || !C.mode) { rest(R); return null; }
-  R.w = C.w; R.up = C.hands * C.live; R.turned = C.turned;
+  R.w = C.mode === "go" || cut ? C.w : Math.max(C.w, R.w - dt / 0.3); R.up = C.hands * C.live; R.turned = C.turned;
   R.on = C.mode === "go" && !C.lane && R.up > 0.5 && C.two > 0.5;
   R.took = C.mode === "held" ? C.t : -1;
   return C;
 }
 
+const reachOf = (p) => ((p.attrs && p.attrs.reach) || 2.4) + 0.25;
+
 // When the ball will pass within reach of him on its way, or 0.
 function laneTime(f, I, p) {
-  const span = Math.max(1e-3, f.T - f.lag);
-  const ahead = 0.15, x = I.x + I.vx * ahead - f.fx, y = I.y + I.vy * ahead - f.fy;
+  const x = p.x - f.fx, y = p.y - f.fy;
   const along = x * f.ux + y * f.uy, off = Math.abs(-x * f.uy + y * f.ux);
-  if (off > LANE || along < 2.5 || along > f.len - 1.8) return 0;
-  // The simulation meets him as the ball comes within reach.
-  const t = f.lag + (clamp(along - 0.7, 0, f.len) / f.len) * span;
-  const left = t - f.now;
-  if (left < 0.08 || left > 0.4) return 0;
+  if (off > LANE + 3 || along < 2.5 || along > f.len - 1.5) return 0;
   // Only a man looking at the passer plays it.
   if (Math.abs(wrap(Math.atan2(f.fy - I.y, f.fx - I.x) - I.face)) > 1.3) return 0;
-  const z = flightAt(f, t, at)[2], reach = (p.attrs && p.attrs.reach) || 2.4;
-  return z > 0.5 && z < reach + 0.2 ? t : 0;
+  const t = laneAt(f, p.x, p.y, p.vx || 0, p.vy || 0, reachOf(p), 0.45);
+  return t - f.now > 0.1 ? t : 0;
 }
