@@ -67,8 +67,7 @@ test("each book leads with a figure of its own and explains its traits and perso
     const crew = P.personnelOf(c.id);
     for (const g of crew) assert.equal(g.backs + g.ends + g.wide, 5);
     assert.equal(crew.reduce((a, g) => a + g.plays, 0), c.plays.length, c.id);
-    const pa = P.tendenciesOf(c).find((t) => t.label === "Play action");
-    assert.equal(pa.n, c.plays.filter((p) => p.type === "pa").length, c.id);
+    for (const t of P.tendenciesOf(c)) assert.ok(t.value > 0 && t.value <= 1 && (t.n === undefined || t.n / c.plays.length === t.value), `${c.id} ${t.label}`);
   }
 });
 
@@ -77,7 +76,7 @@ test("a highlighted book is compared with the installed one", async () => {
   const [a, b] = cards;
   assert.ok(P.compare(a, a).every((t) => t.delta === null && t.say));
   assert.ok(P.compare(a, null).every((t) => t.delta === null));
-  const was = P.tendenciesOf(b);
+  const was = P.tendenciesOf(b, a);
   P.compare(a, b).forEach((t, i) => {
     assert.equal(Math.sign(t.delta), Math.sign(t.value - was[i].value), t.label);
     assert.equal(t.wasText, was[i].text);

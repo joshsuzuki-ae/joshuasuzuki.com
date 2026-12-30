@@ -74,21 +74,31 @@ export function personnelOf(id) {
     });
 }
 
-// What a book's calls lean toward. Where the quarterback stands and how often
-// he fakes a handoff are counted from the plays themselves; motion is the
-// rate the game rolls for it.
-export function tendenciesOf(card) {
+const LEANS = {
+  pa: ["Play action", "Plays with a run fake"],
+  quick: ["Quick game", "Plays thrown on a short drop"],
+  rpo: ["RPO", "Run or pass, read at the snap"],
+  dropback: ["Dropback", "Longer-developing passes"],
+};
+
+// What a book's calls lean toward: where the quarterback usually stands and
+// the kind of play it has most of, both counted from its plays, and the rate
+// the game rolls for motion. `like` measures this book on another's terms.
+export function tendenciesOf(card, like = card) {
   const book = PLAYBOOKS[card.id];
-  if (!book) return card.tendencies.map((t) => ({ ...t, say: "", unit: "pts" }));
+  if (!book || !PLAYBOOKS[like.id]) return card.tendencies.map((t) => ({ ...t, say: "", unit: "pts" }));
   const all = book.plays.length || 1;
-  const counted = (label, say, is) => {
+  const counted = ([label, say], is) => {
     const n = count(card.id, is);
     return { label, say, n, value: n / all, text: `${n} of ${all}`, unit: "plays" };
   };
+  const under = count(like.id, underCenter) * 2 >= srcPlays(like.id).length;
+  const of = (type) => count(like.id, (p) => p.type === type);
+  const main = Object.keys(LEANS).reduce((a, b) => (of(b) > of(a) ? b : a));
   const m = (book.tendencies && book.tendencies.motion) || 0;
   return [
-    counted("Under center", "Plays from behind the center", underCenter),
-    counted("Play action", "Plays with a run fake", (p) => p.type === "pa"),
+    under ? counted(["Under center", "Plays from behind the center"], underCenter) : counted(["Shotgun", "Plays from a few yards back"], (p) => formOf(p).qb === "gun"),
+    counted(LEANS[main], (p) => p.type === main),
     { label: "Motion", say: "Odds of pre-snap movement", value: m, text: pct(m), unit: "pts" },
   ];
 }
@@ -140,7 +150,7 @@ export function signatures(cards) {
 
 // How each tendency of `book` differs from the installed book's.
 export function compare(book, mine) {
-  const theirs = mine && mine.id !== book.id ? tendenciesOf(mine) : [];
+  const theirs = mine && mine.id !== book.id ? tendenciesOf(mine, book) : [];
   return tendenciesOf(book).map((t) => {
     const was = theirs.find((o) => o.label === t.label);
     if (!was) return { ...t, was: null, wasText: "", delta: null, deltaText: "", deltaSay: "" };
@@ -464,7 +474,7 @@ export function playbookScreen({ current, pick, back, kicker, note = "", saved =
 
   const head = h("div", { class: "pb-id" });
   const tends = h("section", { class: "pb-tends" });
-  const art = h("div", { class: "pb-field" });
+  const art = h("div", { class: "qm-art pb-field" });
   const artName = h("b");
   const artKind = h("small");
   const artAt = h("span", { class: "qm-art-at" });
