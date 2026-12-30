@@ -1,30 +1,36 @@
 // The helmet replay camera. Where he looks is baked from the whole tape:
-// he takes the snap looking downfield, works through his reads, settles on
-// the target just before the release, and follows the ball and whoever has
-// it. Sacks turn toward the rusher, scrambles look where he runs.
+// he takes the snap looking downfield, works through his reads, settles in
+// one look on where he throws, and follows the ball and whoever has it.
+// Sacks turn toward the rusher, scrambles look where he runs.
 //
-// Once the ball is gone the view rises, and steps a little aside where it
-// must, to see the catch over the men in between. On a long run it drifts
-// after the carrier.
+// Once the ball is gone the view stays about where he stood. Where men
+// stand in the way it rises a little or takes a small step, and men left
+// in the line of sight are eased aside (helmet-sight.js). The lens closes
+// only as far as still feels like eyes. Every move comes to rest as the
+// tape ends.
 //
 // The camera stands over his body at a steady height and his own body is
 // left out, so the picture at a moment never depends on how the animation
 // got there. Men who would come onto the lens are eased off it.
 import { snapDuration, SNAP_TIME, UC_FRAMING, clearNearLens, restoreNearLens, uprightness } from "../view.js";
-import { DOWNFIELD, SLOTS, HZ, clamp, lerp, smooth, smoother, tanHalf, fovOf, wrap, openArea, blur, envelope, sampleAt, grid } from "./replay-tape.js";
+import { DOWNFIELD, SLOTS, HZ, clamp, lerp, smooth, smoother, tanHalf, fovOf, wrap, openArea, blur, rest, envelope, sampleAt, grid } from "./replay-tape.js";
+import { chooseStand, clearSight, SIGHT } from "./helmet-sight.js";
 
 export const HELMET_CAM = Object.freeze({
   eye: 1.8,
   read: 64, // lens while reading
-  tight: 36, // closest lens on a far catch
+  tight: 46, // closest lens on a far catch
   wide: 62,
-  half: 4.8, // half height of view wanted at the subject, yards
+  half: 8, // half height of view wanted at the subject, yards
   across: 54, // least width seen on an upright screen, degrees
   most: 96,
   turn: 0.85, // furthest he turns off downfield while reading
-  lift: 2.6, // most the view rises to see over men once the ball is gone
-  aside: 3, // most it steps aside for the same
-  chase: 0.6, // share of a long run it follows
+  lift: 1.0, // most the view rises to see over men once the ball is gone
+  aside: 1.2, // most it steps aside for the same
+  chase: 0, // it follows none of a run
+  lead: 0.85, // how far from the receiver toward the landing he looks at the release
+  leadMost: 0.55, // furthest off the receiver that may take his eyes, as a share of the half width seen
+  settle: 0.7, // seconds over which every move comes to rest at the end
   hide: 1.5, // bodies nearer than this are left out once the ball is gone
   berth: 1.0, // and no body comes nearer than this at any time
   hitBerth: 1.7, // the man who brings him down stops where his face is seen
@@ -34,30 +40,6 @@ export const HELMET_CAM = Object.freeze({
 function lensScale(aspect) {
   if (aspect >= 1.3) return 1;
   return Math.max(1, tanHalf(HELMET_CAM.across) / (tanHalf(HELMET_CAM.read) * aspect));
-}
-
-// How much of the line from (x, y, z) to the subject's chest is covered.
-function cover(play, f, x, y, z, sx, sy) {
-  const dx = sx - x;
-  const dy = sy - y;
-  const d = Math.hypot(dx, dy);
-  if (d < 4) return 0;
-  let c = 0;
-  for (let j = 0; j < play.n; j++) {
-    if (j === play.qb || j === play.subject) continue;
-    const k = j * SLOTS;
-    const ox = f[k] - x;
-    const oy = f[k + 1] - y;
-    const along = (ox * dx + oy * dy) / d;
-    if (along < 0.3 || along > d - 2.2) continue;
-    const off = Math.abs(ox * dy - oy * dx) / d;
-    if (off > 0.9) continue;
-    const top = f[k + 5] > 0 ? 0.8 : 2.0;
-    const zl = z + ((1.25 - z) * along) / d;
-    const v = (1 - smooth((off - 0.45) / 0.45)) * smooth((top + 0.15 - zl) / 0.4);
-    if (v > c) c = v;
-  }
-  return c;
 }
 
 export function bakeHelmet(play, shape) {
@@ -105,7 +87,6 @@ export function bakeHelmet(play, shape) {
   const bearing = (i, x, y) => wrap(Math.atan2(y - Y[i], x - X[i]) - DOWNFIELD);
   const far = (i, x, y) => Math.hypot(x - X[i], y - Y[i]);
   const idx = (t) => clamp(Math.round(t * G.hz), 0, N - 1);
-  const frameAt = (t) => play.frames[clamp(Math.round(t * HZ), 0, play.last)];
 
   // ---- Once the ball is gone: find a clear look at the man it went to.
   const sub = play.subject;
@@ -113,79 +94,27 @@ export function bakeHelmet(play, shape) {
   const shovel = play.thrown && !play.away && (play.flight < 4 || play.land.y < play.from.y - 0.5);
   const toss = play.thrown && !play.away && !shovel;
   const watches = (toss || shovel || play.handed) && sub !== play.qb;
-  const ox = G.make();
-  const oy = G.make();
   if (watches) {
-    const from = toss ? play.arrive : gone + 0.6;
-    // Drift after a long run.
-    const cx = G.make();
-    const cy = G.make();
-    if (!calm && (play.caught || play.handed)) {
-      play.at(sub, from, Q);
-      const sx0 = Q.x;
-      const sy0 = Q.y;
-      for (let i = 0; i < N; i++) {
-        const t = G.t(i);
-        if (t <= from) continue;
-        play.at(sub, t, P);
-        const d = far(i, P.x, P.y);
-        const ran = Math.hypot(P.x - sx0, P.y - sy0);
-        const go = Math.max(0, Math.min(ran * C.chase, d - 16)) * smooth((d - 16) / 10);
-        cx[i] = ((P.x - X[i]) / Math.max(1, d)) * go;
-        cy[i] = ((P.y - Y[i]) / Math.max(1, d)) * go;
-      }
-    }
-    const fx = blur(cx, 0.6 * G.hz);
-    const fy = blur(cy, 0.6 * G.hz);
-
-    // Choose one lift and one step aside for the whole watch.
-    const span = clamp(toss ? (play.arrive - play.release) * 0.85 : 1.1, 0.8, 1.4);
-    const i0 = idx(gone);
-    const aimT = toss ? play.arrive : Math.min(play.len, gone + 1);
-    play.at(sub, aimT, P);
-    const ax = P.x - X[i0];
-    const ay = P.y - Y[i0];
-    const ad = Math.hypot(ax, ay) || 1;
-    const nx = ay / ad;
-    const ny = -ax / ad;
-    const samples = [];
-    const t0 = Math.min(play.len, toss ? lerp(play.release, play.arrive, 0.7) : gone + 0.7);
-    const t1 = Math.max(t0, play.len);
-    const count = clamp(Math.ceil((t1 - t0) * 5), 1, 20);
-    for (let n = 0; n <= count; n++) {
-      const t = lerp(t0, t1, n / count);
-      const i = idx(t);
-      play.at(sub, t, P);
-      samples.push({ f: frameAt(t), x: X[i] + fx[i], y: Y[i] + fy[i], sx: P.x, sy: P.y, w: smoother((t - gone) / span), k: t - from < 0.6 ? 1.5 : 1 });
-    }
-    const lifts = calm ? [0, 0.6, 1.1] : [0, 0.5, 0.9, 1.3, 1.7, 2.1, C.lift];
-    const sides = calm ? [0] : [0, 1.2, -1.2, 2.1, -2.1, C.aside, -C.aside];
-    let best = { cost: Infinity, up: 0, side: 0 };
-    for (const up of lifts) {
-      for (const sd of sides) {
-        let cost = up * 0.07 + Math.abs(sd) * 0.06;
-        if (cost >= best.cost) continue;
-        let c = 0;
-        let tot = 0;
-        for (const m of samples) {
-          c += m.k * cover(play, m.f, m.x + nx * sd * m.w, m.y + ny * sd * m.w, C.eye + up * m.w, m.sx, m.sy);
-          tot += m.k;
-        }
-        cost += c / tot;
-        if (cost < best.cost) best = { cost, up, side: sd };
-      }
-    }
-    // A deep ball gets a little height regardless, to see the field.
-    const up = calm ? best.up : Math.max(best.up, toss ? 0.7 * smooth((play.flight - 14) / 12) : 0);
+    const eye = (t, out) => {
+      const g = G.at(t);
+      out.x = sampleAt(X, g);
+      out.y = sampleAt(Y, g);
+      out.z = C.eye;
+      return out;
+    };
+    const stand = chooseStand(play, { gone, toss, eye, lift: calm ? C.lift * 0.6 : C.lift, aside: calm ? 0 : C.aside });
     for (let i = 0; i < N; i++) {
-      const w = smoother((G.t(i) - gone) / span);
-      ox[i] = fx[i] * w + nx * best.side * w;
-      oy[i] = fy[i] * w + ny * best.side * w;
-      X[i] += ox[i];
-      Y[i] += oy[i];
-      Z[i] = C.eye + up * w;
+      const w = stand.w(G.t(i));
+      X[i] += stand.x * w;
+      Y[i] += stand.y * w;
+      Z[i] = C.eye + stand.up * w;
     }
   }
+  // The hit on a sack or a scramble is laid on later, so its height waits.
+  const hitEnd = !calm && (play.kind === "sack" || (play.kind === "scramble" && play.tackler >= 0)) && play.other >= 0 && !watches && !toss && !play.away;
+  X.set(rest(X, G.hz, C.settle));
+  Y.set(rest(Y, G.hz, C.settle));
+  if (!hitEnd) Z.set(rest(Z, G.hz, C.settle));
 
   // ---- The read.
   const yaw = G.make();
@@ -204,12 +133,23 @@ export function bakeHelmet(play, shape) {
   const goal = toss ? (play.target >= 0 ? play.target : sub) : -1;
   const aimYaw = (i, x, y) => clamp(bearing(i, x, y), -1.6, 1.6);
   const landYaw = play.thrown ? aimYaw(idx(play.release), play.land.x, play.land.y) : 0;
+  // He looks where he throws. The receiver may sit off to one side of that
+  // look, as far as keeps him well inside the picture.
+  const halfW = Math.atan(Math.exp(lens(C.read - 3)) * aspect * (area.right - area.left));
+  const reach = C.leadMost * halfW;
+  let manYaw = landYaw;
+  let castYaw = landYaw;
+  if (toss) {
+    play.at(goal, play.release, Q);
+    manYaw = aimYaw(idx(play.release), Q.x, Q.y);
+    castYaw = manYaw + clamp((landYaw - manYaw) * C.lead, -reach, reach);
+  }
   // Which receivers he checks before the throw.
   const looks = [];
   const dwell = calm ? 1.5 : 1.0;
   const reads = play.thrown && !toss ? false : !play.handed;
   let settle = readEnd;
-  if (play.thrown && !shovel) settle = Math.max(0, play.release - clamp(0.6 + Math.abs(landYaw) * 0.5, 0.6, 1.2));
+  if (play.thrown && !shovel) settle = Math.max(0, play.release - clamp(0.7 + Math.abs(castYaw) * 0.6, 0.7, 1.3));
   const room = settle - 0.25;
   const count = reads ? clamp(Math.floor(room / dwell), 0, 3) : 0;
   if (count > 0) {
@@ -224,7 +164,7 @@ export function bakeHelmet(play, shape) {
       const b = readYaw(j, Math.min(settle, 1.3));
       // Skip a read that sits where the one before it, or the target, does.
       if (prev !== null && Math.abs(b - prev) < 0.2) continue;
-      if (toss && Math.abs(b - landYaw) < 0.18 && chosen.length >= count - 1) continue;
+      if (toss && Math.abs(b - castYaw) < 0.18 && chosen.length >= count - 1) continue;
       chosen.push(j);
       prev = b;
       if (chosen.length >= count) break;
@@ -235,14 +175,14 @@ export function bakeHelmet(play, shape) {
   // The last turn onto the target starts early enough to be unhurried.
   if (toss && looks.length) {
     const L = looks[looks.length - 1];
-    const swing = Math.abs(landYaw - readYaw(L.j, L.t1));
-    settle = Math.max(Math.min(settle, L.t0 + 0.5), play.release - clamp(0.6 + swing * 0.6, 0.6, 1.4));
+    const swing = Math.abs(castYaw - readYaw(L.j, L.t1));
+    settle = Math.max(Math.min(settle, L.t0 + 0.5), play.release - clamp(0.7 + swing * 0.7, 0.7, 1.5));
   }
 
   const lookPitch = (i, x, y, z) => Math.atan2(z - Z[i], Math.max(4, far(i, x, y)));
   const fit = (d, half = C.half) => {
     const want = Math.log(half / Math.max(3, d));
-    const lo = Math.log(tanHalf(calm ? 50 : C.tight));
+    const lo = Math.log(tanHalf(calm ? Math.max(54, C.tight) : C.tight));
     const hi = Math.log(tanHalf(C.wide));
     const mid = (lo + hi) / 2;
     const span = (hi - lo) / 2;
@@ -258,6 +198,44 @@ export function bakeHelmet(play, shape) {
     if (d < 0.8) return null;
     return clamp(wrap(Math.atan2(Math.max(dy, d * 0.4), dx) - DOWNFIELD) * 0.8, -0.9, 0.9);
   };
+
+  // Where he looks while reading, before the turn onto the throw.
+  const reading = (t) => {
+    let y = 0;
+    for (const L of looks) {
+      const w = smoother((t - L.t0 + 0.15) / 0.75);
+      if (w > 0) y = lerp(y, readYaw(L.j, Math.min(t, L.t1 + 0.6)), w);
+    }
+    if (play.left >= 0 && t > play.left && s.scramble && s.scramble.dir) {
+      // Rolling out, he looks to that side.
+      y = lerp(y, -Math.sign(s.scramble.dir) * 0.4, smoother((t - play.left) / 0.8) * 0.7);
+    }
+    return y;
+  };
+  // One settled look: the turn stops between the receiver and the landing
+  // as near the landing as it can, and never past where he was looking.
+  let fromYaw = 0;
+  let endYaw = landYaw;
+  let catchYaw = landYaw;
+  if (toss) {
+    fromYaw = reading(settle);
+    const lo = Math.min(manYaw, landYaw);
+    const hi = Math.max(manYaw, landYaw);
+    const near = clamp(fromYaw, lo, hi);
+    // Coming from the landing's side he stops at the landing; coming from
+    // the receiver's side he goes most of the way.
+    const aim = (fromYaw - landYaw) * (landYaw - manYaw) >= 0 ? landYaw : Math.abs(fromYaw - landYaw) < Math.abs(castYaw - landYaw) ? near : castYaw;
+    castYaw = manYaw + clamp(aim - manYaw, -reach, reach);
+    // What is left between that look and the landing is closed only as far
+    // as the lens at the catch needs.
+    play.at(sub, play.arrive, Q);
+    const ia = idx(play.arrive);
+    Q.x = lerp(Q.x, play.land.x, 0.5);
+    Q.y = lerp(Q.y, play.land.y, 0.5);
+    catchYaw = endYaw = aimYaw(ia, Q.x, Q.y);
+    const slack = 0.12 * Math.atan(Math.exp(fit(far(ia, Q.x, Q.y))) * aspect * (area.right - area.left));
+    endYaw += clamp(castYaw - endYaw, -slack, slack);
+  }
 
   const hitter = play.other;
   // Where the rusher comes from, judged once so the turn is one move.
@@ -281,26 +259,13 @@ export function bakeHelmet(play, shape) {
       l = lerp(l, lens(74), keep);
       p = lerp(p, base - 0.06, keep);
     }
-    for (const L of looks) {
-      const w = smoother((t - L.t0 + 0.15) / 0.75);
-      if (w > 0) y = lerp(y, readYaw(L.j, Math.min(t, L.t1 + 0.6)), w);
-    }
-    if (play.left >= 0 && t > play.left && s.scramble && s.scramble.dir) {
-      // Rolling out, he looks to that side.
-      y = lerp(y, -Math.sign(s.scramble.dir) * 0.4, smoother((t - play.left) / 0.8) * 0.7);
-    }
-    if (t <= gone) readHold = y;
+    if (t <= gone) readHold = y = reading(t);
     else y = readHold;
     if (toss || play.away) {
       const T = Math.max(0.15, play.arrive - play.release);
       if (t < play.release) {
-        const on = smoother((t - settle) / Math.max(0.25, play.release - settle + 0.08));
-        let aim = landYaw;
-        if (toss) {
-          play.at(goal, t, Q);
-          aim = lerp(aimYaw(i, Q.x, Q.y), landYaw, 0.2);
-        }
-        y = lerp(y, aim, on);
+        const on = smoother((t - settle) / Math.max(0.25, play.release - settle + 0.1));
+        y = lerp(toss ? lerp(y, fromYaw, smooth((t - settle) / 0.3)) : y, castYaw, on);
         l = lerp(l, lens(C.read - 3), on);
       } else if (play.away) {
         const u = clamp((t - play.release) / T, 0, 1);
@@ -311,11 +276,8 @@ export function bakeHelmet(play, shape) {
         play.ball(t, B);
         play.at(sub, t, P);
         const u = (t - play.release) / T;
-        // From the receiver onto the ball and the spot it comes down on.
-        const w = smooth(u / 0.5);
-        const b0 = lerp(aimYaw(i, P.x, P.y), landYaw, 0.2);
-        const b1 = aimYaw(i, lerp(B.x, play.land.x, 0.5), lerp(B.y, play.land.y, 0.5));
-        y = lerp(b0, b1, w);
+        // On from where he threw it to where it comes down.
+        y = lerp(castYaw, endYaw, smooth(u / 0.85));
         const d = far(i, play.land.x, play.land.y);
         const low = lookPitch(i, play.land.x, play.land.y, 1.3);
         // Tip up part of the way after a high ball.
@@ -340,7 +302,7 @@ export function bakeHelmet(play, shape) {
           ay = lerp(lerp(P.y, play.land.y, 0.5), P.y, w);
         }
         const d = far(i, ax, ay);
-        y = d > 2.5 ? bearing(i, ax, ay) : lastYaw;
+        y = d > 2.5 ? bearing(i, ax, ay) + (endYaw - catchYaw) * (1 - smooth((t - play.arrive) / 1.2)) : lastYaw;
         p = lookPitch(i, ax, ay, play.caught ? 1.2 : 0.9);
         l = fit(d);
       }
@@ -372,7 +334,7 @@ export function bakeHelmet(play, shape) {
       }
       if (!calm && (play.kind === "sack" || (play.kind === "scramble" && play.tackler >= 0)) && hitter >= 0) {
         // The hit: a short dip and lean away from it.
-        const hit = smooth((t - (play.end - 0.3)) / 0.3);
+        const hit = smooth((t - (Math.min(play.end, play.len - 0.15) - 0.3)) / 0.3);
         if (hit > 0) {
           Z[i] -= 0.2 * hit;
           roll[i] = 0.08 * (hitYaw > 0 ? -1 : 1) * hit;
@@ -385,11 +347,11 @@ export function bakeHelmet(play, shape) {
     fov[i] = l;
   }
 
-  const sy = blur(yaw, (calm ? 0.35 : 0.18) * G.hz);
-  const sp = blur(pit, (calm ? 0.4 : 0.22) * G.hz);
+  const sy = rest(blur(yaw, (calm ? 0.35 : 0.18) * G.hz), G.hz, C.settle);
+  const sp = rest(blur(pit, (calm ? 0.4 : 0.22) * G.hz), G.hz, C.settle);
   const sf = blur(fov, (calm ? 0.6 : 0.35) * G.hz);
-  const sz = blur(Z, 0.06 * G.hz);
-  const sr = blur(roll, 0.06 * G.hz);
+  const sz = rest(blur(Z, 0.06 * G.hz), G.hz, 0.15);
+  const sr = rest(blur(roll, 0.06 * G.hz), G.hz, 0.15);
 
   // Keep a flying ball inside the picture.
   const openH = area.bottom - area.top;
@@ -409,6 +371,7 @@ export function bakeHelmet(play, shape) {
     const add = envelope(more, 0.3 * G.hz);
     for (let i = 0; i < N; i++) sf[i] = Math.min(cap, sf[i] + add[i]);
   }
+  sf.set(rest(sf, G.hz, C.settle));
 
   // Seat what he watches in the middle of the open part of the picture.
   const lift = area.top + area.bottom - 1; // negative: above the middle
@@ -451,6 +414,19 @@ export function bakeHelmet(play, shape) {
   // anyone else who reaches him is kept off the lens.
   const camAt = (t) => ({ x: sampleAt(X, G.at(t)), y: sampleAt(Y, G.at(t)) });
   const shifts = under && s.drop && s.drop.fake > 0 && !play.handed ? bakeShifts(play, camAt, Math.min(gone, leaves)) : [];
+  if (watches) {
+    clearSight(play, shifts, {
+      gone,
+      toss,
+      cam: (t, out) => {
+        const g = G.at(t);
+        out.x = sampleAt(X, g);
+        out.y = sampleAt(Y, g);
+        out.z = sampleAt(sz, g);
+        return out;
+      },
+    });
+  }
   keepOff(play, shifts, (t) => {
     const g = G.at(t);
     return { x: sampleAt(X, g), y: sampleAt(Y, g), z: sampleAt(sz, g), yaw: DOWNFIELD + sampleAt(sy, g) };
@@ -529,7 +505,7 @@ function keepOff(play, shifts, camAt, hiddenAt) {
     for (let i = 0; i < n; i++) {
       const c = cams[i];
       const ox = play.px(j, i) + (sh ? sh.x[i] : 0) - c.x;
-      const oy = play.py(j, i) - c.y;
+      const oy = play.py(j, i) + (sh ? sh.y[i] : 0) - c.y;
       const d = Math.hypot(ox, oy);
       const r = R * (1 - smooth((c.z - 2.2) / 0.6));
       if (d >= r + 0.6) {
