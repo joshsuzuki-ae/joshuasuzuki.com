@@ -224,10 +224,10 @@ export function parapet(S, a, b, d, z0, z1, m = S.P.conc, cap = S.P.concL, th = 
 }
 
 // A three-chord truss along a path of points, `w` wide and `h` deep.
-export function boxTruss(S, path, w, h, { m = S.P.white, r = 0.5, side = [1, 0, 0] } = {}) {
+export function boxTruss(S, path, w, h, { m = S.P.white, r = 0.5, side = [1, 0, 0], cast = true } = {}) {
   const n = path.length, H = (i) => (typeof h === "function" ? h(i / (n - 1)) : h);
   const L = path.map((p) => add(p, side, -w / 2)), R = path.map((p) => add(p, side, w / 2)), D = path.map((p, i) => add(p, DOWN, H(i)));
-  S.use(m);
+  S.use(m, cast ? undefined : { cast });
   S.B.tube(L, r, 6); S.B.tube(R, r, 6); S.B.tube(D, r, 6);
   for (let i = 0; i + 1 < n; i++) {
     const p = i + (i % 2), q = i + 1 - (i % 2);

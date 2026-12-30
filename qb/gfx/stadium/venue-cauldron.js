@@ -24,6 +24,7 @@ export function* build(S, v) {
   const { B, T, P, use } = S;
   const fins = [P.trim[0], K.fins], slats = [P.trimD[0], K.slat];
   const { cD, z } = lowerBowl(S, { rows: 24, rise: 0.46, walk: 3.0, tunnel: { style: "arch", body: [grey(0.36, 0.05), K.concrete] }, wall: { cap: [grey(0.4, 0.04), K.concrete], railStyle: 1 } });
+  yield;
 
   // ---- The ring: suites, a live fascia and a club tier all the way round.
   const zA = S.suites(0, PERIMETER, cD, z, { floors: 1, fh: 4.0, lip: 1.6, slab: BONE, people: true });
@@ -34,6 +35,7 @@ export function* build(S, v) {
   use(P.steel); T.strip(0, PERIMETER, fd, C.z0 + 0.3, C.d0, C.z0 + 0.3);
   use(P.riser); T.strip(0, PERIMETER, C.d0, C.z0 + 0.3, C.d0, C.z0);
   S.arcRail(0, PERIMETER, fd + 0.25, C.z0 + 0.3, 0.85, 2);
+  yield;
   S.seating(C, 0, PERIMETER, { upper: true, w: 14, portals: 0, club: (s) => !s.curved && (s.leg === 0 || s.leg === 4) && s.k > 0 && s.k < s.n - 1 });
   const sd = C.dEnd + 2.2, zc = walk(S, C, 0, PERIMETER, sd);
 

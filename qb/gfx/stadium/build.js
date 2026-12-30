@@ -42,8 +42,8 @@ function* make(v) {
   }
   for (const C of [signs, live, glass]) O.fill(C.pos, C.idx);
   shell.sky = new Uint8Array(shell.count);
-  for (let i0 = 0; i0 < shell.count; i0 += 15000) {
-    for (let i = i0, e = Math.min(shell.count, i0 + 15000); i < e; i++) {
+  for (let i0 = 0; i0 < shell.count; i0 += 8000) {
+    for (let i = i0, e = Math.min(shell.count, i0 + 8000); i < e; i++) {
       const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], nx = nrm[i * 4] / 127, ny = nrm[i * 4 + 1] / 127, nz = nrm[i * 4 + 2] / 127;
       col[i * 4 + 3] = (col[i * 4 + 3] * AO[(O.sky(x, y, z, nx, ny, nz) * 256) | 0] + 0.5) | 0;
       shell.sky[i] = nz > -0.2 ? (255 * O.open(x + nx * 1.2, y + ny * 1.2, z + nz)) | 0 : 0;
@@ -64,6 +64,7 @@ function* make(v) {
     const s = seats[i];
     if (i % 6 === 0 || s.section !== seats[i - 1].section) seen = clamp(mix(0.4, 1, Math.pow(O.sky(s.x, s.y, s.z + 1.2, Math.cos(s.yaw) * 0.6, Math.sin(s.yaw) * 0.6, 0.8), 1.1)));
     s.sky = seen;
+    if (i % 15000 === 14999) { lap(); yield; t1 = performance.now(); }
   }
   lap();
   spent += ms.shade;
@@ -87,7 +88,7 @@ export function stadiumGeometry(theme) {
 }
 
 // The same, a slice at a time, ahead of createStadium().
-export async function prepareStadium(theme, slice = 30) {
+export async function prepareStadium(theme, slice = 20) {
   const v = venueOf(theme);
   if (kept && kept.key === v.shape) return;
   const it = make(v);

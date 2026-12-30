@@ -166,7 +166,7 @@ function sideRoof(S, W, side) {
   // The arch: a deep box truss over the span, gathered into lattice legs.
   const cut = 84, N = 36, AW = 6, AR = 0.8;
   const path = Array.from({ length: N + 1 }, (_, k) => A(mix(-cut, cut, k / N)));
-  const tr = boxTruss(S, path, AW, (u) => archH(mix(-cut, cut, u)), { m: WHITE, r: AR });
+  const tr = boxTruss(S, path, AW, (u) => archH(mix(-cut, cut, u)), { m: WHITE, r: AR, cast: !west });
   use(WHITE);
   for (let k = 0; k <= N; k++) { W.strut(tr.L[k], tr.R[k], 0.26); W.strut(tr.L[k], tr.D[k], 0.24); W.strut(tr.R[k], tr.D[k], 0.24); }
   use(P.accent);
@@ -686,17 +686,20 @@ function beyond(S, v) {
   else if (v.scenery === "trees" || v.scenery === "hills") { S.hills(to - 1.2, to + 1.2, 520, 150, { c: [0.1, 0.13, 0.07], n: 60 }); S.skyline(to + 0.3, 420, { n: 14, spread: 0.3, h: 190 }); }
 }
 
-export function build(S, v) {
+export function* build(S, v) {
   const { T, P, use } = S;
   const W = works(S);
   const { cD, z } = lowerBowl(S, { tunnel: { style: "square", body: [P.conc[0], K.concrete] }, wall: { cap: IRON2, railStyle: 0, led: true } });
   const reach = 46, reach2 = 28;
+  yield;
   for (const [c, side] of [[EAST, 1], [WEST, -1]]) {
     const [a, b] = sideSpan(c, reach);
     const z1 = S.suites(a, b, cD, z, { floors: 2, fh: 4.0, lip: 1.6, slab: IRON2, pier: IRON, ceil: DECK2, people: true, railStyle: 1, accent: P.trim });
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(CLAD); T.sideBox(t, dir, cD - 1.6, cD + 2, z, z1); }
     stand(S, W, c, reach, reach2, cD, z1);
+    yield;
     sideRoof(S, W, side);
+    yield;
   }
   for (const [end, c] of [[1, NORTH], [-1, SOUTH]]) {
     const [a, b] = endSpan(c, 90 - reach);
@@ -705,6 +708,7 @@ export function build(S, v) {
     S.standArc(a + 0.5, b - 0.5, cD - 2.6, cD - 0.5, z, { gap: 1.0, rows: 2, upper: true });
     use(CLAD); T.rear(a, b, 68, 0, z);
     (end > 0 ? north : south)(S, W, z, a, b);
+    yield;
   }
   beyond(S, v);
   return { top: 54, depth: 66 };

@@ -33,7 +33,7 @@ function context() {
 }
 globalThis.document = { createElement() { const g = context(), c = { width: 0, height: 0, style: {}, getContext: () => g }; return c; } };
 
-const themeOf = (team, more = {}) => teams.resolveTheme({ team, opponent: team === "GB" ? "KC" : "GB", kickoff: "day", weather: "clear", ...more });
+const themeOf = (team, more = {}) => teams.resolveTheme({ team, opponent: team === "GB" ? "KC" : "GB", kickoff: "day", weather: { kind: "clear" }, ...more });
 
 // One team for every distinct venue, and every variant of it.
 const homes = new Map();
@@ -55,7 +55,7 @@ test("every team has a home, and the homes differ", () => {
     assert.ok(v.name);
     kinds.add(v.kind);
   }
-  assert.ok(kinds.size >= 2);
+  assert.ok(kinds.size >= 3);
   assert.ok(venues.venueOf({ home: {} }).kind, "a theme without a team still gets one");
   assert.equal(venues.venueOf(themeOf("KC", { road: true })).key, "GB", "the stadium is the home side's");
   const shapes = new Set(built.map((b) => b.G.shell.count));
