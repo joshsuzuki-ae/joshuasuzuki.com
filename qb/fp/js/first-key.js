@@ -17,7 +17,8 @@
 // was written for another simulation or other options.
 import { SIM_ID } from "../../js/app/sim-id.js";
 import { unpack } from "../../js/app/first-snaps.js";
-import { optionsMark } from "./options.js";
+import { createShippedDailies } from "../../js/app/shipped-daily.js";
+import { keyOptions, optionsMark } from "./options.js";
 
 export const verdictsUrl = new URL("../data/first-snap-verdicts.json", import.meta.url);
 
@@ -73,6 +74,23 @@ export function firstSnapFor(verdicts, dateKey, book, snapOptions, simId = SIM_I
   } catch {
     return null;
   }
+}
+
+export const dailyUrl = (dateKey, book) => new URL(`../data/dailies/${dateKey}-${book}.json`, import.meta.url);
+
+// The whole Dailies and their keys drawn ahead of time for the dates the
+// verdicts cover (shipped-daily.js), for the flow's `shippedDaily`. With no
+// verdicts nothing is asked for. `read`: loadVerdicts()'s promise.
+export function shippedDailies(read, opts = {}) {
+  let verdicts = null;
+  return createShippedDailies({
+    known: (dateKey) => Promise.resolve(read).then((v) => !!(verdicts = v) && v.dates.has(dateKey)),
+    url: dailyUrl,
+    agrees: (dateKey, book, entry) => entry.firstReplaced === (firstSnapVerdict(verdicts, dateKey, book) === "replaced"),
+    mark: optionsMark(),
+    snapOptions: keyOptions(),
+    ...opts,
+  });
 }
 
 // The ball isn't snapped before the key for the play as he runs it is there:

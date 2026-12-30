@@ -1,5 +1,6 @@
 import { analyzeSnap } from "../sim/oracle.js";
 import { createGame, addDailySnap, replaceSnap } from "../sim/game.js";
+import { createLeanOracle } from "./lean-oracle.js";
 
 // Talks to the oracle workers: one draws Dailies, the other keys snaps
 // (analyze, replace), so a key asked for while a Daily is being drawn waits
@@ -33,10 +34,12 @@ function inline(msg, resolve, onFirst, answered = () => false) {
   }
 }
 
+const workerUrl = () => new URL("../sim/oracle-worker.js", import.meta.url);
+
 function spawn() {
   let worker;
   try {
-    worker = new Worker(new URL("../sim/oracle-worker.js", import.meta.url), { type: "module" });
+    worker = new Worker(workerUrl(), { type: "module" });
   } catch {
     return null;
   }
@@ -76,11 +79,13 @@ function spawn() {
       }
     },
   };
-  worker.onerror = channel.giveUp;
+  worker.onerror = () => channel.giveUp();
   return channel;
 }
 
-export function createOracle() {
+// `onDemand`: workers start only when needed and go when idle (lean-oracle.js).
+export function createOracle({ onDemand = false, idleMs } = {}) {
+  if (onDemand) return createLeanOracle({ spawn, inline, idleMs, workerUrl });
   const draws = spawn();
   let keys;
   let lineKeys = null;
