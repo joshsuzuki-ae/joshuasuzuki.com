@@ -13,8 +13,9 @@ import { bankPars, nightExt } from "./lighting-night.js";
 import { createCross, fieldPost, crossExt } from "./lighting-cross.js";
 import { TUNE, tuneUniforms, airFor, dayExt } from "./lighting-day.js";
 import { castElev, venueExt } from "./lighting-venue.js";
+import { warmStandIn, warmCasters, stillCompiling, compiled, askReady } from "./lighting-load.js";
 import { skyLook, skyUniforms, SKY_LOOK_PARS, SKY_LOOK_GLSL, SKY_PROBE_GLSL } from "./lighting-sky.js";
-import { parallel, kitFor, shared, unshare, letGo, warmUp, compiling, warmed, generatorFor, restGenerator, blankCapture, captureInto, rehearseCapture, warmShadows } from "./lighting-warm.js";
+import { parallel, kitFor, shared, unshare, letGo, warmUp, warmed, generatorFor, restGenerator, blankCapture, captureInto, rehearseCapture, warmShadows } from "./lighting-warm.js";
 
 // 2: looks may carry a `rig` (lighting-rig.js) and materials the shared
 // functions in light.glslMore.
@@ -508,6 +509,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   let caster = null, measured = null, owed = null, gone = false;
   // A world frees its renderer before this light is disposed.
   const lost = () => gone || !!(renderer.getContext && renderer.getContext().isContextLost?.());
+  const alive = () => !lost();
   const casterMat = () => shared(renderer, "caster", () => new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
   const clear = new THREE.Scene();
   const kept = dome(false);
@@ -516,12 +518,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   let early = [];
   if (parallel(renderer)) {
     if (ground) {
-      // three.js keys programs on the attributes present, so the stand-in
-      // has those of a caster.
-      const probe = new THREE.Mesh(new THREE.PlaneGeometry(), casterMat());
-      warmUp(renderer, probe, cam);
-      probe.geometry.dispose();
-      early = [probe.material, ...ground.warm()];
+      early = [warmStandIn(renderer, casterMat(), cam, scene), ...ground.warm()];
     }
     if (cross) cross.warm();
     warmUp(renderer, sky, null, scene);
@@ -544,8 +541,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       if (held) U.uBaked.value = baked.depthTexture;
       // Still compiling: capture() draws it once it is ready, with the
       // same things shown and hidden.
-      if (kitFor(renderer).kept && parallel(renderer)) warmCasters();
-      if (kitFor(renderer).kept && compiling(renderer, early)) {
+      if (kitFor(renderer).kept && parallel(renderer)) warmCasters(renderer, scene, cam, caster);
+      if (kitFor(renderer).kept && stillCompiling(renderer, early)) {
         owed = [];
         scene.traverse((o) => owed.push([o, o.visible]));
         return;
@@ -553,22 +550,6 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     }
     owed = null;
     drawBake();
-  }
-  // Starts compiling each variant of the caster's program the bake draws.
-  function warmCasters() {
-    const seen = new Set(), one = new THREE.Object3D();
-    let at = null;
-    one.traverse = (fn) => fn(at);
-    scene.traverseVisible((o) => {
-      const g = o.geometry;
-      if (!o.isMesh || !g || !g.attributes || !o.layers.test(cam.layers) || !o.material) return;
-      const kind = [!!g.attributes.position, !!g.attributes.normal, !!o.isInstancedMesh, !!o.instanceColor, !!o.isBatchedMesh, !!o.isSkinnedMesh, !!(g.morphAttributes && g.morphAttributes.position)].join();
-      if (seen.has(kind)) return;
-      seen.add(kind);
-      const own = o.material;
-      o.material = caster; at = o;
-      try { warmUp(renderer, one, cam, scene); } finally { o.material = own; at = null; }
-    });
   }
   function payOwed() {
     if (!owed) return;
@@ -619,6 +600,11 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     const later = warmed(renderer);
     if (ahead || later) await Promise.all([ahead, later]);
     if (lost()) return;
+    if (owed) {
+      await compiled(renderer, early, alive);
+      await askReady(renderer, early, alive);
+      if (lost()) return;
+    }
     payOwed();
     if (ground) {
       if (measured) await measured;
@@ -634,7 +620,11 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     }
     if (warming) await warming;
     if (lost()) return;
-    if (!first) { first = skyOnly(); scene.environment = first.texture; }
+    if (!first) {
+      await askReady(renderer, null, alive);
+      if (lost()) return;
+      first = skyOnly(); scene.environment = first.texture;
+    }
     const was = hide.map((h) => h.visible);
     for (const h of hide) h.visible = false;
     sun.shadow.autoUpdate = false;

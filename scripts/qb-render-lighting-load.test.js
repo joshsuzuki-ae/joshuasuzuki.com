@@ -10,7 +10,7 @@ const { pathToFileURL } = require("node:url");
 
 const dir = path.join(__dirname, "..", "qb", "gfx", "render");
 const load = (file) => import(pathToFileURL(path.join(dir, file)).href);
-const mods = Promise.all(["shared", "lighting", "lighting-warm"].map((f) => load(`${f}.js`))).then(([shared, lighting, warm]) => ({ ...shared, lighting, warm }));
+const mods = Promise.all(["shared", "lighting", "lighting-warm", "lighting-load"].map((f) => load(`${f}.js`))).then(([shared, lighting, warm, loading]) => ({ ...shared, lighting, warm, loading }));
 
 function fakeRenderer(more = {}) {
   let target = null;
@@ -42,7 +42,7 @@ test("a deferred bake waits for its programs even when warm() takes the same job
   const m = await mods, { THREE, warm } = m;
   let ready = false, open;
   const gate = new Promise((r) => (open = r));
-  const props = new Map(), compiled = [];
+  const props = new Map(), compiled = [], asked = [];
   const r = fakeRenderer({
     isWebGLRenderer: true, extensions: { has: () => true },
     properties: { get: (k) => props.get(k) || {} },
@@ -50,7 +50,8 @@ test("a deferred bake waits for its programs even when warm() takes the same job
       what.traverse((o) => {
         if (!o.isMesh) return;
         compiled.push({ o, mat: o.material });
-        props.set(o.material, { currentProgram: { isReady: () => ready } });
+        const mat = o.material;
+        props.set(mat, { currentProgram: { program: {}, isReady: () => ready, getUniforms: () => asked.push([mat, drawn()]) } });
       });
       return gate;
     },
@@ -77,6 +78,7 @@ test("a deferred bake waits for its programs even when warm() takes the same job
   ready = true; open();
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(drawn(), true);
+  assert.deepEqual(asked.find(([mat]) => mat === caster), [caster, false], "programs are asked after before the bake draws");
   light.dispose();
   await done;
   warm.releaseKit(r);
@@ -107,4 +109,23 @@ test("looks under one hook key share programs only with the same GLSL", async ()
   const key = (softness) => build(m, { hook: { key: "k" }, rig: { stadiumShadow: false, softness } }).light.std({}, { tag: "a" }).customProgramCacheKey();
   assert.equal(key(2), key(2));
   assert.notEqual(key(2), key(3));
+});
+
+test("every variant of a material is waited for, and only compiled programs are asked after", async () => {
+  const { loading } = await mods;
+  const asked = [], prog = (n, ok) => ({ program: {}, ok, isReady() { return this.ok; }, getUniforms: () => asked.push(n) });
+  const slow = prog("slow", false), fast = prog("fast", true), mat = {};
+  const r = fakeRenderer({
+    isWebGLRenderer: true, compileAsync() {}, extensions: { has: () => true },
+    properties: { get: () => ({ currentProgram: fast, programs: new Map([[1, slow], [2, fast]]) }) },
+    info: { programs: [slow, fast] },
+  });
+  assert.equal(loading.stillCompiling(r, [mat]), true);
+  await loading.askReady(r, null, () => true);
+  assert.deepEqual(asked, ["fast"]);
+  setTimeout(() => (slow.ok = true), 15);
+  await loading.compiled(r, [mat], () => true);
+  assert.equal(slow.ok, true);
+  await loading.askReady(fakeRenderer({ info: { programs: [fast] } }), null, () => true);
+  assert.deepEqual(asked, ["fast"]);
 });
