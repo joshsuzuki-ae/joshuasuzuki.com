@@ -171,13 +171,13 @@ if (lie > 0.42 && on > 0.0) {
   float cov;
   if (plCloth > 0.0) {
     float bed = smoothstep(0.55, 0.95, lie + (fl - 0.5) * 0.4) * smoothstep(0.55, 0.85, plOcc) * mix(0.5, 1.0, saturate((vPlRest.y - 0.9) * 2.5));
-    cov = bed * (0.14 + 0.26 * drift);
+    cov = bed * (0.17 + 0.28 * drift);
     float near = saturate((0.008 - clothPx) * 166.0);
     if (near > 0.0 && bed > 0.0) {
       float thr = mix(0.86, 0.64, bed * (0.4 + 0.6 * drift));
       vec2 sq = vPlRest.xz + vPlRest.y * vec2(0.35, -0.25) + ${SEED};
-      float flakes = smoothstep(thr - 0.1, thr + 0.04, textureLod(tCloth, sq * 10.0, lod + 3.32).a) * 0.85;
-      cov = mix(cov, saturate(cov * 0.7 + flakes * bed), near);
+      float flakes = smoothstep(thr - 0.16, thr + 0.02, textureLod(tCloth, sq * 12.0, lod + 3.585).a) * 0.85;
+      cov = mix(cov, saturate(cov * 0.8 + flakes * bed), near);
     }
     cov *= wxSnow * plCloth;
     normal = normalize(mix(normal, nonPerturbedNormal, cov * 0.5));
