@@ -13,9 +13,17 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => a - TAU * Math.round(a / TAU);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// When the player took him out of his drop. A simulation that lets a step
-// shift the drop marks that as `broke`; otherwise it is his first steer.
-export const freeSince = (f) => (f.broke === undefined ? f.since : f.broke === null ? Infinity : f.broke);
+// When the player took him out of his drop for good. A simulation that lets
+// a step shift the drop marks that as `broke`; otherwise it is his first steer.
+export const freeLeft = (f) => (f.broke === undefined ? f.since : f.broke === null ? Infinity : f.broke);
+
+// When his body began to move on its own feet. A brief breakout let go
+// takes the drop up again and clears `broke`. He catches up with the drop
+// at a run, so from his first breakout (`firstBroke`) his feet stay his own.
+export const freeSince = (f) => (Number.isFinite(f.firstBroke) ? Math.min(f.firstBroke, freeLeft(f)) : freeLeft(f));
+
+// Whether the drop is carrying him again after a brief breakout.
+export const freeRegains = (s) => !!s.free && Number.isFinite(s.free.firstBroke) && s.t >= s.free.firstBroke - 1e-6 && s.t < freeLeft(s.free) - 1e-6 && !(s.drop && s.drop.boot);
 
 // Whether he was out of his drop when he threw. A step that only shifted
 // the drop until the throw itself leaves that throw as it was.
@@ -191,11 +199,14 @@ export function freeThrowGuess(s, p, at) {
 // the pocket and holds while the ball is in his hands.
 export function freeNotice(s) {
   if (!scrambling(s) || s.phase !== "live" || s.carrier || !s.ball || s.ball.state !== "held") return 0;
+  // The field minds only a breakout he keeps to.
+  const left = freeLeft(s.free);
+  if (s.t < left) return 0;
   if (s.throwInfo && s.t >= s.throwInfo.t) return 0;
   const q = s.qb, v = hyp(q.vx || 0, q.vy || 0);
   const out = Math.max(smooth(2.5, 5.5, Math.abs(q.x - (s.ballX ?? q.x))), smooth(3.5, 6, v) * 0.8);
   const on = s.scramble && (!Number.isFinite(s.scramble.t0) || s.t >= s.scramble.t0) ? 1 : 0;
-  return Math.max(out, on) * smooth(0.15, 0.6, s.t - freeSince(s.free));
+  return Math.max(out, on) * smooth(0.15, 0.6, s.t - left);
 }
 
 // Where `p` looks while the quarterback scrambles, or null when he keeps
@@ -220,7 +231,7 @@ export function freeWatch(s, p, watch, notice) {
   if (p.block || p.screenBlock || (r && (r.block || r.stalk)) || p.status === "blocking") return null;
   // A receiver still running his route flat out glances back only now and then.
   const beat = ((p.num || 0) * 0.37 + ((p.home && p.home.x) || 0) * 0.11) % 1;
-  const glance = smooth(0.55, 0.8, 0.5 + 0.5 * Math.sin((s.t - freeSince(s.free)) * 2.6 + beat * TAU));
+  const glance = smooth(0.55, 0.8, 0.5 + 0.5 * Math.sin((s.t - freeLeft(s.free)) * 2.6 + beat * TAU));
   // Once the scramble drill is on he keeps finding the ball.
   const drill = s.scramble && Number.isFinite(s.scramble.t0) ? smooth(0.2, 0.7, s.t - s.scramble.t0) : 0;
   const settled = 1 - smooth(4, 7.5, v);

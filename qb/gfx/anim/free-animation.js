@@ -3,7 +3,7 @@
 // the field, his stride lengthens and his feet follow a cut. Throws on the
 // run are shaped by how the throw sits against the run. Everything is read
 // from positions, velocities and timestamps.
-import { scrambling, freeSince, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeSure, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
+import { scrambling, freeSince, freeRegains, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeSure, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "./locomotion/math.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -19,15 +19,18 @@ export function freeQb(C, m, F, dt, init, vx, vy) {
   const s = F.play;
   if (init) C.free = null;
   if (!s.free || !scrambling(s) || C.mode === "stance" || (s.throwInfo && C.mode === "after" && !freeThrown(s))) { C.free = null; return null; }
-  const Z = (C.free ||= { side: 0, dir: DOWNFIELD, run: 0, vx, vy, hip: 0, chest: 0, lx: 0, ly: 0, cad: 0, duty: 0, dur: 0, h: 0, far: 0.46, g: 0 });
+  const Z = (C.free ||= { side: 0, dir: DOWNFIELD, run: 0, vx, vy, hip: 0, chest: 0, lx: 0, ly: 0, cad: 0, duty: 0, dur: 0, h: 0, far: 0.46, g: 0, drop: 0 });
   const v = hyp(vx, vy) / C.k;
   Z.vx = vx; Z.vy = vy;
   if (v > 0.7) Z.dir = Math.atan2(vy, vx);
   const run = freeRun(v);
   Z.run = init ? run : Z.run + (run - Z.run) * damp(0.07, dt);
   Z.at = freeSince(s.free);
+  // Taken up again, the drop opens his hips as it carries him back.
+  const drop = freeRegains(s) && v > 0.7 ? smooth(1.9, 2.5, Math.abs(wrap(Z.dir - DOWNFIELD))) * smooth(1.5, 4, C.v) : 0;
+  Z.drop = init ? drop : Z.drop + (drop - Z.drop) * damp(0.1, dt);
   // The stride of a runner: fewer, longer steps with the heels coming up.
-  const g = (Z.g = smooth(2.5, 6.5, C.v));
+  const g = (Z.g = smooth(2.5, 6.5, C.v) * (1 - 0.6 * Z.drop));
   Z.cad = lerp(clamp(2.9 + 0.5 * C.v, 3, 5.6), 4.1 + 0.1 * C.v, g);
   const cyc = 2 / Z.cad, reach = lerp(lerp(0.42, 0.62, smooth(2, 5, C.v)), 0.74, g);
   Z.duty = clamp(reach / Math.max(C.v * cyc, 1e-3), lerp(0.3, 0.22, g), 0.62);
@@ -59,6 +62,12 @@ export function freeTurn(Z, C, look, setHip, setChest) {
   // The chest gives part of the way to the run.
   const want = L - lerp(0.4, 0.15, r) + clamp(hip - L, -2, 2) * 0.22 * r;
   const chest = hip + clamp(want - hip, -1.1, 1.1);
+  if (Z.drop > 0.001) {
+    const open = DOWNFIELD + (L - DOWNFIELD) * 0.3 - lerp(1.45, 1.75, smooth(1.5, 5.5, C.depth || 0));
+    hip = lerp(hip, open, Z.drop);
+    Z.hip = lerp(setHip, hip, go); Z.chest = lerp(setChest, lerp(chest, clamp(L - 0.95, open + 0.3, open + 0.7), Z.drop), go);
+    return Z;
+  }
   Z.hip = lerp(setHip, hip, go); Z.chest = lerp(setChest, chest, go);
   return Z;
 }
