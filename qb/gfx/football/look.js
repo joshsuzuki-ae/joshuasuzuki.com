@@ -130,6 +130,7 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     uFbGlow: { value: new THREE.Vector3(...L.glow) },
     uFbHand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
   };
+  const rimK = U.uFbLook.value.z;
   const rig = rigOf(light);
   const rigged = rig ? `\n#define FB_RIG\n#define FB_KEY ${(rig.given === false ? 1 : role(rig.key)).toFixed(4)}\n` : "";
   const flood = typeof wx.stdLight === "function" ? wx.stdLight({ player: true, gloss: 0.6 }) : "";
@@ -214,6 +215,9 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     // dirt: 0..1 grass and soil picked up from the turf.
     // hands (optional): up to two world points of the holder's palms, as
     //   info.hands gives them. Palms off the ball are ignored.
+    // tune (optional), for a ball drawn large to be followed from afar:
+    //   { share, glow, rim }. `share` caps the share of the view the help
+    //   is judged by; `glow` and `rim` scale the lift and the edge light.
     show(o) {
       const { at, pose } = o, size = num(o.size, LENGTH);
       mesh.position.set(at[0], at[1], at[2]);
@@ -229,7 +233,10 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
       const cam = o.camera || null;
       eye = cam;
       const away = cam ? Math.hypot(cam.position.x - at[0], cam.position.y - at[1], cam.position.z - at[2]) : 0;
-      const share = cam ? shareOfView(cam, size, away) : 0.05;
+      const tune = o.tune || null;
+      const share = Math.min(cam ? shareOfView(cam, size, away) : 0.05, tune && tune.share > 0 ? tune.share : Infinity);
+      U.uFbLook.value.x = glow * (tune ? clamp(num(tune.glow, 1), 0, 4) : 1);
+      U.uFbLook.value.z = rimK * (tune ? clamp(num(tune.rim, 1), 0, 4) : 1);
       const px = share * num(o.pxH, 1080);
 
       // Help belongs to a ball that is small in the picture.
@@ -293,8 +300,12 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     },
     // Called after show(), only while a trail is wanted.
     // at(k): point from the far end (0) to the ball (1). strength 0..1.
-    trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff }) {
-      const on = trail.show({ ...TRAIL, at, size, camera, alpha: strengthK * clamp(num(strength, 1)), tint });
+    // tune (optional): { gain, bright, ...shape }. `gain` scales the
+    //   opacity, `bright` the core's light; the rest replaces TRAIL's
+    //   fields or goes on to the smear (look-trail.js).
+    trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff, tune = null }) {
+      const gain = tune ? clamp(num(tune.gain, 1), 0, 3) : 1;
+      const on = trail.show({ ...TRAIL, ...tune, at, size, camera, alpha: strengthK * gain * clamp(num(strength, 1)), tint });
       if (on) blur.hide();
       return on;
     },
