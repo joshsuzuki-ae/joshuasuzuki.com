@@ -428,8 +428,8 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     const goal = f.yaw.g + wrap(yaw - f.yaw.g);
     const left = f.yaw.move ? f.yaw.move.T - f.yaw.move.t : 0;
     const T = Math.max(left, Math.abs(goal - f.yaw.x) > 0.25 ? turnTime(goal - f.yaw.x, 0.8, across) : 0.8, lerp(0.8, 0, smooth((near - 3) / 5)));
-    // (The planned move carries on from the speed and push the camera has.)
-    // (At a catch the turn under way carries on, and the follow takes over.)
+    // (The planned move carries on from the speed and push the camera has.
+    // At a catch the turn under way carries on, and the follow takes over.)
     if (!(caught && !dead) && !(loose && stop)) trackPlan(f.yaw, goal, rate, T, 12);
     if (hold) {
       if (o.tip === null) trackPlan(f.tip, tip, 0, 0.6, 3);
@@ -438,7 +438,8 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     // A move still under way to the same place carries on.
     if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, 0.9, 3);
   } else if (stop && !braked) trackPlan(f.lens, lens, 0, 0.8, 1);
-  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, toward, room, hold);
+  // (He has stopped, so the head comes to rest on the man himself.)
+  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? Math.atan2(c.y - f.ey, c.x - f.ex) : toward, room, hold);
   f.free = true;
   f.what = what;
   if (!cut) {

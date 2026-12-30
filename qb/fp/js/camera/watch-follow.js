@@ -11,11 +11,13 @@ import { clamp, lerp, smooth, ease, wrap, trackPlan, trackStop } from "./track.j
 export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow: 1.4, take: 0.8, first: 0.3, drift: 0.22, pull: 1.0, hard: 1.4, weight: 5.5 });
 
 // The rest after the whistle. `keep` is how far off the middle a man may
-// stay. Under a banner (a touchdown, an interception) the page holds the
-// view for `hold` seconds; the head settles on him and the lens eases in by
-// `push` over that time. `under` is where the banner ends, as a share of
-// the half height over the middle, and `seat` where his chest goes.
-export const HOLD = Object.freeze({ keep: 0.1, brake: 0.8, td: 1.6, int: 1.25, push: 0.1, pushInt: 0.06, under: 0.2, seat: 0.16, floor: 0.5, tight: 33 });
+// stay, `past` how far a quick turn may carry on beyond him before it pulls
+// up harder (in no less than `hard` seconds), and `most` the furthest off
+// he is left. Under a banner (a touchdown, an interception) the page holds
+// the view for `td` or `int` seconds; the head settles on him and the lens
+// eases in by `push` over that time. `under` is where the banner ends, as a
+// share of the half height over the middle, and `seat` where his chest goes.
+export const HOLD = Object.freeze({ keep: 0.1, brake: 0.8, past: 0.12, hard: 0.35, most: 0.25, td: 1.6, int: 1.25, push: 0.1, pushInt: 0.06, under: 0.2, seat: 0.16, floor: 0.5, tight: 33 });
 
 export function createFollow() {
   return { slack: 0, aim: 0, rate: 0, since: 0, tip: null, over: 0 };
@@ -66,9 +68,11 @@ export function restYaw(k, to, room, hold) {
     trackPlan(k, goal, 0, T, 6);
     return goal;
   }
-  const stop = trackStop(k, goal, T, 0.02 * room);
-  // Never come to rest with him near the edge.
-  const lim = 0.4 * room;
+  // (Pulling up takes about 0.45 of the speed times the time.)
+  const fit = ((k.v < 0 ? -off : off) + HOLD.past * room) / (0.45 * Math.max(1e-3, Math.abs(k.v)));
+  const stop = trackStop(k, goal, clamp(fit, HOLD.hard, T), 0.02 * room);
+  // Never come to rest with him far off the middle.
+  const lim = HOLD.most * room;
   if (Math.abs(stop - at) > lim) {
     const g = at + clamp(stop - at, -lim, lim);
     trackPlan(k, g, 0, T, 6);

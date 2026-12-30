@@ -82,8 +82,13 @@ test("at the whistle the head pulls up without swinging back", () => {
     }
     assert.ok(Math.min(up, down) < 0.005, `no swing back from ${speed}, ${off} (${Math.min(up, down)})`);
     assert.ok(Math.abs(k.v) < 0.01, "at rest");
-    assert.ok(Math.abs(k.x - (1 + off)) <= 0.4 * 0.8 + 1e-6);
+    assert.ok(Math.abs(k.x - (1 + off)) <= 0.25 * 0.8 + 1e-6);
   }
+  // A quick turn on an upright screen pulls up near him.
+  const k = createTrack(1);
+  k.v = k.gv = -0.7;
+  const to = restYaw(k, 0.92, 0.47, null);
+  assert.ok(0.92 - to <= 0.12 * 0.47 + 1e-6, `stops ${0.92 - to} past him`);
 });
 
 test("a completion is followed calmly and comes to rest on the man", () => {
