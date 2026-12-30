@@ -69,7 +69,7 @@ function settingRow(def, ctx, told) {
       if (setSetting(def.id, v) !== was) cue("adjust");
       api.sync();
     };
-    const native = touchSlide(input, def, slide);
+    const native = touchSlide(input, def, slide, 18, () => api.sync());
     input.addEventListener("input", () => (native() ? slide(Number(input.value)) : api.sync()));
     api.stop = input;
     api.sync = () => {

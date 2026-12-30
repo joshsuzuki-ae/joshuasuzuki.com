@@ -131,17 +131,41 @@ export function trapTab(root, ev) {
 // A finger on a slider in a scrolling list. A swipe up or down scrolls and
 // leaves the value alone; a tap or a sideways drag sets it. `apply(value)`
 // takes the new value. Returns whether a native input event may pass.
-export function touchSlide(input, { min, max, step }, apply, thumb = 18) {
+// The sound module may guard the same slider and put back the value it saw
+// the touch begin with, so `show()` shows the kept value again after it.
+export function touchSlide(input, { min, max, step }, apply, thumb = 18, show = null) {
   let g = null;
   let quiet = 0;
+  const held = () => !!g || performance.now() < quiet;
   const at = (x) => {
     const r = input.getBoundingClientRect();
     const share = Math.max(0, Math.min(1, (x - r.left - thumb / 2) / Math.max(1, r.width - thumb)));
     return Math.min(max, min + Math.round((share * (max - min)) / step) * step);
   };
+  const doc = show && input.ownerDocument;
+  const WATCHED = ["pointermove", "pointerup", "pointercancel", "input"];
+  let due = 0;
+  let over = 0;
+  const later = (ev) => {
+    if (ev.target !== input || due) return;
+    due = setTimeout(() => {
+      due = 0;
+      show();
+    }, 0);
+  };
+  const watch = (on) => {
+    if (!doc) return;
+    clearTimeout(over);
+    for (const k of WATCHED) doc[on ? "addEventListener" : "removeEventListener"](k, later, true);
+  };
+  const calm = () => {
+    quiet = 0;
+    watch(false);
+  };
   input.addEventListener("touchstart", (ev) => {
     const t = ev.touches[0];
     g = ev.touches.length === 1 ? { x: t.clientX, y: t.clientY, way: "" } : { way: "scroll" };
+    watch(true);
   }, { passive: true });
   input.addEventListener("touchmove", (ev) => {
     if (!g || g.way === "scroll") return;
@@ -159,9 +183,13 @@ export function touchSlide(input, { min, max, step }, apply, thumb = 18) {
     g = null;
     // (The browser may still send what it made of the same touch.)
     quiet = performance.now() + 400;
+    if (doc) {
+      show();
+      over = setTimeout(() => (show(), watch(false)), 450);
+    }
   };
   input.addEventListener("touchend", () => end(true), { passive: true });
   input.addEventListener("touchcancel", () => end(false), { passive: true });
-  input.addEventListener("pointerdown", (ev) => ev.pointerType !== "touch" && (quiet = 0));
-  return () => !g && performance.now() >= quiet;
+  input.addEventListener("pointerdown", (ev) => ev.pointerType !== "touch" && calm());
+  return () => !held();
 }

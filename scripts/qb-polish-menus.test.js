@@ -211,6 +211,24 @@ test("a swipe up a slider scrolls past it, and a tap or sideways drag sets it", 
   assert.deepEqual(got, [0.3, 0.7]);
   on.pointerdown({ pointerType: "mouse" });
   assert.ok(native(), "a mouse works as ever");
+
+  // Another guard on the same slider puts back an old value after a drag.
+  const heard = new Map();
+  const doc = { addEventListener: (k, fn) => heard.set(k, fn), removeEventListener: (k) => heard.delete(k) };
+  const shared = { ...input, ownerDocument: doc, value: 1 };
+  let kept = 1;
+  touchSlide(shared, { min: 0, max: 1, step: 0.1 }, (v) => (shared.value = kept = v), 0, () => (shared.value = kept));
+  touch("touchstart", 80, 50);
+  touch("touchmove", 40, 50);
+  heard.get("input")({ target: shared });
+  shared.value = 1;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(shared.value, kept);
+  shared.value = 1;
+  touch("touchend");
+  assert.equal(shared.value, kept);
+  on.pointerdown({ pointerType: "mouse" });
+  assert.equal(heard.size, 0);
 });
 
 test("the backdrop camera stays in the stadium and moves the formation where the menu asks", async () => {
