@@ -4,7 +4,7 @@
 // the catch and loose on the turf. Each stage lives in ../football/
 // (see stage.js there); this file picks one and joins them up.
 import { ballHeightAt } from "../../js/sim/ball.js";
-import { isFlip, deadBall, releaseLag, catchBent } from "../../js/gameday/motion.js";
+import { isFlip, deadBall, releaseLag, catchBent, catchEased, drawnFlight, takerOf, ballHolder, downedWith, wonBy, whoFalls } from "../../js/gameday/motion.js";
 import { centerSpot, snapBall, snapDuration, SNAP_TIME } from "../../js/gameday/ball.js";
 import { clamp, smooth, length, mix, along, pose as poseOf } from "../football/flight.js";
 import { steadyPose, flightPose, rateAt, blurFor } from "../football/spiral.js";
@@ -22,7 +22,27 @@ import { createBallLook, loadBallLook } from "../football/look.js";
 import { progressed } from "../render/progress.js";
 import { weatherInputs } from "../weather/inputs.js";
 
-bindGame({ ballHeightAt, isFlip, releaseLag, deadBall, snapDuration, catchBent });
+bindGame({ ballHeightAt, isFlip, releaseLag, deadBall, snapDuration, catchBent, catchEased, drawnFlight, takerOf, ballHolder, downedWith, wonBy, whoFalls, centerSpot, snapBall });
+
+// First Person's word on a replay it is about to draw. `state` is the
+// finished snap, `outcome` its result (null when nothing is replayed) and
+// `loop` the looping replay, or null on the teach tape.
+export function createReplayed(fumble) {
+  let of = null, told = null, held = null;
+  return {
+    tell(state, outcome, loop) {
+      of = outcome ? state.offense : null;
+      told = outcome || null;
+      if (!told || !loop || !(loop.hold > 0)) { held = null; return; }
+      if (held === loop) return;
+      held = loop;
+      const more = fumble.hold ? fumble.hold(told, loop.hold, state) : 0;
+      if (more > loop.hold) loop.hold = Math.min(more, 3);
+    },
+    // The result of the play `f` replays, or undefined.
+    of: (f) => (told && f.replay && f.tape && f.state && f.state.offense === of ? told : undefined),
+  };
+}
 
 // The view as plain numbers.
 export function viewOf(camera, pxH = 720) {
@@ -38,6 +58,7 @@ export function viewOf(camera, pxH = 720) {
 export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}) {
   const settle = createSettle();
   const center = createCenterSnap(), hands = createHands(), catching = createCatch(), swap = createExchange(), fumble = createFumble(), loose = createLoose();
+  const replayed = createReplayed(fumble);
   let now = 0, last = null, play = null, clockWas = 0, preWas = false, tapeWas = false, stepWas = 1 / 60;
   let spot = null, shot = null, came = null;
   let fromEyes = false, dirt = 0;
@@ -108,6 +129,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
     const under = snapDuration(s) <= SNAP_TIME.center;
     const c = { f, d, view, s, b, r, ctx, info, holder, who, hi, qb, eyesId, inEyes, now, dt, lead, el, deadFor, tape, staged, tail, spot, sn, under, hiddenQb, fresh, broken, last, scale, ballK, full, eyesBall, item, man, gripOf, velOf, away, readable, o, dirt };
     const use = (q) => { stage = q.stage; out = q.out; entry = q.entry || null; taking = q.taking || null; };
+    c.outcome = f.outcome || replayed.of(f);
     const own = (f.kick ? kicks.step(c) : fumble.before(c)) || (hiddenQb && !(sn && sn.kind !== "snap") ? center.unseen(c) : null);
     if (own === "hide") return hide();
 
@@ -195,13 +217,16 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
           const strength = st.strength * smooth(tt / 0.16) * smooth(left / 0.1);
           if (back > 0.005 && strength > 0.02) o.trail = { at: (k) => path(since - inside - back * (1 - k)), strength, tint: TINTS[st.kind] || 0xffffff };
           out = flip ? swap.fly(c, shot, F, out) : hands.fly(c, shot, F, out);
+          if (catching.fly) out = catching.fly(c, shot, F, out) || out;
         }
       }
     }
     // --------------------------------------------------------------- held
     else if (hi) {
       if (inEyes && s.phase === "dead" && r && (r.kind === "sack" || r.kind === "scramble")) return hide();
-      if (fresh) came = null;
+      // `center.back`: keep calling center.after() when the hidden
+      // quarterback comes back into view after the ball has gone.
+      if (fresh) came = under && !broken && !d.cut && qb && who === qb.id && center.back ? "center" : null;
       const h = hands.hold(c, `hold:${who}`, (to, hv) => {
         came = last.stage === "fly" ? "catch" : last.stage === "snap" ? (under ? "center" : "snap") : "swap";
         if (came === "catch") return catching.arrival(c, shot, to, hv);
@@ -212,6 +237,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
       if (came === "catch") catching.after(c, h);
       else if (came === "center") center.after(c, h);
       swap.held(c, h);
+      if (h.cancel) { settle.cancel(); hands.cancel(); }
       if (fumble.held(c, h)) { settle.cancel(); hands.cancel(); }
       use(h);
     }
@@ -241,7 +267,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
     last = null; settle.cancel(); center.hidden(); hands.hidden(); fumble.hidden();
     return null;
   }
-  return { step, kicks };
+  return { step, kicks, replayed: replayed.tell };
 }
 
 // Makes the ball's maps and shape ahead of createAnimBall(), in slices.
@@ -255,6 +281,7 @@ export function createAnimBall(THREE, { light, aniso = 8, core = null, data = nu
   const { group, mesh } = look;
   // First Person reaches the Situations kicks through the drawn mesh.
   Object.defineProperty(mesh.userData, "kicks", { value: motion.kicks, configurable: true });
+  Object.defineProperty(mesh.userData, "replayed", { value: motion.replayed, configurable: true });
   return {
     group, mesh, look,
     update(f, d, camera, pxH) {
