@@ -65,6 +65,17 @@ const audio = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "j
 const PINS = require("./qb-sim/test-pins.json");
 const repin = (name) => `the pin "${name}" in scripts/qb-sim/test-pins.json no longer qualifies (the Dailies were redrawn). Re-pin: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs ${name}`;
 
+// Days of the planned draw (daily-plan.js) the general Daily checks run on.
+// `shovels` are Reid days whose first draw of the shovel had a flip that fell
+// incomplete however he pressed; one that no longer plans a shovel gives way
+// to another that does.
+const PLANNED = {
+  sacks: "2027-01-20",
+  dailies: ["2026-12-29", "2027-01-09", "2027-02-20", "2027-04-03", "2027-06-17", "2027-09-12"],
+  capped: "2027-01-12",
+  shovels: ["2027-03-26", "2027-04-20", "2027-05-06"],
+};
+
 async function load() {
   const [engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
     ["engine.js", "knobs.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
@@ -2851,8 +2862,9 @@ test("answer keys: a Daily's answers aren't sacked before the throw, early, typi
   const m = await load();
   const playbooks = await sim("playbooks.js");
   for (const book of playbooks.PLAYBOOK_ORDER) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-11-24", playbook: book });
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: PLANNED.sacks, playbook: book });
     for (const sc of game.scenarios) {
+      assert.ok(sc.moment, `${book} ${sc.concept}: drawn from the Daily's plan`);
       const rd = sc.analysis && sc.analysis.reads[0];
       assert.ok(rd, `${book} ${sc.concept}: every Daily snap has an answer`);
       const su = m.game.snapSetup(game, sc);
@@ -2872,12 +2884,14 @@ test("Dailies: every snap has a key with an answer the player can reach and that
   // Reid 14 Sep and McCarthy 27 Sep and 12 Oct 2026: the answer thrown on
   // time was picked before noPickOnRightRead.
   const cases = [["2026-11-03", "reid"], ["2026-11-25", "reid"], ["2026-09-14", "reid"], ["2026-09-27", "mccarthy"], ["2026-10-12", "mccarthy"]];
-  for (const day of ["2026-09-26", "2026-10-07", "2026-11-14", "2026-12-02", "2027-01-09", "2027-02-20"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
+  const { DAILY_PLAN_FROM } = await sim("daily-plan.js");
+  for (const day of PLANNED.dailies) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
   for (const [dateKey, book] of cases) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
     assert.equal(game.scenarios.length, 5);
     game.scenarios.forEach((sc, i) => {
       const an = sc.analysis;
+      if (dateKey >= DAILY_PLAN_FROM) assert.ok(sc.moment, `${book} ${dateKey} snap ${i + 1}: drawn from the Daily's plan`);
       assert.ok(an && an.bestId && an.reads[0], `${book} ${dateKey} snap ${i + 1} (${sc.concept}): no answer key`);
       assert.equal(an.reads[0].id, an.bestId, "the answer leads the reads");
       assert.ok(an.reads[0].idealT <= an.sackT - 0.25, `${book} ${dateKey} snap ${i + 1}: the answer comes after the rush`);
@@ -3539,9 +3553,10 @@ test("a man defense against a spread set lines its safeties and linebackers up o
 test("a Daily can't fail to build: with the draw capped it still gets five keyed snaps worth throwing, fair at every snap moment, and says how", async () => {
   const m = await load();
   for (const [book, cap] of [["reid", 0], ["johnson", 0], ["mcvay", 1]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: PLANNED.capped, playbook: book, drawCap: cap });
     assert.equal(game.scenarios.length, 5);
     for (const sc of game.scenarios) {
+      assert.ok(sc.moment, `${book} cap ${cap}: ${sc.concept} keeps its planned moment`);
       assert.ok(sc.analysis && sc.analysis.bestId, `${book} cap ${cap}: ${sc.concept} is keyed`);
       assert.ok(sc.analysis.reads[0].value >= 0.25, `${book} cap ${cap}: ${sc.concept}'s answer is worth throwing`);
       if (cap === 0) assert.equal(sc.fallback, "knownGood");
@@ -3552,11 +3567,11 @@ test("a Daily can't fail to build: with the draw capped it still gets five keyed
         assert.ok(s.result.kind !== "run" && s.result.kind !== "int", `${book} ${sc.concept}: ${s.result.kind} on the answer`);
       }
     }
-    const again = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    const again = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: PLANNED.capped, playbook: book, drawCap: cap });
     assert.deepEqual(again.scenarios.map((s) => s.seed), game.scenarios.map((s) => s.seed), "the same five every time");
   }
   // Uncapped, a Daily that goes past the cap says which step it took.
-  const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: "reid" });
+  const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: PLANNED.capped, playbook: "reid" });
   for (const sc of real.scenarios) assert.ok([undefined, null, "newCoverage", "anyCoverage", "knownGood", "bestKeyed", "unkeyed", "reserve"].includes(sc.fallback), `${sc.fallback}`);
 });
 
@@ -3598,9 +3613,18 @@ test("Texas against zone: the back works to the open side of the hook defender o
 
 test("a Daily snap whose answer is one throw whatever he does (the shovel's flip) is drawn again unless that throw is caught", async () => {
   const m = await load();
-  // These had a shovel whose flip fell incomplete however he pressed.
-  for (const dateKey of ["2027-01-03", "2027-01-17", "2027-02-21"]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "reid" });
+  const { dailyPlan, DAILY_PLAN_FROM } = await sim("daily-plan.js");
+  const shovelAt = (dateKey) => dailyPlan(dateKey, "reid").slots.findIndex((slot) => slot.concept === "shovel");
+  const days = PLANNED.shovels.filter((d) => shovelAt(d) >= 0);
+  for (let i = 0; i < 120 && days.length < PLANNED.shovels.length; i++) {
+    const d = new Date(Date.parse(DAILY_PLAN_FROM) + i * 864e5).toISOString().slice(0, 10);
+    if (!days.includes(d) && shovelAt(d) >= 0) days.push(d);
+  }
+  let checked = 0;
+  for (const dateKey of days) {
+    const at = shovelAt(dateKey);
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "reid", firstOnly: true });
+    while (game.scenarios.length <= at) m.game.addDailySnap(game);
     for (const sc of game.scenarios) {
       const su = m.game.snapSetup(game, sc);
       const probe = m.engine.createSnap(su);
@@ -3608,8 +3632,10 @@ test("a Daily snap whose answer is one throw whatever he does (the shovel's flip
       if (!probe.drop.shovel || probe.byId[rd.id].routeKey !== "shovel") continue;
       const s = playAnswer(m, su, rd, null, sc.analysis);
       assert.equal(s.result.kind, "complete", `${dateKey} ${sc.concept}: the flip is caught`);
+      checked++;
     }
   }
+  assert.ok(checked > 0, "at least one shovel was checked");
 });
 
 test("a tight end kept in sets out to the end he has, not in to the ball: max protect never gets home sooner than the play's own protection", async () => {

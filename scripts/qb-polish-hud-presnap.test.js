@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { shippedSnaps, atLine, BROKEN } from "./qb-sim/hud-snaps.mjs";
+import { shippedSnaps, atLine, snapBall, BROKEN } from "./qb-sim/hud-snaps.mjs";
 import { command } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { killWord, codeFor } from "../qb/js/sim/audible-codes.js";
@@ -66,7 +66,11 @@ test("the Adjust drawer reads cleanly over hundreds of snaps and follows every c
     const word = killWord(sn.book);
     assert.equal(kill.word || "Kill", word, `${where}: the kill keeps its word`);
     const secret = conceptName(s, s.killConcept);
-    assert.ok(!JSON.stringify(m).includes(secret), `${where}: the drawer never names the backup play`);
+    // The slide's fixed names are left out: a backup play may be called "Lion" too.
+    const said = JSON.stringify(m).replace(/"title":"(Lion|Ram)"|"name":"Slide (Lion, left|Ram, right)"/g, "");
+    assert.ok(!said.includes(secret), `${where}: the drawer never names the backup play`);
+    const otherKill = s.audibles.find((k) => k !== s.killConcept);
+    if (otherKill) assert.deepEqual(drawerModel({ ...s, killConcept: otherKill }), m, `${where}: the drawer reads the same whatever the backup play`);
 
     if (i % 6 === 0) {
       const other = m.mike.men.find((d) => !d.on);
@@ -183,9 +187,11 @@ test("read numbers and colors on the card match the receiver tags", () => {
   for (const sn of snaps) {
     const s = atLine(sn);
     const d = playDiagram(s, sn.scenario);
-    const back = checkdownBack(s);
+    const reads = s.reads.slice();
+    // Routes are dealt at the snap, so the checkdown back is known only in play.
+    const back = checkdownBack(snapBall(s));
     for (const k of d.skills) {
-      const r = s.reads.find((x) => x.id === k.id);
+      const r = reads.find((x) => x.id === k.id);
       if (r && (k.kind === "route" || k.kind === "check")) {
         assert.equal(k.badge, String(r.n));
         assert.equal(k.color, readColor(r.n));

@@ -518,6 +518,7 @@ const playersOf = (s, map = new Map()) => {
 
 test("over real snaps tags stay clear, inside and calm in every view", async () => {
   const { L, M, V, snaps, engine } = await mods;
+  const { TOUCH } = await load("qb/fp/js/hud/tags-touch.js");
   const views = [
     { w: 1440, h: 900, sky: false, touch: false, scale: 1, avoid: HUD.slice(0, 3) },
     { w: 1920, h: 1080, sky: true, touch: false, scale: 1.25, avoid: [] },
@@ -528,6 +529,7 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
   let seen = 0;
   let cues = 0;
   let hops = 0;
+  let shoves = 0;
   snaps.shippedSnaps(10).forEach((sn, i) => {
     const vw = views[i % views.length];
     const s = snaps.snapBall(snaps.atLine(sn));
@@ -568,7 +570,10 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
         if (q && !q.side && !t.side) {
           const j = Math.hypot(beyond(t.cx - q.cx, t.x - q.x), beyond(t.cy - q.cy, t.y - q.y));
           const most = (vw.touch ? L.LAYOUT.slide : L.LAYOUT.hurry) * B.k * DT + 0.5;
-          assert.ok(j <= most, `${t.id} jumped ${j.toFixed(1)}px`);
+          // A touch chip may now and then be shoved clear of another in the same frame it eases.
+          const shoved = vw.touch && j > most;
+          if (shoved) shoves++;
+          assert.ok(j <= (shoved ? TOUCH.hurry * DT + TOUCH.push + 0.5 : most), `${t.id} jumped ${j.toFixed(1)}px`);
         } else if (q && t.glide) {
           const j = Math.hypot(t.cx - q.cx, t.cy - q.cy);
           assert.ok(j <= L.LAYOUT.slide * B.k * DT + 0.5, `${t.id} jumped ${j.toFixed(1)}px at the edge`);
@@ -580,6 +585,7 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
   });
   assert.ok(seen > 1000 && cues > 0, `tags were shown (${seen}, ${cues} at an edge)`);
   assert.ok(hops < 40, `handoffs stay rare (${hops})`);
+  assert.ok(shoves < 5, `long shoves stay rare (${shoves})`);
 });
 
 test("what tags say holds up over hundreds of snaps", async () => {
