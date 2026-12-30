@@ -7,6 +7,7 @@
 // 1 air, 2 after the catch, 3 dead). Frame i is at (i + 1) / 60 seconds.
 // The taped ball is (0, 0, 0) while held and stays where it was caught.
 import { CENTER_X, FIELD_WIDTH } from "../../../js/sim/field.js";
+import { asPlayed } from "../../../js/gameday/screen-picture.js";
 import { NO_YARDAGE_KINDS } from "../yardage.js";
 import { freeTakeoff } from "./free-scramble-tape.js";
 
@@ -156,7 +157,7 @@ export function readPlay(s, frames) {
   const of = (id) => (id && idx.has(id) ? idx.get(id) : -1);
   const qb = of(s.qb.id);
   if (qb < 0) return null;
-  const r = s.result || {};
+  const r = asPlayed(s.result) || {};
   const ti = s.throwInfo || null;
   const sec = (i) => i / HZ;
   const frameOf = (t) => clamp(Math.round(t * HZ) - 1, 0, last);

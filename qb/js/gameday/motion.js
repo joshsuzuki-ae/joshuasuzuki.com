@@ -1,6 +1,7 @@
 import { hypot2, hypot3, set3 } from "./legacy-math.js";
 import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
+import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
@@ -557,7 +558,7 @@ export function slides(state) {
 // down, or the nearest man to him within a step and a half when nobody is
 // named. A quarterback who slides goes down by himself.
 export function whoFalls(state) {
-  const r = state.result;
+  const r = asPlayed(state.result);
   const out = new Set();
   if (!r || r.oob || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
   const c = downedWith(state);
@@ -1384,7 +1385,7 @@ export function createAfter() {
   // their places in the order they stand in, the offense's round the ring
   // and the defense's across the field, so no two have to cross.
   function gather(state) {
-    const r = state.result;
+    const r = asPlayed(state.result);
     const c = downedWith(state);
     const spot = c && ["complete", "run", "scramble", "sack"].includes(r.kind);
     const ny = clamp(spot ? c.y : state.los, 2, 98);
@@ -2720,7 +2721,7 @@ const SHORT = 0.5; // and how far inside it the defender does
 const ACROSS = [5, 7.5];
 const shoved = [{ id: "", dx: 0, dy: 0, vx: 0, vy: 0 }, { id: "", dx: 0, dy: 0, vx: 0, vy: 0 }];
 export function shoveEase(state, deadFor) {
-  const r = state.result;
+  const r = asPlayed(state.result);
   const c = state.carrier ? state.byId[state.carrier] : null;
   if (state.phase !== "dead" || !r || !r.oob || !c) return null;
   const edge = c.x < FIELD_WIDTH / 2 ? -1 : 1;
