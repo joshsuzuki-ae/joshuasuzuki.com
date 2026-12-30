@@ -116,3 +116,12 @@ export function depthWords(t, d) {
   if (!d || !t) return t;
   return t.replace(new RegExp(`\\b${d.graded} (?:yd|yards?) in the air`), (all, i) => `${i === 0 ? "G" : "g"}raded as ${article(d.graded)} ${d.graded}-yd throw`);
 }
+
+// Whether the bar's reason has just given this verdict in the same words.
+// The bar may soften "Too early" to "Early (on time from 1.5 s)".
+export function saidAlready(verdict, said) {
+  const v = verdict.toLowerCase();
+  const heard = String(said || "").toLowerCase();
+  if (heard.includes(v)) return true;
+  return v === "too early" && /(?:^|[.:]\s+)early(?: to \S+)? \(on time from /.test(heard);
+}

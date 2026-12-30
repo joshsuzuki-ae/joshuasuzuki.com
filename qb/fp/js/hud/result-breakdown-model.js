@@ -4,7 +4,7 @@ import { shellLabel } from "../../../js/sim/defense.js";
 import { LATE } from "../../../js/sim/read-ladder.js";
 import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manOf, jersey, listOf, routeName, slideWord } from "./result-words.js";
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
-import { tighten, tightenBlurb, gradedDepth, depthWords } from "./breakdown-words.js";
+import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
 
 const TIMING = {
   on: ["On time", "good"],
@@ -355,8 +355,7 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
     if (route && !told) stats.push(stat("Your route", route));
   }
   // A verdict the slab has just said in the same words stays on the slab.
-  const heard = reason.text.toLowerCase();
-  const fresh = (v) => (v && !heard.includes(v[0].toLowerCase()) ? { text: v[0], tone: v[1] } : null);
+  const fresh = (v) => (v && !saidAlready(v[0], reason.text) ? { text: v[0], tone: v[1] } : null);
   const folded = foldAnswer(answer, reads);
   const depth = gradedDepth(c, reason.full);
   if (depth) {

@@ -174,3 +174,26 @@ test("only a throw graded from the answer key gets a typical depth", async () =>
   assert.equal(W.gradedDepth({ ...c, row: { air: 14, route: "Post" } }, full), null, "not the key's depth");
   assert.equal(W.gradedDepth({ ...c, g: { why: "A dime: 40 yards in the air." }, row: { air: 40, route: "Post" } }, full), null, "the bar's own depth");
 });
+
+test("the bar's softer \"Early\" still hides the \"Too early\" chip", async () => {
+  const { M, W, played } = await setup();
+  for (const said of ["Too early (on time from 1.5 s).", "Early (on time from 1.5 s).", "Early to X (on time from 1.5 s).", "Held it. Early (on time from 1.5 s)."]) assert.ok(W.saidAlready("Too early", said), said);
+  for (const said of ["Right man, a shade early.", "Sound read, a beat early: short throw.", "With the rush on him.", ""]) assert.ok(!W.saidAlready("Too early", said), said);
+  assert.ok(!W.saidAlready("A beat early", "Early (on time from 1.5 s)."));
+
+  const chips = (s, e) => M.breakdownOf(s, e).sections.flatMap((x) => [x.verdict, x.timing]).filter(Boolean).map((v) => v.text);
+  let seen = 0;
+  for (const { state: s, entry: e } of played) {
+    const c = M.facts(s, e);
+    if (!c.throw || c.moving || !(e.grade.timeToThrow > 0)) continue;
+    const checks = { ...e.grade.checks, verdict: "early", timing: "early" };
+    for (const to of ["", " to X"]) {
+      const early = withGrade(e, { play: 0, checks, why: `Thrown${to} before he was on time (from 1.52 s): the expected play.` });
+      if (!/\(on time from /.test(M.reasonOf(s, early).text)) continue;
+      seen++;
+      assert.ok(!chips(s, early).includes("Too early"), M.reasonOf(s, early).text);
+    }
+    assert.ok(chips(s, withGrade(e, { play: 0, checks, why: "With the rush on him." })).includes("Too early"), "the chip stays when the bar is silent");
+  }
+  assert.ok(seen > 50, `${seen} seen`);
+});
