@@ -1,7 +1,10 @@
 // Collision capsules fitted to the three glTF builds. Used by the solvers
 // and by the penetration measure.
 import { SIDES } from "./rig.js";
-import { add, sub, mul, mix, dot, len, segSeg } from "./math.js";
+import { add, sub, mul, mix, dot, len } from "./math.js";
+import { v3, set3, addTo, subTo, mulTo, mixTo, segSegTo } from "./scratch.js";
+
+const ST = [0.5, 0.5], t1 = v3(), t2 = v3(), t3 = v3();
 
 const REST = { 1: [0, 1.135, 0], 3: [0, 1.311, -0.027], 4: [0, 1.383, -0.036], 6: [0, 1.904, 0.047] };
 // Horizontal capsule across the trunk, given in rest space.
@@ -59,9 +62,19 @@ export function capsules(pose, out = []) {
 
 // Depth of overlap (positive = inside) and the normal pushing `c1` out of `c2`.
 export function overlap(c1, c2) {
-  const [s, t] = segSeg(c1.a, c1.b, c2.a, c2.b);
-  const p = mix(c1.a, c1.b, s), q = mix(c2.a, c2.b, t), d = sub(p, q), l = len(d);
+  segSegTo(ST, c1.a, c1.b, c2.a, c2.b);
+  const s = ST[0], t = ST[1];
+  const p = mix(c1.a, c1.b, s), q = mix(c2.a, c2.b, t), d = subTo(t1, p, q), l = len(d);
   return { depth: c1.r + c2.r - l, n: l > 1e-6 ? mul(d, 1 / l) : [0, 0, 1], p, q, s, t };
+}
+// The same without the normal, in an object the next call writes over.
+const NOW = { depth: 0.5, l: 0.5, p: v3(), q: v3(), s: 0.5, t: 0.5 };
+export function overlapNow(c1, c2) {
+  segSegTo(ST, c1.a, c1.b, c2.a, c2.b);
+  NOW.s = ST[0]; NOW.t = ST[1];
+  const d = subTo(t1, mixTo(NOW.p, c1.a, c1.b, NOW.s), mixTo(NOW.q, c2.a, c2.b, NOW.t));
+  NOW.l = len(d); NOW.depth = c1.r + c2.r - NOW.l;
+  return NOW;
 }
 
 // Pushes a sphere at `p` with radius r out of every capsule passing `keep`.
@@ -71,10 +84,10 @@ export function pushOut(p, r, caps, keep, iters = 3) {
     let moved = false;
     for (const c of caps) {
       if (keep && !keep(c)) continue;
-      const ab = sub(c.b, c.a), L = dot(ab, ab);
-      const t = L > 1e-10 ? Math.min(1, Math.max(0, dot(sub(at, c.a), ab) / L)) : 0;
-      const q = add(c.a, mul(ab, t)), d = sub(at, q), l = len(d), R = c.r + r;
-      if (l < R) { at = add(q, mul(l > 1e-6 ? mul(d, 1 / l) : [0, 0, 1], R)); moved = true; }
+      const ab = subTo(t1, c.b, c.a), L = dot(ab, ab);
+      const t = L > 1e-10 ? Math.min(1, Math.max(0, dot(subTo(t2, at, c.a), ab) / L)) : 0;
+      const q = addTo(t2, c.a, mulTo(t2, ab, t)), d = subTo(t3, at, q), l = len(d), R = c.r + r;
+      if (l < R) { at = add(q, mulTo(t3, l > 1e-6 ? mulTo(t3, d, 1 / l) : set3(t3, 0, 0, 1), R)); moved = true; }
     }
     if (!moved) break;
   }
@@ -83,11 +96,11 @@ export function pushOut(p, r, caps, keep, iters = 3) {
 
 // Deepest overlap between two bodies' capsules.
 export function deepest(A, Bc, keep) {
-  let best = { depth: -Infinity, n: [0, 0, 1], a: null, b: null };
+  let depth = -Infinity, a = null, b = null;
   for (const x of A) for (const y of Bc) {
     if (keep && !keep(x, y)) continue;
-    const o = overlap(x, y);
-    if (o.depth > best.depth) best = { ...o, a: x, b: y };
+    const o = overlapNow(x, y);
+    if (o.depth > depth) { depth = o.depth; a = x; b = y; }
   }
-  return best;
+  return a ? { ...overlap(a, b), a, b } : { depth: -Infinity, n: [0, 0, 1], a: null, b: null };
 }

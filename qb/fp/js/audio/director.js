@@ -103,6 +103,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
     return c;
   }
   function cheer(kind, when, facts = {}) {
+    if (out.expect) out.expect(kind, facts);
     return cue(null, when, { crowd: kind, facts });
   }
 

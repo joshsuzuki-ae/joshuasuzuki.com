@@ -2,6 +2,7 @@
 // In every pair `a` is the blocker or the ball carrier and `b` is the
 // defender or tackler.
 
+import { hypot2 } from "../../../js/gameday/hypot.js";
 export const buildOf = (p) => (p.pos === "QB" ? "quarterback" : p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" ? "lineman" : "receiver");
 
 // Pairs locked in a block right now.
@@ -20,7 +21,7 @@ export function findBlocks(s) {
       const a = s.byId[r.blockerId];
       // After the catch the simulation leaves these marks on men who have
       // parted (changed for the animation layer).
-      if (a && a.block && a.block.engaged && !(s.phase === "yac" && Math.hypot(a.x - b.x, a.y - b.y) > 1.4)) add(a, b);
+      if (a && a.block && a.block.engaged && !(s.phase === "yac" && hypot2(a.x - b.x, a.y - b.y) > 1.4)) add(a, b);
     }
   }
   for (const a of s.offense) if (a.screenBlock && a.screenBlock.engaged) add(a, s.byId[a.screenBlock.engaged]);
@@ -44,7 +45,7 @@ export function findTackle(s) {
   if (!b && r.kind !== "scramble") {
     let best = 1.6;
     for (const d of a.side === "O" ? s.defense : s.offense) {
-      const g = Math.hypot(d.x - a.x, d.y - a.y);
+      const g = hypot2(d.x - a.x, d.y - a.y);
       if (g < best) { best = g; b = d; }
     }
   }
@@ -70,11 +71,11 @@ export const running = (s) => s.phase === "yac" || (s.phase === "live" && !!s.qb
 export function byWay(s, b) {
   const q = s.qb, a = b.rush && s.byId[b.rush.blockerId];
   if (!q || !a) return null;
-  const d = Math.hypot(q.x - b.x, q.y - b.y) || 1, lx = -(q.y - b.y) / d, ly = (q.x - b.x) / d;
+  const d = hypot2(q.x - b.x, q.y - b.y) || 1, lx = -(q.y - b.y) / d, ly = (q.x - b.x) / d;
   let side = lx * (Math.sign(b.x - (s.ballX ?? 26.65)) || 1) > 0 ? 1 : -1;
   if (!b.rush.edge) {
     let near = 2.5, across = 0;
-    for (const o of s.offense) { const far = Math.hypot(o.x - b.x, o.y - b.y); if (o !== a && o.block && far < near) { near = far; across = (o.x - b.x) * lx + (o.y - b.y) * ly; } }
+    for (const o of s.offense) { const far = hypot2(o.x - b.x, o.y - b.y); if (o !== a && o.block && far < near) { near = far; across = (o.x - b.x) * lx + (o.y - b.y) * ly; } }
     let h = 0; for (const ch of String(b.id + a.id)) h = (h * 31 + ch.charCodeAt(0)) | 0;
     side = across ? -Math.sign(across) : Math.abs(h) % 2 ? 1 : -1;
   }
@@ -92,7 +93,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
   if (!runPlay(s)) return [];
   const c = s.byId[s.carrier], used = new Set(), out = [];
   for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
-  const gap = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  const gap = (p, q) => hypot2(p.x - q.x, p.y - q.y);
   // A defender bearing down on the ball is no blocker's man.
   const bearing = (d, r) => { const g = gap(d, c); return g < r || (g < r + 1 && ((c.x - d.x) * ((d.vx || 0) - (c.vx || 0)) + (c.y - d.y) * ((d.vy || 0) - (c.vy || 0))) / g > 3); };
   const ok = (a, b) => a !== c && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);
@@ -106,7 +107,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       const g = gap(a, b);
       if (g > 1.55 || skip(b.id)) continue;
       // Not while one runs past the other.
-      if (Math.hypot((a.vx || 0) - (b.vx || 0), (a.vy || 0) - (b.vy || 0)) > 5.5) continue;
+      if (hypot2((a.vx || 0) - (b.vx || 0), (a.vy || 0) - (b.vy || 0)) > 5.5) continue;
       if (ok(a, b) && !bearing(b, 2)) cands.push({ a, b, g });
     }
   }

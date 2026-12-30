@@ -28,7 +28,7 @@ export const CROSS = {
 // Where several banks' shadows cross, the others add this share of
 // theirs to the darkest, up to MOST.
 const PILE = 0.25, MOST = 0.95;
-const RES = 1024, MAX = 1600;
+const FULL_RES = 1024, MAX = 1600;
 
 export const crossUniforms = (rig) => ({ uGxRCross: { value: null }, uGxRBox: { value: new THREE.Vector4(0, 0, 1, 1) } });
 
@@ -147,11 +147,11 @@ REST[ANKLE] = REST[ANKLE + 4] = 0.11; REST[TOE] = REST[TOE + 4] = 0.06;
 
 // Sizes the map's sides step through, in yards.
 const SIZES = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 200];
-const MARGIN = 4 / RES; // texels kept clear at the edges
 
 // One axis of the box. It stays put while everyone fits, moves in whole
 // texels, and changes size only with room to spare.
-function axis() {
+function axis(RES) {
+  const MARGIN = 4 / RES; // texels kept clear at the edges
   let lo = 0, size = 0;
   return {
     fit(a, b, fresh) {
@@ -168,7 +168,8 @@ function axis() {
 
 // Soft shadows of the extra banks, laid on the ground from each player's
 // limbs, one bank to a channel of a map fitted around everyone drawn.
-export function createCross(renderer, rig) {
+export function createCross(renderer, rig, RES = FULL_RES) {
+  const key = RES === FULL_RES ? "cross" : `cross${RES}`;
   const target = new THREE.WebGLRenderTarget(RES, RES, { format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false });
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
@@ -176,7 +177,7 @@ export function createCross(renderer, rig) {
   const attr = (name) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
   const attrs = ["aA", "aB", "aC", "aD"].map(attr), [A, B, C, D] = attrs.map((a) => a.array);
   const box = new THREE.Vector4(0, 0, 1 / 40, 1 / 40);
-  const mat = shared(renderer, "cross", () => new THREE.ShaderMaterial({
+  const mat = shared(renderer, key, () => new THREE.ShaderMaterial({
     uniforms: { uBox: { value: null } },
     side: THREE.DoubleSide, forceSinglePass: true, depthTest: false, depthWrite: false, transparent: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
@@ -229,7 +230,7 @@ export function createCross(renderer, rig) {
   weigh(null);
 
   const bodies = createBodies(), P = bodies.pts, Z = new Float32Array(18);
-  const ax = axis(), ay = axis();
+  const ax = axis(RES), ay = axis(RES);
   let world = null, fresh = true;
   const clear = new THREE.Color();
   const { base, fade, girth } = CROSS, spread = CROSS.spread * clamp(Math.sqrt((rig.softness || 1.2) / 1.2), 0.7, 1.8);
@@ -289,7 +290,7 @@ export function createCross(renderer, rig) {
       return n;
     },
     warm() { warmUp(renderer, scene, cam); },
-    dispose() { built.delete(rig); target.dispose(); g.dispose(); unshare(renderer, "cross", mat); },
+    dispose() { built.delete(rig); target.dispose(); g.dispose(); unshare(renderer, key, mat); },
   };
   built.set(rig, api);
   return api;

@@ -2057,7 +2057,7 @@ function cloudTones(atm) {
   return { lit: [0.98, 0.98, 0.97], dark: lerp(mid, [0.72, 0.76, 0.82], 0.6) };
 }
 
-export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false }) {
+export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false, slim = null }) {
   const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 }, uWarm: { value: 0 }, uClouds: { value: cloudTexture() }, uCloud: { value: new THREE.Vector2() }, uCloudLit: { value: new THREE.Vector3() }, uCloudDark: { value: new THREE.Vector3() } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -2496,7 +2496,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       for (let c = 0; c < cards; c++) for (const i of CARD_INDEX) order.array[bodyEnd++] = figures + c * 4 + i;
       order.array.set(fullOrder.subarray(nearPostStart), bodyEnd);
     }
-    orderEnd = bodyEnd + batch.length - nearPostStart;
+    orderEnd = bodyEnd + order.count - nearPostStart;
     order.needsUpdate = true;
     showRange();
   };
@@ -2556,6 +2556,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const built = buildSidelines(list);
     sidelines.geometry.dispose();
     sidelines.geometry = built.geometry;
+    if (slim) slim.free(built.geometry);
     sideParts = built.parts;
     unseen = true;
     showPeople();
@@ -2724,6 +2725,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       paintBoardFor(lastSnap);
     }, () => {});
   }
+
+  if (slim) slim.paintings({ ...bowlU, uDigits: lineU.uDigits });
 
   return {
     setTheme(theme, atm) {

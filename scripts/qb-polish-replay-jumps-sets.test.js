@@ -39,8 +39,8 @@ function rig(scale = 1) {
   // Where he was recorded on each tick past the whistle.
   R.path = () => {
     const rec = C.recording, W = Math.round(rec.deadAt * 60), tr = rec.tracks.find((x) => x.id === "b" && x.kind === "set");
-    // Columns 118 and 119 of a recorded row are the ground spot.
-    return tr.rows.slice(W - tr.from).map((r) => [r[118] / scale, r[119] / scale]);
+    // The ground spot of each recorded tick.
+    return tr.rows.slice(W - tr.from).map((_, j) => rec.at((W + j) / 60).get("b").pose.root.slice(0, 2).map((v) => v / scale));
   };
   return R;
 }

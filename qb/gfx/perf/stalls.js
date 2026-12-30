@@ -23,6 +23,8 @@ export async function warmBuild(world, b, job, meshes) {
     // Without a snap to dress, the players' maps go up all the same.
     const ahead = dress ? [] : (shared.get(job.data.players) || { textures: [] }).textures;
     const list = texturesFor(renderer, job.materials(), sets, [b.assets.sky, ...kept], ahead);
+    // Textures still being compressed go up compressed.
+    if (job.packing) await job.packing;
     await uploadAll(renderer, list, () => (alive() ? calm() : Promise.reject(STOPPED)), (k) => stages.at("shaders", 0.1 + 0.5 * k), kept).catch((e) => { if (e !== STOPPED) throw e; });
   }
   await compiled;

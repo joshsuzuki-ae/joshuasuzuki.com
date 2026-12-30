@@ -120,6 +120,18 @@ export function createContact(centerX) {
     ballA.set(ax * len * 0.5, ay * len * 0.5, az * len * 0.5, k);
   }
 
+  // With a stamp (stamp.js) the GPU draws the blotches ahead of the scene
+  // and `show` is handed the texture to read. A frame drawn without that
+  // step is painted here as before.
+  let stamp = null, show = null, onCpu = true;
+  const stamped = (then) => { stamp.end(then); show(stamp.texture); };
+  const use = (cpu) => {
+    if (cpu === onCpu) return;
+    onCpu = cpu;
+    if (cpu) { dyn.data.fill(0); dyn.t.needsUpdate = true; empty = true; }
+    show(cpu ? dyn.t : stamp.texture);
+  };
+
   return {
     map: dyn.t, box, liveMap: trample.map, liveBox: trample.box, trample, bodies, shoes, limbs, ballC, ballA, placeBall,
     ball(b) { given = b; if (b === undefined) ballIn = 0; },
@@ -127,17 +139,28 @@ export function createContact(centerX) {
     widen(k, w) { spread = k; weight = w; dirty = true; },
     set(l, s) { list = l || []; scale = s || 1; dirty = true; },
     clear() { trample.clear(); },
-    // cx, cy: the middle of the ground in view.
-    paint(obj, cx, cy, tread) {
+    // Nothing is owed until the next set(), so the unseen first frame
+    // leaves the CPU map alone.
+    stampWith(s, fn) { stamp = s; show = fn; use(false); dirty = list.length > 0; },
+    // cx, cy: the middle of the ground in view. `then` is given when
+    // painting ahead of the scene, where the GPU may stamp.
+    paint(obj, cx, cy, tread, then) {
       if (!dirty) return;
       dirty = false;
-      if (!list.length) { if (!empty) { dyn.data.fill(0); dyn.t.needsUpdate = true; empty = true; } return; }
+      if (stamp) use(then === undefined);
+      if (!list.length) {
+        if (!onCpu) { stamp.begin(); stamped(then); return; }
+        if (!empty) { dyn.data.fill(0); dyn.t.needsUpdate = true; empty = true; }
+        return;
+      }
       gather(obj);
-      if (!empty) dyn.data.fill(0);
-      empty = false;
+      if (!onCpu) stamp.begin();
+      else { if (!empty) dyn.data.fill(0); empty = false; }
       const ox = Math.round(cx * 2) / 2 - SIZE / 2, oy = Math.round(cy * 2) / 2 - SIZE / 2;
       box.set(ox, oy, 1 / SIZE, 0);
-      const put = (x, y, rx, ry, ax, ay, k, c, run = 0) => blot(dyn.data, N, N, (x - ox) * PER, (y - oy) * PER, rx * PER, ry * PER, ax, ay, k, 2, c, run * PER);
+      const put = onCpu
+        ? (x, y, rx, ry, ax, ay, k, c, run = 0) => blot(dyn.data, N, N, (x - ox) * PER, (y - oy) * PER, rx * PER, ry * PER, ax, ay, k, 2, c, run * PER)
+        : (x, y, rx, ry, ax, ay, k, c, run = 0) => stamp.put((x - ox) * PER, (y - oy) * PER, rx * PER, ry * PER, ax, ay, k, c, run * PER);
       for (let i = 0; i < bodies.length; i += 4) {
         const k = bodies[i + 3], low = Math.max(0, 0.9 - bodies[i + 2]);
         const r = (0.72 + 0.2 * low) * k * spread;
@@ -166,7 +189,7 @@ export function createContact(centerX) {
         put(cx, cy, 0.3 * g, 0.25 * g, ax, ay, 0.75 * (1 - lift * 1.8), 0, 0.06 * scale);
         put(cx, cy, 0.19 * g, 0.17 * g, ax, ay, 0.9 * Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
       }
-      dyn.t.needsUpdate = true;
+      if (onCpu) dyn.t.needsUpdate = true; else stamped(then);
       if (tread) trample.step(bodies, shoes, limbs, list, scale);
     },
   };

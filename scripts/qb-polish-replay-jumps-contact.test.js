@@ -222,6 +222,13 @@ test("a replay opened before any frame showed the whistle has no early fall", ()
   }
 });
 
+// What row `j` of one recorded track holds, whatever else was recorded
+// for that man on the same tick. The pose is good until the next read.
+function rowOf(rec, tr, j) {
+  const all = rec.tracks.splice(0, rec.tracks.length, tr), next = tr.next;
+  try { return rec.at((tr.from + j) / 60).get(tr.id); } finally { rec.tracks.splice(0, 1, ...all); tr.next = next; }
+}
+
 // Plays the last moments live at `hz`, with the simulation stepping at
 // 60 Hz underneath as snap-flow.js steps it. A frame falls `late` ticks
 // after the whistle. Returns how many ticks after the whistle the fall
@@ -240,7 +247,10 @@ function stamped(P, hz, late, frame) {
     assert.ok(fell(R.live(P.last, dt, T - dead).get(P.hit.a)), `${hz} Hz: shown at once`);
   }
   const rec = R.slot.recording;
-  const all = rec.tracks.map((tr) => [tr.id, tr.kind, tr.from, tr.n, Array.from(tr.rows[tr.n - 1])]);
+  const all = rec.tracks.map((tr) => {
+    const e = rowOf(rec, tr, tr.n - 1);
+    return [tr.id, tr.kind, tr.from, tr.n, e.edit ? { ...e.edit } : [e.w, e.pose.yaw, ...e.pose.p.flat()]];
+  });
   return { at: Math.round((rec.deadAt - W) * 60) || 0, all };
 }
 
@@ -413,8 +423,8 @@ test("blocks carried across a short gap before the whistle do not hop", async ()
       if (tr.edit || fell(tr)) continue;
       for (let j = 1; j < tr.n; j++) {
         if (tr.from + j <= W - left || tr.from + j > W) continue;
-        // Columns 118 and 119 of a recorded row are the ground spot.
-        const A = tr.rows[j - 1], B = tr.rows[j], hop = Math.hypot(B[118] - A[118], B[119] - A[119]);
+        // How far his recorded ground spot moves in a tick.
+        const A = rowOf(rec, tr, j - 1).pose.root.slice(), B = rowOf(rec, tr, j).pose.root, hop = Math.hypot(B[0] - A[0], B[1] - A[1]);
         seen++;
         assert.ok(hop < 0.25, `${what}: ${tr.id} (${tr.kind}) hops ${hop.toFixed(2)} yd`);
       }

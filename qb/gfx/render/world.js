@@ -33,7 +33,9 @@ import { buildSlicer, warmBuild, firstFrame } from "../perf/stalls.js";
 import { gather, dressFor } from "../perf/start.js";
 import { createProgramKeeper, freeBuild } from "../perf/rebuild.js";
 import { enterWorld, freePlayers } from "../perf/life.js";
-import { drawnScale } from "../perf/frame.js";
+import { drawnScale, keptShare } from "../perf/frame.js";
+import { FULL } from "../../js/gameday/weight.js";
+import { levelFor } from "../weight/pipeline.js";
 
 export { THREE, WEAR };
 
@@ -62,7 +64,7 @@ const gpuOf = (gl) => { const e = gl.getExtension("WEBGL_debug_renderer_info"); 
 //   cheerCrowd, precipitation   as js/gameday/world.js
 //   overlay   false leaves out the art on the turf
 //   wear, dense, anim, preserve            set dressing and capture
-export function createWorld(canvas, { theme, snap, live = null, look: pinned, strict = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {} } = {}) {
+export function createWorld(canvas, { theme, snap, live = null, look: pinned, strict = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {}, weight = FULL } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: !!strict });
   const gpu = gpuOf(renderer.getContext());
   if (strict && isSoftwareRenderer(gpu)) {
@@ -101,10 +103,11 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
 
   let overlay = null, built = null, drawn = LEVELS[level];
   const size = () => {
-    const L = LEVELS[level], k = drawnScale(L, W, H, ratio);
+    const L = levelFor(LEVELS[level], weight.lean), k = drawnScale(L, W, H, ratio);
     // The pipeline judges samples by the full size, so it is told the
     // share really drawn.
     drawn = k === L.scale ? L : { ...L, scale: k };
+    if (L.lean) L.lean.kept = keptShare(L, k, W, H, ratio);
     const w = Math.max(1, Math.round(W * ratio * k)), h = Math.max(1, Math.round(H * ratio * k));
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
@@ -112,7 +115,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     if (built) grade(built);
   };
   const grade = (b) => {
-    const L = LEVELS[level];
+    const L = drawn.lean ? drawn : LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
     b.link?.quality(level);
     b.players.squad?.quality?.(level);
@@ -133,12 +136,13 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   const programs = createProgramKeeper(renderer), ownedBy = new WeakMap();
   const world = {
     renderer, scene, pipe, lens, canvas, gpu, aniso, stages, store, skies, shared, life, programs, shaders, compiler,
-    options, cues, pinned, live, anim, levels: LEVELS,
+    weight, options, cues, pinned, live, anim, levels: LEVELS,
     get built() { return built; }, get level() { return level; }, get size() { return { w: W, h: H, ratio }; },
     get overlay() { return overlay; }, get gone() { return gone; }, get seated() { return seated; },
     makeOverlay: () => (overlay ||= createOverlay({ renderer })), resize: () => size(),
   };
   const hooks = createHooks(world);
+  const unweigh = weight.on(() => { if (!gone && pipe.target) size(); });
   let builds = 0;
 
   async function build(key, { theme: t, snap: s }, alive) {
@@ -444,7 +448,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     onLost(fn) { lost = fn; },
     retryPlayers() { quiet(track(holder.retry())); },
     stats() {
-      const L = LEVELS[level];
+      const L = drawn.lean ? drawn : LEVELS[level];
       return {
         calls: 0, triangles: 0, ...last, rung: level, scale: drawn.scale, shadow: L.shadow,
         width: pipe.target ? pipe.target.width : 0, height: pipe.target ? pipe.target.height : 0,
@@ -467,6 +471,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       };
       canvas.removeEventListener("webglcontextlost", onContextLost);
       const waiting = holder.close();
+      unweigh();
       hooks.dispose();
       // An unfinished build finds out it is unwanted at its next step.
       end();

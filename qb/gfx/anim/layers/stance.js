@@ -339,6 +339,7 @@ export default function create() {
       }
       P.w = P.wl = P.wa = P.state === PRE ? ease(P.inn) : 0;
       if (P.w > 0.5) m.layer = "stance";
+      if (m.pace) m.pace.veil = P.w >= 1 && !P.leaving;
       return;
     }
 

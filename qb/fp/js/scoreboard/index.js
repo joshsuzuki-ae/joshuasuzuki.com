@@ -1,6 +1,7 @@
 // First Person's scoreboard: the score bug and play clock at the top, the
 // live clock, what the stadium's screens show, and the sideline view's layout.
 import { createLiveClock } from "./clock.js";
+import { clockCell } from "./clock-cell.js";
 import { createBoardFeed, saidBoard } from "./content.js";
 import { patch, clockParts, dress, splitClock, createScoreWatch, liftScore, showPlayClock, createWatch, createFitter } from "./hud.js";
 import { createSidelinePlacer } from "./sideline.js";
@@ -50,6 +51,7 @@ export function createScoreboard({ app, stage, bar, bug, clock, banner, card, re
       patch(clock, parts);
       return parts.length;
     },
+    clockCell: () => clockCell(bug),
     tickClock() {
       if (sit()) { splitClock(bug.querySelector("[data-sit-clock]")); stateTick(bug, app); }
       const el = clock.querySelector("[data-playclock]");

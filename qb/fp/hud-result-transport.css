@@ -50,8 +50,8 @@ body.fp .fp-stage .rs-track { position: relative; flex: 1 1 0; min-width: 80px; 
 body.fp .fp-stage .rs-rail { position: absolute; inset: 0 7px; pointer-events: none; --rs-y: 50%; }
 body.fp .fp-stage .rs-track.marked .rs-rail { --rs-y: calc(50% + 6px); }
 body.fp .fp-stage .rs-bar { position: absolute; left: 0; right: 0; top: var(--rs-y); height: 4px; margin-top: -2px; overflow: hidden; border-radius: var(--hud-r-pill); background: var(--hud-raised-3); }
-body.fp .fp-stage .rs-fill { display: block; width: 100%; height: 100%; background: var(--hud-accent); transform: scaleX(0); transform-origin: 0 50%; }
-body.fp .fp-stage .rs-slide { position: absolute; left: 0; right: 0; top: var(--rs-y); height: 0; }
+body.fp .fp-stage .rs-fill { display: block; width: 100%; height: 100%; background: var(--hud-accent); transform: scaleX(0); transform-origin: 0 50%; will-change: transform; }
+body.fp .fp-stage .rs-slide { position: absolute; left: 0; right: 0; top: var(--rs-y); height: 0; will-change: transform; }
 body.fp .fp-stage .rs-thumb { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--hud-text); box-shadow: 0 0 0 2px var(--hud-ink); transition: scale var(--hud-fast) var(--hud-ease-pop); }
 body.fp .fp-stage .rs-track:hover .rs-thumb,
 body.fp .fp-stage .rs-track.drag .rs-thumb { scale: 1.2; }

@@ -11,7 +11,8 @@
 // mark, so only the check below catches them.
 //
 //   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs
-//       writes the file for the shipped dates
+//       writes the file for the shipped dates, then the whole Dailies
+//       (scripts/qb-fp-dailies.mjs; --no-dailies leaves them)
 //   ... qb-fp-first-verdicts.mjs --check             every date keyed again and compared (CI)
 //   ... qb-fp-first-verdicts.mjs --check --sample 3  a spread of three dates (verify.sh)
 //   ... qb-fp-first-verdicts.mjs --check --shard 1/4 every fourth date from the second
@@ -21,6 +22,7 @@
 // its first snaps gives, or if a replacement isn't, byte for byte, the one
 // drawn again.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,5 +118,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const t0 = Date.now();
     const n = check((k >= 0 ? sample(Number(args[k + 1])) : shippedDates()).filter((_, i) => i % parts === part));
     console.log(`first person's verdicts: ${n} dates checked against the simulation (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
-  } else write();
+  } else {
+    write();
+    if (!args.includes("--no-dailies")) {
+      const r = spawnSync(process.execPath, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", path.join(ROOT, "scripts", "qb-fp-dailies.mjs")], { stdio: "inherit" });
+      if (r.status !== 0) process.exit(r.status || 1);
+    }
+  }
 }

@@ -67,3 +67,25 @@ export function sampleChooser({ bytes = 4, counts = null } = {}) {
     return was.n;
   };
 }
+
+// Caps samples for a pipeline whose first picture is drawn under
+// `weight.lean`. The choice holds for the pipeline's life, since a new
+// count stalls some GPUs. `most` is the cap that picture asks for.
+export function sampleCap(counts = null) {
+  let cap;
+  return (n, most) => {
+    if (cap === undefined) cap = most > 0 && (!counts || counts.includes(most)) ? most : 0;
+    return cap && n > cap ? cap : n;
+  };
+}
+
+// Texels of the stadium's shadow map for a build under `weight.lean`.
+// Its penumbra is 0.17 yards wide and the field reads a prefiltered copy
+// about six texels to the yard, so eight to the yard hold nearly all of it.
+export const LEAN_BAKED = { most: 1600 * 1280, per: 8 };
+export function leanBakedSize(box, { most, per } = LEAN_BAKED) {
+  const w = box.right - box.left, h = box.top - box.bottom;
+  const k = Math.min(per, Math.sqrt(most / (w * h)), 4096 / Math.max(w, h));
+  const r = (x) => Math.max(512, Math.floor((x * k) / 64) * 64);
+  return [r(w), r(h)];
+}

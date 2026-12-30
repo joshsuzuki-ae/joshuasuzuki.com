@@ -2,6 +2,8 @@
 // take the body's depth near the camera. The work is in ../stadium/crowd/.
 import { THREE } from "./shared.js";
 import { progressed, readBody } from "./progress.js";
+import { packable } from "../textures/marks.js";
+import { readOnce } from "../textures/once.js";
 import { prepare } from "../stadium/crowd/atlas.js";
 import { buildCrowd } from "../stadium/crowd/build.js";
 
@@ -24,7 +26,7 @@ const texture = (name) => image(name).then((img) => {
   return kept(t);
 });
 // Two channels of an image, at half the memory.
-const pair = (name) => image(name).then((img) => {
+const pair = (name) => readOnce(FILES[name], (img) => {
   const { width: w, height: h } = img, cv = document.createElement("canvas");
   cv.width = w; cv.height = h;
   const g = cv.getContext("2d", { willReadFrequently: true });
@@ -37,7 +39,7 @@ const pair = (name) => image(name).then((img) => {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   return kept(t);
-});
+}, () => image(name));
 const bytes = (name) => fetch(FILES[name]).then((r) => {
   if (!r.ok) throw new Error(`could not load crowd ${name}: ${r.status}`);
   return readBody(r);
@@ -50,6 +52,7 @@ export async function loadCrowdAssets() {
     return { meta, shared: prepare(meta, new Uint8Array(r)) };
   });
   const [atlas, masks, normals, { meta, shared }] = await Promise.all([texture("atlas"), pair("masks"), pair("normals"), built]);
+  packable(atlas, "crowd"); packable(masks, "crowdMasks"); packable(normals, "crowdNormals");
   return { atlas, masks, normals, meta, shared };
 }
 

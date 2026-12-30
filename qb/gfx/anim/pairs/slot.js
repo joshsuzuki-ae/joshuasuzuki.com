@@ -16,7 +16,7 @@
 import { createSession, rescale } from "./director.js";
 import { lyingPoints } from "./replay.js";
 import { buildOf } from "./sim-adapter.js";
-import { Pose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
+import { blankPose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
 import { APPROACHES, DEFAULT, init } from "./approaches/index.js";
 
 // The carrier's ball arm while he only braces, left to the layer.
@@ -47,7 +47,7 @@ export async function slotFactory({ approach = DEFAULT, ...opts } = {}) {
 // `make` runs after every cut. Each director it gives shares one session
 // and has no reset, so that what was played live is there for replays.
 export async function adoptOptions({ approach = DEFAULT, ...opts } = {}) {
-  const a = await load(approach), session = createSession(a, { ...defaults(a), brace: false, ...opts });
+  const a = await load(approach), session = createSession(a, { ...defaults(a), brace: false, fresh: true, ...opts });
   return {
     replays: true,
     session,
@@ -63,13 +63,28 @@ export async function adoptOptions({ approach = DEFAULT, ...opts } = {}) {
   };
 }
 
+const IN = { rot: null, pelvis: null, socket: null }, AT = [0.5, 0.5, 0];
+const buildFor = (m) => (BUILDS[m.build] ? m.build : buildOf(m.it ? m.it.p : {}));
 const read = (m, pose = m.base, f = m.frame) => {
   // Other builds are read on the nearest of these.
-  const P = new Pose(BUILDS[m.build] ? m.build : buildOf(m.it ? m.it.p : {}));
+  const P = blankPose(buildFor(m));
   P.k = f.k;
-  return fromLocal(P, { rot: pose.q, pelvis: Array.from(pose.p), socket: Array.from(pose.s) }, [f.x, f.y, 0], f.face);
+  IN.rot = pose.q; IN.pelvis = pose.p; IN.socket = pose.s; AT[0] = f.x; AT[1] = f.y;
+  return fromLocal(P, IN, AT, f.face);
 };
-
+// The same, worked out only if it is ever asked for.
+class Later {
+  constructor(m, pose) {
+    const f = m.frame;
+    this.build = buildFor(m); this.k = f.k; this.x = f.x; this.y = f.y; this.face = f.face;
+    this.rot = pose.q.slice(); this.pelvis = [pose.p[0], pose.p[1], pose.p[2]]; this.socket = [pose.s[0], pose.s[1], pose.s[2]];
+    this.P = null;
+  }
+  get() {
+    if (!this.P) { const P = (this.P = blankPose(this.build)); P.k = this.k; AT[0] = this.x; AT[1] = this.y; fromLocal(P, this, AT, this.face); }
+    return this.P;
+  }
+}
 // A build sized differently stands where this one does.
 function sized(P, m) {
   const k = m.frame.k;
@@ -111,12 +126,12 @@ function follower(session) {
     const c = who && v.get(who), h = c && !c.cut ? c : null;
     const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
     past.id = v.holder && who === v.holder.id && h ? h.id : null; past.P = past.id ? now : null;
-    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay && !(v.frame && v.frame.pacedFall) ? null : watching(v) }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay && !(v.frame && v.frame.pacedFall) ? null : watching(v) }, (id, carried) => { const m = v.get(id); return !m ? null : carried === true ? new Later(m, m.carried || m.base) : read(m.need ? m.need() : m); }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
   };
 }
 
 export function makeSlot(approach, opts = {}) {
-  const session = createSession(approach, { ...defaults(approach), ...opts }), follow = follower(session), out = new Map(), mine = new Map();
+  const session = createSession(approach, { ...defaults(approach), fresh: true, ...opts }), follow = follower(session), out = new Map(), mine = new Map();
   let eased = new Set();
   return {
     get pairs() { return session.pairs; },
@@ -145,7 +160,7 @@ export function makeSlot(approach, opts = {}) {
         const held = v.holder && v.holder.id === id && x.keepBall, P = sized(held ? x.pose : x.shown, m), w = held ? x.w : 1;
         o.local = toLocal(P, o.local);
         o.local.k = P.k;
-        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body, over: x.kind === "space" || x.kind === "set" ? true : undefined });
+        o.w = w; o.keepBall = x.keepBall; o.mask = x.role === "brace" ? FREE_ARM : null; o.kind = x.kind; o.role = x.role; o.partner = x.partner; o.clip = x.clip; o.mix = x.mix; o.body = x.body; o.over = x.kind === "space" || x.kind === "set" ? true : undefined;
         out.set(id, o);
       }
       return out;

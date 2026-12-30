@@ -5,7 +5,7 @@
 import { THREE, CENTER_X, MID_Y, LIVE_SHADOW, BAKED_SHADOW } from "./shared.js";
 import { SKY } from "./assets.js";
 import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_WAS, LIVE_SOFT_WAS, GROUND_GLSL, liveNearGlsl, liveSoftGlsl, createGroundMap, fitBox } from "./lighting-shadows.js";
-import { shadowTarget, bakedSize, PROBE_SIZE } from "./lighting-memory.js";
+import { shadowTarget, bakedSize, leanBakedSize, PROBE_SIZE } from "./lighting-memory.js";
 import { ROLES, roleOf, resolveRig, groundShare, rigUniforms, rigGlsl } from "./lighting-rig.js";
 import { SHADE_PARS, keyGlsl, shadeGlsl } from "./lighting-shade.js";
 import { rawStands } from "./lighting-stands.js";
@@ -233,6 +233,8 @@ function skyFor(look) {
 export function createLighting(renderer, scene, assets, look = LOOK) {
   const meta = look.skyMap || SKY;
   const rig = resolveRig(look);
+  // Sizes a build under `weight.lean` asks for (weight/pipeline.js).
+  const lean = (rig.apply && kitFor(renderer).lean) || {};
   const glsl = sharedFor(look, rig);
   const hook = look.hook || {};
   const open = rig.apply && !rig.stadiumShadow;
@@ -251,7 +253,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const was = renderer.getRenderTarget();
   renderer.setRenderTarget(baked); renderer.clear(); renderer.setRenderTarget(was);
   const ground = open ? null : createGroundMap(renderer);
-  const cross = crossed ? createCross(renderer, rig) : null;
+  const cross = crossed ? createCross(renderer, rig, lean.cross) : null;
   const center = new THREE.Vector3(CENTER_X, MID_Y, 0);
   const cam = new THREE.OrthographicCamera(-BAKED_HALF, BAKED_HALF, BAKED_HALF, -BAKED_HALF, 50, 650);
   const aim = (d) => { cam.position.copy(center).addScaledVector(d, 350); cam.lookAt(center); cam.updateMatrixWorld(true); };
@@ -530,7 +532,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       caster = casterMat();
       if (lifted) aim(sunDir({ yaw: look.yaw, elev: xCast.reduce((e, fn) => fn(e, scene, cam) ?? e, castElev(look, scene, cam)) }));
       const box = rig.apply ? fitBox(scene, cam, 6) : null;
-      const size = box ? bakedSize(box) : [BAKED_SIZE, BAKED_SIZE];
+      const size = box ? (lean.baked ? leanBakedSize(box, lean.baked) : bakedSize(box)) : [BAKED_SIZE, BAKED_SIZE];
       if (box) {
         Object.assign(cam, box); cam.updateProjectionMatrix();
         place(Math.max(0.15, (1.8 * (box.right - box.left)) / size[0]));

@@ -103,3 +103,16 @@ export async function prepareStadium(theme, slice = 20) {
     }
   }
 }
+
+// Lets go of the kept venue, emptying what it was built from. Whoever
+// asks next builds it anew. Screens, lamps and banks stay as they are.
+export function forgetStadium(G) {
+  if (!kept || !G || kept.shell !== G.shell) return false;
+  const K = kept;
+  kept = null;
+  for (const k of ["shell", "far", "signs", "live", "glass", "rails"]) for (const a in K[k]) if (ArrayBuffer.isView(K[k][a])) K[k][a] = null;
+  K.dyes.length = 0;
+  K.seats.length = 0;
+  K.flags.length = 0;
+  return true;
+}

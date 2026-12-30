@@ -16,14 +16,16 @@
 //   others()      names of the moves other pairs are playing
 //   move          play only this move (for inspection)
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
-import { SHAPES, GIRTH, overlap } from "../body.js";
-import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
+import { SHAPES, GIRTH, overlapNow } from "../body.js";
+import { setTrunk, moveTrunk, setLeg, setArm, lookFrame } from "../poser.js";
+import * as T_ from "../scratch.js";
 import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, cross, qa, qrot, qm, qi, slerp } from "../math.js";
-import { onTrunk } from "../approaches/ik/common.js";
+import { onTrunkNow } from "../approaches/ik/common.js";
 import { spanOf, spotSpan, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
 import { pickStyles } from "./styles.js";
+import { hypot2, hypot3 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
 export const MOVES = { bull: MV.BULL, swim: MV.SWIM, rip: MV.RIP, speed: MV.SPEED, long: MV.LONG, club: MV.CLUB, duel: MV.DUEL, tug: MV.TUG, stone: MV.STONE, break: { ...MV.BREAK, dur: 0.9 }, drive: MV.driveMove(0, 1), push: MV.driveMove(1, 1) };
@@ -51,26 +53,34 @@ for (const [b, S] of Object.entries(SHAPES)) {
     head: { bone: 6, a: [0, 0.06, 0.0], b: [0, 0.01, 0.08], r: 0.145 },
   };
 }
-const cap = (P, c, pad = 0) => ({ a: P.at(c.bone, c.a), b: P.at(c.bone, c.b), r: c.r * P.k + pad });
-const vol = (P, tm) => ({ trunk: VOL[P.build].trunk.map((c) => cap(P, c, tm / 2)), head: cap(P, VOL[P.build].head) });
+const blank = () => ({ a: T_.v3(), b: T_.v3(), r: 0.5 });
+const cap = (o, P, c, pad = 0) => { P.atTo(o.a, c.bone, c.a); P.atTo(o.b, c.bone, c.b); o.r = c.r * P.k + pad; return o; };
+const VA = { trunk: [0, 1, 2, 3, 4].map(blank), head: blank() }, VB = { trunk: [0, 1, 2, 3, 4].map(blank), head: blank() };
+const vol = (o, P, tm) => { const V = VOL[P.build]; for (let i = 0; i < 5; i++) cap(o.trunk[i], P, V.trunk[i], tm / 2); cap(o.head, P, V.head); return o; };
 // How far two upper bodies must part along `F` (unit, from A to B).
 function crowding(A, B, F, hm) {
   let need = -1;
-  const look = (x, y) => {
-    const o = overlap(x, y);
-    if (o.depth < -0.3) return;
+  const look = (x, y, rx, ry) => {
+    const o = overlapNow(x, y);
+    if (rx + ry - o.l < -0.3) return;
     // Solve along F directly, so that a touch from above cannot flip.
-    const d = sub(o.q, o.p), al = dot(d, F), R = x.r + y.r;
-    const off = Math.hypot(d[0] - F[0] * al, d[1] - F[1] * al, d[2]);
+    const d = T_.subTo(CD, o.q, o.p), al = dot(d, F), R = rx + ry;
+    const off = hypot3(d[0] - F[0] * al, d[1] - F[1] * al, d[2]);
     if (off < R) need = Math.max(need, Math.sqrt(R * R - off * off) - al);
   };
-  for (const x of A.trunk) for (const y of B.trunk) look(x, y);
-  const ha = { ...A.head, r: A.head.r + hm }, hb = { ...B.head, r: B.head.r + hm };
-  for (const y of B.trunk) look(ha, y);
-  for (const x of A.trunk) look(x, hb);
-  look({ ...A.head, r: A.head.r + hm / 2 }, { ...B.head, r: B.head.r + hm / 2 });
+  for (const x of A.trunk) for (const y of B.trunk) look(x, y, x.r, y.r);
+  const ra = A.head.r + hm, rb = B.head.r + hm;
+  for (const y of B.trunk) look(A.head, y, ra, y.r);
+  for (const x of A.trunk) look(x, B.head, x.r, rb);
+  look(A.head, B.head, A.head.r + hm / 2, B.head.r + hm / 2);
   return need;
 }
+const CD = T_.v3();
+const BODY = [0, 1, 2, 3].map(blank), OTHERS = [0, 1, 2].map(blank), FORE = blank(), UPPER = blank();
+const ARM = { at: null, q: null, pole: null, soft: 0.05 };
+const arm = (P, S, at, h) => { ARM.at = at; ARM.q = h.q; ARM.pole = h.pole; setArm(P, S, ARM); };
+const ZERO = [0, 0, 0], CHAN = ["away", "up", "out"], DOWN = [0, 0, -1];
+const pushOf = (o, x) => Math.max(0, to(o, Math.min(x, 0.16), x > o.x ? 30 : 12));
 
 export function fight(spec) {
   const R = rng(hash(`fight|${spec.seed}`));
@@ -231,14 +241,14 @@ export function fight(spec) {
     // Keep holding on past `hold` while handing back would merge the two.
     holds(more, E) {
       if (spec.urgent && spec.urgent()) return false;
-      const U = spanOf(E[0]), V = spanOf(E[1]), g = Math.hypot(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
+      const U = spanOf(E[0]), V = spanOf(E[1]), g = hypot2(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
       if (out !== "shed") return more < 0.3 && !!shove(U, V);
       return more < 1 && (g < size || !!shove(U, V, 0, 0, 0.08) || (g < 1.5 * size && dot(sub(E[1].p[1], E[0].p[1]), parting()) < 0.5 * size));
     },
     step(A, Bm, outcome) {
       const inp = [A, Bm];
       if (outcome && !out) leave(A, Bm, outcome);
-      const dx = Bm.x - A.x, dy = Bm.y - A.y, gap = Math.hypot(dx, dy);
+      const dx = Bm.x - A.x, dy = Bm.y - A.y, gap = hypot2(dx, dy);
       const mx = (A.x + Bm.x) / 2, my = (A.y + Bm.y) / 2;
       const v = clampLen([(A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 0], 4);
       const raw = gap > 0.25 ? Math.atan2(dy, dx) : first ? A.yaw : C.axis.x;
@@ -266,7 +276,7 @@ export function fight(spec) {
       let squeeze = 0;
       const push = [[0, 0], [0, 0]];
       for (const n of around) {
-        const rx = n.x - C.x.x, ry = n.y - C.y.x, d = Math.hypot(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
+        const rx = n.x - C.x.x, ry = n.y - C.y.x, d = hypot2(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
         if (!out && d <= room) squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
         for (const m of men) {
           if (!m.span) continue;
@@ -376,7 +386,7 @@ export function fight(spec) {
       else if (won && Math.abs(d + 0.25 * sv) < 0.3) way = won;
       else if (spec.around && Math.abs(d + 0.25 * sv) < 0.3) {
         let lean = 0;
-        for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = Math.hypot(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
+        for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = hypot2(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
         if (Math.abs(lean) > 0.3) way = Math.sign(lean);
       }
       aside = [L[0] * way, L[1] * way, 0];
@@ -416,7 +426,7 @@ export function fight(spec) {
   function parting() {
     const U = spanOf(poses[0]), V = spanOf(poses[1]), d = norm([V.a[0] + V.b[0] - U.a[0] - U.b[0], V.a[1] + V.b[1] - U.a[1] - U.b[1], 0], dir(C.axis.x));
     if (!aside) return d;
-    const al = dot(d, aside), far = Math.hypot(poses[1].p[1][0] - poses[0].p[1][0], poses[1].p[1][1] - poses[0].p[1][1]);
+    const al = dot(d, aside), far = hypot2(poses[1].p[1][0] - poses[0].p[1][0], poses[1].p[1][1] - poses[0].p[1][1]);
     return norm(madd(d, aside, Math.max(0, 0.7 - al) * (1 - ramp(far, 1.5, 2.2))), aside);
   }
   function figures(figs, F, inp, around, sh, side, def, T) {
@@ -425,10 +435,10 @@ export function fight(spec) {
     let apart = 0;
     if (!out) {
       const hm = 0.03, tm = 0.0;
-      apart = crowding(vol(poses[0], tm), vol(poses[1], tm), F, hm);
+      apart = crowding(vol(VA, poses[0], tm), vol(VB, poses[1], tm), F, hm);
       // Close in as far as the bodies allow, to where arms are just bent.
-      const gapS = [0, 1].map((i) => dot(sub(poses[1].p[SIDES[1 - i].arm.a], poses[0].p[SIDES[i].arm.a]), F));
-      const close = grip + pair.open.x * 1.2 - (gapS[0] + gapS[1]) / 2;
+      const g0 = dot(T_.subTo(CD, poses[1].p[SIDES[1].arm.a], poses[0].p[SIDES[0].arm.a]), F), g1 = dot(T_.subTo(CD, poses[1].p[SIDES[0].arm.a], poses[0].p[SIDES[1].arm.a]), F);
+      const close = grip + pair.open.x * 1.2 - (g0 + g1) / 2;
       const need = clamp(apart, -0.7, 0.5);
       apart = Math.max(need, clamp(close, -0.7, 0.3));
       // Further apart at once if need be, closer together gently.
@@ -440,7 +450,7 @@ export function fight(spec) {
       // And keep them apart on the way out.
       const want = parting();
       part = part ? norm(mix(part, want, 0.12), want) : want;
-      const need = clamp(crowding(vol(poses[0], 0.04), vol(poses[1], 0.04), part, 0.04), 0, 0.7);
+      const need = clamp(crowding(vol(VA, poses[0], 0.04), vol(VB, poses[1], 0.04), part, 0.04), 0, 0.7);
       const sm = to(parted, need, need > parted.x ? 22 : 8);
       const c = Math.max(sm, Math.min(need - 0.08, parted.x + 0.02), 0);
       figs[0].pos = madd(figs[0].pos, part, -c * (out === "shed" ? 0.65 : 0.5)); figs[1].pos = madd(figs[1].pos, part, c * (out === "shed" ? 0.35 : 0.5));
@@ -449,7 +459,7 @@ export function fight(spec) {
       const g = figs[k];
       g.pos = madd(g.pos, F, m.s * -apart * (k ? 1 - share : share));
       m.was = m.now; m.now = m.at = g.pos;
-      setTrunk(m.P, g);
+      moveTrunk(m.P, g);
       m.span = spanOf(m.P);
     });
 
@@ -491,31 +501,34 @@ export function fight(spec) {
       // Lower the hips rather than drag a foot.
       let drop = 0;
       for (const S of SIDES) {
-        const h = P.p[S.leg.a], a = g.feet[S.i].at, max = (S.leg.lu + S.leg.ll) * P.k * 0.95, hd = Math.min(max * 0.97, Math.hypot(a[0] - h[0], a[1] - h[1]));
+        const h = P.p[S.leg.a], a = g.feet[S.i].at, max = (S.leg.lu + S.leg.ll) * P.k * 0.95, hd = Math.min(max * 0.97, hypot2(a[0] - h[0], a[1] - h[1]));
         drop = Math.max(drop, h[2] - a[2] - Math.sqrt(max * max - hd * hd));
       }
       to(m.base, Math.min(drop, 0.08), 24);
       g.pos = [g.pos[0], g.pos[1], g.pos[2] - Math.max(0, m.base.x)];
-      setTrunk(P, g);
+      moveTrunk(P, g);
       for (const S of SIDES) { setLeg(P, S, g.feet[S.i]); P.planted[S.i] = g.feet[S.i].planted; }
     });
 
     const L = dir(C.axis.x + Math.PI / 2 + pair.twist.x);
     const dw = sat(pair.duel.x);
     // The blocker's hands work inside and are placed first.
-    const headB = [cap(poses[0], SHAPES[poses[0].build][4])];
+    cap(OTHERS[0], poses[0], SHAPES[poses[0].build][4]);
     men.forEach((m, k) => {
-      const body = k ? null : SHAPES[poses[1].build].slice(1, 5).map((c) => cap(poses[1], c));
+      if (!k) for (let c = 0; c < 4; c++) cap(BODY[c], poses[1], SHAPES[poses[1].build][c + 1]);
       const o = men[1 - k], g = figs[k], P = m.P, D = def[k ? "b" : "a"] || {};
       for (const S of SIDES) {
+        T_.rewind();
         const i = S.i, h = m.hands[i], inn = k === 0, os = SIDES[i ^ 1];
-        const lat = mul(L, S.sg * m.s), fw = mul(F, m.s);
+        const lat = T_.mul(L, S.sg * m.s), fw = T_.mul(F, m.s);
         const ch = D[i === handOn(k, side) ? "on" : "off"], st = m.strikes[i];
-        const [away, up, wideH] = ["away", "up", "out"].map((c, j) => {
+        for (let j = 0; j < 3; j++) {
+          const c = CHAN[j];
           let x = ch ? T(ch[c]) * (act && act.gain < 1 ? lerp(1, act.gain, 0.5) : 1) : 0;
           if (st) { const u = (t - st.t0) * st.rate; if (u >= 0) x += MV.track(st.s[c], u) * st.amp; }
-          return to(h.o[j], x, 28);
-        });
+          CD[j] = to(h.o[j], x, 28);
+        }
+        const away = CD[0], up = CD[1], wideH = CD[2];
         if (st && (t - st.t0) * st.rate > st.s.dur) m.strikes[i] = null;
         const hh = to(h.h, h.gh, 10), aa = to(h.a, h.ga, 10);
         const so = P.p[S.arm.a], reach = (S.arm.lu + S.arm.ll) * P.k * 0.97 + 0.05;
@@ -523,46 +536,46 @@ export function fight(spec) {
         const flare = pass ? m.st.flare + to(h.fl, h.gf, 9) : 0;
         if (inn) {
           // On his chest, sliding over it, and off it when drawn back or swung far.
-          const side0 = dot(sub(so, o.P.p[4]), lat);
-          const e = onTrunk(o.P, clamp(1.55 + hh * 0.7 + up * 0.55, 1.4, 1.72), -S.sg * clamp(0.45 + side0 * 1.2 + aa * 0.5 + Math.max(0, wideH) * 2.5, 0.1, pass ? 1.2 : 1.0), m.r.f * 0.45);
+          const side0 = dot(T_.sub(so, o.P.p[4]), lat);
+          const e = onTrunkNow(o.P, clamp(1.55 + hh * 0.7 + up * 0.55, 1.4, 1.72), -S.sg * clamp(0.45 + side0 * 1.2 + aa * 0.5 + Math.max(0, wideH) * 2.5, 0.1, pass ? 1.2 : 1.0), m.r.f * 0.45);
           const back = Math.max(0, away) + Math.max(0, Math.abs(up) - 0.12) * 0.7;
           const loose = sat(back * 7);
-          at = madd(madd(madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14) + (pass ? 0.5 * Math.max(0, wideH) * loose : 0));
+          at = T_.madd(T_.madd(T_.madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14) + (pass ? 0.5 * Math.max(0, wideH) * loose : 0));
           // Overstretched, take hold nearer the point of his shoulder.
-          const over = Math.hypot(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
-          if (over > 0) at = mix(at, add(e.p, clampLen(sub(madd(o.P.p[os.arm.a], fw, -o.r.u), e.p), over * 1.5)), 1 - loose);
-          n = norm(madd(mul(e.n, -1), fw, 0.3));
-          fd = norm(reject(madd(madd(UP, fw, 0.45), lat, -0.15), n));
-          pole = norm(madd(madd([0, 0, -1], lat, -0.05 + flare * 0.9 + Math.max(0, wideH) * (pass ? 6 : 4)), fw, -0.35));
+          const over = hypot3(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
+          if (over > 0) at = T_.mix(at, T_.add(e.p, T_.clampLen(T_.sub(T_.madd(o.P.p[os.arm.a], fw, -o.r.u), e.p), over * 1.5)), 1 - loose);
+          n = T_.norm(T_.madd(T_.mul(e.n, -1), fw, 0.3));
+          fd = T_.norm(T_.reject(T_.madd(T_.madd(UP, fw, 0.45), lat, -0.15), n));
+          pole = T_.norm(T_.madd(T_.madd(DOWN, lat, -0.05 + flare * 0.9 + Math.max(0, wideH) * (pass ? 6 : 4)), fw, -0.35));
         } else {
           // Clamped on the outside of his arm, nearer the elbow when the shoulder is far.
-          const sh0 = o.P.p[os.arm.a], el = o.P.p[os.arm.b], far = dot(sub(sh0, so), fw);
+          const sh0 = o.P.p[os.arm.a], el = o.P.p[os.arm.b], far = dot(T_.sub(sh0, so), fw);
           const u = clamp(0.2 + aa * 0.7 + (far - 0.55) * 2.2, 0.05, 0.7);
-          const on = madd(madd(madd(mix(sh0, el, u), lat, o.r.u * lerp(1.1, 0.9, u) + m.r.f * 0.2), UP, 0.02 + o.r.u * 0.25 + hh * 0.3), fw, -0.03);
-          at = madd(madd(madd(on, fw, -Math.max(-0.16, away)), UP, up * 0.9), lat, Math.max(-0.02, wideH) + Math.max(0, -up - 0.12) * 0.5 + Math.max(0, -away) * 0.5);
-          n = norm(madd(madd(mul(lat, -1), fw, 0.4), UP, -0.5 - up * 2));
-          fd = norm(reject(madd(fw, UP, 0.4 - up), n), fw);
-          pole = norm(madd(madd(mul(lat, 1.3), UP, -0.6 + flare * 0.5 + up * 4), fw, -0.2));
+          const on = T_.madd(T_.madd(T_.madd(T_.mix(sh0, el, u), lat, o.r.u * lerp(1.1, 0.9, u) + m.r.f * 0.2), UP, 0.02 + o.r.u * 0.25 + hh * 0.3), fw, -0.03);
+          at = T_.madd(T_.madd(T_.madd(on, fw, -Math.max(-0.16, away)), UP, up * 0.9), lat, Math.max(-0.02, wideH) + Math.max(0, -up - 0.12) * 0.5 + Math.max(0, -away) * 0.5);
+          n = T_.norm(T_.madd(T_.madd(T_.mul(lat, -1), fw, 0.4), UP, -0.5 - up * 2));
+          fd = T_.norm(T_.reject(T_.madd(fw, UP, 0.4 - up), n), fw);
+          pole = T_.norm(T_.madd(T_.madd(T_.mul(lat, 1.3), UP, -0.6 + flare * 0.5 + up * 4), fw, -0.2));
           // The long arm: locked out into the middle of his chest.
           const lock = def.lock && ch && ch === D[def.lock.hand] ? sat(T(def.lock.w)) : 0;
           const lw = sat(to(h.lock || (h.lock = fol()), lock, 20));
           if (lw > 0.01) {
-            const e = onTrunk(o.P, 1.7, -S.sg * 0.7, m.r.f * 0.6);
-            at = mix(at, e.p, lw);
-            n = norm(mix(n, norm(madd(mul(e.n, -1), fw, 0.3)), lw));
-            fd = norm(reject(mix(fd, norm(madd(UP, fw, 0.5)), lw), n), fd);
-            pole = norm(mix(pole, norm(madd([0, 0, -1], lat, 0.5)), lw));
+            const e = onTrunkNow(o.P, 1.7, -S.sg * 0.7, m.r.f * 0.6);
+            at = T_.mix(at, e.p, lw);
+            n = T_.norm(T_.mix(n, T_.norm(T_.madd(T_.mul(e.n, -1), fw, 0.3)), lw));
+            fd = T_.norm(T_.reject(T_.mix(fd, T_.norm(T_.madd(UP, fw, 0.5)), lw), n), fd);
+            pole = T_.norm(T_.mix(pole, T_.norm(T_.madd(DOWN, lat, 0.5)), lw));
           }
           // An arc cut short by another move comes down gradually.
           const A = def.arc && ch && ch === D[def.arc.hand] ? def.arc : null, want = A ? sat(T(A.w)) : 0;
-          if (A && want >= (h.aw || 0) - 0.08) { h.aw = want; h.arc = norm(madd(madd(mul(fw, Math.cos(T(A.ang))), UP, Math.sin(T(A.ang))), lat, T(A.out))); }
+          if (A && want >= (h.aw || 0) - 0.08) { h.aw = want; h.arc = norm(T_.madd(T_.madd(T_.mul(fw, Math.cos(T(A.ang))), UP, Math.sin(T(A.ang))), lat, T(A.out))); }
           else if (h.aw > 0) h.aw = Math.max(want, h.aw - 0.07);
           const aw = h.aw || 0;
           if (aw > 0) {
             const d = h.arc;
-            at = mix(at, madd(so, d, reach * 0.88), aw);
-            fd = norm(mix(fd, d, aw)); n = norm(madd(mix(n, mul(lat, -1), aw), UP, -0.8 * aw));
-            pole = norm(mix(pole, norm(madd(lat, UP, -0.2)), aw));
+            at = T_.mix(at, T_.madd(so, d, reach * 0.88), aw);
+            fd = T_.norm(T_.mix(fd, d, aw)); n = T_.norm(T_.madd(T_.mix(n, T_.mul(lat, -1), aw), UP, -0.8 * aw));
+            pole = T_.norm(T_.mix(pole, T_.norm(T_.madd(lat, UP, -0.2)), aw));
           }
         }
         if (dw > 0.01 && i === handOn(k, duelSide)) {
@@ -570,68 +583,77 @@ export function fight(spec) {
           // one rises and chops down as the other gives and comes back.
           const A = men[0].P.p[SIDES[handOn(0, duelSide)].arm.a], B = men[1].P.p[SIDES[handOn(1, duelSide)].arm.a];
           const ph = t * 13 + drift[1] + (k ? Math.PI : 0), c = Math.cos(ph), sn = Math.sin(ph), kk = P.k;
-          let spot = mix(A, B, 0.45);
-          spot = madd(spot, lat, (0.42 - 0.14 * c) * kk);
-          spot = madd(madd(spot, UP, (0.1 + 0.26 * sn) * kk), fw, (k ? -0.1 : -0.08) * kk + 0.14 * c * kk);
-          at = mix(at, spot, dw);
-          n = norm(mix(n, norm(madd(madd(mul(lat, -0.7), fw, 0.6), UP, -0.5 * c)), dw));
-          fd = norm(reject(mix(fd, norm(madd(madd(fw, UP, 0.7 + 0.4 * sn), lat, -0.3)), dw), n), fd);
-          pole = norm(mix(pole, norm(madd(madd(lat, UP, -0.8), fw, -0.3)), dw));
+          let spot = T_.mix(A, B, 0.45);
+          spot = T_.madd(spot, lat, (0.42 - 0.14 * c) * kk);
+          spot = T_.madd(T_.madd(spot, UP, (0.1 + 0.26 * sn) * kk), fw, (k ? -0.1 : -0.08) * kk + 0.14 * c * kk);
+          at = T_.mix(at, spot, dw);
+          n = T_.norm(T_.mix(n, T_.norm(T_.madd(T_.madd(T_.mul(lat, -0.7), fw, 0.6), UP, -0.5 * c)), dw));
+          fd = T_.norm(T_.reject(T_.mix(fd, T_.norm(T_.madd(T_.madd(fw, UP, 0.7 + 0.4 * sn), lat, -0.3)), dw), n), fd);
+          pole = T_.norm(T_.mix(pole, T_.norm(T_.madd(T_.madd(lat, UP, -0.8), fw, -0.3)), dw));
         }
-        at = add(so, clampLen(sub(at, so), reach));
+        at = T_.add(so, T_.clampLen(T_.sub(at, so), reach));
         let q = handFrame(S, fd, n), curl = 0.55 - 0.4 * sat(away * 6 + (i === handOn(k, duelSide) ? dw : 0));
-        if (!out) h.carry = { at: qrot(qi(P.q[4]), sub(at, P.p[4])), q: qm(qi(P.q[4]), q), pole: qrot(qi(P.q[4]), pole), w: at };
+        if (!out) {
+          // Read only on the way out, so it is kept in place until then.
+          const C0 = h.carry || (h.carry = { at: [0, 0, 0], q: [0, 0, 0, 1], pole: [0, 0, 0], w: null }), iq = T_.qi(P.q[4]);
+          T_.qrotTo(C0.at, iq, T_.sub(at, P.p[4])); T_.qmTo(C0.q, iq, q); T_.qrotTo(C0.pole, iq, pole); C0.w = C0.w ? T_.set3(C0.w, at[0], at[1], at[2]) : T_.own3(at);
+        }
         else {
           const cq = P.q[4], e = out === "shed" ? (k ? smooth(ot / 0.3) : smooth((ot - 0.05) / 0.4)) : smooth(ot / 0.35);
-          const held = add(P.p[4], qrot(cq, h.carry.at));
-          const rest = P.at(4, [0.3 * S.sg, -0.12, GIRTH[P.build].front + 0.14]);
-          const rq = handFrame(S, norm(add(fwdOf(cq), mul(upOf(cq), 0.3))), mul(leftOf(cq), -S.sg));
-          const rp = norm(add(add(mul(upOf(cq), -1), mul(leftOf(cq), 0.7 * S.sg)), mul(fwdOf(cq), -0.4)));
-          at = mix(held, rest, e);
-          at = add(at, mul(lat, 0.06 * Math.sin(Math.PI * e)));
-          q = slerp(qm(cq, h.carry.q), rq, e); pole = norm(mix(qrot(cq, h.carry.pole), rp, e)); curl = lerp(curl, 0.4, e);
+          const held = T_.add(P.p[4], T_.qrot(cq, h.carry.at));
+          const rest = T_.at(P, 4, T_.vec(0.3 * S.sg, -0.12, GIRTH[P.build].front + 0.14));
+          const rq = handFrame(S, T_.norm(T_.add(fwdOf(cq), T_.mul(upOf(cq), 0.3))), T_.mul(leftOf(cq), -S.sg));
+          const rp = T_.norm(T_.add(T_.add(T_.mul(upOf(cq), -1), T_.mul(leftOf(cq), 0.7 * S.sg)), T_.mul(fwdOf(cq), -0.4)));
+          at = T_.mix(held, rest, e);
+          at = T_.add(at, T_.mul(lat, 0.06 * Math.sin(Math.PI * e)));
+          q = T_.slerp(T_.qm(cq, h.carry.q), rq, e); pole = T_.norm(T_.mix(T_.qrot(cq, h.carry.pole), rp, e)); curl = lerp(curl, 0.4, e);
         }
-        const near = sub(at, so), nl = len(near);
-        if (nl < 0.36 * P.k) at = madd(so, norm(madd(near, fw, 0.25 * (0.36 * P.k - nl) / P.k)), 0.36 * P.k);
+        const near = T_.sub(at, so), nl = len(near);
+        if (nl < 0.36 * P.k) at = T_.madd(so, T_.norm(T_.madd(near, fw, 0.25 * (0.36 * P.k - nl) / P.k)), 0.36 * P.k);
         // Keep the elbow square to the arm and turn it gradually.
-        const ax1 = norm(sub(at, so));
-        let pl = reject(inn ? pole : madd(pole, lat, h.push[1].x * 6), ax1);
-        if (h.pole) { const was = reject(h.pole, ax1); pl = norm(add(was, clampLen(sub(norm(madd(pl, was, 0.3)), was), 0.12)), pole); }
+        const ax1 = T_.norm(T_.sub(at, so));
+        let pl = T_.reject(inn ? pole : T_.madd(pole, lat, h.push[1].x * 6), ax1);
+        if (h.pole) { const was = T_.reject(h.pole, ax1); pl = norm(T_.add(was, T_.clampLen(T_.sub(T_.norm(T_.madd(pl, was, 0.3)), was), 0.12)), pole); }
         else pl = norm(pl, pole);
         h.pole = pl;
-        h.q = h.q ? slerp(h.q, q, 0.4) : q;
+        h.q = h.q ? slerp(h.q, q, 0.4) : out ? T_.own4(q) : q;
         // Ease any remaining jumps in the hand's path, in the chest's frame.
-        const rel = qrot(qi(P.q[4]), sub(at, P.p[4]));
+        const rel = T_.qrot(T_.qi(P.q[4]), T_.sub(at, P.p[4]));
         if (!h.sp) h.sp = rel.map(fol);
-        const rs = rel.map((x, j) => to(h.sp[j], x, 36));
-        at = add(P.p[4], qrot(P.q[4], rs));
+        const rs = T_.vec(to(h.sp[0], rel[0], 36), to(h.sp[1], rel[1], 36), to(h.sp[2], rel[2], 36));
+        at = T_.add(P.p[4], T_.qrot(P.q[4], rs));
         m.rel[i] = sub(at, P.p[4]);
-        const caps = body || [...headB, { a: mix(o.P.p[os.arm.a], o.P.p[os.arm.b], 0.3), b: o.P.p[os.arm.b], r: o.r.u }, { a: o.P.p[os.arm.b], b: o.P.p[os.arm.c], r: o.r.f }];
-
-        const goal = [0, 0, 0];
+        let g0 = 0, g1 = 0, g2 = 0;
         if (!out) {
-          setArm(P, S, { at, q: h.q, pole: h.pole, soft: 0.05 });
-          const el = P.p[S.arm.b], fore = { a: el, b: P.p[S.hand], r: m.r.f * 0.9 }, upper = { a: mix(so, el, 0.4), b: el, r: m.r.u * 0.85 };
+          const caps = k ? OTHERS : BODY;
+          if (k) {
+            T_.mixTo(OTHERS[1].a, o.P.p[os.arm.a], o.P.p[os.arm.b], 0.3); T_.addTo(OTHERS[1].b, o.P.p[os.arm.b], ZERO); OTHERS[1].r = o.r.u;
+            T_.addTo(OTHERS[2].a, o.P.p[os.arm.b], ZERO); T_.addTo(OTHERS[2].b, o.P.p[os.arm.c], ZERO); OTHERS[2].r = o.r.f;
+          }
+          arm(P, S, at, h);
+          const el = P.p[S.arm.b];
+          FORE.a = el; FORE.b = P.p[S.hand]; FORE.r = m.r.f * 0.9;
+          T_.mixTo(UPPER.a, so, el, 0.4); UPPER.b = el; UPPER.r = m.r.u * 0.85;
           for (const c of caps) {
-            for (const mine of [fore, upper]) {
-              const x = overlap(mine, c);
-              x.depth -= 0.012; if (x.depth > 0) {
+            for (let w = 0; w < 2; w++) {
+              const x = overlapNow(w ? UPPER : FORE, c).depth - 0.012;
+              if (x > 0) {
                 // Back off along the line, or round the outside.
-                goal[0] = Math.max(goal[0], inn ? x.depth * 1.3 : 0);
-                if (!inn) { goal[1] = Math.max(goal[1], x.depth * 1.2); goal[2] = Math.max(goal[2], mine === fore ? x.depth * 0.4 : 0); }
+                g0 = Math.max(g0, inn ? x * 1.3 : 0);
+                if (!inn) { g1 = Math.max(g1, x * 1.2); g2 = Math.max(g2, w ? 0 : x * 0.4); }
               }
             }
           }
         }
-        const pu = goal.map((x, j) => Math.max(0, to(h.push[j], Math.min(x, 0.16), x > h.push[j].x ? 30 : 12)));
-        at = madd(madd(madd(at, fw, -pu[0]), lat, pu[1]), UP, pu[2]);
-        setArm(P, S, { at, q: h.q, pole: h.pole, soft: 0.05 });
+        const p0 = pushOf(h.push[0], g0), p1 = pushOf(h.push[1], g1), p2 = pushOf(h.push[2], g2);
+        at = madd(T_.madd(T_.madd(at, fw, -p0), lat, p1), UP, p2);
+        arm(P, S, at, h);
         // Roll the forearm gradually where the wrist would flip it.
-        const ax2 = norm(sub(P.p[S.hand], P.p[S.arm.b])), r0 = reject(qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = reject(qrot(P.q[S.arm.a], S.arm.H), ax2);
-        const raw = Math.atan2(dot(cross(r1, r0), ax2), dot(r1, r0));
+        const ax2 = T_.norm(T_.sub(P.p[S.hand], P.p[S.arm.b])), r0 = T_.reject(T_.qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = T_.reject(T_.qrot(P.q[S.arm.a], S.arm.H), ax2);
+        const raw = Math.atan2(dot(T_.cross(r1, r0), ax2), dot(r1, r0));
         if (!h.tw) h.tw = fol(raw);
         const aim = Math.abs(wrap(raw - h.tw.x)) > 1.6 ? h.tw.x : raw;
-        P.q[S.arm.b] = qm(qa(ax2, to(h.tw, clamp(aim, -1.1, 1.1), 18) - raw), P.q[S.arm.b]);
+        P.q[S.arm.b] = qm(T_.qa(ax2, to(h.tw, clamp(aim, -1.1, 1.1), 18) - raw), P.q[S.arm.b]);
         P.curl[i] = curl; P.grip[i] = at;
       }
     });
