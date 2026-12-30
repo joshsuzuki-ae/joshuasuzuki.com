@@ -20,6 +20,7 @@ import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
+import { foreseen, growOf, lockedOf, showOf, pass } from "./carry.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
 // Seconds after the snap at which the ball reaches the hands, is pulled
@@ -100,9 +101,10 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const it = { p: qb, uni: (mate && mate.uni) || theme.offense, cold: !!(mate && mate.cold), pose: { kind: "pocket" }, x: qb.x, y: qb.y, v: null, headless: true, fixed: true, hideBody: false, tall: 1e6, near: true };
     const man = { id: qb.id, build: b.name, sk: b.sk, splay: b.splay, it, intent, frame: { x: 0, y: 0, face: Math.PI / 2, k }, pose: R.pose, fk: R.fk, grip: createGrip(), tick: 0, cut: true, dt: 0, size: 0, layer: "eyes", eyes: true };
     stepGrip(man.grip, "eyes", 0, 1, 0, true);
+    const plain = BALL * (f.ballScale || scale) * 0.6 * eyesBall, grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
     return {
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
-      fake: fakeOf(s), mesh: meshed(s.drop || {}), el: -1, size: BALL * (f.ballScale || scale) * 0.6 * eyesBall,
+      fake: fakeOf(s), mesh: meshed(s.drop || {}), el: -1, plain, grown, size: plain * grown,
       face: 0, tilt: 0, tv: 0, seen: false, seat: null, steadyAt: 0,
       back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
     };
@@ -126,11 +128,13 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     return at;
   }
 
-  // A framed place in view space.
+  // A framed place in view space. On an upright phone the hands are held
+  // further off, smaller, and to the right of the thumb stick.
   function spot(V, a) {
-    const f = T.f, size = T.size / T.k;
-    const z = a[2] * f.L * (1 + 0.35 * Math.max(0, size / (0.29 * f.L) - 1)) * lerp(1, 0.92, V.tall);
-    return qv(V.turn, [-a[0] * V.wide * T.tv * z, (a[1] + V.lift * lerp(0.6, 1, smooth(-0.8, -0.92, a[1]))) * T.tv * z, z]);
+    const f = T.f, size = T.plain / T.k;
+    const z = a[2] * f.L * (1 + 0.35 * Math.max(0, size / (0.29 * f.L) - 1)) * lerp(1, 1.12, V.tall);
+    const x = a[0] * V.wide + V.aside * (1 - smooth(0.3, 0.8, Math.abs(a[0])));
+    return qv(V.turn, [-x * T.tv * z, (a[1] + V.lift * lerp(0.6, 1, smooth(-0.8, -0.92, a[1]))) * T.tv * z, z]);
   }
   const hold = (V, k, c = spot(V, k.at), turn = V.turn, open = 0) => keyHold(T.f, k, c, T.size / T.k, turn, open);
   function seated(V, h) {
@@ -159,8 +163,9 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         h = blend(first, hold(V, PULL, c), ease((el - H) / (TAKE.pull + 0.04 - H)));
         h = blend(h, hold(V, GATHER, c), ease((el - TAKE.pull + 0.06) / (TAKE.up - TAKE.pull + 0.06)));
       } else {
-        const O = OFFER[F.way || 1], wide = lerp(0.35, 1, Math.abs(Math.sin(T.face))) * lerp(1, 0.8, V.tall);
-        const o1 = [O.at[0] * wide, O.at[1], O.at[2]], o2 = [O.at[0] * wide * 0.94, O.at[1] + 0.05, O.at[2] + 0.06];
+        const O = OFFER[F.way || 1], stick = O.at[0] < 0 ? V.tall : 0;
+        const wide = lerp(0.35, 1, Math.abs(Math.sin(T.face))) * lerp(1, 0.8, V.tall) * lerp(1, 0.75, stick), y = O.at[1] + 0.12 * stick;
+        const o1 = [O.at[0] * wide, y, O.at[2]], o2 = [O.at[0] * wide * 0.94, y + 0.05, O.at[2] + 0.06];
         const top = F.go + F.reach, seatAt = Math.min(F.go, TAKE.pull);
         const K = [[H, meet], [seatAt, BELLY.at]];
         if (F.go - seatAt > 0.08) K.push([F.go, [BELLY.at[0] + (O.at[0] - BELLY.at[0]) * 0.1, BELLY.at[1], BELLY.at[2]]]);
@@ -235,20 +240,25 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const edge = pitch - Math.atan(tv), tall = smooth(0.95, 0.55, aspect);
     const turn = qm(qa(UP, wrap(T.face - yaw)), qa(LEFT, -T.tilt));
     const V = {
-      turn, up: qv(turn, UP), floor: [0, Math.cos(edge), -Math.sin(edge)], tall, lift: 0.19 * tall,
+      turn, up: qv(turn, UP), floor: [0, Math.cos(edge), -Math.sin(edge)], tall, lift: 0.19 * tall, aside: 0.12 * tall,
       wide: Math.min(1, (aspect / (16 / 9)) * lerp(1.3, 1, smooth(0.5, 1.7, aspect))),
       lean: wrap(Math.atan2(s.los - at[1], s.ballX - at[0]) - T.face),
     };
     if (T.lean === undefined) T.lean = V.lean;
     V.lean = T.lean;
 
-    if (holding) T.size = (info && info.ballSize) || BALL * (f.ballScale || f.scale || 1) * 0.6 * eyesBall;
+    // A carry that draws the ball larger or smaller than foreseen is met
+    // on the way over.
+    if (real && holding && info && info.ballSize) {
+      const want = (info.ballSize * growOf(real)) / T.plain;
+      T.size = T.plain * (Math.abs(want - T.grown) < 1e-6 ? want : lerp(T.grown, want, ease(T.g)));
+    }
     const size = T.size / T.k, F = T.fake;
     if (F) aim(F, d, s);
     const mine = authored(V, el, s);
 
     const man = T.man;
-    let frame, w = 0;
+    let frame, w = 0, shown = 0;
     if (!real) {
       frame = T.own; frame.x = at[0]; frame.y = at[1]; frame.face = yaw;
       pose(T.f, T.R, mine, spaceOf(frame, at, yaw), V.floor, { size });
@@ -296,7 +306,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const lift = Math.max(0, A[1] - G[1]) * ease(T.guard);
       if (T.u >= 1 && T.g >= 1 && lift <= 0) return end();
       // The nearer end of the ball, chosen once the turn begins.
-      if (T.flip === null && T.g > 0) T.flip = dot(mine.nose, goal.nose) < 0;
+      if (T.flip === null && T.g > 0) T.flip = !lockedOf(real) && dot(mine.nose, goal.nose) < 0;
       const from = T.flip ? flip(mine) : mine;
       let roll = rollOf(from, goal), spin = rollOf(from, goal, sideOf(from), sideOf(goal));
       if (T.flip !== null) { T.roll = roll = unwind(roll, T.roll); T.spin = spin = unwind(spin, T.spin); }
@@ -313,10 +323,14 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const grip = Object.assign(T.grip, real.grip);
       grip.on = el < TAKE.hit ? smooth(TAKE.hit - 0.04, TAKE.hit + 0.03, el) : holding ? Math.max(real.grip.on, 1 - g) : real.grip.on;
       Object.assign(man, real, { pose: T.R.pose, fk: T.R.fk, grip, intent: g < 0.5 ? T.intent : real.intent });
+      pass(man, grip, real, g, holding);
+      shown = showOf(real) * g;
     }
-    man.frame = frame; man.size = T.size;
+    // anim/ball.js may grow the ball by what the grip tells it.
+    man.frame = frame; man.size = T.size / growOf(man);
     man.cut = tick === 0 || !T.out; man.tick = ++tick; man.dt = dt;
-    const rep = reportOf(T.R, frame, T.size, info || { chest: [qb.x, qb.y, 1.3], eye: at });
+    const rep = reportOf(T.R, frame, man.size, info || { chest: [qb.x, qb.y, 1.3], eye: at });
+    if (shown) rep.ballPose.lace = air.turn(rep.ballPose.lace, rep.ballPose.nose, shown);
     const take = T;
     // Where the hands will be when the ball gets there.
     let meet = null;
@@ -362,7 +376,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const w = 0.5 * ease(k) + 0.5 * (1 - (1 - k) ** 2);
       o.snapping = true; o.vel = mul(sub(path(t1), path(t0)), 1 / Math.max(1e-6, t1 - t0));
       o.eyes = ease(k * 1.4); o.grip = smooth(0.8, 1, k); o.hands = rep.hands;
-      return { stage: "snap", out: { at: path(el), pose: air.blendPose(L.pose, air.pose(rep.ballPose.nose, rep.ballPose.lace), w), size: L.size * Math.pow(rep.ballSize / L.size, ease(k / 0.7)) } };
+      return { stage: "snap", out: { at: path(el), pose: air.blendPose(L.pose, air.pose(rep.ballPose.nose, rep.ballPose.lace), w), size: L.size * Math.pow(take.size / L.size, ease(k / 0.7)) } };
     }
     // Taken straight into the hands; from then on it is held as ever.
     return last && last.stage === "snap" ? hands.hold(c, `hold:${c.who}`, () => ({ take: null, entry: null })) : null;

@@ -79,9 +79,9 @@ function camera([date, book] = DROP, { aspect = 16 / 9, fov = 0, yaw = 0, pitch 
     const body = shown.men.find((m) => m.id === id) || null;
     const see = (v) => M.seen.inView(view, v);
     const rb = s.byRole.rb && d.list.find((it) => it.p.id === s.byRole.rb.id);
-    const q = { t, pre, back: rb ? rb.x - s.qb.x : 0, hidden: c.hidden, o, d, shown, real: keepOf(real), man, ball: ball && { ...ball, at: ball.at.slice() }, view, see, v: ball && see(ball.at),
+    const q = { t, pre, back: rb ? rb.x - s.qb.x : 0, hidden: c.hidden, o, d, shown, real: keepOf(real), man, ball: ball && { ...ball, at: ball.at.slice(), pose: { nose: ball.pose.nose.slice(), lace: ball.pose.lace.slice() } }, view, see, v: ball && see(ball.at),
       body, info: keepOf(shown.info.get(id)), same: shown === d, inCore: d.info.has(id) || d.men.some((m) => m.id === id),
-      trunk: o ? TRUNK.map((k) => see(joint(body, k))) : [], grip: body ? body.grip.on : 0 };
+      trunk: o ? TRUNK.map((k) => see(joint(body, k))) : [], grip: body ? body.grip.on : 0, told: body ? body.grip.eyes : null };
     if (!pre) c.frames.push(q);
     return (c.last = q);
   };
@@ -179,7 +179,35 @@ test("whatever hold the eyes layer makes is the one taken over", () => {
   assert.ok(jump(held(c)) < 0.12, `jumped ${jump(held(c))}`);
   // A larger ball in the eyes.
   const big = camera(DROP, { opts: { eyes: { ball: 1.05 } } }).run(1.3);
-  assert.ok(handed(big) > 0 && Math.abs(big.at(0.3).ball.size - big.at(1.2).real.ballSize) < 1e-6);
+  assert.ok(handed(big) > 0 && Math.abs(big.at(0.3).ball.size - big.at(1.2).ball.size) < 1e-6);
+});
+
+test("a carry that sizes the ball itself and fixes its leading end is met smoothly", () => {
+  const shape = (d, id) => {
+    const m = d.men.find((o) => o.id === id);
+    if (!m || !d.info.get(id).ballPose) return d;
+    const pose = M.sk.copy(M.sk.newPose(m.sk), m.pose), fk = M.sk.makeFK();
+    M.sk.fkOf(m.sk, pose, fk);
+    // Nose up, against the stand-in's own way of holding it.
+    const sq = M.sk.Q(fk, M.sk.B.socket_ball);
+    if (M.vec.qv(sq, [0, 0, 1])[1] < 0) M.grip.setSocket(m.sk, pose, fk, M.sk.P(fk, M.sk.B.socket_ball), M.vec.qm(sq, M.vec.qa([1, 0, 0], Math.PI)), 1);
+    const eyes = { on: [0, 1], fit: [{}, {}], grow: 1, show: 0.3, locked: true };
+    const alt = { ...m, pose, fk, grip: { ...m.grip, eyes } }, info = new Map(d.info);
+    info.set(id, M.rig.reportOf({ sk: m.sk, fk }, m.frame, d.info.get(id).ballSize * 1.2, d.info.get(id)));
+    return { ...d, men: d.men.map((o) => (o === m ? alt : o)), info };
+  };
+  const c = camera(DROP, { shape }).run(1.4), end = handed(c);
+  assert.ok(end > 0);
+  const run = held(c);
+  for (let i = 1; i < run.length; i++) {
+    assert.ok(Math.abs(run[i].ball.size / run[i - 1].ball.size - 1) < 0.03, `size jumped at ${run[i].t}`);
+    assert.ok(dot(run[i].ball.pose.nose, run[i - 1].ball.pose.nose) > 0.8, `turned over at ${run[i].t}`);
+  }
+  const a = c.frames[end - 1];
+  assert.ok(dot(a.info.ballPose.nose, a.real.ballPose.nose) > 0.99, "the same end leads");
+  const first = c.frames.find((q) => q.o && q.man);
+  assert.ok(first.told.on[0] > 0.9 && first.told.fit[0] === null, "both hands still hold");
+  assert.equal(first.man.grip.eyes.on[0], 0);
 });
 
 test("a play fake holds the ball out to the back and brings it home", () => {
