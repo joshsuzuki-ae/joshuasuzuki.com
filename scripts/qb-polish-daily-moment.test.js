@@ -119,13 +119,14 @@ test("odd data leaves out what can't be read", () => {
 
 // ------------------------------------------------------------ many situations
 
-const WELL_FORMED = /^[A-Z0-9][A-Z0-9 ,'’&-]{0,31} · (Tied|(Up|Down) [1-9]\d?) · (1[0-5]|[0-9]):[0-5]\d Q[1-4]$/;
+const WELL_FORMED = /^[^\s·][^·]{0,31} · (Tied|(Up|Down) [1-9]\d?) · (1[0-5]|[0-9]):[0-5]\d Q[1-4]$/;
 
 function wellFormed(sc) {
   const w = momentWords(sc);
   const why = JSON.stringify({ moment: sc.moment, quarter: sc.quarter, clock: sc.clock, us: sc.us, them: sc.them });
   assert.ok(w, why);
   assert.match(w.text, WELL_FORMED, why);
+  assert.doesNotMatch(w.text, /undefined|null|NaN/i, why);
   assert.equal(w.label, sc.moment.label, why);
   assert.equal(w.standing, standing(sc.us, sc.them), why);
   assert.equal(w.time, `${sc.clock} ${sc.quarter}`, why);

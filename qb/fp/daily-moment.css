@@ -143,6 +143,7 @@
   color: var(--ds-accent);
   font: 700 var(--pz-xs) / 1.1 var(--disp);
   letter-spacing: 0.07em;
+  white-space: normal;
   text-transform: uppercase;
 }
 
