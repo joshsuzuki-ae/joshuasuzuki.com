@@ -22,6 +22,8 @@ uniform vec3 uAmb;     // and off one lit by everything else
 uniform vec3 uBody;
 uniform vec3 uPale;
 uniform vec4 uSmear;   // x: opacity, y: pale streaks, z: falloff along, w: fade in at the head
+uniform vec4 uCore;    // rgb: radiance of the core a small ball's trail leans to, w: how far
+uniform float uSoft;   // 0..1 how far the edges melt away
 varying vec2 vUv;
 varying vec3 vAcross;
 varying vec3 vW;
@@ -38,7 +40,9 @@ void main() {
   float streak = 0.5 + 0.5 * sin(c * 7.0 + 1.3) * sin(c * 3.1 - 0.4);
   float pale = uSmear.y * (0.3 + 0.7 * smoothstep(0.45, 1.0, streak)) * (1.0 - 0.7 * abs(c));
   vec3 col = mix(uBody, uPale, pale) * lit;
+  col = mix(col, uCore.rgb * (0.9 + 0.2 * streak), uCore.w * (1.0 - 0.7 * smoothstep(0.3, 1.0, abs(c))));
   float edge = 1.0 - smoothstep(mix(0.0, 0.4, u), 1.0, abs(c));
+  edge = mix(edge, exp(-4.0 * c * c) * (1.0 - smoothstep(0.7, 1.0, abs(c))), uSoft);
   float along = pow(u, uSmear.z) * (1.0 - smoothstep(1.0 - uSmear.w, 1.0, u));
   float a = uSmear.x * edge * along * (0.85 + 0.15 * streak);
   gl_FragColor = vec4(gxAir(gxVision(col, vW), vW), a);
@@ -57,7 +61,7 @@ export function shareOfView(camera, size, away) {
   return (size * (camera.zoom || 1)) / (2 * Math.max(away, 1e-3) * Math.tan(((camera.fov || 45) * Math.PI) / 360));
 }
 
-export function createSmear(THREE, light, { name, segments = 16, key, amb, body, pale, falloff = 1.8, head = 0.1, streaks = 0.2, renderOrder = 6 }) {
+export function createSmear(THREE, light, { name, segments = 16, key, amb, body, pale, falloff = 1.8, head = 0.1, streaks = 0.2, core = [0, 0, 0], renderOrder = 6 }) {
   const n = segments + 1;
   const pos = new Float32Array(n * 6), across = new Float32Array(n * 6), uv = [], idx = [];
   for (let i = 0; i < n; i++) {
@@ -80,6 +84,8 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
     uBody: { value: new THREE.Vector3(...body) },
     uPale: { value: new THREE.Vector3(...pale) },
     uSmear: { value: new THREE.Vector4(0, streaks, falloff, head) },
+    uCore: { value: new THREE.Vector4(core[0], core[1], core[2], 0) },
+    uSoft: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms: U, vertexShader: VERT, fragmentShader: frag(shared ? light.glsl : PLAIN),
@@ -99,7 +105,11 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
     mesh,
     // width: full width at the head, in ball lengths. tail: share of it left at the far end.
     // paleFar: share of pale streaks kept when the ball is small.
-    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3, paleFar = 1 }) {
+    // coreFar: how far a small ball's trail leans to its core color.
+    // soft: [far, close] how far the edges melt away.
+    // reach: share of the length kept when the ball is large on screen.
+    // fade: [from, over] share of the view's height across which it turns close.
+    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3, paleFar = 1, coreFar = 0, soft = null, reach = 1, fade = [0.04, 0.1] }) {
       mesh.visible = false;
       if (!camera || !at || !(alpha > 0.003)) return false;
       for (let i = 0; i < n; i++) { const p = at(i / segments); pts[i][0] = p[0]; pts[i][1] = p[1]; pts[i][2] = p[2]; }
@@ -111,10 +121,12 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       const c = dot(dir, unit(view));
       // Seen end on a ribbon is only a smudge beside the ball.
       const sideOn = smooth((Math.sqrt(Math.max(0, 1 - c * c)) - 0.15) / 0.35);
-      const big = smooth((shareOfView(camera, size, away) - 0.04) / 0.1);
+      const big = smooth((shareOfView(camera, size, away) - fade[0]) / fade[1]);
       const near = 1 - (1 - close) * big;
       const a = clamp(alpha * sideOn * near);
       if (a <= 0.003) return false;
+      const keep = 1 - (1 - reach) * big;
+      if (keep < 0.999) for (let i = 0; i < segments; i++) { const p = at(1 - keep * (1 - i / segments)); pts[i][0] = p[0]; pts[i][1] = p[1]; pts[i][2] = p[2]; }
       let last = null;
       for (let i = 0; i < n; i++) {
         const d = unit(sub(pts[Math.min(segments, i + 1)], pts[Math.max(0, i - 1)]), dir);
@@ -135,7 +147,9 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       U.uBody.value.set(body[0] * tintC.r, body[1] * tintC.g, body[2] * tintC.b);
       U.uPale.value.set(pale[0] * tintC.r, pale[1] * tintC.g, pale[2] * tintC.b);
       U.uSmear.value.x = a;
-      U.uSmear.value.y = streaks * (paleFar + (1 - paleFar) * big);
+      U.uSmear.value.y = Math.min(1, streaks * (paleFar + (1 - paleFar) * big));
+      U.uCore.value.set(core[0] * tintC.r, core[1] * tintC.g, core[2] * tintC.b, coreFar * (1 - big));
+      U.uSoft.value = soft ? soft[0] + (soft[1] - soft[0]) * big : 0;
       mesh.visible = true;
       return true;
     },

@@ -29,9 +29,10 @@ const bundledContact = () => import("./bundled.js").then((m) => m.loadContact())
 // to createCore().
 export async function loadPlayers(standIn, opts = {}) {
   if (standIn) return old.loadPlayers(true);
+  loadAnimBall();
   const bundled = opts.contact === undefined || opts.contact === true;
-  const [model, clips, lib, data, pairs, ball] = await Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null, loadAnimBall()]);
-  return { model, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs, ball } };
+  const [model, clips, lib, data, pairs] = await Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null]);
+  return { model, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs } };
 }
 
 function plates(light, theme, aniso) {
@@ -72,7 +73,7 @@ export function createPlayers(args) {
   let slot = null;
   try { const c = contact === undefined || contact === true ? A.pairs : contact; slot = (typeof c === "function" ? c() : c) || null; } catch (err) { noContact(err); }
   const core = createCore({ ...opts, clips: loaded.clips, theme, builds: A.builds, contact: slot });
-  const ball = createAnimBall(THREE, { light, aniso, core, data: A.ball });
+  const ball = createAnimBall(THREE, { light, aniso, core });
   const gm = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide, emissive: "#556070" });
   const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: gm, skin: gm, shoe: gm } });
   ghosts.group.traverse((o) => o.isInstancedMesh && o.setColorAt(0, new THREE.Color("#fff")));

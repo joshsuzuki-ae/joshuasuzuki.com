@@ -217,3 +217,34 @@ test("palms on the ball shade it; palms off it are ignored", async () => {
   assert.equal(H[0].w, 0);
   L.dispose();
 });
+
+test("far off, marks keep their light in dim looks and the trail pales; up close the trail thins", async () => {
+  const { look, flight, THREE, weather } = await mods;
+  const make = (k, wx) => {
+    const light = stub(THREE, { look: { exposure: 0.8 } });
+    light.U.uSunCol.value.multiplyScalar(k); light.U.uSkyAvg.value.multiplyScalar(k);
+    const L = look.createBallLook(THREE, { light, wx });
+    return { L, u: light.made[0].o.uniforms, trail: L.group.getObjectByName("football-trail") };
+  };
+  const clear = make(1), dim = make(0.5);
+  assert.deepEqual(clear.u.uFbGlow.value.toArray(), clear.u.uFbLevel.value.toArray());
+  const held = dim.u.uFbGlow.value.x / dim.u.uFbLevel.value.x;
+  assert.ok(held > 1.2 && held <= 1.6, `dim looks hold up (${held})`);
+
+  const pose = flight.pose([1, 0, 0], [0, 0, 1]);
+  const drawn = (b, away) => {
+    const camera = camAt(THREE, 0, -away, 3);
+    b.L.show({ at: [0, 0, 3], pose, size: 0.4, smear: 0.2, vel: [22, 0, 0], camera, pxH: 1080, far: 1 });
+    assert.ok(b.L.trail({ at: (k) => [-2 * (1 - k), 0, 3], size: 0.4, camera, strength: 1 }));
+    const U = b.trail.material.uniforms;
+    return { core: U.uCore.value.w, glow: U.uCore.value.y, alpha: U.uSmear.value.x, soft: U.uSoft.value, span: -b.trail.geometry.attributes.position.array[0] };
+  };
+  const far = drawn(clear, 20), near = drawn(clear, 2);
+  assert.ok(far.core > 0.5 && near.core === 0);
+  assert.ok(near.alpha < far.alpha / 2 && near.soft > far.soft && near.span < far.span);
+
+  const snow = make(1, weather.createWeatherInputs({ active: true, relit: true, snow: 1, ball: 1.3 }));
+  assert.ok(drawn(snow, 20).glow < far.glow / 3, "a dark trail over snow");
+  assert.ok(snow.u.uFbLook.value.z < clear.u.uFbLook.value.z);
+  for (const b of [clear, dim, snow]) b.L.dispose();
+});

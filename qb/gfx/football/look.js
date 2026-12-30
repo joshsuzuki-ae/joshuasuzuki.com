@@ -32,7 +32,12 @@ function lightAround(light, wx) {
   const k = rig ? role(rig.floods) : num(wx.onPlayers, 1);
   for (const b of banks) if (b && b.color) for (let i = 0; i < 3; i++) amb[i] += (num(b.color[i]) / Math.PI) * 0.3 * k;
   const level = amb.map((v, i) => v + key[i] * 0.4);
-  return { key, amb, level };
+  // What white marks and the rim take far off: this light, held up toward
+  // a clear day's in dim looks once exposure is counted.
+  const exposure = clamp(num(light.look && light.look.exposure, 0.74), 0.3, 2);
+  const seen = ((level[0] + level[1] + level[2]) / 3) * exposure;
+  const hold = clamp(Math.pow(0.8 / Math.max(seen, 1e-3), 0.7), 1, 1.6);
+  return { key, amb, level, glow: level.map((v) => v * hold), exposure };
 }
 
 function texture(THREE, data, w, h, wrapT, aniso) {
@@ -109,6 +114,8 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
   grain.name = "football-grain"; hide.name = "football-hide";
   const L = lightAround(light, wx);
   const glow = num(wx.ball, 1), snow = num(wx.snow), night = num(wx.night), wet = num(wx.wet);
+  // Over snow the ball reads by being dark.
+  const snowy = snow > 0, daySnow = snowy && night < 0.5;
 
   const U = {
     tFbGrain: { value: grain },
@@ -117,7 +124,9 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     uFbHold: { value: new THREE.Vector4() },
     uFbMark: { value: new THREE.Vector4(stripes === true ? 1 : 0, 0, 0, 0.3) },
     uFbLevel: { value: new THREE.Vector3(...L.level) },
-    uFbLook: { value: new THREE.Vector4(glow, snow > 0 && night < 0.5 ? 0.5 : 0.78, snow > 0 && night < 0.5 ? 0.1 : 0.32, num(wx.overcast)) },
+    uFbLook: { value: new THREE.Vector4(glow, daySnow ? 0.5 : snowy ? 0.6 : 0.78, daySnow ? 0.16 : snowy ? 0.42 : 0.52, num(wx.overcast)) },
+    uFbFar: { value: new THREE.Vector4(...(daySnow ? [0.95, 0.24, 0.012, 0.3] : snowy ? [0.82, 0.22, 0.012, 0.35] : [1, 0.3, 0.018, 0.3])) },
+    uFbGlow: { value: new THREE.Vector3(...L.glow) },
     uFbHand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
   };
   const rig = rigOf(light);
@@ -151,7 +160,17 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
   const warm = [0.28, 0.095, 0.04].map((v) => v * (wet > 0 ? 0.9 : 1));
   const pale = [0.7, 0.62, 0.52];
   const glowOn = L.amb.map((v, i) => v + L.level[i] * (0.4 + 0.25 * num(wx.overcast) - 0.05 * night) * glow);
-  const trail = createSmear(THREE, light, { name: "football-trail", key: L.key, amb: glowOn, body: warm, pale, streaks: 0.28, falloff: 1.7, head: 0.06 });
+  // Far off it takes a pale core that shows over turf, red walls and grey
+  // stands alike, strongest in grey rain. Over snow by day it stays the
+  // color of leather.
+  const grey = wet > 0 && night < 0.5;
+  const seen = ((L.glow[0] + L.glow[1] + L.glow[2]) / 3) * L.exposure;
+  const even = grey ? 1.1 : clamp(0.72 / Math.max(seen, 1e-3), 0.75, 1);
+  const core = (daySnow ? [0.2, 0.08, 0.04] : [1.05, 0.92, 0.78].map((v) => v * even)).map((v, i) => v * L.glow[i]);
+  const trail = createSmear(THREE, light, { name: "football-trail", key: L.key, amb: glowOn, body: warm, pale, core, streaks: 0.28, falloff: 1.8, head: 0.06 });
+  // Up close it thins to a short, soft wisp.
+  const strengthK = grey ? 0.76 : 0.64;
+  const TRAIL = { close: 0.2 / strengthK, width: 0.68, tail: 0.3, paleFar: 1.3, coreFar: daySnow ? 0.5 : snowy ? 0.6 : grey ? 0.85 : 0.65, soft: [0.5, 1], reach: 0.6, fade: [0.035, 0.09] };
   const blur = createSmear(THREE, light, { name: "football-blur", segments: 6, key: L.key, amb: lift, body, pale, streaks: 0.15, falloff: 1.2, head: 0.15, renderOrder: 5 });
 
   const group = new THREE.Group();
@@ -273,7 +292,7 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     // Called after show(), only while a trail is wanted.
     // at(k): point from the far end (0) to the ball (1). strength 0..1.
     trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff }) {
-      const on = trail.show({ at, size, camera, alpha: 0.72 * clamp(num(strength, 1)), tint, close: 0.62, paleFar: 1.3, tail: 0.35 });
+      const on = trail.show({ ...TRAIL, at, size, camera, alpha: strengthK * clamp(num(strength, 1)), tint });
       if (on) blur.hide();
       return on;
     },

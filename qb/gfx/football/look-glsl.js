@@ -36,8 +36,11 @@ export const V_MAIN = /* glsl */ `
 vFbP = position; vFbA = aSkin; vFbC = aCord;
 vFbX = normalize((modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
 vFbY = normalize((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-if (uFbSpin.y > 0.0 && aSkin.z > 0.5) {
-  transformed += aFold * uFbSpin.y;
+// A ball a dozen pixels long fills out a little, so its outline holds.
+float swell = 0.014 * uFbHold.w * (1.0 - smoothstep(0.015, 0.05, uFbMark.w));
+if (swell > 0.0 || (uFbSpin.y > 0.0 && aSkin.z > 0.5)) {
+  transformed += normal * swell;
+  if (aSkin.z > 0.5) transformed += aFold * uFbSpin.y;
   mvPosition = modelViewMatrix * vec4(transformed, 1.0);
   gl_Position = projectionMatrix * mvPosition;
 }
@@ -48,6 +51,8 @@ uniform sampler2D tFbGrain;
 uniform sampler2D tFbHide;
 uniform vec3 uFbLevel;  // radiance a white matte face returns in this light, on average
 uniform vec4 uFbLook;   // x: scale of the readability glow, y: body lift, z: rim, w: overcast
+uniform vec4 uFbFar;    // x: depth of the leather far off, y: light in the white marks, z: extra stripe width, w: shade under the ball
+uniform vec3 uFbGlow;   // the light white marks and the rim take far off, never far below a clear day's
 uniform vec4 uFbHand[2]; // hands on the ball, in its own frame; w: strength
 
 float fbRough = 0.6, fbCav = 1.0, fbOcc = 1.0, fbSpec = 1.0, fbSheen = 1.0, fbWhite = 0.0, fbWetK = 0.0, fbFilm = 1.0;
@@ -99,8 +104,8 @@ export const COLOR = /* glsl */ `
   float fa = max(abs(gx.x) + abs(gy.x), 2e-4), fb = max(abs(gx.y) + abs(gy.y), 2e-4) + uFbMark.y;
   float spin = uFbSpin.x;
   float help = uFbSpin.z, cue = uFbHold.w;
-  // Up close a slightly shorter shutter keeps the laces readable.
-  float wa = fa / max(r, 0.02) + spin * mix(0.85, 1.1, cue);   // window round the axis, radians
+  // A shorter shutter than the full arc keeps laces and stripes readable.
+  float wa = fa / max(r, 0.02) + spin * mix(0.85, 0.6, cue);   // window round the axis, radians
   float ws = wa * r;                     // and on the skin
   float ay = abs(P.y);
 
@@ -280,9 +285,9 @@ export const COLOR = /* glsl */ `
 
     // Stripes over the two panels beside the laces.
     if (uFbMark.x > 0.0) {
-      float wide = 0.027 + 0.012 * cue;
+      float wide = 0.027 + uFbFar.z * cue;
       float ragged = (hide.a - 0.5) * 0.004 * (1.0 - cue);
-      float band = fbBox(ay + ragged, 0.29 - wide, 0.29 + wide, fb + 0.0012);
+      float band = fbBox(ay + ragged, 0.29 - wide, 0.29 + wide, fb * (1.0 - 0.3 * cue) + 0.0012);
       float around = fbSoft(ang, -FB_Q + 0.03, FB_Q - 0.03, wa);
       float paint = band * around * uFbMark.x;
       // Paint sits on the crowns and has rubbed thin in places.
@@ -299,11 +304,13 @@ export const COLOR = /* glsl */ `
   // Grey skies wash leather out; hold its warmth under cloud.
   alb = mix(alb, alb * vec3(1.12, 1.02, 0.8), uFbLook.w * (1.0 - fbWhite));
 
-  // Far off, richer leather and a broader light side so the turn reads.
+  // Far off, richer leather and a broader light side so the turn reads,
+  // and white marks that keep their strength when a pixel half covers them.
   if (help > 0.0 || cue > 0.0) {
     float side = fbBox(ang, -1.35, 1.35, max(wa, 0.9));
-    vec3 rich = ${v3(HIDE_FAR)} * mix(1.0, mix(0.72, 1.22, side), cue);
-    alb = mix(alb, mix(rich, ${v3(LACE_COLOR)} * 1.4, fbWhite), help * 0.8);
+    vec3 rich = ${v3(HIDE_FAR)} * mix(1.0, mix(0.62, 1.1, side) * uFbFar.x, cue);
+    fbWhite = min(fbWhite * (1.0 + 0.4 * cue), 1.0);
+    alb = mix(alb, mix(rich, ${v3(LACE_COLOR)} * 1.4, fbWhite), help * mix(0.8, 1.0, cue));
   }
 
   // Soil and grass.
@@ -315,6 +322,8 @@ export const COLOR = /* glsl */ `
 #ifdef WX_SNOW
     float crumb = texture(tFbGrain, fbG * 0.7).w;
     float packed = smoothstep(0.35, 0.9, soil * 0.75 + (hide.a - 0.5) * 1.4 + (crumb - 0.47) * 1.6 * seen) * smoothstep(0.0, 0.6, soil);
+    // Snow clings where the ball struck and on top; little stays underneath.
+    packed *= 0.35 + 0.65 * smoothstep(-0.7, 0.1, inverseTransformDirection(normalize(vNormal), viewMatrix).z);
     alb = mix(alb, WX_SNOW_COLOR * 0.8, packed * 0.5);
     fbRough = mix(fbRough, 0.7, packed);
 #elif defined(WX_WET)
@@ -336,9 +345,9 @@ export const COLOR = /* glsl */ `
     // Soaked leather goes dark and deep; water stands in the creases.
     float wet = wxWet * (0.85 + 0.15 * hide.r);
     fbWetK = wet * fbFilm * (1.0 - 0.5 * fbWhite);
-    vec3 soaked = alb * vec3(0.86, 0.7, 0.55);
+    vec3 soaked = alb * vec3(0.9, 0.76, 0.62);
     alb = mix(alb, soaked, wet * (1.0 - fbWhite) * mix(1.0, 0.6, help));
-    alb *= 1.0 - 0.15 * wet * fbWhite;
+    alb *= 1.0 - 0.15 * wet * fbWhite * (1.0 - help);
     float bead = smoothstep(0.62, 0.8, hide.a) * seen;
     fbFilm = 0.7 + 0.6 * mix(hide.a, 0.4 + 0.6 * gtop, seen * 0.6);
     fbRough = mix(fbRough, mix(0.2, 0.3, gtop) - 0.06 * bead + 0.15 * fbWhite, wet * fbWetK);
@@ -445,22 +454,29 @@ export const LIGHT = /* glsl */ `
     float F = 0.06 + 0.7 * e2 * e2 * e2;
     float sky = smoothstep(0.3, 0.9, R.z);
     vec3 env = wxReflect(vGxW, R, 0.12) * (0.12 + 1.6 * sky * sky);
-    reflectedLight.indirectSpecular += env * F * fbFilm * fbWetK * fbOcc * fbCav * mix(1.0, 0.5, help);
+    reflectedLight.indirectSpecular += env * F * fbFilm * fbWetK * fbOcc * fbCav * mix(1.0, 0.2, help);
   }
 #endif
   if (help > 0.0) {
-    // Readability: lift the body toward a steady level for this light,
-    // keeping its roundness, and trace its edge.
+    // Readability over any background comes from contrast inside the ball:
+    // deep leather, bright marks and a light upper edge. The body is lifted
+    // toward a steady level for this light, keeping its roundness.
     float k = help * uFbLook.x;
+    float hideK = help * (1.0 - fbWhite);
     float form = 0.35 + 0.95 * up * up + 0.15 * nv0;
     vec3 body = alb * uFbLevel * form;
     vec3 now = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
-    reflectedLight.indirectDiffuse += max(body * uFbLook.y * k - now * 0.8, vec3(0.0)) * help;
+    reflectedLight.indirectDiffuse += max(body * uFbLook.y * mix(0.8, 1.0, fbWhite) * k - now * 0.8, vec3(0.0)) * help;
+    // Shade under the ball, and less of the sky's sheen washing it grey.
+    float under = 1.0 - uFbFar.w * hideK * (1.0 - up);
+    reflectedLight.directDiffuse *= under;
+    reflectedLight.indirectDiffuse *= under;
+    reflectedLight.indirectSpecular *= 1.0 - 0.4 * hideK;
     // Laces and stripes keep their light on the shaded side.
-    reflectedLight.indirectDiffuse += alb * uFbLevel * 0.12 * fbWhite * help * min(k, 1.4);
-    float rim = pow(1.0 - nv0, 2.5);
-    vec3 rimC = mix(uFbLevel, vec3(dot(uFbLevel, vec3(0.333))), 0.5) * vec3(1.0, 0.86, 0.72);
-    reflectedLight.indirectSpecular += rimC * rim * (0.35 + 0.65 * up) * uFbLook.z * k;
+    reflectedLight.indirectDiffuse += alb * uFbGlow * uFbFar.y * fbWhite * help * min(k, 1.4);
+    float rim = pow(1.0 - nv0, 3.0);
+    vec3 rimC = mix(uFbGlow, vec3(dot(uFbGlow, vec3(0.333))), 0.5) * vec3(1.0, 0.86, 0.72);
+    reflectedLight.indirectSpecular += rimC * rim * (0.15 + 0.85 * up) * uFbLook.z * k;
   }
 }
 `;
