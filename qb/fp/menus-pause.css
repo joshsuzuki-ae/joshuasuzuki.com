@@ -222,8 +222,10 @@
 /* ------------------------------------------------------------ narrow desktops */
 @media (min-width: 701px) and (max-width: 1100px) and (min-height: 521px) {
   .qm .qm-pause .qm-pause-body { grid-template-columns: 250px minmax(0, 1fr); }
-  .qm .qm-pause .pz-acts .pz-act-words { flex-direction: column; align-items: flex-start; gap: 3px; }
-  .qm .qm-pause .pz-acts .pz-act small { margin: 0; max-width: 100%; }
+  .qm .qm-pause .pz-act-words { flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; }
+  .qm .qm-pause .pz-act small { margin: 0; max-width: 100%; }
+  .qm .qm-pause .pz-call:not(.pz-call-bare) { grid-template-columns: 200px minmax(0, 1fr); }
+  .qm .qm-pause .pz-book-head { grid-template-columns: minmax(0, 1fr) 160px; }
   .qm .qm-pause .pz-cols, .qm .qm-pause .pz-status, .qm .qm-pause .pz-final { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
   .qm .qm-pause .pz-snap-wide:has(.pz-call) { display: flex; }
   .qm .qm-pause .pz-snap-wide .pz-call { padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--ds-border); }
