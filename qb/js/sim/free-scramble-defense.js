@@ -281,7 +281,7 @@ export const DEFEND = {
   // late off its routes, pursuers take flat angles and tacklers tend to
   // miss. Never on a boot, a screen or a sneak. Every other run is fitted
   // tighter, so the ordinary gain holds.
-  bust: 0.06, // chance a run is one of these
+  bust: 0.07, // chance a run is one of these
   bustRead: 2, // extra seconds before coverage comes
   bustPace: 0.9, // share of their pace pursuers have
   bustLead: 0.5, // share of the lead they take
