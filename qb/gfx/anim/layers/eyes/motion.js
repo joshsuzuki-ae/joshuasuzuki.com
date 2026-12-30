@@ -337,7 +337,7 @@ export function pushing(K, kind, from, since, shift, o) {
       set(H.pole, mixDir(H.pole, REST.pole[i], back));
     }
   }
-  set(o.body, mix(mix(from.body, [0, from.body[1], T.reach], k), [0, 0, 0], back));
+  set(o.body, mix(from.body, [0, 0, 0], back));
   o.twist = lerp(from.twist, 0, back); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, back);
   return o;
 }

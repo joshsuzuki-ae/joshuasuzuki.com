@@ -281,7 +281,7 @@ export default function create() {
           S.push = mode === "flip" ? 1 : 0;
           S.aim = mode === "flip" ? aimAcross(b) : 0;
         }
-        off = mode === "flip" ? 0.5 * (S.aim || aimAcross(b)) : 0.85 * S.side * Math.max(0.5, S.ride);
+        off = mode === "flip" ? 0.5 * (S.aim || aimAcross(b)) : 0.7 * S.side * Math.max(0.5, S.ride);
         swung = true;
       }
       if (since < pushLength(mode) + 0.3) {
@@ -315,6 +315,8 @@ export default function create() {
     lay.floor = K.floor;
     // A guessed camera may sit a little lower than the eye.
     lay.pad = V.seen ? 0.2 : 0.45;
+    // Hands reaching out after a ball draw the pads toward the picture.
+    if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
     return on;
