@@ -312,6 +312,8 @@ export const situationCards = () => ALL.map((s) => situationCard(s.id));
 
 // The score it takes to make up `short` points.
 const scoresFor = (short) => (short > 16 ? "Three scores" : short > 8 ? "Two scores" : short === 8 ? "Touchdown and two" : short > 3 ? "Touchdown" : "Field goal");
+// The same where no two-point try is offered and a touchdown is worth 7.
+const scoresIn = (goal, short) => (goal.tryChoice ? scoresFor(short) : short > 14 ? "Three scores" : short > 7 ? "Two scores" : scoresFor(short));
 
 // What a situation asks for with the score as it stands, reckoned as the
 // card in play reckons it (needNow in ui/situations-ui.js). Off a try it
@@ -341,13 +343,13 @@ export function needLive(sit, s, goingForTwo = false) {
   }
   if (goal.kind === "score_half") {
     const short = Math.max(goal.targetPoints ?? 3, s.them - sit.start.them) - (s.us - sit.start.us);
-    return short <= 0 ? "No more points" : `${scoresFor(short)} before the half`;
+    return short <= 0 ? "No more points" : `${scoresIn(goal, short)} before the half`;
   }
   if (s.quarter === 2 && regime.mode === "hurry") return regime.need === "fg" ? "Field goal before the half" : "Touchdown before the half";
   if (margin > 0) return regime.mode === "run-out" ? "Run out the clock" : `Hold the ${margin}-point lead`;
   if (goal.kind === "win" || goal.kind === "hold_lead") {
     const short = 1 - margin;
-    return short > 8 ? scoresFor(short) : `${scoresFor(short)} to win`;
+    return short > (goal.tryChoice ? 8 : 7) ? scoresIn(goal, short) : `${scoresIn(goal, short)} to win`;
   }
   if (margin < -16) return "Three scores";
   if (margin < -8) return "Two scores";
