@@ -19,7 +19,7 @@ export function createTurnSetting({ calm = null, asked = null } = {}) {
     default: calm && calm.matches ? "off" : "full",
     follows: true,
     hint: "How far your head turns away on a play fake.",
-    about: "On bootlegs and other play action, Full turns your back to the defense through the fake and brings you round to your receivers. Reduced turns about half as far. Off keeps your eyes downfield.",
+    about: "On bootlegs and other play action, Full turns your back to the defense through the fake and brings you round to your receivers. Reduced is a smaller, gentler turn. Off keeps your eyes downfield.",
     override: () => over,
     set: () => { over = null; },
   });
