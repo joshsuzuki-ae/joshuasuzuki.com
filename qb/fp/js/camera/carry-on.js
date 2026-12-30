@@ -19,11 +19,24 @@ export function markGlide(view, on) {
   else gliding.delete(view);
 }
 
+// The broadcast angle plays the aftermath again when the tape runs out
+// (replay-after.js). `pace` is then { t }: the seconds of it shown so far,
+// which the world's clock follows, so pausing and half speed reach the
+// players.
+const paces = new WeakMap();
+export function paceAfter(lp, pace) {
+  if (pace) paces.set(lp, pace);
+  else paces.delete(lp);
+}
+
 export function createCarryOn() {
   let watched = null; // the snap whose aftermath the live film camera is showing
   let of = null; // the snap whose aftermath is carried on
   let loop = null; // the replay it is carried on through (null while the play is graded)
   let cut = null; // what the next drawn frame is told of a cut
+  let drawn = null; // the time the world was last drawn at
+  let pace = null; // the broadcast angle's aftermath, if one is showing
+  let paced = null; // { pace, from }: where the world's clock stood as it began
 
   return {
     // Once a frame, after the camera is placed. `app` is the game's state
@@ -32,6 +45,7 @@ export function createCarryOn() {
     // from where the live one was.
     frame(s, app, sky, glides) {
       const lp = app.loopReplay || null;
+      pace = (lp && paces.get(lp)) || null;
       const waits = !lp && !!app.gradeWait && app.gradeWait.state === s;
       const open = sky && !app.replay && s.phase === "dead" && (waits || resting(lp, app.frames));
       if (of) {
@@ -51,6 +65,18 @@ export function createCarryOn() {
     // Whether the aftermath of `s` is to be drawn. The world knows it by the
     // snap's own state object, so that is what has to be drawn.
     holds: (s) => !!of && s === of,
+    // The time to draw the next frame at. Paused, the players stand still
+    // with the replay. Leaving always cuts, so the clock may then catch up.
+    clock(now) {
+      if (pace) {
+        if (!paced || paced.pace !== pace) paced = { pace, from: now - pace.t * 1000 };
+        drawn = paced.from + pace.t * 1000;
+        return drawn;
+      }
+      paced = null;
+      if (!(of && loop && loop.paused && drawn !== null)) drawn = now;
+      return drawn;
+    },
     // The cut to draw the next frame with, given the one the game asked for.
     cut(asked) {
       const c = cut === null ? asked : cut;

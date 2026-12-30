@@ -1453,7 +1453,8 @@ export function replayViewState(s, tape, overlay = null) {
           ? s.qb.y > s.los + 0.25
           : s.qb.y > s.los + 0.3
   );
-  const patch = { phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
+  // How the play ends is kept aside for the crowd and the sideline.
+  const patch = { phase, t, result: null, keptResult: s.result || null, keptCarrier: s.carrier || null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
   const ballPatch = { state: ball };
   if (overlay) return overlay(s, patch, ballPatch);
   return { ...s, ...patch, ball: { ...s.ball, ...ballPatch } };

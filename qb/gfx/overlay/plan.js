@@ -25,7 +25,8 @@ export const createWedgeTurn = () => createAngleTrack({ step: DT, sweep: 40 });
 export function readFrame(frame, look = null) {
   const art = frame.art || NONE, tape = frame.tape || null;
   return {
-    s: frame.state,
+    // `bare` (First Person's broadcast replay) leaves all art off the turf.
+    s: frame.bare ? null : frame.state,
     aids: art.aids || NONE,
     tape,
     replay: !!frame.replay,

@@ -82,20 +82,45 @@ export function readTape(s, frames, { aftermath = false, fall = null, scale = 1 
   return { s, all, idx, n, last, scale, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames, fell, hold: fell.length ? fallHold(fall) : 0 };
 }
 
-// What happened and when.
-export function analyze(tape) {
+// For a tape that runs on past the whistle: when play stopped, when the
+// thrown ball came down, and who carried it.
+function whistleOf(tape) {
+  const { s, frames, n, last } = tape, o = n * SLOTS, r = s.result || {};
+  const at = (i) => (i + 1) / HZ, has = (id) => (id && tape.idx.has(id) && id !== s.qb.id ? id : null);
+  let dead = last;
+  if (frames[last][o + 4] === 3) while (dead > 0 && frames[dead - 1][o + 4] === 3) dead--;
+  const air = frames.findIndex((f) => f[o + 4] === 1);
+  let land = null;
+  if (air >= 0) { let i = air; while (i < last && frames[i][o + 4] === 1) i++; land = at(i); }
+  const carrier = has(s.carrier) || (r.kind === "complete" ? has(r.catcher) : r.kind === "int" ? has(r.by) : r.kind === "run" ? has(s.byRole && s.byRole.rb && s.byRole.rb.id) : null);
+  let run = null, runner = null;
+  if (air < 0 && r.kind === "scramble") {
+    const t = [s.tucked, s.crossedAt, s.scramble && s.scramble.t0].filter((v) => Number.isFinite(v) && v > 0);
+    let i = t.length ? Math.min(...t) * HZ - 1 : frames.findIndex((f) => f[tape.idx.get(s.qb.id) * SLOTS + 1] > s.los);
+    if (i < 0) i = dead * 0.4;
+    run = at(clamp(Math.round(i), 0, dead)); runner = s.qb.id;
+  } else if (air < 0 && carrier && Number.isFinite(s.handoffT)) run = clamp(s.handoffT, tape.t0, at(dead));
+  return { end: at(dead), land, carrier: carrier || runner, run };
+}
+
+// What happened and when. With `whistle`, a tape that runs on past the
+// whistle is read up to it: A.end stays the tape's end and A.whistle is
+// when play stopped.
+export function analyze(tape, { whistle = false } = {}) {
   const { s, frames, n, P } = tape, o = n * SLOTS;
   const r = s.result || {}, ti = s.throwInfo;
   const first = (ph) => { const k = TAPE_PHASES.indexOf(ph); const i = frames.findIndex((f) => f[o + 4] === k); return i < 0 ? null : (i + 1) / HZ; };
-  const end = tape.len;
+  const W = whistle ? whistleOf(tape) : null;
+  const end = W ? W.end : tape.len, carrier = W ? W.carrier : s.carrier;
   const A = { kind: ti && ti.throwaway ? "away" : r.kind || "other", qb: s.qb.id, start: tape.t0, end, yards: r.yards || 0, td: !!r.td };
   const nearest = (list, x, y, t, not) => { let b = null, bd = 1e9; for (const p of list) { if (p.id === not) continue; const q = P(p.id, t), d = Math.hypot(q.x - x, q.y - y); if (d < bd) { bd = d; b = p.id; } } return { id: b, d: bd }; };
   const has = (id) => (id && tape.idx.has(id) ? id : null);
   A.airT = first("air"); A.runT = first("yac");
+  if (W && A.runT === null) A.runT = W.run;
   if (ti && A.airT !== null) {
-    A.relT = ti.t;
+    A.relT = W ? clamp(ti.t, A.airT - 2 / HZ, A.airT) : ti.t;
     A.from = P(A.qb, A.relT);
-    A.keyT = A.runT ?? end;
+    A.keyT = A.runT ?? (W ? W.land : end);
     A.T = Math.max(0.1, A.keyT - A.relT);
     const b = tape.B(Math.max(A.airT, A.keyT - 1 / HZ));
     A.to = (s.ball && s.ball.target) || b;
@@ -104,14 +129,16 @@ export function analyze(tape) {
     A.heading = Math.atan2(A.to.y - A.from.y, A.to.x - A.from.x);
     A.apex = (s.ball && s.ball.apex) || 3;
     A.target = has(ti.targetId);
-    A.subject = A.kind === "away" ? A.qb : has(s.carrier) || A.target || has(r.by) || A.qb;
-    if (A.kind === "int") { A.subject = has(s.carrier) || has(r.by) || nearest(s.defense, A.to.x, A.to.y, A.keyT).id; A.other = A.target; }
+    A.subject = A.kind === "away" ? A.qb : has(carrier) || A.target || has(r.by) || A.qb;
+    if (W && A.kind !== "away" && A.subject === A.qb) A.subject = nearest(s.offense, A.to.x, A.to.y, A.keyT, A.qb).id || A.qb;
+    if (A.kind === "int") { A.subject = has(carrier) || has(r.by) || nearest(s.defense, A.to.x, A.to.y, A.keyT).id; A.other = A.target; }
     else if (A.target) { const q = P(A.subject, A.keyT), m = nearest(s.defense, q.x, q.y, A.keyT); A.other = m.d < 5 ? m.id : null; A.sep = m.d; }
+    if (W && A.kind === "incomplete" && has(r.by) && r.by !== A.subject) { A.other = r.by; const q = P(A.subject, A.keyT), m = P(r.by, A.keyT); A.sep = Math.hypot(q.x - m.x, q.y - m.y); }
     if (A.kind === "away") { A.keyT = A.relT + 0.2; }
   } else {
     A.from = P(A.qb, 0);
     A.relT = null;
-    if (A.runT !== null && has(s.carrier)) { A.kind = A.kind === "other" ? "run" : A.kind; A.subject = s.carrier; A.keyT = A.runT; }
+    if (A.runT !== null && has(carrier)) { A.kind = A.kind === "other" ? "run" : A.kind; A.subject = carrier; A.keyT = A.runT; }
     else { A.subject = A.qb; A.keyT = end; A.other = has(r.by) && r.by !== A.qb ? r.by : null; }
     A.to = P(A.subject, A.keyT);
     const opp = A.other ? P(A.other, Math.max(0, end - 0.6)) : null;
@@ -121,7 +148,8 @@ export function analyze(tape) {
   A.runFor = A.runT !== null ? end - A.runT : 0;
   A.stop = P(A.subject, end);
   if (A.runT !== null) A.tackler = has(r.by) || nearest(s.defense, A.stop.x, A.stop.y, end).id;
-  if (A.kind === "run") { A.other = A.tackler; A.heading = Math.atan2(A.stop.y - A.to.y, A.stop.x - A.to.x); }
+  if (A.kind === "run" || (W && A.relT === null && A.runT !== null)) { A.other = A.tackler; A.heading = Math.atan2(A.stop.y - A.to.y, A.stop.x - A.to.x); }
+  if (W) { A.whistle = end; A.landT = W.land; A.end = tape.len; }
   A.story = A.kind === "complete" ? (A.td ? "touchdown" : A.air >= 18 ? "deep" : A.runFor > 1.8 ? "yac" : "short") : A.kind === "incomplete" && A.sep < 2 ? "breakup" : A.kind;
   return A;
 }
@@ -190,8 +218,9 @@ export const SHOTS = {
 const wobble = (t, s) => (Math.sin(t * 1.7 + s) * 0.6 + Math.sin(t * 3.1 + s * 2.3) * 0.3 + Math.sin(t * 0.7 + s * 0.7) * 0.5);
 
 function bake(tape, A, beat, kind, side, v, opt) {
-  const def = SHOTS[kind], aspect = opt.aspect;
-  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, opt.aftermath ? beat.hold : 0);
+  let def = SHOTS[kind];
+  const aspect = opt.aspect;
+  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, beat.tail || (opt.aftermath ? beat.hold : 0));
   const N = Math.max(2, Math.ceil(tm.dur * BAKE)), du = tm.dur / N;
   const keyT = beat.key ?? (beat.t0 + beat.t1) / 2;
   const key = tape.P(beat.subject, keyT);
@@ -203,12 +232,26 @@ function bake(tape, A, beat, kind, side, v, opt) {
   // `turn` puts the eye on the chosen side of the field.
   const t1v = dirv(line + 1.2);
   const ctx = { A, beat: beat.type, side, v, key, mid, line, run, turn: Math.sign(t1v[0]) === side ? 1 : -1 };
-  const S = def.make(ctx);
+  let S = def.make(ctx);
+  if (beat.rig) {
+    const own = beat.rig(kind, S, { ...ctx, tape, t0: beat.t0, t1: beat.t1, aspect }, def);
+    if (own) { S = own.S || S; def = own.def || def; }
+  }
+  if (opt.stage && opt.stage.shot) {
+    const fit = opt.stage.shot(kind, S, { ...ctx, tape, kind, t0: beat.t0, t1: beat.t1, of: beat, aspect }, def);
+    if (fit) { S = fit.S || S; def = fit.def || def; }
+  }
 
-  const T = [], subs = [];
-  for (let i = 0; i <= N; i++) {
-    const [t] = tm.at(i * du); T.push(t);
-    subs.push(beat.frame(t, tape.B(t)));
+  let T = [], subs = [];
+  // A beat with its own operator frames the same for every candidate.
+  const kept = beat.operate && beat.kept;
+  if (kept && kept.frame === beat.frame && kept.N === N && kept.t0 === beat.t0 && kept.t1 === beat.t1) ({ T, subs } = kept);
+  else {
+    for (let i = 0; i <= N; i++) {
+      const [t] = tm.at(i * du); T.push(t);
+      subs.push(beat.frame(t, tape.B(t)));
+    }
+    if (beat.operate) beat.kept = { frame: beat.frame, N, t0: beat.t0, t1: beat.t1, T, subs };
   }
   const sm = (arr, sg) => { const f = Float64Array.from(arr); return blur(f, sg * BAKE); };
   const cx = sm(subs.map((q) => q.c[0]), S.follow || 0.6), cy = sm(subs.map((q) => q.c[1]), S.follow || 0.6);
@@ -217,11 +260,13 @@ function bake(tape, A, beat, kind, side, v, opt) {
   const E = [];
   const port = aspect < 1.2 ? 1.2 / aspect : 1;
   const margin = 0.82;
+  const ops = beat.operate && (!beat.operate.fits || beat.operate.fits(beat)) ? beat.operate : null;
   for (let i = 0; i <= N; i++) {
     const k = i / N, q = subs[i];
     let e = S.eye(k, { x: cx[i], y: cy[i] });
     e = def.fixed ? e : settle(...e, opt.clear);
     E.push(e);
+    if (ops) continue;
     let ax = q.c[0], ay = q.c[1], az = q.c[2];
     if (S.look) { const d = dirv(line); ax += d[0] * S.look * 4; ay += d[1] * S.look * 4; }
     // Centre on the angular extent of what must be seen.
@@ -230,13 +275,13 @@ function bake(tape, A, beat, kind, side, v, opt) {
     let ylo = 0, yhi = 0, plo = 0, phi = 0;
     for (const p of q.pts) { const dy = wrap(yw(p) - y0), dp = pt(p) - p0; ylo = Math.min(ylo, dy); yhi = Math.max(yhi, dy); plo = Math.min(plo, dp); phi = Math.max(phi, dp); }
     const dist = Math.hypot(ax - e[0], ay - e[1], az - e[2]);
-    const bias = beat.type === "wide" ? 0.5 : 0.35, yc = y0 + (ylo + yhi) * bias, pc = p0 + (plo + phi) * bias;
+    const bias = beat.bias ?? (beat.type === "wide" ? 0.5 : 0.35), yc = y0 + (ylo + yhi) * bias, pc = p0 + (plo + phi) * bias;
     Y[i] = i ? Y[i - 1] + wrap(yc - Y[i - 1]) : yc; Pt[i] = pc; D[i] = dist;
     const need = Math.max(Math.tan(Math.min(1.2, (yhi - ylo) / 2)) / aspect, Math.tan(Math.min(1.2, (phi - plo) / 2))) / margin;
     const size = ((S.half * (beat.scale || 1) * (beat.type === "wide" ? 1 + (tape.scale - 1) * 0.5 : tape.scale)) * (S.push ? lerp(1.08, S.push, k) : 1) * port) / Math.max(3, dist);
     W[i] = Math.log(Math.max(need, size, tanHalf(4)));
   }
-  const sg = def.sigma;
+  const sg = def.sigma * (beat.ease || 1);
   const Ex = [0, 1, 2].map((j) => sm(E.map((e) => e[j]), 0.3));
   // Smoothing can cut a corner: lift the whole shot clear of it.
   if (opt.clear && !def.fixed) {
@@ -248,12 +293,13 @@ function bake(tape, A, beat, kind, side, v, opt) {
       Ex[2][i] += lift;
     }
   }
-  const SY = sm(Y, sg), SP = sm(Pt, sg);
+  const own = ops ? ops({ T, subs, E: Ex, du, N, S, def, kind, aspect, port, sg, tape, A, beat }) : null;
+  const SY = own ? own.Y : sm(Y, sg), SP = own ? own.P : sm(Pt, sg);
   const zs = sg * (beat.type === "wide" ? 1.2 : 0.9) * BAKE;
-  let SW = blur(dilate(W, Math.round(zs)), zs * 1.1);
+  let SW = own ? own.W : blur(dilate(W, Math.round(zs)), zs * 1.1);
   // One more pass so smoothing loses no subject.
   const fix = new Float64Array(N + 1);
-  for (let i = 0; i <= N; i++) {
+  if (!own) for (let i = 0; i <= N; i++) {
     const o = orient(SY[i], SP[i]);
     let need = 0;
     for (const p of subs[i].pts) {
@@ -263,8 +309,9 @@ function bake(tape, A, beat, kind, side, v, opt) {
     }
     fix[i] = Math.max(SW[i], Math.log(Math.max(1e-3, need / 0.9)));
   }
-  SW = blur(dilate(fix, Math.round(zs * 0.8)), zs * 0.8);
-  const DD = sm(D, 0.5);
+  if (!own) SW = blur(dilate(fix, Math.round(zs * 0.8)), zs * 0.8);
+  if (beat.lens) SW = beat.lens(SW, du, beat);
+  const DD = sm(own ? own.D : D, 0.5);
   const seed = (v + 1) * 1.7 + side;
   const hh = opt.steady ? 0 : def.handheld || 0;
   const poseAt = (u, out = {}) => {
@@ -283,7 +330,9 @@ function bake(tape, A, beat, kind, side, v, opt) {
   for (let i = 0; i <= N; i++) if (T[i] >= keyT - 1e-3) { keyU = i * du; break; }
   // The reverse of timeAt, to within a baked step.
   const clockAt = (t) => { let i = 0; while (i < N - 1 && T[i + 1] < t) i++; return clamp((i + clamp((t - T[i]) / Math.max(1e-6, T[i + 1] - T[i]), 0, 1)) * du, 0, tm.dur); };
-  return { clockAt, kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
+  const made = { clockAt, kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
+  if (own) { made.held = own.from; made.own = own; }
+  return made;
 }
 function dilate(a, R) {
   const out = new Float64Array(a.length);
@@ -309,8 +358,8 @@ export function judge(tape, A, shot, beat, opt) {
     const pose = shot.poseAt(u);
     basis(pose, opt.aspect, b);
     const all = tape.everyone(t), p = all[tape.idx.get(beat.subject)];
-    vis += w * ((pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
-    let o = occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
+    vis += w * (t < (shot.held ?? beat.seenFrom) ? 1 : (pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
+    let o = t < shot.held ? 0 : occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
     // Prefer seeing both men of a pair side by side.
     if (beat.other && m >= 6) hidden += w * occlusion(b.x, b.y, b.z, p.x, p.y, [all[tape.idx.get(beat.other)]], p.id, k);
     // End-zone lettering across the foreground swallows the subject.
@@ -318,7 +367,7 @@ export function judge(tape, A, shot, beat, opt) {
     const ball = tape.B(t);
     if (ball.air && beat.ball) {
       if (blocked(b.x, b.y, b.z, ball.x, ball.y, ball.z, all, null, k, skip, 1)) o = Math.max(o, 0.6);
-      if ((beat.type === "wide" || (m >= 6 && beat.type === "catch" && Math.hypot(ball.x - p.x, ball.y - p.y) < 5)) && !pointIn(b, ball.x, ball.y, ball.z)) lost += w;
+      if ((beat.type === "wide" || beat.holdsBall || (m >= 6 && beat.type === "catch" && Math.hypot(ball.x - p.x, ball.y - p.y) < 5)) && !pointIn(b, ball.x, ball.y, ball.z)) lost += w;
     }
     occ += w * o; worst = Math.max(worst, o * (w > 1 ? 1 : 0.6));
     size += w * sizeOf(b, p.x, p.y, BODY * k);
@@ -411,6 +460,7 @@ function heldFor(tape, shot, beat) {
   }
   let sum = 0;
   for (const { t, all, p, w } of beat.approach) {
+    if (t < shot.held) continue;
     shot.poseAt(shot.clockAt(t), e);
     const dx = p.x - e.x, dy = p.y - e.y, len = Math.hypot(dx, dy) || 1;
     let c = 0;
@@ -471,17 +521,18 @@ function reopen(shots, [first, beat], best, home, opt) {
   const crossed = (side, sh) => side * sideOf(sh.j.view) < 0;
   const top = (ok, by = (sh) => sh.score) => tried.reduce((b, sh) => (ok(sh) && (!b || by(sh) > by(b)) ? sh : b), null);
   // The margin keeps near ties from deciding whether to look.
-  if (!tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
+  // A beat with `reopen` always looks, and takes a pair that much better.
+  if (!(beat.reopen > 0) && !tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
   // This cost alone never sends a cut across the line.
   const was = top(() => true, (sh) => sh.score + heldCost(sh.j));
   if (crossed(open.sideOf, best) && !crossed(open.sideOf, was)) best = top((sh) => !crossed(open.sideOf, sh));
-  let pick = null, most = open.score + best.score + 0.4;
+  let pick = null, most = open.score + best.score + (beat.reopen > 0 ? beat.reopen : 0.4);
   for (const a of first.tried) {
     if (a === open) continue;
     const prev = { kind: a.kind, j: a.j, sideOf: sideOf(a.j.view) };
     let b = null, score = -Infinity;
     for (const sh of tried) {
-      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0);
+      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0) + (sh.lean || 0);
       if (v > score) { score = v; b = sh; }
     }
     if (a.score + score > most && !crossed(prev.sideOf, b) && heldCost(b.j) <= heldCost(best.j)) { most = a.score + score; pick = { a, b, score, sideOf: prev.sideOf }; }
@@ -498,7 +549,7 @@ function reopen(shots, [first, beat], best, home, opt) {
 function lying(pts, p, pad = 0.45) {
   for (const [x, y, z] of p.body) pts.push([x, y, 0], [x, y, z + 0.3], [x + pad, y, z], [x - pad, y, z], [x, y + pad, z], [x, y - pad, z]);
 }
-function edits(tape, A, style) {
+function edits(tape, A, style, edit = null) {
   const { P, fell } = tape, Z = tape.scale || 1, late = (t) => t - tape.len;
   const holds = (id) => fell.includes(id);
   const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); if (p.body) { lying(pts, p, Math.max(0.45, pad - 0.25)); return p; } pts.push([p.x, p.y, 0], [p.x, p.y, BODY * Z], [p.x + pad * Z, p.y, Z], [p.x - pad * Z, p.y, Z], [p.x, p.y + pad * Z, Z], [p.x, p.y - pad * Z, Z]); return p; };
@@ -552,6 +603,7 @@ function edits(tape, A, style) {
   const wide = { broadcast: 1, skycam: 0.95, reverse: 0.7, endzone: 0.65 };
   // `hold`: seconds of play shown past the whistle.
   const add = (o) => { o.t0 = clamp(o.t0, S0, end); o.t1 = clamp(o.t1, S0, end); if (o.hold && o.t1 < end - 1e-6) o.hold = 0; if (o.t1 - o.t0 > 0.25) E.push({ fast: 1, slow: 1, width: 0.5, hold: 0, ...o }); };
+  if (edit) { edit(tape, A, { add, one, whole, body, qbF, wide, beats: E }); return E; }
 
   if (style === "single" || A.kind === "away" || (A.relT === null && A.kind !== "sack" && A.runT === null)) {
     const from = Math.max(S0, (A.relT ?? A.keyT) - 1.5);
@@ -622,6 +674,27 @@ function withFall(tape, A, E, style) {
 //            at(id, seconds past the whistle) gives { x, y, down, pts }
 //            with head, hips and feet in pts; `still` is when they rest.
 //            The last shot then runs until they have.
+//   whistle  read the moments off a tape that runs on past the whistle
+//            (see analyze()).
+//   edit     (tape, A, kit) => void, a host's own beats in place of the
+//            director's. kit.add(beat) takes the beats edits() makes, and
+//            `ease` to slow the operator down, `bias` for how far the aim
+//            goes to the middle of what is framed, `holdsBall` to count a
+//            ball out of frame, `seenFrom`, the tape second from which the
+//            subject has to be in view, and `tail`, seconds run on past the tape's
+//            end without `aftermath`; kit.one, kit.whole, kit.body and
+//            kit.qbF frame them. kit.wide is the usual wide preference.
+//            A beat may also bring `rig(kind, S, ctx, def)`, which places
+//            a candidate before `stage` sees it and returns as stage.shot
+//            does; `operate(o)`, which aims and zooms it and returns
+//            { Y, P, W, D, from } (the shot keeps `from` as `held`, the
+//            second this candidate holds its subject from); and
+//            `lens(W, du, beat)`, which reshapes its zoom. A catch beat
+//            with `reopen` has the opening chosen with it in mind.
+//   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
+//   lean     (shot, beat, tape) => added to a candidate's score.
+//   split    yield between placing a candidate and judging it.
+//   stage    how cameras fit the venue (venue.js).
 export function createReplay(s, frames, o = {}) {
   const job = replayJob(s, frames, o);
   for (;;) { const r = job.next(); if (r.done) return r.value; }
@@ -630,11 +703,12 @@ function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
   if (s.result && s.result.oob) opt.aftermath = false;
-  const tape = readTape(s, frames, opt), A = analyze(tape);
-  let beats = edits(tape, A, opt.style);
+  if (opt.stage && opt.stage.clear) opt.clear = opt.stage.clear;
+  const tape = readTape(s, frames, opt), A = analyze(tape, opt);
+  let beats = edits(tape, A, opt.style, opt.edit);
   if (!beats.length) beats = edits(tape, A, "single");
   if (!beats.length) return null;
-  withFall(tape, A, beats, opt.style);
+  if (!opt.edit) withFall(tape, A, beats, opt.style);
   return { opt, tape, A, beats };
 }
 // The same build a shot at a time, so a game can spread it over several
@@ -649,21 +723,28 @@ function* shoot(s, planned) {
   yield;
   const shots = [];
   // Home side: the sunlit left side unless the action hugs the right.
-  const home = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;
+  const lit = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;
+  const home = opt.stage && opt.stage.home ? opt.stage.home(lit, tape, A) : lit;
   let prev = null, clock = 0;
   for (const beat of beats) {
     const kinds = Object.entries(beat.prefer).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
     let cands = [];
     if (opt.force) cands = [[opt.force, home, 1]];
     else if (opt.style !== "directed") cands = [[kinds[0], home, 1]];
+    else if (opt.cands) cands = opt.cands(beat, kinds, home);
     else for (const k of kinds) for (const side of k === "all22" ? [home] : [home, -home]) for (const v of ["broadcast", "all22"].includes(k) ? [1] : [0, 2]) cands.push([k, side, v]);
+    if (opt.stage && opt.stage.cands && !opt.force) { const fit = opt.stage.cands(cands, beat, kinds, home); if (fit && fit.length) cands = fit; }
     let best = null;
     for (const [k, side, v] of cands) {
       const sh = bake(tape, A, beat, k, side, v, opt);
+      if (opt.split) yield;
       sh.j = judge(tape, A, sh, beat, opt);
       (beat.tried ||= []).push(sh);
       const off = sideOf(sh.j.view) * home > 0;
       sh.score = rate(sh.j, beat, k, prev, opt) - (off ? 0.15 : 0);
+      if (opt.lean) { sh.lean = opt.lean(sh, beat, tape); sh.score += sh.lean; }
+      if (opt.stage && opt.stage.lean) { const more = opt.stage.lean(sh, beat, tape); sh.lean = (sh.lean || 0) + more; sh.score += more; }
+      if (opt.edit) sh.of = beat;
       if (!best || sh.score > best.score) best = sh;
       yield;
     }
@@ -684,7 +765,7 @@ function* shoot(s, planned) {
   out.view = { state: s, replay: true, tape: out.tape };
   let lastIndex = -1;
   return {
-    story: A.story, play: A, shots, duration: clock,
+    story: A.story, play: A, shots, duration: clock, ...(opt.edit ? { tape } : null),
     // Worth cutting away for between downs: a score, a turnover, a sack or a big gain.
     notable: A.td || A.kind === "int" || A.kind === "sack" || A.yards >= 15,
     sample(time) {
