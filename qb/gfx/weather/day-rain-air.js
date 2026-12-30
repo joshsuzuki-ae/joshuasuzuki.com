@@ -53,8 +53,9 @@ float drAt(vec2 uv){
         wide = 0.5 * (a + b);
         // Faces turned up to the light are brighter than those turned down.
         face = clamp((f - a) * ${num(S.relief)}, -0.5, 0.5);
-        // Another stretch of the same deck, run lower and faster.
-        under = drAt(vec2(0.37 - uv.x - uWxSky.x * 1.5, 0.3 + uv.y * 0.45));
+        // Another stretch of the same deck, run lower and faster. The whole
+        // number keeps it in step when uWxSky.x wraps.
+        under = drAt(vec2(0.37 - uv.x - uWxSky.x * 2.0, 0.3 + uv.y * 0.45));
       } else {
         f = clamp(st, -1.5, 1.5) * 0.7; wide = f * 0.6; face = 0.0; under = -f;
       }
