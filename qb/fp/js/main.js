@@ -32,6 +32,7 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
+import { createShakeSetting } from "./camera/shake-setting.js";
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
@@ -319,6 +320,7 @@ const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 let picture = null;
 const view = createView();
+const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake") });
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
@@ -4804,6 +4806,9 @@ function frame(now, paint = true) {
     viewCtx.deadFor = isReplaying ? 0 : deadFor;
     if (!isReplaying) ballAhead(s, ahead, viewCtx.ball);
     viewCtx.calm = reduceMotion.matches;
+    viewCtx.shake = shakeSetting.level();
+    viewCtx.pace = app.pocket.scale;
+    viewCtx.holding = !!holdThrow && !holdThrow.fired;
     viewCtx.aspect = picture.size.w / picture.size.h;
     // A frame that isn't drawn leaves the world's word on his eyes a frame
     // older. A frame or two old it is still his eyes (a capture that draws
