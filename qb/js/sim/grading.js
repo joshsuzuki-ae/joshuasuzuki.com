@@ -8,7 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
-import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort } from "./free-scramble-throw.js";
+import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
 export { readWorth };
 
@@ -580,6 +580,8 @@ function rawPlayGrade(state, checks, ctx, out) {
 //     or wandering in the pocket: half a point. After escaping pressure, out
 //     of the pocket or inside it, the hold is timed at the commitment, unless
 //     he stood still after escaping inside it.
+//   Sacked after breaking out of his drop and running on: one half point.
+//     Moved away from a rush he saw in the drop: no worse than standing.
 export const FEET_WORDS = {
   hard: "Threw on the run in a clean pocket.",
   hardNear: "Broke into a run before the rush came.",
@@ -761,6 +763,19 @@ function sackEscape(state, k) {
 function freeSack(state, checks, ctx, out, charge) {
   const r = state.result;
   const k = checks.feet;
+  const fled = retreated(state) ? null : fledAt(state);
+  if (fled) {
+    // What a sack at that moment would have cost, and nothing for his feet.
+    const g = sackGrade(state, checks, ctx, Math.max(fled.t, r.t - THROW.fleeFor));
+    if (!/^Held it/.test(g.why)) {
+      Object.assign(k, { leftAt: fled.t, pressed: true });
+      if (!k.off && (g.value === 0 || sackGrade(state, checks, ctx).value !== g.value)) k.inside = true;
+      if (g.value < 0) return g;
+      if (!r.oob && !/^Not his: the ball/.test(g.why) && !ctx.none) return out(0, FEET_WORDS.escaped);
+      if (k.off && g.why === "Run down outside the pocket.") return out(0, ctx.none ? `${noAnswerWords(state)}: the sack costs nothing.` : "The sack costs nothing.");
+      return g;
+    }
+  }
   const m = state.free.footwork || null;
   const answer = ctx.an && ctx.view.last;
   const there = !ctx.none && (!answer || answer.value >= 0.25);
@@ -770,7 +785,11 @@ function freeSack(state, checks, ctx, out, charge) {
   // as THROW.escapeFor.
   const esc = cut ? null : sackEscape(state, k);
   const at = esc ? Math.max(esc.t, r.t - THROW.escapeFor) : r.t;
-  const g = sackGrade(state, checks, ctx, at);
+  let g = sackGrade(state, checks, ctx, at);
+  // Broke out of his drop in good time and ran on: one charge for that.
+  const broke = there && !esc && /^Held it/.test(g.why) && !retreated(state) ? brokeAt(state) : null;
+  const early = broke !== null && (cut || (k.off && !k.pressed)) ? sackGrade(state, checks, ctx, Math.max(broke, r.t - THROW.brokeFor)) : null;
+  if (early && !/^Held it/.test(early.why)) g = early;
   // (A sack charged to the protection either way owes nothing to the escape.)
   if (esc && !k.off && (g.value === 0 || /^Held it/.test(g.why) || sackGrade(state, checks, ctx).value !== g.value)) Object.assign(k, { inside: true, leftAt: esc.t, pressed: true });
   const back = retreated(state);
@@ -834,7 +853,7 @@ function freePocketNote(state, k, g) {
   if (k.fault === "circle" || (!k.off && k.circled && k.fault === "held")) return FEET_WORDS.circleNote(yardsOf(k.path));
   if (!k.off && k.fault === "held" && k.drift >= THROW.drift) return FEET_WORDS.driftNote;
   // (A sack charged to the protection keeps the advice on it.)
-  if (k.inside && (g.play === 0 || k.fault === "held")) return dodgeNote(state, dodgeAt(state, state.result.t));
+  if (k.inside && (g.play === 0 || k.fault === "held")) return dodgeNote(state, fledAt(state) || dodgeAt(state, state.result.t));
   return pocketNote(state);
 }
 
