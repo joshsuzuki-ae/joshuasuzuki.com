@@ -23,8 +23,20 @@ export function nextGate(search, opts = {}) {
   let device = opts.device || null;
   const probe = () => (device ||= (opts.probe || probeDevice)());
   const gate = Object.assign(createGate({ patient: true, side: opts.probe ? null : deviceSide, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
-  offerChoice(gate, opts.page || globalThis.window);
+  const page = opts.page || globalThis.window;
+  offerChoice(gate, page);
+  // The picture is made a few frames from now; fetch its code meanwhile.
+  if (opts.early ?? (!!page && typeof page.requestAnimationFrame === "function" && !opts.load && !opts.probe && !opts.device)) {
+    gate.early({ quality: savedQuality(search, page) });
+  }
   return gate;
+}
+
+// The quality setting as main.js will read it.
+function savedQuality(search, page) {
+  const asked = new URLSearchParams(search).get("quality");
+  if (asked) return asked;
+  try { return (JSON.parse(page.localStorage.getItem("qb-fp:v1")) || {}).quality || "auto"; } catch { return "auto"; }
 }
 
 // Offers the choice between enhanced and standard graphics to menus that
@@ -174,6 +186,8 @@ export function createNextPicture(canvas, opts, host) {
     get isNew() { return isNew(); },
     get levels() { return isNew() ? NEXT_LEVELS : null; },
     get building() { return world.building; },
+    // { stage, share } for a loading bar, or null when nothing loads.
+    get progress() { return world.progress; },
     get choice() { return world.choice; },
     // Extra time before the loading sheet offers a way out. ?gfx=force is
     // for test machines, whose builds may take minutes.

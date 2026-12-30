@@ -36,6 +36,8 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
+import { createSidelineDrift } from "./camera/sideline.js";
+import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -4082,6 +4084,8 @@ let hudTimer = 0;
 let perfTimer = 0;
 const viewCtx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
 const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
+const sidelineDrift = createSidelineDrift();
+const carryOn = createCarryOn();
 const hidden = new Set();
 const nearLensMem = new Map();
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -4236,7 +4240,7 @@ function syncYardage(yd) {
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false, gainMark = null } = {}) {
-  const ser = !app.postPlay && !incompletionTailActive(s) && isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
+  const ser = !app.postPlay && !incompletionTailActive(s) && isSituation() && app.game && app.game.sitGame && !carryOn.holds(s) ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
     sitSnapCamera(ss.kind, ss.t, ss.los, ss.ballX, cam);
@@ -4272,6 +4276,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
     if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
+    sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
@@ -4351,10 +4356,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || s.phase !== "live") nearLensMem.clear();
-  const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
+  const nearShifts = !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
   } finally {
     restoreNearLens(nearShifts);
   }
@@ -4876,6 +4881,8 @@ function frame(now, paint = true) {
     viewCtx.ball[1] = s.ball.y ?? s.qb.y;
     viewCtx.ball[2] = s.ball.z ?? 1.5;
     viewCtx.glide = true;
+    viewCtx.polish = true;
+    viewCtx.taped = isReplaying;
     viewCtx.lead = isReplaying ? activeTape.fraction * DT : ahead;
     viewCtx.softLook = !!app.ease || (app.lookSource !== "mouse" && app.lookSource !== "touch");
     viewCtx.deadFor = isReplaying ? 0 : deadFor;
@@ -4907,13 +4914,16 @@ function frame(now, paint = true) {
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    carryOn.frame(s, app, view.mode === "sky" && !app.sitSnap && !app.sideline, glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      draw(ds, now, { ahead, huddle: k < 1, replay: isReplaying, tape: activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
+      app.cut = carryOn.cut(app.cut);
+      const on = carryOn.holds(s);
+      draw(on ? s : ds, now, { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();

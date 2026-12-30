@@ -8,6 +8,7 @@ import { createMotion, createCatchEase, createMeshEase, createApart, createAfter
 import { tapeEase } from "./ease.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { createAvoid } from "./avoid.js";
+import { createLanes } from "./lanes.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -17,12 +18,14 @@ const SEEK = 0.1;
 
 export function createDriver(clips, theme, clear = true, avoid = true) {
   const around = clear && avoid ? createAvoid() : null;
-  const aside = createClear();
+  const aside = createClear(), lanes = createLanes();
+  // After the whistle a man going round the camera starts from there.
+  const spaced = { get(id) { const a = apart.get(id), o = lanes.get(id); return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a; }, gliding: (id) => apart.gliding(id) };
   const captured = createCaptured(clips);
   const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-  let drawnAt = null, wasLoose = false, seenAt = 0;
+  let lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
   const lastSeen = { play: null, t: null, phase: null, replay: false };
 
   // frame: as scene.js and the renderer take it.
@@ -45,7 +48,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     // Skipping ahead to the end of a play is a cut. Playing on past the
     // whistle is not, though the clock below starts over when leaving it.
-    if (!first && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); }
+    if (!first && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
     if (!ctx.replay) Object.assign(lastSeen, { play, t: play.t, phase: play.phase });
     lastSeen.replay = ctx.replay;
     const pLead = loose ? 0 : lead;
@@ -68,7 +71,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay);
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
+    if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart: spaced, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
     before.update(play, { now, cut: ctx.snap, scale, defense: theme.defense });
     const moved = [eased, meshed, tackleEase(play, ctx.fallers, ctx.deadFor), ...out];
     const item = (p, uni) => {
@@ -96,6 +99,8 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     }
     if (!loose) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
+      if (frame.eyes !== undefined && frame.eyes !== null && !ctx.huddle && !frame.coach) lanes.update(list, play, { eyes: frame.eyes, lens, scale, dt: playDt || (tape && !cut ? Math.max(0, shift) : 0), lead: pLead, cut: !!ctx.snap || first || rewound });
+      else lanes.reset();
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();
     if (around) around(list, ctx, scale, dt, !!ctx.snap || first || rewound);
@@ -136,5 +141,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie };
+  return { update, captured, eyeGuard, lie, look(l) { lens = l; } };
 }

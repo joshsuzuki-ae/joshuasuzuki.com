@@ -1,69 +1,117 @@
 // Looks for night, rain, snow and wind. render/looks/index.js asks for
-// them by name; clear daylight never builds any of this. Nothing here is
-// downloaded: sky, weather and cloth are all drawn in code.
+// them by name; clear daylight never builds any of this. Each look
+// downloads one cloud picture; everything else is drawn in code.
 import { THREE } from "../render/shared.js";
 import { SKY } from "../render/assets.js";
+import * as lighting from "../render/lighting.js";
 import { shadowTarget } from "../render/lighting-shadows.js";
 import { BANKS, weatherFor, fieldsFor } from "./looks.js";
-import { wrap, swap } from "./glsl.js";
-import { skyFields } from "./sky.js";
-import { dirOf, turfMaterial } from "./turf.js";
+import { wrap, swap, num } from "./glsl.js";
+import { skyFields, createWindClouds, loadClouds, flatSky, createSkyDrift } from "./sky.js";
+import { withAirIf } from "./air.js";
+import { turfMaterial } from "./turf.js";
+import { specFor, rigFor, dirOf } from "./spec.js";
+import { createWeatherInputs, blowInputs, ownsWeather } from "./inputs.js";
 import { sharedGlsl, dress, rawGlsl } from "./surfaces.js";
-import { createCrossShadows, SPAN } from "./cross.js";
+import { createCrossShadows } from "./cross.js";
 import { createFall } from "./fall.js";
 import { createCloth, streamerVertex, findFlags, flagGeometry, flagOptions } from "./cloth.js";
-import { createGlow } from "./lamps.js";
+import { createGlow, createFaces, createBeams, fixturesOf } from "./lamps.js";
 
 let unnamed = 0;
 const isTurf = (o) => o.body !== undefined;
-const unshaded = (src) => (src.includes("gxGround(") ? wrap(src, "gxGround", "return vec3(1.0);") : src);
+const unshaded = (src) => (/\w+\s+gxGround\s*\([^)]*\)\s*\{/.test(src) ? wrap(src, "gxGround", "return vec3(1.0);") : src);
 const isRibbon = (tag) => !!tag && tag.startsWith("xs-props");
+// Whether a shell's geometry can still be read as plain floats.
+const readable = (geo) => ["position", "normal", "color", "aFin"].every((k) => geo.attributes[k] && geo.attributes[k].array instanceof Float32Array);
 
 // `base` is the clear-weather look a windy day is laid over.
 export function weatherLook(name, base = {}) {
   const L = weatherFor(name);
   if (!L) throw new Error(`weather: no look "${name}"`);
-  const make = (ctx = {}) => prepare(L, ctx.options || {}, L.relit ? {} : ctx.look || base);
-  if (L.relit) return { id: name, ...fieldsFor(L, SKY.avg), ...skyFields(L), setup: make };
-  const setup = async (ctx) => {
-    const more = base.setup ? await base.setup(ctx) : {};
-    return { ...more, ...make({ ...ctx, look: { ...base, ...more } }) };
+  const clouds = () => loadClouds(L.skyLook.pic);
+  const make = (ctx = {}) => prepare(L, ctx.options || {}, L.relit ? {} : ctx.look || base, name, ctx.clouds);
+  if (L.relit) return { id: name, ...fieldsFor(L, SKY.avg), ...skyFields(L), load: clouds, setup: (ctx = {}) => make({ ...ctx, clouds: ctx.loaded && ctx.loaded.isTexture ? ctx.loaded : null }) };
+  // What the base look loads is handed on to it untouched.
+  let coming = null;
+  const load = async (ctx) => {
+    coming = clouds();
+    return base.load ? base.load(ctx) : null;
   };
-  return { ...base, id: name, setup };
+  const setup = async (ctx = {}) => {
+    const mine = coming;
+    coming = null;
+    const more = base.setup ? await base.setup(ctx) : {};
+    return { ...more, ...make({ ...ctx, clouds: mine ? await mine : null, look: { ...base, ...more } }) };
+  };
+  return { ...base, id: name, load, setup };
 }
 
-function prepare(L, { precipitation = true }, base) {
+// The older turf adapter reads one combined shadow over a square.
+const LEGACY_CROSS = /uniform vec4 uWxBox;\s*float wxCross\(vec2 p\)\{[^}]*\}/;
+// It lights with all extra banks as one.
+const withCross = (src, W, k) => (src && LEGACY_CROSS.test(src) ? src.replace(LEGACY_CROSS, () => `${W.glsl}\nfloat wxCross(vec2 p){ return min((1.0 - wxAddVisible(p)) * ${num(k)}, 1.0); }`) : src);
+
+// The older turf adapter mirrors the sky's colors as given; `sheen`
+// scales how strongly wet grass shows them.
+function forTurf(L) {
+  if (!L.sheen) return L;
+  const S = L.skyLook, k = (c) => c.map((v) => v * L.sheen);
+  return { ...L, skyLook: { ...S, horizon: k(S.horizon), zenith: k(S.zenith), glow: k(S.glow) }, ...(L.night ? { stands: k(L.stands) } : { skyAvg: k(L.skyAvg) }) };
+}
+
+function prepare(L, { precipitation = true }, base, name, clouds) {
   const under = base.hook || {};
-  const cloth = createCloth(), box = new THREE.Vector4();
-  const uniforms = { ...(under.uniforms || {}), ...cloth.U };
-  if (L.relit) Object.assign(uniforms, {
-    tWxN: { value: null }, uWxProbe: { value: 1 },
+  const cloth = createCloth();
+  const rigged = !!L.relit && (lighting.LIGHT_VERSION || 1) >= 2;
+  const W = createWeatherInputs({ ...specFor(L, name), rigged });
+  const uniforms = { ...(under.uniforms || {}), ...cloth.U, ...W.uniforms };
+  let reads = !rigged; // whether anything reads this folder's cross shadows
+  Object.assign(uniforms, { tWxN: { value: null }, tWxSky: { value: clouds || flatSky() }, uWxProbe: { value: 1 }, uWxSky: { value: new THREE.Vector4(0, 0, 0, clouds ? 1 : 0) } });
+  if (L.relit && !rigged) Object.assign(uniforms, {
     // Outside the stadium's shadow map, for shaders not rewritten here.
     uBakedM: { value: new THREE.Matrix4().set(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1) },
     uBaked: { value: null },
     uGxAmb: { value: new THREE.Vector2(1, 0) },
-    ...(L.cross ? { uGxGround: { value: null }, uWxBox: { value: box } } : {}),
   });
 
   let shell = null;
-  const bodies = new WeakMap(), made = new Map();
+  const bodies = new WeakMap(), made = new Map(), own = new WeakSet();
   const hook = {
-    key: `wx-${L.key}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
+    key: `wx-${name}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
     uniforms,
-    glsl: (src) => { const g = under.glsl ? under.glsl(src) : src; return L.relit ? sharedGlsl(g, L) : g; },
+    glsl: (src) => {
+      const g = under.glsl ? under.glsl(src) : src;
+      if (!L.relit) return g;
+      return rigged ? withAirIf(g, L) : sharedGlsl(g, L);
+    },
     shade(o, material) {
       if (under.shade) o = under.shade(o, material) || o;
+      if (ownsWeather(o, material)) {
+        if (material) own.add(material);
+        if (!L.relit) return o;
+        if (!rigged) return { ...o, noBaked: true };
+        const src = [o.vMain, o.color, o.surface, o.normal, o.light, o.body, o.post, o.fPars, o.vPars].join("\n").split(W.glsl).join("");
+        if (/wx(Visible|AddVisible)\s*\(/.test(src)) reads = true;
+        return /wx(AddLight|AddShade|Falloff)\s*\(/.test(src) && (o.role === "field" || isTurf(o)) ? { ...o, ownFloods: true } : o;
+      }
       if (o.tag === "shell") shell = o;
       if (!L.relit) return o;
-      if (!isTurf(o)) return dress(o, L);
+      if (!isTurf(o)) return dress(o, L, rigged);
+      reads = true;
       // Turf passes the same strings for every tile of blades.
-      if (!made.has(o.tag)) made.set(o.tag, turfMaterial(o, L, BANKS));
+      if (!made.has(o.tag)) { const t = turfMaterial(o, forTurf(L), BANKS); made.set(o.tag, { ...t, fPars: withCross(t.fPars, W, 1.45 * L.bankShadow) }); }
       const t = made.get(o.tag);
       bodies.set(material, [o.body, t.body]);
-      return { ...o, noBaked: true, fPars: t.fPars, vPars: t.vPars, vMain: t.vMain };
+      return { ...o, noBaked: true, ...(rigged ? { ownFloods: true } : {}), fPars: t.fPars, vPars: t.vPars, vMain: t.vMain };
     },
     edit(sh, tag, material) {
       if (under.edit) under.edit(sh, tag, material);
+      if (own.has(material) || ownsWeather(null, material)) {
+        if (rigged && /wx(Visible|AddVisible)\s*\(/.test((sh.fragmentShader + sh.vertexShader).split(W.glsl).join(""))) reads = true;
+        if (L.relit && !rigged) { sh.fragmentShader = unshaded(sh.fragmentShader); sh.vertexShader = unshaded(sh.vertexShader); }
+        return;
+      }
       if (isRibbon(tag)) sh.vertexShader = streamerVertex(sh.vertexShader);
       if (!L.relit) return;
       if (tag === "crowd" || tag === "rails") {
@@ -73,6 +121,7 @@ function prepare(L, { precipitation = true }, base) {
       const body = bodies.get(material);
       if (body) sh.fragmentShader = swap(sh.fragmentShader, body[0], body[1]);
       // The map the stadium's shade lay in holds other things now.
+      if (rigged) return;
       sh.fragmentShader = unshaded(sh.fragmentShader);
       sh.vertexShader = unshaded(sh.vertexShader);
     },
@@ -85,71 +134,109 @@ function prepare(L, { precipitation = true }, base) {
     group.name = "weather";
     if (first.group) group.add(first.group);
     const hide = [...(first.hide || [])], owned = [];
-    let fall = null, cross = null;
+    let fall = null, cross = null, beams = null, level = 0;
+    if (clouds) owned.push(clouds);
     const addTo = (m) => { group.add(m); hide.push(m); };
     const free = (m) => owned.push(m.geometry, m.material);
 
+    uniforms.tWxN.value = parts.assets.noise;
+    // The dome seen on screen leaves out the probe's extra light.
+    if (L.relit) light.sky.material.uniforms.uWxProbe = { value: 0 };
+    const drift = createSkyDrift(uniforms, L.skyLook.drift ?? 1);
+    if (!L.relit) {
+      const over = createWindClouds(L, { ...base, ...light.look }, uniforms, light.U && light.U.uSunDir);
+      over.renderOrder = (light.sky.renderOrder ?? 100) + 1;
+      addTo(over); free(over);
+    }
     if (L.relit) {
-      uniforms.tWxN.value = parts.assets.noise;
       // Nothing casts the stadium's shadow here. Its map is never drawn,
       // yet a shadow sampler still needs one that has been.
-      const none = shadowTarget(renderer, 1), was = renderer.getRenderTarget();
-      renderer.setRenderTarget(none); renderer.clear(); renderer.setRenderTarget(was);
-      uniforms.uBaked.value = none.depthTexture;
-      owned.push(none, none.depthTexture);
-      light.bake = () => {};
-      light.sun.shadow.intensity = L.shadow;
-      // The dome seen on screen leaves out the probe's extra light.
-      light.sky.material.uniforms.uWxProbe = { value: 0 };
+      if (!rigged) {
+        const none = shadowTarget(renderer, 1), was = renderer.getRenderTarget();
+        renderer.setRenderTarget(none); renderer.clear(); renderer.setRenderTarget(was);
+        uniforms.uBaked.value = none.depthTexture;
+        owned.push(none, none.depthTexture);
+        light.bake = () => {};
+        light.sun.shadow.intensity = L.shadow;
+      }
       if (L.cross) {
-        const dirs = BANKS.slice(1).map((b) => { const [x, y, z] = dirOf(b); return { x, y, z }; });
-        const each = L.banks.map((b, i) => b * dirs[i].z), total = each.reduce((s, v) => s + v, 0);
-        cross = createCrossShadows(renderer, dirs, each.map((v) => Math.min(1, (v / total) * L.bankShadow * 2.2)));
-        cross.draw([], 0, 0);
-        uniforms.uGxGround.value = cross.texture;
+        const dirs = W.banks.map(({ dir: [x, y, z] }) => ({ x, y, z }));
+        cross = createCrossShadows(renderer, dirs, W.banks.map((b) => Math.min(1, (b.key ? L.shadow : L.bankShadow))));
+        cross.warm();
+        W.uniforms.tWxShade.value = cross.texture;
+        W.uniforms.uWxShadeBox.value = cross.box;
         owned.push(cross);
       }
-      if ((L.rain || L.snow) && precipitation) { fall = createFall(L); addTo(fall.mesh); owned.push(fall); }
+      if ((L.rain || L.snow) && precipitation) { fall = createFall(L, parts.assets.noise); addTo(fall.mesh); owned.push(fall); }
     }
 
-    cloth.tie(parts.sideline.items);
-    const main = shell && parts.stadium.group.children.find((m) => m.geometry && m.geometry.attributes.aFin);
-    if (main) {
-      if (L.relit && L.night) { const glow = createGlow(main.geometry, L); addTo(glow); free(glow); }
-      const found = findFlags(main.geometry);
-      if (found.length) {
-        const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide }, flagOptions(shell, cloth.U)));
-        flags.frustumCulled = false;
-        flags.name = "flags";
-        group.add(flags);
-        free(flags);
+    cloth.tie(parts.sideline && parts.sideline.items);
+    const st = parts.stadium;
+    if (st.bowl && W.uniforms.uWxBowlK) {
+      const B = { ...W.bowl, ...st.bowl };
+      W.uniforms.uWxBowl.value.z = B.hw; W.uniforms.uWxBowl.value.w = B.hl;
+      W.uniforms.uWxBowlK.value.set(B.depth, B.top, 0, 0);
+    }
+    if (Array.isArray(st.banks) && W.banks.length) {
+      // Each bank hangs where the venue built the nearest one.
+      for (const [i, b] of W.banks.entries()) {
+        let best = null, most = 0.8;
+        for (const v of st.banks) {
+          if (!v || !v.at) continue;
+          const d = v.yaw !== undefined && v.elev !== undefined ? dirOf(v) : null;
+          const k = d ? d[0] * b.dir[0] + d[1] * b.dir[1] + d[2] * b.dir[2] : st.banks[i] === v ? 1 : 0;
+          if (k > most) { most = k; best = v; }
+        }
+        if (best) { b.at = [...best.at]; W.uniforms.uWxBankAt.value[i].set(...b.at, 1); }
       }
     }
+    const found_ = shell && st.group.children.find((m) => m.geometry && m.geometry.attributes.aFin);
+    const main = found_ && readable(found_.geometry) ? found_ : null;
+    if (L.relit && (st.lamps || main)) {
+      const fixtures = fixturesOf(st.lamps || main.geometry);
+      if (fixtures.length) {
+        const faces = createFaces(fixtures, L);
+        if (faces) { group.add(faces); free(faces); }
+        const glow = createGlow(fixtures, L);
+        // Glare off the day's floodlights is faint, and named apart.
+        if (!L.night) glow.name = "lamp glare";
+        addTo(glow); free(glow);
+        beams = createBeams(fixtures, L, parts.assets.noise, st.screens);
+        if (beams) { addTo(beams); free(beams); }
+      }
+    }
+    const found = st.flags
+      ? st.flags.map((f) => ({ root: f.at, len: f.len ?? 2.4, tall: f.tall ?? 1.6, col: f.color || [0.6, 0.6, 0.6], trim: f.trim, kind: f.kind || "flag" }))
+      : main ? findFlags(main.geometry) : [];
+    if (found.length) {
+      const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }, flagOptions(cloth.U, L)));
+      flags.frustumCulled = false;
+      flags.name = "flags";
+      group.add(flags);
+      free(flags);
+    }
 
-    const eye = new THREE.Vector3(), way = new THREE.Vector3();
     return {
       group, hide,
-      quality(level, Q) { if (first.quality) first.quality(level, Q); if (fall) fall.quality(level); },
+      quality(to, Q) { level = to; if (first.quality) first.quality(to, Q); if (fall) fall.quality(to); if (beams) beams.visible = to < 2; },
       update(frame, camera, ctx) {
         if (first.update) first.update(frame, camera, ctx);
         const s = frame.state, now = frame.now || 0, wind = (s.weather && s.weather.wind) || null;
         cloth.blow(now, wind);
+        blowInputs(W, now, wind);
+        drift(now, wind);
         if (fall) fall.move(now, wind);
-        if (!cross || frame.blind) return;
-        // The same ground the turf's contact shade covers.
-        let cx, cy;
-        if (frame.focus && (frame.eyes !== undefined || frame.replay || frame.contactReplay)) [cx, cy] = frame.focus;
-        else {
-          eye.setFromMatrixPosition(camera.matrixWorld);
-          camera.getWorldDirection(way);
-          const l = Math.hypot(way.x, way.y), c = Math.min(Math.max((Math.max(0, eye.z) / Math.max(0.05, -way.z)) * l, 10 * l), 34);
-          cx = eye.x + (l > 1e-3 ? (way.x / l) * c : 0); cy = eye.y + (l > 1e-3 ? (way.y / l) * c : c);
+        if (beams) {
+          beams.material.uniforms.uT.value = now % 3600;
+          // Shafts of light would wash over QB1's vision cone.
+          beams.visible = level < 2 && !(frame.vision && frame.vision.v);
         }
-        box.set(Math.round(cx - SPAN / 2), Math.round(cy - SPAN / 2), 1 / SPAN, 0);
-        cross.draw(ctx.out.list, box.x, box.y);
+        if (!cross || !reads || frame.blind) return;
+        cross.draw(ctx.out.list);
       },
       dispose() { for (const o of owned) o.dispose(); if (first.dispose) first.dispose(); },
     };
   }
-  return { hook, build };
+  if (!L.relit) return { hook, build, weather: W };
+  return rigged ? { hook, build, weather: W, rig: rigFor(L, W) } : { hook, build, weather: W };
 }
