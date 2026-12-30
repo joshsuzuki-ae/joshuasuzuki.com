@@ -809,10 +809,7 @@ function renderSidelineCard() {
     sitBoard.hidden = true;
     return;
   }
-  clear(sitBoard).append(
-    h("span", { class: "sit-sl-tag", text: sl.tag }),
-    ...(sl.lines || []).filter(Boolean).map((line) => h("p", { text: line }))
-  );
+  clear(sitBoard).append(...scoreboard.card(sl));
   sitBoard.hidden = false;
 }
 
@@ -2420,7 +2417,7 @@ function refreshHud() {
     tv.wear(stage, ourLook(app.theme));
   }
   scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
-  hudTl.hidden = !parts.length;
+  hudTl.hidden = !hudTl.firstChild;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
     if (hold.recap) lowerThird.hidden = true;
@@ -2431,8 +2428,7 @@ function refreshHud() {
       right.push(h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
   }
-  scoreboard.showClock(right);
-  hudTr.hidden = !right.length;
+  hudTr.hidden = !scoreboard.showClock(right);
   scoreboard.fit();
   syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
@@ -4195,13 +4191,13 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
-    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
+    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game))) });
     sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
-    const board = app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game));
+    const board = scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game)));
     const boardPatch = ser
       ? { phase: "dead", down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99), board }
       : { phase: "dead", board };

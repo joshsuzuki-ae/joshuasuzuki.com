@@ -1,0 +1,77 @@
+/* The sideline view's card and layout (js/scoreboard/card.js, sideline.js). */
+.fp .fp-stage > .fp-sideline-card {
+  gap: 6px;
+  padding: 14px 20px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-panel);
+  box-shadow: var(--ds-sheen), var(--ds-shadow-lg);
+}
+
+.fp .fp-stage > .fp-sideline-card .sit-sl-tag {
+  font: 700 var(--ds-text-sm) / 1.1 var(--ds-font-display);
+  letter-spacing: var(--ds-track);
+  color: var(--ds-text-faint);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="good"] .sit-sl-tag {
+  color: var(--ds-success);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="bad"] .sit-sl-tag {
+  color: var(--ds-danger);
+}
+
+.fp .fp-stage > .fp-sideline-card p {
+  font: var(--ds-weight-strong) var(--ds-text-md) / 1.35 var(--ds-font-body);
+  color: var(--ds-text);
+  text-wrap: balance;
+}
+
+/* The last line is where things stand now. */
+.fp .fp-stage > .fp-sideline-card p:not(:last-child) {
+  font-weight: var(--ds-weight-body);
+  color: var(--ds-text-muted);
+}
+
+/* Banner and card stand together under the stadium's far screen. */
+.fp .fp-stage.sideline.sb-placed > .banner {
+  inset: 0;
+  justify-items: center;
+  padding: var(--sb-top) 12px 0;
+}
+
+.fp .fp-stage.sideline.sb-placed > .banner .big {
+  /* Set aside what the HUD's own placement left on it. */
+  --hud-bx: 0px;
+  --hud-bw: auto;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+  top: var(--sb-card);
+}
+
+@media (max-height: 520px) {
+  .fp .fp-stage.sideline.sb-placed > .banner .big {
+    padding: 5px 16px 4px;
+    font-size: clamp(20px, 6.5vh, 28px);
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+    width: min(520px, calc(100vw - 32px));
+    padding: 8px 14px 9px;
+    gap: 3px;
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card .sit-sl-tag {
+    font-size: var(--ds-text-xs);
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card p {
+    font-size: var(--ds-text-sm);
+    line-height: 1.25;
+  }
+}
