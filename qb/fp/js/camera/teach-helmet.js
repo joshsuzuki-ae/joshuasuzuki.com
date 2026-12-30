@@ -9,6 +9,7 @@ const MOST = 0.45; // furthest the look turns off the replay's, radians
 const WIDER = 1.25; // most the lens opens
 const LENS = 100; // widest lens, degrees
 const EASE = 0.9; // seconds of tape the turn takes
+const SHARE = 0.25; // beats nearer in time than this share one turn
 const NEAR = 0.75; // bodies nearer the lens than this are left out
 const HIT = 0.55; // and the man who brings him down
 
@@ -17,14 +18,27 @@ export function bakeTeachHelmet(play, beats, shape) {
   const aspect = shape.aspect > 0 ? shape.aspect : 16 / 9;
   const c = {};
 
+  // Beats too close for a turn between them are solved together. The later
+  // beat's marks come first, so the release leads a confirmation it meets.
+  const groups = [];
+  for (const b of beats) {
+    const g = groups[groups.length - 1];
+    if (g && b.t - g[g.length - 1].t < SHARE) g.push(b);
+    else groups.push([b]);
+  }
+
   // The turn and the opening each beat asks for.
-  const keys = beats.map((b) => {
-    base.at(b.t, c);
+  const keys = groups.map((g) => {
+    const offs = [];
+    for (let n = g.length - 1; n >= 0; n--) {
+      const b = g[n];
+      base.at(b.t, c);
+      for (const m of b.marks) if (Math.hypot(m.x - c.x, m.y - c.y) >= 3) offs.push(wrap(Math.atan2(m.y - c.y, m.x - c.x) - c.yaw));
+    }
+    base.at(g[g.length - 1].t, c);
     const tv = tanHalf(c.fov);
     const th = tv * aspect;
-    const offs = [];
-    for (const m of b.marks) if (Math.hypot(m.x - c.x, m.y - c.y) >= 3) offs.push(wrap(Math.atan2(m.y - c.y, m.x - c.x) - c.yaw));
-    const key = { t: b.t, turn: 0, open: 0 };
+    const key = { t: g[0].t, end: g[g.length - 1].t, turn: 0, open: 0 };
     if (!offs.length) return key;
     const most = Math.max(1, Math.min(WIDER, tanHalf(LENS) / tv));
     const shows = (o, turn, k, edge) => Math.abs(o - turn) < Math.atan(th * k * edge);
@@ -55,7 +69,10 @@ export function bakeTeachHelmet(play, beats, shape) {
     return key;
   });
   // After the last beat the look goes back to the replay's.
-  if (keys.length) keys.push({ t: keys[keys.length - 1].t + EASE * 1.2, turn: 0, open: 0 });
+  if (keys.length) {
+    const t = keys[keys.length - 1].end + EASE * 1.2;
+    keys.push({ t, end: t, turn: 0, open: 0 });
+  }
 
   const G = grid(play.len, 20);
   const turn = G.make(), open = G.make();
@@ -64,9 +81,9 @@ export function bakeTeachHelmet(play, beats, shape) {
     let n = keys.findIndex((k) => k.t > t);
     if (n < 0) n = keys.length;
     const a = keys[Math.max(0, n - 1)], b = keys[Math.min(keys.length - 1, n)];
-    const gap = b.t - a.t;
+    const gap = b.t - a.end;
     const len = Math.min(gap, EASE);
-    const w = gap > 1e-6 ? smoother((t - (b.t - len)) / len) : 1;
+    const w = a === b ? 1 : smoother((t - (b.t - len)) / len);
     turn[i] = lerp(a.turn, b.turn, w);
     open[i] = lerp(a.open, b.open, w);
   }

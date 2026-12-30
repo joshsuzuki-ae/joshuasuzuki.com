@@ -5,6 +5,10 @@
 import { HZ, clamp } from "./replay-tape.js";
 
 const KINDS = { "pre-snap": "look", confirm: "confirm", release: "release", "catch point": "catch" };
+// The beat the HUD ends a tape with no throw on (closingBeat() in
+// hud/result-tape-model.js), and the label of its mark.
+const CLOSING = { sack: "sack", whistle: "QB" };
+const closingOf = (title) => CLOSING[String(title || "").trim().toLowerCase()] || "";
 export const kindOf = (title) => KINDS[String(title || "").trim().toLowerCase()] || "other";
 
 // The frame the flow stops on for a beat at `t` (replayStep in snap-flow.js).
@@ -33,7 +37,7 @@ export function teachBeats(play, entry, given) {
       if (mine) mine.at = b.t;
       else if (!list.some((m) => Math.abs(m.at - b.t) < 0.05)) {
         const k = list.findIndex((m) => m.at > b.t);
-        list.splice(k < 0 ? list.length : k, 0, { kind, at: b.t });
+        list.splice(k < 0 ? list.length : k, 0, { kind, at: b.t, closing: closingOf(b.title) });
       }
     }
   }
@@ -42,12 +46,12 @@ export function teachBeats(play, entry, given) {
   for (const b of list) {
     const i = (prev = Math.max(prev, frameOf(b.at)));
     if (i > play.last) break;
-    out.push({ kind: b.kind, i, t: i / HZ, marks: marksOf(play, b.kind, i, entry) });
+    out.push({ kind: b.kind, i, t: i / HZ, marks: marksOf(play, b.kind, i, entry, b.closing) });
   }
   return out;
 }
 
-function marksOf(play, kind, i, entry) {
+function marksOf(play, kind, i, entry, closing) {
   const s = play.s;
   const out = [];
   const on = (j, label) => out.push({ x: play.px(j, i), y: play.py(j, i), label, who: j });
@@ -83,6 +87,11 @@ function marksOf(play, kind, i, entry) {
   } else if (kind === "catch") {
     const at = (s.ball && s.ball.target) || play.land;
     if (at) out.push({ x: at.x, y: at.y, label: "ball", who: -1 });
+  } else if (closing) {
+    const r = (entry && entry.result) || s.result || {};
+    const by = closing === "sack" ? (s.result && s.result.by) || r.by : null;
+    const who = by && s.byId && s.byId[by] ? play.of(s.byId[by].id) : -1;
+    on(who >= 0 ? who : play.qb, closing);
   }
   return out;
 }
