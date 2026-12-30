@@ -51,7 +51,7 @@ import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
-import { withRecording } from "./motion/replay-jumps-mesh.js";
+import { withRecording } from "./motion/tape-recording.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";

@@ -1,6 +1,6 @@
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
-import { meshOnTape } from "./replay-jumps-mesh.js";
+import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";

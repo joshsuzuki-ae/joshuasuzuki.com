@@ -1,5 +1,5 @@
 // The mesh ease (createMeshEase in motion.js) on a tape that carries its
-// recording (qb/fp/js/motion/replay-jumps-mesh.js). The ease is played through
+// recording (qb/fp/js/motion/tape-recording.js). The ease is played through
 // once over the recorded steps, as live play at full speed would run it,
 // and read back by tape time. The same moment then draws the same however
 // it was reached: played, paused, scrubbed, restarted, held on a caption

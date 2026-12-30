@@ -1,5 +1,5 @@
-// The mesh ease on First Person's replays (qb/js/gameday/replay-jumps-mesh.js,
-// qb/fp/js/motion/replay-jumps-mesh.js): one moment of a tape draws the back in
+// The mesh ease on First Person's replays (qb/js/gameday/tape-mesh.js,
+// qb/fp/js/motion/tape-recording.js): one moment of a tape draws the back in
 // one place, however that moment was reached.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createGameEvents } from "../qb/js/app/game-events.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
-import { withRecording } from "../qb/fp/js/motion/replay-jumps-mesh.js";
+import { withRecording } from "../qb/fp/js/motion/tape-recording.js";
 import { createMeshEase, momentOf } from "../qb/js/gameday/motion.js";
 import { createDriver } from "../qb/gfx/anim/driver.js";
 import { parseClips } from "../qb/js/gameday/captured.js";

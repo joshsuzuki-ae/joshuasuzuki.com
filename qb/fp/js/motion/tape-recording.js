@@ -1,6 +1,6 @@
 // Hands the picture the whole recording behind a tape, so that what eases
 // a player off his spot can be worked out from the tape's own time
-// (qb/js/gameday/replay-jumps-mesh.js). A tape without it eases as before.
+// (qb/js/gameday/tape-mesh.js). A tape without it eases as before.
 import { createStateOverlay, replayViewState } from "../view.js";
 
 const kept = new WeakMap();
