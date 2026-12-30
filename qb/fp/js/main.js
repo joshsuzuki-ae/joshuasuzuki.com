@@ -41,6 +41,7 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
@@ -2030,6 +2031,7 @@ function pocketMove(move) {
 // The snap as the teach tape is showing it: the flow has put the players and
 // the ball back where they were, and says which moment that is (flow.tape).
 const replayOverlay = createStateOverlay();
+const tapeRoom = createTapeRoom(tapeCaption, stage);
 function replayState(s) {
   return replayViewState(s, flow.tape, replayOverlay);
 }
@@ -4711,7 +4713,7 @@ function frame(now, paint = true) {
     viewCtx.frame = true;
     // (The slab comes up a frame after the cut; the framing is there for the cut.)
     viewCtx.film = postPlayAll22Active(s) ? footprintOf(s) : null;
-    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
+    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : tapeRoom.under(app.replay, picture.size);
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
