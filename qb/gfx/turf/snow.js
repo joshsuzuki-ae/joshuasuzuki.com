@@ -7,16 +7,22 @@ const num = (v) => { const r = +(+v).toFixed(4); return Number.isInteger(r) ? r.
 export const SNOW_LIGHT = "// Snow scatters light sideways under a low view.\n  amb *= 1.0 - 0.14 * g2 * tCov;";
 
 const SNOW_LINES = /* glsl */ `
-  // The white border lies under the snow and shows a little brighter.
-  float border = gBand(ins.z + 1.2, 0.8, bpx);
-  alb = mix(alb, TSNOW * 1.06, border * 0.6);
-  float w = ln * max(keep, 0.94);
-  // Dye sprayed on snow takes up its lumps and lets a little show through.
-  vec3 dye = mix(TLINE, TSNOW * 0.5, saturate(0.06 + (shade - 1.0) * 0.4 + (tLump - 1.0) * 0.6));
-  alb = mix(alb, dye, max(w, num.y * 0.12));
-  float bound = gBound(p, ft, ins.x) * max(keep, 0.97);
-  alb = mix(alb, dye, bound);
-  painted = max(painted, max(w, bound));
+  float w = ln * max(keep, 0.94), bound = 0.0;
+  // Border and boundary lie outside the field, so most of it skips them.
+  if (ins.z < 0.1 + max(ft.x, ft.y)) {
+    // The white border lies under the snow and shows a little brighter.
+    float border = gBand(ins.z + 1.2, 0.8, bpx);
+    alb = mix(alb, TSNOW * 1.06, border * 0.6);
+    bound = gBound(p, ft, ins.x) * max(keep, 0.97);
+  }
+  float tSnowInk = max(w, num.y * 0.12);
+  if (max(tSnowInk, bound) > 0.0) {
+    // Dye sprayed on snow takes up its lumps and lets a little show through.
+    vec3 dye = mix(TLINE, TSNOW * 0.5, saturate(0.06 + (shade - 1.0) * 0.4 + (tLump - 1.0) * 0.6));
+    alb = mix(alb, dye, tSnowInk);
+    alb = mix(alb, dye, bound);
+    painted = max(painted, max(w, bound));
+  }
 `;
 
 // C: { wx, light, wet, snow, relit, rig, floods, cloud, soft, wind, night }.
@@ -41,15 +47,22 @@ const vec3 TLINE = vec3(0.034, 0.037, 0.045);`;
     c *= mix(1.0, 0.64, saturate(-ins.y) * saturate(ins.x));
     g.site = mix(c, 1.08, off_) - (1.0 - wxSnow) * 0.8;
   }`;
-    W.scars = "show = saturate(g.churn * 0.6);";
-    W.scarred = "g.scuff = tRank(sc.g * (1.0 + 0.4 * blur), k, 0.2 + 0.1 * blur); g.divot *= 0.25;";
+    // Snow buries divots, and scuffs under it only grey it a little. Their
+    // average share, fitted over churn and distance, stands in for the
+    // scar map, which would otherwise be read across the whole field.
+    W.scars = /* glsl */ `
+  show = 0.0;
+  g.scuff = g.churn * g.churn * (0.1 + 0.075 * smoothstep(0.02, 0.07, fp)) * (1.0 - 0.75 * smoothstep(0.08, 0.26, fp));`;
     W.fetch = "g.col *= vec3(0.95, 1.0, 1.0);";
     W.cover = /* glsl */ `{
   // Snow fills the gaps between blades first; far off that settles to its share.
   float farS = smoothstep(0.01, 0.05, px);
-  float speck = (textureGrad(tTuft, (gp.yx + off) * (TT * 3.3) + 0.5, gx.yx * (TT * 3.3), gy.yx * (TT * 3.3)).r - 0.5) * 6.25;
+  vec2 sunH = uSunW.xy / max(length(uSunW.xy), 0.3);
+  // The slope across the light, which the relief leaves unused, breaks up
+  // the cover without another lookup. It eases off as a finer map would.
+  float speck = dot(tf.gb, vec2(-sunH.y, sunH.x)) * mix(1.0, 0.7, smoothstep(0.005, 0.025, px));
   float fine = ((0.5 - hv) * 1.3 * nearK + (1.0 - clamp(1.0 + tone * 3.0, 0.6, 1.4)) * 0.9 + speck * 0.06 + tf.r * 0.06 + broad * 0.04) * (0.7 + 0.7 * g.churn);
-  float c = g.site + fine * mix(1.0, 0.55, farS) - g.scuff * 0.12 - g.divot * 0.1;
+  float c = g.site + fine * mix(1.0, 0.55, farS) - g.scuff * 0.12;
   float soft = mix(0.15, 0.38, smoothstep(0.003, 0.05, px));
   tCov = smoothstep(0.5 - soft, 0.5 + soft, c) * 0.95;
   // Grass showing through still wears a dusting.
@@ -61,7 +74,6 @@ const vec3 TLINE = vec3(0.034, 0.037, 0.045);`;
   tPack = pack;
   // Relief, rougher where it has been trodden. Hollows hold less sky.
   float rough = 0.5 + 0.9 * pack;
-  vec2 sunH = uSunW.xy / max(length(uSunW.xy), 0.3);
   tLump = 1.0 + rough * (0.1 * dot(tf.gb, -sunH) + 0.045 * tf.r + 0.035 * broad + 0.035 * speck) - 0.07 * g.scuff + 0.4 * tone;
   nrm = mix(nrm, -tf.gb * 0.14 * rough, tCov);
   micro = mix(micro, 1.0, tCov);
