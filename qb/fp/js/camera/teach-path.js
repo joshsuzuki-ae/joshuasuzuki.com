@@ -23,7 +23,7 @@ export const TEACH_CAM = Object.freeze({
   closeWide: 9, // and least half width
   around: 6, // room around the men a beat is about
   move: 1.3, // longest move into a beat
-  share: 0.6, // beats nearer in time than this share one framing
+  share: 0.45, // beats nearer in time than this share one framing
   follow: 1.4, // time to leave the last beat for the ball
   hold: 50, // yards from the quarterback the backfield is kept after the last beat
   run: 15, // and at least this far past where the last beat left the ball
@@ -94,7 +94,10 @@ function createSet(K) {
       let front = Infinity;
       for (let i = 2; i < pts.length; i += 7) front = Math.min(front, pts[i]);
       const o = {};
-      const ok = (f) => (S.box(f, o), o.rLo <= o.rHi && o.uLo <= o.uHi);
+      const ok = (f) => {
+        S.box(f, o);
+        return o.rLo <= o.rHi && o.uLo <= o.uHi;
+      };
       let hi = front - 1;
       if (ok(hi)) return hi;
       let step = 8;
@@ -168,8 +171,11 @@ function bakeWith(play, beats, shape, fov) {
   // The depth of the middle of what a set holds.
   const coreOf = (S) => {
     let a = Infinity, b = -Infinity;
-    for (let i = 2; i < S.pts.length; i += 7) (a = Math.min(a, S.pts[i])), (b = Math.max(b, S.pts[i]));
-    return S.pts.length ? (a + b) / 2 : ref;
+    for (let i = 2; i < S.pts.length; i += 7) {
+      a = Math.min(a, S.pts[i]);
+      b = Math.max(b, S.pts[i]);
+    }
+    return S.pts.length ? (a + b) / 2 : K.F(play.los, 0);
   };
   // How far off the camera must stand to hold a set.
   const depthOf = (S) => coreOf(S) - S.closest();
@@ -269,18 +275,18 @@ function bakeWith(play, beats, shape, fov) {
   const keys = [];
   for (const b of beats) {
     const S = setOf(b);
-    const must = marks(backfield(set(), b.i), b);
     const prev = keys[keys.length - 1];
-    if (prev && b.t - prev.t1 < C.share) {
+    // The look and its confirmation are one picture unless far apart.
+    const opening = prev && prev.kind === "look" && b.kind === "confirm";
+    if (prev && b.t - prev.t1 < (opening ? 1 : C.share)) {
       prev.S.merge(S);
-      prev.must.merge(must);
       prev.t1 = b.t;
       prev.beats.push(b);
-    } else keys.push({ kind: b.kind, t0: b.t, t1: b.t, S, must, beats: [b] });
+    } else keys.push({ kind: b.kind, t0: b.t, t1: b.t, S, beats: [b] });
   }
   if (!keys.length) {
     const b = { kind: "look", i: 0, t: 0, marks: [] };
-    keys.push({ kind: "look", t0: 0, t1: 0, S: lookSet(b), must: backfield(set(), 0), beats: [b] });
+    keys.push({ kind: "look", t0: 0, t1: 0, S: lookSet(b), beats: [b] });
   }
   const wide = Math.max(least, depthOf(keys[0].S));
   for (const k of keys) {
@@ -383,7 +389,11 @@ function bakeWith(play, beats, shape, fov) {
   };
 
   const R = G.make(), V = G.make(), D = G.make();
-  const put = (i, fr) => ((R[i] = fr.r), (V[i] = fr.u), (D[i] = Math.log(fr.d)));
+  const put = (i, fr) => {
+    R[i] = fr.r;
+    V[i] = fr.u;
+    D[i] = Math.log(fr.d);
+  };
   for (let i = 0; i < N; i++) put(i, base(G.t(i)));
 
   // After the last beat.
@@ -501,7 +511,6 @@ function bakeWith(play, beats, shape, fov) {
   return {
     over,
     depth: depthAt,
-    keys,
     at(t, out = {}) {
       const g = G.at(t);
       out.x = sampleAt(X, g);

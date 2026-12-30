@@ -49,7 +49,7 @@ export function coveredBy(el, size) {
 
 export function createTeachRoom(el) {
   const room = { under: 0, over: 0 };
-  let of = null, w = 0, h = 0, dirty = true, seen = null, left = 0;
+  let of = null, w = 0, h = 0, dirty = true, seen = null, left = 0, tries = 0;
   if (el && typeof ResizeObserver === "function") new ResizeObserver(() => (dirty = true)).observe(el, { box: "border-box" });
   return {
     // `mark` changes when the caption may have: the beat shown.
@@ -61,12 +61,16 @@ export function createTeachRoom(el) {
         h = size.h;
         room.under = room.over = 0;
         dirty = true;
+        tries = 30;
       }
       if (mark !== seen) {
         seen = mark;
         left = 3;
       }
-      if (dirty || left > 0 || (!room.under && !room.over && !el.hidden)) {
+      // A caption that comes up late is looked for a little while.
+      const late = !room.under && !room.over && !el.hidden && tries > 0;
+      if (late) tries--;
+      if (dirty || left > 0 || late) {
         dirty = false;
         if (left > 0) left--;
         const c = coveredBy(el, size);

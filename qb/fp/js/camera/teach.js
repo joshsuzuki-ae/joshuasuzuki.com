@@ -6,16 +6,15 @@
 // helmet replay's view.
 import { HZ, clamp, smoother } from "./replay-tape.js";
 import { KEYS, copy, mix, between } from "./replay-mix.js";
-import { bakeHelmet } from "./replay-helmet.js";
 import { venueOf } from "./venue.js";
 import { teachBeats, learnMarks } from "./teach-beats.js";
 import { bakeTeach } from "./teach-path.js";
+import { bakeTeachHelmet } from "./teach-helmet.js";
 import { createTeachRoom } from "./teach-room.js";
 
 const EASE = 0.6; // seconds a change of room takes
 const SAME = 0.006;
 const JUMP = 0.3; // seconds of tape skipped in one frame that count as a cut
-const NEAR = 1.3; // bodies nearer the helmet's lens than this are left out
 
 // `game` is what connectReplay() was given. `load(s)` reads the tape of
 // state `s` (readPlay() in replay-tape.js) or gives null.
@@ -27,7 +26,6 @@ export function createTeach(game, load) {
   const extra = { focus, lens: false };
   const host = { under: 0, over: 0, side: 0 };
   const measured = createTeachRoom(game.caption);
-  const P = {};
 
   let tape = null;
   let play = null;
@@ -44,7 +42,7 @@ export function createTeach(game, load) {
     let p = cache.get(key);
     if (!p) {
       const full = venue ? { ...sh, venue } : sh;
-      p = angle === "helmet" ? bakeHelmet(play, full) : bakeTeach(play, beats, full);
+      p = angle === "helmet" ? bakeTeachHelmet(play, beats, full) : bakeTeach(play, beats, full);
       if (cache.size > 6) cache.delete(cache.keys().next().value);
       cache.set(key, p);
     }
@@ -95,7 +93,7 @@ export function createTeach(game, load) {
     t = clamp(rp.i, 0, play.last) / HZ;
     const paused = rp.holdUntil === Infinity;
     const step = t - was;
-    const jumped = !fresh && (step > JUMP + Math.max(0, dt) * (rp.speed || 1) || step < -1e-6 && (step < -JUMP || !paused));
+    const jumped = !fresh && (step > JUMP + Math.max(0, dt) * (rp.speed || 1) || (step < -1e-6 && (step < -JUMP || !paused)));
     if (jumped && !(paused && !rp.tele)) app.cut = true;
 
     let learnt = false;
@@ -157,16 +155,7 @@ export function createTeach(game, load) {
     // Men left out of the picture.
     hide(into) {
       into.clear();
-      if (!path || shown !== "helmet") return;
-      if (path.hide) path.hide(t, into);
-      into.add(play.all[play.qb].id);
-      // The helmet replay eases near men aside; here they are left out.
-      for (let j = 0; j < play.n; j++) {
-        if (j === play.qb) continue;
-        play.at(j, t, P);
-        const d = Math.hypot(P.x - pose.x, P.y - pose.y);
-        if (d < (P.down ? 0.8 : NEAR) && !(j === play.subject && play.handed)) into.add(play.all[j].id);
-      }
+      if (path && shown === "helmet") path.hide(t, into);
     },
     // More for picture.draw().
     get extra() {
