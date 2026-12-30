@@ -1,0 +1,296 @@
+/* The play card. */
+
+/* ------------------------------------------------------------ play card */
+body.fp .fp-stage .fp-play {
+  top: auto;
+  z-index: var(--hud-z-hud);
+  visibility: visible;
+  pointer-events: auto;
+  animation: ps-fade var(--hud-mid) ease both;
+}
+
+body.fp .fp-stage .fp-play.wide {
+  z-index: var(--hud-z-float);
+}
+
+body.fp .fp-stage .pc {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: var(--hud-sheen), var(--hud-shadow);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .pc.big {
+  box-shadow: var(--hud-sheen), var(--hud-shadow-lg);
+}
+
+body.fp .fp-stage .pc.grow,
+body.fp .fp-stage .pc.shrink {
+  transform-origin: 0 100%;
+  animation: ps-grow var(--hud-mid) var(--hud-ease) both;
+}
+
+body.fp .fp-stage .pc.shrink {
+  animation-name: ps-shrink;
+}
+
+body.fp .fp-stage .pc.fresh .pc-head {
+  position: relative;
+}
+
+body.fp .fp-stage .pc.fresh .pc-head::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hud-info);
+  opacity: 0;
+  pointer-events: none;
+  animation: ps-fresh 1.2s ease-out;
+}
+
+@keyframes ps-grow {
+  from {
+    opacity: 0.4;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes ps-shrink {
+  from {
+    opacity: 0.5;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes ps-fresh {
+  from {
+    opacity: 0.4;
+  }
+}
+
+body.fp .fp-stage .pc.pc-beside {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+body.fp .fp-stage .pc.pc-beside .pc-head {
+  grid-column: 1 / -1;
+}
+
+body.fp .fp-stage .pc-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 3px 0 12px;
+  box-shadow: inset 3px 0 0 var(--hud-team);
+}
+
+body.fp.touch .fp-stage .pc-head {
+  height: 40px;
+}
+
+body.fp .fp-stage .pc-title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .pc-title b {
+  overflow: hidden;
+  font: 800 18px / 1.1 var(--hud-display);
+  letter-spacing: var(--hud-track-tight);
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .pc-title.long {
+  gap: 5px;
+}
+
+body.fp .fp-stage .pc-title.long b {
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+
+body.fp .fp-stage .pc.big .pc-title b {
+  font-size: var(--hud-t-lg);
+}
+
+body.fp .fp-stage .pc-form {
+  overflow: hidden;
+  flex-shrink: 4;
+  color: var(--hud-text-3);
+  font: 600 14px / 1 var(--hud-display);
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .pc-tag {
+  flex: none;
+  padding: 3px 5px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-info-soft);
+  color: var(--hud-info);
+  font: 700 var(--hud-t-xs) / 1 var(--hud-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .pc-tag.cut {
+  background: var(--hud-bad-soft);
+  color: var(--hud-bad);
+}
+
+body.fp .fp-stage .pc-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 30px;
+  height: 28px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--hud-r);
+  background: transparent;
+  color: var(--hud-text-2);
+  font: 700 var(--hud-t-sm) / 1 var(--hud-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+body.fp .fp-stage .pc-btn:hover {
+  background: var(--hud-raised-2);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .pc-btn .hud-ico {
+  width: 16px;
+  height: 16px;
+}
+
+body.fp.touch .fp-stage .pc-btn {
+  min-width: 42px;
+  height: 38px;
+}
+
+body.fp .fp-stage .pc-sheet {
+  display: block;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--ps-field);
+  line-height: 0;
+}
+
+body.fp .fp-stage .pc-svg {
+  display: block;
+}
+
+body.fp .fp-stage .pc-svg text {
+  font-family: var(--hud-display);
+  font-weight: 800;
+}
+
+body.fp .fp-stage .pc-field { fill: var(--ps-field); }
+body.fp .fp-stage .pc-back { fill: var(--hud-surface); }
+body.fp .fp-stage .pc-zone { fill: var(--hud-team); fill-opacity: 0.22; }
+body.fp .fp-stage .pc-goal { stroke: var(--hud-text); stroke-opacity: 0.6; stroke-width: 1.5; }
+body.fp .fp-stage .pc-yard { stroke: var(--hud-line); stroke-width: 1; }
+body.fp .fp-stage .pc-yard-n { fill: var(--hud-text-3); fill-opacity: 0.7; }
+body.fp .fp-stage .pc-hash { stroke: var(--hud-line-2); stroke-width: 1; fill: none; }
+body.fp .fp-stage .pc-los { stroke: var(--hud-info); stroke-opacity: 0.7; stroke-width: 1.5; }
+body.fp .fp-stage .pc-casing { stroke: var(--hud-ink); stroke-opacity: 0.55; }
+body.fp .fp-stage .pc-other { opacity: 0.8; }
+body.fp .fp-stage .pc-block { stroke: var(--hud-text-3); stroke-opacity: 0.6; }
+body.fp .fp-stage .pc-run { stroke: var(--hud-text); }
+body.fp .fp-stage .pc-run-tip { fill: var(--hud-text); }
+body.fp .fp-stage .pc-motion { stroke: var(--hud-text-2); stroke-opacity: 0.8; }
+body.fp .fp-stage .pc-motion-end { fill: var(--hud-ink); stroke: var(--hud-text-2); stroke-width: 1.5; }
+body.fp .fp-stage .pc-boot { fill: none; stroke: var(--hud-text-2); stroke-dasharray: 3 3; stroke-linecap: round; }
+body.fp .fp-stage .pc-boot-tip { fill: var(--hud-text-2); }
+body.fp .fp-stage .pc-ol { fill: var(--hud-text-3); fill-opacity: 0.55; }
+body.fp .fp-stage .pc-ol.c { fill: var(--hud-text-2); fill-opacity: 0.9; }
+body.fp .fp-stage .pc-qb { fill: var(--hud-ink); stroke: var(--hud-text-3); stroke-width: 1.2; }
+body.fp .fp-stage .pc-qb-t { fill: var(--hud-text-2); }
+body.fp .fp-stage .pc-man-bg { fill: var(--hud-ink); stroke: var(--hud-line-3); stroke-width: 1.5; }
+body.fp .fp-stage .pc-man.read .pc-man-bg { stroke-width: 2; }
+body.fp .fp-stage .pc-man.run .pc-man-bg { stroke: var(--hud-text); }
+body.fp .fp-stage .pc-let { fill: var(--hud-text); }
+body.fp .fp-stage .pc-man.off .pc-let { fill: var(--hud-text-3); }
+body.fp .fp-stage .pc-badge { stroke-width: 1.5; }
+body.fp .fp-stage .pc-num { fill: var(--hud-text); }
+body.fp .fp-stage .pc-dot.off { fill: var(--hud-text-3); }
+
+body.fp .fp-stage .pc-facts {
+  box-sizing: border-box;
+  display: flex;
+  height: 46px;
+  margin: 0;
+  border-top: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .pc-facts div {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+body.fp .fp-stage .pc-facts div + div {
+  border-left: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .pc-facts dt {
+  color: var(--hud-text-3);
+  font: 700 var(--hud-t-xs) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track-wide);
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage .pc-facts dd {
+  margin: 0;
+  overflow: hidden;
+  font: 700 17px / 1.05 var(--hud-display);
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .pc.pc-beside .pc-facts {
+  flex-direction: column;
+  width: 132px;
+  height: auto;
+  border-top: 0;
+  border-left: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .pc.pc-beside .pc-facts div + div {
+  border-top: 1px solid var(--hud-line);
+  border-left: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage .fp-play,
+  body.fp .fp-stage .pc.grow,
+  body.fp .fp-stage .pc.shrink,
+  body.fp .fp-stage .pc.fresh .pc-head::after {
+    animation: none;
+  }
+}

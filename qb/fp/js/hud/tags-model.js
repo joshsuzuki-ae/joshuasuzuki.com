@@ -9,7 +9,7 @@ import { besideTag, createTagLayout, edgeOf, layoutTags, resetTagLayout, steady,
 export const SIZES = Object.freeze({
   helmet: { h: 28, num: 22, lbl: 28, wide: 36, chev: 16, lift: 12, gap: 8, edgeGap: 8, margin: 14, word: 24 },
   sky: { h: 22, num: 18, lbl: 22, wide: 30, chev: 14, lift: 9, gap: 6, edgeGap: 6, margin: 12, word: 22 },
-  thumb: { h: 36, num: 26, lbl: 32, wide: 40, chev: 16, lift: 13, gap: 12, edgeGap: 12, margin: 10, word: 26 },
+  thumb: { h: 32, num: 24, lbl: 30, wide: 38, chev: 16, lift: 12, gap: 12, edgeGap: 12, margin: 10, word: 26 },
   thumbSky: { h: 26, num: 20, lbl: 26, wide: 32, chev: 16, lift: 10, gap: 12, edgeGap: 12, margin: 10, word: 24 },
 });
 
@@ -96,9 +96,6 @@ export function holdWords(lob) {
   if (lob) return { kind: "lob", word: "LOB", next: "LET GO" };
   return { kind: "bullet", word: "BULLET", next: "LOB" };
 }
-
-export const LOB_MS = Object.freeze({ quick: 200, standard: 260, relaxed: 360 });
-export const lobMs = (setting, fallback = 260) => (Number.isFinite(setting) && setting > 0 ? setting : LOB_MS[setting] || fallback);
 
 // The throw just made, while it is worth showing. A press the engine turned
 // down shows nothing.
@@ -296,7 +293,8 @@ export function addChip(B, r, at, pt, seen, hidden) {
   const known = m.seen === B.frame - 1;
   const side = sideFor(B, m, at, pt, seen);
   if (!known || side) m.dim.v = undefined;
-  const on = r.id === f.aim && !tucked;
+  // While one is held, letting go throws to him whatever the eyes are on.
+  const on = (f.hold ? hold : r.id === f.aim) && !tucked;
   // Looking at a man brings his tag up, through the same steadying.
   const far = !side && steady(m.dim, hidden && !on && !hold, stepOf(B), DIM.on, on || hold ? 0.1 : DIM.off);
   const z = B.z;

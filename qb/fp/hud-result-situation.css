@@ -1,0 +1,90 @@
+/* The Situation card. */
+
+/* -------------------------------------------------------- Situation card */
+body.fp .fp-stage .rs-chip.info { background: var(--hud-info-soft); color: var(--hud-info); }
+body.fp .fp-stage .fp-side.rs-drive {
+  box-sizing: border-box;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: var(--hud-sheen), var(--hud-shadow-lg);
+  color: var(--hud-text);
+  font: 500 var(--hud-t-sm) / var(--hud-leading) var(--hud-body);
+  letter-spacing: normal;
+  text-align: left;
+}
+body.fp .fp-stage .fp-side.rs-drive * { box-sizing: border-box; }
+body.fp .fp-stage .fp-side.rs-drive :is(p, h3, dl, dd, ul) { margin: 0; padding: 0; }
+body.fp .fp-stage .fp-side.rs-drive .fp-side-scroll { overscroll-behavior: contain; scrollbar-color: var(--hud-line-2) transparent; }
+body.fp .fp-stage .fp-side.rs-drive.has-more .fp-side-scroll { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+body.fp .fp-stage .fp-side.rs-drive .fp-side-actions { display: none; }
+
+body.fp .fp-stage .rs-sit:not(.compact) { flex: none; display: flex; flex-direction: column; gap: var(--hud-s3); padding: var(--hud-s3) var(--hud-s4) var(--hud-s4); }
+body.fp .fp-stage .rs-sit-head { display: flex; flex-direction: column; gap: 6px; }
+body.fp .fp-stage .rs-sit-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px var(--hud-s2); min-height: 22px; }
+body.fp .fp-stage .rs-sit-head h3 { color: var(--hud-text); font: 800 var(--hud-t-lg) / 1.1 var(--hud-display); letter-spacing: var(--hud-track-tight); text-transform: uppercase; text-wrap: balance; }
+body.fp .fp-stage .rs-sit-facts { justify-content: space-between; }
+body.fp .fp-stage .rs-sit-to dd { display: flex; align-items: center; gap: 14px; }
+body.fp .fp-stage .rs-sit-side { display: inline-flex; align-items: center; gap: 7px; }
+body.fp .fp-stage .rs-sit-side b { font-weight: 700; letter-spacing: 0.03em; }
+body.fp .fp-stage .rs-sit-pips { display: flex; gap: 4px; }
+body.fp .fp-stage .rs-sit-pips i { width: 9px; height: 10px; background: var(--hud-raised-3); transform: skewX(var(--hud-slant)); }
+body.fp .fp-stage .rs-sit-pips i.on { background: var(--hud-accent); }
+body.fp .fp-stage .rs-sit-side + .rs-sit-side i.on { background: var(--hud-text-2); }
+
+body.fp .fp-stage .rs-sit-day { --rs-g: var(--hud-tier-none); --rs-g-text: var(--hud-text); display: flex; flex-direction: column; gap: 10px; padding: 10px var(--hud-s3) var(--hud-s3); border-radius: var(--hud-r); background: var(--hud-surface-2); }
+body.fp .fp-stage .rs-sit-day[data-tier="dime"] { --rs-g: var(--hud-tier-dime); --rs-g-text: var(--rs-g); }
+body.fp .fp-stage .rs-sit-day[data-tier="plus"] { --rs-g: var(--hud-tier-plus); --rs-g-text: var(--rs-g); }
+body.fp .fp-stage .rs-sit-day[data-tier="even"] { --rs-g: var(--hud-tier-even); }
+body.fp .fp-stage .rs-sit-day[data-tier="minus"] { --rs-g: var(--hud-tier-minus); --rs-g-text: var(--rs-g); }
+body.fp .fp-stage .rs-sit-day[data-tier="danger"] { --rs-g: var(--hud-tier-danger); --rs-g-text: var(--rs-g); }
+body.fp .fp-stage .rs-sit-grade { display: flex; align-items: baseline; gap: var(--hud-s2); padding-bottom: 10px; border-bottom: 1px solid var(--hud-line); }
+body.fp .fp-stage .rs-sit-grade .hud-label { align-self: center; margin-right: auto; }
+body.fp .fp-stage .rs-sit-grade b { color: var(--rs-g-text); font: 800 var(--hud-t-xl) / 0.95 var(--hud-display); }
+body.fp .fp-stage .rs-sit-grade span:last-child { color: var(--hud-text-2); font: 700 var(--hud-t-sm) / 1 var(--hud-display); letter-spacing: var(--hud-track); text-transform: uppercase; white-space: nowrap; }
+body.fp .fp-stage .rs-sit-day .rs-stats { flex-wrap: nowrap; justify-content: space-between; gap: var(--hud-s2); }
+
+body.fp .fp-stage .rs-sit-news { --rs-n: var(--hud-line-3); display: flex; flex-direction: column; gap: 6px; padding: 10px var(--hud-s3); border-radius: var(--hud-r); background: var(--hud-surface-2); box-shadow: inset 3px 0 0 var(--rs-n); }
+body.fp .fp-stage .rs-sit-news.good { --rs-n: var(--hud-good); }
+body.fp .fp-stage .rs-sit-news.bad { --rs-n: var(--hud-bad); }
+body.fp .fp-stage .rs-sit-news strong { font: 800 var(--hud-t-lg) / 1.1 var(--hud-display); letter-spacing: var(--hud-track-tight); text-transform: uppercase; }
+body.fp .fp-stage .rs-sit-news.good strong { color: var(--hud-good); }
+body.fp .fp-stage .rs-sit-news.bad strong { color: var(--hud-bad); }
+
+/* Under the breakdown. */
+body.fp .fp-stage .fp-side.rs-panel .rs-body + .rs-sit { flex: none; margin: -4px 10px 10px; }
+body.fp .fp-stage .rs-sit.compact header h3 { flex: none; margin-right: 4px; }
+body.fp .fp-stage .rs-sit.compact header .rs-chip { margin-left: auto; }
+body.fp .fp-stage .rs-sit.compact .rs-stat { flex-direction: row; align-items: center; gap: 10px; }
+body.fp .fp-stage .rs-sit.compact .rs-stat dd { font-size: var(--hud-t-md); }
+body.fp .fp-stage .rs-sit.compact .rs-sit-facts { justify-content: flex-start; }
+
+/* Room for the table of reads on one line a man. */
+@media (min-width: 721px), (max-height: 520px) and (min-width: 640px) {
+  body.fp .fp-stage .rs-sit.compact { flex-direction: row; align-items: center; gap: var(--hud-s5); }
+  body.fp .fp-stage .rs-sit.compact > header { flex: 1 1 auto; min-width: 0; }
+  body.fp .fp-stage .rs-sit.compact header .rs-chip { margin-left: 4px; }
+}
+
+/* Phones held upright and narrow windows. */
+@media (max-width: 720px) {
+  body.fp .fp-stage .fp-side.rs-panel .rs-body + .rs-sit { margin: -2px var(--hud-s2) var(--hud-s2); }
+  body.fp .fp-stage .rs-sit:not(.compact) { gap: 10px; padding: 10px var(--hud-s3) var(--hud-s3); }
+  body.fp .fp-stage .rs-sit-day { gap: var(--hud-s2); padding: var(--hud-s2) var(--hud-s3); }
+  body.fp .fp-stage .rs-sit-grade { padding-bottom: var(--hud-s2); }
+  body.fp .fp-stage .rs-sit-grade b { font-size: var(--hud-t-lg); }
+  body.fp .fp-stage .rs-sit .rs-stat dd { font-size: var(--hud-t-md); }
+}
+
+/* Short windows: phones on their side. */
+@media (max-height: 520px) and (min-width: 600px) {
+  body.fp .fp-stage .rs-sit:not(.compact) { gap: var(--hud-s2); padding: var(--hud-s2) var(--hud-s3); }
+  body.fp .fp-stage .rs-sit-head { gap: 4px; }
+  body.fp .fp-stage .rs-sit-head h3 { font-size: 18px; }
+  body.fp .fp-stage .rs-sit .rs-stat dd { font-size: var(--hud-t-md); }
+  body.fp .fp-stage .rs-sit:not(.compact) .rs-sit-facts .rs-stat { flex-direction: row; align-items: center; gap: var(--hud-s2); }
+  body.fp .fp-stage .rs-sit-day { gap: 6px; padding: 6px 10px var(--hud-s2); }
+  body.fp .fp-stage .rs-sit-grade { padding-bottom: 6px; }
+  body.fp .fp-stage .rs-sit-grade b { font-size: var(--hud-t-lg); }
+  body.fp .fp-stage .fp-side.rs-panel .rs-body + .rs-sit { margin: -2px var(--hud-s2) var(--hud-s2); }
+}

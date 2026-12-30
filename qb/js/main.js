@@ -90,6 +90,7 @@ const gfxPage = {
   covered: () => !overlay.hidden,
   paused: () => !!app.state && !app.sitPreview && app.paused,
   live: (s) => !!s && !app.sitPreview && !!app.state && s.byId === app.state.byId,
+  game: () => app.game,
   lead: (s) => (s === app.state ? flow.lead : 0),
   walk: (s) => (s === app.state && app.flow && app.flow.stage === "break" && app.flow.plan.jog
     ? { k: lineProgress(app.flow), seconds: app.flow.plan.jog, routes: routesForView(s) } : null),
