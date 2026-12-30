@@ -58,8 +58,8 @@ export const DEFEND = {
   vary: 0.25, // share each player's recognition varies by, either way
 
   // Rush recognition and shedding (seconds).
-  rushRead: 0.22,
-  edgeRead: 0.12, // the edge rusher on the side he breaks to
+  rushRead: 0.35,
+  edgeRead: 0.35, // the edge rusher on the side he breaks to
   shed: 0.8, // the longest a block holds once its rusher has read the break
   shedEdge: 0.6, // share of that for the edge rusher on his side
   shedSide: 0.65, // for the others on that side
