@@ -73,6 +73,14 @@ function breaking(f) {
   return f.stage === "relay" && !!f.relay && f.relayT >= f.relay.tailAt - CALM.leave;
 }
 
+// Whether snow is falling in the picture. Flakes step visibly at the slower rate.
+function snowing(app, s) {
+  const t = app.theme;
+  if (t && typeof t.weather === "string" && t.weather) return t.weather === "snow";
+  const w = (app.game && app.game.weather) || s.weather;
+  return !!w && w.kind === "snow";
+}
+
 // `host`: { app, view, flow, busy(), gliding(s), kick(), driving(), angle(), aspect(), onward(s) }
 //   busy()     a throw is held or the replay is being dragged
 //   gliding(s) the camera is gliding into the replay
@@ -285,7 +293,7 @@ export function createCalm(host) {
       if (why || hot > 0) { dwelt = 0; return say(FULL, why || out.why); }
       // Left alone on a held frame, the picture holds too.
       if (quiet >= CALM.still && ((linger && linger.rested) || alone >= LINGER.alone)) return say(STILL, "", now);
-      dwelt = hushed ? dwelt + dt : 0;
+      dwelt = hushed && !snowing(app, s) ? dwelt + dt : 0;
       return say(dwelt >= wait ? SLOW : LOW, "", now);
     },
     // Whether a picture held still may stay so.

@@ -372,6 +372,23 @@ test("the standing huddle slows after a moment and is back before it breaks", ()
   assert.equal(g.run(1.5, 0.5).rate, "calm", "the walk out");
 });
 
+test("falling snow keeps calm moments at the usual calm rate", () => {
+  const g = game();
+  g.app.theme = { weather: "snow" };
+  assert.equal(g.run(2, 0).rate, "calm");
+  assert.equal(g.run(2).rate, "calm");
+  g.app.theme = { weather: "rain" };
+  assert.equal(g.run(1).rate, "slow");
+  g.app.theme = null;
+  g.app.game = { weather: { kind: "snow" } };
+  assert.equal(g.run(1).rate, "calm");
+  const lp = g.replay();
+  lp.i = 299; lp.hold = 1.5;
+  assert.equal(g.run(0.6, 1, g.roll).rate, "calm");
+  g.app.game.weather.kind = "clear";
+  assert.equal(g.run(0.3, 1, g.roll).rate, "slow");
+});
+
 test("the line slows only while nobody in view moves", () => {
   const g = game();
   const { s, view } = g;
