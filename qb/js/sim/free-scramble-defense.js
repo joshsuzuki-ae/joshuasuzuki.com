@@ -47,6 +47,9 @@ export const DEFEND = {
   shedInside: 2, // times that for the rest while he is still in the pocket
   shedEscape: 1.5, // times that when real pressure drove him out
   shedMin: 0.1,
+  containAfter: 0.5, // seconds after a break from a clean pocket when the contain man is loose, blocked yet or not
+  containLow: 0.3, // and when that break is close behind the line
+  shallow: 4.5, // yards behind the line inside which a break is shallow
   shedKeep: 0.5, // share of his speed the contain man keeps coming off the block
   lane: 2.6, // yards either side of a rusher that count as his lane
   laneFrom: 7, // yards away from which an attack on the lane counts
@@ -63,7 +66,7 @@ export const DEFEND = {
   containPace: 1.02,
   burst: 0.1, // extra share of acceleration chasers have
   containBurst: 0.15, // and the contain man
-  longBurst: 0.3, // added late in a chase or against a fleeing quarterback
+  longBurst: 0.5, // added late in a chase or against a fleeing quarterback
   containFrom: 2.2, // yards away inside which he just tackles
   containMin: 1.5, // yd/s sideways from which the quarterback has a side
   cutoff: 0.5, // extra seconds of lead the second chaser takes
@@ -74,9 +77,13 @@ export const DEFEND = {
   fleeMax: 1.22, // the most of their top speed that takes
   fleeBurst: 0.8, // extra share of acceleration against him
   longFrom: 1.8, // seconds into the chase after which it tightens
-  longOver: 2.2,
+  longOver: 1.8,
   longBoost: 0.1,
   boostMax: 1.16,
+  clockFrom: 4.8, // seconds into the play after which a chase behind the line tightens too
+  clockOver: 1.2,
+  clockGrace: 1.1, // but not in the first moments of an escape
+  longClose: 3, // yd/s chasers try to close by late in a chase
   slipFor: 1.2, // seconds after an escape from pressure that chasers are still turning
   slipLag: 0.15, // extra seconds late they read him then
   closeIn: 1.6, // yards inside which a pursuer goes straight at him
@@ -107,6 +114,11 @@ export const DEFEND = {
   hunt: 2.6, // seconds into the chase when a spare defender joins it
   huntFlee: 1.2, // and when he flees deep
   huntMax: 1,
+  force: 0.8, // seconds after a shallow break when the nearest defender outside him sets the edge (0: never)
+  forceRange: 14,
+  forceMan: 1.6, // times that for a man defender
+  forceHold: 5, // yards past the line he holds the edge at
+  forceFrom: 7, // yards away from which he comes for him
   hold: 0.6, // seconds a triggered defender stays on him after the threat clears
 
   // Zone drift and matching.
@@ -245,7 +257,7 @@ export function freeDefenseTick(state, dt) {
   if (state.optionKeep || state.drop.run || state.drop.option) return;
   let D = f.def;
   const h = f.home || { x: 0, y: 0 };
-  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, tvx: 0, tvy: 0, juke: 0 };
+  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0 };
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
   const left = !!(state.scramble || state.tucked || state.qbRunner);
@@ -291,6 +303,7 @@ export function freeDefenseTick(state, dt) {
     D.sneak = false;
     const go = f.left || f.go;
     D.escape = !!go && (go.pressure !== "clean" || go.ttc < DEFEND.pressed);
+    D.low = !D.escape && state.los - qb.y < DEFEND.shallow;
   } else if (!left) {
     // Back under control inside the pocket: the rush goes back to work.
     D.still = sp < 2 ? D.still + dt : 0;
@@ -314,7 +327,8 @@ export function freeDefenseTick(state, dt) {
   // Fleeing: well behind his drop and still giving ground.
   const deep = state.qbRunner ? 0 : clamp((set.y - qb.y - DEFEND.flee) / DEFEND.fleeOver, 0, 1) * clamp((-qb.vy - 1) / 3, 0, 1);
   D.flee += clamp(deep - D.flee, -dt * 2, dt * 3);
-  D.long = state.qbRunner ? 0 : clamp((age - DEFEND.longFrom) / DEFEND.longOver, 0, 1);
+  const clock = clamp((t - DEFEND.clockFrom) / DEFEND.clockOver, 0, 1) * clamp((age - DEFEND.clockGrace) / 0.6, 0, 1);
+  D.long = state.qbRunner ? 0 : Math.max(clamp((age - DEFEND.longFrom) / DEFEND.longOver, 0, 1), clock);
   countEscapes(state, D);
   if (state.qbRunner && D.runAt === null) D.runAt = t;
   if (!D.sneak && t < DEFEND.sneakBy && !state.drop.boot && Math.abs(off) < 4.5 && (state.qbRunner || (qb.vy > DEFEND.threatSpeed && state.los - qb.y < DEFEND.charge + 1))) D.sneak = true;
@@ -349,7 +363,7 @@ function standDown(state, D) {
     if (m.cut0) Object.assign(m, { on: null, chase: null, why: null, shedAt: null, mark: null });
     else delete D.men[id];
   }
-  Object.assign(D, { awake: null, x0: D.px, y0: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0 });
+  Object.assign(D, { awake: null, x0: D.px, y0: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0, low: false, forced: false });
   state.free.threat = null;
 }
 
@@ -444,6 +458,10 @@ function inLane(state, r, D) {
   return qb.vy > 2.5 && Math.abs(qb.x + qb.vx * 0.3 - r.x) < DEFEND.lane && gap(qb, r) < DEFEND.laneFrom;
 }
 
+// One clock for the contain man against a break from a clean pocket,
+// whether or not his block had locked up yet.
+const looseAt = (D, r) => D.awake + (D.low ? DEFEND.containLow : DEFEND.containAfter) * vary(r);
+
 function shedTime(state, D, r) {
   const qb = state.qb;
   let k = DEFEND.shed * vary(r);
@@ -459,6 +477,7 @@ function shedTime(state, D, r) {
   else {
     if (!state.scramble && !edge) k *= DEFEND.shedInside;
     if (D.escape) k *= DEFEND.shedEscape;
+    else if (edge) return Math.max(0, looseAt(D, r) - state.t);
   }
   return Math.max(DEFEND.shedMin, k);
 }
@@ -475,7 +494,7 @@ export function freeRush(state, r, dt, kit) {
   const m = man(state, D, r);
   const edge = edgeOf(D, r);
   if (m.on === null) m.on = D.awake + (edge ? DEFEND.edgeRead : DEFEND.rushRead) * vary(r);
-  if (t < m.on && !(rs.phase === "engaged" && inLane(state, r, D))) return false;
+  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape)))) return false;
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
 
   if (b && rs.phase === "engaged") {
@@ -505,7 +524,7 @@ export function freeRush(state, r, dt, kit) {
     const g = gap(b, r);
     // The quarterback is bailing outside before this end is blocked: he
     // widens with him and keeps contain.
-    const widen = r.id === D.edge && !D.escape && qb.vx * D.side > 3 && (qb.x + qb.vx * 0.5 - r.x) * D.side > -1;
+    const widen = r.id === D.edge && !D.escape && t >= looseAt(D, r) && qb.vx * D.side > 3 && (qb.x + qb.vx * 0.5 - r.x) * D.side > -1;
     if (widen) {
       rs.phase = "free";
       if (b.block) b.block.engaged = false;
@@ -578,10 +597,11 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   const vx = lerp(seen.vx, D.tvx, mix);
   const vy = run ? Math.max(lerp(seen.vy, D.tvy, mix), 3 * mix) : seen.vy;
   let frac = Math.min(DEFEND.boostMax, pace + urgency(state, D));
-  if (D.flee > 0 && g > 1e-6) {
+  const close = Math.max(DEFEND.fleeClose * D.flee, DEFEND.longClose * D.long);
+  if (close > 0 && g > 1e-6) {
     // Running a fleeing quarterback down: close on him whatever his pace.
     const away = Math.max(0, (qb.vx * (qb.x - d.x) + qb.vy * (qb.y - d.y)) / g);
-    const need = (away + DEFEND.fleeClose * D.flee) / (d.attrs.speed * (d.fatigue ?? 1));
+    const need = (away + close) / (d.attrs.speed * (d.fatigue ?? 1));
     frac = Math.max(frac, Math.min(DEFEND.fleeMax, need));
   }
   const s = d.attrs.speed * frac * (d.fatigue ?? 1);
@@ -621,8 +641,8 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   }
   d.faceTarget = null;
   steer(d, tx, ty, dt, { arrive: false, speedFrac: f });
-  const burst = run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke : slip > 0 ? 0 : (edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst);
-  if (burst > 0) steer(d, tx, ty, dt * burst, { arrive: false, speedFrac: f });
+  const burst = run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke : (slip > 0 ? 0 : edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst);
+  if (burst > 0 && !(d.down > 0)) steer(d, tx, ty, dt * burst, { arrive: false, speedFrac: f });
 }
 
 // The pressure read once the defense is awake. Inside the pocket it is the
@@ -699,7 +719,7 @@ function readCover(state, D) {
       // He had already begun to read the attack on the line.
       const early = f.threat !== null ? Math.min(wait * 0.5, Math.max(0, D.runAt - f.threat)) : 0;
       wait = (wait * vary(d) + gap(d, qb) * DEFEND.runFar) * quick - early;
-      if (t - D.runAt >= wait) go(m, t, "run");
+      if (m.force || t - D.runAt >= wait) go(m, t, "run");
     }
     fillSides(state, D);
     return;
@@ -762,6 +782,32 @@ function readCover(state, D) {
         go(m, t, "trig");
         m.until = t + DEFEND.hold;
       }
+    }
+  }
+
+  // Breaking wide from close behind the line, where the rush has no room to
+  // turn him in: the nearest defender on that side comes to set the edge.
+  if (DEFEND.force > 0 && D.low && state.scramble && D.side && !D.forced && age > DEFEND.force) {
+    let pick = null;
+    let bk = Infinity;
+    const at = { x: qb.x + qb.vx * 0.8, y: state.los };
+    for (const d of state.defense) {
+      if (!isCover(d) || d.down > 0) continue;
+      const m = D.men[d.id];
+      if (m.chase !== null || (d.x - state.ballX) * D.side < -2) continue;
+      const g = gap(d, at);
+      if (g > DEFEND.forceRange) continue;
+      const kind = kindOf(state, d);
+      if (kind === "man" && age < DEFEND.force * DEFEND.forceMan) continue;
+      const k = g + (kind === "under" ? 0 : 5);
+      if (k < bk) {
+        bk = k;
+        pick = m;
+      }
+    }
+    if (pick) {
+      pick.force = true;
+      D.forced = true;
     }
   }
 
@@ -841,7 +887,7 @@ function plan(state, D) {
   for (const d of state.defense) {
     if (!isCover(d)) continue;
     const m = D.men[d.id];
-    if (m.chase !== null) continue;
+    if (m.chase !== null || m.force) continue;
     const r = manOf(state, d);
     if (r) taken.add(r.id);
     else free.push(d);
@@ -929,6 +975,20 @@ function coverStep(state, d, dt, kit) {
   const t = state.t;
   if (m.chase !== null) {
     chase(state, D, d, dt, { pace: DEFEND.runPace, over: d.y - qb.y > 10, fill: m.fill || 0 });
+    return true;
+  }
+  if (m.force && !state.qbRunner) {
+    if (state.free.threat !== null || gap(d, qb) < DEFEND.forceFrom) {
+      m.force = false;
+      go(m, t, "trig");
+      m.until = t + DEFEND.hold;
+      chase(state, D, d, dt, { pace: DEFEND.runPace });
+      return true;
+    }
+    const tx = inField(qb.x + qb.vx * 0.7 + D.side * 2, 1.5);
+    const ty = state.los + DEFEND.forceHold;
+    eyes(state, d, tx, ty);
+    steer(d, tx, ty, dt, { speedFrac: 0.9 });
     return true;
   }
   if (state.qbRunner) {
