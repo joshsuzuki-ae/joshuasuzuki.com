@@ -139,6 +139,7 @@ export const DEFEND = {
   graceSlow: 0.56, // for one he walked out on
   graceSlowUnder: 5, // yd/s under which a break counts as walked // for any other break
   graceDrop: 1, // for a break out of the drop from under center or off play action
+  graceSlant: 0.05, // sideways share of his heading from which that eases
   graceSneak: 0, // share of that straight up the middle
   graceHelped: 0.4, // times that for an assisted move, which has help of its own
   graceFit: 0.4, // times that on boots and screens
@@ -497,6 +498,9 @@ export function freeDefenseTick(state, dt) {
 
 const hot = (p) => p.pressure !== "clean" || p.ttc < DEFEND.pressed;
 
+// How far off straight upfield he is going out of the drop (0..1).
+const slantOut = (qb) => clamp((Math.abs(wayOf(qb)) - DEFEND.graceSlant) / 0.25, 0, 1);
+
 // How much of a way out the chasers leave him now (0..1).
 function readGrace(state, D, behind, age) {
   if (state.qbRunner) {
@@ -510,7 +514,7 @@ function readGrace(state, D, behind, age) {
   const deep = clamp(1 - (behind - DEFEND.graceDeep) / 2, 0, 1) * (1 - D.flee);
   const back = clamp(1 - (-qb.vy / sp - 0.5) / 0.4, 0, 1);
   // Straight up the middle out of the drop, he runs into the rush.
-  const sneak = D.dropOut && (D.sneak || (qb.vy > sp * 0.8 && state.los - qb.y < DEFEND.shallow)) ? lerp(DEFEND.graceSneak, 1, clamp((Math.abs(wayOf(qb)) - 0.15) / 0.3, 0, 1)) : 1;
+  const sneak = D.dropOut && (D.sneak || (qb.vy > sp * 0.8 && state.los - qb.y < DEFEND.shallow)) ? lerp(DEFEND.graceSneak, 1, slantOut(qb)) : 1;
   D.grace = D.graceK * time * deep * back * sneak;
 }
 
@@ -738,7 +742,7 @@ function shedTime(state, D, r) {
   let k = DEFEND.shed * vary(r);
   const toward = (r.x - qb.x) * qb.vx > 0 && (Math.abs(qb.vx) > DEFEND.containMin || Math.abs(wayOf(qb)) > DEFEND.containWay);
   const lane = inLane(state, r, D);
-  if (lane && D.sneak && (D.escape || !D.ripe)) return (DEFEND.sneakShed + (D.dropOut ? DEFEND.graceDropSneak * clamp((Math.abs(wayOf(qb)) - 0.15) / 0.3, 0, 1) : 0)) * vary(r);
+  if (lane && D.sneak && (D.escape || !D.ripe)) return (DEFEND.sneakShed + (D.dropOut ? DEFEND.graceDropSneak * slantOut(qb) : 0)) * vary(r);
   const edge = edgeOf(D, r);
   if (edge) k *= DEFEND.shedEdge;
   else if (toward) k *= DEFEND.shedSide;
