@@ -441,8 +441,8 @@ test("an edge cue points the way the head comes back", () => {
 });
 
 test("drawn tags neither flicker, pile up nor linger at an edge", () => {
-  for (const [at, make, o] of [[BOOT, outAndBack(170, 1), {}], [DEEP, spin(-1), {}], [BOOT, outAndBack(170, -1), { w: 390, h: 844, touch: true }], [DEEP, outAndBack(160, 1), { w: 844, h: 390, touch: true }]]) {
-    const { s, A } = pair(at, { make, ...o });
+  for (const [at, make, o, look] of [[BOOT, outAndBack(170, 1), {}], [DEEP, spin(-1), {}], [BOOT, outAndBack(170, -1), { w: 390, h: 844, touch: true }], [DEEP, outAndBack(160, 1), { w: 844, h: 390, touch: true }], [["2027-01-28", "johnson"], outAndBack(160, -1), { w: 844, h: 390, touch: true, shake: "full" }, 0.3]]) {
+    const { s, A } = pair(at, { make, ...o }, look);
     const w = o.w || 1280, prev = new Map(), flips = new Map();
     let over = 0, linger = 0, cross = 0, dim = 1;
     run(s, [A], 1.5, () => {

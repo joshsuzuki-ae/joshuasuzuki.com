@@ -526,16 +526,30 @@ export function createTurnTags(page) {
         if (kept !== null && free(kept) && !underHud(d.tx, kept, d.w, d.h)) { d.ty = kept; used.push(kept); } else todo.push(d);
       }
       todo.sort((p, q) => (q.m.side === side) - (p.m.side === side) || along(p, side) - along(q, side));
+      // Newcomers line up with those already there, however the column's
+      // level has drifted since.
+      const fits = (c, d) => c > U.box.top + d.h / 2 && c < U.box.bottom - d.h / 2;
+      const lined = (d, ok) => {
+        const tries = [];
+        for (const v of used) for (const c of [v - pitch, v + pitch]) if (fits(c, d) && free(c) && ok(c)) tries.push(c);
+        const off = (c) => Math.min(...ys.map((y) => Math.abs(y - c)));
+        return tries.sort((p, q) => off(p) - off(q))[0];
+      };
+      let full = false;
       for (const d of todo) {
-        let y = d.m.side === side && free(d.m.gy) ? d.m.gy : ys.find(free);
-        if (y === undefined) {
-          y = ys[0];
-          for (let i = 1; i < 12; i++) {
-            const c = ys[0] + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * pitch;
-            if (c > U.box.top + d.h / 2 && c < U.box.bottom - d.h / 2 && free(c)) { y = c; break; }
-          }
-        }
+        const clear = (c) => !underHud(d.tx, c, d.w, d.h);
+        let y = d.m.side === side && free(d.m.gy) ? d.m.gy : used.length ? lined(d, clear) : undefined;
+        if (y === undefined) y = ys.find(free);
+        if (y === undefined) y = lined(d, () => true);
+        if (y === undefined) { full = true; break; }
         d.ty = y; used.push(y);
+      }
+      // No room left between them: the column is stacked afresh.
+      if (full) {
+        const rank = (d) => (todo.includes(d) ? 1e9 : d.ty);
+        const order = here.filter((d) => d.mode === "own").sort((p, q) => rank(p) - rank(q));
+        const at = [...ys].sort((p, q) => p - q);
+        order.forEach((d, i) => { d.ty = at[i]; });
       }
     }
   }
@@ -615,7 +629,8 @@ export function createTurnTags(page) {
         oy = lerp(oy, clamp(oy, -3 * (d.h + gap), d.h), loose);
       }
       let push = 0, aside = 0;
-      if (!P.locked) {
+      const gives = !P.locked || !!m.side; // (one let in early still gives way)
+      if (gives) {
         const g = gap * 0.5;
         const blocked = (p, q = 0, hud = loose > 0.5) => {
           const x = cx(hx + ox + q), y = cy(hy + oy + p);
@@ -654,7 +669,7 @@ export function createTurnTags(page) {
       d.aside = aside;
       move(d, hx, hy, ox + aside, oy + push, dt, cx, cy);
       // No two tags are drawn over each other while one gives way.
-      if (!P.locked && !d.hold && (f.touch || push || aside) && placed.some((u) => !u.tucked && hits(d.cx, d.cy, d.w, d.h, u, f.touch ? 0 : -6))) {
+      if (gives && !d.hold && (f.touch || push || aside) && placed.some((u) => !u.tucked && hits(d.cx, d.cy, d.w, d.h, u, f.touch ? 0 : -6))) {
         d.ox = ox + aside; d.oy = oy + push;
         d.cx = cx(hx + d.ox); d.cy = cy(hy + d.oy);
         if (d.known && f.touch) d.hop++;
