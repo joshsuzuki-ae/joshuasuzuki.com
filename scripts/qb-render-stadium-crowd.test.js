@@ -9,9 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, teams, crowd, dress, react, atlas, pick, shade, looks, inputs, venues] = await Promise.all(
+const [shared, lighting, teams, crowd, dress, react, atlas, pick, shade, looks, inputs, venues, link] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "js/render/teams.js", "gfx/render/crowd.js", "gfx/stadium/crowd/dress.js", "gfx/stadium/crowd/react.js",
-    "gfx/stadium/crowd/atlas.js", "gfx/stadium/crowd/pick.js", "gfx/stadium/crowd/shade.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js", "gfx/stadium/venues.js"].map(load),
+    "gfx/stadium/crowd/atlas.js", "gfx/stadium/crowd/pick.js", "gfx/stadium/crowd/shade.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js", "gfx/stadium/venues.js", "gfx/stadium/link.js"].map(load),
 );
 const { THREE, CENTER_X, MID_Y } = shared;
 const { FLAG } = dress;
@@ -292,4 +292,21 @@ test("a replay never seen live reads its outcome from the link or the ball", () 
   const R = react.createReactions();
   R.watch(state({ camera: null, replay: true, phase: "live", t: 1, length: 0 }));
   assert.equal(R.replay, false);
+});
+
+test("the link tells a replay's outcome from a result kept aside", () => {
+  const L = link.createLink({ theme: {}, stadium: {}, crowd: {}, sideline: {} }, { calm: true });
+  const qb = { x: 20, y: 40, side: "O" }, keptResult = { td: true, kind: "complete", yards: 60 };
+  const play = Object.create({ phase: "live", los: 40, down: 1, togo: 10, qb, byId: { o_X: { side: "O" } }, result: null, carrier: null });
+  const frame = (state, tape) => L.frame({ state, tape }, null, { now: 1, cheer: 0 });
+  frame(play, { t: 1, duration: 6 });
+  assert.equal(L.state.outcome, null);
+  Object.assign(play, { keptResult, keptCarrier: "o_X" });
+  frame(play, { t: 1, duration: 6 });
+  assert.deepEqual(L.state.outcome, { side: "O", size: 1, kind: "td", home: true });
+  play.phase = "dead";
+  frame(play, { t: 6, duration: 6 });
+  assert.equal(L.state.won, null, "only the outcome is filled in");
+  frame({ phase: "live", keptResult });
+  assert.equal(L.state.outcome, null, "ignored outside a replay");
 });
