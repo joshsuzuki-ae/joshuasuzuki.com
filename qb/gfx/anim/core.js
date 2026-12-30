@@ -20,10 +20,10 @@ import { createDrawnGuard, createSeat } from "./guard.js";
 import { carry, createCarry } from "./lanes.js";
 import { createReach, stepReach, applyReach, bringDown, sourceFrame } from "./reach.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
+import { contactBlend, resetContactBlend } from "./contact-blend.js";
 import { createQb, stepQb, applyQb, holdQb } from "./qb.js";
 import { createLayers } from "./layers/index.js";
 import { createAftermath } from "./aftermath.js";
-import { contactBlend, resetContactBlend } from "./contact-blend.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
