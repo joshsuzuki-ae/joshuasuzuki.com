@@ -3,7 +3,8 @@
 import { clamp, smooth, dot, sub, mix, unit, turn, cross, flipped, blendPose } from "./flight.js";
 import { seedOf } from "./spiral.js";
 import { restHeight } from "./loose.js";
-import { GRAVITY, UP } from "./stage.js";
+import { GRAVITY, UP, TINTS, game } from "./stage.js";
+import { TOUCH, GATHERED, REST, layStrip, gripFor, looseSize, farness, bodyOf } from "./fumble-replay.js";
 
 // A ball stripped loose. It is knocked out of the hand, drops to the turf
 // just beyond where the man who recovers it comes down, hops once and is
@@ -43,8 +44,97 @@ export function createStrip(from, dir, pose0, hand0, g = 10.73) {
   };
 }
 
+// The tape's last frame. A frame still marked live counts only once held there.
+const atEnd = (c, tape) => c.s.phase === "dead" || (!!tape.holding && tape.duration > 0 && tape.t >= tape.duration - 1e-4);
+
 export function createFumble() {
   let loose = null;
+  // What this play has shown. Outlives reset(), which every cut calls.
+  // spent: the live strip has had its turn. carry: how far the strip got
+  // in the aftermath drawn just before (-1: none). end: the strip on the
+  // tape's last frame.
+  // field: the state the play was live on. again: a copy of it a replay
+  // draws its own aftermath on. own: this frame is such an aftermath.
+  let mem = null, field = null, own = false;
+  const memory = (s) => {
+    const of = s.offense || s;
+    if (!mem || mem.of !== of) mem = { of, spent: false, carry: -1, end: null, again: null, taped: false };
+    return mem;
+  };
+  // An aftermath a replay draws for itself, on its own clock.
+  const aftermath = (f, M) => {
+    if (!f) return false;
+    if (f.contactReplay !== undefined) return !!f.contactReplay;
+    if (Number.isFinite(f.deadFor)) return true;
+    const st = f.state;
+    if (st && field && st !== field && st.offense === field.offense && (st === M.again || M.taped)) { M.again = st; return true; }
+    return false;
+  };
+
+  function recoverer(c, r) {
+    const base = (c.f && c.f.state) || c.s;
+    const st = Object.create(base);
+    st.result = r; st.phase = "dead"; st.carrier = base.carrier || null;
+    return (game.ballHolder && base.byId ? game.ballHolder(st) : null) || c.qb;
+  }
+
+  function replayed(c, r, M, tape) {
+    const { f, d, o, qb, eyesId, last } = c;
+    const eyes = eyesId !== null && eyesId === qb.id;
+    const wall = clamp(d.wall ?? c.dt ?? 0, 0, 0.1);
+    let E = M.end;
+    if (!E) {
+      // Scrubbed here, it has already happened. Straight from an
+      // aftermath, it carries on from where that one was.
+      let t = 0;
+      if (tape.paused) t = GATHERED;
+      else if (M.carry >= 0) t = M.carry >= STRIP ? GATHERED : (M.carry / STRIP) * GATHERED;
+      E = M.end = { t, run: null, who: recoverer(c, r) };
+      M.carry = -1;
+    } else if (!tape.paused) E.t = Math.min(GATHERED, E.t + wall);
+    if (Number.isFinite(f.deadFor)) E.t = clamp(f.deadFor, 0, GATHERED);
+
+    const p = E.who, id = p.id, lost = id !== qb.id;
+    const h = c.info.get(id), q = c.info.get(qb.id);
+    if (!h || !h.ball) return lost ? "hide" : null;
+    const cut = c.fresh || E.eyes !== eyesId;
+    if (cut || !E.run) {
+      E.eyes = eyesId;
+      const seen = !cut && last && last.stage === `hold:${qb.id}`;
+      const g0 = q && q.ball ? gripFor(c, qb.id, qb, q) : gripFor(c, id, p, h);
+      const v = c.view;
+      const from = seen ? last.at : q && q.ball ? g0.at : eyes ? [v.at[0] + v.f[0] * 0.4, v.at[1] + v.f[1] * 0.4, v.at[2] - 0.35] : [qb.x, qb.y, 1.2 * c.scale];
+      const me = bodyOf(h, p);
+      const by = !lost && r.by ? c.info.get(r.by) : null;
+      const other = lost ? (q ? bodyOf(q, qb) : [qb.x, qb.y, 1.3]) : by ? bodyOf(by, qb) : me;
+      E.run = layStrip(c, { from, pose0: seen ? last.pose : g0.pose, size0: seen ? last.size : g0.size, to: gripFor(c, id, p, h), me, other, lost, eyes, seed: seedOf(c.s.t, qb.x, qb.y) });
+      E.far = eyes ? 0 : farness(c, me);
+    }
+    const grip = gripFor(c, id, p, h), far = E.far;
+    // Far off, a ball in a defender's open palm keeps some of its help.
+    const open = lost && !h.ballPose;
+    const endSize = open ? grip.size + (looseSize(c, grip.at) - grip.size) * 0.6 * far : grip.size;
+    const endFar = lost ? far : 0.4 * far;
+    if (lost && h.hands) o.hands = h.hands;
+
+    if (E.t < GATHERED) {
+      const t = E.t, run = E.run, m = run.at(t, grip, endSize);
+      o.grip = m.share; o.vel = tape.paused ? null : m.vel;
+      o.far = eyes ? 0 : 1 + (endFar - 1) * m.share;
+      if (eyes) o.eyes = Math.max(1 - smooth(t / 0.12), lost ? 0 : m.share);
+      if (m.landed) c.dirt = 0.4;
+      if (!eyes && far > 0.05 && t > 0.06) {
+        const strength = 0.45 * far * smooth((t - 0.06) / 0.1) * (1 - smooth((t - TOUCH) / 0.25));
+        const back = Math.min(0.14, t);
+        if (strength > 0.02) o.trail = { at: (k) => run.back(t - 0.03 - back * (1 - k), grip), strength, tint: TINTS.bullet };
+      }
+      return { stage: "fumble", out: { at: m.at, pose: m.pose, size: m.size } };
+    }
+    c.dirt = 0.4;
+    o.grip = 1; o.far = endFar; o.eyes = eyes && !lost ? 1 : 0; o.vel = [0, 0, 0];
+    return { stage: `hold:${id}`, out: { at: grip.at, pose: grip.pose, size: endSize } };
+  }
+
   return {
     reset() { loose = null; },
     hidden() { loose = null; },
@@ -54,12 +144,43 @@ export function createFumble() {
     // In a First Person replay `c.r` is null; `c.outcome` is then the
     // finished play's result and `c.f.tape` its tape. While the tape is
     // held at its end `c.dt` is 0; `c.d.wall` and `c.f.now` run on.
-    before() { return null; },
+    before(c) {
+      const { s, f, ctx, b } = c;
+      const r = c.r || (ctx.replay ? c.outcome : null);
+      own = false;
+      if (!ctx.replay && s.phase !== "dead" && f) field = f.state;
+      if (!r || !r.fumble) {
+        if (mem) {
+          if (mem.of !== (s.offense || s) || s.phase === "presnap") mem = null;
+          else if (s.phase !== "dead") { mem.end = null; mem.carry = -1; }
+        }
+        return null;
+      }
+      const M = memory(s);
+      if (!ctx.replay) {
+        own = aftermath(f, M);
+        M.taped = false;
+        M.end = null;
+        if (s.phase !== "dead") { M.carry = -1; return null; }
+        if (own) { M.spent = true; M.carry = c.deadFor; }
+        else if (loose) M.carry = c.deadFor - loose.t0;
+        else if (M.spent || c.deadFor >= 0.2) { M.spent = true; M.carry = STRIP; }
+        return null;
+      }
+      // Back in live view after this, the strip has been and gone.
+      M.spent = M.taped = true;
+      // QB1's tapes carry their result and end on the whistle.
+      const clocked = !!f && Number.isFinite(f.deadFor);
+      const tape = (c.outcome || clocked) && ((f && f.tape) || c.d.tape || {});
+      if (!tape || !c.qb || b.state === "air" || b.state === "dead") { M.end = null; M.carry = -1; return null; }
+      if (!atEnd(c, tape)) { M.end = null; M.carry = -1; return null; }
+      return replayed(c, r, M, tape);
+    },
 
     // Asked once each time First Person's looping replay comes to rest on
     // its last frame. outcome: the result. hold: seconds it would rest.
     // state: the finished snap. Returns more seconds (3 at most), or 0.
-    hold() { return 0; },
+    hold(outcome) { return outcome && outcome.fumble ? REST : 0; },
 
     // Every held frame, after the hold is worked out.
     // h: { stage, out, entry, taking, hv, changed }. Change h in place and
@@ -68,7 +189,8 @@ export function createFumble() {
       const { s, r, ctx, inEyes, fresh, deadFor, hi, holder, last, dt, scale, o } = c;
       const out = h.out;
       const stripped = s.phase === "dead" && r && r.fumble && !ctx.replay && !inEyes;
-      if (stripped && !loose && !fresh && deadFor < 0.2) {
+      if (stripped && !loose && !fresh && deadFor < 0.2 && (own || !memory(s).spent)) {
+        memory(s).spent = true;
         const m = hi.chest || [holder.x, holder.y, 1];
         const dir = turn(unit([out.at[0] - m[0], out.at[1] - m[1], 0], [0, 1, 0]), UP, seedOf(s.t, last.at[0]) % 2 ? 0.5 : -0.5);
         loose = { run: createStrip(last.at, dir, last.pose, out.at, GRAVITY), t0: deadFor - dt };
