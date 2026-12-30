@@ -112,7 +112,7 @@ const eyes = (c, was) => `${was}
     // White of the eye, warmer toward the corners.
     float corner = smoothstep(5.0, 13.0, abs(xo - 1.5));
     vec3 white = mix(vec3(0.40, 0.36, 0.33), vec3(0.30, 0.19, 0.16), corner);
-    white = mix(white, vec3(0.32, 0.14, 0.12), smoothstep(-7.5, -10.5, xo));
+    white = mix(white, vec3(0.32, 0.14, 0.12), 1.0 - smoothstep(-10.5, -7.5, xo));
     vec2 d = q - vPl2.xy;
     float r = length(d) / vPl1.w;
     float warm = floor(vPl2.z * 0.5) * 0.25, pupil = vPl2.z - warm * 8.0;

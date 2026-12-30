@@ -221,6 +221,11 @@ test("the squad draws each man once and spends less at lower quality", () => {
   const me = squad.men.get(play.state.qb.id);
   assert.ok(me.inside && me.main.geometry.drawRange.count > 0);
   assert.ok([...me.u.uPlSeat.value].every(Number.isFinite));
+  // Leaving his head keeps that geometry where freeing the build finds it.
+  const held = me.main.geometry, kept = new Set();
+  squad.update(d.men);
+  squad.group.traverse((o) => kept.add(o.geometry));
+  assert.ok(!me.inside && me.main.geometry !== held && kept.has(held));
 });
 
 test("faces do not depend on the camera, and a full squad lets go of absent men", () => {
