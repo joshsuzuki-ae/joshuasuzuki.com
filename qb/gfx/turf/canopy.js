@@ -16,7 +16,10 @@ vec2 tOff(vec2 p){ float i = floor(p.y / 5.0); return fract(i * vec2(0.371, 0.61
 // cn, tone, broad, hv, grain, grass, sunVis, sunL, micro, sheen, nrm and
 // under, so keep those names and their ranges. GATE holds the tests that
 // drop work on lower tiers.
-export const canopyBody = (W) => /* glsl */ `
+// Under snow the ground keeps the tuning snow was built on.
+export const canopyBody = (W) => body(W, (grass, snow) => (W.snow ? snow : grass));
+
+const body = (W, pick) => /* glsl */ `
 float nearK = 1.0 - smoothstep(0.005, 0.016, px);
 vec2 off = tOff(gp);
 // Tufts of shoots, with a lit and a shaded side.
@@ -47,25 +50,25 @@ if (fineK > 0.0) {
 }
 float hv = cn.r;
 float midK = smoothstep(0.0025, 0.014, px);
-// The same canopy several times larger, drawn out the way the mower runs,
+// The tufts several times larger, drawn out the way the mower runs,
 // carries texture out to mid field.
 float broad = 0.0;
 if (${GATE.broad} && midK > 0.0) {
-  const vec2 K2 = vec2(0.24, 0.42) * CT;
+${pick(`  const vec2 K2 = vec2(0.3, 0.42) * TT;`, `  const vec2 K2 = vec2(0.24, 0.42) * CT;`)}
   vec2 m2 = (gp + off * 2.3) * K2;
-  broad = (textureGrad(tCan, m2, gx * K2 * 1.5, gy * K2 * 1.5).g - 0.5) * 9.0;
+${pick(`  broad = (textureGrad(tTuft, m2, gx * K2 * 1.3, gy * K2 * 1.3).r - 0.5) * 6.25;`, `  broad = (textureGrad(tCan, m2, gx * K2 * 1.5, gy * K2 * 1.5).g - 0.5) * 9.0;`)}
 }
-float calm = 1.0 - (0.45 + 0.15 * lowCam) * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
+float calm = 1.0 - (0.45 + ${pick("0.06", "0.15")} * lowCam) * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
 // High cameras have only this texture to show, so it runs stronger there.
-float highK = 1.0 - 0.3 * lowCam;
-float mid = (tf.r * mix(0.06, 0.2, midK) + broad * 0.1 * midK) * calm * highK * (1.0 - uSwardCalm.y);
+float highK = 1.0 - ${pick("0.15", "0.3")} * lowCam;
+float mid = (tf.r * mix(${pick("0.07", "0.06")}, 0.2, midK) + broad * ${pick("0.11", "0.1")} * midK) * calm * highK * (1.0 - uSwardCalm.y);
 mid = clamp(mid, -0.45, 0.55);
-float ck = (2.4 + 1.0 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.3 * lowCam * smoothstep(0.003, 0.01, px));
+float ck = (2.4 + ${pick("0.3 * (1.0 - smoothstep(0.002, 0.005, px)) + ", "")}1.0 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.3 * lowCam * smoothstep(0.003, 0.01, px));
 float grain = max(0.25, 1.0 + tone * ck + mid);
 vec3 grass = g.col * grain * (1.0 + vec3(0.16, 0.015, -0.13) * clamp(tf.r * 0.6 + broad * 0.5 + tone * 4.0, -2.0, 2.0));
 
 float sunVis; vec3 sunL = tSun(sunVis);
-float micro = clamp(1.0 - (0.07 + 0.08 * midK) * ${W.hard} * dot(tf.gb, uSunW.xy), 0.6, 1.4);
+float micro = clamp(1.0 - (${pick("0.08", "0.07")} + 0.08 * midK) * ${W.hard} * dot(tf.gb, uSunW.xy), 0.6, 1.4);
 if (${GATE.micro} && nearK > 0.0 && sunVis > 0.0) {
   float lod = max(0.0, log2(px * CT * 1024.0));
   float h1 = textureLod(tCan, (gp + off + uSunW.xy / max(uSunW.z, 0.4) * 0.008) * CT, lod + 0.5).r;
@@ -73,6 +76,8 @@ if (${GATE.micro} && nearK > 0.0 && sunVis > 0.0) {
 }
 // Tips catch the sheen of a mown band more than the gaps between them.
 float sheen = tSheen(g.lean, V) * clamp(1.0 + (grain - 1.0) * 0.5, 0.7, 1.35);
+${pick(`// Clumps lie a little differently from their band, so the sheen breaks up.
+sheen += clamp(tf.g * 0.6 + tf.r * 0.5 + broad * 0.5, -2.0, 2.0) * 0.035 * (1.0 - V.z) * (0.5 + 0.5 * midK) * min(1.0, length(g.lean));`, "")}
 vec2 nrm = -g.lean * 0.1 - tf.gb * 0.06;
 ${bedCover(W)}
 ${wearGround(W)}`;
