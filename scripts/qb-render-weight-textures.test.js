@@ -13,6 +13,7 @@ import { KINDS, packable, markOf } from "../qb/gfx/textures/marks.js";
 import { MODES, modeOf, runCodes, tritsOf, quintsOf, colorLevels, weightLevels, blockMode } from "../qb/gfx/textures/astc.js";
 import { encoderFor, TABLE_W } from "../qb/gfx/textures/glsl.js";
 import { levelsOf } from "../qb/gfx/textures/gpu.js";
+import { readOnce, AS_IMAGE } from "../qb/gfx/textures/once.js";
 import { FORMATS, asked, choose, sample, halved, dbOf, sourceOf, adopt, createPacker } from "../qb/gfx/textures/index.js";
 
 const src = (f) => fs.readFileSync(new URL(`../qb/${f}`, import.meta.url), "utf8");
@@ -290,4 +291,34 @@ test("every kind has a loader that marks it", () => {
   const all = ["players/pack.js", "render/assets.js", "render/crowd.js", "sideline/load.js", "stadium/signs.js"].map((f) => src(`gfx/${f}`)).join("\n");
   for (const k of Object.keys(KINDS)) assert.match(all, new RegExp(`"${k}"`), k);
   assert.equal(markOf(packable({}, "tuft")), null);
+});
+
+// ---------------------------------------------------------------- images read once
+
+test("an image read once is decoded as a bitmap and closed", async (t) => {
+  const b = { closed: 0, close() { this.closed++; } };
+  let opts;
+  t.mock.method(globalThis, "fetch", async () => new Response("x"));
+  globalThis.createImageBitmap = async (_, o) => { opts = o; return b; };
+  t.after(() => { delete globalThis.createImageBitmap; });
+  const never = () => assert.fail("no fallback needed");
+  assert.equal(await readOnce("a.webp", (img) => (img === b && !b.closed ? "read" : ""), never), "read");
+  assert.equal(b.closed, 1);
+  assert.deepEqual(opts, { premultiplyAlpha: "premultiply", colorSpaceConversion: "default" });
+  assert.equal(opts, AS_IMAGE);
+  await assert.rejects(readOnce("a.webp", () => { throw new Error("bad"); }, never), /bad/);
+  assert.equal(b.closed, 2);
+});
+
+test("where bitmaps cannot be had, images load the old way", async (t) => {
+  const old = async () => "old", same = (x) => x;
+  assert.equal(await readOnce("a.webp", same, old), "old");
+  globalThis.createImageBitmap = async () => { throw new Error("cannot decode"); };
+  t.after(() => { delete globalThis.createImageBitmap; });
+  const f = t.mock.method(globalThis, "fetch", async () => new Response("x"));
+  assert.equal(await readOnce("a.webp", same, old), "old");
+  f.mock.mockImplementation(async () => new Response("", { status: 404 }));
+  await assert.rejects(readOnce("a.webp", same, async () => { throw new Error("could not load"); }), /could not load/);
+  f.mock.mockImplementation(async () => { throw new TypeError("offline"); });
+  assert.equal(await readOnce("a.webp", same, old), "old");
 });
