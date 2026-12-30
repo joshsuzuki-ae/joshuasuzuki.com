@@ -19,7 +19,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", teams: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", motion: "js/gameday/motion.js",
     ball: "js/gameday/ball.js", plays: "../scripts/gfx-preview/plays.js", stroke: "gfx/anim/layers/passer/stroke.js",
-    plan: "gfx/anim/layers/passer/plan.js", throws: "gfx/anim/qb-throw.js",
+    plan: "gfx/anim/layers/passer/plan.js", throws: "gfx/anim/qb-throw.js", avoid: "gfx/anim/avoid.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -209,4 +209,43 @@ test("a quick tap still turns him onto the target", () => {
   assert.ok(Math.abs(wrap(rel.chestYaw - aim)) < 0.4, `chest ${wrap(rel.chestYaw - aim)} off the target`);
   assert.ok(pop(out) < 0.16, `smooth hand (${pop(out)})`);
   assert.ok(pop(out.map((f) => ({ ...f, hand: f.chest }))) < 0.05, "smooth chest");
+});
+
+// A back running straight past a standing quarterback, with or without a
+// lineman standing where the way round would take him.
+function goRound({ dt = DT, scale = 1, blocked = true, from = -6, hold = false } = {}) {
+  const man = (id, pos, x, y, vy = 0) => ({ id, pos, side: "O", x: x * scale, y: y * scale, vx: 0, vy, attrs: { speed: 8 } });
+  const qb = man("qb", "QB", 0, 0), rb = man("rb", "RB", 0.2, from, 8), ol = man("ol", "OL", 0.85, 2.2);
+  const offense = blocked ? [qb, rb, ol] : [qb, rb];
+  const s = { t: 0.5, phase: "live", qb, offense, drop: {}, qbSet: true, byId: {}, ball: {} };
+  const around = M.avoid.createAvoid(), out = { qb: Infinity, ol: Infinity, most: 0, back: 0, left: 0 };
+  const frame = (d, cut = false) => {
+    const list = offense.map((p) => ({ p, x: p.x, y: p.y, pose: { kind: "run" } }));
+    around(list, { state: s, playDt: d }, scale, d, cut);
+    return list[1];
+  };
+  let was = 0;
+  for (let i = 0; rb.y < 6 * scale; i++, s.t += dt, rb.y += rb.vy * dt) {
+    const b = frame(dt, i === 0), o = b.avoid ? Math.hypot(b.avoid[0], b.avoid[1]) / scale : 0;
+    assert.ok(Number.isFinite(b.x + b.y));
+    if (hold && i % 10 === 5) assert.equal(frame(0).x, b.x, "held still");
+    out.qb = Math.min(out.qb, Math.hypot(b.x, b.y) / scale);
+    out.ol = Math.min(out.ol, Math.hypot(b.x - ol.x, b.y - ol.y) / scale);
+    out.most = Math.max(out.most, o);
+    if (i) out.back = Math.max(out.back, (was - o) / dt);
+    if (rb.y > ol.y) out.left = Math.max(out.left, o);
+    was = o;
+  }
+  return out;
+}
+
+test("a back going round the quarterback cuts back in before a lineman", () => {
+  const open = goRound({ blocked: false });
+  assert.ok(open.qb > 0.85 && open.back < 2.1, "eases back when the way is open");
+  for (const o of [{ hold: true }, { dt: 1 / 20 }, { dt: 1 / 144 }, { dt: 0.004 }, { scale: 1.14 }, { scale: 1.75 }, { from: -3 }]) {
+    const r = goRound(o), what = `${JSON.stringify(o)} ${JSON.stringify(r)}`;
+    assert.ok(r.qb > 0.7 && r.most > 0.5, `clears the quarterback ${what}`);
+    assert.ok(r.ol > 0.6 && r.left < 0.05, `clears the lineman ${what}`);
+    assert.ok(r.back > (o.scale > 1.5 ? 2.5 : 3.2) && r.back < 4.1, `cuts back in ${what}`);
+  }
 });

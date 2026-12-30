@@ -22,6 +22,7 @@ import { createReach, stepReach, applyReach, bringDown, sourceFrame } from "./re
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 import { createQb, stepQb, applyQb, holdQb } from "./qb.js";
 import { createLayers } from "./layers/index.js";
+import { createAftermath } from "./aftermath.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -407,7 +408,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         const fell = c.kind === "tackle" || c.kind === "sack";
         if (!fell && !b.down && !(c.kind == null)) continue;
         const x = b.pelvis[0], y = b.pelvis[1];
-        if (!b.down && b.pelvis[2] / view.scale > 0.8 && b.head[2] / view.scale > 1.3) { ground.set(id, null); continue; }
+        // A tackle is in the way from the hit on, while the two are still up.
+        if (!fell && !b.down && b.pelvis[2] / view.scale > 0.8 && b.head[2] / view.scale > 1.3) { ground.set(id, null); continue; }
         const ends = [b.head[0] + (b.head[0] - x) * 0.2, b.head[1] + (b.head[1] - y) * 0.2];
         for (const p of b.feet) ends.push(p[0], p[1]);
         for (const p of b.hands || []) ends.push(p[0], p[1]);
@@ -599,8 +601,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
 
   // f: the frame scene.js and the renderer take. Returns the driven frame
   // with `men` (one per drawn player) and `info`.
-  let held = null;
+  let held = null, after = null, drawn = null;
   function update(f) {
+    drawn = f;
+    if (after) try { f = after.frame(f) || f; } catch (err) { console.warn("[anim] aftermath failed and is off:", err); after = null; f = drawn; }
+    drawn = f;
     // `frame.lens` may also carry the lighting's depth-of-field settings.
     const cam = f.lens && f.lens.fwd ? f.lens : lens;
     driver.look(cam);
@@ -674,8 +679,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     }
     return Object.assign(d, { men: list, info });
   }
-  return {
+  const core = {
     update, driver, info, men,
+    // The frame last animated, as the aftermath left it.
+    get drawn() { return drawn; },
+    get aftermath() { return after; },
     eyesBall: inBall, // what to scale a ball held in first person by
     get contact() { return slot; },
     get contactError() { return broke; },
@@ -687,4 +695,6 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       slot = c || null; broke = null; held = null; field = again = null;
     },
   };
+  try { after = createAftermath(core) || null; } catch (err) { console.warn("[anim] aftermath failed and is off:", err); }
+  return core;
 }

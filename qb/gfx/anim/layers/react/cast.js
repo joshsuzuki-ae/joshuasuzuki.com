@@ -83,6 +83,16 @@ export const SETS = {
   walkLow: L("trudge", "trudge", "trudge", "walkHips"),
   walkGlad: L("walk", "clap", "walkHips", "walk", "walk"),
   qbJoy: L("armsUp", "oneUp", "pump", "signal", "point", "raise"),
+  front: L("huddleLow", "huddleLean", "huddleOne", "huddleClasp", "huddleMid"),
+  frontLow: L("huddleLow", "huddleLean", "huddleOne", "huddleClasp"),
+  rear: L("huddleTall", "huddleFold", "huddleCollar", "huddleLoose"),
+  rearBig: L("huddleMid", "huddleTall", "huddleCollar", "huddleLoose", "huddleFold"),
+  wait: L("hips", "loose", "crossed", "bounce", "oneHip", "collar", "stretch", "clasp", "mask", "loose"),
+  waitBig: L("hips", "knees", "oneHip", "collar", "loose", "crossed", "stretch", "hips"),
+  idle: L("watch", "watchHips", "watchOne", "watchLow", "watch", "collar"),
+  trail: L("follow", "watchHips", "follow", "watchOne"),
+  urge: L("urge", "cheerOn", "pointOut", "urge", "pump"),
+  urgeOn: L("urge", "cheerOn", "pointOut", "oneUp", "wave", "raise"),
 };
 
 // Whether a move can be done with the ball tucked under the right arm.

@@ -1,6 +1,7 @@
 // The baked motion library: clips sampled on a uniform grid.
 import { NB, makeRig, makePose, makeFK, forwardLegs } from "./rig.js";
 import { qnlerp } from "./math.js";
+import { packBody, unpackBody } from "./pack.js";
 
 // Stored per frame: 26 rotations (root and socket_ball stay at identity),
 // pelvis position, contacts, root.
@@ -14,15 +15,27 @@ export async function loadLibrary(url = new URL("./assets/locomotion.bin", impor
   return parseLibrary(await res.arrayBuffer());
 }
 
-// Library file: "LOCO", u32 header length, JSON header, float32 extras, int16 rotations.
-export function parseLibrary(buf) {
+// Library file: "LOCO", u32 header length, JSON header, then float32 extras
+// and int16 rotations, or the compact body of pack.js when the header says
+// `pack`.
+function open(buf) {
   const dv = new DataView(buf);
   if (dv.getUint32(0) !== 0x4c4f434f) throw new Error("not a locomotion library");
   const hl = dv.getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
   let at = 8 + hl;
   at += (4 - (at % 4)) % 4;
+  return { head, at };
+}
+export function parseLibrary(buf) {
+  const file = open(buf), head = file.head;
+  let at = file.at;
   const N = head.frames;
+  if (head.pack) {
+    if (head.pack !== 1) throw new Error(`unknown locomotion packing ${head.pack}`);
+    const { Q, X } = unpackBody(buf, at, head);
+    return build(head, Q, X);
+  }
   const X = new Float32Array(buf, at, N * STRIDE);
   at += N * STRIDE * 4;
   const K = KEPT.length * 4, Qs = new Int16Array(buf, at, N * K);
@@ -37,6 +50,22 @@ export function parseLibrary(buf) {
       Q[i] *= l; Q[i + 1] *= l; Q[i + 2] *= l; Q[i + 3] *= l;
     }
   }
+  return build(head, Q, X);
+}
+// The same library as a plain file holds, in the compact form.
+export function compactLibrary(buf) {
+  const { head, at } = open(buf);
+  if (head.pack) return buf;
+  const N = head.frames, X = new Float32Array(buf, at, N * STRIDE), Qs = new Int16Array(buf, at + N * STRIDE * 4, N * KEPT.length * 4);
+  const body = packBody(head.clips, X, Qs);
+  const json = new TextEncoder().encode(JSON.stringify({ ...head, pack: 1 })), hl = json.length, start = 8 + hl + ((4 - (hl % 4)) % 4);
+  const out = new ArrayBuffer(start + body.length), dv = new DataView(out);
+  dv.setUint32(0, 0x4c4f434f); dv.setUint32(4, hl, true);
+  new Uint8Array(out, 8, hl).set(json); new Uint8Array(out, start).set(body);
+  return out;
+}
+function build(head, Q, X) {
+  const N = head.frames;
   const lib = { Q, X, N, rig: makeRig(head.rest), clips: head.clips, byName: {}, sources: head.sources };
   for (const [i, c] of head.clips.entries()) { c.index = i; c.dt = c.loop ? c.dur / c.n : c.dur / (c.n - 1); lib.byName[c.name] = c; }
   lib.sets = groupClips(lib);
