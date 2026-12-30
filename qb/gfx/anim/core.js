@@ -438,7 +438,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       let share = 1;
       if (over) {
         // Reaching for a hit gives way to catching, throwing and falling.
-        const I = m.intent, free = I.down ? 0 : 1 - Math.max(I.why === "catch" ? 1 : 0, m.memo.world, m.pass && m.pass.on ? m.pass.w : 0, m.reach ? m.reach.w : 0);
+        const I = m.intent, free = I.down ? 0 : 1 - Math.max(I.why === "catch" ? 1 : 0, m.memo.world, m.pass && m.pass.on ? m.pass.w : 0, m.reach ? m.reach.w : 0, m.getUp || 0);
         m.give = m.cut || !(m.owned || m.held) || !m.over ? free : clamp(m.give + clamp(free - m.give, -view.dt / 0.15, view.dt / 0.3), 0, 1);
         share = ease(m.give);
       }
