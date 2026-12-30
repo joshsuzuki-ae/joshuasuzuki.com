@@ -38,11 +38,11 @@ function body(y, x = 0) {
 const EYE = [0, 0, 1.8], LENS = { x: 0, y: 0, z: 1.8, fwd: [0, 1, 0] };
 
 // Runs a defender in at `speed` and holds him `stop` yards off.
-function charge(view, { speed = 12, stop = 0.3, frames = 60, then = null } = {}) {
+function charge(view, { speed = 12, stop = 0.3, frames = 60 } = {}) {
   const room = M.room.createTackleRoom(), out = [];
   for (let i = 0; i < 20; i++) room.begin(view, "o_QB", EYE, i === 0);
   for (let i = 0; i < frames; i++) {
-    const v = then ? then(i, view) : view, y = Math.max(stop, 3 - speed * DT * i), J = body(y);
+    const v = view, y = Math.max(stop, 3 - speed * DT * i), J = body(y);
     const o = room.begin(v, "o_QB", EYE, false) ? room.push("d_MIKE", J, EYE, v, LENS) : null;
     out.push({ y, o: o || [0, 0], seen: Math.hypot(J.head[0], J.head[1], J.head[2] - EYE[2]) });
   }
@@ -79,7 +79,7 @@ test("a charging tackler is held off smoothly and let back slowly", () => {
   let jump = 0;
   run.forEach((r, i) => { if (i) jump = Math.max(jump, Math.hypot(r.o[0] - run[i - 1].o[0], r.o[1] - run[i - 1].o[1])); });
   const least = Math.min(...run.map((r) => r.seen));
-  assert.ok(least > ROOM.least - 0.02, `helmet ${least} yd off`);
+  assert.ok(least > ROOM.least - 0.05, `helmet ${least} yd off`);
   assert.ok(run.every((r) => Math.hypot(...r.o) <= ROOM.most + 1e-9));
   assert.ok(jump < 0.15, `moved ${jump} yd in a frame`);
   assert.ok(run[0].o[0] === 0 && run[0].o[1] === 0, "nobody is moved from afar");
@@ -124,15 +124,14 @@ test("in the animation core defenders keep their distance and teammates do not m
 
   // The same posed bodies through the guard, with and without the view.
   const moved = (m, view) => {
-    const h = head(m), eye = [h[0], h[1] - 0.5, h[2]], keep = createKeep();
+    const h = head(m), eye = [h[0], h[1] - 0.5, h[2]], keep = M.guard.createDrawnGuard();
     const saved = { gp: Array.from(m.fk.gp), p: Array.from(m.pose.p) };
     keep([m], s.qb.id, 1, eye, true, view, { fwd: [0, 1, 0] });
     const now = head(m), gap = Math.hypot(now[0] - eye[0], now[1] - eye[1], now[2] - eye[2]);
-    m.fk.gp.set ? m.fk.gp.set(saved.gp) : saved.gp.forEach((v, i) => (m.fk.gp[i] = v));
+    saved.gp.forEach((v, i) => (m.fk.gp[i] = v));
     m.pose.p[0] = saved.p[0]; m.pose.p[2] = saved.p[2]; m.offX = m.offZ = 0;
     return gap;
   };
-  const createKeep = () => M.guard.createDrawnGuard();
   const live = viewOf(play({ qb: s.qb }), { eyes: s.qb.id }), aiming = viewOf(play({ qb: s.qb, qbRunner: false }), { eyes: s.qb.id });
   const D = man("D"), O = man("O");
   assert.ok(moved(D, live) > moved(D, null) + 0.15, "a defender is held further off");

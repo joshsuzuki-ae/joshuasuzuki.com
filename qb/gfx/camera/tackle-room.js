@@ -12,7 +12,7 @@
 // nearer a trunk may come; `most` the furthest anyone is moved; `out` and
 // `back` yards a second he may be moved off and let back; `rise` seconds
 // to come in after he takes off; `turn` radians a second.
-export const ROOM = Object.freeze({ from: 1.5, least: 0.68, trunk: 0.15, most: 0.6, out: 12, back: 1.5, rise: 0.12, turn: 5, under: 0.3, behind: 0.5 });
+export const ROOM = Object.freeze({ from: 1.35, least: 0.62, trunk: 0.15, most: 0.55, out: 9, back: 1.5, rise: 0.15, turn: 3, under: 0.3, behind: 0.5 });
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -42,7 +42,8 @@ function need(x, y, z, slack, ax, ay) {
   const d = Math.hypot(x, y, z), want = eased(d + slack) - slack;
   if (want <= d) return 0;
   const b = x * ax + y * ay;
-  return -b + Math.sqrt(Math.max(0, b * b + want * want - d * d));
+  // No more than a little over the shortfall when he is under the lens.
+  return Math.min((want - d) * 1.4, -b + Math.sqrt(Math.max(0, b * b + want * want - d * d)));
 }
 
 export function createTackleRoom() {
@@ -89,7 +90,9 @@ export function createTackleRoom() {
       const n = Math.hypot(lens.fwd[0], lens.fwd[1]), h = Math.hypot(hx, hy);
       if (n > 0.2 && h > 0.1) s *= ROOM.behind + (1 - ROOM.behind) * smooth(((hx * lens.fwd[0] + hy * lens.fwd[1]) / (n * h) + 0.3) / 0.6);
     }
-    s = Math.min(ROOM.most, s) * smooth(on);
+    const knee = ROOM.most * 0.7;
+    if (s > knee) s = ROOM.most - (ROOM.most - knee) * Math.exp((knee - s) / (ROOM.most - knee));
+    s *= smooth(on);
     const before = was ? was.s : 0;
     if (!fresh) s = s > before ? Math.min(s, before + ROOM.out * dt) : Math.max(s, before - ROOM.back * dt);
     if (s <= 1e-4) { held.delete(id); return null; }
