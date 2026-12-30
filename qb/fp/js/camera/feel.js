@@ -17,6 +17,7 @@ import { watch } from "./watch.js";
 import { weigh, fall } from "./run.js";
 import { chase } from "./chase.js";
 import { handStart, handOn } from "./handover.js";
+import { createShake, stepShake, shakeOn, shakeLeft } from "./shake.js";
 
 export { settleFrom, createTrack, trackSet, trackPlan, trackTo, trackStop } from "./track.js";
 export { WATCH, watchLens, OVER, clearHeight, CLEAR, overLimit, ARC_ROOM, turnTime } from "./watch.js";
@@ -88,6 +89,8 @@ export function createFeel() {
     hand: null,
     fall: null,
     own: {}, // what one camera keeps for itself between cuts
+    body: null, // shake.js, once asked for
+    jumped: false,
   };
 }
 
@@ -119,6 +122,7 @@ function rest(f, view) {
 export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   const of = s.offense || s;
   const fresh = !f.on || f.of !== of || f.mode !== view.mode;
+  f.jumped = fresh || !!view.snapped;
   handStart(f, view, s, ctx, fresh, kit.keep);
   if (fresh) {
     const switched = f.on && f.of === of && f.mode !== view.mode && !(kit.keep && !f.kept);
@@ -170,6 +174,7 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
     }
   }
   f.phase = s.phase;
+  if (ctx.shake || f.body) stepShake((f.body ||= createShake()), view, s, ctx, dt, f.jumped);
   // Arriving from the other camera: the lens eases the last little way in.
   // Never while the film camera's picture is what he aims with.
   if (sky && kit.aim) f.arrive = 1;
@@ -178,9 +183,26 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
 }
 export const ARRIVE = Object.freeze({ time: 0.32, helmet: 0.05, sky: -0.06 });
 
-// Adds the feel to the drawn camera.
-export function feelOn(f, view, out) {
+// Adds the feel to the drawn camera. `still` gives the camera as it is with
+// the shake off, for whatever decides from it.
+export function feelOn(f, view, out, still = false) {
   const sky = view.mode === "sky";
+  const left = still ? 1 : shakeLeft(f.body);
+  if (left < 1 && !sky) {
+    if (left > 0) {
+      const z = out.z, yaw = out.yaw, pitch = out.pitch, roll = out.roll;
+      older(f, view, out, sky);
+      out.z = z + (out.z - z) * left;
+      out.yaw = yaw + (out.yaw - yaw) * left;
+      out.pitch = pitch + (out.pitch - pitch) * left;
+      out.roll = roll + (out.roll - roll) * left;
+    } else if (f.fov) out.fov = fovOf(tanOf(out.fov) * (1 + f.fov));
+    return shakeOn(f.body, view, out);
+  }
+  return older(f, view, out, sky);
+}
+
+function older(f, view, out, sky) {
   if (!sky) {
     out.z += f.z;
     out.pitch += f.pitch;

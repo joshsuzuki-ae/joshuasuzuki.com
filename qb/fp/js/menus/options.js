@@ -1,6 +1,6 @@
 // The settings screen.
 import { h, button, setLabel, tabs, frame, scroller, over, svg, icon, key, chip } from "./kit.js";
-import { settingGroups, settingValue, setSetting, onSettingChange, onSettingsListed, fitValue, hasSetting } from "./settings.js";
+import { settingGroups, settingValue, setSetting, restoreSetting, onSettingChange, onSettingsListed, fitValue, hasSetting } from "./settings.js";
 import { cue, GFX_HINT, GFX_ABOUT } from "./bridge.js";
 import { along, focusOn, focusables, touchSlide } from "./nav.js";
 
@@ -334,6 +334,29 @@ const KNOWN = {
     says: { on: "The helmet shell and facemask frame the edge of your view.", off: "Nothing frames the view. The whole field is clear to the edges." },
     draw: (v) => ({ art: stage(eyesNow({ mask: v === "on" })), note: val("camera", "helmet") === "sky" ? "This shows in the helmet view. Each snap now starts in film cam." : "" }),
   },
+  "camera-shake": {
+    values: ["full", "reduced", "off"],
+    says: {
+      full: "You feel your steps, and a jolt when you're hit.",
+      reduced: "The same motion at a little under half strength.",
+      off: "Turns this motion off.",
+    },
+    draw: (v) => {
+      const k = { full: 1, reduced: 0.45 }[v] || 0;
+      // Steps that build, then one knock that settles.
+      const wave = (a) => line(Array.from({ length: 121 }, (_, i) => {
+        const u = i / 120;
+        const steps = Math.sin(u * Math.PI * 9) * (0.35 + 0.45 * Math.min(1, u / 0.6));
+        const hit = u > 0.68 ? Math.sin((u - 0.68) * 34) * Math.exp(-(u - 0.68) * 11) * 1.1 : 0;
+        return [70 + u * 340, 208 - a * 26 * (u > 0.68 ? hit + steps * 0.3 : steps)];
+      }));
+      const tilt = svg("g", { transform: `translate(240 135) rotate(${n1(-4 * k)}) scale(${1 + 0.14 * k}) translate(-240 ${n1(-135 + 6 * k)})` }, scene(EYES, { lines: val("lines", "off") === "on", detail: 2 }));
+      return {
+        art: stage(tilt, R("st-plate", 50, 172, 380, 72, 10), k < 1 ? P("st-ghost", wave(1)) : null, P("st-hot", wave(k || 0.12))),
+        note: val("camera", "helmet") === "sky" ? "This moves the helmet view. Each snap now starts in film cam." : "",
+      };
+    },
+  },
   quality: {
     values: ["auto", "high", "medium", "low"],
     says: { auto: "Detail moves up and down to keep play smooth.", high: "Holds the most detail.", medium: "Holds a balance of detail and speed.", low: "Holds the lightest detail for the fastest frames." },
@@ -615,10 +638,10 @@ function settingRow(def, ctx, told, o) {
   const describe = [note && `${id}-h`, extra && `${id}-x`, def.dim && o.shared && "st-banner"].filter(Boolean).join(" ");
   const aria = { "aria-labelledby": id, "aria-describedby": describe || null };
   const base = defaultOf(def, o.items);
-  const put = (v, sound, d = 0) => {
+  const put = (v, sound, d = 0, set = setSetting) => {
     const was = settingValue(def.id);
     told(def);
-    const now = setSetting(def.id, v);
+    const now = set(def.id, v);
     if (now !== was) cue(sound || "adjust");
     else {
       cue("error");
@@ -628,7 +651,7 @@ function settingRow(def, ctx, told, o) {
     return now;
   };
   const api = { row, def, stop: null, sync() {}, turn: () => false, press: () => false, pop: () => api.stop, base };
-  api.restore = () => (base !== undefined && settingValue(def.id) !== base ? (put(base, "select"), true) : false);
+  api.restore = () => (base !== undefined && settingValue(def.id) !== base ? (put(base, "select", 0, restoreSetting), true) : false);
 
   if (def.type === "toggle") {
     const state = h("span", { class: "qm-switch-state" });
@@ -782,7 +805,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
   });
   const side = h("aside", { class: "qm-set-about", "aria-hidden": "true" });
   const nav = h("div", { class: "qm-set-nav" });
-  const shapeOf = (gs) => gs.map((g) => `${g.name}:${g.items.map((d) => d.id).join()}`).join("|");
+  const shapeOf = (gs) => gs.map((g) => `${g.name}:${g.items.map((d) => (d.follows ? `${d.id}=${d.default}` : d.id)).join()}`).join("|");
   const counts = new Map();
   let restoreKey = null;
 
@@ -827,7 +850,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     }
     const listed = !!(more && more.classList.contains("st-opts") && k);
     // Where the list of options already says it all, the summary is left out.
-    const full = listed && (gfx(def) || ["camera", "helmet", "quality", "lines"].includes(def.id)) ? "" : about || (pic.say ? "" : hint);
+    const full = listed && (gfx(def) || ["camera", "camera-shake", "helmet", "quality", "lines"].includes(def.id)) ? "" : about || (pic.say ? "" : hint);
     const bind = k && bindingFor(k.bind, ctx.touch);
     const keys = bind ? [].concat(bind.keys || []).slice(0, 4) : [];
     const or = keys.length && bind.gesture ? h("span", { class: "st-or", text: "or" }) : null;
@@ -901,7 +924,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     dropRows();
     const g = groups.find((x) => x.name === at);
     items = g ? g.items : [];
-    const roomy = items.length > 0 && items.length <= 5;
+    const roomy = items.length > 0 && items.length <= (g.name === "Game" ? 6 : 5);
     // Several rows dimmed for one reason share a single notice.
     const dimmable = items.filter((d) => d.dim);
     const shared = dimmable.length > 1 && new Set(dimmable.map((d) => dimWhy(d, ctx))).size === 1;
@@ -917,7 +940,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
       kids.push(r.row);
     }
     list.dataset.size = !roomy ? "long" : items.length <= 2 ? "few" : "short";
-    list.toggleAttribute("data-full", items.length === 5);
+    list.toggleAttribute("data-full", roomy && items.length >= 5);
     list.replaceChildren(...kids);
     box.scrollTop = 0;
     telling = null;
