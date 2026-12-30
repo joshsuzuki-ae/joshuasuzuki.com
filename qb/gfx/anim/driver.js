@@ -15,6 +15,9 @@ const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe"
 
 // Longest forward jump on a tape that still counts as playing on.
 const SEEK = 0.1;
+// Less time than this between two frames is rounding in a held clock.
+const DUST = 1e-6;
+const undust = (dt) => (dt > DUST ? dt : 0);
 
 export function createDriver(clips, theme, clear = true, avoid = true) {
   const around = clear && avoid ? createAvoid() : null;
@@ -43,7 +46,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     if (vis) ctx.unseen = (p) => seen(vis.v, p.x, p.y) < 0.2;
     if (frame.fallers !== undefined) { ctx.fallers = frame.fallers; ctx.deadFor = frame.deadFor || 0; }
     const first = drawnAt === null;
-    const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));
+    const dt = first ? 0 : undust(Math.min(0.1, Math.max(0, now - drawnAt)));
     drawnAt = now;
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     // Skipping ahead to the end of a play is a cut. Playing on past the
@@ -64,9 +67,9 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
     // Seconds the play moved, also when a held tape is dragged forward
     // into its last moment, where animDt() is zero.
-    const moment = play.t + pLead, shift = moment - seenAt;
+    const moment = play.t + pLead, shift = Math.abs(moment - seenAt) <= DUST ? 0 : moment - seenAt;
     seenAt = moment;
-    ctx.playDt = playDt;
+    ctx.playDt = playDt = undust(playDt);
     const cut = baseCut || rewound;
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay);
