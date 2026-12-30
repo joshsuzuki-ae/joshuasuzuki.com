@@ -3,7 +3,7 @@
 // onto a river city or a mountain range, with the board carried over the
 // view on two slender forked piers.
 import { CENTER_X, MID_Y, mix3 } from "../render/shared.js";
-import { PERIMETER, ARC, at, corner, from, normalAt, EAST, NORTH, WEST, SOUTH, bays, grow, samples, runAt } from "./bowl.js";
+import { PERIMETER, ARC, at, corner, from, normalAt, EAST, NORTH, WEST, SOUTH, bays, grow, samples, runAt, outside } from "./bowl.js";
 import { K, mix, clamp, smooth, add, sub, cross, norm, dot, lerp, dist, UP, DOWN, inward, outward, along, back } from "./kit.js";
 import { tier, grey, dye, M } from "./parts.js";
 import { SIGN, aspect, signUV } from "./signs.js";
@@ -238,8 +238,9 @@ export function* build(S, v) {
     });
     use(P.floor); T.deck(a, b, cD, meet, zS);
     const tip = tipFirst ? a : b, inner = tipFirst ? b : a;
-    const D = S.upperDeck(U, a, b, { meet, base: zS, lipM: TRIM, cheek: CONC_L, soffit: SOFFIT, flankM: RUST_F, backH: 0, w: 15, portals: 3, portalRow: 9, underM: [RUST_D[0], K.slat], tint: (s) => (s.curved ? (s.k % 2 ? P.seat2 : null) : s.k === 0 || s.k === s.n - 1 ? P.seat2 : null) });
-    marquee(S, mid, { cD, z, D, i: tipFirst ? 0 : 1 }, kit);
+    const laid = S.signs.pos.length / 3;
+    const D = S.upperDeck(U, a, b, { meet, base: zS, ribbonO: { game: false }, lipM: TRIM, cheek: CONC_L, soffit: SOFFIT, flankM: RUST_F, backH: 0, w: 15, portals: 3, portalRow: 9, underM: [RUST_D[0], K.slat], tint: (s) => (s.curved ? (s.k % 2 ? P.seat2 : null) : s.k === 0 || s.k === s.n - 1 ? P.seat2 : null) });
+    marquee(S, mid, { a, b, cD, z, D, laid }, kit);
     walk(S, U, a, b, backD);
     backOf(S, a, b, backD, U.z(U.rows), roof, kit, mid);
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(CONC); T.sideBox(t, dir, cD - 1.7, meet, z - 1, zS, 6); }
@@ -290,14 +291,24 @@ function overlook(S, N, a, b, dEnd, { TRIM, PAINT }) {
   }
 }
 
-// A marquee over midfield on the deck's front, carrying the venue's name
+// A marquee over midfield on the deck's front, carrying the live score
 // under a low swept cap.
-function marquee(S, c, { cD, z, D, i }, { PAINT, TRIM, BODY }) {
+function marquee(S, c, { a, b, cD, z, D, laid }, { PAINT, TRIM, BODY }) {
   const { use, P } = S;
   const F = S.T.frameAt(c, cD);
   const fy = D.fd - cD - 1.3, h = 2.5, w = h * 16;
-  const R = S.housing(F, 0, fy, fy + 1.4, D.zb + 0.25, h, [[w, S.sign(F, "crest", i, M.video, 1)]], { lip: 0.4, deep: 0.2, body: BODY });
+  const R = S.housing(F, 0, fy, fy + 1.4, D.zb + 0.25, h, [[w, S.board(F, "ribbon")]], { lip: 0.4, deep: 0.2, body: BODY });
   use(P.accent); F.box(R.x0, R.x1, fy - 0.2, fy + 1.2, R.z0 - 0.3, R.z0);
+  // The deck's ribbon stops either side of the marquee, so no words are cut.
+  const C = S.signs, end = C.pos.length / 3;
+  let k = end;
+  while (k > laid && C.ex[(k - 4) * 4] === M.ribbon) k -= 4;
+  if (k < end) {
+    const z0 = C.pos[k * 3 + 2], z1 = C.pos[k * 3 + 11], d = outside(C.pos[k * 3], C.pos[k * 3 + 1]), half = R.x1 + 0.7;
+    C.pos.length = k * 3; C.uv.length = C.loc.length = k * 2; C.ex.length = k * 4; C.idx.length = (k / 4) * 6;
+    S.ribbon(a, c - half, d, z0, z1, { game: false }); S.ribbon(c + half, b, d, z0, z1, { game: false });
+    use(P.dark); S.T.strip(c - half, c + half, d, z0, d, z1);
+  }
   const capZ = (x) => { const u = Math.abs(x) / (R.x1 + 4); return R.z1 + 0.4 + 0.8 * (1 - u * u) - 0.7 * smooth(0.8, 1, u); };
   ribbonBand(S, F, steps(-1, 1, 12).map((u) => [u * (R.x1 + 4), capZ(u * (R.x1 + 4))]), { w: (u) => 0.5 + 0.5 * Math.sin(u * PI), deep: 2.2, y: fy + 0.5, m: RUST, face: TRIM, edge: RUST_D, raw: true, bevel: 0.15 });
   use(RUST_F); F.slab([[-R.x1, R.z1], [R.x1, R.z1], ...steps(R.x1, -R.x1, 8).map((x) => [x, capZ(x)])], fy + 0.3, fy + 1.2, { rear: true });
