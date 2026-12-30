@@ -29,7 +29,11 @@ function rig(more = { steadyEye: true }) {
     all.forEach((p, k) => ([p.x, p.y, p.facing, p.vx, p.vy, p.down] = f.subarray(k * 7, k * 7 + 6)));
     const tape = { t: (i + 1) * DT, step: i, fraction: 0, phase: PHASES[f.at(-1)], holding: held, paused: held };
     const d = D.update({ state: replayViewState(G.s, tape, ov), theme, now: (now += DT), lead: 0, replay: true, tape, cut, ...more });
-    return new Map(d.list.map((it) => [it.p.id, it.avoid ? it.avoid.slice(0, 2) : [0, 0]]));
+    const m = new Map(d.list.map((it) => [it.p.id, it.avoid ? it.avoid.slice(0, 2) : [0, 0]]));
+    // Where each man stands against the quarterback, spacing included.
+    const q = d.list.find((it) => it.p.id === G.s.qb.id);
+    m.at = new Map(d.list.map((it) => [it.p.id, [it.x - q.x, it.y - q.y]]));
+    return m;
   };
   R.play = (from, to, into = [], cut = true) => { for (let i = from; i <= to; i++) into[i] = R.show(i, { cut: cut && i === from }); return into; };
   R.seek = (i) => R.show(i, { cut: true, held: true });
@@ -42,7 +46,12 @@ const hop = (run, from, to) => { let h = 0; for (let i = from + 1; i <= to; i++)
 test("scrubbing back shows the detour that was played", () => {
   const R = rig(), run = R.play(0, LAST);
   assert.ok(most(run) > 0.5, `someone detours (${most(run)})`);
-  for (let i = LAST; i >= 0; i -= 7) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
+  for (let i = LAST; i >= 0; i -= 7) {
+    const m = R.seek(i);
+    assert.ok(gap(m, run[i]) < 1e-6, `scrubbed to ${i}`);
+    // The spacing kept under the detour is the one it was laid on.
+    for (const [id, a] of run[i]) if (Math.hypot(...a) > 0.05) assert.ok(far(m.at.get(id), run[i].at.get(id)) < 0.01, `${id} stands elsewhere at ${i}`);
+  }
   R.seek(30);
   for (let i = 33; i < 90; i += 3) assert.ok(gap(R.show(i, { held: true }), run[i]) < 1e-6, `dragged to ${i}`);
   R.seek(35);
@@ -86,10 +95,16 @@ test("dragging on past where a playing stopped does not extend what is kept", ()
   const R = rig(), run = R.play(0, 30);
   R.show(30, { held: true });
   const dragged = drag(R, 34, 130);
-  const free = rig();
-  free.play(0, 30);
-  for (let i = 50; i <= 130; i += 8) assert.ok(gap(R.seek(i), free.seek(i)) < 1e-6, `looked back at ${i}`);
   assert.ok(most(dragged) > 0.1);
+  // The same history where no detour is kept. The spacing under them is
+  // remembered from the drag (gameday/tape-kept.js), so it must match.
+  const free = rig({});
+  free.play(0, 30);
+  free.show(30, { held: true });
+  drag(free, 34, 130);
+  let off = 0;
+  for (let i = 50; i <= 130; i += 8) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
+  assert.ok(off > 0.1, `the drag differs from a fresh look (${off})`);
   // Playing on through it extends the record as if nothing was dragged.
   R.seek(20);
   R.play(21, LAST, run, false);
