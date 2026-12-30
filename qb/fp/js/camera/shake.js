@@ -60,15 +60,9 @@ export function shakePhase(s) {
 }
 
 export function createShake(make = createModel) {
-  let model = null;
-  try {
-    model = make();
-  } catch (e) {
-    console.warn(e);
-  }
   return {
-    model,
-    broken: !model,
+    model: make(),
+    broken: false,
     of: null,
     on: 0, // 0..1, how far in
     gain: 0,
@@ -138,7 +132,7 @@ export function dropShake(h) {
 }
 
 function broke(h, e) {
-  console.warn(e);
+  console.error(e);
   h.broken = true;
   h.i.s = null;
   rest(h);

@@ -35,10 +35,10 @@ function driven(make, more = {}) {
   return c;
 }
 const quiet = (fn) => {
-  const warn = console.warn;
+  const error = console.error;
   let n = 0;
-  console.warn = () => n++;
-  try { fn(); } finally { console.warn = warn; }
+  console.error = () => n++;
+  try { fn(); } finally { console.error = error; }
   return n;
 };
 
@@ -77,24 +77,22 @@ test("a model that throws is dropped and the older weight returns", () => {
   const s = fake(), w = view(), ctx = { shake: "full" };
   let calls = 0;
   const h = createShake(model((i, out) => { out.pitch = 0.01; if (++calls > 3) throw new Error("no"); }));
-  const warned = quiet(() => {
+  const told = quiet(() => {
     stepShake(h, w, s, ctx, DT, true);
     for (let k = 0; k < 10; k++) stepShake(h, w, s, ctx, DT, false);
     stepShake(h, w, s, ctx, DT, true);
   });
-  assert.equal(warned, 1);
+  assert.equal(told, 1);
   assert.equal(calls, 4);
   assert.equal(h.live, false);
   assert.equal(h.i.s, null);
   assert.equal(shakeLeft(h), 1);
   for (const c of CHANNELS) assert.equal(h.out[c], 0);
   quiet(() => {
-    for (const make of [() => { throw new Error("no"); }, () => ({ reset() { throw new Error("no"); }, step() {} })]) {
-      const b = createShake(make);
-      stepShake(b, w, s, ctx, DT, true);
-      stepShake(b, w, s, ctx, DT, false);
-      assert.equal(b.live, false);
-    }
+    const b = createShake(() => ({ reset() { throw new Error("no"); }, step() {} }));
+    stepShake(b, w, s, ctx, DT, true);
+    stepShake(b, w, s, ctx, DT, false);
+    assert.equal(b.live, false);
   });
 });
 
