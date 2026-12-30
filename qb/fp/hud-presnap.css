@@ -1,0 +1,475 @@
+/* The dock before and during play, and the tokens the pre-snap pieces share. */
+
+body.fp .fp-stage {
+  --ps-surface: var(--hud-glass);
+  --ps-field: var(--hud-surface-2);
+  --ps-sel: var(--hud-text);
+  --ps-sel-ink: var(--hud-ink);
+  --ps-sel-soft: color-mix(in srgb, var(--hud-ink) 22%, transparent);
+}
+
+/* ------------------------------------------------------------ dock */
+body.fp .fp-stage .fp-bottom {
+  left: 0;
+  right: 0;
+  bottom: var(--hud-edge);
+  width: auto;
+  max-width: none;
+  margin: 0 auto;
+  padding: 0 max(var(--hud-edge), env(safe-area-inset-right)) max(0px, calc(env(safe-area-inset-bottom) - 12px)) max(var(--hud-edge), env(safe-area-inset-left));
+  box-sizing: border-box;
+  transform: none;
+  align-items: center;
+  z-index: var(--hud-z-hud);
+  pointer-events: none;
+}
+
+body.fp .fp-stage .fp-bottom.fp-live,
+body.fp .fp-stage .fp-bottom[data-ps="film"],
+body.fp.touch .fp-stage .fp-bottom {
+  align-items: flex-end;
+}
+
+body.fp .fp-stage .fp-bottom.fp-live {
+  opacity: 1;
+}
+
+body.fp .fp-stage .fp-bottom .dock {
+  display: block;
+  max-width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  pointer-events: none;
+}
+
+body.fp .fp-stage .ps-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r-lg);
+  background: var(--ps-surface);
+  box-shadow: var(--hud-sheen), var(--hud-shadow);
+  color: var(--hud-text);
+  pointer-events: auto;
+}
+
+body.fp .fp-stage .ps-bar.enter {
+  animation: ps-fade var(--hud-mid) ease both;
+}
+
+/* Never wholly clear, so a control counts as there from its first frame. */
+@keyframes ps-fade {
+  from {
+    opacity: 0.3;
+  }
+}
+
+body.fp .fp-stage .ps-row,
+body.fp .fp-stage .ps-tools {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+body.fp .fp-stage .ps-tools {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hud-line);
+}
+
+body.fp .fp-stage .ps-tools .ps-btn,
+body.fp .fp-stage .has-tools .ps-row .ps-btn {
+  flex: 1 1 auto;
+}
+
+body.fp .fp-stage .ps-btn {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--hud-ctl);
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--hud-r);
+  background: transparent;
+  color: var(--hud-text);
+  font: 700 17px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--hud-fast) var(--hud-ease), opacity var(--hud-fast) ease;
+}
+
+body.fp .fp-stage .ps-btn:hover {
+  background: var(--hud-raised-2);
+}
+
+body.fp .fp-stage .ps-btn:active {
+  transform: scale(0.97);
+}
+
+body.fp .fp-stage .ps-btn .hud-ico {
+  width: 18px;
+  height: 18px;
+  color: var(--hud-text-3);
+}
+
+body.fp .fp-stage .ps-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.fp .fp-stage .ps-sub {
+  color: var(--hud-text-2);
+  font: 600 13px / 1 var(--hud-display);
+  letter-spacing: 0.04em;
+}
+
+body.fp .fp-stage .ps-btn.mine .ps-sub {
+  color: var(--hud-info);
+}
+
+body.fp .fp-stage .ps-btn.on {
+  background: var(--hud-raised-2);
+}
+
+body.fp .fp-stage .ps-btn.on .hud-ico {
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-btn.is-card.on::after,
+body.fp .fp-stage .ps-btn.is-adjust.on::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--hud-accent);
+}
+
+body.fp .fp-stage .ps-btn.is-adjust .ps-label::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 1px 8px;
+  border-top: 2px solid var(--hud-text-3);
+  border-left: 2px solid var(--hud-text-3);
+  transform: rotate(45deg);
+}
+
+body.fp .fp-stage .ps-btn.is-adjust[aria-expanded="true"] .ps-label::after {
+  margin-bottom: 4px;
+  transform: rotate(225deg);
+}
+
+body.fp .fp-stage .ps-btn.go {
+  min-width: 148px;
+  padding: 0 16px;
+  font-size: var(--hud-t-lg);
+  font-weight: 800;
+  background: var(--hud-raised-2);
+}
+
+/* One width for every state of the snap button, so the dock holds still. */
+body.fp .fp-stage .fp-bottom[data-shape="wide"] .m-line .ps-btn.go {
+  min-width: 164px;
+  padding: 0 12px;
+}
+
+body.fp .fp-stage .fp-bottom[data-shape="wide"] .ps-btn.is-adjust .ps-sub {
+  min-width: 112px;
+}
+
+body.fp .fp-stage .m-line .ps-btn.go.wait {
+  font-size: 18px;
+}
+
+body.fp .fp-stage .ps-btn.go .ps-text {
+  align-items: center;
+}
+
+body.fp .fp-stage .ps-btn.primary {
+  background: var(--hud-accent);
+  box-shadow: var(--hud-sheen);
+  color: var(--hud-accent-ink);
+  font-weight: 800;
+}
+
+body.fp .fp-stage .ps-btn.primary:hover {
+  background: var(--hud-accent-hi);
+}
+
+body.fp .fp-stage .ps-btn.primary .hud-ico,
+body.fp .fp-stage .ps-btn.primary .ps-sub {
+  color: inherit;
+}
+
+body.fp .fp-stage .ps-btn.primary .ps-sub {
+  opacity: 0.78;
+}
+
+body.fp .fp-stage .ps-btn.primary kbd {
+  border-color: color-mix(in srgb, var(--hud-accent-ink) 35%, transparent);
+  background: color-mix(in srgb, var(--hud-accent-ink) 10%, transparent);
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .ps-btn[disabled] {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+body.fp .fp-stage .ps-btn.go.wait {
+  background: var(--hud-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--hud-accent);
+  color: var(--hud-accent);
+  opacity: 1;
+}
+
+body.fp .fp-stage .ps-btn.go.wait kbd {
+  border-color: var(--hud-line-2);
+  background: transparent;
+  color: inherit;
+}
+
+/* In play: small and quiet, in the corner. */
+body.fp .fp-stage .fp-bottom .dock > .fp-cam {
+  position: absolute;
+  left: max(var(--hud-edge), env(safe-area-inset-left));
+  bottom: max(0px, calc(env(safe-area-inset-bottom) - 12px));
+  width: 54px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--hud-line);
+  background: var(--ps-surface);
+  box-shadow: var(--hud-sheen), var(--hud-shadow);
+  pointer-events: auto;
+}
+
+/* Keeps the dock's height, which the touch stick stands on. */
+body.fp .fp-stage .fp-bottom .dock:has(> .fp-cam) {
+  min-height: 44px;
+}
+
+body.fp .fp-stage .ps-bar.m-live,
+body.fp .fp-stage .ps-bar.m-film {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-row,
+body.fp .fp-stage .ps-bar.m-film .ps-row {
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn,
+body.fp .fp-stage .ps-bar.m-film .ps-btn {
+  min-width: 0;
+  min-height: var(--hud-ctl-sm);
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--hud-line);
+  background: var(--ps-surface);
+  box-shadow: var(--hud-sheen), var(--hud-shadow);
+  color: var(--hud-text-2);
+  font-size: var(--hud-t-sm);
+  pointer-events: auto;
+}
+
+body.fp .fp-stage .ps-bar.m-film .ps-btn {
+  background: var(--ps-surface);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-bar.m-film .ps-btn kbd {
+  min-width: 18px;
+  height: 18px;
+  border-color: var(--hud-line-2);
+  background: var(--hud-raised);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn:hover,
+body.fp .fp-stage .ps-bar.m-film .ps-btn:hover {
+  background: var(--hud-panel);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn .hud-ico,
+body.fp .fp-stage .ps-bar.m-film .ps-btn .hud-ico {
+  width: 15px;
+  height: 15px;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn kbd {
+  min-width: 18px;
+  height: 18px;
+}
+
+/* Handing off and sliding are the moment's one decision: easier to hit. */
+body.fp .fp-stage .ps-bar.m-live .ps-btn.big {
+  min-width: 112px;
+  min-height: var(--hud-ctl);
+  padding: 0 10px 0 14px;
+  font-size: 17px;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn.big .hud-ico {
+  width: 18px;
+  height: 18px;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn.lead {
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn.lead .hud-ico {
+  color: inherit;
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn.primary {
+  border-color: var(--hud-accent);
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .ps-bar.m-live .ps-btn.primary .hud-ico {
+  color: inherit;
+}
+
+/* Touch. */
+body.fp.touch .fp-stage .ps-btn {
+  min-height: 46px;
+}
+
+body.fp.touch .fp-stage .ps-btn.is-cam {
+  flex-direction: column;
+  gap: 3px;
+  min-width: 48px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+body.fp.touch .fp-stage .ps-bar.m-live .ps-btn,
+body.fp.touch .fp-stage .ps-bar.m-film .ps-btn {
+  min-height: 44px;
+  min-width: 52px;
+  padding: 0 12px;
+  background: var(--ps-surface);
+  color: var(--hud-text);
+  font-size: var(--hud-t-md);
+}
+
+body.fp.touch .fp-stage .ps-bar.m-live .ps-btn.big {
+  min-width: 96px;
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 18px;
+}
+
+body.fp.touch .fp-stage .ps-bar.m-live .ps-btn.lead {
+  color: var(--hud-accent);
+}
+
+body.fp.touch .fp-stage .ps-bar.m-live .ps-btn.primary {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+}
+
+/* Upright phones. */
+body.fp .fp-stage .fp-bottom[data-shape="narrow"]:not(.fp-live, [data-ps="film"]) .dock {
+  width: 100%;
+}
+
+body.fp .fp-stage .fp-bottom[data-shape="narrow"].fp-live .dock {
+  width: auto;
+  max-width: calc(100% - 62px);
+}
+
+body.fp .fp-stage .fp-bottom[data-shape="narrow"].fp-live .ps-row {
+  flex-wrap: wrap-reverse;
+}
+
+body.fp .fp-stage .fp-bottom[data-shape="narrow"].fp-live .ps-bar[data-n="3"] .ps-btn,
+body.fp .fp-stage .fp-bottom[data-shape="narrow"].fp-live .ps-bar[data-n="4"] .ps-btn {
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 9px;
+  font-size: 14px;
+  letter-spacing: 0.03em;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-btn {
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 16px;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-btn.is-adjust {
+  flex: 1 1 auto;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-btn .ps-text {
+  align-items: center;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-btn.is-adjust .hud-ico,
+body.fp .fp-stage [data-shape="narrow"] .ps-btn.is-card .hud-ico {
+  display: none;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-btn.go {
+  flex: 1 1 auto;
+  min-width: 88px;
+  padding: 0 10px;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .m-line .ps-btn.go {
+  flex: 0 0 100px;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .m-line .ps-btn.go.wait {
+  font-size: 15px;
+}
+
+body.fp .fp-stage [data-shape="narrow"] .ps-sub {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage .ps-bar.enter {
+    animation: none;
+  }
+
+  body.fp .fp-stage .ps-btn {
+    transition: none;
+  }
+
+  body.fp .fp-stage .ps-btn:active {
+    transform: none;
+  }
+}

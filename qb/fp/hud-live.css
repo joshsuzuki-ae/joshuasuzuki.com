@@ -1,0 +1,124 @@
+/* Toasts, and what the pieces around play share. */
+
+/* ------------------------------------------------------------ toasts */
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind] {
+  --tn: var(--hud-info);
+  left: var(--hud-x, 50%);
+  top: var(--hud-y, 25%);
+  right: auto;
+  bottom: auto;
+  transform: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: var(--hud-maxw, 560px);
+  min-height: 38px;
+  margin: 0;
+  padding: 7px 14px 7px 8px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-text);
+  font: 700 18px / 1.15 var(--hud-display);
+  letter-spacing: 0.02em;
+  text-align: left;
+  white-space: normal;
+  animation: none;
+  transition: opacity 160ms ease;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][hidden] {
+  display: none;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].leaving {
+  opacity: 0;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].waits {
+  visibility: hidden;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].hud-away {
+  visibility: hidden;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][data-kind="call"] { --tn: var(--hud-accent); }
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][data-kind="good"] { --tn: var(--hud-good); }
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][data-kind="bad"] { --tn: var(--hud-bad); }
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][data-kind="warn"] { --tn: var(--hud-warn); }
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind]:is([data-kind="quiet"], [data-kind="live"]) { --tn: var(--hud-text-2); }
+
+.hud-toast-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--hud-r);
+  background: color-mix(in srgb, var(--tn) 18%, transparent);
+  color: var(--tn);
+  font-size: 15px;
+}
+
+.hud-toast-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.hud-toast-label {
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: var(--hud-track-wide);
+  text-transform: uppercase;
+  color: var(--tn);
+}
+
+.hud-toast-note {
+  padding-left: 10px;
+  border-left: 1px solid var(--hud-line-2);
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind]:is([data-kind="quiet"], [data-kind="live"], [data-kind="good"]) {
+  min-height: 32px;
+  padding: 5px 14px 5px 10px;
+  border-radius: var(--hud-r);
+  background: var(--hud-panel);
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind]:is([data-kind="quiet"], [data-kind="live"], [data-kind="good"]) .hud-toast-ico {
+  width: 18px;
+  height: 18px;
+  background: none;
+}
+
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind][data-kind="hint"] {
+  text-wrap: balance;
+  font: 500 15px / var(--hud-leading) var(--hud-body);
+  letter-spacing: 0;
+  padding: 9px 14px 9px 10px;
+}
+
+@media (max-width: 760px) {
+  body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind] {
+    font-size: 16px;
+  }
+}
+
+@media (max-height: 520px) {
+  body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind] {
+    min-height: 32px;
+    padding: 5px 12px 5px 7px;
+    font-size: 16px;
+  }
+}
