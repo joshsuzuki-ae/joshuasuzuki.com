@@ -11,7 +11,7 @@ import { createTrack, backOf } from "../anim/turn/track.js";
 // Yards from the camera to a back's middle as he passes (`block` for one
 // who fakes and then looks for work), the furthest he is moved, where the
 // bend starts behind the camera and ends past it, and yards a second.
-export const TURN_ROOM = Object.freeze({ free: 1.36, block: 1.28, most: 1.5, beside: 0.6, ahead: 5.6, past: 2.8, blockPast: 2.2, out: 3.8, back: 3.0, shown: 1.05 });
+export const TURN_ROOM = Object.freeze({ free: 1.36, block: 1.32, most: 1.5, beside: 0.6, ahead: 5.6, past: 2.8, blockPast: 1.7, out: 3.8, back: 3.0, blockBack: 3.6, shown: 1.05 });
 
 // How far aside a back `l` toward his side and `a` upfield of the camera
 // is moved.
@@ -41,10 +41,13 @@ export function withTurnRoom(lanes, under) {
       const soon = a < 0 ? Math.min(0, a + Math.min(1.5, Math.max(0, rvy) * 0.15)) : a;
       // Where he will come by, if the two are closing across.
       const meet = l + Math.min(0, rvx * L.nx) * (a < 0 && rvy > 1 ? Math.min(0.35, -a / rvy) : 0.1);
-      let to = w * k * (p.block ? roomAt(meet, soon, R.block, R.most, R.blockPast) : roomAt(meet, soon, R.free));
-      if (w >= 1 && a > -1.2 && a < R.beside) to = Math.max(to, Math.min(L.off, R.most * k));
+      const room = p.block ? R.block : R.free;
+      let to = w * k * roomAt(meet, soon, room, R.most, p.block ? R.blockPast : R.past);
+      // Beside the camera he holds his line, unless he is headed well clear.
+      if (w >= 1 && a > -1.2 && a < 0.4) to = Math.max(to, Math.min(L.off, (room + 0.1 - l) * k));
       W.want = want + Math.max(0, to - want) * W.share;
       W.most = Math.max(most, R.most * k);
+      W.back = p.block ? R.blockBack : R.back;
       return W;
     },
   };
