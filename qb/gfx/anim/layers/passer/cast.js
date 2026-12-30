@@ -1,0 +1,433 @@
+// Runs the full stroke over the quarterback's own motion: on a tape from
+// the plan, and live from a held or queued throw.
+import { releaseLag, playLead } from "../../../../js/gameday/motion.js";
+import { snapDuration } from "../../../../js/gameday/ball.js";
+import { earliestRelease } from "../../../../js/sim/engine.js";
+import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
+import { pickThrow } from "../../qb-throw.js";
+import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
+import { planOf, clockOf, layFeet, footAt, hurry } from "./plan.js";
+
+const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
+const off = (a, l, f) => { const c = Math.cos(a), s = Math.sin(a); return [f * c - l * s, f * s + l * c]; };
+const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const WAIT = -0.16; // where a held throw waits
+const KEPT = ["hip", "chest", "head", "lx", "ly", "h", "ox", "oy"], MOVED = KEPT.slice(3);
+
+function make(C, S, aim, more) {
+  const th = { full: true, S, aim, aimTo: aim, t: BEGIN, u: BEGIN, fu: BEGIN, e: 1, armE: 1, gone: false, done: false, rc: 0, rf: 0,
+    strided: true, through: true, loaded: true, w: 1, fade: 1, G: null, freed: false, gw: 0, under: null, shown: {}, T: null, ...more };
+  C.th = th; C.aim = aim; C.pass.on = true; C.pass.kind = S.name; C.pass.spent = 0;
+  return th;
+}
+
+function aimAt(f, to) {
+  const d = hyp(to.x - f.x, to.y - f.y), a = Math.atan2(to.y - f.y, to.x - f.x);
+  return DOWNFIELD + wrap(a - DOWNFIELD) * (1 - 0.5 * (1 - smooth(2.5, 6, d)));
+}
+
+// Seconds a queued throw will likely wait.
+function waitOf(s, q) {
+  const r = s.byId[q.id], e = s.qbEyes, sp = (s.knobs && s.knobs.eyeSpeed) || 7;
+  const turn = e && Number.isFinite(e.angle) ? Math.max(0, Math.abs(wrap(Math.atan2(r.y - s.qb.y, r.x - s.qb.x) - e.angle)) - 0.25) / sp : 0;
+  return Math.max(earliestRelease(s) - s.t, Math.min(turn, 0.6 - (s.t - q.t0)));
+}
+
+function cueOf(C, F, th) {
+  const s = F.play;
+  if (s.phase !== "live" || s.tape || F.ctx.replay || !C.want) return null;
+  const q = s.throwQueue;
+  if (q) {
+    const r = s.byId[q.id];
+    if (!r || r.routeKey === "shovel") return null;
+    if (th && !th.quit) return q;
+    // A short wait stays with the quicker throw.
+    return C.mode === "load" && waitOf(s, q) > 0.16 && !(s.drop && s.drop.mesh && s.t < s.drop.mesh) ? q : null;
+  }
+  const w = F.windup, r = w && s.byId[w.id];
+  if (!r || C.mode !== "pocket" || r.routeKey === "shovel" || s.t < snapDuration(s) - 0.02) return null;
+  return w;
+}
+
+// Advances the cast. `since` is seconds since the throw in "after", else
+// -1. Returns the cast, or null when the usual throw should run.
+// lead(r, f, q) guesses where a pass to r goes.
+export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
+  const s = F.play, still = init && !C.seedFrom;
+  let th = C.th;
+  if (th && !th.full) return null;
+  if (C.mode === "stance") return null;
+  const P = s.tape ? planOf(s, m.seed, m.frame.k) : null;
+  if (P) {
+    const t = s.t + playLead(F.ctx) - ahead;
+    if (!th) {
+      if (t < P.from) return null;
+      th = make(C, P.S, P.aim, { P });
+      // Taken up late from another source, it eases in.
+      if (!still && (t > P.from + 0.05 || P.u0 > BEGIN + 0.01)) { th.fade = 0; th.fadeT = clamp((P.rel - t) * 0.8, 0.1, 0.24); }
+      if (t - P.rel > P.S.hold + P.S.out) { th.done = true; th.gone = true; stop(C); }
+    }
+    th.at = t; th.t = t - P.rel; th.u = th.fu = clockOf(P, t);
+    th.gone = C.mode === "after";
+    th.fade = Math.min(1, th.fade + dt / (th.fadeT || 0.2));
+  } else if (th && th.P) {
+    // Past the end of the tape.
+    th.t = C.mode === "after" ? Math.max(th.t, since - th.P.lag) : th.t + dt;
+    th.at = th.P.rel + th.t; th.u = th.fu = after(th.S, th.t); th.gone = true; th.fade = 1;
+  } else {
+    th = live(C, m, F, th, dt, still, v, since, lead);
+    if (!th) return null;
+  }
+  C.aim = th.aim;
+  if (th.bu === undefined) th.T = strokeBody(th.S, th.u, th.t);
+  else {
+    const A = strokeBody(th.S, th.u, th.t);
+    th.T = strokeBody(th.S, th.bu, th.t);
+    th.T.part = A.part; th.T.gather = A.gather;
+    th.lift = liftOf(th.u); th.hw = smooth(BEGIN, BEGIN + 0.16, th.u);
+    if (th.ramp) {
+      // Called early, the rest of the way in is eased rather than jumped.
+      const R = th.ramp; R.at += dt;
+      const x = ease(R.at / R.arm), y = ease(R.at / R.body);
+      th.T.part = lerp(R.part, 1, x); th.T.take = lerp(R.take, 1, y); th.T.gather = R.gather;
+      th.lift = lerp(R.lift, liftOf(th.u), y); th.hw = lerp(R.head, 1, y);
+      if (x >= 1 && y >= 1) th.ramp = null;
+    }
+  }
+  th.w = ease(th.fade);
+  if (th.gone && th.t > th.S.hold + th.S.out && !th.done) { th.done = th.ending = true; stop(C); }
+  const Q = C.pass;
+  Q.t = 1 + th.t;
+  if (Q.on) { Q.gone = th.gone; Q.w = th.T.take * th.w * (1 - 0.48 * th.T.settle) * (C.want ? 1 : C.w); }
+  return th;
+}
+const liftOf = (u) => ease((u + 0.3) / 0.2) * (1 - ease((u - 0.08) / 0.25));
+function stop(C) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = 0; T.t = 0; T.kind = ""; }
+
+function live(C, m, F, th, dt, still, v, since, lead) {
+  const s = F.play, f = m.frame, gone = C.mode === "after";
+  const q = gone ? null : cueOf(C, F, th);
+  if (q && (!th || th.quit)) {
+    const r = s.byId[q.id], to = lead(r, f, q), queued = q === s.throwQueue, dist = hyp(to.x - f.x, to.y - f.y);
+    // A short toss leaves too soon after the call for this stroke.
+    if (dist < 8) { if (!th) return null; }
+    else {
+      const sim = { t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
+      const S = shapeOf(pickThrow(sim, dist, v, m.seed), 0.85);
+      S.coil *= 0.9; S.drive *= 0.85;
+      if (th) { handBack(C, th); C.jump = true; }
+      th = make(C, S, aimAt(f, to), { id: q.id, held: 0, rate: 0.5, gap: 0, quit: false, sim, queued, bu: BEGIN, br: 0.8, fr: 1 });
+      if (still) { th.u = th.t = WAIT; th.bu = th.fu = bodyOf(WAIT); th.rate = th.br = 0; }
+    }
+  }
+  if (!th) return null;
+  if (gone) {
+    if (!th.gone) {
+      const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = Math.max(releaseLag(s.ball), 0.03);
+      const from = clamp(since - dt, 0, lag), span = Math.max(lag - from, 0.02);
+      if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
+      const S = shapeOf(pickThrow({ ...ti, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed), 0.85), O = th.S;
+      // What is already under way keeps its shape.
+      th.S = { ...S, coil: O.coil, span: O.span, drive: O.drive, dip: O.dip, slot: O.slot, reach: O.reach, arch: O.arch, side: O.side, amp: O.amp };
+      if (th.G) {
+        th.S.through = O.through; th.S.kick = O.kick;
+        // A stride only just begun is cut short; one under way hurries down.
+        const st = th.G.steps[0][0];
+        if (th.fu < st.t0 + 0.03) {
+          const a = th.G.from[0];
+          st.to = [lerp(a[0], st.to[0], 0.3), lerp(a[1], st.to[1], 0.3), a[2] + wrap(st.to[2] - a[2]) * 0.4];
+          st.t0 = Math.min(st.t0, th.fu); st.t1 = st.t0 + 0.13; st.h *= 0.5; th.G.land = st.t1;
+        } else if (th.fu < st.t1) {
+          for (const L of th.G.steps) hurry(L[0], th.fu, (span + 0.02) * 1.3);
+          th.G.land = Math.min(th.G.land, st.t1);
+        }
+      }
+      C.pass.kind = S.name;
+      if (to) th.aimTo = aimAt(f, to);
+      // Whatever the moment before release cannot hold is skipped and carried off.
+      const start = Math.max(th.u, -span * 1.6), T0 = th.T;
+      Object.assign(th, { gone: true, lag, from, span, start, r0: th.rate, skip: start - th.u });
+      let b0 = Math.max(th.bu, -span * 1.6 - 0.02);
+      if (b0 > th.bu + 0.005) {
+        // Called early, the trunk joins the turn where his chest already is.
+        const now = wrap((th.shown.chest ?? C.chest.x) - th.aimTo);
+        b0 = Math.max(b0, -0.22);
+        while (b0 < -0.06 && strokeBody(th.S, b0).chest < now) b0 += 0.01;
+        th.bu = b0; th.carry = th.eased = true; th.br = 0.3;
+        th.line = 1; // the hand keeps closer to the line of the throw
+      }
+      th.bmax = th.eased ? clamp((-th.bu + 0.005) / span, 1, 1.7) : clamp((-th.bu - 0.015) / span, 1, 1.6);
+      const took = th.took ?? T0.take;
+      if (th.skip > 0.005 || T0.part < 1 || took < 1) {
+        th.ramp = { at: 0, part: T0.part, take: th.carry ? 1 : took, gather: T0.gather, lift: th.lift ?? 0, head: th.hw ?? 0, arm: Math.max(span + (th.eased ? 0.03 : 0.04), 0.12), body: Math.max(span + 0.08, 0.16) };
+        if (th.skip > 0.005) { C.jump = true; C.jumpT = th.ramp.arm; }
+      }
+    }
+    if (since >= th.lag) { th.t = since - th.lag; th.u = after(th.S, th.t); }
+    else {
+      const x = clamp((since - th.from) / th.span, 0, 1), run = -th.start;
+      const a = th.skip > 0.005 ? 0.6 : clamp((th.r0 * th.span) / run, 0.5, 1.4), b = clamp(th.span / run, 0.6, 1.5);
+      th.u = th.t = th.start + run * (a * x + (3 - 2 * a - b) * x * x + (a + b - 2) * x * x * x);
+    }
+    // The trunk may finish its turn a little after the ball has gone.
+    const goal = th.u < 0 ? bodyOf(th.u) : th.u;
+    if (th.bu < goal - 1e-4 || th.behind) {
+      th.behind = true;
+      const want = th.u < 0 ? th.bmax : clamp(1 + (goal - th.bu) * 8, 1, 1.5);
+      th.br += clamp(want - th.br, -60 * dt, (th.eased ? 30 : 60) * dt);
+      th.bu = Math.min(goal, th.bu + th.br * dt);
+      if (th.u > 0 && th.bu >= goal) th.behind = false;
+    } else th.bu = Math.max(th.bu, goal);
+    // Feet keep their own pace.
+    if (th.G) {
+      const want = th.u < 0 ? Math.max(th.u, Math.min(th.G.land, th.fu + dt)) : th.u;
+      th.fr += clamp((want > th.fu + dt * 1.3 ? 1.4 : 1.1) - th.fr, -6 * dt, 6 * dt);
+      th.fu = Math.max(th.fu, Math.min(want, th.fu + dt * th.fr));
+      if (th.u > th.G.end + 0.5) th.fu = th.u;
+    } else th.fu = th.u;
+    th.aim += wrap(th.aimTo - th.aim) * damp(0.05, dt);
+    return th;
+  }
+  if (!th.quit) {
+    // The cue is let go a moment before the throw it asked for arrives.
+    th.gap = q ? 0 : th.gap + dt;
+    if (th.gap > 0.06 || (q && q.id !== th.id) || !C.want) { th.quit = true; freeFeet(C, th); }
+  }
+  if (th.quit) {
+    th.fade -= dt / 0.3;
+    return th.fade <= 0 ? drop(C, th, true) : th;
+  }
+  if (q) {
+    th.aimTo = aimAt(f, lead(s.byId[q.id], f, q));
+    th.aim += wrap(th.aimTo - th.aim) * damp(0.06, dt);
+  }
+  th.held += dt;
+  // A press becomes a lob at about a quarter second.
+  const left = q && q === s.throwQueue ? waitOf(s, q) + 0.04 : Math.max(0.04, 0.3 - th.held);
+  const rem = WAIT - th.u;
+  const want = rem <= 0 ? 0 : Math.min(clamp(rem / left, 1.1, 1.7), 0.15 + rem * 14);
+  th.rate += clamp(want - th.rate, -20 * dt, 20 * dt);
+  th.u = th.t = Math.min(WAIT, th.u + th.rate * dt);
+  th.bu = bodyOf(th.u); th.br = th.rate;
+  // The stride finishes even while the arm waits.
+  th.fu = th.G ? Math.max(th.fu, Math.min(th.G.land, th.fu + dt * 1.2)) : th.u;
+  th.fr = 1.2;
+  return th;
+}
+// While a throw is held the trunk waits further on than the arm, so that
+// it has less turning left for the instant before release.
+const bodyOf = (u) => (u < -0.36 ? u : u < WAIT ? lerp(-0.36, -0.105, (u + 0.36) / (WAIT + 0.36)) : lerp(-0.105, 0, 1 - u / WAIT));
+
+function drop(C, th, quiet = false) {
+  handBack(C, th); freeFeet(C, th);
+  C.th = null; stop(C);
+  if (!quiet) C.jump = true;
+  C.loose = 0;
+  return null;
+}
+
+// ---- Over his own motion. The springs beneath go on as if there were no
+// throw; what is shown is the mix.
+export function beneath(C) {
+  const th = C.th;
+  if (!th || !th.full || !th.under) return;
+  for (const n of KEPT) { C[n].x = th.under[n].x; C[n].v = th.under[n].v; }
+}
+function handBack(C, th) {
+  if (!th.under) return;
+  for (const n of KEPT) { C[n].x = th.shown[n]; C[n].v = 0; }
+  if (th.rest) C.rest2 = { x: th.rest[0], y: th.rest[1], t: 0 };
+  th.under = null;
+}
+// Where the throw left his weight, easing back after it.
+export function leftover(C, dt) {
+  const R = C.rest2;
+  if (!R) return null;
+  R.t += dt;
+  const w = 1 - ease(R.t / 1.4);
+  if (w <= 0) { C.rest2 = null; return null; }
+  return [R.x * w, R.y * w];
+}
+
+export function over(C, m, th, dt, init) {
+  if (th.done && !th.ending) return;
+  const T = th.T, k = C.k, H0 = m.sk.rig.world[4], still = init && !C.seedFrom;
+  if (!th.under) { th.under = {}; for (const n of KEPT) th.under[n] = { x: 0, v: 0 }; }
+  const U = th.under, O = th.shown;
+  for (const n of KEPT) { U[n].x = C[n].x; U[n].v = C[n].v; }
+  // A long way round is spread over more of the windup.
+  let took = th.slow ? lerp(T.take, smooth(BEGIN, -0.14, th.u), th.slow) : T.take;
+  if (th.gone && !th.P) took = th.ramp ? T.take : 1;
+  th.took = took;
+  const take = took * th.w, w = take * (1 - T.settle);
+
+  let gH = th.aim + T.hip, gC = th.aim + T.chest;
+  // Which way round he comes into the throw is settled once: the nearer
+  // way, unless that goes round his back.
+  if (th.eH === undefined) {
+    let e = wrap(U.hip.x - gH);
+    const mid = wrap(gH + e / 2 - DOWNFIELD);
+    if (Math.abs(e) > 2.2 && Math.abs(mid) > 2.2) e -= Math.sign(e) * TAU;
+    th.eH = e;
+    // Turned away with little time, he coils only as far as he can.
+    const time = th.P ? Math.max(0.1, -th.t) : 0.3, need = wrap(U.chest.x - (th.aim - 1.45 * th.S.coil));
+    th.trim = still ? 0 : clamp(need - 5.5 * time, 0, 1.5) * (need > 0 ? 1 : 0);
+    th.slow = still ? 0 : smooth(0.8, 2.0, Math.max(Math.abs(e), Math.abs(need)));
+  } else th.eH += wrap(U.hip.x - gH - th.eH);
+  if (th.trim > 0) {
+    const tr = th.trim * (1 - smooth(-0.3, 0.05, th.eased ? th.bu : th.u));
+    gH += tr * 0.8; gC += tr; th.eH -= tr * 0.8 - (th.tr || 0); th.tr = tr * 0.8;
+  }
+  if (T.settle > 0 && !th.out) { th.out = true; th.eH = wrap(th.eH); }
+  const eC = th.eH + wrap(U.chest.x - gC - th.eH);
+
+  // On the move the hips stay nearer the way he runs.
+  const mv = th.G ? 0 : smooth(1.5, 4, C.v);
+  th.mv = still || th.mv === undefined ? mv : th.mv + (mv - th.mv) * damp(0.08, dt);
+  let pull = 0;
+  if (C.v > 0.8) {
+    const rel = wrap(Math.atan2(C.vy, C.vx) - gH);
+    pull = clamp(rel, -1.6, 1.6) * 0.7 * th.mv * (1 - smooth(1.9, 2.8, Math.abs(rel)));
+  }
+  th.pull = still || th.pull === undefined ? pull : th.pull + (pull - th.pull) * damp(0.08, dt);
+  const hipG = gC + clamp(gH + th.pull - gC, -1.05, 1.05);
+  // Held on the move, his hips stay with his stride until he lets go.
+  let own = 0;
+  if (!th.P) {
+    if (!th.gone) { const o = th.G ? 0 : lerp(0.8, 1, smooth(0.3, 0.5, th.held)) * smooth(0.8, 2.2, C.v); th.own = still || th.own === undefined ? o : th.own + (o - th.own) * damp(0.08, dt); }
+    own = (th.own || 0) * (th.gone ? 1 - 0.7 * smooth(-0.14, 0.12, th.t) : 1);
+  }
+
+  let hip = hipG + (th.eH + gH - hipG) * (1 - w * (1 - own)), chest = gC + eC * (1 - w);
+  if (th.carry) {
+    th.carry = false;
+    if (O.hip !== undefined) { th.dH = wrap(O.hip - hip); th.dC = wrap(O.chest - chest); th.dT = 0; th.was = { ...O }; th.dV = { ...th.vel }; th.F = null; }
+  }
+  if (th.dT !== undefined) {
+    th.dT += dt;
+    const x = Math.min(1, th.dT / (th.span + 0.08)), left = 1 - ease(x), drift = th.dT * (1 - x) * (1 - x);
+    hip += th.dH * left + (th.dV.hip || 0) * drift; chest += th.dC * left + (th.dV.chest || 0) * drift;
+    if (th.dT > 0.8) th.dT = undefined;
+  }
+  // The chest leads; hips held back for the stride give way to it.
+  if (own > 0) hip = chest - clamp(wrap(chest - hip), -1.1, 1.1);
+  chest = hip + clamp(wrap(chest - hip), -1.2, 1.2);
+  // Never whipped round, whatever the mix asks.
+  if (!still && dt > 0 && O.hip !== undefined) {
+    const lim = (a, b, r) => a + clamp(wrap(b - a), -r * dt, r * dt);
+    hip = lim(O.hip, hip, lerp(10, 14, smooth(-0.2, -0.1, th.u))); chest = lim(O.chest, chest, lerp(12, 17, smooth(-0.2, -0.1, th.u)));
+  }
+  O.hip = hip; O.chest = chest;
+  th.rc = wrap(O.chest - (th.aim + T.chest0));
+
+  // The head finds the target ahead of the body.
+  const hw = (th.hw ?? smooth(BEGIN, BEGIN + 0.16, th.u)) * th.w * (1 - T.settle);
+  const hd = clamp(wrap(th.aim - O.chest), -1.45, 1.45);
+  O.head = O.chest + lerp(clamp(wrap(U.head.x - O.chest), -1.45, 1.45), hd, hw);
+
+  const fa = off(th.aim, 0, 1), la = off(th.aim, 1, 0);
+  const mx = (C.vx / k) * 0.012 * th.mv, my = (C.vy / k) * 0.012 * th.mv;
+  O.lx = lerp(U.lx.x, la[0] * T.side + fa[0] * T.lean + mx, w); O.ly = lerp(U.ly.x, la[1] * T.side + fa[1] * T.lean + my, w);
+
+  const g1 = th.G ? 1 : 0;
+  th.gw = still ? g1 : clamp(th.gw + clamp(g1 - th.gw, -dt / 0.3, dt / 0.2), 0, 1);
+  if (th.G) th.A = th.G.A;
+  const gw = ease(th.gw), sc = H0 / 1.135;
+  const h = H0 * 0.955 - T.dip * sc * lerp(0.6, 1.1, gw) - 0.035 * sc * gw * smooth(-0.4, -0.16, th.fu) * (1 - smooth(0.1, 0.45, th.fu));
+  O.h = lerp(U.h.x, h, w);
+
+  // Weight goes from the back foot through onto the front one.
+  // Live, he rocks back less: a tap may let go at any moment.
+  const drive = th.bu !== undefined && T.drive < 0 && th.S.drive > 0 ? T.drive * 0.55 : T.drive;
+  const g = off(th.aim, T.shift * k, drive * k), c = lerp(1 - 0.7 * C.run.x, 1, gw);
+  let gx = g[0] * c, gy = g[1] * c;
+  if (th.A && gw > 0) {
+    const dx = th.A[0] - C.X, dy = th.A[1] - C.Y, n = hyp(dx, dy), most = 0.25 * k, q = (n > most ? most / n : 1) * gw;
+    gx += dx * q; gy += dy * q;
+  }
+  O.ox = lerp(U.ox.x, gx, take); O.oy = lerp(U.oy.x, gy, take);
+  if (th.dT !== undefined) {
+    // Weight and lean follow on a spring, so the turnabout does not jerk.
+    if (!th.F) { th.F = {}; for (const n of MOVED) th.F[n] = { x: th.was[n], v: th.dV[n] || 0 }; }
+    const mixw = ease((th.dT - 0.4) / 0.4), om = lerp(11, 16, smooth(0, 0.15, th.dT)), N = Math.max(1, Math.ceil(dt / 0.008)), h2 = dt / N;
+    for (const n of MOVED) {
+      const S = th.F[n];
+      for (let i = 0; i < N; i++) { S.v += (om * om * (O[n] - S.x) - 2 * om * S.v) * h2; S.x += S.v * h2; }
+      O[n] = lerp(S.x, O[n], mixw);
+    }
+  }
+  if (th.bu !== undefined && dt > 0) {
+    const V = (th.vel ||= {}), W = (th.prev ||= { ...O });
+    for (const n of KEPT) { V[n] = (O[n] - W[n]) / dt; W[n] = O[n]; }
+  }
+  th.rest = [O.ox - U.ox.x, O.oy - U.oy.x];
+
+  for (const n of KEPT) C[n].x = O[n];
+  C.hipOut = O.hip + (C.hipOut - U.hip.x) * (1 - w); C.chestOut = O.chest + (C.chestOut - U.chest.x) * (1 - w);
+  if (th.ending) { th.ending = false; handBack(C, th); freeFeet(C, th); }
+}
+
+// ---- Feet.
+export function freeFeet(C, th) {
+  th.freed = true;
+  if (!th.G) return;
+  th.G = null;
+  for (const ft of C.feet) {
+    const S = ft.sw;
+    if (S && S.cast) ft.sw = { x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur: 0.18, h: 0.02, to: [S.tx, S.ty, ft.yaw], tx: S.tx, ty: S.ty, tyaw: ft.yaw, set: true };
+    ft.down = 0;
+  }
+  C.rest = 0; C.gait = 0; C.fixing = false;
+}
+
+// Returns true while the cast has his feet.
+export function castFeet(C, m, th, dt, init) {
+  if (th.done || th.quit) return false;
+  const k = C.k, still = init && !C.seedFrom, P = th.P;
+  if (!th.G && !th.freed) {
+    let A = null, u0 = th.u, was = null;
+    const here = [C.X + C.vx * 0.06, C.Y + C.vy * 0.06];
+    if (P && P.path.known) {
+      if (P.ground < 0) th.freed = true;
+      else if (th.at >= P.ground) {
+        A = P.rest; u0 = clockOf(P, P.ground);
+        const q = P.path.at(P.ground); was = [q[0], q[1]];
+      }
+    } else if (P) {
+      // His path was not seen: judge from where he is.
+      if (still) {
+        if (P.ground >= 0 && th.at >= P.ground) {
+          A = P.rest; u0 = clockOf(P, P.ground);
+          if (hyp(C.X - A[0], C.Y - A[1]) / k > 0.6) A = null;
+          else was = th.u < -0.2 ? [C.X, C.Y] : A;
+        }
+      } else if (th.t > -0.26) th.freed = true;
+      else if (C.v < 2.2 && hyp(C.X - P.at[0], C.Y - P.at[1]) / k < 0.5) A = P.rest;
+    } else if (th.gone) th.freed = true;
+    else if (C.v < 1.4 && (th.queued || th.held > 0.06) && (th.u <= -0.36 || (th.held > 0.3 && !C.feet[0].sw && !C.feet[1].sw))) A = here;
+    if (A) {
+      const start = still ? null : C.feet.map((ft) => {
+        const S = ft.sw;
+        return [ft.x, ft.y, ft.yaw, S ? Math.max(ft.lift, 0.021) : ft.lift, ft.heel, S ? ft.vx || 0 : 0, S ? ft.vy || 0 : 0];
+      });
+      const pace = !P ? 1.2 : th.t < 0 ? clamp(th.u / th.t, 0.5, 2.5) : 1;
+      // Coming to rest while a throw is held, he still sets his feet.
+      const f0 = P ? th.u : Math.min(th.u, -0.4);
+      if (start) u0 = f0 - dt * pace;
+      if (start && u0 > -0.24) th.freed = true;
+      else { th.G = layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !P); th.fu = f0; }
+    }
+  }
+  if (!th.G) return false;
+  // He has moved off the spot.
+  if (!still && hyp(C.X - th.G.A[0], C.Y - th.G.A[1]) / k > (P ? 0.8 : 0.4)) { freeFeet(C, th); if (!P && !th.gone) th.freed = false; return false; }
+  for (const ft of C.feet) {
+    const x = footAt(th.G, ft.i, th.fu, ft);
+    if (x >= 0) {
+      if (!ft.sw || !ft.sw.cast) ft.sw = { cast: true, u: 0, tx: 0, ty: 0 };
+      ft.sw.u = x; ft.sw.tx = ft.tx; ft.sw.ty = ft.ty;
+    } else ft.sw = null;
+  }
+  C.swing -= C.swing * damp(0.05, dt); C.bob -= C.bob * damp(0.05, dt);
+  return true;
+}

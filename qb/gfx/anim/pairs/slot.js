@@ -26,7 +26,7 @@ const FREE_ARM = Float32Array.from(BONES, (b, i) => (i && (i < 17 || i > 21) && 
 const FADE = 0.3;
 
 // Only the keyed exchanges can start with one man unseen.
-const defaults = (approach) => ({ lone: approach === APPROACHES.keyed, between: true, fade: FADE });
+const defaults = (approach) => ({ lone: approach === APPROACHES.keyed, sets: approach === APPROACHES.keyed, between: true, fade: FADE });
 
 async function load(approach) {
   const a = typeof approach === "string" ? APPROACHES[approach] : approach;
@@ -78,10 +78,32 @@ function sized(P, m) {
   return Q.shift([P.p[1][0] - Q.p[1][0], P.p[1][1] - Q.p[1][1], 0]);
 }
 
+// What the game draws of a man, for blockers looking for work.
+function watcher() {
+  const seen = new Map(), men = new Map();
+  const look = (id) => {
+    const m = men.get(id), I = m && m.intent;
+    if (!I || I.eyes) return null;
+    let o = seen.get(id);
+    if (!o) seen.set(id, (o = {}));
+    const q = m.it && m.it.pose;
+    o.x = I.x; o.y = I.y; o.vx = I.vx; o.vy = I.vy; o.yaw = I.face; o.down = !!I.down;
+    o.set = I.kind === "block" && !!q && !!q.sets && !q.strides && !I.down && !(I.rising > 0) && !I.eyes && !I.ball.held && !I.ball.on;
+    return o;
+  };
+  return (v) => {
+    if (!v.list) return null;
+    men.clear();
+    for (const m of v.list) men.set(m.id, m);
+    look.veiled = !!(v.ctx && v.ctx.unseen);
+    return look;
+  };
+}
+
 // The layer closes the carrier's hands on the ball after contact has run,
 // so his fall starts from what was drawn.
 function follower(session) {
-  const past = {};
+  const past = {}, watching = watcher();
   return (v) => {
     // A man stripped of the ball as the whistle blows is still that man.
     let who = v.holder ? v.holder.id : null;
@@ -89,7 +111,7 @@ function follower(session) {
     const c = who && v.get(who), h = c && !c.cut ? c : null;
     const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
     past.id = v.holder && who === v.holder.id && h ? h.id : null; past.P = past.id ? now : null;
-    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0 }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay ? null : watching(v) }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
   };
 }
 
@@ -122,7 +144,7 @@ export function makeSlot(approach, opts = {}) {
         const held = v.holder && v.holder.id === id && x.keepBall, P = sized(held ? x.pose : x.shown, m), w = held ? x.w : 1;
         o.local = toLocal(P, o.local);
         o.local.k = P.k;
-        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body, over: x.kind === "space" ? true : undefined });
+        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body, over: x.kind === "space" || x.kind === "set" ? true : undefined });
         out.set(id, o);
       }
       return out;

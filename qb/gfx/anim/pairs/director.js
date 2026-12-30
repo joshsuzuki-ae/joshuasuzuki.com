@@ -19,10 +19,11 @@ import { createContact, DT } from "./index.js";
 import { Pose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
-import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay } from "./sim-adapter.js";
+import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay, oddsOf } from "./sim-adapter.js";
 import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js";
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
+import { createWatch } from "./fight/watch.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
 // that enlarged figures still meet without overlapping.
@@ -78,7 +79,8 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     return way;
   };
   for (const [id, e] of recording.at(t, true, fade * 60)) {
-    if (fade && e.pose && e.age < fade) e.w *= smoother(e.age / fade);
+    const share = e.w, into = fade && e.pose && e.age < fade ? smoother(e.age / fade) : 1;
+    e.w *= into;
     let B0 = poseOf && (e.edit || e.w < 0.999) ? poseOf(id, {}) : null;
     if (e.edit && !B0) continue;
     // Start from what was on him before: a reach, or a block half let go.
@@ -95,13 +97,23 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
     if (kept && B0 && way) way.track = e.from;
-    slots.set(id, slotOf(id, e, compose(e, B0, undefined, way)));
+    const P = compose(e, B0, undefined, way);
+    // The game often jolts a man as he is taken. While he eases in, his
+    // body goes the way it was recorded going and only works off the gap.
+    if (kept && B0 && into < 1 && e.role !== "carrier" && P !== e.pose) {
+      const key = `${id}|gap`, since = Math.round((t - e.age) * 60), dx = B0.p[1][0] - e.pose.p[1][0], dy = B0.p[1][1] - e.pose.p[1][1];
+      let g = kept.get(key);
+      if (!g || g.since !== since) kept.set(key, (g = { since, dx, dy }));
+      const k = (1 - e.w) * share;
+      P.shift([(g.dx - dx) * k, (g.dy - dy) * k, 0]);
+    }
+    slots.set(id, slotOf(id, e, P));
   }
-  if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace("|under", ""))) kept.delete(id);
+  if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
   return slots;
 }
 
-export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true } = {}) {
+export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false } = {}) {
   const rested = new Map();
   const pairs = new Map(), last = new Map(), shown = new Map(), before = new Map(), loose = new Map(), edits = new Map(), live = new Map();
   let out = new Map(), slots = new Map(), bodies = new Map();
@@ -109,6 +121,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // With `between`, drawings may fall anywhere between ticks. `drawnAt` is
   // then the moment, in ticks, that was last drawn before the current tick.
   let drawnAt = null, ahead = 0, at = 0;
+  let dealt = 0;
   let tackled = false, fall = null, tick = -1, acc = 0, s = null, get = null, time = 0, snap = "";
   const man = (p) => ({ x: p.x / scale, y: p.y / scale, vx: (p.vx || 0) / scale, vy: (p.vy || 0) / scale, yaw: p.facing });
   const everyone = () => [...s.offense, ...s.defense];
@@ -148,7 +161,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // A free man near the line may step aside for a pair. The ball carrier,
   // and anyone running a route or covering one are left alone.
   const canGive = (p) => {
-    if (!get || p === s.qb || p.id === s.carrier || p.down > 0 || busy(p.id) || loose.has(p.id)) return false;
+    if (!get || p === s.qb || p.id === s.carrier || p.down > 0 || busy(p.id) || loose.has(p.id) || (watch && watch.has(p.id))) return false;
     if (s.phase !== "yac" && (p.side === "O" ? !p.block && !p.screenBlock : !p.rush)) return false;
     const e = edits.get(p.id);
     return !e || e.meta.kind === "space" || (e.meta.kind === "help" && e.role === "rush");
@@ -159,7 +172,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     for (const p of everyone()) {
       if (p === a || p === b || gapOf(p, a) > 3.2 * scale) continue;
       const P = shown.get(p.id);
-      if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: 1 }); continue; }
+      if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
       const x = p.x / scale, y = p.y / scale, U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
       if (!U) list.push({ x, y, r: 0.35, span: spotSpan(x, y, 0.28), gain: 0.8 });
       // Downed men outside a pair lie under the ones standing.
@@ -194,6 +207,13 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     const has = E.length === 2 && E.every(Boolean);
     // With `lone`, one man seen is enough for him to start from there.
     const one = !has && lone && E.some(Boolean);
+    // A man leaving his set for a block carries on a step, where the other
+    // man starts from this frame's pose.
+    if (watch && E.some((e) => e && !e.late)) E.forEach((e, i) => {
+      if (!e || !e.late || !watch.has(two[i].id)) return;
+      const d = clampLen([e.now.p[1][0] - e.was.p[1][0], e.now.p[1][1] - e.was.p[1][1], 0], 0.12);
+      E[i] = { now: e.now.clone().shift(d), was: e.now, late: false };
+    });
     const [A, Bm] = two.map(inp);
     const spec = {
       kind, builds: two.map(build), seed: hash(`${seed}|${snap}|${key}|${tick}`), clips, a: A, b: Bm,
@@ -210,14 +230,17 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       return spec.enterWas && spec.enterWas[i] ? { P: spec.enterWas[i].clone() } : null;
     }) : null;
     for (const [k, o] of [...pairs]) if (two.includes(o.a) || two.includes(o.b)) drop(k, o, two);
-    for (const p of two) { loose.delete(p.id); edits.delete(p.id); live.delete(p.id); shown.delete(p.id); before.delete(p.id); }
+    for (const p of two) { if (watch) watch.forget(p.id); loose.delete(p.id); edits.delete(p.id); live.delete(p.id); shown.delete(p.id); before.delete(p.id); }
     const tag = `${key}@${tick}`;
     const o = {
       key, kind, a, b, prox, c: null, help: 0, helper: null, n: 0, sides: new Map(),
       meta: [0, 1].map((j) => ({ key: tag, kind, role: block ? (j ? "rusher" : "blocker") : j ? "tackler" : "carrier", partner: (j ? a : b).id, clip: null })),
     };
     if (block) Object.assign(spec, { edge: !!(b.rush && b.rush.edge), out: outsideOf(s, a, b), shedIn: () => shedIn(s, b), around: extras ? () => around(a, b) : null, help: () => o.help,
-      run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b) });
+      run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b),
+      // Once the ball is out the rep stays as it stood.
+      odds: b.rush ? () => (s.phase === "live" ? (o.odds = oddsOf(s, b)) : o.odds ?? 0.5) : null, deal: { n: dealt++, o: hash(`${seed}|${snap}`) & 0xffff },
+      others: () => { const l = []; for (const q of pairs.values()) if (q !== o && q.c.core.move) l.push(q.c.core.move); return l; } });
     else {
       const L = lines ? boundsOf(s) : null;
       Object.assign(spec, { bounds: L && { lo: L.lo / scale, hi: L.hi / scale }, avoid: memory.avoid, spot: L ? (s.los + (s.result.yards || 0)) / scale : undefined });
@@ -244,8 +267,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       shown.delete(p.id); live.delete(p.id);
       const was = before.get(p.id) || P;
       before.delete(p.id);
+      if (watch && i === 0 && P && o.kind === "block" && !(taken && taken.includes(p)) && watch.after(o, P.clone(), !taken && o.eased && o.c.share === 0, !taken)) return;
       // The man left behind by a broken pair eases back from where he was.
-      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.clone(), was: was.clone(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4 }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner } });
+      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.clone(), was: was.clone(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4, steady: {}, knees: true }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner } });
     });
     o.c.dispose(); pairs.delete(k);
   }
@@ -256,6 +280,14 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     const tr = recording.pose(tick, id, meta, world(kept), share, between && get ? () => under || own(id) : null);
     tr.holds = meta.kind === "tackle" || meta.kind === "sack";
   }
+  // Blockers waiting in their set, where the caller says who is drawn.
+  const watch = sets && extras ? createWatch({
+    scale, build, seed: () => `${seed}|${snap}`, own, busy: (id) => busy(id) || loose.has(id), shown, before, edits, keep,
+    take(id) { edits.delete(id); live.delete(id); },
+    let(id) { live.delete(id); shown.delete(id); before.delete(id); },
+    pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
+  }) : null;
+  let look = null;
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -352,8 +384,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (o.kind !== "block") continue;
       o.help = 0;
       if (o.c.outcome) continue;
+      if (watch && (o.help = watch.helps(o))) { o.helper = null; continue; }
       const A = man(o.a), D = man(o.b);
-      const ok = (p, r) => !!p && !used.has(p.id) && isSpare(s, p) && free(p.id, o.b.id) && !busy(p.id) && !loose.has(p.id) && gapOf(man(p), D) < r && facing(man(p), D) && Math.hypot(p.vx || 0, p.vy || 0) < 3;
+      const ok = (p, r) => !!p && !used.has(p.id) && !(watch && watch.covers(p)) && isSpare(s, p) && free(p.id, o.b.id) && !busy(p.id) && !loose.has(p.id) && gapOf(man(p), D) < r && facing(man(p), D) && Math.hypot(p.vx || 0, p.vy || 0) < 3;
       if (!ok(o.helper, 1.8)) o.helper = s.offense.filter((p) => ok(p, 1.4)).sort((p, q) => gapOf(p, o.b) - gapOf(q, o.b))[0] || null;
       if (!o.helper) continue;
       const H = man(o.helper), R = o.c.poses[1].p[4];
@@ -363,7 +396,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
     if (s.phase !== "live") return;
     for (const p of s.offense) {
-      if (used.has(p.id) || !isSpare(s, p) || !p.block.help || loose.has(p.id)) continue;
+      if (used.has(p.id) || (watch && watch.covers(p)) || !isSpare(s, p) || !p.block.help || loose.has(p.id)) continue;
       const H = man(p);
       for (const d of s.defense) {
         if (busy(d.id) || !chasing(s, d) || gapOf(man(d), H) > 1.7) continue;
@@ -413,7 +446,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       fall.second = near[0] || null;
     }
     for (const p of everyone()) {
-      if (p === A || p === Bm || busy(p.id) || p.down > 0) continue;
+      if (p === A || p === Bm || busy(p.id) || p.down > 0 || (watch && watch.has(p.id))) continue;
       const M = man(p);
       if (Math.hypot(M.x - mid[0], M.y - mid[1]) > 8 || loose.has(p.id)) continue;
       // Where he is being walked to underneath.
@@ -457,6 +490,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (s.phase !== "dead") for (const p of everyone()) last.set(p.id, man(p));
     const now = new Set();
     spans.clear();
+    if (watch) watch.begin(s, blind ? null : look, tick);
     const locked = findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
       const held = [];
@@ -486,6 +520,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     for (const [k, o] of pairs) {
       if (o.kind === "block" && !now.has(k)) o.c.end(o.prox ? "release" : blockOutcome(s, o.a, o.b));
       let exit = (o.c.leaving || o.c.soon) && get ? [own(o.a.id), own(o.b.id)] : null;
+      // A blocker still in protection is handed on into his set.
+      const into = exit && watch && o.kind === "block" && o.c.kept && exit[0] && exit[1] ? watch.exitFor(o) : null;
+      if (into) exit = [into, exit[1]];
+      if (watch) o.eased = !!into;
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].clone()) : null;
       const c = o.c;
       c.step(man(o.a), man(o.b), exit);
@@ -493,8 +531,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (c.done) { drop(k, o); continue; }
       [o.a, o.b].forEach((p, i) => {
         shown.set(p.id, c.poses[i]);
-        const share = c.kept ? c.share : 1;
-        keep(p.id, c.poses[i], c.kept ? c.kept(i) : c.poses[i], o.meta[i], share, c.kept ? share : c.weight, exit ? exit[i] : null);
+        const share = c.kept && !(into && i === 0) ? c.share : 1;
+        keep(p.id, c.poses[i], c.kept && !(into && i === 0) ? c.kept(i) : c.poses[i], o.meta[i], share, c.kept ? share : c.weight, exit ? exit[i] : null);
         const q = o.pre && o.pre[i];
         if (q) {
           const e = live.get(p.id);
@@ -504,6 +542,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         }
       });
     }
+    if (watch) watch.step();
     think();
   }
 
@@ -544,7 +583,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       let t = acc + Math.max(0, dt || 0);
       if (clock) t = Math.max(0, o.t ?? state.t + (o.deadFor || 0));
       else if (tick >= 0 && !(dt > 0)) return out;
-      s = state; get = poseOf || null; frame.clear(); blind = !!o.blind;
+      s = state; get = poseOf || null; look = o.look || null; frame.clear(); blind = !!o.blind;
       if (tick < 0) {
         snap = snapSeed(s);
         if (!clock) t = 0;
@@ -573,7 +612,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
-      tackled = false; fall = null; ahead = 0; tick = -1; acc = 0; time = 0;
+      if (watch) watch.reset();
+      tackled = false; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
       recording.clear();
     },
   };
@@ -656,7 +696,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
         }
         return o.ago ? apart(own(id), back(id, 0), f.dt || DT) : own(id);
       };
-      c.dir.update(f.dt, s, poseOf, { t });
+      c.dir.update(f.dt, s, poseOf, { t, look: f.look });
       if (s.phase === "dead" && !c.kept) c.kept = new Map();
       if (c.kept) for (const [id, P] of seen) if (P) c.kept.set(id, P);
       // Who could be hit on the next frame.

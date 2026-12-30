@@ -1,0 +1,195 @@
+"use strict";
+
+// Catching in the new renderer (qb/gfx/anim/layers/catch.js).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+const DT = 1 / 60;
+
+const M = {};
+let make;
+test.before(async () => {
+  const files = {
+    core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
+    lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", styles: "gfx/anim/layers/catch/styles.js",
+    body: "gfx/anim/layers/catch/body.js", ball: "js/sim/ball.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js",
+    tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "catch", kickoff: "day", weather: { kind: "clear" } });
+  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = () => M.core.createCore({ clips, theme: M.theme, builds, layers: ["catch"], passer: false });
+});
+
+const days = {};
+function snap(spec) {
+  const P = typeof spec === "string" ? M.plays.PLAYS.find((p) => p.id === spec) : spec;
+  const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")));
+  return M.plays.createPlay(day, { ...P, pre: 0.05 });
+}
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H" };
+
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const mid = (h) => [0, 1, 2].map((i) => (h[0][i] + h[1][i]) / 2);
+const twist = (m) => { const a = M.body.chestYaw(m.fk) - M.body.hipYaw(m.fk); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * (180 / Math.PI); };
+const finite = (m) => m.fk.gp.every(Number.isFinite) && m.fk.gq.every(Number.isFinite);
+
+// Only the players near where the ball comes down, to keep this quick.
+function nearby(s) {
+  const t = s.ball.target;
+  return new Set([...s.offense, ...s.defense].filter((p) => p.id !== s.throwInfo.targetId && Math.hypot(p.x - t.x, p.y - t.y) > 14).map((p) => p.id));
+}
+function thrown(spec) {
+  const play = snap(spec), s = play.state;
+  for (let i = 0; i < 2000 && !s.throwInfo && !play.over; i++) play.tick();
+  assert.ok(s.throwInfo && s.ball.state === "air");
+  while (s.ball.releaseT + s.ball.T - s.t > 1.1) play.tick();
+  return { play, s, hide: nearby(s) };
+}
+
+// Runs a pass through the catch at `fps`.
+function watch(spec, { fps = 60, after = 0.7, extra = {}, each } = {}) {
+  const { play, s, hide } = thrown(spec), core = make();
+  const out = { core, s, play, most: 0, gap: NaN, apart: NaN, who: null, style: "", layer: "", grip: 0, end: null, last: null };
+  const dt = 1 / fps;
+  let now = 1, acc = 0, since = -1, air = null, film = null;
+  for (let i = 0; i < 2000 && since < after; i++) {
+    now += dt; acc += dt;
+    while (acc > DT - 1e-9) {
+      acc -= DT;
+      if (film) film.step(); else play.tick();
+      if (!film && play.over && extra.tail) film = M.tail.createIncompleteTail(s);
+    }
+    const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra, ...(extra.vision ? { vision: extra.vision(s) } : {}) };
+    const d = core.update(frame);
+    assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
+    for (const m of d.men) if (m.catcher && m.catcher.mode) { assert.ok(finite(m), `${m.id} pose`); if (m.catcher.mode !== "out") out.most = Math.max(out.most, twist(m)); }
+    if (s.ball.state === "air") {
+      const t = Math.min(s.ball.T, s.t - s.ball.releaseT + d.lead);
+      air = { at: [s.ball.from.x + ((s.ball.target.x - s.ball.from.x) * t) / s.ball.T, s.ball.from.y + ((s.ball.target.y - s.ball.from.y) * t) / s.ball.T, M.ball.ballHeightAt(s.ball, t)], hands: new Map([...d.info].map(([k, v]) => [k, v.hands])) };
+      const m = core.men.get(s.throwInfo.targetId);
+      if (m.catcher && m.catcher.mode) { out.style = m.catcher.style; out.layer = m.layer; out.apart = dist(...d.info.get(m.id).hands); }
+    } else if (since < 0) {
+      since = 0;
+      out.who = s.ball.state === "carried" && d.holder ? d.holder.id : s.throwInfo.targetId;
+      const m = core.men.get(out.who), info = d.info.get(out.who);
+      out.gap = Math.min(dist(info.hands[0], air.at), dist(info.hands[1], air.at));
+      out.mode = m.catcher && m.catcher.mode; out.grip = m.grip.on; out.style = m.catcher ? m.catcher.style : "";
+      out.sock = dist(info.ball, air.at);
+    } else since += dt;
+    out.last = d; out.frame = frame;
+    if (each) each({ core, s, d, frame, since });
+  }
+  return out;
+}
+
+test("each arrival calls for its own catch", () => {
+  const g = { up: -0.1, along: 0, lead: 0.3, stray: 0, speed: 3, src: 0.2, foe: 6, T: 1, flip: false };
+  const is = (o) => M.styles.choose({ ...g, ...o });
+  assert.equal(is({}), "high");
+  assert.equal(is({ along: -0.6 }), "low");
+  assert.equal(is({ up: -1 }), "scoop");
+  assert.equal(is({ up: 0.7 }), "point");
+  assert.equal(is({ speed: 9, src: 2.8, T: 1.8 }), "basket");
+  assert.equal(is({ speed: 7, src: 1.8, lead: -0.5 }), "back");
+  assert.equal(is({ foe: 0.8 }), "contest");
+  for (const k of Object.keys(M.styles.STYLES)) assert.ok(M.styles.STYLES[k].twist < 1.05, `${k} keeps the back under 60 degrees`);
+});
+
+test("hands meet the ball, the back stays in range and the carry takes over", () => {
+  for (const id of ["pass", "tackle"]) {
+    const r = watch(id);
+    assert.equal(r.mode, "held", id);
+    assert.equal(r.layer, "catch");
+    assert.ok(r.apart < 0.3, `${id}: hands together before it arrives (${r.apart})`);
+    assert.ok(r.gap < 0.16, `${id}: palm ${r.gap} from the ball`);
+    assert.ok(r.sock < 0.1, `${id}: socket ${r.sock} from the ball`);
+    assert.ok(r.grip > 0);
+    assert.ok(r.most < 60, `${id}: twist ${r.most}`);
+    const m = r.core.men.get(r.who);
+    assert.ok(!m.catcher.mode || m.catcher.mode === "out");
+    assert.ok(m.grip.on > 0);
+  }
+});
+
+test("an interception and a drop are played through", () => {
+  let on = false;
+  const pick = watch("pick", { fps: 30, each: ({ d, s }) => { if (s.ball.state === "air" && d.men.some((m) => m.reach && m.reach.on)) on = true; } });
+  assert.ok(on, "a defender going for it says so in m.reach.on");
+  assert.ok(pick.who.startsWith("d_"));
+  assert.equal(pick.mode, "held");
+  assert.ok(!pick.core.men.get(pick.who).reach.on);
+  assert.ok(pick.gap < 0.25, `pick gap ${pick.gap}`);
+  const drop = watch(DROP, { fps: 30, after: 1.3, extra: { tail: true } });
+  assert.equal(drop.mode, "miss");
+  assert.ok(drop.gap < 0.25, `drop gap ${drop.gap}`);
+  const m = drop.core.men.get(drop.who);
+  assert.ok(!m.catcher.mode || m.catcher.mode === "out");
+});
+
+test("slow motion, low frame rates, enlarged figures and a pause", () => {
+  const slow = watch("pass", { fps: 240, after: 0.15 });
+  assert.ok(slow.gap < 0.16 && slow.grip > 0, `slow gap ${slow.gap}`);
+  const low = watch("pass", { fps: 20, after: 0.3, extra: { scale: 1.75, ballScale: 1.5 } });
+  assert.ok(low.gap < 0.35 && low.grip > 0 && low.most < 60, `enlarged gap ${low.gap}`);
+  const before = Array.from(low.core.men.get(low.who).fk.gp);
+  low.core.update({ ...low.frame, cut: false });
+  assert.deepEqual(Array.from(low.core.men.get(low.who).fk.gp), before);
+});
+
+test("a cut into a tape shows the catch at once", () => {
+  const play = snap("pass").finish(), s = play.state, core = make();
+  const at = s.catchFrom.t, id = s.catchFrom.id, hide = nearby(s);
+  let now = 1;
+  const show = (sec) => {
+    const n = play.frames.length, x = Math.max(0, Math.min(n - 1, sec * 60 - 1)), i = Math.floor(x), f = play.frames[i];
+    play.show(i);
+    const tape = { t: (x + 1) / 60, step: i, fraction: x - i, phase: ["live", "air", "yac", "dead"][f[f.length - 1]] || "live", holding: false, paused: false, duration: n / 60 };
+    now += DT;
+    const d = core.update({ state: M.view.replayViewState(s, tape), theme: M.theme, now, lead: 0, replay: true, tape, hide });
+    assert.equal(core.layerErrors.length, 0);
+    const m = core.men.get(id);
+    assert.ok(finite(m));
+    return { m, info: d.info.get(id) };
+  };
+  let r = show(at - 0.1);
+  const C = r.m.catcher, p = r.m.it.p;
+  assert.equal(C.mode, "go");
+  assert.ok(C.hands > 0.9 && dist(...r.info.hands) < 0.3, "hands up and together");
+  // Carried on over what he has still to run, they are where it comes down.
+  const h = mid(r.info.hands), end = [s.ball.target.x, s.ball.target.y, M.ball.ballHeightAt(s.ball, s.ball.T)];
+  const there = [h[0] + s.catchFrom.x - p.x, h[1] + s.catchFrom.y - p.y, h[2]];
+  assert.ok(dist(there, end) < 0.6, `hands ${dist(there, end)} from the catch point`);
+  const cutAt = h;
+  r = show(at + 0.1);
+  assert.equal(r.m.catcher.mode, "held");
+  assert.ok(r.m.grip.on > 0);
+  assert.ok(Math.max(dist(r.info.hands[0], r.info.ball), dist(r.info.hands[1], r.info.ball)) < 0.3);
+  r = show(at - 0.5);
+  assert.equal(r.m.catcher.mode, "go");
+  for (let i = 1; i <= 24; i++) r = show(at - 0.5 + i * DT);
+  assert.ok(dist(mid(r.info.hands), cutAt) < 0.35, `played in ${dist(mid(r.info.hands), cutAt)} from cut in`);
+  for (let i = 25; i <= 42; i++) r = show(at - 0.5 + i * DT);
+  assert.equal(r.m.catcher.mode, "held");
+});
+
+test("hidden defenders play no part", () => {
+  const vision = (s) => ({ v: { ...M.vision.visionFor(s, M.knobs.KNOBS), angle: Math.PI + 0.3 }, mem: new Map(), now: 5 });
+  let hidden = 0;
+  watch("deep", { fps: 30, after: 0.2, extra: { vision }, each: ({ core, s, d }) => {
+    const seen = new Set(d.men.map((m) => m.id));
+    hidden = Math.max(hidden, s.defense.filter((p) => !seen.has(p.id)).length);
+    const C = core.men.get(s.throwInfo.targetId).catcher;
+    if (C && C.mode && C.other) assert.ok(seen.has(C.other));
+    if (C && C.mode === "go" && !d.men.some((m) => m.it.p.side === "D")) assert.equal(C.g.foe, 99);
+  } });
+  assert.ok(hidden > 0);
+});
