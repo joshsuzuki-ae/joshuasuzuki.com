@@ -13,7 +13,7 @@ import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeFilm } from "../qb/fp/js/camera/replay-film.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { replayAngles, connectReplay } from "../qb/fp/js/camera/replay.js";
-import { createCarryOn } from "../qb/fp/js/camera/carry-on.js";
+import { createCarryOn, glidesIn } from "../qb/fp/js/camera/carry-on.js";
 
 const DT = 1 / 60;
 const PHASES = ["live", "air", "yac", "dead"];
@@ -454,6 +454,7 @@ test("the glide says so from its first frame, so the players carry on through th
     const carry = createCarryOn();
     const frame = () => {
       R.cam.update(P.s, DT);
+      assert.equal(glidesIn(R.view), R.cam.glides);
       carry.frame(P.s, R.app, R.view.mode === "sky" && !R.cam.casting, R.cam.glides);
       return carry.holds(P.s);
     };
@@ -507,9 +508,9 @@ test("the glide says so from its first frame, so the players carry on through th
   w.hold();
   assert.equal(w.frame(), true);
   assert.equal(w.R.cam.glides, true);
-  w.R.active = false;
-  w.frame();
+  w.R.cam.leave();
   assert.equal(w.R.cam.glides, false);
+  assert.equal(glidesIn(w.R.view), false, "leaving clears it");
 
   // Broadcast chosen before its edit is ready: the cut takes the camera too.
   const cut = { ready: false, failed: false, work() {}, shotAt: () => "", at: () => ({}) };

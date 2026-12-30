@@ -9,6 +9,7 @@
 import { HZ, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, fits, readPlay } from "./replay-tape.js";
 import { bakeFilm } from "./replay-film.js";
 import { bakeHelmet, restoreShifts } from "./replay-helmet.js";
+import { markGlide } from "./carry-on.js";
 
 const ANGLES = Object.freeze({
   all22: Object.freeze({ id: "all22", label: "All-22", title: "See the whole field from high behind the offense" }),
@@ -316,6 +317,7 @@ export function connectReplay(game) {
       path = null;
       from = null;
       glide = null;
+      markGlide(view, false);
       shot = "";
       view.snapped = true;
     }
@@ -433,6 +435,7 @@ export function connectReplay(game) {
         extra.lens = false;
       } else extra.focus = undefined;
     }
+    markGlide(view, !!glide);
     before.s = null;
     if (!fresh && angle !== shown) app.cut = true;
     shown = angle;
