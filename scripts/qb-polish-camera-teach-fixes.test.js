@@ -159,11 +159,11 @@ test("the replay after the tape is drawn with its own camera", () => {
     for (const key of ["x", "y", "z", "yaw", "pitch", "fov"]) assert.equal(c[key], R.view[key], key);
   }
   assert.equal(R.cam.extra.lens, false);
-  // The same replay without a tape before it, or the plain stopgap.
+  // The same replay without a tape before it.
   const F = rig(low);
   F.start(100);
   F.tick();
-  assert.ok(!R.cam.extra.hideNearPost || R.cam.extra.hideNearPost === F.cam.extra.hideNearPost);
+  assert.equal(R.cam.extra.hideNearPost, F.cam.extra.hideNearPost);
   R.view.mode = "helmet";
   R.view.snapped = true;
   assert.equal(R.tick().z, R.view.z);
