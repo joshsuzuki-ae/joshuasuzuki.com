@@ -5,7 +5,7 @@ import { cue, icon, replayAngles } from "./kit.js";
 import { timelineMarks, transportState, clockOf } from "./result-transport-model.js";
 import { putText } from "./text.js";
 import { createGlide, GLIDE } from "./transport-glide.js";
-import { LEAN, thins, leanTenth, leanStep } from "./transport-lean.js";
+import { LEAN, thins, leanTenth } from "./transport-lean.js";
 
 const speedText = (v) => `${v}×`;
 
@@ -27,7 +27,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   let dragging = false;
   let owed = null; // where a running bar is, not yet told to the range
   let toldAt = 0;
-  let step = -1; // the step a thinned bar stands on
+  let thinned = false; // whether the range input is being left behind
   const tell = () => {
     if (owed === null) return;
     range.value = owed.toFixed(3);
@@ -36,7 +36,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   const rest = () => {
     if (glide.stop()) drawn = -1;
     owed = null;
-    step = -1;
+    thinned = false;
   };
   range.addEventListener("focus", tell);
   range.addEventListener("keydown", tell);
@@ -92,7 +92,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
       const thin = lean && rate > 0 && !dragging && !held;
       if (glide.follow(t, dur, dragging || held || thin ? 0 : rate)) {
         owed = t;
-        step = -1;
+        thinned = false;
         const now = glide.now();
         if (!was || now - toldAt >= GLIDE.range) {
           toldAt = now;
@@ -107,15 +107,13 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
       if (thin) {
         owed = t;
         const now = performance.now();
-        if (step < 0 || now - toldAt >= LEAN.range) {
+        if (!thinned || now - toldAt >= LEAN.range) {
           toldAt = now;
           tell();
         }
-        const k = leanStep(t, rate);
-        if (k === step) return;
-        step = k;
-      } else if (step >= 0) {
-        step = -1;
+        thinned = true;
+      } else if (thinned) {
+        thinned = false;
         drawn = -1;
         owed = null;
       }

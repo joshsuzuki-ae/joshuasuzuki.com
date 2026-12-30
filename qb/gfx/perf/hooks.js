@@ -33,7 +33,6 @@
 //   after(b, frame, camera, out)    each frame, after it is drawn
 //   dispose()           the world goes, after its build is freed
 import * as submit from "../weight/submit.js";
-import * as reuse from "../weight/reuse.js";
 import * as present from "../weight/present.js";
 import * as start from "./start.js";
 import * as stalls from "./stalls.js";
@@ -52,7 +51,7 @@ const AWAITED = ["begin", "loaded", "part", "made", "lit", "dressed", "compiled"
 const PLAIN = ["failed", "freeing", "freed", "graded", "moved", "before", "frame", "after", "dispose"];
 const nothing = () => {};
 
-const LATER = [submit, reuse, present];
+const LATER = [submit, present];
 
 export function createHooks(world, modules = [...MODULES, ...LATER]) {
   const all = modules.map((m) => (m.hooks ? m.hooks(world) : null)).filter(Boolean);

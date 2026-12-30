@@ -294,7 +294,7 @@ test("the replay's bar glides only while the game runs in real time", () => {
 });
 
 // ------------------------------------------------------------ the lighter weight
-test("under the lighter weight a running bar and clock move in coarser steps and are exact when stopped", () => {
+test("under the lighter weight a running clock counts in coarser steps, the bar moves every frame and both are exact when stopped", () => {
   assert.equal(leanTenth(1.37, 10, 1), 10);
   assert.equal(leanTenth(1.62, 10, 1), 15);
   assert.equal(leanTenth(1.3, 10, 0.5), 12);
@@ -315,7 +315,7 @@ test("under the lighter weight a running bar and clock move in coarser steps and
   assert.ok(count.range <= 2000 / LEAN.range + 1);
   const fill = tr.track.el.find("rs-fill"), slide = tr.track.el.find("rs-slide");
   assert.equal(fill.anims.length, 0, "the bar moves on drawn frames");
-  assert.ok(count.writes >= 2 * LEAN.bar * 1.8 && count.writes <= 2 * (2 * LEAN.bar + 1), String(count.writes));
+  assert.ok(count.writes >= 2 * 110, String(count.writes));
   pass(1000 / 60); t += 1 / 60; run();
   range.fire("focus");
   assert.equal(range.value, t.toFixed(3));
