@@ -23,6 +23,7 @@ import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 import { createQb, stepQb, applyQb, holdQb } from "./qb.js";
 import { createLayers } from "./layers/index.js";
 import { createAftermath } from "./aftermath.js";
+import { contactBlend, resetContactBlend } from "./contact-blend.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -391,7 +392,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (out) {
       try { take(out); if (F.loose) groundOf(out); return; } catch (err) {
         fail(err);
-        for (const m of list) { m.owned = m.leaving = m.mix = 0; copy(m.pose, m.base); fkOf(m.sk, m.pose, m.fk); }
+        for (const m of list) { m.owned = m.leaving = m.mix = 0; resetContactBlend(m); copy(m.pose, m.base); fkOf(m.sk, m.pose, m.fk); }
         return;
       }
     }
@@ -430,7 +431,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       // Whoever is on the man we look out of stays where the eye guard has him.
       if (c && watcher !== null && c.partner === watcher) c = null;
       copy(m.pose, m.base);
-      if (m.cut) { m.owned = 0; m.leaving = 0; }
+      if (m.cut) { m.owned = 0; m.leaving = 0; resetContactBlend(m); }
       const over = !!c && (c.over ?? OVERLAID.has(c.kind));
       let share = 1;
       if (over) {
@@ -455,7 +456,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
           if (c.frame) rebase(m.other, { k: m.frame.k, ...c.frame }, m.frame);
         }
         m.far = Math.hypot(m.other.p[0] - m.base.p[0], m.other.p[2] - m.base.p[2]) > 0.5 && m.intent.speed < 2;
-        blend(m.pose, m.base, m.other, w, c.mask);
+        contactBlend(m, c, w, F);
         m.owned = w; m.leaving = 0; m.keeps = !!c.keepBall; m.mask = c.mask || null;
         m.over = over; m.mix = w > 0 ? clamp(c.mix ?? w, 0, 1) * (c.mix === undefined ? 1 : share) : 0;
         m.took = c.kind || c.role || c.partner || c.body ? { kind: c.kind ?? null, role: c.role ?? null, partner: c.partner ?? null, clip: c.clip ?? null, body: c.body ?? null } : null;
@@ -465,7 +466,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       }
       if (m.owned > 0.05) { m.leaving = m.leftAt = (m.far ? 2.5 : 1) * GHOST * m.owned; m.leftW = m.owned; copy(m.other, m.prev); Object.assign(m.left, m.before); }
       else if (m.leaving > 0) m.leaving = Math.max(0, m.leaving - view.dt);
-      m.owned = 0;
+      m.owned = 0; resetContactBlend(m);
       if (m.leaving > 0) {
         // Let go without an ease of its own: carry the old pose along, or
         // leave it where it was if that was well away from him.
@@ -693,6 +694,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     setContact(c) {
       try { if (slot && slot.reset) slot.reset(); } catch (err) { fail(err); }
       slot = c || null; broke = null; held = null; field = again = null;
+      for (const m of men.values()) resetContactBlend(m);
     },
   };
   try { after = createAftermath(core) || null; } catch (err) { console.warn("[anim] aftermath failed and is off:", err); }
