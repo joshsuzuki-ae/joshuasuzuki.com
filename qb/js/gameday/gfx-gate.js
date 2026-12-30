@@ -1,13 +1,15 @@
 // The way from a game to the new renderer (qb/gfx/render/world.js). This
 // file holds the only import of it, and runs that import only once
-// chooseRenderer() has picked the new renderer. Without ?gfx=new nothing
-// here is called, probed or fetched.
-import { chooseRenderer, gfxAsked, isSoftwareRenderer } from "./policy.js";
+// chooseRenderer() has picked the new renderer. While gfxAsked() says no
+// (?gfx=old, or no flag with GFX_DEFAULT off) nothing here is called,
+// probed or fetched.
+import { GFX_DEFAULT, GFX_FORGET_MS, chooseRenderer, gfxAsked, gfxSide, isSoftwareRenderer } from "./policy.js";
 
 export { chooseRenderer, gfxAsked };
 export { GFX_CREDITS } from "./credits.js";
 
 const FELL_KEY = "qb.gfx.fell";
+const FALLS_KEY = "qb.gfx.falls";
 export const GFX_TIMEOUT_MS = 45000; // for the module and the first world
 export const GFX_PATIENT_MS = 180000; // the most a load still progressing gets
 export const GFX_IDLE_MS = 20000; // without progress, past GFX_TIMEOUT_MS
@@ -20,17 +22,39 @@ const store = () => {
   try { return globalThis.localStorage || null; } catch { return null; }
 };
 // When the new renderer last proved too slow on this device, or 0.
+const read = (storage, key) => {
+  try { return Number(storage && storage.getItem(key)) || 0; } catch { return 0; }
+};
+const keep = (storage, key, v) => {
+  try { if (storage) storage.setItem(key, String(v)); } catch { /* kept for this visit only */ }
+};
 export function gfxFellAt(storage = store()) {
-  try { return Number(storage && storage.getItem(FELL_KEY)) || 0; } catch { return 0; }
+  return read(storage, FELL_KEY);
+}
+// How many times it has, counting only falls that still matter at `now`.
+export function gfxFalls(storage = store(), now = Date.now()) {
+  const at = gfxFellAt(storage);
+  return at && now - at < GFX_FORGET_MS ? Math.max(1, read(storage, FALLS_KEY)) : 0;
 }
 export function rememberGfxFall(now = Date.now(), storage = store()) {
-  try { if (storage) storage.setItem(FELL_KEY, String(now)); } catch { /* kept for this visit only */ }
+  keep(storage, FALLS_KEY, gfxFalls(storage, now) + 1);
+  keep(storage, FELL_KEY, now);
+}
+export function forgetGfxFalls(storage = store()) {
+  if (!gfxFellAt(storage)) return;
+  keep(storage, FELL_KEY, 0);
+  keep(storage, FALLS_KEY, 0);
+}
+
+// The side chooseRenderer() judges, as the window is now.
+export function deviceSide() {
+  const w = globalThis.window || {}, s = w.screen || {};
+  return gfxSide([w.innerWidth, w.innerHeight], [s.width, s.height]);
 }
 
 // What this device offers, in the terms chooseRenderer() takes.
 export function probeDevice() {
-  const w = globalThis.window || {};
-  const out = { side: Math.min(w.innerWidth || 0, w.innerHeight || 0), memory: globalThis.navigator ? globalThis.navigator.deviceMemory : undefined, webgl: false, hardware3d: false, halfFloat: false, gpu: "" };
+  const out = { side: deviceSide(), memory: globalThis.navigator ? globalThis.navigator.deviceMemory : undefined, webgl: false, hardware3d: false, halfFloat: false, gpu: "" };
   try {
     const open = (o) => document.createElement("canvas").getContext("webgl2", { powerPreference: "high-performance", ...o });
     let gl = open({ failIfMajorPerformanceCaveat: true });
@@ -90,10 +114,12 @@ const loadWorld = () => import("../../gfx/render/world.js");
 //   load     returns the entry module, for a game with an entry of its own
 //   device   what chooseRenderer() is told about the device (probed once,
 //            and only when a theme has a look)
+//   side     reads the window's side again for each game, where `probe`
+//            is one of a caller's own
 //   patient  for a host that offers a way out of a long wait: a load still
 //            making progress, as the entry module's loadProgress() counts
 //            it, gets up to patientMs
-export function createGate({ flag = null, load = loadWorld, device = null, probe = probeDevice, storage = store(), timeoutMs = flag === "force" ? GFX_FORCED_TIMEOUT_MS : GFX_TIMEOUT_MS, patient = false, patientMs = GFX_PATIENT_MS, idleMs = GFX_IDLE_MS, now = Date.now } = {}) {
+export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWorld, device = null, probe = probeDevice, side = probe === probeDevice ? deviceSide : null, storage = store(), timeoutMs = flag === "force" ? GFX_FORCED_TIMEOUT_MS : GFX_TIMEOUT_MS, patient = false, patientMs = GFX_PATIENT_MS, idleMs = GFX_IDLE_MS, now = Date.now } = {}) {
   let known = device, failed = null, slow = 0, mod = null, progress = null;
   const gate = {
     flag,
@@ -101,13 +127,15 @@ export function createGate({ flag = null, load = loadWorld, device = null, probe
     timeoutMs,
     get failed() { return failed; },
     choose(theme, { quality = "auto" } = {}) {
-      const ask = { flag, theme, quality, fellAt: Math.max(slow, gfxFellAt(storage)), now: now() };
+      const t = now();
+      // A fall in this visit lasts the whole visit.
+      const ask = { flag, byDefault, theme, quality, fellAt: slow ? t : gfxFellAt(storage), falls: slow ? 1 : gfxFalls(storage, t), now: t };
       // Rules that need no probe come first.
       const early = chooseRenderer(ask);
       if (early.renderer !== "new") return early;
       if (failed) return { renderer: "current", look: null, reason: "failed" };
       known ||= probe();
-      return chooseRenderer({ ...ask, ...known });
+      return chooseRenderer({ ...ask, ...known, ...(side && !device ? { side: side() } : null) });
     },
     // The entry module. Call only after choose() said "new".
     load() {
@@ -127,10 +155,16 @@ export function createGate({ flag = null, load = loadWorld, device = null, probe
       console.warn(`[gfx] back to the current renderer: ${failed}`);
     },
     // The lowest level was still too slow: the next game gets the current
-    // renderer, here and on this device until RETRY_MS has passed.
+    // renderer, here for the visit and on this device for gfxRest().
     tooSlow() {
+      if (slow) return;
       slow = now();
       if (!gate.forced) rememberGfxFall(slow, storage);
+    },
+    // For createNextPacer({ past }).
+    past: {
+      get retry() { return !gate.forced && !slow && gfxFalls(storage, now()) > 0; },
+      held() { if (!gate.forced && !slow) forgetGfxFalls(storage); },
     },
   };
   return gate;

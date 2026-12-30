@@ -78,7 +78,9 @@ export function samples(t0, t1, d, step = 8, arcStep = 2.4) {
 export function pieces(t0, t1) {
   const out = [];
   for (let t = t0; t < t1 - 1e-4; ) {
-    const [L, s] = legOf(t + 1e-6), e = Math.min(t1, t + L.len - s);
+    const [L, s] = legOf(t + 1e-5);
+    let e = Math.min(t1, t + 1e-5 + L.len - s);
+    if (t1 - e < 1e-4) e = t1;
     out.push({ a: t, b: e, curved: !!L.c, len: e - t, leg: L.i, whole: e - t > L.len - 0.01 });
     t = e;
   }

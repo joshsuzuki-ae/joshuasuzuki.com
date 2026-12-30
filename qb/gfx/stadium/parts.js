@@ -10,7 +10,9 @@ export { grey, scale, tame, blend, dye } from "./dye.js";
 
 export const SCREEN = { d: 36, z: 38, w: 40, h: 20 };
 const DEG = Math.PI / 180;
-export const BANK_DIRS = [[212, 42], [-32, 44], [-146, 46], [34, 46]].map(([yaw, elev]) => ({ yaw: yaw * DEG, elev: elev * DEG }));
+// One bank over each corner. weather/looks.js lists the third at -146°,
+// beside the first; the fixture stands in the corner left empty.
+export const BANK_DIRS = [[212, 42], [-32, 44], [146, 46], [34, 46]].map(([yaw, elev]) => ({ yaw: yaw * DEG, elev: elev * DEG }));
 // Where a bank's direction from midfield crosses depth d.
 export function bankAt(i, d) {
   const { yaw, elev } = BANK_DIRS[i], c = Math.cos(yaw), s = Math.sin(yaw);
@@ -314,7 +316,7 @@ export function createSite(pal, seed = 1) {
         const k = s.w / (padH * aspect("pad")), end = s.leg === 2 || s.leg === 6;
         let i = order[padI++ % order.length];
         if (end && s.n > 1) i = s.k === 0 ? 1 : s.k === 1 ? 4 : 2;
-        arc(signs, s.a, s.b, 0, 0, padH, k < 0.7 ? signUV("pad", 0, 0, k) : signUV("pad", i), ex(M.print, led ? 0.25 : 0.08));
+        arc(signs, s.a, s.b, 0, 0, padH, k < 0.7 ? signUV("pad", 0, 0, k) : signUV("pad", i), ex(M.print, led ? 0.25 : 0.04));
       }
     }
   }
@@ -323,11 +325,13 @@ export function createSite(pal, seed = 1) {
   // A players' tunnel cut through the front rows at t.
   function tunnel(Tr, c, { hw = 4.6, style = "arch", label = SIGN.home, body = P.concL, trim = P.trim, ring = trim, glowC = [1, 0.9, 0.75], dF = 3.4, top = 8.4 } = {}) {
     const rows = Math.max(6, Math.round((top - 0.6 - Tr.z0) / Tr.rise) + 1);
+    // The roof never lies level with the row behind it.
+    if (Math.abs(top - Tr.z(rows)) < 0.15) top = Tr.z(rows) + 0.15;
     const t0 = c - hw, t1 = c + hw, dEnd = Tr.d(rows), zEnd = Tr.z(rows - 1);
     Tr.holes.push({ t0, t1, r0: 0, r1: rows });
     const R = 3.1, H = top - 3.0;
     const W = Math.min(hw * grow(c, dF) - 0.4, 5.0);
-    const F = frameAt(c, 0);
+    const F = frameAt(c, 0), e0 = at(t0, dEnd), back0 = Math.min(dEnd, (e0[0] - F.o[0]) * Math.cos(F.yaw) + (e0[1] - F.o[1]) * Math.sin(F.yaw));
     // Retaining walls stepping up beside the cut.
     const th = 0.6;
     for (const [t, dir] of [[t0, 1], [t1, -1]]) {
@@ -345,9 +349,11 @@ export function createSite(pal, seed = 1) {
     // Fill between the rigid portal and the splayed cut.
     for (const [t, e] of [[t0, W], [t1, -W]]) {
       use(body); B.face(F.P(e, dF, 0), at(t, dF, 0), at(t, dF, top), F.P(e, dF, top), F.H(0, -1));
-      use(P.floor); B.face(at(t, dF, top), F.P(e, dF, top), F.P(e, dEnd, top), at(t, dEnd, top), UP);
+      use(P.floor); const q = at(t, dEnd, top), x = (q[0] - F.o[0]) * F.H(1, 0)[0] + (q[1] - F.o[1]) * F.H(1, 0)[1];
+      if (Math.abs(x) > W) B.face(at(t, dF, top), F.P(e, dF, top), F.P(e, back0, top), q, UP);
     }
-    use(P.floor); F.top(-W, W, dF, dEnd, top);
+    use(P.floor); F.top(-W, W, dF, back0, top);
+    if (back0 < dEnd - 0.01) B.poly([F.P(-W, back0, top), F.P(W, back0, top), at(c - hw / 2, dEnd, top), at(c, dEnd, top), at(c + hw / 2, dEnd, top)], UP);
     use(body);
     if (top > zEnd + Tr.rise) rear(t0, t1, dEnd, zEnd + Tr.rise, top); else wall(t0, t1, dEnd, top, zEnd + Tr.rise);
     // Forecourt and passage floor, a step above the turf.
@@ -406,6 +412,7 @@ export function createSite(pal, seed = 1) {
   // ---- Suites --------------------------------------------------------------------
   // Floors of glazed suites. Returns the top.
   function suites(t0, t1, d, z0, { floors = 2, fh = 4.2, step = 0, lip = 1.6, slab = P.concL, pier = P.steel, bay = 8.5, kind = 0, railStyle = 2, ceil = P.soffit, people = false, accent, edge = 0.6, pierW = 0.3, parapet = 0, lights = true } = {}) {
+    const part = t1 - t0 < PERIMETER - 0.1;
     for (let f = 0; f < floors; f++) {
       const last = f === floors - 1;
       const z = z0 + f * fh, gd = d + f * step, ld = gd - lip, zt = z + fh, zs = zt - edge, ztop = zt + (last ? parapet : 0);
@@ -420,7 +427,9 @@ export function createSite(pal, seed = 1) {
         const g = grow((b.a + b.b) / 2, gd), pw = pierW / g;
         arcGlass(b.a + pw, b.b - pw, gd, z, zs, kind);
         use(pier);
-        block(b.a, b.a + pw, gd - 0.5, gd, z, zs, { top: false }); block(b.b - pw, b.b, gd - 0.5, gd, z, zs, { top: false });
+        // End piers keep inside any wall that closes the run.
+        const e0 = part && b.a === t0 ? 0.15 / g : 0, e1 = part && b.b === t1 ? 0.15 / g : 0;
+        block(b.a + e0, b.a + pw + e0, gd - 0.5, gd, z, zs, { top: false }); block(b.b - pw - e1, b.b - e1, gd - 0.5, gd, z, zs, { top: false });
         if (lights && lip > 0.7) {
           B.use([1, 0.88, 0.7], K.glow, { glow: 1.5 });
           const q0 = mix(b.a, b.b, 0.3), q1 = mix(b.a, b.b, 0.7);
@@ -429,7 +438,7 @@ export function createSite(pal, seed = 1) {
         // A slim mullion mid-bay gives the glass some depth.
         if (b.w > 6 && kind === 0) { use(P.alu); const m = (b.a + b.b) / 2, e = 0.06 / g; block(m - e, m + e, gd - 0.2, gd, z, zs, { top: false }); }
       }
-      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (t1 - t0 < PERIMETER - 0.1) { use(slab); sideBox(e - (dir * 0.3) / grow(e - dir * 0.1, gd), dir, ld, gd + 0.01, zs, ztop); }
+      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (part) { use(slab); sideBox(e - (dir * 0.3) / grow(e - dir * 0.1, gd), dir, ld, gd + 0.01, zs, ztop); }
     }
     return z0 + floors * fh;
   }
@@ -531,8 +540,8 @@ export function createSite(pal, seed = 1) {
   }
   // A frame at p facing midfield.
   const facing = (p) => frame([p[0], p[1], 0], Math.atan2(p[1] - MID_Y, p[0] - CENTER_X));
-  function mainBank(i, p, { w = 12, h = 4.4, body } = {}) {
-    const F = facing(p);
+  function mainBank(i, p, { w = 12, h = 4.4, body, yaw } = {}) {
+    const F = yaw === undefined ? facing(p) : frame([p[0], p[1], 0], yaw);
     lampBank(F, 0, 0, p[2] - h / 2, w, h, { power: 1, body });
     banks[i] = { at: [...p], yaw: BANK_DIRS[i].yaw, elev: BANK_DIRS[i].elev };
     return F;

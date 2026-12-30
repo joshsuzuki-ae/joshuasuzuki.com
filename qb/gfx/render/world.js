@@ -14,7 +14,7 @@ import { loadModels } from "../anim/body.js";
 import { parseGlb } from "../anim/gltf.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
-import { withStadium, createLink, prepareStadium } from "../stadium/link.js";
+import { createLink, prepareStadium } from "../stadium/link.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
 import { crewSpots, crewDown } from "../sideline/layout.js";
@@ -88,7 +88,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
 
   const counted = (load) => async () => { const got = await load(); progressed(); return got; };
   const store = createStore({
-    assets: counted(() => withStadium(loadAssets(aniso), aniso)),
+    assets: counted(() => loadAssets(aniso)),
     players: counted(() => loadPlayers(false, anim.models || anim.data ? anim : { ...anim, data: loadModels(fetchModels()) })),
     crowd: counted(() => loadCrowdAssets()),
     sideline: counted(() => loadSideline()),
@@ -171,8 +171,8 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     const sky = look.skyMap && look.skyMap.url ? await skyFor(String(look.skyMap.url)) : assets.sky;
     progressed();
     if (!alive()) return null;
-    await prepareStadium(t);
     const lit = { ...assets, sky };
+    await prepareStadium(t, lit, aniso);
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
 

@@ -2,7 +2,6 @@
 // the renderer's shared assets; sources and licenses in CREDITS.md.
 import { THREE } from "../render/shared.js";
 import { progressed } from "../render/progress.js";
-import { forgetStadium } from "./build.js";
 
 export const LAYERS = 8;
 
@@ -29,7 +28,8 @@ function fonts() {
   return Promise.all(faces.map(([href, o]) => new FontFace("Gfx Stadium", `url(${href})`, o).load().then((f) => { document.fonts.add(f); progressed(); }, () => null)));
 }
 
+let loaded = null;
 export async function loadStadium(aniso = 4) {
-  await fonts();
-  return { aniso, onWorldGone: forgetStadium };
+  await (loaded ||= fonts());
+  return { aniso };
 }

@@ -78,7 +78,7 @@ export function createStadium({ light, assets, theme, snap }) {
   const G = stadiumGeometry(theme), wx = weatherInputs(light);
   const aniso = Math.min(8, (assets.stadium && assets.stadium.aniso) || 8);
   const shared = !!(assets.surfaces && assets.surfaces.isDataArrayTexture && assets.surfaces.image.depth >= LAYERS);
-  const layers = shared ? once(assets.surfaces) : blankLayers();
+  const layers = shared ? assets.surfaces : blankLayers();
   const C = colorsOf(theme);
   const team = [lin(theme.home.primary || "#1d3557"), lin(theme.home.secondary || "#999999"), lin(C.hi)];
   const dyed = (c) => (c.fn ? c.fn(...team) : c);
