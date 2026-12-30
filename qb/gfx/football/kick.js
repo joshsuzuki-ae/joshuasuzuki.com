@@ -9,7 +9,7 @@ import { LENGTH } from "./stage.js";
 import { kickPath, KICK_KINDS, LOW } from "./kick-path.js";
 import { planCamera, inView, seen } from "./kick-cam.js";
 import { holdBack } from "./kick-follow-hold.js";
-import { LOOK, TRAIL, shareOf, trailAt } from "./kick-follow-look.js";
+import { LOOK, TRAIL, shareOf, trailAt, trailBack } from "./kick-follow-look.js";
 
 // Seconds the ball waits on the spot before it is struck.
 export const LEAD = 0.1;
@@ -134,7 +134,7 @@ export function createKicks() {
         // Where it stops short the trail stays on the way in while it fades.
         const head = through ? t : Math.min(t, K.land - 1e-3);
         const speed = Math.max(length(K.vel(head)), 1), inside = (0.25 * size) / speed;
-        const back = Math.min(K.low ? 0.15 : TRAIL.back, head - inside);
+        const back = Math.min(trailBack(K), head - inside);
         const strength = smooth(t / 0.12) * (1 - smooth((t - stop) / 0.3));
         if (back > 0.02 && strength > 0.02) o.trail = { at: (u) => up(K.at(head - inside - back * trailAt(u))), strength, tint: 0xffffff, tune: TRAIL.tune };
       }
