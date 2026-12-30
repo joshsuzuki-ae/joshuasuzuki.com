@@ -13,8 +13,9 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
+import { freeDrop, freeRiding, freeRide, freeSettle, freeBreak, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
-import { freeDrop, freeReady, startFree, freeMove, freeBrake, freeTrack, freeRiding, freeRide, freeSettle, freeBreak, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
+import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
 import { freeThrow } from "./free-scramble-throw.js";
 
@@ -3534,7 +3535,7 @@ function steerQb(state, cmd) {
     if (state.moveInput && state.moveInput.manual) state.moveInput = null;
     return true;
   }
-  if (freeDrop(state)) {
+  if (freeOn(state) && freeDrop(state)) {
     // Free scrambling: the move takes hold on the tick it first moves him.
     state.moveInput = { x, y, sprint: !!cmd.sprint, manual: true };
     if (Number.isFinite(cmd.pace)) state.moveInput.pace = clamp(cmd.pace, 0, 1);
