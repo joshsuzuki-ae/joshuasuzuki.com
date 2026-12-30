@@ -204,7 +204,8 @@ test("both renderers and the page are wired to it", () => {
   assert.match(read("js/gameday/scene.js"), /meshEase\.update\(play, now, [^)]*, ctx\.replay, tape\)/);
   assert.match(read("gfx/anim/driver.js"), /meshEase\.update\(play, now, [^)]*, ctx\.replay, tape\)/);
   assert.match(read("fp/js/main.js"), /withRecording\(activeTape, s, app\.frames\)/);
-  assert.doesNotMatch(read("js/main.js"), /withRecording|replay-jumps/);
+  assert.match(read("fp/js/main.js"), /tape-recording\.js/);
+  assert.doesNotMatch(read("js/main.js"), /withRecording|tape-recording/);
 });
 
 test("live play and tapes without a recording ease as before", () => {

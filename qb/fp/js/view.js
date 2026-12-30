@@ -1483,6 +1483,7 @@ export function replayViewState(s, tape, overlay = null) {
   const patch = { phase, t, result: null, keptResult: s.result || null, keptCarrier: s.carrier || null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
   // What is eased over this tape follows the moment shown (gameday/tape-scrub.js).
   patch.scrubbable = true;
+  patch.teachTape = !!tape && tape.teach === true;
   patch.catchStep = tape && tape.catchStep !== undefined ? tape.catchStep : -1;
   const ballPatch = { state: ball };
   if (overlay) return overlay(s, patch, ballPatch);
