@@ -1,4 +1,11 @@
 @import "./js/controls/input.css";
+@import "./js/controls/trackpad/style.css";
+@import "./js/controls/keyboard/style.css";
+@import "./js/controls/gamepad/style.css";
+@import "./js/controls/access/style.css";
+@import "./js/controls/touch/style.css";
+@import "./js/controls/footing/style.css";
+@import "./js/controls/guide-tips.css";
 
 /* The first-time guide. Design tokens first, then the HUD's, then plain values. */
 body.fp .fp-stage :is(.fp-guide, .fp-guide-ring) {

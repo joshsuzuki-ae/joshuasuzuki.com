@@ -219,7 +219,7 @@ test("fixtures, banks and cloth a stadium lists are used", async () => {
   assert.equal(b.find("lamp beams").visible, false);
   assert.equal(b.find("veils").visible, false);
   const none = await build("night", { stadium: { lamps: [], flags: [] } });
-  assert.equal(none.extra.group.children.length, 0);
+  for (const n of ["lamp faces", "lamp glow", "lamp beams", "flags"]) assert.equal(none.find(n), undefined, n);
 });
 
 test("lamp quads are read however their corners are stored", async () => {

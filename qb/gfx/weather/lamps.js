@@ -162,7 +162,8 @@ export function createFaces(src, L) {
 
 // Glare around each fixture: a glow drawn out along the row of lamps, a
 // wide halo in the air, and faint spikes as a broadcast lens draws them.
-export function createGlow(src, L) {
+// `st` is the stadium, when there is one.
+export function createGlow(src, L, st = {}) {
   const list = fixturesOf(src), F = { core: 1, halo: 1, streak: 1, ...L.flare }, rnd = dice(7);
   const pos = [], at = [], aim = [], row = [], idx = [];
   list.forEach((f, i) => {
@@ -237,7 +238,7 @@ function gather(list, reach = 14) {
 
 // Shafts of light in damp air, from the strongest fixtures down to the field.
 // `screens` are the stadium's main screens, which they keep clear of.
-export function createBeams(src, L, noise, screens = []) {
+export function createBeams(src, L, noise, screens = [], st = {}) {
   const k = (L.flare && L.flare.beam) || 0;
   if (k <= 0) return null;
   const all = fixturesOf(src).filter((f) => !overScreen(f, screens || []));
@@ -288,3 +289,6 @@ export function createBeams(src, L, noise, screens = []) {
   mesh.renderOrder = 9;
   return mesh;
 }
+
+// Something more to draw around the floodlights, or null (effects.js).
+export const effect = (ctx) => null;

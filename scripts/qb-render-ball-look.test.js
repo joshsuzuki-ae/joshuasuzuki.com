@@ -132,7 +132,9 @@ test("setQuality changes no material, and disposing the material frees the maps"
 
   let freed = 0;
   for (const k of ["tFbGrain", "tFbHide"]) o.uniforms[k].value.addEventListener("dispose", () => freed++);
-  m.dispose();
+  // Nothing listens on the material, so its shader can be kept.
+  assert.ok(!(m._listeners && m._listeners.dispose && m._listeners.dispose.length));
+  L.mesh.geometry.dispose();
   assert.equal(freed, 2);
   L.dispose();
   assert.equal(freed, 2);

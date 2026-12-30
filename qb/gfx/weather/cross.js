@@ -7,7 +7,8 @@ const MAX = 2400, RES = 1024, LEAST = 36, MOST = 160;
 export const SPAN = 40;
 
 // banks: four { x, y, z } toward each bank. weight: strength of each, 0 skips it.
-export function createCrossShadows(renderer, banks, weight) {
+// `L` is the look, when there is one.
+export function createCrossShadows(renderer, banks, weight, L = {}) {
   const target = new THREE.WebGLRenderTarget(RES, RES, { format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false });
   const A = new Float32Array(MAX * 4), B = new Float32Array(MAX * 4), C = new Float32Array(MAX * 4);
   const g = new THREE.InstancedBufferGeometry();
@@ -120,3 +121,9 @@ export function createCrossShadows(renderer, banks, weight) {
   };
   return api;
 }
+
+// How strongly each bank's shadow is drawn in look L.
+export const weightsFor = (L, banks) => banks.map((b) => Math.min(1, (b.key ? L.shadow : L.bankShadow)));
+
+// Something more to draw under the players, or null (effects.js).
+export const effect = (ctx) => null;

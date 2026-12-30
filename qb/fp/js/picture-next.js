@@ -67,7 +67,7 @@ export const nextLevel = (quality, fixed = null) => (fixed !== null ? Math.max(0
 // builds nothing.
 export function createSplitGovernor(today, next, isNext, still = () => true) {
   const on = () => (isNext() ? next : today);
-  let rested = 0, open = null;
+  let rested = 0, open = null, judged = null;
   return {
     today, next,
     get level() { return on().level; },
@@ -81,18 +81,25 @@ export function createSplitGovernor(today, next, isNext, still = () => true) {
     tick(ms, live, snap = null) {
       rested = 0;
       if (!isNext()) { open = null; return today.tick(ms, live); }
+      if (judged) {
+        // Back on the card of a snap already judged: its replay is over too.
+        if (snap === judged) live = false;
+        else if (snap) judged = null;
+      }
       if (live) open = snap;
       else if (open && snap === open && snap.phase === "dead") return false;
       else open = null;
       return next.tick(ms, live);
     },
     // A frame while `game` is held under a menu or its summary. The last
-    // play of a finished game is judged here.
+    // play of a finished game is judged here, once.
     rest(ms, game) {
       if (!isNext()) return false;
       rested = still() ? rested + 1 : 0;
       if (rested > 10) next.idle(ms);
-      return gameOver(game) && next.finish();
+      if (!gameOver(game)) return false;
+      if (open) { judged = open; open = null; }
+      return next.finish();
     },
     // Before another game's renderer is chosen.
     end: () => isNext() && next.finish(),
@@ -101,16 +108,25 @@ export function createSplitGovernor(today, next, isNext, still = () => true) {
 
 // What the shadows and contact shade center on.
 export function focusFor(frame, cam, out = [0, 0]) {
-  const s = frame.state, b = s.ball || {};
-  const away = (s.phase === "air" || s.phase === "yac" || s.phase === "dead" || frame.replay) && Number.isFinite(b.x) && b.x > -50 && b.y > -30 && b.y < 130;
+  const s = frame.state;
+  let b = s.ball || {};
+  // The tape writes (0, 0, 0) for a ball never thrown: held, handed off,
+  // or dead after a sack or scramble. Stopping the tape leaves it there.
+  const untaped = b.x === 0 && b.y === 0 && !b.z;
+  // Whoever has that ball in a replay: the back after a handoff, else the quarterback.
+  const holder = untaped && frame.replay ? (s.carrier && s.byId && s.byId[s.carrier]) || s.qb || null : null;
+  let away = !untaped && (s.phase === "air" || s.phase === "yac" || s.phase === "dead" || frame.replay) && Number.isFinite(b.x) && b.x > -50 && b.y > -30 && b.y < 130;
   if (frame.eyes !== undefined) {
     // Twelve yards downfield of the eye, leaning toward a ball gone far.
     out[0] = cam.x + Math.cos(cam.yaw) * 4;
     out[1] = cam.y + 10 + Math.sin(cam.yaw) * 2;
+    if (holder && holder !== s.qb) { b = holder; away = true; }
     if (away) { out[0] += (b.x - out[0]) * 0.3; out[1] += Math.max(0, Math.min(14, (b.y - out[1]) * 0.5)); }
     return out;
   }
   if (away) { out[0] = b.x; out[1] = b.y; return out; }
+  // Ten yards ahead of him, as world.js centers by default.
+  if (holder) { out[0] = holder.x; out[1] = holder.y + 10; return out; }
   const d = cam.pitch < -0.05 ? Math.min(60, cam.z / Math.tan(-cam.pitch)) : 20;
   out[0] = cam.x + Math.cos(cam.yaw) * d;
   out[1] = cam.y + Math.sin(cam.yaw) * d;

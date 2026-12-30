@@ -118,6 +118,8 @@ export function createResultHud(host) {
 
     reel.render(v);
     tools.render(v);
+    // Upright, the deck and the actions share their rows when both are there.
+    root.classList.toggle("joined", !reel.deck.hidden && !root.classList.contains("choosing") && [...actions.children].some((b) => !b.hidden));
   }
 
   function close() {
