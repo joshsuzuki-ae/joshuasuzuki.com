@@ -10,21 +10,13 @@ import { paintGlyphs, drawDigits } from "./glyphs.js";
 import { lightIn, groundPars, groundBody, SHADE_AT_VERTEX } from "./ground.js";
 import { createContact } from "./contact.js";
 import { createSward } from "./sward.js";
+import { PARTS, common, overlayOnly } from "./glsl.js";
+import { TIERS, tramples, tierW } from "./tiers.js";
+import { wearLook } from "./wear.js";
 
 export { FONT } from "./marks.js";
-
-// Tiers by the share world.js passes: 1, 0.6, 0. They differ only in
-// uniforms and instance counts, so a change compiles nothing.
-export const TIERS = {
-  high: { detail: 2, grad: 1, near: 1, reach: 1 },
-  medium: { detail: 1, grad: 1.2, near: 0.55, reach: 0.75 },
-  low: { detail: 0, grad: 1.3, near: 0.3, reach: 0.55 },
-};
-
-// How hard the field has been played on. 0 is a fresh broadcast field;
-// `light`, the default, keeps it mainly green with some natural variation.
-export const WEAR = { lush: 0, light: 0.3, worn: 1 };
-const wearOf = (w) => Math.min(1.5, Math.max(0, Number.isFinite(w) ? w : WEAR[w] ?? WEAR.light));
+export { TIERS } from "./tiers.js";
+export { WEAR } from "./wear.js";
 
 // Each map and the flat color that stands in until it loads.
 export const MAPS = {
@@ -133,6 +125,11 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   let T = TIERS[tier] || TIERS.high, around = null, still = false;
   const make = (p, o) => material(light, p, o, W);
   const sward = createSward(make, u, W);
+  // Runtime state of each part in glsl.js. part(ctx) returns null or any of
+  // { meshes, frame(frame, camera, out), place(renderer, scene, camera),
+  //   quality(T, still), clear(), dispose() }. Meshes are in world space.
+  const ctx = { make, uniforms: u, W, wx, light, theme, touch, sward, common: () => common(W), overlayOnly: () => overlayOnly(W) };
+  const parts = PARTS.map((p) => p.part(ctx)).filter(Boolean);
 
   // Runs once the frame's camera and rigs are final.
   const before = (renderer, scene, camera) => {
@@ -151,6 +148,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     touch.paint(scene, mid.x, mid.y, u.uQ.value.z > 0.5);
     touch.placeBall(scene);
     sward.place(camera, fx, fy, dressed);
+    for (const p of parts) if (p.place) p.place(renderer, scene, camera);
   };
 
   const mat = make({ roughness: 0.9 }, { tag: "g-flat", uniforms: u, fPars: groundPars(W), body: groundBody(W) });
@@ -160,19 +158,21 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   mesh.renderOrder = 2;
   mesh.onBeforeRender = before;
 
-  for (const m of sward.meshes) { m.position.set(-CENTER_X, -50, 0); mesh.add(m); }
-  const setWear = (w) => { const k = wearOf(w); u.uLook.value.set(Math.min(1, k), Math.min(1, 0.1 + 0.6 * k), Math.min(1, 0.03 + 0.9 * k), 0); };
+  for (const m of [...sward.meshes, ...parts.flatMap((p) => p.meshes || [])]) { m.position.set(-CENTER_X, -50, 0); mesh.add(m); }
+  const setWear = (w) => wearLook(u.uLook.value, w);
   setWear(wear);
   const apply = () => {
     sward.set(still ? 0 : T.near, T.reach);
-    // Snow and mud keep every footprint, even at lower quality.
-    const trample = T.detail > 1 || ((W.snow || W.wet) && T.detail > 0);
-    u.uQ.value.set(T.detail, T.grad, trample ? 1 : 0, 0);
+    u.uQ.value.set(T.detail, T.grad, tramples(T, W) ? 1 : 0, tierW(T, W));
+    for (const p of parts) if (p.quality) p.quality(T, still);
   };
   apply();
 
   return {
-    mesh, ready, uniforms: u, clearWear: () => touch.clear(), wear: setWear, ball: (b) => touch.ball(b),
+    mesh, ready, uniforms: u, clearWear: () => { touch.clear(); for (const p of parts) if (p.clear) p.clear(); },
+    // The frame world.js is about to draw.
+    frame(frame, camera, out) { for (const p of parts) if (p.frame) p.frame(frame, camera, out); },
+    wear: setWear, ball: (b) => touch.ball(b),
     quality(k) {
       still = typeof k !== "string" && k <= 0;
       if (typeof k === "string") { T = TIERS[k] || TIERS.high; apply(); return; }
@@ -185,8 +185,9 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     // The shared maps stay for the next field.
     dispose() {
       mesh.removeFromParent();
-      mesh.traverse((o) => { o.geometry.dispose(); o.material.dispose(); });
+      mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       sward.dispose();
+      for (const p of parts) if (p.dispose) p.dispose();
       for (const t of [glyphs.texture, touch.map, touch.liveMap]) t.dispose();
     },
     lines(s, on) { u.uLines.value.set(s.los, s.los + s.togo, on ? 1 : 0, s.los + s.togo < 100 ? 1 : 0); },

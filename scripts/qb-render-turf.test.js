@@ -74,7 +74,7 @@ function eye(m, [x, y, z, lx, ly, lz, fov = 64]) {
   return c;
 }
 
-const bladesOf = (turf) => turf.mesh.children.reduce((n, c) => n + (c.visible ? c.geometry.instanceCount : 0), 0);
+const bladesOf = (turf) => turf.mesh.children.reduce((n, c) => n + (c.visible && c.name === "sward" ? c.geometry.instanceCount : 0), 0);
 
 test("the exports others use are still there", async () => {
   const m = await all();
