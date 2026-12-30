@@ -144,6 +144,10 @@ line.
   the beds and reactions and `ambience.js` the weather. `stage.js` joins them
   to the game. `wireSound`'s `ownsPlay` option hands it the play; until a
   sprite is in, or if one fails, the shared sounds stand in.
+- Packs (`qb/fp/js/audio/packs/`) replace or add groups of those sounds.
+  Each is built by `scripts/qb-audio/fp/packs/<name>/build.py` with
+  `scripts/qb-audio/fp/pack.py` into `qb/fp/audio/<name>/`. A CC BY
+  recording in a pack is credited in the game.
 
 `?audiolog` prints each cue to the console; `window.fpAudio.log` keeps the
 latest. `PUPPETEER=<path to puppeteer-core> node scripts/qb-audio/fp/bench.mjs`

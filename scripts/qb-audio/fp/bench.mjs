@@ -12,13 +12,15 @@ import http from "node:http";
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { scenarios } from "./scenarios.mjs";
+import { scenarios as usual } from "./scenarios.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const arg = (k, d) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : d);
 const shared = process.argv.includes("--shared");
 const out = arg("--out", fs.mkdtempSync(path.join(os.tmpdir(), "fp-audio-")));
 const only = new RegExp(arg("--only", "."));
+// --scenarios file.mjs renders that file's `scenarios` in place of the usual ones.
+const scenarios = arg("--scenarios", "") ? (await import(pathToFileURL(path.resolve(arg("--scenarios"))).href)).scenarios : usual;
 fs.mkdirSync(out, { recursive: true });
 
 const spec = process.env.PUPPETEER || "puppeteer-core";

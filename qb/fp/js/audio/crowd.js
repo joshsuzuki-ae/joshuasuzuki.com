@@ -1,24 +1,15 @@
-// First Person's crowd. Three beds (murmur, excitement, roar) follow the
-// situation and what is happening on the field; reactions answer it. Each
-// bed's two takes sit in stands on opposite sides of the bowl, so the crowd
-// turns around the listener as he looks about.
+// First Person's crowd. Its beds (crowd-bed.js) follow the situation and what
+// is happening on the field; reactions answer it.
 import { crowdTarget } from "../../../js/audio/plan.js";
 import { db, glide } from "./mixer.js";
-import { standGain, standPan } from "./space.js";
+import { createBed } from "./crowd-bed.js";
+
+export { bedLevels } from "./crowd-bed.js";
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth = (a, b, v) => {
-  const k = clamp01((v - a) / (b - a));
-  return k * k * (3 - 2 * k);
-};
-
 // Makes up for the shared crowd chain and the mixer, so 1 is about the
 // bank's own loudness.
 export const MAKEUP = 4;
-// Level of each bed at full, in dB against the bank's -20 LUFS.
-const BED = { murmur: -3.5, excite: -2.5, roar: 3.5 };
-// Where each bed's two takes sit (bearings), turned apart between beds.
-const SEATS = { murmur: [0.25, Math.PI + 0.25], excite: [-0.6, Math.PI - 0.6], roar: [0.75, Math.PI + 0.75] };
 // Reactions at full, in dB against the bank's -18 LUFS momentary.
 const SHOT = 5.5;
 const SHOT_TRIM = { "react.applause": -4, "react.ooh": -2.5, "react.groan": -2.5, "react.boo": -4, "react.rise": -4, "react.cheer": -3, "react.big": -1, horn: -9 };
@@ -30,21 +21,13 @@ export function energyOf(s) {
   return clamp01(t.roar + 0.25 * t.chant);
 }
 
-// The three beds' levels for an energy and the murmur's share.
-export function bedLevels(energy, murmur = 0.6) {
-  const e = clamp01(energy);
-  return {
-    murmur: db(BED.murmur) * Math.max(0.7, murmur / 0.6) * (1 - 0.55 * smooth(0.3, 0.9, e)),
-    excite: db(BED.excite) * smooth(0.05, 0.5, e) * (1 - 0.5 * smooth(0.6, 1, e)),
-    roar: db(BED.roar) * smooth(0.3, 1, e),
-  };
-}
-
 const shot = (clip, gain = 1, delay = 0) => ({ clip, gain, delay });
 
 // What the crowd does about `kind`. Most of the building roots for the home
-// team. x: { offenseHome, down, why, deep, pick6, yards }.
-// Returns { shots, swell, hold, weight }.
+// team. x: { offenseHome, down, togo, why, deep, pick6, yards, how }, and
+// the rest of the situation.
+// Returns { shots, swell, hold, weight }. A shot's `or` is the group played
+// when the bank lacks `clip`.
 export function reactionTo(kind, x = {}) {
   const home = !!x.offenseHome;
   const big = (x.down || 1) >= 3;
@@ -99,7 +82,8 @@ export function likelyReactions(s = {}) {
 }
 
 // dest: where the crowd goes (the shared engine's crowd bus).
-export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {} } = {}) {
+// game(): what main.js lends, or null.
+export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {}, game = () => null } = {}) {
   const gainNode = (v, to) => {
     const g = ctx.createGain();
     g.gain.value = v;
@@ -118,60 +102,30 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
   const beds = gainNode(1, dip);
   const shots = gainNode(1, out);
 
-  const layers = {};
-  const seats = [];
+  const bed = createBed(ctx, beds, bank, { dice, log, game });
+  let on = false;
   let situation = {};
   let lift = 0; // added while the play builds
   let swell = null; // { level, until }
   let rate = 1;
   let live = [];
   let last = null; // { kind, weight, at }
-  let ear = { x: 26.67, y: 20, z: 1.9, yaw: Math.PI / 2, inside: true };
-  let placed = null;
+  const ear = { x: 26.67, y: 20, z: 1.9, yaw: Math.PI / 2, inside: true };
   let waiting = 0;
   let gen = 0;
 
-  // Outside the helmet the bowl sits fixed around the picture.
-  const seatPan = (bearing, i) => (ear.inside ? standPan(ear, bearing) : i ? 0.7 : -0.7);
-  const seatGain = (bearing) => 0.707 * (ear.inside ? standGain(ear, bearing) / 0.9 : 1);
-
   function start() {
-    if (layers.murmur) return;
-    for (const name of Object.keys(BED)) {
-      const takes = bank.takes(`bed.${name}`);
-      if (!takes.length) continue;
-      const g = gainNode(0, beds);
-      layers[name] = { g, v: 0 };
-      SEATS[name].forEach((bearing, i) => {
-        const c = takes[i % takes.length];
-        if (!c.buf) return;
-        const src = ctx.createBufferSource();
-        src.buffer = c.buf;
-        src.loop = true;
-        src.loopStart = c.s;
-        src.loopEnd = c.s + c.d;
-        src.playbackRate.value = rate;
-        const p = panner(seatPan(bearing, i), g);
-        const sg = gainNode(seatGain(bearing), p);
-        src.connect(sg);
-        src.start(ctx.currentTime, c.s + c.d * ((dice() * 0.4 + i * 0.5) % 1));
-        seats.push({ src, p, g: sg, bearing, i });
-      });
-    }
+    if (on) return;
+    on = bed.start(ear, rate);
     apply(2);
   }
 
   function apply(seconds) {
-    if (!layers.murmur) return;
+    if (!on) return;
     const t = crowdTarget(situation);
     let e = energyOf(situation) + lift;
     if (swell) e = swell.level;
-    const lv = bedLevels(e, swell && swell.level > 0.5 ? 0.6 : t.murmur);
-    for (const [name, l] of Object.entries(layers)) {
-      if (Math.abs(lv[name] - l.v) < 0.004) continue;
-      l.v = lv[name];
-      glide(l.g.gain, l.v, ctx.currentTime, Math.max(0.03, seconds / 3));
-    }
+    bed.apply({ energy: e, murmur: swell && swell.level > 0.5 ? 0.6 : t.murmur, seconds, situation, lift, swell });
   }
 
   function fade(v, time = 0.25) {
@@ -202,6 +156,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
   // One reaction, wide: two takes from either side when both are to hand,
   // or one take twice, offset.
   function play(sh, scale, weight, lead) {
+    if (sh.or && !bank.knows(sh.clip)) sh = { ...sh, clip: sh.or };
     const first = bank.pick(sh.clip);
     if (!first) return;
     const asked = ctx.currentTime;
@@ -212,10 +167,12 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       const late = now - asked;
       if (late > LATE + sh.delay) return;
       const at = now + Math.max(0, sh.delay - late);
-      const level = db(SHOT + (SHOT_TRIM[sh.clip] || 0)) * sh.gain * scale;
+      const level = db(SHOT + (SHOT_TRIM[sh.clip] || 0)) * sh.gain * scale * (c.gain || 1);
       if (sh.clip === "horn") return void voice(c, at, level, 0, 0, weight);
       // A build-up is joined partway so it peaks when the ball arrives.
       const skip = lead != null && sh.clip === "react.rise" ? Math.max(0, Math.min(c.hit - 0.5, c.hit - lead)) : 0;
+      // A stereo take is wide already.
+      if (c.buf.numberOfChannels > 1) return void voice(c, at, level * 0.84, 0, skip, weight);
       const other = bank.takes(sh.clip).find((o) => o !== c && o.buf);
       const side = dice() < 0.5 ? -1 : 1;
       voice(c, at, level * 0.72, side * 0.55, skip, weight);
@@ -235,7 +192,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
   return {
     start,
     get on() {
-      return !!layers.murmur;
+      return on;
     },
     get busy() {
       return waiting > 0;
@@ -265,7 +222,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
     },
     // o: extra facts for reactionTo, plus scale (level) and lead.
     react(kind, o = {}) {
-      if (!layers.murmur) return false;
+      if (!on) return false;
       const now = ctx.currentTime;
       const r = reactionTo(kind, { ...situation, ...o });
       if (!r.weight) return false;
@@ -284,7 +241,8 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
         swell = { level: o.scale != null ? base + (level - base) * scale : level, until: now + r.hold };
         apply(r.weight > 1 ? 0.35 : 0.5);
       }
-      log(`crowd.${kind}`, { shots: r.shots.map((s) => s.clip.replace("react.", "")).join("+") || "swell" });
+      const from = r.shots.length && bank.takes(r.shots[0].clip)[0];
+      log(`crowd.${kind}`, { shots: r.shots.map((s) => s.clip.replace("react.", "")).join("+") || "swell", ...(from && from.sprite && from.sprite !== "stadium" ? { pack: from.sprite } : null) });
       return true;
     },
     // A build-up that came to nothing.
@@ -303,7 +261,8 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       const next = 1 - (1 - r) * 0.6;
       if (next === rate) return;
       rate = next;
-      for (const v of [...seats, ...live]) glide(v.src.playbackRate, rate, ctx.currentTime, 0.1);
+      bed.setRate(rate);
+      for (const v of live) glide(v.src.playbackRate, rate, ctx.currentTime, 0.1);
     },
     hush() {
       gen++;
@@ -318,19 +277,13 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       bank.warm(likelyReactions(situation));
     },
     tick(listener) {
-      if (!layers.murmur) return;
+      if (!on) return;
       const now = ctx.currentTime;
       if (swell && now >= swell.until) {
         swell = null;
         apply(4);
       }
-      ear = listener;
-      if (placed && placed.inside === ear.inside && Math.abs(placed.yaw - ear.yaw) < 0.03 && Math.abs(placed.x - ear.x) < 1.5 && Math.abs(placed.y - ear.y) < 3) return;
-      placed = { inside: ear.inside, yaw: ear.yaw, x: ear.x, y: ear.y };
-      for (const s of seats) {
-        if (s.p.pan) glide(s.p.pan, seatPan(s.bearing, s.i), now, 0.08);
-        glide(s.g.gain, seatGain(s.bearing), now, 0.15);
-      }
+      bed.tick(listener);
     },
   };
 }

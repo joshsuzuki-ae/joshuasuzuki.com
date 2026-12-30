@@ -1,4 +1,5 @@
 // Which interface sound a control in a menu gets when nobody named one.
+import { hudCue } from "./hud-cues.js";
 
 const CONTROL = 'button, a[href], summary, input[type="radio"], input[type="checkbox"], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="link"]';
 const SCOPE = "[data-overlay], .fp-lost";
@@ -49,8 +50,17 @@ function describe(el) {
   };
 }
 
-export function wireMenuCues({ api, inner, overlay, win = window, doc = document }) {
-  win.addEventListener("fp-audio-cue", (ev) => api.cue(ev.detail && ev.detail.cue), true);
+export function wireMenuCues({ api, inner, overlay, win = window, doc = document, game = null }) {
+  win.addEventListener(
+    "fp-audio-cue",
+    (ev) => {
+      const name = ev.detail && ev.detail.cue;
+      if (!overlay.hidden) return api.cue(name);
+      const mine = hudCue(name, ev, game);
+      return mine && api.cue(mine);
+    },
+    true
+  );
 
   doc.addEventListener(
     "click",

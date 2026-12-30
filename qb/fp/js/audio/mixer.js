@@ -105,6 +105,7 @@ export function createMixer(ctx) {
   const send = gain(1, verb);
 
   let scene = "play";
+  let recorded = null; // name -> { buf, s, d, gain } or null
   let volumes = {};
   const cues = new Map();
   const cueBuffer = (name) => {
@@ -178,8 +179,22 @@ export function createMixer(ctx) {
       };
       later(next);
     },
+    // Recorded cues, once they are in, in place of drawn ones.
+    useRecorded(find) {
+      recorded = find;
+    },
     // `game` sends it with the game's sound, under the Effects volume.
     cue(name, { rate = 1, level = 1, delay = 0, game = false } = {}) {
+      const rec = recorded && recorded(name);
+      if (rec) {
+        const src = ctx.createBufferSource();
+        src.buffer = rec.buf;
+        src.pack = rec.pack;
+        src.playbackRate.value = rate;
+        src.connect(gain(level * rec.gain)).connect(game ? vol.effects : ui);
+        src.start(ctx.currentTime + delay, rec.s, rec.d);
+        return src;
+      }
       const b = cueBuffer(name);
       if (!b) return null;
       const src = ctx.createBufferSource();

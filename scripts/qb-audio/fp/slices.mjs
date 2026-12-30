@@ -41,9 +41,11 @@ const rows = await page.evaluate(async ([forced, every, only]) => {
     return 0;
   };
   const out = [];
-  for (const [dir, index, names, own] of [["/qb/audio/", "manifest.json", ["coach", "coach-hot", "qb", "qb-hot", "relay"], 16000], ["/qb/fp/audio/", "bank.json", ["stadium"], 24000]]) {
+  const { filled } = await import("/qb/fp/js/audio/packs/index.js");
+  const packs = filled().filter((p) => p.lazy ?? p.kind === "stadium").map((p) => [`/qb/fp/audio/${p.name}/`, "bank.json", [p.name], 0]);
+  for (const [dir, index, names, own] of [["/qb/audio/", "manifest.json", ["coach", "coach-hot", "qb", "qb-hot", "relay"], 16000], ["/qb/fp/audio/", "bank.json", ["stadium"], 24000], ...packs]) {
     const m = await (await fetch(dir + index)).json();
-    const rate = forced || own;
+    const rate = forced || own || m.sprites[names[0]].sr;
     const ctx = new OfflineAudioContext(1, 1, rate);
     const decode = (ab) => ctx.decodeAudioData(ab);
     for (const name of names.filter((n) => new RegExp(only).test(n))) {
