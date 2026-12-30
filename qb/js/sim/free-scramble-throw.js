@@ -479,7 +479,9 @@ export function cutShort(state) {
   const a = f && f.abandoned;
   if (!a || !Number.isFinite(a.t) || !Number.isFinite(a.short) || a.short < THROW.short) return null;
   const m = f.footwork;
-  if (m && m.out && pressed(m.outAt)) return null;
+  // Partway through a drop a rusher can read as near in a clean pocket, so
+  // only a rush the player could see counts.
+  if (m && m.out && m.outAt && m.outAt.pressure && m.outAt.pressure !== "clean") return null;
   // (The assisted choice breaks out a moment after it is made. Leaving the
   // pocket under his own steering dates state.decidedAt too.)
   if (f.body && f.body.chosen && Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;

@@ -796,6 +796,7 @@ test("a sack after cutting the drop short is his", () => {
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => outside(s, RUSHED(s, 0.45))).why, FEET_WORDS.short(3));
   // Pressure that made him break out does. Reaching the depth afterwards doesn't.
   assert.equal(cut({ t: 0.4, short: 3 }, broke((s) => RUSHED(s, 0.4))).play, 0);
+  assert.equal(cut({ t: 0.4, short: 3 }, broke(() => ({ ...CLEAN(0.4), ttc: 1.2 }))).why, FEET_WORDS.short(3));
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => ((s.decidedAt = 0.3), (s.free.body.chosen = true), outside(s, RUSHED(s, 0.3)))).play, 0);
   // Leaving under his own steering is judged by the read at the breakout.
   assert.equal(cut({ t: 0.4, short: 3 }, (s, m) => (broke(() => CLEAN(0.4))(s, m), (s.decidedAt = 0.4), (s.free.body.chosen = false), outside(s, RUSHED(s, 0.4)))).why, FEET_WORDS.short(3));
