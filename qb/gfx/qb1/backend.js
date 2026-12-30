@@ -1,4 +1,5 @@
 import { seen } from "../../js/sim/vision.js";
+import { gameOver } from "../../js/gameday/gfx-pace.js";
 import { createCamera, copyPose } from "./camera.js";
 import { createReplays } from "./replay.js";
 import { stagingFor } from "../camera/venue.js";
@@ -83,10 +84,15 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   let cone = null, coneOf = null;
   let whole = null, lastT = 0; // the play animated here from its snap on
   let lastPhase = null, lastSeen = 0;
-  let paced = false;
+  let paced = false, owed = false;
   let film = null;             // the directed replay's frame on screen
   let told = false;
   let shot = "", hidden = 0, postHidden = false;
+  // A camera first placed on a play held under a menu frames the room
+  // beside that menu. The director keeps one framing through a play, so
+  // the shot is placed again once the menu is gone.
+  let unplaced = true, under = false;
+  const underWay = (s) => !!s && (moving(s) || (s.phase === "dead" && !!s.runAwaitingFilm));
   const replays = made || createReplays({ staging: () => stagingFor(world), fall: (s, k) => world.fall(s, k) }, { steady, clock });
 
   // Contact is replayed only at the size it was recorded, so a resize
@@ -120,18 +126,26 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
 
   // pace: the shared pacer (js/gameday/gfx-pace.js).
   function watchPace(s, gap) {
-    if (!pace.enabled || pace.spent || page.covered() || !page.live(s)) return;
+    if (!pace.enabled) return;
+    // No play follows a game's last, so it is judged at once. What that
+    // changes waits for the next game.
+    if (!moving(s) && page.game && gameOver(page.game())) {
+      if (pace.spent) return;
+      if (pace.finish()) owed = true;
+      if (pace.spent) { owed = true; onSpent(true); }
+      return;
+    }
+    if ((pace.spent && !owed) || page.covered() || !page.live(s)) return;
     if (moving(s)) {
       if (!paced) {
-        // A screen measured near 30 frames a second is a capped one.
         paced = true;
-        const idle = screen() || 0;
-        if (!pace.cap && idle > 18 && idle <= 36) pace.cap = idle;
+        pace.screen(screen() || 0);
       }
       pace.tick(gap, true);
     } else if (s.phase === "presnap") {
       // The break before the next play.
-      if (pace.tick(gap || 1, false)) world.setQuality(pace.level);
+      if (pace.tick(gap || 1, false) || owed) world.setQuality(pace.level);
+      owed = false;
       if (pace.spent) onSpent();
     }
   }
@@ -143,7 +157,8 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   return {
     shake: false,
     figScale: figureScale,
-    layout: (s) => `${moving(s) ? "live" : s.phase}|${page.layout()}`,
+    // The graphics are hidden under a menu and measured again after it.
+    layout: (s) => `${moving(s) ? "live" : s.phase}|${page.layout()}${under && !page.covered() ? "|resumed" : ""}`,
     async prepare(t, s) {
       end();
       replays.drop();
@@ -152,7 +167,8 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       theme = t;
       ready = true;
       before = whole = cone = coneOf = null;
-      jump = true;
+      jump = unplaced = true;
+      under = false;
       cam.cut();
     },
     resize(w, h, r) {
@@ -179,6 +195,14 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
           if (!replays.playing) end();
         }
         if (film) return c;
+      }
+      if (under && !page.paused()) {
+        under = false;
+        if (underWay(asked)) cam.cut();
+      }
+      if (unplaced && asked) {
+        unplaced = false;
+        under = underWay(asked) && !page.onTape() && !!page.paused();
       }
       return cam.ease(c, goal, dt, snap);
     },
