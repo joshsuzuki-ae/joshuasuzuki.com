@@ -1,10 +1,13 @@
 // Lays out the ball and both hands in view space and fits the body to them.
 import { B, NB, P, Q, setQ, place, setArm, handQ, socketQ, fkOf, newPose, makeFK } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
+import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi, qm, qv, qa, qs, between, within, frame, UP, LEFT, FWD } from "../../vec.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
+import { GIRTH, ballQ, newGrip, setGrip, mixGrip } from "./hold.js";
 
-export const GIRTH = 0.305; // a football's radius over its length
+export { GIRTH };
+// Rig units in a centimeter of the hand the grips were fitted to.
+const CM = 1 / 91.44;
 
 const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
@@ -16,12 +19,10 @@ function dirInto(o, a, b, t) {
   return o;
 }
 
-// One hand: `on` the ball (out: from its middle to the palm; along: where
-// the fingers point; slide: along the nose in ball lengths; gap: held off
-// it in arm lengths; back: wrist behind that spot in palm lengths), or
-// free with the wrist `at`, fingers `fwd`, `palm`. `bend` is how far the
-// wrist may turn off the forearm.
-const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, gap: 0, back: 1, at: v3(), fwd: v3(0, 0, 1), palm: v3(0, -1, 0), pole: v3(0, -1, 0), curl: 0.1, pull: 1, bend: 1.25 });
+// One hand: `on` the ball by its grip `g` in the ball's frame (hold.js),
+// held `gap` arm lengths off it, or free with the wrist `at`, fingers
+// `fwd`, `palm`. `bend` is how far the wrist may turn off the forearm.
+const newHand = () => ({ on: 1, g: newGrip(), gap: 0, shut: 1, at: v3(), fwd: v3(0, 0, 1), palm: v3(0, -1, 0), pole: v3(0, -1, 0), curl: 0.1, pull: 1, bend: 1.25 });
 // body: where the middle of the shoulders sits from its usual place (arm
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
 // forward), leans forward and rolls. `low` (0..1) hangs the throwing
@@ -30,11 +31,15 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // mixLayout or copyLayout.
 export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
-const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend"], HD = ["out", "along", "fwd", "palm", "pole"];
+const HN = ["on", "gap", "shut", "curl", "pull", "bend"], HD = ["fwd", "palm", "pole"];
+const GRIP = new Set(["gap", "shut"]);
 export function mixLayout(o, a, b, t) {
   if (t <= 0) return a === o ? o : copyLayout(o, a);
   if (t >= 1) return b === o ? o : copyLayout(o, b);
-  into(o.c, a.c, b.c, t); dirInto(o.nose, a.nose, b.nose, t); dirInto(o.lace, a.lace, b.lace, t);
+  into(o.c, a.c, b.c, t);
+  // The whole ball turns as one, and the hands on it with it.
+  const q = qs(ballQ(a.nose, a.lace), ballQ(b.nose, b.lace), t);
+  set(o.nose, qv(q, UP)); set(o.lace, qv(q, LEFT));
   into(o.body, a.body, b.body, t);
   o.twist = lerp(a.twist, b.twist, t); o.lean = lerp(a.lean, b.lean, t); o.roll = lerp(a.roll, b.roll, t);
   for (let i = 0; i < 2; i++) {
@@ -42,8 +47,8 @@ export function mixLayout(o, a, b, t) {
     // A side that is wholly on or off the ball takes the other's other half.
     const wa = A.on <= 0 && C.on > 0 ? 1 : C.on <= 0 && A.on > 0 ? 0 : t;
     const wf = A.on >= 1 && C.on < 1 ? 1 : C.on >= 1 && A.on < 1 ? 0 : t;
-    for (const k of HN) H[k] = lerp(A[k], C[k], k === "slide" || k === "gap" || k === "back" ? wa : t);
-    dirInto(H.out, A.out, C.out, wa); dirInto(H.along, A.along, C.along, wa);
+    for (const k of HN) H[k] = lerp(A[k], C[k], GRIP.has(k) ? wa : t);
+    mixGrip(H.g, A.g, C.g, wa);
     into(H.at, A.at, C.at, wf); dirInto(H.fwd, A.fwd, C.fwd, wf); dirInto(H.palm, A.palm, C.palm, wf);
     dirInto(H.pole, A.pole, C.pole, t);
   }
@@ -56,6 +61,7 @@ export function copyLayout(o, a) {
     const H = o.hands[i], A = a.hands[i];
     for (const k of HN) H[k] = A[k];
     for (const k of HD) set(H[k], A[k]);
+    setGrip(H.g, A.g);
     set(H.at, A.at);
   }
   return o;
@@ -66,8 +72,6 @@ export function extent(nose, u, size) {
   const c = dot(nose, u), a = 0.5 * size * c;
   return Math.sqrt(a * a + (GIRTH * size) ** 2 * Math.max(0, 1 - c * c));
 }
-// The football's radius `x` ball lengths from its middle.
-const girthAt = (x) => GIRTH * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) * 2), 1.95)), 0.72);
 
 // Measures of one skeleton that the layout is built from.
 const fits = new WeakMap();
@@ -90,15 +94,10 @@ export function fitOf(sk) {
 }
 
 // Wrist and hand axes for a hand closed on the ball.
-export function gripOf(f, H, c, nose, size, out) {
-  // Mostly square to the ball's axis; a hand may cup an end a little.
-  const o = norm(mad(H.out, nose, -dot(H.out, nose) * 0.8), norm(perp(LEFT, nose), UP));
-  const d = norm(perp(H.along, o), nose);
-  const r = Math.max(girthAt(H.slide) * size, extent(nose, o, size) * 0.85);
-  // The palm's skin lies a little off the wrist's axis.
-  const deep = r * 0.95 + 0.22 * f.palm + H.gap * f.L, back = H.back * f.palm;
-  out.wrist = mad(mad(mad(c, nose, H.slide * size), o, deep), d, -back);
-  out.fwd = d; out.palm = mul(o, -1);
+export function gripOf(f, H, c, nose, size, out, lace = UP) {
+  const B = ballQ(nose, lace), g = H.g, q = qm(B, g.q), cm = (CM * f.palm) / 0.0908;
+  out.fwd = qv(q, UP); out.palm = qv(q, LEFT);
+  out.wrist = mad(add(c, qv(B, add(mul(g.on, size), mul(g.off, cm)))), out.palm, -H.gap * f.L);
   return out;
 }
 
@@ -107,11 +106,12 @@ const G = { wrist: null, fwd: null, palm: null };
 export function handOf(f, lay, i, size, out) {
   const H = lay.hands[i];
   if (H.on <= 0) { out.wrist = H.at.slice(); out.fwd = H.fwd.slice(); out.palm = H.palm.slice(); return out; }
-  gripOf(f, H, lay.c, lay.nose, size, G);
+  gripOf(f, H, lay.c, lay.nose, size, G, lay.lace);
   if (H.on >= 1) { out.wrist = G.wrist; out.fwd = G.fwd; out.palm = G.palm; return out; }
   const t = smooth(0, 1, H.on);
   out.wrist = mix(H.at, G.wrist, t);
-  out.fwd = norm(mix(H.fwd, G.fwd, t), G.fwd); out.palm = norm(mix(H.palm, G.palm, t), G.palm);
+  const q = qs(frame(norm(H.fwd), H.palm), frame(G.fwd, G.palm), t);
+  out.fwd = qv(q, UP); out.palm = qv(q, LEFT);
   return out;
 }
 

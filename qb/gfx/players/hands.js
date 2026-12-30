@@ -177,7 +177,7 @@ let sunk = 0; // how deep the chain last costed lies in the ball
 // What the search is fitting. small: 1 for the small ball seen from
 // inside the head, 0 for a full-size one. both: whether the other hand
 // holds it too. pull1, arc: weights that follow from `small`.
-const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false };
+const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false, pull: 1, hold: 1 };
 
 function chainCost(rad, i, from, pull, give) {
   let pen = 0, worst = 0, tip = 1e9, mid = 1e9, base = 0, hit = 0;
@@ -243,7 +243,7 @@ const spreadOf = (i, fan) => -6 + (HOLD[3 + i * 3] + 6) * job.wide + fan;
 function fingerCost() {
   const a = cur[0], b = cur[1], s = cur[2], { rig, S, i, o, was } = job;
   fingerJoints(rig, i, s, a, b, Jt);
-  let c = chainCost(S.rad, i, 0, 1, 0.4 * rig.size);
+  let c = chainCost(S.rad, i, 0, job.pull, 0.4 * rig.size);
   c += job.tie * (0.5 * sq((a - job.a0) / 20) + 0.7 * sq((b - job.b0) / 20)) + 1.5 * sq((s - job.s0) / 10);
   // One even arc, loosely enough for the whole finger to lie on the ball.
   c += job.arc * sq((b - 0.95 * a - 7) / 20);
@@ -332,8 +332,8 @@ function thumbCost() {
   const e = cur[0], a = cur[1], b = cur[2], { rig, S, was, small } = job;
   setThumb(Tp, e, a, b);
   thumbJoints(rig, Tp, 0, Jt);
-  let c = chainCost(S.rad, 0, 2, 1, 0.5 * rig.size);
-  c += lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + lerp(0.5, 1.2, small) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20);
+  let c = chainCost(S.rad, 0, 2, job.pull, 0.5 * rig.size);
+  c += job.hold * (lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + lerp(0.5, 1.2, small) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20));
   // Leave a web of space between thumb and forefinger.
   c += 3 * job.web * sq((Math.max(0, 26 - a) * (1 - smooth(30, 60, e))) / 10);
   if (was) c += job.stay * (0.6 * sq((a - was[0]) / 10) + 0.6 * sq((e - was[1]) / 10) + 0.5 * sq((b - was[4]) / 10));
@@ -454,6 +454,58 @@ function seatFor(H, out) {
   return out;
 }
 
+// A grip the animation has laid out itself (anim/layers/eyes/hold.js):
+// [spread x4, bend at knuckle and middle, thumb swing, lift, bend, air,
+// pull, tie, web]. The ball stays where it was put in the hand, moved
+// only as far off the palm as keeps it out.
+function fitLaid(H, F, keep, out) {
+  const rig = H.rig;
+  job.pull = F[10]; job.tie = F[11]; job.arc = 0.5; job.pull1 = 0.3;
+  for (const i of [2, 3, 1, 4]) {
+    const o = 3 + i * 3;
+    job.i = i; job.o = o; job.s0 = F[i - 1]; job.a0 = F[4] + (i - 2) * 2; job.b0 = F[5] + (i - 2) * 2;
+    FLIM[4] = job.s0 - 4; FLIM[5] = job.s0 + 4;
+    best = 1e18;
+    if (job.was) offer(fingerCost, job.was[o + 1], job.was[o + 2], clamp(job.was[o], FLIM[4], FLIM[5]));
+    rescue(i, keep, fingerCost, FLIM, searchFinger);
+    out[o] = cur[2]; out[o + 1] = cur[0]; out[o + 2] = cur[1];
+  }
+  job.ta = F[6]; job.te = F[7]; job.tb = F[8]; job.web = F[12]; job.lean = 1; job.root = 0; job.hold = 4;
+  TLIM[0] = Math.max(-5, F[7] - 20); TLIM[1] = Math.min(85, F[7] + 20); TLIM[2] = F[6] - 15; TLIM[3] = F[6] + 15; TLIM[5] = Math.max(30, F[8] + 15);
+  job.tw = keep && job.was ? twistFor(rig, job.was[1], job.was[0]) : twistFor(rig, job.te, job.ta);
+  best = 1e18;
+  if (job.was) offer(thumbCost, clamp(job.was[1], TLIM[0], TLIM[1]), clamp(job.was[0], TLIM[2], TLIM[3]), Math.min(job.was[4], TLIM[5]));
+  if (keep) rescue(0, true, thumbCost, TLIM, searchThumb);
+  else {
+    offer(thumbCost, job.te, job.ta, job.tb);
+    searchThumb(); descend(thumbCost, TLIM, 8, 4);
+    job.tw = twistFor(rig, cur[0], cur[1]); best = thumbCost();
+    descend(thumbCost, TLIM, 4, 1);
+  }
+  setThumb(out, cur[0], cur[1], cur[2]);
+  TLIM[1] = 70; TLIM[2] = -12; job.pull = job.hold = 1;
+}
+function seatLaid(H, F, out) {
+  const k = H.rig.size, mid = [0, 0.8 * H.rig.knuckle, H.S.face];
+  const to = norm([ball.x - mid[0], ball.y - mid[1], Math.max(ball.z - mid[2], 3)]);
+  const dir = norm([clamp(to[0], -0.5, 0.5) * 0.6, clamp(to[1], -0.5, 0.5) * 0.6, 1]);
+  let d = 0;
+  for (let it = 0; it < 6; it++) {
+    const g = palmGap(H.S) - (0.45 + F[9]) * k;
+    if (g > -0.02 || d >= 5 * k) break;
+    const m = Math.min(-g * 1.05, 5 * k - d);
+    d += m; ball.x += dir[0] * m; ball.y += dir[1] * m; ball.z += dir[2] * m;
+  }
+  out[0] = dir[0] * d; out[1] = dir[1] * d; out[2] = dir[2] * d;
+  return out;
+}
+// How firmly a laid-out grip holds: as asked, while the ball is near.
+function reachLaid(H, c, n, L, hold) {
+  if (hold <= 0.01 || Math.hypot(c[0], c[1] - 10, c[2]) > L * 0.5 + 25) return 0;
+  placeBall(c, n, L);
+  return smooth(0.05, 0.8, hold) * (1 - smooth(5 * H.rig.size, 10 * H.rig.size, palmGap(H.S)));
+}
+
 const shift = [0, 0, 0];
 // How far the ball has moved in the hand since V was noted.
 function drift(V, b) {
@@ -464,15 +516,16 @@ function drift(V, b) {
 // avoid: spheres of the other hand in this hand's frame.
 export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
   const { rig, S, p } = H;
-  const target = b ? reach(H, b.c, b.n, b.L, b.hold) : 0;
+  const F = b && b.fit, target = b ? (F ? reachLaid : reach)(H, b.c, b.n, b.L, b.hold) : 0;
   const ease = (r) => (snap ? 1 : 1 - Math.exp(-dt * r));
   // `quick` lets go of a ball in a few frames.
-  H.on += (target - H.on) * ease(target > H.on ? 20 : H.quick ? 40 : 12);
+  H.on += (target - H.on) * ease(target > H.on ? (F ? 28 : 20) : H.quick ? 40 : H.laid ? 18 : 12);
   if (H.on < 0.002) H.on = 0;
   if (target > 0.02 || H.on === 0) H.quick = false;
   if (target > 0.02) {
     placeBall(b.c, b.n, b.L);
-    seatFor(H, shift);
+    if (F) seatLaid(H, F, shift); else seatFor(H, shift);
+    H.laid = !!F;
     if (avoid) for (let m = 0; m < count * 4; m += 4) { avoid[m] += shift[0]; avoid[m + 1] += shift[1]; avoid[m + 2] += shift[2]; }
     const V = H.seen, flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
     const moved = drift(V, b), small = smallness(rig, b.L), eyes = b.eyes ?? small > 0.9;
@@ -482,7 +535,9 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     const held = H.fitted && !snap;
     const anew = eyes && held && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
     const keep = held && moved < 6 && !anew;
-    if (!keep || moved > 0.08 || H.stale) {
+    let refit = false;
+    if (F) { const W = H.asked ||= new Float64Array(F.length); for (let j = 0; j < F.length; j++) if (Math.abs(W[j] - F[j]) > (j < 9 ? 1.5 : 0.1)) { refit = true; break; } }
+    if (!keep || moved > 0.08 || H.stale || refit) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
       const W = H.want, nb = [0, 0], by = (i) => { nb[0] = W[4 + i * 3]; nb[1] = W[5 + i * 3]; return nb; };
       job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = H.both;
@@ -492,11 +547,14 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       job.was = held ? W.slice() : null; job.stay = keep ? 1 : 0.4;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
       job.pull1 = lerp(0.4, 0.6, small); job.arc = lerp(0.8, 0.6, small);
-      H.fan = fanFor(H.fan, keep);
-      job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
-      fitFinger(2, keep, W, null); fitFinger(3, keep, W, by(2));
-      fitFinger(1, keep, W, by(2)); fitFinger(4, keep, W, by(3));
-      fitThumb(keep, W);
+      if (F) { fitLaid(H, F, keep, W); H.asked.set(F); }
+      else {
+        H.fan = fanFor(H.fan, keep);
+        job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
+        fitFinger(2, keep, W, null); fitFinger(3, keep, W, by(2));
+        fitFinger(1, keep, W, by(2)); fitFinger(4, keep, W, by(3));
+        fitThumb(keep, W);
+      }
       nOthers = 0; job.was = null;
       V.set([ball.x, ball.y, ball.z, b.n[0] * flip, b.n[1] * flip, b.n[2] * flip, b.L]);
       if (!keep) H.from.set(V);
@@ -591,12 +649,12 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
       const d = sub(b.c, at[i]);
       if (dot(d, d) < (b.L * 0.5 + 0.4) ** 2) {
         invs[i] = qi(turn[i]);
-        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes };
+        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes, fit: b.fit ? b.fit[i] : null };
       }
     }
   }
   let both = 0;
-  if (mines[0] && mines[1]) both = Math.min(reach(hands[0], mines[0].c, mines[0].n, mines[0].L, mines[0].hold), reach(hands[1], mines[1].c, mines[1].n, mines[1].L, mines[1].hold));
+  if (mines[0] && mines[1] && !b.fit) both = Math.min(reach(hands[0], mines[0].c, mines[0].n, mines[0].L, mines[0].hold), reach(hands[1], mines[1].c, mines[1].n, mines[1].L, mines[1].hold));
   for (const i of [1, 0]) {
     const H = hands[i], mine = mines[i], inv = invs[i];
     H.both = snap || !H.fitted ? both : H.both + (both - H.both) * (1 - Math.exp(-dt * 12));

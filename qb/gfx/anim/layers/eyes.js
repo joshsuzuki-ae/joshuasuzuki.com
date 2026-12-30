@@ -13,7 +13,9 @@ import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
-import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
+import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength, dress } from "./eyes/motion.js";
+import { createGait, stepGait } from "./eyes/gait.js";
+import { BIGGER } from "./eyes/poses.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
 const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
@@ -110,10 +112,11 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, go: [0, 0] };
+  const gait = createGait();
   const lay = newLayout(), from = newLayout();
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
-  let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
+  let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null, big = 1, go0 = 0;
   const vel = [0, 0], kick = [0, 0];
 
   function reset(m) {
@@ -131,10 +134,10 @@ export default function create() {
     S.broke = broke;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
 
-    // Footwork. The stride runs on the play's clock.
+    // Footwork. The stride keeps step with the camera's (eyes/gait.js).
     const sp = I.speed;
-    S.gait = ease(S.gait, broke >= 0 ? smooth(0.4, 5, sp) + 0.4 * smooth(4.5, 7.5, sp) : smooth(0.4, 5, sp), 0.08);
-    S.stride = t * 2 * Math.PI * 1.7;
+    S.gait = clamp(1.5 * gait.load, 0, 1.3);
+    S.stride = gait.stride;
     const c = Math.cos(V.face), n = Math.sin(V.face);
     const left = -I.vx * n + I.vy * c, fwd = I.vx * c + I.vy * n;
     if (cut) { vel[0] = left; vel[1] = fwd; kick[0] = kick[1] = 0; }
@@ -161,6 +164,7 @@ export default function create() {
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
       S.guard = ease(S.guard, guard, 0.12);
+      S.go[0] = ease(S.go[0], clamp(-left / 5, -1, 1), 0.15); S.go[1] = ease(S.go[1], clamp(fwd / 5, -1, 1), 0.15);
       // The mesh: the ball held out for the back until it is pulled or given.
       let ride = 0, feed = 0;
       if (live && meshed(d) && (s.tape || d.run || d.option || d.shovel || !s.qbRunner)) {
@@ -249,14 +253,14 @@ export default function create() {
     const push = mode === "flip" || mode === "give", gone = push || mode === "throw";
     const left = mode === "give" ? givenAt(s) : ti ? (Number.isFinite(b.releaseT) ? b.releaseT : ti.t) : 0;
     const since = gone ? Math.max(0, s.t - left + playLead(F.ctx)) : -1;
-    if (!gone) size0 = size;
-    else if (cut || !size0) size0 = size / flight(F, b, since);
+    if (!gone) size0 = size * BIGGER;
+    else if (cut || !size0) size0 = (size / flight(F, b, since)) * BIGGER;
     const T = throwOf(ti ? lobOf(ti.type) : 0);
     // Nothing of the last snap's throw or handoff carries over to the
     // next, which may come without a cut. Left over, a windup would hold
     // the hands up in the picture before the snap.
     if (mode === "ready") {
-      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = 0;
+      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = S.go[0] = S.go[1] = 0;
       held = grace = wait = 0;
     }
     // Through the snap and the throw the hands keep close to the picture.
@@ -310,6 +314,7 @@ export default function create() {
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
         if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; }
+        go0 = S.go[0] * S.guard;
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;
@@ -318,7 +323,7 @@ export default function create() {
         const now = S.t; S.t = ti.t; S.cock = cock0;
         carry(K, S, from);
         S.t = now;
-        throwing(K, T, from, cock0, since, lag, aimOf(b, T), lay);
+        throwing(K, T, from, cock0, since, lag, aimOf(b, T), lay, go0);
       } else resting(K, S, lay);
       on = since < lag + KEEP;
     }
@@ -343,7 +348,13 @@ export default function create() {
   }
 
   return {
-    frame(F, dt, cut) { trackView(V, F, cut, dt); },
+    frame(F, dt, cut) {
+      trackView(V, F, cut, dt);
+      big = 1;
+      const s = F.play;
+      if (F.ctx && F.ctx.eyes !== undefined && F.ctx.eyes !== null && s) stepGait(gait, s, V.yaw, dt || F.shift || 0, cut, !!F.windup || !!s.throwQueue, !!F.tape || !!F.ctx.replay);
+    },
+    all() { if (big !== 1 && who) who.size *= big; },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
       // A camera standing off behind him sees the body as others do.
@@ -360,6 +371,7 @@ export default function create() {
     hold(m, F, dt, size, below) {
       if (!m.intent.eyes || who !== m) return false;
       const cut = fresh || (m.cut && !carryOn);
+      if (m.hold) m.hold.w = 0;
       if (!mode && (cut || w <= 0)) { w = 0; fresh = true; return false; }
       if (!V.seen) guessView(V, m, F, dt, cut);
       if (cut) {
@@ -378,6 +390,7 @@ export default function create() {
       const on = build(m, F, dt, size, cut);
       last = mode; mode = was;
       fresh = false;
+      big = dress(m, lay, w).big;
       const g = m.grip;
       if (w >= 1) {
         copy(m.pose, R.pose);

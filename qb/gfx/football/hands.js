@@ -6,6 +6,10 @@ import { rollAt, rateAt } from "./spiral.js";
 import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
 
+// The grip laid out for the quarterback's own eyes (anim/layers/eyes),
+// whose fingers stay on the laces.
+const laid = (c, id) => { const m = id !== null && id !== undefined && c.man ? c.man(id) : null; return m && m.layer === "eyes" && m.hold && m.hold.w > 0 ? m.hold : null; };
+
 export function createHands() {
   const take = createTake(), aim = createAim();
   let snap = null;
@@ -66,6 +70,7 @@ export function createHands() {
 
     // How a long snap comes to rest in the hands.
     arrival(c, out, hv) {
+      if (c.inEyes && laid(c, c.who)) return { take: { over: 0.14, wait: 0, keep: 0 }, entry: { over: 0.1, vel: sub(c.last.vel || [0, 0, 0], hv), give: 0.015 * c.scale, place: gapOf(c.last.at, out.at) < 3, hv } };
       return {
         take: { over: 0.18, wait: 0, keep: c.inEyes ? 0.6 : 1 },
         entry: { over: 0.12, vel: sub(c.last.vel || [0, 0, 0], hv), give: (c.inEyes ? 0.025 : 0.06) * c.scale, place: gapOf(c.last.at, out.at) < 3, hv },
@@ -125,7 +130,8 @@ export function createHands() {
     // { since, passer, flip }
     begin(c, shot, { since }) {
       const { last, full } = c;
-      shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall : full * 0.72;
+      shot.laid = shot.eyes && c.qb && c.eyesId === c.qb.id ? laid(c, c.qb.id) : null;
+      shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall * (shot.laid ? shot.laid.big : 1) : full * 0.72;
       shot.grip = since - c.dt;
       shot.gripAt = shot.seen ? last.at : null;
       shot.wind = shot.seen ? createWindup(last.pose) : null;
@@ -137,6 +143,14 @@ export function createHands() {
     wind(c, shot, { since, hand, passer, steady0, eyesThrow }) {
       const { lag, st } = shot, o = c.o, t = since - lag;
       shot.wound = true; shot.grip = since; shot.gripAt = hand;
+      if (shot.laid && eyesThrow && passer && passer.ballPose) {
+        // Held fast in the grip until it leaves the fingers.
+        const p = endToward(poseOf(passer.ballPose.nose, passer.ballPose.lace), steady0.nose);
+        shot.held = p;
+        shot.phase = angleAbout(steady0.lace, carry(p.lace, p.nose, steady0.nose), steady0.nose) - rollAt(st, 0);
+        o.rate = 0; o.grip = 1; o.eyes = 1;
+        return { stage: "wind", out: { at: hand, pose: p, size: shot.s0 } };
+      }
       const u = clamp(since / Math.max(1e-3, lag));
       // Follows the hand first, then comes round onto the line.
       // Too short a wind-up finishes turning just out of the hand.
@@ -162,12 +176,25 @@ export function createHands() {
       const off = sub(from, arc.at(0));
       const keep = length(off) > (eyesThrow ? 5 : 2.5 * c.scale) ? [0, 0, 0] : off;
       shot.path = drawnPath(arc, { lag, offset: keep, over: span * (eyesThrow ? 0.6 : 0.8) });
+      if (shot.held && eyesThrow) {
+        // Comes round onto its line just out of the hand.
+        const p = passer && passer.ballPose ? endToward(poseOf(passer.ballPose.nose, passer.ballPose.lace), steady0.nose) : shot.held;
+        shot.held = p;
+        shot.phase = angleAbout(steady0.lace, carry(p.lace, p.nose, steady0.nose), steady0.nose) - rollAt(st, 0);
+        shot.onto = Math.min(0.1, 0.5 * span);
+        return null;
+      }
+      shot.held = null;
       if (!shot.wound || shot.unfinished) return { over: Math.min(shot.wound ? 0.08 : 0.14, 0.6 * span), place: false };
       return null;
     },
 
     // Every frame a pass is in the air. F as in catch.js; `out` is the
     // drawn ball. Returns `out` or a replacement.
-    fly(c, shot, F, out) { return out; },
+    fly(c, shot, F, out) {
+      if (!shot.held || F.tt >= shot.onto) return out;
+      const u = clamp(F.tt / shot.onto), nose = blendPose(shot.held, out.pose, 1 - (1 - u) * (1 - u)).nose;
+      return { ...out, pose: { nose, lace: carry(out.pose.lace, out.pose.nose, nose) } };
+    },
   };
 }
