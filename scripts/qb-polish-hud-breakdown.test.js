@@ -99,11 +99,13 @@ test("common notes and every coverage get shorter and stay sound", async () => {
   const { M, W, def, played } = await setup();
   let before = 0;
   let after = 0;
-  for (const { entry: e } of played) {
+  for (const { state: s, entry: e } of played) {
     for (const raw of e.grade.notes || []) {
       const n = M.clean(raw);
       const t = W.tighten(n);
-      sound(t, "note");
+      // The engine writes a handoff for no gain as "+0"; the breakdown leaves that note out.
+      if (n === "Handed off: +0.") assert.ok(!strings(M.breakdownOf(s, e)).some((x) => x.includes("Handed off")), "the handoff's note stays out of the breakdown");
+      else sound(t, "note");
       assert.ok(t.length <= n.length + 4, `"${t}" is no shorter than "${n}"`);
       before += n.length;
       after += t.length;
