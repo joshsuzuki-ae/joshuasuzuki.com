@@ -18,6 +18,34 @@ export function fieldZone(w, h, cam = "helmet", scene = "pre") {
 // A phone on its side, where a tall card in a corner hides receivers.
 export const isShort = (w, h) => h <= 520 && w > h;
 
+// Where the hands hold the ball in the helmet view. It is framed in half
+// picture heights, drawn in toward the middle on narrower screens and
+// lifted on upright ones (qb/gfx/anim/layers/eyes).
+export function heldZone(w, h) {
+  const ease = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const u = h / 2;
+  const aspect = w / Math.max(1, h);
+  const across = Math.min(1, (aspect / (16 / 9)) * (1.3 - 0.3 * ease(0.5, 1.7, aspect)));
+  const lift = ease(0.95, 0.55, aspect);
+  const cx = w / 2 + 0.22 * across * u;
+  return { left: cx - (0.28 - 0.08 * lift) * u, right: cx + 0.32 * u, top: h * (0.82 - 0.07 * lift), bottom: h };
+}
+
+// How wide a cue `ch` tall may be on the bottom edge left of the held ball.
+export function besideHeld({ w, h, ch, hard = [], inset, gap = 8 }) {
+  const right = heldZone(w, h).left - gap;
+  const top = h - inset.bottom - ch - gap;
+  let left = inset.left;
+  for (const r of hard) {
+    if (r.bottom <= top || r.left >= right) continue;
+    left = Math.max(left, r.right + gap);
+  }
+  return Math.max(0, Math.floor(right - left));
+}
+
 // The stretches a low, wide card may take on a short screen, best first:
 // before the snap between the score and the clock, then under them; after
 // the play across the top of the result bar. Each is { left, top, width, most }.
@@ -130,8 +158,8 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
   const tall = w < h;
 
   // Home: the corner across from the play card before the snap, under the
-  // scoreboard on an upright phone, low and centered in play, beside the
-  // grade afterwards.
+  // scoreboard on an upright phone, low in play (off the held ball in the
+  // helmet view, centered from the sky), beside the grade afterwards.
   let wantX = maxX;
   let wantY = maxY;
   let ax = 1;
@@ -175,6 +203,22 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
     for (const o of walls) hit += area(r, o);
     return hit;
   };
+  const ball = scene === "live" && !near && cam !== "sky" ? heldZone(w, h) : null;
+  const ballAt = (r) => (ball ? area(r, ball) : 0);
+  if (ball) {
+    // Left of the ball, where the hands don't carry it; else right of it;
+    // else just over it.
+    const leftX = ball.left - gap - cw;
+    const rightX = ball.right + gap;
+    const fits = (x) => x >= minX && x <= maxX && hitAt(box(x, maxY)) === 0;
+    if (fits(leftX)) {
+      wantX = leftX;
+      ax = 1;
+    } else if (fits(rightX)) {
+      wantX = rightX;
+      ax = 0;
+    } else wantY = clamp(ball.top - gap - ch, minY, maxY);
+  }
   const softAt = (r) => {
     let c = 0;
     for (const o of soft) c += (area(r, o) / Math.max(1, (o.right - o.left) * (o.bottom - o.top))) * 60;
@@ -186,7 +230,13 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
     const hit = hitAt(r);
     let c = hit > 0 ? 1000 + (hit / own) * 1000 : 0;
     c += softAt(r) * (pinned ? 0.2 : 1);
-    c += (area(r, zone) / own) * (pinned ? 4 : scene === "post" ? 20 : 30);
+    if (ball) {
+      // Dearer than a receiver's tag, far cheaper than the HUD.
+      const on = ballAt(r);
+      if (on > 0) c += 80 + (on / own) * 80;
+    }
+    // Over the ball on a short screen is nearer home than the top row.
+    c += (area(r, zone) / own) * (pinned ? 4 : scene === "post" ? 20 : ball && isShort(w, h) ? 8 : 30);
     // Sliding along the edge it lives on is cheaper than leaving it.
     c += (Math.abs(x - wantX) / w) * (tall ? 30 : 24) + (Math.abs(y - wantY) / h) * (tall ? 30 : 45);
     return c;
@@ -198,7 +248,7 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
     const y = clamp(keep.up ? keep.y - ch : keep.y, minY, maxY);
     const r = box(x, y);
     // Held still unless something lands on it.
-    if (hitAt(r) === 0 && (pinned || keep.after || softAt(r) === 0)) return done(x, y, true, keep);
+    if (hitAt(r) === 0 && (pinned || keep.after || (softAt(r) === 0 && ballAt(r) === 0))) return done(x, y, true, keep);
   }
 
   const xs = new Set([wantX, minX, maxX, midX]);
@@ -214,6 +264,15 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
   for (const o of soft) {
     ys.add(clamp(o.bottom + gap, minY, maxY));
     ys.add(clamp(o.top - gap - ch, minY, maxY));
+    if (ball) {
+      xs.add(clamp(o.right + gap, minX, maxX));
+      xs.add(clamp(o.left - gap - cw, minX, maxX));
+    }
+  }
+  if (ball) {
+    xs.add(clamp(ball.left - gap - cw, minX, maxX));
+    xs.add(clamp(ball.right + gap, minX, maxX));
+    ys.add(clamp(ball.top - gap - ch, minY, maxY));
   }
   let best = null;
   for (const x of xs) {
