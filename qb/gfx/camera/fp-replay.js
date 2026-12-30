@@ -128,6 +128,16 @@ function refit(S, tape, A, { grow, L, R, T, B }) {
   return at;
 }
 
+// How far to tilt up at each sample so the subject sinks by `share` of the
+// half height, never so far that his feet leave the open picture.
+function lowered(spans, TV, h, B, share, sg) {
+  const room = Float64Array.from(spans, (s, i) => {
+    const tv = TV[i], under = Math.atan(s.b) - Math.atan(B * tv);
+    return -Math.max(0, Math.min(Math.atan(share * h * tv), under - Math.atan(0.14 * h * tv)));
+  });
+  return blur(widen(room, sg * 1.6), sg).map((v) => -v);
+}
+
 // Fits one shot to a shape of picture.
 function fit(S, tape, A, baked, sh) {
   const { shot, clock, tail } = S;
@@ -204,11 +214,15 @@ function fit(S, tape, A, baked, sh) {
   }
   const [yl, yr, pu, pd] = turns.map((v) => envelope(v, sg));
   const DY = new Float64Array(N + 1), DP = new Float64Array(N + 1), TV = new Float64Array(N + 1);
+  // A shot placed for the venue seats its subject lower, in the room
+  // under his feet, to show what stands behind him.
+  const drop = shot.drop > 0 ? lowered(spans, Float64Array.from(lens, (v) => Math.min(WIDEST, Math.exp(v))), (T - B) / 2, B, shot.drop, sg) : null;
   for (let i = 0; i <= N; i++) {
     const tv = (TV[i] = Math.min(WIDEST, Math.exp(lens[i])));
     seat(cams[i].yaw, cams[i].pitch, cx * aspect * tv, cy * tv, k);
     DY[i] = k.yaw - cams[i].yaw + yl[i] - yr[i];
     DP[i] = k.pitch - cams[i].pitch + pu[i] - pd[i];
+    if (drop) DP[i] -= drop[i];
   }
   return (u, out) => {
     if (clock) u = clock(u);
