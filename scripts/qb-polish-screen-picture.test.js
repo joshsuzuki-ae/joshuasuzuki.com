@@ -13,6 +13,8 @@ import * as v from "../qb/fp/js/view.js";
 import { readPlay } from "../qb/fp/js/camera/replay-tape.js";
 import { bakeFilm } from "../qb/fp/js/camera/replay-film.js";
 import { bakeHelmet } from "../qb/fp/js/camera/replay-helmet.js";
+import { earlyBanner, bannerOf, bannerPlan, bannerHold } from "../qb/fp/js/hud/live-banner-words.js";
+import { yardageState } from "../qb/fp/js/yardage.js";
 import { holdOf } from "../qb/fp/js/camera/watch-follow.js";
 import { markHold } from "../qb/fp/js/camera/hold-mark.js";
 import { createAftermath } from "../qb/fp/js/motion/aftermath.js";
@@ -167,6 +169,15 @@ test("the live cameras follow the runner and wait for the flag's banner", () => 
   assert.equal(v.postPlayTiming(SCORE.s), P.FLAG_TIMING);
   assert.equal(v.postPlayTiming(CLEAN.s), v.POST_PLAY_TIMING.completeTackle);
   assert.equal(v.postPlayTiming({ result: { kind: "delay" } }), v.POST_PLAY_TIMING.instant);
+  // Long enough for the flag's banner and the penalty's yards to be read.
+  const { whistle, replay } = v.postPlayTiming(s);
+  assert.ok(replay > v.POST_PLAY_TIMING.completeTackle.replay);
+  const said = earlyBanner(s);
+  assert.equal(bannerOf(said).kind, "flag");
+  assert.equal(bannerHold(said, replay), replay);
+  assert.equal(bannerPlan(bannerOf(said), replay - whistle), "show", "also when it waits for the whistle");
+  const yd = yardageState(s);
+  assert.deepEqual([yd.yards, yd.tag, yd.final], [s.result.yards, "PENALTY", true]);
   const pp = { elapsed: 0.9, replayAt: 1.6 };
   assert.equal(P.holdForFlag(pp, CLEAN.s.result), false);
   assert.deepEqual(pp, { elapsed: 0.9, replayAt: 1.6 });

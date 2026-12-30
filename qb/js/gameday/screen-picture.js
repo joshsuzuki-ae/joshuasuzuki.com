@@ -129,13 +129,13 @@ export function drawFlag(art, s, scale = 1) {
 }
 
 // How long the live view stays on a called-back play (fp/js/view.js
-// postPlayTiming). The flag's banner comes with the grade, so the cut
-// waits long enough to read it.
+// postPlayTiming). A little longer than a tackle's, so the flag's banner
+// and the penalty's yards can be read.
 export const FLAG_TIMING = Object.freeze({ whistle: 0.5, replay: 1.6 });
 export const FLAG_READ = 1.1; // seconds the banner stays up at least
 
 // Called as the whistle blows on a post-play hold `pp`: the cut waits for
-// the banner, even with a body in the way.
+// a banner that comes only with the grade, even with a body in the way.
 export function holdForFlag(pp, r) {
   if (!calledBack(r) || pp.elapsed >= pp.replayAt) return false;
   pp.holdForBanner = true;
