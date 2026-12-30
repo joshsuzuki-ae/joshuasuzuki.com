@@ -29,7 +29,7 @@ export function endLean(shot, beat, tape) {
 // The last shot's own clock: (u) => the second of the baked shot shown `u`
 // seconds into it, with `.back(v)` the reverse. Null keeps time as it is.
 // `tail` is the seconds the baked shot runs on.
-export function endClock(shot, { calm, tail }) {
+export function endClock(shot, { calm, tail, tape, A }) {
   return null;
 }
 

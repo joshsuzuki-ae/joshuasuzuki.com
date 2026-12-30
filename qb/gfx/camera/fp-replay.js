@@ -239,7 +239,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     for (const [i, sh2] of r.shots.entries()) {
       yield;
       const last = i === r.shots.length - 1, tail = last && sh2.of ? sh2.of.tail || 0 : 0;
-      list.push({ shot: sh2, last, tail, clock: last ? endClock(sh2, { calm, tail }) : null, ...traits(sh2, tape), glass: lensOf(sh2) });
+      list.push({ shot: sh2, last, tail, clock: last ? endClock(sh2, { calm, tail, tape, A: r.play }) : null, ...traits(sh2, tape), glass: lensOf(sh2) });
     }
     shots = list;
     return r;

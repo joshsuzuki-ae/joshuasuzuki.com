@@ -234,7 +234,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
   const ctx = { A, beat: beat.type, side, v, key, mid, line, run, turn: Math.sign(t1v[0]) === side ? 1 : -1 };
   let S = def.make(ctx);
   if (opt.stage && opt.stage.shot) {
-    const fit = opt.stage.shot(kind, S, { ...ctx, tape, kind, t0: beat.t0, t1: beat.t1 }, def);
+    const fit = opt.stage.shot(kind, S, { ...ctx, tape, kind, t0: beat.t0, t1: beat.t1, of: beat, aspect }, def);
     if (fit) { S = fit.S || S; def = fit.def || def; }
   }
 
@@ -678,6 +678,7 @@ function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
   if (s.result && s.result.oob) opt.aftermath = false;
+  if (opt.stage && opt.stage.clear) opt.clear = opt.stage.clear;
   const tape = readTape(s, frames, opt), A = analyze(tape, opt);
   let beats = edits(tape, A, opt.style, opt.edit);
   if (!beats.length) beats = edits(tape, A, "single");

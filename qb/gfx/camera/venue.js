@@ -10,9 +10,15 @@
 //   shot(kind, S, ctx, def)  amends one candidate before it is baked and
 //                            returns { S, def } or null to keep it. S is
 //                            what def.make(ctx) gave; ctx adds `tape`,
-//                            `kind`, `t0` and `t1`.
+//                            `kind`, `t0`, `t1`, `aspect` and `of`, the beat.
 //   cands(list, beat, kinds, home)   the candidates to try
 //   lean(shot, beat, tape)   added to a candidate's score
 export function stageFor(world, s) {
   return null;
+}
+
+// `world.staging` for QB1's directed replays, with `stage` added where the
+// venue asks for one.
+export function stagingFor(world) {
+  return world.staging;
 }

@@ -103,7 +103,7 @@ export function build(P, shape = SHAPES[0], o = {}, world = WORLD) {
 }
 export const shotAt = (d, t) => d.built.shots.findLast((s) => t + DT >= s.t0 - 1e-6) || d.built.shots[0];
 export function inside(c, shape, x, y, z, slack = 0.01) {
-  const a = openArea(shape), p = T.project(c, shape.aspect, x, y, z);
+  const a = T.openArea(shape), p = T.project(c, shape.aspect, x, y, z);
   return p.d > 0 && p.u > a.left - slack && p.u < a.right + slack && p.v > a.top - slack && p.v < a.bottom + slack;
 }
 

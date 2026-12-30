@@ -308,6 +308,7 @@ export function connectReplay(game) {
       }
       try {
         if (teach.update(s, dt)) return (teaching = true);
+        if (teaching) untaught = app.replay;
       } catch (e) {
         console.warn(e);
         untaught = app.replay;

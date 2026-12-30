@@ -10,7 +10,7 @@ export function createTeach(game, load) {
     update(s, dt) {
       return false;
     },
-    // Called on every frame that is not the teach tape's.
+    // Called when a teach tape it was filming ends or is left.
     leave() {},
     // The camera to draw with.
     aim(cam) {
