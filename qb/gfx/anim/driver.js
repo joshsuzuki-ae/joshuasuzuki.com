@@ -76,7 +76,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     ctx.playDt = playDt = undust(playDt);
     const cut = baseCut || rewound;
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
-    const meshed = meshEase.update(play, now, rewound, ctx.replay);
+    const meshed = meshEase.update(play, now, rewound, ctx.replay, tape);
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
     if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart: spaced, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
     before.update(play, { now, cut: ctx.snap, scale, defense: theme.defense });
