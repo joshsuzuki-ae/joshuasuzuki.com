@@ -72,8 +72,10 @@ const A = newLayout(), Bk = newLayout(), C = newLayout(), G = {};
 export function carry(K, S, o) {
   const t = S.t, since = t - S.snap;
   // The drop: carried a touch lower and tighter, then set with a bounce.
-  const dropping = S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
-  const plant = S.set > 0 ? bounce(t - S.set + 0.08, 2.6, 6.5) : 0;
+  let dropping = S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
+  let plant = S.set > 0 ? bounce(t - S.set + 0.08, 2.6, 6.5) : 0;
+  // Broken out of the drop, it ends there without the plant.
+  if (S.broke >= 0 && S.set > 0) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
   const breath = Math.sin(t * 2.4 + S.seed) * 0.012 + Math.sin(t * 5.1 + S.seed * 2) * 0.005;
   const step = Math.sin(S.stride), bob = Math.cos(2 * S.stride);
   // Out of the pocket he pulls it in toward his throwing side.

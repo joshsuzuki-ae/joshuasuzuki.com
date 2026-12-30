@@ -5,11 +5,13 @@
 // (The tip is a pack; see guide-tips.js and guide-kit.js.)
 
 export const FREE_GUIDE = Object.freeze({
-  lead: 0.3, // seconds before his feet are his that the reminder comes up
-  span: 1.5, // seconds the reminder stays up at least, from when it can be followed
-  after: 0.6, // ...and at least this long past the top of the drop
-  quick: 0.9, // drops shorter than this are quick throws
-  quickFor: 0.7, // ...where the reminder gives way this long past the top
+  most: 0.7, // share of the drop gone before the reminder comes up
+  near: 0.55, // ...and never longer than this before its top
+  span: 1, // seconds the reminder stays up
+  quick: 0.9, // drops shorter than this are quick throws, with next to no drop
+  lead: 0.3, // ...where the reminder comes up this long before his feet are his
+  quickFake: 1.5, // play-action drops shorter than this are quick throws too
+  quickFor: 0.7, // on both the reminder gives way this long past the top
   burst: 0.45, // seconds of firm input that count as breaking out
   ran: 4, // yd/s carried into a throw that make it one on the run
   hold: 9, // seconds the tip stays up
@@ -28,14 +30,19 @@ export function wayOf(o) {
 // Screens and trick plays have no room for running about.
 export const freeFits = (play) => !play.free || (!play.screen && !play.trick);
 
-// When the reminder comes up and when it gives way to the throw's. A step
-// taken during the drop only shifts it, so the reminder is there as soon
-// as his feet are.
+// Quick play action: the throw comes right off the top of the drop.
+export const quickFake = (play) => !!play.free && !!play.fake && play.setTime < FREE_GUIDE.quickFake;
+
+// When the reminder comes up and when it gives way to the throw's. It is
+// held until most of the drop is done: moving early in a drop from under
+// center or off a fake can strand him, and waiting for the very top would
+// make the throw late.
 export function cueWindow(play) {
   const open = Number.isFinite(play.from) ? play.from : 0.3;
-  const from = Math.max(0, open - FREE_GUIDE.lead);
-  const until = play.setTime < FREE_GUIDE.quick ? play.setTime + FREE_GUIDE.quickFor : Math.max(Math.max(from, open) + FREE_GUIDE.span, play.setTime + FREE_GUIDE.after);
-  return { from, until };
+  const short = play.setTime < FREE_GUIDE.quick;
+  const from = short ? Math.max(0, open - FREE_GUIDE.lead) : Math.max(open, play.setTime * FREE_GUIDE.most, play.setTime - FREE_GUIDE.near);
+  const quick = short || quickFake(play);
+  return { from, until: quick ? play.setTime + FREE_GUIDE.quickFor : from + FREE_GUIDE.span };
 }
 
 // Whether a guide's progress is from before free scrambling: the lessons
@@ -56,23 +63,24 @@ export function moveInput(way, label) {
 }
 
 // Keys tell a step from a scramble by time held, the thumbstick by how far
-// it is dragged, and a gamepad's stick by how hard it is pushed.
+// it is dragged, and a gamepad's stick by how hard it is pushed. Only the
+// scramble counts as escaping the rush, so only it is called that.
 const BOTH = {
-  keys: "Tap for a small step. Hold to break out at speed and throw on the run.",
-  stick: "Short drag to step. Longer drag to break out at speed and throw on the run.",
-  pad: "Push lightly to step. Push firmly to break out at speed and throw on the run.",
+  keys: "Tap for a small adjustment in the pocket. Hold to escape and throw on the run.",
+  stick: "Short drag: small adjustment in the pocket. Longer drag: escape and throw on the run.",
+  pad: "Push lightly: small adjustment in the pocket. Push firmly: escape and throw on the run.",
 };
 const both = (way) => BOTH[way] || BOTH.keys;
 
 export function lessonCard(way) {
-  return { icon: "move", title: "Move to escape pressure", rows: [{ input: moveInput(way), text: both(way) }] };
+  return { icon: "move", title: "Step or scramble", rows: [{ input: moveInput(way), text: both(way) }] };
 }
 
 // In play: the small step, and what it is for. Breaking out of a clean
 // pocket costs, so the reminder never asks for that outright.
 export function lessonCue(way) {
-  if (way === "stick") return { input: stick("Short drag"), title: "to dodge pressure", point: "stick" };
-  return { input: moveInput(way), title: way === "pad" ? "push lightly to dodge pressure" : "tap to dodge pressure" };
+  if (way === "stick") return { input: stick("Short drag"), title: "to adjust in the pocket", point: "stick" };
+  return { input: moveInput(way), title: way === "pad" ? "light push adjusts in the pocket" : "tap to adjust in the pocket" };
 }
 
 // The one line before the snap, where there was no room for the card.

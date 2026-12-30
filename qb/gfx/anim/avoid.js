@@ -6,6 +6,7 @@
 // Room the game has already given counts toward it, so only what is
 // still missing is added.
 import { animDt, playLead, aheadX, aheadY } from "../../js/gameday/motion.js";
+import { scrambling } from "../../js/gameday/free-animation.js";
 import { clamp, lerp, damp } from "./locomotion/math.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
@@ -92,6 +93,8 @@ const hidden = (o) => !!unseen && unseen(o);
 // `old`: shown again after the play, so the state holds how it ended.
 function qbAhead(P, s, old, slow = 1) {
   body(s.qb); mark(P, 0);
+  // Out of his drop under the player's hand he goes on as he is going.
+  if (s.free && s.phase === "live" && scrambling(s)) { for (let i = 1; i <= steps; i++) on(P, i); return; }
   const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
   let dropping = live && !!(d && A && E) && (old ? s.t < d.setTime && !scrambled(s, old) : !s.qbSet);
   const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
@@ -442,7 +445,7 @@ export function createAvoid() {
     const open = !!qb && !dead && qb.pose.kind !== "down";
     if (!open && !men.size) { if (live && !dead) keep(s, now, scale); return; }
     if (!fresh && dt <= 0) { for (const it of list) { const e = men.get(it.p.id); if (e) show(it, e); } return; }
-    const mate = fakeMate(s), plan = mate && open ? fakePlan(s, ctx) : null;
+    const mate = fakeMate(s), plan = mate && open && !(s.free && scrambling(s)) ? fakePlan(s, ctx) : null;
     let looked = false;
     for (const it of list) {
       const p = it.p;

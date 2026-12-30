@@ -26,7 +26,7 @@ const KEYS = [
   ["Take the checkdown", "One key finds your checkdown when nothing downfield is open.", ["C"]],
   ["Live for the next down", "Throw it away under pressure. That grades better than a sack or a forced throw.", ["T"]],
   ["Escape the rush", "Hold a direction to break out of the pocket at speed. You can still throw on the run.", ["W", "A", "S", "D"]],
-  ["Take a small step", "A quick tap of a direction moves you a step and keeps the play on schedule.", ["W", "A", "S", "D"]],
+  ["Take a small step", "A quick tap of a direction makes a small adjustment in the pocket and keeps the play on schedule.", ["W", "A", "S", "D"]],
   ["Assisted scramble", "Rather pick from a menu? Assisted scramble slows time while you choose a way out.", ["E"]],
   ["Tuck it and run", "Scrambled out and see a lane? This key tucks the ball and runs for you.", ["E"]],
   ["Point the Mike", "Right-click a defender or press the key, and the line sets its protection on him.", ["M"]],
@@ -50,7 +50,7 @@ const TOUCH = [
 const MOVING = {
   stick: [
     ["Escape the rush", "A longer drag on the stick breaks you out of the pocket at speed. You can throw on the run."],
-    ["Take a small step", "A short drag on the stick moves you a step and keeps the play on schedule."],
+    ["Take a small step", "A short drag on the stick makes a small adjustment in the pocket and keeps the play on schedule."],
     ["Assisted scramble", "Rather pick from a menu? Tap Scramble to slow time and choose a way out."],
     ["Tuck it and run", "Scrambled out and see a lane? Tap Run to tuck the ball and take off."],
   ],

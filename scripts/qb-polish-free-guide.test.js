@@ -131,24 +131,31 @@ test("the lesson is offered on ordinary passes and kept off screens, bootlegs an
   const tried = () => progress(BEFORE, { tries: { move: 1 } });
   for (const c of ["rbScreen", "teScreen", "bubbleScreen", "paBoot", "fleaFlicker", "rpoSlants"]) assert.ok(!offered(scenario(c), tried()), c);
   assert.ok(offered(scenario("burnerPost")), "a step keeps the drop, so deep play action suits too");
+  assert.ok(!offered(scenario("drift")), "quick play action waits a snap");
+  assert.ok(offered(scenario("drift"), tried()));
 });
 
-test("the reminder comes up with control and gives way to the throw", () => {
+test("the reminder waits for most of the drop and gives way to the throw", () => {
   for (const sc of [GUN(), scenario("drive", "shanahan"), scenario("drift"), scenario("burnerPost")]) {
     const s = fresh(sc);
     const play = M.R.playOf(s);
     assert.equal(play.from, M.FREE.freeFrom(s));
     const w = M.F.cueWindow(play);
-    assert.ok(w.from >= play.from - M.F.FREE_GUIDE.lead - 1e-9, `${s.dropKey} not long before control`);
-    assert.ok(w.from <= play.from, `${s.dropKey} up by the time he can move`);
-    assert.ok(w.until - Math.max(w.from, play.from) >= 1.2, `${s.dropKey} stays up long enough`);
-    assert.ok(w.until <= play.setTime + 1.2, `${s.dropKey} gives way in time`);
+    assert.ok(w.from >= play.from && w.from >= play.setTime * 0.65 && w.from >= play.setTime - 0.6, `${s.dropKey} held through most of the drop`);
+    assert.ok(w.from < play.setTime, `${s.dropKey} up before the top`);
+    assert.ok(w.until - w.from >= 0.95, `${s.dropKey} stays up long enough`);
+    assert.ok(w.until <= play.setTime + 0.8, `${s.dropKey} gives way in time`);
   }
+  assert.ok(M.F.cueWindow({ ...PLAY, setTime: 2.65, from: 1.25, fake: true }).from >= 2.05, "a long fake counts from nearer the top");
+  assert.ok(M.F.cueWindow({ ...PLAY, setTime: 0.55 }).from <= 0.3, "a one-step drop has nothing to wait for");
   const gun = M.R.playOf(fresh(GUN()));
+  const w = M.F.cueWindow(gun);
   const r = rig().begin(GUN()).snap();
-  r.live(gun.from + 0.1);
+  r.live(w.from - 0.1);
+  assert.equal(r.core, null);
+  r.live(w.from + 0.1);
   assert.equal(r.core.cue, "move");
-  r.live(M.F.cueWindow(gun).until + 0.1);
+  r.live(w.until + 0.1);
   assert.equal(r.core.cue, "throw");
 });
 
@@ -157,9 +164,9 @@ test("a small step and a throw finish the lesson and leave the play on schedule"
     const r = rig(how).begin(GUN());
     assert.equal(r.core.id, "move");
     assert.match(M.K.wordsOf(r.copy), /throw on the run/);
-    r.snap().live(0.8);
+    r.snap().live(3, (q) => q.core && q.core.cue === "move");
     steer(r.s, 1, 0, how.touch || how.pad ? 0 : undefined);
-    r.live(0.92);
+    r.live(r.s.t + 0.12);
     steer(r.s, 0, 0);
     assert.ok(r.log.includes("moved"), JSON.stringify(how));
     r.live(1.7);
@@ -242,7 +249,12 @@ test("the words teach both ways to move on every device and stay short", () => {
     const way = M.F.wayOf(o);
     const card = M.K.wordsOf(M.C.copyFor(views[2], o));
     assert.match(card, /throw on the run/);
-    assert.match(card, /break out at speed/);
+    assert.match(card, /small adjustment in the pocket\..*escape/);
+    assert.ok(!/escap|dodg|pressure/i.test(card.split("in the pocket")[0]), card);
+    const cue = M.K.wordsOf(M.C.copyFor({ id: "move", mode: "live", cue: "move" }, o));
+    assert.match(cue, /adjusts? in the pocket/);
+    assert.ok(!/escap|dodg|pressure/i.test(cue), cue);
+    assert.match(M.F.escapeCue(way).title, /escape/);
     assert.match(card, { keys: /Tap.*Hold/, stick: /Short drag.*Longer drag/, pad: /lightly.*firmly/ }[way]);
     sound(M.F.newsCard(way), o, name);
     for (const phase of ["post", "huddle", "line"]) for (const situation of [false, true]) sound(M.pocket.cardFor("tuck", { ...o, phase, situation }, { later: true }), { ...o, phase, situation }, name);

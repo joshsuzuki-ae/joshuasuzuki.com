@@ -18,8 +18,15 @@
 //   carry    { vx, vy, speed }: the pace his feet still carry, which fades
 //            after he lets go, for the cost of a throw on the run
 //   broke    when he left his designed drop for his own feet, or null
-//   ride     while a step only shifts the drop he is still taking, or null:
-//            `g` the drop as designed, `ox, oy` and `vx, vy` the step over it
+//   abandoned  { t, short }: he gave up his designed drop before it was
+//            done. `t` is when he broke out of it and `short` how many
+//            yards short of the drop's depth he was then (0 or more). Null
+//            while he takes the drop and when he finished it. It is set as
+//            he breaks out, so that a sack or a throw finds it, and is null
+//            again if he lets go soon and takes the drop up again
+//   ride     while the drop carries him, or null: `g` the drop's own path,
+//            `ox, oy` and `vx, vy` the step over it. `lag` is how far he
+//            still is off that path after a brief breakout
 //   home     { x, y }: where the drop alone would have him. How far his own
 //            steering has taken him is the distance from here
 //   own      { vx, vy }: the part of his velocity that is his own steering
@@ -39,11 +46,22 @@ export const FREE = {
   afterFake: 0, // added to the end of a play fake
   afterMesh: 0, // added to the end of an RPO mesh
   pullFrom: 0.25, // steering held in an RPO's mesh from here pulls the ball
-  // A step during the drop shifts the drop and lets it finish. He breaks
-  // out of it once his effort reaches `rideBreak` or he has shifted it
-  // `rideMax` yards.
+  // A step during the drop shifts the drop and lets it finish, by at most
+  // `rideMax` yards sideways or back and `rideUp` forward. He breaks out of
+  // it once his effort reaches `rideBreak`.
   rideBreak: 0.5,
-  rideMax: 1.5,
+  rideMax: 1.0,
+  rideUp: 0.6,
+  // A breakout let go within `brief` seconds (all such together, a key's
+  // build-up included) takes the drop up again, if he is still in the
+  // pocket and hasn't pressed on to within `briefNear` yards of the line.
+  // He catches up with it at up to `regain` yd/s, `regainAccel` yd/s per
+  // second, for `regainFor` seconds at most.
+  brief: 0.3,
+  briefNear: 0.6,
+  regain: 7,
+  regainAccel: 16,
+  regainFor: 2,
   // Speeds, as shares of attrs.speed (8.0).
   pace: 0.93, // behind the line, ball up
   run: 1, // as a runner: tucked or across the line
@@ -80,6 +98,9 @@ export const FREE = {
   commitMax: 1.5, // the furthest back (s) a commitment is dated
   commitGap: 0.45, // seconds without gaining ground that end a move
   commitBack: 0.8, // yards given back that end one
+  commitPause: 0.2, // seconds let go after which steps before a run are apart from it
+  commitLead: 0.4, // most seconds of stepping that lead into a run
+  commitHot: 1.4, // steps begun with the rush this close (s) always lead into it
   commitNear: 0.25, // the rush counts this long (s) either side of it
   // Carry.
   carryHold: 0.2, // seconds it holds after he lets go or eases off
@@ -172,6 +193,7 @@ export function startFree(state) {
     carry: { vx: 0, vy: 0, speed: 0 },
     go: null,
     broke: state.qbSet && !(boot && rolling(state)) ? state.t : null,
+    abandoned: null,
     ride: null,
     home: { x: qb.x, y: qb.y },
     own: { vx: 0, vy: 0 },
@@ -200,6 +222,10 @@ export function startFree(state) {
       coast: false, // what pace he has is the drop's
       fresh: false, // just out of the drop
       rode: null, // when the press that took him out of the drop began
+      out: false, // whether this breakout may still be given up (defense waits on it)
+      spent: 0, // seconds spent in breakouts from the drop
+      rest: null, // where the drop would have brought him to rest
+      path: null, // the drop going on without him meanwhile
     },
     trail: [{ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) }],
   };
@@ -229,12 +255,39 @@ function naturalSpot(state, g, dt) {
   return { x: h.x, y: h.y };
 }
 
+// One tick of the drop as designed, and of what follows it.
+function design(state, h, t, dt) {
+  if (t - dt < state.drop.setTime) {
+    const a = dropAim(state, t);
+    steer(h, a.x, a.y, dt, { arrive: true });
+  } else if (state.drop.boot && t < state.drop.setTime + 1.8) moveDir(h, state.bootSide, 0.12, 0.4, dt);
+  else brake(h, dt);
+}
+
+// Where the drop would have brought him to rest, its last glide included.
+function restSpot(state, g, dt) {
+  const h = ghostOf(g);
+  let t = state.t;
+  for (; t - dt < state.drop.setTime; t += dt) {
+    design(state, h, t, dt);
+    integrate(h, dt);
+  }
+  if (!state.drop.boot) {
+    for (let i = 0; i < 120 && hypot(h.vx, h.vy) > 0.05; i++) {
+      brake(h, dt);
+      integrate(h, dt);
+    }
+  }
+  return { x: h.x, y: h.y };
+}
+
 const rolling = (state) => !!state.drop.boot && !state.scramble && !state.bootPlanted && state.t < state.drop.setTime + 1.8;
 
 // Whether his designed drop (or a boot's roll) is still carrying him.
 export function freeRiding(state) {
   const f = state.free;
   if (f && f.broke !== null) return false;
+  if (f && f.ride && f.ride.again) return !state.drop.boot || rolling(state);
   return !state.qbSet || rolling(state);
 }
 
@@ -246,7 +299,72 @@ function readInput(mv) {
 
 // Once a boot is rolling, a step with the roll or forward keeps it. A step
 // against the roll or back ends it, as it always has.
-const leavesBoot = (state, k) => !!state.drop.boot && state.qbSet && (k.ux * state.bootSide < -0.3 || k.uy < -0.5);
+const leavesBoot = (state, k) => !!state.drop.boot && state.qbSet && state.t >= state.drop.setTime && (k.ux * state.bootSide < -0.3 || k.uy < -0.5);
+
+// The most a step may still move one way with `room` yards left.
+const roomPace = (v, room, dt) => (v <= 0 ? v : Math.min(v, Math.sqrt(2 * FREE.stepBrake * Math.max(0, room)), Math.max(0, room) / dt));
+
+// Steps shift the drop only so far, least of all forward, and never up
+// into the line or back through the end line.
+function capShift(state, r, dt) {
+  const y = r.g.y + r.oy;
+  r.vx = Math.sign(r.vx) * roomPace(Math.abs(r.vx), FREE.rideMax - r.ox * Math.sign(r.vx), dt);
+  if (r.vy > 0) r.vy = roomPace(r.vy, Math.min(FREE.rideUp - r.oy, state.los - 1.5 - y), dt);
+  else r.vy = -roomPace(-r.vy, Math.min(FREE.rideMax + r.oy, y - (END_LINE_OWN + 0.5)), dt);
+}
+
+// A step laid over the drop never takes him past his top speed.
+function capPace(r, vx, vy, most) {
+  const sp = hypot(vx + r.vx, vy + r.vy);
+  const top = Math.max(most, hypot(vx, vy));
+  if (sp <= top) return;
+  // The largest share of the step that keeps the sum within `top`.
+  const a = r.vx * r.vx + r.vy * r.vy;
+  const b = vx * r.vx + vy * r.vy;
+  const c = vx * vx + vy * vy - top * top;
+  const s = clamp((-b + Math.sqrt(Math.max(0, b * b - a * c))) / a, 0, 1);
+  r.vx *= s;
+  r.vy *= s;
+}
+
+// One tick of catching up with the drop after a brief breakout. `lag` is
+// how far off the drop's path he is and how fast that changes. `g` has
+// taken its velocity for this tick.
+function regain(state, r, dt) {
+  const g = r.g;
+  const l = r.lag;
+  const d = hypot(l.x, l.y);
+  const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.7 * d), d / dt);
+  let wx = g.vx - (d > 1e-6 ? (l.x / d) * close : 0);
+  let wy = g.vy - (d > 1e-6 ? (l.y / d) * close : 0);
+  const w = hypot(wx, wy);
+  const top = Math.max(FREE.regain, hypot(g.vx, g.vy));
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+  }
+  let vx = g.vx + l.vx;
+  let vy = g.vy + l.vy;
+  const ex = wx - vx;
+  const ey = wy - vy;
+  const e = hypot(ex, ey);
+  const sp = hypot(vx, vy);
+  const turns = sp > 0.5 && (vx * wx + vy * wy < 0.7 * sp * hypot(wx, wy) || w < sp);
+  const most = (turns ? FREE.brake : FREE.regainAccel) * dt;
+  const k = e > most ? most / e : 1;
+  vx += ex * k;
+  vy += ey * k;
+  l.vx = vx - g.vx;
+  l.vy = vy - g.vy;
+  l.x += l.vx * dt;
+  l.y += l.vy * dt;
+  slow(l.was, FREE.brake, dt);
+  if ((hypot(l.x, l.y) < 0.08 && hypot(l.vx, l.vy) < 0.8) || state.t > l.until) {
+    r.ox += l.x;
+    r.oy += l.y;
+    r.lag = null;
+  }
+}
 
 // One tick of a step laid over the drop. `mv` is the input or null.
 // Returns false when he breaks out of the drop instead.
@@ -264,7 +382,7 @@ export function freeRide(state, mv, dt) {
   let on = !!mv;
   if (mv) {
     // While riding, the trail holds the step alone.
-    if (k.gap > 0) f.trail = [{ t: state.t, x: r.ox, y: r.oy, r: rushNow(state) }];
+    if (k.gap > 0) f.trail = [mark(state, f, r.ox, r.oy, 1)];
     press(f, mv, dt);
   } else if (tapping(state, k)) {
     k.tap += dt;
@@ -272,7 +390,7 @@ export function freeRide(state, mv, dt) {
   }
   if (on) {
     const e = buildUp(state, f, hypot(own.vx, own.vy), dt);
-    if (mv && (e >= FREE.rideBreak || hypot(r.ox, r.oy) > FREE.rideMax || leavesBoot(state, k))) {
+    if (mv && (e >= FREE.rideBreak || leavesBoot(state, k))) {
       f.held -= dt;
       k.tap -= dt;
       k.clock -= dt;
@@ -290,17 +408,34 @@ export function freeRide(state, mv, dt) {
   r.vx = own.vx;
   r.vy = own.vy;
   // The drop as designed.
-  if (!state.qbSet) {
+  const was = r.lag ? { vx: g.vx + r.lag.vx, vy: g.vy + r.lag.vy } : null;
+  if (r.again) design(state, g, state.t, dt);
+  else if (!state.qbSet) {
     const a = dropAim(state, state.t);
     steer(g, a.x, a.y, dt, { arrive: true });
   } else moveDir(g, state.bootSide, 0.12, 0.4, dt);
-  // A step never takes him up into the line or back through the end line.
-  if (r.vy > 0 && g.y + r.oy > state.los - 1.5) r.vy = 0;
-  if (r.vy < 0 && g.y + r.oy + r.vy * dt < END_LINE_OWN + 0.5) r.vy = 0;
+  let lx = 0;
+  let ly = 0;
+  let lvx = 0;
+  let lvy = 0;
+  if (was) {
+    r.lag.vx = was.vx - g.vx;
+    r.lag.vy = was.vy - g.vy;
+    const l = r.lag;
+    regain(state, r, dt);
+    if (r.lag) {
+      lx = l.x;
+      ly = l.y;
+      lvx = l.vx;
+      lvy = l.vy;
+    }
+  }
+  capShift(state, r, dt);
+  capPace(r, g.vx + lvx, g.vy + lvy, legs * FREE.pace);
   r.ox += r.vx * dt;
   r.oy += r.vy * dt;
-  qb.vx = (g.x + g.vx * dt + r.ox - qb.x) / dt;
-  qb.vy = (g.y + g.vy * dt + r.oy - qb.y) / dt;
+  qb.vx = (g.x + g.vx * dt + r.ox + lx - qb.x) / dt;
+  qb.vy = (g.y + g.vy * dt + r.oy + ly - qb.y) / dt;
   integrate(g, dt);
   f.home.x = g.x;
   f.home.y = g.y;
@@ -344,7 +479,7 @@ function leaveRide(state, f, r, going) {
       s.y += qb.y - r.oy;
     }
   } else f.trail = [];
-  f.trail.push({ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) });
+  f.trail.push(mark(state, f, qb.x, qb.y, going ? 1 : 0));
 }
 
 // Of the drop's momentum he keeps what goes his way.
@@ -359,11 +494,21 @@ function keepAlong(qb, ux, uy) {
 export function freeBreak(state, mv, dt) {
   const f = startFree(state);
   const qb = state.qb;
-  const g = f.ride ? f.ride.g : qb;
+  const k = f.body;
+  const r = f.ride;
+  const g = r ? r.g : qb;
   const spot = state.qbSet && state.setPoint ? state.setPoint : naturalSpot(state, g, dt);
+  if ((r && r.again && (r.lag || !state.drop.boot)) || (!state.qbSet && state.t < state.drop.setTime)) {
+    if (!k.rest) k.rest = restSpot(state, g, dt);
+    f.abandoned = { t: state.t, short: Math.max(0, qb.y - k.rest.y) };
+    // Only his own steering may be taken back. What a key took to build
+    // up counts toward how long he has been at it.
+    k.out = !!mv.manual;
+    k.path = k.out ? ghostOf(g) : null;
+    if (k.out && r && !k.named) k.spent += Math.max(0, k.clock - FREE.dwell);
+  }
   const { ux, uy } = readInput(mv);
   keepAlong(qb, ux, uy);
-  const r = f.ride;
   if (r) {
     const own = Math.max(0, r.vx * ux + r.vy * uy);
     if (hypot(qb.vx, qb.vy) < own) {
@@ -378,6 +523,67 @@ export function freeBreak(state, mv, dt) {
   f.body.fresh = true;
   leaveRide(state, f, r, true);
   return { x: spot.x, y: spot.y };
+}
+
+// Each tick after a breakout from the drop, before he moves. `mv` is his
+// steering or null. Returns true when a brief breakout has been let go and
+// the drop carries him again.
+export function freeResume(state, mv, dt) {
+  const f = state.free;
+  const k = f.body;
+  if (!k.out) return false;
+  const qb = state.qb;
+  const input = state.moveInput;
+  const helped = (input && !input.manual && (input.x || input.y)) || state.hitchUntil > state.t || k.assist;
+  if (state.scramble || isRunner(state) || helped || state.throwQueue || k.spent >= FREE.brief - 1e-6) {
+    k.out = false;
+    k.path = null;
+    return false;
+  }
+  // The drop has gone on without him.
+  design(state, k.path, state.t - dt, dt);
+  integrate(k.path, dt);
+  if (mv && readInput(mv).pace >= FREE.rideBreak) {
+    k.spent += dt;
+    // Pressed on up into the line, he has committed.
+    if (qb.vy > 0 && state.los - qb.y < FREE.briefNear) k.spent = Math.max(k.spent, FREE.brief);
+    if (k.spent >= FREE.brief - 1e-6) {
+      k.out = false;
+      k.path = null;
+    }
+    return false;
+  }
+  const g = k.path;
+  k.out = false;
+  k.path = null;
+  f.abandoned = null;
+  f.broke = null;
+  // Of the ground he took he keeps what a step could have, sideways or
+  // back. A boot goes back onto its own path.
+  const glide = hypot(qb.vx, qb.vy) / (2 * FREE.brake);
+  const dx = qb.x - g.x;
+  const dy = qb.y - g.y;
+  const most = state.drop.boot ? 0 : FREE.rideMax;
+  const ox = clamp(dx + qb.vx * glide, -most, most);
+  const oy = clamp(dy, -most, 0);
+  const lag = { x: dx - ox, y: dy - oy, vx: qb.vx - g.vx, vy: qb.vy - g.vy, was: { vx: qb.vx, vy: qb.vy }, until: state.t + FREE.regainFor };
+  const d = hypot(lag.x, lag.y);
+  if (d > 0.1) {
+    // He plants and pushes off back to the drop, as he did leaving it.
+    const ux = -lag.x / d;
+    const uy = -lag.y / d;
+    const along = Math.max(qb.vx * ux + qb.vy * uy, Math.min(FREE.push, d * 6));
+    lag.vx = ux * along - g.vx;
+    lag.vy = uy * along - g.vy;
+  }
+  f.ride = { g, ox, oy, vx: 0, vy: 0, again: true, lag };
+  f.trail = [mark(state, f, ox, oy, 1)];
+  k.rode = null;
+  k.fresh = false;
+  k.coast = false;
+  k.cut = 0;
+  k.tap = 0;
+  return true;
 }
 
 // ------------------------------------------------------------ the body
@@ -686,30 +892,16 @@ export function freeBrake(state, dt) {
   if (f.go && k.gap > FREE.commitGap) f.go = null;
 }
 
-// Stop at once on a plant: no tap is carried on.
+// Stop at once on a plant out of the drop: no tap is carried on.
 export function freePlant(state) {
   const f = state.free;
   f.body.tap = 0;
   f.body.fresh = false;
   f.body.gap = Math.max(f.body.gap, 1);
   f.body.built = 0;
-  if (f.ride) {
-    f.ride = null;
-    f.broke = state.t;
-    f.body.coast = true;
-    f.trail = [{ t: state.t, x: state.qb.x, y: state.qb.y, r: rushNow(state) }];
-  }
 }
 
 // ------------------------------------------------------------ off schedule
-
-// Whether he is on the ground his boot was designed to cover.
-export function onBootPath(state) {
-  const f = state.free;
-  if (!f || !f.boot) return false;
-  const out = (state.qb.x - state.ballX) * f.boot.side;
-  return out > -FREE.box && out <= FREE.bootWide && f.boot.y - state.qb.y <= FREE.bootDeep;
-}
 
 // The way out of the pocket he has taken, [x, y], or null inside it.
 function wayOut(state, f) {
@@ -726,13 +918,44 @@ function wayOut(state, f) {
   return set && set.y - qb.y > FREE.deep ? [0, -1] : null;
 }
 
+// A point on his trail. `m`: 0 let go, 1 stepping, 2 running.
+function mark(state, f, x, y, m) {
+  const k = f.body;
+  if (m === undefined) {
+    if (k.gap > 0) m = 0;
+    else m = Math.min(k.pace, k.built) >= FREE.rideBreak || k.assist || isRunner(state) ? 2 : 1;
+  }
+  return { t: state.t, x, y, r: rushNow(state), m };
+}
+
+// Footwork before a run out is a move of its own when he paused after it
+// or stepped for longer than a run takes to build.
+function runFrom(tr, from) {
+  let i = from;
+  while (i < tr.length && tr[i].m !== 2) i++;
+  if (i === tr.length) return from;
+  let j = i;
+  let idle = 0;
+  for (let n = i - 1; n >= from; n--) {
+    if (tr[i].t - tr[n].t > FREE.commitLead + 1e-6) return j;
+    if (tr[n].m) {
+      j = n;
+      idle = 0;
+    } else {
+      idle += tr[n + 1].t - tr[n].t;
+      if (idle >= FREE.commitPause - 1e-6) return j;
+    }
+  }
+  return from;
+}
+
 // When he committed to going out along (ax, ay), and the rush then: the
 // start of the last unbroken gain of ground that way. Short gaps between
 // taps and small wiggles don't break it; turning back or waiting does.
 export function freeCommit(state, ax, ay) {
   const f = state.free;
   const qb = state.qb;
-  const now = { t: state.t, x: qb.x, y: qb.y, r: rushNow(state) };
+  const now = mark(state, f, qb.x, qb.y);
   const tr = f.trail.filter((s) => s.t < now.t && s.t >= now.t - FREE.commitMax - 1e-6);
   tr.push(now);
   const along = (s) => s.x * ax + s.y * ay;
@@ -770,14 +993,26 @@ export function freeCommit(state, ax, ay) {
     }
   }
   if (!going) from = tr.length - 1;
-  const s0 = tr[from];
-  // Out of the drop, the rush counts until he has broken from it.
-  const until = (f.body.rode === s0.t ? Math.max(s0.t, f.broke) : s0.t) + FREE.commitNear + 1e-6;
-  const near = (t) => t >= s0.t - FREE.commitNear - 1e-6 && t <= until;
-  let r = s0.r;
-  for (const s of f.trail) if (near(s.t) && s.r.ttc < r.ttc) r = s.r;
-  if (near(now.t) && now.r.ttc < r.ttc) r = now.r;
-  return { t: s0.t, pressure: r.pressure, ttc: r.ttc, rusherId: r.rusherId };
+  const rushAt = (s0) => {
+    // Out of the drop, the rush counts until he has broken from it.
+    const until = (f.body.rode === s0.t ? Math.max(s0.t, f.broke) : s0.t) + FREE.commitNear + 1e-6;
+    const near = (t) => t >= s0.t - FREE.commitNear - 1e-6 && t <= until;
+    let r = s0.r;
+    for (const s of f.trail) if (near(s.t) && s.r.ttc < r.ttc) r = s.r;
+    if (near(now.t) && now.r.ttc < r.ttc) r = now.r;
+    return r;
+  };
+  let r = rushAt(tr[from]);
+  // Steps taken in a clean pocket aren't the escape. Steps taken under
+  // pressure, a hesitation among them, are.
+  if (r.pressure === "clean" && !(r.ttc < FREE.commitHot)) {
+    const cut = runFrom(tr, from);
+    if (cut !== from) {
+      from = cut;
+      r = rushAt(tr[from]);
+    }
+  }
+  return { t: tr[from].t, pressure: r.pressure, ttc: r.ttc, rusherId: r.rusherId };
 }
 
 // Record leaving. (ax, ay) is the way out; without it, the way he is going.
@@ -841,8 +1076,9 @@ export function freeTrack(state, mv, dt) {
   const k = f.body;
   const qb = state.qb;
   // Only his own pace counts, not the drop's.
-  const vx = f.ride ? f.ride.vx : k.coast ? 0 : qb.vx;
-  const vy = f.ride ? f.ride.vy : k.coast ? 0 : qb.vy;
+  const was = f.ride && f.ride.lag && f.ride.lag.was;
+  const vx = f.ride ? f.ride.vx + (was ? was.vx : 0) : k.coast ? 0 : qb.vx;
+  const vy = f.ride ? f.ride.vy + (was ? was.vy : 0) : k.coast ? 0 : qb.vy;
   const sp = hypot(vx, vy);
   f.own.vx = vx;
   f.own.vy = vy;
@@ -853,11 +1089,11 @@ export function freeTrack(state, mv, dt) {
   if (state.scramble || state.phase !== "live") return 0;
   const last = f.trail[f.trail.length - 1];
   if (f.ride) {
-    if (k.gap === 0 && last && state.t - last.t >= TRAIL_DT - 1e-6) f.trail.push({ t: state.t, x: f.ride.ox, y: f.ride.oy, r: rushNow(state) });
+    if (k.gap === 0 && last && state.t - last.t >= TRAIL_DT - 1e-6) f.trail.push(mark(state, f, f.ride.ox, f.ride.oy, 1));
     return 0;
   }
   if (!last || state.t - last.t >= TRAIL_DT - 1e-6) {
-    f.trail.push({ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) });
+    f.trail.push(mark(state, f, qb.x, qb.y));
     while (f.trail.length > 2 && f.trail[0].t < state.t - FREE.commitMax - FREE.commitNear - 0.1) f.trail.shift();
   }
   // An assisted escape or run takes the play off schedule as it always did,
