@@ -72,13 +72,16 @@ function flaws(j, beat) {
 //                            `kind`, `t0`, `t1`, `aspect` and `of`, the beat.
 //   cands(list, beat, kinds, home)   the candidates to try
 //   lean(shot, beat, tape)   added to a candidate's score
+//   fitWith(f)               tells it how shots will be fitted. f(shot,
+//                            beat, tape, A) gives (u, basis) => the open
+//                            area, having filled `basis` for second u.
 export function stageFor(world, s) {
   const st = world && world.parts && world.parts.stadium;
   if (!st || typeof st.venue !== "string" || !st.venue) return null;
   let V, L;
   try { V = backdropOf(st); L = lightOf(world); } catch { return null; }
   const C = world.staging && world.staging.clear, clear = C && typeof C.floorAt === "function" ? C : null;
-  let tape = null, A = null, prev = null, last = null, line = 0, shown = 0;
+  let tape = null, A = null, fitted = null, prev = null, last = null, line = 0, shown = 0;
   const plans = new Map(), o = {}, e = {}, b = {};
 
   const passing = () => A && A.relT !== null && A.kind !== "away";
@@ -221,7 +224,30 @@ export function stageFor(world, s) {
     return sum / n;
   }
 
+  // Whether the shot, as it will be fitted to the screen, holds the passer
+  // up to the throw and the ball from then on. A close shot on the passer
+  // lets the ball go just before it cuts.
+  function holdsThrow(shot, beat) {
+    const view = fitted ? fitted(shot, beat, tape, A) : null;
+    const aspect = beat.aspect || 16 / 9, end = Math.min(beat.t1, shot.t0 + shot.dur, A.keyT);
+    const from = Math.max(beat.t0, A.relT - 1), to = beat.type === "wide" ? end : Math.min(end, A.relT + 0.05);
+    const n = Math.max(1, Math.ceil((to - from) * 30));
+    const seen = (t) => {
+      const u = t - shot.t0;
+      let area;
+      if (view) area = view(u, b); else basis(shot.poseAt(u, e), aspect, b);
+      if (t <= A.relT) { const q = tape.P(A.qb, t); if (!pointIn(b, q.x, q.y, 1.1, area)) return false; }
+      if (t >= A.relT) { const q = tape.B(t); if (!pointIn(b, q.x, q.y, q.z, area)) return false; }
+      return true;
+    };
+    if (A.relT >= from && A.relT <= to && !seen(A.relT)) return false;
+    for (let i = 0; i <= n; i++) if (!seen(lerp(from, to, i / n))) return false;
+    return true;
+  }
+
   const hooks = {
+    fitWith(f) { fitted = f; },
+
     home(h, tp, a) {
       tape = tp; A = a;
       // With no sun to keep behind the lens, open from across the signature.
@@ -312,8 +338,11 @@ export function stageFor(world, s) {
             + Math.max(0, j.held - Math.max(0.3, r.held)) * 3 + Math.max(0, j.covered - Math.max(0.2, r.covered)) * 2
             + Math.max(0, Math.log(Math.min(r.size, want * 1.1) / Math.max(0.02, j.size)) - 0.12) * 3 + Math.max(0, j.crowd - 0.3)
           : flaw;
-        // A lens opened all the way may not hold the ball once fitted.
-        if (beat.ball && passing() && beat.t1 > A.relT + 0.25 && (widest > 62 || shot.poseAt(dur, e).fov > 62)) return -1;
+        // Never a shot that loses the throw, however poor the others are.
+        if (passing() && beat.t0 <= A.relT && beat.t1 > A.relT && !holdsThrow(shot, beat)) return -20;
+        // A lens opened all the way may not hold the ball once fitted,
+        // even when a wide shot cuts just after the throw.
+        if (beat.ball && passing() && beat.t1 > A.relT && (beat.type === "wide" || beat.t1 > A.relT + 0.25) && (widest > 62 || shot.poseAt(dur, e).fov > 62)) return -1;
         const clean = 1 - smooth((worse - 0.1) / 0.5);
         let top = 0;
         for (const k in beat.prefer) top = Math.max(top, beat.prefer[k]);
@@ -339,5 +368,5 @@ export function stageFor(world, s) {
   };
   // A beat or shot these hooks cannot read is filmed as it would be anywhere.
   const safe = (f, none) => (...a) => { try { return f(...a); } catch { return none; } };
-  return { home: hooks.home, cands: safe(hooks.cands, null), shot: safe(hooks.shot, null), lean: safe(hooks.lean, 0) };
+  return { fitWith: hooks.fitWith, home: hooks.home, cands: safe(hooks.cands, null), shot: safe(hooks.shot, null), lean: safe(hooks.lean, 0) };
 }

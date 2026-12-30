@@ -21,7 +21,7 @@ import { forwardEdit, candidates, lean, CROWD } from "./fp-edit.js";
 import { afterOptions, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
 import { stageFor } from "./venue.js";
 import { operate, samples, bodyOf, steadyLens } from "./fp-edit-frame.js";
-import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, blur, postBlocks } from "./geom.js";
+import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, basis, blur, postBlocks } from "./geom.js";
 
 const HZ = 60, FIT = 15;
 export const SHORTEST = 45; // frames of tape
@@ -237,6 +237,28 @@ function fit(S, tape, A, baked, sh) {
   };
 }
 
+// How a candidate will look once fitted to `sh`, for the venue to judge.
+function preview(shot, beat, tape, A, baked, sh) {
+  const last = !!beat.last, tail = last ? beat.tail || 0 : 0, c = {}, pose = {};
+  const was = shot.of;
+  shot.of = beat;
+  let at;
+  try {
+    const clock = last ? endClock(shot, { calm: !!sh.calm, tail, tape, A }) : null;
+    at = fit({ shot, last, tail, clock }, tape, A, baked, sh);
+  } finally { if (was === undefined) delete shot.of; else shot.of = was; }
+  const a = openArea(sh), mx = 0.02 * (a.right - a.left), my = 0.02 * (a.bottom - a.top);
+  const area = { left: a.left + mx, right: a.right - mx, top: a.top + my, bottom: a.bottom - my };
+  return (u, b) => {
+    at(u, c);
+    const cp = Math.cos(c.pitch);
+    pose.x = c.x; pose.y = c.y; pose.z = c.z; pose.fov = c.fov;
+    pose.lx = c.x + Math.cos(c.yaw) * cp; pose.ly = c.y + Math.sin(c.yaw) * cp; pose.lz = c.z + Math.sin(c.pitch);
+    basis(pose, sh.aspect, b);
+    return area;
+  };
+}
+
 // What holds for the whole of a shot.
 function traits(shot, tape) {
   const e = {}, c = {}, hide = new Set();
@@ -309,6 +331,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     baked = shotAspect(sh);
     const st = (world && world.staging) || { sun: null, clear: null };
     const stage = stageFor(world, s);
+    if (stage && stage.fitWith) { const own = { ...sh, calm }; stage.fitWith((shot, beat, tp, a) => preview(shot, beat, tp, a, baked, own)); }
     const r = yield* job(s, frames, {
       sun: st.sun ?? null, clear: (stage && stage.clear) || st.clear || null, stage, aspect: baked, aftermath: false, ...afterOptions(world, s, frames, { calm }), steady: calm, recent,
       whistle: true, edit: ended(forwardEdit({ calm, aspect: baked }), { calm }), cands: candidates,

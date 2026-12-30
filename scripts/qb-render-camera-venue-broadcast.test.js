@@ -6,7 +6,7 @@ import { DT, KEYS, PLAYS_OF, SHAPES, WORLD, played, build, shotAt, inside } from
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import * as venue from "../qb/gfx/camera/venue.js";
 import { backdropOf, lightOf, look, glare, worth } from "../qb/gfx/camera/venue-backdrop.js";
-import { createReplay, SHOTS } from "../qb/gfx/camera/replay.js";
+import { createReplay, replayJob, SHOTS } from "../qb/gfx/camera/replay.js";
 import { forwardEdit, candidates, lean } from "../qb/gfx/camera/fp-edit.js";
 import { MID_X, tanHalf } from "../qb/gfx/camera/geom.js";
 
@@ -99,13 +99,51 @@ test("in every venue the play stays in view and on one side of the line", () => 
       const id = s.beat === "wide" && play.thrown && t < play.release ? play.qb : play.of(s.subject);
       assert.ok(inside(c, sh, play.px(id, i), play.py(id, i), 0.3, 0.03), `${kind} feet at ${t}`);
       assert.ok(inside(c, sh, play.px(id, i), play.py(id, i), 1.8, 0.03), `${kind} head at ${t}`);
-      if (s.beat === "wide" && t > play.release + 0.25 && t < play.arrive) {
+      if (s.beat === "wide" && t >= play.release && t < play.arrive) {
         const b = play.ball(t);
         assert.ok(inside(c, sh, b.x, b.y, b.z, 0.03), `${kind} ball at ${t}`);
       }
     }
   });
   assert.ok(placed >= 3, `only ${placed} placed`);
+});
+
+test("a quick throw stays in view when the opening cuts just after it", () => {
+  const P = played("2027-02-01", "mccarthy", "best");
+  const fresh = { job: (s, frames, o) => replayJob(s, frames, { ...o, recent: [] }) };
+  const cases = [...KINDS.map((k) => [k, SHAPES[2]]), ["open", SHAPES[0]], ["mast", SHAPES[0]], ["open", SHAPES[3]], ["mast", SHAPES[3]]];
+  for (const [kind, sh] of cases) {
+    const d = build(P, sh, fresh, worldOf(kind)), { shots, play: A, tape } = d.built;
+    const s = shots.find((x) => x.t0 <= A.relT && x.t1 > A.relT);
+    assert.equal(s.beat, "wide");
+    assert.ok(s.t1 - A.relT <= 0.25);
+    const times = [A.relT];
+    for (let t = Math.max(s.t0, A.relT - 1); t < s.t1 - 1e-6; t += DT) times.push(t);
+    for (const t of times) {
+      const c = d.at(t - DT, sh, 0, true, {}), where = `${kind} ${sh.aspect.toFixed(2)} at ${t.toFixed(2)}`;
+      if (t <= A.relT) {
+        const q = tape.P(A.qb, t);
+        assert.ok(inside(c, sh, q.x, q.y, 1.1, 0), `passer in ${where}`);
+      }
+      if (t >= A.relT) {
+        const b = tape.B(t);
+        assert.ok(inside(c, sh, b.x, b.y, b.z, 0), `ball in ${where}`);
+      }
+    }
+  }
+});
+
+test("a camera placed for the venue is dropped when its fitted view loses the throw", () => {
+  const P = played("2027-01-03", "mccarthy", "best"), sh = SHAPES[0];
+  // A fitted view that holds everything, then one that holds nothing.
+  const opening = (area) => {
+    const stage = stageFor(worldOf("open"), P.s);
+    stage.fitWith(() => () => area);
+    const job = (s, frames, o) => replayJob(s, frames, { ...o, stage, recent: [] });
+    return build(P, sh, { job }, worldOf("open")).built.shots[0];
+  };
+  assert.ok(own(opening({ left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity })));
+  assert.ok(!own(opening({ left: 0, right: 0, top: 0, bottom: 0 })));
 });
 
 test("the same moment gives the same picture however it is reached", () => {
