@@ -275,10 +275,6 @@ function answerHint(state, view) {
   return p ? `${p.label} on the ${routeWord(state, a)}` : null;
 }
 
-// The same cost on a catch a flag took back. The flag stops the clock, so
-// the words speak of the throw he chose.
-export const calledBackClockWhy = (clk) => `Chose a throw in bounds with ${clk} left, one that would have run the clock out.`;
-
 // Adjust a finished play's grade on the exact same -2..+2 half-point ladder
 // when `state.clockCtx` makes the decision clock-wrong (or rescues a smart
 // clock-saving throwaway). Never inspects whether the throw was caught.
@@ -340,9 +336,6 @@ export function applyClockDecision(state, play, ctx, out) {
   }
 
   if (ctx.kind === "throw") {
-    // A catch a flag took back (screen-rules.js) is graded as the play ran.
-    // The clock's cost stands; what that catch did to the clock doesn't.
-    const calledBack = !!state.throwInfo && !!state.throwInfo.screen && state.throwInfo.screen.outcome === "accepted";
     const rd = ctx.oracleRead;
     let fault = rd && view && view.clockFault ? view.clockFault(rd) : null;
     let info = rd && view && view.clockInfo ? view.clockInfo(rd) : null;
@@ -358,7 +351,6 @@ export function applyClockDecision(state, play, ctx, out) {
 
     if (fault === "killsClock") {
       const clk = clockText(series.clock);
-      if (calledBack) return out(Math.min(play.value, -1), calledBackClockWhy(clk));
       const alt = hint
         ? ` ${hint} keeps the clock alive.`
         : series.down >= 4
@@ -391,7 +383,7 @@ export function applyClockDecision(state, play, ctx, out) {
     // Grade stays on the decision; the note still tells how the play ended on
     // the clock so no snap that runs the clock out reads as a clean clock play.
     const res = state.result;
-    if (res && res.kind === "complete" && !res.td && !calledBack) {
+    if (res && res.kind === "complete" && !res.td) {
       const clk = clockText(series.clock);
       if (regime.mode === "hurry") {
         if (!res.oob) {

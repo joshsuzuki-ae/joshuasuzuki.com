@@ -4,7 +4,7 @@ import { AT_LINE } from "./call-flow.js";
 import { createRng } from "../sim/rng.js";
 import { buildScenario, createGame, recordSnap } from "../sim/game.js";
 import { passerRating } from "../sim/grading.js";
-import { SCREEN_WORDS } from "../sim/screen-rules.js";
+import { screenFeedback } from "../sim/screen-rules.js";
 import {
   PLAY_CLOCK,
   SPIKE_SET_TIME,
@@ -111,15 +111,14 @@ export const FOUL_WORDS = {
   expiredNote: (quarter) => `Offensive pass interference: the ${quarter === 2 ? "half" : "game"} is over.`,
   expiredAccepted: (quarter) => `Flag: offensive pass interference. The catch doesn't count and the ${quarter === 2 ? "half" : "game"} is over.`,
 };
-const foulCost = (r) => Math.round(Math.abs(r.yards || 0));
-
-function rewordFoul(entry, r, note, swap = {}) {
+// Swaps the result's line and the grade's note on what the officials did.
+function rewordFoul(entry, s, r, note, said) {
   r.note = note;
   if (!entry) return;
   if (entry.result) entry.result.note = note;
-  if (entry.grade && Array.isArray(entry.grade.notes)) {
-    entry.grade.notes = entry.grade.notes.map((n) => (n in swap ? swap[n] : n)).filter(Boolean);
-  }
+  if (!entry.grade || !Array.isArray(entry.grade.notes) || !s.throwInfo) return;
+  const [was] = screenFeedback(s, s.throwInfo.screen, r);
+  if (was) entry.grade.notes = entry.grade.notes.map((n) => (n === was ? said : n));
 }
 
 function runoffPreview(series, burn) {
@@ -474,12 +473,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       }
       if (s.result && s.result.kind === "penalty") {
         if (entry) entry.twoPt.penalty = true;
-        const was = s.result.calledBack || {};
-        rewordFoul(entry, s.result, FOUL_WORDS.tryNote, {
-          [SCREEN_WORDS.accepted(foulCost(s.result))]: FOUL_WORDS.tryAccepted,
-          [SCREEN_WORDS.calledBackTd]: null,
-          [SCREEN_WORDS.calledBack(Math.round(was.yards || 0))]: null,
-        });
+        rewordFoul(entry, s, s.result, FOUL_WORDS.tryNote, FOUL_WORDS.tryAccepted);
       }
       ui.banner(good ? "2-Pt GOOD!" : "2-Pt Failed", good ? "good" : "bad");
       ui.bark(res ? res.note : "Two-point try complete.");
@@ -498,10 +492,11 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const playTime = playDuration(snapT ?? PLAY_TIME.pass);
     // After an interception the opponent takes over where the return ended.
     const spot = r.kind === "int" && Number.isFinite(r.returnTo) ? { spotY: r.returnTo, touchback: r.returnTo >= GOAL_OPP } : null;
-    const playEntry = applyPlay(series, { ...r, ...spot, oob }, { oob, playTime, endX });
+    // (A drill keeps the ball where it started, so its picked snaps play out alike.)
+    const playEntry = applyPlay(series, { ...r, ...spot, oob }, { oob, playTime, endX: game.practice ? series.ballX : endX });
     if (playEntry && playEntry.penalty) {
       if (entry) entry.firstDown = false;
-      if (series.over) rewordFoul(entry, r, FOUL_WORDS.expiredNote(series.quarter), { [SCREEN_WORDS.accepted(foulCost(r))]: FOUL_WORDS.expiredAccepted(series.quarter) });
+      if (series.over) rewordFoul(entry, s, r, FOUL_WORDS.expiredNote(series.quarter), FOUL_WORDS.expiredAccepted(series.quarter));
     }
     if (playEntry && playEntry.td && !r.td) {
       r.td = true;

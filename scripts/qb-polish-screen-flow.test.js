@@ -7,11 +7,10 @@ import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow, scoreGoalLine } from "../qb/js/app/snap-flow.js";
 import { createSituationsController, FOUL_WORDS } from "../qb/js/app/situations-flow.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
-import { newSeries, applyPlay, applyTry, playDuration, PLAY_CLOCK, clockText } from "../qb/js/sim/series.js";
-import { SITUATIONS, startSituation, advancePossession, clockContextOf } from "../qb/js/sim/situations.js";
-import { applyClockDecision, calledBackClockWhy } from "../qb/js/sim/clock-grade.js";
-import { FOUL, SCREEN_WORDS, enforceScreen, foulYards } from "../qb/js/sim/screen-rules.js";
-import { createGame, snapSetup, startSnap } from "../qb/js/sim/game.js";
+import { newSeries, applyPlay, applyTry, playDuration, PLAY_CLOCK } from "../qb/js/sim/series.js";
+import { SITUATIONS, startSituation, advancePossession } from "../qb/js/sim/situations.js";
+import { FOUL, SCREEN_WORDS, enforceScreen, foulYards, screenFeedback } from "../qb/js/sim/screen-rules.js";
+import { createGame, recordSnap, snapSetup, startSnap } from "../qb/js/sim/game.js";
 import { command, step } from "../qb/js/sim/engine.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
@@ -24,6 +23,7 @@ import { observeSnap } from "../qb/js/comparison/observe.js";
 import { snapshotDaily, applyDailyResume } from "../qb/fp/js/resume.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { SCREENS, PRACTICE_START, defaultSeed, practiceScenario, screenPackage, screenPractice, practiceGuideParams } from "../qb/fp/js/screen-practice.js";
+import { screenSetup, screenSnap, playScreen } from "./qb-sim/screen-snaps.mjs";
 import { ALL, byId } from "../qb/fp/js/situation-words.js";
 
 const OPTIONS = { ...SNAP_OPTIONS, playerEyes: true };
@@ -31,7 +31,10 @@ const KINDS = Object.keys(SCREENS);
 const link = (q) => screenPractice(new URLSearchParams(q));
 const spot = (o = {}) => ({ down: 1, togo: 10, los: PRACTICE_START.los, ballX: PRACTICE_START.ballX, quarter: 1, clock: 900, score: 0, ...o });
 const simGame = { knobs: { ...KNOBS, crowdNoise: 0 }, options: { terminology: "book", snapOptions: OPTIONS } };
-const onTime = (r) => (r.bubble ? 0.5 : r.readyAt + 0.05);
+const onTime = (r) => (r.bubble ? 0.8 : r.readyAt + 0.05);
+// Seconds past `turnAt` each screen is held to draw a flag, and when the
+// quarterback starts backing up to have that time (screen-practice.js).
+const LATE = { bubble: { hold: 1, back: null }, rb: { hold: 0.85, back: 0.5 }, te: { hold: 0.8, back: null } };
 const foul = (los = 50, was = {}) => {
   const n = foulYards(los);
   return { kind: "penalty", why: FOUL, yards: -n, by: "o_Z", catcher: "o_H", note: SCREEN_WORDS.note(n), penalty: { foul: FOUL, yards: n, by: "o_Z", on: "d_RCB", pass: 4, contact: 4, zone: "clear" }, calledBack: { kind: "complete", catcher: "o_H", yards: 8, ...was }, t: 4 };
@@ -280,7 +283,7 @@ test("Situations: words for a foul on a two-point try and as time runs out", asy
   assert.equal(named(a.h, EV.PENALTY)[0].detail.note, FOUL_WORDS.tryNote);
   assert.deepEqual(a.h.log.banners.at(-1), ["2-Pt Failed", "bad"]);
   assert.equal(e.grade.notes[0], FOUL_WORDS.tryAccepted);
-  assert.ok(!e.grade.notes.includes(SCREEN_WORDS.calledBackTd));
+  assert.ok(!e.grade.notes.includes(SCREEN_WORDS.calledBackTd(10)));
 
   for (const quarter of [2, 4]) {
     const b = drillGame({ quarter, clock: 2, us: 10, them: 14 });
@@ -290,6 +293,31 @@ test("Situations: words for a foul on a two-point try and as time runs out", asy
     assert.equal(x.result.note, FOUL_WORDS.expiredNote(quarter));
     assert.equal(x.grade.notes[0], FOUL_WORDS.expiredAccepted(quarter));
   }
+});
+
+test("a flag the engine threw is reworded the same way", () => {
+  const { h, game } = drillGame();
+  let seen = 0;
+  for (let i = 0; i < 40 && seen < 4; i++) {
+    const { sc, setup } = screenSetup(i);
+    const s = playScreen(screenSnap(setup, { calm: true, extra: { throwSeed: 50 + i } }), (x) => x.screen.rules.turnAt + 0.8);
+    if (s.result.kind !== "penalty") continue;
+    seen++;
+    const two = seen % 2 === 0;
+    const series = (game.sitGame.series = newSeries({ quarter: 4, clock: 1, los: s.los, down: 1, togo: Math.min(10, 100 - s.los), us: 14, them: 22, tryChoice: true }));
+    if (two) {
+      applyPlay(series, { kind: "run", yards: 100 - s.los, td: true }, { playTime: 0 });
+      game.pendingTwoPt = true;
+    }
+    h.app.state = s;
+    const entry = recordSnap(game, sc, s);
+    entry.snapMeta = { t: s.t };
+    const rest = entry.grade.notes.slice(1);
+    assert.equal(rest[2], SCREEN_WORDS.rule);
+    h.ctrl.onSnapCompleted(entry);
+    assert.deepEqual(entry.grade.notes, [two ? FOUL_WORDS.tryAccepted : FOUL_WORDS.expiredAccepted(4), ...rest]);
+  }
+  assert.equal(seen, 4);
 });
 
 test("each foul sentence appears only where it holds, over hundreds of snaps", () => {
@@ -309,19 +337,20 @@ test("each foul sentence appears only where it holds, over hundreds of snaps", (
     }
     const at = two ? 98 : los;
     const cost = foulYards(at);
-    const gain = dice.int(1, Math.min(20, 100 - at));
+    const gain = dice.int(0, Math.min(20, 100 - at));
     const td = two || gain === 100 - at;
     const r = foul(at, { yards: gain, td });
-    const back = td ? SCREEN_WORDS.calledBackTd : SCREEN_WORDS.calledBack(gain);
-    const entry = { result: r, snapMeta: { t }, firstDown: false, grade: { label: "Flag", notes: [SCREEN_WORDS.accepted(cost), back, SCREEN_WORDS.coach] } };
-    h.app.state = { result: r, t, phase: "dead" };
+    const call = { zone: "clear", outcome: "accepted", caught: true, catcher: "o_H", by: "o_Z", pass: 4, contact: 4, yards: cost };
+    h.app.state = { result: r, t, phase: "dead", byId: {}, setup: { scramble: true }, throwInfo: { targetId: "o_H", screen: call } };
+    const [said, ...rest] = screenFeedback(h.app.state, call, r);
+    const entry = { result: r, snapMeta: { t }, firstDown: false, grade: { label: "Flag", notes: [said, ...rest] } };
     h.ctrl.onSnapCompleted(entry);
     const over = !two && (quarter === 2 || quarter === 4) && clock <= playDuration(t);
     const want = two
-      ? [FOUL_WORDS.tryNote, [FOUL_WORDS.tryAccepted, SCREEN_WORDS.coach]]
+      ? [FOUL_WORDS.tryNote, [FOUL_WORDS.tryAccepted, ...rest]]
       : over
-        ? [FOUL_WORDS.expiredNote(quarter), [FOUL_WORDS.expiredAccepted(quarter), back, SCREEN_WORDS.coach]]
-        : [SCREEN_WORDS.note(cost), [SCREEN_WORDS.accepted(cost), back, SCREEN_WORDS.coach]];
+        ? [FOUL_WORDS.expiredNote(quarter), [FOUL_WORDS.expiredAccepted(quarter), ...rest]]
+        : [SCREEN_WORDS.note(cost), [said, ...rest]];
     assert.equal(r.note, want[0]);
     assert.deepEqual(entry.grade.notes, want[1]);
     seen.add(r.note);
@@ -329,32 +358,17 @@ test("each foul sentence appears only where it holds, over hundreds of snaps", (
   for (const w of [FOUL_WORDS.tryNote, FOUL_WORDS.expiredNote(2), FOUL_WORDS.expiredNote(4)]) assert.ok(seen.has(w));
 });
 
-test("clock grading keeps its cost on a called-back catch and drops what that catch did", () => {
-  const series = newSeries({ quarter: 4, clock: 12, los: 40, us: 10, them: 14, timeouts: 0 });
-  const out = (value, why) => ({ value, why });
-  const play = { value: 0, why: "Late." };
-  const state = (outcome) => ({ los: 40, t: 6, byId: {}, clockCtx: clockContextOf(series, { goal: { kind: "win" } }), result: { kind: "complete", yards: 5, t: 6 }, throwInfo: { targetId: "o_H", t: 3, ...(outcome ? { screen: { zone: "clear", outcome } } : null) } });
-  const rd = { id: "o_H", air: 0, comp: 0.9, ypa: 5, idealT: 1 };
-  const ctx = (fault) => ({ kind: "throw", oracleRead: rd, view: { answers: [], clockMode: "hurry", clockFault: () => fault, clockInfo: () => ({ oobStops: true }) } });
-  const plain = applyClockDecision(state(null), play, ctx("killsClock"), out);
-  const flagged = applyClockDecision(state("accepted"), play, ctx("killsClock"), out);
-  assert.match(plain.why, /^Tackled in bounds/);
-  assert.equal(flagged.why, calledBackClockWhy("0:12"));
-  assert.equal(flagged.value, plain.value);
-  const dice = createRng("clock");
-  for (let i = 0; i < 200; i++) {
-    const fault = dice.pick(["killsClock", "behindClock", null]);
-    const outcome = dice.pick(["accepted", "declined", "none", null]);
-    const clock = dice.int(1, 60);
-    const st = state(outcome);
-    st.clockCtx = clockContextOf(newSeries({ quarter: 4, clock, los: 40, us: 10, them: 14, timeouts: dice.int(0, 1) }), { goal: { kind: "win" } });
-    const g = applyClockDecision(st, play, ctx(fault), out);
-    assert.equal(g.why === calledBackClockWhy(clockText(clock)), fault === "killsClock" && outcome === "accepted");
-    if (outcome === "accepted") assert.doesNotMatch(g.why, /Tackled|no time for another snap/);
-  }
-  assert.match(applyClockDecision(state(null), play, ctx(null), out).why, /Tackled in bounds/);
-  assert.equal(applyClockDecision(state("accepted"), play, ctx(null), out), play);
-  assert.deepEqual(applyClockDecision(state("none"), play, ctx(null), out), applyClockDecision(state(null), play, ctx(null), out));
+test("a late-game foul keeps the screen reason and the clock's lower grade", async () => {
+  const { h, series } = drillGame({ quarter: 4, clock: 12, us: 10, them: 14, timeouts: 0 });
+  const s = flagIt(playOut(h));
+  s.analysis = keyOfTe();
+  Object.assign(s.throwInfo.screen, { zone: "grey", risk: 0.5 });
+  const entry = await settle(h);
+  assert.equal(entry.grade.why, SCREEN_WORDS.whyGrey);
+  assert.equal(entry.grade.checks.screen.cap, -0.5);
+  assert.equal(entry.grade.play, -1, "the clock cost more than the close call");
+  assert.ok(!series.running);
+  assert.ok(!entry.grade.notes.some((n) => /Tackled in bounds/.test(n)));
 });
 
 // ---------------------------------------------------------------- practice
@@ -385,12 +399,14 @@ function simSnap(sc, an = null) {
   command(s, { type: "look", id: s.reads[0].id });
   return s;
 }
-function simThrow(sc, at, back = null) {
+// `ahead`: eyes straight downfield, as the helmet view starts.
+function simThrow(sc, at, { back = null, ahead = false } = {}) {
   const s = simSnap(sc);
   const R = s.screen.rules;
   let threw = false, moved = false;
   for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
     if (s.phase === "live") {
+      if (ahead && !threw) command(s, { type: "look", x: s.qb.x, y: s.qb.y + 16 });
       if (back !== null && !moved && s.t >= back) moved = command(s, { type: "move", x: 0, y: -1, manual: true });
       if (!threw && s.t >= at(R)) threw = command(s, { type: "throw", id: R.id, throwType: "bullet" });
     }
@@ -422,19 +438,35 @@ test("every practice snap is that screen, from a book and formation that carry i
   assert.deepEqual(turn, [...KINDS, ...KINDS].map((k) => SCREENS[k].concept));
 });
 
-test("on the default seeds the on-time throw usually works and a late one usually draws a flag", () => {
+test("the first snap of the default practice is a bubble that works on time and draws a flag held a second", () => {
+  const sc = practiceScenario("all", defaultSeed("all"), 0, spot(), simGame.knobs);
+  assert.equal(sc.concept, "bubbleScreen");
+  assert.equal(practiceScenario("bubble", defaultSeed("bubble"), 0, spot(), simGame.knobs).seed, sc.seed);
   let good = 0, flags = 0, n = 0;
-  for (const k of KINDS) {
-    for (let i = 0; i < 6; i++) {
-      const sc = practiceScenario(k, defaultSeed(k), i, spot(i % 2 ? { los: 45, down: 2, togo: 6 } : {}), simGame.knobs);
+  for (const ahead of [true, false]) {
+    for (const t of [0.5, 0.65, 0.8, 0.95, 1.1]) {
       n++;
-      if (simThrow(sc, onTime).result.kind === "complete") good++;
-      // (The RB screen's rush gets home as he turns, so the quarterback backs up.)
-      if (simThrow(sc, (r) => r.turnAt + 1, k === "rb" ? 1.3 : null).result.kind === "penalty") flags++;
+      if (simThrow(sc, () => t, { ahead }).result.kind === "complete") good++;
     }
+    for (const d of [0.8, 0.9, 1, 1.1, 1.2]) if (simThrow(sc, (r) => r.turnAt + d, { ahead }).result.kind === "penalty") flags++;
   }
-  assert.ok(good >= n * 0.7, `${good} of ${n} on time`);
-  assert.ok(flags >= n * 0.5, `${flags} of ${n} flagged`);
+  assert.ok(good >= n * 0.8, `${good} of ${n} on time`);
+  assert.ok(flags >= n * 0.7, `${flags} of ${n} flagged`);
+});
+
+test("on the default seeds the on-time throw usually works and a late one usually draws a flag", () => {
+  for (const k of KINDS) {
+    let good = 0, flags = 0, n = 0;
+    for (let i = 0; i < 8; i++) {
+      const sc = practiceScenario(k, defaultSeed(k), i, spot(i % 2 ? { los: 45, down: 3, togo: 6 } : {}), simGame.knobs);
+      const ahead = i % 4 < 2;
+      n++;
+      if (simThrow(sc, onTime, { ahead }).result.kind === "complete") good++;
+      if (simThrow(sc, (r) => r.turnAt + LATE[k].hold, { ahead, back: LATE[k].back }).result.kind === "penalty") flags++;
+    }
+    assert.ok(good >= n * 0.75, `${k}: ${good} of ${n} on time`);
+    assert.ok(flags >= n * 0.6, `${k}: ${flags} of ${n} flagged`);
+  }
 });
 
 test("practice stays in practice across drives and restarts, and saves nothing", async () => {
