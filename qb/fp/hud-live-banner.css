@@ -1,0 +1,413 @@
+/* Banners and the yardage readout. */
+
+/* ------------------------------------------------------------ yardage */
+body.fp .fp-stage .fp-yardage.hud-yd {
+  --yd-c: var(--hud-info);
+  --yd-ink: var(--hud-accent-ink);
+  top: calc(var(--fp-top, 42px) + 8px);
+  bottom: auto;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas: "num num" "tag tag" "bar bar";
+  align-items: stretch;
+  min-width: 124px;
+  overflow: hidden;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r);
+  background: var(--hud-panel);
+  box-shadow: var(--hud-sheen), var(--hud-shadow);
+  transform-origin: 0 0;
+  font-family: var(--hud-display);
+  animation: hud-in-left var(--hud-mid) var(--hud-ease) both;
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[hidden] {
+  display: none;
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd.pop {
+  animation: hud-yd-pop 240ms var(--hud-ease);
+}
+
+@keyframes hud-yd-pop {
+  40% {
+    scale: 1.05;
+  }
+}
+
+body.fp .fp-stage .hud-yd[data-tone="gain"] { --yd-c: var(--hud-info); }
+body.fp .fp-stage .hud-yd[data-tone="first"] { --yd-c: var(--hud-accent); }
+body.fp .fp-stage .hud-yd[data-tone="td"] { --yd-c: var(--hud-accent); }
+body.fp .fp-stage .hud-yd[data-tone="loss"] { --yd-c: var(--hud-bad); --yd-ink: var(--hud-bad-ink); }
+body.fp .fp-stage .hud-yd:is([data-tone="neutral"], [data-tone="miss"]) { --yd-c: var(--hud-text-3); --yd-ink: var(--hud-text); }
+
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-main {
+  grid-area: num;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 9px 14px 7px;
+  background: none;
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-num {
+  min-width: 1.25em;
+  font: 800 46px / 0.9 var(--hud-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-unit {
+  font: 700 16px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  color: var(--hud-text-2);
+  opacity: 1;
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag,
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag[hidden] {
+  grid-area: tag;
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 14px;
+  background: var(--yd-c);
+  color: var(--yd-ink);
+  font: 800 14px / 1 var(--hud-display);
+  letter-spacing: 0.08em;
+  transition: background-color var(--hud-mid) ease;
+}
+
+/* The strip keeps its height while there is nothing to say, so the readout never jumps. */
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="neutral"] .fp-yd-tag,
+body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag[hidden] {
+  background: var(--hud-raised);
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="gain"] .fp-yd-tag {
+  background: var(--hud-info-soft);
+  color: var(--hud-info);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="first"] .fp-yd-num {
+  color: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="loss"] .fp-yd-num {
+  color: var(--hud-bad);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="loss"] .fp-yd-tag {
+  background: var(--hud-bad-fill);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="td"] .fp-yd-num {
+  color: var(--hud-accent);
+}
+
+.hud-yd-track {
+  grid-area: bar;
+  height: 5px;
+  background: var(--hud-raised-3);
+}
+
+.hud-yd-track[hidden] {
+  display: none;
+}
+
+.hud-yd-track i {
+  display: block;
+  height: 100%;
+  background: var(--yd-c);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  transition: transform 120ms linear;
+}
+
+/* Cuts the bar into slanted segments. */
+.hud-yd-track {
+  position: relative;
+}
+
+.hud-yd-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(calc(90deg + var(--hud-slant)), transparent 0 9px, var(--hud-surface) 9px 11px);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="miss"] {
+  grid-template-areas: "tag" "bar";
+  grid-template-columns: auto;
+  min-width: 0;
+  box-shadow: inset 3px 0 0 var(--hud-text-3), var(--hud-shadow);
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="miss"] .fp-yd-main {
+  display: none;
+}
+
+body.fp .fp-stage .fp-yardage.hud-yd[data-tone="miss"] .fp-yd-tag {
+  min-height: 38px;
+  padding: 0 16px;
+  background: none;
+  color: var(--hud-text);
+  font-size: 20px;
+}
+
+/* ------------------------------------------------------------ banners */
+body.fp .fp-stage > .banner.hud-banner[data-hud-center] {
+  --bn: var(--hud-info);
+  transition: opacity 180ms ease;
+}
+
+/* On the sideline the scoreboard may place it itself (`sb-placed`). */
+body.fp .fp-stage:not(.sideline.sb-placed) > .banner.hud-banner[data-hud-center] {
+  inset: 0 var(--hud-right, 0px) 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: var(--hud-by, 20vh) 0 0;
+}
+
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][hidden] {
+  display: none;
+}
+
+body.fp .fp-stage > .banner.hud-banner.leaving {
+  opacity: 0;
+}
+
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="good"] { --bn: var(--hud-good); }
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="bad"] { --bn: var(--hud-bad); }
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="warn"] { --bn: var(--hud-warn); }
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="score"] { --bn: var(--hud-accent); }
+
+body.fp .fp-stage > .banner.hud-banner[data-hud-center] .big.hud-big {
+  position: relative;
+  left: var(--hud-bx, 0px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 12px 44px 12px;
+  border: 0;
+  border-top: 3px solid var(--bn);
+  border-radius: 0 0 var(--hud-r-lg) var(--hud-r-lg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bn) 22%, var(--hud-panel)), var(--hud-panel) 70%);
+  box-shadow: var(--hud-shadow-lg);
+  color: color-mix(in srgb, var(--bn) 45%, #fff);
+  font: 800 clamp(30px, min(4.4vw, 6.4vh), 58px) / 0.95 var(--hud-display);
+  letter-spacing: var(--hud-track-tight);
+  text-transform: uppercase;
+  text-align: center;
+  animation: hud-big-in 260ms var(--hud-ease) both;
+}
+
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="score"] .big.hud-big {
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-accent);
+  box-shadow: 0 0 56px color-mix(in srgb, var(--hud-accent) 35%, transparent), var(--hud-shadow-lg);
+  color: var(--hud-accent-ink);
+  font-size: clamp(38px, min(5.8vw, 8.4vh), 80px);
+  letter-spacing: 0.04em;
+}
+
+body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-title {
+  padding: 14px 64px 10px;
+  font-style: italic;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 60%);
+}
+
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-kind="dime"] .big.hud-big {
+  background: var(--hud-tier-dime);
+  box-shadow: 0 0 48px color-mix(in srgb, var(--hud-tier-dime) 35%, transparent), var(--hud-shadow-lg);
+  color: var(--hud-ink);
+  font-size: clamp(34px, min(5vw, 7.4vh), 68px);
+}
+
+body.fp .fp-stage > .hud-banner[data-kind="dime"] .hud-big-title {
+  letter-spacing: 0.16em;
+  margin-right: -0.16em;
+}
+
+.hud-big-title {
+  display: block;
+}
+
+.hud-big-detail {
+  display: block;
+  font: 700 max(14px, 0.34em) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track-wide);
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-detail {
+  padding: 8px 16px 7px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font-size: max(14px, 0.26em);
+}
+
+@keyframes hud-big-in {
+  from {
+    opacity: 0;
+    scale: 1.12 0.9;
+  }
+}
+
+/* On the sideline the banner caps the card under it. */
+body.fp .fp-stage.sideline > .banner.hud-banner[data-hud-center] .big.hud-big {
+  width: var(--hud-bw, auto);
+  padding: 10px 20px 9px;
+  font-size: clamp(26px, min(4vw, 5.6vh), 44px);
+}
+
+body.fp .fp-stage.sideline > .banner.hud-banner[data-hud-center][data-tone="score"] .big.hud-big {
+  font-size: clamp(28px, min(4.4vw, 6vh), 52px);
+}
+
+body.fp .fp-stage.sideline > .hud-banner[data-tone="score"] .hud-big-title {
+  padding: 10px 20px 8px;
+}
+
+body.fp .fp-stage.sideline > .banner.hud-banner .hud-big-detail {
+  display: none;
+}
+
+/* Placement keeps these clear of drawers and the card, so they stay visible. */
+body.fp:not(:has(.tv, .fp-final)) .fp-stage:has(> .fp-menu, > .fp-drawer) > .toast.hud-toast:not(.hud-away),
+body.fp:not(:has(.tv, .fp-final)) .fp-stage:has(.fp-play.wide:not([hidden])) > .radio.hud-radio:not(.hud-away) {
+  visibility: visible;
+}
+
+@media (max-width: 760px) {
+  body.fp .fp-stage .fp-yardage.hud-yd {
+    min-width: 104px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-main {
+    padding: 7px 11px 6px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-num {
+    font-size: 36px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag {
+    padding: 0 11px;
+    font-size: 13px;
+  }
+
+  body.fp .fp-stage > .banner.hud-banner[data-hud-center] .big.hud-big {
+    padding: 10px 22px;
+  }
+
+  body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-title {
+    padding: 10px 28px 8px;
+  }
+}
+
+@media (max-height: 520px) {
+  body.fp .fp-stage .fp-yardage.hud-yd {
+    top: calc(var(--fp-top, 38px) + 5px);
+    grid-template-columns: auto auto;
+    grid-template-areas: "num tag" "bar bar";
+    min-width: 0;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-main {
+    align-items: center;
+    padding: 4px 10px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-num {
+    min-width: 0;
+    font-size: 26px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-unit {
+    font-size: 14px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd .fp-yd-tag[hidden] {
+    display: none;
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd[data-tone="miss"] {
+    grid-template-areas: "tag" "bar";
+  }
+
+  body.fp .fp-stage .fp-yardage.hud-yd[data-tone="miss"] .fp-yd-tag {
+    min-height: 32px;
+    font-size: 17px;
+  }
+
+  body.fp .fp-stage:has(.tape-caption:not([hidden])) .fp-yardage.hud-yd {
+    top: auto;
+    bottom: calc(var(--fp-bot, 44px) + 20px);
+  }
+
+  .hud-yd-track {
+    height: 3px;
+  }
+
+  body.fp .fp-stage > .banner.hud-banner[data-hud-center] .big.hud-big {
+    padding: 7px 24px;
+    font-size: 30px;
+    gap: 4px;
+  }
+
+  body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-tone="score"] .big.hud-big {
+    font-size: 36px;
+  }
+
+  body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-title {
+    padding: 8px 36px 6px;
+  }
+
+  body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-detail {
+    padding: 5px 12px 4px;
+  }
+
+  body.fp .fp-stage.sideline > .banner.hud-banner[data-hud-center] .big.hud-big {
+    padding: 6px 16px;
+    font-size: 24px;
+  }
+
+  body.fp .fp-stage.sideline > .banner.hud-banner[data-hud-center][data-tone="score"] .big.hud-big {
+    font-size: 28px;
+  }
+
+  body.fp .fp-stage.sideline > .hud-banner[data-tone="score"] .hud-big-title {
+    padding: 6px 16px 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage :is(.hud-yd, .hud-yd.pop, .hud-big),
+  body.fp .fp-stage > .banner.hud-banner[data-hud-center] .big.hud-big,
+  body.fp .fp-stage .fp-yardage.hud-yd {
+    animation: none;
+  }
+
+  .hud-yd-track i {
+    transition: none;
+  }
+}
