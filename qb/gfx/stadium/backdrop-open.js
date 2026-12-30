@@ -780,4 +780,4 @@ function countryView(S, kind, flip) {
 }
 
 // The builders the other venues' views share (backdrop.js).
-export { k3, polar, stream, fbm, farTree, LEAVES, AUTUMN, PINE, range, massif, alpine, wooded, lodge, prism, ngon, block3, gable, nightLight, glowAt, TOWERS, BRICKS, tower, riverboat, barge, sailboat };
+export { k3, polar, stream, fbm, land, farTree, LEAVES, AUTUMN, PINE, range, massif, alpine, wooded, lodge, prism, ngon, block3, gable, nightLight, glowAt, TOWERS, BRICKS, tower, riverboat, barge, sailboat };
