@@ -32,6 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
+import { createWeight, leanFor } from "../../js/gameday/weight.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
 import { createShakeSetting } from "./camera/shake-setting.js";
 import { createStill } from "./camera/shake-still.js";
@@ -322,6 +323,7 @@ const QUALITY_LEVEL = { high: 0, medium: 2, low: 3 };
 let qualityOverride = params.get("quality");
 const quality = () => qualityOverride || prefs.quality || "auto";
 let helmetOverride = params.get("helmet");
+const weight = createWeight(leanFor(quality(), params.get("weight")));
 const helmetOn = () => (helmetOverride !== null ? helmetOverride !== "0" : prefs.helmet !== false);
 const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
@@ -373,6 +375,7 @@ function createGfxPicture(c, opts) {
   return createNextPicture(c, { calmCrowd: true, cheerCrowd: false, ...opts }, {
     gate: gfx,
     quality,
+    weight,
     swap: swapCanvasFor,
     onReady() { previewDirty = true; },
     live: () => app.state,
@@ -407,6 +410,7 @@ function setQuality(q) {
   qualityOverride = null;
   prefs.quality = q;
   savePrefs();
+  weight.set(leanFor(q, params.get("weight")));
   governor.enabled = q === "auto" && fixedLevel === null;
   if (q !== "auto") governor.level = QUALITY_LEVEL[q];
   if (gfx && q !== "auto") {
@@ -4972,6 +4976,7 @@ if (params.has("debug")) {
     view,
     picture,
     governor,
+    weight,
     meter,
     events,
     startSituation: (id) => startSituationGame(id),
@@ -5014,6 +5019,7 @@ function initPicture({ preview = true, again = false } = {}) {
     sidelines: true,
     players: params.get("players") === "drawn" ? "drawn" : undefined,
     motion: params.get("motion") === "eased" ? "eased" : undefined,
+    weight,
   });
   governor.level = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
   if (window.qbFp) window.qbFp.picture = picture;

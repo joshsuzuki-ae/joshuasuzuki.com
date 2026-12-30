@@ -199,14 +199,14 @@ export function createNextPicture(canvas, opts, host) {
     swap: host.swap,
     mount: (el) => {
       try {
-        return (host.mount || createWorld)(el, { ...opts, finePoles: !opts.antialias });
+        return (host.mount || createWorld)(el, { ...opts, finePoles: !opts.antialias, ...(host.weight ? { weight: host.weight } : {}) });
       } catch (e) {
         setTimeout(() => host.onBroken && host.onBroken(e));
         return idleWorld();
       }
     },
     // `live` gives the snap about to be drawn, which a build dresses ahead.
-    options: () => ({ cheerCrowd: opts.cheerCrowd, live: host.live || null }),
+    options: () => ({ cheerCrowd: opts.cheerCrowd, live: host.live || null, ...(host.weight ? { weight: host.weight } : {}) }),
     camera: ({ fov, near }) => { const c = new THREE.PerspectiveCamera(fov, 1, near, 1700); c.up.set(0, 0, 1); return c; },
     onSwap: (which, choice) => {
       side = null;
