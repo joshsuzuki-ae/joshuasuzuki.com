@@ -36,6 +36,7 @@ const SPOILS = {
   "resetting feet": 1.0,
   "throwing on the run": 0.9,
   "throwing across his body": 1.3,
+  "throwing on the retreat": 1.3,
   "eyes not on the target": 0.6,
   "wet ball": 1.2,
 };

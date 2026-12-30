@@ -1,6 +1,6 @@
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
-import { keepsWorth } from "./read-ladder.js";
+import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
@@ -11,13 +11,13 @@ import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, r
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
-import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
+import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
-import { freeThrow } from "./free-scramble-throw.js";
+import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3709,7 +3709,8 @@ function throwTo(state, cmd) {
   if (cmd.id) {
     const r = state.byId[cmd.id];
     if (!r) return false;
-    aim = leadPoint(state, r, cmd.type2 || cmd.throwType || "bullet");
+    // (Free scrambling leads for the ball that will leave his hand.)
+    aim = leadPoint(state, r, state.free && state.pressure.level === "hurried" && runFor(state, r, r, "bullet") ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
@@ -3764,7 +3765,7 @@ function throwTo(state, cmd) {
   // by bodies coming, only by getting hit or hurried.
   const feel = state.screen && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
-  const run = state.free && !flip ? freeThrow(state, aim, typeKey) : null;
+  const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
   launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run }, state.rng);
   state.phase = "air";
@@ -3815,14 +3816,54 @@ function throwAway(state) {
   return true;
 }
 
-// Where to put the ball so the receiver catches it in stride.
-export function leadPoint(state, r, typeKey) {
+// freeThrow's answer for a throw to `r` now, or null.
+function runFor(state, r, aim, typeKey) {
+  if (!state.free || (state.drop.shovel && r && r.routeKey === "shovel") || ridesRoll(state)) return null;
+  return freeThrow(state, aim, typeKey);
+}
+
+// The arm a throw to `aim` would leave with.
+export function armFor(state, r, aim, typeKey) {
+  const run = runFor(state, r, aim, typeKey);
+  return run ? runArm(state.knobs, run, state.rushers.some((d) => hypot(d.x - state.qb.x, d.y - state.qb.y) < 1.25)) : state.knobs.arm;
+}
+
+// leadPoint under free scrambling: the cost of moving is worked out again at
+// each guess of the spot, so the lead and the throw agree on the ball's speed.
+function freeLead(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
   const settled = r.status === "settled";
-  const run = state.free ? freeThrow(state, r, typeKey) : null;
-  const arm = run && run.arm ? state.knobs.arm * run.arm : state.knobs.arm;
+  const hit = state.rushers.some((d) => hypot(d.x - qb.x, d.y - qb.y) < 1.25);
+  let run = runFor(state, r, r, typeKey);
+  for (let i = 0; i < 6; i++) {
+    const d = hypot(px - qb.x, py - qb.y);
+    const T = Math.max(0.18, d / throwSpeed(typeKey, d, runArm(state.knobs, run, hit)));
+    const fut = predictRoute(r, T, state, { thrown: true });
+    const moved = hypot(fut.x - px, fut.y - py);
+    px = fut.x;
+    py = fut.y;
+    run = runFor(state, r, fut, typeKey);
+    if (settled || (i >= 3 && moved < 0.02)) break;
+  }
+  const reach = runReach(state.knobs, run);
+  const d = hypot(px - qb.x, py - qb.y);
+  if (d > reach) {
+    px = qb.x + ((px - qb.x) * reach) / d;
+    py = qb.y + ((py - qb.y) * reach) / d;
+  }
+  return { x: px, y: Math.min(py, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
+}
+
+// Where to put the ball so the receiver catches it in stride.
+export function leadPoint(state, r, typeKey) {
+  if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
+  const qb = state.qb;
+  let px = r.x;
+  let py = r.y;
+  const settled = r.status === "settled";
+  const arm = state.knobs.arm;
   for (let i = 0; i < 4; i++) {
     const d = hypot(px - qb.x, py - qb.y);
     const T = d / throwSpeed(typeKey, d, arm);
@@ -3833,7 +3874,7 @@ export function leadPoint(state, r, typeKey) {
     if (settled) break;
   }
   // No farther than he can throw it, and in bounds at the back of the end zone.
-  const reach = run && run.reach ? MAX_AIR * state.knobs.arm * run.reach : MAX_AIR * state.knobs.arm;
+  const reach = MAX_AIR * state.knobs.arm;
   const d = hypot(px - qb.x, py - qb.y);
   if (d > reach) {
     px = qb.x + ((px - qb.x) * reach) / d;
@@ -4102,7 +4143,7 @@ export function catchContest(state, r) {
   const C = leadPoint(state, r, type);
   const qb = state.qb;
   const dist = hypot(C.x - qb.x, C.y - qb.y);
-  const T = dist / throwSpeed(type, dist, state.knobs.arm);
+  const T = dist / throwSpeed(type, dist, state.free ? armFor(state, r, C, type) : state.knobs.arm);
   let late = Infinity;
   let by = null;
   for (const d of state.defense) {
@@ -4114,15 +4155,15 @@ export function catchContest(state, r) {
       by = d.id;
     }
   }
-  return { late, by, T, C, lane: laneMan(state, qb, C, type) };
+  return { late, by, T, C, lane: laneMan(state, qb, C, type, r) };
 }
 
 // A man standing in the throwing lane, where the ball passes within his
 // reach on its way (inFlightContest), past the first yards of the flight and
 // short of the catch.
 const LANE_REACH = 0.95;
-function laneMan(state, qb, C, type) {
-  const arc = solveArc(qb, C, type, state.knobs.arm);
+function laneMan(state, qb, C, type, r) {
+  const arc = solveArc(qb, C, type, state.free ? armFor(state, r, C, type) : state.knobs.arm);
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
     const ps = pointSegment(d, qb, C);
@@ -4173,6 +4214,7 @@ export function step(state, dt = DT) {
   if (state.phase === "live" || state.phase === "air") {
     updateQb(state, dt);
     if (state.free) freeDefenseTick(state, dt);
+    if (state.free) trackFeet(state, dt);
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
@@ -4617,6 +4659,7 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
+  if (state.free) pressThrow(state);
   return true;
 }
 
@@ -5406,6 +5449,7 @@ function rightReadOnTime(state) {
   if (!best) return false;
   // Exactly where the card gives the answer its worth (read-ladder.js): the
   // dice never take away what the grade pays, and protect nothing it doesn't.
+  if (state.free) return keepsWorthFree(state, an, best, ti.commandT ?? ti.t, freeGraded(state) && offSchedule(state));
   return keepsWorth(state, an, best, ti.commandT ?? ti.t);
 }
 

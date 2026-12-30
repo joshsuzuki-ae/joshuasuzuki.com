@@ -110,7 +110,9 @@ export function facts(s, entry) {
     converted: converted(entry, r),
     two: !!entry.twoPt,
     who: tgt && tgt.label ? String(tgt.label) : "",
-    moving: !!(s && s.setup && s.setup.scramble && s.scramble && !s.optionKeep),
+    moving: checks.feet ? !!checks.feet.off : !!(s && s.setup && s.setup.scramble && s.scramble && !s.optionKeep),
+    // What his feet did under free scrambling (grading.js freeGrade).
+    feet: checks.feet || null,
   };
 }
 
@@ -291,6 +293,16 @@ function reword(line, c, st) {
     return `${m[1]} was the answer${b && b.simulated && !b.none && String(b.label) === m[1] && num(b.t) && b.t > 0 ? ` at ${sec(b.t)}` : ""}`;
   }
 
+  // Free scrambling (grading.js FEET_WORDS).
+  if (t === "Threw on the run in a clean pocket") return (st.hard = true), "";
+  if (t === "Incomplete on the move: the expected play") return "Sound throw on the move";
+  if (t === "Incomplete on the move") return "";
+  if (t === "Escaped the rush in the pocket and got it out: the expected play") return "Escaped the rush and got it out";
+  if (t === "Left a clean pocket with the play still on and was sacked") return "Left a clean pocket too soon";
+  if ((m = /^Drifted (\d+) yards? behind his drop before the sack$/.exec(t))) return `Drifted ${m[1]} yd behind the drop`;
+  if ((m = /^Wandered (\d+) yards? around the pocket before the sack$/.exec(t))) return `Wandered ${m[1]} yd around the pocket`;
+  if (t === "Escaped pressure, then was run down") return "Escaped the rush, then got run down";
+
   // Scrambles, throwaways, runs, flags.
   if (/^(?:.*: )?[Mm]ade a play with his legs: (?:a touchdown run|the (?:touchdown|first down))$/.test(t)) {
     if (st.held) return "Won it back with your legs";
@@ -298,7 +310,7 @@ function reword(line, c, st) {
     const none = /^(No good answer.*?): /.exec(t);
     return none ? `${none[1]}: made a play with your legs` : "Made a play with your legs";
   }
-  if (t === "A scramble: the expected play") return c.moving ? "Left the pocket under pressure" : "The expected play";
+  if (t === "A scramble: the expected play") return c.moving && !(c.feet && !c.feet.pressed) ? "Left the pocket under pressure" : "The expected play";
   if ((m = /^(No good answer.*?): a scramble is the expected play$/.exec(t))) return `${m[1]}, so a scramble was right`;
   if ((m = /^(No good answer.*?): throwing it away is the expected play$/.exec(t))) return `${m[1]}, so throwing it away was right`;
   if (t === "Left a clean pocket with the play still on") return "Left a clean pocket too soon";
@@ -339,7 +351,7 @@ function explain(why, c, st) {
   let limit = "";
   t = t.replace(/, but worth no more than the answer's ([+-]?[\d.]+)\./, (_, v) => ((limit = `Capped at the answer's ${v}`), "."));
   t = t.replace(/, but worth no more than the ([+-]?[\d.]+) the answer was worth as called\./, (_, v) => ((limit = `Capped at ${v} by the busted call`), "."));
-  Object.assign(st, { beat: "", sound: false, worth: false, held: false, escaped: false, extra: [], lift: "", count: 0 });
+  Object.assign(st, { beat: "", sound: false, worth: false, held: false, escaped: false, extra: [], lift: "", count: 0, hard: false });
   const out = [];
   for (const line of sentences(t)) {
     const w = reword(line, c, st);
@@ -354,6 +366,15 @@ function explain(why, c, st) {
     else out.push(cap(st.extra.join(", ")));
   }
   if (st.held && out.length > 1 && st.worth) out[1] = `Then a ${low(out[1])}`;
+  else if (c.feet && c.feet.fault === "left" && out.length > 1 && st.worth) {
+    // The fault leads; a catch that won some of it back follows.
+    if (c.kind !== "complete" || c.play < 0) out.splice(1, 1);
+    else {
+      out[1] = `Then a ${low(out[1])}`;
+      // (Short enough that the slab keeps it.)
+      if (out[0].length + out[1].length + 3 > REASON_ROOM) out[1] = out[1].split(": ")[0].replace(/, on the move$/, "");
+    }
+  }
   // A throwaway and the answer it passed up read as one line, as a hold does.
   if (out.length > 1 && /^(Threw it away with time|Left a clean pocket too soon)$/.test(out[0]) && /^\S+ was the answer/.test(out[1])) out.splice(0, 2, `${out[0]}: ${out[1]}`);
   if (!out.length && st.escaped && st.escaped !== true) out.push(cap(st.escaped)), (st.escaped = true);
@@ -362,6 +383,13 @@ function explain(why, c, st) {
   if (st.lift) {
     if (c.play === 0.5) out.unshift(st.lift);
     else out.push(st.lift);
+  }
+  // What running in a clean pocket cost rides with the read, so it is never cut.
+  if (st.hard) {
+    const cost = c.feet && num(c.feet.cost) && c.feet.cost > 0 ? ` (${gradeText(-c.feet.cost)})` : "";
+    const ran = `Ran in a clean pocket${cost}`;
+    if (out.length) out[0] = `${out[0].replace(/, (?:the rest after the catch|under pressure|into a [\d.]+-yd window)/g, "")}. ${ran}`;
+    else out.push(ran);
   }
   // The cap is why the grade is what it is, so it rides with the first sentence.
   if (limit && out.length) out[0] = `${out[0]}. ${limit}`;
@@ -414,12 +442,19 @@ function linkOf(id, c, st, said) {
     }
     return null;
   };
-  const basis = c.throw ? (c.moving ? "Graded on the read" : "Graded on read and timing") : "Graded on the decision";
+  const basis = c.throw && !(c.feet && c.moving && c.feet.fault) ? (c.moving ? "Graded on the read" : "Graded on read and timing") : "Graded on the decision";
   let m;
   switch (id) {
     case "miss-plus":
     case "miss-even": {
-      if ((m = find(SAVED))) return { text: `${cap(m[1])} got a hand on it. ${m[2] === "T" ? "That one's his." : "Nothing to change."}`, covers: SAVED };
+      // Off schedule only a catch earns more.
+      if (c.feet && c.moving && id === "miss-even") {
+        if (c.g.best && c.g.best.none) return { text: "", covers: null };
+        if (c.feet.inside) return { text: FATE[c.r.why] ? `${FATE[c.r.why]}. Graded on the escape.` : "Graded on the escape.", covers: MISS_NOTE };
+        const only = "Off schedule, only a catch earns extra.";
+        return { text: FATE[c.r.why] ? `${FATE[c.r.why]}. ${only}` : only, covers: MISS_NOTE };
+      }
+      if ((m = find(SAVED))) return { text: `${cap(m[1])} got a hand on it. ${m[2] === "T" || (c.feet && c.feet.fault) ? "That one's his." : "Nothing to change."}`, covers: SAVED };
       const same = "graded the same caught or not.";
       if ((m = find(STOPPED))) return { text: `${cap(m[1])} ${m[2]}, but ${same}`, covers: STOPPED };
       if (/off the mark|defender got to/i.test(said)) return { text: cap(same), covers: null };
@@ -458,6 +493,7 @@ export function reasoned(s, entry) {
   const c = facts(s, entry);
   let q = c.play === null ? null : QUALIFIERS.find((x) => x.when(c)) || null;
   if (q && CLOCK_FAULT.test(g.why || "")) q = { id: "clock", tag: "Graded on the clock" };
+  else if (q && c.feet && c.moving && c.throw && (q.id === "miss-even" || c.feet.fault)) q = { id: q.id, tag: "Graded on the decision" };
   else if (q && !c.throw && c.gain && !/at the mesh|^The right read/.test(g.why || "")) q = { id: q.id, tag: c.play > 0 ? "Credit for the decision" : "Graded on the decision" };
   const st = {};
   let parts = explain(g.why || (g.notes && g.notes[0]) || "", c, st);

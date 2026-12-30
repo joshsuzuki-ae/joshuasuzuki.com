@@ -14,6 +14,16 @@ const FLIP_Z = 1.0;
 // The farthest he throws it in the air, in yards, at full arm.
 export const MAX_AIR = 62;
 
+// The arm a throw under free scrambling is thrown with, and the farthest he
+// leads a man with it. `run` is freeThrow's answer (free-scramble-throw.js).
+export function runArm(knobs, run, hit = false) {
+  return Math.min(run.arm || 1, hit ? 0.88 : 1) * knobs.arm;
+}
+
+export function runReach(knobs, run) {
+  return MAX_AIR * knobs.arm * (run.reach || 1);
+}
+
 // Horizontal speed for a throw of `dist` yards. Long bullets lose some
 // flatness (nobody throws 50 yards on a line); deep lobs and touch throws go
 // out harder, or a lob over a go route could never catch the receiver.
@@ -59,7 +69,8 @@ export function throwError(ctx) {
   if (ctx.hit) sd += add("hit as he threw", 1.5);
   // Screens and dump-offs come off the drop; a deep throw needs his feet.
   if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
-  if (ctx.platform === "resetting") sd += add("resetting feet", 0.22);
+  // Under free scrambling the whole cost of his feet is in ctx.run.
+  if (ctx.platform === "resetting" && !ctx.run) sd += add("resetting feet", 0.22);
   if (ctx.run) sd += add(ctx.run.label || "throwing on the run", ctx.run.sd || 0);
   else if (ctx.moving > 1.2) {
     const across = Math.abs(angleDiff(ctx.moveAngle, ctx.throwAngle)) > Math.PI / 2 ? 1 : 0.35;
@@ -102,7 +113,7 @@ export function launch(state, aim, typeKey, opts, rng) {
   const ux = cos(throwAngle);
   const uy = sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
-  const armScale = opts.run && opts.run.arm ? Math.min(opts.run.arm, opts.hit ? 0.88 : 1) * state.knobs.arm : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
+  const armScale = opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit) : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
   let arc = solveArc(from, target, typeKey, armScale, releaseZ);
