@@ -19,6 +19,19 @@ function sound(cue) {
 
 const typing = (el) => !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type !== "range"));
 
+// The older controls sheet puts the button that starts the guide under its
+// list. Beside Done it is in view however long the list.
+export function seatReplay(overlay) {
+  const btn = overlay.querySelector(".tv-sheet > .fp-guide-replay");
+  const sheet = btn && btn.parentElement;
+  const done = sheet && sheet.querySelector("header > .tv-done");
+  if (!done) return false;
+  btn.classList.remove("btn");
+  done.before(btn);
+  sheet.dispatchEvent(new Event("scroll")); // (so the sheet measures itself again)
+  return true;
+}
+
 export function createGuide(ctx) {
   const win = typeof window !== "undefined" ? window : null;
   const gate = guideGate({ params: ctx.params, bench: ctx.bench, nav: win && win.navigator });
@@ -27,6 +40,9 @@ export function createGuide(ctx) {
   if (!gate.fresh && ctx.prefs && ctx.prefs.sidewaysShown === true) progress.sideways = true;
   const steps = createSteps({ progress, enabled: gate.on, returning: !gate.fresh && playedBefore(ctx.prefs), save: (p) => saveProgress(storage, p) });
   const reader = createReader(ctx);
+  if (win && win.MutationObserver && ctx.overlay && !ctx.bench) {
+    new win.MutationObserver(() => seatReplay(ctx.overlay)).observe(ctx.overlay, { childList: true, subtree: true });
+  }
   let ui = null;
   let drawn = "";
   let told = `${steps.status}|`;

@@ -220,6 +220,15 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.chose = null;
       return id;
     },
+    // Once this frame's tags are placed: the light goes with the pick made from them.
+    placed(s, box) {
+      const lit = app.visibleTargets.length ? api.rechoose(s) : undefined;
+      if (lit !== undefined && lit !== app.aimId) {
+        app.aimId = lit;
+        for (const t of app.visibleTargets) t.el.classList.toggle("on", t.id === lit);
+      }
+      box.classList.toggle("fp-cycled", !!st.cycled);
+    },
     // The man an open-field click throws to.
     away(x, y) {
       if (values.clickAway === "near" || api.nearDock(x, y) || !app.aimId) return null;

@@ -360,6 +360,20 @@ test("after Tab a click goes to the lit man until the pointer moves off", async 
   all[1].y = 600;
   assert.equal(input.rechoose(s), all[1].id);
   assert.equal(input.rechoose(s), undefined);
+  const box = () => {
+    const on = new Set();
+    return { on, classList: { toggle: (c, v) => (v ? on.add(c) : on.delete(c)) } };
+  };
+  for (const t of all) t.el = box();
+  const marks = box();
+  app.aimId = null;
+  input.choose(s);
+  input.placed(s, marks);
+  assert.equal(app.aimId, all[1].id);
+  assert.deepEqual(all.filter((t) => t.el.on.has("on")).map((t) => t.id), [all[1].id]);
+  input.cycle(s, 1, 16 / 9);
+  input.placed(s, marks);
+  assert.ok(marks.on.has("fp-cycled"));
 
   // Two men crossing mid-round.
   const order = A.cycleOrder(s);

@@ -3577,10 +3577,7 @@ overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv")
 function showHelp() {
   if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
   const list = legacyBindings(app.touch ? "touch" : "desktop", ctl);
-  openSheet("Controls", app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows)));
-  const again = replayGuideButton();
-  // (Beside Done, so it is in view however long the list.)
-  if (again) overlay.querySelector(".tv-sheet .tv-done")?.before(again);
+  openSheet("Controls", [...(app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows))), replayGuideButton()].filter(Boolean));
 }
 
 const THUMB_CONTROLS = [
@@ -4637,13 +4634,7 @@ function placeMarks(s, players) {
   for (const [id, el] of targetEls) {
     if (!activeIds.has(id)) el.hidden = true;
   }
-  // The pick was made from the last frame's tags; make it again from these.
-  const lit = targets.length ? input.rechoose(s) : undefined;
-  if (lit !== undefined && lit !== app.aimId) {
-    app.aimId = lit;
-    for (const t of app.visibleTargets) t.el.classList.toggle("on", t.id === lit);
-  }
-  marksEl.classList.toggle("fp-cycled", !!input.st.cycled);
+  input.placed(s, marksEl);
 }
 
 // The sound follows the game: held while a menu is over a game in progress,
@@ -4690,7 +4681,7 @@ controls.attachGuide(guide);
 function replayGuideButton() {
   if (controls.ownSettings || bench || guide.available === false) return null;
   return h("button", {
-    class: "fp-guide-replay",
+    class: "btn fp-guide-replay",
     type: "button",
     text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
     onclick: () => {
