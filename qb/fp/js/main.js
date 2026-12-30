@@ -43,6 +43,7 @@ import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
+import { createAftermath } from "./motion/aftermath.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
@@ -4038,6 +4039,7 @@ const sidelineDrift = createSidelineDrift();
 const carryOn = createCarryOn();
 const hidden = new Set();
 const nearLensMem = new Map();
+const aftermath = createAftermath({ app, view, carryOn, picture: () => picture, calm: () => reduceMotion.matches });
 const smooth = (t) => t * t * (3 - 2 * t);
 
 // Draw the offense in the huddle, or jogging from it to the line (k: 0..1).
@@ -4759,6 +4761,7 @@ function frame(now, paint = true) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
+      aftermath.frame(s, activeTape, held ? 0 : dtReal);
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
       draw(on ? s : ds, now, { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });

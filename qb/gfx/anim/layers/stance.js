@@ -1,5 +1,568 @@
 // Stances before the snap and the first steps out of them.
 // See index.js for the hooks a layer may have.
+//
+// Everyone but the quarterback takes a stance of his own once set
+// (stance/roles.js), leaves it with steps planted on the turf
+// (stance/getoff.js) and is handed to locomotion, the bridge or contact
+// within the first second.
+import { clamp, smooth, wrap, damp } from "../locomotion/math.js";
+import { FLAG } from "../locomotion/animator.js";
+import { makeFK, newPose, copy } from "../skeleton.js";
+import { BALL } from "../grip.js";
+import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
+import { bodyOf, mixOver, YAW } from "./stance/body.js";
+import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
+import { createBody, settle, wait, launch, switchTo, drive, draw, sepOf, OPEN } from "./stance/getoff.js";
+import { matchStart, createCarry, carryFrom, carryOn } from "./stance/handover.js";
+
+const OFF = 0, PRE = 1, GO = 2, DONE = 3;
+const END = 1.3; // nobody is still getting off after this
+const IN = 0.35, OUT = 0.25; // settling into a stance and leaving it before the snap
+const REC = 8, RECS = 80; // t, x, y, vx, vy, face, strike, room
+// The sway the game lays over set defenders (motion.js createBefore).
+const SWAY = { far: 0.12, pace: 1.7, comes: 0.5, goes: 0.3 };
+const ease = (t) => t * t * (3 - 2 * t);
+
+// What keeps a man on the bridge that this layer may cover.
+const MINE = new Set(["", "rise", "rush", "block", "contact", "three", "two", "wr", "rb", "lb", "db"]);
+const CARRY = 0.3; // seconds the feet take to join locomotion's stride
+
 export default function create() {
-  return {};
+  const men = new Map();
+  const plays = new WeakMap();
+  let mem = null, of = null, clock = 0, t = 0, pre = false, live = false, swayIn = 0, seed = 0;
+  const at = { qbUnder: false, teL: false, teR: false };
+  const spot = [0, 0];
+
+  function memory(s) {
+    const key = s.offense || s;
+    let M = plays.get(key);
+    if (!M) plays.set(key, (M = { men: new Map(), at: null, clock: 0, seen: false, run: null }));
+    return M;
+  }
+
+  // Where p stood at the snap, as far as can be told afterwards.
+  function snapSpot(p, s, out) {
+    const R = mem.men.get(p.id);
+    if (R && R.known) { out[0] = R.sx; out[1] = R.sy; return out; }
+    const tr = p.trail && p.trail[0];
+    if (tr && tr.t < 0.05) { out[0] = tr.x; out[1] = tr.y; return out; }
+    const h = p.side === "O" ? p.home : p.show;
+    if (h && Number.isFinite(h.x)) { out[0] = h.x; out[1] = h.y; return out; }
+    out[0] = p.x; out[1] = p.y;
+    return out;
+  }
+
+  function frame(F, dt, cut) {
+    const s = F.play, ctx = F.ctx;
+    const key = s.offense || s;
+    if (key !== of) { of = key; mem = memory(s); clock = 0; swayIn = s.atLine ? 1 : 0; }
+    else if (cut && s.phase === "presnap") swayIn = s.atLine ? 1 : 0;
+    seed = playSeed(s);
+    pre = s.phase === "presnap";
+    t = pre ? 0 : (s.t || 0) + (s.phase !== "dead" && ctx.lead > 0 ? ctx.lead : 0);
+    live = !pre && !ctx.huddle && (s.phase === "live" || s.phase === "air" || s.phase === "yac") && !(ctx.replay && !F.tape);
+    if (pre) {
+      clock += dt;
+      swayIn = s.atLine ? Math.min(1, swayIn + dt / SWAY.comes) : 0;
+      const qb = s.qb;
+      at.qbUnder = !!(qb && qb.y > s.los - 2.2); at.teL = at.teR = false;
+      for (const p of s.offense || []) if (inlineTight(p, s, p.x, p.y)) { if (p.x < s.ballX) at.teL = true; else at.teR = true; }
+      if (!ctx.huddle) { mem.at = mem.at || { qbUnder: false, teL: false, teR: false }; Object.assign(mem.at, at); mem.clock = clock; mem.seen = true; }
+    } else if (live && t < END) {
+      if (mem.at) Object.assign(at, mem.at);
+      else {
+        const qy = s.qbStart ? s.qbStart.y : s.qb ? snapSpot(s.qb, s, spot)[1] : -1e9;
+        at.qbUnder = qy > s.los - 2.2; at.teL = at.teR = false;
+        for (const p of s.offense || []) { if (p.pos !== "TE") continue; snapSpot(p, s, spot); if (inlineTight(p, s, spot[0], spot[1])) { if (spot[0] < s.ballX) at.teL = true; else at.teR = true; } }
+      }
+      if (!F.tape && mem.run === null) mem.run = !!s.runBlocking;
+    }
+  }
+
+  function rec(id) {
+    let R = mem.men.get(id);
+    if (!R) mem.men.set(id, (R = { known: false, moving: false, sx: 0, sy: 0, x: 0, y: 0, face: 0, mode: "", role: "", kind: "", inside: 1, n: 0, path: new Float32Array(REC * RECS), gone: -1, left: -1, over: 0 }));
+    return R;
+  }
+
+  function man(m) {
+    let P = men.get(m.id);
+    if (!P || P.m !== m) {
+      const B = bodyOf(m.sk);
+      P = { m, B, G: createBody(B, m.frame.k), state: OFF, w: 0, wl: 0, wa: 0, inn: 0, out: 0, rate: 0, leaving: false, fresh: true,
+        S: null, key: "", R: null, forced: false, under: false, sway: 0, sway0: 0, hold: 0, fade: 0.25, swapped: false,
+        carry: createCarry(), pocket: 0, lagX: 0, lagY: 0, laneX: 0, laneY: 0, rides: false, lo: 0, lr: 0,
+        ghost: null, ghostFk: null, g: 0, still: 0, legsLead: 0, C: null, cx: 0, cy: 0, kx: 0, ky: 0, kat: 0, ox: 0, oy: 0 };
+      men.set(m.id, P);
+    }
+    return P;
+  }
+
+  function stanceFor(P, m, F, C, x, y, face) {
+    const s = F.play, k = m.frame.k;
+    const key = `${C.role}|${C.inside}|${seed}|${F.ballK}|${Math.abs(x - s.ballX) > 4}|${Math.abs(x - s.ballX) > 0.6}`;
+    if (P.key === key && P.S && (C.role !== "center" || (Math.abs(P.cx - x) < 0.02 && Math.abs(P.cy - y) < 0.02))) return P.S;
+    const env = { far: Math.abs(x - s.ballX) };
+    if (C.role === "center") {
+      // The spot a replay starts the snap from.
+      let bx = s.ballX, by = s.los - 0.055;
+      if (Math.hypot(bx - x, by - y) > 0.9 * Math.max(1, k)) { bx = x + Math.cos(face) * 0.33 * k; by = y + Math.sin(face) * 0.33 * k; }
+      const dx = bx - x, dy = by - y, c = Math.cos(face), n = Math.sin(face);
+      env.ball = [(-dx * n + dy * c) / k, 0.15 / k, (dx * c + dy * n) / k, (BALL * (F.ballK || 1)) / k];
+      P.cx = x; P.cy = y;
+    }
+    P.key = key;
+    P.S = build(P.B, C, (Math.imul(m.seed, 2654435761) ^ seed) | 0, env);
+    return P.S;
+  }
+
+  // ---- What he does at the snap.
+  function modeFor(p, s, S, I, tape) {
+    const d = s.drop || {};
+    if (p.side === "D") {
+      const rushes = !!p.rush || I.kind === "rush";
+      if (rushes) return "rush";
+      if (S.low && (p.pos === "DL" || p.pos === "EDGE") && !tape && s.run) return "rush";
+      return "cover";
+    }
+    const runs = mem.run !== null ? mem.run : !!(d.run || d.option || d.shovel || (!tape && s.runBlocking));
+    const sells = runs || !!d.fake || !!d.boot;
+    if (p.pos === "OL") return sells ? "fire" : "set";
+    if (p.routeKey === "mesh" && (d.run || d.mesh)) return "burst";
+    const r = p.route;
+    if (p.routeKey === "screen" && r && (r.delay || 0) + (p.releaseDelay || 0) > 0.1) return "set";
+    const blocks = I.kind === "block" || (!tape && p.status === "blocking") || !!(r && r.block);
+    if (blocks) {
+      // A back coming downhill to lead runs there.
+      if ((p.pos === "RB" || p.pos === "FB") && runs && S.kind !== "two") return "burst";
+      if (S.kind === "wr") return "burst";
+      return sells ? "fire" : "set";
+    }
+    if (p.pos === "RB" || p.pos === "FB") return (r && r.check) || (!tape && p.status === "check") ? "cover" : "burst";
+    return "burst";
+  }
+
+  function begin(P, m, F, mode) {
+    const G = P.G, S = P.S, p = m.it.p, s = F.play;
+    const j = jit(S.seed, 90) * 0.5 + 0.5;
+    let delay = 0, snap = 0, under = false;
+    if (S.role === "center") { const T = snapDuration(s); under = T <= SNAP_TIME.center; snap = under ? 0.1 : 0.12; delay = 0.03; }
+    else if (p.side === "O") delay = 0.01 + j * 0.035;
+    else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
+    launch(G, mode, delay, snap, under);
+    P.state = GO; P.out = 0; P.leaving = false; P.rate = 0; P.swapped = false; P.still = 0; P.forced = false;
+    P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
+    P.hold = G.M.hold + (j - 0.5) * 0.06; P.fade = G.M.fade;
+    if (mode === "burst" && (S.low || S.kind === "two")) { P.hold = 0.16; P.fade = 0.3; }
+    if (mode === "rush" && !G.big) { P.hold = 0.3; P.fade = 0.26; }
+    if (mode === "cover" && p.side === "O") { P.hold = 0.25; P.fade = 0.3; }
+    if (mode === "cover" && S.role === "press") P.hold = 0.16;
+    P.under = mode === "burst" || mode === "cover" || mode === "rush";
+    P.legsLead = mode === "burst" || mode === "cover" ? 0.4 : 0.2;
+  }
+
+  // How near the closest man across from him is, as a wish to strike.
+  function strikeOf(m, F, G) {
+    const I = m.intent, p = m.it.p, q = m.it.pose;
+    if (I.partner || q.engaged) return 1;
+    if (G.mode === "burst" || (G.mode === "cover" && G.S.role !== "press")) return 0;
+    const c = Math.cos(G.h), n = Math.sin(G.h), k = G.k;
+    let best = 0;
+    const items = F.items, set = G.mode === "set";
+    for (let i = 0; i < items.length; i++) {
+      const o = items[i];
+      if (o.p.side === p.side || o.p.pos === "QB") continue;
+      const dx = (o.x - G.x) / k, dy = (o.y - G.y) / k, f = dx * c + dy * n;
+      if (f < 0.1 || f > 2.4) continue;
+      const l = Math.abs(-dx * n + dy * c);
+      if (l > 1.3) continue;
+      const d = f + l * 0.6, near = set ? 1 - smooth(1.3, 2.0, d) : 1 - smooth(1.4, 2.3, d);
+      // Eased off at the edges, for a man he goes past.
+      best = Math.max(best, near * smooth(0.1, 0.5, f) * (1 - smooth(0.9, 1.3, l)));
+    }
+    return best;
+  }
+
+  // How far ahead the nearest man in his way stands, a moment from now.
+  function roomOf(m, F, G, x, y) {
+    const p = m.it.p, c = Math.cos(G.h), n = Math.sin(G.h), k = G.k, items = F.items;
+    let room = OPEN;
+    for (let i = 0; i < items.length; i++) {
+      const o = items[i];
+      if (o.p.side === p.side) continue;
+      const dx = (o.x - x) / k, dy = (o.y - y) / k, f = dx * c + dy * n;
+      if (f < -0.2 || f > OPEN) continue;
+      const l = Math.abs(-dx * n + dy * c);
+      if (l > 1.1) continue;
+      const closing = Math.max(0, ((G.vx - (o.p.vx || 0)) * c + (G.vy - (o.p.vy || 0)) * n) / k);
+      const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
+      // A man off to one side, or already alongside, leaves him room.
+      const aside = Math.max(smooth(0.45, 1.1, l), 1 - smooth(0, 0.4, f));
+      room = Math.min(room, ahead + (OPEN - ahead) * aside);
+    }
+    return room;
+  }
+
+  function record(R, G) {
+    if (R.n >= RECS || (R.n && t - R.path[(R.n - 1) * REC] < 0.015)) return;
+    const o = R.n++ * REC, a = R.path;
+    a[o] = t; a[o + 1] = G.x; a[o + 2] = G.y; a[o + 3] = G.vx; a[o + 4] = G.vy; a[o + 5] = G.aim; a[o + 6] = G.strikeTo; a[o + 7] = G.room;
+  }
+
+  // Plays the get-off again from the snap up to now, after a cut.
+  function replay(P, m, F, R, x, y) {
+    const G = P.G, I = m.intent, p = m.it.p, h = 1 / 60;
+    const a = R.path, have = R.n > 1 && a[(R.n - 1) * REC] >= t - 0.05;
+    const tr = !have && p.trail && p.trail[0] && p.trail[0].t < 0.05 ? p.trail : null;
+    let i = 0;
+    const face0 = G.h0 - P.S.plan[YAW];
+    // Whatever the path misses by is spread over the way.
+    let ex = 0, ey = 0;
+    if (have) { let j = 0; while (j < R.n - 1 && a[j * REC] < t) j++; ex = x - a[j * REC + 1]; ey = y - a[j * REC + 2]; }
+    else if (tr) { let j = 0; while (j < tr.length - 1 && tr[j].t < t) j++; ex = x - tr[j].x; ey = y - tr[j].y; }
+    const room = have ? OPEN : roomOf(m, F, G, x, y);
+    for (let u = h; u < t - 1e-4; u += h) {
+      const k = u / t;
+      let px, py, vx, vy, face;
+      if (have) {
+        while (i < R.n - 2 && a[(i + 1) * REC] < u) i++;
+        const o = i * REC, b = o + REC, f = clamp((u - a[o]) / Math.max(1e-4, a[b] - a[o]), 0, 1);
+        px = a[o + 1] + (a[b + 1] - a[o + 1]) * f + ex * k; py = a[o + 2] + (a[b + 2] - a[o + 2]) * f + ey * k;
+        vx = a[o + 3] + (a[b + 3] - a[o + 3]) * f; vy = a[o + 4] + (a[b + 4] - a[o + 4]) * f;
+        face = a[o + 5] + wrap(a[b + 5] - a[o + 5]) * f; G.strikeTo = a[o + 6]; G.room = a[o + 7] + (a[b + 7] - a[o + 7]) * f;
+      } else {
+        face = face0 + wrap(I.face - face0) * smooth(0, 0.6, k);
+        G.room = Math.min(OPEN, room + (1 - k) * 1.2);
+        if (tr) {
+          while (i < tr.length - 1 && tr[i + 1].t < u) i++;
+          const A = tr[i], C = tr[Math.min(i + 1, tr.length - 1)], f = C.t > A.t ? clamp((u - A.t) / (C.t - A.t), 0, 1) : 0;
+          px = A.x + (C.x - A.x) * f + ex * k; py = A.y + (C.y - A.y) * f + ey * k; vx = A.vx + (C.vx - A.vx) * f; vy = A.vy + (C.vy - A.vy) * f;
+        } else {
+          // Gathering speed from a standstill.
+          px = G.x0 + (x - G.x0) * k * k; py = G.y0 + (y - G.y0) * k * k; vx = I.vx * k; vy = I.vy * k;
+        }
+      }
+      drive(G, px, py, vx, vy, face, u, h);
+    }
+  }
+
+  // From when on he is let go early, or 0.
+  function released(G, I, p, t) {
+    const line = G.mode === "set" || G.mode === "fire";
+    if (line && I.legs && !I.stance && (p.pos !== "OL" || I.speed > 2.5)) return 0.12;
+    if (line && p.pos !== "OL" && I.speed / G.k > 4.2) return 0.12;
+    if (G.mode === "rush" && I.kind !== "rush" && !I.stance && t > 0.2) return 0.2;
+    return 0;
+  }
+
+  function leave(P, over) {
+    const r = 1 / Math.max(0.05, over);
+    if (!P.leaving) { P.leaving = true; P.rate = r; } else if (r > P.rate) P.rate = r;
+  }
+
+  function swayOf(m, F) {
+    const p = m.it.p;
+    if (p.side !== "D" || F.tape) return 0;
+    const now = (F.frame && F.frame.now) || 0;
+    return Math.sin(now * SWAY.pace + String(p.id).length) * SWAY.far;
+  }
+
+  // A back coming for the handoff runs on locomotion's legs under the
+  // pocket of arms the game gives him, his hands held where it has them.
+  function pocket(P, I, mesh, dt, cut) {
+    if (mesh) {
+      I.legs = true; I.over = "upper";
+      P.pocket = cut ? 1 : Math.min(1, P.pocket + dt / 0.25);
+    } else P.pocket = cut || pre || I.down ? 0 : Math.max(0, P.pocket - dt / 0.25);
+    I.hands.pin = Math.max(I.hands.pin, 0.85 * ease(P.pocket));
+  }
+
+  function intent(m, F, dt, cut) {
+    const I = m.intent, p = m.it.p, s = F.play;
+    if (p === s.qb || p.pos === "QB" || I.eyes) return;
+    let P = men.get(m.id);
+    const mesh = I.why === "mesh" && live && !!m.anim && !I.partner && !m.it.pose.engaged && !m.it.v;
+    if (mesh) P = man(m);
+    if (P && P.m === m && (mesh || P.pocket > 0)) pocket(P, I, mesh, dt, cut);
+    if (!pre && (!live || t > END)) {
+      if (!P || P.m !== m) return;
+      if (P.state === OFF || P.state === DONE || cut) { P.state = DONE; return; }
+    }
+    P = man(m);
+    const G = P.G;
+
+    if (pre) {
+      const set = !!I.stance && !F.ctx.huddle && !I.down && I.speed < 0.6;
+      if (cut || P.state === GO || P.state === DONE) { P.state = OFF; P.w = P.inn = 0; P.g = 0; }
+      const R = rec(p.id);
+      if (set) {
+        // The body keeps only a little of the game's sway.
+        const sw = p.side === "D" ? swayOf(m, F) * ease(swayIn) * (1 - ease(clamp((I.speed - 0.5), 0, 1))) : 0;
+        const kat = (at.qbUnder ? 1 : 0) + (at.teL ? 2 : 0) + (at.teR ? 4 : 0);
+        if (P.state !== PRE || kat !== P.kat || Math.abs(p.x - P.kx) + Math.abs(p.y - P.ky) > 0.05) { P.C = classify(p, s, p.x, p.y, at); P.kx = p.x; P.ky = p.y; P.kat = kat; }
+        const C = P.C, keep = C.kind === "three" ? 0.12 : 0.25;
+        P.sway = sw * (1 - keep);
+        const x = I.x - P.sway, y = I.y;
+        if (P.state !== PRE) {
+          settle(G, stanceFor(P, m, F, C, x, y, I.face), x, y, I.face);
+          P.state = PRE; P.inn = cut ? 1 : 0; P.fresh = true; P.g = 0; P.leaving = false; P.ox = P.oy = 0;
+        } else if (C.role !== P.S.role || C.inside !== P.S.inside) {
+          // Realigning into another stance: ease across.
+          if (!P.ghost) { P.ghost = newPose(m.sk); P.ghostFk = makeFK(); }
+          copy(P.ghost, G.out); P.ghostFk.gq.set(G.fk.gq); P.ghostFk.gp.set(G.fk.gp); P.g = 1;
+          settle(G, stanceFor(P, m, F, C, x, y, I.face), x, y, I.face); P.fresh = true;
+        }
+        P.leaving = false;
+        P.inn = Math.min(1, P.inn + dt / IN);
+        // Where a step the game is drawing him through ends.
+        let gx = x, gy = y;
+        if (p.side === "D" && !F.tape) {
+          const ox = p.x - (I.x - sw), oy = p.y - I.y;
+          if (m.it.pose.steps) { gx = x + ox - P.ox; gy = y + oy - P.oy; } else { P.ox = ox; P.oy = oy; }
+        }
+        wait(G, x, y, I.face, clock, P.fresh ? 0 : dt, gx, gy);
+        R.known = true; R.moving = false; R.sx = p.x; R.sy = p.y; R.x = x; R.y = y; R.face = I.face; R.mode = ""; R.n = 0; R.gone = R.left = -1;
+        R.role = C.role; R.kind = C.kind; R.inside = C.inside;
+      } else {
+        R.known = false; R.moving = !F.ctx.huddle; R.mode = ""; R.n = 0;
+        if (P.state === PRE) {
+          P.inn = Math.max(0, P.inn - dt / OUT); P.leaving = true;
+          if (P.inn <= 0) P.state = OFF;
+          else carry(G, I.x - P.sway, I.y);
+        }
+      }
+      P.w = P.wl = P.wa = P.state === PRE ? ease(P.inn) : 0;
+      if (P.w > 0.5) m.layer = "stance";
+      return;
+    }
+
+    // ---- After the snap.
+    if (cut) {
+      P.state = DONE; P.w = 0; P.g = 0; P.forced = false;
+      if (!live || t > END - 0.3) return;
+      const R = rec(p.id);
+      if (R.moving || p.jetSnap || I.down || !(mesh || MINE.has(I.why))) return;
+      if (R.gone >= 0 && t >= R.gone) return;
+      snapSpot(p, s, spot);
+      let sx = spot[0], sy = spot[1];
+      if (!R.known) {
+        const tr = p.trail && p.trail[0];
+        if (tr && tr.t < 0.05 && Math.hypot(tr.vx, tr.vy) > 0.8) return;
+        if (t < 0.06 && I.speed > 1.2) return;
+        // Right at the snap he stood where he is drawn; remember it.
+        if (t < 0.06) { sx = I.x - I.vx * t * 0.5; sy = I.y - I.vy * t * 0.5; }
+      }
+      const C = R.known ? { role: R.role, kind: R.kind, inside: R.inside, offense: p.side === "O" } : classify(p, s, sx, sy, at);
+      const face = R.known ? R.face : p.side === "O" ? Math.PI / 2 : -Math.PI / 2;
+      let x = R.known ? R.x : sx, y = R.known ? R.y : sy;
+      if (!R.known && t < 0.06) { R.known = true; R.sx = R.x = sx; R.sy = R.y = sy; R.face = face; R.role = C.role; R.kind = C.kind; R.inside = C.inside; }
+      if (t < 0.06) {
+        if (Math.hypot(I.x - x, I.y - y) < 1) { x = I.x - I.vx * t * 0.5; y = I.y - I.vy * t * 0.5; }
+      } else if (Math.hypot(I.x - x, I.y - y) > 1 + 8 * t) return;
+      const S = stanceFor(P, m, F, C, x, y, face);
+      settle(G, S, x, y, face);
+      wait(G, x, y, face, mem.seen ? mem.clock : 0, 0);
+      const mode = R.mode || modeFor(p, s, S, I, !!F.tape);
+      begin(P, m, F, mode);
+      P.R = R; P.sway0 = 0; P.fresh = true; P.inn = 1;
+      if (t > 0.02) replay(P, m, F, R, I.x, I.y);
+      let from = P.hold, over = P.fade;
+      if (R.left >= 0) { from = R.left; over = R.over; }
+      else {
+        // Nobody saw him go: guess when he would have been let go.
+        const soon = released(G, I, p, 1);
+        if (soon && t > soon + 0.2) { from = Math.min(from, soon + 0.2); over = 0.25; }
+        if (mesh && t > 0.1) { from = Math.min(from, 0.1); over = 0.25; }
+        if (G.mode === "burst" && S.kind === "wr" && I.legs && I.speed / G.k > 0.5) { from = 0.06; over = Math.max(P.fade, 0.34); }
+      }
+      if (t > from) { leave(P, over); P.out = (t - from) / over; }
+      if (P.out >= 1) { P.state = DONE; return; }
+      step(P, m, F, Math.min(dt || 1 / 60, 1 / 60), true);
+    } else if (P.state === PRE) {
+      if (!live || t > 0.3 || P.inn < 0.5) {
+        // Caught halfway into the stance, or the play never started.
+        if (P.inn <= 0) { P.state = DONE; return; }
+        P.state = GO; P.out = 1 - P.inn; P.leaving = true; P.rate = 1 / OUT; P.under = false; P.forced = false; P.legsLead = 0; P.R = null;
+        launch(G, "cover", 0, 0, false); P.sway0 = P.sway; P.hold = 0; P.fade = OUT; P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
+      } else {
+        const R = (P.R = rec(p.id));
+        R.mode = modeFor(p, s, P.S, I, !!F.tape); R.n = 0; R.gone = R.left = -1;
+        begin(P, m, F, R.mode);
+        P.sway0 = P.sway; P.inn = 1;
+      }
+      step(P, m, F, dt, false);
+    } else if (P.state === GO) step(P, m, F, dt, false);
+    else { P.state = DONE; return; }
+
+    if (P.state !== GO) return;
+    // Legs go over a little ahead of the trunk.
+    const o = P.out, l = P.legsLead;
+    P.w = 1 - ease(clamp((o - l * 0.5) / (1 - l * 0.5), 0, 1));
+    P.wa = P.w;
+    P.wl = P.lr > 0 ? 1 - ease(clamp(P.lo, 0, 1)) : 1 - ease(clamp(o / (1 - l * 0.5), 0, 1));
+    if (P.w > 0.5) m.layer = "stance";
+    steer(P, m, F, cut);
+  }
+
+  // Leaving a stance before the snap, or moved aside after it: the whole
+  // body goes with him.
+  function carry(G, x, y) {
+    const dx = x - G.x, dy = y - G.y;
+    G.x = x; G.y = y; G.x0 += dx; G.y0 += dy;
+    for (let i = 0; i < 2; i++) {
+      const f = G.feet[i];
+      f.x += dx; f.y += dy; f.fx += dx; f.fy += dy; f.tx += dx; f.ty += dy;
+      G.pinW[i * 3] += dx; G.pinW[i * 3 + 1] += dy; G.pin0[i * 3] += dx; G.pin0[i * 3 + 1] += dy;
+    }
+  }
+
+  function step(P, m, F, dt, cut) {
+    const G = P.G, I = m.intent, p = m.it.p, s = F.play, q = m.it.pose;
+    const stays = 1 - ease(clamp(t / SWAY.goes, 0, 1));
+    let x = I.x - P.sway0 * stays, y = I.y, vx = I.vx, vy = I.vy;
+    // A detour round the eye camera carries him whole, stride and all.
+    // One gone all at once was handed on to whatever moves him next.
+    const lane = m.it.lane, lx = lane ? lane[0] : 0, ly = lane ? lane[1] : 0;
+    if (lx !== P.laneX || ly !== P.laneY) {
+      if (!cut && lane) {
+        const dx = lx - P.laneX, dy = ly - P.laneY;
+        carry(G, G.x + dx, G.y + dy);
+        for (let i = 0; i < 4; i += 2) { P.carry.at[i] += dx; P.carry.at[i + 1] += dy; }
+      }
+      P.laneX = lx; P.laneY = ly;
+    }
+    if (!cut) {
+      // The game shifts some men without giving them any speed, as when
+      // it draws a back in to the quarterback or keeps blockers apart. The
+      // body eases after that and the feet step there.
+      const ex = x - (G.x + P.lagX) - vx * dt, ey = y - (G.y + P.lagY) - vy * dt;
+      if (Math.hypot(ex, ey) < 0.3 * G.k) { P.lagX += ex; P.lagY += ey; }
+      const l = Math.hypot(P.lagX, P.lagY), most = 0.25 * G.k;
+      if (l > most) { P.lagX *= most / l; P.lagY *= most / l; }
+      const f = damp(0.05, dt), mx = P.lagX * f, my = P.lagY * f;
+      P.lagX -= mx; P.lagY -= my;
+      if (dt > 0) { vx += mx / dt; vy += my / dt; }
+    }
+    x -= P.lagX; y -= P.lagY;
+    G.strikeTo = strikeOf(m, F, G);
+    G.room = roomOf(m, F, G, x, y);
+    G.lookTo = clamp(I.look, -1, 1); G.twistTo = clamp(I.chest, -0.6, 0.6) * 0.6;
+    G.aim = I.face;
+
+    if (!cut) {
+      const owned = m.owned > 0 && !m.over && m.took ? m.mix : 0;
+      if (owned > 0.97 && !m.mask) {
+        // Contact has all of him.
+        P.state = DONE; P.w = 0;
+        if (P.R && !F.tape && P.R.gone < 0) P.R.gone = t;
+        return;
+      }
+      if (owned > 0.5) leave(P, 0.4);
+      if (!live) leave(P, 0.25);
+      else if (I.down || I.why === "fall" || I.why === "down") leave(P, 0.15);
+      else if (I.why === "catch" || I.why === "ball" || I.ball.on) leave(P, 0.18);
+      else if (I.why === "mesh" && I.legs) { if (t >= Math.min(P.hold, 0.1)) leave(P, 0.25); }
+      else if (!MINE.has(I.why)) leave(P, 0.22);
+      else if (m.reach && m.reach.w > 0.05) leave(P, 0.2);
+      if (!P.leaving && t > 0.12) {
+        const soon = released(G, I, p, t);
+        if (soon) leave(P, 0.25);
+        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && t < 0.4) {
+          switchTo(G, "set"); P.under = false; P.hold = Math.max(P.hold, 0.5); P.legsLead = 0.1;
+        }
+      }
+      // A runner who hasn't gone yet waits in his stance a moment longer.
+      let hold = P.hold;
+      if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
+      if (G.mode === "burst" && P.still > 0) hold = Math.max(hold, P.still + 0.08);
+      if (!P.leaving && t >= hold) leave(P, P.fade);
+      // Joining a stride from a standstill: carry the feet over onto it.
+      // Out of a stride already under way the two are blended.
+      if (P.leaving && !P.lr && P.under && P.out === 0 && G.M.arms === "pump" && (P.rides || G.steps === 0) && m.wL >= 1 && (I.legs || P.forced) && m.anim && m.anim.started) P.lr = 1 / Math.max(CARRY, 0.8 / P.rate);
+      if (P.leaving) {
+        if (P.R && !F.tape && P.out === 0) { P.R.left = t; P.R.over = 1 / P.rate; }
+        P.out += dt * P.rate;
+      }
+      // A runner holds his first step a moment for locomotion to set off.
+      G.waits = G.mode === "burst" && P.S.kind === "wr" && !P.swapped && !P.leaving && P.under && t - G.delay < 0.16 && (I.legs || I.why === "rise" || !!I.stance);
+      if (P.lr > 0) P.lo += dt * Math.max(P.lr, P.rate * 0.8);
+    }
+    if (P.out >= 1 && (!P.lr || P.lo >= 1)) { P.state = DONE; P.w = P.wl = P.wa = 0; return; }
+    if (P.out > 1) P.out = 1;
+    // Underneath, locomotion's heading is the one to meet.
+    let face = I.face;
+    if (P.under && m.anim && m.anim.started && m.legs > 0 && !cut) face = m.anim.heading;
+    drive(G, x, y, vx, vy, face, t, dt);
+    if (P.R && !F.tape && !cut) record(P.R, G);
+  }
+
+  // Gets locomotion going under the get-off, so the handover meets a
+  // stride already under way.
+  function steer(P, m, F, cut) {
+    const I = m.intent, q = m.it.pose;
+    if (!P.under || !m.anim) return;
+    const free = !I.partner && !q.engaged;
+    const can = free && (I.why === "rise" || I.why === "rush" || !!I.stance);
+    if (I.legs) { if (!P.leaving && !cut) I.fade = 0.01; P.forced = false; return; }
+    if (can && (!P.leaving || P.forced)) {
+      I.legs = true; I.source = "locomotion"; I.over = "";
+      if (!P.leaving) I.fade = 0.01;
+      P.forced = true;
+    } else P.forced = false;
+  }
+
+  function loco(m, inp, F, dt) {
+    const P = men.get(m.id);
+    if (P && P.pocket > 0 && P.m === m) {
+      // His hips open the way he goes ahead of his chest, so he runs to
+      // the ball and doesn't shuffle there.
+      const v = Math.hypot(inp.vx, inp.vy) / P.G.k;
+      if (v > 0.05) inp.face += clamp(wrap(Math.atan2(inp.vy, inp.vx) - inp.face), -0.9, 0.9) * smooth(0.05, 0.5, v) * (m.intent.why === "mesh" ? 1 : ease(P.pocket));
+    }
+    if (!P || P.state !== GO || P.m !== m || !P.under) return;
+    const a = m.anim, G = P.G, S = P.S;
+    // Out of a cut at the snap, start from a stance too.
+    if (!a.started && Math.hypot(inp.vx, inp.vy) / G.k < 0.5) inp.flags |= S.low ? FLAG.STANCE_LOW : FLAG.STANCE_WR;
+    if (G.mode === "rush") inp.sink = Math.max(inp.sink, 0.08 * (1 - smooth(0.5, 1, t)));
+  }
+
+  function run(m, F, dt) {
+    const P = men.get(m.id);
+    if (!P || P.state !== GO || P.m !== m || !P.under) return;
+    const G = P.G;
+    if (P.swapped || P.leaving || G.M.arms !== "pump") return;
+    // Lead with the same foot as the stance.
+    const lead = sepOf(G), first = G.first >= 0 ? G.first : Math.abs(lead) > 0.08 * P.B.u ? (lead < 0 ? 0 : 1) : -1;
+    const ride = G.mode === "burst" && G.steps === 0 && t < 0.3 && P.S.kind === "wr";
+    const k = matchStart(m, lead, first, ride);
+    if (!k) return;
+    P.swapped = true;
+    if (k === true) return;
+    if (G.steps === 0 && k.first >= 0) G.want = k.first;
+    // A runner bursting out rides the start locomotion has for it, when
+    // that start leads with the same foot.
+    if (ride && (Math.abs(lead) < 0.15 * P.B.u || lead * k.lead > 0)) { P.rides = true; leave(P, Math.max(P.fade, 0.34)); P.legsLead = 0.3; }
+  }
+
+  function base(m, F, dt) {
+    const P = men.get(m.id);
+    if (!P || P.m !== m || (P.state !== PRE && P.state !== GO) || P.w + P.wl <= 0) return;
+    const G = P.G;
+    draw(G, m.frame, dt, P.fresh);
+    P.fresh = false;
+    if (P.g > 0) {
+      mixOver(P.B, G.out, G.fk, P.ghost, P.ghostFk, ease(P.g));
+      P.g = Math.max(0, P.g - dt / 0.3);
+    }
+    let carry = null;
+    if (P.state === GO && P.lr > 0) {
+      const C = P.carry;
+      if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1]);
+      carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u);
+    }
+    mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry);
+  }
+
+  return { frame, intent, loco, run, base };
 }
