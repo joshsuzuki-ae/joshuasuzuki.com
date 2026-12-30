@@ -3,6 +3,8 @@
 import { THREE, dice } from "./shared.js";
 import { readBody, progressed } from "./progress.js";
 import { createSlicer } from "../perf/pace.js";
+import { packable } from "../textures/marks.js";
+import { readOnce } from "../textures/once.js";
 import { tileNoise } from "../../js/gameday/field-paint.js";
 
 // What packing measured. Sky: upper half of an equirectangular HDRI, the
@@ -34,6 +36,8 @@ function load(name, { srgb = false, aniso = 4 } = {}) {
     );
   });
 }
+
+const read = (name, fn) => readOnce(url(name), fn, () => load(name).then((t) => t.image));
 
 // Keeps one or two channels of an opaque image or canvas, in that order,
 // as a mipmapped texture. `flip` matches what three.js does for images.
@@ -90,8 +94,8 @@ async function noiseTexture() {
 }
 
 // Stacked square layers of one image, as an array.
-function layers(tex) {
-  const { image } = tex, n = image.width;
+function layers(image) {
+  const n = image.width;
   const cv = document.createElement("canvas");
   cv.width = n; cv.height = image.height;
   const g = cv.getContext("2d", { willReadFrequently: true });
@@ -128,13 +132,13 @@ export async function loadAssets(aniso = 8) {
     : null;
   const [sky, concrete, surfaces, stadiumAo, noise] = await Promise.all([
     withSky ? load("sky.jpg").then(wrapped) : null,
-    load("concrete.jpg").then(({ image }) => {
+    read("concrete.jpg", (image) => {
       const t = packChannels(image, [0]);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.anisotropy = 4;
       return t;
     }),
-    load("surfaces.jpg").then(layers),
+    read("surfaces.jpg", layers).then((t) => packable(t, "surfaces")),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? readBody(r) : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     noiseTexture(),
     fontReady,
