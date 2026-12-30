@@ -1758,7 +1758,10 @@ function throwToEyes(throwType = "bullet") {
 // A throw pressed just after he ran over the line doesn't slide him.
 function lateThrow(s, begun = false) {
   const late = input.lateThrow(s, begun);
-  if (late && late !== "drop") showBark(late, 1300);
+  if (late && late !== "drop") {
+    flow.pumpEvents(); // what the play said before this doesn't cover it
+    showBark(late, 1300);
+  }
   return !!late;
 }
 

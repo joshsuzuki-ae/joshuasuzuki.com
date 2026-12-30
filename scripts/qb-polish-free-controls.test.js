@@ -650,12 +650,12 @@ test("the line: a late throw input doesn't slide and says so once", async () => 
   assert.ok(justCrossed(s));
   const said = [];
   const slid = [];
-  const lateThrow = fromMain("lateThrow", { input, showBark: (t) => said.push(t) });
+  const lateThrow = fromMain("lateThrow", { input, flow: { pumpEvents: () => said.push("(earlier news)") }, showBark: (t) => said.push(t) });
   const tapField = fromMain("tapField", { app: { state: s, pocket: { mode: "play" } }, situationHold: () => null, pocketMoves, lateThrow, pocketMove: (m) => slid.push(m) });
   tapField();
   tapField();
   assert.deepEqual(slid, []);
-  assert.deepEqual(said, [PAST_LINE]);
+  assert.deepEqual(said, ["(earlier news)", PAST_LINE]);
   assert.equal(PAST_LINE, "Past the line");
   s.t = 2.41;
   assert.ok(!justCrossed(s));
