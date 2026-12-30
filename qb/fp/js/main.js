@@ -3039,10 +3039,12 @@ function pressButton(t, ev) {
   const b = pressedButton(t, (x, y) => buttonAt(document.elementFromPoint(x, y)), [...document.querySelectorAll("button")]);
   if (b && !b.disabled) b.click();
 }
+// Safari labels that click a mouse's, so it is known by its time and place
+// alone. A real mouse press clears `pressed` as it goes down.
 window.addEventListener(
   "click",
   (ev) => {
-    if (!ev.isTrusted || ev.pointerType === "mouse" || !pressed) return;
+    if (!ev.isTrusted || !pressed) return;
     if (ev.timeStamp - pressed.at > 700 || Math.hypot(ev.clientX - pressed.x, ev.clientY - pressed.y) > 24) return;
     pressed = null;
     ev.stopImmediatePropagation();
@@ -3117,6 +3119,7 @@ window.addEventListener(
   "pointerdown",
   (ev) => {
     if (!byThumb(ev)) {
+      pressed = null;
       cancelTouchLater();
       return;
     }
