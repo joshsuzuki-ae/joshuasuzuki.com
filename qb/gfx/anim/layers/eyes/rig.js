@@ -24,8 +24,10 @@ function dirInto(o, a, b, t) {
 const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, gap: 0, back: 1, at: v3(), fwd: v3(0, 0, 1), palm: v3(0, -1, 0), pole: v3(0, -1, 0), curl: 0.1, pull: 1, bend: 1.25 });
 // body: where the middle of the shoulders sits from its usual place (arm
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
-// forward), leans forward and rolls.
-export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0) });
+// forward), leans forward and rolls. `low` (0..1) hangs the throwing
+// forearm from the wrist along `hang` and moves the shoulders to suit.
+// Neither is carried by mixLayout or copyLayout.
+export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3) });
 
 const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend"], HD = ["out", "along", "fwd", "palm", "pole"];
 export function mixLayout(o, a, b, t) {
@@ -114,6 +116,9 @@ export function handOf(f, lay, i, size, out) {
 
 export const createRig = (sk) => ({ sk, pose: newPose(sk), fk: makeFK(), h: [{}, {}], c: [0, 0, 0], q: ID, short: 0 });
 
+const UPPER = norm([0.05, -0.5, -0.4]);
+// max(0, x) with the corner rounded over `r`.
+const soft = (x, r) => (x >= r ? x : x <= -r ? 0 : ((x + r) * (x + r)) / (4 * r));
 const LEGS = [12, 13, 14, 15, 22, 23, 24, 25];
 const SPINE = [[1, 0.3], [2, 0.55], [3, 0.8], [4, 1]];
 
@@ -148,9 +153,38 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   if (g > cap) give = mul(give, cap / g);
   // Never so far that a shoulder or the collar comes into the picture.
   // `floor` is the inward normal of the picture's lower edge.
-  const pad = 0.2 * L, fl = lay.floor;
+  const pad = lay.pad * L, fl = lay.floor;
   const over = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad;
   if (over > 0) give = mad(give, fl, -over);
+  // Through a throw the forearm is laid out from the wrist, so it keeps
+  // an even width. `hang` is [out, down, on] against the lower edge. From
+  // a high wrist the forearm drops more steeply through that edge, so the
+  // elbow stays near it, and the shoulders go wherever that puts them.
+  const poles = [lay.hands[0].pole, lay.hands[1].pole];
+  let shift = null;
+  if (lay.low > 0) {
+    const A = sk.sides[1].arm, w = h[1].wrist, on = [0, -fl[2], fl[1]];
+    const own = lay.hang[1] / len(lay.hang), need = (dot(w, fl) - 0.04 * L) / A.ll;
+    // Once the wrist itself is down at the edge the body may come home.
+    const k = lay.low * smooth(-0.6, 0.5, need);
+    // A soft maximum of the two that levels off short of straight down.
+    const more = need - own, room = 0.97 - own;
+    const c = own + room * Math.tanh((0.5 * (more + Math.sqrt(more * more + 0.01))) / room);
+    const flat = norm([-lay.hang[0], on[1] * lay.hang[2], on[2] * lay.hang[2]], on);
+    const hang = add(mul(fl, -c), mul(flat, Math.sqrt(1 - c * c)));
+    const E = mad(w, hang, A.ll);
+    // The upper arm runs back toward where the shoulder was, never up.
+    let upper = norm(add(norm(sub(add(sh[1], give), E), UPPER), UPPER), UPPER);
+    upper = norm(mad(upper, fl, -soft(dot(upper, fl) + 0.6, 0.3)), UPPER);
+    const S = mad(E, upper, A.lu);
+    poles[1] = norm(mix(poles[1], norm(perp(sub(E, S), norm(sub(w, S))), poles[1]), k), poles[1]);
+    reach[1] *= 1 - k;
+    const was = give;
+    give = mix(give, sub(S, sh[1]), k);
+    const up = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad;
+    give = mad(give, fl, -soft(up, 0.1 * L) * k);
+    shift = sub(give, was);
+  }
   mid = add(mid, give);
 
   // What is still out of reach draws the ball in.
@@ -167,6 +201,8 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     for (let i = 0; i < 2; i++) handOf(f, lay, i, size, h[i]);
     lay.c = keep;
   }
+  // The other arm, out of sight, goes along with the shoulders.
+  if (shift) h[0].wrist = add(h[0].wrist, shift);
 
   // Trunk.
   const q = pose.q;
@@ -203,7 +239,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     if (swing !== ax) { put4(q, S.clav * 4, between(ax, swing)); place(sk, pose, fk, S.clav); place(sk, pose, fk, S.arm.a); }
     const fwd = D(h[i].fwd), palm = D(h[i].palm);
     const hq = handQ(S, fwd, palm);
-    const sol = setArm(sk, pose, fk, i, T, D(H.pole), { hand: hq, curl: H.curl, soft: 0.012, twist: 0.6 });
+    const sol = setArm(sk, pose, fk, i, T, D(poles[i]), { hand: hq, curl: H.curl, soft: 0.012, twist: 0.6 });
     const fa = norm(sub(sol.end, sol.mid)), bent = within(fa, fwd, H.bend);
     if (bent !== fwd) setQ(sk, pose, fk, S.hand, qm(between(fwd, bent), hq));
     if (i === 1 && H.on > 0.5) moved = sub(sol.end, T);

@@ -18,7 +18,7 @@ const DT = 1 / 60, PITCH = -0.07, FOV = 66;
 
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
-    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js" };
+    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js", sk: "gfx/anim/skeleton.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "eyes", kickoff: "day", weather: { kind: "clear" } });
@@ -105,22 +105,26 @@ test("the snap is met in the picture and the ball is carried low in it", () => {
   assert.ok(Math.abs(prev[0] - held[0]) < 0.12, `back at ${prev}`);
 });
 
-function throwOf(type) {
-  const play = newPlay(), c = camera(play), s = play.state;
+function throwOf(type, o) {
+  const play = newPlay(), c = camera(play, o), s = play.state;
   c.run(live(1.8));
   for (let i = 0; i < 8; i++) { play.tick(); c.draw({ windup: { id: play.plan.id, lob: type === "lob" } }); }
   assert.ok(M.engine.command(s, { type: "throw", id: play.plan.id, throwType: type }));
   c.run((q) => q.phase === "air");
   const lag = M.motion.releaseLag(s.ball);
-  let rel = null, shown = 0, high = -9;
+  let rel = null, shown = 0, high = -9, inner = 9, flare = 9;
   c.run((q) => q.t > q.throwInfo.t + 1.2 || q.phase !== "air", undefined, () => {
     const since = s.t - s.ball.releaseT;
     if (since < lag) assert.ok(c.man.grip.on > 0 && c.info.ballPose, "held until the release");
     else if (!rel) rel = c.see(c.info.ball);
     const h = c.see(c.info.hands[1]);
-    if (since >= lag && inView(h)) { shown += DT; high = Math.max(high, h[1]); }
+    if (since >= lag && inView(h)) { shown += DT; high = Math.max(high, h[1]); if (h[1] > -0.6) inner = Math.min(inner, h[0]); }
+    if (since > lag + 0.05 && inView(h)) {
+      const A = c.man.sk.sides[1].arm, far = (b) => dist(M.sk.toWorld(c.man.frame, M.sk.P(c.man.fk, b)), [c.eye[0], c.eye[1], c.lens.z]);
+      flare = Math.min(flare, far(A.b) / far(A.c));
+    }
   });
-  return { rel, shown, high, c };
+  return { rel, shown, high, inner, flare, c };
 }
 
 test("the ball leaves the hand inside the picture, a lob higher and longer than a bullet", () => {
@@ -128,6 +132,7 @@ test("the ball leaves the hand inside the picture, a lob higher and longer than 
   for (const r of [b, l]) {
     assert.ok(inView(r.rel, 0.9) && r.rel[0] > 0.2, `released at ${r.rel}`);
     assert.ok(r.shown > 0.1, `follow-through ${r.shown}`);
+    assert.ok(r.flare > 0.85 && r.flare < 9, `the elbow stays nearly as far off as the wrist: ${r.flare}`);
   }
   assert.ok(l.rel[1] > b.rel[1] + 0.15);
   assert.ok(l.shown > b.shown);
@@ -221,6 +226,10 @@ test("the hands hang from the camera they are given", () => {
   F.lens = { x: 10.05, y: 20, z: 2, fwd: [1, 0, 0], fov: 70, aspect: 2 };
   M.view.trackView(V, F);
   assert.ok(V.seen && Math.abs(V.at[0] - 10.05) < 1e-9 && V.at[2] === 2 && V.yaw === 0 && V.aspect === 2);
+  // It may rise well over his eyes after a throw.
+  F.lens = { ...F.lens, z: 3.5 };
+  M.view.trackView(V, F, false, 0.2);
+  assert.ok(V.seen && V.at[2] === 3.5);
   F.lens = { ...F.lens, x: 40 };
   M.view.trackView(V, F);
   assert.equal(V.seen, false);
@@ -245,4 +254,19 @@ test("a camera left behind at a cut does not hold the hands back", () => {
   assert.equal(c.man.layer, "eyes");
   play.tick(); c.draw();
   assert.ok(c.see(c.info.ball)[1] > -1.2);
+});
+
+test("looking aside at the snap, the hands lean toward the center and stay in view", () => {
+  const play = newPlay(), c = camera(play, { yaw: 0.8 }), s = play.state;
+  c.run(live(M.ball.snapDuration(s)));
+  const met = c.see(c.info.ball);
+  assert.ok(inView(met, 0.95) && met[0] > 0.03 && met[0] < 0.3, `snap met at ${met}`);
+});
+
+test("on an upright screen the follow-through keeps off the middle", () => {
+  for (const type of ["bullet", "lob"]) {
+    const r = throwOf(type, { aspect: 0.46 });
+    assert.ok(inView(r.rel, 0.95), `${type} released at ${r.rel}`);
+    assert.ok(r.inner > 0.2, `${type} hand came in to ${r.inner}`);
+  }
 });
