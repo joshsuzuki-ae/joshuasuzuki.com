@@ -3557,7 +3557,7 @@ test("a Daily can't fail to build: with the draw capped it still gets five keyed
   }
   // Uncapped, a Daily that goes past the cap says which step it took.
   const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: "reid" });
-  for (const sc of real.scenarios) assert.ok([undefined, null, "newCoverage", "anyCoverage", "knownGood", "bestKeyed", "unkeyed"].includes(sc.fallback), `${sc.fallback}`);
+  for (const sc of real.scenarios) assert.ok([undefined, null, "newCoverage", "anyCoverage", "knownGood", "bestKeyed", "unkeyed", "reserve"].includes(sc.fallback), `${sc.fallback}`);
 });
 
 test("a throw's dice come from the throw: a different man or release step gets different dice, and no snap drops every on-time ball (Reid, 11 Dec 2026, snap 1)", async () => {
