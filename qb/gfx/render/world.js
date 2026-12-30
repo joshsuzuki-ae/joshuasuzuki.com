@@ -250,6 +250,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       b.turf.quality(0);
       const hide = [b.players.group, ...hidden];
       progressed();
+      if (cues) pipe.adopt(overlay ||= createOverlay({ renderer }));
       await light.capture(hide, [CENTER_X, spot.los], () => compile(meshesIn(scene)));
       progressed();
       warming = null;
@@ -400,6 +401,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       } else { F.cone = null; b.light.vision(null); }
       const focus = frame.focus || [s.qb.x, s.qb.y + 10];
       b.light.follow(focus[0], focus[1]);
+      b.light.frame(frame, camera, { out, level }); pipe.frame(frame, camera);
 
       const ctx = core && core.ctx, play = (core && core.play) || s;
       const won = ctx && play.phase === "dead" && !ctx.replay ? wonBy(play) : null;
