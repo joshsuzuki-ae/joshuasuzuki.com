@@ -13,7 +13,7 @@ import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
 import { dailyPlan, slotReserves } from "./daily-plan.js";
 import { momentLean, momentAir } from "./daily-moments.js";
-import { dailyPlay, dailyPackage, dailyBookSetup, dailyCoverages, RARE_RUN_CREDIBILITY } from "./daily-plays.js";
+import { dailyPlay, dailyPackage, dailyBookSetup, dailyCoverages, RARE_RUN_CREDIBILITY, rareYards } from "./daily-plays.js";
 import { dailyTip } from "./daily-tips.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
@@ -250,6 +250,7 @@ export function replaceSnap(game, index, snapOptions) {
 //
 // Where the moment asks for a throw downfield (`air`), a shorter answer is
 // only kept in hand, and the draw gets one more try to find a longer one.
+// The same goes for a rare play's answer worth fewer yards than it asks.
 //
 // A replacement (`avoid` is the coverage it replaces) keeps to its own
 // reserves, so two drawn at once can't take the same concept; with none
@@ -275,6 +276,7 @@ function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = nu
     const pkg = dailyPackage(book, call);
     const here = play.rare ? { ...sit, runCredibility: RARE_RUN_CREDIBILITY } : sit;
     const fallback = call.concept === slot.concept ? null : "reserve";
+    const yards = rareYards(play);
     const draw = (narrow) => {
       budget--;
       const drawn = dailyCoverages(tend.calls, play, here, seen, narrow);
@@ -289,17 +291,18 @@ function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = nu
     let best = null;
     let bestRank = 0;
     let tries = play.type === "quick" ? PLAN_TRIES_QUICK : PLAN_TRIES;
-    let extra = air !== null;
+    const picky = air !== null || yards > 0;
+    let extra = picky;
     for (let k = 0; k < tries && budget > 0; k++) {
       const sc = draw(false);
       if (!sc) continue;
-      const short = air !== null && sc.analysis.reads[0].air < air;
+      const short = (air !== null && sc.analysis.reads[0].air < air) || (yards > 0 && sc.analysis.reads[0].ypa < yards);
       if (sc.analysis.clear && !short) return sc;
       if (short && extra) {
         extra = false;
         tries++;
       }
-      const rank = air === null ? 0 : (short ? 0 : 2) + (sc.analysis.clear ? 1 : 0);
+      const rank = !picky ? 0 : (short ? 0 : 2) + (sc.analysis.clear ? 1 : 0);
       if (!best || rank > bestRank || (rank === bestRank && sc.analysis.reads[0].value > best.analysis.reads[0].value)) [best, bestRank] = [sc, rank];
     }
     if (best) return best;

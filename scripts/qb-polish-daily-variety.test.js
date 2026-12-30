@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dailyPlan, hasDailyPlan, nearIdentical, slotReserves, DAILY_PLAN_FROM, PLAN_EPOCH } from "../qb/js/sim/daily-plan.js";
+import { dailyPlan, hasDailyPlan, nearIdentical, slotReserves, pointsRoom, SWING_ROOM, BOTH_ROOM, DAILY_PLAN_FROM, PLAN_EPOCH } from "../qb/js/sim/daily-plan.js";
 import { dailyPlays, dailyPlay, playFits, dailyKills, dailyPackage, dailyCoverages } from "../qb/js/sim/daily-plays.js";
 import { dailyTip, dailyTipChoices, RARE_TIPS } from "../qb/js/sim/daily-tips.js";
 import { COVERAGES, FAMILY_NAMES, isMan, beatsSituation } from "../qb/js/sim/defense.js";
@@ -60,10 +60,8 @@ test("the pools and moments are well formed", () => {
   assert.ok(MOMENT_IDS.filter((id) => MOMENTS[id].slots.includes(4)).length >= 4, "four finales");
   for (const id of MOMENT_IDS) {
     assert.match(id, /^[a-z][A-Za-z]*$/);
-    for (const label of [MOMENTS[id].label, ...(MOMENTS[id].deeper ? [MOMENTS[id].deeper[1]] : [])]) {
-      assert.match(label, /^[A-Z][a-z -]*$/);
-      assert.ok(label.length <= 24, label);
-    }
+    assert.match(MOMENTS[id].label, /^[A-Z][a-z -]*$/);
+    assert.ok(MOMENTS[id].label.length <= 24, MOMENTS[id].label);
     // The Daily doesn't grade the clock.
     for (const tip of MOMENTS[id].tips || []) assert.doesNotMatch(tip, /clock|sideline|out of bounds|ends it/i);
   }
@@ -76,6 +74,7 @@ test("the pools and moments are well formed", () => {
       const own = PLAYBOOKS[book].plays.find((q) => q.concept === p.concept);
       assert.equal(p.own, !!own, `${book} ${p.concept}`);
       if (own) assert.equal(p.name, own.name);
+      assert.ok(Number.isFinite(p.worth), `${book} ${p.concept} has a worth`);
       for (const f of p.formations) {
         assert.ok(FORMATIONS[f], f);
         const kills = dailyKills(book, p.concept, f);
@@ -110,11 +109,10 @@ test("a year of plans: nothing repeats within a day or from one day to the next,
         assert.ok(playFits(plays[k], { ...s.situation, moment: s.moment }), `${where}: ${s.concept} fits`);
         if (s.moment.id === "scriptedShot") assert.ok(plays[k].shot && ["pa", "dropback", "trick"].includes(plays[k].type), `${where}: ${s.concept} is no shot`);
         assert.ok(plays[k].formations.includes(s.formation));
-        assert.ok(dailyKills(book, s.concept, s.formation).includes(s.kill));
+        assert.ok(dailyKills(book, s.concept, s.formation, { ...s.situation, moment: s.moment }).includes(s.kill));
         assert.ok(s.dir === 1 || s.dir === -1);
         if (plays[k].rare) assert.ok(k >= 1 && k <= 3 && slotReserves(plan, k).length, `${where}: rare play in the middle with a reserve`);
-        const threeScores = s.moment.id === "comeback" && s.situation.score < -16;
-        assert.deepEqual(s.moment, { id: s.moment.id, label: threeScores ? "Three-score comeback" : MOMENTS[s.moment.id].label });
+        assert.deepEqual(s.moment, { id: s.moment.id, label: MOMENTS[s.moment.id].label });
         const shared = plans[PLAYBOOK_ORDER[0]][i].slots[k];
         assert.equal(s.moment.id, shared.moment.id);
         for (const f of SHARED) assert.equal(s.situation[f], shared.situation[f], `${where}: ${f} shared`);
@@ -189,6 +187,114 @@ test("a year of plans: a wide week, the book's own plays, varied openers and no 
       assert.ok(n >= DAYS / 11 && n <= DAYS / 6, `${book}: ${rare.concept} on ${n} days`);
     }
   }
+});
+
+test("a year of plans: no play keeps coming back every other day", () => {
+  for (const book of PLAYBOOK_ORDER) {
+    const C = plans[book].map(concepts);
+    let many = 0, over = 0, longest = 0;
+    const run = {};
+    for (let i = 0; i < DAYS; i++) {
+      for (const c of C[i]) {
+        run[c] = i >= 2 && C[i - 2].includes(c) ? run[c] + 1 : 1;
+        longest = Math.max(longest, run[c]);
+      }
+      if (i >= 2 && C[i].filter((c) => C[i - 2].includes(c)).length >= 3) many++;
+      if (i < 6) continue;
+      const week = C.slice(i - 6, i + 1).flat();
+      for (const c of C[i]) {
+        const n = week.filter((x) => x === c).length;
+        assert.ok(n <= 4, `${book} ${dateAt(i)}: ${c} ${n} times in a week`);
+        if (n > 3) over++;
+      }
+    }
+    // The cap can give way on the day before an epoch's seam.
+    assert.ok(over <= 3, `${book}: ${over} plays over three in a week`);
+    assert.ok(longest <= 5, `${book}: ${longest} appearances every other day`);
+    assert.ok(many / DAYS <= 0.15, `${book}: ${many} days with three plays from two days ago`);
+  }
+});
+
+test("a year of plans: scores build believably and snaps sit minutes apart", () => {
+  const secs = (s) => Math.round(elapsedMinutes(s.quarter, s.clock) * 60);
+  let trailing = 0, comebacks = 0, behind = 0;
+  for (let i = 0; i < DAYS; i++) {
+    const { slots } = plans.shanahan[i];
+    const sits = slots.map((s) => s.situation);
+    for (let k = 1; k < 5; k++) {
+      const [a, b] = [sits[k - 1], sits[k]];
+      const where = `${dateAt(i)} snap ${k + 1}: ${a.us}-${a.them} to ${b.us}-${b.them}`;
+      const gap = secs(b) - secs(a);
+      assert.ok(gap >= 240, `${where} in ${gap} s`);
+      assert.ok(b.us - a.us <= pointsRoom(gap) && b.them - a.them <= pointsRoom(gap), where);
+      assert.ok(b.us - a.us + b.them - a.them <= BOTH_ROOM && Math.abs(b.score - a.score) <= SWING_ROOM, where);
+    }
+    assert.ok(pointsRoom(300) <= 7 && pointsRoom(900) <= 10);
+    if (sits[4].score < 0) trailing++;
+    if (slots[4].moment.id === "comeback") {
+      comebacks++;
+      assert.ok(sits[4].score >= -16, `${dateAt(i)}: down ${-sits[4].score}`);
+      if (sits[3].score < 0) behind++;
+    }
+  }
+  assert.ok(comebacks > 30 && behind === comebacks, `${behind} of ${comebacks} comebacks trail beforehand`);
+  assert.ok(trailing / DAYS < 0.58, `${trailing} finales trail`);
+});
+
+test("a year of plans: plays and kills suit the moment", () => {
+  let finales = 0, borrowed = 0;
+  for (const book of PLAYBOOK_ORDER) {
+    for (let i = 0; i < DAYS; i++) {
+      const { slots } = plans[book][i];
+      if (dailyPlay(book, slots[4].concept).signature) finales++;
+      for (const [k, s] of slots.entries()) {
+        const where = `${book} ${dateAt(i)} ${s.moment.id}`;
+        const sit = { ...s.situation, moment: s.moment };
+        for (const c of [s, ...slotReserves(plans[book][i], k)]) {
+          const p = dailyPlay(book, c.concept);
+          if (["beforeHalf", "twoMinute", "comeback"].includes(s.moment.id)) {
+            assert.ok(p.type !== "screen" && p.type !== "rpo", `${where}: ${c.concept}`);
+            assert.ok(!(book === "mccarthy" && c.concept === "verts"), `${where}: All-Go`);
+          }
+          if (s.situation.stopClock) assert.ok(!["tight13", "iPro"].includes(c.formation), `${where}: ${c.formation}`);
+          const kill = dailyPlay(book, c.kill);
+          assert.ok(playFits(kill, sit), `${where}: kill ${c.kill} fits`);
+          const own = dailyKills(book, c.concept, c.formation).filter((k) => playFits(dailyPlay(book, k), sit));
+          assert.equal(kill.own, own.length > 0, `${where}: a kill from outside the book only when none of its own fits`);
+          if (!kill.own) borrowed++;
+          if (own.some((k) => CONCEPTS[k].family !== CONCEPTS[c.concept].family)) assert.notEqual(CONCEPTS[c.kill].family, CONCEPTS[c.concept].family, where);
+        }
+      }
+    }
+  }
+  assert.ok(finales / (DAYS * 5) >= 0.22, `${finales} finales with a signature`);
+  assert.ok(borrowed > 0);
+});
+
+test("a kill borrowed from the Daily's plays goes by its Daily name", () => {
+  const game = { knobs: KNOBS, options: { terminology: "book" } };
+  let checked = 0, tipped = 0;
+  for (const book of PLAYBOOK_ORDER) {
+    let here = 0;
+    for (let d = 0; d < DAYS && here < 6; d++) {
+      plans[book][d].slots.forEach((slot, i) => {
+        const kill = dailyPlay(book, slot.kill);
+        if (kill.own || kill.name === CONCEPTS[kill.concept].name) return;
+        here++;
+        const { sc, drawn } = firstDraw(book, d, i);
+        const name = fitPlayName(kill.name, { formation: sc.formation });
+        const s = startSnap(game, sc);
+        assert.ok(s.call.some((t) => t.kind === "kill" && t.text.endsWith(` ${name}`)), `${book}: ${name} in the call`);
+        for (const tip of dailyTipChoices(sc, drawn).general) {
+          if (!/kill to /.test(tip)) continue;
+          tipped++;
+          assert.ok(tip.endsWith(`kill to ${name}.`), tip);
+        }
+      });
+    }
+    checked += here;
+  }
+  assert.ok(checked > 0 && tipped > 0, `${checked} borrowed kills, ${tipped} tips`);
 });
 
 test("the plan is the same however it is reached, across epoch seams and far ahead", () => {

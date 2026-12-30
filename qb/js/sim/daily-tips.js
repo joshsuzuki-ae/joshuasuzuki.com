@@ -1,10 +1,9 @@
 import { createRng } from "./rng.js";
 import { CONCEPTS } from "./offense.js";
-import { bookConceptName } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES, isMan, beatsSituation } from "./defense.js";
 import { CONCEPT_VALUE } from "./concept-beats.js";
 import { momentOf, momentTips } from "./daily-moments.js";
-import { dailyPlay, dailyCoverages } from "./daily-plays.js";
+import { dailyPlay, dailyCoverages, dailyConceptName } from "./daily-plays.js";
 
 // The coach's tip on a planned Daily snap. It says only what the odds the
 // snap's coverage is drawn from (daily-plays.js dailyCoverages) bear out,
@@ -126,9 +125,10 @@ export function dailyTipChoices(sc, drawn) {
     const base = looksOf(sc.concept);
     const term = looksOf(sc.kill).find((t) => !base.includes(t));
     const kill = dailyPlay(sc.book, sc.kill);
-    const fits = (momentOf(sc) || {}).only !== "shot" || !!(kill && kill.shot);
+    const only = (momentOf(sc) || {}).only;
+    const fits = only === "shot" ? !!(kill && kill.shot) : only === "chase" ? !!(kill && kill.chase) : true;
     if (term && fits && killWorthIt(sc.concept, sc.kill, term, sc, odds)) {
-      general.push(`If it's ${term}, don't be afraid to kill to ${bookConceptName(sc.book, sc.kill, { formation: sc.formation })}.`);
+      general.push(`If it's ${term}, don't be afraid to kill to ${dailyConceptName(sc.book, sc.kill, { formation: sc.formation })}.`);
     }
   }
   if (sc.down === 3 && PAST_STICKS.has(sc.concept)) general.push(`It's 3rd and ${Math.round(sc.togo)}: get it past the sticks.`);
