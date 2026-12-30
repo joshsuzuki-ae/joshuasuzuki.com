@@ -3,7 +3,7 @@
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
-import { makePose, makeFK, forward, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
+import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
 const tq = new Float64Array(4), tr = new Float64Array(4), tv = new Float64Array(3);
@@ -97,7 +97,7 @@ export function postProcess(body, a, src, dt, opt) {
   // clip itself: a switch is crossed as one offset per foot, which can wait
   // for the foot to be in the air.
   forwardLegs(rig, P, fk);
-  const SF = opt.lock ? forwardLegs(rig, a.raw, body.fk2).gp : gp;
+  const SF = opt.lock && !sameLegs(P, a.raw) ? forwardLegs(rig, a.raw, body.fk2).gp : gp;
   const jumped = opt.lock && a.jump > 0 && body.feet[0].seen;
   body.age = (jumped ? 0 : body.age) + dt;
   for (let s = 0; s < 2; s++) {
@@ -142,6 +142,7 @@ export function postProcess(body, a, src, dt, opt) {
   const c = Math.cos(warp), s_ = Math.sin(warp);
   // Stride warp along travel in the clip's own frame, then turn.
   let need = 0;
+  qaxis(R, 0, 0, 1, 0, warp);
   for (let s = 0; s < 2; s++) {
     let x = tg[s * 3], y = tg[s * 3 + 1], z = tg[s * 3 + 2];
     x += (x - P.p[0]) * sx; z += (z - P.p[2]) * sz;
@@ -149,14 +150,13 @@ export function postProcess(body, a, src, dt, opt) {
     x -= s === 1 ? Math.max(0, splay) : Math.min(0, splay);
     const rx = x * c + z * s_; z = -x * s_ + z * c; x = rx;
     tg[s * 3] = x; tg[s * 3 + 1] = y; tg[s * 3 + 2] = z;
-    qaxis(R, 0, 0, 1, 0, warp); qmul(fqs[s], 0, R, 0, fqs[s], 0);
+    qmul(fqs[s], 0, R, 0, fqs[s], 0);
   }
   if (warp) {
-    qaxis(R, 0, 0, 1, 0, warp);
     qmul(P.q, 4, R, 0, P.q, 4);
     const px = P.p[0] * c + P.p[2] * s_; P.p[2] = -P.p[0] * s_ + P.p[2] * c; P.p[0] = px;
-    chainSpine(rig, P, fk);
-    for (let k = 0; k < 3; k++) { qaxis(R, 0, 0, 1, 0, -warp * SPINE_W[k] * keep); rotateGlobal(P, fk, SPINE[k], R); chainFrom(rig, P, fk, SPINE[k]); }
+    chainSpine(P, fk);
+    for (let k = 0; k < 3; k++) { qaxis(R, 0, 0, 1, 0, -warp * SPINE_W[k] * keep); rotateGlobal(P, fk, SPINE[k], R); if (k < 2) forwardBone(rig, P.q, fk, SPINE[k]); }
   }
   // Whole-body tilt about the ground under the hips.
   const tilt = Math.hypot(tx, tz);
@@ -165,10 +165,10 @@ export function postProcess(body, a, src, dt, opt) {
     qrot(tv, 0, R, 0, P.p[0], P.p[1], P.p[2]);
     P.p[0] = tv[0]; P.p[1] = tv[1] + (P.p[1] - tv[1]) * 0.5; P.p[2] = tv[2];
     qmul(P.q, 4, R, 0, P.q, 4);
-    chainSpine(rig, P, fk);
+    chainSpine(P, fk);
     qexp(R, 0, tz * 0.25, 0, -tx * 0.25);
-    rotateGlobal(P, fk, 2, R); chainFrom(rig, P, fk, 2);
-    rotateGlobal(P, fk, 3, R); chainFrom(rig, P, fk, 3);
+    rotateGlobal(P, fk, 2, R); forwardBone(rig, P.q, fk, 2);
+    rotateGlobal(P, fk, 3, R); forwardBones(rig, P.q, fk, 3, 6);
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
   if (E) shapeUpper(E, rig, P);
@@ -268,7 +268,9 @@ export function postProcess(body, a, src, dt, opt) {
   }
 
   // Lower the hips where a leg cannot reach.
-  forwardLegs(rig, P, fk);
+  for (let m = 0; m < 4; m++) gq[4 + m] = P.q[4 + m];
+  gp[3] = P.p[0]; gp[4] = P.p[1]; gp[5] = P.p[2];
+  forwardBone(rig, P.q, fk, rig.legs[0].th); forwardBone(rig, P.q, fk, rig.legs[1].th);
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s], h = L.th * 3, r = L.reach * 0.975;
     const hz = Math.hypot(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]);
@@ -279,7 +281,9 @@ export function postProcess(body, a, src, dt, opt) {
   forwardLegs(rig, P, fk);
   if (opt.lock && opt.steady !== false) steadyLegs(body, a, P, fk, dt, jumped && dt > 0 && !!a.prior, c, s_);
   else for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s]);
-  forward(rig, P, fk);
+  // The legs are placed already.
+  gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
+  forwardBones(rig, P.q, fk, 2, 12); forwardBones(rig, P.q, fk, 16, 22); forwardBones(rig, P.q, fk, 26, 28);
   return P;
 }
 // Acceleration knees and ankles may take while a change is under way, and
@@ -340,12 +344,19 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
     }
   }
 }
-function chainSpine(rig, P, fk) {
+// Only turns matter while the spine is bent; the whole body is placed at the end.
+function chainSpine(P, fk) {
   for (let m = 0; m < 4; m++) fk.gq[4 + m] = P.q[4 + m];
   fk.gp[3] = P.p[0]; fk.gp[4] = P.p[1]; fk.gp[5] = P.p[2];
-  for (let i = 2; i <= 6; i++) forwardBone(rig, P.q, fk, i);
 }
-function chainFrom(rig, P, fk, i0) { for (let i = i0; i <= 6; i++) forwardBone(rig, P.q, fk, i); }
+function sameLegs(A, B) {
+  if (A === B) return true;
+  const p = A.p, r = B.p, q = A.q, s = B.q;
+  if (p[0] !== r[0] || p[1] !== r[1] || p[2] !== r[2]) return false;
+  for (let i = 4; i < 8; i++) if (q[i] !== s[i]) return false;
+  for (let i = 48; i < 64; i++) if (q[i] !== s[i] || q[i + 40] !== s[i + 40]) return false;
+  return true;
+}
 function plant(F, a, x, z, grip) {
   F.on = true; F.grip = grip; F.since = 0; F.extra = 0; F.wx = toWorldX(a, x, z); F.wy = toWorldY(a, x, z);
 }

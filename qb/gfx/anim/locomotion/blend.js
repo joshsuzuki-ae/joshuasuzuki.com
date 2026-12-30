@@ -246,7 +246,7 @@ export function createBlend(a) {
   }
 
   function tryShot(v) {
-    foresee(0.4);
+    if (a.ahead) foresee(0.4);
     if (a.steer.live && !a.steer.given && (st.sector !== 0 || a.steer.flip || Math.abs(relOf()) > 1.2)) return false;
     if (st.sector !== 0) {
       if (st.sinceBack > 0.5 || v < 1.5) return false;
@@ -266,7 +266,7 @@ export function createBlend(a) {
     const R = a.route;
     if (R && Math.abs(R.turn) > 0.8) return tryCut(v);
     // Braking while already swinging hard aside is more likely a deep cut.
-    if (st.top > 3 && v > 1.5 && a.along < -4 && SH.stop.length && !(!a.ahead && v > 3.2 && Math.abs(st.aside) > 7) && look.v < Math.min(v * 0.55, a.ahead ? 9 : 1.6)) {
+    if (st.top > 3 && v > 1.5 && a.along < -4 && SH.stop.length && !(!a.ahead && v > 3.2 && Math.abs(st.aside) > 7) && (a.ahead ? look : foresee(0.4)).v < Math.min(v * 0.55, a.ahead ? 9 : 1.6)) {
       let best = null, be = 1e9, bt = 0;
       for (const c of SH.stop) {
         const t = timeAtSpeed(c, v, 0, c.mid - 0.1);
@@ -291,7 +291,8 @@ export function createBlend(a) {
     const on = v > 2.6 && load > 12 && Math.abs(lat) > 6 && Math.abs(a.turnRate) > (a.along < -4 ? 1.7 : 2.1) && lat * a.turnRate > 0, side = lat < 0 ? -1 : 1;
     if (on && side === st.hardSide) st.hard += dt; else { st.hard = on ? dt : 0; st.hardSide = side; }
     // Turned since the bend began.
-    let back = 0; for (let i = 0; i < 7; i++) back = Math.max(back, wrap(dir - ago(i)) * st.hardSide);
+    // Without a known path only a bend already under way asks how far it has turned.
+    let back = 0; if (st.hard > 0 || a.ahead) for (let i = 0; i < 7; i++) back = Math.max(back, wrap(dir - ago(i)) * st.hardSide);
     st.back = back; st.aside = a.turnRate * lat > 0 ? lat : 0;
     // Already bending this way well before now: the start of a longer sweep.
     st.prior = wrap(ago(5) - ago(12)) * st.hardSide;
