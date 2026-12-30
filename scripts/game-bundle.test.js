@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -10,6 +11,7 @@ import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
 import { GFX_LOOKS, GFX_DEFAULT } from "../qb/js/gameday/policy.js";
 import { bundleGames, PAGES, IMMUTABLE, NO_STORE, DEFAULT_PREFIX } from "./game-bundle/bundle.js";
+import { narrow } from "./game-bundle/narrow.js";
 import { publish, planRetention, RETAIN_DAYS } from "./game-bundle/publish.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -323,7 +325,11 @@ test("the bundled pages load in a browser", async (t) => {
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
         return r.result.value;
       };
-      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + (GFX_DEFAULT ? "/?gfx=old" : "/") }, sessionId);
+      // First Person opens on a date whose Daily is shipped.
+      const shipped = e.page === "qb/fp/index.html" ? built.files.find((f) => /\/bundles\/dailies-[0-9a-f]+\/\d{4}-\d\d-\d\d-mccarthy\.json$/.test(f)) : null;
+      if (e.page === "qb/fp/index.html") assert.ok(shipped, "the shipped Dailies are bundled");
+      const query = [GFX_DEFAULT && "gfx=old", shipped && `debug&date=${path.posix.basename(shipped).slice(0, 10)}`].filter(Boolean).join("&");
+      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + (query ? `/?${query}` : "/") }, sessionId);
       const until = Date.now() + 90000;
       while (!(await evaluate(READY[e.page]).catch(() => false))) {
         assert.deepEqual(errors, [], e.page);
@@ -346,6 +352,16 @@ test("the bundled pages load in a browser", async (t) => {
         assert.ok(s.status === 200 && hashed.has(s.file), `${e.page} fetched ${s.file} (${s.status})`);
       }
       assert.ok(seen.some((s) => s.file === e.file));
+      if (shipped) {
+        const dailies = () => seen.filter((s) => /\/bundles\/dailies-/.test(s.file)).map((s) => s.file);
+        assert.deepEqual(dailies(), [shipped], "First Person fetched the one Daily it needs");
+        assert.ok(!workers.some((w) => /oracle-worker/.test(w)), "and started no worker for it");
+        // A date with none is drawn by the worker.
+        await evaluate(`(window.qbFp.flow.buildDaily("2020-01-01"), true)`);
+        const by = Date.now() + 20000;
+        while (!workers.some((w) => /oracle-worker/.test(w)) && Date.now() < by) await new Promise((r) => setTimeout(r, 100));
+        assert.ok(workers.some((w) => /oracle-worker/.test(w)), `${e.page} started no oracle worker for an unshipped date`);
+      }
       if (e.page.startsWith("qb/")) {
         assert.ok(workers.length > 0, `${e.page} started no worker`);
         for (const w of workers) assert.ok(hashed.has(new URL(w).pathname.slice(PREFIX.length + 2)), w);
@@ -476,4 +492,25 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("qb bundles stay within Latin-1 and their patterns mean the same", async () => {
+  for (const f of built.files.filter((x) => x.startsWith("qb/") && x.endsWith(".js"))) {
+    const at = readOut(f).search(/[\u0100-\uffff]/);
+    assert.equal(at, -1, `${f}: ${readOut(f).slice(Math.max(0, at - 40), at + 40)}`);
+  }
+  const esbuild = createRequire(import.meta.url)("./game-bundle/node_modules/esbuild");
+  const pats = [/[–—]/g, /a\/b[/–]+/u, /\–x/i, /[😀]/u, /x\\→/];
+  const src = `const q=8/2/2;export default [${pats.map(String).join(",")},q];`;
+  const out = await narrow(esbuild, src);
+  assert.doesNotMatch(out, /[\u0100-\uffff]/);
+  const got = (await import(`data:text/javascript,${encodeURIComponent(out)}`)).default;
+  assert.equal(got.pop(), 2);
+  pats.forEach((p, i) => {
+    assert.equal(got[i].flags, p.flags);
+    for (const s of ["–", "—", "a/b/–", "–X", "😀", "x\\→", "u2013", "b"]) assert.equal(s.replace(new RegExp(got[i]), "#"), s.replace(new RegExp(p), "#"));
+  });
+  // What is no pattern is left alone.
+  for (const t of ["const a=`/→/`;", "/*! /→/ */\nlet a=1;", "const a='→';"]) assert.equal(await narrow(esbuild, t), t);
+  assert.equal(await narrow(esbuild, "const a=`/→/`,b=/←/;"), "const a=`/→/`,b=/\\u2190/;");
 });

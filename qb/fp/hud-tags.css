@@ -37,6 +37,17 @@ body.fp .fp-stage .fp-marks[data-tags="thumb-sky"] {
 }
 
 /* ------------------------------------------------------------ the box */
+/* The bare box that moves a tag (js/hud/tags-carrier.js). */
+body.fp .fp-stage .fp-marks .fp-tag-carry {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
 body.fp .fp-stage .fp-marks .fp-mark.fp-tag {
   box-sizing: border-box;
   position: absolute;

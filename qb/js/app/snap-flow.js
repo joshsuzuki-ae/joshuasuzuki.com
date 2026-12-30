@@ -190,7 +190,9 @@ export function wristbandRows(s, scenario, dice = flowDice(s)) {
   return { num, rows, found: false };
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null, syncPrefs = null }) {
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null, syncPrefs = null, shippedDaily = null }) {
+  // Whole Dailies and their keys drawn ahead of time answer before the oracle does (shipped-daily.js).
+  if (shippedDaily) ({ oracle, shippedFirst } = shippedDaily.over(oracle, shippedFirst));
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -241,6 +243,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // book seldom waits. Once a game starts the warm-up stops, so his own
   // book's snaps come first.
   async function warmBooks(day, hasShipped) {
+    if (shippedDaily && (await oracle.shippedOn(day))) return;
     if (hasShipped && (await hasShipped(day))) return;
     await buildDaily(day, currentBook());
     for (const book of Object.keys(PLAYBOOKS)) {

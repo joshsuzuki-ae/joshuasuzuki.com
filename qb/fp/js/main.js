@@ -32,6 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
+import { createWeight, leanFor } from "../../js/gameday/weight.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
 import { createShakeSetting } from "./camera/shake-setting.js";
 import { createStill } from "./camera/shake-still.js";
@@ -48,6 +49,8 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createPacing, pacingMode } from "./weight/pacing.js";
+import { restPicture } from "./weight/rest.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
@@ -63,7 +66,7 @@ import { createStick } from "./controls/stick.js";
 import { keepsThroughTuck } from "./controls/footing/feet.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
-import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
+import { loadVerdicts, shippedDailies, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
@@ -76,6 +79,9 @@ import * as hudPresnap from "./hud/presnap.js";
 import * as hudTags from "./hud/tags.js";
 
 import * as hudResult from "./hud/result.js";
+import { createStillLoops } from "./hud/still-loops.js";
+import { putText } from "./hud/text.js";
+import { markLean } from "./hud/lean-mark.js";
 
 import * as hudLive from "./hud/live.js";
 
@@ -118,6 +124,9 @@ const ydUnitEl = h("span", { class: "fp-yd-unit" });
 const ydTagEl = h("div", { class: "fp-yd-tag" });
 if (yardageEl) yardageEl.append(h("div", { class: "fp-yd-main" }, ydNumEl, ydUnitEl), ydTagEl);
 let previewDirty = true;
+// Asks for a frame of the picture, waking the loop if it sleeps (weight/pacing.js).
+let wakeFrames = () => {};
+const redrawSoon = () => ((previewDirty = true), wakeFrames());
 
 // What the top strip and the buttons take off each side of the picture
 // (including safe-area insets on phones): the throw chips stay clear.
@@ -244,7 +253,7 @@ const clock = {
   later(fn, ms) {
     const t = { at: clock.now() + ms, fn };
     if (clock.manual) clock.timers.push(t);
-    else t.id = setTimeout(fn, ms);
+    else t.id = setTimeout(() => { try { fn(); } finally { wakeFrames(true); } }, ms);
     return t;
   },
   cancel(t) {
@@ -327,12 +336,13 @@ const QUALITY_LEVEL = { high: 0, medium: 2, low: 3 };
 let qualityOverride = params.get("quality");
 const quality = () => qualityOverride || prefs.quality || "auto";
 let helmetOverride = params.get("helmet");
+const weight = createWeight(leanFor(quality(), params.get("weight")));
 const helmetOn = () => (helmetOverride !== null ? helmetOverride !== "0" : prefs.helmet !== false);
 const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 let picture = null;
 const view = createView();
-const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake"), changed: () => (previewDirty = true) });
+const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake"), changed: redrawSoon });
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
@@ -379,8 +389,9 @@ function createGfxPicture(c, opts) {
   return createNextPicture(c, { calmCrowd: true, cheerCrowd: false, ...opts }, {
     gate: gfx,
     quality,
+    weight,
     swap: swapCanvasFor,
-    onReady() { previewDirty = true; },
+    onReady: redrawSoon,
     live: () => app.state,
     onBroken() { pictureLost(); },
     onSwap(which, choice) {
@@ -404,7 +415,7 @@ function applyScale() {
   if (!picture) return;
   const r = stage.getBoundingClientRect();
   picture.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2), governor.level);
-  previewDirty = true;
+  redrawSoon();
   syncBottomClearance();
 }
 window.addEventListener("resize", applyScale);
@@ -413,6 +424,7 @@ function setQuality(q) {
   qualityOverride = null;
   prefs.quality = q;
   savePrefs();
+  weight.set(leanFor(q, params.get("weight")));
   governor.enabled = q === "auto" && fixedLevel === null;
   if (q !== "auto") governor.level = QUALITY_LEVEL[q];
   if (gfx && q !== "auto") {
@@ -476,7 +488,8 @@ const sitHooks = {
 const flow = createSnapFlow({
   app,
   events,
-  oracle: createOracle(),
+  oracle: createOracle({ onDemand: true }),
+  shippedDaily: shippedDailies(verdictsRead.then(() => verdicts)),
   sitHooks,
   prefs,
   savePrefs,
@@ -889,7 +902,7 @@ function clearSitBanner() {
   cancel(app.bannerTimer);
 }
 
-const scoreboard = createScoreboard({ app, stage, bar: topbarEl, bug: hudTl, clock: hudTr, banner: hudCenter, card: sitBoard, refit: syncBottomClearance, tick: () => isSituation() && updateSituationClockHud(hudTl, app.game, panel, sitLiveElapsed(app.state)) });
+const scoreboard = createScoreboard({ app, stage, bar: topbarEl, bug: hudTl, clock: hudTr, banner: hudCenter, card: sitBoard, refit: syncBottomClearance, tick: () => isSituation() && updateSituationClockHud(scoreboard.clockCell(), app.game, panel, sitLiveElapsed(app.state)) });
 
 function sitVideoboard(game, sub) {
   return scoreboard.said(game, sub);
@@ -2203,7 +2216,7 @@ function flushUI() {
   refreshPanel();
   refreshAll22Bar();
   refreshActions();
-  refreshHud();
+  refreshHud(true);
   syncBottomClearance();
   hudLayout.invalidate();
   liveHud.follow();
@@ -2236,10 +2249,16 @@ const resultHud = hudResult.createResultHud({
   lowerEl: lowerThird,
   dt: DT,
   now: () => clock.now(),
+  realtime: () => !clock.manual && !app.paused && !pendingCloseOverlay && !lostLayer && !app.sitSnap,
+  weight,
   keysFree: () => !!app.state && !app.paused && overlay.hidden && !lostLayer && !closeSheet,
   active: () => postPlayAll22Active(),
   speed: () => replaySpeed,
-  dragging: (on) => (on === undefined ? all22Dragging : (all22Dragging = on)),
+  dragging: (on) => {
+    if (on === undefined) return all22Dragging;
+    if (on) pacing.scrubbed();
+    return (all22Dragging = on);
+  },
   toggleBreakdown: () => toggleBreakdown(),
   toggleSpeed: () => toggleReplaySpeed(),
   primary: () => primary(),
@@ -2248,7 +2267,7 @@ const resultHud = hudResult.createResultHud({
   stopTape: () => stopTeachTape(),
   eyes: (s) => eyesOf(s),
   footprint: (s) => footprintOf(s),
-  redraw: () => (previewDirty = true),
+  redraw: redrawSoon,
   refresh: () => refreshAll(),
   quiet: () => clearBark(),
   layout: hudLayout,
@@ -2268,6 +2287,8 @@ const resultHud = hudResult.createResultHud({
     }
   },
 });
+markLean(stage, weight);
+createStillLoops({ stage, overlay, covered: () => !overlay.hidden || !!lostLayer, changed: () => syncAll22Scrubber() });
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
   sideRoom.x = 0;
@@ -2385,6 +2406,7 @@ function scrubBy(sec) {
   if (!lt) return;
   flow.toggleLoopPause(true);
   flow.setLoopTime(clamp(lt.t - DT + sec, 0, lt.duration));
+  pacing.scrubbed(true);
   hudResult.cue("scrub");
   previewDirty = true;
   syncAll22Scrubber();
@@ -2568,7 +2590,8 @@ function refreshActions() {
 }
 
 let wornTheme = null;
-function refreshHud() {
+// `synced`: the caller measures the clearance right after this.
+function refreshHud(synced = false) {
   const s = app.state;
   if (!s) return;
   const sitMode = isSituation();
@@ -2599,7 +2622,9 @@ function refreshHud() {
   }
   hudTr.hidden = !scoreboard.showClock(right);
   scoreboard.fit();
-  syncBottomClearance();
+  // Measured here only for what is placed before the caller measures again.
+  if (synced !== true || presnapHud.places(s) || (app.pocket.mode === "choose" && s.phase === "live")) syncBottomClearance();
+  else syncHudScale();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
   stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay || incompletionTailActive(s)));
   syncPlayCard();
@@ -2626,7 +2651,7 @@ function tickHud() {
   const kept = sitScoresKept();
   if (isSituation() && !kept) {
     const liveElapsed = sitLiveElapsed(s);
-    updateSituationClockHud(hudTl, app.game, panel, liveElapsed);
+    updateSituationClockHud(scoreboard.clockCell(), app.game, panel, liveElapsed);
   }
   if (!kept) scoreboard.tickClock();
   tickPressure(s);
@@ -3738,7 +3763,7 @@ function aimPreview() {
   const css = getComputedStyle(overlay.firstElementChild || overlay);
   previewAim.x = parseFloat(css.getPropertyValue("--aim-x")) || 0;
   previewAim.y = parseFloat(css.getPropertyValue("--aim-y")) || 0;
-  previewDirty = true;
+  redrawSoon();
 }
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
@@ -4125,6 +4150,7 @@ function perfText() {
     ...(gfx ? [`${picture.choice.renderer} renderer (${picture.choice.reason})`] : []),
     `${st.calls} draw calls  ${Math.round(st.triangles / 1000)}k triangles`,
     picture.gpu.slice(0, 84),
+    ...(pacing.mode === "off" ? [] : [pacing.text()]),
   ].join("\n");
 }
 
@@ -4309,16 +4335,16 @@ function syncYardage(yd) {
     ydCache.theme = app.theme;
   }
   if (ydCache.text !== yd.text) {
-    ydNumEl.textContent = yd.text;
+    putText(ydNumEl, yd.text);
     ydCache.text = yd.text;
   }
   if (ydCache.unit !== yd.unit) {
-    ydUnitEl.textContent = yd.unit;
+    putText(ydUnitEl, yd.unit);
     ydCache.unit = yd.unit;
   }
   const tag = liveHud.tagOf(yd, app.state);
   if (ydCache.tag !== tag) {
-    ydTagEl.textContent = tag;
+    putText(ydTagEl, tag);
     ydTagEl.hidden = !tag;
     ydCache.tag = tag;
   }
@@ -4603,7 +4629,7 @@ function syncAudio() {
   fpSound.tick();
 }
 fpSound.attach({
-  app, view, flow, events, overlay,
+  app, view, flow, events, overlay, weight,
   covered: () => !overlay.hidden || pendingCloseOverlay || !!lostLayer || app.paused,
   menuOpen: () => !overlay.hidden,
   loadingScreen: () => !overlay.hidden && (overlayName === "loading" || overlayName === "slow"),
@@ -4690,14 +4716,29 @@ const more = attachControls({
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
 let paceOwed = 0;
+// Caps the frame rate, rests the loop on still screens and thins drawing in calm moments.
+const pacing = createPacing({
+  mode: pacingMode(params.get("fps"), !!bench), app, view, flow, clock, ui, overlay, weight, governor, meter, frame,
+  picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
+  busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: () => replayCam.glides || glidesIn(view),
+  kick: () => sitKickSeen, driving: () => !!input.st.drive, angle: () => (replayCam.casting ? "cast" : view.mode),
+  onward: (s) => aftermath.on || carryOn.onward(s),
+});
+wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
+const endRest = restPicture({ weight, app, clock, pacing, overlay, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer });
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
-  if (!clock.manual) queued = requestAnimationFrame(frame);
+  if (!clock.manual) {
+    const next = pacing.next(now);
+    if (!next) return;
+    queued = next;
+  }
   // Time only runs forward. A frame stamped before the last one (the first
   // frame's stamp can be earlier than the page's own clock) is a frame of no
   // time; a negative gap would hold the snap still until it was paid back.
-  const gap = Math.max(0, now - last);
+  let gap = Math.max(0, now - last);
   last += gap;
+  if (!clock.manual) gap = pacing.gap(gap);
   clock.at = last;
   runTimers();
   let paced = gap;
@@ -4715,7 +4756,9 @@ function frame(now, paint = true) {
   else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
-  if (lostLayer) app.paused = true;
+  let drawDt = dtReal, rest = false;
+  // Written only when it changes, so the frame loop may sleep behind it.
+  if (lostLayer && !app.paused) app.paused = true;
   if (s && !app.paused && !pendingCloseOverlay) {
     if (app.sitSnap) {
       tickSitSnap(dtReal);
@@ -4831,8 +4874,14 @@ function frame(now, paint = true) {
       app.feetShown = feet;
       refreshAll();
     }
+    // A calm moment's frames between drawn ones run the game and input only.
+    const shown = app.state;
+    if (!clock.manual && paint && pacing.mode !== "off" && shown && picture && !app.paused && !pendingCloseOverlay) {
+      rest = !pacing.draws(shown, app.flow && shown.phase === "presnap" && !app.sitSnap && !app.sideline ? lineProgress(app.flow) : 1, dtReal, previewDirty);
+      drawDt = pacing.dt;
+    }
     hudTimer += dtReal;
-    if (hudTimer > 0.05) {
+    if (hudTimer > 0.05 && (!rest || pacing.still)) {
       hudTimer = 0;
       tickHud();
     }
@@ -4861,7 +4910,7 @@ function frame(now, paint = true) {
     }
     draw(app.preview, now, { labels: false, dt: 0, preview: true });
   }
-  if (s && picture) {
+  if (s && picture && !rest) {
     // Seconds since the last simulation step, as the main game passes it:
     // the world draws the players and the ball that far on, and so does his eye.
     const activeTape = app.replay ? flow.tape : flow.loopTape;
@@ -4925,7 +4974,7 @@ function frame(now, paint = true) {
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
-    if (!replayCam.update(s, held ? 0 : dtReal) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    if (!replayCam.update(s, held ? 0 : drawDt) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : drawDt);
     else stopShake(view);
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
@@ -4934,10 +4983,10 @@ function frame(now, paint = true) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      aftermath.frame(s, activeTape, held ? 0 : dtReal);
+      aftermath.frame(s, activeTape, held ? 0 : drawDt);
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
-      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
+      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : drawDt, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();
@@ -4949,7 +4998,8 @@ function frame(now, paint = true) {
     liveHud.keepClear();
   }
   more.tick(dtReal);
-  guide.tick(dtReal);
+  if (!rest) guide.tick(drawDt);
+  else if (pacing.still) guide.tick(Math.min(0.25, gap / 1000)); // its cards still time out over a held picture
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);
@@ -4977,6 +5027,7 @@ function frame(now, paint = true) {
       flushUI();
     }, 0);
   }
+  if (!clock.manual) pacing.done();
 }
 
 if (params.has("debug")) {
@@ -4991,7 +5042,9 @@ if (params.has("debug")) {
     view,
     picture,
     governor,
+    weight,
     meter,
+    pacing,
     events,
     startSituation: (id) => startSituationGame(id),
     yardage: () => {
@@ -5007,6 +5060,8 @@ if (params.has("debug")) {
     manual() {
       clock.manual = true;
       cancelAnimationFrame(queued);
+      pacing.stop();
+      endRest();
     },
     // `paint` false skips the drawing, for scripted runs.
     tick(ms = 1000 / 60, paint = true) {
@@ -5033,6 +5088,7 @@ function initPicture({ preview = true, again = false } = {}) {
     sidelines: true,
     players: params.get("players") === "drawn" ? "drawn" : undefined,
     motion: params.get("motion") === "eased" ? "eased" : undefined,
+    weight,
   });
   governor.level = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
   if (window.qbFp) window.qbFp.picture = picture;

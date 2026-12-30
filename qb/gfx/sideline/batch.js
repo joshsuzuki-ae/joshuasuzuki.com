@@ -14,7 +14,8 @@ export function createBatch(items, layout, fill, capacity) {
     niMid += it.lods[1].index.length; niAll += it.lods[0].index.length;
   }
   const g = new THREE.BufferGeometry();
-  const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), out = {};
+  const P = new Float32Array(nv * 3);
+  let N = new Int8Array(nv * 4), out = {};
   for (const k in layout) out[k] = new layout[k][0](nv * layout[k][1]);
   out.position = P;
   let v = 0;
@@ -42,6 +43,7 @@ export function createBatch(items, layout, fill, capacity) {
   g.setAttribute("position", new THREE.BufferAttribute(P, 3));
   g.setAttribute("normal", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(N, 4), 3, 0, true));
   for (const k in layout) g.setAttribute(k, new THREE.BufferAttribute(out[k], layout[k][1], !!layout[k][2]));
+  N = out = null; // only the geometry holds on to them from here
   const cap = Math.max(niMid, Math.min(niAll, capacity * 3));
   g.computeBoundingSphere();
   // Things caught between two levels draw both in a pass of their own, so
@@ -56,7 +58,12 @@ export function createBatch(items, layout, fill, capacity) {
     const L = {
       t: 0,
       fits: (n) => L.t + n <= cap,
-      put(r) { index.array.set(r, L.t); L.t += r.length; },
+      put(r) {
+        // { src, at }: a model's own indices, moved to where it stands.
+        if (r.src) { const I = index.array, S = r.src, o = r.at; for (let i = 0, t = L.t; i < S.length; i++) I[t + i] = o + S[i]; }
+        else index.array.set(r, L.t);
+        L.t += r.length;
+      },
       done() {
         geo.setDrawRange(0, L.t);
         index.clearUpdateRanges();

@@ -135,6 +135,11 @@ body.fp .fp-stage .hud-rush.urgent .hud-rush-arc {
   animation: hud-rush-beat 0.36s ease-in-out infinite alternate;
 }
 
+/* An edge that isn't glowing doesn't beat. */
+body.fp .fp-stage .hud-rush.urgent.dark .hud-rush-arc {
+  animation-play-state: paused;
+}
+
 @keyframes hud-rush-beat {
   to {
     opacity: 0.5;

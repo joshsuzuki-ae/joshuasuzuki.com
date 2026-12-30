@@ -3,7 +3,7 @@
 // the calls listed here. Leave this file as it is; add calls in a module.
 //
 // world: { renderer, scene, pipe, lens, canvas, gpu, aniso, stages, store,
-//   skies, shared, life, programs, shaders, compiler, options, cues,
+//   skies, shared, life, programs, shaders, compiler, options, cues, weight,
 //   pinned, live, anim, levels }
 //   and, read when needed: built, level, size ({ w, h, ratio }), overlay,
 //   gone, seated, makeOverlay(), resize()
@@ -32,6 +32,8 @@
 //   frame(b, frame, camera, out)    each frame, before it is drawn
 //   after(b, frame, camera, out)    each frame, after it is drawn
 //   dispose()           the world goes, after its build is freed
+import * as submit from "../weight/submit.js";
+import * as present from "../weight/present.js";
 import * as start from "./start.js";
 import * as stalls from "./stalls.js";
 import * as compile from "./compile.js";
@@ -39,13 +41,19 @@ import * as rebuild from "./rebuild.js";
 import * as memory from "./memory-hooks.js";
 import * as life from "./life.js";
 import * as frame from "./frame.js";
+import * as pipeline from "../weight/pipeline.js";
+import * as scenery from "../weight/scene.js";
+import * as anim from "../weight/anim.js";
+import * as turf from "../weight/turf.js";
 
-const MODULES = [start, stalls, compile, rebuild, memory, life, frame];
+const MODULES = [start, stalls, compile, rebuild, memory, life, frame, pipeline, scenery, anim, turf];
 const AWAITED = ["begin", "loaded", "part", "made", "lit", "dressed", "compiled", "ready"];
 const PLAIN = ["failed", "freeing", "freed", "graded", "moved", "before", "frame", "after", "dispose"];
 const nothing = () => {};
 
-export function createHooks(world, modules = MODULES) {
+const LATER = [submit, present];
+
+export function createHooks(world, modules = [...MODULES, ...LATER]) {
   const all = modules.map((m) => (m.hooks ? m.hooks(world) : null)).filter(Boolean);
   const out = {};
   for (const k of AWAITED) {

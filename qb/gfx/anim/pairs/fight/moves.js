@@ -298,6 +298,11 @@ export function finisher(def) {
 // arc: one of b's hands swings round his own shoulder instead of off the
 // grip. ang rises from straight ahead, out leans it outward, w is its share.
 
+const slope = (K, n, j) => {
+  if (j === 0 || j === n - 1) return 0;
+  const a = (K[j][1] - K[j - 1][1]) / (K[j][0] - K[j - 1][0]), b = (K[j + 1][1] - K[j][1]) / (K[j + 1][0] - K[j][0]);
+  return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+};
 // Smooth through keys, flat at the ends.
 export function track(K, t) {
   if (!K) return 0;
@@ -305,12 +310,7 @@ export function track(K, t) {
   if (t <= K[0][0]) return K[0][1];
   if (t >= K[n - 1][0]) return K[n - 1][1];
   let i = 0; while (K[i + 1][0] < t) i++;
-  const [t0, v0] = K[i], [t1, v1] = K[i + 1], h = t1 - t0, u = (t - t0) / h;
-  const slope = (j) => {
-    if (j === 0 || j === n - 1) return 0;
-    const a = (K[j][1] - K[j - 1][1]) / (K[j][0] - K[j - 1][0]), b = (K[j + 1][1] - K[j][1]) / (K[j + 1][0] - K[j][0]);
-    return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
-  };
-  const m0 = slope(i) * h, m1 = slope(i + 1) * h, u2 = u * u, u3 = u2 * u;
+  const t0 = K[i][0], v0 = K[i][1], t1 = K[i + 1][0], v1 = K[i + 1][1], h = t1 - t0, u = (t - t0) / h;
+  const m0 = slope(K, n, i) * h, m1 = slope(K, n, i + 1) * h, u2 = u * u, u3 = u2 * u;
   return (2 * u3 - 3 * u2 + 1) * v0 + (u3 - 2 * u2 + u) * m0 + (3 * u2 - 2 * u3) * v1 + (u3 - u2) * m1;
 }

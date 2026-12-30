@@ -3,6 +3,7 @@
 import { boardColors } from "../../../js/gameday/scoreboard.js";
 import { outcomeOf } from "./news.js";
 import { dailySpotFrom } from "./spot.js";
+import { putText } from "../hud/text.js";
 
 const kindOf = (n) => (n.nodeType === 3 ? "#text" : `${n.nodeName}.${(n.getAttribute("class") || "").split(" ")[0]}`);
 
@@ -39,7 +40,7 @@ export const playClockLow = (s, situation) => s.playClock < 5 && (!s.huddleFroze
 
 export function showPlayClock(el, s, situation) {
   const text = playClockText(s.playClock);
-  if (el.textContent !== text) el.textContent = text;
+  if (el.textContent !== text) putText(el, text);
   el.classList.toggle("low", playClockLow(s, situation));
 }
 

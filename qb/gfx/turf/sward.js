@@ -130,14 +130,14 @@ export function createSward(make, uniforms, W) {
 
   const ray = new THREE.Vector3(), eye = new THREE.Vector3(), vp = new THREE.Matrix4(), view = new THREE.Frustum();
   const { smoothstep } = THREE.MathUtils;
-  let density = 1, span = REACH;
+  let density = 1, span = REACH, from = 0.6, trim = null;
   // Yards along the ground to where this point of the screen meets it.
   const hit = (cam, x, y) => {
     ray.set(x, y, 0.5).unproject(cam).sub(eye).normalize();
     return ray.z > -0.004 ? 1e4 : (Math.hypot(ray.x, ray.y) * eye.z) / -ray.z;
   };
   // Cells found this frame: corner, width, code, instances, distance.
-  const pool = [], found = [];
+  const pool = [], found = [], cutTo = { end: 0, from: 0 };
   let count = 0;
   const put = (x, y, S, code) => { const o = count++ * 4; cells[o] = x; cells[o + 1] = y; cells[o + 2] = S; cells[o + 3] = code; };
 
@@ -197,7 +197,7 @@ export function createSward(make, uniforms, W) {
           const lo = Math.sqrt(nx * nx + ny * ny + z2), hi = Math.sqrt(fx * fx + fy * fy + z2);
           if (lo >= outer) continue;
           // The share peaks at x = 1.
-          const most = shareAt(Math.max(near, Math.min(Math.max(r, farOf(lo, h)), farOf(hi, h))) / r) * (1 - smoothstep(lo * k, lim * 0.6, lim)) * tall;
+          const most = shareAt(Math.max(near, Math.min(Math.max(r, farOf(lo, h)), farOf(hi, h))) / r) * (1 - smoothstep(lo * k, lim * from, lim)) * tall;
           if (most <= 0) continue;
           const c = pool[found.length] || (pool[found.length] = {});
           c.cx = cx; c.cy = cy; c.S = S; c.code = i * 16; c.d = lo;
@@ -222,6 +222,10 @@ export function createSward(make, uniforms, W) {
     meshes: [m], cells, dispose: () => list.dispose(),
     get blades() { return count * BATCH; },
     set(d, r = 1) { density = d; span = REACH * r; m.visible = d > 0; if (d <= 0) { share.value.z = 0; count = g.instanceCount = 0; } },
+    // `fn(lim, k, z, out)` may end the blades sooner than `lim`, given
+    // frame heights a yard and the eye's height: it sets out.end and
+    // out.from, where they start to fade.
+    trim(fn) { trim = fn; },
     // Raising the camera fades the blades, so a descent never pops.
     place(cam, fx, fy, on) {
       eye.setFromMatrixPosition(cam.matrixWorld);
@@ -234,9 +238,16 @@ export function createSward(make, uniforms, W) {
       const d0 = low > 0 ? Math.min(hit(cam, 0, -1), hit(cam, -1, -1), hit(cam, 1, -1)) : 1e4;
       const tall = low * (1 - smoothstep(d0 / Math.max(dmax, 1e-3), 0.7, 0.95));
       count = 0;
-      if (tall > 0) fill(cam, k, lim, dmax, tall);
+      let end = lim, reach = dmax;
+      from = 0.6;
+      if (trim && tall > 0) {
+        trim(lim, k, eye.z, cutTo);
+        end = Math.min(lim, cutTo.end); from = cutTo.from / end;
+        reach = Math.sqrt(Math.max(0, (end / k) ** 2 - eye.z ** 2));
+      }
+      if (tall > 0) fill(cam, k, end, reach, tall);
       g.instanceCount = count;
-      share.value.set(k, lim, tall, Math.max(density, 0.01));
+      share.value.set(k, end, tall, Math.max(density, 0.01));
     },
   };
 }

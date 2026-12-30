@@ -18,6 +18,8 @@ function skinFor(opts) {
   if (!skins.has(key)) skins.set(key, makeSkin(opts));
   return skins.get(key);
 }
+// For a caller that lets go of a skin's pixels once they are uploaded.
+export const forgetSkins = () => skins.clear();
 
 // Shell and raised laces in one indexed mesh. `aFold` moves each lace
 // vertex down under the shell.

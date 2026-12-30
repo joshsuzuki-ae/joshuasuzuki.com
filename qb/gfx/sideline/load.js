@@ -6,6 +6,8 @@ import { readBody, progressed } from "../render/progress.js";
 import { parseGlb } from "./glb.js";
 import { buildSkins, limbSlots } from "./skin.js";
 import { addPoses } from "./poses.js";
+import { packable } from "../textures/marks.js";
+import { readOnce } from "../textures/once.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
@@ -13,8 +15,13 @@ async function glb(name) {
   const r = await fetch(url(name));
   if (!r.ok) throw new Error(`could not load ${name}: ${r.status}`);
   // Stored gzipped; a server may already have unpacked it.
-  const buf = await readBody(r), head = new Uint8Array(buf, 0, 2);
-  if (head[0] !== 0x1f || head[1] !== 0x8b) return parseGlb(buf);
+  const buf = await readBody(r), g = await unpack(buf);
+  g.file = buf;
+  return g;
+}
+const zipped = (buf) => { const head = new Uint8Array(buf, 0, 2); return head[0] === 0x1f && head[1] === 0x8b; };
+async function unpack(buf) {
+  if (!zipped(buf)) return parseGlb(buf);
   return parseGlb(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
@@ -29,10 +36,12 @@ async function image(name, srgb = false, aniso = 4) {
   return t;
 }
 
+const read = (name, fn) => readOnce(url(name), fn, () => image(name).then((t) => { t.dispose(); return t.image; }));
+
 // Eight tiling layers, two across. No camera comes close enough to need
 // more than 256 texels a tile.
-function layers(t) {
-  const img = t.image, k = Math.min(1, 512 / img.width), n = (img.width * k) / 2, rows = img.height / (img.width / 2);
+function layers(img) {
+  const k = Math.min(1, 512 / img.width), n = (img.width * k) / 2, rows = img.height / (img.width / 2);
   const cv = document.createElement("canvas");
   cv.width = img.width * k; cv.height = img.height * k;
   const g = cv.getContext("2d", { willReadFrequently: true });
@@ -47,7 +56,6 @@ function layers(t) {
   a.generateMipmaps = true;
   a.anisotropy = 4;
   a.needsUpdate = true;
-  t.dispose();
   return a;
 }
 
@@ -76,8 +84,12 @@ function readProps(g) {
     if (e.box) { p.box = e.box; p.shadow = e.shadow || null; }
   }
   for (const p of Object.values(props)) while (p.lods.length < 3) p.lods.push(p.lods[p.lods.length - 1]);
-  return { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
+  const out = { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
+  // For a world that lets go of the models between builds.
+  if (g.file && zipped(g.file)) out.rereadProps = rereader(g.file);
+  return out;
 }
+const rereader = (file) => async () => readProps(await unpack(file)).props;
 
 function plain(n, [u, v]) {
   const a = new Uint16Array(n * 2);
@@ -87,8 +99,8 @@ function plain(n, [u, v]) {
 
 // The people's atlas keeps its mix and shade at full size in two channels;
 // the faint red of skin and lips rides along in a quarter-size one.
-function clothMaps(t) {
-  const img = t.image, cv = document.createElement("canvas");
+function clothMaps(img) {
+  const cv = document.createElement("canvas");
   cv.width = img.width; cv.height = img.height;
   const g = cv.getContext("2d", { willReadFrequently: true });
   g.drawImage(img, 0, 0);
@@ -101,7 +113,6 @@ function clothMaps(t) {
   const tint = packChannels(small, [2], false);
   cloth.anisotropy = 4;
   cv.width = cv.height = small.width = small.height = 0;
-  t.dispose();
   return { cloth, tint };
 }
 
@@ -137,9 +148,10 @@ function readPeople(g) {
 
 export async function loadSideline() {
   const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
-    glb("props.bin"), glb("people.bin"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png").then(({ image }) => Object.assign(packChannels(image, [0], false), { anisotropy: 2 })), image("people.webp"),
+    glb("props.bin"), glb("people.bin"), image("decals.webp", true), read("surfaces.jpg", layers), read("shadows.png", (img) => Object.assign(packChannels(img, [0], false), { anisotropy: 2 })), read("people.webp", clothMaps),
   ]);
-  const maps = { decals, surfaces: layers(surfaces), shadows, ...clothMaps(cloth) };
+  const maps = { decals, surfaces, shadows, ...cloth };
   for (const t of Object.values(maps)) t.userData.freeAfterUpload = true;
+  packable(maps.decals, "decals"); packable(maps.surfaces, "props"); packable(maps.cloth, "cloth");
   return { ...readProps(props), ...readPeople(people), maps };
 }

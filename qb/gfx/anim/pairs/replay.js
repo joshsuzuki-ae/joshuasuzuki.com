@@ -3,25 +3,35 @@
 // carries no block history, so this is what replays and scrubbing read.
 import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf, blendWay } from "./rig.js";
 import { lerp, smoother } from "./math.js";
+import { own3 } from "./scratch.js";
+import { createTape } from "./tape.js";
+import { hypot2 } from "../../../js/gameday/hypot.js";
 
-const HZ = 60, ROW = NB * 4 + 9;
+const HZ = 60;
+const FADES = ["w", "reach", "dx", "dy"];
 const INTO = 24, MIDWAY = 9; // ticks a takeover may be eased in over, and halfway
 const NONE = [0, 0];
 const TAIL = 24; // ticks given to an ending that was cut short
 const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
 
 // Where a body is drawn, in world yards.
-export function bodyOf(P, o = {}) {
-  const feet = SIDES.map((S) => P.p[S.foot].slice());
-  const head = P.at(B.head, [0, 0.06, 0.04]), pelvis = P.p[1].slice();
-  const pts = [head, pelvis, ...feet, ...SIDES.map((S) => P.p[S.hand])];
+const HEAD_AT = [0, 0.06, 0.04], CHEST_AT = [0, 0.2, 0], SL = SIDES[0], SR = SIDES[1];
+const flat = (p, c) => hypot2(p[0] - c[0], p[1] - c[1]);
+// `e`, if given, lends its kind, role and partner.
+export function bodyOf(P, o = null, e = null) {
+  const l = own3(P.p[SL.foot]), rt = own3(P.p[SR.foot]);
+  const head = P.at(B.head, HEAD_AT), pelvis = own3(P.p[1]);
   let r = 0;
-  for (const p of pts) r = Math.max(r, Math.hypot(p[0] - pelvis[0], p[1] - pelvis[1]));
-  return {
-    x: pelvis[0], y: pelvis[1], yaw: P.yaw, head, pelvis, feet, hands: SIDES.map((S) => P.at(S.hand, S.palmAt)),
-    chest: P.at(B.spine_03, [0, 0.2, 0]), look: fwdOf(P.q[B.head]), ball: P.p[B.socket_ball].slice(),
-    radius: r + 0.15 * P.k, down: pelvis[2] < 0.55 * P.k, ...o,
+  r = Math.max(r, flat(head, pelvis)); r = Math.max(r, flat(pelvis, pelvis));
+  r = Math.max(r, flat(l, pelvis)); r = Math.max(r, flat(rt, pelvis));
+  r = Math.max(r, flat(P.p[SL.hand], pelvis)); r = Math.max(r, flat(P.p[SR.hand], pelvis));
+  const b = {
+    x: pelvis[0], y: pelvis[1], yaw: P.yaw, head, pelvis, feet: [l, rt], hands: [P.at(SL.hand, SL.palmAt), P.at(SR.hand, SR.palmAt)],
+    chest: P.at(B.spine_03, CHEST_AT), look: fwdOf(P.q[B.head]), ball: own3(P.p[B.socket_ball]),
+    radius: r + 0.15 * P.k, down: pelvis[2] < 0.55 * P.k,
   };
+  if (e) { b.kind = e.kind; b.role = e.role; b.partner = e.partner; }
+  return o ? Object.assign(b, o) : b;
 }
 // The flat [head x, y, hips x, y, feet x, y, ...] of men on the ground that
 // after-whistle code walks others round.
@@ -32,10 +42,17 @@ export function lyingPoints(bodies, out = []) {
 
 // One man's stretch of recorded frames.
 function makeTrack(id, from, meta) { return { id, from, n: 0, rows: [], holds: false, ...meta }; }
+function editOf(tr, A, C = A, g = 0) {
+  const e = { role: tr.edit, w: 0.5, tx: 0.5, ty: 0.5, tz: 0.5, reach: 0.5, dx: 0.5, dy: 0.5 };
+  e.w = lerp(A[0], C[0], g); e.tx = lerp(A[1], C[1], g); e.ty = lerp(A[2], C[2], g); e.tz = lerp(A[3], C[3], g);
+  e.reach = lerp(A[4], C[4], g); e.dx = lerp(A[5], C[5], g); e.dy = lerp(A[6], C[6], g);
+  return e;
+}
 
 export function createRecording(scale = 1) {
   const tracks = [], open = new Map(), L = { rot: new Float32Array(NB * 4), pelvis: [0, 0, 0], socket: [0, 0, 0] };
   let last = -1;
+  const tape = createTape(); // a pose track's rows are places on it
   const begin = (id, meta, tick) => {
     let tr = open.get(id);
     if (tr && (tr.key !== meta.key || tr.from + tr.n !== tick)) tr = null;
@@ -45,7 +62,7 @@ export function createRecording(scale = 1) {
       // When he was first taken over, across stretches that join.
       const joined = prev && prev.n && prev.from + prev.n === tick;
       tr.since = tick;
-      if (joined && prev.k && prev.rows[prev.n - 1][ROW] >= 0.99) { tr.since = prev.since; tr.wayIn = prev.wayIn; }
+      if (joined && prev.k && tape.weight(prev.rows[prev.n - 1]) >= 0.99) { tr.since = prev.since; tr.wayIn = prev.wayIn; }
       // A stretch that was only partly his stays underneath the new one.
       else if (joined) tr.over = prev;
     }
@@ -53,14 +70,21 @@ export function createRecording(scale = 1) {
   };
   const cache = new Map();
   const buf = (tr) => { let c = cache.get(tr); if (!c) cache.set(tr, (c = { a: new Pose(tr.build), b: new Pose(tr.build) })); return c; };
+  const D = { rot: new Float32Array(NB * 4), pelvis: [0.5, 0.5, 0.5], socket: [0.5, 0.5, 0.5] }, at0 = [0.5, 0.5, 0];
   const decode = (tr, row, P) => {
     P.k = tr.k;
-    fromLocal(P, { rot: row.subarray(0, NB * 4), pelvis: [row[112], row[113], row[114]], socket: [row[115], row[116], row[117]] }, [row[118], row[119], 0], row[120]);
+    const yaw = tape.get(row, D, at0);
+    fromLocal(P, D, at0, yaw);
     return P;
+  };
+  const following = (tr) => {
+    if (tr.next === undefined) { const u = tracks.find((q) => q.id === tr.id && q.from === tr.from + tr.n); if (u || open.get(tr.id) !== tr) tr.next = u || null; return u; }
+    return tr.next;
   };
   return {
     scale, tracks, deadAt: null,
     get end() { return last / HZ; },
+    get bytes() { return tape.bytes; },
     tick(i) { last = Math.max(last, i); },
     // meta: { key, kind, role, partner }. `share` is the weight left on the way out.
     // `under()`, if given, is the pose underneath. It is read now and then
@@ -69,8 +93,7 @@ export function createRecording(scale = 1) {
       const tr = begin(id, meta, tick), j = tr.n;
       tr.build = P.build; tr.k = P.k;
       toLocal(P, L);
-      const row = new Float32Array(ROW + 1);
-      row.set(L.rot); row.set(L.pelvis, 112); row.set(L.socket, 115); row.set([L.x, L.y, L.yaw, share], 118);
+      const row = tape.put(L, share, j ? tr.rows[j - 1] : -1);
       if (under) {
         const age = tick - tr.since, U = (age === 0 || age === MIDWAY) && j < INTO ? under() : null;
         if (U) tr.wayIn = blendWay(U, P);
@@ -91,7 +114,9 @@ export function createRecording(scale = 1) {
     edit(tick, id, meta, e) {
       const tr = begin(id, meta, tick);
       tr.edit = e.role; tr.kind = meta.kind; tr.partner = meta.partner;
-      tr.rows.push(Float32Array.from(FIELDS, (f) => e[f] ?? (f === "tz" ? 1.15 : 0))); tr.n++;
+      const row = new Float32Array(7);
+      for (let i = 0; i < 7; i++) row[i] = e[FIELDS[i]] ?? (i === 3 ? 1.15 : 0);
+      tr.rows.push(row); tr.n++;
     },
     // Map id -> { pose | edit, w, kind, role, partner } at `sec` seconds,
     // blended between the two ticks around it. `over` is what was on him
@@ -99,11 +124,6 @@ export function createRecording(scale = 1) {
     // an ending cut short at full weight eases away.
     at(sec, soft = false, cross = 18) {
       const out = new Map(), x = sec * HZ, i = Math.floor(x + 1e-6), f = Math.max(0, x - i);
-      const editOf = (tr, A, C = A, g = 0) => { const e = { role: tr.edit }; FIELDS.forEach((k, n) => { e[k] = lerp(A[n], C[n], g); }); return e; };
-      const following = (tr) => {
-        if (tr.next === undefined) { const u = tracks.find((q) => q.id === tr.id && q.from === tr.from + tr.n); if (u || open.get(tr.id) !== tr) tr.next = u || null; return u; }
-        return tr.next;
-      };
       for (const tr of tracks) {
         let j = i - tr.from;
         if (j < 0) continue;
@@ -111,7 +131,7 @@ export function createRecording(scale = 1) {
         if (j >= tr.n && !tr.holds) {
           if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || following(tr)) continue;
           const Z = tr.rows[tr.n - 1];
-          if (tr.edit ? Z[0] < 0.05 && Math.hypot(Z[5], Z[6]) < 0.05 : Z[ROW] < 0.05) continue;
+          if (tr.edit ? Z[0] < 0.05 && hypot2(Z[5], Z[6]) < 0.05 : tape.weight(Z) < 0.05) continue;
           tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
         }
         if (out.has(tr.id) && out.get(tr.id).from > tr.from) continue;
@@ -128,12 +148,12 @@ export function createRecording(scale = 1) {
           o.edit = editOf(tr, A, C, g);
           // Fade across the ends of the stretch.
           const fade = lone ? 1 - f : tail;
-          if (fade < 1) for (const k of ["w", "reach", "dx", "dy"]) o.edit[k] *= fade;
+          if (fade < 1) for (const k of FADES) o.edit[k] *= fade;
         } else {
           const c = buf(tr);
           decode(tr, A, c.a);
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
-          o.w = lerp(A[ROW], C[ROW], g) * tail;
+          o.w = lerp(tape.weight(A), tape.weight(C), g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
           if (tr.aside) {
             // Carries on into whatever follows, an edit included.
@@ -145,13 +165,13 @@ export function createRecording(scale = 1) {
           if (lone) o.w *= 1 - f;
           if (tr.over && x - tr.from < cross) {
             const u = tr.over, Z = u.rows[u.n - 1];
-            o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: Z[ROW], age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
+            o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: tape.weight(Z), age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
           }
         }
         out.set(tr.id, o);
       }
       return out;
     },
-    clear() { this.deadAt = null; tracks.length = 0; open.clear(); cache.clear(); last = -1; },
+    clear() { this.deadAt = null; tracks.length = 0; open.clear(); cache.clear(); tape.clear(); last = -1; },
   };
 }

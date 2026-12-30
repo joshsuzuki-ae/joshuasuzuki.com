@@ -15,6 +15,7 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 
 const esbuild = createRequire(__filename)("esbuild");
+const { narrow } = require("./narrow.js");
 
 const GAMES = ["qb", "playbook"];
 const PAGES = [
@@ -50,6 +51,10 @@ const relTo = (fromDir, to) => {
 };
 const gameOf = (file) => (GAMES.includes(file.split("/")[0]) ? file.split("/")[0] : GAMES[0]);
 const bundlesOf = (file) => `${gameOf(file)}/${BUNDLES}`;
+// A script with one character past Latin-1 is held in memory at two
+// bytes a character, so these games' scripts escape such characters.
+const ESCAPED = new Set(["qb"]);
+const charsetOf = (dir) => (ESCAPED.has(dir.split("/")[0]) ? "ascii" : "utf8");
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -184,7 +189,7 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     return text.replace(/cache:\s*"no-cache"/g, 'cache: "default"');
   };
 
-  const options = (entry, plugins) => ({
+  const options = (entry, plugins, charset) => ({
     absWorkingDir: root,
     entryPoints: [entry],
     bundle: true,
@@ -194,7 +199,7 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     target: "es2022",
     minifyWhitespace: true,
     minifySyntax: true,
-    charset: "utf8",
+    charset,
     legalComments: "inline",
     metafile: true,
     logLevel: "silent",
@@ -211,17 +216,20 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     },
   });
 
-  const build = async (entry, plugins) => {
-    const r = await esbuild.build(options(entry, plugins));
+  const build = async (entry, plugins, dir = "") => {
+    const charset = charsetOf(dir);
+    const r = await esbuild.build(options(entry, plugins, charset));
     if (r.outputFiles.length !== 1) throw new Error(`${entry}: expected one file`);
+    if (charset === "ascii") r.text = await narrow(esbuild, r.outputFiles[0].text);
     return r;
   };
+  const textOf = (r) => r.text ?? r.outputFiles[0].text;
 
   const worker = (file) =>
     once(file, async () => {
       const dir = bundlesOf(file);
-      const r = await build(abs(file), [loader(dir)]);
-      const name = emit(dir, posix.basename(file, posix.extname(file)), ".js", r.outputFiles[0].text);
+      const r = await build(abs(file), [loader(dir)], dir);
+      const name = emit(dir, posix.basename(file, posix.extname(file)), ".js", textOf(r));
       workers.push({ source: file, file: name });
       return name;
     });
@@ -276,8 +284,8 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     const direct = importsOf(own);
     const firsts = targets.filter((t) => direct.has(t) && !own.has(t));
     if (!firsts.length) {
-      const r = await build(abs(file), [loader(dir)]);
-      return { file: emit(dir, name, ".js", r.outputFiles[0].text), lazy: null, chunks: {} };
+      const r = await build(abs(file), [loader(dir)], dir);
+      return { file: emit(dir, name, ".js", textOf(r)), lazy: null, chunks: {} };
     }
 
     const MAIN = "./__ENTRY_BUNDLE__.js";
@@ -317,7 +325,7 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     };
 
     const wrap = async (c, plugins) => {
-      if (c !== root && !c.shared.size) return (await build(abs(c.file), plugins)).outputFiles[0].text;
+      if (c !== root && !c.shared.size) return textOf(await build(abs(c.file), plugins, dir));
       let wrapper = `export * from ${JSON.stringify(abs(c.file))};\n`;
       if ((await exportsOf(c.file)).includes("default")) wrapper += `export { default } from ${JSON.stringify(abs(c.file))};\n`;
       for (const [dep, s] of [...c.shared].sort((a, b) => a[1].id - b[1].id)) {
@@ -333,8 +341,8 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
           },
         },
         ...plugins,
-      ]);
-      return r.outputFiles[0].text;
+      ], dir);
+      return textOf(r);
     };
 
     // Deepest first, so a chunk knows what those below it borrow.

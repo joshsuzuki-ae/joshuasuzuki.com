@@ -1,5 +1,5 @@
 // Small vector and quaternion helpers on plain arrays.
-import { qbasis } from "./locomotion/math.js";
+import { frameTo, betweenTo, withinTo } from "./scratch.js";
 
 export const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -10,7 +10,7 @@ export const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const len = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
 export const dist = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
-export function norm(a, or = [0, 1, 0]) {
+export function norm(a, or = UP) {
   const l = len(a);
   return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : or.slice();
 }
@@ -48,25 +48,19 @@ export function qs(a, b, t) {
 export const between = (a, b) => {
   const d = dot(a, b);
   if (d > 0.999999) return ID;
-  if (d < -0.99999) return qa(norm(cross(a, Math.abs(a[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0])), Math.PI);
-  const c = cross(a, b), w = 1 + d, l = 1 / Math.sqrt(dot(c, c) + w * w);
-  return [c[0] * l, c[1] * l, c[2] * l, w * l];
+  if (d < -0.99999) return betweenTo([0, 0, 0, 1], a, b);
+  const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+  const w = 1 + d, l = 1 / Math.sqrt(x * x + y * y + z * z + w * w);
+  return [x * l, y * l, z * l, w * l];
 };
 export const UP = [0, 1, 0], LEFT = [1, 0, 0], FWD = [0, 0, 1];
 // Frame with +Y along `y` and +X near `x`.
-export function frame(y, x) {
-  let X = perp(x, y);
-  if (dot(X, X) < 1e-10) X = cross(y, Math.abs(y[2]) < 0.9 ? FWD : LEFT);
-  X = norm(X);
-  const Z = cross(X, y), o = [0, 0, 0, 1];
-  qbasis(o, 0, X[0], X[1], X[2], y[0], y[1], y[2], Z[0], Z[1], Z[2]);
-  return o;
-}
+export function frame(y, x) { return frameTo([0, 0, 0, 1], y, x); }
 // Signed angle from a to b about unit axis n.
-export const angleAbout = (a, b, n) => Math.atan2(dot(cross(a, b), n), dot(a, b));
+export { angleAbout } from "./scratch.js";
 // Turns unit vector `v` toward unit vector `to`, by at most `max` radians.
 export function within(from, to, max) {
   const ang = Math.acos(Math.max(-1, Math.min(1, dot(from, to))));
   if (ang <= max) return to;
-  return qv(qs(ID, between(from, to), max / ang), from);
+  return withinTo([0, 0, 0], from, to, max);
 }
