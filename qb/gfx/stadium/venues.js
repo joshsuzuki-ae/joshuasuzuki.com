@@ -11,9 +11,6 @@ import * as heritage from "./venue-heritage.js";
 import * as cauldron from "./venue-cauldron.js";
 
 export const VENUES = { mast, halo, span, open, heritage, cauldron };
-// Where a kind's teams play while its own venue is still a stand-in.
-const STAND_IN = { halo: "mast" };
-const built = (kind) => (STAND_IN[kind] && VENUES[kind].build === mast.build ? STAND_IN[kind] : kind);
 
 const HOMES = {
   mast: ["SF", "MIA", "JAX", "TB", "SD", "CAR"],
@@ -45,8 +42,8 @@ function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Ma
 export function venueOf(theme) {
   const key = String(theme.homeKey || (theme.home && theme.home.abbr) || "SF");
   const h = hash(key), kinds = Object.keys(HOMES);
-  const own = theme.venue && HOMES[theme.venue] ? theme.venue : kinds.find((k) => HOMES[k].includes(key)) || kinds[h % kinds.length];
-  const kind = built(own), i = Math.max(0, HOMES[own].indexOf(key));
+  const kind = theme.venue && HOMES[theme.venue] ? theme.venue : kinds.find((k) => HOMES[k].includes(key)) || kinds[h % kinds.length];
+  const i = Math.max(0, HOMES[kind].indexOf(key));
   const scenery = SCENERY[key] || VENUES[kind].sceneryKind || "city", water = WATER.has(key);
   // Everything the geometry depends on.
   const look = VENUES[kind].vary ? i % VENUES[kind].vary : 0;

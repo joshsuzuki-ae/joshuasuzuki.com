@@ -29,9 +29,16 @@ const apply = (m, o, x, y, z, out) => {
 };
 const byte = (v) => Math.max(0, Math.min(255, Math.round((v * 0.5 + 0.5) * 255)));
 
+// Bare arms and hands take slots of their own, so that one person may wear
+// long sleeves and the next none. Returns the slots with these added.
+export function limbSlots(slots) {
+  const n = Math.max(...Object.values(slots)) + 1;
+  return { ...slots, arm_l: n, arm_r: n + 1, hand: n + 2 };
+}
+
 // parts: per part, three levels of { count, pos, nor, uv, surf, joints, weights, index }.
 // figs: the file's figures. rest: rest joints by body part. mats: baked matrices.
-export function buildSkins({ parts, figs, rest, mats, joints, kitParts = new Set() }) {
+export function buildSkins({ parts, figs, rest, mats, joints, kitParts = new Set(), slots = null }) {
   const carry = joints.map(carriers), heldJ = joints.length;
   const bodies = {}, owner = {};
   for (const k in rest) bodies[k] = createBody(rest[k], joints);
@@ -40,7 +47,7 @@ export function buildSkins({ parts, figs, rest, mats, joints, kitParts = new Set
   // ---- reduce each mesh to three bones
   const seen = new Map();
   let total = 0;
-  const reduce = (p, body) => {
+  const reduce = (p, body, limbs) => {
     if (seen.has(p)) return seen.get(p);
     const n = p.count, out = { count: n, base: total, pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), uv: p.uv, surf: p.surf, bones: new Uint8Array(n * 3), w: new Uint8Array(n * 3), index: p.index, held: n > 0 && p.joints[0] === heldJ };
     total += n;
@@ -93,9 +100,21 @@ export function buildSkins({ parts, figs, rest, mats, joints, kitParts = new Set
       out.w[i * 3] = 255 - q1 - q2; out.w[i * 3 + 1] = q1; out.w[i * 3 + 2] = q2;
       for (const k of used) acc[k] = 0;
     }
+    if (limbs) {
+      const surf = (out.surf = Uint8Array.from(p.surf));
+      for (let i = 0; i < n; i++) {
+        const s = i * 4;
+        if (surf[s] !== slots.skin || surf[s + 1] !== slots.skin) continue;
+        const b = out.bones[i * 3];
+        if (b !== B.arm_l && b !== B.fore_l && b !== B.arm_r && b !== B.fore_r) continue;
+        const side = b === B.arm_l || b === B.fore_l ? 0 : 1, S = body.sides[side];
+        const along = ((out.pos[i * 3] - S.el[0]) * S.da2[0] + (out.pos[i * 3 + 1] - S.el[1]) * S.da2[1] + (out.pos[i * 3 + 2] - S.el[2]) * S.da2[2]) / S.a2;
+        surf[s] = surf[s + 1] = along > 0.93 ? slots.hand : side ? slots.arm_r : slots.arm_l;
+      }
+    }
     return out;
   };
-  const meshes = parts.map((lods, i) => lods.map((p) => reduce(p, bodies[i] || owner[i])));
+  const meshes = parts.map((lods, i) => lods.map((p) => reduce(p, bodies[i] || owner[i], !!(bodies[i] && slots && slots.hand !== undefined))));
 
   // ---- the table
   const rows = Math.ceil((total * 2) / MESH_W), data = new Float32Array(MESH_W * rows * 4);
@@ -109,7 +128,7 @@ export function buildSkins({ parts, figs, rest, mats, joints, kitParts = new Set
       const l = 1 / (Math.hypot(m.nor[v], m.nor[v + 1], m.nor[v + 2]) || 1);
       data[o] = m.pos[v]; data[o + 1] = m.pos[v + 1]; data[o + 2] = m.pos[v + 2];
       data[o + 3] = byte(m.nor[v] * l) + byte(m.nor[v + 1] * l) * 256 + byte(m.nor[v + 2] * l) * 65536;
-      const calm = m.surf[s] === 0 ? 1 : kit.has(m) ? 2 : 0;
+      const calm = m.surf[s] === 0 || (slots && m.surf[s] >= slots.arm_l) ? 1 : kit.has(m) ? 2 : 0;
       data[o + 4] = m.uv[i * 2] + m.surf[s] * 65536 + calm * 2097152;
       data[o + 5] = m.uv[i * 2 + 1] + m.surf[s + 1] * 65536;
       data[o + 6] = m.bones[v] + m.bones[v + 1] * 32 + m.bones[v + 2] * 1024 + m.surf[s + 2] * 32768;
