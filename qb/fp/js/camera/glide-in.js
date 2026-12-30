@@ -18,7 +18,7 @@ export function glideIn(a, b, x, y, more = null) {
   const far = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const zoom = scaleAt(b, x, y) / scaleAt(a, x, y);
   if (!(far < G.far) || Math.abs(a.pitch - b.pitch) > G.tip || Math.abs(wrap(a.yaw - b.yaw)) > 0.1 || !(zoom < G.zoom && zoom > 1 / G.zoom)) return null;
-  return { from: copy(a, {}), T: clamp((1.6 * far) / G.pace, G.time, G.most), t: 0 };
+  return { from: copy(a, {}), T: clamp((1.6 * far) / G.pace, G.time, G.most), t: 0, shown: {}, aspect: more && more.shape ? more.shape.aspect : 0 };
 }
 // Sets off promptly, with the bar coming up, and settles gently.
 const arrive = (k) => {
@@ -31,13 +31,24 @@ const arrive = (k) => {
 export const mayGlide = (play, t, lp, shape) => !shape.calm && t > play.len - 0.25 && !(lp && (lp.paused || !(lp.hold > 0)));
 
 // Moves a glide on by `dt` and writes its camera into `pose`, which holds
-// the replay's own. False once it has landed.
-export function glideOn(glide, pose, lp, dt, fresh) {
-  if (!fresh) glide.t += Math.max(0, dt);
+// the replay's own. False once it has landed. While the replay is paused
+// the camera stays exactly where it was, even if the framing it was bound
+// for shifts. Only a resized picture (`aspect`) is framed anew.
+export function glideOn(glide, pose, lp, dt, fresh, aspect = glide.aspect) {
+  const still = !fresh && !!lp && !!lp.paused;
+  if (still && Math.abs(aspect - glide.aspect) <= 0.002 && glide.shown.x !== undefined) {
+    Object.assign(pose, glide.shown);
+    return true;
+  }
+  glide.aspect = aspect;
+  if (!fresh && !still) glide.t += Math.max(0, dt);
   // The end spot stays up long enough to be seen once the glide lands.
   if (lp && lp.hold > 0) lp.hold = Math.max(lp.hold, glide.T - glide.t + GLIDE_IN.rest);
   if (glide.t >= glide.T) return false;
   mix(glide.from, pose, arrive(glide.t / glide.T), pose);
+  copy(pose, glide.shown);
+  glide.shown.fx = pose.fx;
+  glide.shown.fy = pose.fy;
   return true;
 }
 

@@ -434,12 +434,14 @@ test("a play watched from the live film camera glides into the held end spot", (
   const far = enter(60);
   assert.ok(near(far.R.tick(), far.end), "a far move is cut");
   const held = enter();
-  const mid = held.R.tick();
+  held.R.tick();
+  let mid = held.R.tick();
+  for (let i = 0; i < 10; i++) mid = { ...held.R.tick() };
   held.R.app.loopReplay.paused = true;
-  was = held.R.tick();
-  assert.ok(Math.hypot(was.x - mid.x, was.y - mid.y, was.z - mid.z) < 0.6 && !near(was, held.end), "pausing lets the glide go on");
   for (let i = 0; i < 80; i++) was = held.R.tick();
-  assert.ok(near(was, held.end), "and finish");
+  assert.ok(near(was, mid) && !near(was, held.end), "pausing holds the camera where it is");
+  held.R.app.loopReplay.hold = 0;
+  assert.ok(near(held.R.tick(), held.end), "and a scrub from there lands it");
   const scrubbed = enter();
   scrubbed.R.tick();
   scrubbed.R.app.loopReplay.hold = 0;
@@ -485,9 +487,14 @@ test("the glide says so from its first frame, so the players carry on through th
   assert.ok(Math.hypot(was[0] - P.s.ball.x, was[1] - P.s.ball.y) < 1e-6, "shadows stay centred where the live camera had them");
   const whole = Math.hypot(end.fx - was[0], end.fy - was[1]);
   R.app.loopReplay.paused = true;
+  for (let i = 0; i < 20; i++) {
+    assert.equal(frame(), true, "paused, the players carry on");
+    assert.deepEqual([...R.cam.extra.focus], was, "and the shadows stay put");
+  }
+  R.app.loopReplay.paused = false;
   let n = 0;
   while (R.cam.glides && n++ < 200) {
-    assert.equal(frame(), true, "paused, the players carry on");
+    assert.equal(frame(), true, "the players carry on");
     const f = [...R.cam.extra.focus];
     assert.ok(Math.hypot(f[0] - was[0], f[1] - was[1]) <= whole * 0.1 + 1e-9);
     was = f;
