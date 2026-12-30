@@ -168,7 +168,7 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
   sk.sides.forEach((S, i) => {
     const A = S.arm, sh = P(fk, A.a), sol = solve2(sh, target[i], A.lu, A.ll + S.palmLen, pole[i]);
     const fa = norm(sub(sol.end, sol.mid));
-    let hq = handQ(S, fa, mul(sol.hinge, -S.sg));
+    let hq = handQ(S, fa, mul(sol.hinge, S.sg));
     const t = target[i], low = 1 - smooth(0.12, 0.3, t[1]);
     const open = Math.max(memo.open, i === 1 ? memo.reach : 0);
     let face = null, fw = 0, tilt = 0;

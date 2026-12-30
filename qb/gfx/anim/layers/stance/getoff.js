@@ -352,9 +352,11 @@ function setArm(s, i, x, y, z, ex, ey, ez, A) {
 function guardArm(s, i, x, y, z, A, clear) {
   const o = A0 + i * AN, sg = i ? -1 : 1;
   setArm(s, i, x + clear, y, z, 0.4, -1, -0.4, A);
-  s[o + DX] = -0.22 * sg; s[o + DX + 1] = 0.62; s[o + DX + 2] = 0.75;
-  s[o + NX] = -0.6 * sg; s[o + NX + 1] = -0.5; s[o + NX + 2] = 0.6;
-  s[o + GRIP] = 0.8; s[o + CURL] = 0.25;
+  // Fingers up and palms out to meet a man; lower hands follow the forearm.
+  const low = smooth(-0.25, -0.5, y);
+  s[o + DX] = -0.2 * sg; s[o + DX + 1] = lerp(0.85, 0.5, low); s[o + DX + 2] = lerp(0.55, 0.85, low);
+  s[o + NX] = -0.45 * sg; s[o + NX + 1] = -0.35; s[o + NX + 2] = 0.85;
+  s[o + GRIP] = 0.9; s[o + CURL] = 0.25;
 }
 function pumpArm(s, i, p, amp, A, clear) {
   // p: +1 hand driven forward and up, -1 elbow driven back.
@@ -478,8 +480,8 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
         const sg = i ? -1 : 1;
         to[o] = lerp(to[o], (-0.08 + clear) * sg * A, hit); to[o + 1] = lerp(to[o + 1], -0.24 * A, hit); to[o + 2] = lerp(to[o + 2], 0.82 * A, hit);
         to[o + EX] = lerp(to[o + EX], 0.35 * sg, hit); to[o + EX + 1] = lerp(to[o + EX + 1], -1, hit); to[o + EX + 2] = lerp(to[o + EX + 2], -0.35, hit);
-        to[o + DX] = -0.2 * sg; to[o + DX + 1] = 0.6; to[o + DX + 2] = 0.78; to[o + NX] = -0.6 * sg; to[o + NX + 1] = -0.5; to[o + NX + 2] = 0.6;
-        to[o + GRIP] = 0.85 * hit; to[o + CURL] = lerp(0.8, 0.25, hit);
+        to[o + DX] = -0.2 * sg; to[o + DX + 1] = 0.7; to[o + DX + 2] = 0.7; to[o + NX] = -0.45 * sg; to[o + NX + 1] = -0.35; to[o + NX + 2] = 0.85;
+        to[o + GRIP] = 0.9 * hit; to[o + CURL] = lerp(0.8, 0.25, hit);
       }
     } else if (G.S.role === "press") {
       guardArm(to, i, -0.06, -0.32 + jit2, 0.6 + 0.2 * G.strike, A, clear * 0.5);

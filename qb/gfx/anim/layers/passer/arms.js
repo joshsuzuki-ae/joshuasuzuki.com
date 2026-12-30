@@ -15,7 +15,7 @@ export function gatherAt(sk, deep) {
 function hand(S, sh, p, e, n, bend) {
   const sol = solve2(sh, add(sh, p), S.arm.lu, S.arm.ll, e, 0.012, 0.16);
   const fa = norm(sub(sol.end, sol.mid), [0, 1, 0]);
-  const palm = norm(perp(n, fa), norm(perp(mul(sol.hinge, -S.sg), fa), [1, 0, 0]));
+  const palm = norm(perp(n, fa), norm(perp(mul(sol.hinge, S.sg), fa), [1, 0, 0]));
   const f = norm(mad(mul(fa, Math.cos(bend)), palm, -Math.sin(bend)));
   return handQ(S, f, norm(perp(palm, f), palm));
 }

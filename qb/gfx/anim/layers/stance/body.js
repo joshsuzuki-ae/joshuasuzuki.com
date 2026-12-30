@@ -282,7 +282,7 @@ export function arm(B, out, fk, s, i) {
   }
   limb(sk, out, fk, L, inv.arm);
   // A loose hand carries on from the forearm, thumb leading the bend.
-  frameQ(q4, 0, v4[0], v4[1], v4[2], -sol[6] * S.sg, -sol[7] * S.sg, -sol[8] * S.sg);
+  frameQ(q4, 0, v4[0], v4[1], v4[2], sol[6] * S.sg, sol[7] * S.sg, sol[8] * S.sg);
   qmul(q4, 0, q4, 0, inv.hand, 0);
   if (grip > 0) {
     qnlerp(q4, 0, q4, 0, q3, 0, grip);
