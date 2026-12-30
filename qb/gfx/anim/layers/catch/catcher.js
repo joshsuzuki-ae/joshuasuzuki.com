@@ -37,7 +37,7 @@ export function createCatcher(m, def) {
     arms: [new Float32Array(24), new Float32Array(24)],
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
-    shed: false, chases: false, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1,
+    way: 0, shed: false, chases: false, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1,
   };
 }
 
@@ -45,7 +45,7 @@ export function resetCatcher(C) {
   C.mode = ""; C.locked = false; C.lane = false; C.turned = C.twist = C.ox = C.oy = 0;
   C.eyes = C.body = C.hands = C.reach = C.lock = C.w = C.hop = C.hit = 0; C.live = 1; C.stays = false; C.shed = false;
   C.look.yaw = C.look.pitch = 0; C.fresh = true; C.set = false; C.predAt = -1; C.one = -1; C.two = 1; C.other = "";
-  C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
+  C.way = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
 }
 
@@ -130,6 +130,8 @@ function pick(C, m, F, f) {
   if (style === "back" && Math.abs(C.lat) > 0.3 && Math.abs(g.src) > 2.4) side = Math.sign(C.lat);
   if (style === "swat") side = Math.sign(C.lat) || 1;
   if (!C.fresh && C.mode === "go" && side !== C.side && Math.abs(g.src) > 2.5) side = C.side;
+  // A hand already on its way up keeps the job.
+  if (!C.fresh && C.mode === "go" && style === "swat" && C.one >= 0 && C.hands > 0.05) side = C.one ? -1 : 1;
   C.side = side;
   C.one = style === "swat" ? (side > 0 ? 0 : 1) : -1;
   C.two = C.one < 0 ? 1 : 0;
@@ -430,7 +432,12 @@ export function poseTrunk(C, m, F, f, dt) {
     let want = C.twist;
     if (C.mode === "go") {
       let g = wrap(C.chest - m.frame.face - hip);
-      if (g * C.side < -2.2) g += C.side * 2 * Math.PI;
+      // With the ball behind him the chest goes round the way the body
+      // turns, and stays that way.
+      if (Math.abs(g) > 2.2) {
+        if (!C.way) C.way = C.quick > 0.5 ? Math.sign(wrap(C.chest - m.frame.face)) || C.side : C.side;
+        if (g * C.way < 0) g += C.way * 2 * Math.PI;
+      } else C.way = Math.sign(g);
       g = lerp(twist, g, 0.85);
       const hm2 = 0.5 * lerp(1, 0.5, C.quick), tm = S.twist;
       hips = clamp(g - clamp(g, -tm, tm), -hm2, hm2);
@@ -627,6 +634,8 @@ function poseReach(C, m, F, f, dt, pose) {
     }
     const ideal = [S.at[0] * sx * A, clamp(raw[1], -1.1 * A, 0.95 * A), S.at[2] * A];
     const goal = fit(sk, mix(ideal, raw, 0.4 + 0.6 * C.lock), C.size, C.two, C.one, 0.7 * C.lock);
+    // Caught off the release, the hands meet it out in front.
+    if (C.quick > 0) goal[2] = lerp(goal[2], Math.max(goal[2], 0.55 * A), C.quick);
     if (m.cut || !C.relSet) C.rel = goal;
     else {
       // Locked on, the hands hold their spot while the chest turns under them.
