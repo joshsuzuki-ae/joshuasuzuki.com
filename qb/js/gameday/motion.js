@@ -1,8 +1,9 @@
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
-import { meshOnTape } from "./replay-jumps-mesh.js";
+import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -3919,6 +3920,7 @@ export function createCatchEase() {
   let shownAt = null;
   let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
+  const clock = createCatchClock();
   return {
     // opts: now (the picture's clock, seconds), lead (seconds past the last
     // simulation step), replay (the teach tape is playing: it runs at half
@@ -3934,6 +3936,9 @@ export function createCatchEase() {
       const air = state.ball.state === "air";
       if (state.offense) easedFor.delete(state.offense);
       const replaying = replay || !!state.tape;
+      // A tape that is scrubbed times it from the moment shown alone.
+      const taped = !replay && scrubbable(state);
+      if (taped) cut = false;
       if (!replaying) {
         if (cut) skipped = cf || null;
         else if (!cf || cf !== skipped) skipped = null;
@@ -3950,7 +3955,10 @@ export function createCatchEase() {
       let since = Infinity;
       let span = Math.max(0.1, hop / 6);
       if (hop >= 0.05) {
-        if (replay) {
+        if (taped) {
+          shownAt = null;
+          since = clock.since(state, lead);
+        } else if (replay) {
           if (air) shownAt = null;
           else if (wasAir) shownAt = now;
           if (shownAt !== null) {
@@ -5601,6 +5609,8 @@ export function createApart() {
       pairShift.clear();
     },
     joltResets: () => jumpResets,
+    // What it carries from frame to frame, for tape-kept.js to keep.
+    carried: () => ({ off, glides, moved, jolts, shiftedByPair, pairShift, room: (make) => (make ? (room ||= createFreeRoom()).mem : room && room.mem) }),
   };
 }
 
@@ -5726,6 +5736,8 @@ export function createRoundQb() {
       lanes.clear();
       forget();
     },
+    // What it carries from frame to frame, for tape-kept-round.js to keep.
+    carried: () => ({ lanes, take(offense) { lanes.clear(); of = offense; } }),
     get: (id) => {
       const L = lanes.get(id);
       return L && (L.dx || L.dy) ? [L.dx, L.dy] : null;
