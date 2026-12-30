@@ -17,7 +17,7 @@ export const tuneUniforms = (T) => ({
 export function airFor(rig, look = {}) {
   const A = rig.air, day = !rig.given;
   const height = day ? 90 : A.height, start = day ? 20 : A.start;
-  const glow = A.scatter > 0 ? ` + uSunCol * ${day ? "" : `${glf(A.scatter)} * `}(0.03 * toward * toward + 0.08 * pow(toward, 8.0))` : "";
+  const glow = A.scatter > 0 ? ` + uSunCol * ${day && A.scatter === 1 ? "" : `${glf(A.scatter)} * `}(0.03 * toward * toward + 0.08 * pow(toward, 8.0))` : "";
   return `vec3 gxAir(vec3 col, vec3 w) {
   vec3 d = w - cameraPosition;
   float dist = length(d);
