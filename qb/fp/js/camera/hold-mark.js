@@ -151,6 +151,7 @@ export function markHold(s) {
   return Object.assign(ask, {
     ids,
     stays: ids,
+    restOn,
     fall: (plan, man, _, k) => fallOn(plan, man, toY, k),
     alone: (man, k, slid) => aloneOn(man, toY, k, slid),
   });

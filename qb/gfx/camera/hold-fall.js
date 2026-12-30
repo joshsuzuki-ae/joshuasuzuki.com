@@ -4,7 +4,6 @@
 // turned together, a little more with every yard the fall covers, so the
 // carrier comes to rest on the mark. The recording itself is left alone.
 import { spotHeld } from "../../js/gameday/motion.js";
-import { restOn } from "../../fp/js/camera/hold-mark.js";
 
 const HEAD = 6; // the head's bone in pairs/rig.js
 // Least and greatest share of the fall's travel (`floor` once pushed),
@@ -19,8 +18,8 @@ const smooth = (t) => {
 };
 
 // `from` is where the carrier's hips are as the fall begins, `hip` and
-// `head` where he comes to rest.
-export function planFall(from, hip, head, toY) {
+// `head` where he comes to rest. `restOn` is the request's own planner.
+export function planFall(from, hip, head, toY, restOn) {
   const F = HOLD_FALL;
   const tx = hip[0] - from[0], ty = hip[1] - from[1], far = Math.hypot(tx, ty);
   const moves = far > 0.3;
@@ -68,7 +67,7 @@ function planOf(ask, slot, c, scale) {
     const R = rest && rest[0];
     if (!R || !R.p || !R.at) break;
     const w = (p) => [p[0] * scale, p[1] * scale];
-    ask.recorded = planFall([c.body.x, c.body.y], w(R.p[1]), w(R.at(HEAD, [0, 0.06, 0.04])), ask.toY);
+    ask.recorded = planFall([c.body.x, c.body.y], w(R.p[1]), w(R.at(HEAD, [0, 0.06, 0.04])), ask.toY, ask.restOn);
     return ask.recorded;
   }
   return (ask.recorded = null);
@@ -80,7 +79,7 @@ export function holdFall(out, slot, view) {
   const s = view.state;
   if (!out || !s || s.phase !== "dead" || view.replay || view.tape) return out;
   const ask = spotHeld(s.result);
-  if (!ask || ask.oob) return out;
+  if (!ask || ask.oob || !ask.restOn) return out;
   const c = out.get(ask.id);
   if (!c || c.kind !== "tackle" || !c.body || !c.local) return out;
   const P = planOf(ask, slot, c, view.scale || 1);

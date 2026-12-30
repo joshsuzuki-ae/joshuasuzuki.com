@@ -210,7 +210,7 @@ test("the drawn carrier comes to rest on the mark and stays down there", () => {
 test("a recorded fall is moved onto the mark as one piece", () => {
   const s = DEEP.s, ask = markHold(s), y = ask.toY;
   const from = [20, y + 0.1], hip = [20.3, y + 1.4], head = [20.5, y + 2.2];
-  const P = planFall(from, hip, head, y);
+  const P = planFall(from, hip, head, y, restOn);
   assert.ok(P.share >= HOLD_FALL.least - 1e-9 && Math.abs(P.turn) <= HOLD_FALL.bend + 1e-9);
   const M0 = fallMove(P, from[0], from[1], 0), M = fallMove(P, hip[0], hip[1], 3);
   assert.ok(Math.hypot(M0.at(21, y)[0] - 21, M0.at(21, y)[1] - y) < 1e-9, "no jump as it begins");
