@@ -60,6 +60,9 @@ export function waitingOf(J) {
   return S !== undefined && S.n ? S : null;
 }
 
+// The state behind a stand-in, waiting or made.
+export const stateOf = (J) => J[LATER_MARK];
+
 // Makes the joints of a stand-in now if it stands near (x, y).
 export function settleNear(J, x, y, within) {
   const S = J[LATER_MARK];
@@ -191,13 +194,14 @@ export function unpack(S, R) {
 export function createWaiting(p, r, wake) {
   const id = p.id, U = unpacker(id);
   U.p.pos = p.pos; U.p.side = p.side;
-  const S = { id, r, wake, U, list: [], n: 0, spare: [], start: mark(), next: mark(), cut: -1, cutAt: 0, trying: false, span: 0, dropped: false, owedRush: false, last: null, lastX: 0, lastY: 0, lastFace: 0, lastZ: 0, z0: 0, taken: false, px: 0, py: 0, awake: -Infinity, J: null, D: null, pts: null, body: null };
+  const S = { id, r, wake, U, list: [], n: 0, spare: [], start: mark(), next: mark(), cut: -1, cutAt: 0, trying: false, span: 0, dropped: false, owedRush: false, last: null, lastX: 0, lastY: 0, lastFace: 0, lastZ: 0, z0: 0, taken: false, px: 0, py: 0, awake: -Infinity, at: 0.5, given: false, heldAt: -1, raw: new Float64Array(12), J: null, D: null, pts: null, body: null };
   standIn(S);
   return S;
 }
 
 // Remembers the figure last made in full, to stand in from.
 export function made(S, J, x, y, face, z) {
+  S.given = false;
   S.last = J; S.lastX = x; S.lastY = y; S.lastFace = face; S.lastZ = z; S.taken = false;
 }
 
@@ -218,7 +222,7 @@ function take(S) {
 export function wait(S, it, G, ctx, now, scale) {
   const r = S.r;
   if (!S.taken) take(S);
-  S.trying = false;
+  S.trying = false; S.given = true; S.at = now; S.heldAt = -1;
   if (!S.n) { keep(S.start, r); S.cut = -1; S.span = 0; S.dropped = false; S.owedRush = false; }
   else if (S.cut < 0 && r.fade >= 1 && (S.span >= LATER.keeps * 0.5 || S.n >= LATER.most * 0.5)) { keep(S.next, r); S.trying = true; }
   const R = S.spare.pop() || record();
@@ -253,11 +257,29 @@ export function waited(S, R, dt, c, s, clean) {
   return S.J;
 }
 
-// Notes that placeHands() passed over the stand-ins of this frame. A
-// second pass over the same figures (held over from an earlier frame)
-// moves the time on.
+// Notes that placeHands() passed over the stand-ins of this frame.
 export function oweHands(G, now, playDt) {
   G.hands++; G.handsAt = now; G.handsDt = playDt;
+}
+
+// A caller may hand the same figure back on a later frame, moved along
+// and with the arms it saw when the figure was given. Those were the
+// stand-in's, so the arms joints() made on the last frame, before its
+// hands were placed, are kept here.
+export function keepRaw(S, J) {
+  const o = S.raw;
+  for (let h = 0; h < 2; h++) {
+    const A = J.arms[h], i = h * 6;
+    for (let c = 0; c < 3; c++) { o[i + c] = A.elbow[c] - A.sh[c]; o[i + 3 + c] = A.hand[c] - A.sh[c]; }
+  }
+}
+// Gives a figure handed back those arms.
+export function mendArms(S) {
+  const o = S.raw;
+  for (let h = 0; h < 2; h++) {
+    const A = S.J.arms[h], i = h * 6;
+    for (let c = 0; c < 3; c++) { A.elbow[c] = A.sh[c] + o[i + c]; A.hand[c] = A.sh[c] + o[i + 3 + c]; }
+  }
 }
 
 // Puts the record back to where the kept frames begin.
@@ -282,6 +304,7 @@ export function done(S, J) {
   S.J.k = J.k;
   S.awake = R.now;
   made(S, S.J, S.U.it.x + dx, S.U.it.y + dy, S.U.pose.face + (S.U.it.bend || 0), S.U.pose.pelvisZ);
+  S.given = true;
   forget(S);
 }
 

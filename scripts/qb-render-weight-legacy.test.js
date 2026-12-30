@@ -140,3 +140,34 @@ test("frames waiting for a man who left the picture are made before they are ove
   }
   assert.ok(at > 0);
 });
+
+test("a figure handed back on later frames keeps the arms it was made with", () => {
+  const eager = cap.createCaptured(clips), lazy = cap.createCaptured(clips, { may: () => true });
+  const d = drv.createDriver(clips, theme), kept = new Map();
+  const shift = (J, dx, dy) => { for (const p of [J.pelvis, J.chest, J.neck, J.head, ...J.legs.flatMap((l) => [l.hip, l.knee, l.ankle, l.toe]), ...J.arms.flatMap((a) => [a.sh, a.elbow, a.hand])]) { p[0] += dx; p[1] += dy; } };
+  // Holds every other figure for a frame, as a caller that thins them does.
+  const hold = (C, key, it, ctx, now, again) => {
+    let K = kept.get(key);
+    if (again && K && K.kind === it.pose.kind && !it.pose.handTarget) {
+      shift(K.J, it.x - K.x, it.y - K.y);
+      K.J.arms.forEach((a, h) => { for (let c = 0; c < 3; c++) { a.elbow[c] = a.sh[c] + K.arms[h][0][c]; a.hand[c] = a.sh[c] + K.arms[h][1][c]; } });
+    } else {
+      const J = C.joints(it, ctx, now, 1), off = (a, p) => p.map((v, c) => v - a.sh[c]);
+      kept.set(key, (K = { J, kind: it.pose.kind, arms: J.arms.map((a) => [off(a, a.elbow), off(a, a.hand)]) }));
+    }
+    K.x = it.x; K.y = it.y;
+    return (it.J = K.J);
+  };
+  let worst = 0;
+  play((f, n) => {
+    const o = d.update(f), again = n % 2 === 1;
+    const a = o.list.map((it) => ({ ...it })), b = o.list.map((it) => ({ ...it }));
+    for (const it of a) hold(eager, `a${it.p.id}`, it, o.ctx, f.now, again);
+    for (const it of b) hold(lazy, `b${it.p.id}`, it, o.ctx, f.now, again);
+    eager.placeHands(a, o.ctx, f.now);
+    lazy.placeHands(b, o.ctx, f.now);
+    if (n % 5 === 0) for (let i = 0; i < a.length; i++) worst = Math.max(worst, gap(flat(a[i].J), flat(b[i].J)));
+  }, { every: 2, post: 20 });
+  assert.ok(lazy.counts.waited > 500, JSON.stringify(lazy.counts));
+  assert.ok(worst < 1e-9, `worst ${worst}`);
+});
