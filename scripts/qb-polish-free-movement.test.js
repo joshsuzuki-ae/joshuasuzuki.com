@@ -7,7 +7,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { CONCEPTS, DROPS, dropFor } from "../qb/js/sim/offense.js";
 import { FIELD_WIDTH, END_LINE_OWN } from "../qb/js/sim/field.js";
 import { angleDiff } from "../qb/js/sim/geom.js";
-import { FREE, freeOn, freeFrom, freeReady, startFree, freeMove, freeBrake, freeTrack, freePulls, onBootPath } from "../qb/js/sim/free-scramble.js";
+import { FREE, freeOn, freeFrom, freeReady, startFree, freeMove, freeBrake, freeTrack, freePulls } from "../qb/js/sim/free-scramble.js";
 
 const UP = Math.PI / 2;
 
@@ -392,11 +392,168 @@ test("only a committed run ends the drop", () => {
   // A firm stick at once.
   s = go(dropping(), 1, 0, DT, 1);
   assert.ok(s.qbSet && !s.free.ride);
-  // A light one after a yard and a half.
-  s = go(dropping(), 1, 0, 0.3, 0);
-  assert.ok(s.free.ride);
-  go(s, 1, 0, 1, 0, (q) => q.qbSet);
-  within(s.qb.x - s.ballX, 1.5, 1.8, "stepped out of the drop");
+  // A light one never does.
+  s = go(dropping(), 1, 0, 3, 0, (q) => q.qbSet);
+  within(s.t - s.drop.setTime, 0, 0.05, "stepped through the whole drop");
+  within(s.qb.x - s.ballX, FREE.rideMax - 0.1, FREE.rideMax + 0.2, "shift");
+});
+
+// Drops with time left in them when control opens, from under center where they can be.
+const under = (key) => ({ ...CALLS.get(key), formation: "ucDoubles" });
+const longDrops = passDrops.map(([key, call]) => [key, dropFor(call.concept, "ucDoubles") === key ? under(key) : call]).filter(([, call]) => {
+  const s = snap(call);
+  return s.drop.setTime - freeFrom(s) > 0.5;
+});
+const opened = (call) => wait(snap(call), 3, freeReady);
+const rested = new Map();
+function rest(call) {
+  const id = `${call.concept}/${call.formation}`;
+  if (!rested.has(id)) {
+    const s = snap(call);
+    wait(s, 5, (q) => q.t >= q.drop.setTime + (q.drop.boot ? 1 : 1.6));
+    rested.set(id, { ...at(s), t: s.t, drift: s.qbDrift });
+  }
+  return rested.get(id);
+}
+const until = (s, t) => wait(s, 5, (q) => q.t >= t - 1e-6);
+
+test("light stepping shifts any drop only so far, least forward", () => {
+  assert.ok(longDrops.length >= 8);
+  assert.ok(FREE.rideMax <= 1.1 && FREE.rideUp < FREE.rideMax);
+  for (const [key, call] of longDrops) {
+    for (const [x, y, pace] of [[1, 0, 0], [-1, 0, 0.25], [0, 1, 0], [0, -1, 0.4]]) {
+      const s = opened(call);
+      const what = `${key} ${x},${y}`;
+      steer(s, x, y, pace);
+      let most = 0;
+      while (s.t < s.drop.setTime - 0.05) {
+        step(s);
+        assert.ok(s.free.ride && !s.qbSet && s.free.broke === null, what);
+        const r = s.free.ride;
+        most = Math.max(most, r.ox * x + r.oy * y);
+      }
+      const cap = y > 0 ? FREE.rideUp : FREE.rideMax;
+      within(most, Math.min(0.4, cap * 0.6), cap + 1e-6, what);
+      assert.equal(s.free.abandoned, null, what);
+    }
+  }
+});
+
+test("a brief breakout let go in the pocket takes the drop up again", () => {
+  const moves = [[1, 0, DT, 1], [-1, 0, 0.2, 1], [0, 1, 0.05, 1], [0, 1, 0.15, 1], [1, 0, 0.3], [0, -1, 0.1, 0.5]];
+  for (const [key, call] of longDrops) {
+    const end = rest(call);
+    for (const [x, y, sec, pace] of moves) {
+      const s = opened(call);
+      const what = `${key} ${x},${y} ${sec}s`;
+      go(s, x, y, sec, pace);
+      assert.ok(s.free.abandoned && !s.free.ride, `${what} broke out`);
+      stop(s, DT);
+      assert.ok(s.free.ride, `${what} resumed`);
+      assert.equal(s.free.abandoned, null, what);
+      assert.equal(s.free.broke, null, what);
+      until(s, end.t);
+      within(s.qb.y - end.y, -FREE.rideMax - 0.15, 0.25, `${what} depth`);
+      within(Math.abs(s.qb.x - end.x), 0, FREE.rideMax + 0.3, `${what} shift`);
+      assert.ok(s.qbSet && !s.scramble, what);
+      assert.equal(s.free.abandoned, null, what);
+      if (s.drop.boot) assert.ok(s.free.ride && !s.bootPlanted && s.qb.vx * s.bootSide > 2, `${what} rolls on`);
+      else assert.ok(!s.free.ride && s.platform === "set" && s.qbDrift < end.drift + 0.3, `${what} set`);
+    }
+  }
+  // Easing off to a light push lets go too, and the push adds no more shift.
+  const s = opened({ formation: "ucDoubles" });
+  go(s, 1, 0, 0.1, 0);
+  go(s, 1, 0, 0.05, 1);
+  go(s, 1, 0, 3, 0, (q) => q.t >= q.drop.setTime);
+  within(s.qb.x - s.ballX, 0.5, FREE.rideMax + 0.15, "shift after a blip");
+  assert.equal(s.free.abandoned, null);
+  // Let go just after the drop would have ended, he still gets there.
+  const late = opened(CALLS.get("uc3"));
+  until(late, late.drop.setTime - 0.1);
+  go(late, 1, 0, 0.2, 1);
+  stop(late, 1.5);
+  assert.equal(late.free.abandoned, null);
+  within(late.qb.y - rest(CALLS.get("uc3")).y, -0.3, 0.3, "late depth");
+});
+
+test("a sustained breakout leaves the drop at once and for good", () => {
+  for (const [key, call] of longDrops) {
+    const end = rest(call);
+    const s = opened(call);
+    const t0 = s.t;
+    const y0 = s.qb.y;
+    go(s, 1, 0, DT, 1);
+    assert.ok(!s.free.ride && s.qb.vx >= FREE.push - 1e-6, `${key} at once`);
+    assert.deepEqual(Object.keys(s.free.abandoned).sort(), ["short", "t"]);
+    const gone = { ...s.free.abandoned };
+    within(gone.t - t0, -1e-6, DT + 1e-6, `${key} t`);
+    if (!s.drop.boot) within(gone.short - (y0 - end.y), -0.3, 0.3, `${key} short`);
+    else assert.ok(gone.short > 1, key);
+    go(s, 1, 0, FREE.brief + 0.05, 1);
+    const o = at(s);
+    stop(s, 1.5);
+    assert.deepEqual(s.free.abandoned, gone, key);
+    assert.ok(!s.free.ride, key);
+    within(Math.abs(s.qb.y - o.y), 0, 0.1, `${key} stays`);
+  }
+  // Several brief ones add up.
+  const s = opened({ formation: "ucDoubles" });
+  for (let i = 0; i < 4; i++) stop(go(s, i % 2 ? -1 : 1, 0, 0.15, 1), 0.05);
+  assert.ok(s.free.abandoned && !s.free.ride);
+  // A held key, and a throw on the way out.
+  const k = stop(go(opened({ formation: "ucDoubles" }), 1, 0, 0.55), 0.5);
+  assert.ok(k.free.abandoned && !k.free.ride);
+  const q = go(opened({ formation: "ucDoubles", playerEyes: true }), 1, 0, 0.1, 1);
+  queue(q);
+  stop(q, 1);
+  assert.ok(q.throwInfo && q.free.abandoned);
+  // Pressed on up into the line, he has committed.
+  const up = stop(go(opened({ formation: "ucDoubles" }), 0, 1, 0.28, 1), 0.5);
+  assert.ok(up.free.abandoned && !up.free.ride);
+  // Out of the pocket there is no going back.
+  const o = go(opened({ formation: "ucDoubles" }), 1, 0, 0.1, 1);
+  o.qb.x = o.ballX + FREE.box + 0.1;
+  step(o);
+  assert.ok(o.scramble);
+  stop(o, 0.5);
+  assert.ok(o.free.abandoned && !o.free.ride);
+});
+
+test("a drop he finished was never abandoned", () => {
+  for (const [key, call] of passDrops) {
+    const s = stop(go(opened(call), 1, 0, 0.12), 3);
+    go(s, -1, 0, 0.6, 1);
+    assert.equal(s.free.abandoned, null, key);
+  }
+  const s = go(set(), 1, 0, 0.6, 1);
+  assert.equal(s.free.abandoned, null);
+  // An assisted escape out of the drop gives it up for good.
+  const a = stop(go(opened({ formation: "ucDoubles" }), 1, 0, 0.12), 0.8);
+  assert.ok(command(a, { type: "escape", dir: 1 }));
+  wait(a, 0.5);
+  assert.ok(a.free.abandoned.short > 0);
+});
+
+test("short early moves don't get him sacked before the read", () => {
+  const calls = ["uc7", "paShot", "paBoot", "screenDrift"].map(under);
+  const alive = (call, move) => {
+    let n = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = wait(snap({ ...call, seed }, { rush: true }), 3, freeReady);
+      move(s);
+      until(s, s.drop.setTime + 0.2);
+      if (s.phase === "live") n++;
+    }
+    return n;
+  };
+  for (const call of calls) {
+    const plain = alive(call, () => {});
+    for (const move of [(s) => stop(go(s, 1, 0, 0.6, 0), 0), (s) => stop(go(s, 0, 1, 0.6, 0), 0), (s) => stop(go(s, -1, 0, 0.05, 1), 0), (s) => stop(go(s, 0, 1, 0.15, 1), 0), (s) => stop(go(s, 0, 1, 0.35), 0), (s) => stop(go(s, 1, 0, 0.28), 0)]) {
+      const n = alive(call, move);
+      assert.ok(n >= plain - 1, `${call.concept}: ${n} of 6 alive, ${plain} unmoved`);
+    }
+  }
 });
 
 test("breaking out of any drop early leaves sound state", () => {
@@ -549,6 +706,36 @@ test("moving about in the pocket earlier doesn't date the commitment", () => {
   t0 = s.t;
   committed(go(s, 1, 0, 3, undefined, out), t0);
 
+  // A slide the same way, a short pause, then the escape.
+  for (const pause of [0.3, 0.45]) {
+    s = stop(go(set(), 1, 0, 0.6, 0), pause);
+    t0 = s.t;
+    committed(go(s, 1, 0, 3, undefined, out), t0);
+    s = stop(go(set(), 1, 0, 0.6, 0), pause);
+    t0 = s.t;
+    committed(go(s, 1, 0, 3, 1, out), t0);
+  }
+  // A long light slide that turns into a run.
+  s = go(set(), 1, 0, 0.8, 0);
+  t0 = s.t;
+  go(s, 1, 0, 3, 1, out);
+  within(s.decidedAt - t0, -FREE.commitLead - 0.06, 0.05, "slide into a run");
+  within(s.free.go.t - t0, -FREE.commitLead - 0.06, 0.05, "go");
+  // A hesitation in the run itself doesn't break it.
+  s = set();
+  s.qb.x -= 2;
+  t0 = s.t;
+  go(s, 1, 0, 0.5);
+  stop(s, 0.25);
+  committed(go(s, 1, 0, 3, undefined, out), t0);
+  // Nor does one after a first step taken under pressure.
+  s = set();
+  t0 = s.t;
+  go(s, 1, 0, 0.25);
+  stop(s, 0.25);
+  for (const m of s.free.trail) m.r = { ...m.r, pressure: "muddy", ttc: 0.9 };
+  committed(go(s, 1, 0, 3, undefined, out), t0);
+
   // Toward the edge, back, and out again.
   s = set();
   go(s, 1, 0, 0.5);
@@ -599,7 +786,6 @@ test("a boot steered along its path stays on schedule", () => {
     go(s, side, dy, 3, undefined, (q) => (q.qb.x - q.ballX) * side > 10);
     assert.ok((s.qb.x - s.ballX) * side > 10);
     assert.ok(!s.scramble, `boot ${dy}`);
-    assert.ok(onBootPath(s));
     go(s, side, 0, 2, undefined, out);
     assert.equal(s.scramble.dir, side);
   }
@@ -616,6 +802,15 @@ test("a boot steered along its path stays on schedule", () => {
     assert.equal(q.platform, "moving");
     within((q.qb.x - plain.qb.x) * q.bootSide * dx + (q.qb.y - plain.qb.y) * dy, 0.55, 0.8, "over the roll");
     assert.equal(q.free.gait, "set");
+  }
+  // A step with the boot never takes him past his top speed.
+  for (const [when, pace] of [[0, undefined], [0.6, undefined], [0.9, 0.25], [1.1, undefined], [1.4, 0.4]]) {
+    const q = wait(snap(call), 3, freeReady);
+    wait(q, when);
+    steer(q, q.bootSide, 0, pace);
+    let top = 0;
+    wait(q, 1.2, (w) => ((top = Math.max(top, speed(w))), false));
+    assert.ok(top <= q.qb.attrs.speed + 1e-6, `boot at ${top}`);
   }
   const back = stop(go(rolling(), 0, -1, 0.12));
   assert.ok(back.bootPlanted && speed(back) === 0);
@@ -723,9 +918,6 @@ test("assisted moves work after he has steered", () => {
   go(s, 0, 1, 0.5);
   assert.equal(s.escapeDir, 0);
   assert.ok(s.qb.vy > 6.5, "steering takes over at pace");
-  assert.ok(command(s, { type: "plant" }));
-  wait(s, 0.6);
-  assert.equal(speed(s), 0);
 
   s = tapped();
   assert.ok(command(s, { type: "run" }));
