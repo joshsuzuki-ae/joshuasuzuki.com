@@ -21,6 +21,7 @@ import { createRng } from "../qb/js/sim/rng.js";
 import { situationCard, callCard, progressionCard, wristBlock, snapPlayName as panelSnapPlayName } from "../qb/js/ui/panels.js";
 import { createSnapFlow, snapPlayName, wristbandRows } from "../qb/js/app/snap-flow.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
+import { dailyPlays } from "../qb/js/sim/daily-plays.js";
 import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { RAW_SITUATIONS } from "../qb/js/sim/situations-data.js";
@@ -705,7 +706,7 @@ test("every surface including the wristband takes the play name from what the sn
     const decoys = wb.rows.filter((r) => !r.real);
     assert.equal(decoys.length, 5, `${label}: wristband must have 5 decoys`);
     const allowedDecoys = new Set(
-      PLAYBOOKS[bookId].plays
+      (sc && sc.moment ? dailyPlays(bookId) : PLAYBOOKS[bookId].plays)
         .filter((p) => p.concept !== s.concept)
         .map((p) => fitPlayName(p.name, { formation: s.formation }))
         .filter((n) => n && n !== cardLabel)

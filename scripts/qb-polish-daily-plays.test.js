@@ -57,6 +57,21 @@ for (const book of PLAYBOOK_ORDER) {
       });
     }
   }
+  // And one call for each kill borrowed from the Daily's added plays.
+  const borrowed = new Set();
+  for (const slot of slots) {
+    for (const { concept, formation, kill } of [slot, ...slot.reserves]) {
+      if (dailyPlay(book, kill).own || borrowed.has(`${formation}:${kill}`)) continue;
+      borrowed.add(`${formation}:${kill}`);
+      const play = dailyPlay(book, concept);
+      const n = CALLS.length;
+      const sit = { daily: true, weather: null, ...slot.situation, moment: slot.moment };
+      const dice = createRng(`daily-plays:${book}:${formation}:${kill}`);
+      const drawn = dailyCoverages(tendencies(sit, KNOBS).calls, play, sit);
+      const sc = buildScenario(dice, sit, KNOBS, { package: dailyPackage(book, { concept, formation, kill }), coverage: dice.weighted(drawn), dir: slot.dir, drawn });
+      CALLS.push({ book, play, formation, sc, k: 0, n, where: `${book} ${play.name} from ${formation}, kill ${kill}` });
+    }
+  }
 }
 
 const token = (s, kind) => (s.call.find((t) => t.kind === kind) || {}).text || "";
@@ -75,6 +90,7 @@ function spoken(s, where) {
 
 test("the coach and the huddle relay have clips for every Daily play's call", () => {
   assert.ok(CALLS.length >= 160, `${CALLS.length} calls`);
+  assert.ok(CALLS.some(({ book, sc }) => isAdded(book, sc.kill)), "a borrowed kill is among them");
   for (const book of PLAYBOOK_ORDER) {
     for (const p of dailyPlays(book)) {
       assert.deepEqual(callClipGroups(p.name, has).missing, [], `${book}: ${p.name}`);
