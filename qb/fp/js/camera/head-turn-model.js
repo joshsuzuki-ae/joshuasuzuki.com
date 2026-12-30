@@ -251,7 +251,7 @@ function chooseWay(play, reads, mesh, look, aim) {
   // On a phone, home is where the game is taking the look.
   lean += clamp(aim / (10 * DEG), -1, 1) * 8;
   // Already looking well off to one side, he opens that way.
-  lean += clamp(look / (30 * DEG), -1.5, 1.5) * 8 * smooth(Math.abs(look) / (15 * DEG));
+  lean += clamp(look / (30 * DEG), -1.5, 1.5) * 8 * smooth(Math.abs(look) / (15 * DEG)) + Math.sign(look) * 6 * smooth((Math.abs(look) - 12 * DEG) / (8 * DEG));
   if (Math.abs(lean) < 0.05) return play.boot || play.side || 1;
   return Math.sign(lean);
 }
