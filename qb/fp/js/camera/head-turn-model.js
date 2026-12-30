@@ -281,10 +281,12 @@ export function planTurn(play) {
   const from = T.from;
   let out = T.out;
   let leave = fake + T.hold - (center ? (play.kind === "long" ? 0.08 : 0.03) * tall : 0);
-  // Looking off to one side already, he is given his own view back sooner.
-  const aside = smooth(Math.abs(look) / (35 * DEG));
-  let due = fake + T.back * ease * lerp(1, 0.85, aside);
-  const last = fake + T.done;
+  // Looking off to one side already, he is given his own view back sooner,
+  // with little lingering on the way.
+  const aside = smooth(Math.abs(look) / (20 * DEG));
+  if (center) leave -= 0.1 * aside;
+  let due = fake + T.back * ease * lerp(1, 0.75, aside);
+  const last = fake + lerp(T.done, T.back + 0.05, aside);
   // Start home as the back arrives; once he is by there is nothing to watch.
   if (center && mesh.there && mesh.runs) leave = Math.min(leave, mesh.level - (play.trick ? 0 : 0.12));
   if (!center && play.kind !== "boot") leave = Math.min(leave, 0.65);
@@ -345,7 +347,7 @@ export function planTurn(play) {
   const first = reads.find((r) => off(r) > -8 * DEG) || reads[0] || null;
   const rel = first ? off(first) : 0;
   const want = rel * lerp(0.55, 0.7, tall);
-  const most = Math.min(T.lean * DEG * lerp(0.3, 1, gain) * lerp(1, 0.55, tall) * lerp(1, 0.5, aside), left * 0.3);
+  const most = Math.min(T.lean * DEG * lerp(0.3, 1, gain) * lerp(1, 0.55, tall) * lerp(1, 0.4, aside), left * 0.3);
   const rest = clamp(want, Math.min((quick ? 9 : 12) * DEG * scale * lerp(1, 0.6, tall), most), most);
   const mark = Math.max(rest, Math.min(UNWIND.mark * lerp(1, 0.7, tall) * lerp(1, 0.6, aside), left * 0.35));
 
