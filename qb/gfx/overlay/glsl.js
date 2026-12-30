@@ -45,11 +45,17 @@ void main() {
       S.x = clamp(11.0 * ku / iF.x, 1.0, min(2.0, max(1.0, iB.x / iF.x)));
       S.y = clamp(5.5 * kv / iF.y, 1.0, 2.2);
       S.y = max(S.y, min(2.4, widen(h, kv / uPx, iE.w) * 2.2 / iF.y));
+      // A head fitted to a short leg grows little, and evenly.
+      if (iE.z > 1.5) {
+        S.x = clamp(11.0 * ku / iF.x, 1.0, 1.3);
+        S.y = clamp(S.y, 1.0, 1.5);
+      }
     }
     float side = max(h, iF.y * S.y) + halo;
     // Past a joint only as far as its slanted cut reaches.
     float e0 = iC.x < 50.0 ? side * tan(abs(iC.x)) : iC.x > 150.0 ? h + halo : halo;
     float e1 = iC.y < 50.0 ? side * tan(abs(iC.y)) : iC.y > 150.0 ? h + halo : halo;
+    if (iE.z > 1.5 && iF.x > 0.0) e0 = max(e0, iF.x * S.x - iB.x + halo + 0.1);
     box = vec4(-e0, -side, iB.x + e1, side);
   } else if (kind == 1) {
     vec2 e = iB.xy + iB.z + iC.z + halo;
@@ -196,9 +202,11 @@ void ribbon(vec2 p, int how) {
   bool r0 = vC.x > 150.0, r1 = vC.y > 150.0;
   // A joint: each side keeps its half, and both agree on the width there.
   float reachJ = min(L * 0.5, max(1.0, h * 4.0));
+  // Behind the joint only a fitted head that reaches back is drawn.
+  bool behind = false;
   if (j0) {
     vec2 b = vec2(cos(vC.x), sin(vC.x));
-    if (dot(p, b) < -2e-3) return;
+    if (dot(p, b) < -2e-3) { if (vE.z < 1.5 || vF.x <= 0.0) return; behind = true; }
     h = mix(widen(vB.y, px(vec2(-b.y, b.x)), vE.w), h, smoothstep(0.0, reachJ, p.x));
   }
   if (j1) {
@@ -267,6 +275,7 @@ void ribbon(vec2 p, int how) {
     else col = lighter(col, ch * 0.55);
   }
 
+  if (behind) { core = 0.0; outer = 0.0; d = 1e3; }
   if (head > 0.0) {
     float dh = sdHead(p, L, head, hw) - 0.015;
     float kh = mix(min(ku, kv), max(ku, kv), 0.6);
@@ -285,7 +294,7 @@ void ribbon(vec2 p, int how) {
 
 // Distance to an arc of the circle r, centered on angle mid, clockwise from +v.
 float sdArc(vec2 p, float r, float mid, float halfSw) {
-  float ang = atan(p.x, p.y);
+  float ang = atan(p.x, dot(p, p) > 1e-12 ? p.y : 1.0);
   float rel = mod(ang - mid + PI, TAU) - PI;
   if (abs(rel) <= halfSw) return abs(length(p) - r);
   float e = mid + sign(rel) * halfSw;
@@ -391,11 +400,17 @@ void dial(vec2 p, int how) {
       over(INK, (span(len - rc, -hc - kw, hc + kw, k) - cc) * vG.y * ca);
       over(col, cc * ca);
     }
-    // Four arcs, open on the diagonals, and a mark in the middle. Far off
-    // the gaps close so the ring holds together.
+    // Four arcs, open on the diagonals, and a mark in the middle. Seen at
+    // a slant the gaps still show across the ring; far off they close so
+    // the ring holds together.
     vec2 m = fold(len, ang, 4.0, 0.5);
-    float gaps = smoothstep(8.0, 14.0, vF.z);
-    float da = mix(abs(d), sdFoldArc(m, len, r, 0.58), gaps) - h;
+    float size = sqrt(vF.y * vF.z);
+    float gaps = smoothstep(7.5, 11.5, size) * smoothstep(3.0, 5.5, vF.z);
+    // Smaller marks open wider, so that stroke and keyline leave a gap.
+    float small = 1.0 - smoothstep(8.0, 16.0, vF.z);
+    float thick = min(max(vB.z / r, 0.5 * vE.w / size), 0.3);
+    float sw = mix(0.58, clamp(0.785 - thick - 2.0 / size, 0.36, 0.58), small);
+    float da = mix(abs(d), sdFoldArc(m, len, r, sw), gaps) - h;
     float dc = len - min(max(r * 0.14, 1.1 * uPx * k), r * 0.3);
     strokeD(da, k, col, a);
     if (whole > 0.0) strokeD(dc, k, col, a * whole);
@@ -449,16 +464,25 @@ void beam(vec2 p) {
   float ar = mod(len + st * 0.5, st) - st * 0.5;
   float arc = span(ar, -0.05, 0.05, kr) * inside(side, k) * holds(st * 0.25, kr) * step(st * 0.5, len);
   float v = (body * mid * 1.15 + edge * 1.9 + arc * 0.7) * fall * a;
-  if (uLook.x > 0.5) over(INK, v * 1.1);
-  else shine(vD.rgb, v);
+  if (uLook.x > 0.5) {
+    // On snow a tinted fan with drawn edges, unlike a cast shadow.
+    float ws = max(0.06, 0.9 * uPx * k);
+    float rim = span(side, -ws, ws, k) * (1.0 - smoothstep(0.5, 0.95, along));
+    float wa = max(0.06, 0.7 * uPx * kr);
+    float rung = span(ar, -wa, wa, kr) * inside(side, k) * holds(st * 0.25, kr) * step(st * 0.5, len);
+    float hold = pow(1.0 - along, 0.9) * smoothstep(0.3, 1.8, len);
+    over(vec3(0.05, 0.68, 0.9), body * mid * fall * a * 1.2);
+    over(vec3(0.0, 0.46, 0.72), (rim * 3.0 + rung * 2.0) * hold * a);
+  } else shine(vD.rgb, v);
 }
 
 // ---- Ground gained.
-void band(vec2 p) {
+void band(vec2 p, int how) {
   float L = vB.x, ku = px(vec2(1.0, 0.0)), kv = px(vec2(0.0, 1.0));
   float c = span(p.x, 0.0, L, ku) * span(p.y, -vB.y, vB.y, kv);
   float t = sat(p.x / L);
   float a = mix(vB.z, vB.w, t);
+  if (how == 1) { over(vD.rgb, c * a); paintW = c * a; return; }
   // Gathers under the end line and around the spot.
   float back = max(L - p.x, 0.0);
   a += 0.16 * exp(-back / 1.6);
@@ -516,7 +540,7 @@ void main() {
   if (kind == 0) ribbon(vP, how);
   else if (kind == 1) dial(vP, how);
   else if (kind == 2) beam(vP);
-  else band(vP);
+  else band(vP, how);
   if (max(acc.a, max(acc.r, max(acc.g, acc.b))) < 0.004) discard;
 
   ivec2 size = textureSize(tDepth, 0), top = size - 1;
@@ -527,7 +551,8 @@ void main() {
 
   // How far inside the vision cone this is.
   float sight = 1.0;
-  if (uVis.w > 0.5 && (vE.z > 0.5 || uKey.x > 0.0)) {
+  bool fog = mod(vE.z, 2.0) > 0.5;
+  if (uVis.w > 0.5 && (fog || uKey.x > 0.0)) {
     vec2 d = vW - uVis.xy;
     float feel = 1.0 - smoothstep(4.5, 6.5, length(d));
     float t = abs(atan(d.y, d.x) - uVis.z);
@@ -563,7 +588,7 @@ void main() {
   }
 
   // The field's lines grey out with the turf outside the vision cone.
-  if (vE.z > 0.5 && uVis.w > 0.5) {
+  if (fog && uVis.w > 0.5) {
     float al = max(acc.a, max(acc.r, max(acc.g, acc.b)));
     vec3 l = toLin(acc.rgb / max(al, 1e-4)), g = vec3(dot(l, vec3(0.299, 0.587, 0.114)));
     acc.rgb = toSrgb(mix(mix(mix(l, g, uVisCone.z), uVisTint, uVisCone.w), l, sight)) * al;

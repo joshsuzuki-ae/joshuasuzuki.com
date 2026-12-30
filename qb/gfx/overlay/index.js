@@ -34,7 +34,11 @@ import { STRIDE, createShapes } from "./shapes.js";
 import { createStyler, drawLines, moodOf } from "./style.js";
 
 const stylers = new WeakMap();
-const calm = () => typeof matchMedia === "function" && !!matchMedia("(prefers-reduced-motion: reduce)").matches;
+let motion = null;
+const calm = () => {
+  if (!motion && typeof matchMedia === "function") motion = matchMedia("(prefers-reduced-motion: reduce)");
+  return !!(motion && motion.matches);
+};
 
 // Lays down one frame: the field's lines, then the art over them.
 export function layDown(shapes, frame, core = null, look = null, turn = null) {
@@ -42,7 +46,8 @@ export function layDown(shapes, frame, core = null, look = null, turn = null) {
   const F = readFrame(frame, look);
   drawLines(shapes, linesFor(frame), F.snow);
   let art = stylers.get(shapes);
-  if (!art) stylers.set(shapes, (art = createStyler(shapes, { calm: calm() })));
+  const still = calm();
+  if (!art || art.calm !== still) stylers.set(shapes, (art = createStyler(shapes, { calm: still })));
   art.begin(F);
   drawArt(art, F, { spot: drawnSpots(core), turn, cut: F.cut || !!(core && core.cut) });
   art.end();
