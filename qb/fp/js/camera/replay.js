@@ -372,8 +372,7 @@ export function connectReplay(game) {
     const cut = fresh || angle !== shown || view.snapped;
     // A scrub or another angle ends the glide on the cut that hands the
     // players back to the tape (carry-on.js). Pausing the replay stops
-    // them where they are, and the camera still finishes its move so the
-    // paused picture is fully framed.
+    // them and the camera where they are.
     if (glide && (cut || cast || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && !(lp.hold > 0)) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
@@ -418,7 +417,7 @@ export function connectReplay(game) {
         glide = glideIn(before.cam, pose, play.px(play.subject, play.last), play.py(play.subject, play.last), { before, play, shape: want });
         if (glide) Object.assign(glide.from, { fx: before.fx, fy: before.fy });
       }
-      if (glide && !glideOn(glide, pose, lp, dt, fresh)) glide = null;
+      if (glide && !glideOn(glide, pose, lp, dt, fresh, want.aspect)) glide = null;
       extra.hideNearPost = false;
       extra.lens = undefined;
       if (angle === "all22") {
