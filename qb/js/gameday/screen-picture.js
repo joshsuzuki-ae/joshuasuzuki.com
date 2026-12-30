@@ -129,16 +129,27 @@ export function drawFlag(art, s, scale = 1) {
 }
 
 // How long the live view stays on a called-back play (fp/js/view.js
-// postPlayTiming). The flag's banner comes with the grade, so the cut
-// waits long enough to read it.
+// postPlayTiming). A little longer than a tackle's, so the flag's banner
+// and the penalty's yards can be read.
 export const FLAG_TIMING = Object.freeze({ whistle: 0.5, replay: 1.6 });
 export const FLAG_READ = 1.1; // seconds the banner stays up at least
 
 // Called as the whistle blows on a post-play hold `pp`: the cut waits for
-// the banner, even with a body in the way.
+// a banner that comes only with the grade, even with a body in the way.
 export function holdForFlag(pp, r) {
   if (!calledBack(r) || pp.elapsed >= pp.replayAt) return false;
   pp.holdForBanner = true;
   pp.replayAt = Math.max(pp.replayAt, pp.elapsed + FLAG_READ);
   return true;
+}
+
+// The stretch of turf a replay's film camera keeps in view for a called-back
+// play: the penalty's yards behind the line, which yardage.js marks once the
+// play is over. After a long run the camera stays with the runner.
+export const MARK_REACH = 22; // yards from the runner back to the new spot
+export function penaltyMark(s, { x, y, t, who }) {
+  const cost = s.result.yards;
+  if (!calledBack(s.result) || !(cost < 0)) return null;
+  const from = clamp(s.los, 0, 100), to = clamp(s.los + cost, 0, 100);
+  return y - to <= MARK_REACH ? { from, to, x, t, who, back: true } : null;
 }

@@ -13,6 +13,8 @@ import * as v from "../qb/fp/js/view.js";
 import { readPlay } from "../qb/fp/js/camera/replay-tape.js";
 import { bakeFilm } from "../qb/fp/js/camera/replay-film.js";
 import { bakeHelmet } from "../qb/fp/js/camera/replay-helmet.js";
+import { earlyBanner, bannerOf, bannerPlan, bannerHold } from "../qb/fp/js/hud/live-banner-words.js";
+import { yardageState } from "../qb/fp/js/yardage.js";
 import { holdOf } from "../qb/fp/js/camera/watch-follow.js";
 import { markHold } from "../qb/fp/js/camera/hold-mark.js";
 import { createAftermath } from "../qb/fp/js/motion/aftermath.js";
@@ -167,6 +169,15 @@ test("the live cameras follow the runner and wait for the flag's banner", () => 
   assert.equal(v.postPlayTiming(SCORE.s), P.FLAG_TIMING);
   assert.equal(v.postPlayTiming(CLEAN.s), v.POST_PLAY_TIMING.completeTackle);
   assert.equal(v.postPlayTiming({ result: { kind: "delay" } }), v.POST_PLAY_TIMING.instant);
+  // Long enough for the flag's banner and the penalty's yards to be read.
+  const { whistle, replay } = v.postPlayTiming(s);
+  assert.ok(replay > v.POST_PLAY_TIMING.completeTackle.replay);
+  const said = earlyBanner(s);
+  assert.equal(bannerOf(said).kind, "flag");
+  assert.equal(bannerHold(said, replay), replay);
+  assert.equal(bannerPlan(bannerOf(said), replay - whistle), "show", "also when it waits for the whistle");
+  const yd = yardageState(s);
+  assert.deepEqual([yd.yards, yd.tag, yd.final], [s.result.yards, "PENALTY", true]);
   const pp = { elapsed: 0.9, replayAt: 1.6 };
   assert.equal(P.holdForFlag(pp, CLEAN.s.result), false);
   assert.deepEqual(pp, { elapsed: 0.9, replayAt: 1.6 });
@@ -200,15 +211,15 @@ test("the live cameras follow the runner and wait for the flag's banner", () => 
   try { assert.deepEqual(cam(watch(GAIN, s.result)[1]), cam(watch(GAIN, stood(s))[1])); } finally { s.carrier = carrier; }
 });
 
-test("replays follow the catch and leave the yardage mark off", () => {
+test("replays follow the catch and frame only the penalty's yards", () => {
   for (const { s, frames, play } of [GAIN, SCORE]) {
     const r = s.result;
     assert.equal(play.kind, "complete");
     assert.ok(play.caught);
     assert.equal(play.all[play.subject].id, r.catcher);
-    assert.equal(play.mark, null);
     const plain = withResult(s, stood(s), (q) => readPlay(q, frames));
-    assert.ok(plain.mark);
+    assert.ok(plain.mark && !plain.mark.back);
+    if (play.mark) assert.equal(play.mark.to, yardageState(s).mark.toY);
     for (const k of ["subject", "other", "tackler", "carrier", "arrive", "end"]) assert.equal(play[k], plain[k], k);
     for (const bake of [bakeFilm, bakeHelmet]) {
       const c = bake(play, SHAPES[0]);
@@ -223,6 +234,15 @@ test("replays follow the catch and leave the yardage mark off", () => {
     assert.equal(cast.hero, r.catcher);
     assert.equal(cast.won, null);
   }
+  // After a short gain the film camera holds the penalty's mark above the card.
+  const { s, play } = find([[7, 0.8], [26, 0.8], [7, 1.2], [35, 0.8], [4, 1.2], [9, 1.2], [0, 0.8], [1, 0.8], [3, 0.8]], (r) => accepted(r) && r.calledBack.yards - r.yards < P.MARK_REACH - 3);
+  assert.deepEqual([play.mark.from, play.mark.to, play.mark.back], [s.los, s.los + s.result.yards, true]);
+  for (const shape of [{ ...SHAPES[0], under: 0.38 }, SHAPES[2]]) {
+    const c = bakeFilm(play, shape).at(play.len), q = play.at(play.subject, play.end);
+    assert.ok(inside(c, shape, play.mark.x, play.mark.to, 0, 0.03), "the mark is in view");
+    assert.ok(inside(c, shape, q.x, q.y, 1, 0.05), "and so is the runner");
+  }
+  assert.equal(P.penaltyMark(s, { x: 20, y: s.los + 40, t: 3, who: 1 }), null, "a long run keeps the camera on the runner");
   const d = build(GAIN);
   assert.equal(d.tail, TAIL);
   assert.equal(d.after().fallers.size, 2);
