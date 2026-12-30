@@ -38,37 +38,35 @@ export const FREE = {
   center: 0.35,
   afterFake: 0, // added to the end of a play fake
   afterMesh: 0, // added to the end of an RPO mesh
+  pullFrom: 0.25, // steering held in an RPO's mesh from here pulls the ball
   // A step during the drop shifts the drop and lets it finish. He breaks
-  // out of it once his effort passes `rideBreak` or he has shifted it
+  // out of it once his effort reaches `rideBreak` or he has shifted it
   // `rideMax` yards.
-  rideBreak: 0.4,
-  rideMax: 1.8,
+  rideBreak: 0.5,
+  rideMax: 1.5,
   // Speeds, as shares of attrs.speed (8.0).
-  pace: 0.94, // behind the line, ball up
+  pace: 0.93, // behind the line, ball up
   run: 1, // as a runner: tucked or across the line
   step: 0.42, // a pocket step, and the lightest push
-  side: 0.97, // share of top speed sideways
-  back: 0.8, // and straight back
-  runBack: 0.9, // straight back as a runner
+  side: 0.95, // share of top speed sideways
+  back: 0.78, // and straight back
   // Building from a step to a run.
   dwell: 0.15, // seconds a held key stays a step
-  build: 0.36, // seconds to build from there to full effort
-  stickDwell: 0, // the same for input that names its pace (a stick)
-  stickBuild: 0.2,
-  outBuild: 0.12, // off schedule or as a runner, with no dwell
-  minHold: 0.14, // a shorter tap is carried on to this
+  build: 0.25, // seconds to build from there to full effort
+  stickBuild: 0, // seconds a stick (input that names its pace) takes
+  outBuild: 0.1, // off schedule or as a runner, with no dwell
+  minHold: 0.12, // a shorter tap is carried on to this
   grace: 0.15, // a gap this short keeps a run's effort
   drain: 4, // effort shown lost per second after letting go
   // The body.
   push: 3.0, // yd/s of his first step
   accel: 14, // yd/s per second
-  taper: 0.35, // share of accel lost by top speed
   brake: 22,
-  stepBrake: 22, // letting go at a step's pace
+  stepBrake: 24, // letting go at a step's pace
   ease: 12, // slowing to a lighter push
   cut: 28, // yd/s per second shed in a cut or a reversal
-  turn: 8.5, // rad/s his heading comes round in a cut
-  keep90: 0.8, // share of speed kept through a right-angle cut
+  turn: 8, // rad/s his heading comes round in a cut
+  keep90: 0.78, // share of speed kept through a right-angle cut
   keep180: 0.4, // and driven out of a reversal with
   // Gait.
   runFrom: 4.6, // yd/s from which he is running
@@ -93,11 +91,13 @@ export const FREE = {
   // Facing.
   twist: 0.9, // most radians his body turns off his eyes
   faceRate: 7, // rad/s
-  // The line. A stick push of `guardPace` or less, or input shallower than
-  // `guardCos` (its downfield share), slides along `guardAt` yards behind it.
+  // The line. Input shallower than `guardCos` (its downfield share, 30
+  // degrees up from sideways) or a stick push of `guardPace` or less slides
+  // along `guardAt` yards behind it. A queued throw holds him `holdAt` past it.
+  guardCos: 0.5,
   guardPace: 0.25,
-  guardCos: 0.35,
   guardAt: 0.6,
+  holdAt: 0.2,
   climb: 0.5, // share of attrs.speed in an assisted climb
 };
 
@@ -126,6 +126,13 @@ export function freeReady(state) {
   if (d.option) return !!state.optionKeep;
   if (d.rpo && !state.qbPulled && state.t < d.mesh) return false;
   return !state.blind && state.t >= freeFrom(state);
+}
+
+// Whether steering now pulls the ball from an RPO's mesh.
+export function freePulls(state) {
+  if (!freeOn(state) || state.phase !== "live" || !state.ball || state.ball.state !== "held") return false;
+  const d = state.drop || {};
+  return !!d.rpo && !d.run && !state.qbPulled && state.t >= FREE.pullFrom && state.t < d.mesh;
 }
 
 const legsOf = (qb) => qb.attrs.speed * (qb.fatigue ?? 1);
@@ -237,6 +244,9 @@ function readInput(mv) {
   return { ux: mv.x / l, uy: mv.y / l, pace: named ? clamp(mv.pace, 0, 1) : 1, named };
 }
 
+// Once a boot is rolling, a step against the roll or back ends it.
+const leavesBoot = (state, k) => !!state.drop.boot && state.qbSet && (k.ux * state.bootSide < -0.3 || k.uy < -0.5);
+
 // One tick of a step laid over the drop. `mv` is the input or null.
 // Returns false when he breaks out of the drop instead.
 export function freeRide(state, mv, dt) {
@@ -258,18 +268,20 @@ export function freeRide(state, mv, dt) {
   }
   if (on) {
     const e = buildUp(state, f, hypot(own.vx, own.vy), dt);
-    if (mv && (e > FREE.rideBreak || hypot(r.ox, r.oy) > FREE.rideMax)) {
+    if (mv && (e >= FREE.rideBreak || hypot(r.ox, r.oy) > FREE.rideMax || leavesBoot(state, k))) {
       f.held -= dt;
       k.tap -= dt;
       k.clock -= dt;
       return false;
     }
     f.effort = e;
-    f.top = legs * lerp(FREE.step, FREE.pace, e);
+    f.top = legs * lerp(FREE.step, FREE.pace, e) * lerp(1, wayShare(k.uy, false), e);
     drive(own, k, k.ux, k.uy, f.top, legs, dt);
+    trackGo(state, f, k.ux, k.uy);
   } else {
     letGo(f, dt);
     slow(own, FREE.stepBrake, dt);
+    if (f.go && k.gap > FREE.commitGap) f.go = null;
   }
   r.vx = own.vx;
   r.vy = own.vy;
@@ -353,7 +365,7 @@ export function freeBreak(state, mv, dt) {
 // ------------------------------------------------------------ the body
 
 function wayShare(uy, runner) {
-  if (runner) return uy >= 0 ? 1 : lerp(1, FREE.runBack, -uy);
+  if (runner) return 1;
   return uy >= 0 ? lerp(FREE.side, 1, uy) : lerp(FREE.side, FREE.back, -uy);
 }
 
@@ -399,8 +411,13 @@ function buildUp(state, f, sp, dt) {
   k.coast = false;
   k.gap = 0;
   k.clock += dt;
-  const dwell = quick ? 0 : k.named ? FREE.stickDwell : FREE.dwell;
-  const build = quick ? FREE.outBuild : k.named ? FREE.stickBuild : FREE.build;
+  // As a runner any push is a full run.
+  if (isRunner(state)) {
+    k.built = 1;
+    return 1;
+  }
+  const dwell = quick || k.named ? 0 : FREE.dwell;
+  const build = k.named ? FREE.stickBuild : quick ? FREE.outBuild : FREE.build;
   if (k.clock > dwell + 1e-9 || k.built > 0) k.built = build > 0 ? Math.min(1, k.built + dt / build) : 1;
   return Math.min(k.pace, k.built);
 }
@@ -431,7 +448,7 @@ function brush(state, k, weight, dt) {
 function drive(qb, k, ux, uy, want, legs, dt) {
   const sp = hypot(qb.vx, qb.vy);
   if (want < 1e-6) return slow(qb, FREE.brake, dt);
-  const gain = FREE.accel * (1 - FREE.taper * clamp(sp / legs, 0, 1)) * dt;
+  const gain = FREE.accel * dt;
   if (sp < 1) {
     const p = Math.min(want, Math.max(FREE.push, sp + gain));
     qb.vx = ux * p;
@@ -511,11 +528,9 @@ function capAt(state, limit, dt) {
   if (qb.vy * dt > room) qb.vy = room / dt;
 }
 
-// A throw waiting to come out keeps him behind the line. Only the step that
-// would cross is held, so a throw let go on the way in (free-scramble-throw.js)
-// still sees him coming.
+// A throw waiting to come out keeps him behind the line. Sideways he goes on.
 function holdLine(state, dt) {
-  if (state.throwQueue) capAt(state, LINE - 0.01, dt);
+  if (state.throwQueue) capAt(state, FREE.holdAt, dt);
 }
 
 // Ease the downfield part of his pace away before `limit`.
@@ -543,7 +558,7 @@ function trackGo(state, f, ux, uy) {
   const n = hypot(gx, gy) || 1;
   k.gx = gx / n;
   k.gy = gy / n;
-  if (!state.scramble && state.t - k.goAt >= 0.1 - 1e-6 && state.t - f.go.t > 0.3) {
+  if (!state.scramble && !f.ride && state.t - k.goAt >= 0.1 - 1e-6 && state.t - f.go.t > 0.3) {
     k.goAt = state.t;
     const c = freeCommit(state, k.gx, k.gy);
     if (c.t > f.go.t + 0.2 && c.t < state.t - 0.1) f.go = c;
@@ -573,8 +588,8 @@ function stride(state, f, dt) {
   // A pocket step is the same pace every way.
   f.top = legs * share * lerp(1, wayShare(k.uy, runner), e);
   const want = f.top * brush(state, k, e, dt);
-  // A light or very shallow push of a stick slides along behind the line.
-  const guard = !runner && k.named && k.uy > 0 && (k.uy < FREE.guardCos || k.pace <= FREE.guardPace);
+  // A shallow angle or a light push slides along behind the line.
+  const guard = !runner && k.uy > 0 && (k.uy < FREE.guardCos || k.pace <= FREE.guardPace);
   if (guard) {
     const room = Math.max(0, state.los - FREE.guardAt - qb.y);
     const most = Math.sqrt(2 * FREE.brake * 0.7 * room);
@@ -586,7 +601,7 @@ function stride(state, f, dt) {
       else drive(qb, k, wx / w, wy / w, w, legs, dt);
     } else drive(qb, k, k.ux, k.uy, want, legs, dt);
     easeTo(state, -FREE.guardAt, dt);
-    capAt(state, LINE - 0.1, dt);
+    capAt(state, FREE.holdAt, dt);
   } else drive(qb, k, k.ux, k.uy, want, legs, dt);
   holdLine(state, dt);
   trackGo(state, f, k.ux, k.uy);
@@ -621,6 +636,7 @@ export function freeAssist(state, mv, dt) {
     f.top = legs * (mv.hitch ? 0.33 : FREE.climb);
   }
   drive(qb, k, ux, uy, f.top, legs, dt);
+  holdLine(state, dt);
 }
 
 export function freeBrake(state, dt) {
@@ -645,8 +661,8 @@ export function freeBrake(state, dt) {
     slow(qb, sp <= legsOf(qb) * FREE.step + 0.05 ? FREE.stepBrake : FREE.brake, dt);
     // Letting go never carries him over the line.
     if (!isRunner(state) && state.phase === "live") {
-      easeTo(state, LINE - 0.15, dt);
-      capAt(state, LINE - 0.1, dt);
+      easeTo(state, FREE.holdAt - 0.05, dt);
+      capAt(state, FREE.holdAt, dt);
     }
   }
   holdLine(state, dt);
