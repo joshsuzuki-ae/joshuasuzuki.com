@@ -3680,6 +3680,8 @@ function settleNow(asking = false) {
 
 // Out of the game and back to the start menu. A Daily's finished snaps are kept.
 function quitGame() {
+  // (A game given up while the next one builds has no snap left to settle.)
+  if (!app.state) Object.assign(app, { replay: null, loopReplay: null, runFilm: null, afterFilm: null, postPlay: null });
   settleNow();
   if (app.game && app.game.mode === "daily") {
     if (app.game.over) clearDailyResume(prefs, dateKey);
