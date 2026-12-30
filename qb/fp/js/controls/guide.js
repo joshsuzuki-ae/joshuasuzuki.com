@@ -51,6 +51,14 @@ export function createGuide(ctx) {
   let tipUp = false;
   const back = createBackGuard();
   const isHeld = () => !!(ctx.held && ctx.held());
+  let backAt = null;
+  const backTime = (dt = 0) => {
+    if (!ctx.clock || !ctx.clock.now) return dt;
+    const t = ctx.clock.now();
+    const gone = backAt === null ? 0 : (t - backAt) / 1000;
+    backAt = t;
+    return gone;
+  };
   if (win && win.MutationObserver && ctx.overlay && !ctx.bench) {
     new win.MutationObserver(() => seatReplay(ctx.overlay)).observe(ctx.overlay, { childList: true, subtree: true });
   }
@@ -101,6 +109,7 @@ export function createGuide(ctx) {
     win.addEventListener("keydown", (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || typing(ev.target)) return;
       if (ev.code === "Backspace" || ev.key === "Backspace") {
+        back.tick(false, backTime());
         if (!back.press(isHeld())) return;
         if (!ev.repeat && (steps.running || tipUp) && ctx.app.state && !(ctx.held && ctx.held())) {
           ev.preventDefault();
@@ -165,7 +174,7 @@ export function createGuide(ctx) {
 
   function tick(dt) {
     if (broken) return;
-    back.tick(isHeld(), dt);
+    back.tick(isHeld(), backTime(dt));
     const more = tipsOn();
     if (!more) {
       if (steps.idle) return;
