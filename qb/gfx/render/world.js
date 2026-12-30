@@ -12,6 +12,7 @@ import { recordedFall } from "./fall.js";
 import { readBody, progressed, loadProgress } from "./progress.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
+import { createLink, prepareStadium } from "../stadium/link.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
 import { crewSpots, crewDown } from "../sideline/layout.js";
@@ -108,6 +109,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   const grade = (b) => {
     const L = LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
+    b.link?.quality(level);
     if (b.extra && b.extra.quality) b.extra.quality(level, L);
     hooks.graded(b, level, L);
   };
@@ -155,6 +157,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     progressed();
     if (!alive()) return null;
     const lit = { ...assets, sky };
+    await prepareStadium(t, lit, aniso);
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
     stages.at("build");
@@ -254,6 +257,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       if (!alive()) throw new Error("cancelled");
       b.clear = createClearance(b.sideline.obstacles());
       b.follow = createFollower(spot, crewOf);
+      b.link = createLink(b, { calm: !cheerCrowd });
       overlay ||= createOverlay({ renderer });
       built = b;
       grade(b);
@@ -303,7 +307,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     if (c.moved) b.sideline.setSnap(c.spot);
     if (c.moved || c.board) b.stadium.setSnap(c.spot);
     if (c.moved || c.fresh) b.turf.clearWear();
-    if (c.crew) { b.bake(); b.clear = createClearance(b.sideline.obstacles()); }
+    if (c.crew) { if (!b.sideline.ownShade) b.bake(); b.clear = createClearance(b.sideline.obstacles()); }
   }
 
   const v = new THREE.Vector3();
@@ -400,6 +404,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       const want = crowdCheer({ cheer: frame.cheer || 0, won, road: !!b.theme.road, cheers: cheerCrowd });
       F.cheer = F.cheerAt === null || frame.cut ? want : F.cheer + (want - F.cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - F.cheerAt)) * 2));
       F.cheerAt = now;
+      b.link.frame(frame, camera, { now, cheer: F.cheer, core, height: pipe.target.height });
       b.crowd.update(now, F.cheer);
       b.sideline.hideNearPost(!!frame.hideNearPost);
       b.sideline.update(now, camera);
