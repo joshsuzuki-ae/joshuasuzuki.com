@@ -523,6 +523,7 @@ test("the menus word a snap as the result bar does, also after a resume", async 
   const { reasonOf } = await load("fp/js/hud/result-model.js");
   const a = snap(1.2, "complete", 13), b = snap(-0.5, "incomplete", 0), c = snap(-1.5, "sack", -7);
   a.firstDown = true;
+  a.scenario = { down: 3, togo: 12, los: 30 };
   a.grade.why = "The right read.";
   b.result.why = "thrown away";
   b.grade.label = "Throwaway";
@@ -538,6 +539,8 @@ test("the menus word a snap as the result bar does, also after a resume", async 
   const again = daily();
   assert.equal(applyDailyResume(again, JSON.parse(JSON.stringify(snapshotDaily(g, DAY)))), true);
   assert.deepEqual(said(again), said(g));
+  assert.equal(again.snaps[0].told.down, "3rd & 12");
+  assert.equal(snapRow({ ...a, told: {} }).outcome, said(g)[0][0], "a damaged record falls back");
   assert.equal(snapRow({ result: { kind: "int", yards: 0, pick6: true }, grade: { play: -2, label: "Pick" } }).outcome, "Pick six");
   assert.equal(snapRow({ result: {}, grade: {} }).outcome, "");
 });
@@ -555,6 +558,8 @@ test("the pause menu agrees with the score bug and the card in play", async () =
   assert.equal(at({ us: us + 8 }).need, "Two scores");
   assert.equal(at({ us: us + 14 }).need, "Touchdown to tie");
   assert.equal(at({ us: us + 22 }).need, "Run out the clock");
+  assert.equal(at({ clock: 0, over: { kind: "clock" } }).need, "", "nothing is needed after the final whistle");
+  assert.equal(at({ clock: 100, over: { kind: "int" } }).need, "Three scores");
   assert.equal(at({ clock: 100 }, {}, 2).clock, "1:38");
   assert.equal(at({ clock: 100, untimedDown: true }, {}, 2).clock, "1:40");
 });

@@ -121,15 +121,19 @@ export function snapWords(x, s = null) {
 
 // Keeps those words on a snap just recorded, for the menus and a resumed Daily.
 export function tellSnap(x, s) {
-  if (x && x.grade && !x.told) x.told = snapWords(x, s);
+  if (!x || !x.grade || x.told) return;
+  const sc = x.scenario;
+  const down = sc && !sc.isTwoPt && [sc.down, sc.togo, sc.los].every(Number.isFinite) ? downWords(sc.down, sc.togo, sc.los) : "";
+  x.told = { ...snapWords(x, s), ...(down ? { down } : {}) };
 }
 
 export function snapRow(x, i = 0) {
   const g = x.grade || {};
   const { tier: t, text, label } = gradeOf(g);
-  const told = x.told || snapWords(x);
+  const kept = !!x.told && typeof x.told.outcome === "string" && typeof x.told.reason === "string";
+  const told = kept ? x.told : snapWords(x);
   // (A snap saved before these words were kept has no reason to give.)
-  const why = x.told || g.why || (g.notes && g.notes[0]) ? told.reason : "";
+  const why = kept || g.why || (g.notes && g.notes[0]) ? told.reason : "";
   return { n: i + 1, tier: t, grade: text, play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome: told.outcome, label, why };
 }
 
@@ -358,6 +362,9 @@ export function gameState(g, theme, dateKey, elapsed = null) {
     const timed = Number.isFinite(elapsed) && !trying && !ser.untimedDown;
     const moved = Number.isFinite(ser.us) && Number.isFinite(ser.them) && (trying || ser.us !== sit.start.us || ser.them !== sit.start.them);
     const los = trying ? 98 : live ? ser.los : null;
+    // (Over the replay of the last snap the game has yet to be called.)
+    const last = sg.endQuarter || 4;
+    const decided = !!sg.over || (!!sg.series && !!ser.over && !trying && (ser.quarter > last || (ser.quarter === last && ser.clock <= 0) || !!(sit.goal && sit.goal.singleDrive)));
     const us = side(sit.offense, ser.us ?? 0);
     const them = side(sit.defense, ser.them ?? 0);
     return {
@@ -366,7 +373,7 @@ export function gameState(g, theme, dateKey, elapsed = null) {
       kind: "situation",
       over: card ? card.event : g.situation.game,
       title: card ? card.name : g.situation.title,
-      need: sg.over ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
+      need: decided ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
       us,
       them,
       clock: clockText(timed ? Math.max(0, (ser.clock ?? 0) - elapsed) : ser.clock ?? 0),

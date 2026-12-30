@@ -237,7 +237,7 @@ function snapRows(list, { most = Infinity, open = 0, next = false, raw = [] } = 
   const rows = list.slice(-most).map((x) => {
     const r = raw[x.n - 1] || {};
     const sc = r.scenario;
-    const where = sc && !sc.isTwoPt && num(sc.down) !== null && num(sc.los) !== null && num(sc.togo) !== null ? downWords(sc.down, sc.togo, sc.los) : "";
+    const where = sc && !sc.isTwoPt && num(sc.down) !== null && num(sc.los) !== null && num(sc.togo) !== null ? downWords(sc.down, sc.togo, sc.los) : (r.told && typeof r.told.down === "string" && r.told.down) || "";
     const sub = [where, x.coverage ? `vs ${x.coverage}` : ""].filter(Boolean).join(" · ");
     return h(
       "li",
@@ -322,8 +322,8 @@ function dailyNow(g, x) {
     h(
       "div",
       { class: "pz-status", "data-tone": g.tone },
-      h("div", { class: "pz-head-words" }, over(g.over, "qm-over-hot"), last ? h("h2", { class: "qm-title pz-title-next" }, h("span", { text: "Next: " }), `snap ${g.snap} of ${g.total}`) : h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
-      h("div", { class: "pz-score" }, gradeFigure(g.grade ?? "–", g.grade === null ? "Not graded" : g.band, g.tone, "Day grade"), ceilingMeter(x.ceil, false))
+      h("div", { class: "pz-head-words" }, x.kept ? h("div", { class: "pz-kicker" }, over(g.over, "qm-over-hot"), chip("Replay")) : over(g.over, "qm-over-hot"), last ? h("h2", { class: "qm-title pz-title-next" }, h("span", { text: "Next: " }), `snap ${g.snap} of ${g.total}`) : h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
+      h("div", { class: "pz-score" }, gradeFigure(g.grade ?? "–", g.grade === null ? "Not graded" : g.band, g.tone, x.kept ? "Replay grade" : "Day grade"), ceilingMeter(x.ceil, false))
     ),
     stats(g.stats),
     h("div", { class: side ? "pz-cols pz-cols-play" : "pz-cols" }, side, h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapRows(g.snaps, { raw: x.raw, open: side ? Math.min(open, Math.max(1, 4 - g.played)) : 0, next: last ? "Up next" : true }))),

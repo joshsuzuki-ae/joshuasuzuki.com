@@ -370,7 +370,7 @@
   .qm .qm-pause[data-game="situation"][data-pz="play"] .qm-title { font-size: 26px; }
   .qm .qm-pause[data-game="situation"][data-pz="play"] .qm-title-long { font-size: 22px; }
   .qm .qm-pause .pz-status .pz-head-words { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .qm .qm-pause .pz-status .pz-head-words .qm-over { grid-column: 1 / -1; }
+  .qm .qm-pause .pz-status .pz-head-words > :is(.qm-over, .pz-kicker) { grid-column: 1 / -1; }
   .qm .qm-pause .pz-title-next { font-size: 24px; }
   .qm .qm-pause .pz-status .qm-pips { gap: 4px; }
   .qm .qm-pause .pz-status .qm-pips i { width: 24px; }
