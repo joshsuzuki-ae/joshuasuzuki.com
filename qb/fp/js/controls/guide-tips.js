@@ -15,6 +15,10 @@
 //                      (Without `free`, one tip a snap and a quiet snap between.)
 //                      busy     may show with a drawer or menu open
 //                      free     doesn't count against the one tip a snap
+//                      half     only the first part: counts as half seen,
+//                               also when acknowledged, so the rest follows
+//                      again    may come back once in play on the same snap
+//                               after a glimpse or a half showing before it
 //   keep(tip, o, t)    each frame it is up: undefined keeps it, null ends it,
 //                      or fresh copy replaces it (a check holds 1.3 s, then ends)
 //   watch(o, t)        every frame, shown or not, to remember what happened
@@ -97,6 +101,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
   let rest = 0;
   let lastAt = -9;
   const here = new Set();
+  const again = new Set(); // tips that may come back in play on this snap
   const full = (pack, id) => `${pack}:${id}`;
   const wanted = (pack, id) => !only || only === pack || only === id || only === full(pack, id);
 
@@ -133,7 +138,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
     if (!cur || cur.counted) return;
     cur.counted = true;
     const k = full(cur.pack.name, cur.tip.id);
-    if ((mem.seen[k] || 0) < DONE) mem.seen[k] = (mem.seen[k] || 0) + 1;
+    if ((mem.seen[k] || 0) < DONE) mem.seen[k] = (mem.seen[k] || 0) + (cur.tip.half ? 0.5 : 1);
     if (!cur.tip.free) {
       spent = true;
       lastAt = mem.snaps;
@@ -142,6 +147,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
   };
   const end = () => {
     if (!cur) return;
+    if (cur.tip.again && cur.part === "pre" && (!cur.counted || cur.tip.half)) again.add(full(cur.pack.name, cur.tip.id));
     cur = null;
     rest = TIP_TUNING.rest;
   };
@@ -180,6 +186,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
         spent = false;
         rest = 0;
         here.clear();
+        again.clear();
         mem.snaps += 1;
         save();
       }
@@ -219,7 +226,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
         const tip = ask(p, "offer", o);
         if (!fits(tip, o) || !wanted(p.name, tip.id)) continue;
         const k = full(p.name, tip.id);
-        if (here.has(k)) continue;
+        if (here.has(k) && !(partOf(o) === "live" && again.has(k))) continue;
         if (core && !tip.over) continue;
         if (!only) {
           if ((mem.seen[k] || 0) >= (tip.times || 1)) continue;
@@ -230,6 +237,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
       }
       if (!best) return null;
       here.add(full(best.pack.name, best.tip.id));
+      again.delete(full(best.pack.name, best.tip.id));
       cur = { ...best, copy: best.tip.copy, age: 0, counted: false, part: partOf(o), touch: o.device === "touch" };
       return out();
     },
@@ -240,10 +248,14 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
     // The tip on screen is waved off for good.
     dismiss() {
       if (!cur) return false;
-      mem.seen[full(cur.pack.name, cur.tip.id)] = DONE;
+      const k = full(cur.pack.name, cur.tip.id);
+      const half = !!cur.tip.half;
+      if (half) count();
+      else mem.seen[k] = DONE;
       spent = true;
       save();
       end();
+      if (!half) again.delete(k);
       return true;
     },
     off() {
@@ -257,6 +269,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
       spent = false;
       lastAt = -9;
       here.clear();
+      again.clear();
       save();
     },
   };
