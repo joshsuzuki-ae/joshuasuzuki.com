@@ -351,9 +351,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       }
       else if (I.stance && !I.eyes && I.speed < 0.5) {
         if (!m.warm) m.anim.reseed(m.seed);
-        const a = m.anim, inp = m.inp, t = pace !== null && m.pace ? pace.warm(m, dt, I.x, I.y, I.face) : dt;
+        const a = m.anim, inp = m.inp;
         inp.x = I.x - (m.carry ? m.carry[0] : 0); inp.y = I.y - (m.carry ? m.carry[1] : 0); inp.vx = 0; inp.vy = 0; inp.face = I.face; inp.match = null; inp.sink = 0; inp.route = null; inp.flags = I.stance === "three" || I.stance === "two" ? FLAG.STANCE_LOW : FLAG.STANCE_WR;
-        a.scale = m.frame.k; if (t >= 0) a.update(inp, t);
+        a.scale = m.frame.k; a.update(inp, dt);
         m.dressed = false;
         m.warm = true;
       } else if (m.anim.started) { m.anim.reseed(m.seed); m.warm = m.dressed = false; }
@@ -380,7 +380,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (!(wL > 0 && wL < 1)) m.knees[0] = m.knees[1] = null;
     if (!(wA > 0 && wA < 1)) m.elbow = null;
     // Hands closing on the ball keep up with it.
-    if (soft && !I.eyes && !veiled) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt);
+    if (soft && !I.eyes && !veiled) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt, pace !== null && !!m.pace && m.pace.long);
     if (m.qb) applyQb(m.qb, m, F, dt);
     else if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
     if (m.reach && m.reach.w > 0) applyReach(m.reach, m, dt);
@@ -646,6 +646,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     const back = !!F.ctx && F.ctx.replay && !shown && !d.tape && d.play.phase === "dead" && f.contactReplay === undefined && f.fallers === undefined;
     F.play = d.play; F.ctx = d.ctx; F.holder = d.holder; F.dt = dt; F.cut = d.cut; F.scale = scale; F.ballK = ballK;
     F.frame = f; F.tape = d.tape; F.rewound = d.rewound; F.shift = d.shift; F.items = d.list; F.eye = old ? old.eye : null; F.lens = cam; F.windup = f.windup || null; F.contact = slot;
+    if (pace !== null) pace.unshow();
     if (hooks.frame.length) over.call("frame", F, dt, d.cut);
     if (pace !== null) pace.framed();
     list = [];
@@ -681,6 +682,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     }
     holder = null;
     if (hooks.all.length) over.call("all", list, F, dt);
+    if (pace !== null) pace.show(list);
     if (f.handover) (handover ||= createHandover())(list, F, dt);
     const from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
@@ -707,6 +709,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     // How often each player is posed (pace.js); null poses all of them.
     get pace() { return pace; },
     set pace(p) {
+      if (pace) pace.unshow();
       pace = p || null; driver.setPace(pace);
       if (pace) { pace.bind({ F, step, tick: () => tick }); view.get = need; view.peek = peek; }
       else { view.get = peek; delete view.peek; for (const m of men.values()) m.pace = null; }
