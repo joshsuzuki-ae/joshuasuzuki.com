@@ -101,8 +101,10 @@ function toSeg(p, a, b) {
 
 // Plays one snap. curve: null for no turn, "own" for the tree's model, or
 // a createModel. tell: false turns the camera but withholds frame.headTurn.
-// act: { at, kind: "throw" | "move" | "run" }. all: pose every player.
-export function run(M, name, { curve = null, tell = true, act = null, until = 2.2, aspect = 16 / 9, all = false, layers = all ? true : ["eyes"], look = null, each = null, extra = null } = {}) {
+// act: { at, kind: "throw" | "move" | "run", to: "rb" to throw to the back }. all: pose every player.
+// dt: seconds a frame, or a function of the frame number. hides: leave out
+// backs near the camera once the ball is thrown, as main.js does.
+export function run(M, name, { curve = null, tell = true, act = null, until = 2.2, aspect = 16 / 9, all = false, layers = all ? true : ["eyes"], look = null, each = null, extra = null, level = "full", dt: step = DT, hides = false } = {}) {
   const { engine, view: V, turn: T, sk } = M;
   const s = makeSnap(M, name), id = s.qb.id;
   const core = M.core.createCore({ clips: M.clips, theme: M.theme, builds: M.builds, layers });
@@ -123,31 +125,33 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     if (s.phase === "presnap") {
       if (n++ % 20 === 3) engine.command(s, { type: n > 300 ? "snap" : "hut" });
     } else if (act && !done) {
-      const target = s.reads[0].id;
+      const target = act.to === "rb" ? s.byRole.rb.id : s.reads[0].id;
       if (act.kind === "throw" && s.t >= act.at - 0.1) windup = { id: target, lob: false };
       if (s.t >= act.at) {
         if (act.kind === "throw") { done = true; windup = undefined; ok = engine.command(s, { type: "throw", id: target, throwType: "bullet" }); }
-        else if (act.kind === "run") { done = true; ok = engine.command(s, { type: "run", decidedAt: s.t }); }
+        else if (act.kind === "run") ok = done = !!engine.command(s, { type: "run", decidedAt: s.t });
         else ok = engine.command(s, { type: "move", x: act.x ?? 1, y: act.y ?? 0, sprint: true, manual: true }) || ok;
       }
     }
-    engine.step(s, DT);
+    const dt = s.phase === "presnap" ? DT : typeof step === "function" ? step(i) : step;
+    engine.step(s, dt);
     // Only the last moments before the snap are drawn.
     if (s.phase === "presnap" && n < 3) continue;
-    now += DT;
+    now += dt;
     const pre = s.phase === "presnap", t = pre ? 0 : s.t;
     if (look) ctx.look.yaw = look(t);
     Object.assign(ctx, { eye, head, qbX: s.qb.x, qbY: s.qb.y, holding: !!windup });
     ctx.ball = [s.ball.x ?? s.qb.x, s.ball.y ?? s.qb.y, s.ball.z ?? 1.5];
-    V.updateView(view, s, ctx, DT);
+    V.updateView(view, s, ctx, dt);
     V.cameraOf(view, now, cam, aspect);
-    if (host) { T.stepTurn(host, view, s, { ...ctx, turn: "full" }, DT, first); T.turnOn(host, view, cam); }
+    if (host) { T.stepTurn(host, view, s, { ...ctx, turn: level }, dt, first); T.turnOn(host, view, cam); }
     const told = host && tell ? T.turnTold(host) : undefined;
     hidden = isUnder && (pre ? cam.y < s.qb.y - 0.15 : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (hidden ? 0.05 : 0.25) && (hidden || t < 0.1));
     const cp = Math.cos(cam.pitch), fwd = [Math.cos(cam.yaw) * cp, Math.sin(cam.yaw) * cp, Math.sin(cam.pitch)];
     const lens = { x: cam.x, y: cam.y, z: cam.z, fwd, fov: cam.fov, aspect };
     core.look(lens);
-    const hide = hidden ? new Set([...others, id]) : others.length ? new Set(others) : undefined;
+    const gone = hides && (s.phase === "air" || s.phase === "yac") ? s.offense.filter((p) => backs.includes(p.id) && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3).map((p) => p.id) : [];
+    const hide = hidden ? new Set([...others, id]) : others.length || gone.length ? new Set([...others, ...gone]) : undefined;
     const f = { state: s, theme: M.theme, now, lead: 0, cut: first, eyes: id, eyesUp: view.over, steadyEye: true, handBob: 1, headTurn: told, windup, hide, ...(extra ? extra(s) : null) };
     const d = core.update(f);
     if (core.layerErrors.length) throw core.layerErrors[0].err;
@@ -172,7 +176,7 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
       if (e) {
         if (first) off = null;
         else if (frames.wasHidden) off = [cam.x - e[0], cam.y - e[1], cam.z - e[2]];
-        else if (off) { for (let k = 0; k < 3; k++) off[k] *= Math.exp(-DT * 10); if (Math.hypot(...off) < 1e-3) off = null; }
+        else if (off) { for (let k = 0; k < 3; k++) off[k] *= Math.exp(-dt * 10); if (Math.hypot(...off) < 1e-3) off = null; }
         eye = off ? [e[0] + off[0], e[1] + off[1], e[2] + off[2]] : e;
       } else { eye = null; off = null; }
       head = me ? me.look.slice() : null;
@@ -182,7 +186,7 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     if (pre) continue;
     const see = (p) => M.seen.inView(seenFrom, p);
     const body = shown.men.find((m) => m.id === id) || null, info = shown.info.get(id) || null;
-    const q = { t, phase: s.phase, held: s.phase === "live" && s.ball.state === "held", hidden, standin: !!o, w: o ? o.w : 1,
+    const q = { t, dt, phase: s.phase, held: s.phase === "live" && s.ball.state === "held", hidden, standin: !!o, w: o ? o.w : 1,
       turn: told ? { ...told } : null, yaw: cam.yaw - view.yaw, cam: { ...cam }, view: [view.x, view.y, view.z, view.yaw, view.pitch],
       eye: raw, look: me ? me.look.slice() : null, stage: ball ? ball.stage : "", at: ball ? ball.at.slice() : null, v: ball ? see(ball.at) : null,
       nose: ball ? ball.pose.nose.slice() : null, away: ball ? dist(ball.at, at) : 9, hands: [], arm: 9, top: -9, layer: body ? body.layer : "", near: 9, nearWho: "", back: null, gap: 0 };
@@ -209,15 +213,15 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     frames.push(q);
     if (each) each(q, { s, d, shown, f, core, seenFrom });
   }
-  return { s, frames, ok, isUnder, fake: s.drop.fake || 0, snap: isUnder ? M.under.TAKE.hit : M.old.snapDuration(s), aspect };
+  return { s, id, frames, ok, isUnder, fake: s.drop.fake || 0, snap: isUnder ? M.under.TAKE.hit : M.old.snapDuration(s), aspect };
 }
 
 // Summary numbers of one run.
 export function measure(r) {
   const F = r.frames, A = r.aspect;
-  const out = { step: 0, stepAt: 0, jerk: 0, jerkAt: 0, seen: 0, low: 9, wide: 0, arm: 9, top: -9, gap: 0, near: 9, nearWho: "", ballNear: 9, lost: 0, spin: 0 };
+  const out = { step: 0, stepAt: 0, jerk: 0, jerkAt: 0, seen: 0, low: 9, wide: 0, arm: 9, top: -9, gap: 0, near: 9, nearWho: "", ballNear: 9, lost: 0 };
   let held = 0, seen = 0;
-  const inHand = (q) => q && q.v && q.stage.startsWith("hold") && q.t >= r.snap - 1e-6;
+  const inHand = (q) => q && q.v && q.stage === `hold:${r.id}` && q.t >= r.snap - 1e-6;
   F.forEach((q, i) => {
     if (q.near < out.near) { out.near = q.near; out.nearWho = q.nearWho; }
     if (q.at && (q.stage === "snap" || q.stage === "fly" || q.stage === "wind")) out.ballNear = Math.min(out.ballNear, q.away);
@@ -230,10 +234,11 @@ export function measure(r) {
     out.arm = Math.min(out.arm, q.arm); out.top = Math.max(out.top, q.top); out.gap = Math.max(out.gap, q.gap);
     const a = F[i - 1], b = F[i - 2];
     if (inHand(a)) {
-      const dx = q.v[0] - a.v[0], dy = q.v[1] - a.v[1], st = Math.hypot(dx, dy);
+      // Per sixtieth of a second.
+      const g = DT / (q.dt || DT), dx = (q.v[0] - a.v[0]) * g, dy = (q.v[1] - a.v[1]) * g, st = Math.hypot(dx, dy);
       if (st > out.step) { out.step = st; out.stepAt = q.t; }
       if (inHand(b)) {
-        const j = Math.hypot(dx - (a.v[0] - b.v[0]), dy - (a.v[1] - b.v[1]));
+        const h = DT / (a.dt || DT), j = Math.hypot(dx - (a.v[0] - b.v[0]) * h, dy - (a.v[1] - b.v[1]) * h);
         if (j > out.jerk) { out.jerk = j; out.jerkAt = q.t; }
       }
     }

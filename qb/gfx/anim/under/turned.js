@@ -37,11 +37,12 @@ export function createTurnedFake(F, hit, pull) {
       T = F ? track.step(f, s, dt) : null;
       if (!T) return;
       if (!P) { P = planOf(F, hit); come = S.el <= P.go ? 1 : 0; }
-      come = Math.min(1, come + dt / 0.2);
+      come = Math.min(1, come + dt / 0.35);
       if (S.seen) S.face += T.d;
       const why = broken(s, f.windup, free);
       if (why) cutTrack(T, why);
-      keep = keepOffer(O, T, dt, 0.22);
+      // Once the real hands are taking over, their blend carries it home.
+      keep = keepOffer(O, T, dt, S.hurried && S.back >= 0 ? 0.6 : 0.22);
       if (!O.set || (!T.cut && S.el < P.home)) aimOffer(O, T, s, d.list, at[0], at[1], yaw, dt);
       trail = trailOf(O, T, dt, 0.03);
       clock = T.cut ? T.cutAt : S.el;

@@ -94,7 +94,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       return it;
     };
     const list = [], ghostList = [];
-    for (const p of s.offense) if (!hide || !hide.has(p.id)) list.push(item(p, theme.offense));
+    for (const p of s.offense) if (!hide || !hide.has(p.id) || lanes.keeps(p, frame, lens)) list.push(item(p, theme.offense));
     for (const p of s.defense) {
       if (hide && hide.has(p.id)) continue;
       if (vis && seen(vis.v, p.x, p.y) < 0.2) {

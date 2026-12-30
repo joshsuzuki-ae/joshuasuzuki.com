@@ -10,7 +10,7 @@ import { createTrack, backOf } from "../anim/turn/track.js";
 
 // Yards from the camera to a back's middle as he passes, the furthest he
 // is moved, and yards a second out and back.
-export const TURN_ROOM = Object.freeze({ free: 1.95, block: 1.7, gun: 1.6, most: 1.25, gunMost: 0.65, beside: 0.8, ahead: 3.6, past: 3.0, out: 4.5, back: 2.6, hurry: 6, grip: 36 });
+export const TURN_ROOM = Object.freeze({ free: 1.95, block: 1.7, gun: 1.6, most: 1.25, gunMost: 0.65, beside: 0.8, ahead: 3.6, past: 3.0, out: 4.5, back: 2.6, hurry: 6, grip: 36, shown: 1.4 });
 const BUSY = new Set(["carry", "catch", "down", "mesh", "ride", "flip"]);
 
 // How far aside a back `l` toward his side and `a` upfield of the camera
@@ -38,9 +38,20 @@ const bends = (s, p) => p.side === "O" && (p.pos === "RB" || p.pos === "FB") && 
 export function withTurnRoom(lanes, sideFor, under) {
   const track = createTrack(), held = new Map(), off = [0, 0];
   let of = null, fresh = true;
-  const drop = () => { held.clear(); off[0] = off[1] = 0; fresh = true; };
+  let tick = 0, pass = null;
+  const drop = () => { held.clear(); off[0] = off[1] = 0; fresh = true; pass = null; };
   return {
-    reset() { lanes.reset(); track.reset(); drop(); },
+    reset() { lanes.reset(); track.reset(); drop(); of = null; },
+    // Whether a back the game hides for being near the camera once the
+    // ball is thrown stays in the picture, drawn clear of it.
+    keeps(p, f, lens) {
+      const L = of && held.get(p.id);
+      if (!L || L.gone || !lens || f.replay || f.tape || f.coach || f.huddle || f.cut || !f.state || f.state.offense !== of.of) return false;
+      if (f.state.phase !== "air" && f.state.phase !== "yac") return false;
+      if (f.hide.has(of.qb) || p.id === f.state.carrier) return false;
+      const o = lanes.get(p.id), x = p.x + (o ? o[0] : 0) + L.nx * L.off;
+      return Math.hypot(p.x - lens.x, p.y - lens.y) < 1.6 && Math.hypot(x - lens.x, p.y - lens.y) >= TURN_ROOM.shown;
+    },
     get(id) {
       const a = lanes.get(id), L = held.get(id);
       return L && L.off > 0 ? [(a ? a[0] : 0) + L.nx * L.off, a ? a[1] : 0] : a;
@@ -48,11 +59,19 @@ export function withTurnRoom(lanes, sideFor, under) {
     update(list, s, o) {
       const T = track.step(o.frame, s, o.dt);
       if (!T) { lanes.update(list, s, o); if (of) { drop(); of = null; } return; }
+      if (of !== T) { drop(); of = T; T.qb = s.qb.id; }
+      tick++;
       // The back goes by on the side the turn was told, also when the
-      // rushers that decided it are out of sight.
+      // rushers that decided it are out of sight. One already well over
+      // on the other side stays there.
       const rb = backOf(s);
-      lanes.update(list, s, rb && T.side ? { ...o, pass: { id: rb.id, nx: -T.side } } : o);
-      if (of !== T) { drop(); of = T; }
+      if (rb && T.side && !pass) pass = { id: rb.id, nx: -T.side };
+      if (pass && pass.nx === -T.side && !lanes.get(rb.id)) {
+        const dx = rb.x - s.qb.x, dy = rb.y - s.qb.y, vy = (rb.vy || 0) - (s.qb.vy || 0);
+        const meet = dx + ((rb.vx || 0) - (s.qb.vx || 0)) * (vy > 1 && dy < 0 ? Math.min(0.6, -dy / vy) : 0);
+        if (dx * pass.nx < -0.5 && meet * pass.nx < -1) pass.nx = -pass.nx;
+      }
+      lanes.update(list, s, pass ? { ...o, pass } : o);
       const R = TURN_ROOM, q = s.qb, k = 1 + ((o.scale || 1) - 1) * 0.6, lead = o.lead || 0, t = s.t + lead, dt = clamp(o.dt || 0, 0, 0.1);
       const qx = aheadX(q, lead), qy = aheadY(q, lead);
       let lx = o.lens ? o.lens.x - qx : 0, ly = o.lens ? o.lens.y - qy : 0;
@@ -61,6 +80,7 @@ export function withTurnRoom(lanes, sideFor, under) {
       off[0] += (lx - off[0]) * e; off[1] += (ly - off[1]) * e;
       const cx = qx + off[0], cy = qy + off[1];
       const b = s.ball || {}, ti = s.throwInfo, thrown = !!ti && !!ti.targetId && b.T > 0 && s.phase !== "live";
+      const asked = s.phase === "live" ? (s.throwQueue && s.throwQueue.id) || (o.frame.windup && o.frame.windup.id) || null : null;
       const runs = !!s.qbRunner || !!s.scramble, deep = !under(s);
       const until = Math.max((s.drop.setTime || 1.5) + 0.3, T.fake + 1.2);
       const on = runs || s.phase === "yac" || s.phase === "dead" ? 0 : smooth(0, 0.2, t) * (1 - smooth(until, until + 0.6, t));
@@ -71,10 +91,13 @@ export function withTurnRoom(lanes, sideFor, under) {
         const dx = (it.x - cx) / k, a = (it.y - cy) / k, had = it.lane ? it.lane[0] : 0;
         if (!L) {
           if (on <= 0 || Math.abs(dx) > 8 || Math.abs(a) > 9) continue;
-          const told = rb && p.id === rb.id && T.side ? -T.side : 0;
+          const told = pass && p.id === pass.id ? pass.nx : 0;
           const nx = Math.abs(had) > 1e-3 ? Math.sign(had) : told || (Math.abs(it.x - qx) > 0.5 ? Math.sign(it.x - qx) : sideFor(s, p, list));
-          held.set(p.id, (L = { nx, off: 0, v: 0, took: false, told }));
+          held.set(p.id, (L = { nx, off: 0, v: 0, took: false, told, tick, gone: false }));
         }
+        // Back in the picture after being hidden, he starts on his line.
+        if (L.tick < tick - 1) { L.off = L.v = 0; L.gone = true; }
+        L.tick = tick;
         const rvx = ((p.vx || 0) - (q.vx || 0)) / k, rvy = ((p.vy || 0) - (q.vy || 0)) / k;
         if (!L.took) {
           // Goes with the lane he is already in, or the way he is headed.
@@ -86,9 +109,9 @@ export function withTurnRoom(lanes, sideFor, under) {
         }
         const pose = it.pose || {}, blocks = !!p.block;
         const busy = s.carrier === p.id || BUSY.has(pose.kind) || !!pose.engaged || (blocks && !!p.block.engaged) || !!pose.beaten || !!it.v;
-        const aimed = thrown && ti.targetId === p.id;
-        let w = busy ? 0 : on;
-        if (aimed) w *= 1 - smooth(0, Math.max(0.1, Math.min(0.5, b.T * 0.6)), t - ti.t);
+        const aimed = thrown && ti.targetId === p.id, next = asked === p.id;
+        let w = busy || next || L.gone ? 0 : on;
+        if (aimed) w *= 1 - smooth(0, Math.max(0.08, Math.min(0.4, b.T * 0.4)), t - ti.t);
         const room = deep ? R.gun : blocks ? R.block : R.free;
         const closing = a < 0 ? Math.max(0, rvy) : 0;
         const soon = a < 0 ? Math.min(0, a + Math.min(1.6, closing * 0.18)) : a;
@@ -101,10 +124,11 @@ export function withTurnRoom(lanes, sideFor, under) {
           if (man) want *= lerp(1, smooth(1.2, 4.5, Math.hypot(man.x - (it.x - had), man.y - it.y) / k), smooth(0, 1.2, a));
         }
         if (a > R.beside && !(deep && a < 1.2)) want = Math.min(want, L.off);
-        const hurry = busy || aimed || runs;
+        const hurry = busy || aimed || next || runs;
+        const home = aimed ? Math.max(R.hurry * k, (2 * L.off) / Math.max(0.06, ti.t + b.T - t)) : R.hurry * k;
         if (dt > 0) {
           if (want > L.off) follow(L, want, (deep ? 3 : R.out) * k, (deep ? 24 : R.grip) * k, dt);
-          else follow(L, want, (hurry ? R.hurry : blocks ? 3.6 : R.back) * k, (hurry ? 60 : blocks ? 24 : 14) * k, dt);
+          else follow(L, want, hurry ? home : (blocks ? 3.6 : R.back) * k, (aimed ? 120 : hurry ? 60 : blocks ? 24 : 14) * k, dt);
         }
         if (L.off < 1e-4 && want <= 0) L.off = L.v = 0;
         if (L.off > 0) L.took = true;

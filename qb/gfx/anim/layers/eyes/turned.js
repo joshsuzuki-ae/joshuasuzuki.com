@@ -21,7 +21,7 @@ const turnV = (v, q) => { const r = qv(q, v); v[0] = r[0]; v[1] = r[1]; v[2] = r
 // Moves a keyed hold out toward the back. `aim` -1 left .. 1 right.
 export function offerSpot(aim, feed) {
   const a = Math.abs(aim);
-  return [(aim < 0 ? 0.5 : 0.62) * aim, 0.04 + 0.05 * feed - 0.03 * a, 0.1 + 0.08 * feed - 0.06 * a];
+  return [(aim < 0 ? 0.5 : 0.78) * aim, 0.04 + 0.05 * feed - 0.03 * a, 0.1 + 0.08 * feed - 0.06 * a];
 }
 export function offerPose(o, aim, feed) {
   const q = qa(UP, -0.28 * aim);

@@ -82,7 +82,7 @@ export const offerAt = (P, t) => smooth(P.go, P.go + P.reach, t) * (1 - smooth(P
 // The spot the ball is offered to, from the camera at (x, y). It lies on
 // the side of him the turn says the back goes by on (`T.side`), and keeps
 // pace with the back up and down the field. `list` holds the drawn players.
-export const MESH_OUT = 1.2, MESH_FAR = 1.6;
+export const MESH_OUT = 1.2, MESH_FAR = 1.6, MESH_AHEAD = 2.2;
 export function meshSpot(T, s, list, x, y) {
   const rb = backOf(s), q = s.qb;
   let it = null;
@@ -98,6 +98,8 @@ export function meshSpot(T, s, list, x, y) {
   // +1 in yaw is -x on the field.
   const nx = -T.side;
   if (nx) dx = nx * clamp(dx * nx, MESH_OUT, MESH_FAR);
+  // Gone on upfield, he is still offered the ball where he went by.
+  dy = Math.min(dy, MESH_AHEAD);
   return [q.x + dx - x, q.y + dy - y];
 }
 
