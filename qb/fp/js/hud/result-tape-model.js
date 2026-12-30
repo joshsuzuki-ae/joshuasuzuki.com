@@ -3,7 +3,7 @@ import { COVERAGES } from "../../../js/sim/defense.js";
 import { num, cap, stop, sec, sentences, clean, manOf, resultOf, isThrow } from "./result-words.js";
 import { blurbFor, rushOf } from "./result-breakdown-model.js";
 import { outcomeOf, reasonOf } from "./result-model.js";
-import { coverWords, shorten, eyesWords, glance } from "./tape-words.js";
+import { coverWords, shorten, eyesWords, glance, reasonWords } from "./tape-words.js";
 
 const CLOSING = { sack: "Sack", scramble: "Whistle" };
 const MARK = { sack: ["#ff5a4f", "sack"], scramble: ["#ffffff", "QB"] };
@@ -52,10 +52,10 @@ export function tapeCaption(beat, s, entry, eyes = null) {
   } else if (title === "Catch point" && entry) {
     head = headOf(outcomeOf(s, entry));
     const r = resultOf(s, entry);
-    text = isThrow(s, r) && r.kind === "complete" ? shorten(reasonOf(s, entry).text) : shorten(text);
+    text = isThrow(s, r) && r.kind === "complete" ? reasonWords(reasonOf(s, entry)) : shorten(text);
     // A bare "Dropped." or "Broken up." says less than the reason does.
     if (!text || /^(?:Dropped|Broken up|Tipped|Contested|Off target|Incomplete)\.$/.test(text)) {
-      const why = shorten(reasonOf(s, entry).text);
+      const why = reasonWords(reasonOf(s, entry));
       text = text && why && !/^Dropped/.test(text) ? `${text} ${why}` : why || text;
     }
     text = glance(text);
@@ -63,7 +63,7 @@ export function tapeCaption(beat, s, entry, eyes = null) {
     head = headOf(outcomeOf(s, entry));
     const why = reasonOf(s, entry);
     aside = why.id === "sack-even" ? why.tag : "";
-    text = glance(shorten(why.text));
+    text = reasonWords(why);
   } else if (title === "Pre-snap") {
     const m = /^They showed ([\w-]+)(, but it was a disguise)?\. (.*)$/.exec(text);
     if (m) {

@@ -15,7 +15,7 @@ const DT = 1 / 60;
 let kit;
 async function setup() {
   if (kit) return kit;
-  const [M, W, snaps, tape, def, flowMod, evMod] = await Promise.all([
+  const [M, W, snaps, tape, def, flowMod, evMod, R] = await Promise.all([
     load("qb/fp/js/hud/result-tape-model.js"),
     load("qb/fp/js/hud/tape-words.js"),
     load("scripts/qb-sim/hud-snaps.mjs"),
@@ -23,8 +23,9 @@ async function setup() {
     load("qb/js/sim/defense.js"),
     load("qb/js/app/snap-flow.js"),
     load("qb/js/app/game-events.js"),
+    load("qb/fp/js/hud/result-model.js"),
   ]);
-  kit = { M, W, snaps, tape, def, flowMod, evMod, played: snaps.playedSnaps(300).filter((p) => def.COVERAGES[p.state.coverageKey]) };
+  kit = { M, W, snaps, tape, def, flowMod, evMod, R, played: snaps.playedSnaps(300).filter((p) => def.COVERAGES[p.state.coverageKey]) };
   return kit;
 }
 
@@ -198,4 +199,82 @@ test("the strip's styles outweigh the shared ones and keep touch targets at 44 p
   const js = read("qb/fp/js/hud/result-tape-view.js");
   for (const hook of ["rs-t-deck", "rs-t-cam", "rs-t-stop", "Next moment", "Previous moment", "all22Range"]) assert.ok(js.includes(hook), hook);
   assert.ok(!/offsetWidth|getBoundingClientRect/.test(js));
+});
+
+// The caption that carries the grade's reason, or null where none does.
+function gradedCaption({ state, entry }) {
+  const kind = entry.result.kind;
+  const beat = kind === "complete" ? { t: 3, title: "Catch point", text: "" } : kit.M.closingBeat([{ t: 0.4 }], state, entry);
+  return beat ? kit.M.tapeCaption(beat, state, entry).text : null;
+}
+
+test("a caption keeps the part of the reason that explains the grade", async () => {
+  const { W, R, played } = await setup();
+  const kept = [
+    [/Won it back with your legs/, /won it back with your legs/i],
+    [/Still made a play with your legs/, /made a play anyway/i],
+    [/Your pre-snap call beat the look/, /your call beat the look/i],
+    [/(\S+) was the open man/, (m) => new RegExp(`\\b${m[1]} was (?:the )?open`)],
+    [/Then a (sound|right) read/, (m) => new RegExp(`Then a ${m[1]} read`)],
+    [/^Your pre-snap call beat the look\. (Right read|Sound read)/, (m) => new RegExp(m[1])],
+  ];
+  let n = 0;
+  for (const p of played) {
+    const t = gradedCaption(p);
+    if (t === null) continue;
+    n++;
+    sound(t, "reason");
+    assert.ok(t.length <= W.TAPE_ROOM + 12 && (t.match(/: /g) || []).length <= 1, t);
+    const { full } = R.reasonOf(p.state, p.entry);
+    for (const [from, to] of kept) {
+      const m = from.exec(full);
+      if (m) assert.match(t, typeof to === "function" ? to(m) : to, full);
+    }
+  }
+  assert.ok(n > 100, `${n} graded captions`);
+});
+
+test("late-clock, scramble and two-part reasons keep their point", async () => {
+  const { W, M, played } = await setup();
+  const of = (kind, td = false) => played.find((p) => p.entry.result.kind === kind && !!p.entry.result.td === td && (kind !== "complete" || p.entry.result.yards > 3));
+  const say = (p, play, why) => {
+    const t = gradedCaption({ state: p.state, entry: { ...p.entry, grade: { ...p.entry.grade, play, why } } });
+    sound(t, why);
+    assert.ok(t.length <= W.TAPE_ROOM && (t.match(/: /g) || []).length <= 1, `"${why}" -> "${t}"`);
+    return t;
+  };
+  const done = of("complete");
+  const scored = of("complete", true);
+  const run = of("scramble");
+  const cases = [
+    [done, -1, "Tackled in bounds short of the goal with no timeouts and 0:16 left: no time for another snap. X keeps the clock alive.", /^Tackled in bounds.*: no time for another snap\.$/],
+    [done, -1, "Tackled in bounds short of the goal with 0:12 left: no time for another snap.", /^Tackled in bounds.*: no time for another snap\.$/],
+    [done, -1, "In bounds short of the goal with no timeouts and 0:12 left: no time for another snap.", /in bounds.*: no time for another snap\.$/],
+    [scored, -1, "In bounds short of the goal with no timeouts and 0:12 left: no time for another snap.", /usually ends in bounds.*: no time for another snap\.$/],
+    [done, 0, "Underneath, on time. Tackled in bounds with 0:08 left and no timeouts: the clock runs out.", /^Tackled in bounds.*: the clock runs out\.$/],
+    [done, -0.5, "In bounds burns clock you don't have with 0:30 left and no timeouts. X was the clock-smart read.", /in bounds.*burns clock you can't spare\.$/],
+    [scored, -0.5, "In bounds burns clock you don't have with 0:30 left and no timeouts.", /usually ends in bounds.*burning clock you can't spare\.$/],
+    [done, -0.5, "Sideline throw protecting a lead stops the clock (85%). X in bounds was the right read.", /^With a lead, .*stops the clock 85% of the time\.$/],
+    [run, 0, "Held it: RB was the answer at 1.20 s. Made a play with his legs: the first down.", /^Held too long.*RB.*[Ww]on it back with your legs\.$/],
+    [run, 0, "Held it: RB was the best of what was left at 1.20 s. Made a play with his legs: the first down.", /^Held too long.*RB.*[Ww]on it back with your legs\.$/],
+    [run, 0, "No good answer after the audible, with max protect on: a scramble is the expected play.", /^No good answer after the audible, so a scramble was right\.$/],
+    [run, 0, "No good answer after the busted call and the audible, with max protect on: a scramble is the expected play.", /^No good answer, so a scramble was right\.$/],
+    [run, 0, "No good answer after the audible, with max protect on: made a play with his legs: the first down.", /^No good answer.*: made a play with your legs\.$/],
+    [done, -0.5, "Thrown to RB before he was on time (from 2.50 s). X was the open man then.", /^Too early to RB.*\. X was (?:the )?open/],
+    [done, 1, "Through the sticks in the air: 15 yards, on time. Into a 1.2-yard window. And the call at the line beat the look.", /^.+ on time.*\. Your call beat the look\.$/],
+    [done, 0.5, "Through the sticks in the air: 15 yards, on time. And the call at the line beat the look.", /^Your call beat the look\. .+ on time/],
+    [done, 0, "Held it: X was the answer at 0.90 s. Through the sticks in the air: 8 yards, on the move.", /^Held too long.*X.*\. Then a /],
+  ];
+  for (const [p, play, why, want] of cases) assert.match(say(p, play, why), want, why);
+  const early = M.tapeCaption({ t: 1, title: "Release", text: "Ball out at 1.20 s to X. Right read, a beat early: it was there too." }, done.state, done.entry);
+  assert.equal(early.text, "Right read, open a beat early too.");
+});
+
+test("on short screens the yardage readout sits over the strip's own height", () => {
+  const css = read("qb/fp/hud-live-banner.css");
+  const rule = /\.fp-stage:has\(\.tape-caption:not\(\[hidden\]\)\) \.fp-yardage\.hud-yd \{([^}]*)\}/.exec(css);
+  assert.ok(rule);
+  assert.match(rule[1], /bottom: calc\(.*var\(--rs-tape-h/);
+  assert.ok(!rule[1].includes("--fp-bot"), "independent of the result bar");
+  assert.match(read("qb/fp/js/hud/result-tape-view.js"), /setProperty\("--rs-tape-h"/);
 });
