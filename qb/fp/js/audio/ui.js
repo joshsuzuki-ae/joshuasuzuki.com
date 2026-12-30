@@ -150,6 +150,120 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
   return { api, inner };
 }
 
+const SLOP = 8; // px a finger travels before it has chosen a direction
+
+// A finger on a slider may mean to scroll the sheet. The browser moves the
+// slider on contact, so under a finger the value is taken here: once the
+// finger has gone sideways, or when it lifts where it landed.
+export function touchGuard(input, set, restore) {
+  let g = null; // { x, y, id, drag, scroll }
+  let after = 0; // the browser may still report the touch just ended
+  const min = Number(input.min) || 0;
+  const max = input.max === undefined || input.max === "" ? 100 : Number(input.max);
+  const valueAt = (x) => {
+    const r = input.getBoundingClientRect();
+    const edge = 8;
+    const k = clamp01((x - r.left - edge) / Math.max(1, r.width - 2 * edge));
+    const step = Number(input.step) || 1;
+    return Number((min + Math.round((k * (max - min)) / step) * step).toFixed(6));
+  };
+  const end = () => {
+    g = null;
+    clearTimeout(after);
+    after = setTimeout(() => (after = 0), 400);
+    restore();
+  };
+  const calm = () => {
+    clearTimeout(after);
+    after = 0;
+  };
+  const on = {
+    pointerdown(ev) {
+      calm();
+      g = ev.pointerType === "touch" && !input.disabled ? { x: ev.clientX, y: ev.clientY, id: ev.pointerId, drag: false, scroll: false } : null;
+    },
+    pointermove(ev) {
+      if (!g || ev.pointerId !== g.id || g.scroll) return;
+      if (!g.drag) {
+        const dx = Math.abs(ev.clientX - g.x);
+        const dy = Math.abs(ev.clientY - g.y);
+        if (Math.max(dx, dy) < SLOP) return;
+        if (dy >= dx) {
+          g.scroll = true;
+          return restore();
+        }
+        g.drag = true;
+      }
+      const v = valueAt(ev.clientX);
+      if (v !== g.v) set((g.v = v));
+    },
+    pointerup(ev) {
+      if (!g || ev.pointerId !== g.id) return;
+      if (!g.scroll && !g.drag) set(valueAt(g.x));
+      end();
+    },
+    pointercancel(ev) {
+      if (g && ev.pointerId === g.id) end();
+    },
+    keydown: calm,
+  };
+  for (const k in on) input.addEventListener(k, on[k]);
+  return {
+    on,
+    // Whether a native input event is the touch's and already dealt with.
+    holds() {
+      if (!g && !after) return false;
+      restore();
+      return true;
+    },
+  };
+}
+
+// The same for volume sliders that menus build themselves, in rows marked
+// data-setting="audio.<channel>". Their own handlers hear only what a finger
+// meant.
+export function guardMenuSliders(root) {
+  const guards = new WeakMap();
+  let mine = false;
+  const guardOf = (input) => {
+    let guard = guards.get(input);
+    if (guard) return guard;
+    if (!input || input.type !== "range" || !input.closest || !input.closest('[data-setting^="audio."]')) return null;
+    let kept = input.value;
+    const set = (v) => {
+      input.value = String(v);
+      if (input.value === kept) return;
+      mine = true;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      mine = false;
+      kept = input.value;
+    };
+    guard = touchGuard(input, set, () => (input.value = kept));
+    guard.keep = () => (kept = input.value);
+    guards.set(input, guard);
+    return guard;
+  };
+  root.addEventListener(
+    "pointerdown",
+    (ev) => {
+      const known = guards.has(ev.target);
+      const guard = guardOf(ev.target);
+      if (!guard) return;
+      guard.keep();
+      if (!known) guard.on.pointerdown(ev);
+    },
+    true
+  );
+  root.addEventListener(
+    "input",
+    (ev) => {
+      const guard = !mine && guards.get(ev.target);
+      if (guard && guard.holds()) ev.stopImmediatePropagation();
+    },
+    true
+  );
+}
+
 function buildControls(api, ids, feedback) {
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -174,7 +288,12 @@ function buildControls(api, ids, feedback) {
     input.setAttribute("aria-label", ch.label);
     const out = el("output", "fp-audio-value");
     out.setAttribute("aria-hidden", "true");
-    input.addEventListener("input", () => feedback(id, api.setVolume(id, input.value / 100)));
+    const set = (v) => feedback(id, api.setVolume(id, v));
+    const touch = touchGuard(input, (v) => set(v / 100), () => sync());
+    input.addEventListener("input", () => {
+      if (touch.holds()) return;
+      set(input.value / 100);
+    });
     // Home, End and the page keys stay with the slider.
     input.addEventListener("keydown", (ev) => {
       if (/^(Home|End|PageUp|PageDown|Arrow)/.test(ev.key)) ev.stopPropagation();
