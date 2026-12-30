@@ -105,7 +105,7 @@ export function weaveMap(n = 256) {
   t.name = "clothWeave";
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 4; t.needsUpdate = true;
+  t.anisotropy = 1; t.needsUpdate = true;
   t.userData.freeAfterUpload = true;
   return t;
 }

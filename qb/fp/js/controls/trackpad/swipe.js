@@ -25,6 +25,11 @@ export const SWIPE = Object.freeze({
   carry: 0.18, // radians one glide may add at most
   again: 1.6, // how much faster than the glide a fresh push must be
   holds: 100, // ms a supposed glide may hold its pace before it is the fingers' again
+  crawl: 120, // ms of each of the two stretches compared at a slower pace
+  crawlHolds: 0.92, // share of the earlier stretch's pace the later must keep
+  crawlLeast: 1.2, // pixels a frame below which that can't be told
+  crawlPixels: 12, // pixels the later stretch must hold
+  crawlFades: 0.75, // a held crawl that falls below this share is a glide after all
 });
 
 const FRAME = 1000 / 60;
@@ -40,11 +45,11 @@ export function wheelPixels(dx, dy, mode = 0, width = 1440) {
 }
 
 export function createSwipe() {
-  return { at: -Infinity, axis: "", sx: 0, sy: 0, way: 0, peak: 0, low: 0, trail: [], speed: 0, coast: false, coastAt: 0, carried: 0, spent: false, stepped: false, lines: false, first: 0, every: FRAME, rise: 0, count: 0, bin: 0, binned: 0, mark: 0, markAt: 0, told: false, apart: false };
+  return { at: -Infinity, axis: "", sx: 0, sy: 0, way: 0, peak: 0, low: 0, trail: [], speed: 0, coast: false, coastAt: 0, carried: 0, spent: false, stepped: false, lines: false, first: 0, every: FRAME, rise: 0, count: 0, bin: 0, binned: 0, mark: 0, markAt: 0, told: false, apart: false, seen: [], held: 0 };
 }
 
 function freshPush(g, way) {
-  Object.assign(g, { way, peak: 0, low: 0, trail: [], speed: 0, coast: false, coastAt: 0, carried: 0, spent: false, rise: 0, bin: 0, binned: 0, mark: 0, markAt: 0, told: false });
+  Object.assign(g, { way, peak: 0, low: 0, trail: [], speed: 0, coast: false, coastAt: 0, carried: 0, spent: false, rise: 0, bin: 0, binned: 0, mark: 0, markAt: 0, told: false, seen: [], held: 0 });
 }
 
 export function endSwipe(g) {
@@ -89,6 +94,25 @@ function easing(trail, n) {
   const b = mean(trail.slice(-2 * k, -k));
   const c = mean(trail.slice(-k));
   return b < a * 0.95 && c < b * 0.95 && b > a * 0.5 && c > b * 0.5 && c < a * 0.84;
+}
+
+// The pace in pixels a frame over the stretch of events that ends at `n`,
+// and where that stretch began. Stretches run from event to event, since
+// slow fingers send only a pixel now and then.
+function stretch(seen, n) {
+  let sum = 0;
+  let i = n;
+  while (i > 0 && seen[n][0] - seen[i][0] < SWIPE.crawl) sum += seen[i--][1];
+  const span = seen[n][0] - seen[i][0];
+  return span < SWIPE.crawl ? null : { pace: (sum * FRAME) / span, sum, from: i };
+}
+
+// The pace a slow supposed glide has been holding, or 0 while it still slows.
+function heldSlowly(seen) {
+  const late = stretch(seen, seen.length - 1);
+  if (!late || late.sum < SWIPE.crawlPixels || late.pace < SWIPE.crawlLeast || late.pace >= SWIPE.quick * 1.3) return 0;
+  const early = stretch(seen, late.from);
+  return early && late.pace > early.pace * SWIPE.crawlHolds ? late.pace : 0;
 }
 
 // One wheel event at `at` ms. `opts`: width of the picture, gain, `stepped`
@@ -192,6 +216,23 @@ export function feedSwipe(g, dx, dy, at, { width = 1440, gain = 1, stepped = fal
       g.markAt = at;
     }
   }
+  // Fingers that swept across and now fine-tune get the head back.
+  let back = false;
+  if ((g.coast || g.held) && !g.spent && !g.told && !momentum) {
+    g.seen.push([at, mag]);
+    if (g.seen.length > 80) g.seen.shift();
+    if (g.coast) {
+      const held = heldSlowly(g.seen);
+      if (held) {
+        freshPush(g, way);
+        g.held = held;
+      }
+    } else {
+      const now = stretch(g.seen, g.seen.length - 1);
+      if (now && now.pace < g.held * SWIPE.crawlFades) back = true;
+      else if (now && now.pace > g.held) g.held += (now.pace - g.held) * 0.2;
+    }
+  }
   if (speed) {
     g.speed = g.speed ? g.speed * 0.3 + speed * 0.7 : speed;
     g.peak = Math.max(g.peak, g.speed);
@@ -200,8 +241,10 @@ export function feedSwipe(g, dx, dy, at, { width = 1440, gain = 1, stepped = fal
   }
 
   const n = clamp(Math.round((SWIPE.settle * FRAME) / (g.every * group)), 3, 6);
-  if (!g.coast && (momentum || (speed && g.peak >= SWIPE.quick && (slowing(g.trail, n) || easing(g.trail, n))))) {
+  if (!g.coast && (momentum || back || (speed && g.peak >= SWIPE.quick && (slowing(g.trail, n) || easing(g.trail, n))))) {
     g.coast = true;
+    g.held = 0;
+    g.seen = [];
     g.coastAt = at;
     g.told = momentum;
     g.mark = g.trail.length ? mean(g.trail.slice(-4)) : g.speed;

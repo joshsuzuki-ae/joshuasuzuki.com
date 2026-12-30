@@ -15,6 +15,8 @@
 //   maps(pack) -> { name: texture }   made once when the pack loads
 //   shade(o, c)                   edits the options given to light.shade
 //   compile(sh, c)                edits sh.vertexShader / sh.fragmentShader
+//                                 before light.shade adds the players' code;
+//                                 edit that code in shade()
 //   visor(params, o, c)           edits the visor's material
 //   c is { head, maps, wx, light, K, at, theme, f }.
 //

@@ -67,4 +67,29 @@ export const RECIPES = {
     tone(o, r, { f0: 1900, f1: 1700, tau: 0.004, partials: WOOD });
     air(o, r, { len: 0.01, f0: 3500, amp: 0.6, seed: 17 });
   } },
+  // A row chosen in the playbook or situation list: a soft card flick.
+  pick: { len: 0.16, db: -23, gap: 60, draw: (o, r) => {
+    air(o, r, { len: 0.05, f0: 1800, f1: 3400, q: 1.3, amp: 1.3, shape: "swell", seed: 21 });
+    tone(o, r, { at: 0.025, f0: 587.3, f1: 560, glide: 0.03, tau: 0.018, amp: 0.8, partials: MALLET });
+    tone(o, r, { at: 0.025, f0: 260, f1: 200, tau: 0.016, amp: 0.45 });
+  } },
+  // A playbook taken up: pages riffle past and the book shuts on a rising pair.
+  playbook: { len: 0.42, db: -20, gap: 200, draw: (o, r) => {
+    for (let i = 0; i < 4; i++) air(o, r, { at: i * 0.022, len: 0.03, f0: 2200 + i * 350, f1: 3600, q: 1.1, amp: 0.7 + i * 0.12, shape: "swell", seed: 31 + i });
+    tone(o, r, { at: 0.09, f0: 190, f1: 120, glide: 0.04, tau: 0.03, amp: 0.8 });
+    tone(o, r, { at: 0.09, f0: 440, tau: 0.03, amp: 0.6, partials: MALLET });
+    tone(o, r, { at: 0.15, f0: 659.3, tau: 0.04, amp: 0.7, partials: MALLET });
+    tone(o, r, { at: 0.15, f0: 329.6, tau: 0.035, amp: 0.35, partials: WARM });
+  } },
+  // A situation begun: two ticks of a clock, then the push of "start" a step higher.
+  situation: { len: 0.7, db: -17.5, gap: 250, draw: (o, r) => {
+    tone(o, r, { f0: 1320, tau: 0.008, amp: 0.45, partials: WOOD });
+    tone(o, r, { at: 0.07, f0: 1320, tau: 0.008, amp: 0.5, partials: WOOD });
+    tone(o, r, { at: 0.14, f0: 165, f1: 98, glide: 0.08, tau: 0.08, amp: 1, partials: WARM });
+    tone(o, r, { at: 0.14, f0: 440, tau: 0.05, amp: 0.5, partials: MALLET });
+    tone(o, r, { at: 0.21, f0: 659.3, tau: 0.07, amp: 0.6, partials: MALLET });
+    tone(o, r, { at: 0.21, f0: 329.6, tau: 0.07, amp: 0.4, partials: WARM });
+    air(o, r, { at: 0.14, len: 0.02, f0: 2600, amp: 0.7, seed: 41 });
+    air(o, r, { at: 0.15, len: 0.2, f0: 900, f1: 3000, amp: 0.3, shape: "swell", seed: 42 });
+  } },
 };

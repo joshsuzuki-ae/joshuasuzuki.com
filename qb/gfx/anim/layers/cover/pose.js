@@ -91,7 +91,7 @@ export function seat(sk, pose, fk) {
 
 // What one arm remembers from frame to frame, so that it goes round the
 // same way while it is carried.
-export const createArm = () => ({ on: false, ang: new Float64Array(3), back: new Uint8Array(3), way: q4() });
+export const createArm = () => ({ on: false, ang: new Float64Array(3), back: new Uint8Array(3), way: q4(), turn: q4(), set: false, lag: false });
 const Q0 = q4(), Q1 = q4(), Q2 = q4(), Q3 = q4(), A0 = v3(), B0 = v3(), A1 = v3(), B1 = v3(), T1 = v3(), E1 = v3(), K = v3();
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function cross(o, a, b) { return vset(o, a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]); }
@@ -101,12 +101,12 @@ function about(a, b, n) {
 }
 // Follows angle j the way it has been going. Wound too far round, it
 // comes back the other way at a steady pace.
-function follow(mem, j, now, dt) {
+function follow(mem, j, now, dt, lim = 3.7, pace = 8) {
   if (!mem.on) { mem.back[j] = 0; return (mem.ang[j] = now); }
   const was = mem.ang[j], next = was + wrap(now - was);
-  if (Math.abs(next) > 3.7) mem.back[j] = 1;
+  if (Math.abs(next) > lim) mem.back[j] = 1;
   if (!mem.back[j]) return (mem.ang[j] = next);
-  const gap = now - was, step = 8 * dt;
+  const gap = now - was, step = pace * dt;
   if (Math.abs(gap) <= step) { mem.back[j] = 0; return (mem.ang[j] = now); }
   return (mem.ang[j] = was + Math.sign(gap) * step);
 }
@@ -120,7 +120,7 @@ function carry(v, a, b) { return vnorm(vperp(qrot(v, qfromto(R, a[0], a[1], a[2]
 // `guide` is the way round the shoulder should the two lie opposite.
 // The wrist goes along an arc about the shoulder and the elbow turns
 // about that line, so neither can jump from one side to the other.
-export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w, mem, guide, dt) {
+export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w, mem, guide, dt, wr = 1) {
   if (w <= 1e-3) { mem.on = false; return; }
   const S = sk.sides[i], L = S.arm, g = fk.gp, q = pose.q, l1 = L.lu, l2 = L.ll, max = l1 + l2 - 0.001;
   const a = L.a * 3, b = L.b * 3, c = L.c * 3, sx = g[a], sy = g[a + 1], sz = g[a + 2];
@@ -194,22 +194,36 @@ export function carryArm(sk, pose, fk, i, x, y, z, pole, fingers, palm, curl, w,
   qrot(U, getG(G, fk, L.c), S.palm[0], S.palm[1], S.palm[2]);
   qrot(V, H, S.palm[0], S.palm[1], S.palm[2]);
   vperp(U, B1); vperp(V, B1);
-  const roll = clamp(follow(mem, 2, about(U, V, B1), dt), -1.6, 1.6);
+  // Barely carried, it may still pick the other way round.
+  const roll = clamp(follow(mem, 2, about(U, V, B1), dt, w < 0.4 ? 3.3 : 3.5, w < 0.4 ? 40 : 16), -1.6, 1.6);
   setG(sk, pose, fk, L.b, qmul(W, qaxis(R, dx, dy, dz, roll * 0.5 * w), W));
   fk1(sk, pose, fk, L.c);
-  // The hand turns the same way round as the frame before.
+  // The hand turns the same way round as the frame before. `wr` holds
+  // the turn back; until it starts, the hand takes the short way.
   qrel(Q2, getG(G, fk, L.c), H);
-  const way = mem.way;
-  let d = mem.on ? Q2[0] * way[0] + Q2[1] * way[1] + Q2[2] * way[2] + Q2[3] * way[3] : Q2[3];
-  if (w >= 0.999 || (d < 0 ? -Q2[3] : Q2[3]) < -0.6) d = Q2[3];
+  const way = mem.way, spun = mem.turn, hw = w * wr;
+  const same = Q2[0] * way[0] + Q2[1] * way[1] + Q2[2] * way[2] + Q2[3] * way[3];
+  let d = Q2[3];
+  if (!mem.on || !mem.set) mem.lag = false;
+  else if (hw >= 0.999 || (same < 0 ? -Q2[3] : Q2[3]) < -0.6) {
+    // Changing sides part way there must not flip the hand over at once.
+    if ((d < 0) !== (same < 0) && hw < 0.999) mem.lag = true;
+  } else d = same;
+  mem.set = hw > 1e-3;
   if (d < 0) for (let k = 0; k < 4; k++) Q2[k] = -Q2[k];
   qcopy(way, Q2);
   const sn = Math.sqrt(Q2[0] * Q2[0] + Q2[1] * Q2[1] + Q2[2] * Q2[2]);
   if (sn > 1e-7) {
-    const half = Math.atan2(sn, Q2[3]) * w, f = Math.sin(half) / sn;
+    const half = Math.atan2(sn, Q2[3]) * hw, f = Math.sin(half) / sn;
     Q2[0] *= f; Q2[1] *= f; Q2[2] *= f; Q2[3] = Math.cos(half);
-    setG(sk, pose, fk, L.c, qmul(Q3, G, Q2));
+  } else { Q2[0] = Q2[1] = Q2[2] = 0; Q2[3] = 1; }
+  if (mem.lag) {
+    const gap = 2 * Math.acos(Math.min(1, Math.abs(Q2[0] * spun[0] + Q2[1] * spun[1] + Q2[2] * spun[2] + Q2[3] * spun[3]))), step = 14 * dt;
+    if (gap <= step) mem.lag = false;
+    else qmix(Q2, spun, Q2, step / gap);
   }
+  qcopy(spun, Q2);
+  setG(sk, pose, fk, L.c, qmul(Q3, G, Q2));
   mem.on = true;
   qput(q, S.fingers * 4, qmix(Q1, qcopy(Q1, q, S.fingers * 4), qaxis(R, S.curl[0], S.curl[1], S.curl[2], curl), w));
   fk1(sk, pose, fk, S.fingers);

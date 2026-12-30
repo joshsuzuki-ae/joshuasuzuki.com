@@ -6,7 +6,7 @@ crisp edge where the cloth drops off the shoulder pads, a few placed folds
 and finished collar and cuffs. The mesh under it is cleaned of its old
 crumple and firmed up along the same edge."""
 import numpy as np, cv2
-from scipy.ndimage import gaussian_filter1d, map_coordinates, distance_transform_edt
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, distance_transform_edt
 from scipy.spatial import cKDTree
 
 SLOTS = ('jersey', 'trim', 'trim2')
@@ -54,7 +54,7 @@ class Folds:
 
     def j(self, s): return self.r.uniform(-s, s)
 
-    def add(self, a, b, w, h, via=None, bow=0.0, peak=0.5, flip=1, valley=0.6):
+    def add(self, a, b, w, h, via=None, bow=0.0, peak=0.5, flip=1, valley=0.6, rooted=False):
         a, b = np.asarray(a, float), np.asarray(b, float)
         e = b - a; n = np.array([-e[1], e[0]]) / np.linalg.norm(e)
         c = (a + b) / 2 + n * 2 * bow if via is None else np.asarray(via, float)
@@ -75,11 +75,19 @@ class Folds:
             d2 = (rx - fc * ex) ** 2 + (ry - fc * ey) ** 2
             m = d2 < best
             best[m] = d2[m]; t[m] = (acc[q] + fc[m]) / acc[-1]; s[m] = (ry * ex - rx * ey)[m]
-        on = (t > 0) & (t < 1)
-        env = np.where(on, np.maximum(np.sin(np.pi * np.clip(t, 0, 1) ** (np.log(0.5) / np.log(peak))), 0), 0)
-        s = flip * s / (w * (0.4 + 0.6 * env))
-        ridge = np.where(s < 0, g(s, 2.0), g(s, 1.1))
-        val = h * env ** 0.9 * (ridge - 0.85 * valley * g(s - 1.45, 1.0))
+        if rooted:
+            # a gather: fullest where it leaves the tuck, tapering to a point
+            tc = np.clip(t, 0, 1)
+            env = ss(-0.3, 0.1, t) * (1 - tc ** 1.8) ** 1.2
+            s = flip * s / (w * (0.35 + 0.65 * (1 - tc ** 1.3) ** 0.8))
+            ridge = np.where(s < 0, g(s, 1.6), g(s, 1.3))
+            val = h * env * (ridge - valley * g(s - 1.9, 1.2))
+        else:
+            on = (t > 0) & (t < 1)
+            env = np.where(on, np.maximum(np.sin(np.pi * np.clip(t, 0, 1) ** (np.log(0.5) / np.log(peak))), 0), 0)
+            s = flip * s / (w * (0.4 + 0.6 * env))
+            ridge = np.where(s < 0, g(s, 2.0), g(s, 1.1))
+            val = h * env ** 0.9 * (ridge - 0.85 * valley * g(s - 1.45, 1.0))
         Iw = I % self.nu
         # crossing folds merge instead of piling up
         self.up[J, Iw] = np.hypot(self.up[J, Iw], np.maximum(val, 0))
@@ -97,26 +105,34 @@ class Folds:
 # Pulls on one half of a panel: (share of the half width out from the centre
 # line, share of the height from the tuck up to the plate edge). Start,
 # control, end, width, height. One side leads with long pulls across the
-# middle, the other answers with shorter ones.
+# middle, the other answers with shorter ones. They end above the gathers.
+# An empty entry keeps the draws of a pull that was taken out.
 LEAD = [
-    ((0.95, 1.30), (0.70, 0.55), (0.05, 0.22), 0.017, 0.0095),
-    ((1.08, 0.98), (0.92, 0.50), (0.62, 0.10), 0.015, 0.0080),
+    ((0.92, 1.30), (0.70, 0.62), (0.08, 0.42), 0.017, 0.0095),
+    ((0.98, 0.94), (0.92, 0.54), (0.66, 0.32), 0.014, 0.0076),
     ((0.62, 1.02), (0.50, 0.72), (0.22, 0.55), 0.013, 0.0062),
-    ((1.18, 0.70), (1.10, 0.42), (0.95, 0.12), 0.013, 0.0065),
-    ((0.80, 0.62), (0.62, 0.40), (0.36, 0.30), 0.011, 0.0060),
+    None,
+    None,
     ((1.00, 1.45), (0.86, 1.05), (0.66, 0.86), 0.012, 0.0065),
 ]
 TRAIL = [
-    ((0.93, 1.30), (0.74, 0.72), (0.34, 0.50), 0.016, 0.0090),
-    ((1.06, 0.95), (0.86, 0.42), (0.45, 0.12), 0.016, 0.0088),
+    ((0.92, 1.30), (0.74, 0.72), (0.34, 0.52), 0.016, 0.0090),
+    ((0.98, 0.92), (0.90, 0.56), (0.64, 0.36), 0.015, 0.0082),
     ((0.60, 1.03), (0.54, 0.86), (0.40, 0.76), 0.012, 0.0054),
-    ((1.18, 0.64), (1.08, 0.38), (0.92, 0.10), 0.013, 0.0065),
-    ((0.62, 0.50), (0.40, 0.34), (0.08, 0.30), 0.012, 0.0062),
+    None,
+    None,
     ((1.00, 1.45), (0.88, 1.10), (0.70, 0.95), 0.012, 0.0065),
 ]
-# Gathers at the tuck: share of the half width, reach, lean, width, height.
-GATHERS = [(0.06, 0.36, 0.14, 0.014, 0.0075), (0.24, 0.24, 0.14, 0.012, 0.0062), (0.42, 0.34, 0.18, 0.014, 0.0072),
-           (0.62, 0.24, 0.14, 0.012, 0.0062), (0.84, 0.30, 0.10, 0.013, 0.0066)]
+# Gathers across a whole panel, from the trailing side (-1) to the leading
+# side (1): where each leaves the tuck, where its tip points, its reach as a
+# share of the height, width and height. They fan out toward the armpits in
+# step with the pulls above, so none crosses another.
+GATHERS = [(-0.62, -0.88, 0.50, 0.012, 0.0064), (-0.28, -0.58, 0.64, 0.013, 0.0072), (0.04, -0.06, 0.44, 0.012, 0.0064),
+           (0.34, 0.62, 0.56, 0.013, 0.0072), (0.68, 0.92, 0.50, 0.012, 0.0064)]
+# A broad body has room for a few more.
+GATHERS_WIDE = [(-0.72, -0.92, 0.56, 0.012, 0.0060), (-0.46, -0.70, 0.66, 0.013, 0.0066), (-0.20, -0.38, 0.72, 0.013, 0.0066),
+                (0.07, -0.02, 0.50, 0.012, 0.0060), (0.30, 0.50, 0.58, 0.013, 0.0066), (0.55, 0.78, 0.56, 0.013, 0.0064),
+                (0.80, 0.96, 0.60, 0.012, 0.0060)]
 
 
 # ------------------------------------------------------------------ the garment
@@ -274,35 +290,53 @@ class Jersey:
     # -------------------------------------------------------------- folds
     def draw(self):
         hv = self.hv; F = Folds(self.cfg['seed'], self.C, self.tuck - 0.08, self.SH[1] + 0.1); r = F.r
+        G = Folds(self.cfg['seed'] + 20, self.C, self.tuck - 0.08, self.tuck + 0.3)
         y0 = self.tuck
         gain0 = 1.1 + 0.35 * hv; wide = 0.95 + 0.2 * hv
         lean = 1 if self.name != 'quarterback' else -1
+        panels = []
         for back in (True, False):
             half = self.half - self.side if back else self.side
             top = self.cfg['back' if back else 'front']; H = top - y0
             gain = gain0 * (1.0 if back else 1.0 - 0.1 * hv)
             lead = lean if back else -lean
-            # a short run under a low plate takes flatter folds
-            flat = np.clip(H / 0.24, 0.75, 1.1)
             for sg in (1, -1):
                 at = lambda a, h: np.array([sg * (self.half - a * half if back else a * half), y0 + h * H])
                 flip = -sg if back else sg
-                for p0, p1, p2, w, h in (LEAD if sg == lead else TRAIL):
-                    dh = F.j(0.04)
-                    F.add(at(p0[0], p0[1] + dh), at(p2[0] + F.j(0.05), p2[1] + dh + F.j(0.03)), w * wide * r.uniform(0.92, 1.08),
-                          h * gain * r.uniform(0.92, 1.08), via=at(p1[0] + F.j(0.04), p1[1] + dh), peak=0.42, flip=flip)
+                for pull in (LEAD if sg == lead else TRAIL):
+                    dh, da, de, kw, kh, dc = F.j(0.04), F.j(0.05), F.j(0.03), r.uniform(0.92, 1.08), r.uniform(0.92, 1.08), F.j(0.04)
+                    if pull is None: continue
+                    p0, p1, p2, w, h = pull
+                    F.add(at(p0[0], p0[1] + dh), at(p2[0] + da, p2[1] + dh + de), w * wide * kw,
+                          h * gain * kh, via=at(p1[0] + dc, p1[1] + dh), peak=0.42, flip=flip)
                 # a short tug off the pad's corner
                 F.add(at(0.74, 1.06), at(0.60 + F.j(0.04), 0.80), 0.010 * wide, 0.0048 * gain, bow=0.006 * sg, peak=0.35, flip=flip)
-                shift = 0.0 if sg == lead else 0.08
-                for n, (a, L, tilt, w, h) in enumerate(GATHERS):
-                    if sg != lead and n == 0: continue
-                    a = a + shift + F.j(0.03)
-                    F.add(at(a, -0.08), at(a + tilt + F.j(0.04), L / flat * r.uniform(0.85, 1.2)), w * wide, h * gain0 * r.uniform(0.85, 1.15),
-                          bow=F.j(0.008), peak=0.3, flip=-flip, valley=0.5)
-                # a swag of slack across a broad back and belly
-                if hv > 0.5 and sg == lead:
-                    F.add(at(0.60, 0.36), at(-0.40, 0.30), 0.015 * wide, 0.0070 * gain, via=at(0.1, 0.12), peak=0.5, flip=flip)
+                r.uniform(size=30 if sg == lead else 24)  # draws of the old gathers
+            panels.append((half, H, lead, back))
         self.F = F.done(0.022)
+        # pulls give way to the gathers over the tuck
+        v = F.v0 + np.arange(F.nv) * F.step - y0
+        F.H = (F.H * ss(0.02, 0.08, v)[:, None]).astype(np.float32)
+        busy = gaussian_filter(np.abs(F.H[:, :-1]), 0.012 / F.step, mode=('nearest', 'wrap'))
+        busy = np.c_[busy, busy[:, :1]]
+        taken = lambda Q: map_coordinates(busy, [(Q[:, 1] - F.v0) / F.step, (Q[:, 0] / F.du) % F.nu], order=1, mode='nearest')
+        k = np.linspace(0, 1, 25)[:, None]
+        for half, H, lead, back in panels:
+            # gathers rise from the tuck and bend out toward the armpits
+            along = lambda a: (self.half - lead * a * half) if back else lead * a * half
+            for a, b, L, w, h in (GATHERS_WIDE if hv > 0.5 else GATHERS):
+                a = a + G.j(0.025); L = L * (0.5 * H + 0.1) * G.r.uniform(0.9, 1.1)
+                u0, u1 = along(a), along(b + G.j(0.025))
+                A, B = np.array([u0, y0 - 0.008]), np.array([u1, y0 + L])
+                C = np.array([u0 + 0.25 * (u1 - u0), y0 + 0.55 * L])
+                # stop short of the pulls above
+                hit = np.where(taken((1 - k) ** 2 * A + 2 * k * (1 - k) * C + k ** 2 * B) > 0.0018)[0]
+                if len(hit):
+                    e = max(k[hit[0], 0], 0.5)
+                    C, B = A + e * (C - A), (1 - e) ** 2 * A + 2 * e * (1 - e) * C + e ** 2 * B
+                G.add(A, B, w * wide, h * (1.15 - 0.05 * hv) * G.r.uniform(0.9, 1.1),
+                      via=C, flip=-np.sign(u1 - u0), rooted=True, valley=0.3)
+        self.G = G.done(0.012)
 
         CA = TAU * self.RA; self.S = []
         cap, E = self.cfg['cap'], self.E
@@ -345,6 +379,7 @@ class Jersey:
         # folds
         free = 1 - 0.9 * ss(-0.005, 0.03, d) * np.maximum(plate, ss(0.06, 0.14, d))
         ft = self.F(u + 0.004 * wv, y + 0.005 * wv) * free * (1 - 0.5 * calm)
+        fg = self.G(u + 0.002 * wv, y + 0.002 * wv) * (1 - 0.5 * calm) * (1 - arm) * (1 - 0.5 * trim)
         ua = ang * self.RA
         fa = np.where(x > 0, self.S[0](ua, along + 0.003 * wv), self.S[1](ua, along + 0.003 * wv))
         fa *= (1 - 0.9 * ss(-0.005, 0.02, dc) * cap) * ss(0.016, 0.035, e)
@@ -400,7 +435,7 @@ class Jersey:
         band = 1 - ss(-0.003, 0.003, cd)
         rib = np.sin(np.arctan2(x, z - self.nz) * 110) * band
 
-        h = (f + shell - 0.0011 * groove + 0.0006 * welt - 0.0005 * st * stitch + 0.0012 * hem - 0.0012 * hs
+        h = (f + fg + shell - 0.0011 * groove + 0.0006 * welt - 0.0005 * st * stitch + 0.0012 * hem - 0.0012 * hs
              - 0.0010 * tg - 0.0005 * ts * stitch + 0.0005 * trim + 0.0022 * band + 0.0004 * rib)
         if not full: return h
 
@@ -412,13 +447,17 @@ class Jersey:
         holes = (1 - ss(0.15, 0.45, np.hypot(ma, mb))) * panel * (1 - trim)
 
         bundle = np.clip(f / 0.0065, -1, 0.5)
+        # lighter valleys low on the body, where cloth's own relief adds to them
+        low = (1 - ss(0.06, 0.14, y - self.tuck)) * torso
+        bundle = np.where(bundle < 0, bundle * (1 - 0.6 * low), bundle)
+        gath = np.clip(fg / 0.006, -1, 0.5)
         tucksh = 1 - ss(-0.004, 0.022, y - self.tuck)
         lines = np.maximum.reduce([groove, hs, tg])
         sts = np.maximum(st, ts) * stitch
-        shade = (0.92 + 0.16 * bundle - 0.20 * lines - 0.10 * sts - 0.05 * panel - 0.08 * holes - 0.02 * yoke
+        shade = (0.92 + 0.16 * bundle + 0.12 * gath - 0.20 * lines - 0.10 * sts - 0.05 * panel - 0.08 * holes - 0.02 * yoke
                  - 0.17 * under + 0.04 * g(d - 0.01, 0.012) * pg - 0.14 * tucksh * torso - 0.05 * hem + 0.06 * rib - 0.04 * band)
-        occ = 1 - 0.30 * under - 0.25 * np.clip(-bundle, 0, 1) - 0.10 * lines - 0.2 * tucksh * torso
-        rough = 0.78 - 0.16 * onplate - 0.04 * yoke + 0.06 * panel + 0.04 * np.clip(bundle, 0, 1) - 0.08 * trim - 0.04 * hem
+        occ = 1 - 0.30 * under - 0.25 * np.clip(-bundle, 0, 1) - 0.15 * np.clip(-gath, 0, 1) - 0.10 * lines - 0.2 * tucksh * torso
+        rough = 0.78 - 0.16 * onplate - 0.04 * yoke + 0.06 * panel + 0.04 * np.clip(bundle + gath, 0, 1) - 0.08 * trim - 0.04 * hem
         return h, shade, occ, rough
 
     # -------------------------------------------------------------- mesh
@@ -445,7 +484,7 @@ class Jersey:
         up = V[:, 1] - self.tuck
         blouse = 0.006 * g(up - 0.045, 0.03) * (1 - self.armw)
         u = self.around(V)
-        f = self.F(u, V[:, 1]) * (1 - ss(-0.01, 0.03, d)) * (1 - self.armw) * (1 - 0.55 * self.calm(V, front))
+        f = (self.F(u, V[:, 1]) + self.G(u, V[:, 1])) * (1 - ss(-0.01, 0.03, d)) * (1 - self.armw) * (1 - 0.55 * self.calm(V, front))
         for _ in range(2): f = 0.5 * f + 0.5 * (A @ f)
         off = (step + blouse + 0.4 * f) * hold
         for _ in range(3): off = (0.5 * off + 0.5 * (A @ off)) * hold

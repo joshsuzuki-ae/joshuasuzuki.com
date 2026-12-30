@@ -115,11 +115,7 @@ export function createPackedSquad({ light, theme, data }) {
   {
     const bone = new THREE.Bone(), sk = new THREE.Skeleton([bone]), idx = new THREE.BufferAttribute(new Uint32Array(3), 1);
     const m = mats.body(mats.uniforms());
-    m.addEventListener("dispose", () => {
-      palette.dispose();
-      // A list no mesh shows just now would otherwise stay on the GPU.
-      for (const l of built.values()) { const g = new THREE.BufferGeometry(); g.setIndex(l.attr); g.dispose(); }
-    });
+    m.addEventListener("dispose", () => palette.dispose());
     warm.add(bone, mesh(geometry(idx), m, sk));
     if (Object.keys(head.pieces).some((k) => k.endsWith("/visor"))) warm.add(mesh(geometry(idx), mats.visor(), sk));
     group.add(warm);
@@ -216,9 +212,9 @@ export function createPackedSquad({ light, theme, data }) {
     group.remove(me.root);
     me.skeleton.dispose();
     me.main.material.dispose();
-    release(me.main.geometry, me.list);
+    release(me.outer || me.main.geometry, me.list);
     release(me.cast.geometry, null);
-    if (me.innerList) release(geometry(me.innerList.attr), me.innerList);
+    if (me.innerList) release(me.innerGeo, me.innerList);
     if (me.visor) release(me.visor.geometry, me.visor.userData.list);
     free.push(me.row);
     men.delete(me.id);
@@ -276,9 +272,15 @@ export function createPackedSquad({ light, theme, data }) {
     me.lod = lod;
     me.inside = lod === -2;
     // Only the body the camera sits in needs the headless list.
-    const list = me.inside ? (me.innerList ||= listOf(me.look.pieces, [INSIDE])) : me, r = list.ranges[me.inside ? INSIDE : lod], g = me.main.geometry;
-    if (g.index !== list.attr) g.setIndex(list.attr);
-    g.setDrawRange(r[0], r[1]);
+    if (me.inside && !me.innerList) {
+      me.innerList = listOf(me.look.pieces, [INSIDE]);
+      me.outer = me.main.geometry; me.innerGeo = geometry(me.innerList.attr);
+      // Holds whichever geometry is not shown, so that freeing the build frees it too.
+      me.spare = new THREE.Object3D(); me.tilt.add(me.spare);
+    }
+    const r = (me.inside ? me.innerList : me).ranges[me.inside ? INSIDE : lod];
+    if (me.spare) { me.main.geometry = me.inside ? me.innerGeo : me.outer; me.spare.geometry = me.inside ? me.outer : me.innerGeo; }
+    me.main.geometry.setDrawRange(r[0], r[1]);
     me.main.frustumCulled = lod !== -2;
     if (me.visor) {
       me.visor.visible = lod !== -2;

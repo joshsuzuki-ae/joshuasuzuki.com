@@ -145,6 +145,7 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
       }, 0);
     },
     play: sound,
+    preview: (id) => !!(backend && backend.preview && backend.preview(id)),
     get recent() {
       return now() - Math.max(explicitAt, ...last.values(), -1e9);
     },

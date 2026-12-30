@@ -141,7 +141,7 @@ test("every team's colors reach the kit and numbers stand out", () => {
 
 test("one material serves every player and answers the weather", () => {
   const { THREE } = M.shared, pal = new THREE.DataTexture(new Float32Array(4), 1, 1);
-  const make = (more) => { const light = fakeLight(more), m = M.mat.createMaterials(light, pack, pal); m.body(M.mat.playerUniforms()); m.body(M.mat.playerUniforms()); m.visor(); m.visor(); return { light, m }; };
+  const make = (more) => { const light = fakeLight(more), m = M.mat.createMaterials(light, pack, pal); m.body(m.uniforms()); m.body(m.uniforms()); m.visor(); m.visor(); return { light, m }; };
   const dry = make();
   assert.equal(dry.light.asked.length, 3, "one visor material");
   const [a, b] = dry.light.asked;
@@ -157,8 +157,8 @@ test("one material serves every player and answers the weather", () => {
   assert.equal(lit.role, "player");
   assert.ok(lit.color.includes(lit.cloth));
   // The shapes go in ahead of skinning.
-  const sh = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: "", uniforms: {} };
-  dry.m.body(M.mat.playerUniforms()).onBeforeCompile(sh);
+  const sh = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} };
+  dry.m.body(dry.m.uniforms()).onBeforeCompile(sh);
   assert.ok(sh.vertexShader.includes("vec3 transformed = plPos;"));
 });
 
@@ -169,6 +169,8 @@ test("hands close on the ball and open to block", () => {
   const block = as({ hands: { press: 1 } });
   assert.ok(block[0] > 0.5 && block[1] < 0.3);
   assert.ok(as({ speed: 7 })[1] > 0.5, "a runner's hands close");
+  const S = man.sk.sides[1], curled = (a) => { const q = Array.from(man.pose.q), s = Math.sin(a / 2); q.splice(S.fingers * 4, 4, S.curl[0] * s, S.curl[1] * s, S.curl[2] * s, Math.cos(a / 2)); return M.grip.handShape({ ...man, pose: { ...man.pose, q }, intent: { hands: {}, eyes: true } }, 1); };
+  assert.ok(curled(0.25)[0] > 0.4 && curled(0.8)[1] > 0.7, "in first person only an authored fist closes");
 
   const G = Object.values(src.head.grips);
   assert.ok(G.length >= 1, "finger rigs");
@@ -219,6 +221,11 @@ test("the squad draws each man once and spends less at lower quality", () => {
   const me = squad.men.get(play.state.qb.id);
   assert.ok(me.inside && me.main.geometry.drawRange.count > 0);
   assert.ok([...me.u.uPlSeat.value].every(Number.isFinite));
+  // Leaving his head keeps that geometry where freeing the build finds it.
+  const held = me.main.geometry, kept = new Set();
+  squad.update(d.men);
+  squad.group.traverse((o) => kept.add(o.geometry));
+  assert.ok(!me.inside && me.main.geometry !== held && kept.has(held));
 });
 
 test("faces do not depend on the camera, and a full squad lets go of absent men", () => {
@@ -231,12 +238,26 @@ test("faces do not depend on the camera, and a full squad lets go of absent men"
   };
   assert.equal(faces(1), faces(-1));
   const squad = M.body.createSquad({ light: fakeLight(), theme, data, numbers: null });
+  let freed = 0;
   for (let k = 0; k < 4; k++) {
     const wave = d.men.map((m) => ({ ...m, id: `${m.id}${k}`, it: { ...m.it, p: { ...m.it.p, id: `${m.id}${k}` } } }));
     squad.update(wave);
-    for (const m of wave) assert.ok(squad.men.get(m.id).root.visible);
+    for (const m of wave) { const me = squad.men.get(m.id); assert.ok(me.root.visible); me.main.geometry.addEventListener("dispose", () => freed++); }
   }
   const all = [...squad.men.values()];
   assert.ok(all.length <= 48);
+  assert.equal(freed, 4 * d.men.length - all.length);
   assert.equal(new Set(all.map((me) => me.row)).size, all.length);
+});
+
+test("the committed pack holds every piece that builds into it", () => {
+  const { head } = src, has = (k) => head.mats.some((m) => m[k]);
+  assert.ok(Object.values(head.bodies).some((b) => b.builds), "builds");
+  assert.ok(head.pants && has("pants"), "pants");
+  assert.ok(head.arms && head.arms.band && has("arms"), "arms");
+  assert.ok(head.deform, "deform");
+  assert.ok(has("gearKit"), "gear");
+  const { index, nor } = src.A;
+  const flat = [...new Set(index)].filter((i) => !nor[i * 4] && !nor[i * 4 + 1] && !nor[i * 4 + 2]);
+  assert.equal(flat.length, 0, "every drawn vertex has a normal");
 });

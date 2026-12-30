@@ -42,15 +42,18 @@ export const TUCK = {
   body: [0, -0.02, 0], twist: 0, lean: 0.2, roll: 0,
 };
 
-// Arms down once the ball is gone.
+// Arms down once the ball is gone, fingers hanging. Unlike the other
+// places these are laid out against the picture's lower edge (rest.js):
+// [left, up from that edge, on along it], `at` in arm lengths.
 export const REST = {
-  l: free([-0.75, -1.9, 0.55], [-0.2, -0.3, 1], [-0.9, -0.4, 0]),
-  r: free([0.7, -1.9, 0.55], [0.2, -0.3, 1], [0.9, -0.4, 0]),
+  l: free([0.34, -0.48, 0.98], [-0.05, -0.9, 0.45], [-1, 0, 0]),
+  r: free([-0.32, -0.48, 0.98], [0.05, -0.9, 0.45], [1, 0, 0]),
   pole: [n([0.5, -0.5, -0.7]), n([-0.5, -0.5, -0.7])],
 };
 
 const aim = (at) => free(at, [-0.12, 0.6, 0.8], [-0.45, -0.65, 0.55]);
-const tuckIn = free([-0.75, -1.8, 0.5], [-0.6, -0.2, 0.7], [-0.5, -0.3, -0.8]);
+// The off hand pulls in here, and on to `down` as the ball leaves.
+const tuckIn = { ...free([-0.75, -1.8, 0.5], [-0.6, -0.2, 0.7], [-0.5, -0.3, -0.8]), down: [-0.75, -1.9, 0.55] };
 
 // A throw: where the ball is cocked, where it leaves the hand, and the
 // path the wrist takes after. `over` bows the swing out and up.
