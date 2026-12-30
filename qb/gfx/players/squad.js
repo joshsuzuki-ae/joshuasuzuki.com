@@ -115,7 +115,11 @@ export function createPackedSquad({ light, theme, data }) {
   {
     const bone = new THREE.Bone(), sk = new THREE.Skeleton([bone]), idx = new THREE.BufferAttribute(new Uint32Array(3), 1);
     const m = mats.body(mats.uniforms());
-    m.addEventListener("dispose", () => palette.dispose());
+    m.addEventListener("dispose", () => {
+      palette.dispose();
+      // A list no mesh shows just now would otherwise stay on the GPU.
+      for (const l of built.values()) { const g = new THREE.BufferGeometry(); g.setIndex(l.attr); g.dispose(); }
+    });
     warm.add(bone, mesh(geometry(idx), m, sk));
     if (Object.keys(head.pieces).some((k) => k.endsWith("/visor"))) warm.add(mesh(geometry(idx), mats.visor(), sk));
     group.add(warm);
