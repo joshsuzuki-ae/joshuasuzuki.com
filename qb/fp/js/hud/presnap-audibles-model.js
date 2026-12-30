@@ -85,7 +85,7 @@ export function audibleModel(s, name = conceptName) {
     rows.push({ i, n: i + 1, concept: k, code, name: title, kind: title.toLowerCase().includes(kind.toLowerCase()) ? "" : kind });
   });
   const late = s.playClock < 3;
-  return { rows, cost: costText(COST.audible), costNote: late ? "Late: a receiver may miss it" : "play clock", late };
+  return { rows, cost: costText(COST.audible), costNote: late ? "Late: a receiver may miss it" : "play clock", costBrief: late ? "Receiver may miss it" : "play clock", late };
 }
 
 export function audiblePreview(s, concept) {
@@ -93,7 +93,45 @@ export function audiblePreview(s, concept) {
   return p ? playDiagram(p, null) : null;
 }
 
-
 // The widths the menu is built for, and the size of an audible's preview.
-export const AUDIBLES_W = { wide: 660, short: 600, narrow: 420 };
-export const PREVIEW = { wide: { w: 276, h: 154 }, short: { w: 80, h: 40 }, narrow: { w: 80, h: 40 } };
+export const AUDIBLES_W = { wide: 560, short: 600, narrow: 420 };
+export const PREVIEW = { wide: { w: 240, h: 134 }, short: { w: 76, h: 40 }, narrow: { w: 80, h: 40 } };
+// A tablet's rows are taller, so its preview is too.
+export const PREVIEW_TOUCH = { w: 280, h: 178 };
+
+// What a key does in the open menu: { at, pick } or null to leave it alone.
+export function audibleKey(code, at, count) {
+  if (!count) return null;
+  const here = Math.max(0, Math.min(count - 1, at));
+  if (code === "ArrowDown") return { at: (here + 1) % count, pick: false };
+  if (code === "ArrowUp") return { at: (here + count - 1) % count, pick: false };
+  if (code === "Enter") return { at: here, pick: true };
+  return null;
+}
+
+// Rough width of capitals in the display face, in ems.
+const CAPS = { W: 0.73, M: 0.58, "&": 0.64, I: 0.25, 1: 0.31, " ": 0.22, "-": 0.36, "'": 0.21, "’": 0.21, ".": 0.25, ",": 0.25 };
+export function capsWidth(text) {
+  let em = 0;
+  for (const ch of String(text).toUpperCase()) em += CAPS[ch] || 0.5;
+  return em;
+}
+
+// The pixels a row leaves for its name (and, beside it, its code word),
+// the name's size, and what the key number takes. Matches the stylesheet.
+const ROOM = {
+  wide: { px: 287, size: 20, beside: true, keys: 31 },
+  short: { px: 152, size: 19, beside: false, keys: 29 },
+  narrow: { px: 194, size: 19, beside: false, keys: 29 },
+};
+
+// How a row's name is set so that all of it shows: "" at full size, "long"
+// a size down, "wrap" on two lines. `less` is width the menu had to give up.
+export function nameFit(row, shape = "wide", { touch = false, less = 0 } = {}) {
+  const r = ROOM[shape] || ROOM.wide;
+  let room = r.px - (touch ? 0 : r.keys) - (shape === "short" ? less / 2 : less);
+  if (r.beside && row.code) room -= (capsWidth(row.code) + 0.06 * row.code.length) * 14 + 23;
+  const em = capsWidth(row.name);
+  if (em * r.size <= room) return "";
+  return em * r.size * 0.84 <= room ? "long" : "wrap";
+}
