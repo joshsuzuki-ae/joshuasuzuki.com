@@ -2,6 +2,7 @@
 // See index.js for the hooks a layer may have.
 import { clamp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, shape } from "./pursuit/body.js";
+import { createRise } from "./pursuit/rise.js";
 
 const S = () => ({ x: 0, v: 0 });
 const FAR = 30; // yards off beyond which a chaser runs as he did
@@ -78,7 +79,7 @@ function ease(s, goal, up, down, dt, snap) {
 }
 
 export default function make() {
-  const men = new WeakMap(), goal = { drive: 0, gather: 0, reach: 0, close: 0 };
+  const rise = createRise(), men = new WeakMap(), goal = { drive: 0, gather: 0, reach: 0, close: 0 };
   let since = -1, live = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, step = 0;
 
   // How free he is to be shaped.
@@ -91,7 +92,7 @@ export default function make() {
     if (s.phase === "live" && !runs && p.rush && p.rush.phase !== "dropped") return 0;
     if (!s.tape && p.blockedUntil > s.t) return 0;
     // Coming off the old figure, wait until locomotion has him.
-    if (!cut && m.legs < 0.9) return 0;
+    if (!cut && (m.legs < 0.9 || m.getUp > 0.5)) return 0;
     let w = 1;
     if (!cut && m.owned > 0 && m.took && m.took.kind !== "space" && m.took.kind !== "anticipate") w = m.over ? 1 - smooth(0, 0.4, m.mix) : 1 - smooth(0.05, 0.5, m.mix);
     if (!cut && m.leaving > 0) w = 0;
@@ -104,6 +105,7 @@ export default function make() {
 
   return {
     frame(F, dt, cut) {
+      rise.frame(F, dt);
       step = dt || (F.tape ? clamp(F.shift || 0, 0, 0.25) : 0);
       live = false;
       const s = F.play, H = F.holder;
@@ -124,6 +126,7 @@ export default function make() {
     },
     intent(m, F, dt, cut) {
       if (m.it.p.side !== "D") return;
+      rise.intent(m, F, cut);
       let P = men.get(m);
       if (cut && P) P.on = false;
       if (!live && (busy <= 0 || !P || !P.on)) { if (P) P.on = false; return; }
@@ -202,6 +205,9 @@ export default function make() {
       if (now > 0.2 && I.legs && (w > 0 || !m.layer || m.layer === "loco")) m.layer = "pursuit";
       if (!live && now < 0.01 && P.look.x < 0.02 && (!P.feet.any || !I.legs)) P.on = false;
       else if (live && rx * rx + ry * ry > (FAR + 2) * (FAR + 2) && now < 0.01) P.on = false;
+    },
+    src(m) {
+      rise.src(m);
     },
     run(m, F, dt) {
       if (busy <= 0) return;
