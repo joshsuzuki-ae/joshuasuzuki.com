@@ -138,7 +138,7 @@ export function flagGeometry(flags) {
 
 // Options for light.std() that fly the cloth flagGeometry() makes.
 // `L` is the weather look, whose light the cloth takes.
-export function flagOptions(U, L = {}) {
+export function flagOptions(U, L = {}, st = {}) {
   const night = !!L.night;
   return {
     tag: "shell-flag", weather: "own", role: "prop", vision: false, ...(night ? { flood: 0 } : {}),
@@ -214,3 +214,6 @@ export function createCloth() {
     },
   };
 }
+
+// Something more to draw in the wind, or null (effects.js).
+export const effect = (ctx) => null;
