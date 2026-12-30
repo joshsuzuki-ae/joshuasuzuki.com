@@ -46,7 +46,9 @@ export function outcomeOf(s) {
 //   paused       a replay is held still
 //   length       seconds of the replay's tape, or 0 when unknown
 //   outcome      as `won`, but known ahead in a replay that kept its
-//                result, and from the catch on for an interception
+//                result, and from the catch on for an interception. A
+//                replay state that clears `result` may keep it aside as
+//                `keptResult`, with the carrier as `keptCarrier`.
 export function createLink(b, { calm = false } = {}) {
   const L = { now: 0, dt: 0, cut: true, replay: false, phase: "presnap", ball: [CENTER_X, 40, 1], los: 35, down: 1, togo: 10, cheer: 0, won: null, since: 0, road: !!b.theme.road, calm, camera: null, height: 720,
     t: 0, paused: false, length: 0, outcome: null };
@@ -74,8 +76,13 @@ export function createLink(b, { calm = false } = {}) {
       L.t = L.phase === "presnap" ? 0 : tape ? tape.t : (s.t || 0) + (dead ? 0 : frame.lead || 0);
       L.paused = !!tape && !!(tape.paused ?? (tape.holding && !dead));
       L.length = (tape && tape.duration) || 0;
-      const res = (L.replay || dead) && s.result ? s.result : null;
-      if (res !== known) { known = res; ahead = res && tell(outcomeOf(s)); }
+      const kept = L.replay && !s.result && s.keptResult && typeof s.keptResult === "object" ? s.keptResult : null;
+      const res = kept || ((L.replay || dead) && s.result ? s.result : null);
+      if (res !== known) {
+        known = res;
+        // `s` may inherit its fields, so it is not spread.
+        ahead = res && tell(outcomeOf(kept ? Object.assign(Object.create(s), { result: kept, carrier: s.keptCarrier ?? s.carrier }) : s));
+      }
       L.outcome = ahead || (L.phase === "yac" && s.catchKind === "int" ? picked : null);
       const r = L.phase === "dead" ? s.result || null : null;
       if (r !== seen) {
