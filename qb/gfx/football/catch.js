@@ -90,6 +90,10 @@ export function createCatch() {
       return low + (Math.max(top, low) - low) * g;
     },
 
+    // Every frame in flight, after the other stages. Returns `out` or a
+    // replacement.
+    fly(c, shot, F, out) { return out; },
+
     // The first frame in the catcher's hands. shot may be null.
     // Returns { take, entry } as hands.js describes.
     arrival(c, shot, out, hv) {

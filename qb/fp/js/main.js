@@ -35,13 +35,14 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { createSidelineDrift, drawnWorld } from "./camera/sideline.js";
+import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
@@ -50,6 +51,7 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { installControls, loadControlStyles } from "./controls/api.js";
 import { createGuide } from "./controls/guide.js";
 import { createInput, OVER_UI } from "./controls/input.js";
+import { attachControls } from "./controls/host.js";
 import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
@@ -668,6 +670,15 @@ function holdReplayEnd(s) {
   lp.hold = r.kind === "sack" ? 1.5 : 1.1;
 }
 
+// The new renderer's ball (gfx/anim/ball.js) is told how a replayed play
+// ended, and may keep the replay on its last frame for longer.
+const ballHooks = () => (picture && picture.isNew && picture.world?.world?.parts?.ball?.userData) || null;
+function tellBall(s, replaying) {
+  const hooks = ballHooks();
+  if (!hooks || !hooks.replayed) return;
+  try { hooks.replayed(s, replaying ? s.result || null : null, replaying ? app.loopReplay : null); } catch (err) { console.warn(err); }
+}
+
 // A quick throw or a sack right after a call at the line can be over before
 // the oracle has keyed the snap. The grade, and on a situation the down and
 // the clock, come with that key, so until it lands the last frame of the
@@ -778,7 +789,8 @@ function sitKick() {
 }
 
 // The new renderer draws the kicked ball (gfx/football/kick.js).
-const sitKicks = () => drawnWorld(picture)?.parts?.ball?.userData.kicks || null;
+const sitWorld = () => (picture && picture.isNew && picture.world?.world) || null;
+const sitKicks = () => sitWorld()?.parts?.ball?.userData.kicks || null;
 let sitKickSeen = null;
 function sitShowKick(kind, e) {
   const kicks = sitKicks();
@@ -786,7 +798,7 @@ function sitShowKick(kind, e) {
   if (!kicks) return;
   const g = app.game, s = app.state;
   try {
-    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: drawnWorld(picture), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
+    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: sitWorld(), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
   } catch (err) { console.warn(err); }
   if (sitKickSeen && sitReactTimer && sitKickSeen.react > 0) sitReact(sitReactKind, sitKickSeen.react);
 }
@@ -795,7 +807,7 @@ function sitKickFrame(s, now, dt) {
   if (!kicks) return undefined;
   const extra = {};
   try {
-    const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: drawnWorld(picture), state: s, extra });
+    const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: sitWorld(), state: s, extra });
     if (extra.aimed) picture.aim(cam);
     return kick ? { ...extra, kick } : undefined;
   } catch (err) { console.warn(err); sitKickSeen = null; return undefined; }
@@ -838,10 +850,7 @@ function renderSidelineCard() {
     sitBoard.hidden = true;
     return;
   }
-  clear(sitBoard).append(
-    h("span", { class: "sit-sl-tag", text: sl.tag }),
-    ...(sl.lines || []).filter(Boolean).map((line) => h("p", { text: line }))
-  );
+  clear(sitBoard).append(...scoreboard.card(sl));
   sitBoard.hidden = false;
 }
 
@@ -1596,6 +1605,7 @@ function throwTo(id, throwType = "bullet") {
     input.drop();
     app.throwPill = { id, text: `${r.label} ${type}`, kind: type, until: clock.now() + 950 };
     guide.note("throw", { id, type });
+    more.note("throw", { id, type });
   }
   closeChoice(app.pocket);
 }
@@ -1612,6 +1622,12 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
   cancelHoldThrow();
   const el = targetEls.get(id) || chipEl;
   const thumb = byThumb(ev);
+  const now = input.press(id, ev, thumb);
+  if (now === "none") return false;
+  if (now) {
+    throwTo(id, now);
+    return true;
+  }
   if (!thumb && ev && ev.shiftKey) {
     throwTo(id, "lob");
     return true;
@@ -1646,6 +1662,7 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
     }, Math.max(0, wait - late)),
   };
   holdThrow = rec;
+  input.charging(rec, ev, thumb);
   return true;
 }
 
@@ -1654,7 +1671,8 @@ function checkHoldDrag(ev) {
   if (!rec || rec.fired) return false;
   if (rec.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== rec.pointerId) return false;
   if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return false;
-  if (draggedOff({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec), onChip: rec.onChip, open: rec.open })) {
+  const drag = { downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec), onChip: rec.onChip, open: rec.open, rec };
+  if (input.dragged(drag, draggedOff(drag))) {
     cancelHoldThrow();
     if (!byThumb(ev)) input.rest();
     return true;
@@ -1683,9 +1701,9 @@ function throwToEyes(throwType = "bullet") {
   const s = app.state;
   if (!s || !canPass(s)) return;
   if (s.throwQueue) return;
-  const id = app.aimId || (s.qbEyes && s.qbEyes.id);
+  const id = app.aimId || input.fallback(s, (s.qbEyes && s.qbEyes.id) || null);
   if (id && eligible(s, s.byId[id])) throwTo(id, throwType);
-  else showBark(app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw.");
+  else showBark(input.noTarget(s, app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw."));
 }
 
 function refuse(text) {
@@ -2007,7 +2025,7 @@ function clearWasd(stop = false) {
 
 function syncWasdMove(s) {
   const keys = wasdVector(app.wasd);
-  const v = input.move(keys.x || keys.y ? keys : stick.vector(), s);
+  const v = keys.x || keys.y ? input.move(keys, s, "keys") : input.move(stick.vector(), s, "stick");
   const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
   if (active) {
     if (app.pocket.mode === "choose") {
@@ -2044,6 +2062,7 @@ function pocketMove(move) {
     input.drop();
     input.rest();
     guide.note("move", { move });
+    more.note("move", { move });
     clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
@@ -2062,6 +2081,7 @@ function pocketMove(move) {
 // The snap as the teach tape is showing it: the flow has put the players and
 // the ball back where they were, and says which moment that is (flow.tape).
 const replayOverlay = createStateOverlay();
+const tapeRoom = createTapeRoom(tapeCaption, stage);
 function replayState(s) {
   return replayViewState(s, flow.tape, replayOverlay);
 }
@@ -2128,6 +2148,14 @@ const resultHud = hudResult.createResultHud({
   redraw: () => (previewDirty = true),
   refresh: () => refreshAll(),
   quiet: () => clearBark(),
+  layout: hudLayout,
+  scale: () => hudScale,
+  drive: () => sitUiCtrl,
+  setSpeed: (v) => {
+    replaySpeed = v;
+    if (app.loopReplay) app.loopReplay.speed = v;
+    syncAll22Scrubber();
+  },
   scrubbed: () => {
     previewDirty = true;
     const st = app.state;
@@ -2308,7 +2336,7 @@ function refreshAll22Bar() {
     slow: grading && !!app.gradeWait.long,
     open: !!app.breakdownOpen,
     over: hold && hold.series ? hold.series.over : null,
-    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout) },
+    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout), runoff: nr, done },
     tools: sit && !grading ? situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }) : null,
   });
 }
@@ -2455,7 +2483,7 @@ function refreshHud() {
     tv.wear(stage, ourLook(app.theme));
   }
   scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
-  hudTl.hidden = !parts.length;
+  hudTl.hidden = !hudTl.firstChild;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
     if (hold.recap) lowerThird.hidden = true;
@@ -2466,8 +2494,7 @@ function refreshHud() {
       right.push(h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
   }
-  scoreboard.showClock(right);
-  hudTr.hidden = !right.length;
+  hudTr.hidden = !scoreboard.showClock(right);
   scoreboard.fit();
   syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
@@ -2529,6 +2556,7 @@ const liveHud = hudLive.createLiveHud({
   settling: () => !!app.postPlay || ui.dirty,
   flush: () => app.state && flushUI(),
   snapped: () => !!app.state && app.state.phase !== "presnap",
+  app,
   board: hudLive.createBoardWatch({
     picture: () => picture,
     camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect)),
@@ -2692,6 +2720,8 @@ window.addEventListener("keydown", (ev) => {
   }
   const s = app.state;
   if (!s) return;
+  code = more.key(ev, code);
+  if (!code) return;
   // Enter moves the game on as Space does, except on a control reached by keyboard and in live play.
   if (code === "Enter" && s.phase !== "live" && !app.menu && !ownsEnter(ev.target)) {
     ev.preventDefault();
@@ -2886,7 +2916,7 @@ function replayKey(code) {
 }
 
 window.addEventListener("keyup", (ev) => {
-  const code = keyCode(ev);
+  const code = more.keyUp(ev, keyCode(ev));
   if (ARROWS[code]) app.held[ARROWS[code]] = false;
   if (WASD[code]) {
     app.wasd[WASD[code]] = false;
@@ -3172,6 +3202,7 @@ marksEl.addEventListener("pointerdown", (ev) => {
   if (!chip) return;
   if (!byThumb(ev) && rightPress(ev)) {
     ev.preventDefault();
+    if (input.rightClick(ev, "tag")) return;
     if (ctl.rightClickAway && !input.stray(ev) && live(app.state) && app.pocket.mode !== "choose" && canPass(app.state)) throwAwaySoon();
     return;
   }
@@ -3241,7 +3272,7 @@ onCanvas("pointerdown", (ev) => {
       const under = mikeUnder(s, ev);
       if (under) app.aimMikeId = under !== s.mikeId ? under : null;
       if (app.aimMikeId) pointMike(app.aimMikeId);
-    } else if (!ctl.rightClickAway || input.stray(ev)) {
+    } else if (input.rightClick(ev, "field") || !ctl.rightClickAway || input.stray(ev)) {
       return;
     } else if (canPass(s)) {
       throwAwaySoon();
@@ -3281,7 +3312,7 @@ function mikeUnder(s, ev) {
     men.push({ id: d.id, x: top.x, y: top.y, body: { x: (top.x + low.x) / 2, top: top.y - 8, bottom: low.y + 8, halfW: clamp(tall * 0.3, 16, 44) } });
   }
   const hit = pickVisibleTarget(men, ev.clientX - r.left, ev.clientY - r.top, 28);
-  return hit ? hit.id : null;
+  return input.mike(s, ev.clientX - r.left, ev.clientY - r.top, men, hit ? hit.id : null);
 }
 onCanvas("contextmenu", (ev) => ev.preventDefault());
 
@@ -3293,13 +3324,14 @@ function pressSideline(hold) {
 function chipUnder(ev) {
   const r = canvas.getBoundingClientRect();
   const id = tappedMan(chips.trail, clock.now() - lateBy(ev), ev.clientX - r.left, ev.clientY - r.top);
-  return (id && app.visibleTargets.find((t) => t.id === id)) || null;
+  return input.chip(ev.clientX - r.left, ev.clientY - r.top, (id && app.visibleTargets.find((t) => t.id === id)) || null);
 }
 
 // Or the man whose jersey it came down on.
 function bodyUnder(ev) {
   const r = canvas.getBoundingClientRect();
-  return tappedBody(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, r.height - clearOf.bottom - 12);
+  const [x, y, floor] = [ev.clientX - r.left, ev.clientY - r.top, r.height - clearOf.bottom - 12];
+  return input.tapped(app.visibleTargets, x, y, floor, tappedBody(app.visibleTargets, x, y, floor));
 }
 
 // A thumb down on the field beside a chip is a thumb on the chip: tapped, held
@@ -4059,6 +4091,7 @@ const replayCam = connectReplay({
   refresh: refreshAll,
   lines: () => linesShown("helmet", prefs.lines, linesOverride),
   caption: tapeCaption,
+  ctx: viewCtx,
 });
 window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();
@@ -4252,14 +4285,14 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
-    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
+    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game))) });
     sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
     const kicked = sitKickFrame(s, now, dt);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
-    const board = app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game));
+    const board = scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game)));
     const boardPatch = ser
       ? { phase: "dead", down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99), board }
       : { phase: "dead", board };
@@ -4341,7 +4374,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !filmed && !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, outcome: replay && gfx && app.state ? app.state.result : undefined, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
@@ -4501,6 +4534,10 @@ const guide = createGuide({
   canPass: (s) => !!s && canPass(s),
   holding: () => (holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: holdThrow.lob } : null),
   changed: () => controls.guideChanged(),
+  hooks: () => more.hooks,
+  hudLayout,
+  sitActions: () => (isSituation() ? sitCtrl.availableActions() : null),
+  checkdown: (s) => checkdownBack(s),
 });
 controls.attachGuide(guide);
 // Until the menus offer it themselves: the guide again, from the controls sheet.
@@ -4538,6 +4575,28 @@ function firstHints(s) {
     showBark("Mouse to look, WASD to move. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
+
+// What the further parts of the controls may use of the page (controls/host.js).
+const more = attachControls({
+  app, view, flow, events, stage, overlay, marks: marksEl, actions, params, prefs, clock, clearOf, controls, input, stick, guide, hudLayout, playCard,
+  bench: !!bench,
+  storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+  canvas: () => canvas,
+  picture: () => picture,
+  aspect: () => aspectNow(),
+  hudScale: () => hudScale,
+  calm: () => reduceMotion.matches,
+  held: () => app.paused || pendingCloseOverlay || !!lostLayer || !overlay.hidden,
+  overlayName: () => (overlay.hidden ? null : closeSheet ? "sheet" : overlayName),
+  live, canPass, atTheLine, act, primary, throwTo, throwToEyes, scramble, pocketMove, dismissChoice, keepSoon, refuse,
+  throwAway: throwAwaySoon,
+  beginHold: beginHoldThrow, finishHold: finishHoldThrow, cancelHold: cancelHoldThrow,
+  holding: () => holdThrow,
+  checkdown: checkdownBack, eligible, mikeCandidates,
+  pointMike, setSlide, openAudibles, pickAudible, closeAudibles: closeMenu, toggleDrawer, closeDrawer,
+  togglePlayCard, holdPlayCard, toggleCam, toggleLines, holdLook, letGoOfAll, refreshAll, showBark, showMenu, showHelp, closeOverlay, scrubBy,
+  isSituation, sitCtrl, situationHold, replayActive: postPlayAll22Active,
+});
 
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
@@ -4730,6 +4789,7 @@ function frame(now, paint = true) {
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;
+    if (gfx) tellBall(s, isReplaying);
     viewCtx.qbX = s.qb.x + s.qb.vx * ahead;
     viewCtx.qbY = s.qb.y + s.qb.vy * ahead;
     viewCtx.mouseLook = true;
@@ -4765,7 +4825,7 @@ function frame(now, paint = true) {
     viewCtx.frame = true;
     // (The slab comes up a frame after the cut; the framing is there for the cut.)
     viewCtx.film = postPlayAll22Active(s) ? footprintOf(s) : null;
-    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
+    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : tapeRoom.under(app.replay, picture.size);
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
@@ -4791,6 +4851,7 @@ function frame(now, paint = true) {
     if (app.pocket.mode === "choose") liveHud.countdown(app.pocket);
     liveHud.keepClear();
   }
+  more.tick(dtReal);
   guide.tick(dtReal);
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();

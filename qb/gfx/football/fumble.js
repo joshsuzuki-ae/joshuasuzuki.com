@@ -51,9 +51,15 @@ export function createFumble() {
 
     // Asked first on every frame of play. Returns a stage to draw in place
     // of all others, "hide" to draw nothing, or null to carry on.
-    // In a First Person replay `c.r` is null; `c.f.outcome` is then the
-    // finished play's result and `c.f.tape` its tape.
+    // In a First Person replay `c.r` is null; `c.outcome` is then the
+    // finished play's result and `c.f.tape` its tape. While the tape is
+    // held at its end `c.dt` is 0; `c.d.wall` and `c.f.now` run on.
     before() { return null; },
+
+    // Asked once each time First Person's looping replay comes to rest on
+    // its last frame. outcome: the result. hold: seconds it would rest.
+    // state: the finished snap. Returns more seconds (3 at most), or 0.
+    hold() { return 0; },
 
     // Every held frame, after the hold is worked out.
     // h: { stage, out, entry, taking, hv, changed }. Change h in place and

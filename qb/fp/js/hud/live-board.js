@@ -1,7 +1,7 @@
 // Keeps toasts off the stadium's far screen, which carries the score and the
 // clock. No DOM, so tests run under Node.
 import { farScreen } from "../scoreboard/sideline.js";
-import { overlaps } from "./live-words.js";
+import { overlaps } from "./live-spot.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 

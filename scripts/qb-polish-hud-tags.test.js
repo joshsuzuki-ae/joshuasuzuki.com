@@ -128,26 +128,222 @@ test("two tags meeting keep the order their men had", async () => {
   }
 });
 
-test("a chip travels the whole way to and from an edge", async () => {
+// A phone held sideways, its chips placed by their centers.
+const WIDE = { left: 12, top: 64, right: 832, bottom: 324 };
+const TALL = { left: 12, top: 70, right: 378, bottom: 760 };
+const THUMB = { level: 145, above: true, sticky: true, gap: 12, edgeGap: 12 };
+const chip = (id, x, cy, more) => tag(id, x, cy + 28, { w: 54, h: 32, ...more });
+const covered = (a, b) => Math.max(0, (a.w + b.w) / 2 - Math.abs(a.cx - b.cx)) * Math.max(0, (a.h + b.h) / 2 - Math.abs(a.cy - b.cy));
+const home = (t) => Math.hypot(t.cx - t.x, t.cy - (t.y - t.lift - t.h / 2));
+
+// One frame of touch chips: none drawn over another, and each either eases
+// or is handed off straight to its place.
+function touchFrame(L, lay, items, box, avoid, opts, what) {
+  const was = items.map((t) => ({ ...t }));
+  L.layoutTags(lay, items, box, avoid, DT, opts);
+  clear(items, box, avoid, what);
+  items.forEach((t, i) => {
+    const q = was[i];
+    for (let j = i + 1; j < items.length; j++) assert.equal(covered(t, items[j]), 0, `${what}: ${t.id} drawn clear of ${items[j].id}`);
+    if (t.hop !== q.hop) assert.ok(Math.hypot(t.cx - t.gx, t.cy - t.gy) < 0.01, `${what}: ${t.id} handed off to its place`);
+    else assert.ok(Math.hypot(beyond(t.cx - q.cx, t.x - q.x), beyond(t.cy - q.cy, t.y - q.y)) <= L.LAYOUT.slide * DT + 0.5, `${what}: ${t.id} eases`);
+  });
+}
+
+test("a chip eases a short way to an edge and is handed off a long way", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const items = [chip("far", 0, 0, { side: -1, near: 2 }), chip("mid", 0, 0, { side: -1, near: 1.2 }), chip("a", 60, 374)];
+  const opts = { ...THUMB, level: 374 };
+  L.layoutTags(lay, items, TALL, [], Infinity, opts);
+  assert.ok(items[1].cy < 374 - 60 && items[1].cy > 374 - 130, "on an upright phone the column waits above the row");
+  assert.ok(items[0].cy < items[1].cy, "the nearer man lowest");
+  assert.equal(home(items[2]), 0, "which leaves the row to the man in view");
+  const a = items[2];
+  for (const side of [-1, 1, 0, 1, 0]) {
+    const was = a.side;
+    const hops = a.hop;
+    a.side = side;
+    touchFrame(L, lay, items, TALL, [], opts, "changing sides");
+    if (was && side) assert.equal(a.hop, hops + 1, "from one edge to the other at once");
+    for (let f = 0; f < 30; f++) touchFrame(L, lay, items, TALL, [], opts, "settling");
+    assert.ok(Math.hypot(a.cx - a.gx, a.cy - a.gy) < 0.01, "and arrives");
+  }
+  const l2 = L.createTagLayout();
+  const b = chip("b", 70, 150);
+  L.layoutTags(l2, [b], WIDE, [], Infinity, THUMB);
+  for (const side of [-1, 0]) {
+    b.side = side;
+    touchFrame(L, l2, [b], WIDE, [], THUMB, "short way");
+    assert.ok(Math.hypot(b.cx - b.gx, b.cy - b.gy) > 10, "a short way eases");
+    for (let f = 0; f < 30; f++) touchFrame(L, l2, [b], WIDE, [], THUMB, "short way");
+    assert.equal(b.hop, 0);
+  }
+});
+
+test("a raised column waits together under a caption and goes back up after", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const opts = { ...THUMB, level: 367 };
+  const radio = [{ left: 23, top: 169, right: 368, bottom: 295 }];
+  const items = [0, 1, 2].map((i) => chip(`c${i}`, 0, 0, { w: 70, side: -1, near: 1 + i * 0.1 }));
+  L.layoutTags(lay, items, TALL, radio, Infinity, opts);
+  clear(items, TALL, radio, "under the caption");
+  for (const t of items) assert.ok(t.cy > 295 && t.cy < 430, `${t.id} waits just under the caption`);
+  for (let f = 0; f < 40; f++) touchFrame(L, lay, items, TALL, [], opts, `frame ${f}`);
+  for (const t of items) assert.ok(t.cy < 280, `${t.id} is back above the row`);
+});
+
+test("two chips leaving an edge together keep their order", async () => {
   const { L } = await mods;
   const box = { left: 10, top: 70, right: 380, bottom: 760 };
   const lay = L.createTagLayout();
-  const items = [tag("far", 0, 0, { side: -1, near: 2 }), tag("mid", 0, 0, { side: -1, near: 1.2 }), tag("a", 120, 400)];
   const opts = { level: 374, above: true, sticky: true, gap: 12, edgeGap: 12 };
+  const items = [tag("a", 130, 400, { side: -1, near: 2 }), tag("b", 135, 400, { side: -1, near: 1.2 })];
   L.layoutTags(lay, items, box, [], Infinity, opts);
-  assert.equal(items[1].cy, 374, "the nearer man waits lowest");
   assert.ok(items[0].cy < items[1].cy);
-  const a = items[2];
-  for (const side of [-1, 0, 1, 0]) {
-    a.side = side;
-    for (let f = 0; f < 60; f++) {
-      const [x, y] = [a.cx, a.cy];
-      L.layoutTags(lay, items, box, [], DT, opts);
-      clear(items, box, [], "sliding");
-      assert.ok(Math.hypot(a.cx - x, a.cy - y) <= L.LAYOUT.slide * DT + 1e-6);
-    }
-    assert.ok(Math.hypot(a.cx - a.gx, a.cy - a.gy) < 0.01, "and arrives");
+  for (const t of items) t.side = 0;
+  for (let f = 0; f < 60; f++) {
+    L.layoutTags(lay, items, box, [], DT, opts);
+    clear(items, box, [], "leaving together");
+    assert.ok(items[0].cy < items[1].cy, `frame ${f}: the upper chip stays above`);
   }
+});
+
+test("chips trading places at an edge pass clear of each other", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const z = chip("z", 0, 0, { side: -1, near: 2 });
+  const h = chip("h", 58, 141, { side: -1, near: 1.5 });
+  const rb = chip("rb", 60, 188, { w: 62 });
+  const items = [z, h, rb];
+  L.layoutTags(lay, items, WIDE, [], Infinity, THUMB);
+  for (let f = 0; f < 170; f++) {
+    // H comes in and waits beside the column while the back drops out below
+    // him; then the back comes back in just as H leaves.
+    if (f === 5) h.side = 0;
+    if (f === 12) rb.side = -1;
+    if (f >= 80) h.x = Math.max(30, 58 - (f - 80));
+    if (f >= 100) {
+      rb.side = 0;
+      rb.x = 57 + (f - 100) * 2;
+      rb.y = 116 + 28 + (f - 100) * 0.3;
+    }
+    if (f === 115) h.side = -1;
+    touchFrame(L, lay, items, WIDE, [], THUMB, `frame ${f}`);
+    if (f === 60) assert.equal(rb.cy, 145, "the back takes the place H left");
+    if (f >= 100) assert.ok(rb.gy <= rb.y - 28 + 1, `frame ${f}: the back is not sent below his man`);
+  }
+  assert.ok(home(rb) < 3, "and comes home once clear");
+});
+
+test("a chip joining a column leaves the chip in it alone", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const a = chip("a", 0, 0, { side: -1 });
+  const c = chip("c", 150, 200);
+  const items = [a, c];
+  const opts = { ...THUMB, level: 190 };
+  L.layoutTags(lay, items, WIDE, [], Infinity, opts);
+  assert.equal(a.cy, 190);
+  c.side = -1;
+  for (let f = 0; f < 60; f++) {
+    touchFrame(L, lay, items, WIDE, [], opts, `frame ${f}`);
+    assert.equal(a.cy, 190, `frame ${f}: the chip there stays`);
+    assert.ok(c.gy < a.gy, `frame ${f}: the newcomer joins above`);
+  }
+});
+
+test("a chip with another in its way is handed off past it", async () => {
+  const { L } = await mods;
+  for (const off of [-12, 0, 12]) {
+    const lay = L.createTagLayout();
+    const still = chip("still", 220, 180);
+    const a = chip("a", 420, 180 + off);
+    const items = [still, a];
+    const opts = { ...THUMB, level: 180 + off };
+    L.layoutTags(lay, items, WIDE, [], Infinity, opts);
+    for (const side of [-1, 0]) {
+      const hops = a.hop;
+      a.side = side;
+      touchFrame(L, lay, items, WIDE, [], opts, "handoff");
+      assert.equal(a.hop, hops + 1, "handed off at once");
+      for (let f = 0; f < 30; f++) touchFrame(L, lay, items, WIDE, [], opts, `frame ${f}`);
+      assert.equal(home(still), 0, "the other chip stays put");
+    }
+  }
+});
+
+test("a crowd of chips on a sideways phone stays off the players", async () => {
+  const { L } = await mods;
+  for (const x of [60, 100, 150, 300, 780]) {
+    const items = [chip("a", x, 145), chip("b", x + 5, 145), chip("c", x + 10, 147), chip("d", x, 143)];
+    L.layoutTags(L.createTagLayout(), items, WIDE, [], Infinity, THUMB);
+    clear(items, WIDE, [], `crowd at ${x}`);
+    const below = items.filter((t) => t.gy > t.y - 28 + 14);
+    assert.ok(below.length <= 1, `crowd at ${x}: at most one chip below`);
+    for (const t of below) assert.ok(t.gy < t.y - 28 + 60, `crowd at ${x}: and only one row down`);
+  }
+  // Two men crossing: one steps over the other.
+  const lay = L.createTagLayout();
+  const items = [chip("a", 250, 145), chip("b", 550, 145)];
+  L.layoutTags(lay, items, WIDE, [], Infinity, THUMB);
+  let over = 0;
+  for (let f = 0; f < 150; f++) {
+    items[0].x += 2;
+    items[1].x -= 2;
+    touchFrame(L, lay, items, WIDE, [], THUMB, `frame ${f}`);
+    for (const t of items) {
+      assert.ok(t.cy <= 146, `frame ${f}: ${t.id} stays above his man`);
+      over = Math.max(over, 145 - t.cy);
+    }
+  }
+  assert.ok(over > 30, "one stepped over");
+  for (const t of items) assert.ok(home(t) < 1, "and both are home");
+});
+
+test("a tag under a panel that opens leaves at once", async () => {
+  const { L } = await mods;
+  const drawer = [{ left: 250, top: 60, right: 600, bottom: 200 }];
+  for (const opts of [THUMB, {}]) {
+    const lay = L.createTagLayout();
+    const t = tag("mike", 420, 150, { w: 60, h: 26 });
+    L.layoutTags(lay, [t], WIDE, [], Infinity, opts);
+    L.layoutTags(lay, [t], WIDE, [], DT, opts);
+    L.layoutTags(lay, [t], WIDE, drawer, DT, opts);
+    clear([t], WIDE, drawer, "beside the drawer");
+    assert.ok(!overlap(rect(t, false), drawer[0]), "drawn clear of it in the same frame");
+    for (let f = 0; f < 90; f++) L.layoutTags(lay, [t], WIDE, [], DT, opts);
+    assert.ok(home(t) < 0.5, "and home again once it closes");
+  }
+});
+
+test("leader lines keep out from behind other tags", async () => {
+  const { M } = await mods;
+  const at = (id, x, y, cx, cy) => ({ id, x, y, cx, cy, w: 54, h: 32, lift: 12, side: 0 });
+  const crosses = (l, u) => {
+    if (!l.line) return false;
+    for (let i = 0; i <= 50; i++) {
+      const x = l.x + (Math.cos(l.angle) * l.len * i) / 50;
+      const y = l.y + (Math.sin(l.angle) * l.len * i) / 50;
+      if (Math.abs(x - u.cx) < u.w / 2 && Math.abs(y - u.cy) < u.h / 2) return true;
+    }
+    return false;
+  };
+  const top = at("top", 300, 200, 300, 128);
+  const low = at("low", 300, 200, 300, 172);
+  assert.ok(crosses(M.leaderOf(top, 1), low), "straight down it would cross");
+  const l = M.leaderOf(top, 1, {}, [low, top]);
+  assert.ok(!crosses(l, low), "it stops short");
+  assert.ok(l.line && l.len > 8, "still pointing the way");
+  // With a way around, it takes that.
+  const aside = at("aside", 330, 220, 300, 128);
+  const near = at("near", 340, 220, 352, 172);
+  const r = M.leaderOf(aside, 1, {}, [near, aside]);
+  assert.ok(r.line && !crosses(r, near));
+  assert.ok(Math.abs(r.x + Math.cos(r.angle) * r.len - 330) < 0.01, "and reaches its man");
+  // A clear line is left as it was.
+  assert.deepEqual(M.leaderOf(top, 1, {}, [top, at("far", 600, 200, 600, 172)]), M.leaderOf(top, 1));
 });
 
 test("a tag on the edge of a conflict does not oscillate", async () => {
@@ -293,6 +489,7 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
   ];
   let seen = 0;
   let cues = 0;
+  let hops = 0;
   snaps.shippedSnaps(10).forEach((sn, i) => {
     const vw = views[i % views.length];
     const s = snaps.snapBall(snaps.atLine(sn));
@@ -321,6 +518,15 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
         seen++;
         if (t.side) cues++;
         const q = prev.get(t.id);
+        if (vw.touch) {
+          for (const u of items) if (u !== t) assert.equal(covered(t, u), 0, `${t.id} drawn over ${u.id}`);
+          if (q && t.hop !== q.hop) {
+            hops++;
+            assert.ok(Math.hypot(t.cx - t.gx, t.cy - t.gy) < 0.01, `${t.id} handed off to its place`);
+            now.set(t.id, { x: t.x, y: t.y, cx: t.cx, cy: t.cy, side: t.side, hop: t.hop });
+            continue;
+          }
+        }
         if (q && !q.side && !t.side) {
           const j = Math.hypot(beyond(t.cx - q.cx, t.x - q.x), beyond(t.cy - q.cy, t.y - q.y));
           const most = (vw.touch ? L.LAYOUT.slide : L.LAYOUT.hurry) * B.k * DT + 0.5;
@@ -329,12 +535,13 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
           const j = Math.hypot(t.cx - q.cx, t.cy - q.cy);
           assert.ok(j <= L.LAYOUT.slide * B.k * DT + 0.5, `${t.id} jumped ${j.toFixed(1)}px at the edge`);
         }
-        now.set(t.id, { x: t.x, y: t.y, cx: t.cx, cy: t.cy, side: t.side });
+        now.set(t.id, { x: t.x, y: t.y, cx: t.cx, cy: t.cy, side: t.side, hop: t.hop });
       }
       prev = now;
     }
   });
   assert.ok(seen > 1000 && cues > 0, `tags were shown (${seen}, ${cues} at an edge)`);
+  assert.ok(hops < 40, `handoffs stay rare (${hops})`);
 });
 
 test("what tags say holds up over hundreds of snaps", async () => {
@@ -384,8 +591,6 @@ test("what tags say holds up over hundreds of snaps", async () => {
   }
   assert.ok(n >= 200 && shots > 5);
   for (const lob of [true, false]) for (const touch of [true, false]) ok(M.holdWords(lob, touch).word);
-  assert.equal(M.lobMs("relaxed"), 360);
-  assert.equal(M.lobMs(undefined, 260), 260);
 });
 
 test("tucked tags go quickly and a held one stays", async () => {
@@ -400,6 +605,10 @@ test("tucked tags go quickly and a held one stays", async () => {
   let items = frame(M, V, B, f);
   assert.match(items[0].cls, /^fp-mark fp-target\b.* on\b.* holding lob/);
   assert.equal(B.prompt.text, "LOB LET GO");
+  f.aim = items[1].id;
+  f.now = 8;
+  items = frame(M, V, B, f);
+  assert.deepEqual(items.filter((t) => t.on).map((t) => t.id), [id], "only the held chip is lit");
   for (let k = 0; k < 120 && !s.tucked; k++) {
     engine.step(s);
     engine.command(s, { type: "run", decidedAt: s.t });
@@ -446,6 +655,12 @@ test("a back swaying across the edge nearby does not blink in and out", async ()
 test("the stylesheet keeps to the shared tokens", () => {
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-tags.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /backdrop-filter|#[0-9a-f]{3,8}\b|rgba?\(/i);
-  for (const [, props] of css.matchAll(/transition:([^;]+);/g)) assert.doesNotMatch(props, /transform|all|width|left|top/);
+  for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    for (const [, props] of body.matchAll(/transition:([^;]+);/g)) {
+      assert.doesNotMatch(props, /\ball\b|width|left|top|background|shadow|color/);
+      // The box itself follows the picture with no lag.
+      if (!/\.fp-tag-face\s*$/.test(sel)) assert.doesNotMatch(props, /transform/);
+    }
+  }
   assert.match(css, /prefers-reduced-motion/);
 });

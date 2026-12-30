@@ -2,7 +2,6 @@ import { seen } from "../../js/sim/vision.js";
 import { gameOver } from "../../js/gameday/gfx-pace.js";
 import { createCamera, copyPose } from "./camera.js";
 import { createReplays } from "./replay.js";
-import { stagingFor } from "../camera/venue.js";
 
 // The new renderer (gfx/render/world.js) as a backend of the Gameday host
 // (js/gameday/host.js). What the game lends it, `page`, is gfxPage in
@@ -93,7 +92,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   // the shot is placed again once the menu is gone.
   let unplaced = true, under = false;
   const underWay = (s) => !!s && (moving(s) || (s.phase === "dead" && !!s.runAwaitingFilm));
-  const replays = made || createReplays({ staging: () => stagingFor(world), fall: (s, k) => world.fall(s, k) }, { steady, clock });
+  const replays = made || createReplays({ staging: () => world.staging, fall: (s, k) => world.fall(s, k) }, { steady, clock });
 
   // Contact is replayed only at the size it was recorded, so a resize
   // resizes nobody between the snap and the next play.

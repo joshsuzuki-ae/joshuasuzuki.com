@@ -153,7 +153,14 @@ test("the edit runs forward through the whole tape and keeps its subject in the 
           const s = shotAt(d, i * DT);
           assert.equal(c.shot, s.label);
           const j = s.beat === "wide" && play.thrown && !play.away && i * DT < play.release ? play.qb : play.of(s.subject);
-          for (const z of [0.15, 1.9]) assert.ok(inside(c, sh, play.px(j, i), play.py(j, i), z), `${play.kind} ${s.beat}/${s.kind} ${sh.aspect} side ${sh.side}: subject at ${i}`);
+          const tag = `${play.kind} ${s.beat}/${s.kind} ${sh.aspect} side ${sh.side}`;
+          // A shot that carries the ball in may wait to take the man in
+          // until both fit, but holds the ball meanwhile.
+          const early = s.own && i * DT >= play.release && i * DT + DT < s.of.seenFrom - 0.05;
+          if (early) {
+            const b = play.ball(i * DT);
+            assert.ok(inside(c, sh, b.x, b.y, b.z), `${tag}: ball at ${i}`);
+          } else for (const z of [0.15, 1.9]) assert.ok(inside(c, sh, play.px(j, i), play.py(j, i), z), `${tag}: subject at ${i}`);
           if (s.beat === "wide") assert.equal(c.lens, false);
           else assert.ok(c.lens.dof > 0 && c.lens.focus.length === 3);
         }

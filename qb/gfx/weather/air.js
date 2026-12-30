@@ -3,11 +3,13 @@
 // floodlight banks. Everything here is constant, since the shared GLSL
 // declares no uniforms of this folder's.
 import { num, v3, wrap } from "./glsl.js";
-import { BANKS } from "./looks.js";
+import { BANKS, groupOf } from "./looks.js";
 import { dirOf } from "./spec.js";
 
 export function airBody(L) {
   const A = L.air || {}, S = L.skyLook;
+  const G = groupOf(L), own = (G.air && G.air(L, { BANKS, dirOf, num, v3 })) || {};
+  if (own.body) return own.body;
   const start = num(A.start ?? 22);
   // Mean density along the ray when haze thins with height.
   const thick = A.height
@@ -33,7 +35,7 @@ export function airBody(L) {
   ${thick}
   float f = 1.0 - exp(-max(dist - ${start}, 0.0) * uHaze * dens);
   vec3 air = uHazeCol;
-  ${tint}
+  ${tint}${A.most !== undefined ? `\n  f = min(f, ${num(A.most)});` : ""}${own.after ? `\n  ${own.after}` : ""}
   return mix(col, air, f);`;
 }
 

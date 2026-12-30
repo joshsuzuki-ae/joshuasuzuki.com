@@ -1,5 +1,6 @@
 // What the weather hands every surface of the new renderer. Any part may
-// import this; it pulls in none of the weather looks.
+// import this; it pulls in none of the weather looks. The GLSL of each
+// kind of response lives in inputs-*.js.
 //
 //   const wx = weatherInputs(light);        // never null, in all 12 looks
 //   light.std(params, {
@@ -13,6 +14,10 @@
 // linear and in the units of uSunCol: irradiance on a face turned to the
 // light, so a white matte face returns color * 0.3183.
 import { THREE, CENTER_X, MID_Y } from "../render/shared.js";
+import { gustGlsl, blow, more as windMore } from "./inputs-wind.js";
+import { surfaceGlsl, reflectGlsl, stdSurface, more as surfaceMore } from "./inputs-surface.js";
+import { shadeGlsl, addShadeGlsl, stdLight, more as floodMore } from "./inputs-flood.js";
+import { standsGlsl, more as standsMore } from "./inputs-stands.js";
 
 export const WEATHER_INPUTS = 1;
 
@@ -67,29 +72,7 @@ uniform vec4 uWxGust;    // x: seconds, y: flutter phase (radians, runs faster i
 uniform vec4 uWxBowl;    // center x, y, half width, half length of the field's surround
 const vec3 WX_SNOW_COLOR = ${v3(W.snowColor)};
 
-// A gust passing over ground point p, 0..1. Gusts travel downwind.
-float wxGustAt(vec2 p){
-  float s = dot(p, uWxAir.xy), c = dot(p, vec2(-uWxAir.y, uWxAir.x)), t = uWxGust.x * (4.0 + uWxAir.w);
-  return clamp(0.5 + 0.3 * sin((s - t) * 0.11 + sin(c * 0.07) * 1.5) + 0.2 * sin((s - t * 1.3) * 0.29 + c * 0.13), 0.0, 1.0);
-}
-// Offset from its tie of a point 'along' (0..1) a cloth 'len' yards long.
-// Hangs in still air and stands out downwind from about 8 mph.
-vec3 wxFly(float along, float len, float phase){
-  float lift = uWxAir.z, d = along * len, ph = uWxGust.y + phase;
-  vec2 side = vec2(-uWxAir.y, uWxAir.x);
-  float wave = (sin(ph - along * 5.2) * 0.1 + sin(ph * 1.9 - along * 9.0) * 0.035) * len * (0.3 + lift) * along;
-  float bob = sin(ph * 1.3 - along * 6.0 + 1.0) * 0.05 * len * along * lift;
-  return vec3(uWxAir.xy * d * lift + side * wave, -(1.0 - lift) * d * 0.9 + bob);
-}
-// Share of a point under snow. up: world normal z. open: 0 sheltered .. 1 open sky. grain: noise about 0.5.
-float wxSnowOn(float up, float open, float grain){
-  return smoothstep(0.45, 0.8, up + 0.6 * (grain - 0.5)) * open * uWxState.y;
-}
-// How wet a point is, with the same arguments.
-float wxWetOn(float up, float open){
-  return (0.4 + 0.6 * smoothstep(0.2, 0.8, up)) * open * uWxState.x;
-}
-${W.banks.length ? /* glsl */ `uniform vec4 uWxBankDir[4];  // xyz toward the bank, w 1 when the key light supplies it
+${gustGlsl(W)}${surfaceGlsl(W)}${W.banks.length ? /* glsl */ `uniform vec4 uWxBankDir[4];  // xyz toward the bank, w 1 when the key light supplies it
 uniform vec4 uWxBankCol[4];  // rgb irradiance, w glint in reflections
 uniform vec4 uWxBankAt[4];   // xyz where the bank hangs
 uniform vec4 uWxStands;      // rgb spill, w player lift
@@ -106,21 +89,7 @@ uniform vec4 uWxMirrorHi;
 ${lit ? /* glsl */ `uniform sampler2D tWxShade;
 uniform vec4 uWxShadeBox;    // x0, y0, 1/width, 1/height
 uniform vec4 uWxShadeMix;    // each extra bank's share of the light on level ground
-// Share of the floodlight reaching ground point p. Multiply the key light by it too.
-float wxFalloff(vec2 p){
-  vec2 q = (p - uWxBowl.xy) / vec2(34.0, 68.0);
-  return 1.0 - uWxRig.z * smoothstep(0.55, 1.45, length(q));
-}
-// Players' shadows from each bank on the ground: 1 lit .. 0 blocked.
-vec4 wxVisible(vec2 p){
-  vec2 uv = (p - uWxShadeBox.xy) * uWxShadeBox.zw, e = min(uv, 1.0 - uv);
-${W.deepen ? `  vec4 s = textureLod(tWxShade, uv, 0.0) * smoothstep(0.0, 0.03, min(e.x, e.y));
-  vec4 o = s * step(0.001, uWxShadeMix);
-  return 1.0 - max(s, vec4(max(max(o.x, o.y), max(o.z, o.w)) * ${num(W.deepen)}));` : "  return 1.0 - textureLod(tWxShade, uv, 0.0) * smoothstep(0.0, 0.03, min(e.x, e.y));"}
-}
-// The same for all extra banks together.
-float wxAddVisible(vec2 p){ return dot(wxVisible(p), uWxShadeMix); }
-// Irradiance the extra banks put on a face at p turned to N, before falloff.
+${shadeGlsl(W)}// Irradiance the extra banks put on a face at p turned to N, before falloff.
 // vis: wxVisible(p.xy) on the ground, vec4(1.0) elsewhere.
 vec3 wxAddLight(vec3 N, vec4 vis){
   return wxBankAdd(0) * (max(dot(N, uWxBankDir[0].xyz), 0.0) * vis.x)
@@ -128,55 +97,14 @@ vec3 wxAddLight(vec3 N, vec4 vis){
        + wxBankAdd(2) * (max(dot(N, uWxBankDir[2].xyz), 0.0) * vis.z)
        + wxBankAdd(3) * (max(dot(N, uWxBankDir[3].xyz), 0.0) * vis.w);
 }
-// Floodlight spilling over the stands at p, as irradiance. Multiply by 0.3183 * albedo.
-vec3 wxStandsAt(vec3 p){
-  vec2 q = p.xy - uWxBowl.xy;
-  float swell = 0.86 + 0.14 * sin(atan(q.y * 0.6, q.x + 1e-4) * 9.0 + 1.0);
-  float out_ = length(max(abs(q) - uWxBowl.zw, 0.0));
-  float inside = 1.0 - smoothstep(uWxBowlK.x * 0.88, uWxBowlK.x * 1.14, out_);
-  return uWxStands.rgb * (swell * mix(1.2, 0.42, smoothstep(8.0, uWxBowlK.y * 0.95, p.z)) * mix(0.15, 1.0, inside));
-}
-// The same on a face turned to N: faces looking into the bowl take more.
-vec3 wxStandsOn(vec3 p, vec3 N){
-  vec3 toF = normalize(vec3((uWxBowl.xy - p.xy) * vec2(1.0, 0.5), 30.0));
-  return wxStandsAt(p) * clamp(dot(N, toF) * 0.6 + 0.45, 0.0, 1.0);
-}
-// Diffuse and one glint from the extra banks, for a standing surface.
-void wxAddShade(vec3 p, vec3 N, vec3 V, vec3 alb, float rough, float k, float rim, inout vec3 dif, inout vec3 spe){
-  float nv = clamp(dot(N, V), 0.0, 1.0), a = max(rough * rough, 0.03), edge = 1.0 - nv;
-  float F = 0.03 + 0.5 * edge * edge * edge * edge * edge;
-  for (int i = 0; i < 4; i++) {
-    vec3 D = uWxBankDir[i].xyz, c = wxBankAdd(i) * (0.3183 * k);
-    float nl = dot(N, D), nh = clamp(dot(N, normalize(D + V)), 0.0, 1.0);
-    dif += alb * c * clamp((nl + 0.15) / 1.15, 0.0, 1.0);
-    float t = 1.0 / (nh * nh * (a * a - 1.0) + 1.0);
-    spe += c * (min(a * a * t * t, 60.0) * F * clamp(nl * 4.0, 0.0, 1.0));
-    spe += c * (0.12 + 0.88 * alb) * (pow(edge, 3.5) * clamp(nl * 1.4, 0.0, 1.0) * clamp(0.3 - dot(D, V), 0.0, 1.0) * rim);
-  }
-}
-` : /* glsl */ `float wxFalloff(vec2 p){ return 1.0; }
+${standsGlsl(W)}${addShadeGlsl(W)}` : /* glsl */ `float wxFalloff(vec2 p){ return 1.0; }
 vec4 wxVisible(vec2 p){ return vec4(1.0); }
 float wxAddVisible(vec2 p){ return 1.0; }
 vec3 wxAddLight(vec3 N, vec4 vis){ return vec3(0.0); }
 vec3 wxStandsAt(vec3 p){ return vec3(0.0); }
 vec3 wxStandsOn(vec3 p, vec3 N){ return vec3(0.0); }
 void wxAddShade(vec3 p, vec3 N, vec3 V, vec3 alb, float rough, float k, float rim, inout vec3 dif, inout vec3 spe){}
-`}// Radiance a wet face at p mirrors along R: stands low, sky high, and the
-// banks drawn out into streaks. rough 0..1 widens them. No Fresnel applied.
-vec3 wxReflect(vec3 p, vec3 R, float rough){
-  vec3 env = mix(uWxMirrorLo.rgb, uWxMirrorHi.rgb, smoothstep(0.05, 0.4, R.z));
-${glints ? `  float wide = mix(0.05, 0.3, rough);
-  vec2 a = normalize(R.xy + 1e-5);
-  for (int i = 0; i < 4; i++) {
-    vec3 D = normalize(uWxBankAt[i].xyz - p);
-    vec2 b = normalize(D.xy + 1e-5);
-    float side = a.x * b.y - a.y * b.x, up = R.z - D.z;
-    float f = step(0.0, dot(a, b)) * exp(-(side * side) / (wide * wide) - up * up / (0.04 + 0.5 * rough));
-    env += uWxBankCol[i].rgb / max(max(uWxBankCol[i].r, max(uWxBankCol[i].g, uWxBankCol[i].b)), 1e-3) * (f * uWxBankCol[i].w);
-  }
-` : ""}  return env;
-}
-#endif
+`}${reflectGlsl(W, glints)}#endif
 `;
 }
 
@@ -219,6 +147,7 @@ export function createWeatherInputs(spec = {}) {
     uWxShadeBox: v4(0, 0, 1, 1),
     uWxShadeMix: v4(...share.map((v) => v / total)),
   });
+  for (const more of [windMore, surfaceMore, floodMore, standsMore]) Object.assign(U, more(W));
   W.uniforms = U;
   W.glsl = glslFor(W);
   // Live wind, updated every frame: velocity in yd/s, its speed, cloth lift and gust.
@@ -228,46 +157,18 @@ export function createWeatherInputs(spec = {}) {
   // and, on players, rim and fill. Needs wx.glsl in fPars.
   W.stdLight = ({ player = false, occ = player ? "mix(0.5, 1.0, gxAo)" : "mix(0.3, 1.0, gxAo)", scale = 1, gloss = 1 } = {}) => {
     if (W.rigged) return "";
-    if (W.lit) return `{
-  float wxK = wxFalloff(vGxW.xy);
-  vec3 wxD = vec3(0.0), wxS = vec3(0.0);
-  wxAddShade(vGxW, gwn, normalize(cameraPosition - vGxW), material.diffuseContribution, material.roughness, (${occ}) * wxK * ${player ? "uWxRig.y" : "1.0"} * ${num(scale)}, ${player ? "uWxRig.w * 1.4" : "0.0"}, wxD, wxS);
-  reflectedLight.directDiffuse = reflectedLight.directDiffuse * wxK + wxD;
-  reflectedLight.directSpecular = reflectedLight.directSpecular * wxK + wxS * ${num(gloss)};
-  ${player && W.lift ? "reflectedLight.indirectDiffuse += (material.diffuseContribution * 0.5 + 0.006) * uWxStands.w;" : ""}
-}`;
-    if (player && W.overcast > 0) return "reflectedLight.indirectDiffuse *= mix(0.82, 1.12, clamp(gwn.z * 0.5 + 0.5, 0.0, 1.0));";
-    return "";
+    return stdLight(W, { player, occ, scale, gloss });
   };
   // Snippet for `o.normal` of a standard material: plain wet and snow response.
   W.stdSurface = ({ open = "1.0", grain = "0.5", wet = 1, snow = 1 } = {}) => {
-    if (!W.wet && !W.snow) return "";
-    const up = "float wxUp = inverseTransformDirection(nonPerturbedNormal, viewMatrix).z;";
-    return `{ ${up}
-  ${W.wet ? `float wxW = wxWetOn(wxUp, ${open}) * ${num(wet)};
-  diffuseColor.rgb *= 1.0 - 0.25 * wxW * (1.0 - metalnessFactor);
-  roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.3 + 0.3 * roughnessFactor), wxW * 0.8);` : ""}
-  ${W.snow ? `float wxN = wxSnowOn(wxUp, ${open}, ${grain}) * ${num(snow)};
-  diffuseColor.rgb = mix(diffuseColor.rgb, WX_SNOW_COLOR, wxN * 0.92);
-  roughnessFactor = mix(roughnessFactor, 0.85, wxN);
-  metalnessFactor *= 1.0 - wxN;` : ""}
-}`;
+    return stdSurface(W, { open, grain, wet, snow });
   };
   return W;
 }
 
 // Advances the live wind. For the weather looks and for tests.
 export function blowInputs(W, now, wind) {
-  const x = wind ? wind.x || 0 : 0, y = wind ? wind.y || 0 : 0, sp = Math.hypot(x, y);
-  const a = W.uniforms.uWxAir.value, g = W.uniforms.uWxGust.value, L = W.wind;
-  const dt = Math.min(Math.max(now - L.now, 0), 0.1);
-  const gust = sp > 0.2 ? Math.min(1, Math.max(0, 0.5 + 0.3 * Math.sin(now * 0.7) + 0.2 * Math.sin(now * 1.9 + 1.3))) : 0;
-  const lift = Math.min(1, (sp / 4) * (0.85 + 0.3 * gust));
-  if (sp > 0.2) a.set(x / sp, y / sp, lift, sp); else { a.z = 0; a.w = 0; }
-  g.x = now % 3600;
-  g.y = (g.y + dt * (3 + sp * 0.8) * (0.8 + 0.4 * gust)) % (Math.PI * 2000);
-  g.z = gust;
-  Object.assign(L, { x, y, speed: sp, lift: a.z, gust, now });
+  blow(W, now, wind);
 }
 
 const calm = new WeakMap();

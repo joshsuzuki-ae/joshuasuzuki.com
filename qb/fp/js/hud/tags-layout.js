@@ -1,3 +1,4 @@
+import { layoutTouch } from "./tags-touch.js";
 // Where the tags over players go, frame after frame. No DOM here, so it runs
 // under Node.
 //
@@ -12,6 +13,8 @@
 // is left anywhere near. What is drawn eases
 // toward that place at a capped speed, as an offset from home, so a tag
 // still moves with the picture exactly.
+//
+// Under a thumb (`sticky`) the chips are laid out by tags-touch.js instead.
 
 export const LAYOUT = Object.freeze({
   gap: 6, // between two tags
@@ -56,12 +59,14 @@ const TAG = 2;
 
 export function createTagLayout(options = {}) {
   const o = { ...LAYOUT, ...options };
-  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, order: [], seq: 0, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
+  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, order: [], seq: 0, k: 1, sticky: false, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
 }
 
 export function resetTagLayout(L) {
   L.tags.clear();
   L.n = 0;
+  L.touch = null;
+  L.hudWas = null;
 }
 
 function take(L, l, t, r, b, kind, T = null) {
@@ -143,7 +148,7 @@ function crossing(L, T) {
     const qx = (q.l + q.r) / 2;
     const qy = (q.t + q.b) / 2;
     if (Math.abs(qx - L.at.x) > 80 * L.k || Math.abs(qy - L.at.y) > 130 * L.k) continue;
-    const was = T.cy - q.T.cy;
+    const was = T.cy - (q.T ? q.T.cy : qy);
     if (Math.abs(was) > 10 * L.k && was * (L.at.y - qy) < 0) n++;
   }
   return n;
@@ -321,13 +326,10 @@ function placeOne(L, T, box, dt, fresh) {
   settleOn(L, T, w, L.at.x, L.at.y);
 }
 
-const nearer = (a, b) => a.near - b.near;
 const earlier = (a, b) => a.seq - b.seq;
-
 // The men past one edge, in a column down it in the order given. The column
 // starts at `level` and slides as one to the nearest stretch the HUD leaves.
-// A sticky column above `level` fills upward, the nearest man lowest.
-function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
+function placeColumn(L, list, side, box, level, extra, above, rows) {
   const n = list.length;
   if (!n) return;
   let hw = 0;
@@ -372,34 +374,6 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
       return;
     }
   }
-  const upward = sticky && above;
-  if (sticky) {
-    // Under a thumb a chip that is there stays there; one arriving takes the
-    // free place nearest where it left the picture.
-    if (upward) list.sort(nearer);
-    const base = L.n;
-    let ok = true;
-    for (const T of list) {
-      T.kept = !T.fresh && T.wasSide === side && T.ey >= top - 0.01 && T.ey <= bottom + 0.01 && !hit(L, x, T.ey, hw, ch, 0, 0);
-      if (T.kept) put(T, T.ey);
-    }
-    let next = upward ? clamp(level, top, bottom) : want;
-    for (const T of list) {
-      if (T.kept) continue;
-      // Arriving later it takes the nearest free place to where it left,
-      // but not below the column's foot.
-      const from = T.fresh ? next : above ? Math.min(T.cy, level) : T.cy;
-      const y = freeInColumn(L, x, clamp(from, top, bottom), hw, ch, top, bottom, above);
-      if (y === null) {
-        ok = false;
-        break;
-      }
-      put(T, y);
-      next = upward ? y - pitch : y + pitch;
-    }
-    if (ok) return;
-    L.n = base;
-  }
   const span = (n - 1) * pitch;
   const fits = (y0) => y0 >= top - 0.01 && y0 + span <= bottom + 0.01 && !hit(L, x, y0 + span / 2, hw, ch + span / 2, 0, 0);
   let start = null;
@@ -419,7 +393,7 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
     }
   }
   if (start !== null) {
-    for (let i = 0; i < n; i++) put(list[i], start + (upward ? n - 1 - i : i) * pitch);
+    for (let i = 0; i < n; i++) put(list[i], start + i * pitch);
     return;
   }
   // No one stretch holds them all: one after another around what is there.
@@ -432,17 +406,17 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
   }
 }
 
-function freeInColumn(L, x, want, hw, hh, top, bottom, up = false) {
-  if (!hit(L, x, want, hw, hh, 0, 0)) return want;
+function freeInColumn(L, x, want, hw, hh, top, bottom) {
   let best = null;
   let bd = Infinity;
+  if (!hit(L, x, want, hw, hh, 0, 0)) return want;
   for (let i = 0; i < L.n; i++) {
     const q = L.taken[i];
     if (x + hw <= q.l || x - hw >= q.r) continue;
     for (let s = 0; s < 2; s++) {
       const y = s ? q.t - hh : q.b + hh;
       if (y < top - 0.01 || y > bottom + 0.01) continue;
-      const d = Math.abs(y - want) * (up && y > want ? 2 : 1) + (s ? 0.5 : 0);
+      const d = Math.abs(y - want) + (s ? 0.5 : 0);
       if (d < bd && !hit(L, x, y, hw, hh, 0, 0)) {
         bd = d;
         best = y;
@@ -523,6 +497,34 @@ function around(L, T, x, y) {
   return wall;
 }
 
+// Whether a piece of the HUD has just opened over a tag drawn at x, y.
+function openedOver(L, T, x, y) {
+  if (!L.opened || T.loose) return false;
+  const hw = T.hw - L.g - 2;
+  const hh = T.hh - L.g - 2;
+  const under = (q) => x - hw < q.r && x + hw > q.l && y - hh < q.b && y + hh > q.t;
+  for (let i = 0; i < L.hud; i++) {
+    if (!under(L.taken[i])) continue;
+    for (const q of L.opened) if (under(q)) return false;
+    return true;
+  }
+  return false;
+}
+
+// Note the HUD's pieces, and keep last frame's when they have changed.
+function watchHud(L) {
+  let sig = L.hud;
+  for (let i = 0; i < L.hud; i++) {
+    const q = L.taken[i];
+    sig = (sig * 31 + Math.round(q.l) * 7 + Math.round(q.t) * 13 + Math.round(q.r) * 3 + Math.round(q.b)) % 1e9;
+  }
+  L.opened = null;
+  if (L.hudWas && sig === L.hudSig) return;
+  L.opened = L.hudWas || null;
+  L.hudSig = sig;
+  L.hudWas = L.taken.slice(0, L.hud).map((q) => ({ l: q.l, t: q.t, r: q.r, b: q.b }));
+}
+
 // Lay out one frame.
 //   items  [{ id, x, y, w, h, lift, side, hold, glide, row, near }] in the
 //          order they first take precedence. x, y is the top of the helmet;
@@ -533,8 +535,10 @@ function around(L, T, x, y) {
 //   avoid  rects { left, top, right, bottom } of the HUD.
 //   dt     seconds since the last frame.
 //   opts   { level, above, rows, edgeGap, sticky, scale, gap }
-// Each item gets cx, cy (its center as drawn) and gx, gy (where it is going).
+// Each item gets cx, cy (its center as drawn) and gx, gy (where it is going),
+// and under a thumb `hop`, which counts the times it was handed off.
 export function layoutTags(L, items, box, avoid, dt, opts = {}) {
+  if (opts.sticky) return layoutTouch(L, items, box, avoid, dt, opts, tagFor, take);
   const o = L.o;
   const k = opts.scale || 1;
   const gap = (opts.gap ?? o.gap) * k;
@@ -554,13 +558,15 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
     }
   }
   L.hud = L.n;
+  watchHud(L);
   const left = L.cols.l;
   const right = L.cols.r;
   left.length = right.length = 0;
   // Boxes are grown by half the gap, and the bounds with them.
-  const g = gap / 2;
+  const g = (L.g = gap / 2);
   const inner = L.inner;
   L.k = k;
+  L.sticky = false;
   inner.left = box.left - g;
   inner.top = box.top - g;
   inner.right = box.right + g;
@@ -596,8 +602,8 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
   }
   const level = opts.level ?? (box.top + box.bottom) / 2;
   const extra = Math.max(0, (opts.edgeGap ?? o.gap) * k - gap) / 2;
-  placeColumn(L, left, -1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
-  placeColumn(L, right, 1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
+  placeColumn(L, left, -1, inner, level, extra, !!opts.above, opts.rows || 0);
+  placeColumn(L, right, 1, inner, level, extra, !!opts.above, opts.rows || 0);
   const order = rank(L, items);
   for (let i = 0; i < order.length; i++) {
     const T = order[i];
@@ -649,7 +655,12 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
       const ex = tx - T.ox;
       const ey = ty - T.oy;
       const d = Math.hypot(ex, ey);
-      if (d > 0) {
+      if (d > 6 && !T.hold && openedOver(L, T, T.hx + T.ox, T.hy + T.oy)) {
+        // Out from under a panel that opened over it at once.
+        T.ox = tx;
+        T.oy = ty;
+        T.sliding = false;
+      } else if (d > 0) {
         const hurry = !T.sliding && !T.side && d > 2 && covers(L, T, T.hx + T.ox, T.hy + T.oy);
         const speed = T.sliding ? o.slide : hurry ? o.hurry : o.speed;
         const ease = T.sliding ? 0.09 : hurry ? 0.04 : o.ease;

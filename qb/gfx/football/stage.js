@@ -15,6 +15,8 @@
 // A stage that draws returns { stage, out: { at, pose, size }, entry, taking }.
 // `entry` goes to createSettle().start() when the stage changes, or on
 // any frame when entry.again is set. c.under: the snap is under center.
+// c.outcome: in a First Person replay, the finished play's result.
+// A held frame's `h.cancel` drops any settle and turn under way.
 //
 // Files in this folder import only each other. What the game knows comes
 // in through `game`, which anim/ball.js fills in.
@@ -25,7 +27,9 @@ import { seedOf, roughness, throwStyle } from "./spiral.js";
 export const GRAVITY = 10.73;
 export const FIELD_WIDTH = 160 / 3;
 export const END_LINE_OWN = -10, END_LINE_OPP = 110;
-// ballHeightAt, isFlip, releaseLag, deadBall, snapDuration, catchBent.
+// ballHeightAt, isFlip, releaseLag, deadBall, snapDuration, catchBent,
+// catchEased, drawnFlight, takerOf, ballHolder, downedWith, wonBy,
+// whoFalls, centerSpot, snapBall (from js/sim/ball.js and js/gameday/).
 export const game = {};
 export const bindGame = (fns) => Object.assign(game, fns);
 export const LENGTH = 0.31;

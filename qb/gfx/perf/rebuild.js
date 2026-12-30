@@ -1,5 +1,9 @@
 // Changing from one stadium or look to another.
 
+// Stands in for a kept material's dispose(). It lives out here because a
+// function made inside hold() would keep that whole build in memory.
+const keptAlive = () => {};
+
 // Keeps compiled programs alive from one build to the next. three.js
 // drops a program with the last material that uses it, so one material
 // per program stays behind, emptied of all that tied it to its build.
@@ -37,12 +41,12 @@ export function createProgramKeeper(renderer) {
           if (!fresh.length || listeners.length !== 1) return free.call(m);
           for (const g of fresh) seen.add(g);
           kept.push(m);
-          m.dispose = () => {};
+          m.dispose = keptAlive;
         };
       }
       return () => {
         for (const back of undo) back();
-        for (const m of kept) { m.dispose = () => {}; empty(m); }
+        for (const m of kept) { m.dispose = keptAlive; empty(m); }
         letGo(before);
       };
     },

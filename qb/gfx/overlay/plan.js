@@ -4,6 +4,8 @@
 // its contact blobs, and hands the same shapes to anything with the calls
 // of createTurfArt() in js/gameday/turf-art.js. Change the two together:
 // scripts/qb-gfx-overlay.test.js fails when they drift apart.
+// Before each cue it names that cue through `art.cue(name, about)`, when
+// `art` has one; ./style.js dresses each cue for this renderer.
 import { FIELD_WIDTH } from "../../js/sim/field.js";
 import { DT, predictRoute } from "../../js/sim/engine.js";
 import { seen } from "../../js/sim/vision.js";
@@ -83,6 +85,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
   const presnap = s.phase === "presnap";
   const flowing = !F.tape && !F.replay && !view.huddle && (s.phase === "live" || s.phase === "air" || s.phase === "yac");
   const under = (p) => spot(p.id) || [aheadX(p, lead), aheadY(p, lead)];
+  const cue = art.cue || (() => {});
 
   // ---- As in scene.js.
   if (presnap && view.routes && !view.huddle) {
@@ -97,6 +100,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
       const a = view.focusId && !focus ? 0.6 : 1;
       const dash = rt.check ? [0.7, 0.5] : null;
       const head = read ? 1.25 : 1.0;
+      cue("route", { read, focus, dim: a < 1 });
       if (atm.snow > 0) art.line(pts, "#101418", w + 0.24, 0.7 * a, dash, head + 0.1);
       else art.line(pts, "#101418", w + 0.16, 0.36 * a, dash, head);
       art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
@@ -107,6 +111,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
       if (rt.block || !rt.readNum) continue;
       const r = byId[rt.id];
       if (!r || r.status === "blocking" || (vis && seen(vis.v, r.x, r.y) >= 1)) continue;
+      cue("known");
       art.line([{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 0.2, 0.42, [0.5, 0.5]);
     }
   }
@@ -115,6 +120,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
       if (r.status === "blocking" || !r.readNum || (vis && seen(vis.v, r.x, r.y) < 1)) continue;
       const pts = [];
       for (let k = 0; k <= 6; k++) pts.push(predictRoute(r, (k / 6) * aids.ghost, s));
+      cue("ghost");
       art.line(pts, readColor(r.readNum), 0.22, 0.6, [0.4, 0.35]);
     }
   }
@@ -122,23 +128,28 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
   if (eyeWedgeShown(s, { huddle: view.huddle, fog: !!vis, eyes: frame.eyes, coach })) {
     const [x, y] = spot(qbId) || (flowing ? under(s.qb) : [s.qb.x, s.qb.y]);
     const angle = flowing && turn ? turn.sample(s.offense, s.t, s.qbEyes.angle, lead, cut) : s.qbEyes.angle;
+    cue("eyes");
     art.wedge(x, y, angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
   }
   if (pocketClockShown(s, { huddle: view.huddle, coach })) {
     const frac = presnap ? 1 : Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
     const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
     const [x, y] = under(s.qb);
+    cue("clock", { frac, live: !presnap });
     art.ring(x, y, 1.35, 0.1, "#ffffff", 0.2);
     art.ring(x, y, 1.35, 0.17, col, 0.95, 40, 1.35, frac);
   }
   if (view.keyDefender && byId[view.keyDefender]) {
     const [x, y] = under(byId[view.keyDefender]);
+    cue("key");
     art.ring(x, y, 1.4, 0.12, "#ffd600", 0.9);
   }
   if (view.hoverId && byId[view.hoverId]) {
     const [x, y] = under(byId[view.hoverId]);
+    cue("hover");
     art.ring(x, y, 0.95 * figScale, 0.1, "#ffffff", 0.9);
   }
+  if (s.phase === "air" && !s.ball.throwaway && s.ball.target) cue("landing");
   if (s.phase === "air" && !s.ball.throwaway && s.ball.target) art.ring(s.ball.target.x, s.ball.target.y, 0.85, 0.14, "#ffffff", 0.75);
   if (view.reveal && s.phase === "dead") {
     // Coverage stays where the play ended, though the men walk off.
@@ -150,12 +161,14 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
         if (!z) continue;
         const deep = z.kind === "deep";
         const col = deep ? "#5aa0ff" : "#ffbe3c";
+        cue("zone", { deep });
         art.disc(z.lx, s.los + z.ld, deep ? 6 : 3.6, col, 0.13, 28, deep ? 4 : 2.6);
         art.ring(z.lx, s.los + z.ld, deep ? 6 : 3.6, 0.12, col, 0.75, 40, deep ? 4 : 2.6);
       } else if (a.t === "man" && a.targetId) {
         const r = byId[a.targetId];
+        if (r) cue("man");
         if (r) art.line([{ x: d.x, y: d.y }, { x: r.x, y: r.y }], "#ff5a5a", 0.14, 0.85, [0.6, 0.45]);
-      } else if (d.rush) art.disc(d.x, d.y, 0.9, "#ff3c3c", 0.35);
+      } else if (d.rush) { cue("rush"); art.disc(d.x, d.y, 0.9, "#ff3c3c", 0.35); }
     }
   }
   if (view.gainMark) {
@@ -167,6 +180,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
     const bandCol = g.band || g.color || "#58c8ff";
     const lineCol = g.line || g.color || "#7cd6ff";
     const arrowCol = g.arrow || "#ffffff";
+    cue("gain", { fromY, toY, span, cx, bandCol, lineCol, arrowCol });
     if (span >= 0.12) {
       art.rect(0.4, fromY, FIELD_WIDTH - 0.4, toY, bandCol, 0.16, 0.34);
       art.line([{ x: 0.55, y: fromY }, { x: 0.55, y: toY }], lineCol, 0.34, 0.94);
@@ -185,6 +199,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
     art.ring(cx, toY, 0.62, 0.16, arrowCol, 0.95, 24);
   }
   if (view.tele) for (const m of view.tele) {
+    cue("tele", { fill: !!m.fill });
     if (m.fill) art.disc(m.x, m.y, m.r || 1.6, m.color || "#ffd84a", 0.18);
     art.ring(m.x, m.y, m.r || 1.6, 0.16, m.color || "#ffd84a", 0.95);
   }

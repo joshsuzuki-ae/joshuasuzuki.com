@@ -1,0 +1,207 @@
+// Tips for getting out of trouble: throwing the ball away, tucking it and
+// running, and snapping before the play clock runs out. Each comes once, as
+// advice for next time after the mistake it answers. Advice that had no room
+// then waits a few snaps for a quieter moment.
+// (See ../guide-tips.js and ../guide-kit.js.)
+import { clockRegime } from "../../../../js/sim/series.js";
+import { CONCEPTS } from "../../../../js/sim/offense.js";
+import { pocketMoves } from "../../pocket.js";
+import { how, keys, button, snapAct } from "../guide-kit.js";
+
+const PACK = "pocket";
+export const TUNING = Object.freeze({
+  settle: 0.8, // seconds the result has to itself
+  hold: 8,
+  quiet: 1.4, // seconds the lessons must have been quiet at the line
+  carry: 4, // snaps advice waits for room
+  late: 30, // game clock under which a Situation gets no such advice
+  chase: 150, // ...and under which a trailing side isn't told to run
+});
+
+const RANK = { delay: 5, away: 4, tuck: 3 };
+const FREE = new Set(["delay", "away"]);
+const isPre = (o) => o.phase === "huddle" || o.phase === "line";
+
+// A dropback or roll-out, where holding the ball is the player's to manage.
+function passPlay(s) {
+  const d = s && s.drop;
+  if (!d || d.run || d.rpo || d.option || s.noPass) return false;
+  const c = s.playDef || CONCEPTS[s.concept];
+  return !(c && c.family === "screen");
+}
+
+// Sacked with the ball still in hand and no throw on its way.
+export function sacked(s) {
+  const r = s && s.result;
+  if (!r || r.kind !== "sack" || r.oob || s.throwQueue || s.throwInfo || s.tucked || s.qbRunner) return false;
+  return passPlay(s);
+}
+
+// Whether advice `id` is sound for the next snap of this game.
+export function fits(id, s, game, situation) {
+  if (!s) return false;
+  if (id === "tuck" && !(s.setup && s.setup.scramble)) return false;
+  if (!situation) return true;
+  const series = game && game.sitGame && game.sitGame.series;
+  if (!series || series.over || series.pendingTry || game.pendingTwoPt) return false;
+  if (id === "delay") return true;
+  if (series.down >= 4 || series.clock < TUNING.late) return false;
+  const goal = (game.situation || game.sitGame.situation || {}).goal || null;
+  const mode = clockRegime(series, goal).mode;
+  if (id === "away") return mode !== "run-out";
+  return !(mode === "hurry" && series.clock < TUNING.chase);
+}
+
+export function cardFor(id, o, { later = false, lost = 5 } = {}) {
+  const c = how(o);
+  if (id === "delay") {
+    const cost = lost >= 5 ? "costs five yards" : "costs yards";
+    const card = {
+      mode: "card",
+      eyebrow: "Delay of game",
+      icon: "flag",
+      title: "Beat the play clock",
+      text: later ? `Letting the play clock hit zero ${cost}. Snap before it runs out.` : `The play clock hit zero. That ${cost}, so snap before it runs out.`,
+    };
+    if (o.phase === "line") {
+      card.act = snapAct(o);
+      card.point = { sel: "[data-playclock]" };
+    }
+    return card;
+  }
+  const eyebrow = later ? "After that sack" : "After a sack";
+  if (id === "away") {
+    return {
+      mode: "card",
+      eyebrow,
+      icon: "away",
+      title: "You can throw it away",
+      text: "Throwing away usually costs less than a sack.",
+      rows: [{ input: c.either("T", "Throw away"), text: "During a play, if pressure hits and nobody's open" }],
+    };
+  }
+  return {
+    mode: "card",
+    eyebrow,
+    icon: "run",
+    title: "You can run with it too",
+    text: "If the rush closes in and nobody's open, try taking off upfield.",
+    rows: [c.touch ? { input: button("Scramble"), text: "Then pick Run" } : { input: keys("R"), text: "During a play, tuck it and run" }],
+  };
+}
+
+export function liveFor(id, o, s) {
+  const c = how(o);
+  const cue = { mode: "live", tone: "calm" };
+  if (id === "away") return c.touch ? { ...cue, icon: "away", title: "You can tap Throw away", point: { sel: "[data-actions] [data-act='Throw away']" } } : { ...cue, input: keys("T"), title: "to throw the ball away" };
+  if (!c.touch) return { ...cue, input: keys("R"), title: "to tuck it and run" };
+  if (o.choosing) return { ...cue, icon: "run", title: "Pick Run to take off", point: { sel: "[data-choice] [data-move='run']" } };
+  if (s && pocketMoves(s).plant) return { ...cue, icon: "run", title: "Tap Run to take off", point: { sel: "[data-actions] [data-act='Run']" } };
+  return { ...cue, icon: "run", title: "Tap Scramble, then Run", point: "scramble" };
+}
+
+export function create(ctx) {
+  const app = (ctx && ctx.app) || {};
+  const asked = (ctx && ctx.params && ctx.params.get && ctx.params.get("tips")) || "";
+  const forced = asked && asked !== "0" && asked !== "off" ? asked : "";
+  const open = (id, t) => (forced ? forced === PACK || forced === id || forced === `${PACK}:${id}` : t.seen(id) < 1);
+
+  let key = 0;
+  let game = null;
+  let owed = null; // { id, at, left, lost }
+  let noted = false;
+  let post = 0;
+  let quiet = 0;
+  let up = null; // { live, worded, about, age }
+
+  const wording = (o) => [o.device, o.pad, o.phase, o.choosing, o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary, up && up.live && o.device === "touch" && pocketMoves(app.state).plant].join("|");
+  const copy = (id, o) => (up.live ? liveFor(id, o, app.state) : cardFor(id, o, up.about));
+
+  function owe(id, at, lost = 5) {
+    owed = { id, at, left: TUNING.carry, lost };
+  }
+
+  function notice(o, t) {
+    const s = app.state;
+    if (o.result === "delay") {
+      if (open("delay", t)) owe("delay", o.situation ? o.key : o.key + 1, Math.round(-(s.result.yards || 0)));
+      return;
+    }
+    if (!sacked(s) || o.over) return;
+    if (open("away", t)) {
+      if (fits("away", s, app.game, o.situation)) owe("away", o.key);
+    } else if (open("tuck", t) && fits("tuck", s, app.game, o.situation) && !(owed && owed.id === "away")) owe("tuck", o.key);
+  }
+
+  return {
+    watch(o, t) {
+      const s = app.state;
+      if (!s) return;
+      if (o.key !== key) {
+        key = o.key;
+        noted = false;
+        post = quiet = 0;
+        up = null;
+        if (app.game !== game) {
+          game = app.game;
+          owed = null;
+        }
+        if (owed && owed.at < key && --owed.left < 0) owed = null;
+        // A Daily delay replays the down; this is that replay.
+        const sc = app.scenario;
+        if (!o.situation && sc && sc.replays > 0 && isPre(o) && open("delay", t)) owe("delay", key, sc.los > 1 ? 5 : 0);
+      }
+      if (s.throwInfo && s.throwInfo.throwaway && !t.known("away")) t.learn("away");
+      if ((s.tucked || (s.qbRunner && !s.optionKeep)) && !t.known("tuck")) t.learn("tuck");
+      if (o.result && !noted && !isPre(o) && o.phase !== "live") {
+        noted = true;
+        notice(o, t);
+      }
+      if (owed && !open(owed.id, t)) owed = null;
+      if (o.phase === "post") post = t.core || o.breakdown ? 0 : post + t.dt;
+      quiet = o.phase === "line" && !t.core && !o.busy ? quiet + t.dt : 0;
+    },
+    note(kind, d, o, t) {
+      if (kind === "move" && d && d.move === "run") t.learn("tuck");
+    },
+    offer(o, t) {
+      if (!owed || t.core || o.busy || o.over) return null;
+      const { id } = owed;
+      const s = app.state;
+      if (!open(id, t) || !fits(id, s, app.game, o.situation)) return null;
+      let live = false;
+      if (o.phase === "post") {
+        if (owed.at !== o.key || o.sitHold || o.breakdown || post < TUNING.settle) return null;
+      } else if (isPre(o)) {
+        if (o.urgent || o.armed || o.stage === "recall") return null;
+        if (id !== "delay" && !passPlay(s)) return null;
+        // T switches a Situation's tempo before the snap.
+        if (id === "away" && o.situation && o.device !== "touch") return null;
+        const inCall = o.phase === "huddle" && (o.stage === "call" || o.stage === "relay") && !o.cramped;
+        if (t.learning ? quiet < TUNING.quiet : o.phase === "huddle" && !inCall) return null;
+      } else if (o.phase === "live") {
+        if (id === "delay" || !passPlay(s) || !o.canPass || o.thrown || s.tucked) return null;
+        if (id === "tuck" && !pocketMoves(s).run) return null;
+        live = true;
+      } else return null;
+      up = { live, worded: "", age: 0, about: { later: owed.at !== o.key, lost: owed.lost } };
+      up.worded = wording(o);
+      return { id, copy: copy(id, o), rank: RANK[id], hold: live ? 6 : TUNING.hold, free: FREE.has(id) };
+    },
+    keep(tip, o, t) {
+      const s = app.state;
+      if (!up || !s) return null;
+      up.age += t.dt;
+      if (forced && up.age >= (up.live ? 0.4 : 1.5)) owed = null;
+      if (up.live) {
+        if (!o.canPass || o.thrown || s.tucked) return null;
+        if (tip.id === "tuck" && !pocketMoves(s).run) return null;
+        if (tip.id === "away" && o.choosing) return null;
+      } else if (o.breakdown || o.armed) return null;
+      const w = wording(o);
+      if (w === up.worded) return undefined;
+      up.worded = w;
+      return copy(tip.id, o);
+    },
+  };
+}
