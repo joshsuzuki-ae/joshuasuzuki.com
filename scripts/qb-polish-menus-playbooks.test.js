@@ -43,6 +43,7 @@ test("the menus list the plays the Daily calls, and Situations keep the book's o
     const own = M.bookCard(c.id, "book");
     assert.deepEqual(own.plays.map((p) => p.type), books[c.id].plays.map((p) => p.type), c.id);
     assert.equal(M.bookPlays(c.id, "book"), books[c.id].plays);
+    assert.equal(P.tendenciesOf(c)[1].label, P.tendenciesOf(own)[1].label, `${c.id} keeps the kind of play it leans toward`);
     assert.notEqual(P.playFacts(c.id, 0), P.playFacts(c.id, 0, "book"), "each list keeps its own diagrams");
     assert.equal(kept("book").find((b) => b.id === c.id).plays.length, own.plays.length);
     assert.equal(kept().find((b) => b.id === c.id).plays.length, plays.length);

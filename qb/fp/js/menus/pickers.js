@@ -5,7 +5,7 @@ import { along, focusOn, reveal } from "./nav.js";
 import { cue } from "./bridge.js";
 import { books } from "./parts.js";
 import { bookPlays, bookDiagram, bookRoutes, DIAGRAM, plural } from "./model.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER, formationWord } from "../../../js/sim/playbooks.js";
+import { PLAYBOOKS, formationWord } from "../../../js/sim/playbooks.js";
 import { CONCEPTS, FORMATIONS, MOTION_WORD, alignFormation } from "../../../js/sim/offense.js";
 import { ROUTES, routeLabel } from "../../../js/sim/routes.js";
 import { CENTER_X } from "../../../js/sim/field.js";
@@ -81,20 +81,16 @@ const LEANS = {
   dropback: ["Dropback", "Longer-developing passes"],
 };
 
-// The kind of play a book leans toward: the one it has most of. The Daily's
-// longer lists are mostly dropback passes in every book, so there it is the
-// kind the book has furthest above the other books' average share.
+// The kind of play a book leans toward: the one its own plays have most of.
+// The Daily's longer lists are mostly dropback passes in every book, so
+// they keep the kind that sets the book apart.
 function leanOf(card) {
-  const of = (type) => count(card, (p) => p.type === type);
-  const kinds = Object.keys(LEANS);
-  if ((card.pool || "daily") !== "daily") return kinds.reduce((a, b) => (of(b) > of(a) ? b : a));
-  const share = (id, type) => {
-    const list = bookPlays(id, "daily");
-    return list.filter((p) => p.type === type).length / (list.length || 1);
+  const most = (list) => {
+    const of = (type) => list.filter((p) => p.type === type).length;
+    return Object.keys(LEANS).reduce((a, b) => (of(b) > of(a) ? b : a));
   };
-  const above = Object.fromEntries(kinds.map((t) => [t, share(card.id, t) - PLAYBOOK_ORDER.reduce((sum, id) => sum + share(id, t), 0) / PLAYBOOK_ORDER.length]));
-  const has = kinds.filter(of);
-  return has.length ? has.reduce((a, b) => (above[b] > above[a] ? b : a)) : kinds[0];
+  const kind = most(bookPlays(card.id, "book"));
+  return count(card, (p) => p.type === kind) ? kind : most(ofCard(card));
 }
 
 // What a book's calls lean toward: where the quarterback usually stands and
