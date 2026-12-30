@@ -70,7 +70,7 @@ test("the same move in live play, or an exit that moves nobody, keeps the legs' 
 // A finished play, drawn live and then from the end of its tape.
 function field(scale) {
   const P = M.plays.PLAYS.find((p) => p.id === "sack");
-  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state, core = M.core.createCore(env);
   let now = 1;
   const draw = (f = {}, dt = DT) => { now += dt; return core.update({ state: s, theme: env.theme, now, lead: 0, scale, replay: false, tape: null, ...f }); };

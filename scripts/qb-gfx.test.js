@@ -668,7 +668,7 @@ test("a replay does not watch a catch from behind another player", async () => {
   // A long pass hidden on the approach, and a short one clear only from
   // the side opposite the usual opening.
   for (const [date, book, pick] of [["2027-02-03", "johnson", "o_Z"], ["2027-02-09", "reid", "o_RB"]]) {
-    const d = createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${date}.json`))), { book, pick, pre: 0.5 }).finish();
+    const d = createPlay(JSON.parse(fs.readFileSync(path.join(root, `scripts/fixtures/first-snaps/${date}.json`))), { book, pick, pre: 0.5 }).finish();
     d.show(d.frames.length - 1);
     const tape = readTape(d.state, d.frames), A = analyze(tape);
     // One fall as two frame rates might record it.

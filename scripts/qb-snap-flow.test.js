@@ -1,5 +1,5 @@
 import test from "node:test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, snapPlayName, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -14,7 +14,6 @@ import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
-import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor, playSnap as playThrough } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict, keyView } from "../qb/js/sim/read-ladder.js";
@@ -1228,8 +1227,8 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
   const dateKey = "2026-12-31";
   const book = "johnson";
-  const snapUrl = new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url);
-  const day = existsSync(snapUrl) ? unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]) : drawFirst(dateKey, book);
+  const snapUrl = new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url);
+  const day = unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]);
 
   const runSack = async (useMaxProtect) => {
     const banners = [];

@@ -1,6 +1,12 @@
 // Mid-Daily progress persistence for first person: reload mid-game and pick up
 // on the snap you were on, with dots, stats and end-of-day ceiling intact.
+import { keptMoment } from "../../js/ui/daily-moment.js";
 import { passerRating } from "../../js/sim/grading.js";
+import { DAILY_DRAW } from "../../js/sim/game.js";
+
+// How many days' unfinished Dailies are kept, so a day opened by its date
+// leaves today's alone.
+export const RESUME_DAYS = 5;
 
 function cleanSnap(sn) {
   if (!sn || !sn.grade || !sn.result) return null;
@@ -10,6 +16,7 @@ function cleanSnap(sn) {
     concept: sn.concept || "",
     ...(sn.called ? { called: String(sn.called) } : {}),
     ...(told ? { told } : {}),
+    ...keptMoment(sn),
     coverage: sn.coverage || sn.grade.coverage || "",
     firstDown: !!sn.firstDown,
     result: {
@@ -35,6 +42,7 @@ export function snapshotDaily(game, dateKey) {
   const s = game.stats || {};
   return {
     dateKey: game.options.dateKey || dateKey,
+    draw: DAILY_DRAW,
     playbook: game.options.playbook,
     total: game.total,
     index: game.index,
@@ -53,6 +61,7 @@ export function snapshotDaily(game, dateKey) {
 export function savedDailyFor(prefs, dateKey, playbook) {
   const rec = prefs && prefs.dailyResume && prefs.dailyResume[dateKey];
   if (!rec || rec.playbook !== playbook) return null;
+  if (rec.draw !== DAILY_DRAW || rec.dateKey !== dateKey) return null;
   if (!Number.isInteger(rec.index) || !Number.isInteger(rec.total)) return null;
   if (rec.index <= 0 || rec.index >= rec.total) return null;
   if (!Array.isArray(rec.snaps) || rec.snaps.length !== rec.index) return null;
@@ -61,9 +70,17 @@ export function savedDailyFor(prefs, dateKey, playbook) {
 
 export function saveDailyResume(prefs, game, dateKey) {
   if (!prefs || !dateKey) return false;
-  const snap = snapshotDaily(game, dateKey);
-  if (!snap) return clearDailyResume(prefs, dateKey);
-  prefs.dailyResume = { [dateKey]: snap };
+  const day = (game && game.options && game.options.dateKey) || dateKey;
+  const snap = snapshotDaily(game, day);
+  if (!snap) return clearDailyResume(prefs, day);
+  const was = prefs.dailyResume && typeof prefs.dailyResume === "object" ? prefs.dailyResume : {};
+  const at = (r) => (Number.isFinite(r.savedAt) ? r.savedAt : 0);
+  const others = Object.entries(was)
+    .filter(([k, r]) => k !== day && r && savedDailyFor(prefs, k, r.playbook))
+    .sort(([, a], [, b]) => at(b) - at(a))
+    .slice(0, RESUME_DAYS - 1);
+  const newest = others.length ? at(others[0][1]) : 0;
+  prefs.dailyResume = { ...Object.fromEntries(others), [day]: { ...snap, savedAt: Math.max(Date.now(), newest + 1) } };
   return true;
 }
 
@@ -77,6 +94,7 @@ export function clearDailyResume(prefs, dateKey) {
 export function applyDailyResume(game, saved) {
   if (!game || !saved || game.mode !== "daily") return false;
   if (saved.playbook !== game.options.playbook) return false;
+  if (saved.draw !== DAILY_DRAW || saved.dateKey !== game.options.dateKey) return false;
   if (saved.total !== game.total || saved.index <= 0 || saved.index >= game.total) return false;
   if (!Array.isArray(saved.snaps) || saved.snaps.length !== saved.index) return false;
   game.snaps = saved.snaps.map(cleanSnap).filter(Boolean);

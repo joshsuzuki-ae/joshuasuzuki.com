@@ -319,6 +319,7 @@
   .qm .qm-final-daily .dsum-facts { gap: 10px 20px; }
   .qm .qm-final-daily .dsum-foot { position: static; margin: 0 -14px; width: auto; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); }
   .qm .qm-final-daily .dsum-foot .qm-acts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .qm .qm-final-daily .dsum-foot .qm-acts[data-many] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .qm .qm-final-daily .dsum-foot .qm-btn-primary { grid-column: 1 / -1; min-width: 0; }
   .qm .qm-final-daily .dsum-foot .qm-btn:not(.qm-btn-primary) { padding: 0 4px; font-size: 16px; letter-spacing: 0.02em; gap: 5px; }
   .qm .qm-final-daily .dsum-foot .qm-btn:not(.qm-btn-primary) .qm-icon { display: none; }

@@ -47,15 +47,18 @@ export function scoreboard(us, them, { ours = null, theirs = null, mid = null, c
   return h("div", { class: `qm-board ${cls}`.trim(), role: "group", "aria-label": `You, ${us.city} ${us.points}. ${them.city} ${them.points}.` }, side(us, ours, "us"), mid ? h("div", { class: "qm-board-mid" }, mid) : null, side(them, theirs, "them"));
 }
 
-let cards = null;
-export const books = () => (cards ||= bookCards());
+const cards = new Map();
+export function books(pool = "daily") {
+  if (!cards.has(pool)) cards.set(pool, bookCards(pool));
+  return cards.get(pool);
+}
 const drawn = new Map();
-export function playArt(id, i = 0) {
-  const k = `${id}:${i}`;
+export function playArt(id, i = 0, pool = "daily") {
+  const k = `${pool}:${id}:${i}`;
   if (!drawn.has(k)) {
     let men = [];
     try {
-      men = bookDiagram(id, i);
+      men = bookDiagram(id, i, pool);
     } catch (e) {
       console.warn(e);
     }

@@ -1,0 +1,157 @@
+/* A Daily snap's moment (js/daily-moment/): the strip under the score bug
+   and the label in the pause menu and on the final screen. Loads last. */
+
+/* ------------------------------------------------------------ the strip */
+.fp .fp-topbar .dm-strip {
+  --dm-pad: 10px;
+  position: absolute;
+  top: calc(var(--dm-top, 100%) + 4px);
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 28px;
+  padding: 0 var(--dm-pad) 0 calc(var(--dm-pad) + 3px);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  background: var(--ds-panel);
+  box-shadow: inset 3px 0 0 var(--ds-accent), var(--ds-sheen), var(--ds-shadow);
+  color: var(--ds-text);
+  font: 700 var(--ds-text-md) / 1 "Scoreboard Figures", var(--ds-font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: dm-in var(--ds-slow) var(--ds-ease) backwards;
+}
+
+.fp .fp-topbar .dm-strip[hidden] {
+  display: none;
+}
+
+.fp .dm-strip .dm-title {
+  color: var(--ds-accent);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.fp .dm-strip .dm-facts {
+  display: flex;
+  align-items: center;
+}
+
+.fp .dm-strip .dm-sep {
+  white-space: pre;
+  margin: 0 2px;
+  color: var(--ds-text-faint);
+}
+
+.fp .dm-strip .dm-standing {
+  color: var(--ds-text);
+}
+
+.fp .dm-strip .dm-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  white-space: pre;
+}
+
+.fp .dm-strip .dm-clock {
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.fp .dm-strip .dm-time[data-late] .dm-clock {
+  color: var(--ds-warning);
+}
+
+.fp .dm-strip .dm-q {
+  font-size: 0.875em;
+  color: var(--ds-text-muted);
+}
+
+.fp .fp-topbar .dm-strip[data-fit] {
+  --dm-pad: 7px;
+  font-size: var(--ds-text-sm);
+  letter-spacing: 0.01em;
+}
+
+.fp .dm-strip[data-fit] .dm-title {
+  letter-spacing: 0.03em;
+}
+
+.fp .dm-strip[data-fit] .dm-sep {
+  margin: 0;
+}
+
+.fp .fp-topbar .dm-strip[data-fit="rows"] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  height: auto;
+  padding-block: 6px;
+}
+
+.fp .dm-strip[data-fit="rows"] .dm-title {
+  white-space: normal;
+  line-height: 1.1;
+}
+
+/* The break between the rows stands for this separator. */
+.fp .dm-strip[data-fit="rows"] .dm-facts > .dm-sep:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 760px), (max-height: 520px) {
+  .fp .fp-topbar .dm-strip {
+    --dm-pad: 8px;
+    height: 24px;
+    font-size: 15px;
+  }
+  .fp .fp-topbar .dm-strip[data-fit] {
+    --dm-pad: 6px;
+    font-size: 13px;
+  }
+  .fp .fp-topbar .dm-strip[data-fit="rows"] {
+    height: auto;
+  }
+}
+
+@keyframes dm-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp .fp-topbar .dm-strip { animation: none; }
+}
+
+/* ------------------------------------------------------------ pause menu */
+.qm .qm-pause .dm-name {
+  color: var(--ds-accent);
+  font-weight: 800;
+}
+
+.qm .qm-pause .pz-what small.dm-line {
+  color: var(--ds-accent);
+  font: 700 var(--pz-xs) / 1.1 var(--disp);
+  letter-spacing: 0.07em;
+  white-space: normal;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------ final screen */
+.qm .qm-final-daily .dm-tag {
+  flex-basis: 100%;
+  color: var(--ds-accent);
+  font: 700 max(12px, calc(var(--u) * 14)) / 1.1 var(--disp);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

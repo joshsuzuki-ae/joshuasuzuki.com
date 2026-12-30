@@ -181,7 +181,7 @@ test("in a real play contact drives the line and replays it", async () => {
   const theme = themes.resolveTheme({ playbook: "reid", seedKey: "line", kickoff: "day", weather: { kind: "clear" } });
   const c = core.createCore({ clips: cap.parseClips(bytes("js/gameday/assets/mocap.bin")), theme, builds, contact: (await bundled.loadContact())() });
   const P = M.plays.PLAYS.find((q) => q.id === "pass");
-  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   let now = 0, kept = null;
   const kinds = new Set();

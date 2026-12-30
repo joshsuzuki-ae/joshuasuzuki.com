@@ -26,7 +26,7 @@ test.before(async () => {
 
 const snap = (i = 0) => {
   const P = mods.plays.PLAYS[i];
-  return mods.plays.createPlay(JSON.parse(text(`data/first-snaps/${P.date}.json`)), { ...P, pre: 0.05 });
+  return mods.plays.createPlay(JSON.parse(text(`../scripts/fixtures/first-snaps/${P.date}.json`)), { ...P, pre: 0.05 });
 };
 const until = (d, done) => { for (let i = 0; i < 3000 && !d.over && !done(d.state); i++) d.tick(); return d.state; };
 const recorder = () => {

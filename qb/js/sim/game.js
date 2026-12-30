@@ -4,13 +4,17 @@ import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS, checkReleaser, fitPlayName } from "./offense.js";
 import { pickBookPlay, bookSetup, bookPackages, bookConceptName, isClockStatic } from "./playbooks.js";
-import { COVERAGES, FAMILY_NAMES } from "./defense.js";
+import { COVERAGES, FAMILY_NAMES, leanCoverage } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
+import { dailyPlan, slotReserves } from "./daily-plan.js";
+import { momentLean, momentAir } from "./daily-moments.js";
+import { dailyPlay, dailyPackage, dailyBookSetup, dailyCoverages, RARE_RUN_CREDIBILITY, rareYards } from "./daily-plays.js";
+import { dailyTip } from "./daily-tips.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
 // (the "their coverage here" bars) and the distribution the defense draws from.
@@ -27,6 +31,9 @@ export function tendencies(sit, knobs) {
   if (los >= 80) Object.assign(w, { cover0: 7, cover1: 22, cover1Blitz: 10, twoMan: 9, cover3: 12, cover4: 12 });
   const pressureScale = knobs.blitzRate / 0.28;
   for (const k of Object.keys(w)) if (COVERAGES[k].pressure || COVERAGES[k].fake) w[k] *= pressureScale;
+  // A planned Daily snap's moment leans the defense (daily-moments.js).
+  const lean = sit.moment ? momentLean(sit) : null;
+  if (lean) for (const [k, v] of leanCoverage(Object.entries(w), lean)) w[k] = v;
   const total = Object.values(w).reduce((a, b) => a + b, 0);
   const calls = Object.entries(w).map(([k, v]) => [k, v / total]);
   const fam = {};
@@ -61,7 +68,12 @@ function beatsTerms(c) {
   return BEAT_TERMS.filter((term) => t.includes(term.toLowerCase()));
 }
 
+// A planned snap's tip comes from daily-tips.js, but its seed is drawn after
+// this one, so these moments still spend a roll here as they always have.
+const TIP_ROLL_MOMENTS = new Set(["backedUp", "shortField", "redZone", "beforeHalf", "twoMinute", "sealWin"]);
+
 function coachTip(rng, sit, tend, pkg) {
+  if (sit.moment && TIP_ROLL_MOMENTS.has(sit.moment.id) && rng.chance(0.5)) return rng.pick([null]);
   const top = tend.families[0];
   const base = beatsTerms(CONCEPTS[pkg.p1]);
   const killOnly = beatsTerms(CONCEPTS[pkg.p2]).filter((t) => !base.includes(t));
@@ -97,7 +109,7 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
   const coverage = opts.coverage || rng.weighted(tend.calls);
   const dir = opts.dir || (rng.chance(0.5) ? 1 : -1);
   const clockStatic = !!(sit && sit.situationCall && isClockStatic(sit, sit.situationCall));
-  return {
+  const sc = {
     ...sit,
     formation: pkg.formation,
     concept: pkg.p1,
@@ -112,6 +124,9 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
     seed: rng.int(1, 1073741824), // 2^30
     weather: sit.weather || null,
   };
+  // `opts.drawn`: the odds the coverage was drawn from.
+  if (sit.moment) sc.tip = dailyTip(sc, opts.drawn);
+  return sc;
 }
 
 function hashFor(rng) {
@@ -135,6 +150,7 @@ export function dailyNumber(key) {
 
 // QB1 has one mode: the Daily Five, the same five situations for everyone
 // who picked the same playbook that day.
+export const DAILY_DRAW = 2;
 export function createGame(mode, knobs, options = {}) {
   const seedKey = `daily:${options.dateKey || todayKey()}`;
   const rng = createRng(seedKey);
@@ -175,6 +191,15 @@ const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 export function addDailySnap(game) {
   const rng = game.rng;
   const i = game.scenarios.length;
+  const plan = dailyPlan(game.seedKey.slice(6), game.options.playbook);
+  if (plan && i < plan.slots.length) {
+    const slot = plan.slots[i];
+    const sit = { daily: true, weather: game.weather, ...slot.situation, moment: slot.moment };
+    // The draw is the same whatever the page calls things or plays with.
+    const { terminology, snapOptions, ...options } = game.options;
+    game.scenarios.push(plannedSnap({ ...game, options }, createRng(`${game.seedKey}:${plan.book}:${i}:draw`), sit, slot, slot, slotReserves(plan, i), game.scenarios, null, laterConcepts(plan, i)));
+    return game.scenarios[i];
+  }
   const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
   const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
   const los = rng.int(18, 78);
@@ -203,7 +228,96 @@ export function replaceSnap(game, index, snapOptions) {
   const rng = createRng(`${game.seedKey}:${game.options.playbook}:${index}:options`);
   const others = game.scenarios.filter((_, i) => i !== index);
   const withOptions = { ...game, options: { ...game.options, snapOptions } };
+  const plan = sc.moment ? dailyPlan(game.seedKey.slice(6), game.options.playbook) : null;
+  if (plan && plan.slots[index]) {
+    const slot = plan.slots[index];
+    const planned = { ...sit, ...(sc.stopClock ? { stopClock: true } : null), moment: sc.moment };
+    const held = dailyPlay(plan.book, sc.concept) ? { concept: sc.concept, formation: sc.formation, kill: sc.kill } : slot;
+    return plannedSnap(withOptions, rng, planned, slot, held, [slot, ...slotReserves(plan, index, true)], others, sc.coverage, laterConcepts(plan, index));
+  }
   return designedSnap(withOptions, rng, sit, others);
+}
+
+// A planned snap (daily-plan.js): the concept and the situation hold while
+// coverage and seed are drawn again. A few tries for a clear key, then the
+// best fair one seen, then a few more against only the coverages the concept
+// beats. Failing all that, the same with up to two reserves (`fallback`
+// "reserve"), and last the original draw in the same situation, which keeps
+// off the concepts planned for later slots (`later`) and is marked
+// "lastResort" unless that draw marked a step of its own. The fairness
+// tests are designedSnap's and never relax. `options.drawCap` counts the
+// analyses spent before that last resort.
+//
+// Where the moment asks for a throw downfield (`air`), a shorter answer is
+// only kept in hand, and the draw gets one more try to find a longer one.
+// The same goes for a rare play's answer worth fewer yards than it asks.
+//
+// A replacement (`avoid` is the coverage it replaces) keeps to its own
+// reserves, so two drawn at once can't take the same concept; with none
+// left it holds its concept longer before the last resort.
+const PLAN_TRIES = 4;
+const PLAN_TRIES_QUICK = 6;
+const PLAN_NARROW_TRIES = 3;
+const PLAN_HELD_TRIES = 12;
+const PLAN_RESERVES = 2;
+
+const laterConcepts = (plan, i) => plan.slots.slice(i + 1).map((s) => s.concept);
+
+function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = null, later = []) {
+  const book = game.options.playbook;
+  let budget = game.options.drawCap ?? MAX_TRIES;
+  const seen = existing.map((e) => e.coverage);
+  if (avoid) seen.push(avoid);
+  const tend = tendencies(sit, game.knobs);
+  const air = momentAir(sit);
+  const calls = [first, ...reserves.filter((c) => c.concept !== first.concept && !existing.some((e) => e.concept === c.concept)).slice(0, PLAN_RESERVES)];
+  for (const call of calls) {
+    const play = dailyPlay(book, call.concept);
+    const pkg = dailyPackage(book, call);
+    const here = play.rare ? { ...sit, runCredibility: RARE_RUN_CREDIBILITY } : sit;
+    const fallback = call.concept === slot.concept ? null : "reserve";
+    const yards = rareYards(play);
+    const draw = (narrow) => {
+      budget--;
+      const drawn = dailyCoverages(tend.calls, play, here, seen, narrow);
+      const coverage = rng.weighted(drawn);
+      const sc = buildScenario(rng, here, game.knobs, { package: pkg, coverage, dir: slot.dir, drawn });
+      sc.formationRepeat = existing.some((e) => e.formation === sc.formation);
+      sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
+      if (!keyHasAnswer(sc.analysis) || (sc.analysis.inMotion && !keyHasAnswer(sc.analysis.inMotion)) || !onlyThrowCaught(game, sc)) return null;
+      sc.fallback = fallback;
+      return sc;
+    };
+    let best = null;
+    let bestRank = 0;
+    let tries = play.type === "quick" ? PLAN_TRIES_QUICK : PLAN_TRIES;
+    const picky = air !== null || yards > 0;
+    let extra = picky;
+    for (let k = 0; k < tries && budget > 0; k++) {
+      const sc = draw(false);
+      if (!sc) continue;
+      const short = (air !== null && sc.analysis.reads[0].air < air) || (yards > 0 && sc.analysis.reads[0].ypa < yards);
+      if (sc.analysis.clear && !short) return sc;
+      if (short && extra) {
+        extra = false;
+        tries++;
+      }
+      const rank = !picky ? 0 : (short ? 0 : 2) + (sc.analysis.clear ? 1 : 0);
+      if (!best || rank > bestRank || (rank === bestRank && sc.analysis.reads[0].value > best.analysis.reads[0].value)) [best, bestRank] = [sc, rank];
+    }
+    if (best) return best;
+    const narrow = avoid && call === calls[calls.length - 1] ? PLAN_HELD_TRIES : PLAN_NARROW_TRIES;
+    for (let k = 0; k < narrow && budget > 0; k++) {
+      const sc = draw(true);
+      if (sc) return sc;
+    }
+    if (budget <= 0) break;
+  }
+  const sc = designedSnap(game, rng, sit, existing, later);
+  // The last resort draws from the situation's own odds.
+  sc.tip = dailyTip(sc, tend.calls);
+  if (!sc.fallback) sc.fallback = "lastResort";
+  return sc;
 }
 
 // Fourth quarter, under five minutes, within one score: the voices and the
@@ -260,7 +374,9 @@ function onlyThrowCaught(game, sc) {
   return !!s.result && s.result.kind === "complete";
 }
 
-function designedSnap(game, rng, sit, existing) {
+// `later`: concepts a planned Daily still means to call today. They count as
+// taken, and nothing else here reads them.
+function designedSnap(game, rng, sit, existing, later = []) {
   const cap = game.options.drawCap ?? MAX_TRIES;
   let fallback = null;
   let bestKeyed = null;
@@ -281,9 +397,10 @@ function designedSnap(game, rng, sit, existing) {
     keep(sc);
     return sc;
   };
+  const taken = later.length ? [...existing, ...later.map((concept) => ({ concept }))] : existing;
   const steps = [
-    [null, (sc) => existing.some((e) => e.concept === sc.concept)],
-    ["newCoverage", (sc) => existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage)],
+    [null, (sc) => taken.some((e) => e.concept === sc.concept)],
+    ["newCoverage", (sc) => taken.some((e) => e.concept === sc.concept && e.coverage === sc.coverage)],
     ["anyCoverage", () => false],
   ];
   for (const [name, repeats] of steps) {
@@ -342,7 +459,7 @@ export function snapSetup(game, scenario) {
     runCredibility: scenario.runCredibility,
     opponent: scenario.opponent || null,
     auto: true,
-    book: scenario.book ? bookSetup(scenario.book, scenario.play, scenario.formation) : null,
+    book: scenario.book ? (scenario.moment ? dailyBookSetup : bookSetup)(scenario.book, scenario.play, scenario.formation) : null,
     formationRepeat: !!scenario.formationRepeat,
     ...(scenario.snapCount != null ? { snapCount: scenario.snapCount } : null),
     ...(scenario.motion !== undefined ? { motion: scenario.motion } : null),
@@ -362,7 +479,8 @@ export function snapSetup(game, scenario) {
 // A down replayed after a delay of game (the Daily replays instead of using
 // up a snap): five yards back, with a fresh seed so it is a new rep.
 export function replayScenario(scenario) {
-  const shift = -5;
+  // Inside its own 10 a planned snap gives up half the distance.
+  const shift = scenario.moment && scenario.los < 10 ? -Math.floor(scenario.los / 2) : -5;
   const replays = (scenario.replays || 0) + 1;
   const los = clamp(scenario.los + shift, 1, GOAL_OPP - 1);
   const togo = clamp(Math.min(scenario.togo - shift, GOAL_OPP - los), 1, 99);

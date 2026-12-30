@@ -94,13 +94,12 @@ test("the start menu reads the Daily's saved progress and results as they were k
 test("every playbook and every play in it can be shown", async () => {
   const { bookCards, bookDiagram, DIAGRAM } = await menus("model.js");
   const { PLAYBOOKS, PLAYBOOK_ORDER } = await load("js/sim/playbooks.js");
-  const cards = bookCards();
-  assert.deepEqual(cards.map((c) => c.id), PLAYBOOK_ORDER);
-  for (const c of cards) {
+  assert.deepEqual(bookCards().map((c) => c.id), PLAYBOOK_ORDER);
+  for (const c of [...bookCards(), ...bookCards("book")]) {
     assert.equal(c.name, PLAYBOOKS[c.id].displayName);
     assert.ok(c.say && c.style && c.plays.length && c.look.code);
     for (const p of c.plays) {
-      const men = bookDiagram(c.id, p.i);
+      const men = bookDiagram(c.id, p.i, c.pool);
       assert.equal(men.length, 11, `${c.id} ${p.name}`);
       for (const m of men) for (const q of [m, ...m.route]) assert.ok(Number.isFinite(q.x) && Number.isFinite(q.y) && q.y <= DIAGRAM.ahead + 0.01, `${c.id} ${p.name}: ${m.label}`);
     }

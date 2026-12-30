@@ -1,4 +1,5 @@
-// Real Daily snaps for the preview, each played the same way every time.
+// Real Daily snaps for the preview, kept in scripts/fixtures/first-snaps and
+// each played the same way every time.
 // `pick` is the receiver thrown to, "best" for the answer key's choice, or
 // "hold" to keep the ball. All of them are shown in the first one's uniforms.
 import { DT, command, step, createSnap, autoThrowType } from "../../qb/js/sim/engine.js";
@@ -18,7 +19,7 @@ const PHASES = ["live", "air", "yac", "dead"];
 const days = new Map();
 export function loadDay(date) {
   if (!days.has(date)) {
-    const got = fetch(new URL(`../../qb/data/first-snaps/${date}.json`, import.meta.url)).then((r) => {
+    const got = fetch(new URL(`../fixtures/first-snaps/${date}.json`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`could not load ${date}: ${r.status}`);
       return r.json();
     });

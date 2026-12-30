@@ -31,7 +31,7 @@ test.before(async () => {
 
 const snap = (id) => {
   const P = M.plays.PLAYS.find((p) => p.id === id);
-  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
 };
 const pictureOf = (core) => ({ isNew: true, world: { world: { parts: { players: { core } } } } });
 

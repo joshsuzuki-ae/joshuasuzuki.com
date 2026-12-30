@@ -87,7 +87,7 @@ const under = () => (base ||= M.Sk.copy(M.Sk.newPose(sk), posed("deep", 3).out))
 
 const snap = (id, pre) => {
   const P = M.plays.PLAYS.find((p) => p.id === id);
-  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre });
+  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre });
 };
 
 test("an arm given no hand keeps a straight wrist, palm in and thumb forward", () => {
