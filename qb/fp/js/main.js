@@ -4001,8 +4001,9 @@ function previewSituation(sit) {
 function showPreview() {
   const sit = previewSit;
   const game = previewGame();
-  const at = sit ? sit.start : { down: 1, togo: 10, los: 35, ballX: CENTER_X };
-  const scenario = buildScenario(createRng(7), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { book: flow.currentBook() });
+  const spot = sit ? { seed: 7, at: sit.start, more: {} } : tv.backdropSpot({ dateKey, book: flow.currentBook(), game, centerX: CENTER_X });
+  const at = spot.at;
+  const scenario = buildScenario(createRng(spot.seed), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { ...spot.more, book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
   if (sit) {

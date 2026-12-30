@@ -1580,8 +1580,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
   assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
-  assert.match(menuSrc("home.js"), /util\("controls", "pad", "Controls"\)/, "Menu exposes Controls (? hotkey)");
-  assert.match(menuSrc("home.js"), /row\("controls", "pad", "Controls"/, "and so does the pause menu");
+  assert.match(menuSrc("home.js"), /"controls",[^)]*"Controls"/, "Menu exposes Controls (? hotkey)");
+  assert.match(menuSrc("pause.js"), /"controls",[^)]*"Controls"/, "and so does the pause menu");
 });
 
 test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
@@ -2050,7 +2050,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(resultSrc("result-model.js"), /delay: "Delay of game"/, "Lower-third capitalizes Delay penalty");
   assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
   assert.match(mainSrc, /showLoading\("Setting the field…"\)/, "Cold ?situation= deep link shows immediate loading spinner");
-  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "finals.js"), "utf8"), /scroller\("qm-final-scroll", body\)[\s\S]*h\("footer", \{ class: "qm-final-foot" \}/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "parts.js"), "utf8"), /scroller\("qm-final-scroll", body\)[\s\S]*h\("footer", \{ class: "qm-final-foot" \}/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
   assert.match(css, /\.fp \.modal\.sit-summary \{\s*display: flex;[\s\S]*overflow: hidden;/, "Summary modal uses flex column layout");
   assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
   assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");

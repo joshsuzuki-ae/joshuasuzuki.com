@@ -368,7 +368,9 @@ test("sound, controls, the tutorial and loading progress join the menu only wher
 
 test("the menus' styles keep to the page's policy and move only what the compositor moves", () => {
   const tokens = bare(read("menus-tokens.css"));
-  const css = bare(read("menus.css"));
+  const sheets = fs.readdirSync(DIR).filter((f) => /^menus(-[a-z-]+)?\.css$/.test(f) && f !== "menus-tokens.css");
+  for (const f of sheets) assert.ok(read("index.html").includes(`./${f}?`), `${f} is loaded`);
+  const css = bare(sheets.map(read).join("\n"));
   const fonts = [...tokens.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
   assert.equal(fonts.length, 4);
   for (const f of fonts) assert.ok(fs.existsSync(path.join(DIR, f)), f);

@@ -38,3 +38,9 @@ export function backdropCam(cam, s, aim, aspect = 16 / 9, shot = SHOT, part = 1)
   cam.fov = fov;
   return cam;
 }
+
+// Where the formation stands behind the start menu, and which play it lines
+// up in. `more` goes to buildScenario beside the playbook.
+export function backdropSpot({ dateKey, book, game, centerX }) {
+  return { seed: 7, at: { down: 1, togo: 10, los: 35, ballX: centerX }, more: {} };
+}

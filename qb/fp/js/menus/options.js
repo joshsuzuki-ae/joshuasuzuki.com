@@ -1,9 +1,8 @@
-// Settings, Controls and Credits.
-import { h, key, button, setLabel, tabs, frame, scroller, scrollKeys, over } from "./kit.js";
-import { settingGroups, settingValue, setSetting, onSettingChange, onSettingsListed, controlsFor, extraCredits } from "./settings.js";
+// The settings screen.
+import { h, button, setLabel, tabs, frame, scroller, over } from "./kit.js";
+import { settingGroups, settingValue, setSetting, onSettingChange, onSettingsListed } from "./settings.js";
 import { cue, GFX_HINT, GFX_ABOUT } from "./bridge.js";
 import { along, focusOn, focusables, touchSlide } from "./nav.js";
-import { creditRow } from "./model.js";
 
 let lastGroup = null;
 
@@ -218,71 +217,3 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     },
   };
 }
-
-// ------------------------------------------------------------ controls
-
-export function controlsScreen({ keys, touch, onTouch, back, kicker, guide = null, tune = null }) {
-  let device = onTouch ? "touch" : "keys";
-  const inner = h("div", { class: "qm-ctl-groups" });
-  const box = scroller("qm-ctl-scroll", inner);
-  box.tabIndex = 0;
-  box.setAttribute("role", "region");
-  box.setAttribute("aria-label", "Controls list");
-
-  const row = (r) =>
-    h(
-      "li",
-      {},
-      h("span", { class: "qm-ctl-do" }, h("span", { text: r.action }), r.hint ? h("small", { text: r.hint }) : null),
-      h("span", { class: "qm-ctl-keys" }, r.gesture ? h("span", { class: "qm-gesture", text: r.gesture }) : null, r.keys.map((k) => key(k, true)))
-    );
-  function fill(keep = false) {
-    const groups = controlsFor(device, device === "touch" ? touch : keys);
-    inner.dataset.device = device;
-    inner.replaceChildren(...groups.map((g) => h("section", { class: "qm-ctl-group", "data-group": g.id }, g.title ? h("h2", { text: g.title }) : null, h("ul", {}, g.rows.map(row)))));
-    if (!keep) box.scrollTop = 0;
-    requestAnimationFrame(box.sync);
-  }
-  fill();
-  const bar = tabs([{ id: "keys", name: "Keyboard & mouse" }, { id: "touch", name: "Touch" }], device, (d) => ((device = d), fill()), "Device");
-  const acts = [guide ? button({ label: guide.label, kind: "primary", glyph: "help", nav: "guide", sound: "start", go: guide.go }) : null, tune ? button({ label: "Control settings", "aria-label": "Control settings", title: "Control settings", kind: "quiet", glyph: "sliders", nav: "tune", go: tune }) : null].filter(Boolean);
-  const { el } = frame({ id: "controls", title: "Controls", kicker, back, side: [bar.el, acts.length ? h("div", { class: "qm-ctl-acts" }, acts) : null], keys: [[["↑", "↓"], "Scroll"], [["Q", "E"], "Device"], ["Esc", "Back"]] }, box);
-  const scroll = scrollKeys(box);
-  return {
-    id: "controls",
-    el,
-    still: true,
-    first: () => box,
-    shown: (again) => again && fill(true),
-    tab: (d) => bar.turn(d),
-    keys(ev, code, focus) {
-      if (code === "PageUp" || code === "PageDown") return scroll(ev, code);
-      if (focus && focus !== box) return false;
-      if (code === "ArrowUp" && box.scrollTop <= 0) return false;
-      return scroll(ev, code);
-    },
-  };
-}
-
-// ------------------------------------------------------------ credits
-
-// (The full notice is in fonts/menus/CREDITS.md.)
-const FONT_CREDIT = "Type: Barlow and Barlow Condensed by Jeremy Tribby, SIL Open Font License 1.1.";
-
-export function creditsScreen({ lines, back, kicker, name, about }) {
-  const rows = [...lines, FONT_CREDIT, ...extraCredits()].map(creditRow);
-  const inner = h(
-    "div",
-    { class: "qm-credits-in" },
-    h("div", { class: "qm-credits-lead" }, h("p", { class: "qm-credits-name", text: name }), h("p", { class: "qm-credits-sub", text: "First Person" }), h("p", { class: "qm-prose", text: about })),
-    h("dl", { class: "qm-credit-list" }, rows.map((r) => h("div", {}, h("dt", { text: r.head || "Credit" }), h("dd", { text: r.text }))))
-  );
-  const box = scroller("qm-credits-scroll", inner);
-  box.tabIndex = 0;
-  box.setAttribute("role", "region");
-  box.setAttribute("aria-label", "Credits list");
-  const { el } = frame({ id: "credits", title: "Credits", kicker, back, keys: [[["↑", "↓"], "Scroll"], ["Esc", "Back"]] }, box);
-  const scroll = scrollKeys(box);
-  return { id: "credits", el, still: true, first: () => box, keys: (ev, code, focus) => (focus && focus !== box ? false : scroll(ev, code)) };
-}
-

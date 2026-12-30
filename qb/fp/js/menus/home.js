@@ -1,46 +1,13 @@
-// The start menu, a board of tiles around a window onto the stadium, and the
-// pause menu, one panel over the stopped game.
-import { h, icon, key, button, link, wearVars, mark, over, chip, pips, teamTag, stats, level, fieldStrip, legend, scroller } from "./kit.js";
-import { cue } from "./bridge.js";
+// The start menu: a board of tiles around a window onto the stadium.
+import { h, icon, button, wearVars, mark, over, chip, pips, level, fieldStrip, legend } from "./kit.js";
 import { situationGroups, plural } from "./model.js";
-import { scoreboard, playArt, meters } from "./pickers.js";
-import { snapList, copyButton, shareBox } from "./finals.js";
+import { spoken, press, soundButton, mainLink, matchupSlabs, playArt, meters, copyButton, shareBox } from "./parts.js";
+import { backdropWindow } from "./backdrop-view.js";
 
 const SKY = { wind: "wind", rain: "rain", snow: "snow" };
-const TIER_WORDS = { dime: "dime", plus: "plus play", even: "even play", minus: "minus play", danger: "danger play", none: "not graded", next: "next", open: "to come" };
-const spoken = (marks) => marks.map((m, i) => `Snap ${i + 1}: ${TIER_WORDS[m] || m}`).join(", ");
 
-// A button whose face is a whole tile or row.
-const press = (nav, cls, go, props, ...kids) => button({ nav, go, cls: `qm-bare ${cls}`, ...props }, ...kids);
 const head = (glyph, text, note = null) => h("span", { class: "qm-tile-head" }, h("span", { class: "qm-tile-label" }, icon(glyph), h("span", { text })), note);
 const more = (text) => h("span", { class: "qm-tile-go" }, h("span", { text }), icon("next"));
-
-function soundButton(sound) {
-  const b = button({ kind: "ghost", nav: "sound", cls: "qm-sound", sound: null, go: () => {
-    const on = sound.toggle();
-    cue(on ? "toggleOn" : "toggleOff");
-    sync();
-  } });
-  const sync = () => {
-    const on = !!sound.on();
-    const words = on ? "Sound on" : "Sound off";
-    b.setAttribute("aria-pressed", String(on));
-    b.setAttribute("aria-label", words);
-    b.replaceChildren(icon(on ? "sound" : "mute"), h("span", { class: "qm-btn-label", text: words }));
-  };
-  sync();
-  return { el: b, sync, off: sound.watch(sync) };
-}
-
-const mainLink = (ctx) => link({ label: "Main game", href: ctx.href, kind: "ghost", cls: "qm-main-link", before: ctx.toMain });
-
-// The two sides, each on its own color.
-function matchupSlabs(m) {
-  const side = (t, who) => h("span", { class: "qm-slab", "data-side": who, vars: wearVars(t) }, h("b", { text: t.code }), h("span", { text: t.city }));
-  return h("div", { class: "qm-slabs", role: "img", "aria-label": `${m.us.city} ${m.joiner === "at" ? "at" : "versus"} ${m.them.city}` }, side(m.us, "us"), h("i", { text: m.joiner }), side(m.them, "them"));
-}
-
-// ------------------------------------------------------------ start
 
 function hero(ctx) {
   const { state: st, match: m, lead } = ctx;
@@ -72,7 +39,7 @@ function hero(ctx) {
     acts = [start("Play now", ctx.play)];
   }
   const sky = m ? h("p", { class: "qm-sky-note" }, icon(m.time === "day" ? "sun" : "moon"), h("span", { text: m.kickoff }), SKY[m.weather] ? icon(SKY[m.weather]) : null, h("span", { text: m.sky })) : null;
-  const win = h("div", { class: "qm-window", "aria-hidden": "true" }, h("div", { class: "qm-standin" }, playArt(ctx.book.id, 0)), h("i", { class: "qm-window-shade" }), h("i", { class: "qm-corners" }));
+  const win = backdropWindow(ctx.book);
   const top = h("div", { class: "qm-hero-top" }, m ? matchupSlabs(m) : null, sky);
   const copy = h(
     "div",
@@ -171,71 +138,4 @@ export function homeScreen(ctx) {
     h("footer", { class: "qm-foot" }, h("p", { class: "qm-foot-note", text: "A new Daily every day. Your first finish counts." }), legend([["✥", "Move"], ["Enter", "Select"], ["?", "Controls"]]))
   );
   return { id: "home", el, still: true, first: () => main.lead, go: () => main.lead.click(), shown: sound.sync, gone: sound.off, window: main.win, between: main.between };
-}
-
-// ------------------------------------------------------------ pause
-
-const facts = (rows) => h("dl", { class: "qm-facts" }, rows.filter((r) => r[1]).map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v }))));
-
-function dailyNow(g) {
-  return [
-    h(
-      "div",
-      { class: "qm-now-head" },
-      h("div", {}, over(g.over, "qm-over-hot"), h("h2", { class: "qm-title", text: g.done ? "All five played" : `Snap ${g.snap} of ${g.total}` }), g.down ? h("p", { class: "qm-now-say", text: `${g.down} · ${g.ball}` }) : null),
-      g.grade === null ? null : h("p", { class: "qm-best", "data-tone": g.tone }, h("b", { text: g.grade }), h("span", { text: g.done ? g.band : `${g.band} so far` }))
-    ),
-    pips(g.marks, spoken(g.marks)),
-    g.played ? stats(g.stats) : g.match ? matchupSlabs(g.match) : null,
-    g.played ? h("div", { class: "qm-now-list" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapList(g.snaps)) : h("p", { class: "qm-empty", text: "Each snap's result and grade shows up here once you've played it." }),
-  ];
-}
-
-function situationNow(g) {
-  return [
-    h("div", { class: "qm-now-head" }, h("div", {}, over(g.over, "qm-over-hot"), h("h2", { class: g.title.length > 20 ? "qm-title qm-title-long" : "qm-title", text: g.title }))),
-    scoreboard(g.us, g.them, { ours: g.ours, theirs: g.theirs, mid: [h("b", { text: g.clock }), h("small", { text: g.period })] }),
-    g.need ? h("div", { class: "qm-need" }, h("span", { text: "You need" }), h("b", { text: g.need })) : null,
-    g.los === null ? null : h("div", { class: "qm-spot" }, h("div", { class: "qm-spot-words" }, h("b", { text: g.down }), h("span", { text: g.ball })), fieldStrip(g.los, g.us, g.them)),
-    g.played ? stats(g.stats) : null,
-    g.played ? h("div", { class: "qm-now-list" }, h("h3", { class: "qm-section", text: g.played > 4 ? "Last snaps" : "Snap by snap" }), snapList(g.snaps, { most: 4 })) : facts([["Playbook", g.book], ["Timeouts", `You ${g.ours}, them ${g.theirs}`]]),
-  ];
-}
-
-export function pauseScreen(ctx) {
-  const g = ctx.game;
-  const sit = g.kind === "situation";
-  const sound = soundButton(ctx.sound);
-  const lead = button({ label: ctx.lead ? ctx.lead.act : "Resume", kind: "primary", cls: "tv-lead qm-btn-lg", nav: "resume", "data-start": "", glyph: "play", sound: "start", go: ctx.resume }, ctx.lead ? null : key("Esc"));
-  const row = (nav, glyph, label, note, go, props = {}) => press(nav, "qm-row", go, props, icon(glyph), h("span", { class: "qm-row-label", text: label }), note ? h("small", { text: note }) : null);
-  const done = !!g.done;
-  const list = h(
-    "nav",
-    { class: "qm-rows", "aria-label": "Pause menu", "data-nav-list": "y", "data-nav-grid": "" },
-    lead,
-    ctx.lead ? h("p", { class: "qm-rows-note", text: ctx.lead.say }) : null,
-    done ? row("result", "trophy", "See the result", "", ctx.result) : row("restart", "restart", "Restart", sit ? "From the start" : "From snap 1", ctx.restart),
-    sit ? row("daily", "trophy", "Today's five", ctx.dailyNote || "", ctx.daily) : null,
-    row("situations", "flag", "Situations", sit ? "Pick another" : `${ctx.count} finishes`, () => ctx.open("situations")),
-    row("playbook", "book", "Playbook", g.book, () => ctx.open("playbook")),
-    h("hr", { class: "qm-rule" }),
-    row("settings", "sliders", "Settings", "", () => ctx.open("settings")),
-    row("controls", "pad", "Controls", "", () => ctx.open("controls")),
-    ctx.guide && !done ? row("guide", "help", ctx.guide.label, "", ctx.guide.go) : null,
-    h("hr", { class: "qm-rule" }),
-    row("quit", "quit", "Quit to menu", g.kept ? "Progress saved" : "", ctx.quit, { "data-quiet": "" })
-  );
-  const now = scroller("qm-now", h("div", { class: "qm-now-in" }, sit ? situationNow(g) : dailyNow(g)));
-  const el = h(
-    "section",
-    { class: "qm-screen qm-pause", "aria-label": "Paused", "data-game": g.kind, onclick: (ev) => ev.target === el && ctx.back() },
-    h(
-      "div",
-      { class: "qm-pause-card" },
-      h("header", { class: "qm-pause-top" }, h("h1", {}, icon("pause"), h("span", { text: "Paused" })), g.match && !sit ? h("span", { class: "qm-pause-match" }, teamTag(g.match.us), h("i", { text: g.match.joiner }), teamTag(g.match.them)) : null, h("div", { class: "qm-top-side" }, sound.el, mainLink(ctx))),
-      h("div", { class: "qm-pause-body" }, list, now)
-    ),
-    h("footer", { class: "qm-foot" }, legend([[["↑", "↓"], "Move"], ["Enter", "Select"], ["Esc", "Resume"], ["?", "Controls"]]))
-  );
-  return { id: "pause", el, still: true, guard: 150, first: () => lead, go: ctx.resume, back: ctx.back, shown: sound.sync, gone: sound.off };
 }

@@ -2,18 +2,26 @@
 // (createMenus), and this file decides what each screen shows and where
 // every press leads.
 export { wear } from "../broadcast.js";
-import { h, button, link, wear } from "./kit.js";
+import { h, wear } from "./kit.js";
 import { createShell } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
 import { mainGameHref, matchup, dailyState, history, bookCard, situationCard, situationCount, gameState, leaveAsk, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
-import { backdropCam, SHOT } from "./backdrop.js";
-import { homeScreen, pauseScreen } from "./home.js";
-import { playbookScreen, situationsScreen, situations } from "./pickers.js";
-import { settingsScreen, controlsScreen, creditsScreen } from "./options.js";
-import { dailyFinalScreen, situationFinalScreen } from "./finals.js";
-import { askView, faultScreen, unsupportedScreen, loadingView, slowSheet } from "./dialogs.js";
+import { situations } from "./parts.js";
+import { createBackdrop } from "./backdrop-view.js";
+import { integrate } from "./integration.js";
+import { homeScreen } from "./home.js";
+import { pauseScreen } from "./pause.js";
+import { playbookScreen } from "./pickers.js";
+import { situationsScreen } from "./situations.js";
+import { settingsScreen } from "./options.js";
+import { controlsScreen } from "./controls.js";
+import { creditsScreen } from "./credits.js";
+import { dailyFinalScreen } from "./finals.js";
+import { situationFinalScreen } from "./situation-final.js";
+import { askView, unsupportedScreen, lostLayer } from "./dialogs.js";
+import { loadingView, slowSheet, knowFor } from "./loading.js";
 
 let menus = null;
 
@@ -28,10 +36,10 @@ export function page(...kids) {
 }
 
 export function loading({ text }) {
-  return loadingView({ text, about: menus ? menus.coming() : null, picture: menus ? menus.picture : null });
+  return loadingView({ text, about: menus ? menus.coming() : null, picture: menus ? menus.picture : null, info: menus ? menus.info() : null });
 }
 
-export const sheet = slowSheet;
+export const sheet = (title, close, ...body) => slowSheet(title, close, ...body);
 
 // Arrows and Tab among a sheet's buttons. Escape, Enter and Space stay main.js's.
 function sheetKeys(el) {
@@ -51,7 +59,7 @@ function sheetKeys(el) {
   });
 }
 
-export { backdropCam };
+export { backdropCam, backdropSpot } from "./backdrop.js";
 
 // ------------------------------------------------------------ the game's own settings
 
@@ -86,6 +94,7 @@ export function createMenus(host) {
   let adopted = false;
   let coming = null; // what was just started, for the wait that follows
   let drawnOnce = false;
+  let featured = null;
 
   const over = (g) => !!g.over || !!(g.sitGame && g.sitGame.over);
   const live = () => (app.game && !over(app.game) ? app.game : null);
@@ -100,31 +109,25 @@ export function createMenus(host) {
     help: () => api.help(),
     wake: () => host.wake(),
     onChange: (s) => {
-      if (!s) return;
+      if (!s) {
+        backdrop.shown(null, null);
+        if (beside) beside.shown(null, null);
+        return;
+      }
       if (s.id === "home") host.preview(null);
       // Anything over the first screen is a sheet to the game's own keys.
       host.sheet(shell.depth > 1 || shell.root.dataset.kind === "alone" ? () => shell.back() : null);
+      backdrop.shown(shell.root, s);
+      if (beside) beside.shown(shell.root, s);
       if (aimAt(s)) host.aim();
     },
   });
 
-  // The formation goes in the open part of the start menu's window.
-  function aimAt(s) {
-    const root = shell.root;
-    if (!s.window || !root) return false;
-    const r = s.window.getBoundingClientRect();
-    const all = root.getBoundingClientRect();
-    if (!r.width || !all.width) return false;
-    const fx = parseFloat(getComputedStyle(s.window).getPropertyValue("--fx")) || 0.5;
-    // Midway between what sits at the top of the window and what sits at its foot.
-    const [above, below] = s.between;
-    const y = r.top - all.top + s.el.scrollTop + (above.offsetTop + above.offsetHeight + below.offsetTop) / 2;
-    root.style.setProperty("--aim-x", ((r.left - all.left + r.width * fx) / all.width - 0.5).toFixed(3));
-    root.style.setProperty("--aim-y", ((y / all.height - 0.5) || 0.001).toFixed(3));
-    zoom = Math.max(0.45, Math.min(1, r.width / all.width));
-    return true;
-  }
-  let zoom = 1;
+  // What any screen may read about the game around it. Read only.
+  const info = () => ({ app, game: app.game || null, prefs, dateKey, theme: app.theme || null, touch: !!app.touch, inGame: !!live(), book: host.book(), href, picture: host.picture() });
+  const backdrop = createBackdrop({ redraw: () => host.aim(), info });
+  let beside = null;
+  const aimAt = (s) => backdrop.aim(shell.root, s);
   const reaim = () => {
     if (!shell.top || !shell.top.window) return;
     if (aimAt(shell.top)) host.aim();
@@ -159,7 +162,8 @@ export function createMenus(host) {
     const was = live();
     const pending = !!was && was.mode === "daily" && !!host.settle();
     if (was && !live()) return host.result();
-    ask(leaveAsk(was, what, { dateKey, pending, ...more }), yes);
+    const q = leaveAsk(was, what, { dateKey, pending, ...more });
+    ask(q && { ...q, what, game: was, pending }, yes);
   }
   const back = () => shell.back();
   const kicker = () => (shell.has("pause") ? "Paused" : shell.has("home") ? "Main menu" : "");
@@ -210,6 +214,7 @@ export function createMenus(host) {
     // The stand-in covers the window until the stadium behind the menu is drawn again.
     drawnOnce = false;
     host.quit();
+    beside.left();
   }
 
   function quit() {
@@ -224,13 +229,14 @@ export function createMenus(host) {
     const q = leaveAsk(g, "main", { dateKey, pending });
     if (!q) return;
     ev.preventDefault();
-    ask(q, () => location.assign(href));
+    ask({ ...q, what: "main", game: g, pending }, () => location.assign(href));
   }
 
   function guide() {
     const g = guideOf(window);
     if (!g) return;
     const begin = () => {
+      beside.guide(!!live());
       if (g.replay()) return true;
       ask({ title: "No tutorial right now", say: "The tutorial can't start here. Every control is listed on the Controls screen.", yes: "Got it", danger: false }, () => {});
       return false;
@@ -288,12 +294,13 @@ export function createMenus(host) {
     },
     watch: (fn) => onSettingChange(fn),
   };
-  const common = () => ({ sound, href, toMain, open: (what) => api.open(what) });
+  const common = () => ({ sound, href, toMain, open: (what) => api.open(what), info: info() });
 
   function home() {
     const st = state();
     const lead = host.lead();
     const all = situations();
+    featured = all[(st.number * 7) % all.length].id;
     return homeScreen({
       ...common(),
       lead,
@@ -303,6 +310,12 @@ export function createMenus(host) {
       past: history(prefs, dateKey, 4),
       count: situationCount,
       featured: all[(st.number * 7) % all.length],
+      situations: all,
+      guide: guideAct(),
+      playSituation: (id) => {
+        const c = all.find((x) => x.id === id);
+        if (c) startSituation(c.sit);
+      },
       share: st.result ? host.keptText({ options: { dateKey }, kept: prefs.daily[dateKey] }) : "",
       play: () => startDaily(),
       startOver: () => startDaily({ fresh: true }),
@@ -344,9 +357,10 @@ export function createMenus(host) {
   }
 
   const screens = {
-    settings: (group) => settingsScreen({ ctx: ctx(), back, kicker: kicker(), group }),
+    settings: (group) => settingsScreen({ ctx: ctx(), back, kicker: kicker(), group, info: info(), ask }),
     controls: () =>
       controlsScreen({
+        info: info(),
         keys: host.keys,
         touch: host.thumbs,
         onTouch: !!app.touch,
@@ -360,6 +374,7 @@ export function createMenus(host) {
       const g = live();
       const p = state().progress;
       return playbookScreen({
+        info: info(),
         current: g ? g.options.playbook : host.book(),
         pick: pickBook,
         back,
@@ -371,6 +386,8 @@ export function createMenus(host) {
     situations: (opts = {}) => {
       const g = live();
       return situationsScreen({
+        info: info(),
+        featured,
         play: (sit) => startSituation(sit),
         back: opts.back || back,
         kicker: kicker() || `${situationCount} real finishes`,
@@ -383,6 +400,7 @@ export function createMenus(host) {
   const api = {
     shell,
     picture: () => host.picture(),
+    info,
 
     menu() {
       ready();
@@ -417,14 +435,14 @@ export function createMenus(host) {
     dailyFinal(g, share) {
       coming = null;
       ended = g;
-      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
+      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share, info: info(), situations: () => api.open("situations") }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
     },
 
     situationFinal(g) {
       coming = null;
       ended = g;
       shell.show(
-        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: leave }),
+        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: leave, href, info: info() }),
         { kind: "final", dress: dress(matchup(app.theme, g.weather)) }
       );
     },
@@ -435,15 +453,7 @@ export function createMenus(host) {
 
     // The layer shown while the 3D picture is gone. Returns { el, go }.
     lost({ again, inGame, restore, reload }) {
-      const go = button({ label: inGame ? "Resume" : "Try again", kind: "primary", nav: "restore", sound: "start", go: () => restore(go) });
-      const s = faultScreen({
-        id: "lost",
-        glyph: "screen",
-        title: "Graphics interrupted",
-        say: again ? "The browser still isn't giving the game its 3D graphics. Wait a moment and try again, or reload the page." : `The browser interrupted the 3D graphics, which can happen after switching apps.${inGame ? " Your game is paused where you left it." : ""}`,
-        acts: [go, again ? button({ label: "Reload", nav: "reload", glyph: "restart", go: reload }) : null, link({ label: "Play the main game", href })].filter(Boolean),
-      });
-      const el = h("div", { class: "tv qm", dataset: { kind: "fault", input: "keys" }, "data-audio-cue": "none" }, h("div", { class: "qm-shade", "aria-hidden": "true" }), s.el);
+      const { el, go } = lostLayer({ again, inGame, restore, reload, href, info: info() });
       sheetKeys(el);
       return { el, go };
     },
@@ -467,9 +477,11 @@ export function createMenus(host) {
         drawnOnce = true;
         requestAnimationFrame(() => drawnOnce && shell.root && shell.root.setAttribute("data-drawn", ""));
       }
-      return backdropCam(cam, s, aim, aspect, SHOT, zoom);
+      return backdrop.cam(cam, s, aim, aspect);
     },
   };
+  beside = integrate({ shell, host, info, open: (what, arg) => api.open(what, arg), guide });
+  knowFor(info);
   menus = api;
   return api;
 }
