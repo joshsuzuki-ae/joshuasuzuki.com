@@ -1,4 +1,4 @@
-// The opt-in renderer under qb/gfx/: who gets it, what is fetched for it,
+// The new renderer under qb/gfx/: who gets it, what is fetched for it,
 // how a game falls back from it, and First Person's side of it.
 
 import test from "node:test";
@@ -36,7 +36,7 @@ const REFUSED = [
   ["no-half-float", { halfFloat: false }],
 ];
 
-test("only ?gfx=new and ?gfx=force can bring the new renderer", () => {
+test("GFX_DEFAULT, ?gfx=new and ?gfx=force decide who can get the new renderer", () => {
   for (const flag of [null, undefined]) assert.equal(chooseRenderer({ flag, theme, ...GOOD }).reason, GFX_DEFAULT ? "default" : "no-flag");
   for (const flag of ["", "1", "on", "NEW", "true"]) assert.equal(chooseRenderer({ flag, theme, ...GOOD }).reason, "no-flag");
   assert.equal(chooseRenderer({ flag: "old", theme, ...GOOD }).renderer, "current");
@@ -96,14 +96,16 @@ test("qb/gfx holds no demo pages or tools", () => {
   }
 });
 
-test("without the flag First Person makes no gate and shows today's credits", () => {
+test("where the new renderer is not asked for, First Person makes no gate and shows today's credits", () => {
   for (const q of [...(GFX_DEFAULT ? [] : ["", "?debug"]), "?gfx=old", "?gfx=1"]) {
     const g = next.nextGate(q, { probe: () => assert.fail("probed") });
     assert.equal(g, null);
     assert.equal(next.creditsWith(g, picture.CREDITS), picture.CREDITS);
   }
-  const g = next.nextGate("?gfx=new");
-  assert.deepEqual(next.creditsWith(g, picture.CREDITS), [...picture.CREDITS, ...GFX_CREDITS]);
+  for (const q of ["?gfx=new", ...(GFX_DEFAULT ? ["", "?debug"] : [])]) {
+    const g = next.nextGate(q);
+    assert.deepEqual(next.creditsWith(g, picture.CREDITS), [...picture.CREDITS, ...GFX_CREDITS], q);
+  }
 });
 
 function fakeWorld(kind, o = {}) {
@@ -121,7 +123,9 @@ function fakeWorld(kind, o = {}) {
   };
   return w;
 }
-function rig({ flag = "new", device = GOOD, quality = "auto", storage = memory(), timeoutMs = 1000, module, ...o } = {}) {
+// How a page asks for the new renderer: with no flag once it is the default.
+const ASK = GFX_DEFAULT ? null : "new";
+function rig({ flag = ASK, device = GOOD, quality = "auto", storage = memory(), timeoutMs = 1000, module, ...o } = {}) {
   const r = { loads: 0, probes: 0, swaps: [], canvases: 0, made: [], quality, later: [] };
   r.gate = createGate({ flag, storage, timeoutMs, probe: () => (r.probes++, device), load: () => { r.loads++; return module ? module() : { createWorld: (el, opts) => { r.opts = opts; const w = fakeWorld("new", o); w.el = el; r.made.push(w); return w; } }; } });
   const mount = (el) => { const w = fakeWorld("current"); w.el = el; r.made.push(w); return w; };
@@ -271,7 +275,7 @@ test("a lost context or a failed draw falls back on a fresh canvas", async (t) =
   await r.world.change(theme);
   const w = r.world.world;
   w.lost();
-  assert.deepEqual(r.swaps, ["new:flag", "current:context-lost"]);
+  assert.deepEqual(r.swaps, [GFX_DEFAULT ? "new:default" : "new:flag", "current:context-lost"]);
   assert.ok(w.gone && told === 0 && r.world.world.el !== w.el);
   r.world.world.lost();
   assert.equal(told, 1, "losing today's is the game's to handle");
@@ -618,11 +622,11 @@ test("the slow-loading sheet offers today's renderer while the new one loads", a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const host = (flag) => {
     const made = [];
-    const gate = next.nextGate(`?gfx=${flag}`, { device: GOOD, storage, load: () => ({ createWorld: () => { const w = fakeWorld("new", { prepare: () => new Promise(() => {}) }); made.push(w); return w; } }) });
+    const gate = next.nextGate(flag ? `?gfx=${flag}` : "", { device: GOOD, storage, load: () => ({ createWorld: () => { const w = fakeWorld("new", { prepare: () => new Promise(() => {}) }); made.push(w); return w; } }) });
     const p = next.createNextPicture({}, {}, { gate, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
     return { p, gate, made, going: p.prepare(theme) };
   };
-  const { p, gate, made, going } = host("new");
+  const { p, gate, made, going } = host(ASK);
   await tick();
   const s = sheet(), out = p.wayOut(s);
   assert.ok(s.again.gone && s.copy.textContent === next.WAY_OUT.say);

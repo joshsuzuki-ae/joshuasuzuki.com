@@ -50,7 +50,7 @@ export function gfxLook(theme, looks = GFX_LOOKS) {
 // Whether games draw with the new renderer when the page has no ?gfx=.
 // This one switch covers every game that can use it. ?gfx=new always asks
 // for it and ?gfx=old always keeps today's.
-export const GFX_DEFAULT = false;
+export const GFX_DEFAULT = true;
 
 // Whether a page with this ?gfx= value (null without one) asks for the new
 // renderer at all. Any other value keeps today's.

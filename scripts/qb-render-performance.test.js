@@ -599,18 +599,21 @@ test("First Person fetches the renderer's code early, only where it would be use
   await r.gate.load();
   assert.equal(r.loads, 1, "the world takes the module fetched early");
   assert.equal((await open("?gfx=old")).gate, null);
-  if (!policy.GFX_DEFAULT) assert.equal((await open("")).loads, 0);
+  assert.equal((await open("")).loads, policy.GFX_DEFAULT ? 1 : 0);
   const saved = memory(), chose = memory(), fell = memory();
   saved.setItem("qb-fp:v1", JSON.stringify({ quality: "low" }));
   chose.setItem("qb.gfx.choice", "standard");
   rememberGfxFall(Date.now(), fell);
   for (const [q, o] of [["?gfx=new&quality=low", {}], ["?gfx=new", { localStorage: saved }], ["?gfx=new", { storage: chose }], ["?gfx=new", { storage: fell }]]) {
-    const x = await open(q, o);
-    assert.deepEqual([x.loads, x.probes], [0, 0], q);
+    for (const at of policy.GFX_DEFAULT ? [q, q.replace("gfx=new", "debug")] : [q]) {
+      const x = await open(at, o);
+      assert.deepEqual([x.loads, x.probes], [0, 0], at);
+    }
   }
-  assert.equal((await open("?gfx=new&quality=high", { localStorage: saved })).loads, 1);
-  for (const d of [{ hardware3d: false }, { side: 400 }, { memory: 4 }]) assert.equal((await open("?gfx=new", { device: { ...GOOD, ...d } })).loads, 0);
-  const bad = await open("?gfx=new", { broken: true });
+  const ask = policy.GFX_DEFAULT ? "?debug" : "?gfx=new";
+  assert.equal((await open(`${ask}&quality=high`, { localStorage: saved })).loads, 1);
+  for (const d of [{ hardware3d: false }, { side: 400 }, { memory: 4 }]) assert.equal((await open(ask, { device: { ...GOOD, ...d } })).loads, 0);
+  const bad = await open(ask, { broken: true });
   const w = gateMod.createSwitchingWorld({}, { gate: bad.gate, first: null, mount: () => fakeWorld("current"), swap: () => ({}) });
   assert.equal((await w.change(theme)).reason, "load-failed");
   assert.equal(bad.loads, 1);
