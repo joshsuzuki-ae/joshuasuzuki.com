@@ -74,10 +74,12 @@ async function realPlay({ date, book, how, at }) {
   }
   return { g, sc, s, rd, how, at, done: false, owed: 0, deadFor: 0, started: false };
 }
-function advance(p, { app, flow, view, ev, EV }, t, dt) {
+function advance(p, { a, app, flow, view, ev, EV }, t, dt) {
   if (t < p.at) return;
   const s = p.s;
   const phase = (to) => {
+    // (main.js sounds the catch on contact and the tackle just after.)
+    if (p.phase === "air" && (to === "yac" || (to === "dead" && (s.result.kind === "complete" || s.result.kind === "int")))) a.sfx("catch");
     if (to !== p.phase) ev(EV.PHASE, { from: p.phase, to, phase: to });
     p.phase = to;
   };
@@ -130,7 +132,8 @@ function advance(p, { app, flow, view, ev, EV }, t, dt) {
       const r = s.result;
       const d = { kind: r.kind, yards: r.yards, td: !!r.td, firstDown: !r.td && r.yards >= s.togo, turnover: !!r.turnover, phase: "dead" };
       ev(EV.WHISTLE, { phase: "dead" });
-      const k = r.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[r.kind];
+      if (!r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run" || (r.kind === "scramble" && r.by))) a.sfx("hit", { delay: 0.12 });
+      const k = r.td ? EV.TOUCHDOWN : { int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[r.kind];
       if (k) ev(k, d);
       ev(EV.RESULT, d);
     }
