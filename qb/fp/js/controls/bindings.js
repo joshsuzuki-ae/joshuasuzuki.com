@@ -23,7 +23,7 @@ function desktop(v) {
       id: "pocket",
       title: "In play",
       rows: [
-        row("runThrow", "Throw on the run", ["W", "A", "S", "D"], "", "Throw as usual while moving. A throw begun before the line still goes"),
+        row("runThrow", "Throw on the run", ["W", "A", "S", "D"], "", "Keep moving as you throw. A throw begun before the line still goes"),
         row("throwKey", "Throw by number or letter", ["1–6", "X", "Z", "Y", "H", "F"], "", "Add Shift for a lob"),
         row("check", "Throw to the checkdown", ["C"]),
         row("cycle", "Pick the next receiver", ["Tab"], "", "Shift+Tab goes back"),
@@ -102,7 +102,7 @@ function touch(v) {
       id: "pocket",
       title: "In play",
       rows: [
-        ...(stick ? [row("runThrow", "Throw on the run", [], "Throw while on the stick", "A throw begun before the line still goes")] : []),
+        ...(stick ? [row("runThrow", "Throw on the run", [], "Tap a tag as you move", "A throw begun before the line still goes")] : []),
         row("edge", "Throw to a receiver off screen", [], "Tap the tag at the edge"),
         row("cancel", "Call off a lob", [], "Drag away"),
         row("scramble", "Assisted scramble", [], "Tap Scramble", stick ? "Pick a move in slow motion. Tap outside to close" : "Step up, get out or run. Tap outside to close"),

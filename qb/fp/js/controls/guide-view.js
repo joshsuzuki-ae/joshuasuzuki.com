@@ -306,7 +306,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     }
     // Scramble joins the dock a moment into the play: its place is kept.
     if (scene === "live" && partNow !== "live" && kept) hard.push(...kept);
-    else if (main && dock && scene === "live" && partNow === "live" && copy && copy.touch && !/scramble|keep|give|slide/i.test(dock.textContent) && !(shared && shared.rects.has("choice-panel"))) {
+    else if (main && dock && scene === "live" && partNow === "live" && copy && copy.touch && !/scramble|run|keep|give|slide/i.test(dock.textContent) && !(shared && shared.rects.has("choice-panel"))) {
       hard.push({ name: "kept", left: main.left - 115 * (scale() || 1), top: main.top, right: main.left, bottom: main.bottom });
     }
     // Whatever else another part of the game has put over the field.

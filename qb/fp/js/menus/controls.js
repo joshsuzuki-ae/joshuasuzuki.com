@@ -47,11 +47,14 @@ function cardOf(k, r, device) {
   const action = String(r.action || "").trim();
   const notes = [];
   let lead = r.gesture;
-  if (!lead) lead = action;
+  let hint = r.hint || "";
+  // Keys alone: the first thing the hint says reads better than the action again.
+  const split = !lead && k.named && k.plain.test(action) ? hint.match(/^(.+?)\. (.+)$/) : null;
+  if (split) [lead, hint] = [split[1], split[2]];
+  else if (!lead) lead = action;
   else if (!k.plain.test(action)) notes.push(action);
   else if (k.what && !r.hint) notes.push(k.what);
   const alt = r.gesture ? r.keys : [];
-  let hint = r.hint || "";
   let altWords = "";
   // "Or Shift with a click" already names the other way in.
   if (alt.length === 1 && /^or\b/i.test(hint) && hint.toLowerCase().includes(alt[0].toLowerCase())) {

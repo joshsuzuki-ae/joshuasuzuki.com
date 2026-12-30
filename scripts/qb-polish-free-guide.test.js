@@ -247,7 +247,7 @@ test("the words teach both ways to move on every device and stay short", () => {
     sound(M.F.newsCard(way), o, name);
     for (const phase of ["post", "huddle", "line"]) for (const situation of [false, true]) sound(M.pocket.cardFor("tuck", { ...o, phase, situation }, { later: true }), { ...o, phase, situation }, name);
     sound(M.pocket.liveFor("tuck", { ...o, phase: "live" }, null), { ...o, phase: "live" }, name);
-    assert.deepEqual(M.K.how(o).steer, M.F.moveInput(way));
+    assert.equal(M.K.how(o).way, way);
   }
   const mv = { id: "move", mode: "live", cue: "move" };
   assert.equal(M.C.copyFor(mv, DEVICES.stick).point, "stick");
@@ -405,6 +405,28 @@ test("loading tips and settings speak of the new movement", async () => {
   const k = knownFor({ id: "controls.touchStick", type: "toggle" });
   assert.match(k.says.true, /short drag.*longer drag scrambles/);
   assert.match(k.says.false, /assisted scramble/);
+});
+
+test("the grade lesson explains what moving cost", async () => {
+  const { explainGrade } = await ctl("guide-grade.js");
+  const right = { decision: "right", verdict: "on", keeps: true };
+  const cases = [
+    ["feet-hard", 0, "incomplete", { ...right, feet: { fault: "hard" } }, "Through the sticks in the air: 9 yards. Threw on the run in a clean pocket."],
+    ["feet-left", -0.5, "complete", { feet: { fault: "left" } }, "Left a clean pocket with the play still on. 5 yards in the air."],
+    ["feet-missed", 0, "incomplete", { feet: { fault: null, off: true } }, "Incomplete on the move: the expected play."],
+    ["feet-into", -0.5, "sack", { feet: { fault: "into" } }, "Ran into the defense from a clean pocket."],
+    ["feet-left-sack", -0.5, "sack", { feet: { fault: "left" } }, "Left a clean pocket with the play still on and was sacked."],
+    ["feet-drift", -0.5, "sack", { feet: { fault: "drift" } }, "Drifted 4 yards behind his drop before the sack."],
+    ["feet-circle", -0.5, "sack", { feet: { fault: "circle" } }, "Wandered 12 yards around the pocket before the sack."],
+    ["ran-early", -0.5, "scramble", { feet: { fault: "left" } }, "Left a clean pocket with the play still on."],
+    ["sack-held", -0.5, "sack", { feet: { fault: "held" } }, "Held it: Y was the answer at 1.3 s."],
+  ];
+  for (const [id, play, kind, checks, why] of cases) {
+    const e = explainGrade({ play, ceiling: 0.5, checks, why }, { kind });
+    assert.equal(e.id, id, why);
+    assert.ok(e.line.length <= 72, e.line);
+  }
+  assert.ok(M.F.FEET_LINES.every(([id]) => cases.some((c) => c[0] === id)));
 });
 
 test("the new guide code only reads", () => {

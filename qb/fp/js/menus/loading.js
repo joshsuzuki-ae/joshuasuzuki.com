@@ -28,7 +28,7 @@ const KEYS = [
   ["Escape the rush", "Hold a direction to break out of the pocket at speed. You can still throw on the run.", ["W", "A", "S", "D"]],
   ["Take a small step", "A quick tap of a direction moves you a step and keeps the play on schedule.", ["W", "A", "S", "D"]],
   ["Assisted scramble", "Rather pick from a menu? Assisted scramble slows time while you choose a way out.", ["E"]],
-  ["Tuck it and run", "Scrambled out and see a lane? The same key tucks the ball and runs for you.", ["E"]],
+  ["Tuck it and run", "Scrambled out and see a lane? This key tucks the ball and runs for you.", ["E"]],
   ["Point the Mike", "Right-click a defender or press the key, and the line sets its protection on him.", ["M"]],
   ["Slide the protection", "Before the snap, shift your line toward the side you expect pressure from.", ["Q", "E"]],
   ["Change the call", "Don't like the look? Audible at the line and pick another play.", ["A"]],

@@ -18,7 +18,7 @@ export function padRows(v = {}) {
     row("lob", "Lob", ["LT"], "Hold LT while you throw"),
     row("cycle", "Pick a receiver", ["LB", "RB"], "RT throws to the highlighted one"),
     row("away", "Throw it away", ["◀"], "On the D-pad"),
-    row("runThrow", "Throw on the run", ["A", "B", "X", "Y"], "Throw while on the left stick. A throw begun before the line still goes"),
+    row("runThrow", "Throw on the run", ["A", "B", "X", "Y"], "Keep moving as you throw. A throw begun before the line still goes"),
     row("scramble", "Assisted scramble", ["▼"], "Then push the left stick or D-pad. B cancels"),
     row("run", "Assisted run", ["▲"], "Tucks it and runs for you. ▼ does too once you've scrambled out, or sets your feet during an assisted escape"),
     row("slide", "Slide past the line", ["A"]),

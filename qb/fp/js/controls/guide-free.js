@@ -97,6 +97,21 @@ export function escapeCue(way) {
   return { input: moveInput(way), title: way === "pad" ? "push firmly to escape pressure" : "hold to escape if nobody's open" };
 }
 
+// What moving did to a grade, in a newcomer's words. `f` is what
+// guide-grade.js reads of a grade; these hold only where the grader charged
+// his feet (checks.feet.fault) or judged a throw made off schedule.
+const fault = (f) => f.c.feet.fault;
+export const FEET_LINES = [
+  ["feet-hard", (f) => f.thrown && fault(f) === "hard", "Good read. Running with no pressure on you cost a little."],
+  ["feet-left", (f) => f.thrown && fault(f) === "left" && f.v < 0, "You left the pocket too soon, with no pressure on you."],
+  ["feet-missed", (f) => f.thrown && f.missed && f.v === 0 && /^Incomplete on the move/.test(f.why), "On the run, only a completed pass earns extra."],
+  ["feet-into", (f) => f.sack && fault(f) === "into" && f.v < 0, "You ran toward the rush. Stay in a clean pocket and throw."],
+  ["feet-left-sack", (f) => f.sack && fault(f) === "left" && f.v < 0, "You left the pocket with no pressure on you and got tackled."],
+  ["feet-drift", (f) => f.sack && fault(f) === "drift" && f.v < 0, "You drifted too far back and got tackled. Step up or throw."],
+  ["feet-circle", (f) => f.sack && fault(f) === "circle" && f.v < 0, "You moved around too much and got tackled. Throw sooner."],
+];
+export const feetLine = (f) => (f.c.feet && !f.clock ? FEET_LINES.find(([, holds]) => holds(f)) || null : null);
+
 // For a player who learned the old movement.
 export function newsCard(way) {
   return { mode: "card", eyebrow: "New movement", icon: "run", title: "Scramble without the menu", rows: [{ input: moveInput(way), text: both(way) }] };
