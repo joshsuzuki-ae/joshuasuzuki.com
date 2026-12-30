@@ -102,9 +102,10 @@ body.fp .fp-stage [data-shape="narrow"] .ps-tools {
 
 body.fp .fp-stage [data-shape="narrow"] .ps-tools .ps-btn { grid-column: span 2; }
 body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="1"] .ps-btn { grid-column: span 6; }
-body.fp .fp-stage [data-shape="narrow"] .ps-tools:is([data-n="2"] .ps-btn, [data-n="5"] .ps-btn:nth-child(n + 4)) { grid-column: span 3; }
-body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="4"] { grid-template-columns: repeat(4, minmax(0, auto)); }
-body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="4"] .ps-btn { grid-column: auto; }
+body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="2"] .ps-btn,
+body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="5"] .ps-btn:nth-child(n + 4) { grid-column: span 3; }
+body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="4"] { display: flex; }
+body.fp .fp-stage [data-shape="narrow"] .ps-tools[data-n="4"] .ps-btn { flex: 1 1 auto; }
 
 body.fp .fp-stage [data-shape="narrow"] .ps-btn.tool {
   min-height: 42px;
@@ -202,11 +203,13 @@ body.fp .fp-stage .rs-top:has(+ .rs-choice) { padding-bottom: 10px; }
   body.fp .fp-stage .rs-tools .sit-tools { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
   body.fp .fp-stage .rs-tools .sit-tools .ps-btn.rs-tool { grid-column: span 2; min-width: 0; }
   body.fp .fp-stage .rs-tools .sit-tools[data-n="1"] .ps-btn.rs-tool { grid-column: span 6; }
-  body.fp .fp-stage .rs-tools .sit-tools:is([data-n="2"] .ps-btn.rs-tool, [data-n="5"] .ps-btn.rs-tool:nth-child(n + 4)) { grid-column: span 3; }
-  body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] { grid-template-columns: repeat(4, minmax(0, auto)); }
-  body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .ps-btn.rs-tool { grid-column: auto; }
+  body.fp .fp-stage .rs-tools .sit-tools[data-n="2"] .ps-btn.rs-tool,
+  body.fp .fp-stage .rs-tools .sit-tools[data-n="5"] .ps-btn.rs-tool:nth-child(n + 4) { grid-column: span 3; }
+  body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] { display: flex; flex-wrap: nowrap; }
+  body.fp.touch .fp-stage .rs-tools .sit-tools[data-n="4"] .ps-btn.rs-tool { min-width: 44px; }
   body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .ps-pips { display: none; }
   body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .ps-sub { font-size: 12px; letter-spacing: 0; }
+  body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .tl-long { font-size: 14px; }
   body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .tl-long .ps-text { gap: 2px; }
   body.fp .fp-stage .rs-tools .sit-tools[data-n="4"] .tl-long .ps-sub { max-width: 64px; white-space: normal; text-align: center; text-wrap: balance; }
   body.fp.touch .fp-stage .rs-tools .ps-btn.rs-tool { min-height: 40px; }
@@ -225,6 +228,8 @@ body.fp .fp-stage .rs-top:has(+ .rs-choice) { padding-bottom: 10px; }
   body.fp .fp-stage .rs-root.choosing .rs-actions .rs-more .hud-ico { width: 14px; height: 14px; }
   body.fp .fp-stage .rs-root.choosing .rs-tools.rs-choice { grid-area: act2; gap: 6px; padding: 0 10px 1px 0; }
   body.fp .fp-stage .rs-root.choosing .rs-tools.rs-choice .btn { padding: 0 6px; }
+  body.fp .fp-stage .fp-all22.rs-slab .rs-root.choosing .rs-pick { padding: 0 6px; font-size: 15px; letter-spacing: 0.02em; }
+  body.fp .fp-stage .rs-root.choosing .rs-tools.rs-choice .rs-pick[data-tool="pat"] { flex-grow: 1.3; }
   body.fp .fp-stage .rs-root.choosing .rs-deck { grid-area: deck; }
 }
 
@@ -232,12 +237,12 @@ body.fp .fp-stage .rs-top:has(+ .rs-choice) { padding-bottom: 10px; }
 @media (max-height: 520px) and (min-width: 600px) {
   body.fp .fp-stage .rs-tools { padding: 2px var(--hud-s2) 4px; border-top: 0; background: none; }
   body.fp .fp-stage .rs-tools .sit-tools { flex-wrap: nowrap; }
-  body.fp .fp-stage .rs-tools .ps-btn.rs-tool { flex: 1 1 auto; min-width: 0; max-width: none; min-height: 34px; gap: 6px; padding: 0 6px; font-size: 14px; }
+  body.fp .fp-stage .rs-tools .ps-btn.rs-tool { flex: 1 1 0; min-width: max-content; max-width: none; min-height: 34px; gap: 6px; padding: 0 6px; font-size: 14px; }
   body.fp .fp-stage .rs-tool .ps-text { align-items: center; gap: 2px; }
   body.fp .fp-stage .rs-tool .ps-sub { font-size: 12px; letter-spacing: 0.02em; }
   body.fp .fp-stage .rs-tool .ps-pips { gap: 2px; }
   /* Touches land past the drawn edges: 44 px in all. */
-  body.fp.touch .fp-stage .rs-tools .ps-btn.rs-tool { min-width: 44px; min-height: 35px; }
+  body.fp.touch .fp-stage .rs-tools .ps-btn.rs-tool { min-height: 35px; }
   body.fp.touch .fp-stage .rs-tool::after { content: ""; position: absolute; inset: -1px -2px -8px; }
   body.fp .fp-stage .rs-tools.rs-choice { flex-direction: row; padding: 0 var(--hud-s2) 6px; }
   body.fp .fp-stage .rs-tools.rs-choice .btn { flex: 1 1 0; min-width: 0; min-height: var(--hud-ctl-sm); font-size: var(--hud-t-sm); }
