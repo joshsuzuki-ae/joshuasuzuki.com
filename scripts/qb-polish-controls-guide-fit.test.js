@@ -390,3 +390,30 @@ test("a flat card shares its line fairly or puts the rows under the text", async
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "controls.css"), "utf8");
   assert.match(css, /\.fpg-flat\.fpg-stack [^{]*\.fpg-rows \{[^}]*order: 4;[^}]*flex: 1 1 100%/);
 });
+
+test("a tutorial asked for mid-play doesn't urge a next snap the clock won't reach", async () => {
+  const [{ createReader }, { copyFor, copyKey }] = await Promise.all([ctl("guide-read.js"), ctl("guide-copy.js")]);
+  const series = { quarter: 4, clock: 50, running: true };
+  const game = { mode: "situation", needRunoff: true, tempo: false, sitGame: { series } };
+  const app = { state: { phase: "dead", drop: { setTime: 1.2 } }, game, lastEntry: {} };
+  let asked = 0;
+  const sitActions = () => {
+    asked += 1;
+    return { nextRunoff: { expires: series.clock <= (game.tempo ? 8 : 30) } };
+  };
+  const reader = createReader({ app, view: { mode: "helmet" }, sitActions });
+  const v = { id: "soon", mode: "note" };
+  const read = () => reader.read({ labels: { primary: "Next Snap", bar: true } });
+  assert.equal(copyFor(v, read()).point, "next", "an ordinary running clock");
+  const before = copyKey(v, read());
+  assert.equal(asked, 1, "asked once while nothing changes");
+  series.clock = 12;
+  const c = copyFor(v, read());
+  assert.ok(!c.point && !c.text && !c.input);
+  assert.match(c.title, /Tutorial/);
+  assert.notEqual(copyKey(v, read()), before);
+  game.tempo = true;
+  assert.equal(copyFor(v, read()).point, "next", "hurry-up still gets there");
+  series.running = false;
+  assert.equal(read().sitEnds, false);
+});

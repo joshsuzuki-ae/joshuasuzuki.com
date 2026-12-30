@@ -104,7 +104,7 @@ export function createGuide(ctx) {
     win.addEventListener("resize", () => {
       w = win.innerWidth;
       hgt = win.innerHeight;
-      ui.reset();
+      ui.reset(true);
     });
     // Backspace is no key of the game's. Every other key passes untouched.
     win.addEventListener("keydown", (ev) => {

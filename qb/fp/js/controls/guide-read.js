@@ -40,6 +40,7 @@ export function createReader(ctx) {
   let graded = null;
   let grade = null;
   let skippedAt = -1e9;
+  let runoffAt = "";
   const o = { key: 0, phase: "", held: false };
   const clockNow = () => (ctx.clock && ctx.clock.now ? ctx.clock.now() : 0);
 
@@ -110,6 +111,13 @@ export function createReader(ctx) {
       if (pre) o.urgent = sit && !!series && !g.pendingTwoPt && (!!series.running || series.clock < 60 || !!g.tempo);
       o.sitHold = !!(sit && series && !g.pendingTwoPt && (series.over || series.pendingTry));
       o.sitNext = !!(sit && series && series.running && g.needRunoff);
+      // Whether the clock runs out before that next snap.
+      const at = o.sitNext && !pre && ctx.sitActions ? `${key}|${series.quarter}|${series.clock}|${g.tempo ? 1 : 0}|${g.pendingTwoPt ? 1 : 0}` : "";
+      if (at !== runoffAt) {
+        runoffAt = at;
+        const info = at ? ctx.sitActions() : null;
+        o.sitEnds = !!(info && info.nextRunoff && info.nextRunoff.expires);
+      }
 
       const huts = (s.huts || 0) + (s.queuedHuts || 0) + ((app.keying && app.keying.huts) || 0);
       o.huts = huts;
