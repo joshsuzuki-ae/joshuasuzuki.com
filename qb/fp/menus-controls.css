@@ -100,6 +100,8 @@
   .qm .qm-controls .qm-body { grid-template-columns: 180px minmax(0, 1fr); gap: 16px; }
   .qm .qm-controls .ctl-cards { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
   .qm .qm-controls .ctl-list { grid-template-columns: minmax(0, 1fr); }
+  .qm .qm-controls .ctl-guide .qm-btn, .qm .qm-controls .ctl-guide[data-lead] .qm-btn { padding: 8px; font-size: 17px; letter-spacing: 0.03em; }
+  .qm .qm-controls .ctl-guide .qm-icon { display: none; }
 }
 
 /* phones, tablets upright and short windows */
