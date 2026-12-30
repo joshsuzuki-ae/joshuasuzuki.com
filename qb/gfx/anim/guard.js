@@ -6,6 +6,7 @@
 import { createEyeGuard } from "../../js/gameday/captured.js";
 import { P, Q, at, toWorld, toLocal, dirWorld } from "./skeleton.js";
 import { mix, mul, mad, qv, UP } from "./vec.js";
+import { createTackleRoom } from "../camera/tackle-room.js";
 
 const NEAR = 4; // yards; the guard looks at no one further off
 const SEATED = 0.2; // as world.js carries a camera seated in the eyes
@@ -31,10 +32,12 @@ export function createSeat() {
 }
 
 export function createDrawnGuard() {
-  const guard = createEyeGuard(), moved = new Set();
+  const guard = createEyeGuard(), room = createTackleRoom(), moved = new Set();
   // `me`: the id of the player seen from inside. `now`: seconds of play.
-  return function keepOut(men, me, now, eye, cut) {
-    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); return; }
+  // `view`, `lens`: given, defenders keep more room on a scramble.
+  return function keepOut(men, me, now, eye, cut, view = null, lens = null) {
+    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); room.begin(null, me, null, cut); return; }
+    const wide = room.begin(view, me, eye, cut);
     const list = [{ p: { id: me } }];
     for (const m of men) {
       if (m.id === me) continue;
@@ -47,7 +50,8 @@ export function createDrawnGuard() {
         arms: m.sk.sides.map((S) => ({ sh: W(S.arm.a), elbow: W(S.arm.b), hand: toWorld(m.frame, at(m.fk, S.hand, mul(S.fwd, S.palmLen * 1.5))) })),
         legs: m.sk.sides.map((S) => ({ hip: W(S.leg.a), knee: W(S.leg.b), ankle: W(S.foot), toe: W(S.toe) })),
       };
-      list.push({ m, p: m.it.p, build: m.it.build, x: 0, y: 0, J });
+      const o = wide && m.it.p.side === "D" ? room.push(m.id, J, eye, view, lens) : null;
+      list.push({ m, p: m.it.p, build: m.it.build, x: o ? o[0] : 0, y: o ? o[1] : 0, J });
     }
     guard.clear(list, me, now, eye, cut);
     moved.clear();
