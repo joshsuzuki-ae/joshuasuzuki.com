@@ -5,7 +5,7 @@
 // (stance/roles.js), leaves it with steps planted on the turf
 // (stance/getoff.js) and is handed to locomotion, the bridge or contact
 // within the first second.
-import { clamp, smooth, wrap } from "../locomotion/math.js";
+import { clamp, smooth, wrap, damp } from "../locomotion/math.js";
 import { FLAG } from "../locomotion/animator.js";
 import { makeFK, newPose, copy } from "../skeleton.js";
 import { BALL } from "../grip.js";
@@ -13,7 +13,7 @@ import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, switchTo, drive, draw, sepOf } from "./stance/getoff.js";
-import { matchStart, matchStride, createCarry, carryFrom, carryOn } from "./stance/handover.js";
+import { matchStart, createCarry, carryFrom, carryOn } from "./stance/handover.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
 const END = 1.3; // nobody is still getting off after this
@@ -82,7 +82,7 @@ export default function create() {
 
   function rec(id) {
     let R = mem.men.get(id);
-    if (!R) mem.men.set(id, (R = { known: false, moving: false, sx: 0, sy: 0, x: 0, y: 0, face: 0, mode: "", role: "", kind: "", inside: 1, n: 0, path: new Float32Array(REC * RECS), gone: -1 }));
+    if (!R) mem.men.set(id, (R = { known: false, moving: false, sx: 0, sy: 0, x: 0, y: 0, face: 0, mode: "", role: "", kind: "", inside: 1, n: 0, path: new Float32Array(REC * RECS), gone: -1, left: -1, over: 0 }));
     return R;
   }
 
@@ -92,7 +92,7 @@ export default function create() {
       const B = bodyOf(m.sk);
       P = { m, B, G: createBody(B, m.frame.k), state: OFF, w: 0, wl: 0, wa: 0, inn: 0, out: 0, rate: 0, leaving: false, fresh: true,
         S: null, key: "", R: null, forced: false, under: false, sway: 0, sway0: 0, hold: 0, fade: 0.25, swapped: false,
-        carry: createCarry(), sync: 0, rides: false, lo: 0, lr: 0,
+        carry: createCarry(), pocket: 0, lagX: 0, lagY: 0, laneX: 0, laneY: 0, rides: false, lo: 0, lr: 0,
         ghost: null, ghostFk: null, g: 0, still: 0, legsLead: 0, C: null, cx: 0, cy: 0, kx: 0, ky: 0, kat: 0, ox: 0, oy: 0 };
       men.set(m.id, P);
     }
@@ -152,7 +152,7 @@ export default function create() {
     else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
     launch(G, mode, delay, snap, under);
     P.state = GO; P.out = 0; P.leaving = false; P.rate = 0; P.swapped = false; P.still = 0; P.forced = false;
-    P.carry.on = false; P.sync = 0; P.rides = false; P.lo = 0; P.lr = 0;
+    P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
     P.hold = G.M.hold + (j - 0.5) * 0.06; P.fade = G.M.fade;
     if (mode === "burst" && (S.low || S.kind === "two")) { P.hold = 0.16; P.fade = 0.3; }
     if (mode === "rush" && !G.big) { P.hold = 0.3; P.fade = 0.26; }
@@ -168,18 +168,20 @@ export default function create() {
     if (I.partner || q.engaged) return 1;
     if (G.mode === "burst" || (G.mode === "cover" && G.S.role !== "press")) return 0;
     const c = Math.cos(G.h), n = Math.sin(G.h), k = G.k;
-    let best = 9;
-    const items = F.items;
+    let best = 0;
+    const items = F.items, set = G.mode === "set";
     for (let i = 0; i < items.length; i++) {
       const o = items[i];
       if (o.p.side === p.side || o.p.pos === "QB") continue;
       const dx = (o.x - G.x) / k, dy = (o.y - G.y) / k, f = dx * c + dy * n;
-      if (f < 0.2 || f > 2.6) continue;
+      if (f < 0.1 || f > 2.4) continue;
       const l = Math.abs(-dx * n + dy * c);
-      if (l > 1.1) continue;
-      best = Math.min(best, f + l * 0.6);
+      if (l > 1.3) continue;
+      const d = f + l * 0.6, near = set ? 1 - smooth(1.3, 2.0, d) : 1 - smooth(1.4, 2.3, d);
+      // Eased off at the edges, for a man he goes past.
+      best = Math.max(best, near * smooth(0.1, 0.5, f) * (1 - smooth(0.9, 1.3, l)));
     }
-    return G.mode === "set" ? 1 - smooth(1.3, 2.0, best) : 1 - smooth(1.4, 2.3, best);
+    return best;
   }
 
   function record(R, G) {
@@ -209,7 +211,7 @@ export default function create() {
         vx = a[o + 3] + (a[b + 3] - a[o + 3]) * f; vy = a[o + 4] + (a[b + 4] - a[o + 4]) * f;
         face = a[o + 5] + wrap(a[b + 5] - a[o + 5]) * f; G.strikeTo = a[o + 6];
       } else {
-        face = face0 + wrap(I.face - face0) * k;
+        face = face0 + wrap(I.face - face0) * smooth(0, 0.6, k);
         if (tr) {
           while (i < tr.length - 1 && tr[i + 1].t < u) i++;
           const A = tr[i], C = tr[Math.min(i + 1, tr.length - 1)], f = C.t > A.t ? clamp((u - A.t) / (C.t - A.t), 0, 1) : 0;
@@ -221,6 +223,15 @@ export default function create() {
       }
       drive(G, px, py, vx, vy, face, u, h);
     }
+  }
+
+  // From when on he is let go early, or 0.
+  function released(G, I, p, t) {
+    const line = G.mode === "set" || G.mode === "fire";
+    if (line && I.legs && !I.stance && (p.pos !== "OL" || I.speed > 2.5)) return 0.12;
+    if (line && p.pos !== "OL" && I.speed / G.k > 4.2) return 0.12;
+    if (G.mode === "rush" && I.kind !== "rush" && !I.stance && t > 0.2) return 0.2;
+    return 0;
   }
 
   function leave(P, over) {
@@ -235,10 +246,23 @@ export default function create() {
     return Math.sin(now * SWAY.pace + String(p.id).length) * SWAY.far;
   }
 
+  // A back coming for the handoff runs on locomotion's legs under the
+  // pocket of arms the game gives him, his hands held where it has them.
+  function pocket(P, I, mesh, dt, cut) {
+    if (mesh) {
+      I.legs = true; I.over = "upper";
+      P.pocket = cut ? 1 : Math.min(1, P.pocket + dt / 0.25);
+    } else P.pocket = cut || pre || I.down ? 0 : Math.max(0, P.pocket - dt / 0.25);
+    I.hands.pin = Math.max(I.hands.pin, 0.85 * ease(P.pocket));
+  }
+
   function intent(m, F, dt, cut) {
     const I = m.intent, p = m.it.p, s = F.play;
     if (p === s.qb || p.pos === "QB" || I.eyes) return;
     let P = men.get(m.id);
+    const mesh = I.why === "mesh" && live && !!m.anim && !I.partner && !m.it.pose.engaged && !m.it.v;
+    if (mesh) P = man(m);
+    if (P && P.m === m && (mesh || P.pocket > 0)) pocket(P, I, mesh, dt, cut);
     if (!pre && (!live || t > END)) {
       if (!P || P.m !== m) return;
       if (P.state === OFF || P.state === DONE || cut) { P.state = DONE; return; }
@@ -276,7 +300,7 @@ export default function create() {
           if (m.it.pose.steps) { gx = x + ox - P.ox; gy = y + oy - P.oy; } else { P.ox = ox; P.oy = oy; }
         }
         wait(G, x, y, I.face, clock, P.fresh ? 0 : dt, gx, gy);
-        R.known = true; R.moving = false; R.sx = p.x; R.sy = p.y; R.x = x; R.y = y; R.face = I.face; R.mode = ""; R.n = 0; R.gone = -1;
+        R.known = true; R.moving = false; R.sx = p.x; R.sy = p.y; R.x = x; R.y = y; R.face = I.face; R.mode = ""; R.n = 0; R.gone = R.left = -1;
         R.role = C.role; R.kind = C.kind; R.inside = C.inside;
       } else {
         R.known = false; R.moving = !F.ctx.huddle; R.mode = ""; R.n = 0;
@@ -296,7 +320,7 @@ export default function create() {
       P.state = DONE; P.w = 0; P.g = 0; P.forced = false;
       if (!live || t > END - 0.3) return;
       const R = rec(p.id);
-      if (R.moving || p.jetSnap || I.down || !MINE.has(I.why)) return;
+      if (R.moving || p.jetSnap || I.down || !(mesh || MINE.has(I.why))) return;
       if (R.gone >= 0 && t >= R.gone) return;
       snapSpot(p, s, spot);
       let sx = spot[0], sy = spot[1];
@@ -321,7 +345,16 @@ export default function create() {
       begin(P, m, F, mode);
       P.R = R; P.sway0 = 0; P.fresh = true; P.inn = 1;
       if (t > 0.02) replay(P, m, F, R, I.x, I.y);
-      if (t > P.hold) { leave(P, P.fade); P.out = (t - P.hold) / P.fade; }
+      let from = P.hold, over = P.fade;
+      if (R.left >= 0) { from = R.left; over = R.over; }
+      else {
+        // Nobody saw him go: guess when he would have been let go.
+        const soon = released(G, I, p, 1);
+        if (soon && t > soon + 0.2) { from = Math.min(from, soon + 0.2); over = 0.25; }
+        if (mesh && t > 0.1) { from = Math.min(from, 0.1); over = 0.25; }
+        if (G.mode === "burst" && S.kind === "wr" && I.legs && I.speed / G.k > 0.5) { from = 0.06; over = Math.max(P.fade, 0.34); }
+      }
+      if (t > from) { leave(P, over); P.out = (t - from) / over; }
       if (P.out >= 1) { P.state = DONE; return; }
       step(P, m, F, Math.min(dt || 1 / 60, 1 / 60), true);
     } else if (P.state === PRE) {
@@ -329,10 +362,10 @@ export default function create() {
         // Caught halfway into the stance, or the play never started.
         if (P.inn <= 0) { P.state = DONE; return; }
         P.state = GO; P.out = 1 - P.inn; P.leaving = true; P.rate = 1 / OUT; P.under = false; P.forced = false; P.legsLead = 0; P.R = null;
-        launch(G, "cover", 0, 0, false); P.sway0 = P.sway; P.hold = 0; P.fade = OUT; P.carry.on = false; P.sync = 0; P.rides = false; P.lo = 0; P.lr = 0;
+        launch(G, "cover", 0, 0, false); P.sway0 = P.sway; P.hold = 0; P.fade = OUT; P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
       } else {
         const R = (P.R = rec(p.id));
-        R.mode = modeFor(p, s, P.S, I, !!F.tape); R.n = 0; R.gone = -1;
+        R.mode = modeFor(p, s, P.S, I, !!F.tape); R.n = 0; R.gone = R.left = -1;
         begin(P, m, F, R.mode);
         P.sway0 = P.sway; P.inn = 1;
       }
@@ -350,17 +383,46 @@ export default function create() {
     steer(P, m, F, cut);
   }
 
-  // Leaving a stance before the snap: the body goes with him.
+  // Leaving a stance before the snap, or moved aside after it: the whole
+  // body goes with him.
   function carry(G, x, y) {
     const dx = x - G.x, dy = y - G.y;
-    G.x = x; G.y = y;
-    for (let i = 0; i < 2; i++) { G.feet[i].x += dx; G.feet[i].y += dy; G.pinW[i * 3] += dx; G.pinW[i * 3 + 1] += dy; }
+    G.x = x; G.y = y; G.x0 += dx; G.y0 += dy;
+    for (let i = 0; i < 2; i++) {
+      const f = G.feet[i];
+      f.x += dx; f.y += dy; f.fx += dx; f.fy += dy; f.tx += dx; f.ty += dy;
+      G.pinW[i * 3] += dx; G.pinW[i * 3 + 1] += dy; G.pin0[i * 3] += dx; G.pin0[i * 3 + 1] += dy;
+    }
   }
 
   function step(P, m, F, dt, cut) {
     const G = P.G, I = m.intent, p = m.it.p, s = F.play, q = m.it.pose;
     const stays = 1 - ease(clamp(t / SWAY.goes, 0, 1));
-    const x = I.x - P.sway0 * stays, y = I.y;
+    let x = I.x - P.sway0 * stays, y = I.y, vx = I.vx, vy = I.vy;
+    // A detour round the eye camera carries him whole, stride and all.
+    // One gone all at once was handed on to whatever moves him next.
+    const lane = m.it.lane, lx = lane ? lane[0] : 0, ly = lane ? lane[1] : 0;
+    if (lx !== P.laneX || ly !== P.laneY) {
+      if (!cut && lane) {
+        const dx = lx - P.laneX, dy = ly - P.laneY;
+        carry(G, G.x + dx, G.y + dy);
+        for (let i = 0; i < 4; i += 2) { P.carry.at[i] += dx; P.carry.at[i + 1] += dy; }
+      }
+      P.laneX = lx; P.laneY = ly;
+    }
+    if (!cut) {
+      // The game shifts some men without giving them any speed, as when
+      // it draws a back in to the quarterback or keeps blockers apart. The
+      // body eases after that and the feet step there.
+      const ex = x - (G.x + P.lagX) - vx * dt, ey = y - (G.y + P.lagY) - vy * dt;
+      if (Math.hypot(ex, ey) < 0.3 * G.k) { P.lagX += ex; P.lagY += ey; }
+      const l = Math.hypot(P.lagX, P.lagY), most = 0.25 * G.k;
+      if (l > most) { P.lagX *= most / l; P.lagY *= most / l; }
+      const f = damp(0.05, dt), mx = P.lagX * f, my = P.lagY * f;
+      P.lagX -= mx; P.lagY -= my;
+      if (dt > 0) { vx += mx / dt; vy += my / dt; }
+    }
+    x -= P.lagX; y -= P.lagY;
     G.strikeTo = strikeOf(m, F, G);
     G.lookTo = clamp(I.look, -1, 1); G.twistTo = clamp(I.chest, -0.6, 0.6) * 0.6;
     G.aim = I.face;
@@ -377,15 +439,12 @@ export default function create() {
       if (!live) leave(P, 0.25);
       else if (I.down || I.why === "fall" || I.why === "down") leave(P, 0.15);
       else if (I.why === "catch" || I.why === "ball" || I.ball.on) leave(P, 0.18);
-      else if (I.why === "mesh") leave(P, 0.25);
+      else if (I.why === "mesh" && I.legs) { if (t >= Math.min(P.hold, 0.1)) leave(P, 0.25); }
       else if (!MINE.has(I.why)) leave(P, 0.22);
       else if (m.reach && m.reach.w > 0.05) leave(P, 0.2);
       if (!P.leaving && t > 0.12) {
-        const line = G.mode === "set" || G.mode === "fire";
-        // Let go to run.
-        if (line && I.legs && !I.stance && (p.pos !== "OL" || I.speed > 2.5)) leave(P, 0.25);
-        else if (line && p.pos !== "OL" && I.speed / G.k > 4.2) leave(P, 0.25);
-        else if (G.mode === "rush" && I.kind !== "rush" && !I.stance && t > 0.2) leave(P, 0.25);
+        const soon = released(G, I, p, t);
+        if (soon) leave(P, 0.25);
         else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && t < 0.4) {
           switchTo(G, "set"); P.under = false; P.hold = Math.max(P.hold, 0.5); P.legsLead = 0.1;
         }
@@ -395,14 +454,13 @@ export default function create() {
       if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
       if (G.mode === "burst" && P.still > 0) hold = Math.max(hold, P.still + 0.08);
       if (!P.leaving && t >= hold) leave(P, P.fade);
-      // Joining a stride: set it in step first, out of sight, then carry
-      // the feet over onto it.
-      if (P.leaving && !P.lr && P.under && P.out === 0 && G.M.arms === "pump") {
-        if (!(m.wL >= 1 && (I.legs || P.forced) && m.anim && m.anim.started) || P.sync === 1 || P.sync === 2) P.sync = 3;
-        else if (P.sync === 0 && G.steps > 0 && !P.rides) P.sync = 1;
-        else { P.lr = 1 / Math.max(CARRY, 0.8 / P.rate); P.sync = 3; }
+      // Joining a stride from a standstill: carry the feet over onto it.
+      // Out of a stride already under way the two are blended.
+      if (P.leaving && !P.lr && P.under && P.out === 0 && G.M.arms === "pump" && (P.rides || G.steps === 0) && m.wL >= 1 && (I.legs || P.forced) && m.anim && m.anim.started) P.lr = 1 / Math.max(CARRY, 0.8 / P.rate);
+      if (P.leaving) {
+        if (P.R && !F.tape && P.out === 0) { P.R.left = t; P.R.over = 1 / P.rate; }
+        P.out += dt * P.rate;
       }
-      if (P.sync !== 1 && P.leaving) P.out += dt * P.rate;
       // A runner holds his first step a moment for locomotion to set off.
       G.waits = G.mode === "burst" && P.S.kind === "wr" && !P.swapped && !P.leaving && P.under && t - G.delay < 0.16 && (I.legs || I.why === "rise" || !!I.stance);
       if (P.lr > 0) P.lo += dt * Math.max(P.lr, P.rate * 0.8);
@@ -412,7 +470,7 @@ export default function create() {
     // Underneath, locomotion's heading is the one to meet.
     let face = I.face;
     if (P.under && m.anim && m.anim.started && m.legs > 0 && !cut) face = m.anim.heading;
-    drive(G, x, y, I.vx, I.vy, face, t, dt);
+    drive(G, x, y, vx, vy, face, t, dt);
     if (P.R && !F.tape && !cut) record(P.R, G);
   }
 
@@ -433,6 +491,12 @@ export default function create() {
 
   function loco(m, inp, F, dt) {
     const P = men.get(m.id);
+    if (P && P.pocket > 0 && P.m === m) {
+      // His hips open the way he goes ahead of his chest, so he runs to
+      // the ball and doesn't shuffle there.
+      const v = Math.hypot(inp.vx, inp.vy) / P.G.k;
+      if (v > 0.05) inp.face += clamp(wrap(Math.atan2(inp.vy, inp.vx) - inp.face), -0.9, 0.9) * smooth(0.05, 0.5, v) * (m.intent.why === "mesh" ? 1 : ease(P.pocket));
+    }
     if (!P || P.state !== GO || P.m !== m || !P.under) return;
     const a = m.anim, G = P.G, S = P.S;
     // Out of a cut at the snap, start from a stance too.
@@ -444,8 +508,6 @@ export default function create() {
     const P = men.get(m.id);
     if (!P || P.state !== GO || P.m !== m || !P.under) return;
     const G = P.G;
-    if (P.sync === 1) { matchStride(m, G, sepOf(G)); P.sync = 2; return; }
-    if (P.sync === 2) { P.sync = 4; return; }
     if (P.swapped || P.leaving || G.M.arms !== "pump") return;
     // Lead with the same foot as the stance.
     const lead = sepOf(G), first = G.first >= 0 ? G.first : Math.abs(lead) > 0.08 * P.B.u ? (lead < 0 ? 0 : 1) : -1;
@@ -455,8 +517,9 @@ export default function create() {
     P.swapped = true;
     if (k === true) return;
     if (G.steps === 0 && k.first >= 0) G.want = k.first;
-    // A runner bursting out rides the start locomotion has for it.
-    if (ride) { P.rides = true; P.sync = 4; leave(P, Math.max(P.fade, 0.34)); P.legsLead = 0.3; }
+    // A runner bursting out rides the start locomotion has for it, when
+    // that start leads with the same foot.
+    if (ride && (Math.abs(lead) < 0.15 * P.B.u || lead * k.lead > 0)) { P.rides = true; leave(P, Math.max(P.fade, 0.34)); P.legsLead = 0.3; }
   }
 
   function base(m, F, dt) {

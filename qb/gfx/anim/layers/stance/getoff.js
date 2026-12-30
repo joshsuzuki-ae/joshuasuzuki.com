@@ -1,7 +1,7 @@
 // One player's body from the moment he is set through his first steps out
 // of the stance. Feet and planted hands are held in world space; the trunk
 // is carried in the body's own frame, which turns after the way he faces.
-import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
+import { clamp, lerp, smooth, wrap, damp, spring } from "../../locomotion/math.js";
 import { makeFK, newPose } from "../../skeleton.js";
 import { PX, PY, PZ, YAW, TWIST, LEAN, ARCH, SIDE, ROLL, LOOK, NOD, TILT, SHRUG, REACH, SINK, DROP, F0, FN, FX, FZ, LIFT, FYAW, HEEL, TOE, KNEE, DOWN, A0, AN, HX, EX, DX, NX, GRIP, CURL, PIN, newSpec, pose, placeArms, arm, finish } from "./body.js";
 import { jit, liven } from "./roles.js";
@@ -35,7 +35,7 @@ export function createBody(B, k) {
     x: 0, y: 0, h: 0, hv: 0, h0: 0, x0: 0, y0: 0, // body on the field
     vx: 0, vy: 0, v: 0, acc: 0, lx: 0, lz: 0, // velocity, world and body (rig units)
     t: -1, mode: "", M: MODES.cover, delay: 0, steps: 0, last: -1, first: -1,
-    go: 0, strike: 0, strikeTo: 0, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
+    go: 0, strike: 0, strikeTo: 0, hit: { x: 0, v: 0 }, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
     snap: 0, snapUnder: false, both: false, t0: 0, switched: false, j: new Float64Array(8), inside: 1, edge: false, big: false, aim: 0, idleFor: 0, want: -1, waits: false,
   };
 }
@@ -52,6 +52,7 @@ export function settle(G, S, x, y, face) {
   G.S = S; G.x = G.x0 = x; G.y = G.y0 = y; G.h = G.h0 = face + yaw; G.hv = 0;
   G.vx = G.vy = G.v = G.acc = G.lx = G.lz = 0;
   G.t = -1; G.mode = ""; G.steps = 0; G.last = G.first = -1; G.go = G.strike = G.strikeTo = G.swing = G.drop = G.px = G.pz = 0;
+  G.hit.x = G.hit.v = 0;
   G.look = G.lookTo = G.twist = G.twistTo = G.idleFor = 0; G.snap = 0; G.t0 = 0; G.switched = false; G.both = !!S.both;
   G.inside = S.inside; G.edge = S.role === "tackle" || S.role === "tight2" || S.role === "tight3" || S.role === "wing";
   G.big = G.B.girth > 0.5;
@@ -89,7 +90,7 @@ function swingFoot(G, f, dt) {
   const g = f.kick > 0 ? lerp(e, t * t * (2.2 - 1.2 * t), f.kick) : e;
   f.x = lerp(f.fx, f.tx, g); f.y = lerp(f.fy, f.ty, g);
   f.yaw = f.fyaw + wrap(f.tyaw - f.fyaw) * e;
-  const arc = Math.sin(Math.PI * Math.pow(t, lerp(1, 0.8, f.kick))) * smooth(0, 0.3, t);
+  const arc = Math.sin(Math.PI * Math.pow(t, lerp(1, 0.8, f.kick))) * smooth(0, 0.3 + 0.15 * f.kick, t);
   f.lift = f.flift * (1 - e) + f.up * arc;
   f.heel = lerp(f.fheel, f.theel, e) + arc * (0.15 + 0.55 * f.kick);
   f.toe = arc * 0.8;
@@ -360,14 +361,14 @@ function pumpArm(s, i, p, amp, A, clear) {
   s[A0 + i * AN + CURL] = 0.8;
 }
 
-// One step of the get-off. (x, y): where he is; (vx, vy): how he moves;
-// face: the way the game turns him; t: seconds since the snap.
 // How far the left foot is ahead of the right.
 export const sepOf = (G) => bZ(G, G.feet[0].x, G.feet[0].y) - bZ(G, G.feet[1].x, G.feet[1].y);
 
 // Where foot f is headed: a swinging foot counts as most of the way there.
 const aheadZ = (G, f) => (f.on ? lerp(bZ(G, f.x, f.y), bZ(G, f.tx, f.ty), 0.75) : bZ(G, f.x, f.y));
 
+// One step of the get-off. (x, y): where he is; (vx, vy): how he moves;
+// face: the way the game turns him; t: seconds since the snap.
 export function drive(G, x, y, vx, vy, face, t, dt) {
   const B = G.B, u = B.u, M = G.M, s = G.spec, to = G.to, from = G.from, A = B.reach;
   G.t = t; G.x = x; G.y = y;
@@ -391,7 +392,8 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   G.lx = (-G.vx * n + G.vy * c) / G.k; G.lz = (G.vx * c + G.vy * n) / G.k;
   const v = G.v, dx = v > 0.05 ? G.lx / v : 0, dz = v > 0.05 ? G.lz / v : 0;
   G.go += ((v > 0.08 ? 1 : 0) - G.go) * damp(0.05, dt);
-  G.strike += (G.strikeTo - G.strike) * damp(G.strikeTo > G.strike ? 0.06 : 0.1, dt);
+  // Hands go out to meet a man and come back without a jolt.
+  G.strike = clamp(spring(G.hit, G.strikeTo, G.strikeTo > G.strike ? 0.06 : 0.12, dt), 0, 1);
 
   gait(G, dt);
 
@@ -425,7 +427,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   if (M.arms === "pump" && G.last >= 0 && v > 0.6) {
     // Between steps the arms already turn over for the next one.
     const f = G.feet[G.last], sg = G.last ? -1 : 1, go = smooth(0.3, 0.8, dz);
-    const ph = f.on ? (G.steps > 1 ? lerp(-0.4, 1, smooth(0, 0.75, f.t)) : smooth(0, 0.8, f.t)) : lerp(1, 0.4, smooth(0.02, 0.18, f.rest));
+    const ph = f.on ? (G.steps > 1 ? lerp(-1, 1, smooth(0, 0.8, f.t)) : smooth(0, 0.8, f.t)) : lerp(1, 0.4, smooth(0.02, 0.18, f.rest));
     sep = lerp(sep, sg * ph, go);
   }
   G.swing += (sep - G.swing) * (dt > 0 ? damp(0.045, dt) : 1);
@@ -486,7 +488,9 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   const since = G.switched ? t - G.t0 : tt;
   // The center stays down over the ball until it is gone.
   const lag = G.snap > 0 && !G.switched ? G.snap * 0.6 : 0;
-  const e = burstOut((since - lag) / (G.switched ? 0.3 : M.rise * (1 + G.j[7] * 0.1) * (G.S.low ? 1 : 0.85)));
+  // Out of a hand on the turf a runner comes up more gradually.
+  const rise = M.rise * (1 + G.j[7] * 0.1) * (G.S.low ? (G.mode === "burst" ? 1.4 : 1) : 0.85);
+  const e = burstOut((since - lag) / (G.switched ? 0.3 : rise));
   const eh = G.switched ? smooth(0, 0.3, since) : burstOut((since - 0.01) / (M.hands + (G.S.low ? 0.06 : 0)));
   const el = smooth(0, 0.3, since);
   for (let i = 0; i < F0; i++) s[i] = from[i] + (to[i] - from[i]) * e;
@@ -501,13 +505,13 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     // A hand that had no set turn takes the new one at once.
     if (from[o + GRIP] < 0.05) for (let j = DX; j < GRIP; j++) s[o + j] = to[o + j];
     else if (to[o + GRIP] < 0.05) for (let j = DX; j < GRIP; j++) s[o + j] = from[o + j];
-    s[o + PIN] = rides ? 1 - k : from[o + PIN] * (1 - smooth(0, 0.2, since));
+    s[o + PIN] = rides ? 1 - k : from[o + PIN] * (1 - k);
     if (rides) {
       // The snapping hand sweeps the ball back between his legs.
-      const q = clamp(t / G.snap, 0, 1), sweep = (G.snapUnder ? 0.3 : 0.6) * u * q * q * (3 - 2 * q);
+      const q = clamp(t / (G.snap * 1.4), 0, 1), w = q * q * (3 - 2 * q), sweep = (G.snapUnder ? 0.3 : 0.6) * u * w;
       const bx = G.pin0[i * 3], by = G.pin0[i * 3 + 1];
       G.pinW[i * 3] = bx - Math.cos(G.h0) * sweep * G.k; G.pinW[i * 3 + 1] = by - Math.sin(G.h0) * sweep * G.k;
-      G.pinW[i * 3 + 2] = G.pin0[i * 3 + 2] + (G.snapUnder ? 0.3 : 0.22) * u * q * q;
+      G.pinW[i * 3 + 2] = G.pin0[i * 3 + 2] + (G.snapUnder ? 0.3 : 0.22) * u * w * w;
     }
   }
   // Keep the hips over the feet.

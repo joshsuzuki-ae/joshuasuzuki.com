@@ -18,7 +18,7 @@ let env, live;
 test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
-    lib: "gfx/anim/locomotion/library.js", ball: "js/gameday/ball.js",
+    lib: "gfx/anim/locomotion/library.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js",
     body: "gfx/anim/layers/stance/body.js", roles: "gfx/anim/layers/stance/roles.js", getoff: "gfx/anim/layers/stance/getoff.js",
     plays: "../scripts/gfx-preview/plays.js",
   };
@@ -171,4 +171,27 @@ test("the huddle is left alone and enlarged figures work at a low frame rate", (
   }
   assert.ok(seen > 15);
   assert.deepEqual(c.layerErrors, []);
+});
+
+test("a back runs to the handoff on his own legs and keeps his hands where the ball comes", () => {
+  const s = M.engine.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "zoneRun", kill: "verts", coverage: "cover3", seed: 3318, auto: true, runType: "wideZone", playClock: 20 });
+  M.engine.command(s, { type: "set" });
+  const a = M.core.createCore({ ...env, layers: ["stance"], contact: false }), b = M.core.createCore({ ...env, layers: false, contact: false });
+  const back = (d) => d.men.find((m) => m.it.p.routeKey === "mesh");
+  let now = 0, n = 0, off = 0;
+  for (let i = 0; i < 200 && (s.phase === "presnap" || (s.phase === "live" && s.t < 1.2)); i++) {
+    if (i > 20 && s.phase === "presnap") M.engine.command(s, { type: "snap" });
+    M.engine.step(s, DT); now += DT;
+    const f = { state: s, theme: env.theme, now, lead: 0, cut: i === 0 };
+    const x = back(a.update({ ...f })), y = back(b.update({ ...f }));
+    if (s.phase !== "live" || x.intent.why !== "mesh") continue;
+    assert.ok(x.intent.legs && x.intent.over === "upper");
+    if (++n > 18) {
+      const p = joints(x), q = joints(y);
+      off = Math.max(off, Math.hypot((p[9] + p[18] - q[9] - q[18]) / 2, (p[10] + p[19] - q[10] - q[19]) / 2, (p[11] + p[20] - q[11] - q[20]) / 2));
+    }
+  }
+  assert.ok(n > 18, `${n} frames at the mesh`);
+  assert.ok(off < 0.12, `hands ${off} yd off`);
+  assert.deepEqual(a.layerErrors, []);
 });
