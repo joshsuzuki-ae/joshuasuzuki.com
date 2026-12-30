@@ -1,4 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
+import { LATER, createWaiting, made as madeNow, wait, waited, oweHands, waitingOf, rewind, done, forget, settleNear } from "./captured-later.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
@@ -728,6 +729,7 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
       const to = [hips[0] + gx + u * cw - v * sw + lx * lead, hips[1] + gy + u * sw + v * cw + ly * lead];
       if (chopping) {
         const [hx, hy] = [hips[0] + went[0] + gx, hips[1] + went[1] + gy];
+        if (near && near.wake) near.wake(to[0], to[1], 2.5 * k);
         if (near) clearOf(to, [L.hip[0] + gx, L.hip[1] + gy], near, fight.id, k);
         // Within his own stance: not far toward his man, out to the side
         // or behind him.
@@ -1302,7 +1304,13 @@ function capReach(P, pose, scale, posePf, w, capW = 1) {
   return P;
 }
 
-export function createCaptured(lib) {
+// Kinds whose joints may wait (captured-later.js): nothing of them depends
+// on another man or on the ball.
+const WAITS = { run: 1, stand: 1, backpedal: 1, shuffle: 1, carry: 1, wait: 1, rush: 1, celebrate: 1, clap: 1, dejected: 1, up: 1, over: 1, pump: 1, huddle: 1, three: 1, two: 1, rb: 1, wr: 1, lb: 1, db: 1 };
+
+// `later`: { may(it, ctx) } when the caller reads most figures only now and
+// then (captured-later.js). Without it every figure is made at once.
+export function createCaptured(lib, later = null) {
   const { clips, sample } = lib;
   const recs = new Map();
   const A = new Float32Array(N * 3);
@@ -1325,6 +1333,7 @@ export function createCaptured(lib) {
   function step(r, name, moved, scale, jump, out) {
     const g = gait(clips[name], r.sp);
     if (!jump) r.ph += moved / scale / g.stride;
+    if (bare) return out;
     const at = r.ph * clips[name].seconds;
     reachOut(sample(name, at, out), g.reach, name.startsWith("side") ? 1 : 0);
     return name.startsWith("side") ? stepUp(out, name, at, r.sp) : out;
@@ -1415,7 +1424,97 @@ export function createCaptured(lib) {
   // Where every man's legs were last drawn, for fighting feet to avoid.
   const legsOf = new Map(), nearby = [];
   let legsAt = 0;
+  // Whether this call of joints() only moves the clocks on.
+  let bare = false, bareDt = 0, bareClean = false, catching = false;
+  const waiting = later ? new Map() : null;
+  const counts = { made: 0, waited: 0, woken: 0, caught: 0, cut: 0 };
+
+  // Whether nothing this frame does to him depends on another man, on the
+  // ball or on where his hands and feet have been.
+  function mayWait(it, ctx, now, r) {
+    const p = it.p, q = it.pose, s = ctx.state;
+    if (!r.has || r.down || r.rise >= 0 || r.free || r.feet || r.reached || r.met || r.lets || r.dropped || r.stood || r.fought || r.level) return false;
+    if (!WAITS[q.kind] || q.handTarget || q.engaged || q.beaten || q.free || q.helmet || it.glide || ctx.snap || ctx.eyes === p.id || p === s.qb || p.pos === "QB") return false;
+    const dx = it.x - r.x, dy = it.y - r.y;
+    if (dx * dx + dy * dy > 2.2) return false;
+    if (s.catchFrom && s.catchFrom.id === p.id && s.carrier === p.id && s.t - s.catchFrom.t < TUCK[1] + 0.05) return false;
+    const F = r.fight;
+    if (!F && CLOSE[q.kind]) return false;
+    if (F) {
+      if (F.w > 0 || F.up > 0 || F.idle > 0 || F.snap !== snapKey(s)) return false;
+      if (ctx.replay && !ctx.huddle && s.phase !== "presnap") {
+        const ran = s.t + playLead(ctx) - r.seen;
+        if (ran < -0.03 || ran > Math.max(0, now - r.t) + 0.06) return false;
+      }
+    }
+    return true;
+  }
+
+  // Makes the frames a man has waiting.
+  function wake(S) {
+    const n = S.n;
+    counts.woken++; counts.caught += n;
+    if (S.dropped) counts.cut++;
+    rewind(S);
+    // Hands let go of a man that long ago have come back by now.
+    const H = S.dropped ? handState.get(S.id) : null;
+    if (H) for (const a of H.arms) a.active = a.wasEng = false;
+    let J = null;
+    for (let i = 0; i < n; i++) {
+      const R = S.list[i];
+      catching = true;
+      J = R.it.J = step1(R.it, R.ctx, R.now, R.scale);
+      catching = false;
+      if (R.hands) {
+        // (Frames let go may have given him a hand state.)
+        if (S.owedRush && !handState.has(S.id)) handState.set(S.id, newHands(R.handsAt));
+        S.owedRush = false;
+        handsLater(R);
+      }
+    }
+    const o = legsOf.get(S.id);
+    if (o) keepLegs(legsOf, nearby, S.id, J, o.t);
+    done(S, J);
+  }
+  const wakeId = (id) => { const S = waiting.get(id); if (S && S.n) wake(S); };
+
   function joints(it, ctx, now, scale) {
+    if (!later) return step1(it, ctx, now, scale);
+    const id = it.p.id, r = recs.get(id);
+    let S = waiting.get(id);
+    if (S && (now - S.awake >= LATER.stays || now < S.awake) && S.n < LATER.limit && mayWait(it, ctx, now, r) && later.may(it, ctx)) {
+      const R = wait(S, it, ctx, now, scale);
+      bare = true;
+      step1(it, ctx, now, scale);
+      bare = false;
+      counts.waited++;
+      return waited(S, R, bareDt, (it.pose.face ?? it.p.facing) + (it.bend || 0), bareClean);
+    }
+    if (S && S.n) {
+      // A cut keeps nothing of the frames before it, unless he goes down.
+      if (ctx.snap && it.pose.kind !== "down") { forget(S); r.ends = null; r.plant = null; }
+      else wake(S);
+    }
+    const J = step1(it, ctx, now, scale);
+    counts.made++;
+    if (!S) waiting.set(id, (S = createWaiting(id, recs.get(id), wake)));
+    madeNow(S, J, S.r.x, S.r.y, (it.pose.face ?? it.p.facing) + (it.bend || 0), it.pose.pelvisZ);
+    return J;
+  }
+
+  if (later) nearby.wake = (x, y, d) => {
+    for (let i = 0; i < nearby.length; i++) { const o = nearby[i]; if (Math.abs(o.x - x) < d && Math.abs(o.y - y) < d) wakeId(o.id); }
+  };
+  function ageLegs(now) {
+    legsAt = now;
+    for (let i = nearby.length - 1; i >= 0; i--) {
+      if (Math.abs(now - nearby[i].t) <= 0.3) continue;
+      legsOf.delete(nearby[i].id);
+      nearby.splice(i, 1);
+    }
+  }
+
+  function step1(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
     const build = it.build || (it.build = buildOf(p, it.uni));
@@ -1470,7 +1569,7 @@ export function createCaptured(lib) {
 
     // What motion.js has him doing: the base, and all of it for what was
     // never recorded.
-    const P = fromPose(pose, build, A);
+    const P = bare ? A : fromPose(pose, build, A);
     const posePf = P[PELVIS * 3];
     // What he is made of this frame (which take, whose arms). A change of
     // it is eased in below.
@@ -1705,7 +1804,7 @@ export function createCaptured(lib) {
     } else if (REACTS[kind]) {
       // Reacting after a score or a takeaway: the acted take, from when he
       // began (the clapping goes round; the others hold their last frame).
-      sample(kind, pose.since || 0, P);
+      if (!bare) sample(kind, pose.since || 0, P);
       key = kind;
     } else if (CHEERS[kind]) {
       // Reacting with his arms where the man behind him sees them: the
@@ -1715,8 +1814,10 @@ export function createCaptured(lib) {
       // from standing (the recorded man clapping stands upright, and
       // under arms straight up that was a post), and each shoulder up
       // with its arm.
-      lean(sample(CHEERS[kind], pose.beat || 0, B), pose.pitch - STANDS, pose.roll || 0, pose.twist || 0);
-      P.set(shrug(arms(B, P)));
+      if (!bare) {
+        lean(sample(CHEERS[kind], pose.beat || 0, B), pose.pitch - STANDS, pose.roll || 0, pose.twist || 0);
+        P.set(shrug(arms(B, P)));
+      }
       key = kind;
     } else if (SHIFTS[kind] && state.phase === "presnap") {
       // Set, and alive: the recorded stance's shifting laid over his own.
@@ -1725,8 +1826,10 @@ export function createCaptured(lib) {
       // stepping that put it back on the ground and sat him down instead.)
       r.idle += dt;
       r.steps += ((pose.steps ? 1 : 0) - r.steps) * (jump ? 1 : 1 - Math.exp(-dt * 14));
-      sample("ready", r.idle, B);
-      for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT * (LEG_POINT[(i / 3) | 0] ? 1 - r.steps : 1);
+      if (!bare) {
+        sample("ready", r.idle, B);
+        for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT * (LEG_POINT[(i / 3) | 0] ? 1 - r.steps : 1);
+      }
       key = "ready";
     } else if (!FIXED[kind] && live) {
       // A free pass rusher keeps his low pass-rush torso while pumping
@@ -1759,7 +1862,7 @@ export function createCaptured(lib) {
       if (STILL[kind]) {
         r.idle += dt;
         const iw = (1 - smooth(0.3, 1.0, r.sp)) * (pose.rise ?? 1);
-        if (iw > 0) mix(P, sample("idle", r.idle, B), iw);
+        if (iw > 0 && !bare) mix(P, sample("idle", r.idle, B), iw);
       }
       // Strides: the clip for the way he is moving, advanced by the ground
       // he covers, so a slowed or frozen play slows or freezes his legs.
@@ -1814,7 +1917,7 @@ export function createCaptured(lib) {
           const style = kind === "pocket" ? "drop" : g === "backLow" ? "pedal" : g === "back" ? "back" : "side";
           const sp = r.sp / k;
           if (!jump) r.ph += moved / k / cycleAt(style, sp);
-          L = sample(g, r.ph * clips[g].seconds, B);
+          L = bare ? B : sample(g, r.ph * clips[g].seconds, B);
           let open = 0;
           if (style === "drop") {
             // (His hips ride over the spot he is on.)
@@ -1826,7 +1929,7 @@ export function createCaptured(lib) {
             if (!jump && r.onSteps && !r.dropped) restep = true;
             r.dropped = { way: face + way, open };
           } else if (!jump && r.dropped) restep = true;
-          stepLegs(L, style, r.ph, sp, way, build, open);
+          if (!bare) stepLegs(L, style, r.ph, sp, way, build, open);
           stepped = true;
         } else if (g !== "fwd") {
           L = step(r, g, moved, scale, jump, B);
@@ -1845,17 +1948,19 @@ export function createCaptured(lib) {
           const drive = r.drive * (1 - smooth(1.8, 3.2, r.sp));
           driven = drive;
           if (!jump) r.ph += moved / (own ? scale + (k - scale) * left : scale) / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
+          if (!bare) {
           L = sample("jog", r.ph * clips.jog.seconds, B);
           if (fast > 0) mix(L, sample("run", r.ph * clips.run.seconds, C), fast);
           if (slow > 0) mix(L, sample("walk", r.ph * clips.walk.seconds, C), slow);
           if (drive > 0) mix(L, reachOut(sample("push", r.ph * clips.push.seconds, C), gait(clips.push, r.sp).reach), drive);
           if (own) turnStride(L, left * clamp(way, -STRIDE_TURNS, STRIDE_TURNS) * (1 - smooth(1.6, 2.2, Math.abs(way))));
+          }
         }
         // The ball stays where he carries it, and his hands on the man he
         // has: his own upper body on the recorded legs. A free pass rusher
         // keeps his rush torso and eases his arms smoothly into the sprint.
-        if (HELD[kind]) wear(L, P, 0, 1, kind === "rush" ? r.hold : 1);
-        else if (Math.abs(pose.look || 0) > 0.01 || pose.chest != null) lookRound(L, pose.look || 0, pose.chest ?? null);
+        if (HELD[kind]) { if (!bare) wear(L, P, 0, 1, kind === "rush" ? r.hold : 1); }
+        else if (!bare && (Math.abs(pose.look || 0) > 0.01 || pose.chest != null)) lookRound(L, pose.look || 0, pose.chest ?? null);
         if (kind === "pocket") {
           // A quarterback with the ball keeps one height, dropping, set and
           // hitching. The takes were walked upright, their hips a sixth of
@@ -1875,7 +1980,7 @@ export function createCaptured(lib) {
         // bend instead. (Not on the pushing take, stepping into a man he
         // has his hands on: that one is drawn lower than its hips say,
         // and bent to the set's height he came up an inch or two.)
-        if (pose.sets && driven < 1) {
+        if (pose.sets && driven < 1 && !bare) {
           const over = L[PELVIS * 3 + 2] - SET_HIPS;
           if (over > 0) mix(L, crouch(D.set(L) || D, over), 1 - driven);
         }
@@ -1885,7 +1990,7 @@ export function createCaptured(lib) {
         // to speed drops this gate so his swinging stride foot is not pulled
         // onto the turf or carried into a gait blend past 0.30 s.
         const riseLow = pose.rise < 1 ? (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
-        if (riseLow > 0) {
+        if (riseLow > 0 && !bare) {
           const drop = Math.max(0, Math.min(L[LEGS[0][2] * 3 + 2], L[LEGS[1][2] * 3 + 2]) - DIM.ankleZ) * riseLow * riseLow;
           if (drop > 0) for (let i = 0; i < N; i++) L[i * 3 + 2] -= drop;
           const over = L[PELVIS * 3 + 2] - P[PELVIS * 3 + 2];
@@ -1895,9 +2000,11 @@ export function createCaptured(lib) {
         const bank = own && g === "fwd" && !HELD[kind] && kind !== "catch" ? clamp((pose.roll || 0) * BANKS, -0.22, 0.22) : 0;
         if (jump) r.bank = bank;
         else if (bank !== r.bank) r.bank += (bank - r.bank) * (1 - Math.exp(-dt * 10));
-        if (Math.abs(r.bank) > 1e-3) lean(L, 0, r.bank, 0);
-        mix(P, L, w);
-        const kbMix = riseLow > 0 ? riseLow * 4 * w * (1 - w) : 0;
+        if (!bare) {
+          if (Math.abs(r.bank) > 1e-3) lean(L, 0, r.bank, 0);
+          mix(P, L, w);
+        }
+        const kbMix = riseLow > 0 && !bare ? riseLow * 4 * w * (1 - w) : 0;
         if (kbMix > 0) mix(P, crouch(D.set(P) || D, 0), kbMix);
       }
       // The catch: recorded hands to the ball, turned toward it, landing on
@@ -1961,12 +2068,12 @@ export function createCaptured(lib) {
     // Walking off after the other side has scored, his head hangs (the
     // takes were walked with it up).
     r.bow += ((pose.low && !going && !floored ? BOW * (1 - smooth(BOWS[0], BOWS[1], r.sp)) : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
-    if (r.bow > 0.01) bow(P, r.bow);
+    if (r.bow > 0.01 && !bare) bow(P, r.bow);
     if (kind === "three") r.fromThree = 1;
     else if (jump || r.fromThree <= 0) r.fromThree = 0;
     else r.fromThree = Math.max(0, r.fromThree - (ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt) / THREE_RISE);
     const capW = r.fromThree > 0 ? smooth(0, 1, 1 - r.fromThree) : 1;
-    if (scale > REACH_CAP && !going && !floored && r.rise < 0 && !key.endsWith(":catch")) capReach(P, pose, scale, posePf, w, capW);
+    if (scale > REACH_CAP && !bare && !going && !floored && r.rise < 0 && !key.endsWith(":catch")) capReach(P, pose, scale, posePf, w, capW);
 
     // A change of what he is made of is eased, never cut: the difference
     // between how he was drawn and what he is now is kept, and let go over a
@@ -1999,7 +2106,7 @@ export function createCaptured(lib) {
       r.reached = r.met = null;
     }
     if (restep && key === r.key && r.has) {
-      for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
+      if (!bare) for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
       r.cross = false;
       r.fade = 0;
       r.over = BLEND;
@@ -2009,18 +2116,20 @@ export function createCaptured(lib) {
       if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth && !nearZeroW) {
         const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
         if (gaitSwap) {
-          r.from.set(r.out);
-          // (Over the time that movement took, r.took: the first step of
-          // the play's clock can be a sliver after a whole frame before it.)
-          if (r.hasPrev && dt > 0 && r.took > 0) {
-            const invDt = 1 / r.took;
-            for (let i = 0; i < N * 3; i++) r.fromV[i] = clamp((r.out[i] - r.prev[i]) * invDt, -12, 12);
-          } else r.fromV.fill(0);
+          if (!bare) {
+            r.from.set(r.out);
+            // (Over the time that movement took, r.took: the first step of
+            // the play's clock can be a sliver after a whole frame before it.)
+            if (r.hasPrev && dt > 0 && r.took > 0) {
+              const invDt = 1 / r.took;
+              for (let i = 0; i < N * 3; i++) r.fromV[i] = clamp((r.out[i] - r.prev[i]) * invDt, -12, 12);
+            } else r.fromV.fill(0);
+          }
           r.cross = true;
           r.fade = 0;
           r.over = sameBase && r.key !== "free:backLow" && key !== "free:backLow" ? TAKE_CROSS : TAKE_SWITCH;
         } else {
-          for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
+          if (!bare) for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
           r.cross = false;
           r.fade = 0;
           r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
@@ -2032,6 +2141,7 @@ export function createCaptured(lib) {
       r.key = key;
     }
     r.w = w;
+    if (bare) bareClean = r.fade >= 1;
     if (jump) {
       r.fade = 1;
       r.cross = false;
@@ -2043,7 +2153,7 @@ export function createCaptured(lib) {
         // shorter than those round it is measured with the one before.)
         if (r.hasPrev && r.took > 0 && dt < r.usual * SLIVER && r.took < r.usual * 1.5) r.took += dt;
         else {
-          r.prev.set(r.out);
+          if (!bare) r.prev.set(r.out);
           r.hasPrev = true;
           r.took = dt;
         }
@@ -2054,7 +2164,9 @@ export function createCaptured(lib) {
       r.fade = Math.min(1, r.fade + dt / r.over);
       const s = smooth(0, 1, r.fade);
       const k = 1 - s;
-      if (r.cross) {
+      if (bare) {
+        // (The fade's clock is all that is kept.)
+      } else if (r.cross) {
         const damp = Math.exp(-dt * 16);
         const move = dt > 1e-6 ? (1 - damp) / 16 : dt;
         for (let i = 0; i < N * 3; i++) {
@@ -2076,14 +2188,30 @@ export function createCaptured(lib) {
       // and he is lifted to make room for it (a runner going onto his back
       // rose an eighth of a yard first). Each knee is put back where they
       // meet.
-      const kb = pose.rise < 1 ? k * (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
+      const kb = pose.rise < 1 && !bare ? k * (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
       if (kb > 0)
         for (const [hip, knee, ankle] of LEGS) {
           r.out[hip * 3 + 2] += (r.out[PELVIS * 3 + 2] - 0.02 - r.out[hip * 3 + 2]) * kb;
           bend(r.out, hip, knee, ankle, kb);
         }
-    } else r.out.set(P);
+    } else if (!bare) r.out.set(P);
     r.has = true;
+    if (bare) {
+      bareDt = dt;
+      r.fought = null;
+      const F = r.fight;
+      if (F) {
+        const e = Math.exp(-dt * 14);
+        F.chop = F.chop * e; F.weight = F.weight * e;
+        F.drove += (0.2 - F.drove) * (1 - Math.exp(-dt * 5));
+        stepFight(F, { engaged: false, man: undefined, idle: false, clock: state.t + ahead, dt, sought: false, gap: 1, heads: 0.4, square: 1, ax: cf, ay: sf, gain: vx * cf + vy * sf, size: scale, stands: F.rush });
+      }
+      if (now !== legsAt) ageLegs(now);
+      let o = legsOf.get(p.id);
+      if (!o) legsOf.set(p.id, (o = { id: p.id, x: 0, y: 0, t: now, legs: [[0, 0, 0, 0], [0, 0, 0, 0]] })), nearby.push(o);
+      o.x = it.x; o.y = it.y; o.t = now;
+      return null;
+    }
     if (d) {
       // Down: he is where he went down (and stays there when the next snap
       // moves the player under him), turned as he fell.
@@ -2210,6 +2338,7 @@ export function createCaptured(lib) {
       const ht = pose.handTarget;
       const engaged = !!(up && pose.engaged && ht && ht.role !== "sackReach");
       fight.at = [J.pelvis[0], J.pelvis[1], J.head[0], J.head[1], J.head[2], cf, sf, vx, vy];
+      if (engaged && waiting) wakeId(ht.id);
       const foe = engaged && recs.get(ht.id) && recs.get(ht.id).fight ? recs.get(ht.id).fight.at : null;
       let gap = 1, heads = 0.4, squarely = 1, ax = cf, ay = sf;
       if (foe) {
@@ -2267,15 +2396,10 @@ export function createCaptured(lib) {
         r.faceWas = face; r.drawn = J; r.drawnX = x; r.drawnY = y;
       }
     if (plainly) r.fought = { was: plainly, now: drawnOf(J), face, k };
-    if (now !== legsAt) {
-      legsAt = now;
-      for (let i = nearby.length - 1; i >= 0; i--) {
-        if (Math.abs(now - nearby[i].t) <= 0.3) continue;
-        legsOf.delete(nearby[i].id);
-        nearby.splice(i, 1);
-      }
+    if (!catching) {
+      if (now !== legsAt) ageLegs(now);
+      keepLegs(legsOf, nearby, p.id, J, now);
     }
-    keepLegs(legsOf, nearby, p.id, J, now);
     if (!rel) return J;
     J.release = rel;
     // (From the next frame he is put there. That step is not ground his
@@ -2306,13 +2430,51 @@ export function createCaptured(lib) {
   // Where each man's hands were from his shoulders on the last frame, for
   // one whose hands are first placed mid-play.
   const lastHands = new Map();
-  function placeHands(list, ctx, now) {
+  const solo = [null];
+  const newHands = (t) => ({
+    t,
+    arms: [
+      { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
+      { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
+    ],
+  });
+  function handsLater(R) {
+    solo[0] = R.it;
+    const was = R.ctx.playDt;
+    R.ctx.playDt = R.handsDt;
+    placeHands(solo, R.ctx, R.handsAt, true);
+    R.ctx.playDt = was;
+    solo[0] = null;
+  }
+  // Figures that wait and that this frame's hands would read are made
+  // first. A rusher with nobody near has nothing to keep his hands off.
+  function handsAhead(list, live) {
+    if (!live) return;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (!it.J || !it.pose) continue;
+      const ht = it.pose.handTarget, line = CLOSE[it.pose.kind];
+      if (ht) { wakeId(it.p.id); wakeId(ht.id); }
+      if (!line) continue;
+      for (let j = 0; j < list.length; j++) {
+        const o = list[j];
+        if (o === it || !o.J) continue;
+        const dx = o.x - it.x, dy = o.y - it.y;
+        if (dx * dx + dy * dy > 2.56 || isDown(o.p.id) || o.pose.kind === "down") continue;
+        wakeId(o.p.id);
+        wakeId(it.p.id);
+      }
+    }
+  }
+  function placeHands(list, ctx, now, alone = false) {
     if (!list || !list.length) return;
     if (ctx.snap) {
       handState.clear();
       lastHands.clear();
     }
     const live = !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
+    const waits = waiting !== null && !alone;
+    if (waits) handsAhead(list, live);
     byId.clear();
     capsCache.clear();
     for (let i = 0; i < list.length; i++) {
@@ -2789,13 +2951,16 @@ export function createCaptured(lib) {
     blockers.length = 0;
     rushers.length = 0;
     rest.length = 0;
+    let S = null;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       if (!it.J) continue;
       const role = it.pose && it.pose.handTarget ? it.pose.handTarget.role : "";
       if (role === "block" || role === "runBlock") blockers.push(it);
       else if (role === "rush" || role === "fight" || role === "sackReach") rushers.push(it);
-      else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
+      else if (waits && (S = waitingOf(it.J))) {
+        oweHands(S, now, ctx.playDt, live && it.pose.kind === "rush");
+      } else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
     }
     for (let i = 0; i < blockers.length; i++) processOne(blockers[i], false);
     for (let i = 0; i < rushers.length; i++) processOne(rushers[i], true);
@@ -2804,6 +2969,7 @@ export function createCaptured(lib) {
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         if (!it.J || handState.has(it.p.id)) continue;
+        if (waits && waitingOf(it.J)) continue;
         let was = lastHands.get(it.p.id);
         if (!was) lastHands.set(it.p.id, (was = { t: 0, rel: [[0, 0, 0], [0, 0, 0]], el: [[0, 0, 0], [0, 0, 0]] }));
         was.t = now;
@@ -2845,7 +3011,7 @@ export function createCaptured(lib) {
     const F = recs.has(id) ? recs.get(id).fight : null;
     return F && fighting(F) ? F.trunk.pitch : 0;
   };
-  return { joints, placeHands, surge: surgeOf, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: isDown, slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
+  return { joints, placeHands, ...(later ? { counts, settle: wakeId } : null), surge: surgeOf, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: isDown, slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
 }
 
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
@@ -3596,7 +3762,8 @@ export function createEyeGuard() {
         // yard from there, one who slid three, and a man on his feet again
         // after going down is put a step from where he was in one frame,
         // with no part of him moving.)
-        const [dx, dy] = [it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]];
+        settleNear(it.J, eye[0], eye[1], was.has(it.p.id) ? Infinity : LENS.reach + 1);
+        const dx = it.J.pelvis[0] - eye[0], dy = it.J.pelvis[1] - eye[1];
         const far = Math.hypot(dx, dy);
         nearest = Math.min(nearest, far);
         const had = was.get(it.p.id);
