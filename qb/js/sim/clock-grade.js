@@ -275,6 +275,10 @@ function answerHint(state, view) {
   return p ? `${p.label} on the ${routeWord(state, a)}` : null;
 }
 
+// The same cost on a catch a flag took back. The flag stops the clock, so
+// the words speak of the throw he chose.
+export const calledBackClockWhy = (clk) => `Chose a throw in bounds with ${clk} left, one that would have run the clock out.`;
+
 // Adjust a finished play's grade on the exact same -2..+2 half-point ladder
 // when `state.clockCtx` makes the decision clock-wrong (or rescues a smart
 // clock-saving throwaway). Never inspects whether the throw was caught.
@@ -354,13 +358,14 @@ export function applyClockDecision(state, play, ctx, out) {
 
     if (fault === "killsClock") {
       const clk = clockText(series.clock);
+      if (calledBack) return out(Math.min(play.value, -1), calledBackClockWhy(clk));
       const alt = hint
         ? ` ${hint} keeps the clock alive.`
         : series.down >= 4
           ? " Give a receiver toward the sideline or end zone a shot — 4th down has to convert."
           : " Throw it away or toward the sideline to stop the clock.";
       const prefix =
-        !calledBack && state.result && state.result.kind === "complete" && !state.result.td && !state.result.oob
+        state.result && state.result.kind === "complete" && !state.result.td && !state.result.oob
           ? "Tackled in bounds"
           : "In bounds";
       const head = noTimeouts

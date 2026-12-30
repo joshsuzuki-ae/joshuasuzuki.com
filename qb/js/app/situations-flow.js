@@ -265,8 +265,9 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     sc.score = series.us - series.them;
     sc.isTwoPt = isTwoPt;
     sc.stopClock = !isTwoPt && needsClockStop(series, game.situation.goal);
+    // (A drill sets its own count and motion.)
     if (game.practice) {
-      // The drill sets its own count and motion.
+      sc.motion = null;
     } else if (profile) {
       sc.snapCount = situationSnapCount(game.sitDice, profile, series);
       if (profile.urgent) sc.motion = null;
@@ -799,8 +800,8 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const kickRunoff = !liveTwoPt && series.running
       ? runoffPreview(series, KICK_SET_TIME)
       : null;
-    const kneelOffered = !liveTwoPt && actions.kneel && (actions.canKneelOut || series.us >= series.them);
     if (game.practice) Object.assign(actions, { timeout: false, spike: false, kneel: false, canKneelOut: false, fg: false, punt: false, canOnside: false });
+    const kneelOffered = !liveTwoPt && actions.kneel && (actions.canKneelOut || series.us >= series.them);
     return {
       ...actions,
       pendingTry: !!series.pendingTry && !liveTwoPt,

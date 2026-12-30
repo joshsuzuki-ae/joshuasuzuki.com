@@ -7,9 +7,9 @@ import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow, scoreGoalLine } from "../qb/js/app/snap-flow.js";
 import { createSituationsController, FOUL_WORDS } from "../qb/js/app/situations-flow.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
-import { newSeries, applyPlay, applyTry, playDuration, PLAY_CLOCK } from "../qb/js/sim/series.js";
+import { newSeries, applyPlay, applyTry, playDuration, PLAY_CLOCK, clockText } from "../qb/js/sim/series.js";
 import { SITUATIONS, startSituation, advancePossession, clockContextOf } from "../qb/js/sim/situations.js";
-import { applyClockDecision } from "../qb/js/sim/clock-grade.js";
+import { applyClockDecision, calledBackClockWhy } from "../qb/js/sim/clock-grade.js";
 import { FOUL, SCREEN_WORDS, enforceScreen, foulYards } from "../qb/js/sim/screen-rules.js";
 import { createGame, snapSetup, startSnap } from "../qb/js/sim/game.js";
 import { command, step } from "../qb/js/sim/engine.js";
@@ -339,8 +339,19 @@ test("clock grading keeps its cost on a called-back catch and drops what that ca
   const plain = applyClockDecision(state(null), play, ctx("killsClock"), out);
   const flagged = applyClockDecision(state("accepted"), play, ctx("killsClock"), out);
   assert.match(plain.why, /^Tackled in bounds/);
-  assert.match(flagged.why, /^In bounds/);
+  assert.equal(flagged.why, calledBackClockWhy("0:12"));
   assert.equal(flagged.value, plain.value);
+  const dice = createRng("clock");
+  for (let i = 0; i < 200; i++) {
+    const fault = dice.pick(["killsClock", "behindClock", null]);
+    const outcome = dice.pick(["accepted", "declined", "none", null]);
+    const clock = dice.int(1, 60);
+    const st = state(outcome);
+    st.clockCtx = clockContextOf(newSeries({ quarter: 4, clock, los: 40, us: 10, them: 14, timeouts: dice.int(0, 1) }), { goal: { kind: "win" } });
+    const g = applyClockDecision(st, play, ctx(fault), out);
+    assert.equal(g.why === calledBackClockWhy(clockText(clock)), fault === "killsClock" && outcome === "accepted");
+    if (outcome === "accepted") assert.doesNotMatch(g.why, /Tackled|no time for another snap/);
+  }
   assert.match(applyClockDecision(state(null), play, ctx(null), out).why, /Tackled in bounds/);
   assert.equal(applyClockDecision(state("accepted"), play, ctx(null), out), play);
   assert.deepEqual(applyClockDecision(state("none"), play, ctx(null), out), applyClockDecision(state(null), play, ctx(null), out));
@@ -437,7 +448,7 @@ test("practice stays in practice across drives and restarts, and saves nothing",
   assert.equal(first.concept, SCREENS.bubble.concept);
   assert.equal(first.book, SCREENS.bubble.book);
   const acts = h.ctrl.availableActions();
-  for (const a of ["timeout", "spike", "kneel", "fg", "punt", "canOnside"]) assert.equal(acts[a], false, a);
+  for (const a of ["timeout", "spike", "kneel", "kneelOffered", "fg", "punt", "canOnside"]) assert.equal(acts[a], false, a);
 
   flagIt(playOut(h));
   await settle(h);
