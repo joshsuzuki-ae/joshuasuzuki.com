@@ -7,15 +7,19 @@ import { createAmbience } from "./ambience.js";
 import { createDirector } from "./director.js";
 import { sideOf } from "./space.js";
 import { openSprite } from "./voice-cache.js";
+import { PACKS, filled, merged } from "./packs/index.js";
+import { spikeBounces } from "./bounces.js";
+import { kickSound, playKick } from "./kicks.js";
+import { BEAT, FIRST_BEAT, MOVES, moveGain } from "./moves.js";
+
+export { MOVES };
 
 // The shared engine's names for field sounds, as the bank has them.
 const NAMED = { whistle: "whistleLong", whistleShort: "whistle", snap: "snap", throw: "throw", catch: "catch", hit: "hit", sack: "sack", lineClash: "clash", bounce: "bounce", teamClap: "clap" };
 // And back, for when only the field sprite is in.
 const OLD_REACT = { stop: "incomplete" };
 const OLD_KINDS = new Set(["td", "bigPlay", "firstDown", "complete", "incomplete", "sack", "int", "fumble", "penaltyOffense", "penaltyDefense"]);
-export const MOVES = { "slow.in": "slowIn", "slow.out": "slowOut", "replay.in": "whoosh" };
 const KEEP = 45; // seconds of reactions held decoded
-const BEAT = 0.8; // seconds between heartbeats in slow motion
 const FIELD_TRIES = 3;
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -23,8 +27,11 @@ const r2 = (v) => Math.round(v * 100) / 100;
 // raw: the shared engine's { sfx, react }. live(): sound is on and running.
 export function createStage(mixer, hosted, raw, { log = () => {}, live = () => true, dice = Math.random, bank: bankOpts = {} } = {}) {
   const ctx = mixer.ctx;
+  let game = null;
+  const packs = filled(bankOpts.packs || PACKS);
   const bank = createBank(hosted, {
     dice,
+    packs,
     open: openSprite,
     lazy: (name) => name === "stadium",
     resident: (c) => c.group.startsWith("bed."),
@@ -33,13 +40,12 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
   });
   // (The shared engine builds its crowd bus after this.)
   const toCrowd = ctx.createGain();
-  const crowd = createCrowd(ctx, toCrowd, bank, { dice, log });
+  const crowd = createCrowd(ctx, toCrowd, bank, { dice, log, game: () => game });
   const field = createField(mixer, bank, { dice, onImpact: (dip, at) => crowd.on && crowd.dip(dip, at) });
   const ambience = createAmbience(mixer, bank, { dice, log });
   const ear = field.ear;
   const before = { ...ear }; // the ear on the play's last live frame
 
-  let game = null;
   let loading = null;
   let crowdLost = false;
   let skipped = false; // the shared engine left its crowd out for ours
@@ -49,11 +55,28 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
   let heartAt = 0;
   let steps = 0;
   let clap = null;
+  let kicked = { kind: null, at: -9 };
   let aside = false; // on the sideline, where the last play's replay is out of sight
   const frame = { s: null, frames: null, film: null, tape: null, dt: 0, tempo: 1, ready: false };
   const tape = { t: 0, holding: false, paused: false, key: null, duration: 0 };
 
   const hasField = () => bank.has("field");
+  const next = () => !!(game && game.nextRenderer && game.nextRenderer());
+  const choosers = packs.map((p) => p.choose).filter(Boolean);
+  const chosen = (c) => {
+    for (const f of choosers) {
+      const name = f(c.name, c, { s: director.owned, game });
+      if (name) return name;
+    }
+    return c.name;
+  };
+  const levels = merged("levels", packs);
+  if (mixer.useRecorded && packs.length) {
+    mixer.useRecorded((name) => {
+      const c = bank.pick(`ui.${name}`);
+      return c && c.buf ? { buf: c.buf, s: c.s, d: c.d, pack: c.sprite, gain: (c.gain || 1) * 10 ** ((levels[name] ?? (name.startsWith("end.") ? 0 : -18)) / 20) } : null;
+    });
+  }
   const canDirect = () => hasField() && live();
 
   function oldCrowd() {
@@ -67,7 +90,9 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     fieldLost = false;
     return bank.load("field").then((ok) => {
       fieldLost = !ok;
-      if (ok) log("loaded", { sprite: "field" });
+      if (!ok) return;
+      const got = packs.filter((p) => p.kind === "field" && bank.has(p.name)).map((p) => p.name);
+      log("loaded", got.length ? { sprite: "field", packs: got.join("+") } : { sprite: "field" });
     });
   }
 
@@ -89,13 +114,15 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
         crowd.setSituation(hosted.situation || {});
         crowd.start();
         crowd.prepare();
-        log("loaded", { sprite: "stadium" });
+        const got = packs.filter((p) => p.kind === "stadium" && bank.has(p.name)).map((p) => p.name);
+        log("loaded", got.length ? { sprite: "stadium", packs: got.join("+") } : { sprite: "stadium" });
         return;
       }
       crowdLost = true;
       oldCrowd();
     });
-    return Promise.all([f, c]).then(() => true);
+    const u = packs.some((p) => p.kind === "ui") ? bank.load("ui").then((ok) => ok && log("loaded", { sprite: "ui" })) : null;
+    return Promise.all([f, c, u]).then(() => true);
   }
 
   function sound(name, o, again = false) {
@@ -104,7 +131,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     if (!got) return null;
     if (name === "whistle" || name === "whistleLong") whistleAt = got.at;
     if (o.foot) steps++;
-    else if (!o.minor) log(`${again ? "replay" : "sfx"}.${name}`, { take: got.clip.id, pan: r2(got.pan), yd: Math.round(got.dist) });
+    else if (!o.minor) log(`${again ? "replay" : "sfx"}.${o.as || name}`, { take: got.clip.id, pan: r2(got.pan), yd: Math.round(got.dist), ...(got.clip.sprite && got.clip.sprite !== "field" ? { pack: got.clip.sprite } : null), ...(o.as && o.as !== name ? { as: name } : null), ...o.note });
     return got;
   }
 
@@ -127,6 +154,8 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     {
       ear,
       home,
+      next,
+      game: () => game,
       step: () => ambience.weather.step,
       lift: (v) => crowd.setLift(v),
       drop: () => crowd.drop(),
@@ -138,7 +167,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
         let pan = c.pan || 0;
         // A sack comes from the side the rusher did.
         if (c.from && from.inside) pan += sideOf(from, c.from.x, c.from.y);
-        const got = sound(c.name, { x: c.x, y: c.y, self: c.self, pan, gain: (c.gain ?? 1) * scale, delay, carry: c.carry, speed: c.speed, clip: c.clip, ear: from, minor: c.minor, foot: c.foot, again }, again);
+        const got = sound(choosers.length ? chosen(c) : c.name, { as: c.name, x: c.x, y: c.y, self: c.self, pan, gain: (c.gain ?? 1) * scale, delay, carry: c.carry, speed: c.speed, clip: c.clip, ear: from, note: c.note, minor: c.minor, foot: c.foot, again }, again);
         return got && got.clip;
       },
     },
@@ -175,7 +204,8 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     if (!t) return null;
     tape.t = t.t;
     tape.holding = !!t.holding;
-    tape.paused = !!t.paused;
+    // (The teach tape is held without end while it is paused or dragged.)
+    tape.paused = !!t.paused || key.holdUntil === Infinity;
     tape.key = key;
     tape.duration = t.duration || 0;
     return tape;
@@ -195,9 +225,16 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
         return got;
       }
       if (name === "bounce") {
-        sound("bounce", { delay: 0.2, gain: 0.5, minor: true });
-        return sound("bounce", { ...at, gain: 1.3 });
+        let got = null;
+        for (const b of spikeBounces(ss, at, { next: next(), game })) {
+          const one = sound("bounce", { ...at, ...b });
+          if (!b.minor) got = one;
+        }
+        return got;
       }
+    } else if (kicked.at >= 0) {
+      const got = kickSound(name, kicked.kind, ctx.currentTime - kicked.at, { ...at }, { sound, bank, game });
+      if (got !== undefined) return got;
     }
     return sound(name, at);
   }
@@ -247,9 +284,9 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     sfx,
     cheer,
     // Kicks often follow a finished play, so they are asked for by name.
-    kick() {
-      if (!hasField() || !bank.knows("kick")) return false;
-      sound("kick", {});
+    kick(kind) {
+      if (!hasField() || !playKick(kind, { sound: (name, o) => sound(name, { as: "kick", ...o }), bank, game })) return false;
+      kicked = { kind, at: ctx.currentTime };
       return true;
     },
     attach(g) {
@@ -280,10 +317,9 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     move(name) {
       const mine = MOVES[name];
       if (!mine || !hasField()) return false;
-      if (name === "slow.in") heartAt = ctx.currentTime + 0.45;
-      // A cut while the play is still sounding gets less of a sweep.
+      if (name === "slow.in") heartAt = ctx.currentTime + FIRST_BEAT;
       const busy = name === "replay.in" && (director.sounding || ctx.currentTime - whistleAt < 0.6);
-      return !!field.play(mine, { gain: busy ? 0.5 : 1 });
+      return !!field.play(mine, { gain: moveGain(name, busy) });
     },
     clap(when) {
       if (!hasField() || !live()) return 0;
@@ -302,6 +338,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     // A new down.
     down() {
       if (steps) log("steps", { n: steps });
+      kicked = { kind: null, at: -9 };
       steps = 0;
       director.reset();
       field.hush(0.1, true);

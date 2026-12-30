@@ -1,6 +1,7 @@
 // First Person's recorded field and stadium sounds (qb/fp/audio/, sources in
 // CREDITS.md there): two MP3 sprites and the clips in them. Clips named
 // "catch.1", "catch.2" ... are takes of one sound, dealt so none repeats.
+// Packs (packs/index.js) may take the place of whole groups.
 
 const FILES = {
   index: () => new URL("../../audio/bank.json", import.meta.url).href,
@@ -10,17 +11,45 @@ const FILES = {
 
 export const groupOf = (id) => id.replace(/\.\d+$/, "");
 
-async function get(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url.split("/").pop()}: ${res.status}`);
-  return res;
+// `ms` (optional): give up on a download that takes longer.
+async function get(url, as = "json", ms = 0) {
+  const stop = ms && typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timer = 0;
+  const work = (async () => {
+    const res = await (stop ? fetch(url, { signal: stop.signal }) : fetch(url));
+    if (!res.ok) throw new Error(`${url.split("/").pop()}: ${res.status}`);
+    return res[as]();
+  })();
+  if (!ms) return work;
+  try {
+    return await Promise.race([
+      work,
+      new Promise((_, no) => {
+        timer = setTimeout(() => {
+          no(new Error(`${url.split("/").pop()}: too slow`));
+          if (stop) stop.abort();
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // engine: { decode, markerShift, make } from the shared engine's `hosted`.
 // `open` (optional) keeps a sprite compressed and decodes it by the clip.
 // `keep`: seconds of clips decoded on demand that stay held.
-export function createBank(engine, { dice = Math.random, files = FILES, open = null, lazy = () => false, resident = () => true, keep = Infinity } = {}) {
+// `packs`: see packs/index.js. load("field") and load("stadium") bring the
+// packs of that kind along. A download that takes over `patience` ms fails.
+export function createBank(engine, { dice = Math.random, files = FILES, open = null, lazy = () => false, resident = () => true, keep = Infinity, packs = [], patience = 30000 } = {}) {
   let index = null;
+  const packed = new Map(packs.filter((p) => p.index && p.sprite).map((p) => [p.name, p]));
+  const indexes = new Map(); // pack -> Promise of its index, or null
+  const under = new Map(); // group -> the old takes a pack replaced
+  const stays = (c) => {
+    const p = packed.get(c.sprite);
+    return p && p.resident ? p.resident(c) : resident(c);
+  };
   const groups = new Map(); // group -> [clip]
   const clips = new Map(); // id -> clip
   const sprites = {};
@@ -33,23 +62,54 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
   let queue = [];
   let warming = null;
 
-  const meta = () => (loading ||= get(files.index()).then((r) => r.json()).then((m) => (index = m)).catch((e) => {
+  const meta = () => (loading ||= get(files.index(), "json", patience).then((m) => (index = m)).catch((e) => {
     loading = null;
     throw e;
   }));
 
-  function add(name, sp) {
-    for (const [id, c] of Object.entries(index.clips)) {
+  function indexOf(name) {
+    if (!indexes.has(name)) {
+      indexes.set(name, get(packed.get(name).index(), "json", patience).catch((e) => {
+        console.warn("QB1 audio:", e);
+        indexes.delete(name);
+        return null;
+      }));
+    }
+    return indexes.get(name);
+  }
+
+  function add(name, sp, from = index) {
+    const mine = packed.has(name);
+    const fresh = new Map();
+    for (const [id, c] of Object.entries(from.clips)) {
       if (c.sprite !== name) continue;
-      const clip = { id, group: groupOf(id), d: c.d, hit: c.hit || 0, loop: !!c.loop, at: c.s, buf: sp.buf || null, s: c.s + (sp.shift || 0), sprite: name };
-      clips.set(id, clip);
-      if (!groups.has(clip.group)) groups.set(clip.group, []);
-      groups.get(clip.group).push(clip);
+      const clip = { id, group: groupOf(id), d: c.d, hit: c.hit || 0, loop: !!c.loop, at: c.s, buf: sp.buf || null, s: c.s + (sp.shift || 0), sprite: name, gain: c.gain ? 10 ** (c.gain / 20) : 1, meta: c };
+      if (!fresh.has(clip.group)) fresh.set(clip.group, []);
+      fresh.get(clip.group).push(clip);
+    }
+    for (const [group, list] of fresh) {
+      const had = groups.get(group);
+      const taken = !!had && packed.has(had[0].sprite);
+      if (!mine && taken) {
+        under.set(group, list);
+        continue;
+      }
+      if (mine && had && !taken) {
+        under.set(group, had);
+        for (const c of had) {
+          clips.delete(c.id);
+          held.delete(c);
+        }
+      }
+      for (const c of list) clips.set(c.id, c);
+      groups.set(group, list);
+      decks.delete(group);
+      last.delete(group);
     }
   }
 
   function hold(clip) {
-    if (!sprites[clip.sprite].cut || resident(clip)) return;
+    if (!sprites[clip.sprite] || !sprites[clip.sprite].cut || stays(clip)) return;
     held.delete(clip);
     held.set(clip, clip.d);
     let total = 0;
@@ -121,12 +181,17 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
   }
 
   async function fetchSprite(name) {
+    const pack = packed.get(name);
     try {
-      const m = await meta();
+      const m = pack ? await indexOf(name) : await meta();
+      if (!m) return false;
       const info = m.sprites[name];
-      if (!info || !files[name]) return false;
-      const ab = await (await get(files[name]())).arrayBuffer();
-      const pieces = open && lazy(name) ? await open(ab, { marker: info.marker, decode: engine.decode, markerShift: engine.markerShift, make: engine.make }) : null;
+      const file = pack ? pack.sprite : files[name];
+      if (!info || !file) return false;
+      const ab = await get(file(), "arrayBuffer", patience);
+      if (ab instanceof ArrayBuffer && info.bytes && ab.byteLength < info.bytes) throw new Error(`${name}: cut short`);
+      const sliced = pack ? pack.lazy ?? pack.kind === "stadium" : lazy(name);
+      const pieces = open && sliced ? await open(ab, { marker: info.marker, decode: engine.decode, markerShift: engine.markerShift, make: engine.make }) : null;
       if (pieces) {
         let whole = null;
         sprites[name] = {
@@ -137,13 +202,13 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
               return whole.then(({ buf, shift }) => ({ buf, s: c.s + shift }));
             }),
         };
-        add(name, {});
-        const first = await Promise.all([...clips.values()].filter((c) => c.sprite === name && resident(c)).map(cut));
+        add(name, {}, m);
+        const first = await Promise.all([...clips.values()].filter((c) => c.sprite === name && stays(c)).map(cut));
         if (first.some((c) => !c)) throw new Error(`${name}: clips would not decode`);
       } else {
         const buf = await engine.decode(ab);
         sprites[name] = { buf, shift: engine.markerShift(buf, info.marker) };
-        add(name, sprites[name]);
+        add(name, sprites[name], m);
       }
       return true;
     } catch (e) {
@@ -152,19 +217,60 @@ export function createBank(engine, { dice = Math.random, files = FILES, open = n
       for (const c of [...clips.values()]) {
         if (c.sprite !== name) continue;
         clips.delete(c.id);
+        held.delete(c);
         groups.delete(c.group);
         decks.delete(c.group);
+        last.delete(c.group);
+        const old = under.get(c.group);
+        if (old) {
+          under.delete(c.group);
+          groups.set(c.group, old);
+          for (const o of old) clips.set(o.id, o);
+        }
       }
       return false;
     }
   }
 
+  function one(name) {
+    if (sprites[name] && !fetching.has(name)) return Promise.resolve(true);
+    if (!fetching.has(name)) fetching.set(name, fetchSprite(name).finally(() => fetching.delete(name)));
+    return fetching.get(name);
+  }
+
+  // The old sprite with its packs. Where the packs hold every group of the
+  // old one, it is left where it is.
+  async function family(name, mine) {
+    const coming = mine.map((p) => one(p.name));
+    const all = Promise.all(coming);
+    const got = await Promise.all([meta().catch(() => null), ...mine.map((p) => indexOf(p.name))]);
+    const m = got[0];
+    const covered = new Set();
+    for (const ix of got.slice(1)) if (ix && ix.clips) for (const id of Object.keys(ix.clips)) covered.add(groupOf(id));
+    const whole = !!m && Object.entries(m.clips).every(([id, c]) => c.sprite !== name || covered.has(groupOf(id)));
+    if (whole) {
+      if ((await all).every(Boolean)) {
+        sprites[name] ||= { bytes: 0 };
+        return true;
+      }
+      return one(name);
+    }
+    const ok = await one(name);
+    if (!ok) return false;
+    await all;
+    return true;
+  }
+
   return {
     // Resolves true once the sprite can be played.
     load(name) {
-      if (sprites[name] && !fetching.has(name)) return Promise.resolve(true);
-      if (!fetching.has(name)) fetching.set(name, fetchSprite(name).finally(() => fetching.delete(name)));
-      return fetching.get(name);
+      if (packed.has(name) || !packed.size) return one(name);
+      const mine = [...packed.values()].filter((p) => p.kind === name);
+      if (!mine.length) return one(name);
+      if (name === "ui") return Promise.all(mine.map((p) => one(p.name))).then((r) => r.some(Boolean));
+      const key = `${name}+`;
+      if (!fetching.has(key)) fetching.set(key, family(name, mine).finally(() => fetching.delete(key)));
+      return fetching.get(key);
     },
     has: (name) => !!sprites[name],
     knows: (group) => groups.has(group),
