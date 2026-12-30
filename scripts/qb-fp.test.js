@@ -1299,7 +1299,9 @@ test("first person draws with the shared world and keeps no football of its own"
   for (const [name, text] of Object.entries(src)) {
     // The engine's state is read, never written: the football changes only through command().
     assert.ok(!/\b(s|state)\.(auto|slide|mikeId|moveInput|escapeDir|tucked|scramble|qbEyes|throwQueue|counted)\s*=[^=]/.test(text), `${name} writes engine state`);
-    assert.ok(!/getContext\(/.test(text), `${name}: the world owns the canvas`);
+    // The one exception is the helmet frame's own 2D canvas, painted once.
+    const own = name === path.join("hud", "frame-bitmap.js") ? text.replace('el.getContext("2d")', "") : text;
+    assert.ok(!/getContext\(/.test(own), `${name}: the world owns the canvas`);
   }
   // The voices, the call language and the code words are the shared ones.
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
