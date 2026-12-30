@@ -216,7 +216,7 @@ export function createTurfArt(maxVerts = 9000) {
       send(aPos, nv * 3);
       send(aCol, nv * 4);
       send(aSoft, nv * 2);
-      send(aIdx, ni);
+      aIdx.needsUpdate = true; // (Whole: a partial upload of an index stalls the next frame.)
     },
   };
   return api;

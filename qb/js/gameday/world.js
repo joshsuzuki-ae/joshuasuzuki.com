@@ -63,7 +63,7 @@ export function carried(at, was, now, frame = null) {
 export function createWorld(canvas, opts = {}) {
   const small = !!opts.small;
   const sidelines = opts.sidelines === undefined ? !small : !!opts.sidelines;
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles, precipitation: opts.precipitation !== false });
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles, precipitation: opts.precipitation !== false, weight: opts.weight || null });
   let W = 1;
   let H = 1;
   let lost = null;
