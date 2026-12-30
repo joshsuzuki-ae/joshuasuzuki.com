@@ -2,7 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { scrambling, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest } from "./free-animation.js";
+import { scrambling, freeSince, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -63,7 +63,7 @@ export function momentOf(state, tape) {
   const qb = state.qb;
   m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || Math.hypot(qb.vx || 0, qb.vy || 0) > 4.5);
   // Scrambling freely he runs at that pace with the ball still up.
-  if (phase === "live" && state.free && t >= state.free.since - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
+  if (phase === "live" && state.free && t >= freeSince(state.free) - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
   m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
   return m;
 }

@@ -1,7 +1,8 @@
 // What a freely scrambled quarterback's body does (js/sim/free-scramble.js).
 // Shared by the Gameday motion and the newer figures. Everything here reads
 // positions, velocities and timestamps, so a replay shows what live play
-// showed. Nothing applies before `state.free` exists or before its `since`.
+// showed. Nothing applies before `state.free` exists or before he breaks
+// out of his drop.
 
 const DOWNFIELD = Math.PI / 2;
 const TAU = Math.PI * 2;
@@ -10,8 +11,12 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => a - TAU * Math.round(a / TAU);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// When the player took him out of his drop. A simulation that lets a step
+// shift the drop marks that as `broke`; otherwise it is his first steer.
+export const freeSince = (f) => (f.broke === undefined ? f.since : f.broke === null ? Infinity : f.broke);
+
 // Whether the player has taken the quarterback out of his drop by now.
-export const scrambling = (s) => !!(s && s.free && s.phase !== "presnap" && s.t >= s.free.since - 1e-6);
+export const scrambling = (s) => !!(s && s.free && s.phase !== "presnap" && s.t >= freeSince(s.free) - 1e-6);
 
 // Whether he has become a runner by now. On a tape the flags may be the
 // end of the play's, so the times decide.
@@ -30,7 +35,7 @@ export function freePasser(s) {
 }
 
 // 0..1: how far out of his drop he is, for easing things in.
-export const freeIn = (s, span = 0.25) => (scrambling(s) ? smooth(0, span, s.t - s.free.since) : 0);
+export const freeIn = (s, span = 0.25) => (scrambling(s) ? smooth(0, span, s.t - freeSince(s.free)) : 0);
 
 // 0..1: how much his movement is a run rather than a step in the pocket.
 export const freeRun = (v) => smooth(2.2, 4.6, v);
@@ -39,18 +44,28 @@ export const freeRun = (v) => smooth(2.2, 4.6, v);
 export function freeEyes(s, p = s.qb) {
   const e = s.qbEyes;
   if (!s.tape && e && Number.isFinite(e.angle)) return e.angle;
-  return Number.isFinite(p.facing) ? p.facing : DOWNFIELD;
+  if (!Number.isFinite(p.facing)) return DOWNFIELD;
+  if (!s.free || s.free.face === undefined) return p.facing;
+  // Where the recorded facing leans into the run, take that lean back out.
+  const v = hyp(p.vx || 0, p.vy || 0), face = wrap(p.facing - DOWNFIELD), rel = wrap(Math.atan2(p.vy || 0, p.vx || 0) - DOWNFIELD);
+  const w = clamp((v - 3.6) / 2.6, 0, 1) * clamp((2.9 - Math.abs(rel)) / 0.7, 0, 1);
+  if (w <= 0) return p.facing;
+  return DOWNFIELD + face - clamp(clamp(rel, -1.7, 1.7), -0.9, 0.9) * w * 0.7;
 }
 
-// Which way round his hips turn from his eyes to the way he runs. Running
-// straight back he opens to his throwing side, as a passer drops.
-// `side` is the side kept so far (0 for none). Returns [turn, side].
+// Which way round his hips turn from his eyes to the way he runs. He
+// opens to the side of the field he runs to; straight back, to his
+// throwing side, as a passer drops. `side` is the side kept so far (0 for
+// none). Returns [turn, side].
 export function freeOpen(travel, look, side = 0) {
-  let rel = wrap(travel - look);
-  if (side && rel * side < 0 && Math.abs(rel) > 2.5) rel += side * TAU;
-  else if (!side && Math.abs(rel) > 2.85) { rel = -Math.abs(rel); side = -1; }
-  else if (Math.abs(rel) > 0.3) side = Math.sign(rel);
-  return [rel, side];
+  const field = wrap(travel - DOWNFIELD), L = wrap(look - DOWNFIELD);
+  let f = field;
+  if (Math.abs(field) > 2.7) {
+    // Near straight back he keeps the side he had.
+    side = side || (field > 0 && field < 2.95 ? 1 : -1);
+    if (field * side < 0) f += side * TAU;
+  } else if (Math.abs(field) > 0.3) side = Math.sign(field);
+  return [f - L, side];
 }
 
 // How far his hips turn from `look` toward `travel` at `v` yards a second.
@@ -119,7 +134,7 @@ export function freeNotice(s) {
   const q = s.qb, v = hyp(q.vx || 0, q.vy || 0);
   const out = Math.max(smooth(2.5, 5.5, Math.abs(q.x - (s.ballX ?? q.x))), smooth(3.5, 6, v) * 0.8);
   const on = s.scramble && (!Number.isFinite(s.scramble.t0) || s.t >= s.scramble.t0) ? 1 : 0;
-  return Math.max(out, on) * smooth(0.15, 0.6, s.t - s.free.since);
+  return Math.max(out, on) * smooth(0.15, 0.6, s.t - freeSince(s.free));
 }
 
 // Where `p` looks while the quarterback scrambles, or null when he keeps
@@ -144,15 +159,16 @@ export function freeWatch(s, p, watch, notice) {
   if (p.block || p.screenBlock || (r && (r.block || r.stalk)) || p.status === "blocking") return null;
   // A receiver still running his route flat out glances back only now and then.
   const beat = ((p.num || 0) * 0.37 + ((p.home && p.home.x) || 0) * 0.11) % 1;
-  const glance = smooth(0.55, 0.8, 0.5 + 0.5 * Math.sin((s.t - s.free.since) * 2.6 + beat * TAU));
+  const glance = smooth(0.55, 0.8, 0.5 + 0.5 * Math.sin((s.t - freeSince(s.free)) * 2.6 + beat * TAU));
   const settled = 1 - smooth(4, 7.5, v);
   const w = notice * Math.max(settled, 0.55 * glance);
   return w > 0.01 ? { to, w, off } : null;
 }
 
 // Keeps a freely scrambled quarterback where the simulation has him and
-// moves his own men out of his way. `men` are { id, x, y, p, pose }.
-// `mem` holds each man's offset between frames.
+// moves his own men out of his way. A defender who misses him falls to one
+// side of his path. `men` are { x, y, p, pose }.
+const LINEMEN = new Set(["OL", "DL", "EDGE"]);
 export function createFreeRoom() {
   const mem = new Map();
   return {
@@ -163,10 +179,10 @@ export function createFreeRoom() {
       if (!mem.size) return;
       const most = 2 * scale * Math.min(Math.max(dt, 0), 0.05);
       for (const m of men) {
-        const o = mem.get(m.id);
+        const o = mem.get(m.p.id);
         if (!o) continue;
         const e = hyp(o.x, o.y);
-        if (e <= most) { mem.delete(m.id); continue; }
+        if (e <= most) { mem.delete(m.p.id); continue; }
         o.x *= 1 - most / e; o.y *= 1 - most / e;
         m.x += o.x; m.y += o.y;
       }
@@ -176,25 +192,28 @@ export function createFreeRoom() {
       const step = Math.min(Math.max(dt, 0), 0.05);
       const q = qb.p, vx = q.vx || 0, vy = q.vy || 0, v = hyp(vx, vy);
       for (const m of men) {
-        if (m === qb || m.p.side !== q.side) continue;
-        let o = mem.get(m.id);
+        if (m === qb) continue;
+        const foe = m.p.side !== q.side;
+        let o = mem.get(m.p.id);
         let gx = 0, gy = 0;
-        if (on && !m.fixed && !(m.p.down > 0) && !(m.pose && (m.pose.kind === "down" || m.pose.fall > 0.3))) {
-          const need = ((LINEMEN.has(m.p.pos) ? 0.45 : 0.31) + 0.31 + 0.08) * scale;
+        const down = !!(m.pose && (m.pose.kind === "down" || m.pose.fall > 0.3));
+        if (on && !m.fixed && (foe ? down : !down)) {
+          const need = (foe ? 0.75 : (LINEMEN.has(m.p.pos) ? 0.5 : 0.31) + 0.31 + 0.12) * scale;
           let dx = m.x - qb.x, dy = m.y - qb.y;
           const d = hyp(dx, dy);
           if (d < need + 3 * scale) {
             // He gives way to the side of the path he is already on.
             let ux, uy, along = 0, lat = d;
-            if (v > 1) {
+            const runs = v > 1;
+            if (runs) {
               ux = vx / v; uy = vy / v;
               along = dx * ux + dy * uy; lat = -dx * uy + dy * ux;
             }
-            if (!o) mem.set(m.id, (o = { x: 0, y: 0, side: 0 }));
-            if (v > 1) {
+            if (!o) mem.set(m.p.id, (o = { x: 0, y: 0, side: 0 }));
+            if (runs) {
               if (!o.side || Math.abs(lat) > 0.5 * need) o.side = lat < 0 ? -1 : 1;
-              const reach = need + Math.min(1.6, v * 0.22) * scale;
-              const near = along > 0 ? 1 - smooth(need * 0.6, reach, along) : 1 - smooth(need * 0.3, need * 1.1, -along);
+              const reach = need + Math.min(2.2, v * 0.3) * scale;
+              const near = along > 0 ? 1 - smooth(need * 0.6, reach, along) : 1 - smooth(need * 0.8, need * 1.8, -along);
               const push = Math.max(0, need - lat * o.side) * near;
               gx = -uy * o.side * push; gy = ux * o.side * push;
             }
@@ -210,15 +229,14 @@ export function createFreeRoom() {
         if (!o) continue;
         const ex = gx - o.x, ey = gy - o.y, e = hyp(ex, ey);
         const out = hyp(gx, gy) > hyp(o.x, o.y);
-        const most = (out ? 5 : 2) * scale * step, k = cut ? 1 : e > most ? most / e : 1;
+        const most = (out ? (foe ? 10 : 8) : 2.5) * scale * step, k = cut ? 1 : e > most ? most / e : 1;
         o.x += ex * k; o.y += ey * k;
-        if (!gx && !gy && hyp(o.x, o.y) < 1e-3) { mem.delete(m.id); continue; }
+        if (!gx && !gy && hyp(o.x, o.y) < 1e-3) { mem.delete(m.p.id); continue; }
         m.x += o.x; m.y += o.y;
       }
     },
   };
 }
-const LINEMEN = new Set(["OL", "DL", "EDGE"]);
 
 // Where a throw goes, as a heading from where he threw it.
 export function freeAim(s, p = s.qb) {
@@ -252,7 +270,7 @@ export function steerFree(B, s, p, vx, vy, face, dt, cut, lead = 0) {
   if (v > 0.6) B.dir = Math.atan2(vy, vx);
   else if (cut) B.dir = face;
   B.run = freeRun(B.v);
-  B.since = s.t - s.free.since;
+  B.since = s.t - freeSince(s.free);
   const thrown = !!ti && s.t >= ti.t - 1e-6 && !s.carrier;
   const since = thrown ? s.t - ti.t + lead : -1;
   B.t = since;
