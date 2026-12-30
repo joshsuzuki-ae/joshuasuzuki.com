@@ -416,17 +416,26 @@ const JOIN = 0.1; // how far past where its record stopped it may be carried on
 // shown live from outside keeps what its first playing from the snap
 // showed, so that every later look at those moments agrees. Only real
 // playback adds to that: a held tape (`tapeHeld`) dragged on adds nothing.
+// A live record begun after part of the play was seen from inside is left
+// out there too, so the tape keeps its own from the snap.
 export function createAvoid() {
   const men = new Map(), seen = new Map(), tapes = [];
   let of = null, mode = "";
   let laying = null; // the tape's own record being added to
   let cued = false; // opened held at the snap, to be kept once it plays
+  // The play first seen live from inside, and when. Told by that and not
+  // by the clock, so a slow first frame from outside still counts.
+  let inside = null, insideAt = 0;
   const recOf = (o) => tapes.find((r) => r.of === o);
   const reset = () => { men.clear(); seen.clear(); };
   function update(list, ctx, scale, wall, cut) {
     const s = ctx.state, live = !ctx.replay && !s.tape, lead = playLead(ctx), now = (s.t || 0) + lead;
     let dt = Math.min(0.1, animDt(ctx, wall) || 0);
     const how = s.tape ? "tape" : ctx.replay ? "replay" : "live";
+    if (live && s.offense) {
+      if (inside === s.offense && (s.phase === "presnap" || now < insideAt - 0.05)) inside = null;
+      if (ctx.eyes != null && !ctx.huddle && inside !== s.offense && s.phase !== "presnap" && s.phase !== "dead") { inside = s.offense; insideAt = now; }
+    }
     if (!s.qb || !s.offense || ctx.eyes != null || ctx.huddle) { reset(); of = null; laying = null; cued = false; return; }
     if (s.phase === "presnap") { reset(); of = s.offense; mode = how; laying = null; cued = false; return; }
     const dead = s.phase === "dead";
@@ -444,7 +453,7 @@ export function createAvoid() {
     const far = FAR * scale, show = (it, e) => place(it, ctx, e.nx * e.x, e.ny * e.x, e.nx * e.w, e.ny * e.w);
 
     let rec = s.tape ? recOf(s.offense) : null;
-    if (rec && rec.tail && rec.scale !== scale) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
+    if (rec && ((rec.tail && rec.scale !== scale) || (rec.late && ctx.keepsTape))) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
     if (held) {
       if (ctx.keepsTape && !rec && fresh && !dead && qb && now <= ONSET) cued = true;
     } else if (s.tape && ctx.keepsTape && !laying && !dead && qb) {
@@ -585,7 +594,7 @@ export function createAvoid() {
   function keep(s, t, scale) {
     let rec = recOf(s.offense);
     if (rec && (rec.tail || t < rec.end - 0.05 || rec.scale !== scale)) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
-    if (!rec) { tapes.unshift((rec = { of: s.offense, at: [], start: t, end: -1, idle: -1, whole: false, scale })); if (tapes.length > 3) tapes.pop(); }
+    if (!rec) { tapes.unshift((rec = { of: s.offense, at: [], start: t, end: -1, idle: -1, whole: false, scale, late: inside === s.offense })); if (tapes.length > 3) tapes.pop(); }
     if (t <= rec.end + 1e-6) return;
     note(rec, t);
   }
