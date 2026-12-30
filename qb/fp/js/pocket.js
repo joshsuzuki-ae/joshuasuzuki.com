@@ -3,6 +3,8 @@
 // he can do next. What each move does to the play is the engine's scramble
 // option; this file only decides when to ask and how fast time runs.
 
+import { freeOn, freeReady } from "../../js/sim/free-scramble.js";
+
 export const SLOW = 0.2; // how fast the game runs while he's choosing
 const CHOOSE_FOR = 2.6; // real seconds before the choice closes by itself
 
@@ -87,6 +89,7 @@ export function pocketMoves(s) {
 export function canManualMove(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble) return false;
   if (s.qbRunner) return true;
+  if (freeOn(s)) return freeReady(s);
   if (!s.drop) return true;
   if (s.drop.run) return false;
   if (s.drop.option) return !!s.optionKeep;

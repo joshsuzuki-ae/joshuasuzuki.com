@@ -60,7 +60,8 @@ export function throwError(ctx) {
   // Screens and dump-offs come off the drop; a deep throw needs his feet.
   if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
   if (ctx.platform === "resetting") sd += add("resetting feet", 0.22);
-  if (ctx.moving > 1.2) {
+  if (ctx.run) sd += add(ctx.run.label || "throwing on the run", ctx.run.sd || 0);
+  else if (ctx.moving > 1.2) {
     const across = Math.abs(angleDiff(ctx.moveAngle, ctx.throwAngle)) > Math.PI / 2 ? 1 : 0.35;
     sd += add(across === 1 ? "throwing across his body" : "throwing on the run", ctx.moving * 0.07 * across + 0.15);
   }
@@ -90,6 +91,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     eyeAngle: opts.eyeAngle,
     eyeLock: state.knobs.eyeLock,
     accuracyScale: state.knobs.accuracy,
+    run: opts.run || null,
   });
   if (state.weather && state.weather.kind === "rain") {
     err.sd += 0.12;
@@ -100,7 +102,7 @@ export function launch(state, aim, typeKey, opts, rng) {
   const ux = cos(throwAngle);
   const uy = sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
-  const armScale = (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
+  const armScale = opts.run && opts.run.arm ? Math.min(opts.run.arm, opts.hit ? 0.88 : 1) * state.knobs.arm : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
   let arc = solveArc(from, target, typeKey, armScale, releaseZ);

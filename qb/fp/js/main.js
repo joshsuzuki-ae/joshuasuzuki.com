@@ -2080,8 +2080,9 @@ function syncWasdMove(s) {
       closeChoice(app.pocket);
       refreshAll();
     }
-    if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y) {
-      command(s, { type: "move", x: v.x, y: v.y, manual: true });
+    if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y || app.wasdLastPace !== v.pace) {
+      command(s, v.pace === undefined ? { type: "move", x: v.x, y: v.y, manual: true } : { type: "move", x: v.x, y: v.y, manual: true, pace: v.pace });
+      app.wasdLastPace = v.pace;
       app.ease = null; // on his own feet now: the opening turn lets go
       app.wasdSent = true;
       app.wasdLastX = v.x;

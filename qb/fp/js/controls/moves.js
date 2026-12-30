@@ -64,7 +64,9 @@ export function turnMove(v, yaw) {
   const a = Math.round(yaw / 0.05) * 0.05;
   const c = cos(a);
   const n = sin(a);
-  return { x: v.x * c - v.y * n, y: v.x * n + v.y * c };
+  const out = { x: v.x * c - v.y * n, y: v.x * n + v.y * c };
+  if (v.pace !== undefined) out.pace = v.pace;
+  return out;
 }
 
 // Why a key at the line did nothing, or "".

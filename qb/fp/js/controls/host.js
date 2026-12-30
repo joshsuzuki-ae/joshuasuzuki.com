@@ -31,7 +31,8 @@ const MAKERS = { access, gamepad, trackpad, keyboard, touch, footing };
 //   mike(s, x, y, men, id)   the defender a right-click points
 //   rightClick(ev, where)    a right-click in play ("tag" or "field"): true took it
 //   miss(x, y)               a click in play that threw to nobody
-//   move(v, s, from)         the movement vector; `from` "keys" or "stick"
+//   move(v, s, from)         the movement vector { x, y, pace? }; `from`
+//                            "keys", "stick" or "drive"
 //   release()                every held input is let go
 //   note(kind, detail)       "throw" { id, type } or "move" { move } was taken
 //   copy(c, o)               the guide's words, changed or not
@@ -146,8 +147,9 @@ export function attachControls(page, makers = MAKERS) {
       input.turn(dYaw, dPitch);
     },
     // A movement vector from another device, used while no key or thumb moves him.
-    drive(x = 0, y = 0) {
-      input.st.drive = x || y ? { x, y } : null;
+    // `pace` (0..1, 1 when left out) is how hard he is pushed.
+    drive(x = 0, y = 0, pace) {
+      input.st.drive = x || y ? (pace === undefined ? { x, y } : { x, y, pace }) : null;
     },
     cycle: (way = 1) => (page.live(app.state) && page.canPass(app.state) && !app.state.throwQueue && app.pocket.mode !== "choose" ? input.cycle(app.state, way, page.aspect()) : null),
     cue(name) {
