@@ -1,3 +1,5 @@
+import { bodyOf } from "../anim/pairs/replay.js";
+
 // Where recorded contact lays the men brought down in a finished play,
 // for createReplay(). Ends the recording of that play, so ask only on
 // the way into a replay. Returns null when nobody was brought down.
@@ -39,3 +41,44 @@ export function recordedFall(core, s, scale) {
   return { hz, still, ids: [...paths.keys()], at: (id, t) => { const at = paths.get(id); return at ? at[Math.min(n, Math.max(0, Math.round(t * hz)))] : null; } };
 }
 
+
+// The same reading taken straight off the recording, leaving whatever the
+// contact slot is showing alone. `shown` is the frame the players were
+// last animated for. A fall the recording stops short of `need` seconds
+// is carried through only once that frame is a replay of this play, with
+// `place(run)` putting the players where the whistle found them; until
+// then, and when the whistle was never shown live, the answer is null.
+export function readFall(core, s, shown, { need = 1.6, place = (run) => run() } = {}) {
+  const slot = core && core.contact, rec = slot && slot.recording;
+  if (!rec || typeof rec.at !== "function" || s.phase !== "dead") return null;
+  if (!shown || !shown.play || shown.play.offense !== s.offense) return null;
+  if (rec.deadAt === null || rec.deadAt === undefined || Math.abs(rec.deadAt - s.t) > 0.1) return null;
+  try {
+    if (rec.end < s.t + need) {
+      if (!shown.ctx || !shown.ctx.replay) return null;
+      place(() => slot.update({ state: s, live: s, dt: 0, scale: rec.scale || 1, cut: true, replay: true, deadFor: 0.02, get: () => null }));
+    }
+    const hz = 15, n = Math.ceil(need * hz), paths = new Map();
+    for (let i = 0; i <= n; i++) {
+      for (const [id, e] of rec.at(s.t + Math.max(0.02, i / hz))) {
+        if (!e.pose || (e.kind !== "tackle" && e.kind !== "sack") || !s.byId[id]) continue;
+        const b = bodyOf(e.pose);
+        let at = paths.get(id);
+        const row = { x: b.x, y: b.y, down: b.down, pts: [b.head, b.pelvis, ...b.feet].map((p) => [p[0], p[1], p[2]]) };
+        if (!at) paths.set(id, (at = Array.from({ length: i }, () => row)));
+        while (at.length <= i) at.push(row);
+      }
+    }
+    if (!paths.size) return null;
+    let still = 0;
+    for (const at of paths.values()) {
+      while (at.length <= n) at.push(at[at.length - 1]);
+      const end = at[n].pts;
+      at.forEach((r, i) => { if (r.pts.some((p, j) => Math.hypot(p[0] - end[j][0], p[1] - end[j][1], p[2] - end[j][2]) > 0.25)) still = Math.max(still, (i + 1) / hz); });
+    }
+    return { hz, still, ids: [...paths.keys()], at: (id, t) => { const at = paths.get(id); return at ? at[Math.min(n, Math.max(0, Math.round(t * hz)))] : null; } };
+  } catch (err) {
+    console.warn("[gfx] could not read the recorded fall:", err);
+    return null;
+  }
+}
