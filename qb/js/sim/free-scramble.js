@@ -18,6 +18,10 @@
 //   carry    { vx, vy, speed }: the pace his feet still carry, which fades
 //            after he lets go, for the cost of a throw on the run
 //   broke    when he left his designed drop for his own feet, or null
+//   abandoned  { t, short }: he gave up his designed drop before it was
+//            done. `t` is when he broke out of it and `short` how many
+//            yards short of the drop's depth he was then (0 or more). Null
+//            while he takes the drop and when he finished it
 //   ride     while a step only shifts the drop he is still taking, or null:
 //            `g` the drop as designed, `ox, oy` and `vx, vy` the step over it
 //   home     { x, y }: where the drop alone would have him. How far his own
@@ -172,6 +176,7 @@ export function startFree(state) {
     carry: { vx: 0, vy: 0, speed: 0 },
     go: null,
     broke: state.qbSet && !(boot && rolling(state)) ? state.t : null,
+    abandoned: null,
     ride: null,
     home: { x: qb.x, y: qb.y },
     own: { vx: 0, vy: 0 },
@@ -371,6 +376,7 @@ export function freeBreak(state, mv, dt) {
       qb.vy = uy * own;
     }
   }
+  if (!state.qbSet && !f.abandoned) f.abandoned = { t: state.t, short: Math.max(0, qb.y - spot.y) };
   f.home.x = qb.x;
   f.home.y = qb.y;
   f.ride = null;
