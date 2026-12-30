@@ -1,7 +1,7 @@
 // Keeps the score bug and the play clock steady: their parts are changed
 // in place, and the bug is fitted to the room the top bar leaves it.
 import { boardColors } from "../../../js/gameday/scoreboard.js";
-import { newsOf } from "./content.js";
+import { outcomeOf } from "./news.js";
 
 const kindOf = (n) => (n.nodeType === 3 ? "#text" : `${n.nodeName}.${(n.getAttribute("class") || "").split(" ")[0]}`);
 
@@ -49,6 +49,9 @@ function tint(el, primary, secondary) {
   el.style.setProperty("--sb-edge", c.trim);
 }
 
+// The play clock's cells to show, given those main.js offers.
+export const clockParts = (parts, app) => parts;
+
 // Marks the cells the stylesheet holds to a steady width, gives each team
 // its colors and says how a drive ended.
 export function dress(parts, game, theme = null) {
@@ -58,8 +61,9 @@ export function dress(parts, game, theme = null) {
     if (cls.includes("clock-live")) p.setAttribute("data-sb", ser && ser.clock > 599 ? "clock-long" : "clock");
     else if (cls === "dd") {
       p.setAttribute("data-sb", "down");
-      const [news, tone] = ser ? newsOf(game, ser) : ["", ""];
-      if (news && !game.pendingTwoPt) p.setAttribute("data-tone", tone || "over");
+      const o = ser ? outcomeOf(game, ser) : null;
+      if (o && o.short) p.textContent = o.short;
+      if (o && o.kind !== "try") p.setAttribute("data-tone", o.tone || "over");
     } else if (!cls) p.setAttribute("data-sb", "spot");
     else if (cls.includes("sit-team")) tint(p, p.style.getPropertyValue("--tc"), p.style.getPropertyValue("--ts"));
     else if (cls === "snap-num" && theme) {
@@ -112,18 +116,18 @@ export function liftScore(cell) {
 }
 
 // What, changing, must reach the score bug in the same frame.
-export function createWatch() {
+export function createWatch(more = () => []) {
   let was = [];
   const now = (app) => {
     const s = app.state, g = app.game, ser = g && g.sitGame ? g.sitGame.series : null;
-    return [s, s && s.phase === "presnap", app.lastEntry, app.sideline, app.sitSnap, ser, ser && ser.over, ser && ser.us, ser && ser.them, ser && ser.down, ser && ser.timeouts];
+    return [s, s && s.phase === "presnap", app.lastEntry, app.sideline, app.sitSnap, ser, ser && ser.over, ser && ser.us, ser && ser.them, ser && ser.down, ser && ser.timeouts, ...more(app)];
   };
   return {
     seen(app) { was = now(app); },
     stale(app) {
       if (!app.state) return false;
       const n = now(app);
-      return n.some((v, i) => v !== was[i]);
+      return n.length !== was.length || n.some((v, i) => v !== was[i]);
     },
   };
 }

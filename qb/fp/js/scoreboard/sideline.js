@@ -63,5 +63,7 @@ export function createSidelinePlacer({ stage, banner, card }) {
     stage.style.setProperty("--sb-top", `${top}px`);
     stage.style.setProperty("--sb-card", `${((top + bh + (bh ? gap : 0)) / z).toFixed(1)}px`);
   }
-  return { place, clear };
+  // Called on each refresh while a sideline view is up, also under a replay.
+  function shown(app) {}
+  return { place, clear, shown };
 }
