@@ -87,6 +87,17 @@ test("a back hidden for a while comes back as he did", () => {
   }
 });
 
+test("between a kept step that showed a back and one that hid him, he is as shown", () => {
+  const from = seen.findIndex((b) => Math.abs(b[0]) > 0.3), at = rig();
+  const want = through((x) => at(x, { hide: x >= from && x < from + 4 }));
+  assert.ok(gap(want[from - 1], want[from + 4]) > 0.2, "he comes back elsewhere");
+  // `x` is the shown step, `to` the hidden one beside it.
+  for (const [x, to] of [[from - 1, from], [from + 4, from + 3]]) for (const k of [0.25, 0.5, 0.75]) {
+    const b = at(x + (to - x) * k, { held: true, cut: true });
+    assert.ok(gap(b, want[x]) < 1e-9, `${k} of the way from ${x} to ${to}: ${b[0]} for ${want[x][0]}`);
+  }
+});
+
 test("a step never played, QB1's tape and live play bend as before", () => {
   const run = (at, path, o) => path.map((x) => at(x, o));
   const unseen = [X, X + 1, X + 2, X - 30, X - 29, X + 20, X + 21];

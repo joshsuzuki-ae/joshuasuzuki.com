@@ -18,10 +18,16 @@ export function rememberLanes(lanes) {
       const tick = C.take(play.offense);
       C.off[0] = mix(a.off[0], b.off[0], k); C.off[1] = mix(a.off[1], b.off[1], k);
       const near = k < 0.5 ? a : b, far = near === a ? b : a, w = near === a ? k : 1 - k;
-      for (const [id, L] of near.lanes) {
+      for (const [id, N] of near.lanes) {
+        const f = w > 0 ? far.lanes.find((r) => r[0] === id) : null;
+        // Between a frame that showed him and one that hid him there is
+        // nothing to blend: a hidden man's offset is stale. Shown now, he
+        // is as the frame that showed him had him.
+        const edge = !!f && f[1].gone !== N.gone && list.some((it) => it.p.id === id && !it.fixed);
+        const L = edge && N.gone ? f[1] : N;
         const o = { nx: L.nx, off: L.off, v: L.v, turn: L.turn, took: L.took, tick: L.gone ? tick - 2 : tick };
-        if (w > 0) {
-          const f = far.lanes.find((r) => r[0] === id), F = f && f[1].nx === L.nx ? f[1] : NONE;
+        if (w > 0 && !edge) {
+          const F = f && f[1].nx === L.nx ? f[1] : NONE;
           o.off = mix(L.off, F.off, w); o.v = mix(L.v, F.v, w); o.turn = mix(L.turn, F.turn, w);
         }
         C.lanes.set(id, o);
