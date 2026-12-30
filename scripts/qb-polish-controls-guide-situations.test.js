@@ -190,6 +190,24 @@ test("tips wait behind the breakdown and give way to another pack's tip", () => 
   assert.deepEqual(q.log, ["1:other:x"]);
 });
 
+test("a result that had a tip gets no second one", () => {
+  let ready = false;
+  const other = { create: () => ({ offer: (o) => (ready && o.phase === "post" ? { id: "x", copy: { mode: "note", title: "Hi" }, hold: 2, free: true } : null) }) };
+  for (const wave of [false, true]) {
+    ready = false;
+    const r = rig("sb58-chiefs-regulation-tying-fg", { packs: { other } });
+    assert.equal(r.play(), "clock");
+    ready = true;
+    if (wave) r.tips.dismiss();
+    r.wait(14);
+    assert.deepEqual(r.log, ["1:clock"]);
+    r.next();
+    r.play("incomplete", 0);
+    r.wait(14);
+    assert.ok(r.log.includes("2:other:x"), r.log.join());
+  }
+});
+
 test("a forced tip shows alone, and nothing shows outside Situations", () => {
   const r = rig("sb58-chiefs-regulation-tying-fg", { force: "pace" });
   assert.equal(r.play(), "pace");
