@@ -2,11 +2,11 @@
 // live clock, what the stadium's screens show, and the sideline view's layout.
 import { createLiveClock } from "./clock.js";
 import { createBoardFeed, saidBoard } from "./content.js";
-import { patch, dress, showPlayClock, createWatch, createFitter } from "./hud.js";
+import { patch, dress, splitClock, createScoreWatch, liftScore, showPlayClock, createWatch, createFitter } from "./hud.js";
 import { createSidelinePlacer } from "./sideline.js";
 
 export function createScoreboard({ app, stage, bar, bug, clock, banner, card, refit, tick }) {
-  const live = createLiveClock(), feed = createBoardFeed(), watch = createWatch();
+  const live = createLiveClock(), feed = createBoardFeed(), watch = createWatch(), scored = createScoreWatch();
   const fit = createFitter({ bar, bug, clock });
   const placer = createSidelinePlacer({ stage, banner, card });
   const sit = () => !!(app.game && app.game.mode === "situation");
@@ -16,21 +16,23 @@ export function createScoreboard({ app, stage, bar, bug, clock, banner, card, re
   const sync = (e) => {
     const ser = app.game && app.game.sitGame && app.game.sitGame.series;
     const sec = ser ? Math.ceil((e === null ? ser.clock : Math.max(0, ser.clock - e)) - 1e-9) : null;
-    if (sec !== ticked) { ticked = sec; if (tick) tick(); }
+    if (sec !== ticked) { ticked = sec; if (tick) { tick(); splitClock(bug.querySelector("[data-sit-clock]")); } }
   };
   const again = () => { fit(true); if (refit) refit(); };
   if (typeof window !== "undefined") {
     window.addEventListener("resize", () => requestAnimationFrame(again));
     // The figures' own face, asked for before the first snap needs it.
-    if (document.fonts && document.fonts.load) Promise.all([700, 800].map((w) => document.fonts.load(`${w} 16px "Scoreboard Figures"`, "0"))).then(again, () => {});
+    if (document.fonts && document.fonts.load) Promise.all([...[700, 800].map((w) => document.fonts.load(`${w} 16px "Scoreboard Figures"`, "0")), document.fonts.load('600 16px "Barlow"')]).then(again, () => {});
   }
   return {
     elapsed,
     // Puts `parts` in the score bug. `settle` brings them up to date first.
     show(parts, settle) {
-      dress(parts, app.game);
+      dress(parts, app.game, app.theme);
       if (settle) settle({ querySelector: (q) => parts.find((p) => p.matches(q)) || null });
+      splitClock(parts.find((p) => p.hasAttribute("data-sit-clock")));
       patch(bug, parts);
+      for (const i of scored(app.game)) liftScore(bug.children[i]);
       watch.seen(app);
       if (!app.sideline) placer.clear();
     },
@@ -39,6 +41,7 @@ export function createScoreboard({ app, stage, bar, bug, clock, banner, card, re
       patch(clock, parts);
     },
     tickClock() {
+      if (sit()) splitClock(bug.querySelector("[data-sit-clock]"));
       const el = clock.querySelector("[data-playclock]");
       if (el && app.state.phase === "presnap") showPlayClock(el, app.state, sit());
     },
