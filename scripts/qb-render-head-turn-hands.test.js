@@ -4,9 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DT, loadTree, makeSnap, run, measure, parity, reachSide, swing, spin } from "./qb-head-turn-hands.js";
-import { createTrack, createOffer, meshSpot, aimOffer, keepOffer, cutTrack, sizeOffer, TOKEN } from "../qb/gfx/anim/turn/track.js";
+import { createTrack, createOffer, meshSpot, aimOffer, keepOffer, cutTrack, sizeOffer, passedBack, TOKEN } from "../qb/gfx/anim/turn/track.js";
 import { turningSettle, createTurnAim, createRound, roundAngle, roundSnap, roundPath, clearOfEye } from "../qb/gfx/football/snap-turn.js";
-import { createAim, createSettle } from "../qb/gfx/football/handling.js";
+import { createAim, createSettle, eyesSnapPoint } from "../qb/gfx/football/handling.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
 
 const BOOT = "2027-01-02:shanahan", OTHER = "2027-01-11:johnson", DEEP = "2026-12-30:shanahan", GUN = "gunTrey/paShot", GUN2 = "gunTrey/paShot/-1";
@@ -122,6 +122,37 @@ test("the reach is smaller when the back will not arrive in time", () => {
     const on = reachSide(r, F.go + F.reach, F.back + 0.05), far = on.across * on.told;
     assert.ok(far > 0.2 && far < 0.5, `${name}: ${far}`);
   }
+});
+
+test("a gun snap comes evenly into the hands on a small turn", () => {
+  const E = [0, 0, 1.7], from = [0, 5, 0.2], chest = [0, 0.5, 1.34], d = 0.5, to = [-Math.sin(d) * 0.7, Math.cos(d) * 0.7, 1.3];
+  const path = (q, k) => eyesSnapPoint(from, chest, q, k, 0.3);
+  const off = (p) => Math.atan2(-p[0], p[1]);
+  assert.ok(off(roundSnap(E, d, to, 0.5, path)) > 0.6 * d, "bent toward the hands by half way");
+  assert.ok(dist(roundSnap(E, d, to, 0, path), from) < 1e-9 && dist(roundSnap(E, d, to, 1, path), to) < 1e-9);
+  assert.deepEqual(roundSnap(E, 0.2, to, 0.5, path, 0), path(to, 0.5));
+  for (const name of [GUN, GUN2]) {
+    const F = run(M, name, { curve: "own", until: 0.4 }).frames.filter((q) => q.v && q.hands.length && q.t < 0.35);
+    const x = F.map((q) => q.v[0] - (q.hands[0][0] + q.hands[1][0]) / 2);
+    assert.ok(F.some((q) => q.turn && Math.abs(q.turn.yaw) > 0.3), name);
+    assert.ok(Math.max(...x.map(Math.abs)) < 0.2, `${name}: ${Math.max(...x.map(Math.abs))}`);
+    for (let i = 1; i < x.length; i++) assert.ok(Math.abs(x[i] - x[i - 1]) < 0.07, `${name}: jumps at ${F[i].t}`);
+  }
+});
+
+test("on a boot's spin the ball comes back once the head has passed the back", () => {
+  const rb = { id: "b", x: 1, y: -2 }, qb = { id: "q", x: 0, y: 0 }, s = { qb, byRole: { rb } };
+  const T = { kind: "boot", way: -1, side: -1, d: -2.8, cut: "" }, at = Math.atan2(-2, 1);
+  assert.equal(passedBack(createOffer(), T, s, [], 0, 0, at + 0.2), false);
+  assert.equal(passedBack(createOffer(), T, s, [], 0, 0, at - 0.6), true);
+  assert.equal(passedBack(createOffer(), { ...T, kind: "deep" }, s, [], 0, 0, at - 0.6), false);
+  assert.equal(passedBack(createOffer(), { ...T, d: -0.8 }, s, [], 0, 0, at - 0.6), false, "a part turn");
+  const r = run(M, BOOT, { curve: "own", until: 1.6 });
+  clean(r, "own spin");
+  const x = (t) => r.frames.find((q) => q.t >= t).v[0];
+  assert.ok(x(0.8) < -0.3, `offered: ${x(0.8)}`);
+  assert.ok(x(1.0) > 0, `back in: ${x(1.0)}`);
+  clean(run(M, BOOT, { curve: "own", act: { kind: "throw", at: 0.95 }, until: 1.6 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
 });
 
 test("early throws and scrambles draw the fake in cleanly", () => {

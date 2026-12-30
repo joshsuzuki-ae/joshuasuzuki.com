@@ -163,3 +163,14 @@ export function trailOf(O, T, dt, most = 0.035) {
   O.lean += (most * Math.tanh(-T.speed / 9) - O.lean) * damp(0.07, dt);
   return O.lean;
 }
+
+// On a boot's full spin, whether the head has gone on past the back.
+// Only a full spin gets this far round on a boot. Call it once a frame;
+// `face` is the way the head looks from (x, y).
+export function passedBack(O, T, s, list, x, y, face) {
+  O.spun = (O.spun || 0) + T.d;
+  if (T.kind !== "boot" || T.cut || O.spun * T.way < 2.2) return false;
+  const rb = backOf(s), b = rb && ((list && list.find((o) => o.p && o.p.id === rb.id)) || rb);
+  const [dx, dy] = b ? [b.x - x, b.y - y] : meshSpot(T, s, list, x, y);
+  return T.way * wrap(face - Math.atan2(dy, dx)) > 0.4;
+}

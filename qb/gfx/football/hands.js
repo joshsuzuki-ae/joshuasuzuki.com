@@ -40,7 +40,7 @@ export function createHands() {
       const chest = own ? along([anchor[0], anchor[1], Math.max(1.2, view.at[2] - 0.36)], unit([snap.from[0] - anchor[0], snap.from[1] - anchor[1], 0], [0, 1, 0]), 0.5) : null;
       let at = own ? eyesSnapPoint(snap.from, chest, to, k, T, GRAVITY) : snapPoint(snap.from, to, k, T, false, GRAVITY);
       const round = own && turned.on ? roundAngle((snap.round ||= createRound()), view.at, chest, to, c.f.headTurn ? c.f.headTurn.yaw : 0) : 0;
-      const bent = (u) => roundSnap(view.at, round, to, u, (q, w) => eyesSnapPoint(snap.from, chest, q, w, T, GRAVITY));
+      const bent = (u) => roundSnap(view.at, round, to, u, (q, w) => eyesSnapPoint(snap.from, chest, q, w, T, GRAVITY), c.f.headTurn ? c.f.headTurn.yaw : 0);
       if (round) at = bent(k);
       const vel = snapVel(snap.from, chest || to, k, T, false);
       // The end that was behind leads it back.

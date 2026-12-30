@@ -32,16 +32,22 @@ function createTurn() {
 // closes a gap into the quarterback's hands in the frame they turn with.
 export function turningSettle(inner = createSettle()) {
   const T = createTurn();
-  let held = false, mine = false;
+  let held = false, mine = false, was = 0, since = 0, E = null;
   const into = (o) => ({ ...o, at: spin(o.at, -T.yaw), pose: spinPose(o.pose, -T.yaw) });
   return {
     get active() { return inner.active; },
     cancel() { inner.cancel(); held = false; },
     // `c` as in stage.js; `stage` what is drawn now.
-    see(c, stage) { T.see(c); mine = T.on && c.inEyes && !!c.qb && c.who === c.qb.id && stage.startsWith("hold"); },
+    see(c, stage) {
+      T.see(c); mine = T.on && c.inEyes && !!c.qb && c.who === c.qb.id && stage.startsWith("hold");
+      since = mine && c.last && c.last.stage === "snap" && c.view ? wrap(T.yaw - was) : 0;
+      was = T.yaw; E = since ? c.view.at : null;
+    },
     start(time, from, to, o = {}) {
       held = mine;
       if (!held) return inner.start(time, from, to, o);
+      // A snap's last place is a frame old: bring it round with the head.
+      if (since) { from = { ...from, at: aboutEye(E, from.at, since), pose: spinPose(from.pose, since) }; since = 0; }
       inner.start(time, into(from), into(to), o.vel ? { ...o, vel: spin(o.vel, -T.yaw) } : o);
     },
     apply(time, to) {
@@ -113,13 +119,16 @@ export function aboutEye(E, p, d) {
 
 // A long snap into hands turned `d` off the line it comes on. `path(to, k)`
 // is the usual flight. It flies at the chest and swings round to the
-// hands over the last stretch.
-export function roundSnap(E, d, to, k, path) {
-  const w = roundShare(d);
-  if (w <= 0) return path(to, k);
+// hands over the last stretch. On a small turn, as much of `d` as the
+// head's own turn (`yaw`) accounts for is bent in from the start, so the
+// ball comes across the picture evenly.
+export function roundSnap(E, d, to, k, path, yaw = d) {
+  const w = roundShare(d), v = clamp(k), a = clamp(yaw, Math.min(0, d), Math.max(0, d));
+  const soon = () => (a ? aboutEye(E, path(aboutEye(E, to, -a), k), a * v * (2 - v)) : path(to, k));
+  if (w <= 0) return soon();
   const u = clamp((k - 0.5) / 0.5), e = u * u * (3 - 2 * u) * 0.6 + u * 0.4;
   const p = aboutEye(E, path(aboutEye(E, to, -d), k), d * e);
-  return w >= 1 ? p : mix(path(to, k), p, w);
+  return w >= 1 ? p : mix(soon(), p, w);
 }
 
 // From `a` to `b` round the eye, `u` of the way, never through it.

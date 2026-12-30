@@ -1,11 +1,11 @@
 // The under-center fake while the quarterback turns his head for it
 // (anim/turn/track.js). The hands come round with the head and hold the
 // ball out wherever the back is in the picture: straight ahead when he
-// looks at him, off to the side he passes on. Cut short, the fake is
-// drawn back in at once.
+// looks at him, off to the side he passes on. Once a spin has carried
+// the head past him, or the fake is cut short, it is drawn back in.
 import { clamp, lerp, smooth, wrap } from "../locomotion/math.js";
 import { mix } from "../vec.js";
-import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf } from "../turn/track.js";
+import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf, passedBack } from "../turn/track.js";
 import { createRound, roundAngle, roundPath } from "../../football/snap-turn.js";
 import { inView, fromView } from "../../football/snap-eyes.js";
 import { BELLY, GATHER, OFFER, key } from "./keys.js";
@@ -28,7 +28,7 @@ export function planOf(F, hit) {
 
 export function createTurnedFake(F, hit, pull) {
   const track = createTrack(), O = createOffer(), R = createRound();
-  let T = null, P = null, come = 0, keep = 1, trail = 0, clock = 0;
+  let T = null, P = null, come = 0, keep = 1, trail = 0, clock = 0, past = -1, left = 1;
   return {
     get on() { return !!T; },
     // Once a frame, before the hands follow the view. `S` is the
@@ -41,16 +41,19 @@ export function createTurnedFake(F, hit, pull) {
       if (S.seen) S.face += T.d;
       const why = broken(s, f.windup, free);
       if (why) cutTrack(T, why);
+      // Spinning on past the back, the ball comes straight back in.
+      if (past < 0 && passedBack(O, T, s, d.list, at[0], at[1], yaw) && S.el > P.go + P.reach * 0.7 && S.el < P.back) past = S.el;
+      if (past >= 0) left = 1 - smooth(past, past + 0.26, S.el);
       // Once the real hands are taking over, their blend carries it home.
       keep = keepOffer(O, T, dt, S.hurried && S.back >= 0 ? 0.6 : 0.22);
-      if (!O.set || (!T.cut && S.el < P.home)) { aimOffer(O, T, s, d.list, at[0], at[1], yaw, dt); sizeOffer(O, P, s, S.el, dt); }
+      if (!O.set || (!T.cut && left > 0 && S.el < P.home)) { aimOffer(O, T, s, d.list, at[0], at[1], yaw, dt); sizeOffer(O, P, s, S.el, dt); }
       trail = trailOf(O, T, dt, 0.03);
       clock = T.cut ? T.cutAt : S.el;
     },
     // How far the hands lean toward the center, unturned.
     lean(s, at, face) { return wrap(Math.atan2(s.los - at[1], s.ballX - at[0]) - (face - (T ? T.yaw : 0))); },
     // Whether the fake is over and the real hands may take the ball.
-    ready(el) { return el >= P.home - 0.06 || (T.cut && keep <= 0.2); },
+    ready(el) { return el >= P.home - 0.06 || Math.min(keep, left) <= 0.2; },
     // The hold at `el`. `kit` is what hands.js builds holds with.
     hold(V, el, meet, first, kit) {
       const { f, size, spot, hold, blend, spline, v0 } = kit;
@@ -67,8 +70,9 @@ export function createTurnedFake(F, hit, pull) {
       // Cut short, it comes straight back from where it was.
       const t = T.cut ? Math.max(Math.min(el, clock), Math.min(el, seatAt)) : el;
       let c = spline(K, t, v0), offer = offerAt(P, t) * much, up = smooth(P.home - 0.08, P.up, t);
-      if (T.cut && keep < 1) {
-        c = mix(GATHER.at, c, keep); offer *= keep; up = lerp(1, up, keep);
+      const k = Math.min(keep, left);
+      if (k < 1) {
+        c = mix(GATHER.at, c, k); offer *= k; up = lerp(1, up, k);
       }
       c = spot(V, [c[0] - trail / 0.65, c[1], c[2]]);
       let h = blend(first, hold(V, BELLY, c), smooth(hit, seatAt + 0.06, el));
