@@ -54,7 +54,7 @@ export function tapeCaption(beat, s, entry, eyes = null) {
     const r = resultOf(s, entry);
     text = isThrow(s, r) && r.kind === "complete" ? reasonWords(reasonOf(s, entry)) : shorten(text);
     // What running in a clean pocket cost stays in the caption.
-    const ran = isThrow(s, r) && /^(.*?)\. (Ran in a clean pocket[^.]*\.\d\)\.)/.exec(reasonOf(s, entry).full);
+    const ran = isThrow(s, r) && /^(.*?)\. (Ran (?:in a clean pocket|before the rush came)[^.]*\.\d\)\.)/.exec(reasonOf(s, entry).full);
     if (ran) text = `${ran[1].split(": ")[0]}. ${ran[2]}`;
     // A bare "Dropped." or "Broken up." says less than the reason does.
     if (!text || /^(?:Dropped|Broken up|Tipped|Contested|Off target|Incomplete)\.$/.test(text)) {
