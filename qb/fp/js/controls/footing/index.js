@@ -3,16 +3,17 @@
 import { createCue, LINE_AHEAD } from "./line.js";
 
 // What the words keep clear of along the bottom.
-const UNDER = "[data-actions] button, [data-bottom] button, .fp-pad-legend, [data-choice] > *, .fp-stick-base";
+const GUIDE = ".fp-guide";
+const UNDER = `[data-actions] button, [data-bottom] button, .fp-pad-legend, [data-choice] > *, .fp-stick-base, ${GUIDE}`;
 const GAP = 10;
 const EDGE = 14;
 
 // How far above the bottom edge the words sit so that nothing in `rects`
 // lies under them. All in the stage's pixels.
-export function liftOver(rects, w, h, half = 60) {
+export function liftOver(rects, w, h, half = 60, tall = 24) {
   let lift = EDGE;
   const low = rects.filter((r) => r.width > 0 && r.height > 0 && r.right > w / 2 - half && r.left < w / 2 + half && r.top > h / 2).sort((a, b) => b.top - a.top);
-  for (const r of low) if (h - r.bottom < lift + 24) lift = Math.max(lift, h - r.top + GAP);
+  for (const r of low) if (h - r.bottom < lift + tall) lift = Math.max(lift, h - r.top + GAP);
   return Math.round(lift);
 }
 
@@ -25,6 +26,7 @@ export function create(host) {
   let words = null;
   let drawn = 0;
   let age = 0;
+  let guideAt = "";
 
   function build() {
     el = doc.createElement("div");
@@ -38,15 +40,27 @@ export function create(host) {
     stage.append(el);
   }
 
-  function place() {
+  // Where the tutorial's card is: it comes and moves while the cue is up.
+  function guideNow() {
+    const g = stage.querySelector(GUIDE);
+    if (!g || g.hidden) return "";
+    const r = g.getBoundingClientRect();
+    return `${r.left} ${r.top} ${r.right} ${r.bottom}`;
+  }
+
+  function place(now) {
     age = 0;
+    guideAt = now;
     const o = stage.getBoundingClientRect();
     const rects = [];
     for (const e of stage.querySelectorAll(UNDER)) {
       const r = e.getBoundingClientRect();
       rects.push({ left: r.left - o.left, right: r.right - o.left, top: r.top - o.top, bottom: r.bottom - o.top, width: r.width, height: r.height });
     }
-    words.style.bottom = `${liftOver(rects, o.width, o.height)}px`;
+    // (Measured, as the words grow on a tall screen.)
+    const half = words.offsetWidth ? words.offsetWidth / 2 + 4 : 60;
+    const tall = words.offsetHeight ? words.offsetHeight + 2 : 24;
+    words.style.bottom = `${liftOver(rects, o.width, o.height, half, tall)}px`;
   }
 
   return {
@@ -56,12 +70,16 @@ export function create(host) {
       if (!on && !drawn) return;
       const k = on ? cue.step(s, dt) : (cue.clear(), 0);
       const shown = Math.round(k * 50) / 50;
-      if (shown && (!drawn || ++age > 10)) {
-        if (!el) build();
-        place();
+      if (shown) {
+        const now = guideNow();
+        if (!drawn || now !== guideAt || ++age > 10) {
+          if (!el) build();
+          el.hidden = false;
+          place(now);
+        }
       }
       if (shown === drawn) return;
-      if (!shown !== !drawn) el.hidden = !shown;
+      if (!shown) el.hidden = true;
       drawn = shown;
       el.style.opacity = String(shown);
     },

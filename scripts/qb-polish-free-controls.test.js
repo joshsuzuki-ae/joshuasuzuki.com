@@ -700,4 +700,7 @@ test("the line: a quiet cue as he closes on it", async () => {
   const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
   assert.equal(liftOver([box(1100, 660, 160, 40)], 1280, 720), 14);
   assert.equal(liftOver([box(150, 780, 160, 44)], 390, 844), 74, "over the buttons under it");
+  assert.equal(liftOver([box(330, 574, 323, 52)], 1366, 650), 86, "over a tutorial card that reaches under it");
+  assert.equal(liftOver([box(76, 564, 238, 48)], 390, 844), 14, "a card well above leaves it be");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/footing/index.js"), "utf8"), /GUIDE = "\.fp-guide";\s*const UNDER = `[^`]*\$\{GUIDE\}`/);
 });
