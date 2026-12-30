@@ -150,6 +150,84 @@ body.fp .fp-stage .pc-tag.cut {
   color: var(--hud-bad);
 }
 
+/* A head too full for one line: the tags go under the name, inside the head
+   or, when even that is too narrow, on a row of their own. */
+body.fp .fp-stage .pc .pc-title:is(.pc-stack, .pc-alone) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+body.fp.touch .fp-stage .pc .pc-title.pc-stack {
+  gap: 3px;
+}
+
+body.fp .fp-stage .pc .pc-title:is(.pc-stack, .pc-alone) b {
+  flex: none;
+  max-width: 100%;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+body.fp .fp-stage .pc .pc-title.pc-alone b {
+  line-height: 1.1;
+}
+
+body.fp .fp-stage .pc .pc-title.pc-alone.wrap b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1;
+  white-space: normal;
+}
+
+body.fp .fp-stage .pc-tags {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .pc-tags .pc-tag {
+  padding: 1px 4px;
+  letter-spacing: 0.04em;
+}
+
+body.fp.touch .fp-stage .pc-stack .pc-tag {
+  padding-block: 2px;
+}
+
+body.fp .fp-stage .pc-tags.tight {
+  gap: 3px;
+}
+
+body.fp .fp-stage .pc-tags.tight .pc-tag {
+  padding-inline: 3px;
+  letter-spacing: 0.01em;
+}
+
+body.fp .fp-stage .pc .pc-tags.pc-lead {
+  align-items: center;
+  max-width: 100%;
+}
+
+body.fp .fp-stage .pc .pc-lead b {
+  margin-right: 2px;
+}
+
+body.fp .fp-stage .pc .pc-lead.tight b {
+  margin-right: 3px;
+}
+
+body.fp .fp-stage .pc .pc-strip {
+  box-sizing: border-box;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 3px;
+  padding: 0 8px 3px 12px;
+  box-shadow: inset 3px 0 0 var(--hud-team);
+}
+
 body.fp .fp-stage .pc-btn {
   display: inline-flex;
   flex: none;
