@@ -8,7 +8,7 @@ import { clamp, lerp, smooth, ease, wrap, trackPlan, trackStop } from "./track.j
 // seconds. After the catch the head takes up the runner's pace over `take`
 // seconds, starting at `first` of it, and lets him drift `drift` off the
 // middle before it pulls back in earnest.
-export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow: 1.4, take: 0.9, first: 0.25, drift: 0.25, pull: 0.8, hard: 1.2, weight: 5.5 });
+export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow: 1.4, take: 0.8, first: 0.3, drift: 0.22, pull: 1.0, hard: 1.4, weight: 5.5 });
 
 // The rest after the whistle. `keep` is how far off the middle a man may
 // stay. Under a banner (a touchdown, an interception) the page holds the
@@ -18,7 +18,7 @@ export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow:
 export const HOLD = Object.freeze({ keep: 0.1, brake: 0.8, td: 1.6, int: 1.25, push: 0.1, pushInt: 0.06, under: 0.2, seat: 0.16, floor: 0.5, tight: 33 });
 
 export function createFollow() {
-  return { on: false, slack: 0, aim: 0, rate: 0, since: 0, rest: null };
+  return { slack: 0, aim: 0, rate: 0, since: 0, tip: null, over: 0 };
 }
 
 // How far off the catch point to aim a throw `off` radians from where the
@@ -56,9 +56,9 @@ export function holdOf(s) {
 export function restYaw(k, to, room, hold) {
   const at = k.x + wrap(to - k.x);
   const off = at - k.x;
-  const keep = (hold ? 0.03 : HOLD.keep) * room;
+  const keep = hold ? 0 : HOLD.keep * room;
   // Only what lies outside the kept room is taken up.
-  const goal = k.x + off - clamp(off, -keep, keep) * (hold ? 0 : 1);
+  const goal = at - clamp(off, -keep, keep);
   const far = Math.abs(goal - k.x);
   const T = Math.max(HOLD.brake, Math.min(hold ? hold.time * 0.8 : 1.1, 0.6 + 1.2 * Math.sqrt(far)));
   // A turn still under way onto a far-off man carries on to him.
@@ -77,6 +77,18 @@ export function restYaw(k, to, room, hold) {
   return stop;
 }
 
+// Bring the pitch or the lens to rest near `goal` over T seconds. Caught
+// moving the other way, it pulls up where that takes it, unless `goal` lies
+// further off than `most`.
+export function restOn(k, goal, T, still, most = Infinity) {
+  const off = goal - k.x;
+  if (off * k.v >= 0 || Math.abs(k.v) * T < still || Math.abs(off) > most) {
+    trackPlan(k, goal, 0, T, 3);
+    return goal;
+  }
+  return trackStop(k, goal, Math.min(T, 0.7), still);
+}
+
 // The lens to end a held view on, from the one it had.
 export function holdLens(hold, fov, near, calm) {
   if (!hold || calm) return fov;
@@ -88,11 +100,11 @@ export function holdLens(hold, fov, near, calm) {
 // The pitch that seats a man `far` off under the banner: his helmet below
 // its lower edge and his feet above the facemask's bar. `t` is the tangent
 // of the half height.
-export function holdPitch(rest, ez, far, t, chest) {
+export function holdPitch(rest, ez, far, t, chest, calm = false) {
   const d = Math.max(2.5, far);
-  const seat = Math.atan2(chest - ez, d) + Math.atan(HOLD.seat * t);
+  const seat = calm ? rest : Math.atan2(chest - ez, d) + Math.atan(HOLD.seat * t);
   const head = Math.atan2(2.3 - ez, d) - Math.atan(HOLD.under * t);
   const feet = Math.atan2(0.1 - ez, d) + Math.atan(HOLD.floor * t);
   // Headroom first; the feet give way only for a man right beside him.
-  return clamp(Math.max(Math.min(Math.max(rest, seat), feet), head), -0.4, 0.3);
+  return clamp(Math.max(Math.min(Math.max(rest, seat), Math.max(rest, feet)), head), -0.4, 0.3);
 }
