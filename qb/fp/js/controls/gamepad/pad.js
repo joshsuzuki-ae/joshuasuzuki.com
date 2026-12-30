@@ -24,6 +24,7 @@ export const FEEL = Object.freeze({
   scrubEvery: 120,
   guard: 250, // ms after a change of moment in which a press is dropped
   after: 300, // ms after the scramble choice closes in which its buttons rest
+  swap: 400, // ms after a Situation tool or choice gives way to another in which A rests
 });
 
 // The first pad that speaks the standard mapping.
@@ -171,6 +172,51 @@ export function createCarry() {
       return held && !early;
     },
   };
+}
+
+// A second press of A meant for what the first one did: a Situation tool
+// that went away and left another under the focus, the next step between
+// possessions, or a panel waiting behind a closed menu.
+export function createEcho() {
+  let used = null; // the tool just pressed: { key, at }
+  let from = -Infinity;
+  let span = 0;
+  const rest = (now, ms) => {
+    from = now;
+    span = ms;
+  };
+  return {
+    // A pressed the button `key`. `tool`: one of a Situation's own.
+    press(key, tool, now) {
+      used = tool ? { key, at: now } : null;
+    },
+    // The focus went to `key` by itself, or "" when nothing is left.
+    moved(key, now) {
+      if (!used || key === used.key) return;
+      if (now - used.at < FEEL.swap) rest(used.at, FEEL.swap);
+      used = null;
+    },
+    // The stop between possessions moved on to its next step.
+    next: (now) => rest(now, FEEL.swap),
+    // The moment changed from `was`.
+    change(was, now) {
+      used = null;
+      from = -Infinity;
+      if (was === "menu") rest(now, FEEL.guard);
+    },
+    // The player moved the focus: the next press is meant.
+    clear() {
+      used = null;
+      from = -Infinity;
+    },
+    rests: (now) => now >= from && now - from < span,
+  };
+}
+
+// Which step of a stop between possessions `info` (availableActions()) is at.
+export function holdStep(info) {
+  if (!info) return "";
+  return info.pendingTry ? "try" : info.recap ? "recap" : info.series && info.series.over ? "over" : "";
 }
 
 // ---- what each button does. A value is the key it stands for, or an

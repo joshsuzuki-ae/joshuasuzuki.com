@@ -174,3 +174,48 @@ test("buttons that closed the scramble choice rest a moment, and LT held from be
   assert.equal(c.rests("B", 3050), true);
   assert.equal(c.rests("left", 3050), false);
 });
+
+test("a second A rests when the tool it pressed gave way to another", async () => {
+  const { createEcho, holdStep, FEEL } = await ctl("gamepad/pad.js");
+  const e = createEcho();
+  assert.equal(e.rests(0), false);
+
+  // Timeout goes away and the field goal takes its place.
+  e.press("timeout", true, 1000);
+  e.moved("timeout", 1010);
+  assert.equal(e.rests(1050), false, "the same button stays free");
+  e.moved("fg", 1060);
+  assert.equal(e.rests(1150), true);
+  assert.equal(e.rests(1000 + FEEL.swap), false);
+
+  // Nothing left to focus: A would now snap or go on.
+  e.press("timeout", true, 2000);
+  e.moved("", 2000);
+  assert.equal(e.rests(2100), true);
+  e.clear();
+  assert.equal(e.rests(2100), false, "moving the focus frees A");
+
+  // Other buttons, and a tool that goes away long after.
+  e.press("card", false, 3000);
+  e.moved("go", 3000);
+  assert.equal(e.rests(3050), false);
+  e.press("tempo", true, 4000);
+  e.moved("fg", 4000 + FEEL.swap);
+  assert.equal(e.rests(4000 + FEEL.swap), false);
+
+  // The extra point leads to the kickoff.
+  const over = { kind: "td" };
+  assert.equal(holdStep({ pendingTry: true, series: { over } }), "try");
+  assert.equal(holdStep({ series: { over } }), "over");
+  assert.equal(holdStep({ recap: {}, series: { over } }), "recap");
+  assert.equal(holdStep(null), "");
+  e.next(5000);
+  assert.equal(e.rests(5100), true);
+  e.change("hold", 5100);
+  assert.equal(e.rests(5100), false);
+
+  // Out of a menu into an open panel.
+  e.change("menu", 6000);
+  assert.equal(e.rests(6100), true);
+  assert.equal(e.rests(6000 + FEEL.guard), false);
+});

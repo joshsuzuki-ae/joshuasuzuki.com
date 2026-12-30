@@ -3,7 +3,7 @@
 import { nearest, focusables, focusOn, move, FOCUSABLE } from "../../menus/nav.js";
 import { pocketMoves } from "../../pocket.js";
 import { stickVector, STICK } from "../stick.js";
-import { FEEL, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
+import { FEEL, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, createEcho, holdStep, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
 import { setConnected } from "./options.js";
 import { padCopy } from "./words.js";
 import { createView, shown } from "./view.js";
@@ -24,6 +24,7 @@ export function create(host) {
   const now = () => host.clock.now();
   const reader = createReader();
   const carry = createCarry();
+  const echo = createEcho();
 
   let on = false; // a pad is connected
   let active = false; // and in the player's hands
@@ -36,6 +37,9 @@ export function create(host) {
   let focusKey = "";
   let roaming = false;
   let offered = false; // the focus was put on a choice for the player
+  let held = ""; // the step of the stop between possessions
+  let resumed = null; // the pad is in hand again: { key } it was on
+  let left = ""; // the button the pad was on when it was put down
   let slots = [];
   let can = pocketMoves(null);
   let give = false;
@@ -115,8 +119,11 @@ export function create(host) {
       if (app.lookSource !== "keys" && !app.touch) app.lookSource = "keys";
       mode = "";
       drawIn = 0;
+      resumed = { key: left };
     } else {
       stop();
+      left = focusKey;
+      echo.clear();
       leave();
       if (view) view.clear();
     }
@@ -179,6 +186,14 @@ export function create(host) {
     }
     return list.find((el) => el.matches(TOOLS)) || list.find((el) => el.matches(MAIN)) || list.find((el) => !el.matches("[data-menu]")) || list[0];
   }
+  // The focus an open panel or a pending try starts with.
+  function enter(key = "") {
+    if (base === "drawer" || base === "audibles") {
+      const list = buttons();
+      roaming = true;
+      aim((key && base === "drawer" && list.find((el) => keyOf(el) === key)) || first(list));
+    } else if (base === "hold" && choosing()) offer();
+  }
   // Buttons are rebuilt as the game moves; the focus finds its own again.
   function keep() {
     if (!roaming) return;
@@ -189,11 +204,13 @@ export function create(host) {
       const pick = list.find((el) => el.matches(PICKS) && keyOf(el) === focusKey) || (list.some((el) => el.matches(PICKS)) ? first(list) : null);
       if (pick) {
         if (!focusKey) since = now();
+        echo.moved(keyOf(pick), now());
         aim(pick);
       } else focus = null;
       return;
     }
     const again = list.find((el) => keyOf(el) === focusKey) || first(list);
+    echo.moved(keyOf(again), now());
     if (again) aim(again);
     else if (base !== "drawer" && base !== "audibles") leave();
     else focus = null;
@@ -212,6 +229,7 @@ export function create(host) {
     const list = buttons();
     const i = nearest(focus.getBoundingClientRect(), list.map((el) => (el === focus ? null : el.getBoundingClientRect())), dir);
     if (i >= 0) {
+      echo.clear();
       aim(list[i]);
       host.cue("move");
     }
@@ -220,7 +238,8 @@ export function create(host) {
   function click() {
     keep();
     const el = focus;
-    if (!el || (offered && now() - since < FEEL.guard)) return;
+    if (!el || (offered && now() - since < FEEL.guard) || echo.rests(now())) return;
+    echo.press(keyOf(el), el.matches(PICKS), now());
     el.click();
     // A press that moved the game on leaves the buttons.
     if (moment() !== base) leave();
@@ -291,6 +310,7 @@ export function create(host) {
       case "slide":
         return can.slide ? tap("Space") : undefined;
     }
+    if (what === "Space" && echo.rests(now())) return;
     // A second press meant for the moment before.
     if (now() - since < FEEL.guard && (what === "Space" || /^Digit|^KeyC$/.test(what)) && (PLAYING.has(mode) || what === "Space")) {
       if (!(mode === "option" && now() - since >= 90)) return;
@@ -331,16 +351,20 @@ export function create(host) {
       if (was && !(same && (was === "drawer" || was === "audibles" || was === "breakdown" || was === "choose"))) since = now();
       carry.change(was, m, same, !!s && s.phase === "live", now());
       leave();
+      resumed = null;
+      held = "";
+      echo.change(was, now());
       reader.hold();
       drawIn = 0;
       // A stick held into the choice, or out of it, waits to be let go.
       if (m === "choose" || (same && was === "choose")) stickSpent = Math.hypot(reader.out.lx, reader.out.ly) > FEEL.rest;
       else if (!PLAYING.has(m) || !same) stickSpent = false;
       if (!PLAYING.has(m) || m === "choose") stop();
-      if (m === "drawer" || m === "audibles") {
-        roaming = true;
-        aim(first(buttons()));
-      } else if (m === "hold" && choosing()) offer();
+      enter();
+    }
+    if (resumed) {
+      enter(resumed.key);
+      resumed = null;
     }
     if (s && s.phase === "live") {
       can = pocketMoves(s);
@@ -350,7 +374,14 @@ export function create(host) {
         give = !!(s.drop && s.drop.rpo && !s.qbPulled);
       }
     }
-    if (base === "hold" && offered && !choosing()) leave();
+    if (base === "hold") {
+      const info = host.situationHold();
+      const at = holdStep(info);
+      // The try was taken or the ball kicked off: A now does something else.
+      if (held && at !== held) echo.next(now());
+      held = at;
+      if (offered && !(info && info.pendingTry)) leave();
+    }
     const next = roaming && BETWEEN.has(base) ? "focus" : base;
     if (next !== mode) {
       drawIn = 0;
