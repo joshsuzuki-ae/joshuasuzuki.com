@@ -9,6 +9,7 @@
 //                      copy     what the card shows (guide-kit.js)
 //                      rank     higher wins among packs
 //                      hold     seconds it stays at most
+//                      seen     seconds on screen that count as shown
 //                      times    snaps it may be shown on before it retires
 //                      over     may replace the guide's own card for this moment
 //                      urgent   may show while a clock presses
@@ -206,7 +207,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
           end();
         } else {
           cur.age += dt;
-          if (cur.age >= (part === "live" ? TIP_TUNING.seenLive : TIP_TUNING.seen)) count();
+          if (cur.age >= (cur.tip.seen || (part === "live" ? TIP_TUNING.seenLive : TIP_TUNING.seen))) count();
           const next = ask(cur.pack, "keep", cur.tip, o);
           if (next === null || cur.pack.dead || cur.age >= (cur.tip.hold || TIP_TUNING.hold)) {
             end();

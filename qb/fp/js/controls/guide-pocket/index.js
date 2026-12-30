@@ -14,6 +14,7 @@ const PACK = "pocket";
 export const TUNING = Object.freeze({
   settle: 0.8, // seconds the result has to itself
   hold: 8,
+  read: 1, // seconds a promised key must be up in play to count as read
   quiet: 1.4, // seconds the lessons must have been quiet at the line
   carry: 4, // snaps advice waits for room
   late: 30, // game clock under which a Situation gets no such advice
@@ -103,11 +104,11 @@ export function cardFor(id, o, { later = false, lost = 5, boot = false } = {}) {
 export function liveFor(id, o, s) {
   const c = how(o);
   const cue = { mode: "live", tone: "calm" };
-  if (id === "away") return c.touch ? { ...cue, icon: "away", title: "You can tap Throw away", point: { sel: "[data-actions] [data-act='Throw away']" } } : { ...cue, input: keys("T"), title: "to throw the ball away" };
-  if (!c.touch) return { ...cue, input: keys("R"), title: "to tuck it and run" };
+  if (id === "away") return c.touch ? { ...cue, icon: "away", title: "You can tap Throw away", point: { sel: "[data-actions] [data-act='Throw away']" } } : { ...cue, input: keys("T"), title: "throws away if nobody's open" };
+  if (!c.touch) return { ...cue, input: keys("R"), title: "lets you run if nobody's open" };
   if (o.choosing) return { ...cue, icon: "run", title: "Pick Run to take off", point: { sel: "[data-choice] [data-move='run']" } };
-  if (s && pocketMoves(s).plant) return { ...cue, icon: "run", title: "Tap Run to take off", point: { sel: "[data-actions] [data-act='Run']" } };
-  return { ...cue, icon: "run", title: "Tap Scramble, then Run", point: "scramble" };
+  if (s && pocketMoves(s).plant) return { ...cue, icon: "run", title: "You can tap Run", point: { sel: "[data-actions] [data-act='Run']" } };
+  return { ...cue, icon: "run", title: "You can tap Scramble, then Run", point: "scramble" };
 }
 
 export function create(ctx) {
@@ -193,7 +194,7 @@ export function create(ctx) {
       const s = app.state;
       if (o.phase === "live") {
         // The key a card left out, however long ago that was.
-        for (const id of KEYED) if (due(id, t) && (!forced || askedFor(id)) && canCue(id, o, s) && fits(id, s, app.game, o.situation)) return cue(id, o, true);
+        if (s.concept !== "fleaFlicker") for (const id of KEYED) if (due(id, t) && (!forced || askedFor(id)) && canCue(id, o, s) && fits(id, s, app.game, o.situation)) return { ...cue(id, o, true), seen: TUNING.read };
         // Told to use Scramble, and now on a bootleg that offers Run itself.
         if (named && key === named + 1 && o.device === "touch" && s.drop && s.drop.boot && t.seen("tuck") === 1 && canCue("tuck", o, s) && pocketMoves(s).plant && fits("tuck", s, app.game, o.situation)) return { ...cue("tuck", o, true), times: 2 };
       }
