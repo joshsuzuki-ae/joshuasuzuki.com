@@ -3,7 +3,7 @@
 //
 // The ball and both hands are laid out against the camera (eyes/view.js,
 // eyes/motion.js) and the body is fitted under them (eyes/rig.js).
-// Handoffs, shovels and falls keep the motion underneath.
+// Handoffs and shovels are its own too. Falls keep the motion underneath.
 import { releaseLag, playLead, isFlip } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
@@ -12,21 +12,29 @@ import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
-import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink } from "./eyes/motion.js";
+import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
-const AFTER = new Set(["throw", "stand", "run", "backpedal", "shuffle", "wait"]);
+const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
 const LOB = { bullet: 0, touch: 0.5, lob: 1 };
 const lobOf = (type) => LOB[type] ?? 0;
 const WIND = 0.42; // seconds of windup shown on a tape
 const KEEP = 0.08; // seconds the socket rides on past the release
 const RISE = 0.3; // seconds the hands take to come up into the picture
+const FADE = 0.35; // seconds a handover to or from the motion underneath takes
 
 const shovel = (s, id) => { const r = id && s.byId && s.byId[id]; return !!r && r.routeKey === "shovel"; };
 // On a tape the finished play's marks lie ahead of the moment shown.
 const past = (s, at) => !!at && (!s.tape || typeof at !== "number" || s.t >= at);
 
-// What this layer does now: "ready", "hold", "throw" or "".
+const flips = (s) => !!s.throwInfo && !!s.byId && isFlip(s);
+const meshed = (d) => !!d.mesh && !!(d.rpo || d.option || d.run);
+// When the ball was handed to the back, or -1.
+const givenAt = (s) => (!s.throwInfo && (s.run || s.rpoGave) ? (Number.isFinite(s.handoffT) ? s.handoffT : Number.isFinite(s.yacStart) ? s.yacStart : -1) : -1);
+// The side a called run is handed off on (runCall in sim/run-game.js).
+const runSide = (s) => Math.sign((s.setup && s.setup.runSide) || s.dir || 1) || 1;
+
+// What this layer does now: "ready", "hold", "throw", "flip", "give" or "".
 export function modeOf(m, F) {
   const I = m.intent, s = F.play, q = m.it.pose, b = s.ball, k = I.kind;
   if (!I.eyes || !F.eye || !b || m.it.p !== s.qb && m.it.p.id !== (s.qb && s.qb.id)) return "";
@@ -34,20 +42,14 @@ export function modeOf(m, F) {
   // Spikes and kneels are staged from a camera of their own.
   if (F.frame && F.frame.coach) return "";
   if (F.eye[2] < 1.3 * (F.scale || 1)) return "";
-  const d = s.drop || {};
-  const mesh = !!d.mesh && (d.rpo || d.option);
-  if (s.phase === "presnap") return k === "qbGun" && !d.run && !s.noPass && !(mesh && d.shovel) ? "ready" : "";
-  if (s.phase === "live") {
-    if (b.state !== "held" || s.carrier || !HOLDS.has(k) || d.run || s.noPass && !s.qbRunner) return "";
-    if (mesh && d.shovel && !s.qbRunner && s.t < d.shovel) return "";
-    if (s.throwQueue && shovel(s, s.throwQueue.id)) return "";
-    if (s.tape && isFlip(s) && s.throwInfo.t - s.t < WIND) return "";
-    return "hold";
-  }
+  if (s.phase === "presnap") return k === "qbGun" ? "ready" : "";
+  if (s.phase === "live") return b.state === "held" && !s.carrier && HOLDS.has(k) ? "hold" : "";
   const ti = s.throwInfo;
-  if (!ti || isFlip(s) || !AFTER.has(k) || s.carrier === m.id || (F.holder && F.holder.id === m.id && b.state === "carried")) return "";
+  if (!AFTER.has(k) || s.carrier === m.id || (F.holder && F.holder.id === m.id && b.state === "carried")) return "";
   if (s.phase === "dead" && !F.ctx.replay) return "";
-  return s.t >= ti.t - 1e-6 && b.T > 0 ? "throw" : "";
+  if (!ti) { const at = givenAt(s); return at >= 0 && s.t >= at - 1e-6 ? "give" : ""; }
+  if (!(s.t >= ti.t - 1e-6 && b.T > 0)) return "";
+  return flips(s) ? "flip" : "throw";
 }
 
 // How far into its windup a taped throw is.
@@ -59,12 +61,58 @@ function tapedCock(s, t) {
   return smooth(Math.max(from, ti.t - 0.8), ti.t, t);
 }
 
+// How far the ball is held out to the back at `t`, and how far it has
+// been fed on toward him. `giving`: the handoff is known to come at `at`.
+function rideAt(s, snap, t, giving = -1) {
+  const d = s.drop || {}, ti = s.throwInfo;
+  if (!meshed(d)) return 0;
+  const up = smooth(snap, snap + 0.2, t);
+  if (d.run) return up;
+  const at = giving >= 0 ? giving : s.tape ? givenAt(s) : -1;
+  if (at >= 0) return up;
+  if (d.option) {
+    const kept = s.optionKeep && s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : -1;
+    if (s.tape) return up * (kept >= 0 ? 1 - smooth(kept, kept + 0.2, t) : 1 - smooth(d.mesh, d.mesh + 0.2, t));
+    return s.qbPulled || s.qbRunner ? 0 : up;
+  }
+  if (d.shovel) {
+    // Pulled out of the mesh in time to gather for the flip.
+    const called = s.tape ? (ti ? ti.commandT ?? ti.t : Infinity) : s.throwQueue ? s.throwQueue.t0 ?? t : Infinity;
+    const from = Math.min(d.mesh, Math.max(called, snap + 0.1));
+    if (!s.tape && s.qbRunner) return 0;
+    return up * (1 - smooth(from, from + 0.22, t));
+  }
+  if (!s.tape && s.qbRunner) return 0;
+  const until = s.tape && ti ? Math.min(d.mesh, ti.t - 0.15) : d.mesh;
+  if (!s.tape && (s.qbPulled || s.throwQueue)) return 0;
+  return up * (1 - smooth(until - 0.1, until + 0.15, t));
+}
+function feedAt(s, t, giving = -1) {
+  const d = s.drop || {};
+  if (!meshed(d)) return 0;
+  const at = giving >= 0 ? giving : s.tape ? givenAt(s) : -1;
+  if (d.run || d.option || d.shovel) return smooth(d.mesh - 0.25, d.mesh, t);
+  return at >= 0 ? smooth(at - 0.25, at, t) : 0;
+}
+// A taped or known shovel: how far gathered and pushed out at `t`.
+function gatherAt(snap, called, rel, t) {
+  const from = Math.max(snap, Math.min(called, rel - 0.2), rel - 0.6);
+  return smooth(from, Math.max(from + 0.12, Math.min(rel - 0.05, from + 0.3)), t);
+}
+const pushAt = (rel, t) => smooth(rel - 0.16, rel, t);
+// Pulled out of a shovel's mesh, the ball is held ready to flip for a while.
+function readyAt(s, t) {
+  const d = s.drop || {};
+  if (!d.shovel || !d.mesh || givenAt(s) >= 0) return 0;
+  return smooth(d.mesh, d.shovel, t) * (1 - smooth(d.shovel + 0.8, d.shovel + 1.2, t));
+}
+
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0 };
   const lay = newLayout(), from = newLayout();
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
-  let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0;
+  let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
   const vel = [0, 0], kick = [0, 0];
 
   function reset(m) {
@@ -102,25 +150,53 @@ export default function create() {
       const running = s.tape ? s.qbRunner && !s.tucked && (I.y > s.los || (I.vy > 2 && t > (d.setTime || 0))) : s.qbRunner || I.kind === "carry";
       const tuck = live && (tucked || running) ? 1 : 0;
       const guard = live && !tuck && (scr || (!s.tape && s.escapeDir)) ? 1 : 0;
-      if (s.tape && tucked && typeof s.tucked === "number") S.tuck = smooth(s.tucked, s.tucked + 0.3, t);
+      const kept = s.tape && s.optionKeep && s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : -1;
+      if (kept >= 0) S.tuck = live ? smooth(kept, kept + 0.3, t) : 0;
+      else if (s.tape && tucked && typeof s.tucked === "number") S.tuck = smooth(s.tucked, s.tucked + 0.3, t);
       // A tape marks no moment he took off, so once tucked there he stays so.
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
       S.guard = ease(S.guard, guard, 0.12);
-      // An RPO: the ball held out for the back until it is pulled.
-      let ride = 0;
-      if (live && d.mesh && d.rpo && !d.shovel && !s.qbRunner) {
-        const until = s.tape && ti ? Math.min(d.mesh, ti.t - 0.15) : d.mesh;
-        if (s.tape || !(s.qbPulled || s.throwQueue)) ride = smooth(S.snap, S.snap + 0.2, t) * (1 - smooth(until - 0.1, until + 0.15, t));
-        for (const it of F.items || []) if (it.p.routeKey === "mesh") {
-          const x = it.x - I.x, y = it.y - I.y;
-          S.side = ease(S.side, clamp((x * n - y * c) * 1.5, -1, 1), 0.15);
-          break;
-        }
+      // The mesh: the ball held out for the back until it is pulled or given.
+      let ride = 0, feed = 0;
+      if (live && meshed(d) && (s.tape || d.run || d.option || d.shovel || !s.qbRunner)) {
+        ride = rideAt(s, S.snap, t); feed = feedAt(s, t);
+        const side = sideOf(s, m, F);
+        if (side !== null) S.side = d.run || s.tape ? side : ease(S.side, side, 0.15);
       }
       S.ride = s.tape ? ride : ease(S.ride, ride, 0.05);
+      S.feed = s.tape ? feed : ease(S.feed, feed, 0.05);
     }
-    if (!live) return;
+    if (!live) { if (cut) S.gather = S.push = S.aim = 0; return; }
+
+    // The shovel, gathered and pushed out.
+    if (s.tape) {
+      if (flips(s)) {
+        S.gather = Math.max(readyAt(s, t), gatherAt(S.snap, ti.commandT ?? ti.t, ti.t, t)); S.push = pushAt(ti.t, t); S.aim = aimAcross(s.ball);
+      } else { S.gather = readyAt(s, t); S.push = S.aim = 0; }
+    } else {
+      if (cut) { S.gather = S.push = S.aim = 0; wait = 0; }
+      const q = s.throwQueue, id = q ? (shovel(s, q.id) ? q.id : null) : F.windup && !s.qbRunner && shovel(s, F.windup.id) ? F.windup.id : null;
+      if (id) {
+        wait = 0.05;
+        if (t >= S.snap - 0.02) {
+          S.gather = Math.min(1, S.gather + dt / 0.22);
+          const rel = Math.max(d.shovel || 0, (q ? q.t0 ?? t : t) + 0.12);
+          S.push = Math.max(S.push, Math.min(S.push + dt / 0.12, q ? pushAt(rel, t) : 0));
+        }
+        for (const it of F.items || []) if (it.p.id === id) {
+          const x = it.x - I.x, y = it.y - I.y;
+          const a = clamp(Math.atan2(x * n - y * c, Math.max(0.5, x * c + y * n)) * 1.5, -1, 1);
+          S.aim = S.gather <= 0.1 ? a : ease(S.aim, a, 0.08);
+          break;
+        }
+      } else if (wait > 0) wait -= dt;
+      else {
+        const ready = s.qbPulled && !s.qbRunner ? readyAt(s, t) : 0;
+        S.gather = Math.max(ready, S.gather - dt / 0.28); S.push = Math.max(0, S.push - dt / 0.2);
+        S.aim = ease(S.aim, 0, 0.15);
+      }
+    }
 
     // Windup.
     if (s.tape) {
@@ -129,7 +205,7 @@ export default function create() {
       return;
     }
     if (cut) { S.cock = 0; S.lob = 0; held = grace = 0; }
-    const q = s.throwQueue, W = F.windup && !shovel(s, F.windup.id) && !s.qbRunner ? F.windup : null;
+    const q = s.throwQueue && !shovel(s, s.throwQueue.id) ? s.throwQueue : null, W = F.windup && !shovel(s, F.windup.id) && !s.qbRunner ? F.windup : null;
     if (q || W) {
       held += dt; grace = 0.05;
       // A click is a tenth of a second; held on, it becomes a lob.
@@ -142,34 +218,87 @@ export default function create() {
     else { held = 0; S.cock = Math.max(0, S.cock - dt / 0.28); }
   }
 
+  // Which side of the view the back takes the ball on, -1 left to 1 right.
+  function sideOf(s, m, F) {
+    const I = m.intent, d = s.drop || {}, c = Math.cos(V.face), n = Math.sin(V.face);
+    // On a called run he comes from behind to a spot beside him.
+    if (d.run) return clamp(runSide(s) * 0.7 * n * 1.5, -1, 1);
+    if (d.option && s.readSide) return clamp(s.readSide * n * 1.5, -1, 1);
+    let back = null;
+    for (const it of F.items || []) if (it.p.routeKey === "mesh") { back = it; break; }
+    // Otherwise he stays on the side he lined up on, which a tape can
+    // tell at any moment.
+    const p = back ? back.p : s.byRole && s.byRole.rb, home = p && p.routeKey === "mesh" && p.home ? p.home.x - s.ballX : 0;
+    if (Math.abs(home) > 0.5 && (s.tape || s.phase !== "live" || !back)) return clamp((home * n - 0.3 * c) * 1.5, -1, 1);
+    return back ? clamp(((back.x - I.x) * n - (back.y - I.y) * c) * 1.5, -1, 1) : null;
+  }
+  // Which way across the view a flip goes.
+  function aimAcross(b) {
+    if (!b.from || !b.target) return 0;
+    const x = b.target.x - b.from.x, y = b.target.y - b.from.y, c = Math.cos(V.face), n = Math.sin(V.face);
+    return clamp(Math.atan2(x * n - y * c, Math.max(0.5, x * c + y * n)) * 1.5, -1, 1);
+  }
+
   function build(m, F, dt, size, cut) {
     const s = F.play, b = s.ball, f = fitOf(m.sk);
     const ti = s.throwInfo, lag = releaseLag(b);
-    const since = mode === "throw" ? Math.max(0, s.t - (Number.isFinite(b.releaseT) ? b.releaseT : ti.t) + playLead(F.ctx)) : -1;
-    if (mode !== "throw") size0 = size;
+    const push = mode === "flip" || mode === "give", gone = push || mode === "throw";
+    const left = mode === "give" ? givenAt(s) : ti ? (Number.isFinite(b.releaseT) ? b.releaseT : ti.t) : 0;
+    const since = gone ? Math.max(0, s.t - left + playLead(F.ctx)) : -1;
+    if (!gone) size0 = size;
     else if (cut || !size0) size0 = size / flight(F, b, since);
     const T = throwOf(ti ? lobOf(ti.type) : 0);
     // Through the snap and the throw the hands keep close to the picture.
     const want = mode === "throw" ? 1 - smooth(lag + throwLength(T), lag + throwLength(T) + 0.4, since)
-      : Math.max(S.cock, mode === "hold" ? 1 - smooth(0, 0.4, s.t - snapDuration(s)) : 0);
+      : push ? 1 - smooth(pushLength(mode), pushLength(mode) + 0.4, since)
+      : Math.max(S.cock, S.gather, mode === "hold" ? 1 - smooth(0, 0.4, s.t - snapDuration(s)) : 0);
     firm = cut ? want : lerp(firm, want, damp(0.05, dt));
     followView(V, dt, cut, firm);
     sense(m, F, dt, cut);
     frameFor(K, V, f, size0);
 
     let on = false;
-    lay.low = 0;
-    if (mode !== "throw") {
+    lay.low = 0; lay.out = 0;
+    if (!gone) {
       swung = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
       carry(K, S, lay);
+      heldT = S.t;
       on = mode === "hold";
+    } else if (push) {
+      const at = mode === "give" ? left : ti.t;
+      if (!swung) {
+        const known = cut || s.tape;
+        cock0 = known ? 0 : S.cock;
+        fromT = known ? at : heldT;
+        if (known) {
+          S.tuck = S.guard = 0; S.rise = 1;
+          const g = mode === "give" ? at : -1;
+          S.ride = rideAt(s, S.snap, at, g); S.feed = feedAt(s, at, g);
+          const side = sideOf(s, m, F);
+          if (side !== null) S.side = side;
+          S.gather = mode === "flip" ? Math.max(readyAt(s, ti.t), gatherAt(S.snap, ti.commandT ?? ti.t, ti.t, ti.t)) : 0;
+          S.push = mode === "flip" ? 1 : 0;
+          S.aim = mode === "flip" ? aimAcross(b) : 0;
+        }
+        off = mode === "flip" ? 0.5 * (S.aim || aimAcross(b)) : 0.7 * S.side * Math.max(0.5, S.ride);
+        swung = true;
+      }
+      if (since < pushLength(mode) + 0.3) {
+        const now = S.t; S.t = fromT; S.cock = cock0;
+        carry(K, S, from);
+        S.t = now;
+        pushing(K, mode, from, since, off, lay);
+      } else resting(K, S, lay);
+      // Looking down after the runner, the dropped hands stay under the picture.
+      const low = smooth(0.1, 0.5, V.tilt - V.pitch) * smooth(pushLength(mode) * 0.6, pushLength(mode) + 0.3, since);
+      if (low > 0) sink(K, lay, low);
     } else {
       if (!swung) {
         cock0 = cut || s.tape ? (s.tape ? 1 : 0) : S.cock;
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
-        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; }
+        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; }
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;
@@ -186,6 +315,8 @@ export default function create() {
     lay.floor = K.floor;
     // A guessed camera may sit a little lower than the eye.
     lay.pad = V.seen ? 0.2 : 0.45;
+    // Hands reaching out after a ball draw the pads toward the picture.
+    if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
     return on;
@@ -204,25 +335,35 @@ export default function create() {
     frame(F, dt, cut) { trackView(V, F, cut, dt); },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
-      if (cut || who !== m) reset(m);
       // A camera standing off behind him sees the body as others do.
-      mode = V.outside ? "" : modeOf(m, F);
+      const next = V.outside ? "" : modeOf(m, F), s = F.play;
+      // A handoff called between two ticks can step the clock back a hair.
+      carryOn = !!cut && !!F.rewound && !s.tape && !(F.frame && F.frame.cut) && who === m && !fresh && w >= 1 &&
+        last === "hold" && next === "give" && of === s.offense && Math.abs(s.t - heldT) < 0.06;
+      if (carryOn) cut = false;
+      if (cut || who !== m) reset(m);
+      of = s.offense; mode = next;
       if (cut) { S.rise = V.away && mode === "hold" && F.play.t > snapDuration(F.play) ? 0 : 1; V.away = false; }
       if (mode || w > 0) m.layer = "eyes";
     },
     hold(m, F, dt, size, below) {
       if (!m.intent.eyes || who !== m) return false;
-      const cut = fresh || m.cut;
+      const cut = fresh || (m.cut && !carryOn);
       if (!mode && (cut || w <= 0)) { w = 0; fresh = true; return false; }
       if (!V.seen) guessView(V, m, F, dt, cut);
       if (cut) {
-        w = 1;
-        // Taking over, the hands come up from under the picture.
-        if (!m.cut) S.rise = mode === "hold" ? 0 : 1;
-      } else w = clamp(w + (mode ? dt / 0.22 : -dt / 0.2), 0, 1);
+        // Taking over from the motion underneath, the body blends across
+        // below the picture and the hands come up after.
+        w = m.cut ? 1 : 1e-3 + dt / FADE;
+        if (!m.cut) S.rise = 1;
+      } else w = clamp(w + ((mode ? 1 : -1) * dt) / FADE, 0, 1);
       if (w <= 0) { fresh = true; return false; }
       const was = mode;
-      if (!mode) mode = last;
+      if (!mode) {
+        mode = last;
+        // What it was letting go of is no longer there to follow.
+        if (mode === "give" ? givenAt(F.play) < 0 : (mode === "flip" || mode === "throw") && !F.play.throwInfo) { w = 0; fresh = true; return false; }
+      }
       const on = build(m, F, dt, size, cut);
       last = mode; mode = was;
       fresh = false;
@@ -235,7 +376,7 @@ export default function create() {
         return true;
       }
       // Handing over, once the hands have sunk out of sight.
-      const e = smooth(0, 0.6, w);
+      const e = smooth(0, 0.75, w);
       below();
       const had = g.on > 0, c0 = P(m.fk, B.socket_ball), q0 = Q(m.fk, B.socket_ball);
       blend(m.pose, m.pose, R.pose, e);

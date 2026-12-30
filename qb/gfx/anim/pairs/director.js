@@ -51,9 +51,8 @@ const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
 
 // Lays one recorded entry over the pose a man would have.
 export function compose(e, base, out = new Pose((e.pose || base).build), way = e.way) {
-  if (e.edit) return applyEdit(out, base, e.edit);
-  if (e.w >= 0.999 || !base) return out.copy(e.pose);
-  return blendPose(out, base, e.pose, e.w, null, way);
+  const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : blendPose(out, base, e.pose, e.w, null, way);
+  return e.aside ? P.shift(e.aside) : P;
 }
 
 function slotOf(id, e, P) {
@@ -118,6 +117,12 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   const busy = (id) => { for (const o of pairs.values()) if (o.a.id === id || o.b.id === id) return true; return false; };
   // Free, or nearly done handing back from an earlier block.
   const released = (id) => { for (const o of pairs.values()) if ((o.a.id === id || o.b.id === id) && !(o.c.outcome && o.c.share < 0.4)) return false; return true; };
+  // On his way out of a block or a set.
+  const going = (id) => {
+    if (loose.has(id) || (watch && watch.leaving(id))) return true;
+    for (const o of pairs.values()) if (o.a.id === id || o.b.id === id) return o.kind === "block" && !!o.c.outcome;
+    return false;
+  };
 
   // The man's own pose this frame, in world yards.
   function raw(id) {
@@ -348,8 +353,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const O = e.best < 0 && s.phase !== "dead" && s.byId[e.on];
       if (O) { e.gx = O.x / scale; e.gy = O.y / scale; }
       if (e.gx !== undefined) { e.tx += (e.gx - e.tx) * 0.3; e.ty += (e.gy - e.ty) * 0.3; e.tz += (e.gz - e.tz) * 0.2; }
-      const [gx, gy] = clampLen([e.ox, e.oy, 0], 2);
-      const ws = e.meta.kind === "space" || e.meta.kind === "help" ? (gx || gy ? 12 : 6) : 8;
+      const [gx, gy] = clampLen([e.ox, e.oy, 0], e.aside ? 1 : 2);
+      const ws = e.aside && (gx || gy) ? 11 : e.meta.kind === "space" || e.meta.kind === "help" ? (gx || gy ? 12 : 6) : 8;
       spring(e.x, gx, ws, DT); spring(e.y, gy, ws, DT);
       const dx = e.x.x, dy = e.y.x;
       let ww = Math.min(1, w + j), tx = e.tx, ty = e.ty;
@@ -357,8 +362,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const A = aimAt(e, id, dx, dy);
         tx = A.x; ty = A.y; ww *= 1 - sat(A.gone.x);
       }
-      if (ww < 0.005 && Math.hypot(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); live.delete(id); continue; }
+      // Still coming out of a block or a set: that pose is moved with him.
+      const L = e.aside && live.get(id), held = L && !L.edit;
+      if (ww < 0.005 && Math.hypot(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); if (!held) live.delete(id); continue; }
       e.now = { role: e.role, w: ww, reach: e.role === "rush" ? 0.85 * ww : 0, tx, ty, tz: e.tz, dx, dy };
+      if (held) { L.P.shift([dx, dy, 0]); recording.aside(id, dx * scale, dy * scale); continue; }
       live.set(id, { edit: e.now, meta: e.meta });
       recording.edit(tick, id, e.meta, scaleEdit(e.now, scale));
     }
@@ -428,6 +436,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     const { c, a: A, b: Bm, sides } = fall, rest = c.core.rest || c.poses, t = c.t;
     const lying = rest.map(span), clear = 0.8;
     const mid = [(rest[0].p[1][0] + rest[1].p[1][0]) / 2, (rest[0].p[1][1] + rest[1].p[1][1]) / 2];
+    // Men still letting go of a block or a set give way too, where the fall is in sight.
+    const early = !!look && !!look(A.id) && !!look(Bm.id);
     if (fall.second === undefined) {
       const at0 = last.get(A.id) || man(A);
       const near = (A.side === "D" ? s.offense : s.defense).filter((d) => d !== Bm && !(d.down > 0) && !busy(d.id) && gapOf(last.get(d.id) || man(d), at0) < 3);
@@ -435,18 +445,27 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       fall.second = near[0] || null;
     }
     for (const p of everyone()) {
-      if (p === A || p === Bm || busy(p.id) || p.down > 0 || (watch && watch.has(p.id))) continue;
+      if (p === A || p === Bm || p.down > 0) continue;
+      const held = busy(p.id) || loose.has(p.id) || (watch && watch.has(p.id));
+      if (held && !(early && shown.has(p.id) && going(p.id) && look(p.id))) continue;
       const M = man(p);
-      if (Math.hypot(M.x - mid[0], M.y - mid[1]) > 8 || loose.has(p.id)) continue;
-      // Where he is being walked to underneath.
-      const B0 = raw(p.id), at = B0 ? [B0.p[1][0] / scale, B0.p[1][1] / scale] : [M.x, M.y];
+      if (Math.hypot(M.x - mid[0], M.y - mid[1]) > 8) continue;
+      // Where he is being walked to underneath, or is drawn on his way out.
+      const H = held && shown.get(p.id), B0 = H || raw(p.id), at = H ? [H.p[1][0], H.p[1][1]] : B0 ? [B0.p[1][0] / scale, B0.p[1][1] / scale] : [M.x, M.y];
       if (Math.hypot(at[0] - mid[0], at[1] - mid[1]) > 5.5) continue;
       const second = p === fall.second;
       let g = at, join = 0;
-      // Each man goes round on the side he came from.
+      // Each man goes round on the side he came from, or the one his own
+      // pose is on when he is still letting go.
       if (!sides.has(p.id)) {
-        const l = Math.hypot(at[0] - mid[0], at[1] - mid[1]);
-        sides.set(p.id, l > 0.05 ? [(at[0] - mid[0]) / l, (at[1] - mid[1]) / l] : [1, 0]);
+        let ux = at[0] - mid[0], uy = at[1] - mid[1];
+        const R = H && raw(p.id);
+        if (R) {
+          const l0 = Math.hypot(ux, uy) || 1;
+          ux = ux / l0 + 4 * (R.p[1][0] / scale - at[0]); uy = uy / l0 + 4 * (R.p[1][1] / scale - at[1]);
+        }
+        const l = Math.hypot(ux, uy);
+        sides.set(p.id, l > 0.05 ? [ux / l, uy / l] : [1, 0]);
       }
       const U = sides.get(p.id);
       if (second) {
@@ -455,7 +474,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         // Only a lean in: this shift does not move his legs.
         const go = Math.min(0.2, Math.max(0, d - clear - 0.1)) * ramp(t, 0, 0.8) * (1 - ramp(t, 1.4, 2.8));
         g = [at[0] + ((q[0] - at[0]) / d) * go, at[1] + ((q[1] - at[1]) / d) * go];
-        join = 0.9 * (1 - ramp(t, 1.0, 1.7)) * (1 - 0.6 * ramp(d, 1.4, 2.4));
+        if (!held) join = 0.9 * (1 - ramp(t, 1.0, 1.7)) * (1 - 0.6 * ramp(d, 1.4, 2.4));
       }
       const now = t < 1.2 ? [...lying, ...c.core.poses.map(span)] : lying;
       for (let i = 0; i < 4; i++) for (const L of now) {
@@ -470,6 +489,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (Math.hypot(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
+      if (held) edits.get(p.id).aside = true;
     }
   }
 

@@ -60,10 +60,14 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     let playDt = dt, rewound = false;
     if (loose) Object.assign(clock, { at: null, t: null, offense: null, tape: false, phase: null, rewound: false });
     else {
-      playDt = stepPlayClock(clock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut || leap, first, dt });
+      // The clock starts over as the offense reaches the line from its
+      // huddle. That is the same down, so the players carry on.
+      const arrives = clock.huddled && !ctx.huddle && !ctx.replay && !tape && play.phase === "presnap" && !!play.atLine && clock.offense === s.offense;
+      playDt = stepPlayClock(clock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut || leap || arrives, first, dt });
       rewound = !!clock.rewound || (leap && !baseCut);
       if (play.phase === "dead" && !(play.incompleteTail && (ctx.replay || tail))) playDt = dt;
     }
+    clock.huddled = ctx.huddle && play.phase === "presnap";
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
     // Seconds the play moved, also when a held tape is dragged forward
     // into its last moment, where animDt() is zero.

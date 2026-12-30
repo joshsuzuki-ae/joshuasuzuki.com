@@ -2,7 +2,7 @@
 import { sub, mad, mix, norm, perp, qm, qv, qa, LEFT, UP } from "../../vec.js";
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { extent, gripOf, handOf, mixLayout, copyLayout, newLayout } from "./rig.js";
-import { CARRY, CATCH, TUCK, REST, THROWS } from "./poses.js";
+import { CARRY, CATCH, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
 import { across } from "./view.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
@@ -110,11 +110,13 @@ export function carry(K, S, o) {
     }
   }
 
-  // Offered out to the back on an RPO.
+  // Offered out to the back at the mesh, and fed on toward him as the
+  // handoff nears.
   if (S.ride > 0.001) {
-    keyed(K, CATCH, A, 0.6 * S.side, -0.1, 0.08);
-    turnHold(A, qa(UP, -0.6 * S.side));
-    A.twist = -0.25 * S.side; A.lean = 0.2;
+    const feed = S.feed || 0;
+    keyed(K, CATCH, A, (0.6 + 0.3 * feed) * S.side, -0.1 - 0.04 * feed, 0.08 + 0.12 * feed);
+    turnHold(A, qa(UP, -(0.6 + 0.2 * feed) * S.side));
+    A.twist = -(0.25 + 0.1 * feed) * S.side; A.lean = 0.2 + 0.05 * feed;
     mixLayout(o, o, A, S.ride);
   }
 
@@ -127,6 +129,15 @@ export function carry(K, S, o) {
     H.pull = 0.5;
     A.twist += 0.12 * pump * run;
     mixLayout(o, o, A, smooth(0, 1, S.tuck));
+  }
+
+  // Gathered for a shovel, then pushed out.
+  if (S.gather > 0.001) {
+    const u = S.push || 0, to = (S.aim || 0) * (0.25 + 0.2 * u), a = SHOVEL.at, b = SHOVEL.push;
+    keyed(K, SHOVEL, A, to, (b[1] - a[1]) * u, (b[2] - a[2]) * u);
+    turnHold(A, qa(UP, -0.5 * to));
+    A.twist = -0.3 * to;
+    mixLayout(o, o, A, smooth(0, 1, S.gather));
   }
 
   if (S.cock > 0.001) {
@@ -215,6 +226,10 @@ function path(ts, ps, t) {
 }
 
 const R0 = newLayout(), H0 = {}, H1 = {};
+// On an upright screen the side edge is nearer than the lower one, so the
+// forearm runs out that way.
+function aside(K, o) { o.out = K.tall; o.hang[0] += 1.2 * K.tall; }
+const REACH = [0.15, 1, 0.75, 0]; // share of the extra reach at each point after the release
 const SETTLE = 0.14; // least seconds the forearm takes to settle under the wrist
 // `from` is the layout the swing left; `since` seconds after the
 // simulation threw; the ball leaves at `lag`. `cock` is how far back it
@@ -237,16 +252,20 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     set(Lh.fwd, mixDir(H0.fwd, R0.hands[0].fwd, w)); set(Lh.palm, mixDir(H0.palm, R0.hands[0].palm, w));
     Lh.pull = lerp(from.hands[0].pull, 0, w);
     o.low = smooth(0, Math.max(lag, SETTLE), since); set(o.hang, R0.hang);
+    aside(K, o);
     return o;
   }
   const s = since - lag, end = throwLength(T);
   gripOf(K.f, R0.hands[1], R0.c, R0.nose, K.size, G);
   const ts = [0], ps = [G.wrist];
-  for (const [at, p] of T.after) {
+  for (let j = 0; j < T.after.length; j++) {
+    const [at, p] = T.after[j], out = REACH[j] || 0;
     ts.push(at);
-    // On an upright screen the arm keeps to its own side and drops sooner.
-    const k = K.tall * smooth(0, 0.2, at);
-    ps.push(k > 0 ? spot(K, p, undefined, (0.95 - p[0]) * 0.6 * k, -0.3 * k * smooth(-1.5, 0, p[1])) : spot(K, p));
+    // The arm reaches on after the ball and comes down a little lower, so
+    // the forearm covers less of the picture. On an upright screen it
+    // keeps to its own side and drops sooner.
+    const k = K.tall * smooth(0, 0.2, at), edge = K.tall * (j ? 1 : 0.5);
+    ps.push(spot(K, p, undefined, (1.3 - p[0]) * 0.6 * edge, (-0.3 * k - 0.06 * edge - 0.1 * out) * smooth(-1.5, 0, p[1]), (0.42 + 0.12 * K.tall) * out));
   }
   copyLayout(o, R0);
   const H = o.hands[1];
@@ -266,6 +285,9 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   H.pull = 1 - back;
   o.low = smooth(0, Math.max(lag, SETTLE), since) * (1 - back);
   set(o.hang, mix(R0.hang, T.end.hang, k));
+  // The elbow stays out under the wrist, and toward the edge of an upright screen.
+  o.hang[2] += 0.5 * k;
+  aside(K, o);
   set(o.body, mix(mix(R0.body, T.end.body, k), [0, 0, 0], back));
   o.twist = lerp(lerp(R0.twist, T.end.twist, k), 0, back);
   o.lean = lerp(lerp(R0.lean, T.end.lean, k), 0.1, back);
@@ -281,6 +303,42 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     set(H.fwd, mixDir(H.fwd, REST.r.fwd, back)); set(H.palm, mixDir(H.palm, REST.r.palm, back));
     set(H.pole, mixDir(H.pole, REST.pole[1], back));
   }
+  return o;
+}
+
+// Both hands go on after a ball pushed out of them, then drop. `shift`
+// moves the path sideways. `from` is the layout the ball left.
+const P0 = [{}, {}];
+export const pushLength = (kind) => { const a = PUSHES[kind].after; return a[a.length - 1][0]; };
+export function pushing(K, kind, from, since, shift, o) {
+  const T = PUSHES[kind], end = pushLength(kind), s = Math.max(0, since);
+  const k = smooth(0, 0.12, s), back = smooth(end * 0.55, end + 0.3, s);
+  copyLayout(o, from);
+  for (let i = 0; i < 2; i++) {
+    const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), sx = i ? 1 : -1, rest = i ? REST.r : REST.l;
+    const flipX = (v) => (i ? v : [-v[0], v[1], v[2]]);
+    const ts = [0], ps = [g.wrist];
+    for (const [at, p] of T.after) {
+      ts.push(at);
+      const keep = 1 - smooth(0.2, end, at) * 0.6;
+      ps.push(spot(K, p, undefined, sx * p[0] - p[0] + shift * keep, lift(K) * 0.6 * keep));
+    }
+    H.on = 0; set(H.at, path(ts, ps, s));
+    let j = 0;
+    while (j < T.after.length - 1 && s > T.after[j][0]) j++;
+    const a = j ? T.after[j - 1] : null, b = T.after[j], w = smooth(a ? a[0] : 0, b[0], s);
+    set(H.fwd, mixDir(a ? flipX(a[2]) : g.fwd, flipX(b[2]), w)); set(H.palm, mixDir(a ? flipX(a[3]) : g.palm, flipX(b[3]), w));
+    H.curl = lerp(lerp(from.hands[i].curl, T.curl, k), 0.3, back);
+    H.pull = lerp(from.hands[i].pull, 1, k) * (1 - back); H.bend = lerp(from.hands[i].bend, 0.8, back);
+    set(H.pole, mixDir(from.hands[i].pole, SHOVEL.pole[i], k));
+    if (back > 0) {
+      set(H.at, mix(H.at, spot(K, rest.at), back));
+      set(H.fwd, mixDir(H.fwd, rest.fwd, back)); set(H.palm, mixDir(H.palm, rest.palm, back));
+      set(H.pole, mixDir(H.pole, REST.pole[i], back));
+    }
+  }
+  set(o.body, mix(from.body, [0, 0, 0], back));
+  o.twist = lerp(from.twist, 0, back); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, back);
   return o;
 }
 
