@@ -18,6 +18,7 @@ import { weigh, fall } from "./run.js";
 import { chase } from "./chase.js";
 import { handStart, handOn } from "./handover.js";
 import { createShake, stepShake, shakeOn, shakeLeft } from "./shake.js";
+import { createTurn, stepTurn, turnOn } from "./head-turn.js";
 
 export { settleFrom, createTrack, trackSet, trackPlan, trackTo, trackStop } from "./track.js";
 export { WATCH, watchLens, OVER, clearHeight, CLEAR, overLimit, ARC_ROOM, turnTime } from "./watch.js";
@@ -90,6 +91,7 @@ export function createFeel() {
     fall: null,
     own: {}, // what one camera keeps for itself between cuts
     body: null, // shake.js, once asked for
+    turn: null, // head-turn.js, once asked for
     jumped: false,
   };
 }
@@ -174,7 +176,8 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
     }
   }
   f.phase = s.phase;
-  if (ctx.shake || f.body) stepShake((f.body ||= createShake()), view, s, ctx, dt, f.jumped);
+  if (ctx.turn || f.turn) stepTurn((f.turn ||= createTurn()), view, s, ctx, dt, f.jumped);
+  if (ctx.shake || f.body) stepShake((f.body ||= createShake()), view, s, ctx, dt, f.jumped, f.turn ? f.turn.off : 0);
   // Arriving from the other camera: the lens eases the last little way in.
   // Never while the film camera's picture is what he aims with.
   if (sky && kit.aim) f.arrive = 1;
@@ -186,6 +189,7 @@ export const ARRIVE = Object.freeze({ time: 0.32, helmet: 0.05, sky: -0.06 });
 // Adds the feel to the drawn camera. `still` gives the camera as it is with
 // the shake off, for whatever decides from it.
 export function feelOn(f, view, out, still = false) {
+  if (f.turn && !still) turnOn(f.turn, view, out);
   const sky = view.mode === "sky";
   const left = still ? 1 : shakeLeft(f.body);
   if (left < 1 && !sky) {

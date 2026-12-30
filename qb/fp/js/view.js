@@ -9,6 +9,7 @@ import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 import { dropShake } from "./camera/shake.js";
+import { dropTurn, turning, turnTold } from "./camera/head-turn.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -1255,15 +1256,20 @@ export function cameraOf(view, time, out, aspect = 0, still = false) {
   return out;
 }
 
-// Whether cameraOf() is adding shake now.
+// Whether cameraOf() is adding shake or a turn of the head now.
 export function shaking(view) {
   const f = feels.get(view);
-  return !!(f && f.body && f.body.live && view.mode !== "sky");
+  return !!(f && ((f.body && f.body.live) || turning(f.turn)) && view.mode !== "sky");
 }
 // For frames another camera places the view in.
 export function stopShake(view) {
   const f = feels.get(view);
-  if (f) dropShake(f.body);
+  if (f) { dropShake(f.body); dropTurn(f.turn); }
+}
+// The turn of the head on a play fake (camera/head-turn.js), or undefined.
+export function headTurn(view) {
+  const f = feels.get(view);
+  return f && view.mode !== "sky" ? turnTold(f.turn) : undefined;
 }
 
 // Which side of his view a bearing is on, for the pressure cue: -1 left,
