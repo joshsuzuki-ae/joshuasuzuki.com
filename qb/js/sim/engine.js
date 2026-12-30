@@ -13,7 +13,7 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
-import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
+import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
@@ -5422,6 +5422,7 @@ function checkSack(state) {
     if (r.down > 0) continue;
     const d = hypot(r.x - qb.x, r.y - qb.y);
     if (d > 0.85) continue;
+    if (state.free && freeClears(state, r)) continue;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;
