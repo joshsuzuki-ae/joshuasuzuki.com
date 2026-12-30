@@ -13,6 +13,8 @@ import { createSward } from "./sward.js";
 import { PARTS, common, overlayOnly } from "./glsl.js";
 import { TIERS, tramples, tierW } from "./tiers.js";
 import { wearLook } from "./wear.js";
+import { createLean } from "./lean.js";
+import { createShelf } from "./shelf.js";
 
 export { FONT } from "./marks.js";
 export { TIERS } from "./tiers.js";
@@ -34,7 +36,7 @@ function flat([r, g, b]) {
 }
 // Maps only some weather uses, fetched when a field first needs them.
 const LATER = { drift: (look) => /snow/i.test(look) };
-const needs = new WeakMap();
+const needs = new WeakMap(), shelves = new WeakMap();
 export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
   const maps = {}, asked = {};
   const loader = new THREE.TextureLoader();
@@ -54,6 +56,7 @@ export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
   })().catch((e) => { delete asked[n]; throw e; }));
   maps.ready = Promise.all(names.map(one)).then(() => { drawDigits(); maps.loaded = true; return maps; });
   needs.set(maps, (more) => Promise.all([maps.ready, ...more.map(one)]).then(() => maps));
+  shelves.set(maps, createShelf(maps, asked));
   return maps;
 }
 // Start fetching with the module, so the maps tend to be in before the
@@ -68,7 +71,8 @@ export const sharedTurfMaps = (aniso, key) => {
     maps.ready.catch(() => { if (shared === maps) shared = null; });
     maps.onWorldGone = () => { if (shared === maps) shared = null; };
   }
-  const more = key ? Object.keys(LATER).filter((n) => LATER[n](String(key).split("|").pop())) : [];
+  const look = key ? String(key).split("|").pop() : "";
+  const more = key ? [...Object.keys(LATER).filter((n) => LATER[n](look)), ...shelves.get(shared).back(LATER.drift(look))] : [];
   if (!more.length) return shared;
   return { ready: needs.get(shared)(more), onWorldGone: shared.onWorldGone };
 };
@@ -125,8 +129,11 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   for (const [k, n] of Object.entries(slots)) u[k] = U(tex[n] || flat(MAPS[n][1]));
   let dressed = false;
   const need = needs.get(tex);
-  const ready = (need ? need(Object.values(slots)) : tex.ready).then(() => {
-    for (const [k, n] of Object.entries(slots)) { tex[n].anisotropy = aniso; u[k].value = tex[n]; }
+  const shelf = shelves.get(tex), used = Object.values(slots).filter((n) => !(W.snow && n === "scars"));
+  let dropped = false;
+  if (shelf) shelf.hold(used);
+  const ready = (need ? need(shelf ? used : Object.values(slots)) : tex.ready).then(() => {
+    for (const [k, n] of Object.entries(slots)) { if (!tex[n] && !used.includes(n)) continue; tex[n].anisotropy = aniso; u[k].value = tex[n]; }
     dressed = true;
   });
   ready.catch((e) => console.warn(e));
@@ -159,6 +166,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     touch.placeBall(scene);
     sward.place(camera, fx, fy, dressed);
     for (const p of parts) if (p.place) p.place(renderer, scene, camera);
+    lean.place();
   };
 
   const mat = make({ roughness: 0.9 }, { tag: "g-flat", uniforms: u, fPars: groundPars(W), body: groundBody(W) });
@@ -171,18 +179,31 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   for (const m of [...sward.meshes, ...parts.flatMap((p) => p.meshes || [])]) { m.position.set(-CENTER_X, -50, 0); mesh.add(m); }
   const setWear = (w) => wearLook(u.uLook.value, w);
   setWear(wear);
+  let lean = null;
   const apply = () => {
     sward.set(still ? 0 : T.near, T.reach);
     u.uQ.value.set(T.detail, T.grad, tramples(T, W) ? 1 : 0, tierW(T, W));
     for (const p of parts) if (p.quality) p.quality(T, still);
+    if (lean) lean.quality(T, still);
   };
+  lean = createLean({ mesh, uniforms: u, W, sward, ready, apply });
   apply();
 
   return {
-    mesh, ready, uniforms: u, clearWear: () => { touch.clear(); for (const p of parts) if (p.clear) p.clear(); },
+    mesh, ready, uniforms: u, clearWear: () => { touch.clear(); for (const p of parts) if (p.clear) p.clear(); lean.clear(); },
+    // The lighter turf (lean.js): attach() before programs compile, then
+    // lean(on) at any time.
+    attach: (renderer, now) => lean.attach(renderer, now), lean: (on) => lean.set(on), lighter: lean,
+    // Lets go of shared maps this field never reads. Returns them.
+    shed() {
+      if (!shelf) return [];
+      const gone = shelf.shed();
+      if (gone.includes(u.tScar.value)) u.tScar.value = flat(MAPS.scars[1]);
+      return gone;
+    },
     // The frame world.js is about to draw.
     frame(frame, camera, out) { for (const p of parts) if (p.frame) p.frame(frame, camera, out); },
-    wear: setWear, ball: (b) => touch.ball(b),
+    wear: (w) => { setWear(w); lean.wear(); }, ball: (b) => touch.ball(b),
     quality(k) {
       still = typeof k !== "string" && k <= 0;
       if (typeof k === "string") { T = TIERS[k] || TIERS.high; apply(); return; }
@@ -197,6 +218,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
       mesh.removeFromParent();
       mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       sward.dispose();
+      lean.dispose();
+      if (shelf && !dropped) { dropped = true; shelf.drop(used); }
       for (const p of parts) if (p.dispose) p.dispose();
       for (const t of [glyphs.texture, touch.map, touch.liveMap]) t.dispose();
     },
