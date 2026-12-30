@@ -366,8 +366,8 @@ test("the play button offers play while the replay stands still", async () => {
 });
 
 test("the bar keeps its hooks and its styles keep to the HUD's rules", () => {
-  const js = read("qb/fp/js/hud/result.js");
-  const css = read("qb/fp/hud-result.css");
+  const js = ["result.js", "result-transport.js"].map((f) => read(`qb/fp/js/hud/${f}`)).join("\n");
+  const css = fs.readdirSync(path.join(ROOT, "qb/fp")).filter((n) => /^hud-(result|tools).*\.css$/.test(n)).map((n) => read(`qb/fp/${n}`)).join("\n");
   const main = read("qb/fp/js/main.js");
   for (const hook of ["fp-all22-grade", "breakdownBtn", "all22Range", "all22Toggle", "ownControl = true"]) assert.ok(js.includes(hook), hook);
   assert.match(main, /hudResult\.createResultHud\(/);

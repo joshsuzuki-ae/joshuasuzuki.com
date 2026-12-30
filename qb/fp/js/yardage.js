@@ -245,10 +245,10 @@ export function yardageState(
       return finalResult(s, r, { entry, isTwoPt: twoPt, isSituation, showMark: true });
     }
 
+    // A sack, like the live play, shows nothing while he looks to pass.
     if (r.kind === "sack") {
-      if (!s.qb) return null;
-      const spotY = Math.min(s.qb.y, s.los);
-      return liveCarrierResult(s, { spotY, x: s.qb.x, kind: "sack", isTwoPt: twoPt, isSituation, showMark: true });
+      if (!qbTookOff(ds) || !s.qb) return null;
+      return liveCarrierResult(s, { spotY: s.qb.y, x: s.qb.x, kind: "sack", isTwoPt: twoPt, isSituation, showMark: true });
     }
 
     if (r.kind === "run") {
