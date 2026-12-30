@@ -71,7 +71,8 @@ export function createTurn(make = createModel) {
     raw: zero(),
     play: null,
     // What the renderers are told (turnTold).
-    told: { on: 0, yaw: 0, side: 0, speed: 0, t: 0, fake: 0, kind: "" },
+    way: 0,
+    told: { on: 0, yaw: 0, side: 0, way: 0, speed: 0, t: 0, fake: 0, kind: "", cut: "" },
     i: {
       t: 0, // seconds since the snap, between simulation steps
       dt: 0, // seconds of play this frame
@@ -164,7 +165,7 @@ function clear(h) {
   h.live = false;
   h.why = "";
   h.home = null;
-  h.end = h.off = h.speed = h.on = h.pitch = h.roll = h.fov = 0;
+  h.way = h.end = h.off = h.speed = h.on = h.pitch = h.roll = h.fov = 0;
   h.play = null;
   h.i.s = h.i.back = null;
 }
@@ -291,6 +292,7 @@ export function stepTurn(h, view, s, ctx, dt, cut) {
       h.fov = num(o.fov, TURN_LIMITS.fov);
     }
     h.speed = (h.off - was) / real;
+    if (!h.way && Math.abs(h.off) > 0.05) h.way = Math.sign(h.off);
   } catch (e) {
     broke(h, e);
   }
@@ -312,10 +314,12 @@ export function turnOn(h, view, out) {
 //   yaw    radians added to the drawn yaw, wrapped
 //   speed  radians a second it is turning, + left
 //   side   +1 the back goes by on his left, -1 right
+//   way    +1 the head opened to the left, -1 right
 //   t, fake, kind
+//   cut    "" or what cut the turn short
 export function turnTold(h) {
   if (!turning(h)) return undefined;
   const o = h.told;
-  o.on = h.on; o.yaw = wrap(h.off); o.speed = h.speed; o.side = h.play.side; o.t = h.t; o.fake = h.play.fake; o.kind = h.play.kind;
+  o.on = h.on; o.yaw = wrap(h.off); o.speed = h.speed; o.side = h.play.side; o.t = h.t; o.fake = h.play.fake; o.kind = h.play.kind; o.way = h.way; o.cut = h.why;
   return o;
 }
