@@ -1,5 +1,6 @@
 /* First Person menus, controls: styles over menus.css. */
 
+.qm .qm-controls { grid-template-columns: minmax(0, 1fr); }
 .qm .qm-controls .qm-body { grid-template-columns: max(210px, calc(var(--u) * 264)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: calc(var(--u) * 28); }
 .qm .qm-controls .qm-ctl-acts .qm-btn { min-height: max(36px, calc(var(--u) * 40)); }
 
