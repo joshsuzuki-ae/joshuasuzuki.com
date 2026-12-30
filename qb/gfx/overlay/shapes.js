@@ -176,14 +176,13 @@ function fitHead(segs, want, wide, h) {
     // Leave some of the hook showing behind the head. A heavier stroke
     // still gets a somewhat larger one.
     const grow = Math.max(1, Math.sqrt(want / 1.5));
-    head = Math.min(want, Math.max(Math.min(reach * 0.74, 0.5 + reach * 0.45) * grow, Math.min(reach, 1.05)));
-    return { head, half: Math.max(head * ratio, Math.min(wide, h * 1.75)) };
+    head = Math.min(want, Math.max(Math.min(reach * 0.8, 0.6 + reach * 0.45) * grow, Math.min(reach, 1.05)));
+    return { head, half: Math.max(head * ratio * (head < want ? 0.92 : 1), Math.min(wide, h * 1.7)) };
   }
   const d = g.ang - prev.ang, half = Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 0.5;
-  // A gentle joint lets the head reach back over it; after a sharp one the
-  // head sits on its own leg.
+  // The head sits on its own leg, reaching a little past a gentle joint.
   const sharp = Math.min(1, Math.max(0, (half - 0.08) / 0.5));
-  const most = run * (1.3 - 0.4 * sharp), least = Math.min(want, Math.max(want * (0.7 - 0.15 * sharp), 1.0), total);
+  const most = run * (1.1 - 0.1 * sharp), least = Math.min(want, Math.max(want * (0.6 - 0.1 * sharp), 1.0), total);
   head = Math.max(least, Math.min(want, most));
   return { head, half: Math.max(head * ratio, Math.min(wide, h * 1.8)) };
 }
@@ -257,17 +256,22 @@ function finish(p, room) {
   }
   // A short one bends over beside the stem, so that its head points the
   // way back, and ends near the true spot.
-  let dl = Math.max(0, room * 0.9 - lat), db = Math.max(0, room * 0.95 - back);
+  let dl = Math.max(0, room * 0.9 - lat), db = Math.max(0, room * 1.0 - back);
   const d = Math.hypot(dl, db);
   if (d > stray) { dl *= stray / d; db *= stray / d; }
   const L = lat + dl, B = back + db;
   const at = (o, f) => ({ x: b.x + nx * o + ux * f, y: b.y + ny * o + uy * f });
-  // The stem gives a little ground and crests just past the break.
-  const give = 0.35, crest = 0.4, drop = 0.35, rad = (L - 0.08 * B + give) / 2;
+  // The stem gives a little ground and crests just past the break; the
+  // way back slants out from the stem.
+  const give = 0.35, crest = 0.5, rad = Math.min(0.6, (L + give) * 0.36);
+  const cx = rad - give, cy = crest - rad;
   const out = [at(-give * 0.6, -1.6)];
-  for (let k = 0; k <= 6; k++) {
-    const t = Math.PI * (1 - k / 6);
-    out.push(at(rad - give + rad * Math.cos(t), -drop + (drop + crest) * Math.sin(t)));
+  // Leave the bend along the tangent to the tip.
+  const ox = L - cx, oy = -B - cy, far = Math.hypot(ox, oy);
+  const end = Math.max(0, Math.min(Math.PI * 0.5, Math.atan2(oy, ox) + Math.acos(Math.min(1, rad / far))));
+  for (let k = 0; k <= 5; k++) {
+    const t = Math.PI + (end - Math.PI) * (k / 5);
+    out.push(at(cx + rad * Math.cos(t), cy + rad * Math.sin(t)));
   }
   out.push(at(L, -B));
   p.length -= 2;

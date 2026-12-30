@@ -47,8 +47,8 @@ void main() {
       S.y = max(S.y, min(2.4, widen(h, kv / uPx, iE.w) * 2.2 / iF.y));
       // A head fitted to a short leg grows little, and evenly.
       if (iE.z > 1.5) {
-        S.x = clamp(11.0 * ku / iF.x, 1.0, 1.3);
-        S.y = clamp(S.y, 1.0, 1.5);
+        S.x = clamp(12.0 * ku / iF.x, 1.0, 1.4);
+        S.y = clamp(S.y, 1.0, 1.6);
       }
     }
     float side = max(h, iF.y * S.y) + halo;

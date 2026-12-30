@@ -287,9 +287,12 @@ test("short breaks survive and hooks end near the spot", () => {
     // A short last leg takes a smaller head than a long one.
     const long = drawnRoute(s, route("go"), { scale, focus }).head;
     assert.ok(Math.abs(long - 1.5 * (focus ? 1.15 : 1) * (1 + (scale - 1) / 2)) < 1e-4, "a long leg keeps the full head");
-    assert.ok(drawnRoute(s, route("hitch"), { scale, focus }).head < long);
-    if (scale > 1) assert.ok(drawnRoute(s, route("snag"), { scale, focus }).head < long);
+    assert.ok(drawnRoute(s, route("stick"), { scale, focus }).head < long);
+    if (scale > 1) for (const key of ["hitch", "snag"]) assert.ok(drawnRoute(s, route(key), { scale, focus }).head < long);
   }
+  // A fitted head still grows with focus and with the figures.
+  const stick = (o) => drawnRoute(s, route("stick"), o).head;
+  assert.ok(stick({ focus: true }) > stick({}) && stick({ scale: 1.75 }) > stick({}));
   // Remembered after the snap, a route has the same end.
   for (const key of ["stick", "snag", "out"]) {
     const rt = { ...route(key), y: 40.4 }, pre = drawnRoute(s, { ...rt, y: 40 }), post = drawnRoute(s, rt, { known: true, scale: 1.75 });
