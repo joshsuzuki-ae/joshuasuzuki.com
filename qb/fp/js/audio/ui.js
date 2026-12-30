@@ -73,6 +73,8 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
   }
 
   const api = {
+    CUES,
+    CHANNELS,
     cue(name) {
       if (!isCue(name)) return false;
       explicitAt = now();

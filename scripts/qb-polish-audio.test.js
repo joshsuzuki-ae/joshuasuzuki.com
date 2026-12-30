@@ -133,6 +133,7 @@ test("every interface cue renders quietly and ends in silence", () => {
 test("volumes clamp, persist and tell their listeners", () => {
   const store = memory();
   const { api, inner } = createUiAudio({ store, target: null });
+  assert.equal(api.CHANNELS, CHANNELS, "menus without an import can list them");
   assert.deepEqual(CHANNELS.map((c) => c.id), ["master", "voice", "crowd", "effects", "ui"]);
   assert.equal(api.getVolume(), 1);
   assert.equal(api.cue("select"), false, "silent before the game attaches");

@@ -178,7 +178,7 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
         }
       }
       sweep(ctx.currentTime);
-      start(beatBuf, 0, beatBuf.duration, { at: ctx.currentTime, gain: accent ? 0.45 : 0.3, pan: 0, cutoff: 20000, wet: 0, speed: accent ? 1.12 : 1, rank: 1, steady: true });
+      start(beatBuf, 0, beatBuf.duration, { at: ctx.currentTime, gain: accent ? 0.75 : 0.5, pan: 0, cutoff: 20000, wet: 0, speed: accent ? 1.12 : 1, rank: 1, steady: true });
     },
     // Slow motion: what is sounding slows with the game.
     setRate(r) {
