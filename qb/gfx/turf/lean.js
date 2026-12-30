@@ -10,18 +10,18 @@ import { BOX, bakeGlsl, leanGround, leanBlades } from "./lean-glsl.js";
 export const LEAN = {
   per: 6, perB: 4,          // texels a yard in the finer and the coarser map
   bakeFp: 0.025, bakeSoft: 0.8,
-  scarNear: 0.04, scarFar: 0.012,
+  scarNear: 0.04, scarFar: 0.012, scuff: true,
   can: [0.03, 0.05], canSnow: [0.03, 0.05],
-  snowSide: false, micro: false,
+  snowSide: false, micro: true,
   broad: "baked", broadGain: 1.5, broadFill: 0.3, snowBroad: 0.75, lowBroad: true,
   grain: 1, highCap: 0,
-  paint: true, shadow: true, shadowMost: 1, sky: true, floods: true,
-  bladeFetch: true, bladeTaps: 1, bladeSky: true, jitter: 0.09, pad: 0.85, tip: 0.15,
+  paint: true, shadow: false, shadowMost: 1, sky: false, floods: true,
+  bladeFetch: true, bladeTaps: 3, bladeSky: false, jitter: 0.05, pad: 1, tip: 0,
   // By tier: taps, share of the tier's blades and reach, and what makes
   // up for the blades left out (width, brightness, bed shade, contrast).
   tiers: {
-    2: { aniso: 4, near: 0.6, reach: 0.85, fix: [1.15, 1.0, 0.95, 1.05] },
-    1: { aniso: 3, near: 0.9, reach: 1, fix: [1.04, 1.0, 1.0, 1.0] },
+    2: { aniso: 4, near: 1, reach: 0.7, fix: [1, 1, 1, 1] },
+    1: { aniso: 4, near: 1, reach: 1, fix: [1, 1, 1, 1] },
     0: { aniso: 2, near: 1, reach: 1, fix: [1, 1, 1, 1] },
   },
 };
@@ -95,13 +95,14 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
     for (let i = 0; i < w.length; i++) if (w[i] !== 0) { trodden = true; return; }
   }
 
-  let T = TIERS.high, still = false;
+  let T = TIERS.high, still = false, low = 0;
   function grade() {
     const S = K.tiers[T.detail] || K.tiers[2];
-    U.uLean.value.set(on ? 1 : 0, S.aniso, S.near, on && trodden && tramples(T, W) ? 1 : 0);
+    U.uLean.value.set(on ? 1 : 0, S.aniso, 1 / S.reach, on && trodden && tramples(T, W) ? 1 : 0);
     if (on) {
       U.uLeanB.value.fromArray(S.fix);
-      if (!still) sward.set(T.near * S.near, T.reach * S.reach);
+      if (S.low) for (let i = 0; i < 4; i++) U.uLeanB.value.setComponent(i, S.fix[i] + (S.low[i] - S.fix[i]) * low);
+      if (!still) sward.set(T.near * (S.near + ((S.lowNear ?? S.near) - S.near) * low), T.reach * S.reach, S.fade);
     } else U.uLeanB.value.set(1, 1, 1, 1);
   }
 
@@ -158,8 +159,14 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
     // After the wear changed.
     wear() { if (on && !baked.equals(u.uLook.value)) bake(); },
     // Each frame, once the blades are placed.
-    place() {
+    place(cam, fx, fy) {
       if (!on) return;
+      const S = K.tiers[T.detail] || K.tiers[2];
+      if (S.low || S.lowNear) {
+        const z = cam.matrixWorld.elements[14], k = 2 / cam.projectionMatrix.elements[5];
+        const next = 1 - THREE.MathUtils.smoothstep(z * k, 1.0, 2.1);
+        if (Math.abs(next - low) > 0.02 || (next !== low && (next === 0 || next === 1))) { low = next; grade(); if (!still) sward.place(cam, fx, fy, true); }
+      }
       look();
       U.uLean.value.w = trodden && tramples(T, W) ? 1 : 0;
       // Blades and bed keep the character of the tier's own density.

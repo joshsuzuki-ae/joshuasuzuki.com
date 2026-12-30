@@ -1,7 +1,8 @@
 "use strict";
 
 // The lighter turf First Person draws under `lean` (qb/gfx/turf/lean.js,
-// lean-glsl.js, shelf.js and qb/gfx/weight/turf.js), built without a GPU.
+// lean-glsl.js, shelf.js, stamp.js and qb/gfx/weight/turf.js), built
+// without a GPU.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -17,6 +18,7 @@ async function all() {
     shared: "gfx/render/shared.js", lighting: "gfx/render/lighting.js", looks: "gfx/render/looks/index.js", teams: "js/render/teams.js",
     turf: "gfx/turf/turf.js", lean: "gfx/turf/lean.js", glsl: "gfx/turf/lean-glsl.js", hook: "gfx/weight/turf.js",
     weight: "js/gameday/weight.js", follow: "gfx/render/follow.js", inputs: "gfx/weather/inputs.js", wx: "gfx/weather/turf.js",
+    contact: "gfx/turf/contact.js", stamp: "gfx/turf/stamp.js", blot: "gfx/turf/blot.js", warm: "gfx/render/lighting-warm.js",
   };
   mods = {};
   for (const [k, f] of Object.entries(names)) mods[k] = await load(f);
@@ -28,7 +30,7 @@ function fakeRenderer() {
     target: null, drawn: [], compiled: [], autoClear: true,
     initTexture() {}, setRenderTargetTextures() {}, clear() {},
     setRenderTarget(t) { r.target = t; }, getRenderTarget: () => r.target,
-    render(scene) { r.drawn.push(r.target); }, compile(scene) { r.compiled.push(scene); },
+    render(scene) { r.drawn.push(r.target); r.last = scene; }, compile(scene) { r.compiled.push(scene); },
     getClearAlpha: () => 1, getClearColor: (c) => c, setClearColor() {}, properties: { get: () => ({}) },
   };
   return r;
@@ -170,16 +172,103 @@ test("only a world with a weight takes part", async () => {
   assert.deepEqual(m.hook.hooks({ weight: m.weight.FULL, renderer: fakeRenderer() }), {});
   const b = await build(m, "midday");
   const weight = m.weight.createWeight(true), h = m.hook.hooks({ weight, renderer: b.renderer }), world = { turf: b.turf };
-  h.part("turf", world);
+  h.made(world, { kept: new Set() });
   await h.lit(world);
-  assert.equal(b.renderer.drawn.length, 2, "baked while the world builds");
+  assert.ok(b.turf.uniforms.tDyn.value.isRenderTargetTexture, "contacts are stamped on the GPU");
+  b.renderer.drawn.length = 0;
   b.turf.quality(0);
   assert.equal(b.turf.lighter.on, false, "light is captured from the full turf");
   b.turf.quality("high"); h.graded(world);
   assert.equal(b.turf.lighter.on, true);
+  assert.equal(b.renderer.drawn.length, 2, "baked while the world builds");
   weight.set(false); b.turf.quality("high"); h.graded(world);
   assert.equal(b.turf.lighter.on, false);
+  assert.ok(b.turf.uniforms.tDyn.value.isRenderTargetTexture, "and stamped under High too");
+
+  b.renderer.drawn.length = 0;
+  b.turf.contact([{ x: 26, y: 50 }], 1);
+  h.frame(world, { blind: true }, eye(m));
+  assert.equal(b.renderer.drawn.length, 0, "nothing for a frame nobody sees");
+  h.frame(world, {}, eye(m));
+  assert.equal(b.renderer.drawn.length, 1);
   b.turf.dispose();
+});
+
+const player = (x, y, z = 1) => ({ J: { k: 1, pelvis: [x, y, z], chest: [x, y + 0.3, z + 0.4], head: [x, y + 0.4, z + 0.8], legs: [{ hip: [x - 0.1, y, z], knee: [x - 0.1, y, 0.3], ankle: [x - 0.1, y, 0.1] }, { hip: [x + 0.2, y, z], knee: [x + 0.2, y + 0.2, 0.6], ankle: [x + 0.2, y + 0.3, 0.3] }], arms: [] } });
+
+test("the GPU stamps the blotches the CPU would paint", async () => {
+  const m = await all();
+  const { THREE } = m.shared;
+  const r = fakeRenderer(), s = m.stamp.createStamp(r), scene = new THREE.Scene();
+  const cpu = m.contact.createContact(26.67), gpu = m.contact.createContact(26.67);
+  let shown = gpu.map;
+  gpu.stampWith(s, (t) => { shown = t; });
+  assert.equal(shown, s.texture);
+  gpu.paint(scene, 26, 40, true);
+  assert.equal(shown, s.texture, "the unseen first frame leaves it alone");
+
+  const list = [player(26, 40), player(27, 41, 0.3), player(45.5, 40)];
+  for (const c of [cpu, gpu]) c.set(list, 1);
+  cpu.paint(scene, 26, 40, true);
+  const hdr = new THREE.WebGLRenderTarget(4, 4);
+  gpu.paint(scene, 26, 40, true, hdr);
+  assert.equal(r.target, hdr, "the frame's own target is bound again");
+  assert.equal(r.autoClear, true);
+  assert.deepEqual(r.drawn, [s.target]);
+  assert.ok(s.count > 8);
+  assert.deepEqual(gpu.box.toArray(), cpu.box.toArray());
+  assert.deepEqual(gpu.liveMap.image.data, cpu.liveMap.image.data, "footprints are the same");
+  const geo = r.last.children[0].geometry, mat = r.last.children[0].material;
+  assert.equal(geo.instanceCount, s.count);
+  assert.equal(mat.blendSrc, THREE.OneFactor); assert.equal(mat.blendDst, THREE.OneMinusSrcColorFactor);
+  sound(mat.vertexShader, "stamp vertex"); sound(mat.fragmentShader, "stamp");
+
+  const again = new Uint8Array(512 * 512 * 2), L = s.list;
+  for (let i = 0; i < L.length; i += 8) m.blot.blot(again, 512, 512, L[i], L[i + 1], L[i + 2], L[i + 3], L[i + 4], L[i + 5], Math.abs(L[i + 6]), 2, L[i + 6] < 0 ? 1 : 0, L[i + 7]);
+  let worst = 0;
+  for (let i = 0; i < again.length; i++) worst = Math.max(worst, Math.abs(again[i] - cpu.map.image.data[i]));
+  assert.ok(worst <= 2, `off by ${worst}`);
+
+  gpu.set(list, 1); gpu.paint(scene, 26, 40, true, hdr);
+  assert.equal(r.drawn.length, 1, "an unchanged map is not drawn again");
+  gpu.set([], 1); gpu.paint(scene, 26, 40, true, hdr);
+  assert.equal(s.count, 0);
+  assert.equal(geo.instanceCount, 0);
+
+  // A frame drawn without the step ahead falls back, and returns.
+  gpu.set(list, 1); gpu.paint(scene, 26, 40, true);
+  assert.equal(shown, gpu.map);
+  assert.deepEqual(gpu.map.image.data, cpu.map.image.data);
+  gpu.set(list, 1); gpu.paint(scene, 26, 40, true, hdr);
+  assert.equal(shown, s.texture);
+  assert.equal(r.drawn.length, 2);
+  s.dispose();
+});
+
+test("stamping waits its turn behind lighting's own work", async () => {
+  const m = await all();
+  const r = fakeRenderer(), ran = [];
+  m.warm.keepKit(r);
+  const kit = m.warm.kitFor(r), s = m.stamp.createStamp(r, 4);
+  kit.ahead = (t) => ran.push(["light", t]);
+  s.ahead((t) => ran.push(["turf", t]));
+  s.ahead((t) => ran.push(["turf", t]));
+  assert.equal(ran.length, 0);
+  const go = kit.ahead; kit.ahead = null; go("hdr");
+  assert.deepEqual(ran, [["light", "hdr"], ["turf", "hdr"]]);
+
+  s.begin();
+  s.put(100, 100, 5, 5, 1, 0, 0.001, 0); s.put(-50, 100, 5, 5, 1, 0, 0.5, 0); s.put(NaN, 100, 5, 5, 1, 0, NaN, 0); s.put(100, 100, 0, 5, 1, 0, 0.5, 0);
+  assert.equal(s.count, 0);
+  for (let i = 0; i < 9; i++) s.put(100 + i, 100, 5, 5, 1, 0, 0.5, 1);
+  assert.equal(s.count, 4);
+  assert.equal(s.list[6], -0.5);
+
+  const light = () => {};
+  kit.ahead = light; s.ahead(() => ran.push("late"));
+  s.dispose();
+  assert.equal(kit.ahead, light);
+  m.warm.releaseKit(r);
 });
 
 test("maps no field reads are let go and come back when needed", async (t) => {

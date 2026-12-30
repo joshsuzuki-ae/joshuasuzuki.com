@@ -130,7 +130,7 @@ export function createSward(make, uniforms, W) {
 
   const ray = new THREE.Vector3(), eye = new THREE.Vector3(), vp = new THREE.Matrix4(), view = new THREE.Frustum();
   const { smoothstep } = THREE.MathUtils;
-  let density = 1, span = REACH;
+  let density = 1, span = REACH, from = 0.6;
   // Yards along the ground to where this point of the screen meets it.
   const hit = (cam, x, y) => {
     ray.set(x, y, 0.5).unproject(cam).sub(eye).normalize();
@@ -197,7 +197,7 @@ export function createSward(make, uniforms, W) {
           const lo = Math.sqrt(nx * nx + ny * ny + z2), hi = Math.sqrt(fx * fx + fy * fy + z2);
           if (lo >= outer) continue;
           // The share peaks at x = 1.
-          const most = shareAt(Math.max(near, Math.min(Math.max(r, farOf(lo, h)), farOf(hi, h))) / r) * (1 - smoothstep(lo * k, lim * 0.6, lim)) * tall;
+          const most = shareAt(Math.max(near, Math.min(Math.max(r, farOf(lo, h)), farOf(hi, h))) / r) * (1 - smoothstep(lo * k, lim * from, lim)) * tall;
           if (most <= 0) continue;
           const c = pool[found.length] || (pool[found.length] = {});
           c.cx = cx; c.cy = cy; c.S = S; c.code = i * 16; c.d = lo;
@@ -221,7 +221,7 @@ export function createSward(make, uniforms, W) {
   return {
     meshes: [m], cells, dispose: () => list.dispose(),
     get blades() { return count * BATCH; },
-    set(d, r = 1) { density = d; span = REACH * r; m.visible = d > 0; if (d <= 0) { share.value.z = 0; count = g.instanceCount = 0; } },
+    set(d, r = 1, f = 0.6) { density = d; span = REACH * r; from = f; m.visible = d > 0; if (d <= 0) { share.value.z = 0; count = g.instanceCount = 0; } },
     // Raising the camera fades the blades, so a descent never pops.
     place(cam, fx, fy, on) {
       eye.setFromMatrixPosition(cam.matrixWorld);

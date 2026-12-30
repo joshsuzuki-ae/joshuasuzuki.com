@@ -62,6 +62,10 @@ export function bakeGlsl(W, K) {
     fetch = must(fetch, /float live = [^;]+;/, "float live = 0.0;");
     // Scuffs are a few centimetres across: average more of them than
     // there are samples of everything else.
+    if (K.scuff && !W.snow) {
+      fetch = must(fetch, "if (show > 0.0) {", "if (false) {");
+      if (W.wet) fetch = must(fetch, /g\.scuff = step[^;]+;/, "");
+    } else
     fetch = must(fetch, /g\.scuff = tRank\(sc\.g \* \(1\.0 \+ 0\.5 \* blur\), saturate\(k \* 1\.1 \+ 0\.1 \* seam\), 0\.12 \+ 0\.1 \* blur\);/, `{
       float ks = saturate(k * 1.1 + 0.1 * seam), acc = 0.0;
       for (int i = 0; i < 6; i++) {
@@ -134,6 +138,7 @@ function fetchGlsl(W, K, blade) {
   vec4 A = textureLod(tLeanA, uv, lod), B = textureLod(tLeanB, uv, max(lod - ${n(Math.log2(per / perB))}, 0.0));`;
   const worn = W.wet ? "mix(vec3(0.068, 0.082, 0.032), vec3(0.052, 0.042, 0.027), 0.7 * wxWet)" : W.snow ? "vec3(0.0646, 0.082, 0.032)" : "vec3(0.068, 0.082, 0.032)";
   let weather = "";
+  const scuff = K.scuff && !W.snow;
   if (W.snow) {
     weather = /* glsl */ `
   g.churn = ${at.churn};
@@ -154,12 +159,28 @@ function fetchGlsl(W, K, blade) {
   if (show > ${W.wet ? "0.04" : `mix(${n(K.scarNear)}, ${n(K.scarFar)}, blur)`}) {
     float flip; vec2 su = tScarUv(p, flip);
     vec3 sc = textureGrad(tScar, su, dx * ST, dy * ST).rgb;
-    float k = show * smoothstep(0.05, 0.4, abs(gNear(p.y, 10.0)));
+    float seam = smoothstep(0.05, 0.4, abs(gNear(p.y, 10.0)));
+    float k = show * seam;
+    ${scuff ? "g.scuff = tRank(sc.g * (1.0 + 0.5 * blur), saturate(k * 1.1 + 0.1 * seam), 0.12 + 0.1 * blur);" : ""}
     g.divot = tRank(sc.r * (1.0 + 1.6 * blur), k, 0.05 + 0.1 * blur) * (1.0 - 0.35 * blur);
     ${W.wet ? "g.divot = saturate(g.divot * 1.3);" : ""}
     g.soil = (sc.b - 0.5) * 6.25;
-  }`;
+  }${scuff ? ` else if (show > 0.002) g.scuff = (0.003 + 0.055 * smoothstep(0.02, 0.08, fp) * (1.0 - 0.6 * smoothstep(0.08, 0.2, fp)) + show * 0.1) * smoothstep(0.002, 0.008, show);` : ""}`;
   }
+  const LIVED0 = `  float k0 = ${at.lean};
+  if (live > 0.0) {
+    float dw = live * (0.04 + 0.1 * W), tram = live * (0.3 + 0.5 * W);
+    g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
+    k0 *= (1.0 - 0.6 * tram) * (1.0 - 0.5 * dw / (1.0 - 0.5 * g.wear));
+    g.wear = saturate(g.wear + dw);
+  }`;
+  const LIVED = `  float k0 = ${at.lean};
+  if (live + g.scuff > 0.0) {
+    float dw = live * (0.04 + 0.1 * W) + g.scuff * (0.15 + 0.3 * W), tram = saturate(live * (0.3 + 0.5 * W) + g.scuff * 0.7);
+    g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
+    k0 *= (1.0 - 0.6 * tram) * (1.0 - 0.5 * dw / (1.0 - 0.5 * g.wear));
+    g.wear = saturate(g.wear + dw);
+  }`;
   return /* glsl */ `
 uniform sampler2D tLeanA, tLeanB;
 float tLeanBroad = 0.0;
@@ -180,14 +201,7 @@ Ground tLeanFetch(vec2 p, vec2 dx, vec2 dy){
   ${at.broad ? `tLeanBroad = ${at.broad};` : ""}
   float live = uLean.w > 0.5 ? textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r : 0.0;
   g.live = live;
-  float k0 = ${at.lean};
-  if (live > 0.0) {
-    float dw = live * (0.04 + 0.1 * W), tram = live * (0.3 + 0.5 * W);
-    g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
-    k0 *= (1.0 - 0.6 * tram) * (1.0 - 0.5 * dw / (1.0 - 0.5 * g.wear));
-    g.wear = saturate(g.wear + dw);
-  }
-  ${weather}
+${scuff ? weather + "\n" + LIVED : LIVED0 + "\n  " + weather}
   ${mow}
   g.lean = lean * k0;
   g.relief = (1.0 - 0.45 * g.wear) * clamp(1.0 + 0.08 * g.tone, 0.8, 1.2);
@@ -307,7 +321,7 @@ function groundBody(src, body, W, K, sky) {
   const [c0, c1] = W.snow ? K.canSnow : K.can;
   b = must(b, "float fineK = 1.0 - smoothstep(0.03, 0.05, px);", `float fineK = 1.0 - smoothstep(${n(c0)}, ${n(c1)}, px);`);
   const side = new RegExp(`if \\(obl > 0\\.0 && ${GATE.side.replace(/[().*]/g, "\\$&")}\\) \\{[\\s\\S]*?\\n  \\}\\n`);
-  if (!(W.snow && K.snowSide)) b = must(b, side, "");
+  if (!(W.snow && K.snowSide) && !K.side) b = must(b, side, "");
   const broad = /if \(hiQ && midK > 0\.0\) \{[\s\S]*?\n\}/;
   if (K.broad === "baked") {
     const v = W.snow
@@ -316,7 +330,7 @@ function groundBody(src, body, W, K, sky) {
     b = must(b, broad, `broad = ${v} * step(0.001, midK) * ${K.lowBroad ? "1.0" : "float(hiQ)"};`);
   } else if (K.broad === "tf") b = must(b, broad, "broad = tf.b * 0.9 * step(0.001, midK);");
   if (!K.micro) b = must(b, /if \(uQ\.x > 1\.5 && nearK > 0\.0 && sunVis > 0\.0\) \{[\s\S]*?\n\}/, "");
-  if (K.grain !== 1) b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * ${n(K.grain)});`);
+  if (K.grain !== 1) b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * mix(${n(K.grain)}, 1.0, lowCam));`);
 
   if (K.lod) {
     pars += `vec3 tLeanTap(sampler2D t, vec2 uv, vec2 a, vec2 b){
@@ -330,7 +344,7 @@ function groundBody(src, body, W, K, sky) {
 if (px < ${n(K.tuftFar)}) tf = tN(textureGrad(tTuft, (gp + off) * TT, gx * TT * 1.1, gy * TT * 1.1).rgb) * (1.0 - smoothstep(${n(K.tuftFar * 0.6)}, ${n(K.tuftFar)}, px));`);
 
   // The bed under fewer blades.
-  b = must(b, /float under = [^;]+;/, (s) => `${s}\nunder *= uLeanB.z;`);
+  b = must(b, /float under = [^;]+;/, (s) => `${K.bedReach ? s.replace(/uSward\.y/g, "(uSward.y * uLean.z)") : K.fade ? s.replace("uSward.y * 0.55", `uSward.y * ${n(K.fade * 0.92)}`) : s}\nunder *= uLeanB.z;`);
 
   // Paint.
   if (K.paint) {
@@ -375,7 +389,7 @@ export function leanGround(sh, W, K) {
     const head = must(src.slice(0, i), "void main() {", `${UNIFORMS}uniform vec4 uLeanB;\n${sky ? "varying vec3 vLeanSky;\n" : ""}${L.pars}\nvoid main() {`);
     return {
       vertexShader: sky ? addVertex(sh.vertexShader, SKY_V, "vLeanSky = tLeanSky();") : sh.vertexShader,
-      fragmentShader: `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\nif (uLean.x > 0.5) {\n${L.body}\n} else {\n${body}\n}\n${src.slice(j)}`,
+      fragmentShader: K.solo ? `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\n${L.body}\n${src.slice(j)}` : `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\nif (uLean.x > 0.5) {\n${L.body}\n} else {\n${body}\n}\n${src.slice(j)}`,
     };
   });
 }
@@ -389,12 +403,14 @@ export function leanBlades(sh, W, K) {
     const fetch = fnText(v, FETCH);
     const sky = skyOk(fr, K) && K.bladeSky && IRR.test(fr) && v.includes("float tShadeAt(vec3 w){");
     v = must(v, fetch, `${fetch}\n${UNIFORMS}uniform vec4 uLeanB;\n${K.bladeFetch ? fetchGlsl(W, K, true) : ""}`);
+    if (K.bpaint) { v = must(v, "float tLeanBroad = 0.0;", "float tLeanBroad = 0.0;" + PAINT_NEAR); v = must(v, "vec3 alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.86 + 0.14 * r2, 0.92 + 0.12 * r5, painted);", `vec3 alb = c; painted = 0.0; if (tLeanPainted(look, ft)) alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.86 + 0.14 * r2, 0.92 + 0.12 * r5, painted); else { ${W.under} ${W.over} }`); }
     if (K.bladeFetch) v = must(v, "Ground g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));", "Ground g;\n    if (uLean.x > 0.5) g = tLeanFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03)); else g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));");
     v = must(v, /(float kg = [^;]+;)/, (s) => `${s}\n    kk *= uLeanB.w; kg *= uLeanB.w;`);
     v = must(v, /(float hw = max\([^;]+;)/, (s) => `${s}\n    hw *= uLeanB.x;`);
     if (K.pad !== 1 || K.tip !== 0) v = must(v, "float x = position.x * (hw * (1.0 - 0.4 * t) + 1.0);", `float x = position.x * (uLean.x > 0.5 ? hw * (1.0 - ${n(0.4 + K.tip)} * t) + ${n(K.pad)} : hw * (1.0 - 0.4 * t) + 1.0);`);
     v = must(v, /(tJit = root \+ \(vec2\(r1, r3\) - 0\.5\) \* )0\.05;/, (_, a) => `${a}(uLean.x > 0.5 ? ${n(K.jitter)} : 0.05);\n    vSun *= uLeanB.y; vAmb *= uLeanB.y;`);
 
+    if (K.fade) v = must(v, "smoothstep(uSward.y * 0.6, uSward.y, e)", `smoothstep(uSward.y * (uLean.x > 0.5 ? ${n(K.fade)} : 0.6), uSward.y, e)`);
     let pars = UNIFORMS;
     if (K.edge) fr = must(fr, "gBand(vEdge.x, bw, 1.8)", "(uLean.x > 0.5 ? gBox(vEdge.x, bw, 2.1) : gBand(vEdge.x, bw, 1.8))");
     if (K.keep) fr = must(fr, "if (ba < 0.01) discard;", "if (ba < 0.01 && uLean.x < 0.5) discard;");
