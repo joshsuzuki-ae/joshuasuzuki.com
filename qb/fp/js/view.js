@@ -6,6 +6,7 @@ import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 import { markGlide } from "./camera/carry-on.js";
+import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -277,9 +278,12 @@ function goal(view, s, ctx, out) {
   if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) {
     const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(out.y, s.qb.y));
     const floorY = s.los - UC_BACK - dropSoFar * 0.12;
+    const was = out.y;
     if (out.y > floorY) out.y = floorY;
     if (!view.snapped && !(s.moveInput && s.moveInput.y > 0) && out.y > view.y) out.y = view.y;
-  }
+    heldBack(view, s, out.y, was);
+  } else if (under) letGo(view, s, ctx, out);
+  if (s.free && s.phase === "live") seat(view, s, ctx, out);
   const ucKeep = under && s.phase === "live" && !s.qbRunner && s.t < UC_FOV_BLEND ? 1 - smooth(s.t / UC_FOV_BLEND) : 0;
   if (ucKeep > 0) {
     out.fov = FOV.live + (FOV.underCenter - FOV.live) * ucKeep;
@@ -543,7 +547,7 @@ function filmGoal(s, ctx, out) {
   out.roll = 0;
   out.fov = FILM.fov;
   out.k = 5;
-  return out;
+  return s.free ? keepInFilm(s, ctx, out) : out;
 }
 
 function skyGoal(s, ctx, out) {
@@ -577,7 +581,7 @@ function skyGoal(s, ctx, out) {
   out.roll = 0;
   out.fov = f.fov;
   out.k = 6;
-  return out;
+  return s.free ? keepInFilm(s, ctx, out, -34 - (f.height - SKY.height) * 0.5) : out;
 }
 
 // Clear vision cone half-angle (radians, ~64 deg matching full helmet visor
@@ -1072,7 +1076,7 @@ function moveView(view, s, ctx, dt) {
     // In the helmet the camera is his eyes, wherever the world put them; only
     // the height is eased, so a change of stance isn't a jolt, except rising
     // out of his stance on the snap or sitting on the world's guarded eye on a sack.
-    const kp = cut || !sky ? 1 : ease(dt, 4);
+    const kp = cut || !sky || ridesWith(s, ctx) ? 1 : ease(dt, 4);
     view.x += (g.x - view.x) * kp;
     view.y += (g.y - view.y) * kp;
   }

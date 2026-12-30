@@ -4,6 +4,7 @@
 // picture, and a rise over the men standing in the way.
 import { arcAt } from "../../../js/gameday/interpolate.js";
 import { clamp, lerp, smooth, ease, wrap, tanOf, fovOf, who, settleFrom, trackSet, trackPlan, trackTo } from "./track.js";
+import { wasSeated } from "./free-scramble.js";
 import { createFollow, slackFor, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
 
 // ------------------------------------------------------------ the lens
@@ -213,7 +214,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     f.oy = cut ? 0 : view.y - g.y;
     f.gap = Math.hypot(f.ox, f.oy);
     // (Within 0.2 yd the world has carried the camera on already.)
-    if (f.gap > 3 || f.gap <= 0.2) f.ox = f.oy = f.gap = 0;
+    if (f.gap > 3 || f.gap <= 0.2 || (s.free && wasSeated(view, s, ctx))) f.ox = f.oy = f.gap = 0;
     f.close = f.gap > 0 ? settleFrom(1, 0, 0, 0.6 + 0.5 * f.gap) : null;
     f.ez = rawZ;
     f.over = 0;

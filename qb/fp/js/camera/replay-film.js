@@ -11,6 +11,7 @@
 import { CENTER_X, FIELD_WIDTH, DOWNFIELD, BODY, clamp, lerp, smooth, smoother, tanHalf, fovOf, openArea, blur, envelope, sampleAt, grid } from "./replay-tape.js";
 import { steady, settle, sampleTo } from "./film-settle.js";
 import { postInWay } from "./film-post.js";
+import { freeSpan, roamRoom, softOver } from "./free-scramble-tape.js";
 
 // fov in degrees, pitch in radians down. Distances are yards.
 export const FILM_CAM = Object.freeze({
@@ -126,12 +127,16 @@ export function bakeFilm(play, shape) {
   const hi = mid + half;
   const inX = (x) => clamp(x, lo + C.pad * 0.6, hi - C.pad * 0.6);
 
+  // A quarterback the player ran himself stays in the picture wherever he goes.
+  const roam = freeSpan(play);
+  const roams = (t) => !!roam && t >= roam.from && t <= roam.to;
+  const room = roam && roamRoom(play, roam, G, envelope);
   // When the camera leaves the formation for the ball.
   let go = Infinity;
   if (play.thrown && !play.away) go = play.release;
   else if (play.away) go = play.release + 0.1;
   else if (play.handed) go = play.handoff;
-  else if (play.takeoff >= 0) go = play.takeoff;
+  else if (play.takeoff >= 0) go = roam && play.left >= 0 ? Math.min(play.left, play.takeoff) : play.takeoff;
   else if (play.kind === "sack") go = Math.max(0.4, play.end - 1.5);
   const travel = play.thrown && !play.away ? Math.max(0, play.land.y - play.los - 8) : 0;
   const move = play.thrown ? clamp(Math.max((play.arrive - play.release) * 1.3, 1.3 + travel * 0.07), 1.3, C.move + 1.3) : C.move;
@@ -160,12 +165,14 @@ export function bakeFilm(play, shape) {
       // quarterback who runs far across may leave the side.
       e.body(inX(P.x), clamp(P.y, Math.min(play.los - 12, play.py(j, 0)), play.los + 30), C.pad * lerp(0.8, 0.4, narrow), 1.2);
     }
+    if (room) e.body(room.left[i], room.low[i], 1.6, 1.6).body(room.right[i], room.low[i], 1.6, 1.6);
     wide.push((held = e));
   }
 
   // ---- The follow: the ball, the man it goes to, and room around them.
   const tight = [];
   const must = [];
+  const kept = [];
   const sub = play.subject;
   const around = lerp(C.around, C.around * 0.75, tall);
   for (let i = 0; i < N; i++) {
@@ -241,6 +248,15 @@ export function bakeFilm(play, shape) {
     }
     tight.push(e);
     must.push(m);
+    if (roam) {
+      const q = roams(t) ? extents(k) : null;
+      if (q) {
+        play.at(play.qb, t, Q);
+        q.body(Q.x, Q.y, 1, 0.8);
+        if (t >= go - 0.3) m.merge(q);
+      }
+      kept.push(q);
+    }
   }
 
   // ---- Solve: depth first, then where in that depth the camera sits.
@@ -312,6 +328,7 @@ export function bakeFilm(play, shape) {
     // much further off than the opening, else a slow drift.
     const all = extents(k).merge(first);
     for (let i = 0; i < N; i++) if (G.t(i) >= go - 0.3 || go === Infinity) all.merge(must[i]);
+    else if (kept[i]) all.merge(kept[i]);
     const fa = all.closest();
     if (refF - fa < d0 * 1.45) {
       place(all, fa, mid, play.los + 4, -0.2, a);
@@ -337,6 +354,7 @@ export function bakeFilm(play, shape) {
   // ball and the mark stay inside, and shift toward them first.
   const guard = (i) => {
     const t = G.t(i);
+    if (kept[i] && t < go) return kept[i];
     if (t < 0.05 || (go === Infinity && !calm)) return i === 0 || go === Infinity ? first : null;
     return t >= go ? must[i] : null;
   };
@@ -393,9 +411,10 @@ export function bakeFilm(play, shape) {
     let lens = tv;
     // Behind the south stands it comes forward along its own line of sight
     // and opens the lens to match.
-    if (y < C.back || z > C.top) {
+    if (roam || y < C.back || z > C.top) {
       const depth = Math.max(10, z / k.sp);
-      const s = Math.min(depth * 0.5, Math.max((C.back - y) / k.cp, (z - C.top) / k.sp));
+      const past = Math.max((C.back - y) / k.cp, (z - C.top) / k.sp);
+      const s = Math.min(depth * 0.5, roam ? softOver(past) : past);
       y += s * k.cp;
       z -= s * k.sp;
       lens = (tv * depth) / (depth - s);
