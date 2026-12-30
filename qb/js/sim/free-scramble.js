@@ -557,6 +557,7 @@ export function freeResume(state, mv, dt) {
   k.out = false;
   k.path = null;
   f.abandoned = null;
+  if (f.firstBroke === undefined) f.firstBroke = f.broke; // when he first broke out, kept for drawing replays
   f.broke = null;
   // Of the ground he took he keeps what a step could have, sideways or
   // back. A boot goes back onto its own path.

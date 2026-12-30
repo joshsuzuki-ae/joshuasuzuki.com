@@ -2,7 +2,7 @@
 // See index.js for the hooks a layer may have.
 import { clamp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, shape } from "./pursuit/body.js";
-import { freeNotice, freeSince } from "../../../js/gameday/free-animation.js";
+import { freeNotice, freeLeft } from "../../../js/gameday/free-animation.js";
 import { freeChase } from "../free-animation.js";
 
 const S = () => ({ x: 0, v: 0 });
@@ -129,7 +129,7 @@ export default function make() {
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
           if (it.p.id !== H.id) continue;
-          since = s.t - freeSince(s.free);
+          since = s.t - freeLeft(s.free);
           cx = it.x; cy = it.y; cvx = it.p.vx || 0; cvy = it.p.vy || 0;
           runs = false; live = loose = true;
           break;
