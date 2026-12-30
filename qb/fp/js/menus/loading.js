@@ -394,7 +394,7 @@ export function loadingView({ text, about, picture = null, info = null }) {
   if ((chained || fromSlow) && prev.mode !== "light" && f.mode === "light") f = safely(() => loadFacts({ text, about, info, fromMenu: true })) || f;
 
   const up = stadiumUp(pic());
-  const c = chained || fromSlow ? { ...prev, slow: null, goneAt: null, seen: false } : { at: t0, wait: up ? HOLD_MS : 0, most: 0, known: false, doneAt: null, tipAt: t0, fromMenu };
+  const c = chained || fromSlow ? { ...prev, slow: null, goneAt: null, seen: false } : { at: t0, wait: up ? HOLD_MS : 0, most: 0, known: false, doneAt: null, tipAt: t0, fromMenu, goneAt: null };
   if (fromSlow) {
     c.wait = 0;
     c.at = t0 - ENTER_MS * 2;
@@ -466,7 +466,7 @@ export function loadingView({ text, about, picture = null, info = null }) {
       c.known = true;
       c.most = Math.max(c.most, p.share);
       say(p.words ? `${p.words}…` : text);
-    } else if (c.known && at && at.renderer === "current") {
+    } else if (c.known && at && at.isNew === false) {
       // The player left the new renderer part way, so its load never finished.
       c.known = false;
       c.most = 0;
