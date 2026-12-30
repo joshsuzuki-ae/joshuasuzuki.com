@@ -275,7 +275,7 @@
 }
 
 /* ------------------------------------------------------------ phones upright */
-@media (max-width: 700px), (max-width: 900px) and (orientation: portrait) {
+@media (max-width: 700px) and (min-height: 521px), (max-width: 559px), (max-width: 900px) and (orientation: portrait) {
   .qm .qm-playbook { --pb-s: 12px; --pb-m: 14px; --pb-g: 14px; --pb-pad: 12px; }
   .qm .qm-playbook .pb-card { flex: none; width: 158px; min-height: 82px; padding: 9px 10px 7px 18px; }
   .qm .qm-playbook .pb-card-words { white-space: normal; }
