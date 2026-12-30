@@ -173,9 +173,11 @@ function fitHead(segs, want, wide, h) {
   }
   let head;
   if (hook) {
-    // Leave some of the hook showing behind the head.
-    head = Math.min(want, Math.max(Math.min(reach * 0.7, 0.5 + reach * 0.42), Math.min(reach, 1.05)));
-    return { head, half: Math.max(head * ratio * (head < want ? 0.95 : 1), Math.min(wide, h * 1.55)) };
+    // Leave some of the hook showing behind the head. A heavier stroke
+    // still gets a somewhat larger one.
+    const grow = Math.max(1, Math.sqrt(want / 1.5));
+    head = Math.min(want, Math.max(Math.min(reach * 0.74, 0.5 + reach * 0.45) * grow, Math.min(reach, 1.05)));
+    return { head, half: Math.max(head * ratio, Math.min(wide, h * 1.75)) };
   }
   const d = g.ang - prev.ang, half = Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 0.5;
   // A gentle joint lets the head reach back over it; after a sharp one the
@@ -255,13 +257,13 @@ function finish(p, room) {
   }
   // A short one bends over beside the stem, so that its head points the
   // way back, and ends near the true spot.
-  let dl = Math.max(0, room * 0.8 - lat), db = Math.max(0, room * 0.95 - back);
+  let dl = Math.max(0, room * 0.9 - lat), db = Math.max(0, room * 0.95 - back);
   const d = Math.hypot(dl, db);
   if (d > stray) { dl *= stray / d; db *= stray / d; }
   const L = lat + dl, B = back + db;
   const at = (o, f) => ({ x: b.x + nx * o + ux * f, y: b.y + ny * o + uy * f });
   // The stem gives a little ground and crests just past the break.
-  const give = 0.25, crest = 0.3, drop = 0.35, rad = (L - 0.12 * B + give) / 2;
+  const give = 0.35, crest = 0.4, drop = 0.35, rad = (L - 0.08 * B + give) / 2;
   const out = [at(-give * 0.6, -1.6)];
   for (let k = 0; k <= 6; k++) {
     const t = Math.PI * (1 - k / 6);
