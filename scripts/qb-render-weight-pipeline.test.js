@@ -6,11 +6,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LEAN, drawnScale, keptShare } from "../qb/gfx/perf/frame.js";
 import { createWorld, LEVELS } from "../qb/gfx/render/world.js";
-import { LADDER, BUILT, levelFor, hooks } from "../qb/gfx/weight/pipeline.js";
+import { LADDER, BUILT, LEAN_ANISO, levelFor, hooks } from "../qb/gfx/weight/pipeline.js";
 import { THREE, CENTER_X, MID_Y, BAKED_SHADOW } from "../qb/gfx/render/shared.js";
 import { bakedSize, leanBakedSize, LEAN_BAKED, sampleCap } from "../qb/gfx/render/lighting-memory.js";
 import { createPipeline } from "../qb/gfx/render/pipeline.js";
-import { leanChain, leanSharp, LENS_REST } from "../qb/gfx/render/pipeline-lean.js";
+import { leanChain, leanSharp, aoShare, LENS_REST } from "../qb/gfx/render/pipeline-lean.js";
 import * as passes from "../qb/gfx/render/pipeline-passes.js";
 import * as lean from "../qb/gfx/render/pipeline-lean-passes.js";
 import { createLighting, LOOK } from "../qb/gfx/render/lighting.js";
@@ -120,7 +120,7 @@ test("a world that starts lighter holds two samples across every switch", () => 
 });
 
 test("the lighter passes are sound and compile once for every level", () => {
-  const srcs = [lean.leanAo(passes.AO), lean.LEAN_DOWN, lean.LEAN_UP, lean.leanLens(passes.LENS), lean.leanFinal(passes.FINAL)];
+  const srcs = [lean.leanAo(passes.AO), lean.LEAN_BLUR, lean.LEAN_FIRST, lean.LEAN_DOWN, lean.LEAN_UP, lean.leanLens(passes.LENS), lean.leanFinal(passes.FINAL)];
   for (const src of srcs) {
     assert.doesNotMatch(src, /NaN|undefined|Infinity/);
     assert.equal(src.split("{").length, src.split("}").length);
@@ -154,16 +154,22 @@ test("the lighter passes take less memory and hand the overlay the scene", () =>
   const o = s.run(REPLAY);
   assert.ok(area(o) < area(full) * 0.5);
   assert.notEqual(o.fin, fullMat);
-  assert.equal(o.find("uFirst").length, 5);
-  assert.equal(o.find("uFirst")[0].target.width, 400);
-  const gains = o.find("uGain");
-  assert.equal(gains[0].target.width, 100, "local contrast reads the same scale as before");
-  assert.equal(gains[0].target.width, full.find("uGain")[0].target.width);
+  assert.equal(full.post.length, 17);
+  assert.equal(o.post.length, 8, "fewer passes");
+  const mix = o.find("uMix");
+  assert.equal(mix.length, 1);
+  assert.equal(mix[0].target.width, 400);
+  assert.equal(o.fin.uniforms.tBloom.value, mix[0].target.texture);
+  assert.equal(o.fin.uniforms.tAo.value, o.post[1].texture);
+  const local = o.post.find((t) => t.texture === o.fin.uniforms.tLocal.value);
+  assert.equal(local.width, full.find("uGain")[0].target.width, "local contrast reads the same scale as before");
+  assert.equal(o.post.filter((t) => t === local).length, 1, "and nothing is added onto it");
+  assert.equal(o.find("uMeter")[0].mat.uniforms.tSrc.value.image.width, 25);
   assert.equal(o.ctx.color, s.pipe.target.texture); assert.equal(o.ctx.depth, s.pipe.target.depthTexture);
   assert.ok(o.fin.uniforms.uSharp.value > 0.5);
   const mine = [...new Set(o.post)].filter((t) => t.width > 1).map(freed);
   s.size(1600, 1000, 0, false);
-  assert.ok(mine.every((g) => g.n === 1));
+  assert.ok(mine.every((g) => g.n >= 1));
   const back = s.run(REPLAY);
   assert.equal(back.fin, fullMat);
   assert.equal(back.fin.uniforms.uSharp.value, 0.5);
@@ -175,18 +181,68 @@ test("the lighter passes take less memory and hand the overlay the scene", () =>
 });
 
 test("the shorter bloom chain keeps the full chain's weight", () => {
-  const c = leanChain(5);
-  let rest = 1;
-  for (let i = 4; i > 1; i--) rest = 1 + 0.8 * rest;
-  const sum = 1 + c.last * rest;
-  let whole = 1;
-  for (let i = 5; i > 0; i--) whole = 1 + 0.8 * whole;
-  assert.ok(Math.abs(sum / c.sum - whole / 3.7) < 1e-9);
-  assert.ok(Math.abs(1 / sum - 1.8 / whole) < 1e-9);
+  const c = leanChain(1600, 1000);
+  assert.deepEqual(c.steps.map((t) => t.w), [400, 100, 25]);
+  for (const [w, h] of [[1600, 1000], [400, 300], [200, 150], [100, 70], [50, 30]]) {
+    const k = leanChain(w, h);
+    let n = 0, whole = 0;
+    for (let x = w >> 1, y = h >> 1; n < 6 && x > 4 && y > 4; n++, x >>= 1, y >>= 1) whole += 0.8 ** n;
+    assert.ok(k.steps.length >= 1 && k.steps.length <= 3);
+    assert.equal(k.steps.at(-1).at, n - 1, "exposure meters the same scale");
+    assert.ok(Math.abs((1 + k.gain[0] + k.gain[1]) / k.sum - whole / 3.7) < 1e-9, `${w}x${h}`);
+  }
   assert.equal(leanSharp(0.5, 1), 0.5);
   assert.ok(Math.abs(leanSharp(0.5, 0.8) - 0.9) < 1e-9);
   assert.ok(leanSharp(0.8, 0.5) <= 1.05);
   assert.equal(leanSharp(1.2, 0.8), 1.2);
+});
+
+test("occlusion rests under a high, wide camera only", () => {
+  const s = stage();
+  s.size(800, 500, 0, true);
+  assert.equal(aoShare(s.cam), 1, "a long lens keeps it");
+  const look = (z, fov, pitch) => {
+    s.cam.fov = fov; s.cam.updateProjectionMatrix();
+    s.cam.up.set(0, 0, 1); s.cam.position.set(26, 10, z); s.cam.lookAt(26, 10 + Math.cos(pitch), z - Math.sin(pitch)); s.cam.updateMatrixWorld(true);
+  };
+  look(2, 64, 0.1);
+  assert.equal(s.run().find("uGrid").length, 1);
+  look(11, 40, 0.56);
+  const mid = aoShare(s.cam);
+  assert.ok(mid > 0 && mid < 1, "it fades");
+  look(18, 40, 0.56);
+  const o = s.run(REPLAY);
+  assert.equal(o.find("uGrid").length, 0);
+  assert.equal(o.fin.uniforms.uAo.value, 0);
+  look(2, 64, 0.1);
+  assert.ok(s.run().fin.uniforms.uAo.value > 0);
+  s.size(800, 500, 0, false); look(18, 40, 0.56);
+  assert.equal(s.run().find("uUp").length, 1, "the full picture keeps it");
+  s.pipe.dispose();
+});
+
+test("anisotropic filtering is held to eight taps while lighter", () => {
+  const ANISO = 0x84fe, T2 = 0x0de1, got = new Map(), dead = new Set();
+  let bound = null;
+  const proto = { texParameterf(t, n, v) { got.set(bound, [n, v]); }, getParameter: () => bound, isContextLost: () => false, isTexture: (t) => !dead.has(t) };
+  const gl = Object.create(proto);
+  const renderer = { getContext: () => gl, state: { bindTexture(t, x) { bound = x; }, unbindTexture() { bound = null; } } };
+  const put = (t, v) => { bound = t; gl.texParameterf(T2, ANISO, v); bound = null; };
+  const weight = createWeight(true), H = hooks({ renderer, weight, aniso: 16 });
+  const a = {}, b = {}, c = {};
+  put(a, 16); put(b, 4); put(c, 16);
+  assert.equal(got.get(a)[1], LEAN_ANISO); assert.equal(got.get(b)[1], 4);
+  dead.add(c); got.delete(c);
+  weight.set(false);
+  assert.equal(got.get(a)[1], 16); assert.equal(got.has(c), false);
+  weight.set(true);
+  assert.equal(got.get(a)[1], LEAN_ANISO);
+  put(a, 16);
+  assert.equal(got.get(a)[1], LEAN_ANISO, "a redrawn texture stays held");
+  H.dispose();
+  assert.equal(gl.texParameterf, proto.texParameterf);
+  hooks({ renderer, weight: FULL, aniso: 16 }).dispose();
+  assert.equal(Object.hasOwn(gl, "texParameterf"), false);
 });
 
 test("the lens target is let go some seconds after a replay", () => {

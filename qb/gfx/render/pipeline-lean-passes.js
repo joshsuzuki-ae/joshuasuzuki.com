@@ -1,7 +1,6 @@
 // Lighter versions of the post passes in pipeline-passes.js, for the
-// picture drawn under `weight.lean` (pipeline-lean.js sets them up).
-// One set serves every quality level, so a change of level compiles
-// nothing.
+// picture drawn under `weight.lean` (pipeline-lean.js runs them). One set
+// serves every quality level, so a change of level compiles nothing.
 
 // Replaces one piece of a shader, and fails loudly where it is missing.
 export function swap(src, from, to) {
@@ -20,41 +19,80 @@ export function leanAo(AO, { taps = 8, far = 100 } = {}) {
   return swap(s, "smoothstep(65.0, 120.0, d)", `smoothstep(${glf(Math.round(far * 0.54))}, ${glf(far)}, d)`);
 }
 
-// Steps down the bloom chain. The first goes straight from the scene to
-// a quarter of each side: four filtered taps cover the 4x4 block and
-// four more reach into its neighbors, with bright texels counting for
-// less as in DOWN. Later steps take five taps.
-export const LEAN_DOWN = /* glsl */ `
-uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uFirst; varying vec2 vUv;
-vec3 tap(vec2 o){ return textureLod(tSrc, vUv + o * uTexel, 0.0).rgb; }
+// Both of BLUR's passes in one: a 4x4 block holds each phase of the
+// pattern once. Taps weigh by how near their depth lies to the surface
+// through the center.
+export const LEAN_BLUR = /* glsl */ `
+uniform sampler2D tSrc; varying vec2 vUv;
+ivec2 hi;
+vec2 at(ivec2 q){ return texelFetch(tSrc, clamp(q, ivec2(0), hi), 0).rg; }
+void main(){
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  hi = textureSize(tSrc, 0) - 1;
+  vec2 c = at(q);
+  if (c.g > 100.0) { gl_FragColor = vec4(c, 0.0, 1.0); return; }
+  float ax = at(q + ivec2(1, 0)).g - c.g, bx = c.g - at(q - ivec2(1, 0)).g;
+  float ay = at(q + ivec2(0, 1)).g - c.g, by = c.g - at(q - ivec2(0, 1)).g;
+  vec2 slope = clamp(vec2(abs(ax) < abs(bx) ? ax : bx, abs(ay) < abs(by) ? ay : by), -0.1 * c.g, 0.1 * c.g);
+  float tol = 1.0 / (c.g * 0.025 + 0.06);
+  float sum = 0.0, wsum = 0.0;
+  for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
+    vec2 s = at(q + ivec2(i, j));
+    float w = max(0.0, 1.0 - abs(s.g - c.g - dot(slope, vec2(i, j))) * tol);
+    sum += s.r * w; wsum += w;
+  }
+  gl_FragColor = vec4(wsum > 0.01 ? sum / wsum : c.r, c.g, 0.0, 1.0);
+}`;
+
+// The bloom chain's first step, straight from the scene to a quarter of
+// each side. Four filtered taps cover the 4x4 block and four more reach
+// into its neighbors. Bright texels count for less, as in DOWN.
+export const LEAN_FIRST = /* glsl */ `
+uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
 vec4 held(vec2 o, float w){
-  vec3 m = min(tap(o), vec3(32.0));
+  vec3 m = min(textureLod(tSrc, vUv + o * uTexel, 0.0).rgb, vec3(32.0));
   w /= 1.0 + dot(m, vec3(0.25, 0.5, 0.25));
   return vec4(m * w, w);
 }
 void main(){
-  if (uFirst > 0.5) {
-    vec4 o = held(vec2(-1, -1), 1.0) + held(vec2(1, -1), 1.0) + held(vec2(-1, 1), 1.0) + held(vec2(1, 1), 1.0);
-    o += held(vec2(-3, 0), 0.5) + held(vec2(3, 0), 0.5) + held(vec2(0, -3), 0.5) + held(vec2(0, 3), 0.5);
-    gl_FragColor = vec4(o.rgb / o.a, 1.0);
-    return;
-  }
-  vec3 o = tap(vec2(0.0)) * 4.0 + tap(vec2(-1.5, -1.5)) + tap(vec2(1.5, -1.5)) + tap(vec2(-1.5, 1.5)) + tap(vec2(1.5, 1.5));
-  gl_FragColor = vec4(min(o * 0.125, vec3(32.0)), 1.0);
+  vec4 o = held(vec2(-1, -1), 1.0) + held(vec2(1, -1), 1.0) + held(vec2(-1, 1), 1.0) + held(vec2(1, 1), 1.0);
+  o += held(vec2(-3, 0), 0.5) + held(vec2(3, 0), 0.5) + held(vec2(0, -3), 0.5) + held(vec2(0, 3), 0.5);
+  gl_FragColor = vec4(o.rgb / o.a, 1.0);
 }`;
 
-// Steps back up: four filtered taps stand in for the 3x3 tent.
-export const LEAN_UP = /* glsl */ `
-uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uGain; varying vec2 vUv;
+// Two of DOWN's steps in one, to a quarter of each side. Filtered taps
+// two texels apart read every texel, so small lights do not flicker.
+// `uTexel` halved makes it one step.
+export const LEAN_DOWN = /* glsl */ `
+uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
+const float G[6] = float[6](0.6, 0.8, 1.0, 1.0, 0.8, 0.6);
 void main(){
-  vec2 t = uTexel * 0.6;
-  vec3 o = textureLod(tSrc, vUv + t, 0.0).rgb + textureLod(tSrc, vUv - t, 0.0).rgb
-    + textureLod(tSrc, vUv + vec2(t.x, -t.y), 0.0).rgb + textureLod(tSrc, vUv + vec2(-t.x, t.y), 0.0).rgb;
-  gl_FragColor = vec4(o * 0.25 * uGain, 1.0);
+  vec3 o = vec3(0.0);
+  for (int j = 0; j < 6; j++) for (int i = 0; i < 6; i++) {
+    if ((i == 0 || i == 5) && (j == 0 || j == 5)) continue;
+    o += textureLod(tSrc, vUv + (vec2(i, j) * 2.0 - 5.0) * uTexel, 0.0).rgb * (G[i] * G[j]);
+  }
+  // (The weights add up to 4.8 squared less the four corners.)
+  gl_FragColor = vec4(min(o / 21.6, vec3(32.0)), 1.0);
+}`;
+
+// Every step back up in one pass, added onto the first step. uMix: the
+// weights of the middle and the widest step.
+export const LEAN_UP = /* glsl */ `
+uniform sampler2D tMid, tWide; uniform vec2 uMix; varying vec2 vUv;
+vec3 soft(sampler2D t){
+  vec2 h = 0.5 / vec2(textureSize(t, 0));
+  return (textureLod(t, vUv + h, 0.0).rgb + textureLod(t, vUv - h, 0.0).rgb
+    + textureLod(t, vUv + vec2(h.x, -h.y), 0.0).rgb + textureLod(t, vUv + vec2(-h.x, h.y), 0.0).rgb) * 0.25;
+}
+void main(){
+  vec3 o = soft(tMid) * uMix.x;
+  if (uMix.y > 0.0) o += soft(tWide) * uMix.y;
+  gl_FragColor = vec4(o, 1.0);
 }`;
 
 // The replay lens with fewer readings.
-export const leanLens = (LENS, taps = 8) => swap(LENS, "const int N = 14;", `const int N = ${taps};`);
+export const leanLens = (LENS, taps = 10) => swap(LENS, "const int N = 14;", `const int N = ${taps};`);
 
 // One filtered reading of occlusion, and FINAL's four depth-aware ones
 // only across an edge.

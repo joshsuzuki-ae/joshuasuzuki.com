@@ -108,10 +108,10 @@ export function createPipeline(renderer, opts = {}) {
       jobs.push(warmed(renderer));
       if (leanOn ? !lean.warmed : !started) {
         if (leanOn) lean.warmed = true; else started = true;
-        const pick = leanOn ? lean.pick : (m) => m;
-        for (const m of [...(useAo || leanOn ? [aoP, blurP] : []), ...(useBloom ? [downP, upP, copyP, meterP] : []), lensP]) { tri.material = pick(m); start(quadScene, qc, hdr); }
+        const [into, onto] = leanOn ? lean.passes(useBloom) : [[...(useAo ? [aoP, blurP] : []), ...(useBloom ? [downP, upP, copyP, meterP] : []), lensP], finP];
+        for (const m of into) { tri.material = m; start(quadScene, qc, hdr); }
         lensWarm = true;
-        tri.material = pick(finP); start(quadScene, qc, null);
+        tri.material = onto; start(quadScene, qc, null);
       }
       renderer.setRenderTarget(was);
       return Promise.all(jobs);
@@ -128,7 +128,7 @@ export function createPipeline(renderer, opts = {}) {
       asked = s;
       // Fewer samples where a large picture would pass the memory budget.
       const n = cap(choose(s, w, h, q.scale), q.lean && q.lean.samples);
-      if (q.lean && !lean) lean = createLeanPost({ ao: aoP, down: downP, up: upP, copy: copyP, lens: lensP, fin: finP }, rt);
+      if (q.lean && !lean) lean = createLeanPost({ ao: aoP, up: upP, meter: meterP, lens: lensP, fin: finP }, rt, draw);
       const again = lean ? lean.set(q.lean) : false;
       leanOn = !!q.lean;
       if (leanOn && !(q.lean.ao ?? 1)) useAo = false;
@@ -181,9 +181,12 @@ export function createPipeline(renderer, opts = {}) {
         aoP.uniforms.uTexel.value.set(1 / W, 1 / H);
         const m = camera.matrixWorldInverse.elements;
         aoP.uniforms.uUp.value.set(m[8], m[9], m[10], camera.matrixWorld.elements[14]);
-        draw(aoP, aoA);
-        blurP.uniforms.tSrc.value = aoA.texture; blurP.uniforms.uStep.value = [1, 0]; draw(blurP, aoB);
-        blurP.uniforms.tSrc.value = aoB.texture; blurP.uniforms.uStep.value = [0, 1]; draw(blurP, aoA);
+        if (leanOn) lean.ao(camera);
+        else {
+          draw(aoP, aoA);
+          blurP.uniforms.tSrc.value = aoA.texture; blurP.uniforms.uStep.value = [1, 0]; draw(blurP, aoB);
+          blurP.uniforms.tSrc.value = aoB.texture; blurP.uniforms.uStep.value = [0, 1]; draw(blurP, aoA);
+        }
       }
       const lit = scene.userData && scene.userData.gxLight;
       const film = !(lit && lit.hand);
@@ -194,14 +197,17 @@ export function createPipeline(renderer, opts = {}) {
       const adapt = film && bloom && settings.adapt > 0;
       const middle = Number.isFinite(settings.meter) ? settings.meter : lit && Number.isFinite(lit.middle) ? lit.middle + Math.log2(expo) : -2.4;
       if (bloom) {
-        let src = hdr;
-        mips.forEach((m, i) => {
-          downP.uniforms.tSrc.value = src.texture; downP.uniforms.uTexel.value.set(1 / src.width, 1 / src.height); downP.uniforms.uFirst.value = i ? 0 : 1;
-          draw(downP, m); src = m;
-        });
-        // What each pixel is measured against for local contrast.
-        copyP.uniforms.tSrc.value = mips[leanOn ? lean.localAt : Math.min(3, mips.length - 1)].texture; copyP.uniforms.uTexel.value.set(1 / local.width, 1 / local.height);
-        draw(copyP, local);
+        if (leanOn) lean.down(hdr);
+        else {
+          let src = hdr;
+          mips.forEach((m, i) => {
+            downP.uniforms.tSrc.value = src.texture; downP.uniforms.uTexel.value.set(1 / src.width, 1 / src.height); downP.uniforms.uFirst.value = i ? 0 : 1;
+            draw(downP, m); src = m;
+          });
+          // What each pixel is measured against for local contrast.
+          copyP.uniforms.tSrc.value = mips[Math.min(3, mips.length - 1)].texture; copyP.uniforms.uTexel.value.set(1 / local.width, 1 / local.height);
+          draw(copyP, local);
+        }
         if (adapt) {
           const from = meters[metered], to = meters[1 - metered];
           meterP.uniforms.tSrc.value = mips[mips.length - 1].texture; meterP.uniforms.tWas.value = from.texture;
@@ -213,8 +219,9 @@ export function createPipeline(renderer, opts = {}) {
           draw(meterP, to);
           metered = 1 - metered; settled = true; shown ||= told;
         }
-        for (let i = mips.length - 1; i > 0; i--) {
-          upP.uniforms.tSrc.value = mips[i].texture; upP.uniforms.uTexel.value.set(1 / mips[i].width, 1 / mips[i].height); upP.uniforms.uGain.value = leanOn ? lean.gain(i) : 0.8;
+        if (leanOn) lean.up();
+        else for (let i = mips.length - 1; i > 0; i--) {
+          upP.uniforms.tSrc.value = mips[i].texture; upP.uniforms.uTexel.value.set(1 / mips[i].width, 1 / mips[i].height); upP.uniforms.uGain.value = 0.8;
           draw(upP, mips[i - 1]);
         }
       }
@@ -264,7 +271,8 @@ export function createPipeline(renderer, opts = {}) {
       u.uBloom.value = bloom ? settings.bloom * 0.4 : 0;
       u.uAo.value = useAo ? settings.ao * (film && lit ? 1 + 0.25 * (lit.overcast || 0) : 1) : 0;
       u.uClarity.value = bloom ? settings.clarity : 0;
-      u.uSharp.value = leanOn ? lean.sharp(settings.sharp) : settings.sharp; u.uVignette.value = settings.vignette; u.uGrade.value = settings.grade;
+      u.uSharp.value = settings.sharp; u.uVignette.value = settings.vignette; u.uGrade.value = settings.grade;
+      if (leanOn) lean.finish(u);
       draw(finP, null);
       if (over) {
         renderer.info.reset();
