@@ -6,7 +6,6 @@ import { VERTEX, HALVE, COPY, TABLE_W, encoderFor } from "./glsl.js";
 const ACROSS = 512; // blocks across the target
 const BATCH = ACROSS * 256; // blocks drawn at once (2 MiB)
 const DONE = 0x91b1; // COMPLETION_STATUS_KHR
-const READ = 64; // rows of blocks read back at once (512 KiB)
 
 export const levelsOf = (w, h) => {
   const out = [];
@@ -26,8 +25,7 @@ const clearErrors = (gl) => { for (let i = 0; i < 8 && gl.getError() !== gl.NO_E
 export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {}) {
   const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const programs = new Map();
-  let vao = null, fbo = null, target = null, dead = false;
-  const held = new Set(); // buffers of blocks not yet moved on
+  let vao = null, fbo = null, dead = false;
 
   // Every stretch of GL work goes through here.
   const use = (fn) => {
@@ -49,13 +47,11 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
         gl.pixelStorei(gl.PACK_ROW_LENGTH, 0); gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
         return fn();
       } finally {
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-        gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.bindVertexArray(null);
         gl.useProgram(null);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
       }
     });
   };
@@ -73,8 +69,6 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
   use(() => {
     vao = gl.createVertexArray();
     fbo = gl.createFramebuffer();
-    target = texture();
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, BATCH / ACROSS);
   });
 
   const start = (key, make) => {
@@ -168,111 +162,69 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
     } finally { gl.deleteSync(f); }
   }
 
-  // Queues the encoding of one image and waits for it. begin(rows) may
-  // give a target of that many rows to draw it all in; take(at, rows)
-  // follows each batch drawn.
-  async function run(src, { kind, ch, mips = true, srgb = false, weight = [1, 1, 1, 1], good = 48 }, { begin, take }) {
+  // Encodes one image. Resolves to [{ data, width, height }] per level.
+  // Several may be under way at once.
+  //   o: { kind, ch, mips, srgb, weight: [r, g, b, a], good }
+  //
+  // Each batch is drawn into a target of its own and read with plain
+  // readPixels once the GPU is done. Pixel pack buffers are avoided:
+  // Chrome keeps the memory it sets aside for them (over 70 MB here)
+  // long after they are deleted.
+  async function encode(src, { kind, ch, mips = true, srgb = false, weight = [1, 1, 1, 1], good = 48 }) {
     const P = await ready(program(kind, ch)), H = await ready(start("halve", () => ({ src: HALVE })));
     const levels = mips ? levelsOf(src.width, src.height) : levelsOf(src.width, src.height).slice(0, 1);
     let total = 0;
     const runs = levels.map((l) => { const n = l.across * l.down, r = { ...l, from: total, n }; total += n; return r; });
-    const rowsOf = Math.ceil(total / ACROSS);
-    // Every batch is queued before any is waited for.
-    const fence = use(() => {
-      const t = upload(src, levels, srgb, H);
-      try {
-        const own = begin(rowsOf), batch = own ? total : BATCH;
-        const u = bind(P);
-        gl.bindTexture(gl.TEXTURE_2D, t);
-        into(own || target, 0, ACROSS, own ? rowsOf : BATCH / ACROSS);
-        gl.uniform1i(u.uAcross, ACROSS); gl.uniform4fv(u.uW, weight); gl.uniform1f(u.uGood, good);
-        for (let at = 0; at < total; at += batch) {
-          const count = Math.min(batch, total - at), rows = Math.ceil(count / ACROSS);
-          gl.enable(gl.SCISSOR_TEST);
-          runs.forEach((r, i) => {
-            const a = Math.max(r.from, at) - at, b = Math.min(r.from + r.n, at + count) - at;
-            if (b <= a) return;
-            const y0 = Math.floor(a / ACROSS), y1 = Math.ceil(b / ACROSS);
-            gl.scissor(0, y0, ACROSS, y1 - y0);
-            gl.uniform1i(u.uLevel, i); gl.uniform2i(u.uSize, r.width, r.height);
-            gl.uniform3i(u.uRun, r.from - at, r.across, r.n);
-            gl.drawArrays(gl.TRIANGLES, 0, 3);
-          });
-          gl.disable(gl.SCISSOR_TEST);
-          if (take) take(at, rows);
-        }
-      } finally { gl.deleteTexture(t); }
-      const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      return f;
-    });
-    await settle(fence);
-    tick();
-    return { runs, rows: rowsOf };
-  }
-
-  // Encodes one image and reads it back. Resolves to
-  // [{ data, width, height }] per level. Several may be under way at once.
-  //   o: { kind, ch, mips, srgb, weight: [r, g, b, a], good }
-  // The blocks come back through plain readPixels, a little at a time:
-  // Chrome keeps for the life of the context whatever memory it set
-  // aside to read a pixel pack buffer.
-  async function encode(src, o) {
-    let own = null;
+    const words = new Uint32Array(Math.ceil(total / ACROSS) * ACROSS * 4), all = new Uint8Array(words.buffer);
+    const slots = []; // [target, first block, rows]
     try {
-      const { runs, rows } = await run(src, o, {
-        begin(n) {
-          own = texture();
-          gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, n);
-          return own;
-        },
+      // Every batch is queued before any is waited for.
+      const fence = use(() => {
+        const t = upload(src, levels, srgb, H);
+        try {
+          for (let at = 0; at < total; at += BATCH) {
+            const rows = Math.ceil(Math.min(BATCH, total - at) / ACROSS), slot = texture();
+            slots.push([slot, at, rows]);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, rows);
+          }
+          if (gl.getError() !== gl.NO_ERROR) throw new Error("textures: no room to encode");
+          const u = bind(P);
+          gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.uniform1i(u.uAcross, ACROSS); gl.uniform4fv(u.uW, weight); gl.uniform1f(u.uGood, good);
+          for (const [slot, at, rows] of slots) {
+            const count = Math.min(BATCH, total - at);
+            into(slot, 0, ACROSS, rows);
+            gl.enable(gl.SCISSOR_TEST);
+            runs.forEach((r, i) => {
+              const a = Math.max(r.from, at) - at, b = Math.min(r.from + r.n, at + count) - at;
+              if (b <= a) return;
+              const y0 = Math.floor(a / ACROSS), y1 = Math.ceil(b / ACROSS);
+              gl.scissor(0, y0, ACROSS, y1 - y0);
+              gl.uniform1i(u.uLevel, i); gl.uniform2i(u.uSize, r.width, r.height);
+              gl.uniform3i(u.uRun, r.from - at, r.across, r.n);
+              gl.drawArrays(gl.TRIANGLES, 0, 3);
+            });
+            gl.disable(gl.SCISSOR_TEST);
+          }
+        } finally { gl.deleteTexture(t); }
+        const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        return f;
       });
-      const words = new Uint32Array(rows * ACROSS * 4), all = new Uint8Array(words.buffer);
+      await settle(fence);
       use(() => {
-        into(own, 0, ACROSS, rows);
-        for (let y = 0; y < rows; y += READ) gl.readPixels(0, y, ACROSS, Math.min(READ, rows - y), gl.RGBA_INTEGER, gl.UNSIGNED_INT, words, y * ACROSS * 4);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        for (const [slot, at, rows] of slots) {
+          into(slot, 0, ACROSS, rows);
+          gl.readPixels(0, 0, ACROSS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, words, at * 4);
+        }
       });
-      if (gl.isContextLost()) throw new Error("textures: context gone");
-      return runs.map((r) => ({ data: all.subarray(r.from * 16, (r.from + r.n) * 16), width: r.width, height: r.height }));
-    } finally { if (own) gl.deleteTexture(own); }
+      tick();
+    } finally { for (const [slot] of slots) gl.deleteTexture(slot); }
+    if (gl.isContextLost()) throw new Error("textures: context gone");
+    return runs.map((r) => ({ data: all.subarray(r.from * 16, (r.from + r.n) * 16), width: r.width, height: r.height }));
   }
 
-  // Encodes one image and keeps the blocks on the GPU. Resolves to
-  // { levels: [{ width, height, bytes }], fill(tex, format, layer), free() }.
-  // fill() moves them into `tex`, which has storage for those levels;
-  // `layer` names a layer of an array texture.
-  async function hold(src, o) {
-    const buf = gl.createBuffer();
-    const free = () => { if (held.delete(buf)) gl.deleteBuffer(buf); };
-    held.add(buf);
-    try {
-      const { runs } = await run(src, o, {
-        begin(n) {
-          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
-          // (Not a READ usage, for which Chrome would set memory aside.)
-          gl.bufferData(gl.PIXEL_PACK_BUFFER, n * ACROSS * 16, gl.STATIC_COPY);
-          return null;
-        },
-        take(at, rows) { gl.readPixels(0, 0, ACROSS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, at * 16); },
-      });
-      return {
-        levels: runs.map((r) => ({ width: r.width, height: r.height, bytes: r.n * 16 })),
-        fill(tex, format, layer = -1) { use(() => move(buf, runs, tex, format, layer)); },
-        free,
-      };
-    } catch (e) { free(); throw e; }
-  }
-
-  function move(buf, runs, tex, format, layer) {
-    if (!held.has(buf)) throw new Error("textures: blocks are gone");
-    const T = layer < 0 ? gl.TEXTURE_2D : gl.TEXTURE_2D_ARRAY;
-    gl.bindTexture(T, tex);
-    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buf);
-    runs.forEach((r, i) => {
-      if (layer < 0) gl.compressedTexSubImage2D(T, i, 0, 0, r.width, r.height, format, r.n * 16, r.from * 16);
-      else gl.compressedTexSubImage3D(T, i, 0, 0, layer, r.width, r.height, 1, format, r.n * 16, r.from * 16);
-    });
-  }
   // What the GPU makes of compressed blocks: RGBA bytes of one level.
   async function decode(format, { data, width, height }) {
     const C = await ready(start("copy", () => ({ src: COPY })));
@@ -281,40 +233,22 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
       const t = texture();
       gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
       gl.compressedTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, format, data);
-      return drawn(C, t, 0, width, height);
+      const out = texture();
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      into(out, 0, width, height);
+      gl.uniform1i(bind(C).uLevel, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const px = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const bad = gl.getError() !== gl.NO_ERROR;
+      gl.deleteTexture(t); gl.deleteTexture(out);
+      return bad ? null : px;
     });
-  }
-
-  // The same for level `i` of blocks held on the GPU, moved as fill() does.
-  async function decodeHeld(format, H, i) {
-    const C = await ready(start("copy", () => ({ src: COPY })));
-    const { width, height } = H.levels[0];
-    const t = use(() => {
-      clearErrors(gl);
-      const x = texture();
-      gl.texStorage2D(gl.TEXTURE_2D, H.levels.length, format, width, height);
-      return x;
-    });
-    H.fill(t, format);
-    return use(() => drawn(C, t, i, H.levels[i].width, H.levels[i].height));
-  }
-
-  function drawn(C, t, i, width, height) {
-    const out = texture();
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    into(out, 0, width, height);
-    gl.uniform1i(bind(C).uLevel, i);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const px = new Uint8Array(width * height * 4);
-    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    const bad = gl.getError() !== gl.NO_ERROR;
-    gl.deleteTexture(t); gl.deleteTexture(out);
-    return bad ? null : px;
   }
 
   return {
-    encode, hold, decode, decodeHeld,
+    encode, decode,
     // Starts compiling ahead of need.
     warm(kind, ch) { program(kind, ch); start("halve", () => ({ src: HALVE })); },
     dispose() {
@@ -322,9 +256,7 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
       dead = true;
       for (const P of programs.values()) { gl.deleteProgram(P.p); if (P.tab) gl.deleteTexture(P.tab); }
       programs.clear();
-      for (const b of held) gl.deleteBuffer(b);
-      held.clear();
-      gl.deleteTexture(target); gl.deleteFramebuffer(fbo); gl.deleteVertexArray(vao);
+      gl.deleteFramebuffer(fbo); gl.deleteVertexArray(vao);
     },
   };
 }

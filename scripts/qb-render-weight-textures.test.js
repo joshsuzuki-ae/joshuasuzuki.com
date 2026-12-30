@@ -12,7 +12,7 @@ import { createWeight, FULL } from "../qb/js/gameday/weight.js";
 import { KINDS, packable, markOf } from "../qb/gfx/textures/marks.js";
 import { MODES, modeOf, runCodes, tritsOf, quintsOf, colorLevels, weightLevels, blockMode } from "../qb/gfx/textures/astc.js";
 import { encoderFor, TABLE_W } from "../qb/gfx/textures/glsl.js";
-import { levelsOf } from "../qb/gfx/textures/gpu.js";
+import { levelsOf, createEncoder } from "../qb/gfx/textures/gpu.js";
 import { loadCrowdAssets } from "../qb/gfx/render/crowd.js";
 import { readOnce, AS_IMAGE } from "../qb/gfx/textures/once.js";
 import { FORMATS, asked, choose, sample, halved, dbOf, sourceOf, adopt, createPacker } from "../qb/gfx/textures/index.js";
@@ -137,6 +137,27 @@ test("levels run down to one texel", () => {
   assert.ok(Math.max(...dbOf(sample(), sample(), 4)) > 90);
 });
 
+test("blocks are read back without pixel pack buffers", async () => {
+  const live = new Set(), reads = [], calls = [];
+  let on = null, fb = null;
+  const own = {
+    NO_ERROR: 0, TIMEOUT_EXPIRED: 37147, isContextLost: () => false, getError: () => 0, getExtension: () => null,
+    getProgramParameter: () => true, clientWaitSync: () => 37146,
+    createTexture: () => { const t = {}; live.add(t); return t; }, deleteTexture: (t) => live.delete(t),
+    bindTexture: (_, t) => { on = t; }, texStorage2D: (_, n, f, w, h) => Object.assign(on, { w, h }),
+    framebufferTexture2D: (_, a, b, t) => { fb = t; },
+    readPixels: (x, y, w, h, f, type, dst, at) => { assert.ok(dst instanceof Uint32Array && h <= fb.h); dst.fill(0x07070707, at, at + w * h * 4); reads.push(at); },
+  };
+  const gl = new Proxy(own, { get: (o, k) => (k in o ? o[k] : /^[A-Z_0-9]+$/.test(k) ? k : () => { calls.push(k); return {}; }) });
+  const E = createEncoder(gl), src = { width: 2048, height: 1280, data: new Uint8Array(4), channels: 4 };
+  const [A, B] = await Promise.all([E.encode(src, { kind: "bc7", ch: 3 }), E.encode(src, { kind: "bc7", ch: 3 })]);
+  assert.ok(reads.length >= 4);
+  for (const l of [...A, ...B]) assert.ok(l.data[0] === 7 && l.data.at(-1) === 7);
+  assert.ok(!calls.includes("createBuffer") && !calls.includes("getBufferSubData"));
+  E.dispose();
+  assert.equal(live.size, 0);
+});
+
 // ---------------------------------------------------------------- converting
 
 test("only whole, plain textures are taken", () => {
@@ -190,61 +211,6 @@ test("two worlds asking for one texture compress it once", async () => {
   const one = fakeEncoder(), two = fakeEncoder(), t = data();
   await Promise.all([createPacker(fakeRenderer(), one).pack([t]), createPacker(fakeRenderer(), two).pack([t])]);
   assert.equal(one.made.calls.length + two.made.calls.length, 2);
-});
-
-// An encoder that can keep blocks on the GPU.
-function holdingEncoder(r, { refuse = false, failFill = false } = {}) {
-  const e = fakeEncoder(), made = e.made;
-  Object.assign(made, { held: 0, freed: 0, fills: [] });
-  const up = r.initTexture;
-  r.initTexture = (t) => {
-    if (t.source.dataReady === false) { const m = t.mipmaps; t.mipmaps = m.map((l) => ({ ...l, data: true })); up(t); t.mipmaps = m; made.room = (made.room || 0) + 1; } else up(t);
-  };
-  const make = () => {
-    const E = e.make();
-    return {
-      ...E,
-      async hold(s, o) {
-        const L = await E.encode(s, o);
-        made.held++;
-        let gone = false;
-        return {
-          L, levels: L.map((l) => ({ width: l.width, height: l.height, bytes: l.data.length })),
-          fill(tex, format, layer) { assert.ok(tex && !gone); made.fills.push([format, layer]); if (failFill) r.err = 1282; },
-          free() { if (!gone) { gone = true; made.freed++; } },
-        };
-      },
-      decodeHeld: (f, H, i) => (refuse ? null : E.decode(f, H.L[i])),
-    };
-  };
-  return { made, make };
-}
-
-test("blocks stay on the GPU where they can", async () => {
-  const r = fakeRenderer(), { made, make } = holdingEncoder(r), P = createPacker(r, { make });
-  const a = image(), arr = free(new THREE.DataArrayTexture(new Uint8Array(64 * 64 * 4 * 3), 64, 64, 3), "surfaces");
-  a.colorSpace = THREE.SRGBColorSpace;
-  await P.pack([a, arr]);
-  assert.equal(made.room, 2);
-  assert.deepEqual(made.fills.sort((x, y) => x[1] - y[1]), [[FORMATS.bc7.srgb, -1], [FORMATS.bc7.gl, 0], [FORMATS.bc7.gl, 1], [FORMATS.bc7.gl, 2]]);
-  assert.equal(made.freed, made.held);
-  for (const t of [a, arr]) assert.ok(t.isCompressedTexture && isFreed(t) && t.mipmaps.every((m) => m.data === null));
-  const Q = createPacker(fakeRenderer(), fakeEncoder()), b = image();
-  await Q.pack([b]);
-  assert.equal(P.report.packed.find((x) => x.name === "players").after, Q.report.packed[0].after);
-});
-
-test("blocks come back through main memory where they cannot stay", async (tt) => {
-  quiet(tt);
-  const r = fakeRenderer(), { made, make } = holdingEncoder(r, { refuse: true }), t = data();
-  await createPacker(r, { make }).pack([t]);
-  assert.ok(t.isCompressedTexture && !made.room && !made.fills.length);
-  assert.equal(made.freed, made.held);
-
-  const q = fakeRenderer(), e = holdingEncoder(q, { failFill: true }), u = data(), P = createPacker(q, e);
-  await P.pack([u]);
-  assert.ok(!P.on && u.isDataTexture && u.image.data && u.source.dataReady && !isFreed(u));
-  assert.equal(e.made.freed, e.made.held);
 });
 
 // ---------------------------------------------------------------- falling back

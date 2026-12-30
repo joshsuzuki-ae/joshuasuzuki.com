@@ -16,8 +16,8 @@ import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createEncoder } from "./gpu.js";
 
 export const FORMATS = {
-  bc7: { ext: "EXT_texture_compression_bptc", three: THREE.RGBA_BPTC_Format, gl: 0x8e8c, srgb: 0x8e8d, ch: [3, 4] },
-  astc: { ext: "WEBGL_compressed_texture_astc", three: THREE.RGBA_ASTC_4x4_Format, gl: 0x93b0, srgb: 0x93d0, ch: [3, 4] },
+  bc7: { ext: "EXT_texture_compression_bptc", three: THREE.RGBA_BPTC_Format, gl: 0x8e8c, ch: [3, 4] },
+  astc: { ext: "WEBGL_compressed_texture_astc", three: THREE.RGBA_ASTC_4x4_Format, gl: 0x93b0, ch: [3, 4] },
   bc5: { ext: "EXT_texture_compression_rgtc", three: THREE.RED_GREEN_RGTC2_Format, gl: 0x8dbd, ch: [2] },
   eac: { ext: "WEBGL_compressed_texture_etc", three: THREE.RG11_EAC_Format, gl: 0x9272, ch: [2] },
 };
@@ -78,17 +78,11 @@ export function dbOf(a, b, ch) {
 const LEAST_DB = 24;
 
 // Whether this GPU reads back what the encoder wrote, at full size and
-// in the next level down. `held` checks blocks that stay on the GPU.
-export async function works(enc, kind, ch, held = false) {
-  const n = 32, d = sample(n), src = { width: n, height: n, data: d, channels: 4 }, o = { kind, ch, good: 0 }, f = FORMATS[kind].gl;
-  let a, b;
-  if (held) {
-    const H = await enc.hold(src, o);
-    try { a = await enc.decodeHeld(f, H, 0); b = await enc.decodeHeld(f, H, 1); } finally { H.free(); }
-  } else {
-    const L = await enc.encode(src, o);
-    a = await enc.decode(f, L[0]); b = await enc.decode(f, L[1]);
-  }
+// in the next level down.
+export async function works(enc, kind, ch) {
+  const n = 32, d = sample(n);
+  const L = await enc.encode({ width: n, height: n, data: d, channels: 4 }, { kind, ch, good: 0 });
+  const a = await enc.decode(FORMATS[kind].gl, L[0]), b = await enc.decode(FORMATS[kind].gl, L[1]);
   return !!a && !!b && Math.min(...dbOf(d, a, ch), ...dbOf(halved(d, n), b, ch)) > LEAST_DB;
 }
 
@@ -146,22 +140,6 @@ export async function encodeAll(enc, src, o) {
   });
 }
 
-// The same with the blocks left on the GPU, which spares the trip to
-// main memory and back and what Chrome would keep for it.
-export async function holdAll(enc, src, o) {
-  const per = src.width * src.height * (src.channels || 4), got = [];
-  const free = () => got.forEach((H) => H.free());
-  const all = await Promise.allSettled(Array.from({ length: src.depth }, (_, i) => enc.hold(src.depth === 1 ? src : { ...src, data: src.data.subarray(i * per, (i + 1) * per) }, o).then((H) => { got[i] = H; })));
-  const bad = all.find((x) => x.status === "rejected");
-  if (bad) { free(); throw bad.reason; }
-  return {
-    levels: got[0].levels.map((l) => ({ data: null, width: l.width, height: l.height })),
-    bytes: got[0].levels.reduce((n, l) => n + l.bytes, 0) * src.depth,
-    fill(tex, format, array) { got.forEach((H, i) => H.fill(tex, format, array ? i : -1)); },
-    free,
-  };
-}
-
 // ---------------------------------------------------------------- a world
 
 const busy = new WeakMap(); // texture -> the conversion under way, whichever world began it
@@ -188,7 +166,7 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
   const gl = renderer.getContext();
   const report = { formats: [], packed: [], kept: [], savedMB: 0, ms: 0, error: "" };
   const plan = choose((e) => !!renderer.extensions.get(e), { gpu, first });
-  const checked = new Map(), direct = new Set(); // direct: formats whose blocks stay on the GPU
+  const checked = new Map();
   let enc = null, chain = Promise.resolve(), off = !(plan[2].length || plan[3].length), spent = 0, saved = 0, late = 0, giveUp;
   const over = new Promise((r) => (giveUp = r));
 
@@ -209,10 +187,7 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
     if (!checked.has(ch)) checked.set(ch, (async () => {
       for (const kind of plan[ch]) {
         let ok = false;
-        for (const held of encoder().hold ? [true, false] : [false]) {
-          try { ok = await works(encoder(), kind, ch, held); } catch (e) { if (off || gl.isContextLost()) throw e; }
-          if (ok) { if (held) direct.add(kind); break; }
-        }
+        try { ok = await works(encoder(), kind, ch); } catch (e) { if (off || gl.isContextLost()) throw e; }
         if (ok) { if (!report.formats.includes(kind)) report.formats.push(kind); return kind; }
         console.warn(`[gfx] ${kind} textures failed their check`);
       }
@@ -225,23 +200,13 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
   const open = (t) => !!markOf(t) && marked(t) && !isFreed(t) && !t.isCompressedTexture && !onGpu(t);
 
   // Puts the compressed texture up, or the one it was.
-  // `kept` holds blocks on the GPU; three.js then only makes room for them.
-  function upload(t, kind, levels, src, kept = null) {
+  function upload(t, kind, levels, src) {
     const was = t.image;
     for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++);
     const undo = adopt(t, kind, levels, src);
     let bad = true;
-    try {
-      if (kept) t.source.dataReady = false;
-      renderer.initTexture(t);
-      bad = gl.isContextLost() || gl.getError() !== gl.NO_ERROR;
-      if (kept && !bad) {
-        const F = FORMATS[kind], tex = onGpu(t) && renderer.properties.get(t).__webglTexture;
-        if (tex) kept.fill(tex, (t.colorSpace === THREE.SRGBColorSpace && F.srgb) || F.gl, !!t.isCompressedArrayTexture);
-        bad = !tex || gl.isContextLost() || gl.getError() !== gl.NO_ERROR;
-      }
-    } finally {
-      if (bad) { t.dispose(); undo(); t.source.dataReady = true; }
+    try { renderer.initTexture(t); bad = gl.isContextLost() || gl.getError() !== gl.NO_ERROR; } finally {
+      if (bad) { t.dispose(); undo(); }
     }
     if (bad) throw new Error(`textures: ${kind} did not upload`);
     if (typeof ImageBitmap === "function" && was instanceof ImageBitmap) was.close();
@@ -254,23 +219,19 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
     if (!src || (src.data && src.channels < K.ch) || Math.max(src.width, src.height) > renderer.capabilities.maxTextureSize) return;
     const t0 = clock();
     late = setTimeout(() => stop(new Error("textures: took too long")), Math.max(0, most - spent));
-    let kept = null;
     try {
       const kind = await pick(K.ch);
       if (!kind || (K.kinds && !K.kinds.includes(kind))) { report.kept.push(name); return; }
-      const o = { kind, ch: K.ch, mips: t.generateMipmaps, srgb: t.colorSpace === THREE.SRGBColorSpace, weight: K.weight, good: K.good };
-      if (direct.has(kind)) kept = await holdAll(encoder(), src, o);
-      const levels = kept ? kept.levels : await encodeAll(encoder(), src, o);
+      const levels = await encodeAll(encoder(), src, { kind, ch: K.ch, mips: t.generateMipmaps, srgb: t.colorSpace === THREE.SRGBColorSpace, weight: K.weight, good: K.good });
       // Something may have drawn with it, or let it go, meanwhile.
       if (off || gl.isContextLost() || !alive() || !open(t)) return;
-      upload(t, kind, levels, src, kept);
+      upload(t, kind, levels, src);
       if (!t.name) t.name = name;
-      const after = kept ? kept.bytes : levels.reduce((s, l) => s + l.data.length, 0), before = src.width * src.height * src.depth * (src.channels || 4) * (levels.length > 1 ? 4 / 3 : 1);
+      const after = levels.reduce((s, l) => s + l.data.length, 0), before = src.width * src.height * src.depth * (src.channels || 4) * (levels.length > 1 ? 4 / 3 : 1);
       saved += before - after;
-      report.packed.push({ name, kind, ...(kept ? {} : { readBack: true }), before: mb(before), after: mb(after), ms: Math.round(clock() - t0) });
+      report.packed.push({ name, kind, before: mb(before), after: mb(after), ms: Math.round(clock() - t0) });
       report.savedMB = mb(saved);
     } catch (e) { stop(e); } finally {
-      if (kept) kept.free();
       clearTimeout(late);
       spent += clock() - t0;
       report.ms = Math.round(spent);
