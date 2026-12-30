@@ -308,6 +308,16 @@ export function situationCard(id) {
 }
 export const situationCards = () => ALL.map((s) => situationCard(s.id));
 
+// Easy or fairly easy: what a new player is offered first.
+export const gentle = (c) => c.difficulty <= 2;
+
+// The day's featured situation. A new player gets one of the easier ones.
+export function featuredFor(cards, number, newcomer = false) {
+  const easy = newcomer ? cards.filter(gentle) : [];
+  const from = easy.length ? easy : cards;
+  return from[(number * 7) % from.length];
+}
+
 // ------------------------------------------------------------ in a game
 
 // The score it takes to make up `short` points.

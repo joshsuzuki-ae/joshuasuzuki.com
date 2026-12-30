@@ -1,7 +1,7 @@
 // The start menu: today's Daily over a window onto the stadium, with the
 // rest of the game in a rail beside it.
 import { h, svg, icon, button, wearVars, mark, over, chip, pips, level, fieldStrip, legend, teamTag } from "./kit.js";
-import { plural, history, snapRow, statLine, toneOf, bookCard } from "./model.js";
+import { plural, history, snapRow, statLine, toneOf, bookCard, gentle } from "./model.js";
 import { spoken, press, soundButton, mainLink, playArt, copyButton, shareBox } from "./parts.js";
 import { backdropWindow } from "./backdrop-view.js";
 import { DIRS, move, focusOn } from "./nav.js";
@@ -105,7 +105,7 @@ export function warmup(cards, featured, number = 0, cleared = new Set()) {
   const rest = (cards || []).filter((c) => c.id !== featured.id);
   if (!rest.length) return null;
   const prefer = (list, ok) => (list.some(ok) ? list.filter(ok) : list);
-  const from = prefer(prefer(prefer(rest, (c) => !cleared.has(c.id)), (c) => seconds(c.clock) <= 180), (c) => c.group !== featured.group);
+  const from = prefer(prefer(prefer(prefer(rest, gentle), (c) => !cleared.has(c.id)), (c) => seconds(c.clock) <= 180), (c) => c.group !== featured.group);
   const easiest = Math.min(...from.map((c) => c.difficulty));
   const pick = from.filter((c) => c.difficulty === easiest);
   return pick[(((number || 0) % pick.length) + pick.length) % pick.length];
@@ -278,7 +278,7 @@ function inviteTile(ctx, cleared) {
       ctx.guide.go,
       { sound: "start", "data-kind": "guide" },
       h("span", { class: "st-badge", "aria-hidden": "true" }, icon("play")),
-      h("span", { class: "st-invite-words" }, head("help", replay ? "Tutorial" : "New here?"), h("b", { class: "st-name", text: ctx.guide.label || "How to play" }), h("span", { class: "st-sub", text: "Learn to read, throw and move as you play." })),
+      h("span", { class: "st-invite-words" }, head("help", replay ? "Tutorial" : "New here?"), h("b", { class: "st-name", text: ctx.guide.label || "How to play" }), h("span", { class: "st-sub", text: "Learn to look, throw and move as you play." })),
       h("span", { class: "st-go", "aria-hidden": "true" }, icon("next"))
     );
   }
