@@ -147,7 +147,7 @@ export function storyOf(f, ctx) {
   }
   const since = scored > allowed ? `outscored ${them} ${dash(scored, allowed)}` : scored < allowed ? `${them} outscored you ${dash(allowed, scored)}` : scored ? `both sides scored ${scored}` : "nobody scored from there";
   const took = `You took over ${from} with ${left} left`;
-  if (goal === "hold_lead" && f.tone === "good") return `${took} and ${scored > allowed ? `stretched it, outscoring ${them} ${dash(scored, allowed)}` : allowed > scored ? `held on, though ${them} scored ${allowed}` : "saw it out"}.`;
+  if (goal === "hold_lead" && f.tone === "good") return `${took} and ${scored > allowed ? `stretched it, outscoring ${them} ${dash(scored, allowed)}` : allowed > scored ? (scored > 0 ? `held on, though ${since}` : `held on, though ${them} scored ${allowed}`) : "saw it out"}.`;
   if (f.tone === "good" && scored > allowed) return `${took} and outscored ${them} ${dash(scored, allowed)} the rest of the way.`;
   if (scored > allowed) return `${took} and ${since}, which wasn't enough.`;
   return `${took}, and ${since}.`;
@@ -292,7 +292,7 @@ export function yourSide(f, ctx, rows) {
   const allowed = f.them.points - ctx.start.them;
   const them = f.them.city || f.them.code;
   const s = ctx.start;
-  const where = s.los === null ? "" : Math.round(s.los) === 50 ? " at midfield" : ` at ${spotWords(s.los).replace(/^Own/, "your own").replace(/^Their/, "their")}`;
+  const where = s.los === null ? "" : Math.round(s.los) === 50 ? " at midfield" : ` at ${spotWords(s.los).replace(/^Own/, "your own").replace(/^Opp/, "their")}`;
   let text = `You started ${standing(s.us - s.them)}${where}. `;
   const tds = mine.filter((r) => r.kind === "td").length;
   const fgs = mine.filter((r) => r.kind === "fg").length;
@@ -485,7 +485,7 @@ function snapItem(x, i, ctx) {
     h("span", { class: "sf-n", text: String(x.n) }),
     grade(x.grade, x.tier),
     h("div", { class: "sf-snap" }, h("p", {}, h("b", { text: x.play }), sub ? h("small", { text: sub }) : null), x.why ? h("p", { class: "sf-why", text: x.why }) : null),
-    h("div", { class: "sf-out" }, h("p", {}, raw && raw.firstDown && !r.td ? h("em", { text: "1st down" }) : null, h("b", { text: x.outcome })), label ? h("small", { text: label }) : null)
+    h("div", { class: "sf-out" }, h("p", {}, h("b", { text: x.outcome })), label ? h("small", { text: label }) : null)
   );
 }
 
@@ -607,6 +607,15 @@ export function situationFinalScreen(given, { again, another, daily, menu, info 
     bar.set(to.id);
     pick(to.id);
   };
+  // Widened past the point where the comparison has a tab of its own.
+  const room = bar && list !== parts && typeof matchMedia === "function" ? matchMedia(WIDE) : null;
+  const widened = () => {
+    if (room.matches && bar.at === "real") {
+      bar.set(shown);
+      lower.dataset.view = shown;
+    }
+  };
+  if (room) room.addEventListener("change", widened);
   const head = bar ? bar.el : parts.length ? h("h2", { class: "sf-only", text: parts[0].name }) : null;
   const recap = h("div", { class: "sf-recap" }, head, box);
   lower.append(recap);
@@ -659,6 +668,7 @@ export function situationFinalScreen(given, { again, another, daily, menu, info 
     still: true,
     first: () => acts[0],
     go: goOn,
+    gone: () => room && room.removeEventListener("change", widened),
     back: () => (cue("back"), menu()),
     tab: bar ? turn : null,
     box,
