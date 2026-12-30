@@ -8,6 +8,7 @@ export const REFRESH = Object.freeze({
   least: 16, // gaps before the first estimate
   longest: 17.6, // ms: the longest interval a capped frame may span (about 57 fps)
   calm: 37, // ms: the longest interval a calmer moment's frame may span (27 fps)
+  slow: 53, // ms: the same where almost nothing moves (19 fps). Under the 60 ms past which animation forgets its easing
   free: 2.5, // ms: gaps shorter than this come from no screen (an uncapped test browser)
   slower: 4, // steady estimates in a row before a slower screen is believed
 });
@@ -24,6 +25,13 @@ export function capDivisor(ms) {
 export function calmDivisor(ms) {
   if (!(ms > 0)) return 1;
   return Math.max(1, Math.min(4, Math.floor(REFRESH.calm / ms + 1e-6)));
+}
+
+// Frames per drawn frame where almost nothing moves: every third at 60,
+// 120 and 240 Hz (20 fps), and at 144 Hz (24 fps).
+export function slowDivisor(ms) {
+  if (!(ms > 0)) return 1;
+  return Math.max(calmDivisor(ms), Math.min(6, Math.floor(REFRESH.slow / ms + 1e-6)));
 }
 
 export function createRefresh() {

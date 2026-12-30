@@ -3,14 +3,15 @@
 // Always: about 60 frames a second at most on faster screens, and no
 // per-frame loop while a menu or a sheet holds a still picture. Whatever
 // needs a frame wakes the loop, and a slow heartbeat covers the rest.
-// Under a lighter weight, calm moments show about 30 frames a second. The
-// game and its input go on ticking at their usual rate; the frames between
+// Under a lighter weight, calm moments show about 30 frames a second, and
+// about 20 where almost nothing moves. The game and its input go on
+// ticking at their usual rate; the frames between
 // leave out the camera, the labels, the HUD and the drawing. A replay
 // left alone comes to rest, and the loop rests with it.
 //
 // ?fps=off turns all of it off, ?fps=cap keeps only the cap and the idle
 // stop, ?fps=on turns it on under ?bench, where it is otherwise off.
-import { createCap, calmDivisor } from "./refresh.js";
+import { createCap, calmDivisor, slowDivisor } from "./refresh.js";
 import { createCalm } from "./calm.js";
 import { guardGovernor, createOverrun } from "./guard.js";
 import { findPad } from "../controls/gamepad/pad.js";
@@ -21,6 +22,7 @@ export const IDLE = Object.freeze({
   beat: 250, // ms between heartbeats while asleep
   load: 30000, // ms the loop waits awake for players that never come
   slow: 1.25, // frames this much slower than the screen's are not thinned
+  step: 0.056, // s: the longest step the slowest rate hands on (animation resets past 0.06)
 });
 
 // "on", "cap" or "off".
@@ -239,7 +241,7 @@ export function createPacing(host) {
           const frame = cap.refresh.frame;
           const live = c.where === "replay";
           if (c.rate === "still") still = true;
-          else if (!over.off && avg <= frame * IDLE.slow && !guard.needs(live)) m = calmDivisor(frame);
+          else if (!over.off && avg <= frame * IDLE.slow && !guard.needs(live)) m = c.rate === "slow" ? slowDivisor(frame) : calmDivisor(frame);
         }
       }
       if (still) {
@@ -254,6 +256,8 @@ export function createPacing(host) {
       }
       thinned = m > 1;
       if (soon) count = 0;
+      // A late frame: show this one before the step grows too long.
+      else if (m > 2 && count % m !== 0 && owed + dt > IDLE.step) count = 0;
       if (m > 1 && count++ % m !== 0) { tally.skipped++; camDt = 0; return false; }
       api.dt = camDt = Math.min(0.1, owed);
       owed = 0;

@@ -3,7 +3,7 @@
 // A pause the player made is left as it is. No DOM.
 
 export const LINGER = Object.freeze({
-  alone: 30, // s without input before the replay rests
+  alone: 15, // s without input before the replay rests
   loops: 2, // whole loops shown before it may
   edge: 0.1, // s left of the hold at a loop's end when it is stopped
   step: 0.8, // s after the last step by key before play goes on

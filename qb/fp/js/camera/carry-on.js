@@ -79,6 +79,8 @@ export function createCarryOn() {
     // Whether the aftermath of `s` is to be drawn. The world knows it by the
     // snap's own state object, so that is what has to be drawn.
     holds: (s) => !!of && s === of,
+    // Whether players move on past the tape's end, here or in the broadcast angle.
+    onward: (s) => (!!of && s === of) || (!!pace && pace.t < pace.len),
     // The time to draw the next frame at. Paused, the players stand still
     // with the replay. Leaving always cuts, so the clock may then catch up.
     clock(now) {
