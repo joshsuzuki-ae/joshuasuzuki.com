@@ -426,7 +426,9 @@ test("ordinary ways out under pressure are eased", () => {
   const first = freeMiss(s, r);
   D.escapes = 1;
   assert.ok(freeMiss(s, r) < first);
-  assert.equal(eased(-1, slant).free.def.angle, 0, "not from a clean pocket");
+  assert.equal(tuned({ angleSoon: -1, angleFrom: 99 }, () => eased(-1, slant)).free.def.angle, 0, "not early from a clean pocket");
+  const late = tuned({ angleSoon: -1 }, () => eased(-1, (z) => slant(wait(z, 5, (w) => w.t > Math.max(w.lastBeat, DEFEND.angleFrom)))));
+  assert.ok(!late.free.def.escape && late.free.def.angle > 0.5, "but after the progression");
   const sunk = (s) => wait(go(stop(go(s, 0, -1, 2, 0, (z) => z.setPoint.y - z.qb.y > 1), 0.2), 1, 0, 2, 1, awake), 0.1);
   assert.ok(eased(99, sunk).free.def.sink > 0.5);
   assert.equal(eased(99, (z) => wait(go(z, 1, 0, 2, 1, awake), 0.1)).free.def.sink, 0);
