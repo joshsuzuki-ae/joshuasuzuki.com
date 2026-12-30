@@ -114,6 +114,31 @@ helmet). Road third and fourth downs bring the DE-FENSE chant during the call
 phase and a roar at the line; the home offense gets a quiet building at the
 line.
 
+## First Person
+
+`qb/fp/js/audio/` wraps this engine for First Person through the optional
+`host` argument of `createGameAudio`. QB1 passes none and is unchanged.
+
+- `index.js` unlocks sound ahead of the press that starts a game, holds the
+  first call until it can be heard (`call-gate.js`), retries failed downloads
+  and picks the mix for each state of the game.
+- `mixer.js` is the mixing desk: volumes, scenes (pause, slow motion, replay),
+  one compressor and a soft ceiling.
+- `ui.js` is the small surface for menus: `fpAudio.cue(name)`,
+  `getVolume`/`setVolume`, `createControls()`. Without an import, use
+  `window.fpAudio`, a `fp-audio-cue` CustomEvent, or `data-audio-cue` on a control.
+- `synth.js` draws the interface and transition sounds; `menu-cues.js` picks
+  one for controls that name none.
+- `voice-cache.js` keeps the voice sprites compressed and decodes clips as
+  they are needed, holding about a minute of them. `ahead.js` lists what a
+  down is likely to need. A browser whose decoder can't cut MP3s this way
+  decodes the sprites whole. `scripts/qb-audio/fp/slices.mjs` compares every
+  clip decoded alone with the whole sprite.
+
+`?audiolog` prints each cue to the console; `window.fpAudio.log` keeps the
+latest. `PUPPETEER=<path to puppeteer-core> node scripts/qb-audio/fp/bench.mjs`
+renders scenarios offline and measures them (`--shared` for the bare engine).
+
 ## Audition
 
 Serve the repo root (`python3 -m http.server 8000`) and open

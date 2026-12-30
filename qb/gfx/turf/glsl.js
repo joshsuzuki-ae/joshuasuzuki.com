@@ -1,63 +1,87 @@
-// Shader code every layer of the turf shares, so ground, shells, cards and
-// blades agree on color, light and paint.
+// Shader code the ground and the standing blades share, so both agree on
+// color, light and paint. `W` is what ../weather/turf.js makes of the
+// weather inputs.
 import { FIELD_WIDTH as FW, CENTER_X } from "../render/shared.js";
-import { MARKS, CELL, f } from "./marks.js";
-import { CAN } from "./canopy-meta.js";
+import { marks, FILTER, f } from "./marks.js";
 
-const v3 = (a) => `vec3(${a.map(f).join(", ")})`;
-export const DEPTH = CAN.depth;
+// Yards each tiling map spans.
+export const TILE = { canopy: 1.0, tuft: 3.1, macro: 23, scars: 8 };
 
-export const COMMON = MARKS + /* glsl */ `
-uniform sampler2D tCan, tCanN, tMeso, tClump, tWear, tFld, tNums, tZone, tSoil, tDyn, tLive;
+export const overlay = (W) => /* glsl */ `
+vec3 tOverlay(vec3 col, vec2 p, vec2 ft, float lit){
+  if (uLines.z < 0.5) return col;
+  float da = p.y - uLines.x, db = p.y - uLines.y;
+  float r = 0.3 + 2.0 * ft.y;
+  if (abs(da) > r && abs(db) > r) return col;
+  ${W.overlayLit}
+  float inside = gEdge(min(p.x, ${f(FW)} - p.x), ft.x);
+  ${W.overlayEdge}
+  col = mix(col, uLosC * lit, gBand(da, 0.14, ft.y) * inside * ${W.overlayK});
+  if (uLines.w > 0.5) col = mix(col, uGainC * lit, gBand(db, 0.14, ft.y) * inside * ${W.overlayK});
+  return col;
+}
+`;
+export const overlayOnly = (W) => FILTER + "uniform vec4 uLines;\nuniform vec3 uLosC, uGainC;\n" + overlay(W);
+
+export const common = (W) => W.glsl + /* glsl */ `
+uniform sampler2D tCan, tTuft, tMacro, tScar, tFld, tGlyph, tDyn, tLive;
 uniform vec3 uZone, uText, uEdge, uTrim, uSunW, uLosC, uGainC;
 uniform vec4 uLines;
-uniform vec4 uQ;     // x: march steps, y: reach (yd), z: detail 0..2, w: gradient scale
+uniform vec4 uQ;     // x: detail 0..2, y: gradient scale, z: live trample on
 uniform vec4 uDyn;   // contact map: origin, 1/size
 uniform vec4 uLive;  // trample map: origin, 1/size
-uniform vec4 uLook;  // x: wear 0..1, y: share of cells with a gouge where play is heaviest, z: spread beyond the hotspots
+uniform vec4 uLook;  // x: wear 0..1, y: share of tears shown, z: spread beyond the hotspots
 uniform vec4 uBall;  // ball center, half width
 uniform vec4 uBallA; // half of the ball's long axis, strength
-const float CT = ${f(1 / CAN.tile)};
-const vec3 CM = ${v3(CAN.mean)};
-const float DEP = ${f(DEPTH)};
+uniform vec4 uWord;  // end zone lettering: origin, 1/size
+uniform vec4 uWordK; // x: half width of the lettering
+${W.head}
+${marks(W.snow)}
+const float CT = ${(1 / TILE.canopy).toFixed(5)};
+const float TT = ${(1 / TILE.tuft).toFixed(5)};
+const float MT = ${(1 / TILE.macro).toFixed(5)};
+const float ST = ${(1 / TILE.scars).toFixed(5)};
 const mat2 ROT = mat2(0.6, 0.8, -0.8, 0.6);
 const mat2 ROT2 = mat2(0.28, -0.96, 0.96, 0.28);
+vec3 tN(vec3 c){ return (c - 0.5) * 6.25; }
 
 vec3 tIn(vec2 p){ float x = min(p.x, ${f(FW)} - p.x); return vec3(x, min(p.y, 100.0 - p.y), min(x, min(p.y + 10.0, 110.0 - p.y))); }
-// +1 / -1 for alternate bands of width s, box filtered over px.
+// +1 / -1 for alternate bands of width s, filtered over px.
 float tStripe(float v, float s, float px){
   float u = v / s, i = floor(u), fr = u - i;
   float sg = 1.0 - 2.0 * mod(i, 2.0);
   float e = max(px / s, 1e-4);
   return sg * saturate(min(fr, 1.0 - fr) / e * 2.0);
 }
-// Each mowing band reads the canopy from its own offset; the seams hide
+// Each mowing band reads the fine maps from its own offset; the seams hide
 // under the yard lines.
-vec2 tOff(vec2 p){ float i = floor(p.y / 5.0); return i * vec2(0.371, 0.613); }
+vec2 tOff(vec2 p){ float i = floor(p.y / 5.0); return fract(i * vec2(0.371, 0.613)) * 4.0; }
 
-struct Ground { vec3 col; vec2 lean; float wear; float divot; float tone; float relief; float d0; float live; };
+struct Ground { vec3 col; vec2 lean; float wear; float divot; float scuff; float tone; float relief; float live; float soil; float heat; float site; float churn; vec3 mac; };
 
 float tBallD(vec2 p){
   vec2 r = p - uBall.xy, ax = uBallA.xy * 0.7;
   return clamp(dot(r, ax) / max(dot(ax, ax), 1e-6), -1.0, 1.0);
 }
-float tOpen(vec2 p){
-  float o = 1.0 - textureLod(tDyn, (p - uDyn.xy) * uDyn.z, 0.0).r;
+// x: sky left open by bodies, y: light left open right at the soles.
+vec2 tOpen(vec2 p){
+  vec2 c = textureLod(tDyn, (p - uDyn.xy) * uDyn.z, 0.0).rg;
+  vec2 o = 1.0 - c;
   vec2 r = p - uBall.xy;
   if (uBallA.w > 0.0 && dot(r, r) < 4.0) {
     // Sky hidden by the ball, treated as a capsule: a tight core where it
     // touches and a soft skirt that widens and fades as it lifts.
-    vec3 c = uBall.xyz + uBallA.xyz * 0.7 * tBallD(p);
-    float z = max(c.z, uBall.w * 0.7);
-    vec2 q = p - c.xy;
+    vec3 b = uBall.xyz + uBallA.xyz * 0.7 * tBallD(p);
+    float z = max(b.z, uBall.w * 0.7);
+    vec2 q = p - b.xy;
     float d = sqrt(dot(q, q) + z * z);
     float occ = uBall.w * uBall.w / (d * d) * (z / d);
     float wide = exp(-dot(q, q) / (uBall.w * uBall.w * 4.0 + z * z)) / (1.0 + z * z * 4.0);
-    o *= 1.0 - saturate((occ * 1.8 + wide * 0.6) * uBallA.w) * 0.93;
+    o.x *= 1.0 - saturate((occ * 1.8 + wide * 0.6) * uBallA.w) * 0.93;
+    o.y *= 1.0 - saturate(occ * 1.6 * uBallA.w) * 0.8;
   }
   return o;
 }
-
 // The ball's own tight shadow where it meets the grass.
 float tBallSun(vec2 p){
   vec2 r = p - uBall.xy;
@@ -70,44 +94,16 @@ float tBallSun(vec2 p){
   return 1.0 - 0.8 * uBallA.w * (1.0 - smoothstep(uBall.w * 0.6, uBall.w + soft, distance(p, sq + ax * tt))) / (1.0 + 10.0 * z * z);
 }
 
-vec3 tHash(vec2 c){
-  vec3 p3 = fract(vec3(c.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yxz + 33.33);
-  return fract((p3.xxy + p3.yzz) * p3.zyx);
+// Where the scar map is read. Every ten yards it turns and shifts.
+vec2 tScarUv(vec2 p, out float flip){
+  float i = floor(p.y / 10.0);
+  flip = 1.0 - 2.0 * mod(i, 2.0);
+  return p * flip * ST + fract(i * vec2(0.618, 0.382));
 }
-// Cleat gouges. At most one starts in each cell of a slanted grid, and
-// only where play gathers. Each reads one of four shapes.
-// Returns x: bare soil, y: hollow (<0) or raised lip (>0), z: scuffed grass.
-const float GC = 0.7;
-vec3 tGouge(vec2 p, float lod){
-  vec2 q = ROT * p / GC;
-  vec2 b = floor(q - 0.5);
-  vec3 o = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    vec2 id = b + vec2(float(i & 1), float(i >> 1));
-    vec3 h = tHash(id + 64.0);
-    if (h.x > uLook.y) continue;
-    vec2 c = id + 0.15 + 0.7 * h.yz;
-    vec3 h2 = tHash(id + 211.0);
-    float sz = 0.23 + 0.11 * h2.y; // half the atlas cell, in yards
-    vec2 l = (q - c) * (GC / sz);
-    float rr = dot(l, l);
-    if (rr > 0.95) continue;
-    vec2 cw = (c * GC) * ROT;
-    vec3 f = textureLod(tFld, gFieldUv(cw), 0.0).rgb;
-    float heat = max(f.b * smoothstep(0.05, 0.4, f.r), uLook.z * smoothstep(0.15, 0.8, f.r));
-    heat = max(heat, f.b * 0.5);
-    if (h.x > uLook.y * smoothstep(0.1, 0.9, heat)) continue;
-    // Most run along the field, the way players push off.
-    float an = 2.498 + (h2.x - 0.5) * 2.2 + step(0.5, fract(h2.z * 7.0)) * 3.1416;
-    vec2 cs = vec2(cos(an), sin(an));
-    vec2 uv = vec2(cs.x * l.x + cs.y * l.y, cs.x * l.y - cs.y * l.x) * 0.5 + 0.5;
-    float k = floor(h2.z * 4.0);
-    uv = (clamp(uv, 0.03, 0.97) + vec2(mod(k, 2.0), floor(k / 2.0))) * 0.5;
-    vec3 t = textureLod(tWear, uv, min(lod, 5.0)).rgb;
-    o.x = max(o.x, t.r); o.y += t.g - 0.5; o.z = max(o.z, t.b);
-  }
-  return o;
+// Marks in the scar map are ranked by brightness; k reveals that share.
+float tRank(float v, float k, float soft){
+  float th = 1.02 - 0.74 * k;
+  return smoothstep(th - soft, th + soft, v) * step(0.001, k);
 }
 
 Ground tFetch(vec2 p, vec2 dx, vec2 dy){
@@ -115,47 +111,66 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   vec3 fld = textureGrad(tFld, gFieldUv(p), dx * FS, dy * FS).rgb;
   float fy = length(vec2(dx.y, dy.y)), fx = length(vec2(dx.x, dy.x));
   float fp = sqrt(length(dx) * length(dy));
-  float farK = smoothstep(0.006, 0.05, fp);
   float W = uLook.x;
-  vec3 a, b;
-  if (uQ.z > 0.5) {
-    a = (textureGrad(tMeso, p * 0.23, dx * 0.23, dy * 0.23).rgb - 0.5) * 5.88;
-    b = (textureGrad(tMeso, ROT2 * p * 0.061 + 0.37, dx * 0.061, dy * 0.061).rgb - 0.5) * 5.88;
-  } else {
-    vec3 m = (textureGrad(tMeso, ROT2 * p * 0.12 + 0.37, dx * 0.12, dy * 0.12).rgb - 0.5) * 5.88;
-    a = m; b = m * 0.5;
-  }
-  vec3 gg = (fld.r + fld.b > 0.02) ? tGouge(p, max(0.0, log2(fp * 1100.0))) : vec3(0.0);
-  float live = 0.0;
-  if (uQ.z > 1.5) live = textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r;
-  Ground g;
-  g.live = live;
-  g.d0 = gg.y;
-  g.tone = a.r + 0.6 * b.r;
-  float rough = 1.0 + 1.2 * W; // a worn field is less even
-  float worn = fld.r * (0.12 + 1.0 * W) * (0.85 + 0.25 * b.g + 0.15 * a.g);
-  g.wear = saturate(smoothstep(0.05, 1.0, worn) * (0.25 + 0.75 * W) + gg.z * (0.4 + 0.35 * W) + live * (0.05 + 0.1 * W));
-  g.divot = gg.x;
-  float tram = saturate(live * (0.35 + 0.5 * W) + gg.z * 0.8);
-  float hue = saturate(0.42 + (fld.g - 0.5) * 0.5 + b.g * 0.1 * rough + a.g * 0.08);
-  vec3 base = mix(vec3(0.036, 0.100, 0.027), vec3(0.048, 0.111, 0.028), hue);
-  float even = 0.75 + 0.85 * W;
-  base *= max(0.5, 1.0 + (fld.g - 0.5) * 0.25 * even + a.r * (0.08 + 0.04 * farK) * (0.85 + 0.3 * W) + b.r * (0.045 + 0.035 * farK) * even);
-  g.col = mix(base, vec3(0.070, 0.086, 0.034) * (1.0 + a.r * 0.15), g.wear * 0.8);
-  // Mowing. Bands run across the field every five yards. The lie is turned
-  // partly downfield so that the stripes read from behind the quarterback
-  // as well as from the sideline.
   vec3 ins = tIn(p);
-  float s = tStripe(p.y + a.b * 0.025, 5.0, max(0.15, fy * 1.5));
-  float c = tStripe(p.x - ${f(CENTER_X)} + ${f(FW / 20)}, ${f(FW / 10)}, max(0.5, fx * 1.5));
-  float inField = saturate(ins.x * 4.0 + 0.5) * step(0.0, ins.y);
-  // Three passes of a mower make one band.
-  float pass = tStripe(p.y, ${f(5 / 3)}, max(0.15, fy * 2.0));
-  vec2 lean = vec2(0.8 * s + 0.18 * c, 1.0 * s + 0.08 * c) * inField;
-  lean *= 1.0 + 0.08 * pass + (0.05 + 0.1 * W) * a.b + (0.03 + 0.14 * W) * b.b;
+  Ground g;
+  // Broad variation, and mower streaks running across the field.
+  vec3 a = tN(textureGrad(tMacro, p * MT, dx * MT, dy * MT).rgb);
+  vec3 b = a.grb * 0.6;
+  if (uQ.x > 0.5) b = tN(textureGrad(tMacro, ROT2 * p * (MT * 3.7) + 0.37, ROT2 * dx * (MT * 3.7), ROT2 * dy * (MT * 3.7)).rgb);
+  g.mac = vec3(a.r, b.g, a.g);
+  float live = uQ.z > 0.5 ? textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r : 0.0;
+  g.live = live;
+
+  float heat = max(fld.b * smoothstep(0.03, 0.35, fld.r), uLook.z * smoothstep(0.15, 0.8, fld.r));
+  heat = max(heat, fld.b * 0.6);
+  g.heat = heat;
+  g.divot = 0.0; g.scuff = 0.0; g.soil = 0.0; g.site = 0.0; g.churn = 0.0;
+  ${W.site}
+  float show = saturate(uLook.y * smoothstep(0.08, 0.85, heat + 0.08 * b.g));
+  ${W.scars}
+  if (show > 0.0) {
+    float flip; vec2 su = tScarUv(p, flip);
+    vec3 sc = textureGrad(tScar, su, dx * ST, dy * ST).rgb;
+    // Far off, filtered marks sink below their rank; lower the bar to match.
+    float blur = smoothstep(0.008, 0.08, fp);
+    float seam = smoothstep(0.05, 0.4, abs(gNear(p.y, 10.0)));
+    float k = show * seam;
+    g.divot = tRank(sc.r * (1.0 + 1.6 * blur), k, 0.05 + 0.1 * blur) * (1.0 - 0.35 * blur);
+    g.scuff = tRank(sc.g * (1.0 + 0.5 * blur), saturate(k * 1.1 + 0.1 * seam), 0.12 + 0.1 * blur);
+    g.soil = (sc.b - 0.5) * 6.25;
+    ${W.scarred}
+  }
+
+  g.tone = b.r * 0.7 + a.r * 0.6;
+  float farK = smoothstep(0.006, 0.05, fp);
+  float worn = fld.r * (0.1 + 1.0 * W) * (0.85 + 0.2 * a.g + 0.15 * b.g);
+  g.wear = saturate(smoothstep(0.08, 1.0, worn) * (0.2 + 0.8 * W) + g.scuff * (0.15 + 0.3 * W) + live * (0.04 + 0.1 * W));
+  float tram = saturate(live * (0.3 + 0.5 * W) + g.scuff * 0.7);
+  float hue = saturate(0.45 + (fld.g - 0.5) * 0.6 + a.g * 0.1 * (1.0 + W) + b.g * 0.09);
+  vec3 base = mix(vec3(0.032, 0.099, 0.026), vec3(0.046, 0.11, 0.027), hue);
+  float even = 0.7 + 0.9 * W;
+  base *= max(0.6, 1.0 + (fld.g - 0.5) * 0.22 * even + a.r * (0.04 + 0.015 * farK) * even + b.r * (0.045 + 0.01 * farK) * even);
+  g.col = mix(base, vec3(0.068, 0.082, 0.032) * (1.0 + b.r * 0.12), g.wear * 0.8);
+  g.col *= 1.0 - 0.05 * tram;
+
+  // Mowing. Bands run across the field every five yards. The lie is turned
+  // partly downfield so the stripes read from behind the quarterback too.
+  float s = tStripe(p.y, 5.0, max(0.12, fy * 1.5));
+  float c = tStripe(p.x - ${f(CENTER_X)} + ${f(FW / 20)}, ${f(FW / 10)}, max(0.6, fx * 1.5));
+  float inField = saturate(ins.x * 4.0 + 0.5) * saturate(ins.y * 4.0 + 0.5);
+  // Three passes of the mower make one band.
+  float pass = tStripe(p.y, ${f(5 / 3)}, max(0.2, fy * 2.0));
+  vec2 lean = vec2(0.85 * s + 0.14 * c, 1.0 * s + 0.06 * c) * inField;
+  lean *= 1.0 + 0.1 * pass + (0.07 + 0.12 * W) * a.b + (0.04 + 0.1 * W) * b.b;
+  // The apron is mown the long way round.
+  float out_ = saturate(-ins.z * 0.5 - 0.9);
+  float along = step(ins.x, min(p.y + 10.0, 110.0 - p.y));
+  float ap = tStripe(ins.z + 2.0, 2.75, max(0.3, max(fx, fy) * 1.5));
+  lean += mix(vec2(ap, 0.5 * ap), vec2(0.5 * ap, ap), along) * 0.55 * out_;
   g.lean = lean * (1.0 - 0.6 * tram) * (1.0 - 0.5 * g.wear);
-  g.col *= 1.0 - 0.04 * tram;
-  g.relief = (1.0 - 0.4 * g.wear) * clamp(1.0 + 0.12 * a.r, 0.75, 1.25);
+  g.relief = (1.0 - 0.45 * g.wear) * clamp(1.0 + 0.1 * b.r, 0.8, 1.2);
+  ${W.fetch}
   return g;
 }
 
@@ -165,83 +180,66 @@ float tSheen(vec2 lean, vec3 V){
   // The axis the eye looks along mostly decides, which evens out a band
   // from one screen edge to the other.
   float kx = smoothstep(0.35, 0.85, abs(V.x) / max(length(V.xy), 1e-3));
-  float r = 0.38 * (away.y * (1.0 - 0.5 * kx) + away.x * (0.35 + 0.85 * kx)) * (1.15 - 0.45 * V.z);
-  r -= 0.04 * dot(uSunW.xy, lean);
-  return r / (1.0 + abs(r) * 0.6);
+  float r = 0.39 * (away.y * (1.0 - 0.5 * kx) + away.x * (0.4 + 0.8 * kx)) * (1.12 - 0.4 * V.z);
+  r -= 0.03 * dot(uSunW.xy, lean);
+  return r / (1.0 + abs(r) * 0.7);
 }
 
+vec3 tMore = vec3(0.0); // radiance the other floodlight banks draw off a white face
+float tCov = 0.0;       // share of this point under snow
+${W.pars}
 vec3 tLight(vec3 alb, vec3 N, vec3 V, float sh, float ao, float sheen, float paint, vec3 sunL, vec3 irr){
   vec3 L = uSunW;
-  float leafy = 1.0 - 0.8 * paint;
+  float leafy = (1.0 - 0.8 * paint) * (1.0 - tCov);
   float graze = 1.0 - saturate(V.z);
   float g2 = graze * graze;
-  // Steeper light response eases off at grazing views, where only tips show.
-  float nl = max(0.0, mix(L.z, dot(N, L), 0.8));
-  nl = mix(nl, L.z * (1.0 + 0.1 * g2), 0.3 * g2);
-  float s = sheen * leafy;
-  vec3 dAlb = alb * (1.0 + s) * (vec3(1.0) + vec3(0.25, 0.0, -0.1) * s);
-  float o = saturate(dot(V, L)); o *= o; o *= o;
-  vec3 dir = dAlb * sunL * (nl * sh * 0.3183 * 1.12 * (1.0 + 0.3 * o * leafy));
-  float back = saturate(-dot(V.xy, L.xy) * 1.5);
-  dir += alb * sunL * vec3(0.14, 0.18, 0.06) * (back * back * g2 * sh * leafy);
-  vec3 H = normalize(V + L);
-  float sp = saturate(dot(N, H)); sp *= sp; sp *= sp; sp *= sp;
-  float lobe = (0.004 + 0.012 * g2) * clamp(1.0 + 3.0 * s, 0.3, 2.2);
-  vec3 spec = sunL * (sh * sp * lobe);
-  vec3 amb = dAlb * irr * (0.3183 * ao * (1.0 + 0.3 * g2 * graze * leafy));
-  amb += irr * (0.3183 * 0.012 * g2 * graze * ao);
-  return dir + amb + spec;
+  float s = sheen * leafy * ${W.sheen};
+  vec3 dAlb = alb * (1.0 + s) * (vec3(1.0) + vec3(0.22, 0.02, -0.1) * s);
+  // A little of the light off a band laid away from the eye is the satin
+  // of the leaf faces themselves, paler than the green.
+  dAlb += vec3(0.010, 0.013, 0.006) * max(s, 0.0) * 0.7;
+${W.light}
 }
-`;
 
-export const PAINT = /* glsl */ `
-vec3 tBladeCol(vec3 col, vec3 cn, float k){
-  float tone = 1.0 + clamp((cn.g - CM.y) * 2.0, -0.6, 0.7);
-  float hue = clamp(cn.b - CM.z, -0.3, 0.3) * k;
-  vec3 c = col * max(0.1, 1.0 + (tone - 1.0) * k) * (1.0 + vec3(0.6, 0.08, -0.5) * hue);
-  return mix(c, vec3(0.12, 0.11, 0.05) * tone, smoothstep(0.78, 0.95, cn.b) * 0.4 * uLook.x);
-}
-vec3 tPaint(vec3 grass, Ground g, vec2 p, vec2 dx, vec2 dy, vec2 ft, float sharp, float cov, float shade, out float painted){
+vec3 tSoil(Ground g){ return ${W.soil} * (1.0 + 0.22 * g.soil + 0.08 * g.tone); }
+
+// grass: albedo of the turf here. keep: how much paint the blades hold.
+// shade: the canopy's own light and dark, carried into the paint.
+vec3 tPaint(vec3 grass, Ground g, vec2 p, vec2 dx, vec2 dy, vec2 ft, float cov, float shade, out float painted){
   vec3 ins = tIn(p);
   float bpx = abs(ins.x - ins.z) < 1e-3 ? ft.x : ft.y;
   float onField = gEdge(ins.z, bpx);
-  float keep = cov * (1.0 - 0.2 * g.wear) * (1.0 - 0.9 * g.divot);
-  vec3 alb = grass * mix(0.84, 1.0, onField);
+  float keep = cov * (1.0 - 0.22 * g.wear) * (1.0 - 0.9 * g.divot);
+  // The apron is a deeper, cooler cut.
+  vec3 alb = grass * mix(vec3(0.74, 0.8, 0.8), vec3(1.0), onField);
   painted = 0.0;
   float zone = gEdge(-ins.y, ft.y) * onField;
+  ${W.under}
   if (zone > 0.0) {
-    vec3 mk = textureGrad(tZone, gZoneUv(p), dx / vec2(${f(FW)}, 10.0), dy / vec2(${f(FW)}, 10.0)).rgb;
-    mk = mix(mk, smoothstep(0.3, 0.7, mk), sharp);
-    vec3 zc = mix(mix(mix(uZone, uTrim, mk.b), uEdge, mk.g), uText, mk.r);
-    painted = zone * mix(1.0, keep, 0.55);
-    alb = mix(alb, zc * shade * (1.0 + 0.03 * g.tone), painted);
+    vec2 z = gZone(p);
+    vec2 wd = gWord(z, dx, dy, ft), tr = gTrim(z, ft);
+    vec3 zc = uZone * mix(0.86, 1.08, tr.y);
+    zc = mix(mix(zc, uTrim, tr.x), uEdge, wd.y);
+    zc = mix(zc, uText, wd.x);
+    painted = zone * mix(1.0, keep, 0.5);
+    alb = mix(alb, zc * shade * (1.0 + 0.025 * g.tone), painted);
+    ${W.zone}
   }
-  float nm; vec2 nuv = gNumUv(p, nm);
-  vec2 num = vec2(0.0);
-  if (nm > 0.0) {
-    num = textureGrad(tNums, nuv, dx.yx / ${f(CELL.w * 3)}, dy.yx / ${f(CELL.w * 3)}).rg;
-    num.x = mix(num.x, smoothstep(0.3, 0.7, num.x), sharp);
-  }
-  float ln = max(gLines(p, ft, ins.x, ins.y, ins.z, bpx, onField), num.x);
-  vec3 white = vec3(0.56, 0.57, 0.54) * mix(1.0, shade, 0.9) * (1.0 + 0.025 * g.tone);
-  float w = ln * keep;
-  alb = mix(alb, white, max(w, num.y * 0.1 * keep));
-  painted = max(painted, w);
-  if (abs(ins.x + 4.0) < 0.5) {
-    float dash = gBand(ins.x + 4.0, 0.06, ft.x) * gBand(gNear(p.y, 1.5), 0.4, ft.y) * step(abs(p.y - 50.0), 25.0) * keep;
-    alb = mix(alb, vec3(0.7, 0.5, 0.05) * shade, dash);
+  vec2 num = gNums(p, dx, dy, ft);
+  float ln = max(gLines(p, ft, ins.x, ins.y, onField), num.x);
+${W.lines}
+  // The team areas, between the thirty-yard lines.
+  if (ins.x < -2.5 && ins.x > -11.5 && abs(p.y - 50.0) < 21.5) {
+    float o = -ins.x, e = 20.0 - abs(p.y - 50.0);
+    float front = gBand(o - 4.0, LW, ft.x) * gTrain(p.y, 1.0, 0.17, ft.y) * gEdge(e, ft.y);
+    float ends = gBand(e, LW, ft.y) * gTrain(o, 1.0, 0.17, ft.x) * gEdge(o - 2.0, ft.x) * gEdge(10.5 - o, ft.x);
+    float back = gBand(o - 10.5, LW, ft.x) * gTrain(p.y, 1.0, 0.17, ft.y) * gEdge(e, ft.y);
+    float dash = max(front, max(ends, back)) * ${W.snow ? "0.8" : "keep"};
+    alb = mix(alb, ${W.snow ? "TLINE" : "vec3(0.62, 0.46, 0.06)"} * shade, dash);
     painted = max(painted, dash);
   }
+  ${W.over}
   return alb;
 }
-vec3 tOverlay(vec3 col, vec2 p, vec2 ft, float lit){
-  if (uLines.z < 0.5) return col;
-  float da = p.y - uLines.x, db = p.y - uLines.y;
-  float r = 0.14 + ft.y;
-  if (abs(da) > r && abs(db) > r) return col;
-  float inside = gEdge(min(p.x, ${f(FW)} - p.x), ft.x) * 0.82;
-  col = mix(col, uLosC * lit, gBand(da, 0.14, ft.y) * inside);
-  if (uLines.w > 0.5) col = mix(col, uGainC * lit, gBand(db, 0.14, ft.y) * inside);
-  return col;
-}
+${overlay(W)}
 `;

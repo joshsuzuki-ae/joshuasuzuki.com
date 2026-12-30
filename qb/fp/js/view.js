@@ -5,6 +5,8 @@
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
+import { markGlide } from "./camera/carry-on.js";
+import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -241,6 +243,8 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //   lead         seconds past the simulation's last step, with glide
 //   softLook     with glide: true while keys or the game turn the look,
 //                false while the mouse or a thumb has it
+//   polish       with glide: the weight and the free cameras of camera/feel.js
+//   taped        with polish: a replay is showing
 let glidedLift = null;
 function goal(view, s, ctx, out) {
   const eye = ctx.eye;
@@ -945,7 +949,87 @@ function glideAim(view, gl, c, was, to, w, dt, most, use) {
   followSet(f, view[c] + left, clamp(v, -GLIDE.turn, GLIDE.turn));
 }
 
+const feels = new WeakMap();
+const KIT = { aim: false, keep: false, wider: 1, may: false, riseFull: 0, hold: 0, down: 1, yawRate: 0, base: null };
+const BASE = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
+const AT_LINE = { phase: "presnap", los: 0, ballX: 0 };
+
+// The frame as camera/feel.js has it, or false for view.js's own.
+function feelView(view, s, ctx, dt, cut) {
+  let f = feels.get(view);
+  if (!f) feels.set(view, (f = createFeel()));
+  handOff(f, view);
+  const sky = view.mode === "sky";
+  const aspect = ctx.aspect > 0 ? ctx.aspect : 16 / 9;
+  KIT.aim = canAim(s);
+  // Replays and the result slab keep their own framing.
+  KIT.keep = !!ctx.film || ctx.under > 0 || !!ctx.taped;
+  KIT.yawRate = view.yawRate || 0;
+  let g = G;
+  if (!KIT.aim && !KIT.keep) {
+    if (sky) {
+      AT_LINE.los = s.los;
+      AT_LINE.ballX = s.ballX;
+      KIT.base = skyGoal(AT_LINE, ctx, BASE);
+      KIT.wider = skyFrame(aspect).wider;
+    } else {
+      g = goal(view, s, ctx, G);
+      KIT.wider = Math.tan((lensFor(FOV.live, aspect) * DEG) / 2) / Math.tan((FOV.live * DEG) / 2);
+      KIT.may = !!RISE.on;
+      KIT.riseFull = deepBallRise(s, 0, RISE.up + 1);
+      KIT.hold = RISE.hold;
+      KIT.down = RISE.down;
+    }
+  }
+  const gl = glideOf(view);
+  const take = !KIT.aim && !KIT.keep && !cut && !f.free;
+  if (take) {
+    // From here the view itself is the drawn one.
+    view.yaw += gl.aim.yaw;
+    view.pitch += gl.aim.pitch;
+    view.z += gl.aim.z;
+    if (gl.soft) KIT.yawRate = gl.yaw.out.v;
+  }
+  const done = feelBefore(f, view, s, ctx, g, dt, cut, KIT);
+  if (take && !done) {
+    view.yaw -= gl.aim.yaw;
+    view.pitch -= gl.aim.pitch;
+    view.z -= gl.aim.z;
+  }
+  if (done) {
+    standTall(view, s, ctx, sky, cut, dt);
+    view.stride = 0;
+    view.sacked = false;
+    view.sackYaw = null;
+    view.sackTracked = false;
+    view.shake = view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
+    view.snapped = false;
+    glideRest(view, gl, ctx.lift || 0);
+    feelAfter(f, view, s, ctx, dt, cut, KIT);
+    markGlide(view, false);
+  }
+  return done;
+}
+
 export function updateView(view, s, ctx, dt) {
+  if (ctx.polish && ctx.glide) {
+    const cut = view.snapped || dt <= 0;
+    if (feelView(view, s, ctx, dt, cut)) return view;
+    moveView(view, s, ctx, dt);
+    const f = feels.get(view);
+    feelAfter(f, view, s, ctx, dt, cut, KIT);
+    markGlide(view, !!f.hand);
+    return view;
+  }
+  if (feels.has(view)) {
+    handOff(feels.get(view), view);
+    markGlide(view, false);
+    feels.delete(view);
+  }
+  return moveView(view, s, ctx, dt);
+}
+
+function moveView(view, s, ctx, dt) {
   const sky = view.mode === "sky";
   const sack = isSack(s);
   const cut = view.snapped || dt <= 0;
@@ -1135,6 +1219,18 @@ export function lensFor(fov, aspect) {
 // picture's `aspect` (width over height), through the lens that shape needs;
 // the film camera's own is already worked out for it (skyFrame).
 export function cameraOf(view, time, out, aspect = 0) {
+  const f = feels.get(view);
+  if (f) {
+    const gl = glides.get(view);
+    out.x = view.x;
+    out.y = view.y;
+    out.z = view.z + view.over + (gl ? gl.aim.z : 0);
+    out.yaw = view.yaw + (gl ? gl.aim.yaw : 0);
+    out.pitch = view.pitch + (gl ? gl.aim.pitch : 0);
+    out.roll = view.roll;
+    out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
+    return feelOn(f, view, out);
+  }
   const b = view.stride || 0;
   const sh = view.shake;
   out.x = view.x;

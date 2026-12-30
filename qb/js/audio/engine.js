@@ -20,6 +20,9 @@ const BED_LAYERS = ["murmur", "roar", "chant"];
 const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
 // How long a call asked for while its clips are still downloading waits for them.
 const PENDING_CALL_MS = 2500;
+// How long a line waits for clips decoded one at a time.
+const DECODE_CALL_MS = 1500;
+const DECODE_LINE_MS = 500;
 const HUT_IDS = ["q.hut", "q.hut.2", "q.hut.3"];
 // Seconds of each cadence clip before its "hut" (or "set"): the lead-in alone,
 // cut in the gap between the words. (q.cadence.blue80 runs together, so it has none.)
@@ -48,7 +51,18 @@ export function mp3Rate(arrayBuffer) {
   return 0;
 }
 
-export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href } = {}) {
+// `host` (optional; First Person's mixer, fp/js/audio/mixer.js) takes over the
+// output and the pause. Without it everything below runs as it always has.
+//   host.context()        an AudioContext to use in place of a new one
+//   host.wire(ctx, api)   -> { radio, voice, sfx, crowd }: where each bus goes
+//   host.hold(on, hidden) the game paused or resumed; the context keeps running
+//   host.enable(on)       sound switched; the host handles suspending
+//   host.sprite(name)     a sprite decoded
+//   host.crowd            true: the host plays the crowd itself
+//   host.clap(when)       the huddle's clap; returns its length or 0
+//   host.pendingMs        how long a first call waits for its clips
+//   host.voices           decodes voice clips one at a time (fp/js/audio/voice-cache.js)
+export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href, host = null } = {}) {
   let ctx = null;
   let manifest = null;
   let loading = null;
@@ -99,12 +113,22 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   function hold(change) {
     const was = held();
     change();
-    if (was === held()) return;
+    if (was === held()) {
+      // (Hiding the tab over a paused game still reaches the host.)
+      if (host && ctx && was) host.hold(true, hidden);
+      return;
+    }
     for (const t of timers) {
       if (held()) {
         clearTimeout(t.id);
         t.left = Math.max(0, t.left - (Date.now() - t.from));
       } else arm(t);
+    }
+    if (host && ctx) {
+      if (held()) freezeVoices();
+      else thawVoices();
+      host.hold(held(), hidden);
+      return;
     }
     if (!ctx || !enabled) return;
     const r = held() ? ctx.suspend() : ctx.resume();
@@ -123,7 +147,121 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return node;
   }
 
+  // ---------- hosted voices: faded stops, and a pause they survive ----------
+  // Each tracked set plays through a gain of its own and remembers what it
+  // scheduled, so a pause can fade it out and pick it up where it stopped.
+  const groups = new Map();
+  let frozenAt = null;
+  const voiceNow = () => (frozenAt !== null ? frozenAt : ctx.currentTime);
+  function groupOf(set) {
+    let g = groups.get(set);
+    if (!g) groups.set(set, (g = { outs: new Map(), items: [] }));
+    return g;
+  }
+  function groupOut(set, dest) {
+    const g = groupOf(set);
+    let out = g.outs.get(dest);
+    if (!out) {
+      out = gain(1, dest);
+      g.outs.set(dest, out);
+    }
+    return out;
+  }
+  function fadeGroup(g, seconds) {
+    const now = ctx.currentTime;
+    for (const out of g.outs.values()) {
+      out.gain.cancelScheduledValues(now);
+      out.gain.setValueAtTime(out.gain.value, now);
+      out.gain.linearRampToValueAtTime(0, now + seconds);
+    }
+    g.outs.clear();
+  }
+  function dropSources(set, at) {
+    for (const { node } of set) {
+      node.onended = null;
+      try { node.stop(at); } catch {}
+    }
+    set.clear();
+  }
+  function sayIn(set, id, opts, got = null) {
+    if (!host) return track(set, play(id, opts));
+    const at = Math.max(opts.when || 0, voiceNow());
+    const item = { id, at, opts, rate: opts.rate || 1, len: opts.length || clipDur(id) };
+    if (!enabled || !ready(id)) return null;
+    if (lazy(id)) {
+      // Held here, so a pause can't outlast the cache.
+      const c = (got && got.get(id)) || voices.get(id);
+      if (!c) return null;
+      item.opts = { ...opts, cut: c };
+    }
+    groupOf(set).items.push(item);
+    return frozenAt !== null ? { hosted: true } : startItem(set, item, at, 0);
+  }
+  function startItem(set, item, when, skip) {
+    const dest = groupOut(set, item.opts.dest || bus.sfx);
+    return track(set, play(item.id, { ...item.opts, when, dest, skip }));
+  }
+  function startStatic(set, when, until) {
+    const st = staticLoop(when, groupOut(set, bus.radio));
+    if (!st) return null;
+    st.src.stop(until);
+    track(set, st.src, st.g);
+    return st;
+  }
+  function freezeVoices() {
+    if (frozenAt !== null) return;
+    frozenAt = ctx.currentTime;
+    for (const [set, g] of groups) {
+      fadeGroup(g, 0.08);
+      dropSources(set, frozenAt + 0.1);
+    }
+    if (call) call.st = null;
+  }
+  function thawVoices() {
+    if (frozenAt === null) return;
+    const from = frozenAt;
+    const now = ctx.currentTime + 0.02;
+    const shift = now - from;
+    frozenAt = null;
+    for (const [set, g] of groups) {
+      g.items = g.items.filter((it) => it.at + it.len / it.rate > from + 0.02);
+      for (const it of g.items) {
+        const to = it.loop ? bus.radio : it.opts.dest || bus.sfx;
+        if (!g.outs.has(to)) {
+          const dest = groupOut(set, to);
+          dest.gain.setValueAtTime(0, now);
+          dest.gain.linearRampToValueAtTime(1, now + 0.06);
+        }
+        const skip = Math.max(0, from - it.at);
+        const when = now + Math.max(0, it.at - from);
+        it.at += shift;
+        if (it.loop) {
+          const st = startStatic(set, when, it.at + it.len);
+          if (call) call.st = st;
+        } else startItem(set, it, when, skip * it.rate);
+      }
+    }
+    if (voiceEnds) voiceEnds += shift;
+    if (call) {
+      call.t0 += shift;
+      radioDuck(true, now);
+      radioDuck(false, Math.max(now, call.end + shift), true);
+      call.end += shift;
+    } else if (relay) huddleDip(true, now);
+    else if (voiceEnds > now) duckCrowd(now, voiceEnds - now, voiceDip());
+  }
+
   function stopTracked(set, now) {
+    if (host) {
+      const g = groups.get(set);
+      const had = !!g && g.items.some((it) => it.at + it.len / it.rate > voiceNow());
+      if (g) {
+        fadeGroup(g, 0.04);
+        dropSources(set, now + 0.06);
+        groups.delete(set);
+      }
+      return had;
+    }
     if (!set.size) return false;
     const items = [...set];
     set.clear();
@@ -138,6 +276,24 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   function ensureCtx() {
     if (ctx) return ctx;
+    if (host) {
+      ctx = host.context();
+      if (!ctx) return null;
+      const to = host.wire(ctx, hosted);
+      bus.master = gain(1);
+      bus.radio = gain(LEVELS.radio, to.radio);
+      bus.voice = gain(LEVELS.voice, to.voice);
+      bus.sfx = gain(LEVELS.sfx, to.sfx);
+      crowdChain(to.crowd);
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", () => hold(() => (hidden = !!document.hidden)));
+      }
+      if (held()) {
+        freezeVoices();
+        host.hold(true, hidden);
+      }
+      return ctx;
+    }
     const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
     if (!AC) return null;
     ctx = new AC();
@@ -152,12 +308,21 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     bus.radio = gain(LEVELS.radio, bus.master);
     bus.voice = gain(LEVELS.voice, bus.master);
     bus.sfx = gain(LEVELS.sfx, bus.master);
+    crowdChain(bus.master);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => hold(() => (hidden = !!document.hidden)));
+    }
+    if (paused && ctx.suspend) ctx.suspend();
+    return ctx;
+  }
+
+  function crowdChain(to) {
     // The crowd runs through the "helmet": muffled and ducked while the coach
     // is in the QB's ear.
     bus.helmet = ctx.createBiquadFilter();
     bus.helmet.type = "lowpass";
     bus.helmet.frequency.value = 18000;
-    bus.helmet.connect(bus.master);
+    bus.helmet.connect(to);
     // The crowd sits under the QB's voice the way a mic'd-up mix does: a
     // short duck while he talks (separate from the radio's helmet duck).
     // Slow-motion focus (setFocus), a brief dip under impacts, and a cut in
@@ -171,11 +336,6 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     bus.duck = gain(1, bus.speech);
     bus.crowd = gain(LEVELS.crowd, bus.duck);
     if (focus) applyFocus();
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", () => hold(() => (hidden = !!document.hidden)));
-    }
-    if (paused && ctx.suspend) ctx.suspend();
-    return ctx;
   }
 
   function filter(type, hz, to) {
@@ -253,7 +413,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       // Fetch in priority order; decodes overlap the next download.
       // (The coach comes down beside the field sounds: the first call needs both.)
       const pending = await Promise.all(SPRITE_ORDER.slice(0, 2).map(fetchAndDecode));
-      for (const name of SPRITE_ORDER.slice(2)) pending.push(await fetchAndDecode(name));
+      for (const name of SPRITE_ORDER.slice(2)) if (!(host && host.crowd && name === "crowd")) pending.push(await fetchAndDecode(name));
       await Promise.all(pending);
       loadLate();
       return true;
@@ -282,10 +442,17 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       const res = await fetch(base + meta.url);
       if (!res.ok) throw new Error(`${meta.url}: ${res.status}`);
       const ab = await res.arrayBuffer();
+      if (voices && (await voices.open(name, ab, meta, hosted))) {
+        buffers[name] = { lazy: true };
+        if (host.sprite) host.sprite(name);
+        settle(name);
+        return null;
+      }
       return decode(ab).then(
         (buf) => {
           buffers[name] = { buf, shift: markerShift(buf, meta.marker) };
-          if (name === "crowd") startBeds();
+          if (name === "crowd" && !(host && host.crowd)) startBeds();
+          if (host && host.sprite) host.sprite(name);
           settle(name);
         },
         (err) => {
@@ -310,16 +477,48 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   // A tier take counts once its sprite has decoded.
   const hasTake = (id) => !!(clip(id) && buffers[clip(id).sprite]);
 
+  // Clips a host decodes one at a time.
+  const voices = (host && host.voices) || null;
+  const lazy = (id) => !!voices && hasTake(id) && !!buffers[clip(id).sprite].lazy;
+  const undecoded = (ids) => (voices ? ids.filter((id) => lazy(id) && !voices.get(id)) : []);
+  // Runs `go(clips)` once `ids` are decoded, or after `ms` with what there is.
+  function whenDecoded(ids, ms, go) {
+    let done = false;
+    const finish = (got) => {
+      if (done) return;
+      done = true;
+      cancel(timer);
+      go(got);
+    };
+    const timer = later(() => finish(null), ms);
+    voices.want(ids).then(finish);
+    return () => {
+      done = true;
+      cancel(timer);
+    };
+  }
+
   // Play one clip at `when` (ctx time) into `dest`. Returns the source node.
-  function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0, length = 0, cutoff = 0 } = {}) {
+  function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0, length = 0, cutoff = 0, skip = 0, cut = null } = {}) {
     if (!enabled || !ready(id)) return null;
     const c = clip(id);
-    const { buf, shift } = buffers[c.sprite];
+    if (!cut && voices && buffers[c.sprite].lazy && !(cut = voices.get(id))) return null;
+    const buf = cut ? cut.buf : buffers[c.sprite].buf;
+    const from = cut ? cut.s : c.s + buffers[c.sprite].shift;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
     let out = src;
     const t = Math.max(when, ctx.currentTime);
+    if (skip) {
+      const left = Math.max(0.01, (length || c.d) - skip);
+      const g = gain(gainValue);
+      g.gain.setValueAtTime(gainValue, t + Math.max(0, left - 0.04));
+      g.gain.linearRampToValueAtTime(0, t + left);
+      out.connect(g).connect(dest);
+      src.start(t, from + skip, left);
+      return src;
+    }
     if (length) {
       // Part of a clip, faded out where it is cut.
       const g = gain(gainValue);
@@ -334,7 +533,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       out = out.connect(p);
     }
     out.connect(dest);
-    src.start(t, c.s + shift, length || c.d);
+    src.start(t, from, length || c.d);
     return src;
   }
 
@@ -416,12 +615,14 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   // ---------- coach on the radio ----------
 
-  function radioDuck(on, at) {
+  function radioDuck(on, at, keep) {
     if (!ctx) return;
     const f = bus.helmet.frequency;
     const g = bus.crowd.gain;
-    f.cancelScheduledValues(at);
-    g.cancelScheduledValues(at);
+    if (!keep) {
+      f.cancelScheduledValues(at);
+      g.cancelScheduledValues(at);
+    }
     f.setTargetAtTime(on ? 900 : 18000, at, on ? 0.05 : 0.15);
     g.setTargetAtTime(on ? LEVELS.crowd * 0.45 : LEVELS.crowd, at, on ? 0.05 : 0.2);
   }
@@ -476,8 +677,38 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       resolve("skipped");
       return handle;
     }
-    startCall(plan, opts, resolve);
+    const ids = plan.segments.map((seg) => seg.id);
+    if (undecoded(ids).length) handle.duration = decodeCall(plan, ids, opts, resolve, 0);
+    else startCall(plan, opts, resolve);
     return handle;
+  }
+
+  // A call whose clips are still decoding waits as a pending call does.
+  function decodeCall(plan, ids, opts, resolve, before) {
+    const asked = voiceNow();
+    return new Promise((sized) => {
+      const end = () => {
+        drop();
+        pendingCall = null;
+      };
+      const drop = whenDecoded(ids, DECODE_CALL_MS, (got) => {
+        end();
+        if (!enabled) {
+          sized(before + plan.duration);
+          return resolve("stopped");
+        }
+        startCall(plan, opts, resolve, got);
+        sized(before + plan.duration + Math.max(0, voiceNow() - asked));
+      });
+      pendingCall = {
+        go() {},
+        drop(how) {
+          end();
+          sized(before + plan.duration);
+          resolve(how);
+        },
+      };
+    });
   }
 
   const callReady = () => !!(buffers.coach && buffers.sfx);
@@ -518,10 +749,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
         const plan = planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(opts), jitterFor(c, opts));
         handle.missing = plan.missing;
         handle.played = true;
+        const ids = plan.segments.map((seg) => seg.id);
+        if (undecoded(ids).length) return decodeCall(plan, ids, opts, resolve, (Date.now() - asked) / 1000).then(sized);
         startCall(plan, opts, resolve);
         sized(plan.duration + (Date.now() - asked) / 1000);
       },
-      timer: later(() => drop("skipped"), PENDING_CALL_MS),
+      timer: later(() => drop("skipped"), (host && host.pendingMs) || PENDING_CALL_MS),
     };
     return handle;
   }
@@ -532,25 +765,32 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     else if (!stillLoading()) pendingCall.drop("skipped");
   }
 
-  function startCall(plan, opts, resolve) {
-    const t0 = ctx.currentTime + 0.03;
+  function startCall(plan, opts, resolve, got = null) {
+    const t0 = (host ? voiceNow() : ctx.currentTime) + 0.03;
     const sources = [];
     radioDuck(true, t0);
-    sources.push(track(activeCallSources, play("radio.open", { when: t0, dest: bus.radio })));
-    const st = staticLoop(t0 + 0.05);
-    if (st) track(activeCallSources, st.src, st.g);
-    for (const seg of plan.segments) sources.push(track(activeCallSources, play(seg.id, { when: t0 + seg.at, dest: bus.radio })));
-    sources.push(track(activeCallSources, play("radio.close", { when: t0 + plan.closeAt, dest: bus.radio })));
-    if (st) st.src.stop(t0 + plan.closeAt + 0.04);
+    sources.push(sayIn(activeCallSources, "radio.open", { when: t0, dest: bus.radio }));
+    let st;
+    if (host) {
+      const item = { loop: true, at: t0 + 0.05, len: plan.closeAt - 0.01, rate: 1, opts: {} };
+      groupOf(activeCallSources).items.push(item);
+      st = frozenAt === null ? startStatic(activeCallSources, item.at, item.at + item.len) : null;
+    } else {
+      st = staticLoop(t0 + 0.05);
+      if (st) track(activeCallSources, st.src, st.g);
+    }
+    for (const seg of plan.segments) sources.push(sayIn(activeCallSources, seg.id, { when: t0 + seg.at, dest: bus.radio }, got));
+    sources.push(sayIn(activeCallSources, "radio.close", { when: t0 + plan.closeAt, dest: bus.radio }));
+    if (st && !host) st.src.stop(t0 + plan.closeAt + 0.04);
     radioDuck(false, t0 + plan.duration);
-    call = { sources, st, t0, resolve, timer: null, cutTimer: null };
+    call = { sources, st, t0, end: t0 + plan.duration, resolve, timer: null, cutTimer: null };
     call.timer = later(() => finishCall("done"), plan.duration * 1000 + 30);
     if (opts.cutoffAfter != null && opts.cutoffAfter < plan.duration) {
       call.cutTimer = later(() => cutRadio(), Math.max(0, opts.cutoffAfter) * 1000);
     }
   }
 
-  function staticLoop(when) {
+  function staticLoop(when, dest = bus.radio) {
     const c = clip("radio.static");
     if (!c || !buffers.sfx) return null;
     const { buf, shift } = buffers.sfx;
@@ -561,7 +801,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     src.loopEnd = c.s + shift + c.d;
     // The NFL's radio is digital: a trace of hiss, not analog crackle.
     const g = gain(0.18);
-    src.connect(g).connect(bus.radio);
+    src.connect(g).connect(dest);
     src.start(when, c.s + shift + Math.random() * c.d);
     return { src, g };
   }
@@ -584,6 +824,11 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (!had) return false;
     const now = ctx ? ctx.currentTime : 0;
     stopTracked(activeCallSources, now);
+    if (host) {
+      radioDuck(false, now);
+      finishCall(how);
+      return true;
+    }
     if (call) {
       for (const s of call.sources) if (s) try { s.stop(now); s.disconnect(); } catch {}
       if (call.st) try { call.st.src.stop(now); call.st.src.disconnect(); call.st.g.disconnect(); } catch {}
@@ -598,6 +843,13 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (pendingCall) return stopCall("cut");
     if (!call || !ctx) return false;
     const now = ctx.currentTime;
+    if (host) {
+      stopTracked(activeCallSources, now);
+      sayIn(activeCallSources, "radio.cut", { when: now, dest: bus.radio });
+      radioDuck(false, now + 0.3);
+      finishCall("cut");
+      return true;
+    }
     for (const s of call.sources) if (s) try { s.stop(now + 0.005); } catch {}
     if (call.st) try { call.st.src.stop(now + 0.32); } catch {}
     track(activeCallSources, play("radio.cut", { when: now, dest: bus.radio }));
@@ -643,18 +895,41 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     const plan = planCall(words, relayLookup, relayOpts(opts), jitterFor(words, {}), HUDDLE);
     let resolve;
     const ended = new Promise((r) => (resolve = r));
-    const t0 = ctx.currentTime + 0.03;
-    const sources = plan.segments.map((seg) => track(activeRelaySources, play(seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN })));
-    huddleDip(true, ctx.currentTime);
-    relay = { sources, resolve, timer: later(() => finishRelay("done"), plan.duration * 1000 + 30) };
+    const ids = voices ? plan.segments.map((seg) => seg.id) : [];
+    let length = plan.duration;
+    if (undecoded(ids).length) {
+      const asked = voiceNow();
+      length = new Promise((sized) => {
+        const drop = whenDecoded(ids, DECODE_CALL_MS, (got) => {
+          startRelay(plan, resolve, got);
+          sized(plan.duration + Math.max(0, voiceNow() - asked));
+        });
+        relay = {
+          sources: [],
+          resolve(how) {
+            drop();
+            sized(plan.duration);
+            resolve(how);
+          },
+          timer: null,
+        };
+      });
+    } else startRelay(plan, resolve);
     return {
-      duration: plan.duration,
+      duration: length,
       missing: plan.missing,
       played: true,
       ended,
       cut: () => (gen === relayGen ? cutRelay() : false),
       stop: () => (gen === relayGen ? stopRelay("stopped") : false),
     };
+  }
+
+  function startRelay(plan, resolve, got = null) {
+    const t0 = (host ? voiceNow() : ctx.currentTime) + 0.03;
+    const sources = plan.segments.map((seg) => sayIn(activeRelaySources, seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN }, got));
+    huddleDip(true, ctx.currentTime);
+    relay = { sources, resolve, timer: later(() => finishRelay("done"), plan.duration * 1000 + 30) };
   }
 
   // How loud the crowd is now, 0 (a quiet home huddle) to 1 (a road third down).
@@ -726,9 +1001,13 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (bus.speech.gain) bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
   }
 
+  let lineWait = null; // a QB line still decoding
   function stopVoice() {
     const now = ctx ? ctx.currentTime : 0;
-    const had = stopTracked(activeVoiceSources, now);
+    const waited = !!lineWait;
+    if (lineWait) lineWait();
+    lineWait = null;
+    const had = stopTracked(activeVoiceSources, now) || waited;
     voiceEnds = 0;
     if (had && ctx && bus.duck) {
       const g = bus.duck.gain;
@@ -746,12 +1025,37 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return a || b || c;
   }
 
+  // Says a QB line now, or as soon as its clip is decoded.
+  function sayLine(id, opts, then = null) {
+    const go = (got) => {
+      const at = voiceNow();
+      sayIn(activeVoiceSources, id, { ...opts, when: at, dest: bus.voice }, got);
+      const len = opts.length || clipDur(id);
+      duckCrowd(at, len, voiceDip());
+      voiceEnds = Math.max(voiceEnds, at + len);
+      if (then) then(at);
+    };
+    if (!undecoded([id]).length) return go(null);
+    voiceEnds = Math.max(voiceEnds, voiceNow() + (opts.length || clipDur(id)));
+    if (!enabled) return;
+    lineWait = whenDecoded([id], DECODE_LINE_MS, (got) => {
+      lineWait = null;
+      if (got && got.has(id)) go(got);
+      else voiceEnds = 0;
+    });
+  }
+
   function say(base, when, min = TIER.normal, rate = 1) {
     const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
-    const at = when ?? ctx.currentTime;
+    if (voices && when === undefined) {
+      stopVoice();
+      sayLine(id, { rate });
+      return clipDur(id);
+    }
+    const at = when ?? (host ? voiceNow() : ctx.currentTime);
     if (when === undefined) stopVoice();
-    track(activeVoiceSources, play(id, { when: at, dest: bus.voice, rate }));
+    sayIn(activeVoiceSources, id, { when: at, dest: bus.voice, rate });
     duckCrowd(at, clipDur(id), voiceDip());
     voiceEnds = Math.max(voiceEnds, at + clipDur(id));
     return clipDur(id);
@@ -760,7 +1064,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   function sayChain(ids) {
     if (!ctx) return 0;
     stopVoice();
-    let t = ctx.currentTime;
+    let t = host ? voiceNow() : ctx.currentTime;
     let total = 0;
     for (const id of ids) {
       const d = say(id, t);
@@ -768,6 +1072,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       total += d + 0.06;
     }
     return total;
+  }
+
+  function clapAfter(at) {
+    const own = host.clap && frozenAt === null ? host.clap(at) : 0;
+    if (!own) sayIn(activeVoiceSources, "sfx.teamclap", { when: at });
+    voiceEnds = at + (own || clipDur("sfx.teamclap"));
   }
 
   const pick = (list) => list[Math.floor(rng() * list.length)];
@@ -813,9 +1123,13 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       if (!ids.length) return 0;
       const id = pick(ids);
       const length = CADENCE_LEAD[id];
-      const at = ctx.currentTime;
+      const at = host ? voiceNow() : ctx.currentTime;
       stopVoice();
-      track(activeVoiceSources, play(id, { when: at, dest: bus.voice, length }));
+      if (voices) {
+        sayLine(id, { length });
+        return length;
+      }
+      sayIn(activeVoiceSources, id, { when: at, dest: bus.voice, length });
       duckCrowd(at, length, voiceDip());
       voiceEnds = at + length;
       return length;
@@ -823,8 +1137,17 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     set: () => say("q.set"),
     breakHuddle: (count) => {
       stopRelay("stopped");
+      if (voices) {
+        const id = tierClip(qbIds.breakHuddle(count), intensityTier(situation), hasTake);
+        if (!ready(id)) return 0;
+        stopVoice();
+        sayLine(id, {}, (from) => clapAfter(from + clipDur(id) - 0.05));
+        return clipDur(id);
+      }
       const d = say(qbIds.breakHuddle(count));
-      if (d) {
+      if (d && host) {
+        clapAfter(voiceNow() + d - 0.05);
+      } else if (d) {
         track(activeVoiceSources, play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 }));
         voiceEnds = ctx.currentTime + d - 0.05 + clipDur("sfx.teamclap");
       }
@@ -914,8 +1237,65 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return 0.08;
   }
 
+  // What a host may use of the engine.
+  const hosted = host && {
+    decode,
+    markerShift,
+    make: (ch, n, sr) => ctx.createBuffer(ch, n, sr),
+    // The takes these QB lines, coach calls and relays would use now.
+    takes({ lines = [], calls = [], relays = [], callOpts = {} }) {
+      if (!manifest) return [];
+      const tier = intensityTier(situation);
+      const out = lines.map((id) => tierClip(id, HARD_COUNT_IDS.includes(id) ? TIER.max : tier, hasTake));
+      for (const c of calls) for (const seg of planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(callOpts)).segments) out.push(seg.id);
+      if (relayRendered()) for (const c of relays) for (const seg of planCall(callWordsOnly(c), relayLookup, relayOpts(callOpts), Math.random, HUDDLE).segments) out.push(seg.id);
+      return [...new Set(out)].filter(hasTake);
+    },
+    // A clip of the shared sprites: { buf, s, d } once decoded.
+    clip(id) {
+      if (!ready(id)) return null;
+      const c = clip(id);
+      if (lazy(id)) {
+        const got = voices.get(id);
+        return got && { buf: got.buf, s: got.s, d: c.d };
+      }
+      const { buf, shift } = buffers[c.sprite];
+      return { buf, s: c.s + shift, d: c.d };
+    },
+    get manifest() {
+      return manifest;
+    },
+    get situation() {
+      return situation;
+    },
+    has: (name) => !!buffers[name],
+    waiting: () => stillLoading(),
+    get failed() {
+      return loadFailed || ["coach", "sfx"].some((n) => settled.has(n) && !buffers[n]);
+    },
+    fetchSprite: (name) => (manifest && manifest.sprites[name] ? fetchAndDecode(name) : null),
+    // Fetches again whatever failed to arrive.
+    retry() {
+      if (!ctx || !loading) return load();
+      if (loadFailed) {
+        loading = null;
+        loadFailed = false;
+        settled.clear();
+        return load();
+      }
+      const again = [...SPRITE_ORDER, ...LATE_SPRITES].filter((n) => manifest && manifest.sprites[n] && settled.has(n) && !buffers[n]);
+      for (const n of again) settled.delete(n);
+      return (async () => {
+        for (const n of again) await fetchAndDecode(n);
+        return true;
+      })();
+    },
+    bus,
+  };
+
   return {
     load,
+    ...(host ? { hosted } : null),
     get loaded() {
       return SPRITE_ORDER.filter((n) => buffers[n]);
     },
@@ -923,8 +1303,9 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       return enabled;
     },
     unlock() {
-      if (!enabled || !ensureCtx() || paused || ctx.state === "running") return;
-      ctx.resume();
+      if (!enabled || !ensureCtx() || (paused && !host) || ctx.state === "running") return;
+      const r = ctx.resume();
+      if (host && r && r.catch) r.catch(() => {});
       // Older iOS only unlocks after a sound starts inside the gesture.
       const b = ctx.createBuffer(1, 1, 22050);
       const s = ctx.createBufferSource();
@@ -935,6 +1316,11 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     setEnabled(on) {
       enabled = !!on;
       if (!ctx) return;
+      if (host) {
+        if (!enabled) stopPlayCall();
+        host.enable(enabled);
+        return;
+      }
       if (!enabled) {
         stopPlayCall();
         ctx.suspend();
@@ -950,6 +1336,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     cancelAfter: (t) => cancel(t),
     // Seconds until the QB's current line is over.
     get voiceLeft() {
+      if (host) return ctx ? Math.max(0, voiceEnds - voiceNow()) : 0;
       return ctx && activeVoiceSources.size ? Math.max(0, voiceEnds - ctx.currentTime) : 0;
     },
     setVolume(levels) {

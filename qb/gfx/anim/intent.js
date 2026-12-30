@@ -41,6 +41,7 @@ export function readIntent(o, it, f) {
   const lead = playLead(ctx);
   o.x = it.x; o.y = it.y; o.vx = v ? v[0] : (p.vx || 0) * slow; o.vy = v ? v[1] : (p.vy || 0) * slow;
   o.face = Number.isFinite(q.face) ? q.face : Number.isFinite(p.facing) ? p.facing : 0;
+  if (it.bend) o.face += it.bend;
   const sp = (o.speed = Math.hypot(o.vx, o.vy));
   o.down = kind === "down" || !!f.down(p.id) || key === "up" || key === "sitUp";
   o.eyes = !!it.headless;

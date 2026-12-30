@@ -7,7 +7,7 @@ import { loadAssets, withoutSky } from "./assets.js";
 import { createLighting } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
 import { resolveLook, lookName } from "./looks/index.js";
-import { buildKey, spotOf, createFollower, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
+import { buildKey, spotOf, createFollower, boardFrame, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
 import { recordedFall } from "./fall.js";
 import { readBody, progressed, loadProgress } from "./progress.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
@@ -401,7 +401,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       if (!b || gone) return nothing();
       const F = b.frame;
       if (F.fresh) { F.fresh = false; frame = { ...frame, cut: true }; }
-      const c = b.follow(s);
+      const c = b.follow(boardFrame(frame));
       if (c) moveTo(b, c);
       const out = b.players.update(frame, camera, pipe.target.height);
       F.ms = F.ms ? F.ms * 0.95 + b.players.ms * 0.05 : b.players.ms;

@@ -4,7 +4,7 @@
 // What the world is built for. Another value means building again.
 export const buildKey = (theme, look) => `${theme.key}|${theme.road ? 1 : 0}|${look}`;
 
-const boardOf = (s) => (s.board && s.board.main ? `${s.board.top || ""}|${s.board.main}|${s.board.sub || ""}` : "");
+const boardOf = (s) => (s.board && s.board.main ? `${s.board.top || ""}|${s.board.main}|${s.board.sub || ""}|${s.board.key || ""}` : "");
 export const DEFAULT_SNAP = Object.freeze({ los: 35, togo: 10, down: 1 });
 
 // A copy of what the sideline and the boards read from a snap.
@@ -34,6 +34,10 @@ export function createFollower(first, crew = (s) => `${s.los}|${s.togo}|${s.down
     return { spot: at, moved, board, crew: shifted, fresh };
   };
 }
+
+// What follow() reads of a frame: `frame.board`, when given, stands in
+// for the state's own.
+export const boardFrame = (f) => (f.board ? { los: f.state.los, togo: f.state.togo, down: f.state.down, ballX: f.state.ballX, offense: f.state.offense, board: f.board } : f.state);
 
 export const RESTING_CHEER = 0.12;
 // How far the crowd is up, 0 to 1. `cheer` is the game's own, and as in
