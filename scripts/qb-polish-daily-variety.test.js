@@ -241,6 +241,24 @@ test("a year of plans: scores build believably and snaps sit minutes apart", () 
   assert.ok(trailing / DAYS < 0.58, `${trailing} finales trail`);
 });
 
+test("an opening drive starts at 0-0", () => {
+  // These three once had points on the board.
+  const late = ["2027-06-08", "2033-02-05", "2033-03-03"].map((d) => dailyPlan(d, "shanahan"));
+  for (const plan of late) assert.equal(plan.slots[0].moment.id, "openingDrive", plan.date);
+  for (const plan of [...late, ...plans.shanahan.filter((p) => p.slots[0].moment.id === "openingDrive")]) {
+    const sits = plan.slots.map((s) => s.situation);
+    assert.deepEqual([sits[0].us, sits[0].them, sits[0].score], [0, 0, 0], plan.date);
+    const secs = (s) => Math.round(elapsedMinutes(s.quarter, s.clock) * 60);
+    for (let k = 1; k < 5; k++) {
+      const [a, b] = [sits[k - 1], sits[k]];
+      const room = pointsRoom(secs(b) - secs(a));
+      assert.ok(b.us >= a.us && b.them >= a.them && b.us - a.us <= room && b.them - a.them <= room && Math.abs(b.score - a.score) <= SWING_ROOM, `${plan.date} snap ${k + 1}`);
+    }
+    const [lo, hi] = MOMENTS[plan.slots[4].moment.id].margin;
+    assert.ok(sits[4].score >= lo && sits[4].score <= hi, `${plan.date}: finale margin`);
+  }
+});
+
 test("a year of plans: plays and kills suit the moment", () => {
   let finales = 0, borrowed = 0;
   for (const book of PLAYBOOK_ORDER) {

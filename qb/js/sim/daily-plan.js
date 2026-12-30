@@ -121,7 +121,8 @@ function marginFor(ids, i) {
 }
 
 // One game's score at each of the five times, ending in the finale's margin.
-function scoreline(rng, ids, times) {
+// `level` allows no scoring before the first.
+function scoreline(rng, ids, times, level = false) {
   const finale = ids[4];
   const spans = times.map((t, i) => t - (i ? times[i - 1] : 0));
   const room = spans.map(pointsRoom);
@@ -143,7 +144,7 @@ function scoreline(rng, ids, times) {
         for (let i = 0; i < 5; i++) {
           const a = added[i];
           if (a[k] + pts > room[i] || (i && a[0] + a[1] + pts > BOTH_ROOM)) continue;
-          let w = i ? spans[i] : Math.max(0, spans[i] - 120);
+          let w = i ? spans[i] : level ? 0 : Math.max(0, spans[i] - 120);
           if (comeback) w *= k ? [1, 1.2, 1.5, 1.5, 2.5][i] : [1, 1, 1, 0.7, 0.3][i];
           if (a[k]) w *= 0.5;
           entries.push([i, w]);
@@ -327,7 +328,11 @@ function planSituations(dayNo, past, ahead, gap) {
     const to = i < 4 ? Math.min(hi, windows[i + 1][1] - APART) : hi;
     times.push(rng.int(Math.min(from, hi), Math.max(Math.min(from, hi), to)));
   }
-  const line = scoreline(rng, best.map((s) => s.id), times);
+  const ids = best.map((s) => s.id);
+  let line = scoreline(rng, ids, times);
+  // Rarely both teams score before an opening drive. That line alone is
+  // drawn again, from a stream of its own so nothing else in the plan moves.
+  if (ids[0] === "openingDrive" && line[0][0] + line[0][1] > 0) line = scoreline(createRng(`daily-plan:${dayNo}:level`), ids, times, true);
   return best.map((s, i) => {
     const M = MOMENTS[s.id];
     const [us, them] = line[i];
