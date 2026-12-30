@@ -19,14 +19,14 @@ export function actorOf(m) {
     face: 0, goal: 0, turnV: 0, steer: false, back: 0, game: 0,
     look: 0, lookW: 0, down: 0, aim: 0, aimUp: 0, crowd: 0, arms: 1,
     // Huddle and live play.
-    h: null, idle: 0, holds: false, hand: null, sp: 0, was: 0, pace: 0, rose: false, turned: false, walked: false,
+    h: null, me: null, holds: false, hand: null, sp: 0, was: 0, pace: 0, rose: false, turned: false, walked: false,
   });
 }
 
 export function clearActor(A) {
   resetBody(A.B);
   A.mode = ""; A.scene = A.part = A.move = null; A.on = A.resting = A.posed = A.snap = A.steer = A.late = A.ball = false;
-  A.w = A.stand = A.stillFor = A.goFor = A.held = A.free = A.wait = A.ballW = A.turnV = A.back = A.lookW = A.down = A.idle = A.t = 0;
+  A.w = A.stand = A.stillFor = A.goFor = A.held = A.free = A.wait = A.ballW = A.turnV = A.back = A.lookW = A.down = A.t = 0;
   A.n = 0; A.turns = 0; A.holds = A.rose = A.turned = A.walked = false; A.sp = A.was = A.pace = 0; A.arms = 1; A.h = null; A.still = true;
   A.B.keepFeet = false; A.B.amp = 1; A.B.freeArm[0] = A.B.freeArm[1] = 1;
 }

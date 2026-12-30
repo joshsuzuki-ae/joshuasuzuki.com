@@ -54,8 +54,8 @@ function enter(W, m, F) {
   const A = actorOf(m);
   if (A.mode === "live" && A.w > 0 && A.move) {
     // He was already standing about: carry that over.
-    A.on = A.resting = A.steer = A.late = A.holds = A.rose = A.turned = A.walked = A.ball = false;
-    A.n = A.held = A.free = A.ballW = A.turnV = A.back = 0; A.arms = 1; A.still = true;
+    A.on = A.resting = A.late = A.holds = A.rose = A.turned = A.walked = A.ball = false;
+    A.n = A.held = A.free = A.ballW = A.turnV = A.back = 0; A.goal = A.face; A.steer = A.steer && A.still;
   } else clearActor(A);
   A.mode = "after"; A.scene = W.sc;
   const c = (A.part = W.sc.by.get(m.id) || joinScene(W.sc, F, m.it));
@@ -269,7 +269,7 @@ export function poseAfter(W, m, F, dt, pose) {
     // With nothing to say, the passer keeps his own stance.
     if (Q && c.mood === "calm") return;
     const busy = k > 0.75 || (I.why && !(Q && Q.w > 0.5)) || (m.reach && m.reach.w > 0.35) || (Q && Q.th && !Q.th.done) || (!m.qb && m.pass && m.pass.on && m.pass.w > 0.2);
-    if (busy) { A.held = Math.max(W.T, 1e-3); fade(A, m, pose, dt, false); return; }
+    if (busy) { A.held = Math.max(W.T, 1e-3); fade(A, m, pose, dt, !!I.why && I.why !== "catch"); return; }
     // Just let go: a beat to find his feet.
     if (W.T < A.wait || (A.held > 0 && !Q && W.T - A.held < 0.02 + 0.1 * roll(A, 21))) { fade(A, m, pose, dt, false); return; }
     A.ball = I.ball.on > 0;
@@ -325,7 +325,8 @@ function fade(A, m, pose, dt, out) {
   if (A.w <= 0.001) return;
   // Carried over from watching the play.
   A.t += dt;
-  if (out || !A.still) A.w = toward(A.w, 0, 0.3, 0.25, dt);
+  if (out) A.w = toward(A.w, 0, 0.3, 0.25, dt);
+  if (!A.steer) A.face = hipsOf(m);
   A.stand = toward(A.stand, A.still ? 1 : 0, 0.35, 0.25, dt);
   draw(A, m, pose, dt);
 }

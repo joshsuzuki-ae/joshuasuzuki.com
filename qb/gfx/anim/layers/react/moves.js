@@ -406,15 +406,39 @@ def("bounce", "calm", 0, 3, (S, t, v) => {
 });
 
 // ---- Watching live play.
-def("watch", "calm", 0, 3, (S, t, v) => {
+function watching(S, t, v) {
   const c = easy(S, t, v, 0.5);
-  c[DROP] = 0.06 + 0.05 * v.a; c[LEAN] = 0.12 + 0.12 * v.b; c[WIDE] = 0.24 + v.girth * 0.3; c[HYAW] = 0.05; c[HPITCH] = 0; c[KNEES] = 0.25;
-  if (v.c < 0.35) { hang(S, 0, v, t, 0.05); hang(S, 1, v, t, 0.05); }
-  else if (v.c < 0.65) { onHip(S, 0, v); onHip(S, 1, v); }
-  else if (v.c < 0.85) { onHip(S, 0, v); hang(S, 1, v, t, 0.05); }
-  else { c[DROP] = 0.13; c[LEAN] = 0.5; c[FORE] = -0.05; c[HPITCH] = -0.2; onKnee(S, 0, 0.6); onKnee(S, 1, 0.6); }
+  c[DROP] = 0.06 + 0.05 * v.a; c[LEAN] = 0.12 + 0.12 * v.b; c[WIDE] = 0.24 + v.girth * 0.3; c[HYAW] = 0.05; c[HPITCH] = 0; c[KNEES] = 0.25; c[GAZE] = 1;
+  return c;
+}
+def("watch", "calm", 0.6, 3, (S, t, v) => {
+  watching(S, t, v);
+  hang(S, 0, v, t, 0.06); hang(S, 1, v, t, 0.06);
 });
-def("urge", "one", 0, 2, (S, t, v) => {
+def("watchHips", "hips", 0.8, 3, (S, t, v) => {
+  const c = watching(S, t, v);
+  c[LEAN] *= 0.5; c[DROP] *= 0.6;
+  onHip(S, 0, v); onHip(S, 1, v);
+});
+def("watchOne", "oneHip", 0.8, 3, (S, t, v) => {
+  const c = watching(S, t, v);
+  c[SHIFT] += 0.03; c[TILT] -= 0.04;
+  onHip(S, 0, v); if (v.c < 0.5) hang(S, 1, v, t, 0.05); else collar(S, 1, v);
+});
+def("watchLow", "low", 0, 3, (S, t, v) => {
+  const c = watching(S, t, v);
+  c[DROP] = 0.13; c[LEAN] = 0.5; c[FORE] = -0.05; c[HPITCH] = -0.2;
+  onKnee(S, 0, 0.6); onKnee(S, 1, 0.6);
+});
+def("follow", "calm", 1, 3, (S, t, v) => {
+  // Trots after the play with his eyes on it.
+  const c = S.c;
+  c[LEAN] = 0.06; c[GAZE] = 1;
+  if (v.a < 0.4) { onHip(S, 0, v); onHip(S, 1, v); }
+  else if (v.a < 0.65) { onHip(S, 0, v); free(S, 1); }
+  else { free(S, 0); free(S, 1); }
+});
+def("urge", "one", 1, 2, (S, t, v) => {
   // Waves a teammate on.
   const c = easy(S, t, v, 0.3), p = beat(t, 2.2);
   c[DROP] = 0.07; c[LEAN] = 0.15; c[HYAW] = 0; c[HPITCH] = -0.05; c[HEEL] = 0.2 * p;
@@ -430,6 +454,27 @@ def("alert", "calm", 0, 3, (S, t, v) => {
     else if (v.d < 0.75) palm(hand(S, i, CHEST, 0.7, -0.3 + 0.03 * b, 0.4, 0.7, -0.7, -0.2, 0.05), -0.2, 0.8, 0.5, -0.4, 0, 1, 0.7);
     else hand(S, i, ARM, 0.25, -0.7, 0.3, 0.5, -0.3, -0.8, 0.2);
   }
+});
+
+def("scan", "calm", 0, 3, (S, t, v) => {
+  // A defender with nobody near, reading the play.
+  const c = S.c, b = sin(t * 4 + v.ph);
+  c[DROP] = 0.11 + 0.05 * v.a + 0.01 * b; c[LEAN] = 0.25 + 0.1 * v.b; c[WIDE] = 0.27; c[STAG] = (v.c - 0.5) * 0.3; c[KNEES] = 0.3;
+  c[SHIFT] = 0.035 * sin(t * 2.2 + v.ph); c[HPITCH] = -0.05;
+  for (let i = 0; i < 2; i++) hand(S, i, ARM, 0.28 + 0.12 * v.d, -0.68 + 0.15 * v.c, 0.3 + 0.1 * v.d, 0.6, -0.3, -0.8, 0.3);
+});
+def("pointOut", "point", 1, 1.6, (S, t, v) => {
+  // Shows a teammate where to go.
+  const c = easy(S, t, v, 0.4), p = snap(t, 1.8) * tire(t, 0.8, 0.2);
+  c[DROP] = 0.06; c[LEAN] = 0.12; c[TWIST] = -0.2; c[HYAW] = 0; c[HPITCH] = 0;
+  hand(S, 0, AIM, 0.95 - 0.1 * p, 0.1 + 0.12 * v.a, 0.1, 0.6, -0.8, -0.2, 0.6);
+  rest(S, 1, v, t, v.b * 0.7);
+});
+def("cheerOn", "clap", 0.7, 2, (S, t, v) => {
+  // Claps a teammate upfield.
+  const c = easy(S, t, v, 0.3), o = abs(sin(t * Math.PI * (2.6 + 0.6 * v.a) + v.ph)) ** 0.8;
+  c[DROP] = 0.06; c[LEAN] = 0.1; c[HYAW] = 0; c[HPITCH] = -0.03; c[HUNCH] = 0.08; c[HEEL] = 0.15 * beat(t, 1.4);
+  for (let i = 0; i < 2; i++) palm(hand(S, i, CHEST, 0.12 + 0.6 * o, -0.3 + 0.15 * v.b + (i ? 0.05 : 0), 0.5, 0.8, -0.7, -0.2, OPEN), -0.25, 0.6, 0.75, -1, i ? 0.3 : -0.3, -0.2);
 });
 
 // ---- Walking off.
@@ -450,29 +495,64 @@ def("trudge", "calm", 1, 6, (S, t, v) => {
 });
 
 // ================================================================ huddle
+// Listening: the head stays on the caller but for a nod or a glance.
+function listen(c, t, v) {
+  const n = nodAt(t, v), g = glance(t, v);
+  c[HPITCH] += 0.22 * n; c[HYAW] = g; c[HROLL] = (v.b - 0.5) * 0.14; c[GAZE] = 1 - 0.5 * abs(g);
+  return c;
+}
+function crouch(S, t, v, deep = 0) {
+  const c = S.c, br = sin(t * (1.8 + v.a) + v.ph);
+  c[DROP] = 0.15 + 0.07 * v.a + deep; c[LEAN] = 0.58 + 0.22 * v.b + 0.015 * br; c[ROUND] = 0.12; c[FORE] = -0.1;
+  c[WIDE] = 0.23 + 0.06 * v.c + v.girth * 0.3; c[STAG] = (v.d - 0.5) * 0.2; c[KNEES] = 0.3 + 0.2 * v.a; c[TOE] = 0.2 + 0.15 * v.c;
+  c[SHIFT] = 0.025 * drift(t * 0.4, v.ph) + (v.d - 0.5) * 0.04; c[TWIST] = (v.c - 0.5) * 0.2;
+  c[HPITCH] = -0.32; c[SHRUG] = 0.03 * br;
+  return listen(c, t, v);
+}
+function upright(S, t, v, lean = 0.2) {
+  const c = easy(S, t, v, 0.6);
+  c[DROP] = 0.04 + 0.04 * v.a; c[LEAN] = lean + 0.12 * v.b; c[ROUND] = 0.08; c[WIDE] = 0.19 + 0.05 * v.c + v.girth * 0.3;
+  c[HPITCH] = -0.04;
+  return listen(c, t, v);
+}
 def("huddleLow", "low", 0, 99, (S, t, v) => {
-  const c = S.c, br = sin(t * 2 + v.ph), n = nodAt(t, v);
-  c[DROP] = 0.13 + 0.06 * v.a; c[LEAN] = 0.62 + 0.2 * v.b + 0.015 * br; c[ROUND] = 0.12; c[FORE] = -0.1;
-  c[WIDE] = 0.24 + 0.05 * v.c; c[STAG] = (v.d - 0.5) * 0.16; c[KNEES] = 0.3 + 0.2 * v.a; c[TOE] = 0.25;
-  c[SHIFT] = 0.02 * drift(t * 0.4, v.ph); c[TWIST] = (v.c - 0.5) * 0.15;
-  c[HPITCH] = -0.3 + 0.25 * n; c[HYAW] = glance(t, v); c[HROLL] = (v.b - 0.5) * 0.12; c[SHRUG] = 0.03 * br;
-  if (v.d < 0.55) { onKnee(S, 0, 0.8); onKnee(S, 1, 0.78 + 0.1 * v.a); }
-  else if (v.d < 0.8) {
-    // Forearms across the thighs.
-    c[DROP] += 0.05;
-    for (let i = 0; i < 2; i++) palm(hand(S, i, KNEE, -0.3, 0.95, 0.3, 0.9, 0.3, -0.2, 0.5), -0.6, -0.7, 0.3, -0.3, -0.2, -0.9);
-  } else { onKnee(S, 0, 0.75); level(hand(S, 1, ARM, 0.05, -0.85, 0.12, 0.5, 0, -1, LOOSE), 1); }
+  crouch(S, t, v);
+  onKnee(S, 0, 0.8); onKnee(S, 1, 0.72 + 0.15 * v.a);
 });
-def("huddleTall", "calm", 0, 99, (S, t, v) => {
-  const c = easy(S, t, v, 0.6), n = nodAt(t, v);
-  c[DROP] = 0.04 + 0.04 * v.a; c[LEAN] = 0.16 + 0.16 * v.b; c[ROUND] = 0.08; c[WIDE] = 0.19 + 0.05 * v.c;
-  c[HPITCH] = 0.02 + 0.25 * n; c[HYAW] = glance(t, v); c[GAZE] = 1;
-  const k = v.d;
-  if (k < 0.25) { onHip(S, 0, v); onHip(S, 1, v); }
-  else if (k < 0.45) fold(S);
-  else if (k < 0.65) { collar(S, 0, v); collar(S, 1, v); }
-  else if (k < 0.85) { c[LEAN] += 0.2; c[DROP] += 0.04; c[HPITCH] -= 0.1; onKnee(S, 0, 0.55); onKnee(S, 1, 0.55); }
-  else { onHip(S, 0, v); hang(S, 1, v, t); }
+def("huddleLean", "low", 0, 99, (S, t, v) => {
+  // Sat deeper, forearms across the thighs.
+  const c = crouch(S, t, v, 0.07);
+  c[LEAN] += 0.06; c[WIDE] += 0.03; c[KNEES] = 0.5; c[HPITCH] -= 0.05;
+  for (let i = 0; i < 2; i++) palm(hand(S, i, KNEE, -0.28, 0.95, 0.32, 0.9, 0.3, -0.2, 0.5), -0.6, -0.7, 0.3, -0.3, -0.2, -0.9);
+});
+def("huddleOne", "low", 0, 99, (S, t, v) => {
+  // One hand on a knee, the other hanging.
+  const c = crouch(S, t, v);
+  c[TILT] = 0.08; c[STAG] = 0.15;
+  onKnee(S, 0, 0.75); level(hand(S, 1, ARM, 0.02, -0.88, 0.15 + 0.04 * sin(t * 1.5 + v.ph), 0.5, 0, -1, LOOSE), 1);
+});
+def("huddleClasp", "low", 0, 99, (S, t, v) => {
+  // Elbows on the thighs, hands together between the knees.
+  const c = crouch(S, t, v, 0.04);
+  c[WIDE] += 0.04; c[KNEES] = 0.55; c[ROUND] = 0.2;
+  for (let i = 0; i < 2; i++) palm(hand(S, i, KNEE, -0.55, 0.85, 0.42, 1, 0.2, -0.1, 0.5), -0.7, -0.6, 0.4, -0.8, 0, -0.5);
+});
+def("huddleMid", "mid", 0, 99, (S, t, v) => {
+  // Half bent, hands high on the thighs.
+  const c = upright(S, t, v, 0.38);
+  c[DROP] += 0.05; c[FORE] = -0.06; c[HPITCH] -= 0.14; c[WIDE] += 0.03; c[KNEES] = 0.25;
+  onKnee(S, 0, 0.55); onKnee(S, 1, 0.5 + 0.1 * v.d);
+});
+def("huddleTall", "calm", 0, 99, (S, t, v) => { upright(S, t, v, 0.14); onHip(S, 0, v); onHip(S, 1, v); });
+def("huddleFold", "fold", 0, 99, (S, t, v) => { const c = upright(S, t, v, 0.1); c[HUNCH] = 0.1; fold(S); });
+def("huddleCollar", "collar", 0, 99, (S, t, v) => {
+  const c = upright(S, t, v, 0.12); c[HUNCH] = 0.05;
+  collar(S, 0, v); if (v.d < 0.6) collar(S, 1, v); else onHip(S, 1, v);
+});
+def("huddleLoose", "loose", 0, 99, (S, t, v) => {
+  const c = upright(S, t, v, 0.16); c[SHIFT] += 0.03; c[TILT] -= 0.04;
+  if (v.d < 0.5) onHip(S, 0, v); else hang(S, 0, v, t);
+  hang(S, 1, v, t);
 });
 def("huddleCall", "calm", 0, 99, (S, t, v) => {
   // The quarterback giving the call.
@@ -484,12 +564,37 @@ def("huddleCall", "calm", 0, 99, (S, t, v) => {
   onKnee(S, 1, 0.6);
 });
 def("breakClap", "clap", 1, 0.5, (S, t, v) => {
-  const c = S.c, hit = ramp(0.02, 0.14, t), off = ramp(0.22, 0.45, t);
-  c[DROP] = 0.06; c[LEAN] = 0.15; c[HPITCH] = 0.15 * hit * (1 - off); c[WIDE] = 0.22;
-  for (let i = 0; i < 2; i++) weightOf(palm(hand(S, i, CHEST, lerp(1.1, 0.12, hit) + 0.5 * off, -0.35, 0.5, 0.8, -0.7, -0.2, OPEN), -0.25, 0.6, 0.75, -1, 0, -0.2), 1 - off);
+  // "Break!": one clap together, rising out of the crouch.
+  const c = S.c, hit = ramp(0.03, 0.13, t), off = ramp(0.2, 0.42, t);
+  c[DROP] = 0.07; c[LEAN] = 0.18; c[HPITCH] = 0.18 * hit * (1 - off); c[WIDE] = 0.22; c[GAZE] = 0.6;
+  for (let i = 0; i < 2; i++) weightOf(palm(hand(S, i, CHEST, lerp(1.15, 0.12, hit) + 0.5 * off, -0.35 + 0.1 * v.a, 0.5, 0.8, -0.7, -0.2, OPEN), -0.25, 0.6, 0.75, -1, 0, -0.2), 1 - off);
+});
+def("jog", "calm", 1, 9, (S, t, v) => {
+  const c = S.c;
+  c[LEAN] = 0.05 + 0.06 * v.a; c[HYAW] = 0.12 * drift(t, v.ph); c[GAZE] = 0.8;
+  free(S, 0); free(S, 1);
+});
+def("atSpot", "calm", 0, 9, (S, t, v) => {
+  // Arrived at his spot, sizing up the defense.
+  const c = easy(S, t, v, 0.5);
+  c[DROP] = 0.05 + 0.06 * v.a; c[LEAN] = 0.1 + 0.15 * v.b; c[WIDE] = 0.23 + v.girth * 0.3; c[KNEES] = 0.25;
+  c[HYAW] = 0.35 * sin(t * 2.4 + v.ph); c[HPITCH] = 0.02; c[GAZE] = 0.5;
+  if (v.c < 0.3) { onHip(S, 0, v); onHip(S, 1, v); }
+  else if (v.c < 0.55) { c[DROP] = 0.12; c[LEAN] = 0.45; c[FORE] = -0.05; c[HPITCH] = -0.18; onKnee(S, 0, 0.6); onKnee(S, 1, 0.6); }
+  else if (v.c < 0.75) { collar(S, 0, v); hang(S, 1, v, t, 0.04); }
+  else { hang(S, 0, v, t, 0.06); hang(S, 1, v, t, 0.06); }
+});
+def("readyUp", "calm", 0, 9, (S, t, v) => {
+  // The huddle has broken: on his toes, watching them come.
+  const c = S.c, b = beat(t, 1.6 + 0.5 * v.a, v.ph);
+  c[DROP] = 0.08 + 0.06 * v.a + 0.015 * b; c[LEAN] = 0.18 + 0.14 * v.b; c[WIDE] = 0.26 + v.girth * 0.3; c[STAG] = (v.c - 0.5) * 0.25; c[KNEES] = 0.3;
+  c[HPITCH] = -0.06; c[SHIFT] = 0.02 * sin(t * 3 + v.ph);
+  if (v.d < 0.3) { onKnee(S, 0, 0.6); onKnee(S, 1, 0.6); c[LEAN] += 0.15; c[HPITCH] -= 0.08; }
+  else if (v.d < 0.5) { onHip(S, 0, v); onHip(S, 1, v); }
+  else for (let i = 0; i < 2; i++) hand(S, i, ARM, 0.25 + v.girth, -0.72, 0.28, 0.6, -0.3, -0.8, 0.4);
 });
 
-for (const n of ["hips", "oneHip", "walkHips", "trudge", "sulk", "skyward", "collar", "mask", "clap", "nod", "thighs"]) MOVES[n].easy = true;
+for (const n of ["watch", "watchHips", "watchOne", "follow", "cheerOn", "hips", "oneHip", "walkHips", "trudge", "sulk", "skyward", "collar", "mask", "clap", "nod", "thighs"]) MOVES[n].easy = true;
 
 function nodAt(t, v) {
   const per = 3 + 3 * v.c, u = (t + v.ph * 3) % per;
