@@ -5,7 +5,8 @@
 //            brightest light rolls off, so white uniforms keep their
 //            folds and strong colors their hue. Upright sides facing the
 //            sun take a little more of it and the far side falls away,
-//            which keeps form under a high sun.
+//            which keeps form under a high sun. On the packed body the
+//            folds pass through that rolloff (lighting-kit.js).
 //   Turf     Grass reads a touch less electric, mown bands a touch
 //            quieter, and some sky reaches into players' shadows so they
 //            keep their texture. Where the shade under several bodies
@@ -18,9 +19,9 @@ import { baseTag } from "./lighting-rig.js";
 import { KIT_LOOK, KIT_PARS, kitInputs, kitUniforms, kitFold } from "./lighting-kit.js";
 
 export const MIDDAY = {
-  hold: 0.24,    // how much direct light the brightest kit gives up
-  knee: 0.46,    // where light on bodies starts to roll off, in shares of full sun at exposure 0.75
-  room: 0.36,    // how far above the knee it may climb
+  hold: 0.18,    // how much direct light the brightest kit gives up
+  knee: 0.42,    // where light on bodies starts to roll off, in shares of full sun at exposure 0.75
+  room: 0.4,     // how far above the knee it may climb
   carve: 0.25,   // how much darker the side turned from the sun
   side: 0.25,    // sunlight moved from shoulders to upright sides facing the sun
   shade: 0.11,   // share of sunlight, as sky, left inside shadows on the turf
@@ -68,31 +69,28 @@ const body = (side, kit = null) => {
 { vec3 mAlb = material.diffuseContribution;
   vec3 mDir = reflectedLight.directDiffuse, mAmb = reflectedLight.indirectDiffuse;
   float mNl = dot(gwn, uSunDir);${folds ? `${kitFold(kit)}
-  vec3 mN = normalize(mix(gwn, gwn0, kCloth * min(uGxKit.x, 1.0)));
+  vec3 mN = normalize(mix(gwn, gwn0, kCloth * uGxKit.x));
   float mTurn = dot(mN, uSunDir);` : ""}
   // A high sun piles onto shoulders and leaves upright sides dim, so
   // some of it moves from the one to the other. Bare arms take less.
   float mUp = smoothstep(0.3, 0.85, ${folds ? "mN" : "gwn"}.z);
   mDir *= 1.0 + uGxMidD.x * mix(smoothstep(0.0, 0.5, ${folds ? "mTurn" : "mNl"}) * ${side}, -0.6, mUp);
   // Bright kit gives up some of the sun evenly, so its shading stays.${folds ? `
-  vec3 kAlb = mAlb / kShade;
-  float kBright = smoothstep(0.25, 0.7, gxMidPeak(kAlb));
-  mDir *= 1.0 - uGxMidA.x * kBright;
-  mAmb *= 1.0 - uGxKit.w * kBright * kCloth;` : `
+  float kHold = uGxMidA.x * mix(1.0, uGxKit.w * (1.0 + 0.25 * kPale), kCloth);
+  mDir *= 1.0 - min(kHold, 1.0) * smoothstep(0.25, 0.7, gxMidPeak(kAlb));` : `
   mDir *= 1.0 - uGxMidA.x * smoothstep(0.25, 0.7, gxMidPeak(mAlb));`}
   // The far side falls away.
   mAmb *= 1.0 - uGxMidA.w * (1.0 - smoothstep(-0.6, 0.3, ${folds ? "mTurn" : "mNl"}));
   float mV = gxMidPeak(mDir + mAmb) / uGxMidC.w, mK = uGxMidA.y;${folds ? `
   // The rolloff follows the broad light, so folds keep their depth. On
-  // pale kit their bright side is held back more, short of clipping.
-  float kPale = smoothstep(0.3, 0.7, min(kAlb.r, min(kAlb.g, kAlb.b)) / max(max(kAlb.r, max(kAlb.g, kAlb.b)), 1e-3));
-  float kKeep = uGxKit.x * (kFold > 1.0 ? mix(1.0, uGxKit.y, kPale) : 1.0);
+  // pale kit their bright side still rolls off, short of clipping.
+  float kKeep = uGxKit.x * (kFold > 1.0 ? 1.0 - kPale : 1.0);
   float mB = max(mV / pow(kFold, kKeep), 1e-4), mS = 1.0;
   if (mB > mK) {
     float mX = (mB - mK) / uGxMidA.z;
     mS = (mK + uGxMidA.z * mX / (1.0 + mX)) / mB;
   }
-  mS *= pow(min(kFold, 1.0), uGxKit.z * smoothstep(0.2, 0.45, mB));
+  mS *= pow(min(kFold, 1.0), mix(uGxKit.y, uGxKit.z, kPale) * smoothstep(0.2, 0.45, mB));
   mDir *= mS; mAmb *= mS;` : `
   if (mV > mK) {
     float mX = (mV - mK) / uGxMidA.z;

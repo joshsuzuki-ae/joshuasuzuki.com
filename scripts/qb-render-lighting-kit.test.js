@@ -86,6 +86,7 @@ test("a body without those inputs falls back to the plain shading", async () => 
   const skin = of({ color: "float a = 0.0, plSkin = 0.0;" });
   assert.match(skin, /saturate\(plSkin\)/);
   assert.doesNotMatch(skin, /kFold/);
+  assert.equal(of({ cloth: "0.35" }), plain);
   const cloth = of({ color: "float plCloth = 1.0;", cloth: "plCloth" });
   sound(cloth, "cloth");
   assert.match(cloth, /kFold/);
@@ -94,9 +95,9 @@ test("a body without those inputs falls back to the plain shading", async () => 
 
 test("the strengths follow look.midday and stay finite", async () => {
   for (const k of Object.keys(M.kit.KIT_LOOK)) assert.equal(M.mid.MIDDAY[k], M.kit.KIT_LOOK[k], k);
-  const a = (await ext()).uniforms.uGxKit.value, b = (await ext({ midday: { keep: 0.5, deep: NaN, even: 7 } })).uniforms.uGxKit.value;
-  assert.equal(a.x, M.kit.KIT_LOOK.keep);
-  assert.equal(b.x, 0.5);
-  assert.ok(b.toArray().every(Number.isFinite));
-  assert.ok(b.w <= 1);
+  const { keep, deep, paleDeep, grip } = M.kit.KIT_LOOK;
+  assert.deepEqual((await ext()).uniforms.uGxKit.value.toArray(), [keep, deep, paleDeep, grip]);
+  const b = (await ext({ midday: { keep: 0.5, deep: NaN, paleDeep: "x", grip: -1 } })).uniforms.uGxKit.value;
+  assert.deepEqual(b.toArray(), [0.5, deep, paleDeep, 0]);
+  assert.equal((await ext({ midday: { keep: 3 } })).uniforms.uGxKit.value.x, 1);
 });
