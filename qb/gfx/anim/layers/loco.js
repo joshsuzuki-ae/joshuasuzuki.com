@@ -44,7 +44,9 @@ export default function create() {
       const C = m.catcher && m.catcher.mode ? m.catcher : null, live = C ? C.live ?? 1 : 0;
       const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * live, 0, 1) : 0;
       T.on = true; T.cover = cover;
-      T.hold = dead && !m.it.v;
+      // Whoever turns him after the whistle has his heading.
+      const led = dead && !!(m.react && m.react.mode && m.react.steer) && !I.why;
+      T.hold = dead && !m.it.v && !led;
       const game = R ? wrap(I.face - R.turned) : I.face;
       // What he watches: where the simulation looks, for a defender.
       let watch = cover && Number.isFinite(p.facing) ? p.facing : game;
@@ -58,9 +60,9 @@ export default function create() {
       let give = yieldTo ? 1 : 0;
       if (R && (R.on || R.open > 0 || R.took >= 0)) give = Math.max(give, R.on || R.took >= 0 ? 1 : smooth(0, 0.6, R.open));
       if (C) give = Math.max(give, C.mode === "go" && !C.lane && C.left >= 0 ? 1 - smooth(0.45, 0.8, C.left) : C.mode === "held" ? 1 : smooth(0, 0.5, taken));
-      o.give = fresh ? give : toward(o.give, give, dt / 0.2, dt / 0.35);
+      o.give = led ? 1 : fresh ? give : toward(o.give, give, dt / 0.2, dt / 0.35);
       T.give = smooth(0, 1, o.give);
-      T.close = !!C || !!(R && (R.on || R.open > 0 || R.took >= 0));
+      T.close = led || !!C || !!(R && (R.on || R.open > 0 || R.took >= 0));
       T.press = cover && s.phase === "air" ? 1 : 0;
       strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken);
 

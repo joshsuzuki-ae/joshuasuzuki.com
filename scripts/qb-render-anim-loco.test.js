@@ -169,3 +169,19 @@ test("a break on a route the coverage decides is not told early", async () => {
   assert.equal(routeBreak(createBreakHint(), p, s, false, 10), null);
   assert.equal(routeBreak(createBreakHint(), p, s, true, 10), null);
 });
+
+test("feet whose history is dropped take up a reset stride at once", () => {
+  const go = (steady) => {
+    const a = A.createAnimator(lib, { seed: 3, shots: false, steady }), dt = 1 / 60;
+    let x = 0;
+    const step = () => { x += 6 * dt; a.update({ x, y: 0, vx: 6, vy: 0, face: 0, flags: 0 }, dt); };
+    for (let i = 0; i < 60; i++) step();
+    a.sel.st.phase = (a.sel.st.phase + 0.5) % 1;
+    a.inertia.fresh = true; a.inertia.live = 0;
+    for (const F of a.body.feet) { F.seen = false; F.on = false; F.grip = false; F.step = -1; F.lift = 0; F.o.fill(0); F.ov.fill(0); F.vx = F.vz = 0; }
+    step();
+    return a.joints(new Float32Array(57));
+  };
+  const p = go(true), q = go(false);
+  for (let k = 3; k < 57; k++) assert.ok(Math.abs(p[k] - q[k]) < 0.03, `${k}: ${p[k]} ${q[k]}`);
+});

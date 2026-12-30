@@ -100,6 +100,8 @@ export function postProcess(body, a, src, dt, opt) {
   const SF = opt.lock && !sameLegs(P, a.raw) ? forwardLegs(rig, a.raw, body.fk2).gp : gp;
   const jumped = opt.lock && a.jump > 0 && body.feet[0].seen;
   body.age = (jumped ? 0 : body.age) + dt;
+  // Feet whose history was dropped (a hidden stride set anew) start over.
+  for (let s = 0; s < 2; s++) if (!body.feet[s].seen) body.feet[s].ankle.n = body.feet[s].knee.n = 0;
   for (let s = 0; s < 2; s++) {
     const o = rig.legs[s].ft;
     tg[s * 3] = SF[o * 3]; tg[s * 3 + 1] = SF[o * 3 + 1]; tg[s * 3 + 2] = SF[o * 3 + 2];
