@@ -67,7 +67,7 @@ export const ROUTES = {
 // The same screens under setup.screenRules (screen-rules.js): run and caught
 // behind the line of scrimmage.
 const LEGAL_SCREENS = {
-  bubble: [{ o: 1.5, d: -2 }, { o: 3.5, d: -2.2 }, { o: 6, d: -1.6, stop: true }],
+  bubble: [{ o: 1.5, d: -1.5 }, { o: 3.5, d: -1.7 }, { o: 6, d: -1.1, stop: true }],
   screen: [{ o: 2.5, d: -1.8 }, { o: 6, d: -1.6, stop: true }],
 };
 

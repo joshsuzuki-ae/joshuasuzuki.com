@@ -17,7 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow } from "./screen-rules.js";
+import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -3222,7 +3222,7 @@ function snap(state) {
     if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
     let routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
     if (wantsClockStop(state)) routeMod = { ...(routeMod || {}), stopClock: true };
-    if (screenRulesOn(state) && isScreenRoute(key) && (state.playDef || CONCEPTS[state.concept] || {}).family === "screen") routeMod = { ...(routeMod || {}), legal: true };
+    if (screenRulesOn(state) && isScreenRoute(key) && !mod && (state.playDef || CONCEPTS[state.concept] || {}).family === "screen") routeMod = { ...(routeMod || {}), legal: true };
     p.route = routeMod ? buildRoutePath(key, side, p.x, state.los, routeMod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
@@ -3708,7 +3708,7 @@ function throwTo(state, cmd) {
     const r = state.byId[cmd.id];
     if (!r) return false;
     // (Free scrambling leads for the ball that will leave his hand.)
-    aim = leadPoint(state, r, state.free && state.pressure.level === "hurried" && runFor(state, r, r, "bullet") ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
+    aim = leadPoint(state, r, state.pressure.level === "hurried" && ((state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
@@ -3766,7 +3766,7 @@ function throwTo(state, cmd) {
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
   const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
-  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : null) }, state.rng);
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   state.phase = "air";
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;
@@ -5499,7 +5499,7 @@ export function screenCue(state) {
   const R = state.screen && state.screen.rules;
   if (!R || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner) return null;
   if (screenSafe(state, R.id, state.t)) return { id: R.id, risk: 0, zone: "legal" };
-  return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], "bullet")) };
+  return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], autoThrowType(state, state.byId[R.id]))) };
 }
 
 function airStep(state, dt) {
@@ -5538,6 +5538,8 @@ function airStep(state, dt) {
     if (stepOutCatch) {
       const outDir = r.x < FIELD_WIDTH / 2 ? -1 : 1;
       if (r.vx * outDir < 5.0) r.vx = outDir * 5.0;
+    } else if (state.screen && state.screen.rules && screenCarry(state, r)) {
+      // (Turned upfield with it.)
     } else if (leadDot < -0.4) {
       r.vx *= 0.35;
       r.vy *= 0.35;
