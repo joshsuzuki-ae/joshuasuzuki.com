@@ -9,7 +9,6 @@
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
-import { FREE } from "./free-scramble.js";
 import { pressureRead } from "./rush.js";
 
 export const THROW = {
@@ -64,24 +63,23 @@ export const THROW = {
   runFrom: 4,
   settle: 1.5,
   settleFor: 0.25,
-  // Only where free-scramble.js doesn't date the commitment along his path:
-  // the longest a commitment to leave can come before he is out.
-  commitMax: 1.5,
-  // Yards he may double back on the way out and still be on that run.
-  wander: 1.5,
-  // Seconds after committing in which an arriving rush still counts.
+  // Seconds past the end of his drop in which depth given up is added back.
   grace: 0.3,
   // A hard run in a clean pocket, and what it takes off a plus.
   hardGrade: 5.2,
   // Seconds after a hard run in which a throw still on the run counts as one.
   hardFor: 0.4,
   hardCost: 0.5,
+  // Yards within which a free rusher, often one his own running drew off a
+  // block, keeps that charge from calling the pocket clean.
+  near: 4,
   // Running into the man who sacks him: pace, share of it toward him, and
   // seconds that count before the sack.
   intoPace: 4,
   intoShare: 0.5,
   intoFor: 0.4,
-  // Yards run up toward the line from a clean start that count as well.
+  // Yards run up toward the line from a clean start that count as well,
+  // also once he has stopped there.
   charge: 2,
   // Yards behind his drop, in the pocket, that cost on a sack.
   drift: 2.5,
@@ -91,9 +89,21 @@ export const THROW = {
   // Seconds an escape from pressure is given: before a sack is a hold again,
   // and in which a throw or a sack inside the pocket still follows it.
   escapeFor: 3,
-  // Yards of a run begun under pressure that make it an escape in the pocket.
-  dodge: 1.5,
-  // What leaving a clean pocket, running into a rusher, drifting and circling cost.
+  // An escape in the pocket: about a yard and a half of his own movement
+  // under pressure, at any pace, made within `dodgeOver` seconds. Taps with
+  // less than `dodgeGap` seconds between them are one move.
+  dodge: 1.25,
+  dodgeOver: 1.2,
+  dodgeGap: 0.4,
+  // Share of that move away from the rusher, at least: a sidestep across his
+  // path counts, going at him doesn't.
+  dodgeAway: -0.3,
+  // Seconds standing still after it that end it before a sack.
+  stand: 0.6,
+  // Yards short of his drop's depth from which abandoning it costs on an early sack.
+  short: 1.5,
+  // What leaving a clean pocket, cutting the drop short, running into a
+  // rusher, drifting and circling cost.
   fault: 0.5,
 };
 
@@ -142,10 +152,6 @@ const rushNow = (state) => ({ t: state.t, pressure: state.pressure.level, ttc: s
 // Whether a step laid over a boot's roll leaves the roll going. The throw
 // then costs what it costs off that roll.
 export const ridesRoll = (state) => !!(state.free && state.free.ride && state.drop && state.drop.boot && state.platform === "moving");
-
-// Whether free-scramble.js dates the commitment itself, along his path and
-// with the rush as it stood on him then.
-const dated = () => Number.isFinite(FREE.commitMax);
 
 // The rush as the grade reads it: as it stands on him, without the time his
 // own pace away buys. Having broken off his drop early, he is nearer the rush
@@ -255,6 +261,7 @@ export function freeThrow(state, aim, typeKey) {
       dodge: dodgeAt(state, pressedAt),
       // Running hard with nobody near him, then or now.
       needless: gait === "run" && !boot && hard && !pressed(now) && !(feet && feet.go && pressed(feet.go)) && !state.hotFree,
+      near: rusherNear(state),
     },
   };
 }
@@ -283,6 +290,25 @@ export function dodgeAt(state, t) {
   return m && m.dodge && t - m.dodge.t <= THROW.escapeFor ? rush(m.dodge) : null;
 }
 
+// The same before a sack at `t`: an escape he then stood still after excuses
+// nothing.
+export function dodgeHeld(state, t) {
+  const d = dodgeAt(state, t);
+  return d && !state.free.footwork.stood ? d : null;
+}
+
+// Whether a rusher nobody blocks, or a defender chasing him, is near.
+function rusherNear(state) {
+  const qb = state.qb;
+  const men = (state.free.def && state.free.def.men) || {};
+  for (const d of state.defense || []) {
+    if (d.down > 0) continue;
+    const free = d.rush ? d.rush.phase === "free" : !!men[d.id] && men[d.id].chase !== null && men[d.id].chase !== undefined;
+    if (free && hypot(d.x - qb.x, d.y - qb.y) < THROW.near) return true;
+  }
+  return false;
+}
+
 // He pressed throw: the pace he had then goes into the throw.
 export function pressThrow(state) {
   const f = state.free;
@@ -291,7 +317,53 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, hardAt: null, up: 0, went: 0, dodge: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+}
+
+// An escape inside the pocket: ground covered under pressure, away from the
+// rusher or across his path, however fast.
+function trackDodge(state, m, vx, vy, sp, dt) {
+  const t = state.t;
+  const moving = sp > THROW.still;
+  m.rest = moving ? 0 : m.rest + dt;
+  // A move begun in a clean pocket stays that move until he stops or turns.
+  if (m.calm && (m.rest > THROW.dodgeGap || (moving && (vx * m.calm.x + vy * m.calm.y) / sp < 0.5))) m.calm = null;
+  m.climb = Math.max(0, m.climb + (m.calm || vy < 0 ? vy * dt : 0));
+  if (m.dodge && !m.stood) {
+    // (A twitch doesn't wipe out the time he stood.)
+    m.idle = sp < THROW.settle ? m.idle + dt : Math.max(0, m.idle - dt);
+    if (m.idle > THROW.stand) m.stood = true;
+  }
+  if (m.dodge && !m.stood && t - m.dodge.t <= THROW.escapeFor) return;
+  if (m.slip && (m.rest > THROW.dodgeGap || t - m.slip.at.t > THROW.dodgeOver)) m.slip = null;
+  if (m.slip) {
+    const k = m.slip;
+    k.x += vx * dt;
+    k.y += vy * dt;
+    const d = hypot(k.x, k.y);
+    const away = d > 1e-6 ? -(k.x * k.ux + k.y * k.uy) / d : 0;
+    if (d >= THROW.dodge && away >= THROW.dodgeAway) {
+      // (The first escape stands for as long as it is given.)
+      Object.assign(m, { dodge: k.at, slip: null, idle: 0, stood: false });
+      return;
+    }
+    // Gone the wrong way first: the escape starts where he turns from it.
+    if (d > 0.5 && moving && away < THROW.dodgeAway && (vx * k.x + vy * k.y) / (sp * d) < 0.5) m.slip = null;
+    else return;
+  }
+  if (!moving || onBoot(state, vx)) return;
+  if (m.calm) return;
+  const now = rushRead(state);
+  if (!pressed(now)) {
+    m.calm = { x: vx / sp, y: vy / sp };
+    m.climb += Math.max(0, vy * dt);
+    return;
+  }
+  const r = now.rusherId && state.byId[now.rusherId];
+  const dx = r ? r.x - state.qb.x : 0;
+  const dy = r ? r.y - state.qb.y : 1;
+  const l = hypot(dx, dy) || 1;
+  m.slip = { at: now, x: vx * dt, y: vy * dt, ux: dx / l, uy: dy / l };
 }
 
 // Each step while he holds the ball: what the grade will read of his feet,
@@ -305,6 +377,9 @@ export function trackFeet(state, dt) {
   const qb = state.qb;
   const t = state.t;
   const m = f.footwork || (f.footwork = newFeet());
+  // A brief breakout taken back: the drop has that ground again.
+  if (m.out && !f.abandoned) Object.assign(m, { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, into: {} });
+  m.out = !!f.abandoned;
   // His own steering alone: a step laid over the drop leaves the drop's pace out.
   const { vx, vy } = f.own || qb;
   const sp = hypot(vx, vy);
@@ -313,7 +388,7 @@ export function trackFeet(state, dt) {
   const pace = mv && !mv.manual && !mv.sprint && !state.scramble ? 0 : paceOf({ vx, vy, speed: sp });
   const last = m.seen[m.seen.length - 1];
   if (!m.commit && (!last || t - last.t >= 0.1 - 1e-6)) {
-    m.seen.push({ ...rushRead(state), x: qb.x, y: qb.y });
+    m.seen.push(rushRead(state));
     if (m.seen.length > 30) m.seen.shift();
   }
   if (!m.go && pace >= THROW.runFrom) {
@@ -323,7 +398,6 @@ export function trackFeet(state, dt) {
     m.go = rush(first);
     m.hardAt = null;
     m.up = 0;
-    m.went = 0;
     m.slow = 0;
   } else if (m.go) {
     m.slow = sp < THROW.settle ? m.slow + dt : 0;
@@ -332,10 +406,8 @@ export function trackFeet(state, dt) {
   if (m.go) {
     if (pace >= THROW.hardGrade) m.hardAt = t;
     m.up += vy * dt;
-    m.went += sp * dt;
-    // (The first escape stands for as long as it is given.)
-    if (m.went >= THROW.dodge && pressed(m.go) && !state.scramble && !onBoot(state, vx) && (!m.dodge || m.go.t - m.dodge.t > THROW.escapeFor)) m.dodge = m.go;
   }
+  if (!state.scramble) trackDodge(state, m, pace > 0 ? vx : 0, pace > 0 ? vy : 0, pace > 0 ? sp : 0, dt);
   if (!state.scramble) {
     m.path += sp * dt;
     if (sp > 1.5) {
@@ -368,12 +440,8 @@ export function trackFeet(state, dt) {
 }
 
 // When he committed to leaving the pocket and what the rush was then, or
-// null in the pocket. state.free.left and state.decidedAt give the time.
-// Where free-scramble.js dates it along his path (FREE.commitMax) it stands
-// as recorded. Otherwise a run that wandered in the pocket first commits
-// where it turned for the way out, and the rush is the one read at that
-// moment or just after it: a rush he ran into on the way out doesn't make it
-// an escape.
+// null in the pocket. free-scramble.js dates it along his path in
+// state.free.left; state.decidedAt gives the assisted choice's own press.
 export function commitment(state) {
   const f = state.free;
   const sc = state.scramble;
@@ -381,33 +449,17 @@ export function commitment(state) {
   const m = f.footwork;
   if (m && m.commit) return { ...m.commit };
   const left = f.left || { t: sc.t0, pressure: sc.pressure, ttc: sc.ttc, rusherId: sc.rusherId };
-  const t = Math.min(sc.t0, left.t);
-  // The assisted choice's own press.
-  if (Number.isFinite(state.decidedAt) && state.decidedAt < left.t - 1e-9) return { ...rush(left), t: Math.min(sc.t0, state.decidedAt) };
-  if (dated() || !m || !m.seen.length) return { ...rush(left), t };
-  const qb = state.qb;
-  const seen = [...m.seen, { ...rushRead(state), x: qb.x, y: qb.y }];
-  let i = seen.findIndex((p) => p.t >= t - 0.05);
-  if (i < 0) i = seen.length - 1;
-  // Back from the way out, for as long as he was heading there.
-  const gap = (p) => hypot(p.x - qb.x, p.y - qb.y);
-  let far = 0;
-  let j = seen.length - 1;
-  for (let k = j; k >= i; k--) {
-    const d = gap(seen[k]);
-    if (sc.t0 - seen[k].t > THROW.commitMax || d < far - THROW.wander) break;
-    if (d >= far - 0.3) {
-      far = Math.max(far, d);
-      j = k;
-    }
-  }
-  const kept = j === i;
-  const start = seen[j];
-  const at = kept ? t : start.t;
-  const own = rush(start);
-  if (pressed(own)) return { ...own, t: at };
-  const soon = seen.find((p) => p.t > start.t && p.t <= at + THROW.grace + 1e-9 && pressed(p));
-  return { ...(soon ? rush(soon) : own), t: at };
+  const at = Number.isFinite(state.decidedAt) && state.decidedAt < left.t - 1e-9 ? state.decidedAt : left.t;
+  return { ...rush(left), t: Math.min(sc.t0, at) };
+}
+
+// When he abandoned his drop well short of its depth, and how short:
+// { t, short } from state.free.abandoned, or null. Read as it stands, since
+// a breakout he lets go of may go back to the drop.
+export function cutShort(state) {
+  const a = state.free && state.free.abandoned;
+  if (!a || !Number.isFinite(a.t) || !Number.isFinite(a.short) || a.short < THROW.short) return null;
+  return { t: a.t, short: a.short };
 }
 
 // Whether he ran into the man who brought him down, or up into the rush.
@@ -416,6 +468,15 @@ export function ranInto(state, id) {
   if (!m || !id) return false;
   if (m.into[id] !== undefined && state.t - m.into[id] <= THROW.intoFor) return true;
   return !!m.go && m.up >= THROW.charge;
+}
+
+// Whether he climbed well up toward the rush from a clean pocket and is
+// still there, moving or not.
+export function climbed(state) {
+  const m = state.free && state.free.footwork;
+  const set = state.setPoint || state.dropTarget;
+  if (!m || !set || state.scramble || (state.drop && state.drop.boot)) return false;
+  return Math.min(state.qb.y - set.y, m.climb) >= THROW.charge;
 }
 
 export const circled = (state) => {
