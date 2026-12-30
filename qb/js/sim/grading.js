@@ -574,7 +574,6 @@ export const FEET_WORDS = {
   noneLeft: "No good answer was there, so you took off and threw on the move.",
   across: "You threw across your body on the run. That throw misses more often.",
   back: "You threw on the retreat. That throw misses more often.",
-  line: "You got the throw off just before crossing the line.",
   intoNote: "You ran toward the defense from a clean pocket. Set your feet and throw.",
   driftNote: "You gave ground in the pocket. Climb or get out to the side.",
   circleNote: (n) => `You covered ${n} yards wandering in the pocket. Reset and get rid of it.`,
@@ -588,7 +587,7 @@ function feetFacts(state) {
   const run = (ti && ti.run) || null;
   const off = freeOff(state);
   const c = off ? commitment(state) : null;
-  const m = state.free.feet || null;
+  const m = state.free.footwork || null;
   return {
     off,
     leftAt: c ? c.t : null,
@@ -596,7 +595,7 @@ function feetFacts(state) {
     gait: run ? run.gait : null,
     way: run ? run.way : null,
     speed: run ? run.speed : 0,
-    atLine: !!(run && run.atLine),
+    boot: !!(run && run.boot),
     drift: m ? m.drift : 0,
     path: m ? m.path : 0,
     circled: circled(state),
@@ -613,7 +612,6 @@ function feetNotes(state, checks, off) {
     if (run.way === "across") out.push(FEET_WORDS.across);
     if (run.way === "back") out.push(FEET_WORDS.back);
   }
-  if (run && run.atLine) out.push(FEET_WORDS.line);
   if (!off && checks.timing === "late" && checks.lateBy > LATE) {
     if (k.circled) out.push(FEET_WORDS.circleNote(yardsOf(k.path)));
     else if (k.drift >= THROW.drift) out.push(FEET_WORDS.driftNote);
@@ -666,8 +664,10 @@ function freeGrade(state, checks, ctx, out) {
     if (!run || !run.needless || !(THROW.hardCost > 0) || !(g.value > 0)) return g;
     // (Only a read that kept its worth, or a throw with no key.)
     if (ctx.keyed && !checks.keeps) return g;
-    const v = Math.max(0, g.value - THROW.hardCost);
-    charge("hard", g.value - v);
+    const from = Math.min(g.value, ctx.bustCap);
+    if (!(from > 0)) return g;
+    const v = Math.max(0, from - THROW.hardCost);
+    charge("hard", from - v);
     return out(v, `${g.why} ${FEET_WORDS.hard}`);
   }
   const t = unkeyedThrow(state, checks, ctx, out, out);
@@ -699,7 +699,7 @@ function heldUntil(state) {
 function freeSack(state, checks, ctx, out, charge) {
   const r = state.result;
   const k = checks.feet;
-  const m = state.free.feet || null;
+  const m = state.free.footwork || null;
   const at = heldUntil(state);
   const g = sackGrade(state, checks, ctx, at);
   const back = retreated(state);
@@ -737,7 +737,7 @@ function freeSack(state, checks, ctx, out, charge) {
       return out(-THROW.fault, FEET_WORDS.circle(yardsOf(k.path)));
     }
   }
-  if (k.off && k.pressed && !/^Not his: the ball/.test(g.why) && !ctx.none) return out(0, FEET_WORDS.escaped);
+  if (k.off && k.pressed && !r.oob && !/^Not his: the ball/.test(g.why) && !ctx.none) return out(0, FEET_WORDS.escaped);
   // (Left clean with no answer to leave: the plain reason.)
   if (k.off && g.why === "Run down outside the pocket.") return out(0, ctx.none ? `${noAnswerWords(state)}: the sack costs nothing.` : "The sack costs nothing.");
   return g;
@@ -745,7 +745,7 @@ function freeSack(state, checks, ctx, out, charge) {
 
 function freeSackNote(state, answer, k) {
   const n = sackNote(state, answer);
-  return k.fault !== "held" && k.off && /You got to the last beat/.test(n) ? `Sacked at ${state.result.t.toFixed(2)} s.` : n;
+  return k.fault !== "held" && (k.off || k.fault) && /You got to the last beat/.test(n) ? `Sacked at ${state.result.t.toFixed(2)} s.` : n;
 }
 
 function freePocketNote(state, k) {

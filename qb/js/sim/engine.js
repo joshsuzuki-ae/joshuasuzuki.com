@@ -16,7 +16,7 @@ import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
-import { freeThrow, trackFeet, pressThrow, atTheLine, lineEyes, freeGraded, offSchedule } from "./free-scramble-throw.js";
+import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3693,7 +3693,7 @@ function throwTo(state, cmd) {
     const r = state.byId[cmd.id];
     if (!r) return false;
     // (Free scrambling leads for the ball that will leave his hand.)
-    aim = leadPoint(state, r, state.free && state.pressure.level === "hurried" ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
+    aim = leadPoint(state, r, state.free && state.pressure.level === "hurried" && runFor(state, r, r, "bullet") ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
@@ -3748,7 +3748,7 @@ function throwTo(state, cmd) {
   // by bodies coming, only by getting hit or hurried.
   const feel = state.screen && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
-  const run = state.free && !flip ? freeThrow(state, aim, typeKey) : null;
+  const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
   launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run }, state.rng);
   state.phase = "air";
@@ -3801,7 +3801,7 @@ function throwAway(state) {
 
 // freeThrow's answer for a throw to `r` now, or null.
 function runFor(state, r, aim, typeKey) {
-  if (!state.free || (state.drop.shovel && r && r.routeKey === "shovel")) return null;
+  if (!state.free || (state.drop.shovel && r && r.routeKey === "shovel") || ridesRoll(state)) return null;
   return freeThrow(state, aim, typeKey);
 }
 
@@ -4542,11 +4542,7 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
-  if (state.free) {
-    pressThrow(state);
-    // Pressed a step from the line: it goes now.
-    if (atTheLine(state, DT)) releaseQueuedThrow(state);
-  }
+  if (state.free) pressThrow(state);
   return true;
 }
 
@@ -4560,11 +4556,7 @@ function releaseQueuedThrow(state) {
   if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
-  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) {
-    // A throw pressed behind the line is thrown from behind it.
-    if (!state.free || !atTheLine(state, DT)) return;
-    state.qbEyes.angle = lineEyes(state, want);
-  }
+  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) return;
   state.throwQueue = null;
   throwTo(state, { ...q, commandT: q.t0 });
 }
