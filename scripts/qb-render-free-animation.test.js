@@ -1,0 +1,378 @@
+"use strict";
+
+// How a freely scrambled quarterback and the men around him are drawn
+// (qb/js/gameday/free-animation*.js, qb/gfx/anim/free-animation.js).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qbDir = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qbDir, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qbDir, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+
+const M = {};
+let make;
+test.before(async () => {
+  const files = {
+    E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "fp/js/view.js",
+    motion: "js/gameday/motion.js", cap: "js/gameday/captured.js", rig: "js/gameday/rig.js", teams: "js/render/teams.js",
+    free: "js/gameday/free-animation.js", steps: "js/gameday/free-animation-steps.js",
+    core: "gfx/anim/core.js", gltf: "gfx/anim/gltf.js", lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js",
+    anim: "gfx/anim/free-animation.js", throws: "gfx/anim/qb-throw.js", cover: "gfx/anim/layers/cover.js", layers: "gfx/anim/layers/index.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  M.theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "free", kickoff: "day", weather: { kind: "clear" } });
+  M.clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = (o = {}) => M.core.createCore({ clips: M.clips, theme: M.theme, builds, ...o });
+});
+
+const DT = 1 / 60, UP = Math.PI / 2;
+const PHASES = ["live", "air", "yac", "dead"];
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const off = (a, b) => Math.abs(wrap(a - b));
+const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const yawOf = (l, r) => Math.atan2(r[0] - l[0], l[1] - r[1]);
+
+// A snap steered by hand. moves: [[from, x, y], ...]; throwAt and side.
+function snap({ moves = [], throwAt = 0, side = 1, free = true, opts } = {}) {
+  const { command, step, createSnap, autoThrowType } = M.E;
+  const s = createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "verts", kill: "drive", coverage: "cover3",
+    ...(opts || { ...M.O.SNAP_OPTIONS, playerEyes: true, freeScramble: free }) });
+  command(s, { type: "set" });
+  command(s, { type: "snap" });
+  const all = [...s.offense, ...s.defense], frames = [];
+  let k = -1, n = 0, thrown = !throwAt;
+  return {
+    s, all, frames,
+    tick() {
+      n++;
+      if (s.phase === "live") {
+        let i = -1;
+        moves.forEach((m, j) => { if (s.t >= m[0] - 1e-6) i = j; });
+        if (i >= 0 && (i !== k || n % 10 === 0)) { k = i; command(s, { type: "move", x: moves[i][1], y: moves[i][2], manual: true, pace: 1 }); }
+        if (!thrown && s.t >= throwAt) {
+          const rs = s.receivers.filter((r) => r.status !== "blocking").sort((a, b) => (b.x - a.x) * side);
+          thrown = command(s, { type: "throw", id: rs[0].id, throwType: autoThrowType(s, rs[0]) });
+        }
+      }
+      step(s, DT);
+      frames.push({ ph: s.phase, men: all.map((p) => [p.x, p.y, p.facing, p.vx, p.vy, p.down > 0 ? p.down : 0]), ball: [s.ball.x ?? 0, s.ball.y ?? 0, s.ball.z ?? 0, s.ball.state === "air"] });
+    },
+    finish() { for (let i = 0; s.phase !== "dead" && i < 1500; i++) this.tick(); return this; },
+    at(t, held = false) {
+      const x = Math.max(0, Math.min(frames.length - 1, t * 60 - 1)), i = Math.floor(x), f = frames[i];
+      all.forEach((p, j) => ([p.x, p.y, p.facing, p.vx, p.vy, p.down] = f.men[j]));
+      [s.ball.x, s.ball.y, s.ball.z, s._replayBallAir] = f.ball;
+      return { t: (x + 1) / 60, step: i, fraction: x - i, phase: PHASES.includes(f.ph) ? f.ph : "live", holding: held, paused: held, duration: frames.length / 60 };
+    },
+  };
+}
+
+const RIGHT = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: 1 };
+const ACROSS = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: -1 };
+const CUT = { moves: [[0.4, 1, 0], [1.2, -1, 0.1], [2.0, 0, 0]], throwAt: 2.6, side: -1 };
+const CROSS = { moves: [[0.5, 0.7, 0], [1.1, 0.5, 1]] };
+
+// The two renderers behind one face: draw(frame) -> (id) -> body.
+function newer(o) {
+  const core = make(o);
+  return {
+    core,
+    draw(f) {
+      const d = core.update({ theme: M.theme, lead: 0, scale: 1, ballScale: 1.5, ...f });
+      return { d, play: d.play, of(id) {
+        const m = d.men.find((x) => x.id === id), I = d.info.get(id);
+        assert.ok(m.fk.gp.every(Number.isFinite), "finite pose");
+        const at = (b) => M.sk.toWorld(m.frame, M.sk.P(m.fk, b));
+        const yaw = (b) => { const l = M.vec.qv(M.sk.Q(m.fk, b), [1, 0, 0]); return m.frame.face - Math.atan2(l[2], l[0]); };
+        const C = m.qb;
+        return { root: [m.frame.x, m.frame.y], hip: at(1), chest: at(4), head: at(6), feet: [at(14), at(24)], toes: [at(15), at(25)], hand: at(20),
+          hipYaw: yaw(1), chestYaw: yaw(4), headYaw: yaw(6), ball: I.ball.slice(), held: !!I.ballPose, kind: m.intent.kind,
+          free: !!(C && C.free), dropping: !!(C && C.on && C.dropping), raw: Array.from(m.fk.gp) };
+      } };
+    },
+    done() { assert.deepEqual(core.layerErrors, []); },
+  };
+}
+function older() {
+  const { motion: Mo, cap, rig } = M;
+  const motion = Mo.createMotion(), captured = cap.createCaptured(M.clips), apart = Mo.createApart();
+  return {
+    draw(f) {
+      const s = f.state, play = f.tape ? Mo.momentOf(s, f.tape) : s, lead = f.tape ? f.tape.fraction * DT : 0;
+      const ctx = { state: play, lead, huddle: false, fallers: null, deadFor: 0, replay: !!f.replay, snap: !!f.cut, eyes: f.eyes, eyesUp: 0, alone: false, playDt: f.cut ? 0 : f.playDt ?? DT, gentleTurns: true };
+      const list = [];
+      for (const [team, uni] of [[s.offense, M.theme.offense], [s.defense, M.theme.defense]]) for (const p of team) {
+        if (f.hide && f.hide.has(p.id)) continue;
+        list.push({ p, uni, build: rig.buildOf(p, uni), pose: motion.pose(p, ctx, f.now, null, null), x: Mo.aheadX(p, lead), y: Mo.aheadY(p, lead), v: null });
+      }
+      apart.update(list, 1, DT, !!f.cut, s.phase !== "presnap", ctx.playDt);
+      for (const it of list) it.J = captured.joints(it, ctx, f.now, 1);
+      return { play, of(id) {
+        const it = list.find((x) => x.p.id === id), J = it.J, [L, R] = J.legs, [A, B] = J.arms;
+        const raw = [J.pelvis, J.neck, J.head, L.knee, L.ankle, R.knee, R.ankle, A.hand, B.hand, A.elbow, B.elbow].flat();
+        assert.ok(raw.every(Number.isFinite), "finite pose");
+        return { root: [it.x, it.y], hip: J.pelvis.slice(), chest: A.sh.map((v, i) => (v + B.sh[i]) / 2), head: J.head.slice(), feet: [L.ankle.slice(), R.ankle.slice()], toes: [L.toe.slice(), R.toe.slice()], hand: B.hand.slice(),
+          hipYaw: yawOf(L.hip, R.hip), chestYaw: yawOf(A.sh, B.sh), headYaw: Math.atan2(J.headFwd[1], J.headFwd[0]), ball: rig.ballInHands(J, it.pose), held: true, kind: it.pose.kind,
+          free: !!it.pose.free, dropping: false, raw };
+      } };
+    },
+    done() {},
+  };
+}
+const RENDERERS = [["new", newer], ["standard", older]];
+const only = (P, keep = (p) => p === P.s.qb) => new Set(P.all.filter((p) => !keep(p)).map((p) => p.id));
+const frameOf = (P, D) => {
+  const q = P.s.qb, lead = D.d ? D.d.ctx.lead || 0 : D.lead || 0;
+  return { ...D.of(q.id), t: D.play.t, ph: D.play.phase, at: [q.x + q.vx * lead, q.y + q.vy * lead], v: Math.hypot(q.vx, q.vy), way: Math.atan2(q.vy, q.vx) };
+};
+
+function live(R, P, until, { hide = only(P), each } = {}) {
+  const out = [];
+  for (let i = 0; P.s.phase !== "dead" && P.s.t < until; i++) {
+    P.tick();
+    if (P.s.phase === "dead") break;
+    const D = R.draw({ state: P.s, now: 1 + i * DT, cut: i === 0, hide });
+    out.push(frameOf(P, D));
+    if (each) each(D, P.s);
+  }
+  R.done();
+  return out;
+}
+function taped(R, P, from, to, { hide = only(P), speed = 1, each, raw = false } = {}) {
+  const out = [], ov = M.V.createStateOverlay();
+  for (let i = 0, t = from; t <= to; t = from + ++i * DT * speed) {
+    const tape = P.at(t);
+    const D = R.draw({ state: raw ? P.s : M.V.replayViewState(P.s, tape, ov), tape, replay: true, now: 50 + i * DT, cut: i === 0, hide, playDt: DT * speed });
+    D.lead = tape.fraction * DT;
+    out.push(frameOf(P, D));
+    if (each) each(D, P.s);
+  }
+  R.done();
+  return out;
+}
+// The largest one-frame change of a joint's velocity about his root.
+function pop(F, joints = (f) => [f.hip, f.head, ...f.feet]) {
+  let worst = 0;
+  const rel = (f) => joints(f).map((p) => [p[0] - f.root[0], p[1] - f.root[1], p[2]]);
+  for (let i = 2; i < F.length; i++) {
+    const [a, b, c] = [rel(F[i - 2]), rel(F[i - 1]), rel(F[i])];
+    c.forEach((p, j) => (worst = Math.max(worst, Math.hypot(...p.map((v, k) => v - 2 * b[j][k] + a[j][k])))));
+  }
+  return worst;
+}
+function slide(F) {
+  const low = Math.min(...F.flatMap((f) => f.toes.map((t) => t[2]))), v = [];
+  for (let i = 1; i < F.length; i++) {
+    const j = F[i].toes[0][2] < F[i].toes[1][2] ? 0 : 1, a = F[i - 1].toes[j], b = F[i].toes[j];
+    if (a[2] < low + 0.03 && b[2] < low + 0.03) v.push(flat(a, b) / DT);
+  }
+  return v.length ? mean(v) : 0;
+}
+const aimOf = (s) => Math.atan2(s.throwInfo.aim.y - s.throwInfo.qb.y, s.throwInfo.aim.x - s.throwInfo.qb.x);
+const nearest = (F, t) => F.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+
+function checkRun(F, what) {
+  const fast = F.filter((f) => f.v > 5 && f.ph === "live");
+  assert.ok(fast.length > 10, `${what}: he runs`);
+  assert.ok(fast.every((f) => f.free && !f.dropping), `${what}: out of his drop`);
+  assert.ok(Math.max(...fast.map((f) => flat(f.root, f.at))) < 0.05, `${what}: drawn where he is`);
+  assert.ok(Math.max(...fast.map((f) => flat(f.hip, f.at))) < 0.25, `${what}: hips over that spot`);
+  const hips = mean(fast.map((f) => off(f.hipYaw, f.way)));
+  assert.ok(hips < 1.0, `${what}: hips go with him (${hips})`);
+  assert.ok(Math.max(...fast.map((f) => flat(f.feet[0], f.feet[1]))) > 0.8, `${what}: a runner's stride`);
+}
+
+test("nothing applies before he is steered or while a step only rides the drop", () => {
+  const { scrambling, freeSince, freeThrown, freeNotice, freePasser } = M.free;
+  const s = { t: 1, phase: "live", ball: { state: "held" }, qb: { x: 10, y: 0, vx: 7, vy: 0 }, ballX: 0 };
+  assert.equal(scrambling(s), false);
+  assert.equal(freeNotice(s), 0);
+  s.free = { since: 0.5 };
+  assert.equal(scrambling(s), true);
+  assert.equal(freePasser(s), true);
+  assert.ok(freeNotice(s) > 0.5);
+  assert.equal(scrambling({ ...s, t: 0.4 }), false, "a tape before he broke out");
+  assert.equal(freeSince({ since: 0.5, broke: null }), Infinity);
+  assert.equal(scrambling({ ...s, free: { since: 0.5, broke: null } }), false);
+  assert.equal(scrambling({ ...s, free: { since: 0.5, broke: 1.2 } }), false);
+  const ti = { t: 0.9 };
+  assert.equal(freeThrown({ free: { since: 0.5, broke: 0.9 } }, ti), false, "the throw itself ended the ride");
+  assert.equal(scrambling({ ...s, free: { since: 0.5, broke: 0.9 }, throwInfo: ti }), false);
+  assert.equal(freeThrown({ free: { since: 0.5, broke: 0.6 } }, ti), true);
+});
+
+test("on a tape the times say when he became a runner", () => {
+  const { freeRunner } = M.free;
+  const s = { tape: true, t: 1, los: 35, qb: { x: 0, y: 30 }, qbRunner: true, crossedAt: 2 };
+  assert.equal(freeRunner(s), false);
+  assert.equal(freeRunner({ ...s, t: 2.1 }), true);
+  assert.equal(freeRunner({ ...s, crossedAt: undefined }), false);
+  assert.equal(freeRunner({ ...s, crossedAt: undefined, tucked: 0.8 }), true);
+  const c = { ...s, phase: "live", free: { since: 0.3 }, scramble: { t0: 0.8 } };
+  assert.equal(M.cover.covering(c), true, "coverage holds while he can throw");
+  assert.equal(M.cover.covering({ ...c, t: 2.1 }), false);
+});
+
+test("hips follow a run and stay nearly square for a step", () => {
+  const { freeHips, freeOpen } = M.free;
+  assert.ok(Math.abs(freeHips(0, UP, 1.5)[0]) < 0.5);
+  assert.ok(freeHips(0, UP, 7.2)[0] < -1.1);
+  assert.ok(freeHips(Math.PI, UP, 7.2)[0] > 1.1);
+  // Straight back he keeps the side he opened to.
+  assert.equal(freeOpen(-UP + 0.1, UP, 1)[1], 1);
+  assert.equal(freeOpen(-UP - 0.1, UP, -1)[1], -1);
+});
+
+test("a throw is shaped by how it sits against the run", () => {
+  const { freeThrowShape } = M.free, { freeStyle } = M.anim;
+  const flow = freeThrowShape(7, 0, 1.2), across = freeThrowShape(7, 0, 2.3), back = freeThrowShape(0, -6, UP), set = freeThrowShape(0.5, 0, UP);
+  assert.ok(flow.flow > 0.8 && flow.across < 0.1);
+  assert.ok(across.across > 0.8 && across.flow < 0.2);
+  assert.ok(back.back > 0.8);
+  assert.equal(set.k, 0);
+  assert.ok(freeThrowShape(0, 0, 2.3, { gait: "run", way: "across", speed: 7, vx: 7, vy: 0 }).across > 0.7, "reads the simulation's account");
+  assert.ok(freeThrowShape(7, 0, 1.2, { gait: "run", way: "back", speed: 7, vx: 7, vy: 0 }).back > 0.7);
+  const S = M.throws.STYLES.drive;
+  assert.equal(freeStyle(S, set), S);
+  const a = freeStyle(S, flow), b = freeStyle(S, across), c = freeStyle(S, back);
+  assert.ok(a.lean > S.lean && b.lean < S.lean && c.lean < b.lean);
+  assert.ok(b.turn < a.turn && c.loft >= S.loft);
+});
+
+test("his own men step out of his way and he stays put", () => {
+  const room = M.free.createFreeRoom();
+  const qb = { p: { id: "q", side: "O", pos: "QB", vx: 7, vy: 0 }, x: 0, y: 0, pose: {} };
+  const ol = { p: { id: "l", side: "O", pos: "OL" }, x: 3, y: 0.1, pose: {} };
+  let least = 9, last = [3, 0.1];
+  for (let i = 0; i < 60; i++) {
+    const x = (qb.x = i * 7 * DT);
+    ol.x = 3; ol.y = 0.1;
+    room.update([qb, ol], qb, 1, DT, i === 0, true);
+    assert.equal(qb.x, x);
+    least = Math.min(least, Math.hypot(ol.x - qb.x, ol.y - qb.y));
+    assert.ok(Math.hypot(ol.x - last[0], ol.y - last[1]) < 0.2, "eases aside");
+    last = [ol.x, ol.y];
+  }
+  assert.ok(least > 0.7, `room ${least}`);
+});
+
+test("stepped feet stay planted through starts, cuts and stops", () => {
+  const S = M.steps.createFreeSteps(), J = { pelvis: [0, 0, 0.95] };
+  let x = 0, y = 0, vx = 0, vy = 0, face = UP;
+  M.steps.stepFree(S, J, x, y, vx, vy, face, 1, 0, true);
+  for (let i = 0; i < 240; i++) {
+    const [wx, wy] = i < 80 ? [7.2, 0] : i < 160 ? [-5, 5] : [0, 0];
+    const d = Math.hypot(wx - vx, wy - vy), k = d > 0.3 ? 0.3 / d : 1;
+    vx += (wx - vx) * k; vy += (wy - vy) * k; x += vx * DT; y += vy * DT;
+    if (Math.hypot(vx, vy) > 1) face += Math.max(-0.15, Math.min(0.15, wrap(Math.atan2(vy, vx) - face)));
+    const was = S.feet.map((f) => ({ x: f.x, y: f.y, z: f.z, down: !f.sw }));
+    M.steps.stepFree(S, J, x, y, vx, vy, face, 1, DT, false);
+    S.feet.forEach((f, j) => {
+      if (was[j].down && !f.sw) assert.ok(f.x === was[j].x && f.y === was[j].y, "planted");
+      assert.ok(Math.hypot(f.x - was[j].x, f.y - was[j].y, f.z - was[j].z) < 0.45, `foot moves smoothly at ${i}`);
+      assert.ok(Math.hypot(f.x - x, f.y - y) < 1.1, `foot in reach at ${i}`);
+    });
+  }
+  assert.ok(S.feet.every((f) => !f.sw && Math.hypot(f.x - x, f.y - y) < 0.4), "settled under him");
+});
+
+for (const [name, build] of RENDERERS) {
+  test(`${name}: an unsteered snap draws as it did without the option`, () => {
+    const run = (free) => live(build(), snap({ throwAt: 1.2, free }), 1.5);
+    const a = run(false), b = run(true);
+    assert.equal(a.length, b.length);
+    a.forEach((f, i) => { assert.equal(b[i].free, false); assert.deepEqual(b[i].raw, f.raw); });
+  });
+
+  test(`${name}: he runs out of his drop and throws with the flow`, () => {
+    const P = snap(RIGHT), F = live(build(), P, 2.4);
+    const ti = P.s.throwInfo;
+    assert.ok(ti, "threw");
+    checkRun(F.filter((f) => f.t < ti.t - 0.2), "live");
+    const run = F.filter((f) => f.t > 0.2 && f.t < ti.t - 0.2);
+    assert.ok(slide(run.filter((f) => f.v > 3)) < 1.5, `feet hold (${slide(run)})`);
+    assert.ok(pop(run) < 0.25, `no pop breaking out (${pop(run)})`);
+    const rel = ti.t + M.motion.releaseLag(P.s.ball), o = nearest(F, rel);
+    assert.ok(off(o.chestYaw, aimOf(P.s)) < 0.7, `chest to the target (${off(o.chestYaw, aimOf(P.s))})`);
+    assert.ok(o.ball[2] > o.chest[2] + 0.1, "released high");
+    assert.ok(Math.hypot(...o.ball.map((v, i) => v - o.hand[i])) < 0.35, "from the hand");
+    for (const f of F) if (f.t > ti.t - 0.3 && f.t < rel - 0.02) assert.ok(f.held, "held until the release");
+  });
+
+  test(`${name}: cuts and stops without a pop`, () => {
+    const F = live(build(), snap(CUT), 2.5).filter((f) => f.t > 0.3);
+    assert.ok(pop(F) < 0.25, `pop ${pop(F)}`);
+    for (let i = 1; i < F.length; i++) assert.ok(off(F[i].hipYaw, F[i - 1].hipYaw) < 0.3, "hips turn at a body's pace");
+    assert.ok(Math.max(...F.map((f) => flat(f.root, f.at))) < 0.05);
+  });
+
+  test(`${name}: a throw across the body on a tape nobody watched`, () => {
+    const P = snap(ACROSS).finish(), ti = P.s.throwInfo;
+    const F = taped(build(), P, 0.1, ti.t + 0.5);
+    checkRun(F.filter((f) => f.t < ti.t - 0.6), "tape");
+    assert.ok(F.filter((f) => f.t < P.s.free.since - 0.02).every((f) => !f.free), "in his drop before he broke out");
+    const o = nearest(F, ti.t + M.motion.releaseLag(P.s.ball));
+    assert.ok(off(o.chestYaw, aimOf(P.s)) < 0.8, `chest to the target (${off(o.chestYaw, aimOf(P.s))})`);
+    assert.ok(pop(F.filter((f) => f.t > 0.2)) < 0.3, `pop ${pop(F)}`);
+  });
+
+  test(`${name}: slowed tape and crossing the line`, () => {
+    const P = snap(CROSS).finish(), at = P.s.crossedAt;
+    assert.ok(Number.isFinite(at), "crossed");
+    const F = taped(build(), P, at - 0.8, at + 0.5, { speed: 0.5, raw: true });
+    assert.ok(F.filter((f) => f.t < at - 0.05).every((f) => f.kind !== "carry"), "ball up behind the line");
+    assert.ok(pop(F) < 0.15, `pop ${pop(F)}`);
+    assert.ok(off(F[F.length - 1].hipYaw, F[F.length - 1].way) < 0.7, "runs as a runner past it");
+  });
+}
+
+test("defenders and receivers watch a scrambling quarterback", () => {
+  const { freeWatch, freeNotice } = M.free;
+  const s = { t: 2, phase: "live", ball: { state: "held" }, ballX: 20, free: { since: 0.5 }, scramble: { t0: 1 }, qb: { id: "q", side: "O", x: 28, y: 30, vx: 7, vy: 0 } };
+  const n = freeNotice(s);
+  const lb = { id: "d", side: "D", pos: "LB", x: 24, y: 42, vx: 3, vy: 0 };
+  const wr = { id: "w", side: "O", pos: "WR", x: 35, y: 45, vx: 1, vy: 0, route: {} };
+  assert.ok(freeWatch(s, lb, UP, n).w > 0.8);
+  assert.ok(freeWatch(s, wr, UP, n).w > 0.8);
+  assert.equal(freeWatch(s, { ...wr, pos: "OL" }, UP, n), null);
+  assert.equal(freeWatch(s, lb, UP, 0), null);
+  const mind = M.anim.createFreeMind();
+  let turn = 0;
+  for (let i = 0; i < 60; i++) { const t = M.anim.freeMind(mind, s, lb, 0, DT, false); assert.ok(Math.abs(t - turn) < 0.13); turn = t; }
+  assert.ok(turn < -0.8);
+  assert.ok(M.anim.freeChase(s, 6, 5) > 0.8 && M.anim.freeChase(s, 20, 5) === 0);
+
+  // The same snap drawn with and without the notice.
+  const look = (R, hideFree) => {
+    const P = snap({ moves: [[0.3, 1, 0]] }), errs = [];
+    const keep = (p) => p === P.s.qb || p.pos === "LB" || p.pos === "WR" || p.pos === "S";
+    const draw = R.draw;
+    if (hideFree) R.draw = (f) => { const was = f.state.free; f.state.free = undefined; try { return draw(f); } finally { f.state.free = was; } };
+    live(R, P, 2.2, { hide: only(P, keep), each(D, st) {
+      if (st.t < 1.5 || Math.round(st.t * 60) % 6) return;
+      for (const p of P.all) if (p !== st.qb && keep(p)) errs.push(off(D.of(p.id).headYaw, Math.atan2(st.qb.y - p.y, st.qb.x - p.x)));
+    } });
+    return mean(errs);
+  };
+  for (const [name, build] of RENDERERS) {
+    const a = look(build(), true), b = look(build(), false);
+    assert.ok(b < a - 0.2, `${name}: heads turn to him (${a} -> ${b})`);
+  }
+});
+
+test("seen from inside his helmet the scramble draws cleanly", () => {
+  const core = make(), P = snap(RIGHT), hide = only(P);
+  for (let i = 0; P.s.t < 2.2; i++) {
+    P.tick();
+    const d = core.update({ state: P.s, theme: M.theme, now: 1 + i * DT, cut: i === 0, hide, eyes: P.s.qb.id });
+    const m = d.men.find((x) => x.id === P.s.qb.id);
+    if (m) assert.ok(m.fk.gp.every(Number.isFinite));
+  }
+  assert.deepEqual(core.layerErrors, []);
+});

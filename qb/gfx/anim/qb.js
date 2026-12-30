@@ -848,7 +848,7 @@ function feet(C, m, dt, init) {
       S.rate = (S.rate || 1) + ((S.hurry || 1) - (S.rate || 1)) * damp(0.03, dt);
       S.u = Math.min(1, S.u + (dt / S.dur) * S.rate);
       const rem = ((1 - S.u) * S.dur) / S.rate;
-      if (Z && S.g === undefined) S.g = S.to ? 0 : Z.g;
+      if (Z && S.g === undefined) S.g = S.to || S.set ? 0 : Z.g;
       if (S.u < 0.75 || !S.set || (Z && !S.to)) {
         let g = S.to;
         if (!g) {

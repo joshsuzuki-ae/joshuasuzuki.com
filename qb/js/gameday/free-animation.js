@@ -84,9 +84,9 @@ export function freeOpen(travel, look, side = 0) {
 export function freeHips(travel, look, v, side = 0) {
   const [rel, kept] = freeOpen(travel, look, side);
   const run = freeRun(v);
-  // Backing away, the hips open later and less far.
-  const back = smooth(2.0, 2.8, Math.abs(rel));
-  const most = 1.75 - 0.55 * back;
+  // Backing away down the field, the hips open later and less far.
+  const back = smooth(2.0, 2.8, Math.min(Math.abs(rel), Math.abs(wrap(travel - DOWNFIELD)) + 0.2));
+  const most = 2.0 - 0.8 * back;
   const share = (0.25 + 0.6 * run) * (1 - 0.35 * back * (1 - smooth(4.5, 6.5, v)));
   return [clamp(rel * share, -most, most), kept];
 }

@@ -1565,7 +1565,7 @@ export function createCaptured(lib) {
     if (free) {
       if (!free.on && r.has && !jump) {
         seedFree(free, r.out, r.faceWas ?? face);
-        stepFree(free, r.drawn || place(r.out, it.x, it.y, r.faceWas ?? face, k, build), it.x, it.y, vx, vy, face, k, 0, false);
+        stepFree(free, r.drawn || place(r.out, it.x, it.y, r.faceWas ?? face, k, build), r.drawn ? r.drawnX : it.x, r.drawn ? r.drawnY : it.y, vx, vy, face, k, 0, false, r.drawn ? r.drawnV : null);
       }
       const throws = kind === "throw" || kind === "load";
       if (throws) {
@@ -2253,7 +2253,10 @@ export function createCaptured(lib) {
       if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
     r.ends = heldTo(J, reset ? null : ends, x, y, dt, threw || key === "throw", clocked);
-    if (!free && p === state.qb && (state.free || (state.setup && state.setup.freeScramble))) { r.faceWas = face; r.drawn = J; }
+    if (!free && p === state.qb && (state.free || (state.setup && state.setup.freeScramble))) {
+        r.drawnV = r.drawn && !jump && dt > 0 ? J.legs.map((L, i) => [(L.ankle[0] - r.drawn.legs[i].ankle[0]) / dt, (L.ankle[1] - r.drawn.legs[i].ankle[1]) / dt]) : null;
+        r.faceWas = face; r.drawn = J; r.drawnX = x; r.drawnY = y;
+      }
     if (plainly) r.fought = { was: plainly, now: drawnOf(J), face, k };
     if (now !== legsAt) {
       legsAt = now;

@@ -58,7 +58,7 @@ export function freeTurn(Z, C, look, setHip, setChest) {
   hip = DOWNFIELD + clamp(hip - DOWNFIELD, -2.2, 1.75);
   // The chest gives part of the way to the run.
   const want = L - lerp(0.4, 0.15, r) + clamp(hip - L, -2, 2) * 0.22 * r;
-  const chest = hip + clamp(want - hip, -1.0, 1.0);
+  const chest = hip + clamp(want - hip, -1.1, 1.1);
   Z.hip = lerp(setHip, hip, go); Z.chest = lerp(setChest, chest, go);
   return Z;
 }

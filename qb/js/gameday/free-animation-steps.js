@@ -12,7 +12,7 @@ const LEG = DIM.thigh + DIM.shin;
 const UPPER = [1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 21];
 const TOE = 0.32;
 
-const foot = (i) => ({ i, x: 0, y: 0, z: 0, yaw: 0, pitch: TOE, heel: 0, sw: null, down: 0 });
+const foot = (i) => ({ i, x: 0, y: 0, z: 0, yaw: 0, pitch: TOE, heel: 0, sw: null, down: 0, pole: null });
 export const createFreeSteps = () => ({ feet: [foot(0), foot(1)], on: false, z: 0.95, last: 1, rest: 0, v: 0, vx: 0, vy: 0, twist: 0, throwing: false, off: new Float32Array(66), fade: 1, over: 0.2, kind: "", was: new Float32Array(66), has: false, face: 0, hip: 0, hipV: 0, gap: 1, aim: 0, turned: false, look: null, stride: 0, ox: 0, oy: 0, settle: 1 });
 
 // Where foot `i` belongs under a man at (x, y) facing `face`.
@@ -28,14 +28,15 @@ const H = [0, 0];
 
 const cadence = (v) => clamp(3 + 0.28 * v, 3, 5.1); // steps a second
 
-function lift(F, S, dur, h) {
-  F.sw = { x: F.x, y: F.y, z: F.z, yaw: F.yaw, pitch: F.pitch, heel: F.heel, u: 0, dur, h, tx: F.x, ty: F.y, set: false };
+function lift(F, S, dur, h, mx = 0, my = 0) {
+  F.sw = { x: F.x, y: F.y, z: F.z, yaw: F.yaw, pitch: F.pitch, heel: F.heel, u: 0, dur, h, tx: F.x, ty: F.y, set: false, mx, my };
   S.last = F.i; S.gap = 0;
 }
 
 // Steps his feet. (x, y) is where he stands, (vx, vy) in yards a second,
 // `k` his size. `J` is how he was drawn, for taking over.
-export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
+// `was`: each ankle's velocity over the ground as he was drawn.
+export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut, was = null) {
   const v = hyp(vx, vy) / k;
   if (cut || !S.on) {
     S.on = true; S.v = v; S.vx = vx; S.vy = vy; S.rest = 0; S.gap = 1;
@@ -43,7 +44,7 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
     S.z = J.pelvis[2] / k;
     S.hip = cut ? face : Math.atan2(J.hipRight[0], -J.hipRight[1]); S.hipV = 0;
     const run = smooth(2, 4.5, v);
-    for (const F of S.feet) { F.sw = null; F.down = 0.1; F.heel = 0; }
+    for (const F of S.feet) { F.sw = null; F.down = 0.1; F.heel = 0; F.pole = null; }
     if (cut) {
       for (const F of S.feet) {
         home(F.i, x, y, face, k, run, H);
@@ -60,11 +61,23 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
         F.x = L.ankle[0]; F.y = L.ankle[1]; F.z = Math.max(0, L.ankle[2] / k - DIM.ankleZ);
         F.yaw = Math.atan2(L.toe[1] - L.ankle[1], L.toe[0] - L.ankle[0]);
         F.pitch = Math.asin(clamp((L.ankle[2] - L.toe[2]) / (0.16 * k), -0.9, 0.9));
+        F.pole = [L.knee[0] - (L.hip[0] + L.ankle[0]) / 2, L.knee[1] - (L.hip[1] + L.ankle[1]) / 2, L.knee[2] - (L.hip[2] + L.ankle[2]) / 2];
+        const n = hyp(...F.pole) || 1;
+        F.pole = F.pole.map((q) => q / n);
       }
-      const up = S.feet[0].z > S.feet[1].z ? S.feet[0] : S.feet[1], low = S.feet[1 - up.i];
-      if (up.z > 0.03) lift(up, S, 0.22, 0.05);
+      const sp = (F) => (was ? hyp(was[F.i][0], was[F.i][1]) : 0);
+      // A foot taken over in mid-stride keeps going as it went.
+      const go = (F, dur, h) => { const m = was ? was[F.i] : [0, 0], q = Math.min(1, (14 * k) / (sp(F) || 1)); lift(F, S, dur, h, m[0] * q * dur, m[1] * q * dur); };
+      const [A, B] = S.feet, score = (F) => F.z + sp(F) * 0.02;
+      const up = score(A) > score(B) ? A : B, low = S.feet[1 - up.i];
+      if (up.z > 0.03 || (v > 1.5 && sp(up) > 2)) go(up, v > 3 ? 0.26 : 0.22, 0.05 + 0.08 * run);
       else S.last = -1;
-      if (low.z > 0.03) { const g = S.gap; lift(low, S, 0.12, 0.01); S.last = up.i; S.gap = g; }
+      if (low.z > 0.03 || (v > 3 && sp(low) > 3)) {
+        // The other comes down close by, and the first takes the stride.
+        const g = S.gap; go(low, 0.12, v > 3 ? 0.05 : 0.01); S.last = up.i; S.gap = g;
+        low.sw.short = true;
+        if (up.sw) { const q = (0.12 + 1 / cadence(v)) / up.sw.dur; up.sw.dur *= q; up.sw.mx *= q; up.sw.my *= q; }
+      }
       return S;
     }
   }
@@ -72,10 +85,12 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
   const e = 1 - Math.exp(-dt * 22);
   S.v += (v - S.v) * e; S.vx += (vx - S.vx) * e; S.vy += (vy - S.vy) * e;
   const run = smooth(2, 4.5, S.v), moving = v > 0.7;
-  const per = 1 / cadence(S.v);
-  const stance = clamp(0.62 / Math.max(S.v, 0.5), 0.085, per * 1.15);
+  // Sideways or backward to his hips he takes shorter, quicker steps.
+  const side = run * (1 - smooth(0.3, 0.85, S.v > 0.5 ? (S.vx * Math.cos(S.hip) + S.vy * Math.sin(S.hip)) / (S.v * k) : 1));
+  const per = 1 / (cadence(S.v) + 0.9 * side);
+  const stance = clamp((0.62 - 0.12 * side) / Math.max(S.v, 0.5), 0.085, per * 1.15);
   const swing = clamp(2 * per - stance, 0.2, 0.34);
-  const high = 0.11 + 0.2 * smooth(1.5, 7, S.v);
+  const high = 0.11 + 0.2 * smooth(1.5, 7, S.v) - 0.07 * side;
   // The hips follow `face`, taking up any turn the drop had left in them.
   if (cut) { S.hip = face; S.hipV = 0; }
   else if (dt > 0) {
@@ -103,12 +118,13 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
         let score = 0;
         if (turn && need > 0 && S.gap >= per * (far > 0.42 ? 0.55 : 0.85) && (!O.sw || O.sw.u > 0.3)) score = 1 + need + 0.1 * -along;
         else if (far > 0.55 && (!O.sw || O.sw.u > 0.2)) score = 5 + far;
+        else if (far > 0.62) score = 5 + far;
         if (score > most) { most = score; pick = F; }
       }
       if (pick) {
         const O = pick.i ? A : B;
         // Keep the two feet half a cycle apart.
-        const dur = O.sw ? clamp((1 - O.sw.u) * O.sw.dur + per, 0.2, 0.36) : swing;
+        const dur = O.sw ? clamp((1 - O.sw.u) * O.sw.dur + per, 0.2 - 0.02 * side, 0.36) : swing;
         lift(pick, S, dur, high);
       }
     } else if (!A.sw && !B.sw) {
@@ -132,22 +148,27 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
       const u = W.u, left = (1 - u) * W.dur;
       if (u < 0.72 || !W.set) {
         // Lands ahead of where he will be.
-        const lead = left + (moving ? stance * 0.55 : 0);
+        const lead = left + (W.short ? 0 : stance * 0.55 * smooth(0.3, 1.5, v));
         home(F.i, x + S.vx * lead, y + S.vy * lead, face, k, run, H);
         // Never past what the leg reaches when it lands.
         const lx = x + S.vx * left, ly = y + S.vy * left;
         let dx = H[0] - lx, dy = H[1] - ly;
-        const d = hyp(dx, dy), most = 0.38 * k;
+        const d = hyp(dx, dy), most = (0.38 - 0.06 * side) * k;
         if (d > most) { dx *= most / d; dy *= most / d; }
         const g = W.set ? 1 - Math.exp(-dt * 25) : 1;
         W.set = true;
-        W.tx += (lx + dx - W.tx) * g; W.ty += (ly + dy - W.ty) * g;
+        let mx = (lx + dx - W.tx) * g, my = (ly + dy - W.ty) * g;
+        // Never so fast that the foot jumps after it.
+        const n = hyp(mx, my), cap = (8 * k * dt) / Math.max(0.2, u * u * (3 - 2 * u));
+        if (g < 1 && n > cap) { mx *= cap / n; my *= cap / n; }
+        W.tx += mx; W.ty += my;
       }
       // Off the turf and back onto it with no speed over the ground. At a
       // run the heel comes up behind before the foot swings through.
-      const w = clamp((u - 0.03 - 0.07 * kick) / (0.89 - 0.07 * kick), 0, 1);
-      const t = w * w * (3 - 2 * w), t0 = u * u * (3 - 2 * u);
-      F.x = W.x + (W.tx - W.x) * t; F.y = W.y + (W.ty - W.y) * t;
+      const going = W.mx || W.my ? 1 : 0, lead0 = (0.03 + 0.07 * kick) * (1 - going);
+      const w = clamp((u - lead0) / (0.92 - lead0), 0, 1);
+      const t = w * w * (3 - 2 * w), t0 = u * u * (3 - 2 * u), m = w * (1 - w) * (1 - w);
+      F.x = W.x + (W.tx - W.x) * t + W.mx * m; F.y = W.y + (W.ty - W.y) * t + W.my * m;
       const arc = Math.sin(Math.PI * (u + 0.4 * kick * u * (1 - u)));
       F.z = W.z * (1 - t0) + W.h * arc * (0.8 + 0.2 * arc);
       F.heel = W.heel * (1 - t0);
@@ -166,7 +187,7 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
   // Hips ride lower at a run, and dip over each planted foot.
   let z = 0.94 - 0.08 * run;
   for (const F of S.feet) if (!F.sw && moving) z -= 0.02 * run * Math.sin(Math.PI * clamp(F.down / stance, 0, 1));
-  S.z = cut ? z : S.z + (z - S.z) * (1 - Math.exp(-dt * 12));
+  S.z = cut ? z : S.z + (z - S.z) * (1 - Math.exp(-dt * 12 * (0.3 + 0.7 * S.settle)));
   return S;
 }
 
@@ -201,6 +222,10 @@ export function legsFree(S, J) {
     const on = (l1 * l1 - l2 * l2 + n * n) / (2 * n), out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
     // The knee bends the way the hips and the toe point.
     let qx = c + tc - s * side * 0.3, qy = s + ts + c * side * 0.3, qz = 0.2;
+    if (F.pole && left > 0) {
+      const n0 = hyp(qx, qy, qz) || 1;
+      qx = (qx / n0) * (1 - left) + F.pole[0] * left; qy = (qy / n0) * (1 - left) + F.pole[1] * left; qz = (qz / n0) * (1 - left) + F.pole[2] * left;
+    }
     const dot = qx * dx + qy * dy + qz * dz;
     qx -= dx * dot; qy -= dy * dot; qz -= dz * dot;
     const ql = hyp(qx, qy, qz) || 1;
