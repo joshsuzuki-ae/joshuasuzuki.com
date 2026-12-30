@@ -1,97 +1,122 @@
-// Holds less of the recorded bank decoded, without changing what is heard.
+// Holds less of the recorded bank decoded, without adding work in play.
 //
-// - Field sounds stay compressed. The takes each sound will deal next are
-//   decoded ahead, and those a play used stay until the next down, so its
-//   replay sounds the same.
-// - Crowd and weather loops are read a few seconds at a time (loop-stream.js).
-// - Only the likeliest reactions wait decoded. Which takes a larger cache
-//   would have held is remembered, so a reaction pairs the same two takes.
-// - At the menu, before a game, next to nothing is decoded.
-import { createLoopStream, createPulse, PIECE } from "./loop-stream.js";
+// - A field sprite is decoded once for a game, and only the clips that game
+//   can play are kept: none that a pack replaced, and footsteps for one
+//   surface. At the menu only the clap and the volume preview are kept.
+//   Sounds with next to nothing above 10 kHz are kept at half their rate.
+// - Crowd and weather loops stay whole.
+// - Fewer reactions wait decoded. Which takes a larger cache would have held
+//   is remembered, so a reaction pairs the same two takes.
 
-// Takes decoded ahead of sounds that can come in quick succession.
-const DEPTH = { hitLight: 3, gear: 2, plant: 2, scuffle: 3, bodyfall: 2, bounce: 3, bounceSoft: 3, catch: 2 };
 const STEPS = new Set(["step", "stepWet", "stepSnow"]);
-const AT_MENU = { clap: 1, catch: 1 }; // the huddle's clap and the volume preview
-// Heard once a down at most: the next take can wait for the next down.
-const ONCE = new Set(["clash", "throw", "lob", "sack", "slide", "hitHeavy", "clap"]);
-// No replay sounds these again: their takes go first.
-const UNKEPT = new Set(["clap", "breath", "whistle", "whistleLong", "heartbeat", "slowIn", "slowOut", "whoosh"]);
-const USED = 6; // seconds of this down's takes kept for its replay
-const FLYING = 3; // background decodes at once
-const SHORT = 10; // a sprite shorter than this many seconds is kept whole
+const AT_MENU = new Set(["clap", "catch"]); // the huddle's clap and the volume preview
+const EDGE = 0.01; // seconds kept on each side of a clip
 export const REMEMBERED = 45; // seconds of reactions the full cache held
-export const KEEP = 12; // seconds of reactions held decoded
-export const WARM = 3; // reactions decoded ahead
+export const KEEP = 16; // seconds of reactions held decoded
+export const WARM = 4; // reactions decoded ahead
 
-// `open`: openSprite. `active`: whether a game is on from the start.
-export function createLightBank({ open, active = true, warm: warmCount = WARM } = {}) {
-  let bank = null;
-  let inner = null;
-  const field = new Set(); // sprites whose takes are dealt this way
-  const whole = new Map(); // of those, the ones held whole
-  const used = new Map(); // clip -> seconds, oldest first
-  const minor = new Set(); // of those, takes only background sounds used
-  const spent = new Set(); // groups of ONCE heard on this down
-  let usedFor = 0;
-  let step = "step";
-  let queue = [];
-  const flying = new Set();
-  const streams = new Set();
-  const watchers = new Set();
-  const remembered = new Map(); // clip -> seconds, as the full cache held them
-  let resting = false;
-  let made = 0;
+// Under -40 dB of what is heard of these lies above 10 kHz.
+export const DULL = new Set(["breath", "heartbeat", "sack", "lob", "whoosh", "slowIn", "slowOut", "bounce", "bounceSoft", "punt", "snapUnder"]);
+const FULL = 40000; // rates from here up may be halved
 
-  const isField = (c) => field.has(c.sprite);
-  const dealt = (c) => field.has(c.sprite) && !whole.has(c.sprite);
-
-  function depth(group) {
-    if (!active) return AT_MENU[group] || 0;
-    if (STEPS.has(group)) return group === step ? Infinity : 0;
-    if (spent.has(group)) return 0;
-    return DEPTH[group] || 1;
+// A half-band low-pass: every other tap is zero.
+const TAPS = (() => {
+  const n = 15;
+  const taps = [];
+  for (let k = 1; k <= n; k += 2) {
+    const w = 0.42 + 0.5 * Math.cos((Math.PI * k) / (n + 1)) + 0.08 * Math.cos((2 * Math.PI * k) / (n + 1));
+    taps.push([k, (Math.sin((Math.PI * k) / 2) / (Math.PI * k)) * w]);
   }
-  function wanted(group) {
-    const n = depth(group);
-    if (!n) return [];
-    const all = bank.takes(group);
-    return n >= all.length ? all : inner.upcoming(group, n);
+  const sum = 0.5 + 2 * taps.reduce((s, t) => s + t[1], 0);
+  return { mid: 0.5 / sum, side: taps.map(([k, v]) => [k, v / sum]) };
+})();
+function halve(from, a, z, into, to) {
+  const n = (z - a) >> 1;
+  const { mid, side } = TAPS;
+  for (let i = 0; i < n; i++) {
+    const j = a + 2 * i;
+    let v = from[j] * mid;
+    for (let t = 0; t < side.length; t++) {
+      const k = side[t][0];
+      v += ((j - k >= a ? from[j - k] : 0) + (j + k < z ? from[j + k] : 0)) * side[t][1];
+    }
+    into[to + i] = v;
   }
+}
 
-  function pump() {
-    while (flying.size < FLYING && queue.length) {
-      const c = queue.shift();
-      if (c.buf) continue;
-      const p = Promise.resolve(bank.cut(c)).then((got) => {
-        flying.delete(p);
-        // No longer wanted by the time it came.
-        if (got && !used.has(c) && !wanted(c.group).includes(c)) c.buf = null;
-        pump();
-      });
-      flying.add(p);
+// Copies clips side by side into one buffer. Each part: { c, buf, start }.
+function pack(make, parts, by = 1) {
+  if (!parts.length) return;
+  const { sampleRate: sr, numberOfChannels } = parts[0].buf;
+  const edge = Math.round(EDGE * sr);
+  let total = 0;
+  for (const p of parts) {
+    p.a = Math.max(0, p.start - edge);
+    p.z = Math.min(p.buf.length, p.start + Math.ceil(p.c.d * sr) + edge);
+    if (p.z <= p.a) throw new Error(`${p.c.id}: short slice`);
+    if (by > 1) p.a = p.start - ((p.start - p.a) & ~1);
+    p.to = total;
+    total += Math.floor((p.z - p.a) / by);
+  }
+  const out = make(numberOfChannels, Math.max(1, total), sr / by);
+  for (let ch = 0; ch < numberOfChannels; ch++) {
+    const into = out.getChannelData(ch);
+    for (const p of parts) {
+      const from = p.buf.getChannelData(ch);
+      if (by > 1) halve(from, p.a, p.z, into, p.to);
+      else into.set(from.subarray(p.a, p.z), p.to);
     }
   }
-
-  // Brings one group's decoded takes in line with what is wanted.
-  function tend(group, soon = false) {
-    const all = bank.takes(group);
-    if (!all.length || !dealt(all[0])) return [];
-    const want = wanted(group);
-    for (const c of all) if (c.buf && !used.has(c) && !want.includes(c)) c.buf = null;
-    const need = want.filter((c) => !c.buf && !queue.includes(c));
-    if (soon) queue.unshift(...need);
-    else queue.push(...need);
-    return need;
+  for (const p of parts) {
+    p.c.buf = out;
+    p.c.s = (p.to * by + p.start - p.a) / sr;
   }
-  const tendAll = () => {
-    queue = [];
-    for (const g of inner.groups()) tend(g);
-    pump();
-  };
+}
+
+// `active`: whether a game is on from the start.
+export function createLightBank({ active = true, warm: warmCount = WARM } = {}) {
+  let bank = null;
+  let inner = null;
+  const field = []; // { list, decode, make }
+  const opened = new Map(); // sprite name -> { sp, buf }
+  const remembered = new Map(); // clip -> seconds, as the full cache held them
+  let step = "step";
+  let tending = null;
+  let again = false;
+
+  const wanted = (c) => inner.has(c) && (active ? !STEPS.has(c.group) || c.group === step : AT_MENU.has(c.group));
+
+  // Leaves `sp` holding just the clips wanted now.
+  function arrange(sp, buf) {
+    const parts = sp.list.filter(wanted).map((c) => {
+      if (buf) return { c, buf, start: Math.max(0, Math.round((c.at + sp.shift) * buf.sampleRate)) };
+      return { c, buf: c.buf, start: Math.round(c.s * c.buf.sampleRate) };
+    });
+    const dull = (p) => DULL.has(p.c.group);
+    pack(sp.make, parts.filter((p) => !dull(p)));
+    pack(sp.make, parts.filter(dull), buf && buf.sampleRate >= FULL ? 2 : 1);
+    for (const c of sp.list) if (!wanted(c)) c.buf = null;
+  }
+  async function tend(sp) {
+    if (sp.list.every((c) => !!c.buf === wanted(c))) return;
+    arrange(sp, sp.list.some((c) => !c.buf && wanted(c)) ? await sp.decode() : null);
+  }
+  function tendAll() {
+    if (tending) {
+      again = true;
+      return tending;
+    }
+    tending = (async () => {
+      do {
+        again = false;
+        await Promise.all(field.map((sp) => tend(sp).catch((e) => console.warn("QB1 audio:", e))));
+      } while (again);
+    })().finally(() => (tending = null));
+    return tending;
+  }
 
   function remember(c) {
-    if (!c || isField(c) || !inner.cuttable(c)) return;
+    if (!c || !inner.cuttable(c)) return;
     remembered.delete(c);
     remembered.set(c, c.d);
     let total = 0;
@@ -102,196 +127,63 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
       total -= d;
     }
   }
-  const partnerOf = (c) => bank.takes(c.group).find((o) => o !== c && (remembered.has(o) || !inner.cuttable(o))) || null;
+  const partnerOf = (c) => (c.group === "horn" ? null : bank.takes(c.group).find((o) => o !== c && (remembered.has(o) || !inner.cuttable(o))) || null);
 
-  // A sprite too short to cut is decoded once and kept by the clip.
-  async function compact(ab, how) {
-    let buf = await how.decode(ab.slice(0));
-    const shift = how.markerShift(buf, how.marker);
-    const sr = buf.sampleRate;
-    const edge = Math.round(0.01 * sr);
-    return {
-      bytes: 0,
-      whole: true,
-      // Every clip is cut: the whole decode can go.
-      done() {
-        buf = null;
-      },
-      async clip(c) {
-        buf ||= await how.decode(ab.slice(0));
-        const start = Math.max(0, Math.round((c.s + shift) * sr));
-        const a = Math.max(0, start - edge);
-        const z = Math.min(buf.length, start + Math.ceil(c.d * sr) + edge);
-        if (z <= a) throw new Error("short slice");
-        const out = how.make(buf.numberOfChannels, z - a, sr);
-        for (let ch = 0; ch < buf.numberOfChannels; ch++) out.getChannelData(ch).set(buf.getChannelData(ch).subarray(a, z));
-        return { buf: out, s: (start - a) / sr };
-      },
-    };
-  }
-
-  // Keeps every stream fed, whether or not frames are drawn.
-  function feed() {
-    for (const fn of watchers) fn();
-    let any = false;
-    for (const s of streams) {
-      if (!s.on) continue;
-      any = true;
-      s.pump();
-    }
-    if (!any && !watchers.size) pulse.stop();
-  }
-  const pulse = createPulse(feed);
-  const stir = () => {
-    if (!resting && (streams.size || watchers.size)) pulse.start();
-  };
-
-  const api = {
+  return {
     join(b, i) {
       bank = b;
       inner = i;
     },
-    async open(ab, how, { name, kind, sliced, clips }) {
-      if (kind !== "field") return sliced ? open(ab, how) : null;
-      let end = 0;
-      for (const c of Object.values(clips)) if (c.sprite === name) end = Math.max(end, c.s + c.d);
-      let pieces = end > SHORT ? await open(ab, how) : null;
-      if (!pieces) {
-        if (!(ab instanceof ArrayBuffer)) return null;
-        pieces = await compact(ab, how);
-        whole.set(name, pieces);
-      }
-      field.add(name);
-      return pieces;
+    // Takes over a field sprite. False: leave it to the bank.
+    async open(name, ab, how) {
+      if (!(ab instanceof ArrayBuffer)) return false;
+      const sp = {
+        list: [],
+        shift: 0,
+        make: how.make,
+        async decode() {
+          const buf = await how.decode(ab.slice(0));
+          sp.shift = how.markerShift(buf, how.marker);
+          return buf;
+        },
+      };
+      opened.set(name, { sp, buf: await sp.decode() });
+      return true;
     },
-    // What a sprite just opened needs decoded before it counts as loaded.
-    async fill(list) {
-      if (!list.length) return [];
-      const name = list[0].sprite;
-      if (whole.has(name)) {
-        const got = await Promise.all(list.map((c) => bank.cut(c)));
-        whole.get(name).done();
-        return got;
-      }
-      if (field.has(name)) {
-        const need = [...new Set(list.map((c) => c.group))].flatMap((g) => tend(g));
-        queue = queue.filter((c) => !need.includes(c));
-        // One read proves the sprite can be cut, even with nothing wanted yet.
-        const probe = need.length ? need : [list[0]];
-        const got = await Promise.all(probe.map((c) => bank.cut(c)));
-        if (!need.length && got[0]) got[0].buf = null;
-        return got;
-      }
-      const loop = list.find((c) => c.loop);
-      if (!loop) return [];
-      try {
-        await inner.read(loop, 0, 0.1);
-        return [];
-      } catch {
-        return [null];
-      }
+    // Fills a sprite just opened, once its clips are known.
+    fill(name, list) {
+      const { sp, buf } = opened.get(name);
+      opened.delete(name);
+      sp.list = list;
+      arrange(sp, buf);
+      field.push(sp);
     },
-    owns: isField,
-    // Deals the next take, or the nearest one after it that is decoded.
-    deal(deck) {
-      let i = deck.length - 1;
-      if (!deck[i].buf) {
-        for (let j = i - 1; j >= 0; j--) {
-          if (deck[j].buf) {
-            i = j;
-            break;
-          }
-        }
-      }
-      return deck.splice(i, 1)[0];
-    },
-    took(c) {
-      if (whole.has(c.sprite) || STEPS.has(c.group)) return;
-      if (active) {
-        if (ONCE.has(c.group)) spent.add(c.group);
-        api.keep(c, true);
-      }
-      tend(c.group, true);
-      pump();
-    },
-    // Keeps a take until the next down. Over the limit, takes of background
-    // sounds (`lesser`) go first.
-    keep(c, lesser = false) {
-      if (!active || !dealt(c) || STEPS.has(c.group)) return;
-      if (UNKEPT.has(c.group)) lesser = true;
-      if (used.has(c)) used.delete(c);
-      else {
-        usedFor += c.d;
-        if (lesser) minor.add(c);
-      }
-      if (!lesser) minor.delete(c);
-      used.set(c, c.d);
-      while (usedFor > USED && used.size > 1) {
-        let o = null;
-        for (const m of used.keys()) {
-          if (m === c) continue;
-          o ||= m;
-          if (minor.has(m)) {
-            o = m;
-            break;
-          }
-        }
-        usedFor -= used.get(o);
-        used.delete(o);
-        minor.delete(o);
-        spent.delete(o.group);
-        tend(o.group);
-      }
-    },
-    // This take will be asked for in a moment.
-    soon(c) {
-      if (!c || c.buf || !active || !dealt(c)) return;
-      api.keep(c, !used.has(c) || minor.has(c));
-      if (!queue.includes(c)) queue.unshift(c);
-      pump();
-    },
-    // A decoded take of the same sound to stand in for one that isn't.
-    instead(c) {
-      return bank.takes(c.group).find((o) => o.buf) || null;
-    },
-    // A new down: the last play's takes may go.
-    down() {
-      if (!used.size && !spent.size) return;
-      const gone = new Set([...[...used.keys()].map((c) => c.group), ...spent]);
-      used.clear();
-      minor.clear();
-      spent.clear();
-      usedFor = 0;
-      for (const g of gone) tend(g);
-      pump();
-    },
+    // Once a family of sprites is in, clips that packs replaced go.
+    settle: tendAll,
+
     // The footsteps this weather calls for.
     steps(name) {
       if (name === step) return;
-      const was = step;
       step = name;
-      tend(was);
-      tend(name, true);
-      pump();
+      if (active) tendAll();
     },
     get active() {
       return active;
     },
     // A game is on, or the player is back at the menu.
     setActive(on) {
-      if (on === active) return Promise.resolve();
+      if (on === active) return tending || Promise.resolve();
       active = on;
-      if (!on) {
-        used.clear();
-        minor.clear();
-        spent.clear();
-        usedFor = 0;
-        inner.release();
-      }
-      tendAll();
-      return api.idle();
+      if (!on) inner.release();
+      return tendAll();
     },
 
+    // A weather loop stays out of the cache of reactions, where it would
+    // crowd the rest out. The full cache counted it.
+    pins(c) {
+      if (c.loop) remember(c);
+      return c.loop;
+    },
     // Of the reactions likely next, those worth decoding now.
     warm(names) {
       if (!active) return [];
@@ -303,67 +195,22 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
       const c = bank.peek(group);
       if (!c) return;
       bank.cut(c);
-      const o = group === "horn" ? null : partnerOf(c);
+      const o = partnerOf(c);
       if (o) bank.cut(o);
     },
     // { got, other }: the take and its partner, each now or as a Promise.
     // `other` is the take the full cache would have had beside it.
     pair(c) {
       remember(c);
-      const o = c.group === "horn" ? null : partnerOf(c);
+      const o = partnerOf(c);
       const got = bank.cut(c);
       return { got, other: o ? bank.cut(o) : null };
     },
-
-    streams: (c) => !!c && c.loop && !c.buf && inner.cuttable(c),
-    // A loop played into `dest` a few seconds at a time.
-    stream(context, dest, c, opts = {}) {
-      if (c.group.startsWith("amb.")) remember(c);
-      const lead = PIECE * (1 - 0.6 * ((made++ * 0.618) % 1));
-      const s = createLoopStream(context, dest, { read: (from, d) => inner.read(c, from, d), length: c.d, lead, ...opts });
-      const start = s.start;
-      s.start = () => {
-        streams.add(s);
-        stir();
-        return start();
-      };
-      const stop = s.stop;
-      s.stop = () => {
-        stop();
-        streams.delete(s);
-      };
-      return s;
-    },
-    // fn() runs with each look at the streams until the returned function is called.
-    watch(fn) {
-      watchers.add(fn);
-      stir();
-      return () => watchers.delete(fn);
-    },
-    feed,
-    // The audio clock stands still, or moves again.
-    rest(on) {
-      resting = on;
-      if (on) pulse.stop();
-      else {
-        feed();
-        stir();
-      }
-    },
     get busy() {
-      if (flying.size) return true;
-      for (const s of streams) if (s.busy) return true;
-      return false;
+      return !!tending;
     },
     async idle() {
-      while (flying.size) await Promise.all([...flying]);
-      await Promise.all([...streams].map((s) => s.idle()));
-    },
-    memory() {
-      let n = 0;
-      for (const s of streams) n += s.memory();
-      return n;
+      while (tending) await tending;
     },
   };
-  return api;
 }

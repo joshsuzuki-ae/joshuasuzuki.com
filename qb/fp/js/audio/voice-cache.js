@@ -53,13 +53,21 @@ export function indexMp3(arrayBuffer) {
 }
 
 // The frames around [from, to] seconds of the raw stream.
-function slice(ix, from, to) {
+function frames(ix, from, to) {
   let a = Math.min(ix.count - 1, Math.max(0, Math.floor(from / ix.per)));
   const end = ix.starts[a];
   while (a > 0 && end - ix.starts[a] < RESERVOIR * 1.4) a--;
   a = Math.max(0, a - SETTLE);
   const z = Math.min(ix.count, Math.ceil(to / ix.per) + 3);
-  return { at: a * ix.per, data: ix.bytes.slice(ix.starts[a], ix.starts[z]).buffer };
+  return { a, z };
+}
+function slice(ix, from, to) {
+  const { a, z } = frames(ix, from, to);
+  if (!ix.kept) return { at: a * ix.per, data: ix.bytes.slice(ix.starts[a], ix.starts[z]).buffer };
+  const k = ix.kept.find((r) => r.a <= a && r.z >= z);
+  if (!k) throw new Error("frames let go");
+  const o = ix.starts[k.a];
+  return { at: a * ix.per, data: k.bytes.slice(ix.starts[a] - o, ix.starts[z] - o).buffer };
 }
 
 // Normalized correlation of part[from..from+len] with whole[from+lag..].
@@ -165,9 +173,33 @@ export async function openSprite(arrayBuffer, { marker, decode, markerShift, mak
     if (!two || fit(whole, two.piece, two.at, len, two.guess + lag) < FIT) return null;
 
     const edge = Math.round(EDGE * sr);
-    return {
+    const sprite = {
       bytes: ix.bytes.length,
       lag: lag / sr,
+      // Lets go of every frame but those these clips ({ s, d }) need.
+      only(clips) {
+        if (ix.kept) return sprite.bytes;
+        const spans = clips
+          .map((c) => {
+            const raw = c.s + shift - lag / sr;
+            return frames(ix, raw - EDGE, raw + c.d + EDGE);
+          })
+          .sort((x, y) => x.a - y.a);
+        const kept = [];
+        for (const r of spans) {
+          const last = kept[kept.length - 1];
+          if (last && r.a <= last.z) last.z = Math.max(last.z, r.z);
+          else kept.push({ ...r });
+        }
+        sprite.bytes = 0;
+        for (const k of kept) {
+          k.bytes = ix.bytes.slice(ix.starts[k.a], ix.starts[k.z]);
+          sprite.bytes += k.bytes.length;
+        }
+        ix.kept = kept;
+        ix.bytes = null;
+        return sprite.bytes;
+      },
       // { buf, s }: the clip starts `s` seconds into `buf`.
       async clip(c) {
         const raw = c.s + shift - lag / sr;
@@ -183,6 +215,7 @@ export async function openSprite(arrayBuffer, { marker, decode, markerShift, mak
         return { buf: out, s: (start - a) / sr };
       },
     };
+    return sprite;
   } catch {
     return null;
   }
@@ -194,8 +227,8 @@ const ALWAYS = /^q\.(hut|slide|spike)(\.|@|$)/;
 
 // The engine's `host.voices`: decoded clips across the voice sprites, held to
 // `seconds` of sound. `always`: which clips stay decoded. `spare`: seconds
-// left free beside the clips prepared.
-export function createVoiceCache({ seconds = 60, open = openSprite, always = ALWAYS, spare = null } = {}) {
+// left free beside the clips prepared, and never fewer than `least` in all.
+export function createVoiceCache({ seconds = 60, open = openSprite, always = ALWAYS, spare = null, least = 0 } = {}) {
   const sprites = new Map(); // name -> { clip(c), bytes }
   const held = new Map(); // id -> { buf, s, len }, oldest first
   const coming = new Map();
@@ -218,7 +251,7 @@ export function createVoiceCache({ seconds = 60, open = openSprite, always = ALW
     if (spare !== null) {
       cap = spare;
       for (const [id, c] of held) if (stays(id)) cap += c.len;
-      cap = Math.min(cap, seconds);
+      cap = Math.min(Math.max(cap, least), seconds);
     }
     if (total <= cap) return;
     for (const [id, c] of held) {

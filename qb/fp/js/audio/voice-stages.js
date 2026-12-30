@@ -9,6 +9,7 @@ import { extrasAhead, linesAhead } from "./ahead.js";
 export const ALWAYS_LIGHT = /^q\.(hut|spike)(\.|@|$)/;
 export const VOICE_SECONDS = 40;
 export const VOICE_SPARE = 3; // seconds held beside what is prepared
+export const VOICE_LEAST = 20; // seconds kept in all, so lines said each down stay
 const LINE_BUDGET = 20; // seconds of lines prepared at the line
 const HUDDLE = new Set(["call", "recall", "relay"]);
 

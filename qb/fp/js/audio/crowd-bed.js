@@ -4,9 +4,6 @@
 // listener as he looks about.
 import { db, glide } from "./mixer.js";
 import { standGain, standPan } from "./space.js";
-import { createTempo } from "./loop-stream.js";
-
-const QUIET = 0.001; // a bed faded below this is no longer heard
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (a, b, v) => {
@@ -33,8 +30,7 @@ export function bedLevels(energy, murmur = 0.6) {
 //   start(ear, rate) -> whether there is a bed to play
 //   apply({ energy, murmur, seconds, situation, lift, swell })
 //   setRate(r), tick(ear)
-// `light` (optional, light-bank.js) streams the loops and stops silent beds.
-export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {}, game = () => null, light = null } = {}) {
+export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {}, game = () => null } = {}) {
   const gainNode = (v, to) => {
     const g = ctx.createGain();
     g.gain.value = v;
@@ -52,45 +48,14 @@ export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {},
   const seats = [];
   let ear = { x: 26.67, y: 20, z: 1.9, yaw: Math.PI / 2, inside: true };
   let placed = null;
-  let tempo = null;
-  let unwatch = null;
 
   // Outside the helmet the bowl sits fixed around the picture.
   const seatPan = (bearing, i) => (ear.inside ? standPan(ear, bearing) : i ? 0.7 : -0.7);
   const seatGain = (bearing) => 0.707 * (ear.inside ? standGain(ear, bearing) / 0.9 : 1);
 
-  // Stops the beds that have faded out.
-  function settle() {
-    let waiting = false;
-    for (const name in layers) {
-      const l = layers[name];
-      if (!l.until) continue;
-      if (ctx.currentTime < l.until) waiting = true;
-      else {
-        l.until = 0;
-        for (const s of l.streams) s.stop();
-      }
-    }
-    if (!waiting && unwatch) {
-      unwatch();
-      unwatch = null;
-    }
-  }
-  function follow(l, was, tau) {
-    if (!l.streams) return;
-    if (l.v > 0) {
-      l.until = 0;
-      for (const s of l.streams) if (!s.on) s.start();
-    } else {
-      l.until = ctx.currentTime + tau * Math.max(1, Math.log(Math.max(was, QUIET) / QUIET));
-      unwatch ||= light.watch(settle);
-    }
-  }
-
   return {
     start(listener, rate = 1) {
       ear = listener;
-      if (light) tempo = createTempo(rate, 0.1);
       for (const name of Object.keys(BED)) {
         const takes = bank.takes(`bed.${name}`);
         if (!takes.length) continue;
@@ -98,16 +63,6 @@ export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {},
         layers[name] = { g, v: 0 };
         SEATS[name].forEach((bearing, i) => {
           const c = takes[i % takes.length];
-          if (light && light.streams(c)) {
-            const p = panner(seatPan(bearing, i), g);
-            const k = c.gain || 1;
-            const sg = gainNode(seatGain(bearing) * k, p);
-            const offset = c.d * ((dice() * 0.4 + i * 0.5) % 1) - tempo.at(ctx.currentTime);
-            const stream = light.stream(ctx, sg, c, { offset, tempo });
-            (layers[name].streams ||= []).push(stream);
-            seats.push({ src: null, p, g: sg, bearing, i, k });
-            return;
-          }
           if (!c.buf) return;
           const src = ctx.createBufferSource();
           src.buffer = c.buf;
@@ -128,17 +83,13 @@ export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {},
     apply({ energy, murmur, seconds }) {
       const lv = bedLevels(energy, murmur);
       for (const [name, l] of Object.entries(layers)) {
-        // (A streamed bed goes all the way to silence.)
-        if (Math.abs(lv[name] - l.v) < 0.004 && !(l.streams && !lv[name] && l.v)) continue;
-        const was = l.v;
+        if (Math.abs(lv[name] - l.v) < 0.004) continue;
         l.v = lv[name];
         glide(l.g.gain, l.v, ctx.currentTime, Math.max(0.03, seconds / 3));
-        follow(l, was, Math.max(0.03, seconds / 3));
       }
     },
     setRate(r) {
-      if (tempo && tempo.set(r, ctx.currentTime)) for (const l of Object.values(layers)) for (const s of l.streams || []) s.retime();
-      for (const v of seats) if (v.src) glide(v.src.playbackRate, r, ctx.currentTime, 0.1);
+      for (const v of seats) glide(v.src.playbackRate, r, ctx.currentTime, 0.1);
     },
     tick(listener) {
       ear = listener;

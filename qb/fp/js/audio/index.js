@@ -16,14 +16,10 @@ import { createStage } from "./stage.js";
 import { fpAudio, gainOf, guardMenuSliders, uiInner } from "./ui.js";
 import { createRest } from "./idle-rest.js";
 import { withLightSfx } from "./light-sfx.js";
-import { ALWAYS_LIGHT, VOICE_SECONDS, VOICE_SPARE } from "./voice-stages.js";
+import { ALWAYS_LIGHT, VOICE_LEAST, VOICE_SECONDS, VOICE_SPARE } from "./voice-stages.js";
 
 const GESTURES = ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown", "keyup"];
 const PRESSES = ["pointerdown", "keydown", "wheel", "touchstart"];
-// Under the lighter default the context asks for a 20 ms buffer: a little
-// later sound for noticeably less work. A number keeps it near 20 ms
-// everywhere, where "playback" may mean far more.
-export const LEAN_LATENCY = 0.02;
 const RETRY_MS = [3000, 8000, 20000];
 export const CREDIT = "Crowd, field and weather sounds: public-domain (CC0) recordings from Freesound contributors.";
 // Lines the licenses of recorded sounds ask to be shown in the game.
@@ -47,7 +43,7 @@ export function createSoundLog(limit = 300, echo = false) {
 // `light`: hold less decoded and let an idle context sleep. On unless a
 // context is supplied. `weight`: { lean, on } (js/gameday/weight.js), here or
 // in what attach() is given.
-export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, light = !context, voices = light ? withLightSfx(createVoiceCache({ seconds: VOICE_SECONDS, always: ALWAYS_LIGHT, spare: VOICE_SPARE })) : createVoiceCache(), bank = {}, weight = null } = {}) {
+export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, light = !context, voices = light ? withLightSfx(createVoiceCache({ seconds: VOICE_SECONDS, always: ALWAYS_LIGHT, spare: VOICE_SPARE, least: VOICE_LEAST })) : createVoiceCache(), bank = {}, weight = null } = {}) {
   const log = createSoundLog(300, params.has("audiolog"));
   let mixer = null;
   let stage = null;
@@ -89,11 +85,6 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
       if (!AC) return null;
       try {
-        return new AC({ latencyHint: light && lean() ? LEAN_LATENCY : "interactive" });
-      } catch {
-        if (!light || !lean()) return null;
-      }
-      try {
         return new AC({ latencyHint: "interactive" });
       } catch {
         return null;
@@ -119,7 +110,6 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
           },
           // (Paused, the field is muted and the voices held; a reaction fades with the crowd.)
           busy: () => !paused && (stage.sounding || gate.calling || audio.relaying || audio.voiceLeft > 0),
-          onRest: (on) => stage.light.rest(on),
         });
         rest.scene(mixer.scene);
       }

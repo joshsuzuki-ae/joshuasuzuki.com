@@ -110,7 +110,7 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
   const beds = gainNode(1, dip);
   const shots = gainNode(1, out);
 
-  const bed = createBed(ctx, beds, bank, { dice, log, game, light });
+  const bed = createBed(ctx, beds, bank, { dice, log, game });
   let on = false;
   let situation = {};
   let lift = 0; // added while the play builds
@@ -276,6 +276,8 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
       g.cancelScheduledValues(at);
       g.setTargetAtTime(depth, at, 0.015);
       g.setTargetAtTime(1, at + 0.22, 0.12);
+      // (Ends the glide once it has arrived, as glide() does.)
+      if (light) g.setValueAtTime(1, at + 0.22 + 1.44);
     },
     setRate(r) {
       // The crowd slows less than the field does.

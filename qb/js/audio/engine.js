@@ -65,8 +65,8 @@ export function mp3Rate(arrayBuffer) {
 //                         opts.slack bounds how far decoding may delay it)
 //   host.voices           decodes voice clips one at a time (fp/js/audio/voice-cache.js)
 //                         and feeds a call its words as they arrive
-//   host.light            true: the host never calls setFocus, and finished
-//                         lines are let go
+//   host.light            true: the host never calls setFocus, finished
+//                         lines are let go, and glides end once they arrive
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href, host = null } = {}) {
   let ctx = null;
   let manifest = null;
@@ -631,6 +631,10 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   // ---------- coach on the radio ----------
 
+  // An open-ended glide keeps costing the audio thread long after it arrives.
+  const endGlide = (param, v, at, tau) => {
+    if (host && host.light) param.setValueAtTime(v, at + tau * 12);
+  };
   function radioDuck(on, at, keep) {
     if (!ctx) return;
     const f = bus.helmet.frequency;
@@ -641,6 +645,10 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     }
     f.setTargetAtTime(on ? 900 : 18000, at, on ? 0.05 : 0.15);
     g.setTargetAtTime(on ? LEVELS.crowd * 0.45 : LEVELS.crowd, at, on ? 0.05 : 0.2);
+    if (!on) {
+      endGlide(f, 18000, at, 0.15);
+      endGlide(g, LEVELS.crowd, at, 0.2);
+    }
   }
 
   // The pause jitter is a hash of the call, so callDuration() and playCall()
@@ -1013,6 +1021,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (!g) return;
     g.cancelScheduledValues(at);
     g.setTargetAtTime(on ? -4 : 0, at, on ? 0.04 : 0.2);
+    if (!on) endGlide(g, 0, at, 0.2);
   }
 
   function huddleDip(on, at) {
@@ -1020,6 +1029,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.cancelScheduledValues(at);
     const dip = Math.min(RELAY_CROWD_DIP, 10 ** (-voiceDip() / 20));
     g.setTargetAtTime(on ? LEVELS.crowd * dip : LEVELS.crowd, at, on ? 0.08 : 0.25);
+    if (!on) endGlide(g, LEVELS.crowd, at, 0.25);
     speechCut(on, at);
     // A chant is speech too: it drops further while he talks.
     if (beds.chant && !swellTimer) rampLayer("chant", crowdTarget(situation).chant * (on ? 0.35 : 1), on ? 0.25 : 0.8);
@@ -1065,8 +1075,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.cancelScheduledValues(at);
     g.setTargetAtTime(10 ** (-db / 20), at, 0.03);
     g.setTargetAtTime(1, at + seconds, 0.15);
+    endGlide(g, 1, at + seconds, 0.15);
     speechCut(true, at);
-    if (bus.speech.gain) bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
+    if (bus.speech.gain) {
+      bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
+      endGlide(bus.speech.gain, 0, at + seconds, 0.2);
+    }
   }
 
   let lineWait = null; // a QB line still decoding
@@ -1081,6 +1095,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       const g = bus.duck.gain;
       g.cancelScheduledValues(now);
       g.setTargetAtTime(1, now, 0.15);
+      endGlide(g, 1, now, 0.15);
       speechCut(false, now);
     }
     return had;

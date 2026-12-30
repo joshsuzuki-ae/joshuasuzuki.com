@@ -1,251 +1,152 @@
-// First Person's lighter sound: loops read a few seconds at a time, a bank
-// and a voice cache that hold less decoded, and a context that sleeps when idle.
+// First Person's lighter sound: a bank and a voice cache that hold less
+// decoded, and a context that sleeps when idle.
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { CALL, KINDS, bankIndex, fakeBank, fakeContext, handPlay, manifest, seeded, serve, tick } from "./qb-audio/fp/test-kit.mjs";
-import { createLoopStream, createTempo, PIECE, AHEAD } from "../qb/fp/js/audio/loop-stream.js";
-import { createLightBank, KEEP, WARM } from "../qb/fp/js/audio/light-bank.js";
-import { createRest, MENU_FADE, MENU_IDLE, PAUSE_FADE } from "../qb/fp/js/audio/idle-rest.js";
-import { ALWAYS_LIGHT, VOICE_SECONDS, VOICE_SPARE, stageOf, stagedLines } from "../qb/fp/js/audio/voice-stages.js";
+import { CALL, KINDS, bankIndex, fakeBank, fakeContext, handPlay, manifest, packIndex, seeded, serve, tick } from "./qb-audio/fp/test-kit.mjs";
+import { createLightBank, DULL, KEEP, WARM } from "../qb/fp/js/audio/light-bank.js";
+import { createRest, MENU_FADE, MENU_IDLE, PAUSE_FADE, PAUSE_LINGER } from "../qb/fp/js/audio/idle-rest.js";
+import { ALWAYS_LIGHT, VOICE_LEAST, VOICE_SECONDS, VOICE_SPARE, stageOf, stagedLines } from "../qb/fp/js/audio/voice-stages.js";
 import { withLightSfx } from "../qb/fp/js/audio/light-sfx.js";
 import { createBank, groupOf } from "../qb/fp/js/audio/bank.js";
-import { createBed } from "../qb/fp/js/audio/crowd-bed.js";
 import { createCrowd, likelyReactions } from "../qb/fp/js/audio/crowd.js";
 import { createField } from "../qb/fp/js/audio/field.js";
 import { createMixer } from "../qb/fp/js/audio/mixer.js";
-import { createVoiceCache } from "../qb/fp/js/audio/voice-cache.js";
+import { createVoiceCache, indexMp3, openSprite } from "../qb/fp/js/audio/voice-cache.js";
 import { createVoiceAhead } from "../qb/fp/js/audio/voice-ahead.js";
 import { createUiAudio } from "../qb/fp/js/audio/ui.js";
-import { createFpSound, LEAN_LATENCY } from "../qb/fp/js/audio/index.js";
+import { createFpSound } from "../qb/fp/js/audio/index.js";
+import { filled } from "../qb/fp/js/audio/packs/index.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createWeight } from "../qb/js/gameday/weight.js";
 
 const flush = async () => {
   for (let i = 0; i < 12; i++) await null;
 };
-const near = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} != ${b}`);
 
 // Sprites whose sound says where in the sprite it is.
 const SR = 1000;
 const mark = (i) => 0.2 + ((i * 7919) % 1000) / 2000;
+const FIELD_END = Math.max(...Object.values(bankIndex.clips).filter((c) => c.sprite === "field").map((c) => c.s + c.d));
+function whole(ctx) {
+  const buf = ctx.createBuffer(1, Math.ceil((FIELD_END + 1) * SR), SR);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = mark(i);
+  return buf;
+}
+// Serves the field sprites as real bytes, so that the light bank takes them.
+function realField() {
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const r = await inner(url);
+    return /\/(field|pads|ball)\.mp3$/.test(String(url)) ? { ok: true, arrayBuffer: async () => new ArrayBuffer(500000) } : r;
+  };
+}
 function sprites(ctx) {
   const cut = [];
   const open = async (ab) => ({
     bytes: 100,
     async clip(c) {
       cut.push(c);
-      const from = Math.round(c.s * SR);
       const buf = ctx.createBuffer(1, Math.ceil(c.d * SR) + 40, SR);
       buf.tag = ab.tag;
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = mark(from - 20 + i);
       return { buf, s: 0.02 };
     },
   });
   return { open, cut };
 }
-async function lightBank(t, { only = ["field", "stadium"], ...opts } = {}) {
+async function lightBank(t, { only = ["field", "stadium"], packs = [], decode = whole, ...opts } = {}) {
   serve(t, new Set(), { bank: true });
+  realField();
   const ctx = fakeContext();
   const { open, cut } = sprites(ctx);
-  const light = createLightBank({ open, ...opts });
-  const engine = { decode: async () => ctx.createBuffer(1, 100, SR), markerShift: () => 0, make: (ch, n, sr) => ctx.createBuffer(ch, n, sr) };
-  const bank = createBank(engine, { dice: seeded(), open, lazy: (n) => n === "stadium", resident: () => false, keep: KEEP, light });
+  const light = createLightBank(opts);
+  const decoded = { n: 0 };
+  const engine = { decode: async () => (decoded.n++, decode(ctx)), markerShift: () => 0, make: (ch, n, sr) => ctx.createBuffer(ch, n, sr) };
+  const bank = createBank(engine, { dice: seeded(), open, packs, lazy: (n) => n === "stadium", resident: (c) => c.group.startsWith("bed."), keep: KEEP, light });
   for (const name of only) assert.ok(await bank.load(name));
-  t.after(() => light.rest(true));
-  return { ctx, light, bank, cut };
+  return { ctx, light, bank, cut, decoded };
 }
 const heldIn = (bank, sprite) => [...new Set(Object.keys(bankIndex.clips).map(groupOf))].flatMap((g) => bank.takes(g)).filter((c) => c.sprite === sprite && c.buf);
+const reactions = (bank) => heldIn(bank, "stadium").filter((c) => !c.loop);
 const seconds = (list) => list.reduce((n, c) => n + c.d, 0);
-
-// ------------------------------------------------------------ loops
-
-test("a streamed loop sounds as the whole loop does, across its end", async () => {
-  const ctx = fakeContext();
-  const length = 7.3;
-  const whole = Float32Array.from({ length: Math.round(length * SR) }, (_, i) => mark(i));
-  const read = async (from, d) => {
-    assert.ok(from >= 0 && from + d <= length + 1e-6, "reads stay inside the loop");
-    const buf = ctx.createBuffer(1, Math.ceil(d * SR), SR);
-    const a = Math.round(from * SR);
-    buf.getChannelData(0).set(whole.subarray(a, a + buf.length));
-    return { buf, s: 0 };
-  };
-  const offset = 2 - ctx.currentTime;
-  const s = createLoopStream(ctx, ctx.destination, { read, length, offset });
-  await s.start();
-  const t0 = ctx.currentTime;
-  let most = 0;
-  while (ctx.currentTime < t0 + 20) {
-    ctx.currentTime += 0.4;
-    await s.pump();
-    most = Math.max(most, s.memory());
-  }
-  assert.ok(most <= 2 * (PIECE + 0.1) * SR * 4, `two pieces at most, held ${most}`);
-  assert.ok(ctx.sources.at(-1).when + PIECE >= ctx.currentTime + AHEAD - 1e-6, "scheduled ahead");
-  const out = new Float32Array(20 * SR);
-  for (const v of ctx.sources) {
-    const d = v.buffer.getChannelData(0);
-    const at = Math.round((v.when - t0) * SR);
-    for (let i = 0; i < d.length && at + i < out.length; i++) out[at + i] += d[i];
-  }
-  for (let i = 50; i < out.length; i++) near(out[i], whole[(2 * SR + i) % whole.length], 1e-4, `sample ${i}`);
-  s.stop();
-  assert.equal(s.memory(), 0);
-  assert.ok(ctx.sources.every((v) => !v.to.length), "stopped pieces are let go");
-});
-
-test("a loop that fell behind picks up again, and one that can't be read gives up", async () => {
-  const ctx = fakeContext();
-  let ok = true;
-  let failed = 0;
-  const read = async (from, d) => {
-    if (!ok) throw new Error("no");
-    return { buf: ctx.createBuffer(1, Math.ceil(d * SR), SR), s: 0 };
-  };
-  const s = createLoopStream(ctx, ctx.destination, { read, length: 20, onFail: () => failed++ });
-  await s.start();
-  ctx.currentTime += 10;
-  await s.pump();
-  assert.equal(ctx.sources.at(-1).when, ctx.currentTime);
-  ok = false;
-  ctx.currentTime += 2;
-  for (let i = 0; i < 3; i++) await s.pump();
-  assert.equal(failed, 1);
-  assert.equal(s.on, false);
-});
-
-test("the shared tempo follows a glide both ways", () => {
-  const tempo = createTempo(1, 0.1);
-  tempo.set(0.8, 2);
-  near(tempo.at(2), 2, 1e-9, "at the change");
-  near(tempo.at(5), 2 + 3 * 0.8 + 0.2 * 0.1, 1e-6, "after it");
-  for (const t of [1, 2, 2.05, 2.3, 6]) near(tempo.when(tempo.at(t)), t, 1e-5, `when(${t})`);
-  assert.equal(tempo.set(0.8, 3), false);
-});
 
 // ------------------------------------------------------------ the bank
 
-test("the light bank holds a fraction of the field and deals every take in turn", async (t) => {
-  const { bank, light } = await lightBank(t);
-  const all = Object.values(bankIndex.clips).filter((c) => c.sprite === "field");
-  assert.ok(seconds(heldIn(bank, "field")) < seconds(all) / 2, `${seconds(heldIn(bank, "field"))} of ${seconds(all)}`);
-  assert.ok(bank.takes("step").every((c) => c.buf));
+test("a game's field sounds are decoded once, without gaps or other surfaces", async (t) => {
+  const { ctx, bank, light, decoded } = await lightBank(t, { only: ["field"] });
+  assert.equal(decoded.n, 1);
+  const held = heldIn(bank, "field");
+  const all = Object.entries(bankIndex.clips).filter(([id, c]) => c.sprite === "field" && !/^step(Wet|Snow)/.test(id));
+  assert.equal(held.length, all.length, "every take is held");
   assert.ok(bank.takes("stepWet").every((c) => !c.buf));
-  for (const g of ["hit", "catch", "bounce", "whistle", "sack"]) {
-    const n = bank.takes(g).length;
-    const seen = [];
-    for (let i = 0; i < n * 2; i++) {
-      const c = bank.pick(g);
-      assert.ok(c.buf, `${c.id} was decoded ahead`);
-      seen.push(c.id);
-      light.down();
-      await bank.idle();
-    }
-    assert.equal(new Set(seen.slice(0, n)).size, n, `${g} goes round`);
-    assert.ok(seen.every((id, i) => !i || id !== seen[i - 1]), `${g} never repeats`);
+  assert.ok(held[0].buf.length / SR < seconds(held) * 1.15, "gaps between clips are left out");
+  for (const c of held) {
+    const i = Math.round(c.s * SR) + 5;
+    assert.ok(Math.abs(c.buf.getChannelData(0)[i] - mark(Math.round(c.at * SR) + 5)) < 1e-6, `${c.id} is where it says`);
   }
+  const field = createField(createMixer(ctx), bank, { dice: seeded() });
+  for (let i = 0; i < 20; i++) {
+    ctx.currentTime += 1;
+    assert.ok(field.play(["hit", "throw", "sack", "whistle"][i % 4]));
+  }
+  await bank.idle();
+  assert.equal(decoded.n, 1, "playing decodes nothing");
   light.steps("stepWet");
   await bank.idle();
   assert.ok(bank.takes("stepWet").every((c) => c.buf) && bank.takes("step").every((c) => !c.buf));
 });
 
-test("takes a play used stay for its replay and go on the next down", async (t) => {
-  const { bank, light } = await lightBank(t);
-  const before = seconds(heldIn(bank, "field"));
-  const used = ["hit", "hit", "hit", "throw", "sack", "whistleLong"].map((g) => bank.pick(g));
-  for (const c of used) await bank.cut(c);
-  await bank.idle();
-  assert.ok(used.every((c) => c.buf));
-  for (let i = 0; i < 30; i++) await bank.cut(bank.pick(["whistleLong", "breath", "clash", "scuffle"][i % 4]));
-  await bank.idle();
-  assert.ok(seconds(heldIn(bank, "field")) < before + 8, "what a long play keeps is capped");
-  light.down();
-  await bank.idle();
-  assert.ok(seconds(heldIn(bank, "field")) < before + 1.5);
-});
-
-test("a long play keeps its main takes, and a replay's missing take is fetched or stood in for", async (t) => {
-  const { ctx, bank, light } = await lightBank(t, { only: ["field"] });
-  const field = createField(createMixer(ctx), bank, { dice: seeded(), light });
-  const main = ["snap", "clash", "throw"].map((g) => field.play(g).clip);
-  const lesser = [];
-  for (let i = 0; i < 30; i++) {
-    const c = bank.pick(["scuffle", "slide", "bodyfall", "lob", "hitHeavy", "sack", "hit"][i % 7]);
-    await bank.cut(c);
-    lesser.push(c);
-    await bank.idle();
-  }
-  assert.ok(main.every((c) => c.buf), "main takes outlast background ones");
-  const gone = lesser.find((c) => !c.buf);
-  assert.ok(gone);
-  const n = ctx.sources.length;
-  const got = field.play(gone.group, { clip: gone, again: true });
-  assert.equal(ctx.sources.length, n + 1, "sounded at once");
-  assert.equal(got.clip.group, gone.group);
-  light.soon(gone);
-  await bank.idle();
-  assert.ok(gone.buf, "fetched ahead");
-  assert.equal(field.play(gone.group, { clip: gone, again: true }).clip, gone);
-});
-
-test("at the menu only the clap and the preview wait decoded", async (t) => {
-  const { bank, light } = await lightBank(t, { active: false });
-  assert.deepEqual(heldIn(bank, "field").map((c) => c.group).sort(), ["catch", "clap"]);
-  bank.warm(likelyReactions({ offenseHome: true }));
-  await bank.idle();
-  assert.equal(heldIn(bank, "stadium").length, 0);
-  await light.setActive(true);
-  assert.ok(heldIn(bank, "field").length > 20);
-  bank.warm(likelyReactions({ offenseHome: true }));
-  await bank.idle();
-  assert.equal(heldIn(bank, "stadium").length, WARM);
+test("dull sounds are kept at half rate, in step and in level", async (t) => {
+  const rate = 40000;
+  const wave = (i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / rate);
+  const decode = (ctx) => {
+    const buf = ctx.createBuffer(1, Math.ceil((FIELD_END + 1) * rate), rate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = wave(i);
+    return buf;
+  };
+  const { bank, light } = await lightBank(t, { only: ["field"], decode });
+  assert.equal(bank.takes("throw")[0].buf.sampleRate, rate);
+  const c = bank.takes("breath")[0];
+  assert.ok(DULL.has(c.group));
+  assert.equal(c.buf.sampleRate, rate / 2);
+  const i = Math.round(c.s * rate) + 400;
+  const from = Math.round(c.at * rate) + 400;
+  for (let k = 0; k < 40; k += 2) assert.ok(Math.abs(c.buf.getChannelData(0)[(i + k) / 2] - wave(from + k)) < 0.01);
   await light.setActive(false);
-  assert.equal(heldIn(bank, "stadium").length, 0);
-  assert.equal(heldIn(bank, "field").length, 2);
+  assert.equal(c.buf, null);
 });
 
-test("a sound whose take isn't decoded yet still plays, unless it was hushed", async (t) => {
-  const { ctx, bank, light } = await lightBank(t);
-  const field = createField(createMixer(ctx), bank, { dice: seeded(), light });
-  field.play("throw");
-  const n = ctx.sources.length;
-  const late = field.play("throw", { delay: 0.5 });
-  assert.ok(late && late.len > 0);
-  assert.equal(ctx.sources.length, n);
-  await bank.idle();
-  await flush();
-  assert.equal(ctx.sources.length, n + 1);
-  near(ctx.sources[n].when, late.at, 0.15, "on time");
-  field.stop(late.voice);
-  assert.ok(ctx.sources[n].stopped > 0);
-
-  field.play("sack");
-  field.play("sack");
-  field.hush();
-  await bank.idle();
-  await flush();
-  assert.equal(ctx.sources.length, n + 2);
+test("clips a pack replaced are not held", async (t) => {
+  const packs = filled().filter((p) => p.name === "pads");
+  const { bank } = await lightBank(t, { only: ["field"], packs });
+  const replaced = new Set(Object.keys(packIndex("pads").clips).map(groupOf));
+  const own = Object.entries(bankIndex.clips).filter(([id, c]) => c.sprite === "field" && !replaced.has(groupOf(id))).map(([, c]) => c);
+  assert.equal(bank.takes("hit")[0].sprite, "pads");
+  assert.ok(bank.takes("catch")[0].buf.length / SR < seconds(own) * 1.15);
 });
 
-test("beds are streamed, and a bed that fades out stops", async (t) => {
-  const { ctx, bank, light } = await lightBank(t);
-  assert.equal(heldIn(bank, "stadium").length, 0, "no loop is decoded whole");
-  const bed = createBed(ctx, ctx.destination, bank, { dice: seeded(), light });
-  assert.ok(bed.start({ x: 26, y: 20, z: 1.9, yaw: 1.5, inside: true }));
-  bed.apply({ energy: 1, murmur: 0.6, seconds: 0.3 });
+test("at the menu only the clap and the preview wait decoded beside the crowd", async (t) => {
+  const { bank, light, decoded } = await lightBank(t, { active: false });
+  const groups = () => [...new Set(heldIn(bank, "field").map((c) => c.group))].sort();
+  assert.deepEqual(groups(), ["catch", "clap"]);
+  assert.ok(bank.takes("bed.roar").every((c) => c.buf), "crowd loops are whole");
+  bank.warm(likelyReactions({ offenseHome: true }));
   await bank.idle();
-  const loud = light.memory();
-  assert.ok(loud > 0);
-  bed.apply({ energy: 0, murmur: 0.6, seconds: 0.3 });
+  assert.equal(reactions(bank).length, 0);
+  await light.setActive(true);
+  assert.ok(heldIn(bank, "field").length > 50);
+  bank.warm(likelyReactions({ offenseHome: true }));
   await bank.idle();
-  assert.ok(light.memory() >= loud, "still sounding while it fades");
-  ctx.currentTime += 2;
-  light.feed();
-  await bank.idle();
-  assert.ok(light.memory() > 0 && light.memory() < loud);
-  bed.setRate(0.8);
-  light.rest(true);
+  assert.equal(reactions(bank).length, WARM);
+  await bank.cut(bank.takes("amb.rain")[0]);
+  assert.equal(reactions(bank).length, WARM, "weather doesn't crowd reactions out");
+  await light.setActive(false);
+  assert.equal(heldIn(bank, "stadium").filter((c) => !c.group.startsWith("bed.")).length, 0);
+  assert.deepEqual(groups(), ["catch", "clap"]);
+  assert.equal(decoded.n, 2, "going back to the menu decodes nothing");
+  const c = bank.takes("catch")[0];
+  assert.ok(Math.abs(c.buf.getChannelData(0)[Math.round(c.s * SR) + 5] - mark(Math.round(c.at * SR) + 5)) < 1e-6);
 });
 
 test("reactions pair the same takes the full cache would", async (t) => {
@@ -273,8 +174,59 @@ test("reactions pair the same takes the full cache would", async (t) => {
     await bank.idle();
     await flush();
     assert.deepEqual(shots(ctx, nb), shots(ctx2, na), kind);
-    assert.ok(seconds(heldIn(bank, "stadium")) <= KEEP + 0.01 || heldIn(bank, "stadium").length === 1);
+    assert.ok(seconds(reactions(bank)) <= KEEP + 0.01 || reactions(bank).length === 1);
   }
+});
+
+// A made-up MP3 shaped like the coach's, each frame numbered.
+function fakeMp3(frames = 600) {
+  const b = new Uint8Array((frames + 1) * 72);
+  for (let i = 0; i <= frames; i++) {
+    b.set([0xff, 0xf3, 0x28, 0xc0], i * 72);
+    if (i) new DataView(b.buffer).setUint16(i * 72 + 20, i - 1);
+    else b.set(Buffer.from("Info"), i * 72 + 13);
+  }
+  return b.buffer;
+}
+
+// A stand-in decoder: each frame becomes its own noise, and a file with its
+// info frame loses `trim` samples at the start as real decoders do.
+function fakeDecoder(trim) {
+  const make = (ch, len, sr) => {
+    const d = new Float32Array(len);
+    return { numberOfChannels: 1, length: len, sampleRate: sr, duration: len / sr, getChannelData: () => d };
+  };
+  const decode = async (piece) => {
+    const p = indexMp3(piece);
+    const first = new DataView(piece).getUint16(p.starts[0] + 20);
+    const cut = p.starts[0] > 0 ? trim : 0;
+    const out = make(1, p.count * 576 - cut, 16000);
+    const d = out.getChannelData();
+    for (let f = 0; f < p.count; f++) {
+      let x = (first + f) * 7919 + 1;
+      for (let i = 0; i < 576; i++) {
+        x = (Math.imul(x, 1103515245) + 12345) | 0;
+        const at = f * 576 + i - cut;
+        if (at >= 0) d[at] = ((x >>> 16) / 65536 - 0.5) * 0.8;
+      }
+    }
+    return out;
+  };
+  return { decode, make, markerShift: () => 0.01 };
+}
+
+test("compressed frames no clip needs any more are let go", async () => {
+  const sp = await openSprite(fakeMp3(), { marker: 0.05, ...fakeDecoder(1105) });
+  const keep = [{ s: 12.2, d: 0.7 }, { s: 13, d: 0.5 }, { s: 19, d: 0.5 }];
+  const before = await Promise.all(keep.map((c) => sp.clip(c)));
+  const all = sp.bytes;
+  assert.ok(sp.only(keep) < all / 3);
+  for (const [i, c] of keep.entries()) {
+    const got = await sp.clip(c);
+    assert.equal(got.s, before[i].s);
+    assert.deepEqual(got.buf.getChannelData(), before[i].buf.getChannelData());
+  }
+  await assert.rejects(sp.clip({ s: 3, d: 0.5 }));
 });
 
 // ------------------------------------------------------------ voices
@@ -317,6 +269,16 @@ test("speech is prepared for the part of the down that is coming", async (t) => 
   ahead.tick(1);
   assert.ok(voices.memory().decoded / 4000 <= 4 + VOICE_SPARE, "little is held after the snap");
   assert.ok(voices.get("q.hut") && voices.get("q.spike"));
+
+  const kept = voicesOf({ seconds: VOICE_SECONDS, always: ALWAYS_LIGHT, spare: VOICE_SPARE, least: VOICE_LEAST });
+  const other = createFpSound({ context: fakeContext(), ui: createUiAudio({ store: null, target: null }), voices: kept }).audio;
+  await other.load();
+  await tick();
+  kept.prepare(line);
+  await kept.idle();
+  kept.prepare([]);
+  assert.ok(kept.get("q.code.reno"), "lines just prepared stay for the next down");
+  assert.ok(kept.memory().decoded / 4000 <= VOICE_LEAST);
 });
 
 test("only the shared effects First Person plays stay decoded", async (t) => {
@@ -367,7 +329,6 @@ test("a shared effect not decoded is decoded when asked for", async (t) => {
   const got = await voices.want(["sfx.snap"]);
   assert.ok(got.get("sfx.snap").buf);
   assert.ok(a.hosted.clip("sfx.whistle"));
-  sound.stage.light.rest(true);
 });
 
 // ------------------------------------------------------------ resting
@@ -375,9 +336,9 @@ test("a shared effect not decoded is decoded when asked for", async (t) => {
 function resting(t, { lean = true, silent = false } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const ctx = fakeContext();
-  const st = { lean, silent, busy: false, ms: 0, calm: [], told: [] };
+  const st = { lean, silent, busy: false, ms: 0, calm: [] };
   const mixer = { cueEnds: 0, calm: (on, s) => st.calm.push([on, s]) };
-  const rest = createRest({ ctx, mixer, lean: () => st.lean, silent: () => st.silent, busy: () => st.busy, onRest: (on) => st.told.push(on), now: () => st.ms });
+  const rest = createRest({ ctx, mixer, lean: () => st.lean, silent: () => st.silent, busy: () => st.busy, now: () => st.ms });
   const pass = async (sec) => {
     for (let i = 0; i < Math.round(sec * 10); i++) {
       st.ms += 100;
@@ -389,7 +350,7 @@ function resting(t, { lean = true, silent = false } = {}) {
   return { ctx, st, mixer, rest, pass };
 }
 
-test("in pause the crowd fades and the context sleeps; a cue wakes it briefly", async (t) => {
+test("in pause the crowd fades and the context sleeps; a cue keeps it awake a few seconds", async (t) => {
   const { ctx, st, mixer, rest, pass } = resting(t);
   await pass(30);
   assert.equal(ctx.state, "running", "never in play");
@@ -407,8 +368,12 @@ test("in pause the crowd fades and the context sleeps; a cue wakes it briefly", 
   mixer.cueEnds = ctx.currentTime + 1;
   await up;
   assert.equal(ctx.state, "running");
-  await pass(1.2);
-  assert.equal(ctx.state, "running", "awake while the cue sounds");
+  await pass(PAUSE_LINGER);
+  assert.equal(ctx.state, "running", "awake for the next step through the menu");
+  await rest.cue();
+  mixer.cueEnds = ctx.currentTime + 0.2;
+  await pass(PAUSE_LINGER - 0.5);
+  assert.equal(ctx.state, "running");
   await pass(1.5);
   assert.equal(ctx.state, "suspended");
   assert.equal(st.calm.length, 1, "the crowd stays out");
@@ -417,11 +382,11 @@ test("in pause the crowd fades and the context sleeps; a cue wakes it briefly", 
   await flush();
   assert.equal(ctx.state, "running");
   assert.equal(st.calm.at(-1)[0], true);
-  assert.deepEqual(st.told, [true, false, true, false]);
 });
 
 test("an idle menu fades and sleeps, and a press brings it back", async (t) => {
   const { ctx, st, rest, pass } = resting(t);
+  assert.equal(MENU_IDLE, 30);
   rest.scene("menu");
   await pass(MENU_IDLE - 1);
   rest.input(true);
@@ -445,6 +410,36 @@ test("an idle menu fades and sleeps, and a press brings it back", async (t) => {
   assert.equal(ctx.state, "suspended");
   st.lean = false;
   rest.reweigh();
+  await flush();
+  assert.equal(ctx.state, "running");
+  assert.equal(st.calm.at(-1)[0], true);
+});
+
+test("a replay held still after a while alone fades, and playing it again wakes", async (t) => {
+  const { ctx, st, rest, pass } = resting(t);
+  rest.scene("replay");
+  await pass(MENU_IDLE);
+  rest.cue();
+  rest.scene("replaySlow");
+  await pass(5);
+  assert.equal(st.calm.length, 0, "never while the replay runs");
+  rest.scene("replayHeld");
+  await pass(1 + MENU_FADE + 1);
+  assert.deepEqual(st.calm, [[false, MENU_FADE]], "time alone in the running replay counts");
+  assert.equal(ctx.state, "suspended");
+  rest.scene("replay");
+  await flush();
+  assert.equal(ctx.state, "running");
+  assert.equal(st.calm.at(-1)[0], true);
+
+  // Paused by the player.
+  rest.input();
+  rest.scene("replayHeld");
+  await pass(MENU_IDLE - 2);
+  assert.equal(st.calm.length, 2);
+  await pass(3 + MENU_FADE + 1);
+  assert.equal(ctx.state, "suspended");
+  rest.need();
   await flush();
   assert.equal(ctx.state, "running");
   assert.equal(st.calm.at(-1)[0], true);
@@ -495,7 +490,6 @@ test("the game's sound sleeps in pause and answers a cue at once", async (t) => 
   assert.equal(sound.stage.light.active, true);
 
   mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => sound.stage.light.rest(true));
   const pass = async (sec) => {
     for (let i = 0; i < sec * 10; i++) {
       if (ctx.state === "running") ctx.currentTime += 0.1;
@@ -506,7 +500,7 @@ test("the game's sound sleeps in pause and answers a cue at once", async (t) => 
   try {
     env.menu = app.paused = true;
     a.setPaused(true);
-    await pass(3);
+    await pass(PAUSE_LINGER + 1.5);
     assert.equal(ctx.state, "suspended");
     assert.equal(sound.mixer.amb.gain.value, 0);
     assert.equal(ui.api.status, "ready");
@@ -518,7 +512,7 @@ test("the game's sound sleeps in pause and answers a cue at once", async (t) => 
     assert.equal(ctx.sources.length, n + 1, "the cue is scheduled at once");
     await flush();
     assert.equal(ctx.state, "running");
-    await pass(2);
+    await pass(PAUSE_LINGER + 1.5);
     assert.equal(ctx.state, "suspended");
     env.menu = app.paused = false;
     a.setPaused(false);
@@ -532,7 +526,7 @@ test("the game's sound sleeps in pause and answers a cue at once", async (t) => 
   }
 });
 
-test("the lighter default asks for a longer audio buffer", async (t) => {
+test("the audio buffer stays short at every weight", async (t) => {
   serve(t);
   const asked = [];
   globalThis.window = {
@@ -543,5 +537,5 @@ test("the lighter default asks for a longer audio buffer", async (t) => {
     },
   };
   for (const weight of [createWeight(true), createWeight(false), null]) createFpSound({ ui: createUiAudio({ store: null, target: null }), weight }).audio.unlock();
-  assert.deepEqual(asked, [LEAN_LATENCY, "interactive", "interactive"]);
+  assert.deepEqual(asked, ["interactive", "interactive", "interactive"]);
 });

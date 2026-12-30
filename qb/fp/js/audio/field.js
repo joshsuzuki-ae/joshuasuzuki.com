@@ -6,13 +6,12 @@ import { SOUNDS } from "./sounds.js";
 
 export { SOUNDS };
 export const MAX_VOICES = 18;
-const LATE = 0.25; // a take decoded later than this is left out
 const SOFTEN = 9000; // takes the click off the hardest transients
 
 const SELF = { gain: 1, pan: 0, cutoff: 20000, wet: 0.05, dist: 0 };
 
 // onImpact(dip, at): a hard sound landed close.
-export function createField(mixer, bank, { dice = Math.random, onImpact = null, limit = MAX_VOICES, light = null } = {}) {
+export function createField(mixer, bank, { dice = Math.random, onImpact = null, limit = MAX_VOICES } = {}) {
   const ctx = mixer.ctx;
   const top = ctx.sampleRate * 0.45;
   const ear = { x: 26.67, y: 20, z: 1.9, yaw: Math.PI / 2, inside: true };
@@ -20,7 +19,6 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
   let live = [];
   let rate = 1;
   let beatBuf = null;
-  let waiting = []; // takes still decoding
 
   const gainNode = (v, to) => {
     const g = ctx.createGain();
@@ -39,11 +37,6 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
     if (live.length) live = live.filter((v) => v.end > now);
   }
   function stop(v, fade = 0.03) {
-    if (v.w) {
-      v.w.off = true;
-      v.end = ctx.currentTime;
-      return;
-    }
     const now = ctx.currentTime;
     glide(v.g.gain, 0, now, fade / 3);
     try {
@@ -92,23 +85,6 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
     return v;
   }
 
-  function sound(clip, def, o, gain, p, speed, now) {
-    let delay = o.delay || 0;
-    let skip = 0;
-    if (def.lead) {
-      delay -= clip.hit / speed;
-      if (delay < 0) {
-        skip = Math.min(def.lead, -delay * speed);
-        delay = 0;
-      }
-    }
-    const at = now + Math.max(0, delay);
-    const pan = (o.pan || 0) + p.pan;
-    const v = start(clip.buf, clip.s + skip, clip.d - skip, { at, gain: gain * (clip.gain || 1), pan, cutoff: p.cutoff, wet: def.dry ? 0 : def.wet ?? p.wet, speed, rank: def.rank, steady: !!def.steady, clear: !!def.clear, keep: !!def.keep, again: !!o.again, fadeIn: skip > 0 ? 0.015 : 0 });
-    if (def.dip && onImpact && p.gain > 0.5) onImpact(def.dip, at);
-    return v;
-  }
-
   return {
     ear,
     get count() {
@@ -136,34 +112,23 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
       const gain = db(def.level) * p.gain * (o.gain ?? 1) * (def.vary ? 0.92 + 0.16 * dice() : 1);
       if (gain < 0.01) return null;
       if (!room(def.rank)) return null;
-      let clip = o.clip && o.clip.group === name ? o.clip : bank.pick(name);
-      if (light && clip) {
-        // A replay's take that was let go gives way to one at hand.
-        if (!clip.buf && clip === o.clip && !(o.delay > 0.05)) clip = light.instead(clip) || clip;
-        if (!o.minor && !o.foot) light.keep(clip);
-      }
-      if (light && clip && !clip.buf) {
-        const speed = (o.speed || 1) * (1 + (dice() * 2 - 1) * def.vary) * (def.steady ? 1 : rate);
-        const where = { ...p };
-        const w = { again: !!o.again, clear: !!def.clear, off: false };
-        const v = { src: null, g: null, at: now + Math.max(0, o.delay || 0), end: now + Math.max(0, o.delay || 0) + clip.d / speed, w };
-        light.keep(clip, true);
-        waiting.push(w);
-        Promise.resolve(bank.cut(clip)).then((got) => {
-          waiting = waiting.filter((x) => x !== w);
-          const late = ctx.currentTime - now;
-          if (!got || !got.buf || w.off || late > LATE + (o.delay || 0)) return void (v.end = 0);
-          const real = sound(clip, def, { ...o, delay: Math.max(0, (o.delay || 0) - late) }, gain, where, speed, ctx.currentTime);
-          Object.assign(v, real, { w: null });
-          live[live.indexOf(real)] = v;
-        });
-        return { clip, gain, pan: (o.pan || 0) + p.pan, dist: p.dist, at: v.at, len: v.end - v.at, voice: v };
-      }
+      const clip = o.clip && o.clip.group === name ? o.clip : bank.pick(name);
       if (!clip || !clip.buf) return null;
       const speed = (o.speed || 1) * (1 + (dice() * 2 - 1) * def.vary) * (def.steady ? 1 : rate);
+      let delay = o.delay || 0;
+      let skip = 0;
+      if (def.lead) {
+        delay -= clip.hit / speed;
+        if (delay < 0) {
+          skip = Math.min(def.lead, -delay * speed);
+          delay = 0;
+        }
+      }
+      const at = now + Math.max(0, delay);
       const pan = (o.pan || 0) + p.pan;
-      const v = sound(clip, def, o, gain, p, speed, now);
-      return { clip, gain, pan, dist: p.dist, at: v.at, len: v.end - v.at, voice: v };
+      const v = start(clip.buf, clip.s + skip, clip.d - skip, { at, gain: gain * (clip.gain || 1), pan, cutoff: p.cutoff, wet: def.dry ? 0 : def.wet ?? p.wet, speed, rank: def.rank, steady: !!def.steady, clear: !!def.clear, keep: !!def.keep, again: !!o.again, fadeIn: skip > 0 ? 0.015 : 0 });
+      if (def.dip && onImpact && p.gain > 0.5) onImpact(def.dip, at);
+      return { clip, gain, pan, dist: p.dist, at, len: v.end - at, voice: v };
     },
     // The beat of the drop: a soft, low knock under his feet.
     beat(accent) {
@@ -192,7 +157,6 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
     // Fades out everything sounding on the field or about to. With `ahead`,
     // only what has yet to start. With `spare`, a whistle just blown finishes.
     hush(fade = 0.08, ahead = false, spare = false) {
-      for (const w of waiting) if (!w.clear) w.off = true;
       const now = ctx.currentTime;
       sweep(now);
       live = live.filter((v) => {
@@ -203,7 +167,6 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
     },
     // Fades out what a replay was sounding.
     hushReplay(fade = 0.15) {
-      for (const w of waiting) if (w.again) w.off = true;
       sweep(ctx.currentTime);
       live = live.filter((v) => {
         if (!v.again) return true;

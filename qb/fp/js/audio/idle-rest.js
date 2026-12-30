@@ -2,26 +2,29 @@
 // timers of its own, so it works whether or not frames are drawn.
 //
 // Under `lean` the crowd behind the pause menu fades out and the context
-// sleeps; a cue wakes it for as long as the cue lasts. In a menu the same
-// happens after a while without input, and the next press brings the crowd
-// back. Always, a context with nothing audible sleeps.
+// sleeps; a cue wakes it for a few seconds, so that moving through the menu
+// doesn't wake it at every step. In a menu, or on a replay held still, the
+// same happens after a while without input, and the next press brings the
+// crowd back. Always, a context with nothing audible sleeps.
 
 export const PAUSE_FADE = 1.8; // seconds
-export const MENU_IDLE = 12; // seconds without input
+export const MENU_IDLE = 30; // seconds without input
 export const MENU_FADE = 2;
 const BACK = 0.15; // seconds to bring the crowd back for play
 const BACK_MENU = 1;
 const SILENT = 3; // seconds of true silence before sleeping
 const LINGER = 0.6; // seconds awake after the last cue
+export const PAUSE_LINGER = 3; // the same in pause
 const LOOK = 500; // ms between looks while waiting to sleep
 
-const IDLE = new Set(["pause", "menu", "end"]);
+const IDLE = new Set(["pause", "menu", "end", "replayHeld"]);
+// Time alone in a running replay counts toward the rest once it is held.
+const REPLAYING = new Set(["replay", "replaySlow"]);
 
 // ctx, mixer: the context and its mixer (mixer.calm, mixer.cueEnds).
 // lean(): whether the crowd may be faded. able(): sound is on and the tab seen.
 // silent(): nothing in the background can be heard. busy(): a sound is playing.
-// onRest(on): told when the context sleeps and wakes.
-export function createRest({ ctx, mixer, lean = () => false, able = () => true, silent = () => false, busy = () => false, onRest = () => {}, log = () => {}, now = () => performance.now() }) {
+export function createRest({ ctx, mixer, lean = () => false, able = () => true, silent = () => false, busy = () => false, log = () => {}, now = () => performance.now() }) {
   let scene = "play";
   let calm = false; // the crowd is faded or fading
   let calmAt = 0; // context time the fade ends
@@ -33,7 +36,8 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
   let quietAt = 0; // ms since when it has been silent
   let holdUntil = 0; // context time before which it stays awake
 
-  const menu = () => scene === "menu" || scene === "end";
+  const menu = () => scene !== "pause" && IDLE.has(scene);
+  const linger = () => (scene === "pause" ? PAUSE_LINGER : LINGER);
   const clear = () => {
     clearTimeout(timer);
     timer = 0;
@@ -59,7 +63,6 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
     if (asleep) return;
     asleep = true;
     clear();
-    onRest(true);
     log("rest", { scene });
     falling = Promise.resolve(ctx.suspend()).catch(() => {}).then(() => (falling = null));
   }
@@ -73,7 +76,6 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
     const go = () => Promise.resolve(ctx.resume()).catch(() => {});
     const p = (waking = (falling ? falling.then(go) : go()).then(() => {
       if (waking === p) waking = null;
-      if (!asleep) onRest(false);
       if (IDLE.has(scene)) later(LOOK);
     }));
     log("wake", { scene });
@@ -97,7 +99,7 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
     const mute = !calm && silent();
     if (!mute) quietAt = ms;
     if (hushed || (mute && ms - quietAt >= SILENT * 1000)) {
-      if (t >= Math.max(holdUntil, mixer.cueEnds + LINGER) && !busy()) return sleep();
+      if (t >= Math.max(holdUntil, mixer.cueEnds + linger()) && !busy()) return sleep();
     }
     later(LOOK);
   }
@@ -117,7 +119,8 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
       if (next === scene) return;
       const was = scene;
       scene = next;
-      inputAt = quietAt = now();
+      quietAt = now();
+      if (!(REPLAYING.has(was) && (next === "replayHeld" || REPLAYING.has(next)))) inputAt = quietAt;
       if (!IDLE.has(next)) {
         clear();
         restore(BACK);
@@ -134,7 +137,8 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
     },
     // A cue is about to sound. Resolves when the context runs.
     cue() {
-      inputAt = now();
+      // (A running replay may cue by itself.)
+      if (!REPLAYING.has(scene)) inputAt = now();
       if (menu()) restore(BACK_MENU);
       holdUntil = Math.max(holdUntil, ctx.currentTime + LINGER);
       return wake();
@@ -148,7 +152,7 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
     },
     // The player pressed something, or (`soft`) only moved the pointer.
     input(soft = false) {
-      if (!menu()) return;
+      if (!menu() && !REPLAYING.has(scene)) return;
       if (soft && calm) return;
       inputAt = now();
       if (calm) {
@@ -172,8 +176,7 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
       asleep = false;
       waking = null;
       restore(BACK);
-      onRest(false);
-      inputAt = quietAt = now();
+        inputAt = quietAt = now();
     },
     resume() {
       inputAt = quietAt = now();
