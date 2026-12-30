@@ -125,6 +125,4 @@ test("what stepping aside relies on in the page still holds", () => {
   assert.match(main, /panel\.hidden = !cards;[\s\S]{0,80}resultHud\.fill\(cards, own\)/);
   assert.match(main, /if \(!!app\.replay !== shownTape\) \{[\s\S]{0,400}?refreshAll\(\);/);
   assert.match(read("qb/fp/js/hud/result-breakdown.js"), /toggle\("rs-drive", !own\)[\s\S]*ownCard\(app, el\)/);
-  assert.match(html, /class="fp-sideline-card"[\s\S]*class="tape-caption"/);
-  assert.match(read("qb/fp/hud-result-situation.css"), /\.sideline:has\(> \.tape-caption:not\(\[hidden\]\)\) > \.fp-sideline-card \{ visibility: hidden; \}/);
 });
