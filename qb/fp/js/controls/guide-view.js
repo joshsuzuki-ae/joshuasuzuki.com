@@ -2,7 +2,7 @@
 // it points at. Only the Skip button takes the pointer.
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon as hudIcon, ICON_NAMES } from "../hud/kit.js";
-import { placeCard, stripRooms, isShort } from "./guide-place.js";
+import { placeCard, stripRooms, rowSpot, isShort } from "./guide-place.js";
 
 let svgNs = null;
 function svg(tag, attrs, ...kids) {
@@ -209,6 +209,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     card.dataset.step = c.id;
     card.dataset.tone = c.tone || (c.grade ? c.grade.tone : "");
     card.classList.toggle("fpg-live", !!c.live);
+    card.classList.toggle("fpg-brief", !!c.brief);
     card.classList.toggle("fpg-graded", isCard && !!c.grade);
     head.hidden = !isCard;
     card.classList.toggle("fpg-tip", !!c.tip);
@@ -369,6 +370,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     const H = all.height;
     if (shared && fresh) shared.invalidate();
     let rects = measure(all);
+    if (copy.brief) return layBrief(all, z, rects, fresh);
     if (scene === "live" && !pinned && floats() && rects.some((r) => r.name === "choice-panel")) {
       // The choice takes its own place before the cue sits beside it.
       card.hidden = true;
@@ -382,7 +384,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     const radioUp = rects.some((r) => r.name === "radio");
     // The call being taught keeps its place on an upright phone; elsewhere
     // the floating pieces make way.
-    const giveWay = floats() && yields && (scene !== "pre" || (short ? partNow === "line" || partNow === "huddle" : W > H && W >= 1000 * z));
+    const giveWay = floats() && yields && (scene !== "pre" || (short ? partNow === "huddle" || (partNow === "line" && (copy.tip || !radioUp)) : W > H && W >= 1000 * z));
     const hard = giveWay ? rects.filter((r) => !FLOATS[r.name]) : rects;
     const soft = [];
     // After the play the receivers left over from it don't move the card.
@@ -403,7 +405,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     // The live HUD keeps 10px from the card, so the card asks no more.
     const gap = choice ? Math.ceil(14 * z) : Math.round((short ? 8 : floats() ? 10 : 12) * z); // the choice keeps 12px from the card
     const sized = () => (size = { w: card.offsetWidth * z, h: card.offsetHeight * z });
-    const align = copy.grade ? "right" : "";
+    const align = copy.grade || copy.id === "soon" ? "right" : "";
 
     const solve = () => {
       sized();
@@ -517,6 +519,27 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     aim(all);
   }
 
+  // One line in the score's row while the caption has the strip under it.
+  function layBrief(all, z, rects, fresh) {
+    const { inset } = marginsOf(all, z, rects);
+    const was = card.hidden;
+    card.hidden = false;
+    unfit();
+    size = { w: card.offsetWidth * z, h: card.offsetHeight * z };
+    const spot = rowSpot({ w: all.width, cw: size.w, ch: size.h, hard: rects, inset, gap: Math.round(10 * z) });
+    ring.hidden = true;
+    ringOn = null;
+    anchor = null;
+    if (!spot) {
+      card.hidden = true;
+      placed = null;
+      if (!was) tell();
+      return;
+    }
+    placed = { ...spot, w: size.w, h: size.h };
+    if (put(spot.left, spot.top, z) || fresh || was) tell();
+  }
+
   function aim(all) {
     const point = copy.point || (copy.act && copy.act.point);
     const t = point ? targetOf(point) : null;
@@ -577,6 +600,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
           wait: !!p && p.classList.contains("wait"),
           bar: up,
           breakdown: up ? labelOf(first(bar, "[data-breakdown-btn]")) : "",
+          radio: shownEl(q(FLOATS.radio)),
           grade: num ? { name: textOf(g.querySelector("small")), text: num, word: textOf(g.querySelector("span")), why: textOf(first(bar, ".rs-reason")) } : null,
         };
         hud.wide = hud.labels.card && play.classList.contains("wide");

@@ -2,7 +2,7 @@
 // few words at a time. An input is { keys } (keycaps; "left" and "right" are
 // drawn arrows), { gesture, label } or { button } (a button on screen).
 
-import { gradeHeadline, gradeName, gradeShown, gradeLesson, GRADE_SCALE } from "./guide-grade.js";
+import { gradeHeadline, gradeName, gradeShown, gradeLesson, GRADE_SCALE, DAY_LESSON } from "./guide-grade.js";
 
 const keys = (...k) => ({ keys: k });
 const gesture = (g, label) => ({ gesture: g, label });
@@ -33,12 +33,15 @@ function how(o) {
 function go(o, c, fallback, text, point = "primary", more = "") {
   const label = (o.labels && o.labels.primary) || fallback;
   if (c.touch) return { lead: "Tap", input: button(label), text: more, point };
-  return { input: keys("Space"), text, point };
+  return { input: keys("Space"), text: text || label, point };
 }
+
+// The button that leaves a result.
+const nextLabel = (o) => (o.labels && o.labels.primary) || (o.over ? (o.situation ? "Final whistle" : "See your day") : "Next Snap");
 
 function snapAct(o, c, pre) {
   if (pre === "walk") return { input: null, text: "Heading to the line…" };
-  if (pre === "huddle") return go(o, c, "To the line", "Go to the line");
+  if (pre === "huddle") return go(o, c, "To the line", "");
   // The button's name can trail the game by a moment.
   const waits = !!(o.labels && o.labels.wait);
   if (o.queued) return { input: null, text: "Snapping once the play is ready" };
@@ -94,7 +97,7 @@ function cardCopy(v, o, c) {
         icon: "radio",
         title: "Your coach calls the play",
         text: o.labels && o.labels.card === false ? "Ignore the jargon. The play card shows where your receivers run." : "Ignore the jargon. The diagram shows where your receivers run.",
-        act: go(o, c, "To the line", "Go to the line"),
+        act: go(o, c, "To the line", ""),
       };
     case "look": {
       const aside = o.upright ? "Turn your phone sideways to see the whole field." : null;
@@ -147,18 +150,34 @@ function cardCopy(v, o, c) {
         const more = l.breakdown || "Breakdown";
         act = c.touch ? { lead: "Tap", input: button(more), text: "", point: "breakdown" } : { input: keys("B"), text: more, point: "breakdown" };
       } else {
-        const next = l.primary || (o.over ? (o.situation ? "Final whistle" : "See your day") : "Next Snap");
-        act = go(o, c, next, next, "next");
+        act = go(o, c, nextLabel(o), "", "next");
       }
       const name = (bar && bar.word) || g.name || gradeName(g.value);
       const grade = { ...g, name, shown: (bar && bar.text) || g.shown || gradeShown(g.value), scale: GRADE_SCALE.map((t) => ({ ...t, name: t.tone === g.tone ? name : t.name, on: t.tone === g.tone })) };
       // The bar gives this play's reason; the card says how the scale works.
-      const text = bar && bar.why ? gradeLesson(g, bar.why) : g.line;
+      const said = bar && bar.why ? gradeLesson(g, bar.why) : g.line;
+      const text = o.daily ? `${said} ${DAY_LESSON}` : said;
       return { icon: "grade", eyebrow: (bar && bar.name) || LABEL.grade, title: gradeHeadline(g.value, name), text, grade, act };
     }
     default:
       return null;
   }
+}
+
+// A tip's huddle action takes the button's own name, as the lessons' does.
+export function namedAct(c, o) {
+  const a = c && c.act;
+  if (!a || o.phase !== "huddle" || a.text !== "Go to the line" || !a.input || !a.input.keys) return c;
+  return { ...c, act: { ...a, text: (o.labels && o.labels.primary) || "To the line" } };
+}
+
+function soonCopy(o, c) {
+  const l = o.labels || {};
+  const title = o.over ? "Tutorial starts in your next game" : "Tutorial starts on your next snap";
+  if (o.sitHold || (l.bar && !l.primary)) return { tone: "info", icon: "info", title };
+  const next = nextLabel(o);
+  const text = o.over ? `${next} finishes this one.` : `${c.touch ? "Tap" : "Press"} ${next} to begin.`;
+  return { tone: "info", icon: "info", input: c.touch ? null : keys("Space"), title, text, point: "next" };
 }
 
 // Everything the card shows for one step, or null.
@@ -172,7 +191,12 @@ export function copyFor(v, o) {
     return l && { ...base, ...l, live: true };
   }
   if (v.mode === "note") {
+    if (v.brief) {
+      const l = liveCopy(v, o, c);
+      return l && { ...base, ...l, tone: "info", point: null, brief: true };
+    }
     if (v.id === "done") return { ...base, tone: "ok", icon: "check", title: "You're ready", text: "Replay the tutorial anytime from the menu." };
+    if (v.id === "soon") return { ...base, ...soonCopy(o, c) };
     if (v.id === "sideways") return { ...base, tone: "info", icon: "rotate", title: "Turn sideways for the full field" };
     return { ...base, tone: "info", icon: "info", title: v.what === "sooner" ? "Throw sooner next time" : "Try a pass next play" };
   }
@@ -185,5 +209,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }

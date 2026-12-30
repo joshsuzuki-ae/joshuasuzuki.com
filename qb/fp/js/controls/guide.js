@@ -1,8 +1,8 @@
 // The first-time guide: a few lessons over the first snaps, each taught by
 // doing. It watches play and never touches it.
-import { createSteps, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS } from "./guide-steps.js";
+import { createSteps, createBackGuard, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS } from "./guide-steps.js";
 import { createReader } from "./guide-read.js";
-import { copyFor, copyKey } from "./guide-copy.js";
+import { copyFor, copyKey, namedAct } from "./guide-copy.js";
 import { createGuideView, addIcons } from "./guide-view.js";
 import { createTips } from "./guide-tips.js";
 import { ICONS as TIP_ICONS } from "./guide-kit.js";
@@ -18,6 +18,8 @@ function storageOf() {
 function sound(cue) {
   if (typeof CustomEvent === "function") window.dispatchEvent(new CustomEvent("fp-audio-cue", { detail: { cue } }));
 }
+
+const HUSHED = Object.freeze({ id: "wait", mode: "note" }); // keeps tips back while a lesson waits
 
 const typing = (el) => !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type !== "range"));
 
@@ -47,6 +49,8 @@ export function createGuide(ctx) {
   const tips = createTips({ ctx, storage, fresh: gate.fresh, only: asked === "0" || asked === "off" ? "" : asked, allowed: gate.on && progress.status !== "skipped" && !(progress.status === "new" && progress.returning) });
   const tipsOn = () => tips.on && asked !== "0" && asked !== "off" && (steps.owns || !!asked) && !ctx.bench;
   let tipUp = false;
+  const back = createBackGuard();
+  const isHeld = () => !!(ctx.held && ctx.held());
   if (win && win.MutationObserver && ctx.overlay && !ctx.bench) {
     new win.MutationObserver(() => seatReplay(ctx.overlay)).observe(ctx.overlay, { childList: true, subtree: true });
   }
@@ -97,6 +101,7 @@ export function createGuide(ctx) {
     win.addEventListener("keydown", (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || typing(ev.target)) return;
       if (ev.code === "Backspace" || ev.key === "Backspace") {
+        if (!back.press(isHeld())) return;
         if (!ev.repeat && (steps.running || tipUp) && ctx.app.state && !(ctx.held && ctx.held())) {
           ev.preventDefault();
           wave();
@@ -142,7 +147,7 @@ export function createGuide(ctx) {
 
   function showTip(tip, o, dt) {
     const targets = ctx.app.visibleTargets;
-    const c = tip.copy;
+    const c = namedAct(tip.copy, o);
     const k = `${tip.id}|${JSON.stringify(c)}|${wordKey(o)}|${o.key}`;
     tipUp = true;
     if (k !== drawn) {
@@ -160,6 +165,7 @@ export function createGuide(ctx) {
 
   function tick(dt) {
     if (broken) return;
+    back.tick(isHeld(), dt);
     const more = tipsOn();
     if (!more) {
       if (steps.idle) return;
@@ -174,7 +180,7 @@ export function createGuide(ctx) {
       ui.reset();
     }
     const v = steps.tick(o, dt);
-    const tip = more ? tips.tick(o, dt, v, steps.running) : null;
+    const tip = more ? tips.tick(o, dt, v || (steps.hushed ? HUSHED : null), steps.running) : null;
     if (tip) showTip(tip, o, dt);
     else if (!v) hide();
     else {

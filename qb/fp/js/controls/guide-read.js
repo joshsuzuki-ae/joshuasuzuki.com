@@ -1,6 +1,7 @@
 // What the guide sees of the game, as plain values. It only reads.
 import { pocketMoves } from "../pocket.js";
 import { explainGrade } from "./guide-grade.js";
+import { isShort } from "./guide-place.js";
 
 const GOAL = 100;
 
@@ -101,6 +102,7 @@ export function createReader(ctx) {
       o.busy = !!(app.drawer || app.menu || wide);
 
       o.situation = sit;
+      o.daily = !sit && g.mode === "daily";
       o.over = !!(g.over || (sit && g.sitGame && g.sitGame.over));
       o.last = !sit && Number.isFinite(g.total) && g.index >= g.total - 1;
       o.clock = Number.isFinite(s.playClock) ? s.playClock : 20;
@@ -144,6 +146,8 @@ export function createReader(ctx) {
       o.labels = labels;
       // Whether the result bar is on screen; null where nothing says.
       o.barUp = labels && typeof labels.bar === "boolean" ? labels.bar : null;
+      // The radio caption holds the top strip of a short screen.
+      o.captionUp = !!(labels && labels.radio) && isShort(w, h);
       o.reads = s.reads ? s.reads.length : 0;
       return o;
     },

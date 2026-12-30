@@ -167,3 +167,185 @@ test("the tightest card keeps its advice, and tips keep their extensions", () =>
   const view = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "controls", "guide-view.js"), "utf8");
   for (const k of ["i.pad", "point.sel", "point.text", "c.meter", "c.tip", '"Got it"', "export const addIcons", '"up"', '"down"']) assert.ok(view.includes(k), k);
 });
+
+// A small stand-in game for the steps.
+function game(S, opts = {}) {
+  const saved = [];
+  const g = S.createSteps({ save: (p) => saved.push(JSON.parse(JSON.stringify(p))), ...opts });
+  let o = { key: 0, phase: "" };
+  const r = {
+    g,
+    saved,
+    get o() {
+      return o;
+    },
+    set(more = {}, sec = 0.1) {
+      o = { ...o, ...more };
+      let v = g.tick(o, 0);
+      for (let t = 0; t < sec - 1e-9; t += 0.1) v = g.tick(o, 0.1);
+      return v;
+    },
+    line(more = {}) {
+      o = { key: o.key + 1, phase: "line", stage: "line", held: false, play: PASS, playSig: "x", canMoveEver: true, ...DESK, yaw: 0, t: 0, holding: true, ...more };
+      return r.set();
+    },
+    go() {
+      return r.set({ phase: "live", t: 1.4, canPass: true });
+    },
+    end(more = {}, sec = 1.5, type = "bullet") {
+      r.set({ thrown: type, holding: false, canPass: false });
+      return r.set({ phase: "post", grade: { id: "any-plus", value: 0.5 }, result: "complete", ...more }, sec);
+    },
+  };
+  return r;
+}
+const reload = (S, p) => S.loadProgress({ getItem: () => JSON.stringify(p) });
+
+test("a tutorial asked for mid-play says so on the result", async () => {
+  const [S, { copyFor }] = await Promise.all([ctl("guide-steps.js"), ctl("guide-copy.js")]);
+  const r = game(S, { progress: { ...S.blankProgress(), status: "skipped" } });
+  r.line();
+  r.go();
+  r.g.replay(r.o);
+  assert.equal(r.set(), null);
+  assert.equal(r.set({ phase: "after" }), null);
+  const v = r.set({ phase: "post" }, 6);
+  assert.deepEqual([v.id, v.mode], ["soon", "note"]);
+  assert.equal(r.set({ breakdown: true }), null);
+  const labels = { primary: "Next Snap", bar: true };
+  const d = copyFor(v, { ...DESK, labels });
+  assert.match(d.title, /next snap/);
+  assert.match(d.text, /Next Snap/);
+  assert.equal(d.point, "next");
+  assert.ok(!JSON.stringify(copyFor(v, { ...TOUCH, labels })).includes('"keys"'));
+  assert.match(copyFor(v, { ...DESK, over: true, labels: { primary: "See your day", bar: true } }).title, /next game/);
+  assert.ok(!copyFor(v, { ...DESK, sitHold: true, labels: { primary: "", bar: true } }).point);
+  assert.equal(r.line().id, "look");
+});
+
+test("a tutorial asked for late carries on into the next game", async () => {
+  const S = await ctl("guide-steps.js");
+  const r = game(S);
+  r.line({ last: true });
+  r.g.replay(r.o);
+  r.set();
+  r.go();
+  assert.equal(r.end({ over: true }).id, "grade");
+  r.set({ held: true });
+  assert.equal(r.g.status, "active");
+  const kept = reload(S, r.saved.at(-1));
+  assert.equal(kept.asked, true);
+  r.set({ key: 0, phase: "", held: false });
+  assert.equal(r.line().id, "lob");
+  const again = game(S, { progress: kept });
+  assert.equal(again.line().id, "lob");
+  again.go();
+  again.end({}, 1.5, "lob");
+  assert.equal(again.line().id, "move");
+  again.go();
+  again.set({ moved: "climb" });
+  assert.equal(again.end().id, "done");
+
+  // The natural flow still ends with the game.
+  const n = game(S);
+  n.line({ last: true });
+  n.go();
+  n.end({ over: true });
+  assert.equal(n.g.status, "done");
+});
+
+test("a quick pause keeps the last snap's grade card, and a reload keeps the status", async () => {
+  const S = await ctl("guide-steps.js");
+  for (const asked of [false, true]) {
+    const r = game(S);
+    r.line({ last: true });
+    if (asked) {
+      r.g.replay(r.o);
+      r.set();
+    }
+    r.go();
+    assert.equal(r.end({ over: true }, 0.3).id, "grade");
+    assert.equal(r.set({ held: true }), null);
+    assert.equal(r.set({ held: false }, 2).id, "grade");
+    assert.equal(r.g.status, asked ? "active" : "done");
+  }
+  const progress = { ...S.blankProgress(), status: "active", learned: ["call"] };
+  const g = S.createSteps({ progress, returning: true });
+  assert.deepEqual([g.status, g.running, g.idle], ["active", true, false]);
+  assert.equal(S.createSteps({ progress: { ...progress }, enabled: false }).status, "new");
+  assert.equal(g.skip(), true);
+});
+
+test("Backspace just after a menu closes is let go", async () => {
+  const { createBackGuard } = await ctl("guide-steps.js");
+  const b = createBackGuard();
+  assert.equal(b.press(false), true);
+  b.tick(true, 0.1);
+  assert.equal(b.press(true), false);
+  for (let i = 0; i < 4; i++) {
+    b.tick(false, 0.7);
+    assert.equal(b.press(false), false, "each press extends the wait");
+  }
+  b.tick(false, 1.1);
+  assert.equal(b.press(false), true);
+});
+
+test("in a Daily the grade card ties snap grades to the day's", async () => {
+  const [G, GR, { copyFor, copyKey }, { createReader }] = await Promise.all([ctl("guide-grade.js"), load("js/sim/grading.js"), ctl("guide-copy.js"), ctl("guide-read.js")]);
+  assert.equal(GR.dayGrade([2, 2, 2]), 100);
+  assert.ok(GR.dayGrade([1, -0.5]) < GR.dayGrade([1, 1]));
+  assert.match(G.DAY_LESSON, /out of 100/);
+  const grade = G.explainGrade({ play: -1, ceiling: 0.5, checks: { decision: "worse", verdict: "late" }, why: "Late." }, { kind: "complete" });
+  const v = { id: "grade", mode: "card", grade };
+  const labels = { primary: "See your day", bar: true, grade: { name: "Decision grade", text: "-1.0", word: "Danger play", why: "Late to Y." } };
+  const c = copyFor(v, { ...DESK, daily: true, over: true, labels });
+  assert.ok(c.text.includes(G.DAY_LESSON));
+  assert.ok(`${c.title} ${c.text} ${c.act.text}`.split(/\s+/).length <= 26, c.text);
+  assert.ok(!copyFor(v, { ...DESK, situation: true, labels }).text.includes(G.DAY_LESSON));
+  assert.notEqual(copyKey(v, { ...DESK, daily: true }), copyKey(v, DESK));
+  const read = (mode) => createReader({ app: { state: { phase: "presnap" }, game: { mode } }, view: {} }).read();
+  assert.deepEqual([read("daily").daily, read("situation").daily], [true, false]);
+});
+
+test("desktop huddle and last-snap actions use the button's label", async () => {
+  const { copyFor, namedAct } = await ctl("guide-copy.js");
+  const labels = { primary: "Break huddle", card: true };
+  for (const v of [{ id: "call", mode: "card" }, { id: "lob", mode: "card", pre: "huddle" }]) {
+    assert.equal(copyFor(v, { ...DESK, labels }).act.text, "Break huddle");
+    assert.equal(copyFor(v, DESK).act.text, "To the line");
+  }
+  const v = { id: "grade", mode: "card", grade: { id: "x", value: 0, tone: "even", line: "Fine." } };
+  assert.equal(copyFor(v, { ...DESK, over: true, labels: { primary: "Day's result", bar: true } }).act.text, "Day's result");
+  const tip = { mode: "card", act: { input: { keys: ["Space"] }, text: "Go to the line", point: "primary" } };
+  assert.equal(namedAct(tip, { phase: "huddle", labels }).act.text, "Break huddle");
+  assert.equal(namedAct(tip, { phase: "line", labels }), tip);
+});
+
+test("on a phone held sideways a lesson waits for the radio caption", async () => {
+  const [S, { createReader }] = await Promise.all([ctl("guide-steps.js"), ctl("guide-read.js")]);
+  const reader = createReader({ app: { state: { phase: "presnap" }, game: { mode: "situation" } }, view: {} });
+  assert.equal(reader.read({ w: 844, h: 390, labels: { radio: true } }).captionUp, true);
+  assert.equal(reader.read({ w: 1440, h: 900, labels: { radio: true } }).captionUp, false);
+  assert.equal(reader.read({ w: 390, h: 844, labels: { radio: true } }).captionUp, false);
+  const r = game(S);
+  assert.equal(r.line({ captionUp: true, clock: 25 }), null);
+  assert.equal(r.set({}, 6), null);
+  assert.equal(r.g.hushed, true);
+  assert.equal(r.set({ captionUp: false }).id, "look", "the wait costs the lesson no time");
+  assert.equal(r.g.hushed, false);
+  assert.ok(r.set({ captionUp: true }, S.TUNING.caption + 1), "a caption that stays doesn't hold it for good");
+
+  // While the coach talks, the control alone between the score and the clock.
+  const [{ copyFor }, { rowSpot }] = await Promise.all([ctl("guide-copy.js"), ctl("guide-place.js")]);
+  const t = game(S);
+  const v = t.line({ captionUp: true, stage: "call", urgent: true });
+  assert.deepEqual([v.id, v.cue, v.brief], ["throw", "throw", true]);
+  const c = copyFor(v, TOUCH);
+  assert.ok(c.brief && !c.live && !c.point);
+  assert.equal(t.set({ captionUp: false, stage: "line" }).mode, "card");
+  const inset = { left: 47, right: 47, top: 12, bottom: 21 };
+  const hard = [R(47, 18, 365, 50), R(677, 12, 797, 56), R(297, 66, 651, 181), R(47, 130, 287, 305)];
+  const at = rowSpot({ w: 844, cw: 240, ch: 34, hard, inset, gap: 10 });
+  assert.ok(at.left >= 375 && at.left + 240 <= 667 && at.top + 34 <= 56);
+  assert.equal(rowSpot({ w: 844, cw: 320, ch: 34, hard, inset, gap: 10 }), null);
+});

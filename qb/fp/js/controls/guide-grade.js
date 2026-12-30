@@ -44,6 +44,10 @@ export function gradeLesson(g, said = "") {
   return "It scores your decision on each play.";
 }
 
+// In a Daily the snaps' grades make one grade for the day (dayGrade in
+// js/sim/grading.js: 0 to 100, from their average).
+export const DAY_LESSON = "Snaps combine into your day's grade out of 100.";
+
 const CLOCK_FAULT = /^(Tackled in bounds|In bounds) (short of the goal|burns clock)|protecting a lead|^Threw it away (on 4th down|when victory formation|on the last play)|^Delay of game triggered|Taking the sack (with no timeouts left no time|ran the clock out)/;
 
 function factsOf(g, result) {

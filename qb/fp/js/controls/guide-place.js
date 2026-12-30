@@ -81,6 +81,25 @@ export function stripRooms({ w, h, hard = [], near = null, scene = "pre", inset,
   return out;
 }
 
+// Where a one-line cue fits in the score's own row, over the radio caption
+// under it. Null when it doesn't.
+export function rowSpot({ w, cw, ch, hard = [], inset, gap = 8 }) {
+  const row = hard.filter((r) => r.top < inset.top + ch).sort((p, q) => p.left - q.left);
+  let x = inset.left;
+  let span = null;
+  for (const r of [...row, { left: w - inset.right + gap }]) {
+    const end = r.left - gap;
+    if (end - x > (span ? span[1] - span[0] : 0)) span = [x, end];
+    x = Math.max(x, r.right + gap);
+  }
+  if (!span || span[1] - span[0] < cw) return null;
+  const left = Math.round((span[0] + span[1] - cw) / 2);
+  const foot = row.reduce((m, r) => Math.max(m, r.bottom), inset.top + ch);
+  const top = Math.max(inset.top, Math.min(inset.top + (foot - inset.top - ch) / 2, foot - ch));
+  const box = { left, top, right: left + cw, bottom: top + ch };
+  return hard.some((r) => area(box, grow(r, gap - 1)) > 0) ? null : { left, top };
+}
+
 // scene: "pre" | "live" | "post". hard: HUD rects. soft: receivers.
 // near: the result bar. keep: the anchor held so far. inset: the HUD's own
 // margins. Returns { left, top, anchor: { x, y, ax, up }, clear }.
