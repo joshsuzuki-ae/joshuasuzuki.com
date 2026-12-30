@@ -123,6 +123,7 @@ function decisionNotes(c, notes, reason, covers) {
       // (Charged for running in a clean pocket: no word of pressure beside it.)
       if (c.feet.fault === "hard" && /^Hot throw against pressure/.test(n)) continue;
       n = n.replace(/^You ran toward the defense from a clean pocket\. /, "");
+      if (/Cut the drop/.test(said)) n = n.replace(/^You broke off your drop early\. /, "");
       if (/^Escaped pressure, then was run down/.test(why)) n = n.replace(/^He ran you down outside the pocket\. /, "");
       if ((m = /^You covered \d+ yards wandering in the pocket\. (.*)$/.exec(n)) && /Wandered/.test(said)) n = m[1];
       if (/^You gave ground in the pocket\. /.test(n) && /Drifted/.test(said)) n = n.replace(/^You gave ground in the pocket\. /, "");
@@ -165,7 +166,8 @@ const FEET_WAY = { flow: "On the run", across: "Across body", back: "Retreating"
 function feetStats(c) {
   const k = c.feet;
   const out = [];
-  if (k.inside && num(k.leftAt)) out.push({ ...stat("Escaped", sec(k.leftAt, 2)), hint: "When you moved away from the rush in the pocket" });
+  if (k.fault === "short" && num(k.cutAt)) out.push({ ...stat("Broke off", sec(k.cutAt, 2), "warn"), hint: "When you broke off your drop, short of its depth" });
+  else if (k.inside && num(k.leftAt)) out.push({ ...stat("Escaped", sec(k.leftAt, 2)), hint: "When you moved away from the rush in the pocket" });
   else if (k.off && num(k.leftAt)) out.push({ ...stat("Took off", sec(k.leftAt, 2), k.fault === "left" ? "warn" : ""), hint: k.pressed ? "When you took off, with the rush coming" : "When you took off from a clean pocket" });
   if (c.throw && k.gait === "run" && FEET_WAY[k.way]) out.push({ ...stat("Your feet", FEET_WAY[k.way], !k.boot && (k.way !== "flow" || k.fault === "hard") ? "warn" : ""), hint: "Throwing on the run costs accuracy, more so across your body or retreating" });
   return out;
@@ -219,7 +221,7 @@ function protectionSection(c, notes) {
   const sack = c.kind === "sack";
   const by = manOf(s, c.r.by);
   const twist = sack && !!(s.stunt && !s.stunt.passed) && (!by || !!(by.rush && by.rush.loop));
-  const own = sack && !!(c.feet && (c.feet.fault === "into" || c.feet.fault === "left"));
+  const own = sack && !!(c.feet && (c.feet.fault === "into" || c.feet.fault === "left" || c.feet.fault === "short"));
   const verdict = free.length ? { text: `${free.length} free`, tone: "bad" } : twist ? { text: "Twist got home", tone: "warn" } : own ? null : sack ? { text: "Beaten", tone: "warn" } : { text: "Held", tone: "good" };
   const stats = [stat("Rushers", rv.rushers), stat("Mike", jersey(s, rv.mikeId) || "–"), stat("Slide", slideWord(rv.slide)), stat("Call", rv.changed ? "Yours" : "Center's")];
   const out = [];
@@ -364,8 +366,8 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
     home.notes.splice(code, 1);
   }
   let d = decisionOf(c);
-  // (Marked down for leaving a clean pocket: no praise heads that.)
-  if (d && d[1] === "good" && c.feet && c.feet.fault === "left" && c.play < 0) d = null;
+  // (Marked down for leaving a clean pocket or holding it: no praise heads that.)
+  if (d && d[1] === "good" && c.feet && (c.feet.fault === "left" || (c.feet.fault === "held" && c.moving)) && c.play < 0) d = null;
   const stats = [];
   const answer = answerOf(c);
   const reads = readsSection(c);

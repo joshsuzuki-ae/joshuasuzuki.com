@@ -270,9 +270,10 @@ function reword(line, c, st) {
   if ((m = /^The answer key studied no throw to (\S+): the expected play$/.exec(t))) return `No study of a throw to ${m[1]}`;
 
   // Holding the ball.
-  if ((m = /^Held it: (\S+) was the (answer|best of what was left) at ([\d.]+) s$/.exec(t))) return (st.held = true), `Held too long: ${m[1]} was ${m[2] === "answer" ? "the answer" : "best left"} at ${sec(Number(m[3]))}`;
+  if ((m = /^Held it: (\S+) was the (answer|best of what was left) at ([\d.]+) s$/.exec(t))) return (st.held = true), `${c.feet && c.feet.early ? "Took off and kept it too long" : "Held too long"}: ${m[1]} was ${m[2] === "answer" ? "the answer" : "best left"} at ${sec(Number(m[3]))}`;
   if (t === "Held it past the last beat") return "Held past the last beat";
-  if (t === "And the ball came out") return "";
+  // (Where his feet brought the sack on, the fumble doubles what it cost.)
+  if (t === "And the ball came out") return c.feet && ["into", "left", "short"].includes(c.feet.fault) ? ((st.lost = true), "") : "";
   if ((m = /^Backed up (\d+) yards? behind his drop and took a \d+-yard loss$/.exec(t))) return `Backed up ${m[1]} yd behind the drop`;
 
   // Sacks that cost nothing: the qualifier says so.
@@ -294,11 +295,16 @@ function reword(line, c, st) {
   }
 
   // Free scrambling (grading.js FEET_WORDS).
-  if (t === "Threw on the run in a clean pocket") return (st.hard = true), "";
+  if (t === "Threw on the run in a clean pocket") return (st.hard = "Ran in a clean pocket"), "";
+  if (t === "Broke into a run before the rush came") return (st.hard = "Ran before the rush came"), "";
   if (t === "Incomplete on the move: the expected play") return "Sound throw on the move";
-  if (t === "Incomplete on the move") return "";
+  if (t === "Incomplete after escaping the rush: the expected play") return "Escaped the rush and got it out";
+  if (t === "Incomplete off schedule: the expected play") return "Sound throw off schedule";
+  if (/^Incomplete (on the move|off schedule|after escaping the rush)$/.test(t)) return "";
+  if (t === "Ran into the defense from a clean pocket") return "Ran into the rush from a clean pocket";
   if (t === "Escaped the rush in the pocket and got it out: the expected play") return "Escaped the rush and got it out";
   if (t === "Left a clean pocket with the play still on and was sacked") return "Left a clean pocket too soon";
+  if ((m = /^Cut his drop (\d+) yards? short before the sack$/.exec(t))) return `Cut the drop ${m[1]} yd short`;
   if ((m = /^Drifted (\d+) yards? behind his drop before the sack$/.exec(t))) return `Drifted ${m[1]} yd behind the drop`;
   if ((m = /^Wandered (\d+) yards? around the pocket before the sack$/.exec(t))) return `Wandered ${m[1]} yd around the pocket`;
   if (t === "Escaped pressure, then was run down") return "Escaped the rush, then got run down";
@@ -351,7 +357,7 @@ function explain(why, c, st) {
   let limit = "";
   t = t.replace(/, but worth no more than the answer's ([+-]?[\d.]+)\./, (_, v) => ((limit = `Capped at the answer's ${v}`), "."));
   t = t.replace(/, but worth no more than the ([+-]?[\d.]+) the answer was worth as called\./, (_, v) => ((limit = `Capped at ${v} by the busted call`), "."));
-  Object.assign(st, { beat: "", sound: false, worth: false, held: false, escaped: false, extra: [], lift: "", count: 0, hard: false });
+  Object.assign(st, { beat: "", sound: false, worth: false, held: false, escaped: false, extra: [], lift: "", count: 0, hard: false, lost: false });
   const out = [];
   for (const line of sentences(t)) {
     const w = reword(line, c, st);
@@ -365,8 +371,9 @@ function explain(why, c, st) {
     if (i >= 0 && st.worth) out[i] = `${out[i]}, ${st.extra.join(", ")}`;
     else out.push(cap(st.extra.join(", ")));
   }
-  if (st.held && out.length > 1 && st.worth) out[1] = `Then a ${low(out[1])}`;
-  else if (c.feet && c.feet.fault === "left" && out.length > 1 && st.worth) {
+  const own = !!c.feet && (c.feet.fault === "left" || (st.held && c.moving));
+  if (st.held && !own && out.length > 1 && st.worth) out[1] = `Then a ${low(out[1])}`;
+  else if (own && out.length > 1 && st.worth) {
     // The fault leads; a catch that won some of it back follows.
     if (c.kind !== "complete" || c.play < 0) out.splice(1, 1);
     else {
@@ -387,10 +394,11 @@ function explain(why, c, st) {
   // What running in a clean pocket cost rides with the read, so it is never cut.
   if (st.hard) {
     const cost = c.feet && num(c.feet.cost) && c.feet.cost > 0 ? ` (${gradeText(-c.feet.cost)})` : "";
-    const ran = `Ran in a clean pocket${cost}`;
+    const ran = `${st.hard}${cost}`;
     if (out.length) out[0] = `${out[0].replace(/, (?:the rest after the catch|under pressure|into a [\d.]+-yd window)/g, "")}. ${ran}`;
     else out.push(ran);
   }
+  if (st.lost && out.length) out[0] = `${out[0]}, and the ball came out`;
   // The cap is why the grade is what it is, so it rides with the first sentence.
   if (limit && out.length) out[0] = `${out[0]}. ${limit}`;
   else if (limit) out.push(limit);

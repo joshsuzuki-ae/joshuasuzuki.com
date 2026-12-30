@@ -107,8 +107,10 @@ export const FEET_LINES = [
   ["feet-left-saved", (f) => f.thrown && fault(f) === "left" && f.v >= 0, "You left the pocket early, but the completion made up for it."],
   ["feet-dodged", (f) => f.thrown && f.c.feet.inside && !f.none && f.v === 0, "You escaped the rush and got the ball out. That earns a fair 0."],
   ["feet-missed", (f) => f.thrown && f.missed && f.v === 0 && /^Incomplete on the move/.test(f.why), "On the run, only a completed pass earns extra."],
+  ["feet-missed-set", (f) => f.thrown && f.missed && f.v === 0 && /^Incomplete off schedule/.test(f.why), "Outside the pocket, only a completed pass earns extra."],
   ["feet-into", (f) => f.sack && fault(f) === "into" && f.v < 0, "You ran toward the rush. Stay in a clean pocket and throw."],
   ["feet-left-sack", (f) => f.sack && fault(f) === "left" && f.v < 0, "You left the pocket with no pressure on you and got tackled."],
+  ["feet-short", (f) => f.sack && fault(f) === "short" && f.v < 0, "You broke off your drop too soon and got tackled."],
   ["feet-drift", (f) => f.sack && fault(f) === "drift" && f.v < 0, "You drifted too far back and got tackled. Step up or throw."],
   ["feet-circle", (f) => f.sack && fault(f) === "circle" && f.v < 0, "You moved around too much and got tackled. Throw sooner."],
 ];
