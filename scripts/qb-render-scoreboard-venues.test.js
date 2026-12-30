@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { BOARD_LAYOUT, DEPTH_PULL, createScoreboard, scoreboardMaterial, splitCards } from "../qb/gfx/scoreboard/board.js";
 import { dress } from "../qb/gfx/weather/surfaces.js";
 import { weatherFor, TIMES, KINDS } from "../qb/gfx/weather/looks.js";
-import { theme, live, spot } from "./qb-scoreboard/canvas.mjs";
+import { boardTeam, boardContent, paintRibbon } from "../qb/js/gameday/scoreboard.js";
+import { TEAMS } from "../qb/js/render/teams.js";
+import { recorder, theme, live, spot } from "./qb-scoreboard/canvas.mjs";
 
 test("the new renderer's board is small and repaints only on change", () => {
   const { width, height, regions } = BOARD_LAYOUT;
@@ -77,4 +79,63 @@ test("cards move to the board's texture with their shape and facing", () => {
   assert.deepEqual(rest.idx, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   assert.deepEqual(rest.uv, [...C.uv.slice(0, 8), ...C.uv.slice(16)]);
   assert.equal(rest.ex[16], 2);
+});
+
+// Words on a ribbon or strip, in hundredths of its height.
+function ribbon(board, region = "ribbon") {
+  const [, , w, h] = BOARD_LAYOUT.regions[region].box, r = recorder();
+  paintRibbon(r.g, boardContent(spot(board), theme), 0, 0, w, h);
+  return { text: r.text(), said: r.said.map((t) => ({ ...t, size: (t.px / h) * 100 })) };
+}
+const apart = (said) => {
+  const row = [...said].sort((a, b) => a.x - b.x);
+  for (let i = 1; i < row.length; i++) {
+    const a = row[i - 1], b = row[i];
+    assert.ok(a.x + a.w / 2 <= b.x - b.w / 2 + 0.5, `"${a.s}" clear of "${b.s}"`);
+  }
+};
+
+test("every team's name stays legible on ribbons and strips", () => {
+  for (const team of Object.values(TEAMS)) {
+    const teams = [boardTeam(team, { points: 28 }), boardTeam(TEAMS.GB, { points: 31 })];
+    for (const region of ["ribbon", "strip"]) {
+      const { said } = ribbon(live({ teams, clock: "14:59", down: "4TH & GOAL" }), region);
+      apart(said);
+      for (const t of said) assert.ok(t.size >= 56, `${team.abbr} ${region}: "${t.s}" at ${Math.round(t.size)}`);
+    }
+    for (const t of ribbon(live({ teams: teams.map((x) => ({ ...x, points: null })) })).said) assert.ok(t.size >= 56, `unscored "${t.s}"`);
+  }
+  const pair = (a, b) => ribbon(live({ teams: [boardTeam(TEAMS[a], { points: 7 }), boardTeam(TEAMS[b], { points: 3 })] })).text;
+  assert.ok(pair("DAL", "MIA").includes("DALLAS"), "short names in full");
+  const both = pair("DAL", "LAC");
+  assert.ok(both.includes("DAL") && !both.includes("DALLAS"), "both teams in one form");
+});
+
+test("a ribbon's clock and layout hold still through a quarter", () => {
+  for (const region of ["ribbon", "strip"]) {
+    const at = (clock, down = "2ND & 1") => ribbon(live({ clock, down }), region).said;
+    const find = (said, s) => said.find((t) => t.s === s);
+    const a = at("14:59"), b = at("9:59"), c = at("9:59", "4TH & GOAL");
+    assert.equal(find(a, ":").size, find(b, ":").size, region);
+    assert.equal(find(a, "Q4").x, find(b, "Q4").x, region);
+    assert.equal(find(b, ":").x, find(c, ":").x, region);
+    assert.equal(find(at("1:11"), ":").x, find(at("4:48"), ":").x, region);
+  }
+});
+
+test("long headlines take the room they need", () => {
+  for (const news of ["TOUCHDOWN", "TURNOVER ON DOWNS", "EXTRA POINT MISSED", "ONSIDE RECOVERED · OWN 45"]) {
+    for (const [region, least] of [["ribbon", 56], ["strip", 36]]) {
+      const { said, text } = ribbon(live({ news, tone: "bad" }), region);
+      apart(said);
+      assert.ok(text.includes("21") && text.includes("30"));
+      const t = said.find((x) => x.s === news);
+      assert.ok(t.size >= least, `${region}: "${news}" at ${Math.round(t.size)}`);
+    }
+  }
+  assert.ok(ribbon(live({ news: "TOUCHDOWN" })).text.includes("9:55"), "a short headline keeps the clock");
+  for (const region of ["ribbon", "strip"]) {
+    assert.ok(ribbon(live({ down: "" }), region).text.includes("9:55"));
+    assert.ok(ribbon(live({ quarter: "", clock: "" }), region).text.includes("21"));
+  }
 });
