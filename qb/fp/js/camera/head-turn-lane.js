@@ -148,8 +148,10 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     const ahead = a < 0 ? Math.min(0, a + Math.min(2, closing * 0.15)) : a;
     // Where he is headed across, a moment on.
     const soon = l + Math.min(0, rvx * r.side) * 0.2;
-    const core = Math.min(LANE.hold, coreBend(soon, a)) * on;
-    let want = Math.max(core, laneBend(l, ahead, room) * on);
+    // Well clear on the other side, there is nothing to pull him across for.
+    const far = 1 - span(-l, 1.6, 2.8);
+    const core = Math.min(LANE.hold, coreBend(soon, a)) * on * far;
+    let want = Math.max(core, laneBend(l, ahead, room) * on * far);
     const engaged = !!(p.block && p.block.engaged);
     const aimed = s.phase === "air" && !!ti && ti.targetId === p.id;
     let hurry = false;
@@ -178,12 +180,12 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     if (r.gives) {
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.2, LANE.core + 0.15);
       const gone = aimed || p.id === s.carrier || p.down > 0;
-      want = gone ? 0 : Math.max(Math.min(want, r.shift), Math.min(LANE.hold, coreBend(soon, a)) * on) * (1 - clear);
+      want = gone ? 0 : Math.max(Math.min(want, r.shift), core) * (1 - clear);
       hurry = true;
     } else if (r.cross) {
       // (Held on his side until there is room to go round.)
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.4, LANE.core);
-      want = Math.max(want * (1 - span(-l, 0.8, 1.8) * clear), Math.min(LANE.hold, coreBend(l, a)) * on * (1 - clear));
+      want = Math.max(want * (1 - span(-l, 0.8, 1.8) * clear), Math.min(LANE.hold, coreBend(l, a)) * on * far * (1 - clear));
       if (clear < 0.5) hurry = false;
     }
     if (el > 0) {

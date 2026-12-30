@@ -235,7 +235,7 @@ function lanes({ side = 0, on = true, until = 2.6, throwAt = 0, runAt = 0, ...ca
     if (d < out.min) { out.min = d; out.dx = rb.x - cam.x; }
     out.jump = Math.max(out.jump, Math.hypot(now[0] - was[0], now[1] - was[1]));
     out.most = Math.max(out.most, Math.hypot(...now));
-    out.rows.push([s.t, s.phase, now[0]]);
+    out.rows.push([s.t, s.phase, now[0], x - cam.x]);
     was = now;
     M.W.restoreNearLens(sh);
     assert.ok(rb.x === x && rb.y === y, "put back where the simulation has him");
@@ -400,6 +400,10 @@ test("run at by a scrambling quarterback, the back gives way round him", () => {
     assert.ok(L.min > 1.2, `${JSON.stringify(call)} ${runAt} ${L.min.toFixed(2)}`);
     assert.ok(L.jump < 0.18, `jump ${L.jump.toFixed(3)}`);
   }
+  // Left well behind on the other side, he is not dragged after him.
+  const L = lanes({ formation: "iPro", concept: "yankee", runAt: 0.75, until: 2.4 });
+  const gone = L.rows.filter((r) => r[3] * L.want < -3.5);
+  assert.ok(gone.length > 5 && gone.every((r) => Math.abs(r[2]) < 0.5), "left where he is");
 });
 
 test("a lane outlives the throw and lets go smoothly", () => {
