@@ -25,8 +25,13 @@ export function headingOf(tag) {
 
 const elapsed = (q0, c0, q1, c1) => (num(q0) && num(c0) && num(q1) && num(c1) ? Math.max(0, (q1 - q0) * QUARTER + (c0 - c1)) : null);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-// A spot in the opponent's yards, in the score bug's words.
-const theirSpot = (spot) => spotText(100 - spot);
+// A spot said from the player's side, so it reads the same beside either
+// team's name. `los` counts from the player's goal line.
+function sideSpot(los, us, them) {
+  const y = Math.round(los);
+  if (y === 50) return "50";
+  return y < 50 ? `${us} ${Math.max(1, y)}` : `${them} ${Math.max(1, 100 - y)}`;
+}
 const kickWords = (k) => (!k ? "" : k.kind === "onside" ? (k.recovered ? "Onside kick recovered" : "Onside kick failed") : k.touchback ? "Touchback" : "Kickoff return");
 
 function teamsOf(view, game, theme) {
@@ -83,15 +88,15 @@ function ownDrive(d, dist) {
   }
   return {
     side: "us", kind: o.kind, title, tone,
-    detail: detail || `From ${spotText(d.startLos)}`,
+    detail: detail || `From ${sideSpot(d.startLos, "your", "their")}`,
     ...stats(d.plays, d.endLos - d.startLos, time),
     points: scored(o.points ?? d.points, "us"),
   };
 }
 
 // The opponent's drive. `lead` says how it came by the ball when that
-// matters most, `came` when there is room for it.
-function theirDrive(d, lead, came = "") {
+// matters most. `kicked`: it began with a kickoff, so say where.
+function theirDrive(d, lead, kicked = false) {
   if (!d || !num(d.startSpot) || !num(d.plays) || !num(d.yards) || !num(d.timeUsed)) return null;
   const kick = fieldGoal({ los: d.startSpot + d.yards }).dist;
   let title, tone = "good", extra = "", points = scored(d.points, "them");
@@ -109,10 +114,12 @@ function theirDrive(d, lead, came = "") {
   }
   const used = d.ourTimeoutsUsed > 0 ? `You used ${plural(d.ourTimeoutsUsed, "timeout")}` : "";
   const said = [lead, used, extra].filter(Boolean).slice(0, 2);
-  if (came && said.length < 2) said.unshift(came);
+  // (Not "Kickoff return": under a touchdown that reads as a return score.)
+  const from = `From ${sideSpot(100 - d.startSpot, "your", "their")}`;
+  if (kicked && said.length < 2) said.unshift(from);
   return {
     side: "them", kind: d.outcome, title, tone,
-    detail: said.length ? said.join(" · ") : `From ${theirSpot(d.startSpot)}`,
+    detail: said.length ? said.join(" · ") : from,
     ...stats(d.plays, d.yards, d.timeUsed),
     points,
   };
@@ -133,7 +140,7 @@ function afterDrive(g, s, them) {
   if (o.kind === "td" || o.kind === "fg") return { side: "", label: "Next", main: "Kickoff", spot: "", note: `${them} receives`, los: null };
   if (!num(o.oppSpot)) return null;
   const los = 100 - o.oppSpot;
-  return { side: "them", label: `${them} takes over`, main: downText({ down: 1, togo: Math.min(10, 100 - o.oppSpot), los: o.oppSpot }), spot: spotText(los), note: "", los };
+  return { side: "them", label: `${them} takes over`, main: downText({ down: 1, togo: Math.min(10, 100 - o.oppSpot), los: o.oppSpot }), spot: sideSpot(los, "YOUR", "THEIR"), note: "", los };
 }
 
 function standing(us, them) {
@@ -195,7 +202,7 @@ export function sidelineModel(view, app) {
   // clock, and after the opponent's otherwise.
   const half = !r.halftime ? -1 : mine.endQuarter === 2 && mine.endClock <= 0 ? 1 : 2;
   const lead = half === 1 ? "Opened the second half" : k && k.kind === "onside" ? kickWords(k) : "";
-  const theirs = theirDrive(d, lead, lead ? "" : kickWords(k));
+  const theirs = theirDrive(d, lead, !lead && !!k);
   if (!theirs) return null;
   const how = half === 2 ? "Second-half kickoff" : d.returnKick ? kickWords(d.returnKick) : d.outcome === "safety" ? "Free kick" : "";
   const next = takeOver(s, how);

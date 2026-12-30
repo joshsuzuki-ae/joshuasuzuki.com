@@ -864,3 +864,7 @@ body.fp .fp-stage .fp-guide.fpg-wide[data-mode="card"].fpg-tighter.fpg-flat :is(
 .fp-guide.fpg-brief :is(.fpg-gesture, .fpg-btnref) { height: 24px; font-size: 14px; }
 .fp-guide.fpg-brief .fpg-pair { gap: 5px; }
 .fp-guide.fpg-brief .fpg-pair + .fpg-pair { margin-left: 0; padding-left: 8px; }
+
+/* In play on a phone on its side, wrapped to fit beside the held ball. */
+body.fp .fp-stage .fp-guide.fpg-snug .fpg-cue { gap: 8px; }
+body.fp .fp-stage .fp-guide.fpg-snug .fpg-cue strong { text-wrap: balance; }
