@@ -764,8 +764,7 @@ function freeSack(state, checks, ctx, out, charge) {
   const m = state.free.footwork || null;
   const answer = ctx.an && ctx.view.last;
   const there = !ctx.none && (!answer || answer.value >= 0.25);
-  // Cutting the drop well short is his doing whatever the rush read then:
-  // partway through a drop that read is near even when the pocket would hold.
+  // Cutting the drop well short is his doing unless the rush made him.
   const cut = there ? cutShort(state) : null;
   // After escaping pressure the hold is timed at the commitment, for as long
   // as THROW.escapeFor.

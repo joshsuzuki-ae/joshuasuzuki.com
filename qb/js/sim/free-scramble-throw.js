@@ -98,10 +98,17 @@ export const THROW = {
   // Share of that move away from the rusher, at least: a sidestep across his
   // path counts, going at him doesn't.
   dodgeAway: -0.3,
+  // Seconds before the rush came that a move may begin and still count the
+  // ground it covers once the rush is there.
+  dodgeEarly: 0.4,
+  // Seconds a step in a clean pocket may last and be over once let go.
+  calmStep: 0.25,
   // Seconds standing still after it that end it before a sack.
   stand: 0.6,
   // Yards short of his drop's depth from which abandoning it costs on an early sack.
   short: 1.5,
+  // Yards within that depth at which a sack is at the drop's depth anyway.
+  shortNear: 1,
   // What leaving a clean pocket, cutting the drop short, running into a
   // rusher, drifting and circling cost.
   fault: 0.5,
@@ -317,7 +324,7 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, outAt: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
 }
 
 // An escape inside the pocket: ground covered under pressure, away from the
@@ -327,7 +334,14 @@ function trackDodge(state, m, vx, vy, sp, dt) {
   const moving = sp > THROW.still;
   m.rest = moving ? 0 : m.rest + dt;
   // A move begun in a clean pocket stays that move until he stops or turns.
-  if (m.calm && (m.rest > THROW.dodgeGap || (moving && (vx * m.calm.x + vy * m.calm.y) / sp < 0.5))) m.calm = null;
+  // A short step is over as soon as he lets go of it.
+  const k = state.free.body;
+  const pushing = !!k && (k.gap === 0 || !!k.assist);
+  if (m.calm) {
+    const c = m.calm;
+    if (c.pushed && !pushing && t - c.t <= THROW.calmStep + 1e-9) c.over = true;
+    if (m.rest > THROW.dodgeGap || (c.over && pushing) || (moving && (vx * c.x + vy * c.y) / sp < 0.5)) m.calm = null;
+  }
   m.climb = Math.max(0, m.climb + (m.calm || vy < 0 ? vy * dt : 0));
   if (m.dodge && !m.stood) {
     // (A twitch doesn't wipe out the time he stood.)
@@ -343,7 +357,8 @@ function trackDodge(state, m, vx, vy, sp, dt) {
     const d = hypot(k.x, k.y);
     const away = d > 1e-6 ? -(k.x * k.ux + k.y * k.uy) / d : 0;
     if (d >= THROW.dodge && away >= THROW.dodgeAway) {
-      // (The first escape stands for as long as it is given.)
+      // (An escape stands for as long as it is given, unless he stood still
+      // after it and then escaped again.)
       Object.assign(m, { dodge: k.at, slip: null, idle: 0, stood: false });
       return;
     }
@@ -352,10 +367,13 @@ function trackDodge(state, m, vx, vy, sp, dt) {
     else return;
   }
   if (!moving || onBoot(state, vx)) return;
-  if (m.calm) return;
+  // Begun only a little before the rush came, a move counts from then on.
+  if (m.calm && (m.calm.over || t - m.calm.t > THROW.dodgeEarly + 1e-9)) return;
   const now = rushRead(state);
+  if (m.calm && !pressed(now)) return;
+  m.calm = null;
   if (!pressed(now)) {
-    m.calm = { x: vx / sp, y: vy / sp };
+    m.calm = { x: vx / sp, y: vy / sp, t, pushed: pushing, over: false };
     m.climb += Math.max(0, vy * dt);
     return;
   }
@@ -379,6 +397,7 @@ export function trackFeet(state, dt) {
   const m = f.footwork || (f.footwork = newFeet());
   // A brief breakout taken back: the drop has that ground again.
   if (m.out && !f.abandoned) Object.assign(m, { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, into: {} });
+  if (!m.out && f.abandoned) m.outAt = rushRead(state);
   m.out = !!f.abandoned;
   // His own steering alone: a step laid over the drop leaves the drop's pace out.
   const { vx, vy } = f.own || qb;
@@ -455,10 +474,20 @@ export function commitment(state) {
 
 // When he abandoned his drop well short of its depth, and how short:
 // { t, short } from state.free.abandoned, or null. Read as it stands, since
-// a breakout he lets go of may go back to the drop.
+// a breakout he lets go of may go back to the drop. Null too when the rush
+// made him break out, or when he is about as deep as the drop now.
 export function cutShort(state) {
-  const a = state.free && state.free.abandoned;
+  const f = state.free;
+  const a = f && f.abandoned;
   if (!a || !Number.isFinite(a.t) || !Number.isFinite(a.short) || a.short < THROW.short) return null;
+  const m = f.footwork;
+  if (m && m.out) {
+    if (pressed(m.outAt)) return null;
+    const rest = f.body && f.body.rest;
+    if (rest && state.qb.y - rest.y <= THROW.shortNear) return null;
+  }
+  // (The assisted choice breaks out a moment after it is made.)
+  if (Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;
   return { t: a.t, short: a.short };
 }
 

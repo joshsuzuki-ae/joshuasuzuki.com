@@ -358,7 +358,7 @@ const RUSHED = (s, t) => ({ t, pressure: "muddy", ttc: 0.8, rusherId: s.rushers[
 // The same finished snap graded again with something changed.
 function regrade(s, change) {
   const y = s.qb.y;
-  const keep = { result: s.result, throwInfo: s.throwInfo, scramble: s.scramble, hotFree: s.hotFree, throwQueue: s.throwQueue, steered: s.steered, t: s.t, ball: s.ball, down: s.down };
+  const keep = { result: s.result, throwInfo: s.throwInfo, scramble: s.scramble, hotFree: s.hotFree, throwQueue: s.throwQueue, decidedAt: s.decidedAt, steered: s.steered, t: s.t, ball: s.ball, down: s.down };
   const feet = s.free.footwork;
   const abandoned = s.free.abandoned;
   s.result = { ...s.result };
@@ -508,7 +508,7 @@ function sacked() {
       Object.assign(s.result, { t: p.c.a.idealT, fumble: false, yards: -6, oob: false });
       s.t = s.result.t;
       s.free.abandoned = null;
-      Object.assign(s.free.footwork, { go: null, dodge: null, stood: false, up: 0, climb: 0, into: {}, drift: 0, path: 0, turns: 0 });
+      Object.assign(s.free.footwork, { out: false, outAt: null, go: null, dodge: null, stood: false, up: 0, climb: 0, into: {}, drift: 0, path: 0, turns: 0 });
       change(s, s.free.footwork);
     });
 }
@@ -590,6 +590,7 @@ function feetByHand(dx = 3, dy = 6) {
   s.free.footwork = null;
   s.free.def = null;
   Object.assign(s.qb, { vx: 0, vy: 0 });
+  Object.assign(s.free.body, { gap: 1, assist: false });
   Object.assign(r, { x: s.qb.x + dx, y: s.qb.y + dy });
   const rush = (ttc) => (s.pressure = { level: ttc < 1 ? "muddy" : "clean", ttc, rusherId: r.id });
   const go = (vx, vy, sec) => {
@@ -632,9 +633,35 @@ test("about a yard and a half away from the rush is an escape at any pace", () =
   calm.rush(3);
   assert.equal(calm.go(-6, 0, 0.4), null);
   // Carrying on that way as the rush arrives isn't one; turning away is.
+  calm.go(-6, 0, 0.2);
   calm.rush(0.8);
   assert.equal(calm.go(-6, 0, 0.4), null);
   assert.ok(calm.go(0, -6, 0.3));
+});
+
+test("a dodge begun just early, or just after a step, is still an escape", () => {
+  const early = feetByHand();
+  early.rush(1.6);
+  early.go(-4, 0, 0.3);
+  early.rush(1.3);
+  const from = early.s.t;
+  // Only the ground covered under pressure counts.
+  assert.equal(early.go(-4, 0, 0.25), null);
+  assert.ok(early.go(-4, 0, 0.1).t > from);
+
+  const tapped = (sec) => {
+    const h = feetByHand();
+    const push = (vx, len) => ((h.s.free.body.gap = 0), h.go(vx, 0, len));
+    const letGo = (vx, len) => ((h.s.free.body.gap = DT), h.go(vx, 0, len));
+    h.rush(3);
+    push(-4, sec);
+    h.rush(1.3);
+    // What is left of the step's pace is no escape.
+    assert.equal(letGo(-6, 0.25), null);
+    return push(-6, 0.3);
+  };
+  assert.ok(tapped(0.15));
+  assert.equal(tapped(0.5), null);
 });
 
 test("the first escape inside the pocket is the one recorded", () => {
@@ -763,9 +790,25 @@ test("a sack after cutting the drop short is his", () => {
   assert.deepEqual([g.play, g.why, g.checks.feet.fault, g.checks.feet.cutAt], [-0.5, FEET_WORDS.short(3), "short", 0.4]);
   assert.ok(g.notes.includes(FEET_WORDS.shortNote));
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => (s.result.fumble = true)).play, -1);
-  // Pressure read partway through the drop doesn't excuse it.
-  assert.equal(cut({ t: 0.4, short: 3 }, (s, m) => (m.dodge = RUSHED(s, 0.45))).why, FEET_WORDS.short(3));
+  // Pressure that came after the breakout doesn't excuse it.
+  const broke = (at) => (s, m) => Object.assign(m, { out: true, outAt: at(s) });
+  assert.equal(cut({ t: 0.4, short: 3 }, (s, m) => (broke(() => CLEAN(0.4))(s, m), (m.dodge = RUSHED(s, 0.45)))).why, FEET_WORDS.short(3));
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => outside(s, RUSHED(s, 0.45))).why, FEET_WORDS.short(3));
+  // Pressure that made him break out does, and so does reaching the depth anyway.
+  assert.equal(cut({ t: 0.4, short: 3 }, broke((s) => RUSHED(s, 0.4))).play, 0);
+  assert.equal(cut({ t: 0.4, short: 3 }, (s) => ((s.decidedAt = 0.3), outside(s, RUSHED(s, 0.3)))).play, 0);
+  sack((s, m) => {
+    broke(() => CLEAN(0.4))(s, m);
+    s.free.abandoned = { t: 0.4, short: 3 };
+    const was = s.free.body.rest;
+    s.free.body.rest = { x: s.qb.x, y: s.qb.y - 0.5 };
+    const near = cutShort(s);
+    s.free.body.rest = { x: s.qb.x, y: s.qb.y - 2 };
+    const far = cutShort(s);
+    s.free.body.rest = was;
+    assert.equal(near, null);
+    assert.ok(far);
+  });
   // Other charges stand, and a hold is still a hold.
   assert.equal(cut({ t: 0.4, short: 3 }, (s) => outside(s, CLEAN(0.45))).why, FEET_WORDS.leftSack);
   assert.match(cut({ t: 0.4, short: 3 }, (s) => (s.result.t = holdAt(s) + 0.5)).why, /^Held it/);
