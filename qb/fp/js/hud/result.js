@@ -4,7 +4,8 @@ import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon, replayAngles } from "./kit.js";
 import { keyCode } from "../controls/keys.js";
 import { outcomeOf, gradeOf, reasonOf, breakdownOf, tapeCaption, timelineMarks, transportState, clockOf, holdFor, toolOf } from "./result-model.js";
-import { breakdownHead, breakdownBody, chip } from "./result-breakdown.js";
+import { breakdownHead, breakdownBody, chip, situationCard } from "./result-breakdown.js";
+import { situationOf } from "./result-situation.js";
 import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
 
 export const part = "result";
@@ -476,10 +477,17 @@ export function createResultHud(host) {
     return card;
   }
 
+  // The main game's Situation card gives way to the HUD's own.
+  function ownCard(el) {
+    if (!el || !el.classList.contains("sit-panel") || !app.game || !app.game.sitGame) return el;
+    return situationCard(situationOf(app.game, { compact: el.classList.contains("sit-panel-compact") }));
+  }
+
   // Put the cards in the side panel. The same breakdown stays as it is,
   // scrolled where it was. True when something new went in.
   function fill(cards, own) {
     panel.classList.toggle("rs-panel", !!own);
+    panel.classList.toggle("rs-drive", !own);
     if (own) {
       if (head.parentNode !== panel) panel.prepend(head);
     } else {
@@ -487,11 +495,11 @@ export function createResultHud(host) {
       delete panel.dataset.tier;
     }
     if (scroll.parentNode !== panel) panel.append(scroll, foot);
-    const list = cards.filter(Boolean);
+    const list = cards.filter(Boolean).map(ownCard);
     if (own && scroll.firstChild === own) {
       const rest = [...scroll.children].slice(1);
       const want = list.slice(1);
-      if (rest.map((e) => e.textContent).join() !== want.map((e) => e.textContent).join()) {
+      if (rest.map((e) => e.outerHTML).join() !== want.map((e) => e.outerHTML).join()) {
         for (const e of rest) e.remove();
         scroll.append(...want);
       }
@@ -547,9 +555,16 @@ export function createResultHud(host) {
   });
   const prevBtn = button("sm icon quiet", { "aria-label": "Previous moment", "aria-keyshortcuts": "ArrowLeft", title: "Previous moment (←)", onclick: tPrev }, icon("chevLeft"));
   const nextBtn = button("sm icon quiet", { "aria-label": "Next moment", "aria-keyshortcuts": "ArrowRight", title: "Next moment (→)", onclick: tNext }, icon("chevRight"));
+  const turnCam = () => {
+    cue("tab");
+    host.toggleCam();
+  };
   const tCamLabel = h("span");
-  const tCam = button("sm rs-t-cam", { title: "Switch camera (V)", onclick: () => host.toggleCam() }, icon("camera"), tCamLabel, kbd("V"));
-  const tStop = button("sm rs-t-stop", { "aria-keyshortcuts": "Space", onclick: () => host.stopTape() }, icon("stop"), "Stop tape", kbd("Space"));
+  const tCam = button("sm rs-t-cam", { title: "Switch camera (V)", onclick: turnCam }, icon("camera"), tCamLabel, kbd("V"));
+  const stopTape = () => {
+    if (host.stopTape() !== false) cue("close");
+  };
+  const tStop = button("sm rs-t-stop", { "aria-keyshortcuts": "Space", onclick: () => stopTape() }, icon("stop"), "Stop tape", kbd("Space"));
   const tRoot = h("div", { class: "rs-t-root" }, tCap, steps, h("div", { class: "rs-deck rs-t-deck" }, prevBtn, deckT.play, nextBtn, deckT.restart, deckT.track.el, deckT.time, deckT.speed, tCam, tStop));
   // The pointer over the tape's controls leaves the helmet's view alone.
   tRoot.addEventListener("pointermove", (ev) => {
@@ -658,6 +673,9 @@ export function createResultHud(host) {
         else if (code === "Home") take(tRestart);
         else if (code === "ArrowRight") take(tNext);
         else if (code === "ArrowLeft") take(tPrev);
+        // The game itself stops the tape and turns the camera on these.
+        else if (!ev.repeat && (code === "Space" || code === "KeyR" || code === "Escape")) cue("close");
+        else if (!ev.repeat && code === "KeyV") cue("tab");
         return;
       }
       if (!builtFor || bar.hidden || !host.active()) return;
@@ -670,6 +688,8 @@ export function createResultHud(host) {
       if (code === "Home") take(restartLoop);
       else if (code === "KeyP") take(toggleLoop);
       else if (code === "KeyV" && offered().length) take(nextCam);
+      else if (!ev.repeat && code === "KeyV") cue("tab");
+      else if (!ev.repeat && code === "KeyR" && app.lastEntry) cue("select");
     },
     { capture: true }
   );

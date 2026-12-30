@@ -317,6 +317,19 @@ export function dockItem({ label, keys = [], cls = "", disabled = false, role = 
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// Which dock this is. Skipping the run, watching the ball and the moment
+// after the whistle keep to the corners the pocket moves were in.
+export function dockMode(app, ctx = {}, items = []) {
+  const s = app.state;
+  if (ctx.live) return "live";
+  if (ctx.hold) return "hold";
+  if (app.runFilm) return "film";
+  if (!s) return "";
+  if (s.phase === "presnap") return app.huddle ? "huddle" : "line";
+  if (s.phase === "air" || s.phase === "yac") return "film";
+  return items.length && items.every((it) => it.role === "cam") ? "film" : s.phase;
+}
+
 // The shape of the screen, which decides how the dock and panels are built.
 export function screenShape(w, h) {
   if (h < 500 && w > h) return "short";

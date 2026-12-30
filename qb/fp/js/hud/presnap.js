@@ -5,7 +5,7 @@ import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
 import { keyCode } from "../controls/keys.js";
 import { renderDiagram, renderPlayCard, playDiagram } from "../play-card.js";
-import { arrange, screenShape, PANEL, PREVIEW, drawerModel, audibleModel, audiblePreview, protectionSummary, situationTools, dockItem } from "./presnap-model.js";
+import { arrange, screenShape, PANEL, PREVIEW, drawerModel, audibleModel, audiblePreview, protectionSummary, situationTools, dockItem, dockMode } from "./presnap-model.js";
 
 export const part = "presnap";
 
@@ -167,8 +167,7 @@ export function createPresnap(deps) {
     setAttr(bottom, "data-shape", shape);
     const items = list.flat().map((el) => read(el, ctx)).filter(Boolean);
     const s = app.state;
-    // Skipping the run stays in the corner the pocket moves were in.
-    const mode = ctx.live ? "live" : ctx.hold ? "hold" : app.runFilm ? "film" : s ? (s.phase === "presnap" ? (app.huddle ? "huddle" : "line") : s.phase) : "";
+    const mode = dockMode(app, ctx, items);
     // Between possessions the choices keep their order, 1 before 2.
     const rank = (it) => (it.sit ? 6 : it.id === "go" ? 9 : it.primary && !ctx.live ? 8 : RANK[it.role] ?? 5);
     // In play the camera switch keeps the left corner, under the touch stick.

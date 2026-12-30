@@ -14,7 +14,7 @@ import { situationClockTools } from "../qb/js/ui/situations-ui.js";
 import { checkdownBack } from "../qb/js/app/snap-flow.js";
 import { playDiagram, layoutCardMarkers, createPlayCard, CARD_FRAME } from "../qb/fp/js/play-card.js";
 import { ICON_NAMES } from "../qb/fp/js/hud/kit.js";
-import { COST, costText, protectionSummary, drawerModel, conceptName, previewState, audibleModel, audiblePreview, runoffWords, situationTools, dockItem, screenShape, PANEL, PREVIEW, arrange } from "../qb/fp/js/hud/presnap-model.js";
+import { COST, costText, protectionSummary, drawerModel, conceptName, previewState, audibleModel, audiblePreview, runoffWords, situationTools, dockItem, dockMode, screenShape, PANEL, PREVIEW, arrange } from "../qb/fp/js/hud/presnap-model.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), "utf8");
@@ -351,6 +351,19 @@ test("card, dock, panels and score bug never cover one another", () => {
       }
     }
   }
+});
+
+test("the camera switch keeps its corner from the snap to the result", () => {
+  const cam = { role: "cam" };
+  const at = (phase, more = {}) => ({ state: { phase }, ...more });
+  assert.equal(dockMode(at("presnap", { huddle: true }), {}, [cam]), "huddle");
+  assert.equal(dockMode(at("presnap"), {}, [cam]), "line");
+  assert.equal(dockMode(at("live"), { live: true }, [cam]), "live");
+  for (const phase of ["air", "yac", "dead"]) assert.equal(dockMode(at(phase), {}, [cam]), "film", phase);
+  assert.equal(dockMode(at("yac", { runFilm: {} }), {}, [{ id: "go" }]), "film");
+  assert.equal(dockMode(at("dead"), { hold: true }, [cam]), "hold");
+  assert.equal(dockMode(at("dead"), {}, [cam, { id: "go" }]), "dead");
+  assert.equal(dockMode(at("dead"), {}, []), "dead");
 });
 
 // ---------------------------------------------------------------- wiring
