@@ -87,13 +87,17 @@ const TITLES = {
   "You can tap Throw away": "to throw the ball away",
   "Tap Run to take off": "to tuck it and run",
   "Tap Scramble, then Run": "to tuck it and run",
+  "You can tap Run": "lets you run if nobody's open",
+  "You can tap Scramble, then Run": "lets you run if nobody's open",
 };
-const TITLE_INPUT = { "Click fast, or hand off": "throw", "Tap fast, or hand off": "throw", "Tap Keep, or wait": "A", "You can tap Throw away": "◀", "Tap Run to take off": "▲", "Tap Scramble, then Run": "▲" };
+const TITLE_INPUT = { "Click fast, or hand off": "throw", "Tap fast, or hand off": "throw", "Tap Keep, or wait": "A", "You can tap Throw away": "◀", "Tap Run to take off": "▲", "Tap Scramble, then Run": "▲", "You can tap Run": "▲", "You can tap Scramble, then Run": "▲" };
 
 export function padCopy(c, o = {}) {
   if (!c || !o.pad) return c;
   const out = { ...c };
   if (c.input) out.input = padInput(c.input, o, c);
+  // The one-line cue before the snap names the button on screen.
+  if (c.brief && c.id === "snap" && out.input && out.input.button) out.input = pad("A");
   if (c.title && TITLES[c.title]) {
     const need = TITLE_INPUT[c.title];
     out.title = TITLES[c.title];
