@@ -1,6 +1,6 @@
 // What the controls remember between presses: where the pointer is, which
 // receiver is lit and why, and a press kept for a moment later.
-import { AIM, GUARD, pickTarget, centeredTarget, cycleTarget, yawToShow, createGuard, notePress, strayPress, strayKey, insideRect } from "./aim.js";
+import { AIM, GUARD, pickTarget, centeredTarget, cycleOrder, cycleTarget, yawToShow, createGuard, notePress, strayPress, strayKey, insideRect } from "./aim.js";
 import { LOOK, steerMouse, edgeTurn, steerThumb, steerKeys, restLook } from "./look.js";
 import { keepEarly, earlyNow, turnMove } from "./moves.js";
 import { LOB_HOLD } from "./settings.js";
@@ -8,6 +8,8 @@ import { LOOK_LIMIT, anchorMouseLook, eligible, halfAcross } from "../view.js";
 
 // Panels over the field: the pointer on its way to one leaves the head alone.
 export const OVER_UI = ".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay, [data-fp-ui], [data-controls-block], [data-play], [data-bottom], [data-panel], [data-all22]";
+
+const PAIR_MS = 300; // two keys pressed this close together are one diagonal
 
 export function createInput({ app, view, values, now, manual = () => false }) {
   const guard = createGuard();
@@ -21,6 +23,9 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     by: "", // "pointer", "cycle", "center", "hold"
     cycled: null,
     cycledFrom: null,
+    order: null, // left to right when this round of Tab presses began
+    chose: null, // what this frame's pick was made from
+    picked: null, // the movement key, still down, that made the pick in the choice
     early: null,
     taken: 0,
     dock: null,
@@ -30,6 +35,9 @@ export function createInput({ app, view, values, now, manual = () => false }) {
   const feel = () => ({ gain: values.sensitivity, invert: values.invertY, grab: values.dragStyle === "grab" });
   // Event stamps run on the page's clock; a stepped capture runs on its own.
   const stamp = (ev) => (manual() || !ev || !Number.isFinite(ev.timeStamp) ? now() : ev.timeStamp);
+
+  const leftSpot = (x, y) => !!st.cycledFrom && Math.hypot(x - st.cycledFrom.x, y - st.cycledFrom.y) >= AIM.letGo;
+  const markOf = (id) => app.visibleTargets.find((t) => t.id === id) || null;
 
   const api = {
     st,
@@ -47,7 +55,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     reset() {
-      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, early: null, taken: 0 });
+      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0 });
       ramp.t = 0;
     },
 
@@ -57,7 +65,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       else guard.key = stamp(null);
     },
     stray: (ev) => strayPress(guard, ev.clientX, ev.clientY, stamp(ev)),
-    strayKey: (ev) => strayKey(guard, stamp(ev)),
+    strayKey: (ev, s = null) => strayKey(guard, stamp(ev), s && s.drop && s.drop.option && !s.qbPulled ? GUARD.keepKey : GUARD.key),
     blurred() {
       st.blurred = true;
     },
@@ -76,6 +84,8 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.y = y;
       st.over = over;
       st.chip = chip;
+      // Moved off toward something else, whether or not the head turned with it.
+      if (st.cycled && st.cycledFrom && leftSpot(x, y)) st.cycled = null;
     },
     leave() {
       st.over = false;
@@ -125,11 +135,35 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     edge(dt) {
       if (app.lookSource !== "mouse" || view.mode !== "helmet" || !st.over || st.chip || app.drawer || app.menu) return false;
       if (Math.abs(app.mouseLook.nx) <= LOOK.edge || st.by === "pointer") return false;
+      // Up by the scorebug and the menu button, the pointer is on its way there.
+      if (app.mouseLook.ny < LOOK.edgeTop) return false;
       return edgeTurn(app.mouseLook, app.look, dt, values.sensitivity);
     },
 
     // ---- who the ball goes to
+    // The man Tab picked, for a click made before the pointer has moved off.
+    // He may still be coming into view.
+    cycledAt(x, y) {
+      if (!st.cycled) return null;
+      if (leftSpot(x, y)) {
+        st.cycled = null;
+        return null;
+      }
+      return markOf(st.cycled) || { id: st.cycled, el: null };
+    },
+    // Someone other than the man whose tag was pressed: the one Tab picked,
+    // or the one lit where two tags overlap.
+    onTag(id, x, y) {
+      const cycled = api.cycledAt(x, y);
+      if (cycled) return cycled;
+      if (app.lookSource !== "mouse" || app.touch || !st.over || st.x !== x || st.y !== y) return null;
+      const hit = api.pointed(x, y);
+      return hit && hit.id !== id ? hit : null;
+    },
     under(x, y) {
+      return api.cycledAt(x, y) || api.pointed(x, y);
+    },
+    pointed(x, y) {
       const marks = app.visibleTargets;
       if (st.chip && st.x === x && st.y === y) {
         const on = marks.find((t) => t.id === st.chip);
@@ -140,6 +174,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
     // `held` is the receiver a press is down on; `aimed` the one the engine has his eyes on.
     choose(s, { held = null, aimed = null } = {}) {
+      st.chose = { s, held, aimed };
       const marks = app.visibleTargets;
       let id = null;
       let by = "";
@@ -153,15 +188,17 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       } else {
         st.cycled = null;
         const mouse = app.lookSource === "mouse" && !app.touch;
-        const hit = mouse && st.over && st.x !== null ? api.under(st.x, st.y) : null;
+        const hit = mouse && st.over && st.x !== null ? api.pointed(st.x, st.y) : null;
         if (hit) {
           id = hit.id;
           by = "pointer";
         } else if (aimed) {
           id = aimed;
           by = "center";
-        } else if (!app.touch && !(mouse && view.mode === "sky") && marks.length) {
-          // (A tap on open grass never throws, so a thumb gets no wider pick.)
+        } else if (!app.touch && app.lookSource === "keys" && marks.length) {
+          // Only the arrow keys get the wider pick. With a mouse a click on
+          // open grass throws to the lit man, so he is lit in the engine's
+          // own narrow cone alone; a thumb's tap on grass never throws.
           const p = centeredTarget(s, Math.PI / 2 + app.look.yaw, { was: st.lit, seen: new Set(marks.map((t) => t.id)) });
           if (p) {
             id = p.id;
@@ -173,13 +210,24 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.by = by;
       return id;
     },
+    // The same pick again once this frame's tags are placed, so the one lit
+    // is the one a click there would find. Undefined when none was made.
+    rechoose(s) {
+      const c = st.chose;
+      st.chose = null;
+      if (!c || c.s !== s || app.lookSource !== "mouse" || app.touch || s.phase !== "live" || s.ball.state !== "held" || s.throwQueue) return undefined;
+      const id = api.choose(s, c);
+      st.chose = null;
+      return id;
+    },
     // The man an open-field click throws to.
     away(x, y) {
       if (values.clickAway === "near" || api.nearDock(x, y) || !app.aimId) return null;
-      return app.visibleTargets.find((t) => t.id === app.aimId) || null;
+      return markOf(app.aimId);
     },
     cycle(s, way, aspect) {
-      const p = cycleTarget(s, st.cycled || app.aimId, way);
+      if (!st.cycled || !st.order) st.order = cycleOrder(s);
+      const p = cycleTarget(s, st.cycled || app.aimId, way, st.order);
       if (!p) return null;
       st.cycled = p.id;
       st.cycledFrom = st.x === null ? null : { x: st.x, y: st.y };
@@ -196,7 +244,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     letGo() {
       if (!st.cycled) return;
       const f = st.cycledFrom;
-      if (app.lookSource === "mouse" && f && st.x !== null && Math.hypot(st.x - f.x, st.y - f.y) < 40) return;
+      if (app.lookSource === "mouse" && f && st.x !== null && !leftSpot(st.x, st.y)) return;
       st.cycled = null;
     },
 
@@ -205,13 +253,30 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       if (values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner) return v;
       return turnMove(v, app.look.yaw);
     },
+    // The key that picked in the choice does nothing more by itself. A second
+    // key across it, pressed with it, makes the pair a diagonal.
+    pickedWith(dir) {
+      st.picked = { dir, at: now() };
+    },
+    pairWith(held, dir) {
+      const across = (d) => d === "left" || d === "right";
+      const p = st.picked;
+      if (p && across(p.dir) !== across(dir) && now() - p.at <= PAIR_MS) held[p.dir] = true;
+      st.picked = null;
+    },
+    lifted(dir = null) {
+      if (st.picked && (dir === null || dir === st.picked.dir)) st.picked = null;
+    },
     later(kind, s) {
       if (st.early && st.early.kind === kind && st.early.of === s) return true;
-      st.early = keepEarly(kind, s);
-      return !!st.early;
+      // (A press that can't be kept leaves the one that was.)
+      const e = keepEarly(kind, s);
+      if (e) st.early = e;
+      return !!e;
     },
-    // The kept press to take now, if any.
-    due(s) {
+    // The kept press to take now, if any. A throw being charged outranks it.
+    due(s, charging = false) {
+      if (charging) st.early = null;
       if (!st.early) return null;
       const what = earlyNow(st.early, s);
       if (what === "wait") return null;

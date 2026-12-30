@@ -5,6 +5,13 @@
   animation-duration: var(--fp-lob-ms, 0.26s);
 }
 
+/* After Tab the pointer may rest on another man's tag, and a click there
+   still goes to the one picked. The other tags let the pointer through, so
+   none of them takes the hover look of the lit one. */
+.fp:not(.touch) .fp-marks.fp-cycled .fp-mark.fp-target:not(.on, .holding) {
+  pointer-events: none;
+}
+
 /* The thumbstick for moving in the pocket, over the camera button. */
 .fp-stick {
   --stick: 108px;

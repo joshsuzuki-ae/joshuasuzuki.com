@@ -6,10 +6,11 @@ import { angleDiff, eligible, shouldCancelHoldThrow, HOLD_CHIP_PAD, HOLD_DRAG_PX
 export const AIM = Object.freeze({
   reach: 68, // pixels from a tag that still mean its man
   keep: 14, // and this much further for the man already lit
-  cone: 0.42, // radians off the middle of the view in which the nearest man is lit
+  cone: 0.42, // radians off the middle of the view in which the nearest man is lit while the arrow keys steer
   stick: 0.05, // radians the lit man is favored by, so two close men don't flicker
   onChip: 26, // this close to a tag, the tag wins over a body behind it
-  offChipSlack: 44, // pixels a press that began off the tag may wander
+  offChipSlack: 44, // pixels a press that began beside the tag may wander
+  letGo: 40, // pixels the pointer moves before a man picked with Tab is given up
 });
 
 const inBody = (b, x, y, pad = 0) => !!b && y >= b.top - pad && y <= b.bottom + pad && Math.abs(x - b.x) <= b.halfW + pad;
@@ -65,20 +66,28 @@ export function centeredTarget(s, yaw, { was = null, seen = null, cone = AIM.con
   return best;
 }
 
-// The next man across the field from the one lit: `way` 1 to the right, -1 to
-// the left, around again at the end. Ordered as the quarterback sees them.
-export function cycleTarget(s, was, way = 1) {
-  const men = s.offense
+// Everyone he can throw to, left to right as the quarterback sees them.
+export function cycleOrder(s) {
+  return s.offense
     .filter((p) => eligible(s, p))
-    .map((p) => ({ p, off: angleDiff(Math.PI / 2, Math.atan2(p.y - s.qb.y, p.x - s.qb.x)) }))
-    .sort((a, b) => b.off - a.off);
+    .map((p) => ({ id: p.id, off: angleDiff(Math.PI / 2, Math.atan2(p.y - s.qb.y, p.x - s.qb.x)) }))
+    .sort((a, b) => b.off - a.off)
+    .map((m) => m.id);
+}
+
+// The next man across the field from the one lit: `way` 1 to the right, -1 to
+// the left, around again at the end. `order` holds one round of presses to
+// the order it began with, so two men crossing don't bring one back.
+export function cycleTarget(s, was, way = 1, order = null) {
+  let men = cycleOrder(s);
+  if (order) men = [...order.filter((id) => men.includes(id)), ...men.filter((id) => !order.includes(id))];
   if (!men.length) return null;
-  const i = men.findIndex((m) => m.p.id === was);
+  const i = men.indexOf(was);
   if (i < 0) {
     const first = s.reads && s.reads.map((r) => s.byId[r.id]).find((p) => eligible(s, p));
-    return first || men[0].p;
+    return first || s.byId[men[0]];
   }
-  return men[(i + way + men.length) % men.length].p;
+  return s.byId[men[(i + way + men.length) % men.length]];
 }
 
 // The heading, off downfield, that brings a man comfortably into view, or
@@ -91,11 +100,12 @@ export function yawToShow(s, p, lookYaw, half, limit) {
   return Math.max(-limit, Math.min(limit, off - Math.sign(gap) * room * 0.6));
 }
 
-// Whether a press has been dragged off. One that began on the tag keeps the
-// tag's own rule; one that began beside it, on the jersey or on open grass
-// gets the same room around where it began.
-export function draggedOff({ downX, downY, x, y, rect = null, onChip = true }) {
-  if (onChip) return shouldCancelHoldThrow({ downX, downY, x, y, rect });
+// Whether a press has been dragged off. One that began on the tag or on open
+// grass, where a drag is more likely meant to turn the head, keeps the tag's
+// own rule; one that began beside the tag or on the jersey gets the same
+// room around where it began.
+export function draggedOff({ downX, downY, x, y, rect = null, onChip = true, open = false }) {
+  if (onChip || open) return shouldCancelHoldThrow({ downX, downY, x, y, rect });
   if (!Number.isFinite(downX) || !Number.isFinite(downY) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   return shouldCancelHoldThrow({ downX, downY, x, y, rect, moveThreshold: Math.max(HOLD_DRAG_PX, AIM.offChipSlack), pad: HOLD_CHIP_PAD });
 }
@@ -127,8 +137,9 @@ export function insideRect(rect, x, y, pad = 0) {
 
 // Presses that were meant for the moment before. A double click on Snap, the
 // click that brings the window back, or a second tap of Space right behind
-// the one that snapped the ball should not throw it.
-export const GUARD = Object.freeze({ echo: 350, echoPx: 24, focus: 250, key: 220, nearDock: 16 });
+// the one that snapped the ball should not throw it. `keepKey` is the shorter
+// guard on an option, where Space right after the snap keeps the ball.
+export const GUARD = Object.freeze({ echo: 350, echoPx: 24, focus: 250, key: 220, keepKey: 90, nearDock: 16 });
 
 export function createGuard() {
   return { press: null, key: -Infinity, focus: -Infinity };
@@ -142,4 +153,4 @@ export function strayPress(g, x, y, at) {
   const p = g.press;
   return !!p && at - p.at >= 0 && at - p.at < GUARD.echo && Math.hypot(x - p.x, y - p.y) <= GUARD.echoPx;
 }
-export const strayKey = (g, at) => at - g.key >= 0 && at - g.key < GUARD.key;
+export const strayKey = (g, at, within = GUARD.key) => at - g.key >= 0 && at - g.key < within;

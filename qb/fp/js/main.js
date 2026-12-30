@@ -37,7 +37,7 @@ import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eli
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
@@ -1623,7 +1623,7 @@ function checkHoldDrag(ev) {
   if (!rec || rec.fired) return false;
   if (rec.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== rec.pointerId) return false;
   if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return false;
-  if (draggedOff({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec), onChip: rec.onChip })) {
+  if (draggedOff({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec), onChip: rec.onChip, open: rec.open })) {
     cancelHoldThrow();
     if (!byThumb(ev)) input.rest();
     return true;
@@ -1723,6 +1723,7 @@ function primary(throwType = "bullet") {
 // is told where he's looking.
 function steerEyes(s) {
   app.aimId = null;
+  input.st.chose = null;
   app.aimMikeId = null;
   if (app.pocket.mode === "choose") return;
   if (view.mode === "sky" && app.lookSource === "mouse") return steerEyesFromSky(s);
@@ -1950,7 +1951,10 @@ function closePlayCard() {
 function scramble() {
   const s = app.state;
   if (!s || app.paused || app.replay) return;
-  if (app.pocket.mode === "choose") return dismissChoice();
+  if (app.pocket.mode === "choose") {
+    backOut(app.pocket);
+    return dismissChoice();
+  }
   const can = pocketMoves(s);
   if (can.slide) return pocketMove("slide");
   if (input.later("scramble", s)) return;
@@ -1972,6 +1976,7 @@ function dismissChoice() {
 
 function clearWasd(stop = false) {
   stick.release();
+  input.lifted();
   app.wasd.left = false;
   app.wasd.right = false;
   app.wasd.up = false;
@@ -2768,7 +2773,7 @@ window.addEventListener("keydown", (ev) => {
   const s = app.state;
   if (!s) return;
   // Enter moves the game on as Space does, except on a control reached by keyboard and in live play.
-  if (code === "Enter" && s.phase !== "live" && !ownsEnter(ev.target)) {
+  if (code === "Enter" && s.phase !== "live" && !app.menu && !ownsEnter(ev.target)) {
     ev.preventDefault();
     code = "Space";
   }
@@ -2789,8 +2794,9 @@ window.addEventListener("keydown", (ev) => {
   if (WASD[code] && s.phase === "live" && !app.replay && !app.sitSnap && !app.postPlay && !app.runFilm && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     if (app.pocket.mode === "choose" && !ev.repeat) {
       const move = choiceMove(WASD[code], pocketMoves(s));
-      if (move && pocketMove(move)) return;
+      if (move && pocketMove(move)) return input.pickedWith(WASD[code]);
     }
+    if (!ev.repeat) input.pairWith(app.wasd, WASD[code]);
     pressWasd(app.wasd, WASD[code], ev.repeat);
     return;
   }
@@ -2896,7 +2902,7 @@ window.addEventListener("keydown", (ev) => {
       }
     }
   }
-  if (code === "Space" && s.phase === "live" && input.strayKey(ev) && !pocketMoves(s).slide) return;
+  if (code === "Space" && s.phase === "live" && input.strayKey(ev, s) && !pocketMoves(s).slide) return;
   if (code === "Space" && s.phase === "presnap" && !app.huddle) input.moved(null);
   if (code === "Space") return primary(ev.shiftKey ? "lob" : "bullet");
   if (s.phase === "presnap") {
@@ -2962,7 +2968,10 @@ function replayKey(code) {
 window.addEventListener("keyup", (ev) => {
   const code = keyCode(ev);
   if (ARROWS[code]) app.held[ARROWS[code]] = false;
-  if (WASD[code]) app.wasd[WASD[code]] = false;
+  if (WASD[code]) {
+    app.wasd[WASD[code]] = false;
+    input.lifted(WASD[code]);
+  }
   if (code === "Tab") holdPlayCard(false);
   // A Mac sends no keyup for keys let go while Command is down.
   if (code === "MetaLeft" || code === "MetaRight") letGoOfKeys();
@@ -3252,6 +3261,11 @@ marksEl.addEventListener("pointerdown", (ev) => {
   if (!byThumb(ev) && input.stray(ev)) return;
   const his = byThumb(ev) && chipUnder(ev);
   if (his) return beginHoldThrow(his.id, his.el, ev);
+  if (!byThumb(ev)) {
+    const r = canvas.getBoundingClientRect();
+    const lit = input.onTag(chip.dataset.targetId, ev.clientX - r.left, ev.clientY - r.top);
+    if (lit) return beginHoldThrow(lit.id, lit.el, ev);
+  }
   beginHoldThrow(chip.dataset.targetId, chip, ev);
 });
 
@@ -3327,8 +3341,9 @@ onCanvas("pointerdown", (ev) => {
       const cy = ev.clientY - r.top;
       const pick = input.under(cx, cy);
       if (pick) return beginHoldThrow(pick.id, pick.el, ev);
+      seeDock();
       const aimed = input.away(cx, cy);
-      if (aimed) return beginHoldThrow(aimed.id, aimed.el, ev);
+      if (aimed && beginHoldThrow(aimed.id, aimed.el, ev) && holdThrow) holdThrow.open = true;
     }
   }
 });
@@ -3438,16 +3453,17 @@ function updateLook(dt) {
 // Each frame of play: a press kept for this moment, and where the buttons are.
 let dockSeen = 0;
 function tickInput(s, dt) {
-  const due = input.due(s);
+  const due = input.due(s, !!holdThrow);
   if (due === "scramble") scramble();
   else if (due === "run") pocketMove("run");
   else if (due === "keep") act({ type: "keep" });
   else if (due === "away") throwAwaySoon();
   stick.sync(s, app.touch && ctl.touchStick && !app.runFilm && !app.sideline, app.pocket.mode === "choose");
-  if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) {
-    dockSeen = 0.25;
-    input.setDock(actions.getBoundingClientRect(), canvas.getBoundingClientRect());
-  }
+  if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) seeDock();
+}
+function seeDock() {
+  dockSeen = 0.25;
+  input.setDock(actions.getBoundingClientRect(), canvas.getBoundingClientRect());
 }
 
 if (prefs.sound === false || params.get("sound") === "0") audio.setEnabled(false);
@@ -3561,7 +3577,10 @@ overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv")
 function showHelp() {
   if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
   const list = legacyBindings(app.touch ? "touch" : "desktop", ctl);
-  openSheet("Controls", [...(app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows))), replayGuideButton()].filter(Boolean));
+  openSheet("Controls", app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows)));
+  const again = replayGuideButton();
+  // (Beside Done, so it is in view however long the list.)
+  if (again) overlay.querySelector(".tv-sheet .tv-done")?.before(again);
 }
 
 const THUMB_CONTROLS = [
@@ -4618,6 +4637,13 @@ function placeMarks(s, players) {
   for (const [id, el] of targetEls) {
     if (!activeIds.has(id)) el.hidden = true;
   }
+  // The pick was made from the last frame's tags; make it again from these.
+  const lit = targets.length ? input.rechoose(s) : undefined;
+  if (lit !== undefined && lit !== app.aimId) {
+    app.aimId = lit;
+    for (const t of app.visibleTargets) t.el.classList.toggle("on", t.id === lit);
+  }
+  marksEl.classList.toggle("fp-cycled", !!input.st.cycled);
 }
 
 // The sound follows the game: held while a menu is over a game in progress,
@@ -4664,7 +4690,7 @@ controls.attachGuide(guide);
 function replayGuideButton() {
   if (controls.ownSettings || bench || guide.available === false) return null;
   return h("button", {
-    class: "btn fp-guide-replay",
+    class: "fp-guide-replay",
     type: "button",
     text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
     onclick: () => {

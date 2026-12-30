@@ -1,6 +1,8 @@
 // The player's own control settings: how fast the view turns, which way is
-// up, how long a hold takes to become a lob. Every default plays the way the
-// game always has. Kept apart from the rest of first person's settings.
+// up, how long a hold takes to become a lob. The defaults play the way the
+// game always has, except that a right-click no longer throws the ball away
+// unless asked for: a trackpad makes one by accident too easily. Kept apart
+// from the rest of first person's settings.
 
 export const CONTROLS_STORE = "qb-fp:controls:v1";
 
@@ -13,12 +15,12 @@ export const OPTIONS = Object.freeze([
   { id: "sensitivity", kind: "range", label: "Look sensitivity", hint: "How far the view turns for the same movement.", default: 1, min: 0.5, max: 2, step: 0.1, format: times, device: "all", stops: [0.6, 0.8, 1, 1.3, 1.6, 2] },
   { id: "invertY", kind: "toggle", label: "Invert look", hint: "Moving up looks down.", default: false, device: "all" },
   { id: "lobHold", kind: "choice", label: "Hold for a lob", hint: "How long to hold before a throw becomes a lob.", default: "standard", choices: pick(["quick", "Quick"], ["standard", "Standard"], ["relaxed", "Relaxed"]), device: "all" },
-  { id: "clickAway", kind: "choice", label: "Click on open field", hint: "Whether a click away from every receiver throws to the highlighted one.", default: "anywhere", choices: pick(["anywhere", "Throws"], ["near", "Does nothing"]), device: "desktop" },
-  { id: "rightClickAway", kind: "toggle", label: "Right-click away", hint: "Turn off if your trackpad throws the ball away by accident.", default: true, device: "desktop" },
+  { id: "clickAway", kind: "choice", label: "Click on open field", hint: "Whether a click away from every receiver throws to the highlighted one.", default: "anywhere", choices: pick(["anywhere", "Throws to lit receiver"], ["near", "Does nothing"]), device: "desktop" },
+  { id: "rightClickAway", kind: "toggle", label: "Right-click throws away", hint: "Right-clicking in play throws the ball away. T always does.", default: false, device: "desktop" },
   { id: "dragStyle", kind: "choice", label: "Drag to look", hint: "Whether your head or the field follows your finger.", default: "steer", choices: pick(["steer", "Head follows"], ["grab", "Field follows"]), device: "touch" },
   { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner for moving in the pocket.", default: true, device: "touch" },
-  { id: "moveRelative", kind: "choice", label: "Movement direction", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
-  { id: "openingTurn", kind: "toggle", label: "Opening turn", hint: "On quick throws the view turns toward the play at the snap.", default: true, device: "all" },
+  { id: "moveRelative", kind: "choice", label: "Forward moves me", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
+  { id: "openingTurn", kind: "toggle", label: "Auto-turn toward play at snap", hint: "On quick throws the view turns toward the play at the snap.", default: true, device: "all" },
 ]);
 
 const BY_ID = new Map(OPTIONS.map((o) => [o.id, o]));
