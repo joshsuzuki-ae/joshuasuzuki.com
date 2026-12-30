@@ -158,13 +158,24 @@ export function createMenus(host) {
     root.toggleAttribute("data-drawn", drawnOnce || !!app.state);
   };
   const ask = (q, yes) => shell.ask(q && { info: info(), ...q }, yes, askView);
+  // Counts a snap just finished. True when its grade is still to come.
+  function settle(g) {
+    if (g.mode !== "daily") return false;
+    const n = g.snaps.length;
+    const pending = !!host.settle(true);
+    if (g.snaps.length !== n && live() && shell.has("pause")) shell.renew(pause(g));
+    return pending;
+  }
   // Asks before `what` ends the game in progress. A snap just finished counts first.
   function askLeave(what, more, yes) {
     const was = live();
-    const pending = !!was && was.mode === "daily" && !!host.settle();
+    const pending = !!was && settle(was);
     if (was && !live()) return host.result();
     const q = leaveAsk(was, what, { dateKey, pending, ...more });
-    ask(q && { ...q, what, game: was, pending }, yes);
+    ask(q && { ...q, what, game: was, pending }, () => {
+      if (was && was.mode === "daily" && host.leaveTape) host.leaveTape();
+      yes();
+    });
   }
   const back = () => shell.back();
   const kicker = () => (shell.has("pause") ? "Paused" : shell.has("home") ? "Main menu" : "");
@@ -172,6 +183,11 @@ export function createMenus(host) {
   const today = () => {
     const g = host.previewGame();
     return matchup(host.themeFor(g), g.weather);
+  };
+  // A situation's matchup before its game exists, under that game's own sky.
+  const ahead = (c) => {
+    const m = host.situationTheme ? matchup(host.situationTheme(c.sit)) : null;
+    return { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "", ...(m && { kickoff: m.kickoff, sky: m.sky, time: m.time, weather: m.weather }) };
   };
   const state = () => dailyState(prefs, dateKey, host.book());
 
@@ -195,8 +211,7 @@ export function createMenus(host) {
   function startSituation(sit) {
     const c = situationCard(sit.id);
     const run = () => {
-      const m = today();
-      coming = c ? { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: m.kickoff, sky: m.sky }, kind: "situation", situation: c } : null;
+      coming = c ? { over: c.event, title: c.name, match: ahead(c), kind: "situation", situation: c } : null;
       host.situation(sit);
     };
     const g = live();
@@ -226,7 +241,7 @@ export function createMenus(host) {
   function toMain(ev) {
     const g = live();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    const pending = g.mode === "daily" && !!host.settle();
+    const pending = settle(g);
     const q = leaveAsk(g, "main", { dateKey, pending });
     if (!q) return;
     ev.preventDefault();
@@ -332,7 +347,7 @@ export function createMenus(host) {
   }
 
   function pause(g) {
-    const gs = gameState(g, app.theme, dateKey);
+    const gs = gameState(g, app.theme, dateKey, host.elapsed ? host.elapsed() : null);
     gs.done = over(g);
     const s = app.state;
     const st = gs.kind === "situation" ? state() : null;
@@ -411,6 +426,9 @@ export function createMenus(host) {
     shell,
     picture: () => host.picture(),
     info,
+    // Whether a menu over the game holds it, and whether its end screen is next.
+    holds: () => !!held(),
+    ends: (g) => (ended = g),
 
     menu() {
       ready();
@@ -480,7 +498,7 @@ export function createMenus(host) {
         return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
       }
       const c = host.deepLink && !app.game ? situationCard(host.deepLink) : null;
-      if (c) return { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "" }, kind: "situation", situation: c };
+      if (c) return { over: c.event, title: c.name, match: ahead(c), kind: "situation", situation: c };
       return host.autoStart && !app.game ? { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" } : null;
     },
 

@@ -3562,6 +3562,8 @@ function showSituationSummary() {
   stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
   sitHush();
+  menus.ends(g);
+  syncAudio();
   if (audio.enabled) {
     sitWhistle("whistle");
     const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
@@ -3652,8 +3654,9 @@ function showMenu() {
 }
 
 // A snap that is over counts before he leaves. True when its grade is still to come.
-function settleNow() {
-  if (app.replay) flow.stopReplay();
+// `asking`: he may yet stay, so the teach tape is left where it is.
+function settleNow(asking = false) {
+  if (app.replay && !asking) flow.stopReplay();
   if (app.runFilm) flow.skipFilm();
   settlePostPlay(app.postPlay);
   const s = app.state;
@@ -3721,6 +3724,7 @@ const menus = tv.createMenus({
   settings,
   previewGame: () => previewGame(),
   themeFor,
+  situationTheme: (sit) => themeFor({ mode: "situation", situation: sit, weather: null, road: situationRoad(sit) }),
   picture: () => picture,
   book: () => flow.currentBook(),
   setBook(id) {
@@ -3737,6 +3741,8 @@ const menus = tv.createMenus({
   result: () => (isSituation() ? showSituationSummary() : showPostgame()),
   quit: quitGame,
   settle: settleNow,
+  elapsed: () => sitLiveElapsed(app.state),
+  leaveTape: () => app.replay && flow.stopReplay(),
   sound: () => audio.enabled,
   setSound,
   lead: menuLead,
@@ -4328,7 +4334,7 @@ function placeMarks(s, players) {
 const heard = { paused: false, focus: 0 };
 function syncAudio() {
   const g = app.game;
-  const paused = (!overlay.hidden || !!lostLayer) && !!app.state && !!g && !g.over && !(g.sitGame && g.sitGame.over) && overlayName !== "loading";
+  const paused = (!overlay.hidden || !!lostLayer) && !!app.state && !!g && ((!g.over && !(g.sitGame && g.sitGame.over)) || (!lostLayer && menus.holds())) && overlayName !== "loading";
   if (paused !== heard.paused) {
     heard.paused = paused;
     audio.setPaused?.(paused);

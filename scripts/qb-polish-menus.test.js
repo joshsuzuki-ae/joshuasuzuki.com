@@ -513,3 +513,32 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   for (const d of [...rows({ touch: true }), ...rows({ touch: false })]) drop(d.id);
   S.registerControls(null);
 });
+
+test("a snap saved mid-Daily keeps its reason for the menus", async () => {
+  const { snapRow } = await menus("model.js");
+  const { snapshotDaily, applyDailyResume } = await load("fp/js/resume.js");
+  const a = snap(1.2), b = snap(-1.5, "int", 0), c = snap(0.2);
+  a.grade.why = "The right read.";
+  b.grade.notes = ["Forced it."];
+  const g = daily();
+  assert.equal(applyDailyResume(g, JSON.parse(JSON.stringify(snapshotDaily(daily([a, b, c]), DAY)))), true);
+  assert.deepEqual(g.snaps.map((x, i) => snapRow(x, i).why), ["The right read.", "Forced it.", ""]);
+  assert.equal(snapshotDaily(g, DAY).snaps[0].grade.reason, "The right read.");
+});
+
+test("the pause menu agrees with the score bug and the card in play", async () => {
+  const { gameState, situationCards, situationCard } = await menus("model.js");
+  for (const c of situationCards()) assert.deepEqual([c.us.code, c.them.code], [c.sit.offense, c.sit.defense], c.id);
+  const card = situationCard("2003-mnf-colts-down-21-bucs");
+  const at = (more = {}, game = {}, elapsed = null) => gameState({ ...daily(), mode: "situation", situation: card.sit, sitGame: { series: { ...card.sit.start, ...more } }, ...game }, null, DAY, elapsed);
+  const us = card.sit.start.us;
+  assert.equal(at().need, "Three scores");
+  const tried = at({ us: us + 6, down: 2, togo: 1, los: 99, pendingTry: { atClock: 200 } });
+  assert.deepEqual([tried.down, tried.ball, tried.los, tried.need], ["Touchdown, try next", "Their 2", 98, "Two scores after the try"]);
+  assert.equal(at({ us: us + 6, pendingTry: {} }, { pendingTwoPt: true }).down, "2-pt try");
+  assert.equal(at({ us: us + 8 }).need, "Two scores");
+  assert.equal(at({ us: us + 14 }).need, "Touchdown to tie");
+  assert.equal(at({ us: us + 22 }).need, "Run out the clock");
+  assert.equal(at({ clock: 100 }, {}, 2).clock, "1:38");
+  assert.equal(at({ clock: 100, untimedDown: true }, {}, 2).clock, "1:40");
+});

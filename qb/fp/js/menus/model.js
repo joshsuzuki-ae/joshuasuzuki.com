@@ -4,7 +4,7 @@ import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb, formationWord } from "../../.
 import { CONCEPTS, alignFormation, conceptRoutes, fitPlayName } from "../../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../../js/sim/routes.js";
 import { CENTER_X, downLabel } from "../../../js/sim/field.js";
-import { clockText } from "../../../js/sim/series.js";
+import { clockText, clockRegime } from "../../../js/sim/series.js";
 import { passerRating, bandOf, playText, dayCeiling, tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
 import { dailyNumber, gameGrade } from "../../../js/sim/game.js";
 import { TEAMS, PLAYBOOK_TEAMS, teamByCode } from "../../../js/render/teams.js";
@@ -120,7 +120,7 @@ export function snapRow(x, i = 0) {
   let outcome = r.td ? "Touchdown" : OUTCOME[r.kind] || (r.kind ? r.kind[0].toUpperCase() + r.kind.slice(1) : "");
   if (x.twoPt) outcome = x.twoPt.good ? "2-pt good" : "2-pt no good";
   else if (r.kind !== "incomplete" && r.kind !== "int" && num(r.yards) !== null) outcome += ` ${signed(r.yards)}`;
-  return { n: i + 1, tier: t, grade: playGrade(play), play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome, label: g.label || TIER_LABEL[t] || "", why: String(g.why || (g.notes && g.notes[0]) || "") };
+  return { n: i + 1, tier: t, grade: playGrade(play), play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome, label: g.label || TIER_LABEL[t] || "", why: String(g.why || (g.notes && g.notes[0]) || g.reason || "") };
 }
 
 export function statLine(s = {}) {
@@ -268,7 +268,8 @@ export const downWords = (down, togo, los) => `${downLabel(down)} & ${los + togo
 
 const side = (code, points) => {
   const t = look(teamByCode(code));
-  return { ...t, code: t.code || code, points };
+  // (The code the score bug shows.)
+  return { ...t, code: code || t.code, points };
 };
 
 export function situationCard(id) {
@@ -293,8 +294,45 @@ export const situationCards = () => ALL.map((s) => situationCard(s.id));
 
 // ------------------------------------------------------------ in a game
 
-// What the pause menu says about the game under it.
-export function gameState(g, theme, dateKey) {
+// The score it takes to make up `short` points.
+const scoresFor = (short) => (short > 16 ? "Three scores" : short > 8 ? "Two scores" : short === 8 ? "Touchdown and two" : short > 3 ? "Touchdown" : "Field goal");
+
+// What a situation asks for with the score as it stands, reckoned as the
+// card in play reckons it (needNow in ui/situations-ui.js).
+export function needLive(sit, s, goingForTwo = false) {
+  const goal = sit.goal || {};
+  const margin = s.us - s.them;
+  const regime = clockRegime({ ...s, over: null }, sit.goal);
+  if (s.pendingTry) {
+    // (The try the chart in play suggests, unless one is under way.)
+    const two = goingForTwo || (s.quarter === 4 && s.clock <= 600 && (margin === -2 || (s.clock <= 300 && (margin === -5 || margin === 1))));
+    const pts = two ? 2 : 1;
+    if (goal.kind === "score_half") {
+      const short = Math.max(goal.targetPoints ?? 3, s.them - sit.start.them) - (s.us - sit.start.us);
+      if (short <= 0) return "No more points";
+      if (short <= 2) return goingForTwo ? "Convert the two" : `${plural(short, "point")} on the try`;
+      return `${scoresFor(short - pts)} after the try`;
+    }
+    if (margin > 0) return `Hold the ${margin}-point lead`;
+    const short = margin === 0 ? 1 : (goal.kind === "tie_or_win" ? 0 : 1) - margin;
+    if (short <= 2) {
+      const n = goingForTwo ? 2 : short;
+      return `${goingForTwo ? "Convert" : plural(n, "point")} to ${margin + n === 0 ? "tie" : "lead"}`;
+    }
+    return `${scoresFor(short - pts)} after the try`;
+  }
+  if (s.quarter === 2 && regime.mode === "hurry") return regime.need === "fg" ? "Field goal before the half" : "Touchdown before the half";
+  if (margin > 0) return regime.mode === "run-out" ? "Run out the clock" : `Hold the ${margin}-point lead`;
+  if (margin < -16) return "Three scores";
+  if (margin < -8) return "Two scores";
+  if (margin === -8) return "Touchdown and two to tie";
+  const kick = margin > -4;
+  return `${kick ? "Field goal" : "Touchdown"} to ${margin + (kick ? 3 : 7) > 0 ? "win" : "tie"}`;
+}
+
+// What the pause menu says about the game under it. `elapsed`: seconds of a
+// situation play that its clock has yet to take off.
+export function gameState(g, theme, dateKey, elapsed = null) {
   const book = PLAYBOOKS[g.options && g.options.playbook];
   const base = { book: book ? book.displayName : "", bookId: book ? book.id : null, match: matchup(theme, g.weather), snaps: g.snaps.map(snapRow), stats: statLine(g.stats), played: g.snaps.length };
   if (g.mode === "situation") {
@@ -302,19 +340,25 @@ export function gameState(g, theme, dateKey) {
     const sg = g.sitGame || {};
     const ser = sg.series || sg;
     const live = sg.series && !sg.series.over;
+    const sit = g.situation;
+    const two = !!g.pendingTwoPt;
+    const trying = two || !!ser.pendingTry;
+    const timed = Number.isFinite(elapsed) && !trying && !ser.untimedDown;
+    const moved = Number.isFinite(ser.us) && Number.isFinite(ser.them) && (trying || ser.us !== sit.start.us || ser.them !== sit.start.them);
+    const los = trying ? 98 : live ? ser.los : null;
     return {
       ...base,
       kind: "situation",
       over: card ? card.event : g.situation.game,
       title: card ? card.name : g.situation.title,
-      need: card ? card.need : "",
+      need: sg.over ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
       us: side(g.situation.offense, ser.us ?? 0),
       them: side(g.situation.defense, ser.them ?? 0),
-      clock: clockText(ser.clock ?? 0),
+      clock: clockText(timed ? Math.max(0, (ser.clock ?? 0) - elapsed) : ser.clock ?? 0),
       period: ser.quarter ? `${downLabel(ser.quarter)} quarter` : "",
-      down: live ? downWords(ser.down, ser.togo, ser.los) : "",
-      ball: live ? spotWords(ser.los) : "",
-      los: live ? ser.los : null,
+      down: two ? "2-pt try" : trying ? "Touchdown, try next" : live ? downWords(ser.down, ser.togo, ser.los) : "",
+      ball: los === null ? "" : spotWords(los),
+      los,
       ours: ser.timeouts ?? 0,
       theirs: ser.oppTimeouts ?? 0,
       // (The passer rating belongs to the Daily.)

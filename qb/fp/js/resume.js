@@ -4,6 +4,8 @@ import { passerRating } from "../../js/sim/grading.js";
 
 function cleanSnap(sn) {
   if (!sn || !sn.grade || !sn.result) return null;
+  // The one line the menus show beside a snap.
+  const reason = sn.grade.why || (Array.isArray(sn.grade.notes) && sn.grade.notes[0]) || sn.grade.reason;
   return {
     concept: sn.concept || "",
     ...(sn.called ? { called: String(sn.called) } : {}),
@@ -19,6 +21,7 @@ function cleanSnap(sn) {
       ceiling: sn.grade.ceiling ?? null,
       label: sn.grade.label || "",
       coverage: sn.grade.coverage || sn.coverage || "",
+      ...(typeof reason === "string" && reason ? { reason: reason.slice(0, 400) } : {}),
     },
   };
 }

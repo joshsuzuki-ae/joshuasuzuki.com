@@ -135,6 +135,23 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
       return s;
     },
 
+    // Puts `s` in the place of the screen with its id, wherever that is in the stack.
+    renew(s) {
+      const i = live() ? stack.findIndex((x) => x.id === s.id) : -1;
+      if (i < 0) return null;
+      if (i === stack.length - 1) return shell.swap(s);
+      const old = stack[i];
+      const id = old.kept && old.kept.dataset && old.kept.dataset.nav;
+      if (old.gone) old.gone();
+      stack[i] = s;
+      s.el.dataset.screen = s.id;
+      s.el.tabIndex = -1;
+      s.el.hidden = true;
+      s.kept = (id && s.el.querySelector(`[data-nav="${id}"]`)) || null;
+      old.el.replaceWith(s.el);
+      return s;
+    },
+
     pop() {
       if (!live()) return;
       if (stack.length < 2) return close();
