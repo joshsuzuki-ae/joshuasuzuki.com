@@ -132,18 +132,18 @@ function rig(s, { make = null, w = 1280, h = 720, touch = false, shake = "off", 
     const ev = { target: canvas, button: 0, clientX: x, clientY: y, pointerId: 1, pointerType, timeStamp: R.now, preventDefault() {}, stopPropagation() {} };
     const begin = (id) => { got.id = id; R.hold = { id, pointerId: 1, lob: false, began: R.now }; };
     const tag = (e) => {
-      if (R.turn.on && R.turn.press(e, tag, field, true)) return;
+      if (R.turn.takes && R.turn.press(e, tag, field, true)) return;
       got.how = "tag";
       begin(e.target.closest(".fp-target[data-target-id]").dataset.targetId);
     };
     const field = (e) => {
-      if (R.turn.on && R.turn.press(e, tag, field, false)) return;
+      if (R.turn.takes && R.turn.press(e, tag, field, false)) return;
       got.how = "field";
       const pick = touch ? app.visibleTargets.find((t) => t.id === v.tappedMan(R.chips.trail, R.now, x, y)) : input.under(x, y) || input.away(x, y);
       if (pick) begin(pick.id);
     };
     R.thumbs.set(1, { field: true });
-    const hit = !R.turn.on && tagAt(R.drawn, x, y, { touch });
+    const hit = !R.turn.takes && tagAt(R.drawn, x, y, { touch });
     if (hit) tag({ ...ev, target: { closest: () => els.get(hit.id) } });
     else field(ev);
     return got;
@@ -221,12 +221,18 @@ for (const [name, make, more] of [["out and back", outAndBack(165, 1)], ["the ot
         if (i === 0) assert.ok(A.turn.on && A.tags.board !== own, "from the first live frame");
         if (A.turn.on) {
           frames++;
-          last = A.drawn.map((d) => ({ id: d.id, side: d.side, gap: d.side === d.m.side ? Math.hypot(d.cx - d.m.cx, d.cy - d.m.cy) : Infinity }));
+          last = A.drawn.map((d) => ({ id: d.id, gap: d.side === d.m.side ? Math.hypot(d.cx - d.m.cx, d.cy - d.m.cy) : Infinity }));
+        } else if (last) {
+          for (const d of last) {
+            const now = A.drawn.find((t) => t.id === d.id);
+            if (now && now !== own.men.get(d.id)) continue; // eased over a moment longer
+            assert.ok(d.gap < 3, `${d.id} is ${d.gap} px off as the turn ends`);
+          }
+          last = null;
         }
       });
       assert.ok(frames > 70);
-      assert.ok(!A.turn.on && A.tags.board === own && !A.frame.turn);
-      for (const d of last) assert.ok(d.gap < 3, `${d.id} is ${d.gap} px off as the turn ends`);
+      assert.ok(!A.turn.on && !A.turn.takes && A.tags.board === own && !A.frame.turn);
     }
   });
 }
@@ -463,6 +469,39 @@ test("drawn tags neither flicker, pile up nor linger at an edge", () => {
     assert.ok(over <= 6, `${what}: ${over} overlaps`);
     assert.ok(linger <= 12, `${what}: lingered ${linger}`);
     assert.ok(dim < 0.9 && dim >= TURN_TAGS.quiet - 0.01, `${what}: dimmed to ${dim}`);
+  }
+});
+
+test("a man the board lets in just after the turn doesn't blink to an edge", () => {
+  for (const [at, way, o] of [[["2027-01-24", "mcvay"], 1, {}], [DEEP, -1, { w: 844, h: 390, touch: true }]]) {
+    const kept = (A) => (!A.turn.on && A.turn.takes ? A.drawn.find((d) => d.m && d.m.side) : null);
+    const { s, A, B } = pair(at, { make: outAndBack(160, way), ...o });
+    until(s, [A, B], () => !!kept(A));
+    const d = kept(A), id = d.id;
+    let x = d.cx, y = d.cy, frames = 0;
+    run(s, [A, B], 1.2, (i) => {
+      same(A, B, `frame ${i}`);
+      const t = A.drawn.find((t) => t.id === id);
+      assert.equal(t.side, 0, "he stays in view");
+      assert.ok(Math.hypot(t.cx - x, t.cy - y) < 60, `moved ${Math.hypot(t.cx - x, t.cy - y)} px`);
+      x = t.cx; y = t.cy;
+      if (A.turn.takes) frames++;
+    });
+    assert.ok(frames > 2 && !A.turn.takes && !A.frame.turn);
+    assert.equal(A.drawn, A.tags.board.items);
+    assert.equal(d.rec.e.style.pointerEvents, "");
+
+    // A press on him meanwhile is his, and the hold keeps to the drawn tag.
+    const two = pair(at, { make: outAndBack(160, way), ...o });
+    until(two.s, [two.A], () => !!kept(two.A));
+    const e = kept(two.A);
+    assert.equal(two.A.press(e.cx, e.cy).id, id);
+    run(two.s, [two.A], 0.05);
+    const r = two.A.turn.held(two.A.hold).getBoundingClientRect();
+    assert.ok(Math.abs(r.left + r.width / 2 - e.cx) < 0.5 && e.hold);
+    // Clearing the tags lets go of him.
+    two.A.frame.turn.end();
+    assert.ok(!two.A.turn.takes && !two.A.frame.turn);
   }
 });
 

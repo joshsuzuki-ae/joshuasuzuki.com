@@ -1689,7 +1689,7 @@ function throwTo(id, throwType = "bullet") {
 }
 
 function holdTargetRect(rec) {
-  const el = (turnTags.on && turnTags.held(rec)) || holdTargetEl(rec);
+  const el = (turnTags.takes && turnTags.held(rec)) || holdTargetEl(rec);
   if (!el || !el.isConnected || el.hidden) return null;
   return el.getBoundingClientRect();
 }
@@ -3306,7 +3306,7 @@ function lookAtSnap(s) {
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
 marksEl.addEventListener("pointerdown", pressTag);
 function pressTag(ev) {
-  if (turnTags.on && turnTags.press(ev, pressTag, pressCanvas, true)) return;
+  if (turnTags.takes && turnTags.press(ev, pressTag, pressCanvas, true)) return;
   const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
   if (!chip) return;
   if (!byThumb(ev) && rightPress(ev)) {
@@ -3352,7 +3352,7 @@ window.addEventListener("pointercancel", (ev) => {
 // bullet/lob, or advances huddle/run-film/slide/sideline.
 onCanvas("pointerdown", pressCanvas);
 function pressCanvas(ev) {
-  if (turnTags.on && turnTags.press(ev, pressTag, pressCanvas, false)) return;
+  if (turnTags.takes && turnTags.press(ev, pressTag, pressCanvas, false)) return;
   if (byThumb(ev)) return pressField(ev);
   if (uiInput.echo(ev)) return;
   const s = app.state;

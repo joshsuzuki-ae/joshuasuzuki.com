@@ -13,7 +13,9 @@
 // he will come in from, in a row kept for him through the turn, and leaves
 // that edge as soon as he is back in view. Tags in view keep the
 // arrangement the unseen board gives them, and over the last stretch home
-// everything settles onto that board. Presses are in head-turn-input.js.
+// everything settles onto that board. A man that board is about to let in
+// stays drawn in view, for a moment past the end if need be, rather than
+// blink to an edge and back. Presses are in head-turn-input.js.
 import { angleDiff, cameraOf, turnHost } from "../view.js";
 import { chipClass, chipWidth, createBoard } from "../hud/tags-model.js";
 import { besideTag, createTagLayout, layoutTags, EDGE, LAYOUT } from "../hud/tags-layout.js";
@@ -39,6 +41,7 @@ export const TURN_TAGS = Object.freeze({
   passFor: 0.3, // and the seconds he must have left in view
   again: 0.2, // seconds before a man who just left comes back near the edge
   cross: 0.1, // seconds before a cue crosses to the other edge
+  grace: 0.25, // seconds past the end within which the board must be due to let in a man kept in view
   calm: 170 * DEG, // radians a second from which tags quiet down
   fast: 340 * DEG, // and at which they are quietest
   quiet: 0.5, // opacity of a tag in view at its quietest
@@ -229,6 +232,21 @@ function passing(P, home, goal, half) {
   return sum;
 }
 
+// About how many seconds until board `B` lets in man `m`, whom it holds at
+// an edge. `a` is his bearing off the middle, `rate` how fast that closes
+// (radians a second) and `focal` the lens in pixels.
+export function letsIn(B, m, a, rate, yards, focal) {
+  const f = B.f, inset = f.touch ? Math.max(0, (f.clear ? f.clear.left : 0) - 6) + 15 : 0;
+  if (yards < EDGE.close) return Infinity;
+  const to = (depth) => {
+    const lim = Math.min(Math.atan(Math.max(0, f.w / 2 - inset - depth) / focal), f.touch ? Math.PI / 2 : EDGE.coneBack);
+    return a <= lim ? 0 : rate > 0.05 ? (a - lim) / rate : Infinity;
+  };
+  const t = Math.min(Math.max(to(EDGE.back), EDGE.rest - m.held), to(EDGE.sure));
+  if (f.touch || yards >= EDGE.near) return t;
+  return Math.min(t + Math.max(0, EDGE.enter - m.enter), Math.max(t, to(EDGE.deep * B.k)));
+}
+
 // `page`: { view, tags, frame, still, app, input, els, root, canvas, thumbs, chips, holding }.
 // `make` builds the model the turn is foreseen with.
 export function createTurnTags(page) {
@@ -236,6 +254,7 @@ export function createTurnTags(page) {
   const drawnCam = {}, cam = {};
   let host = null, of = null, B = null, U = null, lens = null, pic = null, held = null, plain = null;
   let P = createPhase();
+  let after = null; // { t, men }: tags kept in view a moment past the end
   const men = new Map();
   const out = [];
   const cols = [new Map(), new Map()]; // id -> row kept for him on that side
@@ -244,7 +263,7 @@ export function createTurnTags(page) {
   let promptWas = -1;
   const touched = new Set();
   const T = {
-    on: false, k: 1, touch: false, unseen: [], drawn: out, marks: [], trail: [], clicks: "unseen", thumbs: "unseen", prompt: null,
+    on: false, after: false, k: 1, touch: false, unseen: [], drawn: out, marks: [], trail: [], clicks: "unseen", thumbs: "unseen", prompt: null,
     itemOf: (id, drawn) => (drawn ? out : T.unseen).find((t) => t.id === id) || null,
     lit: new Map(),
     light(id, on) {
@@ -261,6 +280,7 @@ export function createTurnTags(page) {
   const seen = (x, y, z) => pic.screen(x, y, z);
 
   function begin(h) {
+    done();
     host = h;
     of = h.play;
     B = tags.board;
@@ -278,8 +298,10 @@ export function createTurnTags(page) {
     frame.turn = api;
   }
 
-  function end() {
+  function end(keep = false) {
+    done();
     if (!T.on) return;
+    const kept = keep === true && P.locked ? out.filter((d) => d.mode === "own" && !d.side && d.kind === "chip" && !d.hold && d.frame === U.frame && (d.m.side || (d.ahead && Math.hypot(d.cx - d.m.cx, d.cy - d.m.cy) > 1.5))) : [];
     release();
     T.on = false;
     Object.assign(B, U);
@@ -296,6 +318,26 @@ export function createTurnTags(page) {
     }
     touched.clear();
     host = of = lens = null;
+    if (kept.length) {
+      after = { t: 0, men: new Map(kept.map((d) => [d.id, d])), of: B.of, key: B.key };
+      T.after = true;
+      T.clicks = T.thumbs = "drawn";
+      T.lit.clear();
+      frame.turn = api;
+    }
+  }
+
+  function done() {
+    if (!after) return;
+    after = null;
+    T.after = false;
+    frame.turn = null;
+    for (const r of touched) {
+      r.e.style.pointerEvents = ""; r.inert = false;
+      const m = B.men.get(r.turnId);
+      if (m) r.hop = m.hop || 0;
+    }
+    touched.clear();
   }
 
   function release() {
@@ -310,7 +352,7 @@ export function createTurnTags(page) {
   function manOf(m) {
     let d = men.get(m.id);
     if (!d) {
-      d = { ...m, dim: null, m, known: false, since: 9, crossT: 0, ox: 0, oy: 0, push: 0, hop: m.hop || 0, uhop: m.hop || 0, home: 0, goal: 0, ends: m.side, deep: -1e9, inward: 0, judged: false, led: false, rec: null, pinned: false, mode: "" };
+      d = { ...m, dim: null, m, known: false, since: 9, crossT: 0, ox: 0, oy: 0, push: 0, hop: m.hop || 0, uhop: m.hop || 0, home: 0, goal: 0, ends: m.side, off: 0, rate: 0, early: false, ahead: false, judged: false, led: false, rec: null, pinned: false, mode: "" };
       men.set(m.id, d);
     }
     d.m = m;
@@ -347,31 +389,33 @@ export function createTurnTags(page) {
     d.tucked = m.tucked; d.sky = false; d.cls = m.cls; d.cue = m.cue; d.glide = m.glide;
   }
 
+  // Radians a second he is coming toward the middle at home.
+  function closes(d, dt) {
+    const a = Math.abs(d.home);
+    if (!d.known) d.rate = 0;
+    else if (dt > 0) d.rate += ((d.off - a) / dt - d.rate) * ease(dt, 10);
+    d.off = a;
+  }
+
   // Which edge a drawn man is past, or 0.
   function sideFor(d, at, pt, half, halfHome, dt) {
     const m = d.m, f = U.f;
     const prev = d.known ? d.side : m.side;
     const inset = f.touch ? Math.max(0, (f.clear ? f.clear.left : 0) - 6) + 15 : 0;
     const depthOf = (q) => (q ? Math.min(q.x - inset, f.w - inset - q.x) : -1e9);
-    // Pixels a second he is coming in from the edge at home.
-    const deep = depthOf(m.pt);
-    if (dt > 0) d.inward = d.known && deep > -1e8 && d.deep > -1e8 ? lerp(d.inward, (deep - d.deep) / dt, 0.5) : 0;
-    d.deep = deep;
-    if (P.locked) {
-      // One the unseen board lets in before the head stops stays in view.
-      if (!prev && m.side && m.pt && P.due < 1 && Math.abs(d.home) < EDGE.coneBack) {
-        const left = P.due - 0.03;
-        const reach = deep >= EDGE.back ? 0 : d.inward > 0 ? (EDGE.back - deep) / d.inward : Infinity;
-        const wait = Math.max(reach, m.enter > 0 ? EDGE.enter - m.enter : 0, deep < EDGE.sure ? EDGE.rest - m.held : 0);
-        if (wait < left) return 0;
-      }
-      return m.side;
-    }
     const depth = depthOf(pt);
     const tall = pt ? Math.min(pt.y, f.h - pt.y) : -1e9;
     const rel = wrap(d.home - P.left), a = Math.abs(rel);
     const cone = f.touch ? Math.PI / 2 : EDGE.cone;
     const yards = Math.hypot(at.head[0] - drawnCam.x, at.head[1] - drawnCam.y);
+    // One the unseen board lets in about when the head stops stays in view.
+    const early = d.early;
+    d.early = false;
+    if (!prev && m.side && m.kind === "chip" && !m.hold && P.back && P.eta < 0.6 && depth > -f.w * 0.3 && tall >= -0.1 * f.h) {
+      const wait = letsIn(U, m, Math.abs(d.home), d.rate, yards, (f.h / 2) / tanOf(cam.fov));
+      if (wait < P.eta + K.grace * (early ? 1.8 : 1)) { d.early = d.ahead = true; return 0; }
+    }
+    if (P.locked) return m.side;
     const inNow = depth >= EDGE.out && tall >= -EDGE.over * f.h && a <= cone + 0.04;
 
     // Where he is expected to be as the head gets home.
@@ -554,7 +598,73 @@ export function createTurnTags(page) {
     }
   }
 
+  // Just past the end: the board as it is, but for the men kept in view.
+  function carry(items, each) {
+    U = B;
+    const f = B.f, dt = B.dt, box = B.box, k = B.k, row = (B.z.h + B.z.gap) * k;
+    if (!(dt <= LAYOUT.cut) || B.of !== after.of || B.key !== after.key || f.sky) { done(); return items; }
+    after.t += dt;
+    const placed = items.filter((m) => !after.men.has(m.id));
+    for (const [id, d] of after.men) {
+      const m = items.find((t) => t.id === id);
+      const drop = () => { after.men.delete(id); if (m) placed.push(m); };
+      if (!m || m.kind !== "chip" || !m.at || !m.at.head || !m.pt || m.tucked || (m.hold && !I.onDrawnHold(f.hold))) { drop(); continue; }
+      d.m = m;
+      d.known = true;
+      copy(d);
+      d.at = m.at; d.pt = m.pt; d.x = m.x; d.y = m.y;
+      d.home = angleDiff(f.cam.yaw, Math.atan2(m.at.head[1] - f.cam.y, m.at.head[0] - f.cam.x));
+      closes(d, dt);
+      d.side = 0; d.far = !m.side && m.far;
+      dress(d);
+      const hw = d.w / 2, hh = d.h / 2;
+      const cx = (v) => clamp(v, box.left + hw, Math.max(box.left + hw, box.right - hw));
+      const cy = (v) => clamp(v, box.top + hh, Math.max(box.top + hh, box.bottom - hh));
+      const hx = cx(m.x), hy = cy(m.y - d.lift - hh);
+      let ox = d.aside || 0, oy = d.push;
+      if (m.side) {
+        const wait = letsIn(B, m, d.off, d.rate, Math.hypot(m.at.head[0] - f.cam.x, m.at.head[1] - f.cam.y), (f.h / 2) / tanOf(f.cam.fov));
+        // He isn't coming after all.
+        if (!m.hold && (after.t > K.grace * 2 || after.t + wait > K.grace * 2.4)) { drop(); continue; }
+        const blocked = (p, q) => placed.some((u) => !u.tucked && hits(cx(hx + q), cy(hy + p), d.w, d.h, u, 0));
+        if (!m.hold && blocked(oy, ox)) {
+          const p = [0, -1, 1, -2, 2, -3].map((n) => n * row).find((p) => !blocked(p, 0));
+          if (p === undefined) { drop(); continue; }
+          d.ox = d.aside = ox = 0; d.oy = d.push = oy = p;
+          if (T.touch) d.hop++;
+        }
+      } else {
+        ox = m.cx - hx; oy = m.cy - hy;
+        const dist = Math.hypot(ox - d.ox, oy - d.oy);
+        if (dist < 1.5 || after.t > K.grace * 4) { drop(); continue; }
+        if (T.touch && dist > 110 * k && !m.hold) { d.ox = ox; d.oy = oy; d.hop++; }
+      }
+      const ex = ox - d.ox, ey = oy - d.oy, dist = Math.hypot(ex, ey);
+      if (dist > 0) {
+        const by = Math.min(dist, Math.max(dist * ease(dt, 14), 120 * k * dt));
+        d.ox += (ex / dist) * by; d.oy += (ey / dist) * by;
+      }
+      d.cx = cx(hx + d.ox); d.cy = cy(hy + d.oy);
+      d.gx = hx + ox; d.gy = hy + oy;
+      placed.push(d);
+    }
+    if (!after.men.size) { done(); return items; }
+    for (const m of items) if (m.kind === "chip" && !m.cue && !m.tucked) each(m, page.els.get(m.id) || I.elFor(m.id, false));
+    out.length = 0;
+    T.marks = [];
+    for (const m of items) {
+      const d = after.men.get(m.id) || m;
+      out.push(d);
+      if (d.kind === "chip" && !d.cue && !d.tucked) T.marks.push({ id: d.id, label: d.label, x: d.cx, y: d.cy, el: I.elFor(d.id, true), body: !d.side && d.at ? bodyOf(d.at, f.screen) : null });
+    }
+    T.trail.push({ at: f.now, marks: T.marks.map((t) => ({ id: t.id, x: t.x, y: t.y })) });
+    while (T.trail.length > 1 && T.trail[1].at < f.now - 400) T.trail.shift();
+    T.prompt = B.prompt;
+    return out;
+  }
+
   function draw(board, items, each) {
+    if (after) return carry(items, each);
     for (const m of items) if (m.kind === "chip" && !m.cue && !m.tucked) each(m, I.elFor(m.id, false));
     T.unseen = items;
     T.lit.clear();
@@ -587,12 +697,14 @@ export function createTurnTags(page) {
         continue;
       }
       d.home = angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x));
+      closes(d, dt);
       d.goal = foreseeMan(f.s, f.s && f.s.byId ? f.s.byId[m.id] : null, at, cam, P.eta);
       d.since += dt;
       d.pt = seen(at.head[0], at.head[1], at.head[2]);
       let side = sideFor(d, at, d.pt, half, halfHome, dt);
       if (!side && !d.pt) side = m.side || sideOf(wrap(d.home - P.left));
       if (side !== d.was.side) d.since = 0;
+      if (side || m.hold) d.ahead = false;
       d.side = side;
       d.far = !side && !m.side && m.far;
       d.x = d.pt ? d.pt.x : 0;
@@ -725,28 +837,38 @@ export function createTurnTags(page) {
     } else if (d.uhopped && P.settle > 0.5) { d.ox = ox; d.oy = oy; d.hop++; }
     // Once locked, whatever the unseen board moves its tag by is followed
     // at once, and only what was left over eases away.
-    if (P.locked && same && w.mode === "own" && d.gx0 !== undefined) { d.ox += ox - d.gx0; d.oy += oy - d.gy0; }
+    // (One let in early eases onto the place the board gives him.)
+    const tight = P.locked && !d.ahead;
+    if (tight && same && w.mode === "own" && d.gx0 !== undefined) { d.ox += ox - d.gx0; d.oy += oy - d.gy0; }
     d.gx0 = ox; d.gy0 = oy;
     const ex = ox - d.ox, ey = oy - d.oy;
     const dist = Math.hypot(ex, ey);
+    if (d.ahead && !m.side && dist < 1) d.ahead = false;
     if (dist > 0) {
       if (T.touch && dist > (d.side ? 30 : 110) * k && !d.hold) { d.ox = ox; d.oy = oy; d.hop++; }
       else {
-        const rate = P.locked ? 30 : d.side ? 14 : 18;
+        const rate = tight ? 30 : d.side ? 14 : 18;
         let by = Math.min(dist, Math.max(dist * ease(dt, rate), 80 * k * dt));
-        if (!P.locked) by = Math.min(by, 1000 * k * dt);
+        if (!tight) by = Math.min(by, 1000 * k * dt);
         // Whatever is left goes before the head stops.
         else by = P.due <= 0.04 || P.tight >= 1 || (!P.plan && P.far < 0.4 * DEG) ? dist : Math.max(by, dist * clamp(dt / Math.max(dt, Math.min(P.due - 0.02, 0.08, 0.1 * (1 - P.tight) + dt)), 0, 1));
         d.ox += (ex / dist) * by; d.oy += (ey / dist) * by;
       }
     }
     d.cx = cx(ax + d.ox); d.cy = cy(ay + d.oy);
-    if (P.locked && d.side === m.side && Math.abs(d.ox - ox) + Math.abs(d.oy - oy) < 0.01 && (d.side || Math.hypot(d.cx - m.cx, d.cy - m.cy) < 3)) { d.cx = m.cx; d.cy = m.cy; }
+    if (tight && d.side === m.side && Math.abs(d.ox - ox) + Math.abs(d.oy - oy) < 0.01 && (d.side || Math.hypot(d.cx - m.cx, d.cy - m.cy) < 3)) { d.cx = m.cx; d.cy = m.cy; }
     d.gx = ax + ox; d.gy = ay + oy;
   }
 
   // After tags.js has drawn one.
   function drew(d, r) {
+    if (after) {
+      // The pointer passes through a tag the board hasn't let in yet.
+      const inert = !!d.m && !!d.m.side && !d.hold && !T.touch;
+      if (d.m) { r.turnId = d.id; touched.add(r); }
+      if (inert !== !!r.inert) { r.inert = inert; r.e.style.pointerEvents = inert ? "none" : ""; }
+      return;
+    }
     d.rec = r;
     r.turnId = d.id;
     const low = d.hold ? 1 : d.on ? K.quietLit : d.side ? K.quietCue : K.quiet;
@@ -765,14 +887,16 @@ export function createTurnTags(page) {
 
   const api = {
     get on() { return T.on; },
+    // Whether presses come through here: through the turn and just past it.
+    get takes() { return T.on || T.after; },
     get phase() { return P; },
     get state() { return T; },
     get prompt() { return T.prompt; },
     // Before the marks are placed: `c` becomes the camera without the turn.
     hold(c, picture, live) {
       const h = live ? turnHost(view) : null;
-      if (!h && !T.on) return;
-      if (T.on && (!h || h.play !== of)) end();
+      if (!h && !T.on) { if (after && (!live || view.mode === "sky")) done(); return; }
+      if (T.on && (!h || h.play !== of)) end(!h && live && view.mode !== "sky");
       if (!h) return;
       if (!T.on) begin(h);
       pic = picture;
@@ -790,7 +914,7 @@ export function createTurnTags(page) {
     draw,
     drew,
     under: I.under,
-    held: I.held,
+    held: (rec) => (T.on || I.onDrawnHold(rec) ? I.held(rec) : null),
     press: I.press,
   };
   return api;

@@ -103,7 +103,7 @@ export function createTurnInput(page, T) {
     if (el) return el;
     const item = () => T.itemOf(id, drawn);
     const real = () => els.get(id) || null;
-    const live = () => T.on;
+    const live = () => T.on || (drawn && T.after);
     const light = (c, on) => {
       if (live() && !drawn && c === "on") T.light(id, on);
       const e = real();
