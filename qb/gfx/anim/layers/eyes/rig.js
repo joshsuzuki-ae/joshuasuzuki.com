@@ -1,7 +1,7 @@
 // Lays out the ball and both hands in view space and fits the body to them.
 import { B, NB, P, Q, setQ, place, setArm, handQ, socketQ, fkOf, newPose, makeFK } from "../../skeleton.js";
 import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
-import { GIRTH, girthAt, ballFrame, placeOn } from "./clutch.js";
+import { GIRTH, ballFrame, placeOn } from "./clutch.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
 
@@ -17,14 +17,13 @@ function dirInto(o, a, b, t) {
   return o;
 }
 
-// One hand: `on` the ball (out: from its middle to the palm; along: where
-// the fingers point; slide: along the nose in ball lengths; gap: held off
-// it in arm lengths; back: wrist behind that spot in palm lengths), or
-// free with the wrist `at`, fingers `fwd`, `palm`. `bend` is how far the
-// wrist may turn off the forearm. `exact` (0..1) places it as clutch.js
-// lays it out, with `seat`, `reach` and `side`, and `fit` says how
-// its fingers close.
-const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, gap: 0, back: 1, at: v3(), fwd: v3(0, 0, 1), palm: v3(0, -1, 0), pole: v3(0, -1, 0), curl: 0.1, pull: 1, bend: 1.25, exact: 0, seat: v3(1, 0, 0), reach: 0.9, side: 0, fit: null });
+// One hand: `on` the ball (seat: from its axis to where the palm meets
+// it; out: off the back of the hand; along: where the fingers point;
+// slide: along the nose in ball lengths; gap: held off it in arm lengths;
+// reach, side and fit as in clutch.js), or free with the wrist `at`,
+// fingers `fwd`, `palm`. `bend` is how far the wrist may turn off the
+// forearm.
+const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, gap: 0, at: v3(), fwd: v3(0, 0, 1), palm: v3(0, -1, 0), pole: v3(0, -1, 0), curl: 0.1, pull: 1, bend: 1.25, seat: v3(1, 0, 0), reach: 0.9, side: 0, fit: null });
 // body: where the middle of the shoulders sits from its usual place (arm
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
 // forward), leans forward and rolls. `low` (0..1) hangs the throwing
@@ -34,8 +33,8 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // copyLayout.
 export const newLayout = () => ({ show: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
-const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend", "exact", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
-const HELD = new Set(["slide", "gap", "back", "exact", "reach", "side"]);
+const HN = ["on", "slide", "gap", "curl", "pull", "bend", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
+const HELD = new Set(["slide", "gap", "reach", "side"]);
 // A direction on the ball, turned from one attitude of it toward another
 // in the ball's own frame, so a grip both share stays put on the laces.
 function onBallInto(o, a, ia, b, ib, q, t) {
@@ -111,28 +110,8 @@ export function fitOf(sk) {
   return f;
 }
 
-// Wrist and hand axes for a hand closed on the ball.
-const X = { wrist: null, fwd: null, palm: null };
-export function gripOf(f, H, c, nose, size, out, i = 1) {
-  if (H.exact >= 1) return placeOn(f.knuckle, H, i, c, nose, size, H.gap * f.L, out);
-  looseGrip(f, H, c, nose, size, out);
-  if (H.exact > 0) {
-    placeOn(f.knuckle, H, i, c, nose, size, H.gap * f.L, X);
-    out.wrist = mix(out.wrist, X.wrist, H.exact); out.fwd = norm(mix(out.fwd, X.fwd, H.exact), X.fwd); out.palm = norm(mix(out.palm, X.palm, H.exact), X.palm);
-  }
-  return out;
-}
-function looseGrip(f, H, c, nose, size, out) {
-  // Mostly square to the ball's axis; a hand may cup an end a little.
-  const o = norm(mad(H.out, nose, -dot(H.out, nose) * 0.8), norm(perp(LEFT, nose), UP));
-  const d = norm(perp(H.along, o), nose);
-  const r = Math.max(girthAt(H.slide) * size, extent(nose, o, size) * 0.85);
-  // The palm's skin lies a little off the wrist's axis.
-  const deep = r * 0.95 + 0.22 * f.palm + H.gap * f.L, back = H.back * f.palm;
-  out.wrist = mad(mad(mad(c, nose, H.slide * size), o, deep), d, -back);
-  out.fwd = d; out.palm = mul(o, -1);
-  return out;
-}
+// Wrist and hand axes for hand `i` (0 left, 1 right) closed on the ball.
+export const gripOf = (f, H, c, nose, size, out, i = 1) => placeOn(f.knuckle, H, i, c, nose, size, H.gap * f.L, out);
 
 const G = { wrist: null, fwd: null, palm: null };
 // Where a hand ends up, on the ball or off it.

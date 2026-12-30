@@ -289,7 +289,7 @@ function fitFinger(i, keep, out, near) {
   if (job.fit) {
     // An authored grip says where each finger goes.
     const F = job.fit.f[i - 1];
-    job.s0 = F[0]; job.a0 = F[1]; job.b0 = F[2]; job.tie = F[3] ?? 1; job.pull = F[4] ?? 1; room = job.fit.room ?? 3;
+    job.s0 = F[0]; job.a0 = F[1]; job.b0 = F[2]; job.tie = F[3] ?? 1; job.pull = F[4] ?? 1; room = 3;
   } else if (near) { job.a0 += (near[0] - job.a0) * 0.7; job.b0 += (near[1] - job.b0) * 0.7; }
   FLIM[4] = job.s0 - room; FLIM[5] = job.s0 + room;
   best = 1e18;
@@ -520,7 +520,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
       job.pull1 = lerp(0.4, 0.6, small); job.arc = lerp(0.8, 0.6, small);
       job.fit = own;
-      if (own) { H.fan = job.fan = 0; job.arc = own.arc ?? 0.3; job.pull1 = own.pull1 ?? 0.6; }
+      if (own) { H.fan = job.fan = 0; job.arc = 0.3; job.pull1 = 0.6; }
       else {
         H.fan = fanFor(H.fan, keep);
         job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);

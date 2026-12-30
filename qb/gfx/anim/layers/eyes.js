@@ -183,9 +183,11 @@ export default function create() {
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
       S.guard = ease(S.guard, guard, 0.12);
-      // Still a passer on the move, and which way across the view he goes.
-      const roam = !live || tuck ? 0 : broke >= 0 ? freeIn(s, 0.3) : guard;
-      S.roam = s.tape ? roam : ease(S.roam, roam, 0.08);
+      // Still a passer on the move, faster than a step in the pocket, and
+      // which way across the view he goes.
+      const pace = broke >= 0 ? Math.max(smooth(3.5, 5, sp), s.tape ? 0 : clamp(s.free.effort || 0, 0, 1)) * freeIn(s, 0.3) : 0;
+      const roam = !live || tuck ? 0 : Math.max(pace, broke >= 0 ? (scr ? 1 : 0) : guard);
+      S.roam = s.tape ? roam : ease(S.roam, roam, roam > S.roam ? 0.08 : 0.2);
       const drift = clamp(-left / 4, -1, 1);
       S.drift = s.tape ? drift : ease(S.drift, drift, 0.12);
       // The mesh: the ball held out for the back until it is pulled or given.
@@ -393,6 +395,7 @@ export default function create() {
         S.came = S.rise === 0 && snapDuration(s) <= SNAP_TIME.center && s.t < 1.6 ? s.t : -1;
       }
       if (mode || w > 0) m.layer = "eyes";
+      if (m.grip) m.grip.eyes = null;
     },
     hold(m, F, dt, size, below) {
       if (!m.intent.eyes || who !== m) return false;

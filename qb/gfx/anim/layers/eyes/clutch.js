@@ -39,7 +39,7 @@ export function onBall({ at = 0, round: a = 0, turn = 0, cup = 0, cock = 0, roll
   const k = cock * RAD, w = roll * RAD;
   const o = add(mul(n, Math.cos(k)), mul(d, Math.sin(k))), a2 = add(mul(d, Math.cos(k)), mul(n, -Math.sin(k)));
   return {
-    exact: 1, slide: at, gap: 0, back: 1, seat: r, reach, side, fit,
+    slide: at, gap: 0, seat: r, reach, side, fit,
     out: add(mul(o, Math.cos(w)), mul(cross(a2, o), Math.sin(w))), along: a2,
   };
 }
@@ -60,8 +60,6 @@ function rolled(nose, v, toward) {
 }
 // With hand `g` lying toward `toward`.
 export const facing = (nose, g, toward) => rolled(nose, g.seat, toward);
-// With the fingers of hand `g` pointing as near `along` as they can.
-export const pointing = (nose, g, along) => rolled(nose, g.along, along);
 
 // A hand placed by where it should lie and point in view space on a ball
 // of attitude `att`, then kept in the ball's frame.
