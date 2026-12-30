@@ -135,9 +135,9 @@ export const DEFEND = {
   // him. It fades with time, with ground given deep and with each miss.
   graceEsc: 1, // share of it for an escape from pressure
   graceRipe: 0.4, // for a break late in the progression
-  graceClean: 0.3,
+  graceClean: 0.3, // for any other break
   graceSlow: 0.56, // for one he walked out on
-  graceSlowUnder: 5, // yd/s under which a break counts as walked // for any other break
+  graceSlowUnder: 5, // yd/s under which a break counts as walked
   graceDrop: 1, // for a break out of the drop from under center or off play action
   graceSlant: 0.05, // sideways share of his heading from which that eases
   graceSneak: 0, // share of that straight up the middle

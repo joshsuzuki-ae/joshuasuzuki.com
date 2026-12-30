@@ -417,8 +417,9 @@ function trackFlee(state, m, vx, vy, sp, dt) {
   if (m.flee && (state.t - m.flee.at.t > THROW.dodgeOver || m.rest > THROW.dodgeGap)) m.flee = null;
   if (!m.flee) {
     if (!moving || state.scramble || state.t >= state.drop.setTime + THROW.grace || onBoot(state, vx)) return;
-    // (A run begun in a clean pocket stays one.)
+    // (A run or a breakout begun in a clean pocket stays one.)
     if (m.calm && state.t - m.calm.t > THROW.dodgeEarly + 1e-9) return;
+    if (state.free.abandoned && state.t - state.free.abandoned.t > THROW.dodgeEarly + 1e-9) return;
     const at = seenRush(state);
     if (!at) return;
     const r = at.rusherId && state.byId[at.rusherId];
