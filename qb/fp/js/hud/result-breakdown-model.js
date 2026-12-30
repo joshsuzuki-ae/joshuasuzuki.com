@@ -4,6 +4,7 @@ import { shellLabel } from "../../../js/sim/defense.js";
 import { LATE } from "../../../js/sim/read-ladder.js";
 import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manOf, jersey, listOf, routeName, slideWord } from "./result-words.js";
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
+import { tighten, tightenBlurb, gradedDepth, depthWords } from "./breakdown-words.js";
 
 const TIMING = {
   on: ["On time", "good"],
@@ -25,6 +26,8 @@ function timingOf(c) {
   if (k.verdict === "late") return k.keeps || k.lateBy <= LATE ? ["A hair late", ""] : ["Late", k.lateBy > 0.8 ? "bad" : "warn"];
   if (TIMING[k.verdict]) return TIMING[k.verdict];
   if (k.timing === "late") return k.lateBy > LATE ? ["Late", "warn"] : ["On time", "good"];
+  // A throw with no key is charged for lateness alone; the grade calls the rest on time.
+  if (k.timing === "early" && /, on time\b/.test(c.g.why || "")) return ["On time", "good"];
   return k.timing === "early" ? ["Early", "warn"] : ["On time", "good"];
 }
 
@@ -120,7 +123,8 @@ function decisionNotes(c, notes, reason, covers) {
     if (/^No good answer was there, so you took off/.test(n) && /No good answer/.test(c.g.why || "")) continue;
     if ((m = /^(\S+) was the open man at release\.$/.exec(n)) && (why.includes(`${m[1]} was the open man`) || (b && b.openest && String(b.label) === m[1]))) continue;
     n = n.replace(/^(Broken up|Contested|Tipped|Batted at the line): (.)/, (_, w, l) => l.toUpperCase());
-    if (n) out.push(stop(n));
+    n = tighten(stop(n));
+    if (n && !out.includes(n)) out.push(n);
   }
   return out;
 }
@@ -174,7 +178,7 @@ function timingSection(c, notes) {
   }
   if (c.throw && !c.moving && c.row && num(c.row.idealT) && !stats.some((x) => x.label === "His moment")) stats.unshift(stat("His moment", sec(c.row.idealT, 2)));
   if (!stats.length && !rest.length) return null;
-  return { id: "timing", title: "Timing", verdict: verdict && { text: verdict[0], tone: verdict[1] }, stats, notes: rest };
+  return { id: "timing", title: "Timing", verdict: verdict && { text: verdict[0], tone: verdict[1] }, stats, notes: rest.map(tighten) };
 }
 
 function protectionSection(c, notes) {
@@ -211,7 +215,7 @@ function protectionSection(c, notes) {
   }
   if (!free.length && sack && !twist) out.unshift("All accounted for, but the rush still got home.");
   if (!free.length && twist && !out.some((n) => /twist/.test(n))) out.unshift("An inside twist got home.");
-  return { id: "protection", title: "Protection", verdict, stats, notes: out, urgent: free.length > 0 || c.checks.presnap < 0 };
+  return { id: "protection", title: "Protection", verdict, stats, notes: out.map(tighten), urgent: free.length > 0 || c.checks.presnap < 0 };
 }
 
 const READ_WORD = { B: "Answer", A: "Sound", T: "Trap", L: "Best left" };
@@ -246,6 +250,11 @@ function readsSection(c) {
     const p = manOf(c.s, f.id);
     rows.push({ id: f.id, who: String(f.label || ""), route: routeName(p && p.route && p.route.name), tag: "", tone: "", thrown: !!f.thrown, open: open.get(f.id), odds: null });
   }
+  // The man thrown to is always in the table, studied or not.
+  if (rows.length && thrown && c.throw && c.who && !rows.some((r) => r.id === thrown)) {
+    const p = manOf(c.s, thrown);
+    rows.push({ id: thrown, who: c.who, route: routeName(p && p.route && p.route.name), tag: "", tone: "", thrown: true, open: null, odds: null });
+  }
   if (!rows.length) return null;
   return { id: "reads", title: "Reads", rows, hasOdds: key.length > 0, hasOpen: film.length > 0, columns: ["Catch", "Success", "Yds/att", "Pick", "When"] };
 }
@@ -253,7 +262,7 @@ function readsSection(c) {
 // The answer leads the table of reads, so no man is listed twice. False
 // when the table can't hold it.
 function foldAnswer(a, reads) {
-  if (!a || !reads || !a.rows.length || a.under || a.calls) return false;
+  if (!a || !reads || !a.rows.length) return false;
   const at = a.rows.map((x) => reads.rows.find((r) => r.id === x.id && (!x.route || !r.route || r.route.toLowerCase() === x.route.toLowerCase())));
   if (at.some((r) => !r)) return false;
   a.rows.forEach((x, i) => {
@@ -272,6 +281,8 @@ function foldAnswer(a, reads) {
   });
   reads.rows = [...at, ...reads.rows.filter((r) => !r.lead)];
   reads.notes = a.notes;
+  reads.under = a.under ? `${a.title} ${a.under}` : "";
+  reads.calls = a.calls;
   return true;
 }
 
@@ -287,7 +298,7 @@ function defenseSection(c, entry, notes) {
     else if (m) continue;
     else rest.push(n);
   }
-  return { id: "defense", title: "Defense", name: clean(g.coverage), disguised: !!g.disguised, stats, text: blurbFor(g.coverageBlurb, rushOf(c.s)), key: cap(clean(entry.keyLine).replace(/^The key was /, "")), notes: rest };
+  return { id: "defense", title: "Defense", name: clean(g.coverage), disguised: !!g.disguised, stats, text: tightenBlurb(blurbFor(g.coverageBlurb, rushOf(c.s))), key: cap(clean(entry.keyLine).replace(/^The key was /, "")), notes: rest };
 }
 
 // The slab carries this line wherever it has one.
@@ -337,12 +348,17 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
   const heard = reason.text.toLowerCase();
   const fresh = (v) => (v && !heard.includes(v[0].toLowerCase()) ? { text: v[0], tone: v[1] } : null);
   const folded = foldAnswer(answer, reads);
+  const depth = gradedDepth(c, reason.full);
+  if (depth) {
+    stats.push({ ...stat("Typical depth", `${depth.graded} yd`), hint: "The grade uses the depth this read typically has" });
+    if (depth.caught !== null) stats.push({ ...stat("Caught at", `${depth.caught} yd`), hint: "Where this catch was made" });
+  }
   const decision = {
     id: "decision",
     title: "Decision",
     verdict: fresh(d),
     schedule: onSchedule ? "On schedule" : "",
-    why: reason.full.slice(reason.text.length).trim(),
+    why: depthWords(reason.full.slice(reason.text.length).trim(), depth),
     basis: basisOf(c, reason),
     stats,
     answer: folded ? null : answer,
@@ -353,7 +369,8 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
   const prot = protectionSection(c, home.protection);
   const defense = defenseSection(c, entry, home.defense);
   // A stray note or two rides with the decision.
-  if (home.notes.length && home.notes.length < 3) decision.notes.push(...home.notes.splice(0));
+  home.notes = home.notes.map(tighten);
+  if (home.notes.length && home.notes.length < 3) decision.notes.push(...home.notes.splice(0).filter((n) => !decision.notes.includes(n)));
   const notes = home.notes.length ? { id: "notes", title: "Notes", notes: home.notes } : null;
   const timingFirst = !!(timing && timing.verdict && (timing.verdict.tone === "warn" || timing.verdict.tone === "bad") && (!d || d[1] === "good"));
   if (timing) {

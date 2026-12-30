@@ -3,7 +3,9 @@
 import { createSteps, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS } from "./guide-steps.js";
 import { createReader } from "./guide-read.js";
 import { copyFor, copyKey } from "./guide-copy.js";
-import { createGuideView } from "./guide-view.js";
+import { createGuideView, addIcons } from "./guide-view.js";
+import { createTips } from "./guide-tips.js";
+import { ICONS as TIP_ICONS } from "./guide-kit.js";
 
 function storageOf() {
   try {
@@ -40,6 +42,11 @@ export function createGuide(ctx) {
   if (!gate.fresh && ctx.prefs && ctx.prefs.sidewaysShown === true) progress.sideways = true;
   const steps = createSteps({ progress, enabled: gate.on, returning: !gate.fresh && playedBefore(ctx.prefs), save: (p) => saveProgress(storage, p) });
   const reader = createReader(ctx);
+  // Further tips are for players who came in through the guide.
+  const asked = (ctx.params && ctx.params.get && ctx.params.get("tips")) || "";
+  const tips = createTips({ ctx, storage, fresh: gate.fresh, only: asked === "0" || asked === "off" ? "" : asked, allowed: gate.on && progress.status !== "skipped" && !(progress.status === "new" && progress.returning) });
+  const tipsOn = () => tips.on && asked !== "0" && asked !== "off" && (steps.owns || !!asked) && !ctx.bench;
+  let tipUp = false;
   if (win && win.MutationObserver && ctx.overlay && !ctx.bench) {
     new win.MutationObserver(() => seatReplay(ctx.overlay)).observe(ctx.overlay, { childList: true, subtree: true });
   }
@@ -79,7 +86,8 @@ export function createGuide(ctx) {
 
   function mount() {
     if (ui || !win || !ctx.stage) return;
-    ui = createGuideView({ stage: ctx.stage, onSkip: () => skip(), scale: () => (ctx.hudScale ? ctx.hudScale() : 1) });
+    addIcons({ ...TIP_ICONS, ...tips.icons });
+    ui = createGuideView({ stage: ctx.stage, onSkip: () => wave(), scale: () => (ctx.hudScale ? ctx.hudScale() : 1), layout: ctx.hudLayout || null });
     win.addEventListener("resize", () => {
       w = win.innerWidth;
       hgt = win.innerHeight;
@@ -89,9 +97,9 @@ export function createGuide(ctx) {
     win.addEventListener("keydown", (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || typing(ev.target)) return;
       if (ev.code === "Backspace" || ev.key === "Backspace") {
-        if (!ev.repeat && steps.running && ctx.app.state && !(ctx.held && ctx.held())) {
+        if (!ev.repeat && (steps.running || tipUp) && ctx.app.state && !(ctx.held && ctx.held())) {
           ev.preventDefault();
-          skip();
+          wave();
         }
       } else if (ev.code === "Space" || ev.code === "Enter") reader.pressed();
     });
@@ -102,20 +110,62 @@ export function createGuide(ctx) {
 
   function hide() {
     drawn = "";
+    tipUp = false;
     if (ui) ui.hide();
+  }
+
+  // Skip on a tip waves off that tip alone.
+  function wave() {
+    if (!tipUp) return skip();
+    tips.dismiss();
+    hide();
+    sound("close");
   }
 
   function skip() {
     if (!steps.skip()) return;
+    tips.off();
     hide();
     sound("close");
     tell();
   }
 
+  const hooks = () => (ctx.hooks ? ctx.hooks() : null);
+  const worded = (c, o) => {
+    const k = hooks();
+    return c && k && k.has("copy") ? k.chain("copy", c, o) : c;
+  };
+  const wordKey = (o) => {
+    const k = hooks();
+    return `${o.pad ? "pad" : ""}${k && k.has("copyKey") ? k.copyKey(o) : ""}`;
+  };
+
+  function showTip(tip, o, dt) {
+    const targets = ctx.app.visibleTargets;
+    const c = tip.copy;
+    const k = `${tip.id}|${JSON.stringify(c)}|${wordKey(o)}|${o.key}`;
+    tipUp = true;
+    if (k !== drawn) {
+      drawn = k;
+      const scene = o.phase === "post" || o.phase === "aside" ? "post" : c.live ? "live" : "pre";
+      ui.show(worded(c, o), { done: 0, total: 0, scene: c.scene || scene, part: o.phase, cam: o.cam, targets });
+      const chime = `${o.key}:${c.id}`;
+      if (c.mode === "ok" && !c.live && chime !== chimed) {
+        chimed = chime;
+        sound("select");
+      }
+    }
+    ui.frame(dt, { meter: c.meter, targets });
+  }
+
   function tick(dt) {
-    if (steps.idle || broken) return;
-    // Lessons over: only an upright phone has anything left to hear.
-    if (steps.resting && !ctx.app.touch) return;
+    if (broken) return;
+    const more = tipsOn();
+    if (!more) {
+      if (steps.idle) return;
+      // Lessons over: only an upright phone has anything left to hear.
+      if (steps.resting && !ctx.app.touch) return;
+    }
     mount();
     if (!ui) return;
     const o = read(dt);
@@ -124,12 +174,15 @@ export function createGuide(ctx) {
       ui.reset();
     }
     const v = steps.tick(o, dt);
-    if (!v) hide();
+    const tip = more ? tips.tick(o, dt, v, steps.running) : null;
+    if (tip) showTip(tip, o, dt);
+    else if (!v) hide();
     else {
+      tipUp = false;
       const targets = ctx.app.visibleTargets;
-      const k = `${copyKey(v, o)}|${v.done}|${o.key}`;
+      const k = `${copyKey(v, o)}|${v.done}|${o.key}|${wordKey(o)}`;
       if (k !== drawn) {
-        const c = copyFor(v, o);
+        const c = worded(copyFor(v, o), o);
         drawn = k;
         if (c) {
           const scene = o.phase === "post" ? "post" : c.live ? "live" : "pre";
@@ -174,7 +227,17 @@ export function createGuide(ctx) {
       return steps.owns && !broken;
     },
     tick: guard(tick),
+    get tip() {
+      return tipUp ? tips.showing : null;
+    },
+    // Waves off whatever is on the card, as Backspace does.
+    dismiss() {
+      if (broken || !(steps.running || tipUp)) return false;
+      wave();
+      return true;
+    },
     note: guard((kind, detail) => {
+      if (ui && !broken && tipsOn()) tips.note(kind, detail, read(0));
       if (!steps.running || !ui || broken) return;
       const o = read(0);
       // Only a throw the engine took counts.
@@ -190,6 +253,7 @@ export function createGuide(ctx) {
       hide();
       if (ui) ui.reset();
       steps.replay(ui ? read(0) : null);
+      tips.reset();
       tell();
       return true;
     },
