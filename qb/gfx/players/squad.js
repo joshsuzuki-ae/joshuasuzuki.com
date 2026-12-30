@@ -46,6 +46,9 @@ export async function loadPlayerModels(opts = {}) {
   return modelsOf(pack);
 }
 
+// [start, count] in the pack's indices of each piece at one level.
+const partsAt = (head, keys, l) => keys.map((k) => { const r = head.pieces[swap(head, k, l)].r; return [r[l * 2], r[l * 2 + 1]]; });
+
 // The index list of a set of pieces, with [start, count] per level.
 export function assemble(pack, keys, levels = [FULL, MID, FAR, CAST]) {
   const { head, index } = pack, ranges = {};
@@ -104,8 +107,10 @@ export function createPackedSquad({ light, theme, data }) {
     g.setIndex(index);
     g.boundingSphere = bound;
     if (range) g.setDrawRange(range[0], range[1]);
-    return g;
+    return lists ? lists.track(g) : g;
   };
+  // Lighter keeping of the same lists, where a world asks (weight/scene/).
+  const lists = pack.store ? pack.store.squad((keys, l) => partsAt(head, keys, l), geometry) : null;
   const mesh = (g, m, sk) => { const s = new THREE.SkinnedMesh(g, m); s.bind(sk, new THREE.Matrix4()); s.boundingSphere = bound; s.receiveShadow = true; return s; };
 
   // Kept unseen in the scene so that the programs compile with the world
@@ -123,14 +128,15 @@ export function createPackedSquad({ light, theme, data }) {
 
   const built = new Map(), free = Array.from({ length: ROWS }, (_, i) => ROWS - 1 - i);
   const men = new Map(), drawn = { near: 0 };
-  let level = 0, ball = null;
+  let level = 0, ball = null, table = DETAIL;
   const picks = hooked("pick");
   const ctx = { head, pack, maps: pack.maps, theme, light, wx, group, mats, kits, cold, D, at: mats.at, pal, men, touch: () => (palette.needsUpdate = true), data: (me, i) => (me.row * width + i) * 4, level: () => level, ball: () => ball };
   const parts = hooked("squad").map((p) => p.squad(ctx) || {});
   const each = (k, ...a) => { for (const p of parts) if (p[k]) p[k](...a); };
 
-  function listOf(keys, levels) {
+  function listOf(keys, levels, lazy = false) {
     const key = `${levels}|${keys}`;
+    if (!built.has(key) && lists) built.set(key, { key, users: 0, ...lists.assemble(keys, levels, lazy) });
     if (!built.has(key)) { const a = assemble(pack, keys, levels); built.set(key, { key, users: 0, attr: new THREE.BufferAttribute(a.index, 1), ranges: a.ranges }); }
     const l = built.get(key);
     l.users++;
@@ -139,6 +145,7 @@ export function createPackedSquad({ light, theme, data }) {
   // Frees a geometry's hold on its index list and leaves the shared vertices.
   function release(g, list) {
     for (const k in pack.attrs) g.deleteAttribute(k);
+    if (lists) lists.forget(g);
     if (list && --list.users === 0) { built.delete(list.key); g.setIndex(list.attr); } else g.setIndex(null);
     g.dispose();
   }
@@ -164,7 +171,7 @@ export function createPackedSquad({ light, theme, data }) {
     const w = man.sk.rig.world;
     const sk = new THREE.Skeleton(bones, BONES.map((_, i) => new THREE.Matrix4().makeTranslation(-w[i * 3], -w[i * 3 + 1], -w[i * 3 + 2])));
 
-    const list = listOf(L.pieces, [FULL, MID, FAR, CAST]), { attr, ranges } = list;
+    const list = listOf(L.pieces, [FULL, MID, FAR, CAST], true), { attr, ranges } = list;
 
     const u = mats.uniforms(), faces = body.faces || [], F = faces[L.face];
     u.uPlFace.value.set(F ? F.at[0] - faces[0].at[0] : 0, F ? F.at[1] - faces[0].at[1] : 0, F ? F.morph || 0 : 0, row);
@@ -209,6 +216,7 @@ export function createPackedSquad({ light, theme, data }) {
 
   function drop(me) {
     each("drop", me);
+    if (lists) lists.drop(me);
     group.remove(me.root);
     me.skeleton.dispose();
     me.main.material.dispose();
@@ -269,6 +277,7 @@ export function createPackedSquad({ light, theme, data }) {
   }
 
   function show(me, lod) {
+    if (lists) lists.leave(me);
     me.lod = lod;
     me.inside = lod === -2;
     // Only the body the camera sits in needs the headless list.
@@ -286,6 +295,7 @@ export function createPackedSquad({ light, theme, data }) {
       me.visor.visible = lod !== -2;
       if (lod >= 0) { const v = me.visor.userData.ranges[lod]; me.visor.geometry.setDrawRange(v[0], v[1]); }
     }
+    if (lists) lists.took(me);
     each("show", me, lod);
   }
 
@@ -324,8 +334,18 @@ export function createPackedSquad({ light, theme, data }) {
     }
     return men;
   }
+  // With a table or lists of this squad's own (weight/scene/).
+  function tuned(list) {
+    const was = DETAIL[level];
+    DETAIL[level] = table[level];
+    try { update(list); } finally { DETAIL[level] = was; }
+    if (lists) lists.settle(table[level].full);
+    return men;
+  }
   return {
-    group, update, drawn, men,
+    group, update: (list) => (lists || table !== DETAIL ? tuned(list) : update(list)), drawn, men,
+    // Another table like DETAIL for this squad, or null for DETAIL.
+    detail(t) { table = t || DETAIL; },
     quality(i) { level = clamp(i | 0, 0, DETAIL.length - 1); mats.quality.value.x = DETAIL[level].fine; each("quality", level); },
   };
 }

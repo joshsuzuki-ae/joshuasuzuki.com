@@ -13,8 +13,13 @@ async function glb(name) {
   const r = await fetch(url(name));
   if (!r.ok) throw new Error(`could not load ${name}: ${r.status}`);
   // Stored gzipped; a server may already have unpacked it.
-  const buf = await readBody(r), head = new Uint8Array(buf, 0, 2);
-  if (head[0] !== 0x1f || head[1] !== 0x8b) return parseGlb(buf);
+  const buf = await readBody(r), g = await unpack(buf);
+  g.file = buf;
+  return g;
+}
+const zipped = (buf) => { const head = new Uint8Array(buf, 0, 2); return head[0] === 0x1f && head[1] === 0x8b; };
+async function unpack(buf) {
+  if (!zipped(buf)) return parseGlb(buf);
   return parseGlb(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
@@ -76,8 +81,12 @@ function readProps(g) {
     if (e.box) { p.box = e.box; p.shadow = e.shadow || null; }
   }
   for (const p of Object.values(props)) while (p.lods.length < 3) p.lods.push(p.lods[p.lods.length - 1]);
-  return { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
+  const out = { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
+  // For a world that lets go of the models between builds.
+  if (g.file && zipped(g.file)) out.rereadProps = rereader(g.file);
+  return out;
 }
+const rereader = (file) => async () => readProps(await unpack(file)).props;
 
 function plain(n, [u, v]) {
   const a = new Uint16Array(n * 2);
