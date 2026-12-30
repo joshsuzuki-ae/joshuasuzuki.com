@@ -10,6 +10,7 @@ import { venueOf } from "./venue.js";
 import { teachBeats, learnMarks } from "./teach-beats.js";
 import { bakeTeach } from "./teach-path.js";
 import { bakeTeachHelmet } from "./teach-helmet.js";
+import { bakeHelmet } from "./replay-helmet.js";
 import { postCrosses } from "./teach-post.js";
 import { createTeachRoom } from "./teach-room.js";
 
@@ -25,6 +26,7 @@ export function createTeach(game, load) {
   const A = {}, B = {};
   const focus = [0, 0];
   const extra = { focus, lens: false, hideNearPost: false };
+  const plain = { lens: false, hideNearPost: false };
   const host = { under: 0, over: 0, side: 0 };
   const measured = createTeachRoom(game.caption);
 
@@ -148,6 +150,12 @@ export function createTeach(game, load) {
     return true;
   }
 
+  // The host can go straight from the tape into its own replay without
+  // calling leave(), still asking here for the camera. It has put its pose
+  // in `view` by then, so that pose is handed on.
+  const gone = () => !!path && !app.replay;
+  let eyes = null; // { play, path } of the helmet replay, for that case
+
   return {
     // Places the camera for this frame of the teach tape. True when it has;
     // false leaves the frame to view.js.
@@ -157,16 +165,27 @@ export function createTeach(game, load) {
     // The camera to draw with.
     aim(cam) {
       if (!path) return false;
-      copy(pose, cam);
+      copy(gone() ? view : pose, cam);
       return true;
     },
     // Men left out of the picture.
     hide(into) {
       into.clear();
+      if (gone()) {
+        if (view.mode !== "helmet") return;
+        if (!eyes || eyes.play !== play) {
+          const venue = venueOf(game.picture());
+          eyes = { play, path: bakeHelmet(play, venue ? { ...shape, venue } : shape) };
+        }
+        const lp = app.loopReplay;
+        if (eyes.path.hide) eyes.path.hide(lp ? clamp(lp.i, 0, play.last) / HZ : play.len, into);
+        return;
+      }
       if (path && shown === "helmet") path.hide(t, into);
     },
     // More for picture.draw().
     get extra() {
+      if (gone()) return view.mode === "helmet" ? undefined : plain;
       return path && shown === "sky" ? extra : undefined;
     },
   };

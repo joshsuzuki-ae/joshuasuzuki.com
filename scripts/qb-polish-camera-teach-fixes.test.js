@@ -143,3 +143,32 @@ test("the near goal post is left out for the whole tape only where it crosses th
   F.tick();
   assert.equal(F.cam.extra.hideNearPost, false);
 });
+
+test("the replay after the tape is drawn with its own camera", () => {
+  const low = movedTo(SACK, 2);
+  const R = rig(low);
+  R.app.replay = { i: 60, beats: [], tele: null, speed: 0.5 };
+  R.tick();
+  assert.equal(R.cam.extra.hideNearPost, true);
+  R.app.replay = null;
+  R.start(10);
+  R.view.snapped = true;
+  for (let k = 0; k < 3; k++) {
+    R.app.loopReplay.i += 30;
+    const c = R.tick();
+    for (const key of ["x", "y", "z", "yaw", "pitch", "fov"]) assert.equal(c[key], R.view[key], key);
+  }
+  assert.equal(R.cam.extra.lens, false);
+  // The same replay without a tape before it, or the plain stopgap.
+  const F = rig(low);
+  F.start(100);
+  F.tick();
+  assert.ok(!R.cam.extra.hideNearPost || R.cam.extra.hideNearPost === F.cam.extra.hideNearPost);
+  R.view.mode = "helmet";
+  R.view.snapped = true;
+  assert.equal(R.tick().z, R.view.z);
+  const hidden = new Set();
+  R.cam.hide(hidden);
+  assert.ok(hidden.has(low.s.qb.id));
+  assert.ok(!R.cam.extra || R.cam.extra.lens === undefined);
+});
