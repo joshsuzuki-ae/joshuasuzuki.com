@@ -6,7 +6,7 @@ import { cue, icon } from "./kit.js";
 import { keyCode } from "../controls/keys.js";
 import { outcomeOf, gradeOf, reasonOf } from "./result-model.js";
 import { createDeck } from "./result-transport.js";
-import { createTools } from "./tools-result.js";
+import { createTools, nextSubOf } from "./tools-result.js";
 import { createPanel } from "./result-breakdown.js";
 import { createTapeView } from "./result-tape-view.js";
 
@@ -25,7 +25,7 @@ function headline(o) {
 // host: { app, flow, bar, panel, scroll, foot, tapeEl, lowerEl, dt, now(),
 //   keysFree(), active(), speed(), dragging(on?), toggleBreakdown(), toggleSpeed(),
 //   primary(), toggleCam(), cam(), stopTape(), eyes(s), footprint(s),
-//   scrubbed(), redraw(), refresh(), quiet() }
+//   scrubbed(), redraw(), refresh(), quiet(), layout, scale(), drive(), setSpeed(v) }
 export function createResultHud(host) {
   const { app, flow, bar, panel, scroll, foot, tapeEl, lowerEl, dt } = host;
   bar.classList.add("rs-slab");
@@ -46,7 +46,7 @@ export function createResultHud(host) {
   const top = h("div", { class: "rs-top" }, h("div", { class: "rs-say" }, h("div", { class: "rs-headline" }, line, h("div", { class: "rs-covbox" }, cov)), why), grade, actions);
 
   const reel = createDeck(host, () => !bar.hidden && !!builtFor);
-  const tools = createTools({ actions, top });
+  const tools = createTools({ actions, top, next, host });
   const root = h("div", { class: "rs-root" }, reel.shot, top, reel.deck, tools.el);
 
   let builtFor = null;
@@ -58,7 +58,7 @@ export function createResultHud(host) {
   }
 
   // ----------------------------------------------------------- fill the bar
-  // v: { s, entry, grading, slow, open, next: { label, sub, quiet } | null, tools: [el] | null, over }
+  // v: { s, entry, grading, slow, open, next: { label, sub, quiet, runoff, done } | null, tools: [el] | null, over }
   function render(v) {
     const { s, entry } = v;
     reel.watchAngles();
@@ -109,8 +109,9 @@ export function createResultHud(host) {
     show(next, !!v.next);
     if (v.next) {
       setText(nextLabel, v.next.label);
-      setText(nextSub, v.next.sub || "");
-      show(nextSub, !!v.next.sub);
+      const sub = nextSubOf(v.next);
+      setText(nextSub, sub || "");
+      show(nextSub, !!sub);
       next.classList.toggle("primary", !v.next.quiet);
       if (next.disabled !== !!v.grading) next.disabled = !!v.grading;
     }

@@ -3,8 +3,9 @@ export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 const MOVABLE = new Set(["toast", "radio", "banner"]);
 
-// Shared placement for the pieces around play. `order()` places them all.
-export function createPlacer({ layout, scale, flush, order }) {
+// Shared placement for the pieces around play. `order()` places them all;
+// `idle()` says none is up.
+export function createPlacer({ layout, scale, flush, order, idle = () => false }) {
   const placed = new Map(); // name -> rect in stage pixels
 
   const edge = () => (layout.w >= 1000 && layout.h >= 600 ? 24 : 12) * scale();
@@ -50,6 +51,7 @@ export function createPlacer({ layout, scale, flush, order }) {
     seen = layout.version;
   }
   function follow() {
+    if (idle()) return;
     layout.measure();
     if (layout.version !== seen) arrange();
   }

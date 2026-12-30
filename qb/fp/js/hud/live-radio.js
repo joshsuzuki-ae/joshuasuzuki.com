@@ -2,10 +2,11 @@
 import { clamp } from "./live-kit.js";
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
-import { callGroups, radioSource, findSpot, freeSpan, balancedWidth } from "./live-words.js";
+import { callGroups, radioSource, balancedWidth } from "./live-radio-words.js";
+import { findSpot, freeSpan } from "./live-spot.js";
 
 // placer: see live-kit.js.
-export function createRadio(placer, { els, clock, snapped }) {
+export function createRadio(placer, { els, clock, snapped, stage, calm, board, app }) {
   const { layout, scale, placed, edge, fixed, size, put, topOf, arrange, appear } = placer;
   const { radio, radioText, radioMeta } = els;
   // Evens out the rows of a call that wraps.

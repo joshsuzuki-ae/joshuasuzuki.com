@@ -62,10 +62,16 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 //   top     the lowest edge of the score bug and clock
 //   dock    { left, top, right, bottom } or null
 //   card    null, or { expanded, facts }
-//   panel   null, or { kind: "drawer" | "audibles", h }
+//   panel   null, or { kind: "drawer" | "audibles", h, w?, fit? }
 // Returns { shape, card, panel, yields }. `bottom` is measured up from the
 // stage's bottom edge; `yields` says the card stepped aside for the panel.
-export function arrange({ w, h, inset = {}, top = 48, dock = null, card = null, panel = null, touch = false, align = "center" }) {
+export function arrange(input) {
+  const out = arrangeAll(input);
+  // A panel may adjust the layout it was given.
+  return input.panel && input.panel.fit ? input.panel.fit(out, input) || out : out;
+}
+
+function arrangeAll({ w, h, inset = {}, top = 48, dock = null, card = null, panel = null, touch = false, align = "center" }) {
   const shape = screenShape(w, h);
   const L = inset.left ?? 12;
   const R = inset.right ?? 12;
@@ -82,7 +88,7 @@ export function arrange({ w, h, inset = {}, top = 48, dock = null, card = null, 
 
   if (!panel) return { shape, card: card ? pick(full) : null, panel: null, yields: false };
 
-  const pw = Math.min(full, PANEL[panel.kind][shape]);
+  const pw = Math.min(full, panel.w || PANEL[panel.kind][shape]);
   const room = Math.floor(overDock - ceil);
   // Keep a strip above the panel for the radio where there is one to keep.
   const radio = shape === "short" ? 0 : 96;

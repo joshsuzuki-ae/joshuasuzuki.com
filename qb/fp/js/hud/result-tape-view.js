@@ -2,7 +2,7 @@
 import { setText, setAttr, show, button } from "./result-kit.js";
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
-import { tapeCaption, holdFor } from "./result-model.js";
+import { tapeCaption, holdFor } from "./result-tape-model.js";
 import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
 import { transport } from "./result-transport.js";
 

@@ -1,7 +1,7 @@
 // The Situation tools on the result bar.
 import { show } from "./result-kit.js";
 import { h, clear } from "../../../js/ui/dom.js";
-import { toolOf } from "./result-model.js";
+import { toolOf } from "./tools-result-model.js";
 
 // A Situation's button, reworded in place as a name over its detail.
 function dress(b) {
@@ -28,8 +28,12 @@ function dressTools(el) {
   return el;
 }
 
-// The row of a drive's own tools on the result bar.
-export function createTools({ actions, top }) {
+// The line under "Next snap". next: { label, sub, quiet, runoff, done }.
+export const nextSubOf = (next) => next.sub;
+
+// The row of a drive's own tools on the result bar. host.drive() is the
+// Situation controller (availableActions() and the calls in tools-dock.js).
+export function createTools({ actions, top, next, host }) {
   const tools = h("div", { class: "rs-tools", hidden: true });
   let toolsKey = "";
 

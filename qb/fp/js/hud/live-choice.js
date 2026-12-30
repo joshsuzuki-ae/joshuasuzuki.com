@@ -2,7 +2,7 @@
 import { clamp } from "./live-kit.js";
 import { h, kbd } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
-import { findSpot } from "./live-words.js";
+import { findSpot } from "./live-spot.js";
 import { createFrame, createRush, rushCue, rushAmount, rushMark } from "./live-frame.js";
 
 export const MOVES = {
@@ -21,7 +21,7 @@ export function rushSide(s) {
 }
 
 // placer: see live-kit.js.
-export function createChoice(placer, { els, clock, onCancelChoice }) {
+export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, app }) {
   const { layout, scale, edge, fixed, topOf, arrange } = placer;
   const { choice, helmet, edges } = els;
   // Low in the middle, beside the live dock when there is room and above it

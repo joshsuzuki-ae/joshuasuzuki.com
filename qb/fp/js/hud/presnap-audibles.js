@@ -1,10 +1,11 @@
-// The audible menu. host: as for the drawer in presnap-drawer.js.
+// The audible menu. host: { app, deps, mount, resized(), relayout(), shape }.
+// mount(kind, el, { update, build, drop, width(shape, room), fit(out, input), placed(box, room) }).
 import { setText, cls, press, closeBtn } from "./presnap-kit.js";
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
 import { keyCode } from "../controls/keys.js";
 import { renderDiagram } from "../play-card.js";
-import { PREVIEW, audibleModel, audiblePreview } from "./presnap-model.js";
+import { PREVIEW, audibleModel, audiblePreview } from "./presnap-audibles-model.js";
 
 export function createAudibles(host, s, { name, pick, close }) {
   const { app } = host;

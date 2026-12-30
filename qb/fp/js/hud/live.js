@@ -2,14 +2,14 @@
 // pressure cues, the helmet frame and the scramble choice.
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon, cue } from "./kit.js";
-import { toastOf, toastLine, mergeToast, readTime, bannerOf, findSpot, freeSpan, overlaps } from "./live-words.js";
+import { toastOf, toastLine, mergeToast, readTime, findSpot, freeSpan, overlaps } from "./live-words.js";
 import { toastSpot, toastFloor, createBoardDodge } from "./live-board.js";
 import { createPlacer } from "./live-kit.js";
 import { createRadio } from "./live-radio.js";
 import { createBanner } from "./live-banner.js";
 import { createChoice } from "./live-choice.js";
 
-export { bannerOf, bannerPlan, bannerHold, dimeHold, earlyBanner, BANNER_MIN } from "./live-words.js";
+export { bannerOf, bannerPlan, bannerHold, dimeHold, earlyBanner, BANNER_MIN } from "./live-banner-words.js";
 export { createBoardWatch } from "./live-board.js";
 export { yardsNeeded, yardProgress } from "./live-banner.js";
 export { MOVES, rushSide } from "./live-choice.js";
@@ -17,13 +17,15 @@ export { MOVES, rushSide } from "./live-choice.js";
 // `board(w, h)` says where the stadium's far screen is (live-board.js).
 // `settling()` is true until the result of a play is laid out. `flush()`
 // lays out any pending HUD now. `snapped()` is true once the play is on.
-export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice, board = null, settling = () => false, flush = null, snapped = () => false }) {
-  const { radio, radioText, radioMeta, toast, banner, yardage, choice, helmet, edges } = els;
+// `app` is the game's state, to read. A piece may return `keepClear()`.
+export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice, board = null, settling = () => false, flush = null, snapped = () => false, app = null }) {
+  const { radio, toast, banner, choice } = els;
 
   const placer = createPlacer({
     layout,
     scale,
     flush,
+    idle: () => toast.hidden && radio.hidden && banner.hidden && choice.hidden,
     order() {
       moves.placeChoice();
       big.placeBanner();
@@ -82,6 +84,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
 
   // After the camera has moved: off the far screen if it came across.
   function keepClear() {
+    if (talk.keepClear) talk.keepClear();
+    if (big.keepClear) big.keepClear();
     if (!board || toast.hidden || !placed.has("toast") || toast.classList.contains("leaving") || toast.classList.contains("waits")) return;
     const now = clock.now();
     if (now - dodgedAt < 40 && now - settledAt > 450) return;
@@ -172,9 +176,9 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   const fonts = stage.ownerDocument && stage.ownerDocument.fonts;
   if (fonts && fonts.load) for (const f of ['italic 800 40px "Barlow Condensed"', '600 16px "Barlow"', '500 16px "Barlow"']) fonts.load(f).catch(() => {});
 
-  const talk = createRadio(placer, { els, clock, snapped });
-  const big = createBanner(placer, { els, stage, clock, calm, board, onBanner });
-  const moves = createChoice(placer, { els, clock, onCancelChoice });
+  const talk = createRadio(placer, { els, clock, snapped, stage, calm, board, app });
+  const big = createBanner(placer, { els, stage, clock, calm, board, onBanner, app });
+  const moves = createChoice(placer, { els, clock, onCancelChoice, stage, calm, app });
 
   // ------------------------------------------------------------ toasts
   toast.classList.add("hud-toast");
@@ -184,8 +188,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   let leave = null;
 
   // Fills the toast and returns how long it should stay, or 0 to show nothing.
-    const { shown: shownBanner, at: bannerAt, ends: bannerEnds } = big.last();
   function say(text, ms, kind) {
+    const { shown: shownBanner, at: bannerAt, ends: bannerEnds } = big.last();
     let t = toastOf(text, kind);
     if (!t || (t.waits && offered())) return 0;
     const now = clock.now();

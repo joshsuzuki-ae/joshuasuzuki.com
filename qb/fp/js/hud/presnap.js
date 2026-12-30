@@ -7,7 +7,7 @@ import { arrange, screenShape, PANEL, protectionSummary, dockItem, dockMode } fr
 import { setText, setAttr, setClass, cls, px, press, put } from "./presnap-kit.js";
 import { createDrawer } from "./presnap-drawer.js";
 import { createAudibles } from "./presnap-audibles.js";
-import { dockTools as tools, paintTool, toolStrip } from "./tools-dock.js";
+import { dockTools as tools, paintTool, paintTools, toolStrip } from "./tools-dock.js";
 import { createCardView } from "./card-view.js";
 
 export const part = "presnap";
@@ -96,7 +96,7 @@ export function createPresnap(deps) {
   function paintItem(rec, it) {
     rec.it = it;
     const el = rec.el;
-    setClass(el, cls("ps-btn", it.primary && "primary", it.id === "go" && "go", it.on && "on", it.wait && "wait", it.role && `is-${it.role}`, it.group === "tool" && "tool", it.tone && `t-${it.tone}`, it.mine && "mine", it.sub && "two", it.lead && "lead", it.big && "big", rec.aside && "fp-cam"));
+    setClass(el, cls("ps-btn", it.primary && "primary", it.id === "go" && "go", it.on && "on", it.wait && "wait", it.role && `is-${it.role}`, it.group === "tool" && "tool", it.tone && `t-${it.tone}`, it.mine && "mine", it.sub && "two", it.lead && "lead", it.big && "big", it.cls, rec.aside && "fp-cam"));
     setText(rec.label, it.label);
     setText(rec.sub, it.sub || "");
     rec.sub.hidden = !it.sub;
@@ -167,6 +167,7 @@ export function createPresnap(deps) {
     } else {
       for (const it of items) paintItem(dock.items.get(it.id), it);
     }
+    if (dock.bar && (extra.length || mode === "hold")) paintTools(dock.bar, { mode, shape, main, extra, touch: !!app.touch });
     if (look !== dock.look) {
       dock.look = look;
       dirty = true;
@@ -202,7 +203,9 @@ export function createPresnap(deps) {
 
   const host = {
     app,
+    deps,
     mount,
+    relayout,
     get shape() {
       return shape;
     },
@@ -287,20 +290,21 @@ export function createPresnap(deps) {
     const diagram = open ? cardView.read(s, key) : null;
     const input = { ...room, touch: !!app.touch, align: app.touch ? "right" : "center", card: open ? { expanded, facts: !!(diagram && diagram.facts.length) } : null, panel: null };
     if (panel) {
-      const w = Math.min(room.w - room.inset.left - room.inset.right, PANEL[panel.kind][shape]);
+      const w = Math.min(room.w - room.inset.left - room.inset.right, panel.width ? panel.width(shape, room) : PANEL[panel.kind][shape]);
       if (!panel.natural || panel.w !== w) {
         panel.w = w;
         panel.el.style.width = px(w);
         panel.el.style.maxHeight = "";
         panel.natural = panel.el.offsetHeight;
       }
-      input.panel = { kind: panel.kind, h: panel.natural };
+      input.panel = { kind: panel.kind, h: panel.natural, w: panel.width ? w : 0, fit: panel.fit };
     }
     placed = arrange(input);
     if (panel && placed.panel) {
       put(panel.el, placed.panel);
       panel.el.style.maxHeight = px(placed.panel.maxH);
       panel.el.classList.toggle("scrolls", panel.natural > placed.panel.maxH);
+      if (panel.placed) panel.placed(placed.panel, room);
     }
     const c = placed.card;
     paintCardBtn(!!c);

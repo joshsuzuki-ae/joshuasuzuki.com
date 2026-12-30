@@ -1,7 +1,7 @@
 // The Situation tools as buttons in the dock.
 import { setAttr } from "./presnap-kit.js";
 import { h } from "../../../js/ui/dom.js";
-import { situationTools } from "./presnap-model.js";
+import { situationTools } from "./tools-model.js";
 
 const TOOL_RUN = {
   next: (c) => c.nextSnap(),
@@ -34,3 +34,7 @@ export function paintTool(rec, it) {
 
 // The strip the clock tools stand in.
 export const toolStrip = (els) => h("div", { class: "ps-tools", "data-n": String(Math.min(els.length, 6)), role: "group", "aria-label": "Clock and special teams" }, els);
+
+// Called after every refresh of a dock that carries tools or choices.
+// bar: the `.ps-bar`; at: { mode, shape, main, extra, touch }.
+export function paintTools(bar, at) {}

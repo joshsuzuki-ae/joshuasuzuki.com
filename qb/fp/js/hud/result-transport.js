@@ -2,7 +2,7 @@
 import { setText, setAttr, show, button } from "./result-kit.js";
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon, replayAngles } from "./kit.js";
-import { timelineMarks, transportState, clockOf } from "./result-model.js";
+import { timelineMarks, transportState, clockOf } from "./result-transport-model.js";
 
 const speedText = (v) => `${v}×`;
 

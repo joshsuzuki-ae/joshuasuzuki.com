@@ -1,7 +1,8 @@
 // Banners and the yardage readout.
 import { h } from "../../../js/ui/dom.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
-import { bannerOf, bannerDetail, findSpot, yardTag } from "./live-words.js";
+import { bannerOf, bannerDetail, yardTag } from "./live-banner-words.js";
+import { findSpot } from "./live-spot.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -19,7 +20,7 @@ export function yardProgress(yd, s) {
 }
 
 // placer: see live-kit.js.
-export function createBanner(placer, { els, stage, clock, calm, board, onBanner }) {
+export function createBanner(placer, { els, stage, clock, calm, board, onBanner, app }) {
   const { layout, scale, placed, edge, fixed, topOf, appear } = placer;
   const { banner, yardage } = els;
   function bannerBox() {
