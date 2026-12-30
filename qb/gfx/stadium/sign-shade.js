@@ -35,6 +35,9 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
   } else if (p.y > 832.0 && p.y < 1088.0 && p.x > 1536.0) {
     sz = vec2(256.0, 128.0); vec2 g = floor((p - vec2(1536.0, 832.0)) / sz); o = vec2(1536.0, 832.0) + g * sz; id = g.x + g.y * 2.0;
     to.x = g.x < 0.5 ? 256.0 : -256.0;
+  } else if (p.y > 832.0 && p.y < 1088.0) {
+    // Murals keep their picture and take a panel's soft light.
+    sz = vec2(384.0, 256.0); id = floor((p.x - 768.0) / 384.0); o = vec2(768.0 + id * 384.0, 832.0); swaps = 0.0;
   } else { o = vec2(floor(p.x / 1024.0) * 1024.0, 1216.0); swaps = 0.0; }
   vec2 l = (p - o) / sz;
   float kind = uSgK, t = uSg.x, asp = sz.x / sz.y;
@@ -63,7 +66,7 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
     vec3 h = c;
     if (turns > 0.5) h = sgAt(tx, p + win, dx, dy);
     // Chevrons of light run behind the type.
-    float sp = mix(0.45, 1.4, uSt.z), band = fract((around + abs(l.y - 0.5) * 2.5) * 0.25 - uSt.x * sp);
+    float sp = mix(0.5, 1.4, uSt.z), band = fract((around + abs(l.y - 0.5) * 2.5) * 0.25 - t * sp);
     float wv = smoothstep(0.0, 0.3, band) * (1.0 - smoothstep(0.4, 0.8, band));
     if (sz.y < 100.0) {
       float dark = 1.0 - smoothstep(0.16, 0.3, dot(h, vec3(0.3, 0.6, 0.1)));
@@ -123,24 +126,34 @@ uniform vec3 uAccent; uniform vec4 uSt; varying vec4 vEx; varying vec2 vL; vec3 
   });
 }
 
+const big = (o) => !!o && !!o.home && o.size >= 0.7;
+
 // Fills uSt for a frame: x seconds, y how strongly the stadium answers a
 // big home play, z 0 where the crowd is kept calm, w free.
 export function stirSigns(st, L) {
   st.x = L.now % 3600;
   // Accent lights answer a big home play: a slow swell where the
   // crowd is kept calm, a chase elsewhere.
-  const w = L.won, on = w && w.home && !L.replay && w.size >= 0.7 && L.since < 6;
+  const w = L.won, on = big(w) && !L.replay && L.since < 6;
   const want = on ? w.size * (L.calm ? 0.5 : 1) : 0;
   st.z = L.calm ? 0 : 1;
   st.y = L.cut ? want : st.y + (want - st.y) * (1 - Math.exp(-L.dt * (L.calm ? 1.5 : 3)));
   const m = moods.get(st);
   if (!m) return;
+  // A replay's end celebrates too. First Person's replay drops the
+  // result, so m.w remembers it, and holds its last frame only briefly,
+  // so the cheer starts a moment early.
+  const o = L.outcome || w;
+  if (!L.replay || o) m.w = big(o) ? 1 : 0;
+  const end = L.phase === "dead" ? L.since < 6 : L.length > 0 && L.t > L.length - Math.min(L.phase === "yac" ? 0.8 : 0.4, L.length * 0.3);
+  // A held replay holds the screens still.
+  const dt = L.paused ? 0 : L.dt;
   // Where the crowd is kept calm the screens nearly hold still while
-  // the ball is live, and answer a big play with a slow wipe.
+  // the ball is live. A big play gets a quick wipe, since First Person
+  // cuts to its replay about a second after the whistle.
   const ball = L.phase === "live" || L.phase === "air" || L.phase === "yac";
-  const lively = L.calm ? (ball ? 0.15 : 0.7) : 1, cheer = on ? 1 : 0;
-  m.y = L.cut ? lively : m.y + (lively - m.y) * (1 - Math.exp(-L.dt * 2));
-  m.x = (m.x + L.dt * (L.calm && !ball ? 0.9 : m.y)) % 2400;
-  const step = L.dt / (L.calm ? 1.0 : 0.6);
-  m.z = L.cut ? cheer : cheer > m.z ? Math.min(cheer, m.z + step) : Math.max(cheer, m.z - step * 0.7);
+  const lively = L.calm ? (ball ? 0.15 : 0.7) : 1, cheer = (L.replay ? m.w > 0 && end : on) ? 1 : 0;
+  m.y = L.cut ? lively : m.y + (lively - m.y) * (1 - Math.exp(-dt * 2));
+  m.x = (m.x + dt * (L.calm && !ball ? 0.9 : m.y)) % 2400;
+  m.z = L.cut || L.paused ? cheer : cheer > m.z ? Math.min(cheer, m.z + dt / (L.calm ? 0.3 : 0.4)) : Math.max(cheer, m.z - dt * (L.calm ? 0.7 : 1.2));
 }
