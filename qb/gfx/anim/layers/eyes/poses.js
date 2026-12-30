@@ -88,9 +88,10 @@ export const TUCK = {
   r: laidOn(tucked, [-0.9, 0.3, -0.12], [0.6, 0.75, 0.3], { at: -0.34, reach: 0.95, side: 0.1, cup: 5, roll: -10, fit: CLAMP }),
   l: STEADY,
   free: free([-0.85, -1.22, 0.85], [-0.15, 0.55, 0.8], [-0.95, -0.2, 0.1]),
-  pole: [n([-0.7, -0.6, -0.4]), n([-0.4, -0.9, -0.1])], curl: [0.5, 0.3],
-  // The shoulder comes under the ball, so the forearm runs up its outside.
-  body: [-0.35, -0.05, 0.2], twist: 0, lean: 0.2, roll: 0,
+  pole: [n([-0.7, -0.6, -0.4]), n([-0.8, -0.8, 0.1])], curl: [0.5, 0.3],
+  // The shoulder comes out beside the ball, so the forearm runs in line
+  // with the hand.
+  body: [-0.45, -0.1, 0.25], twist: 0, lean: 0.2, roll: 0,
 };
 
 // Arms down once the ball is gone, fingers hanging. Unlike the other

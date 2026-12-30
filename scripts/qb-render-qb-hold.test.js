@@ -241,6 +241,8 @@ test("scrambling carries the ball the way he runs, upright in both hands; tucked
   assert.ok(tuck.hands[1].along[1] > 0.4 && tuck.hands[1].along[0] > 0.5, "fingers up and in over the tip");
   assert.ok(shown(K, tuck) > 0.45, `${shown(K, tuck)} of the tucked ball shows`);
   assert.ok(see(K, tuck.c)[0] > see(K, lay({}, K).c)[0] + 0.15, "tucked toward the right ribs");
+  const bent = solve(K, lay({ tuck: 1 }, K))[1].bend;
+  assert.ok(bent < 28, `the tucked wrist bends ${bent}°`);
   const sway = see(K, lay({ tuck: 1, rock: 1 }, K).c)[0] - see(K, lay({ tuck: 1, rock: -1 }, K).c)[0];
   assert.ok(Math.abs(sway) < 0.01, `the tuck sways ${sway}`);
   // The hand is up on the tip before the ball has got there.
