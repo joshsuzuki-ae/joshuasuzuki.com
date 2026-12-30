@@ -67,3 +67,22 @@ export function sampleChooser({ bytes = 4, counts = null } = {}) {
     return was.n;
   };
 }
+
+// Samples for the lighter picture: never more than `most`, where the GPU
+// offers that count.
+export function leanSamples(n, most, counts = null) {
+  if (most == null || !(n > most)) return n;
+  if (most > 0 && counts && !counts.includes(most)) return n;
+  return most;
+}
+
+// Texels of the stadium's shadow map for the lighter picture. The field
+// reads a prefiltered copy about six texels to the yard, so this map can
+// be coarser than the full one.
+export const LEAN_BAKED = { most: 1600 * 1280, per: 8 };
+export function leanBakedSize(box, { most, per } = LEAN_BAKED) {
+  const w = box.right - box.left, h = box.top - box.bottom;
+  const k = Math.min(per, Math.sqrt(most / (w * h)), 4096 / Math.max(w, h));
+  const r = (x) => Math.max(512, Math.floor((x * k) / 64) * 64);
+  return [r(w), r(h)];
+}

@@ -6,7 +6,8 @@ import { THREE } from "./shared.js";
 import { VERT, AO, BLUR, DOWN, UP, METER, LENS, FINAL } from "./pipeline-passes.js";
 import { makeLut } from "./pipeline-grade.js";
 import { lensFor } from "./pipeline-lens.js";
-import { sampleCounts, sampleChooser } from "./lighting-memory.js";
+import { createLeanPost } from "./pipeline-lean.js";
+import { sampleCounts, sampleChooser, leanSamples } from "./lighting-memory.js";
 import { kitFor, keepKit, releaseKit, warmShadows, warmOverlay, warmed } from "./lighting-warm.js";
 
 export { makeLut };
@@ -51,7 +52,7 @@ export function createPipeline(renderer, opts = {}) {
   const finP = pass(FINAL, { uEdges: 0, tColor: null, tAo: null, tBloom: null, tLocal: null, tMeter: null, tLens: null, uFilm: new THREE.Vector4(), uMore: new THREE.Vector4(), tDepth: null, tLut: makeLut(), uProj: aoP.uniforms.uProj.value, uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
 
   const light = lightFormat(renderer);
-  const bytes = light.format === THREE.RGBFormat ? 4 : 8, choose = sampleChooser({ bytes, counts: sampleCounts(renderer, bytes) });
+  const bytes = light.format === THREE.RGBFormat ? 4 : 8, counts = sampleCounts(renderer, bytes), choose = sampleChooser({ bytes, counts });
   let asked = 4;
   const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { ...light, depthBuffer: false, ...o });
   const two = { format: THREE.RGFormat, type: THREE.HalfFloatType };
@@ -67,10 +68,14 @@ export function createPipeline(renderer, opts = {}) {
   const F = { told: false, dt: 1 / 60, now: null, cut: true, owed: false, focus: 20, held: false };
   const vp = new THREE.Matrix4(), was = new THREE.Matrix4(), eye = new THREE.Vector3(), aim = new THREE.Vector3(), eye0 = new THREE.Vector3(), aim0 = new THREE.Vector3();
   let moved = false, tick = 0;
+  let lean = null, post = null, leanWarm = null;
   function build(w, h) {
     free();
     W = w; H = h;
     hdr = rt(w, h, { depthBuffer: true, samples, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType), storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false });
+    if (post) (lean ||= createLeanPost(renderer, { draw, rt, finU: finP.uniforms, proj: aoP.uniforms.uProj.value })).build(hdr, post);
+    else if (lean) lean.build(hdr, null);
+    if (post) { aoA = aoB = local = null; mips = []; return; }
     const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
     // (Exactly half, so each occlusion texel sits on one depth texel.)
     aoA = rt(hw, hh, two);
@@ -102,7 +107,14 @@ export function createPipeline(renderer, opts = {}) {
       warmShadows(renderer, scene, camera);
       if (adopted) { jobs.push(warmOverlay(renderer, adopted, camera, { depth: hdr ? hdr.depthTexture : null, width: W, height: H, color: hdr ? hdr.texture : null, exposure: settings.exposure * 1.6 })); adopted = null; }
       jobs.push(warmed(renderer));
-      if (!started) {
+      if (post) {
+        const [into, onto] = lean.passes();
+        if (leanWarm !== onto) {
+          leanWarm = onto;
+          for (const m of [...into, meterP]) { tri.material = m; start(quadScene, qc, hdr); }
+          tri.material = onto; start(quadScene, qc, null);
+        }
+      } else if (!started) {
         started = true;
         for (const m of [...(useAo ? [aoP, blurP] : []), ...(useBloom ? [downP, upP, copyP, meterP] : []), lensP]) { tri.material = m; start(quadScene, qc, hdr); }
         lensWarm = true;
@@ -122,8 +134,12 @@ export function createPipeline(renderer, opts = {}) {
       level = q.level ?? (useAo ? 0 : 2);
       asked = s;
       // Fewer samples where a large picture would pass the memory budget.
-      const n = choose(s, w, h, q.scale);
-      if (w === W && h === H && n === samples && hdr) return;
+      const want = q.lean || null;
+      let n = choose(s, w, h, q.scale);
+      if (want) n = leanSamples(n, want.samples, counts);
+      const same = lean ? lean.same(want) : !want;
+      post = want;
+      if (w === W && h === H && n === samples && hdr && same) return;
       samples = n;
       build(w, h);
     },
@@ -167,7 +183,8 @@ export function createPipeline(renderer, opts = {}) {
       renderer.autoClear = false;
       const e = camera.projectionMatrix.elements;
       aoP.uniforms.uProj.value.set(camera.near, camera.far, 1 / e[0], 1 / e[5]);
-      if (useAo) {
+      if (post) lean.ao(camera);
+      else if (useAo) {
         aoP.uniforms.tDepth.value = hdr.depthTexture;
         aoP.uniforms.uTexel.value.set(1 / W, 1 / H);
         const m = camera.matrixWorldInverse.elements;
@@ -181,10 +198,19 @@ export function createPipeline(renderer, opts = {}) {
       const told = F.told, dt = told ? F.dt : 1 / 60;
       F.told = false;
       const expo = settings.exposure * 1.6;
-      const bloom = useBloom && mips.length > 0;
+      const bloom = useBloom && (post ? lean.chained : mips.length > 0);
       const adapt = film && bloom && settings.adapt > 0;
       const middle = Number.isFinite(settings.meter) ? settings.meter : lit && Number.isFinite(lit.middle) ? lit.middle + Math.log2(expo) : -2.4;
-      if (bloom) {
+      if (bloom && post) {
+        const span = adapt ? lean.due(dt, !settled || (told && (!shown || F.cut))) : -1;
+        lean.bloom(span < 0 ? null : (from) => {
+          const ease = !settled || (told && !shown) ? 1 : told && F.cut ? 0.8 : 1 - Math.exp(-span * 1.5);
+          meterP.uniforms.tSrc.value = from; meterP.uniforms.tWas.value = meters[metered].texture;
+          meterP.uniforms.uMeter.value.set(expo, middle, ease, k01(settings.adapt) * (lit && lit.given ? 0.5 : 1));
+          draw(meterP, meters[1 - metered]);
+          metered = 1 - metered; settled = true; shown ||= told;
+        });
+      } else if (bloom) {
         let src = hdr;
         mips.forEach((m, i) => {
           downP.uniforms.tSrc.value = src.texture; downP.uniforms.uTexel.value.set(1 / src.width, 1 / src.height); downP.uniforms.uFirst.value = i ? 0 : 1;
@@ -210,9 +236,10 @@ export function createPipeline(renderer, opts = {}) {
         }
       }
       if (!adapt) settled = shown = false;
-      const lensOn = film && told && level < 2 && (shot.dof > 0.01 || shot.motion > 0.01);
+      const lensOn = film && told && (post ? !!lean.lens : level < 2) && (shot.dof > 0.01 || shot.motion > 0.01);
+      let lensTex = null;
       if (lensOn) {
-        const L = lensP.uniforms, most = H * 0.011;
+        const L = (post ? lean.lens : lensP).uniforms, most = H * 0.011;
         vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         eye.setFromMatrixPosition(camera.matrixWorld);
         camera.getWorldDirection(aim);
@@ -228,11 +255,12 @@ export function createPipeline(renderer, opts = {}) {
         moved = true;
         L.tColor.value = hdr.texture; L.tDepth.value = hdr.depthTexture; L.uTexel.value.set(1 / W, 1 / H);
         L.uLens.value.set(F.focus, most * 1.5 * shot.dof, most, shot.keep);
-        draw(lensP, lensTarget());
-        lensWarm = true;
+        if (post) lensTex = lean.lensDraw();
+        else { draw(lensP, lensTarget()); lensWarm = true; }
       } else {
         moved = false;
-        if (!lensWarm) {
+        if (post) lean.lensRest();
+        else if (!lensWarm) {
           // Make the program now, so the first replay does not wait on it.
           lensWarm = true;
           lensP.uniforms.tColor.value = hdr.texture; lensP.uniforms.tDepth.value = hdr.depthTexture;
@@ -246,16 +274,19 @@ export function createPipeline(renderer, opts = {}) {
       u.uEdges.value = samples < 4 ? 1 : 0;
       u.uMore.value.set(adapt ? 1 : 0, lensOn ? 1 : 0, tick, middle);
       u.tMeter.value = adapt ? meters[metered].texture : hdr.texture;
-      u.tLens.value = lensOn ? lensT.texture : hdr.texture;
-      u.tColor.value = hdr.texture; u.tAo.value = aoA.texture; u.tDepth.value = hdr.depthTexture;
-      u.tBloom.value = bloom ? mips[0].texture : hdr.texture; u.tLocal.value = bloom ? local.texture : hdr.texture;
+      u.tLens.value = lensOn ? lensTex || lensT.texture : hdr.texture;
+      u.tColor.value = hdr.texture; u.tDepth.value = hdr.depthTexture;
+      if (!post) {
+        u.tAo.value = aoA.texture;
+        u.tBloom.value = bloom ? mips[0].texture : hdr.texture; u.tLocal.value = bloom ? local.texture : hdr.texture;
+      }
       u.uTexel.value.set(1 / W, 1 / H);
       u.uExposure.value = expo;
       u.uBloom.value = bloom ? settings.bloom * 0.4 : 0;
       u.uAo.value = useAo ? settings.ao * (film && lit ? 1 + 0.25 * (lit.overcast || 0) : 1) : 0;
       u.uClarity.value = bloom ? settings.clarity : 0;
       u.uSharp.value = settings.sharp; u.uVignette.value = settings.vignette; u.uGrade.value = settings.grade;
-      draw(finP, null);
+      if (post) lean.finish(u, bloom); else draw(finP, null);
       if (over) {
         renderer.info.reset();
         over(renderer, camera, { depth: hdr.depthTexture, width: W, height: H, color: hdr.texture, exposure: expo });
@@ -264,8 +295,15 @@ export function createPipeline(renderer, opts = {}) {
       renderer.autoClear = true;
       return stats;
     },
+    // Bytes the frame's targets hold.
+    bytes() {
+      if (!hdr) return 0;
+      const n = (t, b) => (t ? t.width * t.height * b : 0);
+      return W * H * (samples + 1) * (bytes + 4) + (post ? lean.bytes(bytes) : n(aoA, 4) + n(aoB, 4) + n(local, bytes) + n(lensT, 8) + mips.reduce((a, t) => a + n(t, bytes), 0));
+    },
     dispose() {
       free();
+      if (lean) lean.dispose();
       finP.uniforms.tLut.value.dispose();
       [aoP, blurP, downP, upP, copyP, meterP, lensP, finP, geo, ...meters].forEach((o) => o.dispose());
       releaseKit(renderer);
