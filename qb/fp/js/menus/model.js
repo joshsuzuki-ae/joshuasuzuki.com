@@ -374,7 +374,7 @@ export function gameState(g, theme, dateKey, elapsed = null) {
     const los = trying ? 98 : live ? ser.los : null;
     // (Over the replay of the last snap the game has yet to be called.)
     const last = sg.endQuarter || 4;
-    const decided = !!sg.over || (!!sg.series && !!ser.over && !trying && (ser.quarter > last || (ser.quarter === last && ser.clock <= 0) || !!(sit.goal && sit.goal.singleDrive)));
+    const decided = !!sg.over || (!!sg.series && !!ser.over && !trying && (ser.quarter > last || (ser.quarter === last && ser.clock <= 0)));
     const us = side(sit.offense, ser.us ?? 0);
     const them = side(sit.defense, ser.them ?? 0);
     return {

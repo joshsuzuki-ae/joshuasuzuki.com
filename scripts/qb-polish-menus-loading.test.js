@@ -49,6 +49,22 @@ test("the wait knows a kickoff from a wait between snaps", async () => {
   assert.ok(first.book && first.book.name);
   assert.equal(loadFacts({ text: "Building the next snap…", about, info: info(game([snap])) }).mode, "light");
   assert.equal(loadFacts({ text: "Setting the field…", about, info: info(game([snap])), fromMenu: true }).mode, "daily");
+  // A resume says which snap is coming from the first wait on, wherever it was started.
+  const resume = { snap: 3, total: 5, marks: ["plus", "even", "next", "open", "open"] };
+  const old = { mode: "situation", situation: { id: card.id }, snaps: [snap] };
+  const cold = (g) => ({ ...info(g), app: { state: null }, inGame: !!g });
+  for (const after of [null, old]) {
+    const started = { ...about, start: { after, resume } };
+    for (const text of ["Setting the field…", "Building today's five…"]) {
+      const f = loadFacts({ text, about: started, info: cold(after) });
+      assert.deepEqual([f.mode, f.live.snap, f.live.marks], ["daily", 3, resume.marks]);
+    }
+    const f = loadFacts({ text: "Reading the defense…", about: started, info: cold(game([snap, snap, snap])) });
+    assert.deepEqual([f.mode, f.live.snap], ["daily", 4]);
+    assert.equal(loadFacts({ text: "Reading the defense…", about: started, info: info(game([snap, snap, snap])) }).mode, "light");
+  }
+  const left = game([snap]);
+  assert.equal(loadFacts({ text: "Setting the field…", about: { ...about, start: { after: left, resume: null } }, info: cold(left) }).live, null);
   assert.equal(loadFacts({ text: "x", about, info: { ...info(game([])), book: "nope", app: {} } }).book, null);
 });
 

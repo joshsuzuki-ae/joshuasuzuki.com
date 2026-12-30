@@ -208,10 +208,14 @@ export function createMenus(host) {
 
   // ---- starting things
 
+  // `start` holds until the new game's first snap: the game left behind and
+  // the saved run being picked up.
+  const dailyComing = (st, fresh) => ({ over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily", start: { after: app.game || null, resume: !fresh && st.status === "resume" ? st.progress : null } });
+
   function startDaily({ fresh = false } = {}) {
     const st = state();
     const run = () => {
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
+      coming = dailyComing(state(), fresh);
       host.daily({ fresh });
     };
     const g = live();
@@ -287,7 +291,7 @@ export function createMenus(host) {
     const st = state();
     const run = () => {
       if (!begin()) return;
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
+      coming = dailyComing(st, false);
       host.daily({ fresh: false });
     };
     if (st.status === "other") return ask(discardAsk(st, host.book()), run);
@@ -311,7 +315,7 @@ export function createMenus(host) {
           coming = c ? { over: c.event, title: c.name, match: under(c, g), kind: "situation", situation: c } : null;
           host.situation(g.situation);
         } else {
-          coming = { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" };
+          coming = dailyComing(state(), true);
           host.daily({ fresh: true });
         }
       });

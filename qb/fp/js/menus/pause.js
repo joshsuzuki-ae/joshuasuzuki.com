@@ -297,7 +297,7 @@ function dailyNow(g, x) {
         "div",
         { class: "pz-final", "data-tone": g.tone },
         h("div", { class: "pz-final-words" }, h("div", { class: "pz-kicker" }, over(g.over, "qm-over-hot"), chip(x.kept ? "Replay" : "Final", "hot")), h("h2", { class: "qm-title", text: "All five played" }), x.kept ? h("p", { class: "pz-say", text: x.kept }) : null),
-        h("div", { class: "pz-final-score" }, gradeFigure(g.grade ?? "–", g.band || "Not graded", g.tone, "Day grade"), ceilingMeter(x.ceil, true))
+        h("div", { class: "pz-final-score" }, gradeFigure(g.grade ?? "–", g.band || "Not graded", g.tone, x.kept ? "Replay grade" : "Day grade"), ceilingMeter(x.ceil, true))
       ),
       stats(g.stats),
       h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapStrip(g.snaps)),

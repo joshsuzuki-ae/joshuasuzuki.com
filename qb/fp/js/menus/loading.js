@@ -190,8 +190,15 @@ export function loadFacts({ text = "", about = null, info = null, fromMenu = fal
   const card = (about && about.situation) || null;
   const kind = about ? about.kind || (card ? "situation" : "") : "";
   const under = !!g && played(g) > 0 && !/today's five/i.test(text);
-  const live = under && (ours || (sameGame(g, about) && !fromMenu && /next snap|reading/i.test(text))) ? safely(() => gameState(g, info.theme, info.dateKey)) : null;
-  const light = !!live && !fromMenu;
+  // A Daily started from a menu, before its first snap is up.
+  const start = about && about.start && info && info.app && !info.app.state ? about.start : null;
+  const made = !!start && !!g && g !== start.after && sameGame(g, about);
+  let live = null;
+  if (start) {
+    if (made) live = played(g) > 0 ? safely(() => gameState(g, info.theme, info.dateKey)) : null;
+    else if (start.resume) live = { ...start.resume, kind: "daily", over: about.over };
+  } else if (under && (ours || (sameGame(g, about) && !fromMenu && /next snap|reading/i.test(text)))) live = safely(() => gameState(g, info.theme, info.dateKey));
+  const light = !!live && !fromMenu && !start;
   let m = (about && about.match) || null;
   if (m && !(m.us && m.them)) m = null;
   if (!m && card && card.us && card.them) m = { us: card.us, them: card.them, joiner: "vs" };
@@ -347,6 +354,10 @@ function lightHead(f) {
 
 // ------------------------------------------------------------ the wait
 
+// Whether a wait now carries on from `c`. One taken down in this same tick
+// hasn't been noticed gone yet.
+const follows = (c, t) => c.el.isConnected || (c.goneAt === null ? !!c.seen : t - c.goneAt < CHAIN_MS);
+
 function onScreen() {
   const o = document.querySelector("[data-overlay]");
   return o && !o.hidden ? o.firstElementChild : null;
@@ -375,7 +386,7 @@ export function loadingView({ text, about, picture = null, info = null }) {
   const pic = () => (picture ? safely(picture) : null);
   const before = onScreen();
   const prev = chain;
-  const chained = !!prev && (prev.el.isConnected || (prev.goneAt !== null && t0 - prev.goneAt < CHAIN_MS));
+  const chained = !!prev && follows(prev, t0);
   const fromSlow = !!prev && !!prev.slow && prev.slow.isConnected;
   const fromMenu = chained ? prev.fromMenu : fromSlow ? prev.fromMenu : !!before && !!before.dataset && !!before.dataset.top && before.dataset.top !== "pause" && before.dataset.kind !== "pause";
   let f = safely(() => loadFacts({ text, about, info, fromMenu })) || { mode: "bare", kind: "", about: null, m: null };
@@ -383,7 +394,7 @@ export function loadingView({ text, about, picture = null, info = null }) {
   if ((chained || fromSlow) && prev.mode !== "light" && f.mode === "light") f = safely(() => loadFacts({ text, about, info, fromMenu: true })) || f;
 
   const up = stadiumUp(pic());
-  const c = chained || fromSlow ? { ...prev, slow: null, goneAt: null } : { at: t0, wait: up ? HOLD_MS : 0, most: 0, known: false, doneAt: null, tipAt: t0, fromMenu };
+  const c = chained || fromSlow ? { ...prev, slow: null, goneAt: null, seen: false } : { at: t0, wait: up ? HOLD_MS : 0, most: 0, known: false, doneAt: null, tipAt: t0, fromMenu };
   if (fromSlow) {
     c.wait = 0;
     c.at = t0 - ENTER_MS * 2;
@@ -446,7 +457,8 @@ export function loadingView({ text, about, picture = null, info = null }) {
     if (words.textContent !== s) words.textContent = s;
   };
   const follow = () => {
-    const p = picture ? loadProgress(pic()) : null;
+    const at = pic();
+    const p = picture ? loadProgress(at) : null;
     if (p) {
       // A second build after the first has finished is followed afresh.
       if (c.doneAt !== null && p.share < 1) c.most = 0;
@@ -454,6 +466,12 @@ export function loadingView({ text, about, picture = null, info = null }) {
       c.known = true;
       c.most = Math.max(c.most, p.share);
       say(p.words ? `${p.words}…` : text);
+    } else if (c.known && at && at.renderer === "current") {
+      // The player left the new renderer part way, so its load never finished.
+      c.known = false;
+      c.most = 0;
+      c.doneAt = null;
+      say(text);
     } else if (c.known) {
       // The renderer is done. A frame or a snap may still be to come.
       if (c.doneAt === null) {
@@ -477,7 +495,7 @@ export function loadingView({ text, about, picture = null, info = null }) {
   let seen = false;
   const see = () => {
     if (seen || !el.isConnected) return;
-    seen = true;
+    seen = c.seen = true;
     if (typeof MutationObserver === "function" && el.parentNode && el.parentNode.parentNode) {
       watch = new MutationObserver(() => !el.isConnected && stop());
       watch.observe(el.parentNode.parentNode, { childList: true });
@@ -514,7 +532,7 @@ let known = () => null;
 export const knowFor = (info) => (known = info);
 
 // The wait this sheet interrupts, if one was just up.
-const interrupted = () => !!chain && (chain.el.isConnected || (chain.goneAt !== null && now() - chain.goneAt < CHAIN_MS) || (!!chain.slow && chain.slow.isConnected));
+const interrupted = () => !!chain && (follows(chain, now()) || (!!chain.slow && chain.slow.isConnected));
 
 function slowBand() {
   const info = safely(() => known());
