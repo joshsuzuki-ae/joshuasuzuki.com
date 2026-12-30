@@ -24,9 +24,9 @@ const scaleOf = (i, w, h, r) => drawnScale(levelFor(LEVELS[i], true), w, h, r);
 
 function fakeRenderer(counts = [8, 4, 2]) {
   let target = null;
-  const gl = { RENDERBUFFER: 1, SAMPLES: 2, R11F_G11F_B10F: 3, RGBA16F: 4, DEPTH_COMPONENT24: 5, getInternalformatParameter: () => Int32Array.from(counts), flush() { r.flushed++; } };
+  const gl = { RENDERBUFFER: 1, SAMPLES: 2, R11F_G11F_B10F: 3, RGBA16F: 4, DEPTH_COMPONENT24: 5, getInternalformatParameter: () => Int32Array.from(counts) };
   const r = {
-    draws: [], flushed: 0, autoClear: true,
+    draws: [], autoClear: true,
     initTexture() {}, setRenderTargetTextures() {}, setRenderTarget(t) { target = t; }, getRenderTarget: () => target, clear() {},
     render(s, c) { r.draws.push({ s, c, target, mat: s.children[0] && s.children[0].material }); },
     async readRenderTargetPixelsAsync(t, x, y, w, h, out) { out.fill(255); return out; },
@@ -177,17 +177,6 @@ test("the lighter passes take less memory and hand the overlay the scene", () =>
   // Tiny windows still draw.
   s.size(12, 12, 0, true);
   assert.equal(s.run().fin.uniforms.uBloom.value, 0);
-  s.pipe.dispose();
-});
-
-test("each lighter frame is handed to the GPU as it is done", () => {
-  const s = stage();
-  s.size(800, 500, 0, false); s.run();
-  assert.equal(s.r.flushed, 0, "the full picture is left alone");
-  for (const i of [0, 1, 2]) { s.size(800, 500, i, true); s.run(); }
-  assert.equal(s.r.flushed, 3);
-  s.size(800, 500, 0, false); s.run();
-  assert.equal(s.r.flushed, 3);
   s.pipe.dispose();
 });
 

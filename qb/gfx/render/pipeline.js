@@ -64,7 +64,6 @@ export function createPipeline(renderer, opts = {}) {
   const free = () => { [hdr, aoA, aoB, local, lensT, ...mips].forEach((t) => t && (t.depthTexture && t.depthTexture.dispose(), t.dispose())); lensT = null; };
   // Under `weight.lean`, lighter passes and targets (pipeline-lean.js).
   let lean = null, leanOn = false, rest = 0;
-  const gl = renderer.getContext();
   const lensTarget = () => (lensT ||= leanOn ? lean.lensTarget() : rt(Math.max(1, W >> 1), Math.max(1, H >> 1), { format: THREE.RGBAFormat, type: THREE.HalfFloatType }));
   // What frame() said about the next render.
   const shot = { dof: 0, motion: 0, focus: 20, keep: 3 };
@@ -283,9 +282,6 @@ export function createPipeline(renderer, opts = {}) {
         stats.calls += info.calls; stats.triangles += info.triangles;
       }
       renderer.autoClear = true;
-      // With so few passes, frames drawn back to back pile up before the
-      // GPU starts on them. Hand each one over as it is done.
-      if (leanOn) gl.flush();
       return stats;
     },
     dispose() {
