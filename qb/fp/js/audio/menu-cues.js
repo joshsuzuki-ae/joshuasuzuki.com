@@ -1,5 +1,8 @@
 // Which interface sound a control in a menu gets when nobody named one.
 import { hudCue } from "./hud-cues.js";
+import { isCue } from "./synth.js";
+import { gather, noteAsked, turnBook } from "./interface-turns.js";
+import { wireMenus } from "./interface-menus.js";
 
 const CONTROL = 'button, a[href], summary, input[type="radio"], input[type="checkbox"], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="link"]';
 const SCOPE = "[data-overlay], .fp-lost";
@@ -51,13 +54,29 @@ function describe(el) {
 }
 
 export function wireMenuCues({ api, inner, overlay, win = window, doc = document, game = null }) {
+  const book = turnBook(inner);
+  const menus = wireMenus({ api, inner, book, overlay, win, doc, game });
+  const hold = gather(
+    () => null,
+    (asked) => {
+      const one = book.hud(asked);
+      if (one) api.cue(one);
+    }
+  );
   win.addEventListener(
     "fp-audio-cue",
     (ev) => {
       const name = ev.detail && ev.detail.cue;
+      if (!isCue(name)) return false;
+      if (menus.take(name)) return true;
+      noteAsked(book, name);
       if (!overlay.hidden) return api.cue(name);
       const mine = hudCue(name, ev, game);
-      return mine && api.cue(mine);
+      if (!mine) return mine;
+      // Notices keep their own voice.
+      if (!book.hud || mine === "notify") return api.cue(mine);
+      hold(mine);
+      return true;
     },
     true
   );
