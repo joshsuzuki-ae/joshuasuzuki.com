@@ -665,7 +665,8 @@ function card(s, entry) {
 test("the result card reads the new wording", () => {
   for (const p of all()) {
     if (!p.k) continue;
-    const { why, stats } = card(p.s, p.entry);
+    const { why, stats, b } = card(p.s, p.entry);
+    if (p.k.fault === "left" && p.g.play < 0) assert.ok(!b.sections.some((x) => x.verdict && /^(Right|Sound) read$/.test(x.verdict.text)));
     if (p.k.off) assert.ok(stats.some((x) => x.label === (p.k.inside ? "Escaped" : "Took off")));
     if (thrown(p.s) && p.k.gait === "run") assert.ok(stats.some((x) => x.label === "Your feet"));
     if (p.k.off && thrown(p.s) && p.s.result.kind === "incomplete" && p.g.play === 0) {

@@ -363,7 +363,9 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
     home.decision[paid] = home.decision[paid].replace(/^Audible paid off: (.+) beats /, `Audible paid off: $1 (${/^"[^"]+"/.exec(home.notes[code])[0]}) beats `);
     home.notes.splice(code, 1);
   }
-  const d = decisionOf(c);
+  let d = decisionOf(c);
+  // (Marked down for leaving a clean pocket: no praise heads that.)
+  if (d && d[1] === "good" && c.feet && c.feet.fault === "left" && c.play < 0) d = null;
   const stats = [];
   const answer = answerOf(c);
   const reads = readsSection(c);
