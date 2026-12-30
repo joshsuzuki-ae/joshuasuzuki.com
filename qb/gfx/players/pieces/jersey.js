@@ -23,6 +23,8 @@ export default {
   // Dark cloth shows its folds through the light on them.
   plN *= 1.0 + 0.2 * vPl3.w * uPlQ.x;
 }`),
+    // The edge of the pads stays faint across the digits.
+    number: when(`if (${MINE}) shade = mix(shade, max(shade, 0.55 + 0.45 * shade), plInk * 0.7);`),
     shaded: when(`if (${MINE} && plInk > 0.0) {
   // Sewn-on numbers lie flatter than the cloth around them.
   plN *= 1.0 - 0.5 * plInk;

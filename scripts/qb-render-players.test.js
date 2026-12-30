@@ -141,7 +141,7 @@ test("every team's colors reach the kit and numbers stand out", () => {
 
 test("one material serves every player and answers the weather", () => {
   const { THREE } = M.shared, pal = new THREE.DataTexture(new Float32Array(4), 1, 1);
-  const make = (more) => { const light = fakeLight(more), m = M.mat.createMaterials(light, pack, pal); m.body(M.mat.playerUniforms()); m.body(M.mat.playerUniforms()); m.visor(); m.visor(); return { light, m }; };
+  const make = (more) => { const light = fakeLight(more), m = M.mat.createMaterials(light, pack, pal); m.body(m.uniforms()); m.body(m.uniforms()); m.visor(); m.visor(); return { light, m }; };
   const dry = make();
   assert.equal(dry.light.asked.length, 3, "one visor material");
   const [a, b] = dry.light.asked;
@@ -157,8 +157,8 @@ test("one material serves every player and answers the weather", () => {
   assert.equal(lit.role, "player");
   assert.ok(lit.color.includes(lit.cloth));
   // The shapes go in ahead of skinning.
-  const sh = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: "", uniforms: {} };
-  dry.m.body(M.mat.playerUniforms()).onBeforeCompile(sh);
+  const sh = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} };
+  dry.m.body(dry.m.uniforms()).onBeforeCompile(sh);
   assert.ok(sh.vertexShader.includes("vec3 transformed = plPos;"));
 });
 
@@ -231,12 +231,14 @@ test("faces do not depend on the camera, and a full squad lets go of absent men"
   };
   assert.equal(faces(1), faces(-1));
   const squad = M.body.createSquad({ light: fakeLight(), theme, data, numbers: null });
+  let freed = 0;
   for (let k = 0; k < 4; k++) {
     const wave = d.men.map((m) => ({ ...m, id: `${m.id}${k}`, it: { ...m.it, p: { ...m.it.p, id: `${m.id}${k}` } } }));
     squad.update(wave);
-    for (const m of wave) assert.ok(squad.men.get(m.id).root.visible);
+    for (const m of wave) { const me = squad.men.get(m.id); assert.ok(me.root.visible); me.main.geometry.addEventListener("dispose", () => freed++); }
   }
   const all = [...squad.men.values()];
   assert.ok(all.length <= 48);
+  assert.equal(freed, 4 * d.men.length - all.length);
   assert.equal(new Set(all.map((me) => me.row)).size, all.length);
 });
