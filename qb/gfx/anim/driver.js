@@ -10,6 +10,7 @@ import { rememberApart } from "../../js/gameday/tape-kept.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { createAvoid } from "./avoid.js";
 import { createLanes } from "./lanes.js";
+import { rememberLanes } from "./tape-kept-lanes.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -22,7 +23,7 @@ const undust = (dt) => (dt > DUST ? dt : 0);
 
 export function createDriver(clips, theme, clear = true, avoid = true) {
   const around = clear && avoid ? createAvoid() : null;
-  const aside = createClear(), lanes = createLanes();
+  const aside = createClear(), lanes = rememberLanes(createLanes());
   // After the whistle a man going round the camera starts from there.
   const spaced = { get(id) { const a = apart.get(id), o = lanes.get(id); return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a; }, gliding: (id) => apart.gliding(id) };
   const captured = createCaptured(clips);
@@ -108,6 +109,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     }
     if (!loose) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
+      lanes.frame(play, pLead, frame.eyes, scale, dt);
       if (frame.eyes !== undefined && frame.eyes !== null && !ctx.huddle && !frame.coach) lanes.update(list, play, { eyes: frame.eyes, lens, scale, dt: playDt || (tape && !cut ? Math.max(0, shift) : 0), lead: pLead, cut: !!ctx.snap || first || rewound, frame });
       else lanes.reset();
       apart.frame(play, pLead, frame.eyes, scale, dt);
