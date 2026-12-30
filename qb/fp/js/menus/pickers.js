@@ -4,9 +4,9 @@ import { h, svg, icon, button, setLabel, wear, wearVars, over, chip, frame, scro
 import { along, focusOn, reveal } from "./nav.js";
 import { cue } from "./bridge.js";
 import { books } from "./parts.js";
-import { bookDiagram, DIAGRAM, plural } from "./model.js";
+import { bookDiagram, bookRoutes, DIAGRAM, plural } from "./model.js";
 import { PLAYBOOKS, formationWord } from "../../../js/sim/playbooks.js";
-import { CONCEPTS, FORMATIONS, MOTION_WORD, alignFormation, conceptRoutes } from "../../../js/sim/offense.js";
+import { CONCEPTS, FORMATIONS, MOTION_WORD, alignFormation } from "../../../js/sim/offense.js";
 import { ROUTES, routeLabel } from "../../../js/sim/routes.js";
 import { CENTER_X } from "../../../js/sim/field.js";
 
@@ -205,6 +205,9 @@ function apart(pts, gap, fixed = []) {
 const plays = new Map();
 let sigKept = null;
 
+// "a and b", "a, b and c".
+export const listed = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
 // Everything the diagram and its notes say about play `i` of a book.
 export function playFacts(id, i) {
   const k = `${id}:${i}`;
@@ -217,14 +220,16 @@ export function playFacts(id, i) {
   let men = [];
   let roles = [];
   let routes = {};
+  let outlet = null;
   try {
     men = bookDiagram(id, i);
     roles = alignFormation(form, 1, CENTER_X, 40, { condensed: !!p.condensed });
-    routes = conceptRoutes(p.concept, form);
+    ({ routes, outlet } = bookRoutes(p.concept, form));
   } catch (e) {
     console.warn(e);
   }
   const order = (c.reads || []).filter((r) => roles.some((m) => m.role === r) && routes[r] !== "block" && routes[r] !== "mesh" && !(ROUTES[routes[r]] || {}).block);
+  if (outlet && !order.includes(outlet)) order.push(outlet);
   const isRun = p.type === "run";
 
   const drawn = men.map((m, n) => {
@@ -326,7 +331,8 @@ export function playFacts(id, i) {
     kinds: [...new Set(skill.filter((m) => !m.lead && m.kind).map((m) => m.kind))],
     run: isRun,
     carrier: (skill.find((m) => m.kind === "run" || m.kind === "option") || {}).label || "",
-    note: c.keyNote || "",
+    // (Without a third receiver to the call side this play has no shallow crosser.)
+    note: p.concept === "paCrossers" && !routes.f3 ? "The fake holds the linebackers and the deep cross opens behind them. Then the post, then the back underneath." : c.keyNote || "",
     beats: c.beats || "",
     watch: c.key ? cap(c.key) : "",
     formation: word,
@@ -671,7 +677,7 @@ export function playbookScreen({ current, pick, back, kicker, note = "", saved =
     const big = cmp.filter((t) => t.delta).sort((x, y) => gap(y) - gap(x))[0];
     const had = new Set(mine.plays.map((p) => p.type));
     const adds = groups.filter((g) => !had.has(g.type)).map((g) => GROUP_SAY[g.type] || g.name.toLowerCase());
-    const bits = [big ? `${big.label} goes from ${big.wasText} to ${big.text}${big.unit === "plays" ? " plays" : ""}` : "", adds.length ? `Adds ${adds.join(" and ")}` : ""].filter(Boolean);
+    const bits = [big ? `${big.label} goes from ${big.wasText} to ${big.text}${big.unit === "plays" ? " plays" : ""}` : "", adds.length ? `Adds ${listed(adds)}` : ""].filter(Boolean);
     return [h("span", { class: "pb-versus-k", text: `Vs ${mine.short}` }), h("span", { text: cap(bits.join(" · ")) || "Same tendencies" })];
   }
 
