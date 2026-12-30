@@ -4730,7 +4730,8 @@ function frame(now, paint = true) {
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
   let drawDt = dtReal, rest = false;
-  if (lostLayer) app.paused = true;
+  // Written only when it changes, so the frame loop may sleep behind it.
+  if (lostLayer && !app.paused) app.paused = true;
   if (s && !app.paused && !pendingCloseOverlay) {
     if (app.sitSnap) {
       tickSitSnap(dtReal);

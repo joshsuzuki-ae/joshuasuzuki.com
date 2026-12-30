@@ -21,7 +21,10 @@ export function createWeight(lean = false) {
       v = !!v;
       if (v === w.lean) return;
       w.lean = v;
-      for (const fn of [...subs]) fn(v);
+      // One part that fails leaves the others switched.
+      for (const fn of [...subs]) {
+        try { fn(v); } catch (e) { console.error(e); }
+      }
     },
     on(fn) {
       subs.add(fn);

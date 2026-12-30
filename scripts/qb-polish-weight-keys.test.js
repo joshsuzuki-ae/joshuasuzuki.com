@@ -15,10 +15,10 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { createLeanOracle } from "../qb/js/app/lean-oracle.js";
-import { readShippedDaily, ownGame, checksum } from "../qb/js/app/shipped-daily.js";
+import { readShippedDaily, ownGame, checksum, among } from "../qb/js/app/shipped-daily.js";
 import { keyOptions, optionsMark } from "../qb/fp/js/options.js";
 import { shippedDailies, dailyUrl, firstSnapVerdict, firstSnapFor } from "../qb/fp/js/first-key.js";
-import { DAILIES_DIR, allJobs, fileName, fileText, keyOf } from "./qb-fp-dailies.mjs";
+import { DAILIES_DIR, allJobs, fileName, fileText, keyOf, replacementOf } from "./qb-fp-dailies.mjs";
 import { simId, shippedDates } from "./qb-sim/build-first-snaps.mjs";
 import { verdicts, diskFetch, bytes, counted, pageFlow, playOut, settled, snapOptions } from "./qb-sim/shipped-flow.mjs";
 
@@ -93,6 +93,15 @@ test("a sampled Daily's snap and keys are what the engine gives", () => {
   const g = ownGame(DAY, BOOK, body.daily, keyOptions());
   g.options.terminology = "coryell";
   assert.equal(bytes(keyOf(g, slot)), bytes(body.keys[slot]), `${DAY} ${BOOK} key ${slot + 1}: ${AGAIN}`);
+});
+
+test("a sampled replacement is what the engine draws", () => {
+  const withOne = jobs.filter(([d, b]) => raw(d, b).body.replaced.length);
+  if (!withOne.length) return;
+  const [d, b] = withOne[pick % withOne.length];
+  const body = bodyOf(d, b), r = body.replaced[0];
+  const g = ownGame(d, b, among(body.daily, body.replaced, r.after), keyOptions());
+  assert.equal(bytes(replacementOf(g, r.slot)), bytes(r.snap), `${d} ${b} replacement ${r.slot + 1}: ${AGAIN}`);
 });
 
 const restarted = async (h) => (await h.start(), h);

@@ -19,3 +19,13 @@ test("listeners hear each change once", () => {
   assert.deepEqual(heard, [false, true]);
   assert.equal(FULL.lean, false);
 });
+
+test("a listener that fails doesn't keep the change from the others", (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  const w = createWeight(false), heard = [];
+  w.on(() => { throw new Error("no"); });
+  w.on((v) => heard.push(v));
+  w.set(true);
+  assert.deepEqual(heard, [true]);
+  assert.equal(said.mock.callCount(), 1);
+});
