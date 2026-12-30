@@ -92,3 +92,29 @@ test("the picker's styles stay on its own screen", () => {
     for (const part of s.split(/,(?![^(]*\))/)) assert.ok(part.trim().startsWith(".qm .qm-playbook"), part);
   }
 });
+
+test("every play's reads match the ones the game gives", async () => {
+  const { P, cards, books } = await ready();
+  const G = await load("js/sim/game.js");
+  const { KNOBS } = await load("js/sim/knobs.js");
+  const { createRng } = await load("js/sim/rng.js");
+  const { CENTER_X } = await load("js/sim/field.js");
+  const { SNAP_OPTIONS } = await load("fp/js/options.js");
+  for (const c of cards) {
+    const game = { knobs: KNOBS, options: { playbook: c.id, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } } };
+    books[c.id].plays.forEach((p, i) => {
+      const pkg = { formation: p.formations[0], p1: p.concept, p2: "slantFlat", book: c.id, play: { name: p.name, type: p.type, condensed: !!p.condensed, motion: p.motion || null, runType: p.runType || null } };
+      const s = G.startSnap(game, G.buildScenario(createRng(`x${i}`), { daily: true, down: 1, togo: 10, los: 40, ballX: CENTER_X }, KNOBS, { package: pkg, dir: 1 }));
+      const f = P.playFacts(c.id, i);
+      assert.deepEqual(f.reads.map((r) => r.label), s.reads.map((r) => s.byId[r.id].label), `${c.id} ${p.name}`);
+      if (p.concept === "paCrossers" && /shallow/.test(f.note)) assert.ok(s.offense.some((m) => /shallow/i.test(m.routeKey || "")), `${c.id} ${p.name}: ${f.note}`);
+    });
+  }
+});
+
+test("a list of added play types reads as a sentence", async () => {
+  const { P } = await ready();
+  assert.equal(P.listed(["runs"]), "runs");
+  assert.equal(P.listed(["runs", "screens"]), "runs and screens");
+  assert.equal(P.listed(["play action", "screens", "trick plays"]), "play action, screens and trick plays");
+});

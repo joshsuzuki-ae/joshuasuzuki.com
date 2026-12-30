@@ -25,8 +25,10 @@ test("the essentials of both devices are drawn, and no row is lost", async () =>
     assert.equal(top.hero, "basics");
     assert.deepEqual(top.cards.map((c) => c.kind).sort(), ["lob", "look", "move", "snap", "throw"]);
     assert.equal(top.cards.length + top.rest.length, groups[0].rows.length);
-    for (const r of groups.flatMap((g) => g.rows)) if (r.gesture) assert.ok(gestureKind(r.gesture, device), r.gesture);
+    for (const c of top.cards) if (c.gesture) assert.ok(gestureKind(c.gesture, device), c.gesture);
   }
+  for (const g of ["Click", "Hold", "Drag", "Right-click", "Scroll"]) assert.ok(gestureKind(g, "keys"), g);
+  for (const g of ["Tap", "Hold", "Drag", "Stick"]) assert.ok(gestureKind(g, "touch"), g);
   const bare = essentials(await sheet("touch", { touchStick: false }), "touch");
   assert.ok(!bare.cards.some((c) => c.kind === "move"));
 });

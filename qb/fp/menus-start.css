@@ -351,6 +351,7 @@
   .qm .qm-home .st-browse > .st-stake { grid-area: 4 / 1; }
   .qm .qm-home .st-browse > .st-rows { grid-row: 3; }
   .qm .qm-home .st-sits .st-note { display: none; }
+  .qm .qm-home .st-sits .st-head[data-short]::after { content: attr(data-short); margin-right: auto; color: var(--ds-text-muted); font-size: 12px; line-height: 1; white-space: nowrap; }
   .qm .qm-home .st-feat { gap: 3px; }
   .qm .qm-home .st-sits .st-name, .qm .qm-home .st-sits .st-name[data-long] { font-size: 23px; }
   .qm .qm-home .st-stake { gap: 10px; }

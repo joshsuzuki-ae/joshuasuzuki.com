@@ -55,7 +55,8 @@ test("a snap's reason comes from the model's row, and detail only where it was k
   const [a, b, c] = snapCards(f, g);
   assert.equal(a.why, f.snaps[0].why);
   assert.equal(a.more.answer.who, "Y");
-  assert.equal(a.more.tags[0].text, "Too early");
+  assert.match(a.why, /too early/i);
+  assert.ok(!a.more.tags.some((t) => t.text === "Too early"), "a tag doesn't repeat the row");
   assert.ok(a.more.facts.length > 0);
   assert.equal(b.why, "Kept across a resume.");
   assert.equal(b.more, null);

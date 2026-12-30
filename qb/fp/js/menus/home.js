@@ -237,12 +237,15 @@ const scoreRow = (t, n, us) => h("span", { class: "st-row", vars: wearVars(t) },
 function situationsTile(ctx, cleared) {
   const f = ctx.featured;
   const count = cleared.size ? `${cleared.size} of ${ctx.count} cleared` : `${ctx.count} real finishes`;
+  const top = head("flag", "Situations", count);
+  // (Phones have room for the short form only.)
+  if (cleared.size) top.dataset.short = `${cleared.size}/${ctx.count} cleared`;
   const browse = press(
     "situations",
     "st-browse",
     () => ctx.open("situations"),
     { "aria-label": `Situations, ${count}. Featured: ${f.name}, ${f.us.city} ${f.us.points}, ${f.them.city} ${f.them.points}, ${f.clock} left in the ${f.period}. ${f.need}.` },
-    head("flag", "Situations", count),
+    top,
     h("span", { class: "st-feat" }, h("span", { class: "st-event", text: `${cleared.has(f.id) ? "Cleared" : "Featured"} · ${f.event}` }), h("b", { class: "st-name", "data-long": f.name.length > 20 ? "" : null, text: f.name })),
     h("span", { class: "st-stake" }, h("b", { text: f.clock, "data-long": String(f.clock).length > 4 ? "" : null }), h("span", {}, h("strong", { text: f.need }), h("span", { text: f.period }))),
     h("span", { class: "st-rows" }, scoreRow(f.us, f.ours, true), scoreRow(f.them, f.theirs, false)),

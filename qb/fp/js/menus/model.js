@@ -1,7 +1,7 @@
 // What the menus say, worked out from the game and what this browser kept.
 // Nothing here touches the page, so tests read it under Node.
 import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb, formationWord } from "../../../js/sim/playbooks.js";
-import { CONCEPTS, alignFormation, conceptRoutes, fitPlayName } from "../../../js/sim/offense.js";
+import { CONCEPTS, alignFormation, calledRoutes, fitPlayName } from "../../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../../js/sim/routes.js";
 import { CENTER_X, downLabel } from "../../../js/sim/field.js";
 import { clockText, clockRegime } from "../../../js/sim/series.js";
@@ -121,15 +121,19 @@ export function snapWords(x, s = null) {
 
 // Keeps those words on a snap just recorded, for the menus and a resumed Daily.
 export function tellSnap(x, s) {
-  if (x && x.grade && !x.told) x.told = snapWords(x, s);
+  if (!x || !x.grade || x.told) return;
+  const sc = x.scenario;
+  const down = sc && !sc.isTwoPt && [sc.down, sc.togo, sc.los].every(Number.isFinite) ? downWords(sc.down, sc.togo, sc.los) : "";
+  x.told = { ...snapWords(x, s), ...(down ? { down } : {}) };
 }
 
 export function snapRow(x, i = 0) {
   const g = x.grade || {};
   const { tier: t, text, label } = gradeOf(g);
-  const told = x.told || snapWords(x);
+  const kept = !!x.told && typeof x.told.outcome === "string" && typeof x.told.reason === "string";
+  const told = kept ? x.told : snapWords(x);
   // (A snap saved before these words were kept has no reason to give.)
-  const why = x.told || g.why || (g.notes && g.notes[0]) ? told.reason : "";
+  const why = kept || g.why || (g.notes && g.notes[0]) ? told.reason : "";
   return { n: i + 1, tier: t, grade: text, play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome: told.outcome, label, why };
 }
 
@@ -215,13 +219,15 @@ export const bookCards = () => PLAYBOOK_ORDER.map(bookCard);
 
 // One play of a book drawn from above, in yards from the ball: x across, y downfield.
 export const DIAGRAM = { half: 24, back: 9, ahead: 21 };
+// The routes and the outlet as the game calls them (game.js snapSetup).
+export const bookRoutes = (concept, form) => calledRoutes(concept, form, { protection: CONCEPTS[concept].checkRelease ? "check" : null });
 export function bookDiagram(id, i = 0) {
   const p = PLAYBOOKS[id].plays[i];
   const form = p.formations[0];
   const c = CONCEPTS[p.concept];
   const los = 40;
   const men = alignFormation(form, 1, CENTER_X, los, { condensed: !!p.condensed });
-  const routes = conceptRoutes(p.concept, form);
+  const { routes } = bookRoutes(p.concept, form);
   const first = (c.reads || []).find((r) => routes[r] && !ROUTES[routes[r]]?.block);
   const at = (x, y) => ({ x: Math.max(-DIAGRAM.half, Math.min(DIAGRAM.half, x - CENTER_X)), y: y - los });
   const cut = (pts, most) => {
@@ -306,9 +312,13 @@ export const situationCards = () => ALL.map((s) => situationCard(s.id));
 
 // The score it takes to make up `short` points.
 const scoresFor = (short) => (short > 16 ? "Three scores" : short > 8 ? "Two scores" : short === 8 ? "Touchdown and two" : short > 3 ? "Touchdown" : "Field goal");
+// The same where no two-point try is offered and a touchdown is worth 7.
+const scoresIn = (goal, short) => (goal.tryChoice ? scoresFor(short) : short > 14 ? "Three scores" : short > 7 ? "Two scores" : scoresFor(short));
 
 // What a situation asks for with the score as it stands, reckoned as the
-// card in play reckons it (needNow in ui/situations-ui.js).
+// card in play reckons it (needNow in ui/situations-ui.js). Off a try it
+// also counts points already scored before the half, and asks for the win
+// where a tie doesn't clear the situation.
 export function needLive(sit, s, goingForTwo = false) {
   const goal = sit.goal || {};
   const margin = s.us - s.them;
@@ -331,8 +341,17 @@ export function needLive(sit, s, goingForTwo = false) {
     }
     return `${scoresFor(short - pts)} after the try`;
   }
+  if (goal.kind === "score_half") {
+    const short = Math.max(goal.targetPoints ?? 3, s.them - sit.start.them) - (s.us - sit.start.us);
+    return short <= 0 ? "No more points" : `${scoresIn(goal, short)} before the half`;
+  }
   if (s.quarter === 2 && regime.mode === "hurry") return regime.need === "fg" ? "Field goal before the half" : "Touchdown before the half";
   if (margin > 0) return regime.mode === "run-out" ? "Run out the clock" : `Hold the ${margin}-point lead`;
+  if (goal.kind === "win" || goal.kind === "hold_lead") {
+    const short = 1 - margin;
+    return short > (goal.tryChoice ? 8 : 7) ? scoresIn(goal, short) : `${scoresIn(goal, short)} to win`;
+  }
+  if (goal.tryChoice === false && margin < -7) return scoresIn(goal, -margin);
   if (margin < -16) return "Three scores";
   if (margin < -8) return "Two scores";
   if (margin === -8) return "Touchdown and two to tie";
@@ -356,6 +375,9 @@ export function gameState(g, theme, dateKey, elapsed = null) {
     const timed = Number.isFinite(elapsed) && !trying && !ser.untimedDown;
     const moved = Number.isFinite(ser.us) && Number.isFinite(ser.them) && (trying || ser.us !== sit.start.us || ser.them !== sit.start.them);
     const los = trying ? 98 : live ? ser.los : null;
+    // (Over the replay of the last snap the game has yet to be called.)
+    const last = sg.endQuarter || 4;
+    const decided = !!sg.over || (!!sg.series && !!ser.over && !trying && (ser.quarter > last || (ser.quarter === last && ser.clock <= 0)));
     const us = side(sit.offense, ser.us ?? 0);
     const them = side(sit.defense, ser.them ?? 0);
     return {
@@ -364,7 +386,7 @@ export function gameState(g, theme, dateKey, elapsed = null) {
       kind: "situation",
       over: card ? card.event : g.situation.game,
       title: card ? card.name : g.situation.title,
-      need: sg.over ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
+      need: decided ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
       us,
       them,
       clock: clockText(timed ? Math.max(0, (ser.clock ?? 0) - elapsed) : ser.clock ?? 0),
@@ -407,7 +429,7 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
   const sit = g.mode === "situation";
   const n = g.snaps.length;
   const name = book && PLAYBOOKS[book] ? PLAYBOOKS[book].displayName : "";
-  const lost = sit ? "Your progress in this situation will be lost." : n ? `The ${n === 1 ? "snap" : plural(n, "snap")} you've played will be cleared.` : "The snap in progress will be dropped.";
+  const lost = sit ? "Your progress in this situation will be lost." : n ? (n === 1 ? "Your first snap will be cleared." : `The ${plural(n, "snap")} you've played will be cleared.`) : "The snap in progress will be dropped.";
   const kept = n === 1 ? "Your first snap is" : `Your ${n} snaps are`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
   if (pending && !sit && (what === "quit" || what === "main" || what === "switch")) {
@@ -426,6 +448,8 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
       return ask(`Switch to ${name}?`, `${sit ? "This situation starts again" : "Today's five starts again"} with the new playbook. ${lost}`, "Switch and restart");
     case "main":
       if (!sit && snapshotDaily(g, dateKey)) return ask("Leave for the main game?", `${kept} saved for when you come back.`, "Go to main game", false);
+      // (Asked even with nothing to lose: on a phone the link can open under the Menu button.)
+      if (!sit && !n) return ask("Leave for the main game?", "You haven't finished a snap yet, so there's nothing to save.", "Go to main game", false);
       return sit ? ask("Leave for the main game?", lost, "Go to main game") : null;
     case "switch":
       if (!sit && snapshotDaily(g, dateKey)) return ask(`Leave for ${to}?`, `${kept} saved. Resume today's five from the main menu.`, "Leave and play", false);

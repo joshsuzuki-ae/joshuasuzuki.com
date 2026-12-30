@@ -91,6 +91,7 @@ test("every situation reads cleanly, won or lost", async () => {
       }
       const v = M.verdictWords(f, ctx);
       const mine = M.yourSide(f, ctx, rows);
+      assert.doesNotMatch(mine.text, / at (Opp|Own) /, sit.id);
       assert.equal(v.say, f.reason);
       for (const t of [v.head, v.more, mine.text, ...rows.map((r) => r.name + r.meta)]) assert.ok(t && !/undefined|NaN|null/.test(t), `${sit.id}: ${t}`);
       assert.equal(JSON.stringify(g.sitGame), frozen, "the game is only read");

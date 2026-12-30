@@ -4,7 +4,7 @@
 export { wear } from "../broadcast.js";
 export { tellSnap } from "./model.js";
 import { h, wear } from "./kit.js";
-import { createShell } from "./shell.js";
+import { createShell, firstInput } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
@@ -31,7 +31,7 @@ let menus = null;
 // The page a wait or a sheet is put on.
 export function page(...kids) {
   const wait = kids.some((k) => k && k.classList && k.classList.contains("tv-loading"));
-  const el = h("div", { class: "tv qm", dataset: { kind: wait ? "loading" : "slow", input: "keys" } }, h("div", { class: "qm-shade", "aria-hidden": "true" }), ...kids);
+  const el = h("div", { class: "tv qm", dataset: { kind: wait ? "loading" : "slow", input: firstInput() } }, h("div", { class: "qm-shade", "aria-hidden": "true" }), ...kids);
   if (!wait) sheetKeys(el);
   return el;
 }
@@ -47,6 +47,7 @@ function sheetKeys(el) {
   el.addEventListener("keydown", (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const code = ev.code || ev.key;
+    if (code === "Tab" || DIRS[code]) el.dataset.input = "keys";
     if (code === "Tab") return trapTab(el, ev);
     const dir = DIRS[code];
     if (!dir) return;
@@ -207,10 +208,14 @@ export function createMenus(host) {
 
   // ---- starting things
 
+  // `start` holds until the new game's first snap: the game left behind and
+  // the saved run being picked up.
+  const dailyComing = (st, fresh) => ({ over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily", start: { after: app.game || null, resume: !fresh && st.status === "resume" ? st.progress : null } });
+
   function startDaily({ fresh = false } = {}) {
     const st = state();
     const run = () => {
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
+      coming = dailyComing(state(), fresh);
       host.daily({ fresh });
     };
     const g = live();
@@ -254,6 +259,7 @@ export function createMenus(host) {
 
   function toMain(ev) {
     const g = live();
+    if (!g && ev.detail && shell.has("pause") && shell.fresh(600)) return ev.preventDefault();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const { pending, filmed } = settle(g);
     const q = leaveAsk(g, "main", { dateKey, pending, filmed });
@@ -285,7 +291,7 @@ export function createMenus(host) {
     const st = state();
     const run = () => {
       if (!begin()) return;
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
+      coming = dailyComing(st, false);
       host.daily({ fresh: false });
     };
     if (st.status === "other") return ask(discardAsk(st, host.book()), run);
@@ -309,7 +315,7 @@ export function createMenus(host) {
           coming = c ? { over: c.event, title: c.name, match: under(c, g), kind: "situation", situation: c } : null;
           host.situation(g.situation);
         } else {
-          coming = { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" };
+          coming = dailyComing(state(), true);
           host.daily({ fresh: true });
         }
       });

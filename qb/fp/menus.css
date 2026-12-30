@@ -5,6 +5,15 @@
 .fp:has(> .overlay:not([hidden]) > .qm) .fp-helmet { visibility: hidden; }
 .fp:has(> .overlay:not([hidden]) > .qm:not([data-drawn])) .fp-stage { background: var(--ds-bg); }
 
+/* The wait written into index.html, before the scripts draw the menus. */
+.fp .overlay > .tv:not(.qm) { display: grid; place-items: center; background: radial-gradient(90% 80% at 50% 40%, #171a22, var(--ds-bg) 75%); }
+.fp .overlay > .tv:not(.qm) > .tv-loading { position: static; display: grid; justify-items: center; gap: 14px; animation: qm-fade var(--ds-slow) var(--ds-ease) 250ms backwards; }
+.fp .overlay > .tv:not(.qm) .tv-tag { padding: 0; background: none; color: var(--ds-text-muted); font: italic 800 28px / 1 var(--ds-font-display); letter-spacing: 0.02em; }
+.fp .overlay > .tv:not(.qm) .tv-tag b { margin-right: 6px; color: var(--ds-accent); }
+.fp .overlay > .tv:not(.qm) .tv-wait { min-width: 220px; padding: 0 0 16px; background: none; color: var(--ds-text-muted); font: var(--ds-weight-body) 16px / 1.3 var(--ds-font-body); text-align: center; }
+.fp .overlay > .tv:not(.qm) .tv-wait::after { height: 3px; background: var(--ds-accent); }
+@media (prefers-reduced-motion: reduce) { .fp .overlay > .tv:not(.qm) > .tv-loading { animation: none; } }
+
 /* Where the backdrop goes. Nothing drawn reads these, so they stay on the root. */
 @property --aim-x { syntax: "*"; inherits: false; }
 @property --aim-y { syntax: "*"; inherits: false; }
@@ -247,7 +256,9 @@
 .qm-d-man.qm-d-lead { fill: var(--ds-accent); stroke: var(--ds-accent); }
 
 /* ------------------------------------------------------------ start */
-.qm-home, .qm-home[data-enter="pop"] { isolation: isolate; animation-name: qm-fade; }
+/* (No fade of the whole screen: it carries the surround. Its parts come in by themselves.) */
+.qm-home, .qm-home[data-enter="pop"] { isolation: isolate; animation: none; }
+.qm-home > :is(.qm-top, .qm-foot) { animation: qm-fade var(--ds-slow) var(--ds-ease) backwards; }
 .qm-top { display: flex; align-items: center; gap: calc(var(--u) * 28); height: max(56px, calc(var(--u) * 80)); }
 .qm-top-date { color: var(--ds-text-muted); font: 700 max(14px, calc(var(--u) * 17)) / 1 var(--disp); letter-spacing: var(--ds-track); text-transform: uppercase; }
 .qm-top-side { display: flex; align-items: center; gap: calc(var(--u) * 6); margin-left: auto; }
