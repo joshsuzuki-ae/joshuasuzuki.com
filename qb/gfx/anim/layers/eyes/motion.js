@@ -1,9 +1,10 @@
 // Builds the layout of ball and hands for one moment.
 import { sub, mad, mix, norm, perp, qm, qv, qa, LEFT, UP } from "../../vec.js";
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
-import { extent, gripOf, handOf, mixLayout, copyLayout, newLayout } from "./rig.js";
-import { CARRY, CATCH, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
+import { gripOf, handOf, mixLayout, regrip, copyLayout, newLayout } from "./rig.js";
+import { CARRY, CATCH, UNDER, MESH, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
 import { across } from "./view.js";
+import { ballFrame } from "./clutch.js";
 import { restEdge, restAt, underEdge } from "./rest.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
@@ -33,9 +34,22 @@ export function spot(K, s, o = [0, 0, 0], dx = 0, dy = 0, dd = 0) {
   return set(o, v);
 }
 
-function hold(H, g, pole, curl) {
-  H.on = 1; set(H.out, g.out); set(H.along, g.along); H.slide = g.slide; H.gap = g.gap; H.back = g.back ?? 1;
-  set(H.pole, pole); H.curl = curl; H.pull = 1; H.bend = 1.25;
+// Takes hold with grip `g`; `q` turns a grip kept in the ball's frame.
+function take(H, g, q) {
+  H.slide = g.slide; H.gap = g.gap; H.back = g.back ?? 1;
+  if (g.exact) {
+    set(H.out, qv(q, g.out)); set(H.along, qv(q, g.along)); set(H.seat, qv(q, g.seat));
+    H.exact = 1; H.reach = g.reach; H.side = g.side; H.fit = g.fit;
+  } else {
+    set(H.out, g.out); set(H.along, g.along); set(H.seat, g.out);
+    H.exact = 0; H.reach = 0.9; H.side = 0; H.fit = null;
+  }
+}
+// A grip kept in the ball's frame is never bent off it at the wrist.
+const LOCKED = 2.4;
+function hold(H, g, pole, curl, q) {
+  H.on = 1; take(H, g, q);
+  set(H.pole, pole); H.curl = curl; H.pull = 1; H.bend = g.exact ? LOCKED : 1.25;
 }
 function loose(K, H, g, pole, curl, pull = 0.3) {
   H.on = 0; spot(K, g.at, H.at); set(H.fwd, g.fwd); set(H.palm, g.palm);
@@ -49,12 +63,11 @@ const lift = (K) => 0.22 * K.tall;
 
 export function keyed(K, k, o, dx = 0, dy = 0, dd = 0) {
   set(o.nose, k.nose); set(o.lace, k.lace);
-  let up = dy + lift(K);
-  if (k.top) up -= extent(k.nose, K.up, K.size) / (depth(K, k.at[2] + dd) * K.tv);
-  spot(K, k.at, o.c, dx, up, dd);
-  hold(o.hands[1], k.r, k.pole[1], k.curl[1]);
+  const q = ballFrame(k.nose, k.lace);
+  spot(K, k.at, o.c, dx, dy + lift(K), dd);
+  hold(o.hands[1], k.r, k.pole[1], k.curl[1], q);
   if (k.free) loose(K, o.hands[0], k.free, k.pole[0], k.curl[0]);
-  else hold(o.hands[0], k.l, k.pole[0], k.curl[0]);
+  else hold(o.hands[0], k.l, k.pole[0], k.curl[0], q);
   trunk(o, k);
   // A taller picture reaches further down, so the shoulders drop.
   o.body[1] -= 0.25 * K.tall;
@@ -68,7 +81,10 @@ const A = newLayout(), Bk = newLayout(), C = newLayout(), G = {};
 
 // S: what he is doing. See eyes.js.
 //   t, snap (seconds the snap flies), under, set (top of the drop),
-//   stride, gait, sway[3], tuck, guard, cock, lob, rise, ride, side, lean (radians the center lies left of the view)
+//   stride, gait, bob and rock (his steps, see steps.js), sway[3], tuck,
+//   guard, roam (out of the pocket), drift (-1 running left .. 1 right),
+//   came (when he came into view from under center), cock, lob, rise,
+//   ride, side, lean (radians the center lies left of the view)
 export function carry(K, S, o) {
   const t = S.t, since = t - S.snap;
   // The drop: carried a touch lower and tighter, then set with a bounce.
@@ -76,63 +92,76 @@ export function carry(K, S, o) {
   let plant = S.set > 0 ? bounce(t - S.set + 0.08, 2.6, 6.5) : 0;
   // Broken out of the drop, it ends there without the plant.
   if (S.broke >= 0 && S.set > 0) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
-  const breath = Math.sin(t * 2.4 + S.seed) * 0.012 + Math.sin(t * 5.1 + S.seed * 2) * 0.005;
-  const step = Math.sin(S.stride), bob = Math.cos(2 * S.stride);
-  // Out of the pocket he pulls it in toward his throwing side.
-  const dx = 0.04 * step * S.gait - S.sway[0] + 0.28 * S.guard + 0.04 * dropping;
-  const dy = 0.025 * bob * S.gait + S.sway[1] + breath - 0.04 * dropping - 0.07 * plant + 0.02 * S.guard;
-  const dd = S.sway[2] - 0.03 * dropping - 0.06 * S.guard;
+  const breath = Math.sin(t * 2.4 + S.seed) * 0.005;
+  const bob = S.bob || 0, step = S.rock || 0, roam = Math.max(S.roam || 0, S.guard), drift = S.drift || 0;
+  // Out of the pocket he carries it higher and closer, still in both
+  // hands, and turns it a little the way he runs.
+  const dx = 0.035 * step - S.sway[0] + 0.04 * dropping + (drift > 0 ? 0.16 : 0.12) * drift * roam + 0.04 * S.guard;
+  const dy = 0.03 * bob + S.sway[1] + breath - 0.02 * dropping - 0.03 * plant + 0.05 * roam;
+  const dd = S.sway[2] - 0.02 * dropping - 0.04 * roam;
   keyed(K, CARRY, o, dx, dy, dd);
-  // The ball rolls a little with each step and into a turn.
-  const roll = qa([0, 0, 1], 0.06 * step * S.gait - 1.2 * S.sway[0] + 0.08 * plant - 0.2 * S.guard);
-  const nod = qm(roll, qa(LEFT, 0.1 * plant + 0.03 * bob * S.gait));
-  turnHold(o, nod);
+  // Ball and hands turn as one with each step, into a turn, and with
+  // his shoulders on the drop and on the run.
+  const yaw = qa(UP, -0.1 * dropping - 0.22 * drift * roam);
+  const roll = qa([0, 0, 1], 0.05 * step - 1.0 * S.sway[0] + 0.05 * plant + 0.04 * drift * roam);
+  turnHold(o, qm(yaw, qm(roll, qa(LEFT, 0.08 * plant + 0.03 * bob))));
+  o.twist -= 0.15 * drift * roam;
 
   // Catching the snap.
-  if (since < 0.6) {
-    const hit = bounce(since, 3.2, 9);
-    if (S.under) {
-      // Up from under the center, met just inside the picture.
-      const come = smooth(0, S.snap * 0.7, t), low = 1 - come;
-      keyed(K, CATCH, A, 0, -0.08 - 0.5 * low - 0.05 * hit, -0.05 - 0.08 * low - 0.05 * hit);
+  o.show = 0;
+  if (S.under) {
+    // Up from under the center already in the grip, drawn in to the
+    // belly and then raised and turned upright.
+    const from = S.came > 0 ? S.came : S.snap, up = t - from;
+    if (up < 0.6) {
+      const come = smooth(0, S.snap * 0.7, t), low = 1 - come, hit = bounce(since, 3.2, 9);
+      const seat = Math.sin(Math.PI * clamp(up / 0.3, 0, 1));
+      keyed(K, UNDER, A, 0, -0.5 * low - 0.04 * hit - 0.03 * seat, -0.08 * low - 0.04 * hit - 0.05 * seat);
       const open = 1 - smooth(S.snap * 0.3, S.snap * 0.75, t);
-      for (const H of A.hands) { H.gap = 0.06 * open; H.curl = lerp(H.curl, -0.1, open); }
-      mixLayout(o, A, o, smooth(0.05, 0.45, since));
-    } else {
-      // Up in good time, so the snap flies to a settled spot. Looking
-      // aside, the hands lean a little toward where it comes from.
-      const come = smooth(0, S.snap * 0.6, t), lean = S.lean || 0;
-      keyed(K, CATCH, A, -0.3 * Math.sin(lean), lerp(-0.7, 0, come) - 0.08 * hit, lerp(-0.12, 0.03, come) - 0.1 * hit);
-      if (lean) turnHold(A, qa(UP, 0.5 * lean));
-      // The fingers stay spread until the ball is nearly in.
-      const open = 1 - smooth(S.snap * 0.5, S.snap * 0.95, t);
-      for (const H of A.hands) { H.gap = 0.1 * open; H.curl = lerp(H.curl, -0.5, open); }
-      const w = smooth(0.06, 0.42, since);
-      mixLayout(o, A, o, w);
-      // Brought in and up round the front.
-      o.c[1] += 0.03 * K.L * Math.sin(Math.PI * w);
+      for (const H of A.hands) { H.gap = 0.05 * open; H.curl = lerp(H.curl, -0.1, open); }
+      mixLayout(o, A, o, smooth(0.12, 0.58, up));
     }
+  } else if (since < 0.5) {
+    // Up in good time, so the snap flies to a settled spot. Looking
+    // aside, the hands lean a little toward where it comes from.
+    const come = smooth(0, S.snap * 0.6, t), lean = S.lean || 0;
+    // The hands give back toward the chest as it lands.
+    const give = since <= 0 ? 0 : Math.sin(Math.PI * Math.min(1, Math.sqrt(since / 0.24)));
+    keyed(K, CATCH, A, -0.3 * Math.sin(lean), lerp(-0.8, 0, come) - 0.04 * give, lerp(-0.12, 0.03, come) - 0.12 * give);
+    if (lean) turnHold(A, qa(UP, 0.5 * lean));
+    // The fingers stay spread until the ball is nearly in.
+    const open = 1 - smooth(S.snap * 0.6, S.snap, t);
+    for (const H of A.hands) { H.gap = 0.07 * open; H.curl = lerp(H.curl, -0.5, open); }
+    const w = smooth(0.06, 0.42, since);
+    mixLayout(o, A, o, w);
+    // Brought in and up round the front, the laces worked round under
+    // the fingers on the way.
+    o.c[1] += 0.03 * K.L * Math.sin(Math.PI * w);
+    o.show = (CATCH.show * Math.PI) / 180 * (1 - smooth(0.08, 0.38, since));
   }
 
   // Offered out to the back at the mesh, and fed on toward him as the
   // handoff nears.
   if (S.ride > 0.001) {
     const feed = S.feed || 0;
-    keyed(K, CATCH, A, (0.6 + 0.3 * feed) * S.side, -0.1 - 0.04 * feed, 0.08 + 0.12 * feed);
-    turnHold(A, qa(UP, -(0.6 + 0.2 * feed) * S.side));
+    keyed(K, MESH, A, (0.6 + 0.3 * feed) * S.side, -0.08 - 0.04 * feed, 0.06 + 0.1 * feed);
+    turnHold(A, qa(UP, -(0.4 + 0.15 * feed) * S.side));
     A.twist = -(0.25 + 0.1 * feed) * S.side; A.lean = 0.2 + 0.05 * feed;
     mixLayout(o, o, A, S.ride);
   }
 
-  // Tucked on the run.
+  // Tucked on the run, locked to the body. The free arm swings.
   if (S.tuck > 0.001) {
     const run = S.gait, pump = Math.sin(S.stride);
-    keyed(K, TUCK, A, 0.03 * pump * run, 0.05 * bob * run + breath, 0.02 * pump * run);
+    keyed(K, TUCK, A, 0.015 * step, 0.03 * bob + breath, 0);
     const H = A.hands[0];
-    spot(K, TUCK.free.at, H.at, 0.1 * pump * run, lift(K) + 0.2 * pump * run, 0.12 * pump * run);
+    spot(K, TUCK.free.at, H.at, 0.08 * pump * run, lift(K) + 0.18 * pump * run, 0.12 * pump * run);
     H.pull = 0.5;
-    A.twist += 0.12 * pump * run;
-    mixLayout(o, o, A, smooth(0, 1, S.tuck));
+    A.twist += 0.1 * pump * run;
+    const w = smooth(0, 1, S.tuck);
+    mixLayout(o, o, A, w);
+    // The off hand lets go first.
+    o.hands[0].on = 1 - smooth(0, 0.7, S.tuck);
   }
 
   // Gathered for a shovel, then pushed out.
@@ -148,9 +177,12 @@ export function carry(K, S, o) {
     cocked(K, S.lob, Bk);
     const w = S.cock, e = w * w * (3 - 2 * w) * 0.5 + w * 0.5;
     mixLayout(o, o, Bk, e);
-    // The off hand leaves the ball late and reaches for the target.
-    o.hands[0].on = 1 - smooth(0.35, 1, w);
-    o.c[1] += 0.04 * K.L * Math.sin(Math.PI * w);
+    // Both hands take it back before the off hand leaves it and waits
+    // in front. Running right, the shoulders are open and it goes sooner.
+    const part = 0.5 - 0.12 * Math.max(0, drift) * roam;
+    o.hands[0].on = Math.min(1 - smooth(part, 1, w), 1 - smooth(0, 0.7, S.tuck));
+    o.c[1] += 0.03 * K.L * Math.sin(Math.PI * w);
+    o.show *= 1 - w;
   }
   if (S.rise < 1) sink(K, o, 1 - smooth(0, 1, S.rise));
   return o;
@@ -165,13 +197,13 @@ export function sink(K, o, k) {
 }
 function turnHold(o, q) {
   set(o.nose, qv(q, o.nose)); set(o.lace, qv(q, o.lace));
-  for (const H of o.hands) { set(H.out, qv(q, H.out)); set(H.along, qv(q, H.along)); }
+  for (const H of o.hands) { set(H.out, qv(q, H.out)); set(H.along, qv(q, H.along)); set(H.seat, qv(q, H.seat)); }
 }
 
 function cockOf(K, T, o) {
   keyed(K, T.cock, o, -0.35 * K.tall);
   const H = o.hands[0];
-  set(H.out, CARRY.l.out); set(H.along, CARRY.l.along); H.slide = CARRY.l.slide; H.gap = 0; H.back = CARRY.l.back ?? 1;
+  take(H, CARRY.l, ballFrame(o.nose, o.lace));
   H.at[1] += lift(K) * K.tv * K.L * 0.5;
   return o;
 }
@@ -186,6 +218,7 @@ export function cocked(K, lob, o) {
 const mixDir = (a, b, t) => norm(mix(a, b, t), b);
 function mixAny(a, b, t) {
   if (typeof a === "number") return lerp(a, b, t);
+  if (a && a.exact) return a;
   if (Array.isArray(a)) return a.map((x, i) => mixAny(x, b[i], t));
   const o = {};
   for (const k in a) o[k] = mixAny(a[k], b[k], t);
@@ -201,9 +234,9 @@ export const throwLength = (T) => T.after[T.after.length - 1][0];
 
 function released(K, T, o, aim) {
   const R = T.let;
-  set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(T.cock.lace, o.nose), UP));
+  set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(R.lace, o.nose), UP));
   spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1]);
-  hold(o.hands[1], R.r, norm(R.pole), R.curl);
+  hold(o.hands[1], R.r, norm(R.pole), R.curl, ballFrame(o.nose, o.lace));
   loose(K, o.hands[0], T.off, REST.pole[0], 0.4, 0);
   trunk(o, R);
   set(o.hang, R.hang);
@@ -245,6 +278,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     // Gathers speed all the way to the release.
     const e = u * (0.55 + 0.45 * u);
     mixLayout(o, from, R0, e);
+    // The grip holds until the swing is at its fastest.
+    regrip(o, from, R0, smooth(0.35, 1, u));
     // Round the outside and over, less so from a full cock.
     const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall), mid = mix(from.c, R0.c, 0.5);
     const ctl = mix(via, mad(mid, sub(via, mid), 0.6), cock);
@@ -280,7 +315,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   set(H.fwd, mixDir(norm(a[2]), norm(b[2]), w)); set(H.palm, mixDir(norm(a[3]), norm(b[3]), w));
   // The wrist snaps over, fingers spread after the ball, then loosen.
   H.curl = lerp(lerp(R0.hands[1].curl, -0.4, smooth(0, 0.06, s)), 0.3, smooth(end * 0.5, end, s));
-  H.bend = lerp(lerp(1.25, T.end.bend, smooth(0, 0.08, s)), 0.8, smooth(end * 0.6, end + 0.3, s));
+  H.bend = lerp(lerp(LOCKED, T.end.bend, smooth(0, 0.08, s)), 0.8, smooth(end * 0.6, end + 0.3, s));
   // The ball's place carries on the way it was thrown for a moment, so a
   // release between two frames is still taken from here.
   set(o.c, mad(R0.c, R0.nose, Math.min(s, 0.15) * 3 * K.L));

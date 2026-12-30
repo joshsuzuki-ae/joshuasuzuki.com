@@ -6,13 +6,15 @@
 // Handoffs and shovels are its own too. Falls keep the motion underneath.
 import { releaseLag, playLead, isFlip } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
-import { scrambling, freeSince, freeRunner, freeRun } from "../../../js/gameday/free-animation.js";
+import { scrambling, freeSince, freeRunner, freeRun, freeIn } from "../../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { B, P, Q, fkOf, blend, toLocal, copy } from "../skeleton.js";
 import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
+import { GROW } from "./eyes/poses.js";
+import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
@@ -110,8 +112,14 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, bob: 0, rock: 0, roam: 0, drift: 0, came: -1 };
   const lay = newLayout(), from = newLayout();
+  // What the fingers (players/grip.js) and the drawn ball (anim/ball.js)
+  // are told.
+  const own = { on: [1, 1], fit: [null, null], grow: GROW, show: 0, locked: true };
+  const passing = { on: [1, 1], fit: null, grow: 1, show: 0, locked: false };
+  const G = createSteps();
+  let clock = 0;
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
   let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
   const vel = [0, 0], kick = [0, 0];
@@ -119,6 +127,21 @@ export default function create() {
   function reset(m) {
     if (!R || R.sk !== m.sk) R = createRig(m.sk);
     who = m; fresh = true; held = grace = 0; swung = false; S.seed = (m.seed % 100) / 10;
+  }
+
+  // His steps, counted every frame from the snap whether or not he is drawn.
+  function tread(F, dt, cut) {
+    const s = F.play, q = s && s.qb;
+    if (!q || F.ctx.eyes === undefined || F.ctx.eyes === null) return;
+    const live = s.phase === "live" && !!s.ball && s.ball.state === "held";
+    const vx = live ? q.vx || 0 : 0, vy = live ? q.vy || 0 : 0, sp = Math.hypot(vx, vy);
+    const c = Math.cos(V.yaw), n = Math.sin(V.yaw), ahead = vx * c + vy * n, right = vx * n - vy * c;
+    if (s.tape || F.tape) { stepsAt(G, s.t, sp, ahead); G.of = null; return; }
+    const of = s.offense || s, t = s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx);
+    if (G.of !== of || t < clock - 0.05 || (cut && !F.rewound && t - clock > 0.25)) { resetSteps(G, seedOf(s)); G.of = of; clock = t; }
+    const span = live ? Math.max(0, t - clock) : dt;
+    clock = Math.max(clock, t);
+    if (span > 0) stepSteps(G, sp, ahead, right, live && !s.qbRunner && !!(F.windup || s.throwQueue), span);
   }
 
   function sense(m, F, dt, cut) {
@@ -131,10 +154,10 @@ export default function create() {
     S.broke = broke;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
 
-    // Footwork. The stride runs on the play's clock.
+    // Footwork, in time with the head.
     const sp = I.speed;
     S.gait = ease(S.gait, broke >= 0 ? smooth(0.4, 5, sp) + 0.4 * smooth(4.5, 7.5, sp) : smooth(0.4, 5, sp), 0.08);
-    S.stride = t * 2 * Math.PI * 1.7;
+    S.stride = G.stride; S.bob = G.bob; S.rock = G.side;
     const c = Math.cos(V.face), n = Math.sin(V.face);
     const left = -I.vx * n + I.vy * c, fwd = I.vx * c + I.vy * n;
     if (cut) { vel[0] = left; vel[1] = fwd; kick[0] = kick[1] = 0; }
@@ -142,8 +165,7 @@ export default function create() {
     vel[0] = ease(vel[0], left, 0.12); vel[1] = ease(vel[1], fwd, 0.12);
     kick[0] = ease(kick[0], clamp((left - vel[0]) * 0.02, -0.08, 0.08), 0.04);
     kick[1] = ease(kick[1], clamp((fwd - vel[1]) * 0.012, -0.05, 0.05), 0.04);
-    S.sway[0] = clamp(-kick[0] - left * 0.008 - V.turn * 0.012, -0.12, 0.12);
-    S.sway[1] = -Math.abs(kick[1]) * 0.6;
+    S.sway[1] = -Math.abs(kick[1]) * 0.4;
     S.sway[2] = -kick[1];
 
     const live = s.phase === "live";
@@ -161,6 +183,11 @@ export default function create() {
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
       S.guard = ease(S.guard, guard, 0.12);
+      // Still a passer on the move, and which way across the view he goes.
+      const roam = !live || tuck ? 0 : broke >= 0 ? freeIn(s, 0.3) : guard;
+      S.roam = s.tape ? roam : ease(S.roam, roam, 0.08);
+      const drift = clamp(-left / 4, -1, 1);
+      S.drift = s.tape ? drift : ease(S.drift, drift, 0.12);
       // The mesh: the ball held out for the back until it is pulled or given.
       let ride = 0, feed = 0;
       if (live && meshed(d) && (s.tape || d.run || d.option || d.shovel || !s.qbRunner)) {
@@ -171,6 +198,9 @@ export default function create() {
       S.ride = s.tape ? ride : ease(S.ride, ride, 0.05);
       S.feed = s.tape ? feed : ease(S.feed, feed, 0.05);
     }
+    // Out of the pocket the ball goes the way he runs (S.drift).
+    const lagging = 1 - S.roam;
+    S.sway[0] = clamp(-kick[0] * (0.4 + 0.6 * lagging) - left * 0.008 * lagging - V.turn * 0.012, -0.12, 0.12);
     if (!live) { if (cut) S.gather = S.push = S.aim = 0; return; }
 
     // The shovel, gathered and pushed out.
@@ -249,14 +279,15 @@ export default function create() {
     const push = mode === "flip" || mode === "give", gone = push || mode === "throw";
     const left = mode === "give" ? givenAt(s) : ti ? (Number.isFinite(b.releaseT) ? b.releaseT : ti.t) : 0;
     const since = gone ? Math.max(0, s.t - left + playLead(F.ctx)) : -1;
-    if (!gone) size0 = size;
-    else if (cut || !size0) size0 = size / flight(F, b, since);
+    if (!gone) size0 = size * GROW;
+    else if (cut || !size0) size0 = (size / flight(F, b, since)) * GROW;
     const T = throwOf(ti ? lobOf(ti.type) : 0);
     // Nothing of the last snap's throw or handoff carries over to the
     // next, which may come without a cut. Left over, a windup would hold
     // the hands up in the picture before the snap.
     if (mode === "ready") {
-      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = 0;
+      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = S.roam = S.drift = 0;
+      S.came = -1;
       held = grace = wait = 0;
     }
     // Through the snap and the throw the hands keep close to the picture.
@@ -269,7 +300,7 @@ export default function create() {
     frameFor(K, V, f, size0);
 
     let on = false;
-    lay.low = 0; lay.out = 0;
+    lay.low = 0; lay.out = 0; lay.show = 0;
     if (!gone) {
       swung = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
@@ -283,7 +314,7 @@ export default function create() {
         cock0 = known ? 0 : S.cock;
         fromT = known ? at : heldT;
         if (known) {
-          S.tuck = S.guard = 0; S.rise = 1;
+          S.tuck = S.guard = S.roam = 0; S.rise = 1;
           const g = mode === "give" ? at : -1;
           S.ride = rideAt(s, S.snap, at, g); S.feed = feedAt(s, at, g);
           const side = sideOf(s, m, F);
@@ -309,7 +340,7 @@ export default function create() {
         cock0 = cut || s.tape ? (s.tape ? 1 : 0) : S.cock;
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
-        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; }
+        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;
@@ -330,6 +361,8 @@ export default function create() {
     if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
+    for (let i = 0; i < 2; i++) { own.on[i] = lay.hands[i].on; own.fit[i] = lay.hands[i].fit; }
+    own.show = lay.show;
     return on;
   }
 
@@ -343,7 +376,7 @@ export default function create() {
   }
 
   return {
-    frame(F, dt, cut) { trackView(V, F, cut, dt); },
+    frame(F, dt, cut) { trackView(V, F, cut, dt); tread(F, dt, cut); },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
       // A camera standing off behind him sees the body as others do.
@@ -354,7 +387,11 @@ export default function create() {
       if (carryOn) cut = false;
       if (cut || who !== m) reset(m);
       of = s.offense; mode = next;
-      if (cut) { S.rise = V.away && mode === "hold" && F.play.t > snapDuration(F.play) ? 0 : 1; V.away = false; }
+      if (cut) {
+        S.rise = V.away && mode === "hold" && F.play.t > snapDuration(F.play) ? 0 : 1; V.away = false;
+        // Back in view early in a drop from under center, the ball comes up from the belly.
+        S.came = S.rise === 0 && snapDuration(s) <= SNAP_TIME.center && s.t < 1.6 ? s.t : -1;
+      }
       if (mode || w > 0) m.layer = "eyes";
     },
     hold(m, F, dt, size, below) {
@@ -383,11 +420,12 @@ export default function create() {
         copy(m.pose, R.pose);
         m.fk.gq.set(R.fk.gq); m.fk.gp.set(R.fk.gp);
         stepGrip(g, "eyes", on ? 1 : 0, S.tuck > 0.5 || mode === "throw" ? 0 : 1, dt, true);
-        g.on = on ? 1 : 0;
+        g.on = on ? 1 : 0; g.eyes = own;
         return true;
       }
       // Handing over, once the hands have sunk out of sight.
       const e = smooth(0, 0.75, w);
+      passing.grow = lerp(1, GROW, e); g.eyes = passing;
       below();
       const had = g.on > 0, c0 = P(m.fk, B.socket_ball), q0 = Q(m.fk, B.socket_ball);
       blend(m.pose, m.pose, R.pose, e);
