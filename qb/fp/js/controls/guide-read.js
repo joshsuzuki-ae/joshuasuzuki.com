@@ -1,5 +1,8 @@
 // What the guide sees of the game, as plain values. It only reads.
+import { CONCEPTS } from "../../../js/sim/offense.js";
+import { FREE, freeOn, freeFrom } from "../../../js/sim/free-scramble.js";
 import { pocketMoves } from "../pocket.js";
+import { FREE_GUIDE } from "./guide-free.js";
 import { explainGrade } from "./guide-grade.js";
 import { isShort } from "./guide-place.js";
 
@@ -9,13 +12,37 @@ const GOAL = 100;
 export function playOf(s) {
   const d = (s && s.drop) || {};
   const kind = d.run ? "run" : d.option ? "option" : s.noPass ? "run" : d.rpo ? "rpo" : "pass";
-  return {
+  const play = {
     kind,
     setTime: Number.isFinite(d.setTime) ? d.setTime : 1,
     boot: !!d.boot,
     drift: s.dropKey === "screenDrift",
     canMove: !!(s.setup && s.setup.scramble),
   };
+  if (!freeOn(s)) return play;
+  const c = s.playDef || CONCEPTS[s.concept] || {};
+  const from = freeFrom(s);
+  return {
+    ...play,
+    free: true,
+    from: Number.isFinite(from) ? from : 0.3,
+    under: !!(s.formDef && s.formDef.qb === "center"),
+    // Whether a step during the drop ends it. An engine that lets a step
+    // shift the drop says how far in FREE.rideMax.
+    halts: !(FREE.rideMax > 0),
+    screen: c.family === "screen",
+    trick: !!c.trick,
+    deep: !!d.fake && play.setTime >= FREE_GUIDE.deep,
+  };
+}
+
+// Whether he has broken into a scramble on his own steering.
+function brokeOf(s) {
+  const f = s.free;
+  if (!f) return false;
+  if (s.escapeDir) return false; // an assisted escape
+  if (f.left || s.scramble) return true;
+  return f.gait === "run" && (f.held || 0) >= FREE_GUIDE.burst;
 }
 
 function thrownOf(s) {
@@ -41,6 +68,8 @@ export function createReader(ctx) {
   let grade = null;
   let skippedAt = -1e9;
   let runoffAt = "";
+  let broke = false;
+  let onRun = null; // whether this snap's throw was made on the run
   const o = { key: 0, phase: "", held: false };
   const clockNow = () => (ctx.clock && ctx.clock.now ? ctx.clock.now() : 0);
 
@@ -65,6 +94,8 @@ export function createReader(ctx) {
         sig = "";
         graded = grade = null;
         skippedAt = -1e9;
+        broke = false;
+        onRun = null;
       }
       o.key = key;
       const sit = !!(ctx.isSituation ? ctx.isSituation() : g.mode === "situation");
@@ -137,6 +168,12 @@ export function createReader(ctx) {
       o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner);
       o.thrown = pre ? null : thrownOf(s);
       o.moved = pre || play.kind !== "pass" ? null : movedOf(s, app);
+      if (play.free && !pre && play.kind === "pass") {
+        if (o.thrown && onRun === null) onRun = !!s.free && !!s.free.carry && s.free.carry.speed >= FREE_GUIDE.ran;
+        if (!o.thrown && !broke) broke = brokeOf(s);
+      }
+      o.broke = broke;
+      o.onRun = !!onRun;
       o.lobReady = false;
       o.canClimb = false;
       if (s.phase === "live") {

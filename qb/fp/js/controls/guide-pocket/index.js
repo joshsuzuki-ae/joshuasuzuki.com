@@ -9,6 +9,7 @@ import { clockRegime } from "../../../../js/sim/series.js";
 import { CONCEPTS } from "../../../../js/sim/offense.js";
 import { pocketMoves } from "../../pocket.js";
 import { how, keys, button, snapAct } from "../guide-kit.js";
+import { wayOf, escapeRow, escapeCue, cueWindow } from "../guide-free.js";
 
 const PACK = "pocket";
 export const TUNING = Object.freeze({
@@ -19,6 +20,7 @@ export const TUNING = Object.freeze({
   carry: 4, // snaps advice waits for room
   late: 30, // game clock under which a Situation gets no such advice
   chase: 150, // ...and under which a trailing side isn't told to run
+  cueFrom: 0.6, // share of the drop before the reminder to scramble comes up
 });
 
 const RANK = { delay: 5, away: 4, tuck: 3 };
@@ -59,7 +61,8 @@ export function fits(id, s, game, situation) {
 // Outside live play R starts the teach tape or replays the call, and in a
 // Situation T switches the tempo. On a gamepad both are D-pad directions,
 // which scrub the replay or move between buttons outside live play.
-export const clashes = (id, o) => (o.pad ? o.phase !== "live" && (id === "tuck" || id === "away") : o.device !== "touch" && o.phase !== "live" && (id === "tuck" || (id === "away" && !!o.situation)));
+// Moving himself is the same control the lessons show before the snap.
+export const clashes = (id, o) => (id === "tuck" && wayOf(o) ? false : o.pad ? o.phase !== "live" && (id === "tuck" || id === "away") : o.device !== "touch" && o.phase !== "live" && (id === "tuck" || (id === "away" && !!o.situation)));
 
 // `boot`: the play about to be run is a bootleg, where the dock offers Run itself.
 export function cardFor(id, o, { later = false, lost = 5, boot = false } = {}) {
@@ -92,6 +95,16 @@ export function cardFor(id, o, { later = false, lost = 5, boot = false } = {}) {
       ...(bare ? { aside: soon } : { rows: [{ input: c.either("T", "Throw away"), text: "In play, if nobody's open" }] }),
     };
   }
+  if (c.way) {
+    return {
+      mode: "card",
+      eyebrow,
+      icon: "run",
+      title: "You can scramble out of trouble",
+      text: "If the rush closes in, escape and throw on the run.",
+      rows: [escapeRow(c.way)],
+    };
+  }
   return {
     mode: "card",
     eyebrow,
@@ -106,6 +119,7 @@ export function liveFor(id, o, s) {
   const c = how(o);
   const cue = { mode: "live", tone: "calm" };
   if (id === "away") return c.touch ? { ...cue, icon: "away", title: "You can tap Throw away", point: { sel: "[data-actions] [data-act='Throw away']" } } : { ...cue, input: keys("T"), title: "throws away if nobody's open" };
+  if (c.way) return { ...cue, ...escapeCue(c.way) };
   if (!c.touch) return { ...cue, input: keys("R"), title: "lets you run if nobody's open" };
   if (o.choosing) return { ...cue, icon: "run", title: "Pick Run to take off", point: { sel: "[data-choice] [data-move='run']" } };
   if (s && pocketMoves(s).plant) return { ...cue, icon: "run", title: "You can tap Run", point: { sel: "[data-actions] [data-act='Run']" } };
@@ -130,7 +144,7 @@ export function create(ctx) {
   let up = null; // { live, worded, about, age, half }
   let named = 0; // the snap after which a touch card named Scramble
 
-  const wording = (o) => [o.device, o.pad, o.phase, o.choosing, o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary, up && up.live && o.device === "touch" && pocketMoves(app.state).plant].join("|");
+  const wording = (o) => [o.device, o.pad, wayOf(o), o.phase, o.choosing, o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary, up && up.live && o.device === "touch" && pocketMoves(app.state).plant].join("|");
   const copy = (id, o) => (up.live ? liveFor(id, o, app.state) : cardFor(id, o, up.about));
 
   function owe(id, at, lost = 5) {
@@ -149,7 +163,10 @@ export function create(ctx) {
     } else if (open("tuck", t) && fits("tuck", s, app.game, o.situation) && !(owed && owed.id === "away")) owe("tuck", o.key);
   }
 
-  const canCue = (id, o, s) => id !== "delay" && passPlay(s) && o.canPass && !o.thrown && !s.tucked && (id !== "tuck" || pocketMoves(s).run);
+  // On his own steering the reminder waits for the routes to get going, as
+  // the assisted run always has.
+  const canRun = (o, s) => (wayOf(o) ? !o.choosing && !o.broke && o.t >= Math.max(o.play.from || 0, cueWindow(o.play).from, o.play.setTime * TUNING.cueFrom) : pocketMoves(s).run);
+  const canCue = (id, o, s) => id !== "delay" && passPlay(s) && o.canPass && !o.thrown && !s.tucked && (id !== "tuck" || canRun(o, s));
 
   function cue(id, o, free) {
     up = { live: true, worded: "", age: 0, about: {}, half: false };
@@ -178,7 +195,7 @@ export function create(ctx) {
         if (!o.situation && sc && sc.replays > 0 && isPre(o) && open("delay", t)) owe("delay", key, sc.los > 1 ? 5 : 0);
       }
       if (s.throwInfo && s.throwInfo.throwaway && !t.known("away")) t.learn("away");
-      if ((s.tucked || (s.qbRunner && !s.optionKeep)) && !t.known("tuck")) t.learn("tuck");
+      if ((s.tucked || (s.qbRunner && !s.optionKeep) || (s.free && s.free.left && wayOf(o))) && !t.known("tuck")) t.learn("tuck");
       if (o.result && !noted && !isPre(o) && o.phase !== "live") {
         noted = true;
         notice(o, t);
@@ -197,7 +214,7 @@ export function create(ctx) {
         // The key a card left out, however long ago that was.
         if (s.concept !== "fleaFlicker") for (const id of KEYED) if (due(id, t) && (!forced || askedFor(id)) && canCue(id, o, s) && fits(id, s, app.game, o.situation)) return { ...cue(id, o, true), seen: TUNING.read };
         // Told to use Scramble, and now on a bootleg that offers Run itself.
-        if (named && key === named + 1 && o.device === "touch" && s.drop && s.drop.boot && t.seen("tuck") === 1 && canCue("tuck", o, s) && pocketMoves(s).plant && fits("tuck", s, app.game, o.situation)) return { ...cue("tuck", o, true), times: 2 };
+        if (named && key === named + 1 && o.device === "touch" && !wayOf(o) && s.drop && s.drop.boot && t.seen("tuck") === 1 && canCue("tuck", o, s) && pocketMoves(s).plant && fits("tuck", s, app.game, o.situation)) return { ...cue("tuck", o, true), times: 2 };
       }
       if (!owed) return null;
       const { id } = owed;
@@ -216,7 +233,7 @@ export function create(ctx) {
       } else return null;
       const half = clashes(id, o);
       up = { live: false, worded: "", age: 0, half, about: { later: owed.at !== o.key, lost: owed.lost, boot: isPre(o) && !!(s.drop && s.drop.boot) } };
-      named = id === "tuck" && o.phase === "post" && o.device === "touch" ? o.key : 0;
+      named = id === "tuck" && o.phase === "post" && o.device === "touch" && !wayOf(o) ? o.key : 0;
       up.worded = wording(o);
       return { id, copy: copy(id, o), rank: RANK[id], hold: TUNING.hold, free: FREE.has(id), half, again: id !== "delay" };
     },
@@ -227,7 +244,7 @@ export function create(ctx) {
       if (forced && up.age >= (up.live ? 0.4 : 1.5)) owed = null;
       if (up.live) {
         if (!o.canPass || o.thrown || s.tucked) return null;
-        if (tip.id === "tuck" && !pocketMoves(s).run) return null;
+        if (tip.id === "tuck" && !canRun(o, s)) return null;
         if (tip.id === "away" && o.choosing) return null;
       } else if (o.breakdown || o.armed || clashes(tip.id, o) !== up.half) return null;
       const w = wording(o);

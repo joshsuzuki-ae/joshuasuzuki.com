@@ -9,6 +9,8 @@
 // `point` rings a control: "primary", "next", "breakdown", "stick", "climb",
 // "scramble", { sel } for a selector, or { text } for a button by its words.
 
+import { wayOf, moveInput } from "./guide-free.js";
+
 export const keys = (...k) => ({ keys: k });
 export const gesture = (g, label) => ({ gesture: g, label });
 export const button = (b) => ({ button: b });
@@ -39,6 +41,10 @@ export function how(o) {
     hold: touch ? gesture("hold", "Hold") : kb ? keys("Shift", nums) : gesture("hold", "Hold"),
     verb: touch ? "Tap" : kb ? "Press" : "Click",
     move: touch ? (o.stickMode ? gesture("stick", "Stick") : button("Scramble")) : keys("W", "A", "S", "D"),
+    // "keys", "stick" or "pad" where he can scramble on his own steering,
+    // else "" (see guide-free.js); `steer` is that control.
+    way: wayOf(o),
+    steer: wayOf(o) ? moveInput(wayOf(o)) : null,
     // A key on a keyboard, the button of that name on a touch screen.
     either: (key, label) => (touch ? button(label) : keys(key)),
   };

@@ -46,7 +46,7 @@ export function createGuide(ctx) {
   const reader = createReader(ctx);
   // Further tips are for players who came in through the guide.
   const asked = (ctx.params && ctx.params.get && ctx.params.get("tips")) || "";
-  const tips = createTips({ ctx, storage, fresh: gate.fresh, only: asked === "0" || asked === "off" ? "" : asked, allowed: gate.on && progress.status !== "skipped" && !(progress.status === "new" && progress.returning) });
+  const tips = createTips({ ctx, storage, fresh: gate.fresh, only: asked === "0" || asked === "off" ? "" : asked, allowed: gate.on && progress.status !== "skipped" && !(progress.status === "new" && progress.returning), progress: () => steps.progress });
   const tipsOn = () => tips.on && asked !== "0" && asked !== "off" && (steps.owns || !!asked) && !ctx.bench;
   let tipUp = false;
   const back = createBackGuard();

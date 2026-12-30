@@ -11,7 +11,9 @@ const SHARED = [
   ["Read the safeties", "One deep or two tells you most of what the coverage can be."],
   ["Throw on time", "The ball should be out as the receiver breaks, before the window closes."],
   ["Point the Mike", "Set your protection on the right linebacker and the line picks up the blitz."],
-  ["Climb the pocket", "A step up buys time when the rush comes around the edge."],
+  ["Climb the pocket", "A small step up buys time when the rush comes around the edge."],
+  ["Throw with the flow", "On the run, a short throw the way you're moving is your best bet."],
+  ["Trust a clean pocket", "Stay in and finish your reads. Leaving before pressure comes costs you."],
   ["Live for the next down", "A throwaway grades better than a sack or a forced throw."],
   ["Take what they give", "When the deep routes are covered, a short completion keeps the drive alive."],
   ["Beat the blitz", "When more rushers come than you can block, get the ball out fast."],
@@ -22,8 +24,9 @@ const KEYS = [
   ["Throw by key", "Each receiver has a number. Press it to throw, and add Shift for a lob.", ["1–6"]],
   ["Take the checkdown", "One key finds your checkdown when nothing downfield is open.", ["C"]],
   ["Live for the next down", "Throw it away under pressure. That grades better than a sack or a forced throw.", ["T"]],
-  ["Escape the rush", "Open Scramble to step up, roll out of the pocket or run.", ["E"]],
-  ["Tuck it and run", "When the lane is there, open Scramble and pick Run. Slide once you're past the line.", ["E", "R"]],
+  ["Escape the rush", "Hold a direction to break out of the pocket at speed. You can still throw on the run.", ["W", "A", "S", "D"]],
+  ["Take a small step", "A quick tap of a direction moves you a step and keeps the play on schedule.", ["W", "A", "S", "D"]],
+  ["Assisted scramble", "Rather pick from a menu? Assisted scramble slows time while you choose a way out.", ["E"]],
   ["Point the Mike", "Right-click a defender or press the key, and the line sets its protection on him.", ["M"]],
   ["Slide the protection", "Before the snap, shift your line toward the side you expect pressure from.", ["Q", "E"]],
   ["Change the call", "Don't like the look? Audible at the line and pick another play.", ["A"]],
@@ -36,12 +39,20 @@ const TOUCH = [
   ["Lob it over the top", "Hold a receiver's tag, then let go, to drop the ball in over a defender."],
   ["Find the man off screen", "Tap the tag at the edge of the screen to throw to a receiver out of view."],
   ["Call off a lob", "Holding a tag and changed your mind? Drag away to cancel the throw."],
-  ["Escape the rush", "Tap Scramble, then pick a way out of the pocket or Run to take off."],
   ["Live for the next down", "Tap Throw away under pressure. That grades better than a sack or a forced throw."],
   ["Adjust at the line", "Tap Adjust before the snap for protection, audibles and calls."],
   ["Study the play", "Tap the play card before the snap for a bigger look at the routes."],
   ["Look around", "Drag on the field to scan the coverage before you throw."],
 ];
+// How a touch player moves, with the stick shown or hidden.
+const MOVING = {
+  stick: [
+    ["Escape the rush", "Push the stick firmly to break out of the pocket at speed. You can still throw on the run."],
+    ["Take a small step", "A light push of the stick moves you a step and keeps the play on schedule."],
+    ["Assisted scramble", "Rather pick from a menu? Tap Scramble to slow time and choose a way out."],
+  ],
+  bare: [["Escape the rush", "Tap Scramble for an assisted scramble. Pick a way out of the pocket or Run to take off."]],
+};
 const DAILY = {
   keys: [
     ["Watch the replay", "After the whistle, scrub the All-22 to see who was open.", ["←", "→"]],
@@ -114,10 +125,10 @@ const mixIn = (lists) => {
 };
 
 // The tips for a device and a kind of game, the most fitting first.
-export function tipsFor({ touch = false, kind = "", situation = null } = {}) {
+export function tipsFor({ touch = false, kind = "", situation = null, stick = true } = {}) {
   const dev = touch ? "touch" : "keys";
   const of = (set) => [...(set[dev] || []), ...(set.any || [])];
-  const general = touch ? TOUCH : KEYS;
+  const general = touch ? [...TOUCH.slice(0, 3), ...(stick ? MOVING.stick : MOVING.bare), ...TOUCH.slice(3)] : KEYS;
   if (kind === "situation") {
     const group = situation && situation.group;
     const kick = !!situation && /field goal/i.test(situation.need || "");
@@ -427,7 +438,8 @@ export function loadingView({ text, about, picture = null, info = null }) {
   // Tips follow the device in use.
   const touchNow = () => (info && info.app ? !!info.app.touch : document.body.classList.contains("touch") || media("(hover: none) and (pointer: coarse)"));
   let touch = touchNow();
-  const list = () => tipsFor({ touch, kind: f.kind, situation: f.card });
+  const stickOn = () => safely(() => globalThis.fpControls.get("touchStick") !== false, true);
+  const list = () => tipsFor({ touch, kind: f.kind, situation: f.card, stick: stickOn() });
   let tips = list();
   // A situation opens on one of its own tips.
   const pick = () => tips[((f.kind === "situation" ? tipTurn % 2 : tipTurn) + (c.turns || 0)) % tips.length];

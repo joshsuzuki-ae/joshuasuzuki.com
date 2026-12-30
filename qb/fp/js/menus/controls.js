@@ -16,7 +16,7 @@ const KINDS = [
   { kind: "throw", name: "Throw", what: "A fast, flat bullet", is: /\bbullet\b|^(throw|pass)$/i, plain: /^(throw|pass)( a bullet)?$|^bullet$/i },
   { kind: "snap", name: "Snap", is: /\bsnap\b/i, plain: /^snap( the ball)?$/i },
   { kind: "look", name: "Look", is: /\blook\b|turn (his|your) head/i, plain: /^look( around)?$/i },
-  { kind: "move", name: "Move", is: /\bmove\b/i, plain: /^move$/i },
+  { kind: "move", name: "Move", is: /\bmove\b|^(move (and|or|&) )?scramble$/i, plain: /^move( (and|or|&) scramble)?$/i, named: (a) => (/\bscramble\b/i.test(a) ? "Scramble" : "Move") },
 ];
 
 // Which picture a gesture gets, or "" for none.
@@ -60,7 +60,7 @@ function cardOf(k, r, device) {
   }
   if (hint) notes.push(cap(hint));
   const named = device === "touch" && k.kind === "snap" ? (r.gesture.match(/^(?:tap|press)\s+(?:the\s+)?([A-Za-z]{2,8})(?:\s+or\s+[A-Za-z]{2,8})?(?:\s+button)?$/i) || [])[1] || "" : "";
-  return { kind: k.kind, name: k.name, lead, notes, alt, altWords, keys: r.gesture ? [] : r.keys, gesture: r.gesture, glyph: gestureKind(r.gesture, device), named, row: r };
+  return { kind: k.kind, name: k.named ? k.named(action) : k.name, lead, notes, alt, altWords, keys: r.gesture ? [] : r.keys, gesture: r.gesture, glyph: gestureKind(r.gesture, device), named, row: r };
 }
 
 // Splits the groups into the essentials to draw and the rest to list.

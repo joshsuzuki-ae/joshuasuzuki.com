@@ -11,6 +11,8 @@
 // to read a cue and find a receiver, so any timed cue would lead some of
 // them into a bad throw. The line is there from the snap and doesn't change.
 
+import { wayOf, freeFits, freeLate, cueWindow } from "./guide-free.js";
+
 export const GUIDE_STORE = "qb-fp:guide:v1";
 export const LESSONS = Object.freeze(["call", "look", "snap", "throw", "grade", "lob", "move"]);
 const LIVE = ["throw", "lob", "move"];
@@ -71,6 +73,7 @@ export function loadProgress(storage) {
     p.sideways = raw.sideways === true;
     if (raw.returning === true) p.returning = true;
     if (raw.asked === true) p.asked = true;
+    if (raw.free === true) p.free = true;
   } catch {
     /* unreadable: start fresh */
   }
@@ -155,7 +158,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
   // ------------------------------------------------------------ choosing
 
   const lookFits = (o) => lookable(o) && !o.urgent && o.clock >= TUNING.lookFrom;
-  const moveFits = (o) => o.play.canMove && !o.play.boot && !o.play.drift && !o.urgent;
+  const moveFits = (o) => o.play.canMove && !o.play.boot && !o.play.drift && !o.urgent && freeFits(o.play);
 
   function liveFor(o) {
     const play = o.play;
@@ -166,8 +169,9 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       if (!open(l)) continue;
       if (l === "move") {
         if (!moveFits(o)) continue;
-        // A quick throw leaves no room for a step: wait one snap for a longer one.
-        if (play.setTime < TUNING.moveFrom && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
+        // A quick throw leaves no room for a step, and deep play action asks
+        // for patience: wait one snap for another.
+        if ((play.setTime < TUNING.moveFrom || freeLate(play)) && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
       }
       return l;
     }
@@ -216,6 +220,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       snapped: false,
       threw: null,
       moved: null,
+      broke: false,
       settled: false,
       gradeShown: 0,
       gradeOffered: false,
@@ -228,11 +233,15 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       last: o,
     };
     if (!cur.lesson && deferred === null && o.play && o.play.kind === "pass" && open("move") && moveFits(o)) deferred = o.key;
+    // A guide begun under free scrambling, or with moving still to learn
+    // there, owes no word that movement has changed.
+    const fresh = !p.free && !!(o.play && o.play.free) && (status !== "active" || (!!wayOf(o) && open("move")));
+    if (fresh) p.free = true;
     if (status !== "active") {
       status = "active";
       p.status = "active";
       persist();
-    }
+    } else if (fresh) persist();
     flash = null;
     if (carry && o.phase === "huddle") confirm(carry.id, carry.what);
     carry = null;
@@ -254,7 +263,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     cur = null;
   }
 
-  function onThrow(type) {
+  function onThrow(type, o) {
     if (!cur || cur.threw || !running) return;
     cur.threw = type === "lob" ? "lob" : "bullet";
     const l = cur.lesson;
@@ -262,7 +271,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     if (cur.threw === "lob" || l === "lob") learn("lob");
     if (l === "throw") confirm(l, "throw", TUNING.confirmLive, true);
     else if (l === "lob") confirm(l, cur.threw, TUNING.confirmLive, true);
-    else if (l === "move" && cur.moved) confirm(l, "move", TUNING.confirmLive, true);
+    else if (l === "move" && cur.moved) confirm(l, o && o.onRun && wayOf(o) ? "runThrow" : "move", TUNING.confirmLive, true);
     else flash = null;
   }
 
@@ -270,8 +279,18 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     if (!cur || cur.moved || !running || cur.threw) return;
     if (!o.play || o.play.kind !== "pass") return;
     cur.moved = how;
+    // His feet are his almost at once now, so a stray step before the lesson
+    // doesn't stand in for it. A real scramble does.
+    if (cur.lesson !== "move" && (how === "keys" || how === "stick") && wayOf(o)) return;
     learn("move");
     if (cur.lesson === "move") confirm("move", how === "run" ? "run" : "moved", how === "run" ? TUNING.confirmLive : 0.6, true);
+  }
+
+  function onBreak(o) {
+    if (cur.broke || cur.threw || !cur.moved || !wayOf(o)) return;
+    cur.broke = true;
+    learn("move");
+    if (cur.lesson === "move" && cur.moved !== "run" && o.canPass) confirm("move", "broke", 0.6, true);
   }
 
   function trackLook(o) {
@@ -384,8 +403,9 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
   }
 
   function observe(o) {
-    if (o.thrown && !cur.threw) onThrow(o.thrown);
+    if (o.thrown && !cur.threw) onThrow(o.thrown, o);
     if (o.moved && !cur.moved) onMove(o.moved, o);
+    if (o.broke) onBreak(o);
   }
 
   function live(o) {
@@ -398,6 +418,12 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     const play = o.play;
     if (o.choosing) return l === "move" && !cur.moved ? cue("choose") : null;
     if (!o.canPass) return null;
+    if (l === "move" && wayOf(o)) {
+      if (cur.moved) return cue(cur.broke ? "runThrow" : "throw");
+      const w = cueWindow(play);
+      if (o.t < w.from) return null;
+      return cue(o.t > w.until ? "throw" : "move");
+    }
     if (l === "move") return cue(cur.moved || o.t > play.setTime + TUNING.moveFor ? "throw" : "move");
     if (o.lobReady) return cue("release");
     if (play.kind === "rpo") return cue("quick");
@@ -576,8 +602,10 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     note(kind, detail, o = now) {
       if (!cur || !running || !o || o.key !== cur.key || isPre(o)) return;
       if (!cur.snapped) onSnap(o);
-      if (kind === "throw") onThrow(detail && detail.type);
-      else if (kind === "move" && detail && ["climb", "left", "right", "run", "stick", "keys"].includes(detail.move)) onMove(detail.move, o);
+      if (kind === "throw") {
+        if (o.moved && !cur.moved && wayOf(o)) onMove(o.moved, o);
+        onThrow(detail && detail.type, o);
+      } else if (kind === "move" && detail && ["climb", "left", "right", "run", "stick", "keys"].includes(detail.move)) onMove(detail.move, o);
     },
     replay(o = now) {
       p = { ...blankProgress(), status: "active", asked: true };
