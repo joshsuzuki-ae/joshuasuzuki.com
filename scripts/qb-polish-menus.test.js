@@ -486,7 +486,7 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   }
 
   const all = rows({});
-  assert.deepEqual((win.fpAudio.CHANNELS || B.MIX).map((c) => c.id), CHANNELS.map((c) => c.id));
+  assert.deepEqual(win.fpAudio.CHANNELS.map((c) => c.id), CHANNELS.map((c) => c.id));
   const audio = all.filter((d) => d.group === "Audio");
   assert.deepEqual(audio.map((d) => d.id), [...CHANNELS.map((c) => `audio.${c.id}`), "audio.reset"]);
   for (const c of CHANNELS) {

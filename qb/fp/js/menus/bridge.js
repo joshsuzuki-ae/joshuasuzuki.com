@@ -19,17 +19,8 @@ const safely = (fn) => {
   }
 };
 
-// The mix's channels (CHANNELS in ../audio/ui.js), which `fpAudio` doesn't list itself.
-export const MIX = [
-  { id: "master", label: "Volume", hint: "Everything you hear" },
-  { id: "voice", label: "Voices", hint: "The coach on the radio and the quarterback" },
-  { id: "crowd", label: "Crowd", hint: "The stadium and its reactions" },
-  { id: "effects", label: "Effects", hint: "The ball, hits, footsteps, whistles and weather" },
-  { id: "ui", label: "Interface", hint: "Menu and button sounds" },
-];
-
 function joinAudio(a) {
-  const channels = Array.isArray(a.CHANNELS) ? a.CHANNELS : MIX;
+  const channels = Array.isArray(a.CHANNELS) ? a.CHANNELS : [];
   if (typeof a.getVolume !== "function" || typeof a.setVolume !== "function") return;
   channels.forEach((c, i) => {
     const id = `audio.${c.id}`;
