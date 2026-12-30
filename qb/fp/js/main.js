@@ -37,6 +37,7 @@ import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
+import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -2295,6 +2296,8 @@ const btn = (label, keys, fn, cls = "", disabled = false) => {
 function camBtn(always = false) {
   if (!app.touch && !always) return null;
   const sky = view.mode === "sky";
+  const onward = always && replayCam.cycles() ? replayCam.nextLabel() : null;
+  if (onward) return h("button", { class: `btn fp-cam${sky ? " on" : ""}`, type: "button", "aria-label": `Switch to the ${onward.label} camera`, title: onward.title, onclick: () => toggleCam() }, h("i", { "aria-hidden": "true" }), h("span", { text: onward.label }), app.touch ? null : kbd("V"));
   return h(
     "button",
     { class: `btn fp-cam${sky ? " on" : ""}`, type: "button", "aria-label": sky ? "Switch to the helmet camera" : "Switch to the film camera", onclick: () => toggleCam() },
@@ -2573,6 +2576,7 @@ function showLowerThird(entry) {
 // ---------------------------------------------------------------- input
 
 function toggleCam() {
+  if (replayCam.cycles()) return replayAngles.next();
   view.mode = view.mode === "helmet" ? "sky" : "helmet";
   view.snapped = true;
   app.cut = true;
@@ -2586,10 +2590,15 @@ function syncCamButton() {
 
 let linesOverride = params.get("lines");
 let skyLines = null;
-const showLines = () => (view.mode === "sky" && linesOverride === null && skyLines !== null ? skyLines : linesShown(view.mode, prefs.lines, linesOverride));
+const showLines = () => (replayCam.casting ? replayCam.lines ?? linesShown("helmet", prefs.lines, linesOverride) : view.mode === "sky" && linesOverride === null && skyLines !== null ? skyLines : linesShown(view.mode, prefs.lines, linesOverride));
 function syncLinesButton() {}
 function toggleLines() {
   const next = !showLines();
+  if (replayCam.casting) {
+    replayCam.lines = next;
+    previewDirty = true;
+    return;
+  }
   linesOverride = null;
   if (view.mode === "helmet") {
     prefs.lines = next;
@@ -4002,6 +4011,20 @@ const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
 const sidelineDrift = createSidelineDrift();
 const carryOn = createCarryOn();
 const hidden = new Set();
+// The post-whistle replay's own cameras (camera/replay.js).
+const replayCam = connectReplay({
+  app,
+  view,
+  active: postPlayAll22Active,
+  picture: () => picture,
+  calm: () => reduceMotion.matches,
+  room: roomOf({ clearOf, sideRoom, bar: all22El, panel, stage, sync: () => (syncBottomClearance(), syncPanelScroll()) }),
+  settle: () => (refreshAll(), flushUI()),
+  changed: () => ((previewDirty = true), syncCamButton(), refreshAll()),
+  refresh: refreshAll,
+  lines: () => linesShown("helmet", prefs.lines, linesOverride),
+});
+window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();
 const smooth = (t) => t * t * (3 - 2 * t);
 
@@ -4229,12 +4252,13 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
-  cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
+  const filmed = !preview && replayCam.aim(cam);
+  if (!filmed) cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
   if (preview) {
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
     cam.pitch += Math.atan(2 * previewAim.y * half);
-  } else if (!helmet && !panel.hidden) {
+  } else if (!filmed && !helmet && !panel.hidden) {
     // The replay moves into the part of the picture the breakdown leaves open.
     const half = Math.tan((cam.fov * Math.PI) / 360);
     if (sideRoom.x) cam.yaw -= Math.atan(sideRoom.x * half * (picture.size.w / picture.size.h));
@@ -4267,18 +4291,21 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
+  if (filmed) replayCam.hide(hidden);
   const drawState = seriesDeadState(s, ser, replay, deadOverlay);
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || s.phase !== "live") nearLensMem.clear();
-  const nearShifts = !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
+  const filmShifts = filmed ? replayCam.shift(drawState) : null;
+  const nearShifts = !filmed && !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
     restoreNearLens(nearShifts);
+    replayCam.restore(filmShifts);
   }
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
@@ -4624,6 +4651,7 @@ function frame(now, paint = true) {
     }
   }
   s = app.state;
+  if (!s) replayCam.leave();
   if (!s) syncYardage(null);
   if (!s || app.sitSnap) stick.sync(s, false);
   if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
@@ -4702,8 +4730,8 @@ function frame(now, paint = true) {
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
-    if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
-    carryOn.frame(s, app, view.mode === "sky" && !app.sitSnap && !app.sideline, glidesIn(view));
+    if (!replayCam.update(s, held ? 0 : dtReal) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));
     if (pendingCloseOverlay && revealWait > 0) {
@@ -4712,7 +4740,7 @@ function frame(now, paint = true) {
       previewDirty = false;
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
-      draw(on ? s : ds, now, { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
+      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();
