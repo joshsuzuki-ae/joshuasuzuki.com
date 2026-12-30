@@ -2,26 +2,27 @@
 // stadium's board.
 //   kind   a stable name for what happened
 //   news   the board's headline
-//   short  the score bug's label, or "" to keep the shared one
+//   short  the score bug's label, or "" to keep the shared one. The bug
+//          gives it the room of the down and the spot together (states.js).
 //   tone   "good" | "bad" | ""
 const SAY = {
   try: ["2-PT TRY", "", ""],
-  td: ["TOUCHDOWN", "", "good"],
-  twoGood: ["2-PT GOOD", "2-Pt Good", "good"],
-  twoFailed: ["2-PT FAILED", "2-Pt Failed", "bad"],
-  patGood: ["TOUCHDOWN", "", "good"],
-  patMissed: ["TOUCHDOWN", "", "good"],
-  fg: ["FIELD GOAL GOOD", "", "good"],
-  fgMiss: ["FIELD GOAL MISSED", "", "bad"],
-  punt: ["PUNT", "", ""],
-  int: ["INTERCEPTION", "", "bad"],
+  td: ["TOUCHDOWN", "Touchdown", "good"],
+  twoGood: ["2-PT GOOD", "Two-point good", "good"],
+  twoFailed: ["2-PT FAILED", "Two-point no good", "bad"],
+  patGood: ["TOUCHDOWN", "Extra point good", "good"],
+  patMissed: ["TOUCHDOWN", "Extra point missed", "good"],
+  fg: ["FIELD GOAL GOOD", "Field goal good", "good"],
+  fgMiss: ["FIELD GOAL MISSED", "Field goal missed", "bad"],
+  punt: ["PUNT", "Punt", ""],
+  int: ["INTERCEPTION", "Intercepted", "bad"],
   pick6: ["PICK SIX", "Pick Six", "bad"],
-  fumble: ["FUMBLE", "", "bad"],
-  downs: ["TURNOVER ON DOWNS", "", "bad"],
+  fumble: ["FUMBLE", "Fumble lost", "bad"],
+  downs: ["TURNOVER ON DOWNS", "Turnover on downs", "bad"],
   safety: ["SAFETY", "", "bad"],
   halftime: ["HALFTIME", "", ""],
-  final: ["FINAL", "", ""],
-  over: ["DRIVE OVER", "", ""],
+  final: ["FINAL", "Final", ""],
+  over: ["DRIVE OVER", "Drive over", ""],
 };
 
 function kindOf(game, ser) {

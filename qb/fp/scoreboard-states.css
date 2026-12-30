@@ -1,2 +1,103 @@
 /* The score bug in a Situation's less common states (js/scoreboard/states.js).
    Loads after scoreboard.css. */
+
+/* ------------------------------------------------------------ end of a drive */
+/* The outcome takes the room of the down and the spot together, so the
+   bug keeps its width. */
+.fp .fp-topbar .scorebug:not([data-fit="rows"]) > .dd[data-sb-end] {
+  min-width: calc(7.8em + 2 * var(--sb-dd-pad) + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .scorebug[data-fit="tight"] > .dd[data-sb-end] {
+  min-width: calc(7.52em + 2 * var(--sb-dd-pad) + 2 * var(--sb-pad));
+}
+
+/* ------------------------------------------------------------ late clock */
+.fp .fp-topbar .scorebug > .clock-live {
+  transition: background-color var(--ds-slow) var(--ds-ease), color var(--ds-slow) var(--ds-ease);
+}
+
+.fp .fp-topbar .scorebug > .clock-live[data-sb-late="late"] {
+  color: var(--ds-warning);
+}
+
+.fp .fp-topbar .scorebug > .clock-live[data-sb-late="last"] {
+  background: var(--ds-danger-soft);
+  box-shadow: inset 0 -3px 0 var(--ds-danger);
+  color: color-mix(in srgb, var(--ds-danger) 70%, var(--ds-text));
+}
+
+.fp .fp-topbar .scorebug[data-fit] > .clock-live[data-sb-late="last"] {
+  box-shadow: inset 0 -2px 0 var(--ds-danger);
+}
+
+/* ------------------------------------------------------------ timeout called */
+.fp .fp-topbar .scorebug:has(> [data-sb-call]) {
+  --sb-spot: calc(3.14em + 2 * var(--sb-pad));
+  --sb-call: 2400ms;
+}
+
+.fp .fp-topbar .scorebug[data-fit="tight"]:has(> [data-sb-call]) {
+  --sb-spot: calc(2.96em + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"]:has(> [data-sb-call]) {
+  position: relative;
+}
+
+.fp .fp-topbar .scorebug:not([data-fit="rows"]) > .dd[data-sb-call] {
+  position: relative;
+}
+
+.fp .fp-topbar .scorebug > .dd[data-sb-call]::after {
+  content: attr(data-sb-call);
+  position: absolute;
+  inset: 0 calc(-1 * var(--sb-spot)) 0 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ds-text);
+  color: var(--ds-bg);
+  white-space: nowrap;
+  animation: sb-call var(--sb-call) linear both;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] > .dd[data-sb-call]::after {
+  inset: auto 0 0 0;
+  height: 24px;
+}
+
+@keyframes sb-call {
+  0% { opacity: 0; }
+  8%, 88% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* The side that called it, and the timeout it spent. */
+.fp .fp-topbar .scorebug > .team[data-sb-called] {
+  box-shadow: inset 0 -3px 0 var(--ds-text), inset -1px 0 0 var(--ds-border);
+}
+
+.fp .fp-topbar .scorebug[data-fit] > .team[data-sb-called] {
+  box-shadow: inset 0 -2px 0 var(--ds-text), inset -1px 0 0 var(--ds-border);
+}
+
+.fp .fp-topbar .scorebug .team .to-pips i[data-sb-called] {
+  background: var(--ds-text);
+  animation: sb-spent var(--sb-call) ease-out both;
+}
+
+@keyframes sb-spent {
+  0%, 30% { background: var(--ds-text); transform: skewX(var(--ds-slant)) scale(1.7); }
+  15%, 45% { background: var(--ds-fill-3); transform: skewX(var(--ds-slant)) scale(1.7); }
+  60% { background: var(--ds-text); transform: skewX(var(--ds-slant)); }
+  100% { background: var(--ds-fill-3); transform: skewX(var(--ds-slant)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp .fp-topbar .scorebug > .dd[data-sb-call]::after,
+  .fp .fp-topbar .scorebug .team .to-pips i[data-sb-called] {
+    animation: none;
+  }
+}
