@@ -87,6 +87,11 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   let film = null;             // the directed replay's frame on screen
   let told = false;
   let shot = "", hidden = 0, postHidden = false;
+  // A camera first placed on a play held under a menu frames the room
+  // beside that menu. The director keeps one framing through a play, so
+  // the shot is placed again once the menu is gone.
+  let unplaced = true, under = false;
+  const underWay = (s) => !!s && (moving(s) || (s.phase === "dead" && !!s.runAwaitingFilm));
   const replays = made || createReplays({ staging: () => world.staging, fall: (s, k) => world.fall(s, k) }, { steady, clock });
 
   // Contact is replayed only at the size it was recorded, so a resize
@@ -151,7 +156,8 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   return {
     shake: false,
     figScale: figureScale,
-    layout: (s) => `${moving(s) ? "live" : s.phase}|${page.layout()}`,
+    // The graphics are hidden under a menu and measured again after it.
+    layout: (s) => `${moving(s) ? "live" : s.phase}|${page.layout()}${under && !page.covered() ? "|resumed" : ""}`,
     async prepare(t, s) {
       end();
       replays.drop();
@@ -160,7 +166,8 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       theme = t;
       ready = true;
       before = whole = cone = coneOf = null;
-      jump = true;
+      jump = unplaced = true;
+      under = false;
       cam.cut();
     },
     resize(w, h, r) {
@@ -187,6 +194,14 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
           if (!replays.playing) end();
         }
         if (film) return c;
+      }
+      if (under && !page.paused()) {
+        under = false;
+        if (underWay(asked)) cam.cut();
+      }
+      if (unplaced && asked) {
+        unplaced = false;
+        under = underWay(asked) && !page.onTape() && !!page.paused();
       }
       return cam.ease(c, goal, dt, snap);
     },
