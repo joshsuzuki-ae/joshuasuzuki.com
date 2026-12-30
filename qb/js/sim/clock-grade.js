@@ -336,6 +336,9 @@ export function applyClockDecision(state, play, ctx, out) {
   }
 
   if (ctx.kind === "throw") {
+    // A catch a flag took back (screen-rules.js) is graded as the play ran.
+    // The clock's cost stands; what that catch did to the clock doesn't.
+    const calledBack = !!state.throwInfo && !!state.throwInfo.screen && state.throwInfo.screen.outcome === "accepted";
     const rd = ctx.oracleRead;
     let fault = rd && view && view.clockFault ? view.clockFault(rd) : null;
     let info = rd && view && view.clockInfo ? view.clockInfo(rd) : null;
@@ -357,7 +360,7 @@ export function applyClockDecision(state, play, ctx, out) {
           ? " Give a receiver toward the sideline or end zone a shot — 4th down has to convert."
           : " Throw it away or toward the sideline to stop the clock.";
       const prefix =
-        state.result && state.result.kind === "complete" && !state.result.td && !state.result.oob
+        !calledBack && state.result && state.result.kind === "complete" && !state.result.td && !state.result.oob
           ? "Tackled in bounds"
           : "In bounds";
       const head = noTimeouts
@@ -383,7 +386,7 @@ export function applyClockDecision(state, play, ctx, out) {
     // Grade stays on the decision; the note still tells how the play ended on
     // the clock so no snap that runs the clock out reads as a clean clock play.
     const res = state.result;
-    if (res && res.kind === "complete" && !res.td) {
+    if (res && res.kind === "complete" && !res.td && !calledBack) {
       const clk = clockText(series.clock);
       if (regime.mode === "hurry") {
         if (!res.oob) {

@@ -97,4 +97,7 @@ function describe(sit) {
 }
 
 export const ALL = SITUATIONS.map(describe);
-export const byId = (id) => ALL.find((s) => s.id === id);
+// Drills opened by a link (screen-practice.js) have words but no place in the list.
+const unlisted = new Map();
+export const describeUnlisted = (sit, words = {}) => unlisted.set(sit.id, { ...describe(sit), ...words });
+export const byId = (id) => ALL.find((s) => s.id === id) || unlisted.get(id);
