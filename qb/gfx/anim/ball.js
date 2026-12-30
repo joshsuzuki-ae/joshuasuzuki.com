@@ -291,8 +291,8 @@ export function createAnimBall(THREE, { light, aniso = 8, core = null, data = nu
       if (!o) return null;
       if (mesh.parent) mesh.parent.userData.stage = o.stage;
       const by = o.grip > 0 && d.holder ? d.info.get(d.holder.id) : null;
-      look.show({ at: o.at, pose: o.pose, size: o.size, smear: o.smear, vel: o.vel, dt: o.dt, camera, pxH: pxH || 720, far: o.far, eyes: o.eyes, grip: o.grip, dirt: o.dirt, hands: o.hands || (by && by.hands), stage: o.stage });
-      if (o.trail) look.trail({ at: o.trail.at, size: o.size, camera, strength: o.trail.strength, tint: o.trail.tint });
+      look.show({ at: o.at, pose: o.pose, size: o.size, smear: o.smear, vel: o.vel, dt: o.dt, camera, pxH: pxH || 720, far: o.far, eyes: o.eyes, grip: o.grip, dirt: o.dirt, hands: o.hands || (by && by.hands), stage: o.stage, tune: o.tune });
+      if (o.trail) look.trail({ at: o.trail.at, size: o.size, camera, strength: o.trail.strength, tint: o.trail.tint, tune: o.trail.tune });
       return { x: o.at[0], y: o.at[1], z: o.at[2], flying: o.flying, snapping: o.snapping };
     },
     setQuality(level) { if (look.setQuality) look.setQuality(level); },
