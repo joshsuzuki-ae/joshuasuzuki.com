@@ -1,7 +1,7 @@
 // What the menus say, worked out from the game and what this browser kept.
 // Nothing here touches the page, so tests read it under Node.
 import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb, formationWord } from "../../../js/sim/playbooks.js";
-import { CONCEPTS, alignFormation, conceptRoutes, fitPlayName } from "../../../js/sim/offense.js";
+import { CONCEPTS, alignFormation, calledRoutes, fitPlayName } from "../../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../../js/sim/routes.js";
 import { CENTER_X, downLabel } from "../../../js/sim/field.js";
 import { clockText, clockRegime } from "../../../js/sim/series.js";
@@ -215,13 +215,15 @@ export const bookCards = () => PLAYBOOK_ORDER.map(bookCard);
 
 // One play of a book drawn from above, in yards from the ball: x across, y downfield.
 export const DIAGRAM = { half: 24, back: 9, ahead: 21 };
+// The routes and the outlet as the game calls them (game.js snapSetup).
+export const bookRoutes = (concept, form) => calledRoutes(concept, form, { protection: CONCEPTS[concept].checkRelease ? "check" : null });
 export function bookDiagram(id, i = 0) {
   const p = PLAYBOOKS[id].plays[i];
   const form = p.formations[0];
   const c = CONCEPTS[p.concept];
   const los = 40;
   const men = alignFormation(form, 1, CENTER_X, los, { condensed: !!p.condensed });
-  const routes = conceptRoutes(p.concept, form);
+  const { routes } = bookRoutes(p.concept, form);
   const first = (c.reads || []).find((r) => routes[r] && !ROUTES[routes[r]]?.block);
   const at = (x, y) => ({ x: Math.max(-DIAGRAM.half, Math.min(DIAGRAM.half, x - CENTER_X)), y: y - los });
   const cut = (pts, most) => {
