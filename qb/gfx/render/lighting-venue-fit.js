@@ -5,21 +5,13 @@ import { CENTER_X, MID_Y } from "./shared.js";
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ramp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
 
-// The kinds of stadium and who plays in them, as ../stadium/venues.js has
-// them. Kept here so that lighting loads none of the stadium's builders;
-// the kind the built stadium reports has the last word.
-const HOMES = {
-  mast: "SF MIA JAX TB SD CAR", halo: "LAR LAC ATL LV DET", span: "SEA DAL HOU MIN ARI IND",
-  open: "PIT CLE CIN TEN DEN", heritage: "CHI GB BAL NE PHI WAS", cauldron: "KC BUF NYG NYJ NO OAK STL",
-};
-const KIND = new Map(Object.entries(HOMES).flatMap(([k, list]) => list.split(" ").map((t) => [t, k])));
-
+// What the light should know of the home team's stadium before it is
+// built. Which stadium it is matters only through what gets built.
 export function venueFor(theme) {
   if (!theme || typeof theme !== "object") return null;
   const home = String(theme.homeKey || (theme.home && theme.home.abbr) || "");
   if (!home && !theme.venue) return null;
-  const kind = Object.hasOwn(HOMES, String(theme.venue)) ? theme.venue : KIND.get(home) || null;
-  return { kind, home, kit: kitOf(theme.home && theme.home.primary) };
+  return { home, kit: kitOf(theme.home && theme.home.primary) };
 }
 
 // How bright the home crowd's shirts are, 0..1, from the team's color.
@@ -29,25 +21,26 @@ function kitOf(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-// Reads how open and how pale a built stadium is.
+// Reads how much of a built stadium's seating lies under cover and how
+// much of its surface is pale, each 0..1.
 export function measure(stadium) {
-  const out = { sky: 0.85, cover: 0.1, pale: 0.25, alb: 0.28 };
+  const out = { cover: 0.1, pale: 0.25 };
   const seats = stadium && Array.isArray(stadium.seats) ? stadium.seats : [];
-  let n = 0, sky = 0, cover = 0;
+  let n = 0, cover = 0;
   for (let i = 0; i < seats.length; i += 7) {
     const s = seats[i] && seats[i].sky;
     if (!Number.isFinite(s)) continue;
-    n++; sky += s; cover += ramp(0.85, 0.5, s);
+    n++; cover += ramp(0.85, 0.5, s);
   }
-  if (n) { out.sky = sky / n; out.cover = cover / n; }
+  if (n) out.cover = cover / n;
 
   const kids = (stadium && stadium.group && stadium.group.children) || [];
   const shell = kids.find((o) => o.name === "shell");
   const g = shell && shell.geometry, A = g && g.attributes;
   const P = A && A.position && A.position.array, C = A && A.aCol && A.aCol.array, N = A && A.aNrm && A.aNrm.array, I = g && g.index && g.index.array;
-  if (!P || !C || !N || !I || !(C instanceof Uint8Array) || A.aCol.itemSize !== 4 || A.aNrm.itemSize !== 4 || P.length < A.position.count * 3) return out;
+  if (!P || !C || !N || !I || !(C instanceof Uint8Array) || A.aCol.itemSize !== 4 || A.aNrm.itemSize !== 4 || P.length < A.position.count * 3 || C.length < A.position.count * 4 || N.length < A.position.count * 4) return out;
   // Faces seen from the field: turned inward or up, sampled.
-  let area = 0, lum = 0, pale = 0;
+  let area = 0, pale = 0;
   const tris = Math.floor(I.length / 3), step = Math.max(1, Math.floor(tris / 12000));
   for (let t = 0; t < tris; t += step) {
     const a = I[t * 3], b = I[t * 3 + 1], c = I[t * 3 + 2];
@@ -61,17 +54,19 @@ export function measure(stadium) {
     const w = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     if (!(w > 0)) continue;
     const l = (0.2126 * C[a * 4] ** 2 + 0.7152 * C[a * 4 + 1] ** 2 + 0.0722 * C[a * 4 + 2] ** 2) / 65025;
-    area += w; lum += w * l; pale += w * ramp(0.25, 0.5, l);
+    area += w; pale += w * ramp(0.25, 0.5, l);
   }
-  if (area > 0) { out.alb = lum / area; out.pale = pale / area; }
+  if (area > 0) out.pale = pale / area;
   return out;
 }
 
 // The fit for one stadium under one look. All of it follows from what was
 // built and what the home crowd wears, so a rebuilt stadium refits itself.
-//   tune     scales on the look's tune
-//   venue, venue2   uGxVenue and uGxVenue2 (lighting-stands.js)
-//   exposure scale on the look's exposure
+//   tune      scales on the look's tune
+//   venue     uGxVenue: lift on covered seats, light under roofs, hold on
+//             highlights, and 1 to keep the lift inside the building
+//   venue2    uGxVenue2: lift on covered structure
+//   exposure  scale on the look's exposure
 export function fitFor(M, look = {}) {
   const cover = ramp(0.08, 0.32, M.cover), pale = ramp(0.2, 0.55, M.pale);
   const kit = look.venue && Number.isFinite(look.venue.kit) ? look.venue.kit : 0.08;
@@ -87,7 +82,7 @@ export function fitFor(M, look = {}) {
       lean: 0.75 - 0.15 * cover,
     },
     venue: [0.5 + 0.4 * cover, 0.35 + 0.4 * cover, 0.8 + 1.0 * pale + 0.3 * (1 - low), 1],
-    venue2: [0.4 + 0.5 * cover, 0, 0, 0.5],
+    venue2: [0.4 + 0.5 * cover, 0, 0, 0],
     exposure: 1 + 0.03 * cover - 0.015 * pale,
   };
 }

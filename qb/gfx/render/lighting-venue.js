@@ -26,10 +26,8 @@ export function venueLook(look, theme) {
   return out;
 }
 
-const SLOTS = {
-  bowl: ["uGxTune", 0], stands: ["uGxTune", 2], standsSun: ["uGxTune", 3], standsWarm: ["uGxForm", 1],
-  crowd: ["uGxForm2", 2], ends: ["uGxForm2", 3], lean: ["uGxForm3", 0], model: ["uGxForm3", 1],
-};
+// Where each tune value sits in light.U.
+const SLOTS = { stands: ["uGxTune", 2], crowd: ["uGxForm2", 2], ends: ["uGxForm2", 3], lean: ["uGxForm3", 0] };
 const fitted = new WeakSet();
 
 // Sets one build's light for the stadium that stands in it.
@@ -41,8 +39,8 @@ function fit(ctx) {
   const look = light.look || {};
   const F = fitFor(measure(st), look);
   for (const [k, s] of Object.entries(F.tune)) {
-    const [u, i] = SLOTS[k] || [];
-    if (u && U[u]) U[u].value.setComponent(i, U[u].value.getComponent(i) * s);
+    const [u, i] = SLOTS[k];
+    if (U[u]) U[u].value.setComponent(i, U[u].value.getComponent(i) * s);
   }
   U.uGxVenue.value.set(...F.venue);
   U.uGxVenue2.value.set(...F.venue2);

@@ -40,7 +40,7 @@ vec3 gxStandFill(vec3 amb, vec3 key, float open) {
 // Share of the lift on a spectator whose seat sees \`sky\` of the sky.
 // Seats under a roof get back part of what the roof takes.
 float gxSeatOpen(float sky) {
-  return (0.3 + 0.7 * sky) * (1.0 + uGxVenue.x * (1.0 - smoothstep(0.5, 0.85, sky))) * (1.0 + uGxVenue2.z);
+  return (0.3 + 0.7 * sky) * (1.0 + uGxVenue.x * (1.0 - smoothstep(0.5, 0.85, sky)));
 }
 `;
 
@@ -49,7 +49,7 @@ function shellOf(o, tag) {
   if (baseTag(tag) !== "stadium-shell") return null;
   const p = (o && o.fPars) || "";
   const has = (...w) => w.every((x) => new RegExp(`\\b${x}\\b`).test(p));
-  return has("stThru", "stHaze", "stEmit", "vMat") ? { thru: "stThru", far: "stHaze", sky: "vMat.w" } : null;
+  return has("stThru", "stHaze", "vMat") ? { thru: "stThru", far: "stHaze", sky: "vMat.w" } : null;
 }
 
 // For standard materials with the role "stands".
@@ -103,7 +103,8 @@ export function rawStands(tag, frag) {
           vec3 gF = normalize(vec3(vL.x * 0.9, 0.7, 0.6));
           float gform = mix(1.0, clamp(dot(n, gF) * 1.3 + 0.15, 0.15, 1.5) * mix(0.55, 1.25, smoothstep(0.35, 1.0, low)), uGxForm3.y);
           float gopen = max(gform, 0.0) * gxSeatOpen(vP.a) * gxStandAt(vW, uSunDir) * uGxForm2.z;
-          c += alb * ao * (gxStandFill(uSkyAvg, uSunCol, gshade * gopen) + direct * (uGxTune.w * (1.0 + uGxVenue2.y) - 1.0)); }
+          c += alb * ao * (gxStandFill(uSkyAvg, uSunCol, gshade * gopen) + direct * (uGxTune.w - 1.0));
+          c = max(c, 0.0); }
         `;
   } else if (tag === "rails" && has("vI.z", "uSkyAvg", "vec3 alb")) {
     add = `c += alb * gxStandFill(uSkyAvg, uSunCol, 0.6 * (1.0 - vI.z) * gxStandAt(vW, uSunDir));
@@ -112,7 +113,8 @@ export function rawStands(tag, frag) {
     // vLight is 0.6 of full sunlight where the sun reaches.
     add = `{ float gvis = clamp(vLight.r / max(uSunCol.r * 0.3183 * 0.6, 1e-3), 0.0, 1.0);
           float gcover = 1.0 + uGxVenue2.x * (1.0 - smoothstep(0.5, 0.9, vI.w));
-          c += alb * ((0.5 + 0.5 * vI.w) * gxStandFill(uSkyAvg, uSunCol, 0.6 * (1.0 - gvis) * gcover * gxStandAt(vW, uSunDir)) + vLight * (uGxTune.w - 1.0)); }
+          c += alb * ((0.5 + 0.5 * vI.w) * gxStandFill(uSkyAvg, uSunCol, 0.6 * (1.0 - gvis) * gcover * gxStandAt(vW, uSunDir)) + vLight * (uGxTune.w - 1.0));
+          c = max(c, 0.0); }
         `;
   } else return null;
   return `${STANDS_PARS}\n${frag.replace(end, () => add + end)}`;
@@ -121,17 +123,19 @@ export function rawStands(tag, frag) {
 // The lift for a crowd lit per vertex. That crowd carries a stand-in
 // between these markers; lighting puts its own in its place.
 const LIFT_FROM = "// <gx-crowd-lift>", LIFT_TO = "// </gx-crowd-lift>";
+// Matches that crowd's brightness to the one the looks were tuned on.
+const CROWD_GAIN = 1.5;
 export const CROWD_LIFT = `${LIFT_FROM}
 ${STANDS_PARS}
 // Radiance added to the ambient on one spectator. \`face\` points to the
 // camera, \`sky\` is the seat's view of the sky, \`vis\` its share of sun.
 vec3 gxCrowdLift(vec3 w, vec3 face, float sky, float vis) {
-  // A body turned from the sun is partly in its own shade.
-  float nl = clamp(dot(normalize(face + vec3(0.0, 0.0, 0.35)), uSunDir) * 0.8 + 0.2, 0.0, 1.0);
-  float shade = 1.0 - vis * mix(1.0, clamp(nl * 1.8, 0.0, 1.0), uGxVenue2.w);
-  float open = gxSeatOpen(sky) * gxStandAt(w, uSunDir) * uGxForm2.z;
-  vec3 more = uSunCol * (0.3183 * vis * uGxTune.w * uGxVenue2.y * nl);
-  return gxStandFill(uSkyAvg, uSunCol, shade * open) + more;
+  // One normal for the whole body, eased so a side-lit body takes part.
+  vec3 n = normalize(face + vec3(0.0, 0.0, 0.3));
+  float gnl = clamp(dot(n, uSunDir) * 0.8 + 0.2, 0.0, 1.0);
+  float gshade = 1.0 - vis * clamp(gnl * 1.4, 0.0, 1.0);
+  float gopen = gxSeatOpen(sky) * gxStandAt(w, uSunDir) * uGxForm2.z * ${glf(CROWD_GAIN)};
+  return max(gxStandFill(uSkyAvg, uSunCol, gshade * gopen), 0.0);
 }
 ${LIFT_TO}`;
 

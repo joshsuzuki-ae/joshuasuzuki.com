@@ -93,22 +93,15 @@ const KINDS = { KC: "cauldron", SF: "mast", SEA: "span", LAR: "halo", PIT: "open
 
 test("a daylight look carries the venue of its home team", async () => {
   const m = await all();
-  for (const [team, kind] of Object.entries(KINDS)) {
-    const look = await m.looks.resolveLook("afternoon", { homeKey: team });
-    assert.equal(look.venue.kind, kind);
+  for (const team of Object.keys(KINDS)) for (const name of ["afternoon", "midday"]) {
+    const look = await m.looks.resolveLook(name, { homeKey: team });
+    assert.equal(look.venue.home, team);
     assert.equal(typeof look.build, "function");
   }
-  assert.equal((await m.looks.resolveLook("afternoon", { homeKey: "KC", venue: "halo" })).venue.kind, "halo");
   assert.equal((await m.looks.resolveLook("afternoon")).venue, undefined);
-  const file = path.join(gfx, "stadium", "venues.js");
-  if (fs.existsSync(file)) {
-    const { venueOf } = await load("stadium/venues.js");
-    const teams = await import(pathToFileURL(path.join(gfx, "..", "js", "render", "teams.js")).href);
-    for (const team of teams.TEAM_KEYS || Object.keys(KINDS)) {
-      const got = m.fit.venueFor({ homeKey: team }).kind;
-      if (got) assert.equal(got, venueOf({ homeKey: team }).kind, team);
-    }
-  }
+  const kit = (primary) => m.fit.venueFor({ home: { abbr: "SEA", primary } }).kit;
+  assert.ok(kit("#002244") < kit("#c8102e") && kit("#c8102e") < kit("#d3bc8d"));
+  assert.ok(Number.isFinite(kit("navy")));
 });
 
 test("relit weather, night and odd themes pass through untouched", async () => {
@@ -176,7 +169,11 @@ test("cover and paleness are read from what was built", async () => {
   assert.ok(roofed.cover > 0.9 && open.cover === 0);
   assert.ok(roofed.pale > 0.9 && open.pale === 0);
   const look = await m.looks.resolveLook("afternoon");
-  assert.ok(m.fit.fitFor(roofed, look).tune.stands > m.fit.fitFor(open, look).tune.stands);
+  const r = m.fit.fitFor(roofed, look), o = m.fit.fitFor(open, look);
+  assert.ok(r.tune.stands > o.tune.stands && r.tune.crowd > o.tune.crowd);
+  assert.ok(r.venue[0] > o.venue[0] && r.venue[2] > o.venue[2], "more lift under cover, more hold on pale stone");
+  const worn = (kit) => m.fit.fitFor(open, { ...look, venue: { kit } }).tune.crowd;
+  assert.ok(worn(0.01) > worn(0.2), "a crowd in dark shirts takes more");
 });
 
 test("the cast follows the height of the stadium", async () => {
