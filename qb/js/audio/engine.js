@@ -64,6 +64,7 @@ export function mp3Rate(arrayBuffer) {
 //                         (playCall's opts.from joins a call that far in, and
 //                         opts.slack bounds how far decoding may delay it)
 //   host.voices           decodes voice clips one at a time (fp/js/audio/voice-cache.js)
+//                         and feeds a call its words as they arrive
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href, host = null } = {}) {
   let ctx = null;
   let manifest = null;
@@ -682,40 +683,54 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       return handle;
     }
     const ids = plan.segments.map((seg) => seg.id);
-    if (undecoded(ids).length) handle.duration = decodeCall(plan, ids, opts, resolve, 0);
+    if (undecoded(ids).length) handle.duration = decodeCall(plan, opts, resolve, 0);
     else startCall(plan, opts, resolve);
     return handle;
   }
 
-  // A call whose clips are still decoding waits as a pending call does.
-  function decodeCall(plan, ids, opts, resolve, before) {
-    const asked = voiceNow();
+  // A call whose clips are still decoding opens the radio at once, and the
+  // host places each word as it arrives (fp/js/audio/voice-stream.js). The
+  // call's end is set once its opening words are in: if they come late they
+  // push the rest back, as far as opts.slack allows.
+  function decodeCall(plan, opts, resolve, before) {
     return new Promise((sized) => {
-      const end = () => {
-        drop();
-        pendingCall = null;
+      let stop = null;
+      const end = (how) => {
+        sized(before + plan.duration);
+        if (stop) stop();
+        resolve(how);
       };
-      const drop = whenDecoded(ids, DECODE_CALL_MS, (got) => {
-        end();
-        if (!enabled) {
-          sized(before + plan.duration);
-          return resolve("stopped");
-        }
-        const took = Math.max(0, voiceNow() - asked);
-        // A call joined partway stays in step with its captions, and so does
-        // one that has no time to spare.
-        const late = opts.from > 0 ? 0 : opts.slack != null ? Math.min(took, opts.slack) : took;
-        startCall(plan, late < took ? { ...opts, from: (opts.from || 0) + took - late } : opts, resolve, got);
-        sized(before + plan.duration + late);
+      startCall(plan, opts, end, null, (c, segs, loop, close) => {
+        const got = new Map();
+        stop = voices.feed({
+          segs,
+          room: opts.from > 0 ? 0 : opts.slack != null ? opts.slack : Infinity,
+          limit: DECODE_CALL_MS,
+          rest: (at) => restOf(plan.segments, at),
+          alive: () => call === c && enabled,
+          now: () => voiceNow() - c.t0,
+          whole: (id) => !lazy(id),
+          after(fn, ms) {
+            const t = later(fn, ms);
+            return () => cancel(t);
+          },
+          // Fixes the timeline `by` seconds later than it opened.
+          settle(by) {
+            if (by > 0) {
+              c.t0 += by;
+              c.end += by;
+              loop.len += by;
+              if (c.st) try { c.st.src.stop(loop.at + loop.len); } catch {}
+            }
+            close(c.t0, voiceNow() - c.t0 + 0.03);
+            sized(before + plan.duration + by);
+          },
+          say(seg, clip) {
+            if (clip) got.set(seg.id, clip);
+            c.sources.push(sayIn(activeCallSources, seg.id, { when: c.t0 + seg.at, dest: bus.radio }, got));
+          },
+        });
       });
-      pendingCall = {
-        go() {},
-        drop(how) {
-          end();
-          sized(before + plan.duration);
-          resolve(how);
-        },
-      };
     });
   }
 
@@ -758,7 +773,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
         handle.missing = plan.missing;
         handle.played = true;
         const ids = plan.segments.map((seg) => seg.id);
-        if (undecoded(ids).length) return decodeCall(plan, ids, opts, resolve, (Date.now() - asked) / 1000).then(sized);
+        if (undecoded(ids).length) return decodeCall(plan, opts, resolve, (Date.now() - asked) / 1000).then(sized);
         startCall(plan, opts, resolve);
         sized(plan.duration + (Date.now() - asked) / 1000);
       },
@@ -773,7 +788,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     else if (!stillLoading()) pendingCall.drop("skipped");
   }
 
-  function startCall(plan, opts, resolve, got = null) {
+  function startCall(plan, opts, resolve, got = null, feed = null) {
     const now = (host ? voiceNow() : ctx.currentTime) + 0.03;
     const from = host && opts.from > 0 ? Math.min(opts.from, plan.closeAt) : 0;
     const t0 = now - from;
@@ -785,6 +800,19 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       const item = { loop: true, at: now + 0.05, len: Math.max(0.05, plan.closeAt - from - 0.01), rate: 1, opts: {} };
       groupOf(activeCallSources).items.push(item);
       st = frozenAt === null ? startStatic(activeCallSources, item.at, item.at + item.len) : null;
+      if (feed) {
+        const c = (call = { sources, st, t0, end: t0 + plan.duration, resolve, timer: null, cutTimer: null });
+        feed(c, from ? restOf(plan.segments, from) : plan.segments, item, (start, into) => {
+          const gone = Math.max(from, into);
+          sources.push(sayIn(activeCallSources, "radio.close", { when: start + plan.closeAt, dest: bus.radio }));
+          radioDuck(false, start + plan.duration);
+          c.timer = later(() => finishCall("done"), Math.max(0, plan.duration - gone) * 1000 + 30);
+          if (opts.cutoffAfter != null && opts.cutoffAfter < plan.duration) {
+            c.cutTimer = later(() => cutRadio(), Math.max(0, opts.cutoffAfter - (gone - from)) * 1000);
+          }
+        });
+        return;
+      }
     } else {
       st = staticLoop(t0 + 0.05);
       if (st) track(activeCallSources, st.src, st.g);

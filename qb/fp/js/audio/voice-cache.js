@@ -2,6 +2,7 @@
 // Here each stays compressed and only the clips about to be said are decoded,
 // from the few MP3 frames that hold them. The least recently used go first.
 // A sprite this browser can't decode in pieces is decoded whole, as before.
+import { feedCall } from "./voice-stream.js";
 
 const KBPS = {
   1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
@@ -203,6 +204,9 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
   let hint = null;
   let api = null;
   let kept = new Set();
+  let feeding = 0; // calls taking their words as they play
+  let tell = () => {};
+  const fed = new Set(); // loads for those calls, until their words are placed
 
   const meta = (id) => api.manifest.clips[id];
   const size = (buf) => buf.length / buf.sampleRate;
@@ -251,7 +255,7 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
   }
   // Clips wanted ahead of time decode a few at a time, behind the urgent ones.
   function pump() {
-    while (busy < 2 && queue.length) {
+    while (busy < 2 && !feeding && queue.length) {
       const id = queue.shift();
       if (touch(id)) continue;
       const p = fetchClip(id);
@@ -304,6 +308,44 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
         return got;
       });
     },
+    // Plays a call whose words aren't all in (voice-stream.js). Returns a
+    // function that stops it.
+    feed(line) {
+      feeding++;
+      let open = true;
+      const cache = {
+        get: touch,
+        load(id) {
+          const p = Promise.resolve(fetchClip(id)).then((c) => {
+            trim();
+            return c;
+          });
+          // (Settles after whoever asked has placed the word.)
+          const q = p.then(() => null).then(() => fed.delete(q));
+          fed.add(q);
+          return p;
+        },
+        done() {
+          if (!open) return;
+          open = false;
+          feeding--;
+          pump();
+        },
+      };
+      return feedCall(line, cache, (detail) => tell(detail));
+    },
+    // fn(detail) hears how each fed call went.
+    watch(fn) {
+      tell = fn;
+    },
+    // Seconds of speech these clips take once decoded.
+    cost: (ids) => (api ? ids.reduce((n, id) => n + (meta(id) && !ALWAYS.test(id) ? meta(id).d + 2 * EDGE : 0), 0) : 0),
+    // Seconds of speech left for prepare() beside what always stays.
+    room() {
+      let always = 0;
+      for (const [id, c] of held) if (ALWAYS.test(id)) always += c.len;
+      return seconds - always;
+    },
     // Decodes these in the background and holds them until the next set.
     prepare(ids) {
       if (!api) return;
@@ -316,13 +358,13 @@ export function createVoiceCache({ seconds = 60, open = openSprite } = {}) {
     },
     // For offline renders: until nothing is decoding.
     async idle() {
-      while (coming.size || queue.length || busy) {
-        await Promise.all([...coming.values()]);
+      while (coming.size || fed.size || (queue.length && !feeding) || busy) {
+        await Promise.all([...coming.values(), ...fed]);
         await null;
       }
     },
     get busy() {
-      return coming.size > 0 || queue.length > 0 || busy > 0;
+      return coming.size > 0 || fed.size > 0 || (queue.length > 0 && !feeding) || busy > 0;
     },
     // Megabytes held: decoded clips and the compressed sprites.
     memory() {
