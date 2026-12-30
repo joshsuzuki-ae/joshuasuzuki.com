@@ -2,7 +2,7 @@
 import { h, key, button, setLabel, tabs, frame, scroller, scrollKeys, over } from "./kit.js";
 import { settingGroups, settingValue, setSetting, onSettingChange, onSettingsListed, controlsFor, extraCredits } from "./settings.js";
 import { cue, GFX_HINT, GFX_ABOUT } from "./bridge.js";
-import { along, focusOn, focusables } from "./nav.js";
+import { along, focusOn, focusables, touchSlide } from "./nav.js";
 import { creditRow } from "./model.js";
 
 let lastGroup = null;
@@ -64,11 +64,13 @@ function settingRow(def, ctx, told) {
   } else if (def.type === "range") {
     const out = h("output", { class: "qm-range-out", "aria-hidden": "true" });
     const input = h("input", { class: "qm-range", type: "range", min: def.min, max: def.max, step: def.step, ...aria });
-    input.addEventListener("input", () => {
-      setSetting(def.id, Number(input.value));
-      cue("adjust");
+    const slide = (v) => {
+      const was = settingValue(def.id);
+      if (setSetting(def.id, v) !== was) cue("adjust");
       api.sync();
-    });
+    };
+    const native = touchSlide(input, def, slide);
+    input.addEventListener("input", () => (native() ? slide(Number(input.value)) : api.sync()));
     api.stop = input;
     api.sync = () => {
       const v = settingValue(def.id);

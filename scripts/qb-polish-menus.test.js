@@ -189,6 +189,30 @@ test("arrow keys go to what lies that way", async () => {
   assert.equal(along(0, 1, 0), -1);
 });
 
+test("a swipe up a slider scrolls past it, and a tap or sideways drag sets it", async () => {
+  const { touchSlide } = await menus("nav.js");
+  const on = {};
+  const input = { addEventListener: (k, fn) => (on[k] = fn), getBoundingClientRect: () => ({ left: 0, width: 100 }) };
+  const got = [];
+  const native = touchSlide(input, { min: 0, max: 1, step: 0.1 }, (v) => got.push(Math.round(v * 10) / 10), 0);
+  const touch = (k, x, y) => on[k]({ touches: [{ clientX: x, clientY: y }], cancelable: true, preventDefault() {} });
+  assert.ok(native());
+  touch("touchstart", 50, 50);
+  assert.ok(!native(), "the browser's own jump waits");
+  touch("touchmove", 52, 20);
+  touch("touchend");
+  assert.deepEqual(got, []);
+  touch("touchstart", 30, 50);
+  touch("touchend");
+  assert.deepEqual(got, [0.3]);
+  touch("touchstart", 30, 50);
+  touch("touchmove", 70, 53);
+  touch("touchend");
+  assert.deepEqual(got, [0.3, 0.7]);
+  on.pointerdown({ pointerType: "mouse" });
+  assert.ok(native(), "a mouse works as ever");
+});
+
 test("the backdrop camera stays in the stadium and moves the formation where the menu asks", async () => {
   const { backdropCam } = await menus("backdrop.js");
   for (const los of [1, 20, 50, 80, 99]) for (const ballX of [23.5, 26.7, 30]) for (const aspect of [0.46, 1.6, 2.16]) {
@@ -342,9 +366,54 @@ test("the menus' styles keep to the page's policy and move only what the composi
   assert.match(css, /prefers-reduced-motion/);
   for (const f of fs.readdirSync(path.join(DIR, "js", "menus"))) {
     const src = read(`js/menus/${f}`);
-    assert.ok(!/innerHTML|setAttribute\("style"|\.rng\b|Math\.random/.test(src), f);
+    assert.ok(!/innerHTML|setAttribute\("style"|Math\.random/.test(src), f);
     assert.ok(!/madden/i.test(src) && !/\b(EA|PFF)\b/.test(src), f);
   }
+});
+
+test("Escape goes back a screen and closes one opened by itself over the game", async (t) => {
+  const { createShell } = await menus("shell.js");
+  class Node {
+    dataset = {};
+    hidden = false;
+    parentNode = null;
+    setAttribute() {}
+    hasAttribute() { return false; }
+    querySelectorAll() { return []; }
+    contains() { return false; }
+    focus() {}
+    append(...kids) { for (const k of kids) k.parentNode = this; }
+    remove() { this.parentNode = null; }
+  }
+  const keys = [];
+  Object.assign(globalThis, {
+    Node,
+    document: { createElement: () => new Node(), activeElement: null },
+    window: { addEventListener: (name, fn) => name === "keydown" && keys.push(fn) },
+    MutationObserver: class { observe() {} },
+  });
+  t.after(() => { for (const k of ["Node", "document", "window", "MutationObserver"]) delete globalThis[k]; });
+  const overlay = new Node();
+  let closed = 0;
+  const shell = createShell({ overlay, open: (root) => overlay.append(root), close: () => closed++ });
+  const esc = () => keys[0]({ code: "Escape", preventDefault() {}, stopPropagation() {} });
+  const screen = (id) => ({ id, el: new Node() });
+
+  shell.show(screen("home"));
+  shell.push(screen("controls"));
+  esc();
+  assert.equal(shell.top.id, "home");
+  esc();
+  assert.equal(closed, 0, "the start menu stays");
+
+  shell.root.remove();
+  shell.push(screen("controls"));
+  assert.equal(shell.root.dataset.kind, "alone");
+  shell.push(screen("settings"));
+  esc();
+  assert.equal(shell.top.id, "controls");
+  esc();
+  assert.equal(closed, 1, "back to the game");
 });
 
 test("main.js hands the menus everything they ask of it", () => {

@@ -127,3 +127,41 @@ export function trapTab(root, ev) {
     focusOn(all[ev.shiftKey ? all.length - 1 : 0]);
   }
 }
+
+// A finger on a slider in a scrolling list. A swipe up or down scrolls and
+// leaves the value alone; a tap or a sideways drag sets it. `apply(value)`
+// takes the new value. Returns whether a native input event may pass.
+export function touchSlide(input, { min, max, step }, apply, thumb = 18) {
+  let g = null;
+  let quiet = 0;
+  const at = (x) => {
+    const r = input.getBoundingClientRect();
+    const share = Math.max(0, Math.min(1, (x - r.left - thumb / 2) / Math.max(1, r.width - thumb)));
+    return Math.min(max, min + Math.round((share * (max - min)) / step) * step);
+  };
+  input.addEventListener("touchstart", (ev) => {
+    const t = ev.touches[0];
+    g = ev.touches.length === 1 ? { x: t.clientX, y: t.clientY, way: "" } : { way: "scroll" };
+  }, { passive: true });
+  input.addEventListener("touchmove", (ev) => {
+    if (!g || g.way === "scroll") return;
+    const t = ev.touches[0];
+    const dx = Math.abs(t.clientX - g.x);
+    const dy = Math.abs(t.clientY - g.y);
+    if (!g.way && Math.max(dx, dy) >= 8) g.way = dx > dy ? "slide" : "scroll";
+    if (g.way !== "slide") return;
+    if (ev.cancelable) ev.preventDefault();
+    apply(at(t.clientX));
+  }, { passive: false });
+  const end = (tap) => {
+    if (!g) return;
+    if (tap && !g.way) apply(at(g.x));
+    g = null;
+    // (The browser may still send what it made of the same touch.)
+    quiet = performance.now() + 400;
+  };
+  input.addEventListener("touchend", () => end(true), { passive: true });
+  input.addEventListener("touchcancel", () => end(false), { passive: true });
+  input.addEventListener("pointerdown", (ev) => ev.pointerType !== "touch" && (quiet = 0));
+  return () => !g && performance.now() >= quiet;
+}

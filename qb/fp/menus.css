@@ -705,7 +705,6 @@
   .qm-hero { min-height: min(400px, 47vh); padding: 12px; row-gap: 40px; }
   .qm-home { scrollbar-width: none; }
   .qm-window { --fx: 0.5; box-shadow: 0 0 0 1px var(--ds-border-strong), 0 0 0 200vmax var(--ds-bg); }
-  .qm-window-shade { background: linear-gradient(180deg, rgba(6, 7, 10, 0.55), transparent 20%, transparent 40%, rgba(6, 7, 10, 0.86) 60%, rgba(6, 7, 10, 0.97)); }
   .qm-standin .qm-diagram { left: 8%; top: 12%; width: 84%; height: 40%; }
   .qm-corners { display: none; }
   .qm-hero-top { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -885,7 +884,6 @@
   .qm .qm-tile.qm-past { display: none; }
   .qm-hero { min-height: 0; padding: 12px; gap: 0; }
   .qm-window { --fx: 0.55; box-shadow: 0 0 0 1px var(--ds-border-strong), 0 0 0 200vmax rgba(8, 9, 12, 0.95); }
-  .qm-window-shade { background: linear-gradient(180deg, rgba(6, 7, 10, 0.55), transparent 22%, transparent 36%, rgba(6, 7, 10, 0.9) 66%, rgba(6, 7, 10, 0.97)); }
   .qm-standin .qm-diagram { left: 15%; top: 14%; width: 70%; height: 48%; }
   .qm-corners, .qm-sky-note { display: none; }
   .qm-hero-top { flex-direction: row; }
@@ -898,6 +896,7 @@
   .qm-hero-foot { display: flex; flex-wrap: wrap-reverse; align-items: center; justify-content: space-between; gap: 8px; }
   .qm-hero-foot .qm-acts { order: -1; flex-wrap: wrap; }
   .qm-hero-foot .qm-pips { flex: none; gap: 5px; }
+  .qm-hero-foot .qm-pips i { flex: none; width: 34px; }
   .qm .qm-hero-foot .qm-btn { flex: none; }
   .qm .qm-tile, .qm .qm-sits { display: flex; gap: 6px; }
   .qm-tile-title { font-size: 22px; }
@@ -1036,4 +1035,11 @@
 @media (prefers-reduced-motion: reduce) {
   .qm *, .qm *::before, .qm *::after, .qm { animation: none !important; transition: none !important; }
   .qm-load-bar:not([data-known]) i { width: 100%; opacity: 0.5; }
+}
+
+/* On phones the shade under the hero's words follows their height. */
+@media (max-width: 700px), (max-width: 900px) and (orientation: portrait), (max-height: 520px) {
+  .qm-window-shade { background: linear-gradient(180deg, rgba(6, 7, 10, 0.55), transparent 22%); }
+  .qm-hero-copy { position: relative; isolation: isolate; }
+  .qm-hero-copy::before { content: ""; position: absolute; z-index: -1; inset: -44px -12px -12px; border-radius: 0 0 var(--ds-radius-lg) var(--ds-radius-lg); background: linear-gradient(180deg, transparent, rgba(6, 7, 10, 0.8) 44px, rgba(6, 7, 10, 0.92) 100px, rgba(6, 7, 10, 0.97)); pointer-events: none; }
 }

@@ -2,7 +2,8 @@
 //
 // A screen is { id, el, first(), back(), go(), keys(ev, code), tab(d),
 // shown(again), gone(), left() }. Only `id` and `el` are needed. `back` is
-// what Escape does; without it Escape goes to the screen under this one.
+// what Escape does; without it Escape goes to the screen under this one, or
+// closes a screen that was opened by itself.
 import { h } from "../../../js/ui/dom.js";
 import { DIRS, move, focusOn, focusables, trapTab } from "./nav.js";
 import { cue } from "./bridge.js";
@@ -158,7 +159,7 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
       }
       const s = top();
       if (s.back) return s.back();
-      if (stack.length > 1) {
+      if (stack.length > 1 || root.dataset.kind === "alone") {
         cue("back");
         shell.pop();
       }
