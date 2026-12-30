@@ -49,7 +49,7 @@ import { installControls, loadControlStyles } from "./controls/api.js";
 import { createGuide } from "./controls/guide.js";
 import { createInput, OVER_UI } from "./controls/input.js";
 import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
-import { createStick, clearOfStick } from "./controls/stick.js";
+import { createStick } from "./controls/stick.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { legacyBindings } from "./controls/bindings.js";

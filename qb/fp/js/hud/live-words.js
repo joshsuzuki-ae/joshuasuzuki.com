@@ -57,7 +57,7 @@ const RULES = [
   [/^Clock expired/, (m, t) => T("bad", "clock", "", bare(t))],
   [/^(No timeouts|Cannot |Already called|Trailing —|Out of field goal range|Punt is only|Inside opponent)|unavailable right now/, (m, t) => T("warn", "alert", "", bare(t))],
   [/^Already sliding (Lion|Ram)/, (m) => T("warn", m[1] === "Lion" ? "left" : "right", "", `Already sliding ${m[1]}`)],
-  [/^(Already killed|The radio is off|One audible|No back or tight end|Too late to|No handoff|No receiver|No checkdown)|isn't running a route/, (m, t) => T("warn", "alert", "", bare(t))],
+  [/^(Already killed|The radio is off|One audible|No back or tight end|Too late to|No handoff|You kept the ball|No receiver|No checkdown)|isn't running a route/, (m, t) => T("warn", "alert", "", bare(t))],
   [/^(Mouse to look|Drag to look|Turn sideways|Press (1|Tab)|Look at a receiver)/, (m, t) => T("hint", "info", "", t)],
 ];
 

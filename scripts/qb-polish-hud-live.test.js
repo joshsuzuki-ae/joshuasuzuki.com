@@ -172,7 +172,7 @@ test("fixed lines from the game and from Situations", async () => {
     "Trailing — kneel is only available when tied or ahead.", "Out of field goal range (max 60 yd).", "Punt is only available on 4th down.",
     "Inside opponent 25 — punt unavailable.", "Kneel unavailable right now.",
     "Already killed to the second play.", "The radio is off: no kill call now.", "One audible a snap.", "Already sliding Lion ◀.",
-    "No back or tight end to keep in.", "Too late to hand off.", "No handoff on this play.", "No receiver 5 on this play.",
+    "No back or tight end to keep in.", "Too late to hand off.", "You kept the ball.", "No handoff on this play.", "No receiver 5 on this play.",
     "No checkdown on this play.", "Y isn't running a route.",
   ];
   for (const l of lines) assert.notEqual(checkToast(m, l).icon, "info", l);
