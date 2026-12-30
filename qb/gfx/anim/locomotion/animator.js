@@ -6,6 +6,7 @@ import { sample } from "./library.js";
 import { createInertia, transition, applyInertia, createPost, postProcess, copyPose } from "./post.js";
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
+import { createEffort, resetEffort, stepEffort } from "./effort.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
@@ -34,7 +35,7 @@ export function createAnimator(lib, opts = {}) {
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
     plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, diceSeq: opt.seed * 2654435761 >>> 0,
-    steer: createSteer(), prior: makePose(), dx: 0, dy: 0,
+    steer: createSteer(), effort: createEffort(opt.seed), prior: makePose(), dx: 0, dy: 0,
     pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, surge: 0, raw0: 0, burst: false, switches: 0,
   };
   const sel = createBlend(a);
@@ -77,7 +78,7 @@ function update(a, inp, dt) {
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
   const S = inp.steer && inp.steer.on && !(a.flags & 24) ? inp.steer : null;
   if (!a.started) {
-    resetSteer(a.steer);
+    resetSteer(a.steer); resetEffort(a.effort);
     a.x = inp.x; a.y = inp.y; a.vx = a.pvx = vxIn; a.vy = a.pvy = vyIn; a.ax = a.ay = 0; a.turnRate = a.goalRate = 0;
     a.face.x = a.faceGoal = inp.face; a.face.v = 0; a.plantT = 9;
     a.inertia = createInertia(); a.body = createPost(a.lib.rig); a.sel.reset(); a.layerW.fill(0);
@@ -136,7 +137,15 @@ function update(a, inp, dt) {
   c.sink += inp.sink || 0; c.stride = 1; c.warp = 0; c.lean = 1; c.keepChest = 0.8; c.dirX = 0; c.dirZ = 1;
 
   a.jump = 0; a.dt = dt; a.match = inp.match || null;
+  const E = a.effort;
+  stepEffort(a, S, dt);
   a.sel.update(dt);
+  if (E.live) {
+    // Effort takes the place of the plain plant; a turn clip keeps its crouch.
+    const mode = a.sel.st.mode, base = mode === "turn" ? 0 : inp.sink || 0, kept = mode === "turn" ? 1 : 1 - E.w.x;
+    c.sink = base + Math.max(c.sink - base, 0) * kept + E.sink;
+    c.splay = c.splay * (1 - E.w.x) + E.splay;
+  }
 
   let src = a.raw;
   if (a.opt.inertia) { if (a.jump) { copyPose(a.prior, a.before); transition(a.inertia, a.raw, a.before, dt, a.jump); } src = applyInertia(a.inertia, a.raw, dt); }

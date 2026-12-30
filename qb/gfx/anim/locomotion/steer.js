@@ -15,7 +15,18 @@ const H = Math.PI / 2, TAU = 2 * Math.PI, WAYS = [0, H, -H, Math.PI];
 //   open    side (+1 left, -1 right) he would rather open to, or 0
 //   hold    keep the heading he has (after the whistle)
 //   press   0..1: how urgently he goes, which opens his hips sooner
-export const createSteerInput = () => ({ on: false, watch: 0, cover: true, give: 0, open: 0, hold: false, press: 0 });
+//   close   handed over, follow inp.face as closely as unsteered locomotion
+// and for effort.js:
+//   effort  0..1: how much effort and style to lay over the gait
+//   arms    0..1: how free his upper body is for it
+//   carry   he has the ball
+//   threat  0..1: a tackler is near
+//   style   seed of his own way of running; heavy 0..1 for his build;
+//           slot, his place among teammates, keeps theirs apart
+//   far     a break further off than inp.route tells (route.js)
+//   lead    radians a receiver turns ahead of inp.face into a break
+export const createSteerInput = () => ({ on: false, watch: 0, cover: true, give: 0, open: 0, hold: false, press: 0, close: false,
+  effort: 0, arms: 1, carry: false, threat: 0, style: 0, heavy: 0, slot: -1, far: null, lead: 0 });
 
 export function createSteer() {
   return { way: -1, age: 0, want: -1, wantT: 0, flip: 0, flipT: 9, side: 0, goal: 0, live: false, given: false, dir: 0, own: true, adrift: 0, calm: 0, low: 0, bias: 0, watchV: 0, watch: 0 };
@@ -114,6 +125,7 @@ export function steer(a, I, face, dt, fresh) {
       if ((S.calm > 0.15 && Math.abs(wrap(face - prev)) < 0.6) || S.calm > 0.6) { S.own = true; S.flip = 0; a.goalRate = 0; }
     }
     if (S.own) {
+      if (I.lead) face += I.lead;
       S.given = true; S.way = -1; S.goal = face;
       if (dt > 0 && !fresh) {
         a.goalRate += (clamp(wrap(face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
@@ -165,6 +177,17 @@ export function steer(a, I, face, dt, fresh) {
     if (I.cover && S.way === 0 && !S.flip && along < -4 && v < 3.5) S.goal += wrap(I.watch - S.goal) * (1 - smooth(1.5, 3.5, v)) * smooth(4, 9, -along) * 0.7;
   }
   let goal = S.goal;
+  if (I.close && I.give >= 1 && !fresh && dt > 0) {
+    // Wholly handed over: follow as closely as unsteered locomotion does.
+    S.flip = 0;
+    a.goalRate += (clamp(wrap(face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
+    const half = v > 3 ? 0.05 : 0.08, max = 11;
+    const err = wrap(face + a.goalRate * half * 0.9 - prev);
+    springAngle(a.face, prev + clamp(err, -1.4, 1.4), half, dt);
+    a.face.v = clamp(a.face.v, -max, max);
+    a.face.x = prev + clamp(a.face.x - prev, -max * dt, max * dt);
+    return face;
+  }
   if (I.give > 0) { goal += wrap(face - goal) * I.give; if (I.give > 0.5) S.flip = 0; }
   if (fresh) { a.face.x = a.faceGoal = goal; a.face.v = 0; return goal; }
   if (!(dt > 0)) return goal;

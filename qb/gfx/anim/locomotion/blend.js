@@ -141,8 +141,10 @@ export function createBlend(a) {
     const v = dt ? spring(sp, a.speed, 0.025, dt) : sp.x;
     // Driving acceleration pulls in a lower, harder stride.
     const top = drive.length ? drive[drive.length - 1].speed : 0;
-    const want = st.sector === 0 && top ? smooth(3, 7.5, a.along) * smooth(1.2, 2.5, v) * (1 - smooth(top - 1, top + 1, v)) * 0.85 : 0;
-    st.drive += (want - st.drive) * damp(0.1, dt);
+    let want = st.sector === 0 && top ? smooth(3, 7.5, a.along) * smooth(1.2, 2.5, v) * (1 - smooth(top - 1, top + 1, v)) * 0.85 : 0;
+    const E = a.effort;
+    if (E.live && E.drive > 0 && st.sector === 0 && top) want = Math.max(want, E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)));
+    st.drive += (want - st.drive) * (E.live && !a.started ? 1 : damp(0.1, dt));
     const lad = st.kick && kick.length ? kick : ladders[st.sector];
     // After a sudden slowdown the blend walks down the ladder over a few
     // tenths of a second, slowest between the trot and the walk.
@@ -167,6 +169,7 @@ export function createBlend(a) {
     const ratio = Math.max(v, 0.05) / (dist / dur);
     // Split any mismatch between cadence and stride length.
     st.freq = clamp(Math.pow(ratio, 0.7), 0.6, 1.35) / dur;
+    if (E.live) st.freq *= E.cadence;
     st.nominal = st.freq * dist;
     st.phase = ph01(st.phase + st.freq * dt);
   }

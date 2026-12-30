@@ -105,3 +105,67 @@ test("the loco layer drives a live snap without errors", async () => {
   assert.ok(o.men.every((m) => m.fk.gp.every(Number.isFinite)));
   assert.ok(!o.men.some((m) => m.it.p === d.state.qb && m.layer === "loco"));
 });
+
+// Runs along +x at `v`, bending left at `rate` rad/s between 1 and 1.6 s.
+function stride({ effort = 1, carry = false, style = 5, slot = -1, rate = 0, fps = 60, scale = 1, v = 7 } = {}) {
+  const a = A.createAnimator(lib, { seed: 3, scale, shots: false }), steer = S.createSteerInput();
+  Object.assign(steer, { on: true, cover: false, effort, carry, style, slot });
+  const dt = 1 / fps, out = { low: 9, bank: 0, lean: 0, swing: 0, n: 0, hist: [], pop: 0 };
+  let x = 0, y = 0, h = 0, lo = 9, hi = -9;
+  for (let i = 0; i < 2 * fps; i++) {
+    const t = i * dt;
+    if (t > 1 && t < 1.6) h += rate * dt;
+    const vx = Math.cos(h) * v, vy = Math.sin(h) * v;
+    x += vx * dt; y += vy * dt; steer.watch = h;
+    a.update({ x: x * scale, y: y * scale, vx: vx * scale, vy: vy * scale, face: h, flags: carry ? A.FLAG.BALL : 0, steer }, dt);
+    const g = a.body.fk.gp, cx = (g[24] + g[54]) / 2 - g[3], cy = (g[25] + g[55]) / 2 - g[4], cz = (g[26] + g[56]) / 2 - g[5];
+    assert.ok(g.every(Number.isFinite));
+    if (t > 1) { out.low = Math.min(out.low, g[4]); out.bank = Math.max(out.bank, Math.atan2(cx, cy)); }
+    if (t > 0.8) { out.lean += Math.atan2(cz, cy); out.n++; lo = Math.min(lo, g[32] - g[26]); hi = Math.max(hi, g[32] - g[26]); }
+    out.hist.push(a.joints(new Float32Array(57)));
+    if (i > 3) {
+      const [p, q, r] = out.hist.slice(-3);
+      for (let k = 3; k < 57; k += 3) out.pop = Math.max(out.pop, Math.hypot(r[k] - 2 * q[k] + p[k], r[k + 1] - 2 * q[k + 1] + p[k + 1], r[k + 2] - 2 * q[k + 2] + p[k + 2]) / scale);
+    }
+  }
+  out.lean /= out.n; out.swing = hi - lo;
+  return out;
+}
+
+test("a hard bend drops the hips and banks the body into it", () => {
+  const plain = stride({ effort: 0, rate: 1.8 }), hard = stride({ rate: 1.8 });
+  assert.ok(hard.low < plain.low - 0.03, `${hard.low} ${plain.low}`);
+  assert.ok(hard.bank > plain.bank + 0.05, `${hard.bank} ${plain.bank}`);
+  assert.ok(hard.pop * 91.44 < 20, `pop ${hard.pop * 91.44} cm`);
+  for (const [fps, scale] of [[20, 1], [144, 1.75]]) {
+    const o = stride({ rate: 1.8, fps, scale });
+    assert.ok(Math.abs(o.low - hard.low) < 0.06 && Math.abs(o.bank - hard.bank) < 0.12, `${fps} fps: ${o.low} ${o.bank}`);
+  }
+});
+
+test("players run in their own way and carriers run harder", () => {
+  const runs = [0, 1, 2, 3, 4].map((slot) => stride({ slot }));
+  const spread = (k) => Math.max(...runs.map((r) => r[k])) - Math.min(...runs.map((r) => r[k]));
+  assert.ok(spread("lean") > 0.03 && spread("swing") > 0.04, `${spread("lean")} ${spread("swing")}`);
+  assert.equal(stride({ slot: 1 }).lean, runs[1].lean);
+  const free = runs[1], ball = stride({ slot: 1, carry: true });
+  assert.ok(ball.lean > free.lean + 0.05 && ball.low < free.low, `${ball.lean} ${free.lean}`);
+  assert.ok(ball.swing > free.swing, `${ball.swing} ${free.swing}`);
+});
+
+test("a break on a route the coverage decides is not told early", async () => {
+  const { createBreakHint, routeBreak } = await load("gfx/anim/route.js");
+  const p = { side: "O", pos: "WR", status: "route", x: 0, y: 4, vx: 0, vy: 9, home: { x: 0, y: 0 }, routeKey: "dig",
+    route: { key: "dig", idx: 0, pts: [{ x: 0, y: 12 }, { x: -20, y: 12 }] } };
+  const s = { phase: "live", t: 1 };
+  const h = routeBreak(createBreakHint(), p, s, false, 10);
+  assert.ok(h && h.sure && h.plain && h.ahead === 8 && h.turn > 1.5 && h.stem === 12);
+  assert.equal(routeBreak(createBreakHint(), p, s), null);
+  p.route.pts[0].settleVsZone = true;
+  const sits = routeBreak(createBreakHint(), p, s, false, 10);
+  assert.ok(!sits.sure && !sits.plain);
+  p.route.pts[0].settleVsZone = false;
+  p.route.vsMan = "out";
+  assert.equal(routeBreak(createBreakHint(), p, s, false, 10), null);
+  assert.equal(routeBreak(createBreakHint(), p, s, true, 10), null);
+});

@@ -2,6 +2,7 @@
 // warping, lean and foot locking.
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
+import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forward, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
@@ -123,12 +124,20 @@ export function postProcess(body, a, src, dt, opt) {
   const sx = spring(body.sdx, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
   const sz = spring(body.sdz, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
   const stride = 1 + sx + sz, keep = spring(body.keep, a.ctl.keepChest, 0.1, dt);
+  const E = a.effort && a.effort.live ? a.effort : null;
+  if (E && !(dt > 0) && !body.feet[0].seen && opt.plant) { body.sink.x = a.ctl.sink; body.tiltX.x = E.tx; body.tiltZ.x = E.tz; }
   const sink = spring(body.sink, opt.plant ? a.ctl.sink : 0, 0.07, dt);
   const splay = spring(body.splay, opt.plant ? a.ctl.splay : 0, 0.07, dt);
   // Lean into acceleration, in rig space.
   const g = opt.lean ? a.ctl.lean : 0;
-  const tx = spring(body.tiltX, clamp(a.accX * 0.028 * g, -0.27, 0.27), 0.08, dt);
-  const tz = spring(body.tiltZ, clamp(a.accZ * 0.016 * g, -0.14, 0.14), 0.1, dt);
+  let gx = clamp(a.accX * 0.028 * g, -0.27, 0.27), gz = clamp(a.accZ * 0.016 * g, -0.14, 0.14);
+  if (E && opt.lean) {
+    // Pedaling away, he keeps his chest over his toes.
+    if (gz < 0) gz *= 1 - E.upright;
+    gx = clamp(gx + E.tx, -0.36, 0.36); gz = clamp(gz + E.tz, -0.16, 0.22);
+  }
+  const tx = spring(body.tiltX, gx, 0.08, dt);
+  const tz = spring(body.tiltZ, gz, 0.1, dt);
 
   const c = Math.cos(warp), s_ = Math.sin(warp);
   // Stride warp along travel in the clip's own frame, then turn.
@@ -162,6 +171,7 @@ export function postProcess(body, a, src, dt, opt) {
     rotateGlobal(P, fk, 3, R); chainFrom(rig, P, fk, 3);
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
+  if (E) shapeUpper(E, rig, P);
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {
