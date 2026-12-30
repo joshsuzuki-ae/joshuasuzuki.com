@@ -489,7 +489,7 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
         pts = [{ x: o.x, y: o.y }, { x: o.x + lean, y: o.y - len }];
       } else if (sk.legal) {
         const boxes = mini ? [] : [lineBox, qb, ...nodes.filter((q) => q !== n)];
-        pts = behindLine([{ x: o.x, y: o.y }, ...pts.slice(1)], { los: losY, air: mini ? 3 : M.badge + 3, run: mini ? 10 : n.hw + 24 * u, dip: sk.legal === "bubble" ? (mini ? 2 : 9 * u) : 0, left: edge + 6, right: W - edge - 6, bottom: H - edge - (mini ? 2 : M.badge), boxes, room: mini || !sk.badge ? 0 : M.badge + 6 * u, own: n.hw });
+        pts = behindLine([{ x: o.x, y: o.y }, ...pts.slice(1)], { los: losY, air: mini ? 3 : M.badge + 3, run: mini ? 10 : n.hw + 24 * u, dip: sk.legal === "bubble" ? (mini ? 2 : 9 * u) : 0, left: edge + 6, right: W - edge - 6, bottom: H - edge - (mini ? 2 : M.badge), boxes, room: mini || !sk.badge ? 0 : M.badge + 6 * u, keep: M.badge + gap, own: n.hw });
       } else {
         pts = follow(pts, ox, oy, reach).map((p) => ({ x: clamp(p.x, edge + 3, W - edge - 3), y: clamp(p.y, edge + 3, H - edge - 3) }));
         pts = tidy(pts, 1.5);

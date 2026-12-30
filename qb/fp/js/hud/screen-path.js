@@ -15,10 +15,11 @@ const clamp = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : Math.max(lo, Math.min(hi
 // from the man's marker. `boxes`: [{ x, y, hw, hh }] the other markers.
 // `air`: how far behind `los` the path ends; `run`: the least it travels
 // outward; `dip`: how far a bubble drops back; `room`: the space its number
-// takes past the end; `own`: the half-width of his own marker.
+// takes past the end; `keep`: how far that number stays from a marker;
+// `own`: the half-width of his own marker.
 // The path keeps its direction and its depth, and moves only to stay behind
 // the line and clear of the markers.
-export function behindLine(pts, { los, air, run, dip = 0, left, right, bottom, boxes = [], room = 0, own = 0 }) {
+export function behindLine(pts, { los, air, run, dip = 0, left, right, bottom, boxes = [], room = 0, keep = air, own = 0 }) {
   if (pts.length < 2) return pts;
   const o = pts[0];
   const end = pts[pts.length - 1];
@@ -27,18 +28,23 @@ export function behindLine(pts, { los, air, run, dip = 0, left, right, bottom, b
   const far = Math.max(Math.abs(end.x - o.x), run);
   const pad = air * 0.5;
   const near = (b, x, y, k) => Math.abs(x - b.x) < b.hw + k && Math.abs(y - b.y) < b.hh + k;
-  const blocked = (x, y) => boxes.some((b) => near(b, x, y, pad) || (room && near(b, x + dir * room, y, air)));
+  const blocked = (x, y) => boxes.some((b) => near(b, x, y, pad) || (room && near(b, x + dir * room, y, keep)));
   const edge = (d) => clamp(o.x + dir * d, left + (dir < 0 ? room : 0), right - (dir > 0 ? room : 0));
   // The end: as near its own spot as leaves it and its number clear.
   const want = clamp(end.y, top, bottom);
   let best = { x: edge(far), y: want, cost: Infinity };
-  for (let d = run; d <= Math.max(far, run) + run; d += Math.max(2, run / 8)) {
-    for (let y = top; y <= bottom + 0.01; y += Math.max(1, air / 3)) {
-      const x = edge(d);
-      const cost = Math.abs(d - far) * (d < far ? 1.5 : 0.7) + Math.abs(y - want) * 1.6 + (blocked(x, y) ? 1000 : 0);
-      if (cost < best.cost) best = { x, y, cost };
+  const seek = (from, to) => {
+    for (let d = from; d <= to; d += Math.max(2, run / 8)) {
+      for (let y = top; y <= bottom + 0.01; y += Math.max(1, air / 3)) {
+        const x = edge(d);
+        const cost = Math.abs(d - far) * (d < far ? 1.5 : 0.7) + Math.abs(y - want) * 1.6 + (blocked(x, y) ? 1000 : 0);
+        if (cost < best.cost) best = { x, y, cost };
+      }
     }
-  }
+  };
+  seek(run, far + run);
+  // Hemmed in, it takes a shorter run over a covered number.
+  if (best.cost >= 1000 && own) seek(own + (run - own) * 0.5, run);
   const x1 = best.x;
   let y1 = best.y;
   const span = x1 - o.x;

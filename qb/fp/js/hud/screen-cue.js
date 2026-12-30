@@ -13,6 +13,7 @@ export function createScreenCue(placer, { stage, app, calm, choice }) {
   let label = null;
   let words = null;
   let shown = "";
+  let ydSeen = "";
 
   const up = () => !!el && !el.hidden;
 
@@ -23,13 +24,29 @@ export function createScreenCue(placer, { stage, app, calm, choice }) {
     stage.append(el);
   }
 
+  // The yardage readout slides in as the flag falls, so it is measured at
+  // rest, and the cue moves when the readout grows.
+  const ydEl = () => stage.querySelector("[data-yardage]");
+  function ydSize(y) {
+    return y && !y.hidden ? `${y.offsetWidth}x${y.offsetHeight}` : "";
+  }
+  function atRest(o) {
+    const y = ydEl();
+    if (!y || y.offsetParent !== stage) return o;
+    const z = scale();
+    const left = y.offsetLeft * z;
+    const top = y.offsetTop * z;
+    return { ...o, left, top, right: left + y.offsetWidth * z, bottom: top + y.offsetHeight * z };
+  }
+
   function place() {
     if (!up()) return;
     layout.measure();
     const z = scale();
     const m = edge();
     const gap = 8 * z;
-    const obs = fixed((n) => n === "screen");
+    ydSeen = ydSize(ydEl());
+    const obs = fixed((n) => n === "screen").map((o) => (o.name === "yardage" ? atRest(o) : o));
     for (const n of ["radio", "banner"]) if (placed.has(n)) obs.push(placed.get(n));
     const { w, h: hh } = size(el, layout.w - 2 * m);
     const top = topOf(obs) + gap;
@@ -58,7 +75,7 @@ export function createScreenCue(placer, { stage, app, calm, choice }) {
       return false;
     }
     const key = `${c.id}|${c.text}`;
-    if (key === shown) return false;
+    if (key === shown) return ydSize(ydEl()) !== ydSeen;
     if (!el) build();
     const fresh = el.hidden || el.dataset.cue !== c.id;
     shown = key;

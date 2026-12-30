@@ -477,6 +477,7 @@ test("the play card draws every screen behind the line", () => {
           });
           const badge = L.badges.find((b) => b.sk.legal);
           if (size.h > 120) assert.ok(badge.y > L.losY, `${where}: number behind the line`);
+          if (size.w >= 298) assert.ok(Math.abs(badge.y - badge.end.y) < 1 && Math.sign(badge.x - badge.end.x) === Math.sign(badge.end.x - node.route[0].x), `${where}: number past the arrow at ${size.w}x${size.h}`);
         }
         const mini = layoutCardMarkers(d, { w: 80, h: 40, mini: true });
         assert.ok(mini.nodes.find((x) => x.sk.legal).route.every((q) => q.y > mini.losY));
