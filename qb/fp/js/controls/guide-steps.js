@@ -11,7 +11,7 @@
 // to read a cue and find a receiver, so any timed cue would lead some of
 // them into a bad throw. The line is there from the snap and doesn't change.
 
-import { wayOf, freeFits, quickFake, cueWindow } from "./guide-free.js";
+import { wayOf, freeFits, cueWindow } from "./guide-free.js";
 
 export const GUIDE_STORE = "qb-fp:guide:v1";
 export const LESSONS = Object.freeze(["call", "look", "snap", "throw", "grade", "lob", "move"]);
@@ -170,7 +170,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       if (l === "move") {
         if (!moveFits(o)) continue;
         // A quick throw leaves no room for a step: wait one snap for a longer one.
-        if ((play.setTime < TUNING.moveFrom || (quickFake(play) && wayOf(o))) && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
+        if (play.setTime < TUNING.moveFrom && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
       }
       return l;
     }

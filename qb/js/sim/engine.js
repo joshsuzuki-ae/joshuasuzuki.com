@@ -5298,7 +5298,7 @@ function defenderStep(state, d, dt) {
       steer(d, b.target.x, b.target.y, dt, { speedFrac: 0.6 });
       return;
     }
-    if (state.free && freeRush(state, d, dt, FREE_KIT)) return;
+    if (state.free && freeRush(state, d, dt)) return;
     rushStep(state, d, dt);
     return;
   }
@@ -5358,7 +5358,7 @@ function defenderStep(state, d, dt) {
   if (state.los >= 80 && d.vy > 0) d.vy = Math.min(d.vy, Math.sqrt(2 * d.attrs.decel * Math.max(0, END_LINE_OPP - 0.6 - d.y)));
 }
 
-const FREE_KIT = { pursue, tackleAttempt, log, coverageStep };
+const FREE_KIT = { log, coverageStep };
 
 // Take a pursuit angle: run to where the carrier will be, not where he is.
 function pursue(state, d, carrier, dt) {

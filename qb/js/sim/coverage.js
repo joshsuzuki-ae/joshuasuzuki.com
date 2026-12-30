@@ -5,6 +5,8 @@ import { hypot, atan2, sin, cos } from "./math.js";
 
 const EDGE_PAD = 0.6;
 const EDGE_FLOOR = 0.35;
+const EDGE_BACK = 3; // yd/s a defender found outside the floor walks back in, once the QB is steered
+let guarded = false; // whether the snap being stepped has state.free; set on entry below
 
 // Keep every coverage defender in bounds without altering normal sideline play.
 function steer(d, tx, ty, dt, opts) {
@@ -21,6 +23,12 @@ function steer(d, tx, ty, dt, opts) {
   }
   rawSteer(d, x, ty, dt, opts);
   const nextX = d.x + d.vx * dt;
+  if (guarded && (d.x < EDGE_FLOOR || d.x > FIELD_W - EDGE_FLOOR)) {
+    // Already outside: closing that gap in one step would launch him.
+    if (d.x < EDGE_FLOOR) d.vx = Math.max(d.vx, Math.min(EDGE_BACK, (EDGE_FLOOR - d.x) / dt));
+    else d.vx = Math.min(d.vx, Math.max(-EDGE_BACK, (FIELD_W - EDGE_FLOOR - d.x) / dt));
+    return;
+  }
   if (nextX < EDGE_FLOOR && d.vx < 0) d.vx = Math.max(0, (EDGE_FLOOR - d.x) / dt);
   else if (nextX > FIELD_W - EDGE_FLOOR && d.vx > 0) d.vx = Math.min(0, (FIELD_W - EDGE_FLOOR - d.x) / dt);
 }
@@ -1284,6 +1292,7 @@ function quarterInsideRead(state, d, z) {
 
 // After the throw: break on the ball once the defender has read it.
 export function reactToBall(state, d, dt) {
+  guarded = !!state.free;
   const ball = state.ball;
   const tSince = state.t - ball.releaseT;
   const react = d.faceTarget ? d.ai.ballReact : d.ai.ballReact + 0.18;
@@ -1314,6 +1323,7 @@ export function reactToBall(state, d, dt) {
 }
 
 export function coverageStep(state, d, dt) {
+  guarded = !!state.free;
   const a = d.ai.assign;
   if (state.ball.state === "air") {
     if (reactToBall(state, d, dt)) return;

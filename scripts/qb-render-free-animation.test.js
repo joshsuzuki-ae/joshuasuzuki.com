@@ -331,6 +331,32 @@ for (const [name, build] of RENDERERS) {
     assert.ok(Math.max(...F.map((f) => flat(f.root, f.at))) < 0.05);
   });
 
+  test(`${name}: a brief breakout that takes the drop up again`, () => {
+    const spec = { moves: [[0.35, 0.3, 1], [0.55, 0, 0]], throwAt: 2.4, calm: true };
+    let first = null, back = null;
+    const F = live(build(), snap(spec), 1.9, { each(D, s) {
+      if (s.free && first === null && s.free.broke !== null) first = s.free.broke;
+      if (first !== null && back === null && s.free.broke === null) back = s.t;
+    } });
+    assert.ok(first !== null && back !== null, "he broke out and took the drop up again");
+    const P = snap(spec).finish();
+    assert.ok(P.s.free.broke > back + 0.2, "and left it for good later");
+    const check = (G, what) => {
+      assert.ok(G.filter((f) => f.t < first - 0.02).every((f) => !f.free), `${what}: in his drop before`);
+      const on = G.filter((f) => f.t > first + 0.05);
+      assert.ok(on.every((f) => f.free && !f.dropping), `${what}: on his own feet from the first breakout`);
+      assert.ok(Math.max(...on.map((f) => flat(f.root, f.at))) < 0.05, `${what}: drawn where he is`);
+      assert.ok(Math.max(...on.map((f) => flat(f.hip, f.at))) < 0.25, `${what}: hips over that spot`);
+      // Over the ground, since the engine may reverse him in a single tick.
+      let worst = 0;
+      for (let i = 2; i < on.length; i++) for (const j of [0, 1]) worst = Math.max(worst, Math.hypot(...[0, 1, 2].map((k) => on[i].feet[j][k] - 2 * on[i - 1].feet[j][k] + on[i - 2].feet[j][k])));
+      assert.ok(worst < 0.25, `${what}: pop ${worst}`);
+    };
+    check(F, "live");
+    check(taped(build(), P, 0.1, 1.9), "tape");
+    assert.ok(taped(build(), P, back + 0.1, back + 0.3).every((f) => f.free), "a tape cut into while he catches up");
+  });
+
   test(`${name}: a throw across the body on a tape nobody watched`, () => {
     const P = snap(ACROSS).finish(), ti = P.s.throwInfo;
     const F = taped(build(), P, 0.1, ti.t + 0.5);
@@ -349,6 +375,20 @@ for (const [name, build] of RENDERERS) {
     assert.ok(off(F[F.length - 1].hipYaw, F[F.length - 1].way) < 0.7, "runs as a runner past it");
   });
 }
+
+test("the field minds only the breakout he keeps to", () => {
+  const { scrambling, freeSince, freeLeft, freeRegains, freeNotice } = M.free;
+  const s = { t: 1.2, phase: "live", ball: { state: "held" }, ballX: 20, qb: { x: 20, y: 0, vx: 0, vy: -7 }, free: { since: 0.4, firstBroke: 0.4, broke: null } };
+  assert.equal(freeSince(s.free), 0.4);
+  assert.equal(freeLeft(s.free), Infinity);
+  assert.ok(scrambling(s) && freeRegains(s));
+  assert.equal(freeNotice(s), 0);
+  s.free.broke = 1.5;
+  assert.ok(scrambling(s) && freeRegains(s), "a tape keeps the first breakout");
+  assert.equal(freeNotice(s), 0);
+  assert.equal(scrambling({ ...s, t: 0.3 }), false);
+  assert.ok(!freeRegains({ ...s, t: 2.2 }) && freeNotice({ ...s, t: 2.2 }) > 0.5);
+});
 
 test("defenders and receivers watch a scrambling quarterback", () => {
   const { freeWatch, freeNotice } = M.free;

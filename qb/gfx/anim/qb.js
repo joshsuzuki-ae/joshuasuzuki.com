@@ -475,8 +475,8 @@ function think(C, m, F, dt, ahead) {
     hipG = C.hip.x + clamp(hipG - C.hip.x, -2, 2); chestG = C.hip.x + clamp(cg - C.hip.x, -1, 1);
   }
   if ((!th || th.done) && Z) {
-    hip = still ? turned(C.hip, hipG) : follow(C.hip, hipG, 0.06, 10.5, dt, 140);
-    chest = still ? turned(C.chest, chestG) : follow(C.chest, chestG, 0.06, 11, dt, 140);
+    hip = still ? turned(C.hip, hipG) : follow(C.hip, hipG, 0.06 + 0.04 * Z.drop, 10.5 - 3.5 * Z.drop, dt, 140);
+    chest = still ? turned(C.chest, chestG) : follow(C.chest, chestG, 0.06 + 0.04 * Z.drop, 11 - 2.5 * Z.drop, dt, 140);
   } else if (!th || th.done) {
     hip = turned(C.hip, hipG, t < 0.5 || fk_ > 0.1 ? 0.07 : 0.1, t < 0.6 || fk_ > 0.1 ? 8 : C.ending > 0.1 ? 5.5 : 7);
     chest = turned(C.chest, chestG, t < 0.5 ? 0.07 : 0.1, 8.5);

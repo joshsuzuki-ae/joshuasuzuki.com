@@ -7,6 +7,8 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { CONCEPTS, dropFor } from "../qb/js/sim/offense.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
 import { freeReady } from "../qb/js/sim/free-scramble.js";
+import { coverageStep } from "../qb/js/sim/coverage.js";
+import { rushStep } from "../qb/js/sim/rush.js";
 import { DEFEND, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freePressure } from "../qb/js/sim/free-scramble-defense.js";
 
 // `quiet` puts the rush on the ground, so that the rest can be watched.
@@ -374,4 +376,75 @@ test("what the defense knows is plain data", () => {
   const D = s.free.def;
   assert.deepEqual(structuredClone(D), D);
   for (const v of Object.values(DEFEND)) assert.ok(Number.isFinite(v));
+});
+
+test("coverage stays inside the sideline and walks back from outside it", () => {
+  for (const side of [-1, 1]) {
+    const s = go(set({}, { quiet: true }), side, 0, 3, 1, out);
+    wait(s, 0.8);
+    const at = (x) => (side < 0 ? x : FIELD_WIDTH - x);
+    const inside = (d) => (side < 0 ? d.x : FIELD_WIDTH - d.x);
+    for (const d of cover(s)) {
+      Object.assign(men(s)[d.id], { chase: s.t, why: "hunt" });
+      Object.assign(d, { x: at(0.5), y: s.qb.y, vx: side * 8, vy: 0 });
+      assert.ok(freeCover(s, d, DT, {}));
+      assert.ok(inside({ x: d.x + d.vx * DT }) > 0.35, "held inside the floor");
+      Object.assign(d, { x: at(-0.7), vx: 0, vy: 0 });
+      coverageStep(s, d, DT);
+      assert.ok(Math.abs(d.vx) < 12, `walks back at ${d.vx}`);
+    }
+  }
+});
+
+test("a step in the drop leaves every assigned rusher to his blocker", () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) for (const x of [-1, 1]) {
+    const s = wait(snap({ seed, formation: "ucDoubles" }), 2, freeReady);
+    stop(go(s, x, 0, 0.25), 1.2);
+    assert.ok(s.free);
+    for (const r of s.rushers) if (r.rush.blockerId && !r.rush.contain) assert.notEqual(r.rush.phase, "approach", `seed ${seed} ${r.id}`);
+  }
+  // Level with his blocker and sliding past him, he is picked up.
+  const s = wait(snap({ formation: "ucDoubles" }), 2, freeReady);
+  go(s, 1, 0, 0.1);
+  const r = s.rushers.find((z) => z.rush.blockerId);
+  const b = s.byId[r.rush.blockerId];
+  Object.assign(r.rush, { phase: "approach" });
+  Object.assign(r, { x: b.x + 1.8, y: b.y });
+  rushStep(s, r, DT);
+  assert.equal(r.rush.phase, "engaged");
+  assert.ok(b.block.engaged);
+});
+
+test("ordinary ways out under pressure are eased", () => {
+  const eased = (pressed, fn) => tuned({ pressed }, () => fn(set({}, { quiet: true })));
+  const slant = (s) => go(s, 1, 1, 2, 1, (z) => (awake(z) && z.free.def.angle > 0.5) || depth(z) < 2);
+  const s = eased(99, slant);
+  const D = s.free.def;
+  assert.ok(D.escape && D.angle > 0.5);
+  const r = s.rushers[0];
+  Object.assign(r, { x: s.qb.x + 0.6, y: s.qb.y + 0.6 });
+  const first = freeMiss(s, r);
+  D.escapes = 1;
+  assert.ok(freeMiss(s, r) < first);
+  assert.equal(tuned({ angleSoon: -1, angleFrom: 99 }, () => eased(-1, slant)).free.def.angle, 0, "not early from a clean pocket");
+  const late = tuned({ angleSoon: -1 }, () => eased(-1, (z) => slant(wait(z, 5, (w) => w.t > Math.max(w.lastBeat, DEFEND.angleFrom)))));
+  assert.ok(!late.free.def.escape && late.free.def.angle > 0.5, "but after the progression");
+  const sunk = (s) => wait(go(stop(go(s, 0, -1, 2, 0, (z) => z.setPoint.y - z.qb.y > 1), 0.2), 1, 0, 2, 1, awake), 0.1);
+  assert.ok(eased(99, sunk).free.def.sink > 0.5);
+  assert.equal(eased(99, (z) => wait(go(z, 1, 0, 2, 1, awake), 0.1)).free.def.sink, 0);
+  // Fleeing deep earns none of it.
+  const deep = eased(99, (z) => go(go(z, 0, -1, 3, 1, (w) => w.setPoint.y - w.qb.y > 5), 1, 0, 0.3, 1));
+  assert.equal(deep.free.def.sink, 0);
+});
+
+test("an assisted run after a tap is read as one", () => {
+  const s = tuned({ pressed: 99 }, () => {
+    const z = stop(go(set({}, { quiet: true }), 1, 0, 0.12), 0.3);
+    assert.ok(command(z, { type: "run" }));
+    return wait(z, 1, awake);
+  });
+  assert.ok(s.free.def.aid && s.free.def.escape);
+  wait(s, 0.5);
+  assert.equal(chasing(s).length, 0, "coverage doesn't jump the early tuck");
+  assert.equal(go(set({}, { quiet: true }), 1, 0, 2, 1, awake).free.def.aid, false);
 });
