@@ -2,7 +2,7 @@
 // forward, eyes up, shoulders working with the stride, and hands brought
 // up to strike. Feet stay where locomotion planted them. Works on flat
 // arrays in rig space (+X left, +Y up, +Z forward).
-import { clamp, smooth, qmul, qinvmul, qrot, qnlerp, qaxis, qfromto, qbasisV, qexpV, qaxisV, qfromtoV, qrotV } from "../../locomotion/math.js";
+import { clamp, smooth, qmul, qinvmul, qrot, qnlerp, qaxis, qfromto, qbasisV, qexpV, qaxisV, qfromtoV, qrotV, load3 } from "../../locomotion/math.js";
 import { PARENT, forwardBone, forwardBones, solveLegAt, rotateGlobal } from "../../locomotion/rig.js";
 import { bodyOf } from "../stance/body.js";
 
@@ -69,7 +69,7 @@ function perp(a, nx, ny, nz) {
 }
 // Aims bone `i`'s rig-space turn in G so that its child lies along fY.
 function aimAt(rig, child) {
-  qrotV(w3, 0, G, 0, rig.rest, child * 3); norm(w3, 0, -1, 0);
+  qrotV(w3, 0, G, 0, load3(rig.rest, child * 3)); norm(w3, 0, -1, 0);
   qfromtoV(R2, 0, w3, fY);
   qmul(G, 0, R2, 0, G, 0);
 }
@@ -97,7 +97,7 @@ function carryArm(sk, pose, fk, i, inv) {
   const od = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1e-6;
   ox /= od; oy /= od; oz /= od;
   // The way the elbow bends now, steadied by the upper arm's hinge.
-  qrotV(u3, 0, gq, L.a * 4, L.H);
+  qrotV(u3, 0, gq, L.a * 4, load3(L.H));
   v[0] = g[b] - sx; v[1] = g[b + 1] - sy; v[2] = g[b + 2] - sz; perp(v, ox, oy, oz);
   v[0] += (oy * u3[2] - oz * u3[1]) * 0.08; v[1] += (oz * u3[0] - ox * u3[2]) * 0.08; v[2] += (ox * u3[1] - oy * u3[0]) * 0.08;
   perp(v, ox, oy, oz); norm(v, 0, 0, -1);
@@ -226,25 +226,25 @@ export function shape(sk, pose, fk, C) {
       let dxa = g[h] - g[b], dya = g[h + 1] - g[b + 1], dza = g[h + 2] - g[b + 2];
       const dl = Math.sqrt(dxa * dxa + dya * dya + dza * dza) || 1; dxa /= dl; dya /= dl; dza /= dl;
       da[0] = dxa; da[1] = dya; da[2] = dza;
-      qrotV(u3, 0, gq, L.b * 4, S.thumb); perpV(u3, da);
-      qrotV(w3, 0, hq, 0, S.fwd);
+      qrotV(u3, 0, gq, L.b * 4, load3(S.thumb)); perpV(u3, da);
+      qrotV(w3, 0, hq, 0, load3(S.fwd));
       qfromtoV(R2, 0, w3, da); qmul(R2, 0, R2, 0, hq, 0);
-      qrotV(v, 0, R2, 0, S.thumb); perpV(v, da);
+      qrotV(v, 0, R2, 0, load3(S.thumb)); perpV(v, da);
       const cr = (u3[1] * v[2] - u3[2] * v[1]) * dxa + (u3[2] * v[0] - u3[0] * v[2]) * dya + (u3[0] * v[1] - u3[1] * v[0]) * dza;
       const roll = clamp(Math.atan2(cr, u3[0] * v[0] + u3[1] * v[1] + u3[2] * v[2]), -1.6, 1.6) * 0.5 * smooth(0, 0.3, guard);
       qaxisV(R, 0, da, roll); rotateGlobal(pose, fk, L.b, R); forwardBone(rig, q, fk, L.b);
       qinvmul(q, L.c * 4, gq, L.b * 4, hq, 0);
       forwardBone(rig, q, fk, L.c);
-      qaxisV(R, 0, S.curl, 0.25);
+      qaxisV(R, 0, load3(S.curl), 0.25);
       qnlerp(q, S.fingers * 4, q, S.fingers * 4, R, 0, guard);
     }
     forwardBone(rig, q, fk, S.fingers);
-    qrotV(v, 0, q, L.a * 4, L.U);
-    qfromtoV(R, 0, L.U, v);
+    qrotV(v, 0, q, L.a * 4, load3(L.U));
+    qfromtoV(R, 0, load3(L.U), v);
     qnlerp(R, 0, ID, 0, R, 0, 0.45);
     qnlerp(q, S.pad * 4, q, S.pad * 4, R, 0, smooth(0, 0.3, w));
     forwardBone(rig, q, fk, S.pad);
   }
   forwardBone(rig, q, fk, 27);
-  if (pose.s) { qrotV(g, 81, gq, 80, pose.s); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
+  if (pose.s) { qrotV(g, 81, gq, 80, load3(pose.s)); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
 }

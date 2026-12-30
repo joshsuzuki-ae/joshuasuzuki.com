@@ -2,7 +2,7 @@
 // how the trunk leans and turns, where the head looks, and where feet and
 // hands go. Everything is in rig space (+X left, +Y up, +Z forward) and
 // works on flat arrays, so posing a player allocates nothing.
-import { clamp, wrap, qmul, qinvmul, qrot, qnlerp, qaxis, qbasisV, qaxisV, qfromtoV, qrotV } from "../../locomotion/math.js";
+import { clamp, wrap, qmul, qinvmul, qrot, qnlerp, qaxis, qbasisV, qaxisV, qfromtoV, qrotV, load3 } from "../../locomotion/math.js";
 import { NB, PARENT, forward, forwardBone, forwardBones } from "../../locomotion/rig.js";
 import { hypot2 } from "../../locomotion/hypot.js";
 
@@ -299,19 +299,19 @@ export function arm(B, out, fk, s, i) {
     qnlerp(q4, 0, q4, 0, q3, 0, grip);
     // The forearm takes part of the hand's roll.
     const b = L.b * 4;
-    qrotV(v1, 0, gq, b, S.thumb); perp3(v1, v4);
-    qrotV(v2, 0, q4, 0, S.fwd);
+    qrotV(v1, 0, gq, b, load3(S.thumb)); perp3(v1, v4);
+    qrotV(v2, 0, q4, 0, load3(S.fwd));
     qfromtoV(q2, 0, v2, v4); qmul(q2, 0, q2, 0, q4, 0);
-    qrotV(v2, 0, q2, 0, S.thumb); perp3(v2, v4);
+    qrotV(v2, 0, q2, 0, load3(S.thumb)); perp3(v2, v4);
     const cx = v1[1] * v2[2] - v1[2] * v2[1], cyy = v1[2] * v2[0] - v1[0] * v2[2], cz = v1[0] * v2[1] - v1[1] * v2[0];
     const ang = clamp(Math.atan2(cx * v4[0] + cyy * v4[1] + cz * v4[2], v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]), -1.7, 1.7) * 0.55;
     qaxisV(q2, 0, v4, ang); qmul(q2, 0, q2, 0, gq, b); setG(out, fk, L.b, q2, 0);
   }
   setG(out, fk, S.hand, q4, 0);
-  qaxisV(out.q, S.fingers * 4, S.curl, s[o + CURL]);
+  qaxisV(out.q, S.fingers * 4, load3(S.curl), s[o + CURL]);
   forwardBone(sk.rig, out.q, fk, S.fingers);
-  qrotV(v1, 0, out.q, L.a * 4, S.arm.U);
-  qfromtoV(q2, 0, S.arm.U, v1);
+  qrotV(v1, 0, out.q, L.a * 4, load3(S.arm.U));
+  qfromtoV(q2, 0, load3(S.arm.U), v1);
   qnlerp(out.q, S.pad * 4, ID, 0, q2, 0, 0.45);
   forwardBone(sk.rig, out.q, fk, S.pad);
 }
@@ -340,7 +340,7 @@ function grab(B, fk, k) {
 function bendOf(B, k, i, isArm, out) {
   const P = GP[k], o = i * 18 + (isArm ? 9 : 0), S = B.sk.sides[i], L = isArm ? S.arm : S.leg;
   v1[0] = P[o + 6] - P[o]; v1[1] = P[o + 7] - P[o + 1]; v1[2] = P[o + 8] - P[o + 2]; norm3(v1);
-  qrotV(v2, 0, GQ[k], i * 20 + (isArm ? 16 : 12), L.H);
+  qrotV(v2, 0, GQ[k], i * 20 + (isArm ? 16 : 12), load3(L.H));
   // hinge = bend x n, so bend = n x hinge.
   const bx = v1[1] * v2[2] - v1[2] * v2[1], by = v1[2] * v2[0] - v1[0] * v2[2], bz = v1[0] * v2[1] - v1[1] * v2[0];
   out[0] = P[o + 3] - P[o]; out[1] = P[o + 4] - P[o + 1]; out[2] = P[o + 5] - P[o + 2];

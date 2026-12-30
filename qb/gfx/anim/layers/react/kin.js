@@ -219,6 +219,43 @@ export function vnormV(o, f) {
   return o;
 }
 
+// Numbers handed to qyprNow(), qmixNow() and qaxisNow(): `put3()` and
+// `put1()` lay them in `kinIn`.
+export const kinIn = new Float64Array(3);
+export const put3 = (x, y, z) => { kinIn[0] = x; kinIn[1] = y; kinIn[2] = z; };
+export const put1 = (x) => { kinIn[0] = x; };
+export function qyprNow(o) {
+  const yaw = kinIn[0], pitch = kinIn[1], roll = kinIn[2];
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2), cr = Math.cos(roll / 2), sr = Math.sin(roll / 2);
+  const x = cy * sp, y = sy * cp, z = -sy * sp, w = cy * cp;
+  o[0] = x * cr + y * sr; o[1] = y * cr - x * sr; o[2] = w * sr + z * cr; o[3] = w * cr - z * sr;
+  return o;
+}
+export function qmixNow(o, a, b) {
+  const t = kinIn[0];
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const s = d < 0 ? -1 : 1;
+  d *= s;
+  let ka = 1 - t, kb = t;
+  if (d < 0.99) { const th = Math.acos(d), sn = 1 / Math.sin(th); ka = Math.sin(ka * th) / sn; kb = Math.sin(t * th) / sn; }
+  kb *= s;
+  const x = a[0] * ka + b[0] * kb, y = a[1] * ka + b[1] * kb, z = a[2] * ka + b[2] * kb, w = a[3] * ka + b[3] * kb;
+  const l = 1 / (Math.sqrt(x * x + y * y + z * z + w * w) || 1);
+  o[0] = x * l; o[1] = y * l; o[2] = z * l; o[3] = w * l;
+  return o;
+}
+export function qaxisNow(o, v) {
+  const ang = kinIn[0], s = Math.sin(ang / 2);
+  o[0] = v[0] * s; o[1] = v[1] * s; o[2] = v[2] * s; o[3] = Math.cos(ang / 2);
+  return o;
+}
+// The same for a vector or turn kept in another kind of array, so that
+// the helpers above see Float64Arrays only.
+const any3 = v3(), any4 = q4();
+export const load3 = (v) => { any3[0] = v[0]; any3[1] = v[1]; any3[2] = v[2]; return any3; };
+export const load4 = (v) => { any4[0] = v[0]; any4[1] = v[1]; any4[2] = v[2]; any4[3] = v[3]; return any4; };
+export const UP = Float64Array.of(0, 1, 0), AHEAD = Float64Array.of(0, 0, 1);
+
 const PARENT = Int8Array.from([-1, 0, 1, 2, 3, 4, 5, 4, 7, 8, 9, 10, 1, 12, 13, 14, 7, 4, 17, 18, 19, 20, 1, 22, 23, 24, 17, 20]);
 const A = q4();
 
@@ -293,7 +330,7 @@ export function limbV(sk, pose, fk, L, pole) {
   for (let k = 0; k < 3; k++) { const s0 = k === 0 ? sx : k === 1 ? sy : sz; M[k] = s0 + N[k] * x + Pl[k] * h; E[k] = s0 + N[k] * r; U[k] = M[k] - s0; V[k] = E[k] - M[k]; }
   vnorm(U); vnorm(V);
   H[0] = Pl[1] * N[2] - Pl[2] * N[1]; H[1] = Pl[2] * N[0] - Pl[0] * N[2]; H[2] = Pl[0] * N[1] - Pl[1] * N[0];
-  setG(sk, pose, fk, L.a, qmul(LQ, qframeV(LQ, U, H), L.invU));
-  setG(sk, pose, fk, L.b, qmul(LQ, qframeV(LQ, V, H), L.invL));
+  setG(sk, pose, fk, L.a, qmul(LQ, qframeV(LQ, U, H), load4(L.invU)));
+  setG(sk, pose, fk, L.b, qmul(LQ, qframeV(LQ, V, H), load4(L.invL)));
   return solved;
 }

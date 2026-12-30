@@ -1,10 +1,10 @@
 // The layers every selector shares: inertialization, orientation and stride
 // warping, lean and foot locking.
-import { clamp, smooth, damp, qmul, qmulinv, qaxis, qlog, decay, springIn, aimSpring, springNow, qexpV, qrotV } from "./math.js";
+import { clamp, smooth, damp, qmul, qmulinv, qaxis, qlog, decay, springIn, aimSpring, springNow, qexpV, qrotV, load3, decayIn, decayNow } from "./math.js";
 import { createFollow, followIn, followNow, settleNow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLegAt, rotateGlobal } from "./rig.js";
-import { hypot2, hypot3 } from "./hypot.js";
+import { hypot2, hypot3, h2, put2, hypotNow } from "./hypot.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); const p = o.p, r = a.p; p[0] = r[0]; p[1] = r[1]; p[2] = r[2]; o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
 const tq = new Float64Array(4), tr = new Float64Array(4), tv = new Float64Array(3);
@@ -56,7 +56,7 @@ export function applyInertia(I, target, dt) {
       const x = X[i], v = V[i], y = i === 85 ? y1 : y0, e = i === 85 ? e1 : e0, j = v + x * y;
       X[i] = e * (x + j * dt); V[i] = e * (v - j * y * dt);
     }
-    for (let i = 1; i < 27; i++) { qexpV(tr, 0, X, i * 3); qmul(q, i * 4, tr, 0, q, i * 4); }
+    for (let i = 1; i < 27; i++) { qexpV(tr, 0, load3(X, i * 3), 0); qmul(q, i * 4, tr, 0, q, i * 4); }
     limitKnee(q, 13 * 4); limitKnee(q, 23 * 4);
     I.out.p[0] += X[84]; I.out.p[1] += X[85]; I.out.p[2] += X[86];
     I.live -= dt;
@@ -178,10 +178,10 @@ export function postProcess(body, a, src, dt, opt) {
     for (let k = 0; k < 3; k++) { qaxis(R, 0, 0, 1, 0, -warp * SPINE_W[k] * keep); rotateGlobal(P, fk, SPINE[k], R); if (k < 2) forwardBone(rig, P.q, fk, SPINE[k]); }
   }
   // Whole-body tilt about the ground under the hips.
-  const tilt = hypot2(tx, tz);
+  put2(tx, tz); hypotNow(); const tilt = h2[2];
   if (tilt > 1e-4) {
     tv[0] = tz * 0.6; tv[1] = 0; tv[2] = -tx * 0.6; qexpV(R, 0, tv, 0);
-    qrotV(tv, 0, R, 0, P.p);
+    qrotV(tv, 0, R, 0, load3(P.p));
     P.p[0] = tv[0]; P.p[1] = tv[1] + (P.p[1] - tv[1]) * 0.5; P.p[2] = tv[2];
     qmul(P.q, 4, R, 0, P.q, 4);
     chainSpine(P, fk);
@@ -204,10 +204,36 @@ export function postProcess(body, a, src, dt, opt) {
   P.p[1] -= sink + Math.max(0, stride - 1) * 0.18;
 
   // Foot locking.
+  legsIn[0] = dt; lockFeet(body, a, src, opt, fk, jumped);
+
+  // Lower the hips where a leg cannot reach.
+  for (let m = 0; m < 4; m++) gq[4 + m] = P.q[4 + m];
+  gp[3] = P.p[0]; gp[4] = P.p[1]; gp[5] = P.p[2];
+  forwardBone(rig, P.q, fk, rig.legs[0].th); forwardBone(rig, P.q, fk, rig.legs[1].th);
+  for (let s = 0; s < 2; s++) {
+    const L = rig.legs[s], h = L.th * 3, r = L.reach * 0.975;
+    put2(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]); hypotNow(); const hz = h2[2];
+    const w = clamp(body.feet[s].on ? 1 : src.c[s], 0, 1);
+    need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * w);
+  }
+  aimSpring(clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1); springNow(body.drop); P.p[1] -= body.drop.x;
+  forwardLegs(rig, P, fk);
+  if (opt.lock && opt.steady !== false) {
+    legsIn[0] = dt; legsIn[1] = c; legsIn[2] = s_;
+    steadyLegs(body, a, P, fk, jumped && dt > 0 && !!a.prior);
+  }
+  else for (let s = 0; s < 2; s++) solveLegAt(rig, P, fk, rig.legs[s], tg, s * 3, fqs[s]);
+  // The legs are placed already.
+  gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
+  forwardBones(rig, P.q, fk, 2, 12); forwardBones(rig, P.q, fk, 16, 22); forwardBones(rig, P.q, fk, 26, 28);
+  return P;
+}
+function lockFeet(body, a, src, opt, fk, jumped) {
+  const rig = body.rig, gp = fk.gp, dt = legsIn[0];
   const sc = a.scale;
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s], F = body.feet[s], O = body.feet[1 - s], f = fqs[s], o = F.o, ov = F.ov;
-    qrotV(tv, 0, f, 0, rig.rest, L.ba * 3);
+    qrotV(tv, 0, f, 0, load3(rig.rest, L.ba * 3));
     let x = tg[s * 3] + tv[0], y = tg[s * 3 + 1] + tv[1], z = tg[s * 3 + 2] + tv[2];
     const floor = Math.max(L.ballH, L.ankleH + tv[1] - 0.01);
     y = Math.max(y, floor);
@@ -263,14 +289,14 @@ export function postProcess(body, a, src, dt, opt) {
           F.lift = 0.09 * Math.sin(Math.PI * F.step);
           if (F.step >= 1) { F.step = -1; F.since = 0; F.lift = 0; ov.fill(0); }
         } else {
-          decay(o, ov, 1, 0.06, dt);
+          decayIn[0] = 0.06; decayIn[1] = dt; decayNow(o, ov, 1);
           // Sideways corrections mostly wait until the foot is off the turf.
           const g = 0.1 + 0.9 * smooth(0, 0.08, up + o[1]);
-          decay(o, ov, 0, F.half, dt * g); decay(o, ov, 2, F.half, dt * g);
+          decayIn[0] = F.half; decayIn[1] = dt * g; decayNow(o, ov, 0); decayNow(o, ov, 2);
         }
       }
       x += o[0]; z += o[2];
-      const wx = toWorldX(a, x, z), wy = toWorldY(a, x, z), hgt = Math.max(0, up + o[1]);
+      const wx = a.x + (z * a.cos - x * a.sin) * a.scale, wy = a.y + (z * a.sin + x * a.cos) * a.scale, hgt = Math.max(0, up + o[1]);
       if (last) {
         const ex = (wx - F.qx) / sc, ez = (wy - F.qy) / sc;
         F.vx = clamp((-ex * a.sin + ez * a.cos) / dt, -12, 12); F.vz = clamp((ex * a.cos + ez * a.sin) / dt, -12, 12);
@@ -285,28 +311,6 @@ export function postProcess(body, a, src, dt, opt) {
     }
     tg[s * 3] = x - tv[0]; tg[s * 3 + 1] = y - tv[1]; tg[s * 3 + 2] = z - tv[2];
   }
-
-  // Lower the hips where a leg cannot reach.
-  for (let m = 0; m < 4; m++) gq[4 + m] = P.q[4 + m];
-  gp[3] = P.p[0]; gp[4] = P.p[1]; gp[5] = P.p[2];
-  forwardBone(rig, P.q, fk, rig.legs[0].th); forwardBone(rig, P.q, fk, rig.legs[1].th);
-  for (let s = 0; s < 2; s++) {
-    const L = rig.legs[s], h = L.th * 3, r = L.reach * 0.975;
-    const hz = hypot2(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]);
-    const w = clamp(body.feet[s].on ? 1 : src.c[s], 0, 1);
-    need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * w);
-  }
-  aimSpring(clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1); springNow(body.drop); P.p[1] -= body.drop.x;
-  forwardLegs(rig, P, fk);
-  if (opt.lock && opt.steady !== false) {
-    legsIn[0] = dt; legsIn[1] = c; legsIn[2] = s_;
-    steadyLegs(body, a, P, fk, jumped && dt > 0 && !!a.prior);
-  }
-  else for (let s = 0; s < 2; s++) solveLegAt(rig, P, fk, rig.legs[s], tg, s * 3, fqs[s]);
-  // The legs are placed already.
-  gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
-  forwardBones(rig, P.q, fk, 2, 12); forwardBones(rig, P.q, fk, 16, 22); forwardBones(rig, P.q, fk, 26, 28);
-  return P;
 }
 // Acceleration knees and ankles may take while a change is under way, and
 // otherwise, in rig units a second squared. 400 is about 10 cm a 1/60 s step.

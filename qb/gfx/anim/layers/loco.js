@@ -82,7 +82,7 @@ export default function create() {
       T.give = smooth(0, 1, o.give);
       T.close = led || !!C || !!(R && (R.on || R.open > 0 || R.took >= 0));
       T.press = cover && s.phase === "air" ? 1 : 0;
-      strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken);
+      given[0] = dt; given[1] = taken; strive(o, m, inp, F, fresh, cover, dead, yieldTo);
 
       // Open toward the nearest man he may be covering.
       T.open = 0;
@@ -104,7 +104,7 @@ export default function create() {
       o.look = fresh ? own : toward(o.look, own, dt / 0.25, dt / 0.2);
       if (o.look <= 0) { o.side = 0; o.chest = I.chest; o.head = I.look; o.cv = 0; o.hv = 0; return; }
       o.snap = fresh && !a.started;
-      if (!o.snap) aim(o, m, a.heading + a.face.v * Math.min(dt, 0.05), dt, fresh);
+      if (!o.snap) { given[0] = dt; given[1] = a.heading + a.face.v * Math.min(dt, 0.05); aim(o, m, fresh); }
       const k = smooth(0, 1, o.look);
       o.set0 = I.chest += (o.chest - I.chest) * k; o.set1 = I.look += (o.head - I.look) * k;
       // These turns are eased here already, so the core's own easing (half
@@ -121,7 +121,7 @@ export default function create() {
       // Cut in mid-play: the heading was only chosen as he was stepped.
       o.snap = false;
       const I = m.intent;
-      aim(o, m, m.anim.heading, dt, true);
+      given[0] = dt; given[1] = m.anim.heading; aim(o, m, true);
       if (I.chest !== o.set0 || I.look !== o.set1) return; // a later layer has them
       const k = smooth(0, 1, o.look);
       const dc = (o.chest - m.chest) * k, dl = (o.head - m.look) * k;
@@ -138,7 +138,9 @@ export default function create() {
 }
 
 // How much effort and style he shows, and what he shows it for.
-function strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken) {
+const given = new Float64Array(2); // dt and taken of strive(); dt and head of aim()
+function strive(o, m, inp, F, fresh, cover, dead, yieldTo) {
+  const dt = given[0], taken = given[1];
   const T = o.inp, I = m.intent, p = m.it.p, s = F.play, R = m.reach, a = m.anim;
   const carry = !!I.ball.on;
   // The first steps belong to the stance, though a defender's backpedal is
@@ -180,7 +182,8 @@ function strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken) {
 
 const R = new Float64Array(4);
 // Eases how far chest and head turn from heading `head` toward what he watches.
-function aim(o, m, head, dt, snap) {
+function aim(o, m, snap) {
+  const dt = given[0], head = given[1];
   const a = m.anim, S = a.steer, T = o.inp, v = m.intent.speed / m.frame.k;
   let round = wrap(o.watch - head);
   if (snap) o.side = 0;

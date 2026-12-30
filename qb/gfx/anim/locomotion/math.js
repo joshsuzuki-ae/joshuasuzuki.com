@@ -113,6 +113,11 @@ export function qbasis(o, oi, xx, xy, xz, yx, yy, yz, zx, zy, zz) {
 // ---- The same sums with each vector given as an array. A number handed
 // to a call V8 does not inline is boxed on the heap; an array is not.
 
+// The vector at v[vi] of any kind of array, copied into a Float64Array
+// that holds until the next call. These helpers then see one kind only.
+const any3 = new Float64Array(3);
+export const load3 = (v, vi = 0) => { any3[0] = v[vi]; any3[1] = v[vi + 1]; any3[2] = v[vi + 2]; return any3; };
+
 // qrot() of the vector at v[vi].
 export function qrotV(o, oi, q, qi, v, vi = 0) {
   const qx = q[qi], qy = q[qi + 1], qz = q[qi + 2], qw = q[qi + 3], x = v[vi], y = v[vi + 1], z = v[vi + 2];
@@ -197,4 +202,14 @@ export function springNow(s) {
   const j0 = s.x - goal, j1 = s.v + j0 * y, e = Math.exp(-y * dt);
   s.x = e * (j0 + j1 * dt) + goal;
   s.v = e * (s.v - j1 * y * dt);
+}
+// decay() with its half-life and step laid in `decayIn`.
+export const decayIn = new Float64Array(2);
+export function decayNow(X, V, i) {
+  const half = decayIn[0], dt = decayIn[1];
+  const y = (2 * 0.693147) / (half + 1e-5);
+  const x = X[i], v = V[i];
+  const j1 = v + x * y, e = Math.exp(-y * dt);
+  X[i] = e * (x + j1 * dt);
+  V[i] = e * (v - j1 * y * dt);
 }

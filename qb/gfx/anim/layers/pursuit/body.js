@@ -1,9 +1,9 @@
 // Lays a pursuer's posture over locomotion's pose: a harder drive on the
 // way, a low, wide gather in front of the carrier, or one arm laid out
 // after him from the side or behind. Rig space: +Y up, +Z forward, +X left.
-import { clamp, smooth, wrap, damp, qrot, qexpV, qnlerp, qfromtoV, qrotV } from "../../locomotion/math.js";
+import { clamp, smooth, wrap, damp, qrot, qexpV, qnlerp, qfromtoV, qrotV, load3 } from "../../locomotion/math.js";
 import { forward, forwardBones, forwardBone, rotateGlobal, solveLegAt } from "../../locomotion/rig.js";
-import { q4, v3, qmul as qm, qaxisV, setG, limbIn, limbV, solved, vnorm, vset, vmix, vperp, qmix, getG, qframeV } from "../react/kin.js";
+import { q4, v3, qmul as qm, setG, limbIn, limbV, solved, vnorm, vset, vmix, vperp, getG, qframeV, load4 as loadQ, kinIn, qmixNow, qaxisNow } from "../react/kin.js";
 
 const R = new Float64Array(4), V = new Float64Array(3), W = new Float64Array(3);
 const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)], knees = new Float64Array(6);
@@ -198,15 +198,15 @@ export function shape(m, o, F, dt, snap) {
     vnorm(vset(D, fa[0], fa[1] + 0.45 * share, fa[2]));
     const inn = 0.75 - 0.2 * share;
     vnorm(vset(N, -sx * sg * inn + fx * (0.3 + 0.6 * share), -0.5 * (1 - share) - 0.1, -sz * sg * inn + fz * (0.3 + 0.6 * share)));
-    qm(HQ, qframeV(HQ, D, N), S.invHand);
-    if (w < 0.999) qmix(HQ, H0, HQ, smooth(0, 0.8, w));
+    qm(HQ, qframeV(HQ, D, N), loadQ(S.invHand));
+    if (w < 0.999) { kinIn[0] = smooth(0, 0.8, w); qmixNow(HQ, H0, HQ); }
     setG(sk, pose, fk, h, HQ);
-    qaxisV(PQ, S.curl, 0.25 + 0.3 * close);
+    kinIn[0] = 0.25 + 0.3 * close; qaxisNow(PQ, load3(S.curl));
     qnlerp(q, S.fingers * 4, keep, 12, PQ, 0, w);
     // The pad follows the upper arm part of the way.
     const U = S.arm.U;
-    qrotV(T, 0, q, a * 4, U);
-    qfromtoV(R, 0, U, T);
+    qrotV(T, 0, q, a * 4, load3(U));
+    qfromtoV(R, 0, load3(U), T);
     qnlerp(q, S.pad * 4, ID, 0, R, 0, 0.45);
     // What the solve alone changes comes in gently.
     if (w < 0.3) {

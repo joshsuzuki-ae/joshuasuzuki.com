@@ -72,6 +72,53 @@ export function leanRoom(add, have, reach, room, torso, u, gap = GAP) {
   return Math.min(add, spare / per);
 }
 
+// What scan() is given (hc, hs, bx, by) and what it finds.
+const N = new Float64Array(13);
+// Who is in front of him.
+function scan(o, m, F) {
+  const I = m.intent, p = m.it.p, s = F.play, k = m.frame.k, x = m.frame.x, y = m.frame.y, role = o.role;
+  const hc = N[0], hs = N[1], bx = N[2], by = N[3];
+  let near = 0, hit = 0, room = OPEN, toX = 0, toY = 0, best = 0, crowd = 0, gx = 0, gy = 0;
+  const items = F.items, far = role === BLOCK ? 5 : 3.2, look = 0.25;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], q = it.p;
+    if (q === p || q.id === m.id) continue;
+    const dx = (it.x - x) / k, dy = (it.y - y) / k;
+    if (dx > 6 || dx < -6 || dy > 6 || dy < -6) continue;
+    const f = dx * hc + dy * hs, l = Math.abs(-dx * hs + dy * hc);
+    // Anyone close in front leaves less room to lean into. A man off
+    // to one side, or already alongside, leaves him room.
+    if (f > -0.2 && f < OPEN && l < 1.2) {
+      const closing = Math.max(0, ((I.vx - (q.vx || 0)) * hc + (I.vy - (q.vy || 0)) * hs) / k);
+      const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
+      const aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
+      room = Math.min(room, ahead + (OPEN - ahead) * aside);
+    }
+    if (q.side !== p.side && f < 2 && f > -2 && l < 2 && it.pose.kind !== "down") {
+      const ex = dx - bx, ey = dy - by, d = Math.sqrt(ex * ex + ey * ey);
+      crowd = Math.max(crowd, 1 - smooth(0.8, 1.4, Math.min(d, Math.sqrt(f * f + l * l))));
+      if (d < CLOSE * o.u && d > 1e-3) {
+        // Straight through him there is no telling which way.
+        const give = (Math.min(GIVE * o.u, (CLOSE * o.u - d) * 0.4) * smooth(0.05, 0.25, d)) / d;
+        gx -= ex * give; gy -= ey * give;
+      }
+    }
+    if (!o.on || q.side === p.side || it.pose.kind === "down") continue;
+    const isQb = q.pos === "QB";
+    if (isQb && (role !== RUSH || s.phase !== "live")) continue;
+    // Judged a moment ahead, so the hands come up in time.
+    const rx = dx + ((q.vx || 0) - I.vx) * look / k, ry = dy + ((q.vy || 0) - I.vy) * look / k;
+    const pf = rx * hc + ry * hs, pl = Math.abs(-rx * hs + ry * hc);
+    const d = Math.min(Math.sqrt(f * f + l * l), Math.sqrt(pf * pf + pl * pl));
+    const front = role === BLOCK ? smooth(-0.3, 0.6, Math.max(f, pf) / Math.max(0.5, d)) : smooth(0.3, 0.8, Math.max(f, pf) / Math.max(0.5, d));
+    const n = (1 - smooth(far * 0.45, far, d)) * front;
+    if (n > best) { best = n; toX = dx; toY = dy; }
+    near = Math.max(near, n);
+    hit = Math.max(hit, (1 - smooth(1.3, role === BLOCK ? 2.8 : 2.5, d)) * front);
+  }
+  N[4] = near; N[5] = hit; N[6] = room; N[7] = toX; N[8] = toY; N[9] = best; N[10] = crowd; N[11] = gx; N[12] = gy;
+}
+
 export default function create() {
   const men = new WeakMap();
   let live = false, t = 0, runs = false, turned = false, qx = 0, qy = 0, qbSeen = false, cx = 0, cy = 0, cSeen = false;
@@ -200,43 +247,9 @@ export default function create() {
     const g0 = fk.gp, fc = Math.cos(m.frame.face), fs = Math.sin(m.frame.face), mx = (g0[24] + g0[54]) / 2, mz = (g0[26] + g0[56]) / 2;
     const bx = mz * fc - mx * fs, by = mz * fs + mx * fc;
     if (o.on || !fresh) {
-      const items = F.items, far = role === BLOCK ? 5 : 3.2, look = 0.25;
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i], q = it.p;
-        if (q === p || q.id === m.id) continue;
-        const dx = (it.x - x) / k, dy = (it.y - y) / k;
-        if (dx > 6 || dx < -6 || dy > 6 || dy < -6) continue;
-        const f = dx * hc + dy * hs, l = Math.abs(-dx * hs + dy * hc);
-        // Anyone close in front leaves less room to lean into. A man off
-        // to one side, or already alongside, leaves him room.
-        if (f > -0.2 && f < OPEN && l < 1.2) {
-          const closing = Math.max(0, ((I.vx - (q.vx || 0)) * hc + (I.vy - (q.vy || 0)) * hs) / k);
-          const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
-          const aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
-          room = Math.min(room, ahead + (OPEN - ahead) * aside);
-        }
-        if (q.side !== p.side && f < 2 && f > -2 && l < 2 && it.pose.kind !== "down") {
-          const ex = dx - bx, ey = dy - by, d = Math.sqrt(ex * ex + ey * ey);
-          crowd = Math.max(crowd, 1 - smooth(0.8, 1.4, Math.min(d, Math.sqrt(f * f + l * l))));
-          if (d < CLOSE * o.u && d > 1e-3) {
-            // Straight through him there is no telling which way.
-            const give = (Math.min(GIVE * o.u, (CLOSE * o.u - d) * 0.4) * smooth(0.05, 0.25, d)) / d;
-            gx -= ex * give; gy -= ey * give;
-          }
-        }
-        if (!o.on || q.side === p.side || it.pose.kind === "down") continue;
-        const isQb = q.pos === "QB";
-        if (isQb && (role !== RUSH || s.phase !== "live")) continue;
-        // Judged a moment ahead, so the hands come up in time.
-        const rx = dx + ((q.vx || 0) - I.vx) * look / k, ry = dy + ((q.vy || 0) - I.vy) * look / k;
-        const pf = rx * hc + ry * hs, pl = Math.abs(-rx * hs + ry * hc);
-        const d = Math.min(Math.sqrt(f * f + l * l), Math.sqrt(pf * pf + pl * pl));
-        const front = role === BLOCK ? smooth(-0.3, 0.6, Math.max(f, pf) / Math.max(0.5, d)) : smooth(0.3, 0.8, Math.max(f, pf) / Math.max(0.5, d));
-        const n = (1 - smooth(far * 0.45, far, d)) * front;
-        if (n > best) { best = n; toX = dx; toY = dy; }
-        near = Math.max(near, n);
-        hit = Math.max(hit, (1 - smooth(1.3, role === BLOCK ? 2.8 : 2.5, d)) * front);
-      }
+      N[0] = hc; N[1] = hs; N[2] = bx; N[3] = by;
+      scan(o, m, F);
+      near = N[4]; hit = N[5]; room = N[6]; toX = N[7]; toY = N[8]; best = N[9]; crowd = N[10]; gx = N[11]; gy = N[12];
       if (o.on && role === RUSH && s.phase === "live" && qbSeen) {
         const dx = (qx - x) / k, dy = (qy - y) / k, d = Math.sqrt(dx * dx + dy * dy), f = dx * hc + dy * hs;
         const front = smooth(0, 0.6, f / Math.max(0.5, d));

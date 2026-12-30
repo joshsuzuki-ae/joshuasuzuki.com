@@ -8,15 +8,17 @@
 // catches and contact.
 // See index.js for the hooks a layer may have.
 import { scrambling, freeRunner } from "../../../js/gameday/free-animation.js";
-import { clamp, wrap, smooth, damp, spring } from "../locomotion/math.js";
-import { q4, v3, yawOf, vnorm, vset, getG, fk1 } from "./react/kin.js";
-import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm } from "./cover/pose.js";
+import { clamp, wrap, smooth, damp, spring, springIn, aimSpring, springNow } from "../locomotion/math.js";
+import { q4, v3, yawOf, vnorm, vset, getG, fk1, vcopy } from "./react/kin.js";
+import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm, bendIn, lowerNow, bendTrunkNow, bendHeadNow, armIn, carryArmNow } from "./cover/pose.js";
 
 const S = () => ({ x: 0, v: 0 });
 const toward = (v, goal, up, down, dt) => clamp(goal, v - dt / down, v + dt / up);
 const ease = (t) => t * t * (3 - 2 * t);
 // A weight that eases into and out of every change, turning back too.
-const glide = (C, s, goal, half, dt) => { const x = go(C, s, goal, half, dt); if (goal <= 0 && x < 0.01) { s.x = s.v = 0; return 0; } return clamp(x, 0, 1); };
+// Both take their goal as aimSpring() lays it and leave what they give in went[0].
+const went = new Float64Array(1);
+function glide(C, s) { go(C, s); const x = s.x; if (springIn[0] <= 0 && x < 0.01) { s.x = s.v = 0; went[0] = 0; } else went[0] = clamp(x, 0, 1); }
 
 // Whether the ball is still to be caught and the quarterback is passing.
 // On a tape the finished play's marks may lie ahead of the moment shown.
@@ -51,7 +53,7 @@ function reset(C) {
   for (const k of SPRINGS) { C[k].x = 0; C[k].v = 0; }
 }
 const SPRINGS = ["hs", "rs", "drop", "lean", "twist", "tip", "look", "nod"];
-function go(C, s, goal, half, dt) { if (C.fresh) { s.x = goal; s.v = 0; return goal; } return spring(s, goal, half, dt); }
+function go(C, s) { if (C.fresh) { s.x = springIn[0]; s.v = 0; } else springNow(s); }
 
 // How free he is of whatever else may have him.
 function freedom(m) {
@@ -72,6 +74,7 @@ function freedom(m) {
   return w;
 }
 
+const poseIn = new Float64Array(3); // dt, on, t of pose()
 const G = q4(), T = v3(), O = v3(), pole = v3(), fing = v3(), palm = v3(), f2 = v3(), p2 = v3(), e2 = v3(), guide = v3();
 
 // A point of another player's pose in this one's rig space.
@@ -118,7 +121,7 @@ export default function make() {
       const on = ease(C.on);
       if (on <= 1e-3 && want <= 0) { reset(C); return; }
       if (C.on <= 0) return;
-      pose(C, m, F, dt, on, want > 0, s.t);
+      poseIn[0] = dt; poseIn[1] = on; poseIn[2] = s.t; pose(C, m, F, want > 0);
       C.fresh = false;
       if (on > 0.3 && (C.ready > 0.3 || C.hand > 0.3 || C.eyes > 0.3) && (!m.layer || m.layer === "loco")) m.layer = "cover";
     },
@@ -137,7 +140,9 @@ export default function make() {
     return who;
   }
 
-  function pose(C, m, F, dt, on, free, t) {
+  function pose(C, m, F, free) {
+    const dt = poseIn[0], on = poseIn[1], t = poseIn[2];
+    springIn[2] = dt;
     const sk = m.sk, P = m.base, fk = m.fk, g = fk.gp, a = m.anim, I = m.intent, f = m.frame, k = f.k;
     const leg = sk.rig.legs[0], tall = leg.reach + leg.ankleH, A0 = sk.sides[0].arm, reach = A0.lu + A0.ll;
     const v = I.speed, mode = a.sel.st.mode, way = a.steer.live && !a.steer.given ? a.steer.way : -1;
@@ -148,7 +153,7 @@ export default function make() {
     else ready *= 1 - 0.6 * smooth(3, 8, a.surge) * smooth(1.5, 3, v);
     if (mode === "start" || mode === "cut") ready *= 0.4;
     if (a.steer.live && a.steer.flip) ready *= 0.3;
-    if (free) C.ready = glide(C, C.rs, ready, 0.09, dt);
+    if (free) { aimSpring(ready, 0.09); glide(C, C.rs); C.ready = went[0]; }
     const rd = C.ready * on;
 
     // ---- The man beside him.
@@ -196,7 +201,7 @@ export default function make() {
         tip = Math.sign(rel) * 0.07 * hand * smooth(span * 0.8, span * 1.15, far) * smooth(0.5, 1.3, off);
       }
     }
-    C.hand = glide(C, C.hs, smooth(0.05, 0.7, hand), 0.07, dt);
+    aimSpring(smooth(0.05, 0.7, hand), 0.07); glide(C, C.hs); C.hand = went[0];
     C.eyes = C.fresh ? eyes : toward(C.eyes, eyes, 0.3, 0.3, dt);
     const hw = C.hand * on, ew = ease(C.eyes) * on;
 
@@ -205,15 +210,15 @@ export default function make() {
     const fx = Math.sin(chest), fz = Math.cos(chest);
     const now = Math.atan2((mx - g[3]) * fx + (mz - g[5]) * fz, my - g[4]);
     const lean = clamp(0.68 - now, 0, 0.4);
-    const drop = go(C, C.drop, sink, 0.1, dt) * rd;
-    const pitch = go(C, C.lean, lean, 0.1, dt) * rd;
-    const tw = go(C, C.twist, twist, 0.1, dt) * on;
-    const tp = go(C, C.tip, tip, 0.1, dt) * on;
+    aimSpring(sink, 0.1); go(C, C.drop); const drop = C.drop.x * rd;
+    aimSpring(lean, 0.1); go(C, C.lean); const pitch = C.lean.x * rd;
+    aimSpring(twist, 0.1); go(C, C.twist); const tw = C.twist.x * on;
+    aimSpring(tip, 0.1); go(C, C.tip); const tp = C.tip.x * on;
     if (drop + pitch + Math.abs(tw) + Math.abs(tp) + hw + ew < 2e-3 && rd < 2e-3) { C.look.x = C.look.v = C.nod.x = C.nod.v = 0; C.arms[0].on = C.arms[1].on = false; return; }
-    lower(sk, P, fk, drop);
+    bendIn[0] = drop; lowerNow(sk, P, fk);
     // Tipping forward turns about his left; tipping left about his back.
     const lx = fz, lz = -fx;
-    bendTrunk(sk, P, fk, lx * pitch - fx * tp, tw, lz * pitch - fz * tp);
+    bendIn[0] = lx * pitch - fx * tp; bendIn[1] = tw; bendIn[2] = lz * pitch - fz * tp; bendTrunkNow(sk, P, fk);
 
     // ---- Eyes.
     fk1(sk, P, fk, 5); fk1(sk, P, fk, 6);
@@ -238,8 +243,9 @@ export default function make() {
         nod = -0.1 * Math.abs(look); // chin up as he looks round
       } else { look = C.look.x; nod = C.nod.x; }
     }
-    const ly = go(C, C.look, look, 0.1, dt) * ew, ln = go(C, C.nod, nod, 0.1, dt) * ew - pitch * 0.8;
-    bendHead(sk, P, fk, lx * ln + fx * tp * 0.5, ly, lz * ln + fz * tp * 0.5);
+    aimSpring(look, 0.1); go(C, C.look); aimSpring(nod, 0.1); go(C, C.nod);
+    const ly = C.look.x * ew, ln = C.nod.x * ew - pitch * 0.8;
+    bendIn[0] = lx * ln + fx * tp * 0.5; bendIn[1] = ly; bendIn[2] = lz * ln + fz * tp * 0.5; bendHeadNow(sk, P, fk);
     if (drop >= 1e-4 || pitch + Math.abs(tw) + Math.abs(tp) > 0) refresh(sk, P, fk);
 
     // ---- Arms.
@@ -276,15 +282,16 @@ export default function make() {
           u = h / Math.max(h, r);
           out += (B[0] - out) * u; up += (B[1] - up) * u; fw += (B[2] - fw) * u;
           for (let c = 0; c < 3; c++) { fing[c] += (f2[c] - fing[c]) * u; palm[c] += (p2[c] - palm[c]) * u; }
-        } else { u = 1; out = B[0]; up = B[1]; fw = B[2]; vset(fing, f2[0], f2[1], f2[2]); vset(palm, p2[0], p2[1], p2[2]); }
+        } else { u = 1; out = B[0]; up = B[1]; fw = B[2]; vcopy(fing, f2); vcopy(palm, p2); }
         elbow(out, up, fw);
         vset(e2, cx * B[0] * sg + cz * B[2], B[1], -cz * B[0] * sg + cx * B[2]);
         if (u < 1) { vnorm(pole); for (let c = 0; c < 3; c++) pole[c] += (e2[c] - pole[c]) * u; }
-        else vset(pole, e2[0], e2[1], e2[2]);
+        else vcopy(pole, e2);
       }
-      const x = g[sh] + (cx * out * sg + cz * fw) * reach, y = g[sh + 1] + up * reach, z = g[sh + 2] + (-cz * out * sg + cx * fw) * reach;
+      armIn[0] = g[sh] + (cx * out * sg + cz * fw) * reach; armIn[1] = g[sh + 1] + up * reach; armIn[2] = g[sh + 2] + (-cz * out * sg + cx * fw) * reach;
+      armIn[3] = 0.35 - 0.25 * u; armIn[4] = Math.max(h, r); armIn[5] = dt; armIn[6] = wrist;
       vset(guide, cx * 0.75 * sg + cz * 0.25, -0.6, -cz * 0.75 * sg + cx * 0.25);
-      carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35 - 0.25 * u, Math.max(h, r), mem, guide, dt, wrist);
+      carryArmNow(sk, P, fk, i, pole, fing, palm, mem, guide);
     }
     seat(sk, P, fk);
   }

@@ -48,3 +48,7 @@ export const hypot3 = same ? three : (x, y, z) => Math.hypot(x, y, z);
 export function hypotInto(v, i, out, o) {
   out[o] = hypot3(v[i], v[i + 1], v[i + 2]);
 }
+// hypot2() of h2[0] and h2[1], left in h2[2].
+export const h2 = new Float64Array(3);
+export const put2 = (x, y) => { h2[0] = x; h2[1] = y; };
+export function hypotNow() { h2[2] = hypot2(h2[0], h2[1]); }

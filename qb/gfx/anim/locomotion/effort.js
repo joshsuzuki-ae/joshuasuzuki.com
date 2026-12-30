@@ -2,7 +2,7 @@
 // gather before a break, the load and bank through it, the drive out of it,
 // a receiver's head fake, the lower, harder stride of a ball carrier or a
 // defender closing on the ball, and each player's own way of running.
-import { clamp, smooth, wrap, springIn, aimSpring, springNow, qrot, qmul, qinvmul, qexpV, qrotV } from "./math.js";
+import { clamp, smooth, wrap, springIn, aimSpring, springNow, qrot, qmul, qinvmul, qexpV, qrotV, load3 } from "./math.js";
 
 const S = () => ({ x: 0, v: 0 });
 const SPRINGS = ["brake", "load", "bend", "push", "fake", "lead", "flip", "fwd", "back", "side", "own", "carry", "urge", "w", "arms"];
@@ -210,10 +210,10 @@ const ID = new Float64Array([0, 0, 0, 1]), CL = new Float64Array(4), UP = new Fl
 // The upper arm's direction U, and with `both` the forearm's F.
 function armOf(r, q, A, both) {
   qmul(CL, 0, G, 16, q, A.cl * 4); qmul(UP, 0, CL, 0, q, A.up * 4);
-  let o = A.lo * 3; qrotV(U, 0, UP, 0, r, o);
+  let o = A.lo * 3; qrotV(U, 0, UP, 0, load3(r, o));
   if (!both) return;
   qmul(LO, 0, UP, 0, q, A.lo * 4);
-  o = A.ha * 3; qrotV(F, 0, LO, 0, r, o);
+  o = A.ha * 3; qrotV(F, 0, LO, 0, load3(r, o));
 }
 const swingOf = () => Math.atan2(U[0] * az[0] + U[1] * az[1] + U[2] * az[2], -(U[0] * ay[0] + U[1] * ay[1] + U[2] * ay[2]));
 function turnArm(q, i, par) {
