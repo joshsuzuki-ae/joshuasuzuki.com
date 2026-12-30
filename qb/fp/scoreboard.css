@@ -419,6 +419,12 @@
   height: 24px;
 }
 
+@media (min-width: 341px) {
+  .fp .fp-topbar .scorebug[data-fit="rows"] > [data-sb="clock-long"] {
+    min-width: calc(4.06em + 2 * var(--sb-pad));
+  }
+}
+
 @media (max-width: 340px) {
   .fp .fp-topbar .scorebug[data-fit="rows"] > .team {
     column-gap: 3px;
