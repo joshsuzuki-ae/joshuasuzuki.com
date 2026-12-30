@@ -118,7 +118,7 @@ export const THROW = {
   // `fleeFor` seconds back at most.
   fleeNear: 9,
   flee: 0.75,
-  fleeFor: 3,
+  fleeFor: 4,
   // What leaving a clean pocket, cutting the drop short, running into a
   // rusher, drifting and circling cost.
   fault: 0.5,
