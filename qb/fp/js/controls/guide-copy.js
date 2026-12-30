@@ -167,8 +167,20 @@ function cardCopy(v, o, c) {
 // A tip's huddle action takes the button's own name, as the lessons' does.
 export function namedAct(c, o) {
   const a = c && c.act;
+  if (a && a.input && o.phase === "line" && a.point === "primary" && o.labels && o.labels.wait) {
+    const act = snapAct(o, how(o), "line");
+    return { ...c, act };
+  }
   if (!a || o.phase !== "huddle" || a.text !== "Go to the line" || !a.input || !a.input.keys) return c;
   return { ...c, act: { ...a, text: (o.labels && o.labels.primary) || "To the line" } };
+}
+
+// How to snap, in one line, while the coach is talking.
+function briefSnap(v, o, c) {
+  const what = v.special === "run" ? "to hand off" : v.special === "option" ? "to snap the option" : "to snap";
+  if (!c.touch) return { input: keys("Space"), title: what };
+  const label = (o.labels && !o.labels.wait && o.labels.primary) || (o.count === 2 ? "Hut" : "Snap");
+  return { input: button(label), title: v.special === "run" ? "to hand off" : "to start" };
 }
 
 function soonCopy(o, c) {
@@ -192,7 +204,7 @@ export function copyFor(v, o) {
   }
   if (v.mode === "note") {
     if (v.brief) {
-      const l = liveCopy(v, o, c);
+      const l = v.cue === "snap" ? briefSnap(v, o, c) : liveCopy(v, o, c);
       return l && { ...base, ...l, tone: "info", point: null, brief: true };
     }
     if (v.id === "done") return { ...base, tone: "ok", icon: "check", title: "You're ready", text: "Replay the tutorial anytime from the menu." };

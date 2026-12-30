@@ -352,6 +352,32 @@ test("on a phone held sideways a lesson waits for the radio caption", async () =
   assert.equal(rowSpot({ w: 844, cw: 320, ch: 34, hard, inset, gap: 10 }), null);
 });
 
+test("a replayed call is waited out like the first, and special plays get a cue", async () => {
+  const [S, { copyFor, namedAct }, { snapAct }, { createReader }] = await Promise.all([ctl("guide-steps.js"), ctl("guide-copy.js"), ctl("guide-kit.js"), ctl("guide-read.js")]);
+  const reader = createReader({ app: { state: { phase: "presnap" }, game: { mode: "daily" }, flow: { stage: "call", lineReplay: true } }, view: {} });
+  assert.equal(reader.read({ w: 844, h: 390, labels: { radio: true } }).replayed, true);
+  for (const first of [false, true]) {
+    const r = game(S);
+    r.line({ urgent: true, ...(first ? { captionUp: true, stage: "call" } : {}) }, 0.1);
+    r.set({ captionUp: false, stage: "line" }, 1);
+    const v = r.set({ captionUp: true, replayed: true }, 15);
+    assert.ok(v && v.brief, "the cue stands in for the card");
+    r.set({ replayed: false }, 0.5);
+    assert.ok(r.g.hushed, "through the caption's tail");
+    assert.equal(r.set({ captionUp: false }).mode, "card");
+    assert.ok(r.set({ captionUp: true, replayed: true }, 10).brief, "each replay gets its own time");
+  }
+  for (const kind of ["run", "option", "rpo"]) {
+    const r = game(S, { progress: { ...S.blankProgress(), status: "active", learned: ["call", "look", "throw", "grade"] } });
+    const v = r.line({ captionUp: true, stage: "call", play: { ...PASS, kind } });
+    assert.ok(v && v.brief, kind);
+    for (const o of [DESK, TOUCH]) assert.ok(copyFor(v, o).title, kind);
+  }
+  const o = { ...TOUCH, phase: "line", labels: { primary: "Reading…", wait: true } };
+  const tip = { mode: "card", act: snapAct(o) };
+  assert.deepEqual(namedAct(tip, o).act, { input: null, text: "Getting the play ready…" });
+});
+
 test("a flat card shares its line fairly or puts the rows under the text", async () => {
   const { shareLine } = await ctl("guide-place.js");
   // A short text gives way to a long row.

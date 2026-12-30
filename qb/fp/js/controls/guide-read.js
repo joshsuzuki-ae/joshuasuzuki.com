@@ -148,6 +148,7 @@ export function createReader(ctx) {
       o.barUp = labels && typeof labels.bar === "boolean" ? labels.bar : null;
       // The radio caption holds the top strip of a short screen.
       o.captionUp = !!(labels && labels.radio) && isShort(w, h);
+      o.replayed = !!(app.flow && app.flow.lineReplay); // that call is being heard again at the line
       o.reads = s.reads ? s.reads.length : 0;
       return o;
     },
