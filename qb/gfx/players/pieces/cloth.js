@@ -139,7 +139,7 @@ const weave = () => `if (uPlQ.x > 0.0 && clothPx < ${f6(0.42 * RIB)} && clothK >
     }
   } else if (clothK < 1.5) {
     vec2 q = vec2(abs(vPlRest.x), vPlRest.z) - clothShin.xy - clothShin.zw * (vPlRest.y - clothAnkle);
-    float rib = sin(atan(q.y, q.x) * ${f(T.ribs)}) * ${seen(RIB)} * saturate((vPlRest.y - 0.1) * 16.0);
+    float rib = sin(atan(q.y, q.x + 1e-5) * ${f(T.ribs)}) * ${seen(RIB)} * saturate((vPlRest.y - 0.1) * 16.0);
     plC *= 1.0 + rib * ${f(0.3 * T.mesh)};
     plLift += rib * ${f6((T.rib * 0.065) / T.ribs)};
   }
@@ -171,13 +171,13 @@ if (lie > 0.42 && on > 0.0) {
   float cov;
   if (plCloth > 0.0) {
     float bed = smoothstep(0.55, 0.95, lie + (fl - 0.5) * 0.4) * smoothstep(0.55, 0.85, plOcc) * mix(0.5, 1.0, saturate((vPlRest.y - 0.9) * 2.5));
-    cov = bed * (0.14 + 0.26 * drift);
+    cov = bed * (0.17 + 0.28 * drift);
     float near = saturate((0.008 - clothPx) * 166.0);
     if (near > 0.0 && bed > 0.0) {
       float thr = mix(0.86, 0.64, bed * (0.4 + 0.6 * drift));
       vec2 sq = vPlRest.xz + vPlRest.y * vec2(0.35, -0.25) + ${SEED};
-      float flakes = smoothstep(thr - 0.1, thr + 0.04, textureLod(tCloth, sq * 10.0, lod + 3.32).a) * 0.85;
-      cov = mix(cov, saturate(cov * 0.7 + flakes * bed), near);
+      float flakes = smoothstep(thr - 0.16, thr + 0.02, textureLod(tCloth, sq * 12.0, lod + 3.585).a) * 0.85;
+      cov = mix(cov, saturate(cov * 0.8 + flakes * bed), near);
     }
     cov *= wxSnow * plCloth;
     normal = normalize(mix(normal, nonPerturbedNormal, cov * 0.5));
@@ -219,13 +219,16 @@ const sheen = (c) => {
     float e = 1.0 - kv, dark = saturate(1.1 - cmax * 5.5);
     // Fuzz at grazing angles.
     float fuzz = fab.y * e * e * (0.35 + 0.65 * e) * (0.3 + 0.7 * plOcc) * (1.0 - 0.5 * plInk)${S.wet ? " * 0.65" : ""};
-    ${sun ? `float keyI = max(irrD, clothMax(uSunCol) * ${f(0.3183 * 0.6 * S.key)} * gxSun * saturate(nl * 0.7 + 0.3));` : "float keyI = irrD;"}
+    float sunMax = max(clothMax(uSunCol), 1e-4);
+    ${sun ? `float keyI = max(irrD, sunMax * ${f(0.3183 * 0.6 * S.key)} * gxSun * saturate(nl * 0.7 + 0.3));` : "float keyI = irrD;"}
     float sD = fuzz * 1.1, sI = fuzz * 0.9;
     // Dark cloth scatters a little off its fibers, so folds still read.
     float fiber = saturate(1.05 - cmax * 11.0);
     float gD = sD * (0.025 + 0.02 * fiber) + fiber * (0.0072 + 0.0096 * e), gI = sI * (0.025 + 0.02 * fiber) + fiber * (0.0042 + 0.0036 * e);
-    vec3 addD = alb * (0.8 * sD * keyI) + gD * keyI;
-    vec3 addI = reflectedLight.indirectDiffuse * (0.8 * sI) + gI * irrI;
+    // Both take the hue of the light that feeds them.
+    vec3 keyHue = uSunCol / sunMax, skyHue = 0.55 + 0.45 * uSkyAvg / max(clothMax(uSkyAvg), 1e-4);
+    vec3 addD = (alb * (0.8 * sD) + gD) * keyHue * keyI;
+    vec3 addI = reflectedLight.indirectDiffuse * (0.8 * sI) + skyHue * (gI * irrI);
     reflectedLight.directDiffuse = mix(D * mix(1.0, plOcc, 0.6), dd * hold + addD + held * 0.06, plCloth);
     reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, I * hold + addI, plCloth);
     // Synthetic fibers tint what they reflect.
