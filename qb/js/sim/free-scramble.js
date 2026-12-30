@@ -53,6 +53,11 @@ export const FREE = {
   rideBreak: 0.5,
   rideMax: 1.0,
   rideUp: 0.6,
+  // The cap slows a step that is building into a run. Out of the drop he
+  // gets back the pace it took, `catchUp` yd/s per second on top of his
+  // usual gain. On a boot, going up toward the line, that waits until the
+  // breakout is for good.
+  catchUp: 60,
   // A breakout let go within `brief` seconds (all such together, a key's
   // build-up included) takes the drop up again, if he is still in the
   // pocket and hasn't pressed on to within `briefNear` yards of the line.
@@ -235,6 +240,8 @@ export function startFree(state) {
       rest: null, // where the drop would have brought him to rest
       path: null, // the drop going on without him meanwhile
       shed: null, // the drop's pace still dying away after a breakout
+      owed: null,
+      caught: false, // whether this breakout got such pace back // pace the cap on a step took, coming back after it
       climb: null, // the drop's path under an assisted step up out of it
     },
     trail: [{ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) }],
@@ -383,8 +390,11 @@ function regain(state, r, dt) {
   }
 }
 
-// Whether a blocked rusher lets him by while he turns back to the drop.
+// Whether a blocked rusher lets him by while he turns back to the drop, or
+// in a breakout he may still take back that got its pace back.
 export function freeClears(state, r) {
+  const k = state.free.body;
+  if (k.out && k.caught) return !!r.rush && r.rush.phase === "engaged";
   const l = state.free.ride && state.free.ride.lag;
   return !!l && state.t - l.from < FREE.regainClear && !!r.rush && r.rush.phase === "engaged";
 }
@@ -402,6 +412,8 @@ export function freeRide(state, mv, dt) {
   g.faceTarget = qb.faceTarget;
   const legs = legsOf(qb);
   const own = { vx: r.vx, vy: r.vy };
+  // The same step as it would go uncapped.
+  const full = r.full || (r.full = { vx: r.vx, vy: r.vy });
   let on = !!mv;
   if (mv) {
     // While riding, the trail holds the step alone.
@@ -421,11 +433,13 @@ export function freeRide(state, mv, dt) {
     }
     f.effort = e;
     f.top = legs * lerp(FREE.step, FREE.pace, e) * lerp(1, wayShare(k.uy), e);
+    drive(full, { cut: k.cut, cutKeep: k.cutKeep, cutX: k.cutX, cutY: k.cutY, hard: k.hard }, k.ux, k.uy, f.top, legs, dt);
     drive(own, k, k.ux, k.uy, f.top, legs, dt);
     trackGo(state, f, k.ux, k.uy);
   } else {
     letGo(f, dt);
     slow(own, FREE.stepBrake, dt);
+    slow(full, FREE.stepBrake, dt);
     if (f.go && k.gap > FREE.commitGap) f.go = null;
   }
   r.vx = own.vx;
@@ -488,6 +502,7 @@ export function freeSettle(state, thrown = false) {
       qb.vx = r.vx;
       qb.vy = r.vy;
     }
+    owe(state, k, r, k.ux, k.uy);
   } else k.coast = true; // what is left of the drop's own pace is not his
   leaveRide(state, f, r, !thrown && k.gap === 0);
 }
@@ -510,6 +525,17 @@ function keepAlong(qb, ux, uy) {
   const along = Math.max(0, qb.vx * ux + qb.vy * uy);
   qb.vx = ux * along;
   qb.vy = uy * along;
+}
+
+// What the cap on his step held back of a run he was building.
+function owe(state, k, r, ux, uy) {
+  if (!r.full || k.built <= 0) return;
+  const v = r.full.vx * ux + r.full.vy * uy - (state.qb.vx * ux + state.qb.vy * uy);
+  if (v > 0.05) {
+    const wait = !!state.drop.boot && uy > 0.3;
+    k.owed = { v, ux, uy, wait };
+    k.caught = k.out && !wait;
+  }
 }
 
 // The drop's pace that doesn't go his way dies off over a few ticks. It
@@ -568,6 +594,7 @@ function climbOut(state, f, r, g, dt) {
   k.out = false;
   k.path = null;
   k.shed = null;
+  k.owed = null;
   k.tap = 0;
   k.cut = 0;
   k.fresh = false;
@@ -666,6 +693,8 @@ export function freeBreak(state, mv, dt) {
   const sy = vy - qb.vy;
   const rate = hypot(sx, sy) / Math.max(dt, FREE.shed);
   k.shed = rate > 0 ? { vx: sx, vy: sy, rate, on: null } : null;
+  k.caught = false;
+  if (r && mv.manual) owe(state, k, r, ux, uy);
   f.home.x = qb.x;
   f.home.y = qb.y;
   f.ride = null;
@@ -708,6 +737,7 @@ export function freeResume(state, mv, dt) {
   k.out = false;
   k.path = null;
   k.shed = null;
+  k.owed = null;
   f.abandoned = null;
   if (f.firstBroke === undefined) f.firstBroke = f.broke; // when he first broke out, kept for drawing replays
   f.broke = null;
@@ -752,6 +782,7 @@ const tapping = (state, k) => k.tap > 0 && k.tap < FREE.minHold - 1e-9 && k.gap 
 function letGo(f, dt) {
   const k = f.body;
   f.held = 0;
+  k.owed = null;
   k.tap = 0;
   k.cut = 0;
   k.assist = false;
@@ -973,9 +1004,30 @@ function stride(state, f, dt) {
     } else drive(qb, k, k.ux, k.uy, want, legs, dt);
     easeTo(state, -FREE.guardAt, dt);
     capAt(state, FREE.holdAt, dt);
-  } else drive(qb, k, k.ux, k.uy, want, legs, dt);
+  } else {
+    const was = hypot(qb.vx, qb.vy);
+    drive(qb, k, k.ux, k.uy, want, legs, dt);
+    if (k.owed && !(k.out && k.owed.wait)) payBack(qb, k, want, was, dt);
+  }
+  if (guard) k.owed = null;
   holdLine(state, dt);
   trackGo(state, f, k.ux, k.uy);
+}
+
+function payBack(qb, k, want, was, dt) {
+  const o = k.owed;
+  const sp = hypot(qb.vx, qb.vy);
+  if (k.ux * o.ux + k.uy * o.uy < 0.9 || sp < 1e-6 || (qb.vx * k.ux + qb.vy * k.uy) / sp < 0.99 || sp >= want) {
+    k.owed = null;
+    return;
+  }
+  // Never more in a tick than a first step gives.
+  const add = Math.min(o.v, FREE.catchUp * dt, want - sp, was + FREE.push - sp);
+  if (add <= 0) return;
+  qb.vx *= (sp + add) / sp;
+  qb.vy *= (sp + add) / sp;
+  o.v -= add;
+  if (o.v < 1e-6) k.owed = null;
 }
 
 // One step of an assisted move (climb, escape, run) or of the lane he
@@ -1006,6 +1058,7 @@ function assist(state, mv, dt) {
     return;
   }
   k.climb = null;
+  k.owed = null;
   k.assist = true;
   k.tap = 0;
   k.coast = false;

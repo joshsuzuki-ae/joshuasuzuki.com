@@ -523,6 +523,27 @@ test("breaking out of the drop sheds its backward pace over a few ticks", () => 
   assert.equal(s.qb.vy, 0);
 });
 
+test("a key held through the drop reaches speed as soon as one held after it", () => {
+  for (const call of [{}, under("uc5"), under("uc7")]) {
+    for (const [x, y] of [[1, 0], [0, 1]]) {
+      const top = ramp(set(call, true), x, y).top;
+      const s = opened(call);
+      const t0 = s.t;
+      let was = 0;
+      go(s, x, y, 1, undefined, (q) => {
+        const v = q.free ? q.free.own.vx * x + q.free.own.vy * y : 0;
+        assert.ok(v - was <= FREE.push + 1e-6, `gained ${v - was} yd/s in a tick`);
+        was = v;
+        return q.qb.vx * x + q.qb.vy * y >= 0.9 * top;
+      });
+      within(s.t - t0, 0.3, 0.45, `${call.concept || "verts"} ${x},${y} to 90%`);
+    }
+  }
+  // Let go at once, he still takes the drop up again.
+  const s = stop(go(opened(under("uc7")), 0, 1, 0.35), 0.1);
+  assert.ok(s.free.ride && !s.free.abandoned);
+});
+
 test("a sustained breakout leaves the drop at once and for good", () => {
   for (const [key, call] of longDrops) {
     const end = rest(call);
