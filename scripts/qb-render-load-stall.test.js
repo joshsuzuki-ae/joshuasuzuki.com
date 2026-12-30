@@ -224,7 +224,7 @@ function boot(probed, search = "") {
   const code = main.slice(main.indexOf("const paintFrame"));
   const B = { made: [], games: 0, timers: [] };
   const env = {
-    gfx: { probed }, params: new URLSearchParams(search), bench: null,
+    gfx: { probed }, params: new URLSearchParams(search), bench: null, practice: null,
     requestAnimationFrame: (f) => setTimeout(f, 0),
     setTimeout: (f, ms) => (B.timers.push(ms), setTimeout(f, 0)), clearTimeout,
     showLoading() {}, showMenu() {}, showPreview() {}, warmDaily() {},

@@ -247,8 +247,9 @@ export function yardageState(
       const c = ds.phase === "yac" && s.byId && s.byId[s.carrier || r.catcher];
       return c && c.side === "O" ? underFlag(liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: true })) : null;
     }
-    if (s.phase !== "dead") return null;
-    return { ...finalResult(s, { ...r, td: false }, { entry, isTwoPt: twoPt, isSituation, showMark: !twoPt }), tag: "PENALTY", tone: "loss", flag: true };
+    // (On a two-point try no yards are enforced.)
+    if (s.phase !== "dead" || twoPt) return null;
+    return { ...finalResult(s, { ...r, td: false }, { entry, isTwoPt: false, isSituation, showMark: true }), tag: "PENALTY", tone: "loss", flag: true };
   }
   if (r && (NO_YARDAGE_KINDS.has(r.kind) || r.penalty || r.spike)) return null;
 

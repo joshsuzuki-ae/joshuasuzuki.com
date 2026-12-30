@@ -15,7 +15,7 @@ import * as M from "../qb/fp/js/hud/result-model.js";
 import { timelineMarks } from "../qb/fp/js/hud/result-transport-model.js";
 import { pagesOf } from "../qb/fp/js/hud/breakdown-pages.js";
 import { TAPE_ROOM } from "../qb/fp/js/hud/tape-words.js";
-import { CUES, CUE_HOLD, FLAG_BANNER, screenCueOf, createCueHold, flagDown } from "../qb/fp/js/hud/screen-cue-model.js";
+import { CUES, CUE_HOLD, FLAG_BANNER, screenCueOf, createCueHold, flagDown, PRACTICE_HINTS, practiceHint } from "../qb/fp/js/hud/screen-cue-model.js";
 import { bannerOf, earlyBanner, bannerDetail, toastOf } from "../qb/fp/js/hud/live-words.js";
 import { yardProgress } from "../qb/fp/js/hud/live-banner.js";
 import { behindLine } from "../qb/fp/js/hud/screen-path.js";
@@ -350,6 +350,7 @@ test("the banner, toasts and yardage show the penalty", () => {
   assert.equal(yd.yards, -cost);
   assert.equal(yd.tag, "PENALTY");
   assert.ok(yd.final && !yd.td && !yd.firstDown);
+  assert.equal(yardageState(s, { entry, isTwoPt: true }), null, "a try enforces no yards");
   assert.equal(yardageState(s, { entry, replay: true, tape: { step: 10, t: 1 }, frameCount: 300, view: { phase: "live" } }), null);
   assert.equal(yardageState(s, { entry, replay: true, tape: { step: 200, t: 4 }, frameCount: 300, view: { phase: "yac" } }).tag, "FLAG");
   assert.equal(yardageState(s, { entry, replay: true, tape: { step: 299, t: 6 }, frameCount: 300, view: { phase: "dead" } }).tag, "PENALTY");
@@ -516,4 +517,26 @@ test("the menus' diagrams draw screens behind the line", () => {
     });
   }
   assert.ok(n >= 5, `${n} diagrams`);
+});
+
+test("practice says how to try the rule before its first snaps", () => {
+  const seen = new Set();
+  for (let i = 0; i < 60; i++) {
+    const s = pre(screenSetup(i).setup);
+    const which = i % 2 ? "all" : "bubble";
+    const n = 1 + (i % 5);
+    const game = { practice: { which }, practiceSnaps: n };
+    const hint = practiceHint(s, game);
+    assert.equal(!!hint, n <= (which === "all" ? 3 : 2));
+    if (hint) {
+      assert.equal(hint.text, PRACTICE_HINTS[s.concept]);
+      assert.equal(/back up/.test(hint.text), s.concept === "rbScreen");
+      own(hint.text);
+      seen.add(s.concept);
+    }
+    assert.equal(practiceHint(s, screenGame()), null);
+    assert.equal(practiceHint({ ...s, concept: "stick" }, { ...game, practiceSnaps: 1 }), null);
+    assert.equal(practiceHint({ ...s, phase: "live" }, { ...game, practiceSnaps: 1 }), null);
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(PRACTICE_HINTS).sort());
 });

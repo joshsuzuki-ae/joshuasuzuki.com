@@ -4,7 +4,7 @@ import { h } from "../../../js/ui/dom.js";
 import { screenCue } from "../../../js/sim/engine.js";
 import { icon } from "./kit.js";
 import { findSpot } from "./live-spot.js";
-import { createCueHold } from "./screen-cue-model.js";
+import { createCueHold, practiceHint } from "./screen-cue-model.js";
 
 export function createScreenCue(placer, { stage, app, calm, choice }) {
   const { layout, scale, placed, edge, fixed, size, put, topOf } = placer;
@@ -65,11 +65,12 @@ export function createScreenCue(placer, { stage, app, calm, choice }) {
   // True when the cue changed and wants placing.
   function sync() {
     const s = app && app.state;
-    if (!s || !s.screen || !s.screen.rules || app.replay || app.sitSnap || app.sideline || (choice && !choice.hidden)) {
+    const hint = s && !app.huddle ? practiceHint(s, app.game) : null;
+    if (!s || (!hint && (!s.screen || !s.screen.rules)) || app.replay || app.sitSnap || app.sideline || (choice && !choice.hidden)) {
       hide();
       return false;
     }
-    const c = hold(s, screenCue);
+    const c = hint || hold(s, screenCue);
     if (!c) {
       hide();
       return false;

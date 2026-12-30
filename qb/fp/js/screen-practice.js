@@ -1,10 +1,10 @@
 // Screen practice: a drive where every snap is a screen, for trying the
 // screen rule (sim/screen-rules.js). Opened by a link only:
 //
-//   /qb/fp/?screen=bubble   bubble screen
-//   /qb/fp/?screen=rb       running back screen
-//   /qb/fp/?screen=te       tight end screen
-//   /qb/fp/?screen=1        all three in turn (`?screen=all` is the same)
+//   ?screen=bubble   bubble screen
+//   ?screen=rb       running back screen
+//   ?screen=te       tight end screen
+//   ?screen=1        all three in turn (`?screen=all` is the same)
 //   &seed=<anything>        other defenses and dice
 //
 // To draw a flag, hold the ball most of a second after the receiver turns

@@ -17,5 +17,5 @@ export const flagVerdict = (r) => (calledBack(r) ? FLAG_VERDICT : null);
 export function mayFlag(s) {
   const R = s && s.screen && s.screen.rules;
   const ti = s && s.throwInfo;
-  return !!R && !!ti && !R.safe && !ti.throwaway;
+  return !!R && !!ti && !R.safe && !ti.throwaway && ti.targetId === R.id;
 }

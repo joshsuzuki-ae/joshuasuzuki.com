@@ -134,12 +134,13 @@ body.fp .fp-stage > .hud-screen-cue {
   align-items: center;
   gap: 7px;
   max-width: var(--hud-maxw, 360px);
-  padding: 4px 11px 4px 9px;
-  border: 1px solid var(--hud-line);
+  padding: 6px 13px 6px 11px;
+  border: 1px solid color-mix(in srgb, var(--hud-accent) 45%, transparent);
   border-radius: var(--hud-r);
-  background: var(--hud-glass);
-  color: var(--hud-text-2);
-  font: 600 14px / 1.2 var(--hud-display);
+  background: var(--hud-ink);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-text);
+  font: 600 17px / 1.2 var(--hud-display);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -148,13 +149,33 @@ body.fp .fp-stage > .hud-screen-cue {
 body.fp .fp-stage > .hud-screen-cue[hidden] { display: none; }
 .hud-screen-cue .hud-ico { color: var(--hud-accent); }
 .hud-screen-cue b { color: var(--hud-accent); font-weight: 800; letter-spacing: var(--hud-track-wide); }
-body.fp .fp-stage > .hud-screen-cue[data-cue="clear"] { border-color: color-mix(in srgb, var(--hud-accent) 45%, transparent); }
+body.fp .fp-stage > .hud-screen-cue[data-cue="clear"] { border-color: var(--hud-accent); }
+body.fp .fp-stage > .hud-screen-cue[data-cue="practice"] {
+  flex-direction: column;
+  gap: 3px;
+  max-width: min(var(--hud-maxw, 460px), 460px);
+  padding: 8px 14px;
+  border-color: var(--hud-line);
+  background: var(--hud-glass);
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
+}
+.hud-screen-cue[data-cue="practice"] .hud-ico { display: none; }
+.hud-screen-cue[data-cue="practice"] b { text-transform: uppercase; }
+@media (max-height: 520px) {
+  body.fp .fp-stage > .hud-screen-cue[data-cue="practice"] {
+    max-width: min(var(--hud-maxw, 560px), 560px);
+    padding: 4px 10px;
+    font-size: 14px;
+  }
+  .hud-screen-cue[data-cue="practice"] b { display: none; }
+}
 body.fp .fp-stage > .hud-screen-cue[data-cue="flag"] {
-  padding: 5px 13px 5px 10px;
   border-color: var(--hud-accent);
   background: var(--hud-accent);
-  box-shadow: var(--hud-shadow);
   color: var(--hud-accent-ink);
-  font-size: 16px;
 }
 .hud-screen-cue[data-cue="flag"] :is(.hud-ico, b) { color: var(--hud-accent-ink); }

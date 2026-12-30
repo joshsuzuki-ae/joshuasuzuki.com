@@ -209,7 +209,7 @@ export const SCREEN_LINES = {
   // The same under the breakdown's figures, which give the chance.
   zone: [
     T("zone-clear", (f) => f.zone === "clear", () => "With the throw and the block that deep, a catch always draws a flag."),
-    T("zone-grey", (f) => f.zone === "grey", () => "Grey area: this close to legal, officials judge each play."),
+    T("zone-grey", (f) => f.zone === "grey", () => "Grey area: whether this draws a flag is up to the officials."),
   ],
   limit: [
     T("limit-held", (f) => f.play !== null && f.before !== null && f.before > f.cap, (f) => `That risk holds the grade to ${gradeText(f.cap)}, flag or no flag.`),

@@ -977,6 +977,7 @@ const sitCtrl = createSituationsController({
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
       const opts = { belowBoard: text === "Delay of game" };
+      if (text === "2-Pt Failed" && app.state && calledBack(app.state.result)) opts.state = app.state;
       playBanner = false;
       showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;

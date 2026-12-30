@@ -72,6 +72,21 @@ export function createCueHold() {
   };
 }
 
+// Before the first snaps of screen practice (screen-practice.js): how to
+// try the rule on the screen called (times from screen-practice.js).
+export const PRACTICE_HINTS = {
+  bubbleScreen: "Throw within a second so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
+  teScreen: "Throw as he slips out so he catches it behind the line. To see a flag, hold it just under 3 seconds.",
+  rbScreen: "Throw as he slips out so he catches it behind the line. To see a flag, back up from the snap and hold it just over 3 seconds.",
+};
+export function practiceHint(s, game) {
+  const p = game && game.practice;
+  if (!p || !s || s.phase !== "presnap" || !s.setup || !s.setup.screenRules) return null;
+  if (!(game.practiceSnaps <= (p.which === "all" ? 3 : 2))) return null;
+  const text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
+  return text ? { id: "practice", label: "Screen practice", text } : null;
+}
+
 // ------------------------------------------------------------------ banner
 
 export const isFlagBanner = (text) => /^(?:flag(?::\s*(?:offensive )?pass interference)?|(?:offensive )?pass interference)$/i.test(text);
