@@ -108,9 +108,12 @@ export default function make() {
       // The stance has him for the first instant.
       const want = live && covers(p) && m.anim.started ? freedom(m) * smooth(0.08, 0.36, s.t) : 0;
       if (want <= 0 && C.on <= 0) { if (!C.fresh) reset(C); return; }
-      C.on = C.fresh ? want : toward(C.on, want, 0.3, 0.25, dt);
+      // Only a cut shows it at once. Coming back mid-play, as when a
+      // scrambling quarterback throws, he eases in.
+      C.on = C.fresh && m.cut ? want : toward(C.on, want, 0.3, 0.25, dt);
       const on = ease(C.on);
       if (on <= 1e-3 && want <= 0) { reset(C); return; }
+      if (C.on <= 0) return;
       pose(C, m, F, dt, on, want > 0, s.t);
       C.fresh = false;
       if (on > 0.3 && (C.ready > 0.3 || C.hand > 0.3 || C.eyes > 0.3) && (!m.layer || m.layer === "loco")) m.layer = "cover";

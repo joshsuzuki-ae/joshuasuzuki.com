@@ -94,3 +94,20 @@ test("a cut, other frame rates, tiny steps and larger figures all give sound pos
     sane(c, d);
   }
 });
+
+test("a defender coming back to coverage mid-play eases in", () => {
+  const c = make(), P = snap();
+  let now = 1, d;
+  const show = (cut = false) => { now += 1 / 60; d = c.update({ state: P.state, theme: env.theme, now, lead: 0, cut }); return d; };
+  while (P.state.phase === "presnap" || P.state.t < 1) P.tick();
+  show(true);
+  const m = d.men.find((x) => x.coverage && x.coverage.on === 1);
+  assert.ok(m, "a cut into coverage shows it at once");
+  // As if he had faded out while the quarterback scrambled.
+  Object.assign(m.coverage, { fresh: true, on: 0, ready: 0, hand: 0, eyes: 0 });
+  P.tick(); show();
+  assert.ok(m.coverage.on > 0 && m.coverage.on < 0.2, `${m.coverage.on}`);
+  for (let i = 0; i < 20; i++) { P.tick(); show(); }
+  sane(c, d);
+  assert.ok(m.coverage.on > 0.5, `${m.coverage.on}`);
+});
