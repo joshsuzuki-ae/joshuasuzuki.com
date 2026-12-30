@@ -201,7 +201,13 @@ export function placeRoot(root, f) {
 // colors, dress, number, light, player }) } that fills me.lods[0..2] with
 // meshes, as the sculpted players' adapter does.
 export function createSquad({ light, theme, data, numbers, kit = null }) {
-  if (data.pack && !kit) return createPackedSquad({ light, theme, data });
+  if (data.pack && !kit) {
+    // Packed players draw their own numbers; the old sheet of them would
+    // still be uploaded whole.
+    const sheet = numbers && numbers.material && numbers.material.map && numbers.material.map.image;
+    if (sheet && sheet.getContext) sheet.width = sheet.height = 1;
+    return createPackedSquad({ light, theme, data });
+  }
   const group = new THREE.Group();
   group.name = "players";
   const all = kit ? [] : [...new Set(Object.values(data.models))];
