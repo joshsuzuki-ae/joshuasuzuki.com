@@ -23,7 +23,7 @@ function desktop(v) {
       id: "pocket",
       title: "In the pocket",
       rows: [
-        row("throwKey", "Throw by number or letter", ["1–6", "X", "Z", "Y", "H"], "", "Add Shift for a lob"),
+        row("throwKey", "Throw by number or letter", ["1–6", "X", "Z", "Y", "H", "F"], "", "Add Shift for a lob"),
         row("check", "Throw to the checkdown", ["C"]),
         row("cycle", "Pick the next receiver", ["Tab"], "", "Shift+Tab goes back"),
         row("throwLit", "Throw to the highlighted receiver", ["Space"], anywhere ? "Click open field" : "", "Add Shift for a lob"),
@@ -47,7 +47,7 @@ function desktop(v) {
         row("mike", "Point the Mike", ["M"], "Right-click a defender", "Shift+M goes back"),
         row("protect", "Slide protection left or right", ["Q", "E"]),
         row("max", "Max protect", ["P"]),
-        row("audible", "Audible", ["A"], "", "Then 1–9 to pick"),
+        row("audible", "Audible", ["A"], "", "Then 1–9 to pick, ↑ ↓ to preview"),
         row("kill", "Kill to the second play", ["K"]),
         row("count", "Hard count, dummy call", ["H", "D"]),
       ],
@@ -56,12 +56,12 @@ function desktop(v) {
       id: "replay",
       title: "After the play",
       rows: [
-        row("breakdown", "Breakdown", ["B"]),
-        row("pause", "Pause the replay", ["P"]),
+        row("breakdown", "Breakdown", ["B"], "", "↑ ↓ or Page Up and Page Down scroll it"),
+        row("pause", "Pause or play the replay", ["P"]),
         row("scrub", "Scrub the replay", ["←", "→"]),
         row("restart", "Replay from the start", ["Home"]),
         row("slow", "Half speed", ["H"]),
-        row("tape", "Teach tape", ["R"], "", "← and → step through its moments"),
+        row("tape", "Teach tape", ["R"], "", "← → step through it, P, H and Home work as in the replay, Space or Esc stops it"),
       ],
     },
     {
@@ -90,7 +90,7 @@ function touch(v) {
       id: "basics",
       title: "Basics",
       rows: [
-        row("snap", "Snap the ball", [], "Tap Snap"),
+        row("snap", "Snap the ball", [], "Tap Snap or Hut"),
         row("look", "Look around", [], "Drag on the field"),
         row("bullet", "Throw a bullet", [], "Tap a receiver's tag or jersey"),
         row("lob", "Throw a lob", [], "Hold his tag, then let go"),
@@ -104,9 +104,10 @@ function touch(v) {
         row("edge", "Throw to a receiver off screen", [], "Tap the tag at the edge"),
         row("cancel", "Call off a lob", [], "Drag away"),
         row("scramble", "Step up, get out or run", [], "Tap Scramble", "Tap outside to close"),
+        row("escape", "Set your feet or run", [], "Tap Set feet or Run", "While escaping"),
         row("away", "Throw it away", [], "Tap Throw away"),
         row("slide", "Slide past the line", [], "Tap the field"),
-        row("give", "Keep or hand off on an option", [], "Tap Keep or Give"),
+        row("give", "Hand off", [], "Tap Give", "On an option, Keep takes the ball"),
       ],
     },
     {
@@ -114,7 +115,7 @@ function touch(v) {
       title: "At the line",
       rows: [
         row("skip", "Skip the huddle", [], "Tap the field"),
-        row("card", "Enlarge the play card", [], "Tap the play card"),
+        row("card", "Enlarge the play card", [], "Tap the play card", "Card shows or hides it"),
         row("adjust", "Protection, audibles and calls", [], "Tap Adjust"),
       ],
     },
