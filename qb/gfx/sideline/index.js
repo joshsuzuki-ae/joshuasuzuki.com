@@ -10,7 +10,8 @@ import { createMotion, traitsOf } from "./motion.js";
 import { createWatch } from "./watch.js";
 import { restOf, homeOf } from "./gait.js";
 import { createSkinBatch, casterGeometry, RIG, RUNS } from "./skin.js";
-import { createShade, bodyCaster } from "./shade.js";
+import { createShade, bodyCaster, limb } from "./shade.js";
+import { createCart, cartHome, parkCart, cutCart, driveCart, cartAt } from "./cart.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
 
 export { loadSideline } from "./load.js";
@@ -54,7 +55,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     // middle detail.
     const back = Math.max(-p.x, p.x - FIELD_WIDTH) > 8.5 && !p.big && !LOD0_KEPT.has(p.name);
     return {
-      ...p, id, model: m, ownShade: p.post !== undefined, lods: back ? [m.lods[1], m.lods[1], m.lods[2]] : m.lods, level: 1, from: -1,
+      ...p, id, model: m, ownShade: p.post !== undefined || !!p.track, lods: back ? [m.lods[1], m.lods[1], m.lods[2]] : m.lods, level: 1, from: -1,
       at: new THREE.Sphere(new THREE.Vector3(...place(p, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2)), r),
       near: 65, mid: 14, bias: p.big || p.keep ? 4 : size * 1.3,
       cut: p.big || p.keep ? 0 : p.small || r < 0.4 ? 9 : r < 0.8 ? 4 : 0,
@@ -101,10 +102,40 @@ export function createSideline({ light, theme, snap, loaded }) {
     stick[10] = stick[14] = top - 0.2; stick[11] = stick[15] = 0.17;
     bodyCaster(it.caster, it.joints, it.frame, it.k, 1, stick);
   };
+  // Carts that roll with the play carry their operator and their shade.
+  const carts = kit.filter((it) => it.track).map((it) => {
+    const rider = men.find((m) => m.rides && m.rides.track === it.track);
+    return { it, rider, off: rider.y - it.y, caster: shade.add(), c: createCart(it.track) };
+  });
+  // Deck, rails, camera and operator, in the cart's frame.
+  const CART = [[-0.55, -1, 0.35, 0.4, -0.55, 1, 0.35, 0.4], [0, -1.05, 0.35, 0.4, 0, 1.05, 0.35, 0.4], [0.55, -1, 0.35, 0.4, 0.55, 1, 0.35, 0.4],
+    [0.1, 0, 0.6, 0.12, 0.1, 0, 1.9, 0.1], [-0.1, -0.2, 2.15, 0.22, 1.3, -0.2, 2.15, 0.16],
+    [-0.64, -0.2, 0.7, 0.14, -0.64, -0.2, 1.5, 0.17], [-0.64, -0.2, 1.5, 0.19, -0.55, -0.2, 2.0, 0.2], [-0.5, -0.2, 2.2, 0.13, -0.5, -0.2, 2.3, 0.12],
+    [-0.6, -0.4, 1.9, 0.07, -0.15, -0.3, 1.9, 0.06],
+    [-0.85, -1.3, 1.3, 0.05, -0.85, 1.3, 1.3, 0.05], [0.85, -1.3, 1.3, 0.05, 0.85, 1.3, 1.3, 0.05], [-0.8, 1.35, 1.3, 0.05, 0.8, 1.35, 1.3, 0.05], [-0.8, -1.35, 1.3, 0.05, 0.8, -1.35, 1.3, 0.05]];
+  const roll = (k, s) => {
+    const { it, rider, caster } = k, y = k.c.y + s, dy = y - it.y;
+    if (Math.abs(dy) < 1e-5 && caster.n) return;
+    it.y = y; it.at.center.y += dy;
+    kitBatch.slide(it, dy);
+    if (it.quad !== undefined) {
+      const a = cg.attributes.position;
+      for (let i = 0; i < 4; i++) a.array[(it.quad + i) * 3 + 1] += dy;
+      a.needsUpdate = true;
+    }
+    rider.y = rider.at.center.y = y + k.off;
+    rider.posedAt = -1e9;
+    const w = Math.cos(it.yaw) < 0 ? -1 : 1;
+    caster.n = 0; caster.x = it.x; caster.y = y;
+    for (const q of CART) limb(caster, it.x + w * q[0], y + w * q[1], q[2], q[3], it.x + w * q[4], y + w * q[5], q[6], q[7]);
+  };
   let crew = plan.crew, spot = snap;
   const watch = createWatch(), S = watch.state;
   const motion = createMotion(men, rig, cast, watch);
-  const watchBall = (s) => motion.settle(s.ballX ?? CENTER_X, s.los + 4, s.los);
+  const watchBall = (s) => {
+    motion.settle(s.ballX ?? CENTER_X, s.los + 4, s.los);
+    if (!S.on) for (const k of carts) parkCart(k.c, cartHome(k.c, s.los), S.clock);
+  };
   watchBall(snap);
   let grade = 0;
   // Everyone in view moves; those far off are posed less often.
@@ -176,6 +207,22 @@ export function createSideline({ light, theme, snap, loaded }) {
   const contact = new THREE.Mesh(cg, contactMaterial(light, maps));
   contact.name = "sideline contact";
   contact.renderOrder = 1; // over the turf's blended blades
+  for (const k of carts) roll(k, k.c.s);
+  let edge = -1e9, wasReplay = false, wasPhase = "";
+  const drive = () => {
+    const t = S.clock;
+    if (wasReplay && !S.replay && t < edge) { for (const k of carts) cutCart(k.c, t); edge = t; }
+    const next = !S.replay && S.phase === "presnap" && (wasReplay || wasPhase !== "presnap");
+    wasReplay = S.replay; wasPhase = S.phase;
+    for (const k of carts) {
+      const c = k.c, home = cartHome(c, S.los);
+      // Between snaps a cart is found where the next play wants it.
+      if (next && S.jump) parkCart(c, home, t);
+      else if (next) { c.goal = home; c.going = true; }
+      roll(k, t >= edge ? driveCart(c, t, S) : (c.s = cartAt(c, t)));
+    }
+    if (t > edge || (next && S.jump)) edge = t;
+  };
 
   // ---- choosing what to draw
   const items = [...kit, ...men];
@@ -221,10 +268,12 @@ export function createSideline({ light, theme, snap, loaded }) {
       again = false;
       last.copy(now);
       view.setFromProjectionMatrix(now);
-      for (const it of motion.walkers) {
+      for (const it of movers) {
         it.choseAt = camera.position.distanceTo(it.at.center);
         // A lens that comes right up to a walker looks past them.
         it.away = tooNear(it, camera.position);
+        if (it.rides) continue;
+        if (it.track) { it.cart.caster.on = !it.away; continue; }
         it.caster.on = !it.away;
         // Shade left where a walker was while out of view catches up.
         if (it.lane && it.caster.on && Math.hypot(it.caster.x - it.x, it.caster.y - it.y) > 0.5) {
@@ -243,17 +292,18 @@ export function createSideline({ light, theme, snap, loaded }) {
     for (const it of items) {
       const was = it.level;
       // Under a still camera only the walker who moved changes level.
-      if (!(hold && it.from >= 0) && settle(it, dt, smooth && (turned || it.from >= 0 || !!it.lane))) changed = true;
+      if (!(hold && it.from >= 0) && settle(it, dt, smooth && (turned || it.from >= 0 || !!it.lane || !!it.track || !!it.rides))) changed = true;
       if (it.traits && was < 0 && it.level >= 0 && it.posedAt !== S.clock) { motion.pose(it, S.clock); woke = true; }
       if (it.from >= 0) { fading = true; if (it.model) fades.set(it.id, it.fade, it.from, 0, 0); else motion.fade(it); }
     }
     if (fading || woke) motion.done();
     if (changed) write();
   };
-  const tooNear = (it, p) => !!it.lane && p.z < 3.2 && Math.hypot(p.x - it.x, p.y - it.y) < 1.8;
+  const movers = [...motion.walkers, ...carts.flatMap((k) => { k.it.cart = k.rider.cart = k; return [k.it, k.rider]; })];
+  const tooNear = (it, p) => (it.cart ? p.z < 4 && Math.hypot(p.x - it.cart.it.x, p.y - it.cart.it.y) < 2.6 : !!it.lane && p.z < 3.2 && Math.hypot(p.x - it.x, p.y - it.y) < 1.8);
   // Whether a walker has come into view, left it, or grown or shrunk in it.
   const roams = (it, p) => {
-    if (!it.lane) return false;
+    if (!it.lane && !it.cart) return false;
     if (tooNear(it, p) !== !!it.away) return true;
     if (it.away) return false;
     if (view.intersectsSphere(it.at) !== it.want >= 0) return true;
@@ -326,7 +376,7 @@ export function createSideline({ light, theme, snap, loaded }) {
         // The play goes on around them: only the crew has moved.
         for (const it of men) if (it.post !== undefined) motion.pose(it, S.clock);
         motion.done();
-      } else { watchBall(next); animate(true); }
+      } else { watchBall(next); for (const k of carts) roll(k, k.c.s); animate(true); }
       stale = shadeDue = true;
     },
     // What the play is doing this frame (see stadium/link.js).
@@ -351,6 +401,12 @@ export function createSideline({ light, theme, snap, loaded }) {
         if (it.big || it.off) continue; // goal posts are known to the cameras
         const b = it.model.box, h = (it.z || 0) + b[5], w = b[3] - b[0], d = b[4] - b[1];
         if (h < 0.6) continue;
+        if (it.cart) {
+          // The stretch a cart is likely to cover on this play.
+          const c = it.cart.c, home = cartHome(c, spot.los), a = Math.max(0, home - 2), b = Math.min(c.len, home + 12);
+          for (let u = a; u <= b + 0.01; u += 1.75) out.push({ x: c.x, y: c.y + u, r: 1.3, h: h + 0.1 });
+          continue;
+        }
         const long = Math.max(w, d), r = Math.max(0.3, Math.min(w, d) / 2), n = Math.min(6, Math.max(1, Math.round(long / (r * 1.6))));
         for (let i = 0; i < n; i++) {
           const k = n > 1 ? (i / (n - 1) - 0.5) * (long - r * 2) : 0;
@@ -359,7 +415,7 @@ export function createSideline({ light, theme, snap, loaded }) {
         }
       }
       for (const it of men) {
-        if (it.fig === "helmet") continue;
+        if (it.fig === "helmet" || it.cart) continue;
         const h = it.z + it.f.head[2] * it.k + 0.3, w = it.lane && it.walker;
         if (!w) { out.push({ x: it.x, y: it.y, r: 0.5, h }); continue; }
         // Cameras ask only between snaps, so cover where a walker is likely
@@ -385,7 +441,8 @@ export function createSideline({ light, theme, snap, loaded }) {
       watched = jumped = false;
       if (live) {
         motion.step();
-        if (camera && !baking) for (const it of motion.walkers) if (roams(it, camera.position)) { roamed = true; break; }
+        if (S.on) drive();
+        if (camera && !baking) for (const it of movers) if (roams(it, camera.position)) { roamed = true; break; }
       }
       if (!camera) { if (live) { animate(true); shade.draw(null); } return; }
       if (driven !== camera) { driven = camera; for (const [o, b] of passes) o.visible = b.faded > 0; }
@@ -395,7 +452,7 @@ export function createSideline({ light, theme, snap, loaded }) {
       layShade(camera);
       shade.mesh.visible = shade.tiles > 0;
     },
-    chooser, items, shade, motion,
+    chooser, items, shade, motion, carts,
     stats() {
       const lv = (list) => [0, 1, 2].map((l) => list.filter((i) => i.level === l).length);
       return {

@@ -10,7 +10,8 @@ import { LAYERS, blankLayers } from "../stadium/load.js";
 import { colorsOf } from "../stadium/paint.js";
 import { createSigns } from "../stadium/signs.js";
 import { createScoreboard } from "../scoreboard/board.js";
-import { shellMaterial, signMaterial, glassMaterial, railMaterial, flagMesh } from "../stadium/materials.js";
+import { shellMaterial, glassMaterial, railMaterial, flagMesh } from "../stadium/materials.js";
+import { signMaterial, stirSigns } from "../stadium/sign-shade.js";
 
 export { BOWL, PERIMETER, at } from "../stadium/bowl.js";
 
@@ -92,12 +93,12 @@ export function createStadium({ light, assets, theme, snap }) {
   const group = new THREE.Group();
   const add = (name, geo, mat, order = 3) => { const m = new THREE.Mesh(geo, mat); m.name = name; m.renderOrder = order; m.matrixAutoUpdate = false; group.add(m); return m; };
 
-  const shellMat = shellMaterial(light, { layers, noise: assets.noise, U: { ...U, uDye: { value: dyes } } });
-  const map = once(createSigns(theme, { seed: G.venue.seed, style: G.venue.style, venue: G.venue.name, pad: G.ext.pad }, aniso));
+  const shellMat = shellMaterial(light, { layers, noise: assets.noise, U: { ...U, uDye: { value: dyes } }, venue: G.venue });
+  const map = once(createSigns(theme, { seed: G.venue.seed, style: G.venue.style, venue: G.venue.name, pad: G.ext.pad, kind: G.venue.kind, variant: G.venue.variant }, aniso));
   const board = createScoreboard({ theme, snap, aniso });
   // Small bright things first, so the shell behind them is skipped.
-  add("scoreboard", liveGeometry(G.live, board.uv), signMaterial(light, board.texture, { U }), 2);
-  add("signs", cardGeometry(G.signs), signMaterial(light, map, { U }), 2);
+  add("scoreboard", liveGeometry(G.live, board.uv), signMaterial(light, board.texture, { U, live: true, venue: G.venue }), 2);
+  add("signs", cardGeometry(G.signs), signMaterial(light, map, { U, venue: G.venue }), 2);
   if (G.glass.count) add("glass", cardGeometry(G.glass), glassMaterial(light, { U }), 2);
   const shell = add("shell", shellGeometry(G.shell), shellMat);
   if (G.shell.cast === G.shell.idx.length) shell.layers.enable(BAKED_SHADOW);
@@ -124,15 +125,7 @@ export function createStadium({ light, assets, theme, snap }) {
     // Redraws the scoreboard for another snap.
     setSnap(next) { board.setSnap(next); },
     quality(level) { U.uStQ.value.set(level >= 2 ? 0 : 1, level >= 1 ? 0 : 1, 0, 0); },
-    watch(L) {
-      st.x = L.now % 3600;
-      // Accent lights answer a big home play: a slow swell where the
-      // crowd is kept calm, a chase elsewhere.
-      const w = L.won, on = w && w.home && !L.replay && w.size >= 0.7 && L.since < 6;
-      const want = on ? w.size * (L.calm ? 0.5 : 1) : 0;
-      st.z = L.calm ? 0 : 1;
-      st.y = L.cut ? want : st.y + (want - st.y) * (1 - Math.exp(-L.dt * (L.calm ? 1.5 : 3)));
-    },
+    watch(L) { stirSigns(st, L); },
     dispose() {
       group.removeFromParent();
       for (const o of group.children) { o.geometry.dispose(); o.material.dispose(); }

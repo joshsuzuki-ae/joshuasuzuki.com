@@ -27,6 +27,43 @@ export function signUV(name, i = 0, s0 = 0, s1 = 1) {
   const [x, y, w, h] = box(name, i), e = 2.5, iw = w - 2 * e;
   return [(x + e + iw * s0) / W, 1 - (y + h - e) / H, (x + e + iw * s1) / W, 1 - (y + e) / H];
 }
+// Fills a ribbon `k` panels long without squeezing its words: whole
+// panels, then thirds of a three-word panel, then chevrons alone. Returns
+// [{ share, uv }] in reading order, shares adding up to 1. `turn` counts
+// up by one so that short pieces in a row show different words.
+export function ribbonRun(k, next, turn = next) {
+  const out = [], add = (w, uv) => out.push({ share: w, uv });
+  const words = (n, i) => {
+    const j = Math.abs(Math.floor(i)), s0 = n === 1 ? ((j >> 2) % 3) / 3 : 0;
+    add(n / 3, signUV("ribbon", [0, 3, 5, 8][j % 4], s0 + 0.012, s0 + n / 3 - 0.012));
+  };
+  // Whole chevrons from ribbon 7, 36 px apart from x = 24; a sliver
+  // shows plain ground.
+  const iw = 1019, u = (x) => (x - 2.5) / iw;
+  const marks = (w) => {
+    const n = Math.floor((w * iw) / 36 + 0.3);
+    if (!n) { add(w, signUV("ribbon", 7, 0, Math.min(w, u(27)))); return; }
+    for (let left = n; left > 0; left -= 6) {
+      const c = Math.min(6, left);
+      add((w * c) / n, signUV("ribbon", 7, u(24), u(24 + 36 * c)));
+    }
+  };
+  const whole = Math.round(k);
+  if (whole >= 1 && k / whole > 0.82 && k / whole < 1.25) for (let j = 0; j < whole; j++) add(1, signUV("ribbon", next()));
+  else {
+    const n = Math.floor(k), rest = k - n, thirds = Math.min(2, Math.round(rest * 3));
+    for (let j = 0; j < n; j++) add(1, signUV("ribbon", next()));
+    if (thirds && rest / (thirds / 3) > 0.82 && rest / (thirds / 3) < 1.25) words(thirds, turn());
+    else {
+      const fit = Math.min(2, Math.floor(rest * 3));
+      if (fit) words(fit, turn());
+      if (rest - fit / 3 > 1e-3) marks(rest - fit / 3);
+    }
+  }
+  const sum = out.reduce((s, o) => s + o.share, 0);
+  for (const o of out) o.share /= sum;
+  return out;
+}
 export const SIGN = { home: 0, visitors: 1, exit: 2, field: 3, club: 4, suites: 5, press: 6, gate: 7, tunnel: 8, concessions: 9, deck: 10, lounge: 11 };
 
 const ADS = [
@@ -77,7 +114,7 @@ function paint(cv, theme, look = {}) {
     const k = i % 5;
     if (k === 0 || k === 3) {
       grad(0, 0, w, h, P, tint(P, INK, 0.35)); pattern(w, h); fill(Q, 0, h - 5, w, 5);
-      const words = k === 0 ? [home, "FOOTBALL", home] : [cheers[0], cheers[0], cheers[0]];
+      const words = k === 0 ? (i ? ["FOOTBALL", home, "GAMEDAY"] : [home, "FOOTBALL", home]) : i ? [cheers[4], cheers[5], cheers[6]] : [cheers[0], cheers[0], cheers[0]];
       words.forEach((s, j) => text(s, (j + 0.5) * (w / 3), h / 2 - 2, 50, on, { font: italic, max: 290, track: 1 }));
       for (const x of [w / 3, (2 * w) / 3]) chev(x - 10, h / 2 - 2, 14, on);
     } else if (k === 1 || k === 4) {
@@ -93,7 +130,7 @@ function paint(cv, theme, look = {}) {
       const bg = tint(luminance(Q) < 0.05 ? hi : Q, INK, 0.18);
       fill(bg, 0, 0, w, h);
       const fg = onColor(bg);
-      for (let j = 0; j < 6; j++) { chev(30 + j * 36, h / 2, 20, fg); chev(w - 30 - j * 36, h / 2, 20, fg, -1); }
+      for (let j = 0; j < 6; j++) { chev(30 + j * 36, h / 2, 20, fg); chev(w - 30 - j * 36, h / 2, 20, fg, -1); } // ribbonRun() reuses the left six
       text(cheers[1], w / 2, h / 2, 48, fg, { max: 480, track: 6 });
     }
   });
