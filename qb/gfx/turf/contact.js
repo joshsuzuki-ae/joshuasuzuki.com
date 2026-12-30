@@ -1,56 +1,17 @@
 // Sky hidden by bodies and cleats, stamped each frame into one small map
-// around the view, and the trampled trail feet leave behind.
+// around the view. wear.js keeps the trail feet leave behind.
 // r of the contact map: soft shade under the whole body. g: the tight dark
 // where a sole, knee or fallen body meets the grass.
 import { THREE } from "../render/shared.js";
-
-function gray(n, m = n, ch = 1) {
-  const data = new Uint8Array(n * m * ch);
-  const t = new THREE.DataTexture(data, n, m, ch === 2 ? THREE.RGFormat : THREE.RedFormat, THREE.UnsignedByteType);
-  t.magFilter = t.minFilter = THREE.LinearFilter;
-  t.generateMipmaps = false;
-  t.needsUpdate = true;
-  return { data, t };
-}
-
-// exp(-e) for e in 0..4, looked up.
-const STEPS = 256, FALL = Float32Array.from({ length: 4 * STEPS + 2 }, (_, i) => Math.exp(-i / STEPS));
-const REACH = Math.sqrt(4 / 1.2); // radii out to where e reaches 4
-
-// A gaussian blotch, stretched along (ax, ay), laid over what is there.
-// `run` lengthens it into a capsule.
-function blot(data, w, h, cx, cy, rx, ry, ax, ay, k, ch = 1, c = 0, run = 0) {
-  if (k <= 0.004) return;
-  const A = rx * REACH, B = ry * REACH;
-  const ex = Math.sqrt(A * A * ax * ax + B * B * ay * ay) + run * Math.abs(ax);
-  const ey = Math.sqrt(A * A * ay * ay + B * B * ax * ax) + run * Math.abs(ay);
-  const x0 = Math.max(1, Math.floor(cx - ex)), x1 = Math.min(w - 2, Math.ceil(cx + ex));
-  const y0 = Math.max(1, Math.floor(cy - ey)), y1 = Math.min(h - 2, Math.ceil(cy + ey));
-  const ix = 1 / rx, iy = 1 / ry, K = 1.2 * STEPS;
-  for (let y = y0; y <= y1; y++) {
-    const dy = y + 0.5 - cy, dx = x0 + 0.5 - cx;
-    let along = dx * ax + dy * ay, v = (dy * ax - dx * ay) * iy;
-    const dv = -ay * iy;
-    for (let x = x0, i = (y * w + x0) * ch + c; x <= x1; x++, i += ch, along += ax, v += dv) {
-      const vv = v * v * K;
-      if (vv >= 4 * STEPS) continue;
-      const u = (along > run ? along - run : along < -run ? along + run : 0) * ix;
-      const e = vv + u * u * K;
-      if (e > 4 * STEPS) continue;
-      const d = data[i];
-      data[i] = Math.min(255, d + (255 - d) * k * FALL[e | 0] + 0.5);
-    }
-  }
-}
+import { gray, blot } from "./blot.js";
+import { createTrample } from "./wear.js";
 
 const N = 512, SIZE = 40, PER = N / SIZE; // 7 cm texels
-const LW = 192, LH = 360, LX = 56, LY = 124; // trample map over the field
 
 export function createContact(centerX) {
-  const dyn = gray(N, N, 2), live = gray(LW, LH);
+  const dyn = gray(N, N, 2), trample = createTrample(centerX);
   const box = new THREE.Vector4(0, 0, 0, 0);
-  const liveBox = new THREE.Vector4(centerX - LX / 2, 50 - LY / 2, 1 / LX, 1 / LY);
-  let list = [], scale = 1, dirty = true, empty = true, liveDirty = false, tick = 0;
+  let list = [], scale = 1, dirty = true, empty = true;
   let bones = null, scanIn = 0;
   const bodies = [], shoes = [], limbs = [], shod = [];
 
@@ -158,14 +119,13 @@ export function createContact(centerX) {
     ballA.set(ax * len * 0.5, ay * len * 0.5, az * len * 0.5, k);
   }
 
-  const last = new Float32Array(40 * 3).fill(NaN);
   return {
-    map: dyn.t, box, liveMap: live.t, liveBox, ballC, ballA, placeBall,
+    map: dyn.t, box, liveMap: trample.map, liveBox: trample.box, trample, bodies, shoes, limbs, ballC, ballA, placeBall,
     ball(b) { given = b; if (b === undefined) ballIn = 0; },
     set(l, s) { list = l || []; scale = s || 1; dirty = true; },
-    clear() { live.data.fill(0); live.t.needsUpdate = true; last.fill(NaN); },
+    clear() { trample.clear(); },
     // cx, cy: the middle of the ground in view.
-    paint(obj, cx, cy, trample) {
+    paint(obj, cx, cy, tread) {
       if (!dirty) return;
       dirty = false;
       if (!list.length) { if (!empty) { dyn.data.fill(0); dyn.t.needsUpdate = true; empty = true; } return; }
@@ -204,18 +164,59 @@ export function createContact(centerX) {
         put(cx, cy, 0.19 * g, 0.17 * g, ax, ay, 0.9 * Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
       }
       dyn.t.needsUpdate = true;
-      if (!trample) return;
-      // A mark wherever a player has moved on a stride.
-      for (let i = 0, n = 0; i < bodies.length && n < last.length; i += 4, n += 3) {
-        const d = Math.hypot(bodies[i] - last[n], bodies[i + 1] - last[n + 1]);
-        if (d < 0.7) continue;
-        last[n] = bodies[i]; last[n + 1] = bodies[i + 1];
-        if (d < 4) {
-          blot(live.data, LW, LH, ((bodies[i] - liveBox.x) / LX) * LW, ((bodies[i + 1] - liveBox.y) / LY) * LH, 1.3, 1.3, 1, 0, 0.22);
-          liveDirty = true;
-        }
-      }
-      if (liveDirty && ++tick % 6 === 0) { live.t.needsUpdate = true; liveDirty = false; }
+      if (tread) trample.step(bodies, shoes, limbs, list, scale);
     },
   };
 }
+
+export const touchPars = (W) => /* glsl */ `
+float tBallD(vec2 p){
+  vec2 r = p - uBall.xy, ax = uBallA.xy * 0.7;
+  return clamp(dot(r, ax) / max(dot(ax, ax), 1e-6), -1.0, 1.0);
+}
+// x: sky left open by bodies, y: light left open right at the soles.
+vec2 tOpen(vec2 p){
+  vec2 c = textureLod(tDyn, (p - uDyn.xy) * uDyn.z, 0.0).rg;
+  vec2 o = 1.0 - c;
+  vec2 r = p - uBall.xy;
+  if (uBallA.w > 0.0 && dot(r, r) < 4.0) {
+    // Sky hidden by the ball, treated as a capsule: a tight core where it
+    // touches and a soft skirt that widens and fades as it lifts.
+    vec3 b = uBall.xyz + uBallA.xyz * 0.7 * tBallD(p);
+    float z = max(b.z, uBall.w * 0.7);
+    vec2 q = p - b.xy;
+    float d = sqrt(dot(q, q) + z * z);
+    float occ = uBall.w * uBall.w / (d * d) * (z / d);
+    float wide = exp(-dot(q, q) / (uBall.w * uBall.w * 4.0 + z * z)) / (1.0 + z * z * 4.0);
+    o.x *= 1.0 - saturate((occ * 1.8 + wide * 0.6) * uBallA.w) * 0.93;
+    o.y *= 1.0 - saturate(occ * 1.6 * uBallA.w) * 0.8;
+  }
+  return o;
+}
+// The ball's own tight shadow where it meets the grass.
+float tBallSun(vec2 p){
+  vec2 r = p - uBall.xy;
+  if (uBallA.w <= 0.0 || dot(r, r) > 2.25) return 1.0;
+  vec2 sq = uBall.xy - uSunW.xy / max(uSunW.z, 0.3) * uBall.z;
+  vec2 ax = uBallA.xy * 0.7;
+  float tt = clamp(dot(p - sq, ax) / max(dot(ax, ax), 1e-6), -1.0, 1.0);
+  float z = max(uBall.z + uBallA.z * 0.7 * tt, 0.02);
+  float soft = uBall.w * (0.6 + 2.5 * z);
+  return 1.0 - 0.8 * uBallA.w * (1.0 - smoothstep(uBall.w * 0.6, uBall.w + soft, distance(p, sq + ax * tt))) / (1.0 + 10.0 * z * z);
+}`;
+
+// In the ground's body. Sets op, con, sole, bNear.
+export const touchGround = (W) => /* glsl */ `
+vec2 op = tOpen(gp);
+float con = saturate(1.0 - (1.0 - op.x) * ${W.contact});
+float sole = mix(1.0, op.y * op.y * (1.5 - 0.5 * op.y), ${W.sole});
+float bNear = uBallA.w * (1.0 - smoothstep(0.3, 0.9, distance(gp, uBall.xy)));`;
+
+// In the ground's body. Sets `touch`, the share of direct light left.
+export const touchSun = (W) => /* glsl */ `
+float touch = mix(1.0, con, 0.42 + 0.28 * bNear) * mix(1.0, sole, 0.8);`;
+
+// Declarations and statements added to the turf's shaders (see glsl.js).
+export const hooks = (W) => ({});
+// Runtime state of this part (see turf.js).
+export const part = (ctx) => null;

@@ -26,5 +26,6 @@ export function throwCode(code, key) {
 // Whether a focused control should take Enter itself.
 export function ownsEnter(el) {
   if (!el || !el.closest || el === el.ownerDocument?.body) return false;
+  if (el.hasAttribute && el.hasAttribute("data-all22-range")) return false;
   return !!el.closest("button, a[href], summary, select, textarea, input, [role='button'], [contenteditable='true']");
 }

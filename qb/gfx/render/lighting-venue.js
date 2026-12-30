@@ -1,33 +1,94 @@
 // Fitting the light to the stadium it falls on.
-import { CENTER_X, MID_Y } from "./shared.js";
+import { THREE, CENTER_X, MID_Y } from "./shared.js";
+import { standsAfter, crowdLift, flagLight } from "./lighting-stands.js";
+import { venueFor, measure, fitFor } from "./lighting-venue-fit.js";
+
+// Clear daylight only: relit weather and night bring light of their own.
+const daylight = (look) => !!look && !look.rig && look.stageSun !== false && !(look.weather && look.weather.relit) && Number.isFinite(look.shadeElev);
 
 // A resolved look as it should be for the home team of `theme`. May return
 // a changed copy, with `setup` and `build` of its own (see looks/index.js)
 // wrapped around any the look has. Called for every look world.js builds.
 export function venueLook(look, theme) {
-  return look;
+  if (!daylight(look)) return look;
+  const venue = venueFor(theme);
+  if (!venue) return look;
+  const wrap = (inner) => async (ctx) => {
+    fit(ctx);
+    return inner ? inner(ctx) : null;
+  };
+  const out = { ...look, venue, build: wrap(look.build) };
+  // A setup may hand back a build of its own.
+  if (look.setup) out.setup = async (ctx) => {
+    const more = await look.setup(ctx);
+    return more && more.build && !more.rig ? { ...more, build: wrap(more.build) } : more;
+  };
+  return out;
 }
 
-// More for one build (see `extend` in lighting.js).
+// Where each tune value sits in light.U.
+const SLOTS = { stands: ["uGxTune", 2], crowd: ["uGxForm2", 2], ends: ["uGxForm2", 3], lean: ["uGxForm3", 0] };
+const fitted = new WeakSet();
+
+// Sets one build's light for the stadium that stands in it.
+function fit(ctx) {
+  const { light, parts, settings } = ctx || {};
+  const U = light && light.U, st = parts && parts.stadium;
+  if (!U || !U.uGxVenue || !st || !st.venue || fitted.has(U)) return;
+  fitted.add(U);
+  const look = light.look || {};
+  const F = fitFor(measure(st), look);
+  for (const [k, s] of Object.entries(F.tune)) {
+    const [u, i] = SLOTS[k];
+    if (U[u]) U[u].value.setComponent(i, U[u].value.getComponent(i) * s);
+  }
+  U.uGxVenue.value.set(...F.venue);
+  U.uGxVenue2.value.set(...F.venue2);
+  if (settings && Number.isFinite(settings.exposure)) settings.exposure *= F.exposure;
+}
+
+// More for one build (see `extend` in lighting.js). The GLSL is the same
+// for every stadium; only uniforms differ.
 export function venueExt(ctx) {
-  return null;
+  const { look, rig, T } = ctx || {};
+  if (!look || !look.venue || !rig || rig.given || !rig.stadiumShadow || rig.floodlit || !(T && T.stands > 0)) return null;
+  const uniforms = { uGxVenue: { value: new THREE.Vector4(0, 0, 0, 0) }, uGxVenue2: { value: new THREE.Vector4(0, 0, 0, 0) } };
+  return {
+    uniforms,
+    // After the material's own light, which adds daylight through roofs.
+    post: (o, role, tag) => (role === "stands" ? standsAfter(o, tag) : ""),
+    edit(sh, tag, m) {
+      if (!m || !m.isShaderMaterial || typeof sh.vertexShader !== "string") return;
+      const was = sh.vertexShader;
+      sh.vertexShader = tag === "stadium-flags" ? flagLight(was) : crowdLift(was);
+      if (sh.vertexShader !== was) for (const u of ["uGxTune", "uGxForm", "uGxForm2", "uGxForm3"]) if (ctx.U && ctx.U[u]) sh.uniforms[u] ||= ctx.U[u];
+    },
+  };
 }
 
 // The elevation the stadium casts its shade from, in radians. `shadeClear`
 // is the share of the field that shade must leave in sun: a taller venue
-// casts from higher still.
+// casts from higher still. A lower one, fitted to its venue, casts from
+// nearer the sun's own height, so the shade the look means to keep shows.
 export function castElev(look, scene, cam) {
   if (!(look.shadeClear > 0)) return look.shadeElev;
-  const need = clearElev(scene, cam, look.yaw, Math.min(look.shadeClear, 1));
+  const share = Math.min(look.shadeClear, 1);
+  const [need, enough] = clearElevs(scene, cam, look.yaw, [share, Math.min(share + 0.07, 0.99)]);
   // Past 12 degrees more, shade in the stands stops matching their light.
-  return need > look.shadeElev ? Math.min(need, look.shadeElev + 0.21) : look.shadeElev;
+  if (need > look.shadeElev) return Math.min(need, look.shadeElev + 0.21);
+  if (need === null || !look.venue || !Number.isFinite(look.elev) || look.elev >= look.shadeElev || enough >= look.shadeElev) return look.shadeElev;
+  // A look that wants nearly all the field in sun keeps its cast.
+  const want = Math.min(1, Math.max(0, (0.93 - share) / 0.1));
+  return look.shadeElev + (Math.max(enough, look.elev) - look.shadeElev) * want;
 }
 
 // The elevation from which `share` of the playing field sees the sun over
 // whatever casts into `cam`'s layer, on the bearing `yaw`. Returns null
 // where no caster's triangles can be read. A thin mast shades a few spots
 // and so moves the answer little.
-export function clearElev(scene, cam, yaw, share) {
+export const clearElev = (scene, cam, yaw, share) => clearElevs(scene, cam, yaw, [share])[0];
+
+function clearElevs(scene, cam, yaw, shares) {
   const CELL = 2, R = 200, N = (2 * R) / CELL, LOW = 8, WIDE = 60;
   const cx = Math.cos(yaw), cy = Math.sin(yaw);
   let top = null;
@@ -66,7 +127,7 @@ export function clearElev(scene, cam, yaw, share) {
       }
     }
   });
-  if (!top) return null;
+  if (!top) return shares.map(() => null);
   // For each spot on the field, the steepest rise to anything sunward.
   const need = [];
   for (let x = -25; x <= 25; x += 2.5) for (let y = -48; y <= 48; y += 4) {
@@ -79,5 +140,5 @@ export function clearElev(scene, cam, yaw, share) {
     need.push(most);
   }
   need.sort((p, q) => p - q);
-  return Math.atan(need[Math.min(need.length - 1, Math.max(0, Math.floor(share * need.length)))]);
+  return shares.map((share) => Math.atan(need[Math.min(need.length - 1, Math.max(0, Math.floor(share * need.length)))]));
 }

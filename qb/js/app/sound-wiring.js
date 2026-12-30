@@ -12,6 +12,7 @@ const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "pena
 //   getMood     () => ({ twoMinute, hurryUp }) for the voices' intensity
 //   ownsPlay    () => true while the caller sounds the play's field and crowd itself
 // Returns { situationCue(kind) } for Situations actions, which have no events.
+// `quiet()` drops the line calls still queued, for a down left before the snap.
 export function wireSound(events, audio, { catchOnYac = false, getState = null, getMood = null, ownsPlay = null } = {}) {
   const on = (name, fn) => events.on(name, fn);
   let home = true;
@@ -295,5 +296,5 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     won: () => (audio.sfx("whistle"), cheer("td", 300)),
     lost: () => (audio.sfx("whistle"), cheer("sack", 300)),
   };
-  return { situationCue: (kind) => CUES[kind] && CUES[kind]() };
+  return { situationCue: (kind) => CUES[kind] && CUES[kind](), quiet };
 }

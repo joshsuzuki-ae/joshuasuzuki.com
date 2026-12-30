@@ -1,0 +1,7 @@
+/* Trackpad feel. */
+/* A sideways swipe over the game turns the head and never goes back a page. */
+:root:has(body.fp),
+body.fp,
+body.fp .fp-stage {
+  overscroll-behavior-x: none;
+}

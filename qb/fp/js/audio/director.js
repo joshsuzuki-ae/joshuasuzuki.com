@@ -9,16 +9,17 @@
 //   home()                  whether the offense is at home
 //   ear                     { x, y, inside }
 //   step()                  the footstep for today's turf
+//   next()                  (optional) whether the new renderer is drawing
+//   game()                  (optional) what main.js lends
 // }
+import { TOUCHED, afterTape, bounces, missBounces, stripBounces } from "./bounces.js";
 
 const WIDTH = 160 / 3;
-const GRAVITY = 10.73;
 const DT = 1 / 60;
 // As drawn (fp/js/view.js SNAP_TIME, js/gameday/motion.js releaseLag and FALL).
 const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 const releaseLag = (b) => Math.min(0.1, 0.25 * ((b && b.T) || 0));
 const LANDS = 0.5;
-const TOUCHED = new Set(["dropped", "broken up", "contested", "tipped", "batted at the line"]);
 const GAINS = new Set(["complete", "run", "scramble"]);
 const BIG = new Set(["td", "bigPlay", "int", "fumble", "sack"]);
 const AHEAD = 0.2; // cues whose sound builds up to the moment go out this early
@@ -39,34 +40,7 @@ export function snapTime(s) {
   return SNAP_TIME[stance] || (s.qb.y > s.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun);
 }
 
-// When and where a missed ball meets the turf (js/gameday/motion.js deadBall).
-export function bounces(b, why, t) {
-  if (!b.T || !b.from || !b.target) return [{ t: 0.1, x: b.x, y: b.y, hard: 0.6 }];
-  const touched = TOUCHED.has(why);
-  const keep = touched ? 0.1 : 0.7;
-  let vx = ((b.target.x - b.from.x) / b.T) * keep;
-  let vy = ((b.target.y - b.from.y) / b.T) * keep;
-  let vz = touched ? 0.9 : (b.vz0 || 0) - GRAVITY * Math.min(t - b.releaseT, b.T);
-  let h = Math.max(0, (b.z || 0) - 0.12);
-  let x = b.x;
-  let y = b.y;
-  let at = 0;
-  const out = [];
-  for (let n = 0; n < 3; n++) {
-    const fall = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * h)) / GRAVITY;
-    x += vx * fall;
-    y += vy * fall;
-    at += fall;
-    h = 0;
-    const hit = GRAVITY * fall - vz;
-    out.push({ t: at, x, y, hard: clamp(hit / 7, 0.3, 1) });
-    vz = hit * 0.36;
-    vx *= 0.45;
-    vy *= 0.45;
-    if (vz < 0.7) break;
-  }
-  return out;
-}
+export { bounces };
 
 // What the crowd makes of a finished play.
 export function verdict(s, r = s.result) {
@@ -119,6 +93,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
   let foot = 1;
   let pre = { s: null, seen: 0 };
 
+  const drawn = () => ({ next: !!(out.next && out.next()), inside: !!out.ear.inside, game: out.game ? out.game() : null });
   const at = (p, more) => ({ x: p.x, y: p.y, self: p === play.s.qb, ...more });
 
   function cue(name, when, o = {}) {
@@ -210,8 +185,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
         const foes = c.side === "D" ? s.offense : s.defense;
         const d = nearest(foes, c, 4, (p) => p.down > 0) || nearest(foes, c, 4) || c;
         const lag = t - (play.caughtAt ?? -9) < 0.15 ? 0.12 : 0;
-        cue("hitLight", t + lag, at(c, { gain: 1.5 }));
-        cue("bodyfall", t + lag + 0.35, { x: d.x, y: d.y, gain: 0.7 });
+        play.missed = [cue("hitLight", t + lag, at(c, { gain: 1.5 })), cue("bodyfall", t + lag + 0.35, { x: d.x, y: d.y, gain: 0.7 })];
         if (c !== qb || s.qbRunner) {
           if (!(t - play.gasped < 2.5) && !(play.deep && t - (play.caughtAt ?? -9) < 1)) cheer("missed", t + 0.15);
           play.gasped = t;
@@ -351,7 +325,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
     play.cues = play.cues.filter((c) => !c.minor || c.t <= now);
     const kind = verdict(s, r);
     play.verdict = kind;
-    const facts = { why: r.why, deep: !!play.deep, pick6: !!r.pick6 };
+    const facts = { why: r.why, deep: !!play.deep, pick6: !!r.pick6, yards: r.yards || 0, how: r.kind };
     let spot = s.qb;
     let whistle = 0.6;
 
@@ -361,8 +335,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
       const t0 = tail ? tail.missT : s.t;
       const start = tail && Number.isFinite(tail.missTapeT) ? tail.missTapeT : now;
       if (TOUCHED.has(r.why)) cue(r.why === "dropped" ? "catch" : "tip", start, { x: b.x, y: b.y, gain: r.why === "dropped" ? 0.6 : 1 });
-      const hits = bounces(b, r.why, t0);
-      hits.forEach((h, i) => cue("bounce", start + h.t, { x: h.x, y: h.y, gain: h.hard * (i ? 0.8 : 1), minor: i > 0 }));
+      const hits = missBounces(s, b, r.why, t0, drawn());
+      hits.forEach((h, i) => cue("bounce", start + h.t, { x: h.x, y: h.y, gain: h.hard * (i ? 0.8 : 1), minor: i > 0, nth: i, ...(h.note ? { note: h.note } : null) }));
       spot = hits[0];
       cheer(kind, start + (TOUCHED.has(r.why) ? 0.1 : Math.min(0.5, hits[0].t)), facts);
       whistle = start - now + clamp(hits[0].t + 0.3, 0.5, 1.1);
@@ -372,8 +346,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
       cue("bodyfall", now + 0.4, at(s.qb, { held: true }));
       if (r.fumble) {
         cue("tip", now + 0.05, at(s.qb, { held: true }));
-        cue("bounce", now + 0.45, { x: s.qb.x + 0.8, y: s.qb.y - 0.5, held: true });
-        cue("bounce", now + 0.75, { x: s.qb.x + 1.2, y: s.qb.y - 0.8, gain: 0.5, held: true, minor: true });
+        stripBounces(s, drawn()).forEach((h, i) => cue("bounce", now + h.t, { x: h.x, y: h.y, gain: h.hard, held: true, nth: i, ...(i ? { minor: true } : null), ...(h.note ? { note: h.note } : null) }));
       }
       cheer(kind, now + 0.12, facts);
       whistle = 0.55;
@@ -405,6 +378,12 @@ export function createDirector(out, { dice = Math.random } = {}) {
         // (A run's film brakes before the tackle.)
         if (r.kind === "run") closing = Math.max(closing, 4 + Math.max(0, r.yards || 0) * 0.5);
         const hit = hitFor(closing);
+        // Broken and made on the same instant: only the tackle is heard.
+        if (now - (play.missAt ?? -9) < 0.1) {
+          const kept = (q) => !play.missed.includes(q);
+          play.due = play.due.filter(kept);
+          play.cues = play.cues.filter(kept);
+        }
         cue(hit, now + lag, at(c, hit === "hitLight" ? { gain: 1.5, carry: "play" } : {}));
         cue("bodyfall", now + lag + (mine ? 0.3 : LANDS), at(c, { gain: hit === "hitHeavy" ? 1.2 : 1 }));
         whistle = mine ? 0.4 : 0.75;
@@ -468,7 +447,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
       rp.after = 0;
       rp.sorted = play.cues
         .filter((c) => !c.live && !isWhistle(c))
-        .map((c) => ({ c, t: c.t > end ? end + Math.min(TAIL, (c.t - end) * 0.6) : c.t }))
+        .map((c) => ({ c, t: c.t > end ? afterTape(c, end, TAIL, drawn()) : c.t }))
+        .filter((e) => e.t != null)
         .sort((a, b) => a.t - b.t);
       while (rp.i < rp.sorted.length && rp.sorted[rp.i].t < to - 0.02) rp.i++;
       stepAt = -1;

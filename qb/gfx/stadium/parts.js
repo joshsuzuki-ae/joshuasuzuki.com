@@ -433,8 +433,31 @@ export function createSite(pal, seed = 1) {
       band(t0, t1, fd, zb, zt, 0.22, 0.12, (a, b, d, z0, z1) => ribbon(a, b, d, z0, z1, ribbonO), fascia);
     } else if (front === "slim") {
       use(lipM); strip(t0, t1, fd + 0.8, zb - 0.7, fd, zb); strip(t0, t1, fd, zb, fd, zb + 0.4);
-      use(fascia); strip(t0, t1, fd, zb + 0.4, fd, zt - 1.7, { v0: zb, v1: zt });
-      band(t0, t1, fd, zt - 1.7, zt, 0.15, 0.1, (a, b, d, z0, z1) => ribbon(a, b, d, z0, z1, ribbonO), P.dark);
+      const run = (a, b, h, fill) => {
+        use(fascia); strip(a, b, fd, zb + 0.4, fd, zt - h - 0.3, { v0: zb, v1: zt });
+        band(a, b, fd, zt - h - 0.3, zt, 0.15, 0.1, fill, P.dark);
+      };
+      // The score takes a taller panel let into the fascia, wherever the
+      // middle of a straight run has room for it.
+      const tall = Math.min(2, zt - zb - 1.0), w = tall * LIVE_ASPECT.ribbon, gap = 0.3;
+      const legs = samples(t0, t1, fd, 1e9, 1e9), panels = [];
+      if (tall > 1.5 && !(ribbonO && ribbonO.game === false)) for (let i = 0; i + 1 < legs.length; i++) {
+        const a = legs[i], b = legs[i + 1], m = (a + b) / 2;
+        if (grow(m, fd) === 1 && b - a > w * 1.5) panels.push([m - w / 2, m + w / 2]);
+      }
+      const slim = (a, b) => run(a, b, 1.4, (p, q, d, z0, z1) => ribbon(p, q, d, z0, z1, panels.length ? { ...ribbonO, game: false } : ribbonO));
+      let t = t0;
+      for (const [a, b] of panels) {
+        slim(t, a - gap);
+        run(a - gap, b + gap, tall, (p, q, d, z0, z1) => {
+          arc(live, a, b, d, z0, z1, [0, 0, 1, 1], liveEx("ribbon"));
+          use(P.dark);
+          strip(p, a, d, z0, d, z1); strip(b, q, d, z0, d, z1);
+          sideBox(p, 1, fd, d, z0, zt - 1.55); sideBox(q, -1, fd, d, z0, zt - 1.55);
+        });
+        t = b + gap;
+      }
+      slim(t, t1);
     } else {
       use(lipM); strip(t0, t1, fd + 0.8, zb - 0.7, fd, zb); strip(t0, t1, fd, zb, fd, zb + 0.5);
       use(fascia); strip(t0, t1, fd, zb + 0.5, fd, zt, { v0: zb, v1: zt });

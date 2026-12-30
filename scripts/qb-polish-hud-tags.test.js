@@ -318,6 +318,44 @@ test("a tag under a panel that opens leaves at once", async () => {
   }
 });
 
+test("a chip held beside a caption stays flush with it and is not handed off", async () => {
+  const { L } = await mods;
+  const radio = [{ left: 262, top: 66, right: 595, bottom: 181 }];
+  for (const hold of [false, true]) {
+    for (const [x, cy, vx, vy] of [[200, 140, 3, 0], [660, 140, -3, 0], [420, 240, 0, -3]]) {
+      const lay = L.createTagLayout();
+      const t = chip("a", x, cy);
+      L.layoutTags(lay, [t], WIDE, radio, Infinity, THUMB);
+      t.hold = hold;
+      let still = 0;
+      for (let f = 0; f < 30; f++) {
+        const was = { ...t };
+        t.x += vx;
+        t.y += vy;
+        touchFrame(L, lay, [t], WIDE, radio, THUMB, `frame ${f}`);
+        assert.ok(!overlap(rect(t, false), radio[0]), `frame ${f}: drawn clear of the caption`);
+        if (home(t) > 5 && Math.hypot(t.cx - was.cx, t.cy - was.cy) < 0.01) still++;
+      }
+      assert.equal(t.hop, 0, "no handoff while held beside it");
+      assert.ok(still > 8, `it rests flush with the caption (${still} frames)`);
+      // The caption edging over it moves it aside without a handoff.
+      const r = radio[0];
+      const wider = [{ left: r.left - (vx > 0 ? 14 : 0), top: r.top, right: r.right + (vx < 0 ? 14 : 0), bottom: r.bottom + (vy < 0 ? 14 : 0) }];
+      L.layoutTags(lay, [t], WIDE, wider, DT, THUMB);
+      assert.equal(t.hop, 0, "a small correction is no handoff");
+      assert.ok(Math.hypot(t.cx - t.gx, t.cy - t.gy) < 0.01 && !overlap(rect(t, false), wider[0]), "and is made at once");
+    }
+  }
+  // A long way out from under a panel is still a handoff.
+  const lay = L.createTagLayout();
+  const t = chip("b", 420, 120);
+  const panel = [{ left: 250, top: 60, right: 600, bottom: 200 }];
+  L.layoutTags(lay, [t], WIDE, [], Infinity, THUMB);
+  L.layoutTags(lay, [t], WIDE, [], DT, THUMB);
+  L.layoutTags(lay, [t], WIDE, panel, DT, THUMB);
+  assert.equal(t.hop, 1);
+});
+
 test("leader lines keep out from behind other tags", async () => {
   const { M } = await mods;
   const at = (id, x, y, cx, cy) => ({ id, x, y, cx, cy, w: 54, h: 32, lift: 12, side: 0 });

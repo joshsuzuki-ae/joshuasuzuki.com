@@ -136,9 +136,9 @@ test("the reason qualifies a grade that points away from the outcome", async () 
   assert.equal(M.reasonOf(s, stopped).link, "The corner closed on it, but graded the same caught or not.");
   assert.ok(!strings(M.breakdownOf(s, stopped)).some((t) => /closed on it|Graded on/.test(t)), "the breakdown leaves that line to the slab");
   r = M.reasonOf(s, as({ kind: "int", yards: 0 }, { play: -0.5, why: "Late.", notes: ["Graded on the decision (13% pick risk on that read), not the bounce: not a danger play."] }));
-  assert.match(r.link, /13% pick risk/);
+  assert.equal(r.link, "Graded on read and timing, not the interception.");
   r = M.reasonOf(s, as({ kind: "int", yards: 0 }, { play: -0.5, why: "Late.", notes: ["Graded on the decision (0% pick risk on that read), not the bounce: not a danger play."] }));
-  assert.match(r.link, /^A rare pick/);
+  assert.equal(r.link, "Graded on read and timing, not the interception.");
   r = M.reasonOf({ ...s, togo: 7 }, as({ kind: "complete", yards: 8 }, { play: 0, why: "6 yards in the air, short of the sticks." }, { firstDown: true }));
   assert.ok(!/short of the sticks/.test(r.text), r.text);
   r = M.reasonOf(s, as({ kind: "complete", yards: 10 }, { play: 0.5, why: "Through the sticks in the air: 11 yards." }, { firstDown: true }));
@@ -212,7 +212,7 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
     if (Array.isArray(g.everyThrow) && g.everyThrow.length) assert.ok(sec("reads").rows.length >= g.everyThrow.length);
     if (g.timeToThrow > 0) assert.ok(sec("timing") || sec("decision").stats.some((x) => x.label === "Release" || x.label === "You pressed"));
     const r = M.reasonOf(s, e);
-    if (r.full !== r.text) assert.equal(`${r.text} ${sec("decision").why}`, r.full, "only what the slab cut");
+    if (r.full !== r.text) assert.equal(`${r.text} ${sec("decision").why.replace(/[Gg]raded as an? (\d+)-yd throw/, "$1 yd in the air")}`, r.full, "only what the slab cut");
     else if (sec("decision")) assert.equal(sec("decision").why, "");
     if (r.link) assert.ok(!sec("decision") || !sec("decision").basis);
     for (const x of [sec("timing"), sec("decision")].filter(Boolean)) {
@@ -224,12 +224,12 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
       assert.equal(sec("protection").stats[0].value, String(rv.rushers));
       const text = sec("defense") ? sec("defense").text : "";
       if (rv.rushers !== 6) assert.ok(!/Six rushers/.test(text), text);
-      if (rv.rushers < 6) assert.ok(!/six or more come/.test(text), text);
-      if (rv.rushers !== 5) assert.ok(!/five come|Five-man/.test(text), text);
+      if (rv.rushers < 6) assert.ok(!/six or more (come|rush)/.test(text), text);
+      if (rv.rushers !== 5) assert.ok(!/five (come|rush)|Five-man/.test(text), text);
     }
-    const cols = view.columnsOf(b.sections);
-    assert.equal(cols[0], 0);
-    assert.deepEqual(view.bandsOf(b.sections).flat(), b.sections, "the bands keep the order");
+    const pages = view.pagesOf(b.sections);
+    assert.ok(["decision", "timing"].includes(pages[0].lead[0].id), "the decision and timing come first");
+    assert.deepEqual(pages.flatMap((x) => [...x.lead, ...x.side]).filter((x) => x.id !== "alert").map((x) => x.id).sort(), [...ids].sort(), "every section is on one page");
   }
   assert.equal(M.tidy("🏈 Thrown"), "Thrown");
   const p = played.find((x) => x.entry.result.kind === "complete");
@@ -331,15 +331,15 @@ test("a longer caption holds longer", async () => {
 
 test("a Situation's buttons read as a name over its detail", async () => {
   const { M } = await setup();
-  assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · -13s", tone: "" });
-  assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "-2s", tone: "" });
+  assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · −13s", tone: "" });
+  assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "−2s", tone: "" });
   assert.deepEqual(M.toolOf("Timeout (2)"), { group: "clock", name: "Timeout", detail: "2 left", tone: "" });
   assert.deepEqual(M.toolOf("Tempo: Hurry"), { group: "clock", name: "Tempo", detail: "Hurry-up", tone: "" });
-  assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock expires", tone: "bad" });
+  assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock runs out", tone: "bad" });
   assert.equal(M.toolOf("40-yd FG · 2MW").detail, "To 2:00 warning");
   assert.equal(M.toolOf("Kneel · ices it").tone, "good");
-  assert.deepEqual(M.toolOf("Kick PAT · up 3"), { group: "", name: "Kick PAT", detail: "Up 3", tone: "" });
-  assert.equal(M.toolOf("Onside kick (7.5%)").detail, "7.5%");
+  assert.deepEqual(M.toolOf("Kick PAT · up 3"), { group: "", name: "Kick extra point", detail: "Up 3", tone: "" });
+  assert.equal(M.toolOf("Onside kick (7.5%)").detail, "7.5% chance");
   assert.deepEqual(M.toolOf("Continue"), { group: "", name: "Continue", detail: "", tone: "" });
 });
 

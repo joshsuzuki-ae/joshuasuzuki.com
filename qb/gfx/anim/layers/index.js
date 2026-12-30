@@ -46,8 +46,14 @@ import react from "./react.js";
 import reach from "./catch.js";
 import passer from "./passer.js";
 import eyes from "./eyes.js";
+import cover from "./cover.js";
+import trench from "./trench.js";
+import celebrate from "./celebrate.js";
+import carry from "./carry.js";
+import pursuit from "./pursuit.js";
+import handoff from "./handoff.js";
 
-export const LAYERS = { stance, loco, line, react, catch: reach, passer, eyes };
+export const LAYERS = { stance, loco, cover, trench, line, react, celebrate, catch: reach, carry, pursuit, handoff, passer, eyes };
 const HOOKS = ["frame", "intent", "loco", "run", "src", "base", "hold", "post", "all"];
 
 // which: true for all, false for none, or a list of names.

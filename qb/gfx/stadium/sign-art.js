@@ -33,7 +33,9 @@ export function art(g, theme, look) {
     const e = o.edge || (old ? mix(A, INK, 0.6) : "rgba(0,0,0,0.5)"), d = kind === 1 ? [0, 0.05] : old ? [0.07, 0.07] : [0.05, 0.06];
     return say(s, x, y, z, c, { sh: [e, ...d], ...(old ? { ol: [c, 0.035] } : {}), ...q });
   };
-  const small = (s, x, y, z, c = W, o = {}) => say(s, x, y, z, c, { f: sm, tr: old ? 0.12 : 0.16, ...o });
+  // Thin type in a deep red is lifted a little to stay legible.
+  const fine = L(T) < 0.32 ? mix(T, W, 0.3) : T;
+  const small = (s, x, y, z, c = W, o = {}) => say(s, x, y, z, c === T ? fine : c, { f: sm, tr: old ? 0.12 : 0.16, ...o });
   const ghost = (s, x, y, z, c, o = {}) => say(s, x, y, z, null, { f, ol: [c, 0.018], ...o });
 
   // An abstract emblem: the team's own figure inside the venue's frame.

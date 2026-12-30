@@ -1,0 +1,482 @@
+// Who stands how before the snap. The choice of stance follows the same
+// rules the game has always used (position, alignment, depth, whether the
+// quarterback is under center), so nothing a quarterback reads off a stance
+// changes and nothing new gives a call away. Within a stance each player
+// has his own build of it.
+import { clamp, smooth } from "../../locomotion/math.js";
+import { makeFK, newPose } from "../../skeleton.js";
+import { PX, PY, PZ, YAW, TWIST, LEAN, ARCH, SIDE, ROLL, LOOK, NOD, TILT, SHRUG, REACH, SINK, F0, FN, FX, FZ, FYAW, HEEL, TOE, KNEE, DOWN, A0, AN, HX, EX, DX, NX, GRIP, CURL, PIN, newSpec, pose, arm, liftArms } from "./body.js";
+
+// Number in [-1, 1] fixed by a seed and a slot.
+export function jit(seed, slot) {
+  let x = Math.imul((seed | 0) ^ Math.imul(slot + 1, 0x9e3779b1), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  x ^= x >>> 16;
+  return ((x >>> 0) / 4294967296) * 2 - 1;
+}
+const pick = (seed, slot, n) => Math.min(n - 1, Math.floor((jit(seed, slot) * 0.5 + 0.5) * n));
+
+// What stays the same for one play.
+export function playSeed(s) {
+  return (Math.round((s.los || 0) * 10) * 131 + Math.round((s.ballX || 0) * 10) * 17 + (s.down || 0) * 7919 + Math.round((s.togo || 0) * 4) * 104729) | 0;
+}
+
+// The stance for player p standing at (x, y). `at` answers where the
+// quarterback and the offense's tight ends lined up: { qbUnder, teL, teR }.
+// Returns { role, kind, inside } with inside +1 when the ball is to his left.
+export function classify(p, s, x, y, at) {
+  const dx = Math.abs(x - s.ballX), depth = y - s.los, O = p.side === "O";
+  const inside = O ? (x < s.ballX ? -1 : 1) : x < s.ballX ? 1 : -1;
+  const is = (role, kind) => ({ role, kind, inside, offense: O });
+  if (p.pos === "OL") {
+    if (p.label === "C") return is("center", "three");
+    if (p.label === "LT" || p.label === "RT") return is("tackle", "two");
+    return is("guard", "three");
+  }
+  if ((p.pos === "RB" || p.pos === "FB") && dx <= 3.5) {
+    if (p.pos === "FB" && at.qbUnder && dx < 0.6) return is("fullback3", "three");
+    if (p.pos === "FB") return is("fullback", "rb");
+    return is(y <= s.los - 6 ? "tailback" : "back", "rb");
+  }
+  if (p.pos === "TE") {
+    if (dx < 4.5 && y > s.los - 1) return at.qbUnder ? is("tight3", "three") : is("tight2", "two");
+    if (dx < 6) return is("wing", "two");
+    return is("split", "wr");
+  }
+  if (O) return is(y > s.los - 1 ? "wide" : "flanker", "wr");
+  if (p.pos === "DL") return is(p.role === "RDT" || dx < 1.6 ? "nose" : "dtackle", "three");
+  if (p.pos === "EDGE") {
+    let down = false;
+    if (Math.abs(depth) < 1.6) {
+      const mine = x < s.ballX ? at.teL : at.teR;
+      down = at.teL && at.teR ? true : at.teL || at.teR ? !mine : p.role === "RE";
+    }
+    return down ? is("edge3", "three") : is("edge2", "lb");
+  }
+  if (p.pos === "LB") return is(Math.abs(depth) < 2.5 ? "mug" : "backer", "lb");
+  if (p.pos === "S" && p.role !== "DIME") return is(depth >= 10 ? "deep" : "box", "db");
+  return is(depth < 2.8 ? "press" : "off", "db");
+}
+export const inlineTight = (p, s, x, y) => p.pos === "TE" && Math.abs(x - s.ballX) < 4.5 && y > s.los - 1;
+
+// ---- Laying out one stance.
+const scratch = new WeakMap();
+function kit(B) {
+  let k = scratch.get(B);
+  if (!k) scratch.set(B, (k = { pose: newPose(B.sk), fk: makeFK(), abs: newSpec() }));
+  return k;
+}
+
+// Builds the plan for a stance. env: { far: yards across to the ball,
+// ball: [x, y, z] of the ball in rig space and its length `len`, for the center }.
+// Returns { plan, pins: [x,y,z, x,y,z], lead, life }.
+export function build(B, C, seed, env = {}) {
+  const K = kit(B), s = K.abs, g = K.fk.gp, sk = B.sk, u = B.u, G = B.girth;
+  s.fill(0);
+  const j = (n) => jit(seed, n), one = (n, of) => pick(seed, n + 40, of);
+  const IN = C.inside, OUT = -IN, idx = (sg) => (sg > 0 ? 0 : 1);
+  const wide = (B.shW / 0.25) * (1 + 0.12 * G); // breadth of the base
+  const A = B.reach; // shoulder to palm
+  const thick = (0.1 + 0.04 * G) * u; // half a thigh
+  let life = { sway: 1, breath: 1, scan: 0.3, every: 2.6, hands: 1, bob: 0 };
+
+  const trunk = (y, z, lean, o = {}) => {
+    s[PX] = (o.x || 0) * u; s[PY] = y * u; s[PZ] = z * u; s[LEAN] = lean;
+    s[ARCH] = o.arch ?? 0.03; s[YAW] = o.yaw || 0; s[TWIST] = o.twist || 0; s[SIDE] = o.side || 0; s[ROLL] = o.roll || 0;
+    s[LOOK] = o.look || 0; s[NOD] = o.nod ?? 0.08; s[TILT] = o.tilt ?? j(30) * 0.05; s[SHRUG] = o.shrug ?? 0.02; s[REACH] = o.reach ?? 0.04;
+    s[SINK] = 0.08 * u;
+  };
+  // Foot on side sg: `out` from the middle, `z` ahead, toes turned `turn` outward.
+  const foot = (sg, out, z, o = {}) => {
+    const f = F0 + idx(sg) * FN, yaw = o.about ?? s[YAW], c = Math.cos(yaw), n = Math.sin(yaw);
+    const x = sg * out * wide, zz = z * u;
+    s[f + FX] = s[PX] * (o.about !== undefined ? 1 : 0) + x * c + zz * n; s[f + FZ] = s[PZ] * (o.about !== undefined ? 1 : 0) + zz * c - x * n;
+    s[f + FYAW] = yaw + sg * (o.turn ?? 0.15); s[f + HEEL] = o.heel || 0; s[f + TOE] = 0; s[f + KNEE] = o.knee ?? 0.12; s[f + DOWN] = 1;
+  };
+  const lay = () => pose(B, K.pose, K.fk, s);
+  const J = (b) => [g[b * 3], g[b * 3 + 1], g[b * 3 + 2]];
+  const sh = (sg) => J(sk.sides[idx(sg)].arm.a), knee = (sg) => J(sk.sides[idx(sg)].leg.b), hip = (sg) => J(sk.sides[idx(sg)].leg.a);
+  // A direction given in the chest's frame, x outward for side sg.
+  const dir = (sg, x, y, z) => { const a = s[YAW] + s[TWIST], c = Math.cos(a), n = Math.sin(a), X = x * sg; return [X * c + z * n, y, z * c - X * n]; };
+  const hand = (sg, at, elbow, o = {}) => {
+    const a = A0 + idx(sg) * AN, d = o.d || dir(sg, 0, -1, 0.3), n = o.n || dir(sg, -1, 0, 0);
+    for (let c = 0; c < 3; c++) { s[a + HX + c] = at[c]; s[a + EX + c] = elbow[c]; s[a + DX + c] = d[c]; s[a + NX + c] = n[c]; }
+    s[a + GRIP] = o.d ? o.grip ?? 1 : 0; s[a + CURL] = o.curl ?? 0.5; s[a + PIN] = o.pin || 0;
+  };
+  // Hand placed from its shoulder, in shares of the arm's reach.
+  const from = (sg, x, y, z) => { const S = sh(sg), d = dir(sg, x * A, y * A, z * A); return [S[0] + d[0], S[1] + d[1], S[2] + d[2]]; };
+  const clear = 0.04 + 0.1 * G; // outward room beside a broad chest
+
+  // -- Stock hands.
+  const plant = (sg, out = 0, fwd = 0.1, o = {}) => {
+    const S = sh(sg), d = dir(sg, out * u, 0, fwd * u);
+    hand(sg, [S[0] + d[0], 0.12 * u, S[2] + d[2]], dir(sg, 0.4, 0.1, -1), { d: dir(sg, 0.05, -1, 0.15), n: dir(sg, -0.3, 0, -1), grip: 0.8, curl: o.curl ?? 0.3, pin: 1 });
+  };
+  // Palm on the thigh, `k` of the way from hip to knee.
+  const onThigh = (sg, k = 0.72, out = 0.02) => {
+    const H = hip(sg), N = knee(sg), t = [N[0] - H[0], N[1] - H[1], N[2] - H[2]], l = Math.hypot(...t) || 1;
+    const T = t.map((v) => v / l), o = dir(sg, 1, 0, 0);
+    // The top of the thigh: square to it, toward up and forward.
+    let up = [T[1] * o[2] - T[2] * o[1], T[2] * o[0] - T[0] * o[2], T[0] * o[1] - T[1] * o[0]];
+    const f = dir(sg, 0, 1, 0.6);
+    if (up[0] * f[0] + up[1] * f[1] + up[2] * f[2] < 0) up = up.map((v) => -v);
+    const ul = Math.hypot(...up) || 1; up = up.map((v) => v / ul);
+    const at = [0, 1, 2].map((c) => H[c] + t[c] * k + up[c] * thick + o[c] * out * u);
+    hand(sg, at, dir(sg, 0.8, 0.1, -0.6), { d: [T[0] - o[0] * 0.35, T[1], T[2] - o[2] * 0.35], n: up.map((v) => -v), grip: 0.85, curl: 0.45 });
+  };
+  // Forearm laid across the thigh, hand hanging inside the knee.
+  const across = (sg, k = 0.85) => {
+    const H = hip(sg), N = knee(sg), S = sh(sg), o = dir(sg, -0.1 * u, 0, 0.12 * u);
+    const at = [H[0] + (N[0] - H[0]) * k + o[0], Math.min(H[1] + (N[1] - H[1]) * k + thick * 0.8, S[1] - 0.3 * A), H[2] + (N[2] - H[2]) * k + o[2]];
+    hand(sg, at, dir(sg, 1, -0.1, -0.5), { d: dir(sg, -0.5, -0.6, 0.6), n: dir(sg, -0.3, -0.5, -0.8), grip: 0.6, curl: 0.6 });
+  };
+  const hang = (sg, out = 0.1, fwd = 0.22, len = 0.9, curl = 0.55) => hand(sg, from(sg, out + clear, -len, fwd), dir(sg, 0.5, 0, -1), { curl });
+  // Sprinter's arms: one driven forward, the other drawn back.
+  const drive1 = (sg, k = 1) => hand(sg, from(sg, -0.02 + clear, -0.62 + 0.06 * k, 0.22 + 0.36 * k), dir(sg, 0.4, -1, -0.6), { curl: 0.7 });
+  const draw1 = (sg, k = 1) => hand(sg, from(sg, 0.12 + clear, -0.84 + 0.08 * k, -0.1 - 0.3 * k), dir(sg, 0.35, 0.3, -1), { curl: 0.7 });
+  const guard = (sg, x = -0.08, y = -0.45, z = 0.5, o = {}) => hand(sg, from(sg, x + clear * 0.5, y, z), dir(sg, 0.5, -1, -0.4), { d: dir(sg, -0.15, 0.6, 0.8), n: dir(sg, -0.75, -0.2, 0.6), grip: 0.6, curl: o.curl ?? 0.3 });
+  const onHip = (sg) => {
+    const H = hip(sg), d = dir(sg, thick * 1.25 + 0.03 * u, 0.1 * u, 0.02 * u);
+    hand(sg, [H[0] + d[0], H[1] + d[1], H[2] + d[2]], dir(sg, 1, 0.1, -0.35), { d: dir(sg, -0.1, -0.8, 0.6), n: dir(sg, -1, 0, 0), grip: 0.8, curl: 0.3 });
+  };
+  // Lowers or raises the trunk until the shoulders ride `h` off the turf.
+  const shouldersAt = (h, fwd = null) => {
+    for (let n = 0; n < 3; n++) {
+      lay();
+      const my = (g[25] + g[55]) / 2, mz = (g[26] + g[56]) / 2;
+      s[LEAN] = clamp(s[LEAN] + Math.asin(clamp((my - h) / B.torso, -0.5, 0.5)) * 1.1, 0.6, 1.85);
+      if (fwd !== null) s[PZ] += fwd - mz;
+    }
+    lay();
+  };
+  // LOOK is against the chest; this takes a turn against the way he faces.
+  const gaze = (a) => a - s[YAW] - s[TWIST];
+
+  let lead = 0, twoHands = false; // the foot in front, +1 left
+  const any = j(1) > 0 ? 1 : -1;
+  const r = C.role;
+
+  // A three-point crouch with hand `D` down and the other foot in front.
+  const crouch = (D, o) => {
+    const F = -D; lead = F;
+    const st = o.stagger * (1 + j(2) * 0.4), w = o.w * (1 + j(3) * 0.14), z = o.z ?? -0.3;
+    trunk(o.hip + j(4) * 0.03, z, 1.45, { arch: (o.arch ?? -0.02) + j(5) * 0.04, twist: D * (0.06 + j(6) * 0.04), yaw: D * (o.yaw ?? 0.03) + j(21) * 0.06, side: D * 0.02, look: (o.look || 0) + j(7) * 0.08, nod: (o.nod ?? 0.42) + j(8) * 0.08, reach: 0.12, shrug: 0.06 });
+    const z0 = z + (o.feet ?? -0.02) + j(22) * 0.03;
+    foot(F, w, z0 + st / 2, { turn: 0.18 + j(9) * 0.1, heel: 0.15 + j(10) * 0.1, knee: 0.22 + 0.08 * G });
+    foot(D, w * 1.03, z0 - st / 2, { turn: 0.25 + j(11) * 0.1, heel: (o.heel ?? 0.5) + j(12) * 0.12, knee: 0.18 + 0.08 * G });
+    shouldersAt(A * (o.low ?? 0.95) + 0.12 * u + j(13) * 0.012 * u);
+    plant(D, (o.out ?? -0.03) + j(14) * 0.04, (o.fwd ?? 0.1) + j(15) * 0.03);
+    const style = o.style ?? one(1, 3), v = j(16) * 0.08;
+    // The free arm: drawn back beside the ribs, hanging loose, or held out
+    // ready in front of the knee.
+    if (style === 0) hand(F, from(F, 0.1 + clear, -0.62 + v * 0.6, -0.04 + v * 0.6), dir(F, 0.45, 0.2, -1), { curl: 0.65 });
+    else if (style === 1) hand(F, from(F, 0.06 + clear, -0.7 + v, 0.02 + v), dir(F, 0.5, 0.3, -1), { curl: 0.6 });
+    else hand(F, from(F, 0.02 + clear, -0.6 + v, 0.24 + v), dir(F, 0.7, 0.1, -1), { d: dir(F, -0.2, -0.5, 0.85), n: dir(F, -0.7, -0.6, -0.2), grip: 0.5, curl: 0.45 });
+    life = { sway: 0.4, breath: 1.3, scan: 0.18, every: 2.8, hands: 0.5, bob: 0 };
+  };
+  // A coiled two-point crouch with foot F in front.
+  const coil = (F, o) => {
+    lead = F;
+    const st = o.stagger * (1 + j(2) * 0.25), w = o.w * (1 + j(3) * 0.1), z = o.z ?? -0.14;
+    trunk(o.hip + j(4) * 0.025, z, o.lean + j(5) * 0.06, { arch: (o.arch ?? 0.03) + j(6) * 0.04, yaw: -F * (o.yaw ?? 0.1) * (1 + j(7) * 0.4), twist: F * (o.twist ?? 0.06), look: F * (o.yaw ?? 0.1) * 0.6 + (o.look || 0) + j(8) * 0.06, nod: (o.nod ?? 0.2) + j(9) * 0.06, reach: 0.08 });
+    foot(F, w, z + 0.08 + st / 2, { turn: 0.15 + j(10) * 0.08, heel: 0.06, knee: 0.18 + 0.08 * G });
+    foot(-F, w * 1.04, z + 0.08 - st / 2, { turn: 0.35 + j(11) * 0.12, heel: (o.heel ?? 0.3) + j(12) * 0.1, knee: 0.14 + 0.08 * G });
+    lay();
+  };
+
+  switch (r) {
+    case "center": {
+      // Wide and square over the ball, right hand on its crown.
+      const b = env.ball || [0, 0.14, 0.33, 0.3], L = b[3], R = L * 0.305;
+      const w = 0.34 * (1 + j(3) * 0.06), st = 0.06 + j(2) * 0.04;
+      trunk(0.72 + j(4) * 0.02, -0.2, 1.35, { arch: j(5) * 0.04, nod: 0.38 + j(8) * 0.06, reach: 0.14, shrug: 0.08, look: j(7) * 0.05 });
+      // The hand takes the ball on top, a little toward its nose.
+      const along = 0.16 * L, nose = [0.94, -0.34], upv = [0.34, 0.94], lift = R * 0.98 + 0.035 * u;
+      const rx = b[0] - 0.035 * u, ry = b[1] + nose[1] * along + upv[1] * lift, rz = b[2] + nose[0] * along + upv[0] * lift;
+      const top = Math.min(ry + A * 0.82, (0.8 + j(13) * 0.015) * u);
+      s[PX] = b[0] * 0.8;
+      shouldersAt(top, b[2] - 0.1 * u);
+      const z0 = s[PZ] / u + 0.04;
+      foot(1, w, z0 + st / 2, { turn: 0.28, heel: 0.15, knee: 0.32 }); foot(-1, w, z0 - st / 2, { turn: 0.28, heel: 0.25, knee: 0.32 });
+      s[F0 + FX] += s[PX]; s[F0 + FN + FX] += s[PX];
+      shouldersAt(top, b[2] - 0.1 * u);
+      hand(-1, [rx, ry, rz], dir(-1, 0.6, 0.3, -1), { d: [0.2, -0.6, 0.78], n: [0.25, -0.8, -0.55], grip: 1, curl: 0.75, pin: 1 });
+      // The game spots the ball midway between his hands, so the other
+      // hand waits opposite, just off the turf beside the ball.
+      const both = (twoHands = one(1, 3) === 0);
+      if (both) {
+        // Two hands on the ball.
+        const a = A0 + AN, k = R * 0.95 + 0.03 * u;
+        s[a] = b[0] - k * 0.85; s[a + 1] = b[1] + k * 0.55; s[a + 2] = b[2] + 0.02 * L;
+        s[a + DX] = 0.2; s[a + DX + 1] = -0.75; s[a + DX + 2] = 0.6; s[a + NX] = 0.8; s[a + NX + 1] = -0.55; s[a + NX + 2] = -0.2;
+        hand(1, [2 * b[0] - s[a], s[a + 1], 2 * b[2] - s[a + 2]], dir(1, 0.5, 0.3, -1), { d: [-0.2, -0.75, 0.6], n: [-0.8, -0.55, -0.2], grip: 1, curl: 0.75, pin: 1 });
+      } else {
+        // The off hand is as far left of the ball as the right is right of
+        // it. Spread them a little more so it clears the ball.
+        const a = A0 + AN;
+        s[a] = b[0] - R * 0.55; s[a + 1] = b[1] + nose[1] * along + upv[1] * lift * 0.92; s[a + 2] = b[2] + 0.07 * u;
+        s[a + NX] = 0.55;
+        hand(1, [2 * b[0] - s[a], Math.max(0.36 * u, s[a + 1] + 0.16 * u), 2 * b[2] - s[a + 2]], dir(1, 0.9, 0.3, -0.8), { d: dir(1, -0.3, -0.7, 0.65), n: dir(1, -0.8, -0.5, -0.2), grip: 0.7, curl: 0.5, pin: 1 });
+      }
+      life = { sway: 0.25, breath: 1.1, scan: 0.3, every: 2.4, hands: 0, bob: 0 };
+      lead = 1;
+      break;
+    }
+    case "guard": crouch(OUT, { hip: 0.73, stagger: 0.2, w: 0.28, low: 0.95, arch: 0 }); break;
+    case "tight3": crouch(OUT, { hip: 0.76, stagger: 0.28, w: 0.23, low: 0.94, arch: -0.03, heel: 0.6, feet: -0.05 }); life.scan = 0.14; break;
+    case "fullback3": crouch(-1, { hip: 0.74, stagger: 0.16, w: 0.26, low: 0.94, arch: 0.02, heel: 0.55, style: one(1, 2) + 1 }); life.scan = 0.12; break;
+    case "dtackle": crouch(OUT, { hip: 0.77, stagger: 0.26, w: 0.27, low: 0.92, arch: -0.04, heel: 0.65, feet: -0.08, fwd: 0.12, style: one(1, 3), nod: 0.44 }); life.sway = 0.6; life.scan = 0.28; break;
+    case "edge3": crouch(IN, { hip: 0.82, stagger: 0.4, w: 0.2, low: 0.92, arch: -0.05, heel: 0.75, feet: -0.1, fwd: 0.14, yaw: 0.1, look: IN * 0.14, style: one(1, 2), nod: 0.46 }); life.sway = 0.6; life.scan = 0.18; break;
+    case "nose": {
+      // Four points: both hands in the turf, hips loaded over the heels.
+      lead = any;
+      const w = 0.28 * (1 + j(3) * 0.15), st = 0.05 + Math.abs(j(2)) * 0.14;
+      trunk(0.78 + j(4) * 0.04, -0.32, 1.5, { yaw: j(21) * 0.08, arch: -0.03 + j(5) * 0.04, nod: 0.44 + j(8) * 0.08, reach: 0.14, shrug: 0.08, look: j(7) * 0.08 });
+      foot(any, w, -0.38 + st / 2, { turn: 0.22, heel: 0.55, knee: 0.28 }); foot(-any, w, -0.38 - st / 2, { turn: 0.22, heel: 0.65, knee: 0.28 });
+      shouldersAt(A * 0.92 + 0.12 * u + j(13) * 0.012 * u);
+      const o = j(14) * 0.07, f = 0.1 + j(15) * 0.04;
+      plant(1, o, f); plant(-1, o, f + j(16) * 0.02);
+      life = { sway: 0.5, breath: 1.3, scan: 0.22, every: 2.8, hands: 0, bob: 0 };
+      break;
+    }
+    case "tackle": {
+      coil(IN, { hip: 0.88, stagger: 0.38, w: 0.25, lean: 0.74, yaw: 0.14, twist: 0.1, heel: 0.25 });
+      const st = one(1, 3);
+      if (st === 0) { onThigh(IN, 0.85, 0.03); onThigh(OUT, 0.8, 0.06); }
+      else if (st === 1) { across(IN, 0.9); hang(OUT, 0.08, 0.22, 0.86); }
+      else { onThigh(IN, 0.85); guard(OUT, 0.04, -0.62, 0.45, { curl: 0.45 }); }
+      life = { sway: 0.45, breath: 1.2, scan: 0.2, every: 2.8, hands: 0.5, bob: 0 };
+      break;
+    }
+    case "tight2": {
+      coil(IN, { hip: 0.88, stagger: 0.44, w: 0.21, lean: 0.76, yaw: 0.1, twist: 0.08, heel: 0.4, look: IN * 0.12 });
+      const st = one(1, 3);
+      if (st === 0) { hang(IN, 0.08, 0.15, 0.9); hang(OUT, 0.08, 0.28, 0.86); }
+      else if (st === 1) { onThigh(IN, 0.85, 0.03); hang(OUT, 0.08, 0.12, 0.88); }
+      else { drive1(OUT, 0.7); draw1(IN, 0.6); }
+      life = { sway: 0.45, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.6, bob: 0 };
+      break;
+    }
+    case "wing": {
+      coil(IN, { hip: 0.91, stagger: 0.48, w: 0.18, lean: 0.66, yaw: 0.08, twist: 0.1, heel: 0.45, look: IN * 0.22 });
+      const st = one(1, 2);
+      if (st === 0) { drive1(OUT, 0.8); draw1(IN, 0.8); }
+      else { onThigh(IN, 0.8, 0.03); hang(OUT, 0.1, 0.2, 0.88); }
+      life = { sway: 0.45, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.6, bob: 0 };
+      break;
+    }
+    case "wide": case "flanker": case "split": {
+      // Sprinter's stagger: weight over the front foot, the back leg long,
+      // eyes in on the ball.
+      const on = r === "wide", tight = r === "split";
+      const st = (on ? 0.74 : tight ? 0.56 : 0.64) * (1 + j(2) * 0.16), w = (tight ? 0.15 : 0.11) + j(3) * 0.02;
+      lead = IN;
+      const lean = (on ? 0.58 : tight ? 0.5 : 0.46) + j(5) * 0.07, z = on ? 0.08 : 0.05;
+      trunk((on ? 0.96 : 1.0) + j(4) * 0.02, z, lean, { arch: 0.02 + j(6) * 0.04, yaw: -IN * 0.1, twist: IN * 0.14, nod: 0.16 + j(9) * 0.06, reach: 0.05 });
+      s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
+      foot(IN, w, z + 0.02 + st * 0.28, { turn: 0.05, heel: 0.2 + j(10) * 0.08, knee: 0.05 });
+      foot(OUT, w + 0.02, z + 0.02 - st * 0.72, { turn: 0.12 + j(11) * 0.08, heel: 0.7 + j(12) * 0.12, knee: 0.05 });
+      lay();
+      const style = one(1, 4), a = j(13) * 0.06;
+      if (style === 0) { drive1(OUT, 1); draw1(IN, 1); }
+      else if (style === 3) { drive1(OUT, 0.6); draw1(IN, 0.6); }
+      else if (style === 1) { hang(IN, 0.1, 0.12 + a, 0.92, 0.6); hang(OUT, 0.1, 0.3, 0.88, 0.6); }
+      else {
+        // Front hand brushes the thigh, the other cocked.
+        onThigh(IN, 0.62, 0.06);
+        drive1(OUT, 0.8);
+      }
+      life = { sway: 0.4, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.7, bob: 0 };
+      break;
+    }
+    case "back": case "tailback": case "fullback": {
+      const fb = r === "fullback", deep = r === "tailback";
+      lead = any;
+      const w = (fb ? 0.27 : deep ? 0.23 : 0.26) * (1 + j(3) * 0.12), st = (deep ? 0.14 : 0.08) + j(2) * 0.06;
+      const style = one(1, 4), rests = style === 0 || style === 2;
+      // Hands on the knees want the chest further over them.
+      const lean = (fb ? 0.66 : deep ? 0.42 : 0.56) + (rests ? 0.14 : 0) + j(5) * 0.06;
+      trunk((fb ? 0.88 : deep ? 0.99 : 0.93) + j(4) * 0.025, -0.12, lean, { arch: 0.03 + j(6) * 0.04, yaw: -any * 0.05, look: j(8) * 0.12 + ((env.far ?? 0) > 0.6 ? IN * 0.12 : 0), nod: 0.14 + lean * 0.1 + j(9) * 0.05, x: j(20) * 0.015 });
+      foot(any, w, -0.02 + st / 2, { turn: 0.2 + j(10) * 0.1, heel: 0.12, knee: 0.22 }); foot(-any, w, -0.02 - st / 2, { turn: 0.2 + j(11) * 0.1, heel: 0.18, knee: 0.22 });
+      lay();
+      if (style === 0) { const k = deep ? 0.7 : 0.8; onThigh(1, k, 0.02); onThigh(-1, k, 0.02); }
+      else if (style === 1) { hang(1, 0.08, 0.3, 0.9); hang(-1, 0.08, 0.3, 0.9); }
+      else if (style === 2) { onThigh(any, deep ? 0.7 : 0.8, 0.03); hang(-any, 0.1, 0.25, 0.88); }
+      else if (deep) { onHip(any); hang(-any, 0.1, 0.2, 0.9); }
+      else { guard(1, 0.02, -0.7, 0.42, { curl: 0.6 }); guard(-1, 0.02, -0.7, 0.42, { curl: 0.6 }); }
+      life = { sway: 0.5, breath: 1.1, scan: 0.28, every: 2.6, hands: 0.7, bob: 0 };
+      break;
+    }
+    case "edge2": {
+      // Standing up on the edge, turned in at the quarterback.
+      const st = 0.56 * (1 + j(2) * 0.15), w = 0.2 * (1 + j(3) * 0.1), turn = IN * (0.2 + j(7) * 0.05);
+      lead = IN;
+      trunk(0.93 + j(4) * 0.025, -0.04, 0.62 + j(5) * 0.07, { arch: 0.02, yaw: turn * 0.7, twist: turn * 0.5, nod: 0.2, reach: 0.08 });
+      s[LOOK] = gaze(IN * (0.16 + j(8) * 0.05));
+      foot(IN, w, 0.04 + st * 0.4, { about: turn * 0.7, turn: 0.1, heel: 0.15, knee: 0.15 });
+      foot(OUT, w, 0.04 - st * 0.6, { about: turn * 0.7, turn: 0.3, heel: 0.6, knee: 0.15 });
+      lay();
+      const style = one(1, 3);
+      if (style === 0) { hang(IN, 0.12, 0.28, 0.88); hang(OUT, 0.14, 0.12, 0.88); }
+      else if (style === 1) { drive1(OUT, 0.8); draw1(IN, 0.8); }
+      else { guard(IN, 0.06, -0.58, 0.5); guard(OUT, 0.1, -0.7, 0.36); }
+      life = { sway: 1, breath: 1.2, scan: 0.25, every: 2.2, hands: 1, bob: 0.5 };
+      break;
+    }
+    case "mug": {
+      // Walked up in the gap: tall and square, looming over the line.
+      lead = any;
+      const w = 0.24 * (1 + j(3) * 0.1);
+      trunk(1.03 + j(4) * 0.015, -0.04, 0.26 + j(5) * 0.05, { arch: 0.06, look: j(8) * 0.1, nod: 0.2 + j(9) * 0.05, shrug: 0.06, reach: 0.06 });
+      foot(any, w, 0.04, { turn: 0.2, heel: 0.12, knee: 0.2 }); foot(-any, w, -0.04, { turn: 0.2, heel: 0.15, knee: 0.2 });
+      lay();
+      const style = one(1, 3);
+      if (style === 0) { guard(1, 0.02, -0.55, 0.42); guard(-1, 0.02, -0.55, 0.42); }
+      else if (style === 1) { hang(1, 0.18, 0.25, 0.85, 0.8); hang(-1, 0.18, 0.25, 0.85, 0.8); }
+      else { guard(any, 0, -0.5, 0.45); hang(-any, 0.16, 0.2, 0.86, 0.8); }
+      life = { sway: 1.1, breath: 1.2, scan: 0.35, every: 1.9, hands: 1.2, bob: 0.8 };
+      break;
+    }
+    case "backer": {
+      lead = any;
+      const w = 0.3 * (1 + j(3) * 0.1), st = 0.08 + j(2) * 0.07, style = one(1, 4), rests = style === 0 || style === 3;
+      trunk(0.97 + j(4) * 0.025 - (rests ? 0.03 : 0), -0.1, 0.4 + (rests ? 0.2 : 0) + j(5) * 0.06, { arch: 0.04 + j(6) * 0.04, look: j(8) * 0.1, nod: 0.1 + j(9) * 0.05, reach: 0.08 });
+      foot(any, w, st / 2, { turn: 0.25 + j(10) * 0.1, heel: 0.12, knee: 0.3 }); foot(-any, w, -st / 2, { turn: 0.25 + j(11) * 0.1, heel: 0.15, knee: 0.3 });
+      lay();
+      if (style === 0) { onThigh(1, 0.7, 0.03); onThigh(-1, 0.7, 0.03); }
+      else if (style === 1) { hang(1, 0.06, 0.32, 0.88); hang(-1, 0.06, 0.32, 0.88); }
+      else if (style === 2) { guard(1, 0.06, -0.7, 0.44, { curl: 0.5 }); guard(-1, 0.06, -0.7, 0.44, { curl: 0.5 }); }
+      else { onThigh(any, 0.7, 0.03); hang(-any, 0.08, 0.3, 0.88); }
+      life = { sway: 1, breath: 1.1, scan: 0.45, every: 2, hands: 1, bob: 0.6 };
+      break;
+    }
+    case "press": {
+      // Up on the receiver, inside foot forward, hands ready to jam.
+      lead = IN;
+      const st = 0.3 * (1 + j(2) * 0.25), w = 0.19 * (1 + j(3) * 0.12);
+      trunk(0.95 + j(4) * 0.02, -0.08, 0.45 + j(5) * 0.06, { arch: 0.08, yaw: -IN * 0.08, twist: IN * 0.08, look: j(8) * 0.06, nod: 0.16 + j(9) * 0.05, reach: 0.12 });
+      foot(IN, w, 0.02 + st / 2, { turn: 0.1, heel: 0.15, knee: 0.15 }); foot(OUT, w, 0.02 - st / 2, { turn: 0.3, heel: 0.3, knee: 0.15 });
+      lay();
+      const style = one(1, 3), h = j(13) * 0.08;
+      if (style === 0) { guard(1, -0.06, -0.36 + h, 0.55, { curl: 0.2 }); guard(-1, -0.06, -0.36 + h, 0.55, { curl: 0.2 }); }
+      else if (style === 1) { guard(IN, -0.04, -0.3 + h, 0.62, { curl: 0.2 }); guard(OUT, 0, -0.55, 0.4, { curl: 0.3 }); }
+      else { guard(1, 0.02, -0.55 + h, 0.45, { curl: 0.3 }); guard(-1, 0.02, -0.55 + h, 0.45, { curl: 0.3 }); }
+      life = { sway: 0.8, breath: 1, scan: 0.15, every: 2.6, hands: 1.2, bob: 0.8 };
+      break;
+    }
+    case "off": {
+      // Off the ball with the hips open to the quarterback, outside foot up.
+      lead = OUT;
+      const turn = IN * (0.6 + j(7) * 0.07), st = 0.44 * (1 + j(2) * 0.15), w = 0.15 * (1 + j(3) * 0.12);
+      trunk(1.0 + j(4) * 0.02, -0.04, 0.3 + j(5) * 0.06, { arch: 0.07, yaw: turn * 0.85, twist: turn * 0.15, nod: 0.1, reach: 0.05 });
+      s[LOOK] = gaze(IN * (0.36 + j(8) * 0.06));
+      foot(OUT, w, 0.06 + st / 2, { about: turn * 0.85, turn: 0.05, heel: 0.12, knee: 0.1 });
+      foot(IN, w, 0.06 - st / 2, { about: turn * 0.85, turn: 0.4, heel: 0.3, knee: 0.1 });
+      lay();
+      const style = one(1, 4);
+      if (style === 0) { hang(1, 0.1, 0.22, 0.88); hang(-1, 0.1, 0.22, 0.88); }
+      else if (style === 1) { hand(IN, from(IN, 0.04, -0.68, 0.36), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.05), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
+      else if (style === 2) { onHip(any); hang(-any, 0.1, 0.22, 0.9); }
+      else { guard(1, 0.08, -0.74, 0.4, { curl: 0.5 }); guard(-1, 0.08, -0.74, 0.4, { curl: 0.5 }); }
+      life = { sway: 1, breath: 1, scan: 0.3, every: 2.2, hands: 1, bob: 0.7 };
+      break;
+    }
+    case "deep": case "box": {
+      const deep = r === "deep", open = (env.far ?? 0) > 4, turn = open ? IN * ((deep ? 0.13 : 0.19) + j(7) * 0.04) : 0;
+      lead = any;
+      const w = (deep ? 0.2 : 0.25) * (1 + j(3) * 0.12), st = (deep ? 0.12 : 0.18) + j(2) * 0.08;
+      trunk((deep ? 1.05 : 0.98) + j(4) * 0.015, deep ? -0.03 : -0.07, (deep ? 0.18 : 0.38) + j(5) * 0.05, { arch: 0.06, yaw: turn * 0.7, twist: turn * 0.3, nod: 0.08 + j(9) * 0.04, x: j(20) * 0.02, roll: j(20) * -0.03 });
+      s[LOOK] = gaze((open && !deep ? IN * 0.1 : 0) + j(8) * 0.06);
+      foot(any, w, 0.04 + st / 2, { about: turn * 0.7, turn: 0.22, heel: 0.05, knee: 0.2 }); foot(-any, w, 0.04 - st / 2, { about: turn * 0.7, turn: 0.25, heel: 0.12, knee: 0.2 });
+      lay();
+      const style = one(1, 4);
+      if (style === 0) { hang(1, 0.1, 0.18, 0.9); hang(-1, 0.1, 0.18, 0.9); }
+      else if (style === 1) { if (deep) { onHip(1); onHip(-1); } else { guard(1, 0.04, -0.62, 0.46, { curl: 0.5 }); hang(-1, 0.1, 0.25, 0.9); } }
+      else if (style === 2) { onHip(any); hang(-any, 0.1, 0.2, 0.9); }
+      else { guard(1, 0.08, -0.76, 0.38, { curl: 0.5 }); guard(-1, 0.08, -0.76, 0.38, { curl: 0.5 }); }
+      life = { sway: 1.1, breath: 1, scan: deep ? 0.5 : 0.4, every: 2.1, hands: 1, bob: deep ? 0.3 : 0.6 };
+      break;
+    }
+    default: {
+      trunk(1.0, -0.05, 0.35); foot(1, 0.24, 0); foot(-1, 0.24, 0); lay(); hang(1); hang(-1);
+    }
+  }
+
+  // Settle the hips onto the feet for good.
+  lay();
+  s[PY] = g[4]; s[SINK] = 0;
+  lay();
+  const pins = new Float64Array(6);
+  for (let i = 0; i < 2; i++) {
+    const a = A0 + i * AN;
+    // Keep every target within reach, so what is planned is what is drawn.
+    const S = sk.sides[i], h = J(S.arm.a);
+    if (r !== "center" && !s[a + PIN]) {
+      const d = [s[a] - h[0], s[a + 1] - h[1], s[a + 2] - h[2]], l = Math.hypot(...d), most = A * (s[a + GRIP] > 0 ? 0.93 : 0.95);
+      if (l > most) for (let c = 0; c < 3; c++) s[a + c] = h[c] + (d[c] * most) / l;
+    }
+    for (let c = 0; c < 3; c++) pins[i * 3 + c] = s[a + c];
+  }
+  if (r === "center") {
+    // Correct for whatever the arms fall short by, so the drawn midpoint
+    // sits on the ball.
+    const b = env.ball || [0, 0.14, 0.33, 0.3];
+    for (let n = 0; n < 4; n++) {
+      let mx = 0, mz = 0;
+      for (let i = 0; i < 2; i++) {
+        arm(B, K.pose, K.fk, s, i);
+        const S = sk.sides[i], q = K.fk.gq, o = S.hand * 4, w = J(S.hand);
+        const [x, y, z] = S.fwd, qx = q[o], qy = q[o + 1], qz = q[o + 2], qw = q[o + 3];
+        const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+        mx += (w[0] + (x + qw * tx + qy * tz - qz * ty) * S.palmLen) / 2;
+        mz += (w[2] + (z + qw * tz + qx * ty - qy * tx) * S.palmLen) / 2;
+      }
+      s[A0] += (b[0] - mx) * 2; s[A0 + 2] += (b[2] - mz) * 2;
+    }
+    pins[0] = s[A0]; pins[2] = s[A0 + 2];
+  }
+  const plan = newSpec();
+  plan.set(s);
+  liftArms(B, K.fk, s, plan);
+  life.phase = jit(seed, 60) * 20; life.pace = 1 + jit(seed, 61) * 0.18; life.seed = seed;
+  life.offense = !!C.offense;
+  return { plan, pins, lead, life, role: r, kind: C.kind, inside: IN, low: C.kind === "three", seed, both: twoHands };
+}
+
+// Where the head has turned to in look `n` of his scanning.
+const glance = (seed, n) => {
+  const j = jit(seed, 100 + (n & 1023));
+  return n & 1 ? Math.sign(j || 1) * (0.45 + 0.55 * Math.abs(j)) : j * 0.35;
+};
+
+// Lays the small motions of a man waiting on the snap over his plan.
+// Everything is slow and small; on offense the trunk hardly moves at all,
+// so nothing reads as a false start.
+export function liven(B, S, s, t) {
+  const L = S.life, u = B.u, c = t * L.pace + L.phase;
+  // Breath: in a little quicker than out.
+  const w = c * 2.3, br = (Math.sin(w) + 0.25 * Math.sin(2 * w - 0.8)) * L.breath;
+  // Weight drifting from foot to foot.
+  const sw = (Math.sin(c * 1.05) * 0.7 + Math.sin(c * 1.71 + 1.3) * 0.3) * L.sway;
+  const bob = L.bob ? (Math.sin(c * 5.2) * 0.5 + 0.5) * L.bob * (0.5 + 0.5 * Math.sin(c * 0.61 + 2)) : 0;
+  const yaw = s[YAW], dx = sw * 0.045 * u, dz = Math.sin(c * 0.57 + 0.7) * 0.008 * L.sway * u;
+  s[PX] += dx * Math.cos(yaw) + dz * Math.sin(yaw); s[PZ] += dz * Math.cos(yaw) - dx * Math.sin(yaw);
+  s[PY] -= (0.005 * (br + 1) + 0.012 * bob) * u;
+  s[ROLL] += sw * 0.025; s[SIDE] -= sw * 0.02;
+  s[ARCH] += br * 0.02; s[SHRUG] += br * 0.03; s[LEAN] -= br * 0.008;
+  s[TWIST] += Math.sin(c * 0.71 + 2.1) * 0.025 * L.sway;
+  // Head: settles on one thing, then moves on to the next.
+  const every = L.every * 0.75, q = c / every, n = Math.floor(q), f = (q - n) * every;
+  const k = smooth(0, L.offense ? 0.7 : 0.45, f), a = glance(L.seed, n - 1), b = glance(L.seed, n);
+  s[LOOK] += (a + (b - a) * k) * L.scan * (L.offense ? 1 : 1.25);
+  s[NOD] += (Math.sin(c * 1.1) * 0.025 + (jit(L.seed, 300 + (n & 255)) * k + jit(L.seed, 300 + ((n - 1) & 255)) * (1 - k)) * 0.04) * (L.offense ? 0.6 : 1);
+  s[TILT] += Math.sin(c * 0.9 + 1) * 0.02;
+  if (L.hands > 0) for (let i = 0; i < 2; i++) {
+    const o = A0 + i * AN;
+    if (s[o + PIN] > 0) continue;
+    // Hands resting on the legs stay there; loose ones drift.
+    const loose = (1 - 0.8 * s[o + GRIP] * (s[o + DX + 1] < 0 ? 1 : 0.3)) * L.hands * u, ph = c * 1.3 + i * 2.2;
+    s[o + HX] += Math.sin(ph) * 0.018 * loose; s[o + HX + 1] += (Math.sin(ph * 0.8 + 1) * 0.02 + br * 0.005) * loose; s[o + HX + 2] += Math.sin(ph * 1.1 + 2) * 0.02 * loose;
+    s[o + CURL] += Math.sin(ph * 1.7) * 0.12 * L.hands;
+  }
+}
