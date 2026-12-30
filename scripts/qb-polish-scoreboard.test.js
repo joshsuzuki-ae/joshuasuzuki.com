@@ -8,12 +8,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { liveCost, finalCost, sitSnapCost, createLiveClock } from "../qb/fp/js/scoreboard/clock.js";
 import { seriesShown, situationBoard, dailyBoard, createBoardFeed, saidBoard } from "../qb/fp/js/scoreboard/content.js";
-import { patch, playClockText, playClockLow, showPlayClock, dress, createWatch, createFitter } from "../qb/fp/js/scoreboard/hud.js";
+import { patch, playClockText, playClockLow, showPlayClock, dress, splitClock, createScoreWatch, liftScore, createWatch, createFitter } from "../qb/fp/js/scoreboard/hud.js";
 import { STANDARD_SCREEN, farScreen, screenFoot, stackTop, createSidelinePlacer } from "../qb/fp/js/scoreboard/sideline.js";
 import { createScoreboard } from "../qb/fp/js/scoreboard/index.js";
 import { newSeries, applyPlay, playDuration, clockText, spotText, downText, spike, kneel, runoff, SPIKE_SET_TIME } from "../qb/js/sim/series.js";
 import { SITUATIONS, getSituation, startSituation } from "../qb/js/sim/situations.js";
-import { resolveTheme, situationRoad, teamByCode } from "../qb/js/render/teams.js";
+import { resolveTheme, situationRoad, teamByCode, TEAMS } from "../qb/js/render/teams.js";
 import { situationScorebug, updateSituationClockHud } from "../qb/js/ui/situations-ui.js";
 import { h } from "../qb/js/ui/dom.js";
 
@@ -321,6 +321,93 @@ test("each marked cell has a reserved width in the stylesheet", () => {
   assert.ok(!/https?:|data:|blob:/.test(css));
 });
 
+test("the stylesheet reads only tokens the design system has", () => {
+  const css = read("qb/fp/scoreboard.css"), tokens = read("qb/fp/menus-tokens.css");
+  assert.match(read("qb/fp/index.html"), /data-css="[^"]*\.\/menus-tokens\.css\?v=\d+[^"]*\.\/scoreboard\.css/);
+  const used = [...css.matchAll(/var\((--ds-[a-z0-9-]+)/g)].map((m) => m[1]);
+  assert.ok(used.length > 20);
+  for (const t of used) assert.ok(tokens.includes(`${t}:`), t);
+  assert.ok(!/backdrop-filter/.test(css));
+});
+
+test("every team's wash carries white figures", () => {
+  const lum = (c) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const g = gameOf();
+  for (const code of Object.keys(TEAMS)) {
+    const theme = resolveTheme({ team: code, opponent: code === "KC" ? "DEN" : "KC", road: g.road });
+    const [mine, theirs] = dress(situationScorebug(g, theme), g, theme);
+    const [snap] = dress([h("span", { class: "snap-num", text: "1/5" })], { mode: "daily" }, theme);
+    for (const el of [mine, theirs, snap]) {
+      const wash = el.style.getPropertyValue("--sb-team");
+      assert.match(wash, /^#[0-9a-f]{6}$/i, code);
+      assert.match(el.style.getPropertyValue("--sb-edge"), /^#[0-9a-f]{6}$/i, code);
+      assert.ok((lum("#f5f6f8") + 0.05) / (lum(wash) + 0.05) >= 4, `${code} ${wash}`);
+    }
+    assert.equal(snap.style.getPropertyValue("--sb-team"), mine.style.getPropertyValue("--sb-team"));
+  }
+});
+
+test("the end of a drive is toned as the stadium's board tones it", () => {
+  const tone = (g) => dress(situationScorebug(g, themeOf(g)), g)[3].getAttribute("data-tone");
+  const g = gameOf(), ser = g.sitGame.series;
+  assert.equal(tone(g), null);
+  for (const [kind, want] of [["td", "good"], ["fg", "good"], ["int", "bad"], ["downs", "bad"], ["punt", "over"], ["clock", "over"]]) {
+    ser.over = { kind };
+    assert.equal(tone(g), want, kind);
+    assert.equal(situationBoard(g, themeOf(g)).live.tone || "over", want, kind);
+  }
+  ser.over = null; ser.pendingTry = {};
+  assert.equal(tone(g), "good");
+  g.pendingTwoPt = {};
+  assert.equal(tone(g), null, "a try to be played reads as a down");
+  assert.equal(dress([h("span", { class: "dd", text: "1st & 10" })], { mode: "daily" })[0].getAttribute("data-tone"), null);
+});
+
+test("the quarter stands apart and the clock's text stays whole", () => {
+  const g = gameOf(ID, { quarter: 4, clock: 300 }), theme = themeOf(g), bug = new FakeEl("div");
+  const show = () => { const parts = situationScorebug(g, theme); splitClock(parts[2]); patch(bug, parts); };
+  show();
+  const cell = bug.querySelector("[data-sit-clock]"), q = cell.querySelector(".sb-q"), fig = cell.lastChild;
+  assert.equal(q.textContent, "Q4");
+  assert.equal(fig.nodeValue, " 5:00");
+  updateSituationClockHud(bug, g, null, 3);
+  splitClock(cell);
+  assert.equal(cell.textContent, "Q4 4:57");
+  assert.equal(fig.nodeValue, " 4:57");
+  splitClock(cell);
+  assert.equal(cell.textContent, "Q4 4:57", "once is enough");
+  g.sitGame.series.clock = 200;
+  show();
+  assert.equal(cell.querySelector(".sb-q"), q);
+  assert.equal(cell.lastChild, fig);
+  assert.equal(cell.textContent, "Q4 3:20");
+  assert.equal(splitClock(null), null);
+});
+
+test("a score that goes up is lifted, in the same game only", () => {
+  const scored = createScoreWatch(), g = gameOf(), ser = g.sitGame.series;
+  assert.deepEqual(scored(g), []);
+  assert.deepEqual(scored(g), []);
+  ser.us += 6;
+  assert.deepEqual(scored(g), [0]);
+  ser.them += 3;
+  assert.deepEqual(scored(g), [1]);
+  ser.us -= 6;
+  assert.deepEqual(scored(g), []);
+  assert.deepEqual(scored(gameOf(ID, { us: 60 })), []);
+  assert.deepEqual(scored({ mode: "daily" }), []);
+  const [cell] = situationScorebug(g);
+  liftScore(cell);
+  let n = 0;
+  cell.children[1].animate = (frames) => { n++; assert.ok(frames.every((f) => Object.keys(f).every((k) => k === "transform" || k === "opacity"))); };
+  globalThis.matchMedia = () => ({ matches: false });
+  liftScore(cell);
+  globalThis.matchMedia = () => ({ matches: true });
+  liftScore(cell);
+  delete globalThis.matchMedia;
+  assert.equal(n, 1, "and not for those who ask for less motion");
+});
+
 test("a change of snap, score or down is stale until shown", () => {
   const app = appOf(), ser = app.game.sitGame.series, w = createWatch();
   assert.ok(w.stale(app));
@@ -360,6 +447,10 @@ test("the score bug tightens, then takes two rows, and holds its fit through a p
   assert.equal(bug.style.getPropertyValue("--sb-room"), "286px");
   patch(bug, [h("span", { class: "dd", text: "1st & 10" })]);
   assert.equal(at(400), "tight", "the Daily's three cells stay on one row");
+  bar.ownerDocument = { documentElement: { clientHeight: 390 } };
+  assert.equal(at(1000), "tight", "a short window starts tight");
+  bar.ownerDocument.documentElement.clientHeight = 720;
+  assert.equal(at(1000), "");
 });
 
 // ------------------------------------------------------------ sideline
@@ -405,8 +496,12 @@ test("the stack is placed once for each view and window size", () => {
   assert.equal(stage.style.getPropertyValue("--sb-top"), "527px", "a drifting camera leaves it still");
   p.place(view, pic, clear, 1.25);
   assert.equal(stage.style.getPropertyValue("--sb-card"), `${((547 + 68) / 1.25).toFixed(1)}px`, "in the card's own pixels");
+  big.classList.add("bad");
+  p.place({}, pic, clear, 1);
+  assert.equal(card.getAttribute("data-tone"), "bad", "the card takes the banner's tone");
   banner.hidden = true;
   p.place(view, pic, clear, 1);
+  assert.equal(card.getAttribute("data-tone"), null);
   assert.equal(stage.style.getPropertyValue("--sb-card"), "547.0px");
   p.place(null, pic, clear, 1);
   assert.ok(!stage.classList.contains("sb-placed"));
@@ -440,6 +535,9 @@ test("the score bug and the board turn over in the same frame", () => {
     if (Math.round(t * 60) % 50 === 0) { show(); assert.equal(bug.querySelector("[data-sit-clock]").textContent, `Q4 ${b.live.clock}`, "a refresh keeps the live clock"); }
   }
   assert.ok(ticks >= 6 && ticks <= 7, `${ticks} ticks`);
+  updateSituationClockHud(bug, app.game, null, 9);
+  sb.tickClock();
+  assert.match(bug.querySelector("[data-sit-clock]").lastChild.nodeValue, /^ \d:\d\d$/, "the HUD's own tick is split too");
   const daily = createScoreboard({ app: { game: { mode: "daily" }, state: { phase: "live", t: 3 } }, stage: el(), bug: el(), clock: el() });
   assert.equal(daily.elapsed(), null);
 });
