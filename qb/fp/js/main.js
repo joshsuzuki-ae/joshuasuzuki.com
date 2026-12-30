@@ -63,6 +63,7 @@ import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
 import { keepsThroughTuck } from "./controls/footing/feet.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
+import { createSkipGuard } from "./controls/skip-guard.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
@@ -1800,6 +1801,16 @@ function refuse(text) {
   if (text && !sitNews && input.mayRefuse()) showBark(text, 1300);
 }
 
+// A press meant for the mesh doesn't skip the run that follows the handoff.
+const skipGuard = createSkipGuard({
+  app,
+  say(text) {
+    flow.pumpEvents();
+    if (!sitNews) showBark(text, 1300);
+  },
+});
+skipGuard.watch(window, actions);
+
 // A throwaway pressed before he can let go waits for that moment, as a throw does.
 function throwAwaySoon() {
   if (act({ type: "throwAway" }) || !input.later("away", app.state)) input.drop();
@@ -1836,6 +1847,7 @@ function primary(throwType = "bullet") {
   if (app.sitSnap) return finishSitSnap();
   if (app.replay) return stopTeachTape();
   if (app.postPlay) return finishPostPlay();
+  if (app.runFilm && skipGuard.key()) return;
   if (app.runFilm) return flow.skipFilm();
   if (gradePending(s)) return;
   if (isSituation()) {
@@ -2526,7 +2538,7 @@ function refreshActions() {
     pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
     out.push(pb);
   } else if (app.runFilm) {
-    out.push(btn("Skip the run", null, () => primary(), "primary"));
+    out.push(btn("Skip the run", null, () => skipGuard.button() || primary(), "primary"));
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     let hasPrimary = false;
@@ -3395,6 +3407,7 @@ function pressCanvas(ev) {
   }
   if (ev.button !== 0) return;
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
+  if (app.runFilm && skipGuard.click(ev)) return;
   if (app.runFilm) return flow.skipFilm();
   if (s.phase === "live") {
     if (input.stray(ev)) return;
@@ -3478,6 +3491,7 @@ function tapField(body = null) {
   const hold = situationHold();
   if (hold) return pressSideline(hold);
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
+  if (app.runFilm && skipGuard.tap()) return;
   if (app.runFilm) return flow.skipFilm();
   if (s.phase !== "live") return;
   if (pocketMoves(s).slide && lateThrow(s, !!body)) return;
@@ -4773,6 +4787,7 @@ function frame(now, paint = true) {
     }
     if (!!app.runFilm !== shownFilm) {
       shownFilm = !!app.runFilm;
+      if (shownFilm) skipGuard.began(!!holdThrow && !holdThrow.fired);
       buildDots();
       refreshAll();
     }
