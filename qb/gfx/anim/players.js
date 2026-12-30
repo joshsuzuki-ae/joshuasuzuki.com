@@ -114,7 +114,7 @@ export function createPlayers(args) {
       detail(d.list, frame, camera, pxH, scale);
       squad.update(d.men);
       ghosts.update(d.ghostList, scale);
-      const ballAt = drawBall(frame, d, camera, pxH);
+      const ballAt = drawBall(core.drawn || frame, d, camera, pxH);
       ms = performance.now() - t0;
       return { info: d.info, ballAt, list: d.list, deadFor: d.ctx.deadFor };
     },
