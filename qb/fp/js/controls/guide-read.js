@@ -26,7 +26,6 @@ export function playOf(s) {
     ...play,
     free: true,
     from: Number.isFinite(from) ? from : 0.3,
-    fake: !!d.fake,
     screen: c.family === "screen",
     trick: !!c.trick,
   };

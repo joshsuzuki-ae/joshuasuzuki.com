@@ -131,29 +131,24 @@ test("the lesson is offered on ordinary passes and kept off screens, bootlegs an
   const tried = () => progress(BEFORE, { tries: { move: 1 } });
   for (const c of ["rbScreen", "teScreen", "bubbleScreen", "paBoot", "fleaFlicker", "rpoSlants"]) assert.ok(!offered(scenario(c), tried()), c);
   assert.ok(offered(scenario("burnerPost")), "a step keeps the drop, so deep play action suits too");
-  assert.ok(!offered(scenario("drift")), "quick play action waits a snap");
-  assert.ok(offered(scenario("drift"), tried()));
+  assert.ok(offered(scenario("drift")));
 });
 
-test("the reminder waits for most of the drop and gives way to the throw", () => {
+test("the reminder comes up with control and gives way to the throw", () => {
   for (const sc of [GUN(), scenario("drive", "shanahan"), scenario("drift"), scenario("burnerPost")]) {
     const s = fresh(sc);
     const play = M.R.playOf(s);
     assert.equal(play.from, M.FREE.freeFrom(s));
     const w = M.F.cueWindow(play);
-    assert.ok(w.from >= play.from && w.from >= play.setTime * 0.65 && w.from >= play.setTime - 0.6, `${s.dropKey} held through most of the drop`);
-    assert.ok(w.from < play.setTime, `${s.dropKey} up before the top`);
-    assert.ok(w.until - w.from >= 0.95, `${s.dropKey} stays up long enough`);
-    assert.ok(w.until <= play.setTime + 0.8, `${s.dropKey} gives way in time`);
+    assert.ok(w.from >= play.from - M.F.FREE_GUIDE.lead - 1e-9, `${s.dropKey} not long before control`);
+    assert.ok(w.from <= play.from, `${s.dropKey} up by the time he can move`);
+    assert.ok(w.until - Math.max(w.from, play.from) >= 1.2, `${s.dropKey} stays up long enough`);
+    assert.ok(w.until <= play.setTime + 1.2, `${s.dropKey} gives way in time`);
   }
-  assert.ok(M.F.cueWindow({ ...PLAY, setTime: 2.65, from: 1.25, fake: true }).from >= 2.05, "a long fake counts from nearer the top");
-  assert.ok(M.F.cueWindow({ ...PLAY, setTime: 0.55 }).from <= 0.3, "a one-step drop has nothing to wait for");
   const gun = M.R.playOf(fresh(GUN()));
   const w = M.F.cueWindow(gun);
   const r = rig().begin(GUN()).snap();
-  r.live(w.from - 0.1);
-  assert.equal(r.core, null);
-  r.live(w.from + 0.1);
+  r.live(gun.from + 0.1);
   assert.equal(r.core.cue, "move");
   r.live(w.until + 0.1);
   assert.equal(r.core.cue, "throw");
@@ -164,9 +159,9 @@ test("a small step and a throw finish the lesson and leave the play on schedule"
     const r = rig(how).begin(GUN());
     assert.equal(r.core.id, "move");
     assert.match(M.K.wordsOf(r.copy), /throw on the run/);
-    r.snap().live(3, (q) => q.core && q.core.cue === "move");
+    r.snap().live(0.8);
     steer(r.s, 1, 0, how.touch || how.pad ? 0 : undefined);
-    r.live(r.s.t + 0.12);
+    r.live(0.92);
     steer(r.s, 0, 0);
     assert.ok(r.log.includes("moved"), JSON.stringify(how));
     r.live(1.7);
@@ -249,7 +244,7 @@ test("the words teach both ways to move on every device and stay short", () => {
     const way = M.F.wayOf(o);
     const card = M.K.wordsOf(M.C.copyFor(views[2], o));
     assert.match(card, /throw on the run/);
-    assert.match(card, /small adjustment in the pocket\..*escape/);
+    assert.match(card, /adjust in the pocket\..*when the rush comes.*escape/i);
     assert.ok(!/escap|dodg|pressure/i.test(card.split("in the pocket")[0]), card);
     const cue = M.K.wordsOf(M.C.copyFor({ id: "move", mode: "live", cue: "move" }, o));
     assert.match(cue, /adjusts? in the pocket/);
@@ -359,7 +354,13 @@ test("controls lists teach direct movement first and call the old choice assiste
   for (const rows of [desk.flatMap((g) => g.rows), touch.flatMap((g) => g.rows), padRows({})]) {
     assert.match(row(rows, "move").hint, /downfield/);
     assert.match(row(rows, "runThrow").hint, /before the line still goes/);
+    assert.match(row(rows, "slide").hint, /a moment after crossing/);
+    assert.match(row(rows, "run").hint, /unless you're headed downfield/);
+    assert.match((row(rows, "give") || row(rows, "option")).hint, /RPO.*moving keeps it/);
   }
+  assert.deepEqual(row(desk.flatMap((g) => g.rows), "slide").keys[0], "↓", "the key that slides at once comes first");
+  assert.equal(row(padRows({}), "slide").keys[0], "▼");
+  assert.equal(row(touch.flatMap((g) => g.rows), "slide").gesture, "Tap Slide");
   assert.match(row(desk.flatMap((g) => g.rows), "run").hint, /E does too/);
   assert.match(row(padRows({}), "run").hint, /▼ does too/);
   assert.equal(row(touch.flatMap((g) => g.rows), "run").gesture, "Tap Run");
@@ -411,6 +412,12 @@ test("loading tips and settings speak of the new movement", async () => {
   assert.match(said(stick), /longer drag on the stick/);
   for (const list of [keys, stick]) assert.match(said(list), /Tuck it and run/);
   for (const list of [keys, stick]) assert.match(said(list), /before crossing the line still goes/);
+  assert.ok(!/before crossing the line/.test(said(bare)), "an assisted run can lose that throw");
+  for (const list of [keys, stick]) {
+    assert.ok(!/keeps the play on schedule|runs for you/.test(said(list)));
+    assert.match(said(list), /Escape the rush: When the rush comes/);
+    assert.match(said(list), /Off schedule, only a catch earns extra/);
+  }
   assert.ok(!/\bstick\b/i.test(said(bare)));
   assert.match(said(bare), /Tap Scramble/);
   assert.ok(bare.every((t) => !t[2] && !/click|Shift|\bpress\b/i.test(t[1])));
@@ -428,6 +435,7 @@ test("the grade lesson explains what moving cost", async () => {
     ["feet-left-saved", 0, "complete", { feet: { fault: "left" } }, "Left a clean pocket with the play still on. Through the sticks in the air: 13 yards."],
     ["feet-dodged", 0, "incomplete", { feet: { fault: null, off: true, inside: true } }, "Incomplete on the move: the expected play."],
     ["feet-dodged", 0, "complete", { feet: { fault: null, off: true, inside: true } }, "Escaped the rush in the pocket and got it out: the expected play."],
+    ["held-saved", 0, "complete", { feet: { fault: "held", off: true, inside: true } }, "Held it: Z was the answer at 2.57 s. Through the sticks in the air: 13 yards, on the move and on the money."],
     ["feet-missed", 0, "incomplete", { feet: { fault: null, off: true } }, "Incomplete on the move: the expected play."],
     ["feet-into", -0.5, "sack", { feet: { fault: "into" } }, "Ran into the defense from a clean pocket."],
     ["feet-left-sack", -0.5, "sack", { feet: { fault: "left" } }, "Left a clean pocket with the play still on and was sacked."],

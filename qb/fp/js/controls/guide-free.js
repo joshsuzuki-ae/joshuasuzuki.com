@@ -5,13 +5,11 @@
 // (The tip is a pack; see guide-tips.js and guide-kit.js.)
 
 export const FREE_GUIDE = Object.freeze({
-  most: 0.7, // share of the drop gone before the reminder comes up
-  near: 0.55, // ...and never longer than this before its top
-  span: 1, // seconds the reminder stays up
-  quick: 0.9, // drops shorter than this are quick throws, with next to no drop
-  lead: 0.3, // ...where the reminder comes up this long before his feet are his
-  quickFake: 1.5, // play-action drops shorter than this are quick throws too
-  quickFor: 0.7, // on both the reminder gives way this long past the top
+  lead: 0.3, // seconds before his feet are his that the reminder comes up
+  span: 1.5, // seconds the reminder stays up at least, from when it can be followed
+  after: 0.6, // ...and at least this long past the top of the drop
+  quick: 0.9, // drops shorter than this are quick throws
+  quickFor: 0.7, // ...where the reminder gives way this long past the top
   burst: 0.45, // seconds of firm input that count as breaking out
   ran: 4, // yd/s carried into a throw that make it one on the run
   hold: 9, // seconds the tip stays up
@@ -30,19 +28,14 @@ export function wayOf(o) {
 // Screens and trick plays have no room for running about.
 export const freeFits = (play) => !play.free || (!play.screen && !play.trick);
 
-// Quick play action: the throw comes right off the top of the drop.
-export const quickFake = (play) => !!play.free && !!play.fake && play.setTime < FREE_GUIDE.quickFake;
-
-// When the reminder comes up and when it gives way to the throw's. It is
-// held until most of the drop is done: moving early in a drop from under
-// center or off a fake can strand him, and waiting for the very top would
-// make the throw late.
+// When the reminder comes up and when it gives way to the throw's. A step
+// or a brief breakout during the drop keeps the drop, so the reminder is
+// there as soon as his feet are, with time left for the throw.
 export function cueWindow(play) {
   const open = Number.isFinite(play.from) ? play.from : 0.3;
-  const short = play.setTime < FREE_GUIDE.quick;
-  const from = short ? Math.max(0, open - FREE_GUIDE.lead) : Math.max(open, play.setTime * FREE_GUIDE.most, play.setTime - FREE_GUIDE.near);
-  const quick = short || quickFake(play);
-  return { from, until: quick ? play.setTime + FREE_GUIDE.quickFor : from + FREE_GUIDE.span };
+  const from = Math.max(0, open - FREE_GUIDE.lead);
+  const until = play.setTime < FREE_GUIDE.quick ? play.setTime + FREE_GUIDE.quickFor : Math.max(Math.max(from, open) + FREE_GUIDE.span, play.setTime + FREE_GUIDE.after);
+  return { from, until };
 }
 
 // Whether a guide's progress is from before free scrambling: the lessons
@@ -66,9 +59,9 @@ export function moveInput(way, label) {
 // it is dragged, and a gamepad's stick by how hard it is pushed. Only the
 // scramble counts as escaping the rush, so only it is called that.
 const BOTH = {
-  keys: "Tap for a small adjustment in the pocket. Hold to escape and throw on the run.",
-  stick: "Short drag: small adjustment in the pocket. Longer drag: escape and throw on the run.",
-  pad: "Push lightly: small adjustment in the pocket. Push firmly: escape and throw on the run.",
+  keys: "Tap: adjust in the pocket. Hold when the rush comes: escape and throw on the run.",
+  stick: "Short drag: adjust in the pocket. Longer drag when the rush comes: escape and throw on the run.",
+  pad: "Push lightly: adjust in the pocket. Push firmly when the rush comes: escape, throw on the run.",
 };
 const both = (way) => BOTH[way] || BOTH.keys;
 
@@ -113,7 +106,7 @@ export const FEET_LINES = [
   ["feet-hard", (f) => f.thrown && fault(f) === "hard", "Good read. Running with no pressure on you cost a little."],
   ["feet-left", (f) => f.thrown && fault(f) === "left" && f.v < 0, "You left the pocket too soon, with no pressure on you."],
   ["feet-left-saved", (f) => f.thrown && fault(f) === "left" && f.v >= 0, "You left the pocket early, but the completion made up for it."],
-  ["feet-dodged", (f) => f.thrown && f.c.feet.inside && !f.none && f.v === 0, "You escaped the rush and got the ball out. That earns a fair 0."],
+  ["feet-dodged", (f) => f.thrown && f.c.feet.inside && !fault(f) && !f.none && f.v === 0, "You escaped the rush and got the ball out. That earns a fair 0."],
   ["feet-missed", (f) => f.thrown && f.missed && f.v === 0 && /^Incomplete on the move/.test(f.why), "On the run, only a completed pass earns extra."],
   ["feet-into", (f) => f.sack && fault(f) === "into" && f.v < 0, "You ran toward the rush. Stay in a clean pocket and throw."],
   ["feet-left-sack", (f) => f.sack && fault(f) === "left" && f.v < 0, "You left the pocket with no pressure on you and got tackled."],

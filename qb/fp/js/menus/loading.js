@@ -13,22 +13,22 @@ const SHARED = [
   ["Point the Mike", "Set your protection on the right linebacker and the line picks up the blitz."],
   ["Climb the pocket", "A small step up buys time when the rush comes around the edge."],
   ["Throw with the flow", "On the run, a short throw the way you're moving is your best bet."],
-  ["Beat the line", "A throw you start before crossing the line still goes. Past the line, you're a runner."],
   ["Trust a clean pocket", "Stay in and finish your reads. Leaving before pressure comes costs you."],
   ["Live for the next down", "A throwaway grades better than a sack or a forced throw."],
   ["Take what they give", "When the deep routes are covered, a short completion keeps the drive alive."],
   ["Beat the blitz", "When more rushers come than you can block, get the ball out fast."],
-  ["The throw is graded", "A good ball that gets dropped keeps its grade, and a dropped interception still counts against you."],
+  ["The throw is graded", "On schedule, a good ball that gets dropped keeps its grade. Off schedule, only a catch earns extra."],
 ];
 const KEYS = [
   ["Lob it over the top", "Hold the click on a receiver, or add Shift, to drop the ball in over a defender.", ["Shift"]],
   ["Throw by key", "Each receiver has a number. Press it to throw, and add Shift for a lob.", ["1–6"]],
   ["Take the checkdown", "One key finds your checkdown when nothing downfield is open.", ["C"]],
   ["Live for the next down", "Throw it away under pressure. That grades better than a sack or a forced throw.", ["T"]],
-  ["Escape the rush", "Hold a direction to break out of the pocket at speed. You can still throw on the run.", ["W", "A", "S", "D"]],
-  ["Take a small step", "A quick tap of a direction makes a small adjustment in the pocket and keeps the play on schedule.", ["W", "A", "S", "D"]],
+  ["Escape the rush", "When the rush comes, hold a direction to break out of the pocket. You can still throw on the run.", ["W", "A", "S", "D"]],
+  ["Take a small step", "A quick tap of a direction makes a small adjustment in the pocket.", ["W", "A", "S", "D"]],
   ["Assisted scramble", "Rather pick from a menu? Assisted scramble slows time while you choose a way out.", ["E"]],
-  ["Tuck it and run", "Scrambled out and see a lane? This key tucks the ball and runs for you.", ["E"]],
+  ["Tuck it and run", "Scrambled out and see a lane? This key tucks the ball so you can run.", ["E"]],
+  ["Beat the line", "A throw you start before crossing the line still goes. Past the line, you're a runner."],
   ["Point the Mike", "Right-click a defender or press the key, and the line sets its protection on him.", ["M"]],
   ["Slide the protection", "Before the snap, shift your line toward the side you expect pressure from.", ["Q", "E"]],
   ["Change the call", "Don't like the look? Audible at the line and pick another play.", ["A"]],
@@ -49,10 +49,11 @@ const TOUCH = [
 // How a touch player moves, with the stick shown or hidden.
 const MOVING = {
   stick: [
-    ["Escape the rush", "A longer drag on the stick breaks you out of the pocket at speed. You can throw on the run."],
-    ["Take a small step", "A short drag on the stick makes a small adjustment in the pocket and keeps the play on schedule."],
+    ["Escape the rush", "When the rush comes, a longer drag on the stick breaks you out of the pocket. You can throw on the run."],
+    ["Take a small step", "Drag the stick a short way, briefly, for a small adjustment in the pocket."],
     ["Assisted scramble", "Rather pick from a menu? Tap Scramble to slow time and choose a way out."],
     ["Tuck it and run", "Scrambled out and see a lane? Tap Run to tuck the ball and take off."],
+    ["Beat the line", "A throw you start before crossing the line still goes. Past the line, you're a runner."],
   ],
   bare: [["Escape the rush", "Tap Scramble for an assisted scramble. Pick a way out of the pocket or Run to take off."]],
 };
