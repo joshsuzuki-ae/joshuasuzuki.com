@@ -549,19 +549,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
     },
     // Whether this play is the director's. `ready`: it can take a new one,
     // which it does only from the play's start.
-    // `unheard`: while sound is off, what ticks the play on in silence; null
-    // once sound is back.
-    owns(s, ready, frames = null, unheard) {
-      if (play && play.s === s) {
-        if (unheard !== undefined) {
-          const p = play;
-          clearInterval(p.unheard);
-          p.unheard = unheard ? setInterval(() => (play === p ? unheard() : clearInterval(p.unheard)), 50) : null;
-          if (p.unheard && p.unheard.unref) p.unheard.unref();
-          if (!unheard) p.due = p.due.filter((c) => c.t > p.now + p.post);
-        }
-        return true;
-      }
+    owns(s, ready, frames = null) {
+      if (play && play.s === s) return true;
       play = null;
       if (!ready || !canDirect(s) || s.phase === "presnap" || (s.result && s.result.kind === "delay")) return false;
       if ((frames != null ? frames * DT : s.t) > JUMP || !s.events.some((e) => e.kind === "snap")) return false;

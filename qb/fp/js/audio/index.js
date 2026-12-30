@@ -281,8 +281,6 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     },
     setEnabled(on) {
       const was = audio.enabled;
-      // (Before sound is back, so what passed meanwhile stays unheard.)
-      if (on && !was && stage) stage.leave(false);
       raw.setEnabled(on);
       if (was !== audio.enabled) {
         if (mixer) log.add(on ? "sound.on" : "sound.off");
