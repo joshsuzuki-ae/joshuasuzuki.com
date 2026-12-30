@@ -215,7 +215,11 @@ function going(C, m, F, f, dt, cut) {
       const sp = Math.hypot(o.vx, o.vy), run = I.speed > 2.5 ? Math.atan2(I.vy, I.vx) : C.line;
       const goal = run + wrap(C.src - run) * clamp((5.5 - Math.max(sp, I.speed * 0.8)) / 2, 0, 1);
       C.line = wrap(C.line + clamp(wrap(goal - C.line), -3 * dt, 3 * dt));
-    } else C.line = wrap(C.line + clamp(wrap(I.face - C.line), -4 * dt, 4 * dt));
+    } else {
+      C.line = wrap(C.line + clamp(wrap(I.face - C.line), -4 * dt, 4 * dt));
+      // Slowing under the ball, he can still come further round.
+      if (C.left > 0.32) C.g.speed = Math.max(Math.hypot(o.vx, o.vy), I.speed * 0.8);
+    }
   }
   const S = C.S, left = C.left;
   const snap = cut || C.fresh;
