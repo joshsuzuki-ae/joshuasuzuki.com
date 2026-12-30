@@ -2,6 +2,7 @@
 // tags-model.js decides what shows and tags-layout.js where; this draws it,
 // touching the page only where something changed.
 import { icon } from "./kit.js";
+import { setText as text } from "./text.js";
 import { addChip, addLineMarks, addTele, addThrown, beginFrame, chipName, chipsUp, createBoard, crownOf, darkInk, endFrame, leaderOf, roster, sizeName } from "./tags-model.js";
 
 export const part = "tags";
@@ -20,16 +21,23 @@ function el(tag, cls, ...kids) {
   return e;
 }
 const px = (v) => Math.round(v * 4) / 4;
-const show = (e, on) => {
-  if (e.hidden !== !on) e.hidden = !on;
+// What was last written is kept beside each tag, so an unchanged frame
+// asks the page nothing.
+const show = (d, on) => {
+  if (d.up === on) return;
+  d.up = on;
+  d.e.hidden = !on;
 };
 // Pointers and leaders come and go often, so they stay laid out.
-const reveal = (e, on) => {
-  const v = on ? "" : "hidden";
-  if (e.style.visibility !== v) e.style.visibility = v;
+const revealTip = (d, on) => {
+  if (d.tipUp === on) return;
+  d.tipUp = on;
+  d.tip.style.visibility = on ? "" : "hidden";
 };
-const text = (e, t) => {
-  if (e.textContent !== t) e.textContent = t;
+const revealLine = (d, on) => {
+  if (d.lineUp === on) return;
+  d.lineUp = on;
+  d.line.style.visibility = on ? "" : "hidden";
 };
 const klass = (e, c) => {
   if (e.className !== c) e.className = c;
@@ -97,7 +105,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     const tip = el("i", "fp-tag-tip");
     const e = el("span", "fp-mark fp-tag", face, tip);
     root.append(e);
-    return { e, face, tip, key: "", color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
+    return { e, face, tip, up: true, tipUp: true, lineUp: true, key: "", color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
   }
 
   function setWord(d, kind, cls, all, label, word) {
@@ -131,7 +139,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     if (w) return w;
     const d = kind === "hold" ? promptTag() : wordFor(m.id);
     setWord(d, kind, cls, all, label, word);
-    show(d.e, true);
+    show(d, true);
     d.e.style.width = "";
     d.w = 0;
     w = Math.ceil(d.face.offsetWidth);
@@ -153,7 +161,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       els.set(id, e);
     }
     root.append(e);
-    return { e, face, tip, num, lbl, label: null, readTag: null, color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
+    return { e, face, tip, up: true, tipUp: true, lineUp: true, num, lbl, label: null, readTag: null, color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
   }
 
   function setColor(d, c) {
@@ -189,7 +197,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   function place(d, it) {
     const k = B.k;
     const hop = it.hop || 0;
-    if (hop > d.hop && d.seen === B.frame - 1 && !d.e.hidden) handOff(d, it, d.was);
+    if (hop > d.hop && d.seen === B.frame - 1 && d.up) handOff(d, it, d.was);
     d.hop = hop;
     d.was = d.e.className;
     d.cx = it.cx;
@@ -210,7 +218,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       d.k = k;
       d.e.style.transform = `translate(${x}px, ${y}px)${scaled}`;
     }
-    show(d.e, true);
+    show(d, true);
     d.seen = B.frame;
   }
 
@@ -219,14 +227,14 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     const t = lead.line || it.side ? null : Math.round(lead.tip / B.k);
     if (d.t !== t) {
       d.t = t;
-      if (t === null) reveal(d.tip, false);
+      if (t === null) revealTip(d, false);
       else {
-        reveal(d.tip, true);
+        revealTip(d, true);
         d.tip.style.transform = `translateX(${t}px)`;
       }
     }
     if (!lead.line || it.tucked) {
-      if (d.line) reveal(d.line, false);
+      if (d.line) revealLine(d, false);
       return;
     }
     if (!d.line) {
@@ -239,12 +247,13 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       d.tr = tr;
       d.line.style.transform = tr;
     }
-    reveal(d.line, true);
+    revealLine(d, true);
   }
 
   function hide(d) {
-    show(d.e, false);
-    if (d.line) reveal(d.line, false);
+    if (!d.up) return;
+    show(d, false);
+    if (d.line) revealLine(d, false);
     if (d.ghost) {
       d.ghost.remove();
       d.ghost = null;
@@ -258,7 +267,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       text(d.lbl, it.label);
       const numEl = d.num;
       text(numEl, it.readTag);
-      numEl.hidden = !it.readTag;
+      if (numEl.hidden !== !it.readTag) numEl.hidden = !it.readTag;
       if (d.e.tagName === "BUTTON") d.e.setAttribute("aria-label", chipName(it.label, it.readTag));
     }
     setColor(d, it.color);
@@ -340,7 +349,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
               d.cueCls = it.cls.replace("fp-target", "fp-cue");
             }
             drawChip(d, it, d.cueCls);
-            reveal(d.tip, false);
+            revealTip(d, false);
             continue;
           }
           drawChip(d, it, it.cls);

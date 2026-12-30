@@ -73,6 +73,8 @@ import * as hudPresnap from "./hud/presnap.js";
 import * as hudTags from "./hud/tags.js";
 
 import * as hudResult from "./hud/result.js";
+import { createStillLoops } from "./hud/still-loops.js";
+import { putText } from "./hud/text.js";
 
 import * as hudLive from "./hud/live.js";
 
@@ -2201,7 +2203,7 @@ function flushUI() {
   refreshPanel();
   refreshAll22Bar();
   refreshActions();
-  refreshHud();
+  refreshHud(true);
   syncBottomClearance();
   hudLayout.invalidate();
   liveHud.follow();
@@ -2234,6 +2236,7 @@ const resultHud = hudResult.createResultHud({
   lowerEl: lowerThird,
   dt: DT,
   now: () => clock.now(),
+  realtime: () => !clock.manual && !app.paused && !pendingCloseOverlay && !lostLayer && !app.sitSnap,
   keysFree: () => !!app.state && !app.paused && overlay.hidden && !lostLayer && !closeSheet,
   active: () => postPlayAll22Active(),
   speed: () => replaySpeed,
@@ -2266,6 +2269,7 @@ const resultHud = hudResult.createResultHud({
     }
   },
 });
+createStillLoops({ stage, overlay, covered: () => !overlay.hidden || !!lostLayer, changed: () => syncAll22Scrubber() });
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
   sideRoom.x = 0;
@@ -2566,7 +2570,8 @@ function refreshActions() {
 }
 
 let wornTheme = null;
-function refreshHud() {
+// `synced`: the caller measures the clearance right after this.
+function refreshHud(synced = false) {
   const s = app.state;
   if (!s) return;
   const sitMode = isSituation();
@@ -2597,7 +2602,9 @@ function refreshHud() {
   }
   hudTr.hidden = !scoreboard.showClock(right);
   scoreboard.fit();
-  syncBottomClearance();
+  // Measured here only for what is placed before the caller measures again.
+  if (synced !== true || presnapHud.places(s) || (app.pocket.mode === "choose" && s.phase === "live")) syncBottomClearance();
+  else syncHudScale();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
   stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay || incompletionTailActive(s)));
   syncPlayCard();
@@ -4303,16 +4310,16 @@ function syncYardage(yd) {
     ydCache.theme = app.theme;
   }
   if (ydCache.text !== yd.text) {
-    ydNumEl.textContent = yd.text;
+    putText(ydNumEl, yd.text);
     ydCache.text = yd.text;
   }
   if (ydCache.unit !== yd.unit) {
-    ydUnitEl.textContent = yd.unit;
+    putText(ydUnitEl, yd.unit);
     ydCache.unit = yd.unit;
   }
   const tag = liveHud.tagOf(yd, app.state);
   if (ydCache.tag !== tag) {
-    ydTagEl.textContent = tag;
+    putText(ydTagEl, tag);
     ydTagEl.hidden = !tag;
     ydCache.tag = tag;
   }

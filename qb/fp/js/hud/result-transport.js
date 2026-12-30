@@ -3,8 +3,13 @@ import { setText, setAttr, show, button } from "./result-kit.js";
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon, replayAngles } from "./kit.js";
 import { timelineMarks, transportState, clockOf } from "./result-transport-model.js";
+import { putText } from "./text.js";
+import { createGlide, GLIDE } from "./transport-glide.js";
 
 const speedText = (v) => `${v}×`;
+
+// Whether the game runs in real time, so the bar may glide (transport-glide.js).
+export const glides = (host) => !!host.realtime && host.realtime();
 
 // A timeline: a native range over a drawn track, so pointer, touch and
 // assistive tech all work, with the fill and thumb moved by transform.
@@ -13,10 +18,25 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   const thumb = h("i", { class: "rs-thumb" });
   const marks = h("div", { class: "rs-marks", "aria-hidden": "true" });
   const range = h("input", { class: "rs-range", type: "range", min: "0", max: "1", step: "0.016", value: "0", dataset, "aria-label": label });
-  const el = h("div", { class: "rs-track" }, h("div", { class: "rs-rail" }, h("div", { class: "rs-bar" }, fill), marks, h("div", { class: "rs-slide" }, thumb)), range);
+  const slide = h("div", { class: "rs-slide" }, thumb);
+  const el = h("div", { class: "rs-track" }, h("div", { class: "rs-rail" }, h("div", { class: "rs-bar" }, fill), marks, slide), range);
+  const glide = createGlide(fill, slide);
   let dur = 1;
   let drawn = -1;
   let dragging = false;
+  let owed = null; // where a gliding bar is, not yet told to the range
+  let toldAt = 0;
+  const tell = () => {
+    if (owed === null) return;
+    range.value = owed.toFixed(3);
+    owed = null;
+  };
+  const rest = () => {
+    if (glide.stop()) drawn = -1;
+    owed = null;
+  };
+  range.addEventListener("focus", tell);
+  range.addEventListener("keydown", tell);
   const drop = () => {
     if (!dragging) return;
     dragging = false;
@@ -24,10 +44,12 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
     if (onDrop) onDrop();
   };
   range.addEventListener("pointerdown", () => {
+    tell();
     dragging = true;
     el.classList.add("drag");
     onGrab();
   });
+  range.addEventListener("input", () => (owed = null));
   range.addEventListener("input", (ev) => onSeek(Number(ev.target.value)));
   range.addEventListener("change", drop);
   range.addEventListener("pointerup", drop);
@@ -39,11 +61,14 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
     get dragging() {
       return dragging;
     },
+    rest,
     reset() {
+      rest();
       dragging = false;
       el.classList.remove("drag");
     },
     setup(d, list) {
+      rest();
       dur = d;
       drawn = -1;
       range.max = d.toFixed(3);
@@ -58,13 +83,28 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
         })
       );
     },
-    draw(t, held) {
+    // `rate` is how fast `t` runs in real time, or 0 to draw it here and now.
+    draw(t, held, rate = 0) {
+      const was = glide.on;
+      if (glide.follow(t, dur, dragging || held ? 0 : rate)) {
+        owed = t;
+        const now = glide.now();
+        if (!was || now - toldAt >= GLIDE.range) {
+          toldAt = now;
+          tell();
+        }
+        return;
+      }
+      if (was) {
+        drawn = -1;
+        owed = null;
+      }
       const f = Math.round((Math.min(dur, Math.max(0, t)) / dur) * 1000) / 10;
       if (f === drawn) return;
       drawn = f;
       const x = `translateX(${f}%)`;
       fill.style.transform = `scaleX(${f / 100})`;
-      thumb.parentNode.style.transform = x;
+      slide.style.transform = x;
       if (!dragging && !held) range.value = t.toFixed(3);
     },
   };
@@ -92,12 +132,12 @@ export function transport({ what, onToggle, onRestart, onSpeed, onSeek, onGrab, 
       pace = 0;
       track.reset();
     },
-    draw(t, dur, want, held) {
-      track.draw(t, held);
+    draw(t, dur, want, held, rate = 0) {
+      track.draw(t, held, rate);
       const n = Math.round(Math.min(dur, Math.max(0, t)) * 10);
       if (n !== tenth) {
         tenth = n;
-        time.textContent = clockOf(n / 10, dur);
+        putText(time, clockOf(n / 10, dur));
       }
       if (want !== state) {
         state = want;
@@ -108,7 +148,7 @@ export function transport({ what, onToggle, onRestart, onSpeed, onSeek, onGrab, 
     pace(v, changed) {
       if (v === pace) return;
       pace = v;
-      speedLabel.textContent = speedText(v);
+      putText(speedLabel, speedText(v));
       speed.setAttribute("aria-pressed", String(changed));
       speed.setAttribute("aria-label", `Speed ${v}×`);
     },
@@ -191,11 +231,11 @@ export function createDeck(host, built) {
   }
 
   function sync() {
-    if (!built()) return;
-    const lt = flow.loopTape;
-    if (!lt) return;
+    const lt = built() ? flow.loopTape : null;
+    if (!lt) return loop.track.rest();
     const dur = loopDur(lt);
-    loop.draw(Math.min(dur, lt.t), dur, transportState(lt), host.dragging());
+    const lp = app.loopReplay;
+    loop.draw(Math.min(dur, lt.t), dur, transportState(lt), host.dragging(), lp && !lt.holding && !lt.paused && glides(host) ? lp.speed : 0);
     const v = host.speed();
     loop.pace(v, v !== 1);
   }
@@ -293,7 +333,10 @@ export function createDeck(host, built) {
       }
       syncCams();
       sync();
-    } else show(shot, false);
+    } else {
+      loop.track.rest();
+      show(shot, false);
+    }
   }
 
   function key(ev, code, take) {

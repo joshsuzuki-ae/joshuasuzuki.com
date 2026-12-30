@@ -54,6 +54,7 @@ export function createResultHud(host) {
 
   function sync() {
     if (film.active()) return film.syncTape();
+    film.syncTape();
     reel.sync();
   }
 
