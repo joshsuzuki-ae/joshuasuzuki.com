@@ -33,6 +33,7 @@ const betweenPlays = (app) => {
 };
 const moment = (app) => [app.state, app.state && app.state.phase, !!app.replay, !!app.sideline];
 const sameMoment = (a, b) => a.every((v, i) => v === b[i]);
+const tabList = (el) => (el && el.closest ? el.closest('[role="tablist"]') : null);
 const pressable = (el) => !!el && el.tagName === "BUTTON" && !el.disabled && el.isConnected !== false && el.getClientRects().length > 0 && !el.closest("[hidden], [inert], [data-marks]");
 
 // Make this before the menus and the HUD add their own key listeners, so it
@@ -85,6 +86,11 @@ export function createInterfaceInput({ app, overlay, now, win = window, real = (
       return;
     }
     if (guard && guard.code !== code) guard = null;
+    // The audible list hears Enter ahead of the game, so its echo stops here.
+    else if (guard && code === "Enter" && app.menu && !app.paused && !ev.ctrlKey && !ev.metaKey && !ev.altKey && within(GUARD.key)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
     tabbing = code === "Tab" && !ev.ctrlKey && !ev.metaKey;
   });
   on("keyup", (ev) => {
@@ -105,7 +111,11 @@ export function createInterfaceInput({ app, overlay, now, win = window, real = (
   on("focusin", (ev) => {
     if (open) return;
     if (tabbing && !overlay.contains(ev.target)) reached = betweenPlays(app) ? { el: ev.target, when: moment(app) } : null;
-    else if (reached && reached.el !== ev.target) reached = null;
+    else if (reached && reached.el !== ev.target) {
+      // A tab list that moves the focus along (E and Q) keeps it the keyboard's.
+      const list = tabList(reached.el);
+      reached = list && tabList(ev.target) === list ? { el: ev.target, when: reached.when } : null;
+    }
   });
 
   return {

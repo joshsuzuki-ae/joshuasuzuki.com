@@ -246,3 +246,67 @@ test("main.js asks before acting on Space and on a click on the field", () => {
   const echo = canvas.indexOf("if (uiInput.echo(ev)) return;");
   for (const act of ["finishSitSnap()", "pressSideline(hold)", "flow.skipAhead()", "flow.skipFilm()"]) assert.ok(echo > 0 && echo < canvas.indexOf(act), act);
 });
+
+test("an echo of Enter is stopped before the audible list hears it", async () => {
+  const r = await rig("presnap");
+  r.app.menu = {};
+  const enter = (code = "Enter", more = {}) => {
+    const ev = { code, stopped: false, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...more };
+    r.fire("keydown", ev);
+    assert.equal(ev.prevented, ev.stopped);
+    return ev.stopped;
+  };
+  r.resumeByKey("Enter");
+  r.t.ms += 110;
+  assert.equal(enter(), true);
+  assert.equal(enter("Enter", { ctrlKey: true }), false, "browser chords pass");
+  r.t.ms += r.GUARD.key;
+  assert.equal(enter(), false, "a later Enter picks");
+
+  r.resumeByKey("Enter");
+  enter("ArrowDown");
+  assert.equal(enter(), false, "Enter after moving the highlight picks");
+  r.resumeByKey("Escape");
+  assert.equal(enter(), false, "Enter after Esc picks");
+  r.resumeByKey("Space");
+  assert.equal(enter(), false, "Enter after Space picks");
+
+  r.app.menu = null;
+  r.resumeByKey("Enter");
+  assert.equal(enter(), false, "without the list the game's own handler asks");
+  assert.equal(r.ui.key({ code: "Enter" }), true);
+});
+
+test("Space keeps pressing a tab when E or Q moves the focus along its list", async () => {
+  const r = await rig();
+  const list = {};
+  const tabIn = (l) => r.button({ closest: (sel) => (sel === '[role="tablist"]' ? l : null) });
+  const [a, b, c] = [tabIn(list), tabIn(list), tabIn(list)];
+  const turn = (code, from, to) => r.fire("keydown", { code, target: from }, () => r.fire("focusin", { target: to }));
+
+  r.tab(a);
+  turn("KeyE", a, b);
+  assert.equal(r.key("Space", b), true);
+  assert.equal(b.clicks, 1);
+  turn("KeyE", b, c);
+  turn("KeyQ", c, b);
+  assert.equal(r.key("Space", b), true);
+  assert.equal(b.clicks, 2);
+
+  turn("KeyE", b, r.button());
+  assert.equal(r.key("Space", b), false, "focus that left the list");
+  r.tab(a);
+  const other = tabIn({});
+  turn("KeyE", a, other);
+  assert.equal(r.key("Space", other), false, "another list");
+
+  r.tab(a);
+  r.press();
+  r.fire("focusin", { target: b });
+  assert.equal(r.key("Space", b), false, "a clicked tab");
+  turn("KeyE", b, c);
+  assert.equal(r.key("Space", c), false, "E after a click");
+  r.fire("focusin", { target: a });
+  turn("KeyE", a, b);
+  assert.equal(r.key("Space", b), false, "focus the page gave it");
+});
