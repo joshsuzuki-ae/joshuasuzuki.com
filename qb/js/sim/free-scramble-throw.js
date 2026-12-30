@@ -317,7 +317,7 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
 }
 
 // An escape inside the pocket: ground covered under pressure, away from the
@@ -377,6 +377,9 @@ export function trackFeet(state, dt) {
   const qb = state.qb;
   const t = state.t;
   const m = f.footwork || (f.footwork = newFeet());
+  // A brief breakout taken back: the drop has that ground again.
+  if (m.out && !f.abandoned) Object.assign(m, { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, into: {} });
+  m.out = !!f.abandoned;
   // His own steering alone: a step laid over the drop leaves the drop's pace out.
   const { vx, vy } = f.own || qb;
   const sp = hypot(vx, vy);

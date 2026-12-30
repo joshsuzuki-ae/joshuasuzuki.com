@@ -771,6 +771,34 @@ test("a sack after cutting the drop short is his", () => {
   assert.match(cut({ t: 0.4, short: 3 }, (s) => (s.result.t = holdAt(s) + 0.5)).why, /^Held it/);
 });
 
+test("a breakout from a real drop counts only if he keeps it", () => {
+  let kept = 0;
+  let back = 0;
+  for (const c of SNAPS) {
+    for (const hold of [0.1, 0.6]) {
+      const s = make(c);
+      wait(s, 3, freeReady);
+      if (s.qbSet || s.drop.setTime - s.t < 0.8) continue;
+      steer(s, 1, 0, 1);
+      wait(s, hold);
+      const was = cutShort(s);
+      if (!was) continue;
+      steer(s, 0, 0);
+      wait(s, 0.1);
+      if (s.phase !== "live") continue;
+      if (hold < 0.3) {
+        back++;
+        assert.equal(cutShort(s), null);
+        assert.equal(s.free.footwork.go, null);
+      } else {
+        kept++;
+        assert.deepEqual(cutShort(s), was);
+      }
+    }
+  }
+  assert.ok(kept > 0 && back > 0, `${kept} kept, ${back} taken back`);
+});
+
 test("a pick after leaving in good time isn't blamed on a late throw", () => {
   const p = of("out").find((x) => x.k && thrown(x.s) && x.s.throwInfo.run.off);
   const late = (at) => regrade(p.s, (s) => {
