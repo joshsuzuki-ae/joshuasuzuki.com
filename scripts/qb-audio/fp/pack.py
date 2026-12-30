@@ -137,7 +137,11 @@ def credit_lines(subject="Sound"):
         s = _bank.sources[key]
         if BY.match(s["license_url"]):
             bare = lambda u: re.sub(r"^https?://(www\.)?", "", u).rstrip("/")
-            out.append(f"{subject}: \"{s['title']}\" by {s['author']} ({bare(s['url'])}), {s['license']} ({bare(s['license_url'])}), modified.")
+            line = f"{subject}: \"{s['title']}\" by {s['author']} ({bare(s['url'])}), {s['license']} ({bare(s['license_url'])}), modified."
+            line = re.sub(r"https?://(www\.)?", "", line)
+            if re.search(r"Madden|\bEA\b|\bPFF\b|\.rng\b|getContext\(|eyesUp|gfx/", line):
+                print(f"warning: {key} has a word the game's source may not hold: {line}")
+            out.append(line)
     return out
 
 

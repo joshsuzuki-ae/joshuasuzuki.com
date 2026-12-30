@@ -17,7 +17,7 @@
 //             of a play, or nothing. `cue` is the director's cue; `s` the play.
 //             The log keeps `name` and adds the choice as `as`.
 //   levels    dB for an interface cue played from this pack
-//   credits   lines for the game's credits, "Subject: who", without "https://"
+//   credits   lines for the game's credits, "Subject: who", with addresses written bare
 //
 // A group in a pack replaces that group's takes in the old bank. If the pack
 // fails to load, the old takes stay.

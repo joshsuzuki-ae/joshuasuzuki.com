@@ -162,3 +162,13 @@ test("every shipped pack is whole, licensed and credited", () => {
     for (const l of p.credits || []) assert.ok(!/https?:\/\//.test(l) && /^[^:]{2,48}:\s+\S/.test(l), l);
   }
 });
+
+test("the sound code keeps to what First Person's source may hold", () => {
+  const dir = path.join(ROOT, "qb/fp/js/audio");
+  for (const f of fs.readdirSync(dir, { recursive: true }).filter((n) => n.endsWith(".js"))) {
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    assert.doesNotMatch(src, /https?:\/\/|getContext\(|eyesUp|gfx\/weather|\.[r]ng\b|Madden/, f);
+    assert.doesNotMatch(src, /^\s*\/\/.*(new URL\(|import\.meta)/m, `${f}: the bundler reads these in comments`);
+    assert.doesNotMatch(src, /from "[^"]*\/gfx\//, `${f} would load the new renderer`);
+  }
+});
