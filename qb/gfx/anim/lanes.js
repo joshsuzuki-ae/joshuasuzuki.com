@@ -189,7 +189,7 @@ function plainLanes() {
           // Until he has moved aside he may take the side he is headed for.
           // Judged by the quarterback's middle, so that eyes off to one
           // side of it do not turn him.
-          const j = fresh ? ((it.x - qx) * L.nx) : l;
+          const j = fresh ? ((it.x - qx) * L.nx) / k : l;
           const meet = j + (rvy > 1 && a < 0 ? rvx * L.nx * Math.min(0.6, -a / rvy) : 0);
           if ((meet < -0.3 && j < 0.1) || (j < -0.15 && meet < -0.1)) { L.nx = -L.nx; l = -l; }
         }
