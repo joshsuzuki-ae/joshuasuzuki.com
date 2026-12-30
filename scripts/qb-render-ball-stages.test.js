@@ -22,5 +22,30 @@ test("First Person hands kicks and a replay's outcome to the ball", () => {
   const main = fs.readFileSync(path.join(__dirname, "..", "qb", "fp", "js", "main.js"), "utf8");
   assert.match(main, /userData\.kicks/);
   for (const k of ["fg", "punt", "pat"]) assert.match(main, new RegExp(`sitShowKick\\("${k}"`));
-  assert.match(main, /outcome: replay && gfx && app\.state \? app\.state\.result/);
+  assert.match(main, /userData/);
+  assert.match(main, /hooks\.replayed\(s, replaying \? s\.result \|\| null : null/);
+  assert.match(main, /tellBall\(s, isReplaying\)/);
+});
+
+test("a replay is told its outcome and may rest longer on its end", async () => {
+  const { createReplayed } = await load("gfx/anim/ball.js");
+  const asked = [];
+  const R = createReplayed({ hold: (r, hold) => { asked.push(hold); return r.fumble ? 9 : 0; } });
+  const s = { offense: [] }, r = { fumble: true }, loop = { hold: 1.5 };
+  const f = { state: { offense: s.offense }, replay: true, tape: {} };
+  R.tell(s, r, loop);
+  assert.equal(R.of(f), r);
+  assert.equal(R.of({ ...f, replay: false }), undefined);
+  assert.equal(R.of({ ...f, state: { offense: [] } }), undefined);
+  assert.equal(loop.hold, 3);
+  loop.hold = 2; R.tell(s, r, loop);
+  assert.equal(loop.hold, 2);
+  loop.hold = 0; R.tell(s, r, loop);
+  loop.hold = 0.55; R.tell(s, r, loop);
+  assert.deepEqual(asked, [1.5, 0.55]);
+  R.tell(s, null, null);
+  assert.equal(R.of(f), undefined);
+  const plain = { hold: 0.55 };
+  R.tell(s, {}, plain);
+  assert.equal(plain.hold, 0.55);
 });

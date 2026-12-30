@@ -35,7 +35,7 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { createSidelineDrift, drawnWorld } from "./camera/sideline.js";
+import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
@@ -664,6 +664,15 @@ function holdReplayEnd(s) {
   lp.hold = r.kind === "sack" ? 1.5 : 1.1;
 }
 
+// The new renderer's ball (gfx/anim/ball.js) is told how a replayed play
+// ended, and may keep the replay on its last frame for longer.
+const ballHooks = () => (picture && picture.isNew && picture.world?.world?.parts?.ball?.userData) || null;
+function tellBall(s, replaying) {
+  const hooks = ballHooks();
+  if (!hooks || !hooks.replayed) return;
+  try { hooks.replayed(s, replaying ? s.result || null : null, replaying ? app.loopReplay : null); } catch (err) { console.warn(err); }
+}
+
 // A quick throw or a sack right after a call at the line can be over before
 // the oracle has keyed the snap. The grade, and on a situation the down and
 // the clock, come with that key, so until it lands the last frame of the
@@ -774,7 +783,8 @@ function sitKick() {
 }
 
 // The new renderer draws the kicked ball (gfx/football/kick.js).
-const sitKicks = () => drawnWorld(picture)?.parts?.ball?.userData.kicks || null;
+const sitWorld = () => (picture && picture.isNew && picture.world?.world) || null;
+const sitKicks = () => sitWorld()?.parts?.ball?.userData.kicks || null;
 let sitKickSeen = null;
 function sitShowKick(kind, e) {
   const kicks = sitKicks();
@@ -782,7 +792,7 @@ function sitShowKick(kind, e) {
   if (!kicks) return;
   const g = app.game, s = app.state;
   try {
-    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: drawnWorld(picture), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
+    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: sitWorld(), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
   } catch (err) { console.warn(err); }
   if (sitKickSeen && sitReactTimer && sitKickSeen.react > 0) sitReact(sitReactKind, sitKickSeen.react);
 }
@@ -791,7 +801,7 @@ function sitKickFrame(s, now, dt) {
   if (!kicks) return undefined;
   const extra = {};
   try {
-    const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: drawnWorld(picture), state: s, extra });
+    const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: sitWorld(), state: s, extra });
     if (extra.aimed) picture.aim(cam);
     return kick ? { ...extra, kick } : undefined;
   } catch (err) { console.warn(err); sitKickSeen = null; return undefined; }
@@ -4310,7 +4320,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, outcome: replay && gfx && app.state ? app.state.result : undefined, board: preview ? null : scoreboard.board() });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
   } finally {
     restoreNearLens(nearShifts);
   }
@@ -4696,6 +4706,7 @@ function frame(now, paint = true) {
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;
+    if (gfx) tellBall(s, isReplaying);
     viewCtx.qbX = s.qb.x + s.qb.vx * ahead;
     viewCtx.qbY = s.qb.y + s.qb.vy * ahead;
     viewCtx.mouseLook = true;
