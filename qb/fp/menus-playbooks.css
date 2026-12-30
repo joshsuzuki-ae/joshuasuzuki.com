@@ -43,7 +43,7 @@
 .qm .qm-playbook .pb-card-on { flex: none; width: 17px; height: 17px; font-size: 10px; background: var(--ds-success); color: #07140d; box-shadow: 0 0 0 2px rgba(8, 9, 12, 0.5); }
 
 /* ------------------------------------------------------------ the detail */
-.qm .qm-playbook .pb-detail { position: relative; background: var(--ds-panel); box-shadow: inset 0 0 0 1px var(--ds-border), var(--ds-shadow-lg); }
+.qm .qm-playbook .pb-detail { position: relative; grid-template-columns: minmax(0, 1fr); background: var(--ds-panel); box-shadow: inset 0 0 0 1px var(--ds-border), var(--ds-shadow-lg); }
 .qm .qm-playbook .pb-detail::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; z-index: 2; background: linear-gradient(90deg, var(--t-glow), var(--t-wash) 60%, transparent); }
 .qm .qm-playbook .pb-in { display: grid; gap: var(--pb-g); padding: 0 var(--pb-pad) var(--pb-pad); }
 .qm .qm-playbook .pb-h { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; font: 700 max(13px, calc(var(--u) * 15)) / 1.15 var(--disp); letter-spacing: var(--ds-track); text-transform: uppercase; color: var(--ds-text-muted); }
@@ -359,9 +359,10 @@
   .qm .qm-playbook .pb-call b { font-size: 15px; }
   .qm .qm-playbook .pb-crew li { grid-template-columns: 30px minmax(0, 1fr) auto; }
   .qm .qm-playbook .pb-five, .qm .qm-playbook .pb-crew-key { display: none; }
-  .qm .qm-playbook .pb-versus { display: flex; flex-wrap: nowrap; flex: 1 1 0; }
+  .qm .qm-playbook .pb-versus { display: flex; flex-wrap: nowrap; flex: 1 1 0; overflow: hidden; }
+  .qm .qm-playbook .pb-versus > .pb-versus-k { flex: none; }
   .qm .qm-playbook .pb-versus > span { white-space: nowrap; }
   .qm .qm-playbook .pb-versus > span + span { overflow: hidden; text-overflow: ellipsis; }
   .qm .qm-playbook .qm-detail-act { padding: 6px 12px; }
-  .qm .qm-playbook .qm-detail-act .qm-btn { min-height: 40px; }
+  .qm .qm-playbook .qm-detail-act .qm-btn { min-height: 40px; flex: none; }
 }
