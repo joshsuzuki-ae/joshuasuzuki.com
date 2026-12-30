@@ -2,65 +2,120 @@
 // ball or open on a runner. Each keeps the name and character of the
 // director's shot it stands in for; a venue may still move it after.
 import { FIELD_W, MID_X, clamp, lerp, smooth } from "./geom.js";
-import { clearest } from "./fp-edit-judge.js";
+import { overlap, clearest } from "./fp-edit-judge.js";
+import { aloft, roomFor } from "./fp-edit-frame.js";
 
+// The same rig without its own push in: the operator moves the lens.
+const still = (S) => (S.push ? { ...S, push: 0 } : S);
 const tripod = (x, y, z) => () => [x, y, z];
-const drift = (a0, a1, d0, d1, h0, h1, c0) => (k, c) => {
-  const e = smooth(k) * 0.5 + k * 0.5, a = lerp(a0, a1, e), d = lerp(d0, d1, e), m = c0 || c;
-  return [m.x + Math.cos(a) * d, m.y + Math.sin(a) * d, lerp(h0, h1, e)];
+const drift = (a0, a1, d0, d1, h0, h1) => (k, c) => {
+  const e = smooth(k) * 0.5 + k * 0.5, a = lerp(a0, a1, e), d = lerp(d0, d1, e);
+  return [c.x + Math.cos(a) * d, c.y + Math.sin(a) * d, lerp(h0, h1, e)];
 };
-// The turn from `line` that puts an eye on `side` of the field.
-const turnTo = (line, side) => (Math.cos(line + 1.2) * side >= 0 ? 1 : -1);
+// A slow creep toward the man.
+const creep = (e, K, k0, dz = 0) => (k) => [lerp(e[0], K.x, k0 * k), lerp(e[1], K.y, k0 * k), e[2] + dz * k];
 
-// Keeps a raised eye inside the bowl.
-function inside(x, y, z) {
-  return [clamp(x, -9, FIELD_W + 9), clamp(y, -19, 119), z];
+// Where the director lets a free camera stand.
+function stand(x, y, z) {
+  return z < 4 ? [clamp(x, -1.5, FIELD_W + 1), clamp(y, -12, 112), z] : [clamp(x, -10, FIELD_W + 10), clamp(y, -20, 120), z];
+}
+
+// Moments of a flight a camera is judged on.
+export function flightOf(tape, A, t0, t1, most = 4) {
+  const a = Math.max(t0, A.airT), b = Math.min(t1, A.keyT - 0.1), out = [];
+  for (let i = 0; i < most; i++) {
+    const t = lerp(a, Math.max(a, b), (i + 0.5) / most), p = tape.P(A.subject, t), q = aloft(tape, A, t);
+    out.push({ p: [p.x, p.y], b: [q.x, q.y, q.z], w: 0.6 + (0.8 * i) / Math.max(1, most - 1) });
+  }
+  return out;
+}
+
+// Chooses among eyes the one that holds ball and man largest and the two
+// men at the catch apart.
+function chooser({ K, C, flight, aspect, want }) {
+  return (eyes) => {
+    let best = eyes[0], most = -Infinity;
+    for (const e of eyes) {
+      let s = 0, ws = 0;
+      for (const f of flight) {
+        const r = roomFor(e.e, f.p, f.b, aspect);
+        s += f.w * Math.log(clamp(r, want * 0.25, want * 1.15) / want); ws += f.w;
+      }
+      s = ws ? s / ws : 0;
+      if (C) s -= overlap(C, e.e[0], e.e[1], e.e[2]) * 1.1;
+      s -= e.cost || 0;
+      const d = Math.hypot(e.e[0] - K.x, e.e[1] - K.y);
+      if (d < 10) s -= 1;
+      if (s > most) { most = s; best = e; }
+    }
+    return best;
+  };
 }
 
 // Cameras that carry the ball in to the man at `K`. `from` is where the
 // ball is as the shot opens. `C` is who stands about him at the catch.
-export function carryRig({ K, from, line, C, far }) {
+export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide = false, steep = false }) {
+  const choose = chooser({ K, C, flight, aspect, want });
+  const back = Math.hypot(K.x - from.x, K.y - from.y);
   return (kind, S, ctx) => {
-    const { side, v } = ctx, turn = turnTo(line, side), alt = v >= 1 ? 1 : 0;
-    const pick = (a0, a1, d, z, like) => (C ? clearest(C, line + turn * a0, line + turn * a1, d, z, line + turn * like) : line + turn * like);
+    const { side, v, turn } = ctx, alt = v >= 1 ? 1 : 0;
+    // Eyes about the catch, `a` off the line of the throw toward `side`.
+    const ring = (as, ds, zs, like) => {
+      const eyes = [];
+      for (const a of as) for (const d of ds) for (const z of zs) {
+        const g = line + turn * a;
+        eyes.push({ e: stand(K.x + Math.cos(g) * d, K.y + Math.sin(g) * d, z), cost: Math.abs(a - like) * 0.25 + Math.abs(z - zs[0]) * 0.012 });
+      }
+      return choose(eyes).e;
+    };
+    const row = (x, ys, zs, like) => {
+      const eyes = [];
+      for (const y of ys) for (const z of zs) eyes.push({ e: [x, y, z], cost: Math.abs(y - like) * 0.008 + Math.abs(z - zs[0]) * 0.012 });
+      return choose(eyes).e;
+    };
+    const along = (k, lo, hi) => clamp(lerp(K.y, from.y, k), lo, hi);
     switch (kind) {
       case "hard": {
-        // Along the sideline, level with the catch or back toward the passer.
-        const y = clamp(alt ? lerp(K.y, from.y, 0.8) - 8 : K.y + 4, 12, 88);
-        return { S: { eye: tripod(MID_X + side * 48, y, 17), half: 2.5 } };
+        const ys = alt ? [along(0.6, 12, 88), along(1, 12, 88), clamp(from.y - 12, 10, 88)] : [clamp(K.y + 8, 15, 88), along(0.15, 15, 88), along(0.4, 15, 88)];
+        return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [17, 21], ys[0])), half: 2.3 } };
       }
-      case "slash":
-        return { S: { eye: tripod(MID_X + side * 46, clamp(K.y + (alt ? 40 : 24), 20, 118), 14), half: 2.7 } };
+      case "slash": {
+        const ys = [24, 34, 46].map((d) => clamp(K.y + d, 20, 118));
+        return { S: { ...still(S), eye: tripod(...row(MID_X + side * (alt ? 40 : 46), ys, [13, 17], ys[alt ? 2 : 0])), half: 2.5 } };
+      }
       case "chase": {
         // Up behind the passer, looking down the flight.
-        const back = Math.hypot(K.x - from.x, K.y - from.y), d = clamp(back + 14, 26, 46), z = alt ? 13 : 10;
-        const a = pick(2.35, 2.95, d, z, alt ? 2.45 : 2.8);
-        const [x, y] = inside(K.x + Math.cos(a) * d, K.y + Math.sin(a) * d, z);
-        return { S: { eye: (k) => [lerp(x, K.x, 0.12 * k), lerp(y, K.y, 0.12 * k), z - k], half: 2.8 } };
+        // A steep ball is best seen from well above its arc.
+        const d = clamp(back + 16, 28, 52) + (steep ? 8 : 0);
+        const zs = steep ? (alt ? [22, 18, 27] : [25, 20, 30]) : alt ? [16, 12, 20] : [12, 16, 20];
+        const e = ring(alt ? [1.9, 2.15, 2.4, 2.6] : [2.6, 2.8, 3.0, 3.12], [d, d + 10], zs, alt ? 2.3 : 2.9);
+        return { S: { ...still(S), eye: creep(e, K, 0.1, -0.8), half: 2.6 } };
       }
       case "headon": {
         // Beyond the catch, the ball coming toward the lens.
-        const d = far ? 30 : 22, z = alt ? 9 : 6;
-        const a = pick(0.15, 0.85, d, z, alt ? 0.7 : 0.35);
-        const [x, y] = inside(K.x + Math.cos(a) * d, K.y + Math.sin(a) * d, z);
-        return { S: { eye: (k) => [lerp(x, K.x, 0.08 * k), lerp(y, K.y, 0.08 * k), z], half: 2.7 } };
+        const e = ring(alt ? [0.35, 0.6, 0.9] : [0.1, 0.35, 0.6], [26, 34], alt ? [8, 5.5, 11] : [5.5, 8, 11], alt ? 0.7 : 0.3);
+        return { S: { ...still(S), eye: creep(e, K, 0.06), half: 2.5 } };
       }
       case "iso": {
-        const d = far ? 24 : 19, z = alt ? 5 : 3;
-        const a = pick(0.8, 2.3, d, z, alt ? 1.9 : 1.3);
-        return { S: { eye: tripod(K.x + Math.cos(a) * d, K.y + Math.sin(a) * d, z), half: 2.6 } };
+        const e = ring(alt ? [1.7, 1.95, 2.2, 2.45] : [0.9, 1.15, 1.4, 1.65], [22, 28], alt ? [5, 3.2, 7] : [3, 4.5, 6.5], alt ? 2.0 : 1.3);
+        return { S: { ...still(S), eye: tripod(...e), half: 2.4 } };
       }
       case "skycam": {
-        const back = Math.hypot(K.x - from.x, K.y - from.y), d = clamp(back + 16, 28, 50), z = 18;
-        const a = pick(2.2, 2.9, d, z, alt ? 2.3 : 2.75);
-        const [x, y] = inside(K.x + Math.cos(a) * d, K.y + Math.sin(a) * d, z);
-        return { S: { eye: (k) => [lerp(x, K.x, 0.2 * k), lerp(y, K.y, 0.2 * k), z - 2 * k], half: 4.2 } };
+        const d = clamp(back + 14, 30, 56);
+        const e = ring(alt ? [1.9, 2.15, 2.4, 2.6] : [2.6, 2.8, 3.0, 3.12], [d, d + 12], alt ? [22, 18, 28] : [20, 25, 30], alt ? 2.3 : 2.9);
+        return { S: { ...still(S), eye: creep(e, K, 0.18, -1.5), half: wide ? 4.4 : 3.2 } };
       }
-      case "broadcast":
-        return { S: { eye: tripod(MID_X + side * 48, clamp(lerp(K.y, from.y, 0.5), 30, 70), 20), half: 4.5 } };
+      case "broadcast": {
+        const ys = [along(0.5, 25, 75), along(0.9, 20, 80), clamp(from.y - 15, 15, 80), along(0.2, 25, 75)];
+        return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [20, 24], ys[0])), half: 4.6 } };
+      }
       case "endzone": {
-        const x = clamp(lerp(from.x, K.x, 0.5) + side * (alt ? 14 : 5), 0, FIELD_W);
-        return { S: { eye: tripod(x, Math.max(-13, Math.min(from.y, K.y) - 22), 11 + alt * 4), half: 4.2 } };
+        const eyes = [];
+        for (const dx of [-6, 4, 14, 24]) for (const z of [12, 16, 20]) {
+          const y = Math.max(-16, Math.min(from.y, K.y) - 24);
+          eyes.push({ e: stand(lerp(from.x, K.x, 0.3) + side * dx, y, z), cost: Math.abs(dx - (alt ? 14 : 4)) * 0.01 });
+        }
+        return { S: { ...still(S), eye: tripod(...choose(eyes).e), half: 4.4 } };
       }
       default:
         return null;
@@ -71,28 +126,31 @@ export function carryRig({ K, from, line, C, far }) {
 // Close shots of a catch that open with the ball already near: each looks
 // for the clearest angle in its own quarter.
 export function catchRig(C) {
-  if (!C) return null;
   return (kind, S, ctx) => {
-    const { side, v, key, line } = ctx, turn = turnTo(line, side), alt = v >= 1 ? 1 : 0;
-    const pick = (a0, a1, d, z, like) => clearest(C, line + turn * a0, line + turn * a1, d, z, line + turn * like, 0.35);
+    const { v, key, line, turn } = ctx, alt = v >= 1 ? 1 : 0;
+    if (!C) return S.push ? { S: { ...S, push: 0 } } : null;
+    const pick = (a0, a1, d, z, like) => clearest(C, line + turn * a0, line + turn * a1, d, z, line + turn * like, 0.3);
     switch (kind) {
       case "iso": {
-        const d = 17 + alt * 4, z = 1.8 + alt * 2.2, a = pick(0.7, 2.3, d, z, alt ? 1.9 : 1.2);
+        const d = 17 + alt * 4, z = 1.8 + alt * 2.2, a = pick(0.6, 2.4, d, z, alt ? 1.9 : 1.2);
         return { S: { ...S, eye: tripod(key.x + Math.cos(a) * d, key.y + Math.sin(a) * d, z), push: 0 } };
       }
       case "headon": {
-        const a = pick(0.1, 1.0, 17, 3 + alt * 2, alt ? 0.85 : 0.35), dx = Math.cos(a) * 17, dy = Math.sin(a) * 17;
+        const a = pick(0.05, 1.1, 17, 3 + alt * 2, alt ? 0.85 : 0.35), dx = Math.cos(a) * 17, dy = Math.sin(a) * 17;
         return { S: { ...S, eye: (k, p) => [p.x + dx, p.y + dy, 3 + alt * 2] } };
       }
       case "orbit": {
-        const a = pick(0.7, 2.0, 16, 4.4, alt ? 1.8 : 1.0);
+        const a = pick(0.6, 2.1, 16, 4.4, alt ? 1.8 : 1.0);
         return { S: { ...S, eye: drift(a - turn * 0.2, a + turn * 0.25, 16, 15, 4.6, 4.2) } };
       }
-      case "hard":
-      case "slash":
-        return { S: { ...S, push: 0 } };
+      case "hard": {
+        const ys = [-22, -10, 0, 10, 22].map((d) => clamp(key.y + d, 15, 85)), x = MID_X + ctx.side * 48, like = clamp(key.y + (v - 1) * 22, 15, 85);
+        let y = like, least = Infinity;
+        for (const q of ys) { const c = overlap(C, x, q, 17) + Math.abs(q - like) * 0.006; if (c < least) { least = c; y = q; } }
+        return { S: { ...S, eye: tripod(x, y, 17), push: 0 } };
+      }
       default:
-        return null;
+        return S.push ? { S: { ...S, push: 0 } } : null;
     }
   };
 }
@@ -103,21 +161,24 @@ export function carryOnRig(kind, S, ctx) {
   switch (kind) {
     case "shoulder": {
       const a = -Math.PI / 2 + side * (alt ? 0.75 : 0.4);
-      return { S: { eye: drift(a, a + side * 0.1, 10, 9.5, 4.6, 4.8), half: 3.1, follow: 0.6 } };
+      return { S: { ...still(S), eye: drift(a, a + side * 0.1, 10, 9.5, 4.8, 5), half: 3.0, follow: 0.6 } };
     }
     case "chase": {
       const a = -Math.PI / 2 + side * (alt ? 0.9 : 0.5);
-      return { S: { eye: drift(a, a, 15, 14, 7.5, 7), half: 3.6, follow: 0.6 } };
+      return { S: { ...still(S), eye: drift(a, a, 15, 14, 8, 7.5), half: 3.3, follow: 0.6 } };
     }
     case "hard":
-      return { S: { ...S, half: 3.2, push: 0 } };
-    case "slash":
-      return { S: { ...S, half: 3.4, push: 0 } };
+      return { S: { ...still(S), half: 3.1 } };
     case "skycam":
-      return { S: { ...S, half: 4.2 } };
+      return { S: { ...S, half: 4.0 } };
     default:
       return null;
   }
+}
+
+// A chase camera runs in a little closer behind the carrier.
+export function runRig(kind, S) {
+  return kind === "chase" ? { S: { ...S, half: 2.9 } } : null;
 }
 
 // Over the passer's shoulder the aim stays nearer him.

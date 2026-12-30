@@ -16,10 +16,23 @@ export function everyoneAt(tape, t) {
   return all;
 }
 
-// The men about `id` around second t, parted from him as the picture
-// parts two bodies on one spot. Each sample is { t, p, near: [{x,y,w}] }.
-export function company(tape, id, times, reach = 6) {
+// The men about `id` at each of `times` ([t, weight]), parted from him as
+// the picture parts two bodies on one spot. Each sample is
+// { t, w, p, near: [{ dx, dy, down }] }.
+export function company(tape, id, times, reach = 5) {
   const me = tape.idx.get(id);
+  // Two men on nearly one spot keep the side they came together from.
+  const came = new Map();
+  const sideOf = (j, t) => {
+    if (came.has(j)) return came.get(j);
+    let dir = null;
+    for (let k = 1; k <= 8 && !dir; k++) {
+      const all = everyoneAt(tape, Math.max(tape.t0, t - k * 0.15)), dx = all[j].x - all[me].x, dy = all[j].y - all[me].y, d = Math.hypot(dx, dy);
+      if (d > 0.25) dir = [dx / d, dy / d];
+    }
+    came.set(j, dir);
+    return dir;
+  };
   return times.map(([t, w]) => {
     const all = everyoneAt(tape, t), p = all[me], near = [];
     for (let j = 0; j < all.length; j++) {
@@ -30,7 +43,9 @@ export function company(tape, id, times, reach = 6) {
       if (d > reach) continue;
       if (d < APART && !(q.down > 0)) {
         // On exactly one spot they part across the field, the later man to +x.
-        const ux = d > 1e-3 ? dx / d : j > me ? 1 : -1, uy = d > 1e-3 ? dy / d : 0;
+        let ux = d > 1e-3 ? dx / d : j > me ? 1 : -1, uy = d > 1e-3 ? dy / d : 0;
+        const was = d < 0.25 ? sideOf(j, t) : null;
+        if (was) { ux = was[0]; uy = was[1]; }
         dx = ux * APART; dy = uy * APART;
       }
       near.push({ dx, dy, down: q.down > 0 });
@@ -42,17 +57,17 @@ export function company(tape, id, times, reach = 6) {
 // How far the men about him overlap him on screen, seen from an eye at
 // (ex, ey, ez): 0 side by side, 1 one behind the other. A man in front
 // counts in full, one behind for less.
-export function overlap(C, ex, ey, ez, behind = 0.6) {
+export function overlap(C, ex, ey, ez, behind = 0.75) {
   let sum = 0, ws = 0;
   for (const { w, p, near } of C) {
     const vx = p.x - ex, vy = p.y - ey, len = Math.hypot(vx, vy) || 1, ux = vx / len, uy = vy / len;
     let most = 0;
     for (const q of near) {
       const along = q.dx * ux + q.dy * uy, off = Math.abs(q.dx * uy - q.dy * ux) * (len / Math.max(1, len + along));
-      if (off > 1.1) continue;
+      if (off > 0.8) continue;
       // Seen from above, a man some way behind stands clear over his head.
-      const rise = Math.abs(along) * Math.max(0, ez - 1) / len;
-      const c = (1 - smooth((off - 0.25) / 0.75)) * (1 - smooth((rise - 0.5) / 1.0)) * (along < 0 ? 1 : behind) * (q.down ? 0.4 : 1);
+      const rise = (Math.abs(along) * Math.max(0, ez - 1)) / len;
+      const c = (1 - smooth((off - 0.15) / 0.5)) * (1 - smooth((rise - 0.5) / 1.0)) * (along < 0 ? 1 : behind) * (q.down ? 0.4 : 1);
       if (c > most) most = c;
     }
     sum += w * most; ws += w;
@@ -135,11 +150,10 @@ export function lean(shot, beat, tape) {
   cost += Math.max(0, whip - 0.9) * 1.5;
   if (beat.calm) return -cost;
   // A long lens swung fast smears the picture.
-  if (beat.carry) cost += Math.max(0, rush - 2.6) * 0.35;
+  if (beat.carry) cost += Math.min(0.5, Math.max(0, rush - 3.5) * 0.2);
   const tall = Math.max(1, 1.6 / aspect);
   cost += Math.max(0, Math.log(hi / (tanHalf(wide ? 45 : 40) * tall))) * 3;
-  cost += Math.max(0, Math.log(hi / lo) - 0.3) * (wide ? 1 : 1.5);
-
+  cost += Math.max(0, Math.log(hi / lo) - 0.4) * (wide ? 1 : 1.5);
   const me = tape.idx.get(beat.subject);
   const open = clamp((shot.held ?? beat.seenFrom ?? 0) - shot.t0, 0, dur);
   if (!wide) {
@@ -153,22 +167,24 @@ export function lean(shot, beat, tape) {
     }
     cost += hid * (beat.type === "run" ? 3 : 2);
   }
+  let apart = 0;
   if (beat.company) {
     shot.poseAt(clamp(beat.key - shot.t0, 0, dur), e);
-    cost += overlap(beat.company, e.x, e.y, e.z) * 1.3;
-    if (shot.j) cost += Math.max(0, shot.j.covered - 0.1) * 1.5;
+    const lap = overlap(beat.company, e.x, e.y, e.z);
+    apart = Math.min(0.6, lap * 0.9); cost += lap * 0.9;
+    if (shot.j) cost += Math.min(0.5, Math.max(0, shot.j.covered - 0.1) * 1.5);
   }
   if (beat.carry) {
     const C = beat.carry;
     // The sooner the man is in the picture with the ball the better.
     const start = Math.max(beat.t0, C.air), span = Math.max(0.2, Math.min(beat.t1, C.key) - start);
-    cost += (clamp(((shot.held ?? start) - start) / span, 0, 1)) * (C.miss ?? 0.8);
+    cost += clamp(((shot.held ?? start) - start) / span, 0, 1) * (C.miss ?? 0.8);
     // And the larger he is when it arrives.
     if (C.size) {
       const u = clamp(C.key - shot.t0, 0, dur), p = tape.P(beat.subject, shot.t0 + u);
       shot.poseAt(u, e);
       const s = 1 / (Math.hypot(p.x - e.x, p.y - e.y, e.z - 1) * tanHalf(e.fov));
-      cost += Math.max(0, Math.log(C.size / Math.max(0.02, s))) * 1.5;
+      cost += Math.min(1, Math.max(0, Math.log(C.size / Math.max(0.02, s))) * 2);
     }
     // A ball lost against the stands or the sky is hard to follow.
     if (C.sky) {
@@ -182,5 +198,7 @@ export function lean(shot, beat, tape) {
       cost += sky * C.sky;
     }
   }
-  return -cost;
+  // Large costs are pressed together so they seldom send a cut across the
+  // line. Part of an overlap at the catch stands outside that.
+  return -(apart + (cost < 1 ? cost : 1 + (cost - 1) * 0.45));
 }

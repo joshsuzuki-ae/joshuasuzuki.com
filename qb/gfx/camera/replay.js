@@ -243,13 +243,15 @@ function bake(tape, A, beat, kind, side, v, opt) {
   }
 
   let T = [], subs = [];
-  if (opt.edit && beat.kept && beat.kept.frame === beat.frame && beat.kept.N === N) ({ T, subs } = beat.kept);
+  // A beat with its own operator frames the same for every candidate.
+  const kept = beat.operate && beat.kept;
+  if (kept && kept.frame === beat.frame && kept.N === N && kept.t0 === beat.t0 && kept.t1 === beat.t1) ({ T, subs } = kept);
   else {
     for (let i = 0; i <= N; i++) {
       const [t] = tm.at(i * du); T.push(t);
       subs.push(beat.frame(t, tape.B(t)));
     }
-    if (opt.edit) beat.kept = { frame: beat.frame, N, T, subs };
+    if (beat.operate) beat.kept = { frame: beat.frame, N, t0: beat.t0, t1: beat.t1, T, subs };
   }
   const sm = (arr, sg) => { const f = Float64Array.from(arr); return blur(f, sg * BAKE); };
   const cx = sm(subs.map((q) => q.c[0]), S.follow || 0.6), cy = sm(subs.map((q) => q.c[1]), S.follow || 0.6);
@@ -258,12 +260,13 @@ function bake(tape, A, beat, kind, side, v, opt) {
   const E = [];
   const port = aspect < 1.2 ? 1.2 / aspect : 1;
   const margin = 0.82;
+  const ops = beat.operate && (!beat.operate.fits || beat.operate.fits(beat)) ? beat.operate : null;
   for (let i = 0; i <= N; i++) {
     const k = i / N, q = subs[i];
     let e = S.eye(k, { x: cx[i], y: cy[i] });
     e = def.fixed ? e : settle(...e, opt.clear);
     E.push(e);
-    if (beat.operate) continue;
+    if (ops) continue;
     let ax = q.c[0], ay = q.c[1], az = q.c[2];
     if (S.look) { const d = dirv(line); ax += d[0] * S.look * 4; ay += d[1] * S.look * 4; }
     // Centre on the angular extent of what must be seen.
@@ -290,7 +293,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
       Ex[2][i] += lift;
     }
   }
-  const own = beat.operate ? beat.operate({ T, subs, E: Ex, du, N, S, def, kind, aspect, port, sg, tape, A, beat }) : null;
+  const own = ops ? ops({ T, subs, E: Ex, du, N, S, def, kind, aspect, port, sg, tape, A, beat }) : null;
   const SY = own ? own.Y : sm(Y, sg), SP = own ? own.P : sm(Pt, sg);
   const zs = sg * (beat.type === "wide" ? 1.2 : 0.9) * BAKE;
   let SW = own ? own.W : blur(dilate(W, Math.round(zs)), zs * 1.1);
@@ -518,11 +521,12 @@ function reopen(shots, [first, beat], best, home, opt) {
   const crossed = (side, sh) => side * sideOf(sh.j.view) < 0;
   const top = (ok, by = (sh) => sh.score) => tried.reduce((b, sh) => (ok(sh) && (!b || by(sh) > by(b)) ? sh : b), null);
   // The margin keeps near ties from deciding whether to look.
-  if (!tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
+  // A beat with `reopen` always looks, and takes a pair that much better.
+  if (!(beat.reopen > 0) && !tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
   // This cost alone never sends a cut across the line.
   const was = top(() => true, (sh) => sh.score + heldCost(sh.j));
   if (crossed(open.sideOf, best) && !crossed(open.sideOf, was)) best = top((sh) => !crossed(open.sideOf, sh));
-  let pick = null, most = open.score + best.score + 0.4;
+  let pick = null, most = open.score + best.score + (beat.reopen > 0 ? beat.reopen : 0.4);
   for (const a of first.tried) {
     if (a === open) continue;
     const prev = { kind: a.kind, j: a.j, sideOf: sideOf(a.j.view) };
@@ -681,8 +685,12 @@ function withFall(tape, A, E, style) {
 //            end without `aftermath`; kit.one, kit.whole, kit.body and
 //            kit.qbF frame them. kit.wide is the usual wide preference.
 //            A beat may also bring `rig(kind, S, ctx, def)`, which places
-//            a candidate before `stage` sees it, `operate(o)`, which aims
-//            and zooms it, and `lens(W, du, beat)`, which reshapes its zoom.
+//            a candidate before `stage` sees it and returns as stage.shot
+//            does; `operate(o)`, which aims and zooms it and returns
+//            { Y, P, W, D, from } (the shot keeps `from` as `held`, the
+//            second this candidate holds its subject from); and
+//            `lens(W, du, beat)`, which reshapes its zoom. A catch beat
+//            with `reopen` has the opening chosen with it in mind.
 //   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
 //   lean     (shot, beat, tape) => added to a candidate's score.
 //   split    yield between placing a candidate and judging it.
