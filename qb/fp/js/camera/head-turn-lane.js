@@ -34,7 +34,7 @@ const backOf = (s) => (s.byRole && s.byRole.rb) || (s.offense || []).find((p) =>
 export function laneOn(mem, s, turn) {
   if (!mem || !s || !s.qb || !s.offense) return false;
   const L = mem.get(KEY);
-  if (L && L.of === s.offense && (s.t || 0) >= L.t - 0.05) return s.phase === "live" || s.phase === "air";
+  if (L && L.of === s.offense && (s.t || 0) >= L.t - 0.05) return s.phase === "live" || laneKeeps(mem, s);
   if (L) mem.clear();
   if (!turn || s.phase !== "live" || !fakes(s)) return false;
   const under = s.formDef && s.formDef.qb ? s.formDef.qb === "center" : (s.qbStart || s.qb).y > s.los - 2.2;
@@ -42,16 +42,19 @@ export function laneOn(mem, s, turn) {
   return true;
 }
 
-// Whether lanes outlive the throw, so that nobody jumps back at release.
+// Whether lanes outlive the throw and the whistle, so that nobody jumps
+// back then.
 export function laneKeeps(mem, s) {
   const L = mem.get(KEY);
-  return !!L && !!s && L.of === s.offense && s.phase === "air";
+  return !!L && !!s && L.of === s.offense && (s.phase === "air" || s.phase === "yac" || s.phase === "dead");
 }
 
-// How far across a back is drawn from where the simulation has him.
-export function laneShift(mem, p) {
+// Whether a man is too near the camera to draw once the ball is gone.
+// One held aside is judged where he is drawn, with some slack.
+export function laneHides(mem, p, cam) {
   const r = mem.size ? mem.get(p.id) : null;
-  return r && r.lane ? r.side * r.shift : 0;
+  if (!r || !r.lane || r.shift + r.deep.shift < 0.05) return Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3;
+  return Math.hypot(p.x + r.side * r.shift - cam.x, p.y + r.cross * r.deep.shift - cam.y) < LANE.core - 0.25;
 }
 
 // The side, in x, that `p` goes by on.
@@ -110,7 +113,10 @@ function follow(r, to, top, grip, dt) {
 // As clearNearLens(). `pick(s, p, px, py, dx, mem)` gives the side.
 export function clearLane(s, cam, mem, lead, dt, pick) {
   const L = mem.get(KEY);
-  const t = (s.t || 0) + lead, el = clamp(dt || 0, 0, 0.1);
+  const el = clamp(dt || 0, 0, 0.1), dead = s.phase === "dead";
+  // (The simulation's clock may stop at the whistle.)
+  L.since = dead ? (L.since || 0) + el : 0;
+  const t = (s.t || 0) + lead + L.since;
   L.t = s.t || 0;
   const q = s.qb, b = s.ball || {}, ti = s.throwInfo;
   const room = L.under ? LANE.room : LANE.gun;
@@ -121,6 +127,7 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
   const steer = mv && mv.manual && t >= s.drop.fake - 0.05 && !(s.drop.boot && mv.x * s.bootSide > 0 && mv.y >= -0.2) ? mv.x || 0 : 0;
   const until = Math.max(s.drop.setTime || 1.5, s.drop.fake + 1) + 0.4;
   const on = span(t, L.from, L.from + (L.under ? 0.3 : 0.12)) * (1 - span(t, until, until + 0.6));
+  const stays = dead ? 1 : on;
   let shifts = null;
   for (const p of s.offense) {
     if (p === q || (p.pos !== "RB" && p.pos !== "FB")) continue;
@@ -150,7 +157,7 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     const soon = l + Math.min(0, rvx * r.side) * 0.2;
     // Well clear on the other side, there is nothing to pull him across for.
     const far = 1 - span(-l, 1.6, 2.8);
-    const core = Math.min(LANE.hold, coreBend(soon, a)) * on * far;
+    const core = Math.min(LANE.hold, coreBend(soon, a)) * stays * far;
     let want = Math.max(core, laneBend(l, ahead, room) * on * far);
     const engaged = !!(p.block && p.block.engaged);
     const aimed = s.phase === "air" && !!ti && ti.targetId === p.id;
@@ -170,13 +177,13 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       if (r.past || runs) want = Math.max(core, Math.min(want, r.shift));
     }
     // Run at by the quarterback, he gives way and goes round.
-    if (!r.cross && r.took && !aimed && l < 0.4 && Math.abs(a) < 3.2 && (steer * r.side > 0.3 || (broke && rvx * r.side < -2 && soon < -0.3))) {
+    if (!dead && !r.cross && r.took && !aimed && l < 0.4 && Math.abs(a) < 3.2 && (steer * r.side > 0.3 || (broke && rvx * r.side < -2 && soon < -0.3))) {
       r.cross = a + rvy * 0.15 < 0 ? -1 : 1;
       r.gives = true;
     }
     // Pulled well across to the other side, he goes round in front or
     // behind rather than through the lens.
-    if (!r.cross && r.took && l < -0.6 && Math.abs(a) < LANE.core + 0.6 && !aimed) r.cross = a < 0.4 ? -1 : 1;
+    if (!dead && !r.cross && r.took && l < -0.6 && Math.abs(a) < LANE.core + 0.6 && !aimed) r.cross = a < 0.4 ? -1 : 1;
     if (r.gives) {
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.2, LANE.core + 0.15);
       const gone = aimed || p.id === s.carrier || p.down > 0;
@@ -185,9 +192,11 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     } else if (r.cross) {
       // (Held on his side until there is room to go round.)
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.4, LANE.core);
-      want = Math.max(want * (1 - span(-l, 0.8, 1.8) * clear), Math.min(LANE.hold, coreBend(l, a)) * on * far * (1 - clear));
+      want = Math.max(want * (1 - span(-l, 0.8, 1.8) * clear), Math.min(LANE.hold, coreBend(l, a)) * stays * far * (1 - clear));
       if (clear < 0.5) hurry = false;
     }
+    // After the whistle he only comes back, as far as leaves room.
+    if (dead) want = Math.min(want, r.shift);
     if (el > 0) {
       if (want > r.shift) follow(r, want, LANE.out, LANE.grip, el);
       else follow(r, want, hurry ? LANE.hurry : LANE.home, hurry ? 70 : 25, el);
@@ -198,14 +207,16 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       const x0 = l + r.shift, x1 = x0 + rvx * r.side * 0.35;
       const x = x0 * x1 < 0 ? 0 : Math.min(Math.abs(x0), Math.abs(x1));
       const over = Math.max(0, LANE.core + 0.45 - (a + rvy * 0.15) * r.cross, LANE.core + 0.45 - a * r.cross);
-      deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(3, over) * on * (1 - span(x, LANE.core, LANE.core + 1.5));
+      deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(3, over) * stays * (1 - span(x, LANE.core, LANE.core + 1.5));
+      if (dead) deep = Math.min(deep, r.deep.shift);
       if (el > 0) follow(r.deep, deep, deep > r.deep.shift ? 7 : 4, deep > r.deep.shift ? 60 : LANE.grip, el);
       deep = r.deep.shift;
     } else if (r.cross) {
       const x = Math.min(Math.abs(l + r.shift), Math.abs(l));
       const round = LANE.core + 0.3;
       const over = Math.max(0, round - a * r.cross) * (1 - span(-a * r.cross, 0.6, 1.8));
-      deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(LANE.most, over) * on * (1 - span(Math.abs(x), LANE.core * 0.7, LANE.core + 1));
+      deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(LANE.most, over) * stays * (1 - span(Math.abs(x), LANE.core * 0.7, LANE.core + 1));
+      if (dead) deep = Math.min(deep, r.deep.shift);
       if (el > 0) follow(r.deep, deep, deep > r.deep.shift ? LANE.out : LANE.home, LANE.grip, el);
       deep = r.deep.shift;
     }

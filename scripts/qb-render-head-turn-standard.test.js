@@ -262,7 +262,7 @@ test("without a turn nothing of this runs", () => {
   assert.equal(M.L.laneOn(mem, s, undefined), false);
   assert.equal(mem.size, 0);
   assert.equal(M.L.laneKeeps(mem, s), false);
-  assert.equal(M.L.laneShift(mem, s.byRole.rb), 0);
+  for (const d of [1.29, 1.31]) assert.equal(M.L.laneHides(mem, { id: "x", x: d, y: 0 }, { x: 0, y: 0 }), d < 1.3);
   // A play with no fake ignores one.
   const plain = snapOf({ concept: "verts" });
   M.E.step(plain, DT);
@@ -413,6 +413,22 @@ test("a lane outlives the throw and lets go smoothly", () => {
   assert.ok(L.jump < 0.13, `jump ${L.jump}`);
   const end = lanes({ until: 3.4 }).rows.at(-1);
   assert.ok(end[0] > 3.3 && Math.abs(end[2]) < 0.05, "home again");
+  // Nor does an early whistle drop him back.
+  const w = snapOf(), kept = new Map(), rb = w.byRole.rb;
+  let last = 0, most = 0, jump = 0;
+  for (let i = 0; i < 220; i++) {
+    if (i < 60) M.E.step(w, DT);
+    const st = i < 60 ? w : { ...w, phase: "dead" }, cam = { x: w.qb.x, y: w.qb.y };
+    assert.ok(i < 60 || M.L.laneKeeps(kept, st));
+    if (i >= 60) assert.ok(!M.L.laneHides(kept, rb, cam), "stays drawn");
+    const sh = M.W.clearNearLens(st, cam, kept, 0, DT, i < 60 ? { side: -M.C.passSide(w, rb) } : undefined);
+    const now = Math.hypot(rb.x - cam.x, rb.y - cam.y);
+    jump = Math.max(jump, Math.abs(now - last) * (i > 60 ? 1 : 0));
+    most = Math.max(most, now); last = now;
+    M.W.restoreNearLens(sh);
+  }
+  assert.ok(most > 1.3 && jump < 0.13, `eases back, ${jump}`);
+  assert.ok(last > 1.25 && last <= most, `and stays off the lens, ${last}`);
   // The next snap starts over.
   const s = snapOf(), mem = new Map();
   M.E.step(s, DT);
