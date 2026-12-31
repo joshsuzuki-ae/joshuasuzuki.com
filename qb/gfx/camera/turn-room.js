@@ -63,6 +63,7 @@ export function withTurnRoom(lanes, under) {
       return !!o && Math.hypot(p.x - lens.x, p.y - lens.y) < 1.6 && Math.hypot(p.x + o[0] - lens.x, p.y - lens.y) >= TURN_ROOM.shown;
     },
     get: (id) => lanes.get(id),
+    carried: () => lanes.carried(),
     update(list, s, o) {
       const T = track.step(o.frame, s, o.dt);
       if (!T || !under(s)) { lanes.update(list, s, o); if (of) { drop(); of = null; } return; }

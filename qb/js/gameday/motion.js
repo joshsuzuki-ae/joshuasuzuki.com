@@ -3,8 +3,11 @@ import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
+import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { scrubbable, createCatchClock } from "./tape-scrub.js";
+import { blocking } from "./tape-blocker.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -760,32 +763,37 @@ export function upTimes(pose, id, stays = false) {
   return { rise, up: rise + (pose.back ? GET_UP.back : GET_UP.front) };
 }
 
+const MESH_RULES = { momentOf, rides: (state) => !!meshWith(state) && !state.drop.run };
+
 // The simulation leaves the back standing a step and a half from the
 // quarterback through the mesh. Drawn, he steps in to the ball for the ride
 // and back out after it. One of these for each picture; call update once a
 // frame. Returns null, or whom to move and by how much: { id, dx, dy }.
+// `tape`, when it carries its recording, times the ease by the tape alone.
 export function createMeshEase() {
   let k = 0;
   let last = null;
   let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
   return {
-    update(state, now = 0, cut = false, replay = false) {
+    update(state, now = 0, cut = false, replay = false, tape = null) {
       const dt = last === null ? 0 : clamp(now - last, 0, 0.1);
       last = now;
       const b = meshBack(state);
+      const taped = b && tape && tape.recording ? meshOnTape(state, b, tape, MESH_RULES) : null;
       const replaying = replay || !!state.tape;
       const r = state.phase === "dead" ? state.result || state : null;
-      if (!replaying) {
+      if (!replaying && taped === null) {
         if (cut) skipped = r;
         else if (!r || r !== skipped) skipped = null;
       }
-      if (!b || state.phase === "presnap" || cut || (!replaying && skipped)) {
+      if (taped === null && (!b || state.phase === "presnap" || cut || (!replaying && skipped))) {
         k = 0;
         return null;
       }
       // (On a called run he comes to the ball himself.)
-      k += ((meshWith(state) && !state.drop.run ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
+      if (taped !== null) k = taped;
+      else k += ((meshWith(state) && !state.drop.run ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
       if (k < 0.01) return null;
       const dx = state.qb.x - b.x;
       const dy = state.qb.y - b.y;
@@ -2905,7 +2913,7 @@ function wantFace(p, state, was, replay) {
     return sp > 1.5 && !drifting ? p.facing : was;
   }
   if (selling(p, state)) return Math.PI / 2;
-  if ((p.status !== "blocking" && p.pos !== "OL") || takingIt(p, state)) return p.facing;
+  if ((!blocking(p, state) && p.pos !== "OL") || takingIt(p, state)) return p.facing;
   if (phase === "dead") return was;
   if (phase === "yac") {
     const c = state.carrier ? state.byId[state.carrier] : null;
@@ -3725,7 +3733,7 @@ function target(p, ctx, r, now, keeps = true) {
     const drives = running && p.side === "O" && !!blockMan(p, state);
     const fights = running && p.side === "D" ? fighting(p, state) : null;
     const leads = !running && leading(p, state);
-    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
+    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (blocking(p, state) || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has. A
       // run block comes forward instead of sitting back.
@@ -3930,6 +3938,7 @@ export function createCatchEase() {
   let shownAt = null;
   let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
+  const clock = createCatchClock();
   return {
     // opts: now (the picture's clock, seconds), lead (seconds past the last
     // simulation step), replay (the teach tape is playing: it runs at half
@@ -3945,6 +3954,9 @@ export function createCatchEase() {
       const air = state.ball.state === "air";
       if (state.offense) easedFor.delete(state.offense);
       const replaying = replay || !!state.tape;
+      // A tape that is scrubbed times it from the moment shown alone.
+      const taped = !replay && scrubbable(state);
+      if (taped) cut = false;
       if (!replaying) {
         if (cut) skipped = cf || null;
         else if (!cf || cf !== skipped) skipped = null;
@@ -3961,7 +3973,10 @@ export function createCatchEase() {
       let since = Infinity;
       let span = Math.max(0.1, hop / 6);
       if (hop >= 0.05) {
-        if (replay) {
+        if (taped) {
+          shownAt = null;
+          since = clock.since(state, lead);
+        } else if (replay) {
           if (air) shownAt = null;
           else if (wasAir) shownAt = now;
           if (shownAt !== null) {
@@ -5629,6 +5644,8 @@ export function createApart() {
       pairShift.clear();
     },
     joltResets: () => jumpResets,
+    // What it carries from frame to frame, for tape-kept.js to keep.
+    carried: () => ({ off, glides, moved, jolts, shiftedByPair, pairShift, room: (make) => (make ? (room ||= createFreeRoom()).mem : room && room.mem) }),
   };
 }
 
@@ -5754,6 +5771,8 @@ export function createRoundQb() {
       lanes.clear();
       forget();
     },
+    // What it carries from frame to frame, for tape-kept-round.js to keep.
+    carried: () => ({ lanes, take(offense) { lanes.clear(); of = offense; } }),
     get: (id) => {
       const L = lanes.get(id);
       return L && (L.dx || L.dy) ? [L.dx, L.dy] : null;
