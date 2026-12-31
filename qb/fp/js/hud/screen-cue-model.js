@@ -81,11 +81,24 @@ export const PRACTICE_HINTS = {
   rpo: "Throw the bubble right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
   shovel: "Flip it right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
 };
+// On an RPO the bubble is one throw among several, so the hint names him.
+export const bubbleHint = (who) => `Throw the bubble to ${who} right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.`;
+function bubbleMan(s) {
+  for (const r of s.reads || []) {
+    const m = s.byId && s.byId[r.id];
+    if (m && m.routeKey === "bubble" && m.label) return String(m.label);
+  }
+  return "";
+}
 export function practiceHint(s, game) {
   const p = game && game.practice;
   if (!p || !s || s.phase !== "presnap" || !s.setup || !s.setup.screenRules) return null;
   if (!(game.practiceSnaps <= (p.which === "all" ? 3 : 2))) return null;
-  const text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
+  let text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
+  if (text && s.concept === "rpo") {
+    const who = bubbleMan(s);
+    if (who) text = bubbleHint(who);
+  }
   return text ? { id: "practice", label: "Screen practice", text } : null;
 }
 

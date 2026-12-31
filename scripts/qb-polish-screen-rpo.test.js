@@ -22,7 +22,7 @@ import { createTendencies } from "../qb/js/app/tendencies.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { OPTIONS, PRACTICE_START, defaultSeed, practiceScenario, screenPackage, screenPractice, practiceKeeps } from "../qb/fp/js/screen-practice.js";
 import * as M from "../qb/fp/js/hud/result-model.js";
-import { createCueHold, flagDown, PRACTICE_HINTS, practiceHint } from "../qb/fp/js/hud/screen-cue-model.js";
+import { createCueHold, flagDown, PRACTICE_HINTS, bubbleHint, practiceHint } from "../qb/fp/js/hud/screen-cue-model.js";
 import { ruledOption, bookOption } from "../qb/fp/js/hud/screen-path.js";
 import { playDiagram, layoutCardMarkers } from "../qb/fp/js/play-card.js";
 import { audiblePreview } from "../qb/fp/js/hud/presnap-audibles-model.js";
@@ -583,7 +583,11 @@ test("the practice links deal throws that work on time and draw a flag held", ()
     assert.ok(flags >= n * 0.6, `${k}: ${flags} of ${n} flagged`);
     const s = startSnap(simGame, practiceScenario(k, "x", 0, spot(), simGame.knobs));
     const hint = practiceHint(s, { practice: sit.practice, practiceSnaps: 1 });
-    assert.equal(hint.text, PRACTICE_HINTS[d.concept]);
+    if (k === "rpo") {
+      const man = s.byId[ruledOption(s).id];
+      assert.equal(hint.text, bubbleHint(man.label));
+      assert.equal(practiceHint({ ...s, reads: [] }, { practice: sit.practice, practiceSnaps: 1 }).text, PRACTICE_HINTS.rpo);
+    } else assert.equal(hint.text, PRACTICE_HINTS[d.concept]);
     assert.match(hint.text, /2\.5 seconds/);
   }
   assert.ok(!link("screen=all").practice.keeps);
