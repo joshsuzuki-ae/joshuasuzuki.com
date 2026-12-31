@@ -73,7 +73,7 @@ import { loadVerdicts, shippedDailies, startAtOnce, firstSnapFor, keyIsHere, sna
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
-import { screenPractice, practiceGuideParams } from "./screen-practice.js";
+import { screenPractice, practiceGuideParams, practiceKeeps } from "./screen-practice.js";
 import { createInterfaceInput } from "./interface/input.js";
 import { createLayout } from "./hud/kit.js";
 
@@ -4817,6 +4817,7 @@ function frame(now, paint = true) {
       if (s.phase === "live" && s.bootPlanted && !s.scramble && !s.tucked && s.moveInput && !s.moveInput.manual && s.moveInput.y < 0 && s.t >= s.drop.setTime + 1.8) {
         command(s, { type: "move", x: 0, y: 0 });
       }
+      if (practiceKeeps(app.game, s)) command(s, { type: "pull" });
       if (!app.replay) watchEyes(app.eyesWatch, app.state, dt);
     }
     // The teach tape takes the card and the buttons down while it plays, and

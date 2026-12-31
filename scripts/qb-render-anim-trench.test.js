@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", sk: "gfx/anim/skeleton.js",
-    trench: "gfx/anim/layers/trench.js", shape: "gfx/anim/layers/trench/shape.js",
+    trench: "gfx/anim/layers/trench.js", loco: "gfx/anim/layers/loco.js", shape: "gfx/anim/layers/trench/shape.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const models = { receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) };
@@ -177,4 +177,37 @@ test("lean added near a man ahead keeps the chest in its own half of the gap", (
     assert.ok(add > 0 && add < 0.5, `${add} rad`);
     assert.ok(make(add).reach <= base.reach + spare + 0.015, `chest ${make(add).reach - base.reach} further, ${spare} spare`);
   }
+});
+
+test("a receiver who turns to block in mid-stride eases into it, and a cut still lands at once", () => {
+  const play = snap(), s = play.state;
+  let now = 0;
+  const frame = (cut = false) => ({ state: s, theme: env.theme, now, lead: 0, cut });
+  const run = (c, n, cut = false) => { let d; for (let i = 0; i < n; i++) { play.tick(); now += DT; d = c.update(frame(cut && !i)); } return d; };
+  const c = core();
+  let d = run(c, 1, true);
+  while (!(s.phase === "live" && s.t > 0.6)) d = run(c, 1);
+  const free = d.men.filter((m) => m.it.p.side === "O" && m.it.p.pos === "WR" && !m.trench && m.anim && m.anim.started && m.wL === 1);
+  assert.ok(free.length >= 2, `${free.length} receivers running`);
+  const [a, b] = free.map((m) => m.it.p);
+  const of = (p) => d.men.find((m) => m.it.p === p);
+  a.screenBlock = { engaged: null, released: true, from: s.t };
+  d = run(c, 1);
+  const first = of(a).trench.w;
+  assert.ok(first > 0 && first < 0.2, `eases in from ${first}`);
+  let was = first;
+  for (let i = 0; i < 24; i++) {
+    d = run(c, 1);
+    const w = of(a).trench.w;
+    assert.ok(w - was < 0.1, `steps ${w - was}`);
+    was = w;
+  }
+  assert.ok(was > 0.9, `reaches ${was}`);
+  const own = {};
+  M.loco.keepStyle(own, a);
+  assert.deepEqual([of(a).trench.T.heavy, of(a).trench.T.slot], [own.heavy, own.slot], "he keeps his way of running");
+  b.screenBlock = { engaged: null, released: true, from: s.t };
+  d = run(c, 1, true);
+  assert.ok(of(b).trench.w > 0.9, `a cut lands at ${of(b).trench.w}`);
+  sane(c, d);
 });

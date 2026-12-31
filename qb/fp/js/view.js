@@ -6,6 +6,7 @@ import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { asPlayed, calledBack, FLAG_TIMING } from "../../js/gameday/screen-picture.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
+import { spareScreenMan } from "../../js/sim/screen-rules.js";
 import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
@@ -1312,12 +1313,14 @@ export function checkdownBack(s) {
 
 // Who he can throw to: every offensive skill player running a live route
 // (numbered reads, checkdown back, and non-read route runners such as backside
-// outside receivers), excluding pass/screen/stalk/mesh blockers.
+// outside receivers), excluding pass/screen/stalk/mesh blockers and a spare
+// screen man who blocks for the one in the progression.
 export function eligible(s, p) {
   if (!p || p.side !== "O" || p.pos === "QB" || p.pos === "OL") return false;
-  if (p.status === "blocking" || p.screenBlock) return false;
+  if (p.status === "blocking" || (p.screenBlock && p.screenBlock.from === undefined)) return false;
   if (p.routeKey === "block" || p.routeKey === "stalk" || p.routeKey === "mesh") return false;
   if (p.route && (p.route.block || p.route.stalk || p.route.mesh)) return false;
+  if (s && spareScreenMan(s, p, s.playDef || CONCEPTS[s.concept])) return false;
   return !!(p.readNum || p.route || p.routeKey || p === checkdownBack(s));
 }
 

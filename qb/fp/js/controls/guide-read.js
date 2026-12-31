@@ -103,6 +103,8 @@ export function createReader(ctx) {
         if (next !== sig) {
           sig = next;
           play = playOf(s);
+          // The RPO drills keep the ball for him at the mesh.
+          if (play.kind === "rpo" && g.practice && g.practice.keeps) play.keeps = true;
         }
       }
       o.play = play;

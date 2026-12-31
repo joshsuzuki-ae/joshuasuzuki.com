@@ -1189,6 +1189,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function applyFrame(f) {
     const s = app.state;
     const players = [...s.offense, ...s.defense];
+    showJoined(s, f);
     players.forEach((p, i) => {
       const k = i * FRAME_SLOTS;
       p.x = f[k];
@@ -1204,6 +1205,21 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     s.ball.y = f[o + 1];
     s.ball.z = f[o + 2];
     s._replayBallAir = f[o + 3] === 1;
+  }
+
+  // Receivers who turned to block for a screen once it was thrown
+  // (screenBlock.from) run their routes on the tape until then, and those
+  // who waited for the catch (screenBlock.after) until that.
+  const joined = new WeakMap();
+  function showJoined(s, f) {
+    if (!s.screen || !s.screen.joins) return;
+    const phase = TAPE_PHASES[f[f.length - 1]];
+    for (const id of s.screen.stalk) {
+      const p = s.byId[id];
+      if (!joined.has(p)) joined.set(p, p.screenBlock);
+      const sb = joined.get(p);
+      p.screenBlock = phase === "live" || (phase === "air" && sb && sb.after) ? undefined : sb;
+    }
   }
 
   // Teach tape: replay at half speed and stop on the moments that decided

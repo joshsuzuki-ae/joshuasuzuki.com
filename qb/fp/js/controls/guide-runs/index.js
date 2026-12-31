@@ -6,19 +6,20 @@
 // (See ../guide-tips.js and ../guide-kit.js.)
 import { CONCEPTS } from "../../../../js/sim/offense.js";
 import { cap, how, snapAct } from "../guide-kit.js";
-import { RULE_TIP, ruledScreen, ruleAbout } from "../guide-screen.js";
+import { RULE_TIP, OPTION_TIP, ruledScreen, ruleAbout, optionMan, firstRpoRule } from "../guide-screen.js";
 
 const PACK = "runs";
 export const TUNING = Object.freeze({
   hold: 8, // seconds a card of its own stays
   atLine: 5, // ...and at least this long at the line when it began in the huddle
+  brief: 5, // seconds an RPO's rule card stays at the line on a running clock
   quiet: 1.4, // seconds the lessons must have been quiet at the line
   deep: 2, // shortest drop that counts as deep play action
 });
 
 // Plays met seldom enough that the first meeting shouldn't be passed over.
-const RARE = new Set(["run", "rpo", "boot", "screen", RULE_TIP]);
-const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, [RULE_TIP]: 5, playaction: 2 };
+const RARE = new Set(["run", "rpo", "boot", "screen", RULE_TIP, OPTION_TIP]);
+const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, [RULE_TIP]: 5, [OPTION_TIP]: 5, playaction: 2 };
 const BLOCKS = new Set(["block", "stalk", "mesh"]);
 
 // What is special about the play called, from the call alone. Null for an
@@ -60,13 +61,18 @@ function callOf(s) {
   return null;
 }
 
+// The rule's own card on an RPO with a bubble or a shovel in it.
+const optionTip = (p, s) => (p && p.id === "rpo" && ruledScreen(s) ? { id: OPTION_TIP, kind: p.shovel ? "shovel" : "rpo", who: optionMan(s), ruled: true } : null);
+// The first RPO's own card, carrying that rule.
+const withRule = (p, o) => ({ ...p, kind: o.kind, who: o.who });
+
 const sigOf = (p) => (p ? Object.values(p).join("|") : "");
 
 // The lesson of the guide's whose card this tip may stand in for.
 function lessonFor(p, core) {
   if (!p || !core || core.mode !== "card") return null;
   if (p.id === "run") return core.id === "snap" && core.special === "run" ? "snap" : null;
-  if (p.id === "rpo") return core.id === "throw" || (core.id === "snap" && core.special === "rpo") ? core.id : null;
+  if (p.id === "rpo" || p.id === OPTION_TIP) return core.id === "throw" || (core.id === "snap" && core.special === "rpo") ? core.id : null;
   // Lobbing or stepping around sits badly with a screen's or a bootleg's advice.
   return core.id === "throw" ? "throw" : null;
 }
@@ -75,6 +81,12 @@ function lessonFor(p, core) {
 // its own, and `how` for the row of a card that also teaches the throw.
 function about(p) {
   if (p.id === RULE_TIP) return ruleAbout(p.kind, true);
+  if (p.id === OPTION_TIP) return ruleAbout(p.kind, true, p.who);
+  if (p.id === "rpo" && p.kind) {
+    // The title already offers the handoff.
+    const said = firstRpoRule(p.kind, p.who);
+    return { ...about({ ...p, kind: "" }), text: said, short: said, ...(p.shovel ? { how: "him at once" } : { title: "Pass or hand off", how: "a receiver at once" }) };
+  }
   if (p.ruled) return ruleAbout(p.kind);
   switch (p.id) {
     case "run":
@@ -100,7 +112,7 @@ function about(p) {
 function throwRow(c, what) {
   if (c.kb) return { input: c.press, text: `Throw to ${what}` };
   if (c.touch) {
-    const m = what.match(/^(a receiver|your tight end|your back|him)(.*)$/);
+    const m = what.match(/^(a receiver|your tight end|your back|him|\S+)(.*)$/);
     const who = m[1] === "him" ? "His tag" : `${cap(m[1])}'s tag`;
     return { input: c.press, text: who + m[2] };
   }
@@ -147,11 +159,25 @@ export function create(ctx) {
   let quiet = 0;
   let up = null; // the card on screen: { sig, lesson, age, line, huddleOnly, worded }
 
-  // The play to explain: the rule alone for a player who knows screens.
+  // The play to explain: the rule alone for a player who knows screens or
+  // RPOs, and in the drill that keeps the ball for him.
   const topic = (t) => {
     const p = specialOf(app.state);
+    const o = optionTip(p, app.state);
+    if (o) {
+      if (app.game && app.game.practice && app.game.practice.keeps) return o;
+      if (!open(p.id, t)) return o;
+      return forced || !open(o.id, t) ? p : withRule(p, o);
+    }
     if (!p || !p.ruled || open(p.id, t)) return p;
     return { ...p, id: RULE_TIP };
+  };
+
+  // The last minute, or no huddle.
+  const pressed = () => {
+    const g = app.game;
+    const series = g && g.sitGame && g.sitGame.series;
+    return !!g && (!!g.tempo || (!!series && series.clock < 60));
   };
 
   const wording = (o) => [o.device, o.source === "keys", o.pad, o.stickMode, o.reads, o.phase, o.stage === "call" || o.stage === "recall", o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary].join("|");
@@ -165,7 +191,7 @@ export function create(ctx) {
       }
       quiet = o.phase === "line" && !t.core && !o.busy ? quiet + t.dt : 0;
       // The first screen's card carried the rule too.
-      if (up && up.ruled && up.age >= 1.5 && !t.known(RULE_TIP)) t.learn(RULE_TIP);
+      if (up && up.ruled && up.age >= 1.5 && !t.known(up.ruled)) t.learn(up.ruled);
       // A throw on a run-pass option: he knows how it works.
       if (o.thrown && o.play && o.play.kind === "rpo" && !t.known("rpo")) t.learn("rpo");
     },
@@ -182,19 +208,24 @@ export function create(ctx) {
       // A Situation's clock holds through the huddle, and a card that only
       // replaces the guide's own costs no time. On a called run the ball
       // goes by itself, so that one may be explained there.
+      // An RPO's bubble mostly comes by audible, at the line, so its rule
+      // gets a few seconds there unless the game is nearly over.
       let urgent = false;
+      const ruled = p.id === "screen" && p.ruled ? RULE_TIP : p.id === "rpo" && p.kind ? OPTION_TIP : "";
+      const brief = !!o.urgent && (p.id === OPTION_TIP || ruled === OPTION_TIP) && !lesson && !inCall && o.phase === "line" && !pressed();
       if (o.urgent) {
-        if (p.id !== "run" && p.id !== "rpo") return null;
-        if (!lesson && !inCall) return null;
+        if (p.id !== "run" && p.id !== "rpo" && p.id !== OPTION_TIP) return null;
+        if (!lesson && !inCall && !brief) return null;
         urgent = true;
       }
-      up = { sig: sigOf(p), ruled: p.id === "screen" && !!p.ruled, lesson, age: 0, line: 0, huddleOnly: urgent && !lesson, worded: wording(o) };
+      up = { sig: sigOf(p), ruled, lesson, age: 0, line: 0, brief, huddleOnly: urgent && !lesson && !brief, worded: wording(o) };
       return { id: p.id, copy: copyFor(p, o, lesson), rank: RANK[p.id], hold: 60, over: !!lesson, urgent, free: RARE.has(p.id) || !!lesson };
     },
     keep(tip, o, t) {
       if (!up) return null;
       const now = specialOf(app.state);
-      const p = now && tip.id === RULE_TIP ? { ...now, id: RULE_TIP } : now;
+      const rule = optionTip(now, app.state);
+      const p = tip.id === OPTION_TIP ? rule : now && tip.id === RULE_TIP ? { ...now, id: RULE_TIP } : rule && up.ruled === OPTION_TIP ? withRule(now, rule) : now;
       if (sigOf(p) !== up.sig) return null;
       up.age += t.dt;
       if (o.phase === "line") up.line += t.dt;
@@ -202,6 +233,7 @@ export function create(ctx) {
         if (lessonFor(p, t.core) !== up.lesson) return null;
       } else {
         if (up.huddleOnly && o.phase === "line") return null;
+        if (up.brief && up.age >= TUNING.brief) return null;
         if (up.age >= TUNING.hold && (o.phase === "huddle" ? up.huddleOnly : up.line >= TUNING.atLine)) return null;
         if (o.armed || o.stage === "recall") return null;
       }

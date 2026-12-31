@@ -8,7 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
-import { screenCap, screenFeedback, SCREEN_WORDS } from "./screen-rules.js";
+import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
 import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
 export { readWorth };
@@ -43,7 +43,7 @@ function screenGrade(state, call) {
   } else g = gradePlay(state);
   const picked = r.kind === "int";
   // (No praise or other advice beside the foul.)
-  g.notes = g.notes.filter((n) => !/^(Graded on the decision|Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
+  g.notes = g.notes.filter((n) => !/^(Graded on the decision|Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/chased the back, so you flipped it inside him\.$/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
   const { cap, why } = screenCap(call);
   const was = g.play;
   if (was !== null) {
@@ -60,7 +60,7 @@ function screenGrade(state, call) {
     else if (!picked) g.label = TIER_LABEL[g.tier];
   }
   g.gradedAsRead = null;
-  if (!picked || /^Right read|, on the move\.$/.test(g.release || "")) g.release = SCREEN_WORDS.release;
+  if (!picked || /^Right read|, on the move\.$/.test(g.release || "")) g.release = screenWordsFor(call).release;
   g.checks.screen = { ...call, cap, was };
   // (A play that stands leads with its result.)
   g.notes.splice(flagged ? 0 : 1, 0, ...screenFeedback(state, call, r));

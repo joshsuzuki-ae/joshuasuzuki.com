@@ -5,6 +5,8 @@
 //   ?screen=rb       running back screen
 //   ?screen=te       tight end screen
 //   ?screen=1        all three in turn (`?screen=all` is the same)
+//   ?screen=rpo      the bubble on an RPO
+//   ?screen=shovel   the shovel option
 //   &seed=<anything>        other defenses and dice
 //
 // To draw a flag, hold the ball most of a second after the receiver turns
@@ -15,11 +17,16 @@
 //   rb      on time near 1.7, turns at 2.5, flag near 3.3 (3.1 to 3.4).
 //           The rush gets home as he turns, so hold S from the snap (or
 //           within the first second) to back straight up and have that time.
+//   rpo     on time near 0.5, turns at 1.5, flag near 2.5 (2.3 to 2.7)
+//   shovel  on time near 0.6, turns at 1.6, flag near 2.5 (2.3 to 2.7)
+// On the rpo and shovel drills he keeps the ball at the mesh by himself, so
+// a late throw is there to try. Handing off during the mesh still works.
 //
 // It runs in Situations mode (app/situations-flow.js reads `practice` off the
 // situation), so nothing of it reaches the Daily or saved progress.
 import { createRng } from "../../js/sim/rng.js";
 import { buildScenario } from "../../js/sim/game.js";
+import { CONCEPTS } from "../../js/sim/offense.js";
 import { bookPackages } from "../../js/sim/playbooks.js";
 import { CENTER_X } from "../../js/sim/field.js";
 import { PLAY_CLOCK } from "../../js/sim/series.js";
@@ -79,26 +86,64 @@ export const SCREENS = {
   },
 };
 const ORDER = Object.keys(SCREENS);
+// Screens inside an RPO. Each has a link of its own, outside `all`.
+// (The RPO with a bubble is in no playbook: games reach it as an audible.)
+export const OPTIONS = {
+  rpo: {
+    concept: "rpo", book: "reid", formation: "gunTrips", name: "RPO bubble", seed: "rpo-1",
+    brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
+    coverages: ["cover2", "tampa2", "cover1", "cover3"],
+    draws: [
+      [55779846, "cover2", 1],
+      [958261832, "tampa2", -1],
+      [988427557, "tampa2", 1],
+      [135692272, "tampa2", -1],
+      [177924287, "tampa2", 1],
+      [825833056, "cover2", 1],
+      [46977052, "tampa2", -1],
+      [484520007, "tampa2", 1],
+    ],
+  },
+  shovel: {
+    concept: "shovel", book: "reid", formation: "gunTrey", name: "Shovel option", seed: "shovel-1",
+    brief: "Every snap is the shovel option, and you keep the ball at the mesh. Flip it right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
+    coverages: ["cover3", "cover3Match", "cover6", "tampa2"],
+    draws: [
+      [388076139, "cover3Match", 1],
+      [379981154, "cover3Match", -1],
+      [368902558, "cover3Match", 1],
+      [912272474, "cover3Match", -1],
+      [983768972, "tampa2", 1],
+      [546226017, "cover3Match", -1],
+      [264063291, "cover3Match", 1],
+      [690033803, "cover3Match", 1],
+    ],
+  },
+};
+const drill = (k) => SCREENS[k] || OPTIONS[k] || null;
 const ALL_SEED = "all-1";
-const ALIASES = { 1: "all", all: "all", bubble: "bubble", rb: "rb", te: "te" };
+const ALIASES = { 1: "all", all: "all", bubble: "bubble", rb: "rb", te: "te", rpo: "rpo", shovel: "shovel" };
 const ALL_BRIEF = "Bubble, RB and TE screens in turn. Throw on time so the catch is behind the line. Hold it most of a second after he turns upfield and the catch draws a flag. On the RB screen, back up from the snap to have that time.";
 
 export const PRACTICE_START = { quarter: 1, clock: 900, us: 0, them: 0, timeouts: 0, oppTimeouts: 0, los: 35, down: 1, togo: 10, ballX: CENTER_X, running: false, clockStart: "snap", playClock: PLAY_CLOCK.normal };
 
 const packages = {};
 export function screenPackage(kind) {
-  const d = SCREENS[kind];
-  if (!packages[kind]) packages[kind] = bookPackages(d.book).find((p) => p.p1 === d.concept && p.formation === d.formation);
+  const d = drill(kind);
+  if (!packages[kind]) {
+    packages[kind] = bookPackages(d.book).find((p) => p.p1 === d.concept && p.formation === d.formation) ||
+      { formation: d.formation, p1: d.concept, p2: "stick", play: { name: CONCEPTS[d.concept].name, type: "rpo", condensed: false, motion: null, runType: null }, book: d.book };
+  }
   return packages[kind];
 }
 
-export const defaultSeed = (which) => (SCREENS[which] ? SCREENS[which].seed : ALL_SEED);
+export const defaultSeed = (which) => (drill(which) ? drill(which).seed : ALL_SEED);
 
 // Snap `n` of a practice, counted across its drives.
 export function practiceScenario(which, seed, n, sit, knobs) {
   const all = which === "all";
   const kind = all ? ORDER[n % ORDER.length] : which;
-  const d = SCREENS[kind];
+  const d = drill(kind);
   const dice = createRng(`screen:${which}:${seed}:${n}`);
   const plain = { ...sit, passOnly: true };
   delete plain.situationCall;
@@ -117,7 +162,7 @@ export function screenPractice(params) {
   const asked = String((params && params.get("screen")) || "").toLowerCase();
   if (!Object.hasOwn(ALIASES, asked)) return null;
   const which = ALIASES[asked];
-  const one = SCREENS[which] || null;
+  const one = drill(which);
   const seed = params.get("seed") || defaultSeed(which);
   const offense = PLAYBOOK_TEAMS[(one || SCREENS.bubble).book];
   const title = one ? one.name : "All three screens";
@@ -139,11 +184,14 @@ export function screenPractice(params) {
     start: { ...PRACTICE_START },
     goal: { kind: "win", endQuarter: 4, targetPoints: null, tryChoice: false, singleDrive: true },
     tags: ["practice"],
-    practice: { which, seed, scenario: (n, sit, knobs) => practiceScenario(which, seed, n, sit, knobs) },
+    practice: { which, seed, scenario: (n, sit, knobs) => practiceScenario(which, seed, n, sit, knobs), ...(OPTIONS[which] ? { keeps: true } : null) },
   };
   describeUnlisted(sit, { name: title, event: sit.game, quarter: "1st", need: "Practice screens" });
   return sit;
 }
+
+// Whether the drill keeps the ball at the mesh for him on this snap.
+export const practiceKeeps = (game, s) => !!(game && game.practice && game.practice.keeps && s && s.phase === "live" && s.drop && s.drop.rpo && !s.drop.run && !s.pullRequested && s.t < s.drop.mesh);
 
 // The tutorial stays off in practice unless the link asks for it.
 export function practiceGuideParams(params) {

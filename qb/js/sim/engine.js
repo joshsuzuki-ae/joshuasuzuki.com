@@ -17,7 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
+import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -320,7 +320,9 @@ function rebuildCall(state) {
     for (const p of state.offense) if (p.role && p.routeKey === "block") routes[p.role] = "block";
   }
   const hasShift = !!(mm && state.motionType === "shift");
-  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  // (The RPO's name doesn't say who has the bubble.)
+  const option = screenRulesOn(state) && state.concept === "rpo" ? optionMen(Object.entries(routes || conceptRoutes(state.concept, state.formation)).map(([id, key]) => ({ id, key })), CONCEPTS.rpo.reads) : null;
+  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall, ...(option && option.men.length ? { option } : null) });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -3199,6 +3201,7 @@ function snap(state) {
   // Snapped during jet motion: he keeps his speed and runs to the flat.
   const jet = state.motion && !state.motion.done && state.motion.type === "jet" ? state.motion : null;
   state.snapInMotion = !!jet;
+  const option = screenOption(state, state.playDef || CONCEPTS[state.concept]);
   state.analysis = keyAtSnap(state, state.analysis);
   if (state.motion && !state.motion.done) {
     state.motion.done = true;
@@ -3222,7 +3225,8 @@ function snap(state) {
     if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
     let routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
     if (wantsClockStop(state)) routeMod = { ...(routeMod || {}), stopClock: true };
-    if (screenRulesOn(state) && isScreenRoute(key) && !mod && (state.playDef || CONCEPTS[state.concept] || {}).family === "screen") routeMod = { ...(routeMod || {}), legal: true };
+    if (screenRulesOn(state) && (state.playDef || CONCEPTS[state.concept] || {}).family === "screen" && (isScreenRoute(key) || (calledScreenMan(key) && state.reads[0] && state.reads[0].id === p.id))) routeMod = { ...(routeMod || {}), legal: true };
+    if (option && (option.men.includes(p.id) || option.spare.includes(p.id)) && !p.jetSnap) routeMod = { ...(routeMod || {}), legal: true };
     p.route = routeMod ? buildRoutePath(key, side, p.x, state.los, routeMod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
@@ -3322,6 +3326,7 @@ function snap(state) {
   }
   state.blockers = state.blockers.filter((b) => b.pos === "OL" || b.block);
   setupScreen(state);
+  if (option && !state.screen) setupOptionScreen(state, option);
   // Drop and rhythm beats
   const drop = state.drop;
   state.qbStart = { x: state.qb.x, y: state.qb.y };
@@ -3703,6 +3708,7 @@ function throwTo(state, cmd) {
   reseedForThrow(state, cmd.id);
   let aim;
   let targetId = cmd.id || null;
+  if (state.screen && state.screen.men && cmd.id) aimOptionScreen(state, cmd.id);
   const maxY = state.screen && state.screen.rules && cmd.id ? screenThrow(state, cmd.id, screenSafe(state, cmd.id, cmd.commandT ?? state.t)) : null;
   if (cmd.id) {
     const r = state.byId[cmd.id];
@@ -3714,6 +3720,7 @@ function throwTo(state, cmd) {
       aim.y += cmd.offset.y;
     }
     if (maxY != null) aim.y = Math.min(aim.y, maxY);
+    else if (cmd.late && !cmd.offset) aim.y = lateAim(state, aim.y, cmd.late.at.y);
   } else {
     aim = { x: cmd.x, y: cmd.y };
     let best = 3.5;
@@ -3762,12 +3769,13 @@ function throwTo(state, cmd) {
   };
   // The screen invites the rush: a lob over it to the screen man isn't rattled
   // by bodies coming, only by getting hit or hurried.
-  const feel = state.screen && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
+  const feel = state.screen && !state.screen.option && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
   const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
   launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   state.phase = "air";
+  if (state.screen && state.screen.option) joinOptionScreen(state, targetId, cmd.late);
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;
 }
@@ -4268,6 +4276,8 @@ export function step(state, dt = DT) {
   if (state.phase === "yac") yacStep(state, dt);
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
+  // (Kept up each step, so the cue and a press read the same plan.)
+  if (state.screen && state.screen.men && state.phase === "live" && !state.throwQueue && !state.qbRunner && state.ball.state === "held" && t > state.screen.rules.turnAt) state.screen.plan = latePlan(state, state.screen.rules.id);
   if (state.phase === "live" && t > 9) {
     if (state.steered && state.qbRunner) endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "The whistle ended the run." });
     else endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
@@ -4687,6 +4697,7 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
+  if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
   return true;
 }
@@ -4860,6 +4871,7 @@ function keepInside(state, r, dt) {
 function receiverStep(state, r, dt) {
   contactStep(state, r);
   if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
+  if (state.throwQueue && state.throwQueue.late && inLate(state, r.id)) return;
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
@@ -5046,6 +5058,7 @@ const BUBBLE_RALLY = { side: 12, depth: 9 };
 // The bubble's defenders come for the receiver once they have read it.
 function rallyToBubble(state, d, dt) {
   const sc = state.screen;
+  if (sc && sc.option) return rallyToOption(state, d, dt);
   if (!sc || sc.bubbleReadAt == null || state.ball.state !== "held" || state.phase !== "live" || state.t < sc.bubbleReadAt) return false;
   if (d.rush || d.blockedUntil > state.t) return false;
   const r = state.byId[sc.targetId];
@@ -5053,6 +5066,19 @@ function rallyToBubble(state, d, dt) {
   // Downhill to meet him: where he'll be in a moment, at the line or just behind it.
   steer(d, r.x + r.vx * 0.35, Math.max(r.y + r.vy * 0.35, state.los - 0.5), dt, { arrive: false });
   d.faceTarget = { x: r.x, y: r.y };
+  return true;
+}
+
+// Defenders around an option's bubble come downhill for it once it's thrown.
+function rallyToOption(state, d, dt) {
+  const sc = state.screen;
+  const ti = state.throwInfo;
+  if (state.phase !== "air" || !ti || ti.targetId !== sc.targetId || !sc.rules.bubble || state.t < ti.t + SCREEN.optionRally) return false;
+  if (d.rush || d.blockedUntil > state.t || (d.ai.rpoBite && state.t < state.drop.mesh + 0.35)) return false;
+  const at = state.ball.target;
+  if (at.y > state.los || Math.abs(d.x - at.x) > BUBBLE_RALLY.side || d.y - state.los > BUBBLE_RALLY.depth) return false;
+  steer(d, at.x + sc.side, state.los + 0.5, dt, { arrive: false });
+  d.faceTarget = { x: at.x, y: at.y };
   return true;
 }
 
@@ -5091,11 +5117,113 @@ function setupScreen(state) {
   // it read it and come downhill before the throw, sooner the more run they
   // expect (screenRead).
   if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
-  if (screenRulesOn(state) && isScreenRoute(target.route.key) && !target.routeMod) startScreenRules(state, target);
+  if (screenRulesOn(state) && calledScreenMan(target.route.key)) startScreenRules(state, target);
+}
+
+// setup.screenRules on a play with a screen in it that isn't a called screen
+// (screen-rules.js `screenOption`). The line stays in, the defense plays its
+// call and nobody blocks for him until the ball goes to him, so the give,
+// the keep and the other throws go on as before.
+function setupOptionScreen(state, option) {
+  const out = (ids) => ids.map((id) => state.byId[id]).filter((p) => p && p.route && !p.jetSnap && p.status !== "blocking");
+  const men = out(option.men);
+  if (!men.length) return;
+  const sc = { side: 1, targetId: men[0].id, ol: [], stalk: [], rushersRead: 0, option: true, joins: [], men: {} };
+  state.screen = sc;
+  for (const target of [...men, ...out(option.spare)]) {
+    const end = target.route.pts[target.route.pts.length - 1];
+    const side = Math.sign(end.x - target.x) || Math.sign(target.x - state.ballX) || 1;
+    const R = startScreenRules(state, target, side, !men.includes(target));
+    // Who turns to block once the ball goes to him: the play's own blockers,
+    // spare screen men and the other receivers near him on that side.
+    R.joins = state.receivers.filter((p) => p.id !== target.id && p.route && !p.route.block && p.status !== "blocking" && (option.blocks.includes(p.id) || option.spare.includes(p.id) || ((p.x - state.ballX) * side > 0 && hypot(p.x - end.x, p.y - end.y) <= SCREEN.joinReach))).map((p) => p.id);
+  }
+  aimOptionScreen(state, sc.targetId);
+}
+
+// The throw goes to `id`: when he is one of the option's screen men, the
+// screen is his.
+function aimOptionScreen(state, id) {
+  const sc = state.screen;
+  const R = sc.men[id];
+  if (!R) return false;
+  Object.assign(sc, { side: R.side, targetId: id, joins: R.joins, rules: R });
+  return true;
+}
+
+// Seconds before a throw to `r` pressed now leaves his hand.
+function releaseLag(state, r) {
+  if (!state.auto || !state.qbEyes || !Number.isFinite(state.qbEyes.angle)) return 0;
+  const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(r.y - state.qb.y, r.x - state.qb.x)));
+  return clamp((off - 0.25) / state.knobs.eyeSpeed, 0, 0.6) + DT;
+}
+
+// Who blocks whom if a late throw to `id` is pressed now: { id, t, at, due, blocks }.
+function latePlan(state, id, lag = releaseLag(state, state.byId[id])) {
+  const sc = state.screen;
+  const r = state.byId[id];
+  const type = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
+  let at = leadPoint(state, r, type);
+  if (lag > 0) {
+    const ahead = predictRoute(r, lag, state);
+    const was = predictRoute(r, 0.5, state, { thrown: true });
+    const then = predictRoute({ ...r, x: ahead.x, y: ahead.y }, 0.5, state, { thrown: true });
+    at = { x: at.x + then.x - was.x, y: at.y + then.y - was.y };
+  }
+  const d = hypot(at.x - state.qb.x, at.y - state.qb.y);
+  const T = lag + Math.max(0.18, d / throwSpeed(type, d, armFor(state, r, at, type)));
+  const blocks = lateBlocks(state, sc.men[id], at, T, sc.plan && sc.plan.id === id ? sc.plan.blocks : []);
+  return { id, t: state.t, at, due: state.t + T, blocks };
+}
+
+const latePlanFor = (state, id) => (state.screen.plan && state.screen.plan.id === id && state.screen.plan.t === state.t ? state.screen.plan : latePlan(state, id));
+
+// `after`: he turns to block only once the ball is caught.
+function joinAs(state, id, after = false) {
+  const p = state.byId[id];
+  if (p.status === "blocking" || p.screenBlock || id === state.carrier) return;
+  // (`from`: when he turned to block, for pictures of the play.)
+  p.screenBlock = { engaged: null, released: true, from: state.t, ...(after ? { after: true } : null) };
+  p.faceTarget = null;
+  p.status = "route";
+  state.screen.stalk.push(id);
+}
+
+function joinOptionScreen(state, targetId, late) {
+  if (!aimOptionScreen(state, targetId)) return;
+  const sc = state.screen;
+  sc.plan = null;
+  if (sc.rules.safe) {
+    for (const id of sc.joins) joinAs(state, id);
+    return;
+  }
+  sc.late = late || latePlan(state, targetId, 0);
+  for (const c of sc.late.blocks) joinAs(state, c.by);
+}
+
+// The late throw is caught: each block made in the air holds or doesn't,
+// and the rest turn to block.
+function endLate(state, caught) {
+  const sc = state.screen;
+  sc.late = null;
+  for (const id of sc.stalk) {
+    const b = state.byId[id];
+    const d = b.screenBlock.engaged && state.byId[b.screenBlock.engaged];
+    b.faceTarget = null;
+    if (!d) continue;
+    b.screenBlock.engaged = null;
+    d.blockedUntil = 0;
+    if (caught && !screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
+  }
+  if (caught) for (const id of sc.joins) joinAs(state, id, true);
 }
 
 function screenStep(state, carrier, dt) {
   const sc = state.screen;
+  if (sc.men && !carrier) {
+    const late = lateNow(state);
+    if (late) return lateStep(state, late, dt, SCREEN_CONTACT);
+  }
   const focus = carrier || state.byId[sc.targetId];
   const thrown = state.ball.state !== "held";
   const blockers = [...sc.ol, ...sc.stalk].map((id) => state.byId[id]).filter((b) => b && b.id !== focus.id);
@@ -5156,12 +5284,13 @@ function screenStep(state, carrier, dt) {
       plan.set(b.id, d);
     }
   }
-  if (!thrown) {
-    // Before the throw a stalk blocker takes the man over him.
+  if (!thrown || (sc.option && !carrier)) {
+    // Before the throw a stalk blocker takes the man over him. (On an
+    // option, where nobody blocks before the throw, while the ball is in the air.)
     for (const b of free) {
       if (b.pos === "OL" || plan.has(b.id)) continue;
       let best = null;
-      let bd = 9;
+      let bd = sc.option ? SCREEN.joinTake : 9;
       for (const t of threats) {
         if (taken.has(t.d.id)) continue;
         const dd = hypot(t.d.x - b.x, t.d.y - b.y);
@@ -5268,6 +5397,7 @@ function defenderStep(state, d, dt) {
     brake(d, dt);
     return;
   }
+  if (state.screen && state.screen.men && inLate(state, d.id)) return;
   if (d.ai.rushConvert && !d.rush) {
     // His man stayed in to block, so he comes. A spare blocker picks him up
     // if there is one; otherwise he's a late rusher nobody has.
@@ -5505,6 +5635,11 @@ export function screenCue(state) {
   const R = state.screen && state.screen.rules;
   if (!R || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner) return null;
   if (screenSafe(state, R.id, state.t)) return { id: R.id, risk: 0, zone: "legal" };
+  if (state.screen.men) {
+    const q = state.throwQueue;
+    const plan = q && q.late && q.late.id === R.id ? q.late : latePlanFor(state, R.id);
+    return { id: R.id, ...lateRisk(state, plan.at, plan.blocks) };
+  }
   return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], autoThrowType(state, state.byId[R.id]))) };
 }
 
@@ -5583,6 +5718,7 @@ function startYac(state, carrier, res) {
   if (res.kind === "complete" && activePlay && activePlay.family === "screen") state.runBlocking = true;
   state.ball.state = "carried";
   state.yacStart = state.t;
+  if (state.screen && state.screen.late) endLate(state, res.kind === "complete");
   for (const d of state.defense) d.faceTarget = null;
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }

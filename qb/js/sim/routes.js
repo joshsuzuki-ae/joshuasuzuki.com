@@ -69,6 +69,8 @@ export const ROUTES = {
 const LEGAL_SCREENS = {
   bubble: [{ o: 1.5, d: -1.5 }, { o: 3.5, d: -1.7 }, { o: 6, d: -1.1, stop: true }],
   screen: [{ o: 2.5, d: -1.8 }, { o: 6, d: -1.6, stop: true }],
+  shovel: [{ o: -3, d: -0.9 }, { o: -6, d: -1.1 }, { o: -9, d: -1.1, stop: true }],
+  swing: [{ o: 2.5, d: -1.6 }, { o: 7, d: -1.3 }, { o: 10, d: -1.1, stop: true }],
 };
 
 export const HOT_ROUTE_OPTIONS = ["slant", "quickOut", "fade", "hitch"];

@@ -23,7 +23,7 @@ const after = (d) => (s) => rules(s).turnAt + d;
 const PLAYED = playedScreens(180).map((p) => ({ ...p, call: callOf(p.s), g: gradeSnap(p.s) }));
 const RISKY = PLAYED.filter((p) => p.call && p.call.zone !== "legal");
 
-test("the rule is off by default and only screens of the screen family take it", () => {
+test("the rule is off by default, and a bubble on another play takes it too", () => {
   assert.equal(SNAP_OPTIONS.screenRules, true);
   const { setup } = screenSetup(0);
   const off = { ...setup };
@@ -41,12 +41,12 @@ test("the rule is off by default and only screens of the screen family take it",
   for (const [key, c] of Object.entries(CONCEPTS)) {
     if (c.family === "screen" || !Object.values(c.routes || {}).some((r) => r === "bubble" || r === "screen")) continue;
     const o = screenSnap({ ...setup, concept: key, kill: "stick" });
-    assert.ok(!o.offense.some((p) => p.route && p.route.legal), key);
+    assert.ok(o.screen && o.screen.option && o.screen.rules, key);
   }
 });
 
 test("the legal routes stay behind the line", () => {
-  for (const key of ["bubble", "screen"]) {
+  for (const key of ["bubble", "screen", "shovel", "swing"]) {
     for (const side of [-1, 1]) {
       const r = buildRoutePath(key, side, 26, 40, { legal: true });
       assert.ok(r.pts.length && r.pts.every((p) => p.y < 40 - 0.5), key);

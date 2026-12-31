@@ -1170,7 +1170,7 @@ function readCover(state, D) {
 // Plays the defense rallies on: boots, screens, and screens off a deep drift.
 function fitKind(state) {
   if (state.drop.boot) return "boot";
-  if (!state.screen) return null;
+  if (!state.screen || state.screen.option) return null;
   return state.drop.setDepth >= DEFEND.scrDeep ? "deep" : "scr";
 }
 

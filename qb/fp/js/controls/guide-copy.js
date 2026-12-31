@@ -77,6 +77,7 @@ function liveCopy(v, o, c) {
     case "throw":
       return remind(c.press, c.kb ? "to throw" : c.touch ? "a tag to throw" : "a receiver to throw");
     case "quick":
+      if (o.play && o.play.keeps) return remind(c.press, c.kb ? "to throw" : c.touch ? "a tag to throw" : "a receiver to throw");
       // (On an RPO the handoff comes by itself, so this one is urgent.)
       return c.kb ? { tone: "go", input: c.press, title: "Fast, or hand off" } : { tone: "go", icon: c.press.gesture, title: `${c.verb} fast, or hand off` };
     case "either":
@@ -114,7 +115,7 @@ function cardCopy(v, o, c) {
     }
     case "throw": {
       const act = snapAct(o, c, v.pre);
-      if (o.play && o.play.kind === "rpo") {
+      if (o.play && o.play.kind === "rpo" && !o.play.keeps) {
         return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
       }
       const quick = o.play && o.play.setTime < 0.8;
@@ -146,7 +147,7 @@ function cardCopy(v, o, c) {
       const act = snapAct(o, c, v.pre);
       if (v.special === "run") return { icon: "run", title: "This one's a run", text: "You'll hand the ball off. Just snap it.", act };
       if (v.special === "option") return { icon: "swap", title: "Keep it or hand it off", rows: [{ input: c.touch ? button("Keep") : keys("Space"), text: "Right after the snap to run. Wait to hand off." }], act };
-      if (v.special === "rpo") return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
+      if (v.special === "rpo" && !(o.play && o.play.keeps)) return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
       return { icon: "play", title: "Start the play", text: "The snap puts the ball in your hands.", act };
     }
     case "grade": {
@@ -231,5 +232,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.setTime < 0.8, wayOf(o), l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.keeps, play.setTime < 0.8, wayOf(o), l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }

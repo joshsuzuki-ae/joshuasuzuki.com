@@ -14,7 +14,7 @@ import { ALL, GROUPS, byId, teamLook } from "../situation-words.js";
 import { gfxFlag } from "../../../js/gameday/gfx-gate.js";
 import { outcomeOf, gradeOf, reasonOf, screenSummary } from "../hud/result-model.js";
 import { SNAP_OPTIONS } from "../options.js";
-import { LEGAL, legalScreen } from "../hud/screen-path.js";
+import { LEGAL, legalScreen, bookOption } from "../hud/screen-path.js";
 import { savedDailyFor, snapshotDaily } from "../resume.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -258,6 +258,7 @@ export function bookDiagram(id, i = 0, pool = "daily", rules = screenRulesFor())
   const men = alignFormation(form, 1, CENTER_X, los, { condensed: !!p.condensed });
   const { routes } = bookRoutes(p.concept, form);
   const first = (c.reads || []).find((r) => routes[r] && !ROUTES[routes[r]]?.block);
+  const option = bookOption(rules, c, routes, (c.reads || []).filter((r) => routes[r]));
   const at = (x, y) => ({ x: Math.max(-DIAGRAM.half, Math.min(DIAGRAM.half, x - CENTER_X)), y: y - los });
   const cut = (pts, most) => {
     const out = [pts[0]];
@@ -293,7 +294,7 @@ export function bookDiagram(id, i = 0, pool = "daily", rules = screenRulesFor())
       return { ...man, kind: "run", lead: p.type === "run", route: [o, { x: 0.5, y: -3 }, { x: wide, y: 5 }] };
     }
     const side = Math.abs(m.x - CENTER_X) < 0.6 ? m.side || 1 : m.x < CENTER_X ? -1 : 1;
-    const legal = legalScreen(rules, c.family, key);
+    const legal = legalScreen(rules, c.family, key) || option.includes(m.role);
     const path = legal ? buildRoutePath(key, side, m.x, los, LEGAL) : buildRoutePath(key, side, m.x, los);
     if (path.block) return { ...man, kind: "block", route: [o, { x: o.x, y: Math.min(-0.4, o.y + 1.8) }] };
     const most = def.depth === "deep" ? 40 : def.depth === "mid" ? 26 : 15;

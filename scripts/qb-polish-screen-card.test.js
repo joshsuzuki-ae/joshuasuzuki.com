@@ -132,6 +132,19 @@ test("one template at most holds in each group, and each is used", () => {
   const bare = M.screenFacts(null, { result: { kind: "penalty", why: FOUL, yards: -10 }, grade: { play: -1, notes: [] } });
   used.add(M.lineOf("why", bare).id);
   own(M.lineOf("why", bare).text);
+  used.add(M.lineOf("coach", { ...bare, shovel: true }).id);
+  // (The same on a screen inside another play.)
+  for (const { s, entry, mode, over } of MADE) {
+    const f = { ...M.screenFacts(s, entry, { mode, over }), option: true };
+    for (const group of ["gist", "late", "tape"]) {
+      const hits = M.SCREEN_LINES[group].filter((t) => t.when(f));
+      assert.ok(hits.length <= 1, group);
+      for (const t of hits) {
+        used.add(t.id);
+        own(t.say(f), t.id);
+      }
+    }
+  }
   for (const list of Object.values(M.SCREEN_LINES)) for (const t of list) assert.ok(used.has(t.id), `${t.id} never used`);
 });
 
@@ -488,7 +501,7 @@ test("the play card draws every screen behind the line", () => {
   }
   assert.ok(n >= 10, `${n} cards`);
   assert.ok(!audiblePreview(pre(screenSetup(0).setup), "stick").skills.some((x) => x.legal));
-  const plain = atLine(shippedSnaps(12).find((x) => CONCEPTS[x.scenario.concept].family !== "screen"));
+  const plain = atLine(shippedSnaps(12).find((x) => !["screen", "rpo"].includes(CONCEPTS[x.scenario.concept].family)));
   assert.ok(!playDiagram(plain).skills.some((x) => x.legal));
   assert.ok(audiblePreview(plain, "rbScreen").skills.some((x) => x.legal), "an audible to a screen too");
   const path = behindLine([{ x: 50, y: 110 }, { x: 80, y: 90 }], { los: 100, air: 10, run: 30, left: 0, right: 300, bottom: 160 });
@@ -500,7 +513,7 @@ test("the menus' diagrams draw screens behind the line", () => {
   let n = 0;
   for (const pool of ["daily", "book"]) for (const book of PLAYBOOK_ORDER) {
     bookPlays(book, pool).forEach((p, i) => {
-      const screen = CONCEPTS[p.concept].family === "screen";
+      const screen = CONCEPTS[p.concept].family === "screen" || p.concept === "shovel";
       if (!screen) {
         if (i < 3) assert.deepEqual(bookDiagram(book, i, pool, true), bookDiagram(book, i, pool, false));
         return;
@@ -538,5 +551,5 @@ test("practice says how to try the rule before its first snaps", () => {
     assert.equal(practiceHint({ ...s, concept: "stick" }, { ...game, practiceSnaps: 1 }), null);
     assert.equal(practiceHint({ ...s, phase: "live" }, { ...game, practiceSnaps: 1 }), null);
   }
-  assert.deepEqual([...seen].sort(), Object.keys(PRACTICE_HINTS).sort());
+  assert.deepEqual([...seen].sort(), Object.keys(PRACTICE_HINTS).filter((k) => CONCEPTS[k].family === "screen").sort());
 });

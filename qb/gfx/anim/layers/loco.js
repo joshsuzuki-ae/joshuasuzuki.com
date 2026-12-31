@@ -9,6 +9,8 @@ import { createFreeMind, freeMind } from "../free-animation.js";
 const LINE = new Set(["OL", "DL", "EDGE", "QB"]);
 const HEAVY = { TE: 1, FB: 1, LB: 0.8, RB: 0.5, S: 0.3, WR: 0.1, CB: 0 };
 const SLOT = { X: 0, Z: 1, H: 2, Y: 3, RB: 4, F: 5, LCB: 6, RCB: 7, FS: 8, SS: 9, MIKE: 10, WILL: 11, NB: 12, SAM: 13, DIME: 14 };
+// The way of running this layer gives `p`, for a layer that takes him over in mid-stride.
+export function keepStyle(T, p) { T.heavy = HEAVY[p.pos] ?? 0.3; T.slot = SLOT[p.label] ?? -1; }
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 
 // Whether this layer has a say in how he moves.
@@ -153,8 +155,7 @@ function strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken) {
   T.arms = I.over || I.hands.meet > 0 || I.hands.world > 0 || I.hands.pin > 0 || I.ball.both > 0.2 || (R && R.w > 0) || taken > 0.02 ? 0 : 1 - 0.8 * brace;
   T.carry = carry;
   T.style = (m.seed * 131 + (p.num | 0) * 7919) | 0 || 1;
-  T.heavy = HEAVY[p.pos] ?? 0.3;
-  T.slot = SLOT[p.label] ?? -1;
+  keepStyle(T, p);
   T.threat = 0;
   if (carry && w > 0) {
     let best = 36;

@@ -50,6 +50,7 @@ export function screenCueOf(s, read) {
 // Keeps a risk cue steady: it outlasts a brief gap in the risk and never
 // steps back from likely to risk while it is up.
 export const CUE_HOLD = 0.4; // seconds of play
+export const OPTION_CUE_HOLD = 0.15; // on an option, whose planned blocks hold steady themselves
 export function createCueHold() {
   let of = null;
   let held = null;
@@ -66,7 +67,7 @@ export function createCueHold() {
       at = s.t;
       return held;
     }
-    if (held && held.id !== "flag" && open && s.t - at < CUE_HOLD) return held;
+    if (held && held.id !== "flag" && open && s.t - at < (s.screen && s.screen.men ? OPTION_CUE_HOLD : CUE_HOLD)) return held;
     held = null;
     return null;
   };
@@ -78,12 +79,27 @@ export const PRACTICE_HINTS = {
   bubbleScreen: "Throw within a second so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
   teScreen: "Throw as he slips out so he catches it behind the line. To see a flag, hold it just under 3 seconds.",
   rbScreen: "Throw as he slips out so he catches it behind the line. To see a flag, back up from the snap and hold it just over 3 seconds.",
+  rpo: "Throw the bubble right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
+  shovel: "Flip it right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
 };
+// On an RPO the bubble is one throw among several, so the hint names him.
+export const bubbleHint = (who) => `Throw the bubble to ${who} right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.`;
+function bubbleMan(s) {
+  for (const r of s.reads || []) {
+    const m = s.byId && s.byId[r.id];
+    if (m && m.routeKey === "bubble" && m.label) return String(m.label);
+  }
+  return "";
+}
 export function practiceHint(s, game) {
   const p = game && game.practice;
   if (!p || !s || s.phase !== "presnap" || !s.setup || !s.setup.screenRules) return null;
   if (!(game.practiceSnaps <= (p.which === "all" ? 3 : 2))) return null;
-  const text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
+  let text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
+  if (text && s.concept === "rpo") {
+    const who = bubbleMan(s);
+    if (who) text = bubbleHint(who);
+  }
   return text ? { id: "practice", label: "Screen practice", text } : null;
 }
 

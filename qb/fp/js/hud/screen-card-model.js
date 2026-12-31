@@ -2,7 +2,7 @@
 // the end-of-day lists say about a screen that risked offensive pass
 // interference (sim/screen-rules.js). Pure. Every sentence is a fixed
 // template with one predicate.
-import { SCREEN, FOUL, SCREEN_WORDS, screenCap, screenFeedback } from "../../../js/sim/screen-rules.js";
+import { SCREEN, FOUL, SCREEN_WORDS, OPTION_WORDS, SHOVEL_WORDS, screenCap, screenFeedback } from "../../../js/sim/screen-rules.js";
 import { num, cap, gradeText, yardsText, clean, manOf, resultOf, isAway } from "./result-words.js";
 
 export const FOUL_NAME = cap(FOUL);
@@ -32,7 +32,9 @@ function patternsOf(key, word) {
   const fills = [0, 1, 987654].map((n) => escape(clean(word(n, 987653))).replace(/98765\d/g, "\\d+"));
   return [...new Set(fills)].map((f) => new RegExp(`^${f}$`));
 }
-const PATTERNS = Object.entries(SCREEN_WORDS).flatMap(([key, word]) => patternsOf(key, word).map((re) => [key, re]));
+const PATTERNS = [...Object.entries(SCREEN_WORDS), ...Object.entries(OPTION_WORDS), ...Object.entries(SHOVEL_WORDS)].flatMap(([key, word]) => patternsOf(key, word).map((re) => [key, re]));
+
+const OPTION_PATTERNS = Object.entries(OPTION_WORDS).flatMap(([key, word]) => patternsOf(key, word));
 
 // Which of the engine's screen sentences `t` is: { key, who, by } or null.
 export function screenWord(t) {
@@ -49,8 +51,8 @@ export function screenWord(t) {
 export function screenWhy(why) {
   const t = clean(why);
   if (!t) return "";
-  if (t.startsWith(clean(SCREEN_WORDS.whyClear))) return "clear";
-  if (t.startsWith(clean(SCREEN_WORDS.whyGrey))) return "grey";
+  if (t.startsWith(clean(SCREEN_WORDS.whyClear)) || t.startsWith(clean(SHOVEL_WORDS.whyClear))) return "clear";
+  if (t.startsWith(clean(SCREEN_WORDS.whyGrey)) || t.startsWith(clean(SHOVEL_WORDS.whyGrey))) return "grey";
   return "";
 }
 
@@ -113,8 +115,9 @@ export function screenFacts(s, entry, { mode = "", over = null } = {}) {
   const cost = Math.max(0, Math.round(num(pen.yards) ? pen.yards : accepted && num(r.yards) ? -r.yards : num(c.yards) ? c.yards : SCREEN.penalty));
   const zone = c.zone === "clear" ? "clear" : "grey";
   const limit = screenCap({ zone });
-  const only = !!c.noAway || notes.includes(SCREEN_WORDS.coachOnly);
-  const told = only || notes.some((n) => n === SCREEN_WORDS.coachRun || n === SCREEN_WORDS.coachAway);
+  const coached = (k) => [SCREEN_WORDS, OPTION_WORDS, SHOVEL_WORDS].some((W) => W[k] && notes.includes(W[k]));
+  const only = !!c.noAway || coached("coachOnly");
+  const told = only || coached("coachRun") || coached("coachAway");
   return {
     outcome,
     accepted,
@@ -135,7 +138,10 @@ export function screenFacts(s, entry, { mode = "", over = null } = {}) {
     risk: num(c.risk) ? c.risk : null,
     who: name(catcherId) || said("who"),
     by: name(c.by) || said("by"),
-    run: told ? notes.includes(SCREEN_WORDS.coachRun) : !!(s && s.setup && s.setup.scramble),
+    shovel: !!c.shovel || Object.values(SHOVEL_WORDS).some((w) => notes.includes(w) || (typeof g.why === "string" && g.why.startsWith(w))),
+    // A screen inside another play, where nobody blocks before the throw.
+    option: !!c.option || !!(s && s.screen && s.screen.option) || notes.some((n) => typeof n === "string" && OPTION_PATTERNS.some((re) => re.test(clean(n)))),
+    run: told ? coached("coachRun") : !!(s && s.setup && s.setup.scramble),
     // A throwaway was a way out.
     away: !only && down < 4 && !((entry && entry.twoPt) || sc.isTwoPt),
     why: screenWhy(g.why),
@@ -184,17 +190,23 @@ export const SCREEN_LINES = {
   ],
   // The same, when another reason holds the line above it.
   gist: [
-    T("gist-declined", (f) => f.outcome === "declined", () => "Flag declined for a throw past the line with blockers out."),
-    T("gist-spared", (f) => f.outcome === "spared", () => "No flag, but a catch past the line with blockers out risked one."),
-    T("gist-missed", (f) => f.outcome === "missed", () => "No flag, but a throw past the line with blockers out risked one."),
+    T("gist-declined", (f) => !f.option && f.outcome === "declined", () => "Flag declined for a throw past the line with blockers out."),
+    T("gist-declined-option", (f) => !!f.option && f.outcome === "declined", () => "Flag declined for a throw past the line with a receiver blocking."),
+    T("gist-spared", (f) => !f.option && f.outcome === "spared", () => "No flag, but a catch past the line with blockers out risked one."),
+    T("gist-spared-option", (f) => !!f.option && f.outcome === "spared", () => "No flag, but a catch past the line with a receiver blocking risked one."),
+    T("gist-missed", (f) => !f.option && f.outcome === "missed", () => "No flag, but a throw past the line with blockers out risked one."),
+    T("gist-missed-option", (f) => !!f.option && f.outcome === "missed", () => "No flag, but a throw past the line with a receiver blocking risked one."),
   ],
   // The coaching.
   coach: [
-    T("coach-screen", () => true, () => "Throw the screen on time so he catches it behind the line."),
+    T("coach-screen", (f) => !f.shovel, () => "Throw the screen on time so he catches it behind the line."),
+    T("coach-shovel", (f) => !!f.shovel, () => SHOVEL_WORDS.coachOnly),
   ],
   late: [
-    T("late-run", (f) => f.away && f.run, () => "Once he turns upfield with blockers out, throw it away or run."),
-    T("late-away", (f) => f.away && !f.run, () => "Once he turns upfield with blockers out, throw it away."),
+    T("late-run", (f) => !f.option && f.away && f.run, () => "Once he turns upfield with blockers out, throw it away or run."),
+    T("late-run-option", (f) => !!f.option && f.away && f.run, () => "Once he turns upfield, throw it away or run."),
+    T("late-away", (f) => !f.option && f.away && !f.run, () => "Once he turns upfield with blockers out, throw it away."),
+    T("late-away-option", (f) => !!f.option && f.away && !f.run, () => "Once he turns upfield, throw it away."),
   ],
   // The breakdown's facts. (The headline already gives the usual cost.)
   cost: [
@@ -216,10 +228,14 @@ export const SCREEN_LINES = {
   ],
   // The teach tape's caption at the catch.
   tape: [
-    T("tape-accepted", (f) => f.accepted, (f) => `Caught ${at(f)} with blockers out. Get it out sooner.`),
-    T("tape-declined", (f) => f.outcome === "declined", (f) => `Caught ${at(f)} with blockers out.`),
-    T("tape-spared", (f) => f.outcome === "spared", (f) => `Risky catch ${at(f)} with blockers out.`),
-    T("tape-missed", (f) => f.outcome === "missed", (f) => `Risky throw ${at(f)} with blockers out.`),
+    T("tape-accepted", (f) => !f.option && f.accepted, (f) => `Caught ${at(f)} with blockers out. Get it out sooner.`),
+    T("tape-accepted-option", (f) => !!f.option && f.accepted, (f) => `Caught ${at(f)} with a receiver blocking. Get it out sooner.`),
+    T("tape-declined", (f) => !f.option && f.outcome === "declined", (f) => `Caught ${at(f)} with blockers out.`),
+    T("tape-declined-option", (f) => !!f.option && f.outcome === "declined", (f) => `Caught ${at(f)} with a receiver blocking.`),
+    T("tape-spared", (f) => !f.option && f.outcome === "spared", (f) => `Risky catch ${at(f)} with blockers out.`),
+    T("tape-spared-option", (f) => !!f.option && f.outcome === "spared", (f) => `Risky catch ${at(f)} with a receiver blocking.`),
+    T("tape-missed", (f) => !f.option && f.outcome === "missed", (f) => `Risky throw ${at(f)} with blockers out.`),
+    T("tape-missed-option", (f) => !!f.option && f.outcome === "missed", (f) => `Risky throw ${at(f)} with a receiver blocking.`),
   ],
 };
 
@@ -361,7 +377,8 @@ export function screenHelp(mode = "") {
       row("Throw it on time", "An on-time screen is always caught behind the line. Hold it too long and he drifts upfield."),
       row(FOUL_NAME, `A catch past the line while a receiver blocks more than ${spelled(SCREEN.legalContact)} downfield. ${cost}`),
       row("The grey area", `Just past the line, or with a block just past ${spelled(SCREEN.legalContact)}, officials sometimes let it go. From ${spelled(SCREEN.clearPass)} past the line with a block ${spelled(SCREEN.clearContact)} downfield, a catch always draws a flag.`),
-      row("The risk is graded", "A throw that risks a flag costs grade whether or not one is thrown. Once he turns upfield with blockers out, throw it away."),
+      row("RPOs and the shovel", "The same rule covers a bubble on an RPO and the shovel option. Receivers turn to block for those once you throw. Handing off or keeping it to run never risks this flag."),
+      row("The risk is graded", "A throw that risks a flag costs grade whether or not one is thrown. Once he turns upfield and a flag is at risk, throw it away."),
     ],
   };
 }
