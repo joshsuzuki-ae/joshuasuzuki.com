@@ -92,14 +92,32 @@ export const OPTIONS = {
   rpo: {
     concept: "rpo", book: "reid", formation: "gunTrips", name: "RPO bubble", seed: "rpo-1",
     brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
-    coverages: ["cover3", "cover4", "cover3Match", "cover6", "palms"],
-    draws: [],
+    coverages: ["cover2", "tampa2", "cover1", "cover3"],
+    draws: [
+      [55779846, "cover2", 1],
+      [958261832, "tampa2", -1],
+      [988427557, "tampa2", 1],
+      [135692272, "tampa2", -1],
+      [177924287, "tampa2", 1],
+      [825833056, "cover2", 1],
+      [46977052, "tampa2", -1],
+      [484520007, "tampa2", 1],
+    ],
   },
   shovel: {
     concept: "shovel", book: "reid", formation: "gunTrey", name: "Shovel option", seed: "shovel-1",
     brief: "Every snap is the shovel option, and you keep the ball at the mesh. Flip it right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
-    coverages: ["cover3", "cover4", "cover2", "tampa2", "cover1"],
-    draws: [],
+    coverages: ["cover3", "cover3Match", "cover6", "tampa2"],
+    draws: [
+      [126395631, "cover3", -1],
+      [801700476, "cover3", 1],
+      [77830057, "cover3", -1],
+      [967064626, "cover3", 1],
+      [569671317, "cover3", 1],
+      [961031481, "cover3", -1],
+      [648102202, "cover3Match", -1],
+      [1674974, "cover3Match", 1],
+    ],
   },
 };
 const drill = (k) => SCREENS[k] || OPTIONS[k] || null;

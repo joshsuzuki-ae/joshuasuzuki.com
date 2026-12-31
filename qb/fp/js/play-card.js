@@ -152,7 +152,8 @@ export function playDiagram(state, scenario = null) {
     const legal = legalScreen(ruled, "screen", key) || (!!option && option.men.includes(p.id));
     // A spare bubble man on an RPO takes a step out and goes up to block.
     const spare = !!option && !!(d && d.rpo) && option.spare.includes(p.id) && key === "bubble";
-    const rp = legal ? buildRoutePath(key, side, startX, state.los, LEGAL) : buildRoutePath(key, side, startX, state.los);
+    const way = legal && p.routeMod && Math.abs(p.routeMod.side) === 1 && !(key === "screen" && type === "jet" && state.motionMan) ? p.routeMod.side : side;
+    const rp = legal ? buildRoutePath(key, way, startX, state.los, LEGAL) : buildRoutePath(key, side, startX, state.los);
     let kind = "route";
     let pts = [];
     if (def.mesh) {

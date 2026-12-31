@@ -459,7 +459,7 @@ test("the play card draws every screen behind the line", () => {
     const on = game({ ...SNAP_OPTIONS });
     const without = game(off(SNAP_OPTIONS));
     for (const p of dailyPlays(book)) {
-      if (CONCEPTS[p.concept].family !== "screen" && p.concept !== "shovel") continue;
+      if (CONCEPTS[p.concept].family !== "screen") continue;
       for (const formation of p.formations) for (const dir of [1, -1]) {
         const sc = buildScenario(createRng(`card:${n}`), sit, KNOBS, { package: dailyPackage(book, { concept: p.concept, formation, kill: dailyKills(book, p.concept, formation)[0] }), coverage: "cover3", dir });
         const d = playDiagram(startSnap(on, sc), sc);
@@ -479,8 +479,7 @@ test("the play card draws every screen behind the line", () => {
           });
           const badge = L.badges.find((b) => b.sk.legal);
           if (size.h > 120) assert.ok(badge.y > L.losY, `${where}: number behind the line`);
-          // (A motion man may end where the shovel's number would go.)
-          if (size.w >= 298 && p.concept !== "shovel") assert.ok(Math.abs(badge.y - badge.end.y) < 1 && Math.sign(badge.x - badge.end.x) === Math.sign(badge.end.x - node.route[0].x), `${where}: number past the arrow at ${size.w}x${size.h}`);
+          if (size.w >= 298) assert.ok(Math.abs(badge.y - badge.end.y) < 1 && Math.sign(badge.x - badge.end.x) === Math.sign(badge.end.x - node.route[0].x), `${where}: number past the arrow at ${size.w}x${size.h}`);
         }
         const mini = layoutCardMarkers(d, { w: 80, h: 40, mini: true });
         assert.ok(mini.nodes.find((x) => x.sk.legal).route.every((q) => q.y > mini.losY));

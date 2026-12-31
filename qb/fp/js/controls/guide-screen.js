@@ -31,22 +31,23 @@ export const RULE_CARDS = [
 ];
 
 // The rule's own card on an RPO, which names the throw it covers.
-const optionCard = (eyebrow, what) => ({
+const optionCard = (eyebrow, what, how) => ({
   eyebrow,
   title: `Throw the ${what} on time`,
   text: `A ${what} caught past the line with receivers blocking downfield risks a flag.`,
-  lead: `A ${what} caught past the line risks a flag, with a grey area.`,
+  lead: "Past the line risks a flag, with a grey area.",
+  how,
 });
 export const OPTION_CARDS = [
-  ["rule-rpo", (k) => k === "rpo", optionCard("RPO bubble", "bubble")],
-  ["rule-shovel", (k) => k === "shovel", optionCard("Shovel rule", "shovel")],
+  ["rule-rpo", (k) => k === "rpo", optionCard("RPO bubble", "bubble", "a receiver at once")],
+  ["rule-shovel", (k) => k === "shovel", optionCard("Shovel rule", "shovel", "him at once")],
 ];
 
 // The words for a first screen, or for the rule alone (`alone`).
 export function ruleAbout(kind, alone = false) {
   const base = { eyebrow: alone ? "Screen rule" : "Screen pass", icon: "flag", title: TITLE, aside: GREY, lead: "Catching it past the line risks a flag, with a grey area." };
   const option = OPTION_CARDS.find(([, holds]) => holds(kind));
-  if (option) return { ...base, ...option[2], how: "him" };
+  if (option) return { ...base, ...option[2] };
   if (alone) return { ...base, text: `Caught past the line with receivers blocking over ${yards(SCREEN.legalContact)} downfield, it risks a flag.`, how: "him" };
   const [, , w] = RULE_CARDS.find(([, holds]) => holds(kind)) || RULE_CARDS[2];
   return { ...base, ...w };
