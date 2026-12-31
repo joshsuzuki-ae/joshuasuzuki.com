@@ -8,6 +8,7 @@
 // both ease across it by themselves.
 import { clamp, lerp, smooth, wrap, spring } from "../locomotion/math.js";
 import { createSteerInput } from "../locomotion/steer.js";
+import { keepStyle } from "./loco.js";
 import { jit } from "./stance/roles.js";
 import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
@@ -121,12 +122,15 @@ export default function create() {
     }
     // A receiver who turns to block in mid-stride (screenBlock.from) eases
     // into this carriage, as he does when this layer has had him before.
-    const sb = m.it.p.screenBlock;
-    if (!cut && !(o && o.on) && sb && sb.from !== undefined && m.anim.started) {
+    const sb = m.it.p.screenBlock, joined = !!sb && sb.from !== undefined;
+    if (!cut && !(o && o.on) && joined && m.anim.started) {
       o ||= of(m);
       if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }
     }
     o ||= of(m);
+    // (And keeps his own way of running, which can't be swapped at once.)
+    const r = m.it.p.route;
+    o.keeps = joined && !(r && (r.block || r.stalk));
     if (cut) { o.fresh = true; o.joins = false; }
     o.on = !(role === BLOCK && turned);
     o.role = role;
@@ -175,6 +179,8 @@ export default function create() {
       T.on = true; T.watch = inp.face;
       // Pressed close to someone, the stride is the plain one.
       T.effort = o.on ? ease(want) * (fresh ? 1 : 1 - clamp(o.room.x, 0, 1)) : 0;
+      if (o.keeps) keepStyle(T, m.it.p);
+      else { T.heavy = Math.max(0.6, o.heavy); T.slot = SLOT[m.it.p.label] ?? (m.seed % 13); }
       if (o.joins) { if (o.w >= want) o.joins = false; else T.effort *= ease(o.w); }
       T.arms = free ? 1 - 0.7 * clamp(o.guard.x, 0, 1) : 0;
       T.threat = o.role === RUSH ? 0.8 : 0.5 * clamp(o.punch.x, 0, 1);

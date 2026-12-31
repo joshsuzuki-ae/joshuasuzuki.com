@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", sk: "gfx/anim/skeleton.js",
-    trench: "gfx/anim/layers/trench.js", shape: "gfx/anim/layers/trench/shape.js",
+    trench: "gfx/anim/layers/trench.js", loco: "gfx/anim/layers/loco.js", shape: "gfx/anim/layers/trench/shape.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const models = { receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) };
@@ -203,6 +203,9 @@ test("a receiver who turns to block in mid-stride eases into it, and a cut still
     was = w;
   }
   assert.ok(was > 0.9, `reaches ${was}`);
+  const own = {};
+  M.loco.keepStyle(own, a);
+  assert.deepEqual([of(a).trench.T.heavy, of(a).trench.T.slot], [own.heavy, own.slot], "he keeps his way of running");
   b.screenBlock = { engaged: null, released: true, from: s.t };
   d = run(c, 1, true);
   assert.ok(of(b).trench.w > 0.9, `a cut lands at ${of(b).trench.w}`);
