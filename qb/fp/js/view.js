@@ -1315,7 +1315,7 @@ export function checkdownBack(s) {
 // outside receivers), excluding pass/screen/stalk/mesh blockers.
 export function eligible(s, p) {
   if (!p || p.side !== "O" || p.pos === "QB" || p.pos === "OL") return false;
-  if (p.status === "blocking" || p.screenBlock) return false;
+  if (p.status === "blocking" || (p.screenBlock && p.screenBlock.from === undefined)) return false;
   if (p.routeKey === "block" || p.routeKey === "stalk" || p.routeKey === "mesh") return false;
   if (p.route && (p.route.block || p.route.stalk || p.route.mesh)) return false;
   return !!(p.readNum || p.route || p.routeKey || p === checkdownBack(s));

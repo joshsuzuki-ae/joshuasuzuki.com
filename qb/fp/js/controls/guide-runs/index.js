@@ -60,6 +60,9 @@ function callOf(s) {
   return null;
 }
 
+// The rule's own card on an RPO with a bubble or a shovel in it.
+const optionTip = (p, s) => (p && p.id === "rpo" && ruledScreen(s) ? { id: RULE_TIP, kind: p.shovel ? "shovel" : "rpo", ruled: true } : null);
+
 const sigOf = (p) => (p ? Object.values(p).join("|") : "");
 
 // The lesson of the guide's whose card this tip may stand in for.
@@ -150,6 +153,7 @@ export function create(ctx) {
   // The play to explain: the rule alone for a player who knows screens.
   const topic = (t) => {
     const p = specialOf(app.state);
+    if (p && p.id === "rpo" && !open(p.id, t)) return optionTip(p, app.state) || p;
     if (!p || !p.ruled || open(p.id, t)) return p;
     return { ...p, id: RULE_TIP };
   };
@@ -194,7 +198,7 @@ export function create(ctx) {
     keep(tip, o, t) {
       if (!up) return null;
       const now = specialOf(app.state);
-      const p = now && tip.id === RULE_TIP ? { ...now, id: RULE_TIP } : now;
+      const p = now && tip.id === RULE_TIP ? optionTip(now, app.state) || { ...now, id: RULE_TIP } : now;
       if (sigOf(p) !== up.sig) return null;
       up.age += t.dt;
       if (o.phase === "line") up.line += t.dt;

@@ -397,7 +397,7 @@ function trackDodge(state, m, vx, vy, sp, dt) {
 // The rush he could see: pressure showing, or the nearest rusher nobody
 // blocks. A screen lets the rush through on purpose.
 function seenRush(state) {
-  if (state.screen) return null;
+  if (state.screen && !state.screen.option) return null;
   const p = state.pressure;
   if (p && p.level && p.level !== "clean") return rushNow(state);
   let near = null;

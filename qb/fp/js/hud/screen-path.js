@@ -1,13 +1,24 @@
 // The path a screen man runs under the pass interference rule, for the play
 // card and the menus' diagrams: wholly behind the line of scrimmage. Pure.
 import { CONCEPTS } from "../../../js/sim/offense.js";
-import { screenRulesOn, isScreenRoute } from "../../../js/sim/screen-rules.js";
+import { screenRulesOn, isScreenRoute, screenOption, optionMen } from "../../../js/sim/screen-rules.js";
 
 export const LEGAL = Object.freeze({ legal: true });
 
 // Whether `key` on a play of family `family` is drawn on the legal path.
 export const legalScreen = (on, family, key) => !!on && family === "screen" && isScreenRoute(key);
 export const ruledPlay = (s) => screenRulesOn(s) && ((s.playDef || CONCEPTS[s.concept]) || {}).family === "screen";
+
+// A screen inside another play (an RPO's bubble, the shovel option):
+// { id, men, spare, blocks } or null, as the engine will play it.
+export const ruledOption = (s) => screenOption(s, s.playDef || CONCEPTS[s.concept]);
+// The men drawn on the legal path for a playbook's play: `routes` by role,
+// `order` its reads.
+export function bookOption(on, play, routes, order) {
+  if (!on || !play || play.family === "screen" || play.family === "run") return [];
+  const { men, spare } = optionMen(Object.entries(routes).map(([id, key]) => ({ id, key })), order);
+  return men.length ? [...men, ...spare] : [];
+}
 
 const clamp = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
 

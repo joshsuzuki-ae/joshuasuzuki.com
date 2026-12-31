@@ -78,6 +78,8 @@ export const PRACTICE_HINTS = {
   bubbleScreen: "Throw within a second so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
   teScreen: "Throw as he slips out so he catches it behind the line. To see a flag, hold it just under 3 seconds.",
   rbScreen: "Throw as he slips out so he catches it behind the line. To see a flag, back up from the snap and hold it just over 3 seconds.",
+  rpo: "Throw the bubble right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
+  shovel: "Flip it right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
 };
 export function practiceHint(s, game) {
   const p = game && game.practice;

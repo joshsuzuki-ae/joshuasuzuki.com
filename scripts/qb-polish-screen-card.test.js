@@ -132,6 +132,7 @@ test("one template at most holds in each group, and each is used", () => {
   const bare = M.screenFacts(null, { result: { kind: "penalty", why: FOUL, yards: -10 }, grade: { play: -1, notes: [] } });
   used.add(M.lineOf("why", bare).id);
   own(M.lineOf("why", bare).text);
+  used.add(M.lineOf("coach", { ...bare, shovel: true }).id);
   for (const list of Object.values(M.SCREEN_LINES)) for (const t of list) assert.ok(used.has(t.id), `${t.id} never used`);
 });
 
@@ -458,7 +459,7 @@ test("the play card draws every screen behind the line", () => {
     const on = game({ ...SNAP_OPTIONS });
     const without = game(off(SNAP_OPTIONS));
     for (const p of dailyPlays(book)) {
-      if (CONCEPTS[p.concept].family !== "screen") continue;
+      if (CONCEPTS[p.concept].family !== "screen" && p.concept !== "shovel") continue;
       for (const formation of p.formations) for (const dir of [1, -1]) {
         const sc = buildScenario(createRng(`card:${n}`), sit, KNOBS, { package: dailyPackage(book, { concept: p.concept, formation, kill: dailyKills(book, p.concept, formation)[0] }), coverage: "cover3", dir });
         const d = playDiagram(startSnap(on, sc), sc);
@@ -478,7 +479,8 @@ test("the play card draws every screen behind the line", () => {
           });
           const badge = L.badges.find((b) => b.sk.legal);
           if (size.h > 120) assert.ok(badge.y > L.losY, `${where}: number behind the line`);
-          if (size.w >= 298) assert.ok(Math.abs(badge.y - badge.end.y) < 1 && Math.sign(badge.x - badge.end.x) === Math.sign(badge.end.x - node.route[0].x), `${where}: number past the arrow at ${size.w}x${size.h}`);
+          // (A motion man may end where the shovel's number would go.)
+          if (size.w >= 298 && p.concept !== "shovel") assert.ok(Math.abs(badge.y - badge.end.y) < 1 && Math.sign(badge.x - badge.end.x) === Math.sign(badge.end.x - node.route[0].x), `${where}: number past the arrow at ${size.w}x${size.h}`);
         }
         const mini = layoutCardMarkers(d, { w: 80, h: 40, mini: true });
         assert.ok(mini.nodes.find((x) => x.sk.legal).route.every((q) => q.y > mini.losY));
@@ -488,7 +490,7 @@ test("the play card draws every screen behind the line", () => {
   }
   assert.ok(n >= 10, `${n} cards`);
   assert.ok(!audiblePreview(pre(screenSetup(0).setup), "stick").skills.some((x) => x.legal));
-  const plain = atLine(shippedSnaps(12).find((x) => CONCEPTS[x.scenario.concept].family !== "screen"));
+  const plain = atLine(shippedSnaps(12).find((x) => !["screen", "rpo"].includes(CONCEPTS[x.scenario.concept].family)));
   assert.ok(!playDiagram(plain).skills.some((x) => x.legal));
   assert.ok(audiblePreview(plain, "rbScreen").skills.some((x) => x.legal), "an audible to a screen too");
   const path = behindLine([{ x: 50, y: 110 }, { x: 80, y: 90 }], { los: 100, air: 10, run: 30, left: 0, right: 300, bottom: 160 });
@@ -500,7 +502,7 @@ test("the menus' diagrams draw screens behind the line", () => {
   let n = 0;
   for (const pool of ["daily", "book"]) for (const book of PLAYBOOK_ORDER) {
     bookPlays(book, pool).forEach((p, i) => {
-      const screen = CONCEPTS[p.concept].family === "screen";
+      const screen = CONCEPTS[p.concept].family === "screen" || p.concept === "shovel";
       if (!screen) {
         if (i < 3) assert.deepEqual(bookDiagram(book, i, pool, true), bookDiagram(book, i, pool, false));
         return;
@@ -538,5 +540,5 @@ test("practice says how to try the rule before its first snaps", () => {
     assert.equal(practiceHint({ ...s, concept: "stick" }, { ...game, practiceSnaps: 1 }), null);
     assert.equal(practiceHint({ ...s, phase: "live" }, { ...game, practiceSnaps: 1 }), null);
   }
-  assert.deepEqual([...seen].sort(), Object.keys(PRACTICE_HINTS).sort());
+  assert.deepEqual([...seen].sort(), Object.keys(PRACTICE_HINTS).filter((k) => CONCEPTS[k].family === "screen").sort());
 });

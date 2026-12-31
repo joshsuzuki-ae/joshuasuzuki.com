@@ -357,7 +357,7 @@ export function rushStep(state, r, dt) {
     // it) is waiting for him and gets a hand on him as he comes across. A
     // looper the line didn't pass is free: the twist won.
     // (On a screen the line is letting them through anyway.)
-    const reach = state.stunt && !state.screen && (rs.crash || (rs.loop && state.stunt.passed)) ? STUNT_REACH : 1.15;
+    const reach = state.stunt && !(state.screen && !state.screen.option) && (rs.crash || (rs.loop && state.stunt.passed)) ? STUNT_REACH : 1.15;
     if (hypot(b.x - r.x, b.y - r.y) < reach) {
       rs.phase = "engaged";
       rs.engagedT = 0;

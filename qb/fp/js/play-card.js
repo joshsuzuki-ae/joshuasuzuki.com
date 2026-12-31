@@ -11,7 +11,7 @@ import { snapPlayName } from "../../js/app/snap-flow.js";
 import { readColor } from "../../js/render/read-colors.js";
 import { h, kbd } from "../../js/ui/dom.js";
 import { svg as svgEl, icon } from "./hud/kit.js";
-import { LEGAL, legalScreen, ruledPlay, behindLine } from "./hud/screen-path.js";
+import { LEGAL, legalScreen, ruledPlay, ruledOption, behindLine } from "./hud/screen-path.js";
 import { headSpec, planHead, tagWord, textWidth } from "./hud/card-head.js";
 
 const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
@@ -130,6 +130,7 @@ export function playDiagram(state, scenario = null) {
   const m = state.motion && !state.motion.done && !state.motion.settle ? state.motion : null;
   const skills = [];
   const ruled = ruledPlay(state);
+  const option = ruledOption(state);
   const outlet = state.offense.find((p) => {
     const def = ROUTES[p.routeKey || "checkdown"] || ROUTES.go;
     return (p.pos === "RB" || p.pos === "FB") && !def.block;
@@ -148,7 +149,9 @@ export function playDiagram(state, scenario = null) {
     }
     const jetOnFly = lead.length > 0 && type === "jet" && key !== "block" && key !== "flat";
     const def = ROUTES[key] || ROUTES.go;
-    const legal = !p.routeMod && legalScreen(ruled, "screen", key);
+    const legal = legalScreen(ruled, "screen", key) || (!!option && option.men.includes(p.id));
+    // A spare bubble man on an RPO takes a step out and goes up to block.
+    const spare = !!option && !!(d && d.rpo) && option.spare.includes(p.id) && key === "bubble";
     const rp = legal ? buildRoutePath(key, side, startX, state.los, LEGAL) : buildRoutePath(key, side, startX, state.los);
     let kind = "route";
     let pts = [];
@@ -166,6 +169,9 @@ export function playDiagram(state, scenario = null) {
         { x: startX, y: startY },
         { x: startX + (state.ballX - startX) * 0.15, y: Math.min(state.los - 0.5, startY + 2.1) },
       ];
+    } else if (spare) {
+      kind = "stalk";
+      pts = [{ x: startX, y: startY }, { x: startX + side * 1.6, y: state.los - 1.4 }, { x: startX + side * 2.4, y: state.los + 3.5 }];
     } else if (rp.stalk) {
       kind = "stalk";
       pts = clipRoute([{ x: startX, y: startY }, ...rp.pts], maxY);
@@ -182,6 +188,7 @@ export function playDiagram(state, scenario = null) {
     const color = readNum ? readColor(readNum) : badge ? CHECK_COLOR : open ? OTHER_COLOR : BLOCK_COLOR;
     const skill = { id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind, readNum, badge, color };
     if (legal) skill.legal = key;
+    if (spare) skill.spare = true;
     skills.push(skill);
   }
   skills.sort((a, b) => a.x - b.x);
@@ -490,6 +497,10 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
       } else if (sk.legal) {
         const boxes = mini ? [] : [lineBox, qb, ...nodes.filter((q) => q !== n)];
         pts = behindLine([{ x: o.x, y: o.y }, ...pts.slice(1)], { los: losY, air: mini ? 3 : M.badge + 3, run: mini ? 10 : n.hw + 24 * u, dip: sk.legal === "bubble" ? (mini ? 2 : 9 * u) : 0, left: edge + 6, right: W - edge - 6, bottom: H - edge - (mini ? 2 : M.badge), boxes, room: mini || !sk.badge ? 0 : M.badge + 6 * u, keep: M.badge + gap, own: n.hw });
+      } else if (sk.spare) {
+        const way = Math.sign(pts[2].x - pts[0].x) || 1;
+        const out = clamp(o.x + way * (mini ? 4 : n.hw * 0.8), edge + 3, W - edge - 3);
+        pts = [{ x: o.x, y: o.y }, { x: out, y: o.y }, { x: out, y: Math.min(pts[2].y, losY - (mini ? 4 : 14 * u)) }];
       } else {
         pts = follow(pts, ox, oy, reach).map((p) => ({ x: clamp(p.x, edge + 3, W - edge - 3), y: clamp(p.y, edge + 3, H - edge - 3) }));
         pts = tidy(pts, 1.5);
