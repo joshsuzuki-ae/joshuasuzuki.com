@@ -133,6 +133,18 @@ test("one template at most holds in each group, and each is used", () => {
   used.add(M.lineOf("why", bare).id);
   own(M.lineOf("why", bare).text);
   used.add(M.lineOf("coach", { ...bare, shovel: true }).id);
+  // (The same on a screen inside another play.)
+  for (const { s, entry, mode, over } of MADE) {
+    const f = { ...M.screenFacts(s, entry, { mode, over }), option: true };
+    for (const group of ["gist", "late", "tape"]) {
+      const hits = M.SCREEN_LINES[group].filter((t) => t.when(f));
+      assert.ok(hits.length <= 1, group);
+      for (const t of hits) {
+        used.add(t.id);
+        own(t.say(f), t.id);
+      }
+    }
+  }
   for (const list of Object.values(M.SCREEN_LINES)) for (const t of list) assert.ok(used.has(t.id), `${t.id} never used`);
 });
 

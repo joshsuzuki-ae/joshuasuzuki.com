@@ -1208,15 +1208,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   }
 
   // Receivers who turned to block for a screen once it was thrown
-  // (screenBlock.from) run their routes on the tape until then.
+  // (screenBlock.from) run their routes on the tape until then, and those
+  // who waited for the catch (screenBlock.after) until that.
   const joined = new WeakMap();
   function showJoined(s, f) {
     if (!s.screen || !s.screen.joins) return;
-    const before = TAPE_PHASES[f[f.length - 1]] === "live";
+    const phase = TAPE_PHASES[f[f.length - 1]];
     for (const id of s.screen.stalk) {
       const p = s.byId[id];
       if (!joined.has(p)) joined.set(p, p.screenBlock);
-      p.screenBlock = before ? undefined : joined.get(p);
+      const sb = joined.get(p);
+      p.screenBlock = phase === "live" || (phase === "air" && sb && sb.after) ? undefined : sb;
     }
   }
 

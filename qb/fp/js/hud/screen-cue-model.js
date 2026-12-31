@@ -50,6 +50,7 @@ export function screenCueOf(s, read) {
 // Keeps a risk cue steady: it outlasts a brief gap in the risk and never
 // steps back from likely to risk while it is up.
 export const CUE_HOLD = 0.4; // seconds of play
+export const OPTION_CUE_HOLD = 0.15; // on an option, whose planned blocks hold steady themselves
 export function createCueHold() {
   let of = null;
   let held = null;
@@ -66,7 +67,7 @@ export function createCueHold() {
       at = s.t;
       return held;
     }
-    if (held && held.id !== "flag" && open && s.t - at < CUE_HOLD) return held;
+    if (held && held.id !== "flag" && open && s.t - at < (s.screen && s.screen.men ? OPTION_CUE_HOLD : CUE_HOLD)) return held;
     held = null;
     return null;
   };

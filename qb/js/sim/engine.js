@@ -17,7 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { SCREEN, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
+import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -320,7 +320,9 @@ function rebuildCall(state) {
     for (const p of state.offense) if (p.role && p.routeKey === "block") routes[p.role] = "block";
   }
   const hasShift = !!(mm && state.motionType === "shift");
-  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  // (The RPO's name doesn't say who has the bubble.)
+  const option = screenRulesOn(state) && state.concept === "rpo" ? optionMen(Object.entries(routes || conceptRoutes(state.concept, state.formation)).map(([id, key]) => ({ id, key })), CONCEPTS.rpo.reads) : null;
+  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall, ...(option && option.men.length ? { option } : null) });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -3718,6 +3720,7 @@ function throwTo(state, cmd) {
       aim.y += cmd.offset.y;
     }
     if (maxY != null) aim.y = Math.min(aim.y, maxY);
+    else if (cmd.late && !cmd.offset) aim.y = lateAim(state, aim.y, cmd.late.at.y);
   } else {
     aim = { x: cmd.x, y: cmd.y };
     let best = 3.5;
@@ -3772,7 +3775,7 @@ function throwTo(state, cmd) {
   if (run) state.throwInfo.run = run.info || {};
   launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   state.phase = "air";
-  if (state.screen && state.screen.option) joinOptionScreen(state, targetId);
+  if (state.screen && state.screen.option) joinOptionScreen(state, targetId, cmd.late);
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;
 }
@@ -4273,6 +4276,8 @@ export function step(state, dt = DT) {
   if (state.phase === "yac") yacStep(state, dt);
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
+  // (Kept up each step, so the cue and a press read the same plan.)
+  if (state.screen && state.screen.men && state.phase === "live" && !state.throwQueue && !state.qbRunner && state.ball.state === "held" && t > state.screen.rules.turnAt) state.screen.plan = latePlan(state, state.screen.rules.id);
   if (state.phase === "live" && t > 9) {
     if (state.steered && state.qbRunner) endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "The whistle ended the run." });
     else endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
@@ -4692,6 +4697,7 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
+  if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
   return true;
 }
@@ -4865,6 +4871,7 @@ function keepInside(state, r, dt) {
 function receiverStep(state, r, dt) {
   contactStep(state, r);
   if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
+  if (state.throwQueue && state.throwQueue.late && inLate(state, r.id)) return;
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
@@ -5144,22 +5151,79 @@ function aimOptionScreen(state, id) {
   return true;
 }
 
-function joinOptionScreen(state, targetId) {
+// Seconds before a throw to `r` pressed now leaves his hand.
+function releaseLag(state, r) {
+  if (!state.auto || !state.qbEyes || !Number.isFinite(state.qbEyes.angle)) return 0;
+  const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(r.y - state.qb.y, r.x - state.qb.x)));
+  return clamp((off - 0.25) / state.knobs.eyeSpeed, 0, 0.6) + DT;
+}
+
+// Who blocks whom if a late throw to `id` is pressed now: { id, t, at, due, blocks }.
+function latePlan(state, id, lag = releaseLag(state, state.byId[id])) {
+  const sc = state.screen;
+  const r = state.byId[id];
+  const type = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
+  let at = leadPoint(state, r, type);
+  if (lag > 0) {
+    const ahead = predictRoute(r, lag, state);
+    const was = predictRoute(r, 0.5, state, { thrown: true });
+    const then = predictRoute({ ...r, x: ahead.x, y: ahead.y }, 0.5, state, { thrown: true });
+    at = { x: at.x + then.x - was.x, y: at.y + then.y - was.y };
+  }
+  const d = hypot(at.x - state.qb.x, at.y - state.qb.y);
+  const T = lag + Math.max(0.18, d / throwSpeed(type, d, armFor(state, r, at, type)));
+  const blocks = lateBlocks(state, sc.men[id], at, T, sc.plan && sc.plan.id === id ? sc.plan.blocks : []);
+  return { id, t: state.t, at, due: state.t + T, blocks };
+}
+
+const latePlanFor = (state, id) => (state.screen.plan && state.screen.plan.id === id && state.screen.plan.t === state.t ? state.screen.plan : latePlan(state, id));
+
+// `after`: he turns to block only once the ball is caught.
+function joinAs(state, id, after = false) {
+  const p = state.byId[id];
+  if (p.status === "blocking" || p.screenBlock || id === state.carrier) return;
+  // (`from`: when he turned to block, for pictures of the play.)
+  p.screenBlock = { engaged: null, released: true, from: state.t, ...(after ? { after: true } : null) };
+  p.faceTarget = null;
+  p.status = "route";
+  state.screen.stalk.push(id);
+}
+
+function joinOptionScreen(state, targetId, late) {
   if (!aimOptionScreen(state, targetId)) return;
   const sc = state.screen;
-  for (const id of sc.joins) {
-    const p = state.byId[id];
-    if (p.status === "blocking") continue;
-    // (`from`: when he turned to block, for pictures of the play.)
-    p.screenBlock = { engaged: null, released: true, from: state.t };
-    p.faceTarget = null;
-    p.status = "route";
-    sc.stalk.push(id);
+  sc.plan = null;
+  if (sc.rules.safe) {
+    for (const id of sc.joins) joinAs(state, id);
+    return;
   }
+  sc.late = late || latePlan(state, targetId, 0);
+  for (const c of sc.late.blocks) joinAs(state, c.by);
+}
+
+// The late throw is caught: each block made in the air holds or doesn't,
+// and the rest turn to block.
+function endLate(state, caught) {
+  const sc = state.screen;
+  sc.late = null;
+  for (const id of sc.stalk) {
+    const b = state.byId[id];
+    const d = b.screenBlock.engaged && state.byId[b.screenBlock.engaged];
+    b.faceTarget = null;
+    if (!d) continue;
+    b.screenBlock.engaged = null;
+    d.blockedUntil = 0;
+    if (caught && !screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
+  }
+  if (caught) for (const id of sc.joins) joinAs(state, id, true);
 }
 
 function screenStep(state, carrier, dt) {
   const sc = state.screen;
+  if (sc.men && !carrier) {
+    const late = lateNow(state);
+    if (late) return lateStep(state, late, dt, SCREEN_CONTACT);
+  }
   const focus = carrier || state.byId[sc.targetId];
   const thrown = state.ball.state !== "held";
   const blockers = [...sc.ol, ...sc.stalk].map((id) => state.byId[id]).filter((b) => b && b.id !== focus.id);
@@ -5333,6 +5397,7 @@ function defenderStep(state, d, dt) {
     brake(d, dt);
     return;
   }
+  if (state.screen && state.screen.men && inLate(state, d.id)) return;
   if (d.ai.rushConvert && !d.rush) {
     // His man stayed in to block, so he comes. A spare blocker picks him up
     // if there is one; otherwise he's a late rusher nobody has.
@@ -5570,6 +5635,11 @@ export function screenCue(state) {
   const R = state.screen && state.screen.rules;
   if (!R || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner) return null;
   if (screenSafe(state, R.id, state.t)) return { id: R.id, risk: 0, zone: "legal" };
+  if (state.screen.men) {
+    const q = state.throwQueue;
+    const plan = q && q.late && q.late.id === R.id ? q.late : latePlanFor(state, R.id);
+    return { id: R.id, ...lateRisk(state, plan.at, plan.blocks) };
+  }
   return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], autoThrowType(state, state.byId[R.id]))) };
 }
 
@@ -5648,6 +5718,7 @@ function startYac(state, carrier, res) {
   if (res.kind === "complete" && activePlay && activePlay.family === "screen") state.runBlocking = true;
   state.ball.state = "carried";
   state.yacStart = state.t;
+  if (state.screen && state.screen.late) endLate(state, res.kind === "complete");
   for (const d of state.defense) d.faceTarget = null;
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }

@@ -1290,7 +1290,7 @@ export function fitPlayName(name, { formation = null, motion = null, shift = fal
 // field to the call: where the back lines up, condensed splits, the
 // protection's count and type, a tag for each route the concept's name
 // doesn't cover, and the hot receiver.
-export function buildCall({ formation, dir, concept, kill, slide, motion, shift = false, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, shift = false, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null, option = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -1350,7 +1350,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
     tokens.push({ kind: "concept", text: `${checkPrefix}${dg}`, gloss: `${order.map((l) => `${labelOf(roleFor[l]) || l}: ${DIGITS[routes[roleFor[l]]] ?? "–"} (${routes[roleFor[l]] || "none"})`).join(", ")}. Route tree: 0 hitch, 1 flat, 2 slant, 3 comeback, 4 curl, 5 out, 6 dig, 7 corner, 8 post, 9 go. This is ${c.name}.` });
     for (const role of ["f3", "b2", "rb"]) {
       const rk = routes[role];
-      if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh" || rk === "stalk") continue;
+      if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh" || rk === "stalk" || (option && option.spare.includes(role))) continue;
       tokens.push({ kind: "tag", text: `${labelOf(role)}-${ROUTE_TAG[rk] || rk}`, gloss: `A tag: ${labelOf(role)} runs ${ROUTE_TAG[rk] || rk}.` });
     }
   } else {
@@ -1364,7 +1364,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
     tokens.push({ kind: "concept", text: `${checkPrefix}${cname}`, gloss: `${cname}: ${c.keyNote}` });
   }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
-  if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed), own: conceptRoutes(concept, formation) });
+  if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed), own: conceptRoutes(concept, formation), option });
   if (killTok) tokens.push(killTok);
   if (countTok) tokens.push(countTok);
   return tokens;
@@ -1440,7 +1440,9 @@ const FULL_TAG = { fade: "Fade", quickOut: "Quick Out", comeback: "Comeback", ba
 // protection covers him) and receivers blocking for a screen.
 const SILENT_ROUTES = new Set(["block", "mesh", "checkdown", "stalk"]);
 
-function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed, own }) {
+// (`option`: { men, spare } by role under setup.screenRules, where the call
+// names the bubble man and leaves out a spare one who blocks for him.)
+function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed, own, option }) {
   const at = (kinds) => tokens.reduce((last, t, i) => (kinds.includes(t.kind) ? i : last), -1);
   const insert = (i, ...toks) => tokens.splice(i + 1, 0, ...toks);
   const skill = (role) => f.skill.find((sk) => sk.role === role);
@@ -1474,11 +1476,12 @@ function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed, own }
   // A tag for every route the concept's name doesn't cover. The name is the
   // combination the first two reads run; everyone else who's out is tagged.
   const core = new Set(c.reads.filter((role) => routes[role] && !SILENT_ROUTES.has(routes[role])).slice(0, 2));
+  if (option) for (const role of option.men) core.delete(role);
   const tags = [];
   for (const role of [...c.reads, ...ROLE_ORDER.filter((r) => !c.reads.includes(r))]) {
     const rk = routes[role];
     const sk = skill(role);
-    if (!sk || !rk || core.has(role) || SILENT_ROUTES.has(rk)) continue;
+    if (!sk || !rk || core.has(role) || SILENT_ROUTES.has(rk) || (option && option.spare.includes(role))) continue;
     const n = c.reads.filter((x) => routes[x] && !SILENT_ROUTES.has(routes[x])).indexOf(role);
     const name = FULL_TAG[rk] || ROUTE_TAG[rk] || rk;
     tags.push({ kind: "tag", text: `${sk.label} ${name}`, gloss: `${sk.label} runs the ${name.toLowerCase()}${n >= 0 ? `: read ${n + 1}` : ": not in the progression, but he moves a defender"}.` });

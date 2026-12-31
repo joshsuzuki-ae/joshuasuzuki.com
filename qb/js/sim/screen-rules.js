@@ -64,6 +64,24 @@ export const SCREEN = {
   joinTake: 6,
   spareRoom: 0.25,
   optionRally: 0.25,
+  // A late throw on an option: who blocks whom before it arrives is settled
+  // when it is pressed (`lateBlocks`). `near`: yards from the catch; `deep`:
+  // the deepest the contact may be; `reach`: yards between the two. The
+  // play's own blockers and spare screen men range farther. `margin`:
+  // seconds before the ball arrives that they should meet.
+  late: { near: 10, deep: 11, reach: 4.5, margin: 0.1 },
+  lateOwn: { near: 14, deep: 12, reach: 5, margin: 0.1 },
+  lateStalk: { near: 16, deep: 12, reach: 5, margin: 0.04 },
+  lateMin: 1.4, // the shallowest contact planned
+  lateMax: 3, // the most blocks planned
+  lateSlack: 1.5, // yards a planned pair may drift past those limits and stay
+  lateDwell: 0.35, // seconds a new pair is given twice that
+  lateEffort: 1.25, // their effort closing, over their usual
+  latePush: 1.6, // and when they are behind
+  lateGive: 0.45, // the defender's share of the closing when the blocker is in his way
+  lateGiveBack: 0.25, // and when he isn't
+  lateCarry: 0.5, // share of their common pace kept
+  lateGrace: 0.6, // yards short of contact still taken as the ball arrives
   // The rule.
   legalContact: 1, // contact this far beyond the line or less is legal
   clearContact: 2.5, // from here the contact is plainly a foul
@@ -122,6 +140,16 @@ export const screenRulesFor = (state, id) => {
   return (state.screen.men && state.screen.men[id]) || null;
 };
 const rulesFor = (state, r) => screenRulesFor(state, r.id);
+
+// Whether `p` is a spare screen man on an option, whose job is to block.
+// Reads the same before the snap and after it.
+export function spareScreenMan(state, p, play) {
+  if (!screenRulesOn(state) || !p) return false;
+  if (state.screen) return !!(state.screen.men && state.screen.men[p.id] && state.screen.men[p.id].spare);
+  if (state.phase !== "presnap" || !isOptionRoute(p.routeKey, true)) return false;
+  const o = screenOption(state, play);
+  return !!o && o.spare.includes(p.id);
+}
 
 const drilling = (state) => !!state.scramble && state.t - state.scramble.t0 > 0.3;
 
@@ -328,6 +356,18 @@ export function screenContact(state) {
     const b = state.byId[id];
     const sb = b && b.screenBlock;
     if (!sb) continue;
+    if (sc.late) {
+      // A planned block counts once, where the two met.
+      const o = sb.engaged && state.byId[sb.engaged];
+      if (o && !R.trail[id]) {
+        const x = (b.x + o.x) / 2;
+        const y = (b.y + o.y) / 2;
+        const c = { by: id, on: o.id, x, y, depth: y - state.los, t: state.t, last: state.t };
+        R.trail[id] = [c];
+        R.contacts[id] = c;
+      }
+      continue;
+    }
     let d = sb.engaged ? state.byId[sb.engaged] : null;
     if (d && (!(d.blockedUntil > state.t) || hypot(d.x - b.x, d.y - b.y) > SCREEN.touch + 0.7)) d = null;
     if (!d) {
@@ -374,12 +414,15 @@ export const foulZone = (risk) => (risk <= 0 ? "legal" : risk >= 1 ? "clear" : "
 function worstBlock(state, at, since, coming = []) {
   const R = rulesOf(state);
   const pass = at.y - state.los;
+  // Of two blocks alike, the deeper; on an option, the one nearer the catch.
+  const nearer = !!state.screen.option;
+  const before = (c, was) => (nearer ? hypot(c.x - at.x, c.y - at.y) < hypot(was.x - at.x, was.y - at.y) : c.depth > was.depth);
   let block = null;
   let risk = 0;
   const weigh = (c) => {
     if (c.t < since || hypot(c.x - at.x, c.y - at.y) > SCREEN.near) return;
     const k = foulRisk(pass, c.depth);
-    if (!block || k > risk || (k === risk && c.depth > block.depth)) {
+    if (!block || k > risk || (k === risk && before(c, block))) {
       block = c;
       risk = k;
     }
@@ -393,11 +436,9 @@ function worstBlock(state, at, since, coming = []) {
 // a defender.
 function comingBlocks(state) {
   const out = [];
-  const sc = state.screen;
-  // (On an option, the receivers who will turn to block once it's thrown.)
-  for (const id of sc.joins || sc.stalk) {
+  for (const id of state.screen.stalk) {
     const b = state.byId[id];
-    if (!b || (!b.screenBlock && !(sc.joins && b.status !== "blocking"))) continue;
+    if (!b || !b.screenBlock) continue;
     for (const o of state.defense) {
       if (o.down > 0 || o.pos === "DL" || o.pos === "EDGE" || (o.rush && o.rush.phase !== "dropped")) continue;
       if (hypot(o.x - b.x, o.y - b.y) > SCREEN.coming) continue;
@@ -417,6 +458,157 @@ export function screenRiskNow(state, at) {
   return { risk, zone: foulZone(risk) };
 }
 
+// ---------------------------------------------------------------- late blocks on an option
+
+// Nobody blocks for an option's screen man before the throw, so who will
+// block whom while a late one is in the air is settled beforehand. The live
+// cue reads that plan, the press fixes it, and the pairs carry it out from
+// the press on. Everyone else runs his route until the catch.
+
+const takeable = (state, o) => !(o.down > 0) && o.pos !== "DL" && o.pos !== "EDGE" && (!o.rush || o.rush.phase === "dropped") && !(o.ai && o.ai.rushConvert && !o.rush) && !(o.blockedUntil > state.t);
+const ownBlocker = (state, b) => !!b.route.stalk || !!(state.screen.men[b.id] && state.screen.men[b.id].spare);
+const body = (p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, attrs: p.attrs });
+
+function drive(p, wx, wy, dt, effort) {
+  let dvx = wx - p.vx;
+  let dvy = wy - p.vy;
+  const dv = hypot(dvx, dvy);
+  if (dv < 1e-9) return;
+  const sp = hypot(p.vx, p.vy);
+  const want = hypot(wx, wy);
+  const up = sp < 0.5 || (want > sp && (p.vx * wx + p.vy * wy) / (sp * want) > 0.85);
+  const max = (up ? p.attrs.accel : p.attrs.decel) * effort * dt;
+  if (dv > max) {
+    dvx *= max / dv;
+    dvy *= max / dv;
+  }
+  p.vx += dvx;
+  p.vy += dvy;
+}
+
+// One step of blocker `b` and defender `o` coming together, to meet in
+// `left` seconds. `give`: the defender's share of the closing.
+function closePair(b, o, give, left, dt, effort) {
+  const gap = hypot(o.x - b.x, o.y - b.y) || 1e-6;
+  const ux = (o.x - b.x) / gap;
+  const uy = (o.y - b.y) / gap;
+  const rate = Math.max(0, gap - (SCREEN.touch - 0.4)) / Math.max(left, 0.08);
+  // What pace they share across the line between them carries on a while.
+  const mx = (b.vx + o.vx) / 2;
+  const my = (b.vy + o.vy) / 2;
+  const along = mx * ux + my * uy;
+  const cx = (mx - along * ux) * SCREEN.lateCarry;
+  const cy = (my - along * uy) * SCREEN.lateCarry;
+  const vb = Math.min(b.attrs.speed, Math.max(2, rate * (1 - give)));
+  const vo = Math.min(o.attrs.speed, rate * give);
+  drive(b, cx + ux * vb, cy + uy * vb, dt, effort);
+  drive(o, cx - ux * vo, cy - uy * vo, dt, effort);
+}
+
+// Where and when the pair would meet within `T` seconds.
+function meeting(b, o, give, T) {
+  const p = body(b);
+  const q = body(o);
+  for (let t = 0; t <= T + 1e-9; t += STEP) {
+    if (hypot(q.x - p.x, q.y - p.y) < SCREEN.touch) return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, t };
+    closePair(p, q, give, T - t, STEP, SCREEN.lateEffort);
+    p.x += p.vx * STEP;
+    p.y += p.vy * STEP;
+    q.x += q.vx * STEP;
+    q.y += q.vy * STEP;
+  }
+  return null;
+}
+
+// The blocks a late throw to R's man, arriving at `at` in `T` seconds, will
+// bring: [{ by, on, give, margin, x, y, depth, t, last, since }]. `was`: the blocks
+// planned a moment ago, whose pairs are kept while they still can meet.
+export function lateBlocks(state, R, at, T, was = []) {
+  const pairs = [];
+  for (const id of R.joins) {
+    const b = state.byId[id];
+    if (!b || b.status === "blocking" || b.down > 0 || b.screenBlock) continue;
+    const own = ownBlocker(state, b);
+    const lim = b.route.stalk ? SCREEN.lateStalk : own ? SCREEN.lateOwn : SCREEN.late;
+    const time = T - lim.margin;
+    for (const o of state.defense) {
+      if (!takeable(state, o)) continue;
+      const gap = hypot(o.x - b.x, o.y - b.y);
+      if (gap > lim.reach + 2 * SCREEN.lateSlack) continue;
+      const kept = was.find((c) => c.by === id && c.on === o.id);
+      const slack = kept ? SCREEN.lateSlack * (state.t - kept.since < SCREEN.lateDwell ? 2 : 1) : 0;
+      if (gap > lim.reach + slack) continue;
+      const toBall = hypot(at.x - o.x, at.y - o.y) || 1;
+      // A defender driving on the ball runs into a blocker in his way.
+      const way = gap > 0.1 ? ((b.x - o.x) * (at.x - o.x) + (b.y - o.y) * (at.y - o.y)) / (gap * toBall) : 0;
+      const give = kept ? kept.give : lerp(SCREEN.lateGiveBack, SCREEN.lateGive, clamp(way, 0, 1));
+      const m = meeting(b, o, give, time + (kept ? lim.margin * 0.6 : 0));
+      if (!m) continue;
+      const depth = m.y - state.los;
+      const far = hypot(m.x - at.x, m.y - at.y);
+      if (depth < SCREEN.lateMin - (kept ? 0.25 : 0) || depth > lim.deep + slack / 2 || far > Math.min(lim.near + slack, SCREEN.near - 1)) continue;
+      if (m.x < 0.5 || m.x > FIELD_WIDTH - 0.5 || m.y > END_LINE_OPP - 0.5) continue;
+      pairs.push({ by: id, on: o.id, give, margin: lim.margin, x: m.x, y: m.y, depth, t: state.t, last: state.t, since: kept ? kept.since : state.t, cost: gap + far * 0.3 + m.t * 2 - (own ? 1 : 0) - (kept ? 4 : 0) });
+    }
+  }
+  pairs.sort((p, q) => p.cost - q.cost);
+  const out = [];
+  for (const { cost, ...p } of pairs) if (out.length < SCREEN.lateMax && !out.some((c) => c.by === p.by || c.on === p.on)) out.push(p);
+  return out;
+}
+
+// What a throw arriving at `at` risks under the planned `blocks`.
+export function lateRisk(state, at, blocks) {
+  const { risk } = worstBlock(state, at, -Infinity, blocks);
+  return { risk, zone: foulZone(risk) };
+}
+
+// A late throw pressed with a plan comes down on the side of the line the
+// plan had it.
+export const lateAim = (state, y, planned) => (planned > state.los ? Math.max(y, state.los + 0.05) : Math.min(y, state.los - 0.05));
+
+// The plan being carried out: fixed at the press, then in the air.
+export function lateNow(state) {
+  const sc = state.screen;
+  if (!sc || !sc.men) return null;
+  if (state.phase === "air") return sc.late || null;
+  return (state.phase === "live" && state.throwQueue && state.throwQueue.late) || null;
+}
+export const inLate = (state, id) => {
+  const plan = lateNow(state);
+  return !!plan && plan.blocks.some((c) => c.by === id || c.on === id);
+};
+
+// One step of the planned pairs. `gapAt`: how far apart a pair holds.
+export function lateStep(state, plan, dt, gapAt) {
+  const air = state.phase === "air";
+  const ball = state.ball;
+  const left = (air ? ball.releaseT + ball.T : plan.due) - state.t;
+  for (const c of plan.blocks) {
+    const b = state.byId[c.by];
+    const d = state.byId[c.on];
+    const gap = hypot(d.x - b.x, d.y - b.y) || 1e-6;
+    const sb = b.screenBlock;
+    if (air && !sb.engaged && gap < SCREEN.touch + (left < dt * 1.5 ? SCREEN.lateGrace : 0)) {
+      sb.engaged = d.id;
+      d.blockedUntil = state.t + ball.T + 1;
+    }
+    if (sb && sb.engaged) {
+      steer(b, d.x + ((b.x - d.x) / gap) * gapAt, d.y + ((b.y - d.y) / gap) * gapAt, dt, { arrive: true });
+      continue;
+    }
+    if (gap < SCREEN.touch) {
+      brake(b, dt);
+      brake(d, dt);
+      continue;
+    }
+    const time = left - c.margin;
+    closePair(b, d, c.give, time, dt, time < 0.15 ? SCREEN.latePush : SCREEN.lateEffort);
+    if (air && speedOf(b) < 5) b.faceTarget = { x: d.x, y: d.y };
+    if (air) d.faceTarget = { x: b.x, y: b.y };
+  }
+}
+
 // Yards the foul costs from `los`: ten, or half the distance inside its own 20.
 export function foulYards(los) {
   const at = Math.round(los);
@@ -431,7 +623,10 @@ export function judgeScreen(state, caught, catcherId) {
   if (!R || !ti || ti.throwaway || ti.targetId !== R.id) return null;
   if (ti.screen) return ti.screen;
   const at = state.ball.target;
-  const { block, risk } = R.safe ? { block: null, risk: 0 } : worstBlock(state, at, ti.t - SCREEN.recent);
+  // (A pass stopped in the air is judged on the blocks it was bringing.)
+  const late = state.screen.late;
+  const coming = late && !caught && state.t - state.ball.releaseT < state.ball.T - 1e-6 ? late.blocks.filter((c) => !R.trail[c.by]) : [];
+  const { block, risk } = R.safe ? { block: null, risk: 0 } : worstBlock(state, at, ti.t - SCREEN.recent, coming);
   // Dice of its own, tied to the throw as the throw's dice are.
   const which = state.setup.throwSeed !== undefined ? state.setup.throwSeed : `${ti.targetId || "away"}:${Math.round(ti.t * 60)}`;
   R.flag = !!caught && risk > 0 && createRng(`${state.setup.seed ?? 1}:flag:${which}`).next() < risk;
@@ -458,6 +653,8 @@ export function judgeScreen(state, caught, catcherId) {
     // (Where a throwaway was no way out: 4th down, the last play, protecting a lead.)
     ...(risk > 0 && (state.down >= 4 || noThrowaway(state)) ? { noAway: true } : null),
     ...(R.kind === "shovel" ? { shovel: true } : null),
+    // (Nobody was blocking for him when it was thrown.)
+    ...(state.screen.option ? { option: true } : null),
   };
   R.call = ti.screen;
   return ti.screen;
@@ -533,16 +730,27 @@ export const SCREEN_WORDS = {
   rule: "When a pass crosses the line, blocking more than a yard downfield before the catch is a foul.",
 };
 
+// The same sentences on an option, where nobody blocks before the throw.
+export const OPTION_WORDS = {
+  caught: (who, far, blocker, deep) => `${who} caught it ${far} past the line, and ${blocker} blocked ${deep} downfield before the catch.`,
+  thrown: (who, far, blocker, deep) => `The throw to ${who} was headed ${far} past the line, and ${blocker} went to block ${deep} downfield.`,
+  coachAway: "Throw the screen on time so he catches it behind the line. Once he turns upfield, throw it away.",
+  coachRun: "Throw the screen on time so he catches it behind the line. Once he turns upfield, throw it away or run.",
+};
+
 // The same sentences where they name the throw, for the shovel option.
 export const SHOVEL_WORDS = {
   whyClear: "Threw the shovel past the line with a receiver blocking downfield.",
   whyGrey: "Risked a flag: threw the shovel past the line with a receiver blocking.",
   release: "Threw the shovel past the line.",
-  coachAway: "Flip the shovel on time so he catches it behind the line. Once he turns upfield with blockers out, throw it away.",
-  coachRun: "Flip the shovel on time so he catches it behind the line. Once he turns upfield with blockers out, throw it away or run.",
+  coachAway: "Flip the shovel on time so he catches it behind the line. Once he turns upfield, throw it away.",
+  coachRun: "Flip the shovel on time so he catches it behind the line. Once he turns upfield, throw it away or run.",
   coachOnly: "Flip the shovel on time so he catches it behind the line.",
 };
-export const screenWordsFor = (call) => (call && call.shovel ? { ...SCREEN_WORDS, ...SHOVEL_WORDS } : SCREEN_WORDS);
+const OPTION_SAID = { ...SCREEN_WORDS, ...OPTION_WORDS };
+const SHOVEL_SAID = { ...SCREEN_WORDS, ...SHOVEL_WORDS };
+const SHOVEL_OPTION_SAID = { ...OPTION_SAID, ...SHOVEL_WORDS };
+export const screenWordsFor = (call) => (call && call.option ? (call.shovel ? SHOVEL_OPTION_SAID : OPTION_SAID) : call && call.shovel ? SHOVEL_SAID : SCREEN_WORDS);
 
 // The grade's reason and cap for a judged throw, or null.
 export function screenCap(call) {

@@ -119,8 +119,15 @@ export default function create() {
       o.on = false;
       return;
     }
+    // A receiver who turns to block in mid-stride (screenBlock.from) eases
+    // into this carriage, as he does when this layer has had him before.
+    const sb = m.it.p.screenBlock;
+    if (!cut && !(o && o.on) && sb && sb.from !== undefined && m.anim.started) {
+      o ||= of(m);
+      if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }
+    }
     o ||= of(m);
-    if (cut) o.fresh = true;
+    if (cut) { o.fresh = true; o.joins = false; }
     o.on = !(role === BLOCK && turned);
     o.role = role;
     // A rusher gathering himself keeps locomotion's legs, so that slowing
@@ -151,7 +158,7 @@ export default function create() {
     if (!o) return;
     const T = o.T, I = m.intent, a = m.anim;
     // Locomotion starting over, as out of a block, starts in this carriage.
-    if (!a.started) o.fresh = true;
+    if (!a.started) { o.fresh = true; o.joins = false; }
     const fresh = o.fresh;
     // Whoever else has claimed him this frame has him.
     let want = o.on && (!m.layer || m.layer === "stance" || m.layer === "loco") ? share(m, F) : 0;
@@ -168,6 +175,7 @@ export default function create() {
       T.on = true; T.watch = inp.face;
       // Pressed close to someone, the stride is the plain one.
       T.effort = o.on ? ease(want) * (fresh ? 1 : 1 - clamp(o.room.x, 0, 1)) : 0;
+      if (o.joins) { if (o.w >= want) o.joins = false; else T.effort *= ease(o.w); }
       T.arms = free ? 1 - 0.7 * clamp(o.guard.x, 0, 1) : 0;
       T.threat = o.role === RUSH ? 0.8 : 0.5 * clamp(o.punch.x, 0, 1);
       inp.steer = T;

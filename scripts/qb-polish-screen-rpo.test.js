@@ -14,7 +14,7 @@ import { buildScenario, recordSnap, startSnap } from "../qb/js/sim/game.js";
 import { gradeSnap, TIER_LABEL } from "../qb/js/sim/grading.js";
 import { keepsWorth } from "../qb/js/sim/read-ladder.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { SCREEN, FOUL, SCREEN_WORDS, SHOVEL_WORDS, screenWordsFor, screenOption, optionMen, screenRulesFor, foulRisk, foulZone, foulYards, enforceScreen, screenCap, screenFeedback, passWords, contactWords } from "../qb/js/sim/screen-rules.js";
+import { SCREEN, FOUL, SCREEN_WORDS, OPTION_WORDS, SHOVEL_WORDS, spareScreenMan, screenWordsFor, screenOption, optionMen, screenRulesFor, foulRisk, foulZone, foulYards, enforceScreen, screenCap, screenFeedback, passWords, contactWords } from "../qb/js/sim/screen-rules.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createSituationsController } from "../qb/js/app/situations-flow.js";
@@ -27,8 +27,9 @@ import { ruledOption, bookOption } from "../qb/fp/js/hud/screen-path.js";
 import { playDiagram, layoutCardMarkers } from "../qb/fp/js/play-card.js";
 import { audiblePreview } from "../qb/fp/js/hud/presnap-audibles-model.js";
 import * as runs from "../qb/fp/js/controls/guide-runs/index.js";
-import { RULE_TIP, RULE_LINES, SHOVEL_LINES, OPTION_CARDS, ruledScreen, ruleLine } from "../qb/fp/js/controls/guide-screen.js";
+import { RULE_TIP, OPTION_TIP, RULE_LINES, SHOVEL_LINES, OPTION_LINES, OPTION_CARDS, FIRST_RPO_CARDS, ruledScreen, ruleLine, optionMan } from "../qb/fp/js/controls/guide-screen.js";
 import { explainGrade } from "../qb/fp/js/controls/guide-grade.js";
+import { copyFor as lessonCopy } from "../qb/fp/js/controls/guide-copy.js";
 import { wordsOf, ICONS } from "../qb/fp/js/controls/guide-kit.js";
 import { createTips, TIPS_STORE } from "../qb/fp/js/controls/guide-tips.js";
 import { createReader } from "../qb/fp/js/controls/guide-read.js";
@@ -101,14 +102,32 @@ test("every formation with a back can audible to the RPO and gets the rule", () 
     assert.ok(shown.skills.some((k) => k.legal === "bubble"), `${f}: preview`);
     assert.ok(command(s, { type: "audible", concept: "rpo" }), f);
     const before = ruledOption(s);
+    // The call names the bubble man alone, and a spare one is a blocker.
+    const man = s.byId[before.id].label;
+    assert.equal(optionMan(s), man, f);
+    assert.deepEqual(s.call.filter((t) => /bubble/i.test(t.text)).map((t) => t.text), [`${man} Bubble`], f);
+    const spares = () => s.offense.filter((p) => spareScreenMan(s, p, CONCEPTS.rpo)).map((p) => p.id);
+    const spare = spares();
+    for (const id of spare) assert.ok(!eligible(s, s.byId[id]), f);
     command(s, { type: "snap" });
     for (let i = 0; i < 300 && s.phase === "presnap"; i++) step(s);
     assert.equal(s.phase, "live", f);
     assert.equal(rules(s).id, before.id, f);
+    assert.equal(optionMan(s), man, f);
+    assert.deepEqual(spares(), spare, f);
+    for (const id of spare) assert.ok(!eligible(s, s.byId[id]), f);
+    assert.ok(eligible(s, s.byId[before.id]), f);
     assert.ok(s.screen.joins.length > 0, `${f}: somebody blocks for him`);
   }
   for (let i = 0; i < 20 && !offered; i++) if (pre(optionSetup(i, { down: 1, togo: 6, los: 35 }, ["curlFlat", "gunTrips"]).setup).audibles.includes("rpo")) offered++;
   assert.ok(offered > 0, "the audible wheel offers it");
+  const { setup } = optionSetup(0, OPEN, RPO);
+  const tags = (su) => pre(su).call.filter((t) => /bubble/i.test(t.text)).map((t) => t.text);
+  assert.deepEqual(tags({ ...setup, terminology: "coryell" }), ["H Bubble"]);
+  // Without the rule the call and the spare man are as they were.
+  assert.deepEqual(tags(off(setup)), ["Y Bubble"]);
+  const plain = optionSnap(off(setup));
+  assert.ok(eligible(plain, plain.byRole.f3));
 });
 
 test("tagged and custom screens take the rule", () => {
@@ -256,6 +275,7 @@ test("held too long he works upfield, through the same grey area to a clear foul
     assert.equal(foulZone(foulRisk(call.pass, call.contact)), call.zone);
     assert.ok(s.screen.stalk.includes(call.by));
     assert.equal(!!call.shovel, s.concept === "shovel");
+    assert.ok(call.option);
     if (!call.caught) assert.ok(!call.flag && s.result.kind !== "penalty");
     else if (call.zone === "clear") assert.ok(call.flag);
     if (s.result.kind === "penalty") {
@@ -265,7 +285,7 @@ test("held too long he works upfield, through the same grey area to a clear foul
     }
   }
   for (const c of ["rpo", "shovel"]) for (const z of ["grey", "clear"]) assert.ok(RISKY.some((p) => p.s.concept === c && p.call.zone === z), `${c} ${z}`);
-  // A throw to the spare bubble man is judged the same way.
+  // A throw to the spare bubble man, which only the engine allows, is judged the same way.
   const s = optionSnap(optionSetup(0, OPEN, RPO).setup, { calm: true });
   const spare = s.byRole.f3.id;
   const R = screenRulesFor(s, spare);
@@ -305,6 +325,8 @@ const SAID = {
 };
 const ARGS = { accepted: (c) => [c.yards], calledBack: (c, r) => [c.yards, gainOf(r)], calledBackTd: (c) => [c.yards] };
 const USED = new Set();
+const USED_OPTION = new Set();
+const STALE = /blockers out|already blocking/;
 const strings = (o, out = []) => {
   if (typeof o === "string") out.push(o);
   else if (o && typeof o === "object") for (const v of Object.values(o)) strings(v, out);
@@ -322,6 +344,7 @@ function checkWords(s, c, r, g) {
   const W = screenWordsFor(c);
   const use = (k, ...a) => {
     if (shovel && SHOVEL_WORDS[k]) USED.add(k);
+    else if (OPTION_WORDS[k]) USED_OPTION.add(k);
     return typeof W[k] === "function" ? W[k](...a) : W[k];
   };
   const said = Object.keys(SAID).filter((k) => SAID[k](c, r));
@@ -337,6 +360,7 @@ function checkWords(s, c, r, g) {
   assert.equal(g.label, r.kind === "penalty" ? "Flag" : TIER_LABEL[g.tier]);
   for (const n of [...g.notes, g.why, g.release]) {
     sound(n);
+    assert.ok(!STALE.test(n), n);
     assert.ok(!/^(Right read|Right time|Rhythm|Hot throw|Anticipation)|chased the back|Throw it past the line|nothing more you could do|finish the progression/.test(n), n);
     if (shovel) assert.ok(!/\bscreen\b/i.test(n), n);
   }
@@ -349,6 +373,7 @@ function checkCard(s, sc) {
   const shovel = s.concept === "shovel";
   assert.equal(f.shovel, shovel);
   assert.equal(M.screenFacts(null, entry).shovel, shovel, "known from the entry alone");
+  assert.ok(f.option && M.screenFacts(null, entry).option);
   assert.equal(f.why, f.zone);
   assert.equal(M.lineOf("coach", f).id, shovel ? "coach-shovel" : "coach-screen");
   for (const list of Object.values(M.SCREEN_LINES)) assert.ok(list.filter((t) => t.when(f)).length <= 1);
@@ -361,9 +386,12 @@ function checkCard(s, sc) {
   const e = explainGrade(entry.grade, entry.result);
   assert.equal(e.id, f.accepted ? "screen-flag" : f.outcome === "declined" ? "screen-declined" : `screen-${f.zone}`);
   if (shovel && SHOVEL_LINES[e.id]) assert.equal(e.line, SHOVEL_LINES[e.id]);
-  const words = strings([why.text, why.full, why.link, why.screen.coach, M.screenLower(s, entry), M.screenSummary(s, entry), M.screenMore(s, entry), e.line]);
+  else if (!shovel && OPTION_LINES[e.id]) assert.equal(e.line, OPTION_LINES[e.id]);
+  const lines = Object.keys(M.SCREEN_LINES).map((k) => M.lineOf(k, f)).filter(Boolean).map((l) => l.text);
+  const words = strings([why.text, why.full, why.link, why.screen.coach, M.screenLower(s, entry), M.screenSummary(s, entry), M.screenMore(s, entry), e.line, ...lines]);
   for (const t of words) {
     sound(t);
+    assert.ok(!STALE.test(t), t);
     if (shovel) assert.ok(!/\bscreen\b/i.test(t), t);
   }
   return entry;
@@ -408,6 +436,16 @@ test("the grade and every sentence about a risky throw hold over hundreds of cas
     assert.ok(SCREEN_WORDS[k] && SCREEN_WORDS[k] !== t);
     assert.equal(M.screenWord(t).key, k);
   }
+  assert.deepEqual([...USED_OPTION].sort(), Object.keys(OPTION_WORDS).sort());
+  for (const [k, w] of Object.entries(OPTION_WORDS)) {
+    const t = typeof w === "function" ? w("H", passWords(4), "Y", contactWords(5)) : w;
+    assert.ok(SCREEN_WORDS[k] && String(SCREEN_WORDS[k]) !== String(w));
+    assert.deepEqual(M.screenWord(t), typeof w === "function" ? { key: k, who: "H", by: "Y" } : { key: k, who: "", by: "" });
+  }
+  for (const [id, line] of Object.entries(OPTION_LINES)) {
+    assert.ok(RULE_LINES.some(([k]) => k === id) && line.length <= 72 && !STALE.test(line), id);
+  }
+  assert.equal(ruleLine({ v: -1, why: SCREEN_WORDS.whyClear, kind: "complete", foul: "", declined: false, c: { screen: { option: true } } })[2], OPTION_LINES["screen-clear"]);
   for (const why of [SHOVEL_WORDS.whyClear, SHOVEL_WORDS.whyGrey]) for (const kind of ["penalty", "complete"]) for (const declined of [false, true]) {
     const f = { v: -1, why, kind, foul: kind === "penalty" ? FOUL : "", declined };
     assert.equal(RULE_LINES.filter(([, holds]) => holds(f)).length, 1);
@@ -446,51 +484,129 @@ test("the live cue warns before a late throw and not on a run", () => {
   assert.equal(createCueHold()(s, screenCue), null);
 });
 
-function guide(seen = {}) {
+test("the live cue and the call agree on who blocks whom", () => {
+  let n = 0;
+  let agree = 0;
+  let risky = 0;
+  let later = 0;
+  for (let i = 0; i < 36; i++) {
+    const s = optionSnap(optionSetup(i, OPEN).setup, { calm: true });
+    const R = rules(s);
+    const at = R.turnAt + [0.1, 0.3, 0.6, 1][i % 4];
+    while (s.t < at) {
+      if (i % 5 === 4 && s.t > 0.8) command(s, { type: "move", x: s.screen.side, y: 0, manual: true });
+      step(s);
+    }
+    const cue = screenCue(s);
+    const plan = s.screen.plan;
+    assert.ok(command(s, { type: "throw", id: R.id, throwType: "bullet" }));
+    assert.equal(s.throwQueue.late, plan, "the press fixes the plan the cue read");
+    while (s.phase === "live") step(s);
+    const planned = plan.blocks.map((b) => b.by);
+    assert.deepEqual(s.screen.stalk, planned, "only planned blockers turn in the air");
+    finish(s);
+    const c = callOf(s);
+    n++;
+    if (cue.risk > 0 === c.risk > 0) agree++;
+    if (c.risk > 0) {
+      risky++;
+      assert.ok(planned.includes(c.by));
+      assert.ok(c.contact <= SCREEN.lateOwn.deep + SCREEN.lateSlack + 0.5, `block ${c.contact} deep`);
+    }
+    for (const id of s.screen.stalk) {
+      const sb = s.byId[id].screenBlock;
+      assert.equal(!!sb.after, !planned.includes(id));
+      assert.equal(sb.from, sb.after ? s.yacStart : s.throwInfo.t);
+      if (sb.after) later++;
+    }
+  }
+  assert.ok(risky >= 12 && later > 0, `${risky} risky, ${later} later`);
+  assert.ok(agree >= n - 1, `${agree} of ${n} agree`);
+});
+
+function guide(seen = {}, game = {}) {
   const data = { [TIPS_STORE]: JSON.stringify({ seen, on: true, snaps: 3 }) };
   const storage = { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => (data[k] = String(v)) };
   const app = { state: null, game: null, scenario: null, look: { yaw: 0 }, pocket: { mode: "play" }, touch: false, lookSource: "mouse" };
   const ctx = { app, view: { mode: "helmet" }, params: new URLSearchParams("") };
   const reader = createReader(ctx);
   const tips = createTips({ ctx, storage, only: "", packs: { runs } });
+  const { urgent = false, ...more } = game;
   const wait = (sec) => {
     let shown = null;
-    for (let t = 0; t < sec - 1e-9; t += 0.1) shown = tips.tick(reader.read({ w: 1440, h: 900 }), 0.1, null, false);
+    for (let t = 0; t < sec - 1e-9; t += 0.1) shown = tips.tick({ ...reader.read({ w: 1440, h: 900 }), urgent }, 0.1, null, false);
     return shown;
   };
   const begin = (sc, setup) => {
-    Object.assign(app, { game: screenGame(), scenario: sc, state: pre(setup), lastEntry: null, huddle: false, flow: { stage: "line" }, breakdownOpen: false, keying: { huts: 0 } });
+    Object.assign(app, { game: { ...screenGame(), ...more }, scenario: sc, state: pre(setup), lastEntry: null, huddle: false, flow: { stage: "line" }, breakdownOpen: false, keying: { huts: 0 } });
     return wait(0.2);
   };
-  return { begin, wait };
+  return { begin, wait, read: () => reader.read({ w: 1440, h: 900 }) };
 }
 
 test("the guide and the help teach the rule on these plays", () => {
   const base = { phase: "line", clock: 20, count: 2, reads: 3, labels: { primary: "Hut" } };
   const devices = [{ device: "desktop", source: "mouse" }, { device: "desktop", source: "keys" }, { device: "desktop", source: "mouse", pad: true }, { device: "touch" }, { device: "touch", stickMode: true }];
+  const tip = `runs:${OPTION_TIP}`;
   for (const play of [RPO, SHOVEL]) {
     const kind = play[0];
-    assert.equal(OPTION_CARDS.filter(([, holds]) => holds(kind)).length, 1);
-    for (const d of devices) for (const lesson of [null, "throw"]) {
-      const c = runs.copyFor({ id: RULE_TIP, kind, ruled: true }, { ...base, ...d }, lesson);
-      const w = wordsOf(c);
-      sound(w);
-      assert.ok(w.split(/\s+/).length <= 26, w);
-      assert.match(w, /flag/);
-      assert.match(w, /grey area/);
-      assert.match(w, kind === "rpo" ? /bubble/ : /shovel/);
-      assert.ok(ICONS[c.icon]);
+    for (const who of ["", "H"]) {
+      assert.equal(OPTION_CARDS.filter(([, holds]) => holds(kind, who)).length, 1);
+      assert.equal(FIRST_RPO_CARDS.filter(([, holds]) => holds(kind, who)).length, 1);
+      for (const p of [{ id: OPTION_TIP, kind, who, ruled: true }, { id: "rpo", shovel: kind === "shovel", kind, who }]) {
+        for (const d of devices) for (const lesson of [null, "throw", "snap"]) {
+          const c = runs.copyFor(p, { ...base, ...d }, lesson);
+          const w = wordsOf(c);
+          sound(w);
+          assert.ok(w.split(/\s+/).length <= 26, w);
+          assert.match(w, /flag/);
+          assert.match(w, /grey area/);
+          assert.match(w, kind === "rpo" ? /bubble/i : /shovel/i);
+          if (kind === "rpo" && who) {
+            assert.match(w, /\bH\b/);
+            if (p.id === OPTION_TIP && lesson) assert.match(c.rows[0].text, /\bH\b/);
+          }
+          if (p.id === OPTION_TIP) assert.ok(ICONS[c.icon]);
+        }
+      }
     }
     const { sc, setup } = optionSetup(0, OPEN, play);
-    assert.equal(guide().begin(sc, setup).id, "runs:rpo", "the RPO itself comes first");
-    const vet = guide({ "runs:rpo": 1 });
-    assert.equal(vet.begin(sc, setup).id, `runs:${RULE_TIP}`);
-    assert.equal(vet.wait(1).id, `runs:${RULE_TIP}`);
+    // The first RPO's card carries the rule, once.
+    const fresh = guide();
+    const first = fresh.begin(sc, setup);
+    assert.equal(first.id, "runs:rpo");
+    assert.match(wordsOf(first.copy), /flag/);
+    assert.equal(fresh.wait(2).id, "runs:rpo");
+    assert.equal(fresh.begin(sc, setup), null);
+    assert.ok(!/flag/.test(wordsOf(guide().begin(sc, off(setup)).copy)));
+    // Knowing the rule from called screens doesn't stand in for this one.
+    const vet = guide({ "runs:rpo": 1, [`runs:${RULE_TIP}`]: 1 });
+    const shown = vet.begin(sc, setup);
+    assert.equal(shown.id, tip);
+    if (kind === "rpo") assert.match(shown.copy.title, /\bH's bubble/);
+    assert.equal(vet.wait(1).id, tip);
     assert.equal(guide({ "runs:rpo": 1 }).begin(sc, off(setup)), null);
+    // Briefly at the line on a running clock, and never in the last minute.
+    const hurried = guide({ "runs:rpo": 1 }, { urgent: true });
+    assert.equal(hurried.begin(sc, setup).id, tip);
+    assert.equal(hurried.wait(runs.TUNING.brief + 0.5), null);
+    assert.equal(guide({}, { urgent: true }).begin(sc, setup).id, "runs:rpo");
+    assert.equal(guide({ "runs:rpo": 1 }, { urgent: true, sitGame: { series: { clock: 30 } } }).begin(sc, setup), null);
+    // The drill keeps the ball for him, so it teaches the rule alone.
+    const driller = guide({}, { practice: link(`screen=${kind}`).practice });
+    const drill = driller.begin(sc, setup);
+    assert.equal(drill.id, tip);
+    assert.ok(!/hand off/i.test(wordsOf(drill.copy)));
+    const lessons = [{ id: "snap", mode: "card", pre: "line", special: "rpo" }, { id: "throw", mode: "card", pre: "line" }, { id: "throw", mode: "live", cue: "quick" }];
+    for (const v of lessons) {
+      assert.ok(!/hand off|teammate runs/i.test(wordsOf(lessonCopy(v, driller.read()))), v.id);
+      assert.match(wordsOf(lessonCopy(v, vet.read())), /hand off/i, v.id);
+    }
   }
-  for (const kind of ["bubble", "back", "end"]) assert.ok(!OPTION_CARDS.some(([, holds]) => holds(kind)));
+  for (const kind of ["bubble", "back", "end"]) assert.ok(![...OPTION_CARDS, ...FIRST_RPO_CARDS].some(([, holds]) => holds(kind, "H")));
   const plain = optionSetup(0, OPEN, ["rpoSlants", "gunTrips"]);
   assert.equal(guide({ "runs:rpo": 1 }).begin(plain.sc, plain.setup), null);
+  assert.equal(guide({}, { urgent: true }).begin(plain.sc, plain.setup), null);
   assert.ok(M.screenHelp("daily").rows.some((r) => /bubble on an RPO/.test(r.hint) && /shovel/.test(r.hint)));
 });
 
@@ -658,17 +774,19 @@ test("through the game flow the flag is enforced and the tape shows when blocker
   assert.equal(banners.at(-1), "Flag: Pass interference");
   assert.equal(events.log.filter((e) => e.name === EV.PENALTY).length, 1);
 
-  const b = s.byId[s.screen.stalk[0]];
-  const joined = b.screenBlock;
-  assert.ok(eligible(s, b), "a receiver who turned to block keeps his tag");
+  const joiners = s.screen.stalk.map((j) => [s.byId[j], s.byId[j].screenBlock]);
+  assert.ok(joiners.some(([, sb]) => !sb.after) && joiners.some(([, sb]) => sb.after));
+  for (const [b] of joiners) assert.equal(eligible(s, b), b !== s.byRole.f3, "a receiver who turned to block keeps his tag, and the spare man has none");
   assert.ok(flow.startLoopReplay());
-  assert.ok(!b.screenBlock);
-  flow.setLoopTime(joined.from + 0.2);
-  assert.equal(b.screenBlock, joined);
+  for (const [b] of joiners) assert.ok(!b.screenBlock);
+  flow.setLoopTime(s.throwInfo.t + 0.2);
+  for (const [b, sb] of joiners) assert.equal(b.screenBlock, sb.after ? undefined : sb);
+  flow.setLoopTime(s.yacStart + 0.2);
+  for (const [b, sb] of joiners) assert.equal(b.screenBlock, sb);
   flow.setLoopTime(0.5);
-  assert.ok(!b.screenBlock);
+  for (const [b] of joiners) assert.ok(!b.screenBlock);
   flow.stopLoopReplay();
-  assert.equal(b.screenBlock, joined);
+  for (const [b, sb] of joiners) assert.equal(b.screenBlock, sb);
 
   ctrl.nextSnap();
   const next = snapIt();
