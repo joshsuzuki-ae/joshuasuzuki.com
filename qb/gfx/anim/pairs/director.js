@@ -53,6 +53,13 @@ const blank = () => ({ x: 0, v: 0 });
 // Radians off his facing at which a spot has gone by him, and radians a second he turns after one.
 const PASSED = 2, TURN = 3.5;
 const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
+// The first tick at or after the whistle of a finished play.
+const whistleTick = (s) => Math.max(0, Math.ceil(s.t / DT - 1e-3));
+// The most seconds of play one live frame covers (main.js clamps it).
+const FRAME = 0.1;
+// Seconds a director may be behind the whistle and still carry on from
+// what it last saw. Further back, the play was skipped.
+const BEHIND = 0.25;
 
 // Lays one recorded entry over the pose a man would have.
 export function compose(e, base, out, way = e.way) {
@@ -133,7 +140,27 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   let drawnAt = null, ahead = 0, at = 0;
   let dealt = 0;
   let tackled = false, fall = null, tick = -1, acc = 0, s = null, get = null, time = 0, snap = "";
-  const man = (p) => ({ x: p.x / scale, y: p.y / scale, vx: (p.vx || 0) / scale, vy: (p.vy || 0) / scale, yaw: p.facing });
+  // With `o.onTime`, the tick before which no fall may begin, however far
+  // behind the whistle this director was when it first heard of it.
+  let due = -1;
+  // Over the ticks nobody saw before `due`, each man travels evenly from
+  // where he was last seen to where the whistle found him, so that no
+  // block recorded there jumps. { from, left }: the last tick seen, and
+  // the share of that way still ahead.
+  let bridge = null;
+  const back = (id, ticks = 0) => {
+    const o = bridge && last.get(id), p = o && s.byId[id];
+    if (!p) return null;
+    const k = bridge.left + ticks / (due - bridge.from);
+    return [(o.x - p.x / scale) * k, (o.y - p.y / scale) * k];
+  };
+  const man = (p) => {
+    const m = { x: p.x / scale, y: p.y / scale, vx: (p.vx || 0) / scale, vy: (p.vy || 0) / scale, yaw: p.facing }, d = back(p.id);
+    if (d) { m.x += d[0]; m.y += d[1]; }
+    return m;
+  };
+  const moved = (id, P, ticks) => { const d = P && back(id, ticks); return d ? P.clone().shift([d[0] * scale, d[1] * scale, 0]) : P; };
+  const looked = (id) => { const L = look(id), d = L && back(id); return d ? { ...L, x: L.x + d[0] * scale, y: L.y + d[1] * scale } : L; };
   const everyone = () => [...s.offense, ...s.defense];
   const world = (P) => (scale === 1 ? P : rescale(P, scale));
   const busy = (id) => { for (const o of pairs.values()) if (o.a.id === id || o.b.id === id) return true; return false; };
@@ -150,9 +177,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function raw(id) {
     if (!get) return null;
     if (!frame.has(id)) { const P = get(id, NONE); frame.set(id, P ? mine(P) : null); }
-    return frame.get(id);
+    return bridge ? moved(id, frame.get(id)) : frame.get(id);
   }
   const own = (id, o = NONE) => {
+    if (bridge && o.ago && !o.prior) { raw(id); const P = get && moved(id, frame.get(id), 1); return P ? rescale(P, 1 / scale) : null; }
     if (o.prior || o.ago) { const P = get && get(id, o); return P ? (fresh && scale === 1 ? P : rescale(P, 1 / scale)) : null; }
     const P = raw(id);
     return P && scale !== 1 ? rescale(P, 1 / scale) : P;
@@ -189,7 +217,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (p === a || p === b || gapOf(p, a) > 3.2 * scale) continue;
       const P = shown.get(p.id);
       if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
-      const x = p.x / scale, y = p.y / scale, U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
+      const d = back(p.id), x = p.x / scale + (d ? d[0] : 0), y = p.y / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
       if (!U) list.push({ x, y, r: 0.35, span: spotSpan(x, y, 0.28), gain: 0.8 });
       // Downed men outside a pair lie under the ones standing.
       else if (p.down > 0 && p.side === "D") continue;
@@ -303,7 +331,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     let(id) { live.delete(id); shown.delete(id); before.delete(id); },
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
-  let look = null;
+  let look = null, showing = null;
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -518,10 +546,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function once() {
     tick++;
     recording.tick(tick);
+    if (bridge) bridge = tick < due ? { from: bridge.from, left: (due - tick) / (due - bridge.from) } : null;
     if (s.phase !== "dead") for (const p of everyone()) last.set(p.id, man(p));
     const now = new Set();
     spans.clear();
-    if (watch) watch.begin(s, blind ? null : look, tick);
+    if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     const locked = findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
       const held = [];
@@ -535,7 +564,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (!o || o.c.outcome) start(key, "block", a, b, !!run);
       else o.prox = !!run;
     }
-    if (s.phase === "dead" && !tackled) {
+    if (s.phase === "dead" && !tackled && tick >= due) {
       tackled = true; recording.deadAt = tick * DT;
       const t = findTackle(s);
       if (t) {
@@ -617,11 +646,25 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       let t = acc + Math.max(0, dt || 0);
       if (clock) t = Math.max(0, o.t ?? state.t + (o.deadFor || 0));
       else if (tick >= 0 && !(dt > 0)) return out;
-      s = state; get = poseOf || null; look = o.look || null; frame.clear(); blind = !!o.blind;
+      s = state; get = poseOf || null; look = o.look || null; showing = o.showing || null; frame.clear(); blind = !!o.blind;
+      due = o.onTime && clock && !tackled && s.phase === "dead" && findTackle(s) ? whistleTick(s) : -1;
+      if (due >= 0 && t < s.t) t = s.t;
+      if (due >= 0 && tick >= 0 && s.t - time > BEHIND) {
+        // Skipped ahead to the whistle: what was recorded stays, and
+        // everything from here on starts where the whistle found them.
+        for (const q of pairs.values()) q.c.dispose();
+        for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
+        if (watch) watch.reset();
+        tick = due - 1; acc = s.t; ahead = 0;
+      } else if (due >= 0 && tick >= 0 && due - tick > 2) {
+        bridge = { from: tick, left: 1 };
+        looked.veiled = !!(look && look.veiled);
+      }
       if (tick < 0) {
         snap = snapSeed(s);
         if (!clock) t = 0;
         // Joining late: start here, or at the whistle if it has blown.
+        else if (due >= 0) tick = due - 1;
         else if (t > 0.5) tick = Math.max(-1, Math.ceil(Math.min(t, s.t) / DT - 1e-3) - 1);
       }
       // Tick up to the one at or just after `t` and show the blend behind it.
@@ -631,12 +674,13 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (between && clock && tick >= 0 && s.phase === "dead" && !tackled && t > acc && t - acc < 0.1) {
         // Off the grid, answer the whistle on this frame with a step in hand.
         const was = acc / DT, off = (v) => Math.abs(v - Math.round(v)) > 2e-3;
-        if ((off(was) || off(x) || goal === tick) && findTackle(s)) { ahead = 1; goal += 1; drawnAt = was; }
+        if ((off(was) || off(x) || goal === tick) && findTackle(s)) { ahead = 1; goal += 1; drawnAt = tick + 1 < due ? null : was; }
       }
       at = x;
       if (!clock && goal - tick > 12) { goal = tick + 12; t = goal * DT; }
       acc = t;
       while (tick < goal) once();
+      bridge = null;
       time = t;
       show(sat(1 + t / DT - tick));
       return out;
@@ -647,7 +691,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
       if (watch) watch.reset();
-      tackled = false; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
+      tackled = false; due = -1; bridge = null; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
       recording.clear();
     },
   };
@@ -661,7 +705,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
 //   f: { state, live?, dt, scale?, cut?, replay?, lead?, deadFor?, t? }
 // A finished play picked up again after a replay goes on from where its
 // fall had got to, even if the caller's `deadFor` starts over.
-export function createSession(approach, { fade = 0, ...opts } = {}) {
+// With `onTime`, which First Person's frames (`frame.steadyEye`) and
+// paceFall() turn on too, a tackle or sack recorded for a replay, or on a
+// live frame further behind than any ordinary frame, is never recorded
+// before its whistle. Ordinary live frames stamp it as ever.
+export function createSession(approach, { fade = 0, onTime = false, ...opts } = {}) {
   const plays = new WeakMap(), memory = {}, fresh = !!opts.fresh;
   const mine = (P) => (fresh ? P : P.clone());
   let kept = new Map(), run = null, cur = null, hist = [], gap = DT, slots = new Map(), bodies = new Map(), lastT = null;
@@ -675,9 +723,11 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
   // Whether the men still stand where the whistle found them.
   const atSpot = (P) => menOf(P.state).every((p, i) => Math.abs(p.x - P.spot[i][0]) + Math.abs(p.y - P.spot[i][1]) < 0.05);
   // Records on to `until`, at most `most` ticks in this call.
-  const carry = (c, until, most, read = null, look = null) => {
+  const carry = (c, until, most, read = null, look = null, showing = null) => {
     const P = c.pace, d = c.dir, s = P.state, end = s.t + 2.8;
-    const to = Math.min(end, until, d.time + most * DT);
+    // The ticks allowed are counted from the whistle at the earliest.
+    const from = onTime && d.recording.deadAt === null ? Math.max(d.time, s.t) : d.time;
+    const to = Math.min(end, until, from + most * DT);
     if (to <= d.time + 1e-6 || !atSpot(P)) return;
     const poseOf = (id, o = {}) => {
       if (o.ago) return null;
@@ -685,7 +735,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       if (Q) { Q = mine(Q); c.kept.set(id, Q); return Q; }
       return o.prior ? null : c.kept.get(id) || null;
     };
-    d.update(DT, s, poseOf, { t: to, blind: !read, look });
+    d.update(DT, s, poseOf, { t: to, blind: !read, look, onTime, showing });
   };
   // Stands in for finish() on a paced play once a frame showing its fall
   // (`mine`) has come. Other drawn frames wait; anyone reading the fall
@@ -704,7 +754,8 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       // With `look`, blockers in their set let go of it as they do live.
       // They need it for the whole of that ease, however far ahead this is.
       const sees = t - d.time > -0.15 || d.time - s.t < 0.6;
-      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null);
+      // Each showing of the aftermath walks its men from the whistle anew.
+      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null, f.live || f.state);
     } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
     else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);
   };
@@ -716,7 +767,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     // Left before its whistle was shown: there is no fall to carry on
     // (changed for the animation layer).
     if (!c.kept) { c.unseen = true; return; }
-    if (d.time < s.t + 2.8) d.update(DT, s, (id, o) => (o.prior || o.ago ? null : c.kept.get(id) || null), { t: s.t + 2.8, blind: true });
+    if (d.time < s.t + 2.8) d.update(DT, s, (id, o) => (o.prior || o.ago ? null : c.kept.get(id) || null), { t: s.t + 2.8, blind: true, onTime });
   };
   return {
     get pairs() { return cur ? cur.dir.pairs : new Map(); },
@@ -730,6 +781,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     // where the whistle found them. Frames showing it carry `frame.pacedFall`.
     paceFall(s) {
       if (!s) { paced = null; return; }
+      onTime = true;
       if (paced && paced.key === s.offense) return;
       paced = s.phase === "dead" && findTackle(s) ? { key: s.offense, state: s, spot: spotOf(s) } : null;
     },
@@ -737,6 +789,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       const s = f.state, key = s.offense, scale = f.scale || 1, replay = f.replay || !!s.tape;
       let t = f.t ?? s.t + (s.phase === "dead" ? f.deadFor || 0 : Math.min(f.lead || 0, 0.05));
       let c = plays.get(key);
+      if (!onTime && f.frame && f.frame.steadyEye) onTime = true;
       if (replay) {
         // A tape may be played over a copy; fall back on the latest play.
         if (!c && cur && cur.seed === snapSeed(s)) c = cur;
@@ -775,7 +828,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
         plays.set(key, c); hist = []; lastT = null;
       }
       cur = c;
-      if (f.cut) hist = [];
+      if (f.cut || (onTime && s.phase === "dead" && c.dir.recording.deadAt === null && s.t - c.dir.time > BEHIND)) hist = [];
       const seen = new Map(), own = (id) => { if (!seen.has(id)) { const P = read(id); seen.set(id, P ? mine(P) : null); } return seen.get(id); };
       const back = (id, i) => { const P = (hist[i] && hist[i].get(id)) || null; return P && fresh && !P.p ? P.get() : P; };
       // Remembered poses a display frame apart are respaced to one step.
@@ -788,7 +841,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
         }
         return o.ago ? apart(own(id), back(id, 0), f.dt || DT) : own(id);
       };
-      c.dir.update(f.dt, s, poseOf, { t, look: f.look });
+      c.dir.update(f.dt, s, poseOf, { t, look: f.look, onTime: onTime && s.phase === "dead" && s.t - c.dir.time > FRAME + 1e-3 });
       if (s.phase === "dead" && !c.kept) c.kept = new Map();
       if (c.kept) for (const [id, P] of seen) if (P) c.kept.set(id, P);
       // Who could be hit on the next frame.

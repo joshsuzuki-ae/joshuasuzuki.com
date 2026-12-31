@@ -1176,6 +1176,14 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     f[o + 3] = b.state === "air" ? 1 : 0;
     f[o + 4] = TAPE_PHASES.indexOf(s.phase);
     app.frames.push(f);
+    if (s.catchFrom && caught.of !== s.catchFrom) { caught.of = s.catchFrom; caught.step = app.frames.length - 1; }
+  }
+
+  // The recorded step that first shows the catch, for timing its ease.
+  const caught = { of: null, step: -1 };
+  function withCatch(tape) {
+    if (caught.of && app.state && caught.of === app.state.catchFrom) tape.catchStep = caught.step;
+    return tape;
   }
 
   function applyFrame(f) {
@@ -1412,7 +1420,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const step = Math.min(Math.floor(rp.i), app.frames.length - 1);
       const fraction = step < app.frames.length - 1 ? rp.i - Math.floor(rp.i) : 0;
       const f = app.frames[step];
-      return { t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil };
+      return withCatch({ t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil, teach: true });
     },
     get loopTape() {
       const lp = app.loopReplay;
@@ -1420,7 +1428,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const step = Math.min(Math.floor(lp.i), app.frames.length - 1);
       const fraction = step < app.frames.length - 1 ? lp.i - Math.floor(lp.i) : 0;
       const f = app.frames[step];
-      return { t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: lp.paused || lp.hold > 0, paused: lp.paused, duration: lp.duration };
+      return withCatch({ t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: lp.paused || lp.hold > 0, paused: lp.paused, duration: lp.duration });
     },
   };
 }

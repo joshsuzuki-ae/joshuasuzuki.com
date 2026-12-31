@@ -138,6 +138,8 @@ function plainLanes() {
   const reset = () => { lanes.clear(); off[0] = off[1] = 0; fresh = true; };
   return {
     reset,
+    // What it carries from frame to frame, for tape-kept-lanes.js to keep.
+    carried: () => ({ lanes, off, tick: () => tick, take(offense) { lanes.clear(); of = offense; fresh = false; return tick; } }),
     get(id) { const L = lanes.get(id); return L && L.off > 0 ? [L.nx * L.off, 0] : null; },
     // lens: the camera, or null. dt: seconds of play.
     update(list, s, { eyes, lens = null, scale = 1, dt = 0, lead = 0, cut = false, pass = null, room = null }) {

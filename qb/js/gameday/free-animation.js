@@ -247,6 +247,7 @@ export function createFreeRoom() {
   const mem = new Map();
   return {
     reset() { mem.clear(); },
+    mem,
     // After he has thrown, whoever gave way eases back.
     settle(men, scale, dt, cut) {
       if (cut) mem.clear();

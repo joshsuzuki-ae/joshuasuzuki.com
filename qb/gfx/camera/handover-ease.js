@@ -1,5 +1,5 @@
 // Carries bodies across the handover from the tape into the broadcast
-// ending. The ending is drawn as live play on a copy of the state, and
+// ending or the All-22 aftermath. The ending is drawn as live play on a copy of the state, and
 // some of what poses the players starts over there: a man knocked down
 // just before the whistle begins his fall again from standing, and a
 // teammate steered round the quarterback loses that detour at once.
