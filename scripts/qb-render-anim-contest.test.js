@@ -30,8 +30,8 @@ function snap(spec) {
   const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")));
   return M.plays.createPlay(day, { ...P, pre: 0.05 });
 }
-const BROKEN = { date: "2027-01-11", book: "johnson", pick: "o_X" };
-const PICKED = { date: "2027-01-22", book: "shanahan", pick: "o_X" };
+const BROKEN = { date: "2027-01-11", book: "johnson", pick: "o_Z", at: 3 };
+const PICKED = { date: "2027-02-05", book: "mccarthy", pick: "o_Z", at: 3 };
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 function thrown(spec) {
