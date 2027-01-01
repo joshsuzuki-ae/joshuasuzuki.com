@@ -8,7 +8,7 @@ import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
 import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
 import { CONTACT, startTackle, struggleStep, missed } from "./contact.js";
-import { TRACKS, curve, along, carryOutStep } from "./mesh.js";
+import { TRACKS, along, carryOutStep } from "./mesh.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
 export const CARRY = {
@@ -95,6 +95,7 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   let head = atan2(rb.vy, rb.vx);
   const toward = atan2(Math.max(1, -2 - f0), X(lane.aim) - rb.x);
   if (v0 < 0.6) head = toward;
+  else if (v0 < 2 && sin(head) < 0.3) head = toward + clamp(angleDiff(toward, head), -0.6, 0.6);
   const legs = [];
   const leg = (x, y, bend, near = 0.9, cut = false) => legs.push({ x, y, bend, near, cut });
   // The quarterback is right in his path (a give called early): he turns up
@@ -141,10 +142,13 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
     if (inWay) way = Math.sign(rb.x - qb.x) || -way;
     const wide = clamp(Math.max(5.4 - room, Math.sqrt(Math.max(0, stretch * stretch - room * room))), 3, 6);
     if (rb.x + way * wide < C.edge || rb.x + way * wide > FIELD_WIDTH - C.edge) way = -way;
-    const e = { x: rb.x + way * wide, y: endY };
-    const up = clamp(room / wide, 0, 0.6);
-    const n = hypot(1, up);
-    return finishPath(state, m, T, lane, curve([{ x: rb.x, y: rb.y }, e], [cos(head), sin(head)], [way / n, up / n], 24), []);
+    const B = bendOff(rb.x, rb.y, head, way, endY, wide, v0, Math.min(1.6, -yards - 1.5));
+    const R = finishPath(state, m, T, lane, B.P, []);
+    if (B.back) {
+      R.end = B.back;
+      R.back = true;
+    }
+    return R;
   }
 
   if (yards <= 0) {
@@ -201,6 +205,61 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   }
   const { P, marks } = drive(rb.x, rb.y, head, legs, endY, qb);
   return finishPath(state, m, T, lane, P, marks);
+}
+
+// Bends off a heading onto a line that ends about `wide` yards to one side
+// and on endY, turning evenly. With too little room ahead for that he runs
+// on past endY, to be driven back to it.
+function bendOff(x, y, a, way, endY, wide, v, over) {
+  const h = 0.05;
+  const room = endY - y;
+  // In (across, forward).
+  const a0 = atan2(sin(a), cos(a) * way);
+  const rate = clamp(14 / Math.max(9, v * v), 0.45, 0.9);
+  const lay = (end, most) => {
+    const xs = [x];
+    const ys = [y];
+    const ss = [0];
+    let u = 0;
+    let f = 0;
+    let s = 0;
+    let b = a0;
+    while (s < (most || 14)) {
+      b += clamp(angleDiff(b, end), -rate * h, rate * h);
+      const nu = u + cos(b) * h;
+      const nf = f + sin(b) * h;
+      if (!most && nf >= room && nf > f) {
+        const k = clamp((room - f) / (nf - f), 0, 1);
+        u += (nu - u) * k;
+        s += h * k;
+        xs.push(x + way * u);
+        ys.push(endY);
+        ss.push(s);
+        return { u, f: room, P: { xs, ys, ss, len: s } };
+      }
+      u = nu;
+      f = nf;
+      s += h;
+      xs.push(x + way * u);
+      ys.push(y + f);
+      ss.push(s);
+    }
+    return { u: most ? u : Infinity, f, P: { xs, ys, ss, len: s } };
+  };
+  // The flattest line that still gets him there in about that width.
+  let lo = 0.04;
+  let hi = 1.4;
+  for (let i = 0; i < 9; i++) {
+    const mid = (lo + hi) / 2;
+    if (lay(mid, 0).u > wide) lo = mid;
+    else hi = mid;
+  }
+  const B = lay(hi, 0);
+  const need = Math.max(3.6, hypot(wide, room) * 0.85);
+  if (B.P.len >= need || over < 0.5) return { P: B.P, back: null };
+  const O = lay(0.1, need);
+  if (O.f - room < 0.25 || O.f - room > over) return { P: B.P, back: null };
+  return { P: O.P, back: { x: x + way * (O.u + 0.5), y: endY } };
 }
 
 function finishPath(state, m, T, lane, P, marks) {
@@ -288,10 +347,10 @@ function schedule(state, R, v0, yards, td, g) {
   if (yards <= 0) vMeet = Math.min(vMeet, Math.max(3.2, v0));
   // Ground after contact that he covers slowing evenly from that speed.
   let gain = td ? 0 : Math.min(clamp((vMeet * g.range(C.fall[0], C.fall[1])) / 2, C.gain[0], C.gain[1]), Math.max(0.3, P.len * 0.45));
-  if (yards <= 0) gain = Math.min(gain, 1.2);
+  if (yards <= 0) gain = Math.min(gain, R.back ? 0.1 : 1.2);
   // A short gain is met at the line or just past it.
   if (!td && R.sLine > 0) gain = Math.min(gain, Math.max(1.3, P.len - R.sLine + 0.4));
-  vMeet = Math.min(vMeet, Math.max(2.4, (2 * gain) / 0.6));
+  vMeet = R.back ? Math.min(vMeet, 3.2) : Math.min(vMeet, Math.max(2.4, (2 * gain) / 0.6));
   const sEnd = Math.max(0.2, P.len - gain);
   const vLine = g.range(C.atLine[0], C.atLine[1]) + clamp((yards - 3) * C.atLineLong, -0.3, 1.2);
   const through = R.sLine > 0.5 && R.sLine < sEnd;
@@ -383,6 +442,13 @@ export function createCarry(state, run) {
   rb.faceTarget = null;
 
   const R = buildPath(state, fit, rb, runType, side, yards, td, g);
+  // Given early, with the quarterback still coming back at him: the
+  // quarterback steps out of his way.
+  let aside = 0;
+  if (!(state.mesh && state.mesh.path) && !fit.giveWay && state.qb.y > rb.y + 0.5 && state.qb.vy < -2 && dist(state.qb, rb) < 6) {
+    const c = along(R.P, Math.min(R.P.len, (state.qb.y - rb.y) * 0.45), {});
+    if (Math.abs(c.x - state.qb.x) < 1.1) aside = Math.abs(state.qb.x - c.x) > 0.05 ? Math.sign(state.qb.x - c.x) : -side;
+  }
   const K = schedule(state, R, hypot(rb.vx, rb.vy), yards, td, g);
   const N = K.ss.length - 1;
   const tEnd = N * STEP;
@@ -520,6 +586,7 @@ export function createCarry(state, run) {
     let a = angleDiff(h, atan2(q.y - meet.y, q.x - meet.x));
     const sg = a >= 0 ? 1 : -1;
     a = sg * clamp(Math.abs(a), g.range(0.8, 1.4), 2.3);
+    if (R.back) a = sg * Math.min(Math.abs(a), 0.9);
     if (down) a = -down.sg * g.range(2.0, 2.6);
     from = { x: cos(h + a), y: sin(h + a) };
   }
@@ -675,11 +742,13 @@ export function createCarry(state, run) {
   const finish = () => {
     film.done = true;
     state.phase = "dead";
+    if (R.back) rb.faceTarget = null;
     endFit(state);
     return true;
   };
 
   let drag = 2;
+  let hitV = [0, 0];
   const prior = [];
   let joins = [];
   let fitted = false;
@@ -706,11 +775,13 @@ export function createCarry(state, run) {
     fitted = Array.isArray(S.joiners);
     joins = fitted ? S.joiners : state.defense.filter((o) => o !== q && !(o.down > 0) && !(o.blockedUntil > state.t)).sort((a, b) => dist(a, rb) - dist(b, rb)).slice(0, yards < 8 ? 2 : 1).map((o) => o.id);
     // He slows from the speed he had.
-    const dur = clamp((2 * dist(rb, spot)) / Math.max(1.5, v), dist(q, rb) > 1.3 ? 0.8 : 0.5, 1.3);
+    const dur = R.back ? 1 : clamp((2 * dist(rb, spot)) / Math.max(1.5, v), dist(q, rb) > 1.3 ? 0.8 : 0.5, 1.3);
+    hitV = [rb.vx, rb.vy];
+    if (R.back && !fitted) rb.faceTarget = { x: rb.x + rb.vx * 3, y: rb.y + rb.vy * 3 };
     drag = clamp((v * dur) / Math.max(0.05, dist(rb, spot)), 0.8, 3);
     const fall = fitted ? clamp(T.t1 - T.fallT, 0.25, 0.5) : 0.35;
-    // He always goes forward to the spot.
-    if (fitted && T.fall === "back") {
+    // Otherwise he always goes forward to the spot.
+    if (fitted && T.fall === "back" && !R.back) {
       T.fall = "forward";
       if (T.kind === "hit") T.kind = "wrap";
     }
@@ -724,8 +795,13 @@ export function createCarry(state, run) {
       ease(state.qb, Math.sign(rb.x - state.qb.x) * 1.5, -2.5, dt, 14);
       return;
     }
-    if (carryOutStep(state, dt)) return;
     const qb = state.qb;
+    if (aside && film.t < 0.8 && qb.y > rb.y - 0.5) {
+      qb.faceTarget = null;
+      ease(qb, aside * 3.2, Math.max(qb.vy, -5), dt, 18);
+      return;
+    }
+    if (carryOutStep(state, dt)) return;
     const C = state.carryOut;
     if (C && !C.shape && state.t < C.t1) {
       qb.faceTarget = null;
@@ -762,9 +838,18 @@ export function createCarry(state, run) {
         // The same struggle, leaving contact at his own speed.
         const T = state.tackle;
         const u = clamp((state.t - T.t0) / (T.t1 - T.t0), 0, 1);
-        const s = drag * u * (1 - u) * (1 - u) + smooth(u);
-        rb.vx = (lerp(T.at.x, T.spot.x, s) - rb.x) / dt;
-        rb.vy = (lerp(T.at.y, T.spot.y, s) - rb.y) / dt;
+        if (R.back) {
+          // His momentum dies away as he is driven back.
+          const all = (T.t1 - T.t0) / 3;
+          const w = smooth(u);
+          const c = all * (1 - (1 - u) * (1 - u) * (1 - u) - w);
+          rb.vx = (lerp(T.at.x, T.spot.x, w) + hitV[0] * c - rb.x) / dt;
+          rb.vy = (lerp(T.at.y, T.spot.y, w) + hitV[1] * c - rb.y) / dt;
+        } else {
+          const s = drag * u * (1 - u) * (1 - u) + smooth(u);
+          rb.vx = (lerp(T.at.x, T.spot.x, s) - rb.x) / dt;
+          rb.vy = (lerp(T.at.y, T.spot.y, s) - rb.y) / dt;
+        }
       }
       // Men joining the pile come onto it without a jolt.
       for (const h of S.holds || []) {

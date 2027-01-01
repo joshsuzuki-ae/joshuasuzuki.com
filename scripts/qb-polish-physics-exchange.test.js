@@ -140,7 +140,12 @@ test("the film ends on the rolled spot without a jump", () => {
     const before = JSON.stringify(s.result);
     const prev = all.map((p) => [p.x, p.y]);
     let jump = 0;
+    const rb = s.byRole.rb;
+    let jolt = 0;
+    let v = [rb.vx, rb.vy];
     const film = show(s, yards, () => {
+      if (!s.struggle && s.phase !== "dead") jolt = Math.max(jolt, Math.hypot(rb.vx - v[0], rb.vy - v[1]));
+      v = [rb.vx, rb.vy];
       all.forEach((p, k) => {
         const d = Math.hypot(p.x - prev[k][0], p.y - prev[k][1]);
         assert.ok(Number.isFinite(d) && Number.isFinite(p.facing));
@@ -150,7 +155,7 @@ test("the film ends on the rolled spot without a jump", () => {
     });
     assert.equal(JSON.stringify(s.result), before);
     assert.ok(jump < 0.3, `${yards} from ${los}: a step of ${jump.toFixed(2)} yd`);
-    const rb = s.byRole.rb;
+    assert.ok(jolt < 0.5, `${yards} from ${los}: the carrier's velocity jumps ${jolt.toFixed(2)} yd/s`);
     assert.ok(rb.x > 1 && rb.x < FIELD_WIDTH - 1);
     if (los + yards >= GOAL_OPP) return assert.ok(rb.y >= GOAL_OPP, "into the end zone");
     assert.ok(Math.abs(rb.y - (los + (yards || -0.5))) < 0.05, `${yards} from ${los}: ended at ${(rb.y - los).toFixed(2)}`);
