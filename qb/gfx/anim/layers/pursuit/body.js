@@ -195,10 +195,11 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
     turn(rig, pose, fk, b, gx0 * w, myTwist / 3, gz0 * w);
   }
   let bx = dz * P0 + gx0, bz = -dx * P0 + gz0;
-  if (dl > 0.05) {
+  if (dl > 0.03) {
     // One more pass takes up what the estimate missed.
     trunk(rig, q, fk); leanOf(g, L1);
-    const rx = clamp(L0[0] + dx - L1[0], -0.3, 0.3), rz = clamp(L0[1] + dz - L1[1], -0.3, 0.3);
+    const fix = smooth(0.03, 0.15, dl);
+    const rx = clamp(L0[0] + dx - L1[0], -0.3, 0.3) * fix, rz = clamp(L0[1] + dz - L1[1], -0.3, 0.3) * fix;
     const cx = rz / z.gain, cz = -rx / z.gain;
     for (let b = 2; b <= 4; b++) { forwardBone(rig, q, fk, b); const w = SPINE[b - 2]; turn(rig, pose, fk, b, cx * w, 0, cz * w); }
     bx += cx; bz += cz;
@@ -242,8 +243,8 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
       qrot(V, 0, gq, 16, 0, 1, 0); qrot(W, 0, gq, 16, 0, 0, 1);
       const ux = g[b * 3] - g[a * 3], uy = g[b * 3 + 1] - g[a * 3 + 1], uz = g[b * 3 + 2] - g[a * 3 + 2];
       const sw = Math.atan2(ux * W[0] + uy * W[1] + uz * W[2], -(ux * V[0] + uy * V[1] + uz * V[2]));
-      const el = (F.sw[i] = snap ? sw : F.sw[i] + (sw - F.sw[i]) * damp(0.025, dt));
-      const gain = lerp(-0.5, 0.75, urge);
+      const el = (F.sw[i] = snap ? sw : F.sw[i] + clamp((sw - F.sw[i]) * damp(0.03, dt), -12 * dt, 12 * dt));
+      const gain = lerp(-0.5, 0.6, urge);
       const more = clamp(el < 0 ? el * gain : el * gain * 0.7, -0.45, 0.4) * pump, wideA = (0.03 + 0.07 * urge) * pump * sg;
       qrot(X, 0, gq, 16, 1, 0, 0);
       turn(rig, pose, fk, a, -X[0] * more + W[0] * wideA, -X[1] * more + W[1] * wideA, -X[2] * more + W[2] * wideA);

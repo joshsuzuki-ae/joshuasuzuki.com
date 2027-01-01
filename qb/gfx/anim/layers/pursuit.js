@@ -388,14 +388,15 @@ export default function make() {
           // He arrives at full lean and settles into the wrap.
           const lead = T.by === m.id, kind = lead ? T.kind : "", on = 1 - smooth(2.2, 3.2, gap);
           const drag = kind === "dive" || kind === "drag", settle = smooth(0, 0.25, s.t - T.t0);
-          goal.hit = on * (lead ? lerp(1, 0.6, settle) : 0.3); goal.drive = 0; goal.close = 1;
+          goal.hit = on * (lead ? lerp(1, 0.45, settle) : 0.2); goal.drive = 0; goal.close = 1;
           goal.lunge = kind === "dive" ? 1 : kind === "drag" ? 0.2 : kind ? 0 : P.lunge.x * 0.5;
           goal.gather = drag ? 0 : lerp(snap ? 0.5 : Math.max(0.5, one(P.gather)), lead ? 0.5 : 0.3, settle) * on;
           goal.reach = drag ? on : 0;
           P.spent = false;
         }
         // A hit right after the catch leaves no time to ease in.
-        w = freeOf(m, F, cut) * (mine ? 1 : smooth(0, lerp(0.2, 0.04, Math.max(goal.hit, goal.gather)), since));
+        const free = freeOf(m, F, cut);
+        w = free * (mine ? 1 : smooth(0, lerp(0.2, 0.04, Math.max(goal.hit, goal.gather)), since));
         // Whoever plays the struggle may ask for him.
         const K0 = m.takedown;
         if (K0 && K0.w > 0) w *= 1 - clamp(K0.w, 0, 1);
@@ -418,7 +419,7 @@ export default function make() {
         let tight = 1;
         if (gap < 6) {
           const k = m.frame.k || 1, ux = rx / gap, uy = ry / gap;
-          tight = T ? smooth(0.45, 0.85, gap / k) : smooth(0.3, 0.65, gap / k);
+          tight = T ? smooth(0.5, 0.9, gap / k) : smooth(0.3, 0.65, gap / k);
           const L = F.items;
           for (let i = 0; i < L.length; i++) {
             const it = L[i], dx = (it.x - I.x) / k, dy = (it.y - I.y) / k;
@@ -429,8 +430,8 @@ export default function make() {
           }
         }
         const room = (P.room = snap ? tight : P.room + (tight - P.room) * damp(T ? 0.06 : 0.1, h));
-        goal.hit *= 0.4 + 0.6 * room;
-        if (T) goal.gather *= 0.5 + 0.5 * room;
+        goal.hit *= lerp(0.4, 0.2, calmOf(F)) + lerp(0.6, 0.8, calmOf(F)) * room;
+        if (T) goal.gather *= lerp(1, 0.4 + 0.6 * room, calmOf(F));
         if (loose) {
           w *= 0.7 * freeChase(s, gap, goal.closing);
           goal.reach *= 0.5; goal.hit *= 0.4;
@@ -455,12 +456,13 @@ export default function make() {
         const slow = I.speed / (m.frame.k || 1), away = Math.abs(wrap(to - I.face)), more = P.round && !snap ? 1 : 0;
         if (loose || !body || p.pos === "DL" || p.pos === "EDGE") P.round = false;
         else if (T) { if (!mine) P.round = false; }
-        else P.round = away > 1.3 - 0.5 * more && slow < 4.4 + 0.6 * more && gap < 11 && (gap < 7 || goal.eta < 1.4 + 0.3 * more) && goal.closing > 1.5 - more && goal.front > 0.3 - 0.3 * more && w > 0.5 - 0.3 * more;
+        // Too near, there is no time left to come round.
+        else P.round = away > 1.3 - 0.5 * more && slow < 4.4 + 0.6 * more && gap < 11 && (gap < 7 || goal.eta < 1.4 + 0.3 * more) && (more || (gap > 2.2 && goal.eta > 0.3)) && goal.closing > 1.5 - more && goal.front > 0.3 - 0.3 * more && free > 0.5 - 0.3 * more;
         if (P.round && !more) P.way = Math.sign(rel) || P.pref;
-        ease(P.square, P.round ? 1 : 0, 0.03, 0.15, h, snap);
+        ease(P.square, P.round ? 1 : 0, 0.015, 0.15, h, snap);
         // Nothing to reach for behind his back. Coming round, he sinks as
         // he turns.
-        const back = mine ? 0.3 : 0, coming = P.round && !T ? 1.4 * one(P.square) : 0;
+        const back = mine ? 0.3 : 0, coming = P.round && !T ? 2.2 * one(P.square) : 0;
         goal.reach *= 1 - smooth(1.6 + back, 2.3 + back, arel);
         goal.gather *= 1 - smooth(1.4 + back + coming, 2.3 + back + coming, arel);
         goal.hit *= 1 - smooth(1.6 + back + 0.5 * coming, 2.4 + back + 0.5 * coming, arel);
@@ -542,9 +544,9 @@ export default function make() {
         if (a.started && !m.cut && P.round) {
           let err = wrap(P.to - a.heading);
           if (err * P.way < 0 && Math.abs(err) > 2.4) err += P.way * Math.PI * 2;
-          inp.face = wrap(inp.face + wrap(a.heading + clamp(err, -1.3, 1.3) - inp.face) * sq);
+          inp.face = wrap(a.heading + clamp(err, -1.3, 1.3));
         } else inp.face = wrap(inp.face + wrap(P.to - inp.face) * sq);
-        if (st && st.on) { st.give = Math.max(st.give, sq > 0.5 ? 1 : sq); st.watch = P.to; if (sq > 0.5 && P.round) st.close = true; }
+        if (st && st.on) { st.give = Math.max(st.give, P.round ? 1 : sq); st.watch = P.to; if (P.round) st.close = true; }
       }
       if (st && st.on && near > 0.01) st.arms = Math.min(st.arms, 1 - 0.7 * near);
       const G = inp.gait;
@@ -556,7 +558,7 @@ export default function make() {
           G.most = Math.min(G.most ?? 1, 1 - 0.7 * d * (1 - smooth(0.1, 0.5, P.urge.x)));
         }
       }
-      const v = I.speed / (m.frame.k || 1), chop = g * smooth(0.6, 1.6, v) * (1 - calmOf(F));
+      const v = I.speed / (m.frame.k || 1), chop = g * smooth(0.6, 1.6, v) * (T ? 1 - smooth(0, 0.12, F.play.t - T.t0) : 1);
       askSteps(m.anim, inp, P.steps, 1 + 0.4 * chop * (1 - 0.6 * smooth(5, 8, v)), chop > 0.4 && !T);
     },
 

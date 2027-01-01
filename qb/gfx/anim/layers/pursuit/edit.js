@@ -7,7 +7,7 @@ import { qinvmul, qmul, qnlerp, smooth } from "../../locomotion/math.js";
 
 const ID = Float32Array.of(0, 0, 0, 1), D = new Float32Array(4), LAST = NB - 1;
 
-export const createEdit = () => ({ q: new Float32Array(NB * 4), y: 0, on: false, gone: 0 });
+export const createEdit = () => ({ q: new Float32Array(NB * 4), y: 0, on: false, gone: 0, from: 0 });
 
 // Leaves `keep` of what contact laid over m.base, and notes the rest.
 export function holdOff(E, m, keep) {
@@ -24,8 +24,12 @@ export function holdOff(E, m, keep) {
 export function carryOff(E, m, dt) {
   if (!E.on) return;
   if (!(m.owned > 0) || m.cut) { E.on = false; return; }
+  // Some clips come in at full weight and ease over from the pose they
+  // found, so only the rise from where it began counts.
+  if (E.gone === 0) E.from = m.mix;
   E.gone += dt;
-  const k = (1 - smooth(0, 0.8, m.mix)) * (1 - smooth(0.1, 0.4, E.gone));
+  const rise = E.from < 0.5 ? (m.mix - E.from) / (1 - E.from) : 0;
+  const k = (1 - smooth(0, 0.8, rise)) * (1 - smooth(E.from < 0.5 ? 0.1 : 0, E.from < 0.5 ? 0.4 : 0.3, E.gone));
   if (k <= 0.001) { E.on = false; return; }
   const o = m.pose, q = o.q;
   for (let i = 1; i < LAST; i++) { qnlerp(D, 0, ID, 0, E.q, i * 4, k); qmul(q, i * 4, q, i * 4, D, 0); }
