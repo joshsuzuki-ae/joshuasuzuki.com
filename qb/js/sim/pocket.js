@@ -208,6 +208,17 @@ export const shaped = (state) => !!state.pocket && !state.runBlocking && !(state
 const seedOf = (state) => state.setup.seed ?? 1;
 const lastBeatOf = (d) => d.setTime + (d.hitches || 0) * (d.beat || 0.45);
 
+// How well his blocker holds, as blockSkill in rush.js, which has already
+// scaled the drawn time. Holds are fitted here without it and it scales the
+// whole of the result, so that neither the added time nor the earliest win
+// waters it down.
+function keepSkill(state, rs) {
+  const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+  const k = b && b.pos !== "OL" && b.blockSkill ? b.blockSkill : 1;
+  if (k !== 1 && Number.isFinite(rs.winT)) rs.skill = k;
+  return rs.skill || 1;
+}
+
 export function startPocket(state) {
   state.blocks = [];
   const d = state.drop;
@@ -217,7 +228,8 @@ export function startPocket(state) {
   if (d.run || d.rpo || d.option || d.shovel || (state.playDef && state.playDef.family === "screen")) {
     for (const r of state.rushers) {
       if (!r.rush) continue;
-      r.rush.winT = r.rush.winT * PLAIN.hold + PLAIN.holdAdd;
+      const k = keepSkill(state, r.rush);
+      r.rush.winT = ((r.rush.winT / k) * PLAIN.hold + PLAIN.holdAdd) * k;
       dressRush(state, r, g);
     }
     return;
@@ -239,7 +251,8 @@ export function startPocket(state) {
   for (const r of state.rushers) {
     const rs = r.rush;
     if (!rs) continue;
-    rs.winT = rs.winT * POCKET.hold + POCKET.holdAdd + late - (rs.edge ? POCKET.edgeSooner : 0);
+    const k = keepSkill(state, rs);
+    rs.winT = ((rs.winT / k) * POCKET.hold + POCKET.holdAdd + late - (rs.edge ? POCKET.edgeSooner : 0)) * k;
     // Even a rep the blocker won gives way long after the last beat.
     const won = !Number.isFinite(rs.winT) && !!rs.blockerId;
     if (won) rs.winT = Math.max(3, lastBeatOf(d) + POCKET.lastWin + g.range(0, 0.6));
@@ -259,7 +272,8 @@ function timeHolds(state) {
   for (const r of state.rushers) {
     const rs = r.rush;
     if (!rs || !rs.blockerId || !Number.isFinite(rs.winT)) continue;
-    rs.winT = rs.whole ? rs.winT + state.lastBeat - lastBeatOf(d) : Math.max(0.8, rs.winT + more);
+    const k = rs.skill || 1;
+    rs.winT = rs.whole ? rs.winT + state.lastBeat - lastBeatOf(d) : Math.max(0.8, rs.winT / k + more) * k;
   }
 }
 
@@ -288,6 +302,7 @@ export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.i
   rs.od = POCKET.gap;
   rs.dbl = null;
   rs.doubled = false;
+  keepSkill(state, rs);
   rs.wait = 0;
   rs.due = null;
   rs.chipped = 0;
@@ -914,9 +929,11 @@ function locked(state, r) {
   spotOf(state, b, r, state.t, A);
   b.block.slide = b.block.role === "back" ? 0 : clamp(b.x - A.x, -1.5, 1.5) * (b.block.role === "out" ? 0.3 : 0.6);
   if (Number.isFinite(rs.winT) && !moved(state)) {
-    rs.winT = Math.max(0.8, rs.winT - Math.max(0, state.t - POCKET.owedFrom) * POCKET.owed);
-    rs.winT = Math.max(rs.winT, state.drop.setTime + POCKET.firstWin - state.t);
-    if (state.drop.straight && state.lastBeat !== undefined) rs.winT = Math.max(rs.winT, state.lastBeat + POCKET.beatWin - state.t);
+    const k = rs.skill || 1;
+    let hold = Math.max(0.8, rs.winT / k - Math.max(0, state.t - POCKET.owedFrom) * POCKET.owed);
+    hold = Math.max(hold, state.drop.setTime + POCKET.firstWin - state.t);
+    if (state.drop.straight && state.lastBeat !== undefined) hold = Math.max(hold, state.lastBeat + POCKET.beatWin - state.t);
+    rs.winT = hold * k;
   }
   // Power and swim go off the shoulder with room.
   if ((rs.move === "power" || rs.move === "swim") && b.block.role !== "out") {
@@ -1657,7 +1674,7 @@ function helpStep(state, b, dt) {
     if (k.dblI < 0 && r.rush.phase === "engaged" && dist(b, r) < 1.5) {
       k.dblI = state.blocks.length;
       state.blocks.push({ by: b.id, on: r.id, t0: state.t, t1: null, kind: "double" });
-      if (!r.rush.doubled && r.rush.hip === 0) r.rush.winT += POCKET.doubleHold;
+      if (!r.rush.doubled && r.rush.hip === 0) r.rush.winT += POCKET.doubleHold * (r.rush.skill || 1);
       r.rush.doubled = true;
     }
     return;
