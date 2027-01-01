@@ -114,7 +114,17 @@ export default function create() {
     const s = F.play, k = m.frame.k;
     const key = `${C.role}|${C.inside}|${seed}|${F.ballK}|${Math.abs(x - s.ballX) > 4}|${Math.abs(x - s.ballX) > 0.6}`;
     if (P.key === key && P.S && (C.role !== "center" || (Math.abs(P.cx - x) < 0.02 && Math.abs(P.cy - y) < 0.02))) return P.S;
-    const env = { far: Math.abs(x - s.ballX) };
+    const env = { far: Math.abs(x - s.ballX), nth: -1, deal: seed };
+    // His place among the men of his side who stand as he does.
+    const side = C.offense ? s.offense : s.defense;
+    if (side && (C.kind === "wr" || C.kind === "db")) {
+      env.nth = 0;
+      for (let i = 0; i < side.length; i++) {
+        const q = side[i];
+        if (q.id === m.id) break;
+        if (C.offense ? q.pos === "WR" || q.pos === "TE" : q.pos === "CB" || q.role === "DIME") env.nth++;
+      }
+    }
     if (C.role === "center") {
       // The spot a replay starts the snap from.
       let bx = s.ballX, by = s.los - 0.055;
@@ -171,7 +181,7 @@ export default function create() {
     P.opens = takes > 0 ? Math.max(0.1, takes - OPENS) : -1; P.after = 0;
     let waits = -1;
     if (clocked) {
-      const most = patience(s), late = back ? 1.25 : 1.0;
+      const most = patience(s), late = back ? 1.15 : 1.0;
       if (go >= 0) { delay = Math.max(delay, Math.min(go, late)); waits = Math.min(delay + 0.3, late + 0.05); }
       else if (P.opens > 0) {
         const leaves = meshGo(s);
@@ -436,7 +446,7 @@ export default function create() {
     const G = P.G;
     if (G.strides) return Math.min(G.timed ? end - 0.5 : LAST, (G.waitsTo >= 0 ? t : G.delay) + P.hold);
     if (P.opens > 0) return Math.min(LAST, Math.max(G.delay + 0.1, Math.min(P.opens - 0.12, Math.max(P.after, G.waitsTo >= 0 ? t : G.delay) + P.hold)));
-    if (G.timed) return Math.min(G.checks ? LAST + 0.2 : LAST, (G.waitsTo >= 0 ? t : Math.max(0, G.delay - 0.03)) + P.hold);
+    if (G.timed) return Math.min(G.checks ? LAST + 0.05 : LAST, (G.waitsTo >= 0 ? t : Math.max(0, G.delay - 0.03)) + P.hold);
     return P.hold;
   }
 
@@ -699,7 +709,7 @@ export default function create() {
       if (!G.timed) {
         if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
         if (G.mode === "burst" && P.still > 0) hold = G.strides ? Math.max(hold, Math.min(0.6, P.still + 0.3)) : Math.max(hold, P.still + 0.08);
-      } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : P.opens > 0 ? Math.min(LAST, P.opens - 0.12) : G.checks ? LAST + 0.2 : LAST;
+      } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : P.opens > 0 ? Math.min(LAST, P.opens - 0.12) : G.checks ? LAST + 0.05 : LAST;
       // Out of his own strides the legs go over just after a foot lands.
       if (G.strides && G.timed && G.waitsTo < 0 && G.steps > 0) hold = planted(G) ? hold - 0.12 : hold + 0.14;
       if (!P.leaving && t >= hold) leave(P, P.fade);

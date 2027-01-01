@@ -173,15 +173,15 @@ export function build(B, C, seed, env = {}) {
     s[LEAN] = Math.max(0, deg / DEG - 0.08);
     for (let n = 0; n < 3; n++) { lay(); s[LEAN] = clamp(s[LEAN] + (deg - leanNow()) / DEG, 0, 1.6); }
   };
-  // Raises or lowers the hips until the knees bend `deg` on average, never
-  // so high that one leg runs out of reach.
-  const bendTo = (deg) => {
+  // Raises or lowers the hips until the knees bend `deg` on average, or
+  // the one knee on side `only`, never so high that one leg runs out of reach.
+  const bendTo = (deg, only = 0) => {
     s[SINK] = 0; s[PY] = 1.3 * u;
     const top = s[PY] - lay();
     let lo = 0.7 * u, hi = top;
     for (let n = 0; n < 9; n++) {
       s[PY] = (lo + hi) / 2; lay();
-      if ((bendNow(L0) + bendNow(L1)) / 2 > deg) lo = s[PY]; else hi = s[PY];
+      if ((only ? bendNow(sk.sides[idx(only)]) : (bendNow(L0) + bendNow(L1)) / 2) > deg) lo = s[PY]; else hi = s[PY];
     }
     s[PY] = (lo + hi) / 2; lay();
   };
@@ -189,6 +189,21 @@ export function build(B, C, seed, env = {}) {
   const spread = (a, b) => clamp(j(a) * 0.95 + j(b) * 0.4, -1, 1);
   // Loose arms hanging under the shoulders, a little ahead of them.
   const loose = (sg, fwd = 0.12, out = 0.06, len = 0.95, curl = 0.5) => hand(sg, from(sg, out + clear, -len, fwd), dir(sg, 0.45, 0, -1), { curl });
+
+  // An arm held ready with the elbow bent: `fwd` ahead of the shoulder and
+  // `down` below it, in shares of the reach.
+  const ready = (sg, fwd, down, out = 0.04, curl = 0.6) => hand(sg, from(sg, out + clear, -down, fwd), dir(sg, 0.3, fwd < 0 ? 0.2 : -0.6, -1), { curl });
+  // A hand hanging just before the knee on its side, the arm let down
+  // most of its length.
+  const byKnee = (sg, fwd = 0.16, out = 0.02, len = 0.92, curl = 0.4) => {
+    const N = knee(sg), S = sh(sg), d = dir(sg, out * u, 0, fwd * u);
+    // Partway from plumb under the shoulder to the knee.
+    const x = N[0] + d[0] + (S[0] - N[0] - d[0]) * 0.25, z = N[2] + d[2] + (S[2] - N[2] - d[2]) * 0.3;
+    const far = Math.hypot(x - S[0], z - S[2]), L = len * A;
+    hand(sg, [x, S[1] - Math.sqrt(Math.max(0.36 * A * A, L * L - far * far)), z], dir(sg, 0.3, 0.1, -1), { curl });
+  };
+  // One of `of` ways, dealt round the men of a side so that neighbours differ.
+  const dealt = (of) => (env.nth >= 0 ? (env.nth + pick(env.deal | 0, 77, of)) % of : one(1, of));
 
   let lead = 0, twoHands = false; // the foot in front, +1 left
   const any = j(1) > 0 ? 1 : -1;
@@ -306,25 +321,27 @@ export function build(B, C, seed, env = {}) {
       break;
     }
     case "wide": case "flanker": case "split": {
-      // A long stagger with the weight toward the front foot and the back
-      // leg reaching behind on its toes. Arms hang loose; eyes in on the ball.
+      // A long stagger with the weight over a bent front knee and the back
+      // leg reaching behind, up on its toes. Eyes in on the ball.
       const on = r === "wide", tight = r === "split";
-      const st = (on ? 0.96 : tight ? 0.82 : 0.92) + j(2) * 0.14, w = (tight ? 0.15 : 0.12) + j(3) * 0.025;
+      const st = (on ? 0.99 : tight ? 0.86 : 0.96) + j(2) * 0.07, w = (tight ? 0.15 : 0.12) + j(3) * 0.025;
       lead = IN;
       // Deeper lean goes with a more bent front knee.
-      const low = spread(5, 4), deg = (on ? 28 : tight ? 32 : 27) + low * (low < 0 ? 10 : 12), z = 0.04;
-      const share = 0.37 + j(17) * 0.03;
-      trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.12 + j(9) * 0.06, reach: 0.04 });
+      const low = spread(5, 4), deg = (on ? 29 : tight ? 33 : 28) + low * (low < 0 ? 9 : 11), z = 0.08;
+      const share = 0.24 + (st - 0.96) * 0.3 + j(17) * 0.02;
+      trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.1 + j(9) * 0.06, reach: 0.04 });
       s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
-      foot(IN, w, z + st * share, { turn: 0.06, heel: 0.06 + j(10) * 0.05, knee: 0.04 });
-      foot(OUT, w + 0.02, z - st * (1 - share), { turn: 0.2 + j(11) * 0.1, heel: 0.42 + j(12) * 0.12, knee: 0.06 });
-      leanTo(deg); bendTo((tight ? 46 : 36) + low * 10);
-      const style = one(1, 5), a = j(13) * 0.06;
-      if (style === 0) { loose(IN, 0.06 + a, 0.08); loose(OUT, 0.2 + a, 0.06); }
-      else if (style === 1) { loose(IN, -0.08 + a, 0.08); loose(OUT, 0.3, 0.04, 0.88); }
-      else if (style === 2) { onThigh(IN, 0.55, 0.07); loose(OUT, 0.18 + a, 0.06); }
-      else if (style === 3) { loose(OUT, 0.32, 0.04, 0.86, 0.65); loose(IN, -0.18, 0.08, 0.9, 0.65); }
-      else { loose(IN, 0.14, 0.12, 0.9); loose(OUT, 0.1 + a, 0.12, 0.9); }
+      foot(IN, w, z + st * share, { turn: 0.06, heel: 0.1 + j(10) * 0.05, knee: 0.04 });
+      foot(OUT, w + 0.02, z - st * (1 - share), { turn: 0.18 + j(11) * 0.1, heel: 0.95 + j(12) * 0.1, knee: 0.06 });
+      leanTo(deg); bendTo((tight ? 56 : 50) + low * 7, IN);
+      // Some hang both arms loose, some hold one forward.
+      const style = dealt(6), a = j(13) * 0.05;
+      if (style === 0) { loose(IN, 0.1 + a, 0.1, 0.94); loose(OUT, 0.2 + a, 0.06, 0.93); }
+      else if (style === 1) { ready(OUT, 0.46 + a, 0.62, -0.04, 0.7); ready(IN, -0.26, 0.82, 0.1, 0.7); }
+      else if (style === 2) { loose(IN, 0.18, 0.12, 0.9); loose(OUT, 0.12 + a, 0.1, 0.92); }
+      else if (style === 3) { ready(OUT, 0.44 + a, 0.68, 0, 0.6); loose(IN, 0.02, 0.1, 0.93); }
+      else if (style === 4) { onThigh(IN, 0.62, 0.08); loose(OUT, 0.2 + a, 0.06, 0.92); }
+      else { ready(OUT, 0.5 + a, 0.56, -0.08, 0.7); ready(IN, -0.16, 0.84, 0.1, 0.65); }
       life = { sway: 0.35, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.7, bob: 0 };
       break;
     }
@@ -391,17 +408,17 @@ export function build(B, C, seed, env = {}) {
     }
     case "press": {
       // Up on the receiver: feet near square, folded well forward at the
-      // hips, hands hanging low in front of the thighs.
+      // hips with the eyes up on him and the hands hanging by the knees.
       lead = IN;
       const st = 0.11 + j(2) * 0.08, w = 0.24 * (1 + j(3) * 0.12), low = spread(5, 4);
-      trunk(1.0, -0.14, 0.8, { arch: 0.06 + j(6) * 0.04, yaw: -IN * 0.05, twist: IN * 0.05, look: j(8) * 0.06, nod: 0.24 + j(9) * 0.06, reach: 0.08 });
+      trunk(1.0, -0.14, 0.8, { arch: -0.02 + j(6) * 0.03, yaw: -IN * 0.05, twist: IN * 0.05, look: j(8) * 0.06, nod: -0.12 + j(9) * 0.04, reach: 0.04, shrug: 0 });
       foot(IN, w, 0.02 + st / 2, { turn: 0.14 + j(10) * 0.06, heel: 0.14, knee: 0.2 }); foot(OUT, w, 0.02 - st / 2, { turn: 0.2 + j(11) * 0.06, heel: 0.2, knee: 0.2 });
-      leanTo(51 + low * 8); bendTo(52 + low * 7);
-      const style = one(1, 4), h = j(13) * 0.05;
-      if (style === 0) { loose(1, 0.14 + h, 0.02, 0.9, 0.35); loose(-1, 0.14 + h, 0.02, 0.9, 0.35); }
-      else if (style === 1) { loose(IN, 0.3 + h, 0, 0.84, 0.3); loose(OUT, 0.1, 0.04, 0.9, 0.35); }
-      else if (style === 2) { guard(1, 0.04, -0.82 + h, 0.26, { curl: 0.3 }); guard(-1, 0.04, -0.82 + h, 0.26, { curl: 0.3 }); }
-      else { loose(1, 0.24 + h, 0.06, 0.88, 0.3); loose(-1, 0.2 + h, 0.06, 0.88, 0.3); }
+      leanTo(51 + low * 8); bendTo(54 + low * 6);
+      const style = dealt(4), h = j(13) * 0.03;
+      if (style === 0) { byKnee(1, 0.17 + h); byKnee(-1, 0.17 + h); }
+      else if (style === 1) { byKnee(IN, 0.26 + h, 0, 0.88, 0.3); byKnee(OUT, 0.15, 0.03, 0.93); }
+      else if (style === 2) { onThigh(1, 1.0, 0.02); onThigh(-1, 1.0, 0.02); }
+      else { byKnee(1, 0.2 + h, -0.03, 0.9, 0.3); byKnee(-1, 0.18 + h, -0.03, 0.91, 0.3); }
       life = { sway: 0.8, breath: 1, scan: 0.15, every: 2.6, hands: 1.2, bob: 0.6 };
       break;
     }
@@ -415,12 +432,13 @@ export function build(B, C, seed, env = {}) {
       foot(OUT, w, 0.08 + st * 0.5, { about: turn * 0.85, turn: 0.06, heel: 0.12, knee: 0.1 });
       foot(IN, w, 0.08 - st * 0.5, { about: turn * 0.85, turn: 0.3, heel: 0.25, knee: 0.1 });
       leanTo(32 + low * 11); bendTo(42 + low * 10);
-      const style = one(1, 5), h = j(13) * 0.05;
-      if (style === 0) { loose(1, 0.22 + h, 0.08, 0.9); loose(-1, 0.22 + h, 0.08, 0.9); }
-      else if (style === 1) { hand(IN, from(IN, 0.04, -0.74 + h, 0.32), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.02), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
-      else if (style === 2) { loose(OUT, 0.1, 0.12, 0.92); loose(IN, 0.28 + h, 0.06, 0.86); }
-      else if (style === 3) { guard(1, 0.08, -0.8 + h, 0.34, { curl: 0.5 }); guard(-1, 0.08, -0.8 + h, 0.34, { curl: 0.5 }); }
-      else { loose(IN, 0.3, 0.06, 0.86); loose(OUT, 0.16 + h, 0.1, 0.92); }
+      // Elbows soft, hands in before the thighs.
+      const style = dealt(5), h = j(13) * 0.04;
+      if (style === 0) { ready(1, 0.26 + h, 0.83, 0.02, 0.5); ready(-1, 0.22 + h, 0.84, 0.02, 0.5); }
+      else if (style === 1) { ready(IN, 0.36 + h, 0.73, 0, 0.6); ready(OUT, -0.16, 0.85, 0.08, 0.6); }
+      else if (style === 2) { ready(OUT, 0.1, 0.87, 0.08, 0.5); ready(IN, 0.32 + h, 0.77, 0, 0.5); }
+      else if (style === 3) { guard(1, 0.02, -0.72 + h, 0.36, { curl: 0.5 }); guard(-1, 0.02, -0.74 + h, 0.34, { curl: 0.5 }); }
+      else { onThigh(OUT, 0.62, 0.06); ready(IN, 0.28 + h, 0.79, 0.02, 0.5); }
       life = { sway: 1, breath: 1, scan: 0.3, every: 2.2, hands: 1, bob: 0.5 };
       break;
     }
