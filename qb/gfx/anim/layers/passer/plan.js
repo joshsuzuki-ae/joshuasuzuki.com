@@ -11,6 +11,7 @@ import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.
 import { shapeOf, before, after, pace, unpace, BEGIN } from "./stroke.js";
 import { styleOf, keyOf } from "../throw/style.js";
 import { EARLY, SETTLE, brakeOf, carryOn, carryShape } from "../throw/feet.js";
+import { ridesOut } from "../throw/live.js";
 import { meshOf, dropEndOf, hitchAt, clockOf as snapClock } from "../../sim-read.js";
 
 export { layFeet, layDrift, hurry, footAt } from "../throw/feet.js";
@@ -135,6 +136,8 @@ function makePlan(s, ti, r, seed, k) {
   if (met) {
     // Out of the mesh early enough to show a windup.
     take = Math.max(Math.min(snap, 0.2), Math.min(met, rel - 0.5));
+    // A throw that waited for the ride begins once the ride is over.
+    if (ti.t > d.mesh && ridesOut(s, ti.commandT, ti.t)) take = d.mesh;
     free = take + 0.02;
   }
   let S = pickThrow(ti, dist, speed / k, seed);

@@ -20,6 +20,14 @@ export const lagFor = (dist) => clamp(0.25 * (0.25 + dist / 22), 0.03, RELEASE);
 // When the motion of a thrown ball began.
 export const beganOf = (ti) => (Number.isFinite(ti.windT) ? ti.windT : ti.commandT ?? ti.t);
 
+// Whether a throw called for at `t0` in an RPO waits for the ride at the
+// mesh to end (`s.drop.ride`). `t` is when that is asked.
+export function ridesOut(s, t0, t = s.t) {
+  const d = s.drop;
+  if (!d || !d.ride || !(t0 < d.mesh)) return false;
+  return !(s.scramble && s.scramble.t0 <= t + 1e-6);
+}
+
 // How much of the windup's size fits in `W` seconds.
 export const ampFor = (W) => lerp(0.55, 1, smooth(0.14, 0.45, W));
 

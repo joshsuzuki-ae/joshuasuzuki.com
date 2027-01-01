@@ -15,6 +15,7 @@ import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
 import { fitHeight, fitKnee, fitLead, fitTwist, fitChest, fitShoulders } from "./layers/throw/body.js";
+import { ridesOut } from "./layers/throw/live.js";
 import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
@@ -114,7 +115,7 @@ function modeOf(C, m, F) {
     if (s.ball.state !== "held" || s.carrier || s.qbRunner || !keeps(k)) return "";
     // Up to a handoff he waits with the source that will show the mesh.
     const d = s.drop || {};
-    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && !s.throwQueue && s.t < (d.shovel || d.mesh)))) {
+    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && (!s.throwQueue || ridesOut(s, s.throwQueue.t0)) && s.t < (d.shovel || d.mesh)))) {
       // On a tape he comes out of the mesh in time to wind up.
       const P = s.tape && !d.run && !d.shovel ? planOf(s, m.seed, m.frame.k) : null;
       if (!P || s.t < P.take) return "";

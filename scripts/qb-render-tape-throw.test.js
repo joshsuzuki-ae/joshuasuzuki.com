@@ -23,7 +23,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", motion: "js/gameday/motion.js",
     plays: "../scripts/gfx-preview/plays.js", stroke: "gfx/anim/layers/passer/stroke.js", throws: "gfx/anim/qb-throw.js",
     style: "gfx/anim/layers/throw/style.js", feet: "gfx/anim/layers/throw/feet.js", live: "gfx/anim/layers/throw/live.js",
-    body: "gfx/anim/layers/throw/body.js", cast: "gfx/anim/layers/passer/cast.js",
+    body: "gfx/anim/layers/throw/body.js", cast: "gfx/anim/layers/passer/cast.js", plan: "gfx/anim/layers/passer/plan.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -313,4 +313,15 @@ test("a back leg let go of mid-swing comes down without a jump", () => {
     was = now;
   }
   assert.ok(dist(was, [-0.1, 0.2, -0.5]) < 1e-9);
+});
+
+test("an RPO throw called early waits for the ride at the mesh", () => {
+  const plan = (ride, commandT) => M.plan.planOf({ tape: {}, t: 0.5, offense: [], byId: {}, qb: { x: 0, y: -5 }, ball: {}, drop: { rpo: true, mesh: 0.95, ride },
+    throwInfo: { t: 1.2, commandT, targetId: "o_Z", type: "bullet", platform: "set", dist: 12, qb: { x: 0, y: -5 }, aim: { x: 6, y: 5 } } }, 7, 1);
+  const rode = plan(1.2, 0.8);
+  assert.equal(rode.take, 0.95);
+  assert.ok(rode.from >= 0.95 && rode.W > 0.2);
+  assert.ok(plan(undefined, 0.8).take < 0.95, "without a ride he comes out early");
+  assert.ok(!M.live.ridesOut({ t: 1, drop: { mesh: 0.95, ride: 1.2 } }, 1));
+  assert.ok(!M.live.ridesOut({ t: 0.9, drop: { mesh: 0.95, ride: 1.2 }, scramble: { t0: 0.85 } }, 0.8));
 });
