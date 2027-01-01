@@ -33,6 +33,7 @@ const EARLY = 0.2, OPENS = 2; // seconds before he is needed that he is out; yar
 const GIVEN = 0.08; // yards aside the game must have moved him for that side to be taken
 const YIELD = 0.15; // and for a side already taken the other way to be given up
 const TIE = 0.12; // nearer dead on than this either way is about as far
+const ASTRAY = 0.3; // yards off on the other side, as drawn, that his own way outweighs what the game gave
 const FLOOR = 0.75; // closest he comes to the quarterback to spare someone else
 // Cutting back in behind the quarterback, clear of whoever stands beyond.
 const TUCK = 4, TGRIP = 45; // yards a second in at most, and how quickly that speed changes
@@ -296,6 +297,20 @@ function holdIn(s, p, F, qx, qy, t, shift, old) {
   const w = Math.hypot(wx, wy);
   if (w > K.v) { wx *= K.v / w; wy *= K.v / w; }
   easeTo(wx, wy, K.ease);
+}
+
+// ---- Once the ball is out the simulation itself bends a free blocker in
+// the shaped pocket round the quarterback (goBy in sim/pocket.js).
+function goesBy(s, p, old) {
+  const k = p.block;
+  if (s.phase !== "air" || !k || k.by === undefined || !fin(POCKET.byQb) || !inPocket(s) || p.screenBlock) return false;
+  if (old) {
+    if (Array.isArray(s.blocks)) for (const b of s.blocks) if (b.by === p.id && b.t0 <= s.t && (b.t1 == null || b.t1 > s.t)) return false;
+    return true;
+  }
+  if (p.status !== "blocking" || k.stepT === undefined || s.t - k.stepT > 0.05) return false;
+  const r = k.rusherId ? s.byId[k.rusherId] : null;
+  return !(r && r.rush && r.rush.phase === "engaged");
 }
 
 // ---- A screen man's way (sim/screen-play.js, sim/screen-rules.js).
@@ -621,14 +636,18 @@ function heading(p, nx, ny) {
 
 // Sets the side (e.nx, e.ny) he goes round on. R is the simulated way past,
 // (gx, gy) what the game's own spacing has moved him.
-function choose(e, men, list, it, qb, gx, gy, room, scale) {
+function choose(e, men, list, it, qb, gx, gy, room, scale, measured = false) {
   const { i, t, x, y } = nearest(R), a = Math.max(0, i - 3), b = Math.min(N, i + 3);
   const fx = R[b * 2] - R[a * 2], fy = R[b * 2 + 1] - R[a * 2 + 1], fl = Math.hypot(fx, fy), gl = Math.hypot(gx, gy), c = Math.hypot(x, y);
   let nx, ny, k;
   if (fl / ((b - a) * H) > 1) {
     nx = -fy / fl; ny = fx / fl;
     const gave = gx * nx + gy * ny, off = x * nx + y * ny;
-    if (Math.abs(gave) >= GIVEN * scale) k = Math.sign(gave); // where the game has sent him
+    // A little room given against the way he clearly passes is no choice
+    // of side: following it would take him across the quarterback.
+    const astray = measured && Math.abs(gave) >= GIVEN * scale && -(off + gave) * Math.sign(gave) > ASTRAY * scale;
+    if (astray) { k = Math.sign(off); e.own = true; }
+    else if (Math.abs(gave) >= GIVEN * scale) k = Math.sign(gave); // where the game has sent him
     else if (Math.abs(off) >= TIE * scale) k = Math.sign(off); // the shorter way, as any parting would take
     else {
       // Nearly dead on: the clearer way, or the way he is headed after.
@@ -854,10 +873,15 @@ export function createAvoid() {
           const laid = s.playAction && !leftFake(s) ? laidSide(s, p) : 0;
           const fake = !!laid || (!!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t)), room = (fake ? FAKE_ROOM : ROOM) * scale;
           if (near >= room) continue;
+          // Kept clear by the simulation on a side of its own choosing.
+          // Should he come too close all the same, he is moved straight out.
+          const by = !fake && room < POCKET.byQb + 0.2 && goesBy(s, p, !live), d0 = Math.hypot(D[0], D[1]);
+          if (by && (d0 > 0.65 || d0 < 0.2)) continue;
           const settles = fake && live && !laid;
           if (settles && t > 0.5 && !PLANS.get(s.offense).sure) continue;
           e = entry(); e.fake = fake; if (fake) e.side = laid || plan.side; if (laid) e.laid = true;
-          choose(e, men, list, it, qb, gx, gy, room, scale);
+          if (by) { e.nx = D[0] / d0; e.ny = D[1] / d0; e.own = e.by = true; }
+          else choose(e, men, list, it, qb, gx, gy, room, scale, s.physics === 2 && !fake);
           // The side is settled only once it is time to move.
           if (due(R, e.nx, e.ny, room, scale) <= 0 && due(D, e.nx, e.ny, room, scale) <= 0) continue;
           const gave = gx * e.nx + gy * e.ny;
@@ -867,7 +891,9 @@ export function createAvoid() {
           Object.assign(e, { on: true, got: Math.max(0, gave), against: Math.max(0, -gave), tx: gx - gave * e.nx, ty: gy - gave * e.ny }); men.set(p.id, e);
         }
         // The game has since chosen the other way round: go with it.
-        if (e.on && gx * e.nx + gy * e.ny < -YIELD * scale && Math.hypot(D[0], D[1]) > ROOM * scale) { e.on = false; e.yields = true; }
+        if (e.on && !e.own && gx * e.nx + gy * e.ny < -YIELD * scale && Math.hypot(D[0], D[1]) > ROOM * scale) { e.on = false; e.yields = true; }
+        // Set out before the throw, and the simulation now takes him round.
+        if (e.on && !e.fake && !e.by && s.phase === "air" && ROOM * scale < POCKET.byQb + 0.2 && Math.hypot(D[0], D[1]) > ROOM && goesBy(s, p, !live)) { e.on = false; e.yields = true; }
         if (e.on) {
           // How far the game has moved him that way. The rest of what it
           // moved him is taken gently, as its nudges can be abrupt.
