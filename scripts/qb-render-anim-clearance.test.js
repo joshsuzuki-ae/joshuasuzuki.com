@@ -49,12 +49,21 @@ function gap(d, id, at) {
 }
 const items = (s) => [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: { kind: "run", face: p.facing } }));
 
+// Where the simulation lays a fake out beside the quarterback
+// (s.playAction), no back comes through him. There the lanes are handed
+// each back on the quarterback's own line instead.
+function throughHim(s, list) {
+  if (!s.playAction) return list;
+  for (const it of list) if (it.p.pos === "RB" || it.p.pos === "FB") { it.p = { ...it.p, x: s.qb.x, vx: s.qb.vx }; it.x = it.p.x; }
+  return list;
+}
+
 test("a back coming through the quarterback goes round him smoothly", () => {
   const s = snap(), lanes = M.lanes.createLanes(), was = new Map();
   let raw = 9, drawn = 9, most = 0, jump = 0;
   for (let i = 0; i < 150 && s.phase === "live"; i++) {
     M.engine.step(s, DT);
-    const list = items(s), before = s.offense.map((p) => p.x);
+    const list = throughHim(s, items(s)), before = s.offense.map((p) => p.x);
     lanes.update(list, s, { eyes: s.qb.id, dt: DT });
     assert.deepEqual(s.offense.map((p) => p.x), before, "the simulation is untouched");
     for (const it of list) {
@@ -66,7 +75,7 @@ test("a back coming through the quarterback goes round him smoothly", () => {
       if (s.t > 0.3) { raw = Math.min(raw, Math.hypot(it.p.x - s.qb.x, it.p.y - s.qb.y)); drawn = Math.min(drawn, Math.hypot(it.x - s.qb.x, it.y - s.qb.y)); }
     }
   }
-  assert.ok(raw < 0.6, `the simulation runs a back through him (${raw})`);
+  assert.ok(raw < 0.6, `${s.playAction ? "a back on his line runs" : "the simulation runs a back"} through him (${raw})`);
   assert.ok(drawn > 0.75, `drawn, he passes clear (${drawn})`);
   assert.ok(most <= 0.855 && jump < 0.12, `bounded and smooth (${most}, ${jump})`);
 });
