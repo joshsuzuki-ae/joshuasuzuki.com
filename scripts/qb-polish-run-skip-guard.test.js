@@ -192,6 +192,8 @@ test("a called handoff rests only for an echo", async () => {
 
 test("the tail of an incompletion skips at once, on an RPO too", async () => {
   const r = await rig();
+  // (Once the snap has reached him.)
+  if (r.app.state.clock) play(r.M, r.app.state, r.app.state.clock.snap + 0.05);
   r.down();
   assert.equal(r.M.command(r.app.state, { type: "throwAway" }), true);
   play(r.M, r.app.state);
