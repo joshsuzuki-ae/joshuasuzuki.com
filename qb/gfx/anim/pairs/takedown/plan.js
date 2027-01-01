@@ -151,15 +151,20 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const run = H && H.dvx != null ? -(H.dvx * Math.cos(bearing) + H.dvy * Math.sin(bearing)) : null;
   const hard = run === null ? sat((R.close - 2) / 6) : 0.5 * sat((R.close - 2) / 6) + 0.5 * sat((run - 0.5) / 5);
   const speed = far / Math.max(0.3, total);
+  // Stopped far shorter than his run would carry him, as a scrambling
+  // quarterback is.
+  const pace = H ? Math.hypot(H.vx, H.vy) : 0;
+  const checked = kind === "sack" || kind === "hit" || !(pace > 3) ? 0 : sat((pace - 3) / 2) * sat((0.45 - gone / (pace * total)) / 0.12);
   // Carried on over the turf after landing.
   const onward = gone > 0.3 ? mixDir(F, travel, 0.6) : F;
   const plan = {
     R, S, kind, scale, t0: R.t0, fallT, t1: R.t1, total, drive, drop,
-    bearing, push, angle, head, side, travel, far, speed, F, lie, relF, relR, turn, long, hard, u,
+    bearing, push, angle, head, side, travel, far, speed, checked, F, lie, relF, relR, turn, long, hard, u,
     at, spot, way: G.way || null, low, over: kind === "dive" && A < 1.2,
     prone: sat(Math.cos(relF) * 0.5 + 0.5), // 1 face down, 0 on his back
     // Hips come to rest a little short of the spot, so the body lies across it.
-    rest: kind === "hit" ? lerp(-0.15, 0.3, sat(Math.cos(off) * far / 1.5)) : -0.22,
+    // Stopped short, they rest on it.
+    rest: kind === "hit" ? lerp(-0.15, 0.3, sat(Math.cos(off) * far / 1.5)) : -0.22 * (1 - checked),
     slide: clamp(0.16 + 0.06 * speed + (kind === "hit" ? 0.08 : 0), 0.18, 0.34) * (kind === "sack" ? 0.7 : 1),
     onward,
     settle: 0.4 + 0.12 * u[4],

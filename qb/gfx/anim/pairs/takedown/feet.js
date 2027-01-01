@@ -30,9 +30,11 @@ export function createFeet(from, was, h, to, dur, go, soon = false) {
   const feet = SIDES.map((S) => {
     const L = S.leg, p = from.p[L.c].slice();
     const v = moving ? clampLen(mul(sub(p, was.p[L.c]), 1 / h), 8 * k) : [0, 0, 0];
+    // What a fast foot had beyond that dies away within a few frames.
+    const rush = moving ? sub(clampLen(mul(sub(p, was.p[L.c]), 1 / h), 16 * k), v) : [0, 0, 0];
     const rel = sub(p, from.p[L.a]), n = norm(rel, [0, 0, -1]), bend = bendOf(from, L);
     const up = Math.min(p[2] - ANKLE * k, from.p[S.ball][2] - TOE * k) / k;
-    return { S, L, most: (L.lu + L.ll) * k, p, v, up, r0: len(rel), q: from.q[L.c], tq: qm(qi(from.q[L.c]), from.q[S.ball]),
+    return { S, L, most: (L.lu + L.ll) * k, p, v, rush, up, r0: len(rel), q: from.q[L.c], tq: qm(qi(from.q[L.c]), from.q[S.ball]),
       at: p.slice(), n, twist: turnOf(bendFor(to, L, n), bend, n),
       away: Math.hypot(p[0] - to.p[L.c][0], p[1] - to.p[L.c][1]) / k, steps: [], cur: -1,
       bend, own0: qrot(qi(from.q[1]), rel),
@@ -73,7 +75,8 @@ export function createFeet(from, was, h, to, dur, go, soon = false) {
       let p = madd(o, n, r);
       if (p[2] < low) { p = [p[0], p[1], low]; const v = sub(p, o); r = len(v) || r; n = norm(v, n); }
       const A = L.lu * k, C = L.ll * k, max = A + C - 1e-4;
-      const high = Math.min(max, Math.max(max - 0.06 * k * own, tl, lerp(tl, F.r0, 1 - e)));
+      // Carried on past where it began, the leg straightens softly.
+      const high = Math.min(max, Math.max(max - 0.08 * k * own, lerp(Math.min(tl, F.r0), tl, smooth(u)), lerp(tl, F.r0, 1 - e)));
       if (r > high) { const z = Math.max(1e-4, max - high); r = high + z * (1 - Math.exp(-(r - high) / z)); }
       r = clamp(lerp(tl, r, own), Math.abs(A - C) + 0.1 * k, max);
       // The knee follows round no faster than it can.
@@ -129,8 +132,8 @@ export function createFeet(from, was, h, to, dur, go, soon = false) {
           const land = s.last ? goal : F.land;
           const u = sat((t - s.a) / (s.b - s.a)), e = smooth(u);
           // What speed it had dies away as it sets off.
-          const c = (t - s.a) * (1 - u) ** 2;
-          at = [lerp(F.start[0], land[0], e) + F.carry[0] * c, lerp(F.start[1], land[1], e) + F.carry[1] * c, lerp(F.start[2], land[2], e) + F.lift * arc(u) + Math.max(0, F.carry[2]) * c];
+          const c = (t - s.a) * (1 - u) ** 2, cr = F.carry === F.v ? c * Math.exp(-(t - s.a) / 0.05) : 0;
+          at = [lerp(F.start[0], land[0], e) + F.carry[0] * c + F.rush[0] * cr, lerp(F.start[1], land[1], e) + F.carry[1] * c + F.rush[1] * cr, lerp(F.start[2], land[2], e) + F.lift * arc(u) + Math.max(0, F.carry[2]) * c];
           q = slerp(F.sq, T.q[L.c], e);
           F.at = at; F.q = q;
         }
