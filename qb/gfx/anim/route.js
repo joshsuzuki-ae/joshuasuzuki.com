@@ -10,6 +10,7 @@
 // after the catch get no hint. A route the simulation may convert according
 // to the coverage, or one its receiver busted, is released only once he is
 // visibly turning, so the animation never gives it away early.
+import { hypot2 } from "../../js/gameday/hypot.js";
 import { wrap, clamp } from "./locomotion/math.js";
 import { measured } from "./sim-read.js";
 
@@ -18,7 +19,7 @@ const INTO = 4.5, OUT = 3; // yards before and after a corner it counts for
 const CHAIN = 3.2; // yards; corners closer than this that bend one way are one break
 
 const dirOf = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
-const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+const gap = (a, b) => hypot2(b.x - a.x, b.y - a.y);
 
 // out:   heading out of the break (world radians)
 // turn:  signed angle of the whole break, positive to the left
@@ -27,7 +28,17 @@ const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
 // stem:  yards of straight running into the corner
 // sure:  false while the coverage may still have him stop at the corner
 // plain: false when the coverage may change what he does at the corner
-export const createBreakHint = () => ({ out: 0, turn: 0, ahead: 0, run: Infinity, stem: 0, sure: true, plain: true });
+export const createBreakHint = () => ({ out: 0, turn: 0, ahead: 0, run: Infinity, stem: 0, sure: true, plain: true, later: 0 });
+
+// The layer that shapes planned breaks (layers/routes.js) mostly sets this
+// hint aside. holdHint() has the next routeBreak() on `o` wait; owedHint()
+// then fills it if one was asked for and `want`.
+export const holdHint = (o) => { o.later = 1; };
+export function owedHint(o, p, s, replay, want) {
+  const owed = o.later === 2;
+  o.later = 0;
+  return owed && want ? routeBreak(o, p, s, replay) : null;
+}
 
 // Angle turned at corner i, 0 at the end of the route or on a degenerate leg.
 function corner(pts, home, i) {
@@ -36,8 +47,12 @@ function corner(pts, home, i) {
   return wrap(dirOf(w, b) - dirOf(a, w));
 }
 const joins = (pts, home, i) => {
-  const t0 = corner(pts, home, i), t1 = corner(pts, home, i + 1);
-  return Math.abs(t0) > 0.15 && Math.abs(t1) > 0.15 && t0 * t1 > 0 && Math.abs(t0 + t1) < 2.8 && gap(pts[i], pts[i + 1]) < CHAIN;
+  const w = pts[i], b = pts[i + 1];
+  if (!w || !b || !(gap(w, b) < CHAIN)) return false;
+  const t0 = corner(pts, home, i);
+  if (!(Math.abs(t0) > 0.15)) return false;
+  const t1 = corner(pts, home, i + 1);
+  return Math.abs(t1) > 0.15 && t0 * t1 > 0 && Math.abs(t0 + t1) < 2.8;
 };
 
 // `o` is filled and returned, or null comes back when there is no break to
@@ -45,6 +60,10 @@ const joins = (pts, home, i) => {
 // the route has been run, so `replay` finds the corner by position. `into`
 // is how many yards before a corner it is told.
 export function routeBreak(o, p, s, replay = false, into = INTO) {
+  if (o.later) {
+    if (o.later === 1) { o.later = 2; return null; }
+    o.later = 0; // never collected
+  }
   const r = p.route, pts = r && r.pts;
   if (!pts || pts.length < 2 || r.block || r.stalk || p.side === "D" || p.pos === "QB" || p.pos === "OL") return null;
   if (p.screenBlock || (s.phase !== "live" && s.phase !== "air")) return null;
@@ -52,7 +71,7 @@ export function routeBreak(o, p, s, replay = false, into = INTO) {
   const ball = s.ball;
   if (s.phase === "air" && ball && ball.targetId === p.id && !ball.throwaway) return null;
   if (!replay && (p.status !== "route" || r.sideline)) return null;
-  if (Math.hypot(p.vx || 0, p.vy || 0) < 1.5) return null;
+  if (hypot2(p.vx || 0, p.vy || 0) < 1.5) return null;
   const now = Math.atan2(p.vy, p.vx), home = p.home, last = pts.length - 2;
   const covert = !!r.vsMan || !!p.busted || (!!p.routeKey && !!r.key && r.key !== p.routeKey && !p.jetSnap);
   let best = Infinity;
@@ -63,14 +82,16 @@ export function routeBreak(o, p, s, replay = false, into = INTO) {
     const from = i; i = j;
     if (!replay && (from > r.idx || j < r.idx - 2)) continue;
     const a = from ? pts[from - 1] : home, w = pts[from], e = pts[j], b = pts[j + 1];
-    if (!a || gap(a, w) < 0.8 || gap(e, b) < 0.3) continue;
+    if (!a) continue;
+    // Too far off either way to count.
+    if (gap(p, w) > into && (replay ? gap(p, w) > OUT && gap(p, e) > OUT : j < r.idx && gap(p, e) > OUT)) continue;
+    if (gap(a, w) < 0.8 || gap(e, b) < 0.3) continue;
     const way = dirOf(a, w), out = dirOf(e, b);
     let turn = wrap(out - way);
+    if (Math.abs(turn) < MIN_BREAK) continue;
     // Near a half turn, the first corner says which way round he goes.
-    const lead = corner(pts, home, from);
-    if (Math.abs(turn) > 2.6 && lead * turn < 0) turn += Math.sign(lead) * 2 * Math.PI;
+    if (Math.abs(turn) > 2.6) { const lead = corner(pts, home, from); if (lead * turn < 0) turn += Math.sign(lead) * 2 * Math.PI; }
     const size = Math.abs(turn), sign = turn < 0 ? -1 : 1;
-    if (size < MIN_BREAK) continue;
     let run = Infinity, walk = 0;
     for (let k = from + 1; k < pts.length && walk < 12; k++) { walk += gap(pts[k - 1], pts[k]); if (pts[k].stop) { run = walk; break; } }
     // Coming back a step to settle is a stop, not a cut.
@@ -151,7 +172,7 @@ function toPasser(s, x, y, way) {
   const ti = s.phase === "air" ? s.throwInfo : null, q = (ti && ti.qb) || s.qb;
   const qx = q && fin(q.x) ? q.x : fin(s.ballX) ? s.ballX : WIDE / 2;
   const qy = q && fin(q.y) ? q.y : fin(s.los) ? s.los - 6 : y - 10;
-  return Math.hypot(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
+  return hypot2(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
 }
 
 // Heading from the called corner (x, y) to the pocket behind the snap. It
@@ -161,7 +182,7 @@ function toPocket(s, x, y, way) {
   const h = s.qb && s.qb.home;
   const qx = h && fin(h.x) ? h.x : s.ballX, qy = fin(s.los) ? s.los - 7 : NaN;
   if (!fin(qx) || !fin(qy)) return toPasser(s, x, y, way);
-  return Math.hypot(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
+  return hypot2(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
 }
 // The angle from `from` to `to` the way `sign` says, unless that is far round.
 function turnRound(from, to, sign) {
@@ -175,14 +196,17 @@ const isOff = (k, t) => k.off != null && fin(k.off) && t >= k.off;
 const usable = (k) => !!k && fin(k.t) && fin(k.x) && fin(k.y);
 
 // `slowing`: he is visibly braking, so a spot he only might sit at counts.
-export function planBreak(o, p, s, replay = false, soon = SOON, slowing = false) {
+// `held`: the key of a planned break the caller already has. For that one
+// only what may still change is filled: key, kind, until, brake, after,
+// vIn, vCut, known, thrown and settled.
+export function planBreak(o, p, s, replay = false, soon = SOON, slowing = false, held = -1) {
   if (!p || !s || p.side === "D" || p.pos === "QB" || p.pos === "OL") return null;
   if (s.phase !== "live" && s.phase !== "air") return null;
   const r = p.route;
   if (blocks(p, s) || p.block || (r && (r.block || r.stalk || r.legal))) return null;
   const L = p.breaks;
   if (!Array.isArray(L)) return worked(o, p, s, replay, soon, slowing, false, -1);
-  const got = planned(o, L, p, s, replay, soon);
+  const got = planned(o, L, p, s, replay, soon, held);
   if (got) return got;
   // The plan leaves out stops at the sideline and breaks far downfield.
   let from = -1;
@@ -244,10 +268,10 @@ function stopTime(b, p, s, replay) {
   if (!replay) return b.t;
   const A = p.attrs || NO_ATTRS, dec = (A.decel > 0 ? A.decel : 5.7) * 0.75;
   const cx = Math.cos(b.in), cy = Math.sin(b.in), ahead = (b.x - p.x) * cx + (b.y - p.y) * cy;
-  const vx = p.vx || 0, vy = p.vy || 0, v = Math.hypot(vx, vy), fwd = vx * cx + vy * cy, vc = b.vCut > 0 ? b.vCut : 1.5;
+  const vx = p.vx || 0, vy = p.vy || 0, v = hypot2(vx, vy), fwd = vx * cx + vy * cy, vc = b.vCut > 0 ? b.vCut : 1.5;
   let until;
   if (ahead > 0 && fwd > vc * 0.8 && fwd > 0.8 * v) until = timeIn(ahead, v, vc, dec, (A.accel > 0 ? A.accel : 8.5) * 0.9 * Math.max(0.2, 1 - v / 10), Math.max(v, b.vIn || 0));
-  else until = -(Math.hypot(b.x - p.x, b.y - p.y) / 1.7 + (v < 0.8 ? 0.6 : 0));
+  else until = -(hypot2(b.x - p.x, b.y - p.y) / 1.7 + (v < 0.8 ? 0.6 : 0));
   return clamp(s.t + until, b.t - 1.6, b.t);
 }
 const timeOf = (b, p, s, replay) => (kindOf(b, turnOf(b)) === "stop" ? stopTime(b, p, s, replay) : b.t);
@@ -258,7 +282,7 @@ function stillMeets(k, p, s, aim) {
   const ti = s.throwInfo, t0 = ti && fin(ti.t) ? ti.t : s.ball && fin(s.ball.releaseT) ? s.ball.releaseT : NaN;
   if (!fin(t0) || k.off < t0 - 0.05 || k.off > t0 + 0.5 || !fin(k.in) || !fin(k.out)) return false;
   const kind = kindOf(k, turnOf(k));
-  const dx = aim.x - k.x, dy = aim.y - k.y, d = Math.hypot(dx, dy);
+  const dx = aim.x - k.x, dy = aim.y - k.y, d = hypot2(dx, dy);
   const cx = Math.cos(k.in), cy = Math.sin(k.in);
   if (kind === "stop") return d < 4 && (s.t > k.t || dx * cx + dy * cy < 1.5);
   if (d < 1) return k.t - t0 < 0.6;
@@ -277,12 +301,18 @@ function givenUp(k, i, p) {
   return true;
 }
 
-function planned(o, L, p, s, replay, soon) {
-  const t = s.t, v = Math.hypot(p.vx || 0, p.vy || 0), aim = thrownTo(p, s);
+// Whether the ball is on its way to him.
+export const isThrownTo = (p, s) => thrownTo(p, s) !== null;
+
+function planned(o, L, p, s, replay, soon, held) {
+  if (!L.length) return null;
+  const t = s.t, aim = thrownTo(p, s);
   let b = null, at = -1, meet = false, when = 0;
   for (let i = 0; i < L.length; i++) {
     const k = L[i];
     if (!usable(k)) continue;
+    // Long over, however it was timed.
+    if (t - k.t > 3 && !(k.doneT - k.t > 1)) continue;
     const kind = runAs(k);
     if (kind === "speed" && Math.abs(turnOf(k)) < 0.4) continue; // a drift, run through
     let kept = false;
@@ -304,9 +334,10 @@ function planned(o, L, p, s, replay, soon) {
     b = k; at = i; meet = kept; when = tk; break;
   }
   if (!b) return null;
+  const v = hypot2(p.vx || 0, p.vy || 0);
   let mid = when - t;
   if (!replay && p.brk === b && fin(p.brkIn) && mid > -0.2) mid = p.brkIn;
-  const dx = b.x - p.x, dy = b.y - p.y, d = Math.hypot(dx, dy);
+  const dx = b.x - p.x, dy = b.y - p.y, d = hypot2(dx, dy);
   const way = fin(b.in) ? b.in : d > 0.3 && mid > 0 ? Math.atan2(dy, dx) : Math.atan2(p.vy || 0, p.vx || 0);
   let out = fin(b.out) ? b.out : fin(b.turn) ? way + b.turn : way;
   let turn = fin(b.turn) ? b.turn : wrap(out - way);
@@ -324,12 +355,17 @@ function planned(o, L, p, s, replay, soon) {
     if (v < 1 && until > 0.3 && d > 2) return null;
   } else if (d > Math.max(v, vIn, 3) * -mid + slack) return null;
 
+  o.key = 1000 + at; o.kind = kind; o.until = until;
+  o.brake = brake; o.after = fin(b.doneT) ? clamp(b.doneT - b.t + lead, 0.3, 1.5) : 0.6;
+  o.vIn = vIn; o.vCut = Math.min(vCut, vIn);
+  o.known = true; o.thrown = !!aim; o.settled = !!b.settled && until < 0;
+  if (held === o.key) return o;
   const pts = p.route && p.route.pts, w = pts && fin(b.idx) ? pts[b.idx] : null, n = w ? pts[b.idx + 1] : null;
   o.stem = fin(s.los) ? Math.max(0, b.y - s.los) : 10;
   if (w && p.home) {
     let k = b.idx; o.stem = 0;
     // A short last leg folded into the stem counts with it.
-    do { const q = k ? pts[k - 1] : p.home; if (!q) break; o.stem += gap(q, pts[k]); k--; } while (k >= 0 && (Math.abs(corner(pts, p.home, k)) < 0.4 || (b.made !== undefined && o.stem < 3.6 && Math.abs(corner(pts, p.home, k)) < 1.2)));
+    do { const q = k ? pts[k - 1] : p.home; if (!q) break; o.stem += gap(q, pts[k]); k--; } while (k >= 0 && Math.abs(corner(pts, p.home, k)) < (b.made !== undefined && o.stem < 3.6 ? 1.2 : 0.4));
   }
   o.back = kind === "stop" ? (o.stem > 9 ? 1.6 : 0.6) : 0;
   if (kind === "stop") {
@@ -362,10 +398,8 @@ function planned(o, L, p, s, replay, soon) {
   }
   if (meet && kind !== "stop" && gap(b, aim) > 1.5) { out = dirOf(b, aim); turn = wrap(out - way); }
   const cap = A.decel > 0 ? A.decel : 6;
-  o.key = 1000 + at; o.kind = kind; o.style = b.style === "round" ? "round" : "sharp";
-  o.x = b.x; o.y = b.y; o.in = way; o.out = out; o.turn = turn; o.until = until;
-  o.brake = brake; o.after = fin(b.doneT) ? clamp(b.doneT - b.t + lead, 0.3, 1.5) : 0.6;
-  o.vIn = vIn; o.vCut = Math.min(vCut, vIn);
+  o.style = b.style === "round" ? "round" : "sharp";
+  o.x = b.x; o.y = b.y; o.in = way; o.out = out; o.turn = turn;
   // Slowing ends where the curve begins.
   const slowed = fin(b.brakeT) ? b.t - (kind === "stop" || b.made !== undefined ? 0 : half) - b.brakeT : 0;
   o.decel = slowed > 0.15 && vIn - o.vCut > 0.3 ? clamp((vIn - o.vCut) / slowed, 1.5, cap * 1.2) : cap * 0.75;
@@ -374,8 +408,7 @@ function planned(o, L, p, s, replay, soon) {
   const lat = (A.lat > 0 ? A.lat : 7.5) * (kind === "square" ? (b.made !== undefined ? 1.1 : 0.93) : 0.67) * (o.style === "round" ? 0.9 : 1.1);
   o.curve = kind === "stop" ? 0 : clamp(lat / Math.max(3, o.vCut), 0.5, 3);
   o.soft = true; o.meet = meet;
-  o.covert = !!b.covert; o.maybe = !!b.covert; o.known = true; o.thrown = !!aim; o.edge = false;
-  o.settled = !!b.settled && until < 0;
+  o.covert = !!b.covert; o.maybe = !!b.covert; o.edge = false;
   return o;
 }
 
@@ -419,17 +452,20 @@ function worked(o, p, s, replay, soon, slowing, listed, last) {
   if (s.scramble && (s.scramble.t0 === undefined || s.t - s.scramble.t0 > 0.3)) return null;
   const aim = thrownTo(p, s);
   if (!replay && !aim && p.status !== "route" && p.status !== "settled") return null;
+  // Beside a plan, only what it leaves out.
+  const walks = !listed || (s.t >= 4.5 && last < pts.length - 1);
+  if (!walks && (aim || r.vertical)) return null;
   // On a measured snap a body without planned breaks keeps its earlier legs.
   const soft = measured(s) && (listed || !(p.attrs && p.attrs.was));
   const A = (!soft && measured(s) && p.attrs && p.attrs.was) || p.attrs || NO_ATTRS;
   const top = (A.speed > 0 ? A.speed : 9.5) * (soft ? 0.7 : r.pace > 0 ? r.pace : 1), dec = A.decel > 0 ? A.decel : soft ? 5.7 : 16;
-  const v = Math.hypot(p.vx || 0, p.vy || 0), now = Math.atan2(p.vy || 0, p.vx || 0);
+  const v = hypot2(p.vx || 0, p.vy || 0), now = Math.atan2(p.vy || 0, p.vx || 0);
   const acc = slowing ? 0 : soft ? (A.accel > 0 ? A.accel : 8.5) * Math.max(0, 1 - v / (top * 1.15)) * 0.8 : A.accel > 0 ? A.accel : 9;
   const covert = !!r.vsMan || !!p.busted || (!!p.routeKey && !!r.key && r.key !== p.routeKey && !p.jetSnap);
   const held = !replay && !!p.contact;
   const n = pts.length, reach = Math.max(v, 5) * soon + 2;
   let best = Infinity;
-  for (let i = 0; i < n; i++) {
+  for (let i = walks ? 0 : n; i < n; i++) {
     const w = pts[i], a = i ? pts[i - 1] : home;
     if (!w) break;
     const ends = !!w.stop;
@@ -466,7 +502,7 @@ function worked(o, p, s, replay, soon, slowing, listed, last) {
       if (w.settleVsZone && !b && slowing) { kind = "stop"; maybe = true; out = toPasser(s, w.x, w.y, way); turn = turnToward(way, out, 0); }
       else break;
     }
-    const dx = w.x - p.x, dy = w.y - p.y, d = Math.hypot(dx, dy);
+    const dx = w.x - p.x, dy = w.y - p.y, d = hypot2(dx, dy);
     const stop = kind === "stop";
     if (d > reach) { if (stop && !maybe) break; continue; }
     if (!replay && !aim && (from > r.idx + 1 || (j < r.idx - 2 && !stop))) continue;
@@ -529,7 +565,7 @@ function worked(o, p, s, replay, soon, slowing, listed, last) {
 
 // Whether a receiver sent straight to `aim` still makes something like this break.
 function stillRuns(aim, p, w, way, out, kind, ahead, back) {
-  const dx = aim.x - w.x, dy = aim.y - w.y, d = Math.hypot(dx, dy);
+  const dx = aim.x - w.x, dy = aim.y - w.y, d = hypot2(dx, dy);
   if (kind === "stop") return d < Math.max(3.5, back + 2);
   if (d < 2) return true;
   const cx = Math.cos(way), cy = Math.sin(way);

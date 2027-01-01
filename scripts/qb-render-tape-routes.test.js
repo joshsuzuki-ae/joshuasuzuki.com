@@ -206,6 +206,30 @@ test("the layer keeps a covert break hidden in live play only", () => {
   assert.ok(again.most > 0.05, `${again.most}`);
 });
 
+test("the older hint is held back only where the layer sets it aside", () => {
+  const go = (breaks, down) => {
+    const a = A.createAnimator(lib, { seed: 3 }), lay = layer.default();
+    const p = receiver({ y: 37, breaks }), s = snapOf({ t: 2.5 });
+    const I = { x: 20, y: 37, face: UP, legs: true, eyes: false, down, chest: 0, look: 0, ball: { on: false }, hands: { meet: 0, world: 0, pin: 0 } };
+    const m = { it: { p, x: 20, y: 37 }, anim: a, intent: I, seed: 7, chest: 0, look: 0, layer: "", bend: R.createBreakHint() };
+    const F = { play: s, ctx: { replay: false }, items: [m.it] }, inp = { x: 20, y: 37, vx: 0, vy: p.vy, face: UP, flags: 0, route: null };
+    const plain = R.routeBreak(R.createBreakHint(), p, s);
+    assert.ok(plain);
+    lay.frame(F); lay.intent(m, F, 1 / 60, true);
+    inp.route = R.routeBreak(m.bend, p, s, false);
+    lay.loco(m, inp, F, 1 / 60);
+    return { got: inp.route && { ...inp.route }, plain: { ...plain } };
+  };
+  assert.equal(go([record()], false).got, null);
+  const kept = go([record()], true);
+  assert.deepEqual(kept.got, kept.plain);
+  // A hint nobody collects is told again the next time.
+  const h = R.createBreakHint(), p = receiver({ y: 37 });
+  R.holdHint(h);
+  assert.equal(R.routeBreak(h, p, snapOf()), null);
+  assert.ok(R.routeBreak(h, p, snapOf()));
+});
+
 test("ordinary braking and turning show on the gentler measured body", () => {
   const go = (soft) => {
     const a = A.createAnimator(lib, { seed: 3 }), steer = Object.assign(S.createSteerInput(), { on: true, cover: false, effort: 1, style: 5, soft });

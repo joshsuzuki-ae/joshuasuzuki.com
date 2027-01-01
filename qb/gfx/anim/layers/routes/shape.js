@@ -1,6 +1,7 @@
 // Lays a route break over locomotion's pose: hips sink, the trunk leans and
 // turns, the arms leave their swing, and on square and stop cuts the feet
 // take their own shortening steps onto a plant outside the hips.
+import { hypot2, hypot3 } from "../../../../js/gameday/hypot.js";
 import { clamp, smooth, wrap, damp, lerp, qmul, qrot, qaxis, qexp, qnlerp, qfromto } from "../../locomotion/math.js";
 import { forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "../../locomotion/rig.js";
 import { SPEED, SQUARE, STOP, sideOf, leaveStand, hipsIn, surgeAt, driveWay, driveLeft } from "./body.js";
@@ -16,7 +17,7 @@ const rx = (a, X, Y) => (-(X - a.x) * a.sin + (Y - a.y) * a.cos) / a.scale;
 const rz = (a, X, Y) => ((X - a.x) * a.cos + (Y - a.y) * a.sin) / a.scale;
 const wx = (a, x, z) => a.x + (z * a.cos - x * a.sin) * a.scale;
 const wy = (a, x, z) => a.y + (z * a.sin + x * a.cos) * a.scale;
-const unit = (o, i) => { const l = Math.hypot(o[i], o[i + 1], o[i + 2]) || 1; o[i] /= l; o[i + 1] /= l; o[i + 2] /= l; };
+const unit = (o, i) => { const l = hypot3(o[i], o[i + 1], o[i + 2]) || 1; o[i] /= l; o[i + 1] /= l; o[i + 2] /= l; };
 
 // Called by post.js before the feet are locked. tg: ankle targets; fqs:
 // foot turns; src.c: contact.
@@ -77,13 +78,20 @@ function readCycle(rig, tg, fqs) {
 }
 
 // ---- Trunk.
-function chain(rig, P, fk) {
-  const gq = fk.gq, gp = fk.gp;
-  gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
-  for (let m = 0; m < 4; m++) gq[4 + m] = P.q[4 + m];
+// Only the hips and the shoulders are read here; post.js places the rest.
+function hips(rig, P, fk) {
+  const gq = fk.gq, gp = fk.gp, q = P.q;
+  gq[4] = q[4]; gq[5] = q[5]; gq[6] = q[6]; gq[7] = q[7];
   gp[3] = P.p[0]; gp[4] = P.p[1]; gp[5] = P.p[2];
-  forwardBones(rig, P.q, fk, 2, 9); forwardBones(rig, P.q, fk, 17, 19);
-  forwardBone(rig, P.q, fk, 12); forwardBone(rig, P.q, fk, 22);
+  forwardBone(rig, q, fk, 12); forwardBone(rig, q, fk, 22);
+}
+function shoulders(rig, P, fk) {
+  forwardBone(rig, P.q, fk, 7); forwardBone(rig, P.q, fk, 8);
+  forwardBones(rig, P.q, fk, 17, 19);
+}
+function chain(rig, P, fk) {
+  forwardBones(rig, P.q, fk, 2, 5);
+  shoulders(rig, P, fk);
 }
 const yawOf = (g, l, r) => Math.atan2(-(g[l * 3 + 2] - g[r * 3 + 2]), g[l * 3] - g[r * 3]);
 function torso(g, o) {
@@ -115,62 +123,62 @@ function trunk(B, rig, P, fk, w, fw, k, a, dt) {
   }
   P.p[1] -= B.drop * k * w * (1 - fw) * (B.kind === SPEED ? 1 : 0.8);
 
-  chain(rig, P, fk);
+  hips(rig, P, fk);
   // Steady the hips' swing with the stride.
   const hy = yawOf(g, 12, 22);
   qaxis(R, 0, 0, 1, 0, -hy * 0.6 * w); qmul(P.q, 4, R, 0, P.q, 4);
-  chain(rig, P, fk);
+  hips(rig, P, fk); chain(rig, P, fk);
 
   // Chest turn.
   const cy = yawOf(g, 8, 18);
   const goal = B.twist - B.chestIn + cy * 0.25;
   const turn = clamp(wrap(goal - cy), -1.2, 1.2) * w;
-  if (Math.abs(turn) > 1e-4) for (let i = 0; i < 3; i++) bendAt(rig, P, fk, 2 + i, 0, turn * SHARE[i], 0);
-  chain(rig, P, fk);
+  if (Math.abs(turn) > 1e-4) { for (let i = 0; i < 3; i++) bendAt(rig, P, fk, 2 + i, 0, turn * SHARE[i], 0); shoulders(rig, P, fk); }
 
   // Lean. Part from the hips, the rest up the back.
   torso(g, U);
-  const mag = Math.hypot(lx, lz), sn = mag > 1e-5 ? Math.sin(mag) / mag : 0;
+  const mag = hypot2(lx, lz), sn = mag > 1e-5 ? Math.sin(mag) / mag : 0;
   const lw = w * B.leanW;
   W[0] = lerp(U[0], lx * sn, lw); W[1] = lerp(U[1], Math.cos(mag), lw); W[2] = lerp(U[2], lz * sn, lw); unit(W, 0);
   let ax = U[1] * W[2] - U[2] * W[1], ay = U[2] * W[0] - U[0] * W[2], az = U[0] * W[1] - U[1] * W[0];
-  const s0 = Math.hypot(ax, ay, az);
+  const s0 = hypot3(ax, ay, az);
   if (s0 > 1e-5) {
     const ang = Math.atan2(s0, U[0] * W[0] + U[1] * W[1] + U[2] * W[2]) / s0;
     ax *= ang; ay *= ang; az *= ang;
     // Banking, the hips tip with the trunk so the body is one line.
     const hp = lerp(B.kind === SPEED ? 0.5 : 0.4, 0.85, B.bank);
     qexp(R, 0, ax * hp, ay * hp, az * hp); qmul(P.q, 4, R, 0, P.q, 4);
-    chain(rig, P, fk);
+    hips(rig, P, fk);
     // What is left goes into the lower back, which carries most of the trunk.
-    torso(g, U);
+    qrot(U, 0, R, 0, U[0], U[1], U[2]);
     let bx = U[1] * W[2] - U[2] * W[1], by = U[2] * W[0] - U[0] * W[2], bz = U[0] * W[1] - U[1] * W[0];
-    const s1 = Math.hypot(bx, by, bz);
+    const s1 = hypot3(bx, by, bz);
     if (s1 > 1e-5) {
       const a1 = (Math.atan2(s1, U[0] * W[0] + U[1] * W[1] + U[2] * W[2]) / s1) * 1.3;
       bx *= a1; by *= a1; bz *= a1;
       bendAt(rig, P, fk, 2, bx * 0.5, by * 0.5, bz * 0.5);
       bendAt(rig, P, fk, 3, bx * 0.3, by * 0.3, bz * 0.3);
       bendAt(rig, P, fk, 4, bx * 0.2, by * 0.2, bz * 0.2);
-    }
+    } else forwardBones(rig, P.q, fk, 2, 5);
+    shoulders(rig, P, fk);
     // The head stays nearer level.
     const lv = lerp(1, 0.5, B.bank);
     bendAt(rig, P, fk, 5, -ax * 0.25 * lv, 0, -az * 0.25 * lv);
     bendAt(rig, P, fk, 6, -ax * 0.3 * lv, 0, -az * 0.3 * lv);
   }
-  chain(rig, P, fk);
 
   // Head.
-  const ew = B.ew;
+  const ew = B.ew, chest = yawOf(g, 8, 18);
   if (ew > 1e-3) {
+    if (!(s0 > 1e-5)) forwardBones(rig, P.q, fk, 5, 7);
     qrot(V, 0, fk.gq, 24, 0, 0, 1);
-    const now = Math.atan2(V[0], V[2]), chest = yawOf(g, 8, 18);
+    const now = Math.atan2(V[0], V[2]);
     const want = chest + clamp(B.look, -1.15, 1.15) - B.lookIn;
     const d = clamp(wrap(want - now), -1.3, 1.3) * ew;
     bendAt(rig, P, fk, 5, 0, d * 0.4, 0);
     bendAt(rig, P, fk, 6, 0, d * 0.6, 0);
   }
-  arms(B, rig, P, fk, beat, lx, lz, dt, a.heading);
+  arms(B, rig, P, fk, chest, beat, lx, lz, dt, a.heading);
 }
 
 // ---- Arms, as directions of upper arm and forearm for the left arm
@@ -204,9 +212,14 @@ function swingTo(rig, P, fk, b, o, T, w, keep, i, e) {
 }
 const N3 = new Float64Array(3);
 
-function arms(B, rig, P, fk, beat, lx, lz, dt, heading) {
-  const g = fk.gp, keep = B.armOff;
-  const chest = yawOf(g, 8, 18);
+function arms(B, rig, P, fk, chest, beat, lx, lz, dt, heading) {
+  const keep = B.armOff;
+  // Arms left to their own swing.
+  if (B.low + B.wide + B.show < 1e-4 && B.go <= 0.01) {
+    let most = 0;
+    for (let i = 0; i < 12; i++) most += Math.abs(keep[i]);
+    if (most < 1e-4) { if (most > 0) keep.fill(0); return; }
+  }
   // Frame: turned with the chest and half of the lean.
   const stop = B.kind === STOP, tilt = stop ? 0.25 : 0.3;
   qaxis(Q, 0, 0, 1, 0, chest); qexp(Q2, 0, lz * tilt, 0, -lx * tilt); qmul(FR, 0, Q2, 0, Q, 0);
@@ -246,7 +259,6 @@ function arms(B, rig, P, fk, beat, lx, lz, dt, heading) {
     }
     qrot(U, 0, fr, 0, D[0] * sg, D[1], D[2]);
     qrot(W, 0, fr, 0, D[3] * sg, D[4], D[5]);
-    forwardBone(rig, P.q, fk, A.up);
     swingTo(rig, P, fk, A.up, A.lo * 3, U, w, keep, s * 6, e);
     forwardBone(rig, P.q, fk, A.lo);
     swingTo(rig, P, fk, A.lo, A.ha * 3, W, w, keep, s * 6 + 3, e);
@@ -258,7 +270,7 @@ const FUT = { x: 0, y: 0, dir: 0, v: 0 };
 // Where the body will be `h` seconds on.
 function future(B, a, h) {
   const P = B.plan;
-  let x = a.x, y = a.y, v = Math.hypot(a.vx, a.vy), dir = v > 0.3 ? Math.atan2(a.vy, a.vx) : B.dir, t = B.tau;
+  let x = a.x, y = a.y, v = hypot2(a.vx, a.vy), dir = v > 0.3 ? Math.atan2(a.vy, a.vx) : B.dir, t = B.tau;
   const n = 4, d = h / n, acc = clamp(B.acc * a.scale, -14, 10);
   const curve = B.curved ? P.curve : 4, bendFrom = B.curved ? -B.arc : 0;
   for (let i = 0; i < n; i++) {
@@ -294,7 +306,7 @@ function splitAxis(B, s, back) {
   const along = (outside ? -1 : 1) * lerp(0.25, 1, back), side = lerp(1, 0.3, back);
   // Either side of the line he came in on as well, so the legs never cross.
   const ci = Math.cos(B.plan.in), si = Math.sin(B.plan.in), w = 0.45 * back * sg;
-  const x = c * along - n * sg * side - si * w, y = n * along + c * sg * side + ci * w, l = Math.hypot(x, y) || 1;
+  const x = c * along - n * sg * side - si * w, y = n * along + c * sg * side + ci * w, l = hypot2(x, y) || 1;
   AX[0] = x / l; AX[1] = y / l;
 }
 
@@ -322,7 +334,7 @@ function landAt(B, a, s, n, h, k) {
       // Either side of the line he came in on, however the hips turn.
       const mix = 0.6 * near;
       let sx = lerp(-sd * sg, hx, mix), sy = lerp(cd * sg, hy, mix);
-      const l = Math.hypot(sx, sy) || 1; sx /= l; sy /= l;
+      const l = hypot2(sx, sy) || 1; sx /= l; sy /= l;
       ox = cd * fwd + sx * lat; oy = sd * fwd + sy * lat;
     } else { ox = cd * fwd + hx * lat; oy = sd * fwd + hy * lat; }
     yaw = head + sg * (0.06 + 0.1 * on);
@@ -340,7 +352,7 @@ function landAt(B, a, s, n, h, k) {
       // Centred where he will be while the split holds.
       const carry = clamp(v * 0.12, 0, 0.25), r = 0.6, way = driveWay(B, f.dir, v), on = -0.2 * B.surge * back;
       ox = AX[0] * r + cd * carry + Math.cos(way) * on; oy = AX[1] * r + sd * carry + Math.sin(way) * on;
-      const far = Math.hypot(ox, oy);
+      const far = hypot2(ox, oy);
       if (far > 0.72) { ox *= 0.72 / far; oy *= 0.72 / far; }
       yaw = head + B.sign * 0.3;
       F.stay = lerp(1.9, lerp(1.6, 1.5, smooth(1, 2.5, v)), back);
@@ -368,14 +380,14 @@ function landAt(B, a, s, n, h, k) {
     splitAxis(B, s, back);
     const drift = clamp(v * 0.14, 0, 0.3) * (1 - back);
     const O = B.feet[1 - s], px = ((O.down ? O.x : O.lx) - f.x) / sc - cd * drift, py = ((O.down ? O.y : O.ly) - f.y) / sc - sd * drift;
-    const pl = Math.hypot(px, py) || 1;
-    const dx = AX[0] - (px / pl) * 0.5, dy = AX[1] - (py / pl) * 0.5, dl = Math.hypot(dx, dy) || 1;
+    const pl = hypot2(px, py) || 1;
+    const dx = AX[0] - (px / pl) * 0.5, dy = AX[1] - (py / pl) * 0.5, dl = hypot2(dx, dy) || 1;
     const r = clamp(1.1 - pl, lerp(0.5, 0.36, back), lerp(0.6, 0.46, back));
     ox = (dx / dl) * r; oy = (dy / dl) * r;
     // Never on the wrong side of the hips.
     const across = ox * hx + oy * hy;
     if (across < 0.15) { ox += hx * (0.15 - across); oy += hy * (0.15 - across); }
-    const far = Math.hypot(ox, oy);
+    const far = hypot2(ox, oy);
     if (far > 0.64) { ox *= 0.64 / far; oy *= 0.64 / far; }
     ox += cd * drift; oy += sd * drift;
     yaw = head + sg * lerp(0.15, 0.05, back); F.stay = lerp(2.1, lerp(1.3, 1.2, smooth(1, 2.5, v)), back);
@@ -472,7 +484,7 @@ function lift(B, a, s, n, k) {
   const i = s * 5, late = (B.c - (n - 2)) - B.duty * 2;
   F.scale = scale;
   F.bx = rx(a, F.x, F.y) - CYC[i]; F.bz = rz(a, F.x, F.y) - CYC[i + 2]; F.bh = F.h - Math.min(CYC[i + 1], 0.75 * k) * scale;
-  F.borrow = Math.abs(late) < 0.35 && F.c1 === n ? B.under * (1 - F.reach) * (1 - smooth(0.25, 0.55, Math.hypot(F.bx, F.bz, F.bh) / k)) : 0;
+  F.borrow = Math.abs(late) < 0.35 && F.c1 === n ? B.under * (1 - F.reach) * (1 - smooth(0.25, 0.55, hypot3(F.bx, F.bz, F.bh) / k)) : 0;
 }
 
 function joinFeet(B, body, a, fqs, dt, k) {
@@ -511,15 +523,15 @@ function joinFeet(B, body, a, fqs, dt, k) {
         const i = s * 5;
         F.bx = rx(a, x, y) - CYC[i]; F.bz = rz(a, x, y) - CYC[i + 2]; F.bh = h - Math.min(CYC[i + 1], 0.75 * k) * F.scale;
         // Only a stride that agrees with where the foot is lends its swing.
-        F.borrow = B.under * (1 - smooth(0.2, 0.5, Math.hypot(F.bx, F.bz, F.bh) / k)) * (1 - smooth(0.5, 0.8, F.u0));
+        F.borrow = B.under * (1 - smooth(0.2, 0.5, hypot3(F.bx, F.bz, F.bh) / k)) * (1 - smooth(0.5, 0.8, F.u0));
       }
       // Where the knee points now.
       const g = body.fk.gp, h = L.th * 3, c = L.ca * 3, t = L.ft * 3;
       let nx = g[t] - g[h], ny = g[t + 1] - g[h + 1], nz = g[t + 2] - g[h + 2];
-      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const nl = hypot3(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
       const d = (g[c] - g[h]) * nx + (g[c + 1] - g[h + 1]) * ny + (g[c + 2] - g[h + 2]) * nz;
       W[0] = g[c] - g[h] - nx * d; W[1] = g[c + 1] - g[h + 1] - ny * d; W[2] = g[c + 2] - g[h + 2] - nz * d;
-      if (Math.hypot(W[0], W[1], W[2]) < 0.03) pole(W, nx, ny, nz, 0); else unit(W, 0);
+      if (hypot3(W[0], W[1], W[2]) < 0.03) pole(W, nx, ny, nz, 0); else unit(W, 0);
       F.kx = W[0]; F.ky = W[1]; F.kz = W[2];
     } else {
       if (since < F.stay || (B.planted && B.v < 1.2)) {
@@ -560,9 +572,9 @@ function moveFeet(B, a, dt, k) {
         F.pitch += (0.12 - F.pitch) * damp(0.08, dt);
         if (O.down && O.age > 0.05 && !B.letting) {
           homeAt(B, a, s, k);
-          const off = Math.hypot(F.lx - F.x, F.ly - F.y) / sc, tw = Math.abs(wrap(F.lyaw - F.yaw));
+          const off = hypot2(F.lx - F.x, F.ly - F.y) / sc, tw = Math.abs(wrap(F.lyaw - F.yaw));
           homeAt(B, a, 1 - s, k);
-          const off2 = Math.hypot(O.lx - O.x, O.ly - O.y) / sc;
+          const off2 = hypot2(O.lx - O.x, O.ly - O.y) / sc;
           homeAt(B, a, s, k);
           if ((off > 0.2 * k || tw > 0.8) && off >= off2 * 0.8) {
             lift(B, a, s, F.at + 2, k); F.role = HOME; F.c0 = 0; F.c1 = 0.22; F.lift = 0.09 * k; F.kick = 0; F.reach = 0; F.age = 0; F.borrow = 0;
@@ -579,7 +591,7 @@ function moveFeet(B, a, dt, k) {
     if (F.down) {
       const u = (B.c - F.at) / F.stay;
       // From under the hips, which may ride off his spot.
-      const far = Math.hypot(F.x - a.x - B.ox * sc * k, F.y - a.y - B.oy * sc * k) / sc;
+      const far = hypot2(F.x - a.x - B.ox * sc * k, F.y - a.y - B.oy * sc * k) / sc;
       const wide = B.kind === STOP ? (F.role === NEXT ? 0.22 : F.role === PLANT ? 0.22 : drives ? 0.3 : B.tau > -0.6 ? 0.08 : 0) : B.round ? 0 : F.role === PLANT ? 0.1 : F.role >= NEXT ? 0.06 : B.tau > -0.7 ? 0.12 : 0;
       // The heel comes up as the body passes over.
       const want = lerp(F.land, lerp(0.35, 0.9, smooth(1.5, 6, B.v)), smooth(0.3, 1.05, u));
@@ -600,7 +612,7 @@ function moveFeet(B, a, dt, k) {
         lift(B, a, s, n, k);
         // From where the lock held it, at most as far past the leg's reach
         // as the lock allows.
-        const hx = F.hx, hz = F.hz, hl = Math.hypot(hx, hz), most = hl > 0.08 * k ? (0.08 * k) / hl : 1;
+        const hx = F.hx, hz = F.hz, hl = hypot2(hx, hz), most = hl > 0.08 * k ? (0.08 * k) / hl : 1;
         F.ex = (hz * a.cos - hx * a.sin) * sc * most; F.ey = (hz * a.sin + hx * a.cos) * sc * most;
       }
     }
@@ -685,7 +697,7 @@ function pole(o, nx, ny, nz, ky) {
   const lx = Math.cos(ky), lz = -Math.sin(ky);
   let px = lz * ny, py = lx * nz - lz * nx, pz = -lx * ny;
   // A leg straight out to the side bends forward.
-  const l = Math.hypot(px, py, pz);
+  const l = hypot3(px, py, pz);
   if (l < 0.5) { const f = (0.5 - l) * 2; px += -lz * f; pz += lx * f; }
   const d = px * nx + py * ny + pz * nz;
   px -= nx * d; py -= ny * d; pz -= nz * d;
@@ -709,7 +721,7 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
     // Wait a moment for a stride that agrees with these feet.
     for (let s = 0; s < 2; s++) {
       const F = B.feet[s], i = s * 5;
-      const gap = Math.hypot(rx(a, F.x, F.y) - CYC[i], rz(a, F.x, F.y) - CYC[i + 2], F.h - CYC[i + 1]) / k;
+      const gap = hypot3(rx(a, F.x, F.y) - CYC[i], rz(a, F.x, F.y) - CYC[i + 2], F.h - CYC[i + 1]) / k;
       if (gap > 0.14 || (F.down !== (src.c[s] > 0.5))) letting = false;
     }
   }
@@ -721,7 +733,7 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
     const w = F.down ? 1 : smooth(0.55, 1, (B.c - F.c0) / Math.max(0.2, F.c1 - F.c0)) * (B.stand ? 0 : 1);
     if (w <= 0) continue;
     const X = F.down ? F.x : F.lx, Y = F.down ? F.y : F.ly;
-    const hz = Math.hypot(rx(a, X, Y) - g[h], rz(a, X, Y) - g[h + 2]) - 0.1 * k, most = L.reach * 0.95;
+    const hz = hypot2(rx(a, X, Y) - g[h], rz(a, X, Y) - g[h + 2]) - 0.1 * k, most = L.reach * 0.95;
     need = Math.max(need, w * (g[h + 1] - L.ankleH - Math.sqrt(Math.max(0.15, most * most - hz * hz))));
   }
   need = clamp(need, 0, 0.08 * k) * (B.letting ? 1 - smooth(0, LET, B.letT) : 1);
@@ -743,7 +755,7 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
       ax = bx - V[0] - g[h]; ay = fl + F.h - V[1] - g[h + 1]; az = bz - V[2] - g[h + 2];
     }
     // Ease into full stretch, on the turf and in the air alike.
-    const far = Math.hypot(ax, ay, az) || 1, len = lerp(far, stretch(L, far), blend * (1 - F.meet));
+    const far = hypot3(ax, ay, az) || 1, len = lerp(far, stretch(L, far), blend * (1 - F.meet));
     F.heel = far - len;
     // How far the lock holds a planted foot past where the leg reaches.
     F.hx = F.down && len < far ? ax * (1 - len / far) : 0; F.hz = F.down && len < far ? az * (1 - len / far) : 0;
@@ -755,7 +767,7 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
       const fl = Math.max(L.ballH, L.ankleH + V[1] - 0.01), y = Math.max(fl, tg[s * 3 + 1] + V[1]);
       const hx = g[h] + ax + V[0], hy = g[h + 1] + ay + V[1] - fl, hz = g[h + 2] + az + V[2];
       K.o[0] = hx - (tg[s * 3] + V[0]); K.o[2] = hz - (tg[s * 3 + 2] + V[2]); K.o[1] = Math.max(0, hy) - (y - fl); K.ov.fill(0);
-      const err = Math.hypot(K.o[0], K.o[2]);
+      const err = hypot2(K.o[0], K.o[2]);
       K.step = -1; K.lift = 0; K.extra = 0; K.since = 0; K.half = 0.1 + 0.12 * Math.min(err, 0.5);
       const con = src.c[s] > 0.5 && y < 0.16;
       K.on = F.down; K.grip = F.down && !con; K.wx = wx(a, hx, hz); K.wy = wy(a, hx, hz);
@@ -792,7 +804,7 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
     W[0] = F.kx + (W[0] - F.kx) * e; W[1] = F.ky + (W[1] - F.ky) * e; W[2] = F.kz + (W[2] - F.kz) * e;
     const d = W[0] * nx + W[1] * ny + W[2] * nz;
     W[0] -= nx * d; W[1] -= ny * d; W[2] -= nz * d;
-    if (Math.hypot(W[0], W[1], W[2]) < 0.1) pole(W, nx, ny, nz, ky); else unit(W, 0);
+    if (hypot3(W[0], W[1], W[2]) < 0.1) pole(W, nx, ny, nz, ky); else unit(W, 0);
     F.kx = W[0]; F.ky = W[1]; F.kz = W[2];
     AIM[0] = g[h] + ax * 0.5 + F.kx * 0.5; AIM[1] = g[h + 1] + ay * 0.5 + F.ky * 0.5; AIM[2] = g[h + 2] + az * 0.5 + F.kz * 0.5;
     // Running, the stride's own knee leads.
@@ -801,10 +813,10 @@ function placeFeet(B, body, a, P, src, tg, fqs, dt, k) {
     if (letting) {
       const c = L.ca * 3, f3 = L.ft * 3;
       let lx = g[f3] - g[h], ly = g[f3 + 1] - g[h + 1], lz = g[f3 + 2] - g[h + 2];
-      const ll = Math.hypot(lx, ly, lz) || 1; lx /= ll; ly /= ll; lz /= ll;
+      const ll = hypot3(lx, ly, lz) || 1; lx /= ll; ly /= ll; lz /= ll;
       let qx = g[c] - g[h], qy = g[c + 1] - g[h + 1], qz = g[c + 2] - g[h + 2];
       const d2 = qx * lx + qy * ly + qz * lz; qx -= lx * d2; qy -= ly * d2; qz -= lz * d2;
-      const ql = Math.hypot(qx, qy, qz);
+      const ql = hypot3(qx, qy, qz);
       F.kw = AIM[3] * smooth(0.03, 0.12, ql);
       const n = 0.4 / (ql || 1); F.kx = qx * n; F.ky = qy * n; F.kz = qz * n;
     }

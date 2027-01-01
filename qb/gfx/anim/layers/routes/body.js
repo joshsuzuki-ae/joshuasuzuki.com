@@ -2,6 +2,7 @@
 // break and how far off its plant is. Locomotion then calls in here before
 // the gait is chosen (stepBreak), while it is chosen (gaitBreak) and, in
 // shape.js, before the feet are locked.
+import { hypot2 } from "../../../../js/gameday/hypot.js";
 import { clamp, smooth, wrap, damp, lerp } from "../../locomotion/math.js";
 import { createBreakPlan } from "../../route.js";
 
@@ -66,7 +67,7 @@ export function beginBreak(B, fresh) {
   } else {
     B.carry = false; B.blend = 0;
     B.fresh = true; B.w = B.hw = B.aw = B.ew = 0; B.hold = false; B.fw = 0; B.letting = false; B.seen = false; B.gone = 0;
-    B.armOff.fill(0); B.sag = B.sit = B.drive = B.acc = B.split = B.surge = 0; B.steering = false; B.replan = false; B.stand = false;
+    B.armOff.fill(0); B.sold = 0; B.sag = B.sit = B.drive = B.acc = B.split = B.surge = 0; B.steering = false; B.replan = false; B.stand = false;
   }
   B.live = true;
 }
@@ -152,6 +153,12 @@ export function stepBreak(B, a, E, dt) {
   const snap = !a.started;
   if (snap) { B.armOff.fill(0); B.hold = false; B.fw = 0; B.letting = false; B.seen = false; B.gone = 0; B.steering = false; B.took = false; B.stand = false; }
   B.age += dt;
+  const lead = B.kind === SPEED ? 0.65 : Math.max(B.span, 0.65) + 0.45;
+  // Taken up well ahead, he runs on untouched until the break begins.
+  if (B.fresh && !B.quit && !B.hold && B.w <= 0 && B.tau + dt < -lead && B.fake === 0 && Math.abs(B.sold) <= 1e-3) {
+    B.tau += a.started ? dt : 0; B.rt = B.tau; B.v = a.speed;
+    return;
+  }
   // Taken up straight from another break, the body eases across.
   const ease = snap ? 0 : B.blend;
   B.blend = Math.max(0, ease - dt / 0.5);
@@ -168,7 +175,6 @@ export function stepBreak(B, a, E, dt) {
   const rt = B.rt;
 
   // ---- How much of him the break has.
-  const lead = B.kind === SPEED ? 0.65 : Math.max(B.span, 0.65) + 0.45;
   if (B.kind === STOP && t > 0.7 && v > 1 && a.lvz < -0.6 * v && B.end > t + 0.4) B.end = t + 0.4; // backing away
   let want = B.quit ? 0 : smooth(-lead, -lead + 0.3, t) * (1 - smooth(B.end - 0.45, B.end, t));
   want *= B.share * B.gather;
@@ -298,7 +304,7 @@ export function stepBreak(B, a, E, dt) {
   const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist, cc = Math.cos(ch), cs = Math.sin(ch);
   const pi = Math.cos(P.in), pj = Math.sin(P.in);
   let lx = pi * along - si * B.sign * side + cc * fwd, ly = pj * along + ci * B.sign * side + cs * fwd;
-  const cap = (B.kind === SQUARE ? (B.round ? 27 : lerp(25.5, 32.5, smooth(0.25, 0.6, t))) : B.kind === STOP ? 38 : 30) * DEG, m = Math.hypot(lx, ly);
+  const cap = (B.kind === SQUARE ? (B.round ? 27 : lerp(25.5, 32.5, smooth(0.25, 0.6, t))) : B.kind === STOP ? 38 : 30) * DEG, m = hypot2(lx, ly);
   if (m > cap) { lx *= cap / m; ly *= cap / m; }
   B.lx += (lx - B.lx) * ke; B.ly += (ly - B.ly) * ke;
   let ox = -pi * back, oy = -pj * back;
@@ -319,7 +325,7 @@ export function stepBreak(B, a, E, dt) {
       const way = driveWay(B, B.dir, v), on = 0.14 * B.go * smooth(0.2, 0.4, t);
       mx += Math.cos(way) * on; my += Math.sin(way) * on;
     }
-    const most = lerp(0.2, 0.36, B.go), d = Math.hypot(mx, my), q = (d > most ? most / d : 1) * 0.85;
+    const most = lerp(0.2, 0.36, B.go), d = hypot2(mx, my), q = (d > most ? most / d : 1) * 0.85;
     const e = first || B.split < 0.05 ? 1 : damp(0.1, dt);
     B.mx += (mx * q - B.mx) * e; B.my += (my * q - B.my) * e;
   }
