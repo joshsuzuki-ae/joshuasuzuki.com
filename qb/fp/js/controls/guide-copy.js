@@ -118,7 +118,7 @@ function cardCopy(v, o, c) {
       if (o.play && o.play.kind === "rpo" && !o.play.keeps) {
         return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
       }
-      const quick = o.play && o.play.setTime < 0.8;
+      const quick = o.play && (o.play.depth ?? o.play.setTime) < 0.8;
       return {
         icon: "target",
         title: v.retry ? "Try a pass this time" : "Pick an open receiver",
@@ -232,5 +232,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.keeps, play.setTime < 0.8, wayOf(o), l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.keeps, (play.depth ?? play.setTime) < 0.8, wayOf(o), l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }
