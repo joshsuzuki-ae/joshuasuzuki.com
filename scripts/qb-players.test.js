@@ -2482,7 +2482,8 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
         }
         seen.leg = Math.max(seen.leg, row.leg);
         // How far his eyes go in the tick, over what the simulation moved
-        // him. (From a third of a second before the whistle.)
+        // him, from a third of a second before the whistle. (At contact the
+        // simulation itself can turn his velocity round in one step.)
         if (i > 0 && i > lead - 20) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
       }
     }
@@ -2708,8 +2709,9 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
       seen.ticks++;
       assert.ok(!row.inside, `run ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside && row.inside.gap.toFixed(2)} yd from the middle of ${row.inside && row.inside.id}'s ${row.inside && row.inside.name}`);
       // His eyes never jump: over what the simulation moved him, they go no
-      // faster than he was running, or than a man going down. (From a
-      // third of a second before the whistle.)
+      // faster than he was running, or than a man going down, from a third
+      // of a second before the whistle. (At contact the simulation itself
+      // can turn his velocity round in one step.)
       if (i > 0 && i > lead - 20) {
         const step = dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]);
         seen.step = Math.max(seen.step, step);
@@ -3778,7 +3780,7 @@ test("the player the camera is in gets up once he is alone: slowly, his head lev
     { n: 1, formation: "gunTrey", concept: "verts", coverage: "cover3", run: false },
     { n: 2, formation: "gunTrips", concept: "flood", coverage: "cover3", run: false },
     { n: 3, formation: "gunTrey", concept: "smash", coverage: "cover1", run: false },
-    { n: 6, formation: "gunTrips", concept: "stick", coverage: "cover1", run: false },
+    { n: 4, formation: "gunTrips", concept: "stick", coverage: "cover1", run: false },
     { n: 5, formation: "gunTrey", concept: "verts", coverage: "cover3", run: false },
     { n: 6, formation: "gunTrips", concept: "flood", coverage: "cover3", run: false },
     { n: 7, formation: "gunTrey", concept: "smash", coverage: "cover1", run: false },
@@ -6438,7 +6440,7 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
   const { createMotion, createAfter, createApart, whoFalls, tacklePlan, tackleEase } = m.motion;
   const { createCaptured } = m.captured;
 
-  const runTackle = ({ seed, formation, concept, coverage, throwAt, readIdx, targetId }) => {
+  const runTackle = ({ seed, formation, concept, coverage, throwAt, readIdx, targetId, over }) => {
     const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
     m.engine.command(state, { type: "snap" });
     const motion = createMotion();
@@ -6468,6 +6470,19 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
         if (state.result && state.result.kind === "sack") return null;
         deadAt = now;
         fallers = whoFalls(state);
+        // A tackler starts ahead of his man along the way they fall only
+        // when the two overlap at the whistle, both going the same way, as
+        // on a tackle made at the catch. A struggle eases them apart, so
+        // the pinned cases stage that: the tackler a quarter yard from his
+        // man, `over` radians off the line they fall along.
+        const T = state.tackle;
+        if (over !== undefined && T && fallers.has(T.carrier) && fallers.has(T.by)) {
+          const c = state.byId[T.carrier], d = state.byId[T.by];
+          const way = Math.atan2(d.y - c.y, d.x - c.x), wx = Math.cos(way), wy = Math.sin(way);
+          d.x = c.x + Math.cos(way + over) * 0.27;
+          d.y = c.y + Math.sin(way + over) * 0.27;
+          T.hit = { cvx: wx * 4.5, cvy: wy * 4.5, dvx: wx * 3.5, dvy: wy * 3.5, facing: way };
+        }
         plan = tacklePlan(state, fallers);
         if (!plan) return null;
       }
@@ -6528,12 +6543,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s40 curlFlat t=2.85", seed: 40, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1 },
-    { label: "s34 curlFlat t=1.6", seed: 34, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.6, readIdx: 1 },
-    { label: "s13 curlFlat t=1.6", seed: 13, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.6, readIdx: 2 },
-    { label: "s28 mesh t=2.2", seed: 28, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 2.2, readIdx: 1 },
-    { label: "s15 curlFlat t=2.85", seed: 15, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1 },
-    { label: "s8 curlFlat t=2.85", seed: 8, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1 },
+    { label: "s40 curlFlat t=2.85", seed: 40, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: 0 },
+    { label: "s34 curlFlat t=1.6", seed: 34, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.6, readIdx: 1, over: 0.3 },
+    { label: "s13 curlFlat t=1.6", seed: 13, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.6, readIdx: 2, over: -0.3 },
+    { label: "s28 mesh t=2.2", seed: 28, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 2.2, readIdx: 1, over: 0.15 },
+    { label: "s15 curlFlat t=2.85", seed: 15, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: -0.15 },
+    { label: "s8 curlFlat t=2.85", seed: 8, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: 0.4 },
   ];
 
   let tackles = 0;
