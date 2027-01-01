@@ -152,7 +152,7 @@ export function create(host) {
       return app.huddle ? "huddle" : "line";
     }
     if (s.phase === "live") {
-      if (!s.ball || s.ball.state !== "held" || s.throwQueue) return "idle";
+      if (!s.ball || s.ball.state !== "held" || s.throwQueue || s.tackle) return "idle";
       if (app.pocket.mode === "choose") return "choose";
       if (s.drop && s.drop.option && !s.qbPulled) return "option";
       if (s.qbRunner || s.tucked) return "run";

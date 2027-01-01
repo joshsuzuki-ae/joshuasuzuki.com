@@ -90,7 +90,7 @@ export function createGuide(ctx) {
     // The stick only shows in play, so before the snap its setting says whether it will.
     const s = ctx.app.state;
     const wanted = !!hud.stick && !!ctx.controls && ctx.controls.get("touchStick") === true;
-    const due = !!s && s.phase === "live" && !!s.drop && s.t >= s.drop.setTime;
+    const due = !!s && s.phase === "live" && !s.tackle && !!s.drop && s.t >= s.drop.setTime;
     env.stick = wanted && (hud.stick === "shown" || !due);
     const o = reader.read(env);
     o.stickMode = env.stick;
