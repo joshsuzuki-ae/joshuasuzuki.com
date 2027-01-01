@@ -21,6 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
+import { spaceFace } from "./cover-space.js";
 import { COVERAGES } from "./defense.js";
 
 export const COVER = {
@@ -1121,7 +1122,8 @@ function inStride(state, d, tx, ty, remain, dt) {
   // He plays it from his own side of the receiver's line: shoulder to
   // shoulder on a long ball, a step wider on a shorter one.
   const off = ((d.x - tx) * r.vy - (d.y - ty) * r.vx) / vr;
-  const room = lerp(COVER.strideMid, COVER.strideOff, clamp((ty - state.los - COVER.strideFrom) / (COVER.strideDeep - COVER.strideFrom), 0, 1));
+  const pc = d.ai && d.ai.pc && d.ai.pc.off !== null && d.ai.pc.on === b.targetId ? d.ai.pc : null;
+  const room = pc ? pc.off : lerp(COVER.strideMid, COVER.strideOff, clamp((ty - state.los - COVER.strideFrom) / (COVER.strideDeep - COVER.strideFrom), 0, 1));
   const side = (Math.abs(off) > 0.05 ? Math.sign(off) : d.legs.inside || 1) * Math.max(0, room + (d.legs.slack || 0) * COVER.strideVary);
   const dx = tx + (r.vy / vr) * side - d.x;
   const dy = ty - (r.vx / vr) * side - d.y;
@@ -1144,6 +1146,7 @@ function inStride(state, d, tx, ty, remain, dt) {
 // for receiver `id`, given `react`, his delay on any other throw. Underneath,
 // with the passer in front of him, he starts on the throwing motion.
 export function shortReact(state, d, y, id, react) {
+  if (d.ai && d.ai.pc) react = Math.max(0.1, react + (d.ai.pc.on === id ? d.ai.pc.wait : d.ai.pc.waitElse));
   const S = COVER.short;
   const k = clamp((S.to + S.fade - (y - state.los)) / S.fade, 0, 1);
   if (k <= 0 || !id || !d.legs || !d.legs.reads || state.screen) return react;
@@ -1195,6 +1198,7 @@ export function coverFace(state, d, dt) {
   const F = COVER.face;
   let target = null;
   if (d.faceTarget) target = atan2(d.faceTarget.y - (d.y + d.vy * dt), d.faceTarget.x - (d.x + d.vx * dt));
+  if (target !== null) target = spaceFace(state, d, target, dt);
   else if (speedOf(d) > F.drift) target = atan2(d.vy, d.vx);
   let turn = 0;
   L.face = d.facing;

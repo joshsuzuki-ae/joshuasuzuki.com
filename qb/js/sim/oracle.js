@@ -5,6 +5,8 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
+import { SOUND_SHARE, SOUND_INT, isTrap, LEAD } from "./read-ladder.js";
+import { leadTrace, traceLead, leadOf, leadJudged } from "./key-lead.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -193,13 +195,49 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 // third and fourth down, where they're the same, the value is the
 // conversion rate as before; on early downs a throw that stays on schedule
 // counts even short of the sticks. Big plays, yards and picks count as before.
-const SUCCESS_WEIGHT = 0.7;
+export const KEY_FIT = {
+  success: 0.7,
+  big: 0.3, // a gain of 20 yards or more
+  perYard: 0.02,
+  pick: 2.5, // taken off for an interception
+  onBeat: 0.08, // openness a release on a beat is credited with
+  // A clear key: worth more than clearWorth, clearGap ahead of the second
+  // read, and that read worth no more than clearShare of it.
+  clearWorth: 0.25,
+  clearGap: 0.1,
+  clearShare: 0.8,
+};
+// Whether read `a` is clearly the better throw than `b`.
+const clearOf = (a, b) => a.value - b.value >= KEY_FIT.clearGap && b.value <= KEY_FIT.clearShare * a.value;
+
+// Twins: two men running the same route, neither throw clearly better than
+// the other, and both clearly better than every other read. The read is
+// that route, so either man is the answer and the key is clear. Only on
+// dropbacks and play action, only two men, and only where the two throws
+// are alike: caught within `air` yards of each other and worth the same on
+// the card. The twin passes the answer's tests, gets out every time and was
+// picked in none of its studied throws. A key whose first read is beaten
+// stays beaten.
+export const TWIN = { air: 4 };
+export function twinOf(reads, field) {
+  const [a, ...rest] = reads;
+  if (!a || !(a.value > KEY_FIT.clearWorth) || !caughtEnough(a) || !a.route || a.route === "screen") return null;
+  const near = rest.filter((rd) => !clearOf(a, rd));
+  if (near.length !== 1) return null;
+  const b = near[0];
+  if (b.route !== a.route || b.value > a.value || b.value < ANSWER_WORTH || !caughtEnough(b)) return null;
+  if (b.int !== 0 || (b.chosenOn && b.chosenOn.int !== 0) || b.out < 1) return null;
+  if (Math.abs(a.air - b.air) > TWIN.air) return null;
+  if (readWorth(field, a).value !== readWorth(field, b).value) return null;
+  return rest.every((rd) => rd === b || clearOf(b, rd)) ? b : null;
+}
 // The answer's second study throws with these dice (study's seeds are 1..variants).
 const RESTUDY_SEED = 100;
 export { caughtEnough };
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
-function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
+// `left`: filled with when the ball left and how far it went.
+function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, left = null) {
   let comp = 0;
   let conv = 0;
   let succ = 0;
@@ -246,6 +284,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
         out.window = s.catchWindow ?? windowAround(s, s.ball.aim);
         out.route = s.byId[id].route ? s.byId[id].route.key : null;
         if (s.physics === 2 && s.throwInfo) guess = s.throwInfo.t - t + flightAndCarry(s.throwInfo.type, s.throwInfo.dist);
+        if (left && s.throwInfo) Object.assign(left, { release: s.throwInfo.t, dist: s.throwInfo.dist, flight: s.t - s.throwInfo.t });
       }
     }
     if (s.throwInfo) outs++;
@@ -271,7 +310,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   out.big = big / n;
   out.int = ints / n;
   out.ypa = yards / n;
-  out.value = SUCCESS_WEIGHT * out.succ + (1 - SUCCESS_WEIGHT) * out.conv + 0.3 * out.big + 0.02 * out.ypa - 2.5 * out.int;
+  out.value = KEY_FIT.success * out.succ + (1 - KEY_FIT.success) * out.conv + KEY_FIT.big * out.big + KEY_FIT.perYard * out.ypa - KEY_FIT.pick * out.int;
   return out;
 }
 
@@ -297,12 +336,15 @@ export function analyzeSnap(setup, opts = {}) {
   let sackT = Infinity;
   let tick = 0;
   const wanted = scanOnly(scan, routeReady);
+  const trace = leadTrace(scan);
+  const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
     step(scan);
     if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
     }
+    if (trace && scan.t >= traceFrom) traceLead(trace, scan);
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
       for (const s of readSnapshot(scan, wanted)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
@@ -348,7 +390,7 @@ export function analyzeSnap(setup, opts = {}) {
       // window it costs a lot, and landing on a beat earns a little.
       const w = scan.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
-      const score = c.open + (onBeat ? 0.08 : 0);
+      const score = c.open + (onBeat ? KEY_FIT.onBeat : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
     if (!best) continue;
@@ -368,8 +410,11 @@ export function analyzeSnap(setup, opts = {}) {
   // 2. Throw to each read at his ideal time, several times.
   // Each read keeps the better of its two beats; the other stays as
   // `other` (its time and what a throw there does), for the grade.
+  const lefts = new Map();
   for (const rd of reads) {
-    const beat = study(setup, rd.id, rd.idealT, variants, snapAt);
+    const left = trace ? {} : null;
+    const beat = study(setup, rd.id, rd.idealT, variants, snapAt, 0, left);
+    if (left && left.release !== undefined) lefts.set(rd.id, left);
     const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
     const later = hitch && hitch.value > beat.value;
     const take = later ? hitch : beat;
@@ -393,7 +438,7 @@ export function analyzeSnap(setup, opts = {}) {
   const restudy = (rd, saveRightRead) => {
     const again = study(setup, rd.id, rd.idealT, variants, snapAt, RESTUDY_SEED);
     // (On a Daily the right read on time is never picked: those are breakups.)
-    if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
+    if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + KEY_FIT.pick * again.int, saved: again.int, int: 0 });
     rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
     for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) rd[k] = again[k];
     if (again.span !== undefined && again.comp > 0) rd.span = again.span;
@@ -408,10 +453,11 @@ export function analyzeSnap(setup, opts = {}) {
     beaten = reads.some((rd) => rd !== best && rd.value > best.value);
   }
   const second = reads[1];
+  const field = { los: setup.los, togo: setup.togo };
   for (const rd of reads) {
     if (rd === best) rd.grade = "B";
-    else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
-    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3 && caughtEnough(rd)) rd.grade = "A";
+    else if (isTrap(rd)) rd.grade = "T"; // looks open, gets picked: the trap
+    else if (best && rd.value >= SOUND_SHARE * best.value && rd.int < SOUND_INT && caughtEnough(rd)) rd.grade = "A";
     else rd.grade = "C";
   }
   // A key made under his calls at the line (setup.callsMade) can't be drawn
@@ -432,6 +478,21 @@ export function analyzeSnap(setup, opts = {}) {
       answers = [best.id, also.id];
     }
   }
+  const twin = best && !beaten && leadJudged(scan) ? twinOf(reads, field) : null;
+  if (twin) {
+    twin.grade = "B";
+    reads.splice(1, 0, ...reads.splice(reads.indexOf(twin), 1));
+  }
+  // Where a press in the lead stops being rushed, and whether there is a
+  // break to anticipate (key-lead.js). (After an earlier beat the key
+  // studied, that beat speaks for the lead.)
+  for (const rd of reads) {
+    const left = lefts.get(rd.id);
+    if (!left || rd.onHitch || (rd.grade !== "B" && rd.grade !== "A" && rd !== reads[0])) continue;
+    const l = leadOf(trace, scan, rd.id, rd.idealT, left.release, left.dist, left.flight);
+    if (l && l.rushed) rd.rushed = l.rushed;
+    if (l && l.noBreak) rd.noBreak = true;
+  }
   // A later moment for the grade (`rd.later`, never an answer and never a
   // beat): for the answer and each sound read with no later beat studied, a
   // hitch after the read's moment, past the drop's last hitch if that is
@@ -445,7 +506,6 @@ export function analyzeSnap(setup, opts = {}) {
   // behind the moment doesn't block it: the study prices the throw.)
   const which = scan.knobs.laterStudy ?? "plus";
   const hitch = scan.drop.beat || HITCH;
-  const field = { los: setup.los, togo: setup.togo };
   const answerWorth = best ? readWorth(field, best).value : 0;
   for (const rd of which === "none" ? [] : reads) {
     if ((rd.grade !== "B" && rd.grade !== "A") || (rd.other && rd.other.t > rd.idealT) || scan.drop.shovel) continue;
@@ -463,7 +523,7 @@ export function analyzeSnap(setup, opts = {}) {
     if (later.out > 0) rd.later = { t, ...later };
     else rd.laterBlocked = { t, why: "sacked" };
   }
-  const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
+  const clear = !!twin || (!!best && best.value > KEY_FIT.clearWorth && (!second || clearOf(best, second)));
   // setup.protectionCalls: when the center's calls leave no answer the
   // quarterback can get out, the snap is keyed under the calls that pick up
   // the most (rush.js reviewProtection), and the key carries them: the
@@ -485,6 +545,7 @@ export function analyzeSnap(setup, opts = {}) {
   }
   const key = { reads, bestId: best ? best.id : null, clear, beaten, sackT, lastBeat: scan.lastBeat };
   if (answers) key.answers = answers;
+  if (twin) key.twin = twin.id;
   // Snapped the moment the game first allows, a man still in jet motion runs
   // the flat (engine.js snap): that snap has its own key, which the engine
   // takes when the ball is snapped that way (engine.js keyAtSnap).

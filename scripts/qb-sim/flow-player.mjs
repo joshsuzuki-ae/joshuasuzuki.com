@@ -70,7 +70,9 @@ async function settle(h, index) {
 // reads `clock` or less; the count isn't pressed before the last of them.
 // While the flow makes a key under them the game's clock stands and the
 // inline oracle works. Returns the snap's state at the whistle.
-export async function playSnap(h, index, snapAt, { press = null, calls = [] } = {}) {
+// `twin`: press the answer's twin (oracle.js TWIN) where the key has one.
+export async function playSnap(h, index, snapAt, { press = null, calls = [], twin = false } = {}) {
+  const pick = (k) => k && ((twin && k.twin && k.reads.find((r) => r.id === k.twin)) || k.reads[0]);
   const { app, flow, clock } = h;
   if (app.game.index !== index || !app.state || app.state.phase !== "presnap" || app.recorded) {
     // Playing the last snap ends the game; this plays one again.
@@ -81,7 +83,7 @@ export async function playSnap(h, index, snapAt, { press = null, calls = [] } = 
   await settle(h, index);
   const s = app.state;
   let an = s.analysis || app.scenario.analysis;
-  let rd = an && an.reads[0];
+  let rd = pick(an);
   let huts = 0;
   let gap = 0;
   let called = false;
@@ -126,7 +128,7 @@ export async function playSnap(h, index, snapAt, { press = null, calls = [] } = 
       }
     } else if (s.phase === "live" && s.ball.state === "held") {
       // The key for the snap as he took it (snapped in jet motion, its own).
-      if (s.analysis && s.analysis !== an) [an, rd] = [s.analysis, s.analysis.reads[0]];
+      if (s.analysis && s.analysis !== an) [an, rd] = [s.analysis, pick(s.analysis)];
       if (press) press(s, flow);
       else if (rd && s.t >= rd.idealT) flow.throwTo(rd.id);
     }

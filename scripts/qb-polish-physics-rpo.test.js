@@ -374,6 +374,30 @@ test("a keep builds speed out of the mesh", () => {
   }
 });
 
+test("on a keep the line blocks the run, and nobody runs through anybody", () => {
+  let crashes = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = snap(i, "zoneRead", i % 2 ? "gunTrips" : "gunDoubles", i % 3 ? {} : FP);
+    const line = s.blockers.filter((b) => b.pos === "OL");
+    const from = avg(line.map((b) => b.y));
+    until(s, s.drop.mesh - 0.15);
+    assert.ok(avg(line.map((b) => b.y)) > from, "the line goes forward");
+    assert.ok(keep(s));
+    const e = s.byId[s.conflictId];
+    let qb = 9, end = 9;
+    finish(s, () => {
+      if (s.tackle) return;
+      for (const b of line) qb = Math.min(qb, apart(b, s.qb));
+      end = Math.min(end, apart(e, s.byRole.rb));
+    });
+    assert.ok(qb > 0.5, `the keeper came within ${qb} of a lineman`);
+    if (!s.endCrash) continue;
+    crashes++;
+    assert.ok(end > 0.5, `the crashing end came within ${end} of the back`);
+  }
+  assert.ok(crashes > 2);
+});
+
 test("the box comes for a quarterback who runs the shovel himself", () => {
   const yds = [];
   for (let i = 0; i < 12; i++) {

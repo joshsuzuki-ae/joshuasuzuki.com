@@ -136,7 +136,12 @@ function lateBy(c) {
   return c.checks.lateBy > 0 ? c.checks.lateBy : null;
 }
 
-const pastBeat = (c) => (c.ti && num(c.ti.t) && num(c.s.lastBeat) && c.ti.t > c.s.lastBeat ? c.ti.t - c.s.lastBeat : 0);
+// Past the last beat, timed at the press where there is a windup, as
+// grading.js times it.
+function pastBeat(c) {
+  const at = c.ti ? (c.ti.windT !== undefined ? c.ti.commandT ?? c.ti.t : c.ti.t) : null;
+  return num(at) && num(c.s.lastBeat) && at > c.s.lastBeat ? at - c.s.lastBeat : 0;
+}
 
 function lateWords(c) {
   const d = lateBy(c);
