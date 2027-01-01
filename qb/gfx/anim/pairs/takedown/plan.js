@@ -9,36 +9,26 @@ const D = Math.PI / 180;
 
 // Per kind. lean: tackler's lean at contact and at the end of the drive.
 // grip: where on the carrier's trunk he holds, above the hips. drive: share
-// of the fall direction taken from the carrier's travel. turn: share of
-// the carrier's turn made while still up. stride: yards a cycle. churn:
-// cycles a second on the spot. cLean: carrier's lean into his run.
-// back, aside: where the tackler comes to rest from the carrier's hips.
-// cover: how far the free hand comes over the ball.
+// of the fall direction taken from the carrier's travel. tip: [seconds,
+// share of the whole] the way down is spread over. ride: how closely the
+// tackler stays on him going over. stride: yards a cycle. churn: cycles a
+// second on the spot. cLean: carrier's lean into his run. back, aside:
+// where the tackler comes to rest from the carrier's hips. cover: how far
+// the free hand comes over the ball.
 export const STYLE = {
-  wrap: { lean: [40, 52], grip: 0.24, drive: 0.5, turn: 0.65, stride: 2.0, churn: 1.0, cLean: [14, 22], hip: 0.98, sway: 0.1, jolt: 0.16, back: -0.2, aside: 0.46, cover: 0.3 },
-  drag: { lean: [40, 74], grip: 0.12, drive: 0.9, turn: 0.35, stride: 2.8, churn: 0.5, cLean: [14, 40], hip: 1.0, sway: 0.05, jolt: 0.06, back: -0.62, aside: 0.38, cover: 0 },
-  dive: { lean: [60, 74], grip: 0.05, drive: 0.75, turn: 0.3, stride: 2.4, churn: 0.6, cLean: [16, 30], hip: 1.0, sway: 0.06, jolt: 0.12, back: -0.62, aside: 0.4, cover: 0 },
-  hit: { lean: [46, 60], grip: 0.28, drive: 0.2, turn: 0.6, stride: 2.0, churn: 1.0, cLean: [10, 0], hip: 0.97, sway: 0.02, jolt: 0.32, back: -0.18, aside: 0.42, cover: 0.15 },
-  gang: { lean: [36, 44], grip: 0.26, drive: 0.7, turn: 0.45, stride: 1.7, churn: 1.6, cLean: [12, 18], hip: 1.0, sway: 0.14, jolt: 0.12, back: -0.22, aside: 0.48, cover: 1 },
-  sack: { lean: [38, 50], grip: 0.28, drive: 0.3, turn: 0.6, stride: 1.5, churn: 1.6, cLean: [4, 8], hip: 1.0, sway: 0.12, jolt: 0.2, back: -0.22, aside: 0.46, cover: 1 },
+  wrap: { lean: [42, 50], grip: 0.34, drive: 0.3, tip: [0.72, 0.78], ride: 0.9, stride: 2.0, churn: 1.2, cLean: [12, 12], hip: 0.98, sway: 0.08, jolt: 0.18, back: -0.26, aside: 0.44, cover: 0.25 },
+  drag: { lean: [40, 52], grip: 0.16, drive: 0.9, tip: [0.44, 0.48], ride: 0, stride: 2.8, churn: 0.6, cLean: [14, 28], hip: 1.0, sway: 0.05, jolt: 0.06, back: -0.8, aside: 0.46, cover: 0 },
+  dive: { lean: [60, 74], grip: 0.05, drive: 0.75, tip: [0.46, 0.8], ride: 0, stride: 2.4, churn: 0.6, cLean: [16, 30], hip: 1.0, sway: 0.06, jolt: 0.12, back: -0.62, aside: 0.4, cover: 0 },
+  hit: { lean: [50, 60], grip: 0.34, drive: 0, tip: [1.0, 1.0], ride: 1, stride: 2.0, churn: 1.0, cLean: [0, 0], hip: 0.97, sway: 0, jolt: 0.3, back: -0.3, aside: 0.46, cover: 0.1 },
+  gang: { lean: [38, 46], grip: 0.32, drive: 0.7, tip: [0.52, 0.65], ride: 0.6, stride: 1.7, churn: 1.6, cLean: [12, 20], hip: 1.0, sway: 0.14, jolt: 0.12, back: -0.26, aside: 0.44, cover: 1 },
+  sack: { lean: [40, 50], grip: 0.32, drive: 0.3, tip: [0.44, 0.8], ride: 0.7, stride: 1.5, churn: 1.6, cLean: [4, 8], hip: 1.0, sway: 0.12, jolt: 0.2, back: -0.24, aside: 0.42, cover: 1 },
 };
 
 const mixDir = (a, b, w) => Math.atan2(lerp(Math.sin(a), Math.sin(b), w), lerp(Math.cos(a), Math.cos(b), w));
 
-// Places around the fallen carrier for later tacklers: [along, across,
-// turn of the body off the fall direction]. Across is mirrored.
-const SPOTS = [
-  [0.05, 0.58, -0.5],
-  [-0.6, 0.58, -0.45],
-  [0.8, 0.72, -2.1],
-  [-0.15, 0.98, -0.9],
-  [0.5, 0.95, -1.4],
-  [-1.0, 0.4, -0.3],
-];
-
 // G: { bearing, angle, at, spot, near: { id: bearing } } in world yards.
 export function makePlan(R, G, buildOf, scale = 1) {
-  const r = rng(R.seed), u = Array.from({ length: 14 }, r);
+  const r = rng(R.seed), u = Array.from({ length: 16 }, r);
   const kind = R.kind, S = STYLE[kind];
   const bearing = G.bearing, push = bearing + Math.PI;
   // A sacked quarterback, or a man met standing, keeps facing the way he was.
@@ -50,7 +40,11 @@ export function makePlan(R, G, buildOf, scale = 1) {
   // The ground covered is in world yards; choices go by it unscaled, so
   // that every figure size shows the same tackle.
   const wx = spot[0] - at[0], wy = spot[1] - at[1], gone = Math.hypot(wx, wy), far = gone / scale;
-  const total = R.t1 - R.t0, drive = R.fallT - R.t0, drop = R.t1 - R.fallT;
+  const total = R.t1 - R.t0;
+  // He starts over ahead of the recorded fall, so that the way down is
+  // seen. He still lands at t1.
+  const drop = Math.max(R.t1 - R.fallT, Math.min(S.tip[0], total * S.tip[1]));
+  const drive = total - drop, fallT = R.t1 - drop;
   const travel = gone > 0.15 ? Math.atan2(wy, wx) : kind === "hit" || kind === "sack" ? push : head;
   const low = kind === "drag" || kind === "dive";
 
@@ -59,16 +53,22 @@ export function makePlan(R, G, buildOf, scale = 1) {
   let F = mixDir(push, travel, w);
   const off = wrap(travel - bearing);
   // Carried on into the man in front of him.
-  const through = kind !== "sack" && gone > 0.3 && Math.abs(off) < 1.25;
+  const through = kind !== "sack" && kind !== "hit" && gone > 0.3 && Math.abs(off) < 1.25;
   const way = Math.abs(off) > 0.2 ? Math.sign(off) : -side;
-  if (through) {
-    const by = kind === "hit" ? 1.85 + 0.35 * u[12] // knocked back and across
-      : kind === "dive" ? 0.75 + 0.3 * u[12] // over the low man
+  if (kind === "hit") {
+    // Along the tackler's path, and back the way the carrier came.
+    F = push + clamp(wrap(head + Math.PI - push), -0.6, 0.6) * 0.5;
+    if (gone > 0.3 && Math.abs(off) > 1.8) F = mixDir(F, travel, 0.4);
+    else F += way * (0.1 + 0.25 * u[12]);
+  } else if (through) {
+    const by = kind === "dive" ? 0.75 + 0.3 * u[12] // over the low man
       : kind === "gang" ? 1.0 + 0.5 * u[12] // through the pile
-      : 1.3 + 0.45 * u[12]; // spun off him
+      : R.lands === "forward" ? 1.1 + 0.3 * u[12]
+      : R.lands === "back" ? 2.0 + 0.4 * u[12]
+      : 1.45 + 0.5 * u[12]; // spun off him
     F = bearing + way * Math.max(by, Math.abs(off));
-  } else if (kind === "hit" && gone > 0.3) F = mixDir(push, travel, 0.35);
-  const into = wrap(F - bearing), least = kind === "dive" ? 0.75 : kind === "gang" ? 1.0 : 1.2;
+  }
+  const into = wrap(F - bearing), least = kind === "dive" ? 0.75 : kind === "gang" ? 1.0 : 1.1;
   if (Math.abs(into) < least) F = bearing + (Math.abs(into) > 0.1 ? Math.sign(into) : way) * least;
   F = wrap(F);
 
@@ -80,33 +80,34 @@ export function makePlan(R, G, buildOf, scale = 1) {
   // 0 face down, ±π on his back, +π/2 on his left side.
   const rel0 = wrap(F - head), R0 = Math.abs(rel0);
   const sg = R0 > 0.25 && R0 < 2.9 ? Math.sign(rel0) : kind === "wrap" || kind === "sack" ? side : -lie;
-  const long = kind === "sack" ? sat((total - 0.45) / 0.22) : sat((drive - 0.15) / 0.45); // room to fight in
+  const long = kind === "sack" ? sat((total - 0.45) / 0.22) : sat((total - 0.55) / 0.45); // room to fight in
   let relF;
   switch (kind) {
     case "hit":
-      relF = 2.4 + 0.5 * u[2];
+      relF = 2.65 + 0.35 * u[2];
       break;
     case "drag":
-      relF = u[2] < 0.5 ? 0.35 + 0.7 * u[2] : 1.0 + 1.0 * (u[2] - 0.5);
+      relF = u[2] < 0.55 ? 0.5 + 0.6 * u[2] : 0.95 + 0.8 * (u[2] - 0.55);
       break;
     case "dive":
       // Over a low man in front he rolls onto a shoulder or his back.
       relF = A < 1.2 ? 1.7 + 0.8 * u[2] : R0 < 1.2 ? 0.4 + 0.9 * u[2] : 1.5 + 0.8 * u[2];
       break;
     case "gang":
-      relF = R0 < 0.8 ? 0.6 + 0.9 * u[2] : R0 < 1.4 && u[2] < 0.5 ? 1.1 + 0.8 * u[2] : 1.8 + 0.9 * u[2];
+      relF = R0 < 0.8 ? 0.5 + 0.8 * u[2] : R0 < 1.4 && u[2] < 0.5 ? 1.0 + 0.8 * u[2] : 1.8 + 0.9 * u[2];
       break;
     case "sack":
       // A short sack puts him straight down; a long one he twists out of.
       relF = R0 < 1.2 ? lerp(0.6, 1.5, long) + 0.3 * u[2] : lerp(2.75, 1.8, long) + 0.25 * u[2];
       break;
     default:
-      if (A > 2.2 || R0 < 0.7) relF = 0.5 + 0.9 * u[2];
-      else relF = u[2] < 0.65 ? 2.3 + 0.5 * u[3] : 1.6 + 0.5 * u[3];
+      if (A > 2.2 || R0 < 0.7) relF = 0.5 + 0.8 * u[2];
+      else relF = u[2] < 0.65 ? 2.35 + 0.45 * u[3] : 1.5 + 0.5 * u[3];
   }
-  // The landing the simulation named, where it names one.
-  if (R.lands && kind !== "sack") {
-    const [lo, hi] = R.lands === "forward" ? [0.3, 0.9] : R.lands === "side" ? [1.2, 1.9] : [2.3, 2.9];
+  // The landing the simulation named, where it names one. A hit puts him
+  // on his back whatever it says.
+  if (R.lands && kind !== "sack" && kind !== "hit") {
+    const [lo, hi] = R.lands === "forward" ? [0.3, 0.85] : R.lands === "side" ? [1.2, 1.9] : [2.35, 2.9];
     if (relF < lo || relF > hi) relF = lerp(lo, hi, u[2]);
   }
   // The ball is in his right arm: seldom flat on that side.
@@ -114,12 +115,31 @@ export function makePlan(R, G, buildOf, scale = 1) {
   relF *= sg;
   let turn = wrap((F - relF) - head);
   // Nobody spins more than about half way round in a short fall.
-  const most = 0.9 + 2.0 * Math.min(1, drive + drop * 0.5);
+  const most = kind === "hit" ? 0.5 + 0.6 * total : 0.9 + 2.0 * Math.min(1, drive + drop * 0.6);
   if (Math.abs(turn) > most) {
     const other = wrap((F + relF) - head);
     if (Math.abs(other) < Math.abs(turn) - 0.4) { relF = -relF; turn = other; }
     else { turn = clamp(turn, -most, most); relF = wrap(F - (head + turn)); }
   }
+  // Wrapped from the side, he is spun down.
+  if (kind === "wrap" && A > 0.6 && A < 2.4) {
+    const spin = (1.4 + 0.5 * u[13]) * (0.7 + 0.3 * long);
+    if (Math.abs(turn) < spin) {
+      // Of the two ways round, the one that lands him nearer the side meant.
+      const aim = Math.abs(relF), land = (t) => Math.abs(wrap(F - (head + t)));
+      const a = Math.abs(land(spin) - aim), b = Math.abs(land(-spin) - aim);
+      const dir = Math.abs(a - b) < 0.3 ? (Math.abs(turn) > 0.15 ? Math.sign(turn) : -side) : a < b ? 1 : -1;
+      turn = dir * spin;
+      relF = wrap(F - (head + turn));
+    }
+  }
+
+  // Down, he rolls part way onto a side.
+  const L = Math.abs(relF), ls = Math.abs(relF) > 0.15 && L < 3.05 ? Math.sign(relF) : u[5] < 0.5 ? 1 : -1;
+  const amt = 0.6 + 0.3 * u[6];
+  let rest0 = L < 1.25 ? Math.min(1.45, L + Math.max(amt, 1.15 - L)) : L > 1.95 ? Math.max(1.8, L - amt * (kind === "hit" ? 0.85 : 1)) : L + (u[5] < 0.5 ? -0.4 : 0.4);
+  if (ls < 0 && rest0 > 1.3 && rest0 < 1.95) rest0 = L < 1.6 ? Math.max(L, 1.3) : Math.min(L, 2.0);
+  const roll = clamp(-wrap(ls * rest0 - relF), -1.0, 1.0), relR = wrap(relF - roll);
 
   const cb = buildOf(R.carrier), db = buildOf(R.by);
   const wide = (b) => (GIRTH[b] || GIRTH.receiver).half - 0.21;
@@ -129,33 +149,39 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const run = H && H.dvx != null ? -(H.dvx * Math.cos(bearing) + H.dvy * Math.sin(bearing)) : null;
   const hard = run === null ? sat((R.close - 2) / 6) : 0.5 * sat((R.close - 2) / 6) + 0.5 * sat((run - 0.5) / 5);
   const speed = far / Math.max(0.3, total);
+  // Carried on over the turf after landing.
+  const onward = gone > 0.3 ? mixDir(F, travel, 0.6) : F;
   const plan = {
-    R, S, kind, scale, t0: R.t0, fallT: R.fallT, t1: R.t1, total, drive, drop,
-    bearing, push, angle, head, side, travel, far, speed, F, lie, relF, turn, long, hard, u,
+    R, S, kind, scale, t0: R.t0, fallT, t1: R.t1, total, drive, drop,
+    bearing, push, angle, head, side, travel, far, speed, F, lie, relF, relR, turn, long, hard, u,
     at, spot, way: G.way || null, low, over: kind === "dive" && A < 1.2,
     prone: sat(Math.cos(relF) * 0.5 + 0.5), // 1 face down, 0 on his back
     // Hips come to rest a little short of the spot, so the body lies across it.
-    rest: -0.25,
-    settle: (kind === "sack" ? 0.4 : 0.34) + 0.1 * u[4],
-    roll: (u[5] < 0.5 ? -1 : 1) * (0.15 + 0.2 * u[6]),
+    rest: kind === "hit" ? lerp(-0.15, 0.3, sat(Math.cos(off) * far / 1.5)) : -0.22,
+    slide: clamp(0.16 + 0.06 * speed + (kind === "hit" ? 0.08 : 0), 0.18, 0.34) * (kind === "sack" ? 0.7 : 1),
+    onward,
+    settle: 0.4 + 0.12 * u[4],
+    roll,
     phase: u[7],
     men: [],
   };
   plan.men.push({ id: R.carrier, role: "carrier", build: cb, k: BUILDS[cb].scale, from: R.t0, i: 0 });
 
-  const along = S.back + (u[8] - 0.5) * 0.15, across = S.aside + bulk;
-  const inward = low ? 0.3 : 0.3 + 0.2 * u[9];
+  const along = S.back + (u[8] - 0.5) * 0.12, across = S.aside + bulk;
+  const inward = low ? 0.3 : kind === "hit" ? 0.2 + 0.12 * u[9] : kind === "wrap" ? 0.4 + 0.2 * u[9] : 0.3 + 0.15 * u[9];
+  // How closely he rides the carrier down: fully from the far side of the fall.
+  const ride = S.ride * sat((-Math.cos(wrap(bearing - F)) + (kind === "wrap" ? 0.6 : 0.1)) / 0.7);
   plan.men.push({
     id: R.by, role: "tackler", build: db, k: BUILDS[db].scale, from: R.t0, i: 1, lead: true,
-    bearing, lie, along, across: lie * across, axis: F - lie * inward,
+    bearing, lie, along, across: lie * across, axis: F - lie * inward, ride,
     grip: S.grip + (u[10] - 0.5) * 0.06, lean: [S.lean[0] * D, S.lean[1] * D],
-    over: kind === "hit" ? 0.9 : low ? 0.3 : 0.6,
+    over: kind === "hit" ? 1 : low ? 0.3 : 0.7,
     phase: u[11], bulk,
   });
 
-  // Later tacklers take the free places nearest where they come from,
-  // each minding only those before him, so one more joining moves nobody.
-  const taken = [{ a: along, l: lie * across, axis: F - lie * inward }];
+  // Later tacklers go down on the side they come from, each minding only
+  // those before him, so one more joining moves nobody.
+  const taken = [{ a: along, l: lie * across, axis: -lie * inward }];
   const used = [bearing];
   R.helpers.forEach((h, j) => {
     const q = rng(hash(`${R.seed}|${h.id}`)), v = [q(), q(), q(), q()];
@@ -163,40 +189,65 @@ export function makePlan(R, G, buildOf, scale = 1) {
     // Room between the men holding him.
     for (let n = 0; n < 6; n++) for (const o of used) {
       const d = wrap(b - o);
-      if (Math.abs(d) < 1.3) b = o + (d >= 0 ? 1 : -1) * 1.3;
+      if (Math.abs(d) < 1.25) b = o + (d >= 0 ? 1 : -1) * 1.25;
     }
     used.push(b);
     const hb = buildOf(h.id), bk = wide(cb) + wide(hb) * 1.5;
-    let best = null, cost = Infinity;
-    for (const [a, l, tw] of SPOTS) for (const m of [1, -1]) {
-      const L = l * m + m * bk, ax = F + tw * m;
-      const want = Math.atan2(L, a), away = Math.abs(wrap(F + want - b));
-      // Nobody is carried round the far side of the pile to lie down.
-      let c = away + 3 * Math.max(0, away - 1.3) + 1.5 * Math.max(0, Math.abs(wrap(ax - b - Math.PI)) - 1.6) + (Math.abs(l) > 0.9 ? 0.6 : 0);
-      for (const o of taken) c += crowd(a, L, tw * m, o.a, o.l, wrap(o.axis - F));
-      if (c < cost) { cost = c; best = { a, l: L, axis: ax, m }; }
-    }
-    taken.push(best);
-    // Now and then a later man stays on his feet over the pile.
     const late = sat((h.t - R.t0) / total);
+    // Now and then a later man stays on his feet over the pile.
     const stays = j >= 1 ? v[0] < 0.4 : late > 0.6 && v[0] < 0.35;
+    const best = placeFor(wrap(b - F), taken, bk, stays);
+    taken.push(best);
+    const m = best.l >= 0 ? 1 : -1;
     plan.men.push({
       id: h.id, role: "tackler", build: hb, k: BUILDS[hb].scale, from: h.t, i: j + 2, lead: false, stays,
-      bearing: b, lie: best.m, along: best.a, across: best.l, axis: best.axis,
-      grip: [0.34, 0.12, 0.24][j % 3], lean: [(30 + 8 * v[1]) * D, (40 + 8 * v[2]) * D],
-      over: 0.5, phase: v[3], bulk: bk,
+      bearing: b, lie: m, along: best.a, across: best.l, axis: F + best.axis,
+      ride: stays ? 0 : 0.55 * sat((-Math.cos(wrap(b - F)) + 0.1) / 0.6),
+      grip: [0.36, 0.14, 0.26][j % 3], lean: [(34 + 8 * v[1]) * D, (42 + 8 * v[2]) * D],
+      over: 0.6, phase: v[3], bulk: bk,
     });
   });
-  plan.end = Math.max(R.t1, ...R.helpers.map((h) => h.t + 0.65)) + plan.settle + 0.3;
+  plan.end = Math.max(R.t1, ...R.helpers.map((h) => h.t + 0.65)) + plan.settle + 0.35;
   return plan;
+}
+
+// Where a later tackler holding on from `from` (off the fall's direction)
+// lies down: near that side, chest over the carrier, turned along him
+// where that costs little.
+function placeFor(from, taken, bk, stays) {
+  let best = null, cost = Infinity;
+  for (let i = -4; i <= 4; i++) {
+    const th = from + i * 0.3, c = Math.cos(th), s = Math.sin(th);
+    for (const r of [0.62, 0.85]) for (const tw of [0, 0.5, 0.85]) {
+      const a = 0.05 + c * r, l = s * (r + bk);
+      // His chest comes down over the carrier's body.
+      const aimA = clamp(a * 0.7 + 0.15, -0.5, 0.55);
+      const inward = Math.atan2(-l, aimA - a);
+      const axis = inward + clamp(wrap(-inward), -1.6, 1.6) * tw;
+      const turnBy = Math.abs(wrap(axis - from - Math.PI));
+      let k = Math.abs(i * 0.3) * 1.4 + 0.5 * turnBy + 2 * Math.max(0, turnBy - 1.4) + (r > 0.7 ? (stays ? 0 : 0.5) : stays ? 0.4 : 0);
+      k += 0.35 * Math.abs(wrap(axis)); // along the pile, as bodies in one lie
+      // Clear of the carrier's own trunk and legs.
+      for (const q of [-0.6, 0, 0.4, 0.75]) {
+        const pa = a + Math.cos(axis) * q, pl = l + Math.sin(axis) * q;
+        const d = Math.hypot(pa - clamp(pa, -0.8, 0.8), pl);
+        const need = q > 0.2 ? 0.22 : 0.42;
+        if (d < need) k += (need - d) * 8;
+      }
+      for (const o of taken) k += crowd(a, l, axis, o.a, o.l, o.axis);
+      if (k < cost) { cost = k; best = { a, l, axis }; }
+    }
+  }
+  return best;
 }
 
 // Overlap of two lying bodies given in the fall's frame.
 function crowd(a1, l1, x1, a2, l2, x2) {
   let c = 0;
-  for (const s1 of [-0.7, -0.2, 0.3, 0.7]) for (const s2 of [-0.7, -0.2, 0.3, 0.7]) {
-    const d = Math.hypot(a1 + Math.cos(x1) * s1 - a2 - Math.cos(x2) * s2, l1 + Math.sin(x1) * s1 - l2 - Math.sin(x2) * s2);
-    if (d < 0.6) c += (0.6 - d) * 6;
+  const c1 = Math.cos(x1), s1 = Math.sin(x1), c2 = Math.cos(x2), s2 = Math.sin(x2);
+  for (let i = -0.7; i < 0.8; i += 0.45) for (let j = -0.7; j < 0.8; j += 0.45) {
+    const d = Math.hypot(a1 + c1 * i - a2 - c2 * j, l1 + s1 * i - l2 - s2 * j);
+    if (d < 0.55) c += (0.55 - d) * 8;
   }
   return c;
 }

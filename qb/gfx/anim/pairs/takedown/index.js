@@ -192,6 +192,11 @@ function createTake(scale, build, seed) {
     }
     return take.rest;
   };
+  // Where the bodies in it are at `t`, in unscaled yards.
+  take.spots = (t) => {
+    const P = take.P, [x, y] = take.path(t), k = 1 / scale;
+    return take.pose(t, x * k, y * k).filter((_, i) => t >= P.men[i].from).flatMap((Q) => [Q.p[1].slice(), Q.p[5].slice()]);
+  };
   take.has = (id, t) => { const m = take.ids.get(id); return !!m && t >= m.from - 1e-4; };
   return take;
 }

@@ -26,6 +26,7 @@ import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
+import { createLeave } from "./takedown/leave.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
@@ -311,7 +312,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     return !!c && chasing(s, b) && gapOf(man(c), man(b)) < 2.2;
   }
 
-  function drop(k, o, taken) {
+  function drop(k, o, taken, walk = false) {
     if (o.prox) for (const p of [o.a, o.b]) rested.set(p.id, tick);
     [o.a, o.b].forEach((p, i) => {
       const P = shown.get(p.id);
@@ -320,7 +321,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       before.delete(p.id);
       if (watch && i === 0 && P && o.kind === "block" && !(taken && taken.includes(p)) && watch.after(o, P.twin(), !taken && o.eased && o.c.share === 0, !taken)) return;
       // The man left behind by a broken pair eases back from where he was.
-      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.twin(), was: was.twin(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4, steady: {}, knees: true }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner } });
+      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.twin(), was: was.twin(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4, steady: {}, knees: true }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner }, walk });
     });
     o.c.dispose(); pairs.delete(k);
   }
@@ -342,6 +343,19 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   }) : null;
   let look = null, showing = null;
   function stepLoose(id, L) {
+    const to = L.walk ? own(id) || (blind && L.to) || null : null;
+    if (L.walk && !to && !L.way) L.walk = false;
+    if (L.walk) {
+      // Left by a man gone to make a tackle: he walks back round it.
+      if (!to || (L.way && L.way.done)) { loose.delete(id); live.delete(id); shown.delete(id); return; }
+      L.to = to;
+      if (!L.way) { const take = down, t = tick * DT; L.way = createLeave(L.P, L.was, to, DT, (dt) => (take ? take.spots(t + dt) : [])); }
+      const P = L.way.step(to);
+      shown.set(id, P);
+      keep(id, P, P, L.meta, L.way.share, L.way.mix, to);
+      if (between && !live.get(id).was) { live.get(id).was = L.P; live.get(id).older = L.was; }
+      return;
+    }
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
     const m = man(s.byId[id]);
@@ -563,7 +577,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const p = s.byId[m.id], e = live.get(m.id);
         H = { left: Math.round(UNDER / DT), e: e || null, from: man(p), P: e && !e.edit ? e.P.twin() : null };
         seized.set(m.id, H);
-        for (const [k, o] of [...pairs]) if (o.a === p || o.b === p) drop(k, o, [p]);
+        for (const [k, o] of [...pairs]) if (o.a === p || o.b === p) drop(k, o, [p], true);
         if (watch) watch.forget(m.id);
         loose.delete(m.id); edits.delete(m.id); live.delete(m.id); shown.delete(m.id); before.delete(m.id);
         if (e && !e.edit) live.set(m.id, e);
@@ -591,7 +605,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     spans.clear();
     if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     if (takedown) down = s.tackle ? takedown.of(s, tick * DT) : null;
-    if (down) seize();
+    if (down) { recording.asWas = true; seize(); }
     const locked = down ? findBlocks(s).filter((q) => !taken(q.a.id) && !taken(q.b.id)) : findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
       const held = [];

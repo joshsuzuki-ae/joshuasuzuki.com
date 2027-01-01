@@ -116,7 +116,7 @@ const softMax = (a, b, z) => { const d = a - b; return d > z ? a : d < -z ? b : 
 // Where an arm's wrist goes from its shoulder, and which way the elbow
 // bends, with both kept above the turf, over a run of noted reaches. The
 // drawing follows the smoothed result.
-export function armTrack(list) {
+export function armTrack(list, pace = 0.14) {
   const out = [];
   let was = null;
   for (const N of list) {
@@ -124,7 +124,7 @@ export function armTrack(list) {
     let d = mul(n, r);
     d[2] = Math.max(d[2], 0.07 * k - oz);
     if (was) {
-      const step = sub(d, was.d), l = len(step), most = 0.14 * k;
+      const step = sub(d, was.d), l = len(step), most = pace * k;
       if (l > most) d = madd(was.d, step, most / l);
       d[2] = Math.max(d[2], 0.07 * k - oz);
     }

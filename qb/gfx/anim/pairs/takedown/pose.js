@@ -12,9 +12,29 @@ const D = Math.PI / 180, Z = [0, 0, 1], TAU = 2 * Math.PI;
 const ease = (x) => { x = sat(x); return x * x * (3 - 2 * x); };
 // A toppling body: gathers speed, then a short cushion at the ground.
 const topple = (x) => { x = sat(x); return lerp(x * x * (1.5 - 0.5 * x), ease(x), 0.45); };
+// Driven over from the first touch.
+const driven = (x) => { x = sat(x); return lerp(1 - (1 - x) ** 1.7, ease(x), 0.35); };
+// Spun down: under way early and steady to the ground.
+const spun = (x) => { x = sat(x); return lerp(x, ease(x), 0.6); };
 const bump = (x) => (x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2);
+// Carried on and brought to a stop.
+const coast = (x) => { x = sat(x); return 1 - (1 - x) ** 2.2; };
 const girth = (b) => GIRTH[b] || GIRTH.receiver;
 const atZ = (p, z) => [p[0], p[1], z];
+const tipOf = (P, f) => (P.kind === "hit" ? driven(f) : P.kind === "wrap" || P.kind === "sack" || P.kind === "gang" ? spun(f) : topple(f));
+// Hips hold up while the trunk goes over, then drop.
+const sinkOf = (P, f) => {
+  f = sat(f);
+  const late = f * f * (2.2 - 1.2 * f), x = lerp(late, f * f * (3 - 2 * f), 0.25);
+  if (P.kind === "wrap") return lerp(x, lerp(f, ease(f), 0.5), 0.5);
+  if (P.kind === "hit") return lerp(x, f, 0.15);
+  return P.low ? lerp(x, 1 - (1 - f) ** 1.6, 0.25 * P.prone) : x;
+};
+// How far through his turn the carrier is.
+const turned = (P, age) => {
+  const u = sat((age - 0.03) / Math.max(0.2, P.total * 0.95 - 0.03));
+  return P.kind === "wrap" || P.kind === "sack" ? lerp(u, ease(u), 0.5) : ease((u - 0.15) / 0.85);
+};
 
 // Shared timing at `t`.
 function clock(P, t, cx, cy) {
@@ -27,7 +47,10 @@ function clock(P, t, cx, cy) {
   // How many more men have hold of him.
   let pile = 0;
   for (let i = 2; i < P.men.length; i++) pile += ease((t - P.men[i].from) / 0.3);
-  return { t, age, s, f, g, e: topple(f), gone, cx, cy, pile: Math.min(1.5, pile) };
+  // Still to go over the turf: taken up before landing, spent just after.
+  const left = P.slide * ease((f - 0.1) / 0.7) * (1 - coast((t - P.t1 + 0.06) / 0.34));
+  return { t, age, s, f, g, u: sat(age / P.total), e: tipOf(P, f), z: sinkOf(P, f), turned: turned(P, age), gone, cx, cy, pile: Math.min(1.5, pile),
+    ox: -Math.cos(P.onward) * left, oy: -Math.sin(P.onward) * left };
 }
 
 // Rhythm of the body over its steps: carried by the ground covered,
@@ -56,72 +79,81 @@ const heel = (st) => (st.down >= 0 ? ramp(st.down, 0.55, 1) : 1 - ramp(st.up, 0,
 function footOf(st, o, k) {
   const z = 0.105 * k + st.z;
   if (st.gone < 0) return [st.x, st.y, z];
-  const w = ease(st.gone / 0.25), r = st.rel;
-  return [lerp(st.x, o[0] + r[0] * (1 - 0.4 * w), w), lerp(st.y, o[1] + r[1] * (1 - 0.4 * w), w), z + 0.1 * k * w];
+  const w = ease(st.gone / 0.25), r = st.rel, up = ease(st.gone / 0.08);
+  return [lerp(st.x, o[0] + r[0] * (1 - 0.4 * w), w), lerp(st.y, o[1] + r[1] * (1 - 0.4 * w), w), z + (0.07 * up + 0.05 * w) * k];
 }
 // From a foot on the ground to one carried off it: lifted first.
 function liftOff(foot, to, w, rise) {
-  const h = ease((w - 0.05) / 0.95);
-  return [lerp(foot[0], to[0], h), lerp(foot[1], to[1], h), lerp(foot[2], to[2], ease(w)) + rise * ease(w / 0.25) * (1 - ease((w - 0.65) / 0.35))];
+  const h = ease((w - 0.08) / 0.92);
+  return [lerp(foot[0], to[0], h), lerp(foot[1], to[1], h), lerp(foot[2], to[2], ease(w)) + rise * ease(w / 0.2) * (1 - ease((w - 0.65) / 0.35))];
 }
 
 // ---- The carrier.
 function carrierTrunk(P, C) {
-  const S = P.S, m = P.men[0], k = m.k, kind = P.kind;
+  const S = P.S, m = P.men[0], k = m.k, kind = P.kind, hit = kind === "hit", drag = kind === "drag";
   const ph = gait(P, C, P.phase), sw = Math.sin(ph * TAU);
   const on = ramp(C.age, -0.04, 0.12);
-  const room = P.drive > 1e-3 ? 1 : 0;
 
   // Turning.
-  const inDrive = S.turn * sat(P.drive / 0.35) * room;
-  let yaw = P.head + P.turn * (inDrive * ease(C.s) + (1 - inDrive) * ease(C.f * 1.1));
+  let yaw = P.head + P.turn * C.turned;
   // Fighting to get free.
-  const fight = on * (1 - ramp(C.f, 0, 0.6));
-  const twistAmp = kind === "sack" ? 0.1 + 0.5 * P.long : kind === "gang" ? 0.3 : kind === "wrap" ? 0.2 + 0.08 * C.pile : 0.08 + 0.06 * C.pile;
+  const fight = on * (1 - ramp(C.f, 0.1, 0.7));
+  const twistAmp = kind === "sack" ? 0.1 + 0.5 * P.long : kind === "gang" ? 0.3 : kind === "wrap" ? 0.22 + 0.08 * C.pile : drag ? 0.14 : 0.08 + 0.06 * C.pile;
   const wiggle = Math.sin(C.age * (kind === "sack" ? 12 : 9) + P.u[3] * 6) * twistAmp * fight;
   if (kind === "sack") yaw += wiggle * 0.6;
   const settle = ease(C.g / P.settle);
-  yaw += P.roll * settle * (Math.abs(P.relF) > 2.6 ? 0.6 : 1);
+  // Down, he carries on over onto a side and comes a little back.
+  const over = ease((C.t - P.t1 + 0.06) / 0.32);
+  const roll = P.roll * (over + 0.25 * bump((C.g - 0.1) / (P.settle - 0.05)));
+  yaw += roll;
 
   // Lean while up: into his run, knocked along the push, and giving way.
   const jolt = S.jolt * (0.6 + 0.8 * P.hard) * (C.age < 0.1 ? ease((C.age + 0.04) / 0.14) : Math.exp(-(C.age - 0.1) * 4));
-  const run = lerp(S.cLean[0], S.cLean[1], ease(C.s)) * D * (kind === "drag" ? 1 : 0.5 + 0.5 * sat(P.speed / 3));
-  const give = (kind === "hit" ? 0.4 : kind === "drag" ? 0.08 : kind === "gang" ? 0.08 : 0.16) * ease(C.s) * sat(P.drive / 0.2);
+  const run = lerp(S.cLean[0], S.cLean[1], drag ? ease(C.u / 0.85) : ease(C.s)) * D * (drag ? 1 : 0.5 + 0.5 * sat(P.speed / 3));
+  const give = (hit ? 0 : drag ? 0.05 : kind === "gang" ? 0.08 : kind === "wrap" ? 0.22 : 0.14) * ease(C.s) * sat(P.drive / 0.2);
   const sway = (S.sway + 0.04 * C.pile) * Math.sin(C.age * 7 + P.u[4] * 6) * fight;
-  const fx = Math.cos(P.F), fy = Math.sin(P.F), pk = jolt + 0.05 * on;
-  let lx = Math.cos(yaw) * run + Math.cos(P.push) * pk + fx * give - fy * sway;
-  let ly = Math.sin(yaw) * run + Math.sin(P.push) * pk + fy * give + fx * sway;
-  const lie = 1.5 - 0.08 * (1 - settle);
+  const fx = Math.cos(P.F), fy = Math.sin(P.F), pk = hit ? 0.3 * ease((C.age + 0.03) / 0.16) : jolt + 0.05 * on;
+  const pa = hit ? P.F : P.push;
+  let lx = Math.cos(yaw) * run + Math.cos(pa) * pk + fx * give - fy * sway;
+  let ly = Math.sin(yaw) * run + Math.sin(pa) * pk + fy * give + fx * sway;
+  const lie = 1.5 - 0.1 * (1 - settle) - 0.06 * settle * Math.abs(Math.sin(P.relR));
   lx = lerp(lx, fx * lie, C.e); ly = lerp(ly, fy * lie, C.e);
   const tilt = Math.hypot(lx, ly), toward = tilt > 1e-5 ? Math.atan2(ly, lx) : P.F;
 
   // Height.
   let up = S.hip - 0.03 * on + 0.015 * Math.cos(ph * 2 * TAU) * fight;
-  if (kind === "drag") up -= 0.16 * C.s * C.s;
-  else if (kind === "dive") up -= 0.12 * C.s * C.s;
+  if (drag) up -= 0.1 * ease(C.u / 0.8);
+  else if (kind === "dive") up -= 0.1 * C.s * C.s;
   else if (kind === "gang") up -= 0.03 * ease(C.s);
-  else if (kind === "hit") up += 0.03 * bump(C.age / 0.3) - 0.06 * ease(C.s);
-  else up -= 0.06 * ease(C.s);
-  const low = lerp(0.19, 0.23, 1 - Math.abs(Math.cos(P.relF))) + (m.build === "lineman" ? 0.05 : 0);
-  // Going forward the knees give first; going back the hips sit down.
-  const sink = lerp(sat(C.f) ** 1.5, 1 - (1 - C.f) ** 1.6, 0.2 + 0.45 * P.prone);
-  const bounce = 0.02 * bump(C.g / 0.24) * (kind === "hit" ? 1.6 : 1);
-  const z = (lerp(up, low, lerp(sink, C.e, 0.45)) + bounce) * k;
+  else if (hit) up += 0.04 * bump(C.age / 0.35);
+  else up -= 0.04 * ease(C.s);
+  const low = lerp(0.19, 0.23, 1 - Math.abs(Math.cos(P.relF - P.roll * 0.5))) + (m.build === "lineman" ? 0.05 : 0);
+  const bounce = 0.025 * bump(C.g / 0.26) * (hit ? 1.8 : 1);
+  const z = (lerp(up, low, C.z) + bounce) * k;
 
-  // Over the ground.
-  const shift = P.rest * ease(C.f), rock = 0.03 * sw * fight;
-  const x = C.cx + fx * shift - Math.sin(yaw) * rock, y = C.cy + fy * shift + Math.cos(yaw) * rock;
+  // Over the ground. Hit, his hips are driven back ahead of the rest.
+  const shift = P.rest * ease(C.f) + (hit ? 0.2 * bump(C.u) : 0), rock = 0.03 * sw * fight;
+  // Wrapped, he is taken a little into the man meeting him.
+  const into = kind === "wrap" || kind === "gang" ? 0.1 * (1 - ease(C.age / 0.5)) : 0;
+  const x = C.cx + fx * shift - Math.sin(yaw) * rock + C.ox + Math.cos(P.bearing) * into, y = C.cy + fy * shift + Math.cos(yaw) * rock + C.oy + Math.sin(P.bearing) * into;
 
   // The chest carries more of the lean than the hips while he is up.
-  const hip = leaned(yaw, toward, tilt * lerp(0.6, 1, C.e));
-  let curl = lerp(0.1, 0.06, C.e) + (kind === "gang" ? 0.12 : 0.06 * C.pile * (1 - C.e)) + (kind === "sack" ? 0.12 + 0.1 * P.long * (1 - C.e) : 0);
-  if (kind === "hit") curl += 0.3 * bump(C.age / P.total);
+  // Hit, he folds round the shoulder in his ribs, hips driven back under it.
+  const fold = hit ? 0.32 * ease((C.age + 0.02) / 0.16) * (1 - ease((C.f - 0.5) / 0.5)) : 0;
+  const hip = leaned(yaw, toward, tilt * lerp(hit ? 0.9 : 0.6, 1, C.e) + fold);
+  const back = 1 - P.prone;
+  let curl = fold + lerp(0.1, 0.06, C.e) + (kind === "gang" ? 0.12 : 0.06 * C.pile * (1 - C.e)) + (kind === "sack" ? 0.12 + 0.1 * P.long * (1 - C.e) : 0);
   if (P.over) curl += 0.2 * bump(C.age / P.total);
-  curl += 0.14 * bump(C.f) * (1 - P.prone);
-  const chest = bent(leaned(yaw, toward, tilt * lerp(1.15, 1, C.e)), curl, 0, wiggle * 0.7 + 0.08 * sw * (1 - C.e));
+  if (drag) curl += 0.22 * bump((C.u - 0.4) / 0.65);
+  curl += (hit ? 0.05 : 0.14) * bump(C.f) * back;
+  // Curled up a little as he comes to rest.
+  curl += (0.04 + 0.16 * Math.abs(Math.sin(P.relR))) * settle;
+  // The shoulders lead the turn.
+  const lead = clamp(P.turn * 0.35, -0.5, 0.5) * bump(C.u / 0.95) * (kind === "wrap" || kind === "sack" ? 1 : 0.5);
+  const chest = bent(leaned(yaw, toward, tilt * lerp(1.15, 1, C.e) + (fold + 0.06 * C.e * back) * back), curl, 0, wiggle * 0.7 + lead + (drag ? 0.14 : 0.08) * sw * (1 - C.e));
   // Chin in on the way down, then the head rests turned aside.
-  const nod = lerp(0.05 - 0.3 * run, lerp(0.35, -0.2, P.prone), C.e) * (1 - 0.6 * settle);
-  const head = bent(chest, nod, 0, -P.lie * 0.5 * C.e * (0.4 + P.prone));
+  const nod = lerp(0.05 - 0.3 * run, lerp(0.4, -0.25, P.prone), C.e) * (1 - 0.6 * settle) + 0.15 * bump(C.g / 0.3);
+  const head = bent(chest, nod, 0, -P.lie * 0.5 * C.e * (0.4 + P.prone) + 0.4 * roll);
   return { pos: [x, y, z], hip, chest, head, yaw, ph, sw, fight, settle };
 }
 
@@ -137,45 +169,68 @@ function carrierStance(P, B, f) {
   const lt = flatDir(f.yaw + Math.PI / 2, 0.17 * B.k);
   return { at: SIDES.map((L) => [f.pos[0] + lt[0] * L.sg, f.pos[1] + lt[1] * L.sg]), hip: SIDES.map((L) => B.p[L.leg.a].slice()), yaw: f.yaw };
 }
-// When the carrier's feet leave the ground.
-const carrierOff = (P) => (P.kind === "hit" ? Math.min(P.drive, 0.12) : P.drive + 0.08 * P.drop);
+// When the carrier's feet leave the ground. Dragged, he keeps stepping
+// well into the fall.
+function carrierOff(P) {
+  if (P.kind === "hit") return 0.06;
+  const share = P.kind === "drag" ? 0.4 : P.kind === "dive" ? 0.15 : lerp(0.12, 0.35, P.prone);
+  return Math.max(0, Math.min(P.drive + share * P.drop, P.total - 0.32));
+}
+// A foot swung from one place to another round its hip `o`, so that it
+// never cuts through the hip.
+function swing(o, from, to, w, rise) {
+  const h = ease((w - 0.05) / 0.95), a = sub(from, o), b = sub(to, o), la = len(a), lb = len(b);
+  // Round under the hip where the two lie opposite.
+  const c = mix(mul(a, 1 / (la || 1)), mul(b, 1 / (lb || 1)), h), cl = len(c);
+  c[2] -= 0.5 * sat(1 - cl);
+  const n = norm(c, norm(b));
+  const p = madd(o, n, lerp(la, lb, h) * lerp(0.75, 1, sat(cl * 1.2)));
+  p[2] = Math.max(lerp(p[2], lerp(from[2], to[2], ease(w)), 0.3), lerp(from[2], 0.18, ease(w / 0.2))) + rise * ease(w / 0.2) * (1 - ease((w - 0.72) / 0.28));
+  return p;
+}
 
 function carrierLimbs(P, C, B, f) {
-  const S = P.S, k = B.k, kind = P.kind;
+  const S = P.S, k = B.k, kind = P.kind, hit = kind === "hit", drag = kind === "drag";
   const hip = B.q[1], chest = B.q[4];
   const moving = sat(P.speed / 3.5);
   const lt = flatDir(f.yaw + Math.PI / 2), fv = flatDir(P.F);
   const hl = leftOf(hip), back = 1 - P.prone;
+  const offAt = carrierOff(P), span = clamp((P.total - offAt) * 0.95, 0.32, hit || kind === "dive" ? 0.55 : 0.45);
   for (const L of SIDES) {
     const st = stepped(P, C, P.men[0], L.i);
     const o = B.p[L.leg.a];
     let foot = footOf(st, o, k), gone = 0;
+    const top = sat(0.5 + hl[2] * L.sg * 1.5); // 1 for the upper leg
+    const v = P.u[L.i ? 6 : 8], odd = L.i === (P.u[9] < 0.5 ? 0 : 1) ? 1 : 0;
     // A hard hit takes his feet off the ground.
-    if (kind === "hit") {
-      const off = ease((C.age - carrierOff(P) + 0.05) / 0.2);
-      const air = [f.pos[0] + lt[0] * 0.17 * L.sg * k - fv[0] * 0.25, f.pos[1] + lt[1] * 0.17 * L.sg * k - fv[1] * 0.25, 0.105 * k + 0.2 * (L.i ? 1 : 0.7)];
+    if (hit) {
+      const off = sat((C.age - offAt + 0.06 - 0.05 * odd) / 0.3);
+      const air = [f.pos[0] + lt[0] * 0.17 * L.sg * k - fv[0] * 0.32, f.pos[1] + lt[1] * 0.17 * L.sg * k - fv[1] * 0.32, 0.105 * k + 0.3 * (odd ? 1 : 0.6)];
       foot = liftOff(foot, air, off, 0.06);
       gone = ease(off);
     }
-    const top = sat(0.5 + hl[2] * L.sg * 1.5); // 1 for the upper leg
-    const v = P.u[L.i ? 6 : 8], odd = L.i === (P.u[9] < 0.5 ? 0 : 1) ? 1 : 0;
-    // Lying: one knee drawn up, the other leg longer.
-    const bendK = clamp(lerp(lerp(0.2, 0.7, odd), lerp(0.15, 0.75, top), Math.abs(hl[2])) * (0.75 + 0.4 * v), 0, 1);
-    let kick = 0;
-    if (kind === "hit" || kind === "dive") kick = (kind === "hit" ? 0.5 : 0.25) * bump((C.t - P.t1 + P.drop * 0.6) / (P.drop * 0.6 + P.settle + 0.1)) * (odd ? 1 : 0.55);
-    const lying = lyingFoot(o, hip, L.sg, k, lerp(0.96, 0.66, bendK), 0.08 + 0.12 * v + 0.1 * back, 0.05 + 0.25 * bendK, lerp(0.9, 0.6, top * Math.abs(hl[2])));
-    lying[2] += kick * (0.5 + 0.5 * back) * k;
-    lying[0] -= fv[0] * kick * 0.3 * back; lying[1] -= fv[1] * kick * 0.3 * back;
+    // Lying: one knee drawn up, the other leg longer. They land straighter
+    // and draw in as he settles.
+    const bendK = clamp(lerp(lerp(0.2, 0.75, odd), lerp(0.25, 0.85, top), Math.abs(hl[2])) * (0.8 + 0.4 * v), 0, 1) * lerp(0.25, 1, ease((C.g + 0.02) / 0.36));
+    const kick = (hit ? 0.55 : kind === "dive" ? 0.35 : 0.3) * bump((C.t - P.t1 + 0.2) / (0.2 + P.settle)) * (odd ? 1 : 0.55);
+    const lying = lyingFoot(o, hip, L.sg, k, lerp(0.96, 0.6, bendK), 0.08 + 0.12 * v + 0.1 * back, 0.05 + 0.42 * bendK, lerp(0.9, 0.45, top * Math.abs(hl[2])));
+    lying[2] += kick * (0.45 + 0.55 * back) * k;
+    lying[0] += fv[0] * kick * (0.25 - 0.5 * back); lying[1] += fv[1] * kick * (0.25 - 0.5 * back);
     // One knee touches first going forward or sideways.
     const first = L.sg === (P.relF >= 0 ? 1 : -1) ? sat((P.prone - 0.25) / 0.3) : 0;
-    const w = sat((C.f + 0.1 * first * ease(C.f * 4) - 0.05) / 0.8);
+    const w = sat((C.age - offAt + 0.04 + 0.05 * first) / span);
     let to = lying;
     if (first > 0) {
       const under = [o[0] - fv[0] * 0.65 * k, o[1] - fv[1] * 0.65 * k, 0.14 * k];
-      to = mix(lying, under, bump((C.f - 0.15) / 0.8) * first * 0.7);
+      to = mix(lying, under, bump((w - 0.1) / 0.9) * first * 0.75);
     }
-    const at = w > 0 ? liftOff(foot, to, w, (0.14 + 0.14 * back) * k) : foot;
-    leg(B, L, at, C.tw[L.i], st.yaw + 0.15 * L.sg, 0.4 * heel(st) * moving, Math.max(ease(w), kind === "hit" ? gone * 0.6 : 0), 0.5);
+    if (drag && first < 0.5) {
+      // The other leg reaches on for one more step.
+      const reach = [o[0] + fv[0] * 0.2 * k, o[1] + fv[1] * 0.2 * k, 0.2 * k];
+      to = mix(to, reach, bump(w) * 0.5);
+    }
+    const at = w > 0 ? swing(o, foot, to, w, (0.14 + 0.14 * back) * k) : foot;
+    leg(B, L, at, C.tw[L.i], st.yaw + 0.15 * L.sg, 0.4 * heel(st) * moving, Math.max(ease(w), hit ? gone * 0.6 : 0), 0.5);
   }
 
   // Ball arm.
@@ -187,139 +242,172 @@ function carrierLimbs(P, C, B, f) {
 
   // Free arm.
   const L = SIDES[0], sh = B.p[L.arm.a], T = P.men[1];
-  const pump = add(sh, mul(axes(chest, 0.1, -0.34, 0.2 + 0.2 * f.sw * moving), k));
+  const pump = add(sh, mul(axes(chest, 0.1, -0.34, 0.2 + (drag ? 0.3 : 0.2) * f.sw * (drag ? 1 : moving)), k));
   // Toward the tackler, inside what the left arm reaches.
   const rel = clamp(wrap(T.bearing - P.head), -0.5, 1.6);
   const shove = add(sh, mul(axes(chest, 0.4 * Math.sin(rel) + 0.05, -0.15, 0.4 * Math.cos(rel) + 0.08), k));
   const front = sat(Math.cos(wrap(T.bearing - P.head)) + 0.6) * sat(Math.sin(wrap(T.bearing - P.head)) + 1);
-  let hand = mix(pump, shove, (kind === "drag" ? 0.3 : 0.7) * front * ramp(C.age, -0.03, 0.15));
+  let hand = mix(pump, shove, (drag ? 0.2 : 0.7) * front * ramp(C.age, -0.03, 0.15));
   const cover = add(ball, mul(axes(chest, 0.08, 0.03, 0.05), k));
-  const cov = kind === "sack" ? 1 : Math.min(1, S.cover + (P.low ? 0.3 : 0.6) * C.pile) * ramp(C.age, 0, 0.2) * (1 - ramp(C.f, 0.1, 0.5));
+  // The hand is out for the ground a moment before he lands.
+  const out = ease((C.t - (P.t1 - Math.min(0.44, P.total * 0.7))) / 0.2);
+  const cov = kind === "sack" ? 1 : Math.min(1, S.cover + (P.low ? 0.3 : 0.6) * C.pile) * ramp(C.age, 0, 0.2) * (1 - out);
   hand = mix(hand, cover, cov);
   // Reaching for the ground, or flung out going over backward.
-  const out = kind === "drag" ? ease((C.t - P.fallT + 0.15) / (0.15 + 0.5 * P.drop)) : ease((C.f - 0.05) / 0.55);
-  const b0 = add(sh, mul(axes(chest, 0.25, 0.1, 0.4), k));
-  const brace = [b0[0] + fv[0] * 0.15 * k, b0[1] + fv[1] * 0.15 * k, Math.max(0.08 * k, Math.min(b0[2], sh[2] - 0.5 * k))];
-  const flung = add(sh, mul(axes(chest, 0.5, 0.1, 0.25), k));
-  const reachW = out * (kind === "sack" ? 0 : 1);
+  const b0 = add(sh, mul(axes(chest, 0.28, 0.15, 0.45), k));
+  const brace = [b0[0] + fv[0] * 0.32 * k, b0[1] + fv[1] * 0.32 * k, Math.max(0.08 * k, Math.min(b0[2], sh[2] - 0.5 * k))];
+  const flung = add(sh, mul(axes(chest, 0.55, -0.05, 0.25), k));
+  flung[2] = Math.max(0.1 * k, Math.min(flung[2], sh[2] + 0.15 * k));
+  const fling = hit ? Math.max(out, ease((C.age - 0.02) / 0.2) * 0.8) : out;
+  const reachW = fling * (kind === "sack" ? 0 : 1);
   let h2 = mix(hand, mix(flung, brace, ramp(P.prone, 0.2, 0.6)), reachW);
   // At rest on the turf beside him.
-  const restAt = add(sh, mul(axes(chest, lerp(0.45, 0.38, P.prone), lerp(-0.2, 0.3, P.prone) + 0.2 * (P.u[2] - 0.5), lerp(0.15, 0.3, P.prone)), k));
-  const rest = atZ(restAt, 0.08 * k + 0.5 * Math.max(0, Math.min(restAt[2], sh[2]) - 0.08 * k) * (1 - Math.abs(Math.cos(P.relF))));
-  h2 = kind === "sack" ? mix(cover, rest, (P.u[5] < 0.5 ? 0.7 : 0) * f.settle) : mix(h2, rest, 0.5 * ease((C.f - 0.65) / 0.35) + 0.5 * f.settle);
-  arm(B, L, { at: h2, n: mix(axes(chest, -1, 0, 0), [0, 0, -1], reachW * 0.7), track: C.arms, curl: lerp(0.45, 0.25, reachW) });
+  const restAt = add(sh, mul(axes(chest, lerp(0.45, 0.38, P.prone), lerp(-0.2, 0.3, P.prone) + 0.2 * (P.u[2] - 0.5), lerp(0.15, 0.35, P.prone)), k));
+  const rest = atZ(restAt, 0.08 * k + 0.5 * Math.max(0, Math.min(restAt[2], sh[2]) - 0.08 * k) * (1 - Math.abs(Math.cos(P.relR))));
+  h2 = kind === "sack" ? mix(cover, rest, (P.u[5] < 0.5 ? 0.7 : 0) * f.settle) : mix(h2, rest, 0.5 * ease((C.t - P.t1 + 0.12) / 0.2) + 0.5 * f.settle);
+  arm(B, L, { at: h2, n: mix(axes(chest, -1, 0, 0), [0, 0, -1], reachW * 0.7), track: C.arms, curl: lerp(0.45, 0.2, reachW) });
 }
 
 // ---- A tackler.
+// Share of the carrier's turn the man holding him goes round with.
+const carried = (P, m) => (m.lead ? (P.kind === "wrap" ? 0.3 : P.kind === "hit" ? 0 : 0.2) : 0);
 // Where round the carrier he holds on at this moment.
 function bearingOf(P, C, m) {
   // Carried part way round as the carrier turns, and drawn to his side.
-  let b = m.bearing + (m.lead ? P.turn * 0.35 * P.S.turn * ease(C.s) : 0);
-  if (m.lead && P.kind === "drag") b += m.swing * 0.6 * ease(C.s);
+  let b = m.bearing + P.turn * carried(P, m) * C.turned;
+  if (m.lead && P.kind === "drag") b += m.swing * 0.6 * ease(C.u / 0.7);
   return b;
 }
 
 function restOf(P, m) {
   const k = m.k, fx = Math.cos(P.F), fy = Math.sin(P.F);
   const ox = P.spot[0] / P.scale + fx * P.rest, oy = P.spot[1] / P.scale + fy * P.rest;
-  return [ox + fx * m.along - fy * m.across, oy + fy * m.along + fx * m.across, (0.2 + (m.build === "lineman" ? 0.05 : 0) + 0.05 * m.over) * k];
+  return [ox + fx * m.along - fy * m.across, oy + fy * m.along + fx * m.across, (0.2 + (m.build === "lineman" ? 0.05 : 0) + 0.03 * m.over) * k];
 }
 
-// How far down this tackler is.
+// Drag: he hangs on up high, then slides down the legs.
+const slipOf = (u) => ease((u - 0.42) / 0.45);
+
+// How far down this tackler is: `f` through his fall, `e` how far over,
+// `z` how far his hips have dropped.
 function downOf(P, C, m) {
   if (m.lead) {
-    if (P.kind === "drag") { const a = P.drive > 0.05 ? 0.6 : 0; return { f: sat(C.age / P.total), e: a * ease((C.s - 0.1) / 0.9) + (1 - a) * topple(C.f), g: C.g }; }
+    if (P.kind === "drag") {
+      const f = sat((C.u - 0.45) / 0.55), e = 0.6 * ease(f / 0.8) + 0.4 * ease((f - 0.3) / 0.7);
+      return { f, e, z: ease(f), g: C.g };
+    }
     // A diver is on the ground well before the man he tripped.
-    if (P.kind === "dive") { const T = clamp(P.total * 0.5, 0.35, 0.5), f = sat(C.age / T); return { f, e: topple(f), g: Math.max(0, C.age - T) }; }
+    if (P.kind === "dive") { const T = clamp(P.total * 0.5, 0.35, 0.5), f = sat(C.age / T), e = topple(f); return { f, e, z: e, g: Math.max(0, C.age - T) }; }
     const lag = P.kind === "hit" ? 0 : 0.03, f = sat((C.t - P.fallT - lag) / (P.drop - lag));
-    return { f, e: topple(f), g: C.g };
+    return { f, e: tipOf(P, f), z: sinkOf(P, f), g: C.g };
   }
   const [start, end] = m.goes;
   const f = sat((C.t - start) / (end - start));
-  return { f, e: topple(f), g: Math.max(0, C.t - end) };
+  return { f, e: spun(f), z: lerp(topple(f), sinkOf(P, f), 0.6), g: Math.max(0, C.t - end) };
 }
 // When a tackler's feet leave the ground, in seconds after he joined.
 function tacklerOff(P, m) {
   if (m.lead) {
     if (P.kind === "dive") return 0;
-    if (P.kind === "drag") return P.drive > 0.05 ? 0.22 * P.drive : 0.1 * P.drop;
-    return P.drive + 0.08 * P.drop;
+    if (P.kind === "drag") return 0.45 * P.total;
+    if (P.kind === "hit") return P.drive + 0.22 * P.drop;
+    return P.drive + 0.25 * P.drop;
   }
   const [start, end] = m.goes;
-  return (m.stays ? end + 0.1 : start + 0.08 * (end - start)) - m.from;
+  return (m.stays ? end + 0.1 : start + 0.2 * (end - start)) - m.from;
 }
 
 function tacklerPose(P, C, m, B, K, others, bare = false) {
   const k = B.k, kind = P.kind, lead = m.lead;
   const age = Math.max(0, C.t - m.from);
-  const W = downOf(P, C, m), e = m.stays ? W.e * 0.4 : W.e;
+  const W = downOf(P, C, m), e = m.stays ? W.e * 0.4 : W.e, ez = m.stays ? W.z * 0.4 : W.z;
   const settle = ease(W.g / P.settle);
   const ph = gait(P, C, m.phase, 1.15), sw = Math.sin(ph * TAU);
   const b = bearingOf(P, C, m), out = flatDir(b), face = b + Math.PI;
   const gc = girth(K.build), gt = girth(m.build);
-  const drag = lead && kind === "drag", dive = lead && kind === "dive";
+  const drag = lead && kind === "drag", dive = lead && kind === "dive", hit = lead && kind === "hit";
+  const ride = m.ride || 0;
 
   // Holding on.
   let gripH = m.grip;
-  if (drag) gripH = lerp(0.12, -0.28, ease((C.s - 0.2) / 0.8));
+  if (drag) gripH = lerp(m.grip, -0.42, slipOf(C.u));
   if (dive) gripH = lerp(0.05, -0.3, ease(W.f));
-  if (lead && kind === "wrap") gripH -= 0.06 * ease(C.s);
+  if (lead && kind === "wrap") gripH -= 0.04 * ease(C.u);
   const hold = spine(K, Math.max(gripH, -0.15));
-  const sIn = lead ? ease(C.s) : ease(age / 0.4);
+  const sIn = lead ? ease(C.u / 0.6) : ease(age / 0.4);
   const tilt = lerp(m.lean[0], m.lean[1], sIn) + 0.03 * sw;
   const leftT = flatDir(face + Math.PI / 2), hs = m.hs;
   const kup = upOf(K.q[3]), facing = dot(fwdOf(K.q[3]), out);
   const depth = (facing > 0 ? lerp(gc.half, gc.front, facing) : lerp(gc.half, gc.back, -facing)) * K.k;
 
-  // Standing frame, tipped at the carrier.
-  const yawS = face + hs * 0.1;
-  const chestS = bent(leaned(yawS, face, tilt), 0.08, 0, -hs * 0.15);
-  const hipS = leaned(yawS, face, tilt * 0.75);
+  // Lying. Before the carrier has arrived the place travels with him.
+  const rest = restOf(P, m), axis = m.axis, sideC = m.sideC;
+  let posR = [rest[0] + C.cx - P.spot[0] / P.scale + C.ox, rest[1] + C.cy - P.spot[1] / P.scale + C.oy, rest[2]];
+  if (m.stays) posR = [posR[0] - Math.cos(axis) * 0.25, posR[1] - Math.sin(axis) * 0.25, 0.62 * k];
+  else {
+    // He lands further over the carrier and slides off to his side.
+    const g = dive ? C.g : W.g, offC = 0.14 * (1 - ease((g + 0.06) / 0.36)) * ramp(W.f, 0.5, 0.95);
+    const sx = -Math.sin(axis) * sideC, sy = Math.cos(axis) * sideC;
+    posR[0] += sx * offC; posR[1] += sy * offC;
+    posR[2] += (0.06 * m.over * (1 - settle) + 0.03 * bump(W.g / 0.25)) * k;
+  }
+  // Part way onto the side nearer the carrier.
+  const rollIn = m.stays ? 0.1 : lerp(0.2 + 0.15 * m.over, 0.7 + 0.3 * ((m.phase * 5) % 1), ease((W.g + 0.04) / 0.34)) + 0.15 * bump((W.g - 0.1) / (P.settle - 0.05));
+  const tiltR = m.stays ? 0.6 : 1.44 - 0.08 * m.over + 0.08 * settle;
+
+  // Between the two. Riding him down, he stays on the carrier's ribs.
+  const wr = drag ? e : ease(W.f * 1.05), wrot = m.stays ? wr * 0.8 : lerp(wr, e, ride);
+  // Turned and tipped by angle, so a long turn keeps to one way round.
+  const toward = face + (m.turnBy + wrap(axis - face - m.turnBy)) * wrot;
+  const yaw = toward + lerp(hs * 0.1, sideC * rollIn, wrot);
+  const tiltN = lerp(tilt, tiltR, wrot);
+  const chest = bent(leaned(yaw, toward, tiltN), lerp(0.08, 0.1, wrot), 0, lerp(-hs * 0.18, sideC * 0.15, wrot));
+  const hip = leaned(yaw, toward, lerp(tilt * 0.8, tiltR + 0.06, wrot));
+  // Head up and slipped to the side of the man.
+  const slip = (drag || dive ? 0.3 : 0.6) * (1 - wrot);
+  const head = bent(leaned(yaw, toward + hs * 0.9 * (1 - wrot), lerp(tilt * 0.6, tiltR, wrot)), lerp(-0.05, -0.2 + 0.15 * settle, wrot), hs * slip, lerp(hs * 0.45, sideC * 0.6, wrot));
+
   // His shoulders meet the carrier, offset so one shoulder leads.
-  const gapC = depth + gt.chestFront * k * 0.6;
-  const aside = (lead && kind === "hit" ? 0.2 : 0.16) * k + (lead ? 0 : 0.06);
-  const meet = madd(madd(hold, out, gapC), leftT, hs * aside);
-  meet[2] += 0.1 * k;
-  const axisS = upOf(slerp(hipS, chestS, 0.6));
-  let posS = madd(meet, axisS, -0.52 * k);
-  const floorS = (dive ? 0.7 : drag ? 0.72 : 0.76) * k;
+  const gapC = depth + gt.chestFront * k * (lead ? 0.4 : 0.55);
+  const aside = (hit ? 0.24 : drag || dive ? 0.16 : 0.2) * k + (lead ? 0 : 0.06);
+  // Over the top of him as he goes down.
+  const side = ride > 0 ? norm(add(out, [0, 0, 1.1 * ride * e * e])) : out;
+  const meet = madd(madd(hold, side, gapC), leftT, hs * aside);
+  meet[2] += (drag || dive ? 0.16 : hit ? 0.06 : 0.08) * k * (1 - 0.6 * ride * e);
+  const stand = upOf(leaned(face + hs * 0.1, face, tilt * 0.92));
+  let posS = madd(meet, ride > 0 ? norm(mix(stand, upOf(slerp(hip, chest, 0.6)), ride)) : stand, -0.52 * k);
+  const floorS = lerp((dive ? 0.7 : drag ? 0.76 : 0.74) * k, rest[2], ride * ez);
   if (posS[2] < floorS) {
     // Too low to stand: step the hips back instead.
     const dz = meet[2] - floorS, hz = Math.sqrt(Math.max(0.06, 0.27 * k * k - dz * dz));
-    const hz0 = Math.hypot(posS[0] - meet[0], posS[1] - meet[1]), more = Math.max(0, hz - hz0);
+    const hz0 = Math.hypot(posS[0] - meet[0], posS[1] - meet[1]), more = Math.min(0.4 * k, Math.max(0, hz - hz0)) * (1 - ride * ez);
     posS = [posS[0] + out[0] * more, posS[1] + out[1] * more, floorS];
   }
-  posS[2] = Math.min(posS[2], 1.0 * k) + 0.012 * sw;
+  // Hips kept low under the drive, as he arrived.
+  const top = (hit ? 0.86 : lead ? 0.9 : 0.96) * k, over = posS[2] - top;
+  posS[2] = (over > 0.08 ? top : over < -0.08 ? posS[2] : top - ((0.08 - over) ** 2) / 0.32) + 0.012 * sw;
 
-  // Lying. Before the carrier has arrived the place travels with him.
-  const rest = restOf(P, m), axis = m.axis, sideC = m.sideC;
-  let posR = [rest[0] + C.cx - P.spot[0] / P.scale, rest[1] + C.cy - P.spot[1] / P.scale, rest[2]];
-  if (m.stays) posR = [posR[0] - Math.cos(axis) * 0.25, posR[1] - Math.sin(axis) * 0.25, 0.62 * k];
-  const rollIn = (m.stays ? 0.1 : 0.4 + 0.35 * m.over) * (1 - 0.3 * settle);
-  const tiltR = m.stays ? 0.6 : 1.42 - 0.1 * m.over + 0.06 * settle;
-
-  // Between the two. He goes over with the carrier, swinging round him.
-  const wpos = drag ? ease(C.s) * 0.5 + 0.5 * ease(C.f) : ease(W.f);
+  // He goes over with the carrier, swinging round him.
+  const wpos = drag ? ease((C.u - 0.45) / 0.55) : lerp(ease(W.f), ease((W.f - 0.4) / 0.6), ride);
   const c0 = K.p[1];
   const a0 = Math.atan2(posS[1] - c0[1], posS[0] - c0[0]), r0 = Math.hypot(posS[0] - c0[0], posS[1] - c0[1]);
   const a1 = Math.atan2(posR[1] - c0[1], posR[0] - c0[0]), r1 = Math.hypot(posR[0] - c0[0], posR[1] - c0[1]);
   const arc = m.arc + wrap(a1 - a0 - m.arc);
   const aa = a0 + arc * wpos, rr = lerp(r0, r1, wpos) + 0.1 * bump(wpos) * sat(Math.abs(m.arc) - 0.6);
-  const pos = [c0[0] + Math.cos(aa) * rr, c0[1] + Math.sin(aa) * rr, lerp(posS[2], posR[2], e)];
+  let pos = [c0[0] + Math.cos(aa) * rr, c0[1] + Math.sin(aa) * rr, lerp(posS[2], posR[2], lerp(ez, wpos, ride))];
+  if (ride > 0) pos = mix(pos, [lerp(posS[0], posR[0], wpos), lerp(posS[1], posR[1], wpos), pos[2]], ride);
   if (dive) pos[2] += 0.08 * bump(W.f * 1.4);
+  else if (ride > 0) {
+    // Never floating above the man he rides down.
+    const cap = Math.max(c0[2] + 0.14 * k, posR[2] + 0.12 * k), d = pos[2] - cap;
+    if (d > -0.1) pos[2] = lerp(pos[2], d > 0.1 ? cap : cap - ((0.1 - d) ** 2) / 0.4, ease(W.f / 0.3));
+  }
 
-  const wr = drag ? e : ease(W.f * 1.05), wrot = m.stays ? wr * 0.8 : wr;
-  // Turned and tipped by angle, so a long turn keeps to one way round.
-  const toward = face + (m.turnBy + wrap(axis - face - m.turnBy)) * wrot;
-  const yaw = toward + lerp(hs * 0.1, sideC * rollIn, wrot);
-  const chest = bent(leaned(yaw, toward, lerp(tilt, tiltR, wrot)), lerp(0.08, 0.1, wrot), 0, lerp(-hs * 0.15, sideC * 0.15, wrot));
-  const hip = leaned(yaw, toward, lerp(tilt * 0.75, tiltR + 0.06, wrot));
-  // Head up and to the side of the man.
-  const head = bent(leaned(yaw, toward, lerp(tilt * 0.5, tiltR, wrot)), lerp(0, -0.2 + 0.15 * settle, wrot), hs * 0.15 * (1 - wrot), lerp(hs * 0.5, sideC * 0.65, wrot));
   const f = { pos, hip, chest, head, yaw };
   trunk(B, f);
   if (others) {
     const p0 = f.pos;
+    snug = lead ? lerp(0.8, 0.9, e) : 0.88;
     separate(B, f, K, out, e);
     for (const O of others) separate(B, f, O, out, e);
     return sub(f.pos, p0);
@@ -333,7 +421,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     return {
       hip: SIDES.map((L) => B.p[L.leg.a].slice()), yaw,
       at: SIDES.map((L) => {
-        const o = B.p[L.leg.a], trail = (0.08 + 0.25 * tilt) * k + (L.sg === hs ? -0.12 : 0.1);
+        const o = B.p[L.leg.a], trail = (0.1 + (hit ? 0.5 : 0.32) * tiltN) * k + (L.sg === hs ? -0.14 : 0.14);
         const a = [o[0] + out[0] * trail + leftT[0] * 0.08 * L.sg * k, o[1] + out[1] * trail + leftT[1] * 0.08 * L.sg * k];
         if (!m.stays) return a;
         const g = L.i ? 0.5 : -0.3;
@@ -343,7 +431,8 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   }
 
   // Legs.
-  const off = dive ? 0.5 + 0.5 * sat(age / 0.2) : drag ? sat((C.s - 0.15) / 0.75) * 0.85 + 0.15 * sat(C.f) : sat((W.f - 0.05) / 0.7);
+  const offAt = tacklerOff(P, m), endAt = (lead ? P.t1 : m.goes[1]) - m.from;
+  const off = dive ? 0.5 + 0.5 * sat(age / 0.2) : sat((age - offAt + 0.04) / clamp((endAt - offAt) * 0.9, 0.36, 0.46));
   const free = m.stays ? ease(W.f) * 0.25 : ease(off);
   for (const L of SIDES) {
     const st = stepped(P, C, m, L.i);
@@ -351,28 +440,30 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     const foot = footOf(st, o, k);
     if (m.stays) { leg(B, L, foot, C.tw[L.i], st.yaw, 0.3 + 0.15 * heel(st), free, 0.6); continue; }
     const inner = L.sg === sideC;
-    const bendK = inner ? 0.55 : 0.15 + 0.2 * ((m.phase * 7) % 1);
-    const lying = lyingFoot(o, B.q[1], L.sg, k, lerp(0.97, 0.7, bendK), inner ? 0.14 : 0.16, 0.05 + 0.25 * bendK, inner ? 0.4 : 0.85);
-    const air = dive ? (1 - ease((W.f - 0.4) / 0.6)) * 0.35 : drag ? (1 - ease((C.f - 0.2) / 0.8)) * 0.14 : 0.08 * bump(W.f);
-    lying[2] += air * (L.i ? 1 : 0.6) * k;
-    const at = dive ? mix(foot, lying, ease(off)) : off > 0 ? liftOff(foot, lying, off, 0.14 * k) : foot;
-    leg(B, L, at, C.tw[L.i], st.yaw, 0.3 + 0.2 * heel(st), free, 0.6);
+    // Straight through the drive; one knee draws up as he settles.
+    const bendK = (inner ? 0.3 : 0.85) * lerp(0.12, 1, ease((W.g + 0.02) / 0.36)) * (0.8 + 0.4 * ((m.phase * 7) % 1));
+    const lying = lyingFoot(o, B.q[1], L.sg, k, lerp(1.0, 0.64, bendK), inner ? 0.12 : 0.14, 0.02 + 0.4 * bendK, lerp(0.4, inner ? 0.8 : 0.55, ease((W.f - 0.3) / 0.7)));
+    // Legs trail out behind him, one still driving.
+    const air = dive ? (1 - ease((W.f - 0.4) / 0.6)) * 0.35 : drag ? (1 - ease((C.u - 0.75) / 0.25)) * 0.2 : (hit ? 0.16 : 0.08) * bump((W.f - 0.2) / 0.8);
+    lying[2] += (air * (L.i ? 1 : 0.5) + 0.22 * bump((W.g + 0.06) / 0.4) * (inner ? 0.4 : 1)) * k;
+    const at = dive ? mix(foot, lying, ease(off)) : off > 0 ? swing(o, foot, lying, off, 0.12 * k) : foot;
+    leg(B, L, at, C.tw[L.i], st.yaw, (hit ? 0.45 : 0.3) + 0.2 * heel(st), free, 0.6);
   }
 
   // Arms round the carrier.
   const ch = B.q[4], cf = fwdOf(ch);
-  const grab = ease((age + 0.03) / (lead ? (kind === "hit" ? 0.18 : 0.14) : 0.18));
-  const loosen = ease(((dive ? C.g : W.g) - 0.05) / 0.45);
+  const grab = ease((age + 0.08) / (lead ? 0.14 : 0.2));
+  const loosen = ease(((dive ? C.g : W.g) - 0.02) / 0.4);
   const mid0 = spine(K, Math.max(gripH, -0.1));
   // The side of the carrier he is on, steadied by where he came from and,
   // once down, by the sky.
   const rel = sub(B.p[4], mid0);
   const mid = square(add(add(rel, mul(out, 0.35 * (1 - 0.6 * e))), [0, 0, 0.45 * e]), kup, mul(cf, -1));
   const across = norm(cross(mid, kup)); // to his left as he faces the carrier
-  const give = dive ? ease((C.f - 0.2) / 0.8) : ease((W.f - 0.35) / 0.65);
+  const give = dive ? ease((C.f - 0.2) / 0.8) : drag ? ease((C.u - 0.9) / 0.3) : ease((W.f - 0.6) / 0.5);
   for (const L of SIDES) {
     const sh = B.p[L.arm.a];
-    const hh = gripH + (L.sg === hs ? 0.05 : -0.05) - 0.08;
+    const hh = gripH + (L.sg === hs ? 0.05 : -0.05) - (drag || dive ? 0.06 : hit ? -0.1 : 0.0);
     let c = spine(K, hh);
     const thigh = sat((-hh - 0.02) * 5);
     if (thigh > 0) {
@@ -382,7 +473,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     const sd = mul(across, m.wrapSign * L.sg);
     const rad = lerp(gc.half + 0.04, 0.15, thigh) * K.k;
     // From reaching in at his sides to locked behind him.
-    const round = lerp(0.6, 2.3, grab) - 0.8 * loosen - 0.7 * give;
+    const round = lerp(0.9, 2.3, grab) - 0.8 * loosen - 0.6 * give;
     const dirH = add(mul(mid, Math.cos(round)), mul(sd, Math.sin(round)));
     let at = madd(c, dirH, rad);
     // Out of reach, the hand stays on the near side.
@@ -390,9 +481,9 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     const far = sat((len(sub(c, sh)) - 0.62 * k) / 0.4);
     if (far > 0) at = mix(at, near, far);
     const inner = L.sg === sideC;
-    const slack = add(sh, mul(axes(ch, L.sg * 0.3, inner ? 0.05 : -0.2, 0.32), k));
+    const slack = add(sh, mul(axes(ch, L.sg * 0.3, inner ? 0.05 : -0.1, 0.36), k));
     const slackAt = atZ(slack, Math.max(0.09 * k, Math.min(slack[2], 0.3 * k)));
-    at = mix(at, slackAt, inner ? 0.25 * give + 0.2 * loosen : 0.45 * give + 0.45 * loosen);
+    at = mix(at, slackAt, inner ? 0.2 * give + 0.25 * loosen : 0.4 * give + 0.45 * loosen);
     if (m.stays) at = mix(at, add(sh, mul(axes(ch, L.sg * 0.1, -0.45, 0.25), k)), ease(W.g / 0.4));
     const tang = add(mul(mid, -Math.sin(round)), mul(sd, Math.cos(round)));
     arm(B, L, { at, f: tang, n: mul(dirH, -1), track: C.arms, curl: lerp(0.3, 0.65, grab) });
@@ -403,11 +494,13 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
 
 // Moves a tackler's trunk off another's where the two overlap.
 const CA = [], CB = [];
+// Pads give while they grapple; lying, the bodies keep more room.
+let snug = 0.8;
 function core(P, out) {
   const S = SHAPES[P.build];
   for (let i = 0; i < 5; i++) {
     const c = S[i], o = out[i] || (out[i] = { a: null, b: null, r: 0 });
-    o.a = P.at(c.bone, c.a); o.b = P.at(c.bone, c.b); o.r = c.r * P.k * 0.9;
+    o.a = P.at(c.bone, c.a); o.b = P.at(c.bone, c.b); o.r = c.r * P.k * (i === 4 ? 0.7 : snug);
   }
   return out;
 }
@@ -442,12 +535,12 @@ export function prepare(P) {
     const d = (r[0] - ox) * lt[0] + (r[1] - oy) * lt[1];
     if (!m.lead) {
       // Down with the others, or as soon after as a late arrival can be.
-      const start = Math.max(P.fallT + 0.02 * (m.i - 1), m.from + 0.08);
-      m.goes = [start, Math.max(start + 0.4, Math.min(P.t1 + 0.05, start + clamp(P.drop, 0.42, 0.6)))];
+      const start = Math.max(P.fallT + 0.03 * (m.i - 1), m.from + 0.08);
+      m.goes = [start, Math.max(start + 0.42, Math.min(P.t1 + 0.05, start + clamp(P.drop, 0.42, 0.65)))];
     }
     m.hs = Math.abs(d) > 0.08 ? Math.sign(d) : P.side;
     m.swing = m.lead ? wrap(P.travel + Math.PI - m.lie * 0.55 - m.bearing) : 0;
-    const held = m.bearing + (m.lead ? P.turn * 0.35 * P.S.turn + (P.kind === "drag" ? 0.6 * m.swing : 0) : 0);
+    const held = m.bearing + (m.lead ? P.turn * carried(P, m) + (P.kind === "drag" ? 0.6 * m.swing : 0) : 0);
     m.arc = wrap(Math.atan2(r[1] - oy, r[0] - ox) - held);
     const toC = Math.atan2(oy + Math.sin(P.F) * 0.3 - r[1], ox + Math.cos(P.F) * 0.3 - r[0]);
     m.sideC = Math.sign(wrap(toC - m.axis)) || -m.lie;
@@ -536,7 +629,7 @@ function layOut(P, bodies, had) {
     }
     for (let i = 0; i < i0; i++) v.copyWithin(i * 3, i0 * 3, i0 * 3 + 3);
     // Lying, he is never held up in the air.
-    for (let i = 0; i < n; i++) v[i * 3 + 2] = Math.min(v[i * 3 + 2], 0.16);
+    for (let i = 0; i < n; i++) v[i * 3 + 2] = Math.min(v[i * 3 + 2], lerp(0.04, 0.14, clocks[i].e));
     fix[j].off = blur(spread(v, n, 3, 2), n, 3, 2, 2);
   }
   // Footsteps.
@@ -554,8 +647,8 @@ function layOut(P, bodies, had) {
     const moving = sat(P.speed / 3.5);
     F.steps = laySteps(track, dt, {
       until, rest: !!m.stays, k: m.k, reach: (j ? 0.97 : 0.98) * m.k, phase: j ? m.phase : P.phase,
-      stride: (j ? 2.6 : P.kind === "drag" ? 3.2 : 2.8) * m.k, churn: Math.max(0.9, P.S.churn),
-      lift: lerp(0.09, !j && P.kind === "drag" ? 0.24 : 0.16, moving),
+      stride: (j ? 2.4 : P.kind === "drag" ? 2.8 : 2.6) * m.k, churn: Math.max(1.1, P.S.churn),
+      lift: lerp(0.1, !j && P.kind === "drag" ? 0.32 : 0.16, moving),
     });
   }
   // Knees and elbows clear of the turf, and the arms' paths.
@@ -595,7 +688,7 @@ function layOut(P, bodies, had) {
     }
     for (let a = 0; a < (j ? 2 : 1); a++) {
       const run = seen.filter(([, N]) => N.slot === 2 + a);
-      armTrack(run.map(([, N]) => N)).forEach((T, q) => {
+      armTrack(run.map(([, N]) => N), j ? 0.14 : 0.21).forEach((T, q) => {
         const o = run[q][0] * 12 + a * 6;
         F.arms.set(T.d, o); F.arms.set(T.b, o + 3);
       });
