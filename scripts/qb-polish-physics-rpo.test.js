@@ -1,0 +1,202 @@
+// RPOs, the shovel option and the zone read on the measured bodies and clock
+// (qb/js/sim/rpo-run.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DT, createSnap, command, step, autoThrowType } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { onNewClock } from "../qb/js/sim/play-clock.js";
+import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { analyzeSnap } from "../qb/js/sim/oracle.js";
+import { RPO } from "../qb/js/sim/rpo-run.js";
+
+const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover6", "cover1Dog"];
+const PLAYS = [["rpoSlants", "gunTrips", "rpo"], ["rpoStick", "gunTrey", "rpo"], ["rpo", "gunDoubles", "rpo"], ["shovel", "gunTrey", "shovel"], ["zoneRead", "gunDoubles", "option"]];
+const FP = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
+const speed = (p) => Math.hypot(p.vx, p.vy);
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+
+function setup(i, concept, formation, extra = {}) {
+  return { seed: 500 + i * 61, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: i % 2 ? -1 : 1, down: 1, togo: 10, formation, concept, kill: concept, coverage: COVERS[i % COVERS.length], auto: true, motion: null, runCredibility: 0.6, ...extra };
+}
+function snap(i, concept, formation, extra) {
+  const s = createSnap(setup(i, concept, formation, extra));
+  command(s, { type: "snap" });
+  assert.equal(s.phase, "live");
+  return s;
+}
+function until(s, t, each) {
+  while (s.phase !== "dead" && s.t < t - 1e-6) {
+    step(s);
+    if (each) each(s);
+  }
+  return s;
+}
+function finish(s, each) {
+  until(s, 30, each);
+  assert.equal(s.phase, "dead");
+  return s;
+}
+function throwTo(s, n = 0) {
+  const r = s.byId[s.reads[n % s.reads.length].id];
+  return command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+}
+const keep = (s) => (s.drop.option ? command(s, { type: "keep" }) : throwTo(s));
+
+test("these plays run on the measured clock and say what they are", () => {
+  for (const key of ["rpo", "shovel", "zoneRead"]) assert.ok(onNewClock(key, {}), key);
+  for (const [concept, formation, fam] of PLAYS) {
+    const s = snap(0, concept, formation);
+    assert.equal(s.physics, 2);
+    assert.equal(s.rpoRun.fam, fam);
+    assert.ok(s.clock);
+    const m = s.mesh;
+    assert.equal(m.kind, fam === "option" ? "option" : "rpo");
+    assert.equal(m.rb, s.byRole.rb.id);
+    assert.equal(m.given, null);
+    assert.ok(m.t0 < m.t && m.t < m.t1 && m.t1 - m.t0 > 0.15 && m.t1 - m.t0 < 0.4, "the ride lasts about a quarter second");
+    assert.ok(s.carryOut.t1 > s.carryOut.t0);
+    assert.deepEqual(JSON.parse(JSON.stringify(s.rpoRun)), s.rpoRun, "plain data");
+  }
+  assert.ok(!snap(0, "slantFlat", "gunDoubles").rpoRun, "other plays are left alone");
+});
+
+test("the back hits the mesh moving, within arm's reach, and the quarterback carries out", () => {
+  for (const [concept, formation] of [...PLAYS, ["rpoSlants", "aceTwins"]]) {
+    for (let i = 0; i < 3; i++) {
+      const s = snap(i, concept, formation);
+      const rb = s.byRole.rb;
+      let x = rb.x, y = rb.y, near = 9;
+      finish(s, () => {
+        assert.ok(Math.hypot(rb.x - x, rb.y - y) < 0.15, `${concept}: no jump on the way`);
+        x = rb.x; y = rb.y;
+        near = Math.min(near, apart(rb, s.qb));
+      });
+      assert.equal(s.result.kind, "run");
+      assert.equal(s.mesh.given, true);
+      assert.ok(s.handoffT >= 0.9 && s.handoffT <= 1.35, `${concept}: mesh at ${s.handoffT}`);
+      const gap = apart(rb, s.qb);
+      assert.ok(gap > 0.6 && gap < 1.05, `${concept} ${formation}: gap ${gap}`);
+      assert.ok(near > 0.5, `${concept} ${formation}: came within ${near}`);
+      assert.ok(speed(rb) > 2.6 && speed(rb) < 6.2, `${concept} ${formation}: ${speed(rb)} yd/s`);
+      const depth = s.los - rb.y;
+      assert.ok(depth > 3.8 && depth < 5.2, `${concept}: ${depth} deep`);
+      const q = { x: s.qb.x, y: s.qb.y };
+      const film = createRunFilm(s);
+      const end = s.t + 1.2;
+      for (let n = 0; n < 900 && !film.step(DT) && s.t < end; n++);
+      assert.ok(apart(q, s.qb) > 0.4, `${concept} ${formation}: carried out ${apart(q, s.qb)}`);
+    }
+  }
+});
+
+test("a throw pressed before the mesh leaves after the ride, and the back sells the run", () => {
+  for (const [concept, formation] of PLAYS.slice(0, 4)) {
+    const s = snap(1, concept, formation);
+    until(s, 0.6);
+    assert.ok(throwTo(s));
+    step(s);
+    const at = s.drop.shovel || s.drop.ride;
+    assert.ok(s.throwQueue && s.throwQueue.releaseT >= at - 1e-6);
+    until(s, s.drop.mesh + 0.05);
+    assert.equal(s.mesh.given, false);
+    assert.equal(s.carryOut, null);
+    const rb = s.byRole.rb;
+    const from = { x: rb.x, y: rb.y };
+    until(s, s.drop.mesh + 1);
+    assert.ok(s.throwInfo.t >= at - 0.02 && s.throwInfo.t < 2.3, `${concept}: thrown at ${s.throwInfo.t}`);
+    assert.ok(apart(from, rb) > 1, `${concept}: sold ${apart(from, rb)}`);
+    finish(s);
+  }
+});
+
+test("the controls at the mesh are the same", () => {
+  for (const [concept, formation] of PLAYS) {
+    const g = until(snap(2, concept, formation), 0.5);
+    const spot = { x: g.mesh.x, y: g.mesh.y };
+    assert.ok(command(g, { type: "give" }));
+    assert.equal(g.result.kind, "run");
+    assert.equal(g.mesh.given, true);
+    assert.ok(g.mesh.early && g.mesh.x === spot.x && g.mesh.y === spot.y);
+    const k = until(snap(2, concept, formation), 0.5);
+    if (k.drop.option) {
+      assert.ok(command(k, { type: "keep" }));
+      assert.ok(k.optionKeep && k.qbRunner);
+      assert.equal(k.mesh.given, false);
+    } else {
+      assert.ok(command(k, { type: "pull" }));
+      until(k, k.drop.mesh + 0.5);
+      assert.ok(k.qbPulled && k.ball.state === "held");
+      assert.ok(throwTo(k));
+      until(k, k.t + 0.8);
+      assert.ok(k.throwInfo, "a later throw goes");
+    }
+    finish(k);
+  }
+  // No back: nothing to mesh with, and the play still runs.
+  const e = snap(0, "rpoSlants", "gunEmpty");
+  assert.equal(e.mesh, null);
+  until(e, 0.7);
+  throwTo(e);
+  finish(e);
+});
+
+test("what the read defender does shows before the mesh", () => {
+  const seen = { rpo: [[], []], option: [[], []] };
+  for (let i = 0; i < 24; i++) {
+    const s = snap(i, i % 2 ? "rpoSlants" : "rpoStick", "gunTrey", { coverage: "cover3" });
+    const c = s.byId[s.conflictId];
+    const y = c.y;
+    until(s, s.drop.mesh - 0.3);
+    seen.rpo[s.rpoBite ? 1 : 0].push(y - c.y);
+    const z = snap(i, "zoneRead", "gunDoubles");
+    const e = z.byId[z.conflictId];
+    const x = e.x;
+    until(z, z.drop.mesh - 0.4);
+    seen.option[z.endCrash ? 1 : 0].push((x - e.x) * z.readSide);
+  }
+  for (const [fam, [sits, bites]] of Object.entries(seen)) {
+    assert.ok(sits.length > 2 && bites.length > 2, `${fam}: both reads happen`);
+    assert.ok(avg(bites) - avg(sits) > 0.5, `${fam}: ${avg(bites)} against ${avg(sits)}`);
+  }
+});
+
+test("reading the end right pays on the zone read", () => {
+  const yds = [[], []];
+  for (let i = 0; i < 16; i++) {
+    const s = until(snap(i, "zoneRead", i % 2 ? "gunTrips" : "gunDoubles"), 0.8);
+    assert.ok(keep(s));
+    finish(s);
+    if (!s.scrapeId) yds[s.endCrash ? 1 : 0].push(s.result.yards || 0);
+  }
+  assert.ok(avg(yds[1]) > avg(yds[0]) + 1, `keep on a crash ${avg(yds[1])}, on a sit ${avg(yds[0])}`);
+});
+
+test("the answer key's moment is the press before the mesh", () => {
+  const an = analyzeSnap(setup(3, "rpoSlants", "gunTrips", { coverage: "cover3" }), { variants: 2 });
+  assert.ok(an && an.reads.length);
+  const s = snap(3, "rpoSlants", "gunTrips", { coverage: "cover3" });
+  for (const r of an.reads) assert.ok(Math.abs(r.idealT - (s.drop.mesh - RPO.press)) < 0.01);
+  assert.ok(Math.abs(s.beats[0] - an.reads[0].idealT) < 0.01);
+});
+
+test("under the screen rules the bubble's man holds for the ride and a late throw is flagged", () => {
+  let flags = 0;
+  for (let i = 0; i < 6; i++) {
+    const s = snap(i, "rpo", "gunTrips", FP);
+    const R = s.screen && s.screen.rules;
+    assert.ok(R, "the bubble has its rules");
+    assert.ok(Math.abs(R.lastKey - (s.drop.mesh - RPO.press)) < 0.01);
+    assert.ok(R.turnAt >= s.drop.mesh);
+    const r = s.byId[R.id];
+    command(s, { type: "pull" });
+    until(s, s.drop.ride);
+    assert.ok(r.y < s.los, "behind the line when the on-time ball leaves");
+    until(s, 2.6);
+    if (s.phase === "live") command(s, { type: "throw", id: r.id, throwType: "bullet" });
+    finish(s);
+    if (s.result.kind === "penalty") flags++;
+  }
+  assert.ok(flags >= 2, `${flags} of 6 late throws flagged`);
+});
