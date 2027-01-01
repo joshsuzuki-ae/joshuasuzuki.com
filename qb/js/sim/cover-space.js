@@ -1,10 +1,11 @@
 // Two touches on how coverage defenders move (coverage.js, cover-move.js):
-//   room  a defender steps around a receiver or a teammate he would run
+//   room  a zone defender steps around a receiver or a teammate he would run
 //         through, and out of one he is standing in;
 //   hips  a defender going faster than a shuffle or a pedal carries turns
 //         his chest toward the way he is going.
-// Receivers keep their lines. With the ball in the air, the men who can
-// reach the catch are left to it.
+// Receivers and man defenders keep their lines: a step aside can put a man
+// defender under his man for the rest of the play. With the ball in the air,
+// the men who can reach the catch are left to it.
 
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
@@ -50,12 +51,11 @@ const live = (state, d) => d.legs && d.cover && d.attrs.body === 2 && !(d.down >
 
 // Adds to PUSH the change of velocity that takes d around o.
 const PUSH = { x: 0, y: 0, hard: false };
-// Where coverage is taking him: his man, or the spot he was last sent to.
+// The spot coverage last sent him to.
 function goal(state, d) {
   const L = d.legs;
   if (L.t >= 0 && state.t - L.t < 0.1) return L;
-  const a = d.ai.assign;
-  return a.t === "man" && a.targetId ? state.byId[a.targetId] || null : null;
+  return null;
 }
 
 function around(state, d, o, S, share) {
@@ -84,7 +84,7 @@ function around(state, d, o, S, share) {
       let s = mx * px + my * py;
       let side = Math.abs(s) > 0.04 ? Math.sign(s) : share < 1 ? 1 : d.legs.inside;
       // Nearly head on, he goes by on the side coverage is taking him to.
-      if (Math.abs(s) < R.pick) {
+      if (share === 1 && Math.abs(s) < R.pick) {
         const to = goal(state, d);
         const lean = to ? (to.x - d.x) * px + (to.y - d.y) * py : 0;
         if (Math.abs(lean) > 0.3) side = Math.sign(lean);
@@ -144,7 +144,7 @@ function around(state, d, o, S, share) {
 
 function room(state, d, S, dt) {
   const R = SPACE.room;
-  if (state.t < R.from || d.legs.sq) return;
+  if (state.t < R.from || d.legs.sq || d.ai.assign.t === "man") return;
   const b = state.ball;
   const air = b.state === "air";
   if (air) {
@@ -163,7 +163,8 @@ function room(state, d, S, dt) {
   }
   for (const o of state.defense) {
     if (o === d || o.rush || !o.legs || o.down > 0) continue;
-    around(state, d, o, S, 0.5);
+    // A man defender holds his line, so this one gives all the way.
+    around(state, d, o, S, o.ai.assign.t === "man" ? 1 : 0.5);
   }
   const p = hypot(PUSH.x, PUSH.y);
   if (p < 1e-6) return;
