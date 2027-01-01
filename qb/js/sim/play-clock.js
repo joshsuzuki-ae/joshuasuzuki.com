@@ -37,9 +37,10 @@ export const TIMED = {
   uc3: { setDepth: 3.9, setTime: 1.52, hitches: 1, beat: 0.45, steps: 3, go: 0.02, wide: 0.2, long: 0.05, most: 2 },
   uc5: { setDepth: 6.35, setTime: 2.08, hitches: 2, beat: 0.45, steps: 5, go: 0, wide: 0.35, long: 0.1, most: 3 },
   uc7: { setDepth: 7.7, setTime: 2.5, hitches: 3, beat: 0.45, steps: 7, go: 0, wide: 0.4, long: 0.1, most: 3 },
-  zoneRead: { setDepth: 5.0, setTime: 0.7, mesh: 1.1, steps: 1 },
-  rpo: { setDepth: 5.4, setTime: 0.8, mesh: 1.0, steps: 1 },
-  shovel: { setDepth: 5.4, setTime: 0.75, mesh: 1.1, shovel: 1.25, steps: 1 },
+  zoneRead: { setDepth: 5.1, setTime: 0.7, mesh: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.9, steps: 3 } },
+  // `ride`: when a throw pressed before the mesh leaves.
+  rpo: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, ride: 1.2, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
+  shovel: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, shovel: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
   screenDrift: { setDepth: 8.5, setTime: 1.8, steps: 3 },
   paBoot: { setDepth: 9.5, setTime: 2.6, fake: 1.2, hitches: 1, beat: 0.55, steps: 7, gun: { setDepth: 7.5, setTime: 2.5, fake: 1.1, steps: 5 } },
   paShot: { setDepth: 8.8, setTime: 2.45, fake: 1.3, steps: 7, gun: { setDepth: 7.3, setTime: 2.35, fake: 1.05, steps: 3 } },
@@ -90,7 +91,7 @@ export function fitDrop(key, play) {
 }
 
 // Plays whose rules were built on the earlier legs and clock, and keep them.
-const EARLIER = new Set(["zoneRead", "rpo", "shovel"]);
+const EARLIER = new Set();
 export const onNewClock = (key, play) => !EARLIER.has(key) && (screensOnClock() || (key !== "screenDrift" && !(play && play.family === "screen")));
 
 // The drop the engine plays for `key` (whose older entry is `base`).

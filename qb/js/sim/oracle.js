@@ -312,7 +312,7 @@ export function analyzeSnap(setup, opts = {}) {
     // On an RPO he throws before the mesh or the ball rides to the back. On
     // the shovel option he presses during the ride and the flip comes at
     // `shovel`: the throw is studied there.
-    const flip = scan.drop.shovel;
+    const flip = scan.drop.shovel || scan.drop.ride;
     const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
     // Never past the last hitch's window: a read is thrown on its beat or one
     // hitch later. (A screen, which can't be thrown until it's set up, has

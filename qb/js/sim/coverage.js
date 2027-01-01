@@ -4,7 +4,7 @@ import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepStep, carryStep, climbing as climbs, ahead, COVER } from "./cover-move.js";
-import { readReact } from "./cover-move.js";
+import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -1494,6 +1494,11 @@ function readBall(state, d, dt) {
 }
 
 export function coverageStep(state, d, dt) {
+  coverStep(state, d, dt);
+  coverFace(state, d, dt);
+}
+
+function coverStep(state, d, dt) {
   guarded = !!state.free;
   snapNow = state;
   const a = d.ai.assign;
