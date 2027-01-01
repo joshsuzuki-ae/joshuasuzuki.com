@@ -202,4 +202,11 @@ export const PUSHES = {
     ],
     curl: -0.15, lean: 0.2,
   },
+  // Empty hands folded in at the belly after a handoff. [seconds after
+  // (2: until the fold ends; below 0: that long after it), wrist of the
+  // right hand, share of the sideways shift kept].
+  fold: {
+    after: [[0.08, [0.3, -0.95, 1.08], 0.8], [0.26, [0.26, -1.0, 0.95], 0.15], [2, [0.25, -1.03, 0.93], 0.1], [-0.25, [0.5, -1.8, 0.8], 0]],
+    fwd: n([0.8, 0.15, 0.55]), palm: n([0.2, -0.3, -0.9]), curl: 0.35, lean: 0.3,
+  },
 };

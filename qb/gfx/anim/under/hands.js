@@ -22,12 +22,23 @@ import { toWorld } from "../skeleton.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
 import { createTurnedFake } from "./turned.js";
 import { foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
+import { clockOf, meshOf } from "../sim-read.js";
+import { timed, createDrop, readDrop, createMesh, readMesh, PULL as BACK } from "../layers/eyes/timing.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
 // Seconds after the snap at which the ball reaches the hands, is pulled
 // in, and is up toward the chest.
 export const TAKE = { hit: 0.18, pull: 0.38, up: 0.7, over: 0.4, hurry: 0.16 };
-const CLEAR = 0.3 * TAKE.hit;
+
+// The same on a snap with measured timing: the ball is in the hands as
+// the snap ends and up at the chest about a third of a second later.
+export function takeOf(s) {
+  if (!timed(s)) return TAKE;
+  const c = clockOf(s) || {}, hit = clamp(snapDuration(s) + 0.04, 0.14, 0.2);
+  const start = Number.isFinite(c.dropStart) ? c.dropStart : hit + 0.08;
+  const pull = clamp(start + 0.04, hit + 0.12, hit + 0.2);
+  return { ...TAKE, hit, pull, up: pull + 0.22 };
+}
 const SEATED = 0.2; // as carried() in js/gameday/world.js
 const REST = -0.07;
 const TAU = Math.PI * 2;
@@ -49,6 +60,8 @@ const meshed = (d) => !!(d.mesh || d.run || d.rpo || d.option || d.shovel);
 // timed to the back coming by, read off nothing but his own place.
 export function fakeOf(s) {
   const d = s.drop || {};
+  const X = readMesh(createMesh(), s);
+  if (X.on) return planned(s, X);
   if (!(d.fake > 0) || meshed(d)) return null;
   const mate = (s.byRole && s.byRole.rb) || (s.offense || []).find((p) => p.role === "rb") || null;
   const from = s.qbStart || s.qb, home = mate && (mate.home || mate), route = (mate && mate.route) || {};
@@ -63,6 +76,20 @@ export function fakeOf(s) {
   const usual = s.bootSide ? -Math.sign(s.bootSide) : 1;
   const side = mate && mayBend(s, mate) ? sideFor(s, mate, []) || usual : usual;
   return { mate, go, reach, back: out, home: inn, up: inn + 0.3, side, way: 0 };
+}
+
+// An exchange planned by the simulation (s.mesh), fitted to its window.
+// A handoff holds the ball out until the back takes it.
+function planned(s, X) {
+  const K = takeOf(s), d = s.drop || {};
+  const mate = (X.rb !== null && (s.offense || []).find((p) => p.id === X.rb)) || (s.byRole && s.byRole.rb) || (s.offense || []).find((p) => p.role === "rb") || null;
+  const go = Math.max(K.hit + 0.14, X.go), reach = clamp(X.meet - X.go, 0.16, 0.3);
+  const back = Math.max(X.out, go + reach + 0.08), home = back + (X.gives ? 0.6 : BACK);
+  const from = s.qbStart || s.qb, dx = Number.isFinite(X.x) && from ? X.x - from.x : 0;
+  const usual = s.bootSide ? -Math.sign(s.bootSide) : 1;
+  const told = Math.abs(dx) > 0.25;
+  const side = told ? Math.sign(dx) : mate && mayBend(s, mate) ? sideFor(s, mate, []) || usual : usual;
+  return { mate, go, reach, back, home, up: home + 0.3, side, way: 0, told, gives: X.gives, fake: X.kind === "fake" && d.fake > 0 && !meshed(d) };
 }
 
 // Cubic through timed points, leaving the first at `v0` and resting at the last.
@@ -104,11 +131,12 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     stepGrip(man.grip, "eyes", 0, 1, 0, true);
     man.grip.eyes = fingers();
     const plain = BALL * (f.ballScale || scale) * 0.6 * eyesBall, grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
-    const fake = fakeOf(s);
+    const fake = fakeOf(s), K = takeOf(s), D = readDrop(createDrop(), s);
     return {
-      turned: createTurnedFake(fake, TAKE.hit, TAKE.pull),
+      K, rate: timed(s) ? D.rate : 3.4, slow: timed(s),
+      turned: createTurnedFake(fake, K.hit, K.pull),
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
-      fake, mesh: meshed(s.drop || {}), el: -1, plain, grown, size: plain * grown,
+      fake, mesh: meshed(s.drop || {}) || (!!meshOf(s) && !!fake && !fake.fake), el: -1, plain, grown, size: plain * grown,
       face: 0, tilt: 0, tv: 0, seen: false, seat: null, steadyAt: 0,
       back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
     };
@@ -148,7 +176,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
 
   // The authored hold at `el`, in view space.
   function authored(V, el, s) {
-    const f = T.f, size = T.size / T.k, F = T.fake, H = TAKE.hit;
+    const f = T.f, size = T.size / T.k, F = T.fake, TAKE = T.K, H = TAKE.hit;
     const meet = MEET.at.slice();
     // Looking aside, the hands lean toward where the ball comes from.
     meet[0] -= clamp(V.lean, -0.8, 0.8) * 0.35;
@@ -185,8 +213,8 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         if (T.turned.on) { const j = T.turned.hold(V, el, meet, first, { f, size, spot, hold, blend, spline, v0 }); h = T.turned.joined(f, { ...h, c }, { ...j.h, c: j.c }, size); c = h.c; }
       }
       // A little life with the steps.
-      const sp = Math.hypot(s.qb.vx || 0, s.qb.vy || 0), w = smooth(0.5, 4, sp) * smooth(H, H + 0.3, el);
-      h.c = mad(c, V.up, 0.01 * f.L * w * Math.sin(el * TAU * 3.4));
+      const sp = Math.hypot(s.qb.vx || 0, s.qb.vy || 0), w = (T.slow ? smooth(0.3, 2.6, sp) : smooth(0.5, 4, sp)) * smooth(H, H + 0.3, el);
+      h.c = mad(c, V.up, (T.slow ? 0.014 : 0.01) * f.L * w * Math.sin(el * TAU * T.rate));
     }
     return seated(V, h);
   }
@@ -199,7 +227,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const dx = it.x - s.qb.x, dy = it.y - s.qb.y, vy = (it.p.vy || 0) - (s.qb.vy || 0);
       const meet = dx + ((it.p.vx || 0) - (s.qb.vx || 0)) * (vy > 1 && dy < 0 ? Math.min(0.6, -dy / vy) : 0);
       if (it.lane && Math.abs(it.lane[0]) > 0.005) F.side = Math.sign(it.lane[0]);
-      else if (Math.abs(meet) > 0.25) F.side = Math.sign(meet);
+      else if (!F.told && Math.abs(meet) > 0.25) F.side = Math.sign(meet);
     }
     if (T.el >= F.go - 0.05) F.way = F.side * Math.sin(T.face) >= 0 ? 1 : -1;
   }
@@ -265,7 +293,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     if (F) aim(F, d, s);
     const mine = authored(V, el, s);
 
-    const man = T.man;
+    const man = T.man, TAKE = T.K;
     let frame, w = 0, shown = 0;
     if (!real) {
       frame = T.own; frame.x = at[0]; frame.y = at[1]; frame.face = yaw;
@@ -360,7 +388,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
   }
 
   function drawBall(take, c, hands, rep, to) {
-    const { s, b, o, last, el } = c;
+    const { s, b, o, last, el } = c, TAKE = take.K, CLEAR = 0.3 * TAKE.hit;
     if (!(s.phase === "live" && b.state === "held" && !s.carrier && c.who === take.id)) return null;
     if (to) {
       if (!take.flight) {

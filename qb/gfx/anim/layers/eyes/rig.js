@@ -31,7 +31,7 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // `out` (0..1) lets it leave by the side edge instead. `show`: radians the
 // drawn ball is rolled inside the hands. `wait`: how far the free hands
 // cup for a snap. None is carried by mixLayout or copyLayout.
-export const newLayout = () => ({ show: 0, wait: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
+export const newLayout = () => ({ show: 0, wait: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0, wide: 0 });
 
 const HN = ["on", "slide", "gap", "curl", "pull", "bend", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
 const HELD = new Set(["slide", "gap", "reach", "side"]);
@@ -209,7 +209,8 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     lay.c = keep;
   }
   // The other arm, out of sight, goes along with the shoulders.
-  if (shift) h[0].wrist = add(h[0].wrist, shift);
+  // Swung out wide (`wide`), it keeps its place in the picture.
+  if (shift) h[0].wrist = lay.wide > 0 ? mad(h[0].wrist, shift, 1 - lay.wide) : add(h[0].wrist, shift);
 
   // Trunk.
   const q = pose.q;
