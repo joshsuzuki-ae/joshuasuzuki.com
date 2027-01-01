@@ -14,6 +14,7 @@ export function jit(seed, slot) {
   x ^= x >>> 16;
   return ((x >>> 0) / 4294967296) * 2 - 1;
 }
+const DEG = 180 / Math.PI;
 const pick = (seed, slot, n) => Math.min(n - 1, Math.floor((jit(seed, slot) * 0.5 + 0.5) * n));
 
 // What stays the same for one play.
@@ -157,6 +158,36 @@ export function build(B, C, seed, env = {}) {
   // LOOK is against the chest; this takes a turn against the way he faces.
   const gaze = (a) => a - s[YAW] - s[TWIST];
 
+  // -- Fitting a stance to measured angles, in degrees.
+  const mid = (a, b, c) => (g[a * 3 + c] + g[b * 3 + c]) / 2;
+  const L0 = sk.sides[0], L1 = sk.sides[1];
+  const leanNow = () => Math.atan2(Math.hypot(mid(L0.arm.a, L1.arm.a, 0) - mid(L0.leg.a, L1.leg.a, 0), mid(L0.arm.a, L1.arm.a, 2) - mid(L0.leg.a, L1.leg.a, 2)), mid(L0.arm.a, L1.arm.a, 1) - mid(L0.leg.a, L1.leg.a, 1)) * DEG;
+  const bendNow = (S) => {
+    const a = S.leg.a * 3, b = S.leg.b * 3, c = S.foot * 3;
+    const ux = g[a] - g[b], uy = g[a + 1] - g[b + 1], uz = g[a + 2] - g[b + 2], wx = g[c] - g[b], wy = g[c + 1] - g[b + 1], wz = g[c + 2] - g[b + 2];
+    return 180 - Math.acos(clamp((ux * wx + uy * wy + uz * wz) / (Math.hypot(ux, uy, uz) * Math.hypot(wx, wy, wz) || 1), -1, 1)) * DEG;
+  };
+  // Tilts the trunk until the line from the hip joints to the shoulders
+  // stands `deg` off upright.
+  const leanTo = (deg) => {
+    s[LEAN] = Math.max(0, deg / DEG - 0.08);
+    for (let n = 0; n < 3; n++) { lay(); s[LEAN] = clamp(s[LEAN] + (deg - leanNow()) / DEG, 0, 1.6); }
+  };
+  // Raises or lowers the hips until the knees bend `deg` on average, never
+  // so high that one leg runs out of reach.
+  const bendTo = (deg) => {
+    s[SINK] = 0; s[PY] = 1.3 * u;
+    const top = s[PY] - lay();
+    let lo = 0.7 * u, hi = top;
+    for (let n = 0; n < 9; n++) {
+      s[PY] = (lo + hi) / 2; lay();
+      if ((bendNow(L0) + bendNow(L1)) / 2 > deg) lo = s[PY]; else hi = s[PY];
+    }
+    s[PY] = (lo + hi) / 2; lay();
+  };
+  // Loose arms hanging under the shoulders, a little ahead of them.
+  const loose = (sg, fwd = 0.12, out = 0.06, len = 0.93, curl = 0.5) => hand(sg, from(sg, out + clear, -len, fwd), dir(sg, 0.45, 0, -1), { curl });
+
   let lead = 0, twoHands = false; // the foot in front, +1 left
   const any = j(1) > 0 ? 1 : -1;
   const r = C.role;
@@ -273,27 +304,26 @@ export function build(B, C, seed, env = {}) {
       break;
     }
     case "wide": case "flanker": case "split": {
-      // Sprinter's stagger: weight over the front foot, the back leg long,
-      // eyes in on the ball.
+      // A long stagger with the weight toward the front foot and the back
+      // leg reaching behind on its toes. Arms hang loose; eyes in on the ball.
       const on = r === "wide", tight = r === "split";
-      const st = (on ? 0.74 : tight ? 0.56 : 0.64) * (1 + j(2) * 0.16), w = (tight ? 0.15 : 0.11) + j(3) * 0.02;
+      const st = (on ? 0.98 : tight ? 0.8 : 0.93) + j(2) * 0.13, w = (tight ? 0.14 : 0.1) + j(3) * 0.025;
       lead = IN;
-      const lean = (on ? 0.58 : tight ? 0.5 : 0.46) + j(5) * 0.07, z = on ? 0.08 : 0.05;
-      trunk((on ? 0.96 : 1.0) + j(4) * 0.02, z, lean, { arch: 0.02 + j(6) * 0.04, yaw: -IN * 0.1, twist: IN * 0.14, nod: 0.16 + j(9) * 0.06, reach: 0.05 });
+      // Deeper lean goes with a more bent front knee.
+      const low = j(5) * 0.75 + j(4) * 0.25, deg = (on ? 29 : tight ? 32 : 26) + low * 12, z = 0.06;
+      const share = 0.36 + j(17) * 0.04;
+      trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.12 + j(9) * 0.06, reach: 0.04 });
       s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
-      foot(IN, w, z + 0.02 + st * 0.28, { turn: 0.05, heel: 0.2 + j(10) * 0.08, knee: 0.05 });
-      foot(OUT, w + 0.02, z + 0.02 - st * 0.72, { turn: 0.12 + j(11) * 0.08, heel: 0.7 + j(12) * 0.12, knee: 0.05 });
-      lay();
-      const style = one(1, 4), a = j(13) * 0.06;
-      if (style === 0) { drive1(OUT, 1); draw1(IN, 1); }
-      else if (style === 3) { drive1(OUT, 0.6); draw1(IN, 0.6); }
-      else if (style === 1) { hang(IN, 0.1, 0.12 + a, 0.92, 0.6); hang(OUT, 0.1, 0.3, 0.88, 0.6); }
-      else {
-        // Front hand brushes the thigh, the other cocked.
-        onThigh(IN, 0.62, 0.06);
-        drive1(OUT, 0.8);
-      }
-      life = { sway: 0.4, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.7, bob: 0 };
+      foot(IN, w, z + st * share, { turn: 0.06, heel: 0.1 + j(10) * 0.06, knee: 0.04 });
+      foot(OUT, w + 0.02, z - st * (1 - share), { turn: 0.18 + j(11) * 0.1, heel: 0.62 + j(12) * 0.12, knee: 0.06 });
+      leanTo(deg); bendTo((tight ? 50 : 45) + low * 9);
+      const style = one(1, 5), a = j(13) * 0.06;
+      if (style === 0) { loose(IN, 0.06 + a, 0.08); loose(OUT, 0.2 + a, 0.06); }
+      else if (style === 1) { loose(IN, -0.08 + a, 0.08); loose(OUT, 0.3, 0.04, 0.88); }
+      else if (style === 2) { onThigh(IN, 0.55, 0.07); loose(OUT, 0.18 + a, 0.06); }
+      else if (style === 3) { drive1(OUT, 0.45); draw1(IN, 0.5); }
+      else { loose(IN, 0.14, 0.12, 0.9); loose(OUT, 0.1 + a, 0.12, 0.9); }
+      life = { sway: 0.35, breath: 1.1, scan: 0.18, every: 2.8, hands: 0.7, bob: 0 };
       break;
     }
     case "back": case "tailback": case "fullback": {
@@ -358,50 +388,56 @@ export function build(B, C, seed, env = {}) {
       break;
     }
     case "press": {
-      // Up on the receiver, inside foot forward, hands ready to jam.
+      // Up on the receiver: feet near square, folded well forward at the
+      // hips, hands hanging low in front of the thighs.
       lead = IN;
-      const st = 0.3 * (1 + j(2) * 0.25), w = 0.19 * (1 + j(3) * 0.12);
-      trunk(0.95 + j(4) * 0.02, -0.08, 0.45 + j(5) * 0.06, { arch: 0.08, yaw: -IN * 0.08, twist: IN * 0.08, look: j(8) * 0.06, nod: 0.16 + j(9) * 0.05, reach: 0.12 });
-      foot(IN, w, 0.02 + st / 2, { turn: 0.1, heel: 0.15, knee: 0.15 }); foot(OUT, w, 0.02 - st / 2, { turn: 0.3, heel: 0.3, knee: 0.15 });
-      lay();
-      const style = one(1, 3), h = j(13) * 0.08;
-      if (style === 0) { guard(1, -0.06, -0.36 + h, 0.55, { curl: 0.2 }); guard(-1, -0.06, -0.36 + h, 0.55, { curl: 0.2 }); }
-      else if (style === 1) { guard(IN, -0.04, -0.3 + h, 0.62, { curl: 0.2 }); guard(OUT, 0, -0.55, 0.4, { curl: 0.3 }); }
-      else { guard(1, 0.02, -0.55 + h, 0.45, { curl: 0.3 }); guard(-1, 0.02, -0.55 + h, 0.45, { curl: 0.3 }); }
-      life = { sway: 0.8, breath: 1, scan: 0.15, every: 2.6, hands: 1.2, bob: 0.8 };
+      const st = 0.13 + j(2) * 0.08, w = 0.24 * (1 + j(3) * 0.12), low = j(5) * 0.75 + j(4) * 0.25;
+      trunk(1.0, -0.14, 0.8, { arch: 0.06 + j(6) * 0.04, yaw: -IN * 0.05, twist: IN * 0.05, look: j(8) * 0.06, nod: 0.24 + j(9) * 0.06, reach: 0.08 });
+      foot(IN, w, 0.02 + st / 2, { turn: 0.14 + j(10) * 0.06, heel: 0.14, knee: 0.2 }); foot(OUT, w, 0.02 - st / 2, { turn: 0.2 + j(11) * 0.06, heel: 0.2, knee: 0.2 });
+      leanTo(50 + low * 9); bendTo(56 + low * 7);
+      const style = one(1, 4), h = j(13) * 0.05;
+      if (style === 0) { loose(1, 0.14 + h, 0.02, 0.9, 0.35); loose(-1, 0.14 + h, 0.02, 0.9, 0.35); }
+      else if (style === 1) { loose(IN, 0.3 + h, 0, 0.84, 0.3); loose(OUT, 0.1, 0.04, 0.9, 0.35); }
+      else if (style === 2) { guard(1, 0.04, -0.82 + h, 0.26, { curl: 0.3 }); guard(-1, 0.04, -0.82 + h, 0.26, { curl: 0.3 }); }
+      else { onThigh(IN, 0.8, 0.05); loose(OUT, 0.22 + h, 0.04, 0.88, 0.35); }
+      life = { sway: 0.8, breath: 1, scan: 0.15, every: 2.6, hands: 1.2, bob: 0.6 };
       break;
     }
     case "off": {
-      // Off the ball with the hips open to the quarterback, outside foot up.
+      // Off the ball with the hips a little open to the quarterback,
+      // outside foot up, hands between mid-thigh and the belt.
       lead = OUT;
-      const turn = IN * (0.6 + j(7) * 0.07), st = 0.44 * (1 + j(2) * 0.15), w = 0.15 * (1 + j(3) * 0.12);
-      trunk(1.0 + j(4) * 0.02, -0.04, 0.3 + j(5) * 0.06, { arch: 0.07, yaw: turn * 0.85, twist: turn * 0.15, nod: 0.1, reach: 0.05 });
-      s[LOOK] = gaze(IN * (0.36 + j(8) * 0.06));
-      foot(OUT, w, 0.06 + st / 2, { about: turn * 0.85, turn: 0.05, heel: 0.12, knee: 0.1 });
-      foot(IN, w, 0.06 - st / 2, { about: turn * 0.85, turn: 0.4, heel: 0.3, knee: 0.1 });
-      lay();
-      const style = one(1, 4);
-      if (style === 0) { hang(1, 0.1, 0.22, 0.88); hang(-1, 0.1, 0.22, 0.88); }
-      else if (style === 1) { hand(IN, from(IN, 0.04, -0.68, 0.36), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.05), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
-      else if (style === 2) { onHip(any); hang(-any, 0.1, 0.22, 0.9); }
-      else { guard(1, 0.08, -0.74, 0.4, { curl: 0.5 }); guard(-1, 0.08, -0.74, 0.4, { curl: 0.5 }); }
-      life = { sway: 1, breath: 1, scan: 0.3, every: 2.2, hands: 1, bob: 0.7 };
+      const turn = IN * (0.42 + j(7) * 0.1), st = 0.36 + j(2) * 0.1, w = 0.16 * (1 + j(3) * 0.14), low = j(5) * 0.75 + j(4) * 0.25;
+      trunk(1.0, -0.06, 0.45, { arch: 0.06 + j(6) * 0.03, yaw: turn * 0.85, twist: turn * 0.15, nod: 0.1 + j(9) * 0.04, reach: 0.05 });
+      s[LOOK] = gaze(IN * (0.3 + j(8) * 0.06));
+      foot(OUT, w, 0.06 + st * 0.45, { about: turn * 0.85, turn: 0.06, heel: 0.12, knee: 0.1 });
+      foot(IN, w, 0.06 - st * 0.55, { about: turn * 0.85, turn: 0.35, heel: 0.35, knee: 0.1 });
+      leanTo(32 + low * 11); bendTo(44 + low * 9);
+      const style = one(1, 5), h = j(13) * 0.05;
+      if (style === 0) { loose(1, 0.22 + h, 0.08, 0.84); loose(-1, 0.22 + h, 0.08, 0.84); }
+      else if (style === 1) { hand(IN, from(IN, 0.04, -0.66 + h, 0.36), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.02), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
+      else if (style === 2) { onHip(any); loose(-any, 0.2, 0.08, 0.86); }
+      else if (style === 3) { guard(1, 0.08, -0.74 + h, 0.38, { curl: 0.5 }); guard(-1, 0.08, -0.74 + h, 0.38, { curl: 0.5 }); }
+      else { loose(IN, 0.3, 0.06, 0.8); loose(OUT, 0.16 + h, 0.1, 0.86); }
+      life = { sway: 1, breath: 1, scan: 0.3, every: 2.2, hands: 1, bob: 0.5 };
       break;
     }
     case "deep": case "box": {
+      // Safeties stand square, tipped forward over soft knees, arms hanging.
       const deep = r === "deep", open = (env.far ?? 0) > 4, turn = open ? IN * ((deep ? 0.13 : 0.19) + j(7) * 0.04) : 0;
       lead = any;
-      const w = (deep ? 0.2 : 0.25) * (1 + j(3) * 0.12), st = (deep ? 0.12 : 0.18) + j(2) * 0.08;
-      trunk((deep ? 1.05 : 0.98) + j(4) * 0.015, deep ? -0.03 : -0.07, (deep ? 0.18 : 0.38) + j(5) * 0.05, { arch: 0.06, yaw: turn * 0.7, twist: turn * 0.3, nod: 0.08 + j(9) * 0.04, x: j(20) * 0.02, roll: j(20) * -0.03 });
+      const w = (deep ? 0.22 : 0.25) * (1 + j(3) * 0.12), st = (deep ? 0.07 : 0.12) + j(2) * 0.05, low = j(5) * 0.75 + j(4) * 0.25;
+      trunk(1.0, -0.09, 0.45, { arch: 0.05 + j(6) * 0.03, yaw: turn * 0.7, twist: turn * 0.3, nod: 0.08 + j(9) * 0.04, x: j(20) * 0.02, roll: j(20) * -0.03 });
       s[LOOK] = gaze((open && !deep ? IN * 0.1 : 0) + j(8) * 0.06);
-      foot(any, w, 0.04 + st / 2, { about: turn * 0.7, turn: 0.22, heel: 0.05, knee: 0.2 }); foot(-any, w, 0.04 - st / 2, { about: turn * 0.7, turn: 0.25, heel: 0.12, knee: 0.2 });
-      lay();
-      const style = one(1, 4);
-      if (style === 0) { hang(1, 0.1, 0.18, 0.9); hang(-1, 0.1, 0.18, 0.9); }
-      else if (style === 1) { if (deep) { onHip(1); onHip(-1); } else { guard(1, 0.04, -0.62, 0.46, { curl: 0.5 }); hang(-1, 0.1, 0.25, 0.9); } }
-      else if (style === 2) { onHip(any); hang(-any, 0.1, 0.2, 0.9); }
-      else { guard(1, 0.08, -0.76, 0.38, { curl: 0.5 }); guard(-1, 0.08, -0.76, 0.38, { curl: 0.5 }); }
-      life = { sway: 1.1, breath: 1, scan: deep ? 0.5 : 0.4, every: 2.1, hands: 1, bob: deep ? 0.3 : 0.6 };
+      foot(any, w, 0.1 + st / 2, { about: turn * 0.7, turn: 0.2, heel: 0.06, knee: 0.2 }); foot(-any, w, 0.1 - st / 2, { about: turn * 0.7, turn: 0.24, heel: 0.1, knee: 0.2 });
+      leanTo((deep ? 30 : 33) + low * 8); bendTo((deep ? 40 : 47) + low * 7);
+      const style = one(1, 5), h = j(13) * 0.05;
+      if (style === 0) { loose(1, 0.12 + h, 0.08); loose(-1, 0.12 + h, 0.08); }
+      else if (style === 1) { if (deep) { onHip(any); loose(-any, 0.14, 0.08); } else { guard(any, 0.04, -0.7, 0.4, { curl: 0.5 }); loose(-any, 0.2, 0.08, 0.9); } }
+      else if (style === 2) { onThigh(any, 0.6, 0.06); loose(-any, 0.16 + h, 0.08); }
+      else if (style === 3) { guard(1, 0.08, -0.84 + h, 0.28, { curl: 0.5 }); guard(-1, 0.08, -0.84 + h, 0.28, { curl: 0.5 }); }
+      else { loose(1, 0.2 + h, 0.04, 0.92); loose(-1, 0.08, 0.1, 0.92); }
+      life = { sway: 1.1, breath: 1, scan: deep ? 0.5 : 0.4, every: 2.1, hands: 1, bob: deep ? 0.3 : 0.5 };
       break;
     }
     default: {
