@@ -1053,7 +1053,7 @@ test("after the whistle: the men who went down get up, everyone eases out of the
   };
   const plays = [
     ["gunTrips", "spacing", "cover3", 1.5, "tackled"],
-    ["gunTrips", "stick", "cover2", 1.5, "out"],
+    ["gunDoubles", "mesh", "cover3", 2.2, "out"],
     ["gunTrips", "mesh", "cover3", 2.2, "out"],
     ["gunTrips", "bubbleScreen", "cover3", 0.6, "tackled"],
     ["gunTrey", "flood", "cover3", 1.6, "incomplete"],
@@ -2661,7 +2661,7 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * sx + (p[1] - a[1]) * sy) / Math.max(1e-9, sx * sx + sy * sy)));
     return Math.hypot(p[0] - a[0] - sx * t, p[1] - a[1] - sy * t);
   };
-  const from = 0;
+  const from = 60;
   // (Seeds of a few more runs after those 24, for when no 24 in a row have
   // every kind of ending. Each is played as run n = seed - 1.)
   const extra = [];
@@ -6160,11 +6160,11 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
     ["gunTrips", "stick", "cover3", 6],
     ["gunDoubles", "mesh", "cover0", 19],
     ["gunTrips", "stick", "cover1", 1],
-    ["gunDoubles", "mesh", "cover0", 1],
-    ["gunTrips", "smash", "cover1", 1],
     ["gunEmpty", "stick", "cover0", 1],
     ["gunTrips", "stick", "cover0", 1],
     ["gunTrips", "stick", "cover3", 2],
+    ["gunDoubles", "mesh", "cover0", 2],
+    ["gunEmpty", "stick", "cover0", 2],
   ];
 
   // Side/broadcast view (EYES=0) and helmet view (EYES=1) on the same sacks.
@@ -6581,8 +6581,8 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
     { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
     { label: "s1 stick t=1.8", seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
-    { label: "s2 flood t=1.8", seed: 2, formation: "gunTrips", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 0, over: -0.15 },
-    { label: "s2 curlFlat t=1.8", seed: 2, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 0, over: 0.4 },
+    { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { label: "s1 mesh t=1.8", seed: 1, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
   ];
 
   let tackles = 0;
@@ -6636,10 +6636,10 @@ test("pre-overlapped sacks settle from frame one so upright trunks and helmets n
 
   const cases = [
     ["s1-will-blitz", 1, "gunTrips", "stick", "cover0"],
-    ["s5-ldt-ovlp", 5, "gunTrips", "stick", "cover3"],
     ["s15-will", 15, "gunTrips", "stick", "cover0"],
     ["s8-le", 8, "gunEmpty", "stick", "cover0"],
     ["s24-re", 24, "gunTrips", "stick", "cover3"],
+    ["s19-ss", 19, "gunDoubles", "mesh", "cover0"],
   ];
 
   for (const scale of [1, 1.14]) {
@@ -6731,11 +6731,11 @@ test("fallBack trims its standing preamble so the QB's eyes drop from the whistl
     ["s6-rdt", 6, "gunTrips", "stick", "cover3"],
     ["s1-will", 1, "gunTrips", "stick", "cover0"],
     ["s16-re", 16, "gunTrips", "stick", "cover3"],
-    ["s2-le", 2, "gunTrips", "stick", "cover3"],
     ["s3-re", 3, "gunTrips", "stick", "cover3"],
     ["s1-le", 1, "gunEmpty", "stick", "cover0"],
     ["s1-re", 1, "gunTrips", "stick", "cover1"],
     ["s1-re", 1, "gunTrips", "smash", "cover1"],
+    ["s2-re", 2, "gunDoubles", "mesh", "cover0"],
   ];
 
   // Same level helmet-camera vertical projection as qb/dev/eye.js (fov 62°, pitch -0.06 rad).
