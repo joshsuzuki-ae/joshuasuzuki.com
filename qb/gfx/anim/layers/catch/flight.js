@@ -5,7 +5,9 @@ import { ballHeightAt, THROW_TYPES } from "../../../../js/sim/ball.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
 import * as sim from "../../../../js/sim/players.js";
-import { measured, breakNear } from "../../sim-read.js";
+import { CONTACT, meetBall } from "../../../../js/sim/contact.js";
+import { ballSteer } from "../../../../js/sim/cover-move.js";
+import { measured } from "../../sim-read.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
@@ -338,7 +340,7 @@ export function arrival(f, s, p, out, def = false) {
     out.x += out.vx * left * 0.8; out.y += out.vy * left * 0.8;
     return out;
   }
-  if (measured(s)) return runOut(f, s, p, out, def, n);
+  if (measured(s)) return runOut(f, s, p, out, def, n, el);
   ghost.x = p.x; ghost.y = p.y; ghost.vx = out.vx; ghost.vy = out.vy; ghost.facing = out.face; ghost.side = p.side;
   ghost.attrs = A; ghost.fatigue = p.fatigue ?? 1; ghost.held = 1; ghost.down = p.down || 0;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
@@ -356,56 +358,48 @@ export function arrival(f, s, p, out, def = false) {
   return out;
 }
 
-// The same on the measured bodies. He times his run to meet the ball
-// there, holding his speed when that gets him there, driving or easing
-// off only as far as his legs allow, and bending his path no harder than
-// they can. A break he still runs after the throw is run first.
-const accelOf = (A, v) => (typeof sim.accelAt === "function" ? sim.accelAt(A, v) : A.accel * (1 - v / (A.speed * 1.026)));
-function runOut(f, s, p, out, def, n) {
-  const A = p.attrs, top = A.speed * (p.fatigue ?? 1), lat = A.lat > 0 ? A.lat : 7.5, dec = A.decel;
-  let x = out.x, y = out.y, vx = out.vx, vy = out.vy, face = out.face;
+// The same on the measured bodies, run forward with the steering the
+// simulation itself gives a man going for the ball. A receiver who has
+// left his route (scramble drill, screens) keeps his earlier legs.
+const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1 } };
+const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
+const onRoute = (s, p) => {
+  const run = p.route && p.route.run;
+  if (!run) return false;
+  if (!run.left) return true;
+  // (A tape holds the finished play, where he may have left it later.)
+  if (!s.tape) return false;
+  if (s.scramble && s.scramble.t0 + 0.3 < s.t) return false;
+  return !p.route.sideline && !!p.screenBlock && p.screenBlock.from > s.t;
+};
+function runOut(f, s, p, out, def, n, el) {
+  const g = body, A = p.attrs;
+  const own = A.body === 2 && (def ? !!p.legs : onRoute(s, p));
+  g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
+  g.attrs = own || A.body !== 2 ? A : A.was || A; g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
+  ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
-  const K = !s.tape && p.kin && Number.isFinite(p.kin.want) ? p.kin : null;
-  let B = def ? null : breakNear(p, s.t);
-  // A break coverage decides is not foreseen in live play.
-  if (B && (B.off != null || (B.covert && !s.tape) || !(B.t > s.t) || B.t > s.t + n * DT - 0.3 || !Number.isFinite(B.x + B.y))) B = null;
-  const down = p.down > 0 ? p.down : 0, total = n * DT;
-  for (let t = 0; t < total - 1e-6; ) {
-    const left = total - t, h = Math.min(left, left > 0.6 ? 3 * DT : DT);
-    let tx = def ? f.tx : bx, ty = def ? f.ty : by, span = left;
-    if (B && s.t + t >= B.t) B = null;
-    if (B) { tx = B.x; ty = B.y; span = Math.max(0.05, B.t - s.t - t); }
-    const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy), v = Math.hypot(vx, vy);
-    let want = 0, ux = 0, uy = 0;
-    if (d > 0.05 && t >= down) {
-      ux = dx / d; uy = dy / d;
-      const need = d / Math.max(0.05, span);
-      if (def) want = Math.min(top, Math.sqrt(2 * dec * d));
-      else if (B) want = Math.min(top, Math.max(need, B.vCut > 0 ? B.vCut : 0));
-      else {
-        // Through the spot at the pace that meets the ball, unless that
-        // would have him crawl: then he gets under it and waits.
-        want = need > top * 0.55 || need > v * 0.8 ? Math.min(top, need) : Math.min(top, Math.max(need, Math.min(v, Math.sqrt(2 * dec * 0.7 * d))));
-        if (K && t < 0.25) want += (Math.min(top, K.want) - want) * (1 - t / 0.25) * 0.6;
-      }
+  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  for (let i = 0, e = el; i < n; ) {
+    const k = n - i > 40 ? 2 : 1, h = k * DT;
+    i += k; e += h; ahead.t = e;
+    if (def) {
+      if (e >= react) { if (own) ballSteer(ahead, g, f.tx, f.ty, h, CLOSE); else sim.steer(g, f.tx, f.ty, h, CLOSE); }
+    } else if (own) meetBall(ahead, g, bx, by, h);
+    else if (e > 0.12) {
+      const need = Math.hypot(bx - g.x, by - g.y) / Math.max(0.05, f.T - e);
+      sim.steer(g, bx, by, h, need > g.attrs.speed * 1.05 ? THROUGH : ARRIVE);
     }
-    // Along and across his path.
-    if (v < 0.8) {
-      const ex = ux * want - vx, ey = uy * want - vy, e = Math.hypot(ex, ey), most = Math.max(1, accelOf(A, v)) * h;
-      const k = e > most ? most / e : 1;
-      vx += ex * k; vy += ey * k;
-    } else {
-      const px = vx / v, py = vy / v, along = (ux * px + uy * py) * want, side = (px * uy - py * ux) * want;
-      const goal = Math.max(0, along), dv = goal - v;
-      const nv = v + clamp(dv, -dec * h, Math.max(0.3, accelOf(A, v)) * h);
-      const sv = clamp(side, -lat * h, lat * h);
-      vx = px * nv - py * sv; vy = py * nv + px * sv;
-      const nv2 = Math.hypot(vx, vy);
-      if (nv2 > 1e-6) { vx *= nv / nv2; vy *= nv / nv2; }
-    }
-    x += vx * h; y += vy * h; t += h;
-    if (v > 0.6) { let a = Math.atan2(vy, vx) - face; a = Math.atan2(Math.sin(a), Math.cos(a)); const r = (def ? 7.5 : 9) * h; face += clamp(a, -r, r); }
+    sim.integrate(g, h);
   }
-  out.x = x; out.y = y; out.vx = vx; out.vy = vy; out.face = face;
+  out.x = g.x; out.y = g.y; out.vx = g.vx; out.vy = g.vy; out.face = g.facing;
   return out;
+}
+
+// Share of his speed a receiver keeps as he takes the ball at (x, y).
+export function keptThrough(s, x, y, vx, vy, tx, ty) {
+  const sp = Math.hypot(vx, vy), dx = tx - x, dy = ty - y, lead = (dx * vx + dy * vy) / (sp + 0.01);
+  if (!measured(s)) return lead < -0.4 ? 0.35 : Math.abs(vx) > 1.5 * Math.abs(vy) ? 0.6 : 1;
+  const K = CONTACT.keep;
+  return Math.hypot(dx, dy) > 0.9 || lead < -0.5 ? K.adjust : sp >= CONTACT.stride ? K.stride : K.gather;
 }
