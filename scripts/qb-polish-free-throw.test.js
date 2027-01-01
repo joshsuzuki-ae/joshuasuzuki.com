@@ -2,10 +2,10 @@
 // (qb/js/sim/free-scramble-throw.js, grading.js freeGrade, the result card).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step, DT, leadPoint, armFor, autoThrowType, noPickFor, keyAtSnap, keyFits, answerRead, readSnapshot } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, DT, leadPoint, armFor, leadArm, autoThrowType, noPickFor, keyAtSnap, keyFits, answerRead, readSnapshot } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
-import { throwError, throwSpeed, MAX_AIR } from "../qb/js/sim/ball.js";
+import { throwError, throwSpeed, MAX_AIR, setArm } from "../qb/js/sim/ball.js";
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { newSeries } from "../qb/js/sim/series.js";
@@ -63,7 +63,7 @@ test("nothing changes until he is steered", () => {
     const r = s.receivers[0];
     const lead = leadPoint(s, r, "bullet");
     assert.equal(freeThrow(s, lead, "bullet"), null);
-    assert.equal(armFor(s, r, lead, "bullet"), s.knobs.arm);
+    assert.equal(armFor(s, r, lead, "bullet"), setArm(s.knobs, s.platform, false, s.physics));
     command(s, { type: "throw", id: r.id, throwType: "bullet" });
     wait(s, 1);
     finish(s);
@@ -169,6 +169,7 @@ test("the lead and the reach follow the slower ball", (t) => {
   const moving = leadPoint(s, r, "bullet");
   const arm = armFor(s, r, moving, "bullet");
   assert.ok(arm < s.knobs.arm);
+  const felt = leadArm(s, r, moving, "bullet"); // with this throw's own pace
   const ahead = (p) => Math.hypot(p.x - r.x, p.y - r.y);
   assert.ok(ahead(moving) > ahead(still) + 0.1, `a slower ball is led farther: ${ahead(moving)} against ${ahead(still)}`);
   const c = freeThrow(s, moving, "bullet");
@@ -178,7 +179,7 @@ test("the lead and the reach follow the slower ball", (t) => {
   assert.equal(s.throwInfo.run.way, "across");
   assert.ok(s.ball.error.parts.some((p) => p.label === "throwing across his body"));
   const d = Math.hypot(s.ball.target.x - s.ball.from.x, s.ball.target.y - s.ball.from.y);
-  assert.ok(Math.abs(s.ball.T - Math.max(0.18, d / throwSpeed("bullet", d, arm))) < 0.02);
+  assert.ok(Math.abs(s.ball.T - Math.max(0.18, d / throwSpeed("bullet", d, felt))) < 0.02);
 
   // Out of reach on the run.
   Object.assign(THROW, { reach, reachOff });
