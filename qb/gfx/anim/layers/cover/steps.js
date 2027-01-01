@@ -74,7 +74,7 @@ function target(G, i, h) {
     // The plant lands a little ahead, so he can stay on it; the opening
     // leg reaches out wide on its own side.
     const L = (role === 1 ? clamp(0.08 * G.v, 0.14, 0.34) : role === 3 ? 0.2 + 0.025 * Math.min(G.v, 6) : 0.25 + 0.022 * Math.min(G.v, 6)) * u * smooth(0.3, 2, G.v);
-    const w = (role === 1 ? 0.2 : role === 3 ? 0.2 - 0.03 * ask.press : 0.15) * u;
+    const w = (role === 1 ? 0.2 : role === 3 ? 0.18 - 0.02 * ask.press : 0.15) * u;
     let x = sg * w + dx * L;
     if (role !== 2) x = sg * Math.max(x * sg, 0.14 * u);
     if (role === 1) {
@@ -175,7 +175,10 @@ const leftOf = (f) => (1 - f.u) * f.dur;
 function plantSoon(G, i, role = 1) {
   const f = G.feet[i];
   if (leftOf(f) > 0.1 || role === 4) {
-    const d = role === 4 ? clamp(leftOf(f), 0.13, 0.16) : clamp(leftOf(f), 0.08, 0.1);
+    let d = role === 4 ? clamp(leftOf(f), 0.13, 0.16) : clamp(leftOf(f), 0.08, 0.1);
+    // A foot with far to come is given the time to.
+    const was = f.role; f.role = role; target(G, i, G.aim); f.role = was;
+    d = Math.max(d, Math.min(0.17, Math.hypot(WX - (f.x - G.x), WY - (f.y - G.y)) / (G.k * G.B.u) * 0.3));
     again(G, i, d); f.role = role; f.kick = 0; f.splay = 0; f.h = 0.07 * G.B.u;
   }
   f.plants = true;
@@ -374,7 +377,8 @@ export function stepSteps(G, a, dt) {
   const shove = go(G, G.push, A.bail * (1 - smooth(0.6, 1.0, A.bailT)), 0.06, dt);
   const up0 = A.bail * smooth(0.12, 0.5, A.bailT), crouch = A.bail * (1 - smooth(0.1, 0.48, A.bailT));
   // Gathering to break, and driving out of the break.
-  const breaks = A.brkT < (G.fresh ? 0.25 : 0.15) && A.brkT < G.brkT && A.bail < 0.5;
+  // Mid hip turn the turn keeps his feet.
+  const breaks = A.brkT < (G.fresh ? 0.25 : 0.15) && A.brkT < G.brkT && A.bail < 0.5 && (G.brk || G.burstT > 0.3);
   G.brkT = A.brkT;
   if (breaks && !G.fresh) { G.goal = G.h + ahead0(G, A); breakStep(G, A.brkWay); }
   if (G.brk && G.burstT < 0.8 && A.brkT < 1) G.way += wrap(A.brkWay - G.way) * damp(0.05, dt);
@@ -527,7 +531,7 @@ export function stepSteps(G, a, dt) {
       // The opening leg goes as the plant comes down, sooner if it is being carried under him.
       const mine = bx(G, f.x - G.x, f.y - G.y) * (i ? -1 : 1);
       const goes = G.eager === i && (o.down || (!G.brk && leftOf(o) <= (mine < 0.14 * u ? 0.07 : 0.03)));
-      const held = (f.hold > 0 && off < 0.72 * u && (o.down ? G.eager === 1 - i : o.u < (G.brk ? 0.95 : 0.65))) || (G.eager === i && !goes && off < 0.6 * u) || (sit > 0.6 && G.burstT > 1 && v < 1.2 && far < 0.6 * u);
+      const held = (f.hold > 0 && off < 0.72 * u && (o.down ? G.eager === 1 - i : o.u < (G.brk ? 0.95 : 0.8))) || (G.eager === i && !goes && off < 0.6 * u) || (sit > 0.6 && G.burstT > 1 && v < 1.2 && far < 0.6 * u);
       const free = o.down || o.u > (o.role >= 2 ? 0.6 : 0.45) || far > reach * 1.3;
       const close = shove > 0.5 && f.t > 0.06 && (((o.down || o.u > 0.6) && mine < 0.26 * u) || ((o.down || o.u > 0.45) && mine > 0.6 * u));
       if (!held && ((due && free) || close || (goes && f.t > 0.02) || (far > reach && (o.down || o.u > 0.3)) || (twist > 0.85 && o.down && f.t > 0.08))) {
@@ -535,7 +539,7 @@ export function stepSteps(G, a, dt) {
         let left = due ? (1 - q) / freq + late : (1 - G.duty) / freq;
         // Out of the turn no stride is cut short.
         const out0 = G.burstT < 1 && left < 0.24;
-        if (G.burstN > 0 && G.burstT < 0.7) left = clamp(left, 0.27, 0.3);
+        if (G.burstN > 0 && G.burstT < 0.7) left = clamp(Math.max(left, 0.22 + 0.14 * (off / u)), 0.27, 0.34);
         else if (out0) left = 0.26;
         else if (shove > 0.5) left = clamp(left, 0.22, 0.27);
         if (!due || out0 || G.burstN > 0 || shove > 0.5) G.phase = ph01(G.duty + late * freq + i * 0.5);
