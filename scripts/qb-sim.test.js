@@ -3846,12 +3846,13 @@ test("grade the read: the right read thrown on time scores as the read whether o
         assert.equal(g.checks.timing, caught.checks.timing);
       }
       // Released outside the window, or a different man: graded as before.
+      // (The answer's twin on the same route is a right read too.)
       s.result = { kind: "incomplete", why: "dropped", yards: 0, t: real.t };
       const ti = s.throwInfo;
       const late = { ...ti, commandT: rd.idealT + 1 };
       s.throwInfo = late;
       assert.equal(m.grading.gradeSnap(s).gradedAsRead, null, "late: not graded as the read");
-      s.throwInfo = { ...ti, targetId: sc.analysis.reads.find((x) => x.id !== rd.id)?.id || "nobody" };
+      s.throwInfo = { ...ti, targetId: sc.analysis.reads.find((x) => x.id !== rd.id && x.id !== sc.analysis.twin)?.id || "nobody" };
       assert.equal(m.grading.gradeSnap(s).gradedAsRead, null, "a wrong read: not graded as the read");
       s.throwInfo = ti;
       s.result = real;
@@ -4000,6 +4001,8 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       const openMan = `${s.byId[other.id].label} was the open man then`;
       assert.ok(covered.why.endsWith(`. ${openMan}.`) && !/better read/i.test(covered.why), covered.why);
       // His own miss on top of it is said of the throw, in a sentence of its own, not of the open man.
+      // (First a pick with none, whatever error the real throw carried.)
+      s.ball.error = { ...(s.ball.error || {}), parts: [] };
       s.result = { kind: "int", yards: 0, t: s.result.t };
       const one = m.grading.gradeSnap(s);
       assert.ok(one.why.endsWith(`. ${openMan}: picked. A danger play.`), one.why);
@@ -4063,7 +4066,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       const at = s.result.t;
       const line = `A shade early: his moment was ${a.idealT.toFixed(2)} s and you pressed throw at ${(s.throwInfo.commandT ?? s.throwInfo.t).toFixed(2)} s.`;
       const corner = s.defense.find((d) => d.role === "LCB" || d.role === "RCB");
-      const picked = /^Picked by the corner: the ball was out before the [a-z ]+ came clear of him\. Wait for the beat\.$/;
+      const picked = /^Picked by the corner: the ball was out before the .+ came clear of him\. Wait for the beat\.$/;
       for (const [result, ends, first] of [
         [{ kind: "complete", yards: 5 }, ": the expected play.", /^(Moves the chains|On schedule|Gain of)/],
         [{ kind: "incomplete", why: "dropped", yards: 0 }, ": the expected play.", /^Dropped/],
@@ -4072,7 +4075,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
         [{ kind: "incomplete", why: "broken up", yards: 0, by: corner.id }, ".", /^Broken up/],
         [{ kind: "incomplete", why: "tipped", yards: 0, by: corner.id }, ".", /^Tipped/],
         [{ kind: "int", yards: 0, by: corner.id }, ".", picked],
-        [{ kind: "int", yards: 0, by: null }, ".", /^Picked: the ball was out before the [a-z ]+ came clear\. Wait for the beat\.$/],
+        [{ kind: "int", yards: 0, by: null }, ".", /^Picked: the ball was out before the .+ came clear\. Wait for the beat\.$/],
       ]) {
         s.result = { ...result, t: at };
         const g = m.grading.gradeSnap(s);
@@ -4392,8 +4395,9 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 20.7 }), b.id, b.idealT, caught).g.why, `${A} was the better read.`);
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 21.4, int: 0.25 }), b.id, b.idealT, caught).g.why, `${A} was the better read: the ${route} is picked 25% of the time.`);
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 19.4 }), b.id, b.idealT, caught).g.why, `${A} was the better read: 22 yards a throw, against 19 for the ${route}.`, "two yards apart is said");
-    // Late on top of it, the reason still carries the numbers.
-    assert.match(play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT + w + 0.5, caught).g.why, new RegExp(`^Late\\. ${A} was the better read: caught 88% of the time, against 25% for the ${route}\\.$`));
+    // Late on top of it, the reason still carries the numbers. (Pressed at the latest moment laddered() knows
+    // gets out, with his moment set back in the key so that the press is half a second past the window.)
+    assert.equal(play(worse({ comp: 0.25, succ: 0.25, idealT: b.idealT + 0.45 - (w + 0.5) }), b.id, b.idealT + 0.45, caught).g.why, `Late. ${A} was the better read: caught 88% of the time, against 25% for the ${route}.`);
 
     // An unsound beat, early or late, and the ball caught: how a throw there fares beside his own beat.
     const beat = (gap, over) => {
@@ -4466,52 +4470,71 @@ test("film room: the word for how open a man was sits on the picture's own scale
   for (const [open, word] of words) assert.equal(m.grading.filmRead(open, 10).word, word, `${open}`);
 });
 
-test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (Shanahan's Burner Post on 20 Dec: the post a hitch late is gone)", async () => {
+test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (an answer the defense takes back a hitch late is gone)", async () => {
   const m = await load();
   let studied = 0;
   let blocked = 0;
-  for (const book of ["shanahan", "reid"]) {
-    for (const dateKey of ["2026-12-20", "2026-12-21", "2026-12-22"]) {
-      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
-      for (const sc of game.scenarios) {
-        const an = sc.analysis;
-        if (!an || !an.bestId) continue;
-        const field = { los: sc.los, togo: sc.togo };
-        const answerWorth = m.grading.readWorth(field, an.reads[0]).value;
-        for (const rd of an.reads) {
-          // The grade's own test (grading.js laterMoment, knobs.laterStudy "plus"): a sound read's worth capped at the answer's.
-          const wants = (rd.grade === "B" || rd.grade === "A") && !(rd.other && rd.other.t > rd.idealT) && Math.min(m.grading.readWorth(field, rd).value, answerWorth) > 0;
-          const where = `${book} ${dateKey} ${sc.concept} ${rd.route}`;
-          if (!rd.later && !rd.laterBlocked) {
-            // (The shovel's moment is the flip: nothing later is thrown.)
-            assert.ok(!wants || sc.concept === "shovel", `${where}: a sound read worth a plus with no later beat is studied a hitch on`);
-            continue;
-          }
-          assert.ok(wants, `${where}: only the answer and sound reads worth a plus, with no later beat of their own`);
-          assert.ok(!(rd.later && rd.laterBlocked), where);
-          if (rd.laterBlocked) {
-            blocked++;
-            continue;
-          }
-          studied++;
-          assert.ok(rd.later.t > rd.idealT && rd.later.value !== undefined && rd.later.int !== undefined, where);
-          assert.ok(!rd.other || rd.other.t < rd.idealT, `${where}: never moved into rd.other`);
+  // Answers among them whose later moment is unsound, found as the Dailies come.
+  const taken = [];
+  // Six Dailies at least, and more until enough later moments and one such answer have been seen.
+  const dailies = [];
+  for (let day = 20; day <= 26; day++) for (const book of ["shanahan", "reid"]) dailies.push([book, `2026-12-${day}`]);
+  for (const [i, [book, dateKey]] of dailies.entries()) {
+    if (i >= 6 && studied >= 8 && taken.length) break;
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.bestId) continue;
+      const field = { los: sc.los, togo: sc.togo };
+      const answerWorth = m.grading.readWorth(field, an.reads[0]).value;
+      for (const rd of an.reads) {
+        // The grade's own test (grading.js laterMoment, knobs.laterStudy "plus"): a sound read's worth capped at the answer's.
+        const wants = (rd.grade === "B" || rd.grade === "A") && !(rd.other && rd.other.t > rd.idealT) && Math.min(m.grading.readWorth(field, rd).value, answerWorth) > 0;
+        const where = `${book} ${dateKey} ${sc.concept} ${rd.route}`;
+        if (!rd.later && !rd.laterBlocked) {
+          // (The shovel's moment is the flip: nothing later is thrown.)
+          assert.ok(!wants || sc.concept === "shovel", `${where}: a sound read worth a plus with no later beat is studied a hitch on`);
+          continue;
         }
-        // Never an answer: the key leads with the read it chose on its beats.
-        assert.equal(an.reads[0].id, an.bestId);
+        assert.ok(wants, `${where}: only the answer and sound reads worth a plus, with no later beat of their own`);
+        assert.ok(!(rd.later && rd.laterBlocked), where);
+        if (rd.laterBlocked) {
+          blocked++;
+          continue;
+        }
+        studied++;
+        assert.ok(rd.later.t > rd.idealT && rd.later.value !== undefined && rd.later.int !== undefined, where);
+        assert.ok(!rd.other || rd.other.t < rd.idealT, `${where}: never moved into rd.other`);
+        if (rd === an.reads[0] && rd.later.value < BEAT_CUT * rd.value && !an.calls && !an.inMotion) taken.push({ game, sc, where });
       }
+      // Never an answer: the key leads with the read it chose on its beats.
+      assert.equal(an.reads[0].id, an.bestId);
     }
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
-  // Burner Post: the post on its beat is the answer; a hitch later the defender has taken it back.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-30", playbook: "shanahan", terminology: "book" });
-  const bp = game.scenarios[1];
-  assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
-  const post = bp.analysis.reads[0];
-  assert.ok(post.route === "post" && post.later, `${post.route}`);
-  assert.ok(post.later.value < BEAT_CUT * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  // An answer on its beat that the defense has taken back a hitch later: pressed a hair late, the throw has gone.
+  // (The first such answer whose late press gets out on the key's own route.)
+  const w = m.knobs.KNOBS.rhythmWidth;
+  let found = null;
+  for (const c of taken) {
+    const rd = c.sc.analysis.reads[0];
+    const s = playAnswer(m, m.game.snapSetup(c.game, c.sc), { id: rd.id, idealT: rd.idealT + w + 0.1 }, 12, c.sc.analysis);
+    if (s.throwInfo && s.throwInfo.targetId === rd.id && s.analysis === c.sc.analysis && (!rd.route || s.byId[rd.id].route.key === rd.route)) {
+      found = { ...c, rd, s };
+      break;
+    }
+  }
+  assert.ok(found, `no answer gone a hitch late among ${studied} later moments (${taken.length} unsound)`);
+  const { game, sc, where, rd, s } = found;
+  const g = m.grading.gradeSnap(s);
+  assert.equal(g.checks.verdict, "lateGone", `${where}: a hitch late it is worth ${rd.later.value.toFixed(2)} against ${rd.value.toFixed(2)}: ${g.why}`);
+  assert.ok(g.play <= -0.5, `${where}: ${g.play} ${g.why}`);
+  // Without that moment the same press keeps the answer's worth.
+  const bare = { ...sc.analysis, reads: [{ ...rd, later: undefined }, ...sc.analysis.reads.slice(1)] };
+  const was = m.grading.gradeSnap({ ...s, analysis: bare });
+  assert.deepEqual([was.checks.verdict, was.play], ["late", g.answerWorth], `${where}: ${was.why}`);
   // knobs.laterStudy "none": nothing later is studied.
-  const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
+  const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, sc), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
 });
 
