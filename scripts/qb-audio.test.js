@@ -22,7 +22,6 @@ import { situationCard, callCard, progressionCard, wristBlock, snapPlayName as p
 import { createSnapFlow, snapPlayName, wristbandRows } from "../qb/js/app/snap-flow.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
 import { dailyPlays } from "../qb/js/sim/daily-plays.js";
-import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { RAW_SITUATIONS } from "../qb/js/sim/situations-data.js";
 import { getSituation, startSituation } from "../qb/js/sim/situations.js";
@@ -782,11 +781,10 @@ test("every surface including the wristband takes the play name from what the sn
     const files = fs.readdirSync(firstSnapDir).filter((f) => f.endsWith(".json")).sort();
     assert.ok(files.length >= 45, `expected >= 45 shipped first-snap dates, got ${files.length}`);
 
-    const dec19First = files.includes("2026-12-19.json")
-      ? unpack(JSON.parse(fs.readFileSync(path.join(firstSnapDir, "2026-12-19.json"), "utf8")).books.johnson)
-      : drawFirst("2026-12-19", "johnson");
+    // Dec 19's Y-Shift is checked as it was first drawn, beside the sweep, so a redraw keeps the play.
+    const dec19First = unpack(JSON.parse(fs.readFileSync(path.join(root, "scripts", "fixtures", "first-snaps", "2026-12-19.json"), "utf8")).books.johnson);
 
-    const checkDailyFirst = (dateKey, bookId, sc) => {
+    const checkDailyFirst = (dateKey, bookId, sc, kept = false) => {
       const req = dailyRequest(dateKey, bookId);
       for (const terminology of terminologyKeys) {
         const fakeGame = {
@@ -808,7 +806,7 @@ test("every surface including the wristband takes the play name from what the sn
 
         const wb = assertAllSurfaces(`daily ${dateKey} ${bookId} ${terminology}`, bookId, fakeGame, sc, s);
 
-        if (dateKey === "2026-12-19" && bookId === "johnson") {
+        if (kept) {
           sawDec19Johnson++;
           assert.equal(s.formation, "gunTrips");
           assert.equal(s.concept, "slantFlat");
@@ -847,7 +845,7 @@ test("every surface including the wristband takes the play name from what the sn
         checkDailyFirst(data.date, bookId, scenarios[0]);
       }
     }
-    if (!files.includes("2026-12-19.json")) checkDailyFirst("2026-12-19", "johnson", dec19First.scenarios[0]);
+    checkDailyFirst("2026-12-19", "johnson", dec19First.scenarios[0], true);
 
     // 2. Every real NFL Situation opening across all 30 situations x all 5 playbooks x 3 reps x all 4 terminologies.
     for (const rawSit of RAW_SITUATIONS) {
