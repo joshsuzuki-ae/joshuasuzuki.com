@@ -6,6 +6,7 @@
 import { snapDuration, SNAP_TIME } from "../../../../js/gameday/ball.js";
 import { releaseLag, RELEASE } from "../../../../js/gameday/motion.js";
 import { earliestRelease } from "../../../../js/sim/engine.js";
+import { WINDUP } from "../../../../js/sim/play-clock.js";
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { measured, clockOf, meshOf, queuedRelease } from "../../sim-read.js";
 
@@ -22,36 +23,41 @@ export const timed = (s) => !!s && (measured(s) || !!clockOf(s));
 const STYLES = {
   shuffle: { open: 0.8, bob: 1.15, rock: 0.9, low: 0.015 },
   crossover: { open: 1.4, bob: 1, rock: 1.4, low: 0.02 },
-  backpedal: { open: 0.25, bob: 1.3, rock: 0.6, low: 0.01 },
+  backpedal: { open: 0.5, bob: 1.3, rock: 0.7, low: 0.01 },
+  // A straight drop from under center: opened to the throwing side.
+  opened: { open: 1.2, bob: 1.1, rock: 1.15, low: 0.02 },
   roll: { open: 0.5, bob: 1, rock: 1, low: 0 },
   mesh: { open: 0, bob: 1, rock: 1, low: 0 },
 };
 
 export const createDrop = () => ({ on: false, timed: false, start: 0, end: 0, steps: 0, rate: 3.6, style: "", open: 1, bob: 1, rock: 1, low: 0.02, roll: 0, boot: false, after: 0 });
 
-// Steps a second on a drop of `steps` steps over `span` seconds.
+// Steps a second on a drop of `steps` steps over `span` seconds. The
+// steps themselves fill the quicker middle of that span.
 export function dropRate(steps, span) {
   if (!(steps >= 1) || !(span > 0.2)) return 3.6;
-  return clamp(steps / span, 3, 4.4);
+  return clamp((steps + 0.5) / (span * 0.85), 3.1, 4.2);
 }
 
 export function readDrop(D, s) {
   D.on = !!s; D.timed = timed(s);
   if (!D.on) return D;
   const c = clockOf(s) || NONE, d = s.drop || NONE, snap = snapDuration(s), under = snap <= SNAP_TIME.center;
-  D.start = clamp(num(c.dropStart, under ? 0.2 : timed(s) ? snap : 0.1), 0, 4);
+  D.start = clamp(num(c.dropStart, under ? 0.2 : D.timed ? snap : 0.1), 0, 4);
   D.end = num(c.dropEnd, num(d.setTime, 0));
   D.boot = !!d.boot;
   D.steps = num(c.steps, 0);
-  D.rate = dropRate(D.steps, D.end - D.start);
   const mesh = meshOf(s);
+  // After a fake the drop proper begins.
+  D.after = mesh && (mesh.kind === "fake" || (!mesh.kind && d.fake > 0)) ? mesh.t : num(d.fake, 0);
+  D.rate = dropRate(D.steps, D.end - D.start);
   let style = STYLES[c.style] ? c.style : d.boot ? "roll" : under || D.steps > 3 || (!D.steps && D.end - D.start > 1.25) ? "crossover" : "shuffle";
+  // Straight back from under center he still turns his shoulders.
+  if (style === "backpedal" && under) style = D.steps >= 5 || D.after > 0 ? "crossover" : "opened";
   if (d.run || d.rpo || d.option || d.shovel) style = "mesh";
   D.style = style;
   const k = STYLES[style];
   D.open = k.open; D.bob = k.bob; D.rock = k.rock; D.low = k.low;
-  // After a fake the drop proper begins.
-  D.after = mesh && (mesh.kind === "fake" || (!mesh.kind && d.fake > 0)) ? mesh.t : num(d.fake, 0);
   // Which way a rollout goes, +1 toward +x on the field.
   D.roll = 0;
   if (style === "roll" || d.boot) {
@@ -73,11 +79,11 @@ export function droppingAt(D, t) {
 
 // How much more of each step reaches the hands at `sp` yards a second.
 // Short drops and pocket moves are slow and still step.
-export const dropGain = (sp) => 1 + 0.7 * smooth(0.3, 1, sp) * (1 - smooth(2.5, 5, sp));
+export const dropGain = (sp) => 1 + 0.9 * smooth(0.4, 1.3, sp) * (1 - smooth(2.8, 5, sp));
 
 // ---- Pocket moves.
 export const createHitch = () => ({ x: 0, y: 0, d: 0, roll: 0, square: 0, on: 0 });
-const TAIL = 0.35; // seconds the ball takes to settle after a move
+const TAIL = 0.3; // seconds the ball takes to settle after a move
 const bump = (u) => (u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2);
 
 // What the pocket moves under way at `t` do to the carry. `face` is the
@@ -89,26 +95,28 @@ export function hitchAt(H, list, t, face) {
   for (let i = list.length - 1; i >= 0; i--) {
     const r = list[i];
     if (!r || !Number.isFinite(r.t0) || t < r.t0) continue;
-    const one = r.kind !== "climb" && r.kind !== "slide";
-    const span = clamp(num(r.t1, r.t0 + (one ? 0.45 : 0.75)) - r.t0, 0.25, 1.6), e = t - r.t0;
+    const dx = num(r.dx, 0), dy = num(r.dy, 0), far = Math.hypot(dx, dy), slide = r.kind === "slide";
+    // One short step, or two or three on a longer climb or slide.
+    const one = r.kind === "hitch" || (r.kind !== "climb" && r.kind !== "slide") || far < 0.7;
+    const span = clamp(num(r.t1, r.t0 + (one ? 0.5 : 0.75)) - r.t0, 0.25, 1.6), e = t - r.t0;
     if (e > span + TAIL) continue;
-    const dx = num(r.dx, 0), dy = num(r.dy, 0), far = Math.hypot(dx, dy);
-    const right = far > 0.02 ? (dx * n - dy * c) / far : 0, ahead = far > 0.02 ? (dx * c + dy * n) / far : r.kind === "slide" ? 0 : 1;
+    const right = far > 0.02 ? (dx * n - dy * c) / far : 0, ahead = far > 0.02 ? (dx * c + dy * n) / far : slide ? 0 : 1;
     // A reset in place still shows.
-    const k = lerp(0.6, 1.15, smooth(0, one ? 0.6 : 1.6, far));
+    const k = lerp(0.65, 1.1, smooth(0.05, one ? 0.45 : 1.4, far));
     const u = clamp(e / span, 0, 1), whole = bump(u), late = e - span * 0.75;
     const settle = late > 0 ? Math.exp(-8 * late) * Math.sin(2 * Math.PI * 2.8 * late) * (1 - smooth(span, span + TAIL, e)) : 0;
     if (one) {
       // Push off the back foot, gather under the hips, reset the front.
-      const push = bump(u / 0.6), reset = bump((u - 0.45) / 0.55);
-      H.y += k * (0.05 * push - 0.02 * reset - 0.012 * settle);
-      H.d += k * 0.045 * whole * ahead;
-      H.x += k * 0.06 * whole * right;
-      H.roll += k * 0.06 * (push - reset) * (Math.abs(right) > 0.3 ? right : 0.7);
+      const push = bump(u / 0.6), reset = bump((u - 0.45) / 0.55), side = slide && Math.abs(right) < 0.3 ? 0.6 : right;
+      H.y += k * ((slide ? 0.035 : 0.065) * push - 0.025 * reset - 0.012 * settle);
+      H.d += k * 0.05 * whole * ahead;
+      H.x += k * (slide ? 0.1 : 0.06) * whole * side;
+      H.roll += k * (slide ? 0.08 * whole * side : 0.06 * (push - reset) * (Math.abs(right) > 0.3 ? right : 0.7));
+      if (slide) H.square = Math.max(H.square, whole);
     } else {
       const steps = clamp(Math.round(span / 0.3), 2, 4), env = smooth(0, 0.25, u) * (1 - smooth(0.75, 1, u));
       const ph = u * steps, beat = Math.sin(2 * Math.PI * ph), sway = Math.sin(Math.PI * ph);
-      const side = r.kind === "slide" && Math.abs(right) < 0.3 ? 1 : right;
+      const side = slide && Math.abs(right) < 0.3 ? 1 : right;
       H.y += k * (0.03 * env + 0.025 * beat * env - 0.012 * settle);
       H.d += k * 0.04 * env * ahead;
       H.x += k * (0.09 * env * side + 0.025 * sway * env);
@@ -125,8 +133,8 @@ export function hitchAt(H, list, t, face) {
 export const ACCEL = 0.07; // seconds from full cock to release
 export const LOAD = 0.1; // seconds both hands carry it toward the shoulder first
 export const PART = 0.25; // how far cocked the hands part
-export const QUICKEST = 0.17; // least seconds the whole takeback may be squeezed into
-const LEAD = 0.17; // usual seconds from the command to the release
+export const QUICKEST = 0.18; // least seconds the whole takeback may be squeezed into
+const LEAD = WINDUP > 0 ? WINDUP : 0.15; // least seconds from the command to the release
 
 // Yards a throw covers.
 export function throwDist(s, ti) {
@@ -186,10 +194,13 @@ export function cockBefore(left, span) {
 }
 
 const lagOf = (s) => (s.ball && s.ball.T > 0 ? releaseLag(s.ball) : RELEASE);
-// Seconds of motion a known throw shows. The simulation's own start is
-// followed within what a real motion spans.
+// Seconds of motion a known throw shows. The simulation's own windup is
+// shorter than a real one, so the rest is taken up before it; a longer
+// windup than usual lengthens the motion a little.
 export function knownSpan(s, ti, span) {
-  return Number.isFinite(ti.windT) && ti.windT < ti.t ? clamp(ti.t + lagOf(s) - ti.windT, span * 0.8, span * 1.25) : span;
+  if (!Number.isFinite(ti.windT)) return span;
+  const told = ti.t - ti.windT;
+  return told > LEAD ? Math.min(span * 1.25, span + (told - LEAD) * 0.5) : span;
 }
 
 // The takeback of a known throw at `t`.
@@ -202,8 +213,8 @@ export function knownCock(s, ti, t, span) {
   const k = room < need ? need / Math.max(room, 0.08) : 1;
   let cock = cockBefore((top - t) * k, use);
   // Pressed long before it could go, the hands load then and wait.
-  const early = num(ti.windT, num(ti.commandT, ti.t));
-  if (early < top - need - 0.05) cock = Math.max(cock, PART * smooth(Math.max(early, first), Math.max(early, first) + 0.15, t));
+  const early = Math.max(first, Math.min(num(ti.commandT, ti.t), num(ti.windT, ti.t)));
+  if (early < top - need - 0.05) cock = Math.max(cock, PART * smooth(early, early + 0.15, t));
   return cock;
 }
 
@@ -229,9 +240,8 @@ export const REACH = 0.25, PULL = 0.24;
 export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false });
 
 // Fits the reach, the ride and the pull to s.mesh. `given`: when the ball
-// is known to be handed over, or -1. The window t0..t1 may be the ride
-// itself or take in the reach and the pull; either way the ride keeps
-// near the lengths seen on tape.
+// is known to be handed over, or -1. The window t0..t1 sets how long the
+// hands share the ball, kept near the lengths seen on tape.
 export function readMesh(X, s, given = -1) {
   const M = meshOf(s);
   X.on = !!M;
@@ -241,24 +251,25 @@ export function readMesh(X, s, given = -1) {
   X.rb = M.rb && typeof M.rb === "object" ? M.rb.id : M.rb ?? null;
   X.x = num(M.x, NaN); X.y = num(M.y, NaN);
   X.given = M.given == null ? null : !!M.given;
-  X.one = under;
-  const t = given >= 0 ? given : M.t, pre = t - num(M.t0, NaN), post = num(M.t1, NaN) - t;
-  const usual = under ? 0.16 : X.kind === "fake" ? 0.2 : 0.26;
-  const fits = (v) => v >= 0.08 && v <= 0.4;
+  // Under center a handoff goes out in one hand. A fake keeps both, as
+  // the stand-in hands that show it first do.
+  X.one = under && X.kind !== "fake";
+  const t = given >= 0 ? given : M.t, pre = Math.max(0, M.t - num(M.t0, M.t)), post = Math.max(0, num(M.t1, M.t) - M.t);
+  // A late exchange moves `t` and leaves t0 behind, so the half after counts.
+  const half = post > 0.04 ? post : pre, whole = half * 2, told = whole > 0.05;
   let meet, out, reach = REACH;
   if (X.kind !== "fake") {
     // The ball changes hands at `t`, so the ride leads up to it, whether
-    // or not it will be given.
-    out = t;
-    meet = t - (fits(pre) ? pre : fits(post) ? post : usual);
-  } else if (pre >= 0.03 && post >= 0.03 && fits(pre + post)) { meet = t - pre; out = t + post; }
-  else if (fits(pre)) { meet = t - pre; out = t; }
-  else if (fits(post)) { meet = t; out = t + post; }
-  else { meet = t - usual / 2; out = t + usual / 2; }
-  if (pre > 0.4 && pre < 1) reach = clamp(t - pre < meet ? meet - (t - pre) : REACH, 0.2, 0.35);
+    // or not it will be given. One hand touches briefly, two ride longer.
+    const ride = under ? clamp(told ? half : 0.16, 0.13, 0.2) : clamp(told ? whole : 0.26, 0.2, 0.35);
+    out = t; meet = t - ride;
+  } else {
+    const ride = clamp(told ? (pre + post) * 0.8 : 0.2, 0.15, 0.25), mid = told ? t + clamp((post - pre) / 2, -0.1, 0.1) : t;
+    meet = mid - ride / 2; out = mid + ride / 2;
+  }
   // Not before the snap is in his hands. With little room all of it is
   // squeezed in, and the ball is still out when it changes hands.
-  const first = snap + (under ? 0.2 : 0.02), room = out - first, need = out - meet + reach;
+  const first = snap + (under ? 0.2 : 0.04), room = out - first, need = out - meet + reach;
   if (room < need) {
     const k = Math.max(room, 0.12) / need;
     meet = out - (out - meet) * k; reach *= k;
@@ -278,6 +289,21 @@ export const meshFeed = (X, t) => smooth(X.meet - 0.08, X.out, t);
 // Seconds the empty hands stay in at the belly after a give.
 export function foldFor(s, at) {
   const C = s.carryOut;
-  if (C && typeof C === "object" && Number.isFinite(C.t1)) return clamp((C.t1 - at) * 0.4, 0.5, 0.75);
+  if (C && typeof C === "object" && Number.isFinite(C.t1)) return clamp((C.t1 - at) * 0.5, 0.5, 0.75);
   return 0.6;
+}
+
+// Which way across the field (+1 toward +x) a fake is offered when the
+// plan puts it straight in line with him: to the side the back lined up
+// on, away from a boot, or the way the back's route goes.
+export function fakeSide(s, rb) {
+  const usual = s.bootSide ? -Math.sign(s.bootSide) : 1;
+  if (!rb) return usual;
+  const from = s.qbStart || s.qb, home = rb.home || rb, route = rb.route || NONE;
+  if (!from || !Number.isFinite(home.x)) return usual;
+  const mid = s.bootSide || !s.dropTarget ? from.x : s.dropTarget.x;
+  if (Math.abs(home.x - mid) > 0.5) return Math.sign(home.x - mid);
+  if (s.bootSide) return usual;
+  if (Array.isArray(route.pts)) for (const w of route.pts) if (w && !w.window && Math.abs(w.x - home.x) > 0.2) return Math.sign(w.x - home.x);
+  return Math.sign(num(route.side, 0) || num(rb.alignSide, 0)) || usual;
 }

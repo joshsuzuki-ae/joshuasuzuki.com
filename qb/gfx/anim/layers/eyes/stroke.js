@@ -11,15 +11,15 @@ const n = (v) => norm(v);
 const B = THROWS.bullet, L = THROWS.lob;
 const [, , F1, P1] = B.after[0], [, , , P2] = B.after[1], [, , F3, P3] = B.after[2], [, , F4, P4] = B.after[3];
 
-// Crossing, the fingers lead on toward the far side.
-const C2 = n([0.5, -0.3, 0.8]), C3 = n([0.55, -0.55, 0.62]);
+// Crossing, the fingers lead down and on toward the far side.
+const C2 = n([0.5, -0.6, 0.62]), C3 = n([0.55, -0.72, 0.42]);
 // The hand drives out at the target, then down and across toward the
 // opposite thigh by +0.24, and is home by the recovery.
 // Let go higher, the hand has further to come down.
 const drive = (end, cross, high) => [
   [0.06 + 0.01 * high, [0.66, -0.06 + 0.12 * high, 1.22], F1, P1],
-  [0.13 + 0.03 * high, [0.38 - 0.1 * cross + 0.08 * high, -0.44 + 0.1 * high, 1.2], C2, P2],
-  [0.23 + 0.01 * cross + 0.06 * high, [0.14 - 0.18 * cross, -0.98, 1.1], C3, P3],
+  [0.13 + 0.03 * high, [0.4 - 0.1 * cross + 0.08 * high, -0.46 + 0.1 * high, 1.2], C2, P2],
+  [0.23 + 0.01 * cross + 0.06 * high, [0.16 - 0.18 * cross, -1.0, 1.1], C3, P3],
   [end, [0.3, -1.9, 0.6], F4, P4],
 ];
 // A touch throw is held up toward the target until +0.2 and ends near +0.38.
@@ -43,13 +43,14 @@ const struck = (end) => [
   [0.34, [0.6, -1.05, 1.08], F3, P3],
   [end, [0.45, -1.9, 0.6], F4, P4],
 ];
-// The off arm swung out wide for balance on a deep throw.
-const WIDE = { at: [-1.2, -0.9, 1.1], fwd: n([0.8, 0.2, 0.55]), palm: n([0.15, -0.95, 0.25]), down: [-1.35, -1.9, 0.8] };
+// On a deep throw the off arm swings out wide beside him, out of sight.
+const WIDE = { ...B.off, at: [-1.5, -1.6, 0.4], down: [-1.5, -1.9, 0.4] };
 
 const mixPath = (a, b, k) => (k <= 0 ? a : k >= 1 ? b : a.map((p, i) => [lerp(p[0], b[i][0], k), mix(p[1], b[i][1], k), n(mix(p[2], b[i][2], k)), n(mix(p[3], b[i][3], k))]));
 
 function build(lob, depth, run, hit) {
-  const touch = 1 - Math.abs(lob - 0.5) * 2, high = lob;
+  // A lob laid in short or middling is a touch throw too.
+  const high = lob, touch = lob <= 0.5 ? lob * 2 : lerp(1, 0.75 * (1 - clamp((depth - 0.4) / 0.5, 0, 1)), lob * 2 - 1);
   const end = lerp(0.5, 0.62, high) + 0.04 * depth;
   let after = mixPath(drive(end, depth, high), held(end + 0.04), touch);
   if (run > 0) after = mixPath(after, sweep(end), run * (1 - 0.6 * touch));
@@ -66,7 +67,7 @@ function build(lob, depth, run, hit) {
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);
   const off = wide > 0 ? { at: mix(B.off.at, WIDE.at, wide), fwd: n(mix(B.off.fwd, WIDE.fwd, wide)), palm: n(mix(B.off.palm, WIDE.palm, wide)), down: mix(B.off.down, WIDE.down, wide) } : B.off;
   return {
-    stroke: true, accel: ACCEL, wide, dip: 0.015 + 0.02 * depth + 0.04 * slot,
+    stroke: true, accel: ACCEL, dip: 0.015 + 0.02 * depth + 0.04 * slot,
     cock: {
       ...base.cock, at: cock,
       ...facing(mix([-0.5, -0.85, 0.12], [-0.5, -0.85, 0], high), B.cock.r, mix([-0.75, 0.1, -0.65], [-0.7, 0.2, -0.7], high)),

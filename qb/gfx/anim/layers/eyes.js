@@ -18,7 +18,7 @@ import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 import { strokeOf } from "./eyes/stroke.js";
-import { createDrop, readDrop, droppingAt, dropGain, createHitch, hitchAt, ACCEL, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, createMesh, readMesh, meshRide, meshFeed, foldFor } from "./eyes/timing.js";
+import { createDrop, readDrop, droppingAt, dropGain, createHitch, hitchAt, ACCEL, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, createMesh, readMesh, meshRide, meshFeed, foldFor, fakeSide } from "./eyes/timing.js";
 import { createTrack } from "../turn/track.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
@@ -152,7 +152,7 @@ export default function create() {
     const live = s.phase === "live" && !!s.ball && s.ball.state === "held";
     const vx = live ? q.vx || 0 : 0, vy = live ? q.vy || 0 : 0, sp = Math.hypot(vx, vy);
     const c = Math.cos(V.yaw), n = Math.sin(V.yaw), ahead = vx * c + vy * n, right = vx * n - vy * c;
-    if (s.tape || F.tape) { stepsAt(G, s.t, sp, ahead); G.of = null; return; }
+    if (s.tape || F.tape) { stepsAt(G, s.t, sp, ahead, readDrop(D, s).timed ? D.rate : 0); G.of = null; return; }
     const of = s.offense || s, t = s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx);
     if (G.of !== of || t < clock - 0.05 || (cut && !F.rewound && t - clock > 0.25)) { resetSteps(G, seedOf(s)); G.of = of; clock = t; }
     const span = live ? Math.max(0, t - clock) : dt;
@@ -180,12 +180,12 @@ export default function create() {
     const bob = F.frame && Number.isFinite(F.frame.handBob) ? clamp(F.frame.handBob, 0, 1) : 1;
     const c = Math.cos(V.face), n = Math.sin(V.face);
     // Pocket moves carry a rhythm of their own.
-    hitchAt(Hc, s.phase === "live" ? s.hitches : null, t, V.face);
-    const gain = broke >= 0 ? 1 : dropGain(sp) * (1 - 0.6 * Hc.on), inDrop = droppingAt(D, t);
+    hitchAt(Hc, s.phase === "live" || mode === "throw" ? s.hitches : null, t, V.face);
+    const gain = broke >= 0 || !D.timed ? 1 : dropGain(sp) * (1 - 0.6 * Hc.on), inDrop = droppingAt(D, t);
     S.stride = G.stride; S.bob = G.bob * bob * gain * lerp(1, D.bob, inDrop); S.rock = G.side * bob * gain * lerp(1, D.rock, inDrop);
     S.way = D.roll * n;
     // Out of a boot fake the ball stays hidden in close for a while.
-    S.hide = D.boot && D.after > 0 ? smooth(D.after, D.after + 0.3, t) * (1 - smooth(D.after + 0.8, D.after + 1.3, t)) : 0;
+    S.hide = D.boot && D.after > 0 && !turn.now ? smooth(D.after, D.after + 0.3, t) * (1 - smooth(D.after + 0.8, D.after + 1.3, t)) : 0;
     const left = -I.vx * n + I.vy * c, fwd = I.vx * c + I.vy * n;
     if (cut) { vel[0] = left; vel[1] = fwd; kick[0] = kick[1] = 0; }
     // What the body has not caught up with yet.
@@ -325,12 +325,13 @@ export default function create() {
     const I = m.intent, c = Math.cos(V.face), n = Math.sin(V.face), d = s.drop || {};
     let back = null;
     for (const it of F.items || []) if (X.rb !== null ? it.p.id === X.rb : it.p.routeKey === "mesh") { back = it; break; }
-    const p = back && back.p, home = p && p.home && Number.isFinite(p.home.x) ? p.home : null;
+    const p = back ? back.p : (X.rb !== null && s.byId && s.byId[X.rb]) || (s.byRole && s.byRole.rb) || null;
+    const home = p && p.home && Number.isFinite(p.home.x) ? p.home : null;
     S.cross = 0;
     let side;
     if (!Number.isFinite(X.x + X.y)) {
       side = sideOf(s, m, F);
-      if (side === null) side = home && Number.isFinite(s.ballX) ? clamp((home.x - s.ballX) * n * 1.5, -1, 1) : back ? clamp(((back.x - I.x) * n - (back.y - I.y) * c) * 1.5, -1, 1) : S.side;
+      if (side === null) side = X.kind === "fake" ? fakeSide(s, p) * n : home && Number.isFinite(s.ballX) ? clamp((home.x - s.ballX) * n * 1.5, -1, 1) : back ? clamp(((back.x - I.x) * n - (back.y - I.y) * c) * 1.5, -1, 1) : S.side;
     } else {
       // Measured from where he will be then, when his path is told.
       let qx = I.x, qy = I.y;
@@ -345,12 +346,21 @@ export default function create() {
       }
       const dx = X.x - qx, dy = X.y - qy;
       let r = dx * n - dy * c;
-      if (home && !X.one) {
-        const go = (X.x - home.x) * n - (X.y - (home.y ?? X.y)) * c;
-        // Crossing in front, the ball meets him on the side he comes from.
-        if (Math.abs(go) > 0.8) { S.cross = clamp(go / 1.5, -1, 1); r -= 0.3 * S.cross; }
+      if (X.kind === "fake" && Math.abs(r) < 0.3) {
+        // Planned where he himself will stand, it goes out the way the
+        // back comes by. The stand-in hands (under/hands.js) choose alike.
+        const from = s.qbStart || I, off = X.x - from.x;
+        const way = Math.abs(off) > 0.25 ? Math.sign(off) : fakeSide(s, p);
+        r = 0.7 * way * n;
+        side = clamp(r * 1.4, -1, 1);
+      } else {
+        if (home && !X.one) {
+          const go = (X.x - home.x) * n - (X.y - (home.y ?? X.y)) * c;
+          // Crossing in front, the ball meets him on the side he comes from.
+          if (Math.abs(go) > 0.8) { S.cross = clamp(go / 1.5, -1, 1); r -= 0.3 * S.cross; }
+        }
+        side = Math.abs(r) < 0.15 && !S.cross ? sideOf(s, m, F) ?? clamp(runSide(s) * n, -1, 1) * (d.run || X.one ? 1 : 0.5) : clamp(r * 1.4, -1, 1);
       }
-      side = Math.abs(r) < 0.15 && !S.cross ? sideOf(s, m, F) ?? clamp(runSide(s) * n, -1, 1) * (d.run || X.one ? 1 : 0.5) : clamp(r * 1.4, -1, 1);
     }
     S.side = side; S.one = side < -0.2 ? 0 : 1;
   }
@@ -405,7 +415,7 @@ export default function create() {
     frameFor(K, V, f, size0);
 
     let on = false;
-    lay.low = 0; lay.out = 0; lay.show = 0; lay.wait = 0; lay.wide = 0;
+    lay.low = 0; lay.out = 0; lay.show = 0; lay.wait = 0;
     if (!gone) {
       swung = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
@@ -491,7 +501,8 @@ export default function create() {
     frame(F, dt, cut) {
       trackView(V, F, cut, dt); H.frame(V, F, S, dt);
       if (F.tape || F.ctx.replay) turn.reset(); else turn.step(F.frame, F.play, dt);
- tread(F, dt, cut); H.counted(V); },
+      tread(F, dt, cut); H.counted(V);
+    },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
       // A camera standing off behind him sees the body as others do.

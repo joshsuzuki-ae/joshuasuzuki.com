@@ -104,12 +104,12 @@ test("a queued throw answers at once and fills the lead it has", () => {
     }
     return { k, part };
   };
-  for (const fps of [20, 60, 144]) assert.ok(run(0.18, fps).k > 0.95, `full cock at ${fps} fps`);
+  for (const fps of [20, 60, 144]) assert.ok(run(0.15, fps).k > 0.95, `full cock at ${fps} fps`);
   assert.ok(run(0.8).part > 0.5, "called early, it waits loaded");
   assert.equal(T.liveCock(0.4, 0.1, 0.32, 1, 0), 0.4);
 
   const s = { formation: "gunDoubles", ball: { T: 1 }, clock: CLOCK };
-  const ti = { t: 2, commandT: 1.78, windT: 1.78 };
+  const ti = { t: 2, commandT: 1.85, windT: 1.85 };
   assert.equal(T.knownCock(s, ti, 1.6, 0.32), 0);
   assert.ok(Math.abs(T.knownCock(s, ti, 2.03 - 0.25, 0.32) - T.PART) < 0.01, "hands part 0.32 s before release");
   assert.equal(T.knownCock(s, ti, 2.04, 0.32), 1);
@@ -119,7 +119,7 @@ test("a queued throw answers at once and fills the lead it has", () => {
   const c = watch({ tell: () => ({ clock: CLOCK, ...(q ? { throwQueue: q } : {}) }) });
   c.run(live(1.8));
   const rest = c.see();
-  q = { type: "throw", id: c.target(), throwType: "bullet", t0: c.s.t, releaseT: c.s.t + 0.2 };
+  q = { type: "throw", id: c.target(), throwType: "bullet", t0: c.s.t, releaseT: c.s.t + 0.15 };
   c.run(live(q.t0 + 0.08));
   assert.ok(c.see()[0] > rest[0] + 0.08, "moves at once");
   const pose = Array.from(c.man.fk.gp);
@@ -147,8 +147,9 @@ test("pocket moves show in the carry only once begun", () => {
 test("throws differ by depth, touch and pace", () => {
   const { strokeOf } = M.stroke, T = M.T;
   assert.ok(T.motionOf(10) < T.motionOf(40) && T.motionOf(20, 1) < T.motionOf(20));
-  assert.equal(strokeOf(0, 0).wide, 0);
-  assert.equal(strokeOf(0, 1).wide, 1);
+  assert.ok(strokeOf(0, 1).after[2][1][0] < strokeOf(0, 0).after[2][1][0], "a deeper finish crosses further");
+  assert.ok(strokeOf(0, 1).off.at[0] < strokeOf(0, 0).off.at[0], "and the off arm goes wider");
+  assert.ok(strokeOf(1, 0.25).after[1][1][1] > strokeOf(1, 1).after[1][1][1] + 0.1, "a short lob is held like a touch throw");
   assert.ok(strokeOf(0.5).after[1][1][1] > strokeOf(0).after[1][1][1] + 0.2, "a touch finish is held");
   assert.ok(strokeOf(0, 0.5, 1).let.at[1] < strokeOf(0, 0.5).let.at[1] - 0.1, "lower on the run");
 });
@@ -186,5 +187,5 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
   assert.ok(on[0] < 0.1 && on[1] > 0.9, `one hand under center: ${on}`);
   const s = { formation: "ucDoubles", drop: { fake: 1.2, setTime: 2.4 }, qb: { x: 20, y: 34 }, offense: [], clock: { snap: 0.1, dropStart: 0.25, dropEnd: 2.4, steps: 7 }, mesh: { kind: "fake", t0: 1.1, t: 1.2, t1: 1.3, x: 19, y: 31 } };
   const F = M.under.fakeOf(s);
-  assert.ok(Math.abs(F.go + F.reach - 1.1) < 0.01 && Math.abs(F.back - 1.3) < 0.01 && F.side === -1, JSON.stringify(F));
+  assert.ok(Math.abs(F.go + F.reach - 1.12) < 0.01 && Math.abs(F.back - 1.28) < 0.01 && F.side === -1, JSON.stringify(F));
 });

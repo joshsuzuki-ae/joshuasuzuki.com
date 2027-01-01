@@ -89,7 +89,7 @@ export function carry(K, S, o) {
   let dropping = D ? droppingAt(D, t) : S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
   let plant = S.set > 0 ? bounce(t - S.set + 0.08, 2.6, 6.5) : 0;
   // Broken out of the drop, it ends there without the plant.
-  if (S.broke >= 0 && S.set > 0) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
+  if (S.broke >= 0 && (S.set > 0 || D)) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
   const breath = Math.sin(t * 2.4 + S.seed) * 0.005;
   const bob = S.bob || 0, step = S.rock || 0, roam = Math.max(S.roam || 0, S.guard), drift = S.drift || 0;
   // Out of the pocket he carries it higher and closer, still in both
@@ -134,10 +134,10 @@ export function carry(K, S, o) {
   } else if (since < 0.5) {
     // Up in good time, so the snap flies to a settled spot. Looking
     // aside, the hands lean a little toward where it comes from.
-    const come = smooth(0, S.snap * 0.6, t), lean = S.lean || 0;
-    // The hands rise from just under the edge, slowing as they arrive.
     // A longer snap brings them up no slower.
     const up = D ? Math.min(S.snap * 0.8, 0.26) : S.snap * 0.8, shut = D ? Math.min(S.snap * 0.25, 0.09) : S.snap * 0.25;
+    const come = smooth(0, D ? Math.min(S.snap * 0.6, 0.2) : S.snap * 0.6, t), lean = S.lean || 0;
+    // The hands rise from just under the edge, slowing as they arrive.
     const u = clamp(t / up, 0, 1), rise = 1 - (1 - u) ** 1.6;
     // The hands give back toward the chest as it lands.
     const give = smooth(0, 0.07, since) * (1 - smooth(0.07, 0.26, since));
@@ -362,13 +362,6 @@ function released(K, T, o, aim) {
   spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1]);
   hold(o.hands[1], R.r, norm(R.pole), R.curl, ballFrame(o.nose, o.lace));
   loose(K, o.hands[0], T.off, REST.pole[0], 0.4, 0);
-  o.wide = 0;
-  if (T.wide > 0) {
-    const H = o.hands[0];
-    H.curl = lerp(0.4, 0, T.wide); H.pull = 0.6 * T.wide; H.bend = lerp(0.8, 1.1, T.wide);
-    set(H.pole, norm(mix(REST.pole[0], [-0.3, -0.9, -0.3], T.wide)));
-    o.wide = T.wide * (1 - K.tall);
-  }
   trunk(o, R);
   set(o.hang, R.hang);
   return o;
@@ -407,7 +400,6 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   // Thrown straight out of the catch, the ball keeps the roll it had in
   // the hands and spins on from there.
   o.show = from.show || 0;
-  o.wide = 0;
   if (since < lag) {
     let u = clamp(since / Math.max(lag, 1e-3), 0, 1);
     // From a full cock the arm whips through in its last 0.07 s.
@@ -429,8 +421,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     const Lh = o.hands[0], w = smooth(0, 1, u);
     Lh.on = 0; set(Lh.at, mix(H0.wrist, R0.hands[0].at, w * 0.8));
     set(Lh.fwd, mixDir(H0.fwd, R0.hands[0].fwd, w)); set(Lh.palm, mixDir(H0.palm, R0.hands[0].palm, w));
-    Lh.pull = lerp(from.hands[0].pull, R0.hands[0].pull, w);
-    if (R0.wide > 0) o.wide = R0.wide * w;
+    Lh.pull = lerp(from.hands[0].pull, 0, w);
     o.low = smooth(0, Math.max(lag, SETTLE), since); set(o.hang, R0.hang);
     aside(K, o);
     return o;
@@ -486,9 +477,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   o.roll = lerp(lerp(R0.roll, T.end.roll, k), 0, back);
   const Lh = o.hands[0];
   handOf(K.f, from, 0, K.size, H1);
-  const fin = R0.wide > 0 ? smooth(0.22 * R0.wide, 0.12 + 0.3 * R0.wide, s) : smooth(0, 0.12, s);
+  const fin = smooth(0, 0.12, s);
   set(Lh.at, mix(mix(H1.wrist, R0.hands[0].at, 0.8), spot(K, T.off.down), fin));
-  if (R0.wide > 0) { o.wide = R0.wide * (1 - back); Lh.pull *= 1 - fin; }
   if (back > 0) {
     Lh.curl = lerp(Lh.curl, 0.3, back);
     settle(K, Lh, 0, back); settle(K, H, 1, back);
