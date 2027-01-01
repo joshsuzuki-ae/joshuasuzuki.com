@@ -463,6 +463,17 @@ export const CATCH = {
   helpFull: 1.2,
   floor: 0.5, // share of the catch left with him on the ball
   deepFloor: 0.42, // and on a deep ball
+  // A short throw into a tight window costs more than the contest alone
+  // takes: `tight` of the catch with a defender `tightFull` to `tightTo`
+  // yards off, coming in from `tightFrom` and gone by `tightOut`. All of it
+  // to `tightAir` yards downfield, none `tightFade` yards past that.
+  tight: 0.1,
+  tightFrom: 0.8,
+  tightFull: 1.5,
+  tightTo: 1.9,
+  tightOut: 2.8,
+  tightAir: 9,
+  tightFade: 4,
   pbu: 0.35,
   deepPbu: 0.02,
   pick: 0.24, // chance he takes it when he is on the ball with the receiver
@@ -485,6 +496,15 @@ export const CATCH = {
 export const wideShare = (air) => clamp((air - CATCH.wideFrom) / CATCH.wideOver, 0, 1);
 // Yards a second defender `second` yards off takes off the first one's distance.
 export const helpOf = (second, air) => CATCH.help * wideShare(air) * clamp((CATCH.helpAt - second) / (CATCH.helpAt - CATCH.helpFull), 0, 1);
+
+// Share of the catch a defender `de` yards off takes from a short throw
+// caught `air` yards downfield, on top of the contest.
+export function tightCost(de, air) {
+  const C = CATCH;
+  if (!(de > C.tightFrom && de < C.tightOut)) return 0;
+  const near = clamp(Math.min((de - C.tightFrom) / (C.tightFull - C.tightFrom), (C.tightOut - de) / (C.tightOut - C.tightTo)), 0, 1);
+  return C.tight * near * clamp(1 - (air - C.tightAir) / C.tightFade, 0, 1);
+}
 
 // How far off the receiver a throw plays, in yards: where he is, or what
 // share of the miss his adjustment doesn't make good.
@@ -815,6 +835,11 @@ function measuredCatch(state, rng, info) {
   }
   if (b.type === "bullet" && b.T < C.hotT && miss > 0.5) p *= C.hot;
   p = clamp(p, 0.05, 0.97);
-  if (rng.chance(p) && !beaten) return { kind: "complete", ...info };
+  const tight = near ? tightCost(de, air) : 0;
+  if (tight > 0) {
+    // One roll, so only the catches this takes change.
+    const roll = rng.next();
+    if (!beaten && roll < p) return roll < p * (1 - tight) ? { kind: "complete", ...info } : { kind: "incomplete", why: "contested", ...info };
+  } else if (rng.chance(p) && !beaten) return { kind: "complete", ...info };
   return { kind: "incomplete", why: contested ? "contested" : (S ? dr : miss) < 0.65 ? "dropped" : "off target", ...info };
 }

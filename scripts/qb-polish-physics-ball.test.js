@@ -6,7 +6,7 @@ import { createSnap, command, step, leadPoint, leadArm, autoThrowType, catchCont
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRng } from "../qb/js/sim/rng.js";
-import { FLIGHT, AIM, CATCH, wideShare, helpOf, unsetFeet, aheadOfBreak, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, meetSpot, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
+import { FLIGHT, AIM, CATCH, wideShare, helpOf, tightCost, unsetFeet, aheadOfBreak, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, meetSpot, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
 import { roomAt, lateFor } from "../qb/js/sim/ball-read.js";
 
 function snap(more = {}, clear = true) {
@@ -290,4 +290,21 @@ test("a miss that beats the receiver comes down off him", () => {
   }
   assert.ok(seen >= 20, `${seen}`);
   assert.ok(off >= 0.9 * seen, `${off} of ${seen}`);
+});
+
+test("a short throw into a tight window costs more than the contest alone", () => {
+  const at = (CATCH.tightFull + CATCH.tightTo) / 2;
+  assert.ok(at > CATCH.contest);
+  assert.equal(tightCost(at, 5), CATCH.tight);
+  for (const [de, air] of [[CATCH.tightFrom, 5], [CATCH.tightOut, 5], [Infinity, 5], [at, CATCH.tightAir + CATCH.tightFade]]) assert.equal(tightCost(de, air), 0);
+  assert.ok(tightCost(at + 0.5, 5) < CATCH.tight && tightCost(at + 0.5, 5) > 0);
+  const tight = rates(atCatch(0, [at, 0], 5));
+  const clear = rates(atCatch(0, [5, 0], 5));
+  assert.ok(tight.complete < clear.complete - 0.05 && tight.complete > clear.complete - 0.2, `${tight.complete} against ${clear.complete}`);
+  assert.equal(tight.int, 0);
+  const s = atCatch(0, [at, 0], 5);
+  const rng = createRng("tight");
+  const whys = new Set();
+  for (let i = 0; i < 500; i++) whys.add(resolveCatch(s, rng).why);
+  assert.ok(whys.has("contested") && whys.has("dropped"));
 });
