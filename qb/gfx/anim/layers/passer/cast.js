@@ -541,15 +541,12 @@ export function castFeet(C, m, th, dt, init) {
     } else if (th.gone) th.freed = true;
     else if (th.K) {
       if (th.S.how === "drift" && !C.free && C.v >= 1.2) {
-        // On until he lets go, then braking to a stop.
-        const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
-        const far = (hyp(C.vx, C.vy) * go) / k;
         if (th.t > -0.05) th.freed = true;
-        else if (th.t > -0.26 && C.v < 4.5 && far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
-        else if (th.t > -0.26 && !th.stopAt) {
-          // Too far to gather them before he lets go: his gait keeps them.
-          const sp = hyp(C.vx, C.vy), last = (sp * (sp / (2 * th.brake))) / k;
-          if (last > 0.85 || far > 1.1) th.freed = true;
+        else if (th.t > -0.26 && C.v < 4.5) {
+          // On until he lets go, then braking to a stop.
+          const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
+          const far = (hyp(C.vx, C.vy) * go) / k;
+          if (far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
         }
       } else if (th.t > -0.2 || th.S.how === "run") th.freed = true;
       else if (th.stopAt && th.S.how !== "drift" && C.v < 3 && hyp(th.stopAt[0] - C.X, th.stopAt[1] - C.Y) / k < 0.35) { A = th.stopAt; was = [C.X, C.Y]; }

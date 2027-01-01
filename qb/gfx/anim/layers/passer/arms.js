@@ -39,7 +39,7 @@ export function castArms(sk, g, th, aq, fq, L, hold) {
     const held = Math.min(1, th.S.loft || 0), x = smooth(lerp(0.08, 0.24, held), lerp(0.28, 0.46, held), u) * (1 - smooth(0.44, 0.78, u));
     if (x > 0) {
       const half = sk.shoulder[0] / L, down = smooth(0.08, 0.36, u);
-      const to = V(mul([half + lerp(0.06, -0.04, down), lerp(-0.4, -0.7, down), (sk.chest.front + lerp(0.1, 0.03, down)) / L], L));
+      const to = V(mul([half + lerp(0.04, -0.08, down), lerp(-0.4, -0.7, down), (sk.chest.front + lerp(0.1, 0.03, down)) / L], L));
       const n = lerp(len(p1), len(to), x), q = mix(p1, to, x);
       p1 = mul(q, n / (len(q) || 1));
       e1b = norm(mix(e1, V([-0.55, -0.5, 0.65]), x));

@@ -27,7 +27,7 @@ export function fitHeight(C, m, th, pel, pq, feet, h, dt, first) {
   // sets the height.
   const due = th.G ? th.G.due : -0.2, on = smooth(due - 0.16, due + 0.08, th.fu);
   const front = top(hp0, a0, reachAt(L0, T.knee), a0[1] - (f0.sw ? f0.lift : 0));
-  const rear = top(hp1, a1, reachAt(L1, 0.62), a1[1] - (f1.sw ? f1.lift : 0));
+  const rear = top(hp1, a1, reachAt(L1, 0.55), a1[1] - (f1.sw ? f1.lift : 0));
   let goal = lerp(Math.min(rear, front), front, on);
   goal = clamp(goal, 0.86 * H0, 0.99 * H0);
   // The back leg gives way: the foot comes up and in rather than pulling
@@ -98,11 +98,11 @@ export function fitKnee(th, k, part = null, feet = null, dt = 0) {
   const gw = th.gw || 0, u = th.fu;
   if (gw <= 0) return k;
   if (part && feet && part[1] < 0 && th.G && u > -0.1 && Math.hypot(feet[0].x - feet[1].x, feet[0].y - feet[1].y) / th.G.k > 0.3) part[1] = Math.min(0, part[1] + 5 * dt);
-  k += 0.3 * gw + 0.4 * gw * smooth(-0.24, 0.02, u) * (1 - smooth(0.15, 0.45, u));
+  k += 0.45 * gw + 0.3 * gw * smooth(-0.24, 0.02, u) * (1 - smooth(0.15, 0.45, u));
   if (th.G && (th.G.kind === "through" || th.G.kind === "step")) {
     const drive = th.G.kind === "through" && !th.G.drift;
     const w = gw * smooth(th.G.drift ? -0.12 : drive ? -0.06 : 0, th.G.drift ? 0.06 : drive ? 0.12 : 0.16, u) * (1 - smooth(0.4, 0.7, u));
-    if (w > 0) k += wrap(th.aim - (drive ? 0.4 : 0.05) - k) * w;
+    if (w > 0) k += wrap(th.aim - (drive ? 0.28 : 0.05) - k) * w;
   }
   return k;
 }
@@ -110,7 +110,8 @@ export function fitKnee(th, k, part = null, feet = null, dt = 0) {
 // The front knee tracks over its foot toward the target.
 export function fitLead(th, k) {
   const gw = th.gw || 0;
-  if (gw <= 0 || !th.G || th.G.drift) return k;
+  if (th.G) th.lead = !th.G.drift;
+  if (gw <= 0 || !th.lead) return k;
   const w = gw * smooth(-0.6, -0.35, th.fu) * (1 - smooth(0.5, 0.8, th.t));
   return k + wrap(th.aim - 0.35 - k) * 0.7 * w;
 }

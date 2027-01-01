@@ -176,9 +176,8 @@ function makePlan(s, ti, r, seed, k) {
     }
   }
   // Drifting to a stop, he gathers his feet just before he lets go.
-  // Too late for that, the gait keeps them from the start.
   if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.5) {
-    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.13; t += 1 / 60) {
+    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.06; t += 1 / 60) {
       const q = path.at(t);
       if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.85) { P.ground = t; P.drift = true; break; }
     }

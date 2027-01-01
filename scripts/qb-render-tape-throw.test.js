@@ -12,6 +12,9 @@ const qb = path.join(__dirname, "..", "qb");
 const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
+// One snap of its own, so that repicking the preview plays leaves it be.
+const SNAP = { date: "2027-01-12", book: "reid", pick: "o_Z", at: 3, pre: 0.05 };
+
 const M = {};
 let make, day, keys;
 test.before(async () => {
@@ -26,7 +29,7 @@ test.before(async () => {
   M.theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "throw", kickoff: "day", weather: { kind: "clear" } });
   const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
   make = () => M.core.createCore({ clips, theme: M.theme, builds });
-  day = fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${M.plays.PLAYS[0].date}.json`), "utf8");
+  day = fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${SNAP.date}.json`), "utf8");
   keys = Array.from({ length: 400 }, (_, i) => M.style.keyOf({ commandT: 1.5 + i / 60, targetId: "o_Z" }, 2024));
 });
 
@@ -147,7 +150,7 @@ test("a live clock meets the release and survives being moved", () => {
 
 // A pass thrown half a second after the top of the drop.
 function snap() {
-  const play = M.plays.createPlay(JSON.parse(day), { ...M.plays.PLAYS[0], pre: 0.05 }), s = play.state;
+  const play = M.plays.createPlay(JSON.parse(day), SNAP), s = play.state;
   play.plan.t = Infinity;
   for (let i = 0; i < 1200 && s.phase === "presnap"; i++) play.tick();
   assert.notEqual(s.phase, "presnap");
