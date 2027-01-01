@@ -157,7 +157,7 @@ test("what the read defender does shows before the mesh", () => {
     const z = snap(i, "zoneRead", "gunDoubles");
     const e = z.byId[z.conflictId];
     const x = e.x;
-    until(z, z.drop.mesh - 0.3);
+    until(z, z.drop.mesh - 0.4);
     seen.option[z.endCrash ? 1 : 0].push((x - e.x) * z.readSide);
   }
   for (const [fam, [sits, bites]] of Object.entries(seen)) {
@@ -248,7 +248,7 @@ test("the back stays out of the line to the end being read, and out of a keep's 
     let near = 9;
     until(s, s.drop.mesh + 0.6, () => (near = Math.min(near, apart(s.byRole.rb, s.qb))));
     assert.ok(near > 0.6, `kept ${before} s early: came within ${near}`);
-    assert.ok(apart(from, s.qb) > 1.5, "and he is away");
+    assert.ok(apart(from, s.qb) > 0.8, "and he is away");
   }
 });
 
@@ -350,4 +350,45 @@ test("his eyes go to an early throw once the mesh is over", () => {
   assert.equal(s.qbEyes.id, far.id);
   finish(s);
   assert.ok(s.throwInfo.eyesOn && s.throwInfo.t < due + 0.1, `thrown at ${s.throwInfo.t}`);
+});
+
+test("a keep builds speed out of the mesh", () => {
+  for (const before of [0.6, 0.4, 0.1, 0.02]) {
+    for (const extra of [{}, FP]) {
+      const s = snap(3, "zoneRead", "gunDoubles", extra);
+      until(s, s.drop.mesh - before);
+      const q = s.qb;
+      let vx = q.vx, vy = q.vy, jolt = 0, four = null;
+      assert.ok(keep(s));
+      const t0 = s.t;
+      until(s, t0 + 1.2, () => {
+        if (s.tackle) return;
+        jolt = Math.max(jolt, Math.hypot(q.vx - vx, q.vy - vy));
+        vx = q.vx;
+        vy = q.vy;
+        if (four === null && speed(q) >= 4) four = s.t - t0;
+      });
+      assert.ok(jolt < 0.5, `kept ${before} s early: ${jolt} yd/s in one step`);
+      assert.ok(four === null ? !!s.tackle : four > 0.4 && four < 0.9, `kept ${before} s early: 4 yd/s after ${four} s`);
+    }
+  }
+});
+
+test("the box comes for a quarterback who runs the shovel himself", () => {
+  const yds = [];
+  for (let i = 0; i < 12; i++) {
+    const s = until(snap(i, "shovel", "gunTrey", { ...FP, runCredibility: 0.9 }), 0.4);
+    command(s, { type: "move", x: -s.rpoRun.flipSide * 0.5, y: 0.86, manual: true });
+    finish(s);
+    assert.ok(s.rpoRun.ran > s.drop.mesh, "the box read the run");
+    yds.push(s.result.yards || 0);
+  }
+  assert.ok(avg(yds) < 4.5, `ran for ${avg(yds)}`);
+  // A step across to flip it is no run.
+  const s = until(snap(1, "shovel", "gunTrey", FP), 0.4);
+  command(s, { type: "move", x: 1, y: 0, manual: true });
+  until(s, s.drop.mesh + 0.1);
+  throwTo(s);
+  finish(s);
+  assert.equal(s.rpoRun.ran, undefined);
 });

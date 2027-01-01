@@ -18,6 +18,8 @@ function snap(more = {}, { rush = false, pull = true } = {}) {
     for (const d of s.defense) d.down = 99;
     s.rushers = [];
   }
+  // Nobody steered, he would hitch about the pocket after the drop.
+  s.hitchN = 1e9;
   if (pull && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
   return s;
 }
@@ -50,7 +52,7 @@ function set(more, room = false) {
 function ramp(s, x, y, pace) {
   steer(s, x, y, pace);
   const v = [];
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 120; i++) {
     step(s);
     v.push(speed(s));
   }
@@ -90,7 +92,7 @@ test("nothing changes until he is steered", () => {
 test("speed, build-up and direction", () => {
   const fwd = ramp(set({}, true), 0, 1);
   within(fwd.top, 7.3, 7.6, "forward");
-  within(fwd.t90, 0.35, 0.45, "t90");
+  within(fwd.t90, 0.75, 1.0, "t90");
   const side = ramp(set({}, true), 1, 0);
   within(side.top, 6.95, 7.25, "sideways");
   const back = ramp(set({}, true), 0, -1);
@@ -100,18 +102,18 @@ test("speed, build-up and direction", () => {
 test("without a pace it is a key that builds; with one, a stick that applies at once", () => {
   const key = go(set({}, true), 1, 0, 0.15);
   assert.equal(key.free.effort, 0);
-  within(speed(key), 3.3, 3.4, "a key's first moments");
-  go(key, 1, 0, 0.12);
-  within(key.free.effort, 0.3, 0.7, "building");
+  within(speed(key), 2.9, 3.0, "a key's first moments");
   go(key, 1, 0, 0.15);
+  within(key.free.effort, 0.3, 0.7, "building");
+  go(key, 1, 0, 0.2);
   assert.equal(key.free.effort, 1);
   for (const pace of [0.25, 0.5, 1]) {
     const s = go(set({}, true), 1, 0, DT, pace);
     assert.equal(s.free.effort, pace);
   }
-  within(ramp(set({}, true), 1, 0, 1).t90, 0.2, 0.33, "stick t90");
+  within(ramp(set({}, true), 1, 0, 1).t90, 0.6, 0.85, "stick t90");
   // Off schedule a key starts again at once.
-  const o = stop(go(set({}, true), 1, 0, 1), 0.6);
+  const o = stop(go(set({}, true), 1, 0, 1.3), 0.8);
   assert.ok(o.scramble);
   go(o, 1, 0, 0.15);
   assert.equal(o.free.effort, 1);
@@ -146,38 +148,38 @@ test("a tap is a pocket step, and taps in a row stay steps", () => {
 
 test("analog pace runs from a step to a full scramble", () => {
   const tops = [0, 0.5, 1].map((p) => ramp(set({}, true), 1, 0, p).top);
-  within(tops[0], 3, 3.6, "light push");
+  within(tops[0], 2.7, 3.3, "light push");
   assert.ok(tops[1] > tops[0] + 1 && tops[2] > tops[1] + 1, tops.join());
   const s = go(set(), 1, 0, 0.7, 1);
   assert.equal(s.free.gait, "run");
   assert.ok(s.free.effort > 0.95 && s.free.runAt > s.free.since);
   within(s.free.held, 0.65, 0.75, "held");
   go(s, 1, 0, 0.6, 0);
-  within(speed(s), 3, 3.6, "eased off");
+  within(speed(s), 2.7, 3.3, "eased off");
   assert.equal(s.free.gait, "step");
 });
 
-test("braking is short and cuts cost a little", () => {
-  let s = go(set({}, true), 1, 0, 1.2);
+test("braking takes a stride or two and cuts cost speed", () => {
+  let s = go(set({}, true), 1, 0, 1.5);
   let o = at(s);
-  stop(s, 0.45);
+  stop(s, 0.7);
   assert.equal(speed(s), 0);
-  within(far(s, o), 0.8, 1.25, "stopping distance");
+  within(far(s, o), 1.6, 2.5, "stopping distance");
 
-  s = go(set({}, true), 1, 0, 1.2);
+  s = go(set({}, true), 1, 0, 1.5);
   o = at(s);
   const v0 = speed(s);
   let low = v0;
-  go(s, 0, 1, 0.6, undefined, (q) => ((low = Math.min(low, speed(q))), false));
-  within(low / v0, 0.7, 0.92, "kept through a right angle");
-  within(s.qb.x - o.x, 0, 1, "drift");
-  assert.ok(s.qb.vy > 7);
+  go(s, 0, 1, 0.9, undefined, (q) => ((low = Math.min(low, speed(q))), false));
+  within(low / v0, 0.6, 0.8, "kept through a right angle");
+  within(s.qb.x - o.x, 0, 1.8, "drift");
+  assert.ok(s.qb.vy > 6.5, `out of the cut at ${s.qb.vy}`);
 
   // A reversal, with the gap a keyboard leaves between keys.
-  s = go(set({}, true), 1, 0, 1.2);
+  s = go(set({}, true), 1, 0, 1.5);
   o = at(s);
   stop(s, 0.08);
-  go(s, -1, 0, 0.65);
+  go(s, -1, 0, 1.2);
   assert.ok(s.qb.vx < -6.3, `reversed at ${s.qb.vx}`);
 });
 
@@ -190,10 +192,10 @@ test("a runner has his full speed, across the line or tucked", () => {
   go(t, 1, 0, 0.1);
   stop(t, 0.3);
   assert.ok(command(t, { type: "run" }));
-  go(t, 0, 1, 1);
+  go(t, 0, 1, 1.6);
   assert.ok(t.scramble, "a tuck takes the play off schedule");
   within(speed(t), 7.95, 8.05, "tucked");
-  go(t, 0, -1, 1.2, 0);
+  go(t, 0, -1, 1.9, 0);
   within(speed(t), 7.95, 8.05, "any push runs as a runner");
 });
 
@@ -252,7 +254,7 @@ test("the line is crossed on purpose", () => {
 // Press throw at the man furthest from where he looks, so that it waits.
 function queue(s) {
   const off = (r) => Math.abs(angleDiff(s.qbEyes.angle, Math.atan2(r.y - s.qb.y, r.x - s.qb.x)));
-  const r = s.receivers.filter((q) => q.y > s.los).sort((a, b) => off(b) - off(a))[0];
+  const r = s.receivers.filter((q) => q.y > s.los - 3).sort((a, b) => off(b) - off(a))[0];
   s.qbEyes.angle = Math.atan2(r.y - s.qb.y, r.x - s.qb.x) + (r.x > s.qb.x ? 2 : -2);
   assert.ok(command(s, { type: "throw", id: r.id, throwType: "bullet" }));
   assert.ok(s.throwQueue);
@@ -271,7 +273,12 @@ function held(s) {
 }
 
 test("a queued throw holds him behind the line", () => {
-  const charging = (x, y, short) => go(set({ playerEyes: true }), x, y, 3, 1, (q) => q.qb.y > q.los - short);
+  // (A tick at full speed covers 0.12 yd, so past the line start on the mark itself.)
+  const charging = (x, y, short) => {
+    const s = go(set({ playerEyes: true }), x, y, 3, 1, (q) => q.qb.y > q.los - short);
+    if (short < 0) s.qb.y = s.los - short;
+    return s;
+  };
   for (const short of [0.8, 0.3, 0, -0.1]) {
     const s = charging(0, 1, short);
     queue(s);
@@ -307,13 +314,14 @@ test("a queued throw holds him behind the line", () => {
 test("steering held through an RPO's mesh pulls the ball", () => {
   for (const key of ["rpo", "shovel"]) {
     const call = CALLS.get(key);
-    const mesh = DROPS[key].mesh;
     let s = snap(call, { pull: false });
+    // This snap's mesh, which comes later than the table's.
+    const mesh = s.drop.mesh;
     wait(s, 0.2);
     assert.ok(!freePulls(s));
     // Let go before the window: handed off.
     go(s, 1, 0, 0.03);
-    stop(s, 1);
+    stop(s, mesh + 0.5);
     assert.equal(s.result.kind, "run");
     assert.equal(s.steered, undefined);
 
@@ -330,12 +338,12 @@ test("steering held through an RPO's mesh pulls the ball", () => {
     s = snap(call, { pull: false });
     wait(s, 0.3);
     go(s, 1, 0, mesh + 0.3);
-    assert.ok(s.qbPulled && s.free && s.qb.vx > 5);
+    assert.ok(s.qbPulled && s.free && s.qb.vx > 5, `${key} at ${s.qb.vx}`);
 
     s = snap({ ...call, freeScramble: false }, { pull: false });
     wait(s, 0.3);
     assert.ok(!freePulls(s));
-    go(s, 1, 0, 1);
+    go(s, 1, 0, mesh + 0.5);
     assert.equal(s.result.kind, "run");
   }
   const s = snap(CALLS.get("handoff"));
@@ -350,7 +358,9 @@ test("every drop is covered and control opens on time", () => {
     assert.equal(s.dropKey, key);
     const from = freeFrom(s);
     const d = s.drop;
-    within(from, Math.max(0.25, d.fake || 0, d.mesh || 0), Math.max(0.4, d.fake || 0, d.mesh || 0) + 0.05, key);
+    // Once the snap has reached him.
+    const caught = s.clock ? s.clock.snap : 0.25;
+    within(from, Math.max(caught, d.fake || 0, d.mesh || 0), Math.max(caught + 0.4, d.fake || 0, d.mesh || 0) + 0.05, key);
     steer(s, 1, 0);
     wait(s, 3, (q) => !!q.free);
     within(s.free.since, from, from + 0.05, `${key} opens`);
@@ -367,7 +377,11 @@ test("a tap in any drop shifts it and lets it finish", () => {
     wait(u, 3, freeReady);
     go(u, 1, 0, 0.12);
     go(u, 0, 0, 5, undefined, (q) => q.t >= end);
-    within(u.qb.y - plain.qb.y, -0.15, 0.15, `${key} depth`);
+    // Left alone after pulling an RPO he gives a step in the pocket, as
+    // other drops hitch about it. A tap takes his feet over, so that step
+    // is left out of the depth the drop ended at.
+    const gave = plain.rpoRun && plain.rpoRun.settle ? plain.rpoRun.settle.dy : 0;
+    within(u.qb.y - (plain.qb.y - gave), -0.15, 0.15, `${key} depth`);
     within(u.qb.x - plain.qb.x, 0.55, 1.2, `${key} shift`);
     within(u.setPoint.y - plain.setPoint.y, -0.05, 0.05, `${key} setPoint`);
     assert.deepEqual(u.beats, plain.beats);
@@ -519,7 +533,7 @@ test("breaking out of the drop sheds its backward pace over a few ticks", () => 
     step(s);
     ticks++;
   }
-  within(ticks * DT, 0.08, 0.16, "seconds to shed it");
+  within(ticks * DT, 0.18, 0.35, "seconds to shed it");
   assert.equal(s.qb.vy, 0);
 });
 
@@ -604,7 +618,7 @@ test("a drop he finished was never abandoned", () => {
   const s = go(set(), 1, 0, 0.6, 1);
   assert.equal(s.free.abandoned, null);
   // An assisted escape out of the drop gives it up for good.
-  const a = stop(go(opened({ formation: "ucDoubles" }), 1, 0, 0.12), 0.8);
+  const a = stop(go(opened({ formation: "ucDoubles" }), 1, 0, 0.12), 1.2);
   assert.ok(command(a, { type: "escape", dir: 1 }));
   wait(a, 0.5);
   assert.ok(a.free.abandoned.short > 0);
@@ -641,7 +655,7 @@ test("breaking out of any drop early leaves sound state", () => {
     assert.ok(s.qbSet && !s.blind && !s.free.ride, key);
     assert.ok(Number.isFinite(s.free.broke), key);
     assert.equal(s.platform, "moving", key);
-    assert.ok(speed(s) > 5.5, `${key} at ${speed(s)}`);
+    assert.ok(speed(s) > 4.8, `${key} at ${speed(s)}`);
     assert.ok(Number.isFinite(s.setPoint.x) && s.setPoint.y <= s.los - 3, `${key} setPoint`);
     assert.ok(s.setPoint.y > s.dropTarget.y - 1.5, key);
     assert.deepEqual(s.beats, beats);
@@ -670,14 +684,14 @@ test("called runs and option keeps move as before", () => {
 test("a hitch never swallows steering", () => {
   const s = set();
   assert.ok(command(s, { type: "hitch" }));
-  go(s, 1, 0, 0.1);
+  go(s, 1, 0, 0.15);
   assert.ok(s.qb.vx > 2);
   stop(s, 0.5);
   assert.ok(command(s, { type: "hitch" }));
   const y = s.qb.y;
   wait(s, 0.2);
   assert.ok(s.qb.y > y + 0.2, "a hitch after steering still steps up");
-  go(s, -1, 0, 0.1);
+  go(s, -1, 0, 0.2);
   assert.ok(s.qb.vx < -2);
 });
 
@@ -903,7 +917,7 @@ test("his own blockers slow him a little and never hold him", () => {
     const b = s.blockers[0];
     let low = speed(s);
     const x = s.qb.x;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 120; i++) {
       if (block) {
         b.x = s.qb.x;
         b.y = s.qb.y + 0.1;
@@ -936,22 +950,22 @@ test("end line and sideline", () => {
 });
 
 test("carry lingers briefly after he lets go", () => {
-  const s = go(set({}, true), 1, 0, 1.2);
+  const s = go(set({}, true), 1, 0, 1.5);
   const v = speed(s);
   within(s.free.carry.speed, v - 0.01, v + 0.01, "carry at speed");
   stop(s, 0.15);
-  assert.ok(speed(s) < v - 2);
+  assert.ok(speed(s) < v - 1.5);
   within(s.free.carry.speed, v - 0.01, v + 0.01, "carry just after");
   assert.ok(s.free.carry.vx > 7);
-  // Then it fades 10 yd/s a second, from 0.2 s on.
+  // Then it fades 9 yd/s a second, from 0.2 s on.
   stop(s, 0.35);
-  within(s.free.carry.speed, v - 3.4, v - 2.6, "fading");
+  within(s.free.carry.speed, v - 3.1, v - 2.3, "fading");
   stop(s, 0.5);
   assert.equal(s.free.carry.speed, 0);
   assert.equal(s.free.effort, 0);
   assert.equal(s.free.held, 0);
   // A cut just before letting go doesn't spend the hold.
-  const c = go(set({}, true), 1, 0, 1.2);
+  const c = go(set({}, true), 1, 0, 1.5);
   go(c, 0, 1, 0.08);
   assert.ok(speed(c) < v - 0.5);
   stop(c, 0.15);
@@ -990,7 +1004,7 @@ test("assisted moves work after he has steered", () => {
   s = tapped();
   command(s, { type: "escape", dir: 1 });
   wait(s, 0.6);
-  go(s, 0, 1, 0.5);
+  go(s, 0, 1, 0.9);
   assert.equal(s.escapeDir, 0);
   assert.ok(s.qb.vy > 6.5, "steering takes over at pace");
 
@@ -1003,10 +1017,10 @@ test("assisted moves work after he has steered", () => {
   s = snap({ formation: "ucDoubles" });
   wait(s, 3, freeReady);
   go(s, 1, 0, 0.12);
-  stop(s, 0.9);
+  stop(s, 1.2);
   assert.ok(s.free.ride);
   assert.ok(command(s, { type: "escape", dir: 1 }));
-  wait(s, 0.7);
+  wait(s, 1);
   assert.ok(s.qbSet && s.scramble && s.qb.vx > 6);
 
   // An escape under way before he first steers.
@@ -1025,7 +1039,7 @@ test("the movement steps can be driven on their own", () => {
   wait(s, 0.8);
   const f = startFree(s);
   const mv = { x: 1, y: 0, manual: true };
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 90; i++) {
     freeMove(s, mv, DT);
     freeTrack(s, mv, DT);
   }
