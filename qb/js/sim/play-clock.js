@@ -76,11 +76,11 @@ export function refitDrop(concept, key, play = null) {
 
 // The same for a custom play that names no drop: by the route read first.
 export function fitDrop(key, play) {
-  if (!play || play.drop || !onNewClock(key, play) || !play.routes) return key;
+  if (!play || play.drop || play.family === "quick" || !onNewClock(key, play) || !play.routes) return key;
   const order = Array.isArray(play.reads) && play.reads.length ? play.reads : Object.keys(play.routes);
   const R = ROUTES[play.routes[order[0]]];
   if (!R || R.quick || R.check || (R.depth !== "mid" && R.depth !== "deep")) return key;
-  return key === "gun3" || key === "gun1" ? "gun5" : key === "uc3" ? "uc5" : key;
+  return key === "gun3" ? "gun5" : key;
 }
 
 // Plays whose rules were built on the earlier legs and clock, and keep them.
@@ -336,10 +336,10 @@ function momentOf(state, r, key) {
   route.idx = 0;
   route.side = side;
   if (!runsRoute(route) || route.pts.length < 2) return null;
-  const g = { id: r.id, x: r.x, y: r.y, vx: 0, vy: 0, attrs: r.attrs, fatigue: r.fatigue, releaseDelay: 0, jetSnap: false, route };
+  const g = { id: r.id, pos: r.pos, x: r.x, y: r.y, vx: 0, vy: 0, attrs: r.attrs, fatigue: r.fatigue, releaseDelay: 0, jetSnap: false, route };
   planRoute(state, g, { sits: false, edge: SIDELINE_OUTLET, covert: false, pressed: false });
-  const list = g.breaks || [];
-  const b = (RHYTHM.second[key] && list[1]) || list[0];
+  const list = (g.breaks || []).filter((q) => q.off == null);
+  const b = (RHYTHM.second[key] && list[1]) || list.find((q) => !(Math.abs(q.turn) <= 0.4)) || list[0];
   if (!b) return null;
   const after = RHYTHM.afterOf[key] ?? RHYTHM.after[b.kind] ?? 0.2;
   return b.t + after - WINDUP;
@@ -396,7 +396,7 @@ export const FEET = {
   lead: 0.28, // seconds before a beat that its hitch starts
   first: 0.08, // least seconds from the top to the first move
   rest: 0.04, // least seconds between moves
-  idle: 0.75,// seconds between moves past the last beat
+  idle: 0.75, // seconds between moves past the last beat
   idleFor: 3, // seconds past the last beat that he keeps working
   slide: 0.2,  // share of moves that go sideways
   slideLen: 0.45,
@@ -503,7 +503,7 @@ export function pocketStep(state, qb, dt) {
 }
 
 // The share of his speed that costs accuracy: a step in the pocket with his
-// feet under him costs none.
+// feet under him costs no more than an easy drift.
 export function driftShare(state) {
   if (!state.hitch || state.platform !== "set") return 1;
   const sp = hypot(state.qb.vx, Math.max(0, state.qb.vy));
@@ -518,7 +518,7 @@ export const SPLIT = { wide: 0.6, slot: 0.4, guard: 0.3, lines: [3, 4.5, 5, 5.8,
 
 // `align` is alignFormation's list for `form`; `key` and `play` the call.
 export function spreadSplits(align, form, ballX, seed, key, play) {
-  if (!key || !TIMED[key] || !onNewClock(key, play) || key === "handoff" || !form || !form.skill) return align;
+  if (!key || !TIMED[key] || !onNewClock(key, play) || (!TIMED[key].wide && !TIMED[key].fake) || !form || !form.skill) return align;
   const rng = createRng(`${seed ?? 1}:split`);
   for (const a of align) {
     const u = rng.range(-1, 1);

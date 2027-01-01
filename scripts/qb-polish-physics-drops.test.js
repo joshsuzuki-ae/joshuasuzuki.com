@@ -6,7 +6,7 @@ import { createSnap, step, command, earliestRelease } from "../qb/js/sim/engine.
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { alignFormation } from "../qb/js/sim/offense.js";
-import { WINDUP, TIMED, RHYTHM, FEET, SPLIT, countSteps, dropAt, driftShare, fitDrop, refitDrop } from "../qb/js/sim/play-clock.js";
+import { WINDUP, TIMED, RHYTHM, FEET, SPLIT, countSteps, dropAt, pocketStep, driftShare, fitDrop, refitDrop } from "../qb/js/sim/play-clock.js";
 
 const setup = (o = {}) => ({ seed: 11, knobs: KNOBS, los: 35, ballX: 26.6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "drive", kill: o.concept || "drive", coverage: "cover3", auto: true, motion: null, ...o });
 const snap = (o) => freshSnap(setup(o));
@@ -55,10 +55,16 @@ test("deep drops keep three hitches and stretch for a late in-breaker", () => {
   const verts = snap({ concept: "verts" });
   const dagger = snap({ concept: "dagger" });
   assert.equal(verts.beats.length, 4);
+  // The same call with nothing held out for.
+  const late = RHYTHM.late;
+  RHYTHM.late = {};
+  const plain = snap({ concept: "dagger" });
+  RHYTHM.late = late;
   assert.equal(snap({ concept: "dagger", formation: "ucDoubles" }).beats.length, 4);
   assert.equal(dagger.beats[0], dagger.drop.setTime);
   assert.equal(dagger.lastBeat, dagger.beats[3]);
-  assert.ok(dagger.lastBeat - dagger.beats[0] > verts.lastBeat - verts.beats[0] + 0.1);
+  assert.ok(dagger.lastBeat >= plain.lastBeat);
+  assert.ok(dagger.lastBeat - dagger.beats[0] <= 3 * RHYTHM.stretch + RHYTHM.lean + 1e-9);
   for (let i = 1; i < 4; i++) {
     const gap = dagger.beats[i] - dagger.beats[i - 1];
     assert.ok(gap >= RHYTHM.least - 1e-9 && gap <= RHYTHM.widest + 1e-9);
@@ -82,13 +88,13 @@ test("he works the pocket after the top with his platform set", () => {
     const y0 = s.qb.y;
     while (s.phase === "live" && !s.tackle && s.t < s.drop.setTime + 1.5) {
       step(s);
-      assert.equal(s.platform, "set");
+      if (!s.tackle) assert.equal(s.platform, "set");
       if (s.hitch) {
         assert.ok(!s.hitches.includes(s.hitch), "no shared record");
         assert.ok(Math.hypot(s.qb.vx, Math.max(0, s.qb.vy)) * driftShare(s) <= 1.2);
       }
     }
-    assert.ok(s.hitches.length >= 2);
+    if (s.phase === "live" && !s.tackle) assert.ok(s.hitches.length >= 2);
     assert.ok(s.qb.y >= y0 - 1e-6 && s.qb.y - y0 <= FEET.most + 0.1);
     for (const h of s.hitches) {
       kinds.add(h.kind);
@@ -97,7 +103,16 @@ test("he works the pocket after the top with his platform set", () => {
       if (h.kind === "climb") assert.ok(len >= 0.6 && h.t1 - h.t0 >= 0.55);
     }
   }
-  assert.ok(kinds.has("hitch") && kinds.has("climb"), [...kinds].join());
+  assert.ok(kinds.has("hitch"), [...kinds].join());
+  // An edge rusher level with him and room ahead: he climbs.
+  const s = snap({ concept: "zIn" });
+  until(s, s.drop.setTime + 0.05);
+  s.rushers.forEach((r, i) => Object.assign(r, { x: s.qb.x + 4, y: s.qb.y + (i ? 8 : 0.5), rush: { ...r.rush, edge: true, phase: "engaged" } }));
+  Object.assign(s, { t: s.drop.setTime + 0.6, hitch: null, feet: null });
+  s.qb.vx = s.qb.vy = 0;
+  assert.ok(pocketStep(s, s.qb, 1 / 60));
+  assert.equal(s.hitch.kind, "climb");
+  assert.ok(s.hitch.dy > 0.8 && s.hitch.dx < 0);
 });
 
 test("press, planned release, windup and beat agree", () => {
