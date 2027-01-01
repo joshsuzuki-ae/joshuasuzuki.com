@@ -724,6 +724,12 @@ function noteHit(state, met) {
 const atHit = (met, p) => met[p.id] || p;
 // Ticks of struggle before the whistle.
 const struggleTicks = (state) => (state.tackle ? Math.max(0, Math.round((state.t - state.tackle.t0) * 60)) : 0);
+// The first tick watched for a jump of his eyes, of `lead` ticks before the
+// whistle: from contact on where the simulation records the hit (`hit`),
+// which keeps his velocity going through contact. Before that it could turn
+// his velocity round in one step there, so only from a third of a second
+// before the whistle.
+const eyesFrom = (state, lead) => (state.tackle && state.tackle.hit ? Math.min(lead - 19, lead - struggleTicks(state)) : lead - 19);
 
 test("at the whistle: the man tackled goes down forward without leaping, his tackler lands on him, and a sacked quarterback goes onto his back", async () => {
   const m = await load();
@@ -2479,6 +2485,7 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
       // off round him (five and a half seconds).
       const lead = Math.min(rows.length, 20 + struggleTicks(state));
       rows.splice(0, rows.length - lead);
+      const eyes = eyesFrom(state, lead);
       const fallers = new Set([state.qb.id, r.by]);
       for (let i = 0; i <= (kept ? 330 : 90); i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
       seen.sacks++;
@@ -2493,9 +2500,8 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
         }
         seen.leg = Math.max(seen.leg, row.leg);
         // How far his eyes go in the tick, over what the simulation moved
-        // him, from a third of a second before the whistle. (At contact the
-        // simulation itself can turn his velocity round in one step.)
-        if (i > 0 && i > lead - 20) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
+        // him, through the struggle and after it (see eyesFrom).
+        if (i > 0 && i >= eyes) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
       }
     }
     return seen;
@@ -2713,6 +2719,7 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
     // walked off round him.
     const lead = Math.min(rows.length, 20 + struggleTicks(state));
     rows.splice(0, rows.length - lead);
+    const eyes = eyesFrom(state, lead);
     for (let i = 0; i <= 330; i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
     seen.moved += its.moved;
     for (let i = 0; i < rows.length; i++) {
@@ -2720,10 +2727,9 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
       seen.ticks++;
       assert.ok(!row.inside, `run ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside && row.inside.gap.toFixed(2)} yd from the middle of ${row.inside && row.inside.id}'s ${row.inside && row.inside.name}`);
       // His eyes never jump: over what the simulation moved him, they go no
-      // faster than he was running, or than a man going down, from a third
-      // of a second before the whistle. (At contact the simulation itself
-      // can turn his velocity round in one step.)
-      if (i > 0 && i > lead - 20) {
+      // faster than he was running, or than a man going down, through the
+      // struggle and after it (see eyesFrom).
+      if (i > 0 && i >= eyes) {
         const step = dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]);
         seen.step = Math.max(seen.step, step);
         assert.ok(step < Math.max(0.11, speed / 60 + 0.02), `run ${n}, tick ${i - lead} from the whistle: his eyes go ${step.toFixed(2)} yd in a tick (he was running ${speed.toFixed(1)} yd/s)`);
