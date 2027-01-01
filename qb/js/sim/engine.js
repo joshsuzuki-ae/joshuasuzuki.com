@@ -5,6 +5,7 @@ import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
+import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-clock.js";
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
@@ -20,6 +21,8 @@ import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
+import { setArm, feelArm, feelZ } from "./ball.js";
+import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
@@ -108,6 +111,7 @@ export function createSnap(setup) {
   const formDef = resolveFormation(setup.formation, setup.alignment);
   state.formDef = formDef;
   const align = alignFormation(setup.alignment ? formDef : setup.formation, dir, ballX, los, { condensed: !!(setup.alignment ? formDef.condensed : book && book.condensed) });
+  if (!setup.alignment && !setup.customPlay && !(book && book.condensed) && CONCEPTS[setup.concept]) spreadSplits(align, formDef, ballX, setup.seed, dropFor(setup.concept, setup.formation), CONCEPTS[setup.concept]);
   for (const a of align) {
     const pos = a.pos;
     const p = createPlayer({ id: `o_${a.label}`, side: "O", pos, role: a.role, label: a.label, x: a.x, y: a.y, num: JERSEYS[a.label], presnap: true });
@@ -259,6 +263,7 @@ const SHIFT_AT = 0.3;
 const MOTION_AT = 0.6;
 // One press, one throw: the ball type comes from the route and the moment.
 export function autoThrowType(state, r) {
+  if (state.physics === 2) return pickThrow(state, r, 1.2 + SHIFT);
   const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
   const key = r.route ? r.route.key : "";
   if (["go", "fade", "wheel"].includes(key)) return "lob";
@@ -266,7 +271,7 @@ export function autoThrowType(state, r) {
   // screens behind the rush are floated over it.
   if (key === "bubble") return "bullet";
   if (["swing", "tunnel", "screen"].includes(key)) return "touch";
-  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > (state.physics === 2 ? 1.2 + SHIFT : 1.2)) return "touch";
+  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > 1.2) return "touch";
   return "bullet";
 }
 
@@ -449,7 +454,7 @@ function applyConcept(state, conceptKey) {
     }
     state.routeMap = routeMap;
     state.calledRoutes = true;
-    state.dropKey = customDropKey(cp, form.qb);
+    state.dropKey = fitDrop(customDropKey(cp, form.qb), cp);
     state.drop = timedDrop(state.dropKey, DROPS[state.dropKey], form.qb, cp);
     const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
     if (blind && state.drop.fake) state.drop = { ...state.drop, fake: state.drop.fake + blind, setTime: state.drop.setTime + blind };
@@ -489,7 +494,7 @@ function applyConcept(state, conceptKey) {
   const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, formRef);
   state.routeMap = routeMap;
   state.calledRoutes = !!asCalled;
-  state.dropKey = dropFor(conceptKey, formRef);
+  state.dropKey = refitDrop(conceptKey, dropFor(conceptKey, formRef), c);
   state.drop = timedDrop(state.dropKey, DROPS[state.dropKey], form.qb, c);
   // Long fakes: the play-action holds longer, and so does the QB's back to the defense.
   const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
@@ -3370,6 +3375,7 @@ function snap(state) {
   state.beats = [drop.setTime];
   for (let i = 1; i <= drop.hitches; i++) state.beats.push(drop.setTime + i * drop.beat);
   state.lastBeat = state.beats[state.beats.length - 1];
+  if (state.physics === 2) planBeats(state);
   state.qbSet = false;
   state.platform = "dropping";
   state.qb.faceTarget = null;
@@ -3753,8 +3759,8 @@ function throwTo(state, cmd) {
   if (cmd.id) {
     const r = state.byId[cmd.id];
     if (!r) return false;
-    // (Free scrambling leads for the ball that will leave his hand.)
-    aim = leadPoint(state, r, state.pressure.level === "hurried" && ((state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
+    // (Free scrambling and the measured model lead for the ball that will leave his hand.)
+    aim = leadPoint(state, r, state.pressure.level === "hurried" && (state.physics === 2 || (state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
@@ -3801,7 +3807,7 @@ function throwTo(state, cmd) {
     keyboard: !!cmd.keyboard,
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
-    beatDelta: beatDelta(state, state.t),
+    beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
     readSnapshot: readSnapshot(state),
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
@@ -3865,6 +3871,7 @@ function throwAway(state) {
   state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
   launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
   if (state.physics === 2) {
+    state.throwInfo.commandT = state.t;
     state.throwInfo.windT = state.t;
     state.throwInfo.dist = hypot(aim.x - qb.x, aim.y - qb.y);
     state.hitch = null;
@@ -3880,16 +3887,19 @@ function runFor(state, r, aim, typeKey) {
   return freeThrow(state, aim, typeKey);
 }
 
+const hitNow = (state) => state.rushers.some((d) => hypot(d.x - state.qb.x, d.y - state.qb.y) < 1.25);
+
 // The arm a throw to `aim` would leave with.
 export function armFor(state, r, aim, typeKey) {
   const run = runFor(state, r, aim, typeKey);
-  return run ? runArm(state.knobs, run, state.rushers.some((d) => hypot(d.x - state.qb.x, d.y - state.qb.y) < 1.25)) : state.knobs.arm;
+  if (run) return runArm(state.knobs, run, hitNow(state), state.physics);
+  return state.physics === 2 ? setArm(state.knobs, state.platform, hitNow(state), 2) : state.knobs.arm;
 }
 
 // The same arm with this snap's feel for the throw to him (ball.js throwFeel).
 export function leadArm(state, r, aim, typeKey) {
-  const arm = state.free ? armFor(state, r, aim, typeKey) : state.knobs.arm;
-  return state.physics === 2 ? arm * throwFeel(state, r.id).arm : arm;
+  if (state.physics === 2) return armFor(state, r, aim, typeKey) * feelArm(throwFeel(state, r.id), typeKey, hypot(aim.x - state.qb.x, aim.y - state.qb.y));
+  return state.free ? armFor(state, r, aim, typeKey) : state.knobs.arm;
 }
 
 // leadPoint under free scrambling: the cost of moving is worked out again at
@@ -3898,20 +3908,23 @@ function freeLead(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
-  const settled = r.status === "settled" && !(r.route && r.route.legal);
-  const hit = state.rushers.some((d) => hypot(d.x - qb.x, d.y - qb.y) < 1.25);
+  const body = state.physics === 2;
+  const settled = !body && r.status === "settled" && !(r.route && r.route.legal);
+  const hit = hitNow(state);
   let run = runFor(state, r, r, typeKey);
-  const feel = throwFeel(state, r.id).arm;
-  for (let i = 0; i < 6; i++) {
+  const feel = throwFeel(state, r.id);
+  let T = 0;
+  for (let i = 0; i < (body ? LEAD.rounds : 6); i++) {
     const d = hypot(px - qb.x, py - qb.y);
-    const T = Math.max(0.18, d / throwSpeed(typeKey, d, runArm(state.knobs, run, hit) * feel));
+    T = Math.max(0.18, d / throwSpeed(typeKey, d, runArm(state.knobs, run, hit, state.physics) * feelArm(feel, typeKey, d)));
     const fut = predictRoute(r, T, state, { thrown: true });
     const moved = hypot(fut.x - px, fut.y - py);
     px = fut.x;
     py = fut.y;
     run = runFor(state, r, fut, typeKey);
-    if (settled || (i >= 3 && moved < 0.02)) break;
+    if (settled || (i >= (body ? 1 : 3) && moved < (body ? LEAD.done : 0.02))) break;
   }
+  if (body) ({ x: px, y: py } = meetLead(state, r, { x: px, y: py }, () => predictRoute(r, T / 2, state, { thrown: true }), T, sidelineEdge(state)));
   const reach = runReach(state.knobs, run);
   const d = hypot(px - qb.x, py - qb.y);
   if (d > reach) {
@@ -3928,10 +3941,10 @@ export function leadPoint(state, r, typeKey) {
   let px = r.x;
   let py = r.y;
   const settled = r.status === "settled" && !(r.route && r.route.legal);
-  const arm = state.knobs.arm * throwFeel(state, r.id).arm;
-  for (let i = 0; i < 4; i++) {
+  if (state.physics === 2) ({ x: px, y: py } = bodyLead(state, r, typeKey, setArm(state.knobs, state.platform, hitNow(state), 2), (T) => predictRoute(r, T, state, { thrown: true }), sidelineEdge(state)));
+  else for (let i = 0; i < 4; i++) {
     const d = hypot(px - qb.x, py - qb.y);
-    const T = d / throwSpeed(typeKey, d, arm);
+    const T = d / throwSpeed(typeKey, d, state.knobs.arm);
     // The throw itself frees a held receiver (see contactStep).
     const fut = predictRoute(r, T, state, { thrown: true });
     px = fut.x;
@@ -4202,13 +4215,14 @@ const LANE_COST = 0.3;
 // point is run to within this of it. It isn't the catch's own measure
 // (ball.js closingDistance), and it gives no extra reach for closing speed.
 const CONTEST_REACH = 0.3;
+// (On the measured model ball-read.js runs the defender out instead: what a
+// turn or an overrun costs him decides most deep throws.)
 function reachTime(d, P, react, reach = CONTEST_REACH) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
   const dist = hypot(dx, dy) || 1e-6;
   const v0 = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - reach - v0 * react);
-  if (d.attrs.body === 2) return closeTime(d, D, v0, d.attrs.speed * COVER.ballPace);
   let t = 0;
   let v = v0;
   if (v < 0) {
@@ -4225,6 +4239,14 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
 
 export function catchContest(state, r) {
   if (r.status === "blocking") return null;
+  if (state.physics === 2) {
+    // (A hurried throw is a bullet, whatever was asked for.)
+    const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
+    const P = leadPoint(state, r, kind);
+    const arc = solveArc(state.qb, P, kind, leadArm(state, r, P, kind), undefined, feelZ(throwFeel(state, r.id), kind));
+    const { late, by, room } = raceTo(state, P, arc.T, r.id, kind);
+    return { late, by, T: arc.T, C: P, lane: inLane(state, arc, P), room };
+  }
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
   const qb = state.qb;
@@ -4281,7 +4303,7 @@ export function readSnapshot(state) {
     const c = outOfBounds(r) ? null : catchContest(state, r);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
-    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? LANE_COST : 0), 0, 1.4) : 0;
+    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open, near: near ? near.id : null, contest: c ? c.by : null });
   }
   return out;
@@ -4635,6 +4657,7 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
+  if (state.hitch && !state.free && state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y) && freeDrop(state) && freeReady(state)) leaveStep(state, qb);
   if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
@@ -4675,6 +4698,7 @@ function updateQb(state, dt) {
     return;
   }
   if (state.hitchUntil && t < state.hitchUntil) {
+    leaveStep(state, qb);
     oldMoveDir(qb, 0, 1, 0.33, dt);
     state.platform = "set";
     if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
@@ -4712,6 +4736,7 @@ function updateQb(state, dt) {
     const frac = state.scramble || running ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
     // First step: from a standstill the QB pushes off at once, so input reads
     // on the next frame instead of after a quarter second of acceleration.
+    if (state.hitch) leaveStep(state, qb);
     if (speedOf(qb) < 1 && !mv.boot) {
       const l = hypot(mv.x, mv.y) || 1;
       const push = state.scramble || mv.sprint || running ? 3 : 2;
@@ -4790,7 +4815,11 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
-  if (state.physics === 2 && state.byId[cmd.id]) state.throwQueue.releaseT = Math.max(earliestRelease(state), state.t + Math.max(WINDUP, releaseLag(state, state.byId[cmd.id])));
+  if (state.physics === 2 && state.byId[cmd.id]) {
+    // On the frame it will leave, so the planned and the real release agree.
+    const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
+    state.throwQueue.releaseT = state.t + Math.ceil(wait / DT - 1e-6) * DT;
+  }
   if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
   return true;
@@ -4811,11 +4840,15 @@ function releaseQueuedThrow(state) {
     return;
   }
   if (q.releaseT !== undefined) {
-    if (state.t < q.t0 + WINDUP - 1e-6) return;
+    if (state.t < q.releaseT - 1e-6) return;
+    q.releaseT = state.t;
     q.windT = Math.max(q.t0, state.t - WINDUP);
   }
   state.throwQueue = null;
-  throwTo(state, { ...q, commandT: q.t0 });
+  // His back foot is down before his body has settled at the top.
+  const planted = state.platform === "dropping" && !state.free && !!state.clock && state.t >= state.clock.setAt;
+  if (planted) state.platform = "set";
+  if (!throwTo(state, { ...q, commandT: q.t0 }) && planted) state.platform = "dropping";
 }
 
 function updateEyes(state, dt) {
@@ -5332,7 +5365,7 @@ function releaseLag(state, r) {
   if (!state.auto || !state.qbEyes || !Number.isFinite(state.qbEyes.angle)) return 0;
   const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(r.y - state.qb.y, r.x - state.qb.x)));
   const lag = clamp((off - 0.25) / state.knobs.eyeSpeed, 0, 0.6) + DT;
-  return state.physics === 2 ? Math.max(WINDUP, lag) : lag;
+  return state.physics === 2 ? Math.max(WINDUP, lag - DT) : lag;
 }
 
 // Who blocks whom if a late throw to `id` is pressed now: { id, t, at, due, blocks }.

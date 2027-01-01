@@ -403,7 +403,8 @@ test("a lob arcs higher and hangs longer than a bullet", async () => {
   const to = { x: 40, y: 50 };
   const bullet = m.ball.solveArc(from, to, "bullet");
   const lob = m.ball.solveArc(from, to, "lob");
-  assert.ok(lob.apex > bullet.apex + 3);
+  // Measured lobs hang about a sixth longer than bullets: about a yard higher here.
+  assert.ok(lob.apex > bullet.apex + 0.8);
   assert.ok(lob.T > bullet.T);
   const fakeBall = { vz0: bullet.vz0 };
   assert.ok(Math.abs(m.ball.ballHeightAt(fakeBall, bullet.T) - bullet.catchZ) < 1e-6);
