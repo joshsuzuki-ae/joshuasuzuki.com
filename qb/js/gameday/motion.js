@@ -6,9 +6,9 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
-import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -2883,8 +2883,9 @@ function protecting(p, state) {
 // lets his rusher go he is still drifting back, and doesn't turn his back
 // on the play for it), then the man he picks up.
 function wantFace(p, state, was, replay) {
+  if (p.rush && state.physics === 2) return rushFace(p, state);
   const phase = state.phase;
-  if (phase === "presnap" || p.side !== "O") return p.rush && state.physics === 2 ? rushFace(p, state) : p.facing;
+  if (phase === "presnap" || p.side !== "O") return p.facing;
   if (p === state.qb && state.drop && state.drop.run && riding(state)) {
     // A called run: he turns to the back coming for the ball. (He has no
     // read to look at, and the simulation gives him no facing here.)
