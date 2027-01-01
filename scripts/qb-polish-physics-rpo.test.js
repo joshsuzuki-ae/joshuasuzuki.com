@@ -332,13 +332,20 @@ test("the ball changes hands only within reach", () => {
 });
 
 test("his eyes go to an early throw once the mesh is over", () => {
-  const s = snap(1, "rpo", "ucDoubles");
+  const make = () => snap(0, "rpo", "ucDoubles", { seed: 11 });
+  const s = make();
+  const same = until(make(), 0.3);
   const was = s.qbEyes.id;
   const far = s.reads.map((r) => s.byId[r.id]).sort((a, b) => Math.abs(b.x - s.byId[was].x) - Math.abs(a.x - s.byId[was].x))[0];
   until(s, 0.3);
   assert.ok(command(s, { type: "throw", id: far.id, throwType: "bullet" }));
+  command(same, { type: "throw", id: was, throwType: "bullet" });
   const due = s.throwQueue.releaseT;
-  until(s, s.drop.mesh - 0.05, () => assert.equal(s.qbEyes.id, was));
+  until(s, s.drop.mesh - 0.05, () => {
+    step(same);
+    assert.equal(s.qbEyes.id, was);
+    assert.ok(Math.abs(Math.sin(s.qb.facing - same.qb.facing)) < 0.05, "his body rides on");
+  });
   until(s, s.drop.mesh + 0.05);
   assert.equal(s.qbEyes.id, far.id);
   finish(s);
