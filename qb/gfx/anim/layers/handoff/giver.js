@@ -81,7 +81,7 @@ export function createGiver(m) {
   return { m, pose: newPose(m.sk), fk: makeFK(), tmp: newPose(m.sk), took: null, feet: createFeet(), sink: 0, knees: [0, 0], on: false, w: 0, cutOff: 1,
     B: { hip: 0, chest: 0, head: 0, nod: 0, h: 1, lx: 0, ly: 0, ox: 0, oy: 0 },
     G: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0, spin: 0, k: 1, wide: 0.22, deep: 0.08, toe: 0.15, loose: 0, drive: 0 },
-    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, left: false, run: 0, plan: null, clock: null, handed: false };
+    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, left: false, mixed: NaN, run: 0, plan: null, clock: null, handed: false };
 }
 
 // How much of him this has at `t`.
@@ -98,7 +98,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   // Handed on once, he stays handed on.
   if (cut) G.left = false;
   if (G.left) { G.w = 0; G.on = false; return; }
-  if (first) { G.cutOff = allow ? 1 : 0; G.hurry = 0; }
+  if (first) { G.cutOff = allow ? 1 : 0; G.hurry = 0; G.mixed = NaN; }
   else {
     G.cutOff = clamp(G.cutOff + (allow ? dt / 0.2 : -dt / 0.22), 0, 1);
     if (K.hurry && t > K.c1) G.hurry = Math.min(1, G.hurry + dt / 0.25);
@@ -138,7 +138,9 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   if (K.known && t > K.b0) {
     back = smooth(K.b0, Math.max(K.b1, K.b0 + 0.1), t);
     let goal;
-    if (give) {
+    // Cut short to throw, he comes round the short way.
+    if (K.quick) goal = near(seen, held);
+    else if (give) {
       // Once carried out he comes round to watch, then to where the legs
       // beneath have him.
       const settle = smooth(K.D + X.carryFor * 0.75, K.e0 + 0.15, t);
@@ -189,7 +191,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   } else hip = X.style === "cross" ? lerp(a, turnAt(X, S, K, Math.min(t, K.c0 + 0.1)) + 0.4 * G.follow, track) * HIPS : a * HIPS;
   if (K.known && t > K.b0) {
     const uh = near(underHip, G.exit);
-    const gh = Number.isFinite(X.roll) ? lerp(round(bearing(X.boot, -0.15), held, X.way, 0), uh, smooth(K.e0 - 0.35, K.e1 - 0.1, t)) : give ? lerp(G.exit, uh, smooth(K.e0 - 0.1, K.e1, t)) : X.kind === "fake" && X.boot ? lerp(open ? G.exit : G.exit * 0.85, uh, smooth(K.b0 + 0.3, K.b1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
+    const gh = K.quick ? uh : Number.isFinite(X.roll) ? lerp(round(bearing(X.boot, -0.15), held, X.way, 0), uh, smooth(K.e0 - 0.35, K.e1 - 0.1, t)) : give ? lerp(G.exit, uh, smooth(K.e0 - 0.1, K.e1, t)) : X.kind === "fake" && X.boot ? lerp(open ? G.exit : G.exit * 0.85, uh, smooth(K.b0 + 0.3, K.b1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
     // Into a carry-out the hips lead.
     const hb = give ? smooth(K.b0 - 0.06, Math.max(K.b1, K.b0 + 0.1) - 0.06, t) : smooth(K.b0, Math.max(K.b1, K.b0 + 0.1) + 0.05, t);
     hip = lerp(hip, gh, hb);
@@ -267,7 +269,8 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
       // Eyes where he goes, then round to the play.
       const watch = gap > 0.2 ? (open ? round(bearing(dx, dy), a - S.outWay * 1.2, S.outWay, 0) - a : wrap(bearing(dx, dy) - a)) : 0;
       after = a + clamp(watch, -1.1, 1.1) * 0.9 * smooth(K.D + 0.6, K.D + 1.2, t);
-    } else if (Number.isFinite(X.roll)) after = a + clamp(round(bearing(X.boot, 1.5), a, X.way, 0.8) - a, -1.1, 1.1);
+    } else if (K.quick) after = Number.isFinite(G.exit) ? a + clamp(G.exit - a, -1.1, 1.1) : a;
+    else if (Number.isFinite(X.roll)) after = a + clamp(round(bearing(X.boot, 1.5), a, X.way, 0.8) - a, -1.1, 1.1);
     else if (open && Number.isFinite(G.exit)) after = a + clamp(G.exit - a, -1.1, 1.1);
     else after = a + clamp(wrap((Number.isFinite(look) ? look : 0) - a), -1.1, 1.1);
     if (X.kind === "read") after = a;
@@ -287,7 +290,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   F.deep = lerp(0.07, open ? 0.16 : 0.26 * X.way, stance);
   // Through the ride the feet stay where they are.
   F.loose = !open && v < 1.5 ? 0.14 * smooth(K.c0 - 0.1, K.c0 + 0.05, t) * (K.known ? 1 - smooth(K.c1, K.c1 + 0.15, t) : 1) : 0;
-  F.drive = give ? back * (1 - smooth(K.D + X.carryFor * 0.75, K.e0 + 0.1, t)) : Number.isFinite(X.roll) ? back * 0.6 : 0;
+  F.drive = give ? back * (1 - smooth(K.D + X.carryFor * 0.75, K.e0 + 0.1, t)) : Number.isFinite(X.roll) && !K.quick ? back * 0.6 : 0;
   // Taken over from the pose last shown, whatever differs is carried off.
   const joined = first && !cut;
   if (joined) {
@@ -298,5 +301,5 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   buildBody(G, m, B, dt, first);
   if (first) { G.took = null; G.handed = false; if (joined) takeOver(G, m, t < 0.1 ? 0.22 : 0.3); }
   carryOff(G, m, dt);
-  mixBody(G, m, w);
+  mixBody(G, m, w, X.kind === "fake" && !!X.laid && K.rel < Infinity);
 }

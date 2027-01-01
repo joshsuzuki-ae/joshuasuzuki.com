@@ -9,6 +9,7 @@ import { midOf, chestYaw, sizeOf, layClav, fitOf, handOn, layArm, layHead, poleO
 import { bendTrunk, tuck } from "../carry/pose.js";
 import { crouch } from "./body.js";
 import { reachAt, pullAt } from "./plan.js";
+import { calmHands } from "../passer/hands.js";
 import { meetOf } from "./space.js";
 
 const DOWN = [0, -1, 0];
@@ -20,8 +21,8 @@ function keepMem(M, f, dt) {
   M.face = f.face; M.dt = dt;
 }
 const W = { x: 0, y: 0 };
-export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, spot: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, free: 1, stood: false, spare: null });
-export function resetHands(H) { H.q = mem(); H.b = mem(); H.on = H.bon = false; H.rel = null; H.spot = null; H.gone = null; H.aim = null; H.ready = 0; H.ron = false; }
+export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, spot: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, free: 1, stood: false, spare: null, left: 0 });
+export function resetHands(H) { H.q = mem(); H.b = mem(); H.on = H.bon = false; H.rel = null; H.spot = null; H.gone = null; H.aim = null; H.ready = 0; H.ron = false; H.left = 0; }
 
 // Keeps a ball at `c` (from between the shoulders, in the chest's frame)
 // out of his trunk. Unlike a hard edge at his side, the push fades out
@@ -115,6 +116,17 @@ export function backShare(X, K, t) {
     return inn * (1 - smooth(K.c1 + hold, K.c1 + hold + 0.3, t));
   }
   return inn;
+}
+
+// Eases his hands as calmHands does. A ball still `left` in the left hand
+// goes with that hand, though it hangs from the right.
+export function calmHold(C, m, on, dt, left) {
+  const { sk, pose, fk } = m, L = sk.sides[0].hand;
+  if (!(left > 0) || !(m.grip.on > 0)) { calmHands(C, m, on, dt); return; }
+  const was = P(fk, L), c = P(fk, 27), r = Q(fk, 27);
+  calmHands(C, m, on, dt);
+  setSocket(sk, pose, fk, mix(P(fk, 27), add(c, sub(P(fk, L), was)), left), r, 1);
+  fkOf(sk, pose, fk);
 }
 
 // q, b: the two posed men. w: how much of the quarterback's arms is ours.
@@ -311,6 +323,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   const bq = socketQ(nose, mul(lace, -1));
 
   // ---- The quarterback's hands.
+  H.left = 0;
   if (w > 1e-3) {
     // After a give the hands go with the ball a moment and come home empty.
     let hc = c, empty = 0, loose = 0;
@@ -369,7 +382,23 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       h.q = steady(H.q, i, h.q);
       hands[i] = h;
     }
-    for (let i = 0; i < 2; i++) {
+    // Out of a one-handed fake in the left hand, the right comes to the
+    // ball and takes it there.
+    const pass = had && X.kind === "fake" && X.laid && S.one && gi === 0 && keep && K.rel < Infinity && !K.flip;
+    let passed = null;
+    if (pass) {
+      const S0 = sk.sides[0], S1 = sk.sides[1], r0 = P(fk, S1.hand), off = sub(had.c, r0);
+      const palm = () => mad(P(fk, S1.hand), qv(Q(fk, S1.hand), S1.fwd), S1.palmLen), most = Math.max(0.75 * fit, len(sub(had.c, palm())));
+      if (ext > 0.01) layClav(sk, q.pose, fk, 0, 0.1 * ext * w, 0);
+      layArm(sk, q.pose, fk, 0, hands[0].wrist, hands[0].q, hands[0].pole, -0.04, w, null, H.q);
+      const inLeft = add(c, sub(P(fk, S0.hand), hands[0].wrist)), stays = smooth(0.3, 0.9, w);
+      const fetch = smooth(0.15, 0.6, w) * (1 - smooth(0.65, 1, w));
+      const aim1 = mix(mix(r0, hands[1].wrist, w), sub(mix(had.c, inLeft, stays), off), fetch);
+      // layArm mixes from where the wrist is by `w`.
+      layArm(sk, q.pose, fk, 1, mix(r0, aim1, 1 / w), hands[1].q, hands[1].pole, -0.04, w, null, H.q);
+      H.left = stays;
+      passed = mix(within2(palm(), mix(add(P(fk, S1.hand), off), inLeft, w), most), inLeft, stays);
+    } else for (let i = 0; i < 2; i++) {
       const reachOut = S.one && i !== gi ? 0 : ext * (1 - empty);
       if (reachOut > 0.01) layClav(sk, q.pose, fk, i, (S.one ? 0.1 : 0.35) * reachOut * w, 0);
       layArm(sk, q.pose, fk, i, hands[i].wrist, hands[i].q, hands[i].pole, -0.04 + 0.3 * loose, w, null, H.q);
@@ -384,7 +413,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
         // Never adrift between the two.
         const S2 = sk.sides[1], palm = mad(P(fk, S2.hand), qv(Q(fk, S2.hand), S2.fwd), S2.palmLen);
         const held = within2(palm, at, Math.max(0.75 * fit, len(sub(was.c, palm))));
-        at = mix(held, at, smooth(0.6, 1, w));
+        at = passed || mix(held, at, smooth(0.6, 1, w));
       }
       setSocket(sk, q.pose, fk, at, r, 1);
       c = at;

@@ -173,3 +173,18 @@ test("a planned zone read keeps its plan through an early keep, with no carry-ou
   assert.equal(M.plan.hasExchange(none), false);
   assert.equal(M.plan.planFor(none, frame(none)), null);
 });
+
+test("a throw called for during a laid fake brings the ball straight up, still in hand", () => {
+  for (const [c, at] of [["burnerPost", -0.2], ["paBoot", -0.5], ["paBoot", 0.1]]) {
+    const s = snap(c, "aceTwins"), what = `${c} ${at}`;
+    assert.ok(M.avoid.laidFake(s), `${what}: the fake is laid out`);
+    let begun = false;
+    const o = show(s, { past: 0.6, act: [(X) => X.T + at, () => { s.auto = true; return { type: "throw", id: s.receivers.find((r) => r.id !== s.playAction.rb).id, throwType: "bullet" }; }], // queued, as in a game
+      each({ q }) { if (s.throwQueue && q.exch && q.exch.w < 1) begun = true; } });
+    assert.ok(s.throwInfo, `${what}: thrown`);
+    assert.ok(begun, `${what}: hands him over before the release`);
+    assert.ok(o.gap < 0.25, `${what}: palm to ball ${o.gap}`);
+    assert.ok(o.jump < 0.3, `${what}: ball jumped ${o.jump}`);
+    assert.ok(!o.q.exch.on);
+  }
+});

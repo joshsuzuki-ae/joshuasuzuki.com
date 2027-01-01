@@ -11,7 +11,7 @@ import { createCalm, calmHands } from "./passer/hands.js";
 import { DOWNFIELD, bearing, hasExchange, planFor, createClock, timeIt, near, plannedOption, runsThrough } from "./handoff/plan.js";
 import { createSpace, spaceAt } from "./handoff/space.js";
 import { createGiver, shapeOf, shareAt, stepGiver } from "./handoff/giver.js";
-import { createHands, resetHands, backShare, readyShare, layHands } from "./handoff/hands.js";
+import { createHands, resetHands, backShare, readyShare, layHands, calmHold } from "./handoff/hands.js";
 import { handFeet } from "./handoff/body.js";
 import { laidFake } from "../avoid.js";
 
@@ -190,7 +190,7 @@ export default function create() {
       if (foe) look = bearing(foe.x - m.frame.x, foe.y - m.frame.y);
       const aim = D && D.on && Number.isFinite(D.chest) ? wrap(D.chest - DOWNFIELD) : NaN;
       // Beneath a body wholly this one's, the passer has no pose of his own to carry off.
-      if (X.option && C && C.took && giver.on && giver.w >= 1 && !m.cut && K.known === "keep" && K.rel < Infinity && !K.flip) C.took = null;
+      if ((X.option || (X.kind === "fake" && X.laid)) && C && C.took && giver.on && giver.w >= 1 && !m.cut && K.known === "keep" && K.rel < Infinity && !K.flip) C.took = null;
       stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow, aim);
       w = giver.on ? giver.w : 0;
       // While hidden, the stepper beneath keeps its feet under these.
@@ -239,14 +239,14 @@ export default function create() {
     },
   };
 
-  // Out of an option into a throw, his hands are eased across the handover
+  // Out of an option or a fake into a throw, his hands are eased across the handover
   // and a moment past it.
   function easeOut(q, wq, dt) {
-    if (X.kind === "fake" || X.kind === "run" || X.kind === "read" || K.flip) return;
+    if (X.kind === "run" || X.kind === "read" || (X.kind === "fake" && !X.laid) || K.flip) return;
     if (q.cut || fresh) { calm.seen = calm.live = 0; easing = 0; }
     const throws = K.known === "keep" && (K.rel < Infinity || K.hurry > 0 || (giver && giver.hurry > 0));
     const free = !q.intent.down && !(q.owned > 0.05) && !(q.leaving > 0) && !q.intent.eyes;
-    if (throws && free && wq > 1e-3 && wq < 1 && calm.seen) { calmHands(calm, q, true, dt); easing = 0.3; }
+    if (throws && free && wq > 1e-3 && wq < 1 && calm.seen) { calmHold(calm, q, true, dt, H.left); easing = 0.3; }
     else if (throws && free && wq <= 1e-3 && easing > 0) {
       easing -= dt;
       calmHands(calm, q, easing > 0.2, dt);
