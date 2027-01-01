@@ -664,7 +664,7 @@ export default function create() {
     const G = P.G;
     if (G.strides) {
       // The stride underneath is brought into step with his own.
-      if (!P.leaving && G.steps > 0 && t - G.delay > 0.12) P.synced = keepStep(m, phaseOf(G));
+      if (!P.leaving && G.steps > 0 && t - G.delay > 0.15) P.synced = keepStep(m, phaseOf(G), t > dueOf(P) - 0.12);
       return;
     }
     if (P.swapped || P.leaving || G.M.arms !== "pump") return;

@@ -102,7 +102,7 @@ function timeAt(lib, c, ph, near, lo, hi) {
 // phase `ph` (0 left touchdown, 0.5 right). A start clip is moved along,
 // or swapped for its mirror image, to where its feet agree. Returns true
 // once they do.
-export function keepStep(m, ph) {
+export function keepStep(m, ph, late = true) {
   const a = m.anim, lib = m.lib, st = under(a);
   if (!st || !lib || ph < 0) return false;
   if (st.mode === "loco") {
@@ -113,7 +113,7 @@ export function keepStep(m, ph) {
   const c = st.c;
   if (Math.abs(phOff(ph, phaseAt(lib, c, st.t))) < 0.05) return true;
   // Not back into the wind-up, and with some of the clip still to run.
-  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, st.t - 0.3), hi = Math.min(st.end - 0.15, st.t + 0.3);
+  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, st.t - 0.35), hi = Math.min(st.end - 0.15, st.t + 0.35);
   let pick = c, at = hi > lo ? timeAt(lib, c, ph, st.t, lo, hi) : -1;
   const o = mirrorOf(lib, c);
   if (o && hi > lo) {
@@ -122,7 +122,7 @@ export function keepStep(m, ph) {
   }
   if (at < 0) {
     // No such moment: let the cycles take over underneath.
-    if (st.age > 0.1) st.end = st.t;
+    if (late && st.age > 0.1) st.end = st.t;
     return false;
   }
   st.c = pick; st.t = at; st.end = Math.min(st.end, pick.dur - 0.02);
