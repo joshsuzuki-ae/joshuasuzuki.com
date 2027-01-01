@@ -30,8 +30,9 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // forearm from the wrist along `hang` and moves the shoulders to suit.
 // `out` (0..1) lets it leave by the side edge instead. `show`: radians the
 // drawn ball is rolled inside the hands. `wait`: how far the free hands
-// cup for a snap. None is carried by mixLayout or copyLayout.
-export const newLayout = () => ({ show: 0, wait: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
+// cup for a snap. `close`: how far the off hand's fingers close on the
+// ball it is coming back to. None is carried by mixLayout or copyLayout.
+export const newLayout = () => ({ show: 0, wait: 0, close: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
 const HN = ["on", "slide", "gap", "curl", "pull", "bend", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
 const HELD = new Set(["slide", "gap", "reach", "side"]);

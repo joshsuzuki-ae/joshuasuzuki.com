@@ -119,7 +119,7 @@ export function carry(K, S, o) {
   if (D) o.twist -= 0.1 * dropping * D.open;
 
   // Catching the snap.
-  o.show = 0; o.wait = 0;
+  o.show = 0; o.wait = 0; o.close = 0;
   if (S.under) {
     // Up from under the center already in the grip, drawn in and settled
     // into the carry before his body comes back into view.
@@ -280,7 +280,10 @@ export function carry(K, S, o) {
 // The measured takeback, one unbroken arc. Both hands carry the ball
 // toward the throwing shoulder and part; it goes out and back first,
 // then climbs to full cock and on into the swing without stopping.
-const outOf = (w) => w * (1.65 - 0.65 * w);
+// It picks up speed over the first moment.
+const easeIn = (w, r) => (w < r ? (w * w) / (2 * r) : w - r / 2) / (1 - r / 2);
+const outOf = (w, r) => { const u = easeIn(w, r); return u * (1.65 - 0.65 * u); };
+let ramp = 0.12;
 const upOf = (w) => w * (0.45 + 0.55 * w);
 const turnOf = (w) => w * w * (3 - 2 * w) * 0.3 + w * 0.7;
 function drawn(K, T, a, w, o) {
@@ -288,8 +291,8 @@ function drawn(K, T, a, w, o) {
   // Carried a touch low and back toward the shoulder midway.
   const dip = Math.sin(Math.PI * w);
   const c = mix(a.c, Bk.c, upOf(w));
-  c[0] = lerp(a.c[0], Bk.c[0], outOf(w));
-  c[2] -= 0.05 * K.L * dip;
+  c[0] = lerp(a.c[0], Bk.c[0], outOf(w, ramp));
+  c[2] += 0.03 * K.L * dip;
   set(o.c, mad(c, K.up, -T.dip * K.L * dip));
   return o;
 }
@@ -332,6 +335,8 @@ function takeBack(K, S, o, open) {
   cockOf(K, T, Bk);
   const w = S.cock, part = PART - 0.08 * open, far = 1 - 0.5 * (S.hurry || 0), down = S.tuck < 0.001 ? S.down || 0 : 0;
   copyLayout(D0, o);
+  // Out of a mesh the ball has further to come and starts more gently.
+  ramp = 0.12 + 0.3 * Math.max(S.ride || 0, S.offer || 0);
   drawn(K, T, D0, w, o);
   const H = o.hands[0];
   if (S.tuck >= 0.001) {
@@ -347,7 +352,7 @@ function takeBack(K, S, o, open) {
   else H.on = 1;
   if (down > part) {
     // Let down, the off hand goes straight back to where it holds the ball.
-    const u = clamp(1 - w / down, 0, 1), go = u * 0.6 + 0.4 * u * u * (3 - 2 * u);
+    const u = clamp(1 - w / down, 0, 1), go = u * 0.75 + 0.25 * u * u * (3 - 2 * u);
     drawn(K, T, D0, down, C);
     offOf(K, T, D0, down, part, C, far);
     handOf(K.f, C, 0, K.size, G);
@@ -358,7 +363,8 @@ function takeBack(K, S, o, open) {
     gripOf(K.f, D0.hands[0], D0.c, D0.nose, K.size, G1, 0);
     set(H.at, mix(H.at, G1.wrist, go));
     set(H.fwd, norm(mix(H.fwd, G1.fwd, go), G1.fwd)); set(H.palm, norm(mix(H.palm, G1.palm, go), G1.palm));
-    H.on = smooth(0.35, 1, u);
+    // The wrist is steered all the way home; only the fingers close early.
+    H.on = 0; o.close = smooth(0.6, 1, u);
   }
 }
 

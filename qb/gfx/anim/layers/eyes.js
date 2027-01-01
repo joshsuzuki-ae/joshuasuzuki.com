@@ -421,7 +421,7 @@ export default function create() {
     frameFor(K, V, f, size0);
 
     let on = false;
-    lay.low = 0; lay.out = 0; lay.show = 0; lay.wait = 0;
+    lay.low = 0; lay.out = 0; lay.show = 0; lay.wait = 0; lay.close = 0;
     if (!gone) {
       swung = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
@@ -490,6 +490,7 @@ export default function create() {
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
     for (let i = 0; i < 2; i++) { own.on[i] = lay.hands[i].on; own.fit[i] = lay.hands[i].fit; }
+    own.on[0] = Math.max(own.on[0], lay.close);
     own.show = lay.show; own.wait = lay.wait;
     return on;
   }

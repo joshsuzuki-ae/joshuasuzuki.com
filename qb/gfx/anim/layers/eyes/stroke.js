@@ -67,7 +67,7 @@ function build(lob, depth, run, hit) {
   rel[0] += 0.16 * slot; rel[1] += 0.04 * depth - 0.24 * slot;
   const nose = n(mix(B.let.nose, L.let.nose, high));
   // Full cock is the top of one unbroken arc out and up.
-  const cock = [1.1 + 0.08 * depth + 0.06 * slot, -0.3 + 0.1 * high - 0.03 * depth - 0.16 * slot, 0.95 - 0.03 * depth];
+  const cock = [1.1 + 0.08 * depth + 0.06 * slot, -0.3 + 0.1 * high - 0.03 * depth - 0.16 * slot, 0.99 - 0.03 * depth];
   const over = [cock[0] + 0.02 + 0.12 * slot, rel[1] - 0.12 - 0.1 * slot, 0.92];
   const draw = [-0.4 - 0.25 * clamp((depth - 0.55) / 0.35, 0, 1) * (hit ? 0 : 1), -1.16, 0.86];
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);

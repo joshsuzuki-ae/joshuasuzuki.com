@@ -144,7 +144,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
       fake, mesh: meshed(s.drop || {}) || (!!meshOf(s) && !!fake && !fake.fake), el: -1, plain, grown, size: plain * grown,
       face: 0, tilt: 0, tv: 0, seen: false, seat: null, steadyAt: 0,
-      back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
+      back: -1, u: 0, g: 0, guard: 1, coming: true, pace: 1, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
     };
   }
 
@@ -341,7 +341,10 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         // An early throw or scramble waits up here for the real hands to rise.
         const wait = T.coming && !T.mesh, span = TAKE.hurry + 0.1 * smooth(0.6, 1.8, Math.abs(A[0] - G[0]));
         T.g = Math.min(1, T.g + dt / span);
-        T.u = Math.min(1, T.u + (dt / span) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
+        // Once they are up the hand-over gathers pace again gently.
+        const slow = wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1;
+        T.pace = wait || T.mesh ? slow : Math.min(slow, T.pace + dt / 0.1);
+        T.u = Math.min(1, T.u + (dt / span) * T.pace);
         if (!wait) T.guard = Math.max(0, T.guard - dt / 0.12);
       } else if (ready) {
         // Hands settle into the new grip once it is near enough to read.
