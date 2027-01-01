@@ -280,3 +280,57 @@ test("pursuers gather, keep their gaits current and bring him down", () => {
   assert.ok(down >= 4, `${down} tackled`);
   assert.ok(gathered > 0, "someone gathered");
 });
+
+test("a tackler meeting him head on breaks down and closes at a speed he can tackle at", () => {
+  const meet = () => {
+    const s = alone();
+    go(s, 0, 1, 6, undefined, (q) => q.qbRunner);
+    go(s, 0, 1, 0.8);
+    const d = s.defense[s.defense.length - 1];
+    Object.assign(d, { down: 0, x: s.qb.x + 0.3, y: s.qb.y + 16, vx: 0, vy: -7, blockedUntil: 0 });
+    let least = 1;
+    wait(s, 3, (q) => {
+      if (!q.tackle) least = Math.min(least, q.free.def.brace);
+      return !!q.tackle;
+    });
+    assert.ok(s.tackle && s.tackle.by === d.id, "he is tackled");
+    const close = s.tackle.close;
+    wait(s, 3);
+    return { close, least, past: d.y < s.qb.y - 0.3 };
+  };
+  tuned({ runMiss: 0, runMissSide: 0, missBig: 0, bust: 0 }, () => {
+    const now = meet();
+    within(now.close, 2, 10, "closing speed");
+    assert.ok(now.least < 1, "the runner gathers too");
+    assert.ok(!now.past, "the tackler stays on his side");
+    const wild = tuned({ bControlAt: -5, bBrace: 1 }, meet);
+    assert.ok(wild.close > now.close + 2, `${wild.close} without gathering, ${now.close} with`);
+  });
+});
+
+test("a step up early in the drop isn't taken for a climb into the line", () => {
+  for (const seed of [1, 2, 3, 4]) {
+    const s = wait(snap({ seed, formation: "ucDoubles" }), 3, freeReady);
+    let most = 0;
+    const watch = (q) => {
+      if (q.free && q.free.broke === null) most = Math.max(most, q.pocket.up);
+      return q.t >= q.drop.setTime;
+    };
+    go(s, 0, 1, 0.6, 0, watch);
+    go(s, 0, 0, 4, undefined, watch);
+    assert.ok(s.free, "he steered");
+    assert.equal(most, 0, `seed ${seed}`);
+  }
+});
+
+test("a steered play runs the same without p.kin, as answer keys run it", () => {
+  const play = (bare) => {
+    const s = snap({ seed: 7 });
+    if (bare) for (const p of [...s.offense, ...s.defense]) if (p.kin) p.kin = null;
+    wait(s, s.drop.setTime + 0.2);
+    go(s, 1, 0.2, 1.2);
+    go(s, 0.4, 1, 6);
+    return JSON.stringify([s.result, s.defense.map((d) => [d.x, d.y, d.cover && d.cover.openT, d.cover && d.cover.gaits])]);
+  };
+  assert.equal(play(true), play(false));
+});

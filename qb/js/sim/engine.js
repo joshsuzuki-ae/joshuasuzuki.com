@@ -35,7 +35,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { freeSlips, freeMissFrom, freeMissed, freeStruggle } from "./free-scramble-defense.js";
+import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepFrom, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
@@ -4369,6 +4369,7 @@ export function step(state, dt = DT) {
       d._faced = faced;
     }
     if (state.blocks) trackBlocks(state);
+    if (state.free) freeClimb(state);
     if (state.phase === "live") {
       if (state.qbRunner) escortBlocks(state, state.qb);
       state.pressure = pressureRead(state);

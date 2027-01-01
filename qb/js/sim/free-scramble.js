@@ -35,7 +35,7 @@
 //   body, trail, face   this file's own bookkeeping
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
-import { OL_SPACING, END_LINE_OWN } from "./field.js";
+import { LINE_SPLIT, END_LINE_OWN } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
@@ -109,7 +109,7 @@ export const FREE = {
   runFrom: 4.6, // yd/s from which he is running
   runTo: 4.0, // and under which he is stepping again
   // Off schedule.
-  box: 2 * OL_SPACING + 0.9 + 1.2, // yards either side of the ball
+  box: 2 * LINE_SPLIT + 0.9 + 1.2, // yards either side of the ball
   deep: 4, // yards behind his drop
   bootWide: 14, // a boot's own ground: yards out its side
   bootDeep: 4, // and behind its depth
@@ -1024,6 +1024,10 @@ export function freeMove(state, mv, dt) {
   giveShed(state, dt);
 }
 
+// The share of his pace a runner keeps before a tackler in his path
+// (free-scramble-defense.js).
+const braced = (f) => (f.def && f.def.brace) || 1;
+
 function stride(state, f, dt) {
   const k = f.body;
   const qb = state.qb;
@@ -1039,7 +1043,7 @@ function stride(state, f, dt) {
   f.effort = e >= f.effort ? e : Math.max(e, f.effort - FREE.drain * dt);
   // A pocket step is the same pace every way, and so is a runner.
   f.top = runner ? legs * FREE.run : legs * lerp(FREE.step, FREE.pace, e) * lerp(1, wayShare(k.uy), e);
-  const want = f.top * brush(state, k, e, dt);
+  const want = f.top * Math.min(brush(state, k, e, dt), braced(f));
   // A shallow angle or a light push slides along behind the line.
   const guard = !runner && k.uy > 0 && (k.uy < FREE.guardCos - 1e-6 || k.pace <= FREE.guardPace);
   if (guard) {
@@ -1131,7 +1135,7 @@ function assist(state, mv, dt) {
     f.effort = Math.max(0, f.effort - FREE.drain * dt);
     f.top = legs * (mv.hitch ? 0.33 : FREE.climb);
   }
-  drive(qb, k, ux, uy, f.top, legs, dt);
+  drive(qb, k, ux, uy, f.top * braced(f), legs, dt);
   holdLine(state, dt);
 }
 
