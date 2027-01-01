@@ -10,11 +10,12 @@ import { q4, v3, qypr, qframe, qmul, qaxis, qrot, qfromto, qmix, setG, getG, fk1
 import { sizeOf, leanOf, yawOf } from "./body.js";
 
 // ---- keys
-// Body: y hip height, z hips forward, pitch of the trunk, curl of the
-// spine, roll onto the carrier's side, twist toward it, nod of the head.
+// Body: y hip height, z hips forward, x hips toward the carrier's side,
+// pitch of the trunk, tilt toward that side, curl of the spine, roll onto
+// that side, twist toward it, nod of the head, turn of the whole body.
 // Lengths in leg lengths; feet from the root, x outward; hands from the
 // shoulder in arm lengths, x outward; `down` plants the hand on the turf.
-const BODY = ["y", "z", "pitch", "curl", "roll", "twist", "nod"];
+const BODY = ["y", "z", "pitch", "curl", "roll", "twist", "nod", "x", "tilt", "turn"];
 const FOOT = ["x", "y", "z", "kx", "ky", "kz", "toe"];
 const HAND = ["x", "y", "z", "down", "ex", "ey", "ez", "grip"];
 const NBODY = BODY.length, NF = FOOT.length, NH = HAND.length, NCH = NBODY + 2 * NF + 2 * NH;
@@ -61,7 +62,7 @@ const KNEE = key({ y: 0.56, z: 0.0, pitch: 1.05, curl: 0.2, roll: 0.05, twist: 0
 const CROUCH = key({ y: 0.68, z: 0.0, pitch: 0.85, curl: 0.2, roll: 0, twist: 0.05, nod: -0.5 },
   foot(0.24, 0.0, 0.22, 0, 0.3, 0.2, 1), foot(0.22, 0.05, -0.3, 0.6, 0.2, -0.2, 1),
   hand(0.2, -0.75, -0.2, 0, 0.6), hand(0.1, -0.6, 0.5, 0, 0.6));
-const UP = key({ y: 0.9, z: 0.0, pitch: 0.5, curl: 0.1, roll: 0, twist: 0, nod: -0.3 },
+const UP = key({ y: 0.86, z: 0.0, pitch: 0.55, curl: 0.1, roll: 0, twist: 0, nod: -0.3 },
   foot(0.2, 0.0, 0.15, 0), foot(0.2, 0.05, -0.25, 0.4),
   hand(0.15, -0.7, -0.25, 0, 0.6), hand(0.05, -0.5, 0.45, 0, 0.6));
 // A sprawl: caught on hands and knees without going flat.
@@ -69,10 +70,53 @@ const CATCH = key({ y: 0.5, z: 0.08, pitch: 1.3, curl: 0.1, roll: 0.2, twist: 0.
   foot(0.26, 0.02, -0.4, 1.1, 0.4, -0.7, 0.6), foot(0.2, 0.04, -0.6, 1.2, 0.2, -0.8, 0.5),
   hand(0.25, -0.9, 0.4, 1, 0.05, 0.6, 0.1, -0.8), hand(0.2, -0.9, 0.35, 1, 0.05, 0.6, 0.1, -0.8));
 
+// A quicker dive that lands on hands and knees and carries on down.
+const SKID = key({ y: 0.36, z: 0.12, pitch: 1.42, curl: 0, roll: 0.3, twist: 0.1, nod: -0.6 },
+  foot(0.32, 0.0, -0.5, 1.2, 0.8, -0.5, 0.6), foot(0.2, 0.04, -0.72, 1.3, 0.3, -0.9, 0.4),
+  hand(0.35, -0.8, 0.5, 1, 0.05, 0.8, 0.2, -0.5), hand(0.25, -0.8, 0.45, 1, 0.05, 0.7, 0.2, -0.6));
+
+// ---- staying on his feet
+// Thrown at where the carrier was.
+const STAB = key({ y: 0.8, z: 0.08, x: 0.06, pitch: 0.82, tilt: 0.15, curl: 0.1, twist: 0.2, nod: -0.45 },
+  foot(0.36, 0.08, 0.25, 0.1, 0.5, 0.2, 1), foot(0.3, 0.05, -0.45, 0.6, 0.3, -0.1, 1),
+  hand(0.4, -0.2, 0.85, 0, 0.2), hand(-0.1, -0.25, 0.85, 0, 0.2));
+// Caught in a deep split: weight over the near knee, the far leg
+// stretched out behind, one hand brushing the turf.
+const SPLIT = key({ y: 0.56, z: 0.14, x: 0.24, pitch: 0.92, tilt: 0.32, curl: 0.12, twist: 0.3, nod: -0.55 },
+  foot(0.58, 0.0, 0.38, 0, 0.8, 0.4, 0.8), foot(0.55, 0.1, -0.5, 0.9, 0.4, -0.6, 0.8),
+  hand(0.3, -0.9, 0.5, 1, 0.05, 0.7, 0, -0.7), hand(0.75, -0.2, -0.3, 0, 0.3, 0.6, 0.2, -0.6));
+// A second catching step, the near arm dragged round after him.
+const STAGGER = key({ y: 0.68, z: 0.1, x: 0.12, pitch: 0.85, tilt: 0.05, curl: 0.18, twist: 0.55, turn: 0.3, nod: -0.5 },
+  foot(0.35, 0.04, -0.25, 0.5, 0.5, 0, 1), foot(0.3, 0.0, 0.4, 0, 0.4, 0.3, 1),
+  hand(0.85, -0.25, -0.2, 0, 0.8, 0.5, -0.3, -0.8), hand(0.5, -0.7, 0.45, 0, 0.3));
+// Gathering himself to turn back.
+const GATHER = key({ y: 0.82, z: 0.03, x: 0.04, pitch: 0.6, tilt: 0.05, curl: 0.15, twist: 0.4, turn: 0.45, nod: -0.35 },
+  foot(0.3, 0.0, 0.15, 0, 0.4, 0.2, 1), foot(0.28, 0.04, -0.22, 0.4, 0.3, 0, 1),
+  hand(0.35, -0.65, 0.1, 0, 0.6), hand(0.15, -0.55, 0.45, 0, 0.6));
+const BACK = key({ y: 0.92, z: 0.0, pitch: 0.45, curl: 0.1, twist: 0.2, turn: 0.5, nod: -0.25 },
+  foot(0.2, 0.0, 0.08), foot(0.2, 0.02, -0.1, 0.2),
+  hand(0.15, -0.7, -0.15, 0, 0.6), hand(0.08, -0.55, 0.4, 0, 0.6));
+
+// Shoved off by a stiff arm: head and chest knocked back and away.
+const SHOVED = key({ y: 0.86, z: -0.12, x: -0.12, pitch: -0.12, tilt: -0.36, curl: -0.15, twist: -0.5, turn: -0.2, nod: -0.4 },
+  foot(0.3, 0.12, 0.28, -0.1, 0.3, 0.4, 1), foot(0.42, 0.0, -0.2, 0, 0.5, 0.2, 1),
+  hand(0.4, -0.25, 0.75, 0, 0.7), hand(0.7, -0.2, -0.25, 0, 0.2, 0.6, -0.5, -0.6));
+const REEL = key({ y: 0.74, z: -0.14, x: -0.22, pitch: 0.05, tilt: -0.34, curl: 0.05, twist: -0.4, turn: -0.3, nod: -0.15 },
+  foot(0.22, 0.04, 0.28, 0, 0.3, 0.3, 1), foot(0.62, 0.0, -0.2, 0, 0.7, 0.3, 0.8),
+  hand(0.65, -0.35, 0.5, 0, 0.7), hand(0.55, -0.85, 0.05, 0, 0.2));
+const RIGHT = key({ y: 0.82, z: -0.04, x: -0.08, pitch: 0.5, tilt: -0.08, curl: 0.15, twist: 0.3, turn: 0.2, nod: -0.3 },
+  foot(0.3, 0.0, 0.1, 0, 0.4, 0.2, 1), foot(0.38, 0.02, -0.18, 0.3, 0.4, 0.1, 1),
+  hand(0.4, -0.6, 0.2, 0, 0.6), hand(0.25, -0.6, 0.35, 0, 0.6));
+
+// `up`: played on his feet, start to end in one run.
 const SEQ = {
-  dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.62, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9 },
-  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.4, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.34, tRise: 0.6 },
+  dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.62, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9, least: 1.25 },
+  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, SKID]], lie: FOURS, rise: [[0, FOURS], [0.4, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.36, tRise: 0.62, least: 1.1 },
+  trip: { fall: [[0, LAUNCH], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.4, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.3, tRise: 0.58, least: 1.0 },
+  lunge: { up: [[0, STAB], [0.1, STAB], [0.34, SPLIT], [0.44, SPLIT], [0.66, STAGGER], [0.85, GATHER], [1, BACK]] },
+  shove: { up: [[0, STAB], [0.3, SHOVED], [0.55, REEL], [0.8, RIGHT], [1, BACK]] },
 };
+const OVER = 0.35; // most seconds a climb off the turf may run past the time given
 
 function along(o, L, u) {
   let i = 0;
@@ -81,75 +125,95 @@ function along(o, L, u) {
   // Mostly even, so the motion carries through the keys.
   const e = 0.5 * t + 0.5 * t * t * (3 - 2 * t);
   for (let k = 0; k < NCH; k++) o[k] = a[1][k] + (b[1][k] - a[1][k]) * e;
+  // A foot that travels between two plants is lifted over.
+  for (let f = 0; f < 2; f++) {
+    const j = F0 + f * NF;
+    if (a[1][j + 1] > 0.1 || b[1][j + 1] > 0.1 || a[1][j + 6] > 0.9) continue;
+    const d = Math.hypot(b[1][j] - a[1][j], b[1][j + 2] - a[1][j + 2]);
+    o[j + 1] += Math.sin(Math.PI * t) * Math.min(0.14, d * 0.4);
+  }
   return o;
 }
 
 // ---- choosing
 const GROUND = /dive|fall|ground|launch|layout|flat|turf|down/i;
-const KNEES = /sprawl|knee|trip|slip|crawl|cut|low|roll/i;
-const FEET = /arm|lunge|stumble|whiff|grab|swipe|juke|stiff|miss|overrun|spin|broken|shrug|stagger|reach/i;
+const KNEES = /sprawl|knee|trip|slip|crawl|low|roll/i;
+const FEET = /arm|lunge|stumble|whiff|grab|swipe|overrun|broken|shrug|stagger|reach/i;
+// Chance that the carrier's move puts him on the turf.
+const ODDS = { juke: 0.7, cut: 0.5, spin: 0.3, truck: 0.8, stiff: 0 };
 
-// How a miss of `kind` lasting `len` seconds at speed `v` is played.
-export function styleOf(kind, len, v, seed = 1) {
-  const k = typeof kind === "string" ? kind : "";
-  const d = dice(seed, 3);
-  if (len < 0.75) return "stumble";
-  if (GROUND.test(k)) return len >= 1.25 ? "dive" : "sprawl";
-  if (KNEES.test(k)) return "sprawl";
-  if (FEET.test(k)) return len >= 1.6 && d < 0.5 ? "sprawl" : "stumble";
-  if (len >= 1.4) return v > 3 || d < 0.5 ? "dive" : "sprawl";
-  return len >= 1.0 || d < 0.5 ? "sprawl" : "stumble";
+// How a miss of `kind` lasting `len` seconds is played. `kind` names the
+// carrier's move or the miss itself. Chosen without his speed, so that a
+// scrub into the middle finds the same.
+export function styleOf(kind, len, seed = 1) {
+  const k = typeof kind === "string" ? kind.toLowerCase() : "";
+  const d = dice(seed, 3), e = dice(seed, 4);
+  if (/stiff|shove|push/.test(k)) return len >= 1.6 && d < 0.4 ? "trip" : "shove";
+  if (len < 0.7) return "lunge";
+  const odds = GROUND.test(k) || KNEES.test(k) ? 1 : FEET.test(k) ? (len >= 1.6 ? 0.5 : 0) : ODDS[k] ?? 0.55;
+  if (d >= (len >= 1.6 ? Math.max(odds, 0.6) : odds)) return "lunge";
+  if (KNEES.test(k)) return "trip";
+  if (len >= 1.5) return "dive";
+  return GROUND.test(k) || e < 0.6 ? "sprawl" : "trip";
 }
 
 export function createMiss(sk) {
-  return { on: false, style: "", t: 0, len: 0, t0: 0, rec: null, dir: 0, side: 1, w: 0, out: 0, quit: false, fall: 0, rise: 0, open: false, old: false, deep: 1,
-    aim: 0, has: false, look: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), from: newPose(sk), held: false, seed: 1, after: 0 };
+  return { on: false, style: "", t: 0, len: 0, end: 0, t0: 0, of: null, had: false, done: NaN, who: null, snap: false, rec: false, dir: 0, side: 1, w: 0, out: 0, quit: false,
+    fall: 0, rise: 0, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
 }
 
 // Begins a miss. `len` is how long he is kept out of the play.
 export function beginMiss(M, style, len, dir, side, seed) {
-  M.on = true; M.style = style; M.t = 0; M.len = len; M.dir = dir; M.side = side; M.w = 0; M.quit = false; M.out = 0; M.held = false; M.seed = seed; M.look = 0; M.after = 0;
+  M.on = true; M.style = style; M.t = 0; M.len = len; M.dir = dir; M.side = side; M.w = 0; M.quit = false; M.out = 0; M.seed = seed; M.look = 0;
+  M.gait = dice(seed, 6); M.pace = 0;
   M.deep = 0.85 + 0.3 * dice(seed, 5);
   timeMiss(M, len);
 }
 export function timeMiss(M, len) {
   M.len = len;
   const S = SEQ[M.style];
-  if (!S) return;
-  // Short of time both ends give; the climb gives a little more.
-  const need = S.tFall + S.tRise, k = Math.min(1, len / (need + 0.1));
-  M.fall = S.tFall * Math.max(k, 0.7);
-  M.rise = Math.min(S.tRise * 1.15, Math.max(S.tRise * k * 0.95, Math.min(S.tRise, len - M.fall - 0.1)));
-  if (M.fall + M.rise > len) M.rise = Math.max(0.3, len - M.fall);
+  if (!S || S.up) { M.fall = M.rise = 0; M.end = Math.max(0.5, len); return; }
+  // Short of time the climb runs a little over, and both ends give.
+  const end = (M.end = Math.max(len, Math.min(S.least, len + OVER)));
+  const k = Math.min(1, end / (S.tFall + S.tRise + 0.12));
+  M.fall = S.tFall * Math.max(k, 0.8);
+  M.rise = Math.min(S.tRise * 1.15, Math.max(0.3, end - M.fall - 0.12 * k));
 }
 // Seconds from the start until he is wholly his own again.
-export const spanOf = (M) => (M.style === "stumble" ? M.len + 0.15 : Math.max(M.len, M.fall + M.rise) + 0.12);
+export const spanOf = (M) => M.end + 0.15;
+export const grounded = (M) => !!SEQ[M.style] && !SEQ[M.style].up;
 
 // ---- posing
 const C = q4(), Q = q4(), Q2 = q4(), Q3 = q4(), Q4 = q4(), Q5 = q4(), ID = q4(), P = v3(), D = v3(), N = v3(), U = v3(), V = v3();
 // Turned to `yaw`, tipped forward by `pitch`, then rolled about the spine.
-function frameQ(o, yaw, pitch, roll) {
-  return qmul(o, qypr(o, yaw, pitch, 0), qaxis(Q5, 0, 1, 0, roll));
+const Q6 = q4();
+function frameQ(o, yaw, pitch, roll, tilt = 0) {
+  if (!tilt) return qmul(o, qypr(o, yaw, pitch, 0), qaxis(Q5, 0, 1, 0, roll));
+  // Tipped sideways about the way he faces before he pitches.
+  qmul(Q6, qypr(Q6, yaw, 0, -tilt), qaxis(Q5, 1, 0, 0, pitch));
+  return qmul(o, Q6, qaxis(Q5, 0, 1, 0, roll));
 }
 const SHARE = [0, 0, 0.35, 0.7, 1];
 
-function lay(sk, pose, fk, ch, yaw, side, look, gaze) {
-  const z = sizeOf(sk), L = z.leg, A = z.arm, rig = sk.rig, g = fk.gp, q = pose.q;
+function lay(sk, pose, fk, ch, yaw0, side, look0, gaze) {
+  const z = sizeOf(sk), L = z.leg, A = z.arm, g = fk.gp, q = pose.q;
   for (let i = 0; i < 28; i++) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; }
+  const yaw = yaw0 + ch[9] * side, look = clamp(look0 - ch[9] * side, -1.1, 1.1);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const y = ch[0], fz = ch[1] * L, pitch = ch[2], curl = ch[3], roll = ch[4] * side, twist = ch[5] * side, nod = ch[6];
+  const fx = ch[7] * side * L, tilt = ch[8] * side;
   // Lying flat, the chest's depth holds him off the turf.
   const flat = smooth(1.0, 1.5, pitch);
   const floor = (sk.chest.front * 0.75 + 0.04) * flat;
-  pose.p[0] = s * fz; pose.p[1] = Math.max(y * L, floor); pose.p[2] = c * fz;
+  pose.p[0] = s * fz + c * fx; pose.p[1] = Math.max(y * L, floor); pose.p[2] = c * fz - s * fx;
   pose.c[0] = pose.c[1] = 0;
   // The hips take the pitch less half the curl; the spine adds the curl.
   const p0 = pitch - curl * 0.6;
-  setG(sk, pose, fk, 1, frameQ(Q, yaw, p0, roll));
-  for (let b = 2; b <= 4; b++) { const w = SHARE[b]; setG(sk, pose, fk, b, frameQ(Q, yaw, p0 + curl * 1.1 * w, roll + twist * w)); }
+  setG(sk, pose, fk, 1, frameQ(Q, yaw, p0, roll, tilt * 0.6));
+  for (let b = 2; b <= 4; b++) { const w = SHARE[b]; setG(sk, pose, fk, b, frameQ(Q, yaw, p0 + curl * 1.1 * w, roll + twist * w, tilt * (0.6 + 0.6 * w))); }
   getG(C, fk, 4);
   // Head: nodded off the chest, turned toward what he watches.
-  frameQ(Q2, yaw + look * gaze, pitch + curl * 0.5 + nod, roll * 0.6 + twist);
+  frameQ(Q2, yaw + look * gaze, pitch + curl * 0.5 + nod, roll * 0.6 + twist, tilt * 0.4);
   qmix(Q4, C, Q2, 0.5); setG(sk, pose, fk, 5, Q4);
   setG(sk, pose, fk, 6, Q2);
 
@@ -182,7 +246,8 @@ function lay(sk, pose, fk, ch, yaw, side, look, gaze) {
     o = H0 + lead * NH;
     const a = S.arm.a * 3, down = ch[o + 3];
     lx = ch[o] * sg * A; ly = ch[o + 1] * A; lz = ch[o + 2] * A;
-    let tx = g[a] + lx * c + lz * s, ty = g[a + 1] + ly, tz = g[a + 2] - lx * s + lz * c;
+    const tx = g[a] + lx * c + lz * s, tz = g[a + 2] - lx * s + lz * c;
+    let ty = g[a + 1] + ly;
     const turf = 0.07 * L;
     ty = Math.max(turf, lerp(ty, turf, down));
     vset(P, ch[o + 4] * sg, ch[o + 5], ch[o + 6]);
@@ -226,7 +291,23 @@ function getLocal(o, q, b) { o[0] = q[b * 4]; o[1] = q[b * 4 + 1]; o[2] = q[b * 
 
 // The keyed pose at `t` seconds into the miss.
 function channels(M, t) {
-  const S = SEQ[M.style], ch = M.ch, end = Math.max(M.len, M.fall + M.rise), up = end - M.rise;
+  const S = SEQ[M.style], ch = M.ch;
+  if (S.up) {
+    along(ch, S.up, t / M.end);
+    // Carried on by his speed, the feet keep catching up under him.
+    // The split itself is held.
+    const u = t / M.end, k = smooth(0.8, 3.5, M.pace) * (1 - 0.6 * smooth(0.15, 0.3, u) * (1 - smooth(0.45, 0.6, u)));
+    if (k > 0) for (let f = 0; f < 2; f++) {
+      const j = F0 + f * NF, ph = (M.gait + f * 0.5) % 1, amp = 0.32 * k;
+      const sw = ph < 0.5 ? 0 : (ph - 0.5) * 2;
+      const dz = ph < 0.5 ? 1 - 4 * ph : -1 + 2 * smooth(0, 1, sw);
+      ch[j + 2] = lerp(ch[j + 2], ch[j + 2] * 0.5 + dz * amp, k);
+      ch[j + 1] += Math.sin(Math.PI * sw) * 0.16 * k;
+      ch[j + 6] = Math.max(ch[j + 6], 0.5 * k * smooth(0.3, 0.6, ph) * (1 - smooth(0.7, 0.95, ph)));
+    }
+    return ch;
+  }
+  const up = M.end - M.rise;
   if (t < M.fall) along(ch, S.fall, t / M.fall);
   else if (t < up) {
     const last = S.fall[S.fall.length - 1][1], u = smooth(0, Math.min(0.35, up - M.fall) + 1e-3, t - M.fall);
@@ -246,11 +327,18 @@ export function poseMiss(M, m, to, dt, snap) {
   const want = to === to ? clamp(wrap(to - M.dir), -1.1, 1.1) * (1 - smooth(2.2, 3.0, Math.abs(wrap(to - M.dir)))) : 0;
   M.look = snap ? want : M.look + clamp((want - M.look) * damp(0.08, dt), -5 * dt, 5 * dt);
   if (M.style === "stumble") return stumble(M, m, yaw);
-  const end = Math.max(M.len, M.fall + M.rise), t = M.t;
+  const S = SEQ[M.style], end = M.end, t = M.t;
+  if (S.up) {
+    const v = m.intent.speed / (m.frame.k || 1);
+    M.pace = snap ? v : M.pace + (v - M.pace) * damp(0.06, dt);
+    // One cycle covers about 1.3 leg lengths with half of it planted.
+    M.gait = (M.gait + (M.pace * dt) / (1.3 * sizeOf(m.sk).leg)) % 1;
+  }
   const ch = channels(M, t);
-  const gaze = 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
+  const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, t / end) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
   lay(m.sk, M.pose, M.fk, ch, yaw, M.side, M.look, gaze);
-  const w = (M.w = smooth(0, Math.min(0.16, M.fall * 0.5), t) * (1 - smooth(end - 0.22, end + 0.12, t)) * (1 - M.out));
+  const into = S.up ? 0.18 : Math.min(0.2, M.fall * 0.6);
+  const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
   if (w <= 0) return;
   if (w >= 1) copy(m.base, M.pose); else blend(m.base, m.base, M.pose, w);
   fkOf(m.sk, m.base, m.fk);
@@ -267,7 +355,7 @@ function tip(rig, pose, fk, b, x, y, z) {
 function stumble(M, m, yaw) {
   const t = M.t, len = Math.max(0.4, M.len), gone = 1 - M.out;
   // Thrown out at once, off balance through the middle, gathered by the end.
-  const grab = smooth(0, 0.1, t) * (1 - smooth(0.18, Math.min(0.5, len * 0.6), t)) * gone;
+  const grab = smooth(0, 0.14, t) * (1 - smooth(0.18, Math.min(0.5, len * 0.6), t)) * gone;
   const fall = smooth(0.02, Math.min(0.24, len * 0.4), t) * (1 - smooth(len * 0.5, len + 0.15, t)) * gone;
   const w = (M.w = Math.max(grab, fall));
   if (w < 0.005) return;
@@ -283,9 +371,9 @@ function stumble(M, m, yaw) {
   const had = L0[0] * ax + L0[1] * az;
   // Each catching step jolts him.
   const jolt = Math.sin(t * 17 + M.seed) * 0.06 * fall;
-  const want = 0.1 + 0.95 * M.deep;
-  const add = clamp(want - had, 0, 0.85) * Math.max(fall, 0.8 * grab) + jolt;
-  const sink = clamp(pose.p[1] - z.tall * (0.66 - 0.1 * (M.deep - 0.85)), 0, 0.28 * L) * fall + 0.03 * L * grab;
+  const want = 0.1 + 0.78 * M.deep;
+  const add = clamp(want - had, 0, 0.7) * Math.max(fall, 0.8 * grab) + jolt;
+  const sink = clamp(pose.p[1] - z.tall * (0.74 - 0.1 * (M.deep - 0.85)), 0, 0.2 * L) * fall + 0.03 * L * grab;
   // Weight thrown toward where the carrier was.
   const sway = (0.12 * grab + 0.1 * Math.sin(t * 9) * fall) * M.side;
   pose.p[1] -= sink; pose.p[0] += az * 0.06 * L * M.side * grab; pose.p[2] -= ax * 0.06 * L * M.side * grab;

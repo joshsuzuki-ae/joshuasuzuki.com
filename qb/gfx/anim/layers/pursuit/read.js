@@ -3,47 +3,60 @@
 // writes (s.breakdowns, s.misses, s.tackle) lead where they exist; the
 // paths of the two men stand in where they don't.
 import { clamp, smooth } from "../../locomotion/math.js";
+import { CONTACT } from "../../../../js/sim/contact.js";
 
 export const FAR = 30; // yards off beyond which a chaser runs as he did
-const TOUCH = 0.9; // yards between the two when a tackle is made
+// Yards between the two when a tackle is made, on earlier and measured bodies.
+const tuned = (k, or) => (CONTACT && CONTACT[k] > 0 ? CONTACT[k] : or);
+const REACH = tuned("reach", 1.15), BREAK = tuned("breakAt", 6.5), CHASE = tuned("chase", 0.68);
+export const touchOf = (body) => (body ? REACH : 0.9);
+// Seconds a recorded miss lasts when its record gives no end.
+export const MISS_FOR = tuned("missDown", 0.9);
 
 export const createRead = () => ({ gap: 0, closing: 0, eta: 9, square: 0, front: 0, meets: 0, toward: 0, drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, close: 0, lunge: 0 });
 
-// `rx, ry` run from him to the carrier. Fills `o`.
-export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5) {
+// `rx, ry` run from him to the carrier. `body`: the measured movement
+// model, where chases run below top speed. Fills `o`.
+export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5, body = false) {
+  const TOUCH = touchOf(body), more = TOUCH - 0.9;
   const gap = Math.hypot(rx, ry) || 1e-3, ux = rx / gap, uy = ry / gap;
   const v = Math.hypot(vx, vy), cv = Math.hypot(cvx, cvy);
   const wx = vx - cvx, wy = vy - cvy, w2 = wx * wx + wy * wy;
   const closing = wx * ux + wy * uy;
-  const left = Math.max(0, gap - TOUCH), eta = left / Math.max(closing, 1.2);
+  const left = Math.max(0, gap - TOUCH), eta = left / Math.max(closing, 0.8);
   const front = -(ux * cvx + uy * cvy) / (cv || 1), going = smooth(0.8, 2.6, cv);
   // Square in his path, or across the front of it. A carrier standing or
   // turning is met square.
   const square = 1 + (smooth(-0.15, 0.4, front) - 1) * going;
   const tc = w2 > 1e-3 ? clamp((wx * rx + wy * ry) / w2, 0, 1.5) : 0;
   const miss = Math.hypot(rx - wx * tc, ry - wy * tc);
-  const meets = Math.max(1 - smooth(2, 4.5, miss), 1 - smooth(1.6, 2.6, gap));
+  const meets = Math.max(1 - smooth(2, 4.5, miss), 1 - smooth(1.6 + more, 2.6 + more, gap));
   const toward = v > 0.1 ? (vx * ux + vy * uy) / v : 0;
   o.gap = gap; o.closing = closing; o.eta = eta; o.front = front * going; o.square = square; o.meets = meets; o.toward = toward;
 
   const comes = smooth(0.4, 2.2, closing) * meets;
   // The breakdown: about a third of a second out, begun a little before.
-  const soon = Math.max((1 - smooth(0.32, 0.7, eta)) * comes * (1 - smooth(8, 12, gap)), (1 - smooth(2.2, 4.2, gap)) * (0.55 + 0.45 * smooth(-1, 1, closing)));
+  const soon = Math.max((1 - smooth(0.36, 0.75, eta)) * comes * (1 - smooth(8, 12, gap)), (1 - smooth(2.2 + more, 4.2 + more, gap)) * (0.55 + 0.45 * smooth(-1, 1, closing)));
   o.gather = soon * square;
   const gains = smooth(0.2, 1.5, closing);
-  const grab = Math.max(1 - smooth(1.7 + 1.1 * gains, 2.7 + 2.0 * gains, gap), (1 - smooth(0.3, 0.75, eta)) * smooth(0.8, 2.5, closing) * meets * (1 - smooth(6, 9, gap)));
+  // Reaching while still strides off only looks hopeful.
+  const grab = Math.max(1 - smooth(1.25 + more + 0.35 * gains, 1.9 + more + 0.8 * gains, gap), (1 - smooth(0.25, 0.65, eta)) * smooth(0.6, 2, closing) * meets * (1 - smooth(5, 8, gap)));
   o.reach = grab * (1 - square);
   // Thrown into the hit over the last fifth of a second.
-  const sure = Math.max(1 - smooth(1.3, 2.8, miss), 1 - smooth(1.5, 2.4, gap));
-  o.hit = Math.max((1 - smooth(0.04, 0.34, eta)) * smooth(0.3, 1.5, closing) * sure, (1 - smooth(1.05, 1.9, gap)) * smooth(-1.5, 0.2, closing));
-  o.close = 1 - smooth(1.0, 3.2, gap);
+  const sure = Math.max(1 - smooth(1.3 + more, 2.8 + more, miss), 1 - smooth(1.5 + more, 2.4 + more, gap));
+  // A fast chaser who is no longer gaining throws himself at the legs
+  // from a stride further off.
+  const leap = (1 - smooth(1.95, 2.5, gap)) * smooth(4.5, 5.3, v) * (1 - smooth(0.1, 0.9, closing)) * (1 - smooth(0.1, 0.5, front)) * going;
+  o.hit = Math.max((1 - smooth(0.07, 0.36, eta)) * smooth(0.2, 1.0, closing) * sure, (1 - smooth(1.05 + more, 1.6 + more, gap)) * smooth(-1.5, 0.2, closing), 0.85 * leap);
+  o.close = 1 - smooth(1.0 + more, 3.2 + more, gap);
   // From behind and only just gaining, he has to leave his feet for it.
-  o.lunge = (1 - square) * smooth(3.5, 6.5, cv) * (1 - smooth(1.5, 4, closing)) * smooth(-0.2, -0.7, front);
+  // Gaining on him, he only grabs and hangs on.
+  o.lunge = Math.max(leap, 0.4 * (1 - square) * smooth(3.5, 6, cv) * (1 - smooth(1, 3, closing)) * smooth(-0.2, -0.7, front));
 
   o.drive = smooth(2, 4.5, v) * smooth(-0.5, 0.2, toward) * (1 - smooth(FAR - 8, FAR, gap)) * (1 - Math.max(o.gather, 0.8 * o.reach, o.hit));
   // How much it matters that he gets there: near enough to make the play,
   // and more so with the carrier past him.
-  const pace = smooth(0.4, 0.95, v / top);
+  const pace = body ? smooth(CHASE * 0.6, CHASE * 1.3, v / top) : smooth(0.4, 0.95, v / top);
   const hope = 1 - smooth(10, 26, gap), past = smooth(0.1, -0.6, front) * going;
   o.urge = clamp(0.15 + 0.55 * pace + 0.3 * hope * smooth(1, 4, closing + 2 * past) + 0.15 * past - 0.25 * (1 - hope), 0, 1);
   return o;
@@ -70,6 +83,23 @@ export function breakdownShare(r, t) {
   return smooth(-0.02, Math.min(0.12, len * 0.4), u) * (1 - smooth(len + 0.05, len + 0.3, u));
 }
 
+// How deep a recorded breakdown shows. The simulation may begin one
+// several yards out: there he only starts to settle, and sinks fully over
+// the last third of a second.
+export function breakdownDepth(o) {
+  return Math.max(0.35 + 0.65 * (1 - smooth(0.4, 1.1, o.eta)), 1 - smooth(2.5, 5.5, o.gap)) * (1 - smooth(BREAK + 0.5, BREAK + 3.5, o.gap));
+}
+
+// The move the carrier made to beat the miss `r`, or null.
+export function moveOf(list, r, who) {
+  if (!list || !list.length) return null;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const q = list[i];
+    if (q && q.id === who && Math.abs(q.t0 - r.t0) < 0.4) return q;
+  }
+  return null;
+}
+
 // Whether `id` is in the tackle `T` by `t`.
 export function inTackle(T, id, t) {
   if (!T) return false;
@@ -83,13 +113,13 @@ export function inTackle(T, id, t) {
   return false;
 }
 
-// Whether a block holds him at `t`.
-export function blocked(s, id, t) {
+// The block record that holds him at `t`, or null.
+export function blockOn(s, id, t) {
   const L = s.blocks;
-  if (!L || !L.length) return false;
+  if (!L || !L.length) return null;
   for (let i = L.length - 1; i >= 0; i--) {
     const r = L[i];
-    if (r && r.on === id && t >= r.t0 && (r.t1 == null || t <= r.t1)) return true;
+    if (r && r.on === id && t >= r.t0 && (r.t1 == null || t <= r.t1)) return r;
   }
-  return false;
+  return null;
 }
