@@ -16,7 +16,6 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { moveDir, brake } from "./players.js";
 import { createRng } from "./rng.js";
 import { runCall } from "./run-game.js";
-import { dropAt } from "./play-clock.js";
 import { END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 
 export const MESH = {
@@ -27,16 +26,16 @@ export const MESH = {
   carryFor: 1.2,
 
   // Called runs.
-  align: { center: 7.5, pistol: 7.5, gun: 5.4, gunWide: 2.3 }, // where the back sets
+  align: { center: 7.65, pistol: 7.5, gun: 5.4, gunWide: 2.3 }, // where the back sets
   gap: { center: 0.92, pistol: 0.88, gun: 0.86 }, // between their centers at the exchange
   lead: 0.22, // yards short of the closest point he takes it
   ride: { center: 0.16, pistol: 0.2, gun: 0.26 }, // seconds both have hands on it
   spread: { t: 0.07, depth: 0.18, lat: 0.15, v: 0.25 },
-  jab: 0.3, // yards the wrong way on a counter
-  jabFor: 0.42,
-  latest: 0.6, // latest the back leaves his stance
+  jab: 0.25, // yards the wrong way on a counter
+  jabFor: 0.45,
+  latest: 0.65, // latest the back leaves his stance
   outFor: { center: 1.9, pistol: 1.9, gun: 1.9 },
-  outPeak: { center: 4.6, pistol: 3.8, gun: 3.1 },
+  outPeak: { center: 4.6, pistol: 3.8, gun: 3.0 },
   outEase: 8, // yd/s per second the quarterback changes pace in the carry-out
 };
 
@@ -46,12 +45,12 @@ export const MESH = {
 // it; out: [lat, depth] the quarterback carries out to; rev: reverse pivot.
 export const TRACKS = {
   center: {
-    insideZone: { t: 0, depth: 5.4, lat: 1.6, head: 24, v: 4.75, aim: 2.0, cross: 1.8, out: [-0.9, 10.6], line: 2.65 },
-    wideZone: { t: 0.03, depth: 5.45, lat: 2.7, head: 48, v: 5.35, aim: 5.8, cross: 7.0, out: [-0.6, 10.5], line: 2.85 },
-    duo: { t: -0.05, depth: 5.3, lat: 1.0, head: 15, v: 4.55, aim: 1.5, cross: 1.8, out: [0.0, 10.4], line: 2.6 },
-    power: { t: 0.02, depth: 5.5, lat: 0.95, head: 22, v: 4.55, aim: 2.5, cross: 3.6, out: [-1.3, 10.3], rev: true, line: 2.8 },
-    counter: { t: 0.07, depth: 5.5, lat: 0.85, head: 24, v: 4.5, aim: 2.6, cross: 3.8, out: [-1.4, 10.3], rev: true, line: 2.85 },
-    draw: { t: 0.15, depth: 5.6, lat: 0.95, head: 15, v: 3.5, aim: 1.2, cross: 1.6, out: [0.3, 10.3], line: 3.0 },
+    insideZone: { t: 0, depth: 5.3, lat: 1.6, head: 24, v: 5.2, aim: 2.0, cross: 1.8, out: [-0.9, 10.6], line: 2.6 },
+    wideZone: { t: 0.03, depth: 5.4, lat: 2.7, head: 48, v: 5.6, aim: 6.0, cross: 7.4, out: [-0.6, 10.5], line: 2.8 },
+    duo: { t: -0.03, depth: 5.2, lat: 1.1, head: 15, v: 5.05, aim: 1.5, cross: 1.8, out: [0.0, 10.4], line: 2.55 },
+    power: { t: 0.02, depth: 5.3, lat: 1.1, head: 22, v: 5.05, aim: 2.4, cross: 3.4, out: [-1.3, 10.3], rev: true, line: 2.7 },
+    counter: { t: 0.06, depth: 5.35, lat: 1.0, head: 22, v: 4.9, aim: 2.3, cross: 3.4, out: [-1.4, 10.3], rev: true, line: 2.75 },
+    draw: { t: 0.1, depth: 5.5, lat: 1.0, head: 15, v: 3.8, aim: 1.2, cross: 1.6, out: [0.3, 9.6], line: 2.9 },
   },
   pistol: {
     insideZone: { t: 0.12, depth: 5.5, lat: 1.1, head: 22, v: 4.4, aim: 2.0, cross: 2.0, out: [-1.6, 7.6], line: 2.75 },
@@ -64,11 +63,11 @@ export const TRACKS = {
   // From the gun, across the quarterback's face. ql, qd: where he stands.
   cross: {
     insideZone: { t: 0.02, ql: 0, qd: 5.1, head: 48, v: 3.8, aim: 1.2, cross: 1.8, out: [-3.4, 5.0], line: 2.35, share: 0.8 },
-    wideZone: { t: -0.02, ql: 0.1, qd: 5.2, head: 70, v: 4.4, aim: 4.4, cross: 6.0, out: [-2.6, 5.6], line: 2.70, share: 1 },
+    wideZone: { t: -0.02, ql: 0.1, qd: 5.2, head: 70, v: 4.4, aim: 4.6, cross: 6.4, out: [-2.6, 5.6], line: 2.65, share: 1 },
     duo: { t: 0.02, ql: 0, qd: 5.1, head: 42, v: 3.5, aim: 0.9, cross: 1.3, out: [-2.6, 5.4], line: 2.40, share: 0.2 },
     power: { t: 0.04, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 2.8, cross: 4.2, out: [-2.8, 5.7], line: 2.65, share: 0.8 },
     counter: { t: 0.1, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 2.8, cross: 4.2, out: [-2.8, 5.7], line: 2.70, share: 0.9 },
-    draw: { t: 0.28, ql: 0, qd: 5.65, head: 40, v: 2.9, aim: 0.8, cross: 1.2, out: [-0.8, 8.0], line: 2.80, share: 0.2 },
+    draw: { t: 0.22, ql: 0, qd: 5.5, head: 40, v: 3.2, aim: 0.8, cross: 1.2, out: [-0.8, 8.0], line: 2.75, share: 0.2 },
   },
   // And from the side the run goes to.
   same: {
@@ -77,7 +76,7 @@ export const TRACKS = {
     duo: { t: 0.02, ql: 0.3, qd: 5.05, head: -28, v: 3.3, aim: 0.9, cross: 1.3, out: [2.0, 6.8], line: 2.40 },
     power: { t: 0.04, ql: 0.3, qd: 5.15, head: -36, v: 3.5, aim: 1.2, cross: 2.0, out: [1.8, 7.4], line: 2.60 },
     counter: { t: 0.1, ql: 0.3, qd: 5.15, head: -36, v: 3.5, aim: 1.2, cross: 2.0, out: [1.8, 7.4], line: 2.65 },
-    draw: { t: 0.28, ql: 0.3, qd: 5.65, head: -28, v: 2.8, aim: 0.7, cross: 1.2, out: [0.3, 8.0], line: 2.80 },
+    draw: { t: 0.22, ql: 0.3, qd: 5.5, head: -28, v: 3.1, aim: 0.7, cross: 1.2, out: [0.3, 8.0], line: 2.75 },
   },
 };
 
@@ -119,9 +118,8 @@ export function nameBack(state) {
   state.call = state.call.map((c) => (/^Back (Strong|Weak)$/.test(c.text) ? { ...c, text: strong ? "Back Strong" : "Back Weak", gloss: `The back sets ${strong ? "to the call side" : "away from the call side"}, next to you.` } : c));
 }
 
-// `side`: the side the run goes to. `opts.path` gives an RPO or option the
-// same kind of path a called run has, fitted round where its drop ends.
-export function planMesh(state, side, opts = null) {
+// `side`: the side the run goes to.
+export function planMesh(state, side) {
   const d = state.drop;
   const rb = state.byRole.rb;
   state.mesh = null;
@@ -133,7 +131,7 @@ export function planMesh(state, side, opts = null) {
     return;
   }
   const kind = d.run ? "handoff" : d.option ? "option" : "rpo";
-  if ((d.run || (opts && opts.path)) && rb.attrs.body === 2) return planPath(state, rb, kind, side || 1, opts || {});
+  if (d.run && rb.attrs.body === 2 && rb.routeKey === "mesh") return planPath(state, rb, kind, side || 1);
   const x = state.dropTarget.x + side * 0.7;
   const y = state.dropTarget.y - 0.2;
   state.mesh = { kind, rb: rb.id, t0: d.mesh - MESH.window, t: d.mesh, t1: d.mesh + MESH.window, x, y, given: null };
@@ -222,14 +220,13 @@ function qbShare(u, r, e) {
   return s / area;
 }
 
-function planPath(state, rb, kind, side, opts) {
+function planPath(state, rb, kind, side) {
   const d = state.drop;
-  const own = kind === "handoff";
   const k = state.clock.kind;
-  const runType = opts.runType || runCall(state).runType;
+  const { runType } = runCall(state);
   const g = dice(state, "mesh");
   const S = MESH.spread;
-  const jit = (a) => (own ? g.range(-a, a) : 0);
+  const jit = (a) => g.range(-a, a);
   const bx = state.ballX;
   const los = state.los;
   const L = (x) => (x - bx) * side;
@@ -240,8 +237,8 @@ function planPath(state, rb, kind, side, opts) {
   const table = beside ? (l0 < 0 ? "cross" : "same") : k === "center" ? "center" : "pistol";
   const T = TRACKS[table][runType] || TRACKS[table].insideZone;
   const shape = beside ? "gun" : table;
-  const t = own ? d.mesh + T.t + jit(S.t) : opts.t ?? d.mesh;
-  let v = (opts.v ?? T.v) + jit(S.v);
+  const t = d.mesh + T.t + jit(S.t);
+  let v = T.v + jit(S.v);
   const gap = MESH.gap[shape];
   const head = T.head * RAD;
   // Heading and the way from the quarterback to the back, in (lat, forward).
@@ -258,13 +255,7 @@ function planPath(state, rb, kind, side, opts) {
   let qd;
   let bl;
   let bd;
-  if (!own) {
-    const q = state.dropPlan ? dropAt(state, t) : state.dropTarget;
-    ql = L(q.x);
-    qd = los - q.y;
-    bl = ql + ol;
-    bd = qd - of;
-  } else if (beside) {
+  if (beside) {
     ql = T.ql;
     qd = T.qd + (los - state.qbStart.y - 5) + jit(S.depth);
     bl = ql + ol;
@@ -286,11 +277,11 @@ function planPath(state, rb, kind, side, opts) {
   const from = { x: rb.x, y: rb.y };
   let t0 = MESH.start + (beside ? 0.05 : 0);
   let jab = null;
-  if (runType === "counter" && own) {
+  if (runType === "counter") {
     jab = { t0: 0.08, t1: 0.08 + MESH.jabFor, dx: -side * MESH.jab, dy: beside ? 0.05 : 0.12 };
     t0 = jab.t1;
   }
-  if (runType === "draw") t0 = 0.55;
+  if (runType === "draw") t0 = 0.5;
   const chord = [M.x - from.x, M.y - from.y];
   const cl = hypot(chord[0], chord[1]) || 1;
   // He leaves a little flatter than the straight line and bends onto his heading.
@@ -309,9 +300,9 @@ function planPath(state, rb, kind, side, opts) {
   if (c > 0.9) {
     c = 0.9;
     v = P.len / (span * 0.65);
-  } else if (c < -0.8) {
-    c = -0.8;
-    v = P.len / (span * (0.5 - 0.8 / 6));
+  } else if (c < -0.9) {
+    c = -0.9;
+    v = P.len / (span * (0.5 - 0.9 / 6));
   }
   const go = t - span;
 
@@ -332,41 +323,35 @@ function planPath(state, rb, kind, side, opts) {
   state.mesh = m;
 
   // The quarterback's way there.
-  if (own) {
-    const q0 = state.qbStart;
-    const start = k === "center" ? 0.15 : 0.42;
-    const dist = hypot(Q.x - q0.x, Q.y - q0.y);
-    const e = beside ? 0.3 : 1;
-    const r = beside ? 0.4 : 0.5;
-    // Under center he opens out toward his spot before he runs back.
-    const mid = { x: lerp(q0.x, Q.x, 0.62), y: lerp(q0.y, Q.y, 0.5) };
-    const QP = dist > 0.05 ? curve([{ x: q0.x, y: q0.y }, mid, Q], null, beside ? null : [0, -1], 8) : null;
-    m.qbPath = QP ? { ...QP, t0: start, r, e } : null;
-    state.drop = { ...d, mesh: t, setTime: t + 0.5, setDepth: los - Q.y };
-    state.dropTarget = { x: Q.x, y: Q.y };
-    state.beats = [state.drop.setTime];
-    state.lastBeat = state.drop.setTime;
-    state.dropPlan = { legs: [{ t0: start, t1: t, x0: q0.x, y0: q0.y, x1: Q.x, y1: Q.y, hold: e }], x: q0.x, y: q0.y };
-    state.clock.dropStart = start;
-    state.clock.dropEnd = state.drop.setTime;
-    const path = [];
-    for (let i = 0; i * 0.1 < t - 1e-6; i++) {
-      const p = qbAt(m, state, i * 0.1);
-      path.push({ t: i * 0.1, x: p.x, y: p.y });
-    }
-    path.push({ t, x: Q.x, y: Q.y });
-    path.push({ t: state.drop.setTime, x: Q.x, y: Q.y });
-    state.dropPath = path;
+  const q0 = state.qbStart;
+  const start = k === "center" ? 0.15 : 0.42;
+  const dist = hypot(Q.x - q0.x, Q.y - q0.y);
+  const e = beside ? 0.3 : 1;
+  const r = beside ? 0.4 : 0.5;
+  // Under center he opens out toward his spot before he runs back.
+  const mid = { x: lerp(q0.x, Q.x, 0.62), y: lerp(q0.y, Q.y, 0.5) };
+  const QP = dist > 0.05 ? curve([{ x: q0.x, y: q0.y }, mid, Q], null, beside ? null : [0, -1], 8) : null;
+  m.qbPath = QP ? { ...QP, t0: start, r, e } : null;
+  state.drop = { ...d, mesh: t, setTime: t + 0.5, setDepth: los - Q.y };
+  state.dropTarget = { x: Q.x, y: Q.y };
+  state.beats = [state.drop.setTime];
+  state.lastBeat = state.drop.setTime;
+  state.dropPlan = { legs: [{ t0: start, t1: t, x0: q0.x, y0: q0.y, x1: Q.x, y1: Q.y, hold: e }], x: q0.x, y: q0.y };
+  state.clock.dropStart = start;
+  state.clock.dropEnd = state.drop.setTime;
+  const path = [];
+  for (let i = 0; i * 0.1 < t - 1e-6; i++) {
+    const p = qbAt(m, state, i * 0.1);
+    path.push({ t: i * 0.1, x: p.x, y: p.y });
   }
+  path.push({ t, x: Q.x, y: Q.y });
+  path.push({ t: state.drop.setTime, x: Q.x, y: Q.y });
+  state.dropPath = path;
 
-  const O = own ? W(T.out[0], T.out[1]) : W(ql + T.out[0] - (T.ql || 0), qd + T.out[1] - (T.qd ?? 5));
-  if (own) {
-    O.x += side * jit(0.5);
-    O.y += jit(0.4);
-  }
+  const O = W(T.out[0] + jit(0.5), T.out[1] + jit(0.4));
   O.x = clamp(O.x, 1.5, FIELD_WIDTH - 1.5);
   O.y = Math.max(END_LINE_OWN + 1, O.y);
-  state.carryOut = { t0: t, t1: t + MESH.outFor[shape], x: O.x, y: O.y, peak: MESH.outPeak[shape] * (runType === "draw" && beside ? 0.8 : 1), shape };
+  state.carryOut = { t0: t, t1: t + MESH.outFor[shape], x: O.x, y: O.y, peak: MESH.outPeak[shape] * (runType === "draw" ? 0.8 : 1), shape };
 }
 
 const AT = { x: 0, y: 0, hx: 0, hy: 1 };
@@ -420,8 +405,8 @@ export function meshStep(state, rb, dt) {
   const m = state.mesh;
   rb.faceTarget = null;
   if (m.path) {
-    const t = state.t + dt;
-    if (m.kind === "handoff" && !state.qbSet) {
+    const t = state.t;
+    if (m.kind === "handoff") {
       const qb = state.qb;
       const q = qbAt(m, state, t);
       follow(qb, q.x, q.y, dt);

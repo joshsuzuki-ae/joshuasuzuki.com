@@ -21,7 +21,7 @@ import { meshStep } from "./mesh.js";
 import { keepBox } from "./run-game.js";
 
 export const RUNBLOCK = {
-  getOff: [0.08, 0.2], // seconds before a lineman moves
+  getOff: [0.05, 0.15], // seconds before a lineman moves
   lag: 0.1, // and how much later the defense does
   touch: 1.15, // yards at which hands go on
   gap: [0.72, 0.98], // between centers while engaged
@@ -36,29 +36,30 @@ export const RUNBLOCK = {
   pull: 4.3, // yd/s a puller asks for
   pullDepth: 1.45,
   kick: 1.5, // yd/s a kick-out drives
-  climb: 3.0,
+  climb: 3.3,
   read: [0.55, 1.0], // when a linebacker commits
-  fill: 2.0,
-  fillSpeed: 3.4,
+  fill: 2.3,
+  fillSpeed: 3.8,
   stalk: 0.62, // share of receivers who get hands on
   stalkSpeed: 3.8,
-  chase: 6.6,
+  chase: 7.1,
   room: 1.55, // yards a man who isn't making the tackle keeps off the carrier
   acc: 7,
   drive: -0.1, // yd/s an even pair drifts downfield
   push: 0.9, // spread of that between pairs
+  surge: 0.9, // yd/s the front gains downfield once the back is coming
 };
 
 // flow: yd/s the front moves to the play side; flowFor: seconds it keeps
-// that up; fire: yd/s off
-// the ball; give: yards the defense comes upfield; lb: linebacker flow.
+// that up; late: yd/s it moves that way after 1.5 s; fire: yd/s off the
+// ball; give: yards the defense comes upfield; lb: linebacker flow.
 export const SCHEMES = {
-  insideZone: { kind: "zone", flow: 1.8, flowFor: 2.0, fire: 2.8, give: 0.6, lb: 1.3, combos: 2, combo: 1 },
-  wideZone: { kind: "zone", flow: 3.4, flowFor: 2.9, fire: 4.2, give: 0.85, lb: 3.5, combos: 1, combo: 0.8 },
-  duo: { kind: "man", flow: 0.8, flowFor: 1.6, fire: 2.5, give: 0.6, lb: 0.5, combos: 2, combo: 1.25 },
-  power: { kind: "gap", flow: -0.3, flowFor: 1.0, fire: 2.4, give: 0.65, lb: 1.2, combos: 1, combo: 1.1, pulls: 1 },
-  counter: { kind: "gap", flow: -0.5, flowFor: 1.0, fire: 2.4, give: 0.6, lb: 1.6, combos: 1, combo: 1, pulls: 2 },
-  draw: { kind: "draw", flow: 0.3, flowFor: 1.5, fire: 2.4, give: 1.6, lb: 0.6, combos: 1, combo: 0.8, sell: 0.85 },
+  insideZone: { kind: "zone", flow: 1.9, flowFor: 1.7, fire: 2.8, give: 0.8, lb: 1.1, combos: 2, combo: 1 },
+  wideZone: { kind: "zone", flow: 3.6, flowFor: 3.0, fire: 4.2, give: 1.0, lb: 4.0, combos: 1, combo: 0.8 },
+  duo: { kind: "man", flow: 1.1, flowFor: 1.3, fire: 2.6, give: 0.7, lb: 0.3, combos: 2, combo: 1.15 },
+  power: { kind: "gap", flow: -0.4, flowFor: 1.2, late: 0.6, fire: 2.6, give: 0.8, lb: 1.3, combos: 1, combo: 1, pulls: 1 },
+  counter: { kind: "gap", flow: -0.6, flowFor: 1.2, late: 0.9, fire: 2.6, give: 0.8, lb: 2.0, combos: 1, combo: 1, pulls: 2 },
+  draw: { kind: "draw", flow: 0.3, flowFor: 1.5, fire: 2.6, give: 1.4, lb: 0.6, combos: 1, combo: 0.8, sell: 0.8 },
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${what}`);
@@ -157,7 +158,7 @@ export function fitRun(state, runType, side) {
     const lvl = down ? 0 : (d.pos === "LB" && Math.abs(l) < 9) || rush || (Math.abs(l) < 7 && f < 9.5) ? 1 : 2;
     fit.foes.push({
       id: d.id, lvl, l, f, by: [], off: g.range(B.getOff[0], B.getOff[1]) + B.lag, read: g.range(B.read[0], B.read[1]) + (rush ? -0.5 : 0) + (lvl === 2 ? 0.5 : 0),
-      k: g.range(0.8, 1.2), fill: B.fill * g.range(0.6, 1.4) * (rush ? 1.8 : 1), role: "fit", free: false, lane: g.range(-1, 1), wait: 0, man: d.ai && d.ai.assign && d.ai.assign.t === "man" ? d.ai.assign.targetId : null,
+      k: g.range(0.8, 1.2), fill: B.fill * g.range(0.6, 1.4) * (rush ? 1.8 : 1), role: "fit", free: false, lane: g.range(-1, 1), man: d.ai && d.ai.assign && d.ai.assign.t === "man" ? d.ai.assign.targetId : null,
     });
     d.gathering = null;
   }
@@ -219,7 +220,7 @@ export function fitRun(state, runType, side) {
     const hole = fit.edge + 0.8;
     for (const d of front.filter(freeFoe).sort((a, b) => Math.abs(a.l - hole) - Math.abs(b.l - hole))) {
       const m = nearest(line, d.l + 0.7, open, 2.6);
-      if (m) give(m, d, "down", -0.8);
+      if (m) give(m, d, d === backEnd ? "hinge" : "down", d === backEnd ? -0.6 : -0.8);
     }
     // Backside end: the backside tackle hinges on him if he's there.
     if (backEnd && freeFoe(backEnd)) backEnd.role = "chase";
@@ -242,7 +243,7 @@ export function fitRun(state, runType, side) {
     for (const d of front.slice().sort((a, b) => Math.abs(a.l) - Math.abs(b.l))) {
       const m = nearest(line, d.l, open, 3.2);
       // On a draw the ends are let upfield; on duo they are walled out.
-      if (m) give(m, d, "base", inner(d) ? 0 : d.l > 0 ? -0.6 : 0.6);
+      if (m) give(m, d, "base", inner(d) ? 0.2 : d.l > 0 ? -0.4 : 0.4);
     }
     if (S.kind === "draw") for (const d of front) if (!inner(d)) d.role = "rush";
     combo(S.combos);
@@ -287,7 +288,8 @@ export function fitRun(state, runType, side) {
   climbers.sort((a, b) => (a.job === "pull" || a.unit === "lead" ? 0 : 1) - (b.job === "pull" || b.unit === "lead" ? 0 : 1));
   for (const m of climbers) {
     const aim = m.job === "pull" || m.unit === "lead" ? fit.edge * 0.7 : m.l + (S.kind === "zone" ? 1.2 : 0);
-    let d = nearest(second, aim, freeFoe, m.job === "pull" || m.unit === "lead" ? 9 : 5);
+    const near = second.filter((e) => e.f < 7);
+    let d = nearest(near, aim, freeFoe, m.job === "pull" || m.unit === "lead" ? 9 : 5) || nearest(second, aim, freeFoe, 6);
     if (!d) d = nearest(front, aim, freeFoe, 3.5);
     const job = m.job === "pull" ? "pull" : m.unit === "lead" ? "lead" : d && d.lvl === 0 ? "base" : "climb";
     if (d) give(m, d, job, 0.3);
@@ -300,7 +302,6 @@ export function fitRun(state, runType, side) {
     m.way = { l: fit.edge + (m.kick ? 0.6 : 0.2), f: -B.pullDepth - deep, i: 0 };
     if (m.unit === "lead") m.way = null;
   }
-  // A spare man on the line who has nobody works up through his gap.
   for (const m of fit.men) {
     if (m.unit !== "wide") continue;
     const d = fit.foes.find((e) => e.lvl === 2 && e.man === m.id && freeFoe(e)) || nearest(fit.foes.filter((e) => e.lvl === 2 && e.f < 11), m.l, freeFoe, 7);
@@ -460,13 +461,14 @@ export function resumeFit(state) {
 
 // How fast the front is flowing at time t.
 function flowAt(S, t) {
-  const up = clamp((t - 0.05) / 0.4, 0, 1);
-  const down = clamp(1 - (t - S.flowFor) / 1.2, 0.15, 1);
+  const up = clamp((t - 0.05) / 0.35, 0, 1);
+  if (S.late !== undefined) return lerp(S.flow * up, S.late, clamp((t - S.flowFor) / 0.6, 0, 1));
+  const down = clamp(1 - (t - S.flowFor) / 1.2, 0.25, 1);
   return S.flow * up * down;
 }
 
 // `run`: null before the handoff, else the film's view of the carry:
-// { rb, tackler, at(t), left, spot, chase }.
+// { rb, tackler, misser, at(t), t, end, left, spot, hunt, miss }.
 export function moveFit(state, dt, run) {
   const fit = state.runFit;
   const S = SCHEMES[fit.runType] || SCHEMES.insideZone;
@@ -510,23 +512,26 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     const edge = Math.abs(d.l) > 3.5;
     let push = B.drive + m.push + fit.bias + (two ? B.comboPush : 0) + (fit.lean || 0);
     if (m.lost) push -= 1.2;
-    // The first surge dies away.
+    // The first surge dies away, and the front rolls on after the back.
     push *= clamp(1.2 - age / 2.5, 0.3, 1.2);
-    vx = flow * m.k * (edge && S.kind !== "zone" ? 0.4 : 0.95);
-    vy = push;
+    const surge = B.surge * clamp((state.t - 1.4) / 0.8, 0, 1) * (m.lost ? 0 : 1);
+    vx = flow * m.k * (edge && S.kind !== "zone" ? 0.6 : 0.95);
+    vy = push + surge;
     if (m.kick) {
       vx = fit.side * B.kick * clamp(1.3 - age, 0.2, 1);
-      vy = 0.3;
-    } else if (m.job === "down") vx = -fit.side * 0.45 * clamp(1.3 - age / 1.5, 0.2, 1);
-    else if (S.kind === "draw" && d.role === "rush") {
-      vy = -1.3 * clamp(1.5 - age, 0.2, 1.2);
+      vy = 0.3 + surge * 0.5;
+    } else if (m.job === "hinge") {
+      vx = fit.side * 0.5;
+      vy = push * 0.5 + surge * 0.6;
+    } else if (S.kind === "draw" && d.role === "rush") {
+      vy = -1.2 * clamp(1.5 - age, 0.2, 1.2);
       vx = Math.sign(d.l) * fit.side * 0.8;
-    } else if (m.job === "base" && edge) vx = Math.sign(d.l) * fit.side * 0.4;
+    } else if (m.job === "base" && edge) vx += Math.sign(d.l) * fit.side * 0.3 * clamp(1.2 - age, 0, 1);
     // A little give and take.
     vy += 0.25 * sin(state.t * 3.1 + m.luck * 40);
   } else {
-    vx = (S.kind === "zone" ? flow * 0.6 : 0.3 * d.lane) * m.k;
-    vy = 0.35 + m.push * 0.5;
+    vx = (S.kind === "zone" ? flow * 0.7 : flow * 0.6 + 0.3 * d.lane) * m.k;
+    vy = 0.5 + m.push * 0.5;
     if (m.job === "stalk") {
       vx *= 0.5;
       vy = 0.2 + m.push * 0.4;
@@ -540,7 +545,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     vx += c.x * 3;
     vy += c.y * 3;
   }
-  ease(q, vx, vy, dt, 5);
+  ease(q, vx, vy, dt, age < 0.5 ? 8 : 5);
   face(q, state.byId[m.id]);
   if (q.rush) q.rush.engagedT += dt;
 }
@@ -653,7 +658,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
 
   if (S.sell && t < S.sell && m.unit === "line") {
     // Showing pass.
-    runTo(p, X(m.l), state.los + m.f - 0.9, 2.2, dt);
+    runTo(p, X(m.l * 1.15), state.los + m.f - 1.1, 2.4, dt);
     p.faceTarget = { x: p.x, y: p.y + 5 };
     return;
   }
@@ -679,8 +684,9 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     let ax = q.x + q.vx * 0.25;
     let ay = q.y + q.vy * 0.25 - 0.6;
     if (m.kick) ax -= side * 0.6;
-    else if (m.job === "reach") ax += side * 0.3;
+    else if (m.job === "reach") ax += side * (0.3 + Math.abs(flow) * 0.2);
     else if (m.job === "down") ax += side * 0.4;
+    else if (m.job === "hinge") ax += side * 0.5;
     if (d.by.length) {
       const o = state.byId[d.by[0]];
       ax += (Math.sign(p.x - o.x) || 1) * 0.5;
@@ -693,8 +699,13 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     v *= m.k;
     if (m.job === "climb" && d.lvl > 0) {
       // Through his own gap first, then to his man.
-      if (p.y < state.los + 0.2 && Math.abs(ax - p.x) > 1.5) ax = lerp(p.x + flow * 0.5, ax, 0.45);
-      if (t < 0.7 && S.kind === "zone") ax = lerp(p.x + side, ax, 0.4);
+      if (p.y < state.los + 0.2 && Math.abs(ax - p.x) > 1.5) ax = lerp(p.x + flow * 0.5, ax, 0.6);
+    }
+    if (S.kind === "zone" && m.unit === "line" && t < 0.6 && !m.was) {
+      // The first step is sideways, with the rest of the line.
+      const w = clamp((t - 0.25) / 0.35, 0, 1);
+      ax = lerp(p.x + side * 1.5, ax, 0.25 + 0.75 * w);
+      ay = lerp(p.y + 0.7, ay, 0.25 + 0.75 * w);
     }
     if (m.job === "lead" && p.y < state.los - 1.5) {
       // Clear of the quarterback on the way out.
@@ -705,7 +716,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     }
     if (gap < 2.5 && m.job !== "pull" && m.job !== "lead") face(p, q);
     else p.faceTarget = null;
-    runTo(p, ax, ay, v, dt, v * 0.7);
+    runTo(p, ax, ay, v, dt, v * 0.7, 0, 0, t < 0.8 ? 9 : B.acc);
     // Chasing a man he can't catch: let him go.
     if (run && d.lvl > 0 && (gap > 9 || (q.y < p.y - 1 && gap > 2))) m.on = null;
     return;
@@ -761,7 +772,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
   // Working upfield looking for someone.
   const top = state.los + 3 + m.luck * 2.5;
   p.faceTarget = null;
-  if (p.y < top) runTo(p, p.x + flow * 0.8 + (run ? (rb.x - p.x) * 0.15 : 0), top + 0.5, (m.unit === "lead" ? 4 : 2.4) * m.k, dt);
+  if (p.y < top) runTo(p, p.x + flow * 0.8 + (run ? (rb.x - p.x) * 0.15 : 0), top + 0.5, (m.unit === "lead" ? 4 : 2.6) * m.k, dt);
   else {
     face(p, rb);
     ease(p, 0, 0, dt, 4);
@@ -777,7 +788,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
   if (run && d.id === run.misser && run.miss(q, d, dt)) return;
   if (t < d.off) return ease(q, 0, 0, dt);
 
-  const chasing = run && (d.free || (run.t > 0.3 && t > d.read && (d.lvl > 0 ? rb.y > los - 2.2 || d.lvl === 2 && run.t > 0.8 : true)));
+  const chasing = run && (d.free || (run.t > 0.3 && t > d.read && (d.lvl > 0 ? rb.y > los - 1.5 || (d.lvl === 2 && run.t > 0.8) : true)));
   if (chasing && !(d.lvl === 0 && !d.free && d.claimed)) return chase(state, fit, d, q, dt, run);
 
   const x0 = state.ballX + d.l * side;
@@ -793,9 +804,9 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
     if (d.role === "spill") return runTo(q, x0 - side * 0.9, los - 0.9, 2.4, dt);
     if (claimed) {
       // Meet the block, squeezing with the flow.
-      const drift = S.kind === "zone" ? flow * 0.9 * d.k : S.kind === "man" ? flow * 0.6 : 0;
-      const give = clamp((q.y - (los + d.f - S.give * d.k)) * 4, -2, 2);
-      ease(q, drift, -give, dt, 6);
+      const drift = S.kind === "zone" ? flow * 0.8 * d.k : S.kind === "man" ? flow * 0.6 : 0;
+      const give = clamp((q.y - (los + d.f - S.give * d.k)) * 4, -2.4, 2.4);
+      ease(q, drift, -give, dt, 7);
       return;
     }
     if (d.role === "chase") return runTo(q, lerp(x0, rb.x, 0.55), los - 1.6, 2.6, dt, 0.5);
@@ -805,19 +816,19 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
 
   if (d.lvl === 1) {
     const sold = S.sell ? 0.7 : 0;
-    const fooled = fit.runType === "counter" && t < 0.9;
+    const fooled = fit.runType === "counter" && t < 0.8;
     face(q, rb);
     if (t < d.read + sold) {
       // Reading his key.
-      const drift = fooled ? -side * 1.1 : S.kind === "zone" ? side * S.lb * 0.35 : 0;
-      ease(q, drift * d.k, S.sell ? 1.2 : -0.5, dt, 4);
+      const drift = fooled ? -side * 0.8 : S.kind === "zone" ? side * S.lb * 0.45 : side * 0.3;
+      ease(q, drift * d.k, S.sell ? 1.2 : -0.9, dt, 4);
       return;
     }
     const since = t - d.read - sold;
     const shift = S.lb * Math.min(since + 0.4, S.flowFor) * d.k;
     let tx = x0 + side * shift;
     let ty = los + Math.max(0.8, d.f - d.fill * (d.f > 6 ? 1.6 : 1));
-    if (run) tx = lerp(tx, run.at(run.t + 0.8).x + d.lane * 1.5, 0.35);
+    if (run) tx = lerp(tx, run.at(run.t + 0.8).x + d.lane * 1.5, S.kind === "man" ? 0.15 : 0.3);
     if (S.kind === "zone" && since < S.flowFor) tx += side * 0.8;
     ty = Math.min(ty, END_LINE_OPP - 2);
     runTo(q, tx, ty, B.fillSpeed * d.k * (S.lb > 3 ? 1.3 : 1), dt, 0.6, 0, 0, 6);
@@ -845,23 +856,33 @@ function chase(state, fit, d, q, dt, run) {
   const rb = run.rb;
   const gap = dist(q, rb);
   const top = Math.min(q.attrs.speed * 0.92, B.chase * d.k * (d.lvl === 0 ? 0.85 : 1) + (gap > 14 ? 0.8 : 0));
-  // His angle: where the carrier will be when he can get there.
-  const lead = clamp(gap / Math.max(4, top), 0.2, 2.2) * (0.8 + 0.2 * d.lane);
+  let v = top;
+  if (gap < 6) v = Math.min(v, 2.2 + gap * 0.8 + (run.left < 1 ? 1 : 0));
+  if (gap > 30) v *= 0.8;
+  // His angle: where he can cut the carrier off, each man a little off it.
+  const rx = rb.x - q.x;
+  const ry = rb.y - q.y;
+  const sp = Math.max(Math.min(v, hypot(q.vx, q.vy) + 0.8), 3);
+  const a2 = rb.vx * rb.vx + rb.vy * rb.vy - sp * sp;
+  const b2 = rx * rb.vx + ry * rb.vy;
+  const disc = b2 * b2 - a2 * gap * gap;
+  let lead = gap / sp;
+  if (a2 < -0.5 && disc > 0) lead = (b2 + Math.sqrt(disc)) / -a2;
+  else if (a2 >= -0.5 && b2 < -0.5 && disc > 0) lead = (gap * gap) / (-b2 + Math.sqrt(disc));
+  lead = clamp(lead, 0.2, 4) * (1 + 0.15 * d.lane);
   const c = run.at(Math.min(run.t + lead, run.end));
-  let tx = c.x;
-  let ty = c.y;
-  // Each keeps his own lane, closing as the tackle nears.
-  const spread = clamp(run.left / 1.5, 0.35, 1) * (d.lvl === 2 ? 3 : 2.2);
+  // Far off he reads the carrier's line as it is; nearer, where it bends.
+  const w = clamp((gap - 5) / 8, 0, 1) * 0.8;
+  let tx = lerp(c.x, rb.x + rb.vx * lead, w);
+  let ty = lerp(c.y, rb.y + rb.vy * lead, w);
+  // Near the carrier each keeps to his own side of him.
   const s = (q.x - c.x) * c.hy - (q.y - c.y) * c.hx;
   const sg = Math.abs(s) < 0.3 ? Math.sign(d.lane) || 1 : Math.sign(s);
-  const off = spread * (0.6 + 0.5 * Math.abs(d.lane)) + (run.left < 0.6 ? 0.6 : 1);
+  const off = (run.left < 0.8 ? 1.3 : 2.1) * (0.8 + 0.5 * Math.abs(d.lane)) * clamp(1.5 - gap / 7, 0.2, 1.2);
   tx += c.hy * sg * off;
   ty += -c.hx * sg * off;
-  let v = top;
-  if (gap < 5) v = Math.min(v, 2.5 + gap * 0.8 + (run.left < 1 ? 1 : 0));
-  if (gap > 30) v *= 0.8;
   q.faceTarget = gap < 4 && hypot(q.vx, q.vy) < 3.5 ? { x: rb.x, y: rb.y } : null;
-  runTo(q, clamp(tx, 0.5, FIELD_WIDTH - 0.5), clamp(ty, END_LINE_OWN + 1, END_LINE_OPP - 1), v, dt, 1.5, 0, 0, 6.5);
+  runTo(q, clamp(tx, 0.5, FIELD_WIDTH - 0.5), clamp(ty, END_LINE_OWN + 1, END_LINE_OPP - 1), v, dt, gap > 6 ? v : 1.5, 0, 0, 7);
   // Off the carrier's line until the end.
   const room = run.left < 0.25 ? 1.1 : B.room + 0.3;
   const k = clearOf(q, run, room + 0.6);
