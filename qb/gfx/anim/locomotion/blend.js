@@ -461,7 +461,7 @@ export function createBlend(a) {
         // Stay in the backpedal's crouch until the hips have opened.
         if (st.mode === "turn") ctl.sink = 0.08 * (1 - smooth(c.mid, c.mid + 0.4, st.t));
       }
-    } else if (st.mode === "loco") { loco(step); if (held) st.phase = ph01(K.c / 2); }
+    } else if (st.mode === "loco") { loco(step); if (K && K.live) { K.duty = duty; if (held) st.phase = ph01(K.c / 2); } }
 
     if (st.mode === "loco") {
       const S = a.steer, steered = S.live && !S.given && S.way >= 0;

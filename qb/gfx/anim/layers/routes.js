@@ -5,7 +5,7 @@
 // its plant is. The body itself is shaped inside locomotion (routes/body.js,
 // routes/shape.js), so its feet stay locked to the turf.
 import { clamp, wrap, smooth } from "../locomotion/math.js";
-import { createBreakPlan, planBreak } from "../route.js";
+import { createBreakPlan, planBreak, wallBreak } from "../route.js";
 import { createKin, trackKin, replayed, measured } from "../sim-read.js";
 import { createBreak, beginBreak, dropBreak, STOP, SPEED } from "./routes/body.js";
 
@@ -18,7 +18,7 @@ const hash = (seed, k) => {
 };
 
 export default function create() {
-  const men = new WeakMap(), next = createBreakPlan();
+  const men = new WeakMap(), next = createBreakPlan(), wall = createBreakPlan();
   let qx = 0, qy = 0, seen = false;
 
   return {
@@ -84,7 +84,11 @@ export default function create() {
       let N = null;
       o.wait -= dt;
       if (B.live || fresh || o.wait <= 0) {
-        N = share > 0.3 || B.live ? planBreak(next, p, s, replay, 1.15, o.slow > 0.08 || (B.live && B.plan.maybe)) : null;
+        N = share > 0.3 || B.live ? planBreak(next, p, s, replay, 1.3, o.slow > 0.08 || (B.live && B.plan.maybe)) : null;
+        if (N && N.known && N.until < -0.3 && N.kind !== "stop" && Array.isArray(p.breaks)) {
+          const W = wallBreak(wall, p, s, replay, 1.3);
+          if (W) N = W;
+        }
         if (!N) o.wait = 0.08;
       }
 
