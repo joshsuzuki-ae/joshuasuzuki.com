@@ -14,6 +14,7 @@ import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
 import { createShape, shape, chestYaw, leanOf, tiltOf, strideOf } from "./trench/shape.js";
 import { spreadSteps } from "./rush/steps.js";
+import { throughMesh } from "./rush/read.js";
 import { createRecover, trackRecover, chaseOf, steerRecover } from "./rush/recover.js";
 import { createField, readField, seeQb, createRush, trackRush, keepsLegs, steerRush, carryRush, tackling, anticipates } from "./rush/carry.js";
 
@@ -43,6 +44,7 @@ function carried(s) {
 // A back coming for a handoff, or riding the mesh.
 function meshing(p, s) {
   const d = s.drop;
+  if (s.mesh && throughMesh(s, p)) return true;
   if (!d || p.routeKey !== "mesh") return false;
   if (d.run) return true;
   return !!(d.rpo || d.option || d.shovel) && s.phase === "live" && s.t < (d.shovel || d.mesh || 0) + 0.35;
@@ -132,7 +134,9 @@ export default function create() {
     }
     // A receiver who turns to block in mid-stride (screenBlock.from) eases
     // into this carriage, as he does when this layer has had him before.
-    const sb = m.it.p.screenBlock, joined = !!sb && sb.from !== undefined;
+    const sb = m.it.p.screenBlock, mesh = F.play.mesh;
+    // So does a back out of the mesh he ran through.
+    const joined = (!!sb && sb.from !== undefined) || (!!mesh && mesh.rb === m.it.p.id && m.it.p.routeKey !== "mesh" && Number.isFinite(mesh.at) && (mesh.kind === "rpo" || mesh.kind === "option"));
     if (!cut && !(o && o.on) && joined && m.anim.started) {
       o ||= of(m);
       if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }

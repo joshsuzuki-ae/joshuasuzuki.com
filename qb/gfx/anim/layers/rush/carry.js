@@ -11,7 +11,7 @@
 // ball is gone he rises and eases off.
 import { clamp, lerp, smooth, wrap, spring, damp } from "../../locomotion/math.js";
 import { createKin, trackKin, breakdownAt, tackleAt } from "../../sim-read.js";
-import { wonAt, heldAt, looseAt, beatenOf, moveOf, isEdge, readsScreen, shaped, metAt, hipAt } from "./read.js";
+import { wonAt, heldAt, looseAt, beatenOf, moveOf, isEdge, readsScreen, shaped, metAt, hipAt, threatAt } from "./read.js";
 import { createSteps, paceSteps } from "./steps.js";
 
 const S = () => ({ x: 0, v: 0 });
@@ -53,7 +53,7 @@ export function anticipates(m, W) {
 export function createRush(p, s) {
   const edge = isEdge(p, s);
   return {
-    edge, kin: createKin(), won: -1, shown: -1, beat: null, held: false, loose: false, shaped: shaped(s), hip: 0, clear: false, legs: 0.05, side: 1, ripSide: 1, near: 1,
+    edge, kin: createKin(), won: -1, shown: -1, beat: null, held: false, loose: false, shaped: shaped(s), hip: 0, threat: 0, clear: false, legs: 0.05, side: 1, ripSide: 1, near: 1,
     // Eased shares of each part of the rush.
     drive: S(), bend: S(), curve: S(), burst: S(), rip: S(), gather: S(), wrap: S(), spent: S(), load: S(), work: S(), flat: S(),
     lead: S(), low: S(), pace: S(), gain: S(), steps: createSteps(), spread: 0, rate: 1,
@@ -69,7 +69,7 @@ export function createRush(p, s) {
   };
 }
 
-export function resetRush(R) { R.won = R.shown = -1; R.beat = null; R.held = false; R.hip = 0; R.kin.seen = false; }
+export function resetRush(R) { R.won = R.shown = -1; R.beat = null; R.held = false; R.hip = R.threat = 0; R.kin.seen = false; }
 
 // Follows when he came free, every frame he is in play.
 export function trackRush(R, m, s, W, dt, cut, ctx) {
@@ -84,6 +84,7 @@ export function trackRush(R, m, s, W, dt, cut, ctx) {
   // whatever move he had in mind.
   R.clear = R.shaped && R.loose && !held && metAt(s, p, W.t) < 0;
   R.hip = held && R.shaped ? hipAt(s, p, W.t, ctx) : 0;
+  R.threat = held && R.shaped ? threatAt(s, p, W.t, ctx) : 0;
   if (held) { R.won = R.shown = -1; R.beat = null; R.held = true; return; }
   const at = wonAt(s, p, W.t);
   if (at >= 0) {
@@ -204,7 +205,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // Rounding the hip before he is free, he is already driving through,
   // so that he comes out of the block at full tilt.
   const hip = live && R.held ? R.hip : 0;
-  const burst = clamp(up(R.burst, Math.max(1 - smooth(0.4, 1.1, since), smooth(0.2, 1, hip)), 0.06, 0.2, dt, fresh), 0, 1);
+  // Gaining ground on his blocker before that, he starts to lean in.
+  const gain = live && R.held ? 0.4 * R.threat : 0;
+  const burst = clamp(up(R.burst, Math.max(1 - smooth(0.4, 1.1, since), smooth(0.2, 1, hip), gain), 0.06, 0.2, dt, fresh), 0, 1);
   const flat = clamp(go(R.flat, R.won >= 0 && live ? 1 : hip, 0.1, dt, fresh), 0, 1);
   let ripG = 0;
   if (since < 1.2 && R.bd < 3.5) {
