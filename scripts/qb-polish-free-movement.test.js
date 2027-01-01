@@ -307,13 +307,14 @@ test("a queued throw holds him behind the line", () => {
 test("steering held through an RPO's mesh pulls the ball", () => {
   for (const key of ["rpo", "shovel"]) {
     const call = CALLS.get(key);
-    const mesh = DROPS[key].mesh;
     let s = snap(call, { pull: false });
+    // This snap's mesh, which comes later than the table's.
+    const mesh = s.drop.mesh;
     wait(s, 0.2);
     assert.ok(!freePulls(s));
     // Let go before the window: handed off.
     go(s, 1, 0, 0.03);
-    stop(s, 1);
+    stop(s, mesh + 0.5);
     assert.equal(s.result.kind, "run");
     assert.equal(s.steered, undefined);
 
@@ -330,12 +331,12 @@ test("steering held through an RPO's mesh pulls the ball", () => {
     s = snap(call, { pull: false });
     wait(s, 0.3);
     go(s, 1, 0, mesh + 0.3);
-    assert.ok(s.qbPulled && s.free && s.qb.vx > 5);
+    assert.ok(s.qbPulled && s.free && s.qb.vx > 5, `${key} at ${s.qb.vx}`);
 
     s = snap({ ...call, freeScramble: false }, { pull: false });
     wait(s, 0.3);
     assert.ok(!freePulls(s));
-    go(s, 1, 0, 1);
+    go(s, 1, 0, mesh + 0.5);
     assert.equal(s.result.kind, "run");
   }
   const s = snap(CALLS.get("handoff"));
@@ -367,7 +368,11 @@ test("a tap in any drop shifts it and lets it finish", () => {
     wait(u, 3, freeReady);
     go(u, 1, 0, 0.12);
     go(u, 0, 0, 5, undefined, (q) => q.t >= end);
-    within(u.qb.y - plain.qb.y, -0.15, 0.15, `${key} depth`);
+    // Left alone after pulling an RPO he gives a step in the pocket, as
+    // other drops hitch about it. A tap takes his feet over, so that step
+    // is left out of the depth the drop ended at.
+    const gave = plain.rpoRun && plain.rpoRun.settle ? plain.rpoRun.settle.dy : 0;
+    within(u.qb.y - (plain.qb.y - gave), -0.15, 0.15, `${key} depth`);
     within(u.qb.x - plain.qb.x, 0.55, 1.2, `${key} shift`);
     within(u.setPoint.y - plain.setPoint.y, -0.05, 0.05, `${key} setPoint`);
     assert.deepEqual(u.beats, plain.beats);
