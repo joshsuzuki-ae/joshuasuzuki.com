@@ -13,6 +13,8 @@ import { flightTime } from "../qb/js/sim/ball.js";
 import { roomAt, reactOf } from "../qb/js/sim/ball-read.js";
 import { liveCost, finalCost, createLiveClock } from "../qb/fp/js/scoreboard/clock.js";
 import { WINDUP } from "../qb/js/sim/play-clock.js";
+import { RUSHED, leadJudged, leadTrace, traceLead, leadOf } from "../qb/js/sim/key-lead.js";
+import { LEAD, LADDER, beatVerdict, keepsWorth, windowStart, readWorth } from "../qb/js/sim/read-ladder.js";
 import { KEY_CLOCK, windupOf, downAt, beatenPress, contactYards, atContact, thrownWhistle } from "../qb/js/sim/key-clock.js";
 
 const setupOf = (more = {}) => ({ seed: 500, knobs: KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 2, togo: 8, formation: "gunTrips", concept: "stick", kill: "stick", coverage: "cover3", auto: true, motion: null, noPickOnRightRead: true, ...more });
@@ -244,4 +246,66 @@ test("with the clock to stop, a man running hard for the sideline is counted out
   assert.equal(says({ workingBack: true }), false);
   assert.equal(says({ stopClock: false }), false);
   assert.equal(says({}, 1), false, "the earlier model keeps its rule");
+});
+
+test("the lead is shortened where a throw would guess at a break, and kept whole once he is ready", () => {
+  assert.equal(leadJudged(freshSnap(setupOf({ concept: "rbScreen", kill: "rbScreen" }))), false);
+  assert.equal(leadJudged({ ...freshSnap(setup), physics: 1 }), false);
+  // The first route on these concepts that may be thrown only from some moment on.
+  let found = null;
+  for (const concept of ["curlFlat", "dagger", "drive"]) {
+    const s = freshSnap(setupOf({ concept, kill: concept }));
+    const trace = leadTrace(s);
+    assert.ok(trace);
+    while (s.phase !== "dead" && !s.tackle && s.t < s.lastBeat + 1) { step(s); traceLead(trace, s); }
+    for (const { id } of s.reads) {
+      const run = s.byId[id].route && s.byId[id].route.run;
+      const ready = run && run.readyT;
+      if (!Number.isFinite(ready) || ready < s.clock.setAt + 0.2 || ready + 1 > s.t) continue;
+      const at = (release) => leadOf(trace, s, id, release - WINDUP, release, 18, 0.8);
+      const early = at(ready + 0.05);
+      const last = Math.max(ready, ...(s.byId[id].breaks || []).map((b) => b.t));
+      if (early.rushed && early.rushed.why === "break" && last + LEAD + 0.1 < s.t) { found = { early, late: at(last + LEAD + 0.1) }; break; }
+    }
+    if (found) break;
+  }
+  assert.ok(found, "some route is rushed just before it is ready");
+  assert.ok(found.early.rushed.lead >= RUSHED.least && found.early.rushed.lead < LEAD, `${found.early.rushed.lead}`);
+  assert.deepEqual(found.late, { rushed: null, noBreak: true });
+  // What a key carries is plain data inside the lead.
+  for (const rd of key.reads) if (rd.rushed) assert.ok(rd.rushed.lead >= RUSHED.least && rd.rushed.lead <= LEAD && !rd.onHitch);
+});
+
+test("a rushed press in the lead is a shade early: worth 0, and the no-pick rule agrees", () => {
+  const s0 = freshSnap(setup);
+  const id = s0.reads[0].id;
+  const s = play(setup, { id, t: s0.beats[1] });
+  assert.ok(s.throwInfo);
+  const pressed = s.throwInfo.commandT;
+  const an = keyAt(s, pressed + 0.3);
+  const rd = Object.assign(an.reads[0], { air: (LADDER.deep + LADDER.veryDeep) / 2 });
+  s.analysis = an;
+  assert.equal(readWorth(s, rd).value, 1);
+  // Not rushed: anticipation, at the read's worth.
+  let g = gradeSnap(s);
+  assert.deepEqual([g.checks.verdict, g.play], ["anticipation", 1], g.why);
+  assert.ok(g.notes.some((n) => n.includes("before he broke")));
+  rd.noBreak = true;
+  assert.ok(gradeSnap(s).notes.some((n) => n.startsWith("Anticipation:") && n.includes("ready for it")));
+  for (const [why, words] of [["break", /too far ahead of his break/], ["feet", /before your feet were set/]]) {
+    rd.rushed = { lead: 0.2, why };
+    g = gradeSnap(s);
+    assert.deepEqual([g.checks.verdict, g.checks.rushed, g.checks.keeps, g.play], ["step", why, false, 0], g.why);
+    assert.match(g.why, words);
+    assert.equal(keepsWorth(s, an, rd, pressed), false);
+    assert.equal(keepsWorth(s, an, rd, rd.idealT - 0.15), true);
+    assert.ok(Math.abs(windowStart(rd, KNOBS.rhythmWidth, 0.7) - (rd.idealT - 0.2)) < 1e-9);
+  }
+  const real = s.result;
+  s.result = { kind: "int", yards: 0, t: real.t };
+  assert.match(gradeSnap(s).notes[0], /before your feet were set\. Wait for the beat\./);
+  s.result = real;
+  // An earlier beat the key studied speaks for the lead.
+  const other = { t: rd.idealT - 0.8, value: 1, int: 0, comp: 1 };
+  assert.equal(beatVerdict(s, { ...rd, other }, pressed, 0.7).verdict, "anticipation");
 });
