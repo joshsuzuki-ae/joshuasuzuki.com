@@ -3414,17 +3414,27 @@ test("Texas: the angle is thrown from his break, and against zone the ball is le
   assert.ok(readyAt > 1.4, `not before he turns in (${readyAt && readyAt.toFixed(2)} s)`);
   assert.ok(rb.route.idx >= 2);
   // Late in the play against zone, the lead is where he sat down.
-  const s2 = m.engine.createSnap(setup(m, { formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
-  m.engine.command(s2, { type: "snap" });
-  for (let i = 0; i < 60 * 2.4 && s2.phase === "live"; i++) m.engine.step(s2);
-  const r2 = s2.byRole.rb;
-  if (r2.status === "settled") {
-    const p = m.engine.predictRoute(r2, 0.5, s2);
-    assert.ok(Math.hypot(p.x - r2.x, p.y - r2.y) < 1.2, "sitting, he's led to where he is");
-  } else {
-    const p = m.engine.predictRoute(r2, 0.6, s2);
-    const sitPt = r2.route.pts.find((q) => q.settleVsZone);
-    assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), "led to his sit, not past it");
+  for (const seed of s.physics === 2 ? [42, 3, 7, 11] : [42]) {
+    const s2 = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
+    m.engine.command(s2, { type: "snap" });
+    const r2 = s2.byRole.rb;
+    if (s2.physics === 2) {
+      // He has read his window and is closing on it.
+      const off = () => {
+        const w = r2.route.pts.find((q) => q.settleVsZone);
+        return Math.hypot(w.x - r2.x, w.y - r2.y);
+      };
+      while (s2.t < 5 && s2.phase === "live" && r2.status !== "settled" && !(r2.route.windowPicked && off() < 2.5)) m.engine.step(s2);
+      assert.ok(r2.route.windowPicked && off() < 2.5, `seed ${seed}: he came to his window (${off().toFixed(1)} yd off)`);
+    } else for (let i = 0; i < 60 * 2.4 && s2.phase === "live"; i++) m.engine.step(s2);
+    if (r2.status === "settled") {
+      const p = m.engine.predictRoute(r2, 0.5, s2);
+      assert.ok(Math.hypot(p.x - r2.x, p.y - r2.y) < 1.2, "sitting, he's led to where he is");
+    } else {
+      const p = m.engine.predictRoute(r2, 0.6, s2);
+      const sitPt = r2.route.pts.find((q) => q.settleVsZone);
+      assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), `seed ${seed}: led to his sit, not past it`);
+    }
   }
 });
 

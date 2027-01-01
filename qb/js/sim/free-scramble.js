@@ -35,7 +35,7 @@
 //   body, trail, face   this file's own bookkeeping
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
-import { LINE_SPLIT, END_LINE_OWN } from "./field.js";
+import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
@@ -105,6 +105,10 @@ export const FREE = {
   keep180: 0.22, // and driven out of a reversal with
   plant: 0.9, // yd/s under which his feet go any way at once
   moveFrom: 5, // yd/s from which a runner's hard cut is recorded in state.moves
+  // The lane of an assisted run tucked out of an assisted escape.
+  laneAccel: 10, // yd/s per second his course is expected to bend
+  laneRoom: 2.2, // yards of room that make a lane open
+  laneWide: 0.4, // what carrying on out to the side costs
   // Gait.
   runFrom: 4.6, // yd/s from which he is running
   runTo: 4.0, // and under which he is stepping again
@@ -1436,4 +1440,55 @@ export function freeFace(state, dt) {
   const m = FREE.faceRate * dt;
   f.face += clamp(want - f.face, -m, m);
   qb.faceTarget = { x: qb.x + cos(UP + f.face) * 10, y: qb.y + sin(UP + f.face) * 10 };
+}
+
+// The lane for an assisted run tucked on the move out of an assisted
+// escape. Each lane is judged along the bend his momentum carries him
+// through. When every lane upfield is shut he carries on out to the side.
+export function bentLane(state) {
+  const qb = state.qb;
+  const top = legsOf(qb);
+  const ahead = Math.max(3, state.los + 1.5 - qb.y);
+  const near = state.defense.filter((d) => !(d.down > 0) && d.y > qb.y - 1.5 && hypot(d.x - qb.x, d.y - qb.y) < 14);
+  const h = 0.1;
+  let best = 0;
+  let bx = 0;
+  let by = ahead;
+  let score = -Infinity;
+  // Lanes -9..9, then 10 and 11 on out to the escape's side.
+  for (let i = -9; i <= 11; i++) {
+    const wide = i > 9;
+    const dx = wide ? state.escapeDir * 9 : i;
+    const dy = wide ? (i === 10 ? 3 : 0.5) : ahead;
+    const l = hypot(dx, dy);
+    const wx = (dx / l) * top;
+    const wy = (dy / l) * top;
+    let x = qb.x;
+    let y = qb.y;
+    let vx = qb.vx;
+    let vy = qb.vy;
+    let room = Math.min(qb.x + dx, FIELD_WIDTH - qb.x - dx) + 1;
+    for (let k = 1; k <= 14 && y < state.los + 1.5; k++) {
+      const ex = wx - vx;
+      const ey = wy - vy;
+      const e = hypot(ex, ey);
+      const f = e > FREE.laneAccel * h ? (FREE.laneAccel * h) / e : 1;
+      vx += ex * f;
+      vy += ey * f;
+      x += vx * h;
+      y += vy * h;
+      const t = Math.min(k * h, 0.5);
+      for (const d of near) room = Math.min(room, hypot(d.x + d.vx * t - x, d.y + d.vy * t - y));
+    }
+    const v = Math.min(room, FREE.laneRoom) - (wide ? FREE.laneWide * (i - 9) : Math.abs(dx) * 0.04) + (i === state.runLaneAt ? 0.35 : 0);
+    if (v > score) {
+      score = v;
+      best = i;
+      bx = dx;
+      by = dy;
+    }
+  }
+  state.runLaneAt = best;
+  state.runLaneDx = bx;
+  return { x: bx, y: by, sprint: true };
 }
