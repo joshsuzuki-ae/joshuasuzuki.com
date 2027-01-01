@@ -15,7 +15,7 @@ export function createExchange() {
 
     // Every held frame, before it is settled.
     // h: { stage, out, entry, taking, hv, changed }. May adjust them or c.o.
-    held() {},
+    held(c, h) { if (c.seenGrip && c.seenGrip.pass) c.seenGrip.pass(c, h); },
 
     // A shovel pass (isFlip). Same calls as hands.js. begin() returns true
     // when it has done hands.begin()'s work; release() returns undefined
