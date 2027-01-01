@@ -118,6 +118,9 @@ export default function make() {
       if (!C) { C = m.coverage = create(m); C.snap = !!m.cut || F.play.t < 0.4; }
       const R = readCover(C.read, m, F, T, men, qb, dt);
       T.tech = R.K; C.tech = R.tech;
+      // Out of the stance his hips are his own at once, however the frames
+      // fell about the snap.
+      if (F.play.t < 0.5 && !T.close && m.intent.legs && !m.intent.over && !m.it.v && !m.intent.ball.on && !(m.owned > 0 && !m.over) && !(m.leaving > 0)) T.give = 0;
       // Coming out of a plant or closing on the ball, he drives hard.
       const urge = R.drive * (1 - T.give);
       if (urge > 0.05) {
@@ -137,14 +140,14 @@ export default function make() {
         if (!S.opened) { C.owns = true; C.ran = 0; }
         else if (S.bail > 0.05) { C.owns = true; C.ran = 0; }
         else {
-          C.ran += dt;
-          // Through the turn and the first strides, then locomotion runs.
+          C.ran = C.snap && S.flip ? S.flipT : C.ran + dt;
           const off = Math.abs(wrap(S.dir - a.heading));
-          const turning = C.owns && (S.flip ? C.ran < 0.45 : C.ran < (v > 6.5 ? 0.12 : S.from === 0 || R.drive > 0.4 ? 0.3 : 0.2));
+          // Through the turn and the first full stride out of it, then locomotion runs.
+          const turning = C.owns && (S.flip ? C.ran < 0.5 : C.ran < (v > 7.5 ? 0.12 : S.from !== 0 && S.flipT < 0.7 ? 0.55 : S.from === 0 || R.drive > 0.4 ? 0.35 : 0.2));
           // Slow, or caught going across his hips, he stays on his own feet.
           const slow = C.owns ? v < 2.8 : v < 2.0;
           const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
-          C.owns = C.snap ? v < 2.2 : !!(turning || slow || across);
+          C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across);
           if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
         }
         // Whatever else takes his legs has them from locomotion.
@@ -201,11 +204,12 @@ export default function make() {
     A.jam = R.jam; A.wait = R.wait;
     A.reachAt = R.toMan;
     A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.8, 2.5, R.far)) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
-    A.bail = S.bail; A.open = S.opened;
+    // Letting go, he keeps the carriage he had.
+    if (S.tech) { A.bail = S.bail; A.open = S.opened; } else { A.bail = G.keep; A.open = G.wasOpen; }
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;
     A.drive = R.drive; A.stag = R.kind === 0 ? 1 : 0.4;
     const work = a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : 0;
-    if (S.opened && !S.bail) A.drive = Math.max(A.drive, 0.6 * work, 0.4 * (1 - smooth(0.1, 0.5, S.openT)) * smooth(0.5, 2, m.intent.speed));
+    if (S.opened && !S.bail) A.drive = Math.max(A.drive, 0.6 * work, 0.8 * (1 - smooth(0.3, 0.8, S.openT)) * smooth(0.5, 2, m.intent.speed));
     const hard = smooth(0.4, 0.95, R.kin.brake) * smooth(1.2, 3, G.top);
     A.brake = S.opened && !S.flip ? 0.5 * hard : hard;
     A.sync = st ? st.phase : NaN; A.pull = C.own < 1 && !C.owns ? 1 : 0;
@@ -222,8 +226,9 @@ export default function make() {
     } else if (!R.hasQb) look = R.watch;
     if (S.opened && S.bail < 0.5) {
       // Out of the turn he looks where he goes, or at the man he goes with.
-      look = S.goal;
-      if (R.has && R.far < 6 && !air && Math.abs(wrap(R.toMan - S.goal)) < 2.2 && m.intent.vy > 0) look = R.toMan;
+      // The head goes round with the hips, a little ahead of them.
+      look = S.flip ? h + S.flip * Math.min(0.45, S.flipT * 6, Math.abs(wrap(S.goal - h))) : S.goal;
+      if (R.has && R.far < 6 && !air && Math.abs(wrap(R.toMan - S.goal)) < 2.2 && m.intent.vy > 0 && (press || !S.flip || Math.abs(wrap(R.toMan - h)) < 1.2)) look = R.toMan;
     }
     A.look = look;
     let chest = clamp(wrap(look - h), -1.5, 1.5) * 0.35;

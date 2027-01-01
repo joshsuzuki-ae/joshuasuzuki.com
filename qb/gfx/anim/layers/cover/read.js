@@ -22,7 +22,7 @@ export function createRead() {
 export function resetRead(R) {
   R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
   R.asked = 0; R.coming = false; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
-  const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN;
+  const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN; K.led = false; K.since = 9; K.lane = NaN; K.bailed = 9;
 }
 
 // The technique d.cover names, or "".
@@ -84,6 +84,17 @@ function bailOver(d, t) {
     if (g.gait !== "shuffle") return true;
   }
   return false;
+}
+
+// Whether the record has him already running, hips open, before `t0`.
+function ranBefore(d, t0) {
+  const c = d.cover, L = c.gaits;
+  if (!openedAt(d, t0)) return false;
+  if (!Array.isArray(L)) return true;
+  let g = null;
+  for (let i = L.length - 1; i >= 0; i--) if (L[i] && typeof L[i] === "object" && L[i].t < t0 - 0.02) { g = L[i]; break; }
+  if (c.tech === "bail") return true;
+  return !g || g.t <= c.openT || g.gait === "run";
 }
 
 // The technique his alignment suggests.
@@ -183,9 +194,12 @@ export function readCover(R, m, F, T, men, qb, dt) {
 
   // ---- What his hips are asked.
   K.on = true; K.ask = ask; K.hold = K.go = false; K.bail = 0; K.chase = false; K.toward = NaN;
+  // The simulation's own facing reads the same however the play is shown.
+  K.led = logged && Number.isFinite(p.facing); K.since = 9; K.lane = NaN; K.bailed = 9;
   if (!logged) R.coming = false;
   K.back = told ? 6.4 : 7.6; K.side = 6.6;
-  K.quick = press || ketch ? 1.05 : 0.9;
+  // Out of a pedal the hips take a little longer than out of press.
+  K.quick = press ? 1.05 : ketch ? 0.95 : 0.8;
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
   if (air && !logged) { K.back = 4.5; K.side = 4; }
 
@@ -207,8 +221,18 @@ export function readCover(R, m, F, T, men, qb, dt) {
       if (to && Number.isFinite(to.x) && Number.isFinite(to.y)) {
         // Breaking on the ball, he plants out of what carries him away from it.
         const aim = Math.atan2(to.y - I.y, to.x - I.x), off = Math.abs(wrap(dir - aim));
-        const gone = t - Math.max(R.askedT, Number.isFinite(B.releaseT) ? B.releaseT : 0);
-        if (!isOpen) {
+        const rel = Number.isFinite(B.releaseT) ? B.releaseT : 0, gone = t - Math.max(R.askedT, rel);
+        K.since = gone;
+        if (K.led) {
+          // Whether he was square as the ball left is in the record, so a
+          // cut into the flight finds him as playing through would.
+          const ran = ranBefore(p, rel);
+          if (ran) K.since = 9;
+          if (!isOpen) {
+            if (!ran && off > 1.3 && gone < 0.9 && (v < 2 || (v < 4.5 && R.kin.accel < 0.5))) K.hold = true;
+            else K.chase = true;
+          }
+        } else if (!isOpen) {
           if (off > 1.3 && gone < 0.9 && (R.kin.accel < 0.5 || v < 2)) K.hold = true;
           else K.chase = true;
         }
@@ -218,11 +242,15 @@ export function readCover(R, m, F, T, men, qb, dt) {
         if (Math.abs(wrap(dir - R.square)) > 1.5 && v < 5.5) K.hold = true;
         else K.chase = true;
       } else if (opened && t - p.cover.openT < 0.6) K.go = true;
+      // The entry that follows openT only notes the turn begun there.
+      if (!(to && Number.isFinite(to.x) && Number.isFinite(to.y))) K.since = t - (opened && R.askedT - p.cover.openT < LAG ? p.cover.openT : R.askedT);
+      if (bail && opened && t - R.askedT < 0.6 && !bailOver(p, R.askedT - 0.02)) { K.since = 9; K.bailed = t - R.askedT; }
     }
     // Pulling up out of a run to come back the way the simulation looks,
     // his hips come round with the plant. Kept until he is going again.
     const round = Math.abs(wrap(T.watch - dir));
-    if (isOpen && ask === ASK.run && (R.coming ? v < 2.5 && (round > 0.8 || v < 1) : v < 3.2 && round > 1.6 && R.kin.accel < -1.5)) { R.coming = true; K.toward = T.watch; }
+    if (K.led) R.coming = isOpen && ask === ASK.run && v < 3 && round > 1.2;
+    else if (isOpen && ask === ASK.run && (R.coming ? v < 2.5 && (round > 0.8 || v < 1) : v < 3.2 && round > 1.6 && R.kin.accel < -1.5)) { R.coming = true; K.toward = T.watch; }
     else R.coming = false;
   } else if (bail && !told && !air && !scramble) {
     if (!R.done) {
@@ -238,13 +266,17 @@ export function readCover(R, m, F, T, men, qb, dt) {
       else if (press && R.gap < 0.8 && back > 1.2) K.go = true;
     }
   }
+  K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
+  if (K.bailed < 1) K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - UP));
   if (K.bail) {
     // Hips open toward the middle of the field.
     const d = v > 0.6 ? dir : UP;
-    K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - d)) || 1;
-    K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
+    // A bail goes down the field; his first slow steps say little of where.
+    K.lane = told ? UP + clamp(wrap(d - UP), -0.9, 0.9) * smooth(0.8, 3.5, v) : NaN;
+    if (told) K.since = t - p.cover.openT;
+    K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - (told ? K.lane : d))) || 1;
     K.open = -K.inside;
-    if (v <= 0.6 && !(isOpen && S.bail > 0)) { K.bail = 0; K.ask = ASK.none; K.square = DOWN + R.inside * 0.9; }
+    if (v <= 0.6 && !K.led && !(isOpen && S.bail > 0)) { K.bail = 0; K.ask = ASK.none; K.square = DOWN + R.inside * 0.9; }
   }
   if (fresh && !told && !K.bail && v > 1.5 && away > 1.6 && Math.abs(wrap(T.watch - dir)) < 1) R.opened = true;
 

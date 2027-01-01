@@ -43,8 +43,13 @@ export const createSteerInput = () => ({ on: false, watch: 0, cover: true, give:
 //   slide   0..1: how far his hips open into a sideways drop
 //   chase   told to run, he runs however nearly forward he goes
 //   toward  world heading he means to break toward as he plants, or NaN
+//   led     inp.steer.watch is the facing the simulation itself turns, which
+//           settles which way round he turns and where slow hips point
+//   since   seconds since the simulation had him open his hips
+//   lane    world heading a bail runs along, or NaN for his path
+//   bailed  seconds since he left his bail
 export const ASK = { none: 0, pedal: 1, shuffle: 2, run: 3, still: 4 };
-export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5, chase: false, toward: NaN });
+export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5, chase: false, toward: NaN, led: false, since: 9, lane: NaN, bailed: 9 });
 
 export function createSteer() {
   return { way: -1, age: 0, want: -1, wantT: 0, flip: 0, flipT: 9, side: 0, goal: 0, live: false, given: false, dir: 0, own: true, adrift: 0, calm: 0, low: 0, bias: 0, watchV: 0, watch: 0,
@@ -257,14 +262,36 @@ function giveWay(rel, v, slide) {
   return sg * Math.min(t, r) * smooth(0.4, 1.4, v);
 }
 
+// The way round the simulation turns from `prev` to `goal`, or 0.
+function ledSide(I, prev, goal) {
+  const on = wrap(goal - I.watch), come = wrap(I.watch - prev);
+  if (Math.abs(on) > 0.7 && Math.abs(on) < 3.05) return Math.sign(on);
+  return Math.abs(come) > 0.5 && Math.abs(come) < 2.9 ? Math.sign(come) : 0;
+}
 function flipTech(S, I, K, a, prev, swing) {
-  if (Math.abs(swing) > 2.5) {
+  const led = K.led && Math.abs(swing) > 2.2 ? ledSide(I, prev, prev + swing) : 0;
+  if (led) { if (led * swing < 0) swing += led * TAU; }
+  else if (Math.abs(swing) > 2.5) {
     const to = wrap(I.watch - prev), ahead = wrap(swing + clamp(a.turnRate, -3, 3) * 0.25);
     const pick = Math.abs(a.face.v) > 3 ? a.face.v : Math.abs(swing + clamp(a.turnRate, -3, 3) * 0.25) <= 2.6 ? ahead
       : Math.abs(S.watchV) > 2.5 ? S.watchV : K.open || (Math.abs(to) > 0.3 && Math.abs(to) < 2.8 ? to : I.open || (a.opt.seed & 1 ? 1 : -1));
     if (pick * swing < 0) swing += Math.sign(pick) * TAU;
   }
   S.flip = Math.sign(swing); S.flipT = 0; S.side = -S.flip; S.swing = Math.abs(swing);
+}
+
+// Where open hips point: along his path, and as he slows to where the
+// simulation faces, a little ahead of it toward his path.
+// Once through his first turn, slow hips keep nearer the simulation's.
+function ledWay(I, dir, v, since) {
+  const d = wrap(dir - I.watch), late = smooth(0.6, 1, since);
+  const most = 0.3 + 3 * smooth(0.6 + 0.6 * late, 2.6 + 1.6 * late, v);
+  return I.watch + clamp(d, -most, most);
+}
+// How far through a hip turn of `swing` radians he is `t` seconds in.
+function through(swing, t, q) {
+  const len = clamp(0.1 + Math.abs(swing) / (clamp(Math.abs(swing) * 3.6, 7.5, 11) * q), 0.25, 0.6);
+  return smooth(0, len + 0.03, t);
 }
 
 function steerTech(a, S, I, K, face, dt, fresh, joined) {
@@ -278,31 +305,42 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
   const told = K.ask !== ASK.none;
   // The simulation has turned him to run.
   const turned = away > 1.15 && off < 1.25 && r > 1.2;
-  const bailing = K.bail > 0.5 && (v > 0.6 || !anew) && r > 1.3;
+  const laned = Number.isFinite(K.lane), lane = laned ? K.lane : S.dir;
+  const bailing = K.bail > 0.5 && (laned && K.led ? true : (v > 0.6 || !anew) && r > 1.3);
+  const led = K.led && told && !bailing, runs = led && K.ask === ASK.run && !K.hold;
 
   if (!(I.hold && !fresh)) {
     let open = S.opened;
     if (bailing) open = true;
     else if (anew && (fresh || !S.opened)) {
-      if (v < 0.8) open = false;
+      if (runs && fresh && (K.go || (away > 0.9 && r > 0.9) || (away > 0.9 && v < 1.2))) open = true;
+      else if (v < 0.8) open = false;
       else if (told) open = K.ask === ASK.run ? !K.hold && (r > 0.9 || v > 2.2 || K.go) : v > most + 1 || K.go;
       else open = r < 0.9 ? v > 2.6 : v > most || ((turned || K.go) && !K.hold && v > 1.2);
       if (!fresh && open !== (S.way === 0 && Math.abs(wrap(dir - prev)) < 1.2) && v > 2) open = S.way === 0;
     } else if (!S.opened) {
       let want = false, wait = 0.05;
-      if (r < 0.9) { want = told ? (v > (K.ask === ASK.run ? (K.chase || K.go ? 1.8 : 2.6) : 3.8) && along > -2) : (v > 2.6 + 0.8 * (K.hold ? 1 : 0) && along > -3) || (v > 1.3 && along > 4 && I.press > 0); wait = 0.04; }
+      if (runs && K.go && (r >= 0.9 || v < 1.2)) { want = true; wait = 0.02; }
+      else if (r < 0.9) { want = told ? (v > (K.ask === ASK.run ? (K.chase || K.go ? 1.8 : 2.6) : 3.8) && along > -2) : (v > 2.6 + 0.8 * (K.hold ? 1 : 0) && along > -3) || (v > 1.3 && along > 4 && I.press > 0); wait = 0.04; }
       else if (v > most) { want = true; wait = 0.06; }
       else if (K.hold) want = false;
-      else if (told) { want = (K.ask === ASK.run || K.go) && v > 0.7; wait = 0.02; }
+      else if (told) { want = (K.ask === ASK.run || K.go) && (v > 0.7 || (runs && away > 1.1)); wait = 0.02; }
       else if (K.go) { want = v > 0.7; wait = 0.02; }
       else { want = turned && v > 1.1; wait = v > 2.5 ? 0.03 : 0.08; }
+      // Dead astern, wait the instant it takes the simulation to show its side.
+      if (runs && want && v > 1 && Math.abs(wrap(S.dir - I.watch)) > 2.9 && S.askT < 0.08) wait = 0.08;
       S.askT = want ? S.askT + dt : 0;
-      if (want && S.askT >= wait) open = true;
+      // Timed from the record, so any frame rate opens at the same moment.
+      if (runs && want && K.go && K.since < 0.3) { if (K.since >= wait - 1e-6) open = true; }
+      else if (want && S.askT >= wait - 1e-6) open = true;
     } else {
       let want = false, wait = 0.15;
-      if (v < 0.6) { want = !(told && S.from !== 0 && S.openT < 1 && (K.ask === ASK.run || K.ask === ASK.still)); wait = 0.12; }
+      if (runs && v < 0.6) want = false;
+      else if (v < 0.6) { want = !(told && S.from !== 0 && S.openT < 1 && (K.ask === ASK.run || K.ask === ASK.still)); wait = 0.12; }
       else if (K.hold) { want = v < most - 1; wait = 0.1; }
-      else if (told) { want = (K.ask === ASK.pedal || K.ask === ASK.shuffle || (K.ask === ASK.still && v < 1.5)) && !K.go && v < most - 0.8; wait = 0.05; }
+      else if (told) { want = (K.ask === ASK.pedal || K.ask === ASK.shuffle || (K.ask === ASK.still && v < 1.5)) && !K.go && v < most - 0.8; wait = 0.05;
+        // Still running on as the simulation faces, the log is behind him.
+        if (led && v > 3.4 && off < 0.5 && away > 1.5 && r > 1.5) want = false; }
       else if (r < 0.9) { want = v < 1.8; wait = 0.2; }
       else {
         // Back to a pedal only once he has gathered himself.
@@ -310,16 +348,22 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
         want = !K.go && slow && away < 0.9 && off > 1.3 && v < most - 1.2; wait = 0.12;
       }
       S.askT = want ? S.askT + dt : 0;
-      if (want && S.askT >= wait && S.openT > (S.from === 0 ? 0.3 : told ? 0.4 : 0.6)) open = false;
+      if (want && S.askT >= wait - 1e-6 && S.openT > (S.from === 0 ? 0.3 : told ? 0.4 : 0.6)) open = false;
     }
     if (open !== S.opened || anew) {
       const was = S.opened;
       S.opened = open; S.askT = 0; S.age = 0; S.lean = anew ? 0 : S.lean;
       if (open) {
         S.openT = anew ? 9 : 0; S.from = S.way;
-        if (!anew && !was && I.give < 0.5) {
-          const goal = bailing ? S.dir + K.inside * K.angle : S.dir, swing = wrap(goal - prev);
-          if (Math.abs(swing) > 0.9) flipTech(S, I, K, a, prev, swing);
+        if ((!anew || (!fresh && bailing && laned && K.led)) && !was && I.give < 0.5) {
+          const goal = bailing ? lane + K.inside * K.angle : runs ? ledWay(I, S.dir, v, K.since) : S.dir;
+          let swing = wrap(goal - prev);
+          // A bail always opens toward the middle.
+          if (bailing && laned && swing * K.inside > 0.6) swing -= K.inside * TAU;
+          if (Math.abs(swing) > 0.9) {
+            if (bailing && laned) { S.flip = Math.sign(swing); S.flipT = 0; S.side = -S.flip; S.swing = Math.abs(swing); }
+            else flipTech(S, I, K, a, prev, swing);
+          }
         }
       } else if (!anew) {
         S.flip = 0; S.openT = 0;
@@ -330,14 +374,15 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
 
     if (S.opened) {
       const b = bailing ? K.bail : 0;
-      S.bail = anew ? b : S.bail + clamp(b - S.bail, -dt / 0.3, dt / 0.25);
+      S.bail = anew ? (fresh && !bailing && K.bailed < 0.3 ? 1 - K.bailed / 0.3 : b) : S.bail + clamp(b - S.bail, -dt / 0.3, dt / 0.25);
+      if (fresh && S.bail > 0 && !bailing) { S.flipT = S.openT = K.bailed; S.side = K.inside; S.swing = K.angle; S.from = 1; }
       if (!bailing && S.bail > 0 && S.bail + dt / 0.3 >= 1 - 1e-6 && !anew) { S.flipT = 0; S.side = K.inside; S.swing = K.angle; S.openT = 0; S.from = 1; }
       // Planting to come back, his hips start round before his path does.
-      const aims = Number.isFinite(K.toward) && !bailing, way = aims ? K.toward : S.dir;
+      const aims = (Number.isFinite(K.toward) || runs) && !bailing || (bailing && laned), way = runs ? ledWay(I, S.dir, v, K.since) : bailing ? lane : aims ? K.toward : S.dir;
       // Running one way and sent sharply back the other.
       if (!S.flip && !anew && !bailing && (v > 2.2 || aims) && I.give < 0.5 && S.flipT > 0.6) {
         const swing = wrap(way - prev);
-        if (Math.abs(swing) > 1.7) flipTech(S, I, K, a, prev, swing);
+        if (Math.abs(swing) > (runs && v < 3 ? 1.2 : 1.7)) flipTech(S, I, K, a, prev, swing);
       }
       let o = wrap(I.watch - way);
       if (S.side && o * S.side < -2.3) o += S.side * TAU;
@@ -385,18 +430,35 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
     return face;
   }
   if (I.give > 0) { goal += wrap(face - goal) * I.give; if (I.give > 0.5) S.flip = 0; }
-  if (fresh) { a.face.x = a.faceGoal = goal; a.face.v = 0; return goal; }
+  if (fresh) {
+    a.face.x = a.faceGoal = goal; a.face.v = 0;
+    // Cut into the middle of a turn, he is part of the way round.
+    const bails = bailing && laned && K.led;
+    if ((runs || bails) && S.opened && I.give < 0.5 && K.since < 0.7) {
+      const from = bails ? -H : K.square + giveWay(rel, v, K.slide);
+      let swing = wrap(goal - from);
+      if (bails) { if (swing * K.inside > 0.6) swing -= K.inside * TAU; }
+      else if (Math.abs(swing) > 2.2) { const sg = ledSide(I, from, goal); if (sg * swing < 0) swing += sg * TAU; }
+      const u = through(swing, K.since, K.quick), rest = swing * (1 - u);
+      if (Math.abs(swing) > 0.9 && Math.abs(rest) > 0.35) {
+        S.flip = Math.sign(swing); S.flipT = Math.max(0.01, K.since); S.side = -S.flip; S.swing = Math.abs(swing);
+        S.openT = K.since; S.from = 3;
+        a.face.x = goal - rest; a.face.v = S.flip * Math.min(8, 30 * K.since);
+      }
+    }
+    return goal;
+  }
   if (!(dt > 0)) return goal;
 
   let err = wrap(goal - prev);
   if (S.flip) {
-    if (err * S.flip < 0 && Math.abs(err) > 2.2 && S.flipT < 0.45) err += S.flip * TAU;
+    if (err * S.flip < 0 && Math.abs(err) > (led ? 1.8 : 2.2) && S.flipT < (led ? 0.6 : 0.45)) err += S.flip * TAU;
     if (Math.abs(err) < 0.3 || S.flipT > 0.8 || err * S.flip < 0) S.flip = 0;
   }
-  // A hip turn takes about as long whatever its size: near 0.27 s.
+  // A hip turn takes about as long whatever its size: near 0.27 s in press, 0.33 s out of a pedal.
   const q = K.quick, big = S.flipT < 0.7;
-  const cap = S.flip ? clamp(S.swing * 3.6, 7.5, 11) * q : big || Math.abs(err) > 1.2 ? 9 : S.opened && v > 3 ? 9 : 5.5;
-  const alpha = S.flip ? 85 * q : 60, gain = S.flip || big ? 15 * q : S.opened && v > 3 ? 14 : 9;
+  const cap = S.flip ? clamp(S.swing * 3.6, 7.5, 11) * q : big || Math.abs(err) > 1.2 ? 9 : (S.opened && v > 3) || runs ? 9 : 5.5;
+  const alpha = S.flip ? 80 * q : runs ? 80 : 60, gain = S.flip || big ? 14 * q : (S.opened && v > 3) || runs ? 14 : 9;
   const ff = S.opened && !S.flip && I.give < 0.5 && !I.hold ? clamp(a.turnRate, -5, 5) * smooth(2, 4, v) : 0;
   const n = Math.max(1, Math.ceil(dt * 120 - 1e-6)), h = dt / n;
   let x = prev, w = a.face.v;

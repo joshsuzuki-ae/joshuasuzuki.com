@@ -33,7 +33,7 @@ const log = (tech, openT, ...gaits) => ({ tech, openT, gaits: gaits.map(([t, gai
 
 // One defender on the left, `depth` off the line, going as `go(t)` says,
 // with a receiver coming at him when `man` gives that one's speed.
-function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false }) {
+function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false }) {
   const b = builds.receiver, a = M.anim.createAnimator(b.lib, { seed: 3, scale }), T = M.steer.createSteerInput();
   Object.assign(T, { on: true, cover: true, watch: DOWN });
   const R = M.read.createRead(), p = { id: "d_LCB", pos, side: "D", cover, truePre: { x: 10, y: 30 + depth } };
@@ -51,6 +51,7 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     r.p.vy = Math.min(man, t * 8); r.y += r.p.vy * dt;
     if (t < from) continue;
     T.watch = watch(t);
+    if (led) p.facing = T.watch;
     M.read.readCover(R, m, F, T, men, q, dt);
     T.tech = R.K;
     Object.assign(inp, { x: I.x, y: I.y, vx, vy, face: T.watch });
@@ -95,6 +96,27 @@ test("the record is followed: he pedals until it opens his hips, and squares up 
   for (const at of [0.6, 2]) {
     const o = drill({ cover: log("off", at, [0.3, "pedal"], [at + 0.13, "run"]), man: 6, depth: 9, go: back(2.5), secs: at + 0.5 });
     assert.ok(o.turned >= at && o.turned < at + 0.15, `turned at ${o.turned} for ${at}`);
+  }
+});
+
+test("led by the simulation's facing, he turns its way at any frame rate and after a cut", () => {
+  const cover = log("zone", 1, [0.3, "pedal"], [1.13, "run"]);
+  for (const side of [1, -1]) {
+    const watch = (t) => wrap(DOWN + side * Math.min(Math.PI - 0.05, Math.max(0, t - 1) * 7.5));
+    const run = (o) => drill({ cover, go: back(3.5), watch, led: true, secs: 1.8, ...o });
+    const o = run({});
+    assert.ok(wrap(o.at(1.2).head - DOWN) * side > 0.3, `turned to ${o.at(1.2).head}`);
+    for (const other of [run({ fps: 20 }), run({ fps: 120 }), run({ from: 1.2 })]) {
+      const d = Math.abs(wrap(other.at(1.25).head - o.at(1.25).head));
+      assert.ok(d < 0.7, `${d} apart`);
+    }
+    assert.ok(o.at(1.7).off > 2.6);
+  }
+  const bail = log("bail", 0.02, [0.15, "shuffle"], [1.6, "run"]), go = back(5.8);
+  const o = drill({ cover: bail, depth: 1.5, go, led: true, secs: 2.2 });
+  for (const from of [0.05, 0.2, 1.7]) {
+    const cut = drill({ cover: bail, depth: 1.5, go, led: true, secs: from + 0.3, from });
+    assert.ok(Math.abs(wrap(cut.rows[0].head - o.at(cut.rows[0].t).head)) < 0.6, `cut at ${from}`);
   }
 });
 
