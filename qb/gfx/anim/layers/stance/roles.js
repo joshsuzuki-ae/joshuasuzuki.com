@@ -312,7 +312,7 @@ export function build(B, C, seed, env = {}) {
       const st = (on ? 0.96 : tight ? 0.82 : 0.92) + j(2) * 0.14, w = (tight ? 0.15 : 0.12) + j(3) * 0.025;
       lead = IN;
       // Deeper lean goes with a more bent front knee.
-      const low = spread(5, 4), deg = (on ? 28 : tight ? 32 : 26) + low * 13, z = 0.04;
+      const low = spread(5, 4), deg = (on ? 28 : tight ? 32 : 27) + low * (low < 0 ? 10 : 12), z = 0.04;
       const share = 0.4 + j(17) * 0.03;
       trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.12 + j(9) * 0.06, reach: 0.04 });
       s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
@@ -417,8 +417,8 @@ export function build(B, C, seed, env = {}) {
       leanTo(32 + low * 11); bendTo(42 + low * 10);
       const style = one(1, 5), h = j(13) * 0.05;
       if (style === 0) { loose(1, 0.22 + h, 0.08, 0.9); loose(-1, 0.22 + h, 0.08, 0.9); }
-      else if (style === 1) { hand(IN, from(IN, 0.04, -0.66 + h, 0.36), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.02), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
-      else if (style === 2) { onThigh(OUT, 0.5, 0.06); loose(IN, 0.24, 0.08, 0.9); }
+      else if (style === 1) { hand(IN, from(IN, 0.04, -0.74 + h, 0.32), dir(IN, 0.4, -0.6, -1), { curl: 0.6 }); hand(OUT, from(OUT, 0.12, -0.82, -0.02), dir(OUT, 0.4, 0.2, -1), { curl: 0.6 }); }
+      else if (style === 2) { loose(OUT, 0.1, 0.12, 0.92); loose(IN, 0.28 + h, 0.06, 0.86); }
       else if (style === 3) { guard(1, 0.08, -0.8 + h, 0.34, { curl: 0.5 }); guard(-1, 0.08, -0.8 + h, 0.34, { curl: 0.5 }); }
       else { loose(IN, 0.3, 0.06, 0.86); loose(OUT, 0.16 + h, 0.1, 0.92); }
       life = { sway: 1, breath: 1, scan: 0.3, every: 2.2, hands: 1, bob: 0.5 };
