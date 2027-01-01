@@ -5541,7 +5541,7 @@ function screenStep(state, carrier, dt) {
       let bd = sc.option ? SCREEN.joinTake : 9;
       for (const t of threats) {
         if (taken.has(t.d.id)) continue;
-        const dd = hypot(t.d.x - b.x, t.d.y - b.y) - (body ? stickTo(b, t.d) : 0);
+        const dd = hypot(t.d.x - b.x, t.d.y - b.y);
         if (dd < bd) {
           bd = dd;
           best = t.d;
@@ -5562,7 +5562,7 @@ function screenStep(state, carrier, dt) {
     let bd = Infinity;
     for (const b of free) {
       if (plan.has(b.id) || (b.pos === "OL" && !b.screenBlock.released)) continue;
-      const dd = hypot(fit.x - b.x, fit.y - b.y) - (body ? stickTo(b, t.d) : 0);
+      const dd = hypot(fit.x - b.x, fit.y - b.y) - (body && carrier ? stickTo(b, t.d) : 0);
       if (dd < bd) {
         bd = dd;
         best = b;

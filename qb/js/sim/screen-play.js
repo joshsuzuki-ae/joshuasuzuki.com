@@ -98,7 +98,7 @@ export const SCREEN_PLAY = {
   swingMost: 0.9, // and how far round from where he took him
   pull: 2.2, // yd/s he closes up on him at, at most
   absorb: 16, // yd/s per second the contact takes off his man
-  stick: 2.5, // yards nearer another man has to be before a blocker leaves the one he is after
+  stick: 2.5, // after the catch, yards nearer another man has to be before a blocker leaves the one he is after
   // In pass protection on a called screen: how fast an engaged blocker
   // works square on his man, and how quickly his pace changes.
   square: { pull: 2.6, top: 5, rate: 10 },
@@ -106,13 +106,13 @@ export const SCREEN_PLAY = {
   rallyAt: 1.0, // and how far from the line they come
   // Seconds after the release that defenders near a screen break on it
   // while the ball is in the air, and from how far.
-  trigger: { rb: 0.4, te: 0.32, bubble: 0.32, other: 0.32 },
+  trigger: { rb: 0.4, te: 0.32, bubble: 0.35, other: 0.32 },
   triggerFrom: 14,
   triggerAt: 1.5, // yards upfield of the catch that they come to
   drive: 2.2, // yd/s a receiver drives his man downfield once the screen is late
 
   // The carry.
-  carry: { rb: 0.74, te: 0.57, bubble: 0.74, other: 0.68 }, // share of top speed
+  carry: { rb: 0.74, te: 0.57, bubble: 0.77, other: 0.68 }, // share of top speed
   carryOpen: 0.08, // more with nobody near
   carryTurn: 0.8,
   turnFor: 0.5, // seconds out of the catch that his feet bring him round
@@ -729,7 +729,7 @@ function runTo(b, tx, ty, top, vEnd, dt) {
   go(b, dx, dy, top, dt);
 }
 
-// Yards of head start `b` gives `d` when he is already after him.
+// Yards of head start `b` gives `d` after the catch when he is already after him.
 export const stickTo = (b, d) => (b.screenBlock.after === d.id ? K.stick : 0);
 
 const SQUARE = { free: true };
