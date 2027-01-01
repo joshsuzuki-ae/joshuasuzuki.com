@@ -124,6 +124,7 @@ export const CONTACT = {
   swingHit: 0.6, // the same after a hard hit
   grip: 40, // yd/s^2 at which he goes with the carrier after a hard hit
   pullUp: 8, // most yd/s^2 a blocker pulls up at once the tackle is made
+  drift: 2, // yd/s under which a held carrier keeps facing the way he was
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -1422,6 +1423,11 @@ export function struggleStep(state, dt) {
   c.vx = (nx - c.x) / dt;
   c.vy = (ny - c.y) / dt;
   const cv = len(c.vx, c.vy);
+  // Once down to a drift, he keeps facing the way he was.
+  if (!S.steady && cv < CONTACT.drift) {
+    S.steady = true;
+    S.face = c.facing;
+  }
   if (S.steady) c.faceTarget = { x: nx + cos(S.face) * 5, y: ny + sin(S.face) * 5 };
   T.stage = t >= T.fallT ? "fall" : "drive";
   const chasers = chasersOf(state, c);

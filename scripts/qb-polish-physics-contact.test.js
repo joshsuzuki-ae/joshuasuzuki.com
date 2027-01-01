@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { DT, createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
+import { integrate } from "../qb/js/sim/players.js";
 import { FIELD_WIDTH, GOAL_OPP } from "../qb/js/sim/field.js";
 import { CONTACT, meetBall, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
 
@@ -328,6 +329,44 @@ test("a scrambling quarterback met head on keeps his tackler in front", () => {
     if (T.from === "front") front++;
   }
   assert.ok(front >= 3, `${front} tackles from in front`);
+});
+
+test("a carrier drifting slowly in the struggle keeps his facing", () => {
+  const { s, c } = staged(1, 26, 50, 0, 6);
+  const d = s.defense[6];
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Met running across the field and carried on to (mx, my) from there.
+  const play = (seed, v, mx, my, dur) => {
+    s.setup.throwSeed = seed;
+    Object.assign(c, { x: 26, y: 50, vx: -v, vy: 0.1, facing: Math.PI });
+    Object.assign(d, { x: 25.3, y: 50.6, vx: 5.8, vy: -0.6 });
+    const T = startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+    const free = !s.struggle.steady;
+    Object.assign(T, { spot: { x: 26 + mx, y: 50 + my }, t1: T.t0 + dur, fallT: T.t0 + dur - 0.4 });
+    let slow = 0;
+    let bent = 0;
+    while (s.struggle) {
+      const was = c.facing;
+      s.t += DT;
+      struggleStep(s, DT);
+      integrate(c, DT);
+      integrate(d, DT);
+      if (speed(c) < 1.5) slow += off(c.facing, was);
+      if (speed(c) > 0.6) bent = Math.max(bent, off(Math.atan2(c.vy, c.vx), Math.PI));
+    }
+    return { free, slow, bent, turn: off(c.facing, Math.PI) };
+  };
+  let tried = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = play(i, 3.9, -0.36, 0.46, 1.1);
+    if (!r.free || r.bent < 1.5) continue;
+    tried++;
+    assert.ok(r.slow < 0.01 && r.turn < 0.8, JSON.stringify(r));
+    // Still moving with some pace, he turns with his path.
+    const q = play(i, 6, -1.8, 2.4, 0.9);
+    assert.ok(q.turn > 0.4, JSON.stringify(q));
+  }
+  assert.ok(tried >= 4, `${tried} struggles bent round`);
 });
 
 test("a catch coming back to the ball turns upfield", () => {

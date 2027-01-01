@@ -47,7 +47,7 @@ export const COVER = {
   ballMost: 0.98, // and running under a long ball with its receiver
   stride: 4, // yd/s from which a ball is taken in stride
   strideFrom: 12, // and yards downfield
-  strideOff: 0.4, // yards off the spot he keeps, on his own side of it
+  strideOff: 1.0, // yards off the spot he keeps, on his own side of it
   strideVary: 0.3, // and yards either way from one man to the next
   strideMid: 1.1, // the same on a ball that comes down at `strideFrom`, easing to `strideOff` by `strideDeep`
   strideDeep: 21,
