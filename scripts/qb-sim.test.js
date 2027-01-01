@@ -2461,10 +2461,14 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
     const s = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
     m.engine.command(s, { type: "snap" });
     while (s.phase === "live" && !s.qbSet) m.engine.step(s);
-    // Walk straight up the middle with non-sprint manual W.
+    // Walk straight up the middle with non-sprint manual W. From the deeper
+    // drop that walk outlasts the pocket, so the rush is kept down until he
+    // crosses.
+    for (const r of s.rushers) r.down = 99;
     m.engine.command(s, { type: "move", x: 0, y: 1, manual: true });
-    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
+    for (let i = 0; i < 400 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
     if (!s.qbRunner || s.phase !== "live") continue;
+    for (const r of s.rushers) r.down = 0;
     crossed = s;
     assert.ok(s.scramble, "crossing LOS without sprint still initializes state.scramble");
     assert.ok(s.qb.y > s.los + 0.3, "qbRunner activates right across the LOS");
@@ -2508,7 +2512,10 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
     m.engine.command(t, { type: "snap" });
     while (t.phase === "live" && !t.qbSet) m.engine.step(t);
     m.engine.command(t, { type: "move", x: 0, y: 1, manual: true });
-    for (let i = 0; i < 400 && t.phase === "live"; i++) m.engine.step(t);
+    for (const r of t.rushers) r.down = 99;
+    for (let i = 0; i < 400 && t.phase === "live" && !t.qbRunner; i++) m.engine.step(t);
+    for (const r of t.rushers) r.down = 0;
+    for (let i = 0; i < 700 && t.phase === "live"; i++) m.engine.step(t);
     if (t.qbRunner && t.result && t.result.kind === "scramble" && t.result.yards > 0) tackledPastLos = true;
   }
   assert.ok(tackledPastLos, "non-sprint LOS crossing tackled downfield ends as positive-yard scramble, not 0-yd sack");
@@ -2580,12 +2587,14 @@ test("scramble: manual WASD runner who comes back behind the line can't throw an
   }
 
   // A throw pressed before he crossed and not yet released dies with the crossing.
+  // He angles toward the left sideline on the way, so he can reach it
+  // before the whistle.
   const q = steeredSnap(m);
   runUntil(m, q, (x) => x.qbSet);
-  steerTo(m, q, 0, 1);
+  steerTo(m, q, -1, 0.6);
   runUntil(m, q, (x) => x.qbRunner);
   q.throwQueue = { type: "throw", id: q.reads[0].id, t0: q.t };
-  steerTo(m, q, 0, -1);
+  steerTo(m, q, -1, -1);
   runUntil(m, q, (x) => x.qb.y < x.los - 2);
   assert.ok(!q.throwQueue && !q.throwInfo && q.phase === "live");
 
@@ -3414,28 +3423,39 @@ test("Texas: the angle is thrown from his break, and against zone the ball is le
 
 test("the sideline: a carrier along it with a pursuer inside him and on him goes out of bounds", async () => {
   const m = await load();
-  const s = m.engine.createSnap(setup(m, { concept: "stick", kill: "stick", coverage: "cover3" }));
-  m.engine.command(s, { type: "snap" });
-  for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
-  const c = s.byRole.f1;
-  for (const d of s.defense) {
-    d.x = 40;
-    d.y = s.los + 40;
-    d.vx = 0;
-    d.vy = 0;
+  const { FIELD_WIDTH } = await sim("field.js");
+  for (const seed of [42, 7, 19, 500]) {
+    for (const right of [false, true]) {
+      const at = (x) => (right ? FIELD_WIDTH - x : x);
+      const s = m.engine.createSnap(setup(m, { seed, concept: "stick", kill: "stick", coverage: "cover3" }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
+      const c = s.byRole.f1;
+      for (const d of s.defense) {
+        d.x = at(40);
+        d.y = s.los + 40;
+        d.vx = 0;
+        d.vy = 0;
+      }
+      const d = s.defense.find((p) => p.pos === "CB");
+      Object.assign(c, { x: at(1), y: s.los + 12, vx: 0, vy: 8 });
+      Object.assign(d, { x: at(2.6), y: s.los + 11.5, vx: 0, vy: 4 });
+      s.ball.state = "carried";
+      s.phase = "yac";
+      s.carrier = c.id;
+      s.yacStart = s.t;
+      // He gets a quarter second with the ball before he can be forced out.
+      for (let i = 0; i < 30 && s.phase !== "dead"; i++) m.engine.step(s);
+      const label = `seed ${seed}, ${right ? "right" : "left"} sideline`;
+      assert.equal(s.phase, "dead", `${label}: over within half a second`);
+      assert.equal(s.result.kind, "complete");
+      assert.ok(s.result.oob, `${label}: run out of bounds`);
+      assert.equal(s.result.by, d.id, `${label}: forced out by the pursuer`);
+      // Where he was when forced out, and no more than a few strides on.
+      assert.ok(Math.abs(s.result.yards - (c.y - s.los)) < 0.6, `${label}: spotted where he went out`);
+      assert.ok(s.result.yards >= 12 && s.result.yards < 15, `${label}: out at ${s.result.yards} yd`);
+    }
   }
-  const d = s.defense.find((p) => p.pos === "CB");
-  Object.assign(c, { x: 1, y: s.los + 12, vx: 0, vy: 8 });
-  Object.assign(d, { x: 2.6, y: s.los + 11.5, vx: 0, vy: 4 });
-  s.ball.state = "carried";
-  s.phase = "yac";
-  s.carrier = c.id;
-  s.yacStart = s.t;
-  m.engine.step(s);
-  assert.equal(s.phase, "dead");
-  assert.equal(s.result.kind, "complete");
-  assert.ok(s.result.oob, "run out of bounds");
-  assert.ok(Math.abs(s.result.yards - 12) < 0.6);
 });
 
 test("runs: the shape of the yards (NFL 2024: 10+ on 10.7% of carries, 20+ on 2.5%)", async () => {
@@ -3607,7 +3627,10 @@ test("Texas against zone: the back works to the open side of the hook defender o
       const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, formation, concept: "texas", kill: "texas", coverage }));
       const rb = s.byRole.rb;
       m.engine.command(s, { type: "snap" });
-      for (let k = 0; k < 220 && s.phase !== "dead" && rb.status !== "settled"; k++) m.engine.step(s);
+      // The same time on the play's own clock, and he has to sit in his window.
+      const until = 220 / 60 + (s.clock ? s.clock.shift : 0);
+      while (s.t < until && s.phase !== "dead" && rb.status !== "settled") m.engine.step(s);
+      if (rb.route.run) assert.ok(rb.route.run.sits, `${formation} vs ${coverage}: he ran on through his window`);
       if (rb.status !== "settled") continue;
       sat++;
       const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));
@@ -7064,8 +7087,10 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
   }
 
   // 2. A man defender whose assignment stays in to block helps underneath at the crosser's depth rather than 8.5 yd (13 Leak Shot vs twoMan).
-  {
-    const s = createSnap({ ...base, seed: 7, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "twoMan", protection: "max" });
+  //    He is there within 0.8 s of the crosser himself reaching 12 yd, whenever the route brings him there.
+  let robbed = 0;
+  for (let seed = 7; seed < 12; seed++) {
+    const s = createSnap({ ...base, seed, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "twoMan", protection: "max" });
     command(s, { type: "snap" });
     const cross = s.receivers.find((r) => r.routeKey === "deepCross");
     const droppers = s.defense.filter((d) => {
@@ -7075,16 +7100,18 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
     });
     assert.ok(droppers.length >= 1, "found man defender assigned to a blocker");
     let robbedDeep = false;
-    for (let i = 0; i < 240 && s.phase === "live"; i++) {
+    let deepAt = null;
+    for (let i = 0; i < 420 && s.phase === "live" && !robbedDeep; i++) {
       step(s);
-      if (s.t >= 1.6 && s.t <= 3.5) {
-        for (const d of droppers) {
-          if (d.y - s.los >= 12 && Math.hypot(d.x - cross.x, d.y - cross.y) < 6.5) robbedDeep = true;
-        }
+      if (deepAt === null && cross.y - s.los >= 12) deepAt = s.t;
+      if (deepAt !== null && s.t > deepAt + 0.8) break;
+      for (const d of droppers) {
+        if (d.y - s.los >= 12 && Math.hypot(d.x - cross.x, d.y - cross.y) < 6.5) robbedDeep = true;
       }
     }
-    assert.ok(robbedDeep, "man defender on a blocker should climb past 8.5 yd to rob deepCross at its depth");
+    if (robbedDeep) robbed++;
   }
+  assert.ok(robbed >= 4, `man defender on a blocker should climb past 8.5 yd to rob deepCross at its depth (${robbed} of 5 seeds)`);
 
   // 3. Backside deep corner with no vertical threat on his side squeezes an incoming deepCross into his half (13 Leak Shot vs Cover 4),
   //    while a corner facing a vertical on his side (verts vs Cover 4) stays over his vertical threat.

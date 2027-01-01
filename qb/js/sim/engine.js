@@ -6,7 +6,7 @@ import { FIELD_WIDTH, GOAL_OPP, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
 import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-clock.js";
-import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
+import { runsRoute, planRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from "./contact.js";
@@ -24,9 +24,12 @@ import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
+import { avoidPocket } from "./route-avoid.js";
+import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
+import { nextWindow } from "./route-run.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
@@ -36,9 +39,10 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
+import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepFrom, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
+import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepStep, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3392,6 +3396,7 @@ function snap(state) {
   state.platform = "dropping";
   state.qb.faceTarget = null;
   if (state.physics === 2) planBodies(state);
+  if (state.physics === 2) avoidPocket(state);
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
   state.box = boxCount(state);
   if (drop.rpo) setupRpo(state);
@@ -4370,6 +4375,7 @@ export function step(state, dt = DT) {
       d._faced = faced;
     }
     if (state.blocks) trackBlocks(state);
+    if (state.free) freeClimb(state);
     if (state.phase === "live") {
       if (state.qbRunner) escortBlocks(state, state.qb);
       state.pressure = pressureRead(state);
@@ -4549,7 +4555,6 @@ function updateFreeQb(state, dt) {
   const manual = input && input.manual && (input.x || input.y) && freeReady(state) ? input : null;
   if (!state.free) {
     if (!manual) return false;
-    state.hitch = null;
     startFree(state);
   }
   const f = state.free;
@@ -4680,7 +4685,6 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
-  if (state.hitch && !state.free && state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y) && freeDrop(state) && freeReady(state)) leaveStep(state, qb);
   if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
@@ -4740,7 +4744,7 @@ function updateQb(state, dt) {
     else if (!mv.x && !mv.y) mv = { x: state.bootSide, y: 0.12, boot: true };
   }
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
-  if (state.optionKeep && t - (state.rpoRun ? rpoKeepFrom(state) : state.scramble.t0) < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
+  if (state.optionKeep && !state.rpoRun && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
   const tackleBox = 2 * LINE_SPLIT + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
@@ -4748,7 +4752,11 @@ function updateQb(state, dt) {
   }
   // Steered with the ball tucked, he runs at a runner's pace.
   const running = !!mv.manual && !!(state.tucked || state.qbRunner);
-  if (moving) {
+  if (state.rpoRun && state.optionKeep) {
+    rpoKeepStep(state, qb, mv, state.auto && !manualMove, dt);
+    state.platform = "moving";
+    state.resetUntil = t + 0.22;
+  } else if (moving) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble || running;
     // The designed boot roll is not a scramble: his receivers stay on their routes.
     const bootRoll = state.drop.boot && (mv.manual ? mv.y <= 0 : !mv.y);
@@ -5056,19 +5064,18 @@ function runRoute(state, r, dt) {
   const run = route.run;
   if (state.t < r.startAt) {
     if (r.status === "check") r.faceTarget = { x: r.x, y: r.y + 5 };
-    brake(r, dt);
+    runStep(r, state.t, dt);
     return;
   }
   if (r.status === "check") r.status = "route";
   r.faceTarget = null;
   const L = run.legs[run.k];
   const wp = route.pts[L.i];
-  if (wp.window && run.sits && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK + 1.5) {
-    route.pts[L.i] = findWindow(state, r, wp, route);
-    if (route.pts[L.i] !== wp) relayRoute(r);
+  if (wp.window && run.sits) {
+    pickWindow(state, r);
   } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
     // A defender sits in his window: he carries on through it.
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
   }
   const res = runStep(r, state.t, dt);
   if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
@@ -5078,7 +5085,7 @@ function runRoute(state, r, dt) {
   } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
     runStep(r, state.t, dt);
     return;
   }
@@ -5839,7 +5846,10 @@ function checkSack(state) {
     const hit = state.free ? freeTackler(state, FREE_KIT) : undefined;
     if (hit !== undefined) {
       if (hit && hit.oob) endPlay(state, { kind: "scramble", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true, by: hit.by.id });
-      else if (hit) tackleRunner(state, qb, hit.by, true);
+      else if (hit) {
+        tackleRunner(state, qb, hit.by, true);
+        freeStruggle(state);
+      }
       return;
     }
     for (const d of state.defense) {
@@ -5853,7 +5863,7 @@ function checkSack(state) {
     if (r.down > 0) continue;
     const d = hypot(r.x - qb.x, r.y - qb.y);
     if (d > 0.85) continue;
-    if (state.free && freeClears(state, r)) continue;
+    if (state.free && (freeClears(state, r) || freeSlips(state, r, d))) continue;
     if (state.pocket && heldOff(state, r)) continue;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
@@ -5861,9 +5871,10 @@ function checkSack(state) {
     }
     // A moving QB can make the first guy miss.
     const qsp = speedOf(qb);
-    if (!r.missed && qsp > 3 && state.rng.chance(state.free ? freeMiss(state, r) : 0.28)) {
+    if (!r.missed && qsp > (state.free ? freeMissFrom() : 3) && state.rng.chance(state.free ? freeMiss(state, r) : 0.28)) {
       r.missed = true;
       r.down = 0.5;
+      if (state.free) freeMissed(state, r);
       log(state, "escape", "Made him miss!");
       continue;
     }
@@ -5883,6 +5894,7 @@ function checkSack(state) {
     };
     if (state.physics === 2) beginStruggle(state, qb, r, sacked, true);
     else endPlay(state, sacked);
+    if (state.free) freeStruggle(state);
     return;
   }
 }
