@@ -50,6 +50,11 @@ export const POCKET = {
   wash: 4.5, // yd/s the pair is ridden at
   brush: 1.4, // yards from which a held rusher he runs into comes off the block
   grab: 0.2, // seconds an edge rusher ridden up the arc needs to get a hand on him
+  // A quarterback climbing into his own line.
+  climbFrom: 1.5, // yards up from the launch point before it costs
+  climbCost: 1.5, // extra rate an inside block wears per yard beyond that
+  climbClear: 2.0, // yards a held inside rusher then stays off him
+  climbLost: 0.6, // yards beyond that at which a rusher beside him comes off
   // Feet.
   gap: 0.88, // yards between an engaged pair
   meet: 1.15, // yards at which hands meet
@@ -190,6 +195,7 @@ export function startPocket(state) {
     lag: d.fake ? d.fake * POCKET.fakeLag : 0,
     boot: d.boot ? state.bootSide || 0 : 0,
     shift: 0, // yards the pocket has slid with a quarterback who moved
+    up: 0, // yards he has climbed on purpose past what the pocket has room for
     give: g.range(-0.25, 0.25),
   };
   for (const r of state.rushers) {
@@ -224,6 +230,7 @@ export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.i
   rs.due = null;
   rs.chipped = 0;
   rs.ridden = 0;
+  rs.eyes = false;
   rs.sway = g.range(0, 6.28);
   if (b && b.block && state.pocket && state.t > 0) dressBlock(state, b, g);
 }
@@ -396,7 +403,7 @@ function turn(ux, uy, side, ang, out) {
   return out;
 }
 
-const rateOf = (state, rs) => 1 + (state.pocketCollapse || 0) * 0.8 + (state.qbDrift || 0) * 0.6 * (rs.edge ? 1 : 0.2);
+const rateOf = (state, rs) => 1 + (state.pocketCollapse || 0) * 0.8 + (state.qbDrift || 0) * 0.6 * (rs.edge ? 1 : 0.2) + (state.pocket ? state.pocket.up * POCKET.climbCost * (rs.edge ? 0.4 : 1) : 0);
 const leftOf = (state, rs) => Math.max(0, rs.winT - rs.engagedT) / rateOf(state, rs);
 
 // The offset this move wants now.
@@ -443,6 +450,8 @@ export function trackBlocks(state) {
     // The pocket slides a little with a quarterback who moves in it.
     const want = state.qbSet ? clamp(state.qb.x - P.x, -3, 3) * 0.6 : 0;
     P.shift += clamp(want - P.shift, -0.03, 0.03);
+    const mv = state.moveInput;
+    if (state.climbs || state.steered || (mv && mv.y > 0 && !mv.boot)) P.up = moved(state) ? 0 : clamp(state.qb.y - (state.los - P.depth) - POCKET.climbFrom, 0, 3);
   }
   for (const r of state.rushers) {
     const rs = r.rush;
@@ -462,6 +471,7 @@ export function trackBlocks(state) {
     if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + leftOf(state, rs);
     else if (!on && rs.phase === "free" && held && state.phase === "live" && rs.engagedT >= rs.winT - 1e-6) rs.shedAt = state.t;
     else if (!on && rs.shedAt !== null && rs.shedAt > state.t) rs.shedAt = null;
+    if (P) faceRush(state, r, on);
     if (rs.dbl) {
       const h = state.byId[rs.dbl];
       if (!h || !h.block || h.block.dbl !== r.id) rs.dbl = null;
@@ -475,7 +485,8 @@ export function trackBlocks(state) {
       if (b.faceTarget && state.t - k.stepT > 0.05) b.faceTarget = null;
       if (!k.dbl) continue;
       const r = state.byId[k.dbl];
-      if (state.phase !== "live" || !r || !r.rush || r.rush.phase === "free" || !r.rush.blockerId || state.t - k.dblT > 0.1) leaveDouble(state, b);
+      const live = state.phase === "live" || (state.phase === "air" && k.dblI >= 0 && r && r.rush && r.rush.phase === "engaged");
+      if (!live || !r || !r.rush || r.rush.phase === "free" || !r.rush.blockerId || state.t - k.dblT > 0.1) leaveDouble(state, b);
     }
     // A spare who was handed a late rusher.
     for (let i = 0; i < state.blocks.length; i++) {
@@ -484,6 +495,26 @@ export function trackBlocks(state) {
       const k = state.byId[e.by].block;
       if (!k || k.dbl !== e.on) e.t1 = state.t;
     }
+  }
+}
+
+// A held rusher keeps his chest to the quarterback, turned a little to his
+// blocker, however the pair travels. Off the block he faces where he goes.
+function faceRush(state, r, on) {
+  const rs = r.rush;
+  const qb = state.qb;
+  const b = on && rs.blockerId ? state.byId[rs.blockerId] : null;
+  if (b) {
+    const l = dist(qb, r) || 1;
+    const g = dist(b, r) || 1;
+    const w = 0.35 * (1 - rs.hip);
+    const ux = ((qb.x - r.x) / l) * (1 - w) + ((b.x - r.x) / g) * w;
+    const uy = ((qb.y - r.y) / l) * (1 - w) + ((b.y - r.y) / g) * w;
+    face(r, r.x + ux * 3, r.y + uy * 3);
+    rs.eyes = true;
+  } else if (rs.eyes) {
+    rs.eyes = false;
+    r.faceTarget = null;
   }
 }
 
@@ -560,6 +591,8 @@ export function pocketRush(state, r, dt) {
   rs.engagedT += dt * rateOf(state, rs);
   const qb = state.qb;
   const into = dist(r, qb) < POCKET.brush && (moved(state) || (!!state.qbSet && hypot(qb.vx, qb.vy) > 1.5));
+  // Up among the linemen, the man beside him has only to turn.
+  if (state.pocket.up > POCKET.climbLost && r.y - qb.y < 1.5 && dist(r, qb) < 3.6) rs.winT = Math.min(rs.winT, rs.engagedT + 0.25 * rateOf(state, rs));
   if (rs.engagedT >= rs.winT || into) {
     if (into) rs.winT = Math.min(rs.winT, rs.engagedT);
     rs.phase = "free";
@@ -689,7 +722,8 @@ export function pairStep(state, r, b, dt) {
   const cx = rx - qb.x;
   const cy = ry - qb.y;
   const cd = hypot(cx, cy) || 1;
-  const clear = POCKET.clear - (state.pocketCollapse || 0) * 0.3;
+  let clear = POCKET.clear - (state.pocketCollapse || 0) * 0.3;
+  if (state.pocket.up > 0 && !outside) clear = Math.max(POCKET.climbClear, clear - state.pocket.up);
   if (cd < clear) {
     const push = clear - cd;
     tx += (cx / cd) * push;
@@ -778,7 +812,8 @@ function freeStep(state, r, b, dt) {
   const lead = clamp(d / 9, 0, 0.35);
   let ax = qb.x + qb.vx * lead;
   let ay = qb.y + qb.vy * lead;
-  if (rs.edge && r.y > qb.y + 0.5 && !(won && rs.move === "inside")) {
+  const climbed = won && state.pocket.up > 0;
+  if (rs.edge && r.y > qb.y + 0.5 && !(won && rs.move === "inside") && !climbed) {
     // The arc: a quarterback who climbs makes him overshoot.
     const k = away && !won ? 1 : clamp((r.y - qb.y - 0.5) / 3, 0, 1) * clamp((d - 1.2) / 3, 0, 1) + (state.moveUntil ? 0.6 : 0);
     ax += rs.side * 0.6 * k;
@@ -786,7 +821,7 @@ function freeStep(state, r, b, dt) {
   }
   if (won) {
     const since = state.t - rs.shedAt;
-    if (since < POCKET.carry) {
+    if (since < POCKET.carry && !climbed) {
       const ux = (qb.x - r.x) / d;
       const uy = (qb.y - r.y) / d;
       let px = -uy;
@@ -800,13 +835,13 @@ function freeStep(state, r, b, dt) {
       ay += py * w;
     }
     const mv = MOVES[rs.move] || MOVES.power;
-    let speed = away ? r.attrs.speed * POCKET.chase : (POCKET.finish + POCKET.finishLate * (state.pocketCollapse || 0)) * (0.5 + 0.5 * mv.burst);
+    let speed = away || state.pocket.up > POCKET.climbLost ? r.attrs.speed * POCKET.chase : (POCKET.finish + POCKET.finishLate * (state.pocketCollapse || 0)) * (0.5 + 0.5 * mv.burst);
     if (rs.chipped > state.t) speed *= POCKET.chip;
     // Gather as he closes, so he doesn't run by.
     const sp = hypot(r.vx, r.vy);
     const c = sp > 1 ? (r.vx * (qb.x - r.x) + r.vy * (qb.y - r.y)) / (sp * d) : 1;
-    if (c < 0.9) speed = Math.min(speed, 2.2 + 4 * Math.max(0, c));
-    steer(r, ax, ay, dt, { arrive: false, speed, turn: 1.5, drive: 1.2 * mv.burst, planned: c > 0.8 });
+    if (c < 0.9 && !climbed) speed = Math.min(speed, 2.2 + 4 * Math.max(0, c));
+    steer(r, ax, ay, dt, { arrive: false, speed, turn: climbed ? 2 : 1.5, drive: state.pocket.up > POCKET.climbLost ? 1.6 : 1.2 * mv.burst, planned: climbed || c > 0.8 });
     return;
   }
   // Nobody has him. He gets there in time to matter, and late enough for a
@@ -844,6 +879,12 @@ export function pocketBlock(state, b, dt) {
   const r = k.rusherId ? state.byId[k.rusherId] : null;
   const rs = r && r.rush;
   if (state.phase === "air" && !(rs && rs.phase === "engaged")) {
+    // A double team lasts as long as the block it joined.
+    const two = k.dbl && k.dblI >= 0 ? state.byId[k.dbl] : null;
+    if (two && two.rush && two.rush.phase === "engaged" && two.rush.blockerId) {
+      helpStep(state, b, dt);
+      return;
+    }
     b.faceTarget = null;
     const tgt = state.ball.target;
     if (tgt) steer(b, tgt.x, Math.max(b.y, Math.min(tgt.y, b.y + 6)), dt, { speedFrac: 0.45, arrive: true });
@@ -865,8 +906,11 @@ export function pocketBlock(state, b, dt) {
   if (b.down > 0) {
     // Beaten: he gives a step as the man goes by.
     b.down = Math.max(0, b.down - dt);
-    if (r) face(b, r.x, r.y);
-    brake(b, dt, 0.8);
+    if (r) {
+      face(b, r.x, r.y);
+      if (dist(state.qb, b) > 1.8) ease(b, r.vx * 0.35, r.vy * 0.35, 8, dt);
+      else brake(b, dt, 0.8);
+    } else brake(b, dt, 0.8);
     return;
   }
   const qb = state.qb;
@@ -882,9 +926,10 @@ export function pocketBlock(state, b, dt) {
     const since = rs.shedAt !== null && rs.shedAt !== undefined ? state.t - rs.shedAt : 1;
     const g = dist(b, r);
     const q = dist(qb, b) || 1;
-    if (since < 0.5) face(b, r.x, r.y);
+    if (since < 0.4) face(b, r.x, r.y);
     else b.faceTarget = null;
-    if (g > 1.1 && q > 1.6) steer(b, r.x, r.y, dt, { speed: 4.2, vEnd: 1, free: true, drive: 0.9 });
+    if (g > 1.0 && q > 1.5) steer(b, r.x, r.y, dt, { speed: since < 1.2 ? 4.6 : 3.6, vEnd: 1.5, free: true, drive: 1 });
+    else if (since < 1.2 && q > 1.5) ease(b, r.vx * 0.6, r.vy * 0.6, 8, dt);
     else brake(b, dt, 0.8);
     return;
   }
@@ -955,7 +1000,7 @@ function helpStep(state, b, dt) {
       near = rr;
     }
   }
-  if (near && k.help) {
+  if (near && k.help && state.phase === "live") {
     if (k.dbl) leaveDouble(state, b);
     face(b, near.x, near.y);
     const l = dist(qb, near) || 1;

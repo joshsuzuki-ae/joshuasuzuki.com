@@ -8,6 +8,7 @@ import { FORMATIONS, alignFormation } from "../qb/js/sim/offense.js";
 import { FIELD_WIDTH, OL_SPACING, LINE_SPLIT } from "../qb/js/sim/field.js";
 import { widen, narrow } from "../qb/js/sim/front.js";
 import { POCKET, MOVES, shaped } from "../qb/js/sim/pocket.js";
+import { angleDiff } from "../qb/js/sim/geom.js";
 
 const pre = (more = {}) => createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, ...more });
 function snap(more) {
@@ -125,11 +126,13 @@ test("wins build on the hip and are recorded", () => {
           assert.ok(gap(r, s.qb) > 1.2, "held rusher in the quarterback's lap");
           if (rs.edge && s.t > s.drop.setTime) assert.ok(Math.abs(r.x - s.pocket.x) > 2.2, "held edge rusher inside the launch point");
           was[r.id] = { at: rs.shedAt, hip: rs.hip };
+          if (rs.engagedT > 0.4) assert.ok(Math.abs(angleDiff(r.facing, Math.atan2(s.qb.y - r.y, s.qb.x - r.x))) < 1.2, "held rusher faces away");
         } else if (rs.phase === "free" && was[r.id]) {
           wins++;
           assert.ok(was[r.id].hip > 0.8, `hip ${was[r.id].hip}`);
           assert.ok(Math.abs(was[r.id].at - rs.shedAt) < 0.1);
           assert.ok(Math.hypot(r.vx, r.vy) > 0.5, "leaves the block standing");
+          assert.equal(r.faceTarget, null);
           delete was[r.id];
         }
       }
@@ -191,6 +194,22 @@ test("a quarterback rolling out is not sacked by a blocked rusher", () => {
     });
     assert.ok(mean(lasted) > 1.3, `lasted ${mean(lasted)}`);
   }
+});
+
+test("climbing up into the line buys no time", () => {
+  const lasted = (climbs) =>
+    mean(
+      each((o) => {
+        const s = snap({ ...o, scramble: true });
+        for (let k = 0; k < climbs; k++) {
+          until(s, s.drop.setTime + 0.3 + k * 0.7);
+          command(s, { type: "climb" });
+        }
+        until(s, 12);
+        return s.t - s.drop.setTime;
+      }),
+    );
+  assert.ok(lasted(3) < lasted(0));
 });
 
 test("screens keep the earlier pocket and the same seed plays the same", () => {
