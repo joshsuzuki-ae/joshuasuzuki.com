@@ -159,7 +159,7 @@ function answerOf(c) {
   if (b.none) return { title: "No good answer", under, calls: "", rows: b.id ? [one(b, "")] : [], lead: b.id ? "Best left" : "", notes: b.id ? notes : ["The answer key found no throw to study.", ...notes] };
   if (!b.simulated) return { title: b.openest ? "Most open" : "The read", under, calls: "", rows: [one(b, "")], lead: "", notes };
   const rows = [one(b, worth)];
-  if (b.second) rows.push(one(b.second, num(b.second.worth) ? gradeText(b.second.worth) : ""));
+  if (b.second) rows.push({ ...one(b.second, num(b.second.worth) ? gradeText(b.second.worth) : ""), ...(b.second.twin ? { twin: true } : null) });
   return { title: b.second ? "The answers" : "The answer", under, calls: b.calls ? cap(clean(b.calls)) : "", rows, lead: "", notes };
 }
 
@@ -313,7 +313,7 @@ function foldAnswer(a, reads) {
   a.rows.forEach((x, i) => {
     const r = at[i];
     r.route = r.route || x.route;
-    r.tag = a.lead || (i ? "Second" : a.title === "Most open" ? "Most open" : a.title === "The read" ? "The read" : "Answer");
+    r.tag = a.lead || (i && !x.twin ? "Second" : a.title === "Most open" ? "Most open" : a.title === "The read" ? "The read" : "Answer");
     r.tone = a.lead ? "" : "good";
     r.lead = true;
     r.type = x.type;

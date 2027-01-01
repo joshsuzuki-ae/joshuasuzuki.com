@@ -101,8 +101,9 @@ export function optionSetup(i, more = {}, [concept, formation] = OPTION_PLAYS[i 
   return { sc, setup: { ...snapSetup(screenGame(), sc), ...(concept === "shovel" ? { runCredibility: 0.9 } : null), ...more } };
 }
 
-// When an on-time throw to the option's man is pressed.
-export const optionOnTime = (s) => (s.drop.shovel ? 0.6 : 0.5);
+// When an on-time throw to the option's man is pressed: on the measured
+// clock, where the answer key presses it (oracle.js), 0.15 s before the mesh.
+export const optionOnTime = (s) => (s.physics === 2 ? Math.round((s.drop.mesh - 0.15) * 100) / 100 : s.drop.shovel ? 0.6 : 0.5);
 
 // A key whose one sound answer is the option's man.
 export function optionKey(s, t = optionOnTime(s)) {

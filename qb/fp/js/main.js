@@ -2511,6 +2511,9 @@ function camBtn(always = false) {
   );
 }
 
+// Whether the choice at the mesh is still open: not once he has kept it or asked for the give.
+const meshOpen = (s) => !s.qbPulled && !(s.rpoRun && s.rpoRun.asked != null);
+
 function refreshActions() {
   const s = app.state;
   if (!s) return;
@@ -2571,11 +2574,11 @@ function refreshActions() {
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     let hasPrimary = false;
-    if (s.drop.option && !s.qbPulled && !s.tackle) {
+    if (s.drop.option && meshOpen(s) && !s.tackle) {
       out.push(btn("Keep", null, () => keepSoon(), "primary"));
       hasPrimary = true;
     }
-    if ((s.drop.rpo || s.drop.option) && !s.qbPulled && !s.tackle) {
+    if ((s.drop.rpo || s.drop.option) && meshOpen(s) && !s.tackle) {
       out.push(btn("Give", null, () => act({ type: "give" })));
       hasPrimary = true;
     }

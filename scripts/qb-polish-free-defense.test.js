@@ -241,6 +241,8 @@ test("on a screen the defense leaves the screen for a quarterback who takes off"
     const s = wait(snap(call, { quiet: true }), 1.4);
     assert.ok(s.screen, call.concept);
     const side = -s.screen.side;
+    // (He takes longer to get going now, and the far side is out of range.)
+    if (call.concept === "bubbleScreen") s.qb.x += side * 2;
     go(s, side, 0, 3, 1, out);
     go(s, side, 0, 1, 1, (z) => chasing(z).length >= 2);
     assert.ok(chasing(s).length >= 2 && !s.qbRunner, `${call.concept} rallies`);
@@ -276,7 +278,7 @@ test("attacking the line raises the threat and brings defenders up", () => {
   assert.ok(s.free.threat !== null && !s.qbRunner);
   go(s, 0.3, 1, 2, 1, (z) => chasing(z).length > 0 || depth(z) < 1.5);
   assert.ok(chasing(s).length > 0, "a defender triggers");
-  assert.ok(chasing(s).length <= DEFEND.trigMax + 1);
+  assert.ok(chasing(s).length <= DEFEND.trigMax + 1 + DEFEND.bTrig);
   // Pulling up clears it.
   go(s, 0, -1, 1, 1);
   assert.equal(s.free.threat, null);
@@ -290,6 +292,8 @@ test("a coverage defender can bring him down behind the line", () => {
     d.y = s.qb.y;
     assert.equal(freeTackler(s), d);
     step(s);
+    assert.ok(s.struggle || s.result, "brought down");
+    wait(s, 3);
     assert.equal(s.result.kind, "sack");
     assert.equal(s.result.by, d.id);
   });
@@ -308,7 +312,8 @@ test("zones drift with him and man defenders stay on their men", () => {
 
   const s = go(set({ coverage: "cover1" }, q), 1, 0, 3, 1, (z) => off(z) > 10);
   stop(s, 1.5);
-  const pairs = cover(s).filter((d) => d.ai.assign.t === "man" && men(s)[d.id].chase === null).map((d) => [d, s.byId[d.ai.assign.targetId]]).filter(([, r]) => r && r.status !== "blocking");
+  // (A backer who hugs a back that stayed in has left him already.)
+  const pairs = cover(s).filter((d) => d.ai.assign.t === "man" && !d.ai.assign.hug && men(s)[d.id].chase === null).map((d) => [d, s.byId[d.ai.assign.targetId]]).filter(([, r]) => r && r.status !== "blocking");
   assert.ok(pairs.length >= 2);
   const avg = pairs.reduce((a, [d, r]) => a + gap(d, r), 0) / pairs.length;
   assert.ok(avg < 4, `man gap ${avg}`);
@@ -555,7 +560,7 @@ test("an escape from pressure makes chasers miss for a while", () => {
   assert.ok(freeMiss(s, d) < first);
   D.escapes = 0;
   // It is spent after a while, and fleeing deep earns none.
-  D.awake -= DEFEND.graceFor + DEFEND.graceFade + 0.1;
+  D.awake -= DEFEND.graceFor + DEFEND.bGraceFor + DEFEND.graceFade + 0.1;
   wait(s, DT);
   assert.equal(D.grace, 0);
   const deep = tuned({ pressed: 99 }, () => go(go(set({}, { quiet: true }), 0, -1, 3, 1, (w) => w.setPoint.y - w.qb.y > 5), 1, 0, 0.2, 1));

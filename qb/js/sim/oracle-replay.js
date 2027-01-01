@@ -2,24 +2,26 @@
 // here changes a result: every snap handed out plays on exactly as the snap
 // played from the start would have.
 //
-//   studySnap    the throws a key studies are the same snap until the press
-//                (setup.throwSeed only names the throw's dice), so that
-//                stretch is played once and each throw starts from a copy.
+//   studySnap    the throws a key studies are the same snap until the ball
+//                leaves (setup.throwSeed only names the throw's dice), so
+//                that stretch is played once and each throw starts from a copy.
 //   sameSack     snaps taken at different moments of the play clock often
 //                start from the same state, and then the rush gets home at
 //                the same time. That state is played once.
-//   unseen       what only the picture reads is not kept up.
+//   unseen       what only the picture or the grade reads is not kept up.
 //
 // Anything in a snap's state that can't be copied or compared (a closure
 // other than the dice, an object of an unknown kind) turns this off for that
 // key, and its snaps are played from the start as before.
 
-import { step, command } from "./engine.js";
+import { step, command, DT } from "./engine.js";
+import { markStudied } from "./unseen.js";
 import { copyRng, rngStands } from "./rng.js";
 
 // Switches and counts, for the tests that hold the fast way to the plain one.
-export const REPLAY = { shared: true, sacks: true, unseen: true, every: 60 };
-export const replayed = { copies: 0, sacks: 0 };
+// `windup`: the fewest throws of one study worth sharing the windup for.
+export const REPLAY = { shared: true, sacks: true, unseen: true, every: 60, windup: 4 };
+export const replayed = { copies: 0, sacks: 0, windups: 0 };
 
 const OBJ = Object.prototype;
 const isRng = (v) => typeof v.next === "function" && rngStands(v) !== undefined;
@@ -135,6 +137,14 @@ function unseen(s) {
   return s;
 }
 
+// Which men the key's scan needs readSnapshot for: its reads, once their
+// routes are ready. (state.reads is settled by the snap.)
+export function scanOnly(scan, ready) {
+  if (!REPLAY.unseen) return null;
+  const ids = new Set(scan.reads.map((rd) => rd.id));
+  return (r) => ids.has(r.id) && ready(r);
+}
+
 // What the answer key being made has worked out so far.
 let key = null;
 let watching = null;
@@ -159,10 +169,18 @@ export function watchSeed(setup) {
   return setup;
 }
 
+// The key plays this snap out and reads only its outcome (unseen.js).
+function studied(got, limit) {
+  const [s, i] = got;
+  if (REPLAY.unseen) markStudied(s, s.t + (limit - i - 10) * DT);
+  return got;
+}
+
 // The snap a studied throw starts from and the steps already played on it:
-// [s, i]. `fresh` is oracle.js freshSnap; `limit` the most steps the study
-// plays; `acts(s)` says whether the study does anything but step.
-export function studySnap(setup, throwSeed, snapAt, variants, fresh, limit, acts) {
+// [s, i, pressed]. `fresh` is oracle.js freshSnap; `limit` the most steps
+// the study plays; `acts(s)` says whether the study does anything but step.
+// `act(s)` does that before a step and gives the throw's type once pressed.
+export function studySnap(setup, throwSeed, snapAt, variants, fresh, limit, acts, act = null) {
   const make = (seed) => {
     const s = fresh(setup, { throwSeed: seed }, snapAt);
     if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
@@ -174,17 +192,20 @@ export function studySnap(setup, throwSeed, snapAt, variants, fresh, limit, acts
       key.snapAt = snapAt;
       key.start = sharedStart(make, limit);
     }
-    const got = key.start && key.start(acts, throwSeed);
+    const got = key.start && key.start(acts, throwSeed, variants >= REPLAY.windup ? act : null);
     if (got) {
       replayed.copies++;
-      return got;
+      return studied(got, limit);
     }
   }
-  return [make(throwSeed), 0];
+  return studied([make(throwSeed), 0], limit);
 }
 
-// `make(throwSeed)` builds the snap. Returns `(acts, throwSeed)` giving
-// [s, i], or null when the snap has to be played from the start.
+// The most steps played on past the first `acts`.
+const WINDUP_MOST = 120;
+
+// `make(throwSeed)` builds the snap. Returns `(acts, throwSeed, act)` giving
+// [s, i, pressed], or null when the snap has to be played from the start.
 export function sharedStart(make, limit = 1500) {
   const seen = { read: false };
   let head;
@@ -255,17 +276,56 @@ export function sharedStart(make, limit = 1500) {
     kept.splice(k + 1, 0, { s: c, i: n });
     return kept[k + 1];
   };
+  // From the first step the study acts on to the last before the throw's
+  // dice are read: the look, the press and the windup.
+  const watched = head.setup;
+  const windUp = (from, act) => {
+    let s = copy(from.s, watched);
+    if (!s) return null;
+    seen.read = false;
+    let i = from.i;
+    let pressed;
+    let back = from;
+    const end = Math.min(limit, from.i + WINDUP_MOST);
+    while (i < end && s.phase !== "dead") {
+      // (Kept where the ball is due to leave, to save playing it again.)
+      const q = s.throwQueue;
+      if (q && q.releaseT !== undefined && back === from && s.t + DT >= q.releaseT - 1e-6) {
+        const c = copy(s);
+        if (!c) return null;
+        back = { s: c, i, pressed };
+      }
+      if (pressed === undefined) pressed = act(s);
+      if (!seen.read) step(s);
+      if (seen.read) {
+        if (i === from.i) return from;
+        s = back === from ? copy(from.s, watched) : back.s;
+        if (!s) return null;
+        pressed = back.pressed;
+        for (let n = back.i; n < i; n++) {
+          if (pressed === undefined) pressed = act(s);
+          step(s);
+        }
+        break;
+      }
+      i++;
+    }
+    if (i === from.i) return from;
+    replayed.windups++;
+    return { s, i, pressed };
+  };
   if (!keep()) return null;
 
-  return (acts, throwSeed) => {
+  return (acts, throwSeed, act = null) => {
     if (broken) return null;
     if (acts !== lastActs) {
       last = find(acts);
+      if (last && act) last = windUp(last, act);
       lastActs = acts;
     }
     if (!last) return null;
     const c = copy(last.s, { ...twin.setup, throwSeed });
-    return c ? [c, last.i] : null;
+    return c ? [c, last.i, last.pressed] : null;
   };
 }
 
