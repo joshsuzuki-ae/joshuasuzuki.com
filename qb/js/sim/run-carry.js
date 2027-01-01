@@ -142,10 +142,13 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
     if (inWay) way = Math.sign(rb.x - qb.x) || -way;
     const wide = clamp(Math.max(5.4 - room, Math.sqrt(Math.max(0, stretch * stretch - room * room))), 3, 6);
     if (rb.x + way * wide < C.edge || rb.x + way * wide > FIELD_WIDTH - C.edge) way = -way;
-    const B = bendOff(rb.x, rb.y, head, way, endY, wide, v0, Math.min(1.6, -yards - 1.5));
+    // A back kept in to block on an option can be past the spot already: he
+    // works on sideways and is driven back to it.
+    const past = !!state.rpoRun && !state.mesh && room < 0.5;
+    const B = bendOff(rb.x, rb.y, head, way, past ? rb.y + 0.3 : endY, wide, v0, past ? 0 : Math.min(1.6, -yards - 1.5));
     const R = finishPath(state, m, T, lane, B.P, []);
-    if (B.back) {
-      R.end = B.back;
+    if (B.back || past) {
+      R.end = past ? { x: R.end.x, y: endY } : B.back;
       R.back = true;
     }
     return R;

@@ -199,3 +199,22 @@ test("under the screen rules the bubble's man holds for the ride and a late thro
   }
   assert.ok(flags >= 2, `${flags} of 6 late throws flagged`);
 });
+
+test("a back kept in to block can still be given the ball for a loss", () => {
+  let n = 0;
+  for (const [concept, formation] of PLAYS) for (const yards of [-4, -3]) {
+    const s = createSnap(setup(n, concept, formation));
+    assert.ok(command(s, { type: "maxProtect", on: true }));
+    command(s, { type: "snap" });
+    finish(s);
+    if (!s.run) continue;
+    n++;
+    const film = createRunFilm(s, { ...s.run, yards });
+    let i = 0;
+    let fast = 0;
+    for (; i < 400 && !film.step(DT); i++) for (const p of [...s.offense, ...s.defense]) fast = Math.max(fast, speed(p));
+    assert.ok(i < 400 && fast < 15, `${concept} for ${yards}: ${fast} yd/s over ${i} steps`);
+    assert.ok(Math.abs(s.byRole.rb.y - s.los - yards) <= 0.6, "ends on the spot");
+  }
+  assert.ok(n >= 6, `${n} gives`);
+});
