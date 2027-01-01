@@ -2,7 +2,7 @@
 // miss it. See index.js for the hooks a layer may have.
 import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, resetFeet, shape, leanOf, yawOf } from "./pursuit/body.js";
-import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, screenRun, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
+import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, screenRun, qbRun, keptAt, qbTouch, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
 import { createSteps, askSteps } from "./pursuit/steps.js";
 import { styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
 import { createKin, trackKin, tackleAt, replayed, measured } from "../sim-read.js";
@@ -22,6 +22,9 @@ const LATE = 0.55; // seconds past its end a recorded miss may still be playing
 // Whether the quarterback has become a runner. A tape may call him one
 // while he is still dropping back.
 export function isRunner(s, y = s.qb ? s.qb.y : 0) {
+  // One who kept it on a zone read runs from the mesh on.
+  const kept = keptAt(s);
+  if (kept === kept) return s.t >= kept - 1e-6;
   if (!s.qbRunner) return false;
   if (!s.tape) return true;
   if (Number.isFinite(s.crossedAt)) return s.t >= s.crossedAt;
@@ -41,7 +44,8 @@ export function carriedFor(s, holder, y) {
   if (s.phase !== "live" || s.ball.state !== "held" || !s.qb || holder.id !== s.qb.id) return -1;
   const tuck = s.tucked > 0 && s.t >= s.tucked + TUCK ? s.t - s.tucked - TUCK : -1;
   if (!isRunner(s, y)) return tuck;
-  const t0 = Number.isFinite(s.crossedAt) ? s.crossedAt : s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : NaN;
+  const kept = keptAt(s);
+  const t0 = kept === kept ? kept : Number.isFinite(s.crossedAt) ? s.crossedAt : s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : NaN;
   const ran = Number.isFinite(t0) ? Math.max(0, s.t - t0) : 9;
   return Math.max(ran, tuck);
 }
@@ -130,7 +134,7 @@ function toLegs(I) {
 export default function make() {
   const goal = createRead(), fooled = createRead();
   let since = -1, live = false, loose = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, cid = null, step = 0;
-  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false, screen = false;
+  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false, screen = false, qb = "";
   // The escape under way and the man it is meant to beat.
   const E = { q: null, of: null, who: null, from: new Float64Array(4), at: new Float64Array(4), on: false };
 
@@ -257,7 +261,10 @@ export default function make() {
     const who = r && r.carrier != null ? (r.carrier.id ?? r.carrier) : cid;
     const C = who != null ? itemOf(F, who) : null;
     let dir = NaN, side = 0, far = false, fling = 0, as = r ? r.kind : "";
-    const q = r ? moveOf(s.moves, r, who) : null, early = !!r && ESCAPE > 0 && body;
+    // A quarterback's misses are recorded as the two meet, and his other
+    // moves are the player's own cuts.
+    const steered = !!r && body && !!s.qb && who === s.qb.id && !!s.free && !s.optionKeep;
+    const q = r ? moveOf(s.moves, r, who) : null, early = !!r && ESCAPE > 0 && body && !steered;
     const known = r && Number.isFinite(r.dir) ? r.dir : NaN;
     const head = m.anim.started && !cut ? m.anim.heading : Number.isFinite(p.facing) ? p.facing : I.face;
     if (r && M.t0 === t0 && M.of === s.misses && M.had) { dir = M.dir; side = M.side; far = M.far; fling = M.reach; as = M.as; }
@@ -292,10 +299,12 @@ export default function make() {
           }
           if (r.kind === "stiff" && staysBy(-dx, -dy, vx, vy, K1[2], K1[3], m.frame.k || 1) < 0.35) as = "spin";
         }
+        if (steered && r.kind === "stiff" && staysBy(-dx, -dy, vx, vy, K1[2], K1[3], m.frame.k || 1) < 0.35) as = "spin";
         if (dx * dx + dy * dy > 0.01) to = ax * ax + ay * ay > 0.04 ? Math.atan2(ay, ax) : Math.atan2(dy, dx);
       }
-      const v = Math.hypot(vx, vy), touch = touchOf(body && !onQb);
-      far = !!r && gap > touch + (early ? 0.4 : 0.27);
+      const v = Math.hypot(vx, vy), touch = steered ? qbTouch("free") : touchOf(body && !onQb);
+      // Diving at a quarterback running past, he misses from further off.
+      far = !!r && gap > touch + (steered ? 0.55 : early ? 0.4 : 0.27);
       if (known === known) dir = known;
       else if (v > 1.5) {
         dir = Math.atan2(vy, vx);
@@ -311,12 +320,12 @@ export default function make() {
       }
       if (!side) side = P.side || P.pref;
       // How much further than his own path he throws himself.
-      if (r && !far && gap > 0) fling = clamp((gap / (m.frame.k || 1) - 0.75 - 0.04 * v) * 0.6, 0, early ? 0.36 : 0.3);
+      if (r && !far && gap > 0) fling = clamp((gap / (m.frame.k || 1) - 0.75 - 0.04 * v) * 0.6, 0, early || steered ? 0.36 : 0.3);
     }
     beginMiss(M, r ? styleOf(as, len, seed, far) : "stumble", len, wrap(dir), side, seed);
     M.far = far; M.fling = M.style === "shove" ? 0 : fling; M.reach = fling; M.as = as;
     // What the carrier makes of a stiff arm is known once he is posed.
-    M.ask = early && r.kind === "stiff" && !far; M.move = q;
+    M.ask = (early || steered) && r.kind === "stiff" && !far; M.move = q;
     M.t = ago; M.t0 = t0; M.of = s.misses; M.had = true; M.rec = !!r; M.who = who; M.open = !!r && !Number.isFinite(r.t1); M.old = !r;
     M.snap = cut;
     return M;
@@ -425,7 +434,7 @@ export default function make() {
       fallen = !!T && s.t >= Math.max(T.t0, Math.min(Number.isFinite(T.fallT) ? T.fallT : T.t1, T.t1 - 0.8) - 0.25);
       misses = Array.isArray(s.misses) ? s.misses : null;
       breaks = Array.isArray(s.breakdowns) ? s.breakdowns : null;
-      if (H && H.side === "O" && (s.phase === "yac" || (s.phase === "live" && (s.qbRunner || s.tucked > 0)))) {
+      if (H && H.side === "O" && (s.phase === "yac" || (s.phase === "live" && (s.qbRunner || s.tucked > 0 || s.optionKeep)))) {
         const items = F.items;
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
@@ -451,8 +460,9 @@ export default function make() {
           break;
         }
       }
-      // Men chasing the quarterback keep the earlier legs.
-      if (live) onQb = !!s.qb && cid === s.qb.id;
+      // Men chasing the quarterback keep the earlier legs, unless he
+      // scrambles freely or kept it on a zone read.
+      if (live) { onQb = !!s.qb && cid === s.qb.id; qb = body && onQb ? qbRun(s) : ""; }
       set = body && !onQb && settledRun(s);
       screen = body && !onQb && !set && screenRun(s, cid);
       if (live && !loose) findEscape(F, s); else E.on = false;
@@ -493,7 +503,7 @@ export default function make() {
       }
 
       // Slowing for a recorded breakdown he stays on his own legs.
-      if (I.why === "rush" && live && breaks && !onQb && !T && !missed && recordOf(breaks, m.id, s.t, 0.3, 0.35)) toLegs(I);
+      if (I.why === "rush" && live && breaks && (!onQb || (qb && !loose)) && !T && !missed && recordOf(breaks, m.id, s.t, 0.3, 0.35)) toLegs(I);
 
       const rx = cx - I.x, ry = cy - I.y, r2 = rx * rx + ry * ry;
       if (!P || !P.on) {
@@ -545,7 +555,7 @@ export default function make() {
           goal.hit = Math.max(goal.hit, bite); goal.wrap = Math.max(goal.wrap, 0.8 * bite);
           goal.gather = Math.max(goal.gather, bite * goal.square); goal.reach = Math.max(goal.reach, bite * (1 - goal.square));
           goal.drive *= 1 - bite;
-        } else readApproach(goal, rx, ry, I.vx, I.vy, cvx, cvy, top, body && !onQb, set, screen);
+        } else readApproach(goal, rx, ry, I.vx, I.vy, cvx, cvy, top, body && (!onQb || !!qb), set, screen, qb);
         const gap = goal.gap;
         if (mine) {
           // In the struggle and left on his feet by whatever plays it, he
@@ -565,8 +575,10 @@ export default function make() {
         // Whoever plays the struggle may ask for him.
         const K0 = m.takedown;
         if (K0 && K0.w > 0) w *= 1 - clamp(K0.w, 0, 1);
-        if (breaks && !mine && !onQb) {
-          const r = recordOf(breaks, m.id, s.t, 0.3, 0.35), b = r ? breakdownShare(r, s.t) * breakdownDepth(goal) : 0;
+        let meets = 0;
+        if (breaks && !mine && (!onQb || qb)) {
+          const r = recordOf(breaks, m.id, s.t, 0.3, 0.35), share = r ? breakdownShare(r, s.t) : 0, b = share * breakdownDepth(goal);
+          if (qb) meets = share;
           // Recorded breakdowns lead; the guess covers the plays and the
           // late arrivals that have none.
           // Once the carrier is by him he turns and goes after him.
@@ -598,8 +610,9 @@ export default function make() {
         goal.hit *= lerp(0.4, 0.2, calmOf(F)) + lerp(0.6, 0.8, calmOf(F)) * room;
         if (T) goal.gather *= lerp(1, 0.4 + 0.6 * room, calmOf(F));
         if (loose) {
-          w *= 0.7 * freeChase(s, gap, goal.closing);
-          goal.reach *= 0.5; goal.hit *= 0.4;
+          // One recorded as gathering to meet him at the line goes all in.
+          w *= lerp(0.7 * freeChase(s, gap, goal.closing), 1, meets);
+          goal.reach *= lerp(0.5, 1, meets); goal.hit *= lerp(0.4, 1, meets);
         }
         // Near the first-person eye, arms stay in.
         if (F.eye) {
@@ -634,7 +647,7 @@ export default function make() {
         goal.hit *= 1 - smooth(1.6 + back + 0.5 * coming, 2.4 + back + 0.5 * coming, arel);
         // A grab that finds nothing is given up, until he is on the carrier
         // or a fresh chance comes.
-        const touch = touchOf(body && !onQb, set);
+        const touch = qb ? qbTouch(qb) : touchOf(body && !onQb, set);
         const near = Math.max(1 - smooth(touch + 0.5, touch + 1.2, gap), 1 - smooth(0.35, 0.7, goal.eta));
         if (mine || bite > 0.2) { P.out = 0; P.spent = false; }
         else if (P.spent) {
