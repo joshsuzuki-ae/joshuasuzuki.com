@@ -11,7 +11,7 @@ import { planOf } from "../qb/gfx/anim/under/turned.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
 
 const BOOT = "2027-01-02:shanahan", OTHER = "2027-01-11:johnson", DEEP = "2026-12-30:shanahan", GUN = "gunTrey/paShot", GUN2 = "gunTrey/paShot/-1";
-const SPUN = "2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
+const SPUN = "2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "away:2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
 const WIDE = swing({ far: 170, from: 0.02, out: 0.4, hold: 0.25 });
 const FAST = swing({ far: 160, way: -1, from: 0, out: 0.25, back: 0.3 });
 const SMALL = swing({ far: 60, out: 0.35 });
@@ -122,10 +122,20 @@ test("the reach is smaller when the back will not arrive in time", () => {
   // Driving back at a back who waits is not the back coming.
   const waiting = { id: "b", x: 0, y: -6.3, vx: 0, vy: 0 };
   assert.equal(sizeOffer(createOffer(), P, { physics: 2, qb: { ...qb, vy: -4 }, byRole: { rb: waiting } }, 0.4, DT), TOKEN);
-  // A quick fake, and a back held back to check.
+  // A quick fake whose back is held, and a fake whose back is kept out of
+  // reach ("away:"), for when every back the game has comes in time.
   for (const name of LATE) {
-    let F = null;
-    const r = run(M, name, { curve: SLIGHT, until: 1.8, each: (q, { s }) => { F ||= M.under.fakeOf(s); } });
+    let F = null, x = null;
+    const away = name.startsWith("away:");
+    const extra = away ? (s) => {
+      const rb = s.byRole.rb;
+      x ??= rb.x;
+      // Further off than the quarterback's drive back could close.
+      const off = 4 + 2 * Math.max(0, -(s.qb.vy || 0));
+      if (s.phase !== "presnap") Object.assign(rb, { x, y: Math.min(rb.y, s.qb.y - off), vx: 0, vy: 0 });
+      return null;
+    } : null;
+    const r = run(M, away ? name.slice(5) : name, { curve: SLIGHT, until: 1.8, extra, each: (q, { s }) => { F ||= M.under.fakeOf(s); } });
     clean(r, name);
     const on = reachSide(r, F.go + F.reach, F.back + 0.05), far = on.across * on.told;
     assert.ok(far > 0.2 && far < 0.5, `${name}: ${far}`);

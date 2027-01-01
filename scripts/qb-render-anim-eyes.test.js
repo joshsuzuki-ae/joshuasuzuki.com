@@ -282,7 +282,15 @@ function meshPlay(concept, formation, act = () => {}) {
   };
 }
 const once = (t, cmd) => { let did = false; return (s) => { if (!did && s.t >= t) { did = true; assert.ok(M.engine.command(s, cmd(s)), cmd(s).type); } }; };
-const shovelDay = () => JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-01-07.json"), "utf8"));
+// A fixture's first snap ("2027-01-07:reid") or a built one ("gunTrey/shovel"),
+// flipped to the man running the shovel whatever the answer key prefers.
+const SHOVEL = "2027-01-07:reid";
+function shovelPlay(name = SHOVEL) {
+  const at = 0.7, to = (s) => s.offense.find((p) => p.routeKey === "shovel").id;
+  if (name.includes("/")) { const [formation, concept] = name.split("/"); return meshPlay(concept, formation, once(at, (s) => ({ type: "throw", id: to(s) }))); }
+  const [date, book] = name.split(":"), day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8"));
+  return M.plays.createPlay(day, { book, pick: to(M.plays.createPlay(day, { book, pick: "hold" }).state), at, pre: 0.05 });
+}
 
 // Plays a mesh snap through and a while past the moment the ball leaves.
 function through(play, o) {
@@ -306,7 +314,7 @@ function through(play, o) {
 
 test("a shovel is gathered in view and both hands follow it out", () => {
   for (const aspect of [16 / 9, 0.46]) {
-    const play = M.plays.createPlay(shovelDay(), { book: "reid", pick: "best", pre: 0.05 }), r = through(play, { aspect });
+    const play = shovelPlay(), r = through(play, { aspect });
     assert.ok(M.motion.isFlip(play.state));
     assert.ok(inView(r.last, 0.95), `flipped from ${r.last}`);
     assert.ok(r.shown > 0.1, `hands after ${r.shown}`);
