@@ -1,0 +1,206 @@
+"use strict";
+
+// The shared gameday motion (qb/js/gameday/) on the measured clock and
+// bodies of the simulation (state.physics === 2).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const DT = 1 / 60;
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+const M = {};
+test.before(async () => {
+  const files = {
+    E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "js/sim/offense.js", arc: "js/sim/ball.js",
+    Mo: "js/gameday/motion.js", C: "js/gameday/captured.js", B: "js/gameday/ball.js", H: "js/gameday/handoff-time.js",
+    three: "js/gameday/vendor/three.module.min.js", I: "gfx/anim/intent.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const b = fs.readFileSync(path.join(qb, "js/gameday/assets/mocap.bin"));
+  M.lib = M.C.parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+});
+
+const snapOf = (more = {}) => M.E.createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3", auto: true, ...more });
+const snapped = (more) => { const s = snapOf(more); M.E.command(s, { type: "snap" }); return s; };
+// Steps until `done`, and fails when it never comes.
+function until(s, done, what, each) {
+  for (let i = 0; i < 900 && !done(s) && s.phase !== "dead"; i++) { M.E.step(s); if (each) each(s); }
+  assert.ok(done(s), what);
+}
+const onTape = (s, t, phase) => M.Mo.momentOf(s, { step: Math.round(t / DT) - 1, fraction: 0, phase });
+
+// Poses and joints for some of the men, as the scene asks for them.
+function picture(s, men, scale = 1.14) {
+  const motion = M.Mo.createMotion(), cap = M.C.createCaptured(M.lib);
+  let now = 1, first = true;
+  return (dt = DT, state = s) => {
+    now += dt;
+    const ctx = { state, snap: first, playDt: dt, gentleTurns: true };
+    first = false;
+    return men.map((p) => {
+      const pose = motion.pose(p, ctx, now);
+      const it = { p, pose, x: p.x, y: p.y };
+      return { it, ctx, pose, J: cap.joints(it, ctx, now, scale), cap };
+    });
+  };
+}
+
+test("the snap's flight is known before the snap, for every call and depth", () => {
+  const { snapDuration, SNAP_TIME } = M.B;
+  const check = (s, what) => {
+    const before = snapDuration(s);
+    M.E.command(s, { type: "snap" });
+    const after = snapDuration(s);
+    assert.equal(before, after, `${what}: ${before} s before the snap, ${after} s after`);
+    const under = s.formDef.qb === "center";
+    assert.equal(after <= SNAP_TIME.center, under, `${what}: told apart as under center`);
+    if (s.clock) assert.ok(Math.abs(after - s.clock.snap) < 1e-9, `${what}: drawn ${after} s, played ${s.clock.snap} s`);
+    return s;
+  };
+  let timed = 0;
+  for (const formation of ["gunTrips", "iPro"]) for (const concept of Object.keys(M.O.CONCEPTS)) if (check(snapOf({ formation, concept }), `${formation} ${concept}`).clock) timed++;
+  assert.ok(timed > 20);
+  const alignment = M.O.buildAlignment({ personnel: "11", shell: "trips", qb: "pistol" });
+  check(snapOf({ formation: M.O.baseFormationFor(alignment), alignment }), "pistol");
+});
+
+test("a queued throw on the tape carries when the ball goes", () => {
+  for (const at of [0.1, 1.5]) {
+    const s = snapped();
+    until(s, (s) => s.t >= at, "the moment to throw");
+    assert.ok(M.E.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" }));
+    const live = { ...s.throwQueue };
+    assert.ok(Number.isFinite(live.releaseT));
+    until(s, (s) => !!s.throwInfo, "the throw");
+    const mid = (live.t0 + s.throwInfo.t) / 2;
+    const q = onTape(s, mid, "live").throwQueue;
+    assert.ok(q, "queued on the tape");
+    assert.equal(q.id, live.id);
+    assert.equal(q.t0, live.t0);
+    assert.equal(q.releaseT, s.throwInfo.t);
+    assert.equal(onTape(s, s.throwInfo.t, "air").throwQueue, null);
+  }
+});
+
+test("a man who sets off late out of his stance eases into his stride", () => {
+  let worst = 0, seen = 0;
+  for (const [concept, coverage, seed] of [["smash", "cover1", 3], ["stick", "cover2", 2], ["verts", "cover2", 6]]) {
+    const s = snapOf({ concept, coverage, seed, kill: "stick" });
+    const men = s.offense.filter((p) => p.pos === "WR" || p.pos === "TE");
+    const frame = picture(s, men, 1);
+    for (let i = 0; i < 10; i++) frame();
+    M.E.command(s, { type: "snap" });
+    let last = frame();
+    until(s, (s) => s.t > 0.9, "the first steps", () => {
+      const now = frame();
+      now.forEach(({ J, it }, i) => {
+        const moved = Math.hypot(it.p.vx, it.p.vy) * DT;
+        worst = Math.max(worst, dist(J.chest, last[i].J.chest) - moved);
+      });
+      last = now;
+    });
+    seen += men.filter((p) => p.startAt > 0.2).length;
+  }
+  assert.ok(seen > 0, "somebody waited");
+  assert.ok(worst < 0.12, `a chest moved ${worst.toFixed(2)} yd in a frame`);
+});
+
+test("on a downhill handoff the ball comes out shortly before the exchange, live and on the tape", () => {
+  const { HANDOFF_LEAD } = M.H;
+  for (const formation of ["aceTwins", "iPro"]) {
+    const s = snapped({ formation, concept: "zoneRun", runType: "insideZone", kill: "stick" });
+    const rb = s.byId[s.mesh.rb], opens = s.drop.mesh - HANDOFF_LEAD;
+    const frame = picture(s, [s.qb, rb]);
+    const rows = [];
+    until(s, (s) => s.phase === "dead", "the handoff", () => {
+      if (s.phase !== "live") return;
+      const [q, b] = frame();
+      rows.push({ t: s.t, q: q.pose.kind, b: b.pose.kind, at: [s.qb, rb].map((p) => [p.x, p.y, p.vx, p.vy, p.facing]) });
+      if (s.t < opens - 1e-6) assert.ok(q.pose.kind !== "ride" && b.pose.kind !== "mesh", `${formation}: at the mesh ${s.t.toFixed(2)} s in`);
+    });
+    assert.equal(s.result.kind, "run");
+    const meshed = rows.filter((r) => r.b === "mesh");
+    assert.ok(meshed.length > 10 && meshed.every((r) => r.q === "ride"), `${formation}: ${meshed.length} frames at the mesh`);
+    assert.equal(rows.at(-1).b, "mesh", "and he takes it from there");
+    // Sought on the tape, before and after it opens.
+    for (const r of [rows[Math.floor(rows.length / 2)], rows.at(-3)]) {
+      [s.qb, rb].forEach((p, i) => ([p.x, p.y, p.vx, p.vy, p.facing] = r.at[i]));
+      const [q, b] = picture(s, [s.qb, rb])(DT, onTape(s, r.t, "live"));
+      assert.equal(q.pose.kind === "ride", r.q === "ride");
+      assert.equal(b.pose.kind === "mesh", r.b === "mesh");
+    }
+  }
+  // Beside him in the gun the two are at it from the start.
+  const g = snapped({ concept: "zoneRun", runType: "insideZone", kill: "stick" });
+  M.E.step(g);
+  assert.equal(picture(g, [g.byId[g.mesh.rb]])()[0].pose.kind, "mesh");
+});
+
+test("a man snapped in jet motion passes clear of the quarterback", () => {
+  for (const [formation, concept] of [["ucDoubles", "verts"], ["iPro", "drift"], ["aceTwins", "paBoot"]]) for (const scale of [1.14, 1.75]) {
+    const s = snapOf({ formation, concept, motion: { type: "jet" }, snapCount: 1 });
+    M.E.command(s, { type: "set" });
+    for (let i = 0; i < 500 && !M.E.readyToSnap(s); i++) M.E.step(s);
+    M.E.command(s, { type: "snap" });
+    assert.ok(s.snapInMotion);
+    const man = s.byId[s.motion.id], R = M.Mo.createRoundQb();
+    const list = () => s.offense.map((p) => ({ p, x: p.x, y: p.y }));
+    let near = 99, fast = 0, was = [0, 0], n = 0;
+    until(s, (s) => s.t > 1.2, "past him", () => {
+      const L = list();
+      R.update(L, s, { scale, dt: DT });
+      const it = L.find((q) => q.p === man), off = [it.x - man.x, it.y - man.y];
+      fast = Math.max(fast, Math.hypot(off[0] - was[0], off[1] - was[1]) / DT);
+      near = Math.min(near, Math.hypot(it.x - s.qb.x, it.y - s.qb.y));
+      was = off;
+      if (++n % 10) return;
+      const held = list();
+      R.update(held, s, { scale, dt: 0 });
+      const h = held.find((q) => q.p === man);
+      assert.ok(Math.hypot(h.x - it.x, h.y - it.y) < 1e-9, "held on a held frame");
+      const sought = list();
+      M.Mo.createRoundQb().update(sought, onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
+      const o = sought.find((q) => q.p === man);
+      assert.ok((o.x - man.x) * off[0] + (o.y - man.y) * off[1] >= -1e-9, "the same side when sought");
+    });
+    assert.ok(near > 0.65 * scale, `${formation} ${concept} at ${scale}x: passes ${near.toFixed(2)} from him`);
+    assert.ok(fast < 9, `${formation} ${concept} at ${scale}x: moved at ${fast.toFixed(1)} yd/s`);
+  }
+});
+
+test("hands and the drawn ball meet at whatever height a throw arrives", () => {
+  const heights = [];
+  for (const [type, seed] of [["bullet", 3], ["touch", 5], ["lob", 8]]) {
+    const s = snapped({ concept: "verts", kill: "stick", seed });
+    until(s, (s) => s.t >= s.clock.dropEnd, "the top of the drop");
+    const to = s.byId[s.reads[0].id];
+    assert.ok(M.E.command(s, { type: "throw", id: to.id, throwType: type }));
+    until(s, (s) => s.phase === "air", "the throw");
+    const b = s.ball, z = M.arc.ballHeightAt(b, b.T);
+    heights.push(z);
+    const ball = M.B.createBall((o) => new M.three.MeshStandardMaterial(o));
+    const cam = new M.three.PerspectiveCamera(40, 1.6, 0.1, 900);
+    cam.position.set(26, 15, 14);
+    const frame = picture(s, [to], 1), I = M.I.createIntent();
+    let end = null, hands = null, world = 0;
+    for (let i = 0; i < 400 && s.phase === "air"; i++) {
+      const d = ball.update(s, null, 1.5, cam, 1.2, 0, 0, [s.qb.x, s.qb.y, 2.1], { qbHeld: false });
+      const [{ it, ctx, J, cap }] = frame();
+      M.I.readIntent(I, it, { play: s, ctx, holder: null, dt: DT, cut: i === 0, made: cap.made, down: cap.down });
+      assert.ok([d.x, d.y, d.z, ...J.chest].every(Number.isFinite));
+      end = d.z; world = I.hands.world;
+      hands = (J.arms[0].hand[2] + J.arms[1].hand[2]) / 2;
+      M.E.step(s);
+    }
+    assert.ok(Math.abs(end - z) < 0.25, `${type}: drawn at ${end.toFixed(2)}, arriving at ${z.toFixed(2)}`);
+    assert.ok(Math.abs(hands - z) < 0.4, `${type}: hands at ${hands.toFixed(2)}, ball at ${z.toFixed(2)}`);
+    assert.ok(world > 0.8, `${type}: the hands are on it`);
+  }
+  assert.ok(Math.max(...heights) - Math.min(...heights) > 0.05);
+});
