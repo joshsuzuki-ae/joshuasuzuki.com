@@ -79,8 +79,16 @@ function bodyOf(s) {
 const later = (s) => (s.clock ? Math.round(s.clock.shift / DT) * DT : 0);
 const clocks = {};
 const by = (c = {}) => { const k = `${c.formation}|${c.concept}|${c.seed}`; return (clocks[k] ??= later(snapOf(c))); };
-// Keeps him from taking the small steps in the pocket.
-const keepStill = (s) => Object.assign(s, { hitchN: Infinity, feet: { n: 0, at: Infinity, climbed: true } });
+// Holds him where he stands once his drop is over, through the small
+// steps he would take in the pocket. Call after each step.
+function keepStill(s) {
+  let spot = null;
+  return () => {
+    if (!s.clock || s.t < s.clock.dropEnd) return;
+    spot ??= { x: s.qb.x, y: s.qb.y };
+    Object.assign(s.qb, spot, { vx: 0, vy: 0 });
+  };
+}
 // A moment `dt` after the snap reaches his hands.
 const caught = (dt, c = {}) => M.B.snapDuration(snapOf(c)) + dt;
 
@@ -99,9 +107,9 @@ function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each 
   const todo = acts.map((a) => ({ ...a, at: a.at + late }));
   const rows = [];
   let steer = null;
+  const hold = still ? keepStill(s) : null;
   for (let i = 0; s.t < until - 1e-6 && s.phase !== "dead"; i++) {
     for (const d of s.defense) d.down = 99;
-    if (still) keepStill(s);
     for (const a of todo) {
       if (a.done || s.t < a.at - 1e-6) continue;
       a.done = true;
@@ -113,6 +121,7 @@ function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each 
     if (steer && i % 10 === 0 && s.phase === "live") M.E.command(s, steer);
     M.E.step(s, DT);
     if (s.phase === "dead") break;
+    if (hold) hold();
     const ctx = { state: s, eyes: s.qb.id, lead: 0, snap: i === 0 };
     const pose = mo.pose(s.qb, ctx, DT);
     const eye = [s.qb.x, s.qb.y, 1.8];
@@ -326,11 +335,12 @@ test("the shotgun catch and the under-center take differ", () => {
 test("set in the pocket the ball holds still, whichever way he turns", () => {
   const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), mo = M.Mo.createMotion(), seen = [];
   const late = Math.round(later(s) / DT);
-  keepStill(s);
+  const hold = keepStill(s);
   for (let i = 0; i < 150 + late; i++) {
     for (const d of s.defense) d.down = 99;
     if (i === 110 + late) M.E.command(s, { type: "look", id: s.receivers.at(-1).id });
     M.E.step(s, DT);
+    hold();
     const ctx = { state: s, eyes: s.qb.id, lead: 0, snap: i === 0 }, pose = mo.pose(s.qb, ctx, DT);
     const h = hh.begin(ctx, lens, pose.kind);
     if (s.t < 1.75 + late * DT) { h.fit(bodyOf(s)); continue; }

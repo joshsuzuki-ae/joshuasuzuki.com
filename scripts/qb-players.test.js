@@ -1973,10 +1973,14 @@ test("a man stopped in one frame gathers his feet at a body's speed, and whateve
     m.engine.command(state, { type: "snap" });
     // (Once he is set at the top of his drop, and standing still there.)
     const at = state.clock ? state.clock.dropEnd + EYES_THROW : 1.5;
-    if (state.clock) Object.assign(state, { hitchN: Infinity, feet: { n: 0, at: Infinity, climbed: true } });
+    let spot = null;
     for (let i = 0; i < 600 && state.phase !== "dead"; i++) {
       if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
       m.engine.step(state);
+      if (state.clock && state.t >= state.clock.dropEnd) {
+        spot ??= { x: q.x, y: q.y };
+        Object.assign(q, spot, { vx: 0, vy: 0 });
+      }
       frame({ state, snap: false });
     }
     assert.ok(thrown, "he throws");
@@ -4798,6 +4802,9 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   assert.ok(open[0] < Math.hypot(...flat) - 0.004);
 });
 
+// A call from the gun on which he drops at a good pace.
+const GUN_DROP = "verts";
+
 test("from his own helmet the ball rides in one place: set from his eyes, and he keeps one height dropping, set and hitching", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -4830,7 +4837,7 @@ test("from his own helmet the ball rides in one place: set from his eyes, and he
     return { rows, under: before };
   };
   const span = (list) => Math.max(...list) - Math.min(...list);
-  for (const setup of [{}, { formation: "iPro", concept: "yankee", auto: true }]) {
+  for (const setup of [{ concept: GUN_DROP, kill: "stick" }, { formation: "iPro", concept: "yankee", auto: true }]) {
     const { rows, under } = drop(setup);
     const held = rows.filter((r) => r.kind === "pocket");
     assert.ok(held.length > 70, `${held.length} frames in the pocket`);

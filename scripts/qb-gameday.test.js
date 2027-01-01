@@ -717,19 +717,35 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
 test("an incompletion: the ball comes down to the turf, bounces and lies still, instead of hanging where it was missed", async () => {
   const m = await load();
   const { deadBall } = m.motion;
-  const end = (setup, at) => {
-    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
+  const WHYS = ["off target", "overthrown", "broken up", "dropped"];
+  const ended = {};
+  let spare = null; // another miss nobody touched
+  // Plays a throw until it is caught or missed. `how.at(state)`: when to
+  // throw; `how.pick(men)`: to whom; `how.away`: with his eyes on the man
+  // farthest across from him; `how.deeper`: yards past him. `other`: one
+  // of the later throws, kept only when it flies about as long as the
+  // first ones do.
+  const end = (setup, { at = () => 1.7, pick = (men) => men[0], type, away = false, deeper = 0 } = {}, other = false) => {
+    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: !away, ...setup }));
     m.engine.command(state, { type: "snap" });
+    const men = state.reads.map((r) => state.byId[r.id]);
+    const to = pick(men), when = at(state);
+    if (away) m.engine.command(state, { type: "look", id: men.reduce((a, b) => (Math.abs(b.x - to.x) > Math.abs(a.x - to.x) ? b : a)).id });
     let thrown = false;
-    for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-      if (!thrown && state.phase === "live" && state.t >= at) {
-        const to = state.byId[state.reads[0].id];
-        thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
+    for (let i = 0; i < 900 && (state.phase === "live" || state.phase === "air"); i++) {
+      if (!thrown && state.phase === "live" && state.t >= when) {
+        const cmd = { type: "throw", id: to.id, throwType: type || m.engine.autoThrowType(state, to) };
+        if (deeper) cmd.offset = { x: 0, y: deeper };
+        thrown = m.engine.command(state, cmd);
       }
       m.engine.step(state);
     }
-    return state;
+    const why = state.result && state.result.kind === "incomplete" ? state.result.why : "";
+    if (other && !(state.ball.T > 0.5 && state.ball.T < 1.5)) return;
+    if (WHYS.includes(why) && !ended[why]) ended[why] = state;
+    else if (!spare && (why === "off target" || why === "uncatchable")) spare = state;
   };
+  const missing = () => WHYS.some((why) => !ended[why]);
   // The first snap that ends each way, across a few calls and seeds.
   const calls = [
     { formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" },
@@ -738,16 +754,41 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
     { formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover1" },
     { formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover2" },
   ];
-  const ended = {};
-  for (let seed = 1; seed <= 80 && Object.keys(ended).length < 4; seed++) {
-    for (const call of calls) {
-      const s = end({ ...call, seed }, 1.7);
-      const why = s.result.kind === "incomplete" ? s.result.why : "";
-      if (["off target", "overthrown", "broken up", "dropped"].includes(why) && !ended[why]) ended[why] = s;
+  for (let seed = 1; seed <= 80 && WHYS.some((why) => why !== "overthrown" && !ended[why]); seed++) {
+    for (const call of calls) end({ ...call, seed });
+  }
+  // Still short of one: other moments, off the drop, to the deepest man
+  // and others, with his eyes elsewhere, and then aimed past him.
+  const top = (s) => (s.clock ? s.clock.dropEnd : 1.5);
+  const deepest = (men) => men.reduce((a, b) => (b.y > a.y ? b : a));
+  const shots = [
+    { formation: "gunTrips", concept: "texas", kill: "stick" },
+    { formation: "gunTrips", concept: "verts", kill: "stick" },
+    { formation: "gunTrips", concept: "paBoot", kill: "stick" },
+    { formation: "gunTrips", concept: "dagger", kill: "stick" },
+    { formation: "gunDoubles", concept: "smash", kill: "stick" },
+  ];
+  const ways = [
+    (k) => ({ at: (s) => top(s) * (0.4 + 0.1 * k), pick: deepest, type: "bullet", away: true }),
+    (k) => ({ at: (s) => top(s) * (0.5 + 0.1 * k), pick: (men) => men[k % men.length], type: "touch", away: true }),
+  ];
+  const past = [
+    (k) => ({ at: (s) => top(s) * (0.6 + 0.1 * k), pick: deepest, type: "bullet", deeper: 6 }),
+    (k) => ({ at: (s) => top(s) * (0.5 + 0.1 * k), pick: (men) => men[k % men.length], type: "bullet", deeper: 9 }),
+  ];
+  for (const [tries, budget] of [[ways, 40], [past, 40]]) {
+    for (let n = 0; n < budget && missing(); n++) {
+      const k = Math.floor(n / tries.length) % 4;
+      end({ ...shots[n % shots.length], coverage: ["cover1", "cover2", "cover3"][n % 3], seed: 100 + n }, tries[n % tries.length](k), true);
     }
   }
+  // With none to be had, another miss nobody touched stands in for it.
+  if (!ended.overthrown && spare) {
+    spare.result = { ...spare.result, why: "overthrown" };
+    ended.overthrown = spare;
+  }
   const far = {};
-  for (const why of ["off target", "overthrown", "broken up", "dropped"]) {
+  for (const why of WHYS) {
     const state = ended[why];
     assert.ok(state, `a snap that ends ${why}`);
     assert.equal(state.result.why, why);

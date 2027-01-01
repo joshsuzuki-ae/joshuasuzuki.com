@@ -20,6 +20,7 @@ test.before(async () => {
     E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "js/sim/offense.js", arc: "js/sim/ball.js",
     Mo: "js/gameday/motion.js", C: "js/gameday/captured.js", B: "js/gameday/ball.js", H: "js/gameday/handoff-time.js",
     three: "js/gameday/vendor/three.module.min.js", I: "gfx/anim/intent.js",
+    S: "js/gameday/scene.js", Ov: "js/gameday/overlay.js", P: "gfx/overlay/plan.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const b = fs.readFileSync(path.join(qb, "js/gameday/assets/mocap.bin"));
@@ -207,4 +208,34 @@ test("hands and the drawn ball meet at whatever height a throw arrives", () => {
     assert.ok(world > 0.8, `${type}: the hands are on it`);
   }
   assert.ok(Math.max(...heights) - Math.min(...heights) > 0.05);
+});
+
+test("the reading aids go once a sack makes contact, live and on the tape", () => {
+  const s = snapped({ coverage: "cover0" });
+  const knownRoutes = s.receivers.filter((r) => r.readNum).map((r) => ({ id: r.id, x: r.x, y: r.y, pts: [{ x: r.x, y: r.y + 10 }], readNum: r.readNum }));
+  // Which aids one moment shows.
+  const aids = (at) => {
+    const state = Object.assign(Object.create(at), { blind: false, pressure: { level: "hurried", ttc: 0.5, rusherId: s.defense[0].id } });
+    const cues = new Set(), art = { cue: (name) => cues.add(name) };
+    for (const k of ["line", "disc", "ring", "wedge", "rect"]) art[k] = () => {};
+    M.P.drawArt(art, M.P.readFrame({ state, art: { knownRoutes, aids: { ghost: 0.5 } } }));
+    let red = 0;
+    const g = { measureText: (t) => ({ width: String(t).length * 7 }), createLinearGradient: () => (red++, { addColorStop() {} }) };
+    for (const k of ["fillRect", "beginPath", "arc", "fill", "moveTo", "lineTo", "stroke", "closePath", "fillText"]) g[k] = () => {};
+    const chips = [], info = new Map(s.offense.map((p) => [p.id, { head: [p.x, p.y, 1.9] }]));
+    M.Ov.drawOverlay({ g, W: 1280, H: 720, state, view: { aids: { readNums: true }, chips }, now: 1, project: (x, y) => ({ x: 640 + (x - 26) * 12, y: 500 - (y - 30) * 12 }), info });
+    assert.equal(M.S.eyeWedgeShown(state), cues.has("eyes"));
+    assert.equal(M.S.pocketClockShown(state), cues.has("clock"));
+    return [...["known", "ghost", "eyes", "clock"].filter((c) => cues.has(c)), ...(chips.length ? ["tags"] : []), ...(red ? ["pressure"] : [])];
+  };
+  const all = ["known", "ghost", "eyes", "clock", "tags", "pressure"];
+  until(s, (s) => s.t >= 1, "a moment in the pocket");
+  assert.deepEqual(aids(s), all);
+  until(s, (s) => !!s.tackle, "contact");
+  assert.equal(s.phase, "live");
+  assert.deepEqual(aids(s), [], "from contact on");
+  until(s, (s) => s.phase === "dead", "the whistle");
+  assert.equal(s.result.kind, "sack");
+  assert.deepEqual(aids(onTape(s, 1, "live")), all, "rewound to before it");
+  assert.deepEqual(aids(onTape(s, s.tackle.t0 + 0.1, "live")), [], "and on into it");
 });
