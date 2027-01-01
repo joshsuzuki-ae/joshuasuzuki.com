@@ -400,7 +400,7 @@ function strideStep(G, i, dur) {
   f.trail = 0;
   if (G.timed && G.steps > 0 && G.v > 0.3) {
     const back = -((bX(G, f.x, f.y) - G.spec[PX]) * G.lx + (bZ(G, f.x, f.y) - G.spec[PZ]) * G.lz) / G.v;
-    f.trail = clamp((0.5 + 0.32 * hard) * u - back + 0.04 * u, 0, 0.34 * u);
+    f.trail = clamp((0.49 + 0.28 * hard) * u - back + 0.04 * u, 0, 0.28 * u);
   }
   // It leaves the turf still going back under him.
   const go = Math.min(dur * (G.timed && !G.steps ? 0.3 : 0.8), (1.6 * u * G.k) / Math.max(0.1, G.v * G.k));
@@ -419,7 +419,7 @@ function strideSwing(G, f, dt) {
   let reach = Math.sin(Math.PI * smooth(0.1, 1, t)) * f.over;
   if (G.timed) {
     // The leg stays long behind him a moment, then the knee comes through.
-    const q = clamp(t / 0.55, 0, 1), w = Math.sin(Math.PI * (q + 0.4 * q * (1 - q)));
+    const q = clamp(t / 0.65, 0, 1), w = Math.sin(Math.PI * (q + 0.6 * q * (1 - q)));
     reach = Math.sin(Math.PI * smooth(first ? 0.2 : 0.25, 1, t)) * f.over - w * w * f.trail;
   }
   const over = sp > 0.2 ? (reach * G.k) / sp : 0;

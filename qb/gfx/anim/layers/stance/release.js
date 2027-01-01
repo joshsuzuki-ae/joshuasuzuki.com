@@ -26,7 +26,7 @@ const PATHS = {
 };
 const KEYS = { chop: [0, 0.24, 0.35, 0.5, 0.7, 0.92], swim: [0, 0.1, 0.37, 0.55, 0.73, 0.9], push: [0, 0.1, 0.28, 0.66, 0.8, 0.93], swipe: [0, 0.18, 0.3, 0.48, 0.66, 0.82, 0.96] };
 // When in each move the hand is on the man.
-const ONTO = { chop: [0.3, 0.46, 0.52, 0.66], swim: [0.36, 0.5, 0.56, 0.68], push: [0.12, 0.28, 0.64, 0.78], swipe: [0.3, 0.44, 0.5, 0.64] };
+const ONTO = { chop: [0.3, 0.46, 0.52, 0.66], swim: [0.36, 0.5, 0.56, 0.68], push: [0.12, 0.28, 0.58, 0.8], swipe: [0.3, 0.44, 0.5, 0.64] };
 // How far each move is pulled onto him, and how far it turns toward him.
 const PULL = { chop: 0.12, swim: 0.4, push: 0.9, swipe: 0.25 };
 const AIMS = { chop: 0.4, swim: 0.6, push: 0.9, swipe: 0 };
@@ -42,7 +42,7 @@ export const createLog = () => ({ n: 0, a: new Float32Array(LOG * LOGS) });
 
 export const createRelease = () => ({
   on: false, quick: false, foe: "", go: 0, k: 1, move: "chop", wait: 0.4, side: 0, at: -1, done: false, stop: 9, off: 0,
-  guard: 0, low: 0, near: 0, far: 0, free: 1, dx: 0, dy: 2, gap: 9, onto: 0, rel: 0, aim: 0,
+  guard: 0, low: 0, near: 0, far: 0, free: 1, dx: 0, dy: 2, gap: 9, onto: 0, rel: 0, aim: 0, within: 0,
   twist: S(), tip: S(), rise: S(), arms: [createArm(), createArm()], fresh: true, w: 0,
 });
 
@@ -56,7 +56,7 @@ export function beginRelease(R, foe, go, k, seed, off = 0, stop = -1, quick = fa
   // `quick`: the older, faster legs close the gap sooner.
   R.wait = (quick ? 0.25 : 0.45) + jit(seed, 311) * (quick ? 0.05 : 0.08);
   R.stop = stop >= 0 ? clamp(stop - go + 0.35, 0.6, WITHIN) : WITHIN;
-  R.side = 0; R.at = -1; R.guard = R.low = R.near = R.far = R.onto = R.rel = R.w = R.aim = 0; R.free = 1; R.dx = 0; R.dy = 2; R.gap = 9;
+  R.side = 0; R.at = -1; R.guard = R.low = R.near = R.far = R.onto = R.rel = R.w = R.aim = R.within = 0; R.free = 1; R.dx = 0; R.dy = 2; R.gap = 9;
   R.twist.x = R.twist.v = R.tip.x = R.tip.v = R.rise.x = R.rise.v = 0;
   R.arms[0].on = R.arms[1].on = false; R.fresh = true;
 }
@@ -237,11 +237,14 @@ export function drawRelease(R, m, F, t, dt, own, shown) {
       if (R.move === "push") open = 0.1 + 0.5 * back;
       else open = 0.3 + 0.4 * back;
       // Where the man is within reach the hand goes onto him.
+      const ex = O[0] - g[sh], ez = O[2] - g[sh + 2], ey = O[1] - (R.move === "push" ? 0.04 : 0.12) * reach - g[sh + 1], l = Math.sqrt(ex * ex + ez * ez) || 1;
+      const to = Math.max(0.3 * reach, l - 0.3 * reach), qx = (ex / l) * to, qz = (ez / l) * to, qo0 = ((qx * cx - qz * cz) * s) / reach;
+      const within = (1 - smooth(1.1, 1.8, to / reach)) * smooth(-1.1, -0.4, qo0);
+      R.within = R.fresh || !mem.on || hit <= 0 ? within : toward(R.within, within, 0.2, 0.3, dt);
       if (hit > 0) {
-        const ex = O[0] - g[sh], ez = O[2] - g[sh + 2], ey = O[1] - (R.move === "push" ? 0.04 : 0.12) * reach - g[sh + 1], l = Math.sqrt(ex * ex + ez * ez) || 1;
-        const to = Math.max(0.3 * reach, l - 0.3 * reach), pull = hit * PULL[R.move] * (1 - smooth(1.1, 1.8, to / reach));
-        const qx = (ex / l) * to, qz = (ez / l) * to;
-        out = lerp(out, ((qx * cx - qz * cz) * s) / reach, pull); z = lerp(z, (qx * cz + qz * cx) / reach, pull); h = lerp(h, clamp(ey / reach, -0.6, 0.3), pull);
+        const pull = hit * PULL[R.move] * R.within;
+        // Never far across his own chest.
+        out = lerp(out, Math.max(-0.3, qo0), pull); z = lerp(z, (qx * cz + qz * cx) / reach, pull); h = lerp(h, clamp(ey / reach, -0.6, 0.3), pull);
       }
       // Clear of the chest while the hand is up before it.
       const hz = Math.sqrt(out * out + z * z), keep = 0.35 * smooth(-0.6, -0.3, h) * (1 - back);
