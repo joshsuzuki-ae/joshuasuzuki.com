@@ -7,6 +7,7 @@ import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
 import { pickThrow } from "../../qb-throw.js";
 import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
 import { planOf, clockOf, layFeet, footAt, hurry } from "./plan.js";
+import { styleOf, keyOf } from "../throw/style.js";
 import { freeStyle, freeShapeNow, freePull, freeThrowLean } from "../../free-animation.js";
 
 const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
@@ -104,6 +105,11 @@ export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
   if (Q.on) { Q.gone = th.gone; Q.w = th.T.take * th.w * (1 - 0.48 * th.T.settle) * (C.want ? 1 : C.w); }
   return th;
 }
+const UNDER_WAY = ["coil", "span", "drive", "dip", "slot", "reach", "arch", "side", "amp", "sidearm", "low", "back", "fwd", "sideMax", "tilt", "knee", "wind", "how"];
+function liveShape(ti, dist, v, seed, amp, C, aim) {
+  const S = pickThrow(ti, dist, v, seed), k = C.k || 1;
+  return shapeOf(S, amp, styleOf(ti, dist, v, S.name, keyOf(ti, seed), { along: ((C.vx || 0) * Math.cos(aim) + (C.vy || 0) * Math.sin(aim)) / k, wide: wrap(aim - DOWNFIELD) }));
+}
 const liftOf = (u) => ease((u + 0.3) / 0.2) * (1 - ease((u - 0.08) / 0.25));
 function stop(C) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = 0; T.t = 0; T.kind = ""; }
 
@@ -116,7 +122,7 @@ function live(C, m, F, th, dt, still, v, since, lead) {
     if (dist < 8) { if (!th) return null; }
     else {
       const sim = { t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
-      let S = shapeOf(pickThrow(sim, dist, v, m.seed), 0.85);
+      let S = liveShape(sim, dist, v, m.seed, 0.85, C, aimAt(f, to));
       S.coil *= 0.9; S.drive *= 0.85;
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aimAt(f, to), null));
       if (th) { handBack(C, th); C.jump = true; }
@@ -131,13 +137,14 @@ function live(C, m, F, th, dt, still, v, since, lead) {
       const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = Math.max(releaseLag(s.ball), 0.03);
       const from = clamp(since - dt, 0, lag), span = Math.max(lag - from, 0.02);
       if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
-      let S = shapeOf(pickThrow({ ...ti, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed), 0.85);
+      let S = liveShape({ ...ti, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed, 0.85, C, to ? aimAt(f, to) : th.aim);
       const O = th.S;
       if (C.free) { S = freeStyle(S, freeShapeNow(C, F, to ? aimAt(f, to) : th.aim, ti)); if (S.free) th.line = 1; }
       // What is already under way keeps its shape.
-      th.S = { ...S, coil: O.coil, span: O.span, drive: O.drive, dip: O.dip, slot: O.slot, reach: O.reach, arch: O.arch, side: O.side, amp: O.amp };
+      th.S = { ...S };
+      for (const n of UNDER_WAY) th.S[n] = O[n];
       if (th.G) {
-        th.S.through = O.through; th.S.kick = O.kick;
+        th.S.through = O.through; th.S.kick = O.kick; th.S.foot = O.foot; th.S.out = O.out; th.S.deep = O.deep;
         // A stride only just begun is cut short; one under way hurries down.
         const st = th.G.steps[0][0];
         if (th.fu < st.t0 + 0.03) {
@@ -267,6 +274,7 @@ export function over(C, m, th, dt, init) {
   if (th.gone && !th.P) took = th.ramp ? T.take : 1;
   th.took = took;
   const take = took * th.w, w = take * (1 - T.settle);
+  th.bw = w;
 
   let gH = th.aim + T.hip, gC = th.aim + T.chest;
   // Which way round he comes into the throw is settled once: the nearer
@@ -324,7 +332,7 @@ export function over(C, m, th, dt, init) {
   if (!still && dt > 0 && O.hip !== undefined) {
     const lim = (a, b, r) => a + clamp(wrap(b - a), -r * dt, r * dt);
     const more = th.S.free ? 3 : 0;
-    hip = lim(O.hip, hip, lerp(10, 14, smooth(-0.2, -0.1, th.u)) + more); chest = lim(O.chest, chest, lerp(12, 17, smooth(-0.2, -0.1, th.u)) + more);
+    hip = lim(O.hip, hip, lerp(10, 15, smooth(-0.24, -0.16, th.u)) + more); chest = lim(O.chest, chest, lerp(12, 19, smooth(-0.2, -0.12, th.u)) + more);
   }
   O.hip = hip; O.chest = chest;
   th.rc = wrap(O.chest - (th.aim + T.chest0));
@@ -343,7 +351,7 @@ export function over(C, m, th, dt, init) {
   th.gw = still ? g1 : clamp(th.gw + clamp(g1 - th.gw, -dt / 0.3, dt / 0.2), 0, 1);
   if (th.G) th.A = th.G.A;
   const gw = ease(th.gw), sc = H0 / 1.135;
-  const h = H0 * 0.955 - T.dip * sc * lerp(0.6, 1.1, gw) - 0.035 * sc * gw * smooth(-0.4, -0.16, th.fu) * (1 - smooth(0.1, 0.45, th.fu));
+  const h = H0 * 0.955 - T.dip * sc * lerp(0.6, 1.1, gw);
   O.h = lerp(U.h.x, th.S.free ? h - 0.02 * H0 * th.mv + 0.03 * C.bob * th.mv : h, w);
 
   // Weight goes from the back foot through onto the front one.
@@ -351,9 +359,18 @@ export function over(C, m, th, dt, init) {
   const drive = th.bu !== undefined && T.drive < 0 && th.S.drive > 0 ? T.drive * 0.55 : T.drive;
   const g = off(th.aim, T.shift * k, drive * k), c = lerp(1 - (th.S.free ? 1 : 0.7) * C.run.x, 1, gw);
   let gx = g[0] * c, gy = g[1] * c;
+  if (th.G && th.G.line) th.line2 = th.G.line;
   if (th.A && gw > 0) {
-    const dx = th.A[0] - C.X, dy = th.A[1] - C.Y, n = hyp(dx, dy), most = 0.25 * k, q = (n > most ? most / n : 1) * gw;
-    gx += dx * q; gy += dy * q;
+    if (th.line2) {
+      // Between the laid-out feet.
+      const [a, b] = th.line2, sh = off(th.aim, T.shift * k, 0);
+      let dx = lerp(a[0], b[0], T.weight) + sh[0] - C.X - gx, dy = lerp(a[1], b[1], T.weight) + sh[1] - C.Y - gy;
+      const n = hyp(dx, dy), most = 0.3 * k, q = (n > most ? most / n : 1) * gw;
+      gx += dx * q; gy += dy * q;
+    } else {
+      const dx = th.A[0] - C.X, dy = th.A[1] - C.Y, n = hyp(dx, dy), most = 0.25 * k, q = (n > most ? most / n : 1) * gw;
+      gx += dx * q; gy += dy * q;
+    }
   }
   O.ox = lerp(U.ox.x, gx, take); O.oy = lerp(U.oy.x, gy, take);
   if (th.dT !== undefined) {

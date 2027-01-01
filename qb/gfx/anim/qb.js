@@ -16,6 +16,7 @@ import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
 import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
+import { fitHeight, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
 
@@ -953,21 +954,24 @@ function build(C, m, F, dt) {
   const drop = clamp(h - need, 0, lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
   h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
+  if (cast) h = fitHeight(C, m, cast, pel, pq, feetAt, h, dt, first);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
   o.c[0] = C.feet[0].sw ? 0 : 1; o.c[1] = C.feet[1].sw ? 0 : 1;
   fkOf(sk, o, g);
   const put = (b, q) => { place(sk, o, g, b); setQ(sk, o, g, b, q); };
   put(2, qm(leanQ(l, 0.8), qa(UP, hipY + tw * 0.3)));
   put(3, qm(leanQ(l, 1.15), qa(UP, hipY + tw * 0.65)));
-  const cq = qm(leanQ(l, 1.1), qa(UP, hipY + tw)), up4 = qa(UP, hipY + tw);
+  const cq = fitChest(cast, qm(leanQ(l, 1.1), qa(UP, hipY + tw))), up4 = qa(UP, hipY + tw);
   put(4, cq);
   const hd = clamp(wrap(C.head.x - C.hipOut - tw), -1.45, 1.45);
   const hq = qm(qa(UP, hipY + tw + hd), qa(LEFT, C.nod.x));
   put(5, qs(cq, hq, 0.5)); put(6, hq);
   // Shoulders ride up a little with a raised arm.
   const lift1 = cast ? (cast.lift ?? ease((cast.u + 0.3) / 0.2) * (1 - ease((cast.u - 0.08) / 0.25))) * cast.w : th ? ease((th.t + 0.2) / 0.15) * (1 - ease((th.t - 0.08) / 0.25)) * ease(th.armE) : 0;
-  put4(o.q, 17 * 4, qa(FWD, (cast ? -0.16 : -0.12) * lift1));
-  for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
+  if (!fitShoulders(m, cast, o, g)) {
+    put4(o.q, 17 * 4, qa(FWD, (cast ? 0 : -0.12) * lift1));
+    for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
+  }
 
   // Legs.
   const legs = [];
@@ -1062,7 +1066,7 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
   c = mix(c, held, ease(ready));
   c = mix(c, G([C.fakeSide * 0.16, -0.44 + 0.06 * (1 - C.near), 0.44 + 0.1 * C.near]), show);
   const cast = th && th.full ? th : null;
-  if (cast) c = mix(c, G(gatherAt(sk, deep)), T.gather * cast.w);
+  if (cast) c = mix(c, G(gatherAt(sk, deep, cast.S)), T.gather * cast.w);
   c = clearChest(sk, g, c, size);
   const poles = [V([0.55, -0.8, 0.1]), V([-0.45, -0.85, -0.1])];
   let A, sock;
