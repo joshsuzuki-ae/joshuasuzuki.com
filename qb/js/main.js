@@ -708,6 +708,10 @@ function snapCue(s) {
   return { armed, huts, label: keying ? "Reading your call…" : label, tip };
 }
 
+// Whether the choice at the mesh is still open: not once he has kept it or asked for the give.
+const giveAsked = (s) => !!s.rpoRun && s.rpoRun.asked != null && s.rpoRun.decided == null;
+const meshOpen = (s) => !s.qbPulled && !giveAsked(s);
+
 function refreshActions(changed) {
   const s = app.state;
   if (!s) return;
@@ -764,8 +768,8 @@ function refreshActions(changed) {
     const extra = [];
     const back = checkdownBack(s);
     if (back && !s.reads.some((r) => r.id === back.id) && !s.noPass) extra.push(btn(`Check down: ${back.label}`, ["C"], () => throwTo(back.id)));
-    if (s.drop.option && !s.qbPulled) extra.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
-    if ((s.drop.rpo || s.drop.option) && !s.qbPulled) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
+    if (s.drop.option && meshOpen(s)) extra.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
+    if ((s.drop.rpo || s.drop.option) && meshOpen(s)) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
     if (!s.noPass) extra.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
     // Hit with the ball in hand: nothing left to press.
@@ -1058,9 +1062,9 @@ function refreshStrip() {
         text = cue.tip;
       }
     }
-  } else if (s.phase === "live" && !s.tackle) {
-    if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
-    else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
+  } else if (s.phase === "live" && !s.tackle && !giveAsked(s)) {
+    if (s.drop.option && s.ball.state === "held" && meshOpen(s)) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
+    else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && meshOpen(s)) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
     else if (coaching() && s.reads.length && !s.noPass && s.ball.state === "held") text = touch ? "Tap a receiver, or his button, to throw." : "Press a receiver's number, or click him, to throw.";
   } else if (s.phase === "dead" && !app.replay && !film) {

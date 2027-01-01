@@ -229,7 +229,7 @@ test("service worker fetches a preferred league and cleans up state", async () =
     const waiting = harness.sessionStorage.pendingRosterLabConnection;
     assert.equal(waiting.espnTabId, 20);
     assert.equal(waiting.awaitingEspn, true);
-    assert.equal(waiting.defaultSeason, "2026");
+    assert.equal(waiting.defaultSeason, String(new Date().getFullYear()));
     assert.equal(
       harness.createdAlarms.at(-1).options.when - waiting.startedAt,
       10 * 60 * 1_000

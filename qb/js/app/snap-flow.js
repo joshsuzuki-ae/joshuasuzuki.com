@@ -877,6 +877,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
+    // A give asked for early waits for the mesh, and settles the choice now.
+    else if (ok && cmd.type === "give" && s.rpoRun && s.rpoRun.asked != null) ui.refresh();
     return ok;
   }
 
@@ -1345,7 +1347,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     });
     if (s.throwInfo) {
       const ti = s.throwInfo;
-      const best = g && g.best ? s.byId[g.best.id] : null;
+      const best = g && g.best ? s.byId[g.best.second && g.best.second.id === ti.targetId ? ti.targetId : g.best.id] : null;
       const tgt = ti.targetId ? s.byId[ti.targetId] : null;
       beats.push({
         t: ti.t,
