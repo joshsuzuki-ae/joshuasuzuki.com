@@ -43,9 +43,16 @@ test("coverage lasts from the snap until the catch or a scramble", () => {
   assert.ok(!covering({ phase: "live", t: 2.6, tape: true, scramble: { t0: 2.5 }, tucked: 2.8 }));
 });
 
-test("slow defenders sit lower over the same feet, and nobody else is touched", () => {
+// World place of a bone.
+const world = (m, b) => {
+  const g = m.fk.gp, f = m.frame, c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k;
+  return [f.x + g[b * 3 + 2] * c - g[b * 3] * s, f.y + g[b * 3 + 2] * s + g[b * 3] * c];
+};
+
+test("slow defenders sit in their stance over planted feet, and nobody else is touched", () => {
   const a = make(["loco"]), b = make(), P = snap();
-  let driven = 0, lower = 0, n = 0, hands = 0, d;
+  let driven = 0, lower = 0, n = 0, hands = 0, slid = 0, planted = 0, d;
+  const last = new Map();
   for (let i = 0; i < 400 && P.state.phase !== "dead"; i++) {
     P.tick();
     const f = { state: P.state, theme: env.theme, now: 1 + i / 60, lead: 0, cut: i === 0 };
@@ -60,15 +67,38 @@ test("slow defenders sit lower over the same feet, and nobody else is touched", 
       }
       if (m.layer === "cover") driven++;
       if (P.state.phase === "yac" && P.state.t - (P.state.yacStart ?? 0) > 0.4 && Number.isFinite(P.state.yacStart)) assert.notEqual(m.layer, "cover");
-      if (!C || C.on < 1) continue;
+      if (!C || C.on < 1) { last.delete(m.id); continue; }
       if (C.hand > 0.5) hands++;
-      if (C.ready > 0.9) { lower += o.fk.gp[4] - m.fk.gp[4]; n++; }
-      for (const t of [15, 25]) if (o.fk.gp[t * 3 + 1] < 0.1) assert.ok(apart(m.fk.gp, o.fk.gp, t) < 0.01, `${m.id} foot moved ${apart(m.fk.gp, o.fk.gp, t)}`);
+      // Slow, he moves on feet of his own, hips below standing height.
+      const leg = m.sk.rig.legs[0];
+      if (C.ready > 0.9 && C.own >= 1) { lower += leg.reach + leg.ankleH - m.fk.gp[4]; n++; }
+      if (C.own < 1) { last.delete(m.id); continue; }
+      const now = m.sk.sides.map((S, k) => (C.steps.feet[k].down ? world(m, S.toe) : null)), prev = last.get(m.id);
+      if (prev) now.forEach((w, k) => { if (w && prev[k]) { slid += Math.hypot(w[0] - prev[k][0], w[1] - prev[k][1]) * 60; planted++; } });
+      last.set(m.id, now);
     }
   }
   sane(b, d);
   assert.ok(driven > 100, `${driven}`);
-  assert.ok(n > 20 && lower / n > 0.02, `${lower / n} over ${n}`);
+  assert.ok(n > 20 && lower / n > 0.05, `${lower / n} over ${n}`);
+  assert.ok(planted > 50 && slid / planted < 0.5, `planted feet slide ${slid / planted} yd/s over ${planted}`);
+  // Where the play brings nobody alongside, run a receiver beside a corner.
+  if (!hands) {
+    const c = make(), Q = snap(), S = Q.state;
+    for (let i = 0; i < 300 && (S.phase === "presnap" || S.t < 0.8); i++) Q.tick();
+    const cb = S.byId.d_LCB, wr = S.offense.find((q) => q.pos === "WR");
+    let y = cb.y;
+    const x = cb.x;
+    for (let i = 0; i < 70; i++) {
+      S.t += 1 / 60; y += 5 / 60;
+      Object.assign(cb, { x, y, vx: 0, vy: 5, facing: Math.PI / 2, cover: { tech: "off", openT: 0.7, gaits: [{ t: 0.7, gait: "run" }] } });
+      Object.assign(wr, { x: x + 1, y, vx: 0, vy: 5, facing: Math.PI / 2 });
+      d = c.update({ state: S, theme: env.theme, now: 1 + i / 60, lead: 0, cut: i === 0 });
+      const m = d.men.find((q) => q.id === "d_LCB");
+      if (m && m.coverage && m.coverage.hand > 0.5) hands++;
+    }
+    sane(c, d);
+  }
   assert.ok(hands > 0, "no hand on a receiver");
 });
 
