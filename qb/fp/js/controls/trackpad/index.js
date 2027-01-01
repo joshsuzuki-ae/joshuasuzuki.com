@@ -7,6 +7,7 @@
 import { OVER_UI } from "../input.js";
 import { carryLook } from "../look.js";
 import { keepEarly } from "../moves.js";
+import { awayFrom } from "../moves.js";
 import { SWIPE_ID } from "./options.js";
 import { createSwipe, feedSwipe, brakeSwipe, endSwipe, swiping, wheelPixels } from "./swipe.js";
 
@@ -22,8 +23,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export function canThrowAway(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || s.noPass || s.qbRunner || s.throwQueue) return false;
   if (!s.qb || !s.drop || s.qb.y > s.los + 0.3) return false;
-  const d = s.drop;
-  const from = Math.max(d.fake || 0, d.rpo && !d.run ? 0.3 : 0, Math.min(0.42, (d.setTime || 0.5) * 0.55));
+  if (s.tackle) return false;
+  const from = awayFrom(s);
   return (s.t >= from && !s.blind) || !!keepEarly("away", s);
 }
 
