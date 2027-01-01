@@ -83,9 +83,9 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain) 
   const juke = kind === "juke";
   // A short gather step on the inside foot when there is time for it.
   if (lead >= 0.36) { add(S, inn, -0.2, -0.2 + Math.min(C2, 0.11), 0, 0.14 * z, 0); S.ease = 0.2; }
-  add(S, out, 0, C, 0.03 * z, -(juke ? wide * 1.08 : wide), turn * 0.25);
+  add(S, out, 0, C, -0.04 * z, -(juke ? wide * 1.08 : wide), turn * 0.3);
   const t2 = Math.max(C + 0.07, 0.2);
-  add(S, inn, t2, t2 + C2, 0, (juke ? 0.3 : 0.28) * z * lerp(0.75, 1.1, gain), turn * 0.85);
+  add(S, inn, t2, t2 + C2, 0.04 * z, (juke ? 0.26 : 0.22) * z * lerp(0.75, 1.1, gain), turn * 0.85);
   S.tOut = t2 + C2 * 0.6; S.end = S.tOut + 0.28;
   return S;
 }
@@ -166,7 +166,7 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     } else {
       // Recovery: the foot comes through under the hip.
       tb = ta + 0.3;
-      const h = along(S, tb), c = Math.cos(h), s = Math.sin(h), l = (sg * 0.1 * S.z + shiftAt(tb)) * S.side * S.k, f = 0.2 * S.z * S.k;
+      const h = along(S, tb), c = Math.cos(h), s = Math.sin(h), l = (sg * 0.1 * S.z + shiftAt(tb)) * S.side * S.k, f = (sg < 0 && S.kind !== "jump" ? 0.05 : 0.2) * S.z * S.k;
       bx = c * f - s * l; by = s * f + c * l; bz = 0.2 * S.z; byaw = h; bp = 0.5;
     }
     if (!prev && next) {
@@ -179,15 +179,23 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     // A long swing holds back under the body before reaching.
     const hold = next && prev ? clamp((len - 0.24) / len, 0, 0.4) : 0, qq = hold ? q * (1 - hold) + hold * q * q : q;
     const e = qq * qq * (3 - 2 * qq), q1 = 1 - q, ka = q * q1 * q1 * tame(VA, len, S), kb = -q * q * q1 * tame(VB, len, S);
-    // Reaching across out of a plant, the inside foot goes wide.
     const across = S.kind !== "jump" && sg > 0 && !!next && next.t0 > 0;
-    const arc = Math.sin(Math.PI * q), bow = across ? 0.1 * S.z * arc * arc * S.k * S.side : 0;
-    const h = along(S, u);
-    o.x = rx + lerp(ax, bx, e) + VA.x * ka + VB.x * kb - Math.sin(h) * bow;
-    o.y = ry + lerp(ay, by, e) + VA.y * ka + VB.y * kb + Math.cos(h) * bow;
+    const arc = Math.sin(Math.PI * q);
+    let mx = lerp(ax, bx, e), my = lerp(ay, by, e);
+    if (across) {
+      // The inside foot stays under him through the plant, then reaches.
+      const c = Math.cos(S.h0), s = Math.sin(S.h0), la = -ax * s + ay * c, lb = -bx * s + by * c;
+      const late = smooth(0.3, 1, q), fa = ax * c + ay * s, fb = bx * c + by * s, ff = lerp(fa, fb, e), ll = lerp(la, lb, late);
+      mx = c * ff - s * ll; my = s * ff + c * ll;
+    }
+    // The plant leg trails behind him a moment after the push.
+    const trail = S.kind !== "jump" && sg < 0 && !!prev && !next;
+    if (trail) { const d = 0.7 * e + 0.3 * q * q; mx = lerp(ax, bx, d); my = lerp(ay, by, d); }
+    o.x = rx + mx + VA.x * ka + VB.x * kb;
+    o.y = ry + my + VA.y * ka + VB.y * kb;
     const up = next ? Math.sin(Math.PI * Math.pow(q, 0.8)) : Math.sin(Math.PI * q * 0.75);
     const hop = S.kind === "jump" && !prev;
-    o.z = lerp(az, bz, e) + S.lift * (across ? 0.75 : 1) * up * (0.5 + 0.5 * up) * (prev ? 1 : hop ? 1.3 : 0.6);
+    o.z = lerp(az, bz, e) + S.lift * (across ? 0.85 : trail ? 0.6 : 1) * up * (0.5 + 0.5 * up) * (prev ? 1 : hop ? 1.3 : 0.6);
     o.yaw = ayaw + wrap(byaw - ayaw) * e;
     o.pitch = lerp(ap, bp, e) + 0.25 * arc;
     o.down = 0; o.toe = prev ? 0.48 * (1 - smooth(0, 0.5, q)) : 0;

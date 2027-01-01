@@ -17,41 +17,65 @@ function fits(rec, s) {
 // Finds the cuts in a sampled path. `h` headings and `v` speeds every `dt`
 // seconds from index a to b. Each cut: { t (plant), turn, h0, h1, v }.
 // A bend is a stretch turning one way; its plant comes as it gets going.
-export function findCuts(h, v, n, dt, t0, a = 0, b = n - 1) {
-  const S = Math.max(1, Math.round(0.07 / dt)), gap = Math.round(0.1 / dt), span = Math.round(0.6 / dt), out = [];
+// `soft` reads the gentler bends of the measured body, `run` those of a
+// run on it; `from` is the earliest index a plant may fall on.
+export function findCuts(h, v, n, dt, t0, a = 0, b = n - 1, soft = false, from = a, run = true) {
+  const S = Math.max(1, Math.round(0.07 / dt)), gap = Math.round(0.1 / dt), span = Math.round((soft ? 0.75 : 0.6) / dt), out = [];
+  const on = soft ? 0.45 : 0.7, keep = soft ? 0.4 : 0.6, sharp = soft ? 0.65 : 0.9, least = soft ? (run ? 0.3 : 0.45) : LEAST;
   const rate = (i) => { const i0 = Math.max(a, i - S), i1 = Math.min(b, i + S); return i1 > i0 ? wrap(h[i1] - h[i0]) / ((i1 - i0) * dt) : 0; };
   let i = a;
   while (i <= b) {
     const r0 = rate(i);
-    if (Math.abs(r0) < 0.7) { i++; continue; }
+    if (Math.abs(r0) < on) { i++; continue; }
     const sg = Math.sign(r0);
     let e = i, k = i, peak = Math.abs(r0);
     for (let j = i + 1; j <= b && j - e <= gap; j++) {
       const r = rate(j) * sg;
       if (r < -0.5) break;
-      if (r >= 0.6) { e = j; if (r > peak) { peak = r; k = j; } }
+      if (r >= keep) { e = j; if (r > peak) { peak = r; k = j; } }
     }
     const next = e + 1;
     // A long even sweep is no cut.
-    if (peak > 0.9) {
+    if (peak > sharp) {
       let p = k;
-      while (p > i && rate(p - 1) * sg > Math.max(0.6, peak * 0.4)) p--;
+      while (p > i && rate(p - 1) * sg > Math.max(keep, peak * 0.4)) p--;
+      // A bend already under way out of the exchange or the catch is
+      // planted once he has the ball secured.
+      let p0 = p;
+      if (soft && p < from && e > from) { p = from; p0 = run ? Math.max(p0, from - Math.round(0.2 / dt)) : from; }
+      // Through a long bend he plants nearer its middle.
+      if (soft && e - p > span) p = p0 = Math.min(e - span, p + Math.round((e - p - span) * 0.5));
       const q = Math.min(e, p + span);
-      let all = wrap(h[q] - h[p]);
+      let all = wrap(h[q] - h[p0]);
       // Turning back on himself is locomotion's.
-      const whole = Math.abs(wrap(h[e] - h[i])) + ((e - i) * dt > 1.5 ? 1 : 0);
+      const whole = Math.abs(wrap(h[e] - h[soft ? p0 : i])) + ((e - (soft ? p : i)) * dt > (soft ? (run ? 2.5 : 2) : 1.5) ? 1 : 0);
       let low = v[p];
       for (let j = p; j <= q; j++) low = Math.min(low, v[j]);
-      const at = Math.min(k, p + Math.round(0.04 / dt));
+      const at = Math.max(p, Math.min(k, p + Math.round(0.04 / dt)));
       const prev = out[out.length - 1], t = t0 + at * dt;
-      if (Math.abs(all) >= LEAST && Math.abs(all) <= MOST && whole < 2.6 && all * sg > 0 && v[p] >= 3 && low >= 2.2 && v[q] >= 3 && (!prev || t - prev.t > 0.7)) {
+      if (Math.abs(all) >= least && Math.abs(all) <= MOST && whole < 2.6 && all * sg > 0 && v[p] >= 3 && low >= 2.2 && v[q] >= 3 && (!prev || t - prev.t > (soft ? 1.2 : 0.7))) {
         all = sg * Math.min(Math.abs(all), 1.6);
-        out.push({ t, turn: all, h0: h[p], h1: h[p] + all, v: v[at] });
+        out.push({ t, turn: all, h0: h[p0], h1: h[p0] + all, v: v[at] });
       }
     }
     i = next;
   }
   return out;
+}
+
+// The one cut of a run on the measured body: where he stops pressing and
+// drives through the hole, bending as he goes. `y` is depth past the line.
+export function holeCut(h, v, y, dt, t0, a, b) {
+  const back = Math.round(0.2 / dt), on = Math.round(0.25 / dt), span = Math.round(0.5 / dt);
+  for (let i = a + Math.round(0.45 / dt); i + on <= b; i++) {
+    if (y[i] > 1.5) break;
+    if (y[i] < -4 || v[i] < 3 || v[i] - v[i - back] > 0.3 || v[i + on] - v[i] < 0.5) continue;
+    const q = Math.min(b, i + span), turn = wrap(h[q] - h[i - 3]);
+    if (Math.abs(turn) < 0.2 || Math.abs(turn) > MOST) return null;
+    const at = i + Math.round(0.08 / dt);
+    return { t: t0 + at * dt, turn, h0: h[i - 3], h1: h[i - 3] + turn, v: v[at], hole: true };
+  }
+  return null;
 }
 
 // The carrier's recorded path on this tape, or null.
@@ -82,7 +106,21 @@ export function tapedPath(tape, s, id) {
       const from = Number.isFinite(st.crossedAt) ? st.crossedAt : st.scramble && Number.isFinite(st.scramble.t0) ? st.scramble.t0 : st.tucked > 0 ? st.tucked : NaN;
       if (Number.isFinite(from)) a = Math.max(0, Math.round(from / STEP) - 1);
     }
-    path = { x, y, h, v, n, cuts: a >= 0 && b - a > 20 ? findCuts(h, v, n, STEP, STEP, a, b) : [] };
+    let cuts = [], end = Infinity;
+    if (a >= 0 && b - a > 20) {
+      const soft = st.physics === 2, M = st.mesh;
+      const run = !!st.run || (!!M && M.kind !== "fake" && M.given !== false && !st.throwInfo);
+      end = (b + 1) * STEP;
+      cuts = findCuts(h, v, n, STEP, STEP, a, b, soft, a + Math.round((run ? 0.55 : 0.6) / STEP), run);
+      if (soft) {
+        // One cut a run, at the hole where there is one.
+        const c = run && Number.isFinite(st.los) ? holeCut(h, v, y.map((q) => q - st.los), STEP, STEP, a, b) : null;
+        if (c && !cuts.some((o) => Math.abs(o.t - c.t) < 0.5)) cuts.push(c);
+        if (run && cuts.length > 1) cuts = [cuts.reduce((o, q) => (Math.abs(q.turn) + (q.hole ? 0.3 : 0) > Math.abs(o.turn) + (o.hole ? 0.3 : 0) ? q : o))];
+        cuts = cuts.filter((o) => end - o.t > 0.35);
+      }
+    }
+    path = { x, y, h, v, n, cuts, end };
   }
   taped.set(rec, { id, n, first: F[0], path });
   return path;
@@ -104,7 +142,8 @@ const ago = (W, A, k) => A[(W.at - k + N) % N];
 
 // Follows his heading. Returns the signed turn of a cut getting under way,
 // or 0. `W.h0` is the heading it left.
-export function watchPath(W, vx, vy, dt) {
+// `run` and `hole` say he is on a run and near the hole; `up` is upfield.
+export function watchPath(W, vx, vy, dt, soft = false, run = false, hole = false, up = Math.PI / 2) {
   const v = Math.hypot(vx, vy), h = v > 0.8 ? Math.atan2(vy, vx) : W.seen ? ago(W, W.h, 0) : 0;
   if (!W.seen) { W.h.fill(h); W.v.fill(v); W.seen = true; W.acc = 0; return 0; }
   W.acc += dt; W.rest = Math.max(0, W.rest - dt);
@@ -113,10 +152,15 @@ export function watchPath(W, vx, vy, dt) {
   W.rate = quick / span;
   if (v < 2.8 || was < 3) return 0;
   const sg = quick < 0 ? -1 : 1, done = wrap(h - ago(W, W.h, 6)) * sg, prior = wrap(ago(W, W.h, 4) - ago(W, W.h, 10)) * sg;
-  const load = Math.abs(W.rate) * v;
-  if (Math.abs(W.rate) < 1.15 || load < 7 || done < 0.2 || done > 1.3 || prior > 0.4 || W.rest > 0) return 0;
-  W.rest = 0.8;
+  const load = Math.abs(W.rate) * v, rate = Math.abs(W.rate);
+  if (W.rest > 0 || done > 1.3) return 0;
+  if (soft) {
+    // Driving out of the press, a smaller bend is the cut.
+    const burst = hole && v - ago(W, W.v, 3) > 0.25 && ago(W, W.v, 4) - ago(W, W.v, 8) < 0.35;
+    if (burst ? rate < 0.8 || done < 0.13 : run ? rate < 0.85 || done < 0.3 || prior > 0.6 || wrap(up - h) * sg < -0.1 : rate < 0.95 || load < 4.2 || done < 0.29 || prior > 0.3) return 0;
+  } else if (rate < 1.15 || load < 7 || done < 0.2 || prior > 0.4) return 0;
+  W.rest = soft ? (run ? 3 : 1.5) : 0.8;
   W.h0 = ago(W, W.h, 4);
-  W.turn = sg * clamp(Math.abs(W.rate) * 0.5, 0.55, 1.1);
+  W.turn = sg * clamp(rate * 0.5, soft ? 0.3 : 0.55, 1.1);
   return W.turn;
 }

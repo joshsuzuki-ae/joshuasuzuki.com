@@ -66,17 +66,25 @@ function tied(it, m, F) {
   const o = F.last(it.p.id);
   return !!o && o.owned > 0 && !!o.took && TIED.has(o.took.kind) && o.took.partner !== m.id;
 }
-// In play he covers up for a hit about to land. One chasing from behind,
-// or tied up a step away, leaves his arm free.
-function heed(it, v, held, way, k) {
-  const dx = it.x - me.x, dy = it.y - me.y, gap = Math.hypot(dx, dy) - 0.8 * (k - 1);
+// In play he covers up for a hit about to land in front of him. One
+// chasing from behind, or tied up a step away, leaves his arm free.
+// `reach` is how far off a tackle is tried; `calm` 0..1 how little he
+// minds men running alongside.
+function heed(it, held, way, k, reach, calm) {
+  const dx = it.x - me.x, dy = it.y - me.y, d = Math.hypot(dx, dy), gap = d - 0.8 * (k - 1);
+  if (gap > 5 || d < 1e-3) return 0;
   const off = Math.abs(wrap(Math.atan2(dy, dx) - way));
-  if (held) return v * smooth(1.5, 1.15, gap);
-  const vx = me.vx - (it.p.vx || 0), vy = me.vy - (it.p.vy || 0), close = (vx * dx + vy * dy) / (Math.hypot(dx, dy) || 1);
-  const soon = Math.max(0, gap - 0.8) / Math.max(close, 0.5);
-  const near = Math.max(smooth(0.42, 0.22, soon), smooth(1.7, 1.2, gap));
-  const behind = smooth(1.8, 2.4, off) * smooth(1.0, 1.5, gap);
-  return v * near * (1 - behind);
+  if (held) return smooth(1.25, 0.85, gap) * smooth(1.6, 1, off);
+  const vx = me.vx - (it.p.vx || 0), vy = me.vy - (it.p.vy || 0), close = (vx * dx + vy * dy) / d;
+  let soon = 0;
+  if (close > 0.5) {
+    const v2 = vx * vx + vy * vy, tc = (vx * dx + vy * dy) / v2, miss = Math.hypot(dx - vx * tc, dy - vy * tc) / k;
+    const lead = lerp(0.55, 0.4, calm);
+    soon = smooth(lead, lead - 0.22, Math.max(0, gap - reach) / close) * smooth(lerp(2.1, 1.5, calm), lerp(1.2, 0.8, calm), miss) * smooth(0.6, 1.8, close);
+  }
+  const near = smooth(reach + lerp(0.6, 0.3, calm), reach + lerp(0.2, -0.1, calm), gap) * smooth(-2.5, 0, close);
+  const behind = smooth(lerp(1.6, 1.1, calm), lerp(2.1, 1.7, calm), off);
+  return Math.max(soon, near) * (1 - behind);
 }
 
 // Chooses and weighs his answer to the tacklers around him.
@@ -93,13 +101,15 @@ export function read(R, m, F, dt, cut) {
   const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
   if (G && told(R, m, F, G, dt, cut, offOf, farOf)) return;
   let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
+  const reach = G && F.play.physics === 2 ? 1.15 : 0.95;
+  // On a run he keeps going through men he is passing, until he is slowed.
+  const calm = G && G.seen && isRun(F.play, m) ? 1 - smooth(-1, -3, G.kin.accel) * (1 - G.press) : 0;
   for (const it of F.items) {
     const p = it.p;
     if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down")) continue;
-    let v = pressing(me, it, k);
+    let v = G ? heed(it, false, face, k, reach, calm) : pressing(me, it, k);
     const held = v > 0 && tied(it, m, F);
-    if (held) v *= 0.5;
-    if (G && v > 0) v = heed(it, v, held, face, k);
+    if (held) v = G ? heed(it, true, face, k, reach, calm) : v * 0.5;
     if (p.id === R.foe) { mine = it; kept = v; }
     // The man he has shoved off gets no second answer while he stays near.
     if (p.id === R.shoved && v > 0.1) { still = true; continue; }
@@ -123,7 +133,7 @@ export function read(R, m, F, dt, cut) {
   if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin"))) {
     off = offOf(foe);
     let move = moveFor(off, I.speed);
-    if (move === "stiff" && (R.rest > 0 || busy)) move = "cover";
+    if (move === "stiff" && (R.rest > 0 || busy || (G && (G.act || G.press > 0.4)))) move = "cover";
     // The arm waits until he is nearly in reach.
     if (move === "cover" || farOf(foe) < 3.3 / Math.sqrt(k)) {
       R.move = move; R.foe = foe.p.id; R.held = 0; mine = foe; kept = best;
@@ -134,7 +144,7 @@ export function read(R, m, F, dt, cut) {
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
   const gs = R.move === "stiff" ? (kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
   R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
-  R.cover = cut ? gc : ramp(R.cover, gc, 0.28, G && G.free > 0.3 ? 0.2 : 0.4, dt);
+  R.cover = cut ? gc : ramp(R.cover, gc, G ? 0.2 : 0.28, G && G.free > 0.3 ? 0.2 : 0.4, dt);
   if (R.move === "stiff") {
     spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt);
     spring(R.far, farOf(mine), 0.08, dt);
@@ -158,8 +168,11 @@ function told(R, m, F, G, dt, cut, offOf, farOf) {
     if (a > -0.2 && a < 2.4) { if (d < best) { best = d; it = o; } }
     else if (d < ob) { ob = d; other = o; }
   }
-  const shield = !it && r.side < 0 && !!other;
+  // The man who missed is the one he answers.
+  const by = G.stiffAt != null ? F.items.find((o) => o.p.id === G.stiffAt) : null;
+  let shield = !it && r.side < 0 && !!other;
   if (shield) it = other;
+  if (by && !R.told) { const a = offOf(by); shield = a < -0.3 || a > 2.6; it = by; }
   const move = R.told ? R.move : shield ? "cover" : "stiff";
   const off = it ? offOf(it) : 1.1, far = it ? farOf(it) : 1.5;
   if (!R.told) {

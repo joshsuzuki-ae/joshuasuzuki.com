@@ -153,7 +153,7 @@ export function shapeBody(M, A, m, S, dt, snap) {
       if (d > r) { const k2 = lerp(1, (r + span * (1 - Math.exp((r - d) / span))) / d, fw); feet[j] = hx2 + ox * k2; feet[j + 1] = hy2 + oy * k2; feet[j + 2] = hz2 + oz * k2; }
       // Knees over the toes.
       qrot(V, 0, fq[i], 0, 0, 0, 1);
-      let kx = V[0] * 0.6 + bx * 0.4 + bz * sg * 0.25, kz = V[2] * 0.6 + bz * 0.4 - bx * sg * 0.25;
+      let kx = V[0] * 0.6 + bx * 0.4 + bz * sg * 0.12, kz = V[2] * 0.6 + bz * 0.4 - bx * sg * 0.12;
       const kl = Math.hypot(kx, kz) || 1; kx /= kl; kz /= kl;
       bend[0] = hx2 + kx * leg; bend[1] = hy2 - 0.1 * leg; bend[2] = hz2 + kz * leg; bend[3] = fw;
       solveLeg(rig, pose, fk, L, feet[j], feet[j + 1], feet[j + 2], 0, fq[i], bend);

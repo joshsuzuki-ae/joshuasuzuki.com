@@ -29,14 +29,35 @@ test.before(async () => {
   make = (layers = ["catch", "carry"]) => M.core.createCore({ clips, theme: M.theme, builds, layers, passer: false });
 });
 
-// The "tackle" play, `lead` seconds before the catch.
+// The first completion found among the preview plays, so the test holds
+// as the simulation is retuned.
+let found = null;
+const day = (P) => JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
+function find() {
+  for (const pick of [null, "best", "short"]) for (const P of M.plays.PLAYS) {
+    const spec = { ...P, pick: pick || P.pick, pre: 0.05 };
+    if (spec.pick === "hold") continue;
+    const play = M.plays.createPlay(day(P), spec), s = play.state;
+    for (let i = 0; i < 2000 && s.phase !== "yac" && s.phase !== "dead"; i++) play.tick();
+    if (s.phase === "yac" && s.carrier && s.carrier[0] === "o" && s.byId[s.carrier].y < 80) return spec;
+  }
+  throw new Error("no completion found");
+}
+// That play, `lead` seconds before the catch.
 function snap(lead = 0.8) {
-  const P = M.plays.PLAYS.find((p) => p.id === "tackle");
-  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
-  const s = play.state;
+  found ||= find();
+  const play = M.plays.createPlay(day(found), found), s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo; i++) play.tick();
-  while (s.ball.releaseT + s.ball.T - s.t > lead) play.tick();
+  while (s.phase === "air" && s.ball.releaseT + s.ball.T - s.t > lead) play.tick();
   return { play, s, who: s.throwInfo.targetId };
+}
+// Keeps the defense off him for a while, then lets one man in.
+const OPEN_FOR = 2.6;
+function clear(s, who) {
+  if (s.phase !== "yac" || s.tackle) return;
+  const c = s.byId[who], since = s.t - s.yacStart;
+  if (since < OPEN_FOR) s.defense.forEach((d, i) => { d.x = c.x + (i % 5) - 2; d.y = c.y - 9 - i * 0.3; d.vx = d.vy = 0; d.tackleCd = s.t + 0.1; });
+  else if (since < OPEN_FOR + 0.05) { const d = s.defense[0]; d.x = c.x; d.y = c.y + 1.2; }
 }
 
 const D = 180 / Math.PI, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -51,7 +72,11 @@ function carry({ stage, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
   const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
   for (let i = 0; i < 2000 && dead < post; i++) {
     now += dt; acc += dt;
-    while (acc > DT - 1e-9) { acc -= DT; if (s.phase === "dead") dead += DT; else play.tick(); }
+    while (acc > DT - 1e-9) {
+      acc -= DT;
+      if (s.phase === "dead") dead += DT;
+      else { play.tick(); clear(s, who); }
+    }
     frame(i === 0);
     assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
     const m = core.men.get(who);
@@ -121,7 +146,7 @@ test("a cut lands inside a move, and a tackle ends it", () => {
       const again = cut();
       assert.equal(again.runner.act, "cut");
       assert.ok(again.fk.gp.every(Number.isFinite));
-      s.tackle = { t0: s.t, t1: s.t + 1, carrier: who, by: s.defense[0].id };
+      s.tackle = { t0: s.t, t1: s.t + 1, fallT: s.t + 0.6, carrier: who, by: s.defense[0].id, helpers: [] };
     } else if (done && t > 0.6 && s.phase === "yac") { after++; assert.equal(m.runner.act, ""); assert.equal(m.runner.run.w, 0); }
   } });
   assert.ok(done && after > 0);
