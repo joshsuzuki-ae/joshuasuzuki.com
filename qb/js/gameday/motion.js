@@ -8,6 +8,7 @@ import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
 import { hitOf, struggleFace } from "./struggle.js";
@@ -235,7 +236,7 @@ function shedOf(state, r, replay, readonly = false) {
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
-      rec = { t0, side: rs.edge ? outside : inside, b: b.id };
+      rec = { t0, side: winShoulder(state, r, b, q.x - r.x, q.y - r.y, d, rs.edge ? outside : inside), b: b.id };
       if (!readonly) sheds.set(r, rec);
     }
   }
@@ -2890,6 +2891,7 @@ function protecting(p, state) {
 // lets his rusher go he is still drifting back, and doesn't turn his back
 // on the play for it), then the man he picks up.
 function wantFace(p, state, was, replay) {
+  if (p.rush && state.physics === 2) return rushFace(p, state);
   const phase = state.phase;
   if (phase === "presnap" || p.side !== "O") return p.facing;
   if (state.tackle) {
@@ -4506,8 +4508,9 @@ export function createApart() {
           if (far > cap) [o[0], o[1]] = [(o[0] * cap) / far, (o[1] * cap) / far];
         }
         // Prevent Step-1 unwind of an air pair-clearance offset from pulling a
-        // turning rusher backward into a new hitch or reversal.
-        if (it.pose && it.pose.airFree && shiftedByPair.has(it.p.id) && was && eDt > 0) {
+        // turning rusher backward into a new hitch or reversal. (keepsOn: nor
+        // any easing back of a rusher who won close to the quarterback.)
+        if (it.pose && it.pose.airFree && (shiftedByPair.has(it.p.id) || (liveFreed && keepsOn(it.p))) && was && eDt > 0) {
           const pr = prevRaw.get(it.p.id);
           if (pr) {
             const rvx = it.ox - pr[0];
@@ -6230,7 +6233,7 @@ export function createMotion() {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
           if (r.way !== null) { looks = want; want = r.face; }
-        } else if (sp > 1.2) {
+        } else if (sp > 1.2 && !(p.rush && squaresUp(p, ctx.state))) {
           looks = want;
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
         } else r.way = null;

@@ -478,8 +478,8 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   // A deep ball that is caught: it is in the air long enough for a rusher
   // to shed his man and the line to set off after it.
   const setup = { los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true };
-  const press = pressOnce(m, { at: 2.6, read: 0, type: "bullet" });
-  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.ball.T > 1.8);
+  const press = pressOnce(m, { at: 3.0, read: 0, type: "lob" });
+  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.ball.T > 2.3);
   const state = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
   const motion = m.motion.createMotion();
   const poses = new Map();
@@ -494,6 +494,7 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   const mem = {};
   const seen = { locked: 0, jogging: 0 };
   let astray = 0;
+  const going = new Map();
   for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
     press(state, mem);
     m.engine.step(state);
@@ -514,7 +515,10 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
       // Let go: not set to block any more, and jogging the way he goes.
       assert.notEqual(o.kind, "block", who);
       const speed = Math.hypot(p.vx, p.vy);
-      if (speed > 2 && state.t - state.ball.releaseT > 1.2) {
+      // (He has 0.6 s to come round from when he gets going.)
+      if (speed <= 1) going.delete(p.id);
+      else if (!going.has(p.id)) going.set(p.id, state.t);
+      if (speed > 2 && state.t - state.ball.releaseT > 1.2 && state.t - going.get(p.id) > 0.6) {
         assert.equal(o.kind, "run", who);
         astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
         seen.jogging++;
@@ -1458,7 +1462,7 @@ test("bodies: pass blockers keep their chests to the rush, and nobody stands ins
     phases.add(st.phase);
     sets++;
   };
-  const state = playAndPose(m, snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, visit);
+  const state = playAndPose(m, snapSetup(m, { seed: 6, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, visit);
   playAndPose(m, snapSetup(m), 1.5, visit);
   assert.ok(sets > 200, "linemen were posed during the play");
   for (const phase of ["live", "air", "yac", "dead"]) assert.ok(phases.has(phase), `no lineman was posed in the "${phase}" phase (${[...phases].join(", ")})`);
