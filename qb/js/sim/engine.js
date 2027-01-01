@@ -2,7 +2,7 @@ import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
-import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
+import { FIELD_WIDTH, GOAL_OPP, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
 import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-clock.js";
@@ -13,6 +13,9 @@ import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.j
 import { trackBlocks } from "./pocket.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
+import { heldOff } from "./pocket.js";
+import { LINE_SPLIT, INLINE_TE } from "./field.js";
+import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
@@ -21,7 +24,7 @@ import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
+import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
@@ -376,8 +379,8 @@ function setupDefense(state) {
   state.disguised = disguised;
   for (const d of state.defense) {
     const a = assigns[d.role];
-    const truePos = alignDefender(d.role, d.pos, call.shell, a, numbering, state.ballX, state.los, state.press);
-    const showPos = alignDefender(d.role, d.pos, state.shownShell, a, numbering, state.ballX, state.los, state.press && !disguised);
+    const truePos = alignFront(d.role, d.pos, call.shell, a, numbering, state.ballX, state.los, state.press);
+    const showPos = alignFront(d.role, d.pos, state.shownShell, a, numbering, state.ballX, state.los, state.press && !disguised);
     d.ai = {
       assign: a,
       react: (0.3 - 0.15 * d.attrs.cover) * state.knobs.defReact,
@@ -574,9 +577,9 @@ function predictProtection(state) {
   // Potential rushers: the line, plus anyone walked up inside the box. Press
   // corners and slot defenders out wide are covering, not coming.
   const tackles = state.offense.filter((p) => p.label === "LT" || p.label === "RT");
-  const lo = Math.min(...tackles.map((p) => p.x)) - 1.5;
-  const hi = Math.max(...tackles.map((p) => p.x)) + 1.5;
-  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || (d.y - state.los < 2.6 && d.x > lo && d.x < hi));
+  const lo = Math.min(...tackles.map((p) => narrow(p.x, state.ballX))) - 1.5;
+  const hi = Math.max(...tackles.map((p) => narrow(p.x, state.ballX))) + 1.5;
+  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || (d.y - state.los < 2.6 && narrow(d.x, state.ballX) > lo && narrow(d.x, state.ballX) < hi));
   const prot = assignProtection(blockers, looks, state.slide, state.ballX, countedDefenders(state));
   state.predictedFree = prot.free;
 }
@@ -968,8 +971,8 @@ export function motionPath(state, p, type) {
   const los = state.los;
   const qb = state.formDef?.qb ?? FORMATIONS[state.formation]?.qb;
   const clear = los - (qb === "center" ? 2.15 : 2.35);
-  const edge = 2 * OL_SPACING + 1.4;
-  const boxOut = 2 * OL_SPACING + 0.85;
+  const edge = 2 * LINE_SPLIT + 1.3;
+  const boxOut = 2 * LINE_SPLIT + 0.8;
   const startX =
     Math.abs(p.x - state.ballX) > edge
       ? state.ballX + side * edge
@@ -991,9 +994,9 @@ export function motionPath(state, p, type) {
       ];
     case "shift": {
       const spots = [
-        { x: state.ballX - side * (2 * OL_SPACING + 1.25), y: los - 0.7 },
-        { x: state.ballX - side * (2 * OL_SPACING + 2.6), y: los - 1.4 },
-        { x: state.ballX - side * (2 * OL_SPACING + 3.95), y: los - 1.4 },
+        { x: state.ballX - side * INLINE_TE, y: los - 0.7 },
+        { x: state.ballX - side * (INLINE_TE + 1.35), y: los - 1.4 },
+        { x: state.ballX - side * (INLINE_TE + 2.7), y: los - 1.4 },
       ];
       const dest = spots.find((pt) => !state.offense.some((o) => o.id !== p.id && hypot(o.x - pt.x, o.y - pt.y) < 1.2)) || spots[spots.length - 1];
       const exitX = Math.abs(dest.x - state.ballX) > boxOut + 0.5 ? dest.x + side * 0.8 : state.ballX - side * boxOut;
@@ -1502,8 +1505,8 @@ function matchJobGroup(state, group, prevPos) {
     const job = jobs[best[i]];
     d.ai.assign = job.assign;
     if (best[i] !== i && state.coverageKey === "cover0" && d.role === "SS" && job.assign.t === "man") {
-      d.show = alignDefender(d.role, d.pos, state.shownShell, d.ai.assign, state.numbering, state.ballX, state.los, state.press);
-      d.truePre = alignDefender(d.role, d.pos, trueShell, d.ai.assign, state.numbering, state.ballX, state.los, state.press);
+      d.show = alignFront(d.role, d.pos, state.shownShell, d.ai.assign, state.numbering, state.ballX, state.los, state.press);
+      d.truePre = alignFront(d.role, d.pos, trueShell, d.ai.assign, state.numbering, state.ballX, state.los, state.press);
       realignedMan = true;
     } else {
       d.show = job.show;
@@ -3401,7 +3404,7 @@ function snap(state) {
 // Defenders in the box (between the tight ends, inside 7 yards) versus the
 // men who can block them on a run.
 export function boxCount(state) {
-  const inBox = state.defense.filter((d) => Math.abs(d.x - state.ballX) <= 5.8 && d.y - state.los < 7).length;
+  const inBox = state.defense.filter((d) => Math.abs(narrow(d.x, state.ballX) - state.ballX) <= 5.8 && d.y - state.los < 7).length;
   const blockers = state.offense.filter((p) => p.pos === "OL" || ((p.pos === "TE" || p.pos === "FB") && Math.abs(p.x - state.ballX) < 5)).length;
   return { inBox, blockers };
 }
@@ -4587,7 +4590,7 @@ function updateFreeQb(state, dt) {
           state.platform = "moving";
           state.resetUntil = t + 0.22;
         }
-        if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > 2 * OL_SPACING + 1.3) state.outsidePocket = true;
+        if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > 2 * LINE_SPLIT + 1.3) state.outsidePocket = true;
         freeTrack(state, manual || { x: 0, y: 0 }, dt);
         return true;
       }
@@ -4614,7 +4617,7 @@ function updateFreeQb(state, dt) {
   let mv = state.moveInput || { x: 0, y: 0 };
   // A planted boot's marker (pocketCommand) only says to stand.
   if (!mv.manual && state.drop.boot && !mv.x && mv.y < 0 && !mv.sprint) mv = { x: 0, y: 0 };
-  if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > 2 * OL_SPACING + 1.3) state.outsidePocket = true;
+  if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > 2 * LINE_SPLIT + 1.3) state.outsidePocket = true;
   if (mv.manual ? !!manual : Math.abs(mv.x) + Math.abs(mv.y) > 0) {
     if (mv.manual) freeMove(state, mv, dt);
     else freeAssist(state, mv, dt);
@@ -4730,7 +4733,7 @@ function updateQb(state, dt) {
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
   if (state.optionKeep && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
-  const tackleBox = 2 * OL_SPACING + 0.9;
+  const tackleBox = 2 * LINE_SPLIT + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
     state.outsidePocket = true;
   }
@@ -5832,6 +5835,7 @@ function checkSack(state) {
     const d = hypot(r.x - qb.x, r.y - qb.y);
     if (d > 0.85) continue;
     if (state.free && (freeClears(state, r) || freeSlips(state, r, d))) continue;
+    if (state.pocket && heldOff(state, r)) continue;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;
