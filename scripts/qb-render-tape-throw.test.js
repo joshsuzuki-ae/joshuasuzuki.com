@@ -295,11 +295,16 @@ test("a back leg let go of mid-swing comes down without a jump", () => {
   const C = { feet: [0, 1].map((i) => ({ i, x: 0, y: 0, yaw: 0, lift: 0.1, heel: 0, sw: null })) };
   C.feet[1].sw = { cast: true, u: 0.45, tx: 0.5, ty: 0.5 };
   const th = { full: true, K: {}, S, G, aim: 0.7, u: 0.15, fu: 0.15, bw: 1, gw: 1, T: M.stroke.strokeBody(S, 0.15, 0.15) };
-  const fit = () => { const F = [{ a: [0.1, 0.1, 0.3] }, { a: [-0.1, 0.2, -0.5] }]; M.body.fitHeight(C, m, th, [0, 0, 0], [0, 0, 0, 1], F, 1.05, DT, false); return F[1].a; };
+  const fit = () => {
+    const F = [{ a: [0.1, 0.1, 0.3] }, { a: [-0.1, 0.2, -0.5] }];
+    assert.ok(Number.isFinite(M.body.fitHeight(C, m, th, [0, 0, 0], [0, 0, 0, 1], F, 1.05, DT, false)));
+    return F[1].a;
+  };
   let was = fit();
   assert.ok(dist(was, [-0.1, 0.2, -0.5]) > 0.1, "the swing lifts the foot");
   const knee = M.body.fitKnee(th, 0);
   M.cast.freeFeet(C, th);
+  th.was = { hip: 0, h: 1 }; // what a held throw carries over as it is queued
   assert.ok(Math.abs(M.body.fitKnee(th, 0) - knee) < 1e-9, "the knee keeps its heading");
   for (let i = 0; i < 30; i++) {
     th.gw = Math.max(0, 1 - i / 18);

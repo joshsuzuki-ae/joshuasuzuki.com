@@ -508,7 +508,7 @@ export function over(C, m, th, dt, init) {
 export function freeFeet(C, th) {
   th.freed = true;
   if (!th.G) return;
-  th.was = th.G; th.G = null;
+  th.freedG = th.G; th.G = null;
   for (const ft of C.feet) {
     const S = ft.sw;
     // A leg caught high in its swing takes a little longer to come down.

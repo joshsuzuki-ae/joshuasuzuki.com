@@ -25,7 +25,7 @@ export function fitHeight(C, m, th, pel, pq, feet, h, dt, first) {
   const u = th.bu ?? th.u;
   // Before the plant he sits on the back leg; from then on the front one
   // sets the height.
-  const due = th.G ? th.G.due : th.K && th.was ? th.was.due : -0.2, on = smooth(due - 0.16, due + 0.08, th.fu);
+  const G = th.G || (th.K ? th.freedG : null), due = G ? G.due : -0.2, on = smooth(due - 0.16, due + 0.08, th.fu);
   const front = top(hp0, a0, reachAt(L0, T.knee), a0[1] - (f0.sw ? f0.lift : 0));
   const rear = top(hp1, a1, reachAt(L1, 0.55), a1[1] - (f1.sw ? f1.lift : 0));
   let goal = lerp(Math.min(rear, front), front, on);
@@ -112,7 +112,7 @@ export function fitKnee(th, k, part = null, feet = null, dt = 0) {
   if (gw <= 0) return k;
   if (part && feet && part[1] < 0 && th.G && u > -0.1 && Math.hypot(feet[0].x - feet[1].x, feet[0].y - feet[1].y) / th.G.k > 0.3) part[1] = Math.min(0, part[1] + 5 * dt);
   k += 0.45 * gw + 0.3 * gw * smooth(-0.24, 0.02, u) * (1 - smooth(0.15, 0.45, u));
-  const G = th.G || (th.K ? th.was : null);
+  const G = th.G || (th.K ? th.freedG : null);
   if (G && (G.kind === "through" || G.kind === "step")) {
     const drive = G.kind === "through" && !G.drift;
     const w = gw * smooth(G.drift ? -0.12 : drive ? -0.06 : 0, G.drift ? 0.06 : drive ? 0.12 : 0.16, u) * (1 - smooth(0.4, 0.7, u));
