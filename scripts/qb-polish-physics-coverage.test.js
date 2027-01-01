@@ -141,6 +141,20 @@ test("deep zone defenders stay on top of verticals", () => {
   assert.ok(median(over) > -0.5 && median(over) < 6, `median cushion ${median(over)}`);
 });
 
+test("with a vertical up each half, each half safety keeps his own", () => {
+  for (const concept of ["smash", "verts"]) {
+    for (const seed of seeds(6)) {
+      const s = snap(concept, "cover2", seed);
+      until(s, s.lastBeat);
+      const deep = s.defense.filter((d) => d.legs && d.legs.deep);
+      assert.equal(deep.length, 2);
+      const [a, b] = deep.map((d) => s.deepPlan.get(d.id));
+      assert.ok(a && b, `${concept} ${seed}: both have a route`);
+      assert.notEqual(a, b, `${concept} ${seed}: both on one route`);
+    }
+  }
+});
+
 test("a post safety who jumps the over gets there", () => {
   const gaps = [];
   for (const seed of seeds(24, 500)) {

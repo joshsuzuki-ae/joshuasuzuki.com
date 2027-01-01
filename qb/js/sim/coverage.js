@@ -456,10 +456,32 @@ function deepPlan(state) {
     const bare = verticals.some((x) => !count.get(x.r.id) && reaches(state, d, x.p));
     if (!bare) keep(d, r);
   }
+  // Read this early, one vertical shows a moment before another. With two
+  // deep, a half safety doesn't help bracket the far one while a climber is
+  // coming up his own half, and leaves that bracket for him.
+  const halves = measured(state) && men.length === 2;
+  const sideOf = (d) => Math.sign(state.zones[d.ai.assign.zone].lx - state.ballX);
+  const ownSide = (d, x) => (x - state.ballX) * sideOf(d) > 0;
+  const coming = (d, r) => routes.some((x) => x.r !== r && !(count.get(x.r.id) > 0) && ownSide(d, x.p.x) && climbs(x.r) && x.r.y - los > 0 && !slowing(state, x.r));
+  if (halves) {
+    for (const d of men) {
+      const r = plan.get(d.id);
+      if (!r || count.get(r.id) < 2) continue;
+      const other = men.find((o) => o !== d);
+      const x = verticals.find((v) => !count.get(v.r.id) && ownSide(d, v.p.x) && v.r.routeKey !== "deepCross");
+      // (Both on one side: the man further from the bracket leaves it.)
+      const leaves = x && (!ownSide(other, x.p.x) || Math.abs(d.x - r.x) > Math.abs(other.x - r.x));
+      if (!leaves) continue;
+      count.set(r.id, 1);
+      plan.set(d.id, x.r);
+      d.ai.deepId = x.r.id;
+      count.set(x.r.id, 1);
+    }
+  }
   // New ones go to the man nearest it and on top of it.
   const give = ({ r, p }, want) => {
     while ((count.get(r.id) || 0) < want) {
-      const free = men.filter((d) => !plan.has(d.id) && (help && r.routeKey === "deepCross" ? crossInZone(d, r, p) : reaches(state, d, p)) && mineToTake(state, d, r, p));
+      const free = men.filter((d) => !plan.has(d.id) && (help && r.routeKey === "deepCross" ? crossInZone(d, r, p) : reaches(state, d, p)) && mineToTake(state, d, r, p) && !(halves && count.get(r.id) > 0 && coming(d, r)));
       if (!free.length) return;
       const cost = (d) => hypot(d.x - p.x, d.y - p.y) + 1.5 * Math.max(0, p.y - d.y);
       free.sort((a, b) => cost(a) - cost(b));
@@ -532,6 +554,7 @@ function deepPlan(state) {
   for (const d of men) {
     if (plan.has(d.id) || !top || !reaches(state, d, verticals[0].p)) continue;
     if (measured(state) && Math.abs(verticals[0].p.x - d.x) > COVER.deep.spare) continue;
+    if (halves && coming(d, top)) continue;
     plan.set(d.id, top);
   }
   state.deepPlan = plan;
@@ -1332,6 +1355,11 @@ function zoneCover(state, d, dt, z, noHelp = false) {
       }
       if (p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.1) {
         const x = clamp(p.x + (best.x < state.ballX ? U.hip : -U.hip), Math.max(0.8, z.x0 - 2.5), Math.min(FIELD_W - 0.8, z.x1 + 2.5));
+        // One man carries him; a second sinks under him.
+        if (!z.flat && !state.zoneMatch.has(d.id) && [...state.zoneMatch].some(([id, r]) => r === best && !state.zones[state.byId[id].ai.assign.zone].flat)) {
+          steer(d, x, clamp(best.y - 2, land.y - U.hold, los + z.d1), dt, { speedFrac: 0.85 });
+          return;
+        }
         if (z.seamFlat) return carryStep(state, d, best, x, land.y - U.hold, los + U.seamTo, U.seam, dt);
         if (z.flat) return carryStep(state, d, best, x, los + 5, los + 12, -1.2, dt);
         return carryStep(state, d, best, x, land.y - U.hold, los + z.d1 + U.carry, U.over, dt);
