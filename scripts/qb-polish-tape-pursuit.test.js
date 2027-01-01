@@ -102,9 +102,10 @@ const front = () => ({
   def: path2(0.2, 7 + M.read.touchOf(true), 1.4, (t) => [0, -(6 - 3.5 * ease(0.8, 1.1, t))]),
   breakdowns: [{ t0: 0.9, t1: 1.45 }],
 });
-const missed = (kind, len = M.sim.CONTACT.missDown) => ({
+const downFor = (kind) => { const d = M.sim.CONTACT.missDown; return (d && typeof d === "object" ? d[kind] : d) || 0.9; };
+const missed = (kind, len = downFor(kind), off = 0.8) => ({
   car: path2(0, 0, 0, (t) => [4.5 * ease(0.7, 0.95, t), 6]),
-  def: path2(0.4, 6.8, 1, (t) => [0.6, -(t < 1 ? 4 : Math.max(0, 4 - 5.7 * (t - 1)))]),
+  def: path2(0.4, 6 + off, 1, (t) => [0.6, -(t < 1 ? 4 : Math.max(0, 4 - 5.7 * (t - 1)))]),
   misses: [{ t0: 1, t1: 1 + len, kind }],
 });
 
@@ -114,12 +115,19 @@ test("the approach gathers a third of a second out and leans in at the end", () 
   const read = (x, y, ...a) => M.read.readApproach(M.read.createRead(), x, y + Math.sign(y) * more, ...a, 10, true);
   const far = read(0, -16, 0, -7, 0, 6);
   assert.ok(far.drive > 0.9 && far.gather === 0 && far.hit === 0);
-  const soon = read(0, -4, 0, -3, 0, 5);
-  assert.ok(soon.gather > 0.9 && soon.hit < 0.8);
-  const early = read(0, -7, 0, -3, 0, 5);
-  assert.ok(early.gather > 0.3 && early.hit < 0.1);
+  // Closing at 8 yd/s: still running 0.6 s out, down by 0.2 s out.
+  const out = (sec) => read(0, -(1.15 + 8 * sec), 0, -3, 0, 5);
+  assert.ok(out(0.6).gather < 0.1 && out(0.6).drive > 0.25, "he keeps running");
+  assert.ok(out(0.4).gather < 0.5);
+  const soon = out(0.25);
+  assert.ok(soon.gather > 0.6 && soon.hit < 0.6 && soon.wrap < 0.1, "down, with the hands still in");
   const hit = read(0, -1.3, 0, -3, 0, 5);
-  assert.ok(hit.hit > 0.9);
+  assert.ok(hit.hit > 0.9 && hit.wrap > 0.8);
+  // At the same closing speed a man waiting sets before one closing fast.
+  const waits = read(0, -(1.15 + 8 * 0.4), 0, 0, 0, 8).gather;
+  assert.ok(waits > out(0.4).gather + 0.2, `waiting ${waits.toFixed(2)}`);
+  // A record begun well out shows no sooner than it should.
+  assert.ok(M.read.breakdownDepth(M.read.readApproach(M.read.createRead(), 0, -9, 0, -3, 0, 5, 10, true)) < 0.3);
   const behind = read(0.3, 1.4, 0, 8, 0, 7);
   assert.ok(behind.reach > 0.8 && behind.gather < 0.1 && behind.hit > 0.6);
   assert.ok(read(0, 8, 0, 8.5, 0, 7).urge > read(0, 26, 0, 5, 0, 7).urge + 0.3, "effort varies");
@@ -136,12 +144,13 @@ test("a miss is played to suit its kind and length", () => {
   assert.equal(styleOf("juke", 0.5, 7), "lunge");
   assert.equal(styleOf("stiff", 0.9, 7), "shove");
   assert.equal(styleOf("dive", 2, 7), "dive");
+  assert.equal(styleOf("juke", 0.9, 7, true), "grab", "out of reach he stays up");
   const seen = new Set();
   for (let i = 0; i < 40; i++) seen.add(styleOf("juke", 0.9, i));
   assert.ok(seen.has("lunge") && seen.size >= 2, "some go down and some stay up");
   for (const style of ["lunge", "sprawl", "trip", "dive"]) {
     const o = { style };
-    const len = M.sim.CONTACT.missDown;
+    const len = downFor("juke");
     timeMiss(o, len);
     assert.ok(spanOf(o) >= len && spanOf(o) < len + 0.6, `${style} lasts ${spanOf(o)}`);
     timeMiss(o, 3);
@@ -152,7 +161,9 @@ test("a miss is played to suit its kind and length", () => {
 test("head-on he sinks, widens and arrives leaning", () => {
   const G = stage(front()), B = stage({ ...front(), layers: [] });
   let drop = 0, wide = 0, n = 0;
-  G.until(1.1); B.until(1.1);
+  assert.ok(G.until(0.85).pursuit.gather.x < 0.25, "still running half a second out");
+  G.until(1.2); B.until(1.2);
+  assert.ok(G.m.pursuit.gather.x > 0.6, "gathered 0.2 s out");
   for (let i = 0; i < 12; i++) {
     const m = G.until(G.t + 1 / 60), b = B.until(B.t + 1 / 60);
     drop += hip(b) - hip(m); wide += width(m) - width(b); n++;
@@ -169,7 +180,7 @@ test("head-on he sinks, widens and arrives leaning", () => {
 test("a missed tackler goes down and gets back up", () => {
   const G = stage(missed("dive"));
   let low = 9, jump = 0, last = null;
-  G.until(1.8 + M.sim.CONTACT.missDown, (m) => {
+  G.until(1.8 + downFor("dive"), (m) => {
     low = Math.min(low, hip(m));
     const g = m.fk.gp, cur = [g[18] - g[3], g[19], g[20] - g[5]];
     if (last && G.t > 0.5) jump = Math.max(jump, Math.hypot(cur[0] - last[0], cur[1] - last[1], cur[2] - last[2]));
@@ -195,7 +206,7 @@ test("misses hold up enlarged, at other frame rates and after a cut", () => {
     G.place(1.35); G.frame(0, { cut: true });
     assert.equal(G.m.pursuit.miss.style, style);
     assert.ok(Math.abs(hip(G.m) - h) < 0.12, `${kind}: cut lands near the played pose`);
-    G.until(1.8 + M.sim.CONTACT.missDown);
+    G.until(1.8 + downFor(kind));
     assert.ok(!G.m.pursuit.miss.on && hip(G.m) > 0.7, kind);
   }
 });
@@ -206,5 +217,15 @@ test("without records a defender floored beside the carrier stumbles", () => {
   assert.ok(G.m.pursuit.miss.on && G.m.layer === "pursuit");
   assert.ok(lean(G.m) > 30);
   G.until(2.2);
+  assert.ok(!G.m.pursuit.miss.on);
+});
+
+test("out of reach he grabs after the carrier and stumbles on", () => {
+  const G = stage(missed("juke", downFor("juke"), 1.9));
+  let low = 9, most = 0;
+  G.until(1.3, (m) => { low = Math.min(low, hip(m)); most = Math.max(most, lean(m)); });
+  assert.equal(G.m.pursuit.miss.style, "grab");
+  assert.ok(low > 0.6 && most > 28, `hips ${low.toFixed(2)}, lean ${most.toFixed(0)}`);
+  G.until(1.8 + downFor("juke"));
   assert.ok(!G.m.pursuit.miss.on);
 });

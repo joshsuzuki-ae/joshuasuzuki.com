@@ -81,14 +81,14 @@ const SKID = key({ y: 0.36, z: 0.12, pitch: 1.42, curl: 0, roll: 0.3, twist: 0.1
 
 // ---- staying on his feet
 // Thrown at where the carrier was.
-const STAB = key({ y: 0.8, z: 0.08, x: 0.06, pitch: 0.82, tilt: 0.15, curl: 0.1, twist: 0.2, nod: -0.45 },
-  foot(0.36, 0.08, 0.25, 0.1, 0.5, 0.2, 1), foot(0.3, 0.05, -0.45, 0.6, 0.3, -0.1, 1),
-  hand(0.4, -0.2, 0.85, 0, 0.2), hand(-0.1, -0.25, 0.85, 0, 0.2));
+const STAB = key({ y: 0.8, z: 0.12, x: 0.04, pitch: 0.85, tilt: 0.1, curl: 0.1, twist: 0.15, nod: -0.45 },
+  foot(0.3, 0.08, 0.32, 0.1, 0.5, 0.2, 1), foot(0.26, 0.05, -0.45, 0.6, 0.3, -0.1, 1),
+  hand(0.3, -0.2, 0.92, 0, 0.2), hand(0.0, -0.25, 0.92, 0, 0.2));
 // Caught in a deep split: weight over the near knee, the far leg
 // stretched out behind, one hand brushing the turf.
-const SPLIT = key({ y: 0.56, z: 0.14, x: 0.24, pitch: 0.92, tilt: 0.32, curl: 0.12, twist: 0.3, nod: -0.55 },
-  foot(0.58, 0.0, 0.38, 0, 0.8, 0.4, 0.8), foot(0.55, 0.1, -0.5, 0.9, 0.4, -0.6, 0.8),
-  hand(0.3, -0.9, 0.5, 1, 0.05, 0.7, 0, -0.7), hand(0.75, -0.2, -0.3, 0, 0.3, 0.6, 0.2, -0.6));
+const SPLIT = key({ y: 0.58, z: 0.22, x: 0.16, pitch: 0.98, tilt: 0.24, curl: 0.12, twist: 0.25, nod: -0.55 },
+  foot(0.46, 0.0, 0.52, 0, 0.7, 0.4, 0.8), foot(0.45, 0.1, -0.48, 0.9, 0.4, -0.6, 0.8),
+  hand(0.25, -0.8, 0.65, 1, 0.05, 0.7, 0, -0.7), hand(0.4, -0.35, 0.75, 0, 0.5, 0.6, -0.2, -0.6));
 // A second catching step, the near arm dragged round after him.
 const STAGGER = key({ y: 0.68, z: 0.1, x: 0.12, pitch: 0.85, tilt: 0.05, curl: 0.18, twist: 0.55, turn: 0.3, nod: -0.5 },
   foot(0.35, 0.04, -0.25, 0.5, 0.5, 0, 1), foot(0.3, 0.0, 0.4, 0, 0.4, 0.3, 1),
@@ -149,9 +149,12 @@ const ODDS = { juke: 0.7, cut: 0.5, spin: 0.3, truck: 0.8, stiff: 0 };
 // How a miss of `kind` lasting `len` seconds is played. `kind` names the
 // carrier's move or the miss itself. Chosen without his speed, so that a
 // scrub into the middle finds the same.
-export function styleOf(kind, len, seed = 1) {
+// `far`: the carrier was out of reach, so he only grabs after him and
+// stumbles on.
+export function styleOf(kind, len, seed = 1, far = false) {
   const k = typeof kind === "string" ? kind.toLowerCase() : "";
   const d = dice(seed, 3), e = dice(seed, 4);
+  if (far) return "grab";
   if (/stiff|shove|push/.test(k)) return len >= 1.6 && d < 0.4 ? "trip" : "shove";
   if (len < 0.7) return "lunge";
   const odds = GROUND.test(k) || KNEES.test(k) ? 1 : FEET.test(k) ? (len >= 1.6 ? 0.5 : 0) : ODDS[k] ?? 0.55;
@@ -163,13 +166,13 @@ export function styleOf(kind, len, seed = 1) {
 
 export function createMiss(sk) {
   return { on: false, style: "", t: 0, len: 0, end: 0, t0: 0, of: null, had: false, done: NaN, who: null, snap: false, rec: false, dir: 0, side: 1, w: 0, out: 0, quit: false,
-    fall: 0, rise: 0, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
+    fall: 0, rise: 0, far: false, fling: 0, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
 }
 
 // Begins a miss. `len` is how long he is kept out of the play.
 export function beginMiss(M, style, len, dir, side, seed) {
   M.on = true; M.style = style; M.t = 0; M.len = len; M.dir = dir; M.side = side; M.w = 0; M.quit = false; M.out = 0; M.seed = seed; M.look = 0;
-  M.gait = dice(seed, 6); M.pace = 0;
+  M.gait = dice(seed, 6); M.pace = 0; M.fling = 0;
   M.deep = 0.85 + 0.3 * dice(seed, 5);
   timeMiss(M, len);
 }
@@ -355,7 +358,7 @@ export function poseMiss(M, m, to, dt, snap) {
   const yaw = wrap(M.dir - m.frame.face);
   const want = to === to ? clamp(wrap(to - M.dir), -1.1, 1.1) * (1 - smooth(2.2, 3.0, Math.abs(wrap(to - M.dir)))) : 0;
   M.look = snap ? want : M.look + clamp((want - M.look) * damp(0.08, dt), -5 * dt, 5 * dt);
-  if (M.style === "stumble") return stumble(M, m, yaw);
+  if (M.style === "stumble" || M.style === "grab") return stumble(M, m, yaw);
   const S = SEQ[M.style], end = M.end, t = M.t;
   if (S.up) {
     const v = m.intent.speed / (m.frame.k || 1);
@@ -364,9 +367,15 @@ export function poseMiss(M, m, to, dt, snap) {
     M.gait = (M.gait + (M.pace * dt) / (1.3 * sizeOf(m.sk).leg)) % 1;
   }
   const ch = channels(M, t);
+  // Thrown on through where the carrier was, and back over his feet as
+  // he gathers.
+  if (M.fling > 0) {
+    const k = M.fling * (S.up ? smooth(0, 0.3, t / end) * (1 - smooth(0.5, 1, t / end)) : smooth(0, M.fall, t) * (1 - smooth(end - M.rise * 0.8, end, t)));
+    ch[1] += k; ch[F0 + 2] += k * 0.85; ch[F0 + NF + 2] += k * 0.7;
+  }
   const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, t / end) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
   lay(m.sk, M.pose, M.fk, ch, yaw, M.side, M.look, gaze);
-  const into = S.up ? 0.18 : Math.min(0.2, M.fall * 0.6);
+  const into = S.up ? 0.16 : Math.min(0.18, M.fall * 0.55);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
   if (w <= 0) return;
   if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
@@ -419,10 +428,10 @@ function tip(rig, pose, fk, b, x, y, z) {
 }
 
 function stumble(M, m, yaw) {
-  const t = M.t, len = Math.max(0.4, M.len), gone = 1 - M.out;
+  const t = M.t, len = Math.max(0.4, M.len), gone = 1 - M.out, short = M.style === "grab";
   // Thrown out at once, off balance through the middle, gathered by the end.
-  const grab = smooth(0, 0.14, t) * (1 - smooth(0.18, Math.min(0.5, len * 0.6), t)) * gone;
-  const fall = smooth(0.02, Math.min(0.24, len * 0.4), t) * (1 - smooth(len * 0.5, len + 0.15, t)) * gone;
+  const grab = smooth(0, 0.14, t) * (1 - smooth(short ? 0.24 : 0.18, Math.min(short ? 0.55 : 0.5, len * 0.65), t)) * gone;
+  const fall = smooth(short ? 0.1 : 0.02, Math.min(short ? 0.34 : 0.24, len * 0.45), t) * (1 - smooth(len * 0.5, len + 0.15, t)) * gone;
   const w = (M.w = Math.max(grab, fall));
   if (w < 0.005) return;
   const sk = m.sk, rig = sk.rig, pose = m.base, fk = m.fk, g = fk.gp, q = pose.q, z = sizeOf(sk), L = z.leg, A = z.arm;
@@ -436,13 +445,16 @@ function stumble(M, m, yaw) {
   leanOf(g, L0);
   const had = L0[0] * ax + L0[1] * az;
   // Each catching step jolts him.
-  const jolt = Math.sin(t * 17 + M.seed) * 0.06 * fall;
-  const want = 0.1 + 0.78 * M.deep;
+  const jolt = Math.sin(t * 17 + M.seed) * (short ? 0.08 : 0.06) * fall;
+  const want = short ? 0.72 * M.deep : 0.1 + 0.78 * M.deep;
   const add = clamp(want - had, 0, 0.7) * Math.max(fall, 0.8 * grab) + jolt;
-  const sink = clamp(pose.p[1] - z.tall * (0.74 - 0.1 * (M.deep - 0.85)), 0, 0.2 * L) * fall + 0.03 * L * grab;
+  const sink = clamp(pose.p[1] - z.tall * ((short ? 0.76 : 0.74) - 0.1 * (M.deep - 0.85)), 0, 0.2 * L) * fall + 0.03 * L * grab;
   // Weight thrown toward where the carrier was.
-  const sway = (0.12 * grab + 0.1 * Math.sin(t * 9) * fall) * M.side;
-  pose.p[1] -= sink; pose.p[0] += az * 0.06 * L * M.side * grab; pose.p[2] -= ax * 0.06 * L * M.side * grab;
+  const sway = ((short ? 0.18 : 0.12) * grab + (short ? 0.14 : 0.1) * Math.sin(t * 9) * fall) * M.side;
+  const on = short ? 0.1 * L * grab : 0;
+  pose.p[1] -= sink;
+  const aside = (short ? 0.1 : 0.06) * L * M.side * grab;
+  pose.p[0] += az * aside + ax * on; pose.p[2] -= ax * aside - az * on;
   g[3] = pose.p[0]; g[4] = pose.p[1]; g[5] = pose.p[2];
   const dx = ax * add + az * sway, dz = az * add - ax * sway;
   const twist = clamp(M.look, -0.8, 0.8) * 0.6 * w + 0.25 * M.side * grab;
@@ -462,7 +474,7 @@ function stumble(M, m, yaw) {
   const to = hip + clamp(wrap(yaw - hip) + M.look, -1.5, 1.5);
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], sg = S.sg, near = sg === M.side, a = S.arm.a * 3, h = S.hand * 3, b = S.arm.b * 3;
-    const wa = near ? Math.max(grab, 0.7 * fall) : Math.max(0.8 * grab, 0.9 * fall);
+    const wa = near ? Math.max(grab, 0.7 * fall) : Math.max((short ? 0.5 : 0.8) * grab, (short ? 0.7 : 0.9) * fall);
     if (wa < 0.01) continue;
     const B = ARMS[i];
     for (let j = 0; j < 5; j++) for (let c = 0; c < 4; c++) keep[j * 4 + c] = q[B[j] * 4 + c];
@@ -472,11 +484,11 @@ function stumble(M, m, yaw) {
     P0[0] += az * sg * 0.05; P0[1] -= 0.06; P0[2] -= ax * sg * 0.05; vnorm(P0);
     getG(K0, fk, S.hand);
     const rel = clamp(wrap(to - aim) * sg, -0.4, 1.5), ry = aim + rel * sg + (near ? 0 : sg * 0.35);
-    let gx = Math.sin(ry) * 0.95 * A, gy = -0.2 * A, gz = Math.cos(ry) * 0.95 * A;
-    const caught = near ? 0 : smooth(0.08, 0.25, t);
+    let gx = Math.sin(ry) * 0.95 * A, gy = (short ? -0.1 : -0.2) * A, gz = Math.cos(ry) * 0.95 * A;
+    const caught = near ? 0 : smooth(0.08, 0.25, t) * (short ? 0.7 : 1);
     if (near) {
       // Flung out wide for balance once the grab has failed.
-      const u = smooth(0.2, 0.45, t);
+      const u = short ? smooth(0.28, 0.55, t) : smooth(0.2, 0.45, t);
       gx = lerp(gx, (az * sg * 0.8 + ax * 0.2) * A, u); gy = lerp(gy, -0.35 * A, u); gz = lerp(gz, (-ax * sg * 0.8 + az * 0.2) * A, u);
     } else {
       gx = lerp(gx, (az * sg * 0.25 + ax * 0.45) * A, caught); gy = lerp(gy, -1.0 * A, caught); gz = lerp(gz, (-ax * sg * 0.25 + az * 0.45) * A, caught);

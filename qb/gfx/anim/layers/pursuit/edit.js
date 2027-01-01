@@ -26,7 +26,12 @@ export function carryOff(E, m, dt) {
   if (!(m.owned > 0) || m.cut) { E.on = false; return; }
   // Some clips come in at full weight and ease over from the pose they
   // found, so only the rise from where it began counts.
-  if (E.gone === 0) E.from = m.mix;
+  if (E.gone === 0) {
+    E.from = m.mix;
+    // A takedown that comes in whole carries on from the pose last drawn.
+    const clip = m.took && m.took.clip;
+    if (E.from >= 0.5 && typeof clip === "string" && clip.startsWith("takedown")) { E.on = false; return; }
+  }
   E.gone += dt;
   const rise = E.from < 0.5 ? (m.mix - E.from) / (1 - E.from) : 0;
   const k = (1 - smooth(0, 0.8, rise)) * (1 - smooth(E.from < 0.5 ? 0.1 : 0, E.from < 0.5 ? 0.4 : 0.3, E.gone));

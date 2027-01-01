@@ -2,7 +2,7 @@
 // miss it. See index.js for the hooks a layer may have.
 import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, resetFeet, shape, leanOf, yawOf } from "./pursuit/body.js";
-import { FAR, MISS_FOR, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, moveOf, inTackle, blockOn } from "./pursuit/read.js";
+import { FAR, MISS_FOR, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
 import { createSteps, askSteps } from "./pursuit/steps.js";
 import { styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
 import { createKin, trackKin, tackleAt, replayed, measured } from "../sim-read.js";
@@ -78,12 +78,12 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
   return o;
 }
 
-const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square"];
-const L0 = new Float64Array(2);
+const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square", "wrap"];
+const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4);
 function create(m) {
   const P = { on: false, rush: 0, to: 0, gap: 9, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1, vary: dice(m.seed, 11) - 0.5,
     feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, off: null, laid: null,
-    o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
+    o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, wrap: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
       e: { x: 0, z: 0, sink: 0, twist: 0 } } };
   for (const k of KEYS) P[k] = S();
   return P;
@@ -110,7 +110,34 @@ function toLegs(I) {
 export default function make() {
   const goal = createRead();
   let since = -1, live = false, loose = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, cid = null, step = 0;
-  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false;
+  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false;
+
+  // Whether contact of `kind` is the anticipation of a hit. A replay names
+  // a whole stretch of it after what it turns into at the fall.
+  const braces = (kind) => kind === "anticipate" || (playing && !fallen && (kind === "second" || kind === "clear"));
+  // What contact has on him. On a cut into a replay that is read from the
+  // recording, since contact itself runs after this.
+  const C0 = { kind: null, mix: 0, over: false };
+  let ahead = null, asked = false;
+  function contactOf(m, F, cut) {
+    if (!cut) {
+      if (!(m.owned > 0) || !m.took) return null;
+      C0.kind = m.took.kind; C0.mix = m.mix; C0.over = !!m.over;
+      return C0;
+    }
+    if (!asked) {
+      asked = true; ahead = null;
+      const s = F.play, R = F.contact && playing && replayed(s, F.ctx) ? F.contact.recording : null;
+      if (R && typeof R.at === "function" && !(R.end < s.t)) {
+        try { ahead = R.at(s.t, true); } catch (err) { ahead = null; }
+      }
+    }
+    const c = ahead && ahead.get ? ahead.get(m.id) : null;
+    if (!c || !(c.w > 0)) return null;
+    C0.kind = c.kind; C0.over = c.kind === "anticipate" || c.kind === "help" || c.kind === "chip" || c.kind === "space" || c.kind === "set";
+    C0.mix = clamp(c.edit ? c.edit.w : c.w * (c.age < 0.3 ? smooth(0, 0.3, c.age) : 1), 0, 1);
+    return C0;
+  }
 
   // How free he is to be shaped.
   function freeOf(m, F, cut) {
@@ -126,7 +153,8 @@ export default function make() {
     // Coming off the old figure, wait until locomotion has him.
     if (!cut && m.legs < 0.6) return 0;
     let w = 1;
-    if (!cut && m.owned > 0 && m.took && m.took.kind !== "space" && m.took.kind !== "anticipate") w = m.over ? 1 - smooth(0, 0.4, m.mix) : 1 - smooth(0.05, 0.5, m.mix);
+    const K = contactOf(m, F, cut);
+    if (K && K.kind !== "space" && !braces(K.kind)) w = K.over ? 1 - smooth(0, 0.4, K.mix) : 1 - smooth(0.05, 0.5, K.mix);
     if (!cut && m.leaving > 0) w = 0;
     const R = m.reach;
     if (beaten) w *= Math.max(smooth(0.05, 0.3, C.t || 0) * (0.4 + 0.6 * goal.hit), C.mode === "out" ? 1 : 0, 1 - smooth(0.05, 0.5, Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1)));
@@ -158,24 +186,36 @@ export default function make() {
     const t0 = r ? r.t0 : s.t - ago, seed = (m.seed ^ Math.round(t0 * 20)) | 0;
     const who = r && r.carrier != null ? (r.carrier.id ?? r.carrier) : cid;
     const C = who != null ? itemOf(F, who) : null;
-    let dir = NaN, side = 0;
+    let dir = NaN, side = 0, far = false, fling = 0;
     const known = r && Number.isFinite(r.dir) ? r.dir : NaN;
     const head = m.anim.started && !cut ? m.anim.heading : Number.isFinite(p.facing) ? p.facing : I.face;
-    if (r && M.t0 === t0 && M.of === s.misses && M.had) { dir = M.dir; side = M.side; }
+    if (r && M.t0 === t0 && M.of === s.misses && M.had) { dir = M.dir; side = M.side; far = M.far; fling = M.fling; }
     else {
-      let to = NaN, back = 0;
+      let to = NaN, back = 0, gap = 0, vx = I.vx, vy = I.vy;
       if (C) {
-        // Where the carrier was when he missed.
-        const vx = C.v ? C.v[0] : C.p.vx || 0, vy = C.v ? C.v[1] : C.p.vy || 0;
-        back = Math.min(ago, 1.5);
-        const dx = C.x - vx * back - (I.x - I.vx * back), dy = C.y - vy * back - (I.y - I.vy * back);
-        if (dx * dx + dy * dy > 0.01) to = Math.atan2(dy, dx);
+        // Where the two were when he missed.
+        const cvx0 = C.v ? C.v[0] : C.p.vx || 0, cvy0 = C.v ? C.v[1] : C.p.vy || 0;
+        let dx, dy;
+        if (r && pastOf(p, t0, s, F.tape, D0) && pastOf(C.p, t0, s, F.tape, K1)) {
+          dx = K1[0] - D0[0]; dy = K1[1] - D0[1]; vx = D0[2]; vy = D0[3]; back = ago;
+        } else {
+          back = Math.min(ago, 1.5);
+          dx = C.x - cvx0 * back - (I.x - I.vx * back); dy = C.y - cvy0 * back - (I.y - I.vy * back);
+          K1[2] = cvx0; K1[3] = cvy0;
+        }
+        gap = Math.hypot(dx, dy);
+        // Through the spot the carrier was running onto.
+        const ax = dx + K1[2] * 0.06, ay = dy + K1[3] * 0.06;
+        if (dx * dx + dy * dy > 0.01) to = ax * ax + ay * ay > 0.04 ? Math.atan2(ay, ax) : Math.atan2(dy, dx);
       }
+      const v = Math.hypot(vx, vy), touch = touchOf(body && !onQb);
+      far = !!r && gap > touch + 0.27;
       if (known === known) dir = known;
-      else if (I.speed > 1.5) {
-        dir = Math.atan2(I.vy, I.vx);
-        if (to === to) dir += clamp(wrap(to - dir), -0.5, 0.5) * 0.6;
-      } else dir = to === to ? (back > 0.1 ? to : head + clamp(wrap(to - head), -1.2, 1.2)) : head;
+      else if (v > 1.5) {
+        dir = Math.atan2(vy, vx);
+        // He commits toward the carrier; out of reach he runs on.
+        if (to === to) dir += far ? clamp(wrap(to - dir), -0.6, 0.6) * 0.5 : clamp(wrap(to - dir), -1.1, 1.1) * (r ? lerp(0.9, 0.7, smooth(3, 6.5, v)) : 0.4);
+      } else dir = to === to ? (back > 0.1 || r ? to : head + clamp(wrap(to - head), -1.2, 1.2)) : head;
       if (r && (r.side === 1 || r.side === -1)) side = r.side;
       if (!side && to === to) { const rel = wrap(to - dir); if (Math.abs(rel) > 0.08) side = rel > 0 ? 1 : -1; }
       if (!side && r) {
@@ -184,8 +224,11 @@ export default function make() {
         if (q && (q.side === 1 || q.side === -1)) side = q.side;
       }
       if (!side) side = P.side || P.pref;
+      // How much further than his own path he throws himself.
+      if (r && !far && gap > 0) fling = clamp((gap / (m.frame.k || 1) - 0.75 - 0.04 * v) * 0.6, 0, 0.3);
     }
-    beginMiss(M, r ? styleOf(r.kind, len, seed) : "stumble", len, wrap(dir), side, seed);
+    beginMiss(M, r ? styleOf(r.kind, len, seed, far) : "stumble", len, wrap(dir), side, seed);
+    M.far = far; M.fling = M.style === "shove" ? 0 : fling;
     M.t = ago; M.t0 = t0; M.of = s.misses; M.had = true; M.rec = !!r; M.who = who; M.open = !!r && !Number.isFinite(r.t1); M.old = !r;
     M.snap = cut;
     return M;
@@ -234,7 +277,7 @@ export default function make() {
     }
     // Something else takes him: a tackle, the game's own fall.
     const role = m.it.pose && m.it.pose.role;
-    const other = (T && inTackle(T, m.id, t)) || (m.takedown && m.takedown.w > 0.3) || (I.kind === "down" && role && role !== "floored") || (!cut && m.owned > 0.05 && !m.over && m.took && m.took.kind !== "space");
+    const other = (T && inTackle(T, m.id, t)) || (m.takedown && m.takedown.w > 0.3) || (I.kind === "down" && role && role !== "floored") || (!cut && m.owned > 0.05 && !m.over && m.took && m.took.kind !== "space" && !braces(m.took.kind));
     if (other) M.quit = true;
     if (M.quit) M.out = Math.min(1, M.out + h / 0.2);
     if (M.t >= spanOf(M) || M.out >= 1) {
@@ -262,7 +305,7 @@ export default function make() {
     o.drive = one(P.drive); o.gather = one(P.gather); o.reach = one(P.reach); o.hit = one(P.hit);
     o.look = one(P.look);
     if (o.drive + o.gather + o.reach + o.hit + o.look < 0.01 && !P.feet.any) return;
-    o.close = one(P.close); o.lunge = one(P.lunge); o.side = P.side || P.pref; o.rush = P.rush * P.keep;
+    o.close = one(P.close); o.wrap = one(P.wrap); o.lunge = one(P.lunge); o.side = P.side || P.pref; o.rush = P.rush * P.keep;
     o.urge = one(P.urge); o.bank = clamp(P.bank.x, -1, 1); o.push = clamp(P.push.x, -1, 1);
     const k = m.frame.k || 1, v = m.intent.speed / k;
     o.still = 1 - smooth(0.8, 2.2, v);
@@ -270,7 +313,7 @@ export default function make() {
     o.chop = o.gather * (1 - 0.7 * o.hit) * (1 - o.calm);
     o.to = wrap(P.to - m.frame.face); o.gap = P.gap / k;
     o.lean = LEAN + 0.2 * P.vary + 0.26 * o.lunge - 0.3 * o.calm * (1 - 0.4 * o.lunge);
-    o.low = 0.73 - 0.06 * o.lunge;
+    o.low = 0.77 - 0.08 * o.lunge;
     const G = m.anim.gait;
     o.arms = G && G.on ? 1 - 0.3 * clamp(G.w || 0, 0, 1) : 1;
     o.beat = F.play.t * 9 + m.seed;
@@ -282,11 +325,14 @@ export default function make() {
 
   return {
     frame(F, dt, cut) {
+      asked = false; ahead = null;
       step = dt || (F.tape ? clamp(F.shift || 0, 0, 0.25) : 0);
       live = loose = false;
       const s = F.play, H = F.holder;
       playing = s.phase === "yac" || s.phase === "live";
       T = tackleAt(s); body = measured(s);
+      // Whoever draws the fall may begin it as early as 0.8 s before the end.
+      fallen = !!T && s.t >= Math.max(T.t0, Math.min(Number.isFinite(T.fallT) ? T.fallT : T.t1, T.t1 - 0.8) - 0.25);
       misses = Array.isArray(s.misses) ? s.misses : null;
       breaks = Array.isArray(s.breakdowns) ? s.breakdowns : null;
       if (H && H.side === "O" && (s.phase === "yac" || (s.phase === "live" && (s.qbRunner || s.tucked > 0)))) {
@@ -357,13 +403,13 @@ export default function make() {
         for (let i = 0; i < KEYS.length; i++) { const k = P[KEYS[i]]; k.x = 0; k.v = 0; }
         P.urge.x = 0.5;
       }
-      const took = !cut && m.owned > 0 ? m.took : null;
-      const edit = took && m.over && took.kind === "anticipate" ? m.mix : 0;
+      const took = contactOf(m, F, cut);
+      const edit = took && braces(took.kind) ? took.mix : 0;
       const was = Math.max(P.drive.x, P.gather.x, P.reach.x, P.hit.x);
       // Taken off his feet or into a tackle: the pose he had is what that
       // starts from, so it holds while he goes.
       const mine = (P.mine = !!T && inTackle(T, m.id, s.t));
-      const taken = !missed && ((!I.legs && I.over !== "upper") || (took && !m.over && (took.kind === "tackle" || took.kind === "sack")));
+      const taken = !missed && ((!I.legs && I.over !== "upper") || (took && !cut && !took.over && (took.kind === "tackle" || took.kind === "sack")));
       if (taken && was > 0.05 && P.held < 0.4) {
         P.held += h;
         P.steps.hold = false;
@@ -377,7 +423,7 @@ export default function make() {
       else if (live && !taken) P.rush += (edit - P.rush) * damp(0.12, h);
 
       let w = 0;
-      goal.drive = goal.gather = goal.reach = goal.hit = 0;
+      goal.drive = goal.gather = goal.reach = goal.hit = goal.wrap = 0;
       if (live && !missed && !taken) {
         const A = p.attrs, top = A && A.speed > 3 ? A.speed : 9.5;
         readApproach(goal, rx, ry, I.vx, I.vy, cvx, cvy, top, body && !onQb);
@@ -391,7 +437,7 @@ export default function make() {
           goal.hit = on * (lead ? lerp(1, 0.45, settle) : 0.2); goal.drive = 0; goal.close = 1;
           goal.lunge = kind === "dive" ? 1 : kind === "drag" ? 0.2 : kind ? 0 : P.lunge.x * 0.5;
           goal.gather = drag ? 0 : lerp(snap ? 0.5 : Math.max(0.5, one(P.gather)), lead ? 0.5 : 0.3, settle) * on;
-          goal.reach = drag ? on : 0;
+          goal.reach = drag ? on : 0; goal.wrap = on;
           P.spent = false;
         }
         // A hit right after the catch leaves no time to ease in.
@@ -406,13 +452,13 @@ export default function make() {
           // late arrivals that have none.
           // Once the carrier is by him he turns and goes after him.
           const bb = b * (1 - smooth(0.1, 0.6, -goal.front));
-          goal.gather = Math.max(bb, goal.gather * (r ? 1 : lerp(0.8, 1, goal.close)));
+          goal.gather = Math.max(bb, goal.gather * (r ? 1 : guessShare(goal)));
           if (bb > 0) { goal.reach *= 1 - bb; goal.drive *= 1 - bb; }
         }
         if (T && !mine) {
           // Someone else has him. The rest pull up.
           const k = 1 - smooth(0, 0.4, s.t - T.t0);
-          goal.drive *= k; goal.gather *= k; goal.reach *= k; goal.hit *= k * k;
+          goal.drive *= k; goal.gather *= k; goal.reach *= k; goal.hit *= k * k; goal.wrap *= k * k;
         }
         // Crowded in on the carrier, or with another body in the way,
         // there is less room to lean.
@@ -457,12 +503,12 @@ export default function make() {
         if (loose || !body || p.pos === "DL" || p.pos === "EDGE") P.round = false;
         else if (T) { if (!mine) P.round = false; }
         // Too near, there is no time left to come round.
-        else P.round = away > 1.3 - 0.5 * more && slow < 4.4 + 0.6 * more && gap < 11 && (gap < 7 || goal.eta < 1.4 + 0.3 * more) && (more || (gap > 2.2 && goal.eta > 0.3)) && goal.closing > 1.5 - more && goal.front > 0.3 - 0.3 * more && free > 0.5 - 0.3 * more;
+        else P.round = away > 1.3 - 0.5 * more && slow < 4.4 + 0.6 * more && gap < 11 && (gap < 7 + more || (goal.eta < 1.1 + 0.3 * more && (more || goal.square * goal.meets > 0.15))) && (more || (gap > 2.2 && goal.eta > 0.3)) && goal.closing > 1.5 - more && goal.front > 0.3 - 0.3 * more && free > 0.5 - 0.3 * more;
         if (P.round && !more) P.way = Math.sign(rel) || P.pref;
         ease(P.square, P.round ? 1 : 0, 0.015, 0.15, h, snap);
-        // Nothing to reach for behind his back. Coming round, he sinks as
-        // he turns.
-        const back = mine ? 0.3 : 0, coming = P.round && !T ? 2.2 * one(P.square) : 0;
+        // Nothing to reach for behind his back. Coming round, he begins to
+        // sink as he turns.
+        const back = mine ? 0.3 : 0, coming = P.round && !T ? 0.8 * one(P.square) : 0;
         goal.reach *= 1 - smooth(1.6 + back, 2.3 + back, arel);
         goal.gather *= 1 - smooth(1.4 + back + coming, 2.3 + back + coming, arel);
         goal.hit *= 1 - smooth(1.6 + back + 0.5 * coming, 2.4 + back + 0.5 * coming, arel);
@@ -502,10 +548,11 @@ export default function make() {
       }
       const out = missed ? 0.09 : live ? 0.12 : 0.18;
       ease(P.drive, goal.drive * w, 0.12, out, h, snap);
-      const most = T && !missed ? 4 : 7;
-      ease(P.gather, goal.gather * w, 0.05, out, h, snap, most);
-      ease(P.reach, goal.reach * w, 0.06, out, h, snap, Math.min(most, 6));
-      ease(P.hit, goal.hit * w, T ? 0.08 : 0.05, missed ? 0.09 : T ? 0.1 : 0.14, h, snap, T ? 4.5 : 6);
+      const most = T && !missed ? 4 : 8;
+      ease(P.gather, goal.gather * w, 0.04, out, h, snap, most);
+      ease(P.reach, goal.reach * w, 0.05, out, h, snap, Math.min(most, 7));
+      ease(P.hit, goal.hit * w, T ? 0.08 : 0.035, missed ? 0.09 : T ? 0.1 : 0.14, h, snap, T ? 4.5 : 8);
+      ease(P.wrap, live && !missed ? Math.min(goal.wrap, goal.hit + goal.reach) * w : 0, 0.03, 0.12, h, snap, 10);
       const now = Math.max(P.drive.x, P.gather.x, P.reach.x, P.hit.x);
       if (now > 0.2 && I.legs && (w > 0 || !m.layer || m.layer === "loco")) m.layer = "pursuit";
       if (!live && now < 0.01 && P.look.x < 0.02 && (!P.feet.any || !I.legs)) forget(P);
@@ -518,12 +565,13 @@ export default function make() {
       if (!P) return;
       const st = inp.steer, M = P.miss, I = m.intent;
       if (M && M.on) {
-        const up = M.style === "stumble" ? smooth(M.len * 0.6, M.len + 0.15, M.t) : smooth(M.end - 0.35, M.end + 0.15, M.t);
+        const runs = M.style === "stumble" || M.style === "grab";
+        const up = runs ? smooth(M.len * 0.6, M.len + 0.15, M.t) : smooth(M.end - 0.35, M.end + 0.15, M.t);
         if (!M.quit) {
           inp.face = wrap(M.dir + wrap(inp.face - M.dir) * up);
           if (st && st.on) { st.give = Math.max(st.give, 1 - up); st.watch = inp.face; }
         }
-        if (M.style === "stumble") {
+        if (runs) {
           // Quick, catching steps.
           askSteps(m.anim, inp, P.steps, 1 + 0.2 * M.w * (1 - smooth(5, 8, I.speed)), M.w > 0.3);
         } else { P.steps.rate = 1; P.steps.hold = false; }
@@ -559,7 +607,12 @@ export default function make() {
         }
       }
       const v = I.speed / (m.frame.k || 1), chop = g * smooth(0.6, 1.6, v) * (T ? 1 - smooth(0, 0.12, F.play.t - T.t0) : 1);
-      askSteps(m.anim, inp, P.steps, 1 + 0.4 * chop * (1 - 0.6 * smooth(5, 8, v)), chop > 0.4 && !T);
+      // Eased, and only let go once contact is made, where the game may
+      // jolt him.
+      let rate = 1 + 0.4 * chop * (1 - 0.6 * smooth(5, 8, v));
+      const was = P.steps.rate;
+      if (!m.cut) rate = T ? Math.min(rate, was) : was + clamp(rate - was, -3 * dt, 4 * dt);
+      askSteps(m.anim, inp, P.steps, rate, chop > 0.4 && !T);
     },
 
     run(m, F, dt) {
@@ -614,11 +667,13 @@ export default function make() {
       if (!P.on || !P.seen) { if (P.off && P.off.on) carryOff(P.off, m, dt > step ? dt : step); return; }
       P.seen = false;
       const h = dt > step ? dt : step, e = P.o.e, k = damp(0.04, h);
-      const edit = m.over && !!m.took && m.took.kind === "anticipate" && (m.owned > 0 || m.leaving > 0);
+      const kind = m.took && (m.owned > 0 || m.leaving > 0) ? m.took.kind : null, bracing = braces(kind);
+      // Past the whistle what was held off comes back in gently.
+      const edit = bracing || ((kind === "second" || kind === "clear") && !!P.off && P.off.on);
       if (!(P.held > 0)) {
         const near = Math.max(one(P.gather), one(P.reach), one(P.hit));
-        const keep = lerp(1, EDIT, smooth(0.1, 0.7, near) * (m.wL ?? 1));
-        P.keep = m.cut || !edit ? keep : P.keep + (keep - P.keep) * damp(0.05, h);
+        const keep = edit && !bracing ? 1 : lerp(1, EDIT, smooth(0.1, 0.7, near) * (m.wL ?? 1));
+        P.keep = m.cut || !edit ? keep : P.keep + (keep - P.keep) * damp(bracing ? 0.05 : 0.1, h);
       }
       if (edit && P.keep < 0.995) holdOff(P.off || (P.off = createEdit()), m, P.keep);
       else if (P.off && P.off.on) { if (edit) P.off.on = false; else carryOff(P.off, m, h); }

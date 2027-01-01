@@ -31,10 +31,10 @@ export function sizeOf(sk) {
 // Per-player memory the shaping needs. x, y: how far each foot stands out,
 // in world yards over scale.
 export const createFeet = () => ({ x: new Float64Array(2), y: new Float64Array(2), any: false, sw: new Float64Array(2), fresh: true, off: 0, hipOff: 0, aim: 0,
-  hx: 0, hz: 0, had: 0, step: -1, who: 0, sx: 0, sy: 0, lead: 0, rest: 0, back: 0 });
+  hx: 0, hz: 0, had: 0, step: -1, who: 0, sx: 0, sy: 0, lead: 0, rest: 0, back: 0, go: 0 });
 export function resetFeet(F) {
   F.x.fill(0); F.y.fill(0); F.sw.fill(0); F.any = false; F.fresh = true; F.off = F.hipOff = F.aim = F.hx = F.hz = F.had = 0;
-  F.step = -1; F.who = 0; F.lead = 0; F.rest = 0; F.back = 0;
+  F.step = -1; F.who = 0; F.lead = 0; F.rest = 0; F.back = 0; F.go = 0;
 }
 
 function turn(rig, pose, fk, b, x, y, z) {
@@ -60,7 +60,7 @@ function trunk(rig, q, fk) {
 }
 
 // o: { drive, urge, gather, reach, hit, close, lunge, look, still, chop
-// (0..1), bank, push (-1..1), side (+1 left arm leads), to (rig yaw of the
+// wrap (0..1), bank, push (-1..1), side (+1 left arm leads), to (rig yaw of the
 // carrier), gap (rig yards), rush, lean (radians at the hit), low (hips at
 // the hit), beat, e: what a contact edit adds over this pose }.
 export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
@@ -94,8 +94,8 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   let want = had + drive * (lerp(-0.16, 0.24, urge) + 0.1 * o.push);
   if (want > had) want = Math.min(want, Math.max(had, 0.68));
   else want = Math.max(want, Math.min(had, 0.12));
-  want = lerp(want, clamp(had, 0.6, 0.68), gather);
-  want = lerp(want, clamp(Math.max(had, 0.45 + 0.15 * close + 0.15 * lunge), 0, 0.85), reach);
+  want = lerp(want, clamp(had, 0.5, 0.58), gather);
+  want = lerp(want, clamp(Math.max(had, 0.42 + 0.15 * close + 0.15 * lunge), 0, 0.85), reach);
   want = lerp(want, Math.max(o.lean, Math.min(had, o.lean + 0.1)), hit);
   // Lean toward the carrier once near him, along the run before that.
   const aim = hip + clamp(hipOff, -1.2, 1.2) * near * lerp(0.85, 0.6, o.calm);
@@ -115,7 +115,7 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   // ---- hips
   const now = (F.had = jump ? pose.p[1] : F.had + (pose.p[1] - F.had) * damp(0.05, dt));
   let low = now - z.leg * drive * (0.08 * urge * urge + 0.02 * Math.abs(o.bank));
-  low = lerp(low, Math.min(low - 0.08 * z.leg, z.tall * 0.72), gather);
+  low = lerp(low, Math.min(low - 0.05 * z.leg, z.tall * 0.8), gather);
   low = lerp(low, Math.min(low - 0.05 * z.leg, z.tall * (0.8 - 0.05 * lunge)), reach);
   low = lerp(low, Math.min(low, z.tall * o.low), hit);
   low = Math.max(low, Math.min(now, z.tall * 0.64));
@@ -123,7 +123,10 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   // Leaning in close, the hips stay back so the pads arrive first and the
   // helmet stays out of the carrier's chest.
   const over = z.torso * Math.sin(want) + z.front * (1.8 + 0.5 * o.calm) - o.gap;
-  const back = (F.back = follow(F.back, clamp(over, 0, (0.25 + 0.07 * o.calm) * z.leg) * near, dt, jump));
+  // The last step drives the hips forward into him, off the trailing leg.
+  const go = (F.go = follow(F.go, hit * (1 - o.calm) * (1 - 0.6 * lunge) * (1 - 0.5 * reach), dt, jump));
+  const thrust = go * lerp(0.1, 0.2, o.still) * z.leg;
+  const back = (F.back = follow(F.back, clamp(Math.max(over, -thrust), -thrust, (0.25 + 0.07 * o.calm) * z.leg) * near, dt, jump));
   const shift = (0.05 * o.bank * drive + 0.06 * slip * (1 - 0.5 * o.calm)) * z.leg;
 
   for (let i = 0; i < 2; i++) {
@@ -138,25 +141,30 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   const apart = sx0 * hz - sz0 * hx, ahead = sx0 * hx + sz0 * hz;
   // Feet can only move out while off the turf, so they start early.
   const spread = smooth(0.05, 0.6, gather);
-  const base = z.leg * Math.max(0.7 * spread * (1 - 0.15 * hit), 0.45 * hit * (1 - lunge), 0.3 * reach) * (1 - 0.7 * o.calm);
+  const base = z.leg * Math.max(0.62 * spread * (1 - 0.3 * hit), 0.4 * hit * (1 - lunge), 0.3 * reach) * (1 - 0.7 * o.calm);
   const wide = clamp((base - apart) / 2, 0, 0.24 * z.leg) * smooth(0, 0.3 * z.leg, base);
   if (base < 0.01) F.lead = 0; else if (!F.lead) F.lead = ahead >= 0 ? 1 : -1;
   // A man standing sets one foot ahead of the other to drive off.
-  const stag = clamp((z.leg * 0.5 * Math.max(hit, 0.7 * gather) - ahead * F.lead) / 2, 0, 0.22 * z.leg) * o.still * F.lead * (1 - o.calm);
+  const stag = clamp((z.leg * Math.max(0.8 * hit, 0.35 * gather) - ahead * F.lead) / 2, 0, 0.34 * z.leg) * o.still * F.lead * (1 - o.calm);
+  const first = F.lead > 0 ? 0 : 1;
   if (F.step >= 0) {
-    F.step += dt / 0.2;
+    F.step += dt / (go > 0.3 ? 0.15 : 0.2);
     if (F.step >= 1) { F.step = -1; F.who ^= 1; F.rest = 0.03; }
   } else F.rest -= dt;
   F.any = false;
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i], sg = i ? -1 : 1, up = g[L.ba * 3 + 1] - L.ballH;
-    const ox = (hz * wide + hx * stag) * sg, oz = (-hx * wide + hz * stag) * sg;
+    // Driving in from a stand, the lead foot takes the whole step.
+    const st = stag * (i === first ? 1 + 0.6 * go : 1 - 0.6 * go);
+    const ox = (hz * wide + hx * st) * sg, oz = (-hx * wide + hz * st) * sg;
     const wx = oz * c - ox * s, wy = oz * s + ox * c;
     const air = snap ? 1 : (1 - clamp(pose.c[i] * 2, 0, 1)) * smooth(0.015, 0.08, up);
     const gx = wx - F.x[i], gy = wy - F.y[i], far = Math.sqrt(gx * gx + gy * gy);
     // Planted and well off where it should be, or chopping in place: it
     // steps there.
-    if (F.step < 0 && !snap && dt > 0 && air < 0.2 && F.rest <= 0 && o.still > 0.3 && o.calm < 0.05 && (far > 0.07 * z.leg || (o.chop > 0.4 && i === F.who))) {
+    // Driving in, the lead foot goes first and the other stays planted.
+    const drives = go > 0.25;
+    if (F.step < 0 && !snap && dt > 0 && air < 0.2 && (F.rest <= 0 || drives) && o.still > 0.3 && o.calm < 0.05 && (!drives || i === first) && (far > 0.07 * z.leg || (o.chop > 0.4 && i === F.who))) {
       F.step = 0; F.who = i; F.sx = F.x[i]; F.sy = F.y[i];
     }
     if (F.step >= 0 && F.who === i && !snap) {
@@ -212,7 +220,7 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   forwardBones(rig, q, fk, 7, 28);
 
   // Legs back onto their feet, knees pushed out in the breakdown.
-  const out = Math.max(gather, 0.5 * hit);
+  const out = Math.max(0.7 * gather * (1 - 0.6 * hit), 0.3 * hit);
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i], sg = i ? -1 : 1, j = i * 3;
     if (out > 0.01) {
@@ -254,11 +262,11 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
 
     const shx = g[a * 3], shy = g[a * 3 + 1], shz = g[a * 3 + 2];
     const r1 = leads ? reach : reach * joins, share = (gather + 0.02) / (gather + r1 + 0.02);
-    // Breakdown: elbows bent and tucked, hands up in front of the chest.
-    // Into the hit they shoot forward and close for the wrap.
+    // Breakdown: elbows bent and tucked, hands low in front of the ribs.
+    // Only for the wrap do they shoot forward and open round him.
     const jit = 0.03 * Math.sin(o.beat + i * 2.1);
-    const shut = Math.max(hit, 0.5 * close);
-    const gOut = lerp(0.16, 0.24, shut) * A + z.girth, gDown = (lerp(0.5, 0.36, shut) + jit * (1 - hit)) * A, gFwd = lerp(0.42, 0.66, shut) * A;
+    const shut = o.wrap;
+    const gOut = lerp(0.06, 0.22, shut) * A + z.girth, gDown = (lerp(0.56, 0.36, shut) + jit * (1 - shut)) * A, gFwd = lerp(0.24, 0.68, shut) * A;
     let gx = sx * sg * gOut + fx * gFwd, gy = -gDown, gz = sz * sg * gOut + fz * gFwd;
     const mixR = 1 - share;
     if (mixR > 0.001) {
@@ -271,8 +279,8 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
     const B = ARM[i];
     for (let j = 0; j < 5; j++) for (let k = 0; k < 4; k++) keep[j * 4 + k] = q[B[j] * 4 + k];
     // Elbows down and a little out.
-    const po = 0.35 + 0.1 * share;
-    vnorm(vset(POLE, sx * sg * po - fx * 0.45, -0.9, sz * sg * po - fz * 0.45));
+    const po = 0.3 + 0.12 * share * shut, pb = 0.45 + 0.2 * share * (1 - shut);
+    vnorm(vset(POLE, sx * sg * po - fx * pb, -0.9, sz * sg * po - fz * pb));
     // The hand travels there round the outside. Turning the joints over
     // would flip when the arm swings through half a turn.
     if (w < 0.999) {
@@ -282,13 +290,13 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
       E0[0] += (sx * sg * 0.5 - fx * 0.5) * 0.08; E0[1] -= 0.7 * 0.08; E0[2] += (sz * sg * 0.5 - fz * 0.5) * 0.08;
       vnorm(vmix(POLE, vnorm(E0), POLE, smooth(0, 0.7, w)));
       getG(H0, fk, h);
-      const bow = 0.12 * A * 4 * w * (1 - w), bx = sx * sg * bow + fx * 0.5 * bow, bz = sz * sg * bow + fz * 0.5 * bow;
+      const bow = 0.07 * A * 4 * w * (1 - w), bx = sx * sg * bow + fx * 0.5 * bow, bz = sz * sg * bow + fz * 0.5 * bow;
       gx = ox + (gx - ox) * w + bx; gy = oy + (gy - oy) * w - 0.5 * bow; gz = oz + (gz - oz) * w + bz;
     }
     limb(sk, pose, fk, S.arm, shx + gx, shy + gy, shz + gz, POLE, 0.03 * w, 0.3 * A * (0.6 + 0.4 * w));
     // Fingers on along the forearm and a little up; palms to the carrier.
     const fa = solved.dir;
-    vnorm(vset(D, fa[0], fa[1] + 0.45 * share, fa[2]));
+    vnorm(vset(D, fa[0], fa[1] + 0.3 * share, fa[2]));
     const inn = 0.75 - 0.2 * share;
     vnorm(vset(N, -sx * sg * inn + fx * (0.3 + 0.6 * share), -0.5 * (1 - share) - 0.1, -sz * sg * inn + fz * (0.3 + 0.6 * share)), 0, -1, 0);
     qm(HQ, qframe(HQ, D[0], D[1], D[2], N[0], N[1], N[2]), S.invHand);
