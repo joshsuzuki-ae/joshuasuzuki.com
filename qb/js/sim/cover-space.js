@@ -26,18 +26,22 @@ export const SPACE = {
     keep: 0.4, // seconds he holds to the side he chose
   },
   drift: {
-    at: 0.6, // seconds after the snap he is looked at
-    until: 1.4, // and the last second he may start
-    still: 1.1, // yards from his start under which he counts as standing
-    slow: 2.2, // and yd/s
-    near: 2.2, // yards his spot may be from his start
-    deep: 2.5, // yards a deep man gains
-    flat: 2.8, // a flat corner sinks under the climber
+    at: 1.0, // seconds after the snap from which he is looked at
+    until: 1.5, // and the last second he may start
+    still: 0.95, // yards from his start under which he counts as standing
+    stillFlat: 1.35, // the same for a flat corner
+    slow: 1.6, // and yd/s
+    near: 2.5, // yards his spot may be from him
+    nearFlat: 6, // the same for a flat corner
+    deep: 2.4, // yards from his start a deep man gets to
+    flat: 3.0, // a flat corner sinks under the climber
     under: 2.3, // any other underneath man
-    speed: 2.7, // yd/s
-    acc: 6,
-    quit: 3.4, // yards from his start, and yd/s of his spot, at which he goes back to coverage
-    hold: 3.2, // seconds after the snap he keeps what he gained
+    speed: 3.6, // yd/s of that pedal
+    acc: 7,
+    gain: 2.6, // yd/s for each yard left
+    quit: 2.5, // yards his spot moves from where it was (across, for a deep man), at which he goes back to coverage
+    quitFlat: 5, // the same for a flat corner
+    hold: 2.8, // seconds after the snap he keeps what he gained
   },
   hips: {
     fast: 5.0, // yd/s from which he turns
@@ -56,7 +60,7 @@ export const SPACE = {
 
 function spaceOf(d) {
   const L = d.legs;
-  if (!L.space) L.space = { far: 0, drift: 0, tx: 0, ty: 0, quit: 0, vx: 0, vy: 0, by: null, side: 0, byT: -1, turn: false, ask: 0, turnT: -1, way: 1 };
+  if (!L.space) L.space = { far: 0, drift: 0, tx: 0, ty: 0, sx: 0, sy: 0, quit: 0, vx: 0, vy: 0, by: null, side: 0, byT: -1, turn: false, ask: 0, turnT: -1, way: 1 };
   return L.space;
 }
 
@@ -64,35 +68,35 @@ const live = (state, d) => d.legs && d.cover && d.attrs.body === 2 && !(d.down >
 
 // ------------------------------------------------------------ drift
 
-function startDrift(state, d, S) {
+function startDrift(state, d, S, z) {
   const D = SPACE.drift;
   const L = d.legs;
-  const a = d.ai.assign;
-  const z = state.zones[a.zone];
-  if (!z) return false;
-  let dx = 0;
-  let dy;
+  let dx;
+  let far;
   if (L.deep) {
     // Deeper, leaning the way his spot or his landmark lies.
-    const lean = L.t >= 0 && Math.abs(L.x - d.x) > 0.3 ? L.x - d.x : z.lx - d.x;
-    dx = clamp(lean, -1, 1) * 0.7 + (Math.abs(lean) < 0.3 ? L.inside * 0.5 : 0);
-    dy = D.deep;
+    const lean = Math.abs(L.x - d.x) > 0.3 ? L.x - d.x : z.lx - d.x;
+    dx = Math.abs(lean) < 0.3 ? L.inside * 0.3 : clamp(lean, -1, 1) * 0.5;
+    far = D.deep;
   } else {
     const r = L.on ? state.byId[L.on] : null;
     const climber = r && r.status === "route" && r.vy > 2.5 && Math.abs(r.vx) < r.vy && Math.abs(r.x - d.x) < 6;
     if (z.flat) {
       // A cloud corner with nothing in the flat sinks under the vertical.
-      dy = climber ? D.flat : D.under;
-      dx = climber ? clamp((r.x + L.inside * 1.2 - d.x) * 0.6, -1, 1) : L.inside * 1;
+      far = climber ? D.flat : D.under;
+      dx = climber ? clamp((r.x + L.inside * 1.2 - d.x) * 0.4, -0.6, 0.6) : L.inside * 0.6;
     } else {
-      dy = D.under;
-      dx = climber ? clamp((r.x - d.x) * 0.5, -1, 1) : clamp((z.lx - d.x) * 0.5, -1, 1);
+      far = D.under;
+      dx = clamp((climber ? r.x - d.x : L.x - d.x) * 0.4, -0.6, 0.6);
     }
   }
-  S.tx = clamp(d.x + dx, 1, FIELD_W - 1);
-  S.ty = Math.min(END_LINE_OPP - 1.5, Math.max(d.y, L.y0) + dy);
-  S.quit = Math.max(D.quit, hypot(L.x - L.x0, L.y - L.y0) + 1.5);
-  if (S.ty - d.y < 1) return false;
+  const l = hypot(dx, 1);
+  S.tx = clamp(L.x0 + (dx / l) * far, 1, FIELD_W - 1);
+  S.ty = Math.min(END_LINE_OPP - 1.5, L.y0 + far / l);
+  if (S.ty - d.y < 0.6) return false;
+  S.sx = L.x;
+  S.sy = L.y;
+  S.quit = z.flat ? D.quitFlat : D.quit;
   S.vx = d.vx;
   S.vy = d.vy;
   S.drift = 1;
@@ -100,43 +104,38 @@ function startDrift(state, d, S) {
 }
 
 function drift(state, d, S, dt) {
+  if (S.drift < 0) return;
   const D = SPACE.drift;
   const L = d.legs;
   const t = state.t;
   const ai = d.ai;
   const far = hypot(d.x - L.x0, d.y - L.y0);
   if (far > S.far) S.far = far;
-  if (S.drift < 0) return;
   const busy = state.ball.state !== "held" || ai.jumped || ai.jump || (ai.runFit && t < ai.runFit.until) || (ai.held && t < ai.held.until) || (ai.paBite && state.drop.fake && t < state.drop.fake + 0.8) || L.bail;
   if (S.drift === 0) {
-    if (ai.assign.t !== "zone" || t > D.until || S.far > D.still + 0.6) {
+    const z = ai.assign.t === "zone" ? state.zones[ai.assign.zone] : null;
+    const still = z && z.flat ? D.stillFlat : D.still;
+    if (!z || t > D.until || S.far > still) {
       S.drift = -1;
       return;
     }
-    if (t < Math.max(D.at, L.go + 0.3) || busy || L.t < 0) return;
-    const spot = hypot(L.x - L.x0, L.y - L.y0);
-    // Late on, a man whose spot has wandered without taking him anywhere.
-    const late = t > D.until - 0.35;
-    if (S.far > D.still || hypot(d.vx, d.vy) > D.slow || (spot > D.near && !late)) return;
-    if (!startDrift(state, d, S)) S.drift = -1;
+    if (t < Math.max(D.at, L.go + 0.5) || busy || L.t < 0 || t - L.t > 0.1) return;
+    if (hypot(d.vx, d.vy) > D.slow || hypot(L.x - d.x, L.y - d.y) > (z.flat ? D.nearFlat : D.near)) return;
+    if (!startDrift(state, d, S, z)) S.drift = -1;
     return;
   }
-  // What coverage asked for this step, read off where his spot is.
-  const ex = L.x - d.x;
-  const ey = L.y - d.y;
-  const gone = L.t < 0 || hypot(L.x - L.x0, L.y - L.y0) > S.quit || hypot(L.vx, L.vy) > D.quit;
+  // Coverage has somewhere for him to be: he goes there from where he is.
+  const gx = S.tx - d.x;
+  const gy = S.ty - d.y;
+  const g = hypot(gx, gy);
+  const gone = L.t < 0 || t - L.t > 0.1 || L.open || (L.deep ? Math.abs(L.x - S.sx) : hypot(L.x - S.sx, L.y - S.sy)) > S.quit || L.y > S.ty + 0.3;
   if (busy || t > D.hold || gone) {
     S.drift = -1;
     return;
   }
-  const gx = S.tx - d.x;
-  const gy = S.ty - d.y;
-  const g = hypot(gx, gy);
-  const want = g < 0.1 ? 0 : Math.min(D.speed, g * 2.2);
+  const want = g < 0.1 ? 0 : Math.min(D.speed, g * D.gain);
   let cx = (g > 1e-6 ? (gx / g) * want : 0) - S.vx;
   let cy = (g > 1e-6 ? (gy / g) * want : 0) - S.vy;
-  // Across the field he still goes part of the way with his spot.
-  cx += clamp(ex, -1.5, 1.5) * 0.6;
   const c = hypot(cx, cy);
   const lim = D.acc * dt;
   if (c > lim) {
@@ -147,6 +146,14 @@ function drift(state, d, S, dt) {
   S.vy += cy;
   d.vx = S.vx;
   d.vy = S.vy;
+  // What his coverage record says of how he moves.
+  const sp = hypot(d.vx, d.vy);
+  const gait = sp > 0.9 ? "pedal" : sp < 0.5 ? "still" : L.gait;
+  if (gait !== L.gait && t - L.since >= 0.4) {
+    L.gait = L.next = gait;
+    L.since = t;
+    if (d.cover.gaits.length < 40) d.cover.gaits.push({ t, gait });
+  }
 }
 
 // ------------------------------------------------------------ room
