@@ -15,6 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
+import { movedBy } from "./rep/way.js";
 import { keepUp, stepOut } from "../../layers/rush/feet.js";
 import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt, threatAt, throughMesh, throughFake } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
@@ -126,7 +127,13 @@ export function createWatch(host) {
       if (down && !(gone && gone.id === d.id)) continue;
       const P = shown.get(d.id);
       let x = L.x / scale, y = L.y / scale;
-      if (P) { x = (P.p[1][0] + P.p[4][0]) / 2; y = (P.p[1][1] + P.p[4][1]) / 2; }
+      if (P) {
+        x = (P.p[1][0] + P.p[4][0]) / 2; y = (P.p[1][1] + P.p[4][1]) / 2;
+        // A rusher stepping off a passing man's path is not followed across
+        // it. Hands and spacing still go by his body.
+        const by = movedBy(d);
+        if (by) { x -= by[0]; y -= by[1]; }
+      }
       const g = hypot2(x - I.x, y - I.y);
       if (g > 10) continue;
       const r = d.rush && d.rush.phase !== "dropped" ? d.rush : null;
