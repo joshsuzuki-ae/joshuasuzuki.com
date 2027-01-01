@@ -467,7 +467,11 @@ export default function make() {
       if (p.side !== "D") return;
       let P = m.pursuit;
       const I = m.intent, s = F.play;
-      if (cut && P) { forget(P); P.down = false; P.rose = 0; }
+      if (cut && P) {
+        forget(P); P.down = false; P.rose = 0;
+        // Back before the catch, a miss already played is still to come.
+        if (P.miss) P.miss.done = NaN;
+      }
       if (!m.anim || I.eyes) { if (P) { forget(P); if (P.miss) P.miss.on = false; } return; }
       const h = dt > step ? dt : step;
 
@@ -475,7 +479,7 @@ export default function make() {
       if ((P && P.miss && P.miss.on) || (playing && (p.down > 0 || (misses && misses.length)))) {
         if (!P && (p.down > 0 || recordOf(misses, m.id, s.t, LATE, OPEN))) P = m.pursuit = create(m);
         if (P) missed = stepMiss(P, m, F, h, cut);
-      } else if (P) P.down = p.down > 0;
+      } else if (P) { P.down = p.down > 0; if (P.miss && P.miss.done > s.t) P.miss.done = NaN; }
       // The game's figure may still be getting up after he has.
       if (P && !missed && P.rose > 0) {
         P.rose -= h;

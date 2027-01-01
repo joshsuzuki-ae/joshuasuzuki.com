@@ -212,6 +212,17 @@ test("misses hold up enlarged, at other frame rates and after a cut", () => {
   }
 });
 
+test("a miss plays again after going back before the catch", () => {
+  const G = stage(missed("juke"));
+  G.until(1.8 + downFor("juke"));
+  assert.ok(!G.m.pursuit.miss.on);
+  G.place(0.8); G.s.phase = "live"; G.s.carrier = null;
+  G.frame(0, { cut: true });
+  G.s.phase = "yac"; G.s.carrier = G.c.id;
+  G.until(1.3);
+  assert.ok(G.m.pursuit.miss.on && G.m.layer === "pursuit");
+});
+
 test("without records a defender floored beside the carrier stumbles", () => {
   const G = stage({ ...missed("juke"), misses: [], old: true, down: [1, 1.55] });
   G.until(1.25);
