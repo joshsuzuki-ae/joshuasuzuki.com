@@ -112,11 +112,16 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       pose: newPose(sk), fk: makeFK(), base: newPose(sk), src: newPose(sk), run: newPose(sk), prev: newPose(sk),
       runFk: makeFK(), srcFk: makeFK(),
       anim: locomotion && b.lib ? createAnimator(b.lib, { ...loco, scale: k, seed }) : null,
-      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0, route: null }, bend: createBreakHint(),
+      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0, route: null, gait: undefined, steer: undefined }, bend: createBreakHint(),
       about: [0, 0], grab: [0, 0, 0], elbow: null, sim: [it.p.x, it.p.y], simBefore: [it.p.x, it.p.y],
       knees: [null, null], shift: [0, 0, 0], dt: 0, lean: [0, 0, 0], near: [0, 0, 0], room: { room: 0.45 }, memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
       soft: createSoften(), legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
       owned: 0, mix: 0, give: 1, over: false, took: null, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
+      // Filled in later by core and the layers. Declaring them here keeps
+      // every player the same shape; undefined reads as a missing field.
+      low: undefined, size: undefined, held: undefined, offX: undefined, offZ: undefined, twist: undefined, hipTurn: undefined, leftAt: undefined, leftW: undefined,
+      pace: undefined, reach: undefined, qb: undefined, pass: undefined, carry: undefined, heldWay: undefined,
+      react: undefined, trench: undefined, coverage: undefined, catcher: undefined, runner: undefined, pursuit: undefined, calm: undefined, release: undefined, runblock: undefined, exch: undefined,
     };
     if (passer === true && locomotion) m.qbLib = b.lib;
     m.lib = b.lib; m.layer = "";
