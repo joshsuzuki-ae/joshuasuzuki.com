@@ -21,7 +21,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", styles: "gfx/anim/layers/catch/styles.js",
     body: "gfx/anim/layers/catch/body.js", dive: "gfx/anim/layers/catch/dive.js", side: "gfx/anim/layers/catch/sideline.js",
-    tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
+    flight: "gfx/anim/layers/catch/flight.js", tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -277,4 +277,29 @@ test("he goes to the ground after a ball beyond him and gets back up", (t) => {
   assert.equal(again, "layout", "a cut into the fall finds it");
   assert.ok(end > 0.7, `hips ${end} back up`);
   assert.ok(!r.core.men.get(r.id).catcher.dive.on);
+});
+
+test("where he meets the ball is foreseen from the throw alone, and remembered after it", (t) => {
+  const spec = deep() || slow();
+  if (!spec) return t.skip("no catch among the plays tried");
+  const { play, s, id } = thrown(spec), b = s.ball, me = s.byId[id];
+  for (let i = 0; i < 400 && left(s) > 0.5; i++) play.tick();
+  const f = { key: b.releaseT, T: b.T, skew: 0, tx: b.target.x, ty: b.target.y, fx: b.from.x, fy: b.from.y, settle: Math.min(b.T + DT, Math.max(b.T, Math.ceil((b.releaseT + b.T) / DT - 1e-4) * DT - b.releaseT)) };
+  const views = new Map(), refuse = (_, k) => { throw new Error(`wrote ${String(k)}`); };
+  const view = (o) => {
+    if (!o || typeof o !== "object" || ArrayBuffer.isView(o) || o instanceof Map || o instanceof Set) return o;
+    if (!views.has(o)) views.set(o, new Proxy(o, { get: (q, k) => view(q[k]), set: refuse, deleteProperty: refuse, defineProperty: refuse }));
+    return views.get(o);
+  };
+  const guess = M.flight.arrival(f, view(s), view(me), {});
+  assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
+  let last = me;
+  for (let i = 0; i < 120 && s.ball.state === "air"; i++) { last = { x: me.x, y: me.y, vx: me.vx, vy: me.vy }; play.tick(); }
+  assert.ok(Math.hypot(last.x - guess.x, last.y - guess.y) < 0.4, "foreseen near where he was");
+  for (let i = 0; i < 12; i++) play.tick();
+  const was = {};
+  if (s.physics === 2 && s.catchInfo && s.catchInfo.style) {
+    assert.ok(M.flight.ranInto(s, me, was));
+    assert.ok(Math.hypot(was.vx - last.vx, was.vy - last.vy) < 1.5, "remembered how he ran into it");
+  }
 });
