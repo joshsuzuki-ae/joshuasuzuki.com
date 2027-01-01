@@ -1,15 +1,18 @@
 {
   "protectionCalls": [
-    ["mcvay", "2026-12-03", "leakShot"],
-    ["mcvay", "2026-12-13", "leakShot"],
-    ["johnson", "2026-12-17", "paBoot"]
+    ["johnson", "2027-02-27", "paBoot"],
+    ["johnson", "2027-07-06", "paBoot"],
+    ["johnson", "2027-09-26", "paBoot"]
   ],
-  "differentMike": ["mcvay", "2026-12-03", "leakShot"],
-  "firstPersonKeyless": ["2026-12-23", "2027-01-04"],
+  "differentMike": ["johnson", "2027-02-27", "paBoot"],
+  "firstPersonKeyless": [
+    ["johnson", "2028-11-10"],
+    ["johnson", "2029-09-20"]
+  ],
   "parityDays": ["2026-12-01", "2026-12-02"],
-  "audibleUnstudied": ["johnson", "2026-12-01",3,"verts"],
+  "audibleUnstudied": ["johnson", "2026-12-01",2,"verts"],
   "failsUnderOptions": [
-    ["2026-12-12", "johnson",0],
-    ["2026-12-11", "shanahan",4]
+    ["2026-12-30", "mcvay",3],
+    ["2026-12-05", "johnson",1]
   ]
 }

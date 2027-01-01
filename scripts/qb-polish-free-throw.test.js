@@ -697,8 +697,8 @@ test("standing still after an escape ends it before a sack", () => {
 test("a light push away from the rush in a real pocket counts as an escape", () => {
   let n = 0;
   let counted = 0;
-  for (const c of SNAPS) {
-    const s = make(c);
+  for (const [c, seed] of SNAPS.flatMap((c) => [[c, c.setup.seed], [c, 7]])) {
+    const s = make(c, { extra: { seed } });
     wait(s, 6, (x) => x.t > 1.2 && x.pressure.ttc < 1 && freeReady(x));
     const r = s.byId[s.pressure.rusherId];
     if (s.phase !== "live" || !r || Math.abs(r.x - s.qb.x) < 1.5) continue;
@@ -706,7 +706,7 @@ test("a light push away from the rush in a real pocket counts as an escape", () 
     wait(s, 0.6);
     steer(s, 0, 0);
     wait(s, 0.2);
-    if (s.phase !== "live" || !s.free || !s.free.footwork) continue;
+    if (s.phase !== "live" || s.struggle || !s.free || !s.free.footwork) continue;
     n++;
     if (s.free.footwork.dodge) counted++;
   }

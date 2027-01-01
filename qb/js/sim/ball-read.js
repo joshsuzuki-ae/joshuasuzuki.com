@@ -7,8 +7,9 @@ import { clamp, pointSegment } from "./geom.js";
 import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { COVER, ballSteer } from "./cover-move.js";
+import { shortReact } from "./cover-move.js";
 import { CONTACT, meetBall } from "./contact.js";
-import { CATCH, ballHeightAt, flightTime, throwFeel, feelArm } from "./ball.js";
+import { CATCH, wideShare, helpOf, ballHeightAt, flightTime, throwFeel, feelArm } from "./ball.js";
 
 export const READ = {
   // The dry run of a defender breaking on the ball.
@@ -20,14 +21,15 @@ export const READ = {
   // From yards off the ball at the catch (`at`) to seconds late, by how far
   // downfield it comes down (`airs`). Set so the same lateness is caught
   // about as often at any depth: a fifth at -0.3, half at -0.1, two in three
-  // near 0, four in five at 0.2.
+  // near 0, four in five at 0.2. Past 12 yards it stops a little short of
+  // that, so a sound deep throw is seldom read as the worse one.
   at: [0, 0.4, 1, 1.6, 2.4, 3.5, 5, 10],
   airs: [2, 9, 16, 25],
   late: [
-    [-0.42, -0.32, -0.22, -0.02, 0.2, 0.34, 0.5, 1.2],
-    [-0.22, -0.1, 0.04, 0.15, 0.26, 0.36, 0.5, 1.2],
-    [-0.24, -0.14, -0.02, 0.12, 0.23, 0.32, 0.46, 1.2],
-    [-0.4, -0.26, -0.1, 0.06, 0.18, 0.28, 0.44, 1.2],
+    [-0.32, -0.22, -0.12, 0.06, 0.24, 0.38, 0.5, 1.2],
+    [-0.16, -0.06, 0.02, 0.1, 0.26, 0.38, 0.5, 1.2],
+    [-0.22, -0.14, -0.07, 0.02, 0.1, 0.22, 0.36, 1.2],
+    [-0.4, -0.34, -0.17, -0.05, 0.08, 0.24, 0.42, 1.2],
   ],
   // What a man in the lane takes off the picture: about one such throw in
   // twenty-five more is tipped.
@@ -147,7 +149,7 @@ export const reactOf = (d) => d.ai.ballReact + (d.faceTarget ? 0 : READ.blind);
 // seconds: he carries on until he reads it, then breaks as cover-move.js
 // has him break.
 export function roomAt(state, d, P, T, react = reactOf(d), id = null, type = "bullet") {
-  const wait = Math.min(T, react);
+  const wait = Math.min(T, shortReact(state, d, P.y, id, react));
   const left = T - wait;
   if (left <= 1e-3) return hypot(d.x + d.vx * wait - P.x, d.y + d.vy * wait - P.y);
   const g = ghost;
@@ -191,13 +193,16 @@ export function lateFor(room, air) {
 const order = [];
 const bound = [];
 
-// The first defender to the catch: { late, by, room }.
+// The first defender to the catch: { late, by, room }. `room` is the yards
+// he will be off it, less what a second defender there takes off (ball.js
+// helpOf).
 export function raceTo(state, C, T, id = null, type = "bullet") {
   const pace = COVER.ballPace ?? 1;
+  const air = C.y - state.los;
   let n = 0;
   for (const d of state.defense) {
     if (!covering(d)) continue;
-    const react = reactOf(d);
+    const react = shortReact(state, d, C.y, id, reactOf(d));
     const wait = Math.min(T, react);
     const gap = hypot(d.x + d.vx * wait - C.x, d.y + d.vy * wait - C.y);
     // No nearer than a flat-out run could bring him.
@@ -212,17 +217,21 @@ export function raceTo(state, C, T, id = null, type = "bullet") {
     order[i] = d;
   }
   let room = Infinity;
+  let second = Infinity;
   let by = null;
+  const two = wideShare(air) > 0 && CATCH.help > 0;
   for (let i = 0; i < n; i++) {
-    if (bound[i] >= room) break;
+    if (bound[i] >= (two ? Math.max(room, Math.min(second, CATCH.helpAt)) : room)) break;
     const e = bound[i] > READ.far ? bound[i] : roomAt(state, order[i], C, T, reactOf(order[i]), id, type);
     if (e < room) {
+      second = room;
       room = e;
       by = order[i].id;
-    }
+    } else if (e < second) second = e;
   }
   order.fill(null, 0, n);
-  return { late: by === null ? Infinity : lateFor(room, C.y - state.los), by, room };
+  if (two) room = Math.max(0, room - helpOf(second, air));
+  return { late: by === null ? Infinity : lateFor(room, air), by, room };
 }
 
 // A man in the lane where the ball passes within his reach.

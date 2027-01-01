@@ -2,11 +2,12 @@
 // (qb/js/sim/contact.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DT, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
+import { DT, createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
+import { integrate } from "../qb/js/sim/players.js";
 import { FIELD_WIDTH, GOAL_OPP } from "../qb/js/sim/field.js";
-import { CONTACT, meetBall, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
+import { CONTACT, meetBall, takeCatch, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
 
 const CONCEPTS = ["stick", "slantFlat", "mesh", "curlFlat", "drive", "flood", "dagger", "texas"];
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "tampa2"];
@@ -252,6 +253,122 @@ test("a tackler arriving at speed stops beside the carrier", () => {
   }
 });
 
+// Follow a struggle and return how far round the carrier the tackler swung
+// (1 where he met him, below 0 on the far side) and how near he came.
+function watchSide(s, c, d, advance) {
+  const g0 = Math.hypot(d.x - c.x, d.y - c.y);
+  const ux = (d.x - c.x) / g0;
+  const uy = (d.y - c.y) / g0;
+  let side = 1;
+  let near = g0;
+  for (let n = 0; n < 300 && s.struggle; n++) {
+    advance();
+    const g = Math.hypot(d.x - c.x, d.y - c.y);
+    side = Math.min(side, ((d.x - c.x) * ux + (d.y - c.y) * uy) / g);
+    near = Math.min(near, g);
+  }
+  assert.equal(s.struggle, null);
+  return { side, near, end: Math.hypot(d.x - c.x, d.y - c.y) };
+}
+
+test("a tackler stays on the side he came from at any closing speed", () => {
+  const { s } = staged(1, 26, 50, 0, 6);
+  const qb = s.qb;
+  const d = s.defense[6];
+  const advance = () => {
+    s.t += DT;
+    struggleStep(s, DT);
+    for (const p of [qb, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+  };
+  let i = 0;
+  for (const close of [6, 10, 14, 17, 20, 30]) for (const gap of [0.5, 0.7, 1.1]) for (const a of [0, 0.5, -0.9, 1.6, 3]) for (const skew of [0, 0.5]) {
+    s.setup.throwSeed = i++;
+    const ux = Math.sin(a);
+    const uy = Math.cos(a);
+    const v = Math.min(9, close / 2);
+    Object.assign(qb, { x: 26, y: 50, vx: 0, vy: v, facing: Math.PI / 2 });
+    Object.assign(d, { x: 26 + ux * gap, y: 50 + uy * gap, vx: -Math.sin(a + skew) * close, vy: v - Math.cos(a + skew) * close });
+    const T = startTackle(s, qb, d, { kind: "scramble", catcher: qb.id, by: d.id });
+    const r = watchSide(s, qb, d, advance);
+    const what = `${T.kind} at ${close} yd/s from ${gap} yd, ${a} rad: ${JSON.stringify(r)}`;
+    assert.ok(r.side > 0.1, what);
+    assert.ok(r.near > 0.4, what);
+    if (close <= 20 && !skew) assert.ok(r.end > 0.5 && r.end < 1.1, what);
+  }
+  // An ordinary tackle after the catch is left to the softer hold.
+  const c = s.byId[s.carrier];
+  Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6 });
+  Object.assign(d, { x: 26.3, y: 51.1, vx: -0.5, vy: 3 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  const h = s.struggle.holds[0];
+  watchSide(s, c, d, () => {
+    s.t += DT;
+    struggleStep(s, DT);
+    for (const p of [c, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+  });
+  assert.equal(h.hard, false);
+});
+
+test("a scrambling quarterback met head on keeps his tackler in front", () => {
+  let front = 0;
+  for (let n = 0; n < 12; n++) {
+    const [concept, coverage] = [["verts", "cover2"], ["smash", "cover3"], ["stick", "cover1"], ["flood", "cover3"]][n % 4];
+    const s = createSnap({ seed: 1 + n, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept, kill: "stick", coverage, auto: false, scramble: true });
+    command(s, { type: "snap" });
+    let out = false;
+    let ran = false;
+    for (let k = 0; k < 1500 && s.phase !== "dead" && !s.struggle; k++) {
+      if (!out && s.t >= 2.0) out = command(s, { type: "escape", dir: n % 2 ? 1 : -1 });
+      if (out && !ran && s.t >= 2.8) ran = command(s, { type: "run" });
+      step(s);
+    }
+    if (!s.struggle) continue;
+    const T = s.tackle;
+    const r = watchSide(s, s.byId[T.carrier], s.byId[T.by], () => step(s));
+    assert.ok(r.side > 0.1 && r.near > 0.35, `seed ${n + 1}, ${T.kind} at ${T.close}: ${JSON.stringify(r)}`);
+    if (T.from === "front") front++;
+  }
+  assert.ok(front >= 3, `${front} tackles from in front`);
+});
+
+test("a carrier drifting slowly in the struggle keeps his facing", () => {
+  const { s, c } = staged(1, 26, 50, 0, 6);
+  const d = s.defense[6];
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Met running across the field and carried on to (mx, my) from there.
+  const play = (seed, v, mx, my, dur) => {
+    s.setup.throwSeed = seed;
+    Object.assign(c, { x: 26, y: 50, vx: -v, vy: 0.1, facing: Math.PI });
+    Object.assign(d, { x: 25.3, y: 50.6, vx: 5.8, vy: -0.6 });
+    const T = startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+    const free = !s.struggle.steady;
+    Object.assign(T, { spot: { x: 26 + mx, y: 50 + my }, t1: T.t0 + dur, fallT: T.t0 + dur - 0.4 });
+    let slow = 0;
+    let bent = 0;
+    while (s.struggle) {
+      const was = c.facing;
+      s.t += DT;
+      struggleStep(s, DT);
+      integrate(c, DT);
+      integrate(d, DT);
+      if (speed(c) < 1.5) slow += off(c.facing, was);
+      if (speed(c) > 0.6) bent = Math.max(bent, off(Math.atan2(c.vy, c.vx), Math.PI));
+    }
+    return { free, slow, bent, turn: off(c.facing, Math.PI) };
+  };
+  let tried = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = play(i, 3.9, -0.36, 0.46, 1.1);
+    if (!r.free || r.bent < 1.5) continue;
+    tried++;
+    assert.ok(r.slow < 0.01 && r.turn < 0.8, JSON.stringify(r));
+    // Still moving with some pace, he turns with his path.
+    const q = play(i, 6, -1.8, 2.4, 0.9);
+    assert.ok(q.turn > 0.4, JSON.stringify(q));
+  }
+  assert.ok(tried >= 4, `${tried} struggles bent round`);
+});
+
 test("a catch coming back to the ball turns upfield", () => {
   const { s, c } = staged(2, 26, 50, 0.5, -4);
   for (let n = 0; n < 75; n++) step(s);
@@ -331,4 +448,110 @@ test("the tackler comes off his block and blockers pull up in the struggle", () 
 test("the same snap plays out the same way", () => {
   const run = () => JSON.stringify(finish(toCatch(3) || staged(3, 26, 50, 0, 6).s).result);
   assert.equal(run(), run());
+});
+
+test("the step onto the ball at the catch stays short", () => {
+  for (const { s } of PLAYS) {
+    const hop = Math.hypot(s.catchPoint.x - s.catchFrom.x, s.catchPoint.y - s.catchFrom.y);
+    assert.ok(hop <= CONTACT.jump + 1e-9, `moved ${hop} onto the ball`);
+  }
+  const { s, c } = staged(0, 26, 50, 0, 9);
+  s.ball.target = { x: 26, y: 51 };
+  takeCatch(s, c, { dd: 5 });
+  assert.ok(c.y - 50 + 9 * DT <= CONTACT.jumpAll + 1e-9, `moved ${c.y - 50} at speed`);
+});
+
+test("a catch running across the field comes round upfield", () => {
+  const { s, c } = staged(0, 26, 40, 6.5, 0);
+  for (let n = 0; n < 90; n++) step(s);
+  assert.ok(c.vy > Math.abs(c.vx) * 1.5, `still going ${c.vx}, ${c.vy}`);
+  assert.ok(Math.abs(c.x - 26) < 7, `${c.x - 26} yd across`);
+});
+
+test("no struggle carries far, and a tackler in front gives little ground", () => {
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  c.carry.own = true;
+  const d = s.defense[7];
+  for (let i = 0; i < 60; i++) {
+    s.setup.throwSeed = i;
+    const a = (i / 60) * 2 * Math.PI;
+    Object.assign(c, { x: 26, y: 40, vx: 0, vy: 6 + (i % 4) });
+    Object.assign(d, { x: 26 + Math.sin(a), y: 40 + Math.cos(a), vx: 0, vy: 2 });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    const path = Math.hypot(T.spot.x - 26, T.spot.y - 40);
+    assert.ok(path < 6, `${T.kind} carried ${path}`);
+    if (T.from === "front") assert.ok(T.spot.y - 40 < 3, `${T.kind} from in front gave ${T.spot.y - 40}`);
+  }
+});
+
+test("a second tackler from the same side holds on beside the first", () => {
+  const { s, c } = staged(0, 26, 50, 0, 4);
+  const [d, o] = [s.defense[6], s.defense[7]];
+  let shared = 0;
+  for (let i = 0; i < 12; i++) {
+    s.setup.throwSeed = i;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: 4 });
+    Object.assign(d, { x: 26.8, y: 50.6, vx: -4, vy: 1 });
+    Object.assign(o, { x: 27.1, y: 50.8, vx: -4, vy: 1 });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    for (let n = 0; n < 300 && s.struggle; n++) {
+      s.t += DT;
+      struggleStep(s, DT);
+      for (const p of [c, d, o]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+    }
+    if (!T.helpers.length) continue;
+    shared++;
+    const g = Math.hypot(d.x - o.x, d.y - o.y);
+    assert.ok(g > 0.5, `${T.kind}: tacklers ${g} apart`);
+  }
+  assert.ok(shared >= 5, `${shared} shared tackles`);
+});
+
+test("a gang tackle always has a second man", () => {
+  for (const { s } of PLAYS) if (s.tackle && s.tackle.kind === "gang") assert.ok(s.tackle.helpers.length > 0);
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  const [d, o] = [s.defense[6], s.defense[7]];
+  for (let i = 0; i < 20; i++) {
+    s.setup.throwSeed = i;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6 });
+    Object.assign(d, { x: 27, y: 50.2, vx: -3, vy: 2 });
+    // Too far behind to get there.
+    Object.assign(o, { x: 25, y: 45.5, vx: 0, vy: 1 });
+    assert.notEqual(startTackle(s, c, d, { kind: "complete" }).kind, "gang");
+  }
+  // Nearer, from any side and at any pace: the kind holds and he gets there.
+  let gangs = 0;
+  for (let i = 0; i < 80; i++) {
+    s.setup.throwSeed = i;
+    const a = i * 2.4;
+    const r = 1.4 + (i % 7) * 0.4;
+    const b = i * 1.3;
+    const v = (i % 5) * 1.5;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: 2 + (i % 6) });
+    Object.assign(d, { x: 27, y: 50.2, vx: -3, vy: 2 });
+    Object.assign(o, { x: 26 + Math.sin(a) * r, y: 50 + Math.cos(a) * r, vx: Math.sin(b) * v, vy: Math.cos(b) * v });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    const kind = T.kind;
+    for (let n = 0; n < 300 && s.struggle; n++) {
+      s.t += DT;
+      struggleStep(s, DT);
+      for (const p of [c, d, o]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+    }
+    assert.equal(T.kind, kind);
+    if (kind !== "gang") continue;
+    gangs++;
+    assert.ok(T.helpers.length > 0, `no helper on gang tackle ${i}`);
+  }
+  assert.ok(gangs >= 5, `${gangs} gang tackles`);
+});
+
+test("two bystanders on one spot move apart in the struggle", () => {
+  const { s, c } = staged(0, 26, 50, 0, 5);
+  const [d, a, b] = [s.defense[6], s.defense[7], s.defense[8]];
+  Object.assign(d, { x: 26, y: 51, vx: 0, vy: -1 });
+  Object.assign(a, { x: 20, y: 50, vx: 0, vy: 0 });
+  Object.assign(b, { x: 20.05, y: 50, vx: 0, vy: 0 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  finish(s);
+  assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 0.45);
 });

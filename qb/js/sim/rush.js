@@ -1,8 +1,11 @@
+import { bootEnd, holdHole } from "./play-action.js";
 import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
-import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
+import { letGoStep, squareUp } from "./screen-play.js";
+import { isWide, inNarrow, narrow } from "./front.js";
+import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -13,6 +16,8 @@ import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
 // out. A lineman blocks only a man in the count; a back or tight end in the
 // protection takes whoever is left on his side.
 export function assignProtection(blockers, rushers, slide, ballX, count = null) {
+  // (The rules below are written for the narrower front: front.js.)
+  if (isWide(blockers, ballX)) return assignProtection(inNarrow(blockers, ballX), inNarrow(rushers, ballX), slide, ballX, count);
   if (count) return countProtection(blockers, rushers, slide, ballX, count);
   const lanes = blockers.map((b) => {
     let lane = b.x;
@@ -132,7 +137,9 @@ export function initRush(state, rng) {
   const { rushers, blockers } = state;
   const prot = assignProtection(blockers, rushers, state.slide, state.ballX, state.counted || null);
   state.protection = prot;
-  const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map((b) => b.x);
+  const wide = isWide(blockers, state.ballX);
+  const fx = (p) => (wide ? narrow(p.x, state.ballX) : p.x);
+  const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map(fx);
   const lo = Math.min(...tacklesX);
   const hi = Math.max(...tacklesX);
   // On play-action the rush is as slow as the fake was good.
@@ -144,7 +151,7 @@ export function initRush(state, rng) {
     // Some reps the blocker simply wins the whole way.
     const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
     const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * fakeTime * exp(rng.gauss(0, 0.22)));
-    r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
+    r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: fx(r) < lo - 0.5 || fx(r) > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
   }
   // T-E twist: the tackle crashes out, the end loops inside behind him. The
@@ -252,7 +259,7 @@ function setPoint(state, b) {
   const isTackle = b.label === "LT" || b.label === "RT" || (b.pos !== "OL" && !!(r && r.rush && r.rush.edge && (r.pos === "EDGE" || r.pos === "DL")));
   const out = b.x < state.ballX ? -1 : 1;
   if (state.physics === 2) {
-    const deep = (isTackle ? POCKET.setOut : POCKET.setIn) + Math.max(0, state.t - 0.8) * 1.5;
+    const deep = (isTackle ? 2.8 : 1.4) + Math.max(0, state.t - 0.8) * 1.5;
     return { x: b.home.x + out * (isTackle ? 1.2 : 0), y: Math.max(qb.y + 1.5, los - Math.min(deep, isTackle ? 6 : 4.5)) };
   }
   const depth = isTackle ? 2.6 : b.pos === "OL" ? 1.6 : 2.2;
@@ -304,8 +311,8 @@ function meetBlocker(state, r, b, aim, dt) {
 
 const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
 
-const FREE_GO = { arrive: false, speedFrac: POCKET.free, turn: 0.8, drive: 1 };
-const COME_GO = { arrive: false, speedFrac: POCKET.approach };
+const FREE_GO = { arrive: false, speedFrac: 0.92, turn: 0.8, drive: 1 };
+const COME_GO = { arrive: false, speedFrac: 0.85 };
 
 export function rushStep(state, r, dt) {
   const rs = r.rush;
@@ -320,7 +327,9 @@ export function rushStep(state, r, dt) {
       return;
     }
   }
-  if (rs.contain) {
+  if (state.playAction && (rs.contain || rs.chaseFake)) {
+    if (bootEnd(state, r, dt)) return;
+  } else if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
     // (state.free.ride with qbSet: a drop taken up again after a brief breakout.)
     if (d > 4.5 && (!state.qbSet || (state.free && state.free.ride && state.t < state.drop.setTime)) && state.t < (state.physics === 2 ? 2.7 : 2.3)) {
@@ -334,7 +343,7 @@ export function rushStep(state, r, dt) {
   }
   // Biting on the fake: he crashes down the line after the back, not into the
   // QB's mesh spot, and the boot gets out behind him.
-  if (rs.chaseFake && state.t < (state.physics === 2 ? 1.2 : 0.9)) {
+  if (rs.chaseFake && !state.playAction && state.t < (state.physics === 2 ? 1.2 : 0.9)) {
     steer(r, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
     return;
   }
@@ -351,10 +360,12 @@ export function rushStep(state, r, dt) {
     steer(r, rs.loop.x, state.los - 1.2, dt, { arrive: false });
     if (rs.phase !== "free") return;
   }
+  if (state.pocket && shaped(state) && pocketRush(state, r, dt)) return;
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
   const collapse = state.pocketCollapse;
   if (rs.phase === "free" || !b) {
     const aim = rushAim(state, r);
+    if (rs.letGo !== undefined && letGoStep(state, r, aim, dt)) return;
     steer(r, aim.x, aim.y, dt, state.physics === 2 ? FREE_GO : { arrive: false });
     return;
   }
@@ -409,7 +420,10 @@ const ENGAGED_TOP = 7;
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
+  if (state.playAction && holdHole(state, b, dt)) return;
+  if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
+  if (state.screen && squareUp(state, b, r, dt, setPoint)) return;
   // The ball is out and his man has shed him (or he had none): he jogs
   // toward where it's going, as a lineman does after a pass.
   if (state.phase === "air" && !(r && r.rush.phase === "engaged")) {
@@ -489,8 +503,16 @@ export function pressureRead(state) {
     // Closing speed: a QB rolling away from a trailing rusher buys time; one
     // standing in the pocket reads as before.
     const away = d > 1e-6 ? (qb.vx * (qb.x - r.x) + qb.vy * (qb.y - r.y)) / d : 0;
-    let ttc = d / Math.max(1, (state.physics === 2 ? POCKET.close : Math.max(4, r.attrs.speed * 0.9)) - Math.max(0, away));
-    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35 + (state.physics === 2 ? POCKET.held : 0);
+    if (state.pocket && shaped(state)) {
+      const ttc = pocketTtc(state, r, d, Math.max(0, away));
+      if (ttc < best) {
+        best = ttc;
+        from = r;
+      }
+      continue;
+    }
+    let ttc = d / Math.max(1, (state.physics === 2 ? 6.5 : Math.max(4, r.attrs.speed * 0.9)) - Math.max(0, away));
+    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35 + (state.physics === 2 ? 0.7 : 0);
     else if (r.rush.phase === "approach") ttc += Math.min(3, r.rush.winT) * 0.7 + 0.35;
     if (ttc < best) {
       best = ttc;
