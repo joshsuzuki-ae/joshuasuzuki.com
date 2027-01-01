@@ -2,14 +2,69 @@ import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
 import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos, log, exp } from "./math.js";
 import { createRng } from "./rng.js";
+import { driftShare } from "./play-clock.js";
 
 // `time`: flight time as a share of the measured fit (fitTime), every 5 yards
 // from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
 // where a throw of that kind usually arrives; each throw varies around it.
 export const THROW_TYPES = {
-  bullet: { name: "Bullet", vh: 22, catchZ: 1.5, sd: 0, time: [0.97, 0.965, 0.97, 0.97, 0.97, 0.965, 0.96, 0.965, 0.97, 0.965, 0.96, 0.955] },
-  touch: { name: "Touch", vh: 20.5, catchZ: 1.65, sd: 0.12, time: [1.04, 1.015, 1.01, 1.01, 1.0, 0.995, 1.0, 1.015, 1.03, 1.02, 1.01, 1.0] },
-  lob: { name: "Lob", vh: 18.5, catchZ: 1.8, sd: 0.3, time: [1.14, 1.11, 1.1, 1.1, 1.09, 1.09, 1.09, 1.1, 1.1, 1.09, 1.08, 1.08] },
+  bullet: { name: "Bullet", vh: 22, catchZ: 1.5, sd: 0, time: [0.97, 0.97, 0.97, 0.97, 0.97, 0.965, 0.965, 0.97, 0.97, 0.97, 0.965, 0.96] },
+  touch: { name: "Touch", vh: 20.5, catchZ: 1.65, sd: 0.12, time: [1.04, 1.015, 1.01, 1.01, 1.0, 0.995, 1.0, 1.015, 1.025, 1.015, 1.01, 1.0] },
+  lob: { name: "Lob", vh: 18.5, catchZ: 1.8, sd: 0.3, time: [1.2, 1.17, 1.15, 1.14, 1.13, 1.13, 1.13, 1.13, 1.12, 1.11, 1.1, 1.09] },
+};
+
+// Throws in play on the measured model (state.physics === 2).
+export const FLIGHT = {
+  // Each throw's pace about the usual, in shares of the fit for one standard
+  // deviation: a shorter quick side and a longer slow one, as tracked.
+  quick: 0.095,
+  slow: 0.14,
+  most: 2.3, // standard deviations either way at most
+  // The spread narrows from `wide` yards to `narrow`, down to `deep` of it.
+  wide: 12,
+  narrow: 48,
+  deep: 0.55,
+  // What a bullet in play adds to its table: in First Person nearly every
+  // throw is one, so it carries the whole spread of real throws.
+  shift: 0.005,
+  // Share of that spread a touch throw and a lob take, quick side and slow.
+  touch: [0.9, 0.85],
+  lob: [0.75, 0.5],
+  // Least gap between the kinds for the same throw.
+  gap: 0.02,
+  lobGap: 0.05,
+  // Pace by route, from tracking: timing throws come out harder, throws to
+  // a man running across or to the flat are laid in.
+  route: {
+    hitch: -0.035, stick: -0.03, snag: -0.03, curl: -0.025, comeback: -0.025, angle: -0.03, whip: -0.025,
+    slant: -0.02, glance: -0.02, quickOut: -0.02, out: -0.02, speedOut: -0.02, stickOut: -0.02,
+    dig: -0.01, daggerDig: -0.01, basic: -0.01, post: -0.005, corner: 0.005, sail: 0.005,
+    go: 0.02, fade: 0.02, seam: 0.02, bendSeam: 0.02, sluggo: 0.02, outUp: 0.02,
+    shallow: 0.025, meshHigh: 0.025, meshLow: 0.025, deepCross: 0.025,
+    flat: 0.04, arrow: 0.035, swing: 0.04, checkdown: 0.035, wheel: 0.06,
+  },
+  zSpread: 0.28,
+  // Arm left throwing on the move outside free scrambling, and when hit.
+  moveArm: 0.96,
+  hitArm: 0.9,
+  // Arm lost throwing on the run under free scrambling: all of the first
+  // `runArm` of it and `runArmPast` of the rest. Defenders close on a slower
+  // deep ball sooner than they used to.
+  runArm: 0.05,
+  runArmPast: 0.4,
+};
+
+// The same for where the ball comes down (throwError).
+export const AIM = {
+  base: 0.42,
+  perYard: 0.013, // for each yard past 10
+  type: { bullet: 0, touch: 0.06, lob: 0.15 },
+  muddy: 0.28,
+  hurried: 0.5,
+  hit: 1.5,
+  // Scale on what a run under free scrambling adds, for a throw of 10 yards
+  // or less and for one of 25 or more.
+  run: [1.3, 0.55],
 };
 
 const RELEASE_Z = 2.2;
@@ -20,8 +75,19 @@ export const MAX_AIR = 62;
 
 // The arm a throw under free scrambling is thrown with, and the farthest he
 // leads a man with it. `run` is freeThrow's answer (free-scramble-throw.js).
-export function runArm(knobs, run, hit = false) {
+export function runArm(knobs, run, hit = false, physics = 1) {
+  if (physics === 2) {
+    const lost = 1 - (run.arm || 1);
+    const arm = 1 - Math.min(lost, FLIGHT.runArm) - Math.max(0, lost - FLIGHT.runArm) * FLIGHT.runArmPast;
+    return Math.min(arm, hit ? FLIGHT.hitArm : 1) * knobs.arm;
+  }
   return Math.min(run.arm || 1, hit ? 0.88 : 1) * knobs.arm;
+}
+
+// The arm any other throw leaves with.
+export function setArm(knobs, platform, hit, physics = 1) {
+  if (physics === 2) return (hit ? FLIGHT.hitArm : platform === "moving" ? FLIGHT.moveArm : 1) * knobs.arm;
+  return (platform === "moving" || hit ? 0.88 : 1) * knobs.arm;
 }
 
 export function runReach(knobs, run) {
@@ -40,13 +106,16 @@ export function fitTime(dist) {
   return dist < 6 ? (Math.max(0, dist) * FIT_6) / 6 : fitAt(dist);
 }
 
-// Flight time of a throw of `typeKey` over `dist` yards.
-export function flightTime(typeKey, dist, armScale = 1) {
+function share(typeKey, dist) {
   const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
   const u = clamp((dist - 5) / 5, 0, 11);
   const i = Math.min(10, Math.floor(u));
-  const k = type.time[i] + (type.time[i + 1] - type.time[i]) * (u - i);
-  return Math.max(0.18, (fitTime(dist) * k) / armScale);
+  return type.time[i] + (type.time[i + 1] - type.time[i]) * (u - i);
+}
+
+// Flight time of a throw of `typeKey` over `dist` yards.
+export function flightTime(typeKey, dist, armScale = 1) {
+  return Math.max(0.18, (fitTime(dist) * share(typeKey, dist)) / armScale);
 }
 
 // Average horizontal speed for a throw of `dist` yards.
@@ -55,23 +124,51 @@ export function throwSpeed(typeKey, dist, armScale = 1) {
   return d / flightTime(typeKey, d, armScale);
 }
 
-// How this snap's throw to one man differs from the usual: a little harder
-// or softer (`arm`, a scale on the arm) and higher or lower at the catch
-// (`dz`). The lead and the throw read the same one.
-const ARM_SPREAD = 0.09; // about 7% either way in flight time
-const Z_SPREAD = 0.2;
+// How this snap's throw to one man differs from the usual: harder or softer
+// (`pace`, in standard deviations, and `lean`, his route's) and higher or
+// lower at the catch (`dz`). The lead and the throw read the same one
+// through feelArm; `arm` is what that gives a bullet of 20 yards.
 export function throwFeel(state, id) {
   if (!id || state.physics !== 2) return NO_FEEL;
   if (!state.feel) state.feel = {};
   let f = state.feel[id];
+  const r = state.byId ? state.byId[id] : null;
+  const lean = (r && FLIGHT.route[(r.route && r.route.key) || r.routeKey]) || 0;
   if (!f) {
     const g = createRng(`${state.setup ? state.setup.seed : 1}:feel:${id}`);
-    const u = () => g.next() + g.next() - 1; // -1..1, peaked in the middle
-    f = state.feel[id] = { arm: 1 + u() * ARM_SPREAD * 1.4, dz: u() * Z_SPREAD * 1.4 };
+    f = state.feel[id] = { arm: 1, pace: clamp(g.gauss(0, 1), -FLIGHT.most, FLIGHT.most), lean, dz: (g.next() + g.next() - 1) * FLIGHT.zSpread };
+    f.arm = feelArm(f, "bullet", 20);
+  } else if (f.lean !== lean) {
+    // (His route changed after the first look.)
+    f.lean = lean;
+    f.arm = feelArm(f, "bullet", 20);
   }
   return f;
 }
 const NO_FEEL = { arm: 1, dz: 0 };
+
+// The scale on the arm that gives this throw its own pace. One draw serves
+// all three kinds, so a bullet still beats a touch throw and that a lob.
+export function feelArm(f, typeKey, dist) {
+  if (f.pace === undefined) return f.arm;
+  const F = FLIGHT;
+  const w = 1 - (1 - F.deep) * clamp((dist - F.wide) / (F.narrow - F.wide), 0, 1);
+  const side = f.pace < 0 ? 0 : 1;
+  const dev = f.pace * (side ? F.slow : F.quick) * w;
+  const kb = share("bullet", dist);
+  const b = kb + F.shift + f.lean * w + dev;
+  if (typeKey !== "touch" && typeKey !== "lob") return kb / b;
+  const kt = share("touch", dist);
+  const t = Math.max(b + F.gap, kt + f.lean * w * 0.5 + dev * F.touch[side]);
+  if (typeKey === "touch") return kt / t;
+  const kl = share("lob", dist);
+  return kl / Math.max(t + F.lobGap, kl + dev * F.lob[side]);
+}
+
+// The height this throw arrives at.
+export function feelZ(f, typeKey) {
+  return clamp((THROW_TYPES[typeKey] || THROW_TYPES.bullet).catchZ + f.dz, 1.3, 2.0);
+}
 
 // Solve the arc for a throw from `from` to `to` at a throw type, returning
 // flight time, initial vertical speed and apex height.
@@ -98,21 +195,22 @@ export function throwError(ctx) {
     if (v > 0.01) parts.push({ label, v });
     return v;
   };
-  let sd = 0.42 * ctx.accuracyScale * clamp(ctx.dist / 6, 0.72, 1);
-  sd += add("distance", Math.max(0, ctx.dist - 10) * 0.013);
-  sd += add("type", THROW_TYPES[ctx.type].sd);
+  const A = ctx.physics === 2 ? AIM : null;
+  let sd = (A ? A.base : 0.42) * ctx.accuracyScale * clamp(ctx.dist / 6, 0.72, 1);
+  sd += add("distance", Math.max(0, ctx.dist - 10) * (A ? A.perYard : 0.013));
+  sd += add("type", A ? A.type[ctx.type] || 0 : THROW_TYPES[ctx.type].sd);
   // A rusher on him costs more the farther he has to put it: a deep ball
   // thrown with the rush closing misses like one, while short dump-offs under
   // pressure do not scatter like intermediate throws.
   const reach = ctx.dist < 10 ? clamp(ctx.dist / 10, 0.35, 1) : 1 + (ctx.dist - 10) / 20;
-  if (ctx.pressure === "muddy") sd += add("pressure", 0.32 * reach);
-  if (ctx.pressure === "hurried") sd += add("pressure", 0.75 * reach);
-  if (ctx.hit) sd += add("hit as he threw", 1.5);
+  if (ctx.pressure === "muddy") sd += add("pressure", (A ? A.muddy : 0.32) * reach);
+  if (ctx.pressure === "hurried") sd += add("pressure", (A ? A.hurried : 0.75) * reach);
+  if (ctx.hit) sd += add("hit as he threw", A ? A.hit : 1.5);
   // Screens and dump-offs come off the drop; a deep throw needs his feet.
   if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
   // Under free scrambling the whole cost of his feet is in ctx.run.
   if (ctx.platform === "resetting" && !ctx.run) sd += add("resetting feet", 0.22);
-  if (ctx.run) sd += add(ctx.run.label || "throwing on the run", ctx.run.sd || 0);
+  if (ctx.run) sd += add(ctx.run.label || "throwing on the run", (ctx.run.sd || 0) * (A ? A.run[0] + (A.run[1] - A.run[0]) * clamp((ctx.dist - 10) / 15, 0, 1) : 1));
   else if (ctx.moving > 1.2) {
     const across = Math.abs(angleDiff(ctx.moveAngle, ctx.throwAngle)) > Math.PI / 2 ? 1 : 0.35;
     sd += add(across === 1 ? "throwing across his body" : "throwing on the run", ctx.moving * 0.07 * across + 0.15);
@@ -129,8 +227,8 @@ export function launch(state, aim, typeKey, opts, rng) {
   const throwAngle = atan2(aim.y - from.y, aim.x - from.x);
   // Backpedaling in the drop isn't throwing on the run; drifting sideways or
   // up the pocket is.
-  const mvx = qb.vx;
-  const mvy = Math.max(0, qb.vy);
+  const mvx = qb.vx * driftShare(state);
+  const mvy = Math.max(0, qb.vy) * driftShare(state);
   const err = throwError({
     dist,
     type: typeKey,
@@ -144,6 +242,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     eyeLock: state.knobs.eyeLock,
     accuracyScale: state.knobs.accuracy,
     run: opts.run || null,
+    physics: state.physics,
   });
   if (state.weather && state.weather.kind === "rain") {
     err.sd += 0.12;
@@ -161,10 +260,11 @@ export function launch(state, aim, typeKey, opts, rng) {
   };
   hold();
   const feel = throwFeel(state, opts.targetId);
-  const armScale = (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit) : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm) * feel.arm;
+  const armScale = (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit, state.physics) : setArm(state.knobs, opts.platform, opts.hit, state.physics)) * feelArm(feel, typeKey, dist);
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
-  const catchZ = clamp((THROW_TYPES[typeKey] || THROW_TYPES.bullet).catchZ + feel.dz, 1.3, 2.0);
+  const catchZ = feelZ(feel, typeKey);
+  if (state.physics === 2) target.z = catchZ;
   let arc = solveArc(from, target, typeKey, armScale, releaseZ, catchZ);
   // Wind pushes the ball in proportion to its hang time squared; the higher
   // the arc, the more it rides. Throwaways sail too, but nobody's catching them.
@@ -250,8 +350,98 @@ export function ballStep(state, dt) {
   return s >= b.T - 1e-6 ? "arrived" : "flying";
 }
 
+// Contests and catches on the measured model (state.physics === 2).
+export const CATCH = {
+  // Batted at the line: a rusher within `batNear` of where it was thrown
+  // from, in its first `batFor` seconds. Engaged rushers now stand that near
+  // in an ordinary pocket, and with a blocker on them seldom get a hand up.
+  batNear: 2.4,
+  batFor: 0.25,
+  batWide: 0.75, // yards to either side of the ball's line
+  bat: 0.09,
+  batHeld: 0.15, // share of that for a rusher still on a block
+  // In the lane.
+  laneWide: 0.95,
+  laneUp: 0.25,
+  laneInt: 1.2,
+  laneTip: 0.38,
+  laneBlind: 0.18,
+  bulletInt: 0.85, // a bullet is only a little quicker than the rest now
+  // A receiver runs under most throws that miss him, so part of how far off
+  // the aim the ball came down is still charged: `offShare` of what is past
+  // `offFree` yards counts as yards he is off the ball.
+  offFree: 0.55,
+  offShare: 0.65,
+  offDeep: 0.4, // the same share on a long throw, which he has time to run under
+  // A defender on the ball first: nearer it than the receiver by `firstBy`,
+  // with `firstOff` of the charged miss counted against the receiver.
+  first: 1.0,
+  firstBy: 0.3,
+  firstOff: 0.6,
+  firstInt: 1,
+  // The contest.
+  contest: 1.6, // yards within which he contests it
+  floor: 0.5, // share of the catch left with him on the ball
+  deepFloor: 0.42, // and on a deep ball
+  pbu: 0.35,
+  deepPbu: 0.02,
+  pick: 0.24, // chance he takes it when he is on the ball with the receiver
+  pickAt: 1.0, // yards within which he can
+  pickFront: 1.5, // times that with him between the ball and the passer
+  underInt: 1.4,
+  deepIntCut: 0.4,
+  // A long throw is harder to finish even in the clear.
+  longFrom: 25,
+  longCost: 0.003, // for each yard past that
+  longMost: 0.07,
+  // A hard, short throw off his frame.
+  hotT: 0.6,
+  hot: 0.94,
+};
+
+// How far off the receiver a throw plays, in yards: where he is, or what
+// share of the miss his adjustment doesn't make good.
+function missOf(b, dr) {
+  if (!b.aim) return dr;
+  const off = hypot(b.target.x - b.aim.x, b.target.y - b.aim.y);
+  const k = CATCH.offShare + (CATCH.offDeep - CATCH.offShare) * clamp((b.T - 0.8) / 1.2, 0, 1);
+  return Math.max(dr, 0.3 + Math.max(0, off - CATCH.offFree) * k);
+}
+
+function laneContest(state, rng) {
+  const b = state.ball;
+  const s = state.t - b.releaseT;
+  if (s < 0.1 || b.throwaway || b.T - s < 0.12 || b.z < 0.4) return null;
+  for (const d of state.defense) {
+    if (b.touched.includes(d.id)) continue;
+    const dh = hypot(d.x - b.x, d.y - b.y);
+    if (dh > CATCH.laneWide || b.z > d.attrs.reach + (d.rush ? 0.35 : CATCH.laneUp)) continue;
+    b.touched.push(d.id);
+    if (d.rush) {
+      const near = hypot(d.x - b.from.x, d.y - b.from.y);
+      if (s >= CATCH.batFor || near >= CATCH.batNear) continue;
+      const wide = pointSegment(d, b.from, b.target).d;
+      if (wide > CATCH.batWide) continue;
+      const held = d.rush.phase === "engaged" ? CATCH.batHeld : 1;
+      if (rng.chance(CATCH.bat * held * (1.25 - (0.6 * near) / CATCH.batNear))) return { kind: "batted", by: d.id };
+      continue;
+    }
+    if (Math.abs(angleDiff(d.facing, atan2(b.from.y - d.y, b.from.x - d.x))) >= 1.3) {
+      if (rng.chance(CATCH.laneBlind)) return { kind: "tipped", by: d.id };
+      continue;
+    }
+    const baseInt = (0.32 + d.attrs.hands * 0.35) * (b.type === "bullet" ? CATCH.bulletInt : 1) * state.knobs.ballHawk * (1 - dh) * CATCH.laneInt;
+    const pInt = baseInt * catchVisibility(b, d);
+    const r = rng.next();
+    if (r < pInt) return { kind: "int", by: d.id };
+    if (r < baseInt + CATCH.laneTip) return { kind: "tipped", by: d.id };
+  }
+  return null;
+}
+
 // Could a defender get a hand on the ball as it passes him in flight?
 export function inFlightContest(state, rng) {
+  if (state.physics === 2) return laneContest(state, rng);
   const b = state.ball;
   const s = state.t - b.releaseT;
   if (s < 0.1 || b.throwaway) return null;
@@ -360,6 +550,7 @@ export function resolveCatch(state, rng) {
     if (rec && dr < 1.2 && nearLine && rng.chance(0.55)) return { kind: "complete", ...info, toeTap: true };
     return { kind: "incomplete", why: "out of bounds", ...info };
   }
+  if (state.physics === 2) return measuredCatch(state, rng, info);
   // A ball that comes down deep is far more often broken up than caught by
   // the man who got there: he's running with the receiver, not set under it.
   const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
@@ -417,4 +608,58 @@ export function resolveCatch(state, rng) {
   // Uncontested, it's a drop only if the ball was on him; a ball that came
   // down a yard off him is the throw's.
   return { kind: "incomplete", why: near && de < 1.6 ? "contested" : dr < 0.65 ? "dropped" : "off target", ...info };
+}
+
+// resolveCatch on the measured model. Receivers meet nearly every ball, so
+// the miss is read partly off the aim, and a defender on the ball beside the
+// receiver can still take it.
+function measuredCatch(state, rng, info) {
+  const C = CATCH;
+  const b = state.ball;
+  const { rec, dr, def, dd, P } = info;
+  const hawk = state.knobs.ballHawk;
+  const miss = rec ? missOf(b, dr) : Infinity;
+  const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
+  const intShare = (1 - C.deepIntCut * deep) * (1 + (C.underInt - 1) * (1 - deep));
+  const faces = (d) => Math.abs(angleDiff(d.facing, atan2(b.from.y - d.y, b.from.x - d.x))) < 1.4;
+  if (def && dd < C.first && (dd + C.firstBy < Math.max(dr, miss * C.firstOff) || dr > 1.7)) {
+    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare * C.firstInt;
+    const pInt = baseInt * catchVisibility(b, def);
+    const r = rng.next();
+    if (r < pInt) return { kind: "int", ...info };
+    if (r < baseInt + 0.55 + DEEP_PBU_ADD * deep) return { kind: "pbu", ...info };
+  }
+  if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
+  if (!rec || dr > 1.75) return { kind: "incomplete", why: b.target.y > (rec ? rec.y : 0) ? "overthrown" : "uncatchable", ...info };
+  let p = rec.attrs.hands + 0.12;
+  const len = hypot(P.x - b.from.x, P.y - b.from.y);
+  p -= Math.min(C.longMost, Math.max(0, len - C.longFrom) * C.longCost);
+  p *= miss < 0.65 ? 1 : clamp(1 - (miss - 0.65) * 0.55, 0.2, 1);
+  let near = null;
+  let de = Infinity;
+  const reach = CATCH_REACH_T * arrivalShare(P.y - state.los);
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const e = closingDistance(d, P, reach, rec);
+    if (e < de) {
+      de = e;
+      near = d;
+    }
+  }
+  const contested = !!near && de < C.contest;
+  if (contested) {
+    const floor = C.floor + (C.deepFloor - C.floor) * deep;
+    p *= floor + (1 - floor) * clamp(de / C.contest, 0, 1);
+    if (def && dd < C.pickAt) {
+      // Between the ball and the passer, he sees it first.
+      const front = len > 1e-6 && ((def.x - P.x) * (b.from.x - P.x) + (def.y - P.y) * (b.from.y - P.y)) / len > 0;
+      const baseInt = C.pick * hawk * (1 - dd / C.pickAt) * intShare * (front ? C.pickFront : 1) * (faces(def) ? 1 : 0.55);
+      if (rng.chance(baseInt)) return { kind: catchVisibility(b, def) >= 1 ? "int" : "pbu", ...info };
+    }
+    if (rng.chance((C.pbu + C.deepPbu * deep) * (C.contest - de))) return { kind: "pbu", ...info };
+  }
+  if (b.type === "bullet" && b.T < C.hotT && miss > 0.5) p *= C.hot;
+  p = clamp(p, 0.05, 0.97);
+  if (rng.chance(p)) return { kind: "complete", ...info };
+  return { kind: "incomplete", why: contested ? "contested" : miss < 0.65 ? "dropped" : "off target", ...info };
 }
