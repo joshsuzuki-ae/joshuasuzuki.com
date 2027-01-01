@@ -17,6 +17,14 @@ const slip = (p, q) => hypot2((p.vx || 0) - (q.vx || 0), (p.vy || 0) - (q.vy || 
 const soon = (p, q, h) => hypot2(q.x - p.x + ((q.vx || 0) - (p.vx || 0)) * h, q.y - p.y + ((q.vy || 0) - (p.vy || 0)) * h);
 // Whether one is going through the other or round behind him.
 const crosses = (p, q) => q.y + ((q.vy || 0) - (p.vy || 0)) * 0.3 < p.y - 0.8 || (slip(p, q) > 2.5 && soon(p, q, 0.2) < 0.45);
+// Whether one is walking through the other, or has come round level
+// with him, once the ball is out. Held on, the two would have to swing
+// far off their spots.
+function beaten(p, q) {
+  const back = q.y - p.y, g = gap(p, q), closing = (p.vy || 0) - (q.vy || 0);
+  if (back < 0.1 || g < 0.5) return true;
+  return closing > 0.4 && (back - closing * 0.35 < 0 || soon(p, q, 0.3) < 0.4);
+}
 // Whether the rush holds this pair itself.
 const rushed = (a, b) => !!(a.block && a.block.rusherId === b.id) || !!(b.rush && b.rush.blockerId === a.id);
 
@@ -90,7 +98,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       const { a, b } = locked[i];
       if (a.screenBlock) continue;
       const key = a.id + "|" + b.id;
-      if (M.ids.has(key) || old || bearing(b, 1.3) || slip(a, b) > 7 || soon(a, b, 0.2) > 2.3 || b.y < a.y - 1) { M.ids.add(key); (gone ||= []).push(a.id); locked.splice(i, 1); }
+      if (M.ids.has(key) || old || bearing(b, 1.3) || slip(a, b) > 7 || soon(a, b, 0.2) > 2.3 || beaten(a, b)) { M.ids.add(key); (gone ||= []).push(a.id); locked.splice(i, 1); }
     }
   }
   for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
@@ -109,8 +117,8 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       if (r.kind !== "run") return age < 0 ? g < 1.5 || (g < 1.9 && t - r.t0 < 0.15) : g < 2.5;
       const back = b.y - a.y;
       // A block that has come apart once is seldom taken up again.
-      if (age < 0) return !(c && t - r.t0 > 0.6) && g < 1.5 && back > -0.1 && slip(a, b) < 3.5 && soon(a, b, 0.5) < 1.7 && b.y + ((b.vy || 0) - (a.vy || 0)) * 0.5 > a.y - 0.4;
-      return g < (age < 0.5 ? 1.95 : 1.7) && back > -0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b);
+      if (age < 0) return !(c && (t - r.t0 > 0.6 || beaten(a, b))) && g < 1.5 && back > -0.1 && slip(a, b) < 3.5 && soon(a, b, 0.5) < 1.7 && b.y + ((b.vy || 0) - (a.vy || 0)) * 0.5 > a.y - 0.4;
+      return g < (age < 0.5 ? 1.95 : 1.7) && back > -0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b) && !(c && beaten(a, b));
     };
     for (const { a, b, age } of held) {
       const r = recordOf(s, a.id, b.id, t);
@@ -155,7 +163,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
     const r = kept ? recordOf(s, a.id, null, t) : null;
     if (fine || (r && (r.on === b.id || r.kind !== "run" || (s.byId[r.on] && gap(a, s.byId[r.on]) < 2.2)))) continue;
     const wide = a.pos === "WR", young = age < 0.6, g = gap(a, b);
-    if (wide ? g < 1.6 && b.y > a.y - 0.6 : g < (young ? 1.95 : 1.7) && b.y > a.y - 0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b)) take(a, b);
+    if (wide ? g < 1.6 && b.y > a.y - 0.6 : g < (young ? 1.95 : 1.7) && b.y > a.y - 0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b) && !beaten(a, b)) take(a, b);
   }
   if (down || fine) return out;
   // No new block is begun long after the exchange.
@@ -172,7 +180,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       const g = gap(a, b);
       if (g > (wide ? 1.3 : 1.5) || skip(b.id)) continue;
       // Not while one runs past the other.
-      if (slip(a, b) > 3.5 || soon(a, b, 0.45) > (wide ? 1.6 : 1.8) || crosses(a, b)) continue;
+      if (slip(a, b) > 3.5 || soon(a, b, 0.45) > (wide ? 1.6 : 1.8) || crosses(a, b) || (!wide && beaten(a, b))) continue;
       if (ok(a, b) && !bearing(b, wide ? 4 : 2.2)) {
         // His own man first.
         const own = a.block && a.block.rusherId === b.id ? 0.4 : 0;

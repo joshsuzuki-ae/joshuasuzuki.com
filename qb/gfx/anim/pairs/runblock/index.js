@@ -138,6 +138,9 @@ export function runBlock(spec) {
       const want = clamp(off * (1 - T.square * 0.5), -most, most);
       raw = Math.PI / 2 + off + clamp(want - off, -give, give);
     }
+    // Where the blocking is only guessed, a man drifting past is not
+    // swung round after.
+    if (line && s0 && !sure && !spec.tech) raw = Math.PI / 2 + clamp(wrap(raw - Math.PI / 2), -1.1, 1.1);
     // In space the simulation may run one man through the other. The
     // blocker then keeps driving the way he met him.
     if (!line && was !== null && home !== null) {
@@ -216,7 +219,7 @@ export function runBlock(spec) {
     inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
     // The man beside him on a double team, who fits in close.
-    mate: (p) => (pal && !out && line && p.id === pal.id ? 1 : 0),
+    mate: (p) => (pal && !out && line && pal !== mate && p.id === pal.id ? 1 : 0),
     holds(more, E) {
       if ((spec.urgent && spec.urgent()) || pressed()) return false;
       const U = spanOf(E[0]), V = spanOf(E[1]);
@@ -253,7 +256,7 @@ export function runBlock(spec) {
         const q = partnerOf(s, r, now);
         h = (q && s.byId[q.by]) || null;
       }
-      if (!h && guess && now > 0.3 && now < meshTime(s) + 1) {
+      if (!h && guess && now > 0.3 && now < meshTime(s) + 0.6) {
         if (mate && !(spare(s, mate, now) && beside(mate, sim.a, sim.b, 0.3))) mate = null;
         if (!mate && (first || Math.round(t * 60) % 6 === 0) && now < meshTime(s) + 0.5) mate = doublerOf(s, sim.a, sim.b, now);
         h = mate;
@@ -386,7 +389,7 @@ export function runBlock(spec) {
     }
     for (const n of around) {
       // The man beside him on a double team belongs there.
-      if (pal && !out && n === palAt) continue;
+      if (pal && !out && n === palAt && pal !== mate) continue;
       const d = hypot2(n.x - C.x.x, n.y - C.y.x), room = 1.5 + (n.r || 0.4);
       if (!out && d < room) squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
       const S = n.span || spotSpan(n.x, n.y, (n.r || 0.4) * 0.75);
@@ -458,7 +461,7 @@ export function runBlock(spec) {
         to(round, need, need > round.x ? 20 : 7);
       }
       // The defender keeps nearer his own path, which leads to the ball.
-      g = madd(g, L, way * (m.k ? 0.4 : -0.6) * Math.min(round.x, 1.1 * size));
+      g = madd(g, L, way * (m.k ? 0.4 : -0.6) * Math.min(round.x, (sure || !s0 ? 1.1 : 0.7) * size));
       // Thrown on past him.
       if (!m.k && how === "shed") g = madd(g, F, 0.15 * pulse(ot / 0.7));
     }
@@ -504,9 +507,11 @@ export function runBlock(spec) {
     let sh0 = 0, fo0 = 0;
     if (pal && line && !out) {
       const [A, Bm] = inp, mx = (A.x + (pal.x / scale)) / 2 - C.x.x, my = (A.y + (pal.y / scale)) / 2 - C.y.x;
-      sh0 = clamp((mx * L0[0] + my * L0[1]) * 0.9 + ((Bm.x - C.x.x) * L0[0] + (Bm.y - C.y.x) * L0[1]) * 0.1, -0.45, 0.45);
+      // A guessed partner stays near his own spot, and so does he.
+      const most = pal === mate ? 0.12 : 0.45;
+      sh0 = clamp((mx * L0[0] + my * L0[1]) * 0.9 + ((Bm.x - C.x.x) * L0[0] + (Bm.y - C.y.x) * L0[1]) * 0.1, -most, most);
       // And up on the ground the simulation gives the three of them.
-      fo0 = 0.15 * size;
+      fo0 = (pal === mate ? 0.05 : 0.15) * size;
     }
     if (first) { Q.share.x = sh0; Q.fore.x = fo0; }
     const c = madd(madd([C.x.x + Q.cx.x, C.y.x + Q.cy.x, 0], F0, surge + to(Q.fore, fo0, 6)), L0, sway + to(Q.share, sh0, 6));

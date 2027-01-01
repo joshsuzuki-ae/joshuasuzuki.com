@@ -29,8 +29,11 @@ export function calledRun(s) {
 }
 // Whether the ball has been handed off by now.
 export const handedOff = (s) => !!s && !!s.run && s.phase === "yac" && !s.throwInfo;
+// The moment at the exchange when the simulation has stopped and the run
+// has yet to be played out. The play reads as over then, for an instant.
+export const exchanging = (s) => !!s && s.phase === "dead" && !!s.run && !s.throwInfo && (!!s.runAwaitingFilm || Math.abs((s.t || 0) - meshTime(s)) < 0.06);
 // Whether the line is run blocking now.
-export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : handedOff(s));
+export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : handedOff(s) || exchanging(s));
 
 // The run being blocked: { type, scheme, side }. `side` is +1 toward +x.
 // The call comes first, since a tape holds `s.run` before the handoff.
