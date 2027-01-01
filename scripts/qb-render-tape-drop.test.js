@@ -167,6 +167,21 @@ test("the stop lands when the clock says he is set", () => {
   assert.equal(plan({ ...GUN5, setAt: NaN }).R.setAt, 0);
 });
 
+test("taken up in mid stride, either foot may lead in any style", () => {
+  for (const style of ["shuffle", "crossover", "backpedal", undefined]) for (const [D, T] of [[0.8, 0.7], [1.3, 0.9], [1.8, 1.2], [2.6, 1.3], [3.6, 1.0], [4.5, 1.5]]) for (const lead of [0, 1]) {
+    const s = drop({ D: D + 1, t0: 0.6, t1: 1 + T, style, steps: 5 });
+    s.drop.fake = 0.9;
+    const R = M.read.readDrop(s, 1), P = R.path, what = `${style} ${D} over ${T}, lead ${lead}`;
+    const at = [0, 1].map((f) => [P.x0 + (f ? 0.15 : -0.15), P.y0 + (f === lead ? 0.25 : -0.2)]);
+    const G = M.plan.planDrop(R, 1, 1, { lead, at, wait: 0.25, rem: 0 });
+    assert.equal(G.steps[0].f, lead, what);
+    assert.equal(G.steps[G.n - 1].f, 1, what);
+    for (const st of G.steps) assert.ok([...st.to, st.t0, st.t1, st.h].every(Number.isFinite), what);
+    if (style === "shuffle" && !lead && G.n > 2 && D / T < 1.6) assert.ok(G.steps[0].a < 0.2, `${what}: gathers short of the back foot`);
+    for (let t = 1; t < G.done + 1; t += 0.1) assert.ok(Object.values(M.plan.bodyAt(G, t, {})).every(Number.isFinite), what);
+  }
+});
+
 test("scrambles are shaped on the newer physics, by the acceleration seen", () => {
   const { softness, readEscape } = M.escape;
   assert.equal(softness({ physics: 1 }, 6), 0);
@@ -351,4 +366,30 @@ test("a climb is taken in quick steps", () => {
   const z = F[F.length - 1];
   assert.ok(z.feet[0][1] > z.root[1] && z.feet[1][1] < z.root[1], "set again at the end of it");
   assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
+});
+
+test("after a fake the drop waits for whoever plays it, then goes on from his feet", () => {
+  const P = snap({ formation: "ucDoubles", concept: "paShot" }), s = P.s, draw = drawer(P), F = [];
+  assert.ok(s.drop.fake > 0);
+  let C = null, pull = 0, left = null;
+  for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 0.3; i++) {
+    P.tick();
+    // As the exchange layer does: hold C.met out to the pull, then say it is done.
+    if (C && Number.isFinite(C.met)) {
+      if (!pull) pull = Math.min(Math.max(C.met, s.drop.fake) + 0.4, s.clock.dropEnd - 0.8);
+      if (s.t > pull) C.fakeDone = true;
+      else { C.met = Math.max(C.met, pull); C.fakeDone = false; }
+    }
+    const before = C && C.feet.map((ft) => [ft.x, ft.y]);
+    const f = draw({ state: s, cut: i === 0 });
+    C = f.C; F.push(f);
+    if (f.on && !left) left = { f, before };
+  }
+  assert.ok(pull > 0 && left, "the drop takes over");
+  assert.ok(left.f.t > pull && left.f.t < pull + 0.06, `joined at ${left.f.t} for a pull at ${pull}`);
+  for (const i of [0, 1]) assert.ok(flat(left.f.feet[i], left.before[i]) < 0.3, "from where his feet were");
+  const open = Math.PI / 2 - left.f.D.chest;
+  assert.ok(open > 0.8 && open < 1.7, `C.drop.chest is a heading: ${open} off downfield`);
+  assert.ok(plants(F.filter((f) => f.on)).length >= 2);
+  assert.ok(pop(F.slice(5)) < 0.25, `pop ${pop(F.slice(5))}`);
 });

@@ -129,6 +129,9 @@ function lay(Q, K, F, E, gv, keep) {
 
   for (let i = 0; i < s; i++) {
     const k = kinds[i], R = REACH[k];
+    // Taken up in mid stride, the first plant may be a gather to where
+    // the back foot stands.
+    const prev = i ? a[i - 1] : Q.at[1];
     const mid = H(t[i] + gd[i] / 2);
     let p;
     if (k === "r") {
@@ -138,14 +141,14 @@ function lay(Q, K, F, E, gv, keep) {
       if (cyc > 1.05) p = Math.max(p, b[i] + lerp(0.5, 0.62, smooth(1.05, 1.3, cyc)));
       else p = Math.min(p, Math.max(from + WIDE, b[i] + 0.3));
     }
-    else if (k === "g") p = Math.max(b[i] - 0.12, Math.min(a[i - 1] - gap, H(t[i] + gd[i] * 0.8) - R.behind + 0.08));
+    else if (k === "g") p = Math.max(b[i] - 0.12, Math.min(prev - gap, H(t[i] + gd[i] * 0.8) - R.behind + 0.08));
     else if (k === "p") p = mid + 0.14;
     else if (k === "q") p = mid - 0.14;
     else p = mid + (k === "c" ? 0.05 : -0.07);
     p += Q.jit[i];
     const lastL = !tail && i === s - 1;
     // The front foot is left out in front of him at the stop.
-    if (lastL) p = k === "g" ? Math.max(Q.endL - LONGEST + 0.04, Math.min(Q.endL - LONG, a[i - 1] - Math.max(gap, 0.18))) : clamp(p, Q.endL - LONG - 0.04, Q.endL - LONG + 0.04);
+    if (lastL) p = k === "g" ? Math.max(Q.endL - LONGEST + 0.04, Math.min(Q.endL - LONG, prev - Math.max(gap, 0.18))) : clamp(p, Q.endL - LONG - 0.04, Q.endL - LONG + 0.04);
     else {
       p = Math.max(p, need[i]);
       // The reach before the last gather goes far enough to leave a gap.
@@ -157,6 +160,8 @@ function lay(Q, K, F, E, gv, keep) {
     if (i > 0) {
       const [d0, d1] = spanOf(kinds[i - 1], k);
       top = Math.min(top, a[i - 1] + d1); bot = Math.max(bot, a[i - 1] + (lastL && d0 > 0 ? 0.05 : d0));
+    } else if (k === "g") {
+      top = Math.min(top, prev - GAP); bot = Math.max(bot, prev + SPAN.rg[0]);
     }
     if (lastL) { top = Math.min(top, Q.endL + 0.02); bot = Math.min(bot, top); }
     if (bot > top) {
@@ -204,7 +209,7 @@ function lay(Q, K, F, E, gv, keep) {
 }
 
 function kind(Q, n, tail, style) {
-  const lead = Q.lead ? 1 : 0, s = n - 1 + lead, m = s + 1 + tail;
+  const s = n - 1, m = s + 1 + tail;
   const feet = [], kinds = [], wts = [];
   const both = Q.R.under || Q.joined || n < 5 || chance(Q.R.seed, 8) < 0.4 || Q.peak > 3.3;
   for (let i = 0; i < m; i++) feet.push((s - i) % 2 ? 0 : 1);
@@ -248,8 +253,15 @@ function fit(Q, style) {
 
   const counts = new Set();
   const near = clamp(2 * Math.round((nat - 1) / 2) + 1, 1, 11);
-  for (const c of [near - 2, near, near + 2, odd, odd - 2, odd + 2]) if (c >= 1 && c <= 13 && (c > 1 || D < 2.2)) counts.add(c);
-  if (!counts.size) counts.add(1);
+  if (Q.joined) {
+    // The back foot stops him, so which foot leads sets odd or even.
+    const mid = clamp(2 * Math.round((nat - (Q.lead ? 2 : 1)) / 2) + (Q.lead ? 2 : 1), Q.lead ? 2 : 1, 12);
+    for (const c of [mid - 2, mid, mid + 2]) if (c >= 1 && c <= 13 && (c > 1 || D < 2.2)) counts.add(c);
+    if (!counts.size) counts.add(Q.lead ? 2 : 3);
+  } else {
+    for (const c of [near - 2, near, near + 2, odd, odd - 2, odd + 2]) if (c >= 1 && c <= 13 && (c > 1 || D < 2.2)) counts.add(c);
+    if (!counts.size) counts.add(1);
+  }
 
   let best = null;
   const tryIt = (K, F, E, gv, base) => {
@@ -305,7 +317,7 @@ function fit(Q, style) {
     }
   }
   if (!best) {
-    const n = clamp(near, 3, 13), K = kind(Q, n, 0, style), L = Math.max(L0, F0 + 0.2 * (n - 1));
+    const n = clamp(near, 3, 13) - (Q.lead ? 1 : 0), K = kind(Q, n, 0, style), L = Math.max(L0, F0 + 0.2 * (n - 1));
     best = { K, F: F0, E: L, gv: 0.1, total: 99, base: 0 };
   }
   const out = lay(Q, best.K, best.F, best.E, best.gv, true);

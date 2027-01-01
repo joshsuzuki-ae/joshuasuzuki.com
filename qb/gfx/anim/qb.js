@@ -18,7 +18,7 @@ import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cas
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
-import { stepDrop, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
+import { stepDrop, fakeHeld, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
 
 const DOWNFIELD = Math.PI / 2;
 const IN = 0.28, OUT = 0.3, OUT_DOWN = 0.2;
@@ -170,7 +170,9 @@ export function applyQb(C, m, F, dt) {
     const ph = F.play.phase, gone = (C.mode === "after") !== (sinceThrow(F.play, F.ctx) >= 0) || (C.mode === "stance") !== (ph === "presnap");
     if (I.down || gone || !C.built) return leave(C, m);
   }
+  fakeHeld(C, m);
   for (let i = 0; i < n; i++) think(C, m, F, dt / n, (n - 1 - i) * (dt / n));
+  C.metWas = C.met;
   build(C, m, F, dt);
   if (C.took) carryOn(C, m, dt);
   Object.assign(C.wasF, m.frame);

@@ -4,7 +4,7 @@
 // move, it hands both back to the usual stepper.
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
 import { replayed, tackleAt } from "../../sim-read.js";
-import { readDrop, plannable, fakeOf, pathAt, hitchesOf, hitchEnd, moveBefore, movedBy, chance, vary } from "./read.js";
+import { readDrop, plannable, fakeOf, pathAt, speedAt, hitchesOf, hitchEnd, moveBefore, movedBy, chance, vary } from "./read.js";
 import { planDrop, bodyAt, swingAt, setSpot, BASE } from "./plan.js";
 
 const DOWNFIELD = Math.PI / 2, hyp = Math.hypot;
@@ -23,6 +23,21 @@ function planFor(s, k, size, tape) {
   if (!r) { plans.unshift((r = { of: key })); if (plans.length > 4) plans.pop(); }
   Object.assign(r, { k, drop: s.drop, start: s.qbStart, clock: s.clock, path: s.dropPath, tape, G });
   return G;
+}
+
+// Once a frame, before C.met and C.fakeDone are worked out again. Whoever
+// plays the fake over him (layers/handoff.js) holds C.met out to when the
+// ball is pulled and sets C.fakeDone then.
+export function fakeHeld(C, m) {
+  const X = m.exch, over = !!X && X.on && X.w > 0.5;
+  const held = !C.fresh && Number.isFinite(C.met) && Number.isFinite(C.metWas) && C.met > C.metWas + 1e-6;
+  C.held = C.fresh || C.fakeDone ? 0 : held ? C.met : over ? Infinity : 0;
+}
+
+// Whether the fake is over and the drop may take him up.
+function fakeOver(C, G, t) {
+  if (C.held > 0) return t > Math.min(C.held + 0.1, Math.max(G.R.from, C.met || 0) + 1);
+  return C.fakeDone || t > Math.max(G.R.from, C.met || 0) + 0.2;
 }
 
 // Takes up the rest of a drop from wherever the fake left his feet.
@@ -44,12 +59,16 @@ function joinAt(D, C, s, t, dt) {
   const wait = clamp(Math.max(rem + 0.1, up ? (1 - up.u) * (up.dur || 0.25) : 0.24), 0.2, 0.3);
   const Rd = readDrop(s, t, G0.tape);
   if (!Rd || Rd.end - t < 0.6) return false;
-  D.G = planDrop(Rd, G0.k, G0.size, { lead, at, wait, rem });
+  const G = planDrop(Rd, G0.k, G0.size, { lead, at, wait, rem });
+  if (!sound(G)) return false;
+  D.G = G;
   D.join = { lead, rem };
   // A foot in the air goes on moving in this very step.
   D.G.steps[0].t0 = Math.min(D.G.steps[0].t0, up ? t - dt : t);
   return true;
 }
+
+const sound = (G) => Number.isFinite(G.sit) && G.steps.every((st) => Number.isFinite(st.to[0] + st.to[1] + st.to[2] + st.t0 + st.t1 + st.h));
 
 function create(G) {
   return {
@@ -103,7 +122,7 @@ export function stepDrop(C, m, F, dt, init, line) {
 
   if (D.stage === "wait") {
     if (gone) leave(D, C, "gone", first);
-    else if (t >= G.R.from && (!G.R.from || first || C.fakeDone || t > Math.max(G.R.from, C.met || 0) + 0.2)) {
+    else if (t >= G.R.from && (!G.R.from || first || fakeOver(C, G, t))) {
       if (t >= G.done - 0.05 || (t > G.last && moveBefore(s, t))) {
         if (first && G.adjust && t < G.adjust.t1 && !moveBefore(s, t) && err < most) {
           // Cut into the stop: the feet as the drop left them.
@@ -144,7 +163,9 @@ export function stepDrop(C, m, F, dt, init, line) {
     } else if (D.stage === "pocket") {
       const H = D.move, busy = H && t < H.t1 + 0.3;
       const lim = (busy ? (H.est ? 5 : Math.max(3.6, (hyp(H.dx, H.dy) / (H.t1 - H.t0)) * 2.2)) : 2.6) * Math.max(1, u * 0.85);
-      if (speed > lim) leave(D, C, "fast");
+      // Out of a fake he may still be braking hard along his own path.
+      const drift = G.R.from && !D.back && t < D.since + 0.4 ? Math.max(0, speedAt(G.P, t - 0.08)) : 0;
+      if (speed > lim + drift) leave(D, C, "fast");
     }
   } else if (D.stage === "off" && D.why !== "gone" && !gone && !th && t > G.last + 0.3 && mode === "pocket") {
     // Come to rest again in the pocket, he sets his feet as before.
