@@ -426,13 +426,19 @@ export const CATCH = {
   laneTip: 0.38,
   laneBlind: 0.18,
   bulletInt: 0.85, // a bullet is only a little quicker than the rest now
-  // A receiver runs under most throws that miss him, so part of how far off
-  // the aim the ball came down is still charged: `offShare` of what is past
-  // `offFree` yards counts as yards he is off the ball.
+  // A receiver could run under most throws that miss him, so part of how
+  // far off the aim the ball comes down is charged: `offShare` of what is
+  // past `offFree` yards counts as yards he is off the ball.
   offFree: 0.55,
   offShare: 0.65,
   offDeep: 0.4, // the same share on a long throw, which he has time to run under
   guessOff: 0.4, // more of it when he had a break to make first (aheadOfBreak), and less let go free
+  // Whether that miss beats him is settled as it leaves (meetSpot). When it
+  // does he comes up `short` to `shortMost` yards off the ball, at least
+  // `shortWide` of that to one side of its line, so it goes by him.
+  short: 0.95,
+  shortMost: 1.3,
+  shortWide: 0.75,
   // A defender on the ball first: nearer it than the receiver by `firstBy`,
   // with `firstOff` of the charged miss counted against the receiver.
   first: 1.0,
@@ -457,6 +463,17 @@ export const CATCH = {
   helpFull: 1.2,
   floor: 0.5, // share of the catch left with him on the ball
   deepFloor: 0.42, // and on a deep ball
+  // A short throw into a tight window costs more than the contest alone
+  // takes: `tight` of the catch with a defender `tightFull` to `tightTo`
+  // yards off, coming in from `tightFrom` and gone by `tightOut`. All of it
+  // to `tightAir` yards downfield, none `tightFade` yards past that.
+  tight: 0.1,
+  tightFrom: 0.8,
+  tightFull: 1.5,
+  tightTo: 1.9,
+  tightOut: 2.8,
+  tightAir: 9,
+  tightFade: 4,
   pbu: 0.35,
   deepPbu: 0.02,
   pick: 0.24, // chance he takes it when he is on the ball with the receiver
@@ -480,6 +497,15 @@ export const wideShare = (air) => clamp((air - CATCH.wideFrom) / CATCH.wideOver,
 // Yards a second defender `second` yards off takes off the first one's distance.
 export const helpOf = (second, air) => CATCH.help * wideShare(air) * clamp((CATCH.helpAt - second) / (CATCH.helpAt - CATCH.helpFull), 0, 1);
 
+// Share of the catch a defender `de` yards off takes from a short throw
+// caught `air` yards downfield, on top of the contest.
+export function tightCost(de, air) {
+  const C = CATCH;
+  if (!(de > C.tightFrom && de < C.tightOut)) return 0;
+  const near = clamp(Math.min((de - C.tightFrom) / (C.tightFull - C.tightFrom), (C.tightOut - de) / (C.tightOut - C.tightTo)), 0, 1);
+  return C.tight * near * clamp(1 - (air - C.tightAir) / C.tightFade, 0, 1);
+}
+
 // How far off the receiver a throw plays, in yards: where he is, or what
 // share of the miss his adjustment doesn't make good.
 function missOf(b, dr) {
@@ -488,6 +514,58 @@ function missOf(b, dr) {
   const g = b.guess || 0;
   const k = CATCH.offShare + (CATCH.offDeep - CATCH.offShare) * clamp((b.T - 0.8) / 1.2, 0, 1) + CATCH.guessOff * g;
   return Math.max(dr, 0.3 + Math.max(0, off - CATCH.offFree * (1 - g)) * k);
+}
+
+// Share of the catch left with the ball `miss` yards off him.
+const keptOff = (miss) => (miss < 0.65 ? 1 : clamp(1 - (miss - 0.65) * 0.55, 0.2, 1));
+
+// Where the receiver a throw is for goes to meet it. On a throw charged
+// with a miss, whether he makes it good is settled once, with dice of its
+// own, at the odds the miss costs: if he does he runs under it, and if not
+// he comes up short of it toward where it was aimed. Kept on the ball as
+// `short` ({ miss, beaten, x, y, gap }).
+export function meetSpot(state, r) {
+  const b = state.ball;
+  if (state.physics !== 2 || !b.aim) return b.target;
+  if (b.short === undefined) b.short = settleMiss(state, b, r);
+  return b.short && b.short.beaten ? b.short : b.target;
+}
+
+function settleMiss(state, b, r) {
+  const C = CATCH;
+  const tx = b.target.x;
+  const ty = b.target.y;
+  const miss = missOf(b, 0);
+  if (miss < 0.65 || tx < 0.15 || tx > FIELD_WIDTH - 0.15 || ty > END_LINE_OPP) return null;
+  const S = { miss, beaten: false, x: tx, y: ty, gap: 0 };
+  const set = state.setup || {};
+  const which = set.throwSeed !== undefined ? set.throwSeed : `${b.targetId}:${Math.round(b.releaseT * 60)}`;
+  const g = createRng(`${set.seed ?? 1}:miss:${which}`);
+  if (g.next() < keptOff(miss)) return S;
+  const len = hypot(tx - b.from.x, ty - b.from.y) || 1;
+  const ux = (tx - b.from.x) / len;
+  const uy = (ty - b.from.y) / len;
+  const ex = b.aim.x - tx;
+  const ey = b.aim.y - ty;
+  const off = hypot(ex, ey) || 1;
+  let along = (ex * ux + ey * uy) / off;
+  let wide = (ey * ux - ex * uy) / off;
+  if (Math.abs(wide) < C.shortWide) {
+    // Mostly long or short: to the side it missed on, or the side he comes from.
+    const from = (r.y - ty) * ux - (r.x - tx) * uy;
+    const side = Math.abs(wide) > 0.2 ? wide : Math.abs(from) > 0.5 ? from : g.next() - 0.5;
+    wide = side < 0 ? -C.shortWide : C.shortWide;
+    along = (along < 0 ? -1 : 1) * Math.sqrt(1 - C.shortWide * C.shortWide);
+  }
+  const gap = clamp(miss, C.short, C.shortMost);
+  const at = (w) => ({ x: clamp(tx + (ux * along - uy * w) * gap, 0.4, FIELD_WIDTH - 0.4), y: Math.min(ty + (uy * along + ux * w) * gap, END_LINE_OPP - 0.4) });
+  let P = at(wide);
+  if (hypot(P.x - tx, P.y - ty) < gap * 0.8) P = at(-wide);
+  S.beaten = true;
+  S.x = P.x;
+  S.y = P.y;
+  S.gap = hypot(P.x - tx, P.y - ty);
+  return S;
 }
 
 function laneContest(state, rng) {
@@ -692,15 +770,19 @@ export function resolveCatch(state, rng) {
   return { kind: "incomplete", why: near && de < 1.6 ? "contested" : dr < 0.65 ? "dropped" : "off target", ...info };
 }
 
-// resolveCatch on the measured model. Receivers meet nearly every ball, so
-// the miss is read partly off the aim, and a defender on the ball beside the
-// receiver can still take it.
+// resolveCatch on the measured model. The miss is read partly off the aim
+// (meetSpot), and a defender on the ball beside the receiver can still take it.
 function measuredCatch(state, rng, info) {
   const C = CATCH;
   const b = state.ball;
   const { rec, dr, def, dd, P } = info;
   const hawk = state.knobs.ballHawk;
   const miss = rec ? missOf(b, dr) : Infinity;
+  const S = rec && b.short && rec.id === b.targetId ? b.short : null;
+  const beaten = !!S && S.beaten;
+  // About how far off it he would have been had he gone under it.
+  const own = beaten ? hypot(rec.x - S.x, rec.y - S.y) : dr;
+  if (beaten) info.sep = dd - own;
   const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
   const intShare = (1 - C.deepIntCut * deep) * (1 + (C.underInt - 1) * (1 - deep));
   const faces = (d) => Math.abs(angleDiff(d.facing, atan2(b.from.y - d.y, b.from.x - d.x))) < 1.4;
@@ -723,7 +805,7 @@ function measuredCatch(state, rng, info) {
   const off = C.wide * w + helpOf(second, air);
   const at = Math.max(0, dd - off);
   de = Math.max(0, de - off);
-  if (def && at < C.first && (at + C.firstBy < Math.max(dr, miss * mix(C.firstOff, C.deepFirstOff)) || dr > 1.7)) {
+  if (def && at < C.first && (at + C.firstBy < Math.max(own, miss * mix(C.firstOff, C.deepFirstOff)) || own > 1.7)) {
     const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - at), 0, 0.85) * intShare * C.firstInt;
     const pInt = baseInt * catchVisibility(b, def);
     const r = rng.next();
@@ -735,7 +817,8 @@ function measuredCatch(state, rng, info) {
   let p = rec.attrs.hands + 0.12;
   const len = hypot(P.x - b.from.x, P.y - b.from.y);
   p -= Math.min(C.longMost, Math.max(0, len - C.longFrom) * C.longCost);
-  p *= miss < 0.65 ? 1 : clamp(1 - (miss - 0.65) * 0.55, 0.2, 1);
+  // (What the miss costs was settled as it left; only what is past that is left.)
+  p *= S ? Math.min(1, keptOff(dr) / keptOff(S.miss)) : keptOff(miss);
   const span = mix(C.contest, C.deepContest);
   const pickAt = mix(C.pickAt, C.deepPickAt);
   const contested = !!near && de < span;
@@ -752,6 +835,11 @@ function measuredCatch(state, rng, info) {
   }
   if (b.type === "bullet" && b.T < C.hotT && miss > 0.5) p *= C.hot;
   p = clamp(p, 0.05, 0.97);
-  if (rng.chance(p)) return { kind: "complete", ...info };
-  return { kind: "incomplete", why: contested ? "contested" : miss < 0.65 ? "dropped" : "off target", ...info };
+  const tight = near ? tightCost(de, air) : 0;
+  if (tight > 0) {
+    // One roll, so only the catches this takes change.
+    const roll = rng.next();
+    if (!beaten && roll < p) return roll < p * (1 - tight) ? { kind: "complete", ...info } : { kind: "incomplete", why: "contested", ...info };
+  } else if (rng.chance(p) && !beaten) return { kind: "complete", ...info };
+  return { kind: "incomplete", why: contested ? "contested" : (S ? dr : miss) < 0.65 ? "dropped" : "off target", ...info };
 }
