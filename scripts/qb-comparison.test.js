@@ -74,6 +74,21 @@ test("throw depth is where the target sat between the shallowest and deepest rou
   assert.equal(observe.observeSnap(quick).depth, null);
 });
 
+test("a press held for the ride on an RPO reads as one on the man's moment", async () => {
+  const { observe } = await load();
+  const rpo = { drop: { rpo: true, mesh: 0.95, ride: 1.2 }, beats: [0.8], lastBeat: 0.8, analysis: answerKey(["o_Z", 0.8], ["o_Y", 0.8]) };
+  const at = (id, commandT) => observe.observeSnap(snapState({ ...rpo, throwInfo: throwTo(id, { t: 1.2, commandT }) }));
+  for (const id of ["o_Z", "o_Y"]) {
+    const on = at(id, 0.8);
+    for (const t of [0.1, 0.6]) {
+      const o = at(id, t);
+      assert.deepEqual([o.off, o.tempo, o.right], [0, on.tempo, on.right], `${id} pressed at ${t}`);
+    }
+  }
+  assert.equal(at("o_Z", 0.1).right, 1);
+  assert.equal(at("o_Z", 1.5).off, 0.7, "a late press is still late");
+});
+
 test("tempo is the release against the man's own moment: on time is neither quick nor slow, and a sack counts as holding it", async () => {
   const { observe } = await load();
   // The dig is the read, at 1.65 s. The grade's on-time window runs from 0.4 s before it to 0.25 s after.

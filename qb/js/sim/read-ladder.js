@@ -76,8 +76,15 @@ export function readWorth(state, rd) {
 // beat has to reach to be sound: BEAT_SHARE of the answer's.
 export const LEAD = 0.4;
 export const ANTICIPATION = 0.12;
+// On an RPO or a shovel every press up to the key's moment waits for the
+// ride and leaves as the same throw, so none of them is early.
+export function heldForRide(state, rd, t) {
+  const d = state.drop;
+  return !!d && !d.run && !!(d.ride || (d.shovel && state.rpoRun)) && t < rd.idealT && rd.idealT < d.mesh;
+}
 export function beatVerdict(state, rd, t, need, gone = null) {
   const w = state.knobs.rhythmWidth;
+  if (heldForRide(state, rd, t)) return { verdict: "on", timing: "on" };
   const d = t - rd.idealT;
   const o = rd.other || null;
   const sound = !!o && soundBeat(rd, need);

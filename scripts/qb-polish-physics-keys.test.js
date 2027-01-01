@@ -7,6 +7,7 @@ import { command, step, autoThrowType, earliestRelease, windowAround, leadPoint,
 import { analyzeSnap, freshSnap, twinOf, TWIN } from "../qb/js/sim/oracle.js";
 import { keyAnswers } from "../qb/js/sim/key-answer.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
+import { observeSnap } from "../qb/js/comparison/observe.js";
 import { readClockInfo, routeGetsOutOfBounds, CARRY_OUT } from "../qb/js/sim/clock-grade.js";
 import { keyMove, watchKey, KEY_REACH, KEY_THERE, KEY_GONE } from "../qb/js/sim/concept-keys.js";
 import { newSeries, playDuration, PLAY_PAD } from "../qb/js/sim/series.js";
@@ -378,4 +379,35 @@ test("twins: either is the right read, graded and protected alike", () => {
     assert.deepEqual(g.everyThrow.map((r) => r.grade), ["B", "B"]);
   }
   assert.equal(graded[0].why, graded[1].why);
+});
+
+test("a press held for the ride on an RPO or a shovel is on time, however early", () => {
+  const FP = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
+  for (const [concept, formation] of [["rpoSlants", "gunTrips"], ["rpoStick", "gunTrey"], ["rpo", "gunDoubles"], ["shovel", "gunTrey"]]) {
+    for (const more of [{}, FP]) {
+      const su = setupOf({ concept, kill: concept, formation, down: 1, togo: 10, runCredibility: 0.6, ...more });
+      const s0 = freshSnap(su);
+      const an = keyAt(s0, s0.beats[0]);
+      const id = an.bestId;
+      const at = (t) => {
+        const s = play(su, { id, t });
+        assert.ok(s.throwInfo, `${concept} thrown at ${t}`);
+        s.analysis = an;
+        return { s, g: gradeSnap(s) };
+      };
+      const on = at(an.reads[0].idealT);
+      assert.equal(on.g.checks.verdict, "on");
+      for (const t of [0.1, 0.2, 0.5]) {
+        const { s, g } = at(t);
+        const what = `${concept} pressed at ${t}`;
+        assert.ok(Math.abs(s.throwInfo.t - on.s.throwInfo.t) < 0.02, `${what} leaves with the on-time throw`);
+        assert.deepEqual([g.checks.verdict, g.checks.keeps, g.play], ["on", true, on.g.play], `${what}: ${g.why}`);
+        assert.ok(noPickFor(s), what);
+        assert.equal(observeSnap(s, g).right, 1, what);
+      }
+    }
+  }
+  // A dropback pressed that far ahead is still early.
+  const s = freshSnap(setup);
+  assert.equal(verdictOf(s, keyAt(s, 2), keyAt(s, 2).reads[0], 1).verdict, "early");
 });

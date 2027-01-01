@@ -75,7 +75,7 @@ jobs:
           QB_SIM_SHARDS: ${{ matrix.shard }}
 
   flow:
-    name: flow ${{ matrix.shard }} of 2
+    name: flow ${{ matrix.shard }} of 3
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -83,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,9 +132,14 @@ jobs:
           QB_SUITES: world
 
   first-snaps:
-    name: first snaps
+    # Two jobs, since one came within about two minutes of the limit.
+    name: first snaps ${{ matrix.half }} of 2
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     permissions:
       contents: read
     steps:
@@ -146,7 +151,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Check every shipped date (four shards at once)
+      - name: Check every shipped date (four of eight shards at once)
         run: |
           set -euo pipefail
           if [[ ! -f scripts/qb-sim/build-first-snaps.mjs ]]; then
@@ -155,7 +160,7 @@ jobs:
           fi
           pids=()
           for k in 0 1 2 3; do
-            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "${k}/4" &
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "$((k + 4 * ${{ matrix.half }}))/8" &
             pids+=("$!")
           done
           failed=0

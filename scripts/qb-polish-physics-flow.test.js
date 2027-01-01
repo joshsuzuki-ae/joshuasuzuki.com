@@ -15,6 +15,7 @@ import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { wireSound } from "../qb/js/app/sound-wiring.js";
 import * as M from "../qb/js/app/play-moment.js";
+import { rhythmMark, rhythmOnBeat } from "../qb/js/ui/rhythm-bar.js";
 import { BODY, bodyMoment, windup, waitsInStance } from "../qb/js/render/body-moment.js";
 import { pose, holdPoint } from "../qb/js/render/figures.js";
 import { createCamera, cameraGoal } from "../qb/js/render/camera.js";
@@ -464,4 +465,26 @@ test("moves and misses bend the 2D pose", () => {
   }
   s.breakdowns.push({ id: s.defense[1].id, t0: s.t - 0.3, t1: s.t + 0.3 });
   assert.ok(pose(s.defense[1], info(), 0).hipZ < 0.85);
+});
+
+test("the rhythm bar puts a press held for the ride on the beat, and any other press where it was made", () => {
+  const pressed = (concept, formation, t) => {
+    const s = live(500, concept, formation);
+    until(s, (q) => q.t >= t);
+    assert.ok(command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" }), `${concept} pressed at ${t}`);
+    return s;
+  };
+  for (const [concept, formation] of [["rpoSlants", "gunTrips"], ["shovel", "gunTrey"]]) {
+    const s = pressed(concept, formation, 0.2);
+    assert.ok(s.throwQueue && s.throwQueue.t0 < s.beats[0] - s.knobs.rhythmWidth);
+    assert.equal(rhythmMark(s), s.beats[0], `${concept}: waiting for the ride`);
+    until(s, (q) => !!q.throwInfo);
+    assert.ok(s.throwInfo, `${concept} thrown`);
+    assert.equal(rhythmMark(s), s.beats[0], `${concept}: thrown`);
+    assert.ok(rhythmOnBeat(s), `${concept}: on the beat`);
+  }
+  const s = pressed("dagger", "gunDoubles", 0.6);
+  until(s, (q) => !!q.throwInfo);
+  assert.equal(rhythmMark(s), s.throwInfo.commandT);
+  assert.ok(!rhythmOnBeat(s), "a dropback pressed early is off the beat");
 });

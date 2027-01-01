@@ -23,8 +23,9 @@ fi
 #                           some of the shards: CI runs each in a job of its
 #                           own, the concept keys with shard 0)
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow,
-#                           split into two shards via QB_FLOW_SHARDS, the
-#                           second also running playbook-ball) and
+#                           split into three shards via QB_FLOW_SHARDS, the
+#                           second also running playbook-ball and the third
+#                           the qb-polish tests) and
 #                           the Gameday and players suites (world); either
 #                           may be given alone
 QB_SUITES="${QB_SUITES:-}"
@@ -49,14 +50,14 @@ for shard in ${QB_SIM_SHARDS}; do
       ;;
   esac
 done
-# QB_FLOW_SHARDS: which of the flow suite's two shards a flow run takes
-# (both if unset).
-QB_FLOW_SHARDS="${QB_FLOW_SHARDS:-0 1}"
+# QB_FLOW_SHARDS: which of the flow suite's three shards a flow run takes
+# (all three if unset).
+QB_FLOW_SHARDS="${QB_FLOW_SHARDS:-0 1 2}"
 for shard in ${QB_FLOW_SHARDS}; do
   case "${shard}" in
-    0 | 1) ;;
+    0 | 1 | 2) ;;
     *)
-      echo "ERROR: QB_FLOW_SHARDS has no \"${shard}\" (0 or 1)." >&2
+      echo "ERROR: QB_FLOW_SHARDS has no \"${shard}\" (0 to 2)." >&2
       exit 2
       ;;
   esac
@@ -162,15 +163,10 @@ run_flow_shard() {
     0)
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js
       # The shipped first snaps: a spread of three dates checked here; every date
-      # is checked in CI's "first snaps" job (build-first-snaps.mjs --check).
+      # is checked in CI's "first snaps" jobs (build-first-snaps.mjs --check).
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-first-snaps.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-oracle.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
-      # First Person presentation tests run on this lighter shard.
-      for t in scripts/qb-polish-*.test.js; do
-        [ -e "$t" ] || continue
-        node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$t"
-      done
       ;;
     1)
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
@@ -182,6 +178,14 @@ run_flow_shard() {
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
       # Renderer tests for each part of qb/gfx run on this lighter shard.
       for t in scripts/qb-render-*.test.js; do
+        [ -e "$t" ] || continue
+        node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$t"
+      done
+      ;;
+    2)
+      # First Person presentation and physics tests, moved here from the
+      # first shard, which was within a minute of its ten-minute limit.
+      for t in scripts/qb-polish-*.test.js; do
         [ -e "$t" ] || continue
         node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$t"
       done

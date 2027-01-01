@@ -15,7 +15,7 @@ concurrency:
 
 # scripts/verify.sh, run as several jobs (its QB_SUITES says which part,
 # QB_SIM_SHARDS which of the simulation suite's four shards, and
-# QB_FLOW_SHARDS which of the flow suite's two shards): all of it in one job
+# QB_FLOW_SHARDS which of the flow suite's three shards): all of it in one job
 # was within a minute of the ten-minute limit, and so were the four simulation
 # shards in one or the full flow suite on a slow runner.
 jobs:
@@ -61,13 +61,13 @@ jobs:
           QB_SIM_SHARDS: ${{ matrix.shard }}
 
   flow:
-    name: flow ${{ matrix.shard }} of 2
+    name: flow ${{ matrix.shard }} of 3
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,9 +105,14 @@ jobs:
   # again and compared, byte for byte and read back, against this
   # simulation. verify.sh checks a spread of three.
   first-snaps:
-    name: first snaps
+    # Two jobs, since one came within about two minutes of the limit.
+    name: first snaps ${{ matrix.half }} of 2
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,12 +122,12 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Check every shipped date (four shards at once)
+      - name: Check every shipped date (four of eight shards at once)
         run: |
           set -euo pipefail
           pids=()
           for k in 0 1 2 3; do
-            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "${k}/4" &
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "$((k + 4 * ${{ matrix.half }}))/8" &
             pids+=("$!")
           done
           failed=0
@@ -132,12 +137,12 @@ jobs:
       # First person's verdicts on those first snaps (qb/fp/data/first-snap-verdicts.json):
       # which are replaced under its options, keyed again on every date, and each
       # replacement drawn again and compared byte for byte.
-      - name: Check first person's verdicts on every shipped date (four shards at once)
+      - name: Check first person's verdicts on every shipped date (four of eight shards at once)
         run: |
           set -euo pipefail
           pids=()
           for k in 0 1 2 3; do
-            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs --check --shard "${k}/4" &
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs --check --shard "$((k + 4 * ${{ matrix.half }}))/8" &
             pids+=("$!")
           done
           failed=0
