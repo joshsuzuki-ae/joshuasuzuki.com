@@ -70,9 +70,9 @@ export const RPO = {
   squat: { man: 0.6, zone: 0.7, read: 0.8, from: 0.3, lead: 0.3, room: 0.7, inside: 0.4, gain: 2.6, pace: 0.85, reach: 8, pad: 2, until: 1.2, ball: 0.7, drive: 0.92 },
   // When the man read bites, the rest of the coverage is late to the throw
   // (a scale on its reaction, underneath and deep) and sits on fewer routes.
-  fooled: 1.3,
+  fooled: 1.2,
   fooledDeep: 1.1,
-  sold: 0.9,
+  sold: 1,
   // Other box defenders who read the run first, and the safeties with a run fit.
   flow: { share: 0.5, bit: 0.7, wide: 9, from: 0.3, speed: 3.2, depth: 1.6, side: 1.6, hold: 0.7, late: 0.25, fit: 1.5, fitHold: 0.3 },
   // A ball thrown at or behind `under` yards: defenders within `reach` come
@@ -90,17 +90,17 @@ export const RPO = {
   chase: { flow: 0.5, other: 0.1 },
   // The shovel: the end chases the back to (x, y) off the mesh or sits at
   // (sitX, sitY) off the ball; `arm` and `dz` firm up and lower the flip.
-  // `fit`: the share of linebackers who fill the hole it is flipped into.
-  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.4, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.3, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05, fit: 0.5, fitY: 2.6, fitX: 1.5, fitSpeed: 4.5 },
+  // `fit`: the share of linebackers who fill the hole it is flipped into (`fitBit` when the end chases).
+  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.4, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.3, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05, fit: 0.75, fitBit: 0.35, fitY: 2.6, fitX: 1.5, fitSpeed: 4.5 },
   // Option routes: when he leaves, how hard he runs, how deep the stem is,
   // `squat` (how often a defender sits on it; `read` for the man read) and
   // `wait` past the ride.
   route: { start: [0.12, 0.24], pace: 1.08, drive: 1 },
   routes: {
-    slant: { squat: 1.4, wait: 0 },
+    slant: { squat: 1.3, wait: 0 },
     glance: { stem: 3, squat: 0.7, wait: 0.15 },
     hitch: { stem: 5, squat: 1.3, wait: 0.15 },
-    stick: { stem: 5, squat: 0.4, read: 0.35, wait: 0.25 },
+    stick: { stem: 5, squat: 0.6, read: 0.45, wait: 0.25 },
     stickOut: { stem: 5, squat: 0.6, read: 0.2, wait: 0.25 },
     flat: { squat: 1.5, wait: 0 },
   },
@@ -174,7 +174,7 @@ export function planRpo(state) {
     const h = dice(state, "fit");
     for (const m of state.defense) {
       const roll = h.next();
-      if (m.rush || m.pos !== "LB" || m.id === state.conflictId || !m.ai || !m.ai.assign || m.ai.assign.t !== "zone" || roll >= S.fit) continue;
+      if (m.rush || m.pos !== "LB" || m.id === state.conflictId || !m.ai || !m.ai.assign || m.ai.assign.t !== "zone" || roll >= (state.rpoBite ? S.fitBit : S.fit)) continue;
       const off = m.x - state.ballX;
       m.ai.rpoFlow = { x: state.ballX + state.rpoRun.flipSide * S.fitX + off * 0.4, y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
