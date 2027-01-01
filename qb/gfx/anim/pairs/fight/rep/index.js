@@ -511,6 +511,16 @@ export function rep(spec) {
         if (out === "shed") {
           if (k) { const q = read.aim(); goal = q ? Math.atan2(q[1] - m.at[1], q[0] - m.at[0]) : I.yaw; goal = m.y0 + clamp(wrap(goal - m.y0), -1.2, 1.2); }
           else goal = m.y0 + clamp(wrap(Math.atan2(MB.at[1] - m.at[1], MB.at[0] - m.at[0]) - m.y0) * 0.8, way > 0 ? -0.2 : -1.6, way > 0 ? 1.6 : 0.2);
+        } else if (k && !by) {
+          // Let go to chase, he starts round toward where he is running,
+          // and goes on round the way he began.
+          const sp = hypot2(I.vx, I.vy);
+          if (sp > 1.5) {
+            const d = wrap(Math.atan2(I.vy, I.vx) - m.y0);
+            if (!m.spin || Math.abs(d) < 2.2) m.spin = d < 0 ? -1 : 1;
+            m.chased = m.spin * Math.min(1.2, Math.max(0, d * m.spin)) * ramp(sp, 1.5, 3.5) * ramp(ot, 0.05, 0.35);
+          }
+          goal = m.y0 + (m.chased || 0);
         }
         const d = wrap(goal - m.yaw.x);
         m.yaw.v = clamp(m.yaw.v + (d * 70 - m.yaw.v * 16) * DT, -5, 5); m.yaw.x += m.yaw.v * DT;
