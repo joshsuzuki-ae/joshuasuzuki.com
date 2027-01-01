@@ -116,7 +116,8 @@ export const RPO = {
   // Or he waits wide at (x, y) for the quarterback.
   wait: { speed: 4, x: 3.8, y: -1.1, react: 0.3, close: 6.5 },
   scrape: { speed: 7 },
-  fit: { speed: 5, x: 3, y: 2.2 },
+  // `on`: yd/s they flow on with the fake once the quarterback has kept it.
+  fit: { speed: 5, x: 3, y: 2.2, on: 1.8 },
   // Seconds after a keep before they come for him. When the end crashed the
   // rest are sold on the fake: linebackers flow on with it, the one who
   // scrapes over the top and the others sooner. When the end sat they are
@@ -995,7 +996,8 @@ function defend(state, d, dt) {
       const F = RPO.fit;
       if (d.ai.rpoSpot === undefined) d.ai.rpoSpot = { x: state.ballX - side * F.x + (d.x - state.ballX) * 0.3, y: state.los + F.y };
       eyes(state, d);
-      to(d, d.ai.rpoSpot.x, d.ai.rpoSpot.y, F.speed, dt);
+      const on = Math.max(0, since) * F.on;
+      to(d, d.ai.rpoSpot.x - side * on, Math.max(state.los + 0.8, d.ai.rpoSpot.y - on * 0.5), F.speed, dt);
       return true;
     }
     return false;
