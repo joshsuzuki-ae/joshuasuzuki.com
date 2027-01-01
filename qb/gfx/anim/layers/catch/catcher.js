@@ -11,6 +11,8 @@ import { resetFollow, missDt, beginFollow, turnAfter, homeLeft, lookAfter, lookA
 import { DT } from "../../../../js/sim/engine.js";
 import { arrival, keptThrough } from "./flight.js";
 import { BENDS, paceX, paceY } from "./drawn.js";
+import { createFeet, resetFeet, feetOn, keepIn, stepFeet, pivot, layFeet } from "./feet.js";
+import { createDive, resetDive, beginDive, stepDive, layDive } from "./dive.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
 
@@ -46,7 +48,7 @@ export function createCatcher(m, def) {
     arms: [new Float32Array(24), new Float32Array(24)], bend: { b: [null, null], dt: 0 },
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
-    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(),
+    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(), feet: createFeet(), dive: createDive(),
   };
 }
 
@@ -56,7 +58,7 @@ export function resetCatcher(C) {
   C.look.yaw = C.look.pitch = 0; C.fresh = true; C.set = false; C.predAt = -1; C.one = -1; C.two = 1; C.other = "";
   C.bend.b[0] = C.bend.b[1] = null;
   C.aim = null; C.aims = C.cover = C.yieldTo = C.room = 0; C.told = "";
-  resetApart(C.apart);
+  resetApart(C.apart); resetFeet(C.feet); resetDive(C.dive);
   C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
 }
@@ -328,6 +330,18 @@ function going(C, m, F, f, dt, cut) {
   }
   const n = Math.hypot(gx, gy);
   if (n > cap) { gx *= cap / n; gy *= cap / n; }
+  if (!C.def) {
+    // At a run he keeps his pace: the ball comes further along his line
+    // to him and he shifts less along it.
+    const run = smooth(3, 6, I.speed);
+    if (run > 0) {
+      const ux = I.vx / I.speed, uy = I.vy / I.speed, al = gx * ux + gy * uy;
+      const kept = al * lerp(1, al > 0 ? 0.6 : 0.5, run);
+      gx += ux * (kept - al); gy += uy * (kept - al);
+    }
+    stepFeet(C, m, F, f, dt, cut, free(I));
+    gx = keepIn(C, m, f, gx);
+  }
   C.apart.gx = gx; C.apart.gy = gy;
   const placeW = lerp(1 - smooth(lead(C, 0.1), lead(C, C.def ? 0.7 : 1.0), left), 1, quick);
   C.apart.ramp = placeW;
@@ -395,6 +409,7 @@ function ended(C, m, F, f, dt) {
   C.follow.missed = true; missDt(C, F, dt);
   // Which way round he goes after it, settled once.
   if (follows(C, f)) beginFollow(C, m, F, f);
+  if (!f.air && free(I) && beginDive(C, m, F, f, 0)) C.mode = "miss";
 }
 
 // The game may whip him round the moment he has it; take that over a
@@ -441,15 +456,19 @@ function after(C, m, F, f, dt) {
     else if (t > 0.35) C.stays = false;
     if (C.stays) hold = 1;
   }
+  if (!C.def) stepFeet(C, m, F, f, dt, false, !!ok);
   // Let the heading go back to the game's.
-  if (!C.def && (C.mode === "held" || C.shed)) {
+  if (C.dive.on) stepDive(C, m, I, dt, !!ok);
+  else if (!C.def && (C.mode === "held" || C.shed)) {
     // A receiver who has it goes with the game's turn upfield and sheds
     // only the turn he added.
     C.shed = true;
-    const a = Math.abs(C.turned), shed = Math.min(a, (1 + 3.5 * a) * dt * smooth(0.06, 0.3, t) * (ok ? 1 : 2));
-    C.turned -= Math.sign(C.turned) * shed;
-    if (t < 0.35 && ok) easeTurn(C, I, dt);
-    C.face = wrap(I.face + C.turned);
+    if (!(ok && pivot(C, I, dt))) {
+      const a = Math.abs(C.turned), shed = Math.min(a, (1 + 3.5 * a) * dt * smooth(0.06, 0.3, t) * (ok ? 1 : 2));
+      C.turned -= Math.sign(C.turned) * shed;
+      if (t < 0.35 && ok) easeTurn(C, I, dt);
+      C.face = wrap(I.face + C.turned);
+    }
   } else if (C.mode === "miss" && follows(C, f) && ok) {
     // He comes round after the ball that got away, as far as his stride
     // allows, and only then back to the game's heading.
@@ -467,17 +486,28 @@ function after(C, m, F, f, dt) {
   if (n > 0 && (t > 0.12 || shed > 0)) {
     const pace = C.stays ? 0 : ((0.25 + 0.18 * I.speed) * smooth(0.12, 0.4, t) * (ok ? 1 : 2.5) + 0.6 * shed * smooth(0, 0.2, t)) * dt;
     const k = Math.max(0, n - pace) / n;
-    C.ox *= k; C.oy *= k;
+    const run = C.shed && ok && !shed ? smooth(2.5, 5, I.speed) : 0;
+    if (run > 0) {
+      // What lies along his run is given back slowly, so he neither
+      // checks up nor surges out of the catch.
+      const ux = I.vx / I.speed, uy = I.vy / I.speed, al = C.ox * ux + C.oy * uy;
+      const cx = C.ox - al * ux, cy = C.oy - al * uy, cn = Math.hypot(cx, cy);
+      const ck = cn > 1e-6 ? Math.max(0, cn - pace) / cn : 0;
+      const give = Math.min(Math.abs(al), (0.2 + 0.05 * I.speed + 0.8 * smooth(0.9, 1.8, t)) * smooth(0.15, 0.5, t) * dt);
+      const na = al - Math.sign(al) * give;
+      C.ox = lerp(C.ox * k, cx * ck + ux * na, run); C.oy = lerp(C.oy * k, cy * ck + uy * na, run);
+    } else { C.ox *= k; C.oy *= k; }
   }
-  if (C.mode === "out" && !C.stays && Math.abs(C.turned) < 0.01 && n < 0.01 && !apartOn(C.apart) && !C.hands && !C.body && !C.eyes) resetCatcher(C);
+  if (C.mode === "out" && !C.stays && !C.dive.on && !feetOn(C.feet) && Math.abs(C.turned) < 0.01 && n < 0.01 && !apartOn(C.apart) && !C.hands && !C.body && !C.eyes) resetCatcher(C);
 }
 
 function apply(C, m) {
   const I = m.intent;
   I.x += C.ox + C.apart.x; I.y += C.oy + C.apart.y;
   if (C.turned) I.face = wrap(I.face + C.turned);
-  C.w = Math.max(C.hands, C.body * 0.5) * C.live;
-  const busy = C.mode === "go" ? C.hands > 0.01 || C.body > 0.3 : C.mode === "held" || (C.mode === "miss" && C.hands > 0.05);
+  const down = C.dive.on ? Math.max(C.dive.w, 0.02) : 0, steps = feetOn(C.feet) ? C.feet.w : 0;
+  C.w = Math.max(Math.max(C.hands, C.body * 0.5) * C.live, down, steps * 0.5);
+  const busy = C.mode === "go" ? C.hands > 0.01 || C.body > 0.3 || steps > 0.05 : C.mode === "held" || (C.mode === "miss" && C.hands > 0.05) || down > 0 || steps > 0.05;
   if (free(I)) {
     if (I.why === "catch" || (busy && !C.def)) { I.why = "catch"; }
     if (I.over === "upper" || I.over === "right") I.over = "";
@@ -485,6 +515,11 @@ function apply(C, m) {
     I.hands.world = I.hands.pin = 0;
     const c = Math.max(C.body, C.eyes) * C.live;
     I.chest *= 1 - c; I.look *= 1 - c; I.bow *= 1 - C.body * C.live;
+    if (down > 0) {
+      // On the turf, though still posed over locomotion.
+      I.down = C.t > 0.2 && C.t < 1.8 && !C.dive.quit;
+      I.chest = I.look = I.bow = 0;
+    }
   }
   if (C.mode === "held" && I.ball.on) { I.ball.style = "tuck"; I.ball.both = 0; }
 }
@@ -518,6 +553,28 @@ export function resume(C, m, F, f) {
   }
   C.reach = C.lock = 1; C.set = false; C.live = free(I) ? 1 : 0;
   if (C.t >= C.keep + TUCK) { resetCatcher(C); return false; }
+  if (!C.def) {
+    // The feet he would have had, chosen as before the catch.
+    C.mode = "go"; C.left = 0.4;
+    stepFeet(C, m, F, f, 0, true, free(I));
+    C.mode = "held"; C.left = 0;
+    stepFeet(C, m, F, f, 0, true, free(I));
+  }
+  apply(C, m);
+  return true;
+}
+
+// A cut into a dive after a missed pass.
+export function resumeMiss(C, m, F, f) {
+  const I = m.intent;
+  start(C, m, f);
+  C.left = 0; C.t = f.since; C.locked = true; C.fresh = false; C.feet.chosen = true;
+  if (!free(I) || !beginDive(C, m, F, f, f.since)) { resetCatcher(C); return false; }
+  C.miss = f.touched ? "off" : "past"; C.hands0 = 0; C.face0 = C.face = C.dive.dir;
+  C.mode = C.t > missLen(C) + 0.6 ? "out" : "miss";
+  C.follow.missed = true; missDt(C, F, 0);
+  beginFollow(C, m, F, f);
+  stepDive(C, m, I, 0, true);
   apply(C, m);
   return true;
 }
@@ -537,6 +594,9 @@ export function poseTrunk(C, m, F, f, dt) {
   const { sk, base, fk } = m, z = sizeOf(sk), S = C.S, o = C.trunk, live = C.live;
   const w = C.body * live, cut = m.cut;
   const ball = toLocal(m.frame, C.meet);
+  const W = C.feet, fw = feetOn(W) ? W.w : 0;
+  if (fw > 0) layFeet(C, m, dt);
+  if (C.dive.on && C.dive.w >= 1) { C.posed = C.looked = false; C.bend.b[0] = C.bend.b[1] = null; layDive(C, m, f, dt); return; }
   if (w > 1e-3) {
     const mid = midOf(fk), hip = hipYaw(fk);
     let twist = C.twist, pitch = S.pitch, roll = S.roll * C.side, lift = 0, knee = 0, sy = 0, sx = 0, sz = 0, hips = 0;
@@ -558,7 +618,7 @@ export function poseTrunk(C, m, F, f, dt) {
       } else C.way = Math.sign(g);
       g = lerp(twist, g, 0.85);
       const hm2 = C.style === "back" ? 0.35 : 0.5 * lerp(1, 0.5, C.quick), tm = S.twist * lerp(1, 0.9, C.quick);
-      hips = clamp(g - clamp(g, -tm, tm), -hm2, hm2);
+      hips = clamp(g - clamp(g, -tm, tm), -hm2, hm2) * (1 - fw);
       want = clamp(g - hips, -tm, tm);
       twist = want;
     }
@@ -579,7 +639,7 @@ export function poseTrunk(C, m, F, f, dt) {
       const wantMid = ball[1] - S.at[1] * z.arm - C.hop;
       const pel = fk.gp[4];
       const under = C.style === "low" || C.style === "scoop";
-      const tall = Math.min(Math.max(0, z.pelvis - pel), (under ? 0.14 : 0.12) * z.leg);
+      const tall = Math.min(Math.max(0, z.pelvis - pel), (under ? 0.14 : 0.12) * z.leg) * (1 - 0.75 * fw);
       // Nobody crouches to take a ball up high: one that comes in lower
       // than this catch would like is met standing tall.
       let sink0 = (S.sink ?? 0.16) * z.leg;
@@ -645,6 +705,11 @@ export function poseTrunk(C, m, F, f, dt) {
         }
       }
     }
+    if (fw > 0) {
+      // The lean his feet call for.
+      pitch += W.lean * fw; roll += W.roll * fw; hips *= 1 - fw;
+      if (W.kind === "plant") { sx *= 1 - 0.5 * fw; sz *= 1 - 0.5 * fw; }
+    }
     const e = cut || !C.posed ? 1 : damp(0.05, dt), et = cut || !C.posed ? 1 : damp(lerp(0.07, 0.035, C.quick), dt);
     const tr = et === 1 ? 9 : C.mode === "miss" ? 5 * dt : lerp(7, 14, C.quick) * dt;
     o.twist += clamp((twist - o.twist) * et, -tr, tr); o.hips += (hips - o.hips) * et;
@@ -683,6 +748,7 @@ export function poseTrunk(C, m, F, f, dt) {
     if (C.mode === "go" && C.aims > 0.5 && C.left < 0.5 && C.one < 0) poseReach(C, m, F, f, dt, base, true);
     else C.aim = null;
   }
+  if (C.dive.on) layDive(C, m, f, dt);
 }
 
 function chase(C, m, F, f) {

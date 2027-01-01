@@ -4,7 +4,8 @@ import { BALL } from "../grip.js";
 import { createReach, defend } from "../reach.js";
 import { stepFlight } from "./catch/flight.js";
 import { clearCrowd } from "./catch/apart.js";
-import { createCatcher, resetCatcher, start, stepCatcher, resume, poseTrunk, holdCatch } from "./catch/catcher.js";
+import { steerFeet } from "./catch/feet.js";
+import { createCatcher, resetCatcher, start, stepCatcher, resume, resumeMiss, poseTrunk, holdCatch } from "./catch/catcher.js";
 
 export default function create() {
   let f = null, busy = 0;
@@ -35,6 +36,10 @@ export default function create() {
             C = m.catcher ||= createCatcher(m, false);
             C.size = (BALL * F.ballK * 0.72) / m.frame.k;
             resume(C, m, F, f);
+          } else if (cut && f.loose && f.id === m.id && f.since < 1.2) {
+            C = m.catcher ||= createCatcher(m, false);
+            C.size = (BALL * F.ballK * 0.72) / m.frame.k;
+            resumeMiss(C, m, F, f);
           } else return;
         } else return;
       }
@@ -43,6 +48,10 @@ export default function create() {
       if (C.mode === "go") C.size = (BALL * F.ballK * 0.72) / m.frame.k;
       if (C.w > 0.01 || C.mode === "held") m.layer = "catch";
       else if ((!m.layer || m.layer === "loco") && Math.abs(C.apart.x) + Math.abs(C.apart.y) > 0.03) m.layer = "contest";
+    },
+    loco(m, inp, F, dt) {
+      const C = m.catcher;
+      if (C && C.mode && C.feet && C.feet.kind) steerFeet(C, m, inp, dt);
     },
     base(m, F, dt) {
       const C = m.catcher;
