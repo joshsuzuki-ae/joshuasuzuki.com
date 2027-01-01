@@ -7,6 +7,7 @@ import { clamp, pointSegment } from "./geom.js";
 import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { COVER, ballSteer } from "./cover-move.js";
+import { shortReact } from "./cover-move.js";
 import { CONTACT, meetBall } from "./contact.js";
 import { CATCH, ballHeightAt, flightTime, throwFeel, feelArm } from "./ball.js";
 
@@ -147,7 +148,7 @@ export const reactOf = (d) => d.ai.ballReact + (d.faceTarget ? 0 : READ.blind);
 // seconds: he carries on until he reads it, then breaks as cover-move.js
 // has him break.
 export function roomAt(state, d, P, T, react = reactOf(d), id = null, type = "bullet") {
-  const wait = Math.min(T, react);
+  const wait = Math.min(T, shortReact(state, d, P.y, id, react));
   const left = T - wait;
   if (left <= 1e-3) return hypot(d.x + d.vx * wait - P.x, d.y + d.vy * wait - P.y);
   const g = ghost;
@@ -197,7 +198,7 @@ export function raceTo(state, C, T, id = null, type = "bullet") {
   let n = 0;
   for (const d of state.defense) {
     if (!covering(d)) continue;
-    const react = reactOf(d);
+    const react = shortReact(state, d, C.y, id, reactOf(d));
     const wait = Math.min(T, react);
     const gap = hypot(d.x + d.vx * wait - C.x, d.y + d.vy * wait - C.y);
     // No nearer than a flat-out run could bring him.
