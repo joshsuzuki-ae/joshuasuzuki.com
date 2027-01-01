@@ -308,6 +308,15 @@ test("the ball changes hands only within reach", () => {
     assert.ok(!s.run && s.qbPulled && s.ball.state === "held", concept);
     assert.equal(!!s.optionKeep, !!s.drop.option);
     finish(s);
+    // Asked for early, the same: and once kept the ball is his to play.
+    const a = createSnap(setup(1, concept, formation));
+    command(a, { type: "hotRoute", id: a.byRole.rb.id, route: "flat" });
+    command(a, { type: "snap" });
+    until(a, 0.4);
+    assert.ok(command(a, { type: "give" }));
+    until(a, a.drop.mesh + 0.1);
+    assert.ok(!a.run && a.qbPulled && command(a, { type: "move", x: 1, y: 0 }), concept);
+    finish(a);
 
     // Held up on the way, he is waited for.
     const w = snap(1, concept, formation);

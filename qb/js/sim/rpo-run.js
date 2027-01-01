@@ -398,7 +398,7 @@ export function rpoGives(state, keep) {
   return false;
 }
 // Whether a give has been asked for and waits for the mesh.
-export const rpoAsked = (state) => state.rpoRun.asked !== null;
+export const rpoAsked = (state) => state.rpoRun.asked !== null && state.rpoRun.decided === null;
 
 // Whether `r` is the back still selling the run after a keep.
 export const rpoSells = (state, r) => r.id === state.rpoRun.rb && !!state.mesh && !!state.optionKeep && state.t - Math.max(state.scramble.t0, state.mesh.at) <= RPO.sellFor;
