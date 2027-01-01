@@ -330,6 +330,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       else if (told) open = K.ask === ASK.run ? !K.hold && (r > 0.9 || v > 2.2 || K.go) : v > most + 1 || K.go;
       else open = r < 0.9 ? v > 2.6 : v > most || ((turned || K.go) && !K.hold && v > 1.2);
       if (!fresh && open !== (S.way === 0 && Math.abs(wrap(dir - prev)) < 1.2) && v > 2) open = S.way === 0;
+      if (K.chase && !led && Number.isFinite(K.toward) && v > 3) open = true;
     } else if (!S.opened) {
       let want = false, wait = 0.05;
       if (runs && K.go && (r >= 0.9 || v < 1.2)) { want = true; wait = 0.02; }
@@ -360,7 +361,9 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
         want = !K.go && slow && away < 0.9 && off > 1.3 && v < most - 1.2; wait = 0.12;
       }
       S.askT = want ? S.askT + dt : 0;
-      if (want && S.askT >= wait - 1e-6 && S.openT > (S.from === 0 ? 0.3 : told ? 0.4 : 0.6)) open = false;
+      // Out of a bail he runs on a while, timed from the record.
+      const dwell = led && K.bailed < 1 && K.ask !== ASK.run ? K.bailed > 0.4 : S.openT > (S.from === 0 ? 0.3 : told ? 0.4 : 0.6);
+      if (want && S.askT >= wait - 1e-6 && dwell) open = false;
     }
     if (open !== S.opened || anew) {
       const was = S.opened;

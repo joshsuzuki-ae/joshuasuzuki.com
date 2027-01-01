@@ -20,12 +20,12 @@ export function createRead() {
     // A break: the way he was going, how fast, and the drive back out of it.
     wasX: 0, wasY: 1, was: 0, wasT: 0, gather: 0, brkT: 9, brkWay: DOWN, brk: 0, ax: 0, ay: 0, pvx: 0, pvy: 0,
     // The way round he comes back, settled as he gathers, and how near the break is.
-    round: 0, soon: 0, calm: 0, mtop: 0, mwho: "", seen: 0,
+    round: 0, soon: 0, calm: 0, mtop: 0, mwho: "", seen: 0, out: NaN, aim: DOWN, aimed: false, carried: false,
   };
 }
 export function resetRead(R) {
   R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
-  R.asked = 0; R.coming = false; R.was = R.gather = R.brk = R.round = R.soon = R.mtop = 0; R.mwho = ""; R.brkT = 9; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
+  R.asked = 0; R.coming = false; R.was = R.gather = R.brk = R.round = R.soon = R.mtop = 0; R.mwho = ""; R.out = NaN; R.carried = false; R.brkT = 9; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
   const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN; K.led = false; K.since = 9; K.lane = NaN; K.bailed = 9; K.round = 0; K.steady = 0;
 }
 
@@ -220,7 +220,12 @@ export function readCover(R, m, F, T, men, qb, dt) {
 
   const opened = told && openedAt(p, t);
   if (opened && fresh) R.opened = true;
-  if (logged) {
+  // Carried through the snap at a run, as when following motion across
+  // the field, he runs on until he has slowed.
+  if (fresh) R.carried = since < 0.25 && v > 4 && !bail;
+  else if (R.carried && (v < 3 || opened || since > 1.5 || air)) R.carried = false;
+  if (R.carried) { K.ask = ASK.run; K.chase = true; K.toward = dir; }
+  else if (logged) {
     if (bail && opened && !bailOver(p, t) && ask === ASK.shuffle) K.bail = 1;
     else if (ask === ASK.run) {
       const marks = p.cover.openT === null || typeof p.cover.openT === "number";
@@ -253,6 +258,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
       if (!(to && Number.isFinite(to.x) && Number.isFinite(to.y))) K.since = t - (opened && R.askedT - p.cover.openT < LAG ? p.cover.openT : R.askedT);
       if (bail && opened && t - R.askedT < 0.6 && !bailOver(p, R.askedT - 0.02)) { K.since = 9; K.bailed = t - R.askedT; }
     }
+    if (bail && opened && !K.bail && ask !== ASK.run && bailOver(p, t) && t - R.askedT < 1 && !bailOver(p, R.askedT - 0.02)) K.bailed = t - R.askedT;
     // Pulling up out of a run to come back the way the simulation looks,
     // his hips come round with the plant. Kept until he is going again.
     const round = Math.abs(wrap(T.watch - dir));
@@ -301,6 +307,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
   // Whether his man has come back toward the line, or is visibly sinking to.
+  R.out = NaN;
   R.seen = who ? stops(R, who.p, t, dt, fresh) : 0;
   const runner = isOpen && !air;
   // A run logged with his man far off may be a turn away about to come.
@@ -332,7 +339,7 @@ function stops(R, q, t, dt, fresh) {
     const from = b.covert || !Number.isFinite(b.brakeT) ? b.t : Math.min(b.t, b.brakeT + 0.1);
     if (t < from) continue;
     if (t - b.t > 1.6) break;
-    if (b.kind === "stop") return 1;
+    if (b.kind === "stop") { if (Number.isFinite(b.out)) R.out = b.out; return 1; }
     if (b.kind === "square") return R.mvy < 1 ? 0 : -1;
     break;
   }
@@ -372,10 +379,17 @@ function readBreak(R, I, v, dt, fresh, off, to, told, runner) {
     const aim = Math.atan2(to.y - I.y, to.x - I.x);
     if (Math.abs(wrap(aim - way)) < 1.3) { way = aim; aimed = true; }
   } else if (runner && told > 0 && R.has && R.gap > 1) {
-    way += clamp(wrap(R.toMan - way), -0.5, 0.5) * 0.6;
-    // Where his slowing is carrying him says more than the way he came.
-    if (acc < -2) way += clamp(wrap(Math.atan2(R.ay, R.ax) - way), -0.6, 0.6) * 0.5;
+    if (Number.isFinite(R.out)) {
+      // At his man, a little on along the way that one comes back.
+      way += clamp(wrap(Math.atan2(3 * Math.sin(R.out) - R.gap, R.lat + 3 * Math.cos(R.out)) - way), -0.8, 0.8) * 0.7;
+      aimed = true;
+    } else {
+      way += clamp(wrap(R.toMan - way), -0.5, 0.5) * 0.6;
+      // Where his slowing is carrying him says more than the way he came.
+      if (acc < -2) way += clamp(wrap(Math.atan2(R.ay, R.ax) - way), -0.6, 0.6) * 0.5;
+    }
   }
+  R.aim = way; R.aimed = aimed;
   // The log notes a break on the ball at once, so until then he waits.
   const means = (aimed && told >= 0) || told > 0;
   const gather = ready ? smooth(1.5, 1.9, R.was) * (1 - smooth(Math.min(1.3, R.was * 0.65), Math.min(3, R.was), now)) * (means ? 1 : smooth(0.8, 2.2, -acc)) : 0;
@@ -397,8 +411,8 @@ function readBreak(R, I, v, dt, fresh, off, to, told, runner) {
   if (R.brk > 0) R.drive = Math.max(R.drive, 0.9 * R.brk * smooth(0, 0.12, R.brkT) * (1 - smooth(6.5, 9, v)));
 }
 
-// Coming back out of a run, he settles which way round before he plants,
-// so the outside foot can plant and the inside one drive. Out of a pedal
+// Coming back out of a run, he settles which way round as he gathers, so
+// the outside foot can plant and the inside one drive. Out of a pedal
 // his hips stay steady through the slow moment of the plant.
 function comeRound(R, a, S, T, I, open) {
   const K = R.K;
@@ -410,14 +424,7 @@ function comeRound(R, a, S, T, I, open) {
   const h = a.heading;
   if (R.brkT < 0.7) {
     let d = wrap(R.brkWay - h);
-    if (R.brkT === 0) {
-      if (Math.abs(d) <= 1.3) R.round = 0;
-      else {
-        // Settled early, it gives way to a turn already begun the other way.
-        const now = sideFor(R, a, S, T, I, h, d);
-        if (!R.round || (now !== R.round && (S.flip || Math.abs(d) < 2.7 || S.watchV * now > 2 || a.face.v * now > 2))) R.round = now;
-      }
-    }
+    if (R.brkT === 0) R.round = Math.abs(d) <= 1.3 ? 0 : sideFor(R, S, T, I, h, R.brkWay);
     if (R.round) {
       if (d * R.round < 0 && Math.abs(d) > 1.8 && R.brkT < 0.4) d += R.round * 2 * Math.PI;
       K.toward = R.brkWay; K.round = R.round;
@@ -426,27 +433,30 @@ function comeRound(R, a, S, T, I, open) {
     K.steady = 1 - smooth(0.4, 0.7, R.brkT);
     return;
   }
-  if (R.gather > 0.4 || R.soon > 0.5) {
-    const way = Math.atan2(-R.wasY, -R.wasX), d = wrap(way - h);
-    if (Math.abs(d) > 1.3) {
-      const now = sideFor(R, a, S, T, I, h, d);
-      if (!R.round || (now !== R.round && (S.flip || S.watchV * now > 2))) R.round = now;
-    }
-  } else if (R.gather < 0.1) R.round = 0;
+  if (R.gather > 0.4 || R.soon > 0.5) R.round = Math.abs(wrap(R.aim - h)) > 1.3 ? sideFor(R, S, T, I, h, R.aim) : 0;
+  else if (R.gather < 0.1) R.round = 0;
 }
-// The way round from heading `h` through `d`: the short way, the way the
-// simulation is already turning, toward his man, else inside.
-function sideFor(R, a, S, T, I, h, d) {
+// The way round from heading `h` to `way`. Each sign of where he will go
+// leans him one way or the other, so that nearly the same moment read at
+// another frame rate comes out the same.
+function sideFor(R, S, T, I, h, way) {
   if (S.flip) return S.flip;
-  if (Math.abs(d) < 2.6) return Math.sign(d);
-  if (Math.abs(S.watchV) > 2) return Math.sign(S.watchV);
-  if (Math.abs(a.face.v) > 2) return Math.sign(a.face.v);
+  // How far `at` lies past dead astern, positive for turning left.
+  const back = h + Math.PI, lean = (at, most) => -clamp(wrap(at - back), -most, most);
+  const d = wrap(way - h);
+  if (Math.abs(d) < 2.4) return Math.sign(d);
+  let x = lean(way, 0.8) * (R.aimed ? 1.5 : 0.6);
+  // The simulation has already begun to turn.
   const to = wrap(T.watch - h);
-  if (Math.abs(to) > 0.3 && Math.abs(to) < 2.8) return Math.sign(to);
-  // The simulation faces along his path, so he comes round as it curves.
-  const curve = I.vx * R.ay - I.vy * R.ax;
-  if (Math.abs(curve) > 1.5) return Math.sign(curve);
-  if (R.has && Math.abs(R.lat) > 0.4) { const m = wrap(R.toMan - h); if (Math.abs(m) > 0.15) return Math.sign(m); }
-  if (Math.abs(d) < 2.95) return Math.sign(d);
-  return Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - h)) || 1;
+  if (Math.abs(to) < 2.9) x += Math.sign(to) * smooth(0.2, 0.8, Math.abs(to)) * smooth(1, 4, S.watchV * Math.sign(to)) * 1.5;
+  // Where his slowing carries him.
+  const sp = Math.hypot(R.ax, R.ay);
+  if (sp > 1.5) x += lean(Math.atan2(R.ay, R.ax), 0.5) * (R.aimed ? 0.5 : 1);
+  x += clamp(to, -0.5, 0.5) * 0.5;
+  if (R.has && !R.aimed) x += lean(R.toMan, 0.6) * 0.6;
+  // Nothing to choose between them: inside.
+  x += (Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - h)) || 1) * 0.08;
+  // A choice made a moment ago holds against a hair's difference.
+  x += R.round * 0.06;
+  return x > 0 ? 1 : -1;
 }

@@ -149,7 +149,7 @@ export default function make() {
           const slow = C.owns ? v < 2.8 : v < 2.0;
           const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
           // Gathering to break and driving out of it are his own.
-          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5) || R.soon > (C.owns ? 0.1 : 0.5));
+          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5) || R.soon > (C.owns ? 0 : 0.5));
           C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across || brk);
           if (C.owns && !brk && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
           // Half way through handing over, he sees it through unless he must turn.
