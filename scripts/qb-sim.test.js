@@ -3156,7 +3156,7 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
   const m = await load();
   const options = { protectionCalls: true, scramble: true, fullCall: true };
   // First person's lost keys: plain keys with none under the center's calls, snaps a fire zone or a
-  // Cover 1 pressure meets: McVay and Johnson December snaps (pinned, PINS.protectionCalls).
+  // Cover 1 pressure meets: three Daily snaps (pinned, PINS.protectionCalls).
   const keyedUnderCalls = (book, dateKey, concept) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const sc = game.scenarios.find((x) => x.concept === concept);
@@ -3324,8 +3324,8 @@ test("first person's Daily: every snap has a key under its options, a replacemen
   const m = await load();
   const playbooks = await sim("playbooks.js");
   const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // Johnson has snaps no call answers under first person's protection: two of his December Dailies
-  // (pinned, PINS.firstPersonKeyless), plus two days of every book.
+  // Some Dailies have snaps no call answers under first person's protection: two of them
+  // (pinned as [book, date], PINS.firstPersonKeyless; a bare date is Johnson's), plus two days of every book.
   let replaced = 0;
   const check = (book, dateKey) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
@@ -3343,10 +3343,11 @@ test("first person's Daily: every snap has a key under its options, a replacemen
       assert.equal(again.concept, rep.concept);
     });
   };
-  for (const dateKey of PINS.firstPersonKeyless) {
+  for (const pin of PINS.firstPersonKeyless) {
+    const [book, dateKey] = Array.isArray(pin) ? pin : ["johnson", pin];
     const before = replaced;
-    check("johnson", dateKey);
-    assert.ok(replaced > before, `johnson ${dateKey}: ${repin("firstPersonKeyless")}`);
+    check(book, dateKey);
+    assert.ok(replaced > before, `${book} ${dateKey}: ${repin("firstPersonKeyless")}`);
   }
   for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) check(book, day);
   assert.ok(replaced >= 2, `${replaced} snaps replaced`);
