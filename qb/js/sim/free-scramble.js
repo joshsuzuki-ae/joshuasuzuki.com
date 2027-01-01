@@ -36,7 +36,8 @@
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { OL_SPACING, END_LINE_OWN } from "./field.js";
-import { steer, moveDir, brake, integrate } from "./players.js";
+import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
+import { dropAt, dropStep, rollStep } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
@@ -163,7 +164,7 @@ export function freePulls(state) {
   return !!d.rpo && !d.run && !state.qbPulled && state.t >= FREE.pullFrom && state.t < d.mesh;
 }
 
-const legsOf = (qb) => qb.attrs.speed * (qb.fatigue ?? 1);
+const legsOf = (qb) => oldLegs(qb).speed * (qb.fatigue ?? 1);
 const isRunner = (state) => !!(state.tucked || state.qbRunner);
 
 // The rush as it stands on him. His own pace away from it is left out:
@@ -245,21 +246,32 @@ export function startFree(state) {
 
 // ------------------------------------------------------------ the drop
 
+// One tick of the drop, and of a boot's roll after it.
+function dropTick(state, h, t, dt) {
+  if (state.dropPlan) return dropStep(state, h, t, dt);
+  const a = dropAim(state, t);
+  steer(h, a.x, a.y, dt, { arrive: true });
+}
+function rollTick(state, h, dt) {
+  if (state.dropPlan) return rollStep(state, h, dt);
+  moveDir(h, state.bootSide, 0.12, 0.4, dt);
+}
+
 function dropAim(state, t) {
   const s = clamp(t / state.drop.setTime, 0, 1);
   return { x: lerp(state.qbStart.x, state.dropTarget.x, s), y: lerp(state.qbStart.y, state.dropTarget.y, Math.min(1, s * 1.15)) };
 }
 
 function ghostOf(qb) {
-  return { side: qb.side, x: qb.x, y: qb.y, vx: qb.vx, vy: qb.vy, facing: qb.facing, faceTarget: qb.faceTarget, attrs: qb.attrs, fatigue: qb.fatigue, held: qb.held, down: 0 };
+  return { side: qb.side, x: qb.x, y: qb.y, vx: qb.vx, vy: qb.vy, facing: qb.facing, faceTarget: qb.faceTarget, attrs: oldLegs(qb), fatigue: qb.fatigue, held: qb.held, down: 0 };
 }
 
 // Where the drop would have set him had he finished it.
 function naturalSpot(state, g, dt) {
+  if (state.dropPlan) return dropAt(state, state.drop.setTime);
   const h = ghostOf(g);
   for (let t = state.t; t < state.drop.setTime; t += dt) {
-    const a = dropAim(state, t);
-    steer(h, a.x, a.y, dt, { arrive: true });
+    dropTick(state, h, t, dt);
     if (t + dt >= state.drop.setTime) break;
     integrate(h, dt);
   }
@@ -269,14 +281,14 @@ function naturalSpot(state, g, dt) {
 // One tick of the drop as designed, and of what follows it.
 function design(state, h, t, dt) {
   if (t - dt < state.drop.setTime) {
-    const a = dropAim(state, t);
-    steer(h, a.x, a.y, dt, { arrive: true });
-  } else if (state.drop.boot && t < state.drop.setTime + 1.8) moveDir(h, state.bootSide, 0.12, 0.4, dt);
+    dropTick(state, h, t, dt);
+  } else if (state.drop.boot && t < state.drop.setTime + 1.8) rollTick(state, h, dt);
   else brake(h, dt);
 }
 
 // Where the drop would have brought him to rest, its last glide included.
 function restSpot(state, g, dt) {
+  if (state.dropPlan) return dropAt(state, state.drop.setTime);
   const h = ghostOf(g);
   let t = state.t;
   for (; t - dt < state.drop.setTime; t += dt) {
@@ -435,9 +447,8 @@ export function freeRide(state, mv, dt) {
   const was = r.lag ? { vx: g.vx + r.lag.vx, vy: g.vy + r.lag.vy } : null;
   if (r.again) design(state, g, state.t, dt);
   else if (!state.qbSet) {
-    const a = dropAim(state, state.t);
-    steer(g, a.x, a.y, dt, { arrive: true });
-  } else moveDir(g, state.bootSide, 0.12, 0.4, dt);
+    dropTick(state, g, state.t, dt);
+  } else rollTick(state, g, dt);
   let lx = 0;
   let ly = 0;
   let lvx = 0;
@@ -561,8 +572,7 @@ function climbOut(state, f, r, g, dt) {
   const oy = qb.y - h.y;
   const lag = r && r.lag ? { x: r.lag.x, y: r.lag.y, vx: qb.vx - h.vx, vy: qb.vy - h.vy } : null;
   if (state.t < state.drop.setTime) {
-    const a = dropAim(state, state.t);
-    steer(h, a.x, a.y, dt, { arrive: true });
+    dropTick(state, h, state.t, dt);
   } else stepUp(h, dt);
   k.climb = { g: h, lag, first: true };
   f.abandoned = null;

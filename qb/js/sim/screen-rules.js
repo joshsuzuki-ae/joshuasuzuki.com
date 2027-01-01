@@ -21,7 +21,7 @@
 import { createRng } from "./rng.js";
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
-import { steer, brake, speedOf, integrate } from "./players.js";
+import { oldSteer as steer, oldBrake as brake, speedOf, integrate, oldLegs } from "./players.js";
 import { hypot } from "./math.js";
 import { LATE } from "./read-ladder.js";
 import { noThrowaway } from "./clock-grade.js";
@@ -203,7 +203,7 @@ export function startScreenRules(state, r, side = state.screen.side, spare = fal
 }
 
 // A copy of the man to run ahead.
-const ghost = (r) => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: r.attrs, fatigue: r.fatigue, held: 1, down: r.down || 0, side: r.side, route: { idx: r.route.idx }, status: r.status, up: null });
+const ghost = (r) => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: oldLegs(r), fatigue: r.fatigue, held: 1, down: r.down || 0, side: r.side, route: { idx: r.route.idx }, status: r.status, up: null });
 
 function readyTime(state, r) {
   const g = ghost(r);
@@ -467,7 +467,7 @@ export function screenRiskNow(state, at) {
 
 const takeable = (state, o) => !(o.down > 0) && o.pos !== "DL" && o.pos !== "EDGE" && (!o.rush || o.rush.phase === "dropped") && !(o.ai && o.ai.rushConvert && !o.rush) && !(o.blockedUntil > state.t);
 const ownBlocker = (state, b) => !!b.route.stalk || !!(state.screen.men[b.id] && state.screen.men[b.id].spare);
-const body = (p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, attrs: p.attrs });
+const body = (p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, attrs: oldLegs(p) });
 
 function drive(p, wx, wy, dt, effort) {
   let dvx = wx - p.vx;
@@ -477,7 +477,7 @@ function drive(p, wx, wy, dt, effort) {
   const sp = hypot(p.vx, p.vy);
   const want = hypot(wx, wy);
   const up = sp < 0.5 || (want > sp && (p.vx * wx + p.vy * wy) / (sp * want) > 0.85);
-  const max = (up ? p.attrs.accel : p.attrs.decel) * effort * dt;
+  const max = (up ? oldLegs(p).accel : oldLegs(p).decel) * effort * dt;
   if (dv > max) {
     dvx *= max / dv;
     dvy *= max / dv;
@@ -499,8 +499,8 @@ function closePair(b, o, give, left, dt, effort) {
   const along = mx * ux + my * uy;
   const cx = (mx - along * ux) * SCREEN.lateCarry;
   const cy = (my - along * uy) * SCREEN.lateCarry;
-  const vb = Math.min(b.attrs.speed, Math.max(2, rate * (1 - give)));
-  const vo = Math.min(o.attrs.speed, rate * give);
+  const vb = Math.min(oldLegs(b).speed, Math.max(2, rate * (1 - give)));
+  const vo = Math.min(oldLegs(o).speed, rate * give);
   drive(b, cx + ux * vb, cy + uy * vb, dt, effort);
   drive(o, cx - ux * vo, cy - uy * vo, dt, effort);
 }
