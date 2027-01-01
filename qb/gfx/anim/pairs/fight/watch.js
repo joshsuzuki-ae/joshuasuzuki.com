@@ -16,7 +16,7 @@ import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
 import { keepUp, stepOut } from "../../layers/rush/feet.js";
-import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt } from "../../layers/rush/read.js";
+import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt, threatAt, throughMesh } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -56,6 +56,7 @@ export function createWatch(host) {
     if (!L || !L.set || s.phase !== "live" || s.run || p === s.qb || p.id === s.carrier) return false;
     if (p.block && p.block.engaged) return false;
     if (p.screenBlock && releasedAt(s, p)) return false;
+    if (s.mesh && throughMesh(s, p)) return false;
     const v = hypot2(L.vx, L.vy) / scale;
     if (v < most) return true;
     if (v >= most + CHASE) return false;
@@ -137,6 +138,7 @@ export function createWatch(host) {
       if (down) f.down = true;
       // The man he has joined a teammate on.
       if (two === d.id && held) { f.two = true; f.hip = hipAt(s, d); }
+      if (held && r.threat > 0) f.threat = threatAt(s, d);
       foes.push(f);
       if (g < 2.4 && !down) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
     }

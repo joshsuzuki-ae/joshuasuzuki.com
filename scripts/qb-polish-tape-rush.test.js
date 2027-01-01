@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     set: "gfx/anim/pairs/fight/set.js", rig: "gfx/anim/pairs/rig.js", read: "gfx/anim/layers/rush/read.js",
     carry: "gfx/anim/layers/rush/carry.js", shape: "gfx/anim/layers/trench/shape.js",
-    watch: "gfx/anim/pairs/fight/watch.js", recover: "gfx/anim/layers/rush/recover.js",
+    watch: "gfx/anim/pairs/fight/watch.js", recover: "gfx/anim/layers/rush/recover.js", trench: "gfx/anim/layers/trench.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
 });
@@ -331,4 +331,52 @@ test("a blocker steps out of his set when the ball is thrown", () => {
   // Replays show the same steps and let go by the end.
   assert.ok(rows[10].share === 1 && rows.at(-1).share < 0.05);
   assert.deepEqual(rows[10].kept.p[14], rows[10].P.p[14]);
+});
+
+test("a back kept in to block runs through an option's mesh before he sets", () => {
+  const qb0 = { id: "q", x: 20, y: 36, pos: "QB", side: "O" }, p = { id: "b", x: 21, y: 36.5, pos: "RB", side: "O", routeKey: "block", status: "blocking", block: { engaged: false, rusherId: null } };
+  const s = { phase: "live", t: 0, los: 41, ballX: 20, qb: qb0, carrier: null, offense: [qb0, p], defense: [], byId: { q: qb0, b: p },
+    drop: { rpo: true, mesh: 0.95 }, mesh: { kind: "rpo", rb: "b", t: 0.95, at: 0.95, given: null }, rpoRun: { fam: "rpo", rb: "b", decided: null } };
+  const role = () => M.trench.roleOf({ anim: {}, it: { p }, intent: { eyes: false } }, s);
+  const own = M.set.createSet({ seed: 9 }).step({ x: 21, y: 36.5, vx: 0, vy: 0, yaw: Math.PI / 2, foes: [], around: [] }).clone();
+  const shown = new Map(), before = new Map();
+  const W = M.watch.createWatch({ scale: 1, build: () => "lineman", seed: () => "s", own: (id, o = {}) => (id !== "b" || o.ago ? null : own), busy: () => false, shown, before, edits: new Map(),
+    take() {}, let(id) { shown.delete(id); before.delete(id); }, pre() {}, keep() {} });
+  const look = (id) => ({ x: s.byId[id].x, y: s.byId[id].y, vx: 0, vy: 0, yaw: Math.PI / 2, set: id === "b", down: false });
+  let tick = 0;
+  const until = (t) => { while (s.t < t) { tick++; s.t = tick * DT; W.begin(s, look, tick); W.step(); } };
+  until(0.95);
+  s.mesh.given = false; s.rpoRun.decided = 0.95;
+  until(1.5);
+  assert.ok(!W.has("b") && !role(), "he sells the run on");
+  until(2.2);
+  assert.ok(W.has("b") && role(), "then he protects");
+  // With a man to pick up he goes back sooner; a replay reads the same.
+  const busy = { ...p, block: { rusherId: "d" } };
+  assert.ok(M.read.throughMesh(s, busy, 1.05) && !M.read.throughMesh(s, busy, 1.3));
+  assert.ok(M.read.throughMesh({ ...s, tape: true }, p, 0.5));
+  assert.ok(!M.read.throughMesh({ ...s, mesh: { ...s.mesh, kind: "fake" } }, p, 0.5), "play-action fakes are left as they were");
+  assert.ok(!M.read.throughMesh({ ...s, mesh: null }, p, 0.5));
+});
+
+test("a spare blocker turns to a held rusher about to win", () => {
+  const d = { id: "d", rush: { phase: "engaged", blockerId: "a", shedAt: 3, onT: 1, hip: 0, threat: 0.5 } };
+  const s = { phase: "live", t: 2.35, pocket: {}, blocks: [{ by: "a", on: "d", t0: 1, t1: 3, kind: "pass" }] };
+  assert.equal(M.read.threatAt(s, d), 0.5);
+  const tape = { ...s, tape: true }, done = { id: "d", rush: { phase: "free", shedAt: 3, onT: 1, hip: 1, threat: 1 } };
+  assert.equal(M.read.threatAt(tape, done, 1.5), 0);
+  const half = M.read.threatAt(tape, done, 2.35);
+  assert.ok(half > 0.4 && half < 0.6, `threat ${half}`);
+  assert.equal(M.read.threatAt(tape, done, 3.2), 0);
+  assert.equal(M.read.threatAt({ ...s, pocket: null }, d), 0);
+
+  const S = M.set.createSet({ seed: 5, role: "guard", out: 0 });
+  const foes = [{ id: "d", x: 1.6, y: 2, vx: 0, vy: 0, kind: "held", P: null }, { id: "e", x: -1.6, y: 2, vx: 0, vy: 0, kind: "held", P: null }];
+  const I = { ...still, yaw: Math.PI / 2, foes };
+  for (let i = 0; i < 60; i++) S.step(I);
+  const other = foes.find((f) => f.id !== S.foe);
+  other.threat = 0.8;
+  let on = 0;
+  for (let i = 0; i < 150; i++) { S.step(I); if (i > 30 && S.foe === other.id) on++; }
+  assert.ok(on > 110, `watched him ${on} of 119`);
 });

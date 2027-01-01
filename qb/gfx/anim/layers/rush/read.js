@@ -21,6 +21,21 @@ export function isDropback(s) {
   return !isScreen(s);
 }
 
+// Whether `p` is the back of a laid-out option mesh and still running
+// through it at `t`, also when he was kept in to block. After a pull he
+// goes back to his protection, sooner with a man to pick up.
+export function throughMesh(s, p, t = s.t) {
+  const m = s && s.mesh;
+  if (!m || !p || m.rb !== p.id || (m.kind !== "rpo" && m.kind !== "option") || !Number.isFinite(m.at)) return false;
+  if (t >= m.at + 1.5) return false;
+  const R = s.rpoRun, D = R && Number.isFinite(R.decided) ? R.decided : m.given != null ? m.t : -1;
+  if (D < 0 || t < D - 1e-6) return t < m.at + 0.6;
+  if (m.given) return false;
+  if (p.screenBlock && releasedAt(s, p, t)) return false;
+  if (m.kind === "option" && s.optionKeep) return t < Math.max(D, m.at) + 1;
+  return t < m.at + (p.block && p.block.rusherId ? 0.2 : 0.8);
+}
+
 // Whether the snap plays the shaped pocket, where rushers round their
 // blocker's hip and beaten blockers chase.
 export const shaped = (s) => !!s && !!s.pocket;
@@ -45,6 +60,19 @@ export function hipAt(s, d, t = s.t, ctx = null) {
   const at = r.shedAt;
   if (!Number.isFinite(at) || at < t || at - t > 0.6 || !heldAt(s, d, t)) return 0;
   const u = 1 - (at - t) / 0.6;
+  return u * u * (3 - 2 * u);
+}
+
+// How near held rusher `d` is to winning at `t`, 0..1. It rises over the
+// last second or so before the win, ahead of his hip. A replay works it
+// out from when he came free.
+export function threatAt(s, d, t = s.t, ctx = null) {
+  const r = d && d.rush;
+  if (!r || !s.pocket) return 0;
+  if (!replayed(s, ctx)) return r.phase === "engaged" && r.threat > 0 ? Math.min(1, r.threat) : 0;
+  const at = r.shedAt;
+  if (r.threat === undefined || !Number.isFinite(at) || at < t || at - t > 1.3 || !heldAt(s, d, t)) return 0;
+  const u = 1 - (at - t) / 1.3;
   return u * u * (3 - 2 * u);
 }
 
