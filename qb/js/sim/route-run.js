@@ -908,6 +908,19 @@ export function relayRoute(r) {
   schedule(r, run.now);
 }
 
+// He doesn't sit after all: on down the route.
+export function runOn(r) {
+  const run = r.route.run;
+  run.sits = false;
+  const L = run.legs.find((q, k) => k >= run.k && q.end === "sit") || run.legs[run.k];
+  const b = L && r.breaks[L.b];
+  if (b && b.off == null) {
+    b.off = run.now;
+    b.made = false;
+  }
+  relayRoute(r);
+}
+
 // Coming to a window he may move (a back's angle against zone), he reads
 // where the underneath defenders will be and sits in the open grass nearest
 // his spot. Closer in he checks it once more. He always sits.
@@ -957,19 +970,6 @@ export function pickWindow(state, r) {
   }
   if (bx === wp.x && by === wp.y) return;
   route.pts[L.i] = { ...wp, x: bx, y: by };
-  relayRoute(r);
-}
-
-// He doesn't sit after all: on down the route.
-export function runOn(r) {
-  const run = r.route.run;
-  run.sits = false;
-  const L = run.legs.find((q, k) => k >= run.k && q.end === "sit") || run.legs[run.k];
-  const b = L && r.breaks[L.b];
-  if (b && b.off == null) {
-    b.off = run.now;
-    b.made = false;
-  }
   relayRoute(r);
 }
 
