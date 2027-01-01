@@ -2,6 +2,8 @@
 
 // A lineman the game turns more than half way round during his get-off
 // keeps to the side he was turning to (qb/gfx/anim/layers/stance.js).
+// Where a give waits for the mesh (s.rpoRun.asked), his get-off is over by
+// then and the first test watches his turn from the handoff on.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -32,13 +34,15 @@ test.before(async () => {
 // Which way the hips face on the field.
 const heading = (fk, face) => { const g = fk.gp; return face + Math.atan2(-(g[38] - g[68]), g[36] - g[66]); };
 
-// The lineman watched and when the handoff is pressed.
-const TURN = { date: "2027-01-18", book: "reid", pick: "o_RT", at: 0.4 };
+// The lineman watched and when the handoff is pressed. `runType` and
+// `runSide`, when given, name the run handed off.
+const TURN = { date: "2027-01-07", book: "reid", pick: "o_LT", at: 0.4 };
 
 test("a lineman turns smoothly after an RPO give", () => {
   const E = M.engine, day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${TURN.date}.json`), "utf8")), b = day.books[TURN.book], sc = b.scenarios[0];
   const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: TURN.book, snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
-  const s = E.createSnap({ ...M.game.snapSetup(game, sc), playClock: 20 });
+  const run = TURN.runType ? { runType: TURN.runType, runSide: TURN.runSide } : {};
+  const s = E.createSnap({ ...M.game.snapSetup(game, sc), playClock: 20, ...run });
   s.analysis = sc.analysis;
   E.command(s, { type: "set" });
   assert.ok(s.drop.rpo, "the snap is an RPO");
@@ -47,16 +51,25 @@ test("a lineman turns smoothly after an RPO give", () => {
   const draw = (cut = false) => { now += E.DT; return core.update({ state: s, theme: env.theme, now, lead: 0, cut }); };
   draw(true);
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); if (n % 6 === 0 || s.phase !== "presnap") draw(); }
-  while (s.phase === "live" && s.t < TURN.at - 1e-6) { E.step(s, E.DT); draw(); }
-  assert.ok(E.command(s, { type: "give" }));
-  s.runAwaitingFilm = false;
-  const film = M.film.createRunFilm(s);
-  for (let k = 0; k < 600 && s.t < 1.1; k++) {
-    film.step(E.DT);
+  const watch = () => {
     const m = draw().men.find((q) => q.id === TURN.pick), h = heading(m.fk, m.frame.face);
     if (last !== null) { const d = wrap(h - last); worst = Math.max(worst, Math.abs(d)); total += d; }
     last = h;
+  };
+  while (s.phase === "live" && s.t < TURN.at - 1e-6) { E.step(s, E.DT); draw(); }
+  assert.ok(E.command(s, { type: "give" }));
+  // A give pressed early waits for the mesh. He is then watched from the
+  // frame before the handoff for 0.7 s after it.
+  const waits = !!s.rpoRun;
+  for (let k = 0; k < 600 && s.phase === "live" && !s.qbPulled; k++) {
+    E.step(s, E.DT);
+    if (s.phase === "live") { last = null; watch(); }
   }
+  s.runAwaitingFilm = false;
+  const film = M.film.createRunFilm(s);
+  assert.ok(film, "the ball is handed off");
+  const until = waits ? s.t + 0.7 : 1.1;
+  for (let k = 0; k < 600 && s.t < until; k++) { film.step(E.DT); watch(); }
   assert.deepEqual(core.layerErrors, []);
   assert.ok(Math.abs(total) > 2.5, `he turned ${total} rad`);
   assert.ok(worst < 0.7, `he turned ${worst} rad in one frame`);
