@@ -91,6 +91,7 @@ export function ownExit(s) {
 export function pocketMoves(s) {
   const none = { climb: false, escape: false, run: false, plant: false, slide: false };
   if (!s || s.phase !== "live" || s.ball.state !== "held" || !s.setup.scramble) return none;
+  if (s.tackle && s.t >= s.tackle.t0) return none;
   // A runner he has steered can slide behind the line too, once he has crossed it.
   const own = !!s.free && ownExit(s);
   if (s.qbRunner) return { ...none, slide: s.qb.y > s.los || (!!s.steered && s.crossedAt !== undefined) };
@@ -114,6 +115,7 @@ export function pocketMoves(s) {
 // RPO/option handoffs (once kept or past the line, full open-field steering).
 export function canManualMove(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble) return false;
+  if (s.tackle && s.t >= s.tackle.t0) return false;
   if (s.qbRunner) return true;
   if (freeOn(s)) return freeReady(s);
   if (!s.drop) return true;

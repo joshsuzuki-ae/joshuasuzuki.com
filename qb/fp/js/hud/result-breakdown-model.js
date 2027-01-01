@@ -6,6 +6,7 @@ import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manO
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
 import { screenNotes, screenSection } from "./screen-card-model.js";
 import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
+import { later } from "../../../js/app/play-moment.js";
 
 const TIMING = {
   on: ["On time", "good"],
@@ -174,14 +175,24 @@ function feetStats(c) {
   return out;
 }
 
+// When he was sacked: the moment the grade names, or contact.
+function sackedAt(c) {
+  if (!c.s.tackle) return c.r.t;
+  for (const n of c.g.notes || []) {
+    const m = /^Sacked (?:from the blind side )?at ([\d.]+) s\./.exec(n || "");
+    if (m) return Number(m[1]);
+  }
+  return c.s.tackle.t0;
+}
+
 function timingSection(c, notes) {
   const stats = [];
   const rest = [];
   let verdict = timingOf(c);
   const t = c.g.timeToThrow;
-  if (num(t) && t > 0) stats.push(stat("Release", sec(t, 2), verdict ? (verdict[1] === "good" ? "" : verdict[1]) : t < 2.5 ? "good" : t < 3 ? "warn" : "bad"));
+  if (num(t) && t > 0) stats.push(stat("Release", sec(t, 2), verdict ? (verdict[1] === "good" ? "" : verdict[1]) : t < later(c.s, 2.5) ? "good" : t < later(c.s, 3) ? "warn" : "bad"));
   const released = stats[0];
-  if (c.kind === "sack" && num(c.r.t)) stats.push(stat(c.r.blind ? "Blind side" : "Sacked at", sec(c.r.t, 2), "bad"));
+  if (c.kind === "sack" && num(c.r.t)) stats.push(stat(c.r.blind ? "Blind side" : "Sacked at", sec(sackedAt(c), 2), "bad"));
   for (const n of notes) {
     let m;
     if ((m = /^(Late|A shade early): his moment was ([\d.]+) s and you pressed throw at ([\d.]+) s\.$/.exec(n))) {
