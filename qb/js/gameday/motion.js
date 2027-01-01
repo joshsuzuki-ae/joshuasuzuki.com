@@ -8,7 +8,7 @@ import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
+import { winShoulder, rushFace, squaresUp, keepsOn, goneToTackle } from "./pocket-fit.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
 import { hitOf, struggleFace } from "./struggle.js";
@@ -3791,7 +3791,7 @@ function target(p, ctx, r, now, keeps = true) {
       const locked = !!(man && !man.free && (drives || leads || (p.block && p.block.engaged) || state.tape));
       const strikeFar = !man || man.free ? 1.25 : locked || p.vy > 0.5 ? 1.55 : 1.25;
       const frontMin = locked ? 0.15 : 0.22;
-      if (man && !o.beaten && md < strikeFar && mf > frontMin) {
+      if (man && !o.beaten && md < strikeFar && mf > frontMin && !(state.tackle && goneToTackle(p, man, state))) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
         const punch = 0.34 + 0.1 * smooth(clamp((1.55 - md) / 0.5, 0, 1));
         o.pitch = (drives ? 0.5 : 0.42) + drive;

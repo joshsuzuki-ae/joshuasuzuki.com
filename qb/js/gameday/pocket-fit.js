@@ -77,6 +77,21 @@ export function squaresUp(p, state) {
   return !!k && (holds(k, state.t) || (state.t - k.t1 < TURNS && (won(p, k) || cut(state, k))));
 }
 
+// Whether `r`, the rusher `b` had, was let go in the struggle to make or
+// join the tackle. His blocker watches him go and keeps no hands on him.
+// (s.struggle.joiners names those on their way; s.tackle.helpers, those
+// who got there.)
+export function goneToTackle(b, r, state) {
+  const T = state.tackle;
+  if (!T || !r.rush || r.rush.phase !== "free" || state.t < T.t0 - 1e-6) return false;
+  const k = blockOf(r, state);
+  if (!k || k.by !== b.id || holds(k, state.t) || k.t1 < T.t0 - 1e-6 || won(r, k)) return false;
+  if (T.by === r.id) return true;
+  const coming = state.struggle && state.struggle.joiners;
+  if (Array.isArray(coming) && coming.includes(r.id)) return true;
+  return !!T.helpers && T.helpers.some((h) => h.id === r.id);
+}
+
 // The way a rusher faces. The simulation turns him along the way the pair
 // travels, which can be away from the quarterback. Anywhere from the
 // quarterback round to his blocker (or, once free, to the way he runs) is
