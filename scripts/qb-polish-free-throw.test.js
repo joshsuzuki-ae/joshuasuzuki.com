@@ -956,7 +956,7 @@ test("a pick after leaving in good time isn't blamed on a late throw", () => {
   const p = of("out").find((x) => x.k && thrown(x.s) && x.s.throwInfo.run.off);
   const late = (at) => regrade(p.s, (s) => {
     Object.assign(s.result, { kind: "int", why: "", yards: 0, td: false });
-    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1 });
+    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1, commandT: s.lastBeat + 1 });
     s.free.footwork.commit = RUSHED(s, at(s));
   }).g.notes.some((n) => /Late throws give/.test(n));
   assert.equal(late(() => 0.3), false);

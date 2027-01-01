@@ -273,7 +273,12 @@ function held(s) {
 }
 
 test("a queued throw holds him behind the line", () => {
-  const charging = (x, y, short) => go(set({ playerEyes: true }), x, y, 3, 1, (q) => q.qb.y > q.los - short);
+  // (A tick at full speed covers 0.12 yd, so past the line start on the mark itself.)
+  const charging = (x, y, short) => {
+    const s = go(set({ playerEyes: true }), x, y, 3, 1, (q) => q.qb.y > q.los - short);
+    if (short < 0) s.qb.y = s.los - short;
+    return s;
+  };
   for (const short of [0.8, 0.3, 0, -0.1]) {
     const s = charging(0, 1, short);
     queue(s);

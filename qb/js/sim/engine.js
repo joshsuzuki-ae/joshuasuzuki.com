@@ -4654,7 +4654,6 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
-  if (state.hitch && !state.free && state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y) && freeDrop(state) && freeReady(state)) leaveStep(state, qb);
   if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {

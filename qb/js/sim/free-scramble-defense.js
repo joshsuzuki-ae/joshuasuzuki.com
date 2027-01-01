@@ -22,6 +22,7 @@ import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./players.js";
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
+import { COVER } from "./cover-move.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -388,6 +389,14 @@ export const DEFEND = {
   bDodgePace: 0.8, // share of his pace that rusher has
   bPocket: 0.52, // added to the chance of a miss meanwhile
   bPocketAgain: 0.6, // share of that kept for each miss already made
+  // Rolling out flat to the side once his drop is done, from a clean
+  // pocket. He hitches up there, so a held edge rusher often stands level
+  // with him, and the defense wakes only as he reaches that man. From the
+  // moment he commits, the blocker rides his man off the path at `bCarry`.
+  bWashFor: 1.2, // seconds of that in a snap
+  bWashFrom: 0.85, // sideways share of his way from which it counts
+  bWashLook: 3.5, // yards ahead a blocker sees him coming
+  bWashRoom: 1.0, // yards off his path the man is taken
   bClock: 0.4, // extra seconds of an escape before the clock tightens the chase
   bDropFor: 0.4, // extra seconds the way out lasts out of the drop
   bDrop: 0.2, // extra share of it there
@@ -474,7 +483,7 @@ export function freeDefenseTick(state, dt) {
   let D = f.def;
   const h = f.home || { x: 0, y: 0 };
   if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fit: fitKind(state), fitAt: null, held: {}, grace: 0, graceK: 0, dropOut: false, woke: 0 };
-  if (measured(state) && D.dodge === undefined) Object.assign(D, { dodge: 0, dodged: 0, way: 0, wide: 0, walked: false });
+  if (measured(state) && D.dodge === undefined) Object.assign(D, { dodge: 0, dodged: 0, way: 0, wide: 0, walked: false, wash: 0, washed: 0, washTo: {} });
   if (state.misses && state.misses.length) groundMisses(state, dt);
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
@@ -509,7 +518,10 @@ export function freeDefenseTick(state, dt) {
   D.py = hy;
 
   const set = state.setPoint || state.dropTarget;
-  if (measured(state)) readDodge(state, D, sp, dt);
+  if (measured(state)) {
+    readDodge(state, D, sp, dt);
+    readWash(state, D, sp, dt);
+  }
   if (D.awake === null) {
     if (!left) {
       if (state.drop.boot) {
@@ -626,6 +638,70 @@ function readDodge(state, D, sp, dt) {
   // side he has to get past the other edge.
   const share = D.way < 0.7 ? lerp(DEFEND.bDodgeUp, DEFEND.bDodgeSlant, clamp((D.way - 0.3) / 0.4, 0, 1)) : lerp(DEFEND.bDodgeSlant, 1, flatness(D.way));
   D.dodge = share * (D.fit ? DEFEND.graceFit : 1);
+}
+
+// Whether he is committed to rolling out flat from the top of his drop
+// (0..1). One budget a snap, and none for a tap, a walk, a breakout from
+// the drop or an escape from pressure, which has its own way out.
+function readWash(state, D, sp, dt) {
+  const f = state.free;
+  const k = f.body;
+  D.wash = 0;
+  if (state.qbRunner || f.ride || f.abandoned || !k || k.out || k.assist || assisted(state) || !f.go || D.fit || D.sneak) return;
+  if (D.washed >= DEFEND.bWashFor || sp < 1.5 || k.gap > 0 || Math.abs(k.ux) < DEFEND.bWashFrom) return;
+  if (Math.min(k.pace, k.built) < 0.5 || hot(f.go, state)) return;
+  D.washed += dt;
+  D.wash = clamp((DEFEND.bWashFor - D.washed) / 0.3, 0, 1);
+}
+
+// The pace across his path a blocker takes a held man at to clear it, as
+// [x, y], or null when that man is clear of it.
+function washOf(state, D, r) {
+  if (!(D.wash > 0)) return null;
+  const qb = state.qb;
+  const qs = speedOf(qb);
+  if (qs < 1.5) return null;
+  const ux = qb.vx / qs;
+  const uy = qb.vy / qs;
+  const rx = r.x - qb.x;
+  const ry = r.y - qb.y;
+  const ahead = rx * ux + ry * uy;
+  if (ahead < -0.3 || ahead > DEFEND.bWashLook) return null;
+  const across = rx * -uy + ry * ux;
+  if (Math.abs(across) > DEFEND.bWashRoom + 0.4) return null;
+  // (The same side holdPair takes him to.)
+  const sg = D.washTo[r.id] || (D.washTo[r.id] = Math.abs(across) < 0.3 ? (r.rush.edge ? -Math.sign(ux || 1) : 1) : Math.sign(across));
+  const need = DEFEND.bWashRoom - across * sg;
+  if (need <= 0) return null;
+  const v = Math.min(DEFEND.bCarry, need / Math.max(0.25, ahead / qs));
+  return [-uy * sg * v, ux * sg * v];
+}
+
+// One step of a held rusher in his path before the defense wakes. The
+// block runs out when it would have.
+function washStep(state, D, r, dt) {
+  const rs = r.rush;
+  if (rs.phase !== "engaged" || !rs.blockerId || rs.readsScreen || rs.contain) return false;
+  if ((rs.chaseFake && state.t < 1.2) || (rs.crash && state.t < rs.crash.until) || (rs.loop && state.t < rs.loop.delay + 0.5)) return false;
+  const w = washOf(state, D, r);
+  if (!w) return false;
+  const add = dt * (1 + state.pocketCollapse * 0.8 + state.qbDrift * 0.6 * (rs.edge ? 1 : 0.2));
+  if (rs.engagedT + add >= rs.winT) return false;
+  rs.engagedT += add;
+  easePair(r, lerp(r.vx, w[0], D.wash), lerp(r.vy, w[1], D.wash), DEFEND.bEase * dt);
+  return true;
+}
+
+function easePair(r, wx, wy, lim) {
+  let ex = wx - r.vx;
+  let ey = wy - r.vy;
+  const e = hypot(ex, ey);
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  r.vx += ex;
+  r.vy += ey;
 }
 
 // 0 going out at an angle or straighter up, 1 going flat to the side.
@@ -915,23 +991,19 @@ function holdPair(state, D, r, edge, dt, share = 1) {
       const ux = qb.vx / qs;
       const uy = qb.vy / qs;
       const across = -dx * -uy + -dy * ux;
-      const sg = Math.abs(across) < 0.3 ? (r.rush.edge ? -Math.sign(ux || 1) : 1) : Math.sign(across);
+      const sg = (D.wash > 0 && D.washTo[r.id]) || (Math.abs(across) < 0.3 ? (r.rush.edge ? -Math.sign(ux || 1) : 1) : Math.sign(across));
       cx = -uy * sg * DEFEND.bCarry - (dx / l) * 0.8;
       cy = ux * sg * DEFEND.bCarry - (dy / l) * 0.8;
     }
     wx = lerp(wx, cx, near);
     wy = lerp(wy, cy, near);
   }
-  let ex = wx - r.vx;
-  let ey = wy - r.vy;
-  const e = hypot(ex, ey);
-  const lim = DEFEND.bEase * dt;
-  if (e > lim) {
-    ex *= lim / e;
-    ey *= lim / e;
+  const w = washOf(state, D, r);
+  if (w) {
+    wx = lerp(wx, w[0], D.wash);
+    wy = lerp(wy, w[1], D.wash);
   }
-  r.vx += ex;
-  r.vy += ey;
+  easePair(r, wx, wy, DEFEND.bEase * dt);
 }
 
 // Whether a rusher still held by his blocker lets a moving quarterback by.
@@ -990,7 +1062,8 @@ export function freeRush(state, r, dt) {
   const D = awake(state);
   if (!D) {
     const A = defOf(state);
-    return !!A && A.dodge > 0 && state.phase === "live" && dodgeStep(state, A, r, dt);
+    if (!A || state.phase !== "live") return false;
+    return (A.dodge > 0 && dodgeStep(state, A, r, dt)) || (A.wash > 0 && washStep(state, A, r, dt));
   }
   if (state.phase !== "live") return false;
   const rs = r.rush;
@@ -1001,7 +1074,7 @@ export function freeRush(state, r, dt) {
   const m = man(state, D, r);
   const edge = edgeOf(D, r);
   if (m.on === null) m.on = D.awake + (edge ? DEFEND.edgeRead : DEFEND.rushRead) * vary(r);
-  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape)))) return D.dodge > 0 && dodgeStep(state, D, r, dt);
+  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape)))) return (D.dodge > 0 && dodgeStep(state, D, r, dt)) || (D.wash > 0 && washStep(state, D, r, dt));
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
 
   if (b && rs.phase === "engaged") {
@@ -1139,7 +1212,16 @@ function noteGait(state, d) {
   if (!c || !L || !d.kin) return;
   const gait = d.kin.gait;
   if (c.openT === null && gait === "run") c.openT = state.t;
-  if (L.gait === gait || state.t - L.since < 0.3) return;
+  // (Debounced as cover-move.js does.)
+  if (gait === L.gait) {
+    L.next = gait;
+    return;
+  }
+  if (gait !== L.next) {
+    L.next = gait;
+    L.nextT = state.t;
+  }
+  if (state.t - L.nextT < COVER.settle || state.t - L.since < COVER.dwell) return;
   L.gait = gait;
   L.since = state.t;
   if (c.gaits.length < 40) c.gaits.push({ t: state.t, gait });

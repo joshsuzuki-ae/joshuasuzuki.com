@@ -238,8 +238,10 @@ test("the engine walks on a light push and runs on a firm one", async () => {
   const { freeStickVector } = await ctl("stick.js");
   const { strideBy } = await ctl("gamepad/pad.js");
   for (const [light, firm] of [[freeStickVector(15, 0), freeStickVector(40, 0)], [strideBy(0.35, 0), strideBy(0.8, 0)]]) {
-    const a = to(live("verts"), 1.5);
-    const b = to(live("verts"), 1.5);
+    const a = live("verts");
+    const b = live("verts");
+    to(a, a.drop.setTime + 0.2);
+    to(b, b.drop.setTime + 0.2);
     go(a, light);
     go(b, firm);
     assert.equal(a.moveInput.pace, 0);

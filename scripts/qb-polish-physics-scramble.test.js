@@ -156,6 +156,34 @@ test("he slips by a rusher his blocker still holds", () => {
   assert.ok(!freeSlips(s, r, 0.7));
 });
 
+test("rolling out flat from the top of the drop, a blocker rides his man off the path", () => {
+  tuned({ pressed: -99, bPressed: 0 }, () => {
+    const roll = (x, y, pace) => go(set({}, { rush: false }), x, y, 0.45, pace);
+    const s = roll(1, 0);
+    const D = s.free.def;
+    assert.ok(D.wash > 0.9 && D.awake === null);
+    const r = s.rushers.find((q) => q.rush.edge);
+    const b = s.offense.find((q) => q.block);
+    Object.assign(r, { down: 0, x: s.qb.x + 2.5, y: s.qb.y + 0.1, vx: 0, vy: 0 });
+    Object.assign(r.rush, { phase: "engaged", blockerId: b.id, engagedT: 0, winT: 5 });
+    Object.assign(b, { x: r.x - 0.5, y: r.y + 0.3 });
+    const y0 = r.y;
+    wait(s, 0.2);
+    assert.ok(r.y < y0 - 0.05, `an edge level with him goes on past: ${r.y - y0}`);
+    assert.ok(r.rush.engagedT >= 0.19, "the block runs on meanwhile");
+    D.washed = DEFEND.bWashFor;
+    wait(s, DT);
+    assert.equal(D.wash, 0, "once a snap");
+    assert.equal(roll(1, 0, 0.2).free.def.wash, 0, "none for a walk");
+    assert.equal(roll(0.7, 0.7).free.def.wash, 0, "none at an angle");
+    const early = snap({}, { rush: false });
+    go(early, 1, 0, 1.2);
+    assert.ok(early.free.abandoned);
+    assert.equal(early.free.def.wash, 0, "none breaking out of the drop");
+  });
+  tuned({ pressed: 99 }, () => assert.equal(go(set({}, { rush: false }), 1, 0, 0.45).free.def.wash, 0, "none under pressure"));
+});
+
 test("blocks give warning before they are shed, and chasers run on their own bodies", () => {
   let warned = 0;
   for (const seed of [1, 2, 3, 4]) {
