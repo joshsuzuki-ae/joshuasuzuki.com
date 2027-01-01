@@ -185,6 +185,7 @@ export default function create() {
       const off = releaseOf(p);
       G.relTo = Math.abs(off) > 0.07 ? -Math.sign(off) * clamp(0.35 + Math.abs(off) * 0.8, 0, 1) : 0;
     }
+    if (go > 0.6 && S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst") && p.routeKey !== "mesh") G.checks = true;
     if (mode === "fire") G.kind = blockKind(s, p.id, t);
     P.state = GO; P.out = 0; P.leaving = false; P.rate = 0; P.swapped = false; P.still = 0; P.forced = false;
     P.carry.on = P.held.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
@@ -786,7 +787,7 @@ export default function create() {
     if (P.state === GO && P.lr > 0) {
       const C = P.carry;
       if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1], P.synced && G.strides);
-      carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u);
+      carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u, G.fk, 1 / Math.max(P.lr, P.rate * 0.8), (P.w + P.wl) / 2);
     }
     mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry, P.state === GO ? P.held : null);
   }

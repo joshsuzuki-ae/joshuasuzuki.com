@@ -169,7 +169,7 @@ export function breaksUnder(m) {
 }
 
 // ---- Carrying the feet over.
-export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0, step: false });
+export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0, step: false, rate: new Float64Array(2) });
 
 // Starts carrying: `mine` and `under` are FKs in rig frame f. `step`:
 // the two strides already keep time with each other.
@@ -180,14 +180,50 @@ export function carryFrom(C, sk, mine, under, f, downL, downR, step = false) {
     const b = sk.sides[i].foot * 3, x = mine.gp[b], z = mine.gp[b + 2];
     for (let j = 0; j < 3; j++) C.off[i * 3 + j] = mine.gp[b + j] - under.gp[b + j];
     C.at[i * 2] = f.x + z * c - x * n; C.at[i * 2 + 1] = f.y + z * n + x * c;
-    C.held[i] = (i ? downR : downL) > 0.5; C.r[i] = 1; C.span[i] = 1;
+    C.held[i] = (i ? downR : downL) > 0.5; C.r[i] = 1; C.span[i] = 1; C.rate[i] = 1;
   }
   C.on = true; C.t = 0;
 }
 
+const ease = (x) => x * x * (3 - 2 * x);
+
+// Two strides in step: each foot goes straight from the one to the other,
+// mostly while it is in the air. `hips` is the share of `mine` the hips
+// still have; a foot is kept within reach of them, easing off before the
+// knee locks.
+function blendOn(C, sk, mine, under, pose, left, dt, u, hips) {
+  const A = mine.gp, U = under.gp;
+  for (let i = 0; i < 2; i++) {
+    const S = sk.sides[i], b = S.foot * 3, h = S.leg.a * 3, o = i * 3;
+    const low = Math.min(A[b + 1], U[b + 1]) - S.ankle, down = pose.c[i] > 0.5 || low < 0.06 * u;
+    if (dt > 0) {
+      C.rate[i] += ((down ? 0.35 : 1.7) - C.rate[i]) * Math.min(1, dt / 0.05);
+      // Whatever is left is gone by the end, and none of it at once.
+      const owed = left > 1e-3 ? C.r[i] * Math.min(1, (dt / Math.max(dt, C.span[i] * left)) * C.rate[i]) : C.r[i];
+      C.r[i] = clamp(Math.min(C.r[i] - owed, left * 2.2), 0, 1);
+    }
+    const k = ease(C.r[i]);
+    let x = U[b] + (A[b] - U[b]) * k, y = U[b + 1] + (A[b + 1] - U[b + 1]) * k, z = U[b + 2] + (A[b + 2] - U[b + 2]) * k;
+    const hx = U[h] + (A[h] - U[h]) * hips, hy = U[h + 1] + (A[h + 1] - U[h + 1]) * hips, hz = U[h + 2] + (A[h + 2] - U[h + 2]) * hips;
+    const L = S.leg.lu + S.leg.ll, r = Math.hypot(x - hx, y - hy, z - hz), soft = 0.07 * L, from = 0.995 * L - soft;
+    if (r > from) {
+      // Never nearer than either stride has it at the ends of the blend.
+      const ra = Math.hypot(A[b] - A[h], A[b + 1] - A[h + 1], A[b + 2] - A[h + 2]), ru = Math.hypot(U[b] - U[h], U[b + 1] - U[h + 1], U[b + 2] - U[h + 2]);
+      const eased = from + soft * (1 - Math.exp((from - r) / soft));
+      const to = Math.min(r, Math.max(eased, ru + (ra - ru) * k)), q = to / r;
+      x = hx + (x - hx) * q; y = hy + (y - hy) * q; z = hz + (z - hz) * q;
+    }
+    C.out[o] = x - U[b]; C.out[o + 1] = y - U[b + 1]; C.out[o + 2] = z - U[b + 2];
+  }
+  return C.out;
+}
+
 // Advances the carry. `left` is the share of the handover still to go
 // (1 to 0). Fills C.out with each foot's offset from the pose underneath.
-export function carryOn(C, sk, under, pose, f, left, dt, u) {
+// In step, `mine` is the stride handed over from, `over` the seconds the
+// handover takes and `hips` the share of `mine` the hips keep.
+export function carryOn(C, sk, under, pose, f, left, dt, u, mine = null, over = 0.3, hips = 0) {
+  if (C.step && mine) { C.span[0] = C.span[1] = over; C.t += dt; return blendOn(C, sk, mine, under, pose, left, dt, u, hips); }
   C.t += dt;
   const c = Math.cos(f.face) / f.k, n = Math.sin(f.face) / f.k;
   for (let i = 0; i < 2; i++) {
@@ -198,21 +234,14 @@ export function carryOn(C, sk, under, pose, f, left, dt, u) {
       const dx = C.at[i * 2] - f.x, dy = C.at[i * 2 + 1] - f.y;
       const ox = -dx * n + dy * c - ux, oz = dx * c + dy * n - uz;
       C.off[o] = ox; C.off[o + 2] = oz;
-      // In step, it may wait a moment for the foot underneath to land.
-      const waits = C.step && C.t < 0.1;
-      if ((!down && !waits) || left < 0.65 || Math.hypot(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
+      if (!down || left < 0.65 || Math.hypot(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
     }
     // Worked off mostly in the air, and all of it by the end.
     if (!C.held[i]) C.r[i] = clamp(Math.min(C.r[i] - dt * (down ? 1.5 : 5), left / C.span[i]), 0, 1);
     const r = C.r[i];
     const k = r * r * (3 - 2 * r), far = Math.hypot(C.off[o], C.off[o + 2]);
     C.out[o] = C.off[o] * k; C.out[o + 2] = C.off[o + 2] * k;
-    if (C.step) {
-      // In step the stride's own lift serves: heights meet at once, so
-      // that no foot hovers over its plant or kicks higher than either.
-      const q = clamp(1 - C.t / 0.12, 0, 1);
-      C.out[o + 1] = Math.max(S.ankle - uy, C.off[o + 1] * q * q * (3 - 2 * q));
-    } else C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
+    C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
   }
   return C.out;
 }
