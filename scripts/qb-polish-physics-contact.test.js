@@ -6,7 +6,7 @@ import { DT, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH, GOAL_OPP } from "../qb/js/sim/field.js";
-import { CONTACT, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
+import { CONTACT, meetBall, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
 
 const CONCEPTS = ["stick", "slantFlat", "mesh", "curlFlat", "drive", "flood", "dagger", "texas"];
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "tampa2"];
@@ -238,6 +238,37 @@ test("a catch coming back to the ball turns upfield", () => {
   for (let n = 0; n < 75; n++) step(s);
   assert.ok(c.vy > 1.5, `vy ${c.vy}`);
   assert.ok(Math.abs(c.x - 26) < 4);
+});
+
+test("contact leaves the carrier's velocity continuous", () => {
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  const d = s.defense[7];
+  for (let i = 0; i < 24; i++) {
+    s.setup.throwSeed = i;
+    const a = (i / 24) * 2 * Math.PI;
+    const v = 3 + (i % 5) * 1.2;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: v });
+    Object.assign(d, { x: 26 + Math.sin(a), y: 50 + Math.cos(a), vx: -3 * Math.sin(a), vy: -3 * Math.cos(a) });
+    const T = startTackle(s, c, d, { kind: "complete" }, i % 6 === 5);
+    assert.deepEqual(T.hit, { cvx: 0, cvy: v, dvx: d.vx, dvy: d.vy, facing: c.facing });
+    s.t += DT;
+    struggleStep(s, DT);
+    const jump = Math.hypot(c.vx, c.vy - v);
+    assert.ok(jump < 0.5, `${T.kind}: velocity jumped ${jump}`);
+  }
+});
+
+test("a rusher who comes to the pile is off his block", () => {
+  const { s, c } = staged(0, 26, 50, 0, 5);
+  const r = s.defense.find((d) => d.rush);
+  r.rush.phase = "engaged";
+  Object.assign(r, { x: 26, y: 44, vx: 0, vy: 5 });
+  const d = s.defense.find((o) => !o.rush);
+  Object.assign(d, { x: 26, y: 51, vx: 0, vy: -2 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  step(s);
+  assert.equal(r.rush.phase, "free");
+  assert.equal(typeof meetBall, "function");
 });
 
 test("the same snap plays out the same way", () => {
