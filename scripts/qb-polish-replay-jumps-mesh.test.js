@@ -13,6 +13,7 @@ import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
 import { withRecording } from "../qb/fp/js/motion/tape-recording.js";
 import { createMeshEase, momentOf } from "../qb/js/gameday/motion.js";
+import { plannedMesh, meshShort } from "../qb/js/gameday/option-mesh.js";
 import { createDriver } from "../qb/gfx/anim/driver.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
@@ -51,11 +52,13 @@ function taped(concept, act = null, more = {}) {
   return { s, frames, back: s.offense.find((p) => p.routeKey === "mesh") };
 }
 
+const pass = (s) => ({ type: "throw", id: s.reads[0].id, throwType: "bullet" });
 const GIVE = taped("rpoStick");
 const EARLY = taped("rpoStick", [0.3, { type: "give" }]);
-const THROW = taped("rpoStick", [0.3, (s) => ({ type: "throw", id: s.reads[0].id, throwType: "bullet" })]);
+const THROW = taped("rpoStick", [0.3, pass]);
 const KEEP = taped("zoneRead", [0.4, { type: "keep" }]);
 const SHOVEL = taped("shovel");
+const RIDES = [GIVE, EARLY, THROW, KEEP, SHOVEL];
 
 // The real flow over a taped play, read as main.js reads it.
 function replay(P, { marked = true } = {}) {
@@ -96,30 +99,88 @@ const direct = (R, i) => {
 };
 const index = (tape) => tape.step + tape.fraction;
 
+// The ease over the start of a tape, checked against live play.
+function curve(P, n = 90) {
+  const R = replay(P), plain = createMeshEase(), out = [];
+  plain.update({ ...P.s, phase: "presnap" }, 0);
+  for (let i = 0; i < Math.min(n, P.frames.length); i++) {
+    R.seek(i);
+    const { tape, state } = R.frame();
+    const m = momentOf(state, tape);
+    const want = vec(plain.update(m, (i + 1) * DT, false, true));
+    const got = vec(R.ease.update(m, 123, false, true, tape));
+    same(got, want, `${P.s.concept} step ${i}`);
+    out.push(len(got));
+  }
+  return out;
+}
+
+// On a planned mesh (gameday/option-mesh.js) the back runs close by the
+// quarterback himself, and the ease closes only what the plan leaves over
+// 0.95 yd. The plays are looked at as planned, and given a wider meeting
+// so that the other checks still have an ease to follow.
+const PLANNED = plannedMesh(GIVE.s);
+const slots = (P) => [P.s.offense.indexOf(P.s.qb) * 7, P.s.offense.indexOf(P.back) * 7];
+// Plans the meeting `gap` yd apart, on the side it was planned on.
+function plan(P, gap) {
+  const m = P.s.mesh, d = Math.hypot(m.x - m.qx, m.y - m.qy);
+  P.s.mesh = { ...m, x: m.qx + ((m.x - m.qx) / d) * gap, y: m.qy + ((m.y - m.qy) / d) * gap };
+}
+
+// Meets 1.5 yd apart, with the back's path drawn in round that spot.
+function widened(P) {
+  if (!plannedMesh(P.s)) return P;
+  plan(P, 1.5);
+  const m = P.s.mesh, [q, b] = slots(P), near = (v) => 0.4 * Math.tanh(v / 2);
+  P.frames = P.frames.map((f) => {
+    const g = f.slice();
+    g[b] = f[q] + m.x - m.qx + near(f[b] - f[q]);
+    g[b + 1] = f[q + 1] + m.y - m.qy + near(f[b + 1] - f[q + 1]);
+    return g;
+  });
+  return P;
+}
+
+// Runs `look` on a widened play with another plan and path.
+function meanwhile(P, mesh, frames, look) {
+  const was = [P.s.mesh, P.frames];
+  [P.s.mesh, P.frames] = [mesh, frames];
+  try { return look(); } finally { [P.s.mesh, P.frames] = was; }
+}
+const asPlanned = PLANNED ? RIDES.map((P) => ({ P, mesh: P.s.mesh, frames: P.frames })) : [];
+RIDES.forEach(widened);
+
+test("a planned mesh eases the back in only by what the plan leaves over", { skip: !PLANNED && "no planned mesh" }, () => {
+  for (const { P, mesh, frames } of asPlanned) meanwhile(P, mesh, frames, () => {
+    const short = meshShort(P.s, 0.95), most = Math.max(...curve(P));
+    assert.ok(most <= short + 1e-9, `${P.s.concept} eases ${most} of ${short}`);
+  });
+  meanwhile(GIVE, GIVE.s.mesh, GIVE.frames, () => {
+    plan(GIVE, 1.15);
+    const most = Math.max(...curve(GIVE));
+    assert.ok(most <= 0.2 + 1e-9 && most > 0.19, `a plan 0.2 yd too wide eases ${most}`);
+  });
+  // A press that waits for the ride does not end it.
+  const held = widened(taped("rpoStick", [0.5, pass], { auto: true })), d = held.s.drop, ti = held.s.throwInfo;
+  assert.ok(ti && ti.commandT < d.mesh && ti.t >= d.ride - 0.02, "the press waits for the ride");
+  const c = curve(held, Math.round(d.ride * 60) + 30), end = Math.round(d.mesh * 60);
+  assert.ok(c[end - 3] > 0.4 && c[end + 18] < 0.1, `rides on to the mesh (${c[end - 3]}, then ${c[end + 18]})`);
+});
+
 test("on a tape the ease follows the curve live play draws at full speed", () => {
-  for (const P of [GIVE, EARLY, THROW, KEEP, SHOVEL]) {
-    const R = replay(P), plain = createMeshEase();
-    plain.update({ ...P.s, phase: "presnap" }, 0);
-    let most = 0;
-    for (let i = 0; i < Math.min(90, P.frames.length); i++) {
-      R.seek(i);
-      const { tape, state } = R.frame();
-      const m = momentOf(state, tape);
-      const want = vec(plain.update(m, (i + 1) * DT, false, true));
-      const got = vec(R.ease.update(m, 123, false, true, tape));
-      same(got, want, `${P.s.concept} step ${i}`);
-      most = Math.max(most, len(got));
-    }
+  for (const P of RIDES) {
+    const most = Math.max(...curve(P));
     assert.ok(most > 0.3, `${P.s.concept} steps in (${most})`);
   }
-  assert.ok(THROW.s.throwInfo && THROW.s.throwInfo.t < 0.8 && KEEP.s.optionKeep);
+  assert.ok(THROW.s.throwInfo && THROW.s.throwInfo.t < (PLANNED ? THROW.s.drop.mesh : 0.8) && KEEP.s.optionKeep);
   // An option keep ends the ride early, whichever moment is asked for first.
+  const at = PLANNED ? Math.round((KEEP.s.mesh.t + 0.3) * 60) : 36;
   const again = () => replay({ ...KEEP, frames: KEEP.frames.slice() });
-  const late = direct(again(), 36);
+  const late = direct(again(), at);
   const R = again();
   direct(R, 2);
-  same(direct(R, 36), late, "option keep");
-  assert.ok(len(late) < 0.1 && len(direct(replay(taped("zoneRead")), 36)) > 0.4, "the keep has let go");
+  same(direct(R, at), late, "option keep");
+  assert.ok(len(late) < 0.1 && len(direct(replay(widened(taped("zoneRead"))), at)) > 0.4, "the keep has let go");
 });
 
 test("pause, scrubbing, Home and cuts all draw a moment the same", () => {
@@ -234,7 +295,8 @@ test("live play and tapes without a recording ease as before", () => {
 
 test("leaving the tape eases on from what it showed", () => {
   const R = replay(GIVE);
-  R.seek(42);
+  // Just past the handoff.
+  R.seek(PLANNED ? Math.round(GIVE.s.drop.mesh * 60) + 3 : 42);
   const was = R.draw();
   const next = vec(R.ease.update({ ...GIVE.s, phase: "dead" }, R.now + DT, false, false, null));
   assert.ok(len(next) > 0 && len(next) < len(was) && len(was) - len(next) < 0.08);

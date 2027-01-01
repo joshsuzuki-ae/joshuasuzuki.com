@@ -5,6 +5,7 @@
 // reactions and the first-person body stay with the other sources.
 import { releaseLag, playLead, isFlip } from "../../js/gameday/motion.js";
 import { snapDuration } from "../../js/gameday/ball.js";
+import { waitsForRide } from "../../js/gameday/option-mesh.js";
 import { clamp, lerp, smooth, wrap, damp, spring } from "./locomotion/math.js";
 import { sample } from "./locomotion/library.js";
 import { NB, solve2, newPose, copy, blend, makeFK, fkOf, P, Q, setQ, place, setLeg, setArm, handQ, socketQ, rebase, toWorld, toLocal } from "./skeleton.js";
@@ -111,9 +112,10 @@ function modeOf(C, m, F) {
   if (s.phase === "presnap") return OWN.has(k) || (!FREE.has(k) && /qb|presnap|stance/i.test(k)) ? "stance" : "";
   if (s.phase === "live") {
     if (s.ball.state !== "held" || s.carrier || s.qbRunner || !keeps(k)) return "";
-    // Up to a handoff he waits with the source that will show the mesh.
+    // Up to a handoff he waits with the source that will show the mesh,
+    // also when a throw called early has to wait for the ride.
     const d = s.drop || {};
-    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && !s.throwQueue && s.t < (d.shovel || d.mesh)))) {
+    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && (!s.throwQueue || waitsForRide(s, s.throwQueue.t0)) && s.t < (d.shovel || d.mesh)))) {
       // On a tape he comes out of the mesh in time to wind up.
       const P = s.tape && !d.run && !d.shovel ? planOf(s, m.seed, m.frame.k) : null;
       if (!P || s.t < P.take) return "";
