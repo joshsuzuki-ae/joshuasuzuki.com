@@ -202,6 +202,25 @@ test("a pair swung round while the quarterback scrambles turns without a jump", 
   }
 });
 
+test("a quarterback running past a pair about to part does not drag it round", () => {
+  for (const winSide of [1, -1]) {
+    const g = stage({ winSide, shedAt: 2.4 });
+    g.b.rush.hip = 0;
+    const c = M.fight.fight(g.spec);
+    let was = null, worst = 0;
+    for (let i = 0; i < 143; i++) {
+      g.s.t += DT;
+      const u = Math.min(1, Math.max(0, (g.s.t - 1.9) / 0.45));
+      g.s.qb = { x: g.A.x + 1.5 * winSide, y: g.A.y - 2.5 + 5 * u, vx: 0, vy: 0 };
+      c.step(g.A, g.B, null);
+      const now = c.poses.map((P) => P.p[1].slice());
+      if (was && i > 5) for (const k of [0, 1]) worst = Math.max(worst, d2(now[k], was[k]));
+      was = now;
+    }
+    assert.ok(worst < 0.065, `${worst} yd in a frame`);
+  }
+});
+
 test("once a tackle is made a released rusher goes round his blocker without a shed", () => {
   const g = stage({ shedAt: 2.2 });
   g.run(2);

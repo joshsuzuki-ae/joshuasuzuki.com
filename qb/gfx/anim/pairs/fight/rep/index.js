@@ -77,7 +77,7 @@ export function rep(spec) {
   const sideFor = (n) => meant || (n === "speed" ? outward : n === "inside" ? -outward : edge ? (own < 0.8 ? outward : -outward) : own < 0.5 ? 1 : -1);
   let side = sideFor(rush.name);
 
-  const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0 };
+  const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0, u0: null, du: 0, want: 0 };
   const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol() };
   const S = blankShape(), F = blankShape(), L = blankShape();
   let fadeAt = -1, swap = false, drawn = 0;
@@ -243,7 +243,7 @@ export function rep(spec) {
     if (!won && (due < build || (rounds && read.hip() > 0.05 && due < build + 0.3))) {
       // Decided once, as the build begins, so that nothing switches midway.
       sh = rounds ? read.shoulder(due) : 0;
-      won = sh ? turnFor(sh, A) : winSide(A, B); winAt = t; C.held = C.axis.x; C.held0 = C.held; C.far = -1; C.swung = wrap(Math.atan2(B.y - A.y, B.x - A.x) - C.held); from = Q.surge.x;
+      won = sh ? turnFor(sh, A) : winSide(A, B); winAt = t; C.held = C.axis.x; C.held0 = C.held; C.far = -1; C.u0 = null; C.swung = wrap(Math.atan2(B.y - A.y, B.x - A.x) - C.held); from = Q.surge.x;
       api.move = "shed"; api.moves.push("shed");
       const l = laneOf(won);
       reset(1, l, rush.name === "swim" ? "chop" : R() < 0.5 ? "rip" : "chop");
@@ -445,14 +445,21 @@ export function rep(spec) {
       if (q) {
         // Round him off the line from the quarterback: a little ahead of
         // the simulation, and never less far than it has gone.
-        const u = Math.atan2(A.y - q[1], A.x - q[0]);
+        let u = Math.atan2(A.y - q[1], A.x - q[0]);
+        // A quarterback running past close by does not drag the pair round.
+        const begun = C.u0 !== null;
+        if (!begun) { C.u0 = u; C.du = 0; }
+        C.du += wrap(u - C.u0 - C.du);
+        const du = clamp(C.du, Math.min(0, C.swung) - 0.75, Math.max(0, C.swung) + 0.75);
+        if (du !== C.du) u = C.u0 + du;
         const got = clamp(-wrap(raw - u) * sh, -1.2, 2.2);
         const far = (ROUND[rush.name] || 0.95) * w * (1.7 - 0.7 * w);
         // Once round that far he stays round.
         C.far = Math.max(C.far, got + 0.2 * w, lerp(Math.max(got, -0.4), Math.max(far, got), smooth(w / 0.6)));
         const goal = u - sh * Math.min(C.far, 1.9);
-        const want = C.swung + wrap(goal - ax - C.swung);
-        more = clamp(want - th, -2.4, 2.4) * smooth(w / 0.35);
+        // Kept continuous, so that the long way round never flips.
+        const from0 = begun ? C.want : C.swung, want = (C.want = from0 + wrap(goal - ax - from0));
+        more = clamp(C.swung + clamp(want - C.swung, -1.8, 1.8) - th, -2.4, 2.4) * smooth(w / 0.35);
       } else if (out) more = Q.more.x;
       th += to(Q.more, more, 20);
     }
