@@ -30,11 +30,12 @@ export const TUCK = grip([-0.2863, 0.0401, 0.2674], [-0.3766, 0.3234, 0.7168, 0.
 export const CRADLE = grip([-0.1616, 0.1523, 0.2691], [-0.69, 0.2591, 0.1128, 0.6663], [0.01779, -0.10168, 0.06994, -0.1639, -0.1109, 0.88469, -0.42209]);
 
 // Lowest a trunk may lie: the lift that keeps hips, chest and head above ground.
+const LIFT = [0, 0, 0];
 export function liftFor(P, give = 0.02) {
   const S = SHAPES[P.build];
   let low = Infinity;
   for (let i = 0; i < 5; i++) {
-    const c = S[i], a = P.at(c.bone, c.a)[2], b = P.at(c.bone, c.b)[2];
+    const c = S[i], a = P.atTo(LIFT, c.bone, c.a)[2], b = P.atTo(LIFT, c.bone, c.b)[2];
     low = Math.min(low, Math.min(a, b) - c.r * P.k);
   }
   return Math.max(0, -give * P.k - low);
@@ -91,9 +92,11 @@ function bendFor(R, q, n, twist) {
 }
 const LIM = { leg: -0.4, arm: -0.75 };
 
-// While a plan is laid out, each limb's reach is noted here.
-let noted = null;
-export const noteLimbs = (list) => { noted = list; };
+// While a plan is laid out, each limb's reach is noted here and the limb
+// itself is left unset. `kept`: a limb that is set all the same, for
+// what is read off it.
+let noted = null, kept = null;
+export const noteLimbs = (list, keep = null) => { noted = list; kept = keep; };
 
 // The twist that lifts a noted limb's middle joint clear of the turf.
 export function clearTwist(N, was) {
@@ -193,6 +196,7 @@ function reach(P, L, kind, S, q, at, twist, floor, soft, least) {
       if (r2 > r) { r = r2; x = (A * A - C * C + r * r) / (2 * r); h = Math.sqrt(Math.max(0, A * A - x * x)); }
     }
   }
+  if (noted && L !== kept) return;
   setLimb(P, L, madd(madd(o, n, x), pv, h), madd(o, n, r), cross(pv, n));
 }
 
@@ -205,12 +209,13 @@ export function leg(P, S, at, twist, yaw, pitch, free, point = 0.5) {
   const k = P.k, toeAt = BONES[S.ball].at;
   at = above(at, lerp(ANKLE, 0.09, free) * k, 0.01);
   let g = null;
-  if (free < 1) {
+  if (free < 1 && (pitch || !noted)) {
     const flatQ = upright(yaw);
     g = pitch ? qm(flatQ, qa(X1, pitch)) : flatQ;
     if (pitch) at = madd(at, sub(qrot(flatQ, toeAt), qrot(g, toeAt)), k * (1 - sat(free)));
   }
   reach(P, S.leg, "leg", S, P.q[1], at, twist, 0.05 * k, 0.03, 0.42);
+  if (noted) return;
   const hang = qm(P.q[S.leg.b], qa(X1, point));
   let q = hang;
   if (g) {
@@ -239,7 +244,7 @@ export function arm(P, S, h) {
   const k = P.k;
   if (h.track) follow(P, S.arm, h.track, S.i * 6);
   else aim(P, S, h);
-  hand(P, S, h, k);
+  if (!noted) hand(P, S, h, k);
 }
 
 function aim(P, S, h) {
@@ -310,4 +315,4 @@ export function holdBall(P, G, off = null, twist = 0) {
   P.socket = G.socket;
 }
 
-export function done(P) { finish(P); return P; }
+export function done(P) { if (!noted) finish(P); return P; }

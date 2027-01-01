@@ -376,3 +376,29 @@ test("a struggle lengthened just after contact is followed without a jump", () =
   const mid = Math.round((end - 0.15) * 60), fresh = M.core.createCore({ ...env, contact: contact() });
   assert.ok(dist(replayAt(L.play, fresh, mid, 5).info.get(L.s.tackle.carrier).head, L.seen.get(mid)) < 0.15);
 });
+
+test("a layout asked for again is reused, and one spread over frames is the same", () => {
+  const helpers = [{ id: "d_B", t: 3.2 }, { id: "d_C", t: 3.5 }];
+  const { R, P } = staged("gang", 0.8, { helpers, seed: 21 });
+  const plan = (Q = R) => M.plan.makePlan(Q, { bearing: Math.PI / 2 + 0.8, near: { d_B: Math.PI / 2 + 2.8, d_C: Math.PI / 2 - 1.2 } }, () => "receiver");
+  const look = (pose, t) => pose(3 + t, 20, 41).map((Q, i) => (3 + t >= P.men[i].from ? Q.p.map((p) => p.slice()) : null));
+  const whole = M.pose.createPoser(plan());
+  const spread = M.pose.createPoser(plan(), { keep: true, now: 3 });
+  assert.equal(spread.fix.length, 2, "men yet to join wait");
+  assert.deepEqual(look(spread, 0.1), look(whole, 0.1));
+  assert.equal(spread.ahead(), true);
+  assert.equal(spread.ahead(), false);
+  for (const t of [0.3, 0.6, 1.4]) assert.deepEqual(look(spread, t), look(whole, t));
+  const again = M.pose.createPoser(plan(), { keep: true, now: 3 });
+  assert.equal(again.fix[3], spread.fix[3], "the same layout is reused");
+  // Another man joining in that place leaves the first layout alone.
+  const other = M.pose.createPoser(plan({ ...R, helpers: [{ id: "d_C", t: 3.3 }] }), { keep: true });
+  assert.equal(other.fix[1], spread.fix[1]);
+  assert.notEqual(other.fix[2], spread.fix[2]);
+  assert.deepEqual(look(spread, 0.6), look(whole, 0.6));
+  assert.notEqual(M.pose.createPoser(plan({ ...R, seed: 5 }), { keep: true }).fix[0], spread.fix[0]);
+  // A very long struggle is laid out too.
+  const long = staged("drag", 3, { dur: 4, far: 8, helpers });
+  assert.ok(long.at(long.P.total)[0][1][2] < 0.4 && long.at(2)[1].every((p) => p.every(Number.isFinite)));
+  assert.ok([...M.pose.rehearse(plan())].length > 10, "the trial runs come in small pieces");
+});

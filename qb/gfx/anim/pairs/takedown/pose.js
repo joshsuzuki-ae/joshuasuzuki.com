@@ -5,7 +5,7 @@ import { Pose, SIDES, upOf, fwdOf, leftOf } from "../rig.js";
 import { GIRTH, SHAPES, overlapNow } from "../body.js";
 import { moveTrunk } from "../poser.js";
 import { add, sub, mul, madd, mix, norm, cross, dot, len, clamp, sat, lerp, ramp, wrap, slerp } from "../math.js";
-import { leaned, bent, axes, flatDir, trunk, spine, square, leg, arm, noteLimbs, clearTwist, armTrack, holdBall, done, TUCK, CRADLE } from "./figure.js";
+import { leaned, bent, axes, flatDir, trunk, liftFor, spine, square, leg, arm, noteLimbs, clearTwist, armTrack, holdBall, done, TUCK, CRADLE } from "./figure.js";
 import { laySteps, stepAt } from "./steps.js";
 
 const D = Math.PI / 180, Z = [0, 0, 1], TAU = 2 * Math.PI;
@@ -190,7 +190,7 @@ function swing(o, from, to, w, rise) {
   return p;
 }
 
-function carrierLimbs(P, C, B, f) {
+function carrierLimbs(P, C, B, f, legs = false) {
   const S = P.S, k = B.k, kind = P.kind, hit = kind === "hit", drag = kind === "drag";
   const hip = B.q[1], chest = B.q[4];
   const moving = sat(P.speed / 3.5);
@@ -234,6 +234,7 @@ function carrierLimbs(P, C, B, f) {
     leg(B, L, at, C.tw[L.i], st.yaw + 0.15 * L.sg, 0.4 * heel(st) * moving, Math.max(ease(w), hit ? gone * 0.6 : 0), 0.5);
   }
 
+  if (legs) return;
   // Ball arm.
   const G = kind === "sack" ? CRADLE : TUCK;
   const tight = ramp(C.age, 0, 0.2);
@@ -412,13 +413,16 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   const f = { pos, hip, chest, head, yaw };
   trunk(B, f);
   if (others) {
-    const p0 = f.pos;
     snug = lead ? lerp(0.8, 0.9, e) : 0.88;
-    separate(B, f, K, out, e);
-    for (const O of others) separate(B, f, O, out, e);
-    return sub(f.pos, p0);
+    core(B, CA);
+    const moved = [0, 0, 0];
+    for (let q = 0; q < others.length; q++) separate(others[q], moved, out, e);
+    return moved;
   }
-  if (C.off) { f.pos = add(f.pos, C.off); trunk(B, f); }
+  if (C.off) {
+    f.pos = add(f.pos, C.off); moveTrunk(B, f);
+    if (f.pos[2] < 0.75 * k) { const up = liftFor(B); if (up > 1e-4) { f.pos = [f.pos[0], f.pos[1], f.pos[2] + up]; moveTrunk(B, f); } }
+  }
   if (bare === true) return B;
   if (bare) {
     // Where his feet would stand: driving legs reach back behind the hips,
@@ -502,6 +506,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     const slackAt = atZ(slack, Math.max(0.09 * k, Math.min(slack[2], 0.3 * k)));
     at = mix(at, slackAt, inner ? 0.2 * give + 0.25 * loosen : 0.4 * give + 0.45 * loosen);
     if (m.stays) at = mix(at, add(sh, mul(axes(ch, L.sg * 0.1, -0.45, 0.25), k)), ease(W.g / 0.4));
+    if (!C.arms) { arm(B, L, { at }); continue; }
     const tang = add(mul(mid, -Math.sin(round)), mul(sd, Math.cos(round)));
     arm(B, L, { at, f: tang, n: mul(dirH, -1), track: C.arms, curl: lerp(0.3, 0.65, grab) });
   }
@@ -510,34 +515,57 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
 }
 
 // Moves a tackler's trunk off another's where the two overlap.
-const CA = [], CB = [];
 // Pads give while they grapple; lying, the bodies keep more room.
 let snug = 0.8;
-function core(P, out) {
+// A trunk's capsules, each with the box round it, and the box round all.
+function core(P, out = null) {
   const S = SHAPES[P.build];
+  if (!out) { out = []; out.box = [0, 0, 0, 0, 0, 0]; for (let i = 0; i < 5; i++) out.push({ a: [0, 0, 0], b: [0, 0, 0], r: 0, r0: 0, box: [0, 0, 0, 0, 0, 0] }); }
+  const all = out.box;
+  for (let d = 0; d < 3; d++) { all[d] = Infinity; all[d + 3] = -Infinity; }
   for (let i = 0; i < 5; i++) {
-    const c = S[i], o = out[i] || (out[i] = { a: null, b: null, r: 0 });
-    o.a = P.at(c.bone, c.a); o.b = P.at(c.bone, c.b); o.r = c.r * P.k * (i === 4 ? 0.7 : snug);
+    const c = S[i], o = out[i];
+    P.atTo(o.a, c.bone, c.a); P.atTo(o.b, c.bone, c.b); o.r0 = c.r * P.k;
+    for (let d = 0; d < 3; d++) {
+      const lo = (o.box[d] = Math.min(o.a[d], o.b[d])), hi = (o.box[d + 3] = Math.max(o.a[d], o.b[d]));
+      if (lo - o.r0 < all[d]) all[d] = lo - o.r0;
+      if (hi + o.r0 > all[d + 3]) all[d + 3] = hi + o.r0;
+    }
   }
   return out;
 }
-function separate(B, f, K, out, e) {
-  core(K, CB);
+const apart = (A, B, x, y, z, r) => A[0] + x - B[3] > r || B[0] - A[3] - x > r || A[1] + y - B[4] > r || B[1] - A[4] - y > r || A[2] + z - B[5] > r || B[2] - A[5] - z > r;
+const CA = core(new Pose("receiver")), MOVED = { a: [0, 0, 0], b: [0, 0, 0], r: 0 };
+// `CB`: the other trunk's capsules. Returns how far `CA` is moved.
+function separate(CB, off, out, e) {
   for (let it = 0; it < 4; it++) {
-    core(B, CA);
+    const x = off[0], y = off[1], z = off[2];
+    if (apart(CA.box, CB.box, x, y, z, 0)) break;
     let px = 0, py = 0, pz = 0, most = 0;
-    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
-      const o = overlapNow(CA[i], CB[j]);
-      if (o.depth <= 0) continue;
-      const n = o.l > 1e-4 ? mul(sub(o.p, o.q), 1 / o.l) : out;
-      // Apart along the ground while up; over the top once down.
-      const d = norm([n[0] + out[0] * 0.4, n[1] + out[1] * 0.4, (Math.max(0, n[2]) * 0.6 + 0.15) * e], Z);
-      px += d[0] * o.depth; py += d[1] * o.depth; pz += d[2] * o.depth;
-      most = Math.max(most, o.depth);
+    for (let i = 0; i < 5; i++) {
+      const A = CA[i], ra = A.r0 * (i === 4 ? 0.7 : snug);
+      let set = false;
+      for (let j = 0; j < 5; j++) {
+        const B = CB[j];
+        B.r = B.r0 * (j === 4 ? 0.7 : snug);
+        if (apart(A.box, B.box, x, y, z, ra + B.r + 1e-6)) continue;
+        if (!set) {
+          set = true; MOVED.r = ra;
+          for (let d = 0; d < 3; d++) { MOVED.a[d] = A.a[d] + off[d]; MOVED.b[d] = A.b[d] + off[d]; }
+        }
+        const o = overlapNow(MOVED, B);
+        if (o.depth <= 0) continue;
+        let nx = out[0], ny = out[1], nz = out[2];
+        if (o.l > 1e-4) { const k = 1 / o.l; nx = (o.p[0] - o.q[0]) * k; ny = (o.p[1] - o.q[1]) * k; nz = (o.p[2] - o.q[2]) * k; }
+        // Apart along the ground while up; over the top once down.
+        const dx = nx + out[0] * 0.4, dy = ny + out[1] * 0.4, dz = (Math.max(0, nz) * 0.6 + 0.15) * e, l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (l > 1e-9) { px += (dx / l) * o.depth; py += (dy / l) * o.depth; pz += (dz / l) * o.depth; } else pz += o.depth;
+        most = Math.max(most, o.depth);
+      }
     }
     if (most < 1e-3) break;
-    f.pos = add(f.pos, mul(norm([px, py, pz]), Math.min(most, 0.12) * 0.7));
-    moveTrunk(B, f);
+    const l = Math.sqrt(px * px + py * py + pz * pz), by = Math.min(most, 0.12) * 0.7;
+    if (l > 1e-9) { off[0] += (px / l) * by; off[1] += (py / l) * by; off[2] += (pz / l) * by; } else off[2] += by;
   }
 }
 
@@ -572,28 +600,33 @@ export function prepare(P) {
 // ---- Corrections laid out once over the expected path and smoothed, so
 // that keeping bodies apart and limbs out of the turf never jumps.
 const RATE = 15;
+// Most samples worked out for one man in each pass. Ordinary struggles
+// stay under these; a very long one is sampled more sparsely.
+const MOST_APART = 36, MOST_STEPS = 60, MOST_LIMBS = 42;
 function blur(v, n, dim, passes, wide) {
   let a = Float32Array.from(v), b = new Float32Array(v.length);
+  const w = (wide + 1) * (wide + 1);
   for (let p = 0; p < passes; p++) {
     for (let i = 0; i < n; i++) for (let d = 0; d < dim; d++) {
-      let s = 0, w = 0;
+      let s = 0;
       for (let j = -wide; j <= wide; j++) {
-        const q = clamp(i + j, 0, n - 1), g = wide + 1 - Math.abs(j);
-        s += a[q * dim + d] * g; w += g;
+        const q = i + j < 0 ? 0 : i + j > n - 1 ? n - 1 : i + j;
+        s += a[q * dim + d] * (wide + 1 - Math.abs(j));
       }
       b[i * dim + d] = s / w;
     }
-    [a, b] = [b, a];
+    const c = a; a = b; b = c;
   }
   return a;
 }
 // Spreads each peak over its neighbours before blurring.
 function spread(v, n, dim, wide) {
   const o = new Float32Array(v.length);
-  const size = (i) => { let s = 0; for (let d = 0; d < dim; d++) s += v[i * dim + d] ** 2; return s; };
+  const size = new Float64Array(n);
+  for (let i = 0; i < n; i++) for (let d = 0; d < dim; d++) size[i] += v[i * dim + d] ** 2;
   for (let i = 0; i < n; i++) {
-    let best = i, bs = size(i);
-    for (let j = Math.max(0, i - wide); j <= Math.min(n - 1, i + wide); j++) { const s = size(j); if (s > bs) { bs = s; best = j; } }
+    let best = i, bs = size[i];
+    for (let j = Math.max(0, i - wide); j <= Math.min(n - 1, i + wide); j++) { const s = size[j]; if (s > bs) { bs = s; best = j; } }
     for (let d = 0; d < dim; d++) o[i * dim + d] = v[best * dim + d];
   }
   return o;
@@ -615,51 +648,105 @@ function curve(v, n, dim, u, out) {
   return out;
 }
 
-function layOut(P, bodies, had) {
+// What is worked out for one plan's layout, kept for whoever joins later.
+function layFor(P) {
   // Long enough for the latest man who could still join, so that one more
   // joining changes nothing for the others.
   const n = Math.max(4, Math.ceil((P.total + 1.1 + P.settle + 0.3) * RATE) + 1);
-  const when = (i) => {
-    const t = P.t0 + i / RATE, E = pathAt(P, t);
-    const C = clock(P, t, E[0], E[1]);
-    C.pile = 0;
+  const bodies = [], clocks = [], carrier = [], cores = [], knees = [], fix = [];
+  const L = { n, fix, bodies, clocks, carrier, cores, knees, men: [] };
+  L.clock = (i) => {
+    let C = clocks[i];
+    if (!C) {
+      const t = P.t0 + i / RATE, E = pathAt(P, t);
+      C = clocks[i] = clock(P, t, E[0], E[1]);
+      C.pile = 0;
+    }
     return C;
   };
-  const K = bodies[0], clocks = Array.from({ length: n }, (_, i) => when(i));
-  const fix = P.men.map((m, j) => (had && had[j]) || { off: new Float32Array(n * 3), tw: new Float32Array(n * 4), arms: new Float32Array(n * 12) });
-  const first = had ? had.length : 0;
+  // The carrier's trunk at sample i, put on bodies[0].
+  L.at = (i) => {
+    let K = carrier[i];
+    if (!K) {
+      const B = bodies[0], f = carrierTrunk(P, L.clock(i));
+      trunk(B, f);
+      K = carrier[i] = { f, p: B.p.slice(), q: B.q.slice(), yaw: B.yaw, root: B.root, core: core(B) };
+    }
+    return K;
+  };
+  return L;
+}
+function putOn(B, K) {
+  for (let i = 0; i < B.p.length; i++) { B.p[i] = K.p[i]; B.q[i] = K.q[i]; }
+  B.yaw = K.yaw; B.root = K.root;
+  return K.f;
+}
+
+// When everyone up to man `j` has come to rest.
+function stillAt(P, j) {
+  let t = P.t1;
+  for (let q = 2; q <= j; q++) t = Math.max(t, P.men[q].goes[1], P.men[q].from + 0.4);
+  return t + Math.max(P.settle + 0.1, 0.6);
+}
+
+// Lays out man `j`, after those before him. Gives way now and then, so
+// that the work can be spread.
+function* layMan(L, P, j) {
+  const { n, fix, bodies } = L, m = P.men[j], K = bodies[0];
+  const F = { off: new Float32Array(n * 3), tw: new Float32Array(n * 4), arms: new Float32Array(n * 12) };
   const zero = [0, 0, 0, 0], off = [0, 0, 0];
   // Bodies apart, each from those before him.
-  if (first < P.men.length) for (let j = Math.max(1, first); j < P.men.length; j++) {
-    const m = P.men[j], v = fix[j].off, i0 = clamp(Math.ceil((m.from - P.t0 - 1 / RATE) * RATE), 0, n - 1);
-    for (let i = i0; i < n; i++) {
-      const C = clocks[i];
-      trunk(K, carrierTrunk(P, C));
-      const others = [];
+  if (j) {
+    const v = F.off, i0 = clamp(Math.ceil((m.from - P.t0 - 1 / RATE) * RATE), 0, n - 1);
+    const i1 = clamp(Math.ceil((stillAt(P, j) - P.t0) * RATE), i0, n - 1);
+    const others = [];
+    const by = Math.max(1, Math.ceil((i1 - i0) / MOST_APART));
+    for (let i = i0, was = i0; ; i = Math.min(i1, i + by)) {
+      const C = L.clock(i), A = L.at(i);
+      putOn(K, A);
+      others.length = 0;
+      others.push(A.core);
       for (let q = 1; q < j; q++) {
         if (C.t < P.men[q].from - 1 / RATE) continue;
-        C.off = sample(fix[q].off, n, 3, C.age, off);
-        tacklerPose(P, C, P.men[q], bodies[q], K, null, true);
-        others.push(bodies[q]);
+        const row = L.cores[q] || (L.cores[q] = []);
+        if (!row[i]) {
+          C.off = sample(fix[q].off, n, 3, C.age, off);
+          row[i] = core(tacklerPose(P, C, P.men[q], bodies[q], K, null, true));
+        }
+        others.push(row[i]);
       }
       v.set(tacklerPose(P, C, m, bodies[j], K, others), i * 3);
+      for (let q = was + 1; q < i; q++) for (let d = 0; d < 3; d++) v[q * 3 + d] = lerp(v[was * 3 + d], v[i * 3 + d], (q - was) / (i - was));
+      was = i;
+      if (i >= i1) break;
+      if ((i - i0) % (2 * by) === by) yield;
     }
     for (let i = 0; i < i0; i++) v.copyWithin(i * 3, i0 * 3, i0 * 3 + 3);
+    for (let i = i1 + 1; i < n; i++) v.copyWithin(i * 3, i1 * 3, i1 * 3 + 3);
     // Lying, he is never held up in the air.
-    for (let i = 0; i < n; i++) v[i * 3 + 2] = Math.min(v[i * 3 + 2], lerp(0.04, 0.14, clocks[i].e));
-    fix[j].off = blur(spread(v, n, 3, 2), n, 3, 2, 2);
+    for (let i = 0; i < n; i++) v[i * 3 + 2] = Math.min(v[i * 3 + 2], lerp(0.04, 0.14, L.clock(Math.min(i, i1)).e));
+    F.off = blur(spread(v, n, 3, 2), n, 3, 2, 2);
+    yield;
   }
   // Footsteps.
-  for (let j = first; j < P.men.length; j++) {
-    const m = P.men[j], F = fix[j], until = j ? tacklerOff(P, m) : carrierOff(P), dt = 1 / 30;
-    const rests = !!m.stays || !!P.held, track = [], cnt = Math.max(3, Math.ceil((until + (rests ? 0.5 : 0.2)) / dt) + 1);
+  {
+    const until = j ? tacklerOff(P, m) : carrierOff(P), rests = !!m.stays || !!P.held, track = [];
+    const span = until + (rests ? 0.5 : 0.2), dt = Math.max(1 / 30, span / MOST_STEPS), cnt = Math.max(3, Math.ceil(span / dt) + 1);
+    // Every other one falls on a sample already worked out.
+    const even = dt === 1 / 30 && m.from === P.t0;
     for (let i = 0; i < cnt; i++) {
-      const t = m.from + i * dt, E = pathAt(P, t), C = clock(P, t, E[0], E[1]);
-      C.pile = 0;
-      const f = carrierTrunk(P, C);
-      trunk(K, f);
+      let C, f;
+      if (even && !(i & 1) && i / 2 < n) { C = L.clock(i / 2); f = putOn(K, L.at(i / 2)); }
+      else {
+        const t = m.from + i * dt, E = pathAt(P, t);
+        C = clock(P, t, E[0], E[1]);
+        C.pile = 0;
+        f = carrierTrunk(P, C);
+        trunk(K, f);
+      }
       if (!j) track.push(carrierStance(P, K, f));
       else { C.off = sample(F.off, n, 3, C.age, off); track.push(tacklerPose(P, C, m, bodies[j], K, null, "stance")); }
+      if ((i & 7) === 7) yield;
     }
     const moving = sat(P.speed / 3.5);
     F.steps = laySteps(track, dt, {
@@ -667,54 +754,69 @@ function layOut(P, bodies, had) {
       stride: (j ? 2.4 : P.kind === "drag" ? 2.8 : 2.6) * m.k, churn: Math.max(1.1, P.S.churn),
       lift: lerp(0.1, !j && P.kind === "drag" ? 0.32 : 0.16, moving),
     });
+    yield;
   }
   // Knees and elbows clear of the turf, and the arms' paths.
-  for (let j = first; j < P.men.length; j++) {
-    const m = P.men[j], F = fix[j], was = [0, 0, 0, 0], seen = [];
-    let i0 = -1, i1 = n;
-    for (let i = 0; i < n; i++) {
-      const C = clocks[i];
-      if (C.t < m.from - 1e-4) continue;
-      // Past his own settling there is nothing more to lay out.
-      if (C.t > Math.max(P.t1, m.from + 0.65) + P.settle + 0.3 + 0.2) { i1 = i; break; }
-      if (i0 < 0) i0 = i;
-      C.tw = zero; C.arms = null; C.steps = fix[0].steps;
-      const list = [], f = carrierTrunk(P, C);
-      trunk(K, f);
-      if (j) { carrierLimbs(P, C, K, f); C.steps = F.steps; }
+  const was = [0, 0, 0, 0], seen = [[], []], list = [];
+  const low = j > 0 && !P.held && ((m.lead && P.low) || m.grip < 0.1);
+  const knee = j ? SIDES[m.thigh].leg.b : 0;
+  let i0 = 0;
+  while (i0 < n && L.clock(i0).t < m.from - 1e-4) i0++;
+  // Past his own settling there is nothing more to lay out.
+  const over = Math.max(P.t1, m.from + 0.65) + P.settle + 0.3 + 0.2;
+  let i1 = i0;
+  while (i1 < n && !(P.t0 + i1 / RATE > over)) i1++;
+  const gap = Math.max(1, Math.ceil((i1 - i0) / MOST_LIMBS));
+  for (let i = i0; i < i1; i += gap) {
+    const C = L.clock(i);
+    C.tw = zero; C.arms = null; C.steps = fix[0] ? fix[0].steps : F.steps;
+    list.length = 0;
+    const f = putOn(K, L.at(i));
+    if (!j) { noteLimbs(list, SIDES[1].arm); carrierLimbs(P, C, K, f); }
+    else {
+      if (low) {
+        // Only the carrier's thigh is read off his limbs.
+        const N = L.knees[i] || (L.knees[i] = (carrierLimbs(P, C, K, f, true), [K.p[SIDES[0].leg.b], K.p[SIDES[1].leg.b]]));
+        K.p[knee] = N[m.thigh];
+      }
+      C.steps = F.steps;
       noteLimbs(list);
-      if (!j) carrierLimbs(P, C, K, f);
-      else { C.off = sample(F.off, n, 3, C.age, off); tacklerPose(P, C, m, bodies[j], K, null); }
-      noteLimbs(null);
-      for (const N of list) {
-        if (N.slot === 2 || (j && N.slot === 3)) { seen.push([i, N]); continue; }
-        const w = was[N.slot];
-        let a = clearTwist(N, w);
-        if (a === 0) a = w * 0.5;
-        a = clamp(a, -2.2, 2.2);
-        was[N.slot] = a;
-        F.tw[i * 4 + N.slot] = a;
+      C.off = sample(F.off, n, 3, C.age, off); tacklerPose(P, C, m, bodies[j], K, null);
+    }
+    noteLimbs(null);
+    for (const N of list) {
+      if (N.slot === 2 || (j && N.slot === 3)) { seen[N.slot - 2].push(N); continue; }
+      const w = was[N.slot];
+      let a = clearTwist(N, w);
+      if (a === 0) a = w * 0.5 ** gap;
+      a = clamp(a, -2.2, 2.2);
+      was[N.slot] = a;
+      for (let q = i; q < i + gap && q < i1; q++) F.tw[q * 4 + N.slot] = a;
+    }
+    if ((i & 3) === 3) yield;
+  }
+  for (let i = i1; i < n; i++) F.tw.copyWithin(i * 4, (i1 - 1) * 4, i1 * 4);
+  const one = new Float32Array(n);
+  for (let d = 0; d < (j ? 2 : 4); d++) {
+    if (d === 2) continue;
+    for (let i = 0; i < n; i++) one[i] = F.tw[i * 4 + d];
+    const s = blur(spread(one, n, 1, 2), n, 1, 2, 2);
+    for (let i = 0; i < n; i++) F.tw[i * 4 + d] = s[i];
+  }
+  for (let a = 0; a < (j ? 2 : 1); a++) {
+    const run = armTrack(seen[a], (j ? 0.14 : 0.21) * gap);
+    for (let q = 0; q < run.length; q++) {
+      const T = run[q], U = run[Math.min(q + 1, run.length - 1)];
+      for (let g = 0; g < gap && i0 + q * gap + g < i1; g++) {
+        const o = (i0 + q * gap + g) * 12 + a * 6;
+        for (let d = 0; d < 3; d++) { F.arms[o + d] = lerp(T.d[d], U.d[d], g / gap); F.arms[o + 3 + d] = lerp(T.b[d], U.b[d], g / gap); }
       }
     }
-    for (let i = i1; i < n; i++) F.tw.copyWithin(i * 4, (i1 - 1) * 4, i1 * 4);
-    const one = new Float32Array(n);
-    for (let d = 0; d < (j ? 2 : 4); d++) {
-      for (let i = 0; i < n; i++) one[i] = F.tw[i * 4 + d];
-      const s = blur(spread(one, n, 1, 2), n, 1, 2, 2);
-      for (let i = 0; i < n; i++) F.tw[i * 4 + d] = s[i];
-    }
-    for (let a = 0; a < (j ? 2 : 1); a++) {
-      const run = seen.filter(([, N]) => N.slot === 2 + a);
-      armTrack(run.map(([, N]) => N), j ? 0.14 : 0.21).forEach((T, q) => {
-        const o = run[q][0] * 12 + a * 6;
-        F.arms.set(T.d, o); F.arms.set(T.b, o + 3);
-      });
-    }
-    for (let i = 0; i < i0; i++) F.arms.copyWithin(i * 12, i0 * 12, i0 * 12 + 12);
-    for (let i = i1; i < n; i++) F.arms.copyWithin(i * 12, (i1 - 1) * 12, i1 * 12);
-    F.arms = blur(F.arms, n, 12, 2, 1);
   }
-  return { n, fix };
+  for (let i = 0; i < i0; i++) F.arms.copyWithin(i * 12, i0 * 12, i0 * 12 + 12);
+  for (let i = i1; i < n; i++) F.arms.copyWithin(i * 12, (i1 - 1) * 12, i1 * 12);
+  F.arms = blur(F.arms, n, 12, 2, 1);
+  fix[j] = F; L.men[j] = m;
 }
 
 // The same tackle with nobody going down: each tackler drives on through
@@ -729,11 +831,48 @@ export function heldPlan(P) {
   };
 }
 
-// `had`: the poser of the same plan with fewer men in it.
-export function createPoser(P, had = null) {
+// What a layout was worked out from, so that the same one asked for again
+// (a scrub, a replay in another view, a reset) is not worked out twice.
+const KEPT = [], MOST_KEPT = 12;
+function keyOf(P) {
+  const w = P.way ? [0.2, 0.5, 0.8].map((u) => P.way(u)) : null;
+  return JSON.stringify([{ ...P.R, helpers: null, named: null }, !!P.held, P.scale, P.bearing, P.angle, P.at, P.spot, w, P.men[0].build, P.men[1].build]);
+}
+const sameMan = (a, b) => a.id === b.id && a.from === b.from && a.bearing === b.bearing && a.build === b.build;
+function keptFor(P) {
+  const key = keyOf(P), at = KEPT.findIndex((e) => e.key === key);
+  const e = at < 0 ? { key, L: layFor(P) } : KEPT.splice(at, 1)[0];
+  KEPT.push(e);
+  if (KEPT.length > MOST_KEPT) KEPT.shift();
+  return e.L;
+}
+
+// `keep`: share the layout with any other poser of the same plan, or of
+// it with fewer men. Men who join after `now` are laid out when first
+// posed, or before that by `pose.ahead()`.
+export function createPoser(P, { keep = false, now = Infinity, lay = null } = {}) {
   prepare(P);
   const bodies = P.men.map((m) => new Pose(m.build));
-  const { n, fix } = layOut(P, bodies, had && had.fix);
+  const L = lay || (keep ? keptFor(P) : layFor(P)), { n } = L;
+  // This poser's own list, whatever others lay out in the shared one.
+  const fix = [], has = (j) => !!L.fix[j] && (j < 2 || sameMan(L.men[j], P.men[j]));
+  const take = () => {
+    const j = fix.length;
+    if (!has(j)) {
+      if (L.fix.length !== j || (j > 2 && L.fix[j - 1] !== fix[j - 1])) {
+        // Other men were laid out here since: go on from this poser's own.
+        L.fix.length = L.men.length = L.cores.length = 0;
+        for (let q = 0; q < j; q++) { L.fix[q] = fix[q]; L.men[q] = P.men[q]; }
+      }
+      for (let q = 0; q <= j; q++) if (!L.bodies[q] || L.bodies[q].build !== P.men[q].build) L.bodies[q] = new Pose(P.men[q].build);
+      const g = layMan(L, P, j);
+      try { while (!g.next().done); } finally { noteLimbs(null); }
+    }
+    fix[j] = L.fix[j];
+  };
+  const need = (upto) => { while (fix.length <= upto) take(); };
+  need(1);
+  while (fix.length < P.men.length && (has(fix.length) || P.men[fix.length].from <= now + 1e-4)) take();
   const tw = [0, 0, 0, 0], off = [0, 0, 0], arms = new Float32Array(12);
   // cx, cy: the carrier's place in unscaled yards.
   function pose(t, cx, cy) {
@@ -746,6 +885,7 @@ export function createPoser(P, had = null) {
     done(K);
     for (let i = 1; i < P.men.length; i++) {
       if (C.t < P.men[i].from - 1e-4) continue;
+      if (!fix[i]) need(i);
       C.tw = sample(fix[i].tw, n, 4, C.age, tw); C.steps = fix[i].steps;
       C.arms = curve(fix[i].arms, n, 12, C.age, arms);
       C.off = sample(fix[i].off, n, 3, C.age, off);
@@ -754,5 +894,17 @@ export function createPoser(P, had = null) {
     return bodies;
   }
   pose.fix = fix;
+  // Lays out one more man. Whether any are left.
+  pose.ahead = () => { if (fix.length < P.men.length) take(); return fix.length < P.men.length; };
   return pose;
+}
+
+// The same work in small pieces, for running it through ahead of the
+// first tackle.
+export function* rehearse(P) {
+  prepare(P);
+  const L = layFor(P);
+  for (let j = 0; j < P.men.length; j++) { L.bodies.push(new Pose(P.men[j].build)); yield* layMan(L, P, j); }
+  const pose = createPoser(P, { lay: L });
+  for (let u = 0; u <= 1.4; u += 0.35) { const t = P.t0 + u * P.total; pose(t, ...pathAt(P, t)); yield; }
 }

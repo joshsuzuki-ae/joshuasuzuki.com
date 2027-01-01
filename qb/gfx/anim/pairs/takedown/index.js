@@ -15,6 +15,7 @@ import { createInside } from "./inside.js";
 import { fromLens, offLens } from "./lens.js";
 import { makePlan } from "./plan.js";
 import { createPoser, heldPlan } from "./pose.js";
+import { warmUp, warmed } from "./warm.js";
 
 const SLOTS = 7, HZ = 60;
 const REVISE = 0.25; // seconds to ease onto a plan the simulation changed
@@ -139,7 +140,9 @@ function createTake(scale, build, seed) {
     // A plan already shown gives way gradually.
     if (live && take.P && !kept && t >= R.t0) { take.old = take.pose; take.oldMen = take.P.men; take.oldAt = t; }
     else if (!kept) take.old = null;
-    take.pose = createPoser(P, kept ? take.pose : null);
+    warmed();
+    take.pose = createPoser(P, { keep: true, now: t });
+    take.busy = true;
     take.R = L; take.P = P; take.cache = null; take.rest = null; take.held = null;
     take.ids = new Map(P.men.map((m) => [m.id, m]));
     take.meta = P.men.map((m) => ({ kind, role: m.role, partner: m.i ? R.carrier : R.by, clip }));
@@ -189,15 +192,22 @@ function createTake(scale, build, seed) {
   };
   // The same with nobody going down, for the helmet replay.
   take.up = (t, x, y, into = take.out) => {
-    if (!take.held) { const P = heldPlan(take.P); take.held = { P, pose: createPoser(P) }; }
+    if (!take.held) { const P = heldPlan(take.P); take.held = { P, pose: createPoser(P, { keep: true, now: t }) }; }
     const B = take.held.pose(t, x / scale, y / scale);
     for (let i = 0; i < B.length; i++) scaled(B[i], scale, into[i] || (into[i] = new Pose(B[i].build)));
     return into;
   };
   take.lying = () => {
     if (!take.rest) {
-      const P = take.P, k = 1 / scale;
-      take.rest = take.pose(P.end, P.spot[0] * k, P.spot[1] * k).map((Q) => Q.clone());
+      const P = take.P, k = 1 / scale, pose = take.pose;
+      const all = () => pose(P.end, P.spot[0] * k, P.spot[1] * k).map((Q) => Q.clone());
+      if (pose.fix.length >= P.men.length) take.rest = all();
+      else {
+        // Read only once the fall is near, by when the later men are laid out.
+        const rest = (take.rest = new Array(P.men.length));
+        let got = null;
+        for (let i = 0; i < rest.length; i++) Object.defineProperty(rest, i, { enumerable: true, configurable: true, get: () => (got || (got = all()))[i] });
+      }
     }
     return take.rest;
   };
@@ -273,6 +283,7 @@ export function withTakedown(make, opts = {}) {
         prior = s.phase === "presnap" ? null : s.offense;
         if (cur || slots) { slots = bodies = null; if (!s.tackle) cur = null; }
         size = f.scale || 1;
+        if (s.physics !== 1 && !f.cut) warmUp();
         return inner.update(f, read, drawn);
       }
       const T = tackleOf(s), scale = (size = f.scale || 1), replay = f.replay || !!s.tape;
@@ -282,6 +293,7 @@ export function withTakedown(make, opts = {}) {
         slots = bodies = null; lastT = null; lag = 0;
         cur = T ? find(s, replay) || null : null;
         prior = s.offense;
+        if (T && !f.cut) warmUp();
         return inner.update(f, read, drawn);
       }
       const take = takeFor(s, scale, replay);
@@ -318,6 +330,9 @@ export function withTakedown(make, opts = {}) {
       lastT = t; clock = take; prior = null; wasLensed = lensed;
       let was = null, next = null;
       const at = lensed ? take.up : take.at;
+      // Men yet to join are laid out one a frame.
+      if (!take.busy) { const pose = lensed ? take.held && take.held.pose : take.pose; if (pose) pose.ahead(); }
+      take.busy = false;
       // core.js leaves out whoever holds the man we look out of, so what
       // he is coming out of is let finish.
       const unseen = !within && !!f.frame && f.frame.eyes === P.R.carrier;

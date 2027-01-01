@@ -239,29 +239,37 @@ function roomFor(came, used, swung) {
 // Where a later tackler holding on from `from` (off the fall's direction)
 // lies down: near that side, chest over the carrier, turned along him
 // where that costs little.
+const RINGS = [0.62, 0.85, 1.05], TWISTS = [0, 0.5, 0.85], ALONG = [-0.6, 0, 0.4, 0.75];
 function placeFor(from, taken, bk, stays, gone) {
   let best = null, cost = Infinity;
   for (let i = -4; i <= 4; i++) {
     const th = from + i * 0.3, c = Math.cos(th), s = Math.sin(th);
-    for (const r of [0.62, 0.85, 1.05]) for (const tw of [0, 0.5, 0.85]) {
+    for (const r of RINGS) {
       const a = 0.05 + c * r, l = s * (r + bk);
       // His chest comes down over the carrier's body.
       const aimA = clamp(a * 0.7 + 0.15, -0.5, 0.55);
-      const inward = Math.atan2(-l, aimA - a);
-      const axis = inward + clamp(wrap(-inward), -1.6, 1.6) * tw;
-      const turnBy = Math.abs(wrap(axis - from - Math.PI));
-      let k = Math.abs(i * 0.3) * 1.4 + 0.5 * turnBy + 2 * Math.max(0, turnBy - 1.4) + (r > 1 ? 1.6 : r > 0.7 ? (stays ? 0 : 0.5) : stays ? 0.4 : 0) + gone * 1.5 * Math.abs(i * 0.3);
-      k += 0.35 * Math.abs(wrap(axis)); // along the pile, as bodies in one lie
-      // Clear of the carrier's own trunk and legs.
-      for (const q of [-0.6, 0, 0.4, 0.75]) {
-        const pa = a + Math.cos(axis) * q, pl = l + Math.sin(axis) * q;
-        const d = Math.hypot(pa - clamp(pa, -0.8, 0.8), pl);
-        const need = q > 0.2 ? 0.22 : 0.42;
-        if (d < need) k += (need - d) * 8;
+      const inward = Math.atan2(-l, aimA - a), to = Math.atan2(l, a);
+      let cross = 0;
+      for (const o of taken) cross += crossing(from, to, o);
+      for (const tw of TWISTS) {
+        const axis = inward + clamp(wrap(-inward), -1.6, 1.6) * tw;
+        const turnBy = Math.abs(wrap(axis - from - Math.PI));
+        let k = Math.abs(i * 0.3) * 1.4 + 0.5 * turnBy + 2 * Math.max(0, turnBy - 1.4) + (r > 1 ? 1.6 : r > 0.7 ? (stays ? 0 : 0.5) : stays ? 0.4 : 0) + gone * 1.5 * Math.abs(i * 0.3);
+        k += 0.35 * Math.abs(wrap(axis)); // along the pile, as bodies in one lie
+        // Every cost below only adds, so a place already dearer is dropped.
+        if (k + cross >= cost + 1e-9) continue;
+        // Clear of the carrier's own trunk and legs.
+        const ca = Math.cos(axis), sa = Math.sin(axis);
+        for (const q of ALONG) {
+          const pa = a + ca * q, pl = l + sa * q;
+          const d = Math.hypot(pa - clamp(pa, -0.8, 0.8), pl);
+          const need = q > 0.2 ? 0.22 : 0.42;
+          if (d < need) k += (need - d) * 8;
+        }
+        for (const o of taken) { if (k + cross >= cost + 1e-9) break; k += crowd(a, l, ca, sa, o); }
+        k += cross;
+        if (k < cost) { cost = k; best = { a, l, axis, from }; }
       }
-      for (const o of taken) k += crowd(a, l, axis, o.a, o.l, o.axis);
-      for (const o of taken) k += crossing(from, Math.atan2(l, a), o);
-      if (k < cost) { cost = k; best = { a, l, axis, from }; }
     }
   }
   return best;
@@ -274,12 +282,14 @@ function crossing(from, to, o) {
 }
 
 // Overlap of two lying bodies given in the fall's frame.
-function crowd(a1, l1, x1, a2, l2, x2) {
+function crowd(a1, l1, c1, s1, o) {
+  const a2 = o.a, l2 = o.l;
+  if (Math.abs(a1 - a2) > 2 || Math.abs(l1 - l2) > 2) return 0;
   let c = 0;
-  const c1 = Math.cos(x1), s1 = Math.sin(x1), c2 = Math.cos(x2), s2 = Math.sin(x2);
+  const c2 = Math.cos(o.axis), s2 = Math.sin(o.axis);
   for (let i = -0.7; i < 0.8; i += 0.45) for (let j = -0.7; j < 0.8; j += 0.45) {
-    const d = Math.hypot(a1 + c1 * i - a2 - c2 * j, l1 + s1 * i - l2 - s2 * j);
-    if (d < 0.55) c += (0.55 - d) * 8;
+    const x = a1 + c1 * i - a2 - c2 * j, y = l1 + s1 * i - l2 - s2 * j, d2 = x * x + y * y;
+    if (d2 < 0.3025) c += (0.55 - Math.sqrt(d2)) * 8;
   }
   return c;
 }
