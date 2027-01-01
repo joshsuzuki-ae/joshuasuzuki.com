@@ -15,7 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
-import { beat, wonAt, lastBlock, setOf, outOf } from "../../layers/rush/read.js";
+import { beat, wonAt, lastBlock, setOf, outOf, releasedAt, isDropback } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -48,10 +48,12 @@ export function createWatch(host) {
   function eligible(p, L, most) {
     if (!L || !L.set || s.phase !== "live" || s.run || p === s.qb || p.id === s.carrier) return false;
     if (p.block && p.block.engaged) return false;
-    if (p.screenBlock && p.screenBlock.released) return false;
+    if (p.screenBlock && releasedAt(s, p)) return false;
     const v = hypot2(L.vx, L.vy) / scale;
     if (v < most) return true;
-    return v < most + DEEP && (lost.has(p.id) || (p.pos === "OL" && L.vy / scale < -0.6 * v));
+    if (v >= most + DEEP) return false;
+    const w = lost.get(p.id);
+    return (!!w && !!look(w.id)) || (p.pos === "OL" && L.vy / scale < -0.6 * v);
   }
 
   // Notes that the rusher of pair `o` has beaten its blocker.
@@ -70,7 +72,7 @@ export function createWatch(host) {
       const d = b && b.by === p.id && s.t - b.t1 < 2.5 && s.byId ? s.byId[b.on] : null;
       if (d && look(d.id) && beat(s, p, d, null)) lost.set(p.id, (w = { id: d.id, t: b.t1 }));
     }
-    return w && s.t - w.t < 2.5 ? w : null;
+    return w && s.t - w.t < 2.5 && look(w.id) ? w : null;
   }
 
   // Everyone he may watch or must keep clear of. Defenders the game does
@@ -104,6 +106,7 @@ export function createWatch(host) {
       else if (!(o.down > 0)) around.push({ span: spotSpan(x, y, o === s.qb ? 0.45 : 0.28), gain: o === s.qb ? 1.2 : 0.8 });
     }
     I.foes = foes; I.around = around;
+    if (Number.isFinite(s.los) && isDropback(s)) I.deep = s.los / scale - I.y;
     if (look.veiled) I.yaw = facing(p, I);
     return I;
   }
@@ -121,11 +124,11 @@ export function createWatch(host) {
     return best ? Math.atan2(best.y - I.y, best.x - I.x) : Math.PI / 2;
   }
 
-  function make(p, enter, from, skip = null) {
+  function make(p, enter, from, skip = null, was = null) {
     if (!seeded) { salt = hash(host.seed()) & 0xffff; seeded = true; }
     const E = enter || from, w = loser(p), won = w && (!skip || w.id === skip) ? w : null, held = !!skip;
     if (won) skip = won.id;
-    const c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, deal: { n: dealt++, o: salt },
+    const c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, was, deal: { n: dealt++, o: salt },
       role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(held ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0 });
     return { p, c, skip, n: 0, ease: null, out: false, off: 0, rise: 0, P: null, was: null, meta: { key: `set@${tick}`, kind: "set", role: "blocker", partner: null, clip: null }, I: null };
   }
@@ -142,8 +145,9 @@ export function createWatch(host) {
     return M;
   }
 
-  function advance(W, L) {
+  function advance(W, L, under = 0) {
     const I = L ? input(L) : { ...W.I, vx: 0, vy: 0 };
+    I.under = under;
     W.I = I; W.n++;
     return W.c.step(look ? gather(W.p, I, W.skip) : Object.assign(I, { foes: [], around: [] }));
   }
@@ -159,7 +163,7 @@ export function createWatch(host) {
 
   // Takes him over from `from`, which was on screen a step ago when `late`.
   function enter(p, L, from, was, late, skip) {
-    const W = make(p, from, from, skip);
+    const W = make(p, from, from, skip, was);
     // Two steps along his way, so that the handover knows how fast he goes.
     const back = (n) => ({ ...L, x: L.x - L.vx * DT * n, y: L.y - L.vy * DT * n });
     const A = advance(W, back(late ? 1 : 0)).clone(), B = advance(W, back(late ? 0 : -1));
@@ -243,7 +247,7 @@ export function createWatch(host) {
         o.set = undefined; return null;
       }
       o.set.at = tick;
-      return advance(o.set, follow(o.set, o.a.id));
+      return advance(o.set, follow(o.set, o.a.id), o.c.share ?? 0);
     },
     // Pair `o` is over. True when his set carries on from it. `P` is where
     // it left him, on this tick when `current` and a tick ago otherwise.

@@ -2,15 +2,63 @@
 // judged at the moment drawn wherever the snap keeps a record of it.
 import { blockAt } from "../../sim-read.js";
 
-// The last block `id` was in that ended at or before `t`, or null.
+// Whether this snap is a called screen. A dropback with a screen among
+// its options keeps its line in and is none.
+export function isScreen(s) {
+  if (!s) return false;
+  if (s.screen && !s.screen.option) return true;
+  return s.dropKey === "screenDrift" || (!!s.playDef && s.playDef.family === "screen");
+}
+
+// Whether the line plays an ordinary dropback, whichever movement the
+// snap runs on: no run, option, run-pass option, shovel or screen.
+export function isDropback(s) {
+  if (!s) return false;
+  const d = s.drop, m = s.mesh, f = s.playDef && s.playDef.family;
+  if (d && (d.run || d.rpo || d.option || d.shovel)) return false;
+  if (m && (m.kind === "handoff" || m.kind === "rpo" || m.kind === "option")) return false;
+  if (f === "run" || f === "rpo") return false;
+  return !isScreen(s);
+}
+
+// Whether blocker `p` has left pass protection to block for a screen at `t`.
+export function releasedAt(s, p, t = s.t) {
+  const sb = p && p.screenBlock;
+  if (!sb || !sb.released) return false;
+  if (Number.isFinite(sb.from)) return t >= sb.from;
+  const sc = s.screen;
+  return !(p.pos === "OL" && sc && Number.isFinite(sc.releasedAt) && t < sc.releasedAt);
+}
+
+// Whether rusher `d` has read a screen and left the quarterback for it.
+export function readsScreen(s, d, t = s.t) {
+  const sc = s.screen, r = d.rush;
+  return !!sc && !!r && !!r.readsScreen && Number.isFinite(sc.releasedAt) && t > sc.releasedAt + 0.3;
+}
+
+// The last block `id` was in that ended at or before `t`, or null. A
+// rusher's own blocker counts over a second man who doubled him.
 export function lastBlock(s, id, t = s.t) {
   const L = s && s.blocks;
   if (!L || !L.length) return null;
+  let best = null;
   for (let i = L.length - 1; i >= 0; i--) {
     const r = L[i];
-    if (r && (r.by === id || r.on === id) && Number.isFinite(r.t1) && r.t1 <= t + 1e-6 && r.t0 <= t) return r;
+    if (!r || (r.by !== id && r.on !== id) || !Number.isFinite(r.t1) || r.t1 > t + 1e-6 || r.t0 > t) continue;
+    if (!best) { best = r; if (r.kind !== "double" || r.on !== id) return r; continue; }
+    if (r.kind !== "double") return r.t1 >= best.t1 - 0.1 ? r : best;
   }
-  return null;
+  return best;
+}
+
+// Whether block `b` on rusher `d` ended because the blocker let him go.
+function letGo(s, d, b) {
+  const r = d.rush, a = s.byId ? s.byId[b.by] : null;
+  if (a && a.screenBlock && a.screenBlock.released && releasedAt(s, a, b.t1 + 0.1)) return true;
+  if (isDropback(s)) return false;
+  // On screens and options only a block he outlasted was won.
+  if (Number.isFinite(r.winT) && Number.isFinite(r.engagedT) && r.engagedT < r.winT - 1e-6) return true;
+  return !Number.isFinite(r.winT) && r.winT !== undefined;
 }
 
 // When rusher `d` came free of a block, as of `t`; -1 when unknown or not yet.
@@ -27,8 +75,8 @@ export function wonAt(s, d, t = s.t) {
     const ti = s.throwInfo, T = s.tackle;
     if (ti && Number.isFinite(ti.t) && b.t1 > ti.t + 1e-6) return -1;
     if (T && Number.isFinite(T.t0) && b.t1 > T.t0 + 1e-6) return -1;
-    if (s.phase !== "live" && !(ti && Number.isFinite(ti.t))) return said && Math.abs(at - b.t1) < 0.1 ? b.t1 : -1;
-    return b.t1;
+    if (s.phase !== "live" && !(ti && Number.isFinite(ti.t))) return said && Math.abs(at - b.t1) < 0.1 && !letGo(s, d, b) ? b.t1 : -1;
+    return letGo(s, d, b) ? -1 : b.t1;
   }
   if (said && (s.tape || r.phase !== "engaged")) return at;
   return -1;
@@ -61,6 +109,8 @@ export function beatenOf(s, d, t = s.t) {
 
 // Whether rusher `d`, just out of a block on `a`, beat him.
 export function beat(s, a, d, outcome) {
+  // A man gone to block for a screen has let his rusher by.
+  if (a && a.screenBlock && a.screenBlock.released) return false;
   if (outcome === "shed") return true;
   const r = d && d.rush;
   if (!r || s.phase !== "live" || d.down > 0 || heldAt(s, d) || r.phase === "dropped") return false;

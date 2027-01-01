@@ -1,8 +1,8 @@
 // The feet of a blocker in pass protection. Moving, he keeps a steady
 // beat: the foot on the side he travels toward kicks out and the other
-// replaces it, so the base stays wide and the feet never cross. Standing,
-// he resets a foot that has strayed and keeps his weight alive with small
-// steps. A foot on the ground stays where it landed.
+// posts after it, so the base opens and closes without ever narrowing or
+// crossing. Standing, he resets a foot that has strayed and keeps his
+// weight alive with small steps. A foot on the ground stays where it landed.
 //
 // Same ground frame as pairs/rig.js: yards, z up, one step of 1/60 s.
 import { BONES, SIDES, upright } from "../../pairs/rig.js";
@@ -23,45 +23,58 @@ function footOn(k, g, yaw, pitch) {
 // stride  the furthest a planted foot travels under him
 // pair    0..0.5: how soon after the kicking foot the other follows
 // open    how far the back foot turns out
-export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat = 0.46, stride = 0.62, lift = 0.07, pair = 0.42, splay = 0.22, open = 0.15, rest = 1 } = {}) {
+// keep    0..1: how much the front foot stays in front on the move
+// apart   the least the feet come apart across him on the move
+export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat = 0.46, stride = 0.5, lift = 0.08, pair = 0.42, splay = 0.22, open = 0.15, rest = 1, keep = 0.5, apart = 0.4 } = {}) {
   const k = P.k, floor = 0.03 * k;
-  const feet = SIDES.map((S) => ({ S, at: [0, 0, floor], from: [0, 0, floor], to: [0, 0, floor], yaw: 0, fy: 0, t: 1, dur: 0.22, lift, pitch: 0.2, pv: 0, rest: 0.2, z0: 0, bias: [0, 0], out: { at: [0, 0, 0], yaw: 0, pitch: 0, flat: true, planted: true, g: null, soft: 0.03, limit: 1.5, pole: null } }));
-  const st = { feet, last: lead > 0 ? 1 : 0, since: 1, burst: 0, wait: 0.2 + R() * 0.4, landed: -1, load: 0, swing: 0, going: false, spread: 0, split: 0, cycle: beat, stance: beat / 2, dur: beat / 2, gap: beat / 2 };
+  const feet = SIDES.map((S) => ({ S, at: [0, 0, floor], from: [0, 0, floor], to: [0, 0, floor], yaw: 0, fy: 0, t: 1, dur: 0.22, lift, pitch: 0.2, pv: 0, rest: 0.2, z0: 0, bias: [0, 0], hold: 0.2, out: { at: [0, 0, 0], yaw: 0, pitch: 0, flat: true, planted: true, g: null, soft: 0.03, limit: 1.5, pole: null } }));
+  const st = { feet, last: lead > 0 ? 1 : 0, since: 1, burst: 0, wait: 0.2 + R() * 0.4, landed: -1, load: 0, swing: 0, going: false, spread: 0, split: 0, cycle: beat, stance: beat / 2, dur: beat / 2,
+    kicker: lead > 0 ? 1 : 0, stag: stagger, rhythm: 0, pulse: 0, fresh: true, air: -1, share: pair };
   const shown = feet.map((f) => f.out);
 
   const turnOf = (f, yaw) => yaw + f.S.sg * (splay + (f.S.sg === lead ? 0 : open));
   function home(f, bx, by, yaw, o) {
     const c = Math.cos(yaw), s = Math.sin(yaw), run = o.run || 0;
-    const u = (0.1 - (o.back || 0) + f.S.sg * lead * stagger * (o.stag ?? 1) * (1 - run)) * k + f.bias[0];
-    const v = (lerp(width * (o.wide ?? 1), 0.14, run) * k + f.bias[1] + st.spread) * f.S.sg;
+    const u = (0.1 - (o.back || 0) + f.S.sg * lead * st.stag * (1 - run)) * k + f.bias[0];
+    const v = (lerp(width * (o.wide ?? 1), 0.15, run) * k + f.bias[1] + st.spread) * f.S.sg;
     return [bx + c * u - s * v, by + s * u + c * v, floor];
   }
 
-  st.init = (enter, base, yaw) => {
+  // `was`: the pose a step before `enter`, to tell which foot is stepping.
+  st.init = (enter, base, yaw, was = null) => {
+    const rise = [0, 0];
     for (const f of feet) {
       const h = home(f, base[0], base[1], yaw, { back: 0.08 });
       f.yaw = turnOf(f, yaw);
       if (enter) {
-        const b = enter.p[f.S.ball], d = clampLen([b[0] - h[0], b[1] - h[1], 0], 0.35);
+        const b = enter.p[f.S.ball], a = enter.p[f.S.foot], d = clampLen([b[0] - h[0], b[1] - h[1], 0], 0.45);
         f.at = [h[0] + d[0], h[1] + d[1], floor]; f.z0 = Math.max(0, Math.min(0.3, b[2] - floor));
+        rise[f.S.i] = f.z0 * 4 + Math.max(0, a[2] - b[2] - 0.12 * k) * 2;
+        if (was) { const q = was.p[f.S.ball]; rise[f.S.i] += hypot2(b[0] - q[0], b[1] - q[1]) / DT * 0.3; }
       } else f.at = h;
     }
+    if (Math.abs(rise[0] - rise[1]) > 0.15) st.air = rise[0] > rise[1] ? 0 : 1;
   };
   st.kick = (n) => { st.burst = Math.max(st.burst, n); st.wait = 0; };
 
   // Where a foot leaving now, or `tt` from landing, comes down.
   function land(f, base, vel, yaw, tt, o) {
-    const ahead = tt + st.stance / 2;
+    const ahead = tt + f.hold / 2;
     const cx = base[0] + vel[0] * tt, cy = base[1] + vel[1] * tt;
     const g = home(f, base[0] + vel[0] * ahead, base[1] + vel[1] * ahead, yaw, o);
     const c = Math.cos(yaw), s = Math.sin(yaw), rx = g[0] - cx, ry = g[1] - cy, run = o.run || 0;
-    const far = (0.44 + 0.16 * run) * k;
+    const far = (0.46 + 0.14 * run) * k, most = (width + 0.18) * k;
     let u = clamp(rx * c + ry * s, -far, far + 0.1 * k);
-    let v = clamp((-rx * s + ry * c) * f.S.sg, 0.11 * k, (width + 0.28) * k);
+    let v = clamp((-rx * s + ry * c) * f.S.sg, lerp(0.2, 0.08, run) * k, most);
     // The trailing foot comes down short of the one ahead of it.
     const o2 = feet[f.S.i ^ 1], q = o2.t < 1 ? o2.to : o2.at;
     const ov = (-(q[0] - cx) * s + (q[1] - cy) * c) * f.S.sg;
-    v = Math.max(v, Math.min(ov + lerp(0.2, 0.12, run) * k, (width + 0.28) * k));
+    v = Math.max(v, Math.min(ov + lerp(apart, 0.12, run) * k, most));
+    // And the post foot comes down ahead of the kicking one.
+    if (keep > 0 && run < 0.5 && f.S.sg === lead && st.going) {
+      const ou = (q[0] - cx) * c + (q[1] - cy) * s;
+      u = Math.min(far + 0.1 * k, Math.max(u, lerp(u, ou + 0.04 * k, keep)));
+    }
     let x = cx + c * u - s * v * f.S.sg, y = cy + s * u + c * v * f.S.sg;
     if (o.others) for (const n of o.others) {
       const dx = x - n[0], dy = y - n[1], d = hypot2(dx, dy);
@@ -70,34 +83,44 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
     return [x, y, floor];
   }
 
-  function lift0(f, base, vel, yaw, dur, up, o) {
-    f.from = [f.at[0], f.at[1], floor]; f.fy = f.yaw; f.t = 0;
+  function lift0(f, base, vel, yaw, dur, up, o, hold) {
+    f.from = [f.at[0], f.at[1], floor]; f.fy = f.yaw; f.t = 0; f.hold = hold;
     const g = land(f, base, vel, yaw, dur, o), d = clampLen([g[0] - f.at[0], g[1] - f.at[1], 0], 1.9 * k);
     f.to = [f.at[0] + d[0], f.at[1] + d[1], floor];
     const len = hypot2(d[0], d[1]);
     // Long enough that no step jerks.
-    f.dur = Math.max(dur, Math.min(0.34, 0.12 + len * 0.13));
-    f.lift = Math.max(0.06 * k, up * k * (0.9 + 0.45 * sat(len / 0.8)));
+    f.dur = Math.max(dur, Math.min(0.34, 0.12 + len * 0.11));
+    f.lift = Math.max(0.06 * k, up * k * (0.9 + 0.4 * sat(len / 0.8)));
     st.last = f.S.i; st.since = 0;
   }
 
   // o: { back, wide, stag, heel, others, run (0..1), plant (side held down), tempo }
   st.update = (base, vel, yaw, o) => {
     const sp = hypot2(vel[0], vel[1]), run = o.run || 0, tempo = o.tempo || 1;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
     st.landed = -1; st.since += DT;
+    const went = st.going;
     st.going = st.going ? sp > 0.35 : sp > 0.6;
 
     // The beat: quicker and with less time on the ground as he speeds up.
     // Going sideways the steps are shorter, so the feet stay apart.
-    const side = sp > 0.1 ? Math.abs(-vel[0] * Math.sin(yaw) + vel[1] * Math.cos(yaw)) / sp : 0;
-    const reach = lerp(stride * lerp(1, 0.65, side), 0.8, run) * k;
-    const cyc = clamp(lerp(beat, beat * 0.84, sat((sp - 1) / 3)) * tempo, 0.34, 0.62);
-    const stance = clamp(Math.min(cyc * lerp(0.55, 0.38, sat((sp - 1) / 3.5)), reach / Math.max(sp, 0.3)), 0.12, 0.4);
+    const vf = vel[0] * c + vel[1] * s, vl = -vel[0] * s + vel[1] * c;
+    const side = sp > 0.1 ? Math.abs(vl) / sp : 0;
+    const reach = lerp(stride * lerp(1, 0.62, side), 0.8, run) * k;
+    const cyc = clamp(lerp(beat, beat * 0.8, sat((sp - 1) / 3)) * tempo, 0.32, 0.6);
+    const stance = clamp(Math.min(cyc * lerp(0.55, 0.32, sat((sp - 1) / 3)), reach / Math.max(sp, 0.3)), 0.1, 0.4);
     st.stance = stance;
-    st.dur = clamp(Math.max(cyc - stance, 0.12 + sp * cyc * 0.13), 0.19, 0.32);
+    st.dur = clamp(Math.max(cyc - stance, 0.12 + sp * cyc * 0.11), 0.19, 0.32);
     st.cycle = st.dur + stance;
-    const spread = st.going ? Math.min(0.06 * k, sp * side * stance * 0.25) * (1 - run) : 0;
-    st.spread += (spread - st.spread) * 0.1;
+    const share = lerp(pair, 0.5, run);
+    st.share = share;
+    // How far the base closes as the second foot comes down.
+    const close = st.going ? Math.min(sp * stance, sp * st.cycle * share) : 0;
+    const spread = Math.min(0.07 * k, close * side * 0.3) * (1 - run);
+    st.spread += (spread - st.spread) * (st.fresh ? 1 : 0.1);
+    const back = sp > 0.1 ? sat(-vf / sp) : 0;
+    const stag = stagger * (o.stag ?? 1) + (keep * Math.min(0.1, (close * back * 0.3) / k));
+    st.stag += (stag - st.stag) * (st.fresh ? 1 : 0.08);
 
     const err = (f) => {
       if (f.t < 1) return -1;
@@ -111,34 +134,40 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
       const ux = vel[0] / sp, uy = vel[1] / sp;
       const a = home(feet[0], 0, 0, yaw, o), b = home(feet[1], 0, 0, yaw, o);
       const fore = (a[0] - b[0]) * ux + (a[1] - b[1]) * uy;
-      const kicker = Math.abs(fore) > 0.08 ? (fore > 0 ? 0 : 1) : -1;
+      if (Math.abs(fore) > 0.06 || !went) st.kicker = fore > 0 ? 0 : 1;
+      const kicker = st.kicker;
+      const behind = (f) => { const g = home(f, base[0], base[1], yaw, o); return (g[0] - f.at[0]) * ux + (g[1] - f.at[1]) * uy; };
       let i = st.last ^ 1;
-      if (st.since > st.cycle * 1.2) i = kicker >= 0 && run < 0.5 ? kicker : e0 > e1 ? 0 : 1;
+      const start = st.since > st.cycle * 1.2;
+      if (start) {
+        i = kicker;
+        if (st.air >= 0) i = st.air;
+        else if (run > 0.5 || behind(feet[i ^ 1]) > behind(feet[i]) + 0.2 * k) i = behind(feet[0]) > behind(feet[1]) ? 0 : 1;
+      }
+      st.air = -1;
       if (feet[i].t < 1) i ^= 1;
       const f = feet[i], other = feet[i ^ 1];
-      // The replacing foot follows close on the kick.
-      const share = kicker < 0 ? 0.5 : lerp(i === kicker ? 1 - pair : pair, 0.5, run);
-      const gap = Math.max(0.1, st.cycle * share);
-      // One foot stays down unless the body outruns it.
-      const clear = other.t > lerp(0.9, 0.5, sat((sp - 1.2) / 2.5));
+      // The posting foot follows close on the kick.
+      const gap = Math.max(0.1, st.cycle * (i === kicker ? 1 - share : share));
       if (f.t >= 1) {
-        const g = home(f, base[0], base[1], yaw, o);
-        // How far behind its home this foot has been left.
-        const behind = (g[0] - f.at[0]) * ux + (g[1] - f.at[1]) * uy;
-        const half = (sp * stance) / 2, e = i ? e1 : e0;
+        const half = (sp * stance) / 2, e = i ? e1 : e0, bh = behind(f);
         const held = o.plant === f.S.sg && sp < 1.2 && e < 0.3 * k;
-        const due = clear && st.since >= gap && (behind > half * 0.6 || e > 0.16 * k || f.rest > stance * 1.6);
-        const late = (e > Math.max(0.34 * k, half + 0.1 * k) && other.t > 0.3) || e > 0.55 * k;
+        // Slow, one foot stays down; quicker, the beat carries him.
+        const clear = other.t > lerp(0.85, 0.3, sat((sp - 0.8) / 1.4));
+        const due = clear && st.since >= gap && (sp > 1.2 || bh > half * 0.6 || e > 0.16 * k || f.rest > stance * 1.6);
+        const late = (bh > half + 0.16 * k && other.t > 0.25) || e > 0.5 * k;
         if (!held && ((due && f.rest > 0.05) || (late && f.rest > 0.03))) {
           f.bias[0] = f.bias[1] = 0;
-          lift0(f, base, vel, yaw, st.dur, lift * lerp(1, 2.2, run) * (0.9 + R() * 0.2), o);
+          // The kick is the bigger step; the post skims after it.
+          const big = lerp(i === kicker ? 1.25 : 0.85, 1, run);
+          lift0(f, base, vel, yaw, st.dur, lift * lerp(1, 2.1, run) * big * (0.95 + R() * 0.1), o, stance);
         } else if (other.t >= 1 && f.rest > 0.05) {
           const e2 = i ? e0 : e1;
-          if (e2 > 0.36 * k && e2 > e + 0.1 && o.plant !== other.S.sg) lift0(other, base, vel, yaw, st.dur, lift, o);
+          if (e2 > 0.36 * k && e2 > e + 0.1 && o.plant !== other.S.sg) lift0(other, base, vel, yaw, st.dur, lift, o, stance);
         }
       }
     } else {
-      st.stance = 0.3;
+      st.stance = 0.3; st.air = -1;
       if (st.burst <= 0 && (st.wait -= DT) <= 0) st.burst = 2 + Math.floor(R() * 2);
       const busy = feet[0].t < 0.85 || feet[1].t < 0.85;
       if (!busy) {
@@ -151,11 +180,12 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
         if (f.t >= 1 && f.rest > 0.05 && (need || chop)) {
           if (chop && !need) { f.bias[0] = (f.bias[0] > 0 ? -1 : 1) * (0.02 + R() * 0.04) * k; f.bias[1] = (f.bias[1] > 0 ? -1 : 1) * (0.01 + R() * 0.025) * k; }
           else f.bias[0] = f.bias[1] = 0;
-          lift0(f, base, vel, yaw, clamp(0.21 * tempo * (0.92 + R() * 0.16), 0.19, 0.28), lift * (chop && !need ? 0.7 : 0.9), o);
+          lift0(f, base, vel, yaw, clamp(0.21 * tempo * (0.92 + R() * 0.16), 0.19, 0.28), lift * (chop && !need ? 0.7 : 0.9), o, 0.3);
           if (--st.burst <= 0) { st.burst = 0; st.wait = (0.35 + R() * 0.6) * rest; }
         }
       }
     }
+    st.fresh = false;
 
     st.load = 0; st.swing = 0;
     for (const f of feet) {
@@ -165,11 +195,11 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
         const want = land(f, base, vel, yaw, f.dur * (1 - f.t), o);
         const far = clampLen([want[0] - f.from[0], want[1] - f.from[1], 0], 1.9 * k), adj = 0.2 * (1 - f.t);
         f.to = [lerp(f.to[0], f.from[0] + far[0], adj), lerp(f.to[1], f.from[1] + far[1], adj), floor];
-        const s = Math.sin(Math.PI * f.t);
-        arc = s * s;
+        const sn = Math.sin(Math.PI * f.t);
+        arc = sn * sn;
         // Off the ground before it travels, and over its spot before it lands.
         const e = smooth((f.t - 0.08) / 0.84), up = smooth(f.t / 0.28) * (1 - smooth((f.t - 0.66) / 0.34));
-        st.load -= f.S.sg * s; st.swing = Math.max(st.swing, arc);
+        st.load -= f.S.sg * sn; st.swing = Math.max(st.swing, arc);
         g = [lerp(f.from[0], f.to[0], e), lerp(f.from[1], f.to[1], e), floor + f.lift * up + f.z0 * (1 - e)];
         f.yaw = lerpA(f.fy, turnOf(f, yaw), e);
         if (f.t >= 1) { f.at = f.to; f.z0 = 0; g = f.at; f.rest = 0; st.landed = f.S.i; }
@@ -178,7 +208,7 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
         if (f.z0 > 1e-3) { f.z0 *= 0.8; g = [g[0], g[1], floor + f.z0]; }
       }
       // Only a body thrown far off its feet drags one.
-      const lim = 0.95 * k, off = hypot2(g[0] - base[0], g[1] - base[1]);
+      const lim = 1.0 * k, off = hypot2(g[0] - base[0], g[1] - base[1]);
       if (off > lim) {
         g = [base[0] + ((g[0] - base[0]) * lim) / off, base[1] + ((g[1] - base[1]) * lim) / off, g[2]];
         if (f.t >= 1) f.at = [g[0], g[1], floor];
@@ -190,7 +220,14 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
       out.at = footOn(k, g, f.yaw, f.pitch); out.yaw = f.yaw; out.pitch = f.pitch; out.planted = f.t >= 1; out.g = g;
     }
     const a = shown[0].g, b = shown[1].g;
-    st.split = (a[0] - b[0]) * Math.cos(yaw) + (a[1] - b[1]) * Math.sin(yaw);
+    st.split = (a[0] - b[0]) * c + (a[1] - b[1]) * s;
+    // Where he is in the beat: +1 as the left foot reaches the end of its
+    // step, -1 as the right does. `pulse` peaks as either comes down.
+    const f = feet[st.last], o2 = feet[st.last ^ 1];
+    const next = st.cycle * (st.last === st.kicker ? share : 1 - share);
+    st.rhythm = st.going ? -f.S.sg * Math.cos(Math.PI * sat(st.since / Math.max(0.1, next))) : 0;
+    const near = (q) => (q.t < 1 ? smooth((q.t - 0.6) / 0.4) : 1 - smooth(q.rest / 0.16));
+    st.pulse = Math.max(near(f), near(o2));
     return shown;
   };
   st.spots = () => feet.map((f) => (f.t < 1 ? f.to : f.at));
