@@ -12,7 +12,7 @@ export const createSteps = () => ({
   on: false, t0: 0, tIn: 0, tOut: 0, end: 0, rate: 1, k: 1, z: 1, side: 1, h0: 0, h1: 0, v: 5, kind: "",
   path: null, ox: 0, oy: 0, rx: 0, ry: 0, now: 0,
   plan: [0, 1].map(() => [plant(), plant(), plant()]), n: [0, 0],
-  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0,
+  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0, back: 0, backAt: 0.3, quick: false,
 });
 
 const R = { x: 0, y: 0, h: 0, v: 0 }, R2 = { x: 0, y: 0, h: 0, v: 0 };
@@ -32,6 +32,12 @@ function rootAt(S, u, o) {
 const A = { x: 0, y: 0 }, B = { x: 0, y: 0 };
 function ahead(S, w, acc) {
   const a = Math.min(w, 0), b = Math.max(w, 0), hm = S.h0 + wrap(S.h1 - S.h0) * 0.6;
+  if (S.back) {
+    const c = Math.max(0, b - S.backAt), h2 = S.h1 + S.back, d = b - c;
+    acc.x = ((Math.cos(S.h0) * a + Math.cos(hm) * d + Math.cos(h2) * c) * S.v) / S.rate;
+    acc.y = ((Math.sin(S.h0) * a + Math.sin(hm) * d + Math.sin(h2) * c) * S.v) / S.rate;
+    return;
+  }
   acc.x = ((Math.cos(S.h0) * a + Math.cos(hm) * b) * S.v) / S.rate;
   acc.y = ((Math.sin(S.h0) * a + Math.sin(hm) * b) * S.v) / S.rate;
 }
@@ -57,8 +63,10 @@ function add(S, leg, t0, t1, fwd, lat, yaw) {
 
 // Lays out the plants of a move. `lead` is how long before the plant the
 // feet are taken; `v` world yd/s; `z` rig leg length; `k` world per rig;
-// `tight` 0..1 how close a tackler is on the plant side.
-export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, tight = 0) {
+// `tight` 0..1 how close a tackler is on the plant side. `back` radians
+// his way comes back from h1 from `backAt` on; `quick` for a sharp turn.
+export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, tight = 0, back = 0, backAt = 0.3, quick = false) {
+  S.back = back; S.backAt = backAt; S.quick = quick;
   S.on = true; S.kind = kind; S.side = side; S.t0 = t0; S.rate = rate; S.h0 = h0; S.h1 = h1; S.v = Math.max(v, 1.5); S.k = k; S.z = z;
   S.n[0] = S.n[1] = 0; S.w = 0;
   const out = side > 0 ? 1 : 0, inn = 1 - out, turn = wrap(h1 - h0) * side;
@@ -92,7 +100,7 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, 
     const c = clamp((0.6 * z) / rv, 0.1, 0.12), c2 = clamp((0.6 * z) / rv, 0.09, 0.12);
     if (lead >= 0.36) { add(S, inn, -0.2, -0.2 + Math.min(c2, 0.1), 0, 0.14 * z, 0); S.ease = 0.2; }
     // With a tackler at his hip the plant stays nearer under him.
-    add(S, out, 0, c, -0.02 * z, -wide * lerp(0.9, 0.7, tight), turn * 0.5);
+    add(S, out, 0, c, -0.02 * z, -wide * lerp(0.9, 0.7, tight) * (quick ? lerp(1, 0.8, smooth(0.4, 0.9, turn)) : 1), turn * 0.5);
     const t2 = Math.max(c + 0.06, 0.18);
     add(S, inn, t2, t2 + c2, 0.06 * z, 0.16 * z, turn);
     S.tOut = t2 + c2; S.end = S.tOut + 0.24;
@@ -110,7 +118,8 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, 
 // The heading the feet are laid out along at `u`.
 function along(S, u) {
   if (S.kind === "spin") return S.h0 + spinAt(u) * S.side;
-  return S.h0 + wrap(S.h1 - S.h0) * (S.kind === "juke" ? smooth(-0.05, 0.25, u) : smooth(-0.05, 0.4, u));
+  const h = S.h0 + wrap(S.h1 - S.h0) * (S.kind === "juke" || S.quick ? smooth(-0.05, S.quick ? 0.22 : 0.25, u) : smooth(-0.05, 0.4, u));
+  return S.back ? h + S.back * smooth(S.backAt, S.backAt + 0.2, u) : h;
 }
 
 // When in a plant the body's shift is read for it.

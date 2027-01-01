@@ -189,3 +189,15 @@ test("a cut lands inside a move, and a tackle ends it", () => {
   } });
   assert.ok(done && after > 0);
 });
+
+test("an escape plants as its path turns, well before the tackler misses", () => {
+  if (snap(0.3).s.physics !== 2) return;
+  let late = null, foe = null;
+  const stage = (s, id, t0) => { move("juke", 1, 0.65)(s, id, t0); s.misses = [{ id: s.defense[0].id, carrier: id, t0: t0 + 0.55, t1: t0 + 1.6, kind: "juke" }]; };
+  carry({ stage, fps: 30, post: 0.05, each({ m, s, t }) {
+    const G = m.runner.run;
+    if (late === null && t < 0.5 && G.src === s.moves[0]) { late = G.t0 - s.moves[0].t0; foe = G.foe === s.defense[0].id; }
+  } });
+  assert.ok(late !== null && late < 0.2, `planted ${late} s in`);
+  assert.ok(foe, "against the man who misses");
+});

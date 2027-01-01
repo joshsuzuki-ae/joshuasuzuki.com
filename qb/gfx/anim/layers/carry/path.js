@@ -106,7 +106,7 @@ export function tapedPath(tape, s, id) {
       const from = Number.isFinite(st.crossedAt) ? st.crossedAt : st.scramble && Number.isFinite(st.scramble.t0) ? st.scramble.t0 : st.tucked > 0 ? st.tucked : NaN;
       if (Number.isFinite(from)) a = Math.max(0, Math.round(from / STEP) - 1);
     }
-    let cuts = [], end = Infinity;
+    let cuts = [], end = a >= 0 && st.physics === 2 ? (Math.max(a, b) + 1) * STEP : Infinity;
     if (a >= 0 && b - a > 20) {
       const soft = st.physics === 2, M = st.mesh;
       const run = !!st.run || (!!M && M.kind !== "fake" && M.given !== false && !st.throwInfo);

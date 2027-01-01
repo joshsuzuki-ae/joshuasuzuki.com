@@ -5,9 +5,9 @@
 import { fkOf, blend } from "../skeleton.js";
 import { norm } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
-import { chestYaw } from "./catch/body.js";
+import { chestYaw, hipYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm, balanceArm } from "./carry/pose.js";
-import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, STAY, SETTLE } from "./carry/run.js";
+import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, moveSoon, STAY, SETTLE } from "./carry/run.js";
 import { createShove, resetShove, aimShove, reaim, holds, shoveWay } from "./carry/shove.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
@@ -330,10 +330,21 @@ function runnerOf(m) {
 
 // Whether his running body is his own: past the exchange and the tuck,
 // and not yet hit.
+// A move made out of the catch takes his legs while the ball comes in,
+// once he is down and facing about the way he goes.
+function breaks(m, F, C) {
+  const G = m.runner && m.runner.run, cut = m.cut || F.cut;
+  if (G && G.seen && G.soon && !cut) return true;
+  const I = m.intent;
+  if (C.mode !== "held" || !(C.t > 0.12) || (C.hop > 0 && C.t < 0.3) || I.speed < 2.5 || !moveSoon(m, F)) return false;
+  if (cut) return true;
+  const h = Math.atan2(I.vy, I.vx) - m.frame.face;
+  return Math.abs(wrap(hipYaw(m.fk) - h)) < 0.7 && Math.abs(wrap(chestYaw(m.fk) - h)) < 1.2;
+}
 function runs(m, F) {
   const I = m.intent, s = F.play, C = m.catcher;
   if (!I.ball.held || I.eyes || I.down || !m.anim) return false;
-  if (C && C.mode && ((C.mode !== "out" && C.mode !== "held") || C.stays || (C.body || 0) * (C.live ?? 1) > 0.4)) return false;
+  if (C && C.mode && ((C.mode !== "out" && C.mode !== "held") || C.stays || ((C.body || 0) * (C.live ?? 1) > 0.4 && !breaks(m, F, C)))) return false;
   if (!carries(m, F)) {
     // Out of the exchange his legs are his before the second hand lets go.
     const early = !!s.ball && s.ball.state === "carried" && isRun(s, m) && I.kind === "carry" && FREE.has(I.why) && I.legs && !I.hands.press && !(m.pass && m.pass.on);
@@ -353,7 +364,7 @@ export default function create() {
       // Cuts of his own replace the stride's.
       const st = m.anim.sel && m.anim.sel.st;
       if (st && st.mode === "loco") {
-        if (G.w > 0.5 && !G.let) {
+        if ((G.w > 0.5 || G.soon) && !G.let) {
           if (m.intent.speed > 3.2 && st.cool < 0.1) { st.cool = 0.1; G.held = true; }
           if (G.act && st.sector === 0) keepStep(G, st, dt);
         } else if (G.held) {
@@ -379,7 +390,10 @@ export default function create() {
         read(R, m, F, dt, cut);
         R.stamp = true;
       } else R.stamp = false;
+      const soon = on && !hit && (!G.seen || cut) && !!C && C.mode === "held" && (C.body || 0) * (C.live ?? 1) > 0.4;
+      if (soon) G.soon = true;
       stepRun(G, m, F, dt, cut, on && !hit, ease(R.cover), ease(R.stiff), R.side.x);
+      if (soon) G.soon = true;
       R.act = G.act;
     },
     hold(m, F, dt, size, below) {
