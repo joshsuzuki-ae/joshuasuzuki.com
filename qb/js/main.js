@@ -13,7 +13,7 @@ import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "./ui/slow-build.js";
-import { rhythmBar } from "./ui/rhythm-bar.js";
+import { rhythmBar, rhythmMark, rhythmOnBeat } from "./ui/rhythm-bar.js";
 import { receiverButtons, situationLine, routeName, recallBlock, wristBlock, snapPlayName } from "./ui/panels.js";
 import { huddleSheet, gradeCard, protectChoice, yardsText, plainWeather, keepDaily, keptDaily } from "./ui/qb1-sheet.js";
 import { createOracle } from "./app/oracle-client.js";
@@ -35,7 +35,7 @@ import { visionFor, updateMemory } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "./sim/playbooks.js";
 import { createTendencies } from "./app/tendencies.js";
 import { codeFor } from "./sim/audible-codes.js";
-import { pocketTime, rhythmTime } from "./app/play-moment.js";
+import { pocketTime } from "./app/play-moment.js";
 import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
@@ -1192,11 +1192,11 @@ function tickHud() {
       rhythm.dataset.built = String(s.setup.seed);
       rhythm.dataset.span = String(span);
     }
-    const t = rhythmTime(s);
+    const t = rhythmMark(s);
     const out = !!s.throwInfo || !!s.tackle;
     if (out !== rhythm.classList.contains("out")) {
       rhythm.classList.toggle("out", out);
-      const onBeat = !!s.throwInfo && s.beats.some((b) => Math.abs((s.throwInfo.commandT ?? t) - b) <= s.knobs.rhythmWidth);
+      const onBeat = rhythmOnBeat(s);
       rhythm.classList.toggle("on-beat", onBeat);
     }
     const w = rhythm.clientWidth || 1;
