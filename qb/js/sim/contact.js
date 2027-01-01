@@ -116,6 +116,7 @@ export const CONTACT = {
   join: 12, // yd/s^2 a tackler takes up the carrier's motion at
   check: 22, // most yd/s^2 the first instant of contact takes off him
   apart: 0.55, // least yards between a tackler and the man he holds
+  body: 45, // yd/s^2 at which their bodies stop one running into the other
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -1356,6 +1357,18 @@ export function struggleStep(state, dt) {
       // Going past him the other way, the hold drags him round.
       const part = rush < -1 ? Math.min(14, -rush * 3) : 0;
       shift(d, wx, wy, Math.max(acc + (tight ? 16 : loose ? 10 : 0) + part, Math.min(45, stop * 1.5)), dt);
+      // Bodies meet: he goes no further into the carrier than their pads
+      // give, and is eased back out when the two overlap.
+      const near = g > 0.2;
+      const bx = near ? ox / g : h.ox / l;
+      const by = near ? oy / g : h.oy / l;
+      const outward = (d.vx - c.vx) * bx + (d.vy - c.vy) * by;
+      const least = g < CONTACT.apart ? Math.min(2.5, (CONTACT.apart - g) * 10) : -Math.sqrt(2 * CONTACT.body * (g - CONTACT.apart));
+      if (outward < least) {
+        const add = Math.min(least - outward, CONTACT.body * dt);
+        d.vx += bx * add;
+        d.vy += by * add;
+      }
       d.faceTarget = { x: c.x, y: c.y };
     } else if (d.down > 0) downStep(state, d, dt);
     else if (joins && u < 0.85) {

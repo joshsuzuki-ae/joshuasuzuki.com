@@ -233,6 +233,25 @@ test("a man who meets the carrier on the same spot still holds on beside him", (
   assert.ok(Math.hypot(d.x - c.x, d.y - c.y) > 0.4);
 });
 
+test("a tackler arriving at speed stops beside the carrier", () => {
+  const { s, c } = staged(1, 26, 50, 0, 6);
+  const d = s.defense[6];
+  for (let i = 0; i < 8; i++) {
+    s.setup.throwSeed = i;
+    Object.assign(c, { x: 26, y: 50, vx: 5.7, vy: 5.7 });
+    Object.assign(d, { x: 25.86, y: 51.07, vx: 6.9, vy: -5.1 });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    T.spot = { x: 27.6, y: 51.7 };
+    while (s.t - T.t0 < 0.3) {
+      s.t += DT;
+      struggleStep(s, DT);
+      for (const p of [c, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+    }
+    const g = Math.hypot(d.x - c.x, d.y - c.y);
+    assert.ok(g > 0.4, `${T.kind}: ${g} apart`);
+  }
+});
+
 test("a catch coming back to the ball turns upfield", () => {
   const { s, c } = staged(2, 26, 50, 0.5, -4);
   for (let n = 0; n < 75; n++) step(s);
