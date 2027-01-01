@@ -77,8 +77,8 @@ test("a timed start holds the stance, then drives out in short steps", () => {
   const G = posed("wide", "wr", 3), go = 0.35, hip = G.fk.gp[5];
   M.getoff.launch(G, "burst", go, 0, false);
   M.getoff.plan(G, true, go + 0.3, true, 7, false);
-  let x = 0, v = 0, deep = 0;
-  const lands = [];
+  let x = 0, v = 0, deep = 0, jolt = 0;
+  const lands = [], knees = [];
   for (let i = 1; i <= 90; i++) {
     const t = i * DT;
     if (t > go) { v += 7 * (1 - v / 10) * DT; x += v * DT; }
@@ -88,11 +88,15 @@ test("a timed start holds the stance, then drives out in short steps", () => {
     if (t < go) { assert.equal(G.steps, 0); assert.ok(Math.abs(G.fk.gp[5] - hip) < 0.02); }
     G.feet.forEach((f, k) => { if (was[k] && !f.on) lands.push(t - go); });
     if (t > go + 0.2) deep = Math.max(deep, leanOf(G.fk.gp));
+    const g = G.fk.gp;
+    knees.push([39, 40, 41, 69, 70, 71].map((j, n) => g[j] - g[3 + (n % 3)]));
+    if (i > 2) for (const o of [0, 3]) jolt = Math.max(jolt, Math.hypot(...[0, 1, 2].map((n) => knees[i - 1][o + n] - 2 * knees[i - 2][o + n] + knees[i - 3][o + n])));
   }
   assert.ok(lands.length >= 3 && lands[0] < 0.55, `lands at ${lands}`);
   const cadence = (lands.length - 1) / (lands[lands.length - 1] - lands[0]);
   assert.ok(cadence > 3.2 && cadence < 4.8, `cadence ${cadence}`);
   assert.ok(deep > 36 && deep < 55, `lean ${deep}`);
+  assert.ok(jolt < 0.13, `knee jolts ${jolt}`);
   assert.ok(M.getoff.phaseOf(G) >= 0);
 });
 

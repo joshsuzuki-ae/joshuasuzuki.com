@@ -118,13 +118,15 @@ export function keepStep(m, ph, late = true, v = 0) {
   if (Math.abs(phOff(ph, phaseAt(lib, c, st.t))) < 0.05) return true;
   // Not back into the wind-up, and with some of the clip still to run.
   // Sought about where the clip runs at his speed.
-  let near = st.t;
+  let near = st.t, fore = 0.3;
   if (v > 0 && c.full) {
+    // Further on than that the clip is slowed to match him, and its
+    // steps drag.
     let be = 1e9;
     for (let t = 0.1; t < c.dur; t += 0.05) { const d = Math.abs(clipSpeed(lib, c, t) - v); if (d < be) { be = d; near = t; } }
-    near = clamp(near, st.t - 0.2, st.t + 0.2);
+    near = clamp(near, st.t - 0.3, st.t + 0.2); fore = 0.2;
   }
-  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, near - 0.35), hi = Math.min(st.end - 0.15, near + 0.3);
+  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, near - 0.35), hi = Math.min(st.end - 0.15, near + fore);
   let pick = c, at = hi > lo ? timeAt(lib, c, ph, near, lo, hi) : -1;
   const o = mirrorOf(lib, c);
   if (o && hi > lo) {
@@ -158,13 +160,21 @@ export function beatUnder(m) {
   return d > 0.05 ? clamp(0.05 / d, 0.18, 0.34) : 0;
 }
 // Whether locomotion underneath has turned to a cut or a stop.
-export const breaksUnder = (m) => { const st = under(m.anim); return !!st && (st.mode === "cut" || st.mode === "stop" || st.mode === "turn"); };
+export function breaksUnder(m) {
+  const st = under(m.anim);
+  if (!st) return false;
+  // A break may also be shaped over the cycles.
+  const b = m.anim.effort && m.anim.effort.brk;
+  return st.mode === "cut" || st.mode === "stop" || st.mode === "turn" || !!(b && b.live && (b.hold || b.w > 0.2));
+}
 
 // ---- Carrying the feet over.
-export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0 });
+export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0, step: false });
 
-// Starts carrying: `mine` and `under` are FKs in rig frame f.
-export function carryFrom(C, sk, mine, under, f, downL, downR) {
+// Starts carrying: `mine` and `under` are FKs in rig frame f. `step`:
+// the two strides already keep time with each other.
+export function carryFrom(C, sk, mine, under, f, downL, downR, step = false) {
+  C.step = step;
   const c = Math.cos(f.face) * f.k, n = Math.sin(f.face) * f.k;
   for (let i = 0; i < 2; i++) {
     const b = sk.sides[i].foot * 3, x = mine.gp[b], z = mine.gp[b + 2];
@@ -188,14 +198,21 @@ export function carryOn(C, sk, under, pose, f, left, dt, u) {
       const dx = C.at[i * 2] - f.x, dy = C.at[i * 2 + 1] - f.y;
       const ox = -dx * n + dy * c - ux, oz = dx * c + dy * n - uz;
       C.off[o] = ox; C.off[o + 2] = oz;
-      if (!down || left < 0.65 || Math.hypot(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
+      // In step, it may wait a moment for the foot underneath to land.
+      const waits = C.step && C.t < 0.1;
+      if ((!down && !waits) || left < 0.65 || Math.hypot(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
     }
     // Worked off mostly in the air, and all of it by the end.
     if (!C.held[i]) C.r[i] = clamp(Math.min(C.r[i] - dt * (down ? 1.5 : 5), left / C.span[i]), 0, 1);
     const r = C.r[i];
     const k = r * r * (3 - 2 * r), far = Math.hypot(C.off[o], C.off[o + 2]);
     C.out[o] = C.off[o] * k; C.out[o + 2] = C.off[o + 2] * k;
-    C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
+    if (C.step) {
+      // In step the stride's own lift serves: heights meet at once, so
+      // that no foot hovers over its plant or kicks higher than either.
+      const q = clamp(1 - C.t / 0.12, 0, 1);
+      C.out[o + 1] = Math.max(S.ankle - uy, C.off[o + 1] * q * q * (3 - 2 * q));
+    } else C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
   }
   return C.out;
 }

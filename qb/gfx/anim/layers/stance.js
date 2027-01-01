@@ -12,7 +12,7 @@ import { BALL } from "../grip.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
-import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
+import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, planted, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
 import { timed, startOf, patience, pushOf, runsOff, meshAt, blockKind, opened, bails, brakeAt, slotIn, taped, releaseOf, routes } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
@@ -173,8 +173,9 @@ export default function create() {
       if (S.role === "center") waits = Math.min(waits, 0.3);
     }
     launch(G, mode, delay, snap, under);
-    // Two-point tight ends and wings drive out the same way on a timed start.
-    const strides = mode === "burst" && p.routeKey !== "mesh" && (S.kind === "wr" || (go >= 0 && go < 0.7 && (S.role === "wing" || S.role === "tight2")));
+    // Wings drive out the same way on a timed start. Tight ends on the
+    // line pick their way through traffic.
+    const strides = mode === "burst" && p.routeKey !== "mesh" && (S.kind === "wr" || (go >= 0 && go < 0.7 && S.role === "wing"));
     P.foe = ""; P.synced = false; P.brake = strides ? brakeAt(p, t) : -1;
     if (strides) P.foe = presserOf(p, F, G.x0, G.y0);
     else if (mode === "cover" && S.role === "press") P.foe = pressedOf(F, G.x0, G.y0);
@@ -685,6 +686,8 @@ export default function create() {
         if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
         if (G.mode === "burst" && P.still > 0) hold = G.strides ? Math.max(hold, Math.min(0.6, P.still + 0.3)) : Math.max(hold, P.still + 0.08);
       } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : LAST;
+      // Out of his own strides the legs go over just after a foot lands.
+      if (G.strides && G.timed && G.waitsTo < 0 && G.steps > 0) hold = planted(G) ? hold - 0.12 : hold + 0.14;
       if (!P.leaving && t >= hold) leave(P, P.fade);
       // Through the handover his steps keep time with the stride underneath.
       if (P.leaving && P.synced && G.strides) follow(G, phaseUnder(m), beatUnder(m), dt);
@@ -782,7 +785,7 @@ export default function create() {
     let carry = null;
     if (P.state === GO && P.lr > 0) {
       const C = P.carry;
-      if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1]);
+      if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1], P.synced && G.strides);
       carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u);
     }
     mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry, P.state === GO ? P.held : null);
