@@ -361,3 +361,26 @@ test("a defender slowing to a backpedal turns over the shoulder he is looking ov
     assert.ok(worst < 1.75, `${side}: his face is ${worst.toFixed(2)} rad off what he watches`);
   }
 });
+
+test("a back the simulation routes round the quarterback gives way on the side he is on", () => {
+  for (const side of [1, -1]) for (const scale of [1.14, 1.75]) {
+    const s = snapped({ formation: "iPro", concept: "dagger" }), name = `side ${side} at ${scale}x`;
+    const p = s.offense.find((p) => p.route && p.route.run && Math.abs(p.x - s.qb.x) < 0.5);
+    assert.ok(s.pocket && p, "a back behind him with a planned route");
+    until(s, (s) => s.t >= 0.5, "under way");
+    const R = M.Mo.createRoundQb();
+    let most = 0, was = 0;
+    // Up past him, half a yard off his line.
+    for (let i = 0; i < 120; i++) {
+      p.x = s.qb.x + side * 0.5; p.y = s.qb.y - 4 + i * 4 * DT; p.vx = 0; p.vy = 4;
+      const it = { p, x: p.x, y: p.y }, o = { p, x: p.x, y: p.y };
+      R.update([it], s, { scale, dt: DT });
+      M.Mo.createRoundQb().update([o], onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
+      const out = (it.x - p.x) * side;
+      assert.ok(out >= 0 && (o.x - p.x) * side >= 0, `${name}: moved across him`);
+      assert.ok(Math.abs(out - was) / DT < 4.5 * scale, `${name}: moved at ${(Math.abs(out - was) / DT).toFixed(1)} yd/s`);
+      most = Math.max(most, out); was = out;
+    }
+    assert.ok(most > 0.3, `${name}: gives way ${most.toFixed(2)}`);
+  }
+});
