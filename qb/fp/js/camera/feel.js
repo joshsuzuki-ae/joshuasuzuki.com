@@ -141,7 +141,7 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   f.mode = view.mode;
   f.kept = kit.keep;
   if (!kit.keep && !ctx.calm && knocked(f, s)) {
-    // The page's knock comes at the whistle; this one comes with the hit.
+    // The page's knock comes at the whistle; this one comes as he goes down.
     f.jolt = 1;
     f.joltT = 0;
   } else if (view.shake > f.shaken + 0.05 && !ctx.calm && !wasKnocked(f, s)) {

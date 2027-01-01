@@ -445,7 +445,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, 0.9, 3);
   } else if (stop && !braked) trackPlan(f.lens, lens, 0, 0.8, 1);
   // (He has stopped, so the head comes to rest on the man himself.)
-  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? hit ? Math.atan2(hit.spot.y - f.ey, hit.spot.x - f.ex) : Math.atan2(c.y - f.ey, c.x - f.ex) : toward, room, hold);
+  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? Math.atan2((hit ? hit.spot : c).y - f.ey, (hit ? hit.spot : c).x - f.ex) : toward, room, hold);
   f.free = true;
   f.what = what;
   if (!cut) {

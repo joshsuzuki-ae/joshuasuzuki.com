@@ -11,7 +11,7 @@ import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 import { dropShake } from "./camera/shake.js";
-import { sacking, tackling, sackerOf } from "./camera/measured.js";
+import { sacking, tackling, seeFall } from "./camera/measured.js";
 import { dropTurn, turning, turnTold } from "./camera/head-turn.js";
 import { laneOn, laneSide, clearLane } from "./camera/head-turn-lane.js";
 
@@ -139,7 +139,7 @@ export const SACK = { most: 0.14, lean: 0.2, minPitch: -0.52, maxPitch: 0.24, tu
 export function isSack(s) {
   return !!s && s.phase === "dead" && !!s.result && s.result.kind === "sack";
 }
-// On the measured movement he goes down before the whistle.
+// On the measured movement he may go down before the whistle.
 const goingDown = (s) => isSack(s) || !!sacking(s);
 
 // Live first-person follow-through after the simulation marks a play dead
@@ -308,7 +308,7 @@ function goal(view, s, ctx, out) {
   let tz = 1.2;
   const hit = sacking(s);
   const tackled = hit ? null : tackling(s);
-  if (s.phase === "live" && !s.qbRunner && !hit) {
+  if (s.phase === "live" && !s.qbRunner && !hit && !tackled) {
     if (ctx.mouseLook) {
       if (ucKeep > 0) out.pitch += (UC_PITCH + ctx.look.pitch - out.pitch) * ucKeep;
       return out;
@@ -428,14 +428,13 @@ function goal(view, s, ctx, out) {
       out.roll = SACK.lean * k * clamp(H.pitch / DOWN.most, 0, 1);
     }
     let front = 0;
-    const sacker = hit && !ctx.sacker ? sackerOf(s, hit, eye[2]) : ctx.sacker;
-    if (sacker && sacker.head) {
-      const sh = sacker.head;
-      const sc = sacker.chest || sh;
+    if (ctx.sacker && ctx.sacker.head) {
+      const sh = ctx.sacker.head;
+      const sc = ctx.sacker.chest || sh;
       const tx = sh[0] * 0.65 + sc[0] * 0.35;
       const ty = sh[1] * 0.65 + sc[1] * 0.35;
       const headZ = sh[2] - 0.18;
-      const tz = sacker.chest ? headZ * 0.7 + sc[2] * 0.3 : headZ;
+      const tz = ctx.sacker.chest ? headZ * 0.7 + sc[2] * 0.3 : headZ;
       const dx = tx - out.x;
       const dy = ty - out.y;
       const dist = Math.hypot(dx, dy);
@@ -944,7 +943,7 @@ function glideBy(view, gl, c, to, w, dt, top) {
   return view[c];
 }
 // Whether the view can still bear on where the simulation is told he looks.
-const canAim = (s) => s.phase === "presnap" || (s.phase === "live" && !s.qbRunner && !sacking(s));
+const canAim = (s) => s.phase === "presnap" || (s.phase === "live" && !s.qbRunner && !sacking(s) && !tackling(s));
 
 // While he can aim, the view eases exactly as ever and his aim is read from
 // that. Only the drawn camera is softened, a little off it at most.
@@ -1030,6 +1029,7 @@ function feelView(view, s, ctx, dt, cut) {
 }
 
 export function updateView(view, s, ctx, dt) {
+  if (s.tackle) seeFall(s, ctx);
   if (ctx.polish && ctx.glide) {
     const cut = view.snapped || dt <= 0;
     if (feelView(view, s, ctx, dt, cut)) return view;

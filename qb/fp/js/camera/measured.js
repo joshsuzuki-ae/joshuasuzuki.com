@@ -4,8 +4,8 @@
 import { curveS0, S0_OVER_TOP } from "../../../js/sim/players.js";
 
 // ---- The struggle between a tackle's contact and the whistle (s.tackle,
-// js/sim/contact.js). Contact settles the play, so the cameras that
-// answered the whistle answer contact now.
+// js/sim/contact.js). Contact settles the play, so the cameras that watch
+// a carrier and answered the whistle answer contact now.
 
 // The tackle once contact has come, kept through the whistle. Judged by
 // its times, so a replay's moment answers as live play does.
@@ -25,9 +25,21 @@ function qbHit(s) {
   return T && s.qb && T.carrier === s.qb.id ? T : null;
 }
 
+// The helmet view goes down with the drawn body. A body that stays on its
+// feet until the whistle keeps the view it always had until then.
+const FALLING = 1.5; // yards: an eye this low is on its way to the turf
+const falls = new WeakSet();
+export function seeFall(s, ctx) {
+  const T = s && s.tackle && s.phase === "live" ? qbHit(s) : null;
+  if (T && (ctx.sacker || (ctx.eye && ctx.eye[2] < FALLING))) falls.add(T);
+}
+
 // Live play only: a replay keeps its result aside after the whistle, so a
 // view begun at contact would be dropped there.
-const liveHit = (s) => (s && s.phase === "live" && !s.scrubbable ? qbHit(s) : null);
+const liveHit = (s) => {
+  const T = s && s.phase === "live" && !s.scrubbable ? qbHit(s) : null;
+  return T && falls.has(T) ? T : null;
+};
 export const sacking = (s) => {
   const T = liveHit(s);
   return T && T.kind === "sack" ? T : null;
@@ -37,21 +49,7 @@ export const tackling = (s) => {
   return T && T.kind !== "sack" ? T : null;
 };
 
-// The man sacking him, where the world has not said: his head comes down
-// with the quarterback's.
-const MAN = { head: [0, 0, 0], chest: [0, 0, 0] };
-export function sackerOf(s, T, eyeZ) {
-  const p = T && s.byId ? s.byId[T.by] : null;
-  if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-  const z = Math.max(0.6, Math.min(1.85, eyeZ + 0.1));
-  MAN.head[0] = MAN.chest[0] = p.x;
-  MAN.head[1] = MAN.chest[1] = p.y;
-  MAN.head[2] = z;
-  MAN.chest[2] = Math.max(0.3, z - 0.35);
-  return MAN;
-}
-
-// The knock of a sack, taken at contact. True once a snap.
+// The knock of a sack, taken as he goes down. True once a snap.
 export function knocked(f, s) {
   const T = sacking(s);
   if (!T || f.knocked === T) return false;
