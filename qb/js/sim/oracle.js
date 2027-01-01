@@ -4,7 +4,7 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 import { WINDUP } from "./play-clock.js";
-import { sharedStart, watched, sameSacks } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -30,13 +30,12 @@ const SNAP_FRAMES = [1, 2];
 const HUT_STEPS = 9;
 
 // (Exported for the tests: the key's snap against the player's.)
-export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0, seen = null) {
+export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0) {
   // The offense sets at the line when the game's does, so shifts, motion and
   // the defense's answer to them run on the player's clock.
   // `lag` frames: his count lands that many frames after the key's. `tick`
   // frames: the play clock reads that many frames off the key's when he sets.
-  const own = { ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 };
-  const s = createSnap(seen ? watched(own, seen) : own);
+  const s = createSnap(watchSeed({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 }));
   command(s, { type: "set" });
   makeLineCalls(s, setup.lineCalls);
   const calls = callsAt(s, setup);
@@ -178,15 +177,14 @@ function tellMoments(setup) {
 }
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
-function sackTime(setup, snapAt, lag, tick, play) {
+function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
   const s = freshSnap(setup, {}, snapAt, true, lag, tick);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-  return play(s);
-}
-function holdUntil(s, horizon) {
-  while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
-  if (s.tackle) return s.tackle.t0;
-  return s.phase === "dead" ? s.t : Infinity;
+  return sameSack(s, horizon, () => {
+    while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
+    if (s.tackle) return s.tackle.t0;
+    return s.phase === "dead" ? s.t : Infinity;
+  });
 }
 
 // A read's value is what the throw does for the series. A successful play
@@ -203,7 +201,7 @@ const RESTUDY_SEED = 100;
 export { caughtEnough };
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
-function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, shared = null) {
+function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   let comp = 0;
   let conv = 0;
   let succ = 0;
@@ -213,13 +211,13 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, sha
   let type = "bullet";
   let outs = 0;
   const out = {};
-  const take = shared ? shared((s) => (setup.auto ? s.phase === "live" && s.t >= t : s.t >= t - 0.45)) : null;
+  // The first step on which the loop below does more than step. Up to it the
+  // throws share one snap (oracle-replay.js), so keep the two in step.
+  const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - 0.45);
   for (let v = 0; v < variants; v++) {
-    const from = take && take(seedBase + v + 1);
-    const s = from ? from.s : freshSnap(setup, { throwSeed: seedBase + v + 1 }, snapAt);
-    if (!from && s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, acts);
     let thrown = false;
-    for (let i = from ? from.i : 0; i < 1500 && s.phase !== "dead"; i++) {
+    for (let i = i0; i < 1500 && s.phase !== "dead"; i++) {
       if (!setup.auto && !thrown && s.t >= t - 0.45 && s.t < t) command(s, { type: "look", id });
       if (!thrown && s.phase === "live" && s.t >= t) {
         const r = s.byId[id];
@@ -262,6 +260,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, sha
 }
 
 export function analyzeSnap(setup, opts = {}) {
+  newKey();
   const variants = opts.variants ?? 5;
   // `opts.snapAt`: the moment the key's snap is taken (the in-motion key's is
   // the first the game allows).
@@ -293,11 +292,10 @@ export function analyzeSnap(setup, opts = {}) {
   }
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
-    const play = sameSacks((s) => holdUntil(s, horizon));
-    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, 0, 0, play));
+    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
     // A press lands on any frame: the first chance and the early count a frame
     // or two either side too (a blitz can get home on one and not the next).
-    for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, f, 0, play), sackTime(setup, at, 0, f, play), sackTime(setup, at, 0, -f, play));
+    for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
   }
   const reads = [];
   for (const rd of scan.reads) {
@@ -348,14 +346,9 @@ export function analyzeSnap(setup, opts = {}) {
   // 2. Throw to each read at his ideal time, several times.
   // Each read keeps the better of its two beats; the other stays as
   // `other` (its time and what a throw there does), for the grade.
-  const shared = reads.length && variants > 0 ? sharedStart((seen) => {
-    const s = freshSnap(setup, { throwSeed: 1 }, snapAt, false, 0, 0, seen);
-    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-    return s;
-  }, reads.flatMap((rd) => [rd.idealT, ...(rd.hitch ? [rd.hitch.t] : [])]).map((t) => (setup.auto ? t : t - 0.45))) : null;
   for (const rd of reads) {
-    const beat = study(setup, rd.id, rd.idealT, variants, snapAt, 0, shared);
-    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt, 0, shared) : null;
+    const beat = study(setup, rd.id, rd.idealT, variants, snapAt);
+    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
     const later = hitch && hitch.value > beat.value;
     const take = later ? hitch : beat;
     const leave = later ? beat : hitch;
@@ -376,7 +369,7 @@ export function analyzeSnap(setup, opts = {}) {
   // numbers: the odds, its value, and the bar a sound read is held to. What
   // chose it stays as `chosenOn`.
   const restudy = (rd, saveRightRead) => {
-    const again = study(setup, rd.id, rd.idealT, variants, snapAt, RESTUDY_SEED, shared);
+    const again = study(setup, rd.id, rd.idealT, variants, snapAt, RESTUDY_SEED);
     // (On a Daily the right read on time is never picked: those are breakups.)
     if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
     rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
@@ -443,7 +436,7 @@ export function analyzeSnap(setup, opts = {}) {
     }
     // The study says whether the ball gets out there, and what a throw under
     // that rusher is worth when it does.
-    const later = study(setup, rd.id, t, variants, snapAt, 0, shared);
+    const later = study(setup, rd.id, t, variants, snapAt);
     if (later.out > 0) rd.later = { t, ...later };
     else rd.laterBlocked = { t, why: "sacked" };
   }

@@ -2,22 +2,24 @@
 // here changes a result: every snap handed out is, value for value, the snap
 // that playing it from the start would have given.
 //
-//   sharedStart  the throws a key studies are the same snap until the press
+//   studySnap    the throws a key studies are the same snap until the press
 //                (setup.throwSeed only names the throw's dice), so that
 //                stretch is played once and each throw starts from a copy.
-//   sameSacks    snaps taken at different moments of the play clock often
+//   sameSack     snaps taken at different moments of the play clock often
 //                start from the same state, and then the rush gets home at
 //                the same time. That state is played once.
+//   unseen       what only the picture reads is not kept up.
 //
 // Anything in a snap's state that can't be copied or compared (a closure
 // other than the dice, an object of an unknown kind) turns this off for that
 // key, and its snaps are played from the start as before.
 
-import { step } from "./engine.js";
+import { step, command } from "./engine.js";
 import { copyRng, rngStands } from "./rng.js";
 
-// Switches, for the tests that hold the fast way to the plain one.
-export const REPLAY = { shared: true, sacks: true };
+// Switches and counts, for the tests that hold the fast way to the plain one.
+export const REPLAY = { shared: true, sacks: true, unseen: true, every: 60 };
+export const replayed = { copies: 0, sacks: 0 };
 
 const OBJ = Object.prototype;
 const isRng = (v) => typeof v.next === "function" && rngStands(v) !== undefined;
@@ -127,99 +129,26 @@ export function copySnap(state, setup = state.setup, common = null) {
 // ------------------------------------------------------------ shared start
 
 const LIMIT = 1500; // steps a studied throw may take (oracle.js study)
-const EVERY = 40; // steps between kept moments
 
-// `make(seen)` builds the snap the studies start from; given `seen`, its
-// setup's throwSeed reports being read (watched). `times`: moments studies
-// are known to start at, so the stretch before them is played once.
-// Returns `at(until)` for a study that only steps while `until(s)` is false.
-// `at` gives `take(throwSeed)`, which gives { s, i }: the snap after those
-// `i` steps. Either is null when the snap has to be played from the start.
-export function sharedStart(make, times = []) {
-  if (!REPLAY.shared) return null;
-  const seen = { read: false };
-  let head = make(seen);
-  if (seen.read) return null;
-  const twin = make(null);
-  const common = heldInCommon(head, twin);
-  seen.read = false;
-  // Kept moments in order, { s, i }. The head is the latest and moves on.
-  const kept = [];
-  let i = 0;
-  let over = false;
-  let broken = false;
-  const ahead = [...new Set(times)].sort((a, b) => a - b);
-  let next = 0;
-  const copy = (s, setup = s.setup) => {
-    const c = copySnap(s, setup, common);
-    if (!c) broken = true;
-    return c;
-  };
-  const keep = () => {
-    const last = kept[kept.length - 1];
-    if (last && last.i === i) return last;
-    const c = copy(head);
-    if (!c) return null;
-    kept.push({ s: c, i });
-    return kept[kept.length - 1];
-  };
-  const idle = (s, n, until) => n < LIMIT && s.phase !== "dead" && !until(s);
-  const advance = (until) => {
-    while (!over && idle(head, i, until)) {
-      if ((next < ahead.length && head.t >= ahead[next]) || i - kept[kept.length - 1].i >= EVERY) {
-        while (next < ahead.length && head.t >= ahead[next]) next++;
-        if (!keep()) return;
-      }
-      step(head);
-      if (seen.read) {
-        // A handoff or a tackle rolled the throw's dice on this step: the
-        // shared stretch ends just before it.
-        over = true;
-        const stop = i;
-        const last = kept[kept.length - 1];
-        head = copy(last.s);
-        if (!head) return;
-        for (i = last.i; i < stop; i++) step(head);
-      } else i++;
-    }
-  };
-  if (!keep()) return null;
-
-  return function at(until) {
-    if (broken) return null;
-    let from;
-    if (until(head)) {
-      let k = kept.length - 1;
-      while (k > 0 && until(kept[k].s)) k--;
-      from = kept[k];
-      if (idle(from.s, from.i, until)) {
-        // (No step before the head read the dice.)
-        const c = copy(from.s);
-        if (!c) return null;
-        let n = from.i;
-        while (idle(c, n, until)) {
-          step(c);
-          n++;
-        }
-        from = { s: c, i: n };
-        kept.splice(k + 1, 0, from);
-      }
-    } else {
-      advance(until);
-      if (broken) return null;
-      from = keep();
-      if (!from) return null;
-    }
-    return (throwSeed) => {
-      if (broken) return null;
-      const c = copy(from.s, { ...twin.setup, throwSeed });
-      return c ? { s: c, i: from.i } : null;
-    };
-  };
+// Nobody watches a key's snaps. p.kin (effort, braking, gait) is kept for
+// the picture only: the engine writes it and never reads it back.
+function unseen(s) {
+  if (REPLAY.unseen) for (const side of [s.offense, s.defense]) for (const p of side) if (p.kin) p.kin = null;
+  return s;
 }
 
-// A setup whose throwSeed tells `seen` when it is read.
-export function watched(setup, seen) {
+// What the answer key being made has worked out so far.
+let key = null;
+let watching = null;
+export function newKey() {
+  key = { start: undefined, setup: null, snapAt: null, sacks: sameSacks() };
+}
+
+// freshSnap passes each setup through here. While a shared start is being
+// built, its throwSeed reports being read.
+export function watchSeed(setup) {
+  if (!watching) return setup;
+  const seen = watching;
   const throwSeed = setup.throwSeed;
   Object.defineProperty(setup, "throwSeed", {
     enumerable: true,
@@ -230,6 +159,116 @@ export function watched(setup, seen) {
     },
   });
   return setup;
+}
+
+// The snap a studied throw starts from and the steps already played on it:
+// [s, i]. `fresh` is oracle.js freshSnap; `acts(s)` says whether the study
+// does anything but step.
+export function studySnap(setup, throwSeed, snapAt, variants, fresh, acts) {
+  const make = (seed) => {
+    const s = fresh(setup, { throwSeed: seed }, snapAt);
+    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    return unseen(s);
+  };
+  if (key && REPLAY.shared && variants > 1) {
+    if (key.start === undefined || key.setup !== setup || key.snapAt !== snapAt) {
+      key.setup = setup;
+      key.snapAt = snapAt;
+      key.start = sharedStart(make);
+    }
+    const got = key.start && key.start(acts, throwSeed);
+    if (got) {
+      replayed.copies++;
+      return got;
+    }
+  }
+  return [make(throwSeed), 0];
+}
+
+// `make(throwSeed)` builds the snap. Returns `(acts, throwSeed)` giving
+// [s, i], or null when the snap has to be played from the start.
+export function sharedStart(make) {
+  const seen = { read: false };
+  let head;
+  watching = seen;
+  try {
+    head = make(1);
+  } finally {
+    watching = null;
+  }
+  if (seen.read) return null;
+  const twin = make(1);
+  const common = heldInCommon(head, twin);
+  seen.read = false;
+  // Kept moments in order, { s, i }. The head is the latest and moves on.
+  const kept = [];
+  let i = 0;
+  let over = false;
+  let broken = false;
+  let lastActs = null;
+  let last = null;
+  const copy = (s, setup = s.setup) => {
+    const c = copySnap(s, setup, common);
+    if (!c) broken = true;
+    return c;
+  };
+  const keep = () => {
+    const end = kept[kept.length - 1];
+    if (end && end.i === i) return end;
+    const c = copy(head);
+    if (!c) return null;
+    kept.push({ s: c, i });
+    return kept[kept.length - 1];
+  };
+  const idle = (s, n, acts) => n < LIMIT && s.phase !== "dead" && !acts(s);
+  const advance = (acts) => {
+    while (!over && idle(head, i, acts)) {
+      if (i - kept[kept.length - 1].i >= REPLAY.every && !keep()) return;
+      step(head);
+      if (seen.read) {
+        // A handoff or a tackle rolled the throw's dice on this step: the
+        // shared stretch ends just before it.
+        over = true;
+        const stop = i;
+        const end = kept[kept.length - 1];
+        head = copy(end.s);
+        if (!head) return;
+        for (i = end.i; i < stop; i++) step(head);
+      } else i++;
+    }
+  };
+  const find = (acts) => {
+    if (!acts(head)) {
+      advance(acts);
+      return broken ? null : keep();
+    }
+    let k = kept.length - 1;
+    while (k > 0 && acts(kept[k].s)) k--;
+    const from = kept[k];
+    if (!idle(from.s, from.i, acts)) return from;
+    // (No step before the head read the dice.)
+    const c = copy(from.s);
+    if (!c) return null;
+    let n = from.i;
+    while (idle(c, n, acts)) {
+      step(c);
+      n++;
+    }
+    kept.splice(k + 1, 0, { s: c, i: n });
+    return kept[k + 1];
+  };
+  if (!keep()) return null;
+
+  return (acts, throwSeed) => {
+    if (broken) return null;
+    if (acts !== lastActs) {
+      last = find(acts);
+      lastActs = acts;
+    }
+    if (!last) return null;
+    const c = copy(last.s, { ...twin.setup, throwSeed });
+    return c ? [c, last.i] : null;
+  };
 }
 
 // ------------------------------------------------------------ same sacks
@@ -243,6 +282,9 @@ const SKIP = new Set(BEFORE_SNAP);
 const SKIP_MAN = new Set(BEFORE_SNAP_MAN);
 const SETUP_SKIP = new Set(["playClock"]);
 
+// Markers no value in a state can equal.
+const [REF, LIST, DICE, REC, END, MAP, SET, TYPED] = [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({}));
+
 // Everything in a snapped state that the play can depend on, as a list of
 // plain values. Null when some of it can't be written down.
 export function snapPrint(state) {
@@ -252,16 +294,9 @@ export function snapPrint(state) {
   let ok = true;
   const w = (v, skip) => {
     const kind = typeof v;
-    if (kind === "number" || kind === "boolean" || kind === "undefined" || v === null) {
+    if (kind !== "object" || v === null) {
+      if (kind === "function" || kind === "symbol") ok = false;
       out.push(v);
-      return;
-    }
-    if (kind === "string") {
-      out.push(v);
-      return;
-    }
-    if (kind !== "object") {
-      ok = false;
       return;
     }
     const at = seen.get(v);
@@ -315,7 +350,6 @@ export function snapPrint(state) {
   w(state, SKIP);
   return ok ? out : null;
 }
-const [REF, LIST, DICE, REC, END, MAP, SET, TYPED] = [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({}));
 
 export function samePrint(a, b) {
   if (a.length !== b.length) return false;
@@ -325,26 +359,35 @@ export function samePrint(a, b) {
 
 // Where everyone stands: a quick first look before the whole state.
 function stands(s) {
-  let h = s.offense.length;
-  for (const side of [s.offense, s.defense]) for (const p of side) h = (Math.imul(h, 31) + Math.round(p.x * 1024) + Math.imul(Math.round(p.y * 1024), 7919)) | 0;
+  let h = 0;
+  for (const side of [s.offense, s.defense]) for (const p of side) h = (h * 31 + Math.round(p.x * 1024) * 7 + Math.round(p.y * 1024)) % 1000000007;
   return h;
 }
 
-// `run(s)` plays a snapped state out. The function returned gives the same
-// answer, playing each distinct starting state once.
-export function sameSacks(run) {
-  if (!REPLAY.sacks) return run;
+// `run()` plays the snapped state `s` out to `horizon`. Each distinct
+// starting state is played once.
+function sameSacks() {
   const known = new Map();
-  return (s) => {
-    if (s.phase !== "live") return run(s);
+  return (s, horizon, run) => {
+    if (s.phase !== "live") return run();
     const print = snapPrint(s);
-    if (print === null) return run(s);
+    if (print === null) return run();
     const h = stands(s);
     let group = known.get(h);
     if (!group) known.set(h, (group = []));
-    for (const g of group) if (samePrint(g.print, print)) return g.r;
-    const r = run(s);
-    group.push({ print, r });
+    for (const g of group) {
+      if (g.horizon === horizon && samePrint(g.print, print)) {
+        replayed.sacks++;
+        return g.r;
+      }
+    }
+    const r = run();
+    group.push({ print, horizon, r });
     return r;
   };
+}
+
+export function sameSack(s, horizon, run) {
+  unseen(s);
+  return key && REPLAY.sacks ? key.sacks(s, horizon, run) : run();
 }
