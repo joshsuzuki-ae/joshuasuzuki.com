@@ -31,9 +31,17 @@ function metAt(p, t0) {
   return null;
 }
 
+// The hit as the simulation recorded it, where it does.
+function hitKept(T) {
+  const h = T.hit;
+  return h && Number.isFinite(h.cvx) && Number.isFinite(h.cvy) && Number.isFinite(h.dvx) && Number.isFinite(h.dvy) && Number.isFinite(h.facing) ? h : null;
+}
+
 // Which way a quarterback in the pocket faced when he was hit: his eyes
 // (or, scrambling freely, his body) stay as they were.
 function pocketFace(state, T) {
+  const h = hitKept(T);
+  if (h) return h.facing;
   const f = state.free;
   if (f && !f.ride && Number.isFinite(f.face)) return UP + f.face;
   const e = state.qbEyes;
@@ -47,6 +55,8 @@ function pocketFace(state, T) {
 export function hitOf(state, c, d) {
   const T = tackleOf(state);
   if (!T || T.carrier !== c.id || T.by !== d.id) return null;
+  const h = hitKept(T);
+  if (h) return { cvx: h.cvx, cvy: h.cvy, dvx: h.dvx, dvy: h.dvy, facing: h.facing };
   const gx = c.x - d.x, gy = c.y - d.y, gap = hypot2(gx, gy);
   const from = gap > 1e-3 ? Math.atan2(gy, gx) : d.facing;
   const fx = Math.cos(from), fy = Math.sin(from);

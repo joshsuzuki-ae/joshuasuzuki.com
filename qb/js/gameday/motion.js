@@ -651,7 +651,8 @@ const heldPlan = (ask, plan, state) => {
   if (!plan || !ask.fall) return plan;
   if (!ask.plan) {
     const c = state.byId[plan.carrier];
-    ask.plan = ask.fall(plan, c, state.byId[plan.tackler], buildOf(c).h || 1);
+    const met = hitOf(state, c, state.byId[plan.tackler]);
+    ask.plan = ask.fall(plan, met ? Object.assign(Object.create(c), { facing: met.facing }) : c, state.byId[plan.tackler], buildOf(c).h || 1);
   }
   return ask.plan;
 };
@@ -709,8 +710,9 @@ export function tacklePlan(state, fallers) {
     const wy = Math.sin(way);
     const sdAlong = Math.max(0, dvx * wx + dvy * wy);
     const scAlong = Math.max(0, cvx * wx + cvy * wy);
+    // (After a struggle even a slow hit still drives him back half a yard.)
     const v0 = back
-      ? clamp(0.56 * Math.max(sdAlong, 0.55 * sd) + 0.44 * scAlong, 2.2, 4.0)
+      ? clamp(0.56 * Math.max(sdAlong, 0.55 * sd) + 0.44 * scAlong, met ? 2.5 : 2.2, 4.0)
       : clamp(0.22 * Math.max(0, sdAlong - scAlong), 0, 1.2);
     const T = back ? CARRY_T.back : CARRY_T.front;
     const carry = { wx, wy, v0, T };

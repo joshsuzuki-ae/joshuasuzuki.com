@@ -1639,7 +1639,10 @@ export function createCaptured(lib) {
         }
       } else r.vel = null;
       r.over0 = d && d.back ? Math.max(0, sample("fallBack", BACK_TRIM, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
-      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
+      // (After a struggle the tackler is at rest, and sets off at once so
+      // that his lunge doesn't bunch up in the middle.)
+      const rested = state.physics === 2 && !!state.tackle && !!d && !!d.wrap && !d.wrap.back;
+      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry && !rested ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
     // A freely scrambled quarterback (free-animation-steps.js).
