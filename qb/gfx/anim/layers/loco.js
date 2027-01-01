@@ -5,12 +5,27 @@ import { forwardBone, rotateGlobal } from "../locomotion/rig.js";
 import { createSteerInput } from "../locomotion/steer.js";
 import { createBreakHint, routeBreak } from "../route.js";
 import { createFreeMind, freeMind } from "../free-animation.js";
+import { measured } from "../sim-read.js";
 
 const LINE = new Set(["OL", "DL", "EDGE", "QB"]);
 const HEAVY = { TE: 1, FB: 1, LB: 0.8, RB: 0.5, S: 0.3, WR: 0.1, CB: 0 };
 const SLOT = { X: 0, Z: 1, H: 2, Y: 3, RB: 4, F: 5, LCB: 6, RCB: 7, FS: 8, SS: 9, MIKE: 10, WILL: 11, NB: 12, SAM: 13, DIME: 14 };
 // The way of running this layer gives `p`, for a layer that takes him over in mid-stride.
 export function keepStyle(T, p) { T.heavy = HEAVY[p.pos] ?? 0.3; T.slot = SLOT[p.label] ?? -1; }
+// Whether he moves on the measured body, which slows and turns more gently.
+// Screens, the scramble drill and a chase after the quarterback keep the
+// earlier legs inside such a snap.
+function softLegs(p, s) {
+  if (!measured(s)) return false;
+  const A = p.attrs;
+  if (A && A.body !== undefined && A.body !== 2) return false;
+  if (s.phase === "yac" || s.phase === "dead") return !(s.carrier && s.qb && s.carrier === s.qb.id);
+  const sc = s.scramble, drill = !!sc && (!Number.isFinite(sc.t0) || s.t - sc.t0 > 0.3);
+  if (p.side === "D") return !(drill && (s.free || s.qbRunner));
+  if (drill) return false;
+  const r = p.route;
+  return !(r && A && A.was && !r.run && !p.breaks);
+}
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 
 // Whether this layer has a say in how he moves.
@@ -46,7 +61,7 @@ export default function create() {
       // How far a catch has his body, where that layer keeps its own account.
       const C = m.catcher && m.catcher.mode ? m.catcher : null, live = C ? C.live ?? 1 : 0;
       const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * live, 0, 1) : 0;
-      T.on = true; T.cover = cover;
+      T.on = true; T.cover = cover; T.soft = softLegs(p, s);
       // Whoever turns him after the whistle has his heading.
       const led = dead && !!(m.react && m.react.mode && m.react.steer) && !I.why;
       T.hold = dead && !m.it.v && !led;

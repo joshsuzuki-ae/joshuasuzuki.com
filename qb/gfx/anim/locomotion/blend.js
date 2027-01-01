@@ -1,6 +1,7 @@
 // Blend-space locomotion: four phase-synced speed ladders, one per travel
 // direction, and a state machine that splices in authored or captured
 // starts, stops, cuts and backpedal turns.
+import { keepsGait, holdsFeet, gaitBreak } from "../layers/routes/body.js";
 import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
@@ -317,7 +318,10 @@ export function createBlend(a) {
     return look;
   }
 
+  // The measured body brakes evenly and long, so what it does now carries on.
+  const softStop = (v) => st.top > 3.6 && v + (Math.min(a.along, a.surge * a.scale) / a.scale) * 0.42 < Math.min(v * 0.5, 1.3);
   function tryShot(v) {
+    if (keepsGait(a.effort.brk)) return false;
     if (a.ahead) foresee(0.4);
     if (a.steer.live && !a.steer.given && (st.sector !== 0 || a.steer.flip || Math.abs(relOf()) > 1.2)) return false;
     if (st.sector !== 0) {
@@ -338,7 +342,9 @@ export function createBlend(a) {
     const R = a.route;
     if (R && Math.abs(R.turn) > 0.8) return tryCut(v);
     // Braking while already swinging hard aside is more likely a deep cut.
-    if (st.top > 3 && v > 1.5 && a.along < -4 && SH.stop.length && !(!a.ahead && v > 3.2 && Math.abs(st.aside) > 7) && (a.ahead ? look : foresee(0.4)).v < Math.min(v * 0.55, a.ahead ? 9 : 1.6)) {
+    const soft = a.effort.soft && !a.ahead;
+    if (st.top > 3 && v > 1.5 && a.along < (soft ? -3.6 : -4) && SH.stop.length && !(!a.ahead && v > 3.2 && Math.abs(st.aside) > (soft ? 4.5 : 7))
+      && (soft ? softStop(v) : (a.ahead ? look : foresee(0.4)).v < Math.min(v * 0.55, a.ahead ? 9 : 1.6))) {
       let best = null, be = 1e9, bt = 0;
       for (const c of SH.stop) {
         const t = timeAtSpeed(c, v, 0, c.mid - 0.1);
@@ -360,7 +366,8 @@ export function createBlend(a) {
     if (!frame++ || v < 1.5) { recent.fill(dir); recentT = 0; }
     else if (recentT >= 0.05 - 1e-6) { recentT = Math.max(0, Math.min(recentT - 0.05, 0.05)); recentAt = (recentAt + 1) % recent.length; recent[recentAt] = dir; }
     const s = Math.max(0.3, Math.hypot(a.vx, a.vy)), lat = (a.vx * a.ay - a.vy * a.ax) / s, load = Math.hypot(a.ax, a.ay);
-    const on = v > 2.6 && load > 12 && Math.abs(lat) > 6 && Math.abs(a.turnRate) > (a.along < -4 ? 1.7 : 2.1) && lat * a.turnRate > 0, side = lat < 0 ? -1 : 1;
+    const on = (a.effort.soft ? v > 3 && load > 6.2 && Math.abs(lat) > 5.2 && Math.abs(a.turnRate) > (a.along < -2.5 ? 1.4 : 1.75)
+      : v > 2.6 && load > 12 && Math.abs(lat) > 6 && Math.abs(a.turnRate) > (a.along < -4 ? 1.7 : 2.1)) && lat * a.turnRate > 0, side = lat < 0 ? -1 : 1;
     if (on && side === st.hardSide) st.hard += dt; else { st.hard = on ? dt : 0; st.hardSide = side; }
     // Turned since the bend began.
     // Without a known path only a bend already under way asks how far it has turned.
@@ -392,6 +399,7 @@ export function createBlend(a) {
     return true;
   }
   function tryCut(v) {
+    if (keepsGait(a.effort.brk)) return false;
     const R = a.route;
     if (R && Math.abs(R.turn) > 0.8) {
       // The intended break is known.
@@ -421,6 +429,11 @@ export function createBlend(a) {
       const done = st.hardSide === side ? st.back : 0;
       if (done && st.prior > 0.6) return false;
       return playCut(v, side, Math.abs(sw) + 0.7 * done, 0.05 + 0.25 * (1 - Math.min(1, Math.abs(near / sw))), true);
+    }
+    if (a.effort.soft) {
+      // Gentler turns take longer to show, and the clip is joined nearer its plant.
+      if (st.hard < 0.12 || st.back < 0.25 || st.prior > 0.5) return false;
+      return playCut(v, st.hardSide, clamp(1.2 + 1.5 * st.back + 0.1 * (6 - v), 0.9, 1.9), 0.15, false);
     }
     if (st.hard < 0.07 || st.back < 0.2 || st.prior > 0.6) return false;
     // Early in an unforeseen turn its full angle is mostly unknown. Slower
@@ -463,14 +476,16 @@ export function createBlend(a) {
     st.top = Math.max(v, st.top - dt * 5);
     if (!st.mode) { if (v < 0.5) toIdle(idle, 0); else if (a.match) enterAt(a.match); else toLoco(0); }
 
-    if (st.mode === "idle") {
+    const K = a.effort.brk, held = holdsFeet(K);
+    if (held && gaitBreak(K, st, v, dt, toLoco, toIdle, idle)) { /* the break keeps time */ }
+    else if (st.mode === "idle") {
       // Wait a moment on a forward start to see how hard it is.
       const waits = authored && on && !a.ahead && startsFrom(st.idle) && Math.abs(rel) < 0.8 && v < 0.9 && st.go < 0.1 && st.idle !== N.stance_receiver;
       if (v > (authored ? 0.35 : on && st.idle !== N.ready ? 0.8 : 0.5)) {
         st.go += dt;
         if (!waits) go(v, rel, on);
       } else { st.go = 0; settle(idle, dt); }
-    } else if (on && ((st.mode === "start" && st.c.full && a.route && st.age > 0.25) || (st.mode === "stop" && ((v > 3.2 && Math.abs(a.accX) > 7) || (a.route && v > 2.6 && st.t < st.c.mid))))) {
+    } else if (on && ((st.mode === "start" && st.c.full && a.route && st.age > 0.25) || (st.mode === "stop" && ((v > 3.2 && Math.abs(a.accX) > (a.effort.soft ? 5 : 7)) || (a.route && v > 2.6 && st.t < st.c.mid))))) {
       // A start may run into a known break, and a braking player may still cut.
       foresee(0.4); st.phase = phaseAt(L, st.c, st.t); sp.x = ease.x = v; sp.v = ease.v = 0; tryCut(v);
     } else if (st.mode === "loco" && !(on && st.cool <= 0 && st.age > 0.15 && tryShot(v))) {
@@ -498,8 +513,8 @@ export function createBlend(a) {
           overStart(a, G, c, st.t, st.age, step);
         }
       } else if (st.mode === "stop") {
-        target = st.t < c.mid ? clamp(1.1 + (cs - v) * 0.5, 0.85, 1.6) : 1;
-        leave = (st.age > 0.15 && a.along > 2.5 && v > 1) || (st.t > c.mid && v > 1.8);
+        target = st.t < c.mid ? clamp(1.1 + (cs - v) * 0.5, a.effort.soft ? 0.7 : 0.85, 1.6) : 1;
+        leave = (st.age > 0.15 && a.along > (a.effort.soft ? 1.8 : 2.5) && v > 1) || (st.t > c.mid && v > 1.8);
       } else if (st.mode === "turn") {
         // Angle matching: pace the clip so its hips stay in step with the body's.
         const open = Math.abs(clipRel(c, st.t)), behind = open - Math.abs(rel);
@@ -514,6 +529,12 @@ export function createBlend(a) {
           || st.age > 0.15 && Math.abs(a.turnRate) > 3 && Math.sign(a.turnRate) !== Math.sign(c.yaw)
           // Out of an unforeseen cut and already bending the other way.
           || (c.full && !st.guided && st.t > c.pivot + 0.25 && a.turnRate * Math.sign(c.yaw) < -0.3);
+        if (a.effort.soft && !st.guided) {
+          // A gentle turn may prove only a swerve, or run on round a long curve.
+          target = clamp(target, 0.8, 1.15);
+          const on = a.turnRate * Math.sign(c.yaw);
+          leave = leave || (st.age > 0.2 && st.t < c.pivot && on < 0.4) || (st.age > 0.45 && st.t > c.pivot + 0.3 && on > 1.2);
+        }
       }
       st.rate += (target - st.rate) * damp(0.05, dt);
       st.t += step * st.rate;
@@ -534,7 +555,7 @@ export function createBlend(a) {
         // Stay in the backpedal's crouch until the hips have opened.
         if (st.mode === "turn") ctl.sink = 0.08 * (1 - smooth(c.mid, c.mid + 0.4, st.t));
       }
-    } else if (st.mode === "loco") loco(step);
+    } else if (st.mode === "loco") { loco(step); if (K && K.live) { K.duty = duty; if (held) st.phase = ph01(K.c / 2); } }
 
     if (st.mode === "loco") {
       const S = a.steer, steered = S.live && !S.given && S.way >= 0;
@@ -556,6 +577,7 @@ export function createBlend(a) {
       ctl.stride = 1 + clamp(v / cv - 1, isLoco ? -0.5 : -0.25, isLoco ? 0.25 : 0.3) * smooth(0.2, 0.8, v);
       ctl.dirX = cx; ctl.dirZ = cz;
     }
+    if (K && K.live) { ctl.lean *= 1 - K.w; ctl.warp *= 1 - (held ? 1 : 0.5 * K.w); }
     evalNow(a.raw, 0);
     if (st.cut) {
       // Cuts are often joined close to the plant, so the hips settle down
