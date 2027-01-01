@@ -14,7 +14,7 @@ import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
-import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo } from "./stance/read.js";
+import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo, optionOf, optionPart } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
@@ -149,12 +149,16 @@ export default function create() {
       return "cover";
     }
     const said = runsOff(s), kind = blockKind(s, p.id, 0, 2);
-    const runs = kind === "run" || kind === "double" || kind === "pull" || kind === "climb" ? true
+    // An option play says it outright. Its line goes back as in pass
+    // protection unless the play is a zone read.
+    const runs = optionOf(s) ? said : kind === "run" || kind === "double" || kind === "pull" || kind === "climb" ? true
       : mem.run !== null ? mem.run : said !== null ? said : !!(d.run || d.option || d.shovel || (!tape && s.runBlocking));
     // On a draw the line shows pass off the snap.
     const sells = (runs && !showsPass(s)) || !!d.fake || !!d.boot;
     if (p.pos === "OL") return sells ? "fire" : "set";
     if (p.routeKey === "mesh" && (d.run || d.mesh)) return "burst";
+    // Kept in to block, a back comes through an option's mesh all the same.
+    if (optionOf(s) && downhillAt(s, p, 0, 0) > 0) return "burst";
     const r = p.route;
     // On the measured legs a screen man shows his block while he waits.
     const part = screenPart(s, p);
@@ -186,7 +190,7 @@ export default function create() {
     else if (p.side === "O") delay = 0.01 + j * 0.035;
     else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
     // A snap that times its own start: he holds the stance until he goes.
-    const part = p.side === "O" ? screenPart(s, p) : "", sells = part === "screen" && mode === "set";
+    const opt = p.side === "O" ? optionPart(s, p) : "", part = p.side === "O" ? opt || screenPart(s, p) : "", sells = part === "screen" && mode === "set";
     const go = sells ? -1 : startOf(p, s), clocked = timed(s) || go >= 0, line = mode === "set" || mode === "fire" || mode === "rush";
     const back = S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst");
     // A back coming for a handoff is his own until he opens for it.
@@ -207,7 +211,7 @@ export default function create() {
     launch(G, mode, delay, snap, under);
     // Wings drive out the same way on a timed start. Tight ends on the
     // line pick their way through traffic.
-    const slips = mode === "burst" && (part === "screen" || part === "bubble");
+    const slips = mode === "burst" && (part === "screen" || part === "bubble" || part === "shovel");
     const strides = mode === "burst" && p.routeKey !== "mesh" && !slips && (S.kind === "wr" || (go >= 0 && go < 0.7 && S.role === "wing"));
     P.foe = ""; P.synced = false; P.brake = strides ? brakeAt(p, t) : -1;
     if (strides && !part && runsOff(s) !== true) P.foe = presserOf(p, F, G.x0, G.y0);
@@ -249,7 +253,7 @@ export default function create() {
     if (G.strides) { P.hold = (clocked ? STRIDES : STRIDES_OLD) + (j - 0.5) * 0.06; P.fade = clocked ? 0.36 : 0.3; P.legsLead = 0.3; }
     // Going out to block on a run he drives less hard and is let go
     // sooner, and sooner still on a screen, where he eases off early.
-    if (G.strides && clocked && (part === "stalk" || runsOff(s) === true)) { G.stalks = true; G.hard = G.shove = Math.min(G.hard, 0.6); P.hold -= part ? 0.3 : 0.14; }
+    if (G.strides && clocked && (part === "stalk" || runsOff(s) === true)) { G.stalks = true; G.hard = G.shove = Math.min(G.hard, 0.6); P.hold -= part && !opt ? 0.3 : 0.14; }
     if (clocked) {
       // Counted from his first move. Deeper sets take a step or two more.
       if (mode === "set" && G.edge && p.pos === "OL") P.hold += 0.15;
@@ -744,7 +748,7 @@ export default function create() {
       if (!P.leaving && t > 0.12) {
         const soon = released(G, I, p, t);
         if (soon) leave(P, 0.25);
-        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !(G.strides && G.stalks) && !G.slips && t - (G.timed ? G.delay : 0) < 0.4) {
+        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !(G.laid && P.opens > 0 && optionOf(s)) && !(G.strides && G.stalks) && !G.slips && t - (G.timed ? G.delay : 0) < 0.4) {
           switchTo(G, "set"); P.under = false; P.hold = Math.max(P.hold, 0.5); P.legsLead = 0.1;
         }
       }
