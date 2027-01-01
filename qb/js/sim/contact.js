@@ -19,6 +19,7 @@ import { hypot, atan2, sin, cos, exp, log } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { moveDir, steer, brake, speedOf } from "./players.js";
 import { createRng } from "./rng.js";
+import { studiedUntil } from "./unseen.js";
 
 export const CONTACT = {
   // Meeting the ball.
@@ -124,6 +125,7 @@ export const CONTACT = {
   swingHit: 0.6, // the same after a hard hit
   grip: 40, // yd/s^2 at which he goes with the carrier after a hard hit
   pullUp: 8, // most yd/s^2 a blocker pulls up at once the tackle is made
+  drift: 2, // yd/s under which a held carrier keeps facing the way he was
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -1400,13 +1402,35 @@ function fitPath(state, T, S, c, dt) {
   if (al < -0.5) S.steady = true;
 }
 
+// In a snap only the answer key plays (unseen.js), a struggle after a throw
+// goes straight to its last step: when and where he goes down is settled
+// once the path is fitted, and the key reads nothing else of it.
+function settleNow(state, T, S, c, dt) {
+  const until = studiedUntil(state);
+  if (until === undefined || !state.throwInfo || state.phase === "live" || S.end === true || !(T.t1 < until)) return false;
+  let t = state.t;
+  while (t < T.t1 - 1e-9) t += dt;
+  state.t = t;
+  c.x = T.spot.x;
+  c.y = T.spot.y;
+  c.vx = 0;
+  c.vy = 0;
+  T.t1 = t;
+  T.stage = "down";
+  state.struggle = null;
+  return true;
+}
+
 // One step of the struggle. Returns `end` once he is down.
 export function struggleStep(state, dt) {
   const T = state.tackle;
   const S = state.struggle;
   const c = state.byId[T.carrier];
   const t = state.t;
-  if (!S.ready) fitPath(state, T, S, c, dt);
+  if (!S.ready) {
+    fitPath(state, T, S, c, dt);
+    if (settleNow(state, T, S, c, dt)) return S.end;
+  }
   const span = S.span;
   const u = clamp((t - S.s0) / span, 0, 1);
   const fa = coast(S, u);
@@ -1422,6 +1446,11 @@ export function struggleStep(state, dt) {
   c.vx = (nx - c.x) / dt;
   c.vy = (ny - c.y) / dt;
   const cv = len(c.vx, c.vy);
+  // Once down to a drift, he keeps facing the way he was.
+  if (!S.steady && cv < CONTACT.drift) {
+    S.steady = true;
+    S.face = c.facing;
+  }
   if (S.steady) c.faceTarget = { x: nx + cos(S.face) * 5, y: ny + sin(S.face) * 5 };
   T.stage = t >= T.fallT ? "fall" : "drive";
   const chasers = chasersOf(state, c);

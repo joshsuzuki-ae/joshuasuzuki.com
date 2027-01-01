@@ -1,4 +1,4 @@
-import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack, scanOnly } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -213,16 +213,29 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   const out = {};
   // Throws share the snap up to the first step the loop below acts on: keep `acts` in step with it.
   const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - KEY_CLOCK.look);
+  // What the study does before a step until it has pressed throw: the
+  // throw's type once it has. (Shared on through the windup too.)
+  const act = (q) => {
+    if (!setup.auto && q.t >= t - KEY_CLOCK.look && q.t < t) command(q, { type: "look", id });
+    if (q.phase !== "live" || q.t < t) return undefined;
+    const kind = autoThrowType(q, q.byId[id]);
+    command(q, { type: "throw", id, throwType: kind });
+    return kind;
+  };
   for (let v = 0; v < variants; v++) {
-    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, KEY_CLOCK.steps, acts);
+    const [s, i0, pressed] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, KEY_CLOCK.steps, acts, act);
     let thrown = false;
+    if (pressed !== undefined) {
+      thrown = true;
+      type = pressed;
+    }
     for (let i = i0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
-      if (!setup.auto && !thrown && s.t >= t - KEY_CLOCK.look && s.t < t) command(s, { type: "look", id });
-      if (!thrown && s.phase === "live" && s.t >= t) {
-        const r = s.byId[id];
-        type = autoThrowType(s, r);
-        command(s, { type: "throw", id, throwType: type });
-        thrown = true;
+      if (!thrown) {
+        const kind = act(s);
+        if (kind !== undefined) {
+          type = kind;
+          thrown = true;
+        }
       }
       const inAir = s.phase === "air";
       step(s);
@@ -283,6 +296,7 @@ export function analyzeSnap(setup, opts = {}) {
   const horizon = scan.lastBeat + KEY_CLOCK.horizon + wind;
   let sackT = Infinity;
   let tick = 0;
+  const wanted = scanOnly(scan, routeReady);
   while (scan.phase !== "dead" && scan.t < horizon) {
     step(scan);
     if (scan.phase === "dead" || scan.tackle) {
@@ -290,7 +304,7 @@ export function analyzeSnap(setup, opts = {}) {
       break;
     }
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
-      for (const s of readSnapshot(scan)) {
+      for (const s of readSnapshot(scan, wanted)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
@@ -312,7 +326,7 @@ export function analyzeSnap(setup, opts = {}) {
     // On an RPO he throws before the mesh or the ball rides to the back. On
     // the shovel option he presses during the ride and the flip comes at
     // `shovel`: the throw is studied there.
-    const flip = scan.drop.shovel;
+    const flip = scan.drop.shovel || scan.drop.ride;
     const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
     // Never past the last hitch's window: a read is thrown on its beat or one
     // hitch later. (A screen, which can't be thrown until it's set up, has
