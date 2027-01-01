@@ -283,7 +283,10 @@ export function screenLegs(state, r, dt) {
   if (r.status === "blocking") return false;
   const b = state.ball;
   const step = () => (R ? screenManStep(state, r, dt) : (screenRouteStep(state, r, dt), true));
-  if (state.phase === "air" && b.targetId === r.id && !b.throwaway) return meetScreen(state, r, clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4), Math.min(b.target.y, END_LINE_OPP - 0.4), dt) || step();
+  if (state.phase === "air" && b.targetId === r.id && !b.throwaway) {
+    const to = b.short && b.short.beaten ? b.short : b.target; // (ball.js meetSpot)
+    return meetScreen(state, r, clamp(to.x, 0.4, FIELD_WIDTH - 0.4), Math.min(to.y, END_LINE_OPP - 0.4), dt) || step();
+  }
   if (!R && drilling(state)) return false;
   return step();
 }

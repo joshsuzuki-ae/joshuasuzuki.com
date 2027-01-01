@@ -256,7 +256,7 @@ test("Situations: the foul is enforced and the next snap replays the down", asyn
   assert.equal(series.down, 2);
   assert.equal(series.los, 30);
   assert.equal(series.togo, 16);
-  assert.equal(series.clock, 600 - playDuration(s.t));
+  assert.equal(series.clock, 600 - playDuration(s.t, s));
   assert.equal(entry.firstDown, false);
   assert.equal(game.stats.att, 0);
   assert.equal(named(h, EV.PENALTY).length, 1);

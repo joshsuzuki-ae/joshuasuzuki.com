@@ -255,8 +255,8 @@ export function replaceSnap(game, index, snapOptions) {
 // A replacement (`avoid` is the coverage it replaces) keeps to its own
 // reserves, so two drawn at once can't take the same concept; with none
 // left it holds its concept longer before the last resort.
-const PLAN_TRIES = 4;
-const PLAN_TRIES_QUICK = 6;
+// Draws a planned snap spends looking for a clear key.
+export const PLAN_TRIES = { tries: 6, quick: 8 };
 const PLAN_NARROW_TRIES = 3;
 const PLAN_HELD_TRIES = 12;
 const PLAN_RESERVES = 2;
@@ -290,7 +290,7 @@ function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = nu
     };
     let best = null;
     let bestRank = 0;
-    let tries = play.type === "quick" ? PLAN_TRIES_QUICK : PLAN_TRIES;
+    let tries = play.type === "quick" ? PLAN_TRIES.quick : PLAN_TRIES.tries;
     const picky = air !== null || yards > 0;
     let extra = picky;
     for (let k = 0; k < tries && budget > 0; k++) {

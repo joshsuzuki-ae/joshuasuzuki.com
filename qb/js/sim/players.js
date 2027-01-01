@@ -488,7 +488,11 @@ export function integrate(p, dt) {
   let target;
   if (p.faceTarget) target = atan2(p.faceTarget.y - p.y, p.faceTarget.x - p.x);
   else if (sp > 0.6) target = atan2(p.vy, p.vx);
-  if (target !== undefined) p.facing = rotateToward(p.facing, target, turnRate * dt);
+  if (p.legs && p.legs.face != null) {
+    // Set for this step by coverFace (cover-move.js).
+    p.facing = p.legs.face;
+    p.legs.face = null;
+  } else if (target !== undefined) p.facing = rotateToward(p.facing, target, turnRate * dt);
   p.x = clamp(p.x, -2, 55.3);
   const k = p.kin;
   if (k && dt > 0) {
