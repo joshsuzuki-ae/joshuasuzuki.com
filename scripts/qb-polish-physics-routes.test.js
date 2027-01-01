@@ -155,8 +155,9 @@ test("a wheel gets upfield and is ready once he has turned up", () => {
     const t = readyAt(s, r);
     assert.ok(t < s.lastBeat, `ready at ${t.toFixed(2)}`);
     assert.ok(r.y - s.los > RUN.wheelUp - 0.5 && r.vy > 0.8 * speed(r), "turned up");
-    until(s, 3);
-    assert.ok(r.y - s.los > 6.5, `${(r.y - s.los).toFixed(1)} yd deep at 3 s`);
+    // Late enough for a back who sells the fake first.
+    until(s, 3.3);
+    assert.ok(r.y - s.los > 7, `${(r.y - s.los).toFixed(1)} yd deep at 3.3 s`);
   }
 });
 

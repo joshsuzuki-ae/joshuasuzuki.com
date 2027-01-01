@@ -61,7 +61,7 @@ export const RUN = {
   earlyK: 0.55,
   // The verticals a shot play reads run harder: pace, drive, and how soon
   // they leave. A post saves most of it for after his break.
-  shot: { pace: 0.9, stem: 0.8, drive: 1.1, start: 0.5 },
+  shot: { pace: 0.9, stem: 0.84, drive: 1.1, start: 0.5 },
   // A wheel is thrown once he has turned up and is this far downfield.
   wheelUp: 6,
   space: 1.1, // yards teammates keep between them
@@ -248,12 +248,13 @@ function comeback(key, deep, g, thrown) {
 }
 
 // A wheel in one sweep: out, then bending upfield with his speed.
-function sweep(route, x0, y0, los, side) {
+function sweep(route, x0, y0, los, side, moving) {
   const pts = route.pts;
   if (route.key !== "wheel" || pts.length !== 4) return;
-  const back = los - y0 > 3;
-  const wide = Math.min(back ? 8 : 8.5, Math.max(0, (side > 0 ? FIELD_WIDTH - 2 - x0 : x0 - 2)));
-  const cy = Math.min(los + (back ? 1 : 4.5), top() - 3);
+  const back = moving || los - y0 > 3;
+  // Out of a fake he is already on his way: a tighter sweep.
+  const wide = Math.min(moving ? 6 : back ? 8 : 8.5, Math.max(0, (side > 0 ? FIELD_WIDTH - 2 - x0 : x0 - 2)));
+  const cy = Math.min(moving ? Math.max(los + 2, y0 + 5) : los + (back ? 1 : 4.5), top() - 3);
   const cx = x0 + side * wide;
   pts[0].x = lerp(x0, cx, 0.5);
   pts[0].y = lerp(y0, cy, 0.5);
@@ -271,7 +272,7 @@ function reshape(state, r, route, g, edge, run) {
   const side = route.side || (x0 < (state.ballX ?? CENTER_X) ? -1 : 1);
   if (!r.jetSnap) squeeze(route, x0, los);
   unCross(route);
-  if (!r.jetSnap) sweep(route, x0, y0, los, side);
+  if (!r.jetSnap) sweep(route, x0, y0, los, side, speedOf(r) > 1);
   const gs = groups(pts, x0, y0);
   const styles = pts.map(() => 0.5);
   for (const c of gs) styles[c.i0] = g.next();
@@ -786,7 +787,7 @@ function aimBack(L, N, to) {
 // His pace `d` yards into the run.
 function paceAt(run, L, d) {
   if (L.back || !run.grow) return L.v;
-  if (run.burst != null) return d < run.burst ? L.v : L.v + run.grow * clamp((d - run.burst) / 8, 0, 1);
+  if (run.burst != null) return d < run.burst ? L.v : L.v + run.grow * clamp((d - run.burst) / 6, 0, 1);
   const u = clamp((d - RUN.growFrom) / (RUN.growTo - RUN.growFrom), 0, 1);
   return L.v + run.grow * u;
 }
@@ -830,7 +831,7 @@ export function planRoute(state, r, o = {}) {
     const most = S.pace + vary * 0.5;
     share = Math.max(share, route.key === "post" ? S.stem + vary * 0.5 : most);
     run.grow = r.attrs.speed * Math.max(0, most + 0.03 - share);
-    run.burst = route.key === "post" ? Math.max(0, route.pts[0].y - r.y) : 12;
+    run.burst = route.key === "post" ? Math.max(0, route.pts[0].y - r.y - 3) : 12;
     run.push = r.attrs.speed;
     run.body.drive = Math.max(body.drive, S.drive);
   } else if (route.key === "wheel") {
