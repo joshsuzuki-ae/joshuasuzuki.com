@@ -9308,7 +9308,7 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
             recent.set(it.p.id, seen);
             maxAdded = Math.max(maxAdded, (mv - sim) / speed);
             const most = Math.max(...seen);
-            const over = mv - (most > 0.05 ? most + 0.004 : 0.05);
+            const over = mv - Math.max(0.05, most + 0.004);
             if (over > maxJump || !worstWho) { maxJump = over; worstWho = `${it.p.id}@${k} moved ${mv.toFixed(4)} yd`; }
           }
         }

@@ -233,7 +233,7 @@ function shedOf(state, r, replay, readonly = false) {
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
-      rec = { t0, side: winShoulder(state, r, q.y - r.y, rs.edge ? outside : inside), b: b.id };
+      rec = { t0, side: winShoulder(state, r, b, q.x - r.x, q.y - r.y, d, rs.edge ? outside : inside), b: b.id };
       if (!readonly) sheds.set(r, rec);
     }
   }
