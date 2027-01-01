@@ -469,8 +469,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         if (p === o.a || p === o.b || (gapOf(p, o.a) > 2.4 * scale && gapOf(p, o.b) > 2.4 * scale) || !canGive(p)) continue;
         const U = under(p.id);
         if (!U) continue;
+        // The second man of a double team fits in hip to hip.
+        const slack = o.c.core.mate && o.c.core.mate(p) ? -0.3 : 0.06;
         for (let k = 0; k < 2; k++) {
-          const v = shove(U, S[k] || (S[k] = spanOf(o.c.poses[k])), 0, 0, 0.06);
+          const v = shove(U, S[k] || (S[k] = spanOf(o.c.poses[k])), 0, 0, slack);
           if (!v) continue;
           let q = push.get(p.id);
           if (!q) { const e = edits.get(p.id); push.set(p.id, (q = { x: 0, y: 0, who: e ? e.on : (k ? o.b : o.a).id, at: e ? [e.tx, e.ty, e.tz] : o.c.poses[k].p[4] })); }
