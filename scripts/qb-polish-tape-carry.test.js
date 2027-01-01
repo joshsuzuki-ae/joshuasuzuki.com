@@ -62,6 +62,7 @@ function clear(s, who, near, until) {
   if (near && s.t < until) {
     const d = s.defense[0], h = Math.atan2(c.vy, c.vx) + near;
     d.x = c.x + 1.15 * Math.cos(h); d.y = c.y + 1.15 * Math.sin(h); d.vx = c.vx; d.vy = c.vy;
+    d.blockedUntil = s.t + 0.1; // so that he makes no tackle
   }
 }
 

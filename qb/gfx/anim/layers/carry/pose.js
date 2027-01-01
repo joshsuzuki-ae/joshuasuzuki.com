@@ -105,7 +105,7 @@ export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem, spot
       const up = clamp(d[1] / n, -0.62, 0.3), flat = Math.sqrt(1 - up * up);
       dir = [Math.sin(rel) * flat, up, Math.cos(rel) * flat];
       // Out of reach the arm is nearly straight, waiting for him.
-      to = mad(mad(sh, dir, clamp(n - 0.4 * S.palmLen, 0.55 * A, 0.97 * A)), UP, -0.3 * S.palmLen);
+      to = mad(mad(sh, dir, clamp(n - 0.3 * S.palmLen, 0.6 * A, 0.97 * A)), UP, -0.3 * S.palmLen);
     } else to = mad(sh, dir, clamp(far - 0.4 * A, 0.86 * A, 0.96 * A));
     // Heel of the hand first, fingers up.
     const fwd = norm(mad(dir, UP, 1.4)), q2 = handQ(S, fwd, norm(perp(dir, fwd), dir));

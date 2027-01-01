@@ -202,7 +202,7 @@ function startShove(R, m, F, it, off) {
   R.move = "stiff"; R.foe = it.p.id; R.held = 0;
   const fresh = R.stiff <= 0;
   if (fresh) resetShove(H);
-  H.on = false; H.gone = 0;
+  H.on = false; H.gone = 0; R.run.stretch = H.stretch;
   aimShove(H, m, F, it, 0, fresh);
   R.run.pushAt = clamp(off, 0, 1.8);
 }
@@ -211,12 +211,14 @@ function startShove(R, m, F, it, off) {
 function shoving(R, m, F, G, it, off, dt, cut = false) {
   const H = aimShove(R.shove, m, F, it, dt, cut);
   const side = off > -0.45 && off < 2.25;
-  const near = side && holds(H, H.on ? 0.15 : 0.05);
+  const near = side && holds(H, H.on ? 0.2 : 0.1);
   if (near) { H.on = true; H.gone = 0; }
   else if (H.on) H.gone += dt;
   else if (R.held > 0.4 || (R.held > 0.1 && !coming(G, m, it, G.now, 0.3))) return false;
   H.push = cut ? (near ? 1 : 0) : ramp(H.push, near ? 1 : 0.3, 0.12, 0.2, dt);
   G.push = H.push;
+  const stretch = side ? smooth(0.85, 1.2, H.far) : 0;
+  H.stretch = G.stretch = cut ? stretch : ramp(H.stretch, stretch, 0.15, 0.3, dt);
   G.pushAt = cut ? clamp(off, 0, 1.8) : G.pushAt + (clamp(off, 0, 1.8) - G.pushAt) * damp(0.08, dt);
   return H.gone < 0.05 && R.held < 1.3;
 }

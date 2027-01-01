@@ -4,8 +4,9 @@ import { clamp, damp } from "../../locomotion/math.js";
 
 // at: the spot in the carrier's rig space. far: from his shoulder to it.
 // low: how far below his shoulder it is. on: whether the hand has landed.
-export const createShove = () => ({ at: [1, 1.4, 0.5], far: 9, low: 0, on: false, seen: false, gone: 0, push: 0, id: null, it: null, F: null });
-export function resetShove(H) { H.far = 9; H.low = 0; H.on = H.seen = false; H.gone = H.push = 0; H.id = H.it = H.F = null; }
+// stretch: 0..1 how far his body has to give to keep it there.
+export const createShove = () => ({ at: [1, 1.4, 0.5], far: 9, low: 0, stretch: 0, on: false, seen: false, gone: 0, push: 0, id: null, it: null, F: null });
+export function resetShove(H) { H.far = 9; H.low = H.stretch = 0; H.on = H.seen = false; H.gone = H.push = 0; H.id = H.it = H.F = null; }
 
 const W = [0, 0, 0], L = [0, 0, 0];
 function into(f, g, b, me, o) {
@@ -30,8 +31,8 @@ export function aimShove(H, m, F, it, dt, fresh) {
     // Toward whichever shoulder is nearer.
     into(o.frame, q, 8, me, L); into(o.frame, q, 18, me, T);
     const k = clamp(0.5 + 2 * (Math.hypot(T[0] - sx, T[1] - sy, T[2] - sz) - Math.hypot(L[0] - sx, L[1] - sy, L[2] - sz)), 0, 1);
-    for (let i = 0; i < 3; i++) C[i] += (T[i] + (L[i] - T[i]) * k - C[i]) * 0.5;
-    r = 0.13 * o.sk.fit * (o.frame.k / me.k);
+    for (let i = 0; i < 3; i++) C[i] += (T[i] + (L[i] - T[i]) * k - C[i]) * 0.4;
+    r = 0.1 * o.sk.fit * (o.frame.k / me.k);
   } else {
     const c = Math.cos(me.face), s = Math.sin(me.face), dx = (it.x - me.x) / me.k, dy = (it.y - me.y) / me.k;
     C[0] = -dx * s + dy * c; C[1] = sk.shoulder[1] * (it.p.down > 0 ? 0.6 : 0.85); C[2] = dx * c + dy * s;
