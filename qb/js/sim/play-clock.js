@@ -4,6 +4,7 @@ import { createRng } from "./rng.js";
 import { FIELD_WIDTH } from "./field.js";
 import { ROUTES, SIDELINE_OUTLET, buildRoutePath } from "./routes.js";
 import { runsRoute, planRoute } from "./route-run.js";
+import { screensOnClock, screenDrop } from "./screen-play.js";
 
 // The clock of a play, timed to measured football: the snap's flight, when
 // the quarterback starts back, how deep and how fast he drops, and when he
@@ -88,8 +89,8 @@ export function fitDrop(key, play) {
 }
 
 // Plays whose rules were built on the earlier legs and clock, and keep them.
-const EARLIER = new Set(["zoneRead", "rpo", "shovel", "screenDrift"]);
-export const onNewClock = (key, play) => !EARLIER.has(key) && !(play && play.family === "screen");
+const EARLIER = new Set(["zoneRead", "rpo", "shovel"]);
+export const onNewClock = (key, play) => !EARLIER.has(key) && (screensOnClock() || (key !== "screenDrift" && !(play && play.family === "screen")));
 
 // The drop the engine plays for `key` (whose older entry is `base`).
 export function timedDrop(key, base, qb, play = null) {
@@ -100,7 +101,7 @@ export function timedDrop(key, base, qb, play = null) {
   const d = { ...base, ...all, ...own };
   d.was = base.setTime;
   if (t.wide !== undefined && fits(key, play)) d.straight = true;
-  return d;
+  return screenDrop(key, d, play);
 }
 
 export const firstRelease = (qb) => SNAP[kindOf(qb)].release;
