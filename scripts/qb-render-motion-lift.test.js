@@ -52,7 +52,7 @@ function snap(spec) {
   assert.equal(play.state.ball.state, "air");
   return play;
 }
-const OVER = { date: "2027-01-14", book: "shanahan", pick: "o_Y", at: 4 };
+const OVER = { date: "2027-01-17", book: "mccarthy", pick: "o_Y", at: 1.2 };
 const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
 
 // The ball and the catch's reading of it, with nobody drawn.
