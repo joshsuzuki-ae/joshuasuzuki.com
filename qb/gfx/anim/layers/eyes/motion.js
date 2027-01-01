@@ -278,10 +278,10 @@ export function carry(K, S, o) {
 // The measured takeback. Both hands carry the ball toward the throwing
 // shoulder, part, and the ball goes back and a touch down before it
 // comes up to full cock. The off hand stays out in front.
-const lead = (w) => { const e = w * 0.5 + 0.5 * smooth(0, 0.3, w) * w; return 1 - (1 - e) ** 2.2; };
-const climb = (w) => w * 0.6 + 0.4 * smooth(0, 1, w);
+const lead = (w) => { const e = w * 0.5 + 0.5 * smooth(0, 0.3, w) * w; return 1 - (1 - e) ** 1.9; };
+const climb = (w) => w * 0.5 + 0.5 * (1 - (1 - w) ** 1.8);
 const turnOf = (w) => w * w * (3 - 2 * w) * 0.5 + w * 0.5;
-const offAt = (w, part) => 1 - smooth(part, part + 0.45, w);
+const offAt = (w, part) => 1 - smooth(part, part + 0.35, w);
 function drawn(K, T, a, w, o, even = 0) {
   mixLayout(o, a, Bk, turnOf(w));
   const dip = Math.sin(Math.PI * clamp((w - PART * 0.6) / (1 - PART * 0.6), 0, 1));
@@ -365,8 +365,8 @@ function released(K, T, o, aim) {
   o.wide = 0;
   if (T.wide > 0) {
     const H = o.hands[0];
-    H.curl = lerp(0.4, -0.2, T.wide); H.pull = 0.6 * T.wide;
-    set(H.pole, norm(mix(REST.pole[0], [0.6, -0.8, -0.1], T.wide)));
+    H.curl = lerp(0.4, 0, T.wide); H.pull = 0.6 * T.wide; H.bend = lerp(0.8, 1.1, T.wide);
+    set(H.pole, norm(mix(REST.pole[0], [-0.3, -0.9, -0.3], T.wide)));
     o.wide = T.wide * (1 - K.tall);
   }
   trunk(o, R);

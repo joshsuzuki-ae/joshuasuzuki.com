@@ -9,16 +9,18 @@ import { ACCEL } from "./timing.js";
 
 const n = (v) => norm(v);
 const B = THROWS.bullet, L = THROWS.lob;
-const [, , F1, P1] = B.after[0], [, , F2, P2] = B.after[1], [, , F3, P3] = B.after[2], [, , F4, P4] = B.after[3];
+const [, , F1, P1] = B.after[0], [, , , P2] = B.after[1], [, , F3, P3] = B.after[2], [, , F4, P4] = B.after[3];
 
+// Crossing, the fingers lead on toward the far side.
+const C2 = n([0.5, -0.3, 0.8]), C3 = n([0.55, -0.55, 0.62]);
 // The hand drives out at the target, then down and across toward the
 // opposite thigh by +0.24, and is home by the recovery.
 // Let go higher, the hand has further to come down.
 const drive = (end, cross, high) => [
-  [0.06 + 0.01 * high, [0.72, -0.08 + 0.12 * high, 1.22], F1, P1],
-  [0.13 + 0.03 * high, [0.4 - 0.12 * cross + 0.1 * high, -0.58 + 0.12 * high, 1.2], F2, P2],
-  [0.23 + 0.01 * cross + 0.06 * high, [0.12 - 0.22 * cross, -1.12, 1.05], F3, P3],
-  [end, [0.4, -1.9, 0.6], F4, P4],
+  [0.06 + 0.01 * high, [0.66, -0.06 + 0.12 * high, 1.22], F1, P1],
+  [0.13 + 0.03 * high, [0.38 - 0.1 * cross + 0.08 * high, -0.44 + 0.1 * high, 1.2], C2, P2],
+  [0.23 + 0.01 * cross + 0.06 * high, [0.14 - 0.18 * cross, -0.98, 1.1], C3, P3],
+  [end, [0.3, -1.9, 0.6], F4, P4],
 ];
 // A touch throw is held up toward the target until +0.2 and ends near +0.38.
 const held = (end) => [
@@ -29,9 +31,9 @@ const held = (end) => [
 ];
 // On the run the slot drops and the hand sweeps flatter across.
 const sweep = (end) => [
-  [0.06, [0.8, -0.22, 1.22], F1, P1],
-  [0.13, [0.36, -0.6, 1.22], F2, P2],
-  [0.23, [-0.02, -1.12, 1.05], F3, P3],
+  [0.06, [0.78, -0.2, 1.22], F1, P1],
+  [0.13, [0.34, -0.5, 1.22], C2, P2],
+  [0.23, [0.0, -0.98, 1.1], C3, P3],
   [end, [0.4, -1.9, 0.6], F4, P4],
 ];
 // Hit as he throws, the arm is left up a moment.
@@ -42,7 +44,7 @@ const struck = (end) => [
   [end, [0.45, -1.9, 0.6], F4, P4],
 ];
 // The off arm swung out wide for balance on a deep throw.
-const WIDE = { at: [-1.25, -0.98, 0.95], fwd: n([0.75, 0.25, 0.6]), palm: n([0.1, -0.95, 0.3]), down: [-1.3, -1.9, 0.7] };
+const WIDE = { at: [-1.2, -0.9, 1.1], fwd: n([0.8, 0.2, 0.55]), palm: n([0.15, -0.95, 0.25]), down: [-1.35, -1.9, 0.8] };
 
 const mixPath = (a, b, k) => (k <= 0 ? a : k >= 1 ? b : a.map((p, i) => [lerp(p[0], b[i][0], k), mix(p[1], b[i][1], k), n(mix(p[2], b[i][2], k)), n(mix(p[3], b[i][3], k))]));
 
@@ -64,7 +66,7 @@ function build(lob, depth, run, hit) {
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);
   const off = wide > 0 ? { at: mix(B.off.at, WIDE.at, wide), fwd: n(mix(B.off.fwd, WIDE.fwd, wide)), palm: n(mix(B.off.palm, WIDE.palm, wide)), down: mix(B.off.down, WIDE.down, wide) } : B.off;
   return {
-    stroke: true, accel: ACCEL, wide, dip: 0.05 + 0.04 * depth + 0.06 * slot,
+    stroke: true, accel: ACCEL, wide, dip: 0.015 + 0.02 * depth + 0.04 * slot,
     cock: {
       ...base.cock, at: cock,
       ...facing(mix([-0.5, -0.85, 0.12], [-0.5, -0.85, 0], high), B.cock.r, mix([-0.75, 0.1, -0.65], [-0.7, 0.2, -0.7], high)),
@@ -74,7 +76,7 @@ function build(lob, depth, run, hit) {
     over,
     let: { ...base.let, at: rel, ...facing(nose, B.let.r, [-0.91, -0.41, 0]), lean: lerp(0.16, 0.08, high), twist: lerp(0.45, 0.4, high) },
     after,
-    end: { ...base.end, twist: lerp(0.4, 0.6, depth), roll: lerp(-0.05, -0.14, depth), lean: lerp(0.28, 0.2, high) },
+    end: { ...base.end, twist: lerp(0.4, 0.6, depth), roll: lerp(-0.05, -0.14, depth), lean: lerp(0.28, 0.2, high), hang: mix([1.1, 0.8, 0.3], base.end.hang, Math.max(touch, hit ? 0.8 : 0)) },
     off,
   };
 }
