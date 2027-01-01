@@ -352,6 +352,9 @@ export function dailyBookSetup(bookId, call, formation) {
   return setup;
 }
 
+// A coverage the concept is worth less than `least` against is left out.
+export const COVERAGE_FIT = { least: 0.4 };
+
 // The coverages to draw from for a play: the situation's odds leaned toward
 // the ones it is worth more against (concept-beats.js). `narrow` keeps only
 // those it beats. A coverage already seen today is less likely.
@@ -367,7 +370,7 @@ export function dailyCoverages(calls, p, sit, seen = [], narrow = false) {
     const mean = values.reduce((a, b) => a + b, 0) / values.length;
     menu = calls.filter(([k]) => row[k] >= mean);
   } else {
-    let keep = calls.filter(([k]) => row[k] >= 0.4);
+    let keep = calls.filter(([k]) => row[k] >= COVERAGE_FIT.least);
     if (keep.length < 3) keep = [...calls].sort((a, b) => row[b[0]] - row[a[0]]).slice(0, 4);
     menu = keep.map(([k, w]) => [k, w * row[k] * row[k]]);
   }

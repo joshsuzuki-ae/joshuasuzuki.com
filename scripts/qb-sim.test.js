@@ -2892,8 +2892,11 @@ test("Dailies: every snap has a key with an answer the player can reach and that
   const cases = [["2026-11-03", "reid"], ["2026-11-25", "reid"], ["2026-09-14", "reid"], ["2026-09-27", "mccarthy"], ["2026-10-12", "mccarthy"]];
   const { DAILY_PLAN_FROM } = await sim("daily-plan.js");
   for (const day of PLANNED.dailies) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
+  // The late-throw study changes no draw and nothing read here; skipping it
+  // keeps this inside the job's time.
+  const knobs = { ...m.knobs.KNOBS, laterStudy: "none" };
   for (const [dateKey, book] of cases) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
+    const game = m.game.createGame("daily", knobs, { dateKey, playbook: book });
     assert.equal(game.scenarios.length, 5);
     game.scenarios.forEach((sc, i) => {
       const an = sc.analysis;
@@ -3759,10 +3762,11 @@ function pressRead(m, game, sc, analysis, id, t) {
 const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, value: share * answer.value, int, open: 0.5, beat: gap < 0 ? "rhythm" : "hitch" });
 // The key with its answer worth a dime (+1) whatever the key found, and the
 // answer's other beat as given (null: none). The grade reads only the key,
-// so the tests below don't hang on what a round's engine draws.
+// so the tests below don't hang on what a round's engine draws. (No later
+// moment either: withLater gives one.)
 function keyWith(an, gap, share, int = 0) {
   const a = an.reads[0];
-  const answer = { ...a, air: 25, window: 3, int: 0, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const answer = { ...a, air: 25, window: 3, int: 0, later: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...an, reads: [answer, ...an.reads.slice(1)] };
 }
 // The same key with its second read made a sound read worth as much, with
@@ -3770,11 +3774,12 @@ function keyWith(an, gap, share, int = 0) {
 function keyWithSound(an, gap, share, int = 0) {
   const base = keyWith(an, null);
   const [a, b] = base.reads;
-  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: 25, window: 3, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: 25, window: 3, later: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...base, reads: [a, sound, ...base.reads.slice(2)] };
 }
 // Dropback snaps from the Dailies, found by what the tests need (a keyed
-// answer and a second read with room before them to be early), not by date.
+// answer and a second read with room before them to be early and after them
+// to be late, and one key however he snaps), not by date.
 function laddered(m, want) {
   const out = [];
   for (let day = 11; day <= 30 && out.length < want; day++) {
@@ -3783,9 +3788,12 @@ function laddered(m, want) {
       for (const sc of game.scenarios) {
         const an = sc.analysis;
         const [a, b] = an ? an.reads : [];
-        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls) continue;
+        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls || an.inMotion) continue;
+        const latest = m.knobs.KNOBS.rhythmWidth + 0.9;
+        if (a.idealT + latest > an.sackT - 0.3 || b.idealT + 0.5 > an.sackT - 0.3) continue;
         const s = pressRead(m, game, sc, an, a.id, a.idealT);
         if (!s.throwInfo || s.throwInfo.targetId !== a.id || (s.byId[a.id].route && a.route && s.byId[a.id].route.key !== a.route)) continue;
+        if (![[a, latest], [b, 0], [b, 0.45]].every(([rd, d]) => { const t = pressRead(m, game, sc, an, rd.id, rd.idealT + d); return t.throwInfo && t.throwInfo.targetId === rd.id; })) continue;
         out.push({ game, sc, an });
       }
       if (out.length >= want) break;
@@ -4314,36 +4322,39 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   const m = await load();
   let studied = 0;
   let blocked = 0;
-  for (const book of ["shanahan", "reid"]) {
-    for (const dateKey of ["2026-12-20", "2026-12-21", "2026-12-22"]) {
-      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
-      for (const sc of game.scenarios) {
-        const an = sc.analysis;
-        if (!an || !an.bestId) continue;
-        const field = { los: sc.los, togo: sc.togo };
-        const answerWorth = m.grading.readWorth(field, an.reads[0]).value;
-        for (const rd of an.reads) {
-          // The grade's own test (grading.js laterMoment, knobs.laterStudy "plus"): a sound read's worth capped at the answer's.
-          const wants = (rd.grade === "B" || rd.grade === "A") && !(rd.other && rd.other.t > rd.idealT) && Math.min(m.grading.readWorth(field, rd).value, answerWorth) > 0;
-          const where = `${book} ${dateKey} ${sc.concept} ${rd.route}`;
-          if (!rd.later && !rd.laterBlocked) {
-            // (The shovel's moment is the flip: nothing later is thrown.)
-            assert.ok(!wants || sc.concept === "shovel", `${where}: a sound read worth a plus with no later beat is studied a hitch on`);
-            continue;
-          }
-          assert.ok(wants, `${where}: only the answer and sound reads worth a plus, with no later beat of their own`);
-          assert.ok(!(rd.later && rd.laterBlocked), where);
-          if (rd.laterBlocked) {
-            blocked++;
-            continue;
-          }
-          studied++;
-          assert.ok(rd.later.t > rd.idealT && rd.later.value !== undefined && rd.later.int !== undefined, where);
-          assert.ok(!rd.other || rd.other.t < rd.idealT, `${where}: never moved into rd.other`);
+  const { SOUND_SHARE } = await sim("read-ladder.js");
+  // Six Dailies at least, and more until enough later moments have been seen.
+  const dailies = [];
+  for (let day = 20; day <= 27; day++) for (const book of ["shanahan", "reid"]) dailies.push([book, `2026-12-${day}`]);
+  for (const [i, [book, dateKey]] of dailies.entries()) {
+    if (i >= 6 && studied >= 8) break;
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.bestId) continue;
+      const field = { los: sc.los, togo: sc.togo };
+      const answerWorth = m.grading.readWorth(field, an.reads[0]).value;
+      for (const rd of an.reads) {
+        // The grade's own test (grading.js laterMoment, knobs.laterStudy "plus"): a sound read's worth capped at the answer's.
+        const wants = (rd.grade === "B" || rd.grade === "A") && !(rd.other && rd.other.t > rd.idealT) && Math.min(m.grading.readWorth(field, rd).value, answerWorth) > 0;
+        const where = `${book} ${dateKey} ${sc.concept} ${rd.route}`;
+        if (!rd.later && !rd.laterBlocked) {
+          // (The shovel's moment is the flip: nothing later is thrown.)
+          assert.ok(!wants || sc.concept === "shovel", `${where}: a sound read worth a plus with no later beat is studied a hitch on`);
+          continue;
         }
-        // Never an answer: the key leads with the read it chose on its beats.
-        assert.equal(an.reads[0].id, an.bestId);
+        assert.ok(wants, `${where}: only the answer and sound reads worth a plus, with no later beat of their own`);
+        assert.ok(!(rd.later && rd.laterBlocked), where);
+        if (rd.laterBlocked) {
+          blocked++;
+          continue;
+        }
+        studied++;
+        assert.ok(rd.later.t > rd.idealT && rd.later.value !== undefined && rd.later.int !== undefined, where);
+        assert.ok(!rd.other || rd.other.t < rd.idealT, `${where}: never moved into rd.other`);
       }
+      // Never an answer: the key leads with the read it chose on its beats.
+      assert.equal(an.reads[0].id, an.bestId);
     }
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
@@ -4353,7 +4364,7 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
-  assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  assert.ok(post.later.value < SOUND_SHARE * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
   // knobs.laterStudy "none": nothing later is studied.
   const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
@@ -5016,7 +5027,7 @@ test("a pick the rule turns into a hand on the ball where the answer keeps its w
 test("where the film room calls the man thrown to open and a defender stopped the ball, the note says who and that he got there while it was in the air; the film room's word and the grade don't move", async () => {
   const m = await load();
   const game = dailyOf(m, "mcvay", "2026-12-13");
-  const WHO = "(the (corner|safety|nickel|dime|Mike|Will|Sam)|a defender)";
+  const WHO = "(the (corner|safety|nickel|dime|Mike|Will|Sam|end|tackle)|a defender)";
   let n = 0;
   for (const sc of game.scenarios) {
     const an = sc.analysis;

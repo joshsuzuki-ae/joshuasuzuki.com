@@ -7,18 +7,28 @@ import { clamp } from "./geom.js";
 import { GOAL_OPP } from "./field.js";
 import { keyAnswers, caughtEnough } from "./key-answer.js";
 
-// Air yards that make a throw a big-time throw, and a bigger one.
-export const DEEP = 18;
-// A deep ball needs this much room to count: closer, it's thrown into the defender.
-export const OPEN_DEEP = 0.6;
-export const VERY_DEEP = 30;
+// The rungs a throw's worth is read from.
+export const LADDER = {
+  deep: 18, // air yards that make a throw a big-time throw
+  veryDeep: 30, // and a bigger one
+  openDeep: 0.6, // a deep ball needs this much room to count: closer, it's thrown into the defender
+  sticks: 5, // air yards a throw past the sticks needs for half a point
+  // A window this narrow (yards from the nearest defender to where the ball
+  // was put, but not closer than openDeep), or a throw made under pressure
+  // (unkeyed throws only), earns half a point more when it's thrown on time
+  // and accurately at least narrowAir downfield.
+  narrow: 1.3,
+  narrowAir: 8,
+};
 
-// A window this narrow (yards from the nearest defender to where the ball was
-// put, but not closer than OPEN_DEEP, which is thrown into him), or a throw
-// made under pressure (unkeyed throws only), earns half a point more when it's
-// thrown on time and accurately at least this far downfield.
-export const NARROW = 1.3;
-export const NARROW_AIR = 8;
+// The rung `air` yards in the air into `room` yards of window stands on:
+// its value, and whether the window was narrow.
+export function rungOf(air, room, past) {
+  const open = room >= LADDER.openDeep;
+  const value = air >= LADDER.veryDeep && open ? 1.5 : air >= LADDER.deep && open ? 1 : past && air >= LADDER.sticks ? 0.5 : 0;
+  const narrow = air >= LADDER.narrowAir && room <= LADDER.narrow && open;
+  return { value, narrow };
+}
 
 // What a keyed read is worth thrown at its moment, from the key's own throw:
 // how far it goes in the air and how narrow the window was where it came down.
@@ -27,12 +37,10 @@ export function readWorth(state, rd) {
   const room = rd.window ?? 9;
   const goal = state.los + air >= GOAL_OPP;
   const y = Math.round(air);
-  let value = 0;
-  let why = air >= 5 ? `${y} yards in the air, short of the sticks: the expected play.` : "Underneath: the expected play.";
-  if (air >= VERY_DEEP && room >= OPEN_DEEP) [value, why] = [1.5, `A dime: ${y} yards in the air.`];
-  else if (air >= DEEP && room >= OPEN_DEEP) [value, why] = [1, `A dime: ${y} yards in the air.`];
-  else if ((air >= state.togo || goal) && air >= 5) [value, why] = [0.5, `Through the sticks in the air: ${y} yards.`];
-  if (air >= NARROW_AIR && room <= NARROW && room >= OPEN_DEEP) {
+  const rung = rungOf(air, room, air >= state.togo || goal);
+  let value = rung.value;
+  let why = value >= 1 ? `A dime: ${y} yards in the air.` : value > 0 ? `Through the sticks in the air: ${y} yards.` : air >= LADDER.sticks ? `${y} yards in the air, short of the sticks: the expected play.` : "Underneath: the expected play.";
+  if (rung.narrow) {
     value += 0.5;
     why = `${why.replace(/[:,] (short of the sticks: )?the expected play\.$/, ".")} Into a ${room.toFixed(1)}-yard window.`;
   }
@@ -89,6 +97,10 @@ export function beatVerdict(state, rd, t, need, gone = null) {
 // the key's throws there are picked DANGER_INT or more.
 export const SOUND_SHARE = 0.62;
 export const SOUND_INT = 0.3;
+// The trap: a read that looks open and is picked this often.
+export const TRAP_INT = 0.4;
+export const TRAP_OPEN = 0.55;
+export const isTrap = (rd) => rd.int >= TRAP_INT && rd.openAtIdeal > TRAP_OPEN;
 export const soundAt = (o, need) => o.value >= need && o.int < SOUND_INT;
 export const soundBeat = (rd, need) => soundAt(rd.other, need);
 // A read with no later beat of its own keeps its worth for LATE past its
@@ -163,7 +175,7 @@ export function keyView(state, an) {
     if (answers.includes(rd)) return "B";
     // (The key's own letter, also for the first read of a key with no answer: it may be a C.)
     if (!moved) return rd.grade;
-    if (rd.grade === "T" || (rd.int >= 0.4 && rd.openAtIdeal > 0.55)) return "T";
+    if (rd.grade === "T" || isTrap(rd)) return "T";
     return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
   };
   const top = answers.reduce((m, rd) => (!m || readWorth(state, rd).value > readWorth(state, m).value ? rd : m), null) || lead;

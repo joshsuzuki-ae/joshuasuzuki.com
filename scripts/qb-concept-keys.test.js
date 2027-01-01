@@ -552,16 +552,18 @@ test("it changes nothing: the answer keys and a Daily are the same with the data
     assert.ok(a && a !== "null", `${concept} against ${coverage} has an answer key`);
     assert.ok(a === b, `${concept} against ${coverage}: the answer key changed`);
   }
-  // This date's five call Stick, Smash, Slant-Flat and Curl-Flat.
-  const daily = () => {
-    const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-10" });
+  // The first date from here whose five call three concepts that carry a read.
+  const daily = (dateKey) => {
+    const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey });
     while (g.scenarios.length < g.total) m.game.addDailySnap(g);
     return g;
   };
-  const a = daily();
-  const b = withoutTheData(m, daily);
-  const called = new Set(a.scenarios.flatMap((s) => [s.concept, s.kill]));
-  assert.ok(READS.filter((k) => called.has(k)).length >= 3, "the Daily compared calls concepts that carry a read");
+  const readsIn = (g) => { const called = new Set(g.scenarios.flatMap((s) => [s.concept, s.kill])); return READS.filter((k) => called.has(k)).length; };
+  let dateKey = null;
+  let a = null;
+  for (let day = 10; day <= 15 && (!a || readsIn(a) < 3); day++) a = daily((dateKey = `2026-12-${day}`));
+  assert.ok(readsIn(a) >= 3, "the Daily compared calls concepts that carry a read");
+  const b = withoutTheData(m, () => daily(dateKey));
   assert.ok(JSON.stringify({ scenarios: a.scenarios, weather: a.weather }) === JSON.stringify({ scenarios: b.scenarios, weather: b.weather }), "the Daily changed");
 });
 

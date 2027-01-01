@@ -5,6 +5,7 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
+import { SOUND_SHARE, SOUND_INT, isTrap } from "./read-ladder.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -193,7 +194,18 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 // third and fourth down, where they're the same, the value is the
 // conversion rate as before; on early downs a throw that stays on schedule
 // counts even short of the sticks. Big plays, yards and picks count as before.
-const SUCCESS_WEIGHT = 0.7;
+export const KEY_FIT = {
+  success: 0.7,
+  big: 0.3, // a gain of 20 yards or more
+  perYard: 0.02,
+  pick: 2.5, // taken off for an interception
+  onBeat: 0.08, // openness a release on a beat is credited with
+  // A clear key: worth more than clearWorth, clearGap ahead of the second
+  // read, and that read worth no more than clearShare of it.
+  clearWorth: 0.25,
+  clearGap: 0.1,
+  clearShare: 0.8,
+};
 // The answer's second study throws with these dice (study's seeds are 1..variants).
 const RESTUDY_SEED = 100;
 export { caughtEnough };
@@ -258,7 +270,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   out.big = big / n;
   out.int = ints / n;
   out.ypa = yards / n;
-  out.value = SUCCESS_WEIGHT * out.succ + (1 - SUCCESS_WEIGHT) * out.conv + 0.3 * out.big + 0.02 * out.ypa - 2.5 * out.int;
+  out.value = KEY_FIT.success * out.succ + (1 - KEY_FIT.success) * out.conv + KEY_FIT.big * out.big + KEY_FIT.perYard * out.ypa - KEY_FIT.pick * out.int;
   return out;
 }
 
@@ -334,7 +346,7 @@ export function analyzeSnap(setup, opts = {}) {
       // window it costs a lot, and landing on a beat earns a little.
       const w = scan.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
-      const score = c.open + (onBeat ? 0.08 : 0);
+      const score = c.open + (onBeat ? KEY_FIT.onBeat : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
     if (!best) continue;
@@ -379,7 +391,7 @@ export function analyzeSnap(setup, opts = {}) {
   const restudy = (rd, saveRightRead) => {
     const again = study(setup, rd.id, rd.idealT, variants, snapAt, RESTUDY_SEED);
     // (On a Daily the right read on time is never picked: those are breakups.)
-    if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
+    if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + KEY_FIT.pick * again.int, saved: again.int, int: 0 });
     rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
     for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) rd[k] = again[k];
     if (again.span !== undefined && again.comp > 0) rd.span = again.span;
@@ -396,8 +408,8 @@ export function analyzeSnap(setup, opts = {}) {
   const second = reads[1];
   for (const rd of reads) {
     if (rd === best) rd.grade = "B";
-    else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
-    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3 && caughtEnough(rd)) rd.grade = "A";
+    else if (isTrap(rd)) rd.grade = "T"; // looks open, gets picked: the trap
+    else if (best && rd.value >= SOUND_SHARE * best.value && rd.int < SOUND_INT && caughtEnough(rd)) rd.grade = "A";
     else rd.grade = "C";
   }
   // A key made under his calls at the line (setup.callsMade) can't be drawn
@@ -449,7 +461,7 @@ export function analyzeSnap(setup, opts = {}) {
     if (later.out > 0) rd.later = { t, ...later };
     else rd.laterBlocked = { t, why: "sacked" };
   }
-  const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
+  const clear = !!best && best.value > KEY_FIT.clearWorth && (!second || (best.value - second.value >= KEY_FIT.clearGap && second.value <= KEY_FIT.clearShare * best.value));
   // setup.protectionCalls: when the center's calls leave no answer the
   // quarterback can get out, the snap is keyed under the calls that pick up
   // the most (rush.js reviewProtection), and the key carries them: the

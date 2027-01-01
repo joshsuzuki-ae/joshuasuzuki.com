@@ -5,8 +5,8 @@ import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
-import { keyHasAnswer } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
+import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -601,10 +601,10 @@ function rawPlayGrade(state, checks, ctx, out) {
       if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
       if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
       if (ctx.offSchedule) {
-        if (!leftUnderPressure(state)) return out(-0.5, `Left a clean pocket and threw it away.${answer && answer.value >= 0.25 ? ` ${state.byId[answer.id].label} was the answer.` : ""}`);
+        if (!leftUnderPressure(state)) return out(-0.5, `Left a clean pocket and threw it away.${answer && answer.value >= ANSWER_WORTH ? ` ${state.byId[answer.id].label} was the answer.` : ""}`);
         return out(0, "Got outside under pressure and threw it away: the expected play.");
       }
-      if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
+      if (ti.pressure === "clean" && answer && answer.value >= ANSWER_WORTH) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
     default:
@@ -832,7 +832,7 @@ function freeSack(state, checks, ctx, out, charge) {
   }
   const m = state.free.footwork || null;
   const answer = ctx.an && ctx.view.last;
-  const there = !ctx.none && (!answer || answer.value >= 0.25);
+  const there = !ctx.none && (!answer || answer.value >= ANSWER_WORTH);
   // Cutting the drop well short is his doing unless the rush made him.
   const cut = there ? cutShort(state) : null;
   // After escaping pressure the hold is timed at the commitment, for as long
@@ -1290,19 +1290,18 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const goal = at ? at.y >= GOAL_OPP : false;
   const room = windowAt(state, ci, !!ctx.inside);
   const pressured = ti.pressure !== "clean" || !!ti.hit;
-  let v = 0;
   // Out of the pocket there's no beat to be on time to; "on the money" only
   // for a ball he could catch.
   const when = ctx.offSchedule ? "on the move" : "on time";
   const how = r.kind === "complete" || r.why === "dropped" ? `${when} and on the money` : when;
-  let why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}.` : `Underneath, ${how}.`;
-  if (air >= VERY_DEEP && room >= OPEN_DEEP) [v, why] = [1.5, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
-  else if (air >= DEEP && room >= OPEN_DEEP) [v, why] = [1, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
-  else if ((air >= state.togo || goal) && air >= 5) [v, why] = [0.5, `Through the sticks in the air: ${Math.round(air)} yards, ${how}.`];
-  else why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}: the expected play.` : `Underneath, ${when}: the expected play.`;
-  if (air >= NARROW_AIR && ((room <= NARROW && room >= OPEN_DEEP) || pressured)) {
+  const rung = rungOf(air, room, air >= state.togo || goal);
+  let v = rung.value;
+  let why = v >= 1 ? `A dime: ${Math.round(air)} yards in the air, ${how}.`
+    : v > 0 ? `Through the sticks in the air: ${Math.round(air)} yards, ${how}.`
+    : air >= LADDER.sticks ? `${Math.round(air)} yards in the air, ${when}: the expected play.` : `Underneath, ${when}: the expected play.`;
+  if (rung.narrow || (pressured && air >= LADDER.narrowAir)) {
     v += 0.5;
-    why = `${why.replace(/:? the expected play\.$/, ".")} ${room <= NARROW && room >= OPEN_DEEP ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
+    why = `${why.replace(/:? the expected play\.$/, ".")} ${rung.narrow ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
   }
   return lift(v, why);
 }
@@ -1325,7 +1324,7 @@ const HELD_PAST = 0.5;
 function passedUp(state, ctx) {
   // (Timed from the answer whose moment comes last: with two, he may have been waiting for the second.)
   const a = ctx.an && ctx.view.last;
-  if (!a || a.value < 0.25) return false;
+  if (!a || a.value < ANSWER_WORTH) return false;
   const ti = state.throwInfo;
   // Timed at the decision: the press that left the pocket (decidedAt, from a
   // game that slows time for the choice) or the throw's press.
@@ -1376,7 +1375,7 @@ function sackGrade(state, checks, ctx, at = downAt(state)) {
   // A press the rusher beat is excused only if it came inside the allowance.
   const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
   const queued = !!press && press.t0 <= limit;
-  const heldPast = answer && answer.value >= 0.25 && at > limit && !queued;
+  const heldPast = answer && answer.value >= ANSWER_WORTH && at > limit && !queued;
   const heldLong = !answer && at > limit && !queued;
   if (heldPast || heldLong) {
     const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
