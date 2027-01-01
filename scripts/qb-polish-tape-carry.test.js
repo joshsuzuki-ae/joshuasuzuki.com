@@ -241,3 +241,16 @@ test("a screen carry is known by its own mark or by the called screen", () => {
   assert.ok(M.path.onScreen(s, { id: "o_RB" }));
   assert.ok(!M.path.onScreen(s, { id: "o_X" }) && !M.path.onScreen({ ...s, physics: 1 }, { id: "o_RB" }));
 });
+
+test("a steered quarterback's own cuts are told from the moves for his misses", () => {
+  const P = M.path, mv = (kind, t0) => ({ id: "o_QB", kind, side: 1, t0, t1: t0 + 0.5 }), miss = (kind, t0) => ({ id: "d_X", carrier: "o_QB", t0, t1: t0 + 1, kind });
+  const s = { physics: 2, free: {}, qb: { id: "o_QB" }, moves: [mv("cut", 2), mv("juke", 2.3), mv("juke", 3), mv("juke", 3.6)], misses: [miss("juke", 2.3), miss("juke", 3.6)] };
+  assert.ok(P.steered(s, "o_QB") && !P.steered(s, "o_RB") && !P.steered({ ...s, free: null }, "o_QB"));
+  assert.deepEqual(s.moves.map((r) => P.turnsBack(s, r)), [false, false, true, false]);
+  assert.equal(P.nextBack(s, "o_QB", 2), 3);
+  assert.equal(P.lastBack(s, "o_QB", 3.6), 3);
+  assert.equal(P.cutInto(s, s.moves[0]), s.misses[0]);
+  assert.ok(P.answered(s, s.moves[1]) && !P.answered(s, s.moves[3]));
+  const v = Float32Array.from({ length: 300 }, (_, i) => Math.max(0.6, Math.abs(i / 60 - 3.35) * 18));
+  assert.ok(Math.abs(P.backPlant({ v, n: 300 }, 3) - 3.35) < 0.05);
+});

@@ -89,6 +89,76 @@ export function onScreen(s, p) {
   return !!sc && !!sc.kind && sc.targetId === p.id;
 }
 
+// Whether `id` is a quarterback the player steers on the measured body.
+// His recorded moves are of two sorts: his own cuts, and moves recorded on
+// the tick a tackler misses him, which leave his path as it was.
+export function steered(s, id) {
+  return !!s && s.physics === 2 && !!s.free && !!s.qb && s.qb.id === id && !(s.qb.carry && typeof s.qb.carry === "object");
+}
+// The miss a steered quarterback's move `r` was recorded for, or null.
+export function steeredMiss(s, r) {
+  const L = s.misses;
+  if (!L) return null;
+  for (let i = 0; i < L.length; i++) {
+    const q = L[i];
+    if (q && q.carrier === r.id && Math.abs(q.t0 - r.t0) < 0.02 && (!q.kind || q.kind === r.kind)) return q;
+  }
+  return null;
+}
+// Whether `r` is his own turn back on himself: he brakes to a near stop
+// and drives out the other way.
+export const turnsBack = (s, r) => !!r && r.kind === "juke" && Number.isFinite(r.t0) && steered(s, r.id) && !steeredMiss(s, r);
+// When the next turn back of `id` after `t` begins, or Infinity.
+export function nextBack(s, id, t) {
+  const L = s.moves;
+  let at = Infinity;
+  if (L) for (let i = 0; i < L.length; i++) { const r = L[i]; if (r && r.id === id && r.t0 > t && r.t0 < at && turnsBack(s, r)) at = r.t0; }
+  return at;
+}
+// The turn back of `id` under way at `t`, or null.
+export function backAt(s, id, t) {
+  const L = s.moves;
+  let best = null;
+  if (L) for (let i = 0; i < L.length; i++) {
+    const r = L[i];
+    if (r && r.id === id && t > r.t0 - 0.1 && t < r.t0 + 1.2 && (!best || r.t0 > best.t0) && turnsBack(s, r)) best = r;
+  }
+  return best;
+}
+// When the last turn back of `id` at or before `t` began, or -Infinity.
+export function lastBack(s, id, t) {
+  const L = s.moves;
+  let at = -Infinity;
+  if (L) for (let i = 0; i < L.length; i++) { const r = L[i]; if (r && r.id === id && r.t0 <= t && r.t0 > at && turnsBack(s, r)) at = r.t0; }
+  return at;
+}
+// The miss a steered quarterback's own cut `r` runs straight into, when
+// that miss has no room for a move of its own. Null if none.
+export function cutInto(s, r) {
+  const L = s.moves;
+  if (!L || r.kind !== "cut" || steeredMiss(s, r)) return null;
+  let next = null;
+  for (let i = 0; i < L.length; i++) { const o = L[i]; if (o && o.id === r.id && o.t0 > r.t0 && (!next || o.t0 < next.t0)) next = o; }
+  if (!next || next.t0 - r.t0 > 0.5 || (next.kind !== "juke" && next.kind !== "cut")) return null;
+  return steeredMiss(s, next);
+}
+// Whether `r` is a miss's move that his own cut just before it answers.
+export function answered(s, r) {
+  const L = s.moves, q = steeredMiss(s, r);
+  if (!q) return false;
+  for (let i = 0; i < L.length; i++) { const o = L[i]; if (o && o.id === r.id && o.t0 < r.t0 && r.t0 - o.t0 <= 0.5 && cutInto(s, o) === q) return true; }
+  return false;
+}
+// When in a turn back begun at `t0` he plants and drives out again.
+export function backPlant(P, t0) {
+  let at = t0, low = Infinity;
+  for (let u = 0; u <= 0.6; u += STEP) {
+    const v = P.v[clamp(Math.round((t0 + u) / STEP) - 1, 0, P.n - 1)];
+    if (v < low) { low = v; at = t0 + u; } else if (v > low + 0.5) break;
+  }
+  return clamp(at, t0 + 0.15, t0 + 0.5);
+}
+
 // The carrier's recorded path on this tape, or null.
 export function tapedPath(tape, s, id) {
   const rec = tape && tape.recording;
@@ -114,7 +184,9 @@ export function tapedPath(tape, s, id) {
     if (T && Number.isFinite(T.t0)) b = Math.min(b, Math.floor(T.t0 / STEP) - 1);
     // A quarterback who runs with it before the phase turns.
     if (st.qb && st.qb.id === id) {
-      const from = Number.isFinite(st.crossedAt) ? st.crossedAt : st.scramble && Number.isFinite(st.scramble.t0) ? st.scramble.t0 : st.tucked > 0 ? st.tucked : NaN;
+      let from = Number.isFinite(st.crossedAt) ? st.crossedAt : st.scramble && Number.isFinite(st.scramble.t0) ? st.scramble.t0 : st.tucked > 0 ? st.tucked : NaN;
+      // Steered, he runs with it from the moment he tucks it.
+      if (steered(st, id) && st.tucked > 0 && !(from < st.tucked)) from = st.tucked;
       if (Number.isFinite(from)) a = Math.max(0, Math.round(from / STEP) - 1);
     }
     let cuts = [], end = a >= 0 && st.physics === 2 ? (Math.max(a, b) + 1) * STEP : Infinity;
