@@ -155,7 +155,11 @@ function backedUp({ s, frames }, los) {
 }
 
 test("the near goal post is hidden for the whole path when it gets in the way", () => {
-  for (const { play } of PLAYS) assert.equal(bakeFilm(play, WIDE).hideNearPost, false, `${play.kind} from the ${play.los}`);
+  // (Deeper drops bring the post in from the 20, so the near ones are moved up.)
+  for (const P of PLAYS) {
+    const { play } = P.play.los < 30 ? backedUp(P, 30) : P;
+    assert.equal(bakeFilm(play, WIDE).hideNearPost, false, `${play.kind} from the ${play.los}`);
+  }
   const { play } = backedUp(PLAYS[4], 4);
   for (const shape of [WIDE, SHAPES[1], { ...WIDE, calm: true }]) assert.equal(bakeFilm(play, shape).hideNearPost, true);
 
