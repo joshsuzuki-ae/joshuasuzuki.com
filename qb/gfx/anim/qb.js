@@ -14,7 +14,9 @@ import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
-import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
+import { fitHeight, fitKnee, fitLead, fitTwist, fitChest, fitShoulders } from "./layers/throw/body.js";
+import { ridesOut } from "./layers/throw/live.js";
+import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
@@ -114,7 +116,7 @@ function modeOf(C, m, F) {
     if (s.ball.state !== "held" || s.carrier || s.qbRunner || !keeps(k)) return "";
     // Up to a handoff he waits with the source that will show the mesh.
     const d = s.drop || {};
-    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && !s.throwQueue && s.t < (d.shovel || d.mesh)))) {
+    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && (!s.throwQueue || ridesOut(s, s.throwQueue.t0)) && s.t < (d.shovel || d.mesh)))) {
       // On a tape he comes out of the mesh in time to wind up.
       const P = s.tape && !d.run && !d.shovel ? planOf(s, m.seed, m.frame.k) : null;
       if (!P || s.t < P.take) return "";
@@ -619,6 +621,7 @@ function stepPass(C, m, F, dt, init, ahead, v) {
   if (stepCast(C, m, F, dt, init, ahead, v, since, leadOf)) return;
   // A throw called early on a tape waits for its own windup.
   if (C.mode === "load" && s.tape && !C.th && planOf(s, m.seed, f.k)) return;
+  if (castWaits(C, F)) return;
   th = C.th;
   if (C.mode === "load") {
     const q = s.throwQueue, known = old(s, F) && s.throwInfo && s.throwInfo.targetId === q.id ? s.throwInfo : null;
@@ -768,7 +771,7 @@ function lift(C, ft, dur, h, to = null) {
 
 function feet(C, m, dt, init) {
   const k = m.frame.k, v = C.v, A = C.feet, BX = C.X + C.ox.x, BY = C.Y + C.oy.x;
-  const th = C.th && !C.th.done && !C.th.quit ? C.th : null, waits = !!th && !!th.full && !th.P && !th.gone, casting = !!th && th.S.name !== "run";
+  const th = C.th && !C.th.done && !C.th.quit ? C.th : null, waits = !!th && !!th.full && !th.P && !th.K && !th.gone, casting = !!th && th.S.name !== "run";
   const spd = hyp(C.vx, C.vy) || 1e-3, ux = C.vx / spd, uy = C.vy / spd;
   const l = off(C.hipOut, 1, 0), crossG = smooth(0.5, 0.85, Math.abs(ux * l[0] + uy * l[1])) * smooth(2.4, 3.8, v) * (1 - ease(C.ending)) * (th && th.gone ? 0 : 1);
   C.crossK = init ? crossG : C.crossK + (crossG - C.crossK) * damp(0.08, dt);
@@ -823,7 +826,7 @@ function feet(C, m, dt, init) {
       const stay = !!th && !(waits && th.held > 0.4) && !(Z && v > 3.2) && (th.full ? th.t > -0.18 && th.t < 0.13 && (ahead > -0.4 || (v < 2.6 && G[0].out < 0.62)) : th.gone ? th.t < 0.13 && (ahead > -0.45 || (v < 2.8 && G[0].out < 0.68)) : v < 2.8 && ahead > -0.45);
       if (i === 0 && stay) i = 1;
       // Knowing when he throws, he times his steps to land the front foot just before.
-      const timed = !!th && !!th.full && !!th.P && v < (Z ? 3.5 : 4.5) && th.t < -0.2 && th.t > -0.38 && !A[0].sw && C.sinceLift > 0.12 && (!A[1].sw || A[1].sw.u > 0.55);
+      const timed = !!th && !!th.full && !!(th.P || th.K) && v < (Z ? 3.5 : 4.5) && th.t < -0.2 && th.t > -0.38 && !A[0].sw && C.sinceLift > 0.12 && (!A[1].sw || A[1].sw.u > 0.55);
       if (timed) i = 0;
       const ft = A[i], o = A[1 - i], due = (1 / cad) * 0.8, lg = G[i].lag;
       const free = !o.sw || (stay && i === 1) || (duty < 0.5 && o.sw.u > 1 - (0.5 - duty) / (1 - duty) - 0.05);
@@ -972,21 +975,24 @@ function build(C, m, F, dt) {
   const dw = C.drop ? C.drop.w : 0, drop = clamp(h - need, 0, lerp(lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.14, dw), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
   h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
+  if (cast) h = fitHeight(C, m, cast, pel, pq, feetAt, h, dt, first);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
   o.c[0] = C.feet[0].sw ? 0 : 1; o.c[1] = C.feet[1].sw ? 0 : 1;
   fkOf(sk, o, g);
   const put = (b, q) => { place(sk, o, g, b); setQ(sk, o, g, b, q); };
-  put(2, qm(leanQ(l, 0.8), qa(UP, hipY + tw * 0.3)));
-  put(3, qm(leanQ(l, 1.15), qa(UP, hipY + tw * 0.65)));
-  const cq = qm(leanQ(l, 1.1), qa(UP, hipY + tw)), up4 = qa(UP, hipY + tw);
+  put(2, qm(leanQ(l, 0.8), qa(UP, hipY + tw * fitTwist(cast, 0.3))));
+  put(3, qm(leanQ(l, 1.15), qa(UP, hipY + tw * fitTwist(cast, 0.65))));
+  const cq = fitChest(cast, qm(leanQ(l, 1.1), qa(UP, hipY + tw))), up4 = qa(UP, hipY + tw);
   put(4, cq);
   const hd = clamp(wrap(C.head.x - C.hipOut - tw), -1.45, 1.45);
   const hq = qm(qa(UP, hipY + tw + hd), qa(LEFT, C.nod.x));
   put(5, qs(cq, hq, 0.5)); put(6, hq);
   // Shoulders ride up a little with a raised arm.
   const lift1 = cast ? (cast.lift ?? ease((cast.u + 0.3) / 0.2) * (1 - ease((cast.u - 0.08) / 0.25))) * cast.w : th ? ease((th.t + 0.2) / 0.15) * (1 - ease((th.t - 0.08) / 0.25)) * ease(th.armE) : 0;
-  put4(o.q, 17 * 4, qa(FWD, (cast ? -0.16 : -0.12) * lift1));
-  for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
+  if (!fitShoulders(m, cast, o, g)) {
+    put4(o.q, 17 * 4, qa(FWD, (cast ? 0 : -0.12) * lift1));
+    for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
+  }
 
   // Legs.
   const legs = [];
@@ -1012,7 +1018,8 @@ function build(C, m, F, dt) {
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
     if (!i && dw > 0) k += (C.drop.knee || 0) * dw * (1 - C.deep);
     // The back knee drives in toward the target.
-    if (i && gw > 0) k += 0.45 * gw * smooth(-0.22, 0.05, cast.fu) * (1 - smooth(0.15, 0.45, cast.fu));
+    if (i && gw > 0) k = fitKnee(cast, k, C.part, C.feet, dt);
+    else if (gw > 0) k = fitLead(cast, k);
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
   }
   const poleOf = (L, k) => { const p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)]; return norm(perp(p, L.dir), p); };
@@ -1083,7 +1090,7 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
   c = mix(c, held, ease(ready));
   c = mix(c, G([C.fakeSide * 0.16, -0.44 + 0.06 * (1 - C.near), 0.44 + 0.1 * C.near]), show);
   const cast = th && th.full ? th : null;
-  if (cast) c = mix(c, G(gatherAt(sk, deep)), T.gather * cast.w);
+  if (cast) c = mix(c, G(gatherAt(sk, deep, cast.S)), T.gather * cast.w);
   c = clearChest(sk, g, c, size);
   const poles = [V([0.55, -0.8, 0.1]), V([-0.45, -0.85, -0.1])];
   let A, sock;
@@ -1130,7 +1137,7 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
       hold2.q = B[2].q;
       for (let i = 0; i < 2; i++) {
         const S = sk.sides[i], base = T.settle > 0 || !sock ? slack(i) : A[i];
-        const bow = i && T.settle <= 0 ? V([-0.12, 0.02, 0.0]) : V([S.sg * 0.06, 0, 0.05]);
+        const bow = i && T.settle <= 0 ? V([-0.05, 0.03, 0.0]) : V([S.sg * 0.06, 0, 0.05]);
         A[i] = mixArm(base, B[i], w * (1 - T.settle), bow);
       }
     }
