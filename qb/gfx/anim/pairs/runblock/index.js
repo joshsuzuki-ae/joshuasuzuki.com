@@ -113,9 +113,9 @@ export function runBlock(spec) {
   const size = (poses[0].k + poses[1].k) / 2.1 + (girth - 0.67) * 0.35;
   const share = poses[1].mass / (poses[0].mass + poses[1].mass);
   const jit = (a) => (R() - 0.5) * 2 * a;
-  // Each pair keeps its own spacing.
+  // Each pair keeps its own spacing, from snug to a little open.
   const dealt = spec.deal ? (((spec.deal.n * 3 + spec.deal.o) % 5) / 4 - 0.5) * 2 : jit(1);
-  const gap0 = (T.gap + dealt * 0.06 + jit(0.02)) * (0.55 + 0.45 * size) - (0.67 - girth) * 0.3;
+  const gap0 = (T.gap + (dealt + 0.3) * 0.05 + jit(0.015)) * (0.55 + 0.45 * size) - (0.67 - girth) * 0.3;
   const hard = name === "drive" || name === "down" || name === "double" || name === "kick" || name === "zone" || name === "climb";
   const line = name !== "stalk" && name !== "screen" && name !== "kick";
   const A0 = spec.a || { x: 0, y: 0, vx: 0, vy: 0, yaw: Math.PI / 2 }, B0 = spec.b || { x: 0, y: 1, vx: 0, vy: 0, yaw: -Math.PI / 2 };
@@ -216,7 +216,7 @@ export function runBlock(spec) {
 
   const api = {
     poses, move: "", moves: [], tech: name, style: { a: name, b: shedBy }, blendIn: name === "kick" || name === "climb" ? 0.22 : 0.32, blendOut: 0.5, holdOut: 0.25, holdFor: { shed: 0.55, release: 0.25 },
-    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
+    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 5.5, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
     // The man beside him on a double team, who fits in close.
     mate: (p) => (pal && !out && line && pal !== mate && p.id === pal.id ? 1 : 0),
@@ -516,7 +516,7 @@ export function runBlock(spec) {
     if (first) { Q.share.x = sh0; Q.fore.x = fo0; }
     const c = madd(madd([C.x.x + Q.cx.x, C.y.x + Q.cy.x, 0], F0, surge + to(Q.fore, fo0, 6)), L0, sway + to(Q.share, sh0, 6));
     // Each head goes past the other's. On a double team he takes his half.
-    const half = lerp((T.half + (hard ? dealt * 0.05 : 0)) * size * (1 - 0.3 * sat(Q.room.x)), 0.3 * size, two) * live;
+    const half = lerp((T.half + (line || hard ? (dealt + 0.5) * 0.08 : 0)) * size * (1 - 0.3 * sat(Q.room.x)), (0.31 + dealt * 0.03) * size, two) * live;
     const off1 = sure && win ? 0.16 * size * sat(Q.pre.x) * win * live : 0;
     const gap = gap0 + open;
 
@@ -622,7 +622,7 @@ export function runBlock(spec) {
 
     // Keep trunks and helmets clear of each other.
     if (!out) {
-      const need = clamp(pressing(poses[0], poses[1], F, hard ? -0.01 + dealt * 0.025 : 0), 0, 0.5);
+      const need = clamp(pressing(poses[0], poses[1], F, hard ? 0.02 + dealt * 0.025 : 0), 0, 0.5);
       if (first) apartO.x = need;
       let ap = Math.max(0, to(apartO, need, need > apartO.x ? 30 : 8));
       if (need - 0.04 > ap) ap = apartO.x = lerp(ap, need - 0.04, 0.5);
@@ -723,7 +723,7 @@ export function runBlock(spec) {
       }
       at = madd(madd(madd(at, fw, -off), UP, up), lat, wd);
       // Keep the elbow bent.
-      const over = len(sub(at, so)) - reach * (k ? 0.8 : hard ? 0.66 : 0.72);
+      const over = len(sub(at, so)) - reach * (k ? 0.8 : hard ? 0.66 + 0.06 * sat(dealt + 0.5) : 0.72);
       if (over > 0) at = madd(at, norm(sub(at, so), fw), -Math.min(over, 0.2) * 0.85);
       at = add(so, clampLen(sub(at, so), reach));
       q = handFrame(S, fd, n); curl = 0.55 - 0.3 * sat(off * 8);

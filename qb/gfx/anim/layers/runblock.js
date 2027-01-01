@@ -601,7 +601,7 @@ export default function create() {
     const have = leanOf(sk, fk, yaw);
     const TK = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && TK !== "space" && TK !== "set" ? m.mix : 0;
     const under = go(o.under, edit, 0.05, dt, fresh);
-    const full = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, dbl && !o.guessed ? 0.8 : 0.65);
+    const full = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, (dbl && !o.guessed) || mode === PULL ? 0.8 : 0.65);
     let more = full;
     if (more > 0 && room < OPEN) {
       const sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
@@ -615,7 +615,7 @@ export default function create() {
     more = Math.max(0, full - lost);
     // Part of it follows at once, so a stride that straightens up or
     // folds over does not swing him past where he means to be.
-    const add = Math.max(0, lerp(go(o.add, more, more < o.add.x ? 0.06 : 0.08, dt, fresh), go(o.now, more, 0.02, dt, fresh), 0.5));
+    const add = Math.max(0, lerp(go(o.add, more, more < o.add.x ? 0.06 : mode === PULL ? 0.04 : 0.08, dt, fresh), go(o.now, more, 0.02, dt, fresh), mode === PULL ? 0.8 : 0.5));
     const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
     const H = I.hands, arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);

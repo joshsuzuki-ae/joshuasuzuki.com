@@ -14,7 +14,7 @@ export const CARRY = {
   fire: { lean: 0.64, leanGo: 0.66, sink: 0.09, sinkGo: 0.08, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.2, far: 2.1, gather: 0.1, chop: 0.5, spread: 0.03, pump: 0.26, most: 1.1, back: 1.6 },
   zone: { lean: 0.6, leanGo: 0.62, sink: 0.09, sinkGo: 0.08, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.2, far: 2.1, gather: 0.1, chop: 0.5, spread: 0.02, pump: 0.28, most: 0.9, back: 1.5 },
   down: { lean: 0.64, leanGo: 0.68, sink: 0.09, sinkGo: 0.08, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.2, far: 2.1, gather: 0.1, chop: 0.5, spread: 0.03, pump: 0.26, most: 1.1, back: 1.6 },
-  pull: { lean: 0.58, leanGo: 0.56, sink: 0.07, sinkGo: 0.06, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.3, far: 2.3, gather: 0.2, chop: 0.3, spread: 0.02, pump: 0.34, most: 0.5, back: 1.0 },
+  pull: { lean: 0.62, leanGo: 0.7, sink: 0.07, sinkGo: 0.08, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.3, far: 2.3, gather: 0.1, chop: 0.3, spread: 0.02, pump: 0.34, most: 0.5, back: 1.0 },
   climb: { lean: 0.56, leanGo: 0.54, sink: 0.07, sinkGo: 0.06, guard: 0.2, guardGo: 0, high: -0.3, wide: -0.1, fwd: 0.5, near: 1.3, far: 2.3, gather: 0.2, chop: 0.4, spread: 0.02, pump: 0.32, most: 0.5, back: 1.0 },
   double: { lean: 0.7, leanGo: 0.7, sink: 0.1, sinkGo: 0.1, guard: 1, guardGo: 1, high: -0.3, wide: -0.12, fwd: 0.55, near: 1.6, far: 2.8, gather: 0.02, chop: 1, spread: 0, pump: 0.05, most: 1.6, back: 3.2 },
   stalk: { lean: 0.5, leanGo: 0.3, sink: 0.05, sinkGo: 0.03, guard: 0.9, guardGo: 0, high: -0.3, wide: 0.02, fwd: 0.56, near: 1.4, far: 3, gather: 0.1, chop: 0.8, spread: 0.09, pump: 0.12, most: 1.2, back: 3.2 },
