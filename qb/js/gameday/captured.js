@@ -3,6 +3,7 @@ import { DIM, solve, solveInto, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
+import { inPocket } from "./pocket-fit.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
@@ -623,7 +624,7 @@ const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, land
 // Scratch for stepsRound().
 const WANT = [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]], BELONGS = [[0.5, 0.5], [0.5, 0.5]], OFFS = [0.5, 0.5], HIPS = [0.5, 0.5];
 const LEFT_FIRST = [0, 1], RIGHT_FIRST = [1, 0], NO_WAY = [0, 0], FOOT_TO = v3(), FOOT_POLE = v3();
-function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false, fight = null, chop = 0, own = -1, near = null, sought = false } = {}) {
+function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false, fight = null, chop = 0, own = -1, near = null, sought = false, carried = false } = {}) {
   // (From the frame he sets: his feet are where they are. Not in protection
   // (strides: out in front of a screen, or run-blocking), his stride has
   // his legs once he goes faster than a man steps, and at once.)
@@ -763,7 +764,9 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
         belongs[i][0] = hips[0] + wentX + (spot[0] * ca - spot[1] * sa) * k; belongs[i][1] = hips[1] + wentY + (spot[0] * sa + spot[1] * ca) * k;
       }
       const by = turns && glide ? glideAhead(glide, T) : null;
-      const [gx, gy] = chopping ? [lx * T, ly * T] : turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
+      // (carried: a pair giving ground fast in the measured pocket. His
+      // step is aimed as he is going, or his feet trail wide.)
+      const [gx, gy] = chopping || (carried && !turns && !strides) ? [lx * T, ly * T] : turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
       const spin = i === opening ? Math.sign(look) * Math.max(Math.abs(M[2]), PIVOTS) : M[2];
       const u = belongs[i][0] - hips[0], v = belongs[i][1] - hips[1], cw = Math.cos(spin * T), sw = Math.sin(spin * T);
       const to = [hips[0] + gx + u * cw - v * sw + lx * lead, hips[1] + gy + u * sw + v * cw + ly * lead];
@@ -1364,7 +1367,7 @@ const baseTag = (k) => (k.startsWith("held") ? 1 : k.startsWith("free") ? 2 : k.
 
 // What stepFight() and stepsRound() are handed each frame.
 const FIGHT_IN = { engaged: false, man: undefined, idle: false, clock: 0.5, dt: 0.5, sought: false, gap: 0.5, heads: 0.5, square: 0.5, ax: 0.5, ay: 0.5, gain: 0.5, size: 0.5, stands: false };
-const STEPS_IN = { turns: false, look: 0.5, glide: null, strides: false, keeps: false, fight: null, chop: 0.5, own: 0.5, near: null, sought: false };
+const STEPS_IN = { turns: false, look: 0.5, glide: null, strides: false, keeps: false, fight: null, chop: 0.5, own: 0.5, near: null, sought: false, carried: false };
 const GOES = [0.5, 0.5];
 // snapKey(), made again only when the snap changes.
 const SNAP = { has: false, seed: null, los: null, concept: null, formation: null, key: "" };
@@ -2330,7 +2333,7 @@ export function createCaptured(lib) {
       const O = STEPS_IN;
       GOES[0] = vx; GOES[1] = vy;
       O.turns = !!pose.beaten; O.look = pose.look || 0; O.glide = it.glide || null; O.strides = !!pose.strides; O.keeps = !pose.strides; O.fight = fight || null;
-      O.chop = pose.pivots || pose.strides ? 0 : chop; O.own = own > 0.02 ? own : -1; O.near = nearby; O.sought = sought;
+      O.chop = pose.pivots || pose.strides ? 0 : chop; O.own = own > 0.02 ? own : -1; O.near = nearby; O.sought = sought; O.carried = !!fight && fight.w > 0.5 && state.phase === "live" && inPocket(state);
       stepsRound(J, r, set || own > 0.02, stepDt, k, jump, GOES, O);
     } else r.feet = null;
     if (meet && meet.w > 0 && r.rise < 0) {

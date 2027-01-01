@@ -8,6 +8,7 @@ import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
+import { winShoulder, rushFace, squaresUp } from "./pocket-fit.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -232,7 +233,7 @@ function shedOf(state, r, replay, readonly = false) {
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
-      rec = { t0, side: rs.edge ? outside : inside, b: b.id };
+      rec = { t0, side: winShoulder(state, r, q.y - r.y, rs.edge ? outside : inside), b: b.id };
       if (!readonly) sheds.set(r, rec);
     }
   }
@@ -2883,7 +2884,7 @@ function protecting(p, state) {
 // on the play for it), then the man he picks up.
 function wantFace(p, state, was, replay) {
   const phase = state.phase;
-  if (phase === "presnap" || p.side !== "O") return p.facing;
+  if (phase === "presnap" || p.side !== "O") return p.rush && state.physics === 2 ? rushFace(p, state) : p.facing;
   if (p === state.qb && state.drop && state.drop.run && riding(state)) {
     // A called run: he turns to the back coming for the ball. (He has no
     // read to look at, and the simulation gives him no facing here.)
@@ -6215,7 +6216,7 @@ export function createMotion() {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
           if (r.way !== null) { looks = want; want = r.face; }
-        } else if (sp > 1.2) {
+        } else if (sp > 1.2 && !(p.rush && squaresUp(p, ctx.state))) {
           looks = want;
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
         } else r.way = null;
