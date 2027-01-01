@@ -12,9 +12,19 @@ const HEAVY = { TE: 1, FB: 1, LB: 0.8, RB: 0.5, S: 0.3, WR: 0.1, CB: 0 };
 const SLOT = { X: 0, Z: 1, H: 2, Y: 3, RB: 4, F: 5, LCB: 6, RCB: 7, FS: 8, SS: 9, MIKE: 10, WILL: 11, NB: 12, SAM: 13, DIME: 14 };
 // The way of running this layer gives `p`, for a layer that takes him over in mid-stride.
 export function keepStyle(T, p) { T.heavy = HEAVY[p.pos] ?? 0.3; T.slot = SLOT[p.label] ?? -1; }
+// Whether a screen or stalk route, which has no planned breaks, runs on the
+// measured body too (sim/screen-play.js). Option screens, RPOs, zone reads
+// and shovels keep the earlier legs.
+function screenLegs(r, s) {
+  if (s.screen && s.screen.option) return false;
+  if (r.legal) return !!(s.screen && s.screen.kind);
+  if (r.block || (r.key !== "screen" && r.key !== "bubble" && r.key !== "stalk")) return false;
+  const d = s.drop;
+  return !d || !!d.run || !(d.rpo || d.option || d.shovel);
+}
 // Whether he moves on the measured body, which slows and turns more gently.
-// Screens, the scramble drill and a chase after the quarterback keep the
-// earlier legs inside such a snap.
+// Option screens, the scramble drill and a chase after the quarterback keep
+// the earlier legs inside such a snap.
 function softLegs(p, s) {
   if (!measured(s)) return false;
   const A = p.attrs;
@@ -24,7 +34,7 @@ function softLegs(p, s) {
   if (p.side === "D") return !(drill && (s.free || s.qbRunner));
   if (drill) return false;
   const r = p.route;
-  return !(r && A && A.was && !r.run && !p.breaks);
+  return !(r && A && A.was && !r.run && !p.breaks) || screenLegs(r, s);
 }
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 

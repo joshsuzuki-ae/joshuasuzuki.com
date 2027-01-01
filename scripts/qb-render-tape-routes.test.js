@@ -49,7 +49,7 @@ test("a stop turns the same way round whenever it is read", () => {
   const p = receiver({ y: 36, route: { key: "curl", idx: 0, pts: [{ x: 20, y: 40 }, { x: 19.2, y: 39.3, stop: true }] },
     breaks: [record({ kind: "stop", turn, out: UP + turn, vCut: 1.4, made: false })] });
   const side = (x, y, t, replay) => Math.sign(R.planBreak(plan, p, snapOf({ t, qb: { id: "o_QB", x, y, home: { x: 30, y: 20 } } }), replay).turn);
-  const first = side(30, 19, 2.2, false);
+  const first = side(30, 24, 2.2, false);
   assert.equal(side(30, 16, 2.8, false), first);
   assert.equal(side(29, 15, 3.2, true), first);
 });
