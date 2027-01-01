@@ -27,6 +27,15 @@ function to(o, g, w, z = 1) {
   for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); o.x += o.v * (DT / 2); }
   return o.x;
 }
+// How far round the blocker a held rusher may work, in radians off the
+// line from the quarterback. `most` bounds the whole angle, `keep` is the
+// share of the simulation's angle counted in and `own` the move's.
+const HELD = { inner: { most: 0.68, keep: 0.85, own: 0.85 }, outer: { most: 0.95, keep: 1, own: 0.95 } };
+// Leaves x alone up to half of `most` and eases it in under `most` beyond.
+function within(x, most) {
+  const a = Math.abs(x), k = most * 0.5, r = most - k;
+  return a <= k ? x : Math.sign(x) * (k + r * (1 - Math.exp((k - a) / r)));
+}
 const soft = (x, lo, hi, r) => (x < lo + r ? lo + r * Math.exp((x - lo - r) / r) : x > hi - r ? hi - r * Math.exp((hi - r - x) / r) : x);
 
 // Trunk and helmet volumes kept apart.
@@ -79,7 +88,7 @@ export function rep(spec) {
   let side = sideFor(rush.name);
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0, u0: null, du: 0, want: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol(), skew: fol(), square: fol(), back: fol() };
   const S = blankShape(), F = blankShape(), L = blankShape();
   let fadeAt = -1, swap = false, drawn = 0;
   let t = 0, first = true, out = null, ot = 0, way = 0, act = null, answered = false;
@@ -306,7 +315,7 @@ export function rep(spec) {
     S.surge = S.surge * 0.75 + 0.06 - 0.06 * od; S.b.pitch += 0.05 * od; S.b.rise -= 0.02 * od; S.a.rise += 0.02 * od;
     // He works off the blocker's middle, so the helmets pass.
     const hm = first ? (Q.home.x = home) : to(Q.home, home, 8);
-    S.off += hm * (rush.half + head.beside + 0.06 * sat(od)) * size * (1 - S.cross);
+    S.off += hm * (rush.half + head.beside + 0.02 * sat(od)) * size * (1 - S.cross);
     // Taller, they stand further apart.
     S.open += clamp((S.a.rise + S.b.rise) * 0.5 - (S.a.pitch + S.b.pitch) * 0.2, -0.06, 0.1);
     // Each re-set carries through both torsos.
@@ -363,8 +372,9 @@ export function rep(spec) {
     // handing them back has little way to make up.
     const calm = 1 - 0.8 * to(Q.calm, !won && !out && read.over() ? 1 : out ? Q.calm.x : 0, 7);
     S.off *= calm; S.sway *= calm; S.surge *= calm; S.drive *= calm;
-    // Eased, since a helper may come and go within a few frames.
-    const hp = to(Q.help, won ? 0 : help, 8);
+    // Eased, since a helper may come and go within a few frames, and let
+    // go slowly as a win builds.
+    const hp = to(Q.help, won ? 0 : help, won ? 5 : 8);
     if (hp) S.off = lerp(S.off, hp > 0 ? Math.min(S.off, 0.08) : Math.max(S.off, -0.08), Math.min(1, Math.abs(hp)));
     return w;
   }
@@ -443,6 +453,9 @@ export function rep(spec) {
     const D = Q.D.x;
     // The line between the chests turns as the rusher works to one side.
     let th = Math.asin(clamp(off / Math.max(D, 0.7), -0.97, 0.97));
+    th += held(A, th, w);
+    // The same, in yards across.
+    const lat = off + Q.back.x * Math.max(D, 0.7);
     if (rounds) {
       let more = 0;
       const q = won && !out && sh && read.aim();
@@ -465,7 +478,8 @@ export function rep(spec) {
         const from0 = begun ? C.want : C.swung, want = (C.want = from0 + wrap(goal - ax - from0));
         more = clamp(C.swung + clamp(want - C.swung, -1.8, 1.8) - th, -2.4, 2.4) * smooth(w / 0.35);
       } else if (out) more = Q.more.x;
-      th += to(Q.more, more, 20);
+      // No faster than a blocker can be carried round.
+      to(Q.more, more, 20); Q.more.v = clamp(Q.more.v, -4.5, 4.5); th += Q.more.x;
     }
     th += berth.turn;
     const tc = Math.cos(berth.turn), ts = Math.sin(berth.turn);
@@ -477,7 +491,7 @@ export function rep(spec) {
     const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + fx0 * (surge + drive) - fy0 * sway, cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + fy0 * (surge + drive) + fx0 * sway;
     mid0 = cx; mid1 = cy;
     // Which way the helmets pass, easing through the middle.
-    const pass = clamp(off / 0.2, -1, 1);
+    const pass = clamp(lat / 0.2, -1, 1);
     const free = out ? smooth(ot / 0.4) : 0;
     const travel = sat(hypot2(C.vx, C.vy) / 3);
 
@@ -557,7 +571,7 @@ export function rep(spec) {
       fig.hip = tipped(yaw, pitch * 1.02 + m.chest * 0.8, roll * 0.45, turn * 0.4);
       fig.chest = tipped(yaw, pitch * 0.84 - m.chest * 1.2, roll, turn);
       // Eyes past the other helmet, on the side each has free.
-      const glance = clamp(-off * 1.2, -0.35, 0.35) * (1 - free);
+      const glance = clamp(-lat * 1.2, -0.35, 0.35) * (1 - free);
       const chin = lerp(m.chin + set(m.nod, G.nod, 18), 0, free);
       const look = dir(yaw + turn * 0.6 + (k ? -glance * 0.8 : glance * 0.9), chin);
       fig.head = lookFrame(fig.chest, look, 1.2, mix(upOf(fig.chest), UP, 0.75));
@@ -604,6 +618,34 @@ export function rep(spec) {
     first = false; t += DT;
   }
 
+  // While he is held, the rusher works no further round the blocker, seen
+  // from the quarterback, than shows about half of him. Only the build to
+  // a win lets this go. Returns what to add to `th`.
+  const H = edge ? HELD.outer : HELD.inner;
+  function held(A, th, w) {
+    const q = !out && read.aim();
+    let on = 0, skew = Q.skew.x;
+    if (q) {
+      const dx = A.x - q[0], dy = A.y - q[1], d = hypot2(dx, dy);
+      skew = wrap(C.axis.x - Math.atan2(dy, dx));
+      // A quarterback close by or gone round the side is no guide.
+      on = ramp(d, 1.2, 2.5) * (1 - ramp(Math.abs(skew), 1.3, 2.0));
+      skew = clamp(skew, -1.6, 1.6);
+    }
+    if (first) { Q.skew.x = skew; Q.square.x = on; }
+    else { to(Q.skew, skew, 10); to(Q.square, on, 8); }
+    const k = sat(Q.square.x) * (1 - smooth(w / 0.5));
+    let g = 0;
+    if (k > 0) {
+      const s0 = Q.skew.x;
+      g = clamp(within(s0 * H.keep + th * H.own, H.most) - s0 - th, -1, 1);
+      // Never toward a helper.
+      if (g * Q.help.x > 0) g *= 1 - sat(Math.abs(Q.help.x));
+      g *= k;
+    }
+    return first ? (Q.back.x = g) : to(Q.back, g, 24);
+  }
+
   // Gaining the hip, the rusher comes over his own ground, where he will
   // be handed back, and the blocker gives the room.
   function onto(B, w) {
@@ -614,7 +656,7 @@ export function rep(spec) {
       const l = hypot2(gx, gy), most = 0.7 * size;
       if (l > most) { gx *= most / l; gy *= most / l; }
     }
-    to(Q.ox, gx, won ? 13 : 6); to(Q.oy, gy, won ? 13 : 6);
+    to(Q.ox, gx, won ? 10 : 6); to(Q.oy, gy, won ? 10 : 6);
   }
 
   // Keeps the drawn pair off the quarterback, from whose eyes it is seen.

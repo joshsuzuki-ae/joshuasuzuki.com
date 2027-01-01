@@ -421,3 +421,48 @@ test("a free blocker watches a rusher where he would stand had he not made way",
   assert.ok(Math.abs(seen().x - (was.x - 0.4)) < 1e-9 && Math.abs(seen().y - (was.y + 0.2)) < 1e-9);
   assert.equal(seen().P, P, "his hands still go to the body");
 });
+
+// How far beside his blocker an interior rusher stands, seen from the
+// quarterback, with the simulation already holding him `skew` radians off
+// the line from the quarterback.
+function exposure({ move, winSide, seed, skew, shedAt = 4, secs = 4 }) {
+  const g = stage({ move, winSide, seed, shedAt });
+  Object.assign(g.b.rush, { hip: 0, onT: 0, side: winSide });
+  Object.assign(g.s, { pocket: {}, ballX: 20, qb: { x: 20, y: 34 } });
+  g.b.x = g.B.x = 20 - Math.sin(skew) * 0.95; g.b.y = g.B.y = 40 + Math.cos(skew) * 0.95;
+  const c = M.fight.fight(g.spec), o = { sum: 0, n: 0, wide: 0, turn: 0, lo: 9, hi: -9, last: 0 };
+  const mid = (P) => (P.p[1][0] + P.p[5][0]) / 2;
+  for (let i = 0; i < Math.round(secs * 60) - 2; i++) {
+    g.s.t += DT;
+    c.step(g.A, g.B, null);
+    const [A, B] = c.poses, lat = mid(B) - mid(A);
+    o.last = lat;
+    if (i < 20 || g.s.t > 2.8) continue;
+    const face = Math.atan2(A.p[18][0] - A.p[8][0], -(A.p[18][1] - A.p[8][1])) - Math.PI / 2;
+    o.turn = Math.max(o.turn, Math.abs(Math.atan2(Math.sin(face), Math.cos(face))));
+    o.sum += Math.abs(lat); o.n++; if (Math.abs(lat) > 0.7) o.wide++;
+    o.lo = Math.min(o.lo, lat); o.hi = Math.max(o.hi, lat);
+  }
+  return o;
+}
+
+test("a held rusher shows no more than about half a man until he builds to a win", () => {
+  for (const move of ["swim", "speed"]) {
+    let sum = 0, n = 0, wide = 0, late = 0, reps = 0;
+    for (const winSide of [1, -1]) for (const seed of [1, 2, 3]) {
+      const o = exposure({ move, winSide, seed, skew: -0.4 * winSide });
+      sum += o.sum; n += o.n; wide += o.wide; late += o.last * winSide; reps++;
+      assert.ok(o.turn < 1.4, `${move}: blocker turned ${o.turn} rad`);
+      // Square on, the move still carries him across.
+      const sq = exposure({ move, winSide, seed, skew: 0, secs: 2.8 });
+      assert.ok(sq.hi - sq.lo > 0.15, `${move}: moved only ${sq.hi - sq.lo} yd across`);
+    }
+    assert.ok(sum / n < 0.62, `${move}: ${sum / n} yd beside on average`);
+    assert.ok(wide / n < 0.3, `${move}: well beside ${wide / n} of the time`);
+    assert.ok(late / reps > 0.45, `${move}: ${late / reps} yd onto the hip at the win`);
+  }
+  // A win 1.5 s off shows no more than one far off.
+  const far = exposure({ move: "swim", winSide: 1, seed: 1, skew: -0.4, shedAt: 8, secs: 2.5 });
+  const soon = exposure({ move: "swim", winSide: 1, seed: 1, skew: -0.4, shedAt: 4, secs: 2.5 });
+  assert.ok(soon.sum / soon.n < far.sum / far.n + 0.1, `${soon.sum / soon.n} against ${far.sum / far.n}`);
+});
