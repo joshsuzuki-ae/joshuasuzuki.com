@@ -17,7 +17,7 @@ export const TUNE = {
   curve: 0.9, // asymptote of a committed drive in play, as a share of the all-out one
   rise: 0.06, fall: 0.11, drop: 0.07, // half lives of the posture
   linger: 0.3, flat: 0.6, // bodies with constant acceleration: half life and share of the depth kept
-  cad0: 3.7, cad1: 0.05, // steps a second while driving, by rig speed
+  cad0: 3.78, cad1: 0.05, // steps a second while driving, by rig speed
   longest: 2.0, // longest step taken while driving
   reach: 0.25, // longest driving step over its natural share in a start
   duty: 0.6, // share of a stride mismatch taken by contact time
@@ -62,7 +62,7 @@ function ease(G, s, goal, half, dt) {
 
 // Degrees a full drive leans beyond a cruise, by how far along his push
 // he is. About 43 in all near 0.5 s, 38 at 1 s, 33 at 1.5 s, upright by 2.5 s.
-const DEPTH = [0, 20, 0.15, 28, 0.3, 32, 0.42, 31, 0.52, 29, 0.6, 27, 0.66, 23, 0.71, 16, 0.76, 9, 0.81, 4, 0.87, 0, 3, 0];
+const DEPTH = [0, 20, 0.15, 28, 0.3, 32, 0.42, 31, 0.52, 29, 0.6, 28, 0.66, 25, 0.71, 18, 0.76, 9, 0.81, 4, 0.87, 0, 3, 0];
 function depthAt(u) {
   for (let i = 2; i < DEPTH.length; i += 2) if (u <= DEPTH[i]) {
     const k = clamp((u - DEPTH[i - 2]) / (DEPTH[i] - DEPTH[i - 2]), 0, 1);
@@ -293,7 +293,7 @@ export function startRate(a, G, c, age, v, cs, old) {
   // a driving rhythm as far as the stride allows.
   const fit = clamp(v / Math.max(1.5, cs), 0.6, 1.4);
   let r = G.cad / K.cad;
-  r = clamp(r, fit / (1 + TUNE.reach), fit / 0.8);
+  r = clamp(r, fit / (1 + TUNE.reach), fit / 0.78);
   r = clamp(r, 0.75, 1.4);
   return old + (r - old) * smooth(0.1, 0.35, age) * G.w;
 }
@@ -303,8 +303,9 @@ export function overStart(a, G, c, t, age, dt) {
   // Only add to what the clip shows, once the get-off is past; a clip that
   // leans far past the tape is eased up a little.
   let more = 12 * RAD + G.lean - have;
-  more = more > 0 ? Math.min(more, 0.25) * smooth(0.1, 0.6, G.work) : G.measured ? Math.max(more * 0.6, -0.12) * smooth(0.1, 0.5, G.work) : 0;
-  G.tilt = more * smooth(0.2, 0.5, age) * G.w;
+  if (more > 0) more = Math.min(more, 0.25) * smooth(0.1, 0.6, G.work) * smooth(0.2, 0.5, age);
+  else more = G.measured ? Math.max(more, -0.14) * smooth(0.05, 0.4, G.work) * smooth(0, 0.2, age) : 0;
+  G.tilt = more * G.w;
   G.keep = G.measured ? G.w : 0;
   swingAbout(G, K.lo, K.hi, dt);
 }

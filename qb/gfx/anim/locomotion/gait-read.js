@@ -103,7 +103,7 @@ export function readGait(m, inp, F) {
   const R = m.reach, C = m.catcher && m.catcher.mode ? m.catcher : null, k = m.frame.k || 1;
   const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1) : 0;
   // Coverage pushes are short and he keeps his eyes up through them.
-  let most = p.side === "D" ? (s.phase !== "yac" ? 0.65 : 0.8) : 1, arms = 1;
+  let most = p.side === "D" ? (s.phase !== "yac" ? 0.65 : 0.6) : 1, arms = 1;
   if (R && (R.on || R.open > 0 || R.took >= 0)) most *= R.on || R.took >= 0 ? 0 : 1 - smooth(0, 0.5, R.open);
   if (taken > 0) most *= 1 - smooth(0.1, 0.6, taken);
   if (C && C.mode === "go" && C.left >= 0) most *= smooth(0.3, 0.7, C.left);
