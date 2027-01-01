@@ -256,14 +256,14 @@ export function stepBreak(B, a, E, dt) {
 
 function steerHead(B, a, dt, snap) {
   const P = B.plan;
-  if (B.hw <= 1e-3 && !B.steering) { B.head = a.face.x; B.headV = a.face.v; return; }
+  if (!B.steering) { B.head = a.face.x; B.headV = a.face.v; if (B.hw <= 1e-3) return; }
   const mine = P.in + B.sign * B.hips;
   let off = wrap(mine - B.face);
   if (off * B.sign > 2.6 && B.hips < B.size * 0.5) off -= B.sign * TAU;
   const goal = B.face + off * B.hw;
   if (snap) { B.head = goal; B.headV = 0; B.steering = true; }
   else if (dt > 0) {
-    if (!B.steering) { B.steering = true; }
+    B.steering = true;
     let err = wrap(goal - B.head);
     if (err * B.sign < -2.4 && B.hw > 0.5) err += B.sign * TAU;
     const e = Math.abs(err), most = 10.5;
