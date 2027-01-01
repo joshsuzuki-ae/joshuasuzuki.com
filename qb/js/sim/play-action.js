@@ -22,14 +22,15 @@ import { coverSteer } from "./cover-move.js";
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
   // digs have broken. `set` and `fake` are seconds added to the drop and
-  // the fake, `hitches` and `beat` the rhythm after it. `dig` is for
-  // concepts that carry a dig, `wheel` for a back's wheel out of the fake,
-  // `shot` for the rest.
+  // the fake (`fitGun` scales `set` from the gun), `hitches` and `beat` the
+  // rhythm after it. `dig` is for concepts that carry a dig, `wheel` for a
+  // back's wheel out of the fake, `shot` for the rest.
   digs: { dig: true, daggerDig: true, basic: true },
+  fitGun: 0.6,
   fit: {
-    paShot: { shot: { set: 0.2, hitches: 3, beat: 0.45 }, dig: { set: 0.2, hitches: 3, beat: 0.45 }, wheel: { set: 0.25, fake: -0.1, hitches: 3, beat: 0.48 } },
-    paLong: { shot: { set: 0.1, hitches: 3, beat: 0.42 }, dig: { set: 0.1, hitches: 3, beat: 0.44 }, wheel: { set: 0.1, fake: -0.1, hitches: 3, beat: 0.46 } },
-    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.2, fake: -0.05, hitches: 3, beat: 0.45 } },
+    paShot: { shot: { set: 0.3, hitches: 2, beat: 0.48 }, wheel: { set: 0.35, fake: -0.1, hitches: 2, beat: 0.5 } },
+    paLong: { shot: { set: 0.15, hitches: 2, beat: 0.48 }, wheel: { set: 0.2, fake: -0.1, hitches: 2, beat: 0.5 } },
+    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.3, fake: -0.05, hitches: 2, beat: 0.5 } },
   },
   // The drop.
   peak: { center: 4.5, gun: 2.2 }, // yd/s aimed for
@@ -129,15 +130,16 @@ const seedOf = (state) => (state.setup && state.setup.seed) ?? 1;
 // ---------------------------------------------------------------- the call
 
 // Holds a play-action drop and its beats out for the routes in the called play.
-export function fitFake(key, d, play) {
+export function fitFake(key, d, play, qb) {
   const row = PA.fit[key];
   if (!row || !d.fake || !play || !play.routes || typeof play.routes !== "object") return d;
   let what = "shot";
   for (const role in play.routes) if (PA.digs[play.routes[role]] === true) what = "dig";
   if (play.routes.rb === "wheel") what = "wheel";
+  if (!row[what]) what = "shot";
   const f = row[what];
   if (!f) return d;
-  d.setTime = r3(d.setTime + f.set);
+  d.setTime = r3(d.setTime + f.set * (qb === "center" ? 1 : PA.fitGun));
   if (f.fake) d.fake = r3(d.fake + f.fake);
   d.hitches = Math.max(d.hitches || 0, f.hitches);
   d.beat = f.beat;

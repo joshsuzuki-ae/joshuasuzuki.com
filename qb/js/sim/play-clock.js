@@ -52,7 +52,7 @@ export function timedDrop(key, base, qb, play = null) {
   if (!t || !base || !onNewClock(key, play)) return base;
   const { gun, center, ...all } = t;
   const own = (qb === "center" ? center : gun) || null;
-  const d = fitFake(key, { ...base, ...all, ...own }, play);
+  const d = fitFake(key, { ...base, ...all, ...own }, play, qb);
   d.was = base.setTime;
   return d;
 }
