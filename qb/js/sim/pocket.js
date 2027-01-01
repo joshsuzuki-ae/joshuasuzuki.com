@@ -14,7 +14,7 @@
 // d.rush.hip (0..1, how far onto the hip he is) and s.blocks.
 
 import { clamp } from "./geom.js";
-import { hypot, sin, cos } from "./math.js";
+import { hypot, sin, cos, atan2 } from "./math.js";
 import { createRng } from "./rng.js";
 import { steer, brake } from "./players.js";
 import { LINE_SPLIT } from "./field.js";
@@ -59,6 +59,13 @@ export const POCKET = {
   wash: 5.5, // yd/s the pair is ridden at
   brush: 1.4, // yards from which a held rusher he runs into comes off the block
   grab: 0.2, // seconds an edge rusher ridden up the arc needs to get a hand on him
+  // An engaged pair once he has taken off.
+  swing: 1.8, // rad/s the pair turns round to stay between him and its rusher
+  swingHip: 3, // and as that rusher wins
+  shove: 2.6, // fastest the pair gives way to him
+  left: 0.8, // yd/s a pair he has run past works after him
+  ride: 1.2, // yd/s a blocker closes on or backs off a rusher something else drives
+  apart: 0.7, // yards inside which a pair stops closing
   // A quarterback climbing into his own line.
   climbFrom: 1.5, // yards up from the launch point before it costs
   climbCost: 1.5, // extra rate an inside block wears per yard beyond that
@@ -430,6 +437,31 @@ export function heldOff(state, r) {
   return rs.phase === "free" && rs.ridden > 0 && rs.shedAt !== null && rs.shedAt - rs.ridden < 0.5 && state.t - rs.shedAt < POCKET.grab;
 }
 
+// Turn the pair's offset toward (wx, wy) by at most `most` radians.
+function swingTo(rs, wx, wy, most) {
+  const ang = atan2(rs.ox * wy - rs.oy * wx, rs.ox * wx + rs.oy * wy);
+  const a = clamp(ang, -most, most);
+  const c = cos(a);
+  const n = sin(a);
+  const ox = rs.ox * c - rs.oy * n;
+  const oy = rs.ox * n + rs.oy * c;
+  const l = hypot(ox, oy) || 1;
+  rs.ox = ox / l;
+  rs.oy = oy / l;
+}
+
+// Two bodies meeting hard: the pace they close at is shared out, so neither
+// runs through the other.
+function absorb(r, b, ux, uy, rate, dt) {
+  const closing = (b.vx - r.vx) * ux + (b.vy - r.vy) * uy;
+  if (closing <= 0) return;
+  const cut = Math.min(closing, rate * dt);
+  r.vx += ux * cut * 0.7;
+  r.vy += uy * cut * 0.7;
+  b.vx -= ux * cut * 0.3;
+  b.vy -= uy * cut * 0.3;
+}
+
 // Turn (ux, uy) toward world side `side` by `ang` radians.
 function turn(ux, uy, side, ang, out) {
   let px = uy;
@@ -692,6 +724,9 @@ export function pairStep(state, r, b, dt) {
   const qb = state.qb;
   const k = b.block;
   const outside = k.role === "out";
+  const away = moved(state);
+  const loose = away && !state.pocket.boot;
+  const hard = k.role === "back" || (r.pos !== "DL" && r.pos !== "EDGE");
   wantOffset(state, b, r, A);
   // Ease round to it.
   const cross = outside && rs.winSide !== rs.side;
@@ -701,6 +736,20 @@ export function pairStep(state, r, b, dt) {
   const ol = hypot(ox, oy) || 1;
   ox /= ol;
   oy /= ol;
+  const past = loose && (!!state.tucked || !!state.qbRunner);
+  if (loose) {
+    // A quarterback running past doesn't spin the pair round.
+    const x0 = rs.ox;
+    const y0 = rs.oy;
+    const most = (rs.hip > 0 ? POCKET.swingHip : past ? POCKET.swing : POCKET.swing * 1.4) * dt;
+    if (hypot(ox - x0, oy - y0) > most) {
+      swingTo(rs, A.x, A.y, most);
+      ox = rs.ox;
+      oy = rs.oy;
+      rs.ox = x0;
+      rs.oy = y0;
+    }
+  }
   const dox = (ox - rs.ox) / dt;
   const doy = (oy - rs.oy) / dt;
   rs.ox = ox;
@@ -713,17 +762,25 @@ export function pairStep(state, r, b, dt) {
   let ty;
   let fvx = 0;
   let fvy = 0;
-  const away = moved(state);
-  if (away && !state.pocket.boot) {
+  if (loose) {
     // Stay between his man and the quarterback.
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
     const l = hypot(dx, dy) || 1;
     const push = l > POCKET.clear + 0.5 ? 1.8 : 0;
-    tx = b.x + (dx / l) * push * 0.5;
-    ty = b.y + (dy / l) * push * 0.5;
-    fvx = (dx / l) * push * 0.5;
-    fvy = (dy / l) * push * 0.5;
+    if (past || (rs.ridden > 0 && l > 4)) {
+      // He has tucked it and gone, or run by: the pair left behind only drifts after.
+      const v = POCKET.left * clamp((l - POCKET.clear) / 1.5, 0, 1);
+      tx = b.x;
+      ty = b.y;
+      fvx = (dx / l) * v;
+      fvy = (dy / l) * v;
+    } else {
+      tx = b.x + (dx / l) * push * 0.5;
+      ty = b.y + (dy / l) * push * 0.5;
+      fvx = (dx / l) * push * 0.5;
+      fvy = (dy / l) * push * 0.5;
+    }
   } else {
     spotOf(state, b, r, state.t, A);
     spotOf(state, b, r, state.t + 0.1, B);
@@ -790,7 +847,7 @@ export function pairStep(state, r, b, dt) {
       fvy -= (cy / cd) * inward;
     }
   }
-  const top = washing ? POCKET.wash + 1 : (outside ? POCKET.giveOut : k.role === "back" ? 4 : POCKET.give) + (rs.move === "speed" ? 0.4 : 0);
+  const top = washing ? POCKET.wash + 1 : past ? POCKET.shove : (outside ? POCKET.giveOut : k.role === "back" ? 4 : POCKET.give) + (rs.move === "speed" ? 0.4 : 0);
   // The fight goes on after the pocket has settled: ground given and taken.
   if ((!away || state.pocket.boot) && !washing) {
     const late = smooth((state.t - 2.2) / 0.8);
@@ -814,8 +871,44 @@ export function pairStep(state, r, b, dt) {
   follow(b, tx, ty, fvx, fvy, top, washing ? 12 : POCKET.ease, dt, 3);
   const lead = rs.hip > 0 ? 1.2 : 1;
   const round = cross && rs.hip > 0;
-  follow(r, b.x + ox * gap, b.y + oy * gap, b.vx + dox * gap * lead, b.vy + doy * gap * lead, top + (round ? 2 : 1.2), round ? 16 : 12, dt, 7);
+  if (hard && state.t - rs.onT < 0.5) absorb(r, b, ox, oy, 30, dt);
+  if (loose || washing || (state.free && !state.pocket.boot)) {
+    // Held together: he goes where the blocker takes him.
+    let wx = (b.x + ox * gap - r.x) * 6 + dox * gap;
+    let wy = (b.y + oy * gap - r.y) * 6 + doy * gap;
+    const w = hypot(wx, wy);
+    const most = rs.hip > 0 ? 3 : 2.4;
+    if (w > most) {
+      wx *= most / w;
+      wy *= most / w;
+    }
+    ease(r, b.vx + wx, b.vy + wy, 18, dt);
+  } else follow(r, b.x + ox * gap, b.y + oy * gap, b.vx + dox * gap * lead, b.vy + doy * gap * lead, top + (round ? 2 : 1.2), round ? 16 : 12, dt, 7);
+  if (hard || loose || washing) {
+    const g = dist(r, b) || 1;
+    if (g < POCKET.apart) absorb(r, b, (r.x - b.x) / g, (r.y - b.y) / g, 30, dt);
+  }
   rs.drove = state.t;
+}
+
+// Something else drives his man, or the ball is out. He goes with him from
+// the side he is on and works round toward the quarterback a step at a time.
+function rideStep(state, b, r, dt) {
+  const rs = r.rush;
+  const qb = state.qb;
+  const g = dist(r, b);
+  if (g > 0.3) {
+    rs.ox = (r.x - b.x) / g;
+    rs.oy = (r.y - b.y) / g;
+  }
+  rs.od = clamp(g, POCKET.apart, 1.4);
+  const l = dist(qb, r) || 1;
+  // Close by, the way to the quarterback swings too fast to follow.
+  const k = state.phase === "live" ? clamp((l - 1.5) / 2, 0, 1) : 0;
+  const ang = k > 0 ? atan2(rs.ox * (r.y - qb.y) - rs.oy * (r.x - qb.x), rs.ox * (r.x - qb.x) + rs.oy * (r.y - qb.y)) : 0;
+  const round = clamp(ang * 2, -POCKET.swing, POCKET.swing) * k * POCKET.gap;
+  const pull = clamp((g - POCKET.gap) * 5, -POCKET.ride, POCKET.ride + Math.min(1.5, Math.max(0, g - 1.3) * 2));
+  ease(b, r.vx + rs.ox * pull + rs.oy * round, r.vy + rs.oy * pull - rs.ox * round, 16, dt);
 }
 
 // The plainer pocket, as runs, options and screens were tuned to it.
@@ -1020,10 +1113,7 @@ export function pocketBlock(state, b, dt) {
   if (rs && rs.phase === "engaged") {
     face(b, r.x, r.y);
     if (state.phase === "live" && state.t - rs.drove < dt * 1.5) return; // moved with the pair
-    // Something else drives his man, or the ball is out.
-    const qb = state.qb;
-    const l = dist(qb, r) || 1;
-    follow(b, r.x + ((qb.x - r.x) / l) * 0.92, r.y + ((qb.y - r.y) / l) * 0.92, r.vx, r.vy, 6, 14, dt, 6);
+    rideStep(state, b, r, dt);
     return;
   }
   if (rs && rs.phase === "approach") {

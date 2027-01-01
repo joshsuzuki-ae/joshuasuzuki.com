@@ -268,3 +268,47 @@ test("screens keep the earlier pocket and the same seed plays the same", () => {
   assert.equal(run(), run());
   assert.ok(POCKET.freeDue > 0.5);
 });
+
+test("a quarterback running through his line doesn't fling blockers round their rushers", () => {
+  const ways = [
+    [{ scramble: true }, (d) => ({ type: "escape", dir: d }), { type: "run" }],
+    [{ scramble: true }, () => ({ type: "run" })],
+    [{ scramble: true, freeScramble: true }, (d) => ({ type: "move", x: d, y: 0, manual: true })],
+  ];
+  for (const [opts, cmd, then] of ways) {
+    each((o) => {
+      const s = snap({ ...o, ...opts, formation: "gunTrips" });
+      until(s, s.drop.setTime);
+      const t0 = s.t;
+      command(s, cmd(o.seed % 2 ? 1 : -1));
+      let ran = !then;
+      const seen = {};
+      until(s, t0 + 3, () => {
+        if (!ran && s.t >= t0 + 0.4) ran = command(s, then);
+        for (const r of s.rushers) {
+          const b = s.byId[r.rush.blockerId];
+          if (!b || r.rush.phase !== "engaged") continue;
+          const h = (seen[r.id] ||= []);
+          h.push(Math.atan2(b.y - r.y, b.x - r.x));
+          if (h.length > 12) assert.ok(Math.abs(angleDiff(h[h.length - 13], h[h.length - 1])) / 0.2 < 9, `${b.label} swung round ${r.id} at ${s.t}`);
+          if (!opts.freeScramble) assert.ok(Math.hypot(b.vx - r.vx, b.vy - r.vy) < 4.5, `${b.label} flung off ${r.id} at ${s.t}`);
+        }
+      });
+    });
+  }
+});
+
+test("a blitzer met head on doesn't run through his blocker", () => {
+  let met = 0;
+  for (const seed of SEEDS) {
+    const s = snap({ seed, formation: "iPro", coverage: "fireZone" });
+    until(s, 3.5, () => {
+      for (const r of s.rushers) {
+        if (r.pos === "DL" || r.pos === "EDGE" || r.rush.phase !== "engaged") continue;
+        met++;
+        assert.ok(gap(r, s.byId[r.rush.blockerId]) > 0.4, `${r.id} inside his blocker at ${s.t}`);
+      }
+    });
+  }
+  assert.ok(met > 0);
+});
