@@ -13,7 +13,7 @@ import { styleOf, keyOf } from "../throw/style.js";
 import { EARLY } from "../throw/feet.js";
 import { meshOf, dropEndOf, clockOf as snapClock } from "../../sim-read.js";
 
-export { layFeet, hurry, footAt } from "../throw/feet.js";
+export { layFeet, layDrift, hurry, footAt } from "../throw/feet.js";
 
 const hyp = Math.hypot;
 
@@ -172,6 +172,13 @@ function makePlan(s, ti, r, seed, k) {
     for (let t = P.from; t <= rel - 0.24; t += 1 / 60) {
       const q = path.at(t);
       if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.45 && hyp(q[2], q[3]) / k < 3.6) { P.ground = t; break; }
+    }
+  }
+  // Drifting to a stop, he gathers his feet just before he lets go.
+  if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.1) {
+    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.06; t += 1 / 60) {
+      const q = path.at(t);
+      if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.8) { P.ground = t; P.drift = true; break; }
     }
   }
   return P;

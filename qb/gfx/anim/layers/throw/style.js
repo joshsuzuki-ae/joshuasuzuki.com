@@ -78,7 +78,7 @@ export function styleOf(ti, dist, speed, name, key, way = null) {
 
   // Sidearm: a firm ball round a body in the lane, or out to the flat.
   if (key !== null && type === "bullet" && dist > 6 && dist < 30 && how !== "hit" && !ti.throwaway) {
-    let p = 0.035;
+    let p = 0.05;
     if (press === "muddy") p += 0.3;
     if (press === "hurried") p += 0.3;
     if (how === "run" || how === "drift") p += 0.12;

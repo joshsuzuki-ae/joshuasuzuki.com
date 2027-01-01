@@ -14,7 +14,7 @@ import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
-import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
+import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { fitHeight, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
@@ -602,6 +602,7 @@ function stepPass(C, m, F, dt, init, ahead, v) {
   if (stepCast(C, m, F, dt, init, ahead, v, since, leadOf)) return;
   // A throw called early on a tape waits for its own windup.
   if (C.mode === "load" && s.tape && !C.th && planOf(s, m.seed, f.k)) return;
+  if (castWaits(C, F)) return;
   th = C.th;
   if (C.mode === "load") {
     const q = s.throwQueue, known = old(s, F) && s.throwInfo && s.throwInfo.targetId === q.id ? s.throwInfo : null;
@@ -751,7 +752,7 @@ function lift(C, ft, dur, h, to = null) {
 
 function feet(C, m, dt, init) {
   const k = m.frame.k, v = C.v, A = C.feet, BX = C.X + C.ox.x, BY = C.Y + C.oy.x;
-  const th = C.th && !C.th.done && !C.th.quit ? C.th : null, waits = !!th && !!th.full && !th.P && !th.gone, casting = !!th && th.S.name !== "run";
+  const th = C.th && !C.th.done && !C.th.quit ? C.th : null, waits = !!th && !!th.full && !th.P && !th.K && !th.gone, casting = !!th && th.S.name !== "run";
   const spd = hyp(C.vx, C.vy) || 1e-3, ux = C.vx / spd, uy = C.vy / spd;
   const l = off(C.hipOut, 1, 0), crossG = smooth(0.5, 0.85, Math.abs(ux * l[0] + uy * l[1])) * smooth(2.4, 3.8, v) * (1 - ease(C.ending)) * (th && th.gone ? 0 : 1);
   C.crossK = init ? crossG : C.crossK + (crossG - C.crossK) * damp(0.08, dt);
@@ -805,7 +806,7 @@ function feet(C, m, dt, init) {
       const stay = !!th && !(waits && th.held > 0.4) && !(Z && v > 3.2) && (th.full ? th.t > -0.18 && th.t < 0.13 && (ahead > -0.4 || (v < 2.6 && G[0].out < 0.62)) : th.gone ? th.t < 0.13 && (ahead > -0.45 || (v < 2.8 && G[0].out < 0.68)) : v < 2.8 && ahead > -0.45);
       if (i === 0 && stay) i = 1;
       // Knowing when he throws, he times his steps to land the front foot just before.
-      const timed = !!th && !!th.full && !!th.P && v < (Z ? 3.5 : 4.5) && th.t < -0.2 && th.t > -0.38 && !A[0].sw && C.sinceLift > 0.12 && (!A[1].sw || A[1].sw.u > 0.55);
+      const timed = !!th && !!th.full && !!(th.P || th.K) && v < (Z ? 3.5 : 4.5) && th.t < -0.2 && th.t > -0.38 && !A[0].sw && C.sinceLift > 0.12 && (!A[1].sw || A[1].sw.u > 0.55);
       if (timed) i = 0;
       const ft = A[i], o = A[1 - i], due = (1 / cad) * 0.8, lg = G[i].lag;
       const free = !o.sw || (stay && i === 1) || (duty < 0.5 && o.sw.u > 1 - (0.5 - duty) / (1 - duty) - 0.05);
