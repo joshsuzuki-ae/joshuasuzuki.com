@@ -328,8 +328,8 @@ test("every kind of turn keeps the ball in view without pops", () => {
 
 test("an early throw leaves cleanly from the offer", () => {
   for (const curve of ["deep", "away", "spinback"]) for (const k of ["deep", "gun"]) {
-    const name = `${k} ${curve}`;
-    const tap = play({ ...CALLS[k], curve, acts: [{ at: 0.65, type: "throw", id: "o_Z" }], until: 1.6 });
+    const name = `${k} ${curve}`, fake = snapOf(CALLS[k]).drop.fake;
+    const tap = play({ ...CALLS[k], curve, acts: [{ at: fake - 0.1, type: "throw", id: "o_Z" }], until: fake + 0.85 });
     assert.deepEqual(cuts(tap), ["throw"]);
     const t = worst(tap, (r) => r.tag === "throw");
     assert.ok(t.hand < 0.16 && t.turn < 40, `${name} tap ${t.hand.toFixed(3)} ${t.turn.toFixed(0)}`);
@@ -338,7 +338,7 @@ test("an early throw leaves cleanly from the offer", () => {
     assert.ok(out.length > 10);
     assert.ok(out.every((r) => r.drawn[1] > 0), `${name}: the ball stays in front of the eye`);
     assert.ok(inView(out[2].seen), `${name}: and leaves inside the picture`);
-    const held = play({ ...CALLS[k], curve, acts: [{ at: 0.6, hold: true }, { at: 0.85, type: "throw", id: "o_Z" }], until: 1.4 });
+    const held = play({ ...CALLS[k], curve, acts: [{ at: fake - 0.15, hold: true }, { at: fake + 0.1, type: "throw", id: "o_Z" }], until: fake + 0.8 });
     clean(held, `${name} held`);
     const h = worst(held, (r) => r.tag === "throw");
     assert.ok(h.hand < 0.16 && h.turn < 40, `${name} held ${h.hand.toFixed(3)} ${h.turn.toFixed(0)}`);
@@ -363,7 +363,9 @@ test("a scramble or a tuck takes the ball back in cleanly", () => {
     assert.ok(at(P, 1.2).at[1] < 0.6, "back in");
     // (The plain scramble reaches about 0.0104 here.)
     clean(P, `scramble ${curve}`, "desk", 0.015);
-    const R = play({ ...CALLS.quick, curve, acts: [{ at: 0.85, type: "run" }], until: 1.8 });
+    // (As soon as the simulation lets him tuck it.)
+    const tuck = 0.6 * snapOf(CALLS.quick).drop.setTime + 0.05;
+    const R = play({ ...CALLS.quick, curve, acts: [{ at: tuck, type: "run" }], until: tuck + 0.95 });
     assert.equal(R.rows.at(-1).tag, "run");
     clean(R, `tuck ${curve}`);
   }

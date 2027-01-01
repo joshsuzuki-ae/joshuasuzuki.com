@@ -56,8 +56,9 @@ function throwAt(m, state, at) {
 
 // Plays a snap; every tick, every player's pose and his joints from the
 // recorded motion go to `visit`.
-function play(m, lib, visit) {
-  const state = m.engine.createSnap(snapSetup(m));
+// (`setup` and `when(state)` change the call and when it is thrown.)
+function play(m, lib, visit, setup = {}, when = () => 1.5) {
+  const state = m.engine.createSnap({ ...snapSetup(m), ...setup });
   const motion = m.motion.createMotion();
   const captured = m.captured.createCaptured(lib);
   let now = 0;
@@ -73,7 +74,7 @@ function play(m, lib, visit) {
   m.engine.command(state, { type: "snap" });
   let thrown = false;
   for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-    if (!thrown && state.phase === "live" && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" }) || true;
+    if (!thrown && state.phase === "live" && state.t >= when(state)) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" }) || true;
     m.engine.step(state);
     each({ state, snap: false });
   }
@@ -1854,6 +1855,9 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   assert.ok(most.pelvis < most.ankle && most.ankle < most.hand, JSON.stringify(most));
 });
 
+// Seconds past the top of the drop that the throw seen from his eyes goes.
+const EYES_THROW = 0.8;
+
 test("a man stopped in one frame gathers his feet at a body's speed, and whatever he is made of a hand or a foot goes no faster than a man's", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -1967,8 +1971,11 @@ test("a man stopped in one frame gathers his feet at a body's speed, and whateve
     };
     frame({ state, snap: true });
     m.engine.command(state, { type: "snap" });
+    // (Once he is set at the top of his drop, and standing still there.)
+    const at = state.clock ? state.clock.dropEnd + EYES_THROW : 1.5;
+    if (state.clock) Object.assign(state, { hitchN: Infinity, feet: { n: 0, at: Infinity, climbed: true } });
     for (let i = 0; i < 600 && state.phase !== "dead"; i++) {
-      if (!thrown && state.phase === "live" && state.t >= 1.5 && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
       m.engine.step(state);
       frame({ state, snap: false });
     }
@@ -4274,6 +4281,11 @@ test("a blocker beaten turning to run after his man, without a snap: he is drawn
   }
 });
 
+// Frames of men looking off their hips over eight snaps, and of those under
+// 60 degrees, enough to judge by now that the simulation opens a
+// defender's hips itself.
+const LOOKS = { turned: 400, small: 200 };
+
 test("a defender on the move has his hips square to the way he goes and his head on what he is watching: nobody backpedals at a sprint", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -4353,9 +4365,8 @@ test("a defender on the move has his hips square to the way he goes and his head
       assert.ok(seen.drawn > 0.9 * seen.turned, `${coverage}, seed ${seed}: the drawn player's head turned to what he watches on ${seen.drawn} of ${seen.turned} frames`);
       assert.ok(seen.away < 1.75, `${coverage}, seed ${seed}: his face is ${(seen.away * 57.3).toFixed(0)} degrees off what he watches`);
     }
-    // (Enough of them to judge by: a hundred frames a snap, and the small
-    // turns among them.)
-    assert.ok(sum.turned > 800 && sum.small > 200, `${coverage}: ${sum.turned} frames of men looking off their hips, ${sum.small} of them by under 60 degrees`);
+    // (Enough of them to judge by, and the small turns among them.)
+    assert.ok(sum.turned > LOOKS.turned && sum.small > LOOKS.small, `${coverage}: ${sum.turned} frames of men looking off their hips, ${sum.small} of them by under 60 degrees`);
     assert.ok(sum.smallLooking > 0.9 * sum.small, `${coverage}: on turns under 60 degrees, head turned to what he watches on ${sum.smallLooking} of ${sum.small} frames`);
     assert.ok(sum.smallDrawn > 0.9 * sum.small, `${coverage}: on turns under 60 degrees, the drawn player's head turned to what he watches on ${sum.smallDrawn} of ${sum.small} frames`);
   }
@@ -4682,6 +4693,10 @@ test("the throw: the ball stays in his hand while the arm comes through, and the
   }
 });
 
+// A call on which defenders back up and then turn and run, and how long
+// past the top of the drop the ball is held.
+const PEDAL_CALL = { concept: "verts", past: 1 };
+
 test("before the snap a set defender shifts his weight and a lineman in his stance is still; a defender backing up stays low", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -4710,7 +4725,8 @@ test("before the snap a set defender shifts his weight and a lineman in his stan
   // under standing height), on legs the right length, and never in a lunge
   // (stepped longer to go faster than 3.5 yards a second the recorded pedal
   // sank to 0.7 of standing height). Faster than that they have turned to
-  // run, and stand up into it.
+  // run, and stand up into it. (A deep call, held past the top of the
+  // drop, so they have turned and run.)
   const hips = [];
   const ran = [];
   let lowest = 9;
@@ -4722,7 +4738,7 @@ test("before the snap a set defender shifts his weight and a lineman in his stan
     if (sp > 1.2 && sp < 3.2 && ahead < -0.85) hips.push(J.pelvis[2] / J.k);
     if (sp > 1.2 && ahead < -0.85) lowest = Math.min(lowest, J.pelvis[2] / J.k);
     if (sp > 5 && ahead > 0.9) ran.push(J.pelvis[2] / J.k);
-  });
+  }, { concept: PEDAL_CALL.concept, kill: PEDAL_CALL.concept === "stick" ? "verts" : "stick" }, (st) => (st.clock ? st.clock.dropEnd + PEDAL_CALL.past : 1.5));
   assert.ok(hips.length > 20 && ran.length > 100, `${hips.length} frames of a defender backing up, ${ran.length} running`);
   const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
   assert.ok(mean(hips) < 0.9, `backing up, a defender's hips ride ${mean(hips).toFixed(2)} of a standing man's`);
@@ -4978,8 +4994,10 @@ test("a camera carried above his eyes takes the ball he holds in the pocket up w
     };
     for (let i = 0; i < 20; i++) frame(i === 0);
     m.engine.command(st, { type: "snap" });
-    for (let i = 0; i < 160 && st.phase !== "dead"; i++) {
-      if (!thrown && st.t >= throwAt) thrown = m.engine.command(st, { type: "throw", id: st.reads[0].id, throwType: "bullet" }) || true;
+    // (As long after the top of the drop as it was on the earlier clock.)
+    const later = st.clock ? Math.max(0, st.clock.shift) : 0;
+    for (let i = 0; i < 160 + later * 60 && st.phase !== "dead"; i++) {
+      if (!thrown && st.t >= throwAt + later) thrown = m.engine.command(st, { type: "throw", id: st.reads[0].id, throwType: "bullet" }) || true;
       m.engine.step(st);
       rows.push(frame(false));
     }

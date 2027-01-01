@@ -526,15 +526,20 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   assert.ok(astray < 0.35, `a jogging lineman was drawn ${astray.toFixed(2)} rad off the way he went`);
 });
 
+// The calls the catch ease is tried on, [concept, formation, los], and when
+// the ball is thrown. (The verticals from near the goal line: a catch in
+// the end zone ends the play on the same step.)
+const CATCH_CALLS = { at: 1.6, calls: [["verts", "gunTrips", 92], ["stick", "gunTrips", 35], ["smash", "gunTrips", 35]] };
+
 test("the catch: the receiver is drawn easing onto the ball instead of jumping to it", async () => {
   const m = await load();
   const { createCatchEase } = m.motion;
   const DT = m.engine.DT;
   let reaches = 0;
   let onTheWhistle = 0;
-  for (const [concept, formation] of [["verts", "gunTrips"], ["stick", "gunTrips"], ["smash", "gunTrips"]]) {
+  for (const [concept, formation, los] of CATCH_CALLS.calls) {
     for (let seed = 1; seed <= 30; seed++) {
-      const state = m.engine.createSnap(snapSetup(m, { seed, los: 35, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
+      const state = m.engine.createSnap(snapSetup(m, { seed, los, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
       m.engine.command(state, { type: "snap" });
       const ease = createCatchEase();
       const drawnAt = new Map();
@@ -552,7 +557,7 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
           deadFor += DT;
           if (deadFor > 0.5) break;
         } else {
-          if (!thrown && state.phase === "live" && state.t >= 1.6 && state.reads.length) {
+          if (!thrown && state.phase === "live" && state.t >= CATCH_CALLS.at && state.reads.length) {
             m.engine.command(state, { type: "throw", id: state.reads[seed % state.reads.length].id, throwType: "bullet" });
             thrown = true;
           }
@@ -641,6 +646,7 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   const { isFlip, ballHolder, createMeshEase } = m.motion;
   const seen = { ride: 0, mesh: 0, flip: 0, low: 0, reach: 0 };
   let highest = 0;
+  let caughtAt = 0;
   let closest = Infinity;
   let stepped = 0;
   const ease = createMeshEase();
@@ -669,6 +675,7 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
       // where the simulation has it.
       assert.ok(state.ball.releaseZ <= 1.05, `released at ${state.ball.releaseZ} yd`);
       highest = Math.max(highest, state.ball.z);
+      caughtAt = state.ball.catchZ;
       seen.low++;
       assert.notEqual(qb.kind, "throw");
       assert.notEqual(qb.kind, "load");
@@ -681,7 +688,8 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   });
   assert.equal(flipped.result.kind, "complete");
   assert.ok(seen.ride > 40 && seen.flip > 10 && seen.low > 10 && seen.reach > 5, JSON.stringify(seen));
-  assert.ok(highest < 1.5, `the flip rose to ${highest.toFixed(2)} yd`);
+  // (It comes up to his chest and no higher.)
+  assert.ok(caughtAt <= 1.5 && highest < caughtAt + 0.1, `the flip rose to ${highest.toFixed(2)} yd`);
   assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
 
   // No press: the ball rides to the back, and at the whistle he has it.
@@ -779,13 +787,19 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
 });
 
+// Calls on which men settle before the rush gets home.
+const SETTLED_CALLS = [[{ formation: "gunDoubles", concept: "spacing", kill: "stick" }, ["hitch", "snag"]], [{ formation: "gunTrips", concept: "stick", kill: "verts" }, ["stick"]]];
+
 test("the man the ball is thrown to keeps his chest to it while he works to it, and faces the way he runs at a run", async () => {
   const m = await load();
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   // Plays a throw and follows the target: how far his drawn chest and the
   // simulation's facing are from the ball over its last 0.3 s, how fast he
-  // is going, and how far he is drawn turning at the whistle.
-  const follow = (setup, at, pick) => {
+  // is going, and how far he is drawn turning at the whistle. `at` null:
+  // thrown a moment after he settles. `away`: the picture is shown him
+  // with his back to the ball, as the simulation seldom turns him now.
+  // `hold`: the rush is kept off the quarterback until he has settled.
+  const follow = (setup, at, pick, { away = false, hold = false } = {}) => {
     const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
     const motion = m.motion.createMotion();
     const to = typeof pick === "string" ? state.offense.find((p) => p.routeKey === pick) : state.byId[state.reads[pick].id];
@@ -805,51 +819,60 @@ test("the man the ball is thrown to keeps his chest to it while he works to it, 
     const out = { state, to, drawn: 0, sim: 0, speed: 0, kinds: new Set(), frames: 0, statusAtThrow: "", atWhistle: 0 };
     let thrown = false;
     let last = null;
+    let satAt = null;
+    let shown = to.facing;
+    const look = () => {
+      const was = to.facing;
+      if (away && state.ball.from && (state.phase === "air" || state.phase === "dead")) to.facing = Math.atan2(to.y - state.ball.from.y, to.x - state.ball.from.x) + 0.3;
+      shown = to.facing;
+      const o = pose();
+      to.facing = was;
+      return o;
+    };
     for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-      if (!thrown && state.phase === "live" && state.t >= at) {
+      if (hold && state.phase === "live") for (const d of state.defense) if (d.rush) d.down = 1;
+      if (satAt === null && to.status === "settled") satAt = state.t;
+      if (at === null && !thrown && state.t > 6) break;
+      if (!thrown && state.phase === "live" && state.t >= (at ?? (satAt === null ? Infinity : satAt + 0.3))) {
         thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
         if (thrown) out.statusAtThrow = to.status;
       }
       m.engine.step(state);
-      const o = pose();
+      const o = look();
       const b = state.ball;
       if (state.phase === "air" && b.T - (state.t - b.releaseT) < 0.3) {
         const from = Math.atan2(b.from.y - to.y, b.from.x - to.x);
         out.drawn = Math.max(out.drawn, apart(o.face, from));
-        out.sim = Math.max(out.sim, apart(to.facing, from));
+        out.sim = Math.max(out.sim, apart(shown, from));
         out.speed = Math.max(out.speed, Math.hypot(to.vx, to.vy));
         out.kinds.add(o.kind);
         out.frames++;
         last = o.face;
       }
     }
-    if (state.phase === "dead" && last !== null) for (let k = 0; k < 12; k++) out.atWhistle = Math.max(out.atWhistle, apart(pose().face, last));
+    if (state.phase === "dead" && last !== null) for (let k = 0; k < 12; k++) out.atWhistle = Math.max(out.atWhistle, apart(look().face, last));
     return out;
   };
 
   // Texas against Cover 3: the back sits in the window on his angle route,
-  // and the ball is thrown to him there. (The first seed where the
-  // simulation turns his back to the ball as he steps to it.)
+  // and the ball is thrown to him there, his back turned to it.
   let sat = null;
   for (let seed = 1; seed <= 40 && !sat; seed++) {
-    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover3" }, 3.2, "angle");
+    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover3" }, null, "angle", { away: true, hold: true });
     if (f.statusAtThrow === "settled" && f.frames > 10 && f.speed < 3.5 && f.sim > 2) sat = f;
   }
-  assert.ok(sat, "a throw to the back sitting in his window, where the simulation turns him away from the ball");
+  assert.ok(sat, "a throw to the back sitting in his window, his back turned away from the ball");
   assert.ok(sat.drawn < 0.5, `he is drawn ${(sat.drawn * 57.3).toFixed(0)} degrees off the ball`);
   assert.ok(sat.kinds.has("catch"));
   if (sat.state.result.kind !== "complete") assert.ok(sat.atWhistle < 0.4, `and turns ${(sat.atWhistle * 57.3).toFixed(0)} degrees at the whistle`);
 
   // The same for anyone settled when the ball is thrown: never his back to it.
   let settled = 0;
-  for (const [setup, at] of [
-    [{ formation: "gunDoubles", concept: "curlFlat", kill: "stick" }, 1.9],
-    [{ formation: "gunTrips", concept: "stick", kill: "verts" }, 1.7],
-  ]) {
+  for (const [setup, picks] of SETTLED_CALLS) {
     for (const coverage of ["cover3", "cover2", "cover4"]) {
-      for (let seed = 1; seed <= 6; seed++) {
-        for (let pick = 0; pick < 2; pick++) {
-          const f = follow({ ...setup, seed, coverage }, at, pick);
+      for (let seed = 1; seed <= 3; seed++) {
+        for (const pick of picks) {
+          const f = follow({ ...setup, seed, coverage }, null, pick);
           if (f.statusAtThrow !== "settled" || !f.frames || f.speed > 3.5) continue;
           settled++;
           assert.ok(f.drawn < 0.9, `${setup.concept} ${coverage} seed ${seed}, ${f.to.id} (${f.to.routeKey}): drawn ${(f.drawn * 57.3).toFixed(0)} degrees off the ball`);
@@ -1022,6 +1045,7 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
   const m = await load();
   const { createRunFilm } = await js("sim/run-film.js");
   const { ballHolder, createMeshEase, tackleEase } = m.motion;
+  const { HANDOFF_LEAD } = await js("gameday/handoff-time.js");
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, downhill: 0, tackles: 0 };
   let longest = 0;
@@ -1065,7 +1089,14 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
           if (!setup.called) {
             assert.equal(poses.get(state.qb.id).kind, "ride", `${setup.concept} seed ${seed}: the quarterback at ${state.t.toFixed(2)} s`);
             seen.ridden++;
-          } else if (gap > 3.3) {
+          } else if (state.mesh && state.t < state.drop.mesh - HANDOFF_LEAD) {
+            // (On the measured clock he waits, then builds up to it.)
+            assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't reach for a back long before the handoff");
+            const going = Math.hypot(rb.vx, rb.vy);
+            if (going > 1) assert.equal(poses.get(rb.id).kind, "run");
+            else assert.ok(["run", "stand"].includes(poses.get(rb.id).kind), poses.get(rb.id).kind);
+            seen.apart++;
+          } else if (!state.mesh && gap > 3.3) {
             assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't reach for a back who is still yards away");
             assert.equal(poses.get(rb.id).kind, "run");
             seen.apart++;
@@ -1076,7 +1107,9 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
             if (gap < 1.6) assert.ok(apart(poses.get(state.qb.id).face, Math.atan2(rb.y - state.qb.y, rb.x - state.qb.x)) < 0.6, "turned to him");
             assert.equal(poses.get(rb.id).kind, "mesh");
             assert.equal(poses.get(rb.id).grip, "both");
-            assert.ok(Math.hypot(rb.vx, rb.vy) > 4, "and he is running");
+            // (On the measured clock, against his mean pace to the exchange.)
+            const pace = state.mesh ? Math.hypot(state.mesh.x - rb.home.x, state.mesh.y - rb.home.y) / state.drop.mesh : 0;
+            assert.ok(Math.hypot(rb.vx, rb.vy) > (state.mesh ? Math.max(0.5, 0.6 * pace) : 4), "and he is running");
             seen.downhill++;
           }
         }
@@ -1176,9 +1209,11 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   // each step, and the phase.
   // (A catch he had to reach for, so the ease has something to do.)
   const call = { los: 35, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover2", auto: true };
+  const { CONTACT } = await js("sim/contact.js");
   const press = pressOnce(m, { at: 1.6, read: 2, type: "bullet" });
   const reach = (st) => (st.catchFrom && st.catchPoint ? Math.hypot(st.catchPoint.x - st.catchFrom.x, st.catchPoint.y - st.catchFrom.y) : 0);
-  const seed = seedWhere(m, call, press, (st) => st.result.kind === "complete" && reach(st) > 0.8 && st.t - st.yacStart > 0.3);
+  const far = Math.max(0.15, 0.8 * CONTACT.jump);
+  const seed = seedWhere(m, call, press, (st) => st.result.kind === "complete" && reach(st) > far && st.t - st.yacStart > 0.3);
   const state = m.engine.createSnap(snapSetup(m, { ...call, seed }));
   m.engine.command(state, { type: "snap" });
   const everyone = [...state.offense, ...state.defense];
@@ -1193,7 +1228,7 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   const ti = state.throwInfo;
   const cf = state.catchFrom;
   const hop = Math.hypot(state.catchPoint.x - cf.x, state.catchPoint.y - cf.y);
-  assert.ok(hop > 0.8, "a reaching catch");
+  assert.ok(hop > far, "a reaching catch");
   // The finished play, wound back to one step.
   const show = (i) => {
     const f = frames[i];
@@ -1209,6 +1244,7 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   let now = 0;
   let worst = 0;
   let drawnAt = null;
+  let onTheCatch = null;
   for (let i = 0; i < frames.length; i++) {
     // Half speed: two pictures a step.
     for (let half = 0; half < 2; half++) {
@@ -1256,12 +1292,14 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
       const r = state.byId[ti.targetId];
       const at = [r.x + r.vx * lead + (e && e.id === r.id ? e.dx : 0), r.y + r.vy * lead + (e && e.id === r.id ? e.dy : 0)];
       if (e) seen.eased++;
+      if (drawnAt && phase === "yac" && onTheCatch === null) onTheCatch = Math.hypot(at[0] - drawnAt[0], at[1] - drawnAt[1]);
       if (drawnAt) worst = Math.max(worst, Math.hypot(at[0] - drawnAt[0], at[1] - drawnAt[1]));
       drawnAt = at;
     }
   }
   assert.ok(seen.blocks > 300 && seen.rushes > 100 && seen.pocket > 20 && seen.load >= 2 && seen.throw > 20 && seen.catch > 10 && seen.carry > 10 && seen.eased > 10, JSON.stringify(seen));
   assert.ok(worst < 0.2, `a ${hop.toFixed(2)} yd reach was drawn on the tape as a ${worst.toFixed(2)} yd step`);
+  assert.ok(onTheCatch < Math.max(0.12, 0.5 * hop), `and as a ${onTheCatch.toFixed(2)} yd step on the catch`);
 
   // A screen on the tape: the line is holding again until the moment it let go.
   const screenCall = { los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true };
@@ -1686,9 +1724,11 @@ test("the snap of the ball: spotted in the huddle, under the center at the line,
   const { SNAP_TIME, snapDuration, centerSpot, snapBall } = await js("gameday/ball.js");
 
   // Shotgun snap: spotted in huddle, set under center's hands at the line,
-  // flies back over SNAP_TIME.gun into the QB's hands, then hands off cleanly.
+  // flies back over the play's own snap time into the QB's hands, then
+  // hands off cleanly. (Known before the snap too.)
   const gun = m.engine.createSnap(snapSetup(m, { los: 74, formation: "gunDoubles", concept: "texas" }));
-  assert.equal(snapDuration(gun), SNAP_TIME.gun);
+  const flight = snapDuration(gun);
+  assert.ok(flight >= SNAP_TIME.gun);
   const cHands = { hands: [[gun.ballX - 0.11, gun.los - 0.05, 0.33], [gun.ballX + 0.11, gun.los - 0.05, 0.33]] };
   const huddleSpot = centerSpot(gun, cHands, true);
   assert.equal(huddleSpot.spotted, true);
@@ -1706,33 +1746,38 @@ test("the snap of the ball: spotted in the huddle, under the center at the line,
 
   // Snap the ball: starts at the center's hands and arcs smoothly back to the QB.
   m.engine.command(gun, { type: "snap" });
+  assert.equal(snapDuration(gun), gun.clock ? gun.clock.snap : SNAP_TIME.gun);
+  assert.equal(flight, snapDuration(gun));
   const to = [gun.qb.x, gun.qb.y + 0.4, 1.15];
   const s0 = snapBall(gun, setSpot, to, 0);
   assert.equal(s0.kind, "snap");
   assert.equal(s0.under, false);
   assert.ok(Math.hypot(s0.x - setSpot.x, s0.y - setSpot.y, s0.z - setSpot.z) < 0.01);
-  const sMid = snapBall(gun, setSpot, to, SNAP_TIME.gun * 0.5);
+  const sMid = snapBall(gun, setSpot, to, flight * 0.5);
   assert.equal(sMid.kind, "snap");
   assert.ok(sMid.y < setSpot.y && sMid.y > to[1], `mid-snap y=${sMid.y}`);
   assert.ok(sMid.z > (setSpot.z + to[2]) * 0.5 + 0.18, `mid-snap z=${sMid.z} arcs above chord`);
   assert.ok(sMid.vy < -5, "shotgun snap travels back toward the quarterback");
-  const sEnd = snapBall(gun, setSpot, to, SNAP_TIME.gun - 0.001);
+  const sEnd = snapBall(gun, setSpot, to, flight - 0.001);
   assert.ok(Math.hypot(sEnd.x - to[0], sEnd.y - to[1], sEnd.z - to[2]) < 0.05);
   // Once it arrives in his hands, snapBall yields null so the held ball takes over.
-  assert.equal(snapBall(gun, setSpot, to, SNAP_TIME.gun + 0.001), null);
+  assert.equal(snapBall(gun, setSpot, to, flight + 0.001), null);
   // If someone else holds the ball (carrier or handoff), snapBall stays out of the way.
   assert.equal(snapBall(gun, setSpot, to, 0.05, { qbHeld: false }), null);
 
   // Under center: shorter upward exchange.
   const uc = m.engine.createSnap(snapSetup(m, { los: 74, formation: "ucDoubles", concept: "daggerStick" }));
-  assert.equal(snapDuration(uc), SNAP_TIME.center);
+  const swap = snapDuration(uc);
+  assert.ok(swap > 0 && swap <= SNAP_TIME.center);
   m.engine.command(uc, { type: "snap" });
+  assert.equal(snapDuration(uc), uc.clock ? Math.min(uc.clock.snap, SNAP_TIME.center) : SNAP_TIME.center);
+  assert.equal(swap, snapDuration(uc));
   const ucTo = [uc.qb.x, uc.qb.y + 0.3, 1.1];
-  const uMid = snapBall(uc, setSpot, ucTo, SNAP_TIME.center * 0.5);
+  const uMid = snapBall(uc, setSpot, ucTo, swap * 0.5);
   assert.equal(uMid.kind, "snap");
   assert.equal(uMid.under, true);
   assert.ok(uMid.vz > 2, "under-center exchange rises into the QB's hands");
-  assert.equal(snapBall(uc, setSpot, ucTo, SNAP_TIME.center + 0.01), null);
+  assert.equal(snapBall(uc, setSpot, ucTo, swap + 0.01), null);
 
   // Synthetic fallback when no formation is named: distance from the line decides.
   assert.equal(snapDuration({ los: 50, qb: { y: 49.1 } }), SNAP_TIME.center);

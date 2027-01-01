@@ -325,8 +325,10 @@ const fakeEnd = (d, T) => Math.max(d.fake + (T <= SNAP_TIME.center ? 0.2 : 0), T
 function carryAt(s, t, T, under, mv) {
   const d = s.drop, held = t - T;
   const set = d.setTime || 1.2;
-  const dropping = span(t, T, T + 0.3) * (1 - span(t, set - 0.15, set + 0.2));
   const left = leftAt(s, t);
+  // (Out of a long drop early, the drop's lean gives way to the scramble's.)
+  const out = left !== null && s.physics === 2 && !d.boot ? span(t, left, left + 0.3) : 0;
+  const dropping = span(t, T, T + 0.3) * (1 - span(t, set - 0.15, set + 0.2)) * (1 - out);
   const loose = left !== null ? span(t, left, left + 0.3) : d.boot ? dropping : 0;
   const live = Math.min(1, mv.step * 1.6);
   const side = clamp(mv.side / 6, -1, 1) * Math.max(loose, 0.5 * live * (1 - dropping));

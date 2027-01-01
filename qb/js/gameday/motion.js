@@ -4,6 +4,8 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
+import { jetLaneOn, jetLane } from "./jet-lane.js";
+import { downhill, beforeHandoff } from "./handoff-time.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
@@ -477,6 +479,7 @@ const gave = (state) => state.phase === "dead" && !!state.rpoGave && !state.carr
 // quarterback has it out for him over his last few steps.
 function meshWith(state) {
   const b = riding(state) || gave(state) ? meshBack(state) : null;
+  if (b && beforeHandoff(state, b)) return null;
   return b && hypot2(state.qb.x - b.x, state.qb.y - b.y) < (state.drop.run ? 3.2 : 2.2) ? b : null;
 }
 
@@ -3539,7 +3542,7 @@ function target(p, ctx, r, now, keeps = true) {
     const side = qr < 0 ? -1 : 1;
     o.kind = "mesh";
     o.twist = 0;
-    if (speed < 2) {
+    if (speed < 2 && !(speed > 0.25 && downhill(state, p))) {
       // Set beside him, as in the gun.
       o.pelvisZ = 0.9;
       o.pitch = 0.3;
@@ -3605,7 +3608,9 @@ function target(p, ctx, r, now, keeps = true) {
     // of the picture. For the man the camera sits in it comes up through
     // his chest and finishes out in front of him, so he sees both forearms
     // go after the ball.
-    if (ctx.eyes === p.id) reachFor(o, tf, tr, 1.34 + 0.34 * k - 0.12 * f, 0.42 + 0.4 * k - 0.2 * f, 0.07);
+    // (Nearly straight out: a flip led across him took his far hand out
+    // of reach and down out of the picture.)
+    if (ctx.eyes === p.id) reachFor(o, Math.max(0.2, tf), clamp(tr, -0.15 * Math.max(0.2, tf), 0.15 * Math.max(0.2, tf)), 1.34 + 0.34 * k - 0.12 * f, 0.42 + 0.4 * k - 0.2 * f, 0.07);
     o.headYaw = clamp(Math.atan2(tr, Math.max(0.15, tf)), -1.1, 1.1) * (1 - f);
     o.rate = 40;
     o.limbRate = 50;
@@ -5723,6 +5728,7 @@ function laneBy(state, p) {
   // (A window in the zone is moved during the play.)
   const pts = (route.pts || []).filter((w) => !w.window);
   if (p.jetSnap && home !== p.home && pts.length) {
+    if (jetLaneOn(state)) return jetLane(state, home, route.side);
     // Caught in jet motion: across in front of him from far enough off to
     // get there, else behind him. He is at full speed, so the bend is long.
     const way = route.side;
