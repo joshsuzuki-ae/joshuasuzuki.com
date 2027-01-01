@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPool, isPoolWorker, serve } from "./pin-pool.mjs";
 import { FIRST_PERSON, LOST_KEY_TASKS, lostKeys } from "./lost-keys.mjs";
-import { createGame, snapSetup } from "../../qb/js/sim/game.js";
+import { createGame, snapSetup, replaceSnap } from "../../qb/js/sim/game.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { analyzeSnap } from "../../qb/js/sim/oracle.js";
 import { createSnap, command, step, readyToSnap, autoThrowType } from "../../qb/js/sim/engine.js";
@@ -25,6 +25,8 @@ import { keyHasAnswer } from "../../qb/js/sim/key-answer.js";
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "test-pins.json");
 const DECEMBER = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+// The days after December, for a search December can't fill.
+const LATER = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10));
 const daily = (book, dateKey) => createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
 
 // Set in the main thread before the searches start.
@@ -93,13 +95,15 @@ const TASKS = {
     return null;
   },
   // The first snap of a Daily whose key under first person's options has a
-  // best read that fails keyHasAnswer.
+  // best read that fails keyHasAnswer and whose replacement passes it.
   fails([book, dateKey]) {
     const d = daily(book, dateKey);
     const game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book", snapOptions: FIRST_PERSON, prebuilt: { scenarios: d.scenarios.map((x) => ({ ...x, analysis: null })), weather: d.weather } });
     for (let i = 0; i < game.scenarios.length; i++) {
       const key = analyzeSnap({ ...snapSetup(game, game.scenarios[i]), playerEyes: false }, { variants: 8 });
-      if (!keyHasAnswer(key) && key && key.bestId) return [dateKey, book, i];
+      if (keyHasAnswer(key) || !key || !key.bestId) continue;
+      const rep = replaceSnap(game, i, FIRST_PERSON);
+      if (rep && keyHasAnswer(rep.analysis) && game.scenarios.every((x, k) => k === i || x.concept !== rep.concept)) return [dateKey, book, i];
     }
     return null;
   },
@@ -140,14 +144,14 @@ const FINDERS = {
     return kinds.size < 3 ? null : days;
   },
   // scripts/qb-sim.test.js "after an audible, the man the key under it didn't study…":
-  // a Johnson December snap whose old answer isn't studied after audibling to Four Verts,
+  // a Johnson snap in December (or the 20 days after) whose old answer isn't studied after audibling to Four Verts,
   // and throwing to him at the old answer's moment grades 0 (studied no throw).
   async audibleUnstudied() {
-    return firstOf("audible", DECEMBER);
+    return firstOf("audible", [...DECEMBER, ...LATER]);
   },
   // scripts/qb-calls.test.js "a game with its own options: a Daily snap whose key under them fails…":
   // two snaps (from different playbooks where available) whose key under first person's options
-  // has a best read that fails keyHasAnswer.
+  // has a best read that fails keyHasAnswer. December first, then the 20 days after it.
   async failsUnderOptions() {
     const books = ["mcvay", "johnson", "shanahan", "reid", "mccarthy"];
     const out = [];
@@ -157,6 +161,13 @@ const FINDERS = {
       k += now.length;
       const got = await Promise.all(now.map((book) => firstOf("fails", DECEMBER.map((d) => [book, d]), `fails ${book}`)));
       out.push(...got.filter(Boolean));
+    }
+    if (out.length < 2) {
+      const list = LATER.flatMap((d) => books.map((book) => [book, d]));
+      await pool.inOrder("fails", list, (v) => {
+        if (v) out.push(v);
+        return out.length >= 2;
+      });
     }
     return out;
   },

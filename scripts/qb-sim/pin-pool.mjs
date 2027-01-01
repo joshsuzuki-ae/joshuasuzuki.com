@@ -31,6 +31,7 @@ export function createPool(url, size) {
     all.add(w);
     w.thread.on("message", (m) => {
       const job = w.job;
+      if (!job) return; // cancelled as its result came in
       w.job = null;
       idle.push(w);
       if (m.error !== undefined) job.reject(new Error(m.error));
