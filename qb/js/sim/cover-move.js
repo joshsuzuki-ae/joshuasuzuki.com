@@ -4,14 +4,21 @@
 // with a moving spot instead of charging at it, eases into a still one, and
 // opens his hips when a backpedal or a shuffle can no longer keep up.
 //
+// Technique, from tape: a press man stays square about a second and gives
+// under a yard; an off man pedals for a little over a second and opens near
+// 1.65 s with 4 yd left; a catch man waits and opens late and close; a bail
+// corner opens at the snap and runs side-on with his chest inside.
+//
 // d.cover is what a picture may read:
 //   tech   "press" | "off" | "catch" | "bail" | "zone"
 //   openT  when he first opened his hips, or null
 //   gaits  [{ t, gait }] each change of how he means to move
 
-import { clamp } from "./geom.js";
+import { clamp, lerp } from "./geom.js";
+import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { hypot } from "./math.js";
-import { moveDir, steer, brake, speedOf } from "./players.js";
+import { moveDir, steer, brake, speedOf, delayedState } from "./players.js";
+import { createRng } from "./rng.js";
 
 export const COVER = {
   gain: 2.2, // yd/s of closing for each yard off his spot
@@ -25,43 +32,362 @@ export const COVER = {
   dropFar: 9, // yards from which a drop to a still spot is run harder
   open: 1.1, // asked for this many times his pedal, he opens his hips
   openFor: 0.12, // seconds of asking before he does
-  shut: 0.8, // under this share of his pedal he squares up again
-  hold: 0.45, // least seconds between changes of gait
+  shut: 0.7, // under this share of his pedal he squares up again
+  hold: 0.6, // least seconds his hips stay open
   brake: 0.9,
   turn: 0.75,
   drive: 1,
-  read: 0.3, // seconds before an off man gives ground
-  give: 1.2, // yards behind him he aims while giving it
-  flip: 4, // cushion under which he turns and runs with a vertical
+  flip: 3.9, // cushion under which an off man turns and runs with a vertical
   ballEnd: 3.5, // speed he comes through the catch point with
   ballPace: 0.92,
+  // Working backpedal and shuffle, yd/s.
+  pedal: { CB: 3.6, S: 3.9, LB: 3.4, EDGE: 3.5 },
+  side: { CB: 4.4, S: 4.4, LB: 3.9, EDGE: 3.9 },
+  // Gait log: seconds a new gait must last, and least seconds between changes.
+  settle: 0.12,
+  dwell: 0.4,
+  // Which technique his alignment calls for.
+  pressDepth: 2.7, // yards off the line within which a man defender presses
+  pressCushion: 4.1,
+  catchDepth: 4.8, // and within which he plays catch
+  catchSlot: 0.3, // share of slot safeties and walked-out men who play catch from deeper
+  bailDepth: 3.6, // a deep corner this tight bails
+  bailOff: 0.15, // share of off corners in a deep third who shuffle open early
+  vary: 0.2, // seconds either way on when he means to open
+  off: { go: 0.28, at: 1.5, early: 0.4, late: 0.35, slack: 0.5, least: 1.9 },
+  press: { go: 0.35, at: 0.95, early: 0.25, late: 0.3, flip: 1.7, give: 0.8, push: 2.8 },
+  catch: { go: 0.5, at: 1.5, late: 0.5, flip: 2.3, pedal: 2.8 },
+  bail: { go: 0.1, speed: 5.8, until: 1.7, commit: 2.5, offAt: 0.6, offSpeed: 4.8 },
+  // Seconds a zone defender keeps his hips square in his drop.
+  zone: { go: 0.25, deep: 1.65, safety: 1.8, under: 1.45, back: 1.35, carry: 0.8, flip: 4.2 },
+  // Man coverage once he has read the release.
+  man: {
+    lag: 1.1, // share of his reaction time he trails by
+    over: 1.3, // yards over a vertical he settles at
+    overPress: 0.7,
+    under: -0.6, // and in trail technique
+    hip: 0.9, // yards inside him
+    lead: 0.2, // seconds ahead of a break he drives
+    gain: 2.0,
+    room: 1.3, // yards he stays off a man who has broken
+    sink: 1.0, // yd/s his man slows by before he reads a break
+    keep: 0.55, // seconds of closing speed he allows for in phase
+    run: 0.87, // share of top speed in phase
+    drive: 0.72, // and driving on a break
+  },
 };
+
+const isBack = (d) => d.pos === "CB" || d.pos === "S";
+
+// The receiver lined up across from a zone defender.
+function across(state, d) {
+  let best = null;
+  let k = 5;
+  for (const r of state.receivers) {
+    if (r.y < state.los - 3 || r.status === "blocking") continue;
+    const dx = Math.abs(r.x - d.x);
+    if (dx < k) {
+      k = dx;
+      best = r;
+    }
+  }
+  return best;
+}
 
 // Sets d.cover at the snap.
 export function startCover(state, d) {
   const a = d.ai && d.ai.assign;
   if (!a || a.t === "rush") return;
+  const g = createRng(`${state.setup ? state.setup.seed : 1}:cover:${d.id}`);
+  const pick = g.next();
+  const jit = g.range(-1, 1) * COVER.vary;
+  const jit2 = g.range(-1, 1);
+  const depth = d.y - state.los;
+  const z = a.t === "zone" ? state.zones[a.zone] : null;
+  const deep = !!z && z.kind === "deep";
+  const r = a.t === "man" ? state.byId[a.targetId] : across(state, d);
+  const lined = !state.drop.run && !!r && r.y > state.los - 3 && Math.abs(r.x - d.x) < 3.5 && r.status !== "blocking" && r.status !== "check";
   let tech = "zone";
-  if (a.t === "man") tech = a.press ? "press" : d.y - state.los < 4.5 ? "catch" : "off";
+  let own = false; // whether he plays his own man by technique
+  if (a.t === "man") {
+    tech = "off";
+    if (lined && (isBack(d) || a.press)) {
+      own = true;
+      const c = d.y - r.y;
+      if (a.press || (depth <= COVER.pressDepth && c <= COVER.pressCushion)) tech = "press";
+      else if (depth < COVER.catchDepth) tech = "catch";
+      else if (d.role !== "LCB" && d.role !== "RCB" && depth < 6 && pick < COVER.catchSlot) tech = "catch";
+    }
+  } else if (deep && d.pos === "CB" && r && !state.drop.run) {
+    if (depth < COVER.bailDepth) tech = "bail";
+    else if (!z.quarter && pick < COVER.bailOff) tech = "bail";
+  }
   d.cover = { tech, openT: null, gaits: [] };
-  d.legs = { x: d.x, y: d.y, vx: 0, vy: 0, t: -1, open: false, ask: 0, since: -1, gait: "still" };
+  const Z = COVER.zone;
+  let go = Z.go + jit2 * 0.08;
+  let at = Z.under + jit;
+  let flip = Z.flip + jit2 * 0.3;
+  if (own) {
+    const T = COVER[tech];
+    go = T.go + jit2 * 0.07;
+    at = T.at + jit;
+    if (T.flip) flip = T.flip + jit2 * 0.25;
+    else flip = COVER.flip + jit2 * 0.3;
+  } else if (tech === "bail") {
+    go = COVER.bail.go;
+    at = depth < COVER.bailDepth ? 0 : COVER.bail.offAt + jit;
+  } else if (deep) {
+    // A man with a long way to his landmark gets going sooner.
+    const far = z.ld - depth;
+    at = (d.pos === "S" ? Z.safety : Z.deep) + jit;
+    if (d.pos !== "CB" && far > 6) at = Z.carry + jit;
+    else if (far > 9) at -= 0.3;
+  } else {
+    if (d.pos === "LB") at = Z.back + jit;
+    if (d.pos === "EDGE" || d.pos === "DL") at = Z.carry + jit;
+    if (z && hypot(z.lx - d.x, state.los + z.ld - d.y) > 9) at = Math.min(at, Z.carry + jit);
+  }
+  // After a fake his drop starts late.
+  if (d.ai.paBite && state.drop.fake) at = Math.max(at, state.drop.fake + 0.8);
+  if (d.ai.runFit) at = Math.max(at, d.ai.runFit.until + 0.6);
+  if (state.drop.run) at = go = 0;
+  d.legs = {
+    x: d.x, y: d.y, vx: 0, vy: 0, t: -1, open: false, ask: 0, hips: -1,
+    gait: "still", since: -1, next: "still", nextT: 0, side: false,
+    x0: d.x, y0: d.y, c0: r ? d.y - r.y : 0, lev: r ? clamp(d.x - r.x, -1.2, 1.2) : 0,
+    on: r ? r.id : null, own, sq: own, deep, go, at, flip,
+    bail: tech === "bail", inside: d.x < state.ballX ? 1 : -1,
+    peak: 0, sink: false,
+  };
 }
 
-function note(d, t, gait) {
+// Logs a change of gait once it has lasted, and no sooner than `dwell`
+// after the last. `now` logs at once.
+function note(d, t, gait, now = false) {
   const L = d.legs;
-  if (L.gait === gait || t - L.since < 0.2) return;
+  if (gait === L.gait) {
+    L.next = gait;
+    return;
+  }
+  if (gait !== L.next) {
+    L.next = gait;
+    L.nextT = t;
+  }
+  if (!now && (t - L.nextT < COVER.settle || t - L.since < COVER.dwell)) return;
   L.gait = gait;
   L.since = t;
   if (d.cover.gaits.length < 40) d.cover.gaits.push({ t, gait });
 }
 
+function openHips(d, t) {
+  const L = d.legs;
+  if (!L.open) L.hips = t;
+  L.open = true;
+  L.ask = 0;
+  if (d.cover.openT === null) d.cover.openT = t;
+}
+
 const OPTS = { speed: 0, cruise: 0, drive: 1, brake: 1, turn: 1, free: true, planned: false };
+
+function go(d, wx, wy, w, cruise, dt) {
+  // Inside the sidelines.
+  if ((d.x < 1 && wx < 0) || (d.x > FIELD_W - 1 && wx > 0)) {
+    wx = d.x < 1 ? 0.5 : -0.5;
+    w = Math.min(w, Math.abs(wy) + 0.5);
+  }
+  OPTS.speed = w;
+  OPTS.cruise = Math.max(w, cruise);
+  OPTS.drive = COVER.drive;
+  OPTS.brake = COVER.brake;
+  OPTS.turn = COVER.turn;
+  moveDir(d, wx, wy, 1, dt, OPTS);
+  const nx = d.x + d.vx * dt;
+  if (nx < 0.4 && d.vx < 0) d.vx = Math.max(d.vx, Math.min(0, (0.4 - d.x) / dt));
+  else if (nx > FIELD_W - 0.4 && d.vx > 0) d.vx = Math.min(d.vx, Math.max(0, (FIELD_W - 0.4 - d.x) / dt));
+}
+
+const pedalOf = (d) => COVER.pedal[d.pos] || 3.4;
+const sideOf = (d) => COVER.side[d.pos] || 4;
+
+// Chest toward the line, turned part of the way to what he watches.
+function square(d, x, share) {
+  const dx = clamp((x - d.x) * share, -5, 5);
+  d.faceTarget = { x: d.x + dx, y: d.y - 8 };
+}
+
+// A man defender's technique before he opens. True when it moved him.
+export function squareStep(state, d, r, dt) {
+  const L = d.legs;
+  const tech = d.cover.tech;
+  const t = state.t;
+  if (!L.sq) return false;
+  const T = COVER[tech];
+  const seen = delayedState(r, t, d.ai.react);
+  const c = d.y - r.y;
+  const sp = hypot(seen.vx, seen.vy);
+  if (sp > L.peak) L.peak = sp;
+  const wide = Math.abs(seen.vx) > 2.2 && Math.abs(seen.vx) > seen.vy * 1.1;
+  const sunk = L.peak > 3 && sp < L.peak - COVER.man.sink * 0.7;
+  const climbing = r.vy > 2.2 && Math.abs(r.vx) < r.vy * 1.1 && hypot(r.vx, r.vy) > L.peak - 0.3;
+  if (state.scramble || sunk || r.status === "settled" || t > L.at + T.late + 0.6 || (wide && (tech !== "press" || t > L.at - 0.2))) {
+    L.sq = false;
+    L.t = -1;
+    return false;
+  }
+  let open = false;
+  if (climbing) {
+    if (tech === "press") open = (t >= L.at && c < L.flip + 0.8) || (t >= L.at - T.early && c < L.flip - 0.4) || c < 0.7 || t >= L.at + T.late;
+    else if (tech === "catch") open = c < L.flip || (t >= L.at + T.late && c < L.flip + 1.5);
+    else open = (t >= L.at - T.early && c < L.flip) || (t >= L.at && c < L.flip + T.slack) || c < L.flip - 1 || (t >= L.at + T.late && c < L.flip + 3);
+  }
+  if (open) {
+    L.sq = false;
+    L.t = -1;
+    openHips(d, t);
+    return false;
+  }
+  // Where he wants to be across, and how fast he gives ground.
+  const lev = tech === "press" ? L.lev * 0.8 : L.inside * 0.8;
+  let wx = seen.vx * 0.8 + (seen.x + lev - d.x) * 2;
+  let wy = 0;
+  const top = pedalOf(d);
+  if (t >= L.go) {
+    if (tech === "press") {
+      // A short kick back, quicker as the receiver closes.
+      const left = Math.max(0.25, L.at - t);
+      const give = T.give + clamp((2.6 - L.c0) * 0.8, -0.3, 0.6);
+      wy = clamp((L.y0 + give - d.y) / left, 0, T.push);
+      if (c < 2.2) wy = Math.max(wy, Math.min(T.push, r.vy * 0.6));
+    } else if (tech === "catch") {
+      wy = clamp(r.vy * 0.6, 0, T.pedal);
+    } else {
+      // Spend the spare cushion so that about `flip` is left when he opens.
+      const left = Math.max(0.35, L.at - t);
+      const coming = Math.max(r.vy, 0) + 0.4;
+      wy = clamp(coming - (c - L.flip) / left, sp > 0.5 || t > L.go + 0.2 ? T.least : 0, top);
+      wx *= 0.6;
+    }
+  } else wx = tech === "press" ? wx * 0.5 : 0;
+  wx = clamp(wx, -sideOf(d), sideOf(d));
+  if (tech === "press") d.faceTarget = { x: lerp(d.x, r.x, 0.5), y: Math.min(r.y, d.y - 3) };
+  else square(d, lerp(r.x, state.qb.x, 0.3), 1);
+  const w = hypot(wx, wy);
+  L.t = -1;
+  if (w < 0.3) {
+    note(d, t, "still");
+    brake(d, dt, COVER.brake);
+    return true;
+  }
+  note(d, t, wy > Math.abs(wx) * 0.6 ? "pedal" : "shuffle");
+  go(d, wx, wy, w, d.attrs.speed * 0.8, dt);
+  return true;
+}
+
+// A man defender after the release: in phase on a vertical, braking as soon
+// as his man sinks, driving on the break he saw a reaction ago.
+export function manStep(state, d, r, dt, trail) {
+  const L = d.legs;
+  const M = COVER.man;
+  const a = d.attrs;
+  const t = state.t;
+  const seen = delayedState(r, t, d.ai.react * M.lag);
+  const sp = hypot(seen.vx, seen.vy);
+  // Sinking: losing speed on the stem. A bend that keeps its speed is no sink.
+  if (!L.sink) {
+    if (sp > L.peak) L.peak = sp;
+    else if (L.peak > 3 && sp < L.peak - M.sink) {
+      L.sink = true;
+      L.peak = sp;
+    }
+  } else if (sp < L.peak) L.peak = sp;
+  else if (sp > L.peak + 0.8 || (sp > 5.5 && seen.vy > 5)) {
+    L.sink = false;
+    L.peak = sp;
+  }
+  const inside = r.x < state.ballX ? 1 : -1;
+  const still = r.status === "settled" || sp < 1;
+  const up = !L.sink && seen.vy > 2.5 && Math.abs(seen.vx) < seen.vy * 1.1;
+  let tx;
+  let ty;
+  let fx = still ? 0 : seen.vx;
+  let fy = still ? 0 : seen.vy;
+  let top;
+  if (up) {
+    const over = trail ? M.under : d.cover.tech === "press" ? M.overPress : M.over;
+    tx = seen.x + inside * M.hip;
+    ty = seen.y + over;
+    top = a.speed * M.run;
+    if (!L.open && d.y - r.y < L.flip + 0.5 && seen.vy > 3.5) openHips(d, t);
+  } else {
+    const lead = still ? 0 : M.lead;
+    tx = seen.x + seen.vx * lead + inside * M.hip * 0.8;
+    ty = Math.max(state.los + 1, seen.y + seen.vy * lead + (trail ? -M.room * 0.7 : M.room));
+    if (L.sink && seen.vy > 0) fy = seen.vy * clamp(Math.abs(seen.vx) / 4, 0, 1);
+    top = a.speed * (sp > 4.5 ? M.run : M.drive);
+    if (L.open && t - L.hips > COVER.hold && d.vy < 1.5 && seen.vy < 2 && Math.abs(seen.vx) < 3 && speedOf(d) < 3.5) L.open = false;
+    if (!L.open && sp > 4 && ((ty > d.y - 1.5 && (Math.abs(seen.vx) > 3.2 || seen.vy > 4.5)) || (Math.abs(seen.vx) > 4.5 && Math.abs(tx - d.x) > 1.5))) openHips(d, t);
+  }
+  tx = clamp(tx, 0.8, FIELD_W - 0.8);
+  const ex = tx - d.x;
+  const ey = ty - d.y;
+  const e = hypot(ex, ey);
+  let wx;
+  let wy;
+  if (up) {
+    // Allow for the ground he loses while he gets up to speed.
+    const lose = Math.max(0, seen.vy - d.vy) * M.keep;
+    wy = Math.max(0, seen.vy + (ey + lose) * 1.6);
+    wx = fx + clamp(ex * M.gain, -3, 3);
+  } else {
+    const c = Math.min(e * M.gain, Math.sqrt(2 * a.decel * 0.8 * e) + 0.5);
+    wx = fx + (e > 1e-6 ? (ex / e) * c : 0);
+    wy = fy + (e > 1e-6 ? (ey / e) * c : 0);
+  }
+  let w = hypot(wx, wy);
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+    w = top;
+  }
+  L.t = -1;
+  if (L.open) d.faceTarget = null;
+  else square(d, r.x, 0.8);
+  if (w < 0.3) {
+    note(d, t, "still");
+    brake(d, dt, COVER.brake);
+    return;
+  }
+  let gait = "run";
+  if (!L.open) {
+    const k = -wy / w;
+    if (k <= 0.5) {
+      L.side = L.side ? k > -0.45 : k > -0.25;
+      gait = L.side ? "shuffle" : "pedal";
+      w = Math.min(w, L.side ? sideOf(d) : pedalOf(d));
+    } else if (d.vy > 0.8) gait = "pedal";
+  }
+  note(d, t, gait);
+  go(d, wx, wy, w, a.speed * 0.9, dt);
+}
+
+// The climbing receiver a deep defender is most worried about.
+function threat(state, d) {
+  const L = d.legs;
+  let best = L.on ? state.byId[L.on] : null;
+  if (d.ai.deepId && state.byId[d.ai.deepId]) best = state.byId[d.ai.deepId];
+  if (best && best.vy > 3 && Math.abs(best.vx) < best.vy && Math.abs(best.x - d.x) < 10) return best;
+  best = null;
+  for (const r of state.receivers) {
+    if (r.vy < 3.5 || Math.abs(r.vx) > r.vy || Math.abs(r.x - d.x) > 8) continue;
+    if (!best || r.y > best.y) best = r;
+  }
+  return best;
+}
 
 // One step toward the spot (tx, ty). `opts` as coverage.js gives steer.
 export function coverSteer(state, d, tx, ty, dt, opts) {
   if (d.down > 0) return steer(d, tx, ty, dt, opts);
   const a = d.attrs;
-  const u = a.usage;
   const L = d.legs;
   const t = state.t;
   // The spot's own motion.
@@ -96,14 +422,75 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   if (e < 0.15 && sv < 0.5) c = 0;
   let wx = L.vx * COVER.follow + (e > 1e-6 ? (ex / e) * c : 0);
   let wy = L.vy * COVER.follow + (e > 1e-6 ? (ey / e) * c : 0);
+
+  const held = state.ball.state === "held" && !state.scramble;
+  const busy = (d.ai.runFit && t < d.ai.runFit.until) || (d.ai.held && t < d.ai.held.until) || !!d.ai.jumped || !!d.ai.jump;
+
+  // Bail: open at once, chest inside, crossover down the field.
+  if (L.bail && !busy) {
+    const B = COVER.bail;
+    const r = L.on ? state.byId[L.on] : null;
+    const cush = r ? d.y - r.y : 9;
+    const fromOff = L.at > 0;
+    if (t >= L.at) {
+      if (!L.open) openHips(d, t);
+      const end = L.at + (fromOff ? 1.1 : B.until);
+      const level = r && t > 0.9 && cush < B.commit && r.vy > 3;
+      if (t > end || level || !held) {
+        L.bail = false;
+        L.hips = t;
+        if (!level && (!r || r.vy < 3)) L.open = false;
+      } else {
+        const vy = t < L.go ? 0.8 : fromOff ? B.offSpeed : B.speed;
+        const vx = clamp(wx, -1.8, 1.8);
+        d.faceTarget = { x: d.x + L.inside * 8, y: d.y + 1.5 };
+        note(d, t, "shuffle");
+        go(d, vx, vy, hypot(vx, vy), a.speed * 0.9, dt);
+        return;
+      }
+    }
+  }
+
+  // An ordinary drop: hips stay square for its first stretch.
+  let keep = false;
+  let turn = false;
+  if (!L.own && !L.open && d.cover.openT === null && held && !busy) {
+    const r = L.deep ? threat(state, d) : null;
+    const cush = r ? d.y - r.y : 99;
+    if (t < L.at && cush > (L.deep ? 3 : 0)) {
+      keep = true;
+      // A carry that has fallen well behind can't wait.
+      if (!L.deep && t > COVER.zone.carry && e > 7 && sv > 3) keep = false;
+    } else if (L.deep && r && (cush < L.flip + 3.5 || ey > 2) && t < L.at + 1.5) turn = true;
+    if (keep) {
+      if (t < L.go) {
+        wx = 0;
+        wy = 0;
+      } else if (L.deep && d.pos === "CB") {
+        // A purposeful pedal from the first step.
+        const v = pedalOf(d);
+        if (ey > 1 || (r && cush < 9)) {
+          wy = v;
+          wx = clamp(wx, -1.8, 1.8);
+        }
+      }
+    }
+    if (turn) {
+      openHips(d, t);
+      if (r) wy = Math.max(wy, Math.min(a.speed * COVER.chase, r.vy + 0.5));
+    }
+  }
+
   let w = hypot(wx, wy);
-  if (w > top) {
+  if (w > top && !keep) {
     wx *= top / w;
     wy *= top / w;
     w = top;
   }
   if (w < 0.25) {
-    if (L.open && speedOf(d) < 1.5) L.open = false;
+    if (L.open && speedOf(d) < 1.5 && t - L.hips > COVER.hold) L.open = false;
+    if (L.open) d.faceTarget = null;
+    else if (keep) square(d, state.qb.x, 0.35);
     note(d, t, "still");
     brake(d, dt, COVER.brake);
     return;
@@ -112,40 +499,45 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   const uy = wy / w;
   // Hips: square to what he watches while his feet can keep up.
   let gait = "run";
+  if (keep) {
+    const look = d.faceTarget ? d.faceTarget.x : state.qb.x;
+    square(d, look, 0.35);
+  }
   if (d.faceTarget) {
     const fx = d.faceTarget.x - d.x;
     const fy = d.faceTarget.y - d.y;
     const fl = hypot(fx, fy) || 1;
     const k = (fx * ux + fy * uy) / fl;
-    const cap = k > 0.5 ? Infinity : a.speed * (k > -0.32 ? u.side : u.pedal);
+    // (A margin, so a diagonal doesn't flicker between the two.)
+    const side = L.side ? k > -0.45 : k > -0.25;
+    const cap = k > 0.5 ? Infinity : side ? sideOf(d) : pedalOf(d);
     if (L.open) {
-      if (t - L.since > COVER.hold && (cap === Infinity || w < cap * COVER.shut)) {
+      const sp = speedOf(d);
+      const settled = cap === Infinity ? sp < 3 || uy < -0.5 : w < cap * COVER.shut && sp < cap;
+      if (t - L.hips > COVER.hold && settled) {
         L.open = false;
         L.ask = 0;
       }
-    } else if (w > cap * COVER.open) {
+    } else if (!keep && w > cap * COVER.open) {
       L.ask += dt;
-      if (L.ask > COVER.openFor && t - L.since > COVER.hold * 0.5) {
-        L.open = true;
-        if (d.cover.openT === null) d.cover.openT = t;
-      }
+      if (L.ask > COVER.openFor && t - L.hips > COVER.hold * 0.5) openHips(d, t);
     } else L.ask = Math.max(0, L.ask - dt);
     if (L.open) d.faceTarget = null;
     else if (cap !== Infinity) {
-      gait = k > -0.32 ? "shuffle" : "pedal";
-      w = Math.min(w, cap * COVER.open);
+      L.side = side;
+      gait = side ? "shuffle" : "pedal";
+      w = Math.min(w, cap);
     }
-  } else if (!L.open && w > 4) {
-    L.open = true;
-    if (d.cover.openT === null) d.cover.openT = t;
+  } else if (!L.open && w > 3) {
+    // Asked to run: it is a hip turn only when he turns away from the backfield.
+    if (uy > -0.2) openHips(d, t);
+    else {
+      L.open = true;
+      L.hips = t;
+    }
   }
   note(d, t, gait);
-  OPTS.speed = w;
-  OPTS.cruise = Math.max(w, Math.min(top, a.speed * 0.9));
-  OPTS.drive = COVER.drive;
-  OPTS.brake = COVER.brake;
-  OPTS.turn = COVER.turn;
-  moveDir(d, ux, uy, 1, dt, OPTS);
+  go(d, ux, uy, w, Math.min(top, a.speed * 0.9), dt);
 }
 
 const BALL = { speed: 0, vEnd: 0, drive: 1, brake: 1, turn: 0.8, free: true };
@@ -153,7 +545,11 @@ const BALL = { speed: 0, vEnd: 0, drive: 1, brake: 1, turn: 0.8, free: true };
 export function ballSteer(state, d, tx, ty, dt, opts) {
   const a = d.attrs;
   const b = state.ball;
-  d.legs.t = -1;
+  const L = d.legs;
+  L.t = -1;
+  L.sq = false;
+  L.bail = false;
+  note(d, state.t, "run", true);
   BALL.speed = a.speed * Math.min(COVER.ballPace, (opts && opts.speedFrac) ?? 1);
   if (opts && opts.arrive === false) {
     BALL.vEnd = BALL.speed = Math.min(BALL.speed, a.speed * COVER.pace);
