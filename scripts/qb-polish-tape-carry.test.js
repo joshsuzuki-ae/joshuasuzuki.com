@@ -53,11 +53,16 @@ function snap(lead = 0.8) {
 }
 // Keeps the defense off him for a while, then lets one man in.
 const OPEN_FOR = 2.6;
-function clear(s, who) {
+// `near` holds the first defender at that angle off his heading until `until`.
+function clear(s, who, near, until) {
   if (s.phase !== "yac" || s.tackle) return;
   const c = s.byId[who], since = s.t - s.yacStart;
   if (since < OPEN_FOR) s.defense.forEach((d, i) => { d.x = c.x + (i % 5) - 2; d.y = c.y - 9 - i * 0.3; d.vx = d.vy = 0; d.tackleCd = s.t + 0.1; });
   else if (since < OPEN_FOR + 0.05) { const d = s.defense[0]; d.x = c.x; d.y = c.y + 1.2; }
+  if (near && s.t < until) {
+    const d = s.defense[0], h = Math.atan2(c.vy, c.vx) + near;
+    d.x = c.x + 1.6 * Math.cos(h); d.y = c.y + 1.6 * Math.sin(h); d.vx = c.vx; d.vy = c.vy;
+  }
 }
 
 const D = 180 / Math.PI, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -66,7 +71,7 @@ const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
 const facing = (m) => { const g = m.fk.gp; return m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]); };
 
 // Plays the carry. `stage(s, who, t0)` may add records once he is running.
-function carry({ stage, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
+function carry({ stage, near = 0, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
   const { play, s, who } = snap(0.3), core = make(), dt = 1 / fps;
   let now = 1, acc = 0, dead = 0, t0 = null;
   const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
@@ -75,7 +80,7 @@ function carry({ stage, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
     while (acc > DT - 1e-9) {
       acc -= DT;
       if (s.phase === "dead") dead += DT;
-      else { play.tick(); clear(s, who); }
+      else { play.tick(); clear(s, who, near, t0 === null ? 0 : t0 + 0.8); }
     }
     frame(i === 0);
     assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
@@ -88,6 +93,8 @@ function carry({ stage, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
   return core.men.get(who);
 }
 const move = (kind, side = 1, len = 0.64) => (s, id, t0) => { s.moves = [{ id, kind, side, t0, t1: t0 + len }]; };
+// The same, made for a tackle the first defender missed.
+const beaten = (kind, side = 1) => (s, id, t0) => { move(kind, side)(s, id, t0); s.misses = [{ id: s.defense[0].id, carrier: id, t0: t0 + 0.15, t1: t0 + 1, kind }]; };
 
 test("a sharp bend in a path is a cut and a straight line is not", () => {
   const n = 180, v = new Float32Array(n).fill(7), h = new Float32Array(n);
@@ -134,8 +141,18 @@ test("recorded moves play out: juke, spin and stiff arm", () => {
   } });
   assert.ok(turned < -5, `turned ${turned}`);
   let stiff = 0;
-  carry({ stage: move("stiff", 1, 0.5), fps: 30, post: 0.1, each({ m }) { stiff = Math.max(stiff, m.runner.stiff); } });
+  carry({ stage: beaten("stiff", -1), near: 1.1, fps: 30, post: 0.1, each({ m }) { stiff = Math.max(stiff, m.runner.stiff); } });
   assert.ok(stiff > 0.9);
+});
+
+test("no move answers a defender out of view", () => {
+  const hide = new Set([snap(0.3).s.defense[0].id]);
+  for (const kind of ["juke", "stiff"]) carry({ stage: beaten(kind, -1), near: 1.1, hide, fps: 20, post: 0.05, each({ m, s, t }) {
+    if (t > 0.9) return;
+    assert.notEqual(m.runner.run.foe, s.defense[0].id);
+    assert.ok(!m.runner.told && m.runner.stiff === 0);
+    assert.ok(!(m.runner.act && m.runner.run.src === s.moves[0]), kind);
+  } });
 });
 
 test("a cut lands inside a move, and a tackle ends it", () => {

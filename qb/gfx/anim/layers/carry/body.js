@@ -107,7 +107,8 @@ export function shapeBody(M, A, m, S, dt, snap) {
   if (spin) { const cc = Math.cos(spin), ss = Math.sin(spin), a = gx * cc - gy * ss; gy = gx * ss + gy * cc; gx = a; }
   let ex = (gx - hx) * w, ey = (gy - hy) * w;
   const el = Math.hypot(ex, ey);
-  if (el > 0.7) { ex *= 0.7 / el; ey *= 0.7 / el; }
+  const cap = lerp(0.7, 0.95, fw);
+  if (el > cap) { ex *= cap / el; ey *= cap / el; }
   const lx = (-ex * s + ey * c) * GAIN, lz = (ex * c + ey * s) * GAIN;
 
   // Chest.

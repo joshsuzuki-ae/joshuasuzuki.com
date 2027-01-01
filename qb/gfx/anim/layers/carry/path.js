@@ -120,7 +120,7 @@ export function tapedPath(tape, s, id) {
         cuts = cuts.filter((o) => end - o.t > 0.35);
       }
     }
-    path = { x, y, h, v, n, cuts, end };
+    path = { x, y, h, v, n, cuts, end, rec };
   }
   taped.set(rec, { id, n, first: F[0], path });
   return path;
@@ -131,6 +131,18 @@ export function pathAt(P, t, o) {
   const u = clamp(t / STEP - 1, 0, P.n - 1), i = Math.min(P.n - 2, Math.floor(u)), f = u - i;
   o.x = P.x[i] + (P.x[i + 1] - P.x[i]) * f; o.y = P.y[i] + (P.y[i + 1] - P.y[i]) * f;
   o.h = P.h[i] + wrap(P.h[i + 1] - P.h[i]) * f; o.v = P.v[i] + (P.v[i + 1] - P.v[i]) * f;
+  return o;
+}
+
+// Where man `id` stands on the same tape at `t`, into o. Ask only for a
+// man who is in view.
+export function otherAt(P, id, t, o) {
+  const st = P.rec.state, F = P.rec.frames;
+  let i = st.defense.findIndex((p) => p.id === id);
+  if (i >= 0) i += st.offense.length; else i = st.offense.findIndex((p) => p.id === id);
+  if (i < 0) return null;
+  const f = F[clamp(Math.round(t / STEP) - 1, 0, P.n - 1)];
+  o.x = f[i * SLOTS]; o.y = f[i * SLOTS + 1];
   return o;
 }
 
