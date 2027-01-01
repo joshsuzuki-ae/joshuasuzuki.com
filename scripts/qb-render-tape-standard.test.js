@@ -314,3 +314,50 @@ test("a man the lens comes up to starts giving way before he reaches it and is n
   assert.ok(first(plain) > 0 && first(eased) < first(plain), `${first(eased)} ${first(plain)}`);
   eased.forEach((v, i) => assert.ok(v >= plain[i] - 0.01 && v < plain[i] + 0.8, `${i}: ${v} against ${plain[i]}`));
 });
+
+// Moves one man by hand for `n` frames: go(i) gives [speed, way, facing].
+function steered(s, p, n, go, each, scale = 1) {
+  const draw = picture(s, [p], scale);
+  for (let i = 0; i < n; i++) {
+    const [sp, way, face] = go(i);
+    Object.assign(p, { vx: sp * Math.cos(way), vy: sp * Math.sin(way), facing: face });
+    p.x += p.vx * DT; p.y += p.vy * DT;
+    s.t += DT;
+    each(draw()[0], i);
+  }
+}
+
+test("a receiver stepping backward keeps his hips over his feet and stops without a jump", () => {
+  for (const scale of [1, 1.75]) for (const more of [0, 10, 20, 30]) {
+    const s = snapped(), p = s.byId.o_X, name = `${scale}x, ${more} frames on`;
+    until(s, (s) => s.t >= 0.6, "under way");
+    const run = 60 + more;
+    let was = null, back = 0;
+    steered(s, p, run + 40, (i) => [i < run ? 3 : Math.max(0, 3 - (i - run) * 0.25), -Math.PI / 2 + 0.6, Math.PI / 2], ({ J, cap }, i) => {
+      const at = [(J.pelvis[0] - p.x) / scale, (J.pelvis[1] - p.y) / scale, J.pelvis[2] / scale];
+      if (cap.made(p.id) === "free:back") back++;
+      if (i > 20) {
+        assert.ok(Math.hypot(at[0], at[1]) < 0.12, `${name}: hips ${Math.hypot(at[0], at[1]).toFixed(2)} off his spot`);
+        assert.ok(dist(at, was) < 0.12, `${name}: hips move ${dist(at, was).toFixed(2)} in a frame`);
+      }
+      was = at;
+    }, scale);
+    assert.ok(back > 30, `${name}: ${back} frames stepping back`);
+  }
+});
+
+test("a defender slowing to a backpedal turns over the shoulder he is looking over", () => {
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (const side of [1, -1]) {
+    const s = snapped(), d = s.byId.d_WILL, up = Math.PI / 2;
+    until(s, (s) => s.t >= 0.6, "under way");
+    let worst = 0, last = null;
+    // What he watches drifts across straight behind him, then he slows.
+    steered(s, d, 150, (i) => [i < 90 ? 5 : Math.max(2.6, 5 - (i - 90) * 0.1), up, up + side * (2.9 + 0.3 * Math.min(1, i / 80))], ({ pose, J }, i) => {
+      last = pose.face;
+      if (i > 60) worst = Math.max(worst, off(Math.atan2(J.headFwd[1], J.headFwd[0]), d.facing));
+    });
+    assert.ok(off(last, up + Math.PI) < 0.2, "he ends in a backpedal");
+    assert.ok(worst < 1.75, `${side}: his face is ${worst.toFixed(2)} rad off what he watches`);
+  }
+});

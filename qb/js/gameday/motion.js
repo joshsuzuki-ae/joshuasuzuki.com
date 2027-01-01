@@ -6,6 +6,7 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
+import { turnOver } from "./turn-over.js";
 import { turnBrake } from "./get-off.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
 import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
@@ -6295,6 +6296,7 @@ export function createMotion() {
         // turn his back on it, he goes the long way.
         const behind = angleDiff(looks, r.face + Math.PI);
         if (behind * swing > 0 && Math.abs(behind) < Math.abs(swing)) swing -= Math.sign(swing) * Math.PI * 2;
+        else if (p.side === "D") swing = turnOver(st, r.way, swing, angleDiff(looks, r.face), r.look);
       } else if (st.phase === "presnap" && !on && Math.abs(swing) > 2.1 && st.motion && (st.motion.id === p.id || st.motion.followerId === p.id)) {
         const los = p.side === "O" ? Math.PI / 2 : -Math.PI / 2;
         const behind = angleDiff(los, r.face + Math.PI);
