@@ -550,8 +550,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
 // moves the path sideways. `from` is the layout the ball left.
 const P0 = [{}, {}];
 export const pushLength = (kind, fold = 0) => { const a = PUSHES[kind].after; return fold > 0 ? fold + 0.25 : a[a.length - 1][0]; };
-export function pushing(K, kind, from, since, shift, o, fold = 0, after = null) {
-  if (fold > 0) return folding(K, from, since, shift, o, fold, after);
+export function pushing(K, kind, from, since, shift, o, fold = 0, after = null, rush = 0) {
+  if (fold > 0) return folding(K, from, since, shift, o, fold, after, rush);
   const T = PUSHES[kind], end = pushLength(kind), s = Math.max(0, since);
   const k = smooth(0, 0.12, s), back = smooth(end * 0.55, end + 0.3, s);
   copyLayout(o, from);
@@ -593,11 +593,12 @@ function belly(K, H, i, shift = 0) {
 // come back in to the belly, under the picture, and stay there a while
 // before they drop.
 const F0 = newLayout().hands[0];
-function folding(K, from, since, shift, o, fold, after) {
-  const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since), w0 = after ? 0.12 : 0;
+// `rush`: 0..1 how fast the back goes by, which takes them away sooner.
+function folding(K, from, since, shift, o, fold, after, rush = 0) {
+  const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since), w0 = after ? 0.12 * (1 - rush) : 0;
   const k = smooth(0.05 + w0, 0.36 + w0 * 0.5, s), open = smooth(w0 * 0.8, 0.12 + w0 * 0.6, s), back = smooth(fold - 0.1, end + 0.3, s);
   // Down out of sight first, then in, so neither hand sweeps across the ball.
-  const drop = smooth(0.03 + w0 * 0.6, 0.26, s), inn = smooth(0.12 + w0 * 0.6, 0.4 + w0 * 0.3, s);
+  const drop = smooth(0.03 + w0 * 0.6, 0.26 - 0.06 * rush, s), inn = smooth(0.12 + w0 * 0.6, 0.4 + w0 * 0.3, s);
   const on = after ? 0 : Math.sin(Math.PI * clamp(s / 0.24, 0, 1));
   copyLayout(o, from);
   for (let i = 0; i < 2; i++) {

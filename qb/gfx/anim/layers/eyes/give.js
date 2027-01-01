@@ -8,10 +8,11 @@ import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { B, P, toWorld } from "../../skeleton.js";
 
 const QUICK = 0.11, SLOW = 0.24; // seconds the ball takes to reach him
+const LEAST = 0.1; // and the least when he goes by fast
 
 export const createGive = () => ({
   w: 0, x: 0, y: 0, front: 0, // the aim before the exchange, in half picture heights
-  id: null, going: false, shown: false, k: 1, t: 0, u: 0, over: 0.15, side: 0, beside: 0, on: 0.5, meet: 1, ball: false,
+  id: null, going: false, shown: false, k: 1, t: 0, u: 0, over: 0.15, side: 0, beside: 0, on: 0.5, meet: 1, rush: 0, ball: false,
   from: [0, 0, 0], start: [0, 0, 0], aim: [0, 0, 0], at: [0, 0, 0],
   E: { at: [0, 0, 0], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1], half: 0.65, aspect: 16 / 9 },
 });
@@ -62,14 +63,21 @@ function pocket(G, it, man, ahead, o) {
 
 // The aim before the exchange. `left`: seconds to it. `side`: the side
 // it is planned on. `cross`: 0..1 how much the back crosses in front.
-export function aimGive(G, V, it, left, side, cross, k, reach) {
+// `plan`: where a called run puts the exchange ({ x, y }), or null.
+export function aimGive(G, V, it, left, side, cross, k, reach, plan = null) {
   G.w = 0; G.front = 0;
   if (!it || !Number.isFinite(it.x + it.y)) return G;
   G.k = k;
   const E = eyeOf(G.E, V), wait = clamp(left, 0, 0.45);
   // Coming past, the ball goes out to where he will be. Crossing in
   // front, it meets him where he is and rides along with him.
-  const q = cam(E, pocket(G, it, null, wait, [0, 0, 0]));
+  const p = pocket(G, it, null, wait, [0, 0, 0]);
+  if (plan) {
+    // The plan knows the bend in his path; near the exchange he does.
+    const w = smooth(0.03, 0.2, left) * (1 - smooth(1.5, 3, Math.hypot(plan.x - p[0], plan.y - p[1]) / k));
+    p[0] = lerp(p[0], plan.x, w); p[1] = lerp(p[1], plan.y, w);
+  }
+  const q = cam(E, p);
   const near = 1 - smooth(1.8, 2.8, Math.hypot(q[0], q[2]) / k);
   if (near <= 0) return G;
   // How far in front of the eye he takes it.
@@ -84,13 +92,14 @@ export function aimGive(G, V, it, left, side, cross, k, reach) {
   const agree = lerp(1, smooth(-0.15, 0.15, (q[0] / k) * way), sure);
   let x = clamp(s[0], -reach, reach);
   if (sure > 0) x = lerp(x, way * Math.max(x * way, reach * 0.85), sure);
-  G.x = x; G.y = clamp(s[1], -0.76, -0.62); G.w = near * agree; G.front = front * cross * G.w;
+  G.x = x; G.y = clamp(s[1], -0.76 + 0.06 * front * cross, -0.62); G.w = near * agree; G.front = front * cross * G.w;
   return G;
 }
 
 // Begins the way into his hands. `from`: where the ball was let go.
-export function startGive(G, V, it, man, from, k) {
-  G.going = false; G.ball = false; G.u = 0; G.t = 0;
+// `vx`, `vy`: how fast the quarterback himself is going.
+export function startGive(G, V, it, man, from, k, vx = 0, vy = 0) {
+  G.going = false; G.ball = false; G.u = 0; G.t = 0; G.rush = 0;
   if (!it) return G;
   G.k = k; G.id = it.p.id;
   const E = eyeOf(G.E, V), p = pocket(G, it, man, 0, G.aim);
@@ -102,12 +111,21 @@ export function startGive(G, V, it, man, from, k) {
   // In front of the eye, or about to be, it goes straight to him.
   G.beside = smooth(1, 2, outside(E, q)) * (1 - smooth(0.05, 0.35, q[2] / k) * (1 - smooth(1.1, 1.8, outside(E, soon))));
   G.over = lerp(QUICK, SLOW, G.beside);
+  // A back coming by fast has it before he is past, or it would trail
+  // behind him across his back.
+  const by = dot(E.f, v[0] - vx, v[1] - vy, 0);
+  if (G.beside > 0 && by > 1) {
+    const pass = clamp((G.from[2] + 0.25 * k - q[2]) / by, LEAST, SLOW);
+    if (pass < G.over) { G.rush = G.beside * smooth(SLOW, 0.13, pass); G.over = lerp(G.over, pass, G.beside); }
+  }
   // Beside him, on the way it was already going.
   G.side = Math.abs(q[0]) > 0.15 * k ? Math.sign(q[0]) : Math.sign(G.start[0]) || 1;
   // Less far when he is cutting in across the eye.
   const out = dot(E.r, v[0], v[1], 0) * G.side;
   G.on = lerp(0.42, 0.6, smooth(-2.5, 1, out)) + 0.4 * smooth(1.8, 3.5, out);
-  G.meet = cam(E, pocket(G, it, man, G.over, [0, 0, 0]))[2];
+  const m = pocket(G, it, man, G.over, [0, 0, 0]);
+  m[0] -= vx * G.over * G.rush; m[1] -= vy * G.over * G.rush;
+  G.meet = cam(E, m)[2];
   G.going = true;
   return G;
 }
@@ -135,10 +153,10 @@ function along(G, to, o) {
     // Out toward him and on ahead, so he comes over it as he passes.
     const a = A[0] * G.side, ox = G.side * Math.max(a, Math.min(E.aspect * 1.02, a + G.on));
     const g = Math.min(1, u / 0.8), f = g * (1.3 - 0.3 * g);
-    const w = smooth(0.4, 1, u), bx = lerp(A[0], ox, f), by = lerp(A[1], Math.min(A[1], -0.7) - 0.05, f * f), bz = lerp(A[2], Math.max(A[2] + 0.25 * k, Math.min(G.meet, 1.3 * k)), f);
+    const w = smooth(0.4 - 0.2 * G.rush, 1, u), bx = lerp(A[0], ox, f), by = lerp(A[1], Math.min(A[1], -0.7) - 0.05, f * f), bz = lerp(A[2], Math.max(A[2] + 0.25 * k, Math.min(G.meet, 1.3 * k)), f);
     N[0] = bx * E.half * bz; N[1] = by * E.half * bz; N[2] = bz;
     // Down to his belly a little after it has gone across.
-    const v = smooth(0.55, 1, u), dz = lerp(N[2], Q[2], w);
+    const v = smooth(0.55 - 0.25 * G.rush, 1, u), dz = lerp(N[2], Q[2], w);
     N[0] = lerp(N[0], Q[0], w); N[1] = lerp((N[1] / N[2]) * dz, Q[1], v); N[2] = dz;
     for (let i = 0; i < 3; i++) M[i] = lerp(M[i], N[i], G.beside);
   }

@@ -299,7 +299,7 @@ export function hurryOf(left, cock, span) {
 
 // ---- The exchange.
 export const REACH = 0.25, PULL = 0.24;
-export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false, rides: false });
+export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false, rides: false, planned: false, qx: 0, qy: 0, crosses: null, head: NaN });
 
 // Fits the reach, the ride and the pull to s.mesh. `given`: when the ball
 // is known to be handed over, or -1. The window t0..t1 sets how long the
@@ -322,7 +322,13 @@ export function readMesh(X, s, given = -1) {
   // counts most. A window set mostly before `t` counts whole.
   const half = post > 0.04 ? post : pre, told = half > 0.025;
   const whole = pre > half && post > 0.04 ? Math.max(half * 2, Math.min(pre + post, 0.3)) : half * 2;
+  // A called run also tells where he stands for it and how the back comes.
+  X.planned = Number.isFinite(X.x + X.y + M.qx + M.qy);
+  X.qx = num(M.qx, 0); X.qy = num(M.qy, 0);
+  X.crosses = typeof M.cross === "boolean" ? M.cross : M.track === "cross" ? true : M.track === "same" || M.track === "center" ? false : null;
+  X.head = num(M.head, NaN);
   let meet, out, reach = REACH;
+  if (Number.isFinite(M.reach) && Number.isFinite(M.t0)) reach = clamp(M.t0 - M.reach, 0.18, 0.32);
   if (X.kind !== "fake") {
     // The ball changes hands at `t`, so the ride leads up to it, whether
     // or not it will be given. One hand touches briefly, two ride longer.

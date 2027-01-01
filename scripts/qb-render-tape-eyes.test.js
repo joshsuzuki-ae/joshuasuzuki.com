@@ -167,6 +167,8 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
     assert.equal(T.meshRide(X, X.meet), 1);
     assert.equal(T.meshRide(X, X.home + 0.01), 0);
   }
+  T.readMesh(X, { formation: "gunDoubles", clock: CLOCK, mesh: { kind: "handoff", t0: 1, t: 1.13, t1: 1.26, x: 20, y: 30, qx: 20.7, qy: 29.5, reach: 0.7, track: "cross", head: 0.7, hands: 2 } });
+  assert.ok(X.planned && X.crosses && !X.one && Math.abs(X.meet - X.go - 0.3) < 1e-6, JSON.stringify(X));
   const told = (kind, side) => (s, c) => {
     c.mesh ||= { kind, rb: c.rb.id, t0: s.drop.mesh - 0.2, t: s.drop.mesh, t1: s.drop.mesh + 0.2, x: s.qb.x + side, y: s.qb.y + 0.3, given: null };
     c.path ||= [{ t: 0, x: s.qb.x, y: s.qb.y }];
@@ -223,4 +225,8 @@ test("a handed-off ball goes out toward the back and ends in his hands", () => {
     if (y < 0) assert.ok(way[5][0] * Math.sign(x) > Math.abs(from[0]) + 0.03, "out toward his side");
     for (let i = 2; i < way.length; i++) assert.ok(Math.hypot(...[0, 1, 2].map((k) => way[i][k] - 2 * way[i - 1][k] + way[i - 2][k])) < 0.15, "no jump on the way");
   }
+  // Going by faster, he has it sooner.
+  const V = M.view.createView(), it = { x: 0.7, y: -0.3, v: [0, 4.5], p: { id: "rb" } }, from = [0.3, 0.55, 1.45];
+  V.at = [0, 0, 1.75];
+  assert.ok(startGive(createGive(), V, it, null, from, 1, 0, -4.5).over < startGive(createGive(), V, it, null, from, 1).over - 0.05);
 });
