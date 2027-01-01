@@ -11,7 +11,8 @@
 // drop the interior anchors longer and the tackles still ride up the arc.
 //
 // State a picture may read: d.rush.shedAt, d.rush.winSide, d.rush.move,
-// d.rush.hip (0..1, how far onto the hip he is) and s.blocks.
+// d.rush.hip (0..1, how far onto the hip he is), d.rush.threat (0..1, how
+// near he is to winning) and s.blocks.
 
 import { clamp } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
@@ -34,6 +35,10 @@ export const POCKET = {
   firstWin: 1.0, // seconds after the top of the drop before which no block is lost
   beatWin: 0.15, // and after the last beat of a straight drop
   lastWin: 2.8, // seconds after the last beat by which even a won rep gives way
+  soonest: 0.5, // seconds of hold past the last beat that the first win is drawn in toward
+  keep: 0.5, // share of the hold beyond that which the first winner keeps
+  keepRest: 0.8, // and the others
+  hot: 0.22, // share of snaps on which that pressure shows inside the rhythm
   // The pocket's shape: [t, yards] of the blockers, for a drop `deep` deep.
   deep: 7.7,
   fit: 0.5, // how much the pocket's depth follows the drop's
@@ -88,7 +93,26 @@ export const POCKET = {
   // The win.
   build: 0.6, // seconds before the win that he works onto the hip
   press: 0.7, // yards the pair is carried on as he gains the hip
-  fight: 0.3, // yards a settled pair sways
+  fight: 0.3, // yards a settled pair sways on a boot
+  // The fight once the pocket has settled.
+  workFrom: 2.3, // seconds from the snap at which it starts
+  workTurn: 2.1, // seconds one move and its counter take
+  workRest: 0.55, // share of it worked by a man who isn't the first to win
+  workRide: 0.8, // yards on up the arc an edge rusher is ridden
+  workArc: 0.35, // yards up and down it he then works
+  workBend: 0.4, // and in and out
+  workSide: 0.35, // yards an inside pair slides across
+  workGive: 0.3, // and gives and takes back
+  workTurnIn: 0.5, // radians an inside rusher works from shoulder to shoulder
+  workTurnOut: 0.4, // and an edge rusher
+  workBehind: 0.7, // yards past the quarterback an edge rusher is ridden
+  // Pressure building before the win.
+  threat: 1.3, // seconds before the win that he starts to gain ground
+  threatHot: 1.9, // and on a snap where it shows early
+  threatLean: 0.45, // radians toward his winning shoulder that takes him
+  threatGo: 0.45, // yards the pair is carried in
+  threatClear: 0.35, // yards nearer the quarterback he may come
+  crossSwing: 4.5, // rad/s an edge rusher crosses his blocker's face at
   carry: 0.45, // seconds he carries on round the hip after it
   burst: 0.8, // speed added as he leaves the block
   finish: 4.8, // yd/s a winner closes at
@@ -115,7 +139,31 @@ export const POCKET = {
   closeWon: 3.5, // and one who beat his block
   warn: 0.8, // share of the time left on a block that counts
   held: 0.7, // seconds more a held rusher needs where another driver reads it
+  feel: 1.0, // share of the time left on a block that is felt in the pocket
+  feelHot: 0.6, // and of the first winner's on a snap where it shows early
+  feelClose: 6.5, // yd/s the way in is reckoned at for that
+  mudFrom: 0.42, // seconds after the last beat before which it doesn't muddy
+  mudHot: -0.3, // and on a snap where it shows early
+  hurryFrom: 0.5, // and before which it doesn't hurry
+  feelVary: 0.1, // seconds either way those differ from snap to snap
   trail: 5.6, // yd/s a beaten blocker trails a scramble at
+  // Room between bodies in the pocket.
+  body: 0.8, // yards two men in the pocket keep between them
+  bodyLine: 0.7, // and two pairs of the line
+  bodyTwo: 0.65, // and a man doubling from the pair he joined
+  part: 6, // how hard they part (1/s)
+  partTop: 2.6, // fastest they part
+  partEase: 11, // yd/s per second a man parting may change pace at
+  laneRoom: 1.05, // yards a back looks for round the spot he meets his man at
+  laneMost: 1.8, // farthest across from the straight way in he looks
+  laneGo: 2.5, // yd/s that spot shifts at
+  stepOff: 2.2, // yd/s a beaten blocker gives way off his man's path
+  behind: 0.9, // yards behind that man he chases
+  heels: 0.65, // yards a lineman stays off a quarterback dropping behind him
+  byQb: 0.85, // yards a rusher gives the quarterback once the ball is out
+  byKeep: 0.97, // share of his pace he keeps each step as he goes by
+  byEase: 12, // yd/s per second he turns off him at
+  byEarly: 0.3, // seconds before the release that he starts to
 };
 
 // How each move is run.
@@ -196,6 +244,17 @@ export const shaped = (state) => !!state.pocket && !state.runBlocking && !(state
 const seedOf = (state) => state.setup.seed ?? 1;
 const lastBeatOf = (d) => d.setTime + (d.hitches || 0) * (d.beat || 0.45);
 
+// How well his blocker holds, as blockSkill in rush.js, which has already
+// scaled the drawn time. Holds are fitted here without it and it scales the
+// whole of the result, so that neither the added time nor the earliest win
+// waters it down.
+function keepSkill(state, rs) {
+  const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+  const k = b && b.pos !== "OL" && b.blockSkill ? b.blockSkill : 1;
+  if (k !== 1 && !rs.whole && Number.isFinite(rs.winT)) rs.skill = k;
+  return rs.skill || 1;
+}
+
 export function startPocket(state) {
   state.blocks = [];
   const d = state.drop;
@@ -205,7 +264,8 @@ export function startPocket(state) {
   if (d.run || d.rpo || d.option || d.shovel || (state.playDef && state.playDef.family === "screen")) {
     for (const r of state.rushers) {
       if (!r.rush) continue;
-      r.rush.winT = r.rush.winT * PLAIN.hold + PLAIN.holdAdd;
+      const k = keepSkill(state, r.rush);
+      r.rush.winT = ((r.rush.winT / k) * PLAIN.hold + PLAIN.holdAdd) * k;
       dressRush(state, r, g);
     }
     return;
@@ -222,33 +282,69 @@ export function startPocket(state) {
     up: 0, // yards he has climbed on purpose past what the pocket has room for
     give: g.range(-0.25, 0.25),
     timed: false, // whether holds have been fitted to the planned beats
+    partT: 0,
+    last: lastBeatOf(d), // the last beat a throw is on time for
+    lead: null, // the rusher due to win first
+    second: null, // and the edge rusher due soonest after him
+    hot: false,
+    vary: 0,
+    flow: 1,
   };
   for (const r of state.rushers) {
     const rs = r.rush;
     if (!rs) continue;
-    rs.winT = rs.winT * POCKET.hold + POCKET.holdAdd + late - (rs.edge ? POCKET.edgeSooner : 0);
+    const k = keepSkill(state, rs);
+    rs.winT = ((rs.winT / k) * POCKET.hold + POCKET.holdAdd + late - (rs.edge ? POCKET.edgeSooner : 0)) * k;
     // Even a rep the blocker won gives way long after the last beat.
     const won = !Number.isFinite(rs.winT) && !!rs.blockerId;
     if (won) rs.winT = Math.max(3, lastBeatOf(d) + POCKET.lastWin + g.range(0, 0.6));
-    dressRush(state, r, g);
     if (won) rs.whole = true;
+    dressRush(state, r, g);
   }
   for (const b of state.blockers) if (b.block) dressBlock(state, b, g);
+  const h = createRng(`${seedOf(state)}:pocket:hot:${state.concept}:${state.coverageKey}`);
+  state.pocket.hot = h.next() < POCKET.hot;
+  state.pocket.flow = h.next() < 0.5 ? -1 : 1;
+  state.pocket.vary = h.range(-1, 1) * POCKET.feelVary;
 }
 
 // Beats are planned after the rush is set up. A long progression is given
 // some of the extra time it takes.
 function timeHolds(state) {
   const d = state.drop;
-  state.pocket.timed = true;
+  const P = state.pocket;
+  P.timed = true;
   if (state.lastBeat === undefined) return;
   const more = d.straight ? (state.lastBeat - d.setTime - POCKET.beatsAt) * POCKET.beatTie : 0;
+  P.last = Math.max(state.lastBeat, (state.beats && state.beats.length ? state.beats[0] : d.setTime) + (d.beat || 0.45));
+  let first = Infinity;
   for (const r of state.rushers) {
     const rs = r.rush;
     if (!rs || !rs.blockerId || !Number.isFinite(rs.winT)) continue;
-    rs.winT = rs.whole ? rs.winT + state.lastBeat - lastBeatOf(d) : Math.max(0.8, rs.winT + more);
+    const k = rs.skill || 1;
+    rs.winT = rs.whole ? rs.winT + state.lastBeat - lastBeatOf(d) : Math.max(0.8, rs.winT / k + more) * k;
+    const due = dueOf(state, rs);
+    if (due < first) {
+      first = due;
+      P.lead = r.id;
+    }
+  }
+  let next = Infinity;
+  for (const r of state.rushers) {
+    const rs = r.rush;
+    if (!rs || !rs.blockerId || r.id === P.lead || !Number.isFinite(rs.winT)) continue;
+    const b = state.byId[rs.blockerId];
+    const due = dueOf(state, rs) + (b && b.block && b.block.role === "out" ? 0 : 5);
+    if (due < next) {
+      next = due;
+      P.second = r.id;
+    }
   }
 }
+const dueOf = (state, rs) => {
+  const b = state.byId[rs.blockerId];
+  return rs.winT / (rs.skill || 1) + (rs.whole ? 9 : 0) + (b && b.pos !== "OL" ? 0.4 : 0);
+};
 
 export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.id}`)) {
   const rs = r.rush;
@@ -275,12 +371,18 @@ export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.i
   rs.od = POCKET.gap;
   rs.dbl = null;
   rs.doubled = false;
+  keepSkill(state, rs);
   rs.wait = 0;
   rs.due = null;
   rs.chipped = 0;
   rs.ridden = 0;
   rs.eyes = false;
+  rs.lastX = r.vx;
+  rs.lastY = r.vy;
   rs.sway = g.range(0, 6.28);
+  rs.threat = 0;
+  rs.by = 0; // the side he goes by the quarterback on after the throw
+  rs.byX = rs.byY = 0;
   if (b && b.block && state.pocket && state.t > 0) dressBlock(state, b, g);
 }
 
@@ -302,6 +404,17 @@ function dressBlock(state, b, g) {
   k.dblT = 0;
   k.stepT = -1;
   k.slide = 0;
+  k.laneX = 0; // where a back has shifted his spot to find room
+  k.laneY = 0;
+  k.laneToX = 0;
+  k.laneToY = 0;
+  k.laneT = -1;
+  k.lastX = b.vx; // his pace a step ago
+  k.lastY = b.vy;
+  k.offOf = null;
+  k.offSide = 1;
+  k.by = 0;
+  k.byX = k.byY = 0;
 }
 
 // ------------------------------------------------------------ the shape
@@ -480,6 +593,65 @@ function turn(ux, uy, side, ang, out) {
 const rateOf = (state, rs) => 1 + (state.pocketCollapse || 0) * POCKET.wear + (state.qbDrift || 0) * 0.6 * (rs.edge ? 1 : 0.2) + (state.pocket ? state.pocket.up * POCKET.climbCost * (rs.edge ? 0.4 : 1) : 0);
 const leftOf = (state, rs) => Math.max(0, rs.winT - rs.engagedT) / rateOf(state, rs);
 
+// The same, counting the collapse still to come (engine.js: it starts 0.35 s
+// after the last beat and grows by 0.9 a second).
+function dueIn(state, rs) {
+  const left = Math.max(0, rs.winT - rs.engagedT);
+  if (state.lastBeat === undefined || !Number.isFinite(left)) return left / rateOf(state, rs);
+  const grow = 0.9 * POCKET.wear;
+  const c = state.pocketCollapse || 0;
+  const rate = rateOf(state, rs);
+  if (c >= 1.2) return left / rate;
+  const wait = Math.max(0, state.lastBeat + 0.35 - state.t);
+  if (left <= wait * rate) return left / rate;
+  const rest = left - wait * rate;
+  return wait + (Math.sqrt(rate * rate + 2 * grow * rest) - rate) / grow;
+}
+
+// Seconds into the moves a settled pair works.
+const workIn = (state, rs, t) => t - Math.max(POCKET.workFrom + state.pocket.lag + (rs.sway / 6.28) * 0.2, rs.onT + 0.5);
+const workPhase = (rs, u) => (u / (POCKET.workTurn * (0.9 + (rs.sway / 6.28) * 0.2))) * 6.2832;
+
+// How hard this pair is working them at time t, 0..1.
+function working(state, b, r, t) {
+  const rs = r.rush;
+  const P = state.pocket;
+  if (P.boot || rs.onT === null || rs.onT === undefined || !b.block) return 0;
+  const u = workIn(state, rs, t);
+  if (u <= 0) return 0;
+  const role = b.block.role;
+  const share = P.lead === r.id || P.second === r.id ? 1 : POCKET.workRest;
+  return smooth(u / 0.5) * share * (rs.dbl ? 0.75 : 1) * (role === "back" ? 0.5 : 1);
+}
+
+// Where those moves have carried the pair off its spot.
+const W0 = { x: 0, y: 0 };
+const W1 = { x: 0, y: 0 };
+function workAt(state, b, r, t, out) {
+  const rs = r.rush;
+  const k = b.block;
+  const P = state.pocket;
+  const w = working(state, b, r, t);
+  out.x = out.y = 0;
+  if (w <= 0) return out;
+  const u = workIn(state, rs, t);
+  const ph = workPhase(rs, u);
+  if (k.role === "out") {
+    // Ridden on up the arc and round behind, then working back and in.
+    const side = k.side || rs.side;
+    const on = smooth(u / 1.3) * (P.lead === r.id || P.second === r.id ? 1 : 0.7);
+    out.y = -(on * POCKET.workRide + sin(ph) * POCKET.workArc * w);
+    out.x = side * (-on * POCKET.workBend * 0.5 + (cos(ph) - 1) * 0.5 * POCKET.workBend * w + sin(ph) * POCKET.workBend * 0.5 * w);
+  } else {
+    // The inside of the line slides together, so neighbours keep their room.
+    const flow = ((t - POCKET.workFrom - P.lag) / (POCKET.workTurn * 1.1)) * 6.2832;
+    out.x = P.flow * sin(flow) * POCKET.workSide * w;
+    // Ground given, then taken back as the blocker anchors.
+    out.y = -sin(ph) * POCKET.workGive * w;
+  }
+  return out;
+}
+
 // The offset this move wants now.
 function wantOffset(state, b, r, out) {
   const rs = r.rush;
@@ -495,8 +667,19 @@ function wantOffset(state, b, r, out) {
   const left = rs.phase === "engaged" && state.phase === "live" ? leftOf(state, rs) : 9;
   const hip = smooth(1 - left / build);
   rs.hip = hip;
+  const P = state.pocket;
+  const calm = !P.boot && !moved(state);
+  const span = (P.hot && P.lead === r.id ? POCKET.threatHot : POCKET.threat) * (0.8 + 0.2 * mv.build);
+  rs.threat = calm && left < 9 && rs.phase === "engaged" ? smooth(1 - dueIn(state, rs) / span) : 0;
   // Lean toward winSide.
   let s = lean * (side === rs.winSide ? 1 : -1);
+  const w = calm ? working(state, b, r, state.t) : 0;
+  if (w > 0) {
+    const ph = workPhase(rs, workIn(state, rs, state.t));
+    const to = (outside ? rs.side : rs.sway < 3.14 ? 1 : -1) === rs.winSide ? 1 : -1;
+    s += to * sin(ph) * (outside ? POCKET.workTurnOut : POCKET.workTurnIn) * w * (1 - 0.5 * rs.threat);
+  }
+  if (rs.threat > 0) s += (Math.max(s, POCKET.threatLean * (outside && rs.winSide !== rs.side ? 0.3 : 1)) - s) * rs.threat;
   if (mv.show) {
     const pre = smooth(1 - (left - build * 0.6) / 0.5);
     s = s + (-mv.show - s) * pre;
@@ -575,7 +758,391 @@ export function trackBlocks(state) {
       const k = state.byId[e.by].block;
       if (!k || k.dbl !== e.on) e.t1 = state.t;
     }
+    if (shaped(state) && (state.phase === "live" || state.phase === "air")) {
+      const dt = state.t - P.partT;
+      partBodies(state);
+      if (dt > 0 && dt <= 0.1) offQb(state, dt);
+    }
   }
+}
+
+// A lineman setting back waits for a quarterback still under him, and a
+// rusher whose ball has gone pulls up and goes round him.
+function offQb(state, dt) {
+  const qb = state.qb;
+  if (state.phase === "live") {
+    const q = state.throwQueue;
+    if (q && q.releaseT !== undefined && !q.late && !state.free && !moved(state)) {
+      const left = q.releaseT - state.t;
+      if (left <= POCKET.byEarly) {
+        for (const r of state.rushers) {
+          const rs = r.rush;
+          if (rs && rs.phase === "free" && rs.by !== undefined && !(r.down > 0)) leanBy(r, qb, rs, left, dt);
+        }
+      }
+    } else if (!q) for (const r of state.rushers) if (r.rush && r.rush.by) r.rush.by = 0;
+    if (state.qbSet || state.t > 2) return;
+    for (const b of state.blockers) {
+      const k = b.block;
+      if (!k || k.role === "back" || k.stepT === undefined || state.t - k.stepT > 0.05 || b.vy >= 0) continue;
+      const ahead = b.y - qb.y;
+      const across = Math.abs(b.x - qb.x);
+      if (ahead < 0 || ahead > 1.6 || across > 0.9) continue;
+      const most = Math.max(0, -qb.vy) * 0.9 + Math.max(0, ahead - POCKET.heels) * 4 + Math.max(0, across - 0.5) * 6;
+      if (-b.vy <= most) continue;
+      const cut = Math.min(-b.vy - most, 20 * dt);
+      b.vy += cut;
+      const r = k.rusherId ? state.byId[k.rusherId] : null;
+      if (r && r.rush && r.rush.phase === "engaged" && state.t - r.rush.drove < 0.03) r.vy += cut;
+    }
+    return;
+  }
+  for (const r of state.rushers) {
+    const rs = r.rush;
+    if (!rs || rs.phase === "engaged" || rs.by === undefined || r.down > 0) continue;
+    goBy(r, qb, rs, dt);
+  }
+  for (const b of state.blockers) {
+    const k = b.block;
+    if (!k || k.by === undefined || state.t - k.stepT > 0.05) continue;
+    const r = k.rusherId ? state.byId[k.rusherId] : null;
+    if (r && r.rush && r.rush.phase === "engaged") continue;
+    goBy(b, qb, k, dt);
+  }
+}
+
+// A rusher who can't get there before the ball is out starts to lean off
+// the quarterback's shoulder, closing as he was.
+function leanBy(r, qb, rs, left, dt) {
+  const dx = qb.x - r.x;
+  const dy = qb.y - r.y;
+  const d = hypot(dx, dy);
+  if (d > 4 || d < 1) return;
+  const ux = dx / d;
+  const uy = dy / d;
+  const vx = r.vx - qb.vx;
+  const vy = r.vy - qb.vy;
+  const closing = vx * ux + vy * uy;
+  if (closing < 2 || d - closing * Math.max(left, 0.05) < 1.05) return;
+  const v = hypot(vx, vy);
+  const c = (vx * dy - vy * dx) / v;
+  if (Math.abs(c) > POCKET.byQb) return;
+  if (!rs.by) rs.by = Math.abs(c) > 0.08 ? (c > 0 ? 1 : -1) : rs.winSide || 1;
+  const add = POCKET.byEase * dt;
+  r.vx -= uy * rs.by * add;
+  r.vy += ux * rs.by * add;
+  rs.byX = r.vx;
+  rs.byY = r.vy;
+}
+
+// Bend a man's path round the quarterback once the ball is out.
+function goBy(p, qb, o, dt) {
+  const dx = qb.x - p.x;
+  const dy = qb.y - p.y;
+  const d = hypot(dx, dy);
+  const R = POCKET.byQb;
+  if (d > 6 || d < 1e-3) {
+    o.by = 0;
+    return;
+  }
+  // While he goes by, his own driver only leans on the path.
+  if (o.by) {
+    p.vx = o.byX + (p.vx - o.byX) * 0.3;
+    p.vy = o.byY + (p.vy - o.byY) * 0.3;
+  }
+  const vx = p.vx - qb.vx;
+  const vy = p.vy - qb.vy;
+  const v = hypot(vx, vy);
+  const ux = dx / d;
+  const uy = dy / d;
+  const closing = vx * ux + vy * uy;
+  const c = v > 0.3 ? (vx * dy - vy * dx) / v : 0;
+  const miss = Math.abs(c);
+  const soon = v > 0.3 ? (vx * dx + vy * dy) / (v * v) : 0;
+  const near = d < R;
+  if (!near && (closing <= 0.3 || miss > R + (o.by ? 0.4 : 0.15) || soon > 1)) {
+    o.by = 0;
+    return;
+  }
+  // By on the side he is already passing.
+  if (!o.by) o.by = miss > 0.08 ? (c > 0 ? 1 : -1) : o.winSide || 1;
+  const px = -uy * o.by;
+  const py = ux * o.by;
+  // Along the tangent to the room round him, easing off as he goes.
+  const q = clamp(R / d, 0, 1);
+  const along = Math.sqrt(1 - q * q) - (near ? (R - d) * 2 : 0);
+  const pace = Math.max(Math.min(v, 2), v * POCKET.byKeep);
+  const wx = qb.vx + (ux * along + px * q) * pace;
+  const wy = qb.vy + (uy * along + py * q) * pace;
+  ease(p, wx, wy, POCKET.byEase, dt);
+  o.byX = p.vx;
+  o.byY = p.vy;
+}
+
+// ------------------------------------------------------------ room
+
+// Scratch for one step.
+const bodies = [];
+const units = []; // the man who carries this body: a pair moves as one
+const mates = []; // and the man carried with him
+const mobs = []; // how readily he gives way
+const parted = [];
+const partedWas = [];
+const partedMate = [];
+let count = 0;
+
+function body(p, unit, mob, mate = null) {
+  bodies[count] = p;
+  mates[count] = mate;
+  units[count] = unit;
+  mobs[count++] = mob;
+}
+
+// 2 for a pair of their own, 1 for a man doubling that pair.
+function together(a, b) {
+  const ra = a.rush;
+  const rb = b.rush;
+  if (ra && rb) return 0;
+  if (ra || rb) {
+    const rs = ra || rb;
+    const o = ra ? b : a;
+    if (rs.blockerId === o.id && rs.phase !== "free") return 2;
+    return rs.dbl === o.id ? 1 : 0;
+  }
+  const ka = a.block;
+  const kb = b.block;
+  return (!!ka.dbl && ka.dbl === kb.rusherId) || (!!kb.dbl && kb.dbl === ka.rusherId) ? 1 : 0;
+}
+
+// Blockers and rushers who have come too close step apart. A back gives way
+// to the line, a beaten man to the one who beat him, and two pairs of the
+// line share it.
+function partBodies(state) {
+  const P = state.pocket;
+  const dt = state.t - P.partT;
+  P.partT = state.t;
+  if (!(dt > 0) || dt > 0.1) return;
+  const live = state.phase === "live";
+  count = 0;
+  for (const b of state.blockers) {
+    const k = b.block;
+    if (!k || k.stepT === undefined || state.t - k.stepT > 0.05) continue;
+    const r = k.rusherId ? state.byId[k.rusherId] : null;
+    const on = r && r.rush && r.rush.phase === "engaged" && r.rush.blockerId === b.id;
+    const back = k.role === "back";
+    if (on) {
+      const driven = live && state.t - r.rush.drove < 0.03;
+      if (live && !driven) {
+        body(b, b, 0);
+        body(r, r, 0);
+        continue;
+      }
+      const mob = back ? 4 : 1;
+      const unit = driven ? b : r;
+      const mate = driven ? r : b;
+      body(b, unit, mob, mate);
+      body(r, unit, mob, mate);
+    } else body(b, b, back ? 6 : r && r.rush && r.rush.phase === "approach" ? 1.5 : 4);
+  }
+  for (const r of state.rushers) {
+    const rs = r.rush;
+    if (!rs) continue;
+    if (rs.phase === "engaged") {
+      const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+      if (b && b.block && b.block.stepT !== undefined && state.t - b.block.stepT <= 0.05 && b.block.rusherId === r.id) continue;
+      body(r, r, live ? 0 : 1);
+      continue;
+    }
+    if (!live) body(r, r, 2);
+    else body(r, r, rs.phase === "approach" ? 0.05 : 0);
+  }
+  const n = count;
+  const lim = POCKET.partEase * dt;
+  parted.length = 0;
+  for (let i = 0; i < n; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = bodies[j];
+      const dx = b.x - a.x;
+      if (dx > POCKET.body || dx < -POCKET.body) continue;
+      const dy = b.y - a.y;
+      if (dy > POCKET.body || dy < -POCKET.body) continue;
+      const ua = units[i];
+      const ub = units[j];
+      if (ua === ub) continue;
+      let ma = mobs[i];
+      let mb = mobs[j];
+      if (ma + mb <= 0) continue;
+      // While the ball is in, only a back gives way to a loose rusher.
+      if (live && ((ma < 0.1 && !(b.block && b.block.role === "back")) || (mb < 0.1 && !(a.block && a.block.role === "back")))) continue;
+      const d = hypot(dx, dy);
+      if (d >= POCKET.body) continue;
+      const tie = together(a, b);
+      if (tie === 2) continue;
+      const room = tie ? POCKET.bodyTwo : ma <= 1 && mb <= 1 && live ? POCKET.bodyLine : POCKET.body;
+      if (d >= room) continue;
+      if (tie) {
+        // The man doubling finds his own room.
+        if (a.block && a.block.dbl) mb = 0;
+        else ma = 0;
+      }
+      let nx = d < 0.05 ? 1 : dx / d;
+      let ny = d < 0.05 ? 0 : dy / d;
+      // One running through the other: the one giving way steps aside.
+      const rvx = b.vx - a.vx;
+      const rvy = b.vy - a.vy;
+      const rv = hypot(rvx, rvy);
+      if (rv > 1.5 && (!live || ma === 0 || mb === 0 || ma > mb * 4 || mb > ma * 4)) {
+        const ux = rvx / rv;
+        const uy = rvy / rv;
+        let px = -uy;
+        let py = ux;
+        const side = px * nx + py * ny;
+        if (side < 0) {
+          px = -px;
+          py = -py;
+        }
+        const w = 0.7 * (1 - Math.abs(side));
+        nx += px * w;
+        ny += py * w;
+        const l = hypot(nx, ny) || 1;
+        nx /= l;
+        ny /= l;
+      }
+      const want = Math.min(POCKET.partTop, (room - d) * POCKET.part);
+      const have = rvx * nx + rvy * ny;
+      if (have >= want) continue;
+      const add = Math.min(want - have, lim * 2);
+      const sa = (add * ma) / (ma + mb);
+      const sb = add - sa;
+      if (sa) shift(ua, mates[i], -nx * sa, -ny * sa);
+      if (sb) shift(ub, mates[j], nx * sb, ny * sb);
+    }
+  }
+  // No harder than legs can, counting what he was already doing.
+  for (let i = 0; i < parted.length; i++) {
+    const u = parted[i];
+    const o = u.rush || u.block;
+    const ex = u.vx - o.lastX;
+    const ey = u.vy - o.lastY;
+    const e = hypot(ex, ey);
+    const most = Math.max(lim, partedWas[i]);
+    if (e <= most) continue;
+    const cx = (ex * most) / e - ex;
+    const cy = (ey * most) / e - ey;
+    u.vx += cx;
+    u.vy += cy;
+    const m = partedMate[i];
+    if (m) {
+      m.vx += cx;
+      m.vy += cy;
+    }
+  }
+  parted.length = 0;
+  partedMate.length = 0;
+  for (let i = 0; i < n; i++) {
+    const p = bodies[i];
+    const o = p.rush || p.block;
+    o.lastX = p.vx;
+    o.lastY = p.vy;
+    bodies[i] = units[i] = mates[i] = null;
+  }
+}
+
+function shift(u, m, vx, vy) {
+  const o = u.rush || u.block;
+  if (o.lastX !== undefined && !parted.includes(u)) {
+    partedWas[parted.length] = hypot(u.vx - o.lastX, u.vy - o.lastY);
+    parted.push(u);
+    partedMate.push(m);
+  }
+  u.vx += vx;
+  u.vy += vy;
+  if (m) {
+    m.vx += vx;
+    m.vy += vy;
+  }
+}
+
+// How crowded a back's spot is, with his man in front of him.
+function crowd(state, b, r, x, y, ox, oy) {
+  let c = 0;
+  const room = POCKET.laneRoom;
+  let later = false;
+  for (const o of state.blockers) {
+    if (o === b) later = true;
+    if (o === b || !o.block) continue;
+    // Of two backs the later listed gives way.
+    if (later && o.block.role === "back") continue;
+    const px = o.x + o.vx * 0.3;
+    const py = o.y + o.vy * 0.3;
+    const g = hypot(px - x, py - y);
+    if (g < room) c += (room - g) * (room - g);
+    const q = o.block.rusherId ? state.byId[o.block.rusherId] : null;
+    if (!q || q === r || !q.rush || q.rush.phase === "free") continue;
+    let qx = q.x + q.vx * 0.3;
+    let qy = q.y + q.vy * 0.3;
+    if (q.rush.phase === "approach" && hypot(qx - px, qy - py) > 1.2) {
+      qx = px;
+      qy = py + POCKET.gap;
+    }
+    const g2 = hypot(qx - x, qy - y);
+    if (g2 < room) c += (room - g2) * (room - g2);
+    if (r) {
+      const g3 = hypot(qx - x - ox, qy - y - oy);
+      const g4 = hypot(px - x - ox, py - y - oy);
+      if (g3 < room) c += (room - g3) * (room - g3);
+      if (g4 < room) c += (room - g4) * (room - g4);
+    }
+  }
+  return c;
+}
+
+// A back takes the nearest spot with room, in a gap or a step behind the
+// line, and his spot eases over to it.
+function findLane(state, b, r, x, y, dt) {
+  const k = b.block;
+  const P = state.pocket;
+  const qx = P.x + P.shift;
+  const qy = state.los - P.depth;
+  if (state.t - k.laneT > 0.15) {
+    k.laneT = state.t;
+    const l = hypot(x - qx, y - qy) || 1;
+    const ox = ((x - qx) / l) * POCKET.gap;
+    const oy = ((y - qy) / l) * POCKET.gap;
+    const qb = state.qb;
+    let best = 1e9;
+    let bx = 0;
+    let by = 0;
+    for (let j = 0; j <= 3; j++) {
+      const dy = -0.4 * j;
+      for (let i = -4; i <= 4; i++) {
+        const dx = (i / 4) * POCKET.laneMost;
+        const cx = x + dx;
+        const cy = y + dy;
+        let cost = 0.35 * (dx * dx + dy * dy) + 0.5 * hypot(dx - k.laneToX, dy - k.laneToY);
+        if (cost >= best) continue;
+        const near = hypot(cx - qb.x, cy - qb.y);
+        if (near < 1.5) cost += (1.5 - near) * 3;
+        if (cy < qy + 0.8) cost += (qy + 0.8 - cy) * 3;
+        cost += 6 * crowd(state, b, r, cx, cy, ox, oy);
+        if (cost < best) {
+          best = cost;
+          bx = dx;
+          by = dy;
+        }
+      }
+    }
+    k.laneToX = bx;
+    k.laneToY = by;
+  }
+  const ex = k.laneToX - k.laneX;
+  const ey = k.laneToY - k.laneY;
+  const e = hypot(ex, ey);
+  const most = POCKET.laneGo * dt;
+  const f = e > most ? most / e : 1;
+  k.laneX += ex * f;
+  k.laneY += ey * f;
 }
 
 // A held rusher keeps his chest to the quarterback, turned a little to his
@@ -623,9 +1190,18 @@ function locked(state, r) {
   spotOf(state, b, r, state.t, A);
   b.block.slide = b.block.role === "back" ? 0 : clamp(b.x - A.x, -1.5, 1.5) * (b.block.role === "out" ? 0.3 : 0.6);
   if (Number.isFinite(rs.winT) && !moved(state)) {
-    rs.winT = Math.max(0.8, rs.winT - Math.max(0, state.t - POCKET.owedFrom) * POCKET.owed);
-    rs.winT = Math.max(rs.winT, state.drop.setTime + POCKET.firstWin - state.t);
-    if (state.drop.straight && state.lastBeat !== undefined) rs.winT = Math.max(rs.winT, state.lastBeat + POCKET.beatWin - state.t);
+    const k = rs.skill || 1;
+    let hold = Math.max(0.8, rs.winT / k - Math.max(0, state.t - POCKET.owedFrom) * POCKET.owed);
+    hold = Math.max(hold, state.drop.setTime + POCKET.firstWin - state.t);
+    if (state.drop.straight && state.lastBeat !== undefined) hold = Math.max(hold, state.lastBeat + POCKET.beatWin - state.t);
+    // A long hold is drawn in, the first to go most, so that pressure comes
+    // soon after the rhythm has run out.
+    const P = state.pocket;
+    if (!P.boot && state.lastBeat !== undefined && !rs.whole) {
+      const soon = Math.max(P.last + POCKET.soonest, state.drop.setTime + POCKET.firstWin) - state.t;
+      if (hold > soon) hold = soon + (hold - soon) * (P.lead === r.id ? (P.hot ? POCKET.keep * 0.5 : POCKET.keep) : POCKET.keepRest);
+    }
+    rs.winT = hold * k;
   }
   // Power and swim go off the shoulder with room.
   if ((rs.move === "power" || rs.move === "swim") && b.block.role !== "out") {
@@ -730,18 +1306,20 @@ export function pairStep(state, r, b, dt) {
   wantOffset(state, b, r, A);
   // Ease round to it.
   const cross = outside && rs.winSide !== rs.side;
-  const e = Math.min(1, dt * (rs.hip > 0 ? (cross ? 7 : 6) : 3.5));
+  const work = away ? 0 : working(state, b, r, state.t);
+  const e = Math.min(1, dt * (rs.hip > 0 ? (cross ? 7 : 6) : 3.5 + 3 * work));
   let ox = rs.ox + (A.x - rs.ox) * e;
   let oy = rs.oy + (A.y - rs.oy) * e;
   const ol = hypot(ox, oy) || 1;
   ox /= ol;
   oy /= ol;
   const past = loose && (!!state.tucked || !!state.qbRunner);
-  if (loose) {
-    // A quarterback running past doesn't spin the pair round.
+  if (loose || (cross && rs.hip > 0 && !state.pocket.boot)) {
+    // A quarterback running past doesn't spin the pair round, nor does a
+    // counter across the face.
     const x0 = rs.ox;
     const y0 = rs.oy;
-    const most = (rs.hip > 0 ? POCKET.swingHip : past ? POCKET.swing : POCKET.swing * 1.4) * dt;
+    const most = (!loose ? POCKET.crossSwing : rs.hip > 0 ? POCKET.swingHip : past ? POCKET.swing : POCKET.swing * 1.4) * dt;
     if (hypot(ox - x0, oy - y0) > most) {
       swingTo(rs, A.x, A.y, most);
       ox = rs.ox;
@@ -789,10 +1367,34 @@ export function pairStep(state, r, b, dt) {
     if (k.role !== "back") {
       fvx = (B.x - A.x) * 10;
       fvy = (B.y - A.y) * 10;
+    } else if (!state.pocket.boot) {
+      findLane(state, b, r, tx, ty, dt);
+      tx += k.laneX;
+      ty += k.laneY;
+    }
+    // Moves and counters once the pocket has settled.
+    let ridden = 0;
+    if (work > 0) {
+      workAt(state, b, r, state.t, W0);
+      workAt(state, b, r, state.t + 0.1, W1);
+      // Crossing the face, the pair stays where the moves took it.
+      const fade = cross ? 1 : 1 - 0.8 * rs.hip;
+      tx += W0.x * fade;
+      ty += W0.y * fade;
+      fvx += (W1.x - W0.x) * 10 * fade;
+      fvy += (W1.y - W0.y) * 10 * fade;
+      ridden = POCKET.workBehind * work * fade;
+    }
+    // Gaining ground before the win.
+    if (rs.threat > 0 && !away) {
+      const l = dist(qb, b) || 1;
+      const go = rs.threat * (1 - rs.hip) * Math.min(POCKET.threatGo, Math.max(0, l - 1.7));
+      tx += ((qb.x - tx) / l) * go * (outside ? 0.6 : 1);
+      ty += Math.min(0, (qb.y - ty) / l) * go;
     }
     // A tackle rides his man no deeper than the quarterback.
     if (outside && state.qbSet && !state.pocket.boot) {
-      const floor = qb.y + POCKET.level;
+      const floor = qb.y + POCKET.level - ridden;
       if (ty < floor) {
         ty = floor;
         fvy = Math.max(0, fvy);
@@ -835,6 +1437,7 @@ export function pairStep(state, r, b, dt) {
   // A hitch up closes some of that gap; the line doesn't back off all of it.
   if (!away && state.qbSet && !state.steered && !state.climbs) clear -= clamp(qb.y - (state.los - state.pocket.depth), 0, 2) * POCKET.hitchGive;
   if (state.pocket.up > 0 && !outside) clear = Math.max(POCKET.climbClear, clear - state.pocket.up);
+  else if (!away) clear -= POCKET.threatClear * rs.threat;
   if (cd < clear) {
     const push = clear - cd;
     tx += (cx / cd) * push;
@@ -850,10 +1453,12 @@ export function pairStep(state, r, b, dt) {
   const top = washing ? POCKET.wash + 1 : past ? POCKET.shove : (outside ? POCKET.giveOut : k.role === "back" ? 4 : POCKET.give) + (rs.move === "speed" ? 0.4 : 0);
   // The fight goes on after the pocket has settled: ground given and taken.
   if ((!away || state.pocket.boot) && !washing) {
-    const late = smooth((state.t - 2.2) / 0.8);
-    const ph = state.t * 2.6 + rs.sway;
-    tx += sin(ph) * POCKET.fight * late;
-    ty += cos(ph * 0.8 + 1) * POCKET.fight * 0.8 * late;
+    if (state.pocket.boot) {
+      const late = smooth((state.t - 2.2) / 0.8);
+      const ph = state.t * 2.6 + rs.sway;
+      tx += sin(ph) * POCKET.fight * late;
+      ty += cos(ph * 0.8 + 1) * POCKET.fight * 0.8 * late;
+    }
     // Working onto the hip carries the pair on toward the quarterback.
     const l = dist(qb, b) || 1;
     const go = rs.hip * Math.min(POCKET.press, Math.max(0, l - 1.8));
@@ -868,7 +1473,7 @@ export function pairStep(state, r, b, dt) {
     }
   }
   // The blocker carries the pair; the rusher rides on him.
-  follow(b, tx, ty, fvx, fvy, top, washing ? 12 : POCKET.ease, dt, 3);
+  follow(b, tx, ty, fvx, fvy, top, washing ? 12 : POCKET.ease + 2 * work, dt, 3 + work);
   const lead = rs.hip > 0 ? 1.2 : 1;
   const round = cross && rs.hip > 0;
   if (hard && state.t - rs.onT < 0.5) absorb(r, b, ox, oy, 30, dt);
@@ -984,6 +1589,7 @@ export function shedOff(state, r) {
     return;
   }
   rs.hip = 1;
+  rs.threat = 1;
   const mv = MOVES[rs.move] || MOVES.power;
   // On round the hip: along the way to the quarterback, a little wide.
   let px = -uy;
@@ -1125,8 +1731,10 @@ export function pocketBlock(state, b, dt) {
     b.down = Math.max(0, b.down - dt);
     if (r) {
       face(b, r.x, r.y);
-      if (dist(state.qb, b) > 1.8) ease(b, r.vx * 0.35, r.vy * 0.35, 8, dt);
-      else brake(b, dt, 0.8);
+      if (dist(state.qb, b) > 1.8) {
+        const off = stepOff(state, b, r, A) * POCKET.stepOff;
+        ease(b, r.vx * 0.3 + A.x * off, r.vy * 0.3 + A.y * off, 10, dt);
+      } else brake(b, dt, 0.8);
     } else brake(b, dt, 0.8);
     return;
   }
@@ -1145,12 +1753,42 @@ export function pocketBlock(state, b, dt) {
     const q = dist(qb, b) || 1;
     if (since < 0.4) face(b, r.x, r.y);
     else b.faceTarget = null;
-    if (g > 1.0 && q > 1.5) steer(b, r.x, r.y, dt, { speed: since < 1.2 ? 4.6 : 3.6, vEnd: 1.5, free: true, drive: 1 });
-    else if (since < 1.2 && q > 1.5) ease(b, r.vx * 0.6, r.vy * 0.6, 8, dt);
+    const l = dist(qb, r) || 1;
+    const ux = (r.x - qb.x) / l;
+    const uy = (r.y - qb.y) / l;
+    const off = stepOff(state, b, r, A) * POCKET.stepOff;
+    if ((b.x - r.x) * ux + (b.y - r.y) * uy < 0.2 && g < 2.5) {
+      // Still in his way: let him by.
+      const go = since < 1.2 && q > 1.5 ? 0.3 : 0;
+      ease(b, r.vx * go + A.x * off, r.vy * go + A.y * off, 10, dt);
+      return;
+    }
+    const tx = r.x + ux * POCKET.behind + A.x * 0.3;
+    const ty = r.y + uy * POCKET.behind + A.y * 0.3;
+    if (g > 1.2 && q > 1.8) steer(b, tx, ty, dt, { speed: since < 1.2 ? 4.6 : 3.6, vEnd: 1, free: true, drive: 1 });
+    else if (since < 1.2 && q > 1.8) ease(b, r.vx * 0.5, r.vy * 0.5, 8, dt);
     else brake(b, dt, 0.8);
     return;
   }
   helpStep(state, b, dt);
+}
+
+// The way off the path a rusher is taking to the quarterback, and how much
+// of that way is still to go (0..1).
+function stepOff(state, b, r, out) {
+  const qb = state.qb;
+  const l = dist(qb, r) || 1;
+  const px = -(qb.y - r.y) / l;
+  const py = (qb.x - r.x) / l;
+  const s = (b.x - r.x) * px + (b.y - r.y) * py;
+  const k = b.block;
+  if (k.offOf !== r.id) {
+    k.offOf = r.id;
+    k.offSide = Math.abs(s) < 0.1 ? (-px * (r.rush.winSide || 1) < 0 ? -1 : 1) : s < 0 ? -1 : 1;
+  }
+  out.x = px * k.offSide;
+  out.y = py * k.offSide;
+  return clamp((POCKET.body + 0.1 - s * k.offSide) / 0.5, 0, 1);
 }
 
 function setStep(state, b, r, dt) {
@@ -1170,6 +1808,23 @@ function setStep(state, b, r, dt) {
       const l = dist(qb, r) || 1;
       tx = qb.x + ((r.x - qb.x) / l) * 2.2;
       ty = qb.y + ((r.y - qb.y) / l) * 2.2;
+    } else {
+      findLane(state, b, r, tx, ty, dt);
+      tx += k.laneX;
+      ty += k.laneY;
+    }
+    if (!moved(state)) {
+      // Round behind a lineman in the way.
+      const across = tx - b.x;
+      if (Math.abs(across) > 0.6) {
+        for (const o of state.blockers) {
+          if (o === b || !o.block || o.block.role === "back") continue;
+          const ahead = (o.x - b.x) * Math.sign(across);
+          if (ahead < -0.5 || ahead > Math.min(2.2, Math.abs(across) + 0.3)) continue;
+          const under = o.y + Math.min(0, o.vy) * 0.4 - 1.2;
+          if (ty > under && b.y < o.y + 0.8) ty = Math.max(under, state.los - state.pocket.depth + 1.2);
+        }
+      }
     }
     const g = hypot(tx - b.x, ty - b.y);
     if (g > 3 && !moved(state)) {
@@ -1202,6 +1857,18 @@ function setStep(state, b, r, dt) {
   follow(b, tx, ty, fvx, fvy, outside ? POCKET.setOut : twist ? 4 : POCKET.setIn, POCKET.setEase, dt, 4);
 }
 
+// Whether a back has the room beside this blocker.
+function taken(state, o, side, room = 1.1) {
+  for (const m of state.blockers) {
+    if (!m.block || m.block.role !== "back" || !m.block.rusherId) continue;
+    const r = state.byId[m.block.rusherId];
+    if (!r || !r.rush || r.rush.phase === "free") continue;
+    const x = o.x + side * 0.85;
+    if (hypot(m.x - x, m.y - o.y) < room || (r.rush.phase === "engaged" && hypot(r.x - x, r.y - o.y - 0.3) < room)) return true;
+  }
+  return false;
+}
+
 function helpStep(state, b, dt) {
   const k = b.block;
   const qb = state.qb;
@@ -1221,6 +1888,21 @@ function helpStep(state, b, dt) {
     if (k.dbl) leaveDouble(state, b);
     face(b, near.x, near.y);
     const l = dist(qb, near) || 1;
+    if (near.rush.chipped && near.rush.onT !== null && near.rush.onT !== undefined) {
+      // One who has won his way in goes by off the helper's shoulder.
+      const off = stepOff(state, b, near, A) * POCKET.stepOff;
+      const go = dist(qb, b) > 1.8 ? 0.4 : 0;
+      ease(b, near.vx * go + A.x * off, near.vy * go + A.y * off, 10, dt);
+      return;
+    }
+    if (near.rush.chipped && state.t > near.rush.chipped) {
+      // Chipped and by him: he turns after him from behind.
+      stepOff(state, b, near, A);
+      const ux = (near.x - qb.x) / l;
+      const uy = (near.y - qb.y) / l;
+      steer(b, near.x + ux * 0.8 + A.x * 0.6, near.y + uy * 0.8 + A.y * 0.6, dt, { speed: POCKET.helpGo, free: true });
+      return;
+    }
     steer(b, near.x + ((qb.x - near.x) / l) * 0.9, near.y + ((qb.y - near.y) / l) * 0.9, dt, { speed: POCKET.helpGo, free: true, arrive: false });
     if (nd < 1.1 && !near.rush.chipped) {
       near.rush.chipped = state.t + 0.35;
@@ -1243,7 +1925,7 @@ function helpStep(state, b, dt) {
       if (!o || !o.block || o.block.role === "back") continue;
       // Inside first.
       const g = dist(o, b) + (o.block.role === "out" ? 0.8 : 0);
-      if (g < best) {
+      if (g < best && !taken(state, o, b.x < o.x ? -1 : 1)) {
         best = g;
         r = rr;
       }
@@ -1258,19 +1940,35 @@ function helpStep(state, b, dt) {
       if (o.block.role !== "out" && r.rush.move !== "inside" && r.rush.move !== "speed") r.rush.winSide = -k.dblSide;
     }
   }
+  if (r && state.phase === "live" && taken(state, state.byId[r.rush.blockerId], k.dblSide, 0.8)) {
+    leaveDouble(state, b);
+    r = null;
+  }
   if (r) {
     const o = state.byId[r.rush.blockerId];
     k.dblT = state.t;
     face(b, r.x, r.y);
     // A tackle coming in to help stays on the outside hip.
     const edge = k.role === "out" && o.block.role === "in";
-    const tx = o.x + k.dblSide * (edge ? 0.9 : 0.8);
-    const ty = o.y + (edge ? -0.1 : 0.3);
+    let tx = o.x + k.dblSide * (edge ? 0.9 : 0.8);
+    let ty = o.y + (edge ? -0.1 : 0.3);
+    // Not on the shoulder his man already has.
+    if (r.rush.phase === "engaged" && hypot(tx - r.x, ty - r.y) < 0.85) {
+      const l = dist(o, r) || 1;
+      let px = (r.y - o.y) / l;
+      let py = -(r.x - o.x) / l;
+      if (px * k.dblSide < 0) {
+        px = -px;
+        py = -py;
+      }
+      tx = r.x + px * 0.85 - ((r.x - o.x) / l) * 0.35;
+      ty = r.y + py * 0.85 - ((r.y - o.y) / l) * 0.35;
+    }
     follow(b, tx, ty, o.vx, o.vy, 3.6, 8, dt, 5);
     if (k.dblI < 0 && r.rush.phase === "engaged" && dist(b, r) < 1.5) {
       k.dblI = state.blocks.length;
       state.blocks.push({ by: b.id, on: r.id, t0: state.t, t1: null, kind: "double" });
-      if (!r.rush.doubled && r.rush.hip === 0) r.rush.winT += POCKET.doubleHold;
+      if (!r.rush.doubled && r.rush.hip === 0) r.rush.winT += POCKET.doubleHold * (r.rush.skill || 1);
       r.rush.doubled = true;
     }
     return;
@@ -1278,19 +1976,41 @@ function helpStep(state, b, dt) {
   spotOf(state, b, null, state.t, A);
   spotOf(state, b, null, state.t + 0.1, B);
   face(b, b.x, b.y + 5);
+  if (k.role === "back" && !moved(state)) {
+    findLane(state, b, null, A.x, A.y, dt);
+    follow(b, A.x + k.laneX, A.y + k.laneY, 0, 0, POCKET.setIn, POCKET.setEase, dt, 4);
+    return;
+  }
   follow(b, A.x, A.y, (B.x - A.x) * 10, (B.y - A.y) * 10, k.role === "out" ? POCKET.setOut : POCKET.setIn, POCKET.setEase, dt, 4);
 }
 
 // ------------------------------------------------------------ pressure
+
+// What a quarterback in the pocket feels of a man gaining on his blocker.
+// It builds as the win nears, muddies the pocket about when the rhythm runs
+// out (sooner on some snaps) and hurries him only after that.
+function felt(state, r, left, off, away) {
+  const P = state.pocket;
+  if (P.boot || state.lastBeat === undefined || moved(state)) return Infinity;
+  const f = left * (P.hot && P.lead === r.id ? POCKET.feelHot : POCKET.feel) + off / Math.max(1, POCKET.feelClose - away);
+  const u = state.t - P.last;
+  const mud = (P.hot ? POCKET.mudHot : POCKET.mudFrom) + P.vary;
+  const hurry = Math.max(mud + 0.2, POCKET.hurryFrom + Math.max(0, P.vary));
+  const gate = u < mud ? 1 + (mud - u) * 1.1 : 1 - ((u - mud) / (hurry - mud)) * 0.55;
+  return Math.max(0, f, gate);
+}
 
 // Seconds until this rusher is reckoned to get home.
 export function pocketTtc(state, r, d, away) {
   const rs = r.rush;
   const won = rs.onT !== null && rs.onT !== undefined;
   const off = Math.max(0, d - 0.85);
-  if (rs.phase === "engaged") return Math.min(3, leftOf(state, rs)) * POCKET.warn + off / Math.max(1, POCKET.closeWon - away);
+  if (rs.phase === "engaged") {
+    const ttc = Math.min(3, leftOf(state, rs)) * POCKET.warn + off / Math.max(1, POCKET.closeWon - away);
+    return Math.min(ttc, felt(state, r, Math.min(3, dueIn(state, rs)), off, away));
+  }
   if (rs.phase === "approach") return d / Math.max(1, 6.5 - away) + Math.min(3, rs.winT) * 0.7 + 0.35;
-  if (won) return off / Math.max(1, POCKET.closeWon - away);
+  if (won) return Math.min(off / Math.max(1, POCKET.closeWon - away), felt(state, r, 0, off, away));
   const ttc = d / Math.max(1, POCKET.close - away);
   // Paced to arrive after the top of the drop: read as coming, not yet on him.
   if (rs.due && !moved(state) && !rs.contain && !rs.chaseFake) return Math.max(ttc, Math.min(0.95, rs.due - state.t));

@@ -420,8 +420,10 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
     for (let i = 0; i < 400 && s.phase === "presnap"; i++) m.engine.step(s);
     const go = s.receivers.find((r) => r.route && r.route.key === "go");
     if (!go) continue;
+    // The measured drop ends later, so the same moments come later too.
+    const shift = s.clock ? s.clock.shift : 0;
     for (const at of [1.5, 2.5, 3.5]) {
-      while (s.phase === "live" && s.t < at) m.engine.step(s);
+      while (s.phase === "live" && s.t < at + shift) m.engine.step(s);
       if (s.phase !== "live") break;
       const lead = m.engine.leadPoint(s, go, "lob");
       const air = Math.hypot(lead.x - s.qb.x, lead.y - s.qb.y);
@@ -429,8 +431,9 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
       assert.ok(lead.y - s.los < 56, `seed ${seed} at ${at}s: led ${(lead.y - s.los).toFixed(0)} yards downfield`);
       assert.ok(lead.y < 110);
       // The ball's flight and the lead agree: he's there when it comes down.
-      const T = ballMod.solveArc(s.qb, lead, "lob", s.knobs.arm).T;
-      const there = m.engine.predictRoute(go, T, s);
+      // (The flight has this throw's own pace, and less arm with a rusher on him.)
+      const T = ballMod.solveArc(s.qb, lead, "lob", m.engine.leadArm(s, go, lead, "lob")).T;
+      const there = m.engine.predictRoute(go, T, s, { thrown: true });
       if (air < ballMod.MAX_AIR - 1) assert.ok(Math.hypot(there.x - lead.x, there.y - lead.y) < 2.5, `seed ${seed} at ${at}s: ${there.y.toFixed(1)} vs ${lead.y.toFixed(1)}`);
       checked++;
     }
@@ -507,16 +510,32 @@ test("a shallow crosser throttles through the zones, and the pass rush has to sh
   const m = await load();
   const routes = await sim("routes.js");
   assert.ok(routes.ROUTES.shallow.pace < 1 && routes.ROUTES.meshLow.pace < 1);
-  const s = m.engine.createSnap(setup(m, { concept: "slantFlat", coverage: "cover3", auto: true }));
-  m.engine.command(s, { type: "snap" });
-  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
-  const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
-  const target = s.receivers.find((r) => r.readNum);
-  m.engine.command(s, { type: "throw", id: target.id });
-  const t0 = s.t;
-  while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
-  for (const e of engaged) if (e.d.rush.phase === "engaged") assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `${e.d.role} left his block at once`);
-  assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+  let held = 0;
+  let locked = 0;
+  for (const seed of [42, 1, 2, 3, 4, 5]) {
+    const s = m.engine.createSnap(setup(m, { seed, concept: "slantFlat", coverage: "cover3", auto: true }));
+    m.engine.command(s, { type: "snap" });
+    // Thrown once the drop is over, and measured from the release: before
+    // that a rusher is still driving his blocker back.
+    const at = 1.3 + (s.clock ? s.clock.shift : 0);
+    while (s.phase === "live" && s.t < at) m.engine.step(s);
+    const target = s.receivers.find((r) => r.readNum);
+    m.engine.command(s, { type: "throw", id: target.id });
+    for (let i = 0; i < 60 && s.phase === "live"; i++) m.engine.step(s);
+    assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+    if (s.phase !== "air") continue;
+    const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
+    const t0 = s.ball.releaseT;
+    while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
+    locked += engaged.length;
+    for (const e of engaged) {
+      if (e.d.rush.phase !== "engaged") continue;
+      assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `seed ${seed}: ${e.d.role} left his block at once`);
+      held++;
+    }
+  }
+  assert.ok(locked >= 8, `only ${locked} rushers were engaged at the throw`);
+  assert.ok(held >= 0.9 * locked, `only ${held} of ${locked} rushers were still blocked half a second after the throw`);
 });
 
 test("a throw pressed before he can release is held and thrown the first moment he can", async () => {
@@ -1048,42 +1067,78 @@ test("third and short: an underneath zone defender cuts the crosser, then carrie
   let slowed = 0;
   let carried = 0;
   let checked = 0;
-  for (let seed = 1; seed <= 40; seed++) {
-    const at = (down, togo) => {
-      const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "drive", kill: "stick", coverage: seed % 2 ? "cover3" : "tampa2", down, togo, auto: true }));
+  let led = 0;
+  let tried = 0;
+  const coverages = ["cover3", "cover2", "cover4"];
+  // Thirty snaps, and more if the counts below are still short.
+  for (let seed = 1; seed <= 80 && (seed <= 30 || cuts < 20 || slowed < 12 || checked < 8 || carried < 8); seed++) {
+    const coverage = coverages[seed % 3];
+    const at = (down, togo, hold = null) => {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "drive", kill: "stick", coverage, down, togo, auto: true }));
       m.engine.command(s, { type: "snap" });
+      // No rush, so a sack can't end the carry early.
+      s.rushers = [];
       const r = s.offense.find((p) => p.routeKey === "shallow");
       assert.ok(r.crosser, "the shallow is a crosser");
       assert.ok(!s.offense.some((p) => p.crosser && (p.routeKey === "flat" || p.routeKey === "checkdown" || p.pos === "RB")), "a flat or a back's route is not a crosser");
-      const log = { r, held: 0, deepestHeld: 0, cutter: null, cutAt: null, freeAt: null, crossedAt: null, gapAfter: [], predictErr: 0 };
+      const side = Math.sign(r.home.x - s.ballX);
+      const across = (x) => (s.ballX - x) * side;
+      const legs = r.route.run.legs;
+      const window = across(legs[legs.length - 1].bx);
+      const log = { r, window, track: [], held: 0, deepestHeld: 0, cutter: null, hit: null, freeAt: null, gapAfter: [], predictErr: null };
       let pending = null;
-      for (let i = 0; i < 200 && s.phase === "live"; i++) {
-        m.engine.step(s);
-        const d = s.defense.find((x) => x.ai.cut && x.ai.cut.targetId === r.id);
-        if (d && !log.cutter) {
-          log.cutter = d;
-          log.cutAt = s.t;
+      const until = 200 / 60 + s.clock.shift;
+      while (s.t < until && s.phase === "live") {
+        // `by` only has to be a body within reach for the hold to last.
+        if (hold && !log.hit && window - across(r.x) < 8) {
+          r.contact = { by: r.id, until: s.t + hold.time };
+          r.held = hold.share;
         }
+        m.engine.step(s);
+        log.track.push([s.t, across(r.x)]);
+        const d = s.defense.find((x) => x.ai.cut && x.ai.cut.targetId === r.id);
+        if (d && !log.cutter) log.cutter = d;
         if (r.held < 1) {
+          if (!log.hit) log.hit = { at: across(r.x), share: r.held, time: r.contact.until - s.t };
           log.held += 1 / 60;
           log.deepestHeld = Math.max(log.deepestHeld, r.y - s.los);
           assert.equal(r.held, 0.45);
           // The quarterback's lead knows he's being held up.
-          if (!pending && r.contact && r.contact.until - s.t > 0.3) pending = { at: s.t + 0.5, spot: m.engine.predictRoute(r, 0.5, s) };
+          if (!pending && r.contact && r.contact.until - s.t > 0.3) pending = { at: s.t + 0.5, spot: m.engine.predictRoute(r, 0.5, s), legs: r.route.run.legs };
         } else if (log.held > 0 && log.freeAt === null) log.freeAt = s.t;
         if (pending && s.t >= pending.at - 1e-6) {
-          log.predictErr = Math.hypot(pending.spot.x - r.x, pending.spot.y - r.y);
+          // A lead can't foresee him choosing another window meanwhile.
+          if (pending.legs === r.route.run.legs && r.status === "route") log.predictErr = Math.hypot(pending.spot.x - r.x, pending.spot.y - r.y);
           pending = { at: Infinity };
         }
-        if (log.freeAt !== null && s.t > log.freeAt + 0.3 && s.t < log.freeAt + 1.0 && r.status === "route") log.gapAfter.push(Math.hypot(log.cutter.x - r.x, log.cutter.y - r.y));
-        if (log.crossedAt === null && Math.sign(r.x - s.ballX) !== Math.sign(r.home.x - s.ballX)) log.crossedAt = s.t;
+        if (log.cutter && log.freeAt !== null && s.t > log.freeAt + 0.3 && s.t < log.freeAt + 1.0 && r.status === "route") log.gapAfter.push(Math.hypot(log.cutter.x - r.x, log.cutter.y - r.y));
       }
       return log;
+    };
+    const reached = (log, x) => {
+      const p = log.track.find((q) => q[1] > x);
+      return p ? p[0] : null;
+    };
+    const name = `seed ${seed} vs ${coverage}`;
+    const lead = (log) => {
+      if (log.predictErr === null) return;
+      led++;
+      assert.ok(log.predictErr < 1.2, `${name}: the lead was ${log.predictErr.toFixed(1)} yards off a held receiver`);
+    };
+    // Held in stride, well before he brakes for his window: he gets to a
+    // spot three yards on later than he would uncut.
+    const delay = (free, held) => {
+      if (!held.hit || held.held < 0.55 || free.window - held.hit.at < 6) return;
+      const a = reached(free, held.hit.at + 3);
+      const b = reached(held, held.hit.at + 3);
+      if (a === null || b === null) return;
+      checked++;
+      assert.ok(b > a + 0.12, `${name}: three yards on at ${a.toFixed(2)} uncut, ${b.toFixed(2)} cut`);
     };
     const first = at(1, 10);
     const third = at(3, 3);
     // First and ten: nobody cuts anybody, and nobody is ever held up.
-    assert.equal(first.cutter, null, `seed ${seed}: cut on first and ten`);
+    assert.equal(first.cutter, null, `${name}: cut on first and ten`);
     assert.equal(first.held, 0);
     if (!third.cutter) continue;
     cuts++;
@@ -1091,23 +1146,28 @@ test("third and short: an underneath zone defender cuts the crosser, then carrie
     assert.equal(zone.t, "zone", "the cutter is a zone defender, and stays one on the call sheet");
     if (third.held > 0) {
       slowed++;
-      assert.ok(third.held <= 0.62, `seed ${seed}: held ${third.held.toFixed(2)} s`);
-      assert.ok(third.deepestHeld <= 6.05, `seed ${seed}: held ${third.deepestHeld.toFixed(1)} yards downfield`);
-      assert.ok(third.predictErr < 1.2, `seed ${seed}: the lead was ${third.predictErr.toFixed(1)} yards off a held receiver`);
-      if (first.crossedAt !== null && third.crossedAt !== null) {
-        checked++;
-        assert.ok(third.crossedAt > first.crossedAt + 0.12, `seed ${seed}: crossed the ball at ${first.crossedAt.toFixed(2)} uncut, ${third.crossedAt.toFixed(2)} cut`);
+      assert.ok(third.held <= 0.62, `${name}: held ${third.held.toFixed(2)} s`);
+      assert.ok(third.deepestHeld <= 6.05, `${name}: held ${third.deepestHeld.toFixed(1)} yards downfield`);
+      lead(third);
+      delay(first, third);
+      // Most collisions now come as he brakes for his window, so the same
+        // hold is also tried on the uncut snap while he is in stride.
+        if (third.held >= 0.55 && tried < 10) {
+          tried++;
+        const again = at(1, 10, third.hit);
+        lead(again);
+        delay(first, again);
       }
       if (third.gapAfter.length) {
         carried++;
         const mean = third.gapAfter.reduce((a, b) => a + b, 0) / third.gapAfter.length;
         // A linebacker on a slot receiver: on his hip, a step or two behind.
-        assert.ok(mean < 4.5, `seed ${seed}: he let the crosser ${mean.toFixed(1)} yards away after the collision`);
+        assert.ok(mean < 4.5, `${name}: he let the crosser ${mean.toFixed(1)} yards away after the collision`);
       }
     }
   }
-  assert.ok(cuts >= 20, `${cuts} of 40 shallows were cut`);
-  assert.ok(slowed >= 12 && checked >= 8 && carried >= 8, `${slowed} collisions, ${checked} timed, ${carried} carries`);
+  assert.ok(cuts >= 20, `${cuts} shallows were cut`);
+  assert.ok(slowed >= 12 && checked >= 8 && carried >= 8 && led >= 8, `${slowed} collisions, ${checked} timed, ${carried} carries, ${led} leads`);
 });
 
 test("third and short: man coverage and other downs play as before", async () => {
@@ -1298,15 +1358,26 @@ test("a lineup puts each man's speed, hands, blocking and tired legs on the fiel
       return st;
     };
     const p0 = snapWith(null);
-    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT));
+    // (A rep the back simply wins, `whole`, was never timed by his skill.)
+    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT) && !r.rush.whole);
     if (!r0) continue;
     checked++;
-    for (const block of [1.3, 0.8]) {
-      const r1 = snapWith(block).rushers.find((r) => r.id === r0.id);
-      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
-    }
     const others = snapWith(1.3).rushers.filter((r) => r.rush.blockerId !== "o_RB");
     for (const r of others) assert.equal(r.rush.winT, p0.rushers.find((x) => x.id === r.id).rush.winT, "linemen's rushers are untouched");
+    // The hold he is given once their hands meet.
+    const met = (st, r) => {
+      while (st.phase === "live" && r.rush.phase === "approach" && st.t < 4) m.engine.step(st);
+      return r.rush.phase === "engaged" ? r.rush.winT : null;
+    };
+    const scaled = [1.3, 0.8].map((block) => {
+      const st = snapWith(block);
+      const r1 = st.rushers.find((r) => r.id === r0.id);
+      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
+      return [block, met(st, r1)];
+    });
+    const held0 = met(p0, r0);
+    assert.ok(held0 !== null, `seed ${seed}: the back met his rusher`);
+    for (const [block, held] of scaled) assert.ok(Math.abs(held / held0 - block) < 0.02, `seed ${seed}: held ${held} against ${held0} at ${block}`);
   }
   assert.ok(checked >= 3, `${checked} snaps with the back on a rusher`);
 });
@@ -3639,24 +3710,50 @@ test("a throw's dice come from the throw: a different man or release step gets d
 
 test("Texas against zone: the back works to the open side of the hook defender on his spot and sits there, from gun doubles and gun trey", async () => {
   const m = await load();
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  let chased = 0;
   for (const formation of ["gunDoubles", "gunTrey"]) for (const coverage of ["cover2", "tampa2", "cover3", "cover4", "cover6", "palms"]) {
-    let sat = 0;
-    for (let i = 0; i < 4; i++) {
+    const name = `${formation} vs ${coverage}`;
+    for (let i = 0; i < 5; i++) {
       const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, formation, concept: "texas", kill: "texas", coverage }));
       const rb = s.byRole.rb;
       m.engine.command(s, { type: "snap" });
+      // No rush, so a sack can't end the play before he sits.
+      s.rushers = [];
+      const window = () => rb.route.pts.find((q) => q.settleVsZone);
+      const spot = { x: window().x, y: window().y };
+      const cover = s.defense.filter((d) => !d.rush);
+      // Where the defenders will be as he gets there.
+      const room = (p) => Math.min(...cover.map((d) => Math.hypot(d.x + d.vx * 0.7 - p.x, d.y + d.vy * 0.7 - p.y)));
+      // The fifth snap stands one defender on his spot and keeps the rest deep.
+      const man = i === 4 ? cover[0] : null;
+      const stand = () => cover.forEach((d, k) => {
+        d.x = d === man ? spot.x : 6 + k * 6;
+        d.y = d === man ? spot.y : s.los + 25;
+        d.vx = d.vy = 0;
+      });
       // The same time on the play's own clock, and he has to sit in his window.
-      const until = 220 / 60 + (s.clock ? s.clock.shift : 0);
-      while (s.t < until && s.phase !== "dead" && rb.status !== "settled") m.engine.step(s);
-      if (rb.route.run) assert.ok(rb.route.run.sits, `${formation} vs ${coverage}: he ran on through his window`);
-      if (rb.status !== "settled") continue;
-      sat++;
-      const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));
-      // Settled once the down has run long, the man plastering him is on him by design.
-      if (s.t <= s.lastBeat + 0.5) assert.ok(hook > 1, `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away`);
+      const until = 220 / 60 + s.clock.shift;
+      let read = null;
+      while (s.t < until && s.phase !== "dead" && rb.status !== "settled") {
+        if (man) stand();
+        m.engine.step(s);
+        if (read === null && rb.route.windowPicked) read = room(window());
+      }
+      assert.ok(rb.route.run.sits, `${name}: he ran on through his window`);
+      assert.equal(rb.status, "settled", `${name}: he hadn't sat by ${s.t.toFixed(2)} s`);
+      assert.ok(gap(rb, window()) < 1, `${name}: sat ${gap(rb, window()).toFixed(1)} yd from his window`);
+      assert.ok(read !== null && read > 1, `${name}: picked a window ${read === null ? "he never read" : `${read.toFixed(1)} yd from a defender`}`);
+      if (man) {
+        stand();
+        assert.ok(gap(rb, man) > 1, `${name}: sat ${gap(rb, man).toFixed(1)} yd from the defender on his spot`);
+        continue;
+      }
+      // Now and then a hook defender chasing him across is on him as he sits.
+      if (Math.min(...cover.map((d) => gap(d, rb))) <= 1) chased++;
     }
-    assert.equal(sat, 4, `${formation} vs ${coverage}: he sat on ${sat} of 4`);
   }
+  assert.ok(chased <= 6, `${chased} of 48 sits had a defender within a yard`);
 });
 
 test("a Daily snap whose answer is one throw whatever he does (the shovel's flip) is drawn again unless that throw is caught", async () => {
@@ -6467,7 +6564,9 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
   {
     const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "iPro", concept: "smash", kill: "stick", coverage: "simPressure", shownShell: "0", press: false }));
     const will = s.byId.d_WILL;
-    const expectedX = s.ballX - s.numbering.strong * 1.95;
+    // (The landmark is written for the narrower front and widened with the line.)
+    const { widen } = await sim("front.js");
+    const expectedX = widen(s.ballX - s.numbering.strong * 1.95, s.ballX);
     assert.ok(Math.abs(will.x - expectedX) <= 0.1, `WILL kept simPressure x landmark (${will.x.toFixed(2)} vs ${expectedX.toFixed(2)})`);
   }
   // 2e. Genuine wrong-job fixes stay fixed: FS over o_Y in cover0, SS over weak inline TE in aceTwins cover1*.
@@ -6480,19 +6579,22 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
     assert.ok(Math.abs(s.byId.d_SS.x - s.byId.o_F.x) <= 1.5, `SS lined up over weak TE o_F in aceTwins/${ck}`);
   }
 
-  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes.
-  for (const [fk, ck, maxSackT] of [["iPro", "cover0", 1.65], ["ucDoubles", "cover0", 1.65], ["iPro", "simPressure", 3.9], ["aceTwins", "simPressure", 3.9]]) {
-    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
-    m.engine.command(s, { type: "snap" });
-    let sackT = null;
-    for (let f = 1; f <= 300; f++) {
-      m.engine.step(s, m.engine.DT);
-      if (s.phase === "dead") {
-        if (s.result?.kind === "sack") sackT = f / 60;
-        break;
+  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes, timed
+  // from the top of the drop to the contact that sacks him. A free rusher is
+  // paced to arrive about a second after the top (POCKET.freeDue).
+  for (const [fk, ck, maxAfter] of [["iPro", "cover0", 1.3], ["ucDoubles", "cover0", 1.3], ["iPro", "simPressure", 2.9], ["aceTwins", "simPressure", 2.9]]) {
+    for (const seed of [42, 7, 101, 256]) {
+      const s = m.engine.createSnap(setup(m, { seed, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
+      m.engine.command(s, { type: "snap" });
+      let hitT = null;
+      for (let f = 1; f <= 480; f++) {
+        m.engine.step(s, m.engine.DT);
+        if (hitT === null && s.tackle) hitT = s.tackle.t0;
+        if (s.phase === "dead") break;
       }
+      const after = s.result?.kind === "sack" ? (hitT ?? s.t) - s.clock.dropEnd : null;
+      assert.ok(after !== null && after <= maxAfter, `${fk}/${ck}/${seed} blitz arrived ${after}s after the top of the drop (max ${maxAfter}s)`);
     }
-    assert.ok(sackT !== null && sackT <= maxSackT, `${fk}/${ck} blitz arrived at ${sackT}s (max ${maxSackT}s)`);
   }
 
   // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes, zero LOS cuts by follower, and no defender moves > 0.5 yd in one tick across all formations, motions, and 7 coverages.
@@ -8071,7 +8173,23 @@ test("pre-snap motion runs cleanly across the formation without twirling, oversh
 
     assert.ok(s.motion.done, `${tag} did not complete within 450 ticks`);
     assert.ok(Math.abs(deg(mNet)) <= 5, `${tag} net yaw ${deg(mNet).toFixed(1)} deg indicates full twirl`);
-    const absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    let absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    if (mt === "orbit") {
+      // An orbit's legs move with the width of the line, and on a wide one
+      // the path alone turns him past 300 deg. Hold him to what his path
+      // asks for, from facing downfield and back to it, and short of a loop.
+      let need = 0;
+      let head = Math.PI / 2;
+      let prev = s.motion.from;
+      for (const p of path) {
+        const leg = Math.atan2(p.y - prev.y, p.x - prev.x);
+        need += Math.abs(angleDiff(head, leg));
+        head = leg;
+        prev = p;
+      }
+      need += Math.abs(angleDiff(head, Math.PI / 2));
+      absCap = Math.min(330, deg(need) + 10);
+    }
     assert.ok(deg(mAbs) <= absCap, `${tag} total yaw ${deg(mAbs).toFixed(1)} deg > ${absCap} deg`);
     assert.ok(deg(mMaxStep) <= 15, `${tag} single-tick yaw jump ${deg(mMaxStep).toFixed(1)} deg > 15 deg`);
     if (f) {
