@@ -11,7 +11,7 @@ import { planOf } from "../qb/gfx/anim/under/turned.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
 
 const BOOT = "2027-01-02:shanahan", OTHER = "2027-01-11:johnson", DEEP = "2026-12-30:shanahan", GUN = "gunTrey/paShot", GUN2 = "gunTrey/paShot/-1";
-const SPUN = "2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "away:2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
+const SPUN = "mesh:2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "away:2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
 const WIDE = swing({ far: 170, from: 0.02, out: 0.4, hold: 0.25 });
 const FAST = swing({ far: 160, way: -1, from: 0, out: 0.25, back: 0.3 });
 const SMALL = swing({ far: 60, out: 0.35 });
@@ -166,10 +166,23 @@ test("on a boot's spin the ball comes back once the head has passed the back", (
   assert.equal(passedBack(createOffer(), T, s, [], 0, 0, at - 0.6), true);
   assert.equal(passedBack(createOffer(), { ...T, kind: "deep" }, s, [], 0, 0, at - 0.6), false);
   assert.equal(passedBack(createOffer(), { ...T, d: -0.8 }, s, [], 0, 0, at - 0.6), false, "a part turn");
+  // A back run straight up through the mesh, level as the fake ends
+  // ("mesh:"), for when no boot the game has brings one by in time.
+  const mesh = SPUN.startsWith("mesh:"), name = mesh ? SPUN.slice(5) : SPUN;
+  const drive = () => {
+    let from = null;
+    return (s) => {
+      if (s.phase === "presnap") return null;
+      const b = s.byRole.rb, q = s.qb;
+      if (!from) { const { back } = M.under.fakeOf(s); from = { x: b.x, at: back, v: (q.y - b.y) / back }; }
+      Object.assign(b, { x: from.x, y: q.y + from.v * (s.t - from.at), vx: 0, vy: from.v + (q.vy || 0) });
+      return null;
+    };
+  };
   // When the head goes on past the back while the ball is out.
   const track = createTrack(), O = createOffer();
   let P = null, past = -1;
-  const r = run(M, SPUN, { curve: "own", until: 1.8, each: (q, { s, d, f }) => {
+  const r = run(M, name, { curve: "own", until: 1.8, extra: mesh ? drive() : null, each: (q, { s, d, f }) => {
     P ||= planOf(M.under.fakeOf(s), M.under.TAKE.hit);
     const H = track.step(f, s, q.dt);
     if (H && past < 0 && passedBack(O, H, s, d.list, q.cam.x, q.cam.y, q.cam.yaw) && q.t > P.go + P.reach * 0.7 && q.t < P.back) past = q.t;
@@ -179,7 +192,7 @@ test("on a boot's spin the ball comes back once the head has passed the back", (
   const x = (t) => r.frames.find((q) => q.t >= t - 1e-6).v[0];
   assert.ok(x(past) < -0.3, `offered: ${x(past)}`);
   assert.ok(x(past + 0.2) > 0, `back in: ${x(past + 0.2)}`);
-  clean(run(M, SPUN, { curve: "own", act: { kind: "throw", at: past + 0.15 }, until: past + 0.8 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
+  clean(run(M, name, { curve: "own", extra: mesh ? drive() : null, act: { kind: "throw", at: past + 0.15 }, until: past + 0.8 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
 });
 
 test("early throws and scrambles draw the fake in cleanly", () => {
