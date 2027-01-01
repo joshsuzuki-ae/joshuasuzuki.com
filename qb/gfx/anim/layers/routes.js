@@ -98,7 +98,9 @@ export default function create() {
 
       if (N && (!B.live || B.quit || N.key !== B.plan.key)) {
         const again = N.key === o.key && !fresh;
-        const busy = B.live && !B.quit && !B.done && B.tau < (B.kind === STOP ? 0.8 : 0.3) && B.tau > -0.5;
+        // A gentle bend that follows waits until the cut before it has run out.
+        const hold = B.kind === STOP ? 0.8 : N.kind === "speed" && B.kind !== SPEED ? 0.75 : 0.3;
+        const busy = B.live && !B.quit && !B.done && B.tau < hold && B.tau > -0.5;
         const late = !fresh && N.until < (N.kind === "stop" ? -0.5 : -0.15);
         if (!again && !busy && !late && share > 0.3 && !(fresh && N.until < -1)) {
           copyPlan(B.plan, N);
