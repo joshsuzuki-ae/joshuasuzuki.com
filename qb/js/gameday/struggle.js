@@ -88,3 +88,35 @@ export function struggleFace(state, p) {
   if (!T || T.carrier !== p.id || T.kind !== "sack" || state.phase === "dead" || !tackleOf(state)) return null;
   return pocketFace(state, T);
 }
+
+const off = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+// The head of the man the camera sits in, going down and lying there after
+// a hit from the side (most sacks now). Nobody sees it but him. It is kept
+// within `HELD` radians of downfield, so that a view following it is never
+// drawn round past a quarter turn, where it takes the head for one tipped
+// over the top, and has time to come back downfield as he gets up. The
+// head turns about the upright through his neck, keeping its tip and
+// height. `held` is kept between frames and has `yaw`, the way the head
+// now faces; `u` is seconds since the whistle.
+const HELD = 0.6;
+export function holdHead(J, held, u, back, len) {
+  const f = J.headFwd, t = J.headUp;
+  // (On his back, the way his body faces, as aimHead in captured.js has it.)
+  const yaw = back ? Math.atan2(J.right[0] + J.hipRight[0], -(J.right[1] + J.hipRight[1])) : Math.atan2(f[1], f[0]);
+  // (Followed on round, so that it never swaps sides behind him.)
+  const was = held.off === undefined ? 0 : held.off;
+  held.off = was + off(yaw - UP, was);
+  const far = Math.abs(held.off), soft = HELD / 2;
+  const kept = far <= soft ? far : soft + soft * Math.tanh((far - soft) / soft);
+  // (Eased in as he starts down, before a view follows his head.)
+  const k = Math.min(1, Math.max(0, u / 0.25));
+  const by = -Math.sign(held.off) * (far - kept) * k * k * (3 - 2 * k);
+  held.yaw = yaw + by;
+  if (by === 0) return J;
+  const c = Math.cos(by), s = Math.sin(by);
+  J.headFwd = [f[0] * c - f[1] * s, f[0] * s + f[1] * c, f[2]];
+  J.headUp = [t[0] * c - t[1] * s, t[0] * s + t[1] * c, t[2]];
+  J.head = [J.neck[0] + J.headUp[0] * len, J.neck[1] + J.headUp[1] * len, J.neck[2] + J.headUp[2] * len];
+  return J;
+}

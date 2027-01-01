@@ -1,6 +1,7 @@
 import { hypot2, hypot3, unit3, unitInto, square3, set3, v3, apartSegs } from "./legacy-math.js";
 import { DIM, solve, solveInto, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
+import { holdHead } from "./struggle.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
@@ -408,7 +409,7 @@ function aimHead(J, aim, since, dt, k) {
       // (His face to the sky: the way his body faces, a quarter turn from
       // the line of his shoulders and hips.)
       const rx = J.right[0] + J.hipRight[0], ry = J.right[1] + J.hipRight[1];
-      aim.yaw = Math.atan2(rx, -ry);
+      aim.yaw = aim.held ?? Math.atan2(rx, -ry);
       aim.tip = Math.atan2(f[2], f[0] * Math.cos(aim.yaw) + f[1] * Math.sin(aim.yaw));
     }
     aim.from = [...f];
@@ -417,7 +418,7 @@ function aimHead(J, aim, since, dt, k) {
   const tip = aim.tip * (1 - smooth(SLOW_RISE.levels[0], SLOW_RISE.levels[1], since));
   // (It turns once it is nearly level: turning a head that is tipped
   // right back or right down is rolling it.)
-  const rate = SLOW_RISE.turnsAt * (1 - smooth(0.35, 0.6, Math.abs(tip))) * dt;
+  const rate = (aim.rate || SLOW_RISE.turnsAt) * (1 - smooth(0.35, 0.6, Math.abs(tip))) * dt;
   aim.yaw += clamp(angleDiff(Math.PI / 2, aim.yaw), -rate, rate);
   const cy = Math.cos(aim.yaw), sy = Math.sin(aim.yaw), ct = Math.cos(tip), st = Math.sin(tip);
   // (Over the first tenth of a second, from exactly how it was.)
@@ -2247,6 +2248,11 @@ export function createCaptured(lib) {
         // downfield as he gets to his feet.)
         const rising = d.rises && u >= d.rises.rise ? (u - d.rises.rise) / (d.rises.up - d.rises.rise) : -1;
         const J = place(r.out, x, y, d.face + (rising >= 0 ? d.rises.spin * smooth(SLOW_RISE.spins[0], SLOW_RISE.spins[1], rising) : 0), k, build);
+        // (His head is kept near downfield while he lies: struggle.js.)
+        if (state.physics === 2 && ctx.eyes === p.id && !d.wrap && (rising < 0 || d.rises.aim.yaw === undefined)) {
+          holdHead(J, (d.held ||= {}), u, d.back, DIM.head * k);
+          if (rising >= 0) [d.rises.aim.held, d.rises.aim.rate] = [d.held.yaw, 2];
+        }
         if (rising >= 0) aimHead(J, d.rises.aim, u - d.rises.rise, dt, k);
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {
