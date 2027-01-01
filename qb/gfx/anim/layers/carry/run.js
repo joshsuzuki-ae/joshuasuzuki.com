@@ -22,12 +22,12 @@ export function createRun() {
     // The move under way.
     act: "", dir: 1, t0: 0, rate: 1, h0: 0, h1: 0, gain: 1, slide: 1, fade: 1, quit: false, u: 0, foe: null, src: null, done: -9, doneSrc: null,
     path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, stretch: 0, since: 9, now: 0, ret: 0, retAt: 0.3, quick: false, soon: false, screen: false,
-    jab: 0, open: 0, out: false, arc: TURN, from: 0, meet: 0, sharp: false, faced: 0, facing: 0, pickT: 0,
+    jab: 0, open: 0, out: false, arc: TURN, from: 0, meet: 0, sharp: false, faced: 0, facing: 0, pickT: 0, go: false, lapsed: null,
   };
 }
 export function resetRun(G) {
   G.w = 0; G.seen = false; G.act = ""; G.src = G.doneSrc = null; G.done = -9; G.missed = null; G.missedT = -9; G.foe = null;
-  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = G.out = G.sharp = false; G.arc = TURN; G.facing = G.jab = G.open = 0;
+  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = G.lapsed = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = G.out = G.sharp = false; G.arc = TURN; G.facing = G.jab = G.open = 0;
   resetWatch(G.watch);
 }
 
@@ -404,9 +404,10 @@ export function coming(G, m, it, t, lead) {
 // at angle `a`. Behind the hip he turns his shoulders back to meet him.
 const lands = (d, a) => a > -0.35 && a < 2.55 && d < lerp(1.5, 1.4, smooth(1.8, 2.5, a));
 // When the hand can first land on man `it` between `from` and `to`, or NaN.
-export function meetAt(G, m, it, t, from, to) {
+// `more` widens that for a forecast.
+export function meetAt(G, m, it, t, from, to, more = 0) {
   const end = G.path ? Math.min(to, G.path.end - 0.05) : to;
-  for (let u = from; u <= end + 1e-6; u += 0.04) { relAt(G, m, it, t, u); if (lands(O.d, O.a)) return u; }
+  for (let u = from; u <= end + 1e-6; u += 0.04) { relAt(G, m, it, t, u); if (lands(O.d - more, O.a - (O.a > 1 ? more : 0))) return u; }
   return NaN;
 }
 // The same for a recorded stiff arm on the measured body: a short, sharp
@@ -418,8 +419,9 @@ function shoveAt(G, m, it, t, at, since, known, run) {
     G.meet = from <= to ? meetAt(G, m, it, t, from, to) : NaN;
     if (G.meet === G.meet && stays(G, m, it, t, Math.max(at - 0.3, start), 1.2, 0.6) >= STAY) G.sharp = false; else G.sharp = true;
   } else {
-    G.meet = meetAt(G, m, it, t, Math.max(t, first), known ? at + 0.22 : t + 0.75);
-    G.sharp = !(G.meet === G.meet && stays(G, m, it, t, t, 1.2, 0.6) >= STAY);
+    G.meet = meetAt(G, m, it, t, Math.max(t, first), known ? at + 0.22 : t + 0.75, 0.3);
+    // Live, only a man already alongside is counted on to stay.
+    G.sharp = !(G.meet === G.meet && stays(G, m, it, t, t, 1.2, 0.2) >= STAY);
   }
   if (G.meet === G.meet) return "stiff";
   const as = answerTo(G, m, it, t, at, since);
@@ -501,11 +503,24 @@ function choose(G, m, F, t, dt, snap, run, since) {
     let side = r.side < 0 ? -1 : 1;
     if (r.kind === "stiff" && r !== G.doneSrc) {
       // Live, a man not yet foreseen in reach is looked at again until he misses.
-      const again = soft && !G.path && G.pick === r && !!by && G.pickAs !== "stiff" && G.src !== r && t - G.pickT > 0.08 && (!q || t - q.t0 < 0.1) && t - r.t0 < 0.9;
+      const again = soft && !G.path && G.pick === r && !!by && G.pickAs !== "stiff" && G.src !== r && G.lapsed !== r && t - G.pickT > 0.08 && (!q || t - q.t0 < 0.1) && t - r.t0 < 0.9;
       if (G.pick !== r || (!G.pickAs && by) || again) {
-        G.pick = r; G.pickBy = who; G.pickAs = ""; G.pickT = t;
+        G.pick = r; G.pickBy = who; G.pickAs = ""; G.pickT = t; G.go = false;
         if (by) G.pickAs = soft ? shoveAt(G, m, by, t, r.t0 + gap, since, !!q, run || qb) : answerTo(G, m, by, t, r.t0 + gap, since);
         if (!soft) G.sharp = false;
+      }
+      if (soft && !G.path && by && G.pickAs === "stiff" && G.sharp && !G.go) {
+        // The forecast is brought up to date as he closes. The arm waits
+        // until he is near and foreseen in reach soon.
+        const at = meetAt(G, m, by, t, Math.max(t, run || qb ? -9 : t - since + 0.32), t + 0.8, 0.3);
+        const d = relAt(G, m, by, t, t).d;
+        if (at === at && at - t <= 0.22 && d < 2.6) { G.meet = at; G.go = true; }
+        else if (t - r.t0 > 1.1 || (q && t - q.t0 > 0.2)) {
+          // He never came: answer as for a man out of reach.
+          const as = answerTo(G, m, by, t, r.t0 + gap, since);
+          G.pickAs = as === "stiff" ? "cover" : as; G.lapsed = r;
+        }
+        else G.meet = Math.max(at === at ? at : 0, t + 0.3);
       }
       const waits = soft && !G.path && !q && !!by && G.pickAs !== "stiff" && t - r.t0 < 0.3;
       if (waits) { /* he may yet come into reach */ }
@@ -518,7 +533,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       } else {
         // The arm goes out a little before the two meet.
         const as = G.pickAs || "any", sharp = as === "stiff" && G.sharp;
-        const from = sharp ? G.meet - 0.16 : as === "stiff" ? r.t0 + gap - 0.4 : Math.max(r.t0, r.t0 + gap - 0.2);
+        const from = sharp ? G.meet - (G.path ? 0.16 : 0.22) : as === "stiff" ? r.t0 + gap - 0.4 : Math.max(r.t0, r.t0 + gap - 0.2);
         const to = sharp ? G.meet + 0.9 : as === "stiff" ? Math.max(endAt(r), r.t0 + gap + 0.7) : as === "cover" ? r.t0 + gap + 0.25 : Math.max(endAt(r), r.t0 + gap + 0.3);
         if (t >= from && t <= to) { G.stiffBy = r; G.stiffAt = who; G.stiffAs = as; }
         else if (t > to) G.doneSrc = r;

@@ -278,6 +278,8 @@ function told(R, m, F, G, dt, cut, offOf) {
   // With no man in view there is nothing to shove.
   if (!it) { if (R.told) G.doneSrc = r; return end(); }
   const off = offOf(it);
+  // Live, a man he was covering up for may yet come into reach.
+  if (R.told && R.move === "cover" && G.stiffAs === "stiff" && G.sharp && G.now <= G.meet + 0.3) startShove(R, m, F, it, off, true);
   if (!R.told) {
     let jab = G.stiffAs === "stiff" && G.sharp;
     if (G.stiffAs === "any" && F.play.physics === 2 && !G.act && !(it.p.down > 0)) {
