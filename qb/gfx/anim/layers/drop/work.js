@@ -4,8 +4,8 @@
 // move, it hands both back to the usual stepper.
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
 import { replayed, tackleAt } from "../../sim-read.js";
-import { readDrop, plannable, fakeOf, pathAt, speedAt, hitchesOf, hitchEnd, moveBefore, movedBy, chance, vary } from "./read.js";
-import { planDrop, bodyAt, swingAt, setSpot, BASE } from "./plan.js";
+import { readDrop, plannable, pullOf, readPull, fakeOf, pathAt, speedAt, hitchesOf, hitchEnd, moveBefore, movedBy, chance, vary } from "./read.js";
+import { planDrop, planPull, bodyAt, swingAt, setSpot, BASE } from "./plan.js";
 
 const DOWNFIELD = Math.PI / 2, hyp = Math.hypot;
 const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -88,7 +88,16 @@ export function stepDrop(C, m, F, dt, init, line) {
   if (init) C.drop = null;
   if (mode === "stance") { C.drop = null; return null; }
   let D = C.drop;
-  if (D === undefined || D === null) {
+  if (!D && s.rpoRun) {
+    const h = pullOf(s);
+    // A throw on its way has his feet from the start.
+    const tape = replayed(s, F.ctx), soon = tape ? !!s.throwInfo && s.throwInfo.t < t + 0.6 : !!s.throwQueue;
+    if (!h || mode !== "pocket" || C.th || C.free || soon || t < h.t0 - 1e-6) { C.drop = false; return null; }
+    if (meshHolds(m, h, t)) { C.drop = false; return null; }
+    D = C.drop = create(planPull(readPull(s, h), C.k, m.sk.sides[0].leg.reach / 1.03));
+    D.fresh = init && !C.seedFrom;
+    D.enter = !D.fresh;
+  } else if (D === undefined || D === null) {
     if (mode === "after" || !plannable(s)) { C.drop = false; return null; }
     const G = planFor(s, C.k, m.sk.sides[0].leg.reach / 1.03, replayed(s, F.ctx));
     if (!G) { C.drop = false; return null; }
@@ -122,7 +131,10 @@ export function stepDrop(C, m, F, dt, init, line) {
 
   if (D.stage === "wait") {
     if (gone) leave(D, C, "gone", first);
-    else if (t >= G.R.from && (!G.R.from || first || fakeOver(C, G, t))) {
+    else if (G.R.pull) {
+      if (speed / u > 1.5) leave(D, C, "fast", first);
+      else { take(D, C, first, dt); D.ex = ex; D.ey = ey; settleIn(D, C, s, t, line, true); D.back = true; D.pulled = true; }
+    } else if (t >= G.R.from && (!G.R.from || first || fakeOver(C, G, t))) {
       if (t >= G.done - 0.05 || (t > G.last && moveBefore(s, t))) {
         if (first && G.adjust && t < G.adjust.t1 && !moveBefore(s, t) && err < most) {
           // Cut into the stop: the feet as the drop left them.
@@ -181,7 +193,7 @@ export function stepDrop(C, m, F, dt, init, line) {
   // How much of his body follows.
   const want = D.on ? 1 : 0;
   if (first) D.w = want;
-  else D.w = clamp(D.w + (want ? dt / (D.back ? 0.4 : G.R.from ? 0.45 : 0.2) : -dt / (C.free ? 0.25 : 0.35)), 0, 1);
+  else D.w = clamp(D.w + (want ? dt / (D.pulled ? 0.42 : D.back ? 0.4 : G.R.from ? 0.45 : 0.2) : -dt / (C.free ? 0.25 : 0.35)), 0, 1);
   if (!D.on && D.w <= 0) return null;
 
   if (D.on) {
@@ -190,6 +202,15 @@ export function stepDrop(C, m, F, dt, init, line) {
     steer(D, C, s, t, dt, line, first);
   }
   return D;
+}
+
+// Whoever plays the mesh over him (layers/handoff.js) keeps his feet
+// until just before it hands him back.
+function meshHolds(m, h, t) {
+  const X = m.exch;
+  if (!X || !X.on || !(X.w >= 1) || t > h.t0 + 0.8) return false;
+  const e0 = X.clock && X.clock.e0;
+  return !(Number.isFinite(e0) && t >= e0 - 0.04);
 }
 
 // A throw made on the move leaves the feet to his gait in time for the
@@ -202,7 +223,7 @@ function leavesToGait(th, C, D) {
 }
 
 function take(D, C, first, dt = 0) {
-  D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = D.gC = undefined;
+  D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.pulled = false; D.gH = D.gC = undefined;
   if (first) return;
   // Feet in the air come down where they were going.
   for (const ft of C.feet) {
@@ -224,12 +245,16 @@ function leave(D, C, why, first = false) {
 // Steered across his drop so far that a planted foot cannot hold until
 // its turn comes.
 function stranded(D, C, t) {
-  const G = D.G, u = G.u;
+  const G = D.G, u = G.u, off = hyp(D.dvx, D.dvy);
+  if (off <= 0.8) return false;
   for (const ft of C.feet) {
-    if (ft.sw || hyp(ft.x - C.X - C.ox.x, ft.y - C.Y - C.oy.x) / u < 0.68) continue;
+    if (ft.sw) continue;
     let up = Infinity;
     for (let j = D.next; j < G.steps.length; j++) if (G.steps[j].f === ft.i) { up = G.steps[j].t0; break; }
-    if (up - t > 0.08 && hyp(D.dvx, D.dvy) > 0.8) return true;
+    if (up - t <= 0.05) continue;
+    // Where he will be over it by then, or soon.
+    const a = Math.min(up - t, 0.12), x = ft.x - C.X - C.ox.x, y = ft.y - C.Y - C.oy.x;
+    if (hyp(x, y) / u > 0.68 || hyp(x - D.dvx * a, y - D.dvy * a) / u > 0.72) return true;
   }
   return false;
 }
@@ -242,7 +267,9 @@ function handBack(C) {
     const S = ft.sw;
     if (!S || !S.drop) continue;
     const o = A[1 - ft.i], later = !!o.sw && (o.sw.drop ? o.sw.t1 > S.t1 : (1 - o.sw.u) * o.sw.dur > (1 - S.u) * S.dur);
-    const rem = clamp((1 - S.u) * S.dur, moving ? 0.14 : 0.12, moving ? (later || C.free ? 0.2 : 0.26) : 0.22), far = hyp(S.tx - ft.x, S.ty - ft.y) / k;
+    // Nearly down as he breaks out, it finishes its own step.
+    const down = !!C.free && S.u > 0.75 && later;
+    const rem = down ? clamp((1 - S.u) * S.dur, 0.06, 0.14) : clamp((1 - S.u) * S.dur, moving ? 0.14 : 0.12, moving ? (later || C.free ? 0.2 : 0.26) : 0.22), far = hyp(S.tx - ft.x, S.ty - ft.y) / k;
     let tx = S.tx, ty = S.ty;
     const nx = C.X + C.ox.x + C.vx * rem, ny = C.Y + C.oy.x + C.vy * rem, d = hyp(tx - nx, ty - ny) / (0.46 * k);
     if (d > 1) { tx = nx + (tx - nx) / d; ty = ny + (ty - ny) / d; }
@@ -284,7 +311,7 @@ function steer(D, C, s, t, dt, line, first) {
   if (H) {
     const x = (t - H.t0) / (H.t1 - H.t0);
     const env = smooth(-0.05, 0.3, x) * (1 - smooth(0.75, 1.6, x));
-    square = env * (H.kind === "climb" ? 0.45 : H.kind === "slide" ? 0.2 : 0.18);
+    square = H.kind === "pull" ? 0 : env * (H.kind === "climb" ? 0.45 : H.kind === "slide" ? 0.2 : 0.18);
     push = Math.sin(Math.PI * clamp(x, 0, 1));
     dip = Math.sin(Math.PI * clamp(x * 1.6, 0, 1)) * (1 - smooth(0.5, 0.7, x));
   }
@@ -342,7 +369,9 @@ export function trackTurn(D, S, g, key, dt) {
   const prev = D[key], ff = prev === undefined ? 0 : clamp(wrap(g - prev) / dt, -12, 12);
   D[key] = g;
   const e = wrap(g - S.x) - ff * dt;
-  const want = clamp(ff + clamp(e * 9, -7, 7), -10, 10);
+  // Out of a mesh he comes round over the two steps.
+  const most = D.pulled ? 6.5 : 10;
+  const want = clamp(ff + clamp(e * 9, -7, 7), -most, most);
   S.v += clamp(want - S.v, -160 * dt, 160 * dt);
   S.x += S.v * dt;
   return S.x;
@@ -510,6 +539,8 @@ function settleIn(D, C, s, t, line, placed) {
     const A = G.adjust, t0 = Math.max(A.t0, t);
     D.queue.push({ ...A, t0, t1: t0 + (A.t1 - A.t0), to: [A.to[0] + D.ex, A.to[1] + D.ey, A.to[2]], share: 1 });
   }
+  // Taken up late, the step back is still played.
+  if (h && h.kind === "pull" && t < hitchEnd(h) + 0.3 && !D.lay) D.seen = -1;
   if (h && D.seen < 0) {
     const x = ease((t - h.t0) / (hitchEnd(h) - h.t0));
     D.ax = C.X - h.dx * x; D.ay = C.Y - h.dy * x; D.rest = 0;
@@ -552,11 +583,11 @@ function carryOn(D, C, ft, to, t, dur) {
 // Lays out the steps of one move from where he is to (x, y).
 function startMove(D, C, h, t) {
   const u = D.G.u, T = clamp(hitchEnd(h) - h.t0, 0.36, 1.2), n = hyp(h.dx, h.dy), len = n / u;
-  const kind = h.kind === "climb" || h.kind === "slide" || h.kind === "hitch" ? h.kind : len > 0.75 ? "climb" : "hitch";
+  const kind = h.kind === "climb" || h.kind === "slide" || h.kind === "hitch" || h.kind === "pull" ? h.kind : len > 0.75 ? "climb" : "hitch";
   const c = Math.cos(D.line), sn = Math.sin(D.line);
   D.px = n > 1e-3 ? h.dx / n : c; D.py = n > 1e-3 ? h.dy / n : sn;
   const x0 = D.ax, y0 = D.ay, x1 = x0 + h.dx, y1 = y0 + h.dy;
-  D.move = { t0: h.t0, t1: h.t0 + T, dx: h.dx, dy: h.dy, kind, est: !!h.est, ghost: !!h.ghost, x0, y0, x1, y1 };
+  D.move = { t0: h.t0, t1: h.kind === "pull" ? Math.max(h.t0 + T, t + 0.5) : h.t0 + T, dx: h.dx, dy: h.dy, kind, est: !!h.est, ghost: !!h.ghost, x0, y0, x1, y1 };
   // A front foot still out from the stop, or on its way in, is gathered
   // in this move.
   const out = D.queue.length > 0 && !!D.queue[0].adjust, L = C.feet[0];
@@ -567,7 +598,22 @@ function startMove(D, C, h, t) {
   const fwd = D.px * c + D.py * sn;
   const at = (f) => [lerp(x0, x1, f), lerp(y0, y1, f)];
   const lift = clamp(0.05 + len * 0.05, 0.055, 0.1);
-  if (kind === "hitch" && len < 0.9) {
+  if (kind === "pull") {
+    // Out of the mesh: the back foot reaches back and plants, then the
+    // front foot gathers into the set. A front foot in the air leads.
+    const T2 = clamp(left, 0.46, 0.54), A = C.feet;
+    const f = A[0].sw && !A[1].sw && A[0].sw.u < 0.6 ? 0 : 1;
+    let at0 = t0;
+    for (const i of [f, 1 - f]) {
+      const ft = A[i], g = setSpot(i, x1, y1, D.line, u, [0, 0, 0]), far = hyp(g[0] - ft.x, g[1] - ft.y) / u;
+      const dur = clamp(T2 * 0.54 + Math.max(0, far - 0.45) * 0.2, 0.25, 0.36);
+      if (ft.sw) carryOn(D, C, ft, g, t, dur);
+      else queue(D, i, at0, dur, x1, y1, D.line, 1, clamp(0.05 + far * 0.06, 0.06, 0.1), i ? "plant" : "gather");
+      // Turned well away from the set, the other foot cannot wait as long.
+      const twist = Math.abs(wrap(A[1 - i].yaw - (D.line - BASE.hip)));
+      at0 += dur * lerp(0.75, 0.5, smooth(1.2, 2, twist));
+    }
+  } else if (kind === "hitch" && len < 0.9) {
     // Off the back foot, which comes under him; then the front foot resets.
     const T2 = clamp(left * 0.85, 0.36, 0.5), d = T2 * 0.52;
     const home = setSpot(0, x1, y1, D.line, u, [0, 0, 0]);
@@ -631,11 +677,14 @@ function pocket(D, C, s, t, dt) {
   const h = moveBefore(s, t);
   if (h && h.t0 > D.seen) {
     D.seen = h.t0;
-    if (t < hitchEnd(h) - 0.1) {
+    const pull = h.kind === "pull";
+    if (t < hitchEnd(h) + (pull ? 0.3 : -0.1)) {
       if (H && !H.ghost) { D.ax = C.X; D.ay = C.Y; }
       else { D.ax = C.X + D.gx; D.ay = C.Y + D.gy; }
       const x = ease((t - h.t0) / (hitchEnd(h) - h.t0));
       if (!h.est) { D.ax -= h.dx * x; D.ay -= h.dy * x; }
+      // Drawn aside for the mesh, he comes back over his own spot.
+      if (pull && hyp(D.ax - G.end[0], D.ay - G.end[1]) < 0.6 * Math.max(1, u)) { D.ax = G.end[0]; D.ay = G.end[1]; }
       startMove(D, C, h, t);
     }
   } else if (!hitchesOf(s) && !th && (!H || t > H.t1 + 0.1)) {

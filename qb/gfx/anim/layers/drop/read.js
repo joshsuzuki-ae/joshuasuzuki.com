@@ -189,6 +189,16 @@ function seenPath(s, end) {
   return r.at;
 }
 
+// What stands for a drop after an RPO pull: no steps of its own, only
+// the spot he pulled it on.
+export function readPull(s, h) {
+  const E = s.dropTarget && num(s.dropTarget.x) && num(s.dropTarget.y) ? s.dropTarget : s.qb;
+  const P = finish(eased(E, E, 0, h.t0));
+  P.known = true;
+  const c = clockOf(s), snap = snapDuration(s);
+  return { path: P, start: h.t0, end: h.t0, setAt: 0, screen: false, snap, under: c && c.kind ? c.kind === "center" : snap < 0.2, from: h.t0, fake: 0, steps: 0, style: "shuffle", seed: snapSeed(s), pull: h };
+}
+
 // { path, start, end, setAt, snap, under, steps, style, seed, from, fake }
 // `setAt`: when his feet are set to throw, or 0 when the clock gives none.
 // `from` > 0: the part of the drop after a fake.
@@ -220,6 +230,15 @@ export function readDrop(s, from = 0, tape = false) {
 }
 
 // ---- Pocket moves.
+// The short step back after pulling the ball on an RPO, as a move.
+const PULLED = new WeakMap();
+export function pullOf(s) {
+  const Q = s && s.rpoRun, h = Q && Q.settle;
+  if (!h || !measured(s) || !num(h.t0) || !num(h.t1) || !num(h.dy) || h.t1 <= h.t0 + 0.05 || h.t0 <= 0 || Math.abs(h.dy) > 2) return null;
+  let r = PULLED.get(h);
+  if (!r) PULLED.set(h, (r = { t0: h.t0, t1: h.t1, dx: num(h.dx) ? h.dx : 0, dy: h.dy, kind: "pull" }));
+  return r;
+}
 // The records of s.hitches; null when the snap keeps none.
 export const hitchesOf = (s) => (s && Array.isArray(s.hitches) ? s.hitches : null);
 export const soundHitch = (h) => !!h && num(h.t0) && num(h.dx) && num(h.dy);
@@ -232,6 +251,7 @@ export function moveBefore(s, t) {
   const L = hitchesOf(s);
   let rec = null;
   if (L) for (let i = L.length - 1; i >= 0; i--) if (soundHitch(L[i]) && L[i].t0 <= t) { rec = L[i]; break; }
+  if (!rec && s && s.rpoRun) { const p = pullOf(s); if (p && p.t0 <= t) rec = p; }
   const E = s && s.events;
   if (!Array.isArray(E)) return rec;
   for (let i = E.length - 1; i >= 0; i--) {
@@ -248,6 +268,8 @@ export function moveBefore(s, t) {
 // Ground the recorded moves have covered by `t`.
 export function movedBy(s, t, o) {
   o.x = o.y = 0;
+  const p = s && s.rpoRun ? pullOf(s) : null;
+  if (p && p.t0 <= t) { const u = clamp((t - p.t0) / (hitchEnd(p) - p.t0), 0, 1), e = u * u * (3 - 2 * u); o.x = p.dx * e; o.y = p.dy * e; }
   const L = hitchesOf(s);
   if (!L) return o;
   for (let i = 0; i < L.length; i++) {

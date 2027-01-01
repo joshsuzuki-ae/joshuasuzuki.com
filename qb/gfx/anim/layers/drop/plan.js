@@ -527,12 +527,31 @@ export function planDrop(R, k, size = 1, join = null) {
   };
 }
 
+// No drop to speak of: the pocket's footwork alone, from `R.from` on.
+export function planPull(R, k, size = 1) {
+  const P = R.path, u = k * size, h = R.pull, t = h.t0;
+  const from = [0, 1].map((i) => setSpot(i, P.x0, P.y0, DOWNFIELD, u));
+  // Weight goes onto the back leg as it lands.
+  const sink = (x) => smooth(t + 0.1, t + 0.32, x) * (1 - smooth(t + 0.4, t + 0.9, x));
+  return { low: new Float32Array(2), level: 0, adjust: null, sit: BASE.rest, crossedEnd: false,
+    R, P, u, k, size, miss: 0, rest: BASE.rest, n: 0, count: 0, want: 0, style: "shuffle", steps: [], from, I: 0.3, D: 0, peak: 0, strain: 0, give: 0,
+    shift: (x) => BASE.rest + 0.06 * sink(x), sinkAt: sink,
+    first: t - 0.5, last: t, done: t, t0: t - 0.8, hipOpen: BASE.hip, chestOpen: BASE.chest, hipAt: () => BASE.hip, chestAt: () => BASE.chest, skew: 0,
+    end: [P.x0, P.y0], times: [], cx: -P.uy, cy: P.ux, fast: 0, crossed: 0,
+  };
+}
+
 // ---- The body over the steps.
 // Fills o: hip, chest (radians off downfield, opening right), h (share of
 // standing height), back (body units along the drop), side, lean (toward
 // the line), twist, go (0..1 how much he is under way).
 export function bodyAt(G, t, o) {
   const { steps, n, times, last, fast } = G, level = G.level > 0;
+  if (G.sinkAt) {
+    const sink = G.sinkAt(t);
+    o.hip = BASE.hip; o.chest = BASE.chest; o.go = 0; o.h = 0.955 - 0.025 * sink; o.back = G.shift(t); o.side = o.twist = 0; o.lean = 0.025 + 0.06 * sink; o.sink = sink;
+    return o;
+  }
   o.hip = G.hipAt(t); o.chest = G.chestAt(t);
   const go = smooth(G.t0 - 0.05, G.first, t) * (1 - smooth(last - 0.1, last + 0.3, t));
   o.go = go;

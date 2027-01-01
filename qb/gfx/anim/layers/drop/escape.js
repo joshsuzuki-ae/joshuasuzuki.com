@@ -1,14 +1,13 @@
 // Shapes a scramble whose speed builds and dies over several strides
 // (../../free-animation.js). On snaps run on the newer physics it follows
-// the acceleration he is seen to have: the gentler he gathers speed, the
-// more of it applies. Earlier legs keep the stride as it was.
+// the acceleration he is seen to have. Earlier legs keep the stride as it was.
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 
 const hyp = Math.hypot;
 
-// How much applies at a hardest start of `peak` yd/s²: all of it for legs
-// that build from a step, less for abrupt ones.
-export const softness = (s, peak = 0) => (s && s.physics === 2 ? lerp(1, 0.4, smooth(11.5, 14.5, peak)) : 0);
+// How much applies: all of it on the newer physics, whose scrambles carry
+// weight.
+export const softness = (s) => (s && s.physics === 2 ? 1 : 0);
 
 // Reads how he is gathering or shedding speed. Z.drive, Z.brake, Z.calm
 // 0..1; Z.lead: the speed he is building to.
@@ -17,20 +16,18 @@ export function readEscape(Z, C, dt, init, s) {
   if (!softness(s)) { Z.soft = Z.drive = Z.brake = Z.calm = 0; Z.lead = v; return Z; }
   const ux = sp > 0.2 ? Z.vx / sp : 0, uy = sp > 0.2 ? Z.vy / sp : 0;
   const driveOf = (a) => Z.soft * smooth(1.5, 8, a) * (1 - smooth(4.5, 7, v));
-  if (init) { Z.acc = Z.peak = 0; Z.soft = softness(s); Z.drive = Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0; }
+  if (init) { Z.acc = 0; Z.soft = softness(s); Z.drive = Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0; }
   else if (Z.pvx === undefined) {
     // Just broken out: what he has gained since the frame before.
     Z.acc = clamp((v - hyp(C.vx, C.vy) / C.k) / 0.05 + (C.ax * ux + C.ay * uy) / C.k, 0, 14);
-    Z.peak = 0; Z.soft = softness(s);
+    Z.soft = softness(s);
     Z.drive = driveOf(Z.acc); Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0;
   } else if ((Z.held += dt) >= 1 / 60 - 1e-4) {
     // Over no less than a tick, so that slow motion reads the same.
     const a = clamp(((Z.vx - Z.pvx) * ux + (Z.vy - Z.pvy) * uy) / Z.held / C.k, -20, 20);
     Z.acc += (a - Z.acc) * damp(0.05, Z.held);
-    if (v > 2.5 && a > Z.peak) Z.peak = Math.min(a, 16);
     Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0;
   }
-  Z.soft += (softness(s, Z.peak) - Z.soft) * damp(0.12, dt);
   const soft = Z.soft, k = init ? 1 : damp(0.07, dt);
   Z.drive += (driveOf(Z.acc) - Z.drive) * k;
   Z.brake += (soft * smooth(2, 9, -Z.acc) - Z.brake) * k;

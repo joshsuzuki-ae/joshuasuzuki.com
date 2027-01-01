@@ -184,18 +184,17 @@ test("taken up in mid stride, either foot may lead in any style", () => {
 
 test("scrambles are shaped on the newer physics, by the acceleration seen", () => {
   const { softness, readEscape } = M.escape;
-  assert.equal(softness({ physics: 1 }, 6), 0);
-  assert.equal(softness({}, 6), 0);
-  assert.equal(softness({ physics: 2 }, 8), 1);
-  assert.ok(softness({ physics: 2 }, 16) > 0 && softness({ physics: 2 }, 16) < 1);
+  assert.equal(softness({ physics: 1 }), 0);
+  assert.equal(softness({}), 0);
+  assert.equal(softness({ physics: 2 }), 1);
   const run = (acc, s) => {
     const Z = { vx: 0, vy: 0 }, C = { k: 1, vx: 0, vy: 0, ax: 0, ay: 0 };
     readEscape(Z, C, DT, true, s);
     for (let i = 0; i < 30; i++) { Z.vy += acc * DT; readEscape(Z, C, DT, false, s); }
     return Z;
   };
-  const soft = run(9, { physics: 2 }), hard = run(16, { physics: 2 });
-  assert.ok(soft.drive > 0.3 && soft.soft > hard.soft);
+  const soft = run(9, { physics: 2 }), even = run(1, { physics: 2 });
+  assert.ok(soft.drive > 0.3 && even.drive < 0.1 && soft.lead > 4.5);
   assert.equal(run(9, { physics: 1 }).soft, 0);
 });
 
@@ -453,4 +452,56 @@ test("a called screen on the measured clock takes the steps its quicker drop ask
     assert.equal(F[F.length - 1].stage, "pocket", concept);
     assert.ok(pop(F.slice(5)) < 0.2, `${concept}: pop ${pop(F.slice(5))}`);
   }
+});
+
+test("after an RPO pull he steps back into the set in two steps", () => {
+  const { pullOf, moveBefore, movedBy } = M.read;
+  const rec = { physics: 2, hitches: [], rpoRun: { settle: { t0: 1, t1: 1.6, dy: -0.3, done: false } } };
+  assert.equal(moveBefore(rec, 0.9), null, "nothing ahead of its time");
+  assert.equal(moveBefore(rec, 1.1).kind, "pull");
+  assert.ok(Math.abs(movedBy(rec, 2, {}).y + 0.3) < 1e-9);
+  assert.equal(pullOf({ ...rec, physics: 1 }), null);
+  assert.equal(pullOf({ ...rec, rpoRun: { settle: { t0: 1, t1: NaN, dy: -0.3 } } }), null);
+
+  const P = snap({ concept: "rpoSlants" }), s = P.s;
+  if (!s.rpoRun) return;
+  assert.ok(M.E.command(s, { type: "pull" }));
+  const all = live(P, s.drop.mesh + 1.5), h = s.rpoRun.settle;
+  assert.ok(h, "pulled");
+  assert.ok(all.every((f) => f.t >= h.t0 - 1e-6 || !f.on), "left alone until the pull");
+  // Whoever plays the mesh over him may keep his feet a moment longer.
+  const F = all.slice(Math.max(0, all.findIndex((f) => f.on)));
+  assert.ok(F[0].t < h.t1, `taken up at ${F[0].t}`);
+  assert.ok(F.every((f) => f.on && f.stage === "pocket"), "the pocket's feet");
+  assert.equal(F[1].move.kind, "pull");
+  assert.ok(pop(F) < 0.2, `pop ${pop(F)}`);
+  const L = plants(F);
+  assert.deepEqual(L.map((p) => p.f).sort(), [0, 1], "one step each");
+  assert.ok(L[1].t < F[0].t + 0.75, `set at ${L[1].t}`);
+  const z = F[F.length - 1];
+  assert.ok(z.feet[0][1] > z.feet[1][1] + 0.4 * z.G.u, "front foot ahead");
+  for (let i = 0; i < 900 && s.phase !== "dead"; i++) P.tick();
+  const R = taped(P, h.t0 - 0.3, h.t1 + 0.6).filter((f) => f.t >= h.t1);
+  assert.ok(R.every((f) => f.on), "and on the replay");
+  assert.ok(taped(P, h.t1 + 0.4, h.t1 + 0.5)[0].on, "and cut into");
+  assert.ok(pop(R.slice(5)) < 0.2, `pop ${pop(R.slice(5))}`);
+  assert.ok(flat(...R[R.length - 1].feet) > 0.5 * z.G.u);
+});
+
+test("steering out of a hitch hands him over on the breakout", () => {
+  const moves = [], P = snap({ moves }), s = P.s, draw = drawer(P), F = [];
+  let h = null, t1 = 0;
+  for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 3 && !(h && s.t > h.t0 + 1); i++) {
+    if (!h && s.hitches && s.hitches.length) { h = s.hitches[0]; t1 = h.t1; moves.push([h.t0 + 0.12, 1, 0]); }
+    P.tick();
+    F.push(draw({ state: s, cut: i === 0 }));
+  }
+  if (!h) return; // no hitch of his own on this snap
+  assert.ok(s.free, "steered");
+  assert.ok(h.t1 < t1, "the hitch is cut short");
+  const out = F.filter((f) => f.free);
+  assert.ok(out.length > 20 && out.every((f) => !f.on));
+  assert.ok(Math.abs(out[0].t - s.free.broke) < 0.04, `handed over at ${out[0].t} for ${s.free.broke}`);
+  assert.equal(out[out.length - 1].C.free.soft, 1);
+  assert.ok(pop(F.slice(5)) < 0.25, `pop ${pop(F.slice(5))}`);
 });
