@@ -199,6 +199,8 @@ export function createReader(spec) {
     },
     // Whether the simulation itself takes him round that way.
     told: () => !!(sideOf(rec) || sideOf(rush()) || told),
+    // Whether the ball has gone and the rep is only winding down.
+    over() { const s = stateOf(spec); return !!s && s.phase !== "live"; },
     // The quarterback, in the pair's yards.
     aim() {
       const s = stateOf(spec), q = s && s.qb;

@@ -127,3 +127,53 @@ test("other blocks keep the older fight", () => {
   for (let i = 0; i < 150; i++) { h.s.t += DT; c.step(h.A, h.B, h.s.t > 2 ? "shed" : null); }
   assert.equal(c.move, "shed");
 });
+
+test("screens and runs stay out whichever clock they are played on", () => {
+  const g = stage();
+  g.s.physics = 2;
+  assert.ok(M.read.isPassRep(g.spec));
+  g.s.screen = { option: true };
+  assert.ok(M.read.isPassRep(g.spec), "a screen kept as an option still protects");
+  g.s.screen = {};
+  assert.ok(!M.read.isPassRep(g.spec));
+  delete g.s.screen;
+  g.a.screenBlock = { engaged: true };
+  assert.ok(!M.read.isPassRep(g.spec));
+  delete g.a.screenBlock;
+  g.s.drop = { run: true };
+  assert.ok(!M.read.isPassRep(g.spec));
+});
+
+test("a rusher the simulation carries round is followed round", () => {
+  const g = stage({ winSide: 1, shedAt: 2.4 });
+  g.b.rush.hip = 0;
+  const c = M.fight.fight(g.spec);
+  let deep = -1;
+  for (let i = 0; i < 170; i++) {
+    g.s.t += DT;
+    const u = Math.min(1, Math.max(0, (g.s.t - 1.8) / 0.6)), ang = Math.PI / 2 - 1.6 * u;
+    g.b.rush.hip = u;
+    const x = g.A.x + Math.cos(ang) * 0.9, y = g.A.y + Math.sin(ang) * 0.9 - Math.max(0, g.s.t - 2.4) * 4;
+    g.B.vx = (x - g.B.x) / DT; g.B.vy = (y - g.B.y) / DT;
+    g.b.x = g.B.x = x; g.b.y = g.B.y = y;
+    const won = g.s.t >= 2.4;
+    if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; }
+    c.step(g.A, g.B, won ? "shed" : null);
+    if (i === 140) {
+      const A = chest(c.poses[0]), B = chest(c.poses[1]);
+      assert.ok(B[0] - A[0] > 0.4 && B[1] - A[1] < 0.3, `beside him: ${B[0] - A[0]}, ${B[1] - A[1]}`);
+    }
+    if (i % 6 === 0) deep = Math.max(deep, M.body.deepest(M.body.capsules(c.poses[0]), M.body.capsules(c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
+  }
+  assert.ok(deep < 0.1, `overlap ${deep}`);
+});
+
+test("feet blended between two poses stay above the turf", async () => {
+  const { floorFeet } = await load("fight/rep/floor.js");
+  const g = stage({ vy: -2 });
+  g.run(0.5);
+  const a = g.c.poses[0].twin(), P = a.twin(), S = M.rig.SIDES[0];
+  P.shift([0, 0, -0.1]);
+  floorFeet(P, a, a, 0.5, "blocker");
+  assert.ok(Math.abs(P.p[S.ball][2] - Math.min(a.p[S.ball][2], 0.02 * P.k)) < 0.03, `${P.p[S.ball][2]}`);
+});

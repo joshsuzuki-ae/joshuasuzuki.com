@@ -75,7 +75,7 @@ export function rep(spec) {
   let side = sideFor(rush.name);
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol() };
   const S = blankShape(), F = blankShape(), L = blankShape();
   let fadeAt = -1, swap = false, drawn = 0;
   let t = 0, first = true, out = null, ot = 0, way = 0, act = null, answered = false;
@@ -323,6 +323,10 @@ export function rep(spec) {
     const K = 1 - 0.45 * sat(Q.room.x) * (1 - w);
     S.off *= K; S.sway *= K; S.surge *= K * (S.surge < 0 ? 1 - Q.near.x : 1);
     if (S.drive < 0) S.drive *= 1 - Q.near.x;
+    // With the ball gone they settle back over their own ground, so that
+    // handing them back has little way to make up.
+    const calm = 1 - 0.8 * to(Q.calm, !won && !out && read.over() ? 1 : out ? Q.calm.x : 0, 7);
+    S.off *= calm; S.sway *= calm; S.surge *= calm; S.drive *= calm;
     if (help && !won) S.off = help > 0 ? Math.min(S.off, 0.08) : Math.max(S.off, -0.08);
     return w;
   }
@@ -330,7 +334,7 @@ export function rep(spec) {
   const api = {
     poses, move: "hold", moves: [], style, rush: rush.name, quiet, resets: 0, fits: [[], []],
     blendIn: 0.4, blendOut: 0.5, holdOut: 0.2,
-    holdFor: { get shed() { return 0.15; }, get release() { return read.won() ? 0.15 : 0.2; } },
+    holdFor: { get shed() { return 0.15; }, get release() { return read.won() ? 0.15 : 0.3; } },
     inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4.5, ends: true, maxLin: 5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
     // Held on only while handing back would put one man inside the other.
@@ -700,7 +704,8 @@ export function rep(spec) {
   function exitAt(m, I, A, B) {
     const ax = C.axis.x, shed = out === "shed", own = shed && rounds;
     const lx = own ? aside[0] * way : -Math.sin(ax), ly = own ? aside[1] * way : Math.cos(ax), fx = ly, fy = -lx;
-    const keep = 1 - smoother(ot / (own ? 0.9 : shed ? 1.1 : 0.6));
+    // Let go, each steps back over his own ground before he is handed back.
+    const keep = 1 - smoother(ot / (own ? 0.9 : shed ? 1.1 : 0.35));
     let gx = I.x + m.off0 * keep, gy = I.y + m.off1 * keep;
     let ivx = I.vx, ivy = I.vy;
     if (shed) {
