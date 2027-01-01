@@ -16,12 +16,12 @@ export function createRead() {
     tech: "", told: false, kind: 0, // kind 0 corner, 1 safety, 2 linebacker
     sx: 0, sy: 0, depth: 0, inside: 1, opened: false, done: false, moved: -1, square: DOWN,
     man: "", has: false, gap: 9, lat: 0, far: 99, toMan: DOWN, mvy: 0, mvx: 0, mdepth: 0, closing: 0,
-    toQb: DOWN, hasQb: false, since: 0, drive: 0, jam: 0, wait: 0, watch: DOWN, asked: 0, askedT: 0, coming: false,
+    toQb: DOWN, hasQb: false, since: 0, drive: 0, jam: 0, wait: 0, watch: DOWN, asked: 0, askedT: 0, coming: false, retreat: 0,
   };
 }
 export function resetRead(R) {
   R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
-  R.asked = 0; R.coming = false; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
+  R.asked = 0; R.coming = false; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
   const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN; K.led = false; K.since = 9; K.lane = NaN; K.bailed = 9;
 }
 
@@ -283,9 +283,13 @@ export function readCover(R, m, F, T, men, qb, dt) {
   // ---- Driving forward out of a plant or on the ball.
   const push = smooth(1.5, 6, R.kin.accel);
   const fwd = v > 0.5 ? smooth(0.3, 0.8, Math.cos(dir - R.square)) : 0;
+  // Stopping his retreat to come forward, he breaks on it.
+  const backNow = v * -Math.cos(dir - R.square);
+  R.retreat = fresh ? Math.max(0, backNow) : Math.max(backNow, R.retreat - dt * 2.5);
+  const broke = smooth(1.2, 2.4, R.retreat) * smooth(0.2, 1.2, -backNow) * (R.tech === "press" && !R.opened ? 0 : 1);
   // Creeping up to meet his man is no drive.
   const chase = air && (!logged || ask === ASK.run);
-  const want = Math.max(push * fwd * smooth(1.2, 3, v), chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
+  const want = Math.max(push * fwd * smooth(1.2, 3, v), 0.9 * broke, chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
   // ---- Hands ready to strike in press, and the patience of a catch.

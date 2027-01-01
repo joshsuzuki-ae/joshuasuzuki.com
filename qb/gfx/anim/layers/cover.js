@@ -203,7 +203,10 @@ export default function make() {
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
     A.jam = R.jam; A.wait = R.wait;
     A.reachAt = R.toMan;
-    A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.8, 2.5, R.far)) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
+    // Never at the snap itself: he reads the release first.
+    A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.6, 2.3, R.far)) * smooth(0.45, 0.75, R.since) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
+    // With the arm on the side he opens to.
+    A.hand = S.flip || (R.has && Math.abs(R.lat) > 0.3 ? Math.sign(R.lat) : 0);
     // Letting go, he keeps the carriage he had.
     if (S.tech) { A.bail = S.bail; A.open = S.opened; } else { A.bail = G.keep; A.open = G.wasOpen; }
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;
