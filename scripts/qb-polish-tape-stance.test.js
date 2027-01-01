@@ -139,6 +139,34 @@ test("what a snap does not say falls back plainly", () => {
   assert.equal(R.slotIn({}, {}, "a"), -1);
 });
 
+test("run blockers step the way the plan sends them", () => {
+  const R = M.read;
+  const s = { runFit: { runType: "power", side: 1, t0: 0, jobs: [{ id: "a", job: "kick", on: "d" }, { id: "b", job: "down" }, { id: "c", job: "combo" }] } };
+  assert.equal(R.stepOf(s, "a", false), "pull");
+  assert.equal(R.stepOf(s, "a", true), "lead");
+  assert.equal(R.stepOf(s, "b", false), "down");
+  assert.equal(R.stepOf(s, "c", false), "drive");
+  assert.equal(R.stepOf({ runFit: { ...s.runFit, runType: "insideZone" } }, "c", false), "zone");
+  assert.equal(R.stepOf({}, "a", false), "");
+  assert.equal(R.markOf(s, "a"), "d");
+  assert.equal(R.showsPass({ runFit: { ...s.runFit, runType: "draw" } }), true);
+  for (const flow of [1, -1]) {
+    const G = M.getoff.createBody(M.body.bodyOf(env.builds.receiver.sk), 1);
+    M.getoff.settle(G, M.roles.build(G.B, { role: "guard", kind: "three", inside: 1, offense: true }, 3, { far: 8 }), 0, 0, 0);
+    M.getoff.launch(G, "fire", 0.02, 0, false);
+    M.getoff.plan(G, true, 0.35, false, 7, false);
+    G.kind = G.job = G.way = "pull"; G.play = G.flow = flow;
+    let y = 0, v = 0;
+    for (let i = 1; i <= 36; i++) {
+      if (i > 8) { v += 7 * DT; y += flow * v * DT; }
+      M.getoff.drive(G, 0, y, 0, flow * v, 0, i * DT, DT);
+      M.getoff.draw(G, { x: 0, y, face: 0, k: 1 }, DT, i === 1);
+    }
+    assert.equal(G.first, flow > 0 ? 0 : 1, "the play-side foot first");
+    assert.ok((G.h - G.h0) * flow > 0.8, `hips open ${G.h - G.h0}`);
+  }
+});
+
 // One snap against press, played live and kept for the replay.
 function played() {
   if (live) return live;

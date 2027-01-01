@@ -31,27 +31,48 @@ export const meshAt = (s) => { const X = meshOf(s); return X ? X.t : -1; };
 
 // Seconds before the handoff that a back coming downhill opens his arms
 // for the ball.
-export const OPENS = 0.4;
-// When p, a back lined up deep behind the quarterback, takes a called
-// handoff, or -1 for anyone else. (x, y): where he stood at the snap.
+const OPENS = 0.4;
+// When p, a back on a called handoff, meets the quarterback, or -1 for
+// anyone else. That is a back whose path is laid out, or one lined up
+// deep behind the quarterback. (x, y): where he stood at the snap.
 export function downhillAt(s, p, x, y) {
   const X = meshOf(s), q = s && s.qbStart;
-  if (!measured(s) || !X || X.kind !== "handoff" || X.rb !== p.id || !q || !Number.isFinite(q.x)) return -1;
+  if (!measured(s) || !X || X.kind !== "handoff" || X.rb !== p.id) return -1;
+  if (laid(X)) return X.t;
+  if (!q || !Number.isFinite(q.x)) return -1;
   const h = p.home && Number.isFinite(p.home.x) ? p.home : null;
   if (Math.hypot((h ? h.x : x) - q.x, (h ? h.y : y) - q.y) <= 3.2) return -1;
   const at = s.drop && s.drop.mesh;
   return Number.isFinite(at) && at > 0 ? at : X.t;
 }
+const laid = (X) => Number.isFinite(X.go) && X.go >= 0 && Number.isFinite(X.reach) && X.reach > 0;
 // When the back's planned path sets off, or -1.
 export const meshGo = (s) => { const X = meshOf(s); return X && Number.isFinite(X.go) && X.go >= 0 ? X.go : -1; };
-// Whether that path opens with a jab the wrong way.
-export const jabs = (s) => { const X = meshOf(s); return !!(X && X.jab && typeof X.jab === "object"); };
+// When he opens his arms for a handoff at `at`.
+export const opensAt = (s, at) => { const X = meshOf(s); return X && laid(X) ? Math.min(at, X.reach - 0.05) : at - OPENS; };
+// The jab the wrong way his path opens with, { t0, t1, dx, dy }, or null.
+export function jabOf(s) {
+  const X = meshOf(s), j = X && X.jab;
+  return j && typeof j === "object" && Number.isFinite(j.t0) && Number.isFinite(j.t1) && j.t1 > j.t0 && Number.isFinite(j.dx) && Number.isFinite(j.dy) ? j : null;
+}
 
 // The kind of the first block `id` makes, once it is near enough to shape
 // his steps, or "". Only the blocker's own record is read.
 export function blockKind(s, id, t, ahead = 0.8) {
-  const job = jobOf(s, id, t);
-  if (job) return job;
+  const fit = fitOf(s, t);
+  if (fit) {
+    const j = jobOf(fit, id);
+    if (j) switch (j.job) {
+      case "pull": case "wrap": case "kick": return "pull";
+      case "climb": return "climb";
+      case "combo": return "double";
+      case "stalk": return "stalk";
+      case "base": case "down": case "reach": case "hinge": case "lead": return "run";
+      default: break;
+    }
+    // With a plan, what comes later is no guide to the first steps.
+    return "";
+  }
   const L = s && s.blocks;
   if (!L || !L.length) return "";
   let best = null;
@@ -67,25 +88,43 @@ export function blockKind(s, id, t, ahead = 0.8) {
   return best.t0 - t <= far ? best.kind || "" : "";
 }
 
-// The job a run scheme gave `id` at the snap, as the kind of block it
-// leads to, or "".
-function jobOf(s, id, t) {
+// The plan of a run blocked by scheme, once made, or null.
+function fitOf(s, t) {
   const fit = s && s.runFit, J = fit && fit.jobs;
-  if (!J || !J.length || !(fit.t0 <= t)) return "";
-  for (let i = 0; i < J.length; i++) {
-    const j = J[i];
-    if (!j || j.id !== id) continue;
-    switch (j.job) {
-      case "pull": case "wrap": case "kick": return "pull";
-      case "climb": return "climb";
-      case "combo": return "double";
-      case "stalk": return "stalk";
-      case "base": case "down": case "reach": case "hinge": case "lead": return "run";
-      default: return "";
-    }
-  }
-  return "";
+  return J && J.length && fit.t0 <= t ? fit : null;
 }
+function jobOf(fit, id) {
+  const J = fit.jobs;
+  for (let i = 0; i < J.length; i++) if (J[i] && J[i].id === id) return J[i];
+  return null;
+}
+// Whether the line of a planned run shows pass first.
+export const showsPass = (s) => { const fit = fitOf(s, 0); return !!fit && fit.runType === "draw"; };
+// How `id` comes off the ball on a planned run: "zone", "down", "hinge",
+// "drive", "pull", "climb", "lead", or "" without a plan. `deep`: he
+// lined up in the backfield.
+export function stepOf(s, id, deep) {
+  const fit = fitOf(s, 0), j = fit && jobOf(fit, id);
+  if (!j) return "";
+  const zone = fit.runType === "insideZone" || fit.runType === "wideZone" || fit.runType === "outsideZone";
+  switch (j.job) {
+    case "lead": return "lead";
+    case "pull": case "wrap": case "kick": return deep ? "lead" : "pull";
+    case "climb": return deep ? "lead" : "climb";
+    case "reach": return "zone";
+    case "combo": return zone ? "zone" : "drive";
+    case "down": return "down";
+    case "hinge": return "hinge";
+    case "base": return "drive";
+    default: return "";
+  }
+}
+// Which way across the field a planned run goes, in world x, or 0.
+export const runSide = (s) => { const fit = fitOf(s, 0); return fit && Number.isFinite(fit.side) ? Math.sign(fit.side) : 0; };
+// Whether a planned run stretches the whole line wide.
+export const stretches = (s) => { const fit = fitOf(s, 0); return !!fit && (fit.runType === "wideZone" || fit.runType === "outsideZone"); };
+// The defender `id` is to block on a planned run, or "".
+export const markOf = (s, id) => { const fit = fitOf(s, 0), j = fit && jobOf(fit, id); return (j && j.on) || ""; };
 
 // Whether a defender has opened his hips by `t`.
 export const opened = (d, t) => { const c = d && d.cover; return !!c && Number.isFinite(c.openT) && t >= c.openT; };
@@ -99,11 +138,12 @@ export function bails(d, t) {
 
 // Which way across the field p means to release, in world x: -1..1, or 0.
 // The side and the share are the same whoever covers him; how much
-// further a pressed receiver goes is taken back out.
+// further a pressed receiver goes (0.6-1.3 yd against 0-0.6) is taken
+// back out.
 export function releaseOf(p) {
   const r = p && p.route && p.route.run && p.route.run.rel;
   if (!r || !Number.isFinite(r.off)) return 0;
-  const a = Math.abs(r.off), share = r.pressed ? (a - 0.5) / 0.8 : a / 0.7;
+  const a = Math.abs(r.off), share = r.pressed ? (a - 0.6) / 0.7 : a / 0.6;
   return Math.sign(r.off) * Math.min(1, Math.max(0, share));
 }
 // Whether p runs a route off the line.
