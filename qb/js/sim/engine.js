@@ -5,6 +5,7 @@ import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
+import { refitDrop, fitDrop, planBeats } from "./play-clock.js";
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
@@ -447,7 +448,7 @@ function applyConcept(state, conceptKey) {
     }
     state.routeMap = routeMap;
     state.calledRoutes = true;
-    state.dropKey = customDropKey(cp, form.qb);
+    state.dropKey = fitDrop(customDropKey(cp, form.qb), cp);
     state.drop = timedDrop(state.dropKey, DROPS[state.dropKey], form.qb, cp);
     const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
     if (blind && state.drop.fake) state.drop = { ...state.drop, fake: state.drop.fake + blind, setTime: state.drop.setTime + blind };
@@ -487,7 +488,7 @@ function applyConcept(state, conceptKey) {
   const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, formRef);
   state.routeMap = routeMap;
   state.calledRoutes = !!asCalled;
-  state.dropKey = dropFor(conceptKey, formRef);
+  state.dropKey = refitDrop(conceptKey, dropFor(conceptKey, formRef), c);
   state.drop = timedDrop(state.dropKey, DROPS[state.dropKey], form.qb, c);
   // Long fakes: the play-action holds longer, and so does the QB's back to the defense.
   const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
@@ -3368,6 +3369,7 @@ function snap(state) {
   state.beats = [drop.setTime];
   for (let i = 1; i <= drop.hitches; i++) state.beats.push(drop.setTime + i * drop.beat);
   state.lastBeat = state.beats[state.beats.length - 1];
+  if (state.physics === 2) planBeats(state);
   state.qbSet = false;
   state.platform = "dropping";
   state.qb.faceTarget = null;
@@ -3799,7 +3801,7 @@ function throwTo(state, cmd) {
     keyboard: !!cmd.keyboard,
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
-    beatDelta: beatDelta(state, state.t),
+    beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
     readSnapshot: readSnapshot(state),
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
@@ -3863,6 +3865,7 @@ function throwAway(state) {
   state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
   launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
   if (state.physics === 2) {
+    state.throwInfo.commandT = state.t;
     state.throwInfo.windT = state.t;
     state.throwInfo.dist = hypot(aim.x - qb.x, aim.y - qb.y);
     state.hitch = null;
@@ -4672,6 +4675,7 @@ function updateQb(state, dt) {
     return;
   }
   if (state.hitchUntil && t < state.hitchUntil) {
+    if (state.hitch) state.hitch = null;
     oldMoveDir(qb, 0, 1, 0.33, dt);
     state.platform = "set";
     if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
@@ -4787,7 +4791,11 @@ function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
-  if (state.physics === 2 && state.byId[cmd.id]) state.throwQueue.releaseT = Math.max(earliestRelease(state), state.t + Math.max(WINDUP, releaseLag(state, state.byId[cmd.id])));
+  if (state.physics === 2 && state.byId[cmd.id]) {
+    // On the frame it will leave, so the planned and the real release agree.
+    const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
+    state.throwQueue.releaseT = state.t + Math.ceil(wait / DT - 1e-6) * DT;
+  }
   if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
   return true;
@@ -4808,11 +4816,15 @@ function releaseQueuedThrow(state) {
     return;
   }
   if (q.releaseT !== undefined) {
-    if (state.t < q.t0 + WINDUP - 1e-6) return;
+    if (state.t < q.releaseT - 1e-6) return;
+    q.releaseT = state.t;
     q.windT = Math.max(q.t0, state.t - WINDUP);
   }
   state.throwQueue = null;
-  throwTo(state, { ...q, commandT: q.t0 });
+  // His back foot is down before his body has settled at the top.
+  const planted = state.platform === "dropping" && !state.free && !!state.clock && state.t >= state.clock.setAt;
+  if (planted) state.platform = "set";
+  if (!throwTo(state, { ...q, commandT: q.t0 }) && planted) state.platform = "dropping";
 }
 
 function updateEyes(state, dt) {
@@ -5329,7 +5341,7 @@ function releaseLag(state, r) {
   if (!state.auto || !state.qbEyes || !Number.isFinite(state.qbEyes.angle)) return 0;
   const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(r.y - state.qb.y, r.x - state.qb.x)));
   const lag = clamp((off - 0.25) / state.knobs.eyeSpeed, 0, 0.6) + DT;
-  return state.physics === 2 ? Math.max(WINDUP, lag) : lag;
+  return state.physics === 2 ? Math.max(WINDUP, lag - DT) : lag;
 }
 
 // Who blocks whom if a late throw to `id` is pressed now: { id, t, at, due, blocks }.
