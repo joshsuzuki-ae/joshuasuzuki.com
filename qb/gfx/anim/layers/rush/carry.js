@@ -45,7 +45,7 @@ export function createRush(p, s) {
     drive: S(), bend: S(), curve: S(), burst: S(), rip: S(), gather: S(), wrap: S(), spent: S(), load: S(), work: S(), flat: S(),
     lead: S(), low: S(),
     // What trench.js lays on.
-    lean: 0, sink: 0, guard: 0, punch: 0, high: 0, bank: 0, tilt: 0, hug: 0, aim: 0, look: 0, pump: 0, wide: 0, rock: 1, twist: 1, urge: 0.8,
+    lean: 0, keep: 0, sink: 0, guard: 0, punch: 0, high: 0, bank: 0, tilt: 0, hug: 0, aim: 0, look: 0, pump: 0, wide: 0, rock: 1, twist: 1, urge: 0.8,
     arm: new Float64Array(8),
     // The nearest blocker in his way, in rig yards, filled by trench.js.
     foe: false, fx: 0, fy: 0, fd: 9, fhit: 0,
@@ -108,6 +108,9 @@ function speedOf(R, p) {
 function toQb(R, m, W, s) {
   const I = m.intent, k = m.frame.k;
   R.on = W.seen && s.phase === "live";
+  // A rusher who has read the screen leaves the quarterback for the back.
+  const sc = s.screen, r = m.it.p.rush;
+  if (sc && r && r.readsScreen && sc.releasedAt != null && W.t > sc.releasedAt + 0.3) R.on = false;
   if (!W.seen) { R.qd = 99; R.closing = 0; R.eta = 9; return; }
   const dx = W.x - I.x, dy = W.y - I.y, d = Math.sqrt(dx * dx + dy * dy) || 1e-3;
   R.qx = dx / d; R.qy = dy / d; R.qd = d / k;
@@ -130,9 +133,12 @@ export function steerRush(R, m, inp, T, W, s, dt, fresh, w) {
     const since = R.won >= 0 ? W.t - R.won : 9, clear = 1 - smooth(1, 2, since);
     const fast = lerp(smooth(2.2, 4, v), smooth(0.6, 1.8, v), clear);
     const square = Math.max(1 - sp, clear * 0.8, 1 - smooth(2.5, 4.5, R.qd));
-    const goal = dir + clamp(wrap(to - dir), -0.7, 0.7) * lerp(0.3, 0.75, square);
+    const goal = dir + clamp(wrap(to - dir), -0.7, 0.7) * lerp(0.3, 0.9, square);
     let share = fast * (free ? 1 : 0.6);
     const off = wrap(goal - inp.face);
+    // Where the game already has him about right, its own way stands.
+    share *= smooth(0.08, 0.4, Math.abs(off));
+    if (clear > 0 && Math.abs(wrap(to - inp.face)) < Math.abs(wrap(to - goal)) + 0.1) share *= 1 - clear;
     // The game may have him looking somewhere else altogether. Just out
     // of a block it is only slow to come round.
     share *= 1 - smooth(1.1 + 1.2 * clear, 1.7 + 1.1 * clear, Math.abs(off));
@@ -154,9 +160,6 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   const I = m.intent, p = m.it.p, a = m.anim, k = m.frame.k, hv = o.heavy;
   toQb(R, m, W, s);
   const sp = speedOf(R, p), mv = moveOf(p), live = s.phase === "live";
-  // A rusher who has read the screen leaves the quarterback for the back.
-  const sc = s.screen;
-  if (sc && p.rush && p.rush.readsScreen && sc.releasedAt != null && W.t > sc.releasedAt + 0.3) R.on = false;
   const spent = clamp(go(R.spent, live ? 0 : 1, 0.18, dt, fresh), 0, 1);
   const dir = v > 0.3 ? Math.atan2(I.vy, I.vx) : head;
   const to = W.seen ? Math.atan2(R.qy, R.qx) : head;
@@ -192,9 +195,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
     const wx = I.vx - W.vx, wy = I.vy - W.vy, w2 = wx * wx + wy * wy, rx = R.qx * R.qd * k, ry = R.qy * R.qd * k;
     const tc = w2 > 1e-3 ? clamp((wx * rx + wy * ry) / w2, 0, 1.5) : 0;
     const meets = 1 - smooth(1.5, 3.5, Math.hypot(rx - wx * tc, ry - wy * tc) / k);
-    const soon = (1 - smooth(0.3, 0.7, R.eta)) * gains * meets * (1 - smooth(4.5, 7, R.qd));
-    gG = Math.max(soon, 1 - smooth(1.8, 3.2, R.qd));
-    wG = Math.max((1 - smooth(0.18, 0.5, R.eta)) * gains * meets * (1 - smooth(3.5, 5.5, R.qd)), 1 - smooth(1.5, 2.7, R.qd));
+    const soon = (1 - smooth(0.4, 0.8, R.eta)) * gains * meets * (1 - smooth(5, 7.5, R.qd));
+    gG = Math.max(soon, 1 - smooth(2, 3.4, R.qd));
+    wG = Math.max((1 - smooth(0.3, 0.65, R.eta)) * gains * meets * (1 - smooth(4.5, 6.5, R.qd)), 1 - smooth(1.8, 3, R.qd));
     const B = s.breakdowns ? breakdownAt(s, p.id, W.t) : null;
     if (B) { gG = 1; wG = Math.max(wG, smooth(0, 0.2, W.t - B.t0)); }
     gG *= facing; wG *= facing;
@@ -207,35 +210,43 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // How hard his path bends: from the turn of his hips and of his way.
   const lat = clamp(R.kin.lat / k / 7, -1, 1), spun = clamp(rate * v * 0.035, -1, 1);
   const curve = go(R.curve, (Math.abs(lat) > Math.abs(spun) ? lat : spun) * going, 0.1, dt, fresh);
-  if (Math.abs(off) > 0.15 && (R.bend.x < 0.15 || fresh)) R.side = off > 0 ? 1 : -1;
+  // Coming up the field from wide of the quarterback, inside is toward him.
+  const wide = W.seen ? (R.qx * R.qd) : 0, upfield = v > 0.3 ? -I.vy / I.speed : 0;
+  const inside = Math.sign(I.vx * R.qy - I.vy * R.qx + (upfield > 0 ? wide * 0.5 * I.speed : 0)) || R.side;
+  if (R.bend.x < 0.15 || fresh) R.side = Math.abs(off) > 0.2 ? (off > 0 ? 1 : -1) : inside;
   let bG = 0;
   if (R.on && sp > 0) {
     // His path runs past the quarterback and has to come round to him.
-    const arc = smooth(0.25, 0.75, off * R.side) * (1 - smooth(1.6, 2.3, Math.abs(off)));
+    const arc = smooth(0.2, 0.7, off * R.side) * (1 - smooth(1.6, 2.3, Math.abs(off)));
     const into = smooth(0.05, 0.5, curve * R.side);
-    const depth = Number.isFinite(s.los) ? smooth(-0.5, 2.5, (s.los - I.y) / k) : 1;
-    const near = 1 - smooth(7, 11, R.qd);
+    const depth = Number.isFinite(s.los) ? smooth(-1, 1.5, (s.los - I.y) / k) : 1;
+    const near = 1 - smooth(8, 12, R.qd);
     bG = sp * going * near * Math.max(into * (0.55 + 0.45 * arc), arc * depth * 0.75);
-    // Clear of his man round the outside, he comes off the corner leaning in.
-    if (R.edge && R.won >= 0) bG = Math.max(bG, sp * 0.7 * burst * smooth(0.8, 2.5, v) * (1 - smooth(1.6, 2.3, Math.abs(off))));
-    bG *= (1 - 0.8 * gather) * (1 - 0.4 * early);
+    if (R.edge) {
+      // Even on a straight rush from the edge he dips his inside shoulder.
+      const lane = smooth(0.8, 2.2, Math.abs(wide)) * smooth(0.2, 0.7, upfield) * (inside === R.side ? 1 : 0);
+      bG = Math.max(bG, sp * going * near * depth * lane * (R.loose || R.won >= 0 ? 0.6 : 0.4));
+      // Clear of his man round the outside, he comes off the corner leaning in.
+      if (R.won >= 0) bG = Math.max(bG, sp * 0.7 * burst * smooth(0.8, 2.5, v) * (1 - smooth(1.6, 2.3, Math.abs(off))));
+    }
+    bG *= (1 - 0.7 * gather) * (1 - 0.4 * early);
   }
   const bend = clamp(up(R.bend, bG, 0.1, 0.16, dt, fresh), 0, 1);
 
   // ---- A blocker in his way.
   const fhit = R.foe && !(R.held && !fresh) ? R.fhit * (1 - 0.8 * flat) : 0;
   const frel = R.foe ? wrap(Math.atan2(R.fy, R.fx) - head) : 0;
-  const loadG = R.foe ? (1 - smooth(1.8, mv === "power" ? 4 : 3.4, R.fd)) * (1 - smooth(0.7, 1.3, Math.abs(frel))) * (1 - 0.8 * flat) * (1 - spent) : 0;
+  const loadG = R.foe ? (1 - smooth(1.5, mv === "power" ? 3.8 : lerp(3.2, 2.5, sp), R.fd)) * (1 - smooth(0.7, 1.3, Math.abs(frel))) * (1 - 0.8 * flat) * (1 - spent) : 0;
   const load = clamp(up(R.load, R.held && !fresh ? 0 : loadG, 0.07, 0.14, dt, fresh), 0, 1);
   if (R.foe && (R.work.x < 0.1 || fresh)) R.near = Math.abs(frel) > 0.08 ? Math.sign(frel) : R.side;
   // On the move past a blocker, one arm works him.
-  const work = clamp(up(R.work, Math.max(load, fhit) * smooth(0.5, 0.9, sp) * smooth(2.5, 4, v), 0.06, 0.14, dt, fresh), 0, 1);
+  const work = clamp(up(R.work, Math.max(load, fhit) * smooth(0.5, 0.9, sp) * smooth(2.5, 4, v) * (1 - 0.7 * burst), 0.06, 0.12, dt, fresh), 0, 1);
   const both = 1 - work;
 
   // ---- Carriage.
   const big = lerp(0.8, 1, hv);
-  const cruise = lerp(0.54, 0.48, sp) * big;
-  let lean = cruise + 0.2 * Math.max(drive, 0.7 * burst) - 0.06 * bend + 0.05 * o.j0;
+  const cruise = lerp(0.54, 0.5, sp) * big;
+  let lean = cruise + 0.2 * Math.max(drive, 0.7 * burst) - 0.04 * bend + 0.05 * o.j0;
   lean += (mv === "power" ? 0.1 : 0.05) * load;
   lean = lerp(lean, 0.66, gather);
   lean = lerp(0.46, lean, 0.3 + 0.7 * Math.max(fwd, gather));
@@ -244,6 +255,8 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   sink = lerp(sink, 0.1, gather);
   sink = lerp(Math.max(sink, 0.07 * (1 - move)), 0.04, spent);
   R.lean = lean; R.sink = sink;
+  // Out of the stance he keeps whatever drive his stride has.
+  R.keep = early;
   R.legs = lerp(lerp(0.04, 0.005, sp) + 0.02 * drive, 0.05, gather) * (1 - 0.6 * spent);
 
   const still = (1 - smooth(0.8, 2.6, v)) * 0.85 * (1 - 0.6 * spent) * (1 - 0.8 * burst);
@@ -270,8 +283,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
     aim = lerp(aim, clamp(f * 0.4, -0.3, 0.3), load * both);
     look = lerp(look, clamp(f * 0.5, -0.5, 0.5), load * 0.8);
   }
-  // Slipping through, the shoulder nearest his man turns away from him.
-  aim += -R.ripSide * 0.3 * rip;
+  // Slipping through, the shoulder nearest his man turns away from him,
+  // unless that would take his chest off the quarterback.
+  aim += -R.ripSide * 0.25 * rip * (1 - 0.8 * smooth(0, 0.3, rel * R.ripSide) * mind);
   R.aim = aim; R.look = look;
 
   R.pump = (0.26 + 0.16 * Math.max(drive, burst)) * lerp(0.8, 1.1, sp) * smooth(1.5, 4, v) * (1 - 0.4 * smooth(7, 10, v)) * (1 - 0.5 * spent);

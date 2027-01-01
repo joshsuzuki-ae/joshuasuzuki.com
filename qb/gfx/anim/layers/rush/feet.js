@@ -42,8 +42,8 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
       const h = home(f, base[0], base[1], yaw, { back: 0.08 });
       f.yaw = turnOf(f, yaw);
       if (enter) {
-        const b = enter.p[f.S.ball], d = clampLen([b[0] - h[0], b[1] - h[1], 0], 0.3);
-        f.at = [h[0] + d[0], h[1] + d[1], floor]; f.z0 = Math.max(0, Math.min(0.2, b[2] - floor));
+        const b = enter.p[f.S.ball], d = clampLen([b[0] - h[0], b[1] - h[1], 0], 0.35);
+        f.at = [h[0] + d[0], h[1] + d[1], floor]; f.z0 = Math.max(0, Math.min(0.3, b[2] - floor));
       } else f.at = h;
     }
   };
@@ -76,8 +76,8 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
     f.to = [f.at[0] + d[0], f.at[1] + d[1], floor];
     const len = hypot2(d[0], d[1]);
     // Long enough that no step jerks.
-    f.dur = Math.max(dur, 0.1 + len * 0.12);
-    f.lift = up * k * (0.8 + 0.4 * sat(len / 0.8));
+    f.dur = Math.max(dur, Math.min(0.34, 0.12 + len * 0.13));
+    f.lift = Math.max(0.06 * k, up * k * (0.9 + 0.45 * sat(len / 0.8)));
     st.last = f.S.i; st.since = 0;
   }
 
@@ -92,9 +92,9 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
     const side = sp > 0.1 ? Math.abs(-vel[0] * Math.sin(yaw) + vel[1] * Math.cos(yaw)) / sp : 0;
     const reach = lerp(stride * lerp(1, 0.65, side), 0.8, run) * k;
     const cyc = clamp(lerp(beat, beat * 0.84, sat((sp - 1) / 3)) * tempo, 0.34, 0.62);
-    const stance = clamp(Math.min(cyc * lerp(0.55, 0.34, sat((sp - 1) / 3.5)), reach / Math.max(sp, 0.3)), 0.1, 0.4);
+    const stance = clamp(Math.min(cyc * lerp(0.55, 0.38, sat((sp - 1) / 3.5)), reach / Math.max(sp, 0.3)), 0.12, 0.4);
     st.stance = stance;
-    st.dur = clamp(Math.max(cyc - stance, 0.1 + sp * cyc * 0.13), 0.18, 0.34);
+    st.dur = clamp(Math.max(cyc - stance, 0.12 + sp * cyc * 0.13), 0.19, 0.32);
     st.cycle = st.dur + stance;
     const spread = st.going ? Math.min(0.06 * k, sp * side * stance * 0.25) * (1 - run) : 0;
     st.spread += (spread - st.spread) * 0.1;
@@ -118,15 +118,17 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
       const f = feet[i], other = feet[i ^ 1];
       // The replacing foot follows close on the kick.
       const share = kicker < 0 ? 0.5 : lerp(i === kicker ? 1 - pair : pair, 0.5, run);
-      const gap = Math.max(0.08, st.cycle * share);
+      const gap = Math.max(0.1, st.cycle * share);
+      // One foot stays down unless the body outruns it.
+      const clear = other.t > lerp(0.9, 0.5, sat((sp - 1.2) / 2.5));
       if (f.t >= 1) {
         const g = home(f, base[0], base[1], yaw, o);
         // How far behind its home this foot has been left.
         const behind = (g[0] - f.at[0]) * ux + (g[1] - f.at[1]) * uy;
         const half = (sp * stance) / 2, e = i ? e1 : e0;
         const held = o.plant === f.S.sg && sp < 1.2 && e < 0.3 * k;
-        const due = st.since >= gap && (behind > half * 0.6 || e > 0.16 * k || f.rest > stance * 1.6);
-        const late = (e > Math.max(0.36 * k, half + 0.1 * k) && other.t > 0.25) || e > 0.6 * k;
+        const due = clear && st.since >= gap && (behind > half * 0.6 || e > 0.16 * k || f.rest > stance * 1.6);
+        const late = (e > Math.max(0.34 * k, half + 0.1 * k) && other.t > 0.3) || e > 0.55 * k;
         if (!held && ((due && f.rest > 0.05) || (late && f.rest > 0.03))) {
           f.bias[0] = f.bias[1] = 0;
           lift0(f, base, vel, yaw, st.dur, lift * lerp(1, 2.2, run) * (0.9 + R() * 0.2), o);
@@ -165,7 +167,8 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
         f.to = [lerp(f.to[0], f.from[0] + far[0], adj), lerp(f.to[1], f.from[1] + far[1], adj), floor];
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;
-        const e = smooth((f.t - 0.04) / 0.92), up = smooth(f.t / 0.35) * (1 - smooth((f.t - 0.55) / 0.45));
+        // Off the ground before it travels, and over its spot before it lands.
+        const e = smooth((f.t - 0.08) / 0.84), up = smooth(f.t / 0.28) * (1 - smooth((f.t - 0.66) / 0.34));
         st.load -= f.S.sg * s; st.swing = Math.max(st.swing, arc);
         g = [lerp(f.from[0], f.to[0], e), lerp(f.from[1], f.to[1], e), floor + f.lift * up + f.z0 * (1 - e)];
         f.yaw = lerpA(f.fy, turnOf(f, yaw), e);

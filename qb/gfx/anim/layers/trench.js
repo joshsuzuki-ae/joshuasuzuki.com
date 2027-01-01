@@ -278,7 +278,7 @@ export default function create() {
         hit = Math.max(hit, h);
         if (R) {
           R.fhit = Math.max(R.fhit, h);
-          if (d < R.fd && pf > 0 && pl < 1 + pf * 0.8) { R.foe = true; R.fd = d; R.fx = dx; R.fy = dy; }
+          if (d < R.fd && pf > 0 && pl < (R.loose ? 0.9 + pf * 0.35 : 1 + pf * 0.8)) { R.foe = true; R.fd = d; R.fx = dx; R.fy = dy; }
         }
       }
       if (o.on && role === RUSH && s.phase === "live" && qbSeen) {
@@ -357,8 +357,8 @@ export default function create() {
       if (R) {
         // Whatever the stride already leans into the turn counts toward his.
         const has = tiltOf(fk, yaw) * Math.sign(R.tilt);
-        const tilt = R.tilt * (1 - 0.7 * clamp(has / (Math.abs(R.tilt) + 0.05), 0, 1));
-        go(o.tilt, tilt * clear * smooth(0.5, 1.5, room), 0.1, dt, fresh);
+        const tilt = R.tilt * (1 - clamp(has / (Math.abs(R.tilt) + 0.05), 0, 1));
+        go(o.tilt, tilt * clear * (0.4 + 0.6 * smooth(0.3, 1.3, room)), 0.1, dt, fresh);
         go(o.aim, R.aim * own, 0.1, dt, fresh);
         go(o.look, R.look * own, 0.08, dt, fresh);
       } else {
@@ -373,7 +373,7 @@ export default function create() {
 
     // Whatever lean the stride already has counts toward his.
     const have = leanOf(sk, fk, yaw);
-    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, R ? -0.2 : 0, 0.55), lost = 0;
+    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, R ? -0.2 * (1 - R.keep) : 0, 0.55), lost = 0;
     if (more > 0 && o.ahead < OPEN) {
       const g = fk.gp, B = o.B, sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
       const reach = ((g[24] + g[54]) / 2) * sx + ((g[26] + g[56]) / 2) * sz;
@@ -403,7 +403,7 @@ export default function create() {
     C.wide = 0.06 + 0.08 * hv;
     C.guard = clamp(o.guard.x, 0, 1) * ease(o.arms); C.punch = o.punch.x; C.high = o.high.x; C.tuck = tight;
     if (R) {
-      C.tilt = o.tilt.x * (1 - 0.6 * tight); C.wrap = R.hug;
+      C.tilt = o.tilt.x * (1 - 0.45 * tight); C.wrap = R.hug;
       C.rock *= R.rock; C.twist *= R.twist; C.pump = R.pump; C.wide = R.wide;
       C.sink *= 1 + 0.3 * R.hug * tight;
       const one = ease(o.arms) * clear;
