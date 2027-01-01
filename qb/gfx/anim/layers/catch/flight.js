@@ -181,7 +181,10 @@ function scout(f, F) {
   }
   f.foe = best; f.foeD = bd;
   if (BENDS) f.rival = rivalOf(f, F);
-  if (f.rec && f.recT !== F.play.t) { arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t; }
+  if (f.rec && f.recT !== F.play.t) {
+    arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t;
+    if (left < 0.6) remember(F.play, f);
+  }
   // A teammate nearer the spot than the man it was meant for.
   f.other = "";
   const rd = f.rec ? Math.hypot(f.recAt.x - f.tx, f.recAt.y - f.ty) : 99;
@@ -363,6 +366,8 @@ export function arrival(f, s, p, out, def = false) {
 // left his route (scramble drill, screens) keeps his earlier legs.
 const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
 const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
+// Whether his speed carries on through the catch and eases off after it.
+const EASES = Number.isFinite(CONTACT.secureBend);
 const onRoute = (s, p) => {
   const run = p.route && p.route.run;
   if (!run) return false;
@@ -370,8 +375,20 @@ const onRoute = (s, p) => {
   // (A tape holds the finished play, where he may have left it later.)
   if (!s.tape) return false;
   if (s.scramble && s.scramble.t0 + 0.3 < s.t) return false;
-  return !p.route.sideline && !!p.screenBlock && p.screenBlock.from > s.t;
+  return (EASES || !p.route.sideline) && !!p.screenBlock && p.screenBlock.from > s.t;
 };
+// The stretch of his route he keeps running once this throw is up, as
+// the simulation laid it out. It stays on the finished play.
+function chaseOf(p, key) {
+  const ch = p.route && p.route.run && p.route.run.chase;
+  return ch && ch.path && ch.path.length >= 4 && Math.abs(ch.t0 - key) < 1e-3 && (ch.until > 0 || ch.done) && Number.isFinite(ch.from + ch.ex + ch.ey) ? ch : null;
+}
+// Whether the last leg of his route is run out at (x, y), `t` seconds in.
+function runOutOf(L, x, y, v, t, cutT, startAt) {
+  const gap = Math.hypot(L.bx - x, L.by - y), left = L.l - ((x - L.ax) * L.ux + (y - L.ay) * L.uy), since = t - cutT;
+  if (L.back) return gap < 0.3 || (left < 0.1 && since > 0.3) || since > (L.wall ? 0.75 : 1);
+  return gap < 0.45 || (left < 0.25 && gap < 3) || (v < 0.6 && gap < 1.5 && t > startAt + 0.6) || (!!L.wall && v < 1 && left < 1);
+}
 function runOut(f, s, p, out, def, n, el) {
   const g = body, A = p.attrs;
   const own = A.body === 2 && (def ? !!p.legs : onRoute(s, p));
@@ -380,7 +397,38 @@ function runOut(f, s, p, out, def, n, el) {
   ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
   const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  // Still running his route through a break on the way to the ball.
+  let ch = own && !def ? chaseOf(p, f.key) : null;
+  if (ch && ch.done && !s.tape) ch = null;
+  let cx = 0, cy = 0, last = 0, end = null, cutT = 0;
+  const until = ch ? (ch.until > 0 ? ch.until : Infinity) : 0;
+  if (ch) {
+    last = ch.path.length / 2 - 1;
+    const j = Math.min(last, Math.max(1, Math.round((f.key + el - ch.from) / DT)));
+    cx = g.vx - (ch.path[2 * j] - ch.path[2 * j - 2]) / DT; cy = g.vy - (ch.path[2 * j + 1] - ch.path[2 * j - 1]) / DT;
+    const run = p.route.run, legs = run.legs;
+    const L = Array.isArray(legs) && legs.length ? legs[s.tape ? legs.length - 1 : run.k] : null;
+    if (L && L.end && Number.isFinite(L.ax + L.ay + L.bx + L.by + L.l + L.ux + L.uy)) { end = L; cutT = run.cutT || 0; }
+  }
   for (let i = 0, e = el; i < n; ) {
+    if (ch && end && runOutOf(end, g.x, g.y, Math.hypot(g.vx - cx, g.vy - cy), f.key + e + DT, cutT, p.startAt || 0)) ch = null;
+    if (ch && f.key + e + DT < until) {
+      i++; e += DT;
+      const j = Math.min(last, Math.max(1, Math.round((f.key + e - ch.from) / DT))), P = ch.path;
+      const vx = (P[2 * j] - P[2 * j - 2]) / DT, vy = (P[2 * j + 1] - P[2 * j - 1]) / DT, h = Math.max(f.T - e, 0.2);
+      let wx = (ch.ex + P[2 * j] - (g.x + vx * DT)) / h, wy = (ch.ey + P[2 * j + 1] - (g.y + vy * DT)) / h;
+      const w = Math.hypot(wx, wy);
+      const most = end && end.back ? 3.5 : 3;
+      if (w > most) { wx *= most / w; wy *= most / w; }
+      let mx = wx - cx, my = wy - cy;
+      const mv = Math.hypot(mx, my), lim = (end && end.back ? 8 : 6) * DT;
+      if (mv > lim) { mx *= lim / mv; my *= lim / mv; }
+      cx += mx; cy += my;
+      g.vx = vx + cx; g.vy = vy + cy; g.x += g.vx * DT; g.y += g.vy * DT;
+      if (end && end.back) g.facing = Math.atan2(f.fy - g.y, f.fx - g.x);
+      else if (Math.hypot(g.vx, g.vy) > 2.5) g.facing = Math.atan2(g.vy, g.vx);
+      continue;
+    }
     const k = n - i > 40 ? 2 : 1, h = k * DT;
     i += k; e += h; ahead.t = e;
     if (def) {
@@ -400,16 +448,71 @@ function runOut(f, s, p, out, def, n, el) {
 export function keptThrough(s, x, y, vx, vy, tx, ty) {
   const sp = Math.hypot(vx, vy), dx = tx - x, dy = ty - y, lead = (dx * vx + dy * vy) / (sp + 0.01);
   if (!measured(s)) return lead < -0.4 ? 0.35 : Math.abs(vx) > 1.5 * Math.abs(vy) ? 0.6 : 1;
+  if (EASES) return 1;
   const K = CONTACT.keep;
   return Math.hypot(dx, dy) > 0.9 || lead < -0.5 ? K.adjust : sp >= CONTACT.stride ? K.stride : K.gather;
+}
+
+// How the man thrown to was foreseen to arrive, kept with the play so a
+// cut back into the moments after the catch still knows.
+const foreseen = new WeakMap();
+function remember(s, f) {
+  const of = f.of;
+  if (!of || typeof of !== "object") return;
+  let r = foreseen.get(of);
+  if (!r) foreseen.set(of, (r = { id: "", key: 0, vx: 0, vy: 0 }));
+  r.id = f.id; r.key = f.key; r.vx = f.recAt.vx; r.vy = f.recAt.vy;
 }
 
 // Where a receiver was and how he ran as the ball reached him, from what
 // the simulation kept of that moment. False when it kept nothing.
 export function ranInto(s, p, o) {
   const cf = s.catchFrom, k = p.carry;
-  if (!cf || cf.id !== p.id || !k || typeof k !== "object" || !(Math.abs(k.t0 - cf.t) < 0.05) || !Number.isFinite(cf.x + cf.y + k.v + k.hx + k.hy)) return false;
-  const kept = s.catchInfo && CONTACT.keep[s.catchInfo.style], v = kept > 0.3 ? k.v / kept : k.v;
-  o.x = cf.x; o.y = cf.y; o.vx = k.hx * v; o.vy = k.hy * v;
+  if (!cf || cf.id !== p.id || !Number.isFinite(cf.x + cf.y + cf.t)) return false;
+  const ci = s.catchInfo, style = ci && ci.style;
+  const mine = !!k && typeof k === "object" && Math.abs(k.t0 - cf.t) < 0.05 && Number.isFinite(k.v);
+  o.x = cf.x; o.y = cf.y;
+  if (mine && Number.isFinite(k.hx + k.hy)) {
+    const kept = CONTACT.keep[style], v = kept > 0.3 ? k.v / kept : k.v;
+    o.vx = k.hx * v; o.vy = k.hy * v;
+    return true;
+  }
+  if (!measured(s) || typeof style !== "string") return false;
+  // His own history, while it still reaches back that far.
+  const tr = p.trail;
+  if (Array.isArray(tr) && tr.length && tr[0] && tr[0].t <= cf.t + 1e-3) {
+    for (let i = tr.length - 1; i >= 0; i--) {
+      const e = tr[i];
+      if (!e || e.t > cf.t + 1e-3) continue;
+      if (cf.t - e.t < 0.05 && Number.isFinite(e.vx + e.vy)) { o.vx = e.vx; o.vy = e.vy; return true; }
+      break;
+    }
+  }
+  const r = s.offense && typeof s.offense === "object" ? foreseen.get(s.offense) : null;
+  if (r && r.id === p.id && s.ball && r.key === s.ball.releaseT) { o.vx = r.vx; o.vy = r.vy; return true; }
+  // Else from how he runs now: he holds his line while he secures it.
+  const since = Math.max(0, s.t - cf.t), T = s.tackle, hit = T && T.hit && T.carrier === p.id && T.t0 <= s.t + 1e-3 && Number.isFinite(T.hit.cvx + T.hit.cvy) ? T.hit : null;
+  let vx = hit ? hit.cvx : p.vx || 0, vy = hit ? hit.cvy : p.vy || 0, sp = Math.hypot(vx, vy);
+  let v = mine ? k.v : sp;
+  if (!mine) {
+    if (style === "gather") v = Math.min(v, CONTACT.stride * 0.9);
+    else if (style === "stride") v = Math.max(v, CONTACT.stride);
+  }
+  const ch = s.ball ? chaseOf(p, s.ball.releaseT) : null;
+  if (ch && ch.until > cf.t) {
+    const P = ch.path, j = Math.min(P.length / 2 - 1, Math.max(1, Math.round((cf.t - ch.from) / DT)));
+    const dx = P[2 * j] - P[2 * j - 2], dy = P[2 * j + 1] - P[2 * j - 1];
+    if (Math.hypot(dx, dy) > 1e-3) { vx = dx; vy = dy; sp = Math.hypot(dx, dy); }
+  } else if (v > 1.2 && since > 0.15 && Array.isArray(p.breaks)) {
+    // Coming back for it, he has turned upfield since.
+    for (let i = p.breaks.length - 1; i >= 0; i--) {
+      const b = p.breaks[i];
+      if (!b || b.off != null || b.t > cf.t) continue;
+      if (b.kind === "stop" && cf.t - b.t < 1.2 && Number.isFinite(b.out) && Math.sin(b.out) < -0.6) { vx = Math.cos(b.out); vy = Math.sin(b.out); sp = 1; }
+      break;
+    }
+  }
+  if (sp < 1e-3) { vx = 0; vy = 1; sp = 1; }
+  o.vx = (vx / sp) * v; o.vy = (vy / sp) * v;
   return true;
 }

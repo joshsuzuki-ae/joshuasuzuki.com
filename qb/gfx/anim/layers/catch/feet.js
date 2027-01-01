@@ -130,7 +130,7 @@ export function stepFeet(C, m, F, f, dt, cut, ok) {
   // What takes him off his feet.
   const taken = (m.owned > 0.3 && !m.over) || m.leaving > 0 || (C.mode !== "go" && !!tackleAt(F.play) && u > 0.05);
   // A move out of the catch is the carry's.
-  if (C.mode !== "go" && u > 0.2 && ((m.runner && m.runner.act) || moveAt(F.play, m.id))) W.end = Math.min(W.end, u);
+  if (C.mode !== "go" && u > 0.1 && ((u > 0.2 && m.runner && m.runner.act) || moveAt(F.play, m.id))) W.end = Math.min(W.end, u);
   if (!ok || taken || (C.mode !== "go" && !W.held) || !I.legs) W.quit = true;
   if (W.kind === "plant" && W.held && u > 0.25 && I.speed > 6.5) W.end = Math.min(W.end, u);
   const want = !W.quit && u > -TAKE - 0.02 && u < W.end && C.yieldTo < 0.3 ? 1 : 0;

@@ -125,6 +125,14 @@ function read(C, m, F, f) {
   g.foe = f.foeD; g.T = f.T; g.flip = f.flip; g.true = f.own;
   g.lifts = BENDS && !C.def && f.rec === m.it && f.rival < 0.15 && C.far < 1.9;
   C.lat = -dx * ry + dy * rx;
+  // Which catch it is hangs on where the simulation has him, one step on,
+  // whatever the frame rate makes of where he is drawn.
+  if (g.true && !C.def && f.rec === m.it && (C.recall || f.recT === F.play.t)) {
+    const r = C.recall ? o : f.recAt, on = C.recall ? 0 : DT * keptThrough(F.play, r.x, r.y, r.vx, r.vy, f.tx, f.ty);
+    const lx = f.tx - r.x - r.vx * on, ly = f.ty - r.y - r.vy * on;
+    g.lead = lx * rx + ly * ry;
+    C.lat = -lx * ry + ly * rx;
+  }
 }
 
 function pick(C, m, F, f) {
