@@ -10,6 +10,7 @@ import { scrambling } from "../../js/gameday/free-animation.js";
 import { steer, moveDir, brake } from "../../js/sim/players.js";
 import { runStep } from "../../js/sim/route-run.js";
 import { POCKET, shaped } from "../../js/sim/pocket.js";
+import { PA } from "../../js/sim/play-action.js";
 import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute } from "../../js/sim/screen-play.js";
 import { SCREEN, screenRulesFor } from "../../js/sim/screen-rules.js";
 import { LINE_SPLIT, FIELD_WIDTH, END_LINE_OPP } from "../../js/sim/field.js";
@@ -154,7 +155,11 @@ export function laidFake(s) {
       let cross = own && typeof F.cross === "boolean" ? F.cross : beside && Math.sign(off) !== side;
       if (!own && beside && !boot && y - q.y > Math.abs(x - q.x) * 1.2) { side = -Math.sign(off); cross = true; }
       const P = own && F.path && F.path.xs && F.path.ys && F.path.xs.length > 2 ? F.path : null;
-      out = { id: own ? F.rb : m.rb, t, x, y, qx: q.x, qy: q.y, side, cross, beside, path: P, out: own && fin(F.out) ? F.out : t + 0.3 };
+      out = { id: own ? F.rb : m.rb, t, x, y, qx: q.x, qy: q.y, side, cross, beside, path: P, out: own && fin(F.out) ? F.out : t + 0.3,
+        then: own && (F.then === "route" || F.then === "block") ? F.then : "", boot: own ? F.kind === "boot" : !!boot, ex: x + side * 0.8, ey: y + 0.8 };
+      // Where the path leaves him.
+      const X = own && F.exit && fin(F.exit.x) && fin(F.exit.y) ? F.exit : P ? laidAt(P, out.out) : null;
+      if (X) { out.ex = X.x; out.ey = X.y; }
     }
   }
   LAID.set(m, out);
@@ -178,7 +183,12 @@ function qbAhead(P, s, old, slow = 1) {
   const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
   let dropping = live && !!(d && A && E) && (old ? s.t < d.setTime && !scrambled(s, old) : !s.qbSet);
   const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
-  const rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
+  let rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
+  // Shown again, a laid boot is followed for as long as he is on it.
+  if (old && live && d && d.boot && s.playAction && s.playAction.kind === "boot" && !scrambled(s, old)) {
+    const L0 = pathOf(s);
+    if (L0 && s.t < L0[L0.length - 1].t) { pathAt(L0, s.t); rolls = Math.hypot(B.x - AT.x, B.y - AT.y) < 0.4; }
+  }
   const coasts = (s.phase === "yac" && !s.run) || (live && (steered || s.qbRunner || scrambled(s, old) || (old && !dropping)));
   // The planned path, carried along from wherever he is now.
   const L = live && (dropping || rolls) ? pathOf(s) : null, out = s.run && s.phase === "yac" && s.carryOut && Number.isFinite(s.carryOut.x) ? s.carryOut : null;
@@ -261,6 +271,33 @@ function givenMan(s, p) {
 const FREE = { speed: 5, vEnd: undefined, free: true, arrive: false, drive: undefined };
 function chase(x, y, speed, vEnd, drive) { FREE.speed = speed; FREE.vEnd = vEnd; FREE.drive = drive; steer(B, x, y, H, FREE); }
 
+// ---- A spare back after a laid fake holds in the hole behind the line
+// (holdHole in sim/play-action.js).
+const HOLE = PA.hole;
+function holdsHole(s, p, F, old) {
+  const k = p.block, D = s.free && s.free.def;
+  if (F.then !== "block" || !k.help || !s.dropTarget) return false;
+  if (old) return !givenMan(s, p);
+  return !k.rusherId && k.stepT !== undefined && !s.qbRunner && !s.tucked && !(p.down > 0) && !(D && D.awake !== null && D.awake !== undefined);
+}
+function holdIn(s, p, F, qx, qy, t, shift, old) {
+  const K = HOLE, h = Math.min(t, 0.6);
+  let x = F.boot ? F.ex + F.side * K.drift : F.ex + shift;
+  if (!F.boot && Math.abs(x - qx) < K.off) x = qx + (Math.abs(F.ex - qx) > 0.2 ? Math.sign(F.ex - qx) : F.side) * K.off;
+  let y = Math.max(F.ey, B.y), fvy = 0;
+  for (const o of s.blockers || []) {
+    if (o.id === p.id || Math.abs(o.x + (o.vx || 0) * h - x) > K.lane) continue;
+    const vy = Math.min(0, o.vy || 0), behind = o.y + vy * (0.15 + h) - K.behind;
+    if (behind < y) { y = behind; fvy = vy; }
+  }
+  if (!old) for (const d of s.rushers || []) if (d.rush && d.rush.phase === "engaged" && Math.abs(d.x - x) <= K.lane * 0.8 && !hidden(d)) y = Math.min(y, d.y - K.behind);
+  if (!F.boot) y = Math.max(y, Math.min(qy, s.dropTarget.y + 1) + K.front);
+  let wx = (x - B.x) * 3, wy = fvy + (y - B.y) * 4;
+  const w = Math.hypot(wx, wy);
+  if (w > K.v) { wx *= K.v / w; wy *= K.v / w; }
+  easeTo(wx, wy, K.ease);
+}
+
 // ---- A screen man's way (sim/screen-play.js, sim/screen-rules.js).
 function screenOf(s, p) {
   const r = p.route;
@@ -310,10 +347,11 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   mark(P, 0);
   const sp = Math.hypot(B.vx, B.vy);
   const start = scr ? screenStart(p) : run && Number.isFinite(p.startAt) ? p.startAt : r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
+  const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
   const waits = s.t < start;
   let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
   let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
-  if (runs) runs = old ? plan > 1 || (s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
+  if (runs) runs = old ? plan > 1 || (till >= 0 ? s.t < till + 0.8 : s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
   let man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
   let help = null, twin = null, beaten = false, leg = 0;
   if (scr && called && !blocks && !(s.phase === "air" && s.ball && s.ball.targetId === p.id)) {
@@ -360,7 +398,7 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   const role = cup ? roleOf(s, p, man) : "", shift = cup && !old ? s.pocket.shift || 0 : 0, from = cup && man ? (old ? (man.trail && man.trail[0] && man.trail[0].t < 0.2 && man.trail[0]) || man.truePre || man.show || man.home || man : man) : null;
   const off = cup && (!!s.pocket.boot || (!old && (!!s.tucked || !!s.escapeDir || (!!s.qbSet && Math.abs(s.qb.x - s.pocket.x) > 2.5))));
   const setTop = role === "out" ? POCKET.setOut : POCKET.setIn;
-  const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
+  const hole = till >= 0 && blocks && cup && !man && !help && holdsHole(s, p, laid, old);
   let ox = 0, oy = 0;
   if (till > s.t && laid.path) { laidAt(laid.path, s.t); ox = B.x - LQ.x; oy = B.y - LQ.y; }
   for (let i = 1; i <= steps; i++) {
@@ -413,7 +451,8 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
       } else if (help) {
         const rx = help.x + (help.vx || 0) * t, ry = help.y + (help.vy || 0) * t, l = Math.hypot(qx - rx, qy - ry) || 1;
         chase(rx + ((qx - rx) / l) * 0.9, ry + ((qy - ry) / l) * 0.9, POCKET.helpGo, undefined);
-      } else if (twin) trail(twin.x + (twin.vx || 0) * t + (p.block.dblSide || 1) * 0.8, twin.y + (twin.vy || 0) * t + 0.3, twin.vx || 0, twin.vy || 0, 3.6, 8, 5);
+      } else if (hole) holdIn(s, p, laid, qx, qy, t, shift, old);
+      else if (twin) trail(twin.x + (twin.vx || 0) * t + (p.block.dblSide || 1) * 0.8, twin.y + (twin.vy || 0) * t + 0.3, twin.vx || 0, twin.vy || 0, 3.6, 8, 5);
       else {
         const a = spotIn(s, p, role, null, 0, 0, s.t + t + 0.1, shift), ax = a.x, ay = a.y, b = spotIn(s, p, role, null, 0, 0, s.t + t, shift);
         trail(b.x, b.y, (ax - b.x) * 10, (ay - b.y) * 10, setTop, POCKET.setEase);

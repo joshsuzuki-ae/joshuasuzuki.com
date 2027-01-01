@@ -106,14 +106,20 @@ export function carryOff(G, m, dt) {
 }
 
 // Lays `G.pose` over m.base by `w`.
-export function mixBody(G, m, w) {
+// `keeps`: the way round chosen as the mix begins is held to.
+export function mixBody(G, m, w, keeps = false) {
   const { sk, base, fk } = m;
-  if (w >= 1) { copy(base, G.pose); fkOf(sk, base, fk); return; }
+  if (w >= 1) { G.mixed = NaN; copy(base, G.pose); fkOf(sk, base, fk); return; }
   const g = G.fk, A = copy(G.tmp, base);
   const under = readArms(sk, base, fk);
   const below = sk.sides.map((S) => [P(fk, S.foot), Q(fk, S.foot), Q(fk, S.toe), P(fk, S.leg.b), P(fk, S.leg.a)]);
   blend(base, A, G.pose, w);
-  const a = get4(A.q, 4), b = get4(G.pose.q, 4), ya = yawOf(a), d = wrap(yawOf(b) - ya);
+  const a = get4(A.q, 4), b = get4(G.pose.q, 4), ya = yawOf(a);
+  let d = wrap(yawOf(b) - ya);
+  if (keeps) {
+    if (Number.isFinite(G.mixed)) d = clamp(G.mixed + wrap(d - G.mixed), -4.2, 4.2);
+    G.mixed = d;
+  }
   put4(base.q, 4, qm(qa(UP, ya + d * w), qs(qm(qa(UP, -ya), a), qm(qa(UP, -ya - d), b), w)));
   fkOf(sk, base, fk);
   for (let i = 0; i < 2; i++) {
