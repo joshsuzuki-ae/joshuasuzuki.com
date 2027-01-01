@@ -14,7 +14,7 @@ import { pressing, spanOf, spotSpan, shove } from "../space.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 import { createFeet } from "./feet.js";
 import { TECH, BEATS, POOLS, BEAT } from "./kinds.js";
-import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead } from "./read.js";
+import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime } from "./read.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], DOWN = [0, 0, -1], RAD = Math.PI / 180;
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
@@ -191,7 +191,7 @@ export function runBlock(spec) {
         const q = partnerOf(s, r, now);
         h = (q && s.byId[q.by]) || null;
       }
-      if (!h && guess) {
+      if (!h && guess && now > 0.3 && now < meshTime(s) + 1.2) {
         if (mate && !(spare(s, mate, now) && beside(mate, sim.a, sim.b, 0.3))) mate = null;
         if (!mate && (first || Math.round(t * 60) % 6 === 0)) mate = doublerOf(s, sim.a, sim.b, now);
         h = mate;
@@ -403,7 +403,7 @@ export function runBlock(spec) {
       const mine = lv * m.s; // the side of himself he is offset toward
       if (!k) {
         // Shoulders and hips turn down the track; more as the pair flows.
-        const tr = T.turn * play * (0.75 + 0.5 * sat(flow)) * (flow < -0.3 ? 0.4 : 1);
+        const tr = T.turn * (name === "down" ? -play : play) * (0.75 + 0.5 * sat(flow)) * (flow < -0.3 ? 0.4 : 1);
         hips = tr; turn += tr * 0.6;
         // Off to one side, he angles in and leans his head across.
         if (name === "reach") { roll += 0.08 * play; hips += 0.1 * play; }

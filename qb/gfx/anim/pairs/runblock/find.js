@@ -35,13 +35,14 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
   };
   // After the handoff the rush's marks stay on men who have come apart.
   // Such pairs are taken out of `locked`, which the caller made for this.
-  if (c && s.run) for (let i = locked.length - 1; i >= 0; i--) {
+  let gone = null;
+  if (c && s.run) for (let i = locked.length - 1, old = t - meshTime(s) > 2; i >= 0; i--) {
     const { a, b } = locked[i];
     if (a.screenBlock) continue;
-    if (bearing(b, 1.4) || slip(a, b) > 6 || soon(a, b, 0.2) > 2 || b.y < a.y - 0.9 || crosses(a, b)) locked.splice(i, 1);
+    if (old || bearing(b, 1.3) || slip(a, b) > 7 || soon(a, b, 0.2) > 2.3 || b.y < a.y - 1) { (gone ||= []).push(a.id); locked.splice(i, 1); }
   }
   for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
-  const ok = (a, b) => a !== c && a !== s.qb && b.side !== "O" && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);
+  const ok = (a, b) => a !== c && a !== s.qb && b.side !== "O" && !used.has(a.id) && !(gone && gone.includes(a.id)) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);
   const take = (a, b) => { used.add(a.id); used.add(b.id); out.push({ a, b, run: true }); };
 
   // What the simulation records comes first.
@@ -55,7 +56,8 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       // One recorded from the snap on is met when he gets there.
       if (r.kind !== "run") return age < 0 ? g < 1.5 || (g < 1.9 && t - r.t0 < 0.15) : g < 2.5;
       const back = b.y - a.y;
-      if (age < 0) return g < 1.6 && back > -0.4 && slip(a, b) < 4.5 && soon(a, b, 0.35) < 1.8 && b.y + ((b.vy || 0) - (a.vy || 0)) * 0.35 > a.y - 0.6;
+      // A block that has come apart once is seldom taken up again.
+      if (age < 0) return !(c && t - r.t0 > 0.6) && g < 1.5 && back > -0.1 && slip(a, b) < 3.5 && soon(a, b, 0.5) < 1.7 && b.y + ((b.vy || 0) - (a.vy || 0)) * 0.5 > a.y - 0.4;
       return g < (age < 0.5 ? 1.95 : 1.7) && back > -0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b);
     };
     for (const { a, b, age } of held) {
@@ -89,7 +91,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       if (!LINERS[a.pos] || a.pos === "OL" || a === back || (a.block && a.block.rusherId) || a.screenBlock || a.routeKey === "mesh" || used.has(a.id) || skip(a.id) || spoken(a)) continue;
       for (const b of s.defense) {
         if (used.has(b.id) || FRONT[b.pos] || b.id === s.conflictId || (b.rush && b.rush.blockerId) || b.y < a.y - 0.1 || gap(a, b) > 1.4 || skip(b.id)) continue;
-        if (soon(a, b, 0.3) < 1.7 && ok(a, b) && !tackling(s, b.id, t)) { take(a, b); break; }
+        if (slip(a, b) < 3.5 && soon(a, b, 0.5) < 1.7 && ok(a, b) && !tackling(s, b.id, t)) { take(a, b); break; }
       }
     }
     return out;
@@ -104,6 +106,8 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
     if (wide ? g < 1.6 && b.y > a.y - 0.6 : g < (young ? 1.95 : 1.7) && b.y > a.y - 0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b)) take(a, b);
   }
   if (down || fine) return out;
+  // No new block is begun long after the exchange.
+  if (t - meshTime(s) > 1.6) return out;
   const cands = [];
   for (const a of s.offense) {
     const wide = a.pos === "WR";
@@ -116,7 +120,7 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
       const g = gap(a, b);
       if (g > (wide ? 1.3 : 1.5) || skip(b.id)) continue;
       // Not while one runs past the other.
-      if (slip(a, b) > (wide ? 3.5 : 4.5) || soon(a, b, 0.3) > (wide ? 1.6 : 1.9) || crosses(a, b)) continue;
+      if (slip(a, b) > 3.5 || soon(a, b, 0.45) > (wide ? 1.6 : 1.8) || crosses(a, b)) continue;
       if (ok(a, b) && !bearing(b, wide ? 4 : 2.2)) {
         // His own man first.
         const own = a.block && a.block.rusherId === b.id ? 0.4 : 0;

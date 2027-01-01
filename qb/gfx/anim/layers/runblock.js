@@ -206,7 +206,11 @@ export default function create() {
     if (held) {
       const q = W.byId.get(m.took.partner), b = q && F.last(q.p.id), qb = b && b.owned > 0 && b.took && b.took.body;
       const qx = qb ? qb.chest[0] : q ? q.x : 0, qy = qb ? qb.chest[1] : q ? q.y : 0;
-      if (q && hyp(qx - held.pelvis[0], qy - held.pelvis[1]) > 0.3 * k) return Math.atan2(qy - held.pelvis[1], qx - held.pelvis[0]);
+      if (q && hyp(qx - held.pelvis[0], qy - held.pelvis[1]) > 0.3 * k) {
+        const a = Math.atan2(qy - held.pelvis[1], qx - held.pelvis[0]);
+        // Beaten, he does not spin round after the man who got by.
+        return R.mode === STALK || R.mode === CONVOY || R.mode === PULL ? a : UP + clamp(wrap(a - UP), -1.5, 1.5);
+      }
     }
     let face;
     switch (R.mode) {
@@ -258,7 +262,7 @@ export default function create() {
     // Legs only go sideways or backward so fast.
     if (v > 0.5) {
       const e = wrap(face - run), back = Math.abs(e) > 2.2;
-      const most = lerp(3.2, C.most, smooth(back ? 3 : 2.6, back ? 4.6 : 4.4, v));
+      const most = lerp(3.2, C.most, smooth(back ? 3 : 2.4, back ? 4.6 : 4, v));
       face = run + clamp(e, -most, most);
     }
     return face;
@@ -324,7 +328,7 @@ export default function create() {
       const mineFoe = dbl && it === foe;
       if (f > -0.2 && f < OPEN && l < 1.2) {
         const closing = Math.max(0, ((I.vx - (q.vx || 0)) * hc + (I.vy - (q.vy || 0)) * hs) / k);
-        const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16)) + (mineFoe ? 0.35 : 0);
+        const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16)) + (mineFoe ? 0.6 : 0);
         const aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
         room = Math.min(room, ahead + (OPEN - ahead) * aside);
       }
@@ -407,7 +411,7 @@ export default function create() {
         }
         case STALK: {
           // Broken down in front of his man, he mirrors him.
-          const set = (1 - smooth(1.5, 3.5, v)) * (foe ? 1 - smooth(6, 11, d) : 0.5);
+          const set = (1 - smooth(1.5, 3.5, v)) * (foe ? 1 - smooth(6, 11, d) : 0.5) * smooth(0.2, 0.6, t);
           mirror = set;
           const sway = Math.sin(t * 2.6 + o.j2 * 3) * 0.6 + Math.sin(t * 4.3 + o.j3 * 3) * 0.4;
           bank += 0.05 * sway * set + clamp(across * v * 0.03, -0.08, 0.08);
@@ -455,7 +459,9 @@ export default function create() {
       fits = leanRoom(fits, tilt, g0[18] * sx + g0[20] * sz, room, B.torso + (sk.headAt[1] - sk.shoulder[1]), B.u, HEADS);
       lost = more - fits; more = fits;
     }
-    const add = go(o.add, more, more < o.add.x ? 0.06 : 0.1, dt, fresh);
+    // Part of it follows at once, so a stride that straightens up or
+    // folds over does not swing him past where he means to be.
+    const add = Math.max(0, lerp(go(o.add, more, more < o.add.x ? 0.06 : 0.1, dt, fresh), more, 0.4));
     const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
     const H = I.hands, arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);
