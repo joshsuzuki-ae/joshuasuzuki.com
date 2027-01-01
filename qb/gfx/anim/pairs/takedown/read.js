@@ -78,15 +78,19 @@ export function readTackle(s, T = tackleOf(s)) {
   const seed = seedOf(s, T);
   const angle = num(T.angle) ? wrap(T.angle) : null;
   const from = FROM[T.from] !== undefined ? T.from : angle === null ? null : Math.abs(angle) < 1 ? "front" : Math.abs(angle) > 2.2 ? "behind" : "side";
+  const H = T.hit, hit = H && num(H.cvx) && num(H.cvy) ? {
+    vx: H.cvx, vy: H.cvy, dvx: num(H.dvx) && num(H.dvy) ? H.dvx : null, dvy: num(H.dvx) && num(H.dvy) ? H.dvy : null,
+    facing: num(H.facing) ? wrap(H.facing) : null,
+  } : null;
   return {
     t0, t1, fallT, kind, named, from, angle, guess: angle === null ? (FROM[from] ?? 1.2) * (seed & 1 ? 1 : -1) : angle,
-    close: num(T.close) ? clamp(T.close, 0, 20) : 4,
+    close: num(T.close) ? clamp(T.close, 0, 20) : hit && hit.dvx !== null ? clamp(Math.hypot(hit.vx - hit.dvx, hit.vy - hit.dvy), 0, 20) : 4,
     carrier: c.id, by: d.id, helpers, at: point(T.at), spot: point(T.spot), seed,
     sack: kind === "sack",
     up: c.side === "D" ? -1 : 1, // the way along y he is running
-    // Where the record has them: his speed and facing as they met, and how
-    // he lands.
-    hit: T.hit && num(T.hit.cvx) && num(T.hit.cvy) ? { vx: T.hit.cvx, vy: T.hit.cvy, facing: num(T.hit.facing) ? wrap(T.hit.facing) : null } : null,
+    // Where the record has them: both men's speeds and his facing as they
+    // met, and how he lands.
+    hit,
     lands: LANDS.includes(T.fall) ? T.fall : null,
   };
 }

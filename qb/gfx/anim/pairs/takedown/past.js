@@ -84,13 +84,15 @@ export function guessBearing(R, at, spot) {
 
 // The way from `at` to `spot` over `span` seconds, setting off at (vx, vy):
 // his momentum dies away and the rest is driven. Returns u (0..1) -> [x, y].
+const CHECK = 22; // most yd/s² the first instant takes off him
 export function coastPath(at, spot, vx, vy, span) {
   const mx = spot[0] - at[0], my = spot[1] - at[1], L = Math.hypot(mx, my);
-  const ux = L > 0.05 ? mx / L : 0, uy = L > 0.05 ? my / L : 1;
+  const ux = L > 0.05 ? mx / L : 0, uy = L > 0.05 ? my / L : 0;
   const al = vx * ux + vy * uy, r = al > 0.2 && L > 0.05 ? L / (al * span) : 9;
   let a0 = Math.max(0, al), along;
   if (r <= 0.5) {
-    const n = Math.min(5, 1 / r - 1);
+    const edge = Math.min(at[1] > 0 ? at[1] : 99, at[1] < 100 ? 100 - at[1] : 99);
+    const n = edge < 3 ? Math.min(6, 1 / r - 1) : clamp(Math.min(1 / r - 1, (CHECK * span) / al), 1, 5);
     a0 = Math.min(a0, (L * (n + 1)) / span);
     along = (u) => (span * (1 - (1 - u) ** (n + 1))) / (n + 1);
   } else {
@@ -99,19 +101,21 @@ export function coastPath(at, spot, vx, vy, span) {
   }
   let lx = vx - al * ux, ly = vy - al * uy;
   lx += (al - a0) * ux; ly += (al - a0) * uy;
-  let m = clamp((Math.hypot(lx, ly) * span) / (al < 0 ? 0.5 : 0.6) - 1, 1.5, al < 0 ? 3 : 6);
+  const ll = Math.hypot(lx, ly);
+  let m = Math.max(1, Math.min(clamp((ll * span) / (al < 0 ? 0.5 : 0.6) - 1, 1.5, al < 0 ? 3 : 6), (CHECK * span) / (ll || 1)));
   // No drifting over a goal line.
   const on = a0 * uy * ly > 0 ? a0 * uy : 0, py = at[1] + ((ly + on) * span) / (m + 1);
-  if ((at[1] < 100 && py > 99.95) || (at[1] > 0 && py < 0.05)) {
+  if ((ly > 0 && at[1] < 100 && py > 99.95) || (ly < 0 && at[1] > 0 && py < 0.05)) {
     m = Math.max(m, 6);
     const most = (Math.max(0, (ly > 0 ? 99.95 - at[1] : at[1] - 0.05) - (on ? Math.abs(my) : 0)) * (m + 1)) / span;
     ly = clamp(ly, -most, most);
   }
   const across = (u) => (span * (1 - (1 - u) ** (m + 1))) / (m + 1);
   const rx = mx - a0 * ux * along(1) - lx * across(1), ry = my - a0 * uy * along(1) - ly * across(1);
+  const eased = (6 * Math.hypot(rx, ry)) / (span * span) + (m * Math.hypot(lx, ly)) / span > CHECK;
   return (u) => {
     if (u >= 1) return [spot[0], spot[1]];
-    const a = along(u) * a0, b = across(u), c = u * u * (3 - 2 * u);
+    const a = along(u) * a0, b = across(u), c = eased ? u * u * u * (10 + u * (6 * u - 15)) : u * u * (3 - 2 * u);
     return [at[0] + ux * a + lx * b + rx * c, at[1] + uy * a + ly * b + ry * c];
   };
 }

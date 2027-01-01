@@ -157,9 +157,11 @@ function createTake(scale, build, seed) {
     const P = take.P, c = s.byId[P.R.carrier];
     if (s.phase === "dead" || !c) return P.spot;
     let x = c.x + (c.vx || 0) * lead, y = c.y + (c.vy || 0) * lead;
-    if (!P.way && P.R.at && P.R.spot) {
-      // The line he is carried along, without the step back at its start.
-      const [ex, ey] = take.path(t), w = smooth((Math.hypot(x - ex, y - ey) - 0.35) / 0.5);
+    if (P.R.at && P.R.spot && (!P.way || take.G.v)) {
+      // The line he is carried along, without the step back at its start
+      // or the jump a replay makes where he was caught.
+      const [ex, ey] = take.path(t), off = Math.hypot(x - ex, y - ey);
+      const w = P.way ? lerp(smooth((off - 0.6) / 0.6), 1, smooth((t - P.t0 - 0.1) / 0.3)) : smooth((off - 0.35) / 0.5);
       x = lerp(ex, x, w); y = lerp(ey, y, w);
     }
     // Arrive on the spot the simulation named.

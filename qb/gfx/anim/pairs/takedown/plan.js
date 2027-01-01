@@ -41,8 +41,8 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const r = rng(R.seed), u = Array.from({ length: 14 }, r);
   const kind = R.kind, S = STYLE[kind];
   const bearing = G.bearing, push = bearing + Math.PI;
-  // A sacked quarterback keeps facing the way he was, wherever he drifted.
-  const faced = kind === "sack" && R.hit && R.hit.facing != null ? R.hit.facing : null;
+  // A sacked quarterback, or a man met standing, keeps facing the way he was.
+  const H = R.hit, faced = H && H.facing != null && (kind === "sack" || Math.hypot(H.vx, H.vy) <= 0.8) ? H.facing : null;
   const angle = faced !== null ? wrap(bearing - faced) : R.angle ?? G.angle ?? R.guess, A = Math.abs(angle);
   const head = bearing - angle;
   const side = A > 0.12 && A < 3.02 ? Math.sign(angle) : u[0] < 0.5 ? 1 : -1; // tackler on the carrier's left: +1
@@ -125,7 +125,9 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const wide = (b) => (GIRTH[b] || GIRTH.receiver).half - 0.21;
   const bulk = wide(cb) + wide(db) * 1.5;
 
-  const hard = sat((R.close - 2) / 6);
+  // How hard it lands goes by the tackler's own run at him, where known.
+  const run = H && H.dvx != null ? -(H.dvx * Math.cos(bearing) + H.dvy * Math.sin(bearing)) : null;
+  const hard = run === null ? sat((R.close - 2) / 6) : 0.5 * sat((R.close - 2) / 6) + 0.5 * sat((run - 0.5) / 5);
   const speed = far / Math.max(0.3, total);
   const plan = {
     R, S, kind, scale, t0: R.t0, fallT: R.fallT, t1: R.t1, total, drive, drop,
