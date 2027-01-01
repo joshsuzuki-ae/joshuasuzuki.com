@@ -165,6 +165,23 @@ test("the move shapes the path", () => {
   assert.ok(speed.off > 0.3 && inside.off < 0.1, `${speed.off} vs ${inside.off}`);
 });
 
+test("a winner squares up to a quarterback in the pocket", () => {
+  for (const move of ["power", "swim", "inside", "speed"]) {
+    for (const edge of [false, true]) {
+      const s = snap();
+      const r = s.rushers.find((d) => d.rush.edge === edge && d.rush.blockerId);
+      r.rush.move = move;
+      r.rush.winSide = move === "inside" ? -r.rush.side : r.rush.side;
+      until(s, s.drop.setTime);
+      for (const o of s.rushers) o.rush.winT = o === r ? o.rush.engagedT + 0.8 : 99;
+      let behind = 0;
+      until(s, 12, () => (behind = Math.max(behind, s.qb.y - r.y)));
+      assert.equal(s.tackle?.by, r.id, `${move} ${r.id}`);
+      assert.ok(behind < (edge ? 1.2 : 0.6), `${move} by ${r.id} swung ${behind} yd behind`);
+    }
+  }
+});
+
 test("blockers move without jumps", () => {
   const s = snap({ coverage: "cover1Blitz" });
   const was = new Map();

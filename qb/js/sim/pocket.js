@@ -21,7 +21,7 @@ import { LINE_SPLIT } from "./field.js";
 export const POCKET = {
   // How long a block holds.
   hold: 1.0, // scale on the drawn time
-  holdAdd: 1.05, // seconds added, for the later clock
+  holdAdd: 1.12, // seconds added, for the later clock
   tie: 0.9, // share of a drop's lateness (against `tieAt`) added too
   tieAt: 2.0,
   owed: 0.6, // share of a late pickup taken off the hold
@@ -77,6 +77,7 @@ export const POCKET = {
   burst: 0.8, // speed added as he leaves the block
   finish: 4.8, // yd/s a winner closes at
   finishLate: 0.8, // more per unit of collapse
+  square: 14, // yd/s per second a winner turns onto a quarterback in the pocket
   chase: 0.86, // share of top speed against a quarterback on the move
   // A rusher nobody blocks.
   free: 0.95,
@@ -114,7 +115,7 @@ export const MOVES = {
   swim: { lean: 0.25, deep: 0, out: 0, pace: 0.97, build: 0.85, hip: 1.3, burst: 1.1, show: 0.25 },
 };
 const EDGE_MOVES = ["speed", "speed", "speed", "power", "power", "inside", "swim"];
-const IN_MOVES = ["power", "power", "swim", "swim", "inside", "speed"];
+const IN_MOVES = ["power", "power", "swim", "swim", "inside", "inside", "speed"];
 
 function at(rows, t) {
   if (t <= rows[0][0]) return rows[0][1];
@@ -437,7 +438,9 @@ function wantOffset(state, b, r, out) {
     ux /= l;
     uy /= l;
   }
-  s = s + (mv.hip - s) * (outside && rs.winSide !== rs.side ? smooth(hip * 1.2) : hip);
+  // Inside, a win off the outer shoulder stays nearer the blocker's chest.
+  const far = !outside && rs.winSide === rs.side ? Math.min(mv.hip, 0.95) : mv.hip;
+  s = s + (far - s) * (outside && rs.winSide !== rs.side ? smooth(hip * 1.2) : hip);
   side = s < 0 ? -rs.winSide : rs.winSide;
   return turn(ux, uy, side, Math.abs(s), out);
 }
@@ -560,6 +563,8 @@ function locked(state, r) {
       }
     }
     if (across) rs.winSide = across > 0 ? -1 : 1;
+    // Off a guard the way to the quarterback is mostly through the inside gap.
+    if (b.block.side && rs.sway < 4.2) rs.winSide = -b.block.side;
   }
 }
 
@@ -794,14 +799,16 @@ export function shedOff(state, r) {
     px = -px;
     py = -py;
   }
-  let hx = ux + px * 0.45;
-  let hy = uy + py * 0.45;
+  const wide = moved(state) ? 0.45 : 0.2;
+  let hx = ux + px * wide;
+  let hy = uy + py * wide;
   const hl = hypot(hx, hy) || 1;
   hx /= hl;
   hy /= hl;
   const v = POCKET.burst * mv.burst;
-  r.vx = r.vx * 0.9 + hx * v;
-  r.vy = r.vy * 0.9 + hy * v;
+  const keep = moved(state) ? 0.9 : 0.7;
+  r.vx = r.vx * keep + hx * v;
+  r.vy = r.vy * keep + hy * v;
 }
 
 function freeStep(state, r, b, dt) {
@@ -818,7 +825,7 @@ function freeStep(state, r, b, dt) {
   const bootEnd = !won && (rs.contain || rs.chaseFake) && !state.scramble && !state.qbRunner;
   if (rs.edge && r.y > qb.y + 0.5 && !(won && rs.move === "inside") && !climbed && !bootEnd) {
     // The arc: a quarterback who climbs makes him overshoot.
-    const k = away && !won ? 1 : clamp((r.y - qb.y - 0.5) / 3, 0, 1) * clamp((d - 1.2) / 3, 0, 1) + (state.moveUntil ? 0.6 : 0);
+    const k = away && !won ? 1 : clamp((r.y - qb.y - 0.5) / 3, 0, 1) * clamp((d - 1.2) / 3, 0, 1) * (won && !away && rs.move !== "speed" ? 0.3 : 1) + (state.moveUntil ? 0.6 : 0);
     ax += rs.side * 0.6 * k;
     ay = ay + (qb.y - 1.1 - (state.qbDrift > 0 ? 0 : 0.2) - ay) * k;
   }
@@ -833,7 +840,7 @@ function freeStep(state, r, b, dt) {
         px = -px;
         py = -py;
       }
-      const w = 0.5 * (1 - since / POCKET.carry);
+      const w = (away ? 0.5 : 0.25) * (1 - since / POCKET.carry);
       ax += px * w;
       ay += py * w;
     }
@@ -843,6 +850,12 @@ function freeStep(state, r, b, dt) {
     // Gather as he closes, so he doesn't run by.
     const sp = hypot(r.vx, r.vy);
     const c = sp > 1 ? (r.vx * (qb.x - r.x) + r.vy * (qb.y - r.y)) / (sp * d) : 1;
+    if (!away && !climbed && !state.moveUntil) {
+      // He squares up and comes straight on, with no swing round behind.
+      const l = hypot(ax - r.x, ay - r.y) || 1;
+      ease(r, ((ax - r.x) / l) * speed, ((ay - r.y) / l) * speed, POCKET.square, dt);
+      return;
+    }
     if (c < 0.9 && !climbed) speed = Math.min(speed, 2.2 + 4 * Math.max(0, c));
     steer(r, ax, ay, dt, { arrive: false, speed, turn: climbed ? 2 : 1.5, drive: state.pocket.up > POCKET.climbLost ? 1.6 : 1.2 * mv.burst, planned: climbed || c > 0.8 });
     return;
