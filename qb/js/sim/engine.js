@@ -2218,6 +2218,29 @@ function rerouteDefender(state, ra, d, re, goal, tell, activeFollower) {
   re.avoidTimer = 0;
 }
 
+// A man who has settled may stand a hair off his own goal, too near it to
+// be woken and near enough to crowd a neighbour's. The neighbour's goal
+// moves just clear of him, or he would wait beside it for good.
+function clearOfSettled(state, ra, d, activeFollower) {
+  const g = ra.goals.get(d.id);
+  if (!g) return;
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const o of state.defense) {
+      if (o === d || o.id === activeFollower || !(ra.byId.get(o.id)?.done ?? true)) continue;
+      const dx = g.x - o.x;
+      const dy = g.y - o.y;
+      const gap = hypot(dx, dy);
+      if (gap >= MIN_DEFENDER_GAP - 1e-3 || gap < 1e-4) continue;
+      const k = (MIN_DEFENDER_GAP + 0.004) / gap;
+      g.x = o.x + dx * k;
+      g.y = o.y + dy * k;
+      moved = true;
+    }
+    if (!moved) return;
+  }
+}
+
 function stepShiftRealign(state, dt) {
   const ra = state.realign;
   if (!ra || !ra.active) return;
@@ -2256,6 +2279,7 @@ function stepShiftRealign(state, dt) {
       d.vy = 0;
       continue;
     }
+    clearOfSettled(state, ra, d, activeFollower);
     const goal = ra.goals.get(d.id) || tellSpot(state, d, tell);
     while (re.idx < re.wps.length && hypot(re.wps[re.idx].x - d.x, re.wps[re.idx].y - d.y) < 0.45) {
       re.idx += 1;
