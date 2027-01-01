@@ -10,6 +10,7 @@ import { freshSnap } from "../qb/js/sim/oracle.js";
 import { snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { newSeries } from "../qb/js/sim/series.js";
 import { gradeSnap, FEET_WORDS } from "../qb/js/sim/grading.js";
+import { atContact, downAt } from "../qb/js/sim/key-clock.js";
 import { keyView, readWorth, keepsWorth, keepsWorthFree, LATE } from "../qb/js/sim/read-ladder.js";
 import { freeReady, freeFrom, startFree } from "../qb/js/sim/free-scramble.js";
 import { THROW, freeThrow, pressThrow, trackFeet, commitment, pressed, offSchedule, ranInto, climbed, circled, ridesRoll, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "../qb/js/sim/free-scramble-throw.js";
@@ -381,7 +382,7 @@ function look(s) {
   const ti = s.throwInfo;
   const run = (ti && ti.run) || null;
   const m = s.free.footwork;
-  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(s, s.result.by), climbed: climbed(s), circled: circled(s), dodge: s.result.kind === "sack" ? dodgeHeld(s, s.result.t) : run && run.dodge, cut: cutShort(s), fled: fledAt(s), none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
+  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(atContact(s), s.result.by), climbed: climbed(atContact(s)), circled: circled(s), dodge: s.result.kind === "sack" ? dodgeHeld(s, downAt(s)) : run && run.dodge, cut: cutShort(s), fled: fledAt(s), none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
 }
 
 // ------------------------------------------------------------ the rules
@@ -913,8 +914,8 @@ test("running out of a real drop is charged once", () => {
     if (s.qbSet || s.drop.boot || s.drop.setTime - s.t < 0.5) continue;
     steer(s, 1, 0, 1);
     finish(s);
-    if (s.result.kind !== "sack" || brokeAt(s) === null || fledAt(s) || s.result.t > holdAt(s) + THROW.brokeFor) continue;
-    if (s.result.t <= holdAt(s)) continue;
+    if (s.result.kind !== "sack" || brokeAt(s) === null || fledAt(s) || downAt(s) > holdAt(s) + THROW.brokeFor) continue;
+    if (downAt(s) <= holdAt(s)) continue;
     n++;
     const g = gradeSnap(s);
     assert.notEqual(g.checks.feet.fault, "held", g.why);
@@ -955,7 +956,7 @@ test("a pick after leaving in good time isn't blamed on a late throw", () => {
   const p = of("out").find((x) => x.k && thrown(x.s) && x.s.throwInfo.run.off);
   const late = (at) => regrade(p.s, (s) => {
     Object.assign(s.result, { kind: "int", why: "", yards: 0, td: false });
-    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1 });
+    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1, commandT: s.lastBeat + 1 });
     s.free.footwork.commit = RUSHED(s, at(s));
   }).g.notes.some((n) => /Late throws give/.test(n));
   assert.equal(late(() => 0.3), false);
