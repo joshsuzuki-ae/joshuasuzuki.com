@@ -92,11 +92,6 @@ export function createReader(spec) {
     rush: () => nameOf(rec && rec.move) || rushOf(rush()),
     // Whether the blocker is a tackle, who meets rushers off to one side.
     wide: !!a && (a.label === "LT" || a.label === "RT"),
-    // Seconds since the rep began, where the simulation keeps it.
-    age() {
-      const s = stateOf(spec);
-      return rec && s && Number.isFinite(rec.t0) ? Math.max(0, s.t - rec.t0) : 0;
-    },
     // Seconds until he comes free, or Infinity.
     due() {
       const s = stateOf(spec), r = rush();

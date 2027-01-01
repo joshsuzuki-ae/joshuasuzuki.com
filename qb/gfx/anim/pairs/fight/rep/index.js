@@ -16,7 +16,7 @@ import { RUSHES, ARCS, NEXT, deal, fitOdds, blankShape, shapeAt } from "./plan.j
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, room between shoulders.
-const TUNE = { leanA: 0.57, leanB: 0.64, spreadA: 0.19, spreadB: 0.1, hipA: 0.87, hipB: 0.86, gap: 0.56, build: 0.75 };
+const TUNE = { leanA: 0.57, leanB: 0.64, spreadA: 0.19, spreadB: 0.1, hipA: 0.87, hipB: 0.86, gap: 0.56, build: 0.7 };
 
 const fol = (x = 0) => ({ x, v: 0 });
 function to(o, g, w, z = 1) {
@@ -73,12 +73,12 @@ export function rep(spec) {
   let side = sideFor(rush.name);
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), lean: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol() };
   const S = blankShape();
-  let t = 0, first = true, out = null, ot = 0, way = 0, act = null, count = 0, answered = false;
+  let t = 0, first = true, out = null, ot = 0, way = 0, act = null, answered = false;
   let nextReset = 0.4 + R() * 0.12, home = side, lastReset = -1, lastLane = R() < 0.5 ? 0 : 1, lastBy = 1;
-  let due = Infinity, won = 0, winAt = 0, gKick = 0, gTilt = 0;
-  const startAt = rush.name === "speed" || rush.name === "power" ? 0 : 0.15 + R() * 0.25;
+  let due = Infinity, won = 0, winAt = 0, from = 0, gKick = 0, gTilt = 0;
+  const startAt = rush.name === "speed" || rush.name === "power" ? 0 : rush.name === "inside" ? 0.35 + R() * 0.35 : 0.15 + R() * 0.25;
   // Who has the inside hand on each lane: 0 the blocker, 1 the rusher.
   const inner = [0, 0];
 
@@ -174,7 +174,7 @@ export function rep(spec) {
   function begin(name, sd, g = 1) {
     const A = ARCS[name];
     act = { A, t0: t, side: sd, g, rate: 0.92 + R() * 0.16, beat: 0 };
-    side = sd; api.move = name; api.moves.push(name); count++;
+    side = sd; api.move = name; api.moves.push(name);
     if (A.long) { const l = laneOf(-sd); inner[l] = 1; const h = hand(1, l); const f = { kind: "chest", h: 1.56, a: 0.2 }; if (first) h.fit = f; else refit(h, f, "press", 0.25); }
     MB.gait.kick(3); MA.gait.kick(2);
   }
@@ -196,10 +196,10 @@ export function rep(spec) {
 
   function think(A, B) {
     due = forced && !spec.shedIn ? Infinity : read.due();
-    if (!named && !forced && t < 0.3) { const n = read.rush(); if (n) { named = n; rush = style.b = RUSHES[n]; api.rush = n; act = null; count = 0; side = sideFor(n); } }
+    if (!named && !forced && t < 0.3) { const n = read.rush(); if (n) { named = n; rush = style.b = RUSHES[n]; api.rush = n; act = null; side = sideFor(n); } }
     const od = Q.odds.x;
     if (!won && due < TUNE.build) {
-      won = winSide(A, B); winAt = t; C.held = C.axis.x;
+      won = winSide(A, B); winAt = t; C.held = C.axis.x; from = Q.surge.x;
       api.move = "shed"; api.moves.push("shed");
       const l = laneOf(won);
       reset(1, l, rush.name === "swim" ? "chop" : R() < 0.5 ? "rip" : "chop");
@@ -254,22 +254,27 @@ export function rep(spec) {
     S.off += to(Q.kick, gKick, 10); S.a.turn += to(Q.tilt, gTilt, 10);
 
     // The build to a shed.
-    const want = won ? sat(1.12 - due / TUNE.build) : 0;
+    const want = won ? sat(1.08 - due / TUNE.build) : 0;
     const w = sat(to(Q.win, out === "shed" ? 1 : want, won || out ? 20 : 6));
+    // Before it he gathers himself; through it he keeps coming on.
+    const gather = !won && Number.isFinite(due) ? ramp(-due, -TUNE.build - 0.9, -TUNE.build) : 0;
+    S.drive = 0.16 * gather;
     if (w > 0.001) {
-      const sd = won || way || side, e = smooth(w / 0.55), late = smooth((w - 0.2) / 0.8);
+      const sd = won || way || side, e = smooth(w / 0.75), late = smooth((w - 0.2) / 0.8);
+      const gain = 1 - (1 - w) * (1 - 0.3 * w);
       // A counter shows the other way first.
-      const fake = rush.name === "inside" ? -0.14 * Math.sin(PI * sat(w / 0.4)) : 0;
-      S.off = lerp(S.off, sd * (0.85 * size), e) + sd * fake;
-      S.surge = lerp(S.surge, -0.15, late); S.sway = lerp(S.sway, -sd * 0.05, e);
-      S.open = lerp(S.open, 0.14, smooth((w - 0.1) / 0.6));
+      const fake = rush.name === "inside" ? -0.14 * Math.sin(PI * sat(w / 0.45)) : 0;
+      S.off = lerp(S.off, sd * (0.85 * size), gain) + sd * fake;
+      S.surge = lerp(S.surge, Math.min(from, 0), e); S.sway = lerp(S.sway, sd * 0.06, gain);
+      S.drive = lerp(0.16, -0.25, w * (0.5 + 0.5 * w));
+      S.open = lerp(S.open, 0.14, smooth((w - 0.1) / 0.7));
       S.fa = lerp(S.fa, 0.6, e); S.fb = lerp(S.fb, 0.05, e);
       S.b.turn = lerp(S.b.turn, sd * 0.35, e); S.b.roll = lerp(S.b.roll, -sd * 0.16, e);
       S.b.pitch = lerp(S.b.pitch, 0.08, e); S.b.rise = lerp(S.b.rise, -0.04, e);
       S.a.turn = lerp(S.a.turn, sd * 0.25, late); S.a.roll = lerp(S.a.roll, sd * 0.1, late);
       S.a.pitch = lerp(S.a.pitch, 0.1, late); S.a.rise = lerp(S.a.rise, 0.0, late);
-      S.loose = Math.max(S.loose, ramp(w, 0.2, 0.65));
-      if (rush.name === "swim" && won) { S.arcW = ramp(w, 0.05, 0.3) * (1 - ramp(w, 0.75, 1)); S.arcA = lerp(1.5, 0.2, ramp(w, 0.3, 0.9)); }
+      S.loose = Math.max(S.loose, ramp(w, 0.3, 0.75));
+      if (rush.name === "swim" && won) { S.arcW = ramp(w, 0.05, 0.3) * (1 - ramp(w, 0.7, 0.95)); S.arcA = lerp(1.35, 0.1, ramp(w, 0.35, 0.85)); }
       else S.arcW *= 1 - e;
       for (const m of [S.a, S.b]) for (const h of [m.on, m.off]) { h.away *= 1 - e; h.up *= 1 - e; h.out *= 1 - e; }
       // The inside arm rips up through.
@@ -340,15 +345,15 @@ export function rep(spec) {
     neighbours(around, fx0, fy0);
     const w = shape(help);
     const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
-    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 18), surge = set(Q.surge, S.surge, 14), sway = set(Q.sway, S.sway, 13);
+    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 18), surge = set(Q.surge, S.surge, 14), sway = set(Q.sway, S.sway, 13), drive = set(Q.drive, S.drive, 14);
     const open = set(Q.open, S.open, 16), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
     const D = Q.D.x;
     // The line between the chests turns as the rusher works to one side.
     const th = Math.asin(clamp(off / Math.max(D, 0.7), -0.97, 0.97));
     const line = ax + th, fx = Math.cos(line), fy = Math.sin(line);
-    // Gaining the hip, both give half, so that neither has far to come back.
-    const piv = 0.5;
-    const cx = C.x + Q.cx.x + fx0 * surge - fy0 * sway, cy = C.y + Q.cy.x + fy0 * surge + fx0 * sway;
+    // Gaining the hip, the rusher does more of the going.
+    const piv = 0.5 - 0.12 * w;
+    const cx = C.x + Q.cx.x + fx0 * (surge + drive) - fy0 * sway, cy = C.y + Q.cy.x + fy0 * (surge + drive) + fx0 * sway;
     const free = out ? smooth(ot / 0.4) : 0;
     const travel = sat(hypot2(C.vx, C.vy) / 3);
 
@@ -559,19 +564,19 @@ export function rep(spec) {
         // Let go: the rusher pumps, the blocker keeps his hands up.
         const r = m.rest[i], so = P.p[h.S.arm.a], K = P.k, f = m.f, l = m.l;
         let fw, dn, wd;
-        if (k) { const sw = -m.gait.swing[i] * (0.4 + 0.6 * sat(hypot2(m.vel[0], m.vel[1]) / 2.5)); fw = 0.22 + 0.24 * sw; dn = 0.36 - 0.12 * Math.max(0, sw) + 0.06 * Math.max(0, -sw); wd = 0.1; }
+        if (k) { const sw = -m.gait.swing[i] * (0.4 + 0.6 * sat(hypot2(m.vel[0], m.vel[1]) / 2.5)); fw = 0.2 + 0.22 * sw; dn = 0.4 - 0.1 * Math.max(0, sw) + 0.04 * Math.max(0, -sw); wd = 0.04; }
         else { fw = 0.42; dn = 0.16; wd = 0.06; }
         r.at[0] = so[0] + (f[0] * fw + l[0] * wd * sg) * K; r.at[1] = so[1] + (f[1] * fw + l[1] * wd * sg) * K; r.at[2] = so[2] - dn * K;
         r.n[0] = -l[0] * sg; r.n[1] = -l[1] * sg; r.n[2] = 0;
         r.f[0] = f[0] * 0.8; r.f[1] = f[1] * 0.8; r.f[2] = 0.6;
-        r.p[0] = -f[0] * 0.6 + l[0] * 0.4 * sg; r.p[1] = -f[1] * 0.6 + l[1] * 0.4 * sg; r.p[2] = -0.7;
+        const pw = k ? 0.15 : 0.4; r.p[0] = -f[0] * 0.7 + l[0] * pw * sg; r.p[1] = -f[1] * 0.7 + l[1] * pw * sg; r.p[2] = -0.7;
         placeHand(m, o, h, m.fw, lat, r, j >= 2);
       }
     }
   }
 
   // ---- Letting go.
-  let aside = null, part = null, carry = 0;
+  let aside = null, part = null, carry = 0, goX = 0, goY = 0, room = 0, lead = 0;
   function leave(A, B, how) {
     if (first) step(A, B, null);
     if (how !== "shed" && read.won()) how = "shed";
@@ -589,12 +594,18 @@ export function rep(spec) {
       m.y0 = m.yaw.x; m.off0 = m.raw0 - I.x; m.off1 = m.raw1 - I.y;
       m.ex = { x: m.raw0, v: m.vel[0] }; m.ey = { x: m.raw1, v: m.vel[1] };
     }
-    carry = Math.min(5, hypot2(C.vx, C.vy));
+    carry = clamp(hypot2(MB.vel[0], MB.vel[1]) + 0.5, 2.2, 5);
+    const q = read.aim();
+    const qx = q ? q[0] - MB.raw0 : -Math.cos(ax), qy = q ? q[1] - MB.raw1 : -Math.sin(ax), ql = hypot2(qx, qy) || 1;
+    // Out past the hip and on toward the quarterback.
+    let ux = qx / ql + lx * way * 0.35, uy = qy / ql + ly * way * 0.35;
+    const ul = hypot2(ux, uy) || 1; goX = ux / ul; goY = uy / ul;
+    room = q ? clamp((ql - 1.8) * 0.25, 0, 0.35) : 0.3;
     if (how === "shed") { MA.rise.v = -0.4; MA.pitch.v += 2; }
   }
   function exitAt(m, I, A, B) {
     const ax = C.axis.x, fx = Math.cos(ax), fy = Math.sin(ax), lx = -fy, ly = fx;
-    const shed = out === "shed", keep = 1 - smoother(ot / (shed ? 0.9 : 0.6));
+    const shed = out === "shed", keep = 1 - smoother(ot / (shed ? 1.1 : 0.6));
     let gx = I.x + m.off0 * keep, gy = I.y + m.off1 * keep;
     let ivx = I.vx, ivy = I.vy;
     if (shed) {
@@ -610,17 +621,14 @@ export function rep(spec) {
       gx += lx * r; gy += ly * r;
       if (m.k) {
         // He carries his speed through, even where the simulation checks it.
-        const sp = hypot2(ivx, ivy), c = carry * (1 - ramp(ot, 0.1, 0.6));
-        if (sp < c) {
-          const ux = sp > 0.3 ? ivx / sp : -fx, uy = sp > 0.3 ? ivy / sp : -fy;
-          m.lead = Math.min(0.35, (m.lead || 0) + (c - sp) * DT);
-          ivx = ux * c; ivy = uy * c;
-        } else m.lead = (m.lead || 0) * 0.95;
-        const ux = sp > 0.3 ? I.vx / sp : -fx, uy = sp > 0.3 ? I.vy / sp : -fy;
-        gx += ux * m.lead; gy += uy * m.lead;
+        const sp = ivx * goX + ivy * goY, c = carry * (1 - ramp(ot, 0.15, 0.7));
+        let more = sp < c && lead < room ? c - sp : 0;
+        if (more > 0) { lead = Math.min(room, lead + more * DT); ivx += goX * more; ivy += goY * more; }
+        else { more = -Math.min(lead / DT, 0.5 * ramp(ot, 0.4, 0.8)); lead += more * DT; }
+        gx += goX * lead; gy += goY * lead;
       }
     }
-    const w = shed && m.k ? 14 : 11;
+    const w = shed && m.k ? 16 : 11;
     to(m.ex, gx + (2 * ivx) / w, w); to(m.ey, gy + (2 * ivy) / w, w);
   }
   function parting() {

@@ -56,9 +56,7 @@ export function fitOdds(edge, rush) {
 // on, off  hand on the `side` lane and the other: [away, up, out]
 // arc    the rusher's far arm going over the top: w and ang
 const H = (away, up, out) => ({ away, up, out });
-export const CH = ["off", "surge", "sway", "open", "fa", "fb"];
-export const MCH = ["pitch", "rise", "turn", "roll"];
-export const HCH = ["away", "up", "out"];
+const HCH = ["away", "up", "out"];
 
 export const ARCS = {
   // Under the pads, arms extending, then a long drive.
@@ -115,7 +113,7 @@ export const ARCS = {
   // Pulls the near arm down and throws the other over the top.
   swim: {
     dur: 1.3, beats: [0.1, 0.75],
-    arc: { w: [[0, 0], [0.1, 0], [0.3, 1], [0.7, 1], [1.0, 0]], ang: [[0, -0.3], [0.25, 0.9], [0.42, 1.45], [0.65, 0.6], [0.85, 0.2]] },
+    arc: { w: [[0, 0], [0.1, 0], [0.26, 1], [0.62, 1], [0.9, 0]], ang: [[0, -0.2], [0.2, 0.7], [0.36, 1.35], [0.46, 1.2], [0.62, 0.5], [0.8, 0.0]] },
     off: [[0, 0], [0.2, -0.1], [0.65, 0.28], [1.3, 0.16]],
     surge: [[0, 0], [0.2, 0.03], [0.7, -0.14], [1.3, -0.12]],
     sway: [[0, 0], [0.7, 0.1], [1.3, 0.1]],
@@ -123,7 +121,7 @@ export const ARCS = {
     fa: [[0, 0.8], [0.9, 0.9]], fb: [[0, 0.6], [0.6, 0.2], [1.3, 0.6]],
     b: { pitch: [[0, 0], [0.2, 0.06], [0.42, -0.1], [0.75, 0.12], [1.3, 0.04]], rise: [[0, 0], [0.2, -0.04], [0.42, 0.05], [0.8, -0.04], [1.3, -0.02]],
       turn: [[0, 0], [0.2, -0.3], [0.6, 0.5], [0.9, 0.4], [1.3, 0.15]], roll: [[0, 0], [0.2, 0.06], [0.5, 0.14], [1.0, -0.06], [1.3, 0]],
-      on: H([[0, 0], [0.25, 0.1], [0.6, 0.16], [1.1, 0.04]], [[0, 0], [0.25, -0.16], [0.6, -0.22], [1.1, -0.04]], [[0, 0], [0.5, 0.08], [1.1, 0]]) },
+      on: H([[0, 0], [0.25, 0.1], [0.6, 0.14], [1.1, 0.04]], [[0, 0], [0.25, -0.1], [0.6, -0.14], [1.1, -0.04]], [[0, 0], [0.5, 0.06], [1.1, 0]]) },
     a: { pitch: [[0, 0], [0.3, 0.12], [0.7, 0.14], [1.3, 0.04]], rise: [[0, 0], [0.6, -0.04], [1.3, 0]], turn: [[0, 0], [0.45, 0], [0.85, 0.35], [1.3, 0.1]], roll: [[0, 0], [0.3, 0.08], [0.7, 0.14], [1.3, 0]],
       on: H([[0, 0], [0.25, 0.08], [0.6, 0.14], [1.1, 0]], [[0, 0], [0.25, -0.16], [0.6, -0.22], [1.1, 0]], [[0, 0], [0.5, 0.12], [1.1, 0]]),
       off: H([[0, 0], [0.6, 0.06], [1.1, 0]], [[0, 0], [0.6, -0.12], [1.1, 0]]) },
@@ -191,7 +189,7 @@ export const NEXT = { power: ["rip", "long", "inside"], speed: ["inside", "rip",
 
 export const blankShape = () => {
   const man = () => ({ pitch: 0, rise: 0, turn: 0, roll: 0, on: { away: 0, up: 0, out: 0 }, off: { away: 0, up: 0, out: 0 } });
-  return { off: 0, surge: 0, sway: 0, open: 0, fa: 1, fb: 1, arcW: 0, arcA: 0, loose: 0, a: man(), b: man() };
+  return { off: 0, surge: 0, drive: 0, sway: 0, open: 0, fa: 1, fb: 1, arcW: 0, arcA: 0, loose: 0, a: man(), b: man() };
 };
 
 // Fills `S` from arc `A` at time t, with sideways channels signed by

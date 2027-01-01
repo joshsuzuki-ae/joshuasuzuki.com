@@ -24,7 +24,7 @@ export const PATHS = {
 export const createHand = (S) => ({
   S, fit: { kind: "chest", h: 1.55, a: 0.45 }, was: null, u: 1, dur: 0.25, path: PATHS.refit, wait: 0,
   off: fol(), away: fol(), up: fol(), wide: fol(), gOff: 0, gAway: 0, gUp: 0, gWide: 0,
-  arc: 0, arcW: fol(), gArc: 0, arcA: 0, outer: fol(), gOuter: 0, clear: [fol(), fol(), fol()],
+  arcW: fol(), gArc: 0, arcA: 0, outer: fol(), gOuter: 0, clear: [fol(), fol(), fol()],
   sp: null, pole: null, q: null, tw: null, rel: null,
 });
 
@@ -108,12 +108,12 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
     const top = Math.max(so[2], o.P.p[SIDES[S.i ^ 1].arm.a][2]) + 0.12 * k;
     if (at[2] > top) { const z = at[2] - top; at = T.vec(at[0], at[1], top + 0.06 * (1 - Math.exp(-z / 0.06))); }
     // The swim: up and over the top of the other man's arm.
-    const aw = sat(to(h.arcW, h.gArc, 16));
+    const aw = sat(to(h.arcW, h.gArc, 22));
     if (aw > 0.01) {
-      const d = T.norm(T.madd(T.madd(T.mul(fw, Math.cos(h.arcA)), UP, Math.sin(h.arcA)), lat, 0.5));
-      at = T.mix(at, T.madd(so, d, reach * 0.85), aw);
+      const d = T.norm(T.madd(T.madd(T.mul(fw, Math.cos(h.arcA)), UP, Math.sin(h.arcA)), lat, 0.4));
+      at = T.mix(at, T.madd(so, d, reach * 0.82), aw);
       f = T.norm(T.mix(f, d, aw)); n = T.norm(T.madd(T.mix(n, T.mul(lat, -1), aw), UP, -0.8 * aw));
-      pole = T.norm(T.mix(pole, T.norm(T.madd(lat, UP, -0.2)), aw));
+      pole = T.norm(T.mix(pole, T.norm(T.madd(T.madd(lat, UP, 0.5), fw, -0.5)), aw));
       curl = lerp(curl, 0.3, aw);
     }
     at = T.add(so, T.clampLen(T.sub(at, so), reach));
@@ -140,7 +140,7 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   T.addTo(at, P.p[4], T.qrot(P.q[4], T.vec(to(h.sp[0], rel[0], w), to(h.sp[1], rel[1], w), to(h.sp[2], rel[2], w))));
   ARM.at = at; ARM.q = h.q; ARM.pole = h.pole;
   let deep = 0;
-  if (yields && off < 0.9) { setArm(P, S, ARM); deep = clamp(tangled(m, o, h) - 0.01, 0, 0.16); }
+  if (yields && off < 0.9 && h.arcW.x < 0.3) { setArm(P, S, ARM); deep = clamp(tangled(m, o, h) - 0.01, 0, 0.16); }
   const c0 = Math.max(0, to(h.clear[0], deep * 1.2, deep * 1.2 > h.clear[0].x ? 25 : 10)), c1 = Math.max(0, to(h.clear[1], deep * 0.35, deep * 0.35 > h.clear[1].x ? 25 : 10));
   at[0] += (lat[0] - fw[0] * 0.3) * c0; at[1] += (lat[1] - fw[1] * 0.3) * c0; at[2] += c1;
   setArm(P, S, ARM);
