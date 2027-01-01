@@ -142,7 +142,10 @@ export function createBlend(a) {
     return hand.c ? overHandoff(hand, L, out, back) : out;
   }
   function loco(dt) {
-    if (hand.c) stepHandoff(hand, dt);
+    if (hand.c) {
+      // A hidden stride set afresh from outside takes its own arms.
+      if (dt > 0 && !a.body.feet[0].seen && phDist(st.phase, hand.ph) > 0.03) hand.c = null; else stepHandoff(hand, dt);
+    }
     const v = dt ? spring(sp, a.speed, 0.025, dt) : sp.x;
     // Driving acceleration pulls in a lower, harder stride.
     const top = drive.length ? drive[drive.length - 1].speed : 0;
@@ -197,9 +200,9 @@ export function createBlend(a) {
     if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip);
     // Steps asked for by a layer, shorter as they quicken.
     let rate = a.gait.rate;
-    if (G && G.plant > 1e-3) rate *= 1 + TUNE.chop * G.plant;
+    if (G && G.plant > 1e-3) rate = Math.max(rate, Math.min(rate, 1) * (1 + TUNE.chop * G.plant));
     if (rate !== 1) { st.freq *= rate; st.nominal *= rate; }
-    st.phase = ph01(st.phase + st.freq * dt);
+    st.phase = hand.ph = ph01(st.phase + st.freq * dt);
   }
 
   // ---- The driven gait (gait-drive.js).
@@ -315,7 +318,7 @@ export function createBlend(a) {
     if (joining && a.gait.measured && st.c.full && half && sector === 0) a.raw.over = beginHandoff(hand, st.c, st.t, st.rate, a.gait.wantTip);
     loco(0);
     joining = false;
-    if (half && fit >= 0 && a.started) st.phase = matchPhase(st.phase, fit);
+    if (half && fit >= 0 && a.started) st.phase = hand.ph = matchPhase(st.phase, fit);
     enter("loco", half);
   }
   function shot(mode, c, t, end, rate, half = 0.1) { st.guided = false; st.free = 1e9; st.c = c; st.t = t; st.end = Math.min(end, c.dur - 0.02); st.rate = rate; st.mix = mode === "cut" && !c.full ? 0.55 + 0.25 * smooth(4.5, 8, a.speed) : 0; enter(mode, half); }

@@ -10,7 +10,7 @@ export const HANDOFF = 0.28; // seconds the crossover takes
 const OVER = new Float32Array(NB);
 for (let i = 2; i < NB - 1; i++) OVER[i] = UPPER[i] || i < 4 ? 1 : 0;
 
-export const createHandoff = () => ({ c: null, t: 0, rate: 1, age: 0, len: HANDOFF, tip: 0 });
+export const createHandoff = () => ({ c: null, t: 0, rate: 1, age: 0, len: HANDOFF, tip: 0, ph: 0 });
 
 // Whether start clip c at time t has just enough left for the crossover.
 export const handoffDue = (c, t, rate) => t >= c.dur - HANDOFF * rate - 0.02;
