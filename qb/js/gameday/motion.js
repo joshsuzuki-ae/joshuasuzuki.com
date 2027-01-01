@@ -6,6 +6,7 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
+import { ownSide, keepSide, sideShare } from "./own-side.js";
 import { turnOver } from "./turn-over.js";
 import { turnBrake } from "./get-off.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
@@ -5868,13 +5869,16 @@ export function createRoundQb() {
         const inside = hypot2(dx, dy) < far && all > 0;
         if (!L) {
           if (!inside) continue;
-          lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0, v: 0, turn: 0 }));
+          lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0, v: 0, turn: 0, own: ownSide(state, p) }));
         }
         let k = p.down > 0 && !(it.pose && it.pose.beaten) ? 0 : all;
         if (aimed) k *= keeps;
         else if (state.carrier === p.id) k = 0;
         const a = dx * L.ux + dy * L.uy;
-        let want = k > 0 ? k * roundQb(dx * L.nx + dy * L.ny, a / (L.long || 1), room) : 0;
+        let l = dx * L.nx + dy * L.ny;
+        if (L.own) l = keepSide(L, l);
+        let want = k > 0 ? k * roundQb(l, a / (L.long || 1), room) : 0;
+        if (L.own) want *= sideShare(L, l, p.vx || 0, p.vy || 0);
         const cap = ROUND_QB.steered[0] * room;
         if (steer > 0 && want > cap) want -= (want - cap) * steer;
         const was = L.dx * L.nx + L.dy * L.ny;
