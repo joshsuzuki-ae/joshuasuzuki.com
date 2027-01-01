@@ -174,3 +174,26 @@ test("receiver splits vary a little and the line stays put", () => {
   }
   assert.ok(moved > 5);
 });
+
+test("steering out of a pocket step pushes off as from a standstill", () => {
+  for (const free of [false, true]) {
+    const go = (mid) => {
+      const s = snap({ concept: "zIn", scramble: true, freeScramble: free });
+      for (const d of s.defense) d.down = 99;
+      s.rushers = [];
+      until(s, s.drop.setTime + 0.05);
+      s.hitch = { t0: s.t - 0.2, t1: s.t + 0.4, dx: 0, dy: 1, kind: "climb" };
+      s.qb.vx = 0;
+      s.qb.vy = mid ? 2.2 : 0;
+      if (!mid) s.hitch = null;
+      const x0 = s.qb.x;
+      command(s, { type: "move", x: 1, y: 0, manual: true });
+      until(s, s.t + 0.3);
+      assert.equal(s.hitch, null);
+      return s.qb.x - x0;
+    };
+    const still = go(false);
+    assert.ok(still > 0.1);
+    assert.ok(go(true) > still * 0.9, `free ${free}`);
+  }
+});

@@ -417,6 +417,7 @@ export const FEET = {
   climbAfter: 0.3, // least seconds from the top to a climb
   lane: 1.8, // yards either side that count as ahead
   calm: 1.1, // most yd/s of a pocket step that the throw feels
+  plant: 0.8, // most yd/s carried out of one into a steered move
 };
 
 // What the rush leaves him: room ahead, and how deep the deeper edge is.
@@ -488,6 +489,8 @@ export function pocketStep(state, qb, dt) {
   let h = state.hitch;
   if (h && t >= h.t1 - 1e-6) h = state.hitch = null;
   if (!h) {
+    // (`hitchN` far ahead holds his feet still, as it did.)
+    if (state.hitchN > 1e6) return false;
     if (state.throwQueue || hypot(qb.vx, qb.vy) > 0.5 || t > (state.lastBeat ?? d.setTime) + FEET.idleFor) return false;
     h = nextMove(state, qb, t);
     if (!h) return false;
@@ -513,6 +516,18 @@ export function driftShare(state) {
   if (!state.hitch || state.platform !== "set") return 1;
   const sp = hypot(state.qb.vx, Math.max(0, state.qb.vy));
   return sp > FEET.calm ? FEET.calm / sp : 1;
+}
+
+// Steered out of a pocket step, he plants and pushes off as from his set
+// stance: the step's pace must not cost him his first push.
+export function leaveStep(state, qb) {
+  if (!state.hitch) return;
+  state.hitch = null;
+  const sp = hypot(qb.vx, qb.vy);
+  if (sp > FEET.plant) {
+    qb.vx *= FEET.plant / sp;
+    qb.vy *= FEET.plant / sp;
+  }
 }
 
 // ---------------------------------------------------------------- splits

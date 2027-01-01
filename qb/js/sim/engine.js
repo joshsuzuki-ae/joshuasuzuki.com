@@ -5,7 +5,7 @@ import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
-import { refitDrop, fitDrop, planBeats, spreadSplits } from "./play-clock.js";
+import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-clock.js";
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
@@ -4636,6 +4636,7 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
+  if (state.hitch && !state.free && state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y) && freeDrop(state) && freeReady(state)) leaveStep(state, qb);
   if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
@@ -4676,7 +4677,7 @@ function updateQb(state, dt) {
     return;
   }
   if (state.hitchUntil && t < state.hitchUntil) {
-    if (state.hitch) state.hitch = null;
+    leaveStep(state, qb);
     oldMoveDir(qb, 0, 1, 0.33, dt);
     state.platform = "set";
     if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
@@ -4714,6 +4715,7 @@ function updateQb(state, dt) {
     const frac = state.scramble || running ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
     // First step: from a standstill the QB pushes off at once, so input reads
     // on the next frame instead of after a quarter second of acceleration.
+    if (state.hitch) leaveStep(state, qb);
     if (speedOf(qb) < 1 && !mv.boot) {
       const l = hypot(mv.x, mv.y) || 1;
       const push = state.scramble || mv.sprint || running ? 3 : 2;
