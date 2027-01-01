@@ -1525,7 +1525,8 @@ test("the boot rolls toward its flat and corner", async () => {
   for (const dir of [1, -1]) {
     const s = m.engine.createSnap(setup(m, { formation: "iPro", concept: "paBoot", kill: "smash", dir }));
     m.engine.command(s, { type: "snap" });
-    for (let i = 0; i < 130; i++) m.engine.step(s);
+    // (A measured boot gains its depth first and crosses over near 2.2 s.)
+    for (let i = 0; i < 130 || (s.physics === 2 && i < 170); i++) m.engine.step(s);
     const flat = s.offense.find((p) => p.routeKey === "flat");
     assert.equal(Math.sign(s.qb.x - s.ballX), Math.sign(flat.x - s.ballX), `dir ${dir}`);
   }
@@ -5672,22 +5673,36 @@ test("the picture is the contest at the catch point, for every throw: the bracke
     }
   }
   assert.ok(posts >= 5, `${posts} posts studied`);
-  // Yankee's deep cross at 2.9 s against Cover 3: a checkdown at 7 on 3 does not switch off spare-defender help.
+  // Yankee's deep cross against Cover 3 late in the down: a checkdown at 7 on 3 does not switch off spare-defender help.
+  // Read over the 0.4 s from the last beat, where the cross has got to where the old 2.9 s found it. On the measured
+  // model a defender standing on a ball caught 16 yd downfield reads 0.35 and one running in stride with it about
+  // 0.55, so "covered" is asked of the contest itself: the first defender is within about a yard of the catch on
+  // average, the picture shows that as tight or covered, and releasing the checkdown leaves it as it was.
   const at = (protection) => {
-    let sum = 0;
+    let open = 0;
+    let room = 0;
     let n = 0;
     for (let seed = 500; seed < 508; seed++) {
       const s = createSnap({ ...base, seed, formation: "iPro", concept: "yankee", kill: "yankee", coverage: "cover3", protection });
       command(s, { type: "snap" });
-      for (let k = 0; k < 600 && s.phase === "live" && s.t < 2.9; k++) step(s);
-      const x = readSnapshot(s).find((q) => s.byId[q.id].routeKey === "deepCross");
-      if (x) (sum += x.open), n++;
+      const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+      for (const after of [0, 0.2, 0.4]) {
+        for (let k = 0; k < 600 && s.phase === "live" && s.t < s.lastBeat + after; k++) step(s);
+        if (s.phase !== "live") break;
+        const x = readSnapshot(s).find((q) => q.id === cross.id);
+        const c = m.engine.catchContest(s, cross);
+        if (x && c) (open += x.open), (room += c.room), n++;
+      }
     }
-    return sum / n;
+    assert.ok(n >= 18, `${protection}: ${n} looks at the deep cross`);
+    return { open: open / n, room: room / n };
   };
   const kept = at("max");
   const released = at("check");
-  assert.ok(kept < 0.4 && released < 0.4, `the deep cross at 2.9 s reads ${kept.toFixed(2)} kept in, ${released.toFixed(2)} with checkdown released`);
+  const said = `the deep cross from the last beat reads ${kept.open.toFixed(2)} (${kept.room.toFixed(2)} yd) kept in, ${released.open.toFixed(2)} (${released.room.toFixed(2)} yd) with checkdown released`;
+  assert.ok(kept.room < 1.2 && released.room < 1.2, said);
+  assert.ok(kept.open < 0.6 && released.open < 0.6, said);
+  assert.ok(released.open < kept.open + 0.15, said);
 });
 
 test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
@@ -7288,20 +7303,35 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
   }
 
   // 4. Spare-defender help counts threatening routes: 13 Leak Shot with 2-yard flat outlets (7 on 3) still keeps help active.
+  //    The bracket is read over the stretch of the route the old 2.5 s and 2.9 s spanned, 11 to 13 yd downfield:
+  //    its tightest point there, and where it stands at 13 yd.
   {
-    let sum25 = 0;
-    let sum29 = 0;
+    let sumLow = 0;
+    let sum13 = 0;
     let n = 0;
+    let sat = 0;
     for (let seed = 10; seed < 18; seed++) {
       const s = createSnap({ ...base, seed, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover2", protection: "max" });
       command(s, { type: "snap" });
-      for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.5; i++) step(s);
-      const q25 = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "deepCross");
-      for (let i = 0; i < 60 && s.phase === "live" && s.t < 2.9; i++) step(s);
-      const q29 = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "deepCross");
-      if (q25 && q29) (sum25 += q25.open), (sum29 += q29.open), n++;
+      const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+      const open = () => readSnapshot(s).find((x) => x.id === cross.id);
+      let low = Infinity;
+      let helped = false;
+      for (let i = 0; i < 360 && s.phase === "live" && cross.y - s.los < 13; i++) {
+        step(s);
+        if (s.helpSitT === s.t && (s.helpSit.has(cross.id) || s.helpSitFlat.has(cross.id))) helped = true;
+        if (cross.y - s.los >= 11 && i % 3 === 0) {
+          const q = open();
+          if (q) low = Math.min(low, q.open);
+        }
+      }
+      assert.ok(s.helpCount >= 5, `spare-defender help should count only the threatening route (helpCount ${s.helpCount})`);
+      if (helped) sat++;
+      const q13 = open();
+      if (q13 && Number.isFinite(low)) (sumLow += Math.min(low, q13.open)), (sum13 += q13.open), n++;
     }
-    assert.ok(n > 0 && sum25 / n < 0.35 && sum29 / n < 0.85, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (2.5s=${(sum25 / Math.max(1, n)).toFixed(2)}, 2.9s=${(sum29 / Math.max(1, n)).toFixed(2)})`);
+    assert.ok(sat >= 6, `a spare defender should sit under the 13 Leak Shot deepCross (${sat} of 8 seeds)`);
+    assert.ok(n > 0 && sumLow / n < 0.35 && sum13 / n < 0.85, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (tightest from 11 yd=${(sumLow / Math.max(1, n)).toFixed(2)}, 13 yd=${(sum13 / Math.max(1, n)).toFixed(2)})`);
   }
 
   // 5. No defender steps out of bounds across sideline-pushing deep-cross and boot snaps.
@@ -7328,6 +7358,7 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
 
   // 6. On Long-Fake Dig, underneath spare men bite when the play-action fake convinces them
   //    (leaving the dig open behind the linebackers) and rob the dig when the fake fails.
+  //    Read once the dig is 4 yd inside where he lined up, as he was at the old 2.8 s.
   for (const cov of ["cover2", "cover3"]) {
     let biteOpen = 0;
     let noBiteOpen = 0;
@@ -7336,7 +7367,9 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
       for (const [rc, add] of [[0.85, (v) => (biteOpen += v)], [0.1, (v) => (noBiteOpen += v)]]) {
         const s = createSnap({ ...base, seed, formation: "aceTwins", concept: "longDig", kill: "longDig", coverage: cov, protection: "check", runCredibility: rc });
         command(s, { type: "snap" });
-        for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.8; i++) step(s);
+        const dig = s.receivers.find((r) => r.routeKey === "dig");
+        const from = Math.abs(dig.x - s.ballX);
+        for (let i = 0; i < 300 && s.phase === "live" && Math.abs(dig.x - s.ballX) > from - 4; i++) step(s);
         const q = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "dig");
         if (q) add(q.open);
       }
