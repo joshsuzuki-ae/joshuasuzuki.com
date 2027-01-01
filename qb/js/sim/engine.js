@@ -9,6 +9,7 @@ import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-c
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
+import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
@@ -5741,6 +5742,7 @@ const FREE_KIT = { log, coverageStep };
 
 // Take a pursuit angle: run to where the carrier will be, not where he is.
 function pursue(state, d, carrier, dt) {
+  if (carrier.carry && d.chase && carrier !== state.qb) return chaseStep(state, d, carrier, 0, 0, dt);
   const rx = carrier.x - d.x;
   const ry = carrier.y - d.y;
   const vx = carrier.vx;
@@ -5771,6 +5773,11 @@ function pursue(state, d, carrier, dt) {
 
 // One tackle attempt per contact: most land, elusive runners make some miss.
 function tackleAttempt(state, carrier, d, dive = false) {
+  if (carrier.carry && d.chase) {
+    const got = tryTackle(state, carrier, d);
+    if (got === 2) log(state, "miss", "Broken tackle!");
+    return got === 1;
+  }
   if (d.tackleCd && state.t < d.tackleCd) return false;
   d.tackleCd = state.t + 0.7;
   // A dive from a yard-plus away is an arm tackle: it lands less often, and
@@ -5921,7 +5928,7 @@ function airStep(state, dt) {
     const stepOutCatch = wantsClockStop(state) && r.y < GOAL_OPP - 5 && stopEdge <= SIDELINE_OUTLET + 0.5;
     if (stepOutCatch) {
       const outDir = r.x < FIELD_WIDTH / 2 ? -1 : 1;
-      if (r.vx * outDir < 5.0) r.vx = outDir * 5.0;
+      if (!body && r.vx * outDir < 5.0) r.vx = outDir * 5.0;
     } else if (state.screen && state.screen.rules && screenCarry(state, r)) {
       // (Turned upfield with it.)
     } else if (body) {
@@ -5969,6 +5976,7 @@ function startYac(state, carrier, res) {
     for (const r of state.receivers) if (r.brk) dropBreaks(r, state.t);
     if (state.ball.aim) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
     for (const p of state.offense) p.faceTarget = null;
+    startCarry(state, carrier);
     trackBlocks(state);
   }
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
@@ -5988,6 +5996,7 @@ function yacStep(state, dt) {
   if (offenseBall && wantsClockStop(state) && c.y < GOAL_OPP - 5 && edgeDist <= 6.5) {
     ux = c.x < FIELD_WIDTH / 2 ? -1 : 1;
     uy = 0.25;
+    if (c.carry) stepOut(c, ux);
   } else {
     for (const d of chasers) {
       const dx = c.x - d.x;
@@ -6009,8 +6018,8 @@ function yacStep(state, dt) {
   for (const d of chasers) {
     if (d.id === c.id) continue;
     if (d.down > 0) {
-      d.down -= dt;
-      if (body) brake(d, dt, 1);
+      if (body) downStep(state, d, dt);
+      else d.down -= dt;
       continue;
     }
     if (offenseBall && stillBlocked(state, d)) {
@@ -6037,7 +6046,7 @@ function yacStep(state, dt) {
     }
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
     // A chaser who can't close dives at the legs from up to about two yards.
-    if (!closing && dist >= reach && dist < 1.9 && speedOf(d) > 5 && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
+    if ((body ? (dist >= reach && dist < CONTACT.dive) || c.carry.news : !closing && dist >= reach && dist < 1.9 && speedOf(d) > 5) && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
   }
   if (offenseBall && sidelineShove(state, c)) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true, by: c.shovedBy });
   if (offenseBall && state.screen) screenStep(state, c, dt);
@@ -6071,6 +6080,11 @@ function yacStep(state, dt) {
 const SIDELINE_SQUEEZE = 3; // yards from the sideline (a runner bends back inside at 2.5)
 const SIDELINE_REACH = 2.5; // yards from the pursuer
 function sidelineShove(state, c) {
+  if (c.carry) {
+    const d = forcedOut(state, c);
+    if (d) c.shovedBy = d.id;
+    return !!d;
+  }
   const edge = c.x < SIDELINE_SQUEEZE ? -1 : c.x > FIELD_WIDTH - SIDELINE_SQUEEZE ? 1 : 0;
   if (!edge) return false;
   for (const d of state.defense) {
