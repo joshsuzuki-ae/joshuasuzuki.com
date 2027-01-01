@@ -1,0 +1,230 @@
+// What each free run blocker is doing, read from the men drawn this frame
+// and from the records the simulation keeps. Nothing here writes to
+// simulation state, and nobody outside F.items is looked at.
+import { LINERS, FRONT, blocksOf, under, runRecord, recorded, detailed, runBlocking, calledRun, callOf, meshTime, firstOn, partnerOf, tackling, tackleAt } from "../../pairs/runblock/read.js";
+import { meshOf } from "../../sim-read.js";
+
+export const NONE = "", FIRE = "fire", ZONE = "zone", DOWN = "down", PULL = "pull", CLIMB = "climb", DOUBLE = "double", STALK = "stalk", CONVOY = "convoy", EASE = "ease";
+const hyp = (x, y) => Math.sqrt(x * x + y * y);
+const gap = (a, b) => hyp(a.x - b.x, a.y - b.y);
+const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0);
+const down = (it) => it.pose.kind === "down";
+
+export const createScene = () => ({
+  s: null, on: false, runs: false, called: false, kept: false, fine: false, tape: false, given: false, over: false,
+  t: 0, mesh: 0.7, los: 0, bx: 26.65, call: { type: "", scheme: "inside", side: 1 },
+  foes: [], mates: [], byId: new Map(), held: new Map(), mine: new Map(), doubles: new Map(),
+  car: null, cx: 0, cy: 0, cvx: 0, cvy: 0, seen: false, back: null,
+});
+
+// What one blocker is about.
+export const createRead = () => ({ mode: NONE, kind: "", foe: null, mate: null, eye: null, d: 9, soon: 9, since: 0, way: 1, spare: false, gone: 0 });
+
+const homeX = (p) => (p.home && Number.isFinite(p.home.x) ? p.home.x : p.x);
+const homeY = (p) => (p.home && Number.isFinite(p.home.y) ? p.home.y : p.y);
+const blocks = (p) => !!p.block || !!(p.route && (p.route.block || p.route.stalk));
+
+// Whether `p` is a man who may be run blocking on this snap.
+export function blocker(W, p) {
+  if (p.side !== "O" || p.pos === "QB" || p.id === W.back || p.id === W.s.carrier) return false;
+  const r = W.mine.get(p.id);
+  if (r && r.kind !== "run") return true;
+  if (!W.runs || p.screenBlock) return false;
+  if (p.routeKey === "mesh" || p.routeKey === "shovel") return false;
+  if (r) return true;
+  // Before the exchange only men with a block to make.
+  if (!W.given && !blocks(p) && p.pos !== "OL") return false;
+  if (LINERS[p.pos] || p.pos === "WR") return true;
+  return blocks(p);
+}
+
+export function readScene(W, F) {
+  const s = F.play, ph = s && s.phase;
+  W.s = s; W.on = false;
+  if (!s || F.ctx.huddle || (ph !== "live" && ph !== "air" && ph !== "yac")) return false;
+  W.called = calledRun(s);
+  W.runs = runBlocking(s) || (ph === "yac" && !!s.run && W.called);
+  W.kept = recorded(s);
+  if (!W.runs && !W.kept) return false;
+  W.t = s.t || 0; W.tape = !!F.tape || !!s.tape; W.given = ph === "yac";
+  callOf(s, W.call);
+  W.mesh = meshTime(s);
+  // A draw shows pass protection until the exchange.
+  if (W.runs && !W.given && W.call.scheme === "draw") W.runs = false;
+  W.fine = W.kept && detailed(s);
+  W.los = Number.isFinite(s.los) ? s.los : 0; W.bx = Number.isFinite(s.ballX) ? s.ballX : 26.65;
+  W.over = !!tackleAt(s, W.t);
+  const M = meshOf(s);
+  W.back = M ? M.rb : null;
+  W.foes.length = W.mates.length = 0; W.byId.clear(); W.held.clear(); W.mine.clear(); W.doubles.clear();
+  W.car = null; W.seen = false;
+  const items = F.items, cid = W.given ? s.carrier : W.back;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], p = it.p;
+    W.byId.set(p.id, it);
+    if (p.side === "D") { if (!down(it)) W.foes.push(it); continue; }
+    if (cid ? p.id === cid : p.routeKey === "mesh") { W.car = it; if (!cid) W.back = p.id; }
+  }
+  if (W.car && W.car.p.side !== "O") { W.runs = false; W.car = null; }
+  if (W.car) { W.cx = W.car.x; W.cy = W.car.y; W.cvx = vxOf(W.car); W.cvy = vyOf(W.car); W.seen = true; }
+  else if (F.eye && W.given && s.qb && s.carrier === s.qb.id) { W.cx = F.eye[0]; W.cy = F.eye[1]; W.cvx = W.cvy = 0; W.seen = true; }
+
+  // Who has whom, by the records.
+  const L = blocksOf(s);
+  let any = false;
+  for (let i = 0; i < L.length; i++) {
+    const r = L[i];
+    if (!r || !under(r, W.t) || !runRecord(s, r)) continue;
+    W.mine.set(r.by, r); any = true;
+    if (!W.held.has(r.on)) { const f = firstOn(s, r.on, W.t); if (f) W.held.set(r.on, f.by); }
+  }
+  if (!W.runs && !any) return false;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], p = it.p;
+    if (p.side !== "O" || !LINERS[p.pos] || down(it) || p.id === W.back) continue;
+    W.mates.push(it);
+    // Without records, the man assigned to a defender and on him has him.
+    const id = !W.kept && p.block && p.block.rusherId, f = id && W.byId.get(id);
+    if (f && !W.held.has(id) && gap(it, f) < 1.5 && f.y > it.y - 0.5) W.held.set(id, p.id);
+  }
+  if (W.runs && !W.fine) guessDoubles(W);
+  W.on = true;
+  return true;
+}
+
+// Whether a lineman has nobody of his own.
+function spare(W, it) {
+  const p = it.p, r = W.mine.get(p.id);
+  if (p.screenBlock) return false;
+  if (r) { const f = W.byId.get(r.on); return r.kind === "run" && !!f && gap(it, f) > 2.6; }
+  return !(p.block && p.block.rusherId && !W.given);
+}
+
+// One free lineman at most joins each held defender, the nearest.
+function guessDoubles(W) {
+  if (W.t < 0.3 || W.over) return;
+  for (let i = 0; i < W.foes.length; i++) {
+    const f = W.foes[i], id = W.held.get(f.p.id), a = id && W.byId.get(id);
+    if (!a || !LINERS[a.p.pos] || gap(a, f) > 1.7) continue;
+    let best = null, bg = 1.7;
+    for (let j = 0; j < W.mates.length; j++) {
+      const h = W.mates[j];
+      if (h === a || W.doubles.has(h.p.id)) continue;
+      const g = gap(h, f);
+      if (g >= bg || gap(h, a) > 2.1 || f.y - h.y < -0.2 || Math.abs(h.x - a.x) < 0.3) continue;
+      if (hyp(vxOf(h) - vxOf(f), vyOf(h) - vyOf(f)) > 3.8 || !spare(W, h)) continue;
+      best = h; bg = g;
+    }
+    if (best) W.doubles.set(best.p.id, f.p.id);
+  }
+}
+
+// The second-level defender ahead of him.
+function backer(W, it, most, was) {
+  let best = null, bg = most;
+  for (let i = 0; i < W.foes.length; i++) {
+    const f = W.foes[i], q = f.p;
+    if (FRONT[q.pos] || q.pos === "CB" || f.y < it.y + 0.6 || W.held.has(q.id)) continue;
+    const dx = f.x - it.x - 0.6 * W.call.side, dy = f.y - it.y;
+    const g = hyp(dx * 1.4, dy) - (q.id === was ? 1 : 0);
+    if (g < bg) { best = f; bg = g; }
+  }
+  return best;
+}
+
+// The defender he is most likely working on. `wide`: a receiver in space.
+function pick(W, it, vx, vy, most, was, wide) {
+  const v = hyp(vx, vy), own = it.p.block && it.p.block.rusherId;
+  let best = null, bg = most;
+  for (let i = 0; i < W.foes.length; i++) {
+    const f = W.foes[i], q = f.p, dx = f.x - it.x, dy = f.y - it.y, g = hyp(dx, dy);
+    if (g > most + 2 || (dy < -1 && !(W.given && g < 2.5))) continue;
+    if (W.given && W.seen && hyp(f.x - W.cx, f.y - W.cy) < 1.5) continue;
+    let c = g;
+    if (dy < 0) c += 1 - dy * 1.5;
+    if (v > 1.2 && g > 0.3) c += 1.6 * (1 - (dx * vx + dy * vy) / (g * v));
+    if (W.held.has(q.id) && W.held.get(q.id) !== it.p.id) c += 2.2;
+    if (wide) { if (FRONT[q.pos]) c += 3; c += Math.abs(dx) * 0.25; }
+    if (q.id === own) c -= 1.5;
+    if (q.id === was) c -= 0.8;
+    if (c < bg) { best = f; bg = c; }
+  }
+  return best;
+}
+
+// Fills `R` for the blocker `it`, moving at (vx, vy). `was` is the man he
+// had a moment ago, or null.
+export function readBlocker(W, R, it, vx, vy, was, mode0) {
+  const p = it.p, s = W.s, r = W.mine.get(p.id) || null, kind = (R.kind = r ? r.kind : "");
+  const C = W.call, v = hyp(vx, vy), wide = p.pos === "WR" || (!LINERS[p.pos] && p.pos !== "RB");
+  R.foe = R.mate = R.eye = null; R.mode = NONE; R.d = R.soon = 9; R.since = r ? W.t - r.t0 : W.t; R.way = C.side; R.gone = 0;
+  R.spare = !wide && spare(W, it);
+  let f = r && r.on != null ? W.byId.get(r.on) || null : null;
+  if (f && down(f)) f = null;
+  const g0 = f ? gap(it, f) : 99;
+  const depth = it.y - W.los, across = (it.x - homeX(p)) * C.side, flow = vx * C.side;
+
+  // A second man on a held defender.
+  let dbl = null;
+  if (r && f) {
+    const q = partnerOf(s, r, W.t), first = W.held.get(r.on);
+    if (q && first !== p.id && g0 < 3) { dbl = f; R.mate = W.byId.get(first) || W.byId.get(q.by) || null; }
+    else if (q && first === p.id) R.mate = W.byId.get(q.by) || null;
+  } else if (W.doubles.has(p.id)) {
+    dbl = W.byId.get(W.doubles.get(p.id)); R.mate = W.byId.get(W.held.get(dbl.p.id)) || null;
+  } else if (mode0 === DOUBLE && was && !r && W.runs && !W.fine && !W.over) {
+    // Held a little past where it was taken up.
+    const o = W.byId.get(was), a = o && W.byId.get(W.held.get(was));
+    if (a && a !== it && gap(it, o) < 2 && o.y - it.y > -0.5 && R.spare) { dbl = o; R.mate = a; }
+  }
+
+  if (dbl) {
+    R.mode = DOUBLE; f = dbl;
+    if (R.since > 0.5 || !r) R.eye = backer(W, it, 7, null);
+    if (r && R.since <= 0.5) R.eye = null;
+  } else if (kind === "pull") {
+    R.mode = PULL;
+    if (Math.abs(vx) > 1) R.way = Math.sign(vx); else if (f) R.way = Math.sign(f.x - it.x) || C.side;
+  } else if (kind === "climb") R.mode = CLIMB;
+  else if (kind === "stalk") R.mode = STALK;
+  else if (kind === "screen") R.mode = wide ? STALK : CONVOY;
+  else if (kind === "double") R.mode = FIRE;
+  else if (!W.runs) R.mode = wide ? STALK : CONVOY;
+  else if (wide) R.mode = STALK;
+  else {
+    if (g0 > 2.6) f = null;
+    const flat = Math.abs(vx) > 2.2 && Math.abs(vx) > 1.6 * Math.abs(vy) && depth < 0.2;
+    const pulled = mode0 === PULL && Math.abs(vx) > 1.2 && depth < 1;
+    const back = (homeX(p) - W.bx) * C.side < -0.5;
+    if (!W.fine && C.scheme === "gap" && back && ((flat && flow > 0 && across > 0.4) || pulled)) R.mode = PULL;
+    else if (!W.fine && p.pos === "FB" && homeY(p) < W.los - 2 && v > 1.5) R.mode = vy > 0.5 || mode0 === CLIMB ? CLIMB : FIRE;
+    else {
+      const up = vy > (mode0 === CLIMB ? 0.3 : 0.9) || depth > (mode0 === CLIMB ? 0.6 : 1.2);
+      const b = !W.fine && !f && R.spare && up && W.t > 0.25 ? backer(W, it, mode0 === CLIMB ? 8 : 7, was) : null;
+      if (b) { R.mode = CLIMB; f = b; }
+      else if (f && !FRONT[f.p.pos] && f.y - W.los > 1.8) R.mode = CLIMB;
+      else if (C.scheme === "wide" || C.scheme === "inside") R.mode = ZONE;
+      else if (C.scheme === "gap" && !back) R.mode = DOWN;
+      else R.mode = FIRE;
+    }
+  }
+  if (!f && !(r && kind !== "run" && r.on != null)) f = pick(W, it, vx, vy, R.mode === STALK ? 11 : R.mode === PULL ? 6 : 5, was, R.mode === STALK);
+  if (f && tackling(s, f.p.id, W.t) && R.mode !== DOUBLE) f = null;
+  R.foe = f;
+  if (f) {
+    const dx = f.x - it.x, dy = f.y - it.y;
+    R.d = hyp(dx, dy);
+    R.soon = Math.min(R.d, hyp(dx + (vxOf(f) - vx) * 0.35, dy + (vyOf(f) - vy) * 0.35));
+  }
+  // The play has gone by him.
+  if (W.given && W.seen && R.mode !== DOUBLE && !(r && kind !== "run")) {
+    const past = W.cy - it.y, far = hyp(W.cx - it.x, W.cy - it.y), since = W.t - W.mesh;
+    let gone = Math.min(1, Math.max(0, (past - 3) / 5));
+    if (R.mode === STALK) gone = Math.max(gone, Math.min(1, Math.max(0, (far - 14) / 8)) * Math.min(1, Math.max(0, (since - 1.2) / 1)));
+    else if (!f || R.d > 3.5) gone = Math.max(gone, Math.min(1, Math.max(0, (since - 2.5) / 1.5)) * Math.min(1, Math.max(0, (far - 5) / 4)));
+    if (W.over) gone = Math.max(gone, 0.7);
+    R.gone = gone;
+    if (gone > 0.85 && (!f || R.d > 2.5)) R.mode = EASE;
+  }
+  return R;
+}

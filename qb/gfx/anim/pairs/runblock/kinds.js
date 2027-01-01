@@ -57,3 +57,6 @@ export const POOLS = {
   screen: ["drive", "fit", "lock", "mirror", "club"],
   draw: ["lock", "fit", "peek", "press"],
 };
+
+// Steps a second of two men driving one defender, counted from the snap.
+export const BEAT = 4.2;

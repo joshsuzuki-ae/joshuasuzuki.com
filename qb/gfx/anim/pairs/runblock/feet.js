@@ -80,9 +80,10 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
       let i = st.last ^ 1;
       const ei = i ? e1 : e0, eo = i ? e0 : e1;
       if (feet[i].t < 1 || eo > ei + 0.18) i ^= 1;
+      else if (clock && o.clocked && feet[Math.floor(clock.beat) & 1].t >= 1) i = Math.floor(clock.beat) & 1;
       const f = feet[i], e = i ? e1 : e0;
       let chopNow = o.churn > 0.15 && st.wait <= 0;
-      if (clock) { const b = Math.floor(clock.beat); chopNow = chopNow && b !== st.beat; }
+      if (clock && o.clocked) { const b = Math.floor(clock.beat); chopNow = o.churn > 0.15 && b !== st.beat; }
       if (f.t >= 1 && (e > (o.free ? 0.14 : 0.2) * k || chopNow)) {
         if (clock) st.beat = Math.floor(clock.beat);
         if (o.free) { f.bias = 0; f.side = 0; }
