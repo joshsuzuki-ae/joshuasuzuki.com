@@ -16,8 +16,8 @@
 
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
-import { hypot } from "./math.js";
-import { moveDir, steer, brake, speedOf, delayedState, closeTime } from "./players.js";
+import { hypot, sin, cos, log, exp } from "./math.js";
+import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } from "./players.js";
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
@@ -39,6 +39,7 @@ export const COVER = {
   brake: 0.9,
   turn: 0.75,
   drive: 1,
+  plant: 0.2, // cosine of the turn past which he plants
   flip: 3.9, // cushion under which an off man turns and runs with a vertical
   ballEnd: 3.5, // speed he comes through the catch point with
   ballPace: 0.92,
@@ -71,6 +72,56 @@ export const COVER = {
     hurry: 1.6, gain: 2.2, look: 0, reread: 0.25,
     after: 1.1, most: 1.2, // how long past the break, and past the last beat, he stays with it
   },
+  // A deep zone man over his route.
+  deep: {
+    read: 1.5, // seconds ahead he reads a climbing route
+    vertical: 14, // yards downfield then that make it his
+    mid: 1, // and yards past his landmark for a middle safety
+    over: 1.6, // yards over the route he settles at
+    overMid: 2.4,
+    overCross: 1.5,
+    hip: 0.8, // yards inside it
+    lead: 0.3, // seconds ahead across the field
+    gain: 1.5,
+    keep: 0.8,
+    floor: 2, // yards under his landmark he will come down to
+    run: 0.86,
+    drift: 4, // yd/s across the field he allows himself
+    see: 0.25, // seconds before a break that he reads it
+    until: 2.4, // seconds he keeps gaining depth toward his landmark
+    idle: 3, // yards past his landmark an idle deep corner sinks
+    look: 0.15, // and the share of the way inside he cheats
+    creep: 0.8, // yd/s under which he waits for the route
+    down: 1.0, // and the most he comes down at it
+    from: 2, // yards downfield before a climber is read ahead
+    spare: 12, // yards across a spare deep man goes to double a route
+    zone: 0.9, // share of the way from his landmark to a route in his zone
+  },
+  // An underneath zone man.
+  under: {
+    from: 1.5, // yards past the line from which a receiver is his
+    hold: 1.0, // yards under his landmark he holds while a receiver is on his stem
+    over: 0.6, // yards over a climber he carries
+    seam: 0.8, // and in a match carry
+    carry: 3, // yards past his zone he carries a vertical
+    seamTo: 18, // yards downfield a match carry goes
+    wall: 2.4, // yards in front of a receiver who has broken
+    lead: 0.4,
+    see: 0.2,
+    hip: 1.0,
+    gain: 1.8,
+    keep: 1,
+    drop: 3.6, // yd/s he drops at before the receiver is on him
+    turn: 2.5, // cushion under which he turns to carry
+    run: 0.84,
+    wide: 12.5, // yards from the ball past which a climber is the corner's
+    flat: 5, // yards a flat man favors a route into the flat by
+    stick: 3, // yards he favors the man he has by
+    squat: 1.2,
+    cloud: 4.5, // yards off the line a cloud corner holds at // yards a cloud corner sits off a man who has stopped
+    tight: 1.4, // yards off a man running into the flat
+    on: 1,
+  },
   // Man coverage once he has read the release.
   man: {
     lag: 1.1, // share of his reaction time he trails by
@@ -82,7 +133,7 @@ export const COVER = {
     gain: 2.0,
     room: 1.3, // yards he stays off a man who has broken
     sink: 1.0, // yd/s his man slows by before he reads a break
-    keep: 0.55, // seconds of closing speed he allows for in phase
+    keep: 1, // share of the ground he loses getting up to speed that he allows for
     run: 0.87, // share of top speed in phase
     drive: 0.72, // and driving on a break
   },
@@ -206,6 +257,18 @@ function go(d, wx, wy, w, cruise, dt) {
     wx = d.x < 1 ? 0.5 : -0.5;
     w = Math.min(w, Math.abs(wy) + 0.5);
   }
+  // Asked to go well off the way he is moving, he plants and comes out of
+  // it, where running the arc would carry him yards wide.
+  const sp = hypot(d.vx, d.vy);
+  const wl = hypot(wx, wy);
+  if (sp > 1.6 && wl > 1e-6) {
+    const c = (d.vx * wx + d.vy * wy) / (sp * wl);
+    if (c < COVER.plant) {
+      brake(d, dt, 1);
+      return;
+    }
+    if (c < 0.85) w = Math.min(w, Math.max(2.5, 2.5 + (sp + 2) * ((c - COVER.plant) / (0.85 - COVER.plant))));
+  }
   OPTS.speed = w;
   OPTS.cruise = Math.max(w, cruise);
   OPTS.drive = COVER.drive;
@@ -215,6 +278,25 @@ function go(d, wx, wy, w, cruise, dt) {
   const nx = d.x + d.vx * dt;
   if (nx < 0.4 && d.vx < 0) d.vx = Math.max(d.vx, Math.min(0, (0.4 - d.x) / dt));
   else if (nx > FIELD_W - 0.4 && d.vx > 0) d.vx = Math.min(d.vx, Math.max(0, (FIELD_W - 0.4 - d.x) / dt));
+}
+
+// Yards a man covers in `T` seconds driving from speed `v` up to `cap`.
+function covered(a, v, cap, T) {
+  const s0 = a.speed * S0_OVER_TOP * 0.97;
+  const tau = (a.speed * S0_OVER_TOP) / (a.accel * COVER.drive);
+  const v0 = Math.max(0, v);
+  const top = Math.min(cap, s0 * 0.95);
+  if (v0 >= top) return v0 * T;
+  const tc = tau * log((s0 - v0) / (s0 - top));
+  if (tc <= T) return s0 * tc - (top - v0) * tau + top * (T - tc);
+  return s0 * T - (s0 - v0) * tau * (1 - exp(-T / tau));
+}
+
+// Yards a receiver going upfield at `vr` gains over the next moments on a
+// defender going at `v` who drives to keep up.
+function lost(d, r, v, vr) {
+  const T = 1.2;
+  return Math.max(0, covered(r.attrs, vr, r.attrs.speed * 0.8, T) - covered(d.attrs, v, d.attrs.speed * 0.88, T));
 }
 
 const pedalOf = (d) => COVER.pedal[d.pos] || 3.4;
@@ -346,8 +428,9 @@ export function manStep(state, d, r, dt, trail) {
   let wy;
   if (up) {
     // Allow for the ground he loses while he gets up to speed.
-    const lose = Math.max(0, seen.vy - d.vy) * M.keep;
-    wy = Math.max(0, seen.vy + (ey + lose) * 1.6);
+    const vr = Math.max(seen.vy, r.vy);
+    const lose = lost(d, r, d.vy, vr) * M.keep;
+    wy = Math.max(0, vr + (ey + lose) * 1.6);
     wx = fx + clamp(ex * M.gain, -3, 3);
   } else {
     const c = Math.min(e * M.gain, Math.sqrt(2 * a.decel * 0.8 * e) + 0.5);
@@ -376,6 +459,179 @@ export function manStep(state, d, r, dt, trail) {
       gait = L.side ? "shuffle" : "pedal";
       w = Math.min(w, L.side ? sideOf(d) : pedalOf(d));
     } else if (d.vy > 0.8) gait = "pedal";
+  }
+  note(d, t, gait);
+  go(d, wx, wy, w, a.speed * 0.9, dt);
+}
+
+// Where a route will be `T` seconds from now, as a defender reads it: on
+// along its line, through a break only once he can see it coming.
+export function ahead(state, r, T, see = 0.25) {
+  const t = state.t;
+  let x = r.x;
+  let y = r.y;
+  let v = hypot(r.vx, r.vy);
+  let ux = v > 0.8 ? r.vx / v : 0;
+  let uy = v > 0.8 ? r.vy / v : 1;
+  const list = r.breaks;
+  if (!list || r.status !== "route" || state.scramble) return { x: x + r.vx * T, y: y + r.vy * T, vx: r.vx, vy: r.vy };
+  let now = t;
+  const end = t + T;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (b.off != null) continue;
+    if (b.t <= t) {
+      if (b.kind !== "stop" && t < b.doneT + 0.2) {
+        ux = cos(b.out);
+        uy = sin(b.out);
+      }
+      continue;
+    }
+    if (b.covert) break;
+    // A rounded break shows from the moment he starts to bend.
+    const arc = b.kind === "stop" ? 0 : Math.max(0, b.doneT - b.t);
+    if (b.t - t > see + arc) break;
+    if (b.kind === "stop") {
+      if (b.t >= end) break;
+      return { x: b.x, y: b.y, vx: 0, vy: 0 };
+    }
+    if (b.t >= end && t < b.t - arc) break;
+    if (b.t > t && arc < 0.3) {
+      x = b.x;
+      y = b.y;
+      now = b.t;
+    }
+    ux = cos(b.out);
+    uy = sin(b.out);
+    v = Math.max(Math.min(v, b.vCut + 0.5), 3);
+  }
+  const left = Math.max(0, end - now);
+  const v1 = Math.min(Math.max(v, r.attrs.speed * 0.78), v + 2.5 * left);
+  const run = ((v + v1) / 2) * left;
+  return { x: clamp(x + ux * run, 1.5, FIELD_W - 1.5), y: y + uy * run, vx: ux * v1, vy: uy * v1 };
+}
+
+// A deep man over his route: he gives ground only as fast as keeps `over`
+// yards between them, and turns to run with it before it gets level.
+// `tx` is where across the field he wants to be, `floor` the least depth.
+export function deepStep(state, d, r, tx, floor, over, dt) {
+  const D = COVER.deep;
+  const L = d.legs;
+  const a = d.attrs;
+  const t = state.t;
+  const p = ahead(state, r, D.lead, D.see);
+  const up = p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.6;
+  tx = clamp(tx, 1, FIELD_W - 1);
+  const ex = tx - d.x;
+  const top = a.speed * D.run;
+  // Across: never faster than he can stop in.
+  const cx = Math.min(Math.abs(ex) * D.gain, Math.sqrt(a.decel * 0.9 * Math.abs(ex)), D.drift) * Math.sign(ex);
+  let wx = p.vx + cx;
+  let wy;
+  let ty;
+  let lose = 0;
+  if (up) {
+    // The ground a receiver at speed gains while he gets going.
+    lose = lost(d, r, d.vy, p.vy) * D.keep;
+    ty = Math.max(floor, r.y + over);
+    wy = p.vy + (r.y + over + lose - d.y) * D.gain;
+    // Spare cushion: let it come, but don't charge downhill at it.
+    if (wy < D.creep) wy = Math.max(Math.min(wy, 0), -D.down);
+    if (d.y < floor) wy = Math.max(wy, Math.min(pedalOf(d), (floor - d.y) * D.gain));
+    // Early on he keeps gaining depth toward his landmark.
+    if (t < D.until && d.y < floor + D.floor) wy = Math.max(wy, Math.min(pedalOf(d) * 0.8, (floor + D.floor - d.y) * 1.2 + 1));
+  } else {
+    ty = Math.max(floor, p.y + over);
+    const ey = ty - d.y;
+    const cy = Math.min(Math.abs(ey) * D.gain, Math.sqrt(a.decel * 0.9 * Math.abs(ey))) * Math.sign(ey);
+    wy = (ty > floor ? p.vy : 0) + cy;
+  }
+  let w = hypot(wx, wy);
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+    w = top;
+  }
+  L.x = tx;
+  L.y = ty;
+  L.t = t;
+  L.vx = p.vx;
+  L.vy = p.vy;
+  L.bail = false;
+  const cush = d.y - r.y;
+  const early = d.cover.openT === null && t < L.at && cush > 3.5;
+  if (!L.open && !early && ((up && cush - lose < over + 1.5) || (w > pedalOf(d) * 1.15 && wy > -1) || w > 5.5)) openHips(d, t);
+  else if (L.open && t - L.hips > COVER.hold && w < 2.5 && speedOf(d) < 3) L.open = false;
+  if (L.open) d.faceTarget = null;
+  else square(d, lerp(state.qb.x, r.x, 0.5), 0.5);
+  if (w < 0.3) {
+    note(d, t, "still");
+    brake(d, dt, COVER.brake);
+    return;
+  }
+  let gait = "run";
+  if (!L.open && wy / w > -0.5) {
+    L.side = L.side ? wy / w < 0.45 : wy / w < 0.25;
+    gait = L.side ? "shuffle" : "pedal";
+    w = Math.min(w, L.side ? sideOf(d) : pedalOf(d));
+  }
+  note(d, t, gait);
+  go(d, wx, wy, w, a.speed * 0.9, dt);
+}
+
+// Whether a receiver is still climbing on his stem or up the field.
+export const climbing = (r) => r.status === "route" && r.vy > 2.5 && Math.abs(r.vx) < r.vy * 0.9;
+
+// An underneath man on a receiver who is still climbing: he gains his depth
+// on the inside hip and carries him as far as `most`.
+export function carryStep(state, d, r, tx, floor, most, over, dt) {
+  const U = COVER.under;
+  const L = d.legs;
+  const a = d.attrs;
+  const t = state.t;
+  const p = ahead(state, r, U.lead, U.see);
+  const ty = clamp(r.y + over, floor, most);
+  tx = clamp(tx, 1, FIELD_W - 1);
+  const ex = tx - d.x;
+  const top = a.speed * U.run;
+  const cx = Math.min(Math.abs(ex) * U.gain, Math.sqrt(a.decel * 1.1 * Math.abs(ex))) * Math.sign(ex);
+  let wx = p.vx + cx;
+  let wy;
+  if (r.y + over >= most) wy = Math.max(0, Math.min((most - d.y) * U.gain, Math.sqrt(a.decel * Math.max(0, most - d.y))));
+  else {
+    const lose = lost(d, r, d.vy, Math.max(p.vy, r.vy)) * U.keep;
+    wy = Math.max(p.vy, r.vy) + (r.y + over + lose - d.y) * U.gain;
+    if (wy < 0) wy = 0;
+    if (d.y < floor) wy = Math.max(wy, Math.min(U.drop, (floor - d.y) * 1.6 + 0.8));
+    wy = Math.min(wy, Math.sqrt(2 * a.decel * 0.8 * Math.max(0, most - d.y)) + 0.5);
+  }
+  let w = hypot(wx, wy);
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+    w = top;
+  }
+  L.x = tx;
+  L.y = ty;
+  L.t = t;
+  L.vx = p.vx;
+  L.vy = p.vy;
+  const cush = d.y - r.y;
+  const early = d.cover.openT === null && t < L.at && cush > U.turn;
+  if (!L.open && !early && ((cush < U.turn && r.y + over < most) || w > pedalOf(d) * 1.2)) openHips(d, t);
+  else if (L.open && t - L.hips > COVER.hold && w < 2.5 && speedOf(d) < 3) L.open = false;
+  if (L.open) d.faceTarget = null;
+  else square(d, lerp(state.qb.x, r.x, 0.5), 0.5);
+  if (w < 0.3) {
+    note(d, t, "still");
+    brake(d, dt, COVER.brake);
+    return;
+  }
+  let gait = "run";
+  if (!L.open && wy / w > -0.5) {
+    L.side = L.side ? wy / w < 0.45 : wy / w < 0.25;
+    gait = L.side ? "shuffle" : "pedal";
+    w = Math.min(w, L.side ? sideOf(d) : pedalOf(d));
   }
   note(d, t, gait);
   go(d, wx, wy, w, a.speed * 0.9, dt);
