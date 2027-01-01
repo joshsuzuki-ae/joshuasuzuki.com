@@ -13,8 +13,9 @@ import { onTrunkNow, trunkAngle } from "../approaches/ik/common.js";
 import { pressing, spanOf, spotSpan, shove } from "../space.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 import { createFeet } from "./feet.js";
+import { STEPS } from "./handover.js";
 import { TECH, BEATS, POOLS, BEAT } from "./kinds.js";
-import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime, fitOf, jobOf, mateOf, tracked, sinceOf, cameOff, screenOf, frontOf } from "./read.js";
+import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime, fitOf, jobOf, mateOf, tracked, sinceOf, cameOff, screenOf, frontOf, optionOf, lateOf } from "./read.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], DOWN = [0, 0, -1], RAD = Math.PI / 180;
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
@@ -107,11 +108,14 @@ export function runBlock(spec) {
   const rec = s0 ? recordOf(s0, sim.a.id, sim.b.id, s0.t || 0) : null;
   // `sure`: the records are the whole truth about this block.
   const sure = !!rec && !spec.tech && tracked(s0), fit = sure ? fitOf(s0) : null, job = jobOf(fit, sim && sim.a.id);
+  // Begun before the exchange of a zone read or shovel. A plan made at
+  // the handoff may carry it on.
+  const early = sure && !fit && !!optionOf(s0);
   // `held`: a screen block the simulation keeps between the defender and
   // the ball, turning with them.
   const held = !!rec && !sure && !spec.tech && (rec.kind === "screen" || rec.kind === "stalk") && !!screenOf(s0);
   // Taken over from a partner who has left, the defender is already met.
-  const taken = sure && (s0.t || 0) - sinceOf(s0, rec) > 0.3;
+  const taken = sure && (s0.t || 0) - sinceOf(s0, rec) > (lateOf(fit) ? 0.1 : 0.3);
   const girth = poses.reduce((g, P) => g + GIRTH[P.build].front * P.k, 0);
   const size = (poses[0].k + poses[1].k) / 2.1 + (girth - 0.67) * 0.35;
   const share = poses[1].mass / (poses[0].mass + poses[1].mass);
@@ -246,6 +250,10 @@ export function runBlock(spec) {
     },
   };
 
+  // Out in space the two often meet facing well apart, and a block begun
+  // before the exchange of an option is often let go standing.
+  if (name === "stalk" || early) api.steps = STEPS;
+
   // What the simulation shows now.
   function watch(A, Bm) {
     const s = sim && stateOf(spec);
@@ -322,6 +330,8 @@ export function runBlock(spec) {
       if (helper || (r.t1 != null && cameOff(s, r))) return "off";
       const n = recordOf(s, sim.a.id, null, now + 0.02);
       if (n && n.on !== sim.b.id) return "off";
+      // Let go as a plan made at the handoff gives him another man.
+      if (early && lateOf(fitOf(s)) && now - lateOf(fitOf(s)) < 0.2) return "off";
       const c = s.phase === "yac" ? s.byId[s.carrier] : null;
       if (c && c.y - sim.b.y > 4) return "release";
       return due0 < 0.4 || (c && hypot2(c.x - sim.b.x, c.y - sim.b.y) < 6) || s.phase === "live" ? "shed" : "release";

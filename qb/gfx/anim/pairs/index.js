@@ -82,8 +82,9 @@ function inertial(core, spec) {
   const make = () => spec.builds.map((b) => new Pose(b));
   const out = make(), prev = make(), now = make(), seen = [{}, {}];
   const blendIn = core.blendIn ?? 0.3, blendOut = core.blendOut ?? 0.4;
-  const inn = [0, 1].map((k) => createInertia((core.blendEach && core.blendEach[k]) || blendIn, core.inertia.in));
-  const gone = [0, 1].map(() => createInertia(blendOut, core.inertia.out));
+  const ease = (d, o) => (core.steps ? core.steps.live(createInertia(d, o), d) : createInertia(d, o));
+  const inn = [0, 1].map((k) => ease((core.blendEach && core.blendEach[k]) || blendIn, core.inertia.in));
+  const gone = [0, 1].map(() => ease(blendOut, core.inertia.out));
   let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null, off = 0;
   const into = core.part && spec.enter && spec.enter[0] && spec.enter[1] ? createParting({ most: 0.3, rate: 3 }) : null;
   const going = core.part ? createParting({ most: 0.8, share: 0.65, rate: 3.5 }) : null;

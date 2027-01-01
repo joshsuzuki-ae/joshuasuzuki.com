@@ -20,6 +20,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", game: "js/sim/game.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
     pair: "gfx/anim/pairs/runblock/index.js", find: "gfx/anim/pairs/runblock/find.js", read: "gfx/anim/pairs/runblock/read.js", kinds: "gfx/anim/pairs/runblock/kinds.js",
+    contact: "gfx/anim/pairs/index.js", director: "gfx/anim/pairs/director.js", replay: "gfx/anim/pairs/replay.js", rig: "gfx/anim/pairs/rig.js",
     scene: "gfx/anim/layers/runblock/scene.js", shape: "gfx/anim/layers/runblock/shape.js", steps: "gfx/anim/layers/runblock/steps.js",
   };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
@@ -349,4 +350,75 @@ test("a blocker taken over in mid-play leaves from the pose he was in", () => {
   sane(c, d);
   assert.ok(n > 10, `${n} frames taken over late`);
   assert.ok(worst < 0.2, `head jumps ${worst}`);
+});
+
+test("zone reads, RPOs and shovels are blocked by their records, also under a plan made at the handoff", () => {
+  const opt = (fam, more = {}) => ({ fam, side: -1, runType: "insideZone", rb: "o_RB", decided: null, ...more });
+  const before = { phase: "live", run: null, carrier: null, t: 0.6, setup: {}, drop: { option: true }, mesh: { kind: "option", t: 1.1, rb: "o_RB" } };
+  const zr = (more = {}) => field({ ...before, rpoRun: opt("option"), blocks: [], ...more });
+  // Before the exchange only recorded blocks pair up.
+  assert.deepEqual(pairs(zr()), []);
+  assert.deepEqual(pairs(zr({ blocks: [rec("o_RG", "d_RDT", "run", 0.5)] })), ["o_RG>d_RDT"]);
+  assert.equal(M.read.callOf(zr()).side, -1);
+  assert.equal(read(zr(), "o_RG").foe.p.id, "d_RDT");
+  assert.equal(read(zr(), "o_LG").mode, "climb");
+  const spared = read(zr({ conflictId: "d_RDT" }), "o_RG");
+  assert.ok(!spared.foe || spared.foe.p.id !== "d_RDT", "the man read is left alone");
+  const keep = zr({ t: 1.5, rpoRun: opt("option", { decided: 1.1 }) });
+  assert.equal(M.read.carrierOf(keep), keep.qb);
+  assert.ok(!M.read.keepsIt(keep, 1), "not known before it is decided");
+
+  // A plan made at the handoff.
+  const plan = (jobs) => ({ runType: "insideZone", side: -1, t0: 1.1, jobs: jobs.map(([id, job, on]) => ({ id, job, on, next: null })) });
+  const jobs = [["o_RG", "reach", "d_RDT"], ["o_LG", "climb", "d_MIKE"], ["o_X", "stalk", "d_CB"]];
+  const given = (t, more = {}) => field({ t, setup: {}, drop: { option: true }, rpoRun: opt("option", { decided: 1.1 }), runFit: plan(jobs), blocks: [rec("o_RG", "d_RDT", "run", 0.5, 1.1), rec("o_RG", "d_RDT", "run", 1.1 + DT)], ...more });
+  const gap = given(1.11);
+  assert.deepEqual(pairs(gap, [{ a: gap.byId.o_RG, b: gap.byId.d_RDT, age: 0.6 }]), ["o_RG>d_RDT"], "held across the instant between records");
+  assert.equal(read(given(1.2), "o_LG").mode, "climb", "no first step again at the handoff");
+  const rpo = given(1.2, { drop: {}, rpoRun: opt("rpo"), blocks: [rec("o_RG", "d_RDT", "pass", 0.5, 1.1), rec("o_RG", "d_RDT", "run", 1.1 + DT)] });
+  assert.ok(M.find.findRunBlocks(rpo, [], [])[0].turn, "protection turns into a run block");
+  assert.ok(!M.find.findRunBlocks(given(1.2), [], [])[0].turn);
+  const shovel = given(1.2, { drop: { shovel: true }, rpoRun: opt("shovel") });
+  shovel.byId.o_X.routeKey = "shovel";
+  assert.equal(read(shovel, "o_X").mode, "stalk");
+  const early = field({ ...before, drop: { shovel: true }, rpoRun: opt("shovel"), blocks: [] });
+  early.byId.o_X.routeKey = "shovel";
+  assert.equal(read(early, "o_X"), null);
+});
+
+test("feet step across the handover into and out of a stalk block", () => {
+  const A = { x: 20, y: 40, vx: 0, vy: 0, yaw: 1.57 }, B = { x: 20, y: 41, vx: 0, vy: 0, yaw: -1.57 };
+  const sp = { kind: "block", builds: ["receiver", "receiver"], seed: 2, a: A, b: B, tech: "stalk" };
+  const c = M.pair.runBlock(sp);
+  for (let i = 0; i < 40; i++) c.step(A, B, null);
+  const P = c.poses[1].clone(), Q = P.clone().shift([0.35, 0.1, 0]), toes = M.rig.SIDES.map((S) => S.ball), floor = Math.min(...toes.map((j) => P.p[j][2]));
+  // Yards the toes travel while on the turf, and the worst jerk of a leg.
+  const measure = (frames) => {
+    let slid = 0, jerk = 0;
+    frames.forEach((F, i) => {
+      if (i) for (const j of toes) if (F.p[j][2] - floor < 0.025 && frames[i - 1].p[j][2] - floor < 0.025) slid += Math.hypot(F.p[j][0] - frames[i - 1].p[j][0], F.p[j][1] - frames[i - 1].p[j][1]);
+      if (i > 1) for (const j of [13, 14, 23, 24]) jerk = Math.max(jerk, Math.hypot(...[0, 1, 2].map((z) => F.p[j][z] - 2 * frames[i - 1].p[j][z] + frames[i - 2].p[j][z])));
+    });
+    return { slid, jerk };
+  };
+  const ease = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * u * (u * (u * 6 - 15) + 10); };
+  const tape = (steps) => {
+    const R = M.replay.createRecording(), meta = { key: "k", kind: "block", role: "rusher", partner: "o_X", clip: null, ...(steps ? { steps } : {}) };
+    for (let i = 0; i < 90; i++) { R.tick(i); R.pose(i, "d_CB", meta, P, i < 60 ? 1 : 1 - ease((i - 60) / 30)); }
+    R.tick(100);
+    return Array.from({ length: 90 }, (_, i) => M.director.replayAt(R, i / 60, () => Q, 0.3).get("d_CB").shown.clone());
+  };
+  const live = (steps) => {
+    const K = M.contact.createContact((x) => Object.assign(M.pair.runBlock(x), { steps }), sp), exit = [], out = [];
+    for (let i = 0; i < 40; i++) K.step(A, B);
+    exit.push(...K.poses.map((Z) => Z.clone().shift([0.35, 0.1, 0])));
+    K.end("release");
+    for (let i = 0; i < 120 && !K.done; i++) out.push(K.step(A, B, exit)[1].clone());
+    return out;
+  };
+  for (const [how, run] of [["replay", tape], ["live", live]]) {
+    const plain = measure(run(null)), now = measure(run(c.steps));
+    assert.ok(now.slid < 0.5 * plain.slid, `${how}: slides ${now.slid} against ${plain.slid}`);
+    assert.ok(now.jerk < 0.1, `${how}: jerks ${now.jerk}`);
+  }
 });

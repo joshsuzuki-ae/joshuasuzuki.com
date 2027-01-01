@@ -1,6 +1,6 @@
 // Who blocks whom on a run. Nothing here writes to simulation state.
 import { hypot2 } from "../../../../js/gameday/hypot.js";
-import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, tracked, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime } from "./read.js";
+import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, tracked, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime, fitOf, lateOf, carried } from "./read.js";
 
 // Whether blockers may be paired here: on a handed-off run, before the
 // handoff of a called one, and wherever the simulation records run blocks.
@@ -37,7 +37,10 @@ const parted = new WeakMap();
 // its record begins and let go when it ends. Of two men on one defender
 // the first holds him, and the second takes over when the first leaves.
 function trackedBlocks(s, locked, held, skip) {
-  const t = s.t || 0, L = blocksOf(s), out = [], used = new Set();
+  const t = s.t || 0, L = blocksOf(s), out = [], used = new Set(), late = lateOf(fitOf(s));
+  const holds = (a, b) => recordOf(s, a.id, b.id, t) || carried(s, a.id, b.id, late, t);
+  // A pair begun in protection before the plan is taken up anew as a run block.
+  const turns = (a, b) => late > 0 && t - late < 0.5 && !calledRun(s) && !a.screenBlock && !!recordOf(s, a.id, b.id, t);
   const ok = (a, b) => !!a && !!b && a.id !== s.carrier && a !== s.qb && b.side !== "O" && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0) && !tackling(s, b.id, t);
   // Whatever the rush marked that the records don't bear out is dropped.
   for (let i = locked.length - 1; i >= 0; i--) {
@@ -45,11 +48,12 @@ function trackedBlocks(s, locked, held, skip) {
     if (a.screenBlock) continue;
     let other = false;
     for (const h of held) if (h.b === b && h.a !== a && recordOf(s, h.a.id, b.id, t)) other = true;
-    if (other || !recordOf(s, a.id, b.id, t) || !ok(a, b) || gap(a, b) > 2.2) locked.splice(i, 1);
+    if (other || !holds(a, b) || !ok(a, b) || gap(a, b) > 2.2) locked.splice(i, 1);
+    else if (turns(a, b)) locked[i].turn = true;
   }
   for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
-  const take = (a, b) => { used.add(a.id); used.add(b.id); out.push({ a, b, run: true }); };
-  for (const { a, b } of held) if (ok(a, b) && recordOf(s, a.id, b.id, t) && gap(a, b) < 2.2) take(a, b);
+  const take = (a, b) => { used.add(a.id); used.add(b.id); out.push(turns(a, b) ? { a, b, run: true, turn: true } : { a, b, run: true }); };
+  for (const { a, b } of held) if (ok(a, b) && holds(a, b) && gap(a, b) < 2.2) take(a, b);
   for (let i = 0; i < L.length; i++) {
     const r = L[i];
     if (!r || !under(r, t) || !runRecord(s, r) || used.has(r.by) || used.has(r.on)) continue;
