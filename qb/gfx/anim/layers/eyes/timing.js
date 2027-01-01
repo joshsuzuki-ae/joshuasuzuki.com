@@ -19,14 +19,15 @@ export const timed = (s) => !!s && (measured(s) || !!clockOf(s));
 // ---- The drop.
 // How each way of dropping shows in the hands. `open`: how far the
 // shoulders turn to the throwing side. `bob`, `rock`: how much of each
-// step reaches the ball. `low`: how far under the carry it rides.
+// step reaches the ball. `low`: how far under the carry it rides; below
+// 0 it rides higher, so the camera trailing a long drop leaves it in view.
 const STYLES = {
-  shuffle: { open: 0.8, bob: 1.15, rock: 0.9, low: 0.015 },
-  crossover: { open: 1.4, bob: 1, rock: 1.4, low: 0.02 },
-  backpedal: { open: 0.5, bob: 1.3, rock: 0.7, low: 0.01 },
-  // A straight drop from under center: opened to the throwing side.
-  opened: { open: 1.2, bob: 1.1, rock: 1.15, low: 0.02 },
-  roll: { open: 0.5, bob: 1, rock: 1, low: 0 },
+  shuffle: { open: 0.8, bob: 1.15, rock: 0.9, low: -0.04 },
+  crossover: { open: 1.5, bob: 1, rock: 1.5, low: -0.05 },
+  backpedal: { open: 0.5, bob: 1.3, rock: 0.7, low: -0.04 },
+  // Straight back from under center he still turns his shoulders some.
+  opened: { open: 0.8, bob: 1.25, rock: 0.8, low: -0.05 },
+  roll: { open: 0.5, bob: 1, rock: 1, low: -0.04 },
   mesh: { open: 0, bob: 1, rock: 1, low: 0 },
 };
 
@@ -52,12 +53,11 @@ export function readDrop(D, s) {
   D.after = mesh && (mesh.kind === "fake" || (!mesh.kind && d.fake > 0)) ? mesh.t : num(d.fake, 0);
   D.rate = dropRate(D.steps, D.end - D.start);
   let style = STYLES[c.style] ? c.style : d.boot ? "roll" : under || D.steps > 3 || (!D.steps && D.end - D.start > 1.25) ? "crossover" : "shuffle";
-  // Straight back from under center he still turns his shoulders.
-  if (style === "backpedal" && under) style = D.steps >= 5 || D.after > 0 ? "crossover" : "opened";
+  if (style === "backpedal" && under) style = "opened";
   if (d.run || d.rpo || d.option || d.shovel) style = "mesh";
   D.style = style;
   const k = STYLES[style];
-  D.open = k.open; D.bob = k.bob; D.rock = k.rock; D.low = k.low;
+  D.open = k.open; D.bob = k.bob; D.rock = k.rock; D.low = D.timed ? k.low : 0.02;
   // Which way a rollout goes, +1 toward +x on the field.
   D.roll = 0;
   if (style === "roll" || d.boot) {

@@ -175,7 +175,7 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
     c.run((s) => s.phase !== "live", () => { if (c.s.phase === "live") last = c.see(); });
     assert.ok(last[0] * side > 0.2 && last[1] > -1.1, `given at ${last}`);
     c.run((s) => s.t > s.handoffT + 0.45);
-    assert.ok(c.info.hands.some((h) => c.see(h)[1] > -1.15), "empty hands stay in at the belly");
+    for (const h of c.info.hands) assert.ok(Math.abs(h[0] - c.eye[0]) < 0.35 && c.see(h)[1] < -1, `empty hands drawn in to the belly: ${c.see(h)}`);
     c.run((s) => s.t > s.handoffT + 1.3 || s.phase === "dead");
     if (c.s.phase !== "dead") for (const h of c.info.hands) assert.ok(c.see(h)[1] < -1, "then drop");
     assert.ok(c.most < 0.15, `a hand jumped ${c.most}`);

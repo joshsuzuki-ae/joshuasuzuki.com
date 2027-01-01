@@ -24,9 +24,9 @@ const drive = (end, cross, high) => [
 ];
 // A touch throw is held up toward the target until +0.2 and ends near +0.38.
 const held = (end) => [
-  [0.08, [0.84, -0.06, 1.28], F1, P1],
-  [0.2, [0.8, -0.2, 1.28], n([-0.05, -0.3, 0.95]), n([-0.6, -0.75, -0.3])],
-  [0.38, [0.5, -1.05, 1.12], F3, P3],
+  [0.08, [0.84, -0.02, 1.28], F1, P1],
+  [0.2, [0.8, -0.12, 1.28], n([-0.05, -0.2, 0.98]), n([-0.6, -0.75, -0.3])],
+  [0.38, [0.5, -1.02, 1.12], F3, P3],
   [end, [0.45, -1.9, 0.6], F4, P4],
 ];
 // On the run the slot drops and the hand sweeps flatter across.
@@ -49,8 +49,10 @@ const WIDE = { ...B.off, at: [-1.5, -1.6, 0.4], down: [-1.5, -1.9, 0.4] };
 const mixPath = (a, b, k) => (k <= 0 ? a : k >= 1 ? b : a.map((p, i) => [lerp(p[0], b[i][0], k), mix(p[1], b[i][1], k), n(mix(p[2], b[i][2], k)), n(mix(p[3], b[i][3], k))]));
 
 function build(lob, depth, run, hit) {
-  // A lob laid in short or middling is a touch throw too.
-  const high = lob, touch = lob <= 0.5 ? lob * 2 : lerp(1, 0.75 * (1 - clamp((depth - 0.4) / 0.5, 0, 1)), lob * 2 - 1);
+  // A lob laid in short or middling is a touch throw too. Deep throws
+  // of any kind finish as quickly as the rest.
+  const high = lob, near = 1 - clamp((depth - 0.45) / 0.5, 0, 1);
+  const touch = near * (lob <= 0.5 ? lob * 2 : lerp(1, 0.9, lob * 2 - 1));
   const end = lerp(0.5, 0.62, high) + 0.04 * depth;
   let after = mixPath(drive(end, depth, high), held(end + 0.04), touch);
   if (run > 0) after = mixPath(after, sweep(end), run * (1 - 0.6 * touch));
