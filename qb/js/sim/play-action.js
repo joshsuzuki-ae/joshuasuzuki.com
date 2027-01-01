@@ -93,11 +93,11 @@ export const PA = {
     up: 2.5, // yards past the line that turn is laid at
     drift: 0.1, // yards wider for each yard up the field
     edge: 4, // yards inside the sideline he stays
-    // From beside the quarterback he dips in front of him and comes out
-    // heading for the end of the line.
-    gunAt: 25, // degrees off straight ahead of the quarterback they meet at
-    gunDeg: 50, // degrees off straight up he comes through at
+    // From beside the quarterback he steps in and comes out upfield.
+    gunAt: 40, // degrees off straight ahead of the quarterback they meet at
+    gunDeg: 20, // degrees off straight up he bends toward through the mesh
     gunV: 3.4, // and his speed
+    gunFor: 0.35, // seconds he bends out before the route has him
   },
   pickUp: 3.2, // yards from his rusher at which a blocker leaves the fake
   helpAt: 2.6, // and from a free rusher
@@ -524,12 +524,18 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   let nx;
   let ny;
   if (dips) {
-    // He dips across in front of him and bends back out.
+    // He steps in front of his shoulder and comes out upfield.
     const a = (PA.wheel.gunAt + (deg - R.deg) * 0.5) * DEG;
     nx = s * sin(a);
     ny = cos(a);
-    ux = s * sin(PA.wheel.gunDeg * DEG);
-    uy = cos(PA.wheel.gunDeg * DEG);
+    const cx = q.x + nx * gap - rb.x;
+    const cy = q.y + ny * gap - rb.y;
+    const cl = hypot(cx, cy) || 1;
+    ux = lerp(cx / cl, s * sin(PA.wheel.gunDeg * DEG), 0.45);
+    uy = lerp(cy / cl, cos(PA.wheel.gunDeg * DEG), 0.45);
+    const l = hypot(ux, uy) || 1;
+    ux /= l;
+    uy /= l;
   } else if (same) {
     // From beside him he steps in and goes by in front of his shoulder.
     const a = (PA.sameAt + deg * 0.5) * DEG;
@@ -571,9 +577,6 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   if (F.cross) {
     // Across and a touch back first, so he comes through in front.
     ay -= 0.35;
-  } else if (dips) {
-    ax = -s * 0.8;
-    ay = 0.6;
   } else if (same) {
     ax = lerp(ax, ux, 0.5);
     ay = lerp(ay, uy, 0.5);
@@ -639,14 +642,14 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const g = { x: mx, y: my, vx: ux * vend, vy: uy * vend, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null };
   OPTS.cruise = drives ? rb.attrs.speed : Math.max(6.5, vend);
   if (routes) {
-    const w = sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : pickUp(rb.route.pts, mx, my);
+    const w = dips ? { x: mx + s * 6, y: my + 4.5 } : sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : pickUp(rb.route.pts, mx, my);
     for (let i = 1; i * H <= PA.intoMost + 1e-6; i++) {
       const dx = w.x - g.x;
       const dy = w.y - g.y;
       const dl = hypot(dx, dy) || 1;
       const sp = hypot(g.vx, g.vy);
       const cs = sp > 0.1 ? (g.vx * dx + g.vy * dy) / (sp * dl) : 1;
-      if (i * H > (drives || dips ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
+      if (i * H > (dips ? PA.wheel.gunFor : drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
       OPTS.speed = drives || dips ? rb.attrs.speed * 0.9 : cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
       OPTS.turn = 1.1;
       moveDir(g, dx, dy, 1, H, OPTS);
