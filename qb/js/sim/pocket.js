@@ -38,12 +38,11 @@ export const POCKET = {
   deep: 7.7,
   fit: 0.5, // how much the pocket's depth follows the drop's
   fitOut: 0.3, // and the tackles', who ride their man up the arc on any drop
-  inside: [[0, 0.75], [0.4, 1.15], [0.8, 1.75], [1.0, 2.2], [1.5, 3.55], [2.0, 4.5], [2.5, 5.75], [3.0, 6.3], [4.0, 6.7], [6.0, 7.0]],
+  inside: [[0, 0.75], [0.4, 1.15], [0.8, 1.75], [1.0, 2.15], [1.5, 3.5], [2.0, 4.5], [2.5, 5.75], [3.0, 6.3], [4.0, 6.7], [6.0, 7.0]],
   outside: [[0, 0.75], [0.4, 1.45], [0.8, 2.3], [1.0, 2.8], [1.5, 4.2], [2.0, 5.9], [2.5, 7.05], [3.0, 7.3], [4.0, 7.6], [6.0, 7.9]],
   wide: [[0, 0], [0.5, 0.3], [1.0, 0.55], [1.5, 0.55], [2.0, 0.2], [2.5, -0.25], [3.0, -0.4], [6.0, -0.45]], // yards a tackle is out from his stance
   squeeze: [[0, 1], [1.5, 1], [2.5, 0.88], [4, 0.85]], // share of his stance width a guard keeps
   spare: 1.3, // yards shallower an inside man with nobody to block sets
-  centerSet: 0.25, // extra yards the center gives early
   spread: 0.4, // yards of give that differ from rep to rep
   inSpread: 0.6, // share of that, and of a move's push, inside
   fakeLag: 0.55, // share of a play fake the line spends selling run
@@ -340,8 +339,7 @@ function spotOf(state, b, r, t, out) {
     x = home + k.side * (at(POCKET.wide, c) * (extra > 0.3 ? 0.5 : 1) + k.vary * 0.2 * grow);
   } else {
     x = home * at(POCKET.squeeze, c);
-    if (b.label === "C") depth += POCKET.centerSet * smooth(c / 0.7) * (1 - 0.6 * smooth((c - 1.2) / 1));
-    else depth -= 0.15;
+    depth -= b.label === "C" ? 0.1 : 0.15;
   }
   depth += (start - 0.75) * (1 - smooth(c / 0.8)) * (b.label === "C" ? 0.5 : 1);
   if (rs) {
@@ -824,7 +822,7 @@ export function pairStep(state, r, b, dt) {
 const PLAIN = {
   hold: 1.0,
   holdAdd: 0.9,
-  inside: [[0.5, 1.2], [1.5, 3.4], [2.0, 4.6], [2.5, 5.6], [3.5, 6.6]],
+  inside: [[0.5, 1.2], [1.5, 3.5], [2.0, 4.6], [2.5, 5.6], [3.5, 6.6]],
   outside: [[0.5, 1.8], [1.5, 4.6], [2.0, 6.4], [2.5, 7.2], [3.5, 7.8]],
   wide: [[0.5, 3.6], [1.5, 4.3], [2.0, 4.0], [2.5, 3.5], [3.5, 2.8]],
   give: 2.6,
