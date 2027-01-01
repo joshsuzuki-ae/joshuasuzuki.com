@@ -2,6 +2,7 @@ import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
+import { isWide, inNarrow, narrow } from "./front.js";
 import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
@@ -13,6 +14,8 @@ import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
 // out. A lineman blocks only a man in the count; a back or tight end in the
 // protection takes whoever is left on his side.
 export function assignProtection(blockers, rushers, slide, ballX, count = null) {
+  // (The rules below are written for the narrower front: front.js.)
+  if (isWide(blockers, ballX)) return assignProtection(inNarrow(blockers, ballX), inNarrow(rushers, ballX), slide, ballX, count);
   if (count) return countProtection(blockers, rushers, slide, ballX, count);
   const lanes = blockers.map((b) => {
     let lane = b.x;
@@ -132,7 +135,9 @@ export function initRush(state, rng) {
   const { rushers, blockers } = state;
   const prot = assignProtection(blockers, rushers, state.slide, state.ballX, state.counted || null);
   state.protection = prot;
-  const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map((b) => b.x);
+  const wide = isWide(blockers, state.ballX);
+  const fx = (p) => (wide ? narrow(p.x, state.ballX) : p.x);
+  const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map(fx);
   const lo = Math.min(...tacklesX);
   const hi = Math.max(...tacklesX);
   // On play-action the rush is as slow as the fake was good.
@@ -144,7 +149,7 @@ export function initRush(state, rng) {
     // Some reps the blocker simply wins the whole way.
     const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
     const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * fakeTime * exp(rng.gauss(0, 0.22)));
-    r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
+    r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: fx(r) < lo - 0.5 || fx(r) > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
   }
   // T-E twist: the tackle crashes out, the end loops inside behind him. The
