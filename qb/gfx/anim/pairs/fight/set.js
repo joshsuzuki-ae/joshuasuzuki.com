@@ -71,7 +71,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   // An uncovered man on the edge checks inside first.
   const hz = rr(2.2, 3) * 6.28, ph = rr(0, 6.28), asym = rr(-0.02, 0.02) + lead * Q.split, first0 = out ? lead : coin;
   const C = { x: fol(), y: fol(), vx: fol(), vy: fol(), yaw: fol(), twist: fol(), look: fol(), nod: fol(), lf: fol(), ll: fol(), hip: fol(), lean: fol(), ready: fol(), meet: fol(), hit: fol(), one: fol(), aim: fol(), load: fol(), drop: fol(), bob: fol(), wide: fol(1), pace: fol(), jam: fol(),
-    cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol(), beat: fol(), pulse: fol(), work: fol(), pump: fol(), deep: fol(), hips: fol() };
+    cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol(), beat: fol(), pulse: fol(), work: fol(), pump: fol(), deep: fol(), hips: fol(), two: fol() };
   const hands = SIDES.map(() => ({ at: folV(), jab: -1, next: rr(0.2, 1.4), use: fol(), a: wander(R, 1.1), b: wander(R, 0.9), pole: null, q: null, goal: [0, 0, 0], n: [1, 0, 0] }));
   const shade = fol();
   let t = 0, first = true, foe = null, foeFor = 0, scan = 0, scanT = out ? rr(0.05, 0.25) : rr(0.1, 0.5), scans = 0, span = null;
@@ -79,7 +79,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   // How long he minds the man who beat him, and how much longer while he
   // is still running after him.
   const MINDS = 2.2, KEEPS = 2.5;
-  let kept = 0, grabs = null, way = null, minds = 0;
+  let kept = 0, grabs = null, way = null, minds = 0, trails = false;
   // A bearing off his front that stays on the side it was on while the
   // man is behind him.
   const keep = (b, side) => (side && Math.abs(b) > 2.2 && b * side < 0 ? b + side * 2 * Math.PI : b);
@@ -88,6 +88,9 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const dx = o.x - I.x, dy = o.y - I.y, d = hypot2(dx, dy) || 1e-3, range = RANGE[o.kind];
     // The man who beat him has his eyes for a while.
     if (o.id === beaten && t + ago < MINDS + kept && d < 9) return 6;
+    if (o.down) return 0;
+    // The man he has joined a teammate on keeps him.
+    if (o.two && d < 3) return 5;
     if (d > range) return 0;
     const front = (dx * f[0] + dy * f[1]) / d;
     if (front < -0.4 && o.kind !== "free" && o.kind !== "own") return 0;
@@ -109,11 +112,14 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     let pick = best;
     // He stays on one man a while, then checks on another.
     if (cur) {
-      const urgent = best !== cur && (best.kind === "own" || best.kind === "free") && bs > cs * 1.2;
+      const urgent = best !== cur && (best.two || best.kind === "own" || best.kind === "free") && bs > cs * 1.2;
       if (!urgent && (foeFor < H.scan || bs < cs * 1.4)) pick = cur;
-      if (!urgent && alt && cur.id !== beaten && foeFor > H.scan * 1.4 && cur.kind !== "own" && (cur.kind !== "free" || hypot2(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
+      if (!urgent && alt && cur.id !== beaten && !cur.two && foeFor > H.scan * 1.4 && cur.kind !== "own" && (cur.kind !== "free" || hypot2(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
     }
-    if (hit && hit.t < hit.len) pick = I.foes.find((o) => o.id === hit.id) || pick;
+    if (hit && hit.t < hit.len) {
+      if (best && best.two && best.id !== hit.id) hit.len = hit.t;
+      else pick = I.foes.find((o) => o.id === hit.id) || pick;
+    }
     const id = pick ? pick.id : null;
     if (id !== foe) { foe = id; foeFor = 0; turnSide = lookSide = 0; if (pick && (pick.kind === "own" || pick.kind === "free")) steps.kick(2); }
     return pick;
@@ -134,12 +140,16 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   function step(given) {
     follow(given);
     const I = { x: G0.x, y: G0.y, vx: G0.vx, vy: G0.vy, yaw: given.yaw, foes: given.foes, around: given.around };
+    const shaped = !!given.shaped;
     if (first) { C.vx.x = I.vx; C.vy.x = I.vy; }
     const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = hypot2(vx, vy);
     const o = choose(I);
     let yaw = I.yaw, d = 99, closing = 0, across = 0;
     const since = t + ago;
     if (beaten && o && o.id === beaten && since > MINDS - 0.8 && kept < KEEPS && chaseV > 1.8) kept += DT;
+    const twoG = o && o.two ? 1 : 0;
+    if (first) C.two.x = twoG;
+    const two = sat(to(C.two, twoG, 10));
     const lostG = beaten && o && o.id === beaten ? 1 - smooth((since - (MINDS + kept - 0.6)) / 0.6) : 0;
     minds = lostG;
     if (first) C.lost.x = lostG;
@@ -171,12 +181,21 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       // Square to a loose man beside him; half turned to one further off.
       const close = big ? sat((3.4 - d + Math.max(0, closing) * 0.25) / 1.4) : 0, most = big ? 0.8 + 0.4 * close : 0.6;
       // A man well behind him is only glanced at.
-      const turnTo = clamp(b * (big ? 0.7 + 0.3 * close : 0.55) * sat((6.5 - d) / 3), -most, most) * (1 - 0.6 * sat((Math.abs(b) - 2) / 0.8));
+      let turnTo = clamp(b * (big ? 0.7 + 0.3 * close : 0.55) * sat((6.5 - d) / 3), -most, most) * (1 - 0.6 * sat((Math.abs(b) - 2) / 0.8));
+      // Doubling a man he squares up to him, and comes round after him
+      // as that one works onto his teammate's hip.
+      if (two > 0.001) {
+        const lim = 1.25 + 0.5 * (o.hip || 0);
+        turnTo = lerp(turnTo, clamp(b * 0.9, -lim, lim), two);
+      }
       if (lostG > 0) {
         // Beaten, he comes round after him, along the way he chases. Sent
         // back the other way he keeps his chest to him and gives ground.
         const off = wrap(Math.atan2(vy, vx) - bearing), moving = sat((sp - 0.6) / 1.2);
-        const along = 1 - sat((Math.abs(off) - 1) / 0.8);
+        // Where beaten blockers chase, one sent off another way at a run
+        // is trailing the play, and turns to go there.
+        if (shaped) trails = trails ? sp > 1.6 : sp > 2.4 && seen > 0.3;
+        const along = trails ? 1 : 1 - sat((Math.abs(off) - 1) / 0.8);
         const chase = bearing + off * lerp(0.6, 0.85, sat((sp - 2.5) / 2)) * moving * along;
         chaseV = sp * along;
         const now = first && from ? from.yaw : first ? I.yaw : C.yaw.x;
@@ -202,7 +221,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
         want = clamp(b + 0.3, Q.turn * 0.8, 1.05);
         want = lerp(want, clamp(b, -0.5, 1.2), close * (b < 0.1 ? 1 : 0.4));
       } else if (o && d < 3) want = lerp(want, clamp(b, -0.3, 1), 0.5 * sat((3 - d) / 1.5));
-      opened = deep * (1 - smooth((Math.abs(now) - 1.5) / 0.6));
+      opened = deep * (1 - smooth((Math.abs(now) - 1.5) / 0.6)) * (1 - two);
       yaw += wrap(DOWN + want * out - yaw) * opened;
     }
     if (first) C.yaw.x = from ? yaw + clamp(wrap(from.yaw - yaw), -1.2, 1.2) : yaw;
@@ -221,17 +240,25 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const open = o && o.kind !== "held" ? (o.kind === "near" ? 0.5 : 0.45 + 0.55 * sat(closing / 2.5)) * sat(1.6 - Math.abs(rel)) * (1 - lostG) : 0;
     // He gathers and loads his hands as the man comes, then strikes.
     const meetG = sat((2.2 - soon) / 0.9) * open;
-    const cockG = o && (o.kind === "own" || o.kind === "free") ? sat((4 - soon) / 1.3) * sat(1.8 - Math.abs(rel)) * (0.5 + 0.5 * sat(closing / 2)) * (1 - lostG) : 0;
+    const cockG = o && o.two ? 0.6 * (1 - lostG) : o && (o.kind === "own" || o.kind === "free") ? sat((4 - soon) / 1.3) * sat(1.8 - Math.abs(rel)) * (0.5 + 0.5 * sat(closing / 2)) * (1 - lostG) : 0;
     if (first) { C.ready.x = near; C.meet.x = meetG; C.cock.x = cockG; }
     const meet = sat(to(C.meet, meetG, 18)), ready = sat(to(C.ready, near, 10)), cock = sat(to(C.cock, cockG, 12));
 
     // A man who comes within reach gets hit.
     cool -= DT;
     let tgt = hit ? I.foes.find((q) => q.id === hit.id) : null;
+    if (!hit && o && o.two && lostG <= 0.5 && d < 2.2) {
+      const b = wrap(Math.atan2(o.y - I.y, o.x - I.x) - face);
+      if (Math.abs(b) < 1.6) {
+        tgt = o;
+        hit = { id: o.id, t: 0, len: 1, side: Math.abs(b) < 1.1 ? 0 : Math.sign(b), rel: b, x: 0, y: 0, two: true };
+        C.lean.v += 1.2; C.bob.v -= 0.3; steps.kick(2);
+      }
+    }
     if (!hit && cool <= 0) {
       let bd = 1.55;
       for (const q of I.foes) {
-        if (q.kind === "near" || (q.pass && t < 1) || (q.id === beaten && since < MINDS + kept - 0.4)) continue;
+        if (q.kind === "near" || q.down || (q.pass && t < 1) || (q.id === beaten && since < MINDS + kept - 0.4)) continue;
         // Recovering, he has no hands for anyone else.
         if (lostG > 0.5) continue;
         const dx = q.x - I.x, dy = q.y - I.y, e = hypot2(dx, dy), b = wrap(Math.atan2(dy, dx) - face);
@@ -250,8 +277,10 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       hit.t += DT;
       if (tgt && hit.t < hit.len) {
         const dx = tgt.x - I.x, dy = tgt.y - I.y, e = hypot2(dx, dy) || 1e-3, b = wrap(Math.atan2(dy, dx) - face);
-        if (e < (tgt.kind === "held" ? 1.85 : 1.8) && (Math.abs(b) < 1.9 || (e < 0.5 && hit.t > DT))) {
+        if (e < (hit.two ? 2.4 : tgt.kind === "held" ? 1.85 : 1.8) && (Math.abs(b) < 1.9 || (e < 0.5 && hit.t > DT))) {
           on = true;
+          // He stays on a double team for as long as it lasts.
+          if (hit.two) hit.len = tgt.two ? Math.max(hit.len, hit.t + 0.3) : Math.min(hit.len, hit.t + 0.15);
           // He stays on a loose man for as long as that one stays close.
           if (tgt.kind !== "held" && e < 1.4 && hit.t > hit.len - 0.1 && hit.t < 3) hit.len = hit.t + 0.4;
           // Bodies this close give no steady bearing.
@@ -288,7 +317,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     }
     if (hit) {
       // He steps in to reach a man, and holds off one who is already on him.
-      const into = (on ? clamp(gapTo - 1.0, -0.15, tgt.kind === "held" ? 0.18 : 0.12) : 0) * hw;
+      const into = (on ? clamp(gapTo - 1.0, -0.15, hit.two ? 0.35 : tgt.kind === "held" ? 0.18 : 0.12) : 0) * hw;
       want = [want[0] + hit.x * into, want[1] + hit.y * into, 0];
     }
     want = add(want, give);

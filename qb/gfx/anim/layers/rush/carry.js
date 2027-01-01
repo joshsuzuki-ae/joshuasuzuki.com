@@ -11,7 +11,7 @@
 // ball is gone he rises and eases off.
 import { clamp, lerp, smooth, wrap, spring, damp } from "../../locomotion/math.js";
 import { createKin, trackKin, breakdownAt, tackleAt } from "../../sim-read.js";
-import { wonAt, heldAt, looseAt, beatenOf, moveOf, isEdge, readsScreen } from "./read.js";
+import { wonAt, heldAt, looseAt, beatenOf, moveOf, isEdge, readsScreen, shaped, metAt, hipAt } from "./read.js";
 import { createSteps, paceSteps } from "./steps.js";
 
 const S = () => ({ x: 0, v: 0 });
@@ -53,7 +53,7 @@ export function anticipates(m, W) {
 export function createRush(p, s) {
   const edge = isEdge(p, s);
   return {
-    edge, kin: createKin(), won: -1, shown: -1, beat: null, held: false, loose: false, legs: 0.05, side: 1, ripSide: 1, near: 1,
+    edge, kin: createKin(), won: -1, shown: -1, beat: null, held: false, loose: false, shaped: shaped(s), hip: 0, clear: false, legs: 0.05, side: 1, ripSide: 1, near: 1,
     // Eased shares of each part of the rush.
     drive: S(), bend: S(), curve: S(), burst: S(), rip: S(), gather: S(), wrap: S(), spent: S(), load: S(), work: S(), flat: S(),
     lead: S(), low: S(), pace: S(), gain: S(), steps: createSteps(), spread: 0, rate: 1,
@@ -69,7 +69,7 @@ export function createRush(p, s) {
   };
 }
 
-export function resetRush(R) { R.won = R.shown = -1; R.beat = null; R.held = false; R.kin.seen = false; }
+export function resetRush(R) { R.won = R.shown = -1; R.beat = null; R.held = false; R.hip = 0; R.kin.seen = false; }
 
 // Follows when he came free, every frame he is in play.
 export function trackRush(R, m, s, W, dt, cut, ctx) {
@@ -79,6 +79,11 @@ export function trackRush(R, m, s, W, dt, cut, ctx) {
   if (!r) return;
   R.loose = looseAt(s, p, W.t);
   const held = heldAt(s, p, W.t);
+  R.shaped = shaped(s);
+  // In the shaped pocket an edge rusher nobody has met runs the arc,
+  // whatever move he had in mind.
+  R.clear = R.shaped && R.loose && !held && metAt(s, p, W.t) < 0;
+  R.hip = held && R.shaped ? hipAt(s, p, W.t, ctx) : 0;
   if (held) { R.won = R.shown = -1; R.beat = null; R.held = true; return; }
   const at = wonAt(s, p, W.t);
   if (at >= 0) {
@@ -111,6 +116,7 @@ export function keepsLegs(m, W) {
 // How much of a speed rusher he is: 1 runs the arc, 0 comes square.
 function speedOf(R, p) {
   const mv = moveOf(p);
+  if (R.clear && R.edge) return mv === "speed" || !mv ? 1 : 0.85;
   if (mv === "power") return 0;
   if (mv === "inside") return R.edge ? 0.3 : 0.1;
   // Through a gap inside there is no arc to bend.
@@ -147,6 +153,8 @@ export function steerRush(R, m, inp, T, W, s, dt, fresh, w) {
     const square = Math.max(1 - sp, clear * 0.8, 1 - smooth(2.5, 4.5, R.qd));
     const goal = dir + clamp(wrap(to - dir), -0.7, 0.7) * lerp(0.3, 0.9, square);
     let share = fast * (free ? 1 : 0.6);
+    // Where the game brings a winner round itself, his hips stay on it.
+    if (R.shaped) share *= 1 - 0.8 * clear;
     // Running past him, he carries on his way.
     share *= 1 - smooth(0.9 + 0.4 * clear, 1.5 + 0.4 * clear, Math.abs(wrap(to - dir)));
     const off = wrap(goal - inp.face);
@@ -193,8 +201,11 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
 
   // ---- Just free of a block.
   const since = R.won >= 0 && live ? W.t - R.shown : 99;
-  const burst = clamp(up(R.burst, 1 - smooth(0.4, 1.1, since), 0.06, 0.2, dt, fresh), 0, 1);
-  const flat = clamp(go(R.flat, R.won >= 0 && live ? 1 : 0, 0.1, dt, fresh), 0, 1);
+  // Rounding the hip before he is free, he is already driving through,
+  // so that he comes out of the block at full tilt.
+  const hip = live && R.held ? R.hip : 0;
+  const burst = clamp(up(R.burst, Math.max(1 - smooth(0.4, 1.1, since), smooth(0.2, 1, hip)), 0.06, 0.2, dt, fresh), 0, 1);
+  const flat = clamp(go(R.flat, R.won >= 0 && live ? 1 : hip, 0.1, dt, fresh), 0, 1);
   let ripG = 0;
   if (since < 1.2 && R.bd < 3.5) {
     ripG = (1 - smooth(0.3, 0.75, since)) * (1 - smooth(2.2, 3.4, R.bd));
@@ -212,7 +223,8 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
     const wx = I.vx - W.vx, wy = I.vy - W.vy, w2 = wx * wx + wy * wy, rx = R.qx * R.qd * k, ry = R.qy * R.qd * k;
     const tc = w2 > 1e-3 ? clamp((wx * rx + wy * ry) / w2, 0, 1.5) : 0;
     const meets = 1 - smooth(1.5, 3.5, Math.hypot(rx - wx * tc, ry - wy * tc) / k);
-    const soon = (1 - smooth(0.7, 1.1, R.eta)) * gains * meets * (1 - smooth(6, 8, R.qd));
+    // A winner in the shaped pocket has only half a second to the hit.
+    const soon = (1 - smooth(0.7, 1.1, R.eta)) * (R.shaped && R.won >= 0 ? Math.max(gains, 0.8 * (1 - smooth(4, 6, R.qd))) : gains) * meets * (1 - smooth(6, 8, R.qd));
     // Close by, unless he has run past and is going away.
     const by = 1 - smooth(1, 3, -R.closing);
     gG = Math.max(soon, (1 - smooth(2, 3.4, R.qd)) * by);
@@ -221,8 +233,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
     if (B) { gG = 1; wG = Math.max(wG, smooth(0, 0.2, W.t - B.t0)); }
     gG *= facing; wG *= facing;
   } else if (W.hit && tackling(W, p.id)) { gG = fresh ? 1 : R.gather.x; wG = fresh ? 1 : R.wrap.x; }
-  const gather = clamp(up(R.gather, gG, 0.06, 0.15, dt, fresh), 0, 1);
-  const hug = clamp(up(R.wrap, wG, 0.05, 0.14, dt, fresh), 0, 1);
+  const snap = R.shaped && R.won >= 0 ? 0.6 : 1;
+  const gather = clamp(up(R.gather, gG, 0.06 * snap, 0.15, dt, fresh), 0, 1);
+  const hug = clamp(up(R.wrap, wG, 0.05 * snap, 0.14, dt, fresh), 0, 1);
 
   // ---- The bend round the edge.
   const rate = clamp(a.turnRate || 0, -5, 5);
@@ -232,8 +245,12 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // Coming up the field from wide of the quarterback, inside is toward him.
   const wide = W.seen ? (R.qx * R.qd) : 0, upfield = v > 0.3 ? -I.vy / I.speed : 0;
   const inside = Math.sign(wide) || R.side, lane = smooth(0.8, 2.2, Math.abs(wide)) * smooth(0.1, 0.6, upfield);
+  // Swinging wide round a tackle is no reason to lean away from the
+  // quarterback: he bends in toward him.
+  const home = R.edge && W.seen && Math.abs(off) > 0.1 && Math.abs(off) < 2.3 && R.qd > 2 ? Math.sign(off) : 0;
   if (R.bend.x < 0.15 || fresh) {
-    if (Math.abs(curve) > 0.35 && curve * off > -0.3) R.side = Math.sign(curve);
+    if (home) R.side = home;
+    else if (Math.abs(curve) > 0.35 && curve * off > -0.3) R.side = Math.sign(curve);
     else if (Math.abs(off) > 0.12) R.side = off > 0 ? 1 : -1;
     else if (lane > 0.3) R.side = inside;
     else if (Math.abs(curve) > 0.15) R.side = Math.sign(curve);
@@ -258,16 +275,20 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
       if (R.won >= 0) bG = Math.max(bG, sp * burst * smooth(0.8, 2.5, v) * (1 - smooth(1.6, 2.3, Math.abs(off))) * (0.5 + 0.4 * Math.max(arc, into)) * (1 - smooth(7, 11, R.qd)));
       bG *= 1 - 0.3 * early;
     } else bG *= 1 - 0.4 * early;
-    // His path has turned the other way: he comes up out of it.
-    bG *= 1 - smooth(0.2, 0.6, -curve * R.side);
-    bG *= 1 - 0.8 * gather;
+    // His path has turned the other way: he comes up out of it. Going
+    // wide of a blocker on the way to the arc he keeps some of his dip.
+    bG *= 1 - (R.edge && home === R.side && R.won < 0 ? 0.5 : 1) * smooth(0.2, 0.6, -curve * R.side);
+    // He stays bent round the corner into the first of his gather.
+    bG *= 1 - 0.8 * gather * (R.shaped ? 1 - 0.6 * smooth(2.2, 4, R.qd) : 1);
   }
   const bend = clamp(up(R.bend, bG, 0.08, 0.16, dt, fresh), 0, 1);
 
   // ---- A blocker in his way.
   const fhit = R.foe && !(R.held && !fresh) ? R.fhit * (1 - 0.8 * flat) * (1 - gather) : 0;
+  // Coming clean off the edge he has less call to load up for a block.
+  const loads = R.clear && R.edge ? 0.8 - 0.5 * smooth(2.5, 4, v) : 1;
   const frel = R.foe ? wrap(Math.atan2(R.fy, R.fx) - head) : 0;
-  const loadG = R.foe ? (1 - smooth(1.3, mv === "power" ? 3.8 : lerp(3.2, 2.1, sp), R.fd)) * (1 - smooth(0.7, 1.3, Math.abs(frel))) * (1 - 0.8 * flat) * (1 - spent) * (1 - gather) : 0;
+  const loadG = R.foe ? (1 - smooth(1.3, mv === "power" ? 3.8 : lerp(3.2, 2.1, sp), R.fd)) * (1 - smooth(0.7, 1.3, Math.abs(frel))) * (1 - 0.8 * flat) * (1 - spent) * (1 - gather) * loads : 0;
   const load = clamp(up(R.load, R.held && !fresh ? 0 : loadG, 0.07, 0.14, dt, fresh), 0, 1);
   if (R.foe && (R.work.x < 0.1 || fresh)) R.near = Math.abs(frel) > 0.08 ? Math.sign(frel) : R.side;
   // On the move past a blocker, one arm works him.
@@ -284,8 +305,10 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   lean = lerp(lean, 0.4 + 0.08 * fwd, spent);
   let sink = lerp(0.05, 0.03, sp) + Math.max(0.08 * push, 0.06 * bend) + 0.02 * load + 0.006 * o.j1;
   // At a sprint the heel comes up under him and leaves the knee less room.
-  const sprint = smooth(5.5, 8, v);
-  sink = lerp(sink, 0.12, gather) * (1 - 0.4 * sprint);
+  // Most sacks now come in at five yards a second and more, so he keeps
+  // most of his gather there.
+  const sprint = smooth(6.5, 9, v);
+  sink = lerp(sink, 0.12, gather) * (1 - 0.35 * sprint);
   sink = lerp(Math.max(sink, 0.07 * (1 - move)), 0.04, spent);
   R.lean = lean; R.sink = sink;
   // Out of the stance he keeps whatever drive his stride has.
@@ -294,8 +317,8 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // Quicker, shorter steps out of the stance and as he gathers, over a
   // wider base for the hit.
   const run = smooth(1.2, 3, v) * (1 - spent);
-  R.rate = 1 + run * Math.max(0.12 * push, 0.35 * gather) * (1 - 0.6 * sprint);
-  R.spread = 0.15 * gather * (1 - spent) * (1 - 0.4 * sprint);
+  R.rate = 1 + run * Math.max(0.12 * push, 0.35 * gather) * (1 - 0.5 * sprint);
+  R.spread = 0.15 * gather * (1 - spent) * (1 - 0.3 * sprint);
 
   const still = (1 - smooth(0.8, 2.6, v)) * 0.85 * (1 - 0.6 * spent) * (1 - 0.8 * burst);
   const strike = Math.max(fhit, load * (mv === "power" ? 0.9 : 0.7)) * both;
@@ -323,7 +346,7 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   }
   // Slipping through, the shoulder nearest his man turns away from him,
   // unless that would take his chest off the quarterback.
-  aim += -R.ripSide * 0.2 * rip * (1 - 0.8 * smooth(-0.1, 0.25, rel * R.ripSide) * mind);
+  aim += -R.ripSide * 0.2 * rip * (1 - 0.8 * smooth(-0.1, 0.25, rel * R.ripSide) * mind) * (R.shaped ? 0.5 : 1);
   R.aim = aim; R.look = look;
 
   R.pump = (0.3 + 0.32 * push) * lerp(0.8, 1.1, sp) * smooth(1.2, 3.2, v) * (1 - 0.4 * smooth(7, 10, v)) * (1 - 0.5 * spent);

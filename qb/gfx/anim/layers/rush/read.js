@@ -1,6 +1,6 @@
 // What a snap says about pass protection and the rush. Read only, and
 // judged at the moment drawn wherever the snap keeps a record of it.
-import { blockAt } from "../../sim-read.js";
+import { blockAt, recordAt, replayed } from "../../sim-read.js";
 
 // Whether this snap is a called screen. A dropback with a screen among
 // its options keeps its line in and is none.
@@ -19,6 +19,40 @@ export function isDropback(s) {
   if (m && (m.kind === "handoff" || m.kind === "rpo" || m.kind === "option")) return false;
   if (f === "run" || f === "rpo") return false;
   return !isScreen(s);
+}
+
+// Whether the snap plays the shaped pocket, where rushers round their
+// blocker's hip and beaten blockers chase.
+export const shaped = (s) => !!s && !!s.pocket;
+
+// When rusher `d` first met a blocker, as of `t`; -1 when he has not.
+export function metAt(s, d, t = s.t) {
+  const r = d && d.rush;
+  if (!r) return -1;
+  if (r.onT !== undefined) return Number.isFinite(r.onT) && r.onT <= t + 1e-6 ? r.onT : -1;
+  const L = s.blocks;
+  if (L) for (let i = 0; i < L.length; i++) if (L[i] && L[i].on === d.id && L[i].t0 <= t + 1e-6) return L[i].t0;
+  return -1;
+}
+
+// How far onto his blocker's hip rusher `d` has worked at `t`, 0..1. It
+// rises over the last half second or so of a block he is about to win.
+// A replay keeps only when he came free.
+export function hipAt(s, d, t = s.t, ctx = null) {
+  const r = d && d.rush;
+  if (!r || !s.pocket) return 0;
+  if (!replayed(s, ctx)) return r.phase === "engaged" && r.hip > 0 ? Math.min(1, r.hip) : 0;
+  const at = r.shedAt;
+  if (!Number.isFinite(at) || at < t || at - t > 0.6 || !heldAt(s, d, t)) return 0;
+  const u = 1 - (at - t) / 0.6;
+  return u * u * (3 - 2 * u);
+}
+
+// The rusher blocker `a` is helping to double at `t`, or null.
+export function doublesAt(s, a, t = s.t) {
+  if (!s || !s.blocks || !a) return null;
+  const b = recordAt(s.blocks, t, a.id, "by");
+  return b && b.kind === "double" && protects(s, b, t) ? b.on : null;
 }
 
 // Whether blocker `p` has left pass protection to block for a screen at `t`.
@@ -53,13 +87,13 @@ export function lastBlock(s, id, t = s.t) {
 
 // Whether record `b` is of pass protection. Run blocks double too, so a
 // double counts only beside a pass block on the same man.
-function protects(s, b) {
+function protects(s, b, until = b.t1) {
   if (b.kind === "pass" || !b.kind) return true;
   if (b.kind !== "double") return false;
   const L = s.blocks;
   for (let i = 0; i < L.length; i++) {
     const r = L[i];
-    if (r && r.on === b.on && r.kind === "pass" && r.t0 <= b.t1 + 1e-6 && !(r.t1 < b.t0 - 1e-6)) return true;
+    if (r && r.on === b.on && r.kind === "pass" && r.t0 <= until + 1e-6 && (r.t1 == null || r.t1 >= b.t0 - 1e-6)) return true;
   }
   return false;
 }
@@ -92,6 +126,12 @@ export function wonAt(s, d, t = s.t) {
     const ti = s.throwInfo;
     if (ti && Number.isFinite(ti.t) && b.t1 > ti.t + 1e-6) return -1;
     if (atTackle(s, b.t1)) return -1;
+    // In the shaped pocket every win is stamped, and only after contact.
+    // (A replay may hold the stamp of a later win.)
+    if (s.pocket && r.onT !== undefined) {
+      if (metAt(s, d, t) < 0) return -1;
+      if (!(Number.isFinite(at) && (Math.abs(at - b.t1) < 0.1 || (s.tape && at > b.t1)))) return -1;
+    }
     if (s.phase !== "live" && !(ti && Number.isFinite(ti.t))) return said && Math.abs(at - b.t1) < 0.1 && !letGo(s, d, b) ? b.t1 : -1;
     return letGo(s, d, b) ? -1 : b.t1;
   }
@@ -185,7 +225,7 @@ export function isEdge(d, s) {
   if (r && r.edge !== undefined) return !!r.edge;
   if (d.pos === "EDGE") return true;
   if (d.pos === "DL") return false;
-  return Math.abs(d.x - (s.ballX ?? 26.65)) > 3.5;
+  return Math.abs(d.x - (s.ballX ?? 26.65)) > 4;
 }
 
 // Which of a blocker's sides is outside, +1 for his left as he faces downfield.
@@ -203,5 +243,6 @@ export function setOf(p, s) {
   const l = p.label;
   if (l === "LT" || l === "RT") return "tackle";
   if (l === "LG" || l === "RG" || l === "C") return "guard";
-  return Math.abs(p.x - (s.ballX ?? 26.65)) > 2.1 ? "tackle" : "guard";
+  // Between a guard and a tackle, at either width of the splits.
+  return Math.abs(p.x - (s.ballX ?? 26.65)) > 2.3 ? "tackle" : "guard";
 }

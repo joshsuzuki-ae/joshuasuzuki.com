@@ -16,7 +16,7 @@ import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
 import { keepUp } from "../../layers/rush/feet.js";
-import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback } from "../../layers/rush/read.js";
+import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -60,9 +60,22 @@ export function createWatch(host) {
     const w = loser(p);
     if (w) {
       const D = look(w.id), dx = D.x - L.x, dy = D.y - L.y, d = hypot2(dx, dy) || 1;
-      if (v < most + DEEP || (dx * L.vx + dy * L.vy) / (d * v * scale) > 0.3) return true;
-    }
+      // In the shaped pocket he only runs off to trail the play.
+      if (v < most + DEEP || shaped(s) || (dx * L.vx + dy * L.vy) / (d * v * scale) > 0.3) return true;
+    } else if (v < most + DEEP && shaped(s) && p.block && p.block.help && !p.block.rusherId && chips(L, v)) return true;
     return v < most + DEEP && p.pos === "OL" && L.vy / scale < -0.6 * v;
+  }
+
+  // Whether a spare blocker is on his way across to chip a free rusher.
+  function chips(L, v) {
+    for (const d of s.defense) {
+      if (!d.rush || d.rush.phase !== "free" || d.down > 0) continue;
+      const D = look(d.id);
+      if (!D) continue;
+      const dx = D.x - L.x, dy = D.y - L.y, g = hypot2(dx, dy) || 1;
+      if (g / scale < 4 && (dx * L.vx + dy * L.vy) / (g * v * scale) > 0.5) return true;
+    }
+    return false;
   }
 
   // Notes that the rusher of pair `o` has beaten its blocker.
@@ -99,10 +112,14 @@ export function createWatch(host) {
   // Everyone he may watch or must keep clear of. Defenders the game does
   // not draw are left out altogether.
   function gather(p, I, skip) {
-    const foes = [], around = [], mine = p.block && p.block.rusherId, gone = lost.get(p.id);
+    const foes = [], around = [], mine = p.block && p.block.rusherId, gone = lost.get(p.id), two = doublesAt(s, p);
+    I.shaped = shaped(s);
     for (const d of s.defense) {
       const L = look(d.id);
-      if (!L || L.down || d.down > 0) continue;
+      if (!L) continue;
+      // The man who beat him is still followed while he stumbles.
+      const down = !!L.down || d.down > 0;
+      if (down && !(gone && gone.id === d.id)) continue;
       const P = shown.get(d.id);
       let x = L.x / scale, y = L.y / scale;
       if (P) { x = (P.p[1][0] + P.p[4][0]) / 2; y = (P.p[1][1] + P.p[4][1]) / 2; }
@@ -114,8 +131,12 @@ export function createWatch(host) {
       const own = !!r && d.id === mine && r.phase !== "free" && d.id !== skip && !(gone && gone.id === d.id);
       const kind = held ? "held" : own ? "own" : r ? "free" : "near";
       // The man who has just beaten him is let go by.
-      foes.push({ id: d.id, x, y, vx: L.vx / scale, vy: L.vy / scale, kind, P: P || null, pass: d.id === skip });
-      if (g < 2.4) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
+      const f = { id: d.id, x, y, vx: L.vx / scale, vy: L.vy / scale, kind, P: P || null, pass: d.id === skip };
+      if (down) f.down = true;
+      // The man he has joined a teammate on.
+      if (two === d.id && held) { f.two = true; f.hip = hipAt(s, d); }
+      foes.push(f);
+      if (g < 2.4 && !down) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
     }
     for (const o of s.offense) {
       if (o === p) continue;

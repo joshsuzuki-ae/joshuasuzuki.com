@@ -205,9 +205,9 @@ export function shape(sk, pose, fk, C) {
     if (guard > 1e-3) {
       // Hands in front of the chest, elbows in; out to strike when close.
       const bob = p * 0.07 * (1 - punch);
-      let ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck + 0.16 * hug) * sg * A;
+      let ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck + 0.12 * hug) * sg * A;
       let oy = (C.high + 0.06 * punch + bob * 0.6) * A;
-      let oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck * (1 - 0.7 * hug) + 0.12 * hug) * A;
+      let oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck * (1 - 0.7 * hug) + 0.2 * hug) * A;
       // Fingers up, thumbs in, palms out.
       let dx = -0.2 * sg, dy = 0.8 + 0.15 * punch, dz = 0.6 - 0.2 * punch, nx = -(0.6 - 0.3 * punch) * sg, ny = -0.35 + 0.15 * punch, nz = 0.7 + 0.25 * punch;
       let ex = 0.45 * sg, ey = -1, ez = -0.35;
@@ -215,7 +215,7 @@ export function shape(sk, pose, fk, C) {
         // Opened to wrap: palms in, elbows out.
         dy -= 0.5 * hug; dz += 0.4 * hug; nx -= 0.6 * hug * sg; nz -= 0.5 * hug; ex += 0.35 * hug * sg; ey += 0.3 * hug;
       }
-      let most = 0.8 + 0.08 * hug;
+      let most = 0.8 + 0.14 * hug;
       if (solo > 0) {
         const o = i * 4, ux = C.arm[o + 1], uy = C.arm[o + 2], uz = C.arm[o + 3];
         ox += (ux * sg * A - ox) * solo; oy += (uy * A - oy) * solo; oz += (uz * A - oz) * solo;

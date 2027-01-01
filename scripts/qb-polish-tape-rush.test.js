@@ -244,3 +244,46 @@ test("tilt leans him over planted feet", async () => {
   for (const f of [42, 72]) assert.ok(Math.hypot(a.gp[f] - b.gp[f], a.gp[f + 2] - b.gp[f + 2]) < 0.02, "feet stay");
   assert.ok(b.gp.every(Number.isFinite));
 });
+
+test("the shaped pocket's contact, hip and double teams are read at the moment drawn", () => {
+  const d = { id: "d", rush: { phase: "engaged", blockerId: "a", shedAt: 2, onT: 1, hip: 0.4 } }, c = { id: "c" };
+  const s = { phase: "live", t: 1.7, pocket: {}, blocks: [{ by: "a", on: "d", t0: 1, t1: 2, kind: "pass" }, { by: "c", on: "d", t0: 1.2, t1: 2, kind: "double" }] };
+  assert.equal(M.read.metAt(s, d, 0.9), -1);
+  assert.equal(M.read.metAt(s, d, 1.5), 1);
+  assert.equal(M.read.hipAt(s, d, 1.7), 0.4);
+  // A replay holds the finished value and works it out from the win.
+  const tape = { ...s, tape: true }, done = { id: "d", rush: { phase: "free", shedAt: 2, onT: 1, hip: 1 } };
+  assert.equal(M.read.hipAt(tape, done, 1.2), 0);
+  const half = M.read.hipAt(tape, done, 1.7);
+  assert.ok(half > 0.3 && half < 0.7, `hip ${half}`);
+  assert.equal(M.read.hipAt(tape, done, 2.5), 0);
+  assert.equal(M.read.doublesAt(s, c, 1.1), null);
+  assert.equal(M.read.doublesAt(s, c, 1.5), "d");
+  assert.equal(M.read.doublesAt(s, c, 2.5), null);
+  const open = { ...s, blocks: s.blocks.map((b) => ({ ...b, t1: null })) };
+  assert.equal(M.read.doublesAt(open, c, 1.5), "d", "blocks still under way have no end");
+  assert.equal(M.read.wonAt(tape, done, 2.5), 2);
+  assert.equal(M.read.wonAt(tape, { id: "d", rush: { phase: "free", shedAt: null, onT: 1 } }, 2.5), -1, "a block let go unstamped is no win");
+  // Rounding the hip he is already driving, and an edge rusher nobody
+  // met bends whatever his move.
+  const r = rusher({ edge: true, move: "speed", phase: "engaged", blockerId: "a", onT: 0.5, hip: 0.9 });
+  r.s.pocket = {}; r.s.t = 1.5; r.s.blocks.push({ by: "a", on: "d", t0: 0.5, t1: null, kind: "pass" });
+  r.go(20, down);
+  assert.ok(r.R.won < 0 && r.R.burst.x > 0.5, `burst ${r.R.burst.x}`);
+  const free = rusher({ edge: true, move: "power", onT: null });
+  free.s.pocket = {}; free.s.t = 0.8; free.m.intent.y = 7;
+  free.go(40, down);
+  assert.ok(free.R.tilt < -0.1, `tilt ${free.R.tilt}`);
+});
+
+test("the second man of a double team stays on his man", () => {
+  const S = M.set.createSet({ seed: 5, role: "guard", out: 0 });
+  const foes = [{ id: "d", x: 1.1, y: 0.8, vx: 0, vy: 0, kind: "held", P: null, two: true, hip: 0 }, { id: "e", x: -1.2, y: 1, vx: 0, vy: 0, kind: "held", P: null }];
+  let on = 0;
+  for (let i = 0; i < 240; i++) {
+    S.step({ ...still, yaw: Math.PI / 2, foes });
+    if (i > 60 && S.hitting === "d") on++;
+  }
+  assert.ok(on > 170, `on him ${on} of 179`);
+  assert.ok(Math.abs(wrap(S.pose.yaw - Math.atan2(0.8, 1.1))) < 0.5);
+});
