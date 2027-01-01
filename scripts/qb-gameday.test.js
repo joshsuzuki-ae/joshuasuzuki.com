@@ -2170,7 +2170,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
     drawLive(true);
     m.engine.command(s, { type: "snap" });
-    while (s.phase !== "dead") {
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
       m.engine.step(s);
       now += DT;
       if (s.phase !== "dead") drawLive(false);
@@ -2183,7 +2183,8 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       if (!film.done) drawLive(false);
     }
     // Skip the rest of the run film without painting.
-    while (!film.done) film.step(DT);
+    for (let i = 0; i < 3000 && !film.done; i++) film.step(DT);
+    assert.ok(film.done, "run film ends");
     now += DT;
     const deadJump = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result?.kind });
     assert.equal(deadJump, true, "run-film skip triggers deadJump");
@@ -2204,7 +2205,8 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
   //    keeping the sack carry and fall starting cleanly from the sack spot;
   //    a normal (non-skipped) sack keeps its apart handoff intact.
   {
-    const setup = snapSetup(m, { seed: 10, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true });
+    const sacked = { los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true };
+    const setup = snapSetup(m, { ...sacked, seed: seedWhere(m, sacked, null, (st) => st.result?.kind === "sack" && !!tacklePlan(st, whoFalls(st))?.back) });
     // Skipped sack
     const s = m.engine.createSnap(setup);
     const motion = createMotion();
@@ -2227,7 +2229,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       now += DT;
       if (s.phase !== "dead") drawLive(false);
     }
-    while (s.phase !== "dead") m.engine.step(s);
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) m.engine.step(s);
     assert.equal(s.result.kind, "sack", "expected sack scenario");
     now += DT;
     const dj = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result.kind });
@@ -2266,7 +2268,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
     draw2(true);
     m.engine.command(s2, { type: "snap" });
-    while (s2.phase !== "dead") {
+    for (let i = 0; i < 1500 && s2.phase !== "dead"; i++) {
       m.engine.step(s2);
       n2 += DT;
       if (s2.phase !== "dead") draw2(false);
@@ -2288,7 +2290,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       if (!cf || !cp || st.result?.kind !== "complete") return false;
       const hop = Math.hypot(cf.x - cp.x, cf.y - cp.y);
       const span = Math.max(0.1, hop / 6);
-      return hop >= 0.25 && st.t - cf.t < span * 0.6 && whoFalls(st).size >= 2;
+      return hop >= 0.25 && (st.tackle ? st.tackle.carrier === cf.id : st.t - cf.t < span * 0.6) && whoFalls(st).size >= 2;
     });
     const runSkippedCatch = (withCut) => {
       const s = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
@@ -2317,10 +2319,15 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
         if (s.phase !== "dead") drawLive(false);
       }
       // Skip straight to the catch-and-tackle whistle without painting.
-      while (s.phase !== "dead") {
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
         press(s, mem);
         m.engine.step(s);
       }
+      // A tackle now has a struggle of 0.4 s or more before the whistle,
+      // longer than this catch ease lasts, so no such play ends while the
+      // catch is still easing. The catch is stamped at the whistle so that
+      // the latch stays guarded.
+      if (s.tackle) s.catchFrom.t = s.t;
       const fallers = whoFalls(s);
       const rec = s.byId[s.catchFrom.id];
       const spots = [];
@@ -2347,6 +2354,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
 
     const baseRun = runSkippedCatch(false);
+    assert.ok(baseRun.frame0Off > 0.05, "without the cut the catch is still easing at the whistle");
     const fixedRun = runSkippedCatch(true);
     assert.ok(fixedRun.frame0Off < 0.001, `skipped catch-tackle left ${fixedRun.frame0Off.toFixed(4)} yd offset on frame +0`);
     assert.ok(

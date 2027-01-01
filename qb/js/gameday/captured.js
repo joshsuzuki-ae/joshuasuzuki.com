@@ -1,6 +1,7 @@
 import { hypot2, hypot3, unit3, unitInto, square3, set3, v3, apartSegs } from "./legacy-math.js";
 import { DIM, solve, solveInto, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
+import { holdHead } from "./struggle.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
@@ -1639,7 +1640,10 @@ export function createCaptured(lib) {
         }
       } else r.vel = null;
       r.over0 = d && d.back ? Math.max(0, sample("fallBack", BACK_TRIM, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
-      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
+      // (After a struggle the tackler is at rest, and sets off at once so
+      // that his lunge doesn't bunch up in the middle.)
+      const rested = state.physics === 2 && !!state.tackle && !!d && !!d.wrap && !d.wrap.back;
+      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry && !rested ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
     // A freely scrambled quarterback (free-animation-steps.js).
@@ -2247,6 +2251,8 @@ export function createCaptured(lib) {
         // downfield as he gets to his feet.)
         const rising = d.rises && u >= d.rises.rise ? (u - d.rises.rise) / (d.rises.up - d.rises.rise) : -1;
         const J = place(r.out, x, y, d.face + (rising >= 0 ? d.rises.spin * smooth(SLOW_RISE.spins[0], SLOW_RISE.spins[1], rising) : 0), k, build);
+        // (His head comes round toward downfield while he lies: struggle.js.)
+        if (state.physics === 2 && ctx.eyes === p.id && !d.wrap && (rising < 0 || d.rises.aim.yaw === undefined)) holdHead(J, u, d.back, d.plan && d.plan.carrier === p.id ? d.plan.way + (d.back ? Math.PI : 0) : d.face, DIM.head * k);
         if (rising >= 0) aimHead(J, d.rises.aim, u - d.rises.rise, dt, k);
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {

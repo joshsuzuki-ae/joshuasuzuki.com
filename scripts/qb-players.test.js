@@ -708,12 +708,29 @@ test("a take walked slowly is stepped longer, not quicker", async () => {
   }
 });
 
+// How the two men of a tackle were going, and which way they faced, when
+// they met: a struggle brings both to rest before the whistle. Call it
+// after each step; `met` fills in at contact. Without a struggle `atHit`
+// gives the man as he is.
+function noteHit(state, met) {
+  const T = state.tackle;
+  if (!T || met[T.by]) return met;
+  for (const id of [T.carrier, T.by]) {
+    const { x, y, vx, vy, facing } = state.byId[id];
+    met[id] = { x, y, vx, vy, facing };
+  }
+  return met;
+}
+const atHit = (met, p) => met[p.id] || p;
+// Ticks of struggle before the whistle.
+const struggleTicks = (state) => (state.tackle ? Math.max(0, Math.round((state.t - state.tackle.t0) * 60)) : 0);
+
 test("at the whistle: the man tackled goes down forward without leaping, his tackler lands on him, and a sacked quarterback goes onto his back", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
   // A play to its whistle, then the picture for a second and a half after.
   const run = (setup, press, want) => {
-    for (let seed = 1; seed <= 80; seed++) {
+    for (let seed = setup.seed; seed < setup.seed + 80; seed++) {
       const state = m.engine.createSnap({ ...snapSetup(m), ...setup, seed });
       const motion = m.motion.createMotion();
       const captured = m.captured.createCaptured(lib);
@@ -748,12 +765,12 @@ test("at the whistle: the man tackled goes down forward without leaping, his tac
   // A catch and a tackle.
   let thrown = false;
   const tackle = run(
-    {},
+    { seed: 2 },
     (s) => {
       if (s.phase === "live" && s.t < 0.02) thrown = false;
       if (!thrown && s.phase === "live" && s.t >= 1.5) thrown = m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" }) || true;
     },
-    (s) => s.result && s.result.kind === "complete" && s.result.by && !s.result.oob && s.byId[s.carrier].y < 95
+    (s) => s.result && s.result.kind === "complete" && s.result.by && !s.result.oob && s.byId[s.carrier].y < 95 && !m.motion.tacklePlan(s, new Set([s.carrier, s.result.by])).back
   );
   {
     const { c, by, shots } = tackle;
@@ -803,8 +820,8 @@ test("at the whistle: the man tackled goes down forward without leaping, his tac
     }
   }
 
-  // A sack.
-  const sack = run({}, () => {}, (s) => s.result && s.result.kind === "sack" && s.result.by);
+  // A sack, by a man who hit him from in front.
+  const sack = run({ seed: 2 }, () => {}, (s) => s.result && s.result.kind === "sack" && s.result.by && m.motion.tacklePlan(s, new Set([s.qb.id, s.result.by])).back);
   {
     const { c, shots } = sack;
     const last = shots[shots.length - 1].get(c.id);
@@ -876,7 +893,8 @@ test("the tackle is a wrap: the tackler's arms go round the hips of the man he h
     return Math.hypot(w[0] - v[0] * t, w[1] - v[1] * t, w[2] - v[2] * t);
   };
   const seen = { tackles: 0, back: 0, front: 0, sacks: 0 };
-  for (let n = 0; n < 32; n++) {
+  const from = 16;
+  for (let n = from; n < from + 32; n++) {
     const [formation, concept, coverage, at] = plays[n % plays.length];
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
     const motion = m.motion.createMotion();
@@ -896,9 +914,11 @@ test("the tackle is a wrap: the tackler's arms go round the hips of the man he h
     frame({ state, snap: true });
     m.engine.command(state, { type: "snap" });
     let thrown = false;
+    const met = {};
     for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
       if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
       m.engine.step(state);
+      noteHit(state, met);
       frame({ state, snap: false });
     }
     const r = state.result;
@@ -908,7 +928,7 @@ test("the tackle is a wrap: the tackler's arms go round the hips of the man he h
     const plan = tacklePlan(state, fallers);
     assert.ok(plan && plan.carrier === c.id && plan.tackler === r.by);
     const d = state.byId[r.by];
-    const was = Math.hypot(d.vx, d.vy);
+    const was = Math.hypot(atHit(met, d).vx, atHit(met, d).vy);
     const what = `play ${n} (${concept}, ${r.kind})`;
     let prev = null;
     let first = null;
@@ -1004,14 +1024,25 @@ test("after the whistle: the men who went down get up, everyone eases out of the
   // whistle: he was running to the man who took it, as he should, and
   // that has its own test. So each looks for the first seed, from the one
   // it had, that ends its way.)
+  let met = {};
+  const toContact = (st, at) => {
+    met = {};
+    if (at < 99) return throwAt(m, st, at);
+    for (let i = 0; i < 1500 && st.phase !== "dead"; i++) {
+      m.engine.step(st);
+      noteHit(st, met);
+    }
+  };
   const ENDS = {
     tackled: (st) => st.result.kind === "complete" && !st.result.oob && !st.result.td && !!st.result.by && st.byId[st.carrier].y < 100,
     out: (st) => st.result.kind === "complete" && !!st.result.oob && !st.result.td,
     incomplete: (st) => st.result.kind === "incomplete",
     sack: (st) => {
       const [q, d] = [st.qb, st.result.kind === "sack" ? st.byId[st.result.by] : null];
-      const bears = d ? Math.atan2(d.y - q.y, d.x - q.x) - q.facing : Math.PI;
-      return Math.abs(Math.atan2(Math.sin(bears), Math.cos(bears))) < 1 && Math.hypot(d.vx, d.vy) >= 5;
+      if (!d) return false;
+      const [qm, dm] = [atHit(met, q), atHit(met, d)];
+      const bears = Math.atan2(d.y - q.y, d.x - q.x) - qm.facing;
+      return Math.abs(Math.atan2(Math.sin(bears), Math.cos(bears))) < 1 && Math.hypot(dm.vx, dm.vy) >= 5;
     },
   };
   const plays = [
@@ -1020,7 +1051,7 @@ test("after the whistle: the men who went down get up, everyone eases out of the
     ["gunTrips", "smash", "cover1", 1.8, "out"],
     ["gunTrips", "bubbleScreen", "cover3", 0.6, "tackled"],
     ["gunTrey", "flood", "cover3", 1.6, "incomplete"],
-    ["gunTrips", "stick", "cover1", 99, "sack"],
+    ["gunTrips", "stick", "cover0", 99, "sack"],
   ];
   const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.42, hand: 0.5 };
   const seen = { fell: 0, walked: 0, back: 0, turned: 0, kept: 0, stayed: 0 };
@@ -1097,7 +1128,7 @@ test("after the whistle: the men who went down get up, everyone eases out of the
   for (let n = 0; n < plays.length; n++) {
     const [formation, concept, coverage, at, ends] = plays[n];
     const setup = { ...snapSetup(m), los: 35, formation, concept, kill: "stick", coverage, auto: true };
-    const seed = seedFor(m, setup, 3 + n, (st) => throwAt(m, st, at), ENDS[ends]);
+    const seed = seedFor(m, setup, 3 + n, (st) => toContact(st, at), ENDS[ends]);
     const state = m.engine.createSnap({ ...setup, seed });
     // (A completion and the sack from a camera in the quarterback's eyes.)
     const eyes = n === 1 || n === 5 ? state.qb.id : undefined;
@@ -2442,10 +2473,12 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
       }
       const r = state.result;
       if (r.kind !== "sack") continue;
-      // From a third of a second before the whistle to a second and a half
-      // after it; as the scene draws them, on until his tackler is up and
-      // everyone has walked off round him (five and a half seconds).
-      rows.splice(0, Math.max(0, rows.length - 20));
+      // From a third of a second before the hit (the whistle, or contact
+      // before a struggle) to a second and a half after the whistle; as the
+      // scene draws them, on until his tackler is up and everyone has walked
+      // off round him (five and a half seconds).
+      const lead = Math.min(rows.length, 20 + struggleTicks(state));
+      rows.splice(0, rows.length - lead);
       const fallers = new Set([state.qb.id, r.by]);
       for (let i = 0; i <= (kept ? 330 : 90); i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
       seen.sacks++;
@@ -2456,11 +2489,13 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
         if (row.inside) {
           seen.inside++;
           seen.parts[row.inside.name] = (seen.parts[row.inside.name] || 0) + 1;
-          if (kept) assert.fail(`play ${n}, tick ${i - 20} from the whistle: the lens is ${row.inside.gap.toFixed(2)} yd from the middle of ${row.inside.id}'s ${row.inside.name}`);
+          if (kept) assert.fail(`play ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside.gap.toFixed(2)} yd from the middle of ${row.inside.id}'s ${row.inside.name}`);
         }
         seen.leg = Math.max(seen.leg, row.leg);
-        // How far his eyes go in the tick, over what the simulation moved him.
-        if (i > 0) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
+        // How far his eyes go in the tick, over what the simulation moved
+        // him, from a third of a second before the whistle. (At contact the
+        // simulation itself can turn his velocity round in one step.)
+        if (i > 0 && i > lead - 20) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
       }
     }
     return seen;
@@ -2588,14 +2623,14 @@ function scoringSnap(m, kind) {
 }
 
 // A quarterback who leaves the pocket at two seconds (to `dir`), tucks the
-// ball at 2.4 and runs. With `slideAt` he slides that many yards past the
-// line; without, he runs until he is tackled. `frame` draws each tick.
-function runWithIt(m, state, dir, slideAt, frame) {
+// ball at 2.4 (or `tuck`) and runs. With `slideAt` he slides that many yards
+// past the line; without, he runs until he is tackled. `frame` draws each tick.
+function runWithIt(m, state, dir, slideAt, frame, tuck = 2.4) {
   let out = false;
   let ran = false;
   for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
     if (!out && state.t >= 2.0) out = m.engine.command(state, { type: "escape", dir });
-    if (out && !ran && state.t >= 2.4) ran = m.engine.command(state, { type: "run" });
+    if (out && !ran && state.t >= tuck) ran = m.engine.command(state, { type: "run" });
     if (slideAt !== null && state.qb.y > state.los + slideAt) m.engine.command(state, { type: "slide" });
     m.engine.step(state);
     if (state.phase !== "dead") frame({ state, snap: false });
@@ -2620,14 +2655,17 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * sx + (p[1] - a[1]) * sy) / Math.max(1e-9, sx * sx + sy * sy)));
     return Math.hypot(p[0] - a[0] - sx * t, p[1] - a[1] - sy * t);
   };
-  for (let n = 0; n < 24; n++) {
+  const from = 0;
+  for (let n = from; n < from + 24; n++) {
     const [concept, coverage] = plays[n % plays.length];
     // (Every third run ends in a slide, four yards past the line.)
     const slideAt = n % 3 === 2 ? 4 : null;
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + n, los: 35, formation: "gunTrips", concept, kill: "stick", coverage, auto: false, scramble: true });
     // The quarterback and whoever else goes down, each tick after the whistle.
     const shots = [];
+    const met = {};
     const { frame, rows, seen: its } = watchFromHisEyes(m, tools, state, true, (list, ctx, captured) => {
+      noteHit(state, met);
       if (ctx.deadFor === undefined) return;
       const q = list.find((it) => it.p === state.qb);
       const J = q.J;
@@ -2645,12 +2683,14 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
     });
     frame({ state, snap: true });
     m.engine.command(state, { type: "snap" });
-    runWithIt(m, state, n % 2 ? 1 : -1, slideAt, frame);
+    // (Tucked once he is clear of the pocket.)
+    runWithIt(m, state, n % 2 ? 1 : -1, slideAt, frame, 2.8);
     const r = state.result;
     if (r.kind !== "scramble" || r.oob || r.td) continue;
     const qb = state.qb;
-    const speed = Math.hypot(qb.vx, qb.vy);
-    const way = [qb.vx / speed, qb.vy / speed];
+    const ran = atHit(met, qb);
+    const speed = Math.hypot(ran.vx, ran.vy);
+    const way = [ran.vx / speed, ran.vy / speed];
     // The simulation names no carrier for him: he is the man with the ball
     // all the same, and he goes down, in the flat look too.
     assert.ok(!state.carrier, "the simulation names him the carrier now: downedWith can say so");
@@ -2668,22 +2708,25 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
       assert.deepEqual([...fallers], [qb.id]);
       assert.equal(plan, null);
     }
-    // From a third of a second before the whistle to five and a half
-    // seconds after it, when the man who got him is up and everyone has
+    // From a third of a second before the hit to five and a half seconds
+    // after the whistle, when the man who got him is up and everyone has
     // walked off round him.
-    rows.splice(0, Math.max(0, rows.length - 20));
+    const lead = Math.min(rows.length, 20 + struggleTicks(state));
+    rows.splice(0, rows.length - lead);
     for (let i = 0; i <= 330; i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
     seen.moved += its.moved;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       seen.ticks++;
-      assert.ok(!row.inside, `run ${n}, tick ${i - 20} from the whistle: the lens is ${row.inside && row.inside.gap.toFixed(2)} yd from the middle of ${row.inside && row.inside.id}'s ${row.inside && row.inside.name}`);
+      assert.ok(!row.inside, `run ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside && row.inside.gap.toFixed(2)} yd from the middle of ${row.inside && row.inside.id}'s ${row.inside && row.inside.name}`);
       // His eyes never jump: over what the simulation moved him, they go no
-      // faster than he was running, or than a man going down.
-      if (i > 0) {
+      // faster than he was running, or than a man going down, from a third
+      // of a second before the whistle. (At contact the simulation itself
+      // can turn his velocity round in one step.)
+      if (i > 0 && i > lead - 20) {
         const step = dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]);
         seen.step = Math.max(seen.step, step);
-        assert.ok(step < Math.max(0.11, speed / 60 + 0.02), `run ${n}, tick ${i - 20} from the whistle: his eyes go ${step.toFixed(2)} yd in a tick (he was running ${speed.toFixed(1)} yd/s)`);
+        assert.ok(step < Math.max(0.11, speed / 60 + 0.02), `run ${n}, tick ${i - lead} from the whistle: his eyes go ${step.toFixed(2)} yd in a tick (he was running ${speed.toFixed(1)} yd/s)`);
       }
     }
     // He is on the ground inside a second, and there he stays until the
@@ -3743,9 +3786,18 @@ test("the player the camera is in gets up once he is alone: slowly, his head lev
   const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
   // Sacks (he holds the ball until they get him), a run that ends in a
   // tackle and one that ends in a slide.
-  const cases = [];
-  for (let n = 0; n < 8; n++) cases.push({ n, formation: n % 2 ? "gunTrey" : "gunTrips", concept: ["stick", "verts", "flood", "smash"][n % 4], coverage: ["cover1", "cover3", "cover3", "cover1"][n % 4], run: false });
-  cases.push({ n: 2, formation: "gunTrips", concept: "verts", coverage: "cover2", run: true, slideAt: null }, { n: 2, formation: "gunTrips", concept: "stick", coverage: "cover1", run: true, slideAt: 4 });
+  const cases = [
+    { n: 0, formation: "gunTrips", concept: "stick", coverage: "cover1", run: false },
+    { n: 1, formation: "gunTrey", concept: "verts", coverage: "cover3", run: false },
+    { n: 2, formation: "gunTrips", concept: "flood", coverage: "cover3", run: false },
+    { n: 3, formation: "gunTrey", concept: "smash", coverage: "cover1", run: false },
+    { n: 4, formation: "gunTrips", concept: "stick", coverage: "cover1", run: false },
+    { n: 5, formation: "gunTrey", concept: "verts", coverage: "cover3", run: false },
+    { n: 6, formation: "gunTrips", concept: "flood", coverage: "cover3", run: false },
+    { n: 7, formation: "gunTrey", concept: "smash", coverage: "cover1", run: false },
+    { n: 2, formation: "gunTrips", concept: "verts", coverage: "cover2", run: true, slideAt: null },
+    { n: 2, formation: "gunTrips", concept: "stick", coverage: "cover1", run: true, slideAt: 4 },
+  ];
   for (const c of cases) {
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + c.n, los: 35, formation: c.formation, concept: c.concept, kill: "stick", coverage: c.coverage, auto: !c.run, scramble: c.run });
     // First person's view after the whistle, as its view.js has it (at
@@ -3791,7 +3843,7 @@ test("the player the camera is in gets up once he is alone: slowly, his head lev
     });
     frame({ state, snap: true });
     m.engine.command(state, { type: "snap" });
-    if (c.run) runWithIt(m, state, c.n % 2 ? 1 : -1, c.slideAt, frame);
+    if (c.run) runWithIt(m, state, c.n % 2 ? 1 : -1, c.slideAt, frame, 2.8);
     for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
       m.engine.step(state);
       if (state.phase !== "dead") frame({ state, snap: false });
@@ -6098,12 +6150,12 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
   const cases = [
     ["gunTrips", "stick", "cover3", 6],
     ["gunDoubles", "mesh", "cover0", 19],
-    ["gunEmpty", "stick", "cover0", 23],
     ["gunTrips", "stick", "cover1", 1],
     ["gunTrips", "verts", "cover3", 2],
-    ["gunTrey", "flood", "cover3", 3],
-    ["gunTrips", "smash", "cover1", 4],
-    ["gunTrips", "spacing", "cover2", 5],
+    ["gunDoubles", "mesh", "cover0", 1],
+    ["gunTrips", "verts", "cover3", 1],
+    ["gunTrey", "flood", "cover3", 1],
+    ["gunTrips", "smash", "cover1", 1],
   ];
 
   // Side/broadcast view (EYES=0) and helmet view (EYES=1) on the same sacks.
@@ -6121,6 +6173,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
       const apart = createApart();
       let now = 0;
       const snaps = [];
+      const met = {};
       const tick = (ctx) => {
         const dt = 1 / 60;
         const loose = state.phase === "dead";
@@ -6139,6 +6192,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
       m.engine.command(state, { type: "snap" });
       for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
         m.engine.step(state);
+        noteHit(state, met);
         if (state.phase !== "dead") snaps.push(tick({ state, snap: false }));
       }
       const r = state.result;
@@ -6176,7 +6230,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
           const rChest = 0.15 * (q0.build.d * q0.J.k + d0.build.d * d0.J.k);
           const p0Dist = Math.hypot(q0.J.pelvis[0] - d0.J.pelvis[0], q0.J.pelvis[1] - d0.J.pelvis[1]);
           const c0Dist = Math.hypot(q0.J.chest[0] - d0.J.chest[0], q0.J.chest[1] - d0.J.chest[1], q0.J.chest[2] - d0.J.chest[2]);
-          const sk0 = state.byId[r.by];
+          const sk0 = atHit(met, state.byId[r.by]);
           const sdv = Math.hypot(sk0.vx || 0, sk0.vy || 0);
           const ux = sdv > 0.5 ? sk0.vx / sdv : wx;
           const uy = sdv > 0.5 ? sk0.vy / sdv : wy;
@@ -6411,7 +6465,7 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
   const { createMotion, createAfter, createApart, whoFalls, tacklePlan, tackleEase } = m.motion;
   const { createCaptured } = m.captured;
 
-  const runTackle = ({ seed, formation, concept, coverage, throwAt, readIdx, targetId }) => {
+  const runTackle = ({ seed, formation, concept, coverage, throwAt, readIdx, targetId, over }) => {
     const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
     m.engine.command(state, { type: "snap" });
     const motion = createMotion();
@@ -6441,6 +6495,19 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
         if (state.result && state.result.kind === "sack") return null;
         deadAt = now;
         fallers = whoFalls(state);
+        // A tackler starts ahead of his man along the way they fall only
+        // when the two overlap at the whistle, both going the same way, as
+        // on a tackle made at the catch. A struggle eases them apart, so
+        // the pinned cases stage that: the tackler a quarter yard from his
+        // man, `over` radians off the line they fall along.
+        const T = state.tackle;
+        if (over !== undefined && T && fallers.has(T.carrier) && fallers.has(T.by)) {
+          const c = state.byId[T.carrier], d = state.byId[T.by];
+          const way = Math.atan2(d.y - c.y, d.x - c.x), wx = Math.cos(way), wy = Math.sin(way);
+          d.x = c.x + Math.cos(way + over) * 0.27;
+          d.y = c.y + Math.sin(way + over) * 0.27;
+          T.hit = { cvx: wx * 4.5, cvy: wy * 4.5, dvx: wx * 3.5, dvy: wy * 3.5, facing: way };
+        }
         plan = tacklePlan(state, fallers);
         if (!plan) return null;
       }
@@ -6501,9 +6568,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s27 mesh t=1.5", seed: 27, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 1.5, targetId: "o_Z" },
-    { label: "s27 mesh t=2.1", seed: 27, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 2.1, targetId: "o_Z" },
-    { label: "s60 mesh t=2.2", seed: 60, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 2.2, targetId: "o_Z" },
+    { label: "s3 flood t=1.8", seed: 3, formation: "aceTwins", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { label: "s5 curlFlat t=1.8", seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
+    { label: "s6 mesh t=1.8", seed: 6, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 0, over: 0.4 },
+    { label: "s1 curlFlat t=1.8", seed: 1, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
+    { label: "s1 flood t=1.8", seed: 1, formation: "aceTwins", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
   ];
 
   let tackles = 0;
@@ -6557,10 +6627,10 @@ test("pre-overlapped sacks settle from frame one so upright trunks and helmets n
 
   const cases = [
     ["s1-will-blitz", 1, "gunTrips", "stick", "cover0"],
-    ["s12-ldt-ovlp", 12, "gunTrips", "stick", "cover3"],
     ["s5-ldt-ovlp", 5, "gunTrips", "stick", "cover3"],
     ["s1-ldt-front", 1, "gunTrips", "stick", "cover3"],
-    ["s1-paCross", 1, "gunTrips", "paCrossers", "cover3"],
+    ["s15-will", 15, "gunTrips", "stick", "cover0"],
+    ["s8-le", 8, "gunEmpty", "stick", "cover0"],
   ];
 
   for (const scale of [1, 1.14]) {
@@ -6651,12 +6721,12 @@ test("fallBack trims its standing preamble so the QB's eyes drop from the whistl
   const cases = [
     ["s6-rdt", 6, "gunTrips", "stick", "cover3"],
     ["s1-will", 1, "gunTrips", "stick", "cover0"],
-    ["s19-ss", 19, "gunDoubles", "mesh", "cover0"],
-    ["s12-ldt", 12, "gunTrips", "stick", "cover3"],
     ["s16-re", 16, "gunTrips", "stick", "cover3"],
-    ["s1-paC", 1, "gunTrips", "paCrossers", "cover3"],
     ["s2-dt", 2, "gunTrips", "stick", "cover3"],
     ["s3-dt", 3, "gunTrips", "stick", "cover3"],
+    ["s1-ss", 1, "gunDoubles", "mesh", "cover0"],
+    ["s1-mike", 1, "gunEmpty", "stick", "cover0"],
+    ["s1-rdt", 1, "gunTrips", "stick", "cover1"],
   ];
 
   // Same level helmet-camera vertical projection as qb/dev/eye.js (fov 62°, pitch -0.06 rad).
