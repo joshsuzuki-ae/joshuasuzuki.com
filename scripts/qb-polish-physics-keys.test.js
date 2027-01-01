@@ -14,7 +14,7 @@ import { roomAt, reactOf } from "../qb/js/sim/ball-read.js";
 import { liveCost, finalCost, createLiveClock } from "../qb/fp/js/scoreboard/clock.js";
 import { WINDUP } from "../qb/js/sim/play-clock.js";
 import { RUSHED, leadJudged, leadTrace, traceLead, leadOf } from "../qb/js/sim/key-lead.js";
-import { LEAD, LADDER, beatVerdict, keepsWorth, windowStart, readWorth } from "../qb/js/sim/read-ladder.js";
+import { LEAD, LADDER, BEAT_SHARE, beatVerdict, verdictOf, keepsWorth, windowStart, readWorth } from "../qb/js/sim/read-ladder.js";
 import { KEY_CLOCK, windupOf, downAt, beatenPress, contactYards, atContact, thrownWhistle } from "../qb/js/sim/key-clock.js";
 
 const setupOf = (more = {}) => ({ seed: 500, knobs: KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 2, togo: 8, formation: "gunTrips", concept: "stick", kill: "stick", coverage: "cover3", auto: true, motion: null, noPickOnRightRead: true, ...more });
@@ -308,4 +308,19 @@ test("a rushed press in the lead is a shade early: worth 0, and the no-pick rule
   // An earlier beat the key studied speaks for the lead.
   const other = { t: rd.idealT - 0.8, value: 1, int: 0, comp: 1 };
   assert.equal(beatVerdict(s, { ...rd, other }, pressed, 0.7).verdict, "anticipation");
+});
+
+test("a later moment is judged on BEAT_SHARE, apart from how close other reads must come", () => {
+  const s0 = freshSnap(setup);
+  const s = play(setup, { id: s0.reads[0].id, t: s0.beats[1] });
+  const an = keyAt(s, s.throwInfo.commandT - s.knobs.rhythmWidth - 0.15);
+  const rd = Object.assign(an.reads[0], { air: (LADDER.deep + LADDER.veryDeep) / 2 });
+  s.analysis = an;
+  rd.later = { t: rd.idealT + 0.45, value: BEAT_SHARE + 0.01, int: 0, comp: 0.625 };
+  assert.equal(verdictOf(s, an, rd, s.throwInfo.commandT).verdict, "late");
+  assert.equal(gradeSnap(s).play, 1);
+  rd.later.value = BEAT_SHARE - 0.01;
+  const g = gradeSnap(s);
+  assert.deepEqual([g.checks.verdict, g.play], ["lateGone", -0.5], g.why);
+  assert.equal(keepsWorth(s, an, rd, s.throwInfo.commandT), false);
 });

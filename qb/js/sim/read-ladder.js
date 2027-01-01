@@ -73,7 +73,7 @@ export function readWorth(state, rd) {
 //                     worth for LATE, then late (throwGrade). The later
 //                     moment, when it is sound, changes nothing here
 // `timing` is the plain word for it (on, early, late). `need` is the value a
-// beat has to reach to be sound: SOUND_SHARE of the answer's.
+// beat has to reach to be sound: BEAT_SHARE of the answer's.
 export const LEAD = 0.4;
 export const ANTICIPATION = 0.12;
 export function beatVerdict(state, rd, t, need, gone = null) {
@@ -95,12 +95,17 @@ export function beatVerdict(state, rd, t, need, gone = null) {
   return { verdict: "early", timing: "early" };
 }
 
-// A read's other beat is sound when a throw there is worth SOUND_SHARE of the
-// answer's value and is picked under SOUND_INT: the cutoffs any other read is
-// held to (oracle.js grades). (SOUND_SHARE leaves a clear Daily key about
-// 0.3 sound reads beside its answer.) Unsound, it is -0.5, and a danger play when
-// the key's throws there are picked DANGER_INT or more.
+// Another read is sound when it is worth SOUND_SHARE of the answer's value
+// and is picked under SOUND_INT (oracle.js grades). SOUND_SHARE is fitted to
+// leave a clear Daily key about 0.3 sound reads beside its answer.
 export const SOUND_SHARE = 0.74;
+// A read's other beat, or its later moment, is sound when a throw there is
+// worth BEAT_SHARE of the answer's value and is picked under SOUND_INT. It
+// has a share of its own: how much of a throw the defense takes back in a
+// hitch doesn't move with how close the other reads come. Unsound, it is
+// -0.5, and a danger play when the key's throws there are picked DANGER_INT
+// or more.
+export const BEAT_SHARE = 0.62;
 export const SOUND_INT = 0.3;
 // The trap: a read that looks open and is picked this often.
 export const TRAP_INT = 0.4;
@@ -192,7 +197,7 @@ export function keyView(state, an) {
 // beat must reach to be sound (a share of the lead answer's value) and the
 // later moment that counts for him (an answer's on its own worth).
 export function verdictOf(state, an, rd, t, view = keyView(state, an)) {
-  return beatVerdict(state, rd, t, SOUND_SHARE * view.lead.value, laterMoment(state, rd, view.isAnswer(rd) ? rd : view.lead, view));
+  return beatVerdict(state, rd, t, BEAT_SHARE * view.lead.value, laterMoment(state, rd, view.isAnswer(rd) ? rd : view.lead, view));
 }
 // The same for a throw to read `rd` of the key `an`, pressed at `t` (seconds
 // from the snap): the test the grade and the no-pick rule share.

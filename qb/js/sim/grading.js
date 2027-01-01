@@ -6,7 +6,7 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -1070,7 +1070,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   // was before anything the key studied, what the key knows at a beat it
   // found unsound, the step, then the read's worth.
   const credited = tag === "B" || tag === "A";
-  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
+  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, BEAT_SHARE * answer.value, isAnswer);
   let g;
   let why;
   if (credited && (v === "earlyBeat" || v === "lateBeat" || v === "lateGone")) {
@@ -1104,7 +1104,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // Once late the grade only falls: past a later beat the key found
     // unsound, never better than that beat's minus.
     const gone = credited && checks.verdict === "late" && !checks.keeps ? laterBeat(rd) : null;
-    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, SOUND_SHARE * answer.value) && beatMinus(gone) < v) {
+    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, BEAT_SHARE * answer.value) && beatMinus(gone) < v) {
       const [floor, said] = unsoundBeat(state, rd, "late", isAnswer);
       return out(floor, said);
     }

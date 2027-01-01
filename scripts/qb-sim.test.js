@@ -3770,8 +3770,9 @@ function pressRead(m, game, sc, analysis, id, t) {
 // the rung they mean wherever the rungs are fitted.
 let LADDER = null;
 let SOUND_CUT = null;
+let BEAT_CUT = null;
 async function rungs() {
-  ({ LADDER, SOUND_SHARE: SOUND_CUT } = await sim("read-ladder.js"));
+  ({ LADDER, SOUND_SHARE: SOUND_CUT, BEAT_SHARE: BEAT_CUT } = await sim("read-ladder.js"));
   return LADDER;
 }
 const dimeAir = () => (LADDER.deep + LADDER.veryDeep) / 2;
@@ -3972,7 +3973,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] >= ladder[i - 1], `${where}: up to its moment the grade never falls: ${ladder.join(", ")}`);
 
     // A beat that was nearly sound: the step is narrow, but it is there.
-    const nearly = keyWith(an, -0.42, SOUND_CUT - 0.02);
+    const nearly = keyWith(an, -0.42, BEAT_CUT - 0.02);
     assert.equal(grade(nearly, a.idealT - 0.39).checks.verdict, "step");
     assert.equal(grade(nearly, a.idealT - 0.3).play, worth, "sound again within a tenth of a second");
 
@@ -4380,7 +4381,7 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
-  assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  assert.ok(post.later.value < BEAT_CUT * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
   // knobs.laterStudy "none": nothing later is studied.
   const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
