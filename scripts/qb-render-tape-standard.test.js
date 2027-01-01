@@ -22,6 +22,7 @@ test.before(async () => {
     three: "js/gameday/vendor/three.module.min.js", I: "gfx/anim/intent.js",
     S: "js/gameday/scene.js", Ov: "js/gameday/overlay.js", P: "gfx/overlay/plan.js",
     L: "js/gameday/laid-lane.js", G: "js/gameday/get-off.js", Lens: "js/gameday/lens-ease.js",
+    Turn: "fp/js/camera/head-turn.js", Lanes: "gfx/anim/lanes.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const b = fs.readFileSync(path.join(qb, "js/gameday/assets/mocap.bin"));
@@ -242,19 +243,40 @@ test("the reading aids go once a sack makes contact, live and on the tape", () =
 });
 
 test("a spare back in a shaped pocket is given the side he sets off to", () => {
-  let n = 0;
+  // The side the head turn, the lanes and the way round him each give.
+  const sides = (s, p) => {
+    const it = { p, x: s.qb.x, y: s.qb.y };
+    M.Mo.createRoundQb().update([it], s, { scale: 1.14, dt: 0, cut: true });
+    return [M.Turn.passSide(s, p), M.Lanes.sideFor(s, p, s.defense.map((d) => ({ p: d }))), Math.sign(it.x - s.qb.x)];
+  };
+  const check = (s, p, name) => {
+    const side = M.L.spareSide(s, p);
+    assert.ok(side === 1 || side === -1, name);
+    assert.equal(M.L.spareSide(onTape(s, 0.5, "live"), p), side, `${name}: the same on the tape`);
+    assert.equal(M.L.spareSide(Object.assign(Object.create(s), { physics: 1 }), p), 0);
+    until(s, (s) => s.t >= 0.3, "under way");
+    assert.deepEqual(sides(s, p), [side, side, side], `${name}: every lane takes it`);
+    assert.deepEqual(sides(onTape(s, s.t, "live"), p), [side, side, side], `${name}: every lane on the tape`);
+    until(s, (s) => s.t >= s.drop.fake, "the fake");
+    assert.equal(Math.sign(p.x - s.qb.x), side, name);
+  };
+  const spare = (p) => !!p.block && !p.block.rusherId;
   for (const concept of ["paShot", "yankee", "longDig", "paBoot"]) for (const dir of [1, -1]) {
     const s = snapped({ formation: "aceTwins", concept, dir }), rb = s.byRole.rb;
-    if (s.playAction || !rb.block || rb.block.rusherId) continue;
-    const side = M.L.spareSide(s, rb);
-    assert.ok(side === 1 || side === -1);
-    assert.equal(M.L.spareSide(onTape(s, 0.5, "live"), rb), side, "the same on the tape");
-    assert.equal(M.L.spareSide(Object.assign(Object.create(s), { physics: 1 }), rb), 0);
-    until(s, (s) => s.t >= s.drop.fake, "the fake");
-    assert.equal(Math.sign(rb.x - s.qb.x), side, `${concept} ${dir}`);
-    n++;
+    // (A fake the simulation lays out names his side itself.)
+    if (!s.playAction && spare(rb)) check(s, rb, `${concept} ${dir}`);
   }
-  assert.ok(n > 0 || snapped({ formation: "aceTwins", concept: "paShot" }).playAction);
+  // The fullback in the I is spare beside a laid-out fake as well.
+  for (const concept of ["drift", "yankee"]) for (const dir of [1, -1]) {
+    const s = snapped({ formation: "iPro", concept, dir }), fb = s.byId.o_F, rb = s.byRole.rb, name = `fullback ${concept} ${dir}`;
+    assert.ok(spare(fb) && !M.L.fakeLaneOn(s, fb), `${name}: spare`);
+    check(s, fb, name);
+    // Whichever way the other back's fake is laid out.
+    const side = M.L.spareSide(s, fb);
+    const laid = Object.assign(Object.create(s), { playAction: { kind: "drop", side: -side, rb: rb.id, t: 1, go: 0.2, out: 1.1, off: null, cross: false } });
+    assert.deepEqual(sides(laid, fb), [side, side, side], `${name}: beside a laid fake`);
+    assert.deepEqual(sides(laid, rb), [-side, -side, -side], `${name}: the laid side comes first`);
+  }
 });
 
 test("a rusher off the ball brakes his turn early until his first block, live and on the tape", () => {
