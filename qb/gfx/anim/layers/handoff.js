@@ -258,6 +258,7 @@ export default function create() {
 
   function backIntent(m, F, dt, first) {
     const I = m.intent, s = F.play, give = K.out === "give";
+    H.stood = m.layer === "stance";
     const hit = I.down || I.rising > 0 || I.eyes || (give && !!tackleAt(s, t));
     const busy = BUSY.has(I.why) || (!first && held(m) > 0.3 && !setting(m));
     soft = K.known ? smooth(K.c1 - 0.05, K.c1 + 0.2, t) : 0;

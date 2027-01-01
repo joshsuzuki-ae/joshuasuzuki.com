@@ -16,7 +16,7 @@ export function gapOf(X) {
   return Math.abs(X.mx * -ry + X.my * rx);
 }
 // How far apart the two are wanted on a laid path, in body yards.
-const wantGap = (X) => (X.style === "open" ? (X.kind === "fake" ? (X.boot ? 1.2 : 1.16) : X.one ? 1.08 : 0.98) : X.kind === "fake" ? 0.88 : X.kind === "run" ? 0.96 : 0.96);
+const wantGap = (X) => (X.style === "open" ? (X.kind === "fake" ? (X.boot ? 1.2 : 1.16) : X.one ? 1.08 : 0.98) : X.kind === "fake" ? 0.88 : 0.96);
 
 // Where the back is wanted from the quarterback at the exchange, in body yards.
 export function meetOf(X, o) {

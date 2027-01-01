@@ -123,7 +123,7 @@ export function planFor(s, F) {
     top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
     // The back's heading and speed through it, the quarterback's speed,
     // the back's arm nearer him, one hand or two, and the window.
-    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, rel: 5, kept: -2, fore: null, way2: null };
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, kept: -2, fore: null, way2: null };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
@@ -154,6 +154,7 @@ export function planFor(s, F) {
       X.mid = meetShift(X);
       X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
       X.off = L.out;
+      X.roll = rollOf(s, X);
       return X;
     }
     X.from = X.side;
@@ -166,6 +167,7 @@ export function planFor(s, F) {
     } else if (X.style === "open") X.rel = 7;
     X.mx = X.side * 0.85; X.my = X.style === "open" ? -0.3 : 0.25;
     X.way = -X.side; X.near = X.side; X.one = X.style === "open";
+    X.roll = rollOf(s, X);
     return X;
   }
 
@@ -272,6 +274,19 @@ export function planFor(s, F) {
   }
   if (M && (X.laid || X.fore)) MADE.set(M, X);
   return X;
+}
+
+// On a boot that opened toward the fake, when his path bends out toward
+// the boot side. He spins on through until then. NaN on any other.
+function rollOf(s, X) {
+  const L = s.dropPath;
+  if (!X.boot || X.style !== "open" || X.way !== X.boot || !Array.isArray(L) || L.length < 3 || !num(L[1].t)) return NaN;
+  const end = L[L.length - 1].t;
+  for (let t = X.T + 0.2; t < Math.min(end, X.T + 1.6); t += 0.05) {
+    const a = dropAt(s, X, t - 0.1), ax = a.x, ay = a.y, b = dropAt(s, X, t + 0.1), dx = b.x - ax, dy = b.y - ay;
+    if (Math.hypot(dx, dy) > 0.3 && dx * X.boot > 0 && Math.abs(bearing(dx, dy)) < 2.4) return t;
+  }
+  return NaN;
 }
 
 // Which of the back's arms is nearer the quarterback: +1 left, -1 right.
@@ -436,6 +451,11 @@ export function timeIt(X, s, F, m, mem, K) {
       const spin = X.boot ? clamp(X.top - K.c1 - 0.3, 0.8, 1.1) : open ? 0.45 : 0.35;
       K.b0 = K.c1 + (X.boot ? 0.02 : 0.05); K.b1 = K.b0 + spin;
       K.e0 = X.boot ? K.b1 - 0.2 : K.c1 + 0.32; K.e1 = K.e0 + 0.35;
+      if (num(X.roll)) {
+        // Spins through and keeps him until the legs beneath roll out too.
+        K.e0 = clamp(X.roll + 0.3, K.c1 + 0.6, K.c1 + 1.3); K.e1 = K.e0 + 0.4;
+        K.b1 = Math.max(K.b0 + 0.7, K.e0 + 0.1);
+      }
     } else if (X.kind === "read") { K.b0 = K.c1; K.b1 = K.c1 + 0.3; K.e0 = K.c1 + 0.14; K.e1 = K.e0 + 0.28; }
     else if (X.kind === "shovel" && (K.flip || K.rel === Infinity)) {
       const end = K.flip && K.rel < Infinity ? K.rel + 0.45 : Math.max(K.p1 + 0.3, (s.drop.shovel || K.D) + 0.5);

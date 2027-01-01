@@ -20,7 +20,7 @@ function keepMem(M, f, dt) {
   M.face = f.face; M.dt = dt;
 }
 const W = { x: 0, y: 0 };
-export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, spot: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, spare: null });
+export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, spot: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, free: 1, stood: false, spare: null });
 export function resetHands(H) { H.q = mem(); H.b = mem(); H.on = H.bon = false; H.rel = null; H.spot = null; H.gone = null; H.aim = null; H.ready = 0; H.ron = false; }
 
 // Keeps a ball at `c` (from between the shoulders, in the chest's frame)
@@ -138,7 +138,10 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
     const bfk = b.fk;
     bsize = b.size / b.frame.k;
     // Waiting to go, or just going, he sits in his stance.
-    const rs = readyShare(X, K, t) * wb;
+    // A get-off that still has him keeps its own crouch and arms.
+    const own0 = H.stood ? 0 : 1, rs0 = readyShare(X, K, t) * wb;
+    H.free = cut || rs0 <= 1e-3 ? own0 : H.free + clamp(own0 - H.free, -dt / 0.15, dt / 0.2);
+    const rs = rs0 * smooth(0, 1, H.free);
     if (rs > 1e-3) {
       const v = Math.hypot(b.intent.vx, b.intent.vy) / b.frame.k, still = 1 - smooth(1.2, 3.2, v);
       H.ready = cut || !H.ron ? still : H.ready + (still - H.ready) * damp(0.08, dt);
@@ -419,10 +422,10 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       spot = add(bmid, BV(H.spot));
     }
     bc = mix(far, bc, come2);
-    const top = sg > 0 ? 0 : 1, low = 1 - top, gap = (1 - shut) * (1 - 0.6 * on);
+    const top = sg > 0 ? 0 : 1, low = 1 - top, gap = (1 - shut) * (1 - 0.45 * on), high = give ? smooth(K.c0 + 0.1, K.c1 + 0.12, t) : shut;
     // Near arm on top: elbow high, forearm across the chest.
     const tc = add(spot, BV([-sg * 0.12 * L * gap, 0.4 * L * gap, 0.1 * L * gap]));
-    let th = onBall(bsk, top, tc, BV([sg * 0.15, 1, 0.35]), BV([-sg, -0.15, 0.3]), bsize, BV([sg * 1.3, lerp(0.75, -0.3, shut), lerp(0.05, 0.15, shut)]));
+    let th = onBall(bsk, top, tc, BV([sg * 0.15, 1, 0.35]), BV([-sg, -0.15, 0.3]), bsize, BV([sg * 1.3, lerp(1, -0.3, high), lerp(0.05, 0.15, high)]));
     // Far arm beneath.
     const lc = add(spot, BV([sg * 0.08 * L * gap, -0.34 * L * gap, 0.02 * L]));
     let lh = onBall(bsk, low, lc, BV([-sg * 0.2, -0.9, 0.45]), BV([sg, 0.1, 0.2]), bsize, BV([-sg * 0.5, -0.85, -0.2]));
@@ -436,7 +439,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       else { lh = between2(lh, T.hand, away, H.b, "t"); rw = free; }
     }
     const via = (i) => add(P(bfk, bsk.sides[i].arm.a), BV([bsk.sides[i].sg * 0.15 * L, -0.5 * L, 0.6 * L]));
-    layClav(bsk, b.pose, bfk, top, 0.08 * bw * (1 - shut), 0.2 * bw * (1 - shut));
+    layClav(bsk, b.pose, bfk, top, 0.08 * bw * (1 - high), 0.2 * bw * (1 - high));
     layArm(bsk, b.pose, bfk, top, th.wrist, th.q, th.pole, -0.05 + 0.3 * shut * (1 - away), bw * rw, via(top), H.b);
     layArm(bsk, b.pose, bfk, low, lh.wrist, lh.q, lh.pole, -0.05 + 0.3 * shut * (1 - away), bw * lw, via(low), H.b);
     if (had) setSocket(bsk, b.pose, bfk, mix(had.c, bc, bw), qs(had.q, r, bw), 1);
