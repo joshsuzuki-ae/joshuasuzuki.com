@@ -34,9 +34,9 @@ const TIMED = {
   shovel: { setDepth: 5.4, setTime: 0.75, mesh: 1.1, shovel: 1.25, steps: 1 },
   screenDrift: { setDepth: 8.5, setTime: 1.8, steps: 3 },
   paBoot: { setDepth: 9.5, setTime: 2.6, fake: 1.2, hitches: 1, beat: 0.55, steps: 7, gun: { setDepth: 7.5, setTime: 2.5, fake: 1.1, steps: 5 } },
-  paShot: { setDepth: 8.8, setTime: 2.45, fake: 1.2, steps: 7, gun: { setDepth: 7.3, setTime: 2.35, fake: 1.05, steps: 3 } },
+  paShot: { setDepth: 8.8, setTime: 2.45, fake: 1.3, steps: 7, gun: { setDepth: 7.3, setTime: 2.35, fake: 1.05, steps: 3 } },
   paQuick: { setDepth: 7.7, setTime: 2.2, fake: 1.1, hitches: 1, steps: 5, gun: { setDepth: 6.7, setTime: 2.1, fake: 0.95, steps: 3 } },
-  paLong: { setDepth: 8.9, setTime: 2.6, fake: 1.25, steps: 7, gun: { setDepth: 7.6, setTime: 2.5, fake: 1.15, steps: 3 } },
+  paLong: { setDepth: 8.9, setTime: 2.6, fake: 1.3, steps: 7, gun: { setDepth: 7.6, setTime: 2.5, fake: 1.15, steps: 3 } },
   handoff: { setDepth: 4.4, setTime: 0.8, mesh: 1.1, steps: 1, center: { setDepth: 5.2, setTime: 1.15, mesh: 1.4 } },
 };
 

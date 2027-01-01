@@ -28,14 +28,14 @@ export const PA = {
   digs: { dig: true, daggerDig: true, basic: true },
   fitGun: 0.6,
   fit: {
-    paShot: { shot: { set: 0.3, hitches: 2, beat: 0.48 }, wheel: { set: 0.35, fake: -0.1, hitches: 2, beat: 0.5 } },
-    paLong: { shot: { set: 0.15, hitches: 2, beat: 0.48 }, wheel: { set: 0.2, fake: -0.1, hitches: 2, beat: 0.5 } },
+    paShot: { shot: { set: 0.3, hitches: 2, beat: 0.48 }, wheel: { set: 0.35, fake: -0.2, hitches: 2, beat: 0.5 } },
+    paLong: { shot: { set: 0.15, hitches: 2, beat: 0.48 }, wheel: { set: 0.2, fake: -0.15, hitches: 2, beat: 0.5 } },
     paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.3, fake: -0.05, hitches: 2, beat: 0.5 } },
   },
   // The drop.
-  peak: { center: 4.5, gun: 2.2 }, // yd/s aimed for
-  rise: 0.55, // share of the easing spent building speed
-  slack: [0.3, 0.95], // least and most share of the drop spent easing
+  peak: { center: 4.6, gun: 2.3 }, // yd/s aimed for
+  rise: 0.47, // share of the easing spent building speed
+  slack: [0.3, 1], // least and most share of the drop spent easing
   lean: 0.45, // yards under center he opens toward the fake
   creep: 0.35, // yards from the gun he gives before the fake
   creepV: 1.0, // and his speed through it
@@ -65,7 +65,7 @@ export const PA = {
   // toward the fake, seconds he carries on, share of his braking, and the
   // degrees he pulls up on.
   back: {
-    center: { v: 3.9, deg: 36, carry: 0.05, stop: 1, bend: 25 },
+    center: { v: 3.8, deg: 36, carry: 0.05, stop: 1, bend: 25 },
     centerBoot: { v: 4.7, deg: 55, carry: 0.1, stop: 0.9, bend: 60 },
     cross: { v: 3.5, deg: 68, carry: 0.1, stop: 1, bend: 35 },
     same: { v: 2.8, deg: -15, carry: 0.2, stop: 1, bend: 10 },
@@ -90,29 +90,31 @@ export const PA = {
   containWide: 8, // yards out the boot side a contain end works to
   containShort: 4.5, // yards short of the roll's depth he gets to
   containGo: 0.35, // seconds before the set point he comes
+  containGun: 0.15, // and from the gun
+  containVary: 0.1, // seconds either way
   containNear: 3.5,
   containLead: 0.6, // seconds of the roll he leads
   containV: 0.92,
-  // Linebackers.
+  // Linebackers: the chance one bites, yards forward and sideways, and
+  // seconds after the fake he is deepest (`readFor` as below).
   bite: {
-    center: { p: 0.55, depth: 2.5, flow: 2.0 },
-    gun: { p: 0.46, depth: 2.25, flow: 1.7 },
-    centerBoot: { p: 0.72, depth: 2.1, flow: 3.2 },
-    gunBoot: { p: 0.5, depth: 2.2, flow: 2.4 },
+    center: { p: 0.52, depth: 2.3, flow: 1.9, peak: 0.78 },
+    gun: { p: 0.51, depth: 2.3, flow: 2.0, peak: 1.1, readFor: 0.6 },
+    centerBoot: { p: 0.73, depth: 2.05, flow: 3.1, peak: 0.7 },
+    gunBoot: { p: 0.5, depth: 2.2, flow: 2.4, peak: 0.95, readFor: 0.4 },
     cred: 0.7, // change in the chance per unit of run credibility off 0.6
     man: 0.6, // share of the chance for a man on a releasing receiver
     manHold: 0.45, // and seconds sooner he lets go
     wide: 9, // yards off the ball past which he doesn't bite
     on: 0.35, // seconds after the snap he starts forward
-    peak: 0.85, // seconds after the fake he is deepest
-    vary: 0.4, // seconds either way
+    vary: 0.5, // seconds either way
     hold: 0.1,
     back: 0.35, // seconds he pedals out of it before coverage has him
     backV: 2.4,
     floor: 1.2, // yards past the line he never comes inside
     read: [0.1, 0.6], // yards of the read step of one who doesn't bite
     readFor: 0.1, // seconds past the fake he reads
-    spread: 1.1,
+    spread: 1.4,
     trick: 3.2, // yards on run action
     trickHold: 0.2,
     square: 0.6, // seconds after a bite his hips stay square
@@ -201,7 +203,7 @@ function stretch(n, D, v0, v1, rise, fall) {
 function easing(T, D, peak, v0 = 0) {
   const fill = D / Math.max(0.1, T) / peak;
   const slack = clamp(2 * (1 - fill), PA.slack[0], PA.slack[1]);
-  const rise = slack * (v0 > 0 ? PA.rise * 0.8 : PA.rise);
+  const rise = slack * (v0 > 0 ? PA.rise * 0.9 : PA.rise);
   return [rise, slack - rise];
 }
 
@@ -366,6 +368,7 @@ export function fakeLegs(state, legs, kind, start) {
     kind: boot ? "boot" : "drop", side, rb: rb ? rb.id : null, t: d.fake, go: null, out: null, then: null, off: null,
     cross: beside && Math.sign(rb.x - a.x) !== side, qb: { x: r3(m.x), y: r3(m.y) }, at: null,
   };
+  if (boot) state.playAction.come = r3(d.setTime - (k === "center" ? PA.containGo : PA.containGun) + rng.range(-1, 1) * PA.containVary);
   return true;
 }
 
@@ -813,7 +816,7 @@ export function bootEnd(state, r, dt) {
   if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
     const c = state.dropPlan.legs[0].curve;
-    const go = state.drop.setTime - PA.containGo;
+    const go = F.come;
     const riding = !state.scramble && !state.bootPlanted && !(state.free && state.free.broke !== null && state.free.broke !== undefined && t < state.drop.setTime);
     if (d > PA.containNear && riding && t < go) {
       // He stays outside and works up toward where the roll will be.
@@ -870,13 +873,13 @@ function planBites(state, F) {
     if (on) {
       depth = (trick ? Bt.trick : K.depth) * (0.75 + 0.4 * k) + j2 * Bt.spread;
       depth = Math.max(1.3, depth);
-      peak = F.t + Bt.peak + j4 * Bt.vary - (loose && !trick ? Bt.manHold : 0);
+      peak = F.t + K.peak + j4 * Bt.vary - (loose && !trick ? Bt.manHold : 0);
       t1 = peak + Bt.hold + (trick ? Bt.trickHold + d.ai.biteHold * 0.5 : 0);
       flow = K.flow * (0.6 + j3);
     } else {
       depth = lerp(Bt.read[0], Bt.read[1], j3);
       peak = F.t + j2 * 0.15;
-      t1 = peak + Bt.readFor * (loose ? 0 : 1);
+      t1 = peak + (K.readFor ?? Bt.readFor) * (loose ? 0 : 1);
       flow = K.flow * (0.4 + 0.5 * (j2 + 1) * 0.5);
     }
     // Those on the far side flow further.
