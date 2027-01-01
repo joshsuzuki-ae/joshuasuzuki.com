@@ -112,6 +112,7 @@ export const POCKET = {
   threatLean: 0.45, // radians toward his winning shoulder that takes him
   threatGo: 0.45, // yards the pair is carried in
   threatClear: 0.35, // yards nearer the quarterback he may come
+  crossSwing: 4.5, // rad/s an edge rusher crosses his blocker's face at
   carry: 0.45, // seconds he carries on round the hip after it
   burst: 0.8, // speed added as he leaves the block
   finish: 4.8, // yd/s a winner closes at
@@ -1313,11 +1314,12 @@ export function pairStep(state, r, b, dt) {
   ox /= ol;
   oy /= ol;
   const past = loose && (!!state.tucked || !!state.qbRunner);
-  if (loose) {
-    // A quarterback running past doesn't spin the pair round.
+  if (loose || (cross && rs.hip > 0 && !state.pocket.boot)) {
+    // A quarterback running past doesn't spin the pair round, nor does a
+    // counter across the face.
     const x0 = rs.ox;
     const y0 = rs.oy;
-    const most = (rs.hip > 0 ? POCKET.swingHip : past ? POCKET.swing : POCKET.swing * 1.4) * dt;
+    const most = (!loose ? POCKET.crossSwing : rs.hip > 0 ? POCKET.swingHip : past ? POCKET.swing : POCKET.swing * 1.4) * dt;
     if (hypot(ox - x0, oy - y0) > most) {
       swingTo(rs, A.x, A.y, most);
       ox = rs.ox;
@@ -1375,7 +1377,8 @@ export function pairStep(state, r, b, dt) {
     if (work > 0) {
       workAt(state, b, r, state.t, W0);
       workAt(state, b, r, state.t + 0.1, W1);
-      const fade = 1 - 0.8 * rs.hip;
+      // Crossing the face, the pair stays where the moves took it.
+      const fade = cross ? 1 : 1 - 0.8 * rs.hip;
       tx += W0.x * fade;
       ty += W0.y * fade;
       fvx += (W1.x - W0.x) * 10 * fade;
