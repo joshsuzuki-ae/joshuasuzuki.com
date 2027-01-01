@@ -57,8 +57,13 @@ export const RUN = {
   lead: { speed: 0.2, square: 0.3, stop: 0.45 },
   // Anticipation throws to deep in-breakers and stops: this share of the
   // ball's flight, at most `early` seconds.
-  early: 0.5,
-  earlyK: 0.5,
+  early: 0.6,
+  earlyK: 0.55,
+  // The verticals a shot play reads run harder: pace, drive, and how soon
+  // they leave. A post saves most of it for after his break.
+  shot: { pace: 0.9, stem: 0.8, drive: 1.1, start: 0.5 },
+  // A wheel is thrown once he has turned up and is this far downfield.
+  wheelUp: 6,
   space: 1.1, // yards teammates keep between them
   // After the catch, receivers nobody needs run on for this long.
   runOn: 2.2,
@@ -70,24 +75,24 @@ export const RUN = {
 // By position: drive off the line, braking at walls and windows, extra pace.
 const BODY = {
   WR: { drive: 1, brake: 1, pace: 0, grow: 1 },
-  TE: { drive: 1.15, brake: 0.95, pace: 0.01, grow: 0.5 },
-  RB: { drive: 1.1, brake: 0.9, pace: 0.05, grow: 1 },
+  TE: { drive: 1.22, brake: 0.95, pace: 0.01, grow: 0.5 },
+  RB: { drive: 1.1, brake: 0.9, pace: 0.05, grow: 1, lat: 0.85 },
   FB: { drive: 1.1, brake: 0.92, pace: 0.04, grow: 0.5 },
 };
 RUN.body = BODY;
 
 // Cruise speed as a share of top speed.
 const PACE = {
-  go: 0.755, fade: 0.755, seam: 0.755, bendSeam: 0.755, post: 0.755, corner: 0.765, deepCross: 0.76, wheel: 0.77,
+  go: 0.755, fade: 0.755, seam: 0.755, bendSeam: 0.755, post: 0.755, corner: 0.765, deepCross: 0.76, wheel: 0.8,
   outUp: 0.76, sluggo: 0.76, sail: 0.75, shallow: 0.77, meshHigh: 0.77, meshLow: 0.77,
-  dig: 0.67, daggerDig: 0.72, basic: 0.67, out: 0.68, comeback: 0.78, curl: 0.75,
+  dig: 0.67, daggerDig: 0.73, basic: 0.67, out: 0.68, comeback: 0.78, curl: 0.75,
   slant: 0.6, glance: 0.7, quickOut: 0.64, speedOut: 0.64, stickOut: 0.64, whip: 0.62,
   flat: 0.63, arrow: 0.63, swing: 0.63, angle: 0.68, checkdown: 0.6,
   hitch: 0.74, stick: 0.74, snag: 0.68,
 };
 RUN.pace = PACE;
 // Yards taken off the drawn stem of routes that broke late.
-const TRIM = { curl: -0.6, comeback: -1.5, daggerDig: -0.6, dig: 0.3, basic: 0, out: 0.5, hitch: -0.2, stick: -0.2 };
+const TRIM = { curl: -0.6, comeback: -1.5, daggerDig: -0.8, dig: 0.3, basic: 0, out: 0.5, hitch: -0.2, stick: -0.2 };
 RUN.trim = TRIM;
 
 // Routes whose drawn shape stays as it is.
@@ -99,6 +104,7 @@ const ARCS = new Set(["flat", "arrow", "swing"]);
 const DOUBLE = new Set(["outUp", "sluggo", "whip", "angle"]);
 // Thrown before the break.
 const EARLY = new Set(["dig", "daggerDig", "basic", "curl", "comeback"]);
+const SHOTS = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "outUp", "sluggo"]);
 
 // Speed kept and sideways acceleration used, by the angle of the cut.
 const CUT = [
@@ -241,6 +247,21 @@ function comeback(key, deep, g, thrown) {
   return [lerp(0.1, 0.5, u), side * lerp(0.8, 1.6, w), RUN.back * 0.95];
 }
 
+// A wheel in one sweep: out, then bending upfield with his speed.
+function sweep(route, x0, y0, los, side) {
+  const pts = route.pts;
+  if (route.key !== "wheel" || pts.length !== 4) return;
+  const back = los - y0 > 3;
+  const wide = Math.min(back ? 8 : 8.5, Math.max(0, (side > 0 ? FIELD_WIDTH - 2 - x0 : x0 - 2)));
+  const cy = Math.min(los + (back ? 1 : 4.5), top() - 3);
+  const cx = x0 + side * wide;
+  pts[0].x = lerp(x0, cx, 0.5);
+  pts[0].y = lerp(y0, cy, 0.5);
+  pts[1].x = cx;
+  pts[1].y = cy;
+  pts[2].x = pts[3].x = clampX(cx + side * 0.5, 1.5);
+}
+
 function reshape(state, r, route, g, edge, run) {
   const pts = route.pts;
   const x0 = r.x;
@@ -250,6 +271,7 @@ function reshape(state, r, route, g, edge, run) {
   const side = route.side || (x0 < (state.ballX ?? CENTER_X) ? -1 : 1);
   if (!r.jetSnap) squeeze(route, x0, los);
   unCross(route);
+  if (!r.jetSnap) sweep(route, x0, y0, los, side);
   const gs = groups(pts, x0, y0);
   const styles = pts.map(() => 0.5);
   for (const c of gs) styles[c.i0] = g.next();
@@ -447,6 +469,9 @@ function corners(route, run, x, y, from) {
       }
     }
   }
+  if (route.key === "wheel" && pts.length === 4 && cs.length > 1) {
+    for (let k = cs.length - 2; k >= 0; k--) if (cs[k].i !== 1 && cs[k].j !== 1) drop(k);
+  }
   // The angle's two bends back inside are one turn.
   if (route.key === "angle" && cs.length > 2 && cs[0].i === 0 && cs[1].i === 1) {
     const C = cs[0];
@@ -592,7 +617,8 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
       L.dec = a.decel * 0.4;
       N.drive = RUN.drive * run.body.drive * (k === 0 ? 1 : 0.9);
     }
-    lat = Math.min(a.lat * RUN.cutLat, lat * (a.lat / 7.48));
+    if (route.key === "wheel") L.vEnd = 99;
+    lat = Math.min(a.lat * RUN.cutLat, lat * (a.lat / 7.48) * (run.body.lat || 1));
     const vEst = v;
     let vc = Math.min(v, L.vEnd);
     const half = Math.abs(th) / 2;
@@ -620,7 +646,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     L.hold = vc;
     L.vEst = vEst;
     L.holdFor = (Math.abs(th) * vc) / lat;
-    if (deg < 20 || (arc && deg < 25)) L.quiet = true;
+    if (route.key !== "wheel" && (deg < 20 || (arc && deg < 25))) L.quiet = true;
   }
   // Braking limits carry back over short legs.
   for (let k = legs.length - 2; k >= 0; k--) {
@@ -760,8 +786,17 @@ function aimBack(L, N, to) {
 // His pace `d` yards into the run.
 function paceAt(run, L, d) {
   if (L.back || !run.grow) return L.v;
+  if (run.burst != null) return d < run.burst ? L.v : L.v + run.grow * clamp((d - run.burst) / 8, 0, 1);
   const u = clamp((d - RUN.growFrom) / (RUN.growTo - RUN.growFrom), 0, 1);
   return L.v + run.grow * u;
+}
+
+// Whether `r` runs one of the verticals a shot play is built on.
+function isShot(state, r) {
+  if (!SHOTS.has(r.route.key) || !state.reads) return false;
+  const play = state.playDef || {};
+  if (play.family !== "shot" && state.dropKey !== "paShot" && state.dropKey !== "paLong") return false;
+  return state.reads.some((rd) => rd.id === r.id);
 }
 
 // Plans the route `r` runs. `o`: { sits, edge, covert, pressed, clock }.
@@ -782,12 +817,27 @@ export function planRoute(state, r, o = {}) {
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
   const base = PACE[route.key] ?? (route.depth === "deep" ? 0.78 : route.depth === "mid" ? 0.74 : 0.66);
-  const share = clamp(base + body.pace + g.range(-RUN.vary, RUN.vary), 0.5, 0.95);
-  run.cruise = r.attrs.speed * share;
+  const vary = g.range(-RUN.vary, RUN.vary);
+  let share = clamp(base + body.pace + vary, 0.5, 0.95);
   const fast = base >= 0.75 && !EARLY.has(route.key);
   run.push = r.attrs.speed * (share + (fast ? 0.1 : RUN.push));
   const room = Math.max(0, RUN.grow - base) * body.grow;
   run.grow = r.attrs.speed * (fast ? room : Math.min(room, RUN.growMid * body.grow));
+  run.shot = isShot(state, r);
+  run.burst = null;
+  if (run.shot) {
+    const S = RUN.shot;
+    const most = S.pace + vary * 0.5;
+    share = Math.max(share, route.key === "post" ? S.stem + vary * 0.5 : most);
+    run.grow = r.attrs.speed * Math.max(0, most + 0.03 - share);
+    run.burst = route.key === "post" ? Math.max(0, route.pts[0].y - r.y) : 12;
+    run.push = r.attrs.speed;
+    run.body.drive = Math.max(body.drive, S.drive);
+  } else if (route.key === "wheel") {
+    run.push = r.attrs.speed;
+    run.burst = 8;
+  }
+  run.cruise = r.attrs.speed * share;
   run.legs = layout(r, route, run, r.x, r.y, 0);
   // The release: a little sideways off the line, more against press.
   const L = run.legs[0];
@@ -798,7 +848,7 @@ export function planRoute(state, r, o = {}) {
     run.rel = { off: side * (pressed ? lerp(0.6, 1.3, mag) : lerp(0, 0.6, mag)), pressed };
   }
   route.run = run;
-  const wait = g.range(RUN.start[0], RUN.start[1]);
+  const wait = g.range(RUN.start[0], RUN.start[1]) * (run.shot || route.key === "wheel" ? RUN.shot.start : 1);
   r.startAt = r.jetSnap || speedOf(r) > 1 ? 0 : r3((route.delay || 0) + (route.delay ? (route.delay < 0.5 ? 0 : wait * 0.5) : wait) + (r.releaseDelay || 0));
   r.breaks = [];
   schedule(r, 0);
@@ -1361,6 +1411,7 @@ function readyTime(r) {
   const route = r.route;
   const run = route.run;
   const live = r.breaks.filter((b) => b.off == null);
+  if (route.key === "wheel" && !run.jet) return upTime(r);
   let b = live.find((q) => Math.abs(q.turn) > 0.4) || live[0];
   // His first landmark was only a bend: he is ready as he passes it.
   if (b && b.idx > 0 && (CROSS.has(route.key) || route.vertical) && !DOUBLE.has(route.key) && route.key !== "wheel") return Infinity;
@@ -1379,6 +1430,26 @@ function readyTime(r) {
     lead = clamp(flight * RUN.earlyK, lead, Math.max(lead, RUN.early));
   }
   return r3(b.t - lead);
+}
+
+// When a wheel has turned upfield and got downfield.
+function upTime(r) {
+  const run = r.route.run;
+  const g = ghostOf(r);
+  const gr = g.route.run;
+  const h = 1 / 30;
+  const deep = Math.min(run.los + RUN.wheelUp, top() - 4);
+  let t = run.now;
+  while (t < 6) {
+    t += h;
+    const res = runStep(g, t, h);
+    g.x += g.vx * h;
+    g.y += g.vy * h;
+    if (res !== "run" && res !== "wait") break;
+    const L = gr.legs[gr.k];
+    if (g.y >= deep && L.uy > 0.9 && g.vy > 0.85 * speedOf(g)) break;
+  }
+  return r3(t);
 }
 
 // He is at the break: its record takes the time and place it was made.
