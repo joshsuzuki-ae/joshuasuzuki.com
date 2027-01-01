@@ -255,7 +255,6 @@ export function replaceSnap(game, index, snapOptions) {
 // A replacement (`avoid` is the coverage it replaces) keeps to its own
 // reserves, so two drawn at once can't take the same concept; with none
 // left it holds its concept longer before the last resort.
-
 // Draws a planned snap spends looking for a clear key.
 export const PLAN_TRIES = { tries: 5, quick: 7 };
 const PLAN_NARROW_TRIES = 3;
