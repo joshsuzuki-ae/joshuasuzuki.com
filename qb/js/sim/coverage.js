@@ -238,9 +238,10 @@ function cutCrosser(state, d, dt) {
     for (const r of state.receivers) {
       if (r.cutBy || !crossing(state, r)) continue;
       // He has to be in front of where the crosser is going, not chasing him.
+      // On the measured legs he needs room in front to get there and turn.
       const ahead = (d.x - r.x) * Math.sign(r.vx);
       const dist = hypot(d.x - r.x, d.y - r.y);
-      if (ahead > -1 && dist < bestD) {
+      if (ahead > (measured(state) ? 1.5 : -1) && dist < bestD) {
         bestD = dist;
         best = r;
       }
