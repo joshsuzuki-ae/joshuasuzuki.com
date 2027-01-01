@@ -3308,7 +3308,7 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const fp = { ...game, options: { ...game.options, snapOptions: options } };
     const setup = m.game.snapSetup(fp, game.scenarios.find((sc) => sc.concept === concept));
-    return { setup, an: m.oracle.analyzeSnap(setup, { variants: 8 }) };
+    return { fp, game, setup, an: m.oracle.analyzeSnap(setup, { variants: 8 }) };
   };
 
   // A different Mike: a pressure the center's calls can't block (pinned, PINS.differentMike).
@@ -3330,12 +3330,25 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  // A snap keyed under max protect alone: Reid's Texas against Cover 3 (his 5 Nov Daily's first, under these options).
-  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-11-05", playbook: "reid", terminology: "book", snapOptions: options });
-  setup = m.game.snapSetup(gameMax, gameMax.scenarios[0]);
-  assert.equal(setup.concept, "texas", "Reid's 5 Nov Daily, snap 1, is still Texas; if the draw moved, re-pin to a Daily snap keyed on max protect alone that still gets its throw out without it");
-  an = m.oracle.analyzeSnap(setup, { variants: 8 });
-  assert.equal(an.calls.protection, "max");
+  // A snap keyed under max protect alone. The Dailies seldom deal one whose throw still gets out without
+  // it, so the key is made as oracle.js makes one: another snap of the same Daily, keyed with the center's
+  // Mike and slide and max protect on, carrying those calls. Its answer must be a man who is out either way.
+  const { keyHasAnswer } = await sim("key-answer.js");
+  an = null;
+  for (const sc of found.game.scenarios) {
+    if (sc.concept === mConcept) continue;
+    const su = m.game.snapSetup(found.fp, sc);
+    const line = m.engine.createSnap(su);
+    const mike = line.byId[line.centerCalls.mikeId];
+    const calls = { mikeId: mike.id, mikeNum: mike.num, mikeLabel: mike.label, slide: line.centerCalls.slide, protection: "max" };
+    const fixed = m.oracle.analyzeSnap({ ...su, lineCalls: calls }, { variants: 8, underCalls: true });
+    if (!keyHasAnswer(fixed) || fixed.inMotion || !line.reads.some((r) => r.id === fixed.bestId)) continue;
+    const key = { ...fixed, calls };
+    if (!play(su, key, false).s.throwInfo) continue;
+    [setup, an] = [su, key];
+    break;
+  }
+  assert.ok(an, `${mBook} ${mDate}: a snap that can be keyed under max protect and still gets its throw out without it`);
   made = play(setup, an, true);
   assert.ok(made.s.maxProtect && made.g.best.simulated, "max protect on, and still graded against the key");
   assert.equal(made.g.best.calls, "max protect", "the Mike and the slide are the center's, so only max protect is named");
