@@ -1231,9 +1231,10 @@ function flatSwap(state, plan, men) {
     const m = plan.get(d.id);
     const side = z.lx < state.ballX ? -1 : 1;
     if (!m || toFlat(state, m) || outTo(state, m, side) || m.y - los > 8 || m.y - los < MATCH_PAST_LINE) continue;
-    // He leaves only a man who is stopping in front of him.
+    // He leaves only a man who is stopping in front of him. A slant he carries in.
+    const pts = m.route && m.route.pts;
+    if (!pts || !pts.length || !pts[pts.length - 1].stop) continue;
     if (climbs(m) && !slowing(state, m) && ahead(state, m, 0.5, 0.3).vy >= 1) continue;
-    if (Math.abs(m.vx) > 2.5 && m.vx * side < 0) continue;
     const x = state.receivers.find((r) => r !== m && outTo(state, r, side) && inZone(z, los, r.x + r.vx * 0.6, r.y, 2));
     if (!x || state.defense.some((o) => o.ai.assign.t === "man" && o.ai.assign.targetId === x.id)) continue;
     const holder = men.find((o) => plan.get(o.id) === x) || null;

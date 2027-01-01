@@ -8,7 +8,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { COVER, ballSteer, shortReact } from "../qb/js/sim/cover-move.js";
 
-const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins", stick: "gunTrips", spacing: "gunEmpty", drive: "gunDoubles" };
+const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins", stick: "gunTrips", spacing: "gunEmpty", drive: "gunDoubles", slantFlat: "gunTrips" };
 
 // A snap with the rush taken away, so the ball can be held.
 function snap(concept, coverage, seed, more = {}) {
@@ -316,11 +316,16 @@ test("a curl-flat man widens with the arrow and hands the stick inside; a seam-f
   assert.ok(zoneOf(s, holder(s, s.byRole.f2)).seamFlat, "the seam-flat man keeps the stick");
 });
 
-test("a cloud corner takes the flat under his man", () => {
+test("a cloud corner takes the flat under a hitch and stays with a slant", () => {
   for (const seed of seeds(3)) {
     const s = until(snap("spacing", "cover2", seed), 2.6);
     const d = holder(s, s.byRole.f3);
     assert.ok(d && zoneOf(s, d).flat, `seed ${seed}: the cloud corner has the flat`);
+  }
+  for (const seed of seeds(6, 500)) {
+    until(snap("slantFlat", "cover2", seed), 2.2, (s) => {
+      for (const id in s.handed || {}) assert.ok(!zoneOf(s, s.byId[id]).flat, `seed ${seed}: the cloud corner left his slant`);
+    });
   }
 });
 
