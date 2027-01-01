@@ -214,10 +214,25 @@ function rivalOf(f, F) {
 }
 
 // How near a defender will come to where the ball comes down.
-const probe = { x: 0, y: 0, vx: 0, vy: 0, face: 0 };
+const probe = { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, foretold = new WeakMap();
+// Whether this defender's run at the ball can be foreseen outright.
+export const breaks = (s, p) => !!p.legs && !!p.attrs && p.attrs.body === 2 && !!p.ai && p.ai.ballReact > 0 && measured(s);
 export function closesIn(f, s, it) {
   const p = it.p, d = Math.hypot(f.tx - p.x, f.ty - p.y);
   if (d > 1.5 + f.left * 11) return d - f.left * 11;
+  if (breaks(s, p)) {
+    // On the measured bodies every defender breaks on the ball once he
+    // has read it, whichever way he was going. (A tape keeps only where
+    // he looked last, so that says nothing here.)
+    if (d > 3 + f.left * 10) return d - f.left * 10;
+    let c = foretold.get(p);
+    if (!c) foretold.set(p, (c = { t: NaN, key: NaN, x: 0, y: 0, d: 0 }));
+    if (c.t !== s.t || c.key !== f.key || c.x !== p.x || c.y !== p.y) {
+      arrival(f, s, p, probe, true);
+      c.t = s.t; c.key = f.key; c.x = p.x; c.y = p.y; c.d = Math.hypot(f.tx - probe.x, f.ty - probe.y);
+    }
+    return c.d;
+  }
   if (p.faceTarget || ((p.vx || 0) * (f.tx - p.x) + (p.vy || 0) * (f.ty - p.y)) < 0.5 * d) return closes(it, f.tx, f.ty, f.left);
   arrival(f, s, p, probe, true);
   return Math.hypot(f.tx - probe.x, f.ty - probe.y);
@@ -396,7 +411,7 @@ function runOut(f, s, p, out, def, n, el) {
   g.attrs = own || A.body !== 2 ? A : A.was || A; g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
   ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
-  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + (p.faceTarget && !s.tape ? 0 : 0.18) : 0;
   // Still running his route through a break on the way to the ball.
   let ch = own && !def ? chaseOf(p, f.key) : null;
   if (ch && ch.done && !s.tape) ch = null;

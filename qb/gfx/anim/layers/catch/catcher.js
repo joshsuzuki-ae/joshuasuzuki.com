@@ -9,7 +9,7 @@ import { STYLES, OVER, choose, overHigh, heightFor } from "./styles.js";
 import { breakNear, tackleAt } from "../../sim-read.js";
 import { resetFollow, missDt, beginFollow, turnAfter, homeLeft, lookAfter, lookAhead } from "./follow.js";
 import { DT } from "../../../../js/sim/engine.js";
-import { arrival, keptThrough, ranInto, itemOf } from "./flight.js";
+import { arrival, breaks, keptThrough, ranInto, itemOf } from "./flight.js";
 import { BENDS, rivalShare, paceX, paceY } from "./drawn.js";
 import { createFeet, resetFeet, feetOn, keepIn, stepFeet, pivot, layFeet } from "./feet.js";
 import { createDive, resetDive, beginDive, stepDive, layDive } from "./dive.js";
@@ -73,7 +73,7 @@ function predict(C, m, F, f) {
   const ld = F.ctx.lead || 0, ex = I.x - p.x - (p.vx || 0) * ld, ey = I.y - p.y - (p.vy || 0) * ld;
   if (C.def || f.rec !== m.it) {
     const left = C.left, dx = C.meet[0] - I.x, dy = C.meet[1] - I.y, d = Math.hypot(dx, dy) || 1e-3;
-    if (C.def && !C.lane && !p.faceTarget && left > 0 && (C.chases || (I.vx * dx + I.vy * dy) / d > 0.5)) {
+    if (C.def && !C.lane && left > 0 && (breaks(s, p) || (!p.faceTarget && (C.chases || (I.vx * dx + I.vy * dy) / d > 0.5)))) {
       C.chases = true;
       if (C.predAt !== s.t) { arrival(f, s, p, o, true); C.predAt = s.t; C.px = o.x; C.py = o.y; }
       o.x = C.px + ex; o.y = C.py + ey;

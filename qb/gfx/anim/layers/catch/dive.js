@@ -5,7 +5,7 @@
 // the dive (+z along it, +x toward the side the ball was on).
 import { newPose, makeFK, fkOf, blend, copy, toLocal } from "../../skeleton.js";
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
-import { q4, v3, qypr, qframe, qmul, qaxis, qrot, qfromto, qmix, setG, getG, fk1, limb, solved, vnorm, vset, vperp } from "../react/kin.js";
+import { q4, v3, qypr, qframe, qmul, qaxis, qrot, qfromto, qmix, setG, getG, getP, fk1, limb, solved, vnorm, vset, vperp } from "../react/kin.js";
 import { deadBall } from "../../../../js/gameday/motion.js";
 import { sizeOf } from "./body.js";
 import { looseOf, looseAt } from "./drawn.js";
@@ -317,4 +317,20 @@ export function layDive(C, m, f, dt) {
   lay(m.sk, D.pose, D.fk, ch, yaw, D.side, D.look);
   if (D.w >= 1) copy(m.base, D.pose); else blend(m.base, m.base, D.pose, D.w);
   fkOf(m.sk, m.base, m.fk);
+  if (D.w < 1) for (let i = 0; i < 2; i++) keepFootUp(m.sk, m.base, m.fk, m.sk.sides[i]);
+}
+
+// Between the stride and the fall a leg can swing its foot under the
+// turf. It is lifted back onto it, bent the way it was.
+function keepFootUp(sk, pose, fk, S) {
+  const g = fk.gp, a = S.foot * 3, up = Math.max(S.ball - g[S.toe * 3 + 1], S.ankle * 0.75 - g[a + 1]);
+  if (up <= 1e-4) return;
+  const h = S.leg.a * 3, k = S.leg.b * 3;
+  vnorm(vset(V1, g[a] - g[h], g[a + 1] - g[h + 1], g[a + 2] - g[h + 2]));
+  vperp(vset(V0, g[k] - g[h], g[k + 1] - g[h + 1], g[k + 2] - g[h + 2]), V1);
+  vnorm(V0, 0, 0, 1);
+  getG(Q0, fk, S.foot); getP(V2, fk, S.foot);
+  limb(sk, pose, fk, S.leg, V2[0], V2[1] + up, V2[2], V0, 0.01, 0.2);
+  setG(sk, pose, fk, S.foot, Q0);
+  fk1(sk, pose, fk, S.toe);
 }
