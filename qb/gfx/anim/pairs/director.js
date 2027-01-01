@@ -122,6 +122,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
       const k = (1 - e.w) * share;
       P.shift([(g.dx - dx) * k, (g.dy - dy) * k, 0]);
     }
+    if (e.steps && B0 && P !== e.pose) e.steps.shown(P, B0, e.pose, e.w, into, share);
     slots.set(id, slotOf(id, e, P));
   }
   if (kept) for (const id of kept.keys()) if (!slots.has(id) && !slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
@@ -294,6 +295,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
     o.c = createContact(approach, spec);
     o.pre = pre;
+    if (o.c.core.steps) for (const m of o.meta) m.steps = o.c.core.steps;
     if (o.c.core.clip) { memory.avoid = o.c.core.clip; for (const m of o.meta) m.clip = o.c.core.clip; }
     pairs.set(key, o);
     return o;
@@ -563,10 +565,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const skip = (id) => !released(id) || loose.has(id) || tick - (rested.get(id) ?? -99) < 12;
       locked.push(...findRunBlocks(s, locked, held, skip));
     }
-    for (const { a, b, run } of locked) {
+    for (const { a, b, run, turn } of locked) {
       const key = `${a.id}|${b.id}`, o = pairs.get(key);
       now.add(key);
-      if (!o || o.c.outcome) start(key, "block", a, b, !!run);
+      // `turn`: pass protection that has become a run block.
+      if (!o || o.c.outcome || (turn && !o.c.core.tech)) start(key, "block", a, b, !!run);
       else o.prox = !!run;
     }
     if (s.phase === "dead" && !tackled && tick >= due) {

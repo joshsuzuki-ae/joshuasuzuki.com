@@ -155,6 +155,7 @@ export function createRecording(scale = 1) {
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
           o.w = lerp(tape.weight(A), tape.weight(C), g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
+          if (tr.steps) o.steps = tr.steps;
           if (tr.aside) {
             // Carries on into whatever follows, an edit included.
             const P0 = tr.aside[j] || NONE;
