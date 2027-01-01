@@ -149,7 +149,7 @@ export default function make() {
           const slow = C.owns ? v < 2.8 : v < 2.0;
           const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
           // Gathering to break and driving out of it are his own.
-          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5));
+          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5) || R.soon > (C.owns ? 0.1 : 0.5));
           C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across || brk);
           if (C.owns && !brk && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
           // Half way through handing over, he sees it through unless he must turn.
@@ -209,7 +209,7 @@ export default function make() {
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
     A.jam = R.jam; A.wait = R.wait;
     A.bailT = R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9;
-    A.brkT = S.tech ? R.brkT : 9; A.brkWay = R.brkWay; A.gather = S.tech ? R.gather : 0;
+    A.brkT = S.tech ? R.brkT : 9; A.brkWay = R.brkWay; A.gather = S.tech ? R.gather : 0; A.round = S.tech ? R.round : 0;
     // Letting go, he keeps the carriage he had.
     if (S.tech) { A.bail = S.bail; A.open = S.opened; } else { A.bail = G.keep; A.open = G.wasOpen; }
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;

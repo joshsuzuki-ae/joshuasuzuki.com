@@ -48,8 +48,11 @@ export const createSteerInput = () => ({ on: false, watch: 0, cover: true, give:
 //   since   seconds since the simulation had him open his hips
 //   lane    world heading a bail runs along, or NaN for his path
 //   bailed  seconds since he left his bail
+//   round   +1 or -1: the way round he comes back to `toward` out of a plant
+//   held    0..1: how much of the way to `toward` he is held
+//   steady  0..1: through a plant his hips ignore the swing of a slow path
 export const ASK = { none: 0, pedal: 1, shuffle: 2, run: 3, still: 4 };
-export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5, chase: false, toward: NaN, led: false, since: 9, lane: NaN, bailed: 9 });
+export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5, chase: false, toward: NaN, led: false, since: 9, lane: NaN, bailed: 9, round: 0, steady: 0, held: 1 });
 
 export function createSteer() {
   return { way: -1, age: 0, want: -1, wantT: 0, flip: 0, flipT: 9, side: 0, goal: 0, live: false, given: false, dir: 0, own: true, adrift: 0, calm: 0, low: 0, bias: 0, watchV: 0, watch: 0,
@@ -262,6 +265,15 @@ function giveWay(rel, v, slide) {
   return sg * Math.min(t, r) * smooth(0.4, 1.4, v);
 }
 
+// Pedaling on a slant, his hips weave part of the way round to keep the
+// path behind him, never far off square.
+function weave(rel, v, slide) {
+  const d = Math.PI - Math.abs(rel), sg = rel < 0 ? -1 : 1;
+  const most = 0.36 - 0.08 * slide, x = 0.55 * d;
+  const keep = (most * x) / Math.sqrt(most * most + x * x);
+  return -sg * keep * (1 - 0.6 * smooth(1.3, 1.9, d)) * smooth(0.3, 1.2, v);
+}
+
 // The way round the simulation turns from `prev` to `goal`, or 0.
 function ledSide(I, prev, goal) {
   const on = wrap(goal - I.watch), come = wrap(I.watch - prev);
@@ -269,7 +281,7 @@ function ledSide(I, prev, goal) {
   return Math.abs(come) > 0.5 && Math.abs(come) < 2.9 ? Math.sign(come) : 0;
 }
 function flipTech(S, I, K, a, prev, swing) {
-  const led = K.led && Math.abs(swing) > 2.2 ? ledSide(I, prev, prev + swing) : 0;
+  const led = K.round && Math.abs(swing) > 2.5 ? K.round : K.led && Math.abs(swing) > 2.2 ? ledSide(I, prev, prev + swing) : 0;
   if (led) { if (led * swing < 0) swing += led * TAU; }
   else if (Math.abs(swing) > 2.5) {
     const to = wrap(I.watch - prev), ahead = wrap(swing + clamp(a.turnRate, -3, 3) * 0.25);
@@ -283,8 +295,8 @@ function flipTech(S, I, K, a, prev, swing) {
 // Where open hips point: along his path, and as he slows to where the
 // simulation faces, a little ahead of it toward his path.
 // Once through his first turn, slow hips keep nearer the simulation's.
-function ledWay(I, dir, v, since) {
-  const d = wrap(dir - I.watch), late = smooth(0.6, 1, since);
+function ledWay(I, dir, v, since, steady = 0) {
+  const d = wrap(dir - I.watch), late = Math.max(smooth(0.6, 1, since), steady);
   const most = 0.3 + 3 * smooth(0.6 + 0.6 * late, 2.6 + 1.6 * late, v);
   return I.watch + clamp(d, -most, most);
 }
@@ -335,7 +347,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       else if (want && S.askT >= wait - 1e-6) open = true;
     } else {
       let want = false, wait = 0.15;
-      if (runs && v < 0.6) want = false;
+      if ((runs && v < 0.6) || (K.round !== 0 && K.held >= 1 && v < most - 1)) want = false;
       else if (v < 0.6) { want = !(told && S.from !== 0 && S.openT < 1 && (K.ask === ASK.run || K.ask === ASK.still)); wait = 0.12; }
       else if (K.hold) { want = v < most - 1; wait = 0.1; }
       else if (told) { want = (K.ask === ASK.pedal || K.ask === ASK.shuffle || (K.ask === ASK.still && v < 1.5)) && !K.go && v < most - 0.8; wait = 0.05;
@@ -378,11 +390,14 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       if (fresh && S.bail > 0 && !bailing) { S.flipT = S.openT = K.bailed; S.side = K.inside; S.swing = K.angle; S.from = 1; }
       if (!bailing && S.bail > 0 && S.bail + dt / 0.3 >= 1 - 1e-6 && !anew) { S.flipT = 0; S.side = K.inside; S.swing = K.angle; S.openT = 0; S.from = 1; }
       // Planting to come back, his hips start round before his path does.
-      const aims = (Number.isFinite(K.toward) || runs) && !bailing || (bailing && laned), way = runs ? ledWay(I, S.dir, v, K.since) : bailing ? lane : aims ? K.toward : S.dir;
+      const back = K.round !== 0 && Number.isFinite(K.toward) && !bailing;
+      const aims = (Number.isFinite(K.toward) || runs) && !bailing || (bailing && laned);
+      let way = back ? K.toward : runs ? ledWay(I, S.dir, v, K.since, K.steady) : bailing ? lane : aims ? K.toward : S.dir;
+      if (back && K.held < 1) { const on = runs ? ledWay(I, S.dir, v, K.since, K.steady) : S.dir; way = on + wrap(K.toward - on) * K.held; }
       // Running one way and sent sharply back the other.
-      if (!S.flip && !anew && !bailing && (v > 2.2 || aims) && I.give < 0.5 && S.flipT > 0.6) {
+      if (!S.flip && !anew && !bailing && (v > 2.2 || aims) && I.give < 0.5 && S.flipT > (back && K.held >= 1 ? 0.3 : 0.6)) {
         const swing = wrap(way - prev);
-        if (Math.abs(swing) > (runs && v < 3 ? 1.2 : 1.7)) flipTech(S, I, K, a, prev, swing);
+        if (Math.abs(swing) > (back || (runs && v < 3) ? 1.2 : 1.7)) flipTech(S, I, K, a, prev, swing);
       }
       let o = wrap(I.watch - way);
       if (S.side && o * S.side < -2.3) o += S.side * TAU;
@@ -396,10 +411,15 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
     } else {
       S.bail = 0; S.bias = 0;
       let t = giveWay(rel, v, K.slide);
-      if (K.ask === ASK.pedal && r > 1.2) t = (rel < 0 ? -1 : 1) * Math.min(1, Math.max(0, Math.PI - r - 0.35) * 1.2) * smooth(0.4, 1.4, v);
+      // Waiting for the log, or holding square as he opens or pulls up,
+      // he keeps the weave he had.
+      if (K.ask === ASK.pedal && r > 1.2) t = weave(rel, v, K.slide);
+      else if (told && r > 1.2 && K.ask !== ASK.shuffle && (K.hold || K.go || K.ask === ASK.still)) t = anew || K.ask === ASK.still ? weave(rel, v, K.slide) : S.lean;
       else if (K.ask === ASK.shuffle && r > 1.9) t = (rel < 0 ? -1 : 1) * (r - H - 0.35) * smooth(0.6, 1.8, v);
       else if (K.hold && !told) t *= 0.4;
-      S.lean = anew ? t : S.lean + clamp(t - S.lean, -4 * dt, 4 * dt);
+      if (K.steady > 0 && !anew) t *= 1 - K.steady * (1 - smooth(1.2, 2.6, v));
+      const rate = K.ask === ASK.pedal || K.steady > 0 ? 1.8 : 4;
+      S.lean = anew ? t : S.lean + clamp(t - S.lean, -rate * dt, rate * dt);
       S.goal = K.square + S.lean;
       // The way underneath, for locomotion and whoever reads it.
       const q = wrap(dir - S.goal), aq = Math.abs(q), cur = S.way;
@@ -435,7 +455,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
     // Cut into the middle of a turn, he is part of the way round.
     const bails = bailing && laned && K.led;
     if ((runs || bails) && S.opened && I.give < 0.5 && K.since < 0.7) {
-      const from = bails ? -H : K.square + giveWay(rel, v, K.slide);
+      const from = bails ? -H : K.square + (r > 1.2 ? weave(rel, v, K.slide) : giveWay(rel, v, K.slide));
       let swing = wrap(goal - from);
       if (bails) { if (swing * K.inside > 0.6) swing -= K.inside * TAU; }
       else if (Math.abs(swing) > 2.2) { const sg = ledSide(I, from, goal); if (sg * swing < 0) swing += sg * TAU; }
