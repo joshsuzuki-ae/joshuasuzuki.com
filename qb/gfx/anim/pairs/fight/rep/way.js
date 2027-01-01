@@ -13,7 +13,9 @@ const DT = 1 / 60;
 // lead   seconds ahead of him that the pair starts to move
 // early  seconds before he arrives that it is all the way over
 // back   seconds it takes to come back once he is past
-// late   seconds into a pass after which none is begun
+// least  depth in his path needed before a pass is begun
+// soon   seconds he must still be off for one to be begun
+// jog    speed he must have for one to be begun
 // turn   furthest the pair turns, in radians
 // own    how much further one man may go than the other
 // share  least share of the larger shift the other man takes
@@ -26,10 +28,11 @@ const DT = 1 / 60;
 // keep   seconds before he arrives from which the shift only grows
 // drift  share of the pair's sideways speed carried ahead
 // calm   how much of its own sideways work the pair gives up meanwhile
+// full   depth in his path at which it gives up all of that
 const WAY = {
-  room: 0.5, most: 0.85, lead: 0.8, early: 0.18, back: 0.5, late: 0.1, turn: 0.6, own: 0.2, share: 0.8,
+  room: 0.5, most: 0.85, lead: 0.8, early: 0.18, back: 0.5, least: 0.12, soon: 0.12, jog: 3, turn: 0.6, own: 0.2, share: 0.8,
   speed: 3.2, acc: 40, spin: 4, stiff: 16, lock: 0.3, flip: 0.25, sunk: 1.5, crowd: 0.5, first: 0.3, spot: 0.3,
-  ease: 0.6, now: 0.5, keep: 0.3, drift: 0.5, calm: 0.6,
+  ease: 0.6, now: 0.5, keep: 0.3, drift: 0.5, calm: 0.6, full: 0.4,
 };
 
 // `size` scales the room to the bodies.
@@ -128,7 +131,7 @@ export function createWay(size = 1) {
   }
   function forget(W) { W.held = false; W.side = 0; W.own[0] = W.own[1] = 0; W.way = 0; W.deep = 0; W.keep[0] = W.keep[1] = 0; W.ease = 0; }
 
-  // list: [{ id, x, y, vx, vy, far, girth, track }] in the pair's yards.
+  // list: [{ id, x, y, vx, vy, girth, track }] in the pair's yards.
   // S: for each man [hip x, hip y, neck x, neck y] where he would stand
   // unmoved. V: how each travels. `apart` once the two have let go. The
   // pair turns about (cx, cy). G: the spots the simulation has the two
@@ -143,12 +146,11 @@ export function createWay(size = 1) {
     for (const p of list) {
       let W = seen.get(p.id);
       const n = match(around, p.x, p.y);
-      if (!n && !p.far && !W) continue;
       if (n && n.feet) continue;
       const ok = lineOf(p, mx, my, vx, vy);
-      // Slower than a jog he is a neighbour like any other, unless he is
+      // Slower than a run he is a neighbour like any other, unless he is
       // already going by.
-      if ((!ok || L.v < 2) && !(W && W.held)) continue;
+      if ((!ok || L.v < WAY.jog) && !(W && W.held)) continue;
       if (!W) seen.set(p.id, (W = { ux: L.ux, uy: L.uy, side: 0, own: [0, 0], ox: 0, oy: 0, tick, held: false, way: 0, deep: 0, keep: [0, 0], ease: 0 }));
       W.tick = tick;
       if (n) { W.ox += (n.x - p.x - W.ox) * 0.3; W.oy += (n.y - p.y - W.oy) * 0.3; }
@@ -182,18 +184,19 @@ export function createWay(size = 1) {
       px += nx * off; py += ny * off;
 
       let any = measure(S, px, py, ux, uy, v);
-      if (!W.held && Math.max(due[0], due[1]) < -WAY.late) any = 0;
+      // Already abreast of them, he is past before they could move.
+      if (!W.held && L.t < WAY.soon) any = 0;
       if (any <= 0) { forget(W); continue; }
       if (apart) {
         for (let k = 0; k < 2; k++) {
           const c1 = cost(k, 1), c2 = cost(k, -1);
-          if (!W.own[k] && Math.min(c1, c2) > 0 && on[k] > 0) W.own[k] = c1 <= c2 ? 1 : -1;
+          if (!W.own[k] && Math.min(c1, c2) > WAY.least && on[k] > 0) W.own[k] = c1 <= c2 ? 1 : -1;
           need[k] = W.own[k] ? Math.min(cost(k, W.own[k]), WAY.most) * on[k] : 0;
         }
         if (!W.own[0] && !W.own[1]) continue;
       } else {
         let deep = Math.min(both(1), both(-1));
-        if (deep <= 0 && !W.held) continue;
+        if (deep <= WAY.least && !W.held) continue;
         deep = W.deep = Math.max(W.deep, deep);
         // Turned to lie along his path, the more the deeper in it they stand.
         const dx = (S[4] + S[6] - S[0] - S[2]) / 2, dy = (S[5] + S[7] - S[1] - S[3]) / 2;
@@ -227,7 +230,7 @@ export function createWay(size = 1) {
         for (let k = 0; k < 2; k++) need[k] = Math.max(need[k], big * WAY.share, big - WAY.own) * w;
         if (Math.abs(turn) > 0.05) W.way = Math.sign(turn);
         if (deep * w >= most) { most = deep * w; aim = turn * w; }
-        busy = Math.max(busy, w);
+        busy = Math.max(busy, w * ramp(deep, WAY.least, WAY.full));
       }
       W.held = true;
       if (n) taken.push(n);

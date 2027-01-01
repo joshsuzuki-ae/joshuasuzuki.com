@@ -378,7 +378,7 @@ test("a back's way out of a play fake is foreseen without touching the snap", as
   E.command(s, { type: "snap" });
   const rb = s.byRole.rb, F = s.playAction;
   assert.equal(F.then, "route");
-  while (s.t < F.out - 0.5) E.step(s);
+  for (let n = 0; n < 300 && s.phase === "live" && s.t < F.out - 0.5; n++) E.step(s);
   const a = s.offense.find((p) => p.pos === "OL"), b = s.defense.find((p) => p.rush);
   const read = M.read.createReader({ sim: { state: () => s, a, b, scale: 1 } });
   const before = JSON.stringify([rb.route.run, rb.route.idx, rb.x, rb.y, rb.vx, rb.vy, rb.breaks]);
