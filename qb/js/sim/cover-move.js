@@ -55,7 +55,7 @@ export const COVER = {
   // An underneath man reads a throw near the line off the passer's motion.
   short: {
     to: 3, // yards downfield up to which he reads it early
-    fade: 3, // and yards more over which that eases off
+    fade: 2, // and yards more over which that eases off
     react: 0.4, // share of his usual delay he takes
     away: 3, // yd/s upfield from which a man with his hips open still sees it late
   },
