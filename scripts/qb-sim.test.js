@@ -2964,7 +2964,9 @@ test("answer keys: a Daily's answers aren't sacked before the throw, early, typi
   }
 });
 
-test("Dailies: every snap has a key with an answer the player can reach and that isn't picked on time, over many dates and every book", async () => {
+// One test a book, so they can run at once. The last also takes any book not named here.
+const DAILY_BOOKS = ["shanahan", "mcvay", "mccarthy", "reid", "johnson"];
+for (const only of DAILY_BOOKS) test(`Dailies: every snap has a key with an answer the player can reach and that isn't picked on time, over many dates and every book (${only})`, async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
   // Reid on 3 and 25 Nov 2026 were handed a snap with no key at all once
@@ -2975,6 +2977,7 @@ test("Dailies: every snap has a key with an answer the player can reach and that
   const { DAILY_PLAN_FROM } = await sim("daily-plan.js");
   for (const day of PLANNED.dailies) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
   for (const [dateKey, book] of cases) {
+    if ((DAILY_BOOKS.includes(book) ? book : DAILY_BOOKS[DAILY_BOOKS.length - 1]) !== only) continue;
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
     assert.equal(game.scenarios.length, 5);
     game.scenarios.forEach((sc, i) => {
