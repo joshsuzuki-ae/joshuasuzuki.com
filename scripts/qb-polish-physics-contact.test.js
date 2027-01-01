@@ -298,6 +298,36 @@ test("a rusher who comes to the pile is off his block", () => {
   assert.equal(r.rush.phase, "free");
 });
 
+test("the tackler comes off his block and blockers pull up in the struggle", () => {
+  const { s } = staged(0, 26, 50, 0, 6);
+  const qb = s.qb;
+  const [d, other] = s.defense.filter((p) => p.rush);
+  const [b, mate] = s.offense.filter((p) => p.pos === "OL");
+  Object.assign(qb, { x: 26, y: 28, vx: 0, vy: 5 });
+  Object.assign(d, { x: 26.8, y: 28.6, vx: 0, vy: 0 });
+  Object.assign(b, { x: 26.5, y: 28, vx: 0, vy: 5 });
+  Object.assign(other, { x: 31, y: 31, vx: 0, vy: 2 });
+  Object.assign(mate, { x: 31, y: 30, vx: 0, vy: 4 });
+  for (const [r, o] of [[d, b], [other, mate]]) {
+    Object.assign(r.rush, { phase: "engaged", blockerId: o.id, held: s.blocks.length });
+    o.block = { rusherId: r.id, engaged: true };
+    s.blocks.push({ by: o.id, on: r.id, t0: s.t, t1: null, kind: "pass" });
+  }
+  const rec = s.blocks[s.blocks.length - 2];
+  const T = startTackle(s, qb, d, { kind: "sack", by: d.id }, true);
+  assert.equal(d.rush.phase, "free");
+  assert.equal(b.block.engaged, false);
+  assert.equal(rec.t1, T.t0);
+  finish(s);
+  assert.ok(speed(b) < 1.5 && speed(mate) < 1, `still going at ${speed(b)} and ${speed(mate)}`);
+  // A blocker who makes the tackle on an interception return lets go too.
+  other.rush.phase = "engaged";
+  mate.block.engaged = true;
+  startTackle(s, d, mate, { kind: "int", by: d.id, turnover: true });
+  assert.equal(mate.block.engaged, false);
+  assert.equal(other.rush.phase, "free");
+});
+
 test("the same snap plays out the same way", () => {
   const run = () => JSON.stringify(finish(toCatch(3) || staged(3, 26, 50, 0, 6).s).result);
   assert.equal(run(), run());

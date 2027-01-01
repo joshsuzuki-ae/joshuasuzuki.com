@@ -117,6 +117,7 @@ export const CONTACT = {
   check: 22, // most yd/s^2 the first instant of contact takes off him
   apart: 0.55, // least yards between a tackler and the man he holds
   body: 45, // yd/s^2 at which their bodies stop one running into the other
+  pullUp: 8, // most yd/s^2 a blocker pulls up at once the tackle is made
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -1152,6 +1153,7 @@ export function startTackle(state, c, by, end, sack = false) {
   state.struggle = { end, holds: [h0], joiners, ready: false, face: c.facing, steady: sack || fall === "back" };
   c.faceTarget = state.struggle.steady ? { x: c.x + cos(c.facing) * 5, y: c.y + sin(c.facing) * 5 } : null;
   by.faceTarget = { x: c.x, y: c.y };
+  untie(state, by);
   return state.tackle;
 }
 
@@ -1175,6 +1177,7 @@ function letGo(state, d) {
   const rs = d.rush;
   if (!rs || rs.phase !== "engaged") return;
   rs.phase = "free";
+  if (rs.engaged) rs.engaged = false;
   if (rs.shedAt != null && rs.shedAt > state.t) rs.shedAt = null;
   if (rs.held >= 0 && state.blocks && state.blocks[rs.held]) {
     if (state.blocks[rs.held].t1 === null) state.blocks[rs.held].t1 = state.t;
@@ -1182,6 +1185,39 @@ function letGo(state, d) {
   }
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
   if (b && b.block) b.block.engaged = false;
+}
+
+// Every block a man in the tackle was part of, on either side of it, is over.
+function untie(state, p) {
+  letGo(state, p);
+  if (state.blocks) for (const r of state.blocks) if (r.t1 === null && (r.on === p.id || r.by === p.id)) r.t1 = state.t;
+  for (const d of state.defense) if (d.rush && d.rush.blockerId === p.id) letGo(state, d);
+  for (const o of state.offense) {
+    const k = o.block;
+    if (k && k.engaged && (o === p || k.rusherId === p.id)) k.engaged = false;
+    // (The second man of a double team, and screen blocks.)
+    if (k && k.dbl && (o === p || k.dbl === p.id)) {
+      const r = state.byId[k.dbl];
+      if (r && r.rush && r.rush.dbl === o.id) r.rush.dbl = null;
+      k.dbl = null;
+      k.dblI = -1;
+    }
+    const sb = o.screenBlock;
+    if (sb && sb.engaged && (o === p || sb.engaged === p.id)) {
+      const d = state.byId[sb.engaged];
+      if (d && d.heldBy === o.id) d.heldBy = null;
+      sb.engaged = null;
+    }
+  }
+}
+
+const blocking = (p) => p.pos === "OL" || !!p.block || !!p.screenBlock || p.status === "blocking";
+
+// A blocker pulls up once the tackle is made, to be nearly still by the
+// time the carrier is down.
+function pullUp(p, left, dt) {
+  const own = p.attrs.decel || 5;
+  shift(p, 0, 0, clamp(len(p.vx, p.vy) / Math.max(0.2, left), own, Math.max(own, CONTACT.pullUp)), dt);
 }
 
 const pw = (x, n) => (x <= 0 ? 0 : exp(n * log(x)));
@@ -1318,12 +1354,13 @@ export function struggleStep(state, dt) {
     const joins = !h && S.joiners.includes(d.id);
     if (joins && g < CONTACT.help && u < 0.85) {
       h = holdOn(c, d, S.face);
+      untie(state, d);
       S.holds.push(h);
       T.helpers.push({ id: d.id, t });
     }
     if (h) {
       // Wrapped on: he goes with the carrier and draws in to him.
-      letGo(state, d);
+      if (d.rush && d.rush.phase === "engaged") untie(state, d);
       const l = len(h.ox, h.oy) || 1;
       // Swung round him, he holds on where he is.
       if (g > 0.25 && (ox * h.ox + oy * h.oy) / (g * l) < 0.8) {
@@ -1372,14 +1409,15 @@ export function struggleStep(state, dt) {
       d.faceTarget = { x: c.x, y: c.y };
     } else if (d.down > 0) downStep(state, d, dt);
     else if (joins && u < 0.85) {
-      letGo(state, d);
+      untie(state, d);
       d.faceTarget = null;
       const sp = clamp(2.5 + g * 0.8, 3, 6.5);
       shift(d, c.vx * 0.8 - (ox / g) * sp, c.vy * 0.8 - (oy / g) * sp, 8, dt);
     } else if (g > 14 || d.blockedUntil > t || (d.rush && d.rush.phase === "engaged" && (T.kind === "sack" || g > 8))) {
       // Already running, he is off his block.
       if (len(d.vx, d.vy) > 2) letGo(state, d);
-      brake(d, dt, 0.6);
+      if (d.blockedUntil > t || (d.rush && d.rush.phase === "engaged")) pullUp(d, T.t1 - t, dt);
+      else brake(d, dt, 0.6);
     } else {
       // The rest pull up around the pile.
       letGo(state, d);
@@ -1395,7 +1433,8 @@ export function struggleStep(state, dt) {
     if (p.rush && len(p.vx, p.vy) > 2) letGo(state, p);
     if (p === c) continue;
     if (p.down > 0) p.down = Math.max(0, p.down - dt);
-    brake(p, dt, 0.6);
+    if (blocking(p)) pullUp(p, T.t1 - t, dt);
+    else brake(p, dt, 0.6);
   }
   if (t < T.t1 - 1e-9) return null;
   c.x = T.spot.x;
