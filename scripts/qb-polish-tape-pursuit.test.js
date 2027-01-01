@@ -273,3 +273,13 @@ test("on a settled run a breakdown recorded early still comes late", () => {
   assert.ok(at(0.2, true) > 0.8);
   assert.ok(M.read.settledRun({ runFit: {}, phase: "yac" }) && !M.read.settledRun({ phase: "yac" }));
 });
+
+test("on a screen a chaser still gaining runs on, and one losing ground dives", () => {
+  const read = (cv) => M.read.readApproach(M.read.createRead(), 0, M.sim.CONTACT.dive || 1.8, 0, 6, 0, cv, 10, true, false, true);
+  if (M.sim.CONTACT.dive > 0) {
+    assert.ok(read(5).lunge < 0.3 && read(5).hit < 0.3, "gaining, he runs him down");
+    assert.ok(read(6.8).lunge > 0.8 && read(6.8).hit > 0.8, "losing ground, he dives");
+  }
+  const s = { phase: "yac", screen: { kind: "rb", targetId: "c" } };
+  assert.ok(M.read.screenRun(s, "c") && !M.read.screenRun(s, "x") && !M.read.screenRun({ phase: "yac", screen: { targetId: "c" } }, "c"));
+});

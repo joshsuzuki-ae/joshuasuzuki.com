@@ -19,6 +19,9 @@ export const ESCAPE = tuned("escapeAt", 0);
 // `set`: a run whose end is settled, where the tackler comes in closer.
 export const touchOf = (body, set = false) => (body ? (set ? Math.min(REACH, 0.8) : REACH) : 0.9);
 export const settledRun = (s) => !!s && !!s.runFit && s.phase === "yac";
+// Whether `id` carries a called screen. Defenders come downhill at him
+// fast, and one behind him dives only once he is losing ground.
+export const screenRun = (s, id) => !!s && !!s.screen && !!s.screen.kind && s.phase === "yac" && id != null && s.screen.targetId === id;
 // Seconds a recorded miss lasts when its record gives no end.
 export const MISS_FOR = tuned("missDown", 0.9);
 export function missFor(kind) {
@@ -26,7 +29,7 @@ export function missFor(kind) {
   return k > 0 ? MISS_FOR * k : MISS_FOR;
 }
 
-export const createRead = () => ({ set: false, gap: 0, closing: 0, eta: 9, when: 9, wait: 0, wrap: 0, touch: 1.15, square: 0, front: 0, meets: 0, toward: 0, drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, close: 0, lunge: 0 });
+export const createRead = () => ({ set: false, screen: false, gap: 0, closing: 0, eta: 9, when: 9, wait: 0, wrap: 0, touch: 1.15, square: 0, front: 0, meets: 0, toward: 0, drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, close: 0, lunge: 0 });
 
 // How far down he is `when` seconds from contact. Most of the drop comes
 // in the last third of a second; `wait` and `lead` bring it forward.
@@ -36,10 +39,11 @@ function dropAt(when, wait, lead) {
 }
 
 // `rx, ry` run from him to the carrier. `body`: the measured movement
-// model, where chases run below top speed. Fills `o`.
-export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5, body = false, set = false) {
+// model, where chases run below top speed. `screen`: on a called screen.
+// Fills `o`.
+export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5, body = false, set = false, screen = false) {
   const TOUCH = touchOf(body, set), more = TOUCH - 0.9;
-  o.set = set;
+  o.set = set; o.screen = screen;
   const gap = Math.hypot(rx, ry) || 1e-3, ux = rx / gap, uy = ry / gap;
   const v = Math.hypot(vx, vy), cv = Math.hypot(cvx, cvy);
   const wx = vx - cvx, wy = vy - cvy, w2 = wx * wx + wy * wy;
@@ -60,11 +64,12 @@ export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5, body = fals
   // other, and a man set in the way still steps up to meet him.
   const into = -(ux * cvx + uy * cvy);
   // On a settled run he closes a little faster as he nears.
-  const when = (o.when = set ? left / Math.max(closing * 0.95, Math.min(into, 3), 1.5) : left / Math.max(closing * 0.9, Math.min(into + 1.2, 3), 1.5));
+  // On a screen he comes in fast and has to start a little sooner.
+  const when = (o.when = set ? left / Math.max(closing * 0.95, Math.min(into, 3), 1.5) : screen ? left / Math.max(closing * 1.05, Math.min(into + 1.2, 3), 1.5) : left / Math.max(closing * 0.9, Math.min(into + 1.2, 3), 1.5));
   // Waiting in the carrier's path he sets a little before a man closing
   // at speed does.
   const wait = (o.wait = (1 - smooth(1.2, 3.5, v)) * (set ? 0.4 : 1));
-  const soon = Math.max(dropAt(when, wait, 0) * comes * (1 - smooth(7, 10, gap)), (1 - smooth(TOUCH + 0.15, TOUCH + 0.9, gap)) * (0.5 + 0.5 * smooth(-1, 1, closing)));
+  const soon = Math.max(dropAt(when, wait, screen ? 0.04 : 0) * comes * (1 - smooth(7, 10, gap)), (1 - smooth(TOUCH + 0.15, TOUCH + 0.9, gap)) * (0.5 + 0.5 * smooth(-1, 1, closing)));
   o.gather = soon * square;
   const gains = smooth(0.2, 1.5, closing);
   // Reaching while still strides off only looks hopeful.
@@ -77,15 +82,23 @@ export function readApproach(o, rx, ry, vx, vy, cvx, cvy, top = 9.5, body = fals
   // He may still be picking up speed as the carrier goes by.
   let leap = 0, dives = 0;
   if (!DIVES || !body) leap = dives = (1 - smooth(DIVE - 0.05, DIVE + 0.4, gap)) * smooth(DIVE_AT, DIVE_AT + 1, v) * (1 - smooth(0.3, 1.4, closing)) * (1 - smooth(0.1, 0.5, front)) * going;
-  else if (!set) {
+  else if (screen) {
+    // Still gaining, he runs him down; losing ground, he throws himself.
+    // He picks up speed as he comes round, so he gathers a little early.
+    const fast = smooth(3.6, 4.6, v) * (1 - smooth(0.1, 0.5, front)) * going;
+    leap = fast * (1 - smooth(DIVE, DIVE + 0.3, gap)) * (1 - smooth(-0.3, 0.25, closing));
+    dives = leap;
+  } else if (!set) {
     // He goes as soon as he is that near and barely gaining, so he
     // gathers for it over the ground just before.
     const fast = smooth(DIVE_AT - 0.4, DIVE_AT + 0.8, v) * (1 - smooth(0.1, 0.5, front)) * going, ahead = 0.1 * clamp(closing, 0, 3);
     leap = fast * (1 - smooth(DIVE, DIVE + 0.35 + ahead, gap)) * (1 - smooth(1.3, 2.8, closing));
     dives = leap * lerp(1, 0.3, smooth(0.8, 2.0, closing));
   }
-  const due = lerp(eta, when, square);
-  o.hit = Math.max((1 - smooth(0.12, 0.36, due)) * smooth(0.2, 1.0, closing) * sure, (1 - smooth(TOUCH + 0.12, TOUCH + 0.6, gap)) * smooth(-1.5, 0.2, closing), leap);
+  const due = lerp(eta, when, square) - (screen ? 0.03 * square : 0);
+  // Trailing on his heels for strides, he keeps running until he is on him.
+  const heels = screen ? 0.3 * (1 - square) : 0;
+  o.hit = Math.max((1 - smooth(0.12, 0.36, due)) * smooth(0.2, 1.0, closing) * sure, (1 - smooth(TOUCH + 0.12 - 0.3 * heels, TOUCH + 0.6 - heels, gap)) * smooth(-1.5, 0.2, closing), leap);
   // The hands go out for the wrap only at the end.
   o.wrap = Math.max((1 - smooth(0.08, 0.22, due)) * smooth(0.2, 1.0, closing) * sure, 1 - smooth(TOUCH + 0.05, TOUCH + 0.4, gap), leap);
   o.close = 1 - smooth(1.0 + more, 3.2 + more, gap);
@@ -131,11 +144,13 @@ export function breakdownShare(r, t) {
 // last third of a second.
 export function breakdownDepth(o) {
   const near = o.set ? 1 - smooth(o.touch + 0.2, o.touch + 0.8, o.gap) : 1 - smooth(o.touch + 0.3, o.touch + 1.1, o.gap);
-  const drop = Math.max(dropAt(o.when, o.wait, 0.05), near);
+  const drop = Math.max(dropAt(o.when, o.wait, o.screen ? 0.08 : 0.05), near);
+  // A screen's records begin at a set distance, early or late.
+  if (o.screen) return Math.max(drop, 0.65 * (1 - smooth(0.38, 0.6, o.when))) * (1 - smooth(8, 11, o.gap));
   return Math.max(drop, TIMED && !o.set ? lerp(0.5, 0.9, 1 - smooth(0.35, 0.7, o.when)) * (1 - smooth(0.8, 1.2, o.when)) : 0.15 * (1 - smooth(0.5, 1.0, o.when))) * (1 - smooth(8, 11, o.gap));
 }
 // Share of the guessed breakdown kept for a man without a record.
-export const guessShare = (o) => lerp(TIMED && !o.set ? 0.6 : 0.85, 1, o.close);
+export const guessShare = (o) => lerp(TIMED && !o.set && !o.screen ? 0.6 : 0.85, 1, o.close);
 
 // The move the carrier made to beat the miss `r`, or null. An escape may
 // begin most of a second before the miss is recorded. Records need not

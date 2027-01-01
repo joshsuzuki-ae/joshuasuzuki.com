@@ -2,7 +2,7 @@
 // miss it. See index.js for the hooks a layer may have.
 import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, resetFeet, shape, leanOf, yawOf } from "./pursuit/body.js";
-import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
+import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, screenRun, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
 import { createSteps, askSteps } from "./pursuit/steps.js";
 import { styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
 import { createKin, trackKin, tackleAt, replayed, measured } from "../sim-read.js";
@@ -110,7 +110,7 @@ function toLegs(I) {
 export default function make() {
   const goal = createRead(), fooled = createRead();
   let since = -1, live = false, loose = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, cid = null, step = 0;
-  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false;
+  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false, screen = false;
   // The escape under way and the man it is meant to beat.
   const E = { q: null, of: null, who: null, from: new Float64Array(4), at: new Float64Array(4), on: false };
 
@@ -343,9 +343,11 @@ export default function make() {
       } else M.t += h;
       if (M.old && fell && playing && p.down < 3 && M.t + p.down > M.len) timeMiss(M, M.t + p.down);
     }
-    // Something else takes him: a tackle, the game's own fall.
+    // Something else takes him: a tackle, the game's own fall. The block
+    // he was knocked out of only eases away over the miss, and may still
+    // be on him for its first moments.
     const role = m.it.pose && m.it.pose.role;
-    const other = (T && inTackle(T, m.id, t)) || (m.takedown && m.takedown.w > 0.3) || (I.kind === "down" && role && role !== "floored") || (!cut && m.owned > 0.05 && !m.over && m.took && m.took.kind !== "space" && !braces(m.took.kind));
+    const other = (T && inTackle(T, m.id, t)) || (m.takedown && m.takedown.w > 0.3) || (I.kind === "down" && role && role !== "floored") || (!cut && m.owned > 0.05 && !m.over && m.took && m.took.kind !== "space" && m.took.kind !== "release" && !(m.took.kind === "block" && M.rec && M.t < 0.25) && !braces(m.took.kind));
     if (other) M.quit = true;
     if (M.quit) M.out = Math.min(1, M.out + h / 0.2);
     if (M.t >= spanOf(M) || M.out >= 1) {
@@ -432,6 +434,7 @@ export default function make() {
       // Men chasing the quarterback keep the earlier legs.
       if (live) onQb = !!s.qb && cid === s.qb.id;
       set = body && !onQb && settledRun(s);
+      screen = body && !onQb && !set && screenRun(s, cid);
       if (live && !loose) findEscape(F, s); else E.on = false;
       if (!live && !playing) E.q = null;
       if (live || (playing && misses && misses.length)) busy = 6; else if (cut) busy = 0; else if (busy > 0) busy -= step;
@@ -515,7 +518,7 @@ export default function make() {
           goal.hit = Math.max(goal.hit, bite); goal.wrap = Math.max(goal.wrap, 0.8 * bite);
           goal.gather = Math.max(goal.gather, bite * goal.square); goal.reach = Math.max(goal.reach, bite * (1 - goal.square));
           goal.drive *= 1 - bite;
-        } else readApproach(goal, rx, ry, I.vx, I.vy, cvx, cvy, top, body && !onQb, set);
+        } else readApproach(goal, rx, ry, I.vx, I.vy, cvx, cvy, top, body && !onQb, set, screen);
         const gap = goal.gap;
         if (mine) {
           // In the struggle and left on his feet by whatever plays it, he
