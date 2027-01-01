@@ -107,6 +107,8 @@ test("prediction and the lead follow the way round", () => {
 
 test("looking ahead leaves the pocket as it was", () => {
   const s = snap("gunTrey", "zIn", "cover3");
+  // Protection that counts only some rushers keeps them in a Set.
+  for (const b of s.blockers) b.block.only = new Set(s.rushers.map((d) => d.id));
   const see = () => JSON.stringify([s.pocket, s.blocks, s.events, s.t, [...s.offense, ...s.defense].map((p) => [p.x, p.y, p.vx, p.vy, p.facing, p.faceTarget, p.rush, p.block, p.kin])]);
   const before = see();
   assert.ok(forecast(s, 30).length > 5);

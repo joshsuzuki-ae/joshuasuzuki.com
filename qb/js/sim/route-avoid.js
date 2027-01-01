@@ -45,9 +45,11 @@ const RING = [[1, 0], [-1, 0], [0, 1], [0, -1], [Q, Q], [-Q, Q], [Q, -Q], [-Q, -
 // ------------------------------------------------------------ forecast
 
 // A copy of plain data, so that playing the pocket out touches nothing real.
+// Sets and maps are shared: the pocket only reads them.
 function plain(v) {
   if (!v || typeof v !== "object") return v;
   if (Array.isArray(v)) return v.map(plain);
+  if (Object.getPrototypeOf(v) !== Object.prototype) return v;
   const o = {};
   for (const k in v) o[k] = plain(v[k]);
   return o;
