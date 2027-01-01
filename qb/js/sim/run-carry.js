@@ -58,10 +58,11 @@ function chooseLane(fit, runType, yards, T, g) {
   const gap = runType === "power" || runType === "counter";
   let cut = g.weighted(CARRY.cuts[runType] || CARRY.cuts.insideZone);
   if (yards <= 0) cut = "bang";
-  let h = T.cross;
+  const w = fit.wide || 1;
+  let h = T.cross * w;
   // A gap run hits off the last man on the line, inside the kick-out.
-  if (gap && T.cross > 2.5) h = lerp(T.cross, clamp(fit.edge, 2.6, 4.5), 0.6) - 0.5;
-  let aim = T.aim + (h - T.cross) * 0.6;
+  if (gap && T.cross > 2.5) h = lerp(h, clamp(fit.edge, 2.6 * w, 4.5 * w), 0.6) - 0.5;
+  let aim = T.aim * w + (h - T.cross * w) * 0.6;
   if (cut === "bend") {
     aim = Math.max(aim, h) + (wide ? 0.3 : 0.5);
     h = aim - (wide ? g.range(2, 3.2) : g.range(1.2, 2));
@@ -138,9 +139,7 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   } else {
     const cutY = los - (lane.cut === "bang" ? 2 : 2.3);
     if (cutY - rb.y > 1) {
-      // No sharper a turn out of the mesh than a man can make.
-      const ax = X(lane.aim);
-      leg(ax, cutY, C.bend, 0.8);
+      leg(X(lane.aim), cutY, C.bend, 0.8);
     }
     const from = legs.length ? legs[0] : rb;
     const hx = clamp(X(lane.h), from.x - 3.2, from.x + 3.2);
@@ -560,7 +559,9 @@ export function createCarry(state, run) {
   };
 
   let drag = 2;
-  const was2 = [];
+  const prior = [];
+  let joins = [];
+  let fitted = false;
   const nearest = (q) => {
     let best = q;
     for (const o of state.defense) if (!(o.down > 0) && dist(o, rb) < dist(best, rb)) best = o;
@@ -572,15 +573,27 @@ export function createCarry(state, run) {
     film.tackler = q.id;
     film.arrivedT = film.t;
     const v = hypot(rb.vx, rb.vy);
+    if (q.gathering != null) {
+      state.breakdowns[q.gathering].t1 = Math.max(state.t, state.breakdowns[q.gathering].t0 + 0.15);
+      q.gathering = null;
+    }
     const T = startTackle(state, rb, q, true);
     T.spot = { x: spot.x, y: spot.y };
-    state.struggle.joins = state.defense.filter((o) => o !== q && !(o.down > 0) && !(o.blockedUntil > state.t)).sort((a, b) => dist(a, rb) - dist(b, rb)).slice(0, yards < 8 ? 2 : 1).map((o) => o.id);
+    const S = state.struggle;
+    // A struggle that fits itself to a given spot is left to it.
+    fitted = Array.isArray(S.joiners);
+    joins = fitted ? S.joiners : state.defense.filter((o) => o !== q && !(o.down > 0) && !(o.blockedUntil > state.t)).sort((a, b) => dist(a, rb) - dist(b, rb)).slice(0, yards < 8 ? 2 : 1).map((o) => o.id);
     // He slows from the speed he had.
     const dur = clamp((2 * dist(rb, spot)) / Math.max(1.5, v), dist(q, rb) > 1.3 ? 0.8 : 0.5, 1.3);
     drag = clamp((v * dur) / Math.max(0.05, dist(rb, spot)), 0.8, 3);
+    const fall = fitted ? clamp(T.t1 - T.fallT, 0.25, 0.5) : 0.35;
+    // He always goes forward to the spot.
+    if (fitted && T.fall === "back") {
+      T.fall = "forward";
+      if (T.kind === "hit") T.kind = "wrap";
+    }
     T.t1 = T.t0 + Math.min(dur, Math.max(0.3, 14.8 - film.t));
-    T.fallT = T.t0 + Math.max(0.1, T.t1 - T.t0 - 0.35);
-    if (q.gathering != null) state.breakdowns[q.gathering].t1 = state.t;
+    T.fallT = T.t0 + Math.max(0.1, T.t1 - T.t0 - fall);
   };
 
   const quarterback = (dt) => {
@@ -611,12 +624,15 @@ export function createCarry(state, run) {
       const qvy = qb.vy;
       const S = state.struggle;
       for (let i = 0; i < state.defense.length; i++) {
-        was2[2 * i] = state.defense[i].vx;
-        was2[2 * i + 1] = state.defense[i].vy;
+        const o = state.defense[i];
+        prior[2 * i] = o.vx;
+        prior[2 * i + 1] = o.vy;
+        // Only the nearest few pile on.
+        if (!fitted && o.id !== state.tackle.by && !joins.includes(o.id) && !(o.blockedUntil > state.t)) o.blockedUntil = state.t + 0.01;
       }
       const over = struggleStep(state, dt);
       // Men joining the pile come onto it without a jolt.
-      for (const h of S.holds) {
+      for (const h of S.holds || []) {
         const i = state.defense.indexOf(state.byId[h.id]);
         if (i < 0) continue;
         const o = state.defense[i];
@@ -625,21 +641,28 @@ export function createCarry(state, run) {
         const T = state.tackle;
         const left = T.t1 - state.t;
         const far = dist(o, rb);
-        if (h.id === T.by && far > 0.8 && left < 0.5) {
+        const late = h.id === T.by && far > 0.8 && left < 0.5;
+        if (late) {
           const k = (1 - 0.7 / far) / Math.max(0.12, left * 0.8);
           wx = rb.vx + (rb.x - o.x) * k;
           wy = rb.vy + (rb.y - o.y) * k;
+        } else if (fitted) continue;
+        else if (far < 0.45) {
+          // Out of the carrier's body.
+          const ux = far > 0.05 ? (o.x - rb.x) / far : from.x;
+          const uy = far > 0.05 ? (o.y - rb.y) / far : from.y;
+          wx = rb.vx + ux * (0.5 - far) * 6;
+          wy = rb.vy + uy * (0.5 - far) * 6;
         }
-        o.vx = was2[2 * i];
-        o.vy = was2[2 * i + 1];
+        o.vx = prior[2 * i];
+        o.vy = prior[2 * i + 1];
         ease(o, wx, wy, dt, far > 0.8 && left < 0.5 ? 45 : 30);
       }
-      // Only the nearest few pile on.
-      for (const o of state.defense) {
+      if (!fitted) for (const o of state.defense) {
         if (o.down > 0 || S.holds.some((h) => h.id === o.id)) continue;
         const far = dist(o, rb);
         const keep = 2.2 + ((o.num || 0) % 3) * 0.7;
-        if (far < keep + 0.8 && !S.joins.includes(o.id)) {
+        if (far < keep + 0.8 && !joins.includes(o.id)) {
           const into = ((rb.x - o.x) * o.vx + (rb.y - o.y) * o.vy) / (far || 1);
           if (into > 0.5) {
             const cut = Math.min(into - 0.5, 12 * dt) / (far || 1);
@@ -648,7 +671,7 @@ export function createCarry(state, run) {
           }
         }
       }
-      if (!over) {
+      if (!over && !fitted) {
         // The same struggle, leaving contact at his own speed.
         const T = state.tackle;
         const u = clamp((state.t - T.t0) / (T.t1 - T.t0), 0, 1);
@@ -660,6 +683,7 @@ export function createCarry(state, run) {
       qb.vy = qvy;
       quarterback(dt);
       for (const m of fit.men) {
+        if (state.byId[m.id].down > 0) state.byId[m.id].down = Math.max(0, state.byId[m.id].down - dt);
         if (m.rec < 0) continue;
         const p = state.byId[m.id];
         const q = state.byId[m.on];
@@ -710,8 +734,10 @@ export function createCarry(state, run) {
         // The ball is in his right arm: he stiff-arms only to the left.
         const mv = state.moves[state.moves.length - 1];
         const ms = state.misses[state.misses.length - 1];
-        if (mv.side > 0 && mv.kind === "stiff") mv.kind = ms.kind = "juke";
-        else if (mv.side < 0 && mv.kind === "juke" && g.chance(0.5)) mv.kind = ms.kind = "stiff";
+        if (mv && ms && mv.kind === ms.kind) {
+          if (mv.side > 0 && mv.kind === "stiff") mv.kind = ms.kind = "juke";
+          else if (mv.side < 0 && mv.kind === "juke" && g.chance(0.5)) mv.kind = ms.kind = "stiff";
+        }
       }
       view.misser = null;
     }

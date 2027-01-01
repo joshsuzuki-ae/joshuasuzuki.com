@@ -112,6 +112,13 @@ export function planRun(state) {
   if (!m || m.kind !== "handoff" || !m.path) return;
   keepBox(state);
   fitRun(state, m.runType, m.side);
+  const rb = state.byId[m.rb];
+  if (rb.block) {
+    // Kept in to block, he takes the handoff all the same.
+    state.runFit.dealt.men.push({ id: rb.id, block: rb.block, status: rb.status });
+    rb.block = null;
+    rb.status = "blocking";
+  }
   for (const r of state.receivers) {
     if (r.breaks) for (const b of r.breaks) if (b.off == null) b.off = 0;
     r.brk = null;
@@ -138,7 +145,12 @@ export function fitRun(state, runType, side) {
   const at = (p) => (late > 0 && p.truePre ? p.truePre : p);
   const L = (p) => (at(p).x - state.ballX) * side;
   const F = (p) => at(p).y - state.los;
-  const fit = { runType, side, t0: late, men: [], foes: [], jobs: [], live: false, edge: 0, bias: g.range(-0.25, 0.25) };
+  // Distances across the front were laid out for linemen 1.3 yd apart.
+  const lt = state.byId.o_LT;
+  const rt = state.byId.o_RT;
+  const W = lt && rt ? clamp(Math.abs((lt.home || lt).x - (rt.home || rt).x) / 5.2, 1, 1.4) : 1;
+  const fit = { runType, side, t0: late, men: [], foes: [], jobs: [], live: false, edge: 0, wide: W, bias: g.range(-0.25, 0.25) };
+  const w = fit.wide;
   state.runFit = fit;
   if (!state.blocks) state.blocks = [];
 
@@ -146,7 +158,7 @@ export function fitRun(state, runType, side) {
     if (p === rb || p === state.qb) continue;
     const l = L(p);
     const f = F(p);
-    const unit = p.pos === "OL" ? "line" : f < -2.6 && Math.abs(l) < 5 ? "lead" : Math.abs(l) < 6.8 ? "line" : "wide";
+    const unit = p.pos === "OL" ? "line" : f < -2.6 && Math.abs(l) < 5 ? "lead" : Math.abs(l) < 6.8 + (w - 1) * 2 ? "line" : "wide";
     fit.men.push({
       id: p.id, unit, l, f, job: "free", on: null, next: null, rec: -1, off: g.range(B.getOff[0], B.getOff[1]) + (p.label === "C" ? 0.06 : 0),
       k: g.range(0.8, 1.2), push: g.range(-1, 1) * B.push, gap: g.range(B.gap[0], B.gap[1]), lev: 0, since: 0, until: 0, leave: 0, way: null, rest: 0, luck: g.next(), hold: 0.5 - log(Math.max(0.05, g.next())) * 0.75,
@@ -199,8 +211,8 @@ export function fitRun(state, runType, side) {
     return best;
   };
   const freeFoe = (d) => !taken.has(d.id);
-  const end = front.length && front[front.length - 1].l > 2.5 ? front[front.length - 1] : null;
-  const backEnd = front.length && front[0].l < -2.5 ? front[0] : null;
+  const end = front.length && front[front.length - 1].l > 2.5 * w ? front[front.length - 1] : null;
+  const backEnd = front.length && front[0].l < -2.5 * w ? front[0] : null;
   const inner = (d) => d !== end && d !== backEnd;
   const climbers = [];
 
@@ -212,7 +224,7 @@ export function fitRun(state, runType, side) {
     if (guard && ol.length >= 4) {
       pullers.push(guard);
       if (S.pulls > 1) {
-        const wing = line.find((m) => state.byId[m.id].pos !== "OL" && m.l < -2 && m.l > -5);
+        const wing = line.find((m) => state.byId[m.id].pos !== "OL" && m.l < -2 && m.l > -5 * w);
         pullers.push(leads[0] || wing || ol[0]);
       }
     }
@@ -229,7 +241,7 @@ export function fitRun(state, runType, side) {
     // Down blocks: each man takes the defender inside him.
     const hole = fit.edge + 0.8;
     for (const d of front.filter(freeFoe).sort((a, b) => Math.abs(a.l - hole) - Math.abs(b.l - hole))) {
-      const m = nearest(line, d.l + 0.7, open, 2.6);
+      const m = nearest(line, d.l + 0.7, open, 2.6 * w);
       if (m) give(m, d, d === backEnd ? "hinge" : "down", d === backEnd ? -0.6 : -0.8);
     }
     // Backside end: the backside tackle hinges on him if he's there.
@@ -253,14 +265,14 @@ export function fitRun(state, runType, side) {
     }
     for (const d of order) {
       if (!freeFoe(d)) continue;
-      const m = nearest(line, d.l - 0.6, open, d === end || d === backEnd ? 3.2 : 2.2);
+      const m = nearest(line, d.l - 0.6, open, (d === end || d === backEnd ? 3.2 : 2.2) * w);
       if (m) give(m, d, "reach", runType === "wideZone" ? 0.55 : 0.4);
     }
     combo(S.combos);
     for (const m of leads) climbers.push(m);
   } else {
     for (const d of front.filter(freeFoe).sort((a, b) => Math.abs(a.l) - Math.abs(b.l))) {
-      const m = nearest(line, d.l, open, 3.2);
+      const m = nearest(line, d.l, open, 3.2 * w);
       // On a draw the ends are let upfield; on duo they are walled out.
       if (m) give(m, d, "base", inner(d) ? 0.2 : d.l > 0 ? -0.4 : 0.4);
     }
@@ -275,9 +287,9 @@ export function fitRun(state, runType, side) {
     for (const m of line) {
       if (!open(m)) continue;
       for (const q of line) {
-        if (q === m || !q.on || q.job === "combo" || q.job === "pull" || Math.abs(q.l - m.l) > 1.9) continue;
+        if (q === m || !q.on || q.job === "combo" || q.job === "pull" || Math.abs(q.l - m.l) > 1.9 * w) continue;
         const d = front.find((e) => e.id === q.on);
-        if (!inner(d) || Math.abs(d.l - m.l) > 2.4) continue;
+        if (!inner(d) || Math.abs(d.l - m.l) > 2.4 * w) continue;
         pairs.push({ m, q, d, w: Math.abs(d.l - 1.2) + Math.abs(d.l - m.l) * 0.5 });
       }
     }
@@ -319,7 +331,7 @@ export function fitRun(state, runType, side) {
   for (const m of fit.men) {
     if (m.job !== "pull") continue;
     const deep = m.wrap && S.pulls > 1 ? 0.6 : 0;
-    m.way = { l: m.kick ? Math.min(fit.edge + 0.3, 4.2) : Math.min(fit.edge, 3) - 0.4, f: -B.pullDepth - deep, i: 0 };
+    m.way = { l: m.kick ? Math.min(fit.edge + 0.3, 4.2 * w) : Math.min(fit.edge, 3 * w) - 0.4, f: -B.pullDepth - deep, i: 0 };
     if (m.unit === "lead") m.way = null;
   }
   for (const m of fit.men) {
@@ -532,6 +544,15 @@ export function moveFit(state, dt, run) {
     }
     if (d.by.length) pair(state, fit, S, d, q, flow, dt, run);
     else foe(state, fit, S, d, q, flow, dt, run, rb);
+    if (q.cover && d.gait !== 2 && t > d.off) {
+      // What his coverage record says of how he moves.
+      const going = d.free || (run && run.t > 0.3 && t > d.read);
+      if (going || d.gait === undefined) {
+        d.gait = going ? 2 : 1;
+        q.cover.gaits.push({ t, gait: going ? "run" : d.lvl === 2 ? "pedal" : "shuffle" });
+        if (going && q.cover.openT == null) q.cover.openT = t;
+      }
+    }
   }
   for (const m of fit.men) {
     const p = state.byId[m.id];
@@ -555,7 +576,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   let vx;
   let vy;
   if (d.lvl === 0) {
-    const edge = Math.abs(d.l) > 3.5;
+    const edge = Math.abs(d.l) > 3.5 * fit.wide;
     let push = B.drive + m.push + fit.bias + (two ? B.comboPush : 0) + (fit.lean || 0);
     if (m.lost) push -= 1.2;
     // The first surge dies away, and the front rolls on after the back.
@@ -657,7 +678,6 @@ function hold(state, fit, S, m, p, dt, run) {
   if (m.cake && age > m.cake && d.by.length === 1) {
     release(state, m, d, 0.8);
     q.down = 1.1;
-    p.down = 0.5;
     m.job = "done";
     return;
   }

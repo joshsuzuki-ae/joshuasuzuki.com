@@ -3222,7 +3222,6 @@ function planBodies(state) {
   }
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
-  planRun(state);
 }
 
 function snap(state) {
@@ -3384,6 +3383,7 @@ function snap(state) {
   log(state, "snap", "Hut!");
   state.hotFree = state.protection.free.length > 0;
   state.coverageName = call.name;
+  if (state.physics === 2 && drop.run) planRun(state);
 }
 
 // Defenders in the box (between the tight ends, inside 7 yards) versus the
