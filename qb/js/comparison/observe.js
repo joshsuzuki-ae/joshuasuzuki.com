@@ -2,7 +2,7 @@ import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
 import { filmRead } from "../sim/grading.js";
 import { keyAnswers } from "../sim/key-answer.js";
-import { downAt, beatenPress, windupOf } from "../sim/key-clock.js";
+import { downAt, beatenPress } from "../sim/key-clock.js";
 
 // What one finished snap says about how the player plays quarterback. Every
 // tendency is measured against what that snap offered, in two ways.
@@ -151,8 +151,7 @@ export function observeSnap(state, grade = null) {
   };
 
   const width = onTimeWindow(state);
-  // (With no key the mark is a beat, which is a release time.)
-  const decisionT = midThrow ? midThrow.t0 + (key ? 0 : windupOf(state)) : sacked ? downAt(state) : key || !windupOf(state) ? (ti.commandT ?? ti.t) : ti.t;
+  const decisionT = midThrow ? midThrow.t0 : sacked ? downAt(state) : (ti.commandT ?? ti.t);
   obs.time = round(sacked ? downAt(state) : ti.t, 2);
   const beats = state.beats && state.beats.length ? state.beats : null;
   const window = beats ? state.lastBeat - beats[0] + POCKET_CLOSES : 1;

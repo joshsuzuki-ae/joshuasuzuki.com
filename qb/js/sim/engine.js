@@ -3799,7 +3799,7 @@ function throwTo(state, cmd) {
     keyboard: !!cmd.keyboard,
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
-    beatDelta: beatDelta(state, state.t),
+    beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
     readSnapshot: readSnapshot(state),
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },

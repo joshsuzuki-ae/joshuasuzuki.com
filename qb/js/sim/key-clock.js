@@ -10,8 +10,8 @@ import { flightTime } from "./ball.js";
 // Tuning, in seconds unless said.
 export const KEY_CLOCK = {
   // The answer key's scan (oracle.js).
-  before: 0.2, // how long before the first beat a release is weighed
-  horizon: 0.9, // how long past the last beat the rush is timed
+  before: 0.2, // how long before the first beat a press is weighed
+  horizon: 0.9, // how long past the last beat's release the rush is timed
   sackMargin: 0.25, // room kept between a release and the rush getting home
   hitch: 0.45, // a hitch, on a drop with no beat of its own
   look: 0.45, // how long before a throw the eyes go to the man

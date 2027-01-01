@@ -45,7 +45,7 @@ const HELD = KNOBS.rhythmWidth + 0.5; // grading.js HELD_PAST past the window
 const setup = setupOf();
 const key = analyzeSnap(setup, { variants: 4, sackT: Infinity });
 
-test("a key's times are presses, and their releases fall inside the drop's window", () => {
+test("a key's times are presses inside the drop's window, a windup ahead of the release", () => {
   const s = freshSnap(setup);
   assert.equal(s.physics, 2);
   assert.equal(windupOf(s), WINDUP);
@@ -53,8 +53,8 @@ test("a key's times are presses, and their releases fall inside the drop's windo
   const last = Math.max(s.lastBeat, s.beats[0] + (s.drop.beat || KEY_CLOCK.hitch)) + s.knobs.rhythmWidth;
   for (const rd of key.reads) {
     for (const t of [rd.idealT, rd.other && rd.other.t].filter((x) => x != null)) {
-      assert.ok(t + WINDUP > Math.max(earliestRelease(s), s.beats[0] - KEY_CLOCK.before) - 1e-9, `${rd.id} pressed at ${t}`);
-      assert.ok(t + WINDUP <= last + 1e-9, `${rd.id} pressed at ${t}`);
+      assert.ok(t + WINDUP > earliestRelease(s) - 1e-9 && t > s.beats[0] - KEY_CLOCK.before - 1e-9, `${rd.id} pressed at ${t}`);
+      assert.ok(t <= last + 1e-9, `${rd.id} pressed at ${t}`);
     }
   }
   const rd = key.reads[0];
@@ -169,4 +169,16 @@ test("a concept's read starts as the route comes ready and ends at contact", () 
   }
   assert.ok(started !== null && through !== null && started <= through);
   if (p.breaks && p.breaks[0]) assert.ok(started <= p.breaks[0].t + 0.02, `read starts at ${started}, break at ${p.breaks[0].t}`);
+});
+
+test("with no key, the press is what is held against the beats", () => {
+  const s = freshSnap(setup);
+  const id = s.reads[0].id;
+  const t = s.lastBeat + s.knobs.rhythmWidth - WINDUP / 2;
+  const z = play(setup, { id, t });
+  assert.ok(z.throwInfo, "the ball gets out");
+  assert.ok(z.throwInfo.t > s.lastBeat + s.knobs.rhythmWidth);
+  assert.ok(Math.abs(z.throwInfo.beatDelta - (z.throwInfo.commandT - s.lastBeat)) < 1e-9);
+  z.analysis = null;
+  assert.equal(gradeSnap(z).checks.timing, "on");
 });

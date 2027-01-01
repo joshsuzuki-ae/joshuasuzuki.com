@@ -8,7 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
-import { downAt, beatenPress, contactYards, atContact, windupOf } from "./key-clock.js";
+import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
 import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
@@ -355,17 +355,17 @@ function gradePlay(state) {
     else if (v.verdict === "step" && (view.credited(oracleRead) || view.isAnswer(oracleRead))) notes.push(`A shade early: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
-    // (Beats are release times, so the release is what is held against them.)
     const d = ti.beatDelta;
-    const lateBy = ti.t - state.lastBeat;
-    if (d < -w && ti.t < state.beats[0] - w) {
+    const at = ti.windT !== undefined ? ti.commandT ?? ti.t : ti.t;
+    const lateBy = at - state.lastBeat;
+    if (d < -w && at < state.beats[0] - w) {
       checks.timing = "early";
       notes.push("Threw before the top of the drop. Fast is good; off-platform costs accuracy.");
-    } else if (Math.abs(d) <= w || (d < 0 && ti.t <= state.lastBeat) || lateBy <= w) checks.timing = "on";
+    } else if (Math.abs(d) <= w || (d < 0 && at <= state.lastBeat) || lateBy <= w) checks.timing = "on";
     else {
       checks.timing = "late";
       checks.lateBy = lateBy - w;
-      if (checks.lateBy > LATE) notes.push(`Late: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last beat. Let your feet tell you when.`);
+      if (checks.lateBy > LATE) notes.push(`Late: released at ${at.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last beat. Let your feet tell you when.`);
     }
   }
 
@@ -1375,8 +1375,7 @@ function sackGrade(state, checks, ctx, at = downAt(state)) {
   const answer = ctx.an && ctx.view.last;
   // A press the rusher beat is excused only if it came inside the allowance.
   const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
-  // (With no key the limit is a release time, and the press comes before it.)
-  const queued = !!press && press.t0 + (answer ? 0 : windupOf(state)) <= limit;
+  const queued = !!press && press.t0 <= limit;
   const heldPast = answer && answer.value >= 0.25 && at > limit && !queued;
   const heldLong = !answer && at > limit && !queued;
   if (heldPast || heldLong) {
@@ -1776,7 +1775,7 @@ function intNote(state, beats = true) {
   // (The stare is his own only when the game hands him the eyes; QB1's quarterback works them himself.)
   if (ti && ti.stare > 0.8) return eyesAreHis(state) ? "Picked. You stared him down and the defender read your eyes all the way." : "Picked. His eyes had been on that man the whole way, and the defender read them.";
   // (Off schedule in good time, under free scrambling, no beat was missed.)
-  if (beats && ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
+  if (beats && ti && (ti.windT !== undefined ? ti.commandT ?? ti.t : ti.t) - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
   if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage.`;
   return "Picked off in the throwing lane. Find the underneath defender before you let it go.";
 }

@@ -269,12 +269,13 @@ export function analyzeSnap(setup, opts = {}) {
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
   // On the measured clock the press comes a windup before the release. The
-  // key's times are presses: each is judged by the field as it stands when
-  // that ball leaves, and held against the beats, which are release times.
+  // key's times and the beats are presses: each press is judged by the field
+  // as it stands when that ball leaves, and keeps its room from the rush
+  // counted from that release.
   const wind = windupOf(scan);
   const HITCH = KEY_CLOCK.hitch;
   const margin = KEY_CLOCK.sackMargin + wind;
-  const horizon = scan.lastBeat + KEY_CLOCK.horizon;
+  const horizon = scan.lastBeat + KEY_CLOCK.horizon + wind;
   let sackT = Infinity;
   let tick = 0;
   while (scan.phase !== "dead" && scan.t < horizon) {
@@ -283,7 +284,7 @@ export function analyzeSnap(setup, opts = {}) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
     }
-    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before)) {
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
       for (const s of readSnapshot(scan)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
@@ -316,7 +317,7 @@ export function analyzeSnap(setup, opts = {}) {
     // On a drop with no hitches the last beat is the set: one hitch past it
     // is still a beat.
     const lastBeat = Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH));
-    let last = flip ? Infinity : Math.max(lastBeat - wind, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
+    let last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
     // (Under setup.screenRules, early enough that he holds behind the line through all of it.)
     const rules = scan.screen && ((scan.screen.men && scan.screen.men[rd.id]) || scan.screen.rules);
     if (!flip && rules && rules.id === rd.id && curve.length) last = Math.min(last, Math.max(rules.lastKey, curve[0].t));
@@ -327,7 +328,7 @@ export function analyzeSnap(setup, opts = {}) {
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.
       const w = scan.knobs.rhythmWidth;
-      const onBeat = scan.beats.some((b) => Math.abs(c.t + wind - b) <= w);
+      const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
       const score = c.open + (onBeat ? 0.08 : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
