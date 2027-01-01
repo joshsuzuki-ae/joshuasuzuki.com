@@ -143,11 +143,14 @@ export default function create() {
         const I = m.intent, q = m.it.pose;
         if (I.kind === "block" && I.why === "block" && m.anim && !q.engaged && !I.partner && !m.it.v && (through || !(q.rise < 0.5))) {
           toLegs(I); I.kind = I.speed > 0.6 ? "run" : "stand"; I.fade = 0.3;
-          if (through) {
-            // Faces the way he runs.
-            const v = I.speed / (F.scale || 1);
-            I.face = DOWNFIELD + (v > 0.05 ? clamp(wrap(Math.atan2(I.vy, I.vx) - DOWNFIELD), -1.6, 1.6) * smooth(0.3, 1.5, v) : 0);
-            I.look = I.chest = I.bow = 0;
+        }
+        if (through && I.legs && !I.why && !I.down && !(I.rising > 0) && !q.engaged && m.layer !== "stance") {
+          // Faces the way he runs, also once the ball is thrown.
+          const u = smooth(0.4, 1.4, I.speed / (F.scale || 1)) * (1 - smooth(sellsTill - 0.3, sellsTill, F.play.t));
+          if (u > 0) {
+            I.face += wrap(DOWNFIELD + clamp(wrap(Math.atan2(I.vy, I.vx) - DOWNFIELD), -1.6, 1.6) - I.face) * u;
+            I.look *= 1 - u; I.chest *= 1 - u; I.bow *= 1 - u;
+            if (I.kind === "shuffle" && u > 0.5) I.kind = "run";
           }
         }
         if (through && !I.why && (!m.layer || m.layer === "trench")) m.layer = "handoff";

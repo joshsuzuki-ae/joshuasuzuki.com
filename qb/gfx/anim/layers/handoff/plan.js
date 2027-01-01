@@ -126,7 +126,7 @@ export function runsThrough(s) {
   if (!p || (p.screenBlock && p.screenBlock.released)) return 0;
   if (M.kind === "option" && s.optionKeep) return Math.max(D, at) + 1;
   // Kept in to block with a man to pick up, he goes back to that.
-  return at + (p.block && p.block.rusherId ? 0.2 : 0.6);
+  return at + (p.block && p.block.rusherId ? 0.2 : 0.8);
 }
 
 // Plans already made, so that a decision that rewrites s.mesh leaves the
@@ -223,8 +223,8 @@ export function planFor(s, F) {
     // Waited for, the spot was moved to where the back took it.
     const waited = X.option && M.given === true && M.t > X.T + 0.05;
     if (X.option && X.style === "cross" && X.kind !== "rpo") {
-      const foe = waited && s.conflictId != null && s.byId ? s.byId[s.conflictId] : null, fh = foe && (foe.home || foe);
-      X.reads = waited ? !!fh && num(s.ballX) && (fh.x - s.ballX) * side < 0 : (M.x - X.ex) * side < 0;
+      // t0 stays where it was laid out.
+      X.reads = waited ? num(M.t0) && X.T - M.t0 < 0.15 : (M.x - X.ex) * side < 0;
     }
     if (end) { X.mx = end.x - X.ex; X.my = end.y - X.ey; }
     else if (waited) {
@@ -490,7 +490,8 @@ export function timeIt(X, s, F, m, mem, K) {
     // Known ahead, a quick one is pulled a touch sooner.
     const soonest = old ? Math.min(D, Math.max(K.c0 + 0.08, D - 0.1)) : Math.min(K.c1, from);
     K.c1 = Math.max(soonest, Math.min(K.c1, K.rel - 0.32));
-    pull = clamp((K.rel - K.c1) * 0.6, 0.12, pull);
+    // A pull already under way keeps its pace.
+    if (from <= K.c1 + 0.02 || !live) pull = clamp((K.rel - K.c1) * 0.6, 0.12, pull);
   } else if (K.known === "keep" && K.rel < Infinity && !K.flip) {
     // Out of the mesh in time to throw.
     const latest = Math.max(K.r0, K.rel - 0.3);
