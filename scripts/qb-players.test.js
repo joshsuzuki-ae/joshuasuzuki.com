@@ -7781,7 +7781,7 @@ test("engaged blockers keep both hands on the chest or pads below the rusher's s
     assert.strictEqual(abvOwnSh, 0, `scale ${scale}: blocker hand rose >0.05 yd above own shoulder ${abvOwnSh}/${olArmFrames} times`);
     assert.strictEqual(abvFoeRim, 0, `scale ${scale}: blocker hand rose above rusher helmet rim ${abvFoeRim}/${olArmFrames} times`);
     assert.strictEqual(abvFoeSh, 0, `scale ${scale}: blocker hand rose above rusher shoulder line ${abvFoeSh}/${olArmFrames} times (max=+${maxOverFoeSh.toFixed(3)} yd)`);
-    // (The shaped pocket holds a rusher's chest to the quarterback and his blocker square to him, so outside reaches are rare there: about 100-250 frames in these plays.)
+    // (The shaped pocket holds a rusher's chest to the quarterback and his blocker square to him, so outside reaches are rare there: about 100-160 frames in these plays.)
     assert.ok(reachFarFrames > (shaped ? 60 : 600) && reachFarReachable > (shaped ? 50 : 400), `scale ${scale}: expected outside-reach far-hand frames, got ${reachFarFrames} (${reachFarReachable} reachable)`);
     assert.ok(reachFarGapSum / reachFarFrames < 0.18, `scale ${scale}: outside-reach far-hand mean gap=${(reachFarGapSum / reachFarFrames).toFixed(3)} yd (expected < 0.18)`);
     assert.ok(reachFarOff15 / reachFarReachable < 0.2, `scale ${scale}: reachable outside-reach far hand >0.15 yd off rusher on ${(100 * reachFarOff15 / reachFarReachable).toFixed(1)}% (${reachFarOff15}/${reachFarReachable})`);
@@ -8075,7 +8075,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
   const SWEEP_FRAMES = 600;
   const SWEEP_AFTER_WIN = -0.1;
   // A beaten lineman displaced beside a third player while the ball is in the air.
-  const THIRD = { play: "shanahan/aceTwins/burnerPost/", seed: 8, blocker: "o_LT", third: "o_F" };
+  const THIRD = { play: "mccarthy/gunEmpty/spacing/", seed: 8, blocker: "o_RT", third: "o_C" };
 
   // Five-book sweep covering all five playbooks (4 plays/book x 2 coverages x 3 seeds = 120 plays).
   const bookPlays = [
@@ -8800,7 +8800,7 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
     return { ticks, maxRRate, maxBRate, minD, maxSlowBSpd, maxCloseJump, pausePairMove, pauseFaceMove };
   }
 
-  const EASE_CASES = [[11, "d_LE"], [8, "d_LE"]];
+  const EASE_CASES = [[2, "d_LE"], [5, "d_RE"]];
   for (const [seed, rId] of EASE_CASES) {
     const r1 = runSchedule({ seed, rId, mode: "1.0x" });
     const r05 = runSchedule({ seed, rId, mode: "0.5x" });
