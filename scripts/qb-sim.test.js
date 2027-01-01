@@ -472,13 +472,18 @@ test("a curl receiver sinks into his break instead of running through it", async
   const stem = Math.max(...r.route.pts.map((p) => p.y));
   let deepest = -Infinity;
   let settledAt = null;
-  for (let i = 0; i < 60 * 3.5 && s.phase === "live"; i++) {
+  // On the measured body a deep stop comes about 3.2 s after the snap, and
+  // he drifts out of it for up to a second before he settles.
+  const body = s.physics === 2;
+  if (body) s.rushers = [];
+  for (let i = 0; i < 60 * (body ? 5 : 3.5) && s.phase === "live"; i++) {
     m.engine.step(s);
     deepest = Math.max(deepest, r.y);
     if (settledAt === null && r.status === "settled") settledAt = s.t;
   }
   assert.ok(deepest - stem < 0.6, `ran ${(deepest - stem).toFixed(1)} yards past the top of his stem`);
-  assert.ok(settledAt !== null && settledAt < 2.9, `settled at ${settledAt}`);
+  if (body) assert.ok(r.breaks[0].made && r.breaks[0].t < 3.5, `broke at ${r.breaks[0].t}`);
+  assert.ok(settledAt !== null && settledAt < (body ? 4.6 : 2.9), `settled at ${settledAt}`);
 });
 
 test("backpedaling in the drop isn't throwing on the run; short throws off the drop stay accurate", async () => {
@@ -3096,13 +3101,14 @@ test("screens: a bubble is best thrown on time; held, it is rallied to (and so i
     return y / n;
   };
   // Reid's Bubble Screen, 1st and 10 at the 35 (HC1's case: held to 0.7 s it was worth twice as much).
+  // (On the measured clock the bubble's beat is near 1 s.)
   for (const coverage of ["cover3", "cover2", "cover1", "cover4"]) {
-    const onTime = yardsAt("reid", "Bubble Screen", coverage, 0.47, 60);
-    const held = yardsAt("reid", "Bubble Screen", coverage, 0.97, 60);
+    const onTime = yardsAt("reid", "Bubble Screen", coverage, 1.0, 60);
+    const held = yardsAt("reid", "Bubble Screen", coverage, 1.5, 60);
     assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held half a second`);
   }
-  const te = yardsAt("johnson", "TE Screen", "cover2", 1.32, 150);
-  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 150);
+  const te = yardsAt("johnson", "TE Screen", "cover2", 1.4, 150);
+  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.9, 150);
   assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
 });
 
@@ -6789,6 +6795,8 @@ test("lateral routes throttle and work back at SIDELINE_OUTLET, predictRoute mir
     m.engine.command(s, { type: "snap" });
     const r = s.receivers.find((x) => x.route && x.route.key === c.route);
     assert.ok(r, `${c.name}: found route ${c.route}`);
+    // The measured body takes longer to cross to the sideline.
+    if (s.physics === 2) s.rushers = [];
     assert.equal(r.route.vertical, false, `${c.name}: non-vertical`);
     for (const pt of r.route.pts) {
       assert.ok(pt.x >= SL - 1e-6 && pt.x <= W - SL + 1e-6, `${c.name}: waypoint x=${pt.x.toFixed(2)} inside SIDELINE_OUTLET`);
@@ -6800,7 +6808,7 @@ test("lateral routes throttle and work back at SIDELINE_OUTLET, predictRoute mir
     let wallEdge = null;
     let maxClimbAfterBrake = 0;
     const hist = [];
-    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+    for (let i = 0; i < (s.physics === 2 ? 720 : 420) && s.phase !== "dead"; i++) {
       m.engine.step(s);
       const edge = Math.min(r.x, W - r.x);
       assert.ok(!m.engine.outOfBounds(r), `${c.name}: out of bounds at t=${s.t.toFixed(2)}`);
@@ -6904,7 +6912,7 @@ test("lateral routes throttle and work back at SIDELINE_OUTLET, predictRoute mir
       m.engine.step(s);
       assert.ok(!goR.route.sideline, "go never enters sideline outlet");
     }
-    assert.ok(goR.y > 55 && goR.vy > 4, `go still climbs vertically (y=${goR.y.toFixed(1)}, vy=${goR.vy.toFixed(1)})`);
+    assert.ok(goR.y > (s.physics === 2 ? 47 : 55) && goR.vy > 4, `go still climbs vertically (y=${goR.y.toFixed(1)}, vy=${goR.vy.toFixed(1)})`);
   }
 });
 

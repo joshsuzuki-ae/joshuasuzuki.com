@@ -7,7 +7,7 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
 import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
-import { CONTACT, startTackle, struggleStep, missed } from "./contact.js";
+import { startTackle, struggleStep, missed } from "./contact.js";
 import { TRACKS, along, carryOutStep } from "./mesh.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
@@ -955,13 +955,6 @@ export function createCarry(state, run) {
       const o = state.byId[view.misser];
       if (dist(o, rb) < 1.8) {
         missed(state, rb, o);
-        // The ball is in his right arm: he stiff-arms only to the left.
-        const mv = state.moves[state.moves.length - 1];
-        const ms = state.misses[state.misses.length - 1];
-        if (mv && ms && mv.kind === ms.kind) {
-          if (mv.side > 0 && mv.kind === "stiff") mv.kind = ms.kind = "juke";
-          else if (mv.side < 0 && mv.kind === "juke" && typeof CONTACT.missDown === "number" && g.chance(0.5)) mv.kind = ms.kind = "stiff";
-        }
       }
       view.misser = null;
     }
