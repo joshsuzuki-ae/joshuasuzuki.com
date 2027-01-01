@@ -22,8 +22,8 @@ import { coverSteer } from "./cover-move.js";
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
   // digs have broken. `set` and `fake` are seconds added to the drop and
-  // the fake (`fitGun` scales `set` from the gun), `hitches` and `beat` the
-  // rhythm after it. `dig` is for concepts that carry a dig, `wheel` for a
+  // the fake (from the gun `fitGun` scales `set` and the fake keeps its
+  // time), `hitches` and `beat` the rhythm after it. `dig` is for concepts that carry a dig, `wheel` for a
   // back's wheel out of the fake, `shot` for the rest.
   digs: { dig: true, daggerDig: true, basic: true },
   fitGun: 0.6,
@@ -72,6 +72,7 @@ export const PA = {
     crossBoot: { v: 4.2, deg: 78, carry: 0.1, stop: 0.9, bend: 55 },
     sameBoot: { v: 3.0, deg: 5, carry: 0.12, stop: 0.9, bend: 45 },
   },
+  sameAt: 40, // degrees off straight ahead of him a back on the fake's side passes
   cross: 0.8, // share of gun fakes that cross in front of him
   maxV: 5.6,
   into: 0.1, // seconds past the mesh before a route takes over
@@ -142,7 +143,7 @@ export function fitFake(key, d, play, qb) {
   const f = row[what];
   if (!f) return d;
   d.setTime = r3(d.setTime + f.set * (qb === "center" ? 1 : PA.fitGun));
-  if (f.fake) d.fake = r3(d.fake + f.fake);
+  if (f.fake && qb === "center") d.fake = r3(d.fake + f.fake);
   d.hitches = Math.max(d.hitches || 0, f.hitches);
   d.beat = f.beat;
   d.fit = what;
@@ -494,17 +495,23 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const qv = curveVel(c, tm, { x: 0, y: 0 });
   const s = F.side;
   const sweeps = routes && rb.route.key === "wheel" && !same && !F.cross;
-  const ux = s * sin(deg * DEG);
-  const uy = cos(deg * DEG);
+  let ux = s * sin(deg * DEG);
+  let uy = cos(deg * DEG);
   let nx;
   let ny;
   if (same) {
     // From beside him he steps in and goes by in front of his shoulder.
-    nx = s * cos(deg * DEG);
-    ny = 0.55;
-    const l = hypot(nx, ny);
-    nx /= l;
-    ny /= l;
+    const a = (PA.sameAt + deg * 0.5) * DEG;
+    nx = s * sin(a);
+    ny = cos(a);
+    const cx = q.x + nx * gap - rb.x;
+    const cy = q.y + ny * gap - rb.y;
+    const cl = hypot(cx, cy) || 1;
+    ux = lerp(ux, cx / cl, 0.6);
+    uy = lerp(uy, cy / cl, 0.6);
+    const l = hypot(ux, uy) || 1;
+    ux /= l;
+    uy /= l;
   } else {
     // Beside the quarterback, square to how the two pass each other, so the
     // mesh is where they are closest.
@@ -534,8 +541,8 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
     // Across and a touch back first, so he comes through in front.
     ay -= 0.35;
   } else if (same) {
-    ax = ux;
-    ay = uy;
+    ax = lerp(ax, ux, 0.5);
+    ay = lerp(ay, uy, 0.5);
   } else if (al > 1.5) {
     ax = lerp(ax, ux, 0.3);
     ay = lerp(ay, uy, 0.3) + 0.4;
