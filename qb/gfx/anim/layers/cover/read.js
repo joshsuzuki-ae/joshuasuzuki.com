@@ -209,7 +209,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
     // Hips open toward the middle of the field.
     const d = v > 0.6 ? dir : UP;
     K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - d)) || 1;
-    K.angle = 1.25 - 0.3 * smooth(3.5, 7, v);
+    K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
     K.open = -K.inside;
     if (v <= 0.6) { K.bail = 0; K.square = DOWN + R.inside * 0.9; }
   } else if (logged) {
@@ -235,28 +235,30 @@ export function readCover(R, m, F, T, men, qb, dt) {
       else if (Array.isArray(L)) K.ask = ASK.still;
     } else if (unopened && !isOpen) {
       if (soon < 3.6) K.hold = true;
-      if (corner && (press || ketch) && R.has && R.mvy > 3 && Math.abs(R.lat) < 2.5 && cushion < (doubt ? 1.2 : 0.4) && since > 0.5) { K.hold = false; K.go = true; }
+      if (corner && (press || ketch) && R.has && R.mvy > 3 && Math.abs(R.lat) < 2.5 && cushion < (doubt ? 1.5 : 0.4) && since > 0.5) { K.hold = false; K.go = true; }
     } else if (ask === ASK.run && !isOpen) {
       if (!doubt) {
         // Told to run, he turns as he sets off.
         if (soon < 1.3 && !(threat && cushion < 2.5 && v > 0.7)) K.hold = true;
       } else if (press || ketch) {
         if (R.has && cushion > (press ? 1.2 : 2) && soon < 3.4 && Math.abs(R.lat) < 3) K.hold = true;
-        else if (R.has && R.kind !== 2 && cushion < 1.2 && R.mvy > 3 && Math.abs(R.lat) < 2.5) K.go = true;
+        else if (R.has && R.kind !== 2 && cushion < 1.5 && R.mvy > 3 && Math.abs(R.lat) < 2.5) K.go = true;
         else if (soon < 1.6) K.hold = true;
       } else if (offMan) {
         if (R.has && cushion > 4.1 && soon < 5) K.hold = true;
         else if (soon < 3.2 && !(threat && cushion < 3)) K.hold = true;
       } else {
         // A drop told to run at once keeps pedaling or sliding while legs can.
-        const lim = back > Math.abs(I.vx) * 0.8 ? (R.kind === 2 ? 4.8 : 5.4) : 5.3;
+        let lim = back > Math.abs(I.vx) * 0.8 ? (R.kind === 2 ? 4.8 : 5.4) : 5.3;
+        // Having run once already, or come upon well into a run, he runs sooner.
+        if (R.opened) lim = fresh ? (t - R.askedT > 0.9 ? 3.6 : lim - 0.6) : Math.min(lim, 4);
         if (soon < lim && !(threat && R.kind !== 2 && cushion < 3.2 && soon > 2.5)) K.hold = true;
       }
     } else if ((press || ketch) && R.kind !== 2 && !isOpen && !R.opened && R.has && R.mvy > 3.5 && cushion < (doubt ? 0.8 : 0.1) && Math.abs(R.lat) < 2.5 && since > 0.5) K.go = true;
     if (isOpen && doubt) {
       // A doubtful log's latest change waits its turn, and he squares up
       // again only once he has come down to a speed legs pedal at.
-      if ((ask === ASK.pedal || ask === ASK.shuffle) && (t - R.askedT < 0.2 || v > 3.8)) K.ask = ASK.run;
+      if ((ask === ASK.pedal || ask === ASK.shuffle) && (t - R.askedT < 0.25 || v > 3 || R.kin.accel > 1.5)) K.ask = ASK.run;
     }
   } else if (!air && !scramble && !bail) {
     if ((press || ketch) && !R.opened && R.has && R.far < 7) {

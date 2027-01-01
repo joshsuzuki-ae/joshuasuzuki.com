@@ -142,7 +142,7 @@ export default function make() {
           const off = Math.abs(wrap(S.dir - a.heading));
           const turning = C.owns && (S.flip ? C.ran < 0.45 : C.ran < (v > 6.5 ? 0.12 : S.from === 0 || R.drive > 0.4 ? 0.3 : 0.2));
           // Slow, or caught going across his hips, he stays on his own feet.
-          const slow = C.owns ? v < 2.8 : v < 2.0;
+          const slow = C.owns ? v < (R.doubt ? 3.4 : 2.8) : v < 2.0;
           const across = C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4;
           C.owns = C.snap ? v < 2.2 : !!(turning || slow || across);
           if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
@@ -224,7 +224,7 @@ export default function make() {
     }
     A.look = look;
     let chest = clamp(wrap(look - h), -1.5, 1.5) * 0.35;
-    if (S.bail > 0.05) chest = R.K.inside * 0.5 * S.bail + chest * (1 - S.bail);
+    if (S.bail > 0.05) chest = R.K.inside * 0.6 * S.bail + chest * (1 - S.bail);
     else if (press) chest *= 0.5;
     A.chest = chest;
   }
