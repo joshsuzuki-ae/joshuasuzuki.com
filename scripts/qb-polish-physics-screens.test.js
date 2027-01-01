@@ -131,6 +131,20 @@ test("late throws still draw flags and on-time ones never do", () => {
   assert.ok(flags >= n * 0.7, `${flags} of ${n} clear`);
 });
 
+test("without screen rules a screen held too long is read by the defense", () => {
+  for (const r of PLAYED) assert.equal(!!r.s.screen.cap, !r.fp);
+  const yds = (late) => {
+    const out = [];
+    for (let i = 0; i < 15; i++) {
+      const s = playScreen(screenSnap(plain(screenSetup(i).setup), { extra: { throwSeed: 500 + i } }), (q) => q.screen.cap.lastKey + late);
+      out.push(s.result ? s.result.yards || 0 : 0);
+    }
+    return mean(out);
+  };
+  const on = yds(-0.1), held = yds(0.6);
+  assert.ok(held < on - 1.5, `${held} held against ${on} on time`);
+});
+
 test("bubble and stalk routes on other plays take the same legs; option screens keep theirs", () => {
   const more = { down: 1, togo: 10, los: 35, customPlay: { name: "Custom", family: "quick", routes: { f1: "stalk", f2: "bubble", f3: "go", b1: "hitch", rb: "block" }, reads: ["f2", "b1"] } };
   const { setup } = optionSetup(0, more, ["curlFlat", "gunTrips"]);

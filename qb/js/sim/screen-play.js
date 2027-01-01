@@ -58,8 +58,8 @@ export const SCREEN_PLAY = {
   ready: { rb: 3.0, te: 2.0 }, // yards short of his first spot that he is out and can be thrown to
   start: 0.15, // seconds from the snap to a bubble man's first step
   // A called bubble that finishes past the line (without setup.screenRules)
-  // starts with the other receivers, runs wider and finishes nearer the line.
-  upfield: { wait: 0.2, widen: 1.4, finish: 0.5 },
+  // starts with the other receivers and finishes nearer the line.
+  upfield: { wait: 0.2, finish: 0.5 },
   bubbleRead: 0.55, // seconds later the defense reads a bubble
 
   // The screen man, in yd/s.
@@ -118,6 +118,22 @@ export const SCREEN_PLAY = {
   breakAt: { rb: 5, te: 4.6, bubble: 4.2, other: 4.6 }, // yards from the carrier that a tackler breaks down
   breakPace: { rb: 2.3, te: 2.5, bubble: 2.7, other: 2.5 }, // yd/s he comes in with
   hot: 0.1, // share either way of the pursuit's pace from snap to snap
+
+  // Without setup.screenRules: seconds past his first moment (on a bubble,
+  // past the set) the key may time a screen, as screen-rules.js has them.
+  keyRoom: { rb: 0.25, te: 0.25, bubble: 0.42 },
+  // And what a screen held past that meets: the defense reads it.
+  held: {
+    from: 0.1, // seconds past that moment the defense starts to read it
+    over: 0.45, // seconds until it has read all of it
+    reach: 16, // yards from the screen man within which defenders come down
+    pace: 7.5,
+    at: 0.5, // yards upfield of him that they come to
+    pursue: 0.2, // more of their top speed in pursuit
+    breakAt: 2.5,
+    breakPace: 4,
+    odds: 0.5, // scale on the chance a block is won
+  },
 
   // Bubble and stalk routes on other plays.
   back: 8, // yards off the ball on the far side from which a stalk blocker stays there
@@ -182,13 +198,14 @@ export function startScreenPlay(state, target) {
   }
   const route = target.route;
   route.vary = g.range(1 - K.vary, 1 + K.vary);
-  // A bubble that finishes past the line runs a wider arc, so that on the
-  // later clock it is still caught near the line. (Same waypoints.)
+  // A bubble that finishes past the line is flattened, so that on the later
+  // clock it is still caught near the line. (Same waypoints.)
   if (kind === "bubble" && route.pts[route.pts.length - 1].y > state.los) {
     const U = K.upfield;
     route.wait = U.wait;
-    route.pts = route.pts.map((p, i) => ({ ...p, x: clamp(target.x + (p.x - target.x) * U.widen, 1.5, FIELD_WIDTH - 1.5), y: i === route.pts.length - 1 ? Math.min(p.y, state.los + U.finish) : Math.min(p.y, state.los - 0.8) }));
+    route.pts = route.pts.map((p, i) => ({ ...p, y: i === route.pts.length - 1 ? Math.min(p.y, state.los + U.finish) : Math.min(p.y, state.los - 0.8) }));
   }
+  let ready = 0;
   if (route.key === "screen") {
     route.delay = K.delay[line];
     // A back coming from depth is out, and can be thrown to, on the way to
@@ -196,9 +213,44 @@ export function startScreenPlay(state, target) {
     const wp = route.pts[0];
     const cut = K.ready[line];
     if (route.pts.length > 1 && hypot(wp.x - target.x, wp.y - target.y) > cut) route.outBy = cut;
-    sc.releaseAt = Math.max(sc.releaseAt, readyAt(target) - K.lead[line]);
+    ready = readyAt(target);
+    sc.releaseAt = Math.max(sc.releaseAt, ready - K.lead[line]);
   }
   sc.hot = g.range(-1, 1);
+  const drop = state.drop;
+  const su = state.setup || {};
+  // The latest press the key may choose (oracle.js reads it as it reads
+  // rules.lastKey). Under setup.screenRules the foul is what a held screen costs.
+  if (!su.screenRules && !su.freeScramble && drop && K.keyRoom[kind] != null) {
+    const lastBeat = drop.setTime + (drop.hitches || 0) * (drop.beat || 0);
+    const lastKey = route.key === "screen" ? Math.max(drop.setTime - 0.2, ready, Math.min(drop.setTime, ready + 0.3)) + K.keyRoom[kind] : Math.max(lastBeat, drop.setTime + K.keyRoom[kind]);
+    sc.cap = { id: target.id, lastKey };
+  }
+}
+
+// How far the defense has read a screen held too long, 0 to 1.
+function heldFor(state) {
+  const sc = state.screen;
+  if (!sc.cap) return 0;
+  const ti = state.throwInfo;
+  const t = ti ? ti.commandT ?? ti.t : state.throwQueue ? state.throwQueue.t0 : state.t;
+  return clamp((t - sc.cap.lastKey - K.held.from) / K.held.over, 0, 1);
+}
+
+// A defender coming down for a screen held too long. False when he isn't.
+export function sniffOut(state, d, dt) {
+  const sc = state.screen;
+  if (!sc.cap || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner || state.scramble || heldFor(state) <= 0) return false;
+  if (d.rush || d.blockedUntil > state.t) return false;
+  const r = state.byId[sc.targetId];
+  const tx = r.x + r.vx * 0.35;
+  const ty = Math.max(r.y + r.vy * 0.35 + K.held.at, state.los + K.held.at);
+  const g = hypot(tx - d.x, ty - d.y);
+  if (g > K.held.reach) return false;
+  leavesCover(state, d);
+  d.faceTarget = g < 4 ? { x: r.x, y: r.y } : null;
+  comeFor(d, tx, ty, Math.min(K.held.pace, d.attrs.speed, 1.5 + g), dt);
+  return true;
 }
 
 // A rusher the releasing line lets through.
@@ -498,7 +550,7 @@ export function screenOdds(state, b, manDb, d = null) {
   const p = manDb ? K.manWin : K.win[b.pos] ?? 0.6;
   const kind = state.screen.kind;
   if (!kind) return p;
-  return p * K.odds[kind] * (b.screenBlock.last ? K.again : 1) * (d && d.shedBy ? K.beaten : 1);
+  return p * K.odds[kind] * (b.screenBlock.last ? K.again : 1) * (d && d.shedBy ? K.beaten : 1) * lerp(1, K.held.odds, heldFor(state));
 }
 
 // Records a block made, in s.blocks.
@@ -545,7 +597,7 @@ export const mayTake = (state, b, d) => !(b.screenBlock.last === d.id && b.scree
 export function holdBlock(state, b, d, focus, dt) {
   const sb = b.screenBlock;
   if (sb.full && state.ball.state !== "held") {
-    if (K.renew > 0 && d.blockedUntil === sb.until) d.blockedUntil = sb.until = Math.max(d.blockedUntil, state.t + sb.full * K.renew);
+    if (K.renew > 0 && d.blockedUntil === sb.until) d.blockedUntil = sb.until = Math.max(d.blockedUntil, state.t + sb.full * K.renew * (1 - heldFor(state)));
     sb.full = 0;
   }
   const gap = sb.gap || K.gap;
@@ -711,12 +763,13 @@ export function triggerOn(state, d, dt) {
   const sc = state.screen;
   const b = state.ball;
   if (!sc || !sc.kind || state.phase !== "air" || b.targetId !== sc.targetId || b.throwaway || !b.target) return false;
-  if (state.t < b.releaseT + K.trigger[sc.kind] * (d.ai.ballReact ? clamp(d.ai.ballReact / 0.27, 0.7, 1.4) : 1)) return false;
+  const late = heldFor(state);
+  if (state.t < b.releaseT + K.trigger[sc.kind] * (1 - late) * (d.ai.ballReact ? clamp(d.ai.ballReact / 0.27, 0.7, 1.4) : 1)) return false;
   if (d.rush || b.target.y > state.los + 2) return false;
   const tx = b.target.x;
-  const ty = Math.max(b.target.y + K.triggerAt, state.los + 0.5);
+  const ty = Math.max(b.target.y + lerp(K.triggerAt, K.held.at, late), state.los + 0.5);
   const g = hypot(tx - d.x, ty - d.y);
-  if (g > K.triggerFrom) return false;
+  if (g > lerp(K.triggerFrom, K.held.reach, late)) return false;
   leavesCover(state, d);
   d.faceTarget = g < 4 ? { x: tx, y: b.target.y } : null;
   comeFor(d, tx, ty, Math.min(pursuit(state, d, g), 2 + g), dt);
@@ -737,7 +790,7 @@ function comeFor(d, tx, ty, want, dt) {
   go(d, dx, dy, want, dt, 1, 1, 1);
 }
 
-const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + K.hot * (state.screen.hot || 0) + K.pursueFar * clamp((g - 6) / 10, 0, 1));
+const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + K.held.pursue * heldFor(state) + K.hot * (state.screen.hot || 0) + K.pursueFar * clamp((g - 6) / 10, 0, 1));
 
 // A defender chasing the screen man after the catch. False for any other run.
 export function screenChase(state, d, c, dt) {
@@ -762,14 +815,15 @@ export function screenChase(state, d, c, dt) {
   t = clamp(t, 0, 2);
   let tx = c.x + c.vx * t;
   let ty = c.y + c.vy * t;
-  const at = K.breakAt[state.screen.kind];
+  const late = heldFor(state);
+  const at = lerp(K.breakAt[state.screen.kind], K.held.breakAt, late);
   if (g < at && into > -1) {
     if (d.gathering == null && state.breakdowns && state.breakdowns.length < 30) {
       d.gathering = state.breakdowns.length;
       state.breakdowns.push({ id: d.id, t0: state.t, t1: state.t + 0.3 });
     }
     if (d.gathering != null) state.breakdowns[d.gathering].t1 = Math.max(state.breakdowns[d.gathering].t1, state.t);
-    const come = K.breakPace[state.screen.kind] + K.hot * 10 * (state.screen.hot || 0) + Math.max(0, -into);
+    const come = lerp(K.breakPace[state.screen.kind], K.held.breakPace, late) + K.hot * 10 * (state.screen.hot || 0) + Math.max(0, -into);
     want = lerp(come, want, clamp((g - 1.5) / (at - 1.5), 0, 1));
     tx = c.x + c.vx * 0.15;
     ty = c.y + c.vy * 0.15;
