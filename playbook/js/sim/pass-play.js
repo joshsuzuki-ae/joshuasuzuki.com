@@ -5,10 +5,10 @@
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "../../../qb/js/sim/field.js";
 import { clamp, lerp } from "../../../qb/js/sim/geom.js";
 import { hypot, exp, sin, cos } from "../../../qb/js/sim/math.js";
-import { steer, brake, moveDir } from "../../../qb/js/sim/players.js";
+import { steer, brake, moveDir } from "./classic-players.js";
 import { COVERAGES, fakeRead } from "../../../qb/js/sim/defense.js";
-import { coverageStep } from "../../../qb/js/sim/coverage.js";
-import { assignProtection, initRush, rushStep, blockStep, blockSkill } from "../../../qb/js/sim/rush.js";
+import { coverageStep } from "./classic-coverage.js";
+import { assignProtection, initRush, rushStep, blockStep, blockSkill } from "./classic-rush.js";
 import { stepCustomRoute } from "./custom-routes.js";
 import { cutOff } from "./ball-carrier.js";
 
