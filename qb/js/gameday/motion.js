@@ -4,6 +4,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
+import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
@@ -5725,6 +5726,7 @@ function laneBy(state, p) {
   // (A window in the zone is moved during the play.)
   const pts = (route.pts || []).filter((w) => !w.window);
   if (p.jetSnap && home !== p.home && pts.length) {
+    if (jetLaneOn(state)) return jetLane(state, home, route.side);
     // Caught in jet motion: across in front of him from far enough off to
     // get there, else behind him. He is at full speed, so the bend is long.
     const way = route.side;
