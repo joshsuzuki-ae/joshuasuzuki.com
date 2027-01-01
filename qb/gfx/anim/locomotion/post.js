@@ -6,6 +6,7 @@ import { hypot2, hypot3 } from "../../../js/gameday/hypot.js";
 import { gaitTilt, startStride } from "./gait-drive.js";
 import { shapeDrive, swingArms, easeReach } from "./gait-shape.js";
 import { shapeUpper } from "./effort.js";
+import { shapeBreak } from "../layers/routes/shape.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
@@ -213,6 +214,8 @@ export function postProcess(body, a, src, dt, opt) {
     }
   }
   P.p[1] -= sink + Math.max(0, stride - 1) * 0.18;
+
+  if (a.effort && a.effort.brk && a.effort.brk.live) shapeBreak(a.effort.brk, body, a, P, src, tg, fqs, dt);
 
   // Foot locking.
   const sc = a.scale;
