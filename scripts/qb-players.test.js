@@ -7594,10 +7594,8 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
               if (pr.has && vx * pr.vx + vy * pr.vy < 0 && Math.hypot(vx, vy) > 2.5 && Math.hypot(pr.vx, pr.vy) > 2.5) vFlips++;
               const df = angDiff(it.pose.face, pr.face);
               const dsf = angDiff(p.facing, pr.sf);
-              // (Turns in the struggle after a tackle's contact are not trench turns. Nor is a rusher on his way in
-              // turning onto his path and then bending with it, while he is drawn turning as the simulation turns him.)
-              const bends = !!p.rush && p.rush.phase === "approach" && df * dsf > 0 && Math.abs(dsf) > 0.04 && Math.abs(angDiff(it.pose.face, p.facing)) < 0.1;
-              if (pr.has && !state.tackle && !bends && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
+              // (Turns in the struggle after a tackle's contact are not trench turns.)
+              if (pr.has && !state.tackle && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx, vy, face: it.pose.face, sf: p.facing, df, has: true });
             } else {
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx: 0, vy: 0, face: it.pose.face, sf: p.facing, df: 0, has: false });
