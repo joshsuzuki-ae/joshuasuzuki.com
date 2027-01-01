@@ -99,8 +99,9 @@ export function bendPose(o, p, state, m) {
     const right = mv.side > 0 ? -1 : 1;
     if (mv.kind === "spin") turnTo(o, p.facing + (mv.side > 0 ? 1 : -1) * Math.PI * 2 * ease(u));
     else if (mv.kind === "stiff") {
-      const arm = [0.62, right * 0.55, 1.4];
-      o.hands = right < 0 ? [arm, [0.16, 0.2, 1.16]] : [[0.16, -0.2, 1.16], arm];
+      // (He moves away from the defender, so the arm goes the other way.)
+      const arm = [0.62, -right * 0.55, 1.4];
+      o.hands = right > 0 ? [arm, [0.16, 0.2, 1.16]] : [[0.16, -0.2, 1.16], arm];
     } else {
       o.hipZ -= 0.14 * k;
       o.shZ -= 0.14 * k;
