@@ -7,6 +7,7 @@
 // work takes them, and carry themselves over that stride. The layer goes
 // by the name "trench", whose men these are on a run.
 import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
+import { newPose, copy, blend, fkOf, rebase } from "../skeleton.js";
 import { createSteerInput } from "../locomotion/steer.js";
 import { keepStyle } from "./loco.js";
 import { jit } from "./stance/roles.js";
@@ -54,7 +55,7 @@ export default function create() {
       T, C: createShape(), R: createRead(), B, u: B.u, heavy, mode: NONE, was: null, age: 0,
       on: false, w: 0, arms: 1, fresh: true, set: false, steer: false, face: 0, faceV: 0, goal: 0, back: 0, stance: false, took: false, keeps: false,
       j0: jit(seed, 11), j1: jit(seed, 12), j2: jit(seed, 13), j3: jit(seed, 14),
-      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, ax: 0, ay: 0, track: UP, epoch, grip: null, placed: false, next: NONE, nextFor: 0, opened: false, steps: createSteps(), az: 0, vx: 0, vy: 0, left: null, guessed: false, late: false,
+      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, ax: 0, ay: 0, track: UP, epoch, grip: null, placed: false, next: NONE, nextFor: 0, opened: false, steps: createSteps(), az: 0, vx: 0, vy: 0, left: null, guessed: false, late: false, from: null, fromAt: { x: 0, y: 0, face: 0, k: 1 }, holds: 0, heldAt: 1,
       hands: [0, 1].map(() => { const h = {}; for (const k of HAND) h[k] = S(); return h; }),
     };
     for (const k of SPRINGS) o[k] = S();
@@ -98,7 +99,7 @@ export default function create() {
     const I = m.intent;
     let o = men.get(m);
     if (o && o.epoch !== epoch) {
-      o.epoch = epoch; o.on = false; o.opened = false;
+      o.epoch = epoch; o.on = false; o.opened = false; o.holds = 0;
       o.w = 0; o.fresh = true; o.set = false; o.steer = false; o.keeps = false; o.mode = NONE; o.was = null; o.ox.x = o.oy.x = o.ox.v = o.oy.v = 0;
     }
     // One man moved in mid-play is still seen moving.
@@ -140,6 +141,7 @@ export default function create() {
     else if (anew) {
       o.mode = NONE; o.was = null;
       o.late = t > 0.3 && m.legs < 0.5;
+      o.holds = o.late ? 1 : 0;
       // Taken over in mid-stride, he eases across and keeps his way of running.
       if (m.anim.started && m.legs > 0.5 && t > 0.3) { o.fresh = false; o.keeps = p.pos !== "OL" && !(m.trench && m.trench.w > 0.5); }
       else if (o.fresh && t > 0.3 && o.w <= 0) { o.fresh = false; o.keeps = false; }
@@ -746,15 +748,40 @@ export default function create() {
     open(m.sk, m.base, m.fk, by);
   }
 
+  // Taken off the old figure in mid-play, he leaves from the pose it had.
+  // The old figure may spin round under him meanwhile, and a blend from
+  // one that faces the other way flips.
+  function src(m, F, dt) {
+    if (!any) return;
+    const o = men.get(m);
+    if (!o || !o.holds) return;
+    const A = o.fromAt, f = m.frame;
+    if (o.holds === 1) {
+      if (!o.on || m.cut) { o.holds = 0; return; }
+      o.from = copy(o.from || newPose(m.sk), m.src); A.face = f.face; o.holds = 2;
+      return;
+    }
+    if (m.cut || (!o.on && m.legs <= 0)) { o.holds = 0; return; }
+    A.x = f.x; A.y = f.y; A.k = f.k;
+    rebase(o.from, A, f); A.face = f.face;
+    if (o.on && o.holds === 2) copy(m.src, o.from);
+    else {
+      // Let go before he is off it, the old figure comes back as he goes.
+      if (o.holds === 2) { o.holds = 3; o.heldAt = Math.max(m.legs, 1e-3); }
+      blend(m.src, m.src, o.from, ease(clamp(m.legs / o.heldAt, 0, 1)));
+    }
+    fkOf(m.sk, m.src, m.srcFk);
+  }
+
   // Named for measuring only while he is really shown this way.
   function base(m, F, dt) {
     if (!any) return;
     const o = men.get(m);
-    if (o) openUp(o, m, dt);
+    if (o) { if (m.legs >= 1 || m.cut) o.holds = 0; openUp(o, m, dt); }
     if (!o || !o.on || m.layer !== NAME) return;
     if (o.stance) m.layer = "stance";
     else if (o.w < 0.5 || (m.owned > 0 && m.mix > 0.5 && m.took && m.took.kind !== "space")) m.layer = "";
   }
 
-  return { frame, intent, loco, run, base };
+  return { frame, intent, loco, run, src, base };
 }

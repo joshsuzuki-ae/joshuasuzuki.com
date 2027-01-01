@@ -327,3 +327,26 @@ test("free blockers on a called run work on their own legs and let go at the whi
   sane(big, d);
   assert.ok(seen > 0);
 });
+
+test("a blocker taken over in mid-play leaves from the pose he was in", () => {
+  const play = called("draw"), s = play.s, c = core(["runblock"]), from = new Map();
+  let now = 1, d, n = 0, worst = 0;
+  const last = new Map();
+  for (let i = 0; i < 70 && n < 60 && s.phase !== "dead"; i++) {
+    play.tick(); play.tick();
+    d = c.update({ state: s, theme: env.theme, now: (now += 2 * DT), lead: 0, cut: !i });
+    for (const m of d.men) {
+      const o = m.runblock;
+      if (!mine(m) || !o.late || !(m.legs < 1)) { from.delete(m.id); last.delete(m.id); continue; }
+      const q = Array.from(m.src.q), h = Array.from(m.fk.gp.slice(18, 21));
+      if (!from.has(m.id)) from.set(m.id, q);
+      else { n++; assert.deepEqual(q, from.get(m.id), `${m.id}'s old figure moves under him`); }
+      const l = last.get(m.id);
+      if (l) worst = Math.max(worst, Math.hypot(h[0] - l[0], h[1] - l[1], h[2] - l[2]));
+      last.set(m.id, h);
+    }
+  }
+  sane(c, d);
+  assert.ok(n > 10, `${n} frames taken over late`);
+  assert.ok(worst < 0.2, `head jumps ${worst}`);
+});
