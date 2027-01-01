@@ -281,7 +281,7 @@ function going(C, m, F, f, dt, cut) {
   let give = 0;
   if (!C.def && !cut) {
     const B = breakNear(m.it.p, F.play.t);
-    if (B && B.kind !== "speed" && F.play.t >= (Number.isFinite(B.brakeT) ? B.brakeT : B.t - 0.3)) give = smooth(0.35, 0.6, left);
+    if (B && B.kind !== "speed" && F.play.t >= (B.covert ? B.t : Number.isFinite(B.brakeT) ? B.brakeT : B.t - 0.3)) give = smooth(0.35, 0.6, left);
   }
   C.yieldTo = snap ? give : toward(C.yieldTo, give, dt / 0.15, dt / 0.2);
   const openW = lerp((1 - smooth(lead(C, 0.18), lead(C, C.def ? 0.7 : 0.95), left)) * (1 - 0.7 * C.yieldTo), 1, quick);
@@ -991,7 +991,10 @@ export function holdCatch(C, m, F, dt, size, below) {
   if (first) {
     C.set = true;
     let r;
-    if (C.rebuilt) r = fit(sk, [S.at[0] * C.side * A, clamp(C.g.true ? C.g.up : lerp(C.g.up, S.at[1], 0.6), -1, 0.9) * A, S.at[2] * A], size, 1, -1);
+    if (C.rebuilt) {
+      const up = S === OVER && BENDS && !C.def ? lerp(C.g.up, S.at[1], 0.7) : C.g.true ? C.g.up : lerp(C.g.up, S.at[1], 0.6);
+      r = fit(sk, [S.at[0] * C.side * A, clamp(up, -1, 0.9) * A, S.at[2] * A], size, 1, -1, 0, S === OVER ? 0.15 * A : 0);
+    }
     else r = qv(inv, sub(toLocal(m.frame, C.meet), mid));
     C.rebuilt = false;
     // Never start from further than a hand can be.

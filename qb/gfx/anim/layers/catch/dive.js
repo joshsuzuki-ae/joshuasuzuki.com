@@ -28,7 +28,7 @@ function key(b, f0, f1, h0, h1) {
 // ---- a layout after a ball beyond him
 // The near arm at full stretch, the body following it off the back foot.
 const REACH = key({ y: 0.86, z: 0.04, pitch: 0.6, curl: 0.05, roll: 0.15, twist: 0.25, nod: -0.45 },
-  foot(0.2, 0.22, 0.0, 0.5), foot(0.18, 0.04, -0.5, 0.8),
+  foot(0.2, 0.22, 0.0, 0.5), foot(0.18, 0.08, -0.5, 0.8),
   hand(0.1, 0.4, 0.9, 0, -0.1), hand(-0.05, -0.2, 0.8, 0, -0.1));
 const STRETCH = key({ y: 0.76, z: 0.1, pitch: 0.98, curl: 0.05, roll: 0.25, twist: 0.25, nod: -0.6 },
   foot(0.2, 0.34, -0.4, 0.9, 0.3, -0.4, 0.8), foot(0.18, 0.08, -0.65, 1.0, 0.2, -0.5, 0.8),
@@ -46,10 +46,10 @@ const LIE = key({ y: 0.22, z: 0.2, pitch: 1.52, curl: -0.06, roll: 0.3, twist: 0
 
 // ---- folding over a dropped ball and going down after it
 const FOLD = key({ y: 0.82, z: 0.02, pitch: 0.85, curl: 0.3, roll: 0.05, twist: 0.1, nod: -0.2 },
-  foot(0.2, 0.05, 0.15, 0.2), foot(0.2, 0.2, -0.5, 0.8),
+  foot(0.2, 0.16, 0.12, 0.4), foot(0.2, 0.24, -0.5, 0.8),
   hand(-0.15, -0.75, 0.55, 0, 0.1), hand(-0.15, -0.7, 0.6, 0, 0.1));
 const FALL = key({ y: 0.56, z: 0.1, pitch: 1.2, curl: 0.15, roll: 0.15, twist: 0.1, nod: -0.5 },
-  foot(0.22, 0.05, -0.3, 1.0, 0.3, -0.7, 0.6), foot(0.2, 0.15, -0.65, 1.2, 0.2, -0.8, 0.5),
+  foot(0.22, 0.12, -0.3, 1.0, 0.3, -0.7, 0.6), foot(0.2, 0.15, -0.65, 1.2, 0.2, -0.8, 0.5),
   hand(0.0, -0.7, 0.7, 0.4, 0.0), hand(-0.05, -0.65, 0.72, 0.4, 0.0));
 const SKID = key({ y: 0.32, z: 0.15, pitch: 1.45, curl: 0.0, roll: 0.25, twist: 0.1, nod: -0.6 },
   foot(0.3, 0.0, -0.48, 1.2, 0.7, -0.6, 0.6), foot(0.2, 0.06, -0.7, 1.3, 0.3, -0.9, 0.4),
@@ -75,7 +75,7 @@ const UP = key({ y: 0.98, z: 0.0, pitch: 0.25, curl: 0.1, roll: 0, twist: 0, nod
 // Keys by seconds after the miss.
 const RISE = [[1.12, PRESS], [1.32, FOURS], [1.54, KNEE], [1.76, CROUCH], [2.02, UP]];
 const SEQ = {
-  layout: { keys: [[0.06, REACH], [0.18, STRETCH], [0.33, LAID], [0.52, HIT], [0.76, LIE], [0.94, LIE], ...RISE], into: 0.18 },
+  layout: { keys: [[0.06, REACH], [0.18, STRETCH], [0.33, LAID], [0.52, HIT], [0.76, LIE], [0.94, LIE], ...RISE], into: 0.2 },
   after: { keys: [[0.2, FOLD], [0.4, FALL], [0.58, SKID], [0.8, LIE], [0.94, LIE], ...RISE], into: 0.26 },
 };
 export const DIVE_END = 2.12;
@@ -173,8 +173,8 @@ export function stepDive(C, m, I, dt, ok) {
   if (t >= DIVE_END || D.out >= 1) { resetDive(D); return; }
   // His heading comes round along the dive and stays there until he is up.
   const goal = t < 1.45 ? D.dir : D.dir + wrap(I.face - D.dir) * smooth(1.45, DIVE_END - 0.1, t);
-  const most = (t < 0.4 ? 8 : 6) * dt;
-  C.face = wrap(C.face + clamp(wrap(goal - C.face), -most, most));
+  const most = lerp(3, 7, smooth(0, 0.12, t)) * dt;
+  C.face = wrap(C.face + clamp(wrap(goal - C.face) * damp(0.04, dt), -most, most));
   C.turned = wrap(C.face - I.face);
 }
 
@@ -208,13 +208,9 @@ function lay(sk, pose, fk, ch, yaw, side, look) {
     const toe = ch[o + 6];
     let lx = ch[o] * sg * L, ly = S.ankle + ch[o + 1] * L + 0.06 * L * smooth(0.6, 1.3, toe), lz = ch[o + 2] * L;
     vset(V0, ch[o + 3] * sg * c + ch[o + 5] * s, ch[o + 4], -ch[o + 3] * sg * s + ch[o + 5] * c);
-    limb(sk, pose, fk, S.leg, lx * c + lz * s, ly, -lx * s + lz * c, V0, 0.03, 0.3 * L);
-    // A knee never goes through the turf.
-    const low = 0.08 * L - solved.mid[1];
-    if (low > 0) {
-      vnorm(vset(V0, V0[0] + sg * c * 0.8, V0[1] + low * 12, V0[2] - sg * s * 0.8));
-      limb(sk, pose, fk, S.leg, lx * c + lz * s, ly, -lx * s + lz * c, V0, 0.03, 0.3 * L);
-    }
+    const tx = lx * c + lz * s, tz = -lx * s + lz * c;
+    limb(sk, pose, fk, S.leg, tx, ly, tz, V0, 0.03, 0.3 * L);
+    if (keepKneeUp(g, S.leg.a * 3, 0.08 * L, sg * c, -sg * s)) limb(sk, pose, fk, S.leg, tx, ly, tz, V0, 0.03, 0.3 * L);
     qypr(Q0, yaw + sg * 0.15, toe, 0);
     getG(Q3, fk, S.leg.b);
     qmul(Q4, Q3, qaxis(Q2, 1, 0, 0, 0.5));
@@ -230,6 +226,27 @@ function lay(sk, pose, fk, ch, yaw, side, look) {
     arm(sk, pose, fk, S, g[a] + lx * c + lz * s, Math.max(turf, lerp(g[a + 1] + ly, turf, down)), g[a + 2] - lx * s + lz * c, V0, down, ch[o + 7], s, c);
   }
   fkOf(sk, pose, fk);
+}
+
+// A knee never goes through the turf: the bend of the leg just solved is
+// swung round its line, outward when it points straight down, only as
+// far as lifts the knee clear. Leaves the new pole in V0.
+function keepKneeUp(g, a, floor, ox, oz) {
+  const n = solved.n, b = solved.bend, M = solved.mid;
+  if (M[1] >= floor) return false;
+  const along = (M[0] - g[a]) * n[0] + (M[1] - g[a + 1]) * n[1] + (M[2] - g[a + 2]) * n[2];
+  const cy = g[a + 1] + n[1] * along, h = Math.hypot(M[0] - g[a] - n[0] * along, M[1] - cy, M[2] - g[a + 2] - n[2] * along);
+  vperp(vset(V1, 0, 1, 0), n);
+  const top = Math.hypot(V1[0], V1[1], V1[2]);
+  if (h < 1e-4 || top < 0.05) return false;
+  vnorm(V1);
+  vset(V2, n[1] * V1[2] - n[2] * V1[1], n[2] * V1[0] - n[0] * V1[2], n[0] * V1[1] - n[1] * V1[0]);
+  const cu = b[0] * V1[0] + b[1] * V1[1] + b[2] * V1[2], cs = b[0] * V2[0] + b[2] * V2[2];
+  const need = clamp((floor - cy) / (h * top), -1, 1);
+  if (cu >= need) return false;
+  const way = cs + 0.35 * (ox * V2[0] + oz * V2[2]) >= 0 ? 1 : -1, w = way * Math.sqrt(1 - need * need);
+  vset(V0, V1[0] * need + V2[0] * w, V1[1] * need, V1[2] * need + V2[2] * w);
+  return true;
 }
 
 function arm(sk, pose, fk, S, tx, ty, tz, pole, down, grip, fx, fz) {
