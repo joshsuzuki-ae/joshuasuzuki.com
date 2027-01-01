@@ -1,3 +1,4 @@
+import { bootEnd } from "./play-action.js";
 import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
@@ -320,7 +321,9 @@ export function rushStep(state, r, dt) {
       return;
     }
   }
-  if (rs.contain) {
+  if (state.playAction && (rs.contain || rs.chaseFake)) {
+    if (bootEnd(state, r, dt)) return;
+  } else if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
     // (state.free.ride with qbSet: a drop taken up again after a brief breakout.)
     if (d > 4.5 && (!state.qbSet || (state.free && state.free.ride && state.t < state.drop.setTime)) && state.t < (state.physics === 2 ? 2.7 : 2.3)) {
@@ -334,7 +337,7 @@ export function rushStep(state, r, dt) {
   }
   // Biting on the fake: he crashes down the line after the back, not into the
   // QB's mesh spot, and the boot gets out behind him.
-  if (rs.chaseFake && state.t < (state.physics === 2 ? 1.2 : 0.9)) {
+  if (rs.chaseFake && !state.playAction && state.t < (state.physics === 2 ? 1.2 : 0.9)) {
     steer(r, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
     return;
   }
