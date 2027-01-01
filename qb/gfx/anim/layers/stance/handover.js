@@ -3,7 +3,7 @@
 // with; then each foot is carried over as an offset on locomotion's own
 // stride, so the stride underneath is whole from the first moment.
 import { clamp } from "../../locomotion/math.js";
-import { sample, channel } from "../../locomotion/library.js";
+import { sample, channel, phaseAt } from "../../locomotion/library.js";
 import { makePose, makeFK, forwardLegs } from "../../locomotion/rig.js";
 import { createPost } from "../../locomotion/post.js";
 
@@ -32,7 +32,7 @@ const mirrorOf = (lib, c) => {
 // Locomotion takes no say in which foot a start leads with, so the clip
 // it has just chosen is swapped for its mirror image here. This is the
 // one place that reaches inside it; should its workings change shape,
-// the start is left as chosen.
+// the start is left as chosen. keepStep() below reaches in the same way.
 function chosen(a) {
   const st = a.sel && a.sel.st;
   return st && st.mode === "start" && st.c && st.c.name === a.clip && Number.isFinite(st.t) && Number.isFinite(st.end) && Number.isFinite(st.age)
@@ -70,6 +70,84 @@ export function matchStart(m, lead, first, ride = false) {
   settleUnder(a);
   return startOf(lib, pick);
 }
+
+// ---- Keeping step.
+const ph01 = (x) => x - Math.floor(x);
+const phOff = (a, b) => ph01(a - b + 0.5) - 0.5; // how far a is ahead of b
+
+function under(a) {
+  const st = a && a.started && a.sel && a.sel.st;
+  return st && Number.isFinite(st.phase) && Number.isFinite(st.freq) && Number.isFinite(st.t) && Number.isFinite(st.end) && Number.isFinite(st.rate)
+    && a.inertia && a.body && Array.isArray(a.body.feet) && a.body.rig ? st : null;
+}
+
+// The time in clip c nearest `near` at which its gait is at phase `ph`,
+// or -1 when it never is between `lo` and `hi`.
+function timeAt(lib, c, ph, near, lo, hi) {
+  let best = -1, be = 1e9;
+  const h = 0.02;
+  let prev = phOff(phaseAt(lib, c, lo), ph);
+  for (let t = lo + h; t <= hi + 1e-6; t += h) {
+    const e = phOff(phaseAt(lib, c, t), ph);
+    if (prev <= 0 && e >= 0 && e - prev < 0.5) {
+      const at = t - h + (h * -prev) / Math.max(1e-6, e - prev), d = Math.abs(at - near);
+      if (d < be) { be = d; best = at; }
+    }
+    prev = e;
+  }
+  return best;
+}
+
+// While the get-off hides locomotion, puts the stride underneath at gait
+// phase `ph` (0 left touchdown, 0.5 right). A start clip is moved along,
+// or swapped for its mirror image, to where its feet agree. Returns true
+// once they do.
+export function keepStep(m, ph) {
+  const a = m.anim, lib = m.lib, st = under(a);
+  if (!st || !lib || ph < 0) return false;
+  if (st.mode === "loco") {
+    if (Math.abs(phOff(ph, st.phase)) > 0.04) { st.phase = ph01(ph); settleUnder(a); }
+    return true;
+  }
+  if (st.mode !== "start" || !st.c) return false;
+  const c = st.c;
+  if (Math.abs(phOff(ph, phaseAt(lib, c, st.t))) < 0.05) return true;
+  // Not back into the wind-up, and with some of the clip still to run.
+  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, st.t - 0.3), hi = Math.min(st.end - 0.15, st.t + 0.3);
+  let pick = c, at = hi > lo ? timeAt(lib, c, ph, st.t, lo, hi) : -1;
+  const o = mirrorOf(lib, c);
+  if (o && hi > lo) {
+    const b = timeAt(lib, o, ph, st.t, lo, Math.min(hi, o.dur - 0.17));
+    if (b >= 0 && (at < 0 || Math.abs(b - st.t) < Math.abs(at - st.t) - 0.03)) { pick = o; at = b; }
+  }
+  if (at < 0) {
+    // No such moment: let the cycles take over underneath.
+    if (st.age > 0.1) st.end = st.t;
+    return false;
+  }
+  st.c = pick; st.t = at; st.end = Math.min(st.end, pick.dur - 0.02);
+  settleUnder(a);
+  return true;
+}
+
+// Gait phase of the stride underneath, or -1.
+export function phaseUnder(m) {
+  const st = under(m.anim);
+  if (!st) return -1;
+  if (st.mode === "loco") return ph01(st.phase);
+  return st.mode === "start" && st.c && m.lib ? ph01(phaseAt(m.lib, st.c, st.t)) : -1;
+}
+// Seconds between its footfalls, or 0.
+export function beatUnder(m) {
+  const st = under(m.anim);
+  if (!st) return 0;
+  if (st.mode === "loco") return st.freq > 0.3 ? 0.5 / st.freq : 0;
+  if (st.mode !== "start" || !st.c || !m.lib) return 0;
+  const d = phOff(phaseAt(m.lib, st.c, st.t + 0.1), phaseAt(m.lib, st.c, st.t)) * st.rate;
+  return d > 0.05 ? clamp(0.05 / d, 0.18, 0.34) : 0;
+}
+// Whether locomotion underneath has turned to a cut or a stop.
+export const breaksUnder = (m) => { const st = under(m.anim); return !!st && (st.mode === "cut" || st.mode === "stop" || st.mode === "turn"); };
 
 // ---- Carrying the feet over.
 export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0 });

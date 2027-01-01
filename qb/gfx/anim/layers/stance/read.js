@@ -2,7 +2,7 @@
 // Older bodies and Playbook lack these fields; every reader then answers
 // with a plain fallback.
 
-import { measured, clockOf, shiftOf, meshOf, coverGait } from "../../sim-read.js";
+import { measured, clockOf, shiftOf, meshOf, coverGait, breakNear } from "../../sim-read.js";
 
 // Whether this snap times its own start.
 export const timed = (s) => measured(s) || !!clockOf(s);
@@ -56,8 +56,14 @@ export function bails(d, t) {
   if (!c || t <= 0) return false;
   return c.tech === "bail" || coverGait(d, t) === "run";
 }
-// Whether a defender means to stay where he is for now.
-export const holds = (d, t) => coverGait(d, t) === "still";
+
+// When p starts slowing for his first real break, or -1. Breaks that
+// coverage decides are not foreseen.
+export function brakeAt(p, t) {
+  const b = breakNear(p, t);
+  if (!b || b.covert || b.kind === "speed" || !Number.isFinite(b.t)) return -1;
+  return Number.isFinite(b.brakeT) ? b.brakeT : b.t;
+}
 
 // ---- Where a player was earlier in a replay.
 const SLOTS = 7, HZ = 60; // x, y, facing, vx, vy, ...
@@ -75,7 +81,7 @@ export function slotIn(tape, s, id) {
 }
 // Fills out with [x, y, face, vx, vy] of that slot `t` seconds in.
 export function taped(tape, o, t, out) {
-  const f = tape.recording.frames, x = Math.max(0, Math.min(f.length - 1, t * HZ)), i = Math.floor(x), k = x - i;
+  const f = tape.recording.frames, x = Math.max(0, Math.min(f.length - 1, t * HZ - 1)), i = Math.floor(x), k = x - i;
   const a = f[i], b = f[Math.min(f.length - 1, i + 1)];
   out[0] = a[o] + (b[o] - a[o]) * k; out[1] = a[o + 1] + (b[o + 1] - a[o + 1]) * k; out[2] = a[o + 2];
   out[3] = a[o + 3] + (b[o + 3] - a[o + 3]) * k; out[4] = a[o + 4] + (b[o + 4] - a[o + 4]) * k;

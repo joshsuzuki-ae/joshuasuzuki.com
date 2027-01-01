@@ -48,7 +48,9 @@ export function createBody(B, k) {
     // steps. a0: how hard he can push off. pressed: a corner is on him.
     // kind: the block he is on his way to. way: "", "zone", "pull", "climb".
     // flow: which way he opens, +left. side: which side the man he meets is.
-    timed: false, waitsTo: -1, strides: false, a0: 9, pressed: false, kind: "", way: "", flow: 0, side: 0, open: 0, beat: 0, across: 0, tall: 0,
+    // met: how much a corner still contests his release. pace: seconds a
+    // stride, when it is to match the stride underneath.
+    timed: false, waitsTo: -1, strides: false, a0: 9, pressed: false, kind: "", way: "", flow: 0, side: 0, open: 0, beat: 0, lands: 0, pace: 0, across: 0, met: 0, metTo: 0,
   };
 }
 
@@ -194,14 +196,14 @@ export function launch(G, mode, delay, snap, under) {
   G.t = 0; G.mode = mode; G.M = MODES[mode]; G.delay = delay; G.snap = snap; G.snapUnder = under;
   G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = G.turned = 0;
   G.steps = 0; G.last = G.first = -1; G.pin0.set(G.pinW); G.px = G.pz = 0; G.switched = false; G.t0 = 0; G.want = -1; G.waits = false;
-  G.timed = G.strides = G.pressed = false; G.waitsTo = -1; G.a0 = 9; G.kind = G.way = ""; G.flow = G.side = G.open = G.beat = G.across = G.tall = 0;
+  G.timed = G.strides = G.pressed = false; G.waitsTo = -1; G.a0 = 9; G.kind = G.way = ""; G.flow = G.side = G.open = G.beat = G.lands = G.pace = G.across = G.met = G.metTo = 0;
   for (const f of G.feet) { f.lead = 0; f.rest = 1; f.run = false; }
 }
 
 // Sets what the snap says of his start. Call right after launch().
 // `waitsTo` > delay holds the stance until he moves or that time comes.
 export function plan(G, timed, waitsTo, strides, a0, pressed) {
-  G.timed = timed; G.waitsTo = waitsTo; G.strides = strides && G.mode === "burst"; G.a0 = a0; G.pressed = pressed;
+  G.timed = timed; G.waitsTo = waitsTo; G.strides = strides && G.mode === "burst"; G.a0 = a0; G.pressed = pressed; G.met = G.metTo = pressed ? 1 : 0;
 }
 
 // Changes what he is doing partway, easing over from where he is.
@@ -294,48 +296,66 @@ function startStep(G, i, first) {
 }
 
 // ---- Short driving steps out of a receiver's stance.
+// G.beat counts footfalls: whole at each touchdown, even for the left
+// foot and odd for the right, so that half of it is locomotion's phase.
 // Time between footfalls and how long each stays down.
-const beatOf = (G) => lerp(0.25, 0.235, smooth(1, 5, G.v)) * (1 + G.j[1] * 0.05);
-const stayOf = (G) => lerp(0.24, 0.16, smooth(1, 5, G.v));
+const beatOf = (G) => (G.pace > 0 ? G.pace : lerp(0.27, 0.25, smooth(1, 5, G.v)) * (1 + G.j[1] * 0.04));
+const stayOf = (G) => lerp(0.25, 0.16, smooth(1, 5.5, G.v));
+const swingOf = (G) => clamp(2 * beatOf(G) - stayOf(G), 0.22, 0.36);
+
+// Gait phase of his strides (0 left touchdown, 0.5 right), or -1.
+export const phaseOf = (G) => (G.strides && G.steps > 0 ? G.beat / 2 - Math.floor(G.beat / 2) : -1);
+
+// Draws his strides toward gait phase `ph` at `beat` seconds a stride.
+export function follow(G, ph, beat, dt) {
+  const mine = phaseOf(G);
+  if (mine < 0 || ph < 0) return;
+  let e = ph - mine; e -= Math.floor(e + 0.5);
+  const base = beat > 0 ? clamp(beat, 0.2, 0.32) : beatOf(G);
+  const want = clamp(base * (1 - clamp(e * 3, -0.25, 0.25)), 0.18, 0.36);
+  G.pace = G.pace > 0 ? G.pace + (want - G.pace) * damp(0.05, dt) : base;
+}
 
 function strideTarget(G, i, left) {
   const f = G.feet[i], u = G.B.u, sg = i ? -1 : 1, k = G.k, sp = G.v * k;
   const ux = sp > 0.05 ? G.vx / sp : Math.cos(G.h), uy = sp > 0.05 ? G.vy / sp : Math.sin(G.h);
-  const acc = clamp(Math.max(G.acc, G.a0 * 0.6 * (1 - G.v / 10)), 0, 10);
+  const acc = clamp(G.t - G.delay < 0.12 ? Math.max(G.acc, G.a0 * 0.7) : G.acc, 0, 12);
   // Where the hips will be when it lands; it comes down just ahead of them.
   const go = (G.v * left + 0.5 * acc * left * left) * k, vl = G.v + acc * left;
-  const fore = clamp(vl * stayOf(G) * 0.5 - 0.04, 0.02, 0.4) * u * k;
+  const fore = clamp(vl * stayOf(G) * 0.4 - 0.02, 0.02, 0.36) * u * k;
   const h = G.h + clamp(G.hv * left, -0.4, 0.4), c = Math.cos(h), n = Math.sin(h);
   // Releasing sideways against a corner he keeps a wider base.
-  const w = (0.12 + (G.pressed ? 0.1 * G.across : 0)) * u * sg, z = G.spec[PZ];
+  const w = (0.11 + 0.1 * G.across * G.met) * u * sg, z = G.spec[PZ];
   f.tx = G.x + (z * c - w * n) * k + ux * (go + fore); f.ty = G.y + (z * n + w * c) * k + uy * (go + fore);
   f.tyaw = h + sg * 0.06;
 }
 function strideStep(G, i, dur) {
   const f = G.feet[i], u = G.B.u;
-  lift(f, f.x, f.y, f.yaw, 0.3, dur, lerp(0.2, 0.34, smooth(1, 5, G.v)) * u, 1);
+  lift(f, f.x, f.y, f.yaw, 0.25, dur, lerp(0.22, 0.4, smooth(1, 5, G.v)) * u, 1);
   f.run = true; f.rx = f.x - G.x; f.ry = f.y - G.y; f.lead = f.back = 0;
   strideTarget(G, i, dur);
-  G.steps++; G.last = i; G.beat = G.t;
+  G.steps++; G.last = i;
 }
 function strideSwing(G, f, dt) {
   f.t = Math.min(1, f.t + dt / f.dur);
   const t = f.t, e = t * t * (3 - 2 * t);
   // Carried along with the body: the heel folds up behind, the knee
   // drives through and the foot reaches a touch past where it lands.
-  const g = t * t * (3 - 2 * t) + 0.07 * Math.sin(Math.PI * smooth(0.55, 1, t));
+  const g = e + 0.06 * Math.sin(Math.PI * smooth(0.55, 1, t));
   const ex = f.tx - G.x, ey = f.ty - G.y;
   f.x = G.x + lerp(f.rx, ex, g); f.y = G.y + lerp(f.ry, ey, g);
   f.yaw = f.fyaw + wrap(f.tyaw - f.fyaw) * e;
-  const arc = Math.sin(Math.PI * Math.pow(t, 0.75));
+  const arc = Math.sin(Math.PI * Math.pow(t, 0.8));
   f.lift = f.flift * (1 - e) + f.up * arc;
-  f.heel = lerp(f.fheel, f.theel, e) + arc * 0.7 * (1 - smooth(0.4, 0.9, t));
+  f.heel = lerp(f.fheel, f.theel, e) + arc * 0.75 * (1 - smooth(0.35, 0.9, t));
   f.toe = arc * 0.8;
   f.down = 1 - smooth(0, 0.2, t) * (1 - smooth(0.8, 1, t));
   if (t >= 1) { f.on = f.run = false; f.lift = 0; f.toe = 0; f.heel = f.theel; f.down = 1; f.rest = 0; }
 }
 function stride(G, dt, t) {
   const u = G.B.u, v = G.v, A = G.feet[0], C = G.feet[1];
+  const going = v > 0.3 || (G.steps > 0 && (A.on || C.on));
+  if (G.steps > 0 && going) G.beat += dt / beatOf(G);
   for (let i = 0; i < 2; i++) {
     const f = G.feet[i];
     if (!f.on) { f.rest += dt; continue; }
@@ -349,28 +369,30 @@ function stride(G, dt, t) {
   if (t < 0) return;
   const dx = v > 0.05 ? G.lx / v : 0, dz = v > 0.05 ? G.lz / v : 1;
   if (G.steps === 0) {
-    if (t < 0.05 || v < 0.15 || G.waits) return;
+    if (t < 0.04 || v < 0.2 || G.waits || A.on || C.on) return;
     const d = (bX(G, A.x, A.y) - bX(G, C.x, C.y)) * dx + (bZ(G, A.x, A.y) - bZ(G, C.x, C.y)) * dz;
     let i = d < -0.05 ? 0 : d > 0.05 ? 1 : G.j[2] > 0 ? 0 : 1;
     // A sharp sideways release leads with the foot on that side.
     if (G.pressed && Math.abs(dx) > 0.75) i = dx > 0 ? 0 : 1;
-    G.first = i; strideStep(G, i, 0.25);
+    G.first = i; G.beat = i + 1; G.lands = i + 2;
+    strideStep(G, i, beatOf(G));
     return;
   }
-  const i = 1 - G.last, f = G.feet[i], o = G.feet[G.last];
+  const i = 1 - G.last, f = G.feet[i];
   if (!f.on && v > 0.3) {
     const back = -((bX(G, f.x, f.y) - G.spec[PX]) * dx + (bZ(G, f.x, f.y) - G.spec[PZ]) * dz);
-    const beat = beatOf(G), stay = stayOf(G), swing = clamp(2 * beat - stay, 0.24, 0.34);
-    const left = o.on ? (1 - o.t) * o.dur : -o.rest;
-    const due = left <= stay - beat + 0.02 + (G.steps === 1 ? 0.04 : 0) || back > 0.5 * u;
-    if (due && (f.rest > 0.08 || back > 0.5 * u) && (back > -0.05 * u || f.rest > 0.4)) strideStep(G, i, swing);
+    const beat = beatOf(G), left = (G.lands + 1 - G.beat) * beat;
+    if (left <= swingOf(G) || back > 0.62 * u) {
+      G.lands++;
+      strideStep(G, i, clamp(left, 0.16, 0.4));
+    }
   }
   for (let j = 0; j < 2; j++) {
     const q = G.feet[j];
     if (q.on) continue;
-    const ex = bX(G, q.x, q.y) - G.spec[PX], ez = bZ(G, q.x, q.y) - G.spec[PZ], l = Math.hypot(ex, ez), most = 0.7 * u;
+    const ex = bX(G, q.x, q.y) - G.spec[PX], ez = bZ(G, q.x, q.y) - G.spec[PZ], l = Math.hypot(ex, ez), most = 0.75 * u;
     if (l > most) { const r = (1 - most / l) * G.k, c = Math.cos(G.h), n = Math.sin(G.h); q.x -= (ez * c - ex * n) * r; q.y -= (ez * n + ex * c) * r; }
-    const want = clamp(0.25 + (-ez) * 1.5 / u, 0.15, 1.0);
+    const want = clamp(0.2 + (-ez) * 1.5 / u, 0.12, 1.0);
     q.heel += (want - q.heel) * damp(0.04, dt);
     q.knee += (0.04 - q.knee) * damp(0.12, dt);
   }
@@ -533,6 +555,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   const c0 = Math.cos(G.h0), n0 = Math.sin(G.h0), sp0 = G.v * G.k;
   const cross = sp0 > 0.2 ? (-G.vx * n0 + G.vy * c0) / sp0 : 0;
   G.across += (Math.abs(cross) * smooth(0.3, 1.2, G.v) - G.across) * kq;
+  G.met += (G.metTo - G.met) * (dt > 0 ? damp(0.1, dt) : 1);
 
   // Turning. Blockers keep their chest to the line early on.
   let goal = face, turn = M.turn;
@@ -555,7 +578,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   } else if (G.strides && G.pressed) {
     // Against a corner the chest stays squarer while the feet go across.
     const r = wrap(face - G.h0);
-    goal = G.h0 + r * lerp(0.55, 1, smooth(0.2, 0.55, tt));
+    goal = G.h0 + r * lerp(1, 0.6, G.met * (1 - smooth(0.2, 0.5, tt)));
   }
   const err = wrap(goal - G.h), want = clamp(err * 9, -turn, turn) * smooth(0, 0.08, tt + 0.02);
   G.hv += (want - G.hv) * damp(0.04, dt);
@@ -595,7 +618,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     hip = 0.99 + 0.03 * run + G.j[3] * 0.015; z = 0.06;
     lean = lerp(Math.max(from[LEAN], 0.36), deep, fwd * G.go);
     // Contested, he comes up sooner.
-    if (G.pressed) { lean -= 0.12 * smooth(0.1, 0.4, tt) + 0.12 * G.across; hip += 0.02; }
+    if (G.pressed) { lean -= (0.12 * smooth(0.1, 0.4, tt) + 0.12 * G.across) * G.met; hip += 0.02 * G.met; }
   } else if (G.mode === "burst") {
     hip += 0.03 * run; lean -= 0.08 * smooth(0.35, 0.8, tr);
     lean = lerp(0.5, lean, fwd * G.go);
@@ -612,9 +635,8 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   // drive ahead of the legs, toward where each step will land.
   let sep = clamp((aheadZ(G, L) - aheadZ(G, R)) / (0.45 * u), -1, 1);
   if (G.strides && G.last >= 0) {
-    const f = G.feet[G.last], sg = G.last ? -1 : 1;
-    const ph = G.steps > 1 ? lerp(-1, 1, smooth(0, 0.75, f.on ? f.t : 1)) : smooth(0, 0.7, f.on ? f.t : 1);
-    sep = sg * ph;
+    // Arms swing through in step with the footfalls, a little ahead.
+    sep = Math.cos(Math.PI * (G.beat + 0.12));
   } else if ((M.arms === "pump" || runs) && G.last >= 0 && v > 0.6) {
     // Between steps the arms already turn over for the next one.
     const f = G.feet[G.last], sg = G.last ? -1 : 1, go = smooth(0.3, 0.8, dz);
@@ -643,7 +665,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   to[LEAN] = lean;
   to[ARCH] = G.mode === "set" ? 0.02 : 0.05;
   to[SIDE] = clamp(G.lx * 0.05, -0.14, 0.14) + clamp(-G.hv * 0.02, -0.1, 0.1) * run;
-  if (G.strides && G.pressed) to[SIDE] += clamp(cross, -1, 1) * 0.14 * G.across;
+  if (G.strides && G.pressed) to[SIDE] += clamp(cross, -1, 1) * 0.14 * G.across * G.met;
   to[ROLL] = (L.on ? 0.04 : R.on ? -0.04 : 0) * Math.min(1, bob);
   G.look += (G.lookTo - G.look) * (dt > 0 ? damp(0.08, dt) : 1);
   to[LOOK] = clamp(G.look + clamp(err, -1, 1) * 0.4 - to[TWIST] * 0.7, -1.1, 1.1);
@@ -665,7 +687,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
       const hy = (low ? -0.4 : -0.24) + jit2 + 0.05 * G.strike, hz = (low ? 0.6 : 0.64) + 0.22 * G.strike + p * 0.04;
       guardArm(to, i, -0.08 + (low ? 0.04 : 0), hy, hz, A, clear * 0.6);
     } else if (G.strides) {
-      driveArm(to, i, clamp(p, -1, 1), lerp(0.5, 1, G.go) * (G.pressed ? 0.7 : 1), A, clear);
+      driveArm(to, i, clamp(p, -1, 1), lerp(0.5, 1, G.go) * (1 - 0.3 * G.met), A, clear);
     } else if (M.arms === "pump") {
       pumpArm(to, i, clamp(p * 1.15, -1, 1), lerp(0.6, 1, G.go), A, clear);
       const hit = G.mode === "rush" ? G.strike : 0;
