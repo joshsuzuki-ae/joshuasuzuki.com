@@ -320,3 +320,75 @@ test("RPO pass blocks get a rep, and zone reads and shovels do not", () => {
   Object.assign(g.s, { drop: { option: true }, mesh: { kind: "option", t: 1.1 } });
   assert.ok(!M.read.isPassRep(g.spec));
 });
+
+// A back running through the pair at `ang` radians off straight upfield,
+// `off` yards to the side of its middle, reaching it at 1.5 s. Unless
+// `known`, the rep sees him only as a neighbour.
+function runPast({ ang = 0, off = 0.1, v = 6, shedAt = null, known = true, seed = 1 } = {}) {
+  const g = stage({ seed, shedAt });
+  const ux = Math.sin(ang), uy = Math.cos(ang), mx = 20 - uy * off, my = 40.45 + ux * off;
+  const rb = { id: "rb", pos: "RB", x: mx - ux * v * 1.5, y: my - uy * v * 1.5, vx: ux * v, vy: uy * v };
+  g.a.pos = "OL"; g.b.pos = "DL";
+  g.s.offense = known ? [g.a, rb] : [g.a];
+  const around = () => (Math.hypot(rb.x - g.a.x, rb.y - g.a.y) > 3.2 ? [] : [{ x: rb.x, y: rb.y, r: 0.35, span: { a: [rb.x, rb.y - 0.1, 0], b: [rb.x, rb.y + 0.1, 0], r: 0.25 }, gain: 1.2 }]);
+  const c = M.fight.fight({ ...g.spec, around });
+  const gapTo = (P) => {
+    const a = P.p[1], b = P.p[5], dx = b[0] - a[0], dy = b[1] - a[1];
+    const u = Math.min(1, Math.max(0, ((rb.x - a[0]) * dx + (rb.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(a[0] + dx * u - rb.x, a[1] + dy * u - rb.y);
+  };
+  const o = { gap: 9, jump: 0, deep: -1 };
+  let was = null;
+  for (let i = 0; i < 168; i++) {
+    g.s.t += DT; rb.x += rb.vx * DT; rb.y += rb.vy * DT;
+    const won = shedAt !== null && g.s.t >= shedAt;
+    if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = shedAt; g.B.vy = -3.5; g.b.y = g.B.y += g.B.vy * DT; }
+    c.step(g.A, g.B, won ? "shed" : null);
+    const now = c.poses.map((P) => P.p[1].slice());
+    for (const k of [0, 1]) {
+      o.gap = Math.min(o.gap, gapTo(c.poses[k]));
+      if (was && i > 5) o.jump = Math.max(o.jump, d2(now[k], was[k]));
+    }
+    if (i % 6 === 0 && !won) o.deep = Math.max(o.deep, M.body.deepest(M.body.capsules(c.poses[0]), M.body.capsules(c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
+    was = now;
+  }
+  o.mid = [(was[0][0] + was[1][0]) / 2, (was[0][1] + was[1][1]) / 2];
+  return o;
+}
+
+test("a pair makes way for a back running through it and comes back after", () => {
+  for (const [ang, off] of [[0, 0.1], [0, -0.2], [0.6, 0], [-0.8, 0.2]]) {
+    const o = runPast({ ang, off }), was = runPast({ ang, off, known: false });
+    assert.ok(o.gap > 0.35, `gap ${o.gap} at ${ang}`);
+    assert.ok(o.gap > was.gap, "more room than for any other neighbour");
+    assert.ok(o.jump < 0.08, `${o.jump} yd in a frame`);
+    assert.ok(o.deep < 0.1, `overlap ${o.deep}`);
+    assert.ok(d2(o.mid, was.mid) < 0.25, `left ${d2(o.mid, was.mid)} off`);
+    // Let go as he arrives, neither man jumps.
+    const out = runPast({ ang, off, shedAt: 1.4 });
+    assert.ok(out.jump < 0.13, `${out.jump} yd in a frame on release`);
+  }
+  const wide = runPast({ ang: 0.3, off: 2.5 }), alone = runPast({ ang: 0.3, off: 2.5, known: false });
+  assert.deepEqual(wide.mid, alone.mid, "a back going wide is left alone");
+});
+
+test("a back's way out of a play fake is foreseen without touching the snap", async () => {
+  const [E, { KNOBS }] = await Promise.all([load("../../../js/sim/engine.js"), load("../../../js/sim/knobs.js")]);
+  const s = E.createSnap({ seed: 7, knobs: { ...KNOBS, rushTime: 50 }, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10, formation: "aceTwins", concept: "overWheel", kill: "overWheel", coverage: "cover3", auto: true });
+  E.command(s, { type: "snap" });
+  const rb = s.byRole.rb, F = s.playAction;
+  assert.equal(F.then, "route");
+  while (s.t < F.out - 0.5) E.step(s);
+  const a = s.offense.find((p) => p.pos === "OL"), b = s.defense.find((p) => p.rush);
+  const read = M.read.createReader({ sim: { state: () => s, a, b, scale: 1 } });
+  const before = JSON.stringify([rb.route.run, rb.route.idx, rb.x, rb.y, rb.vx, rb.vy, rb.breaks]);
+  const seen = read.passers(rb.x, rb.y, 8).find((o) => o.id === rb.id);
+  assert.ok(seen && seen.track);
+  assert.equal(JSON.stringify([rb.route.run, rb.route.idx, rb.x, rb.y, rb.vx, rb.vy, rb.breaks]), before);
+  const i = 10, at = [seen.track[i * 2], seen.track[i * 2 + 1]];
+  for (let n = 0; n < Math.round((i * M.read.AHEAD.h) / DT); n++) E.step(s);
+  assert.ok(d2(at, [rb.x, rb.y]) < 0.6, `${d2(at, [rb.x, rb.y])} off`);
+  // A replay's live fields are stale.
+  s.tape = {};
+  assert.ok(read.passers(rb.x, rb.y, 8).every((o) => !o.track));
+});

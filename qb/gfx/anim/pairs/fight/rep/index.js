@@ -11,6 +11,7 @@ import { spanOf, spotSpan, shove } from "../../space.js";
 import { hypot2, hypot3 } from "../../../../../js/gameday/hypot.js";
 import { createReader } from "./read.js";
 import { createGait } from "./gait.js";
+import { createWay } from "./way.js";
 import { createHand, refit, placeHand } from "./hands.js";
 import { RUSHES, ARCS, NEXT, deal, fitOdds, blankShape, shapeAt, blendShape } from "./plan.js";
 
@@ -353,9 +354,10 @@ export function rep(spec) {
       const rip = Math.sin(PI * sat((w - 0.1) / 0.7));
       S.b.off.up -= 0.26 * rip; S.b.off.away += 0.16 * rip;
     }
-    // Neighbours and a helper leave less room to work sideways.
+    // Neighbours, a helper and a man running past leave less room to work sideways.
     const K = 1 - 0.45 * sat(Q.room.x) * (1 - w);
-    S.off *= K; S.sway *= K; S.surge *= K * (S.surge < 0 ? 1 - Q.near.x : 1);
+    const Ks = K * (1 - berth.calm * berth.on * (1 - w));
+    S.off *= Ks; S.sway *= Ks; S.surge *= K * (S.surge < 0 ? 1 - Q.near.x : 1);
     if (S.drive < 0) S.drive *= 1 - Q.near.x;
     // With the ball gone they settle back over their own ground, so that
     // handing them back has little way to make up.
@@ -431,6 +433,7 @@ export function rep(spec) {
     // A double team the simulation records, where neighbours are minded.
     const mate = !help && !out && rounds && spec.around && read.helper();
     if (mate) help = -(mate[0] - A.x) * fy0 + (mate[1] - A.y) * fx0 > 0 ? 1 : -1;
+    makeWay(around, A, B);
     neighbours(around, fx0, fy0);
     const w = shape(help);
     const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
@@ -463,12 +466,15 @@ export function rep(spec) {
       } else if (out) more = Q.more.x;
       th += to(Q.more, more, 20);
     }
+    th += berth.turn;
+    const tc = Math.cos(berth.turn), ts = Math.sin(berth.turn);
     const line = ax + th, fx = Math.cos(line), fy = Math.sin(line);
     // Gaining the hip, the rusher does more of the going.
     const piv = 0.5 - 0.12 * w;
     clearOf(fx0, fy0);
     if (rounds && !out) onto(B, w);
     const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + fx0 * (surge + drive) - fy0 * sway, cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + fy0 * (surge + drive) + fx0 * sway;
+    mid0 = cx; mid1 = cy;
     // Which way the helmets pass, easing through the middle.
     const pass = clamp(off / 0.2, -1, 1);
     const free = out ? smooth(ot / 0.4) : 0;
@@ -532,7 +538,7 @@ export function rep(spec) {
         const d = wrap(goal - m.yaw.x);
         m.yaw.v = clamp(m.yaw.v + (d * 70 - m.yaw.v * 16) * DT, -5, 5); m.yaw.x += m.yaw.v * DT;
         yaw = m.yaw.x;
-      } else { m.yaw.v = first ? 0 : clamp(wrap(yaw - m.yaw.x) / DT, -5, 5); m.yaw.x = yaw; }
+      } else { yaw += berth.turn; m.yaw.v = first ? 0 : clamp(wrap(yaw - m.yaw.x) / DT, -5, 5); m.yaw.x = yaw; }
       const f = m.f, l = m.l;
       f[0] = Math.cos(yaw); f[1] = Math.sin(yaw); l[0] = -f[1]; l[1] = f[0];
       const hz = soft(m.hip + rise + m.bob.x, 0.72, 1.06, 0.04) * P.k;
@@ -543,8 +549,9 @@ export function rep(spec) {
         x = cx + fx * r - f[0] * hang + l[0] * sh; y = cy + fy * r - f[1] * hang + l[1] * sh;
       }
       m.raw0 = x; m.raw1 = y;
+      if (k) { const ux = x - cx, uy = y - cy; back0 = ux * tc + uy * ts - ux; back1 = uy * tc - ux * ts - uy; }
       const fig = m.fig;
-      fig.pos = [x + m.gx.x, y + m.gy.x, hz];
+      fig.pos = [x + m.gx.x + berth.at[k * 2], y + m.gy.x + berth.at[k * 2 + 1], hz];
       fig.yaw = yaw;
       fig.hip = tipped(yaw, pitch * 1.02 + m.chest * 0.8, roll * 0.45, turn * 0.4);
       fig.chest = tipped(yaw, pitch * 0.84 - m.chest * 1.2, roll, turn);
@@ -601,7 +608,7 @@ export function rep(spec) {
     let gx = 0, gy = 0;
     if (won && MB.was) {
       const k = TUNE.onto * smooth(w);
-      gx = (B.x + B.vx * DT - (MB.raw0 - Q.ox.x)) * k; gy = (B.y + B.vy * DT - (MB.raw1 - Q.oy.x)) * k;
+      gx = (B.x + B.vx * DT - (MB.raw0 + back0 - Q.ox.x)) * k; gy = (B.y + B.vy * DT - (MB.raw1 + back1 - Q.oy.x)) * k;
       const l = hypot2(gx, gy), most = 0.7 * size;
       if (l > most) { gx *= most / l; gy *= most / l; }
     }
@@ -623,11 +630,31 @@ export function rep(spec) {
     to(Q.kx, gx, 8); to(Q.ky, gy, 8); to(Q.near, near, 6);
   }
 
+  // Off the path of men running past. `back0`, `back1` undo the turn made
+  // for them, so that it is not taken for ground the rusher has lost.
+  const berth = createWay(size), trunks = new Float64Array(8), going = new Float64Array(4), spots = [0, 0, 0, 0, read.girth(0), read.girth(1)];
+  let mid0 = 0, mid1 = 0, back0 = 0, back1 = 0;
+  function makeWay(around, A, B) {
+    if (!spec.around || !spec.sim || !MA.was) return;
+    const c = Math.cos(berth.turn), sn = Math.sin(berth.turn);
+    for (const m of men) {
+      const k = m.k * 4, P = m.P.p, ox = berth.at[m.k * 2] + mid0, oy = berth.at[m.k * 2 + 1] + mid1;
+      let x = P[1][0] - ox, y = P[1][1] - oy;
+      trunks[k] = mid0 + x * c + y * sn; trunks[k + 1] = mid1 - x * sn + y * c;
+      x = P[5][0] - ox; y = P[5][1] - oy;
+      trunks[k + 2] = mid0 + x * c + y * sn; trunks[k + 3] = mid1 - x * sn + y * c;
+      going[m.k * 2] = out ? m.ex.v : C.vx; going[m.k * 2 + 1] = out ? m.ey.v : C.vy;
+    }
+    spots[0] = A.x; spots[1] = A.y; spots[2] = B.x; spots[3] = B.y;
+    berth.step(read.passers(C.x, C.y, 8), around, trunks, going, !!out, mid0, mid1, spots);
+  }
+
   const push = [0, 0, 0, 0];
   function neighbours(around, fx, fy) {
     let squeeze = 0;
     push[0] = push[1] = push[2] = push[3] = 0;
     for (const n of around) {
+      if (berth.taken.length && berth.taken.includes(n)) continue;
       const d = hypot2(n.x - C.x, n.y - C.y) || 1, room = 1.5 + (n.r || 0.4);
       if (!out && d <= room) squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
       const sp = n.span || spotSpan(n.x, n.y, (n.r || 0.4) * 0.75);
@@ -657,7 +684,7 @@ export function rep(spec) {
     moveTrunk(P, fig);
     m.span = spanOf(P);
     // How fast his hips travel, with the pair's own speed underneath.
-    if (out) { m.vel[0] = m.ex.v; m.vel[1] = m.ey.v; }
+    if (out) { m.vel[0] = m.ex.v + berth.vel[k * 2]; m.vel[1] = m.ey.v + berth.vel[k * 2 + 1]; }
     else if (m.was) {
       let ex = (p[0] - m.was[0]) / DT - C.vx, ey = (p[1] - m.was[1]) / DT - C.vy;
       const e = hypot2(ex, ey); if (e > 3) { ex *= 3 / e; ey *= 3 / e; }
@@ -753,6 +780,7 @@ export function rep(spec) {
     if (first) step(A, B, null);
     if (how !== "shed" && read.won()) how = "shed";
     out = how; api.move = how;
+    berth.drop();
     const ax = C.axis.x, lx = -Math.sin(ax), ly = Math.cos(ax);
     if (how === "shed") {
       const now = winSide(A, B);
@@ -770,7 +798,8 @@ export function rep(spec) {
     for (const m of men) {
       const I = m.k ? B : A;
       m.y0 = m.yaw.x; m.off0 = m.raw0 - I.x; m.off1 = m.raw1 - I.y;
-      m.ex = { x: m.raw0, v: m.vel[0] }; m.ey = { x: m.raw1, v: m.vel[1] };
+      // The shift off a passing man's path goes on by itself.
+      m.ex = { x: m.raw0, v: m.vel[0] - berth.vel[m.k * 2] * 0.8 }; m.ey = { x: m.raw1, v: m.vel[1] - berth.vel[m.k * 2 + 1] * 0.8 };
     }
     carry = clamp(hypot2(MB.vel[0], MB.vel[1]) + 0.5, 1.8, 5);
     const q = read.aim();
