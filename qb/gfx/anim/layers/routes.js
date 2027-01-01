@@ -6,7 +6,7 @@
 // routes/shape.js), so its feet stay locked to the turf.
 import { hypot2 } from "../../../js/gameday/hypot.js";
 import { clamp, wrap, smooth } from "../locomotion/math.js";
-import { createBreakPlan, planBreak, wallBreak, holdHint, owedHint, isThrownTo } from "../route.js";
+import { createBreakPlan, planBreak, wallBreak, holdHint, owedHint, isThrownTo, detouring, breakDue } from "../route.js";
 import { oweHint } from "./loco.js";
 import { createKin, trackKin, replayed, measured } from "../sim-read.js";
 import { createBreak, beginBreak, dropBreak, STOP, SPEED } from "./routes/body.js";
@@ -41,6 +41,7 @@ export default function create() {
       }
       if (cut) { o.fresh = true; o.key = -1; o.wait = 0; dropBreak(o.B); }
       const B = o.B;
+      B.calm = false;
       // Locomotion was stopped under him: what it holds next starts clean.
       if (B.live && !m.anim.started && !m.intent.legs) dropBreak(B);
       if (B.live && B.w > 0.3 && !m.layer && m.intent.legs) m.layer = "loco";
@@ -115,6 +116,10 @@ export default function create() {
       if (!N || past) o.wait = 0.08;
     }
 
+    // Bending round the quarterback or a lineman.
+    const round = !!(p.route && p.route.run && p.route.run.around);
+    if (round) B.calm = detouring(p, s, -1, replay) && !breakDue(p, s);
+
     if (N && (!B.live || B.quit || N.key !== B.plan.key)) {
       const again = N.key === o.key && !fresh;
       // A gentle bend that follows waits until the cut before it has run out.
@@ -139,6 +144,8 @@ export default function create() {
       return true;
     }
     const P = B.plan, v = hypot2(p.vx || 0, p.vy || 0);
+    B.detour = round && B.tau < 0.1 && detouring(p, s, P.key, replay);
+    const aside = B.detour && B.tau < -P.arc - 0.05;
 
     if (N && N.key === P.key && !B.quit) {
       o.lost = 0;
@@ -171,13 +178,16 @@ export default function create() {
 
     // A break the coverage decides shows no direction until he is in it.
     if (P.covert && !replay && !o.shown) {
-      const gone = v > 1.2 ? wrap(Math.atan2(p.vy, p.vx) - P.in) * B.sign : 0;
-      const fwd = (p.vx || 0) * Math.cos(P.in) + (p.vy || 0) * Math.sin(P.in);
+      // Coming in off a way round, it shows from the line that left him on.
+      const way = P.in + B.sign * B.swerve;
+      const gone = v > 1.2 && !aside ? wrap(Math.atan2(p.vy, p.vx) - way) * B.sign : 0;
+      const fwd = (p.vx || 0) * Math.cos(way) + (p.vy || 0) * Math.sin(way);
       if (gone > 0.25 || (B.kind === STOP && B.tau > -0.15 && fwd < 2.5) || B.tau > 0.2) o.shown = true;
     }
     B.hidden = P.covert && !replay && !o.shown;
     if (P.maybe && !replay) {
-      const g = o.shown || (o.slow > 0.06 && B.kind !== SPEED) ? 1 : o.gather > 0.5 ? 1 : 0;
+      const slows = o.slow > 0.06 && !(B.detour && B.tau < -Math.max(B.span, P.brake) - 0.2);
+      const g = o.shown || (slows && B.kind !== SPEED) ? 1 : o.gather > 0.5 ? 1 : 0;
       o.gather = clamp(g, o.gather - dt / 0.3, o.gather + dt / 0.2);
     } else o.gather = 1;
     B.gather = o.gather;
@@ -201,7 +211,8 @@ export default function create() {
       inp.route = null;
       if (T && T.on) { T.far = null; }
     }
-    const keep = B.quit || !(B.gather > 0.5);
+    if (B.detour || B.calm) { inp.route = null; if (T && T.on) T.far = null; }
+    const keep = (B.quit || !(B.gather > 0.5)) && !B.detour && !B.calm;
     const G = inp.gait;
     if (G && B.w > 0 && B.kind !== SPEED) {
       // The drive gait (inp.gait, where locomotion has one) gives way.

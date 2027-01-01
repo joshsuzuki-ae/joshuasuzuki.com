@@ -78,14 +78,14 @@ test("bodies without planned breaks get theirs from the waypoints", () => {
 
 // Runs up +y and breaks left at T0. Returns what the body did.
 const T0 = 2;
-function run({ kind = "square", style = "sharp", fps = 60, scale = 1, hidden = false, from = 0, on = true, each } = {}) {
+function run({ kind = "square", style = "sharp", fps = 60, scale = 1, hidden = false, from = 0, on = true, swerve = 0, each } = {}) {
   const a = A.createAnimator(lib, { seed: 3, scale }), steer = S.createSteerInput();
   Object.assign(steer, { on: true, cover: false, effort: 1, style: 5 });
   const K = (a.effort.brk = B.createBreak()), stop = kind === "stop";
   const turn = stop ? 2.6 : UP, vIn = 6.5, vCut = stop ? 1.2 : 4.8, dec = stop ? 5 : 2.6, bend = stop ? 8 : 1.8;
   Object.assign(K.plan, { key: 1, kind, style, x: 0, y: 0, in: UP, out: UP + turn, turn, brake: (vIn - vCut) / dec, after: 0.8, vIn, vCut, back: stop ? 2 : 0, stem: 12, decel: dec, known: true, soft: true, arc: stop ? 0 : 0.15, curve: stop ? 0 : bend });
   const dt = 1 / fps, o = { steps: [], early: 0, lead: 0, low: 9, high: 0, n: 0, lat: 0, out: 0, pop: 0, rot: [], hist: [] };
-  let x = 0, y = 0, v = vIn, h = UP, begun = false, last = null;
+  let x = 0, y = 0, v = vIn, h = UP + swerve, begun = false, last = null;
   const down = [false, false];
   for (let i = 0; i * dt < T0 + 2; i++) {
     const t = i * dt - T0;
@@ -98,7 +98,7 @@ function run({ kind = "square", style = "sharp", fps = 60, scale = 1, hidden = f
     const face = stop && t > 0 ? UP + turn : h;
     steer.watch = face;
     if (on && !begun && t > -1.2) { begun = true; K.tau = t - (a.started ? dt : 0); B.beginBreak(K, !a.started); }
-    K.face = face; K.hidden = hidden && t < 0;
+    K.face = face; K.hidden = hidden && t < 0; K.detour = swerve !== 0 && t < 0.1;
     const inp = { x: x * scale, y: y * scale, vx: vx * scale, vy: vy * scale, face, flags: 0, steer };
     a.update(inp, dt);
     const g = a.body.fk.gp;
@@ -204,6 +204,58 @@ test("the layer keeps a covert break hidden in live play only", () => {
   const live = go(false), again = go(true);
   assert.ok(live.gathered > 0.02 && live.most < 1e-6, `${live.gathered} ${live.most}`);
   assert.ok(again.most > 0.05, `${again.most}`);
+});
+
+// A way round somebody on the leg into the record's break.
+const detour = (o) => ({ legs: [{ ax: 20, ay: 25, bx: 20, by: 40, ux: 0, uy: 1, l: 15, d0: 0, b: 0 }], k: 0,
+  around: { bumps: [{ a: -1.5, b: 1, c: 10, d: 14, x: -2, y: 0 }], end: 15.5, step: null }, ...o });
+
+test("a way round somebody keeps the planned break and is none itself", () => {
+  const plan = R.createBreakPlan(), s = snapOf({ t: 1.9 }), h = UP + 1.0;
+  const p = receiver({ x: 19, y: 34, vx: Math.cos(h) * 6, vy: Math.sin(h) * 6, startAt: 0.3, breaks: [record()] });
+  assert.equal(R.planBreak(plan, p, s, false, 1.3), null, "shoved off his route");
+  p.route.run = detour();
+  assert.ok(R.detouring(p, s) && R.detouring(p, s, 1000, true));
+  for (const replay of [false, true]) assert.equal(R.planBreak(plan, p, s, replay, 1.3).key, 1000);
+  // Stepping aside before he goes.
+  s.t = 1.9; p.startAt = 2.1;
+  assert.equal(R.planBreak(plan, p, s, false, 1.3), null);
+  p.startAt = 0.3; p.y = 37; p.vx = 0; p.vy = 6; s.t = 2.5;
+  assert.equal(R.routeBreak(R.createBreakHint(), p, s), null);
+  p.route.run.around = null;
+  assert.ok(R.routeBreak(R.createBreakHint(), p, s));
+
+  // His hips stay on the line he runs, and the turn waits for the break.
+  for (const swerve of [0.6, -0.5]) {
+    let most = 0, off = 0;
+    const o = run({ swerve, each({ a, K, t }) {
+      if (t > -0.8 && t < -0.55) { most = Math.max(most, Math.abs(K.path), K.hips); off = Math.max(off, Math.abs(wrap(a.heading - UP - swerve))); }
+    } });
+    assert.ok(most < 0.05 && off < 0.15, `${swerve}: ${most} ${off}`);
+    assert.ok(o.pop * 91.44 < 20, `pop ${o.pop * 91.44} cm`);
+    assert.ok(!o.K.live, "handed back");
+  }
+});
+
+test("a way round somebody gives no covert break away", () => {
+  const a = A.createAnimator(lib, { seed: 3 }), lay = layer.default(), h = UP + 0.5;
+  const p = receiver({ y: 28, startAt: 0.1, breaks: [record({ covert: true, t: 2, brakeT: 1.2, doneT: 2.5 })] });
+  p.route.run = detour();
+  const s = snapOf({ t: 0.2 });
+  const I = { x: 20, y: 28, face: h, legs: true, eyes: false, chest: 0, look: 0, ball: { on: false }, hands: { meet: 0, world: 0, pin: 0 } };
+  const m = { it: { p, x: 20, y: 28 }, anim: a, intent: I, seed: 7, chest: 0, look: 0, layer: "" };
+  const F = { play: s, ctx: { replay: false }, items: [m.it] }, inp = { x: 20, y: 28, vx: 0, vy: 0, face: h, flags: 0 };
+  let hid = 0, calm = 0, v = 6.6;
+  for (let i = 0; i < 80; i++) {
+    s.t += 1 / 60; v = Math.max(4.8, v - 2.6 / 60); p.vx = inp.vx = Math.cos(h) * v; p.vy = inp.vy = Math.sin(h) * v;
+    p.x += p.vx / 60; p.y += p.vy / 60; I.x = inp.x = p.x; I.y = inp.y = p.y;
+    lay.frame(F); lay.intent(m, F, 1 / 60, i === 0); lay.loco(m, inp, F, 1 / 60);
+    const K = a.effort.brk;
+    if (B.keepsGait(K) && !K.live) calm++;
+    a.update(inp, 1 / 60);
+    if (K.live) { assert.ok(K.hidden, `shown at ${K.tau}`); hid++; }
+  }
+  assert.ok(hid > 30 && calm > 5, `${hid} ${calm}`);
 });
 
 test("the older hint is held back only where the layer sets it aside", () => {

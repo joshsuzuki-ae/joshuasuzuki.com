@@ -73,6 +73,8 @@ export function routeBreak(o, p, s, replay = false, into = INTO) {
   if (!replay && (p.status !== "route" || r.sideline)) return null;
   if (hypot2(p.vx || 0, p.vy || 0) < 1.5) return null;
   const now = Math.atan2(p.vy, p.vx), home = p.home, last = pts.length - 2;
+  // Bending round somebody in the pocket is no break.
+  if (r.run && r.run.around && detouring(p, s, -1, replay)) return null;
   const covert = !!r.vsMan || !!p.busted || (!!p.routeKey && !!r.key && r.key !== p.routeKey && !p.jetSnap);
   let best = Infinity;
   for (let i = 0; i <= last; i++) {
@@ -163,7 +165,8 @@ function thrownTo(p, s) {
   const ti = s.throwInfo, b = s.ball;
   const id = ti ? ti.targetId : b && b.targetId;
   if (id == null || id !== p.id || (ti && ti.throwaway) || (b && b.throwaway)) return null;
-  const at = (b && b.target) || (ti && ti.aim);
+  // On a miss that beats him he heads for a spot beside the ball.
+  const miss = b && b.short, at = (miss && miss.beaten && miss) || (b && b.target) || (ti && ti.aim);
   return at && fin(at.x) && fin(at.y) ? at : null;
 }
 
@@ -206,6 +209,8 @@ export function planBreak(o, p, s, replay = false, soon = SOON, slowing = false,
   if (blocks(p, s) || p.block || (r && (r.block || r.stalk || r.legal))) return null;
   const L = p.breaks;
   if (!Array.isArray(L)) return worked(o, p, s, replay, soon, slowing, false, -1);
+  // A step aside while he waits to go leads into no break.
+  if (s.t < p.startAt && r && r.run && r.run.around) return null;
   const got = planned(o, L, p, s, replay, soon, held);
   if (got) return got;
   // The plan leaves out stops at the sideline and breaks far downfield.
@@ -301,6 +306,52 @@ function givenUp(k, i, p) {
   return true;
 }
 
+// ---- The way round the quarterback and linemen (route.run.around).
+// The leg he runs into break `key` on, or the one he is on.
+function legOf(run, p, s, key, replay) {
+  const legs = run.legs;
+  if (key >= 1000) { for (let i = 0; i < legs.length; i++) if (legs[i] && legs[i].b === key - 1000) return legs[i]; }
+  else if (key === 500) { for (let i = 0; i < legs.length; i++) if (legs[i] && legs[i].wall === "side") return legs[i]; }
+  if (!replay && legs[run.k]) return legs[run.k];
+  // On a replay only where he is and how far he can have come tell.
+  let best = null, cost = 1e9;
+  const v = hypot2(p.vx || 0, p.vy || 0), most = Math.max(0, s.t - (p.startAt || 0)) * 9 + 1;
+  for (let i = 0; i < legs.length; i++) {
+    const L = legs[i];
+    if (!L || L.back || L.d0 > most) continue;
+    const dx = p.x - L.ax, dy = p.y - L.ay, along = dx * L.ux + dy * L.uy;
+    const c = Math.abs(dy * L.ux - dx * L.uy) + 2 * Math.max(0, -along, along - L.l) + (v > 1 ? 3 * (1 - ((p.vx || 0) * L.ux + (p.vy || 0) * L.uy) / v) : 0);
+    if (c < cost) { cost = c; best = L; }
+  }
+  return best;
+}
+// Whether he is bending round somebody, on the way into break `key` when given.
+export function detouring(p, s, key = -1, replay = !!s.tape) {
+  const run = p.route && p.route.run, D = run && run.around;
+  if (!D || !Array.isArray(D.bumps) || !Array.isArray(run.legs) || !fin(D.end)) return false;
+  if (run.left && !replay) return false;
+  const ch = run.chase;
+  if (s.phase === "air" && ch && s.t >= ch.from && !(s.t < ch.until) && thrownTo(p, s)) return false;
+  if (s.t < p.startAt) return true;
+  const L = legOf(run, p, s, key, replay);
+  if (!L || L.back) return false;
+  const at = L.d0 + clamp((p.x - L.ax) * L.ux + (p.y - L.ay) * L.uy, 0, L.l);
+  // He may still be coming back onto his line a few yards past its end.
+  if (!(at < D.end + 2)) return false;
+  for (let i = 0; i < D.bumps.length; i++) { const b = D.bumps[i]; if (b && at > b.a - 2 && at < b.d + 3.5) return true; }
+  return false;
+}
+// Whether a planned break lies near enough to now to explain a sharp turn.
+export function breakDue(p, s) {
+  const L = p.breaks;
+  if (!Array.isArray(L)) return false;
+  for (let i = 0; i < L.length; i++) {
+    const k = L[i];
+    if (usable(k) && !isOff(k, s.t) && s.t > k.t - halfOf(k) - 0.25 && s.t < k.t + Math.max(0.6, halfOf(k) + 0.3)) return true;
+  }
+  return false;
+}
+
 // Whether the ball is on its way to him.
 export const isThrownTo = (p, s) => thrownTo(p, s) !== null;
 
@@ -351,8 +402,12 @@ function planned(o, L, p, s, replay, soon, held) {
   const slack = 3 + 0.25 * vIn;
   if (mid > 0) {
     if (d > Math.max(v, vIn) * mid + slack + 1) return null;
-    if (v > 2.5 && mid > half + 0.3 && Math.abs(wrap(Math.atan2(p.vy, p.vx) - way)) > 0.9) return null;
-    if (v < 1 && until > 0.3 && d > 2) return null;
+    // Going round somebody he may run well off the line into it.
+    if (v > 2.5 && mid > half + 0.3) {
+      const off = Math.abs(wrap(Math.atan2(p.vy, p.vx) - way));
+      if (off > 0.9 && !(off < 1.7 && detouring(p, s, 1000 + at, replay))) return null;
+    }
+    if (v < 1 && until > 0.3 && d > 2 && !(s.t < p.startAt + 0.4 && detouring(p, s, 1000 + at, replay))) return null;
   } else if (d > Math.max(v, vIn, 3) * -mid + slack) return null;
 
   o.key = 1000 + at; o.kind = kind; o.until = until;
@@ -622,9 +677,9 @@ function edgeStop(o, p, s, r, pts, v, now, dec, top, soon, best, covert, soft, a
 function wallStop(o, p, s, run, L, v, now, soon, best, covert, acc) {
   if (run.left && !s.tape) return false;
   const way = Math.atan2(L.uy, L.ux);
-  if (Math.abs(wrap(way - now)) > 0.6) return false;
-  const dx = L.bx - p.x, dy = L.by - p.y, d = dx * L.ux + dy * L.uy;
-  if (d < 0.1 || Math.abs(dx * L.uy - dy * L.ux) > 1.5 + 0.25 * d) return false;
+  const off = Math.abs(wrap(way - now)), dx = L.bx - p.x, dy = L.by - p.y, d = dx * L.ux + dy * L.uy, aside = Math.abs(dx * L.uy - dy * L.ux);
+  if (d < 0.1) return false;
+  if ((off > 0.6 || aside > 1.5 + 0.25 * d) && !(run.around && off < 1.2 && aside < 5 + 0.25 * d && detouring(p, s, 500))) return false;
   // He turns back a little short of the wall, or pulls up on it.
   const turns = L.kind === "stop" && L.vEnd > 0;
   const vCut = turns ? L.vEnd : 1.8, short = turns ? 0.3 : 0.45, decel = L.dec;
