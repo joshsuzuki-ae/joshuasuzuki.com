@@ -29,10 +29,12 @@ test.before(async () => {
 });
 
 const core = (o = {}) => mods.core.createCore({ ...env, layers: ["react"], ...o });
-const snap = (id) => {
-  const P = mods.plays.PLAYS.find((p) => p.id === id);
-  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
-};
+const play = (P) => mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+const snap = (id) => play(mods.plays.PLAYS.find((p) => p.id === id));
+// Plays to use when the shared ones no longer end as these tests need.
+const PICKED = { date: "2026-12-27", book: "shanahan", pick: "o_Y", at: 3.2 };
+const CARRIED = { date: "2027-01-06", book: "reid", pick: "o_RB", at: 3.2 };
+const ending = (id, kind, spare) => (snap(id).finish().state.result.kind === kind ? snap(id) : play(spare));
 // A core showing one state, `step(seconds)` moving it on.
 function show(c, state, more = {}) {
   let now = 1, cut = true, d = null;
@@ -97,8 +99,9 @@ test("a first down is signalled within half a second, with varied and staggered 
 });
 
 test("the defense celebrates an interception and the passer reacts once his throw is done", () => {
-  const p = snap("pick"), s = p.state, c = core();
-  while (s.phase !== "air") p.tick();
+  const p = ending("pick", "int", PICKED), s = p.state, c = core();
+  while (!p.over && s.phase !== "air") p.tick();
+  assert.equal(s.phase, "air", "the ball is thrown");
   const v = show(c, s);
   let early = false, over = false;
   const watch = (d) => {
@@ -106,6 +109,7 @@ test("the defense celebrates an interception and the passer reacts once his thro
     if (q.qb && q.qb.on && q.react && q.react.posed) { over = true; if (q.qb.th && !q.qb.th.done) early = true; }
   };
   while (!p.over) { p.tick(); p.tick(); watch(v.frame(1 / 30)); }
+  assert.equal(s.result && s.result.kind, "int", "the ball is intercepted");
   const d = v.step(1.2, 1 / 30, watch);
   sane(c, d);
   const D = driven(d).filter((m) => m.it.p.side === "D");
@@ -249,7 +253,7 @@ test("the huddle seen from outside holds up enlarged, at 20 fps, in slow motion 
 });
 
 test("men left behind the play watch it, and carry that over the whistle", () => {
-  const p = snap("tackle"), s = p.state, c = core();
+  const p = ending("tackle", "complete", CARRIED), s = p.state, c = core();
   while (s.phase !== "yac" && !p.over) p.tick();
   assert.equal(s.phase, "yac");
   const v = show(c, s);
@@ -279,7 +283,7 @@ test("men left behind the play watch it, and carry that over the whistle", () =>
 
 test("before the throw, blockers and rushers are left alone", () => {
   const p = snap("deep"), s = p.state, c = core();
-  while (s.t < 1.1) p.tick();
+  while (!p.over && s.t < 1.1) p.tick();
   const v = show(c, s);
   while (s.phase === "live" || s.phase === "air") {
     p.tick(); p.tick();

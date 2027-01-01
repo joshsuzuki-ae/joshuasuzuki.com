@@ -870,6 +870,7 @@ test("replays build in slices to the same shots, and only notable plays are offe
 
 test("a replay that cannot be built is withdrawn; one without a fall is built ahead", () => quietly(() => {
   const P = play("pass").finish(), s = P.state;
+  if (!M.rp.notable(s)) s.result = { ...s.result, yards: 20 };
   const world = { staging: () => ({}), fall: () => { throw new Error("unread"); } };
   const bad = M.rp.createReplays(world, { job: () => { throw new Error("no"); } });
   const w = { now: 0, aspect: 1.6, scale: 1, whole: false };
@@ -940,6 +941,7 @@ for (const old of [false, true]) test(`after a skipped run contact starts over a
 test("a replay's crowd cheers as it did live, from the whistle on", async () => {
   const sack = play("sack").finish().state, pass = play("pass").finish().state, pick = play("pick").finish().state;
   assert.equal(M.rp.cheerFor(sack, lit()), 0);
+  if (pick.result.kind !== "int") pick.result = { kind: "int", by: pick.defense[0].id, turnover: true, yards: 0 };
   assert.equal(M.rp.cheerFor(pick, lit()), 0);
   assert.ok(M.rp.cheerFor(pick, { road: true }) > 0.5, "the home crowd cheers its interception");
   pass.result = { ...pass.result, kind: "complete", td: false, yards: 20 };

@@ -1,6 +1,7 @@
 // The weight of the quarterback's own body in the helmet camera, and the
 // view when he carries the ball himself (see feel.js).
 import { followTo, spring } from "../../../js/gameday/interpolate.js";
+import { tackling } from "./measured.js";
 import { clamp, lerp, smooth, ease, wrap, trackSet, trackPlan, trackTo } from "./track.js";
 
 // ------------------------------------------------------------ weight
@@ -65,8 +66,9 @@ export function weigh(f, view, s, ctx, dt, live) {
 export const FALL = Object.freeze({ time: 0.55, turn: 0.14, tip: 0.17, lean: 0.12, lowest: 0.45 });
 
 export function fall(f, view, s, ctx, g, dt, cut, kit) {
-  const r = s.result;
-  if (s.phase !== "dead" || !r || r.kind !== "scramble" || r.td || r.oob || !r.by) return false;
+  const hit = tackling(s);
+  const r = hit || s.result;
+  if (!hit && (s.phase !== "dead" || !r || r.kind !== "scramble" || r.td || r.oob || !r.by)) return false;
   const begin = !f.free || f.what !== "fall" || cut;
   const ez = ctx.eye ? Math.max(FALL.lowest, ctx.eye[2]) : begin ? g.z : f.high.raw;
   if (begin) {
@@ -79,20 +81,22 @@ export function fall(f, view, s, ctx, g, dt, cut, kit) {
     const off = by ? wrap(Math.atan2(by.y - g.y, by.x - g.x) - yaw) : 0;
     const side = Math.abs(off) < 0.15 ? (g.x > 80 / 3 ? 1 : -1) : off < 0 ? 1 : -1;
     // (A positive roll leans him to his left.)
-    f.fall = { roll: cut ? 0 : view.roll, toYaw: yaw + side * FALL.turn * calm, toTip: Math.max(-0.6, tip - FALL.tip * calm), toRoll: side * FALL.lean * calm };
-    f.since = cut ? FALL.time : 0;
+    // (Through a struggle the move lasts until he is down.)
+    const time = hit ? clamp(r.t1 - s.t, FALL.time, 1.2) : FALL.time;
+    f.fall = { time, roll: cut ? 0 : view.roll, toYaw: yaw + side * FALL.turn * calm, toTip: Math.max(-0.6, tip - FALL.tip * calm), toRoll: side * FALL.lean * calm };
+    f.since = cut ? time : 0;
     trackSet(f.yaw, cut ? f.fall.toYaw : yaw, cut ? 0 : clamp(kit.yawRate, -2, 2));
     trackSet(f.tip, cut ? f.fall.toTip : tip);
     trackSet(f.high, cut ? ez : view.z);
     trackSet(f.lens, cut ? g.fov : view.fov);
     if (!cut) {
-      const T2 = FALL.time * FALL.time;
+      const T2 = time * time;
       f.yaw.a = ((f.fall.toYaw - yaw) * 12) / T2;
       f.tip.a = ((f.fall.toTip - tip) * 12) / T2;
-      trackPlan(f.yaw, f.fall.toYaw, 0, FALL.time, 2);
-      trackPlan(f.tip, f.fall.toTip, 0, FALL.time, 1);
+      trackPlan(f.yaw, f.fall.toYaw, 0, time, 2);
+      trackPlan(f.tip, f.fall.toTip, 0, time, 1);
       trackPlan(f.high, ez, 0, 0.3, 4);
-      trackPlan(f.lens, g.fov, 0, FALL.time, 10);
+      trackPlan(f.lens, g.fov, 0, time, 10);
     }
   }
   const F = f.fall;
@@ -112,7 +116,7 @@ export function fall(f, view, s, ctx, g, dt, cut, kit) {
   view.yaw = f.yaw.x;
   view.pitch = f.tip.x;
   view.fov = f.lens.x;
-  view.roll = lerp(F.roll, F.toRoll, smooth(f.since / (FALL.time * 0.8)));
+  view.roll = lerp(F.roll, F.toRoll, smooth(f.since / (F.time * 0.8)));
   view.yawRate = cut || !(dt > 0) ? 0 : (view.yaw - was) / dt;
   return true;
 }

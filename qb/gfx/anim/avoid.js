@@ -13,6 +13,7 @@ import { POCKET, shaped } from "../../js/sim/pocket.js";
 import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute } from "../../js/sim/screen-play.js";
 import { SCREEN, screenRulesFor } from "../../js/sim/screen-rules.js";
 import { LINE_SPLIT, FIELD_WIDTH, END_LINE_OPP } from "../../js/sim/field.js";
+import { laidSide, leftFake } from "../camera/turn-room.js";
 import { clamp, lerp, damp } from "./locomotion/math.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
@@ -598,8 +599,9 @@ function choose(e, men, list, it, qb, gx, gy, room, scale) {
       k = d ? -Math.sign(d) : nx + 0.1 * ny >= 0 ? 1 : -1;
     }
     // Round the side the ball is offered on.
-    if (e.fake && Math.abs(nx) > 0.3 && -(x * nx + y * ny) * Math.sign(nx * e.side) < (BEND + 0.35) * scale) k = Math.sign(nx * e.side);
-  } else if (gl >= GIVEN * scale) { nx = gx / gl; ny = gy / gl; k = 1; }
+    if (e.fake && Math.abs(nx) > 0.3 && (e.laid || -(x * nx + y * ny) * Math.sign(nx * e.side) < (BEND + 0.35) * scale)) k = Math.sign(nx * e.side);
+  } else if (e.laid) { nx = e.side; ny = 0; k = 1; }
+  else if (gl >= GIVEN * scale) { nx = gx / gl; ny = gy / gl; k = 1; }
   else if (c > TIE * scale) { nx = x / c; ny = y / c; k = 1; }
   else { nx = 1; ny = 0; k = crowd(list, men, it, qb, t, room, 0, scale) > crowd(list, men, it, qb, t, -room, 0, scale) ? -1 : 1; }
   e.nx = nx * k; e.ny = ny * k;
@@ -809,17 +811,20 @@ export function createAvoid() {
         rel(M, R, 0, 0); rel(M, D, gx, gy);
         if (!e) {
           const c = nearest(D), t = c.t, near = Math.min(c.d, nearest(R).d);
-          const fake = !!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t), room = (fake ? FAKE_ROOM : ROOM) * scale;
+          // On a path the simulation laid for the fake he keeps its side.
+          const laid = s.playAction && !leftFake(s) ? laidSide(s, p) : 0;
+          const fake = !!laid || (!!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t)), room = (fake ? FAKE_ROOM : ROOM) * scale;
           if (near >= room) continue;
-          if (fake && live && t > 0.5 && !PLANS.get(s.offense).sure) continue;
-          e = entry(); e.fake = fake; if (fake) e.side = plan.side;
+          const settles = fake && live && !laid;
+          if (settles && t > 0.5 && !PLANS.get(s.offense).sure) continue;
+          e = entry(); e.fake = fake; if (fake) e.side = laid || plan.side; if (laid) e.laid = true;
           choose(e, men, list, it, qb, gx, gy, room, scale);
           // The side is settled only once it is time to move.
           if (due(R, e.nx, e.ny, room, scale) <= 0 && due(D, e.nx, e.ny, room, scale) <= 0) continue;
           const gave = gx * e.nx + gy * e.ny;
           // Gone the other way after all: he shows the ball there.
-          if (fake && live && e.nx * plan.side < 0 && Math.abs(e.nx) > 0.3) PLANS.get(s.offense).plan = { ...plan, side: -plan.side };
-          if (fake && live) PLANS.get(s.offense).sure = true;
+          if (settles && e.nx * plan.side < 0 && Math.abs(e.nx) > 0.3) PLANS.get(s.offense).plan = { ...plan, side: -plan.side };
+          if (settles) PLANS.get(s.offense).sure = true;
           Object.assign(e, { on: true, got: Math.max(0, gave), against: Math.max(0, -gave), tx: gx - gave * e.nx, ty: gy - gave * e.ny }); men.set(p.id, e);
         }
         // The game has since chosen the other way round: go with it.

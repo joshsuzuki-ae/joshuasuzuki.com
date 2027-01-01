@@ -16,8 +16,9 @@ import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
 import { downedWith, whoFalls, tacklePlan, tackleCarry, shoveEase, holdSpot, spotHeld, upTimes } from "../qb/js/gameday/motion.js";
 import { DT, KEYS, PLAYS_OF, played, handedOff, rig, snap, play, camera } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
-const DEEP = played(...PLAYS_OF.deep);
+const DEEP = pinned(PINS.holdFall);
 const BEST = played(...PLAYS_OF.best);
 const SACK = played(...PLAYS_OF.sack);
 const AWAY = played(...PLAYS_OF.away);
@@ -169,6 +170,9 @@ test("sacks, incompletions, takeaways and touchdowns are left alone", () => {
 
 test("run out of bounds he still crosses the sideline, with less travel downfield", () => {
   const s = variant(DEEP.s, { oob: true });
+  // A tackle now leaves him standing still at the whistle; a man run out of
+  // bounds is still going.
+  if (s.tackle) s.byId = { ...s.byId, [s.carrier]: { ...s.byId[s.carrier], vx: 3, vy: 7 } };
   const plain = { ...shoveEase(s, 2)[0] };
   holdSpot(s.result, markHold(s));
   const held = { ...shoveEase(s, 2)[0] };

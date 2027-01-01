@@ -246,7 +246,8 @@ test("styled shapes lie where today's shapes lie", () => {
   mine.ribbon([{ x: 0, y: 0 }, { x: 0, y: 0 }], RIB.ROUTE, "#ffffff", 1, 1);
   mine.dial(NaN, 0, 1, 0.1, DIAL.RING, "#ffffff", 1);
   assert.equal(mine.count, 0);
-  const empty = laid({ state: { ...s, phase: "live", ball: { ...s.ball, state: "held" }, pressure: { ttc: 0 } } }).find(is("DIAL", "CLOCK"));
+  // (Made live again from the finished play, without its tackle.)
+  const empty = laid({ state: { ...s, phase: "live", tackle: null, ball: { ...s.ball, state: "held" }, pressure: { ttc: 0 } } }).find(is("DIAL", "CLOCK"));
   assert.ok(near(empty[7], 1 / 40), "an empty clock keeps one step, as today");
 });
 

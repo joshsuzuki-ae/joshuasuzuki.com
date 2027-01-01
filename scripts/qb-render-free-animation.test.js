@@ -80,11 +80,13 @@ const RIGHT = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: 1 };
 const ACROSS = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: -1 };
 const CUT = { moves: [[0.4, 1, 0], [1.2, -1, 0.1], [2.0, 0, 0]], throwAt: 2.6, side: -1 };
 const CROSS = [[[0.5, 0.7, 0], [1.1, 0.5, 1]], [[0.5, -0.7, 0], [1.1, -0.5, 1]], [[0.6, 1, 0], [1.4, 0.3, 1]], [[0.5, 0, 1]]];
-// The first way out that takes him over the line on this simulation.
+// The first way out that takes him over the line on this simulation,
+// untouched for half a second past it.
 function crossing() {
   for (const calm of [false, true]) for (const moves of CROSS) {
     const P = snap({ moves, calm }).finish();
-    if (Number.isFinite(P.s.crossedAt) && P.s.crossedAt > 1 && P.frames.length / 60 > P.s.crossedAt + 0.5) return P;
+    const free = P.s.tackle ? P.s.tackle.t0 : P.frames.length / 60;
+    if (Number.isFinite(P.s.crossedAt) && P.s.crossedAt > 1 && free > P.s.crossedAt + 0.5) return P;
   }
   return assert.fail("crossed");
 }

@@ -13,7 +13,7 @@ const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 const DT = 1 / 60;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H", pre: 0.05 };
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8, pre: 0.05 };
 
 const M = {};
 let make, day;

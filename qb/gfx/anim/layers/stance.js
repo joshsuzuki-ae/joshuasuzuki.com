@@ -789,7 +789,9 @@ export default function create() {
     let face = I.face;
     if (P.under && m.anim && m.anim.started && m.legs > 0 && !cut) face = m.anim.heading;
     if (G.strides || G.job || G.laid || G.slips) G.gone = smooth(0, G.strides ? 0.45 : 0.8, P.out);
-    drive(G, x, y, vx, vy, face, t, dt);
+    // (drive() takes a step of no time as a fresh start and jumps to its
+    // goals. A get-off already under way holds where it is.)
+    if (dt > 0 || cut || scrub || P.fresh || s.physics !== 2 || t !== G.t) drive(G, x, y, vx, vy, face, t, dt);
     if (P.R && !F.tape && !cut) record(P.R, G);
   }
 

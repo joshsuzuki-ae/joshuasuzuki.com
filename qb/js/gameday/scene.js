@@ -10,6 +10,7 @@ import { buildOf, underBody } from "./rig.js";
 import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
+import { contactMade } from "./contact-made.js";
 import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { spacingDt } from "./tape-scrub.js";
 import { rememberApart } from "./tape-kept.js";
@@ -62,8 +63,9 @@ export const bodyShadowsAsked = (search) => new URLSearchParams(search || "").ge
 // coach's view that drops the quarterback's own cues. From his helmet the
 // camera says where he looks, and the wedge's point is right under it, so
 // each of its sides is a straight edge in the turf running up the picture.
-export const eyeWedgeShown = (s, { huddle = false, fog = false, eyes, coach = false } = {}) => !coach && !!s.qbEyes && s.phase !== "dead" && !s.blind && !huddle && !fog && eyes !== s.qb.id;
-export const pocketClockShown = (s, { huddle = false, coach = false } = {}) => !coach && (s.phase === "live" || s.phase === "presnap") && !!s.ball && s.ball.state === "held" && !huddle && (s.phase === "presnap" || !!s.pressure);
+// Both go once a tackle is made.
+export const eyeWedgeShown = (s, { huddle = false, fog = false, eyes, coach = false } = {}) => !coach && !!s.qbEyes && s.phase !== "dead" && !contactMade(s) && !s.blind && !huddle && !fog && eyes !== s.qb.id;
+export const pocketClockShown = (s, { huddle = false, coach = false } = {}) => !coach && (s.phase === "live" || s.phase === "presnap") && !!s.ball && s.ball.state === "held" && !contactMade(s) && !huddle && (s.phase === "presnap" || !!s.pressure);
 
 // Whether a cut from a dead play into a new presnap should carry players from
 // their dead-play spots into the huddle instead of snapping straight into
@@ -1560,7 +1562,9 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
       }
     }
-    if ((s.phase === "live" || s.phase === "air") && view.knownRoutes) {
+    // (Written out here and below: scripts/qb-gfx-overlay.test.js runs this
+    // block on its own.)
+    if (((s.phase === "live" && !(s.tackle && s.t >= s.tackle.t0)) || s.phase === "air") && view.knownRoutes) {
       // He still knows where his routes go when he isn't looking at them
       // (all of them, faintly, when the vision fog is off).
       for (const rt of view.knownRoutes) {
@@ -1570,7 +1574,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         art.line([{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 0.2, 0.42, [0.5, 0.5]);
       }
     }
-    if (s.phase === "live" && aids.ghost > 0) {
+    if ((s.phase === "live" && !(s.tackle && s.t >= s.tackle.t0)) && aids.ghost > 0) {
       for (const r of s.receivers) {
         if (r.status === "blocking" || !r.readNum || (vis && seen(vis.v, r.x, r.y) < 1)) continue;
         const pts = [];

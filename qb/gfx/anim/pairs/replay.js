@@ -83,6 +83,9 @@ export function createRecording(scale = 1) {
   };
   return {
     scale, tracks, deadAt: null,
+    // With `layer`, a sidestep begun while a cut-short set eases away is
+    // handed on with that pose as `onto`, and does not cut the ease short.
+    layer: false,
     get end() { return last / HZ; },
     get bytes() { return tape.bytes; },
     tick(i) { last = Math.max(last, i); },
@@ -135,7 +138,8 @@ export function createRecording(scale = 1) {
           if (tr.edit ? Z[0] < 0.05 && hypot2(Z[5], Z[6]) < 0.05 : tape.weight(Z) < 0.05) continue;
           tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
         }
-        if (out.has(tr.id) && out.get(tr.id).from > tr.from) continue;
+        const was = out.get(tr.id);
+        if (was && was.from > tr.from) continue;
         j = Math.min(j, tr.n - 1);
         const end = j === tr.n - 1 && !tr.holds;
         const next = end && tail === 1 ? following(tr) : null;
@@ -175,10 +179,14 @@ export function createRecording(scale = 1) {
             o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: tape.weight(Z), age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
           }
         }
+        if (this.layer) {
+          if (was && was.tail && o.edit && tr.kind === "space") { was.onto = o.edit; continue; }
+          if (o.pose && tail < 1 && tr.kind === "set") o.tail = true;
+        }
         out.set(tr.id, o);
       }
       return out;
     },
-    clear() { this.deadAt = null; this.asWas = false; tracks.length = 0; open.clear(); cache.clear(); tape.clear(); last = -1; },
+    clear() { this.deadAt = null; this.layer = false; this.asWas = false; tracks.length = 0; open.clear(); cache.clear(); tape.clear(); last = -1; },
   };
 }

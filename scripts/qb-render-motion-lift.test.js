@@ -52,8 +52,8 @@ function snap(spec) {
   assert.equal(play.state.ball.state, "air");
   return play;
 }
-const OVER = { date: "2027-02-06", book: "shanahan", pick: "best" };
-const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H" };
+const OVER = { date: "2027-01-17", book: "mccarthy", pick: "o_H", at: 2.4 };
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
 
 // The ball and the catch's reading of it, with nobody drawn.
 function bare(s, scale) {
@@ -186,7 +186,7 @@ function nearby(s, passer) {
 
 function watch(spec, scale, { every = 2, vision = null } = {}) {
   const play = snap(spec), s = play.state, b = s.ball, core = make(), motion = M.ctl.createBallMotion();
-  while (b.releaseT + b.T - s.t > 1.0) play.tick();
+  while (!play.over && b.releaseT + b.T - s.t > 1.0) play.tick();
   const hide = nearby(s, false), out = { core, play, s, hide, style: "", gap: NaN, who: "" };
   let now = 1;
   for (let i = 0; i < 200; i++) {
@@ -230,7 +230,7 @@ test("enlarged players catch and intercept as they do at true size", () => {
 test("the ball leaves an enlarged passer's hand", () => {
   const P = M.plays.PLAYS.find((p) => p.id === "pass"), fin = snap(P).state;
   const play = M.plays.createPlay(days[P.date], { ...P, pre: 0.05 }), s = play.state, core = make(), motion = M.ctl.createBallMotion(), k = 1.75;
-  while (s.phase === "presnap" || s.t < fin.ball.releaseT - 0.4) play.tick();
+  play.until(() => s.phase !== "presnap" && s.t >= fin.ball.releaseT - 0.4, "the windup");
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb).map((p) => p.id));
   let was = null, now = 1;
   for (let i = 0; i < 120; i++) {
@@ -278,7 +278,7 @@ test("hidden defenders do not move the lifted ball", () => {
   const vision = (s) => ({ v: { ...M.vision.visionFor(s, M.knobs.KNOBS), angle: Math.PI + 0.3 }, mem: new Map(), now: 5 });
   const run = (shift) => {
     const play = snap("deep"), s = play.state, b = s.ball, core = make(), motion = M.ctl.createBallMotion(), seen = [];
-    while (b.releaseT + b.T - s.t > 0.5) play.tick();
+    while (!play.over && b.releaseT + b.T - s.t > 0.5) play.tick();
     const hide = nearby(s, false);
     for (let i = 0; i < 14; i++) {
       play.tick(); play.tick();

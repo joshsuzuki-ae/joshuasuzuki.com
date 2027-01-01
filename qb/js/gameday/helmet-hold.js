@@ -20,6 +20,8 @@ import { ballHeightAt } from "../sim/ball.js";
 import { releaseLag, isFlip, ballHolder } from "./motion.js";
 import { scrambling, freeRunner, freeSince } from "./free-animation.js";
 import { snapDuration, SNAP_TIME } from "./ball.js";
+import { waitsForRide } from "./option-mesh.js";
+import { fakeSide } from "./laid-lane.js";
 import { basePose } from "./rig.js";
 import { weight, createGait, stepGait } from "./helmet-gait.js";
 import { createOffer, keepOffer, stepOffer, acrossStill, offerOver, shouldersWith, ballTurn, windPace, swingFrom, farOff } from "./helmet-turn.js";
@@ -275,7 +277,7 @@ function meshes(s, t) {
   if (!d || !d.mesh || !(d.rpo || d.option)) return false;
   if (d.run) return true;
   if (d.shovel) return t < d.shovel;
-  return t < d.mesh && !(s.qbPulled && !s.tape) && !s.throwQueue;
+  return t < d.mesh && !(s.qbPulled && !s.tape) && (!s.throwQueue || waitsForRide(s, s.throwQueue.t0, t));
 }
 
 // What he is doing with the ball `lead` seconds past the state's clock.
@@ -306,7 +308,7 @@ function holdPhase(s, lead = 0, kind = "") {
   if (ran !== null) return { kind: "run", t, since: ran < 0 ? null : t - ran, held, T, under };
   const base = { t, held, T, under };
   // (A throw called before the snap arrives winds up from the catch.)
-  if (q) return { ...base, kind: "windup", since: clamp(t - (q.t0 ?? t), 0, held) };
+  if (q) return { ...base, kind: "windup", since: clamp(t - (waitsForRide(s, q.t0, q.t0) ? d.mesh : q.t0 ?? t), 0, held) };
   if (!d.mesh && held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
   const left = leftAt(s, t);
   if (left !== null) return { ...base, kind: "scramble", since: t - left };
@@ -325,8 +327,10 @@ const fakeEnd = (d, T) => Math.max(d.fake + (T <= SNAP_TIME.center ? 0.2 : 0), T
 function carryAt(s, t, T, under, mv) {
   const d = s.drop, held = t - T;
   const set = d.setTime || 1.2;
-  const dropping = span(t, T, T + 0.3) * (1 - span(t, set - 0.15, set + 0.2));
   const left = leftAt(s, t);
+  // (Out of a long drop early, the drop's lean gives way to the scramble's.)
+  const out = left !== null && s.physics === 2 && !d.boot ? span(t, left, left + 0.3) : 0;
+  const dropping = span(t, T, T + 0.3) * (1 - span(t, set - 0.15, set + 0.2)) * (1 - out);
   const loose = left !== null ? span(t, left, left + 0.3) : d.boot ? dropping : 0;
   const live = Math.min(1, mv.step * 1.6);
   const side = clamp(mv.side / 6, -1, 1) * Math.max(loose, 0.5 * live * (1 - dropping));
@@ -346,7 +350,7 @@ function carryAt(s, t, T, under, mv) {
       // Out toward the side the back comes from, or the side he opens to.
       const rb = s.byRole && s.byRole.rb;
       const off = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 1.5, -1, 1) : 0;
-      const way = Math.abs(off) > 0.2 ? off : s.bootSide ? -s.bootSide : s.dir || 1;
+      const way = fakeSide(s) || (Math.abs(off) > 0.2 ? off : s.bootSide ? -s.bootSide : s.dir || 1);
       const ride = 0.04 * span(t, T + 0.3, end);
       const out = turned(shifted(POSES.fake, (way < 0 ? 0.22 + ride : 0.08 + ride) * way, 0), [0, 0, 1], -0.25 * way);
       p = mixPose(p, out, k);

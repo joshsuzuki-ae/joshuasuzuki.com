@@ -50,7 +50,8 @@ function simulate({ date, book, seed, how }) {
     if (film) { if (film.step(DT)) s.phase = "dead"; }
     else {
       if (!done && s.phase === "live") {
-        if (how === "run") { if (s.t > 1.2) { done = true; E.command(s, { type: "run", decidedAt: s.t }); } }
+        // The engine refuses a run before 0.6 of the drop.
+        if (how === "run") { if (s.t > Math.max(1.2, 0.7 * s.drop.setTime)) { done = true; E.command(s, { type: "run", decidedAt: s.t }); } }
         else { E.command(s, { type: "look", id: read.id }); if (s.t >= read.idealT) { done = true; E.command(s, { type: "throw", id: read.id, throwType: "bullet" }); } }
       }
       E.step(s, DT);

@@ -49,7 +49,7 @@ function played() {
   if (live) return live;
   const c = core(), play = snap(1.5), s = play.state, at = {};
   let now = 0, first = true, pre = null, ball = null, kinds = [], qbOn = false, moved = 0, last = null;
-  while (s.phase === "presnap" || s.t < 1.5) {
+  while (!play.over && (s.phase === "presnap" || s.t < 1.5)) {
     play.tick(); now += DT;
     const d = c.update({ state: s, theme: env.theme, now, lead: 0, cut: first });
     first = false;
@@ -159,7 +159,7 @@ test("a replay cut in at the snap begins from the stance", () => {
 test("the huddle is left alone and enlarged figures work at a low frame rate", () => {
   const c = core(), play = snap(0.6), s = play.state;
   let now = 0, i = 0, seen = 0;
-  while (s.phase === "presnap" || s.t < 1) {
+  while (!play.over && (s.phase === "presnap" || s.t < 1)) {
     for (let k = 0; k < 3; k++) play.tick();
     now += 0.05;
     const huddle = i < 4;
@@ -211,7 +211,7 @@ test("linemen firing out on play action meet without driving through each other"
     return e;
   };
   let now = 0, first = true, live = 9, tape = 9, cut = 9;
-  while (s.phase === "presnap" || s.t < 0.7) {
+  while (!play.over && (s.phase === "presnap" || s.t < 0.7)) {
     play.tick(); now += DT;
     const d = c.update({ state: s, theme: env.theme, now, lead: 0, cut: first });
     first = false;

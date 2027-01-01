@@ -39,7 +39,7 @@ function leeway(play, j, t, short) {
     const after = play.caught ? smooth((t - play.arrive - 0.3) / 0.5) : 0;
     k *= Math.max(after, smooth((short - (play.caught ? 2.5 : 4)) / 2.5));
   } else if (play.thrown && !play.caught) k *= smooth((short - 1.5) / 2);
-  if (j === play.tackler && (play.caught || play.handed)) k *= Math.max(smooth((play.end - t - 0.4) / 0.6), smooth((short - 5) / 3));
+  if (j === play.tackler && (play.caught || play.handed)) k *= Math.max(smooth(((play.met ?? play.end) - t - 0.4) / 0.6), smooth((short - 5) / 3));
   return k;
 }
 

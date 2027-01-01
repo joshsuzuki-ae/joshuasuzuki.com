@@ -1,17 +1,19 @@
 // Real Daily snaps for the preview, kept in scripts/fixtures/first-snaps and
 // each played the same way every time.
 // `pick` is the receiver thrown to, "best" for the answer key's choice, or
-// "hold" to keep the ball. All of them are shown in the first one's uniforms.
+// "hold" to keep the ball. `at` is when a named receiver is thrown to, in
+// seconds after the snap; without it the answer key's time is used.
+// All of them are shown in the first one's uniforms.
 import { DT, command, step, createSnap, autoThrowType } from "../../qb/js/sim/engine.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createGame, snapSetup } from "../../qb/js/sim/game.js";
 
 export const PLAYS = [
-  { id: "pass", label: "Pass", date: "2027-01-12", book: "reid", pick: "best" },
-  { id: "tackle", label: "Tackle", date: "2027-01-06", book: "reid", pick: "o_Z" },
+  { id: "pass", label: "Pass", date: "2027-01-12", book: "reid", pick: "o_Z", at: 4 },
+  { id: "tackle", label: "Tackle", date: "2026-12-29", book: "mccarthy", pick: "o_Y", at: 2.6 },
   { id: "sack", label: "Sack", date: "2027-01-12", book: "reid", pick: "hold" },
-  { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y" },
-  { id: "pick", label: "Interception", date: "2027-02-04", book: "reid", pick: "o_H" },
+  { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y", at: 2.6 },
+  { id: "pick", label: "Interception", date: "2027-02-03", book: "reid", pick: "o_Y", at: 1.6 },
 ];
 
 const PHASES = ["live", "air", "yac", "dead"];
@@ -52,9 +54,9 @@ function choose(a = {}, pick = "best") {
 }
 
 // One run of a snap, taped step by step in the layout the replay reads.
-export function createPlay(day, { book, pick, pre = 2 }) {
+export function createPlay(day, { book, pick, at, pre = 2 }) {
   const b = day.books[book], game = createGame("daily", KNOBS, { dateKey: day.date, prebuilt: b, playbook: book });
-  const sc = b.scenarios[0], plan = choose(sc.analysis, pick);
+  const sc = b.scenarios[0], plan = Number.isFinite(at) && /^o_/.test(pick) ? { id: pick, t: at } : choose(sc.analysis, pick);
   const s = createSnap({ ...snapSetup(game, sc), playClock: 20 });
   s.analysis = sc.analysis;
   command(s, { type: "set" });
@@ -82,6 +84,14 @@ export function createPlay(day, { book, pick, pre = 2 }) {
       all.forEach((p, i) => f.set([p.x, p.y, p.facing, p.vx, p.vy, p.down > 0 ? p.down : 0, -1], i * 7));
       f.set([ball.x ?? 0, ball.y ?? 0, ball.z ?? 0, ball.state === "air" ? 1 : 0, PHASES.indexOf(s.phase)], o);
       frames.push(f);
+    },
+    // Plays on until `done(s)`; throws when the play ends first.
+    until(done, what = "that moment") {
+      for (let n = 0; !done(s); n++) {
+        if (s.phase === "dead" || n >= 2400) throw new Error(`the play never reached ${what} (${s.phase} at ${s.t.toFixed(2)} s${s.result ? `, ${s.result.kind}` : ""})`);
+        this.tick();
+      }
+      return this;
     },
     finish() { for (let n = 0; s.phase !== "dead" && n < 2400; n++) this.tick(); return this; },
     show(i) {

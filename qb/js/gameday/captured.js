@@ -1,8 +1,13 @@
 import { hypot2, hypot3, unit3, unitInto, square3, set3, v3, apartSegs } from "./legacy-math.js";
 import { DIM, solve, solveInto, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
+import { holdHead } from "./struggle.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
+import { inPocket } from "./pocket-fit.js";
+import { levelCross, startCross, holdCross } from "./gait-cross.js";
+import { overFeet } from "./over-feet.js";
+import { easesOff, createLensEase } from "./lens-ease.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
@@ -623,7 +628,7 @@ const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, land
 // Scratch for stepsRound().
 const WANT = [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]], BELONGS = [[0.5, 0.5], [0.5, 0.5]], OFFS = [0.5, 0.5], HIPS = [0.5, 0.5];
 const LEFT_FIRST = [0, 1], RIGHT_FIRST = [1, 0], NO_WAY = [0, 0], FOOT_TO = v3(), FOOT_POLE = v3();
-function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false, fight = null, chop = 0, own = -1, near = null, sought = false } = {}) {
+function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false, fight = null, chop = 0, own = -1, near = null, sought = false, carried = false } = {}) {
   // (From the frame he sets: his feet are where they are. Not in protection
   // (strides: out in front of a screen, or run-blocking), his stride has
   // his legs once he goes faster than a man steps, and at once.)
@@ -763,7 +768,9 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
         belongs[i][0] = hips[0] + wentX + (spot[0] * ca - spot[1] * sa) * k; belongs[i][1] = hips[1] + wentY + (spot[0] * sa + spot[1] * ca) * k;
       }
       const by = turns && glide ? glideAhead(glide, T) : null;
-      const [gx, gy] = chopping ? [lx * T, ly * T] : turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
+      // (carried: a pair giving ground fast in the measured pocket. His
+      // step is aimed as he is going, or his feet trail wide.)
+      const [gx, gy] = chopping || (carried && !turns && !strides) ? [lx * T, ly * T] : turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
       const spin = i === opening ? Math.sign(look) * Math.max(Math.abs(M[2]), PIVOTS) : M[2];
       const u = belongs[i][0] - hips[0], v = belongs[i][1] - hips[1], cw = Math.cos(spin * T), sw = Math.sin(spin * T);
       const to = [hips[0] + gx + u * cw - v * sw + lx * lead, hips[1] + gy + u * sw + v * cw + ly * lead];
@@ -1364,7 +1371,7 @@ const baseTag = (k) => (k.startsWith("held") ? 1 : k.startsWith("free") ? 2 : k.
 
 // What stepFight() and stepsRound() are handed each frame.
 const FIGHT_IN = { engaged: false, man: undefined, idle: false, clock: 0.5, dt: 0.5, sought: false, gap: 0.5, heads: 0.5, square: 0.5, ax: 0.5, ay: 0.5, gain: 0.5, size: 0.5, stands: false };
-const STEPS_IN = { turns: false, look: 0.5, glide: null, strides: false, keeps: false, fight: null, chop: 0.5, own: 0.5, near: null, sought: false };
+const STEPS_IN = { turns: false, look: 0.5, glide: null, strides: false, keeps: false, fight: null, chop: 0.5, own: 0.5, near: null, sought: false, carried: false };
 const GOES = [0.5, 0.5];
 // snapKey(), made again only when the snap changes.
 const SNAP = { has: false, seed: null, los: null, concept: null, formation: null, key: "" };
@@ -1639,7 +1646,10 @@ export function createCaptured(lib) {
         }
       } else r.vel = null;
       r.over0 = d && d.back ? Math.max(0, sample("fallBack", BACK_TRIM, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
-      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
+      // (After a struggle the tackler is at rest, and sets off at once so
+      // that his lunge doesn't bunch up in the middle.)
+      const rested = state.physics === 2 && !!state.tackle && !!d && !!d.wrap && !d.wrap.back;
+      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry && !rested ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
     // A freely scrambled quarterback (free-animation-steps.js).
@@ -1909,7 +1919,10 @@ export function createCaptured(lib) {
             // (Into the drop or out of it on the same gait: eased over.)
             if (!jump && r.onSteps && !r.dropped) restep = true;
             r.dropped = { way: face + way, open };
-          } else if (!jump && r.dropped) restep = true;
+          } else {
+            if (!jump && r.dropped) restep = true;
+            if (style === "back") overFeet(state, L, P);
+          }
           stepLegs(L, style, r.ph, sp, way, build, open);
           stepped = true;
         } else if (g !== "fwd") {
@@ -2064,7 +2077,10 @@ export function createCaptured(lib) {
     // free:back <-> free as a lineman slows on a throw) has no jump in P;
     // restarting a fade there only froze the joints for a frame.
     const nearZeroW = sameBase && ((riseBase(r.key) && riseGait(key) && w < 0.1) || (riseGait(r.key) && riseBase(key) && r.w < 0.1));
-    const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
+    // (A man who waits through the rise has the standing take on him by
+    // the time he sets off: that change is eased.)
+    const leavesIdle = state.physics === 2 && pose.rise > 0 && baseTag(r.key) !== baseTag(key) && (baseTag(r.key) === 3 || baseTag(key) === 3);
+    const snapSmooth = pose.rise < 1 && !leavesIdle && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
     const riseLegsOnly = key !== r.key && pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     r.onSteps = stepped;
     if (!stepped || kind !== "pocket") r.dropped = null;
@@ -2091,6 +2107,7 @@ export function createCaptured(lib) {
         const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
         if (gaitSwap) {
           r.from.set(r.out);
+          r.crossed = levelCross(state, r.key, key) ? startCross(r.out, r.cross && r.fade < 1 ? r.crossed : null) : null;
           // (Over the time that movement took, r.took: the first step of
           // the play's clock can be a sliver after a whole frame before it.)
           if (r.hasPrev && dt > 0 && r.took > 0) {
@@ -2244,6 +2261,8 @@ export function createCaptured(lib) {
         // downfield as he gets to his feet.)
         const rising = d.rises && u >= d.rises.rise ? (u - d.rises.rise) / (d.rises.up - d.rises.rise) : -1;
         const J = place(r.out, x, y, d.face + (rising >= 0 ? d.rises.spin * smooth(SLOW_RISE.spins[0], SLOW_RISE.spins[1], rising) : 0), k, build);
+        // (His head comes round toward downfield while he lies: struggle.js.)
+        if (state.physics === 2 && ctx.eyes === p.id && !d.wrap && (rising < 0 || d.rises.aim.yaw === undefined)) holdHead(J, u, d.back, d.plan && d.plan.carrier === p.id ? d.plan.way + (d.back ? Math.PI : 0) : d.face, DIM.head * k);
         if (rising >= 0) aimHead(J, d.rises.aim, u - d.rises.rise, dt, k);
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {
@@ -2266,6 +2285,7 @@ export function createCaptured(lib) {
     }
     const x = rel ? it.x + rel[0] : it.x, y = rel ? it.y + rel[1] : it.y;
     const J = place(r.out, x, y, face, k, build);
+    if (r.crossed && r.cross && r.fade < 1) holdCross(r.crossed, J, r.out, P, smooth(0, 1, r.fade), jointed);
     if (!ctx.driven && ctx.eyes === p.id && (pose.helmet || r.level)) {
       const on = !!pose.helmet && kind === "pocket" && !going && !floored && r.rise < 0;
       if (jump) r.level = null;
@@ -2330,7 +2350,7 @@ export function createCaptured(lib) {
       const O = STEPS_IN;
       GOES[0] = vx; GOES[1] = vy;
       O.turns = !!pose.beaten; O.look = pose.look || 0; O.glide = it.glide || null; O.strides = !!pose.strides; O.keeps = !pose.strides; O.fight = fight || null;
-      O.chop = pose.pivots || pose.strides ? 0 : chop; O.own = own > 0.02 ? own : -1; O.near = nearby; O.sought = sought;
+      O.chop = pose.pivots || pose.strides ? 0 : chop; O.own = own > 0.02 ? own : -1; O.near = nearby; O.sought = sought; O.carried = !!fight && fight.w > 0.5 && state.phase === "live" && inPocket(state);
       stepsRound(J, r, set || own > 0.02, stepDt, k, jump, GOES, O);
     } else r.feet = null;
     if (meet && meet.w > 0 && r.rise < 0) {
@@ -2947,7 +2967,13 @@ export function createCaptured(lib) {
     const r = recs.get(id), F = r ? r.fight : null;
     return F && fighting(F) ? F.trunk.pitch : 0;
   };
-  return { joints, placeHands, surge: surgeOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
+  // fights(id): he is in a fight. (surge can be 0 there: a rusher driving
+  // in with his helmet close to the other man's does not tip forward.)
+  const fightsOf = (id) => {
+    const r = recs.get(id);
+    return !!(r && r.fight && fighting(r.fight));
+  };
+  return { joints, placeHands, surge: surgeOf, fights: fightsOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
 }
 
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
@@ -3694,6 +3720,15 @@ export function createEyeGuard() {
     }
     return 0;
   }
+  function gapOf(body, ox, oy, within) {
+    let least = Infinity;
+    for (let i = 0; i < body.length; i++) {
+      const part = body[i], from = part[0], to = part[1], g = part[2] + LENS.room;
+      if (!apartSegs(lo, hi, from, to, ox, oy, g + within)) least = Math.min(least, Math.sqrt(nearSegsSq(lo, hi, from, to, ox, oy)) - g);
+    }
+    return least;
+  }
+  const ease = createLensEase(gapOf);
   return {
     // list: the frame's players with their joints ({ p, x, y, J }); eyes:
     // the id of the player the camera sits in, and eye: where his eye is
@@ -3705,6 +3740,7 @@ export function createEyeGuard() {
       if (!me) {
         who = null;
         was.clear();
+        ease.clear();
         nearest = 0;
         return 0;
       }
@@ -3712,6 +3748,7 @@ export function createEyeGuard() {
       if (cut || who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
         lately.length = 0;
         was.clear();
+        ease.clear();
       }
       const dt = at === null ? 0 : Math.max(0, now - at);
       who = eyes;
@@ -3725,6 +3762,7 @@ export function createEyeGuard() {
         hi[2] = Math.max(hi[2], z);
       }
       let moved = 0;
+      ease.frame();
       for (const it of list) {
         if (it === me || !it.J) continue;
         // Straight away from the lens, over the ground: from where his
@@ -3738,6 +3776,7 @@ export function createEyeGuard() {
         nearest = Math.min(nearest, far);
         const had = was.get(it.p.id);
         const before = had ? hypot2(had[0], had[1]) : 0;
+        const eased = easesOff(it.p) && ease.begin(it.p.id, dx, dy, it.J.pelvis[2] - eye[2], had, dt, far <= LENS.reach + 1 || before > 0);
         if (far > LENS.reach && !before) continue;
         let [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
         // (A man already being moved: the way he is being moved, coming
@@ -3745,7 +3784,8 @@ export function createEyeGuard() {
         if (before > 1e-3) {
           const way = Math.atan2(had[1], had[0]);
           const most = far > LENS.under ? LENS.turns * dt : 0;
-          const to = way + clamp(angleDiff(Math.atan2(ay, ax), way), -most, most);
+          const turn = clamp(angleDiff(Math.atan2(ay, ax), way), -most, most);
+          const to = eased ? ease.turn(way, turn, before) : way + turn;
           ax = Math.cos(to); ay = Math.sin(to);
         }
         const body = partsOf(it);
@@ -3753,6 +3793,7 @@ export function createEyeGuard() {
         // back no sooner than a man steps, and never across the lens: the
         // least is looked for from as far back as he may come this frame.
         let s = Math.max(0, before - LENS.back * dt);
+        if (eased && before > 0) s = ease.back(ax, ay, before, s);
         if (on(body, ax * s, ay * s) > 0) {
           let a = s;
           let b = s + LENS.step;
@@ -3764,6 +3805,7 @@ export function createEyeGuard() {
           }
           s = b;
         }
+        if (eased) s = ease.out(body, ax, ay, before, s);
         if (s <= 0) {
           was.delete(it.p.id);
           continue;

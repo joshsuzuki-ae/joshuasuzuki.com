@@ -9,6 +9,7 @@
 // they stood before it.
 import { FIELD_W, clamp, lerp, tanHalf, orient, slopes, extents, mergeExtents, closest, room, toView, fromView, addBody, rigPose, fovOf } from "./geom.js";
 import { SIDELINE_OUTLET, scrambleTarget } from "../../js/sim/routes.js";
+import { measured, shiftOf, dropPathAt, earlierLegs, onRoute, routeTrack } from "./measured.js";
 
 const DOWNFIELD = Math.PI / 2;
 const STEP = 0.2;      // seconds between looked-ahead moments
@@ -50,7 +51,10 @@ export const READ = {
 // drawn route: [x, y, x he settles at or null].
 export function track(r, s, T, h) {
   const n = Math.ceil(T / h - 1e-9);
-  const R = r.route, A = r.attrs || {};
+  // On the measured movement the route runner's own step says where he goes.
+  const body = measured(s);
+  if (body && !s.scramble && onRoute(r, s)) { const ahead = routeTrack(r, s, T, h); if (ahead) return ahead; }
+  const R = r.route, A = body ? earlierLegs(r) : r.attrs || {};
   const vx = r.vx || 0, vy = r.vy || 0;
   let x = r.x, y = r.y, v = Math.hypot(vx, vy);
   const drill = !!(s.scramble && R && !R.block && !r.screenBlock);
@@ -108,7 +112,24 @@ export function track(r, s, T, h) {
   return out;
 }
 
+const HERE = { x: 0, y: 0 }, THERE = { x: 0, y: 0 };
 function qbTrack(s, qb, n) {
+  if (measured(s) && !s.scramble && !s.free && dropPathAt(s, s.t, HERE)) {
+    const d = s.drop || {}, out = [];
+    const planned = (!s.qbSet || (d.boot && !s.bootPlanted && s.t < (d.setTime || 0) + 1.8)) && !s.steered;
+    const hitch = !planned && s.hitch && s.t < s.hitch.t1 ? s.hitch : null;
+    for (let i = 0; i <= n; i++) {
+      let x = qb.x, y = qb.y;
+      if (i > 0 && planned) { dropPathAt(s, s.t + i * STEP, THERE); x += THERE.x - HERE.x; y += THERE.y - HERE.y; }
+      else if (i > 0 && hitch) {
+        // What is left of a small step in the pocket.
+        const u = clamp((s.t - hitch.t0) / Math.max(0.1, hitch.t1 - hitch.t0), 0, 1), left = 1 - u * u * (3 - 2 * u);
+        x += hitch.dx * left; y += hitch.dy * left;
+      } else if (i > 0) { const t2 = Math.min(0.6, i * STEP); x = clamp(x + (qb.vx || 0) * t2, Math.min(x, 0), Math.max(x, FIELD_W)); y += (qb.vy || 0) * t2; }
+      out.push([x, y]);
+    }
+    return out;
+  }
   const out = [], d = s.drop || {}, to = s.dropTarget, from = s.qbStart || qb, set = d.setTime || 1;
   for (let i = 0; i <= n; i++) {
     const t = s.t + i * STEP;
@@ -130,6 +151,7 @@ function qbTrack(s, qb, n) {
 // start() and step() return the rig to follow at rate `w`.
 export function createRead(cfg, s, shell, view, scale, pre, eligible) {
   const C = { ...READ, ...cfg };
+  C.until += shiftOf(s);   // routes break later on the measured clock
   const { fov, pitch, aspect, safe } = view, tv = tanHalf(fov), o = orient(DOWNFIELD, pitch);
   const top = Math.min(Math.max(safe.top, C.top), Math.max(safe.top, safe.bottom - 0.4));
   const rect = { left: safe.left + C.inset, right: safe.right - C.inset, top: top + C.inset, bottom: Math.max(top + 0.3, safe.bottom - C.inset) };

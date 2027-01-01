@@ -162,8 +162,8 @@ export const createBody = (sk) => ({ sk, pose: newPose(sk), fk: makeFK(), c: [0,
 
 // Poses body R in hold `h`. `src` is the posed body underneath, or null.
 // `keep` (0..1) leaves the trunk and wrists as `src` has them; `exact`
-// (0..1) fades every joint over to `src`.
-export function pose(f, R, h, X, floor, { src = null, keep = 0, exact = 0, free = 0, size = 0.18 } = {}) {
+// (0..1) fades every joint over to `src`; with `stay` the ball keeps to `h`.
+export function pose(f, R, h, X, floor, { src = null, keep = 0, exact = 0, free = 0, size = 0.18, stay = false } = {}) {
   const { sk, pose: p, fk } = R;
   if (src) copy(p, src.pose);
   else { for (let i = 0; i < NB; i++) put4(p.q, i * 4, [0, 0, 0, 1]); put3(p.p, 0, [0, 0, 0]); }
@@ -202,7 +202,7 @@ export function pose(f, R, h, X, floor, { src = null, keep = 0, exact = 0, free 
   const q = socketQ(qv(X.Y, h.nose), mul(qv(X.Y, h.lace), -1));
   if (src && exact > 0) {
     blend(p, p, src.pose, exact);
-    c = mix(c, P(src.fk, B.socket_ball), exact);
+    if (!stay) c = mix(c, P(src.fk, B.socket_ball), exact);
   }
   fkOf(sk, p, fk);
   R.c = c; R.q = q;

@@ -21,6 +21,7 @@ import { chipClass, chipWidth, createBoard } from "../hud/tags-model.js";
 import { besideTag, createTagLayout, layoutTags, EDGE, LAYOUT } from "../hud/tags-layout.js";
 import { DEG, clamp, ease, lerp, smooth, tanOf, wrap } from "./track.js";
 import { createModel } from "./head-turn-model.js";
+import { manAhead, dropPathAt } from "./measured.js";
 import { bodyOf, createTurnInput } from "./head-turn-input.js";
 
 export const TURN_TAGS = Object.freeze({
@@ -102,6 +103,7 @@ const leftAt = (F, t) => F.left[clamp(Math.round(t / STEP), 0, F.left.length - 1
 
 // Where a man is likely to be `T` seconds on, as a bearing off the yaw of
 // camera `cam`. He follows his route while the quarterback drops back.
+const AHEAD = { x: 0, y: 0 }, HERE = { x: 0, y: 0 }, THERE = { x: 0, y: 0 };
 export function foreseeMan(s, p, at, cam, T) {
   const now = angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x));
   if (!s || !s.qb || !p || !(T > 0.02)) return now;
@@ -109,7 +111,8 @@ export function foreseeMan(s, p, at, cam, T) {
   let x = p.x, y = p.y;
   const r = p.route, pts = (r && r.pts) || [];
   const v0 = Math.hypot(p.vx || 0, p.vy || 0);
-  if (pts.length && !p.block && p.status !== "blocking") {
+  if (s.physics === 2 && !s.scramble && manAhead(s, p, T, AHEAD)) { x = AHEAD.x; y = AHEAD.y; }
+  else if (pts.length && !p.block && p.status !== "blocking") {
     const run = T - clamp((r.delay || 0) + (p.releaseDelay || 0) - t, 0, T);
     const top = Math.max(v0, 8.5 * (r.pace || 1)), up = Math.min((top - v0) / 7, run);
     let far = v0 * up + 3.5 * up * up + top * (run - up);
@@ -123,8 +126,13 @@ export function foreseeMan(s, p, at, cam, T) {
   // He holds his ground through the fake and drops back after it.
   const to = s.dropTarget || s.qb, drop = s.drop || {};
   const t0 = Math.max(t, drop.fake || 0), going = Math.max(0, t + T - t0);
-  const dx = to.x - s.qb.x, dy = to.y - s.qb.y, d = Math.hypot(dx, dy);
-  const u = d > 0.01 ? Math.min(clamp(going / Math.max(0.2, (drop.setTime || 2) - t0), 0, 1), (5 * going) / d) : 0;
+  let dx = to.x - s.qb.x, dy = to.y - s.qb.y;
+  const d = Math.hypot(dx, dy);
+  let u = d > 0.01 ? Math.min(clamp(going / Math.max(0.2, (drop.setTime || 2) - t0), 0, 1), (5 * going) / d) : 0;
+  if (s.physics === 2 && !s.free && !s.scramble && dropPathAt(s, t, HERE)) {
+    dropPathAt(s, t + T, THERE);
+    dx = THERE.x - HERE.x; dy = THERE.y - HERE.y; u = 1;
+  }
   const gx = at.head[0] + x - p.x - (cam.x + dx * u), gy = at.head[1] + y - p.y - (cam.y + dy * u);
   const goal = angleDiff(cam.yaw, Math.atan2(gy, gx));
   // Brushing past him, nobody can say which side he comes out on.

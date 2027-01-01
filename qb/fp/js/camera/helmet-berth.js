@@ -47,7 +47,7 @@ export function keepOff(play, shifts, { cam, hidden, berth, hitBerth, gone = Inf
   for (let i = 0; i < n; i++) rate[i] = (play.thrown && i / HZ > gone ? BERTH.calm : BERTH.pace) / HZ;
   const hits = !play.thrown && !play.handed;
   const most = play.thrown ? BERTH.most : Infinity;
-  const met = Math.max(0, Math.min(n - 1, Math.round((play.end - 0.6) * HZ)));
+  const met = Math.max(0, Math.min(n - 1, Math.round(((play.met ?? play.end) - 0.6) * HZ)));
 
   for (let j = 0; j < play.n; j++) {
     if (j === play.qb) continue;

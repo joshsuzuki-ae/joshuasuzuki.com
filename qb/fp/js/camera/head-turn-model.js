@@ -150,13 +150,15 @@ function backPlan(K, play, l0, far, top, keep) {
   const due = play.setTime - K.due;
   const make = (d) => {
     const stretch = clamp(Math.sqrt(d / Math.max(far, 1e-3)), 0.9, 1.25);
-    const T1 = Math.max(K.out * stretch, legTop(leg(0, 1, 0, d, 0, 0, ...O)) / top);
+    let T1 = Math.max(K.out * stretch, legTop(leg(0, 1, 0, d, 0, 0, ...O)) / top);
     const B0 = leg(0, 1, 0, d, 0, 0, ...H);
     const u = legLeft(B0, Math.min(30 * DEG, d * 0.4));
     const least = Math.max(0.35, legTop(B0) / top);
     const most = Math.max(least, Math.min(1.05, 0.4 + 0.27 * d));
     // Too little time: give up the hold first.
     const leave = Math.max(t0 + T1, Math.min(Math.min(play.fake, K.stay ?? Infinity) + K.hold, due - least * u));
+    // A later fake is met with a longer way out, not a wait at the end of it.
+    if (play.later > 0) T1 += Math.min(play.later, leave - t0 - T1);
     const T2 = clamp((due - leave) / u, least, most);
     return { A: leg(t0, T1, l0, d, 0, 0, ...O), B: leg(leave, T2, l0 + d, d, 0, 0, ...H), at: leave + T2 * u };
   };
@@ -194,6 +196,7 @@ export function planTurn(play) {
     K = { ...K };
     for (const k in U) K[k] = lerp(K[k], U[k], up);
   }
+  if (play.later > 0 && K.stay !== undefined) K = { ...K, stay: K.stay + play.later };
   // A boot that only goes part way opens the same way, toward where the
   // deep cross comes from. On an upright screen, where the game itself
   // turns to the boot side, it goes that way instead.
