@@ -12,7 +12,7 @@ const load = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "gf
 const DT = 1 / 60;
 const M = {};
 test.before(async () => {
-  [M.fight, M.rig, M.body, M.read, M.steps, M.styles] = await Promise.all(["fight/index.js", "rig.js", "body.js", "fight/rep/read.js", "fight/steps.js", "fight/styles.js"].map(load));
+  [M.fight, M.rig, M.body, M.read, M.steps, M.styles, M.way, M.watch, M.set] = await Promise.all(["fight/index.js", "rig.js", "body.js", "fight/rep/read.js", "fight/steps.js", "fight/styles.js", "fight/rep/way.js", "fight/watch.js", "fight/set.js"].map(load));
 });
 
 const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -337,8 +337,8 @@ function runPast({ ang = 0, off = 0.1, v = 6, shedAt = null, known = true, seed 
     const u = Math.min(1, Math.max(0, ((rb.x - a[0]) * dx + (rb.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
     return Math.hypot(a[0] + dx * u - rb.x, a[1] + dy * u - rb.y);
   };
-  const o = { gap: 9, jump: 0, deep: -1 };
-  let was = null;
+  const o = { gap: 9, jump: 0, deep: -1, gave: 0, lurch: 0, c, b: g.b };
+  let was = null, gave = [0, 0];
   for (let i = 0; i < 168; i++) {
     g.s.t += DT; rb.x += rb.vx * DT; rb.y += rb.vy * DT;
     const won = shedAt !== null && g.s.t >= shedAt;
@@ -349,6 +349,8 @@ function runPast({ ang = 0, off = 0.1, v = 6, shedAt = null, known = true, seed 
       o.gap = Math.min(o.gap, gapTo(c.poses[k]));
       if (was && i > 5) o.jump = Math.max(o.jump, d2(now[k], was[k]));
     }
+    const by = (M.way.movedBy(g.b) || [0, 0]).slice();
+    o.gave = Math.max(o.gave, Math.hypot(by[0], by[1])); o.lurch = Math.max(o.lurch, d2(by, gave)); gave = by;
     if (i % 6 === 0 && !won) o.deep = Math.max(o.deep, M.body.deepest(M.body.capsules(c.poses[0]), M.body.capsules(c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
     was = now;
   }
@@ -391,4 +393,31 @@ test("a back's way out of a play fake is foreseen without touching the snap", as
   // A replay's live fields are stale.
   s.tape = {};
   assert.ok(read.passers(rb.x, rb.y, 8).every((o) => !o.track));
+});
+
+test("a free blocker watches a rusher where he would stand had he not made way", () => {
+  const o = runPast({ ang: 0.6, off: 0 }), out = runPast({ ang: 0.6, off: 0, shedAt: 1.4 });
+  assert.ok(o.gave > 0.2 && o.lurch < 0.08, `${o.gave} yd, ${o.lurch} in a frame`);
+  assert.ok(out.gave > 0.1 && out.lurch < 0.1, `${out.gave} yd, ${out.lurch} in a frame on release`);
+  assert.equal(M.way.movedBy(out.b), null, "faded out after release");
+  o.c.dispose();
+  assert.equal(M.way.movedBy(o.b), null);
+
+  const qb = { id: "q", x: 20, y: 34, pos: "QB" }, p = { id: "c", x: 20, y: 40, pos: "OL", label: "C", block: { engaged: false } };
+  const d = { id: "d", x: 21.5, y: 41, pos: "DL", rush: { phase: "engaged", blockerId: "x" } };
+  const s = { phase: "live", t: 0, los: 41, ballX: 20, qb, carrier: "q", offense: [qb, p], defense: [d], byId: { q: qb, c: p, d } };
+  const stand = (x, y, yaw) => M.set.createSet({ seed: 9 }).step({ x, y, vx: 0, vy: 0, yaw, foes: [], around: [] }).clone();
+  const own = stand(20, 40, Math.PI / 2), P = stand(21.5, 41, -Math.PI / 2);
+  const shown = new Map([["d", P]]), before = new Map();
+  const W = M.watch.createWatch({ scale: 1, build: () => "lineman", seed: () => "s", own: (id, opt = {}) => (id !== "c" || opt.ago ? null : own), busy: () => false, shown, before, edits: new Map(),
+    take() {}, let(id) { shown.delete(id); before.delete(id); }, pre() {}, keep() {} });
+  const look = (id) => ({ x: s.byId[id].x, y: s.byId[id].y, vx: 0, vy: 0, yaw: Math.PI / 2, set: id === "c", down: false });
+  let tick = 0;
+  const step = () => { tick++; s.t = tick * DT; W.begin(s, look, tick); W.step(); };
+  for (let i = 0; i < 90; i++) step();
+  const seen = () => W.sets.get("c").I.foes[0], was = seen();
+  M.way.tellMoved(d, [0.4, -0.2]);
+  step();
+  assert.ok(Math.abs(seen().x - (was.x - 0.4)) < 1e-9 && Math.abs(seen().y - (was.y + 0.2)) < 1e-9);
+  assert.equal(seen().P, P, "his hands still go to the body");
 });

@@ -262,3 +262,10 @@ export function createWay(size = 1) {
   function drop() { api.turn = 0; spin = 0; }
   return api;
 }
+
+// How far each rusher is drawn off his place for such a man, by his
+// simulated self, for those who watch him.
+const moved = new WeakMap();
+export function tellMoved(man, by) { if (by) moved.set(man, by); else moved.delete(man); }
+// [x, y] in the pair's yards, or null.
+export const movedBy = (man) => moved.get(man) || null;

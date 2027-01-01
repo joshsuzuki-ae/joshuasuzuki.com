@@ -11,7 +11,7 @@ import { spanOf, spotSpan, shove } from "../../space.js";
 import { hypot2, hypot3 } from "../../../../../js/gameday/hypot.js";
 import { createReader } from "./read.js";
 import { createGait } from "./gait.js";
-import { createWay } from "./way.js";
+import { createWay, tellMoved } from "./way.js";
 import { createHand, refit, placeHand } from "./hands.js";
 import { RUSHES, ARCS, NEXT, deal, fitOdds, blankShape, shapeAt, blendShape } from "./plan.js";
 
@@ -389,6 +389,7 @@ export function rep(spec) {
       return crossed || g < 0.8 * size || !!shove(U, V, 0, 0, 0.02);
     },
     step,
+    dispose() { if (gave[0] || gave[1]) tellMoved(spec.sim.b, null); },
   };
   openHands();
 
@@ -549,7 +550,7 @@ export function rep(spec) {
         x = cx + fx * r - f[0] * hang + l[0] * sh; y = cy + fy * r - f[1] * hang + l[1] * sh;
       }
       m.raw0 = x; m.raw1 = y;
-      if (k) { const ux = x - cx, uy = y - cy; back0 = ux * tc + uy * ts - ux; back1 = uy * tc - ux * ts - uy; }
+      if (k && !out) { const ux = x - cx, uy = y - cy; back0 = ux * tc + uy * ts - ux; back1 = uy * tc - ux * ts - uy; }
       const fig = m.fig;
       fig.pos = [x + m.gx.x + berth.at[k * 2], y + m.gy.x + berth.at[k * 2 + 1], hz];
       fig.yaw = yaw;
@@ -599,6 +600,7 @@ export function rep(spec) {
     for (const m of men) legs(m, around, travel);
     arms(fx, fy, w);
     finish(poses[0]); finish(poses[1]);
+    if (spec.around && spec.sim && spec.sim.b) tell();
     first = false; t += DT;
   }
 
@@ -647,6 +649,15 @@ export function rep(spec) {
     }
     spots[0] = A.x; spots[1] = A.y; spots[2] = B.x; spots[3] = B.y;
     berth.step(read.passers(C.x, C.y, 8), around, trunks, going, !!out, mid0, mid1, spots);
+  }
+
+  // What others are told of the rusher's shift. Once he is let go it fades
+  // out before he is handed back.
+  const gave = [0, 0];
+  function tell() {
+    const k = out ? 1 - smooth(ot / 0.4) : 1;
+    gave[0] = (berth.at[2] - back0) * k; gave[1] = (berth.at[3] - back1) * k;
+    tellMoved(spec.sim.b, gave[0] || gave[1] ? gave : null);
   }
 
   const push = [0, 0, 0, 0];
