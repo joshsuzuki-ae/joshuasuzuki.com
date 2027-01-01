@@ -69,12 +69,11 @@ export const RPO = {
   // and how they read and drive on the throw.
   squat: { man: 0.6, zone: 0.7, read: 0.8, from: 0.3, lead: 0.3, room: 0.7, inside: 0.4, gain: 2.6, pace: 0.85, reach: 8, pad: 2, until: 1.2, ball: 0.7, drive: 0.92 },
   // When the man read bites, the rest of the coverage is late to the throw
-  // (a scale on its reaction, underneath and deep) and sits on fewer routes.
+  // (a scale on its reaction, underneath and deep).
   fooled: 1.2,
   fooledDeep: 1.1,
-  sold: 1,
   // Other box defenders who read the run first, and the safeties with a run fit.
-  flow: { share: 0.5, bit: 0.7, wide: 9, from: 0.3, speed: 3.2, depth: 1.6, side: 1.6, hold: 0.7, late: 0.25, fit: 1.5, fitHold: 0.3 },
+  flow: { share: 0.85, bit: 1, wide: 9, from: 0.3, speed: 3.2, depth: 1.6, side: 1.6, hold: 0.7, late: 0.25, fit: 1.5, fitHold: 0.3 },
   // A ball thrown at or behind `under` yards: defenders within `reach` come
   // for it `after` seconds on.
   swarm: { under: 3.2, reach: 16, after: 0, bit: 0.15, pace: 0.95, up: 0.3 },
@@ -427,7 +426,7 @@ export function planRpoRoute(state, r, o) {
   if (!isRpoRun(state)) return planRoute(state, r, o);
   const route = r.route;
   const own = RPO.routes[route.key] || {};
-  const pace = own.pace ?? RPO.route.pace;
+  const pace = RPO.route.pace;
   if (own.stem && !route.customDepth && !r.routeMod && route.pts.length) {
     const top = route.pts[0].y - state.los;
     const by = Math.min(0, own.stem - top);
@@ -436,8 +435,8 @@ export function planRpoRoute(state, r, o) {
   const start = RUN.start;
   const drive = RUN.drive;
   const attrs = r.attrs;
-  RUN.start = own.start || RPO.route.start;
-  RUN.drive = own.drive ?? RPO.route.drive;
+  RUN.start = RPO.route.start;
+  RUN.drive = RPO.route.drive;
   r.attrs = { ...attrs, speed: attrs.speed * pace };
   try {
     planRoute(state, r, o);
@@ -499,7 +498,7 @@ function planCover(state) {
   if (bit) for (const d of cov) if (d.ai.assign.t === "zone") d.ai.ballReact *= underZone(state, d) ? RPO.fooled : RPO.fooledDeep;
   const take = (d, r, share, roll) => {
     const own = RPO.routes[r.route.key];
-    const k = d.id === state.conflictId ? own.read ?? Q.read : share * (RPO.routes[r.route.key].squat ?? 1) * (bit ? RPO.sold : 1);
+    const k = d.id === state.conflictId ? own.read ?? Q.read : share * (own.squat ?? 1);
     if (d.ai.rpoBite || roll >= k) return;
     d.ai.rpoOn = r.id;
     d.ai.ballReact *= Q.ball;
