@@ -35,7 +35,7 @@ export const SCREEN_PLAY = {
   early: 0.5, // share a block made before the throw holds
 
   // On the measured body: scale on the chance a block is won, by screen.
-  odds: { rb: 1.1, te: 0.9, bubble: 1.2, other: 1 },
+  odds: { rb: 1.1, te: 0.95, bubble: 1.2, other: 1 },
   again: 0.35, // and on a block by a man who has already had one
   renew: 0.6, // share of its full length a block still held at the throw runs from there
   shed: 1.5, // seconds after a block runs out before he can take that man again
@@ -57,8 +57,10 @@ export const SCREEN_PLAY = {
   delay: { rb: 0.55, te: 0.7 },
   ready: { rb: 3.0, te: 2.0 }, // yards short of his first spot that he is out and can be thrown to
   start: 0.15, // seconds from the snap to a bubble man's first step
-  flat: -0.8, // deepest a called bubble runs, in yards from the line
-  bubbleRead: 0.45, // seconds later the defense reads a bubble
+  // A called bubble that finishes past the line (without setup.screenRules)
+  // starts with the other receivers, runs wider and finishes nearer the line.
+  upfield: { wait: 0.2, widen: 1.4, finish: 0.5 },
+  bubbleRead: 0.55, // seconds later the defense reads a bubble
 
   // The screen man, in yd/s.
   pace: { rb: 5.0, te: 4.4, bubble: 4.8, other: 5.0 },
@@ -86,7 +88,7 @@ export const SCREEN_PLAY = {
   chase: 6.2, // a receiver after the catch
   fit: 0.25, // share of the way from his man to the ball that he aims
   reach: { OL: 1.6, other: 1.3 }, // yards from which he gets hands on him
-  gap: 0.95, // yards between an engaged pair
+  gap: 1.0, // yards between an engaged pair
   hold: 2.4, // yd/s an engaged defender fights toward the ball
   give: 0.6, // yd/s a receiver drives his man back before the catch
   pair: 9, // yd/s per second an engaged pair changes pace
@@ -94,7 +96,7 @@ export const SCREEN_PLAY = {
   rallyAt: 1.0, // and how far from the line they come
   // Seconds after the release that defenders near a screen break on it
   // while the ball is in the air, and from how far.
-  trigger: { rb: 0.4, te: 0.3, bubble: 0.25, other: 0.3 },
+  trigger: { rb: 0.4, te: 0.32, bubble: 0.28, other: 0.32 },
   triggerFrom: 14,
   triggerAt: 1.5, // yards upfield of the catch that they come to
   drive: 2.2, // yd/s a receiver drives his man downfield once the screen is late
@@ -113,8 +115,8 @@ export const SCREEN_PLAY = {
   // The pursuit of a screen: defenders trigger downhill on it.
   pursue: { rb: 0.72, te: 0.82, bubble: 0.7, other: 0.75 }, // share of top speed
   pursueFar: 0.06, // more from far off
-  breakAt: { rb: 5, te: 4.5, bubble: 3.8, other: 4.5 }, // yards from the carrier that a tackler breaks down
-  breakPace: { rb: 2.2, te: 2.6, bubble: 3, other: 2.6 }, // yd/s he comes in with
+  breakAt: { rb: 5, te: 4.6, bubble: 4.2, other: 4.6 }, // yards from the carrier that a tackler breaks down
+  breakPace: { rb: 2.3, te: 2.5, bubble: 2.7, other: 2.5 }, // yd/s he comes in with
   hot: 0.1, // share either way of the pursuit's pace from snap to snap
 
   // Bubble and stalk routes on other plays.
@@ -180,8 +182,13 @@ export function startScreenPlay(state, target) {
   }
   const route = target.route;
   route.vary = g.range(1 - K.vary, 1 + K.vary);
-  // A bubble is caught behind the line. (The route keeps its waypoints.)
-  if (kind === "bubble" && route.pts[route.pts.length - 1].y > state.los + K.flat) route.pts = route.pts.map((p, i) => ({ ...p, y: Math.min(p.y, state.los + K.flat - (route.pts.length - 1 - i) * 0.3) }));
+  // A bubble that finishes past the line runs a wider arc, so that on the
+  // later clock it is still caught near the line. (Same waypoints.)
+  if (kind === "bubble" && route.pts[route.pts.length - 1].y > state.los) {
+    const U = K.upfield;
+    route.wait = U.wait;
+    route.pts = route.pts.map((p, i) => ({ ...p, x: clamp(target.x + (p.x - target.x) * U.widen, 1.5, FIELD_WIDTH - 1.5), y: i === route.pts.length - 1 ? Math.min(p.y, state.los + U.finish) : Math.min(p.y, state.los - 0.8) }));
+  }
   if (route.key === "screen") {
     route.delay = K.delay[line];
     // A back coming from depth is out, and can be thrown to, on the way to
@@ -231,7 +238,7 @@ function readyAt(r) {
 }
 
 // When `r` starts on his route.
-export const screenStart = (r) => (r.route.delay || 0) + (r.releaseDelay || 0) + (r.route.key === "bubble" ? K.start : r.route.key === "stalk" ? K.stalkStart : 0);
+export const screenStart = (r) => (r.route.delay || 0) + (r.releaseDelay || 0) + (r.route.wait || 0) + (r.route.key === "bubble" ? K.start : r.route.key === "stalk" ? K.stalkStart : 0);
 
 // ---------------------------------------------------------------- feet
 
