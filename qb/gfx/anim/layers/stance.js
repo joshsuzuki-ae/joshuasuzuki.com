@@ -12,7 +12,7 @@ import { BALL } from "../grip.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
-import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, planted, follow, OPEN } from "./stance/getoff.js";
+import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
 import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
@@ -21,6 +21,7 @@ const OFF = 0, PRE = 1, GO = 2, DONE = 3;
 const END = 1.3; // nobody is still getting off after this
 const LAST = 1.15; // and every handover has begun by now
 const STRIDES = 0.62; // seconds a receiver drives out on his own steps
+const LONGER = 0.14; // and on through his third step, once he is striding
 const STRIDES_OLD = 0.36; // and on the quicker old legs
 const IN = 0.35, OUT = 0.25; // settling into a stance and leaving it before the snap
 const REC = 8, RECS = 100; // t, x, y, vx, vy, face, strike, room
@@ -748,8 +749,9 @@ export default function create() {
         if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
         if (G.mode === "burst" && P.still > 0) hold = G.strides ? Math.max(hold, Math.min(0.6, P.still + 0.3)) : Math.max(hold, P.still + 0.08);
       } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : P.opens > 0 ? Math.min(LAST, P.opens - 0.12) : G.checks ? LAST + 0.05 : LAST;
-      // Out of his own strides the legs go over just after a foot lands.
-      if (G.strides && G.timed && G.waitsTo < 0 && G.steps > 0) hold = planted(G) ? hold - 0.12 : hold + 0.14;
+      // Out of his own strides the legs go over in the third step, with
+      // the stride underneath long since in time.
+      if (G.strides && G.timed && G.waitsTo < 0 && G.steps > 0) hold += LONGER;
       if (!P.leaving && t >= hold) leave(P, P.fade);
       // Through the handover his steps keep time with the stride underneath.
       if (P.leaving && P.synced && G.strides) follow(G, phaseUnder(m), beatUnder(m), dt);

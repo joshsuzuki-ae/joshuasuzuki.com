@@ -362,9 +362,6 @@ function effort(G, tt, dt) {
 // Gait phase of his strides (0 left touchdown, 0.5 right), or -1.
 export const phaseOf = (G) => (G.strides && G.steps > 0 ? G.beat / 2 - Math.floor(G.beat / 2) : -1);
 
-// Whether a foot has just come down, the moment to hand his legs over.
-export const planted = (G) => G.steps > 0 && !G.feet[G.last].on && G.feet[G.last].rest < 0.1;
-
 // Draws his strides toward gait phase `ph` at `beat` seconds a stride.
 export function follow(G, ph, beat, dt) {
   const mine = phaseOf(G);
