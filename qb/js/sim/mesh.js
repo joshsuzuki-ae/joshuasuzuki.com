@@ -34,9 +34,21 @@ export const MESH = {
   jab: 0.2, // yards the wrong way on a counter
   jabFor: 0.55,
   latest: 0.65, // latest the back leaves his stance
-  outFor: { center: 1.9, pistol: 1.9, gun: 1.9 },
-  outPeak: { center: 4.6, pistol: 3.8, gun: 3.0 },
   outEase: 8, // yd/s per second the quarterback changes pace in the carry-out
+  // The carry-out of a called run, one swell of speed along an arc.
+  out: {
+    // [least, most] of his top pace, and of the seconds he takes to reach it.
+    peak: { center: [4.3, 5.3], pistol: [3.2, 4.6], gun: [2.1, 4.4] },
+    rise: { center: [0.25, 0.5], pistol: [0.25, 0.5], gun: [0.5, 0.85] },
+    fall: { center: [1.3, 2.1], pistol: [1.1, 1.7], gun: [0.9, 1.6] }, // seconds he takes to come to rest
+    // Under center, by run: yards across (away from the run), yards back,
+    // and how much longer than usual he carries on.
+    away: { insideZone: [2.3, 4.7, 1.05], wideZone: [3.8, 4.6, 1.2], duo: [0.5, 4.5, 0.9], power: [1.8, 4.3, 1], counter: [2.0, 4.3, 1], draw: [0.2, 4.2, 0.9] },
+    vary: 1.4, // yards either way on how far across
+    deep: 0.9, // and how far back
+    far: [0.75, 1.6], // in the gun and pistol, how far he goes beside the track's own
+    bend: 0.5, // how much the arc bows
+  },
 };
 
 // The exchange by run. t: added to the drop's mesh time; depth, lat: where
@@ -209,8 +221,17 @@ export function along(P, s, out = { x: 0, y: 0, hx: 0, hy: 1 }) {
 const built = (u, c) => (u * u) / 2 + c * ((u * u) / 2 - (u * u * u) / 3);
 
 // The quarterback's way to the mesh: v rises over `r`, holds, and ends at
-// `e` of its peak.
+// `e` of its peak. With `e` of 1 he builds the whole way and is still
+// gaining a little at the mesh: v = V (1 - (1 - u)^4), with `r` of an even
+// rise mixed in.
 function qbShare(u, r, e) {
+  if (e === 1) {
+    if (u <= 0) return 0;
+    u = Math.min(u, 1);
+    const w = 1 - u;
+    const round = u - (1 - w * w * w * w * w) / 5;
+    return (round + (r * u * u) / 2) / (0.8 + r / 2);
+  }
   const f = 0.35;
   const area = 1 - r / 2 - (f / 2) * (1 - e);
   let s;
@@ -337,10 +358,10 @@ function planPath(state, rb, kind, side) {
 
   // The quarterback's way there.
   const q0 = state.qbStart;
-  const start = k === "center" ? 0.15 : 0.42;
+  const start = k === "center" ? 0.1 : 0.42;
   const dist = hypot(Q.x - q0.x, Q.y - q0.y);
   const e = beside ? 0.3 : 1;
-  const r = beside ? 0.4 : 0.5;
+  const r = beside ? 0.4 : 0.2;
   // Under center he opens out toward his spot before he runs back.
   const ox = (Q.x - q0.x) / (dist || 1);
   const oy = (Q.y - q0.y) / (dist || 1);
@@ -364,10 +385,47 @@ function planPath(state, rb, kind, side) {
   path.push({ t: state.drop.setTime, x: Q.x, y: Q.y });
   state.dropPath = path;
 
-  const O = W(T.out[0] + jit(0.5), T.out[1] + jit(0.4));
+  state.carryOut = planOut(state, shape, runType, side, Q, T, W);
+}
+
+// Where the quarterback carries out to and how hard.
+function planOut(state, shape, runType, side, Q, T, W) {
+  const B = MESH.out;
+  const g = dice(state, "carryout");
+  const span = (r) => g.range(r[0], r[1]);
+  const ql = (Q.x - state.ballX) * side;
+  const qd = state.los - Q.y;
+  // One draw for how much he sells it, so a long one is a quick one.
+  const sell = g.next();
+  const pick = (r) => lerp(r[0], r[1], clamp(sell * 0.75 + g.next() * 0.25, 0, 1));
+  let peak = pick(B.peak[shape]);
+  let fall = pick(B.fall[shape]);
+  let O;
+  if (shape === "center") {
+    const A = B.away[runType] || B.away.insideZone;
+    const away = Math.max(-0.6, A[0] + g.range(-B.vary, B.vary) * (A[0] < 1 ? 0.7 : 1));
+    const back = A[1] + g.range(-B.deep, B.deep);
+    O = W(ql - away, qd + back);
+    fall *= A[2];
+    if (runType === "draw" || runType === "duo") peak -= runType === "draw" ? 0.6 : 0.2;
+  } else {
+    const far = lerp(B.far[0], B.far[1], sell);
+    let dl = (T.out[0] - ql) * far;
+    let dd = (T.out[1] - qd) * far - 0.4 + g.range(-B.deep, B.deep);
+    const len = hypot(dl, dd);
+    if (len < 2.2) {
+      const k = 2.2 / Math.max(len, 0.3);
+      dl *= k;
+      dd = (dd + (len < 0.3 ? 0.3 : 0)) * k;
+    }
+    O = W(ql + dl, Math.max(3, qd + dd));
+    if (runType === "draw") peak *= 0.85;
+  }
   O.x = clamp(O.x, 1.5, FIELD_WIDTH - 1.5);
   O.y = Math.max(END_LINE_OWN + 1, O.y);
-  state.carryOut = { t0: t, t1: t + MESH.outFor[shape], x: O.x, y: O.y, peak: MESH.outPeak[shape] * (runType === "draw" ? 0.8 : 1), shape };
+  const rise = span(B.rise[shape]);
+  const t = state.mesh.t;
+  return { t0: t, t1: t + rise + fall, x: O.x, y: O.y, peak, shape, rise, fall, bend: B.bend * g.range(0.6, 1.4), arc: null };
 }
 
 const AT = { x: 0, y: 0, hx: 0, hy: 1 };
@@ -487,12 +545,137 @@ export function meshDone(state, given) {
   }
 }
 
+const OUT_STEP = 1 / 30;
+// His pace `t` into the carry-out: up from `v0` to `peak` over `rise`, then
+// easing away over `fall`, with no stretch held level.
+function outPace(t, v0, peak, rise, fall, hold) {
+  if (t < rise) return v0 + (peak - v0) * sin((Math.PI / 2) * (t / rise));
+  const w = Math.min(1, (t - rise) / fall);
+  // `hold` keeps more of the pace early in the fall.
+  return peak * cos((Math.PI / 2) * lerp(w, w * w, hold));
+}
+
+// The arc and the timetable of a carry-out, from where he is and how he is
+// moving as the ball leaves him.
+function outArc(state, C) {
+  const qb = state.qb;
+  const v0 = hypot(qb.vx, qb.vy);
+  let dx = C.x - qb.x;
+  let dy = C.y - qb.y;
+  const d = hypot(dx, dy) || 1e-3;
+  dx /= d;
+  dy /= d;
+  let h0x = dx;
+  let h0y = dy;
+  let h1x = dx;
+  let h1y = dy;
+  if (C.shape !== "gun" && v0 > 1) {
+    // On along the line he came in on, bending away from the run.
+    h0x = qb.vx / v0;
+    h0y = qb.vy / v0;
+    const dot = h0x * dx + h0y * dy;
+    if (dot < 0.3) {
+      h0x = lerp(dx, h0x, 0.5);
+      h0y = lerp(dy, h0y, 0.5);
+    }
+    h1x = dx + (dx - h0x) * C.bend * 2;
+    h1y = dy + (dy - h0y) * C.bend * 2;
+  } else {
+    // Out of the gun he drops a step as he goes and comes back up at the end.
+    const px = -dy;
+    const py = dx;
+    const s = py < 0 ? 1 : -1;
+    const b = C.bend * 0.6 * Math.abs(dx);
+    h0x = dx + px * s * b;
+    h0y = dy + py * s * b;
+    h1x = dx - px * s * b;
+    h1y = dy - py * s * b;
+  }
+  const l0 = hypot(h0x, h0y) || 1;
+  const l1 = hypot(h1x, h1y) || 1;
+  const P = curve([{ x: qb.x, y: qb.y }, { x: C.x, y: C.y }], [h0x / l0, h0y / l0], [h1x / l1, h1y / l1], 32);
+  const hold = C.shape === "gun" ? 0 : 0.15;
+  let peak = Math.max(C.peak, v0 + 0.3);
+  let rise = C.rise;
+  let fall = C.fall;
+  if (peak - v0 > 7 * rise) rise = (peak - v0) / 7;
+  const area = (r, f) => {
+    let a = 0;
+    for (let t = OUT_STEP / 2; t < r + f; t += OUT_STEP) a += outPace(t, v0, peak, r, f, hold) * OUT_STEP;
+    return a;
+  };
+  // Fit the swell to the ground: mostly by how long he takes to settle,
+  // partly by his top pace.
+  for (let i = 0; i < 4; i++) {
+    const k = P.len / Math.max(0.1, area(rise, fall));
+    const kp = clamp(1 + (k - 1) * 0.4, 0.92, 1.08);
+    peak = clamp(peak * kp, Math.max(v0 + 0.25, 1.8), Math.max(v0 + 0.3, C.peak * 1.1));
+    fall = clamp(fall * (1 + (k - 1) * 0.9), Math.max(0.7, peak / 5), 2.8);
+  }
+  // What is left over stretches the swell a little, after its start.
+  const k = clamp(P.len / Math.max(0.1, area(rise, fall)), 0.92, 1.08);
+  const vs = [];
+  for (let t = 0; t < rise + fall; t += OUT_STEP) vs.push(outPace(t, v0, peak, rise, fall, hold) * lerp(1, k, Math.min(1, t / 0.4)));
+  vs.push(0);
+  return { P, vs, t0: state.t - 1 / 60, s: 0 };
+}
+
+function arcStep(state, C, dt) {
+  const qb = state.qb;
+  if (C.done) return false;
+  if (!C.arc) {
+    C.arc = outArc(state, C);
+    C.t1 = C.arc.t0 + (C.arc.vs.length - 1) * OUT_STEP;
+  }
+  const A = C.arc;
+  const n = A.vs.length - 1;
+  const since = state.t - A.t0;
+  const f = since / OUT_STEP;
+  if (f >= n) {
+    C.done = true;
+    C.t1 = state.t;
+    return false;
+  }
+  const i = Math.floor(f);
+  const v = lerp(A.vs[i], A.vs[i + 1], f - i);
+  // Along the arc, steering for a point just ahead on it.
+  A.s += v * dt;
+  const p = along(A.P, A.s + 0.6, AT);
+  let hx = p.x - qb.x;
+  let hy = p.y - qb.y;
+  const l = hypot(hx, hy);
+  if (l < 0.2) {
+    hx = p.hx;
+    hy = p.hy;
+  } else {
+    hx /= l;
+    hy /= l;
+  }
+  let ex = hx * v - qb.vx;
+  let ey = hy * v - qb.vy;
+  const e = hypot(ex, ey);
+  const lim = 10 * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  qb.vx += ex;
+  qb.vy += ey;
+  qb.faceTarget = null;
+  if (qb.kin) {
+    qb.kin.want = v;
+    qb.kin.asked = true;
+  }
+  return true;
+}
+
 // One step of the quarterback carrying out his fake. False once it is over.
 export function carryOutStep(state, dt) {
   const C = state.carryOut;
   const qb = state.qb;
   if (!C) return false;
   if (!C.shape) return false;
+  if (C.rise !== undefined) return arcStep(state, C, dt);
   const since = state.t - C.t0;
   const dx = C.x - qb.x;
   const dy = C.y - qb.y;

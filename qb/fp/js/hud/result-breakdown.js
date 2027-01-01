@@ -34,7 +34,7 @@ function answer(a) {
         "div",
         { class: `rs-answer-row${r.hit ? " hit" : ""}` },
         man(r.who),
-        h("span", { class: "rs-answer-what" }, h("span", { text: r.route || "–" }), h("small", { text: [a.lead || (i ? "Second" : ""), throwType(r.type), r.hit ? "Your throw" : ""].filter(Boolean).join(" · ") })),
+        h("span", { class: "rs-answer-what" }, h("span", { text: r.route || "–" }), h("small", { text: [a.lead || (i && !r.twin ? "Second" : ""), throwType(r.type), r.hit ? "Your throw" : ""].filter(Boolean).join(" · ") })),
         r.at ? h("span", { class: "rs-answer-at hud-num", text: r.at }) : null,
         worth(r)
       )
