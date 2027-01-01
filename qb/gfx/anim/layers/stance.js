@@ -19,7 +19,8 @@ import { timed, startOf, patience, pushOf, runsOff, meshAt, blockKind, opened, b
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
 const END = 1.3; // nobody is still getting off after this
 const LAST = 1.15; // and every handover has begun by now
-const STRIDES = 0.42; // seconds a receiver drives out on his own steps
+const STRIDES = 0.62; // seconds a receiver drives out on his own steps
+const STRIDES_OLD = 0.36; // and on the quicker old legs
 const IN = 0.35, OUT = 0.25; // settling into a stance and leaving it before the snap
 const REC = 8, RECS = 100; // t, x, y, vx, vy, face, strike, room
 // The sway the game lays over set defenders (motion.js createBefore).
@@ -69,7 +70,7 @@ export default function create() {
     seed = playSeed(s);
     pre = s.phase === "presnap";
     t = pre ? 0 : (s.t || 0) + (s.phase !== "dead" && ctx.lead > 0 ? ctx.lead : 0);
-    end = !pre && timed(s) ? END + 0.3 : END;
+    end = !pre && timed(s) ? END + 0.7 : END;
     live = !pre && !ctx.huddle && (s.phase === "live" || s.phase === "air" || s.phase === "yac") && !(ctx.replay && !F.tape);
     if (pre) {
       clock += dt;
@@ -166,7 +167,7 @@ export default function create() {
     let waits = -1;
     if (clocked) {
       const most = patience(s);
-      if (go >= 0) { delay = Math.max(delay, Math.min(go, 0.9)); waits = Math.min(delay + 0.3, 0.95); }
+      if (go >= 0) { delay = Math.max(delay, Math.min(go, 1.0)); waits = Math.min(delay + 0.3, 1.05); }
       else waits = line ? Math.min(most, mode === "rush" ? 0.45 : 0.35) : most;
       if (S.role === "center") waits = Math.min(waits, 0.3);
     }
@@ -186,7 +187,7 @@ export default function create() {
     if (mode === "cover" && S.role === "press") P.hold = 0.16;
     P.under = mode === "burst" || mode === "cover" || mode === "rush";
     P.legsLead = mode === "burst" || mode === "cover" ? 0.4 : 0.2;
-    if (G.strides) { P.hold = STRIDES + (j - 0.5) * 0.06; P.fade = 0.3; P.legsLead = 0.3; }
+    if (G.strides) { P.hold = (clocked ? STRIDES : STRIDES_OLD) + (j - 0.5) * 0.06; P.fade = clocked ? 0.36 : 0.3; P.legsLead = 0.3; }
     if (clocked) {
       // Counted from his first move. Deeper sets take a step or two more.
       if (mode === "set" && G.edge && p.pos === "OL") P.hold += 0.15;
@@ -357,7 +358,7 @@ export default function create() {
   // When the handover is due.
   function dueOf(P) {
     const G = P.G;
-    if (G.strides) return Math.min(LAST, (G.waitsTo >= 0 ? t : G.delay) + P.hold);
+    if (G.strides) return Math.min(G.timed ? end - 0.5 : LAST, (G.waitsTo >= 0 ? t : G.delay) + P.hold);
     if (G.timed) return Math.min(LAST, (G.waitsTo >= 0 ? t : Math.max(0, G.delay - 0.03)) + P.hold);
     return P.hold;
   }
@@ -602,7 +603,7 @@ export default function create() {
       if (!G.timed) {
         if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
         if (G.mode === "burst" && P.still > 0) hold = G.strides ? Math.max(hold, Math.min(0.6, P.still + 0.3)) : Math.max(hold, P.still + 0.08);
-      } else if (G.waitsTo >= 0) hold = LAST;
+      } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : LAST;
       if (!P.leaving && t >= hold) leave(P, P.fade);
       // Through the handover his steps keep time with the stride underneath.
       if (P.leaving && P.synced && G.strides) follow(G, phaseUnder(m), beatUnder(m), dt);
@@ -664,7 +665,7 @@ export default function create() {
     const G = P.G;
     if (G.strides) {
       // The stride underneath is brought into step with his own.
-      if (!P.leaving && G.steps > 0 && t - G.delay > 0.15) P.synced = keepStep(m, phaseOf(G), t > dueOf(P) - 0.12);
+      if (!P.leaving && G.steps > 0 && t > dueOf(P) - 0.2) P.synced = keepStep(m, phaseOf(G), t > dueOf(P) - 0.1, G.timed && !P.synced ? G.v : 0) || P.synced;
       return;
     }
     if (P.swapped || P.leaving || G.M.arms !== "pump") return;

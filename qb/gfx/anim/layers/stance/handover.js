@@ -3,7 +3,7 @@
 // with; then each foot is carried over as an offset on locomotion's own
 // stride, so the stride underneath is whole from the first moment.
 import { clamp } from "../../locomotion/math.js";
-import { sample, channel, phaseAt } from "../../locomotion/library.js";
+import { sample, channel, phaseAt, clipSpeed } from "../../locomotion/library.js";
 import { makePose, makeFK, forwardLegs } from "../../locomotion/rig.js";
 import { createPost } from "../../locomotion/post.js";
 
@@ -81,6 +81,10 @@ function under(a) {
     && a.inertia && a.body && Array.isArray(a.body.feet) && a.body.rig ? st : null;
 }
 
+// Skipping ahead in a start costs more than going back: the lean of the
+// drive is spent early in the clip.
+const costOf = (d) => (d > 0 ? d * 1.6 : -d);
+
 // The time in clip c nearest `near` at which its gait is at phase `ph`,
 // or -1 when it never is between `lo` and `hi`.
 function timeAt(lib, c, ph, near, lo, hi) {
@@ -90,7 +94,7 @@ function timeAt(lib, c, ph, near, lo, hi) {
   for (let t = lo + h; t <= hi + 1e-6; t += h) {
     const e = phOff(phaseAt(lib, c, t), ph);
     if (prev <= 0 && e >= 0 && e - prev < 0.5) {
-      const at = t - h + (h * -prev) / Math.max(1e-6, e - prev), d = Math.abs(at - near);
+      const at = t - h + (h * -prev) / Math.max(1e-6, e - prev), d = costOf(at - near);
       if (d < be) { be = d; best = at; }
     }
     prev = e;
@@ -102,7 +106,7 @@ function timeAt(lib, c, ph, near, lo, hi) {
 // phase `ph` (0 left touchdown, 0.5 right). A start clip is moved along,
 // or swapped for its mirror image, to where its feet agree. Returns true
 // once they do.
-export function keepStep(m, ph, late = true) {
+export function keepStep(m, ph, late = true, v = 0) {
   const a = m.anim, lib = m.lib, st = under(a);
   if (!st || !lib || ph < 0) return false;
   if (st.mode === "loco") {
@@ -113,12 +117,19 @@ export function keepStep(m, ph, late = true) {
   const c = st.c;
   if (Math.abs(phOff(ph, phaseAt(lib, c, st.t))) < 0.05) return true;
   // Not back into the wind-up, and with some of the clip still to run.
-  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, st.t - 0.35), hi = Math.min(st.end - 0.15, st.t + 0.35);
-  let pick = c, at = hi > lo ? timeAt(lib, c, ph, st.t, lo, hi) : -1;
+  // Sought about where the clip runs at his speed.
+  let near = st.t;
+  if (v > 0 && c.full) {
+    let be = 1e9;
+    for (let t = 0.1; t < c.dur; t += 0.05) { const d = Math.abs(clipSpeed(lib, c, t) - v); if (d < be) { be = d; near = t; } }
+    near = clamp(near, st.t - 0.2, st.t + 0.2);
+  }
+  const lo = Math.max(c.mid || 0, startOf(lib, c).at + 0.08, near - 0.35), hi = Math.min(st.end - 0.15, near + 0.3);
+  let pick = c, at = hi > lo ? timeAt(lib, c, ph, near, lo, hi) : -1;
   const o = mirrorOf(lib, c);
   if (o && hi > lo) {
-    const b = timeAt(lib, o, ph, st.t, lo, Math.min(hi, o.dur - 0.17));
-    if (b >= 0 && (at < 0 || Math.abs(b - st.t) < Math.abs(at - st.t) - 0.03)) { pick = o; at = b; }
+    const b = timeAt(lib, o, ph, near, lo, Math.min(hi, o.dur - 0.17));
+    if (b >= 0 && (at < 0 || costOf(b - near) < costOf(at - near) - 0.03)) { pick = o; at = b; }
   }
   if (at < 0) {
     // No such moment: let the cycles take over underneath.
