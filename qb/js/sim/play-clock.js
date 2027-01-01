@@ -28,9 +28,10 @@ const TIMED = {
   uc3: { setDepth: 5.0, setTime: 1.6, hitches: 1, beat: 0.42, steps: 3 },
   uc5: { setDepth: 6.8, setTime: 2.05, hitches: 2, beat: 0.45, steps: 5 },
   uc7: { setDepth: 8.2, setTime: 2.35, hitches: 2, beat: 0.45, steps: 7 },
-  zoneRead: { setDepth: 5.0, setTime: 0.7, mesh: 1.1, steps: 1 },
-  rpo: { setDepth: 5.4, setTime: 0.8, mesh: 1.0, steps: 1 },
-  shovel: { setDepth: 5.4, setTime: 0.75, mesh: 1.1, shovel: 1.25, steps: 1 },
+  zoneRead: { setDepth: 5.1, setTime: 0.7, mesh: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.9, steps: 3 } },
+  // (Under a second, as the guides say. `ride`: when a throw pressed before the mesh leaves.)
+  rpo: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, ride: 1.2, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
+  shovel: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, shovel: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
   screenDrift: { setDepth: 8.5, setTime: 1.8, steps: 3 },
   paBoot: { setDepth: 7.0, setTime: 2.3, fake: 0.95, steps: 5 },
   paShot: { setDepth: 8.7, setTime: 2.45, fake: 0.95, steps: 7, gun: { setDepth: 7.3 } },
@@ -42,7 +43,7 @@ const TIMED = {
 const kindOf = (qb) => (SNAP[qb] ? qb : "gun");
 
 // Plays whose rules were built on the earlier legs and clock, and keep them.
-const EARLIER = new Set(["zoneRead", "rpo", "shovel", "screenDrift"]);
+const EARLIER = new Set(["screenDrift"]);
 export const onNewClock = (key, play) => !EARLIER.has(key) && !(play && play.family === "screen");
 
 // The drop the engine plays for `key` (whose older entry is `base`).

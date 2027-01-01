@@ -25,6 +25,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
+import { RPO, planRpo, planRpoRoute, rpoBackStep, rpoDone, rpoGive, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3214,7 +3215,7 @@ function planBodies(state) {
   for (const r of state.receivers) {
     if (r.status === "blocking" || !runsRoute(r.route)) continue;
     const covert = !!r.busted || r.route.key !== r.routeKey || !!r.route.vsMan;
-    planRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) });
+    planRpoRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) });
   }
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
@@ -3376,6 +3377,7 @@ function snap(state) {
   state.box = boxCount(state);
   if (drop.rpo) setupRpo(state);
   if (drop.option) setupOption(state);
+  planRpo(state);
   log(state, "snap", "Hut!");
   state.hotFree = state.protection.free.length > 0;
   state.coverageName = call.name;
@@ -3464,8 +3466,9 @@ function keepIt(state, dirX) {
   state.qbSet = true;
   state.qbRunner = true;
   state.outsidePocket = true;
-  oldLegs(state.qb).accel = 10.5; // already moving downhill out of the mesh
-  if (state.mesh) meshDone(state, false);
+  oldLegs(state.qb).accel = state.rpoRun ? RPO.keepAccel : 10.5; // already moving downhill out of the mesh
+  if (state.rpoRun) rpoDone(state, false);
+  else if (state.mesh) meshDone(state, false);
   log(state, "scramble", "Pulled it! QB keep.");
 }
 
@@ -3495,7 +3498,7 @@ function handOff(state) {
   // the run, the defense's run read and call, the back, down and distance.
   // setup.runType and setup.runSide name the run; setup.runKey (0 by
   // default) is what a defense that has seen it takes back.
-  const outlook = runOutlook(state, { runKey: state.setup.runKey });
+  const outlook = state.rpoRun ? rpoOutlook(state, runOutlook(state, rpoGive(state))) : runOutlook(state, { runKey: state.setup.runKey });
   // A snap replayed with another throwSeed rolls the run again.
   if (state.setup.throwSeed !== undefined) state.rng = createRng(`${state.setup.seed}:run:${state.setup.throwSeed}`);
   const roll = rollRun(state.rng, outlook, state.los);
@@ -3503,7 +3506,7 @@ function handOff(state) {
   state.run = { runType: outlook.runType, side: outlook.side, outlook, roll, yards };
   state.handoffT = state.t;
   state.rpoGave = true;
-  if (state.mesh) meshDone(state, true);
+  if (state.rpoRun) rpoDone(state, true); else if (state.mesh) meshDone(state, true);
   endPlay(state, { kind: "run", yards, td: roll.td, broke: roll.broke, note: `Handed off: ${yards >= 0 ? `+${yards}` : yards}.` });
 }
 
@@ -4338,7 +4341,7 @@ export function step(state, dt = DT) {
         // pulled it or has already pressed to throw (he keeps it to throw).
         if ((state.pullRequested || state.throwQueue) && !state.drop.run) {
           state.qbPulled = true;
-          if (state.mesh) meshDone(state, false);
+          if (state.rpoRun) rpoDone(state, false); else if (state.mesh) meshDone(state, false);
         }
         else if (!backToMesh(state)) handOff(state);
       }
@@ -4721,7 +4724,7 @@ function updateQb(state, dt) {
     if (state.hitch) state.hitch = null;
     state.platform = "moving";
     state.resetUntil = t + 0.22;
-  } else if (state.dropPlan && state.platform === "set" && !state.scramble && !state.qbRunner && !state.steered && pocketStep(state, qb, dt)) {
+  } else if (state.dropPlan && state.platform === "set" && !state.scramble && !state.qbRunner && !state.steered && (pocketStep(state, qb, dt) || (state.rpoRun && rpoQbStep(state, qb, dt)))) {
     // A small step in the pocket, his platform kept.
   } else {
     oldBrake(qb, dt);
@@ -4801,6 +4804,7 @@ function releaseQueuedThrow(state) {
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
+  if (state.rpoRun && rpoHolds(state, q)) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
   if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) {
@@ -4968,6 +4972,7 @@ function keepInside(state, r, dt) {
 
 function receiverStep(state, r, dt) {
   if (state.physics !== 2) return receiverMove(state, r, dt);
+  if (state.rpoRun && rpoBackStep(state, r, dt)) return;
   const run = r.route && r.route.run;
   if (run && !run.left) {
     trackBreaks(r, state.t);
@@ -5246,11 +5251,17 @@ function rallyToBubble(state, d, dt) {
 function rallyToOption(state, d, dt) {
   const sc = state.screen;
   const ti = state.throwInfo;
-  if (state.phase !== "air" || !ti || ti.targetId !== sc.targetId || !sc.rules.bubble || state.t < ti.t + SCREEN.optionRally) return false;
-  if (d.rush || d.blockedUntil > state.t || (d.ai.rpoBite && state.t < state.drop.mesh + 0.35)) return false;
+  if (state.phase !== "air" || !ti || ti.targetId !== sc.targetId || !sc.rules.bubble) return false;
+  if (state.rpoRun) {
+    if (d.rush || d.blockedUntil > state.t || !rpoRallies(state, d)) return false;
+  } else {
+    if (state.t < ti.t + SCREEN.optionRally) return false;
+    if (d.rush || d.blockedUntil > state.t || (d.ai.rpoBite && state.t < state.drop.mesh + 0.35)) return false;
+  }
   const at = state.ball.target;
   if (at.y > state.los || Math.abs(d.x - at.x) > BUBBLE_RALLY.side || d.y - state.los > BUBBLE_RALLY.depth) return false;
-  steer(d, at.x + sc.side, state.los + 0.5, dt, { arrive: false });
+  if (state.rpoRun) rpoRally(state, d, at.x + sc.side, state.los + 0.5, dt);
+  else steer(d, at.x + sc.side, state.los + 0.5, dt, { arrive: false });
   d.faceTarget = { x: at.x, y: at.y };
   return true;
 }
@@ -5307,6 +5318,7 @@ function setupOptionScreen(state, option) {
     const end = target.route.pts[target.route.pts.length - 1];
     const side = Math.sign(end.x - target.x) || Math.sign(target.x - state.ballX) || 1;
     const R = startScreenRules(state, target, side, !men.includes(target));
+    rpoScreenTimes(state, R);
     // Who turns to block once the ball goes to him: the play's own blockers,
     // spare screen men and the other receivers near him on that side.
     R.joins = state.receivers.filter((p) => p.id !== target.id && p.route && !p.route.block && p.status !== "blocking" && (option.blocks.includes(p.id) || option.spare.includes(p.id) || ((p.x - state.ballX) * side > 0 && hypot(p.x - end.x, p.y - end.y) <= SCREEN.joinReach))).map((p) => p.id);
@@ -5590,6 +5602,7 @@ function defenderStep(state, d, dt) {
       state.hotFree = true;
     }
   }
+  if (state.rpoRun && rpoDefend(state, d, dt)) return;
   // The shovel option's read end: he chases the back, or sits and squeezes
   // waiting for the quarterback and the shovel.
   if (state.drop.shovel && d.id === state.conflictId && state.phase === "live" && state.ball.state === "held" && state.t < state.drop.shovel + 0.2) {
@@ -5664,7 +5677,7 @@ function defenderStep(state, d, dt) {
   // Once the QB runs, defenders come for him after a beat of recognition.
   if (state.free && state.phase === "live" && freeCover(state, d, dt, FREE_KIT)) return;
   const flowing = state.drop.option && d.pos === "LB" && !d.ai.scrape;
-  if (state.qbRunner && state.phase === "live" && state.t - (state.scramble ? state.scramble.t0 : 0) > (flowing ? 0.75 : 0.3)) {
+  if (state.qbRunner && state.phase === "live" && state.t - (state.scramble ? state.scramble.t0 : 0) > (state.rpoRun && state.optionKeep ? rpoChase(d) : flowing ? 0.75 : 0.3)) {
     pursue(state, d, state.qb, dt);
     return;
   }
