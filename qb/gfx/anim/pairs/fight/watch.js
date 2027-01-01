@@ -15,7 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
-import { beat, wonAt, lastBlock, setOf, outOf, releasedAt, isDropback } from "../../layers/rush/read.js";
+import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -25,6 +25,10 @@ const AFTER = 0.8;
 // Sliding back into a deep set, or chasing a man who beat him, he keeps
 // it a little faster.
 const ENTER = 4.4, LEAVE = 5.4, DEEP = 0.8;
+// A beaten blocker chasing the man who beat him stays in it at a run.
+const CHASE = 3.4;
+// Seconds after a loss that he still counts as beaten.
+const MINDS = 2.5;
 // Ticks he must be free to settle, and may stop being free before he leaves.
 const SETTLE = 6, GRACE = 8;
 const IN = { stiff: 5, ends: true, maxLin: 4, maxV: 8, steady: {}, swing: 0.05, knees: true };
@@ -51,9 +55,13 @@ export function createWatch(host) {
     if (p.screenBlock && releasedAt(s, p)) return false;
     const v = hypot2(L.vx, L.vy) / scale;
     if (v < most) return true;
-    if (v >= most + DEEP) return false;
-    const w = lost.get(p.id);
-    return (!!w && !!look(w.id)) || (p.pos === "OL" && L.vy / scale < -0.6 * v);
+    if (v >= most + CHASE) return false;
+    const w = loser(p);
+    if (w) {
+      const D = look(w.id), dx = D.x - L.x, dy = D.y - L.y, d = hypot2(dx, dy) || 1;
+      if (v < most + DEEP || (dx * L.vx + dy * L.vy) / (d * v * scale) > 0.3) return true;
+    }
+    return v < most + DEEP && p.pos === "OL" && L.vy / scale < -0.6 * v;
   }
 
   // Notes that the rusher of pair `o` has beaten its blocker.
@@ -62,23 +70,35 @@ export function createWatch(host) {
     o.noted = true;
     if (!beat(s, o.a, o.b, o.c.outcome)) return;
     const at = wonAt(s, o.b);
-    lost.set(o.a.id, { id: o.b.id, t: at >= 0 && s.t - at < 2 ? at : s.t });
+    lost.set(o.a.id, { id: o.b.id, t: at >= 0 && s.t - at < 2 ? at : s.t, shown: false });
   }
-  // Who beat him lately, from what was seen or from the snap's records.
+  // Who beat him lately, from what was seen, from the snap's records or
+  // from the rusher he is still assigned to.
+  const when = { t: 0 };
   function loser(p) {
     let w = lost.get(p.id);
-    if (!w && s.blocks) {
-      const b = lastBlock(s, p.id);
-      const d = b && b.by === p.id && s.t - b.t1 < 2.5 && s.byId ? s.byId[b.on] : null;
-      if (d && look(d.id) && beat(s, p, d, null)) lost.set(p.id, (w = { id: d.id, t: b.t1 }));
+    if (w && s.t - w.t >= MINDS) {
+      // Beaten again since, by a man he was never drawn locked up with.
+      const d = s.blocks ? beatenBy(s, p, MINDS, s.t, when) : null;
+      if (!d || when.t <= w.t + 0.1) return null;
+      lost.delete(p.id); w = null;
     }
-    return w && s.t - w.t < 2.5 && look(w.id) ? w : null;
+    if (!w) {
+      const d = beatenBy(s, p, MINDS, s.t, when);
+      if (d && look(d.id) && beat(s, p, d, null)) lost.set(p.id, (w = { id: d.id, t: when.t, shown: false }));
+      else if (!s.blocks && p.block && p.block.rusherId && s.byId) {
+        // Older snaps keep no time of it: he is found just beaten.
+        const e = s.byId[p.block.rusherId];
+        if (e && p.down > 0 && look(e.id) && beat(s, p, e, null)) lost.set(p.id, (w = { id: e.id, t: s.t, shown: false }));
+      }
+    }
+    return w && s.t - w.t < MINDS && look(w.id) ? w : null;
   }
 
   // Everyone he may watch or must keep clear of. Defenders the game does
   // not draw are left out altogether.
   function gather(p, I, skip) {
-    const foes = [], around = [], mine = p.block && p.block.rusherId;
+    const foes = [], around = [], mine = p.block && p.block.rusherId, gone = lost.get(p.id);
     for (const d of s.defense) {
       const L = look(d.id);
       if (!L || L.down || d.down > 0) continue;
@@ -89,7 +109,9 @@ export function createWatch(host) {
       if (g > 10) continue;
       const r = d.rush && d.rush.phase !== "dropped" ? d.rush : null;
       const held = !!r && r.phase === "engaged";
-      const kind = held ? "held" : r && d.id === mine && r.phase !== "free" && d.id !== skip ? "own" : r ? "free" : "near";
+      // A rusher he is still assigned to after being beaten is no longer his to meet.
+      const own = !!r && d.id === mine && r.phase !== "free" && d.id !== skip && !(gone && gone.id === d.id);
+      const kind = held ? "held" : own ? "own" : r ? "free" : "near";
       // The man who has just beaten him is let go by.
       foes.push({ id: d.id, x, y, vx: L.vx / scale, vy: L.vy / scale, kind, P: P || null, pass: d.id === skip });
       if (g < 2.4) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
@@ -128,8 +150,11 @@ export function createWatch(host) {
     if (!seeded) { salt = hash(host.seed()) & 0xffff; seeded = true; }
     const E = enter || from, w = loser(p), won = w && (!skip || w.id === skip) ? w : null, held = !!skip;
     if (won) skip = won.id;
+    // His recovery plays from when he is first seen out of the block.
+    const fresh = !!won && !won.shown && (held || s.t - won.t < 1.6);
+    if (won) won.shown = true;
     const c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, was, deal: { n: dealt++, o: salt },
-      role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(held ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0 });
+      role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(fresh ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0 });
     return { p, c, skip, n: 0, ease: null, out: false, off: 0, rise: 0, P: null, was: null, meta: { key: `set@${tick}`, kind: "set", role: "blocker", partner: null, clip: null }, I: null };
   }
 
@@ -244,6 +269,8 @@ export function createWatch(host) {
         o.set = make(o.a, null, o.c.poses[0].clone(), o.b.id);
       } else if (!o.c.leaving && !eligible(o.a, L, LEAVE)) {
         // Still held in the block, and no longer one to settle.
+        const w = lost.get(o.a.id);
+        if (w) w.shown = false;
         o.set = undefined; return null;
       }
       o.set.at = tick;
@@ -260,6 +287,8 @@ export function createWatch(host) {
         adopt(o.set, P, behind(P, L)); o.set.fresh = o.set.current = true; o.set.off = GRACE; o.set = null;
         return true;
       }
+      const w = o.set && lost.get(id);
+      if (w) w.shown = false;
       if (!o.prox && s.t >= AFTER && eligible(o.a, L, ENTER)) { const W = enter(o.a, L, P, behind(P, L), !current, o.b.id); W.fresh = true; W.current = current; return true; }
       return false;
     },

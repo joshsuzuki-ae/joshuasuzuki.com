@@ -32,7 +32,8 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
     kicker: lead > 0 ? 1 : 0, stag: stagger, rhythm: 0, pulse: 0, fresh: true, air: -1, share: pair };
   const shown = feet.map((f) => f.out);
 
-  const turnOf = (f, yaw) => yaw + f.S.sg * (splay + (f.S.sg === lead ? 0 : open));
+  let running = 0;
+  const turnOf = (f, yaw) => yaw + f.S.sg * lerp(splay + (f.S.sg === lead ? 0 : open), 0.08, running);
   function home(f, bx, by, yaw, o) {
     const c = Math.cos(yaw), s = Math.sin(yaw), run = o.run || 0;
     const u = (0.1 - (o.back || 0) + f.S.sg * lead * st.stag * (1 - run)) * k + f.bias[0];
@@ -63,7 +64,7 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
     const cx = base[0] + vel[0] * tt, cy = base[1] + vel[1] * tt;
     const g = home(f, base[0] + vel[0] * ahead, base[1] + vel[1] * ahead, yaw, o);
     const c = Math.cos(yaw), s = Math.sin(yaw), rx = g[0] - cx, ry = g[1] - cy, run = o.run || 0;
-    const far = (0.46 + 0.14 * run) * k, most = (width + 0.18) * k;
+    const far = (0.46 + 0.14 * run + 0.1 * run * sat((hypot2(vel[0], vel[1]) - 4) / 3)) * k, most = (width + 0.18) * k;
     let u = clamp(rx * c + ry * s, -far, far + 0.1 * k);
     let v = clamp((-rx * s + ry * c) * f.S.sg, lerp(0.2, 0.08, run) * k, most);
     // The trailing foot comes down short of the one ahead of it.
@@ -83,13 +84,14 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
     return [x, y, floor];
   }
 
+  const longest = () => 1.9 + 1.5 * running;
   function lift0(f, base, vel, yaw, dur, up, o, hold) {
     f.from = [f.at[0], f.at[1], floor]; f.fy = f.yaw; f.t = 0; f.hold = hold;
-    const g = land(f, base, vel, yaw, dur, o), d = clampLen([g[0] - f.at[0], g[1] - f.at[1], 0], 1.9 * k);
+    const g = land(f, base, vel, yaw, dur, o), d = clampLen([g[0] - f.at[0], g[1] - f.at[1], 0], longest() * k);
     f.to = [f.at[0] + d[0], f.at[1] + d[1], floor];
     const len = hypot2(d[0], d[1]);
     // Long enough that no step jerks.
-    f.dur = Math.max(dur, Math.min(0.34, 0.12 + len * 0.11));
+    f.dur = Math.max(dur, Math.min(0.34, 0.12 + len * lerp(0.11, 0.07, running)));
     f.lift = Math.max(0.06 * k, up * k * (0.9 + 0.4 * sat(len / 0.8)));
     st.last = f.S.i; st.since = 0;
   }
@@ -98,7 +100,7 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
   st.update = (base, vel, yaw, o) => {
     const sp = hypot2(vel[0], vel[1]), run = o.run || 0, tempo = o.tempo || 1;
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    st.landed = -1; st.since += DT;
+    st.landed = -1; st.since += DT; running = run;
     const went = st.going;
     st.going = st.going ? sp > 0.35 : sp > 0.6;
 
@@ -110,7 +112,7 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
     const cyc = clamp(lerp(beat, beat * 0.8, sat((sp - 1) / 3)) * tempo, 0.32, 0.6);
     const stance = clamp(Math.min(cyc * lerp(0.55, 0.32, sat((sp - 1) / 3)), reach / Math.max(sp, 0.3)), 0.1, 0.4);
     st.stance = stance;
-    st.dur = clamp(Math.max(cyc - stance, 0.12 + sp * cyc * 0.11), 0.19, 0.32);
+    st.dur = clamp(Math.max(cyc - stance, 0.12 + sp * cyc * lerp(0.11, 0.07, run)), 0.19, 0.32);
     st.cycle = st.dur + stance;
     const share = lerp(pair, 0.5, run);
     st.share = share;
@@ -193,7 +195,7 @@ export function createFeet(P, R, { width = 0.36, stagger = 0.1, lead = 1, beat =
       if (f.t < 1) {
         f.t = Math.min(1, f.t + DT / f.dur);
         const want = land(f, base, vel, yaw, f.dur * (1 - f.t), o);
-        const far = clampLen([want[0] - f.from[0], want[1] - f.from[1], 0], 1.9 * k), adj = 0.2 * (1 - f.t);
+        const far = clampLen([want[0] - f.from[0], want[1] - f.from[1], 0], longest() * k), adj = 0.2 * (1 - f.t);
         f.to = [lerp(f.to[0], f.from[0] + far[0], adj), lerp(f.to[1], f.from[1] + far[1], adj), floor];
         const sn = Math.sin(Math.PI * f.t);
         arc = sn * sn;

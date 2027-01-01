@@ -19,6 +19,7 @@ test.before(async () => {
   const files = {
     set: "gfx/anim/pairs/fight/set.js", rig: "gfx/anim/pairs/rig.js", read: "gfx/anim/layers/rush/read.js",
     carry: "gfx/anim/layers/rush/carry.js", shape: "gfx/anim/layers/trench/shape.js",
+    watch: "gfx/anim/pairs/fight/watch.js", recover: "gfx/anim/layers/rush/recover.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
 });
@@ -104,6 +105,65 @@ test("wins are read at the moment drawn", () => {
   const old = { phase: "live", t: 2 };
   assert.ok(M.read.beat(old, a, d, null));
   assert.ok(!M.read.beat(old, a, { id: "d", rush: { phase: "free", blockerId: null, engagedT: 0.5, winT: 3 } }, null), "a screen release is no win");
+});
+
+// A blocker handed out of a lost block, moving at `vy` after a rusher who
+// runs down the field. `records` keeps the snap's list of blocks.
+function lostBlock(vy, { records = true, pair = true } = {}) {
+  const qb0 = { id: "q", x: 20, y: 20, pos: "QB" }, p = { id: "b", x: 20, y: 40, pos: "OL", label: "RG", block: { engaged: false, rusherId: "d" } };
+  const d = { id: "d", x: 21, y: 39.5, pos: "DL", rush: { phase: "free", blockerId: "b", shedAt: 2, engagedT: 1, winT: 1 } };
+  const s = { phase: "live", t: 2, los: 41, ballX: 20, qb: qb0, carrier: "q", offense: [qb0, p], defense: [d], byId: { q: qb0, b: p, d } };
+  if (records) s.blocks = [{ by: "b", on: "d", t0: 1, t1: 2, kind: "pass" }];
+  const own = M.set.createSet({ seed: 9 }).step({ x: 20, y: 40, vx: 0, vy: 0, yaw: Math.PI / 2, foes: [], around: [] }).clone();
+  const shown = new Map(), before = new Map();
+  const W = M.watch.createWatch({ scale: 1, build: () => "lineman", seed: () => "s", own: (id, o = {}) => (id !== "b" || o.ago ? null : own.clone().shift([0, p.y - 40, 0])), busy: () => false, shown, before, edits: new Map(),
+    take() {}, let(id) { shown.delete(id); before.delete(id); }, pre() {}, keep() {} });
+  const dv = Math.max(3, -vy);
+  let v = 0, tick = 120, reach = 0, run = 0, hit = false, off = 9, jerk = 0, trail = [];
+  const look = (id) => {
+    const m = s.byId[id];
+    return { x: m.x, y: m.y, vx: 0, vy: m === p ? v : m === d ? -dv : 0, yaw: Math.PI / 2, set: m === p, down: false };
+  };
+  const o = { a: p, b: d, c: { outcome: "shed", poses: [own.clone()], share: 1, leaving: true } };
+  for (let i = 0; i < 150; i++) {
+    const since = i * DT;
+    v = since < 1.8 ? vy * Math.min(1, since / 0.4) : v * 0.95;
+    tick++; s.t = tick * DT; p.y += v * DT; d.y -= dv * DT;
+    W.begin(s, look, tick);
+    if (pair && i < 30) { o.c.share = 1 - i / 30; const P = W.exitFor(o); o.P = P && P.clone(); }
+    else if (pair && i === 30) W.after(o, o.P || own, true, true);
+    W.step();
+    const S = W.sets.get("b");
+    if (!S || S.out) continue;
+    reach = Math.max(reach, S.c.reaching); run = Math.max(run, S.c.chasing); hit ||= !!S.c.hitting;
+    if (i === 80) off = Math.abs(wrap(S.c.pose.yaw - Math.atan2(d.y - p.y, d.x - p.x)));
+    trail.push(S.P.p[1].slice());
+    if (trail.length > 2) { const [a, b, c] = trail.slice(-3); jerk = Math.max(jerk, Math.hypot(c[0] - 2 * b[0] + a[0], c[1] - 2 * b[1] + a[1])); }
+  }
+  return { reach, run, hit, off, jerk, kept: W.has("b") };
+}
+
+test("a beaten blocker recovers whether he chases or is sent back", () => {
+  for (const how of [{}, { records: false }, { pair: false }, { records: false, pair: false }]) {
+    const chase = lostBlock(-6, how), back = lostBlock(1.5, how);
+    for (const r of [chase, back]) {
+      const say = JSON.stringify({ how, r });
+      assert.ok(r.kept && !r.hit && r.reach > 0.6 && r.off < 0.6 && r.jerk < 0.05, say);
+    }
+    assert.ok(chase.run > 0.8 && back.run < 0.3, JSON.stringify({ how, chase, back }));
+  }
+});
+
+test("a back chasing outside his set runs after the man he can see", () => {
+  const d = { id: "d", rush: { phase: "free", blockerId: "b", shedAt: 2 } }, p = { id: "b", pos: "RB", block: { rusherId: "d" } };
+  const s = { phase: "live", t: 2.4, byId: { b: p, d }, blocks: [{ by: "b", on: "d", t0: 1, t1: 2, kind: "pass" }] };
+  const m = { it: { p }, frame: { k: 1 }, intent: { x: 0, y: 0, vx: 0, vy: -6, speed: 6 } };
+  const V = M.recover.createRecover();
+  M.recover.trackRecover(V, m, s, [{ p: d, x: 0.5, y: -3 }], s.t, true);
+  assert.ok(M.recover.chaseOf(V, m, s.t, DT, true) > 0.9);
+  assert.ok(Math.abs(M.recover.steerRecover(V, m, -1, DT, true, 1)) > 0.4, "hips along his way");
+  M.recover.trackRecover(V, m, s, [], s.t, true);
+  assert.equal(M.recover.chaseOf(V, m, s.t, DT, true), 0, "a hidden rusher is not chased");
 });
 
 // A rusher on his own, carried along a path toward a quarterback at (0, 0).

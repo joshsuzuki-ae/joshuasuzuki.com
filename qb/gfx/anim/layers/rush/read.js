@@ -116,8 +116,43 @@ export function beat(s, a, d, outcome) {
   if (!r || s.phase !== "live" || d.down > 0 || heldAt(s, d) || r.phase === "dropped") return false;
   const at = wonAt(s, d);
   if (at >= 0 && s.t - at < 2.5) return true;
-  if (s.blocks) return false;
+  if (s.blocks) {
+    // No record of his blocks: the time he came free and the man still
+    // assigned to him say so.
+    const w = r.shedAt;
+    return !!a && !!a.block && a.block.rusherId === d.id && (!r.blockerId || r.blockerId === a.id) && r.phase !== "engaged" && !lastBlock(s, d.id) &&
+      Number.isFinite(w) && w <= s.t + 1e-6 && s.t - w < 2.5 && (isDropback(s) || r.engagedT >= r.winT);
+  }
   return r.phase === "free" && (r.blockerId === a.id || (a.block && a.block.rusherId === d.id)) && (a.down > 0 || r.engagedT >= r.winT);
+}
+
+// Who beat blocker `a` in the `most` seconds before `t`, or null: the
+// record of his blocks says, and without one the rusher he is still
+// assigned to. `at` is filled with when.
+export function beatenBy(s, a, most = 2.5, t = s.t, at = null) {
+  if (!s || !a || !s.byId || (a.block && a.block.engaged && !s.tape)) return null;
+  if (a.screenBlock && a.screenBlock.released && releasedAt(s, a, t)) return null;
+  let d = null, when = -1;
+  const b = s.blocks ? lastBlock(s, a.id, t) : null;
+  if (b && b.by === a.id && t - b.t1 < most && (b.kind === "pass" || b.kind === "double" || !b.kind) && !blockAt(s, a.id, t)) {
+    d = s.byId[b.on] || null;
+    when = d ? wonAt(s, d, t) : -1;
+    if (when >= 0 && Math.abs(when - b.t1) > 0.1) when = -1;
+  }
+  if (when < 0 && a.block && a.block.rusherId) {
+    d = s.byId[a.block.rusherId] || null;
+    const r = d && d.rush;
+    // A record that says otherwise stands.
+    const said = !!r && !!s.blocks && !!lastBlock(s, d.id, t);
+    if (r && !said && !heldAt(s, d, t) && (s.tape || (r.phase !== "dropped" && r.phase !== "engaged")) && (!r.blockerId || r.blockerId === a.id)) {
+      const w = Number.isFinite(r.shedAt) && r.shedAt <= t + 1e-6 ? r.shedAt : -1;
+      const ti = s.throwInfo;
+      if (w >= 0 && !(ti && Number.isFinite(ti.t) && w > ti.t + 1e-6) && (isDropback(s) || r.engagedT >= r.winT)) when = w;
+    }
+  }
+  if (when < 0 || t - when >= most) return null;
+  if (at) at.t = when;
+  return d;
 }
 
 // The way a rusher comes: "speed", "power", "inside" or "swim".

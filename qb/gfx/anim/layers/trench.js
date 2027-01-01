@@ -13,7 +13,9 @@ import { jit } from "./stance/roles.js";
 import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
 import { createShape, shape, chestYaw, leanOf, tiltOf, strideOf } from "./trench/shape.js";
-import { createField, readField, seeQb, createRush, trackRush, keepsLegs, steerRush, carryRush, tackling } from "./rush/carry.js";
+import { spreadSteps } from "./rush/steps.js";
+import { createRecover, trackRecover, chaseOf, steerRecover } from "./rush/recover.js";
+import { createField, readField, seeQb, createRush, trackRush, keepsLegs, steerRush, carryRush, tackling, anticipates } from "./rush/carry.js";
 
 const NONE = 0, BLOCK = 1, RUSH = 2;
 const HEAVY = { OL: 1, DL: 1, EDGE: 0.9, TE: 0.9, FB: 0.9, LB: 0.75, RB: 0.6, S: 0.45, WR: 0.4, CB: 0.4 };
@@ -88,7 +90,7 @@ export default function create() {
     o = { T, C: createShape(), role: NONE, w: 0, arms: 1, fresh: true, set: false, on: false, heavy: HEAVY[p.pos] ?? 0.6,
       j0: jit(seed, 1), j1: jit(seed, 2), j2: jit(seed, 3), j3: jit(seed, 4),
       lean: S(), sink: S(), guard: S(), punch: S(), bank: S(), aim: S(), look: S(), add: S(), beat: S(), room: S(), high: S(), under: S(), sit: S(), tilt: S(), held: S(), gx: S(), gy: S(),
-      B: bodyOf(m.sk), u: bodyOf(m.sk).u, stand: bodyOf(m.sk).stand, ahead: OPEN, R: null, rush: false };
+      B: bodyOf(m.sk), u: bodyOf(m.sk).u, stand: bodyOf(m.sk).stand, ahead: OPEN, R: null, rush: false, V: null, chase: 0 };
     m.trench = o;
     men.set(m, o);
     return o;
@@ -100,7 +102,8 @@ export default function create() {
     if (!live) return;
     t = (s.t || 0) + (ctx.lead > 0 ? ctx.lead : 0);
     const d = s.drop;
-    runs = !!(d && (d.run || d.option || d.shovel)) || (!F.tape && !!s.runBlocking);
+    const mesh = s.mesh && s.mesh.kind;
+    runs = !!(d && (d.run || d.option || d.shovel)) || mesh === "handoff" || mesh === "option" || (!F.tape && !!s.runBlocking);
     turned = qbSeen = cSeen = false; qvx = qvy = 0;
     const items = F.items;
     for (let i = 0; i < items.length; i++) {
@@ -124,6 +127,7 @@ export default function create() {
       if (!o) return;
       if (cut) { o.w = 0; o.fresh = true; o.role = NONE; }
       o.on = false;
+      if (o.R) { o.R.steps.rate = 1; o.R.steps.hold = false; }
       return;
     }
     // A receiver who turns to block in mid-stride (screenBlock.from) eases
@@ -151,6 +155,8 @@ export default function create() {
       if (keepsLegs(m, W)) { I.legs = true; I.source = "locomotion"; I.over = I.hands.reach > 0 ? "right" : ""; }
       return;
     }
+    if (role === BLOCK && !runs && I.legs && m.it.p.block) trackRecover(o.V || (o.V = createRecover()), m, F.play, F.items, t, cut);
+    else if (o.V) o.V.seen = false;
     if (I.why === "rush" && !I.legs && !I.partner && !q.engaged && !((q.freed && q.freed.by) || q.beaten) && !m.it.v && !(q.rise < 0.5) && I.key.startsWith("held")) {
       I.legs = true; I.source = "locomotion"; I.over = I.hands.reach > 0 ? "right" : "";
     }
@@ -180,13 +186,16 @@ export default function create() {
     const fresh = o.fresh;
     // Whoever else has claimed him this frame has him.
     let want = o.on && (!m.layer || m.layer === "stance" || m.layer === "loco") ? share(m, F) : 0;
-    if (want > 0 && o.rush && W.hit && tackling(W, m.id)) want = 0;
+    // Under a tackle that has taken him whole, his gather stays a moment
+    // so that the way in starts from it.
+    if (want > 0 && o.rush && W.hit && tackling(W, m.id) && !(!fresh && m.owned > 0 && !m.over && m.took && (m.took.kind === "sack" || m.took.kind === "tackle") && t - W.hit.t0 < 0.4)) want = 0;
     // A takedown that claims him over this pose.
     if (want > 0 && o.rush && m.takedown && m.takedown.w > 0) want *= 1 - clamp(m.takedown.w, 0, 1);
     if (want > 0) want *= smooth(0, 0.15, t);
     if (fresh) o.w = o.on ? want : 0;
     else if (!I.legs) { /* leaving for the bridge: the core's own fade carries it off */ }
     else o.w = toward(o.w, want, dt / 0.3, dt / (live ? 0.3 : 0.45));
+    if (o.R) { o.R.steps.rate = 1; o.R.steps.hold = false; }
     if (o.w <= 0 && !o.on) { T.on = false; o.fresh = true; return; }
 
     // Another layer may have taken his steering already.
@@ -202,10 +211,13 @@ export default function create() {
       T.arms = free ? 1 - 0.7 * clamp(o.guard.x, 0, 1) : 0;
       T.threat = o.role === RUSH ? 0.8 : 0.5 * clamp(o.punch.x, 0, 1);
       if (o.rush && o.R) steerRush(o.R, m, inp, T, W, F.play, dt, fresh, o.on && I.legs ? ease(want) : 0);
-      else T.lead = 0;
+      else if (o.V && o.role === BLOCK && !runs) {
+        o.chase = chaseOf(o.V, m, t, dt, fresh);
+        T.lead = steerRecover(o.V, m, inp.face, dt, fresh, o.on && I.legs ? ease(want) : 0);
+      } else { T.lead = 0; o.chase = 0; }
       inp.steer = T;
       inp.route = null;
-    } else T.on = false;
+    } else { T.on = false; o.chase = 0; }
   }
 
   function go(sp, goal, half, dt, fresh) {
@@ -266,7 +278,8 @@ export default function create() {
         if (isQb && (R || role !== RUSH || s.phase !== "live")) continue;
         if (R && q.id === R.beat) {
           R.bx = dx; R.by = dy; R.bd = Math.sqrt(dx * dx + dy * dy);
-          if (W.t - R.shown < 1.5) continue;
+          // Nor while that man trails him.
+          if (W.t - R.shown < 1.5 || f < 0.6) continue;
         }
         // Judged a moment ahead, so the hands come up in time.
         const rx = dx + ((q.vx || 0) - I.vx) * look / k, ry = dy + ((q.vy || 0) - I.vy) * look / k;
@@ -303,7 +316,7 @@ export default function create() {
     if (m.it.lane) clear *= 1 - 0.6 * smooth(0, 0.3, Math.hypot(m.it.lane[0], m.it.lane[1]));
 
     // Contact's reach-in edits tip him and lower him over this pose.
-    const K = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && K !== "space" && K !== "set" ? m.mix : 0;
+    const K = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && (m.over || (R && anticipates(m, W))) && K !== "space" && K !== "set" ? m.mix : 0;
     const under = go(o.under, edit, 0.05, dt, fresh);
 
     if (o.on || fresh) {
@@ -321,6 +334,11 @@ export default function create() {
         guard = Math.max(guard, (1 - fwd) * 0.9 * move);
         high = (runs ? -0.24 : -0.18) + 0.05 * o.j2;
         bank = bend * 0.6;
+        // Chasing the man who beat him, he runs.
+        const ch = runs ? 0 : o.chase;
+        if (ch > 0) {
+          lean = lerp(lean, 0.5, ch); sink *= 1 - 0.4 * ch; guard *= 1 - ch; punch *= 1 - ch;
+        }
         // Well behind a play that has gone on, he eases up.
         if (cSeen && !runs) {
           const gone = smooth(8, 16, Math.hypot(cx - x, cy - y));
@@ -359,8 +377,8 @@ export default function create() {
       if (R) {
         // Whatever the stride already leans into the turn counts toward his.
         const has = tiltOf(fk, yaw) * Math.sign(R.tilt);
-        const tilt = R.tilt * (1 - 0.7 * clamp(has / (Math.abs(R.tilt) + 0.1), 0, 1));
-        go(o.tilt, tilt * clear * (0.7 + 0.3 * smooth(0.3, 1.3, room)), 0.08, dt, fresh);
+        const tilt = R.tilt * (1 - 0.8 * clamp(has / (Math.abs(R.tilt) + 0.1), 0, 1));
+        go(o.tilt, tilt * clear * (0.85 + 0.15 * smooth(0.3, 1.3, room)), 0.08, dt, fresh);
         go(o.aim, R.aim * own, 0.1, dt, fresh);
         go(o.look, R.look * own, 0.08, dt, fresh);
       } else {
@@ -375,7 +393,7 @@ export default function create() {
 
     // Whatever lean the stride already has counts toward his.
     const have = leanOf(sk, fk, yaw);
-    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, R ? -0.2 * (1 - R.keep) : 0, 0.55), lost = 0;
+    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, R ? -0.2 * (1 - R.keep) : 0, R ? 0.7 : 0.55), lost = 0;
     if (more > 0 && o.ahead < OPEN) {
       const g = fk.gp, B = o.B, sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
       const reach = ((g[24] + g[54]) / 2) * sx + ((g[26] + g[56]) / 2) * sz;
@@ -399,21 +417,24 @@ export default function create() {
     C.w = w; C.add = R ? add + held : Math.max(0, add); C.back = BACK * C.add + (R ? 0.4 * held : 0);
     C.gx = -wx * fs + wy * fc; C.gz = wx * fc + wy * fs;
     // Hips a clip has already dropped go down less, as do his in a crowd.
-    C.sink = Math.max(0, (o.sink.x + sit) * (1 - 0.3 * tight) - 0.08 * under) * (0.25 + 0.75 * smooth(0.72, 0.9, fk.gp[4] / o.stand));
+    C.sink = R
+      ? Math.max(0, (o.sink.x + sit) * (1 - 0.25 * tight) - 0.06 * under) * (0.45 + 0.55 * smooth(0.7, 0.88, fk.gp[4] / o.stand))
+      : Math.max(0, (o.sink.x + sit) * (1 - 0.3 * tight) - 0.08 * under) * (0.25 + 0.75 * smooth(0.72, 0.9, fk.gp[4] / o.stand));
     const calm = 1 - 0.8 * tight;
     C.bank = o.bank.x * calm; C.beat = beat;
     C.rock = (0.035 + 0.03 * hv) * (1 + 0.3 * o.j3) * calm; C.twist = (0.05 + 0.05 * hv) * calm;
     C.aim = o.aim.x * (1 - under) * (R ? 1 - 0.5 * tight : calm); C.look = o.look.x * (1 - under);
-    C.pump = (role === RUSH ? 0.22 : 0.12) * smooth(1.5, 4, v) * (1 - 0.5 * smooth(7, 10, v));
+    C.pump = (role === RUSH ? 0.22 : 0.12 + 0.25 * o.chase) * smooth(1.5, 4, v) * (1 - 0.5 * smooth(7, 10, v));
     C.wide = 0.06 + 0.08 * hv;
     C.guard = clamp(o.guard.x, 0, 1) * ease(o.arms); C.punch = o.punch.x; C.high = o.high.x; C.tuck = tight;
     if (R) {
-      C.tilt = o.tilt.x * (1 - 0.25 * tight); C.wrap = R.hug;
+      C.tilt = o.tilt.x * (1 - 0.15 * tight); C.wrap = R.hug;
+      spreadSteps(R.steps, a, m.frame, -hs, hc, o.on ? R.spread * o.u * (1 - 0.5 * tight) : 0, dt, fresh, C.spread);
       C.rock *= R.rock; C.twist *= R.twist; C.pump = R.pump; C.wide = R.wide;
       C.sink *= 1 + 0.3 * R.hug * tight;
       const one = ease(o.arms) * clear;
       for (let i = 0; i < 8; i += 4) { C.arm[i] = R.arm[i] * one; C.arm[i + 1] = R.arm[i + 1]; C.arm[i + 2] = R.arm[i + 2]; C.arm[i + 3] = R.arm[i + 3]; }
-    } else { C.tilt = C.wrap = 0; C.arm[0] = C.arm[4] = 0; }
+    } else { C.tilt = C.wrap = 0; C.arm[0] = C.arm[4] = 0; C.spread.fill(0); }
     shape(sk, m.run, fk, C);
 
     if (o.on && w > 0.5 && I.legs && !m.layer && !(!m.cut && m.owned > 0 && m.mix > 0.5 && K !== "space")) m.layer = "trench";

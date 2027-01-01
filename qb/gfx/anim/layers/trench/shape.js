@@ -9,11 +9,12 @@ import { bodyOf } from "../stance/body.js";
 // What `shape` lays over a pose. `w` scales all of it.
 // tilt: the whole body leans over its feet (+left). wrap: the hands open
 // round a man. arm: per arm (left, right) a weight and where that hand
-// goes from its shoulder, outward, up and ahead in arm lengths.
+// goes from its shoulder, outward, up and ahead in arm lengths. spread:
+// per foot (left, right) how far it is set off in rig x and z.
 export const createShape = () => ({
   w: 0, sink: 0, back: 0, gx: 0, gz: 0, bank: 0, rock: 0, twist: 0, aim: 0, look: 0,
   pump: 0, wide: 0, guard: 0, punch: 0, high: 0, tuck: 0, beat: 0, add: 0,
-  tilt: 0, wrap: 0, arm: new Float64Array(8),
+  tilt: 0, wrap: 0, arm: new Float64Array(8), spread: new Float64Array(4),
 });
 
 const R = new Float64Array(4), R2 = new Float64Array(4), G = new Float64Array(4), H = new Float64Array(4);
@@ -82,7 +83,7 @@ function lay(rig, pose, fk, i, child, x, y, z, hx, hy, hz, inv, o, k) {
 
 // Moves arm i's wrist toward (tx, ty, tz) by k, the elbow toward pole
 // (px, py, pz), carrying over the arm as it was so that k = 0 changes nothing.
-function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv) {
+function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv, most = 0.8) {
   const rig = sk.rig, S = sk.sides[i], L = S.arm, g = fk.gp, gq = fk.gq;
   const a = L.a * 3, b = L.b * 3, c = L.c * 3;
   const sx = g[a], sy = g[a + 1], sz = g[a + 2];
@@ -103,7 +104,7 @@ function carryArm(sk, pose, fk, i, tx, ty, tz, px, py, pz, k, inv) {
   norm(v, 0, nx, ny, nz);
   nx = v[0]; ny = v[1]; nz = v[2];
   // The elbow stays bent: a straight arm held out blends badly into contact.
-  const l1 = L.lu, l2 = L.ll, max = (l1 + l2) * 0.8;
+  const l1 = L.lu, l2 = L.ll, max = (l1 + l2) * most;
   nd = od + (Math.min(nd, max) - od) * k;
   nd = clamp(nd, Math.min(od, 0.3 * (l1 + l2)), Math.max(od, max));
   v[0] = bx + (px - bx) * k; v[1] = by + (py - by) * k; v[2] = bz + (pz - bz) * k;
@@ -148,20 +149,21 @@ export function shape(sk, pose, fk, C) {
   // Left (lx, lz) and forward (fx, fz) of the chest on the level.
   const lx = c, lz = -s, fx = s, fz = c;
   const pitch = C.add * w, bank = C.bank * w, sink = C.sink * B.u * w, back = C.back * B.u * w;
-  const tilt = C.tilt * w, over = tilt * 0.4 * B.u;
+  const tilt = C.tilt * w, over = tilt * 0.62 * B.u;
 
   // Hips drop and sit back a little, so the body stays over its spot,
   // and give way a little to a body pressed close.
   pose.p[0] += C.gx * w - fx * back + lx * over; pose.p[1] -= sink; pose.p[2] += C.gz * w - fz * back + lz * over;
   g[3] = pose.p[0]; g[4] = pose.p[1]; g[5] = pose.p[2];
   // About +X tips forward; about -Z tips left.
-  const ax = lx * pitch - fx * (bank + tilt * 0.5), az = lz * pitch - fz * (bank + tilt * 0.5);
-  turn(rig, pose, fk, 1, ax * SHARE[0] - fx * tilt * 0.5, 0, az * SHARE[0] - fz * tilt * 0.5);
+  // Most of a tilt turns the whole body from the hips, in one line.
+  const ax = lx * pitch - fx * (bank + tilt * 0.3), az = lz * pitch - fz * (bank + tilt * 0.3);
+  turn(rig, pose, fk, 1, ax * SHARE[0] - fx * tilt * 0.7, 0, az * SHARE[0] - fz * tilt * 0.7);
   const beat = C.beat, tw = (C.aim - C.twist * beat) * w, rk = C.rock * beat * w;
   const rx = -fx * rk, rz = -fz * rk;
   for (let i = 1; i < 4; i++) turn(rig, pose, fk, i + 1, ax * SHARE[i] + rx / 3, tw / 3, az * SHARE[i] + rz / 3);
   // The head holds its eyes up and on his man.
-  const hp = -0.8, hb = -0.6, tb = bank + tilt * 0.7, hx = (lx * pitch * hp - fx * tb * hb) - rx * 0.7, hz = (lz * pitch * hp - fz * tb * hb) - rz * 0.7;
+  const hp = -0.8, hb = -0.6, tb = bank + tilt * 0.6, lift = pitch * hp - 0.3 * Math.abs(tilt), hx = (lx * lift - fx * tb * hb) - rx * 0.7, hz = (lz * lift - fz * tb * hb) - rz * 0.7;
   const hy = (C.look + C.twist * beat * 0.8) * w;
   turn(rig, pose, fk, 5, hx * 0.4, hy * 0.4, hz * 0.4);
   turn(rig, pose, fk, 6, hx * 0.6, hy * 0.6, hz * 0.6);
@@ -172,7 +174,10 @@ export function shape(sk, pose, fk, C) {
     forwardBones(rig, q, fk, L.th, L.ba + 1);
     const k = smooth(0, 0.15, w);
     if (k < 1) for (let j = 0; j < 12; j++) legs[j] = q[L.th * 4 + j];
-    solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], 0, fq[i]);
+    const ox = C.spread[i * 2] * w, oz = C.spread[i * 2 + 1] * w;
+    // Over a wider base the knees track out over the feet.
+    const knee = (ox * lx + oz * lz) * 2.2;
+    solveLeg(rig, pose, fk, L, feet[i * 3] + ox, feet[i * 3 + 1], feet[i * 3 + 2] + oz, knee, fq[i]);
     if (k < 1) {
       // A straight leg gives a little under the solver alone.
       for (let j = 0; j < 12; j += 4) qnlerp(q, L.th * 4 + j, legs, j, q, L.th * 4 + j, k);
@@ -200,26 +205,35 @@ export function shape(sk, pose, fk, C) {
     if (guard > 1e-3) {
       // Hands in front of the chest, elbows in; out to strike when close.
       const bob = p * 0.07 * (1 - punch);
-      let ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck + 0.3 * hug) * sg * A;
+      let ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck + 0.16 * hug) * sg * A;
       let oy = (C.high + 0.06 * punch + bob * 0.6) * A;
-      let oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck * (1 - 0.7 * hug)) * A;
+      let oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck * (1 - 0.7 * hug) + 0.12 * hug) * A;
       // Fingers up, thumbs in, palms out.
       let dx = -0.2 * sg, dy = 0.8 + 0.15 * punch, dz = 0.6 - 0.2 * punch, nx = -(0.6 - 0.3 * punch) * sg, ny = -0.35 + 0.15 * punch, nz = 0.7 + 0.25 * punch;
       let ex = 0.45 * sg, ey = -1, ez = -0.35;
       if (hug > 1e-3) {
         // Opened to wrap: palms in, elbows out.
-        dy -= 0.5 * hug; dz += 0.4 * hug; nx -= 0.6 * hug * sg; nz -= 0.5 * hug; ex += 0.6 * hug * sg; ey += 0.5 * hug;
+        dy -= 0.5 * hug; dz += 0.4 * hug; nx -= 0.6 * hug * sg; nz -= 0.5 * hug; ex += 0.35 * hug * sg; ey += 0.3 * hug;
       }
+      let most = 0.8 + 0.08 * hug;
       if (solo > 0) {
-        const o = i * 4;
-        ox += (C.arm[o + 1] * sg * A - ox) * solo; oy += (C.arm[o + 2] * A - oy) * solo; oz += (C.arm[o + 3] * A - oz) * solo;
+        const o = i * 4, ux = C.arm[o + 1], uy = C.arm[o + 2], uz = C.arm[o + 3];
+        ox += (ux * sg * A - ox) * solo; oy += (uy * A - oy) * solo; oz += (uz * A - oz) * solo;
         dy -= 0.4 * solo; dz += 0.3 * solo; ex += 0.3 * solo * sg;
+        // A hand dropped low carries on down the line of the arm.
+        const low = solo * smooth(0.35, 0.7, -uy);
+        if (low > 0) {
+          dx += (ux * sg - dx) * low; dy += (uy - dy) * low; dz += (uz + 0.15 - dz) * low;
+          nx += (-sg - nx) * low; ny -= ny * low; nz += (0.2 - nz) * low;
+          ex += (0.3 * sg - ex) * low; ey += (-0.2 - ey) * low; ez += (-1 - ez) * low;
+          most += (0.92 - most) * low;
+        }
       }
       // Wrist sits a palm's length under and behind the palm.
       const wx = ox - dx * S.palmLen, wy = oy - dy * S.palmLen, wz = oz - dz * S.palmLen;
       const el = Math.sqrt(ex * ex + ey * ey + ez * ez);
       carryArm(sk, pose, fk, i, g[a] + wx * c2 + wz * s2, g[a + 1] + wy, g[a + 2] + wz * c2 - wx * s2,
-        (ex * c2 + ez * s2) / el, ey / el, (ez * c2 - ex * s2) / el, guard, B.sides[i].arm);
+        (ex * c2 + ez * s2) / el, ey / el, (ez * c2 - ex * s2) / el, guard, B.sides[i].arm, most);
       frameQ(tq, dx * c2 + dz * s2, dy, dz * c2 - dx * s2, nx * c2 + nz * s2, ny, nz * c2 - nx * s2);
       qmul(tq, 0, tq, 0, B.sides[i].hand, 0);
       for (let j = 0; j < 4; j++) hq[j] = gq[L.c * 4 + j];
