@@ -443,6 +443,15 @@ export const DEFEND = {
   bBrace: 0.85, // share of his top speed the runner gathers to before a tackler in his path
   bBraceFor: 0.6, // seconds before contact that he starts to
   bBraceWide: 1.2, // yards off his path inside which a tackler counts fully
+  // The same against a quarterback who kept it on a zone read. He comes
+  // straight at them, so they give no ground and meet him a little firmer.
+  bKeepClose: 7, // as bClose
+  bKeepVary: 0.2, // as bCloseVary
+  bKeepCome: 1.8, // as bCome
+  bKeepOver: 9, // as bGiveOver
+  bKeepReach: 1.2, // yards from which a gathered pursuer tackles him
+  bKeepEase: 12, // most yd/s per second he changes speed by while gathering
+  bKeepGain: 0.8, // share of the usual ground after contact
   bTrail: 3, // yd/s more than the runner a pursuer behind him tries for
   bRunPace: 1.08, // times the pace pursuers of an ordinary run have
   bTrigMan: 4, // extra yards behind the line from which a man defender leaves his man
@@ -1389,7 +1398,8 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
 
 // One step of a pursuer about to meet a runner, under control. False while
 // he is too far off or has to run him down, and the chase goes on.
-function control(state, D, d, dt, tx, ty, v, more, g, seen, bust) {
+// (`far`: the reach on a zone read keep, 0 on a scramble.)
+function control(state, D, d, dt, tx, ty, v, more, g, seen, bust, far = 0) {
   if (g > DEFEND.bControlAt + 2) return false;
   const qb = state.qb;
   const m = man(state, D, d);
@@ -1400,7 +1410,7 @@ function control(state, D, d, dt, tx, ty, v, more, g, seen, bust) {
   const qs = speedOf(qb);
   const into = -(qb.vx * ux + qb.vy * uy); // the runner's speed toward him
   const front = qs > 1 ? into / qs : 0;
-  const reach = state.qbRunner || d.y > state.los ? DEFEND.bReach : DEFEND.reach;
+  const reach = far || (state.qbRunner || d.y > state.los ? DEFEND.bReach : DEFEND.reach);
   const room = Math.max(0, g - reach);
   const now = into + d.vx * ux + d.vy * uy;
   const when = room / Math.max(now, into + 3, 5);
@@ -1410,12 +1420,12 @@ function control(state, D, d, dt, tx, ty, v, more, g, seen, bust) {
   const cap = Math.min(a.speed * 1.05, v) * (d.fatigue ?? 1) * (d.held ?? 1);
   // The closing speed he allows himself here.
   const side = clamp(1 - front, 0, 1);
-  const odd = 1 + DEFEND.bCloseVary * (2 * ((d.ai && d.ai.expand) ?? 0.5) - 1);
-  const c0 = lerp(DEFEND.bClose, DEFEND.bCloseSide, side) * odd;
+  const odd = 1 + (far ? DEFEND.bKeepVary : DEFEND.bCloseVary) * (2 * ((d.ai && d.ai.expand) ?? 0.5) - 1);
+  const c0 = lerp(far ? DEFEND.bKeepClose : DEFEND.bClose, DEFEND.bCloseSide, side) * odd;
   const rate = Math.min(c0 + DEFEND.bCloseMost, Math.sqrt(c0 * c0 + 2 * DEFEND.bCloseShed * Math.max(0, room - DEFEND.bSet)));
   // He keeps coming, unless that would make the hit too hard.
-  const over = DEFEND.bGiveOver * odd + (rate - c0);
-  const least = Math.min(DEFEND.bCome, Math.max(-DEFEND.bGive, over - into));
+  const over = (far ? DEFEND.bKeepOver : DEFEND.bGiveOver) * odd + (rate - c0);
+  const least = far ? Math.min(DEFEND.bKeepCome, Math.max(0, over - into)) : Math.min(DEFEND.bCome, Math.max(-DEFEND.bGive, over - into));
   let wn = Math.max(rate - into, least);
   // Across the line between them: on his pursuit angle further off, with
   // the runner as he nears.
@@ -1445,7 +1455,7 @@ function control(state, D, d, dt, tx, ty, v, more, g, seen, bust) {
   const hard = 1 + more * DEFEND.bBurst;
   const speeding = ws > sp && (sp < 1.6 || (wx * d.vx + wy * d.vy) / (ws * sp) > 0.7);
   const lim = speeding ? Math.max(2.5, a.accel * DEFEND.bRunDrive * hard * (1 - sp / (a.speed * 1.03))) : ws > sp * 0.85 ? a.lat * DEFEND.bShuffle : a.decel * DEFEND.bPlant;
-  easePair(d, wx, wy, lim * dt);
+  easePair(d, wx, wy, (far ? Math.min(lim, DEFEND.bKeepEase) : lim) * dt);
   if (d.kin) {
     d.kin.want = ws;
     d.kin.asked = true;
@@ -1458,6 +1468,41 @@ function control(state, D, d, dt, tx, ty, v, more, g, seen, bust) {
     } else if (front > 0.3 && when < DEFEND.bShow && when > 0.1) gathers(state, d);
   }
   return true;
+}
+
+// The same for a pursuer of a quarterback who kept the ball on a zone read,
+// which free scrambling leaves out. (tx, ty) and v are his chase's. False
+// leaves him to that chase.
+export function keepGather(state, d, dt, tx, ty, v) {
+  if (!state.rpoRun || !state.qbRunner || state.phase !== "live") return false;
+  const K = state.rpoRun.meet || (state.rpoRun.meet = { men: {} });
+  const qb = state.qb;
+  const g = hypot(qb.x - d.x, qb.y - d.y);
+  if (g > 1e-6 && !(d.tackleCd && state.t < d.tackleCd) && control(state, K, d, dt, tx, ty, v, 0, g, qb, 0, DEFEND.bKeepReach)) {
+    noteGait(state, d);
+    return true;
+  }
+  const m = K.men[d.id];
+  if (m && m.ctl) {
+    m.ctl = false;
+    if (d.gathering != null) ungather(state, d);
+  }
+  return false;
+}
+
+// Whether `d` has gathered and has that quarterback in reach.
+export function keepReaches(state, d) {
+  const K = state.rpoRun.meet;
+  const m = K && K.men[d.id];
+  return !!m && !!m.ctl && !(d.blockedUntil > state.t) && hypot(d.x - state.qb.x, d.y - state.qb.y) <= DEFEND.bKeepReach;
+}
+
+// After contact a keeper gets a little less of the usual ground.
+export function keepStruggle(state) {
+  const T = state.tackle;
+  if (!T || T.carrier !== state.qb.id) return;
+  T.spot.x = T.at.x + (T.spot.x - T.at.x) * DEFEND.bKeepGain;
+  T.spot.y = T.at.y + (T.spot.y - T.at.y) * DEFEND.bKeepGain;
 }
 
 // The share of his top speed a runner gathers to before a tackler in his

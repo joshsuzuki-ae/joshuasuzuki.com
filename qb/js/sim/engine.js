@@ -42,6 +42,7 @@ import { bentLane } from "./free-scramble.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
+import { keepGather, keepReaches, keepStruggle } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepStep, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoLine, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
@@ -5845,6 +5846,7 @@ function pursue(state, d, carrier, dt) {
   }
   t = clamp(t, 0, 2.5);
   d.faceTarget = null;
+  if (body && carrier === state.qb && state.optionKeep && keepGather(state, d, dt, carrier.x + vx * t, carrier.y + vy * t, s)) return;
   if (!body) steer(d, carrier.x + vx * t, carrier.y + vy * t, dt, { arrive: false });
   else if (carrier === state.qb) oldSteer(d, carrier.x + vx * t, carrier.y + vy * t, dt, { arrive: false });
   else chaseStep(state, d, carrier, carrier.x + vx * t, carrier.y + vy * t, dt);
@@ -5863,7 +5865,7 @@ function tackleAttempt(state, carrier, d, dive = false) {
   // less still from farther out (`dive` is the distance, or true).
   const reach = typeof dive === "number" ? dive : 1.2;
   const base = dive ? clamp(0.5 - Math.max(0, reach - 1.2) * 0.3, 0.3, 0.5) : 0.93;
-  const make = clamp(base - carrier.attrs.agility * 0.05 - (speedOf(carrier) > 7 && speedOf(d) < 3 ? 0.08 : 0), 0.3, 0.96);
+  const make = clamp(base - carrier.attrs.agility * 0.05 - (speedOf(carrier) > 7 && speedOf(d) < 3 && !(state.rpoRun && carrier === state.qb && keepReaches(state, d)) ? 0.08 : 0), 0.3, 0.96);
   if (state.rng.chance(make)) return true;
   d.down = 0.55;
   if (state.misses && carrier !== state.qb) missed(state, carrier, d);
@@ -5885,8 +5887,12 @@ function checkSack(state) {
       return;
     }
     for (const d of state.defense) {
-      if (d.down > 0 || hypot(d.x - qb.x, d.y - qb.y) > 0.9) continue;
-      if (tackleAttempt(state, qb, d)) return tackleRunner(state, qb, d, true);
+      if (d.down > 0 || (hypot(d.x - qb.x, d.y - qb.y) > 0.9 && !(state.rpoRun && keepReaches(state, d)))) continue;
+      if (tackleAttempt(state, qb, d)) {
+        tackleRunner(state, qb, d, true);
+        if (state.rpoRun && state.optionKeep) keepStruggle(state);
+        return;
+      }
     }
     return;
   }
