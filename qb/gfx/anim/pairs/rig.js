@@ -164,6 +164,15 @@ export function blendWay(a, b) {
   return way;
 }
 export const followWay = (way) => ({ ...way, of: way, held: false, from: way.from.slice(), to: way.to.slice() });
+// A bone that would set off the long way round, because the pose under it
+// now is unlike the recorded one, takes the short way for this run.
+function shortWay(way, i, a, b) {
+  const A = near(a, way.from[i]), Z = near(b, way.to[i]);
+  if (qdot(A, Z) >= -0.2) return;
+  const S = flip(Z);
+  if (way.via === way.of.via) way.via = way.via.slice();
+  way.from[i] = A; way.to[i] = S; way.via[i] = qn(A.map((v, k) => v + S[k]));
+}
 function guided(way, i, a, b, t) {
   const A = near(a, way.from[i]), Z = near(b, way.to[i]), d = qdot(A, Z);
   if (way.of) { way.from[i] = A; if (d >= -0.9) way.to[i] = Z; }
@@ -194,6 +203,7 @@ export function blendPose(out, a, b, t, mem, way) {
   out.root = mix(a.root, b.root, t); out.yaw = lerpA(a.yaw, b.yaw, t);
   out.q[0] = upright(out.yaw); out.p[0] = out.root.slice();
   out.p[1] = mix(a.p[1], b.p[1], t);
+  if (way && way.of && !way.held) for (let i = 2; i < NB; i++) shortWay(way, i, la[i], lb[i]);
   if (!way) out.q[1] = kept(mem, 1, la[1], lb[1], t);
   else {
     const y = turnBetween(la[1], lb[1]), up = Z1, rest = qm(qiTo(q1, qaTo(q1, up, y)), qmTo(q2, lb[1], qiTo(q3, la[1])));
