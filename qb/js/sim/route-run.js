@@ -1455,6 +1455,14 @@ function readyTime(r) {
   return r3(b.t - lead);
 }
 
+// Whether a ball may leave for him now.
+export function runReady(r) {
+  const route = r.route;
+  const run = route.run;
+  if (!route.readyAt && (route.depth === "short" || route.check)) return true;
+  return run.ready || (run.readyT === Infinity && route.idx >= (route.readyAt || 1));
+}
+
 // When a wheel has turned upfield and got downfield.
 function upTime(r) {
   const run = r.route.run;

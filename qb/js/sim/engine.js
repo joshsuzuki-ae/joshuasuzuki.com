@@ -13,7 +13,7 @@ import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
-import { runThrough, spaceRoutes, afterCatch, settleSlide } from "./route-run.js";
+import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -3837,12 +3837,11 @@ export function earliestRelease(state) {
 // keys only weigh a throw from here on (oracle.js), and a simulated
 // quarterback waits for it.
 export function routeReady(r) {
+  if (r.route && r.route.run && !r.route.run.left && r.status !== "settled") return runReady(r);
   if (!r.route || r.status === "settled") return true;
   if (r.route.key === "screen") return r.route.idx >= 1;
-  const run = r.route.run;
-  if (run && !run.left && (r.route.readyAt || (r.route.depth !== "short" && !r.route.check))) return run.ready || (run.readyT === Infinity && r.route.idx >= (r.route.readyAt || 1));
   if (r.route.readyAt) return r.route.idx >= r.route.readyAt;
-  return r.route.depth === "short" || !!r.route.check || r.route.idx >= 1;
+  return r.route.depth === "short" || !!r.route.check || r.route.idx >= 1 || !!(r.route.run && r.route.run.ready);
 }
 
 // A look-off: eyes held on a receiver at least 8 yards away from the target,
