@@ -119,7 +119,7 @@ export function turnAfter(C, m, F, f, dt, len) {
   W.d += wrap(bearing(C, m, F, f) - C.face0 - W.d);
   // Should it end up far round the other way, take the shorter one.
   if (Math.abs(W.d - W.rot) > 4.6 && !W.going) { W.d -= Math.sign(W.d - W.rot) * TURN; C.round = Math.sign(W.d) || C.round; W.gset = false; }
-  const most = lerp(C.def ? 1.4 : 2.6, 0.9, smooth(3.5, 8.5, I.speed));
+  const most = lerp(C.def ? 1.4 : 2.6, 0.9, smooth(3.5, 8.5, Math.max(I.speed, W.sp)));
   const want = clamp(W.d - clamp(W.d, -0.35, 0.35), -most, most);
   C.watch += clamp((want - C.watch) * damp(0.1, dt), -5.5 * dt, 5.5 * dt) * smooth(0.04, 0.22, t);
   const back = smooth(len * 0.95, len + 0.75, t);

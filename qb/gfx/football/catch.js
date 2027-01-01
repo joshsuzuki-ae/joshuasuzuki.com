@@ -20,12 +20,15 @@ export function createCatch() {
       const offEnd = (it, w, k) => Math.hypot(it.x + w[0] * left * k - end[0], it.y + w[1] * left * k - end[1]);
       // Into the hands reaching for it, whatever comes of it.
       if (left < over + 0.05 && tid && !thrownAway) {
-        const toward = (h, w, k) => { const m = midOf(h); return reachBend(sub([m[0] + w[0] * left * k, m[1] + w[1] * left * k, m[2]], end), 0.6 * scale); };
+        // Hands that go out late say ahead where they will meet it.
+        const aimOf = (o) => (o && o.catcher && o.catcher.mode === "go" && o.catcher.aim) || null;
+        const toward = (h, w, k, aim) => { const m = aim || midOf(h); return reachBend(sub([m[0] + w[0] * left * k, m[1] + w[1] * left * k, m[2]], end), 0.6 * scale); };
         const it = rh && rh.hands ? c.item(tid) : null, m = it && c.man(tid);
         let want = [0, 0, 0], mine = 3;
-        if (it && (rh.kind === "catch" || (m && m.intent && String(m.intent.key || "").endsWith(":catch")) || gapOf(rh.hands[0], rh.hands[1]) < 0.4 * scale)) {
+        const aim = aimOf(m);
+        if (it && (aim || rh.kind === "catch" || (m && m.intent && String(m.intent.key || "").endsWith(":catch")) || gapOf(rh.hands[0], rh.hands[1]) < 0.4 * scale)) {
           const w = velIt(it);
-          want = toward(rh, w, 1); mine = offEnd(it, w, 1) / scale;
+          want = toward(rh, w, 1, aim); mine = offEnd(it, w, 1) / scale;
         }
         // A defender in the way, whom the viewer can see, takes a share.
         let his = 1.4, rival = null, rw = null;
@@ -37,7 +40,7 @@ export function createCatch() {
         if (rival) {
           const dh = info.get(rival.p.id), dm = c.man(rival.p.id);
           const up = dh && dh.hands && ((dm && dm.reach && dm.reach.on) || gapOf(dh.hands[0], dh.hands[1]) < 0.4 * scale);
-          want = mix(want, up ? toward(dh, rw, 0.8) : [0, 0, 0], contestShare(mine, his));
+          want = mix(want, up ? toward(dh, rw, 0.8, aimOf(dm)) : [0, 0, 0], contestShare(mine, his));
         }
         shot.bend = shot.aiming ? mix(shot.bend, want, 1 - Math.exp(-dt * 28)) : want;
         shot.aiming = true;
