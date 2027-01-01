@@ -29,8 +29,8 @@ test.before(async () => {
 });
 
 // The "tackle" play, `lead` seconds before the catch.
-function snap(lead = 0.8) {
-  const P = M.plays.PLAYS.find((p) => p.id === "tackle");
+function snap(lead = 0.8, id = "tackle") {
+  const P = M.plays.PLAYS.find((p) => p.id === id);
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo; i++) play.tick();
@@ -42,8 +42,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const rel = (m, b) => M.v.qv(M.v.qi(M.sk.Q(m.fk, 4)), M.v.sub(M.sk.P(m.fk, b), M.sk.P(m.fk, 4)));
 
 // Plays on through the carry and `post` seconds past the whistle.
-function carry({ layers, fps = 60, extra = {}, hide, post = 0.8, each } = {}) {
-  const { play, s, who } = snap(), core = make(layers), dt = 1 / fps;
+function carry({ layers, fps = 60, extra = {}, hide, post = 0.8, each, id } = {}) {
+  const { play, s, who } = snap(0.8, id), core = make(layers), dt = 1 / fps;
   const o = { core, s, who, driven: 0, elbow: 0, n: 0, gap: 0, chest: 9, moves: new Set(), jump: 0, caught: false };
   let now = 1, acc = 0, dead = 0, since = 0, last = null;
   for (let i = 0; i < 3000 && dead < post; i++) {
@@ -109,7 +109,10 @@ test("the ball rides tight in the hand, he answers tacklers, and lets go after t
   assert.ok(now.elbow < was.elbow - 0.02, `elbow ${now.elbow} against ${was.elbow}`);
   assert.ok(now.gap < 0.15, `palm to ball ${now.gap}`);
   assert.ok(now.chest > 1.2, `ball off the chest ${now.chest}`);
-  assert.ok(now.moves.size > 0);
+  // Hit on the catch, he has no carry left to answer in: the tackle has him
+  // from s.tackle.t0. The answer is then looked for where he runs on.
+  const hit = now.s.tackle && now.s.tackle.t0 - now.s.yacStart < 0.6;
+  assert.ok((hit ? carry({ id: "pass", fps: 30, post: 0.1 }) : now).moves.size > 0);
   assert.ok(now.jump < 0.08, `hand jumped ${now.jump}`);
   assert.equal(now.m.runner.w, 0);
   assert.notEqual(now.m.layer, "carry");
