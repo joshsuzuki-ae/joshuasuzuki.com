@@ -102,6 +102,7 @@ export const SCREEN_PLAY = {
   // In pass protection on a called screen: how fast an engaged blocker
   // works square on his man, and how quickly his pace changes.
   square: { pull: 2.6, top: 5, rate: 10 },
+  byQb: 1.4, // yards off the quarterback's line that a back steps up past him
   // A lineman just out of his set and a rusher let through pass beside
   // each other: seconds after the release that they do, yards between them,
   // seconds ahead they look, yd/s apart at most, yd/s per second each gives
@@ -759,6 +760,22 @@ export function unsquare(state) {
   }
 }
 
+// How far across a back coming up from behind the quarterback aims, so
+// that he goes past the quarterback's hip. `tx` when the way is clear.
+function pastQb(state, b, tx, ty, keep) {
+  const qb = state.qb;
+  if (b.pos === "OL" || ty < qb.y - 1 || (!keep && b.y > qb.y + 0.6)) return tx;
+  const from = b.home.x - state.ballX;
+  if (Math.abs(from) > K.byQb || b.home.y > state.los - 4) return tx;
+  const way = Math.abs(from) > 0.4 ? Math.sign(from) : state.screen.side;
+  const at = qb.x + way * K.byQb;
+  if (way * (tx - at) >= 0) return tx;
+  if (b.y > qb.y + 0.6) return at;
+  // Through that spot as he draws level.
+  const k = clamp((ty - b.y) / Math.max(1, qb.y - b.y + 0.5), 1, 2.5);
+  return way * (b.x - at) < 0 ? b.x + (at - b.x) * k : at;
+}
+
 // One step of a blocker in pass protection on a called screen. He keeps
 // his chest to his man on the way to his set (`setOf` gives the spot), and
 // once locked on him works square between him and the quarterback a step
@@ -774,13 +791,21 @@ export function squareUp(state, b, r, dt, setOf) {
     const mx = r.x + (qb.x - r.x) * t;
     b.squared = true;
     b.faceTarget = { x: r.x, y: Math.max(r.y, b.y + 1) };
-    steer(b, sp.back ? clamp(mx, qb.x - 4.5, qb.x + 4.5) : clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, dt, SQUARE);
+    steer(b, pastQb(state, b, sp.back ? clamp(mx, qb.x - 4.5, qb.x + 4.5) : clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, false), sp.y, dt, SQUARE);
     return true;
   }
   if (ph !== "engaged") {
     if (b.squared) {
       b.squared = false;
       b.faceTarget = null;
+    }
+    if (b.pos !== "OL" && state.phase === "live" && !(b.down > 0)) {
+      const sp = setOf(state, b);
+      const x = pastQb(state, b, sp.x, sp.y, true);
+      if (x !== sp.x && !(b.block.help && state.rushers.some((m) => m.rush.phase !== "engaged" && hypot(m.x - b.x, m.y - b.y) < 4))) {
+        steer(b, x, sp.y, dt, SQUARE);
+        return true;
+      }
     }
     return false;
   }
