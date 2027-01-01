@@ -36,13 +36,21 @@ const snap = (id) => {
 const pictureOf = (core) => ({ isNew: true, world: { world: { parts: { players: { core } } } } });
 
 // The loop of snap-flow.js around both halves, as main.js drives them.
-function rig(id, { core = M.core.createCore({ ...env, contact: contact() }), speed = 1, scale = 1, post = 0 } = {}) {
+function rig(id, { core = M.core.createCore({ ...env, contact: contact() }), speed = 1, scale = 1, post = 0, old = false } = {}) {
   const play = snap(id), s = play.state, ov = M.view.createStateOverlay();
   const app = { frames: play.frames, loopReplay: null, replay: null }, view = { mode: "helmet" };
   const R = { core, play, s, app, view, now: 1, cut: true, d: null };
   const page = M.page.createAftermath({ app, view, picture: () => pictureOf(core), carryOn: { holds: () => false }, calm: () => false });
   const last = () => play.frames.length - 1;
+  // `old` keeps the simulation's struggle from the picture, so the fall
+  // begins at the whistle as before.
   R.draw = (dt) => {
+    if (!old) return R.show(dt);
+    const T = s.tackle;
+    s.tackle = null;
+    try { return R.show(dt); } finally { s.tackle = T; }
+  };
+  R.show = (dt) => {
     R.now += dt;
     const lp = app.loopReplay;
     let tape = null, st = s;
@@ -80,13 +88,15 @@ function rig(id, { core = M.core.createCore({ ...env, contact: contact() }), spe
   return R;
 }
 
-test("a sack never seen live plays out on the opening hold and again off the end of the loop", () => {
-  const R = rig("sack"), lp = R.app.loopReplay, was = JSON.stringify(R.s.result), at = [R.s.qb.x, R.s.qb.y];
+for (const old of [false, true]) test(`a sack never seen live plays out on the opening hold and again off the end of the loop${old ? ", falling from the whistle" : ""}`, () => {
+  const R = rig("sack", { old }), lp = R.app.loopReplay, was = JSON.stringify(R.s.result), at = [R.s.qb.x, R.s.qb.y];
   assert.equal(R.s.result.kind, "sack");
   assert.ok(R.d.loose && !R.d.ctx.replay && R.d.ctx.fallers.has(R.s.qb.id));
   assert.equal(lp.hold, 1.5, "the sack's own hold is kept");
   const rec = R.core.contact.recording;
-  assert.ok(rec.end - R.s.t < 0.5, "the fall is recorded a little at a time");
+  const early = !old && !!R.core.aftermath.drawnEarly?.(R.s);
+  if (early) assert.ok(rec.end >= R.s.t + 1.6, "a struggle drawn before the whistle is known whole");
+  else assert.ok(rec.end - R.s.t < 0.5, "the fall is recorded a little at a time");
   R.run(1);
   assert.ok(R.head() < 0.9, `the quarterback is down (${R.head()})`);
   assert.equal(R.core.men.get(R.s.qb.id).took.kind, "sack");
@@ -110,7 +120,8 @@ test("a sack never seen live plays out on the opening hold and again off the end
 
   R.toEnd(); R.run(0.2);
   lp.paused = true; R.seek(R.play.frames.length - 1); R.step();
-  assert.ok(R.d.ctx.replay && R.d.cut && R.head() > 1.4, "scrubbing onto the end shows the tape");
+  // Drawn through the struggle, he is already down when the tape ends.
+  assert.ok(R.d.ctx.replay && R.d.cut && (early ? R.head() < 0.9 : R.head() > 1.4), "scrubbing onto the end shows the tape");
   R.toEnd(); R.run(0.2);
   R.view.mode = "helmet"; R.cut = true; R.step();
   assert.ok(R.d.ctx.replay && lp.hold <= 0.55, "the helmet view shows the tape and gets its own hold back");
