@@ -250,14 +250,14 @@ function moveBody(state, R, r, g, t, dt, mayTurn) {
     const past = (g.x - wp.x) * R.side > 0 && Math.abs(g.y - wp.y) < 1.5;
     if (last) {
       // Through his spot and on along the line.
-      feetTo(g, inside(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(r), K.slide, dt);
+      feetTo(g, inside(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(r, i), K.slide, dt);
       if (hypot(wp.x - g.x, wp.y - g.y) < 0.8 || past) {
         g.route.idx = i + 1;
         g.status = "settled";
       }
     } else {
       bendTo(pts, i, g.x, g.y, AIM);
-      feetTo(g, AIM.x, AIM.y, screenPace(r), K.through, dt);
+      feetTo(g, AIM.x, AIM.y, screenPace(r, i), K.through, dt);
       if (throughAt(pts, i, g.x, g.y) || past) g.route.idx = i + 1;
     }
     if (!R.bubble && i >= 1 && speedOf(g) < 4.5) look();

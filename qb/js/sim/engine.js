@@ -9,7 +9,7 @@ import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBrea
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
-import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo } from "./screen-play.js";
+import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
@@ -5258,7 +5258,7 @@ function rallyToOption(state, d, dt) {
 function screenEngage(state, b, d) {
   const manDb = b.pos === "WR" && d.ai && d.ai.assign && d.ai.assign.t === "man";
   if (state.screen.kind && !mayTake(state, b, d)) return false;
-  if (!state.rng.chance(screenOdds(state, b, manDb))) return false;
+  if (!state.rng.chance(screenOdds(state, b, manDb, d))) return false;
   // A block made before the ball is out can't be sustained while the
   // quarterback holds it: it's timed to the catch.
   d.blockedUntil = state.t + screenHold(b, manDb, state.rng.next(), state.ball.state === "held");
@@ -5452,7 +5452,7 @@ function screenStep(state, carrier, dt) {
   }
   // Rushers chasing the QB in the backfield are left to run by too.
   const threats = state.defense
-    .filter((d) => !taken.has(d.id) && !(d.blockedUntil > state.t))
+    .filter((d) => !taken.has(d.id) && !(d.blockedUntil > state.t) && (!body || carrier || screenThreat(state, d)))
     // The line lets the down linemen run by and blocks the second level.
     .filter((d) => d.pos !== "DL" && d.pos !== "EDGE" && (!d.rush || d.rush.phase === "dropped" || d.y >= focus.y - 1.5))
     .map((d) => ({ d, toBall: hypot(d.x - focus.x, d.y - focus.y) }))
@@ -5462,7 +5462,7 @@ function screenStep(state, carrier, dt) {
   // A blocker whose block ran out stays on his man while he's still close.
   for (const b of free) {
     const d = b.screenBlock.last && state.byId[b.screenBlock.last];
-    if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && hypot(d.x - b.x, d.y - b.y) < 2.5 && (!body || mayTake(state, b, d))) {
+    if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && hypot(d.x - b.x, d.y - b.y) < 2.5 && (!body || (mayTake(state, b, d) && (carrier || screenThreat(state, d))))) {
       taken.add(d.id);
       plan.set(b.id, d);
     }
@@ -5978,7 +5978,7 @@ function yacStep(state, dt) {
       if (offenseBall && hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
-    pursue(state, d, c, dt);
+    if (!(body && screenChase(state, d, c, dt))) pursue(state, d, c, dt);
     const dist = hypot(d.x - c.x, d.y - c.y);
     if (dist < reach && tackleAttempt(state, c, d)) {
       if (offenseBall && wantsClockStop(state) && c.y < GOAL_OPP - 5) {

@@ -35,10 +35,11 @@ export const SCREEN_PLAY = {
   early: 0.5, // share a block made before the throw holds
 
   // On the measured body: scale on the chance a block is won, by screen.
-  odds: { rb: 1, te: 1, bubble: 1, other: 1 },
-  again: 1, // and on a block by a man who has already had one
-  renew: 0, // share of its full length a block still held at the throw runs from there
-  shed: 0.6, // seconds after a block runs out before he can take that man again
+  odds: { rb: 1.1, te: 1, bubble: 1.2, other: 1 },
+  again: 0.35, // and on a block by a man who has already had one
+  renew: 0.6, // share of its full length a block still held at the throw runs from there
+  shed: 1.5, // seconds after a block runs out before he can take that man again
+  beaten: 0.4, // scale on the chance of a block on a man who has shed one
 
   // The drop on a quick screen, by the drop it is called with.
   drops: {
@@ -53,14 +54,15 @@ export const SCREEN_PLAY = {
   delay: { rb: 0.55, te: 0.7 },
   ready: { rb: 2.2, te: 1.2 }, // yards short of his first spot that he can be thrown to
   start: 0.15, // seconds from the snap to a bubble man's first step
-  bubbleRead: 0.3, // seconds later the defense reads a bubble
-  react: 1, // scale on how long defenders take to react to a screen
+  bubbleRead: 0.6, // seconds later the defense reads a bubble
 
   // The screen man, in yd/s.
-  pace: { rb: 5.4, te: 4.6, bubble: 5.0, other: 5.4 },
-  through: 3.6, // speed he keeps through the waypoints on the way
+  pace: { rb: 5.0, te: 4.4, bubble: 4.8, other: 5.0 },
+  show: { rb: 3.2, te: 3.1, bubble: 3.5, other: 3.3 },
+  vary: 0.2, // share either way of that pace from snap to snap // once he is out and showing for the ball
+  through: 3.4, // speed he keeps through the waypoints on the way
   slide: 2.6, // working outward behind the line
-  ease: 0.6, // seconds before turnAt that he starts up toward the line
+  ease: 0.8, // seconds before turnAt that he starts up toward the line
   easeTo: -0.4,
   up: 6.0, // working upfield once held too long
   bubbleUp: 6.6,
@@ -70,30 +72,40 @@ export const SCREEN_PLAY = {
   meet: 10, // and adjusting to the ball
 
   // Blockers, in yd/s.
-  convoy: 5.2, // a released lineman
-  convoyChase: 5.4,
-  stalk: 5.6, // a receiver closing from far off
-  approach: 3.6, // and into contact
-  approachAt: 4, // yards off his man from which he gathers
-  chase: 6.6, // a receiver after the catch
+  set: { rb: 1.5, te: 2.2 }, // yards shallower the releasing linemen sell their set
+  convoy: 5.4, // a released lineman
+  convoyChase: 5.2,
+  wall: 2.6, // yards ahead of the catch the convoy sets its wall
+  stalk: 6.4, // a receiver closing from far off
+  approach: 3.8, // and into contact
+  approachAt: 3, // yards off his man from which he gathers
+  chase: 6.2, // a receiver after the catch
   fit: 0.25, // share of the way from his man to the ball that he aims
   reach: { OL: 1.6, other: 1.3 }, // yards from which he gets hands on him
   gap: 0.95, // yards between an engaged pair
   hold: 2.4, // yd/s an engaged defender fights toward the ball
   give: 0.6, // yd/s a receiver drives his man back before the catch
   pair: 9, // yd/s per second an engaged pair changes pace
-  rally: 7.5, // defenders coming down for a bubble
-  rallyAt: -0.5, // and how far from the line they come
+  rally: 6.5, // defenders coming down for a bubble
+  rallyAt: 1.0, // and how far from the line they come
+  drive: 2.2, // yd/s a receiver drives his man downfield once the screen is late
 
   // The carry.
-  carry: { rb: 0.68, te: 0.66, bubble: 0.68, other: 0.68 }, // share of top speed
+  carry: { rb: 0.74, te: 0.6, bubble: 0.74, other: 0.68 }, // share of top speed
   carryOpen: 0.08, // more with nobody near
   carryTurn: 0.8,
   turnFor: 0.5, // seconds out of the catch that his feet bring him round
-  turnRate: 3.2, // radians a second meanwhile
-  turnPush: 2.5, // yd/s per second he gains meanwhile
-  gather: 0.6, // share of his pace left as he meets a tackler
+  turnRate: 3.4, // radians a second meanwhile
+  turnPush: 1.0, // yd/s per second he gains meanwhile
+  turnLeast: 3.0, // yd/s he gets going at meanwhile, at least
+  gather: 0.65, // share of his pace left as he meets a tackler
   gatherAt: 5,
+
+  // The pursuit of a screen: defenders trigger downhill on it.
+  pursue: { rb: 0.72, te: 0.82, bubble: 0.7, other: 0.75 }, // share of top speed
+  pursueFar: 0.06, // more from far off
+  breakAt: 5, // yards from the carrier that a tackler breaks down
+  breakPace: 2.2, // yd/s he comes in with
 
   // Bubble and stalk routes on other plays.
   stalkPace: 5.0,
@@ -135,15 +147,19 @@ export function startScreenPlay(state, target) {
   sc.kind = kind;
   sc.releaseAt = K.release[line];
   if (sc.bubbleReadAt != null) sc.bubbleReadAt += K.bubbleRead;
-  if (K.react !== 1) for (const d of state.defense) d.ai.ballReact *= K.react;
   const g = createRng(`${state.setup.seed ?? 1}:screen`);
   for (const id of [...sc.ol, ...sc.stalk]) {
     const sb = state.byId[id].screenBlock;
     sb.rec = -1;
     sb.vary = g.range(0.9, 1.1);
     sb.gap = K.gap + g.range(-0.12, 0.15);
+    // A lineman about to release sells the set without giving all of a dropback's ground.
+    const b = state.byId[id];
+    const o = b.pos === "OL" && b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
+    if (o && o.rush && o.rush.blockerId === id) o.rush.give = (o.rush.give || 0) - K.set[line];
   }
   const route = target.route;
+  route.vary = g.range(1 - K.vary, 1 + K.vary);
   if (route.key === "screen") {
     route.delay = K.delay[line];
     // A back coming from depth slips out through a spot on the way, and
@@ -228,7 +244,12 @@ export function feetTo(p, tx, ty, top, vEnd, dt, rate = K.feet) {
   ease(p, ux * want, uy * want, lim, dt);
 }
 
-export const screenPace = (r) => K.pace[kindOf(r)];
+// His pace on the way to waypoint `i`.
+export function screenPace(r, i = 0) {
+  const kind = kindOf(r);
+  const vary = r.route.vary || 1;
+  return i >= (kind === "bubble" ? 2 : 1) ? K.show[kind] * vary : K.pace[kind] * lerp(1, vary, 0.4);
+}
 
 // Where to aim on the way through waypoint `i`, so the path bends through it.
 export function bendTo(pts, i, x, y, out) {
@@ -273,7 +294,7 @@ function routeStep(r, g, t, dt) {
   const last = i === pts.length - 1;
   const wp = pts[i];
   if (g.done) return ease(g, 0, 0, g.attrs.decel, dt);
-  const top = route.key === "stalk" ? K.stalkPace : screenPace(r);
+  const top = route.key === "stalk" ? K.stalkPace : screenPace(r, i);
   bendTo(pts, i, g.x, g.y, AIM);
   feetTo(g, AIM.x, AIM.y, top, last ? 0 : K.through, dt);
   if (last) {
@@ -379,7 +400,8 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
   const hy = uy / l;
   if (since < K.turnFor) {
     // Out of the catch his feet bring him round without stopping.
-    let sp = v < want ? Math.min(want, v + K.turnPush * dt) : Math.max(want, v - a.decel * 0.6 * dt);
+    const push = v < K.turnLeast ? 5 : K.turnPush;
+    let sp = v < want ? Math.min(want, v + push * dt) : Math.max(want, v - a.decel * 0.6 * dt);
     let nx = hx;
     let ny = hy;
     if (v > 0.6) {
@@ -422,11 +444,11 @@ export function screenHold(b, manDb, u, early) {
 }
 
 // The chance `b` wins a block.
-export function screenOdds(state, b, manDb) {
+export function screenOdds(state, b, manDb, d = null) {
   const p = manDb ? K.manWin : K.win[b.pos] ?? 0.6;
   const kind = state.screen.kind;
   if (!kind) return p;
-  return p * K.odds[kind] * (b.screenBlock.last ? K.again : 1);
+  return p * K.odds[kind] * (b.screenBlock.last ? K.again : 1) * (d && d.shedBy ? K.beaten : 1);
 }
 
 // Records a block made, in s.blocks.
@@ -460,6 +482,7 @@ export function offBlock(state, b, d) {
   sb.full = 0;
   if (d.heldBy === b.id) {
     d.heldBy = null;
+    d.shedBy = b.id;
     d.faceTarget = null;
   }
   b.faceTarget = null;
@@ -511,6 +534,7 @@ export function heldStep(state, d, carrier, dt) {
     const l = hypot(d.x - b.x, d.y - b.y) || 1;
     wx = ((d.x - b.x) / l) * K.give;
     wy = Math.max(0, (d.y - b.y) / l) * K.give;
+    if (isLate(state) && d.y < state.los + 5) wy = K.drive;
   }
   ease(d, wx, wy, K.pair, dt);
   d.faceTarget = { x: b.x, y: b.y };
@@ -535,16 +559,39 @@ export function closeOn(state, b, d, focus, carrier, dt) {
   const vary = b.screenBlock.vary || 1;
   const top = (ol ? (carrier ? K.convoyChase : K.convoy) : carrier ? K.chase : K.stalk) * vary;
   const g = hypot(d.x - b.x, d.y - b.y) || 1;
+  if (ol && !carrier && g > 3.5 && b.y < focus.y + K.wall) {
+    // Out of his set he gets depth ahead of the catch first.
+    const sc = state.screen;
+    const n = sc.ol.indexOf(b.id);
+    const end = focus.route && focus.route.pts[focus.route.pts.length - 1];
+    const ex = end ? end.x : focus.x;
+    const ey = (end ? Math.max(end.y, focus.y) : focus.y) + K.wall + n * 0.4;
+    const wx = lerp(ex + sc.side * (1.5 - n * 2.5), d.x, 0.35);
+    b.faceTarget = null;
+    return runTo(b, wx, Math.max(ey, Math.min(d.y, ey + 2)), top, top, dt);
+  }
   // Lead him a little, on the ball's side of him.
   const lead = clamp(g / 8, 0, 0.5);
   const fit = K.fit * clamp(g / 6, 0.3, 1);
   const tx = d.x + d.vx * lead + (focus.x - d.x) * fit;
   const ty = d.y + d.vy * lead + (focus.y - d.y) * fit;
   let want = top;
-  if (!ol && !carrier && g < K.approachAt) want = lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1));
+  if (!ol && !carrier && isLate(state)) {
+    // Late, he goes on blocking downfield.
+    b.faceTarget = null;
+    return runTo(b, tx, Math.max(ty, d.y), top, 3, dt);
+  }
+  if (!ol && g < K.approachAt && (!carrier || speedOf(d) < 4)) want = lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1));
   b.faceTarget = !ol && g < 2.5 && speedOf(b) < 4.5 ? { x: d.x, y: d.y } : null;
   runTo(b, tx, ty, want, Math.min(want, 3), dt);
 }
+
+// Whether the screen man has given up waiting behind the line.
+const isLate = (state) => !!(state.screen.rules && state.screen.rules.turned);
+
+// Whether `d` is a man to block before the catch: once the screen man has
+// gone upfield, the blockers go upfield with him.
+export const screenThreat = (state, d) => !isLate(state) || d.y > state.los + 2.5;
 
 export const screenReach = (b) => (b.pos === "OL" ? K.reach.OL : K.reach.other);
 
@@ -552,11 +599,71 @@ export const screenReach = (b) => (b.pos === "OL" ? K.reach.OL : K.reach.other);
 export function escortTo(state, b, tx, ty, through, dt) {
   const top = (b.pos === "OL" ? K.convoy : K.stalk) * (b.screenBlock.vary || 1);
   b.faceTarget = null;
+  if (!through && isLate(state)) return runTo(b, tx, Math.max(ty, state.los + 4), top, 0, dt);
   if (through) runTo(b, tx, ty, top, top, dt);
   else feetTo(b, tx, ty, top, 0, dt);
 }
 
 // A defender coming down for a bubble.
 export function rallyTo(state, d, r, dt) {
-  steer(d, r.x + r.vx * 0.35, Math.max(r.y + r.vy * 0.35, state.los + K.rallyAt), dt, { speed: Math.min(K.rally, d.attrs.speed), arrive: false, drive: 1, turn: 1, free: true });
+  const ty = Math.max(r.y + r.vy * 0.35 + (isLate(state) ? 3 : 0), state.los + K.rallyAt);
+  steer(d, r.x + r.vx * 0.35, ty, dt, { speed: Math.min(K.rally, d.attrs.speed), vEnd: 1.5, drive: 1, turn: 1, free: true });
+}
+
+// ---------------------------------------------------------------- pursuit
+
+// One step of a defender coming for the screen: he redirects with his feet
+// at low speed and runs on the measured body above it.
+function comeFor(d, tx, ty, want, dt) {
+  const v = speedOf(d);
+  const dx = tx - d.x;
+  const dy = ty - d.y;
+  const g = hypot(dx, dy) || 1;
+  const c = v > 0.5 ? (d.vx * dx + d.vy * dy) / (v * g) : 1;
+  if (v < 3.2 && (c < 0.5 || g < 4)) return feetTo(d, tx, ty, want, want, dt, d.attrs.lat || K.feet);
+  go(d, dx, dy, want, dt, 1, 1, 1);
+}
+
+const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + K.pursueFar * clamp((g - 6) / 10, 0, 1));
+
+// A defender chasing the screen man after the catch. False for any other run.
+export function screenChase(state, d, c, dt) {
+  if (!c.carry || !c.carry.screen) return false;
+  const dx = c.x - d.x;
+  const dy = c.y - d.y;
+  const g = hypot(dx, dy) || 1e-6;
+  let want = pursuit(state, d, g);
+  const into = -(c.vx * dx + c.vy * dy) / g;
+  // Where the two meet.
+  const A = c.vx * c.vx + c.vy * c.vy - want * want;
+  const B = 2 * (dx * c.vx + dy * c.vy);
+  const disc = B * B - 4 * A * g * g;
+  let t = 1.2;
+  if (Math.abs(A) > 1e-6 && disc >= 0) {
+    const q = Math.sqrt(disc);
+    const t1 = (-B - q) / (2 * A);
+    const t2 = (-B + q) / (2 * A);
+    t = t1 > 0 && t2 > 0 ? Math.min(t1, t2) : Math.max(t1, t2);
+    if (t <= 0) t = 1;
+  }
+  t = clamp(t, 0, 2);
+  let tx = c.x + c.vx * t;
+  let ty = c.y + c.vy * t;
+  if (g < K.breakAt && into > -1) {
+    if (d.gathering == null && state.breakdowns && state.breakdowns.length < 30) {
+      d.gathering = state.breakdowns.length;
+      state.breakdowns.push({ id: d.id, t0: state.t, t1: state.t + 0.3 });
+    }
+    if (d.gathering != null) state.breakdowns[d.gathering].t1 = Math.max(state.breakdowns[d.gathering].t1, state.t);
+    const come = K.breakPace + Math.max(0, -into);
+    want = lerp(come, want, clamp((g - 1.5) / (K.breakAt - 1.5), 0, 1));
+    tx = c.x + c.vx * 0.15;
+    ty = c.y + c.vy * 0.15;
+  } else {
+    if (d.gathering != null && g > K.breakAt + 1.5) d.gathering = null;
+    if (into < -2) want = Math.max(want, Math.min(d.attrs.speed * 0.95, -into + 1.5));
+  }
+  d.faceTarget = null;
+  comeFor(d, tx, ty, want, dt);
+  return true;
 }
