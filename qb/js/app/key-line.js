@@ -83,6 +83,8 @@ export function watchKeyDefender(state) {
   if (!seen || seen.id !== km.id || seen.concept !== km.concept) seen = state.keySeen = { id: km.id, concept: km.concept, commit: null, late: null, from: null, air: false, arrived: null };
   const d = state.byId[km.id];
   if (state.phase === "live" && state.ball && state.ball.state === "held") {
+    // Once he is hit the read is over.
+    if (state.tackle) return km;
     // How far he is from each man of the read: at the last tick the ball is held, where he was when it came out.
     const read = CONCEPTS[km.concept].keyRead;
     seen.from = Object.fromEntries([...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((role) => [role, hypot(d.x - state.byRole[role].x, d.y - state.byRole[role].y)]));

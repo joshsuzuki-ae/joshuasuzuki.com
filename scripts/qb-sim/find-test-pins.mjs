@@ -130,7 +130,7 @@ const FINDERS = {
         }
         if (s.phase === "presnap") command(s, { type: "snap" });
         let thrown = false;
-        for (let k = 0; k < 1500 && s.phase !== "dead"; k++) {
+        for (let k = 0; k < 2400 && s.phase !== "dead"; k++) {
           if (!thrown && s.phase === "live" && s.t >= old.idealT) thrown = command(s, { type: "throw", id: old.id, throwType: autoThrowType(s, s.byId[old.id]) });
           step(s);
         }

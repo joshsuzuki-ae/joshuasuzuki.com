@@ -351,7 +351,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     // Each frame before he moves: the turn after his own way out, and
     // whether a throw being charged has to go before the line.
     feet(s, dt, aspect, charging = false) {
-      if (!freeOn(s) || s.phase !== "live") return false;
+      if (!freeOn(s) || s.phase !== "live" || s.tackle) return false;
       if (s.scramble && st.left !== s) {
         st.left = s;
         const helmet = view.mode === "helmet";
