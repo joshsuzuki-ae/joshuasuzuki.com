@@ -138,6 +138,9 @@ const V = M.V;
 // what it gets wrong is still measured.
 const RECORDING = "fp/js/motion/tape-recording.js";
 const { withRecording } = fs.existsSync(path.join(qb, RECORDING)) || text("fp/js/main.js").includes("withRecording") ? await load(RECORDING) : { withRecording: (tape) => tape };
+// The wait after the whistle is shorter where the fall was drawn before it.
+const FLOW = "fp/js/interface/contact-flow.js";
+const { endTiming } = fs.existsSync(path.join(qb, FLOW)) || text("fp/js/main.js").includes("endTiming") ? await load(FLOW) : { endTiming: V.postPlayTiming };
 
 const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
 const theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "sweep", kickoff: "day", weather: { kind: "clear" } });
@@ -296,7 +299,7 @@ function createPage(c, R) {
       app.loopReplay.hold = kind === "sack" ? 1.5 : 1.1;
     }
   };
-  const wait = (s, settle) => { const t = V.postPlayTiming(s); return (app.postPlay = { state: s, elapsed: 0, whistleAt: t.whistle, replayAt: t.replay, settled: false, settle }); };
+  const wait = (s, settle) => { const t = endTiming(s); return (app.postPlay = { state: s, elapsed: 0, whistleAt: t.whistle, replayAt: t.replay, settled: false, settle }); };
   const settle = (pp) => { if (pp.settled) return; pp.settled = true; const fn = pp.settle; pp.settle = null; if (fn) fn(); };
   const ui = Object.assign(Object.fromEntries(UI.map((k) => [k, noop])), {
     radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
@@ -304,7 +307,7 @@ function createPage(c, R) {
     createPostFilm: (s, meta) => M.tail.createIncompleteTail(s, meta),
     onFilmEnd(s) { if (s && s.incompleteTail) { app.deadAt = ms; enter(s); } },
     deferSettle(s, fn) {
-      if (s.incompleteTail || app.replay || app.loopReplay || app.lastEntry || !(V.postPlayTiming(s).replay > 0)) return false;
+      if (s.incompleteTail || app.replay || app.loopReplay || app.lastEntry || !(endTiming(s).replay > 0)) return false;
       if (app.postPlay && app.postPlay.state === s) { if (app.postPlay.settled) return false; app.postPlay.settle = fn; return true; }
       wait(s, fn);
       return true;
@@ -361,7 +364,7 @@ function createPage(c, R) {
       if (s.phase === "dead") {
         app.deadAt = ms;
         if (!(app.postPlay && app.postPlay.state === s)) {
-          if (!app.lastEntry && !app.runFilm && !s.incompleteTail && V.postPlayTiming(s).replay > 0) wait(s, null);
+          if (!app.lastEntry && !app.runFilm && !s.incompleteTail && endTiming(s).replay > 0) wait(s, null);
           else enter(s);
         }
       }
