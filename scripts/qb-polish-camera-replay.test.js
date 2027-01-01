@@ -14,6 +14,7 @@ import { bakeFilm } from "../qb/fp/js/camera/replay-film.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { replayAngles, connectReplay } from "../qb/fp/js/camera/replay.js";
 import { createCarryOn, glidesIn } from "../qb/fp/js/camera/carry-on.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
 const DT = 1 / 60;
 const PHASES = ["live", "air", "yac", "dead"];
@@ -134,7 +135,7 @@ test("All-22 holds the formation at the snap and the play after it, clear of the
 });
 
 test("All-22 closes in on a long play and keeps its end near the middle", () => {
-  const { play } = PLAYS[0];
+  const { play } = pinned(PINS.longFilm);
   const shape = SHAPES[0];
   const cam = bakeFilm(play, shape);
   const a = cam.at(0);
