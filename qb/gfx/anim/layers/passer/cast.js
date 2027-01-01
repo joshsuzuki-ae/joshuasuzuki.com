@@ -39,7 +39,14 @@ function waitOf(s, q) {
 }
 
 const metOf = (s) => { const M = meshOf(s); return M && M.kind !== "fake" && !(s.drop && s.drop.run) ? M.t : s.drop && s.drop.mesh; };
-const meshed = (s) => { const t = metOf(s); return !!t && s.t < t + 0.3; };
+// Where the ride at the mesh holds a throw back, he may wind up as soon as
+// the mesh is over.
+const meshed = (s) => {
+  const d = s.drop;
+  if (d && d.ride && d.mesh) return s.t < d.mesh - 1e-6;
+  const t = metOf(s);
+  return !!t && s.t < t + 0.3;
+};
 
 function cueOf(C, F, th) {
   const s = F.play;
@@ -104,7 +111,8 @@ export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
     if (R) {
       R.at += dt;
       const x = ease(R.at / R.arm), y = ease(R.at / R.body);
-      th.T.part = lerp(R.part, 1, x); th.T.take = lerp(R.take, 1, y); th.T.gather = lerp(R.gather, 1, x);
+      // With time for the whole load the hands follow the stroke's own pace.
+      th.T.part = lerp(R.part, R.whole ? th.T.part : 1, x); th.T.take = lerp(R.take, 1, y); th.T.gather = lerp(R.gather, R.whole ? th.T.gather : 1, x);
       th.hw = lerp(R.head, 1, y);
       if (x >= 1 && y >= 1) { th.into = null; th.hw = 1; }
     } else { th.T.take = 1; th.hw = 1; }
@@ -154,7 +162,7 @@ function live(C, m, F, th, dt, still, v, since, lead, now) {
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aim, null));
       if (th) { handBack(C, th); C.jump = true; }
       const K = liveClock(S, now - dt, due + lag, lag), u = liveAt(K, now);
-      th = make(C, S, aim, { stopAt: go && [C.X + go[0], C.Y + go[1]], brake: brakeOf(s.qb), id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24) } });
+      th = make(C, S, aim, { stopAt: go && [C.X + go[0], C.Y + go[1]], brake: brakeOf(s.qb), id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24), whole: !!(s.drop && s.drop.ride) && W >= 0.4 } });
       if (S.free) th.line = 1;
       if (step) {
         const k = C.k || 1, at = [C.X + step.before[0], C.Y + step.before[1]];

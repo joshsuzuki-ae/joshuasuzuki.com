@@ -131,7 +131,9 @@ function makePlan(s, ti, r, seed, k) {
   let free = snap < 0.2 ? 0.2 : snap + 0.02, take = 0;
   const fake = d.fake ? fakePlan(s) : null, mesh = meshOf(s);
   const ran = !!s.free && freeThrown(s, ti);
-  if (fake) free = Math.max(free, Math.min((mesh && mesh.kind === "fake" ? Math.max(fake.t, mesh.t) : fake.t) + 0.16, rel - 0.3));
+  // The fake the simulation ran counts too, also where none was foreseen.
+  const faked = Math.max(fake ? fake.t : -1, s.playAction && Number.isFinite(s.playAction.t) ? s.playAction.t : -1);
+  if (faked >= 0) free = Math.max(free, Math.min((mesh && mesh.kind === "fake" ? Math.max(faked, mesh.t) : faked) + 0.16, rel - 0.3));
   const met = mesh && mesh.kind !== "fake" && !d.run ? mesh.t : d.mesh;
   if (met) {
     // Out of the mesh early enough to show a windup.

@@ -324,4 +324,15 @@ test("an RPO throw called early waits for the ride at the mesh", () => {
   assert.ok(plan(undefined, 0.8).take < 0.95, "without a ride he comes out early");
   assert.ok(!M.live.ridesOut({ t: 1, drop: { mesh: 0.95, ride: 1.2 } }, 1));
   assert.ok(!M.live.ridesOut({ t: 0.9, drop: { mesh: 0.95, ride: 1.2 }, scramble: { t0: 0.85 } }, 0.8));
+  // Live, the full stroke is his as soon as the mesh is over.
+  const waits = (ride, t) => M.cast.castWaits({ mode: "load", want: true }, { ctx: {}, play: { t, drop: { rpo: true, mesh: 0.95, ride }, mesh: { kind: "rpo", t: 0.95 },
+    byId: { o_Z: { routeKey: "slant" } }, throwQueue: { id: "o_Z", t0: 0.8, releaseT: 1.6 } } });
+  assert.ok(waits(1.2, 0.95) && !waits(1.2, 0.9) && !waits(undefined, 0.95));
+});
+
+test("a throw out of play action waits for the fake the simulation ran", () => {
+  const plan = (playAction) => M.plan.planOf({ tape: {}, t: 1, offense: [], byId: {}, qb: { x: 0, y: -5 }, ball: {}, drop: { fake: 1.3, setTime: 2.5 }, playAction,
+    throwInfo: { t: 1.8, commandT: 1.65, targetId: "o_Z", type: "bullet", platform: "dropping", dist: 15, qb: { x: 0, y: -5 }, aim: { x: 6, y: 8 } } }, 7, 1);
+  const P = plan({ kind: "drop", t: 1.3 });
+  assert.ok(P.from >= 1.45 - 1e-9 && P.from > plan(null).from, `begins at ${P.from}`);
 });
