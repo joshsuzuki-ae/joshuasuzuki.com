@@ -117,25 +117,32 @@ export const COVER = {
     wide: 12.5, // yards from the ball past which a climber is the corner's
     flat: 5, // yards a flat man favors a route into the flat by
     stick: 3, // yards he favors the man he has by
-    squat: 1.2,
-    cloud: 4.5, // yards off the line a cloud corner holds at // yards a cloud corner sits off a man who has stopped
+    squat: 1.2, // yards a cloud corner sits off a man who has stopped
+    cloud: 4.5, // yards off the line a cloud corner holds at
     tight: 1.4, // yards off a man running into the flat
     on: 1,
   },
   // Man coverage once he has read the release.
   man: {
     lag: 1.1, // share of his reaction time he trails by
-    over: 1.3, // yards over a vertical he settles at
-    overPress: 0.7,
-    under: -0.6, // and in trail technique
-    hip: 0.9, // yards inside him
-    lead: 0.2, // seconds ahead of a break he drives
-    gain: 2.0,
-    room: 1.3, // yards he stays off a man who has broken
+    over: 1.5, // yards over a vertical he settles at
+    overPress: 1.0,
+    under: -0.8, // and in trail technique
+    hip: 1.1, // yards inside him
+    vary: 0.5, // yards either way from one man to the next
+    lead: 0.05, // seconds ahead of a break he drives
+    gain: 1.8,
+    room: 1.8, // yards he stays off a man who has broken
     sink: 1.0, // yd/s his man slows by before he reads a break
+    carry: 0.6, // share of his man's speed upfield he keeps as he sinks
     keep: 1, // share of the ground he loses getting up to speed that he allows for
     run: 0.87, // share of top speed in phase
     drive: 0.72, // and driving on a break
+    body: 1.0, // yards he keeps between their bodies
+    all: 1, // whether men who start away from their receiver play this way too
+    back: 3.5, // yards off the line he waits for a back at
+    backOver: 2.2, // and yards over him once he is out
+    behind: 0.12, // seconds he trails a man running across the field
   },
 };
 
@@ -220,6 +227,7 @@ export function startCover(state, d) {
     on: r ? r.id : null, own, sq: own, deep, go, at, flip,
     bail: tech === "bail", inside: d.x < state.ballX ? 1 : -1,
     peak: 0, sink: false, meet: null, path: null, look: true,
+    slack: g.range(-1, 1), back: a.t === "man" && !!r && r.y < state.los - 2.5, broke: false, low: false,
   };
 }
 
@@ -397,7 +405,9 @@ export function manStep(state, d, r, dt, trail) {
     L.sink = false;
     L.peak = sp;
   }
-  const inside = r.x < state.ballX ? 1 : -1;
+  // Inside him, fading out across the middle of the field.
+  const inside = clamp((state.ballX - r.x) / 3, -1, 1);
+  const slack = L.slack * M.vary;
   const still = r.status === "settled" || sp < 1;
   const up = !L.sink && seen.vy > 2.5 && Math.abs(seen.vx) < seen.vy * 1.1;
   let tx;
@@ -406,27 +416,46 @@ export function manStep(state, d, r, dt, trail) {
   let fy = still ? 0 : seen.vy;
   let top;
   if (up) {
-    const over = trail ? M.under : d.cover.tech === "press" ? M.overPress : M.over;
+    const over = trail ? M.under - slack : (d.cover.tech === "press" ? M.overPress : M.over) + slack;
     tx = seen.x + inside * M.hip;
     ty = seen.y + over;
+    L.broke = false;
     top = a.speed * M.run;
     if (!L.open && d.y - r.y < L.flip + 0.5 && seen.vy > 3.5) openHips(d, t);
   } else {
-    const lead = still ? 0 : M.lead;
-    tx = seen.x + seen.vx * lead + inside * M.hip * 0.8;
-    ty = Math.max(state.los + 1, seen.y + seen.vy * lead + (trail ? -M.room * 0.7 : M.room));
-    if (L.sink && seen.vy > 0) fy = seen.vy * clamp(Math.abs(seen.vx) / 4, 0, 1);
+    const room = M.room + slack;
+    // Across the field he trails the hip; on the way back he sits over him.
+    // Caught under his man as he breaks, he stays under him.
+    const across = clamp((Math.abs(seen.vx) - 2) / 3, 0, 1);
+    if (!L.broke && (L.sink || across > 0.5)) {
+      L.broke = true;
+      L.low = d.y < r.y - 0.3;
+    }
+    const low = trail || (L.broke && L.low);
+    const lead = still ? 0 : L.back ? M.lead + 0.15 : M.lead - M.behind * across;
+    tx = seen.x + seen.vx * lead + inside * M.hip * 0.8 * (1 - across);
+    ty = Math.max(state.los + 1, seen.y + seen.vy * Math.max(0, lead) + (low ? -room * 0.7 : room));
+    if (L.sink && seen.vy > 0) fy = seen.vy * Math.max(low ? 0 : M.carry, clamp(Math.abs(seen.vx) / 4, 0, 1));
     top = a.speed * (sp > 4.5 ? M.run : M.drive);
     if (L.open && t - L.hips > COVER.hold && d.vy < 1.5 && seen.vy < 2 && Math.abs(seen.vx) < 3 && speedOf(d) < 3.5) L.open = false;
     if (!L.open && sp > 4 && ((ty > d.y - 1.5 && (Math.abs(seen.vx) > 3.2 || seen.vy > 4.5)) || (Math.abs(seen.vx) > 4.5 && Math.abs(tx - d.x) > 1.5))) openHips(d, t);
   }
   tx = clamp(tx, 0.8, FIELD_W - 0.8);
+  if (L.back) {
+    // A back is waited for past the line, and met from over him.
+    const wait = state.los + clamp(L.y0 - state.los, M.backOver, M.back);
+    ty = Math.max(seen.y + M.backOver, wait);
+    if (seen.y + M.backOver < wait) {
+      fx = seen.vx * 0.8;
+      fy = Math.max(0, seen.vy) * clamp((seen.y + M.backOver - wait + 2) / 2, 0, 1);
+    }
+  }
   const ex = tx - d.x;
   const ey = ty - d.y;
   const e = hypot(ex, ey);
   let wx;
   let wy;
-  if (up) {
+  if (up && !(L.back && seen.y < state.los)) {
     // Allow for the ground he loses while he gets up to speed.
     const vr = Math.max(seen.vy, r.vy);
     const lose = lost(d, r, d.vy, vr) * M.keep;
@@ -436,6 +465,16 @@ export function manStep(state, d, r, dt, trail) {
     const c = Math.min(e * M.gain, Math.sqrt(2 * a.decel * 0.8 * e) + 0.5);
     wx = fx + (e > 1e-6 ? (ex / e) * c : 0);
     wy = fy + (e > 1e-6 ? (ey / e) * c : 0);
+  }
+  // Two bodies don't share a spot: he gives way across the field.
+  const gx = d.x - r.x;
+  const gy = d.y - r.y;
+  const gap = hypot(gx, gy);
+  if (gap < M.body) {
+    const side = Math.abs(gx) > 0.15 ? Math.sign(gx) : L.inside;
+    const push = (M.body - gap) * 3;
+    if (Math.abs(gy) > Math.abs(gx) * 1.5 && !up) wy += Math.sign(gy) * push;
+    else wx += side * push;
   }
   let w = hypot(wx, wy);
   if (w > top) {

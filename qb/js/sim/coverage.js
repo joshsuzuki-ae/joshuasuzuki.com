@@ -142,8 +142,9 @@ function manCover(state, d, dt, a = d.ai.assign) {
     d.ai.rushConvert = true;
     return;
   }
-  // On the measured legs his technique carries him until he opens his hips.
-  const own = !!d.legs && d.legs.own && d.attrs.body === 2 && a === d.ai.assign && !state.scramble;
+  // On the measured legs his technique carries him until he opens his hips,
+  // and from there he plays his man in phase.
+  const own = !!d.legs && d.attrs.body === 2 && a === d.ai.assign && !state.scramble && (d.legs.own || !!COVER.man.all);
   if (own) {
     if (!squareStep(state, d, r, dt)) manStep(state, d, r, dt, !!a.trail);
     return;
