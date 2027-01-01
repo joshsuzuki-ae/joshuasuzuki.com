@@ -8716,9 +8716,9 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
   // 2. End-to-end slow-motion, teach-tape hold, pause hold, and choice open/close
   // on Shanahan Gun Trips Drift vs Cover 1. Each case is a win more than
   // 2.5 yd from the quarterback. The blocker's offset can still depend on
-  // the step size, mostly late in the struggle after a tackle, once he has
-  // chased his man into the pile (seed 11 d_LE, won at 3.5 yd, is a known
-  // fault).
+  // the step size, as he sets off after the win or late in the struggle
+  // after a tackle, once he has chased his man into the pile (seed 15 d_LE,
+  // won at 3.5 yd, is a known fault).
   const play = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
   const makeDrift = (seed) => {
     const s = m.engine.createSnap({
@@ -8835,7 +8835,7 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
     return { ticks, maxRRate, maxBRate, minD, maxSlowBSpd, maxCloseJump, pausePairMove, pauseFaceMove };
   }
 
-  const EASE_CASES = [[2, "d_LE"], [5, "d_RE"]];
+  const EASE_CASES = [[2, "d_LE"], [5, "d_LE"]];
   for (const [seed, rId] of EASE_CASES) {
     const r1 = runSchedule({ seed, rId, mode: "1.0x" });
     const r05 = runSchedule({ seed, rId, mode: "0.5x" });
