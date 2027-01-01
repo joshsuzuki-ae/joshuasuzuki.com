@@ -419,7 +419,7 @@ export const DEFEND = {
   bSackGain: 0.8, // and in a sack
   bCarryOn: 0.5, // share of his own course kept in a sack
   bDown: 0.8, // seconds a man who missed him behind the line is down
-  bDownBrake: 1.8, // times his braking as he goes down
+  bDownBrake: 8, // extra yd/s per second the ground takes off a man who missed him
   bBustBy: 0.5, // extra seconds a breakaway lasts
 };
 
@@ -475,6 +475,7 @@ export function freeDefenseTick(state, dt) {
   const h = f.home || { x: 0, y: 0 };
   if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fit: fitKind(state), fitAt: null, held: {}, grace: 0, graceK: 0, dropOut: false, woke: 0 };
   if (measured(state) && D.dodge === undefined) Object.assign(D, { dodge: 0, dodged: 0, way: 0, wide: 0, walked: false });
+  if (state.misses && state.misses.length) groundMisses(state, dt);
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
   const left = !!(state.scramble || state.tucked || state.qbRunner);
@@ -654,11 +655,6 @@ function dodgeStep(state, D, r, dt) {
     return true;
   }
   if (b && rs.phase !== "free") return false;
-  if (r.down > 0) {
-    r.down = Math.max(0, r.down - dt);
-    bodyBrake(r, dt, DEFEND.bDownBrake);
-    return true;
-  }
   const across = rx * -uy + ry * ux;
   const w = DEFEND.bDodgeWide * D.dodge * (across < 0 ? -1 : 1) * clamp(qs / 4, 0.3, 1);
   const lead = clamp(g / 9, 0, 0.35) * 0.5;
@@ -1117,10 +1113,7 @@ function legs(d, tx, ty, dt, opts = {}) {
 
 // One step of a chaser on his measured body.
 function chaseLegs(d, tx, ty, dt, speed, burst, g, run = false) {
-  if (d.down > 0) {
-    d.down = Math.max(0, d.down - dt);
-    return bodyBrake(d, dt, DEFEND.bDownBrake);
-  }
+  if (d.down > 0) return bodySteer(d, tx, ty, dt);
   const hard = 1 + burst * DEFEND.bBurst;
   GO.speed = Math.min(d.attrs.speed * 1.05, speed);
   GO.arrive = false;
@@ -2201,6 +2194,23 @@ export function freeMissed(state, r) {
   if (miss.kind === "stiff") miss.kind = state.moves[state.moves.length - 1].kind = "juke";
 }
 
+// The same for a runner, who has his left arm free (the ball is in his right).
+function runMissed(state, d) {
+  missed(state, state.qb, d);
+  const miss = state.misses[state.misses.length - 1];
+  const move = state.moves[state.moves.length - 1];
+  if (miss.kind === "stiff" && move.side === 1) miss.kind = move.kind = "cut";
+}
+
+// A man who missed him and went down slides to a stop.
+function groundMisses(state, dt) {
+  for (const miss of state.misses) {
+    if (miss.carrier !== state.qb.id || state.t > miss.t1) continue;
+    const d = state.byId[miss.id];
+    if (d && d.down > 0 && d.attrs.body === 2) bodyBrake(d, dt, DEFEND.bDownBrake / Math.max(0.5, d.attrs.decel));
+  }
+}
+
 // The struggle from contact to the whistle (contact.js), for a quarterback:
 // he fights for less ground than a ball carrier, and a sack carries him on
 // along his own course.
@@ -2279,7 +2289,7 @@ function runTackle(state, kit) {
     d.tackleCd = t + DEFEND.tackleCd;
     if (state.rng.chance(make)) return { by: d, oob: false };
     d.down = DEFEND.downFor;
-    if (state.misses) missed(state, qb, d);
+    if (state.misses) runMissed(state, d);
     if (bust > 0) D.bustMissed++;
     // A dive that comes up short is no broken tackle.
     if (g > reach) continue;

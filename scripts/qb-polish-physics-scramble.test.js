@@ -217,6 +217,10 @@ test("a miss behind the line is recorded and a sack's struggle isn't held agains
     assert.ok(r.missed && r.down > 0.6);
     assert.equal(s.misses[s.misses.length - 1].id, r.id);
     assert.equal(s.moves[s.moves.length - 1].id, s.qb.id);
+    // Down, he doesn't slide on.
+    Object.assign(r, { vx: -8, vy: 0 });
+    wait(s, 0.3);
+    assert.ok(Math.hypot(r.vx, r.vy) < 5, "slowed on the ground");
     // Now he is caught.
     Object.assign(r, { down: 0, x: s.qb.x - 0.5, y: s.qb.y });
     wait(s, 0.1, (q) => !!q.tackle);
