@@ -2,13 +2,14 @@
 // clip play on and cross over to the cycles, so a swing caught out of step
 // with them eases across instead of snapping.
 import { smooth } from "./math.js";
-import { sample } from "./library.js";
+import { sample, maskOf } from "./library.js";
 import { UPPER, NB } from "./rig.js";
 
 export const HANDOFF = 0.28; // seconds the crossover takes
 // Trunk, head and arms. The hips and legs change over as before.
 const OVER = new Float32Array(NB);
 for (let i = 2; i < NB - 1; i++) OVER[i] = UPPER[i] || i < 4 ? 1 : 0;
+maskOf(OVER);
 
 export const createHandoff = () => ({ c: null, t: 0, rate: 1, age: 0, len: HANDOFF, was: 0, ph: 0 });
 

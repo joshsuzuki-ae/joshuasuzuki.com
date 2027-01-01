@@ -2,7 +2,7 @@
 // direction, and a state machine that splices in authored or captured
 // starts, stops, cuts and backpedal turns.
 import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
-import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
+import { sample, RIGHT_LEG, LEGS, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
 import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, swingAbout, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, BACK, FORE, MID } from "./gait-drive.js";
@@ -29,13 +29,11 @@ function blendPose(o, b, legs, upper) {
   for (let m = 0; m < 2; m++) o.c[m] += (b.c[m] - o.c[m]) * legs;
 }
 
-const RIGHT_LEG = new Float32Array(NB);
-for (let i = 22; i <= 25; i++) RIGHT_LEG[i] = 1;
 
 // Samples cycle c in step with the shared gait phase and contact length.
-function gait(L, c, ph, duty, out, w) {
+function gait(L, c, ph, duty, out, w, mask) {
   const t = syncTime(c, ph, duty, 0), u = syncTime(c, ph, duty, 1);
-  sample(L, c, t, out, w);
+  sample(L, c, t, out, w, mask);
   let d = (u - t) / c.dur; d -= Math.round(d);
   if (d > 0.004 || d < -0.004) {
     sample(L, c, u, out, Math.min(w, 0.9999), RIGHT_LEG);
@@ -115,14 +113,14 @@ export function createBlend(a) {
   const pick = (lad, v) => { let i = 0; while (i < lad.length - 2 && v > lad[i + 1].speed) i++; return i; };
   const mixOf = (x, y, v) => (x === y ? 0 : clamp((v - x.speed) / (y.speed - x.speed), 0, 1));
 
-  function gaitNow(out, back) {
+  function gaitNow(out, back, mask = null) {
     const ph = ph01(st.phase - back * st.freq);
-    gait(L, c0, ph, duty, out, 1);
-    if (w > 0.002) gait(L, c1, ph, duty, out, w);
+    gait(L, c0, ph, duty, out, 1, mask);
+    if (w > 0.002) gait(L, c1, ph, duty, out, w, mask);
     if (d0) {
       const k1 = st.drive * dw, k0 = k1 < 1 ? (st.drive - k1) / (1 - k1) : 0;
-      if (k0 > 0.002) gait(L, d0, ph, duty, out, k0);
-      if (k1 > 0.002) gait(L, d1, ph, duty, out, k1);
+      if (k0 > 0.002) gait(L, d0, ph, duty, out, k0, mask);
+      if (k1 > 0.002) gait(L, d1, ph, duty, out, k1, mask);
     }
     // Every cycle in the mix shares one contact window.
     if (c0.win[1] > 0.02 && c0.win[1] < 0.98) {
@@ -289,11 +287,11 @@ export function createBlend(a) {
     const N = 20;
     for (let i = 0; i < N; i++) {
       const q = ph01(ph + i / N);
-      st.phase = q; feetOf(gaitNow(probe.pose, 0), got, turn);
+      st.phase = q; feetOf(gaitNow(probe.pose, 0, LEGS), got, turn);
       let e = keep * phDist(q, ph);
       for (let k = 0; k < 8; k += 4) e += (got[k] - now[k]) ** 2 + 1.5 * (got[k + 1] - now[k + 1]) ** 2 + (got[k + 2] - now[k + 2]) ** 2 + 0.08 * Math.abs(got[k + 3] - now[k + 3]);
       if (e >= be) continue;
-      feetOf(gaitNow(probe.pose, -0.08), got, turn);
+      feetOf(gaitNow(probe.pose, -0.08, LEGS), got, turn);
       for (let k = 0; k < 8; k += 4) e += 0.5 * ((got[k] - then[k]) ** 2 + (got[k + 2] - then[k + 2]) ** 2);
       if (e < be) { be = e; best = q; }
     }
@@ -589,7 +587,7 @@ export function createBlend(a) {
     toLoco(0);
     let best = 0, be = 1e9;
     for (let i = 0; i < 24; i++) {
-      st.phase = i / 24; evalNow(probe.pose, 0);
+      st.phase = i / 24; gaitNow(probe.pose, 0, LEGS);
       const g = forwardLegs(L.rig, probe.pose, probe.fk).gp;
       let e = 0, k = 0;
       for (const b of [13, 14, 23, 24]) for (let m = 0; m < 3; m++) e += (g[b * 3 + m] - g[3 + m] - key[k++]) ** 2;

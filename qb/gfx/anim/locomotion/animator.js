@@ -1,8 +1,9 @@
 // One animated player. Feed it the sim's position, velocity and facing each
 // frame; read `pose`, `x`, `y` and `heading` back.
+import { hypot2 } from "../../../js/gameday/hypot.js";
 import { clamp, smooth, wrap, damp, springAngle } from "./math.js";
 import { NB, UPPER, makePose } from "./rig.js";
-import { sample } from "./library.js";
+import { sample, maskOf } from "./library.js";
 import { createInertia, transition, applyInertia, createPost, postProcess, copyPose } from "./post.js";
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
@@ -17,6 +18,7 @@ const ARMS = Float32Array.from(UPPER);
 const RIGHT_ARM = new Float32Array(NB); for (const i of [17, 18, 19, 20, 21, 26]) RIGHT_ARM[i] = 1;
 // Throw and catch also take the lower back.
 const ACTION = Float32Array.from(UPPER); ACTION[3] = 0.8; ACTION[2] = 0.5;
+maskOf(ARMS); maskOf(RIGHT_ARM);
 const LAYERS = [["block", ARMS], ["run_carry", RIGHT_ARM], ["jog_hold", ARMS]];
 
 export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG.ENGAGED ? "block" : flags & FLAG.STANCE_LOW ? "stance_lineman" : flags & FLAG.STANCE_WR ? "stance_receiver" : "ready");
@@ -61,7 +63,7 @@ export function predict(a, t, out = fut) {
   if (a.ahead) { a.ahead(t, out); return out; }
   // Extrapolate with fading acceleration and turn rate.
   const K = a.burst ? 0.9 : a.along < 0 ? 0.3 : 0.35, n = 6, h = t / n;
-  let sp = Math.hypot(a.vx, a.vy), dir = Math.atan2(a.vy, a.vx), x = a.x, y = a.y;
+  let sp = hypot2(a.vx, a.vy), dir = Math.atan2(a.vy, a.vx), x = a.x, y = a.y;
   const acc = a.burst ? Math.max(8, a.along) : clamp(a.along, -12, 10), w = clamp(a.turnRate, -4, 4) * smooth(1.5, 4, sp);
   for (let i = 0; i < n; i++) {
     const e = Math.exp(-(i + 0.5) * h / K);
@@ -75,7 +77,7 @@ export function predict(a, t, out = fut) {
 
 function update(a, inp, dt) {
   dt = clamp(dt, 0, 0.05);
-  if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
+  if (a.started && hypot2(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
   // A frame in which no time passes, as when a handoff is pressed and the
   // run's film starts on the same instant: he stays as he was. Nothing is
   // decided here, since a change of clip needs a step of time to ease in.
@@ -98,25 +100,25 @@ function update(a, inp, dt) {
   let mvx = vxIn, mvy = vyIn;
   if (a.started && dt > 0) {
     const dx = (inp.x - a.x) / dt, dy = (inp.y - a.y) / dt;
-    if (Math.hypot(dx - vxIn, dy - vyIn) < 6) { mvx = lerp3(vxIn, dx); mvy = lerp3(vyIn, dy); }
+    if (hypot2(dx - vxIn, dy - vyIn) < 6) { mvx = lerp3(vxIn, dx); mvy = lerp3(vyIn, dy); }
     const k = damp(0.02, dt);
     a.vx += (mvx - a.vx) * k; a.vy += (mvy - a.vy) * k;
     const ka = damp(0.05, dt);
     a.ax += ((a.vx - a.pvx) / dt - a.ax) * ka; a.ay += ((a.vy - a.pvy) / dt - a.ay) * ka;
-    const dir = Math.atan2(a.vy, a.vx), sp0 = Math.hypot(a.vx, a.vy);
+    const dir = Math.atan2(a.vy, a.vx), sp0 = hypot2(a.vx, a.vy);
     a.turnRate += ((sp0 > 1.5 ? clamp(wrap(dir - a.pdir) / dt, -8, 8) : 0) - a.turnRate) * damp(0.06, dt);
     a.pdir = dir;
     if (!S) a.goalRate += (clamp(wrap(inp.face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
   }
   // Acceleration straight from the input, quicker to read than `along`.
-  const raw0 = Math.hypot(vxIn, vyIn);
+  const raw0 = hypot2(vxIn, vyIn);
   if (!a.started) a.surge = 0;
   else if (dt > 0) a.surge += (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt);
   a.raw0 = raw0;
   a.pvx = a.vx; a.pvy = a.vy;
   a.dx = inp.x - a.x; a.dy = inp.y - a.y;
   a.x = inp.x; a.y = inp.y; if (!S) a.faceGoal = inp.face; a.time += dt;
-  a.speed = Math.hypot(a.vx, a.vy) / a.scale;
+  a.speed = hypot2(a.vx, a.vy) / a.scale;
 
   // Facing: a rate-limited spring, quicker at speed.
   const prevH = a.face.x;
@@ -172,7 +174,8 @@ function update(a, inp, dt) {
   let layered = false;
   for (let i = 0; i < 3; i++) {
     const w = i === 0 ? want0 : i === 1 ? want1 : want2;
-    a.layerW[i] = a.started ? a.layerW[i] + (w - a.layerW[i]) * damp(0.08, dt) : w;
+    if (!a.started) a.layerW[i] = w;
+    else if (a.layerW[i] !== w) a.layerW[i] = a.layerW[i] + (w - a.layerW[i]) * damp(0.08, dt);
     if (a.layerW[i] > 0.01) {
       if (!layered) { src = copyPose(a.before, src); layered = true; }
       sample(a.lib, a.lib.byName[LAYERS[i][0]], a.time, src, Math.min(0.999, a.layerW[i]), LAYERS[i][1]);
