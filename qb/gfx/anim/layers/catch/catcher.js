@@ -151,7 +151,17 @@ function pick(C, m, F, f) {
   let side = Math.abs(g.src) > (g.true && style === "basket" ? 3.05 : 2.75) || Math.abs(g.src) < 0.35 ? Math.sign(C.lat) || (C.dice < 0.5 ? 1 : -1) : Math.sign(g.src);
   if (style === "back" && Math.abs(C.lat) > 0.3 && Math.abs(g.src) > 2.4) side = Math.sign(C.lat);
   if (style === "swat") side = Math.sign(C.lat) || 1;
-  if (!C.fresh && C.mode === "go" && side !== C.side && Math.abs(g.src) > 2.5) side = C.side;
+  let hold = !C.fresh && C.mode === "go" && Math.abs(g.src) > 2.5;
+  if (g.true && !C.def && style === "basket") {
+    // He runs onto the ball here, so a hair to either side says nothing.
+    // The shoulder follows where the throw comes from, or the throw's own
+    // number when that is dead behind, and is held only once he has begun
+    // to open to it. A cut in later then finds the same one.
+    const a = Math.abs(g.src);
+    side = a < 2.95 ? Math.sign(g.src) : Math.abs(C.lat) > 0.3 ? Math.sign(C.lat) : f.dice2 < 0.5 ? 1 : -1;
+    hold = hold && C.left < 0.75 && a > 2.8;
+  }
+  if (hold) side = C.side;
   // A hand already on its way up keeps the job.
   if (!C.fresh && C.mode === "go" && style === "swat" && C.one >= 0 && C.hands > 0.05) side = C.one ? -1 : 1;
   C.side = side;
