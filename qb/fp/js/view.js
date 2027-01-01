@@ -26,9 +26,11 @@ export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 
 export function snapDuration(s) {
   const qb = s && s.formation && FORMATIONS[s.formation] ? FORMATIONS[s.formation].qb : null;
-  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
-  const under = s && s.qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2;
-  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+  const T = qb && SNAP_TIME[qb] ? SNAP_TIME[qb] : s && s.qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun;
+  // As in js/gameday/ball.js.
+  const c = s && s.clock, own = c && c.snap;
+  if (!(own > 0)) return T;
+  return T <= SNAP_TIME.center ? Math.min(own, SNAP_TIME.center) : Math.max(own, SNAP_TIME.pistol);
 }
 
 export function watchingSnap(s) {

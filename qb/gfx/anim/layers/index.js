@@ -53,8 +53,13 @@ import carry from "./carry.js";
 import pursuit from "./pursuit.js";
 import handoff from "./handoff.js";
 import freeAnimation from "./free-animation.js";
+import routes from "./routes.js";
+import rush from "./rush.js";
+import runblock from "./runblock.js";
+import takedown from "./takedown.js";
+import drop from "./drop.js";
 
-export const LAYERS = { stance, loco, cover, trench, line, react, celebrate, catch: reach, carry, pursuit, freeAnimation, handoff, passer, eyes };
+export const LAYERS = { stance, loco, routes, cover, trench, rush, runblock, line, react, celebrate, catch: reach, carry, pursuit, takedown, freeAnimation, handoff, drop, passer, eyes };
 const HOOKS = ["frame", "intent", "loco", "run", "src", "base", "hold", "post", "all"];
 
 // which: true for all, false for none, or a list of names.

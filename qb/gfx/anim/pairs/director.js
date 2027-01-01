@@ -280,6 +280,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       key, kind, a, b, prox, c: null, help: 0, helper: null, n: 0, sides: new Map(),
       meta: [0, 1].map((j) => ({ key: tag, kind, role: block ? (j ? "rusher" : "blocker") : j ? "tackler" : "carrier", partner: (j ? a : b).id, clip: null })),
     };
+    // The simulation behind the pair, to read only. Its yards are `scale`
+    // times the pair's.
+    spec.sim = { state: () => s, a, b, scale };
     if (block) Object.assign(spec, { edge: !!(b.rush && b.rush.edge), out: outsideOf(s, a, b), shedIn: () => shedIn(s, b), around: extras ? () => around(a, b) : null, help: () => o.help,
       run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b),
       // Once the ball is out the rep stays as it stood.

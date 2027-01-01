@@ -23,9 +23,12 @@ const BALL_SET_Z = 0.15;
 
 export function snapDuration(state) {
   const qb = state && state.formation && FORMATIONS[state.formation] ? FORMATIONS[state.formation].qb : null;
-  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
-  const under = state && state.qb && Number.isFinite(state.los) && state.qb.y > state.los - 2.2;
-  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+  const T = qb && SNAP_TIME[qb] ? SNAP_TIME[qb] : state && state.qb && Number.isFinite(state.los) && state.qb.y > state.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun;
+  // A snap that times its own flight. Under center it stays within
+  // SNAP_TIME.center, which is how callers tell that exchange apart.
+  const c = state && state.clock, own = c && c.snap;
+  if (!(own > 0)) return T;
+  return T <= SNAP_TIME.center ? Math.min(own, SNAP_TIME.center) : Math.max(own, SNAP_TIME.pistol);
 }
 
 // Where the ball rests on the turf before the snap: spotted at the line while
