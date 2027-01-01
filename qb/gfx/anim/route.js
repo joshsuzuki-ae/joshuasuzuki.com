@@ -212,13 +212,15 @@ const halfOf = (b) => (fin(b.doneT) ? clamp(b.doneT - b.t, 0, 0.8) : 0);
 function early(b, kind) {
   if (kind === "stop") return 0.05;
   const half = halfOf(b);
+  // Records stamped as they are made slow on into the curve.
+  if (b.made !== undefined) return half * (kind === "square" ? (b.style === "round" ? 0.4 : 0.5) : 0.4);
   return half * (kind === "square" ? (b.style === "round" ? 0.5 : 0.7) : 0.4);
 }
 
 // When he plants at a planned stop. A stop he comes back from can carry the
 // time he came to rest, well after the plant, once he has settled there.
 function stopTime(b, p, s, replay) {
-  if (!b.settled || !fin(b.in)) return b.t;
+  if (!b.settled || !fin(b.in) || b.made !== undefined) return b.t;
   const r = p.route, pts = r && r.pts, w = pts && pts[b.idx], n = pts && pts[b.idx + 1];
   if (!w || !n || !n.stop || w.stop || w.settleVsZone) return b.t;
   const run = r.run, legs = run && run.legs;
@@ -311,8 +313,19 @@ function planned(o, L, p, s, replay, soon) {
     } else if (n && n.stop) {
       o.back = Math.min(6, gap(w, n));
       // Over a short way back his body comes round to the passer.
-      const face = turnToward(way, toPasser(s, b.x, b.y, way), turn < 0 ? -1 : 1);
-      if (face * turn > 0) { turn += (face - turn) * (o.back < 1.2 ? 0.8 : 0.6); out = way + turn; }
+      const to = toPasser(s, b.x, b.y, way), near = wrap(to - way);
+      if (b.made !== undefined) {
+        // A short drift, often sideways: he turns the short way to the
+        // passer unless the drift clearly goes the other.
+        const own = Math.abs(turn) < 2.5 && Math.abs(near) > 2.6 ? (turn < 0 ? -1 : 1) : 0;
+        const face = turnToward(way, to, own);
+        turn = face * turn > 0 ? turn + (face - turn) * (o.back < 2 ? 0.9 : 0.7) : face;
+        out = way + turn;
+        if (o.stem > 8) o.back = Math.max(o.back, 1.2);
+      } else {
+        const face = turnToward(way, to, turn < 0 ? -1 : 1);
+        if (face * turn > 0) { turn += (face - turn) * (o.back < 1.2 ? 0.8 : 0.6); out = way + turn; }
+      }
     } else if (n) o.back = 4;
   }
   if (meet && kind !== "stop" && gap(b, aim) > 1.5) { out = dirOf(b, aim); turn = wrap(out - way); }
@@ -322,11 +335,11 @@ function planned(o, L, p, s, replay, soon) {
   o.brake = brake; o.after = fin(b.doneT) ? clamp(b.doneT - b.t + lead, 0.3, 1.5) : 0.6;
   o.vIn = vIn; o.vCut = Math.min(vCut, vIn);
   // Slowing ends where the curve begins.
-  const slowed = fin(b.brakeT) ? b.t - (kind === "stop" ? 0 : half) - b.brakeT : 0;
+  const slowed = fin(b.brakeT) ? b.t - (kind === "stop" || b.made !== undefined ? 0 : half) - b.brakeT : 0;
   o.decel = slowed > 0.15 && vIn - o.vCut > 0.3 ? clamp((vIn - o.vCut) / slowed, 1.5, cap * 1.2) : cap * 0.75;
   o.arc = kind === "stop" ? 0 : Math.max(0, half - lead);
   // His path bends at about the sideways load a cut takes.
-  const lat = (A.lat > 0 ? A.lat : 7.5) * (kind === "square" ? 0.93 : 0.67) * (o.style === "round" ? 0.9 : 1.1);
+  const lat = (A.lat > 0 ? A.lat : 7.5) * (kind === "square" ? (b.made !== undefined ? 1.1 : 0.93) : 0.67) * (o.style === "round" ? 0.9 : 1.1);
   o.curve = kind === "stop" ? 0 : clamp(lat / Math.max(3, o.vCut), 0.5, 3);
   o.soft = true; o.meet = meet;
   o.covert = !!b.covert; o.maybe = !!b.covert; o.known = true; o.thrown = !!aim; o.edge = false;
@@ -497,7 +510,9 @@ function stillRuns(aim, p, w, way, out, kind, ahead, back) {
 // Lateral routes pull up inside the sideline and work back to the passer.
 function edgeStop(o, p, s, r, pts, v, now, dec, top, soon, best, covert, soft, acc) {
   const sl = r.sideline, run = soft && r.run ? r.run : null;
-  const legs = run && run.legs, leg = legs && legs.length ? legs[legs.length - 1] : null;
+  const legs = run && run.legs;
+  let leg = legs && legs.length ? legs[legs.length - 1] : null;
+  if (leg && leg.wall === "back" && legs.length > 1) leg = legs[legs.length - 2];
   if (leg && fin(leg.ux) && fin(leg.uy) && !leg.end) {
     // The planned line says where he meets the wall.
     const way = Math.atan2(leg.uy, leg.ux);

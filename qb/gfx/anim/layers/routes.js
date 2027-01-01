@@ -166,9 +166,9 @@ export default function create() {
 
       // Some receivers sell the other way before a break they chose.
       B.fake = 0;
-      if (!P.covert && B.kind !== STOP && B.size > 0.7 && P.stem > 7 && v > 5 && hash(o.dice, P.key + 50) < 0.4) {
-        const t0 = -(B.span + 0.15);
-        B.fake = -B.sign * smooth(t0 - 0.5, t0 - 0.3, B.tau) * (1 - smooth(t0 - 0.15, t0, B.tau));
+      if (!P.covert && !B.quit && B.kind !== STOP && B.size > 0.7 && P.stem > 7 && hash(o.dice, P.key + 50) < 0.4) {
+        const t0 = -(B.span + 0.1);
+        B.fake = -B.sign * smooth(t0 - 0.5, t0 - 0.28, B.tau) * (1 - smooth(t0 - 0.2, t0 + 0.02, B.tau)) * smooth(3.5, 5, v) * smooth(0, 0.2, B.age) * B.share;
       }
 
       // The break has him: the older hints stand down.

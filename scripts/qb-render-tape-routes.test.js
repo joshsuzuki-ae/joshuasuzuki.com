@@ -131,10 +131,10 @@ test("a square cut brakes in shortening steps, turns early and plants wide", () 
   const o = run(), plain = run({ on: false });
   assert.ok(o.steps.length >= 3, `${o.steps}`);
   assert.ok(o.steps[o.steps.length - 1] < o.steps[0] * 0.8, `${o.steps}`);
-  assert.ok(o.drop > 0.08 && o.drop < 0.25, `drop ${o.drop}`);
+  assert.ok(o.drop > 0.1 && o.drop < 0.3, `drop ${o.drop}`);
   assert.ok(o.lead > 0.12 && o.lead > plain.lead + 0.1, `lead ${o.lead}`);
   assert.ok(o.out > 0.3 && o.out < 0.7, `out ${o.out}`);
-  assert.ok(o.lat > 0.2 && o.lat < 0.55, `lat ${o.lat}`);
+  assert.ok(o.lat > 0.3 && o.lat < 0.68, `lat ${o.lat}`);
   assert.ok(o.pop * 91.44 < 20, `pop ${o.pop * 91.44} cm`);
   assert.ok(!o.K.live, "handed back");
   const soft = run({ style: "round" });
@@ -220,7 +220,7 @@ test("the routes layer drives a live snap without errors", async () => {
   const theme = themes.resolveTheme({ playbook: "reid", seedKey: "routes", kickoff: "day", weather: { kind: "clear" } });
   const c = core.createCore({ clips: cap.parseClips(bytes("js/gameday/assets/mocap.bin")), theme, builds, layers: ["loco", "routes", "catch"] });
   const P = plays.PLAYS.find((q) => q.id === "sack"), d = plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
-  while (d.state.phase === "presnap") d.tick();
+  for (let i = 0; i < 600 && d.state.phase === "presnap"; i++) d.tick();
   let held = 0;
   for (let i = 0; i < 120 && !d.over; i++) {
     d.tick(); d.tick();

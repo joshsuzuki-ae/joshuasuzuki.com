@@ -14,25 +14,24 @@ const createFoot = () => ({
   sx: 0, sy: 0, syaw: 0, spitch: 0, // where the swing began
   ex: 0, ey: 0, eh: 0, ep: 0, u0: 0, join: false, // what is left to take up of a swing joined midway
   bx: 0, bz: 0, bh: 0, scale: 1, ox: 0, oz: 0, free: 0, // offsets from the stride underneath
-  c0: 0, c1: 0, at: 0, stay: 0.6, lx: 0, ly: 0, lyaw: 0, lift: 0.2, kick: 0, land: 0.1, role: 0, aimed: false, age: 0, borrow: 0,
-  q: new Float64Array(4), kx: 0, ky: 0, kz: 0,
+  c0: 0, c1: 0, at: 0, stay: 0.6, lx: 0, ly: 0, lyaw: 0, lift: 0.2, kick: 0, reach: 0, land: 0.1, role: 0, aimed: false, age: 0, borrow: 0,
+  q: new Float64Array(4), kx: 0, ky: 0, kz: 0, kw: 0,
 });
 
 export function createBreak() {
   const B = {
     plan: createBreakPlan(), live: false, fresh: true, quit: false, done: false, replan: false,
     // Told by the layer.
-    tau: 0, share: 1, arms: 1, eyesFree: 1, hidden: false, gather: 1, face: 0, chestIn: 0, lookIn: 0, thrown: false, seed: 0, fake: 0, aim: 0, aimed: false,
+    tau: 0, share: 1, arms: 1, eyesFree: 1, hidden: false, gather: 1, face: 0, chestIn: 0, lookIn: 0, thrown: false, seed: 0, fake: 0, sold: 0, aim: 0, aimed: false,
     // Worked out here.
     kind: 0, round: 0, sign: 1, size: 0, deep: 0, hard: 1, span: 0.5, steps: 3, end: 1, arc: 0, bendT: 0.6, curved: false, w: 0, hw: 0, aw: 0, ew: 0, rt: 0, age: 0, lagging: false, carry: false,
     head: 0, headV: 0, steering: false, hips: 0, chest: 0, eyes: 0, total: 0, path: 0, v: 0, dir: 0, acc: 0,
-    drop: 0, lx: 0, ly: 0, leanW: 0, wide: 0, show: 0, low: 0, pump: 0, sit: 0, drive: 0, brakeK: 0, twist: 0, look: 0, shift: 0,
+    drop: 0, lx: 0, ly: 0, leanW: 0, wide: 0, show: 0, low: 0, pump: 0, sit: 0, drive: 0, brakeK: 0, twist: 0, look: 0, ox: 0, oy: 0, bank: 0, go: 0,
     // Footwork.
     hold: false, seen: false, feet: [createFoot(), createFoot()], c: 0, rate: 4, nat: 3.5, duty: 0.3, cPlant: 0, planted: false, stand: false,
     armOff: new Float64Array(12),
     slip: 0, fw: 0, letting: false, letT: 0, gone: 0, took: false, under: 0,
   };
-  B.dbg = () => (B.live ? `| ${"sqt"[B.kind]}${B.round ? "r" : ""} t${B.tau.toFixed(2)} w${B.w.toFixed(2)} c${B.c.toFixed(2)}/${B.cPlant} r${B.rate.toFixed(1)} ${B.hold ? (B.letting ? "let" : "hold") : "-"}${B.stand ? "S" : ""} ${B.feet.map((f) => (f.down ? "D" : "u") + f.role).join("")}${B.hidden ? " hid" : ""}${B.quit ? " quit" : ""}` : "");
   return B;
 }
 
@@ -50,8 +49,9 @@ export function beginBreak(B, fresh) {
   B.bendT = B.curved ? clamp(B.size / P.curve, 0.4, 1.8) : 0.5;
   B.steps = B.kind === STOP ? 4 : B.kind === SQUARE ? (B.round ? 2 : 3) : 1;
   // Seconds of visible preparation, from how long he slows.
-  if (B.kind === STOP) B.span = clamp(P.brake, 0.7, 1.05);
-  else if (B.kind === SQUARE) B.span = B.round ? clamp(P.brake * 0.6, 0.35, 0.55) : clamp(P.brake, 0.55, 0.85);
+  // The older legs brake late and hard, so he gathers for less time on them.
+  if (B.kind === STOP) B.span = P.soft ? clamp(P.brake, 0.7, 1.05) : clamp(P.brake + 0.15, 0.5, 0.8);
+  else if (B.kind === SQUARE) B.span = B.round ? clamp(P.brake * 0.6, 0.35, 0.55) : P.soft ? clamp(P.brake, 0.55, 0.85) : clamp(P.brake + 0.15, 0.45, 0.7);
   else B.span = 0.3;
   B.hard = 0.75 + 0.25 * smooth(3.5, 7, P.vIn);
   B.end = B.kind === STOP ? 1.6 : B.kind === SQUARE ? clamp(B.bendT - B.arc + 0.45, 1.0, 1.5) : clamp(B.bendT - B.arc + 0.3, 0.8, 1.4);
@@ -79,7 +79,7 @@ export function leaveStand(B, s) {
   for (let i = 0; i < 2; i++) {
     const F = B.feet[i];
     F.aimed = false; F.role = 3; F.stay = i === s ? 0.05 : 1.15; F.at = i === s ? n - 1 : n;
-    if (!F.down) { F.sx = F.x; F.sy = F.y; F.syaw = F.yaw; F.spitch = F.pitch; F.ex = F.ey = F.ep = 0; F.eh = F.h; F.u0 = 0; F.join = false; F.lift = 0.1; F.kick = 0; F.c0 = n; F.c1 = n + 0.7; F.at = n + 1; F.borrow = 0; }
+    if (!F.down) { F.sx = F.x; F.sy = F.y; F.syaw = F.yaw; F.spitch = F.pitch; F.ex = F.ey = F.ep = 0; F.eh = F.h; F.u0 = 0; F.join = false; F.lift = 0.1; F.kick = 0; F.reach = 0; F.c0 = n; F.c1 = n + 0.7; F.at = n + 1; F.borrow = 0; }
   }
 }
 
@@ -96,25 +96,25 @@ function turnAt(B, t, lead, stretch) {
   return smooth(t0, t0 + len * 1.25, t);
 }
 function chestAt(B, t) {
-  if (B.kind === STOP) return smooth(-0.68, 0.4, t);
+  if (B.kind === STOP) return smooth(-0.68, 0.28, t);
   if (B.curved) {
-    if (B.kind === SQUARE) return B.round ? turnAt(B, t, 0.3, 1.0) : turnAt(B, t, 0.4, 0.72);
+    if (B.kind === SQUARE) return B.round ? turnAt(B, t, 0.3, 1.0) : smooth(-0.52, 0.24, t);
     return B.round ? turnAt(B, t, 0.25, 1.0) : turnAt(B, t, 0.3, 0.8);
   }
-  if (B.kind === SQUARE) return B.round ? smooth(-0.65, 0.5, t) : smooth(-0.5, 0.3, t);
+  if (B.kind === SQUARE) return B.round ? smooth(-0.65, 0.5, t) : smooth(-0.5, 0.28, t);
   return B.round ? smooth(-0.55, 0.4, t) : smooth(-0.25, 0.3, t);
 }
 function hipsAt(B, t) {
-  if (B.kind === STOP) return smooth(-0.55, 0.48, t);
+  if (B.kind === STOP) return smooth(-0.5, 0.4, t);
   if (B.curved) {
-    if (B.kind === SQUARE) return B.round ? turnAt(B, t, 0.2, 1.05) : turnAt(B, t, 0.25, 0.82);
+    if (B.kind === SQUARE) return B.round ? turnAt(B, t, 0.2, 1.05) : smooth(-0.38, 0.38, t);
     return B.round ? turnAt(B, t, 0.18, 1.05) : turnAt(B, t, 0.22, 0.9);
   }
-  if (B.kind === SQUARE) return B.round ? smooth(-0.55, 0.58, t) : smooth(-0.38, 0.4, t);
+  if (B.kind === SQUARE) return B.round ? smooth(-0.55, 0.58, t) : smooth(-0.4, 0.38, t);
   return B.round ? smooth(-0.45, 0.5, t) : smooth(-0.18, 0.36, t);
 }
 function eyesAt(B, t) {
-  if (B.kind === STOP) return smooth(-0.62, 0.08, t);
+  if (B.kind === STOP) return smooth(-0.7, -0.02, t);
   return chestAt(B, t + (B.kind === SQUARE ? 0.14 : 0.1));
 }
 // Heading the hips will have `h` seconds on.
@@ -171,14 +171,14 @@ export function stepBreak(B, a, E, dt) {
     // Never far behind the path, and the hips never far ahead of it.
     const pp = clamp(B.path / size, 0, 1);
     ph = Math.max(ph, pp); pc = Math.max(pc, pp);
-    ph = Math.min(ph, pp + (B.kind === SPEED ? 0.35 : B.round ? 0.4 : 0.6) / size);
+    ph = Math.min(ph, pp + (B.kind === SPEED ? 0.4 : B.round ? 0.45 : 1.05) / size);
   }
   if (B.kind === STOP && !B.hidden) {
     // The hips open as he slows.
-    if (t < 0.1) ph = Math.min(ph, lerp(2.8, 0.7, smooth(1.5, 7, vw)) / size);
+    if (t < 0.1) ph = Math.min(ph, lerp(3, 0.8, smooth(2.2, 7, vw)) / size);
     if (t > 0.1 && vw > 2) ph = Math.max(ph, clamp(B.path / size, 0, 1) * smooth(2, 3.5, vw));
   }
-  pc = clamp(pc, ph - 0.3 / size, ph + (B.kind === STOP ? 0.9 : 0.45) / size);
+  pc = clamp(pc, ph - 0.3 / size, ph + (B.kind === STOP ? 1.1 : 0.6) / size);
   const k = first || B.carry ? 1 : damp(0.04, dt);
   B.carry = false;
   B.hips += (ph * B.total * open - B.hips) * k;
@@ -199,7 +199,7 @@ export function stepBreak(B, a, E, dt) {
     // Eyes find the passer once the head has come round.
     let to = wrap(B.aim - (a.heading + twist));
     if (to * B.sign < -2.2) to += B.sign * TAU;
-    const on = B.kind === STOP ? smooth(-0.35, 0.0, rt) : 0.6 * smooth(0, 0.4, rt);
+    const on = B.kind === STOP ? smooth(-0.45, -0.1, rt) : 0.6 * smooth(0, 0.4, rt);
     look = lerp(look, clamp(to, -1.1, 1.1), on * open);
   }
   B.twist = first ? twist : B.twist + (twist - B.twist) * damp(0.03, dt);
@@ -213,63 +213,81 @@ export function stepBreak(B, a, E, dt) {
   const sit = B.kind === STOP && t > 0.15 ? 1 - smooth(0.6, 2.2, vw) : 0;
   B.sit = first ? sit : B.sit + (sit - B.sit) * damp(0.12, dt);
 
-  let drop, along, side, fwd, wide, low = 0, show = 0, pump = 0, shift = 0;
-  const vary = 0.9 + 0.2 * B.seed;
+  let drop, along, side, fwd, wide, low = 0, show = 0, pump = 0, shift = 0, back = 0, bank = 0, go = 0, into = P.in;
+  const vary = 0.92 + 0.16 * B.seed;
   if (B.kind === STOP) {
-    const most = lerp(0.18, 0.24, B.deep) * vary * (B.round ? 0.7 : 1);
-    // Coming to rest he stays down in a ready base.
-    drop = lerp(most * smooth(-sp, -0.2, t) * (1 - 0.35 * smooth(0.35, 1.0, t)), 0.19, B.sit);
-    // The chest comes up as he brakes and goes on over his knees as he turns.
-    along = 12 * DEG * (1 - smooth(-0.75, -0.4, t));
-    side = 15 * DEG * smooth(-0.45, -0.12, t) * (1 - smooth(0.05, 0.35, t));
-    const push = Math.max(B.drive, (P.back > 1 ? 0.75 : 0.4) * smooth(0.6, 2.2, vw)) * (1 - B.sit);
-    fwd = (lerp(8, lerp(20, 32, push) + 10 * B.sit, smooth(-0.15, 0.25, t))) * DEG * smooth(-0.7, -0.4, t);
-    wide = smooth(-0.45, -0.1, t) * (1 - smooth(0.15, 0.5, t));
-    low = smooth(-0.7, -0.35, t) * (1 - smooth(0.25, 0.6, t));
-    show = smooth(0.15, 0.45, t) * (1 - 0.6 * B.drive * smooth(2, 3.5, vw));
-    pump = B.drive * smooth(0.2, 0.5, t);
+    const most = lerp(0.25, 0.29, B.deep) * vary * (B.round ? 0.8 : 1);
+    // He drives back out of a stop that has a way back, and sits in a ready
+    // base after one that has none.
+    const comes = P.edge ? 0.65 : smooth(0.4, 1.0, P.back) * lerp(0.6, 1, B.deep);
+    go = Math.max(comes * (1 - smooth(0.8, 1.2, t)), B.drive * smooth(1.2, 2.4, vw) * smooth(0.4, 0.7, t)) * smooth(P.edge ? 0.2 : 0.08, P.edge ? 0.42 : 0.3, t);
+    const rest = B.sit * (1 - go);
+    drop = lerp(most * (0.45 * smooth(-sp - 0.05, -0.45, t) + 0.55 * smooth(-0.45, 0.05, t)) * (1 - 0.3 * smooth(0.25, 0.8, t)), 0.22, rest);
+    // The hips sit back and the chest stays up while the feet reach out.
+    back = 0.15 * smooth(-sp, -0.35, t) * (1 - smooth(0.0, 0.3, t));
+    along = lerp(12, 9, smooth(-sp, -0.45, t)) * DEG * (1 - smooth(-0.5, -0.15, t));
+    side = 10 * DEG * smooth(-0.4, -0.1, t) * (1 - smooth(0.05, 0.3, t));
+    fwd = lerp(lerp(6, 28, smooth(-0.4, 0.05, t)) + 3 * rest, 36, go) * DEG * smooth(-0.75, -0.45, t);
+    wide = smooth(-0.3, -0.02, t) * (1 - smooth(0.25, 0.42, t));
+    low = smooth(-0.75, -0.4, t) * (1 - smooth(0.3, 0.6, t));
+    show = smooth(0.3, 0.6, t) * (1 - go);
+    pump = go;
+    shift = -0.16 * go * smooth(0.15, 0.7, t);
+    bank = 0.6 * go;
   } else if (B.kind === SQUARE) {
-    const r = B.round ? 0.5 : 1, out = B.curved ? clamp(B.bendT - B.arc, 0.4, 1) : 0.45;
-    drop = 0.15 * r * vary * B.hard * smooth(-sp, -0.05, t) * (1 - smooth(0.25, out + 0.35, t));
-    along = 14 * DEG * (1 - smooth(-0.35, 0.05, t));
-    side = (B.round ? 13 : 19) * DEG * smooth(-0.35, 0.0, t) * (1 - smooth(0.25, out + 0.1, t));
-    fwd = (B.round ? 18 : 27) * DEG * lerp(0.5 * smooth(-0.35, 0.05, t), 1, smooth(0.1, 0.4, t)) * (1 - 0.45 * smooth(0.6, B.end, t));
-    wide = (B.round ? 0.35 : 1) * smooth(-0.3, 0.05, t) * (1 - smooth(0.3, 0.7, t));
-    low = (B.round ? 0.2 : 0.6) * smooth(-sp, -0.2, t) * (1 - smooth(0.25, 0.6, t));
-    pump = smooth(0.3, 0.6, t);
-    shift = (B.round ? 0.03 : 0.08) * smooth(-0.2, 0.08, t) * (1 - smooth(0.3, 0.7, t));
+    const r = B.round ? 0.55 : 1, out = B.curved ? clamp(B.bendT - B.arc, 0.5, 0.8) : 0.5;
+    drop = 0.18 * r * vary * B.hard * smooth(-sp - 0.15, -0.3, t) * (1 - smooth(0.35, out + 0.4, t));
+    back = 0.05 * r * smooth(-sp, -0.25, t) * (1 - smooth(-0.15, 0.1, t));
+    along = 17 * DEG * (1 - smooth(-0.3, 0.0, t));
+    // The whole body banks from the outside foot to the helmet.
+    const lean = smooth(-0.3, 0.06, t) * (1 - smooth(0.45, out + 0.45, t));
+    side = (B.round ? 17 : 29) * DEG * lean;
+    fwd = (B.round ? 20 : 33) * DEG * lerp(0.3 * smooth(-0.3, 0.05, t), 1, smooth(0.2, 0.6, t)) * (1 - 0.4 * smooth(0.75, B.end, t));
+    wide = (B.round ? 0.45 : 1) * smooth(-0.22, 0.04, t) * (1 - smooth(0.45, 0.8, t));
+    low = (B.round ? 0.3 : 1) * smooth(-sp - 0.05, -0.3, t) * (1 - smooth(0.3, 0.6, t));
+    pump = smooth(0.5, 0.85, t);
+    shift = (B.round ? 0.07 : 0.13) * lean * (1 - 0.6 * smooth(0.1, 0.5, t));
+    bank = lean * r;
+    // Into the turn, between the inside of the corner and the new line.
+    into = P.in + B.sign * (B.round && B.curved ? clamp(B.path, 0, B.size) * 0.6 : Math.min(0.2, B.size * 0.15));
   } else {
     const sharp = B.round ? 0 : 1, out = B.curved ? clamp(B.bendT - B.arc, 0.4, 1) : 0.5;
-    drop = (sharp ? 0.04 : 0.015) * smooth(-0.25, 0, t) * (1 - smooth(0.1, 0.5, t));
-    along = 13 * DEG * (1 - smooth(-0.15, 0.3, t));
-    side = (sharp ? 17 : 12) * DEG * smooth(-0.25, 0.1, t) * (1 - smooth(0.3, out + 0.2, t));
-    fwd = (sharp ? 22 : 14) * DEG * smooth(0.0, 0.4, t);
-    wide = sharp * 0.8 * smooth(-0.1, 0.12, t) * (1 - smooth(0.3, 0.6, t));
-    pump = 0.5 * sharp * smooth(0.2, 0.5, t);
+    drop = (sharp ? 0.07 : 0.02) * smooth(-0.25, 0, t) * (1 - smooth(0.2, 0.6, t));
+    along = 15 * DEG * (1 - smooth(-0.15, 0.3, t));
+    side = (sharp ? 26 : 15) * DEG * smooth(-0.2, 0.12, t) * (1 - smooth(0.35, out + 0.3, t));
+    fwd = (sharp ? 24 : 15) * DEG * smooth(0.0, 0.4, t);
+    // A slant throws the outside arm out; a post keeps both arms pumping.
+    wide = sharp * (1 - smooth(6, 10, P.stem)) * smooth(-0.05, 0.15, t) * (1 - smooth(0.3, 0.55, t));
+    pump = 0.5 * sharp * smooth(0.3, 0.6, t);
+    bank = sharp * smooth(-0.2, 0.12, t) * (1 - smooth(0.35, out + 0.3, t));
+    if (B.curved) into = P.in + B.sign * clamp(B.path, 0, B.size) * 0.6;
   }
-  side *= open; wide *= open; show *= open; shift *= open;
-  if (B.hidden) { fwd = 0; along = Math.max(along, 8 * DEG); }
+  side *= open; wide *= open; show *= open; shift *= open; bank *= open; go *= open;
+  if (B.hidden) { fwd = 0; along = Math.max(along, 8 * DEG); pump = 0; }
   const ke = first ? 1 : damp(0.05, dt);
   B.drop += (drop - B.drop) * ke; B.wide += (wide - B.wide) * ke; B.low += (low - B.low) * ke;
-  B.show += (show - B.show) * ke; B.pump += (pump - B.pump) * ke; B.shift += (shift - B.shift) * ke;
+  B.show += (show - B.show) * ke; B.pump += (pump - B.pump) * ke; B.bank += (bank - B.bank) * ke; B.go += (go - B.go) * ke;
 
-  // Lean as a vector over the ground. Round a curve the inside of the turn
-  // goes round with the path.
-  const into = B.curved ? P.in + B.sign * clamp(B.path, 0, B.size) * 0.6 : P.in;
-  const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist;
-  let lx = ci * along - si * B.sign * side + Math.cos(ch) * fwd, ly = si * along + ci * B.sign * side + Math.sin(ch) * fwd;
-  const cap = (B.kind === SQUARE ? lerp(25, 31, smooth(0.15, 0.45, t)) : 32) * DEG, m = Math.hypot(lx, ly);
+  // Lean and the hips' offset as vectors over the ground.
+  const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist, cc = Math.cos(ch), cs = Math.sin(ch);
+  const pi = Math.cos(P.in), pj = Math.sin(P.in);
+  let lx = pi * along - si * B.sign * side + cc * fwd, ly = pj * along + ci * B.sign * side + cs * fwd;
+  const cap = (B.kind === SQUARE ? (B.round ? 27 : 35) : B.kind === STOP ? 38 : 32) * DEG, m = Math.hypot(lx, ly);
   if (m > cap) { lx *= cap / m; ly *= cap / m; }
   B.lx += (lx - B.lx) * ke; B.ly += (ly - B.ly) * ke;
+  let ox = -pi * back, oy = -pj * back;
+  if (B.kind === STOP) { ox -= cc * shift; oy -= cs * shift; } else { ox -= si * B.sign * shift; oy += ci * B.sign * shift; }
+  ox *= w; oy *= w;
+  B.ox += (ox - B.ox) * ke; B.oy += (oy - B.oy) * ke;
   // A slant taken while still driving off the line keeps some of that drive.
-  B.leanW = B.kind === SPEED ? (B.round ? 0.6 : 0.6) : 1;
+  B.leanW = B.kind === SPEED ? (B.round ? 0.6 : 0.85) : 1;
   const aw = w * B.arms;
   B.aw = snap ? aw : toward(B.aw, aw, dt / 0.2, dt / 0.15);
   const ew = w * B.eyesFree * open;
   B.ew = snap ? ew : toward(B.ew, ew, dt / 0.2, dt / 0.15);
 
   // ---- Footwork.
-  if (!B.hold && !B.took && B.kind > SPEED && !B.quit && w > 0.05 && B.gather > 0.5 && t > -sp - 0.4 && t < (B.kind === STOP ? 0.9 : 0.1)) {
+  if (!B.hold && !B.took && B.kind > SPEED && !B.quit && w > 0.05 && B.gather > 0.5 && t > -sp - (P.soft ? 0.4 : 0.25) && t < (B.kind === STOP ? 0.9 : 0.1)) {
     const mode = st.mode;
     if (snap || mode === "loco" || mode === "cut" || mode === "stop" || (mode === "start" && (st.age > 0.35 || t > -0.45))) takeFeet(B, a, snap);
   }
@@ -282,14 +300,15 @@ export function stepBreak(B, a, E, dt) {
     E.sink *= soft; E.splay *= r; E.tx *= soft; E.tz *= soft; E.pitch *= soft; E.roll *= r; E.yaw *= r; E.head *= r;
     E.wideL *= r; E.wideR *= r; E.turn *= 1 - 0.6 * w; E.rock *= r;
     // The arms keep their swing, looser and wider while he gathers.
-    const u = B.aw * E.armL, out = 0.2 * B.low * u, fling = 0.15 * B.wide * u;
+    const u = B.aw * E.armL, out = 0.12 * B.low * u, fling = 0.1 * B.wide * u;
     E.pump = E.pump * r + (0.2 * B.pump - 0.3 * B.low) * u;
     E.wideL += out + (B.sign < 0 ? fling : 0); E.wideR += out + (B.sign > 0 ? fling : 0);
     E.elbow = E.elbow * r - 0.3 * B.low * u;
     E.drive *= B.kind === SPEED ? 1 - 0.4 * w : r;
     E.cadence = 1 + (E.cadence - 1) * r;
     if (B.kind > SPEED) E.held *= r;
-    if (B.fake) { E.yaw += 0.28 * B.fake * E.armL * B.share; E.head += 0.5 * B.fake * E.armL * B.share; E.roll += 0.05 * B.fake; E.tx += 0.06 * B.fake; }
+    B.sold = snap ? B.fake : first ? 0 : B.sold + ((B.quit ? 0 : B.fake) - B.sold) * damp(0.04, dt);
+    if (Math.abs(B.sold) > 1e-3) { const f = B.sold * E.armL; E.yaw += 0.28 * f; E.head += 0.5 * f; E.roll += 0.05 * f; E.tx += 0.06 * f; }
     if (B.kind === SPEED && t < -0.05 && !B.hidden && st.mode === "loco" && st.freq > 0) {
       // Land the outside foot near the plant, within what a stride allows.
       const land = B.sign > 0 ? 0.5 : 0;
@@ -340,8 +359,9 @@ export const sideOf = (n) => ((n % 2) + 2) % 2;
 // step is shorter than the one before.
 function brakeRate(B, left) {
   const near = 1 - clamp(left / Math.max(1, B.steps), 0, 1);
-  const top = B.kind === STOP ? 4.4 : B.round ? 3.8 : 4.4;
-  return lerp(clamp(B.nat, 3.3, 4.2), Math.max(top, B.nat * 1.1), near);
+  const top = B.kind === STOP ? 4.4 : B.round ? 3.9 : 4.8;
+  const firm = B.kind === SQUARE && !B.round;
+  return lerp(clamp(B.nat, firm ? 3.9 : 3.3, B.plan.soft ? 4.2 : 4.6), Math.max(top, B.nat * 1.1), firm ? smooth(0, 0.6, near) : near);
 }
 // Seconds that `n` steps before the plant take.
 function timeFor(B, n) {
@@ -380,7 +400,7 @@ function choosePlant(B, snap) {
     const q = timeFor(B, n - B.c) / until;
     let e = Math.abs(Math.log(q)) * (q < 1 ? 6 : 5);
     if (q > 1.3 || q < 0.8) e += 3;
-    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 1.6 : 1.2;
+    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 2.2 : 1.8;
     if (e < cost) { cost = e; best = n; }
   }
   B.cPlant = best;
@@ -398,12 +418,12 @@ function clockFeet(B, a, dt) {
     if (until <= 0 && left > 0.8) { B.cPlant = Math.ceil(B.c); left = B.cPlant - B.c; }
     else if (left < 0.15 && until > 0.22) { B.cPlant += 1; left += 1; }
     const base = brakeRate(B, left);
-    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), 0.85, 1.25), 3, 5);
+    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), 0.85, 1.25), 3, B.plan.soft ? 5.2 : 5.4);
     if (until < 0.08) rate = clamp(left / Math.max(0.03, until), 3.2, 5.2);
   } else {
     const v = B.v, after = B.c - B.cPlant, nat = clamp((st.freq || 1.8) * 2, 2.8, 4.8);
-    if (B.kind === STOP) rate = after < 1 ? 4.6 : lerp(3.2, 4.0, smooth(1, 4, v));
-    else rate = after < 1 ? (B.round ? 3.7 : 3.6) : lerp(3.8, nat, smooth(1, 2.5, after));
+    if (B.kind === STOP) rate = after < 1 ? 7 : lerp(lerp(3.2, 4.0, smooth(1, 4, v)), 4.3, B.go);
+    else rate = after < 1 ? (B.round ? 3.7 : 4.2) : lerp(4.2, nat, smooth(1.5, 3, after));
     if (B.letting) rate = nat;
   }
   if (dt > 0) B.rate += (rate - B.rate) * damp(0.05, dt);
@@ -412,7 +432,7 @@ function clockFeet(B, a, dt) {
   // Hand the feet back.
   const t = B.tau;
   const over = B.quit || (t > 0 && B.w < 0.45) || (B.gather < 0.2 && t < 0) || B.share < 0.3
-    || (B.kind === SQUARE ? B.planted && B.c - B.cPlant > (B.round ? 2.1 : 3.1) : t > B.end - 0.4 || (t > 0.7 && B.v > 5) || (t > 0.7 && B.v > 1 && a.lvz < -0.6 * B.v));
+    || (B.kind === SQUARE ? B.planted && B.c - B.cPlant > (B.round || !B.plan.soft ? 2.1 : 3.1) : t > B.end - 0.4 || (t > 0.7 && B.v > 5) || (t > 0.7 && B.v > 1 && a.lvz < -0.6 * B.v));
   if (over && !B.letting && B.seen) { B.letting = true; B.letT = 0; }
   if (B.letting) B.letT += dt;
 }
