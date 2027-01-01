@@ -15,6 +15,19 @@ const TIED = new Set(["block", "set", "help", "chip"]); // contact kinds of a ma
 const sp = () => ({ x: 0, v: 0 });
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
 const ramp = (v, g, up, down, dt) => clamp(g, v - dt / down, v + dt / up);
+// Like ramp, gathering and shedding pace so a change of mind is no jolt.
+function glide(R, g, up, down, dt) {
+  if (!(dt > 0)) return;
+  const n = Math.max(1, Math.ceil(dt * 120 - 1e-6)), h = dt / n, acc = 60;
+  for (let i = 0; i < n; i++) {
+    const d = g - R.cover, most = Math.min(Math.sqrt(2 * acc * Math.abs(d)), Math.abs(d) / h);
+    R.pace += clamp(clamp(Math.sign(d) * most, -1 / down, 1 / up) - R.pace, -acc * h, acc * h);
+    const x = R.cover + R.pace * h;
+    if (x <= 0 || x >= 1) { R.cover = clamp(x, 0, 1); R.pace = 0; }
+    else if (Math.abs(g - x) < 1e-3 && Math.abs(R.pace) < 1) { R.cover = g; R.pace = 0; }
+    else R.cover = x;
+  }
+}
 
 export const createRunner = () => ({
   w: 0, body: 0, on: false, move: "", foe: null, shoved: null, held: 0, rest: 0, broken: false,
@@ -22,11 +35,11 @@ export const createRunner = () => ({
   bend: { b: [null, null], dt: 0 }, into: null, dt: 0, size: 0, share: 1,
   // `act` names the cut, jump cut, juke or spin under way; `run` holds his
   // running body.
-  act: "", run: createRun(), stamp: false, byHead: false, brace: 1, braced: false, told: false, bal: { b: [null, null], dt: 0 },
+  act: "", run: createRun(), stamp: false, byHead: false, brace: 1, braced: false, told: false, pace: 0, bal: { b: [null, null], dt: 0 },
 });
 function reset(R) {
   R.w = R.body = 0; R.on = false; R.move = ""; R.foe = R.shoved = null; R.held = R.rest = 0; R.ride = 0;
-  R.stiff = R.cover = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
+  R.stiff = R.cover = R.pace = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
   R.bend.b[0] = R.bend.b[1] = null; R.bal.b[0] = null; R.told = false; R.braced = false;
 }
 
@@ -79,7 +92,7 @@ function heed(it, held, way, k, reach, calm) {
   let soon = 0;
   if (close > 0.5) {
     const v2 = vx * vx + vy * vy, tc = (vx * dx + vy * dy) / v2, miss = Math.hypot(dx - vx * tc, dy - vy * tc) / k;
-    const lead = lerp(0.55, 0.4, calm);
+    const lead = lerp(0.6, 0.45, calm);
     soon = smooth(lead, lead - 0.22, Math.max(0, gap - reach) / close) * smooth(lerp(2.1, 1.5, calm), lerp(1.2, 0.8, calm), miss) * smooth(0.6, 1.8, close);
   }
   const near = smooth(reach + lerp(0.6, 0.3, calm), reach + lerp(0.2, -0.1, calm), gap) * smooth(-2.5, 0, close);
@@ -106,7 +119,7 @@ export function read(R, m, F, dt, cut) {
   const calm = G && G.seen && isRun(F.play, m) ? 1 - smooth(-1, -3, G.kin.accel) * (1 - G.press) : 0;
   for (const it of F.items) {
     const p = it.p;
-    if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down")) continue;
+    if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down") || (G && p.id === G.beat)) continue;
     let v = G ? heed(it, false, face, k, reach, calm) : pressing(me, it, k);
     const held = v > 0 && tied(it, m, F);
     if (held) v = G ? heed(it, true, face, k, reach, calm) : v * 0.5;
@@ -143,8 +156,10 @@ export function read(R, m, F, dt, cut) {
   }
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
   const gs = R.move === "stiff" ? (kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
-  R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
-  R.cover = cut ? gc : ramp(R.cover, gc, G ? 0.2 : 0.28, G && G.free > 0.3 ? 0.2 : 0.4, dt);
+  R.stiff = cut ? gs : ramp(R.stiff, gs, G && R.cover > 0.1 ? 0.28 : 0.22, 0.4, dt);
+  if (cut) { R.cover = gc; R.pace = 0; }
+  else if (G) glide(R, gc, 0.26, G.free > 0.3 ? 0.24 : 0.4, dt);
+  else R.cover = ramp(R.cover, gc, 0.28, 0.4, dt);
   if (R.move === "stiff") {
     spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt);
     spring(R.far, farOf(mine), 0.08, dt);
@@ -169,10 +184,11 @@ function told(R, m, F, G, dt, cut, offOf, farOf) {
     else if (d < ob) { ob = d; other = o; }
   }
   // The man who missed is the one he answers.
-  const by = G.stiffAt != null ? F.items.find((o) => o.p.id === G.stiffAt) : null;
+  let by = null;
+  if (G.stiffAt != null && !R.told) for (const o of F.items) if (o.p.id === G.stiffAt) { by = o; break; }
   let shield = !it && r.side < 0 && !!other;
   if (shield) it = other;
-  if (by && !R.told) { const a = offOf(by); shield = a < -0.3 || a > 2.6; it = by; }
+  if (by && !R.told) { const a = offOf(by); shield = a < -0.5 || a > 2.6; it = by; }
   const move = R.told ? R.move : shield ? "cover" : "stiff";
   const off = it ? offOf(it) : 1.1, far = it ? farOf(it) : 1.5;
   if (!R.told) {
@@ -182,8 +198,8 @@ function told(R, m, F, G, dt, cut, offOf, farOf) {
   }
   R.held += dt;
   const gs = move === "stiff" ? 1 : 0, gc = 1 - gs;
-  R.stiff = cut ? gs : ramp(R.stiff, gs, 0.15, 0.3, dt);
-  R.cover = cut ? gc : ramp(R.cover, gc, 0.2, 0.25, dt);
+  R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.26 : 0.18, 0.3, dt);
+  if (cut) { R.cover = gc; R.pace = 0; } else glide(R, gc, 0.24, 0.3, dt);
   if (gs) { spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt); spring(R.far, far, 0.08, dt); }
   else spring(R.side, sideOf(off), 0.12, dt);
   return true;

@@ -14,8 +14,9 @@ export const createShape = () => ({ seen: false, lx: 0, ly: 0, hip: 0.9, yaw: 0,
 //   hip     pelvis height over standing; hipW how firmly
 //   dx, dy  world shift of the pelvis (world yd)
 //   yaw     world heading for the hips, yawW its weight; spin added on top
+//   chest2  a move's heading for the chest, mix2 of the way over `chest`
 //   twist   chest turned left of the hips
-export const createAsk = () => ({ w: 0, lx: 0, ly: 0, hold: 0.6, hip: 0.9, hipW: 0, lift: 0, dx: 0, dy: 0, yaw: 0, yawW: 0, chest: 0, chestW: 0, twist: 0, spin: 0, look: 0, steady: 0 });
+export const createAsk = () => ({ w: 0, lx: 0, ly: 0, hold: 0.6, hip: 0.9, hipW: 0, lift: 0, dx: 0, dy: 0, yaw: 0, yawW: 0, chest: 0, chestW: 0, chest2: 0, chest2W: 0, mix2: 0, twist: 0, spin: 0, look: 0, steady: 0 });
 
 const yawOf = (g, a, b) => -Math.atan2(g[a * 3 + 2] - g[b * 3 + 2], g[a * 3] - g[b * 3]);
 
@@ -111,7 +112,9 @@ export function shapeBody(M, A, m, S, dt, snap) {
 
   // Chest.
   const wantC = A.chest + spin, hadC = M.chest + whole;
-  let tw = clamp(wrap(wantC - hadC), -0.9, 0.9) * A.chestW * w + A.twist * w;
+  let tw = clamp(wrap(wantC - hadC), -0.9, 0.9) * A.chestW * w;
+  if (A.mix2 > 0) tw = lerp(tw, clamp(wrap(A.chest2 + spin - hadC), -0.9, 0.9) * A.chest2W * w, A.mix2);
+  tw += A.twist * w;
   // The swing of the shoulders is calmed.
   tw -= clamp(wrap(wch - M.chest), -0.4, 0.4) * A.steady * w;
   tw = clamp(tw, -1, 1);
