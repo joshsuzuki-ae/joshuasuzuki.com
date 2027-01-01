@@ -5,7 +5,7 @@
 import { FIELD_WIDTH } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot, exp } from "../../../qb/js/sim/math.js";
-import { steer, brake } from "../../../qb/js/sim/players.js";
+import { steer, brake } from "./classic-players.js";
 import { pursue } from "./ball-carrier.js";
 
 const ENGAGE = 1.1; // yards apart when a block locks up

@@ -4,7 +4,7 @@
 import { FIELD_WIDTH } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot } from "../../../qb/js/sim/math.js";
-import { steer, brake } from "../../../qb/js/sim/players.js";
+import { steer, brake } from "./classic-players.js";
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
 import { findRead } from "./ball-steps.js";
 import { stepPassDefender } from "./pass-play.js";

@@ -3,7 +3,7 @@
 import { FIELD_WIDTH, GOAL_OPP } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot } from "../../../qb/js/sim/math.js";
-import { steer, brake, integrate, speedOf } from "../../../qb/js/sim/players.js";
+import { steer, brake, integrate, speedOf } from "./classic-players.js";
 import { isHeld } from "./ball-carrier.js";
 import { release } from "./run-blocking.js";
 

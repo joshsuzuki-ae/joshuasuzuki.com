@@ -5,7 +5,7 @@
 import { FIELD_WIDTH, END_LINE_OPP } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot } from "../../../qb/js/sim/math.js";
-import { steer, brake } from "../../../qb/js/sim/players.js";
+import { steer, brake } from "./classic-players.js";
 
 // Quick-stamp route templates relative to player alignment (dx, dy in yards;
 // `side` is +1 if aligned right of ball, -1 if left of ball).
