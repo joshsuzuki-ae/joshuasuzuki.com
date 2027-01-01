@@ -142,7 +142,7 @@ export default function create() {
       o.mode = NONE; o.was = null;
       // However early the handoff comes, a play that only now turns into
       // a run finds him under way.
-      const mid = t > 0.3 || (W.runs && W.given && !W.called);
+      const mid = t > 0.3 || (W.runs && W.given && (!W.called || W.late > 0));
       o.late = mid && m.legs < 0.5;
       o.holds = o.late ? 1 : 0;
       // Taken over in mid-stride, he eases across and keeps his way of running.
@@ -374,7 +374,7 @@ export default function create() {
         // On zone both keep their shoulders down the track.
         return call.scheme === "wide" || call.scheme === "inside" ? mixA(face, off(call.side, call.scheme === "wide" ? 0.8 : 0.45), 0.6) : face;
       case STALK: {
-        let rest = has ? to : W.given && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
+        let rest = has ? to : (W.given || W.keeps) && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
         // He keeps the play in front of him unless his man is close.
         const lim = lerp(1.5, 2.6, near);
         rest = UP + clamp(wrap(rest - UP), -lim, lim);
@@ -735,7 +735,7 @@ export default function create() {
     if (t > 1.8 && !o.open.x) return;
     let want = 0;
     const side = o.mode === ZONE ? -W.call.side : o.mode === PULL ? -o.R.way : o.mode === DOWN ? W.call.side : 0;
-    if (side && o.on && live && !o.late && o.w > 0 && t < 1.6 && m.anim && m.anim.started && m.legs > 0) {
+    if (side && o.on && live && !o.late && o.w > 0 && t < 1.6 && !(W.late && !W.called) && m.anim && m.anim.started && m.legs > 0) {
       const aim = wrap(m.frame.face + chestYaw(m.runFk) - UP) * side, has = wrap(m.frame.face + chestYaw(m.fk) - UP) * side;
       const most = o.mode === PULL ? 1.1 : o.mode === DOWN ? 0.4 : 0.8;
       // Only while both face much the same way.

@@ -27,6 +27,18 @@ export function calledRun(s) {
   const M = meshOf(s);
   return !!M && (M.kind === "handoff" || M.kind === "option");
 }
+// The run inside an RPO, zone read or shovel whose blocking is recorded
+// from contact: { fam: "rpo" | "option" | "shovel", side, runType, rb,
+// decided }. Else null.
+export function optionOf(s) {
+  const O = s && s.rpoRun;
+  return O && typeof O === "object" && s.phase !== "presnap" ? O : null;
+}
+// Whether the quarterback has kept the ball on a zone read by `t`.
+export function keepsIt(s, t = s.t || 0) {
+  const O = optionOf(s);
+  return !!O && O.fam === "option" && Number.isFinite(O.decided) && t >= O.decided && !(s.mesh && s.mesh.given === true) && !s.run;
+}
 // Whether the ball has been handed off by now.
 export const handedOff = (s) => !!s && !!s.run && s.phase === "yac" && !s.throwInfo;
 // The moment at the exchange when the simulation has stopped and the run
@@ -38,7 +50,7 @@ export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : ha
 // The run being blocked: { type, scheme, side }. `side` is +1 toward +x.
 // The call comes first, since a tape holds `s.run` before the handoff.
 export function callOf(s, o = { type: "", scheme: "inside", side: 1 }) {
-  const r = s.run, set = s.setup, F = fitOf(s), M = meshOf(s), P = F || (M && M.kind === "handoff" ? M : null);
+  const r = s.run, set = s.setup, F = fitOf(s), M = meshOf(s), P = F || (M && M.kind === "handoff" ? M : optionOf(s) || (M && (M.kind === "option" || M.kind === "rpo") ? M : null));
   let type = (P && SCHEMES[P.runType] && P.runType) || (set && set.runType) || (s.book && s.book.runType) || GIVES[s.concept] || (r && r.runType) || "insideZone";
   if (!SCHEMES[type]) type = "insideZone";
   o.type = type; o.scheme = SCHEMES[type];
@@ -103,6 +115,24 @@ export function fitOf(s, t = s ? s.t || 0 : 0) {
   if (!F || typeof F !== "object" || !Array.isArray(F.jobs) || s.phase === "presnap") return null;
   return Number.isFinite(F.t0) && F.t0 > 0 && (t < F.t0 || s.phase === "live") ? null : F;
 }
+// When a plan made at the handoff began, or 0.
+export const lateOf = (F) => (F && Number.isFinite(F.t0) && F.t0 > 0 ? F.t0 : 0);
+// The defender an option leaves unblocked, or null.
+export function readMan(s) {
+  const O = optionOf(s);
+  return O && O.fam !== "rpo" && s.conflictId != null ? s.conflictId : null;
+}
+// The block `by` had on `on` up to a plan made at `t0`, for the instant
+// before that plan's own records begin.
+export function carried(s, by, on, t0, t) {
+  if (!t0 || t - t0 > 0.04) return null;
+  const L = blocksOf(s);
+  for (let i = L.length - 1; i >= 0; i--) {
+    const q = L[i];
+    if (q && q.by === by && q.on === on && q.t1 != null && q.t0 < t0 && Math.abs(q.t1 - t0) < 0.01) return q;
+  }
+  return null;
+}
 // The job blocker `id` was given.
 export function jobOf(F, id) {
   const J = F ? F.jobs : NONE;
@@ -117,19 +147,22 @@ export function mateOf(F, j) {
 }
 // Whether the records on this snap are the whole truth about who blocks
 // whom: each begins at contact and ends when the block does. Known from
-// the plan, or from any finer kind of block recorded on a run.
+// the plan, from a zone read or shovel that records them, or from any
+// finer kind of block recorded on a run.
 export function tracked(s) {
   if (fitOf(s)) return true;
+  if (optionOf(s) && s.phase === "live" && calledRun(s)) return true;
   return (calledRun(s) || (!!s.run && s.phase !== "live")) && detailed(s);
 }
 // Whether `p` lined up behind the line, as a lead blocker does.
 export const fromBack = (s, p) => !!p.home && Number.isFinite(p.home.y) && p.home.y < (s.los || 0) - 2.6;
-// The latest run block of `by` that has ended by `t`.
-export function lastOf(s, by, t = s.t) {
+// The latest run block of `by` that has ended by `t`, of those begun at
+// `from` or later.
+export function lastOf(s, by, t = s.t, from = -Infinity) {
   const L = blocksOf(s);
   for (let i = L.length - 1; i >= 0; i--) {
     const r = L[i];
-    if (r && r.by === by && r.t1 != null && r.t1 <= t && runRecord(s, r)) return r;
+    if (r && r.by === by && r.t0 >= from && r.t1 != null && r.t1 <= t && runRecord(s, r)) return r;
   }
   return null;
 }
@@ -225,6 +258,7 @@ export function carrierOf(s) {
   if (s.carrier && s.byId[s.carrier]) return s.byId[s.carrier];
   const M = meshOf(s), S = screenOf(s);
   if (S && s.byId[S.targetId]) return s.byId[S.targetId];
+  if (s.qb && keepsIt(s)) return s.qb;
   return (M && s.byId[M.rb]) || (s.byRole && s.byRole.rb) || null;
 }
 
