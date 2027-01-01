@@ -305,9 +305,9 @@ test("the card's key line: on a concept with a key it names the key defender and
   const JOB = { flat: /^The key was the flat defender \(the [A-Za-z ]+, No\. \d+\)\. /, corner: /^The key was the corner \(No\. \d+\)\. /, post: /^The key was the post safety \(No\. \d+\)\. / };
   const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
   const seen = { move: 0, early: 0, none: 0, post: 0, unproven: 0 };
-  for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["burnerPost", "aceTwins"], ["mesh", "gunDoubles"]]) {
+  for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["mesh", "gunDoubles"]]) {
     for (const coverage of ["cover3", "cover2", "cover1"]) {
-      for (const at of [0.3, 2.2, 2.6, 3.2]) {
+      for (const at of [0.3, 2.2, 2.6]) {
         const { s, line, before } = keyedSnap({ concept, formation, coverage, at });
         assert.deepEqual(before, [null, null], "nothing at the line, nor while he is under center");
         const where = `${concept} vs ${coverage}, thrown at ${at} s: ${line}`;

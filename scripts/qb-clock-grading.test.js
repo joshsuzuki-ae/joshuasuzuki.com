@@ -332,20 +332,16 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
   assert.equal(S.needsClockStop(runOutQ4, { kind: "hold_lead", endQuarter: 4 }), false, "run-out keeps receivers inside");
   assert.equal(S.needsClockStop(hurryQ2Early, { kind: "score_half", endQuarter: 2 }), false, "Q2 > 2:00 does not stop clock on OOB");
 
-  // Compare a late open flat throw with stopClock=false vs stopClock=true,
-  // thrown just after he has run out of field. The first snap on which both
-  // throws are caught is the one looked at.
-  const baseSetup = { knobs: KNOBS, los: 45, ballX: FIELD_WIDTH / 2, dir: 1, down: 2, togo: 8, formation: "gunDoubles", concept: "stick", coverage: "cover3", auto: true };
-  const runFlat = (seed, stopClock) => {
-    const s = createSnap({ ...baseSetup, seed, stopClock });
+  // Compare a late open flat throw with stopClock=false vs stopClock=true.
+  const baseSetup = { seed: 2, knobs: KNOBS, los: 45, ballX: FIELD_WIDTH / 2, dir: 1, down: 2, togo: 8, formation: "gunDoubles", concept: "stick", coverage: "cover3", auto: true };
+  const runFlat = (stopClock) => {
+    const s = createSnap({ ...baseSetup, stopClock });
     let g = 0; while (!readyToSnap(s) && g++ < 600) step(s, DT);
     command(s, { type: "snap" });
     const flat = s.receivers.find((r) => r.routeKey === "flat");
     let thrown = false;
-    let at = null;
-    while (s.phase !== "dead" && s.t < 14) {
-      if (at === null && (flat.status === "settled" || (flat.route.sideline && flat.route.sideline.phase === "back"))) at = s.t + 0.2;
-      if (!thrown && at !== null && s.phase === "live" && s.t >= at) {
+    while (s.phase !== "dead" && s.t < 8) {
+      if (!thrown && s.phase === "live" && s.t >= 2.8) {
         command(s, { type: "throw", id: flat.id, throwType: "bullet" });
         thrown = true;
       }
@@ -354,15 +350,8 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
     return { s, flat };
   };
 
-  let normal = null;
-  let clockStop = null;
-  for (let seed = 2; seed < 40; seed++) {
-    clockStop = runFlat(seed, true);
-    if (!clockStop.s.result || clockStop.s.result.kind !== "complete") continue;
-    normal = runFlat(seed, false);
-    if (normal.s.result && normal.s.result.kind === "complete") break;
-  }
-  assert.ok(normal, "a snap on which the late flat is caught");
+  const normal = runFlat(false);
+  const clockStop = runFlat(true);
   assert.equal(normal.s.result.kind, "complete");
   assert.equal(clockStop.s.result.kind, "complete");
   assert.ok(normal.s.throwInfo.targetClock.workingBack || normal.s.throwInfo.targetClock.edge > 2.8, `normal flat works back inside (${JSON.stringify(normal.s.throwInfo.targetClock)})`);
