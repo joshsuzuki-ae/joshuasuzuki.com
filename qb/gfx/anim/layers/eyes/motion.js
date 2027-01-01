@@ -355,6 +355,24 @@ function takeBack(K, S, o, open) {
     H.on = Math.min(1 - smooth(part, part + 0.3, w), 1 - smooth(0, 0.7, S.tuck));
     return;
   }
+  if (S.mesh === 1 && S.ride > 0.001 && D0.hands[0].on < 1 && !(down > part)) {
+    // Out of a one-handed mesh the off hand comes up from the belly.
+    const was = D0.hands[0], held = was.on, curl = was.curl, pull = was.pull, bend = was.bend;
+    handOf(K.f, D0, 0, K.size, G1);
+    const from = G1.wrist, fwd = G1.fwd, palm = G1.palm;
+    if (w > part) offOf(K, T, D0, w, part, o, far);
+    else {
+      gripOf(K.f, H, o.c, o.nose, K.size, G0, 0);
+      set(H.at, G0.wrist); set(H.fwd, G0.fwd); set(H.palm, G0.palm);
+      H.curl = curl; H.pull = 1; H.bend = LOCKED;
+    }
+    const k = lerp(smooth(0, 0.7, w), 1, smooth(0.5, 1, held));
+    set(H.at, mix(from, H.at, k));
+    set(H.fwd, mixDir(fwd, H.fwd, k)); set(H.palm, mixDir(palm, H.palm, k));
+    H.curl = lerp(curl, H.curl, k); H.pull = lerp(pull, H.pull, k); H.bend = lerp(bend, H.bend, k);
+    H.on = 0; o.close = held * (1 - smooth(part, part + 0.3, w));
+    return;
+  }
   if (w > part) offOf(K, T, D0, w, part, o, far);
   else H.on = 1;
   if (down > part) {

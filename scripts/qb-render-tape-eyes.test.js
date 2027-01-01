@@ -230,3 +230,20 @@ test("a handed-off ball goes out toward the back and ends in his hands", () => {
   V.at = [0, 0, 1.75];
   assert.ok(startGive(createGive(), V, it, null, from, 1, 0, -4.5).over < startGive(createGive(), V, it, null, from, 1).over - 0.05);
 });
+
+test("early keeps, laid fakes and a throw out of a one-handed mesh", () => {
+  const T = M.T, plan = { kind: "option", t0: 0.98, t: 1.1, t1: 1.24, at: 1.1, reach: 0.73, x: 20.6, y: 30.5, qx: 20, qy: 30, cross: true, head: 2.5, hands: 2, early: null };
+  const read = (mesh, more = {}) => T.readMesh(T.createMesh(), { formation: "gunDoubles", clock: CLOCK, mesh, ...more });
+  const A = read(plan), K = read({ ...plan, t: 0.8, t0: 0.62, t1: 0.88, given: false, early: { x: 21, y: 30 } });
+  assert.ok(Math.abs(A.go - K.go) < 1e-6 && Math.abs(A.meet - K.meet) < 1e-6 && K.cut === 0.8, "an early keep leaves the reach before it as it was");
+  const fake = { kind: "fake", t0: 1.18, t: 1.3, t1: 1.42, x: 20, y: 31 }, act = { kind: "boot", side: -1, t: 1.3, cross: false, off: null, qb: { x: 20, y: 32 } };
+  const F = read(fake, { playAction: act });
+  assert.ok(F.planned && F.way === -1 && F.crosses === false && F.qy === 32);
+  assert.equal(T.readDrop(T.createDrop(), { formation: "gunDoubles", clock: CLOCK, playAction: act }).roll, 1, "boots away from the fake");
+  const c = watch({ concept: "rpoSlants", formation: "ucDoubles" });
+  c.run(live(0.8));
+  M.E.command(c.s, { type: "throw", id: c.target(), throwType: "bullet" });
+  c.most = 0;
+  c.run((s) => !!s.throwInfo);
+  assert.ok(c.most < 0.2, `a hand jumped ${c.most}`);
+});

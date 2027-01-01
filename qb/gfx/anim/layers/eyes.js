@@ -70,6 +70,13 @@ function tapedCock(s, t) {
 // pulls it at once, and an option kept when he keeps it.
 function pullAt(X, s, t) {
   const d = s.drop || {}, ti = s.throwInfo;
+  // Kept early, or the back has left his fake.
+  if (X.cut < X.out) {
+    if (X.kind !== "fake") return X.cut;
+    const off = Math.max(X.go, X.cut);
+    if (s.tape) return ti ? Math.min(off, Math.max(X.go, Math.min(ti.commandT ?? ti.t, ti.t - PULL))) : off;
+    return s.throwQueue ? Math.min(off, Math.max(X.go, s.throwQueue.t0 ?? t)) : off;
+  }
   if (s.optionKeep && s.scramble && Number.isFinite(s.scramble.t0)) return Math.min(X.out, s.scramble.t0);
   // Where a throw waits out the ride, the ball stays in it to the end.
   if (X.rides && (s.tape || !s.qbRunner)) return X.out;
@@ -351,7 +358,7 @@ export default function create() {
   function aimAt(s, F, t, dt, now) {
     const it = backOf(s, F), wide = Math.min(1, V.aspect / (16 / 9));
     const reach = (X.one ? 1.05 : 0.9) * wide;
-    aimGive(Gv, V, it, X.t - t, S.side, Math.min(1, Math.abs(S.cross) * 1.5), F.scale || 1, reach, X.planned && X.kind === "handoff" ? X : null);
+    aimGive(Gv, V, it, X.t - t, S.side, Math.min(1, Math.abs(S.cross) * 1.5), F.scale || 1, reach, X.planned && (X.kind === "handoff" || X.reads || X.way) ? X : null, X.reads);
     const w = Gv.w * (X.kind === "fake" ? 0.7 : 1);
     // Dropping away under center, the camera leaves a fake lower than aimed.
     if (X.kind === "fake" && S.under) Gv.y += 0.1;
@@ -396,7 +403,14 @@ export default function create() {
       }
       const dx = X.x - qx, dy = X.y - qy;
       let r = dx * n - dy * c;
-      if (X.kind === "fake" && Math.abs(r) < 0.3) {
+      if (X.way && X.planned) {
+        // A laid fake meets a crossing back on the side he comes from
+        // and otherwise goes out the way the run is faked.
+        if (X.crosses) {
+          S.cross = clamp(X.way * n * 1.4, -1, 1); r -= 0.3 * S.cross;
+          side = clamp(r * 1.4, -1, 1);
+        } else side = clamp(X.way * n * Math.max(r * X.way * n, 0.7) * 1.4, -1, 1);
+      } else if (X.kind === "fake" && Math.abs(r) < 0.3) {
         // Planned where he himself will stand, it goes out the way the
         // back comes by. The stand-in hands (under/hands.js) choose alike.
         const from = s.qbStart || I, off = X.x - from.x;
