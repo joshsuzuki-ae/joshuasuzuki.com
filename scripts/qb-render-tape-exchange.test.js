@@ -17,13 +17,13 @@ let M, E, make;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
-    options: "fp/js/options.js", plan: "gfx/anim/layers/handoff/plan.js", giver: "gfx/anim/layers/handoff/giver.js", avoid: "gfx/anim/avoid.js" };
+    options: "fp/js/options.js", plan: "gfx/anim/layers/handoff/plan.js", giver: "gfx/anim/layers/handoff/giver.js", avoid: "gfx/anim/avoid.js", sk: "gfx/anim/skeleton.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   E = M.engine;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   const theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "exchange", kickoff: "day", weather: { kind: "clear" } });
   const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
-  make = () => ({ core: M.core.createCore({ clips, theme, builds, layers: ["stance", "loco", "carry", "handoff", "drop", "passer"] }), theme });
+  make = (more = []) => ({ core: M.core.createCore({ clips, theme, builds, layers: ["stance", "loco", ...more, "carry", "handoff", "drop", "passer"] }), theme });
 });
 
 function snap(concept, formation, more = {}) {
@@ -37,8 +37,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const frame = (s) => ({ ctx: {}, play: s, tape: null, last: () => null });
 
 // Plays a snap until `past` seconds after its exchange.
-function show(s, { fps = 60, scale = 1, past = 0.6, act, each } = {}) {
-  const { core, theme } = make(), dt = 1 / fps, X = M.plan.planFor(s, frame(s));
+function show(s, { fps = 60, scale = 1, past = 0.6, act, each, more } = {}) {
+  const { core, theme } = make(more), dt = 1 / fps, X = M.plan.planFor(s, frame(s));
   assert.ok(X, "the snap has an exchange");
   const o = { X, core, s, driven: 0, shared: 0, gap: 0, jump: 0, turn: 0, reach: 0 };
   let now = 1, acc = 0, film = null, last = null, prev = null;
@@ -242,5 +242,25 @@ test("out of a drop fake opened to his left, chest and hips come round together"
       assert.ok(rate < 14, `${what}: hips turned at ${rate} rad/s`);
       assert.ok(!o.q.exch.on);
     }
+  }
+});
+
+test("after a pull or a keep the back eases out of the mesh into his blocking crouch", () => {
+  for (const [c, type] of [["rpoStick", "pull"], ["shovel", "pull"], ["zoneRead", "keep"]]) {
+    const s = snap(c, "gunTrey"), head = M.sk.B.head * 3;
+    let H = [], pop = 0, first = NaN, sold = false;
+    show(s, { past: 1.8, more: ["trench"], act: [(X) => X.T - 0.3, () => ({ type })], each({ b }) {
+      assert.equal(b.it.p.routeKey, "mesh", c);
+      if (b.layer === "handoff") sold = true;
+      const T = b.trench;
+      if (T && T.on && !(first >= 0)) first = T.w;
+      const g = b.fk.gp, cs = Math.cos(b.frame.face), sn = Math.sin(b.frame.face);
+      H.push([g[head + 2] * cs - g[head] * sn, g[head + 2] * sn + g[head] * cs, g[head + 1]]);
+      if (H.length > 3) H.shift();
+      if (H.length === 3 && sold) pop = Math.max(pop, Math.hypot(...[0, 1, 2].map((j) => H[2][j] - 2 * H[1][j] + H[0][j])));
+    } });
+    assert.ok(sold, `${c}: he runs through the mesh`);
+    assert.ok(first < 0.2, `${c}: the crouch began at ${first}`);
+    assert.ok(pop < 0.08, `${c}: head jumped ${pop}`);
   }
 });
