@@ -16,7 +16,7 @@ import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
 import { keepUp, stepOut } from "../../layers/rush/feet.js";
-import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt, threatAt, throughMesh } from "../../layers/rush/read.js";
+import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt, threatAt, throughMesh, throughFake } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -57,6 +57,7 @@ export function createWatch(host) {
     if (p.block && p.block.engaged) return false;
     if (p.screenBlock && releasedAt(s, p)) return false;
     if (s.mesh && throughMesh(s, p)) return false;
+    if (s.playAction && throughFake(s, p)) return false;
     const v = hypot2(L.vx, L.vy) / scale;
     if (v < most) return true;
     if (v >= most + CHASE) return false;
