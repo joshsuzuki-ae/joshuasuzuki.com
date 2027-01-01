@@ -10,7 +10,7 @@ import { freeThrown, freePath, freeStyle } from "../../free-animation.js";
 import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.js";
 import { shapeOf, before, after, pace, unpace, BEGIN } from "./stroke.js";
 import { styleOf, keyOf } from "../throw/style.js";
-import { EARLY, brakeOf } from "../throw/feet.js";
+import { EARLY, SETTLE, brakeOf } from "../throw/feet.js";
 import { meshOf, dropEndOf, clockOf as snapClock } from "../../sim-read.js";
 
 export { layFeet, layDrift, hurry, footAt } from "../throw/feet.js";
@@ -160,6 +160,7 @@ function makePlan(s, ti, r, seed, k) {
     if (rel - free >= want && !met) lead = want;
     else if (S.how !== "hit") S.preset = false;
   }
+  if (!S.preset && W >= full && !met && !ran && S.how === "set" && speed / k < 1.5) lead = clamp(rel - free, W, -unpace(S, SETTLE));
   const P = { ti, k, at: [at.x, at.y], lag, rel, W, full, u0, from: rel - lead, take, aim, S, path };
   if (ran && !path.known && !(ti.run && Number.isFinite(ti.run.vx) && freeSure(ti))) { P.guessed = true; P.guessedAt = s.t; }
 
@@ -175,8 +176,9 @@ function makePlan(s, ti, r, seed, k) {
     }
   }
   // Drifting to a stop, he gathers his feet just before he lets go.
+  // Too late for that, the gait keeps them from the start.
   if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.5) {
-    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.06; t += 1 / 60) {
+    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.13; t += 1 / 60) {
       const q = path.at(t);
       if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.85) { P.ground = t; P.drift = true; break; }
     }

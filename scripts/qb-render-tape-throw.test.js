@@ -51,7 +51,8 @@ test("finishes follow the distance thrown", () => {
   assert.ok(through(deep) > 0.68 && through(deep) < 0.92, `deep ${through(deep)}`);
   assert.ok(through(mid) > 0.12 && through(mid) < 0.3, `mid ${through(mid)}`);
   assert.ok(share(mid, (S) => S.foot === "drag") > 0.25 && share(mid, (S) => S.foot === "step") > 0.35);
-  assert.ok(share(deep, (S) => S.wide > 0) > 0.75 && share(short, (S) => S.wide > 0) < 0.3);
+  assert.equal(share(deep, (S) => S.wide > 0), 0, "from a set base the front arm stays in");
+  assert.ok(share(short, (S) => S.wide > 0) < 0.1);
   const pre = share([...short, ...mid, ...mid, ...deep], (S) => S.preset);
   assert.ok(pre > 0.25 && pre < 0.55, `preset ${pre}`);
   const side = share(mid, (S) => S.sidearm);
@@ -84,7 +85,15 @@ test("the stroke is extended at release and the sidearm is flat", () => {
   for (const u of [0, 0.05, 0.1]) assert.ok(bend(strokeArm(S, u, 0).p) < 45, `elbow at ${u}`);
   const deep = shape({ type: "bullet" }, 42);
   assert.ok(Math.abs(deep.tempo - 1) < 0.05, "deep finishes stay quick");
-  assert.ok(strokeGuide(0.2, deep).p[0] > strokeGuide(0.2, S).p[0] + 0.5, "off arm out");
+  for (const u of [0, 0.2]) { const g = strokeGuide(u, deep).p; assert.ok(g[0] < 0 && bend(g) > 100, `front arm tucked at ${u}`); }
+  const drift = shape({ type: "bullet", platform: "dropping" }, 35, 2.2, null, { along: -2 });
+  assert.ok(strokeGuide(0.2, drift).p[0] > strokeGuide(0.2, deep).p[0] + 0.5, "off arm out for balance");
+  for (const u of [-0.28, -0.22, -0.18]) assert.ok(bend(strokeArm(S, u, 0).p) > 100, `elbow bent on the way back at ${u}`);
+  const cock = strokeArm(S, -0.07, 0).p;
+  assert.ok(cock[0] < -0.4 && cock[2] < -0.1, "the cocked hand is out and back");
+  assert.ok(-strokeBody(deep, -0.2).chest * DEG > 80, "side-on at the plant");
+  assert.ok(strokeBody(deep, 0.2).chest * DEG > 40, "turned well through");
+  assert.ok(strokeBody(S, 0.42).lean < strokeBody(S, 0.17).lean * 0.5, "comes back up");
   const touch = shape({ type: "touch" }, 22);
   assert.ok(strokeArm(touch, 0.18, 0).p[1] > strokeArm(S, 0.18, 0).p[1] + 0.5, "held finish");
   const key = keys.find((k) => M.style.styleOf({ type: "bullet" }, 20, 0, "drive", k).sidearm);
@@ -140,7 +149,8 @@ test("a live clock meets the release and survives being moved", () => {
 function snap() {
   const play = M.plays.createPlay(JSON.parse(day), { ...M.plays.PLAYS[0], pre: 0.05 }), s = play.state;
   play.plan.t = Infinity;
-  while (s.phase === "presnap") play.tick();
+  for (let i = 0; i < 1200 && s.phase === "presnap"; i++) play.tick();
+  assert.notEqual(s.phase, "presnap");
   play.plan.t = ((s.clock && s.clock.dropEnd) || s.drop.setTime) + 0.5;
   return play;
 }
@@ -152,22 +162,23 @@ function read(d, s) {
   const rel = (p) => p.map((v, i) => (v - hip[i]) / k), th = m.qb && m.qb.th;
   return { t: d.play.t, seed: m.seed, k, th: th && { full: th.full, K: !!th.K, t: th.t, part: th.T ? th.T.part : 0 }, rel: rel(I.hands[1]),
     elbow: flex(at(R.arm.a), at(R.arm.b), at(R.hand)), knee: flex(at(L.leg.a), at(L.leg.b), at(L.foot)),
-    feet: [at(L.foot), at(R.foot)], off: rel(at(L.hand)), stride: Math.hypot(at(L.foot)[0] - at(R.foot)[0], at(L.foot)[1] - at(R.foot)[1]) / k };
+    feet: [at(L.foot), at(R.foot)], offBend: flex(at(L.arm.a), at(L.arm.b), at(L.hand)), rearKnee: rel(at(R.leg.b)), stride: Math.hypot(at(L.foot)[0] - at(R.foot)[0], at(L.foot)[1] - at(R.foot)[1]) / k };
 }
 const near = (F, t) => F.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
 const pop = (F) => { let w = 0; for (let i = 2; i < F.length; i++) w = Math.max(w, Math.hypot(...F[i].rel.map((v, j) => v - 2 * F[i - 1].rel[j] + F[i - 2].rel[j]))); return w; };
 
 function live(core, play, more = {}) {
   const s = play.state, hide = alone(s), out = [];
-  while (s.t < play.plan.t - 1) play.tick();
+  for (let i = 0; i < 1200 && s.t < play.plan.t - 1; i++) play.tick();
   let now = 0, queued = null;
-  while (!play.over && !(s.throwInfo && s.t > s.throwInfo.t + 1)) {
+  for (let i = 0; i < 900 && !play.over && !(s.throwInfo && s.t > s.throwInfo.t + 1); i++) {
     play.tick(); now += DT;
     const f = read(core.update({ state: s, theme: M.theme, now, cut: !out.length, hide, ...more }), s);
     if (s.throwQueue && !queued) queued = { ...s.throwQueue };
     out.push(f);
   }
   assert.deepEqual(core.layerErrors, []);
+  assert.ok(s.throwInfo, "the ball was thrown");
   return { out, now, queued, rel: s.throwInfo.t + M.motion.releaseLag(s.ball) };
 }
 function tape(core, play, { now = 100, from = -1, to = 0.8, fps = 60, speed = 1, ...more } = {}) {
@@ -213,7 +224,7 @@ test("live and on tape it is the same stroke", () => {
   }
 });
 
-test("a deep throw swings through with the off arm out; under a hit he does not stride", () => {
+test("a deep throw drives the back leg through with the front arm in; under a hit he does not stride", () => {
   const play = snap().finish(), s = play.state, ti = s.throwInfo;
   const seed = tape(make(), play, { from: 0, to: 0 })[0].seed;
   const as = (more, want) => {
@@ -225,13 +236,15 @@ test("a deep throw swings through with the off arm out; under a hit he does not 
   };
   const aim = Math.atan2(ti.aim.y - ti.qb.y, ti.aim.x - ti.qb.x);
   const ahead = (f) => ((f.feet[1][0] - f.feet[0][0]) * Math.cos(aim) + (f.feet[1][1] - f.feet[0][1]) * Math.sin(aim)) / f.k;
-  const deep = as({ dist: 42, type: "bullet" }, (S) => S.foot === "through" && S.wide > 0 && !S.low);
+  const deep = as({ dist: 42, type: "bullet" }, (S) => S.foot === "through" && !S.low);
   const kick = Math.max(...deep.filter((f) => f.t > 0 && f.t < 0.4).map((f) => f.feet[1][2] / f.k)) - near(deep, -0.3).feet[1][2] / deep[0].k;
   assert.ok(kick > 0.2, `kick ${kick}`);
   assert.ok(ahead(near(deep, 0.5)) > 0.05, `through ${ahead(near(deep, 0.5))}`);
   const mid = as({ dist: 22, type: "bullet" }, (S) => S.foot === "drag" && !S.wide && !S.sidearm);
-  const wide = (F) => { const o = near(F, 0.2).off; return Math.hypot(o[0], o[1]); };
-  assert.ok(wide(deep) > wide(mid) + 0.15, `off arm ${wide(deep)} against ${wide(mid)}`);
+  const rise = Math.max(...deep.filter((f) => f.t > 0.15 && f.t < 0.4).map((f) => f.rearKnee[2])) - near(deep, 0).rearKnee[2];
+  assert.ok(rise > 0.15, `the back knee comes up ${rise}`);
+  assert.ok(ahead(near(deep, 0.15)) > ahead(near(deep, -0.1)) + 0.4, "the back leg is under way soon after release");
+  for (const F of [deep, mid]) for (const t of [0, 0.2]) assert.ok(near(F, t).offBend > 90, `front arm in at ${t}: ${near(F, t).offBend}`);
   assert.ok(ahead(near(mid, 0.45)) < -0.5, "the dragged foot stays behind");
   const hit = as({ dist: 22, hit: true }, () => true);
   assert.ok(near(hit, 0).stride < 0.75);

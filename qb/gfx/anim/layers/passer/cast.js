@@ -382,14 +382,14 @@ export function over(C, m, th, dt, init) {
     th.eH = e;
     // Turned away with little time, he coils only as far as he can.
     const time = th.P || th.K ? Math.max(0.1, -th.t) : 0.3, need = wrap(U.chest.x - (th.aim - 1.45 * th.S.coil));
-    th.trim = still ? 0 : clamp(need - (th.K ? 4.5 : 5.5) * time, 0, th.K ? 1.8 : 1.5) * (need > 0 ? 1 : 0);
+    th.trim = still ? 0 : clamp(need - (th.K ? 4.5 : 6.5) * time, 0, th.K ? 1.8 : 1.5) * (need > 0 ? 1 : 0);
     if (th.K && th.into) {
       // A long way round takes all the time there is.
       const far = smooth(0.8, 2.2, Math.max(Math.abs(e), Math.abs(need)));
       th.into.body = lerp(th.into.body, Math.max(th.into.body, time + 0.04), far);
       th.into.arm = lerp(th.into.arm, Math.max(th.into.arm, time * 0.75), far);
     }
-    th.slow = still || th.K ? 0 : smooth(0.8, 2.0, Math.max(Math.abs(e), Math.abs(need)));
+    th.slow = still || th.K ? 0 : smooth(1.3, 2.4, Math.max(Math.abs(e), Math.abs(need)));
   } else th.eH += wrap(U.hip.x - gH - th.eH);
   if (th.trim > 0) {
     const tr = th.trim * (1 - smooth(-0.3, 0.05, th.eased ? th.bu : th.u));
@@ -541,12 +541,15 @@ export function castFeet(C, m, th, dt, init) {
     } else if (th.gone) th.freed = true;
     else if (th.K) {
       if (th.S.how === "drift" && !C.free && C.v >= 1.2) {
+        // On until he lets go, then braking to a stop.
+        const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
+        const far = (hyp(C.vx, C.vy) * go) / k;
         if (th.t > -0.05) th.freed = true;
-        else if (th.t > -0.26 && C.v < 4.5) {
-          // On until he lets go, then braking to a stop.
-          const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
-          const far = (hyp(C.vx, C.vy) * go) / k;
-          if (far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
+        else if (th.t > -0.26 && C.v < 4.5 && far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
+        else if (th.t > -0.26 && !th.stopAt) {
+          // Too far to gather them before he lets go: his gait keeps them.
+          const sp = hyp(C.vx, C.vy), last = (sp * (sp / (2 * th.brake))) / k;
+          if (last > 0.85 || far > 1.1) th.freed = true;
         }
       } else if (th.t > -0.2 || th.S.how === "run") th.freed = true;
       else if (th.stopAt && th.S.how !== "drift" && C.v < 3 && hyp(th.stopAt[0] - C.X, th.stopAt[1] - C.Y) / k < 0.35) { A = th.stopAt; was = [C.X, C.Y]; }

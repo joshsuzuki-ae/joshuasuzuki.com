@@ -18,9 +18,9 @@ const D2R = Math.PI / 180;
 // back, fwd: lean at the plant and at release (deg). side: peak side lean
 // after. past: chest turn past square. follow: seconds the hand takes down.
 const BANDS = [
-  { at: 10, wind: 0.3, span: 0.93, base: 0.6, back: -3, fwd: 10, side: 10, past: 20, follow: 0.22, slot: 62, knee: 19, lift: 0.07 },
-  { at: 22, wind: 0.32, span: 1.05, base: 0.62, back: -5, fwd: 12, side: 14, past: 35, follow: 0.24, slot: 62, knee: 20, lift: 0.09 },
-  { at: 40, wind: 0.335, span: 1.1, base: 0.78, back: -12, fwd: 11, side: 20, past: 45, follow: 0.24, slot: 65, knee: 22, lift: 0.11 },
+  { at: 10, wind: 0.3, span: 0.9, base: 0.52, back: -3, fwd: 10, side: 10, past: 28, follow: 0.22, slot: 62, knee: 19, lift: 0.07 },
+  { at: 22, wind: 0.32, span: 0.98, base: 0.55, back: -5, fwd: 12, side: 14, past: 42, follow: 0.24, slot: 62, knee: 20, lift: 0.09 },
+  { at: 40, wind: 0.335, span: 1.0, base: 0.6, back: -9, fwd: 11, side: 19, past: 55, follow: 0.24, slot: 63, knee: 22, lift: 0.11 },
 ];
 function band(dist) {
   const [a, b] = dist < BANDS[1].at ? [BANDS[0], BANDS[1]] : [BANDS[1], BANDS[2]];
@@ -72,14 +72,14 @@ export function styleOf(ti, dist, speed, name, key, way = null) {
   if (dist < 15) S.foot = f < 0.52 ? "drag" : f < 0.93 ? "step" : "through";
   else if (dist <= 30) S.foot = f < 0.2 ? "through" : f < 0.55 ? "drag" : "step";
   else S.foot = f < 0.8 || key === null ? "through" : f < 0.93 ? "step" : "drag";
-  S.wide = r(13, dist > 30 ? 0 : 1) < (dist < 15 ? 0.2 : dist <= 30 ? 0.45 : 0.85) ? lerp(0.8, 1, deep) : 0;
+  // From a set base the front arm is pulled in tight to the chest.
   S.preset = key !== null && r(14) < (dist < 15 ? 0.5 : dist <= 30 ? 0.5 : 0.05);
 
   // Touch throws hold the hand up. Long ones mostly drive through.
   if (type === "touch" || (type === "lob" && dist < 30)) {
     const p = lerp(1, 0.2, smooth(26, 32, dist));
     if (r(15, 0) < p) S.held = 1;
-    S.slotAt += 4 * D2R; S.fwd -= 1 * D2R;
+    S.slotAt += 3 * D2R; S.fwd -= 1 * D2R;
   }
   if (type === "lob") { S.back -= 2 * D2R; S.slotAt += 3 * D2R; }
   // Now and then a deep thrower drops the ball on the way back.
@@ -112,8 +112,8 @@ export function styleOf(ti, dist, speed, name, key, way = null) {
     Object.assign(S, { span: 0.7, slotAt: (42 + j(8, 4)) * D2R, preset: false, low: 0, held: 0, wide: 1, foot: "through", fwd: 4 * D2R, back: -10 * D2R, past: 38 * D2R, tilt: 15 * D2R, knee: 26 * D2R });
   }
 
-  S.kick = S.foot === "through" ? lerp(0.16, 0.27, deep) + j(20, 0.02) : S.foot === "step" ? lerp(0.06, 0.1, 1 - short) : 0.02;
-  if (S.foot === "through" && how === "set") S.past = Math.max(S.past, 38 * D2R);
+  S.kick = S.foot === "through" ? lerp(0.24, 0.32, deep) + j(20, 0.02) : S.foot === "step" ? lerp(0.06, 0.1, 1 - short) : 0.02;
+  if (S.foot === "through" && how === "set") S.past = Math.max(S.past, 46 * D2R);
   return S;
 }
 

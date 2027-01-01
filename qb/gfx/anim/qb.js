@@ -14,7 +14,7 @@ import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
-import { fitHeight, fitKnee, fitChest, fitShoulders } from "./layers/throw/body.js";
+import { fitHeight, fitKnee, fitLead, fitTwist, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
@@ -960,8 +960,8 @@ function build(C, m, F, dt) {
   o.c[0] = C.feet[0].sw ? 0 : 1; o.c[1] = C.feet[1].sw ? 0 : 1;
   fkOf(sk, o, g);
   const put = (b, q) => { place(sk, o, g, b); setQ(sk, o, g, b, q); };
-  put(2, qm(leanQ(l, 0.8), qa(UP, hipY + tw * 0.3)));
-  put(3, qm(leanQ(l, 1.15), qa(UP, hipY + tw * 0.65)));
+  put(2, qm(leanQ(l, 0.8), qa(UP, hipY + tw * fitTwist(cast, 0.3))));
+  put(3, qm(leanQ(l, 1.15), qa(UP, hipY + tw * fitTwist(cast, 0.65))));
   const cq = fitChest(cast, qm(leanQ(l, 1.1), qa(UP, hipY + tw))), up4 = qa(UP, hipY + tw);
   put(4, cq);
   const hd = clamp(wrap(C.head.x - C.hipOut - tw), -1.45, 1.45);
@@ -998,6 +998,7 @@ function build(C, m, F, dt) {
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
     // The back knee drives in toward the target.
     if (i && gw > 0) k = fitKnee(cast, k, C.part, C.feet, dt);
+    else if (gw > 0) k = fitLead(cast, k);
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
   }
   const poleOf = (L, k) => { const p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)]; return norm(perp(p, L.dir), p); };
@@ -1114,7 +1115,7 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
       hold2.q = B[2].q;
       for (let i = 0; i < 2; i++) {
         const S = sk.sides[i], base = T.settle > 0 || !sock ? slack(i) : A[i];
-        const bow = i && T.settle <= 0 ? V([-0.12, 0.02, 0.0]) : V([S.sg * 0.06, 0, 0.05]);
+        const bow = i && T.settle <= 0 ? V([-0.05, 0.03, 0.0]) : V([S.sg * 0.06, 0, 0.05]);
         A[i] = mixArm(base, B[i], w * (1 - T.settle), bow);
       }
     }
