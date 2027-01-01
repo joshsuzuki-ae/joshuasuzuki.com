@@ -538,16 +538,18 @@ const F0 = newLayout().hands[0];
 function folding(K, from, since, shift, o, fold) {
   const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since);
   const k = smooth(0.05, 0.36, s), open = smooth(0, 0.12, s), back = smooth(fold - 0.1, end + 0.3, s);
+  // Down out of sight first, then in, so neither hand sweeps across the ball.
+  const drop = smooth(0.03, 0.26, s), inn = smooth(0.12, 0.4, s);
   const on = Math.sin(Math.PI * clamp(s / 0.24, 0, 1));
   copyLayout(o, from);
   for (let i = 0; i < 2; i++) {
     const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), was = from.hands[i], held = was.on;
     belly(K, F0, i, shift * 0.1);
     // Off the ball along the palm, and on the way it went.
-    const out = mad(mad(mad(mad(g.wrist, g.palm, -0.05 * K.L * open * held), [i ? -1 : 1, 0, 0], 0.07 * K.L * open * held), [0, 0, 1], 0.06 * K.L * on * held), [-1, 0, 0], 0.06 * K.L * on * shift * held);
-    const f = mixDir(g.fwd, mirror(T.open.fwd, i), 0.5 * open * held), p = mixDir(g.palm, mirror(T.open.palm, i), 0.5 * open * held);
-    H.on = 0; set(H.at, mix(out, F0.at, k));
-    set(H.fwd, mixDir(f, F0.fwd, k)); set(H.palm, mixDir(p, F0.palm, k));
+    const out = mad(mad(mad(mad(g.wrist, g.palm, -0.05 * K.L * open * held), [i ? -1 : 1, 0, 0], 0.07 * K.L * open * held), [0, 0, 1], 0.03 * K.L * on * held), [-1, 0, 0], 0.06 * K.L * on * shift * held);
+    const f = mixDir(g.fwd, mirror(T.open.fwd, i), 0.3 * open * held), p = mixDir(g.palm, mirror(T.open.palm, i), 0.3 * open * held);
+    H.on = 0; set(H.at, [lerp(out[0], F0.at[0], inn), lerp(out[1], F0.at[1], drop), lerp(out[2], F0.at[2], drop)]);
+    set(H.fwd, mixDir(f, F0.fwd, inn)); set(H.palm, mixDir(p, F0.palm, inn));
     H.curl = lerp(lerp(lerp(was.curl, -0.1, open * held), T.curl, k), 0.3, back);
     H.pull = lerp(was.pull, 0.3, k) * (1 - back); H.bend = lerp(lerp(was.bend, 1.2, k), 0.8, back);
     if (back > 0) settle(K, H, i, back);
