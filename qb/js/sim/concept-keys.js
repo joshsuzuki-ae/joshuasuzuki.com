@@ -3,6 +3,7 @@ import { DT, autoThrowType, leadPoint, leadArm } from "./engine.js";
 import { closeTime } from "./players.js";
 import { throwSpeed } from "./ball.js";
 import { hypot } from "./math.js";
+import { COVER } from "./cover-move.js";
 
 // A concept's read, as the snap plays it: who the key defender is on this
 // snap, and which of his two moves he has made so far.
@@ -111,10 +112,15 @@ export function keyDefender(state) {
   return d ? { id: d.id, job: read.key, side } : null;
 }
 
-// Whether the route that starts the read has broken.
+// Whether the route that starts the read has broken. On the measured clock
+// that is when he is into the break and the ball can come out to him
+// (route-run.js RUN.lead), a moment before he is through it.
 function broken(p) {
-  return p.status === "settled" || (!!p.route && p.route.idx >= 1);
+  return p.status === "settled" || (!!p.route && (p.route.idx >= 1 || !!(p.route.run && p.route.run.ready)));
 }
+
+// The ball is still his to throw: not once a rusher has hold of him.
+const holding = (state) => state.phase === "live" && !state.struggle;
 
 // Seconds for him to be on a ball caught at P: he carries on as he is going
 // through his reaction, stops if he is going away, then runs to it. The same
@@ -126,7 +132,7 @@ function reachTime(d, P, react) {
   const dist = hypot(dx, dy) || 1e-6;
   let v = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - REACH - v * react);
-  if (d.attrs.body === 2) return closeTime(d, D, v);
+  if (d.attrs.body === 2) return closeTime(d, D, v, d.attrs.speed * COVER.ballPace);
   let t = 0;
   if (v < 0) {
     t = -v / d.attrs.decel;
@@ -249,7 +255,7 @@ export function keyMove(state) {
   const key = read ? keyDefender(state) : null;
   if (!key) return null;
   const out = { concept: state.concept, job: key.job, id: key.id, side: key.side, after: read.after, started: false, move: null, on: null, to: null, toId: null, by: 0, late: null, fact: null, commit: null };
-  if (state.phase !== "live") return out;
+  if (!holding(state)) return out;
   const d = state.byId[key.id];
   out.fact = factOf(state, d, read);
   if (!broken(state.byRole[read.after])) return out;
@@ -294,7 +300,7 @@ export function keyMove(state) {
 // `commits` each move he has made, oldest first: [{ move, to, toId, by, at }].
 // It is null on a snap with no key. Nothing in the simulation reads it.
 export function watchKey(state) {
-  if (state.phase !== "live" || !state.ball || state.ball.state !== "held") return state.keyMoves ?? null;
+  if (!holding(state) || !state.ball || state.ball.state !== "held") return state.keyMoves ?? null;
   const r = keyMove(state);
   if (!r) {
     state.keyMoves = null;

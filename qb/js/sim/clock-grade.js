@@ -4,6 +4,7 @@ import { ROUTES } from "./routes.js";
 import { PLAY_TIME, playDuration, clockRegime, clockAssessment, clockText, outOfBoundsStops } from "./series.js";
 import { SOUND_SHARE, SOUND_INT, readWorth } from "./read-ladder.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
+import { thrownWhistle } from "./key-clock.js";
 
 // Opt-in clock-aware grading for Situations mode (off by default for Daily
 // Five and First Person unless `state.clockCtx` is attached).
@@ -16,7 +17,8 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 //    leaving no next snap at all, or while a clock-legal read of comparable
 //    worth was sound).
 // 3. Uses zero clock constants of its own: every duration, runoff, spike set
-//    time, FG range, and kneel-out test comes from series.js.
+//    time, FG range, and kneel-out test comes from series.js. How long a
+//    read's play lasts on the measured clock is the answer key's (`rd.span`).
 
 const SIDELINE_ROUTES = new Set([
   "out", "quickOut", "speedOut", "sail", "corner", "comeback",
@@ -79,7 +81,8 @@ export function readClockInfo(state, rd, clockCtx) {
   const td = state.los + air >= GOAL_OPP || state.los + expGain >= GOAL_OPP;
   const oob = routeGetsOutOfBounds(state, rd);
   const idealT = rd && typeof rd.idealT === "number" ? rd.idealT : 2.0;
-  const playTime = playDuration(idealT + Math.min(2.0, air / 20));
+  // (On the measured clock the key timed it: windup, flight and carry.)
+  const playTime = playDuration(rd && Number.isFinite(rd.span) ? idealT + rd.span : idealT + Math.min(2.0, air / 20));
   return clockAssessment(
     clockCtx.series,
     { gain: expGain, td, oob, playTime, comp, kind: "pass" },
@@ -353,6 +356,8 @@ export function applyClockDecision(state, play, ctx, out) {
       const p = state.byId && state.byId[state.throwInfo.targetId];
       const aimY = state.ball && state.ball.aim ? state.ball.aim.y : p ? p.y : state.los;
       const proj = { id: state.throwInfo.targetId, air: Math.max(0, aimY - state.los), comp: 0.5, idealT: state.throwInfo.t ?? 2.0 };
+      const whistle = thrownWhistle(state);
+      if (whistle !== null) proj.span = whistle - proj.idealT;
       info = readClockInfo(state, proj, clockCtx);
       if (regime.mode === "hurry" && info.noNextSnap) fault = "killsClock";
     }

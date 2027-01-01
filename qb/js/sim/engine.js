@@ -5910,6 +5910,7 @@ function startYac(state, carrier, res) {
   for (const d of state.defense) d.faceTarget = null;
   if (state.physics === 2) {
     for (const r of state.receivers) if (r.brk) dropBreaks(r, state.t);
+    if (state.ball.aim) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
     for (const p of state.offense) p.faceTarget = null;
     trackBlocks(state);
   }
@@ -6035,11 +6036,13 @@ function stillBlocked(state, d) {
 }
 
 function beginStruggle(state, c, by, end, sack = false) {
+  const q = state.throwQueue;
   state.throwQueue = null;
   state.hitch = null;
   if (state.phase === "live") for (const r of state.receivers) if (r.brk) dropBreaks(r, state.t);
   for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
   startTackle(state, c, by, end, sack);
+  if (q) state.tackle.press = { id: q.id, t0: q.t0 }; // (for the grade: key-clock.js)
 }
 
 function tackleRunner(state, c, by, isQb) {

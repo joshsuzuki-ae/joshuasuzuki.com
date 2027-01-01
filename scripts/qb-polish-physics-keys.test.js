@@ -1,0 +1,172 @@
+// Answer keys and grades on the measured clock (qb/js/sim/key-clock.js): a
+// press comes a windup before the release, and a sack is decided at contact.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { command, step, autoThrowType, earliestRelease, windowAround } from "../qb/js/sim/engine.js";
+import { analyzeSnap, freshSnap } from "../qb/js/sim/oracle.js";
+import { gradeSnap } from "../qb/js/sim/grading.js";
+import { readClockInfo } from "../qb/js/sim/clock-grade.js";
+import { keyMove, watchKey } from "../qb/js/sim/concept-keys.js";
+import { newSeries } from "../qb/js/sim/series.js";
+import { WINDUP } from "../qb/js/sim/play-clock.js";
+import { KEY_CLOCK, windupOf, downAt, beatenPress, contactYards, atContact, thrownWhistle } from "../qb/js/sim/key-clock.js";
+
+const setupOf = (more = {}) => ({ seed: 500, knobs: KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 2, togo: 8, formation: "gunTrips", concept: "stick", kill: "stick", coverage: "cover3", auto: true, motion: null, noPickOnRightRead: true, ...more });
+
+function play(setup, { id = null, t = Infinity, each = null } = {}) {
+  const s = freshSnap(setup);
+  let thrown = false;
+  for (let i = 0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
+    if (!thrown && id && s.phase === "live" && s.t >= t) thrown = command(s, { type: "throw", id, throwType: autoThrowType(s, s.byId[id]) });
+    step(s);
+    if (each) each(s);
+  }
+  assert.equal(s.phase, "dead");
+  return s;
+}
+
+// The first seed on which holding the ball ends in a clean sack.
+function heldSack() {
+  for (let seed = 500; seed < 540; seed++) {
+    const setup = setupOf({ seed });
+    const s = play(setup);
+    if (s.result.kind === "sack" && !s.result.fumble && !s.hotFree && s.tackle) return { setup, s };
+  }
+  throw new Error("no sack in 40 seeds");
+}
+
+const keyAt = (s, idealT) => {
+  const id = s.reads[0].id;
+  return { bestId: id, clear: true, beaten: false, sackT: Infinity, lastBeat: s.lastBeat, reads: [{ id, n: 1, idealT, openAtIdeal: 1, out: 1, type: "bullet", comp: 0.875, conv: 0.75, succ: 0.75, big: 0, int: 0, ypa: 9, value: 1, air: 9, window: 3, grade: "B" }] };
+};
+const HELD = KNOBS.rhythmWidth + 0.5; // grading.js HELD_PAST past the window
+
+const setup = setupOf();
+const key = analyzeSnap(setup, { variants: 4, sackT: Infinity });
+
+test("a key's times are presses, and their releases fall inside the drop's window", () => {
+  const s = freshSnap(setup);
+  assert.equal(s.physics, 2);
+  assert.equal(windupOf(s), WINDUP);
+  assert.ok(key.reads.length > 0);
+  const last = Math.max(s.lastBeat, s.beats[0] + (s.drop.beat || KEY_CLOCK.hitch)) + s.knobs.rhythmWidth;
+  for (const rd of key.reads) {
+    for (const t of [rd.idealT, rd.other && rd.other.t].filter((x) => x != null)) {
+      assert.ok(t + WINDUP > Math.max(earliestRelease(s), s.beats[0] - KEY_CLOCK.before) - 1e-9, `${rd.id} pressed at ${t}`);
+      assert.ok(t + WINDUP <= last + 1e-9, `${rd.id} pressed at ${t}`);
+    }
+  }
+  const rd = key.reads[0];
+  const z = play(setup, { id: rd.id, t: rd.idealT });
+  assert.ok(z.throwInfo.t - z.throwInfo.commandT >= WINDUP - 1e-6);
+  z.analysis = key;
+  assert.equal(gradeSnap(z).checks.verdict, "on");
+});
+
+test("a key keeps its margin between the release and the rush", () => {
+  const s = freshSnap(setup);
+  const sackT = s.beats[0] + 0.6;
+  const an = analyzeSnap(setup, { variants: 2, sackT });
+  assert.ok(an.reads.length > 0);
+  for (const rd of an.reads) for (const t of [rd.idealT, rd.other && rd.other.t].filter((x) => x != null)) assert.ok(t + WINDUP <= sackT - KEY_CLOCK.sackMargin + 1e-9);
+});
+
+test("a key times each read's play, and the clock is graded on it", () => {
+  const rd = key.reads.find((r) => r.comp > 0);
+  assert.ok(rd, "some read is caught");
+  assert.ok(rd.span > WINDUP && rd.span < 30, `span ${rd.span}`);
+  const s = freshSnap(setup);
+  const read = { ...rd, oob: false, air: 6, ypa: 5, comp: 0.8, idealT: 2 };
+  const gone = (clock, span) => !!readClockInfo(s, { ...read, span }, { series: newSeries({ quarter: 4, clock, los: 35, down: 2, togo: 8, us: 20, them: 27, timeouts: 0, twoMinute: true }), goal: { kind: "win", endQuarter: 4 } }).noNextSnap;
+  let differs = 0;
+  for (let c = 5; c <= 40; c++) {
+    assert.ok(!(gone(c, 1) && !gone(c, 6)), `a longer play leaves more time at ${c} s`);
+    if (gone(c, 6) && !gone(c, 1)) differs++;
+  }
+  assert.ok(differs > 0, "a longer play runs the clock out sooner");
+});
+
+test("a sack is graded at contact, however long the struggle lasts", () => {
+  const { s } = heldSack();
+  const T = s.tackle;
+  assert.ok(T.t1 > T.t0);
+  assert.equal(downAt(s), T.t0);
+  assert.ok(Math.abs(contactYards(s) - (T.at.y - s.los)) < 1e-9);
+  const then = atContact(s);
+  assert.equal(then.t, T.t0);
+  assert.equal(then.qb.y, T.at.y);
+  assert.equal(then.byId, s.byId);
+
+  // Contact inside the allowance, the whistle past it: no charge.
+  s.analysis = keyAt(s, T.t0 - HELD + 0.1);
+  assert.ok(s.result.t > s.analysis.reads[0].idealT + HELD);
+  const g = gradeSnap(s);
+  assert.equal(g.play, 0, g.why);
+  assert.match(g.notes[0], new RegExp(T.t0.toFixed(2).replace(".", "\\.")));
+  // Contact past it: held.
+  s.analysis = keyAt(s, T.t0 - HELD - 0.1);
+  assert.equal(gradeSnap(s).play, -1);
+
+  // A result put there by hand keeps its own time.
+  const real = s.result;
+  s.result = { ...real, t: real.t + 1 };
+  assert.equal(downAt(s), real.t + 1);
+  assert.equal(atContact(s), s);
+  s.result = real;
+});
+
+test("a press the rusher beat survives the struggle", () => {
+  const { setup: one, s: held } = heldSack();
+  const id = held.reads[0].id;
+  const s = play(one, { id, t: held.tackle.t0 - 0.08 });
+  assert.equal(s.result.kind, "sack");
+  assert.equal(s.throwQueue, null);
+  const press = beatenPress(s);
+  assert.ok(press && press.id === id && press.t0 <= s.tackle.t0);
+  // Pressed inside the allowance, hit past it.
+  s.analysis = keyAt(s, (press.t0 + s.tackle.t0) / 2 - HELD);
+  const g = gradeSnap(s);
+  assert.equal(g.play, 0, g.why);
+  assert.match(g.why, /coming out on time/);
+  delete s.tackle.press;
+  assert.equal(gradeSnap(s).play, -1);
+});
+
+test("the window is kept as it was when the ball came down", () => {
+  let found = null;
+  for (const rd of key.reads) {
+    let at = null;
+    const s = play(setup, { id: rd.id, t: rd.idealT, each: (z) => { if (at === null && z.phase === "yac") at = windowAround(z, z.ball.aim); } });
+    if (s.result.kind === "complete") { found = { s, at }; break; }
+  }
+  assert.ok(found, "some throw is caught");
+  assert.ok(Math.abs(found.s.catchWindow - found.at) < 0.3, `${found.s.catchWindow} against ${found.at}`);
+  assert.ok(thrownWhistle(found.s) > found.s.yacStart);
+  // Moved defenders after the catch change nothing in the grade.
+  const before = gradeSnap(found.s).why;
+  for (const d of found.s.defense) { d.x = found.s.ball.aim.x + 1; d.y = found.s.ball.aim.y; }
+  assert.equal(gradeSnap(found.s).why, before);
+  assert.equal(thrownWhistle({ ...found.s, physics: 1 }), null);
+});
+
+test("a concept's read starts as the route comes ready and ends at contact", () => {
+  const s = freshSnap(setup);
+  const k = keyMove(s);
+  assert.ok(k);
+  const p = s.byRole[k.after];
+  let started = null, through = null, atHit = null;
+  for (let i = 0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
+    step(s);
+    const rec = watchKey(s);
+    if (started === null && rec && rec.startedAt != null) started = rec.startedAt;
+    if (through === null && (p.status === "settled" || p.route.idx >= 1)) through = s.t;
+    if (s.struggle) {
+      assert.equal(keyMove(s).started, false);
+      if (atHit === null) atHit = JSON.stringify(rec);
+      else assert.equal(JSON.stringify(rec), atHit);
+    }
+  }
+  assert.ok(started !== null && through !== null && started <= through);
+  if (p.breaks && p.breaks[0]) assert.ok(started <= p.breaks[0].t + 0.02, `read starts at ${started}, break at ${p.breaks[0].t}`);
+});
