@@ -6,8 +6,9 @@ import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
 import * as sim from "../../../../js/sim/players.js";
 import { CONTACT, meetBall } from "../../../../js/sim/contact.js";
-import { ballSteer } from "../../../../js/sim/cover-move.js";
-import { measured } from "../../sim-read.js";
+import * as cover from "../../../../js/sim/cover-move.js";
+import * as screen from "../../../../js/sim/screen-play.js";
+import { measured, blockAt } from "../../sim-read.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
@@ -173,6 +174,11 @@ export function stepFlight(F, dt, cut) {
 function scout(f, F) {
   const L = F.items, left = f.left, x = f.meet[0], y = f.meet[1];
   let best = null, bd = 99;
+  // (A defender running with him is foreseen off where he will be.)
+  if (f.rec && f.recT !== F.play.t) {
+    arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t;
+    if (left < 0.6) remember(F.play, f);
+  }
   for (let i = 0; i < L.length; i++) {
     const it = L[i], p = it.p;
     if (p.side !== "D" || (p.rush && p.rush.phase !== "dropped")) continue;
@@ -181,10 +187,6 @@ function scout(f, F) {
   }
   f.foe = best; f.foeD = bd;
   if (BENDS) f.rival = rivalOf(f, F);
-  if (f.rec && f.recT !== F.play.t) {
-    arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t;
-    if (left < 0.6) remember(F.play, f);
-  }
   // A teammate nearer the spot than the man it was meant for.
   f.other = "";
   const rd = f.rec ? Math.hypot(f.recAt.x - f.tx, f.recAt.y - f.ty) : 99;
@@ -219,7 +221,6 @@ const probe = { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, foretold = new WeakMap();
 export const breaks = (s, p) => !!p.legs && !!p.attrs && p.attrs.body === 2 && !!p.ai && p.ai.ballReact > 0 && measured(s);
 export function closesIn(f, s, it) {
   const p = it.p, d = Math.hypot(f.tx - p.x, f.ty - p.y);
-  if (d > 1.5 + f.left * 11) return d - f.left * 11;
   if (breaks(s, p)) {
     // On the measured bodies every defender breaks on the ball once he
     // has read it, whichever way he was going. (A tape keeps only where
@@ -233,6 +234,7 @@ export function closesIn(f, s, it) {
     }
     return c.d;
   }
+  if (d > 1.5 + f.left * 11) return d - f.left * 11;
   if (p.faceTarget || ((p.vx || 0) * (f.tx - p.x) + (p.vy || 0) * (f.ty - p.y)) < 0.5 * d) return closes(it, f.tx, f.ty, f.left);
   arrival(f, s, p, probe, true);
   return Math.hypot(f.tx - probe.x, f.ty - probe.y);
@@ -378,9 +380,26 @@ export function arrival(f, s, p, out, def = false) {
 
 // The same on the measured bodies, run forward with the steering the
 // simulation itself gives a man going for the ball. A receiver who has
-// left his route (scramble drill, screens) keeps his earlier legs.
-const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
-const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
+// left his route (scramble drill) keeps his earlier legs.
+const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run", inside: 1, slack: 0 }, cover: { gaits: [] }, ai: null, rush: null };
+// The receiver as a defender running with him sees him.
+const mate = { x: 0, y: 0, vx: 0, vy: 0 };
+const ahead = { t: 0, ball: { T: 1, releaseT: 0, targetId: null, from: { x: 0, y: 0 }, target: { x: 0, y: 0 }, throwaway: false }, qb: { x: 0, y: 0 }, los: 0, byId: { mate }, phase: "air", screen: null, throwInfo: null, throwQueue: null };
+const DRIVE = { arrive: false };
+// Whether `p` is the man a called screen on the measured bodies goes to.
+export const screenMan = (s, p) => !!s && !!s.screen && !!s.screen.kind && s.screen.targetId === p.id && measured(s);
+const ballSteer = cover.ballSteer;
+const MEETS = typeof screen.meetScreen === "function", COMES = typeof screen.triggerOn === "function", READS = typeof cover.shortReact === "function";
+// Whether the simulation brings him to the ball as a screen man.
+function meetsScreen(s, p) {
+  const r = p.route;
+  if (!MEETS || !r || (r.run && !r.run.left) || (p.screenBlock && !s.tape) || p.status === "blocking") return false;
+  if (r.legal) {
+    const sc = s.screen, R = sc && sc.rules ? (sc.rules.id === p.id ? sc.rules : sc.men && sc.men[p.id]) : null;
+    if (R) return !!R.body;
+  }
+  return typeof screen.runsScreenRoute === "function" && Array.isArray(r.pts) && screen.runsScreenRoute(s, p);
+}
 // Whether his speed carries on through the catch and eases off after it.
 const EASES = Number.isFinite(CONTACT.secureBend);
 const onRoute = (s, p) => {
@@ -406,14 +425,33 @@ function runOutOf(L, x, y, v, t, cutT, startAt) {
 }
 function runOut(f, s, p, out, def, n, el) {
   const g = body, A = p.attrs;
-  const own = A.body === 2 && (def ? !!p.legs : onRoute(s, p));
+  const slips = !def && A.body === 2 && meetsScreen(s, p);
+  const own = A.body === 2 && (def ? !!p.legs : slips || onRoute(s, p));
   g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
   g.attrs = own || A.body !== 2 ? A : A.was || A; g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
-  ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
+  const B = ahead.ball;
+  B.T = f.T; B.from.x = ahead.qb.x = f.fx; B.from.y = ahead.qb.y = f.fy; B.target.x = f.tx; B.target.y = f.ty; B.targetId = null;
+  ahead.los = Number.isFinite(s.los) ? s.los : -1e3;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
-  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + (p.faceTarget && !s.tape ? 0 : 0.18) : 0;
+  let react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + (p.faceTarget && !s.tape ? 0 : 0.18) : 0;
+  let r = null, comes = false, held = false;
+  if (def && own) {
+    const id = f.id || (s.ball && s.ball.targetId) || "";
+    if (READS && react > 0 && Number.isFinite(s.los)) {
+      // (Settled as the ball leaves and kept on the finished play.)
+      react = Number.isFinite(p.legs.read) ? p.legs.read : cover.shortReact(s, p, f.ty, id, react);
+    }
+    g.legs.inside = p.legs.inside || 1; g.legs.slack = p.legs.slack || 0;
+    if (f.rec && f.recAt && f.recT === s.t && Number.isFinite(s.los)) { r = f.rec.p; B.targetId = "mate"; }
+    if (COMES && p.ai && s.screen && s.screen.kind && id === s.screen.targetId && Number.isFinite(s.los)) {
+      comes = true; g.ai = p.ai; g.rush = p.rush || null;
+      ahead.screen = s.screen; ahead.throwInfo = s.throwInfo || null;
+      const k = blockAt(s, p.id, s.t);
+      held = !!k && k.on === p.id && (k.kind === "screen" || k.kind === "stalk");
+    }
+  }
   // Still running his route through a break on the way to the ball.
-  let ch = own && !def ? chaseOf(p, f.key) : null;
+  let ch = own && !def && !slips ? chaseOf(p, f.key) : null;
   if (ch && ch.done && !s.tape) ch = null;
   let cx = 0, cy = 0, last = 0, end = null, cutT = 0;
   const until = ch ? (ch.until > 0 ? ch.until : Infinity) : 0;
@@ -447,8 +485,20 @@ function runOut(f, s, p, out, def, n, el) {
     const k = n - i > 40 ? 2 : 1, h = k * DT;
     i += k; e += h; ahead.t = e;
     if (def) {
-      if (e >= react) { if (own) ballSteer(ahead, g, f.tx, f.ty, h, CLOSE); else sim.steer(g, f.tx, f.ty, h, CLOSE); }
-    } else if (own) meetBall(ahead, g, bx, by, h);
+      if (r) {
+        const u = Math.min(1, i / n), o = f.recAt;
+        mate.x = r.x + (o.x - r.x) * u; mate.y = r.y + (o.y - r.y) * u;
+        mate.vx = (r.vx || 0) + (o.vx - (r.vx || 0)) * u; mate.vy = (r.vy || 0) + (o.vy - (r.vy || 0)) * u;
+      }
+      if (held) { /* kept where a blocker has him */ }
+      else if (comes && comesFor(f, h)) { /* downhill to meet the screen */ }
+      else if (e >= react) {
+        if (!own) sim.steer(g, f.tx, f.ty, h, CLOSE);
+        else if (r && f.ty < ahead.los + 2 && drives(f, e, h)) { /* through to where he will be */ }
+        else ballSteer(ahead, g, f.tx, f.ty, h, CLOSE);
+      }
+    } else if (slips) screen.meetScreen(ahead, g, bx, by, h);
+    else if (own) meetBall(ahead, g, bx, by, h);
     else if (e > 0.12) {
       const need = Math.hypot(bx - g.x, by - g.y) / Math.max(0.05, f.T - e);
       sim.steer(g, bx, by, h, need > g.attrs.speed * 1.05 ? THROUGH : ARRIVE);
@@ -456,7 +506,24 @@ function runOut(f, s, p, out, def, n, el) {
     sim.integrate(g, h);
   }
   out.x = g.x; out.y = g.y; out.vx = g.vx; out.vy = g.vy; out.face = g.facing;
+  if (comes) { ahead.screen = ahead.throwInfo = g.ai = g.rush = null; }
   return out;
+}
+// A defender coming down for a called screen, as the simulation sends him.
+function comesFor(f, h) {
+  const B = ahead.ball, t = ahead.t, id = B.targetId;
+  ahead.t = t + f.key; B.releaseT = f.key; B.targetId = ahead.screen.targetId;
+  const on = screen.triggerOn(ahead, body, h);
+  ahead.t = t; B.releaseT = 0; B.targetId = id;
+  return on;
+}
+// A throw at the line he can't beat there: he drives on past the spot.
+function drives(f, e, h) {
+  const remain = Math.max(0.05, f.T - e), d = Math.hypot(f.tx - body.x, f.ty - body.y), run = body.attrs.speed * remain;
+  if (d <= run) return false;
+  const lead = Math.min(0.8, (d - run) / body.attrs.speed);
+  ballSteer(ahead, body, f.tx + mate.vx * lead, f.ty + mate.vy * lead, h, DRIVE);
+  return true;
 }
 
 // Share of his speed a receiver keeps as he takes the ball at (x, y).
