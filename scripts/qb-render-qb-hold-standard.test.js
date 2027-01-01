@@ -79,6 +79,8 @@ function bodyOf(s) {
 const later = (s) => (s.clock ? Math.round(s.clock.shift / DT) * DT : 0);
 const clocks = {};
 const by = (c = {}) => { const k = `${c.formation}|${c.concept}|${c.seed}`; return (clocks[k] ??= later(snapOf(c))); };
+// How much later an RPO's mesh comes on the measured clock.
+const laterMesh = (s) => (s.physics === 2 && s.drop.ride ? Math.round((s.drop.mesh - 0.65) / DT) * DT : 0);
 // Holds him where he stands once his drop is over, through the small
 // steps he would take in the pocket. Call after each step.
 function keepStill(s) {
@@ -97,11 +99,13 @@ const caught = (dt, c = {}) => M.B.snapDuration(snapOf(c)) + dt;
 // `set`: its moments come after the top of the drop and move with it.
 // `early`: a throw called before the snap arrives, followed until it has
 // gone. `still`: without the small steps he takes in the pocket.
-function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, bob, set = false, early = false, still = false, ...call } = {}) {
+// `mesh`: its moments move with a later mesh, which a throw waits for.
+function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, bob, set = false, early = false, still = false, mesh = false, ...call } = {}) {
   const s = snapOf(call);
-  const late = set ? later(s) : 0;
+  const late = set ? later(s) : mesh ? laterMesh(s) : 0;
   until += late;
   if (early) until = Math.max(until, s.clock.release + 0.6);
+  if (mesh && late) until = Math.max(until, s.drop.ride + 1);
   const hh = M.H.createHelmetHold(), mo = M.Mo.createMotion(), lens = lensOf(view, yaw);
   lens.bob = bob;
   const todo = acts.map((a) => ({ ...a, at: a.at + late }));
@@ -191,8 +195,8 @@ const CASES = {
   runw: { set: true, acts: [{ at: 1.4, type: "escape", dir: -1 }, { at: 1.6, hold: true }, { at: 1.9, type: "run" }], until: 2.4 },
   free: { free: true, acts: [{ at: 1, type: "move", x: 1, y: 0 }, { at: 1.5, type: "move", x: 0, y: 1 }], until: 3.3 },
   freet: { free: true, acts: [{ at: 1, type: "move", x: -1, y: 0 }, { at: 2, type: "throw" }], until: 2.5 },
-  rpo: { concept: "rpo", acts: [{ at: 0.4, type: "pull" }, { at: 1.3, type: "throw" }], until: 1.8 },
-  rpot: { concept: "rpo", acts: [{ at: 0.45, type: "throw" }], until: 1 },
+  rpo: { mesh: true, concept: "rpo", acts: [{ at: 0.4, type: "pull" }, { at: 1.3, type: "throw" }], until: 1.8 },
+  rpot: { mesh: true, concept: "rpo", acts: [{ at: 0.45, type: "throw" }], until: 1 },
   zr: { concept: "zoneRead", acts: [{ at: 0.5, type: "keep" }], until: 1.4 },
   sh2: { formation: "gunTrey", concept: "shovel", acts: [{ at: 0.5, type: "pull" }, { at: 1.5, type: "throw", id: (s) => s.receivers.find((r) => r.routeKey !== "shovel").id }], until: 2 },
   away: { set: true, acts: [{ at: 1.6, type: "throwAway" }], until: 2.1 },
@@ -473,14 +477,16 @@ test("handoffs, the mesh and shovels keep his own arms", () => {
   assert.ok(F.s.throwInfo);
   assert.deepEqual(tags(F), [""]);
   const R = run("rpo");
-  assert.equal(at(R, 0.5).tag, "");
-  assert.ok(R.rows.some((r) => r.w > 0.2 && r.w < 0.8) && at(R, 1.1).w === 1);
+  assert.equal(at(R, 0.5 + R.by).tag, "");
+  assert.ok(R.rows.some((r) => r.w > 0.2 && r.w < 0.8) && at(R, 1.1 + R.by).w === 1);
   // On the body too, the ball comes over from his own hands.
   const B = play({ ...CASES.rpo, until: 1, body: M.sk });
-  assert.ok(worst(B, (r) => r.t > 0.6).ball < 0.08);
+  assert.ok(worst(B, (r) => r.t > 0.6 + B.by).ball < 0.08);
   // Thrown straight out of the mesh, the ball is in the hand by the time
   // the swing shows.
   const Q = run("rpot"), lag = M.Mo.releaseLag(Q.s.ball);
+  // (On the measured clock the throw waits for the ride.)
+  if (Q.by) assert.ok(Q.rows.every((r) => r.t >= Q.s.drop.mesh - 1e-6 || (r.tag === "" && r.kind === "ride")), "he rides it out first");
   const up = Q.rows.filter((r) => r.tag === "throw" && r.t - Q.s.ball.releaseT > 0.6 * lag && r.t - Q.s.ball.releaseT < lag);
   assert.ok(up.length && up.every((r) => r.w === 1 && dist(r.drawn, r.at) < 1e-6));
 });

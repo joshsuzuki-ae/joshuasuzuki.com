@@ -415,7 +415,12 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
   // and a half: what it found was the one or two luckiest.)
   const setup = { los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true };
   const press = pressOnce(m, { at: 1.4, route: "screen", type: "touch" });
-  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 6);
+  // (On the measured bodies a lineman's block out in front runs out, and
+  // some screens are run with none: one with a block is wanted.)
+  const { measuredScreen } = await js("gameday/screen-pace.js");
+  const lineBlocks = (st) => (st.blocks || []).filter((b) => b.kind === "screen");
+  const heldFor = (st) => lineBlocks(st).reduce((sum, b) => sum + ((b.t1 ?? st.t) - b.t0), 0);
+  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 6 && (!measuredScreen(st) || heldFor(st) >= 0.6));
   const state = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
   const motion = m.motion.createMotion();
   const poses = new Map();
@@ -433,6 +438,8 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
   const seen = { held: 0, ran: 0, blocked: 0 };
   let turned = 0;
   let astray = 0;
+  const measured = measuredScreen(state);
+  const beaten = new Set();
   for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
     press(state, mem);
     m.engine.step(state);
@@ -448,6 +455,9 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
           assert.equal(o.kind, "block", who);
           seen.held++;
         }
+        // (Turned to a rusher who beat him before the line let go.)
+        if (measured && apart(o.face, Math.PI / 2) >= 1.75) beaten.add(p.id);
+        else beaten.delete(p.id);
         continue;
       }
       const since = state.t - state.screen.releasedAt;
@@ -455,9 +465,12 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
       const speed = Math.hypot(p.vx, p.vy);
       // As he lets his rusher go he is still drifting back; he doesn't turn
       // his back on the play for it.
-      if (since < 0.6) turned = Math.max(turned, apart(o.face, Math.PI / 2));
+      if (since < 0.6 && !beaten.has(p.id)) turned = Math.max(turned, apart(o.face, Math.PI / 2));
       // On his way to the wall he is a runner, facing the way he goes.
-      if (!man && speed > 3 && since > 0.8) {
+      // (Off a block that ran out with the ball gone by, he has a second
+      // to come right round at a lineman's rate.)
+      const off = measured && lineBlocks(state).some((b) => b.by === p.id && b.t1 !== null && state.t - b.t1 < 1);
+      if (!man && !off && speed > 3 && since > 0.8) {
         assert.equal(o.kind, "run", who);
         astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
         seen.ran++;
@@ -644,6 +657,7 @@ function playCall(m, setup, press, visit) {
 test("the shovel option: he rides the mesh, the back steps in to it, and the flip is drawn as a flip", async () => {
   const m = await load();
   const { isFlip, ballHolder, createMeshEase } = m.motion;
+  const { plannedMesh } = await js("gameday/option-mesh.js");
   const seen = { ride: 0, mesh: 0, flip: 0, low: 0, reach: 0 };
   let highest = 0;
   let caughtAt = 0;
@@ -664,10 +678,14 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
       assert.equal(poses.get(back.id).kind, "mesh", `the back at ${state.t.toFixed(2)} s`);
       seen.ride++;
       seen.mesh++;
-      assert.ok(e && e.id === back.id, "the back is drawn stepping in");
-      const gap = Math.hypot(state.qb.x - back.x - e.dx, state.qb.y - back.y - e.dy);
+      // (On the measured clock he runs through the mesh himself.)
+      const own = plannedMesh(state);
+      if (own) assert.equal(e, null, "the back is drawn where he runs");
+      else assert.ok(e && e.id === back.id, "the back is drawn stepping in");
+      const [dx, dy] = own ? [0, 0] : [e.dx, e.dy];
+      const gap = Math.hypot(state.qb.x - back.x - dx, state.qb.y - back.y - dy);
       closest = Math.min(closest, gap);
-      stepped = Math.max(stepped, Math.hypot(e.dx, e.dy));
+      stepped = Math.max(stepped, Math.hypot(dx, dy));
     }
     if (state.ball.state === "air") {
       assert.ok(isFlip(state));
@@ -690,7 +708,19 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   assert.ok(seen.ride > 40 && seen.flip > 10 && seen.low > 10 && seen.reach > 5, JSON.stringify(seen));
   // (It comes up to his chest and no higher.)
   assert.ok(caughtAt <= 1.5 && highest < caughtAt + 0.1, `the flip rose to ${highest.toFixed(2)} yd`);
-  assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
+  if (plannedMesh(flipped)) {
+    assert.ok(closest > 0.6 && closest < 1, `the back ran ${closest.toFixed(2)} yd from the quarterback`);
+    // A meeting planned wider than an arm's reach still draws him in, by
+    // no more than it is too wide.
+    const back = flipped.offense.find((p) => p.routeKey === "mesh");
+    const wide = Object.assign(Object.create(flipped), { mesh: { ...flipped.mesh, x: flipped.mesh.qx + 1.15, y: flipped.mesh.qy }, phase: "dead", rpoGave: true, carrier: null, result: { kind: "run" } });
+    back.x = flipped.qb.x + 1.6;
+    back.y = flipped.qb.y;
+    const other = createMeshEase();
+    let e = null;
+    for (let f = 0; f < 60; f++) e = other.update(wide, f / 60);
+    assert.ok(e && Math.abs(Math.hypot(e.dx, e.dy) - 0.2) < 0.01, "drawn in by what the plan leaves over");
+  } else assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
 
   // No press: the ball rides to the back, and at the whistle he has it.
   const given = playCall(m, { ...shovel, seed: seedWhere(m, shovel, null, (st) => st.result.kind === "run") }, null, (state, poses) => {
@@ -1375,14 +1405,36 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
   const m = await load();
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   // The TE screen: set as a blocker while his route holds him, then out.
+  // On the measured bodies he slips out at about 3 yd/s and, once out,
+  // shows for the ball with his chest to the quarterback; and the back
+  // going to his block tops out near 5.
+  const { measuredScreen } = await js("gameday/screen-pace.js");
+  const call = { seed: 4, formation: "aceTwins", concept: "teScreen" };
+  const probe = m.engine.createSnap(snapSetup(m, { los: 35, kill: "stick", coverage: "cover3", auto: true, ...call }));
+  m.engine.command(probe, { type: "snap" });
+  const measured = measuredScreen(probe);
   const seen = { sold: 0, slipped: 0, ran: 0 };
-  playCall(m, { seed: 4, formation: "aceTwins", concept: "teScreen" }, { at: 1.5, route: "screen", type: "touch" }, (state, poses) => {
+  let shown = 0;
+  let outAt = null;
+  playCall(m, call, { at: measured ? 1.8 : 1.5, route: "screen", type: "touch" }, (state, poses) => {
     const te = state.offense.find((p) => p.routeKey === "screen");
     const o = poses.get(te.id);
     const held = state.t < (te.route.delay || 0) + (te.releaseDelay || 0);
     if (state.phase === "live" && held && state.t > 0.15) {
       assert.equal(o.kind, "block", `the tight end at ${state.t.toFixed(2)} s`);
       seen.sold++;
+    } else if (measured) {
+      if (state.phase === "live" && !held) {
+        const first = te.route.pts[0];
+        if (outAt === null && (te.route.idx >= 1 || Math.hypot(first.x - te.x, first.y - te.y) < (te.route.outBy || 0))) outAt = state.t;
+        if (outAt === null && Math.hypot(te.vx, te.vy) > 1.5) {
+          assert.equal(o.kind, "run", `the tight end at ${state.t.toFixed(2)} s`);
+          seen.slipped++;
+        } else if (outAt !== null && state.t - outAt > 0.3) {
+          assert.ok(apart(o.face, Math.atan2(state.qb.y - te.y, state.qb.x - te.x)) < 0.4, `the tight end shows for the ball at ${state.t.toFixed(2)} s`);
+          shown++;
+        }
+      }
     } else if (state.phase === "live" && !held && Math.hypot(te.vx, te.vy) > 3) {
       assert.equal(o.kind, "run", `the tight end at ${state.t.toFixed(2)} s`);
       seen.slipped++;
@@ -1392,7 +1444,7 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
       if (p.pos === "OL" || p.status !== "blocking" || state.phase !== "live") continue;
       const speed = Math.hypot(p.vx, p.vy);
       const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
-      if (speed > 5.5 && !man && p.vy > 0) {
+      if (speed > (measured ? 4 : 5.5) && !man && p.vy > 0) {
         const b = poses.get(p.id);
         assert.notEqual(b.kind, "block", `${p.id} at ${state.t.toFixed(2)} s, ${speed.toFixed(1)} yd/s`);
         assert.ok(apart(b.face, Math.atan2(p.vy, p.vx)) < 0.6, `${p.id} runs the way he faces`);
@@ -1400,7 +1452,8 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
       }
     }
   });
-  assert.ok(seen.sold > 20 && seen.slipped > 20 && seen.ran > 10, JSON.stringify(seen));
+  assert.ok(seen.sold > 20 && seen.slipped > (measured ? 8 : 20) && seen.ran > 10, JSON.stringify(seen));
+  if (measured) assert.ok(shown > 10, `the tight end showed for the ball on ${shown} steps`);
 
   // Out in front of screens: a blocker with his man in reach is not drawn
   // with his back to him.
