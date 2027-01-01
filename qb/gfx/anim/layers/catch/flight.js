@@ -1,10 +1,11 @@
 // The pass in the air as it is drawn, shared by everyone going for it.
 // While it flies this reads only the shape of the throw and the players
 // on screen. How it ended is read once it has.
-import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { ballHeightAt, THROW_TYPES } from "../../../../js/sim/ball.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
-import { steer, integrate } from "../../../../js/sim/players.js";
+import * as sim from "../../../../js/sim/players.js";
+import { measured, breakNear } from "../../sim-read.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
@@ -22,6 +23,7 @@ function flightOf(F) {
       at: [0, 0, 0], meet: [0, 0, 0], vel: [0, 0, 0], last: [0, 0, 0], lastT: 0, seen: false,
       since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0], rest: [0, 0, 0], run: null, rival: 0, whole: false, scale: 1, lift: null,
       rec: null, foe: null, foeD: 99, recAt: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, recT: -1, settle: 0, shown: 0, skew: 0, other: "", stamp: null,
+      z: 1.45, own: false, dice: 0, dice2: 0, grav: GRAVITY, told: "", toldZ: NaN, toe: false,
       wrap: { ball: null, result: { why: "" }, t: 0 },
     };
     shared.set(F, f);
@@ -43,7 +45,7 @@ export function flightAt(f, t, o = [0, 0, 0]) {
 export function flightVel(f, t, o = [0, 0, 0]) {
   const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
   o[0] = (f.tx - f.fx + f.bx) / span; o[1] = (f.ty - f.fy + f.by) / span;
-  o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - GRAVITY * k * f.T) * f.T) / span;
+  o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - (f.grav || GRAVITY) * k * f.T) * f.T) / span;
   return o;
 }
 
@@ -70,6 +72,29 @@ function begin(f, F, s, b) {
   // The simulation settles the catch on its first step at or past T.
   f.settle = clamp(Math.ceil((f.key + f.T) / DT - 1e-4) * DT - f.key, f.T, f.T + DT);
   f.skew = 0; f.run = null; f.rival = 0; f.whole = false;
+  // Whether this throw has a height of its own.
+  f.z = ballHeightAt(b, b.T);
+  const kind = THROW_TYPES[b.type];
+  f.own = measured(s) || (!!kind && Number.isFinite(b.catchZ) && Math.abs(b.catchZ - kind.catchZ) > 0.02);
+  // The pull the arc falls under, should a throw carry one of its own.
+  const pull = (2 * (ballHeightAt(b, 0) + b.vz0 * b.T - f.z)) / (b.T * b.T);
+  f.grav = Math.abs(pull - GRAVITY) > 0.05 && pull > 1 ? pull : GRAVITY;
+  // Two numbers fixed by the throw alone, the same live and on a tape.
+  f.dice = hash(f.key * 7.13 + f.tx * 3.71 + f.ty * 1.37);
+  f.dice2 = hash(f.ty * 5.31 + f.tx * 1.93 + f.key * 2.17);
+  f.told = ""; f.toldZ = NaN; f.toe = false;
+}
+
+const hash = (v) => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+// What the simulation says of the catch it settled. Read only once the
+// ball has come down: a tape carries it from the start.
+function told(f, s) {
+  const ci = s.catchInfo;
+  if (!ci || typeof ci !== "object") return;
+  if (typeof ci.style === "string") f.told = ci.style;
+  if (Number.isFinite(ci.z) && ci.z > 0.2 && ci.z < 3.5) f.toldZ = ci.z;
+  f.toe = !!ci.toeTap;
 }
 
 // Seconds a tape's clock runs ahead of the simulation's, read off where
@@ -231,6 +256,8 @@ function settle(f, F, s, b, lead, after) {
   }
   f.left = 0;
   flightVel(f, f.meetT, f.vel);
+  told(f, s);
+  if (f.taker && !f.seen && f.toldZ === f.toldZ) f.meet[2] = f.toldZ * (f.lift ? f.lift.scale : 1);
   if (f.loose) {
     f.wrap.ball = tail || b; f.wrap.t = tail ? tail.missT : s.t; f.wrap.result.why = f.why;
     f.touched = deadBall(f.wrap, 0).loose;
@@ -311,19 +338,74 @@ export function arrival(f, s, p, out, def = false) {
     out.x += out.vx * left * 0.8; out.y += out.vy * left * 0.8;
     return out;
   }
+  if (measured(s)) return runOut(f, s, p, out, def, n);
   ghost.x = p.x; ghost.y = p.y; ghost.vx = out.vx; ghost.vy = out.vy; ghost.facing = out.face; ghost.side = p.side;
   ghost.attrs = A; ghost.fatigue = p.fatigue ?? 1; ghost.held = 1; ghost.down = p.down || 0;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
   for (let i = 0, e = el; i < n; ) {
     const k = n - i > 40 ? 2 : 1, h = k * DT;
     i += k; e += h;
-    if (def) steer(ghost, f.tx, f.ty, h, CLOSE);
+    if (def) sim.steer(ghost, f.tx, f.ty, h, CLOSE);
     else if (e > 0.12) {
       const need = Math.hypot(bx - ghost.x, by - ghost.y) / Math.max(0.05, f.T - e);
-      steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
+      sim.steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
     }
-    integrate(ghost, h);
+    sim.integrate(ghost, h);
   }
   out.x = ghost.x; out.y = ghost.y; out.vx = ghost.vx; out.vy = ghost.vy; out.face = ghost.facing;
+  return out;
+}
+
+// The same on the measured bodies. He times his run to meet the ball
+// there, holding his speed when that gets him there, driving or easing
+// off only as far as his legs allow, and bending his path no harder than
+// they can. A break he still runs after the throw is run first.
+const accelOf = (A, v) => (typeof sim.accelAt === "function" ? sim.accelAt(A, v) : A.accel * (1 - v / (A.speed * 1.026)));
+function runOut(f, s, p, out, def, n) {
+  const A = p.attrs, top = A.speed * (p.fatigue ?? 1), lat = A.lat > 0 ? A.lat : 7.5, dec = A.decel;
+  let x = out.x, y = out.y, vx = out.vx, vy = out.vy, face = out.face;
+  const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
+  const K = !s.tape && p.kin && Number.isFinite(p.kin.want) ? p.kin : null;
+  let B = def ? null : breakNear(p, s.t);
+  // A break coverage decides is not foreseen in live play.
+  if (B && (B.off != null || (B.covert && !s.tape) || !(B.t > s.t) || B.t > s.t + n * DT - 0.3 || !Number.isFinite(B.x + B.y))) B = null;
+  const down = p.down > 0 ? p.down : 0, total = n * DT;
+  for (let t = 0; t < total - 1e-6; ) {
+    const left = total - t, h = Math.min(left, left > 0.6 ? 3 * DT : DT);
+    let tx = def ? f.tx : bx, ty = def ? f.ty : by, span = left;
+    if (B && s.t + t >= B.t) B = null;
+    if (B) { tx = B.x; ty = B.y; span = Math.max(0.05, B.t - s.t - t); }
+    const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy), v = Math.hypot(vx, vy);
+    let want = 0, ux = 0, uy = 0;
+    if (d > 0.05 && t >= down) {
+      ux = dx / d; uy = dy / d;
+      const need = d / Math.max(0.05, span);
+      if (def) want = Math.min(top, Math.sqrt(2 * dec * d));
+      else if (B) want = Math.min(top, Math.max(need, B.vCut > 0 ? B.vCut : 0));
+      else {
+        // Through the spot at the pace that meets the ball, unless that
+        // would have him crawl: then he gets under it and waits.
+        want = need > top * 0.55 || need > v * 0.8 ? Math.min(top, need) : Math.min(top, Math.max(need, Math.min(v, Math.sqrt(2 * dec * 0.7 * d))));
+        if (K && t < 0.25) want += (Math.min(top, K.want) - want) * (1 - t / 0.25) * 0.6;
+      }
+    }
+    // Along and across his path.
+    if (v < 0.8) {
+      const ex = ux * want - vx, ey = uy * want - vy, e = Math.hypot(ex, ey), most = Math.max(1, accelOf(A, v)) * h;
+      const k = e > most ? most / e : 1;
+      vx += ex * k; vy += ey * k;
+    } else {
+      const px = vx / v, py = vy / v, along = (ux * px + uy * py) * want, side = (px * uy - py * ux) * want;
+      const goal = Math.max(0, along), dv = goal - v;
+      const nv = v + clamp(dv, -dec * h, Math.max(0.3, accelOf(A, v)) * h);
+      const sv = clamp(side, -lat * h, lat * h);
+      vx = px * nv - py * sv; vy = py * nv + px * sv;
+      const nv2 = Math.hypot(vx, vy);
+      if (nv2 > 1e-6) { vx *= nv / nv2; vy *= nv / nv2; }
+    }
+    x += vx * h; y += vy * h; t += h;
+    if (v > 0.6) { let a = Math.atan2(vy, vx) - face; a = Math.atan2(Math.sin(a), Math.cos(a)); const r = (def ? 7.5 : 9) * h; face += clamp(a, -r, r); }
+  }
+  out.x = x; out.y = y; out.vx = vx; out.vy = vy; out.face = face;
   return out;
 }
