@@ -20,6 +20,7 @@ import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers
 import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
+import { stepFake, turnFake, driveFake, lookFake, fakeFeet } from "./layers/drop/fake.js";
 import { stepDrop, fakeHeld, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -308,7 +309,8 @@ function think(C, m, F, dt, ahead) {
   // Play action: turn away and offer the ball to the back as he comes by.
   let fake = 0, offer = 0;
   if (Z) C.fakeDone = true;
-  const plan = d.fake && s.phase === "live" && !Z ? fakePlan(s, F.ctx) : null;
+  const B = s.playAction || C.laid || init ? stepFake(C, m, F, dt, init) : null;
+  const plan = d.fake && s.phase === "live" && !Z && !B ? fakePlan(s, F.ctx) : null;
   if (plan) C.met = plan.t;
   if (plan && mode === "pocket" && !C.fakeDone && t > span0(s, plan)) {
     const mate = fakeMate(s), at = drawnAt(F.ctx, mate.id) || mate, dx = at.x - X, dy = at.y - Y, gap = hyp(dx, dy);
@@ -331,8 +333,8 @@ function think(C, m, F, dt, ahead) {
   }
   // Begun part way through, the turn and the offer are as far along as they would be.
   const age = plan && mode === "pocket" && init && !C.seedFrom ? [t - span0(s, plan), t - Math.max(span0(s, plan), plan.t - 0.45), t - plan.t - 0.18] : null;
-  let fk_ = ease2(C.fake, fake, fake || Z ? 0.08 : 0.12);
-  ease2(C.show, offer ? 0.85 + 0.15 * C.near : 0, offer ? 0.07 : 0.1);
+  let fk_ = B ? C.fake.x : ease2(C.fake, fake, fake || Z ? 0.08 : 0.12);
+  if (!B) ease2(C.show, offer ? 0.85 + 0.15 * C.near : 0, offer ? 0.07 : 0.1);
   if (age && age[0] > 0 && age[2] < 0.6) {
     const along = (a, h1, h2) => (fake ? damp(h1 * 1.6, a) : age[2] > 0 ? 1 - damp(h2 * 1.6, age[2]) : 0);
     fk_ = fake || age[2] > 0 ? along(age[0], 0.08, 0.12) : 0; set(C.fake, fk_); set(C.show, fake && !offer ? 0 : along(age[1], 0.07, 0.1));
@@ -421,10 +423,16 @@ function think(C, m, F, dt, ahead) {
     // His chest stays square to the snap until it is in his hands.
     const sq = 1 - smooth(C.snap - 0.08, C.snap + 0.14, t);
     if (sq > 0) { chestG = lerp(chestG, DOWNFIELD, 0.85 * sq); hipG = lerp(hipG, DOWNFIELD, 0.35 * sq); }
-    if (fk_ > 0.01 && !kept) {
+    if (fk_ > 0.01 && !kept && !B) {
       hipG = lerp(hipG, C.fakeTo, fk_);
       chestG = lerp(chestG, C.fakeTo + clamp(C.fakeSide * 0.5, -0.4, 0.4), fk_ * (1 - 0.7 * sq));
     }
+  }
+  if (B) {
+    if (init && C.seedFrom) { set(C.hip, C.seedFrom.hip); set(C.chest, C.seedFrom.chest); set(C.head, C.seedFrom.head); }
+    turnFake(B, C, s, dt, look, hipG, chestG, mode === "after" ? hipG : setHip, mode === "after" ? chestG : setChest);
+    hipG = B.hip; chestG = B.chest;
+    if (B.L.boot) C.ending = 0;
   }
   // Both are unwound about downfield, so the blend goes round the front.
   if (ww > 0) {
@@ -480,15 +488,21 @@ function think(C, m, F, dt, ahead) {
     hipG = freeWay(C.hip.x, hipG);
     const cg = hipG + clamp(wrap(chestG - hipG), -1.05, 1.05);
     chestG = C.hip.x + clamp(cg - C.hip.x, -1.15, 1.15); hipG = C.hip.x + clamp(hipG - C.hip.x, -2, 2);
+  } else if (!still && B && B.L.boot) {
+    unwind(C);
+  } else if (!still && W && W.snap) {
+    hipG = DOWNFIELD + wrap(hipG - DOWNFIELD); chestG = hipG + wrap(chestG - hipG);
   } else if (!still) {
     if (mode === "after") hipG = C.hip.x + wrap(hipG - C.hip.x);
-    else unwind(C);
+    else if (!(B && B.wound && B.w > 0)) unwind(C);
     const cg = mode === "after" ? C.hip.x + wrap(chestG - C.hip.x) : chestG;
     hipG = C.hip.x + clamp(hipG - C.hip.x, -2, 2); chestG = C.hip.x + clamp(cg - C.hip.x, -1, 1);
   }
   if ((!th || th.done) && Z) {
     hip = still ? turned(C.hip, hipG) : follow(C.hip, hipG, 0.06 + 0.04 * Z.drop, 10.5 - 3.5 * Z.drop, dt, 140);
     chest = still ? turned(C.chest, chestG) : follow(C.chest, chestG, 0.06 + 0.04 * Z.drop, 11 - 2.5 * Z.drop, dt, 140);
+  } else if ((!th || th.done) && B && !still && driveFake(B, C, hipG, chestG, dt)) {
+    hip = C.hip.x; chest = C.chest.x;
   } else if ((!th || th.done) && W && W.on && !still) {
     hip = trackTurn(W, C.hip, hipG, "gH", dt); chest = trackTurn(W, C.chest, chestG, "gC", dt);
   } else if (!th || th.done) {
@@ -556,7 +570,10 @@ function think(C, m, F, dt, ahead) {
     if (Math.abs(to) > 2.2 && Math.abs(was) > 0.5 && to * was < 0) to += Math.sign(was) * 2 * Math.PI;
     hg = chest + clamp(to, -1.4, 1.4);
   } else hg = chest + clamp(wrap(hg - chest), -1.4, 1.4);
-  if (kept) set(C.head, chest + wrap(kept.a[2] - chest)); else turned(C.head, hg, th ? 0.05 : Z ? 0.05 : 0.07, Z ? 13 : 9);
+  if (B && !(th && !th.done) && B.w > 0) hg = lookFake(B, C, chest, look, dt);
+  if (kept) set(C.head, chest + wrap(kept.a[2] - chest));
+  else if ((B && !(th && !th.done) && B.w > 0) || (W && W.snap)) set(C.head, hg);
+  else turned(C.head, hg, th ? 0.05 : Z ? 0.05 : 0.07, Z ? 13 : 9);
   let nod = mode === "stance" ? (C.underC ? -0.05 : 0.05) : 0.06 + 0.15 * fk_;
   if (mode === "after") { const b = s.ball; nod = s.phase === "air" && b.z ? -clamp(Math.atan2((b.z - 2) , Math.max(6, hyp(b.x - X, b.y - Y))), 0, 0.4) : 0.05; }
   ease2(C.nod, nod, 0.12);
@@ -747,7 +764,7 @@ function home(C, i, k, X, Y) {
     const c0 = Math.cos(S.hip), s0 = Math.sin(S.hip), dx = (S.L[0] - S.R[0]) / 2, dz = (S.L[1] - S.R[1]) / 2;
     const wl = clamp((dx * c0 - dz * s0) * 1.1, 0.2, 0.24), fl = clamp(dx * s0 + dz * c0 + 0.06, 0.2, 0.26);
     o = off(way, sg * wl, sg * fl);
-    const far = Math.max(C.fake.x, th && !th.done ? 0 : smooth(0.7, 1.3, Math.abs(wrap(hip - setHip))));
+    const far = Math.max(C.fake.x, C.laid ? C.laid.far : 0, th && !th.done ? 0 : smooth(0.7, 1.3, Math.abs(wrap(hip - setHip))));
     if (far > 0.01) { const q = off(hip, sg * 0.18, sg * 0.1); o = [lerp(o[0], q[0], far), lerp(o[1], q[1], far)]; }
     yaw = hip + (i ? -0.2 : 0.45);
   }
@@ -789,9 +806,9 @@ function feet(C, m, dt, init) {
   for (const ft of A) { ft.px = ft.x; ft.py = ft.y; }
   C.sinceLift += dt; C.rest += dt;
   // Steps a second, and how far each foot carries him.
-  const Z = C.free;
-  const cad = Z ? Z.cad : clamp(2.9 + 0.5 * v, 3, 5.6), cyc = 2 / cad, reach = lerp(0.42, 0.62, smooth(2, 5, v));
-  const duty = Z ? Z.duty : clamp(reach / Math.max(v * cyc, 1e-3), 0.3, 0.62), half = ((v * cyc * duty) / 2) * k;
+  const Z = C.free, Y = Z || C.stride;
+  const cad = Y ? Y.cad : clamp(2.9 + 0.5 * v, 3, 5.6), cyc = 2 / cad, reach = lerp(0.42, 0.62, smooth(2, 5, v));
+  const duty = Y ? Y.duty : clamp(reach / Math.max(v * cyc, 1e-3), 0.3, 0.62), half = ((v * cyc * duty) / 2) * k;
   const walking = v > (C.gait || (C.dropping && C.t < 0.6) ? 0.6 : 1.1) && C.mode !== "stance";
   const busy = A[0].sw || A[1].sw;
   const ground = (ft) => { const g = home(C, ft.i, k, BX, BY); return { g, lag: -((ft.x - g[0]) * ux + (ft.y - g[1]) * uy), err: hyp(ft.x - g[0], ft.y - g[1]) / k + Math.max(0, Math.abs(wrap(g[2] - ft.yaw)) - 0.5) * 0.3, out: hyp(ft.x - BX, ft.y - BY) / k }; };
@@ -817,9 +834,9 @@ function feet(C, m, dt, init) {
   const held = casting && !waits && v < 1.3 && th.t < Math.min(th.S.hold, 0.55);
 
   const swinging = A[0].sw || A[1].sw;
-  if (dt > 0) {
+  if (dt > 0 && !(C.laid && fakeFeet(C.laid, C, G, lift))) {
     if (walking) {
-      let i = C.gait && C.lastLift >= 0 ? 1 - C.lastLift : C.dropping && C.t < 0.5 && uy < -0.7 && !C.n ? 1 : G[0].lag > G[1].lag ? 0 : 1;
+      let i = C.gait && C.lastLift >= 0 ? 1 - C.lastLift : C.dropping && C.t < 0.5 && uy < -0.7 && !C.n ? (C.laid ? C.laid.lead : 1) : G[0].lag > G[1].lag ? 0 : 1;
       // Whichever foot is left far behind goes first.
       if (!A[1 - i].sw && G[1 - i].lag > G[i].lag + 0.4 * k && (C.t > 0.4 || C.n)) i = 1 - i;
       const ahead = ((A[0].x - BX) * ux + (A[0].y - BY) * uy) / k;
@@ -834,25 +851,25 @@ function feet(C, m, dt, init) {
         lift(C, ft, clamp(-th.t - 0.08, 0.19, 0.28), lerp(0.07, 0.16, smooth(1.5, 5.5, v)));
         C.gait = 1;
       } else if (!ft.sw && !(stay && !i) && ((free && C.sinceLift > due && (lg > half * 0.7 || (C.sinceLift > due * 1.6 && lg > -0.05 * k))) || (stay && i && ft.down > 0.1 && lg > 0.05 * k) || (lg > Math.max(half, 0.2 * k) + 0.1 * k && (!o.sw || o.sw.u > 0.25)) || (!C.n && C.t < 0.6) || (!C.gait && free && lg > 0.1 * k))) {
-        if (Z) lift(C, ft, Z.dur, Z.h);
+        if (Y) { lift(C, ft, Y.dur, Y.h); if (!Z) ft.sw.g = Y.g; }
         else lift(C, ft, clamp(cyc * (1 - duty), 0.21, 0.27), lerp(0.07, 0.16, smooth(1.5, 5.5, v)));
         C.gait = 1;
       }
     } else if (!swinging) {
       C.gait = 0;
-      const hi = plant ? 1 : G[0].err >= G[1].err ? 0 : 1, i = C.pulse > 0.1 && G[0].err > 0.05 ? 0 : hi;
+      const hi = plant ? 1 : C.laid && C.laid.first ? C.laid.lead : G[0].err >= G[1].err ? 0 : 1, i = C.pulse > 0.1 && G[0].err > 0.05 ? 0 : hi;
       const tol = C.pulse > 0.1 ? 0.05 : C.fixing ? 0.1 : C.mode === "after" ? 0.24 : C.mode === "stance" ? 0.12 : 0.16;
       // Feet left crossed under hips that turned step out at once.
       const lw = off(C.hipOut, 1, 0), tangled = !!th && th.gone && th.t > 0.12 && ((A[0].x - A[1].x) * lw[0] + (A[0].y - A[1].y) * lw[1]) < 0.06 * k;
       const may = !held || (G[i].out > 0.65 && th.t > 0.12) || tangled;
       // The first step out of the snap is the back foot going.
       const opening = C.dropping && C.t < 0.35 && !C.n && C.depth > 1 && C.fake.x < 0.01;
-      if (may && !opening && (G[i].err > tol || (tangled && G[i].err > 0.04)) && C.rest > (tangled ? 0.01 : 0.04)) {
+      if (may && !opening && (G[i].err > tol || (tangled && G[i].err > 0.04) || (C.laid && C.laid.first)) && C.rest > (tangled ? 0.01 : 0.04)) {
         lift(C, A[i], clamp(0.18 + G[i].err * 0.3, 0.2, 0.34), clamp(0.04 + G[i].err * 0.12, 0.045, 0.1)); C.fixing = true;
       } else {
         if (C.rest > 0.1) C.fixing = false;
         // Loose feet in the set.
-        if (!held && C.mode === "pocket" && C.ready.x > 0.9 && C.show.x < 0.1 && C.rest > C.chop) {
+        if (!held && C.mode === "pocket" && C.ready.x > 0.9 && C.show.x < 0.1 && C.rest > C.chop && !(C.laid && !C.fakeDone)) {
           const j = C.lastLift >= 0 ? 1 - C.lastLift : 0, r = hash(C.n + m.seed), g = G[j].g, w = off(C.hip.x, (r - 0.5) * 0.07 * k, (hash(r * 50) - 0.5) * 0.07 * k);
           lift(C, A[j], 0.18 + r * 0.05, 0.04 + 0.02 * r, [lerp(A[j].x, g[0], 0.5) + w[0], lerp(A[j].y, g[1], 0.5) + w[1], g[2]]); A[j].sw.loose = true;
           C.chop = 0.2 + 0.45 * hash(C.n * 3.1);
@@ -888,7 +905,7 @@ function feet(C, m, dt, init) {
           // How far a foot may cross the midline.
           const lw = off(C.hipOut, 1, 0), over = -0.16 - (((g[0] - NX) * lw[0] + (g[1] - NY) * lw[1]) * ft.sg) / k;
           if (over > 0 && !S.brace) { g[0] += lw[0] * over * ft.sg * k; g[1] += lw[1] * over * ft.sg * k; }
-          const far = hyp(g[0] - NX, g[1] - NY) / ((Z ? Z.far : 0.46) * k);
+          const far = hyp(g[0] - NX, g[1] - NY) / ((Y ? Y.far : 0.46) * k);
           if (far > 1) { g[0] = NX + (g[0] - NX) / far; g[1] = NY + (g[1] - NY) / far; }
         }
         if (Z && S.set && !S.to) freeLand(Z, C, S, g, rem, BX, BY, dt);
@@ -921,7 +938,7 @@ function feet(C, m, dt, init) {
     }
     ft.down += dt;
     let heel = C.mode === "stance" ? 0 : C.mode === "after" && !th ? 0.02 : 0.1;
-    if (walking && !(plant && !ft.i)) heel += (Z ? 0.45 + 0.25 * Z.g : 0.45) * smooth(0, 0.35, G[ft.i].lag / k);
+    if (walking && !(plant && !ft.i)) heel += (Y ? 0.45 + 0.25 * Y.g : 0.45) * smooth(0, 0.35, G[ft.i].lag / k);
     if (casting && !waits && !ft.i && th.t < 0.5) heel = 0.1 * (1 - ease(th.e * 2));
     if (casting && ft.i === 1) heel = Math.max(heel, 0.5 * ease((th.t + 0.1) / 0.2) * (1 - ease(th.t / 0.5 - 0.6)));
     ft.heel = init ? heel : ft.heel + (heel - ft.heel) * damp(0.04, dt);
@@ -1005,7 +1022,7 @@ function build(C, m, F, dt) {
       const r0 = hyp(d[0], d[2]) || 1;
       let q = Math.sqrt(Math.max(0, max * max - d[1] * d[1])) / r0;
       // Through a throw it is drawn in over a few frames.
-      if ((cast || C.free || (C.drop && C.drop.w > 0)) && !first) q = Math.max(q, 1 - (3 * dt) / r0);
+      if ((cast || C.free || C.laid || (C.drop && C.drop.w > 0)) && !first) q = Math.max(q, 1 - (3 * dt) / r0);
       a = [hp[0] + d[0] * q, a[1], hp[2] + d[2] * q];
       const w0 = toWorld(f, A.a), w1 = toWorld(f, a); ft.x += w1[0] - w0[0]; ft.y += w1[1] - w0[1];
     }
@@ -1027,7 +1044,7 @@ function build(C, m, F, dt) {
   for (let i = 0; i < 2; i++) {
     const A = feetAt[i], L = legs[i];
     let k = wrap(L.k + C.part[i]);
-    if (!first && C.free) k = C.knees[i] + clamp(wrap(k - C.knees[i]) * damp(0.025, dt), -9 * dt, 9 * dt);
+    if (!first && (C.free || (C.laid && C.laid.w > 0 && !(dw > 0)))) k = C.knees[i] + clamp(wrap(k - C.knees[i]) * damp(0.025, dt), -9 * dt, 9 * dt);
     else if (!first && dw > 0 && !cast) k = C.knees[i] + clamp(wrap(k - C.knees[i]) * damp(0.03, dt), -8 * dt, 8 * dt);
     else if (!first) k = C.knees[i] + clamp(wrap(k - C.knees[i]), -12 * dt, 12 * dt);
     C.knees[i] = k;
