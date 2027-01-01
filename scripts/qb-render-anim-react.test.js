@@ -29,10 +29,11 @@ test.before(async () => {
 });
 
 const core = (o = {}) => mods.core.createCore({ ...env, layers: ["react"], ...o });
-const snap = (id) => {
-  const P = mods.plays.PLAYS.find((p) => p.id === id);
-  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
-};
+const play = (P) => mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+const snap = (id) => play(mods.plays.PLAYS.find((p) => p.id === id));
+// An interception to use when the shared one no longer ends in one.
+const PICKED = { date: "2027-01-10", book: "reid", pick: "o_Z", at: 3.4 };
+const intercepted = () => (snap("pick").finish().state.result.kind === "int" ? snap("pick") : play(PICKED));
 // A core showing one state, `step(seconds)` moving it on.
 function show(c, state, more = {}) {
   let now = 1, cut = true, d = null;
@@ -97,7 +98,7 @@ test("a first down is signalled within half a second, with varied and staggered 
 });
 
 test("the defense celebrates an interception and the passer reacts once his throw is done", () => {
-  const p = snap("pick"), s = p.state, c = core();
+  const p = intercepted(), s = p.state, c = core();
   while (!p.over && s.phase !== "air") p.tick();
   assert.equal(s.phase, "air", "the ball is thrown");
   const v = show(c, s);
@@ -107,6 +108,7 @@ test("the defense celebrates an interception and the passer reacts once his thro
     if (q.qb && q.qb.on && q.react && q.react.posed) { over = true; if (q.qb.th && !q.qb.th.done) early = true; }
   };
   while (!p.over) { p.tick(); p.tick(); watch(v.frame(1 / 30)); }
+  assert.equal(s.result && s.result.kind, "int", "the ball is intercepted");
   const d = v.step(1.2, 1 / 30, watch);
   sane(c, d);
   const D = driven(d).filter((m) => m.it.p.side === "D");

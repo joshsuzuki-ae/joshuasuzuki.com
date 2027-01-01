@@ -493,13 +493,19 @@ test("a man snapped in jet motion goes round from where the snap found him", asy
   assert.ok(near > 0.7, `passes ${near.toFixed(2)} from him`);
 });
 
+// A drop on which he has turned to face downfield while still going back.
+const LONG_DROP = "dagger";
+
 test("leaving the drop to run on the same gait, his hips ease over", async () => {
   const w = await world();
-  const state = snapOf(w, { concept: "dagger" });
+  const state = snapOf(w, { concept: LONG_DROP });
   const P = passer(w, state, { scale: 1 });
   w.E.command(state, { type: "snap" });
   let f = null;
-  for (let i = 0; i < 50; i++) {
+  // (Until he has turned to face downfield, so that running he goes on
+  // stepping back.)
+  const back = () => { const v = Math.hypot(P.qb.vx, P.qb.vy) || 1; return -(P.qb.vx * Math.cos(f.pose.face) + P.qb.vy * Math.sin(f.pose.face)) / v; };
+  for (let i = 0; i < 50 || (i < 100 && back() < 0.65); i++) {
     w.E.step(state);
     f = P.frame();
   }
