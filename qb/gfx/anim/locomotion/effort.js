@@ -3,6 +3,7 @@
 // a receiver's head fake, the lower, harder stride of a ball carrier or a
 // defender closing on the ball, and each player's own way of running.
 import { clamp, smooth, wrap, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
+import { stepBreak } from "../layers/routes/body.js";
 
 const S = () => ({ x: 0, v: 0 });
 const SPRINGS = ["brake", "load", "bend", "push", "fake", "lead", "flip", "fwd", "back", "side", "own", "carry", "urge", "w", "arms"];
@@ -45,7 +46,7 @@ export function styleOf(seed, heavy = 0, slot = -1) {
 export function createEffort(seed) {
   const E = { seed, heavy: 0, slot: -1, style: styleOf(seed), live: false, fresh: true, cover: false, held: 0, side0: 0, out: 0, known: 0, fakeFor: 0, fakeOn: 0, top: 0,
     cadence: 1, drive: 0, sink: 0, splay: 0, tx: 0, tz: 0, upright: 0,
-    pitch: 0, roll: 0, yaw: 0, head: 0, nod: 0, pump: 0, wideL: 0, wideR: 0, cross: 0, elbow: 0, fore: 0, rock: 0, turn: 0, mid: 0, armL: 0, armR: 0 };
+    pitch: 0, roll: 0, yaw: 0, head: 0, nod: 0, pump: 0, wideL: 0, wideR: 0, cross: 0, elbow: 0, fore: 0, rock: 0, turn: 0, mid: 0, armL: 0, armR: 0, brk: null };
   for (const k of SPRINGS) E[k] = S();
   return E;
 }
@@ -63,6 +64,12 @@ function ease(E, s, goal, half, dt) {
 
 // Before the gait is chosen. I is inp.steer or null.
 export function stepEffort(a, I, dt) {
+  gatherEffort(a, I, dt);
+  // A route break under way (layers/routes.js).
+  const K = a.effort.brk;
+  if (K && K.live) stepBreak(K, a, a.effort, dt);
+}
+function gatherEffort(a, I, dt) {
   const E = a.effort;
   const want = I ? clamp(I.effort || 0, 0, 1) : 0;
   if (!E.live) {

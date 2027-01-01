@@ -5,6 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
+import { keepsGait, holdsFeet, gaitBreak } from "../layers/routes/body.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const H = Math.PI / 2, SECTORS = [0, H, -H, Math.PI], NAMES = ["run", "shuffle", "shuffle", "backpedal"];
@@ -246,6 +247,7 @@ export function createBlend(a) {
   }
 
   function tryShot(v) {
+    if (keepsGait(a.effort.brk)) return false;
     if (a.ahead) foresee(0.4);
     if (a.steer.live && !a.steer.given && (st.sector !== 0 || a.steer.flip || Math.abs(relOf()) > 1.2)) return false;
     if (st.sector !== 0) {
@@ -320,6 +322,7 @@ export function createBlend(a) {
     return true;
   }
   function tryCut(v) {
+    if (keepsGait(a.effort.brk)) return false;
     const R = a.route;
     if (R && Math.abs(R.turn) > 0.8) {
       // The intended break is known.
@@ -391,7 +394,9 @@ export function createBlend(a) {
     st.top = Math.max(v, st.top - dt * 5);
     if (!st.mode) { if (v < 0.5) toIdle(idle, 0); else if (a.match) enterAt(a.match); else toLoco(0); }
 
-    if (st.mode === "idle") {
+    const K = a.effort.brk, held = holdsFeet(K);
+    if (held && gaitBreak(K, st, v, dt, toLoco, toIdle, idle)) { /* the break keeps time */ }
+    else if (st.mode === "idle") {
       // Wait a moment on a forward start to see how hard it is.
       const waits = authored && on && !a.ahead && startsFrom(st.idle) && Math.abs(rel) < 0.8 && v < 0.9 && st.go < 0.1 && st.idle !== N.stance_receiver;
       if (v > (authored ? 0.35 : on && st.idle !== N.ready ? 0.8 : 0.5)) {
@@ -456,7 +461,7 @@ export function createBlend(a) {
         // Stay in the backpedal's crouch until the hips have opened.
         if (st.mode === "turn") ctl.sink = 0.08 * (1 - smooth(c.mid, c.mid + 0.4, st.t));
       }
-    } else if (st.mode === "loco") loco(step);
+    } else if (st.mode === "loco") { loco(step); if (held) st.phase = ph01(K.c / 2); }
 
     if (st.mode === "loco") {
       const S = a.steer, steered = S.live && !S.given && S.way >= 0;
@@ -478,6 +483,7 @@ export function createBlend(a) {
       ctl.stride = 1 + clamp(v / cv - 1, isLoco ? -0.5 : -0.25, isLoco ? 0.25 : 0.3) * smooth(0.2, 0.8, v);
       ctl.dirX = cx; ctl.dirZ = cz;
     }
+    if (K && K.live) { ctl.lean *= 1 - K.w; ctl.warp *= 1 - (held ? 1 : 0.5 * K.w); }
     evalNow(a.raw, 0);
     if (st.cut) {
       // Cuts are often joined close to the plant, so the hips settle down
