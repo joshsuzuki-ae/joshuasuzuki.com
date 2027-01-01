@@ -15,7 +15,8 @@ export const LANDS = 1.0, LONGEST_SLOW = 2;
 const KINDS = new Set(["sack", "complete", "scramble", "run"]);
 const ends = (s) => {
   const r = s && s.phase === "dead" ? asPlayed(s.result) : null;
-  return !!r && KINDS.has(r.kind) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
+  // An interception ends in a fall only where the struggle was played out.
+  return !!r && (KINDS.has(r.kind) || (r.kind === "int" && !!s.tackle && !r.pick6)) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
 };
 const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);
 
@@ -35,18 +36,39 @@ function all22(view) {
   return c === "all22" || c === null || c === undefined;
 }
 
+// Whether the picture now in use draws the men in `s.tackle` going down
+// before the whistle, so that they lie on the turf at `s.tackle.t1`.
+// False with the earlier renderer, and for a sack seen from the helmet,
+// whose fall still follows the whistle.
+function earlyIn(game, s) {
+  if (!s || !s.tackle || !game) return false;
+  const a = sideOf(game);
+  if (!a || typeof a.drawnEarly !== "function" || !a.drawnEarly(s)) return false;
+  const view = game.view, r = asPlayed(s.result);
+  return !(view && view.mode === "helmet" && (s.tackle.kind === "sack" || (r && r.kind === "sack")));
+}
+let asking = null;
+// The same for the page's own aftermath, for game flow and sound to ask.
+export const drawnEarly = (s) => (asking ? asking(s) : false);
+
 export function createAftermath(game) {
   let off = false, side = null, told = false;
+  const early = (s) => {
+    if (off) return false;
+    try { return earlyIn(game, s); } catch (err) { return false; }
+  };
+  asking = early;
   let on = null; // { lp, s, id, len, real, own, set, onward }
   let seen = null; // the loop last looked at
   let rolling = false; // it was playing short of its end
   let liveOf = null; // the play whose live aftermath the film camera showed
   let count = 0;
-  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false };
-  const keep = { state: null, keep: true };
+  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false, frames: null };
+  const keep = { state: null, keep: true, frames: null };
 
   const tell = (n) => { told = !!n; return side.tell(n); };
-  const show = () => { const len = tell(news); news.state = null; return len; };
+  const show = () => { news.frames = game.app.frames || null; const len = tell(news); news.state = news.frames = null; return len; };
+  const retain = (s) => { keep.state = s; keep.frames = game.app.frames || null; side.tell(keep); keep.state = keep.frames = null; told = false; };
   const quiet = () => { if (told && side) tell(null); };
 
   function end() {
@@ -86,7 +108,7 @@ export function createAftermath(game) {
     if (!lp || !tape || app.replay) {
       end();
       if (!app.replay && !lp) {
-        keep.state = s; side.tell(keep); keep.state = null; told = false;
+        retain(s);
         liveOf = open ? s : null;
       } else { quiet(); liveOf = null; }
       seen = lp; rolling = false;
@@ -117,11 +139,13 @@ export function createAftermath(game) {
       Object.assign(news, { state: s, id: on.id, dt: lp.paused ? 0 : step * pace(lp), last, onward: on.onward });
       show();
     } else if (rests) {
-      keep.state = s; side.tell(keep); keep.state = null; told = false;
+      retain(s);
     } else quiet();
   }
 
   return {
+    // Whether `s.tackle` is drawn going down before the whistle.
+    drawnEarly: early,
     // Whether a fall is playing out on the replay's last frame.
     get on() { return !!on && !off && on.real * pace(on.lp) < on.len; },
     // Once a frame, before the picture is drawn. `game` is { app, view,

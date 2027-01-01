@@ -37,6 +37,7 @@ const gait = (P, C, phase, rate = 1) => phase + (C.gone / P.cycle) * rate + Math
 // Where the simulation is expected to have the carrier at `t`.
 function pathAt(P, t) {
   const u = sat((t - P.t0) / P.total), e = 1 - (1 - u) * (1 - u);
+  if (P.way) { const w = P.way(u); return [w[0] / P.scale, w[1] / P.scale]; }
   return [lerp(P.at[0], P.spot[0], e) / P.scale, lerp(P.at[1], P.spot[1], e) / P.scale];
 }
 
@@ -230,11 +231,10 @@ function downOf(P, C, m) {
     if (P.kind === "drag") { const a = P.drive > 0.05 ? 0.6 : 0; return { f: sat(C.age / P.total), e: a * ease((C.s - 0.1) / 0.9) + (1 - a) * topple(C.f), g: C.g }; }
     // A diver is on the ground well before the man he tripped.
     if (P.kind === "dive") { const T = clamp(P.total * 0.5, 0.35, 0.5), f = sat(C.age / T); return { f, e: topple(f), g: Math.max(0, C.age - T) }; }
-    const lag = P.kind === "hit" ? 0 : 0.03, f = sat((C.t - P.fallT - lag) / P.drop);
-    return { f, e: topple(f), g: Math.max(0, C.g - lag) };
+    const lag = P.kind === "hit" ? 0 : 0.03, f = sat((C.t - P.fallT - lag) / (P.drop - lag));
+    return { f, e: topple(f), g: C.g };
   }
-  const start = Math.max(P.fallT + 0.03 * m.i, m.from + 0.12), dur = clamp(P.drop, 0.45, 0.6);
-  const end = Math.max(start + 0.48, Math.min(P.t1 + 0.12, start + dur));
+  const [start, end] = m.goes;
   const f = sat((C.t - start) / (end - start));
   return { f, e: topple(f), g: Math.max(0, C.t - end) };
 }
@@ -245,8 +245,7 @@ function tacklerOff(P, m) {
     if (P.kind === "drag") return P.drive > 0.05 ? 0.22 * P.drive : 0.1 * P.drop;
     return P.drive + 0.08 * P.drop;
   }
-  const start = Math.max(P.fallT + 0.03 * m.i, m.from + 0.12), dur = clamp(P.drop, 0.45, 0.6);
-  const end = Math.max(start + 0.48, Math.min(P.t1 + 0.12, start + dur));
+  const [start, end] = m.goes;
   return (m.stays ? end + 0.1 : start + 0.08 * (end - start)) - m.from;
 }
 
@@ -441,6 +440,11 @@ export function prepare(P) {
     if (!m.i) continue;
     const r = restOf(P, m), face = m.bearing + Math.PI, lt = flatDir(face + Math.PI / 2);
     const d = (r[0] - ox) * lt[0] + (r[1] - oy) * lt[1];
+    if (!m.lead) {
+      // Down with the others, or as soon after as a late arrival can be.
+      const start = Math.max(P.fallT + 0.02 * (m.i - 1), m.from + 0.08);
+      m.goes = [start, Math.max(start + 0.4, Math.min(P.t1 + 0.05, start + clamp(P.drop, 0.42, 0.6)))];
+    }
     m.hs = Math.abs(d) > 0.08 ? Math.sign(d) : P.side;
     m.swing = m.lead ? wrap(P.travel + Math.PI - m.lie * 0.55 - m.bearing) : 0;
     const held = m.bearing + (m.lead ? P.turn * 0.35 * P.S.turn + (P.kind === "drag" ? 0.6 * m.swing : 0) : 0);
@@ -505,10 +509,9 @@ function layOut(P, bodies, had) {
   // Long enough for the latest man who could still join, so that one more
   // joining changes nothing for the others.
   const n = Math.max(4, Math.ceil((P.total + 1.1 + P.settle + 0.3) * RATE) + 1);
-  const ax = P.at[0] / P.scale, ay = P.at[1] / P.scale, bx = P.spot[0] / P.scale, by = P.spot[1] / P.scale;
   const when = (i) => {
-    const t = P.t0 + i / RATE, u = sat((t - P.t0) / P.total), e = 1 - (1 - u) * (1 - u);
-    const C = clock(P, t, lerp(ax, bx, e), lerp(ay, by, e));
+    const t = P.t0 + i / RATE, E = pathAt(P, t);
+    const C = clock(P, t, E[0], E[1]);
     C.pile = 0;
     return C;
   };

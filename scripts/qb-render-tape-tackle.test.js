@@ -22,6 +22,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", bundled: "gfx/anim/bundled.js",
     view: "fp/js/view.js", fall: "gfx/render/fall.js", read: dir + "read.js", plan: dir + "plan.js", pose: dir + "pose.js", sim: "js/sim/contact.js",
+    engine: "js/sim/engine.js", past: dir + "past.js", after: "gfx/anim/aftermath.js", page: "fp/js/motion/aftermath.js", rec: "fp/js/motion/tape-recording.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -33,7 +34,7 @@ test.before(async () => {
   for (const P of order) {
     if (P.pick === "hold") continue;
     const T = snap(P).finish().state.tackle;
-    if (T && T.carrier !== "o_QB") { chosen = { P, t0: T.t0 }; break; }
+    if (T && T.carrier !== "o_QB" && T.carrier.startsWith("o_")) { chosen = { P, t0: T.t0 }; break; }
   }
   assert.ok(chosen, "some preview play ends in a tackle");
 });
@@ -65,7 +66,13 @@ test("the record is read defensively and only where it applies", () => {
   assert.equal(tackleOf(s), T);
   assert.equal(tackleOf({ ...s, tackle: null }), null);
   assert.equal(tackleOf({ ...s, physics: 1 }), null, "old movement keeps the old fall");
-  assert.equal(tackleOf({ ...s, tackle: { ...T, carrier: "d_B" } }), null, "returns keep their ending");
+  const back = { ...T, carrier: "d_B", by: "o_X" };
+  assert.equal(tackleOf({ ...s, tackle: back }), back, "a return after an interception is covered");
+  assert.equal(readTackle({ ...s, tackle: back }).up, -1);
+  assert.equal(tackleOf({ ...s, tackle: { ...back, spot: { x: 20, y: -1 } } }), null, "over the goal line he runs for");
+  assert.equal(tackleOf({ ...s, tackle: { ...T, spot: { x: 20, y: 101 } } }), null);
+  assert.ok(M.read.drawnEarly(s) && M.read.drawnEarly({ ...s, tackle: back }));
+  for (const q of [null, {}, { ...s, tackle: null }, { ...s, physics: 1 }, { ...s, tackle: { ...T, by: "nobody" } }]) assert.equal(M.read.drawnEarly(q), false);
   assert.equal(tackleOf({ ...s, tackle: { ...T, t0: NaN } }), null);
   // A run's result is known before contact; it changes nothing.
   assert.equal(tackleOf({ ...s, result: { kind: "run" } }), T);
@@ -130,7 +137,7 @@ test("one more man joining, or a wrap turning into a gang, moves nobody", () => 
   assert.deepEqual(one.at(0.15)[1], two.at(0.15)[1]);
   assert.deepEqual(one.at(1.2)[1], two.at(1.2)[1]);
   // Seen only at its end, a wrap that became a gang is laid out as a wrap.
-  for (const crowd of [0, 2]) {
+  for (const crowd of M.read.STRAIGHT ? [0, 2] : []) {
     const men = [{ id: "o_X", side: "O", x: 20, y: 40, vx: 0, vy: 5 }];
     for (let i = 0; i < 3; i++) men.push({ id: "d_" + i, side: "D", x: 20.6 + i * 0.1, y: 40.5 + (i && !crowd ? 10 : 0), vx: 0, vy: 3 });
     const s = { t: 3, setup: { seed: 11 }, byId: Object.fromEntries(men.map((m) => [m.id, m])), offense: men.slice(0, 1), defense: men.slice(1) };
@@ -145,9 +152,9 @@ test("one more man joining, or a wrap turning into a gang, moves nobody", () => 
 });
 
 // Plays the chosen snap live from just before contact.
-function live({ scale = 1, fps = 60, strip = false } = {}) {
-  const play = snap(), s = play.state, core = M.core.createCore({ ...env, contact: contact() });
-  for (let n = 0; s.t < chosen.t0 - 0.3 && s.phase !== "dead" && n < 3600; n++) play.tick();
+function live({ scale = 1, fps = 60, strip = false, play = snap(), from = chosen.t0, layers = false, more = {}, each = null } = {}) {
+  const s = play.state, core = M.core.createCore({ ...env, layers, contact: contact() });
+  for (let n = 0; s.t < from - 0.3 && s.phase !== "dead" && n < 3600; n++) play.tick();
   const dt = 1 / fps, seen = new Map();
   let now = 1, acc = 0, dead = 0, d, i = 0, kept = null;
   for (let n = 0; dead < 0.5 && n < 10 * fps; n++) {
@@ -155,8 +162,9 @@ function live({ scale = 1, fps = 60, strip = false } = {}) {
     if (kept) s.tackle = kept;
     while (acc > DT - 1e-9) { acc -= DT; if (s.phase === "dead") dead += DT; else play.tick(); }
     if (strip) { kept = s.tackle; s.tackle = null; }
-    d = core.update({ state: s, theme: env.theme, now, lead: 0, cut: i++ === 0, scale });
+    d = core.update({ state: s, theme: env.theme, now, lead: 0, cut: i++ === 0, scale, ...more });
     assert.equal(core.contactError, null);
+    if (each) each(s, d, dead);
     if (s.tackle && s.phase !== "dead") seen.set(play.frames.length - 1, d.info.get(s.tackle.carrier).head.slice());
   }
   assert.ok(dead >= 0.5, "the play ends");
@@ -166,6 +174,7 @@ function live({ scale = 1, fps = 60, strip = false } = {}) {
 function replayAt(play, core, i, now, more = {}) {
   play.show(i);
   const tape = { t: (i + 1) * DT, step: i, fraction: 0, phase: ["live", "air", "yac", "dead"][play.frames[i].at(-1)], holding: false, paused: false };
+  M.rec.withRecording(tape, play.state, play.frames);
   return core.update({ state: M.view.replayViewState(play.state, tape, M.view.createStateOverlay()), theme: env.theme, now, lead: 0, replay: true, tape, cut: true, ...more });
 }
 
@@ -199,4 +208,113 @@ test("without a struggle the old fall begins at the whistle", () => {
   const L = live({ strip: true });
   const c = L.d.info.get(L.s.carrier).contact;
   assert.ok(c && c.kind === "tackle" && !/takedown/.test(c.clip || ""));
+});
+
+// A snap in which `act(s)` may step in before each tick.
+function steered(P, act) {
+  const play = snap(P), tick = play.tick;
+  play.tick = function () { if (play.state.phase !== "presnap") act(play.state); return tick.call(play); };
+  return play;
+}
+const nearest = (list, c) => list.filter((p) => p !== c && !(p.down > 0)).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+const pageOf = (core, mode = "sky", app = {}) => ({ app, view: { mode }, picture: () => ({ isNew: !!core, world: { world: { parts: { players: { core } } } } }), calm: () => false });
+
+test("a return after an interception ends in the same tackle, live and in the aftermath", () => {
+  // The ball changes hands in the air, so that this holds however plays are tuned.
+  const make = () => steered({ ...chosen.P, pick: "hold" }, (s) => {
+    if (s.phase !== "live" || s.t < 1.5) return;
+    const c = s.defense.find((d) => d.y - s.los > 8 && d.y > 10) || s.defense.at(-1), by = nearest(s.offense, c);
+    Object.assign(s, { phase: "yac", carrier: c.id, catchPoint: { x: c.x, y: c.y }, catchKind: "int", yacStart: s.t });
+    s.ball.state = "carried";
+    Object.assign(c, { vx: 0, vy: -5 });
+    Object.assign(by, { x: c.x + 0.7, y: c.y - 0.5, vx: -2, vy: 2 });
+    M.sim.startTackle(s, c, by, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
+  });
+  const L = live({ play: make(), from: 1.5 }), T = L.s.tackle;
+  assert.equal(L.s.result.kind, "int");
+  for (const id of [T.carrier, T.by]) {
+    assert.equal(L.d.info.get(id).contact.kind, "tackle");
+    assert.ok(L.d.info.get(id).head[2] < 1, `${id} is down`);
+  }
+  const mid = Math.round((T.t1 - 0.1) * 60);
+  const fresh = M.core.createCore({ ...env, contact: contact() });
+  assert.ok(dist(replayAt(L.play, fresh, mid, 5).info.get(T.carrier).head, L.seen.get(mid)) < 0.15);
+
+  const last = L.play.frames.length - 1;
+  L.play.show(last);
+  assert.ok(M.after.falls(L.s));
+  assert.ok(!M.after.falls({ ...L.s, tackle: null }), "without a struggle an interception ends as before");
+  const app = { frames: L.play.frames, loopReplay: { i: last, hold: 0.5, speed: 1, paused: false }, replay: null };
+  const core = M.core.createCore({ ...env, contact: contact() });
+  M.page.createAftermath(pageOf(core, "sky", app)).frame(L.s, { step: last }, DT);
+  assert.ok(app.loopReplay.hold > 0.5, "the replay holds for it");
+  const d = replayAt(L.play, core, last, 6, { tape: { t: (last + 1) * DT, step: last, fraction: 0, phase: "dead", holding: true, paused: false } });
+  assert.ok(core.aftermath.shown >= 0);
+  assert.ok(d.info.get(T.carrier).head[2] < 1, "down in the aftermath");
+});
+
+test("game flow can ask whether the picture draws the fall early", () => {
+  const s = snap().finish().state, core = M.core.createCore({ ...env, contact: contact() });
+  assert.ok(core.aftermath.drawnEarly(s));
+  assert.ok(!M.core.createCore({ ...env, contact: null }).aftermath.drawnEarly(s), "not without contact");
+  const game = pageOf(core), A = M.page.createAftermath(game);
+  assert.ok(A.drawnEarly(s) && M.page.drawnEarly(s));
+  const sack = { ...s, result: { kind: "sack" }, tackle: { ...s.tackle, kind: "sack" } };
+  assert.ok(A.drawnEarly(sack));
+  game.view.mode = "helmet";
+  assert.ok(A.drawnEarly(s));
+  assert.ok(!A.drawnEarly(sack), "a sack seen from the helmet falls after the whistle");
+  M.page.createAftermath(pageOf(null));
+  assert.equal(M.page.drawnEarly(s), false, "not with the earlier renderer");
+});
+
+test("tackled on a scramble, the eye in his helmet goes down before the whistle", () => {
+  const make = () => steered({ ...chosen.P, pick: "hold" }, (s) => {
+    s.setup.scramble = true;
+    if (s.phase !== "live" || s.tackle) return;
+    if (!s.qbRunner && s.t > s.drop.setTime + 0.1) M.engine.command(s, { type: "run", decidedAt: s.t });
+    if (s.qbRunner && s.qb.y > s.los + 2) {
+      const by = nearest(s.defense, s.qb);
+      Object.assign(by, { x: s.qb.x + 0.5, y: s.qb.y + 0.9, vx: 0, vy: -3 });
+      M.sim.startTackle(s, s.qb, by, { kind: "scramble", catcher: s.qb.id, yards: s.qb.y - s.los, by: by.id });
+    }
+  });
+  const T0 = make().finish().state.tackle;
+  assert.ok(T0 && T0.carrier === "o_QB" && T0.kind !== "sack");
+  let high = 0, low = 0, was = null, jump = 0, took = null;
+  const L = live({ play: make(), from: T0.t0, layers: ["takedown"], more: { eyes: "o_QB", steadyEye: true }, each(s, d) {
+    const e = d.info.get("o_QB").eye;
+    if (!s.tackle) { high = e[2]; was = e.slice(); return; }
+    if (was) jump = Math.max(jump, dist(e, was));
+    was = e.slice();
+    if (s.phase === "dead" && !low) { low = e[2]; took = d.info.get(s.tackle.by); }
+  } });
+  assert.deepEqual(L.core.layerErrors, []);
+  assert.ok(high > 1.5 && low < 0.7, `eye from ${high} to ${low}`);
+  assert.ok(jump < 0.25, `no jump (${jump})`);
+  assert.ok(took.contact && took.contact.kind === "tackle" && took.head[2] < 1.1, "the tackler goes down with him");
+  // A held frame stays still.
+  const f = { state: L.s, theme: env.theme, now: L.now, lead: 0, cut: false, scale: 1, eyes: "o_QB", steadyEye: true };
+  const a = L.core.update(f).info.get("o_QB").eye.slice();
+  assert.ok(dist(a, L.core.update(f).info.get("o_QB").eye) < 1e-6);
+});
+
+test("the speeds recorded at contact place the tackle however it is reached", () => {
+  const { s, T } = staged("sack", 1.5, { dur: 0.6, far: 0.6 });
+  const R = M.read.readTackle({ ...s, tackle: { ...T, hit: { cvx: 0, cvy: -2, dvx: 0, dvy: 0, facing: 1.2 } } });
+  const P = M.plan.makePlan(R, { bearing: 0, near: {} }, () => "receiver");
+  assert.ok(Math.abs(P.head - 1.2) < 1e-9, "a sacked quarterback keeps his facing");
+  assert.equal(M.read.readTackle({ ...s, tackle: { ...T, hit: { cvx: NaN } } }).hit, null);
+  const way = M.past.coastPath([0, 40], [1, 43], 2, 6, 1);
+  assert.ok(Math.hypot(...way(0).map((v, i) => v - [0, 40][i])) < 1e-9);
+  assert.deepEqual(way(1), [1, 43]);
+  assert.ok(Math.abs(way(0.01)[1] - 40.06) < 0.01, "he sets off at the speed he had");
+
+  const hit = (s) => { const T = s.tackle; if (T && !T.hit) { const c = s.byId[T.carrier]; T.hit = { cvx: c.vx, cvy: c.vy, dvx: 0, dvy: 0, facing: c.facing }; } };
+  const play = snap(), tick = play.tick;
+  play.tick = function () { tick.call(play); hit(play.state); };
+  const L = live({ play }), E = L.s.tackle, mid = Math.round((E.t1 - 0.1) * 60);
+  const fresh = M.core.createCore({ ...env, contact: contact() });
+  const headOf = (core) => { replayAt(L.play, core, mid, L.now + 1); return core.contact.bodies.get(E.by).head.slice(); };
+  assert.ok(dist(headOf(fresh), headOf(L.core)) < 0.05);
 });

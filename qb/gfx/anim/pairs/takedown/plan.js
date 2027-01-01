@@ -41,7 +41,9 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const r = rng(R.seed), u = Array.from({ length: 14 }, r);
   const kind = R.kind, S = STYLE[kind];
   const bearing = G.bearing, push = bearing + Math.PI;
-  const angle = R.angle ?? G.angle ?? R.guess, A = Math.abs(angle);
+  // A sacked quarterback keeps facing the way he was, wherever he drifted.
+  const faced = kind === "sack" && R.hit && R.hit.facing != null ? R.hit.facing : null;
+  const angle = faced !== null ? wrap(bearing - faced) : R.angle ?? G.angle ?? R.guess, A = Math.abs(angle);
   const head = bearing - angle;
   const side = A > 0.12 && A < 3.02 ? Math.sign(angle) : u[0] < 0.5 ? 1 : -1; // tackler on the carrier's left: +1
   const at = R.at || G.at, spot = R.spot || G.spot || at;
@@ -102,6 +104,11 @@ export function makePlan(R, G, buildOf, scale = 1) {
       if (A > 2.2 || R0 < 0.7) relF = 0.5 + 0.9 * u[2];
       else relF = u[2] < 0.65 ? 2.3 + 0.5 * u[3] : 1.6 + 0.5 * u[3];
   }
+  // The landing the simulation named, where it names one.
+  if (R.lands && kind !== "sack") {
+    const [lo, hi] = R.lands === "forward" ? [0.3, 0.9] : R.lands === "side" ? [1.2, 1.9] : [2.3, 2.9];
+    if (relF < lo || relF > hi) relF = lerp(lo, hi, u[2]);
+  }
   // The ball is in his right arm: seldom flat on that side.
   if (sg < 0 && relF > 1.2 && relF < 2.0) relF = relF < 1.5 ? 1.1 : 2.15;
   relF *= sg;
@@ -123,7 +130,7 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const plan = {
     R, S, kind, scale, t0: R.t0, fallT: R.fallT, t1: R.t1, total, drive, drop,
     bearing, push, angle, head, side, travel, far, speed, F, lie, relF, turn, long, hard, u,
-    at, spot, low, over: kind === "dive" && A < 1.2,
+    at, spot, way: G.way || null, low, over: kind === "dive" && A < 1.2,
     prone: sat(Math.cos(relF) * 0.5 + 0.5), // 1 face down, 0 on his back
     // Hips come to rest a little short of the spot, so the body lies across it.
     rest: -0.25,

@@ -8,7 +8,10 @@ import { Pose, blankPose, blendPose, blendWay, followWay } from "../rig.js";
 import { bodyOf } from "../replay.js";
 import { buildOf as usualBuild, snapSeed } from "../sim-adapter.js";
 import { clamp, sat, smooth, smoother, wrap, lerp } from "../math.js";
-import { tackleOf, readTackle, sameLayout, markOf, begun } from "./read.js";
+import { tackleOf, readTackle, sameLayout, markOf, begun, STRAIGHT } from "./read.js";
+import { recorded, fromFrames, fromTrail, headingOf, heldOffset, guessBearing, coastPath, evenPath } from "./past.js";
+import { canEnter, createEntry } from "./enter.js";
+import { createInside } from "./inside.js";
 import { makePlan } from "./plan.js";
 import { createPoser } from "./pose.js";
 
@@ -42,8 +45,9 @@ function lastStep(s, tape) {
   };
 }
 
-// The side each man holds the carrier from. The simulation keeps it from
-// contact to the whistle, so it reads the same whenever it is looked at.
+// The side each man holds the carrier from. Where the simulation carries
+// him straight it keeps that side to the whistle, so it reads the same
+// whenever it is looked at.
 function sideOf(c, d) {
   if (!c || !d) return undefined;
   const dx = d.x - c.x, dy = d.y - c.y;
@@ -55,24 +59,62 @@ function observe(s, R, get) {
   let spot = R.spot;
   if (!spot) spot = s.phase === "dead" ? [c.x, c.y] : [at[0] + (c.vx || 0) * 0.4, at[1] + (c.vy || 0) * 0.4];
   const sp = Math.hypot(c.vx || 0, c.vy || 0), moved = Math.hypot(spot[0] - at[0], spot[1] - at[1]) > 0.15;
-  const head = sp > 1.5 ? Math.atan2(c.vy, c.vx) : moved && R.kind !== "sack" ? Math.atan2(spot[1] - at[1], spot[0] - at[0]) : Math.PI / 2;
+  const head = sp > 1.5 ? Math.atan2(c.vy, c.vx) : moved && R.kind !== "sack" ? Math.atan2(spot[1] - at[1], spot[0] - at[0]) : (R.up * Math.PI) / 2;
   let bearing = sideOf(c, d);
   if (bearing === undefined) bearing = R.kind === "sack" && moved ? Math.atan2(at[1] - spot[1], at[0] - spot[0]) : head + R.guess;
   return { bearing, angle: wrap(bearing - head), at, spot, near: {} };
+}
+
+// The same where tacklers drift round him on the way down: read from the
+// record, or from what was kept of the moment they met. `past(id, t)`.
+const FRESH = 0.15; // seconds after meeting that places still tell of it
+function recall(s, R, t, get, past) {
+  const G = observe(s, R, get), c0 = past && past(R.carrier, R.t0);
+  const v = R.hit || (c0 ? { vx: c0.vx || 0, vy: c0.vy || 0 } : null);
+  let bearing;
+  if (R.hit && R.angle !== null) bearing = headingOf(R, v.vx, v.vy) + R.angle;
+  else {
+    if (c0) bearing = sideOf(c0, past(R.by, R.t0));
+    if (bearing === undefined) { const o = heldOffset(s, R.by); if (o) bearing = sideOf({ x: 0, y: 0 }, { x: o[0], y: o[1] }); }
+    if (bearing === undefined && s.phase !== "dead" && t - R.t0 < FRESH) bearing = sideOf(get(R.carrier), get(R.by));
+    if (bearing === undefined) {
+      const g = guessBearing(R, G.at, G.spot), e = sideOf(get(R.carrier), get(R.by));
+      bearing = e !== undefined && Math.abs(wrap(e - g)) < 0.6 ? e : g;
+      G.guessed = true;
+    }
+  }
+  G.bearing = wrap(bearing);
+  if (v) {
+    G.angle = wrap(bearing - headingOf(R, v.vx, v.vy));
+    G.v = [v.vx, v.vy];
+  }
+  return G;
+}
+function recallNear(s, R, h, get, past) {
+  let b = past ? sideOf(past(R.carrier, h.t), past(h.id, h.t)) : undefined;
+  if (b === undefined) { const o = heldOffset(s, h.id); if (o) b = sideOf({ x: 0, y: 0 }, { x: o[0], y: o[1] }); }
+  return b !== undefined ? b : sideOf(get(R.carrier), get(h.id));
 }
 
 // One play's tackle.
 function createTake(scale, build, seed) {
   const take = { scale, seed, R: null, G: null, P: null, mark: {}, pose: null, old: null, oldAt: 0, ids: new Map(), cache: null, rest: null, out: [], deadAt: null };
 
-  take.sync = (s, T, t, get, live) => {
+  take.sync = (s, T, t, get, live, tape = null) => {
     if (s.phase === "dead") take.deadAt = s.t;
+    // A guess gives way once the recorded steps turn up.
+    if (take.G && take.G.guessed && !live && recorded(s, tape)) { take.G = null; take.R = null; take.mark.T = null; }
     if (take.P && markOf(T, take.mark)) return true;
     markOf(T, take.mark);
     const R = readTackle(s, T);
     if (!R) return false;
     if (take.R && (take.R.t0 !== R.t0 || take.R.carrier !== R.carrier)) { take.G = null; take.P = null; take.R = null; }
-    if (!take.G) take.G = observe(s, R, get);
+    const drifts = !STRAIGHT || !!R.hit;
+    const past = !drifts ? null : fromFrames(s, recorded(s, tape), R) || fromTrail(s, R);
+    if (!take.G) {
+      take.G = drifts ? recall(s, R, t, get, past) : observe(s, R, get);
+      if (past) take.G.guessed = false;
+    }
     let kept = sameLayout(take.R, R);
     if (!R.spot && s.phase === "dead") {
       const c = get(R.carrier);
@@ -84,10 +126,15 @@ function createTake(scale, build, seed) {
       return true;
     }
     const c = get(R.carrier);
-    for (const h of R.helpers) if (take.G.near[h.id] === undefined) { const b = sideOf(c, get(h.id)); if (b !== undefined) take.G.near[h.id] = b; }
+    for (const h of R.helpers) if (take.G.near[h.id] === undefined) { const b = drifts ? recallNear(s, R, h, get, past) : sideOf(c, get(h.id)); if (b !== undefined) take.G.near[h.id] = b; }
     // One more man joining leaves the rest as laid out.
     const L = kept ? { ...take.R, helpers: R.helpers } : R;
-    const P = makePlan(L, take.G, (id) => build(s.byId[id]), scale);
+    const G = take.G;
+    if (drifts && !kept) {
+      const at = R.at || G.at, spot = R.spot || G.spot;
+      G.way = G.v ? coastPath(at, spot, G.v[0], G.v[1], R.t1 - R.t0) : evenPath(at, spot);
+    }
+    const P = makePlan(L, G, (id) => build(s.byId[id]), scale);
     if (live && take.P && !kept && t > R.t0 + 0.02) { take.old = take.pose; take.oldMen = take.P.men; take.oldAt = t; }
     else if (!kept) take.old = null;
     take.pose = createPoser(P, kept ? take.pose : null);
@@ -95,14 +142,26 @@ function createTake(scale, build, seed) {
     take.ids = new Map(P.men.map((m) => [m.id, m]));
     take.meta = P.men.map((m) => ({ kind, role: m.role, partner: m.i ? R.carrier : R.by, clip }));
     take.out = P.men.map((m, i) => take.out[i] || new Pose(m.build));
+    // For the view out of the carrier's own helmet (layers/takedown/eye.js).
+    take.told = { t0: P.t0, fallT: P.fallT, t1: P.t1, kind: P.kind, way: P.F, inside: false };
     return true;
   };
 
+  take.path = (t) => {
+    const P = take.P, u = sat((t - P.t0) / P.total), e = 1 - (1 - u) * (1 - u);
+    if (P.way) return P.way(u);
+    return [lerp(P.at[0], P.spot[0], e), lerp(P.at[1], P.spot[1], e)];
+  };
   // Where the carrier is drawn from at `t`, in world yards.
   take.place = (s, t, lead) => {
     const P = take.P, c = s.byId[P.R.carrier];
     if (s.phase === "dead" || !c) return P.spot;
-    const x = c.x + (c.vx || 0) * lead, y = c.y + (c.vy || 0) * lead;
+    let x = c.x + (c.vx || 0) * lead, y = c.y + (c.vy || 0) * lead;
+    if (!P.way && P.R.at && P.R.spot) {
+      // The line he is carried along, without the step back at its start.
+      const [ex, ey] = take.path(t), w = smooth((Math.hypot(x - ex, y - ey) - 0.35) / 0.5);
+      x = lerp(ex, x, w); y = lerp(ey, y, w);
+    }
     // Arrive on the spot the simulation named.
     const span = Math.min(0.25, P.drop), w = P.R.spot ? smooth((t - (P.t1 - span)) / span) : 0;
     return w > 0 ? [lerp(x, P.spot[0], w), lerp(y, P.spot[1], w)] : [x, y];
@@ -138,7 +197,7 @@ function createTake(scale, build, seed) {
 // Lays tackles over a contact session (createSession in director.js).
 export function withTakedown(make, opts = {}) {
   const build = opts.build || usualBuild;
-  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), lastT = null, rec = null, clock = null, size = 1;
+  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), entries = new Map(), lastT = null, rec = null, clock = null, size = 1, prior = null, before = [], after = [];
   const hook = {
     // For the director: the tackle under way in `s` at `t`.
     of(s, t) {
@@ -147,7 +206,7 @@ export function withTakedown(make, opts = {}) {
       return take && take.P && begun(take.R, t) ? take : null;
     },
   };
-  const inner = make(hook);
+  const inner = make(hook), inside = createInside();
 
   const find = (s, replay) => {
     const take = takes.get(s.offense);
@@ -174,8 +233,7 @@ export function withTakedown(make, opts = {}) {
       at(t, ...more) {
         const out = base ? base.at(t, ...more) : new Map(), P = take.P;
         if (!P || !begun(P, t)) return out;
-        const u = sat((t - P.t0) / P.total), e = 1 - (1 - u) * (1 - u);
-        const B = take.at(t, lerp(P.at[0], P.spot[0], e), lerp(P.at[1], P.spot[1], e), spare);
+        const [x, y] = take.path(t), B = take.at(t, x, y, spare);
         P.men.forEach((m, i) => { if (t >= m.from - 1e-4) out.set(m.id, { ...take.meta[i], pose: B[i], w: 1, age: t - m.from }); });
         return out;
       },
@@ -197,10 +255,11 @@ export function withTakedown(make, opts = {}) {
       }
       return inner.paceFall(s);
     },
-    reset() { takes = new WeakMap(); cur = slots = bodies = rec = clock = lastT = null; ways = new Map(); inner.reset(); },
+    reset() { takes = new WeakMap(); cur = slots = bodies = rec = clock = lastT = null; ways = new Map(); entries = new Map(); prior = null; inside.end(); inner.reset(); },
     update(f, read, drawn) {
       const s = f.state;
       if (!s.tackle || s.phase === "presnap") {
+        prior = s.phase === "presnap" ? null : s.offense;
         if (cur || slots) { slots = bodies = null; if (!s.tackle) cur = null; }
         size = f.scale || 1;
         return inner.update(f, read, drawn);
@@ -211,6 +270,7 @@ export function withTakedown(make, opts = {}) {
       if (!T || !begun(T, t)) {
         slots = bodies = null; lastT = null;
         cur = T ? find(s, replay) || null : null;
+        prior = s.offense;
         return inner.update(f, read, drawn);
       }
       const take = takeFor(s, scale, replay);
@@ -219,17 +279,22 @@ export function withTakedown(make, opts = {}) {
         if (take.away && take.seen !== undefined) take.plus = Math.max(0, take.seen - t);
         take.away = false; take.seen = t += take.plus || 0;
       } else if (replay) take.away = true;
-      if (!(take.P && markOf(T, take.mark))) {
+      if (!(take.P && markOf(T, take.mark)) || (take.G.guessed && (replay || s.phase === "dead"))) {
         take.mark.T = null;
-        const taped = replay ? lastStep(s, f.tape || (f.frame && f.frame.tape)) : null;
-        take.sync(s, T, t, taped ? (id) => taped(id) || s.byId[id] : (id) => s.byId[id], !replay && !f.cut);
+        const tape = f.tape || (f.frame && f.frame.tape) || null, taped = replay ? lastStep(s, tape) : null;
+        take.sync(s, T, t, taped ? (id) => taped(id) || s.byId[id] : (id) => s.byId[id], !replay && !f.cut, tape);
       } else if (s.phase === "dead") take.deadAt = s.t;
       cur = take;
       const base = inner.update(f, read, drawn);
       const P = take.P, [x, y] = take.place(s, t, lead);
       const jump = f.cut || lastT === null || t < lastT - 1e-6 || t - lastT > 0.25 || clock !== take;
-      if (jump) ways = new Map();
-      lastT = t; clock = take;
+      // Played into from before contact, or on through it.
+      const flowing = !f.cut && !f.rewound && (jump ? lastT === null && prior === s.offense : true);
+      const dt = jump ? (f.seen ? f.seen.h : 0) : t - lastT;
+      if (jump) { ways = new Map(); entries = new Map(); }
+      lastT = t; clock = take; prior = null;
+      let was = null, next = null;
+      const within = (take.told.inside = inside.begin(f, take, t, x, y));
 
       const still = t >= P.end && !take.old;
       let B;
@@ -242,7 +307,32 @@ export function withTakedown(make, opts = {}) {
       for (let i = 0; i < P.men.length; i++) {
         const m = P.men[i];
         if (t < m.from - 1e-4) continue;
-        const Q = B[i], M = take.meta[i], fade = fadeOf(P, m);
+        const kept = within && i > 0, Q = kept ? inside.clear(m, B[i], dt, scale) : B[i], M = take.meta[i], fade = fadeOf(P, m);
+        let N = entries.get(m.id);
+        if (N === undefined) {
+          N = null;
+          const seen = flowing && f.seen && dt > 1e-4 && dt < 0.1 && canEnter(m, t) ? f.seen.of(m.id) : null;
+          if (seen && Math.hypot(seen.now.p[1][0] - Q.p[1][0], seen.now.p[1][1] - Q.p[1][1]) < 3 * scale) {
+            if (!next) {
+              const a = take.path(t - dt), b = take.path(t), c = take.path(t + dt);
+              next = take.at(t + dt, x + c[0] - b[0], y + c[1] - b[1], after);
+              if (t - dt >= P.t0 - 1e-4) was = take.at(t - dt, x + a[0] - b[0], y + a[1] - b[1], before);
+            }
+            // His speed is read ahead of this moment, where his part has begun.
+            const Q1 = kept ? inside.again(m, next[i]) : next[i];
+            let T0 = was && t - dt >= m.from - 1e-4 ? was[i] : null;
+            if (T0 && kept) T0 = inside.again(m, T0);
+            if (!T0) T0 = Q.clone().shift([Q.p[1][0] - Q1.p[1][0], Q.p[1][1] - Q1.p[1][1], 0]);
+            N = createEntry(P, m, seen, T0, Q, Q1, dt, scale);
+          }
+          entries.set(m.id, N);
+        }
+        if (N) {
+          const shown = N.on ? N.apply(Q, dt) : Q, on = N.on;
+          const body = !on && !kept && take.cache ? take.cache.bodies[i] : bodyOf(shown, null, M);
+          out.set(m.id, { id: m.id, pose: shown, shown, w: 1, mix: 1, kind: M.kind, role: M.role, partner: M.partner, clip: M.clip, edit: null, keepBall: !m.i, body, inside: kept });
+          continue;
+        }
         const w = smoother((t - m.from + 0.015) / fade);
         let shown = Q;
         if (w < 0.999) {
@@ -255,11 +345,13 @@ export function withTakedown(make, opts = {}) {
             shown = blendPose(blankPose(Q.build), U, Q, w, null, way);
           }
         }
-        const body = take.cache ? take.cache.bodies[i] : bodyOf(shown, null, M);
-        out.set(m.id, { id: m.id, pose: Q, shown, w: shown === Q ? 1 : w, mix: shown === Q ? 1 : w, kind: M.kind, role: M.role, partner: M.partner, clip: M.clip, edit: null, keepBall: !m.i, body });
+        const body = take.cache && !kept ? take.cache.bodies[i] : bodyOf(shown, null, M);
+        out.set(m.id, { id: m.id, pose: Q, shown, w: shown === Q ? 1 : w, mix: shown === Q ? 1 : w, kind: M.kind, role: M.role, partner: M.partner, clip: M.clip, edit: null, keepBall: !m.i, body, inside: kept });
       }
       slots = out; bodies = new Map();
       for (const [id, o] of out) bodies.set(id, o.body);
+      const own = out.get(P.R.carrier);
+      if (own && own.body) own.body.takedown = take.told;
       return out;
     },
   };

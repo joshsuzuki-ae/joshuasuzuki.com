@@ -5,36 +5,25 @@ import { createRng } from "../../../../js/sim/rng.js";
 import { CONTACT } from "../../../../js/sim/contact.js";
 import { asPlayed } from "../../../../js/gameday/screen-picture.js";
 import { clamp, wrap, hash } from "../math.js";
+import { idOf, manOf, tackleOf, drawnEarly } from "../../layers/takedown/early.js";
+
+export { tackleOf, drawnEarly };
 
 export const KINDS = ["wrap", "drag", "dive", "hit", "gang", "sack"];
 // Seconds from contact to the ground, and the share of them spent on his feet.
 const USUAL = { wrap: [0.85, 0.55], drag: [1.1, 0.65], dive: [0.9, 0.6], hit: [0.7, 0.5], gang: [0.75, 0.55], sack: [0.55, 0.35] };
 const FROM = { front: 0.35, side: 1.57, behind: 2.6 };
+const LANDS = ["forward", "side", "back"];
 const HZ = 60;
+// Whether the simulation carries him straight from `at` to `spot`, easing out.
+export const STRAIGHT = Array.isArray(CONTACT.dur) && !CONTACT.kinds;
 export const MOST_HELPERS = 3;
 
 const num = (v) => typeof v === "number" && Number.isFinite(v);
-const idOf = (v) => (v && typeof v === "object" ? v.id : v);
-const manOf = (s, v) => { const id = idOf(v); return id !== undefined && id !== null && s.byId ? s.byId[id] || null : null; };
 function point(v) {
   if (!v) return null;
   const x = Array.isArray(v) ? v[0] : v.x, y = Array.isArray(v) ? v[1] : v.y;
   return num(x) && num(y) ? [x, y] : null;
-}
-
-// The raw record when this snap has one that can be drawn, else null.
-// Snaps without it keep the fall that starts at the whistle.
-export function tackleOf(s) {
-  const T = s && s.tackle;
-  if (!T || typeof T !== "object" || !num(T.t0) || !s.byId || s.physics === 1) return null;
-  const c = manOf(s, T.carrier), d = manOf(s, T.by);
-  if (!c || !d || c === d) return null;
-  // Decided from what is known at contact, so that nothing changes when
-  // the result comes in. A return after an interception keeps its ending.
-  if (c.side === "D") return null;
-  const end = point(T.spot);
-  if (end && end[1] >= 100) return null;
-  return T;
 }
 
 // Whether the struggle has begun at `t`.
@@ -48,7 +37,7 @@ export const seedOf = (s, T) => hash(`${s.setup && s.setup.seed !== undefined ? 
 // a play first seen at its end is laid out as it was live.
 const SHORTER = 0.1; // seconds a gang begun as one is cut by
 function beganAs(s, T, kind, helpers) {
-  if (kind !== "gang" || helpers < 2 || !s.setup || !num(T.fallT) || !CONTACT.dur) return kind;
+  if (kind !== "gang" || helpers < 2 || !s.setup || !num(T.fallT) || !STRAIGHT) return kind;
   const g = createRng(`${s.setup.seed ?? 1}:${s.setup.throwSeed ?? 0}:tackle`), u = (g.next() + g.next()) / 2;
   const dur = CONTACT.dur[0] + (CONTACT.dur[1] - CONTACT.dur[0]) * u, drive = (d) => Math.max(0.1, d - CONTACT.fall);
   const seen = T.fallT - T.t0;
@@ -94,6 +83,11 @@ export function readTackle(s, T = tackleOf(s)) {
     close: num(T.close) ? clamp(T.close, 0, 20) : 4,
     carrier: c.id, by: d.id, helpers, at: point(T.at), spot: point(T.spot), seed,
     sack: kind === "sack",
+    up: c.side === "D" ? -1 : 1, // the way along y he is running
+    // Where the record has them: his speed and facing as they met, and how
+    // he lands.
+    hit: T.hit && num(T.hit.cvx) && num(T.hit.cvy) ? { vx: T.hit.cvx, vy: T.hit.cvy, facing: num(T.hit.facing) ? wrap(T.hit.facing) : null } : null,
+    lands: LANDS.includes(T.fall) ? T.fall : null,
   };
 }
 
@@ -104,7 +98,7 @@ export function sameLayout(A, B) {
   const kin = (k) => (k === "gang" ? "wrap" : k);
   if (kin(A.kind) !== kin(B.kind) || A.carrier !== B.carrier || A.by !== B.by || A.t0 !== B.t0) return false;
   if (Math.abs(A.t1 - B.t1) > 0.04 || Math.abs(A.fallT - B.fallT) > 0.04) return false;
-  if (A.angle !== B.angle || A.from !== B.from) return false;
+  if (A.angle !== B.angle || A.from !== B.from || A.lands !== B.lands) return false;
   const off = (p, q) => (!p || !q ? p !== q : Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.05);
   if (off(A.at, B.at) || off(A.spot, B.spot)) return false;
   if (A.helpers.length > B.helpers.length) return false;
