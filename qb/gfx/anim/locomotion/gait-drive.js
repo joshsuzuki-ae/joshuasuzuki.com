@@ -149,8 +149,12 @@ export function stepGait(a, I, v, dt, far) {
   }
   const S = G.S;
   snap = G.fresh; step = dt;
-  const w = ease(S, W_, want, 0.08);
-  if (want <= 0 && w < 0.01) { resetGait(G); return; }
+  let w = ease(S, W_, want, 0.08);
+  if (want <= 0 && w < 0.01) {
+    // Posture still laid over the body eases off before the gait goes.
+    if (S[SIT] < 0.01 && S[SHAPE] < 0.01 && S[CAP] < 0.01 && Math.abs(S[TIP]) + S[OVER] < 3e-3) { resetGait(G); return; }
+    w = 0;
+  }
   G.w = w;
   if (I) {
     G.top = I.top > 3 ? I.top : TOP; G.a0 = I.accel > 2 ? I.accel : A0;
@@ -327,7 +331,7 @@ export function stepGait(a, I, v, dt, far) {
       // Where effort.js was retuned for this body it already sits him back some.
       if (a.effort && a.effort.soft) sit *= 0.6;
     }
-    G.sit = sit > 0 || S[SIT] !== 0 ? clamp(ease(S, SIT, sit, sit > S[SIT] ? 0.1 : 0.12), 0, 1) : 0;
+    G.sit = sit > 0 || S[SIT] !== 0 ? clamp(ease(S, SIT, sit, sit > S[SIT] ? 0.1 : want > 0 ? 0.12 : 0.08), 0, 1) : 0;
     G.free = follow(S, FREE, arms * (1 - heldL), 0.1);
     G.shaped = true; G.seat = G.fresh;
   }
@@ -348,7 +352,7 @@ export function settleShape(a, G, dt) {
   const want = G.wantTip * G.own;
   G.tip = want !== 0 || S[TIP] !== 0 || S[TIP + 1] !== 0 ? ease2(S, TIP, want, S[TIP] < 0 && want > S[TIP] ? 0.04 : 0.07) : 0;
   const over = G.wantOver * G.own;
-  G.over = over !== 0 || S[OVER] !== 0 ? Math.max(0, ease2(S, OVER, over, 0.12)) : 0;
+  G.over = over !== 0 || S[OVER] !== 0 ? Math.max(0, ease2(S, OVER, over, G.w > 0 ? 0.12 : 0.08)) : 0;
   G.low = G.over * TUNE.low;
   // The hips come back over the feet for the last step.
   G.plant = G.sit > 0 ? G.sit * smooth(0.8, 2.4, a.speed) : 0;

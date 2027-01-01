@@ -83,6 +83,19 @@ test("braking sits the hips down and tips the chest back", () => {
   assert.ok(mean(on, "hip") < mean(off, "hip") - 0.04, `${mean(on, "hip")} ${mean(off, "hip")}`);
 });
 
+test("turning the gait off in the middle of a stop eases the posture away", () => {
+  const a = A.createAnimator(lib, { seed: 3 }), inp = { x: 0, y: 0, vx: 7, vy: 0, face: 0, flags: 0, gait: input() };
+  let was = 0, most = 0, jump = 0;
+  for (let i = 0; i < 200; i++) {
+    if (i > 60) inp.vx = Math.max(0, inp.vx - 5 / 60);
+    if (i === 110) inp.gait.w = 0;
+    inp.x += inp.vx / 60; a.update(inp, 1 / 60);
+    most = Math.max(most, a.gait.sit); jump = Math.max(jump, Math.abs(a.gait.sit - was)); was = a.gait.sit;
+  }
+  assert.ok(most > 0.5 && jump < 0.12, `${most} ${jump}`);
+  assert.equal(a.gait.on, false);
+});
+
 test("inp.gait.cadence scales the steps, with the drive on or off", () => {
   const cad = (o) => mean(span(run({ v0: 5, cap: 5, secs: 1, gait: input(o) }), (r) => r.t > 0.5), "cad");
   for (const w of [1, 0]) {
