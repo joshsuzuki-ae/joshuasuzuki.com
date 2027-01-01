@@ -240,7 +240,7 @@ test("a studied throw ends as the played one does", () => {
   assert.ok(settled, "a struggle went straight to its end");
   // One that might outlast the study is played in full.
   assert.deepStrictEqual(run(settled.c, settled.seed, 0), settled.plain);
-}
+});
 
 test("the scan's leaner picture agrees with the whole one", () => {
   for (const c of CASES) {
