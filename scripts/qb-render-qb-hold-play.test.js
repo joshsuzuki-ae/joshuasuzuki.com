@@ -67,6 +67,8 @@ function watch({ formation = "gunDoubles", concept = "curlFlat", outside = false
   return c;
 }
 const live = (t) => (s) => s.phase === "live" && s.t >= t - 1e-6;
+// Seconds the snap flies. The simulation settles it at the snap.
+const snapped = (c) => M.ball.snapDuration(c.run(live(0)).s);
 const inGrip = (c, what) => {
   assert.equal(c.man.layer, "eyes", what);
   assert.ok(angle(c.out.pose.nose, c.info.ballPose.nose) < 1 && angle(c.out.pose.lace, c.info.ballPose.lace) < 1, `${what}: the drawn ball is off the grip`);
@@ -74,14 +76,14 @@ const inGrip = (c, what) => {
 };
 
 for (const type of ["bullet", "lob"]) test(`the drawn ball stays in the grip from the snap until a ${type} leaves`, () => {
-  const c = watch(), s = c.s, snap = M.ball.snapDuration(s);
+  const c = watch(), s = c.s, snap = snapped(c);
   c.run(live(snap + 0.05));
   assert.ok(c.man.grip.eyes.show > 1, "caught with the laces elsewhere");
   assert.ok(angle(c.out.pose.nose, c.info.ballPose.nose) < 6, "caught end-on, as the hands hold it");
   let was = c.out.pose.nose;
   const steady = (most) => () => { assert.ok(angle(was, c.out.pose.nose) < most, `the ball turned ${angle(was, c.out.pose.nose)}° at ${s.t}`); was = c.out.pose.nose; };
   c.run(live(snap + 0.6), {}, steady(15));
-  c.run(live(1.7), {}, () => { inGrip(c, `t ${s.t}`); steady(10)(); });
+  c.run(live(s.drop.setTime + 0.4), {}, () => { inGrip(c, `t ${s.t}`); steady(10)(); });
   assert.ok(c.out.pose.nose[2] < -0.9, "the leading end points down");
   const id = c.target();
   for (let i = 0; i < 12; i++) { c.step({ windup: { id, lob: type === "lob" } }); inGrip(c, "windup"); steady(15)(); }
@@ -99,8 +101,8 @@ for (const type of ["bullet", "lob"]) test(`the drawn ball stays in the grip fro
 });
 
 test("a throw straight out of the catch keeps the laces where they were", () => {
-  for (const at of [0.35, 0.45]) {
-    const c = watch(), s = c.s;
+  for (const after of [0.05, 0.15]) {
+    const c = watch(), s = c.s, at = snapped(c) + after;
     c.run(live(at));
     assert.ok(c.man.grip.eyes.show > 1.2, "still rolled off the grip");
     let was = c.out.pose.lace.slice(), most = 0, into = -1;
