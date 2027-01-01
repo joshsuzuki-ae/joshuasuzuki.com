@@ -216,10 +216,13 @@ test("a miss plays again after going back before the catch", () => {
   const G = stage(missed("juke"));
   G.until(1.8 + downFor("juke"));
   assert.ok(!G.m.pursuit.miss.on);
-  G.place(0.8); G.s.phase = "live"; G.s.carrier = null;
+  // A replay keeps its records while the ball is in the air, and the
+  // miss comes on the frame of the catch.
+  const kept = G.s.misses;
+  G.place(0.8); Object.assign(G.s, { phase: "air", carrier: null, misses: kept });
   G.frame(0, { cut: true });
-  G.s.phase = "yac"; G.s.carrier = G.c.id;
-  G.until(1.3);
+  Object.assign(G.s, { phase: "yac", carrier: G.c.id });
+  for (let i = 0; i <= 18; i++) { G.place(1 + i / 60); G.s.misses = kept; G.frame(); }
   assert.ok(G.m.pursuit.miss.on && G.m.layer === "pursuit");
 });
 

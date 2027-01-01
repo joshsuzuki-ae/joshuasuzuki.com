@@ -462,16 +462,19 @@ export default function make() {
     },
 
     intent(m, F, dt, cut) {
-      if (busy <= 0) { const Q = m.pursuit; if (Q && (Q.on || Q.down || (Q.miss && Q.miss.on))) { forget(Q); Q.down = false; if (Q.miss) Q.miss.on = false; } return; }
+      if (busy <= 0) {
+        const Q = m.pursuit;
+        if (!Q) return;
+        if (Q.on || Q.down || (Q.miss && Q.miss.on)) { forget(Q); Q.down = false; if (Q.miss) Q.miss.on = false; }
+        // Back before the catch, a miss already played is still to come.
+        if (Q.miss && (cut || Q.miss.done > F.play.t)) { Q.miss.done = NaN; Q.rose = 0; }
+        return;
+      }
       const p = m.it.p;
       if (p.side !== "D") return;
       let P = m.pursuit;
       const I = m.intent, s = F.play;
-      if (cut && P) {
-        forget(P); P.down = false; P.rose = 0;
-        // Back before the catch, a miss already played is still to come.
-        if (P.miss) P.miss.done = NaN;
-      }
+      if (cut && P) { forget(P); P.down = false; P.rose = 0; if (P.miss) P.miss.done = NaN; }
       if (!m.anim || I.eyes) { if (P) { forget(P); if (P.miss) P.miss.on = false; } return; }
       const h = dt > step ? dt : step;
 
