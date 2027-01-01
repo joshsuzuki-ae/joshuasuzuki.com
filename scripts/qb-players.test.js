@@ -899,7 +899,7 @@ test("the tackle is a wrap: the tackler's arms go round the hips of the man he h
     return Math.hypot(w[0] - v[0] * t, w[1] - v[1] * t, w[2] - v[2] * t);
   };
   const seen = { tackles: 0, back: 0, front: 0, sacks: 0 };
-  const from = 0;
+  const from = 16;
   for (let n = from; n < from + 32; n++) {
     const [formation, concept, coverage, at] = plays[n % plays.length];
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
@@ -6577,12 +6577,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s3 flood t=1.8", seed: 3, formation: "aceTwins", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
     { label: "s5 curlFlat t=1.8", seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
-    { label: "s6 mesh t=1.8", seed: 6, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 0, over: 0.4 },
     { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
     { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
     { label: "s1 stick t=1.8", seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { label: "s2 flood t=1.8", seed: 2, formation: "gunTrips", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 0, over: -0.15 },
+    { label: "s2 curlFlat t=1.8", seed: 2, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 0, over: 0.4 },
   ];
 
   let tackles = 0;
