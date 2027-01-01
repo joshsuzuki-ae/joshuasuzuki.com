@@ -7,9 +7,13 @@ import { PARENT, forwardBone, forwardBones, solveLeg, rotateGlobal } from "../..
 import { bodyOf } from "../stance/body.js";
 
 // What `shape` lays over a pose. `w` scales all of it.
+// tilt: the whole body leans over its feet (+left). wrap: the hands open
+// round a man. arm: per arm (left, right) a weight and where that hand
+// goes from its shoulder, outward, up and ahead in arm lengths.
 export const createShape = () => ({
   w: 0, sink: 0, back: 0, gx: 0, gz: 0, bank: 0, rock: 0, twist: 0, aim: 0, look: 0,
   pump: 0, wide: 0, guard: 0, punch: 0, high: 0, tuck: 0, beat: 0, add: 0,
+  tilt: 0, wrap: 0, arm: new Float64Array(8),
 });
 
 const R = new Float64Array(4), R2 = new Float64Array(4), G = new Float64Array(4), H = new Float64Array(4);
@@ -144,19 +148,20 @@ export function shape(sk, pose, fk, C) {
   // Left (lx, lz) and forward (fx, fz) of the chest on the level.
   const lx = c, lz = -s, fx = s, fz = c;
   const pitch = C.add * w, bank = C.bank * w, sink = C.sink * B.u * w, back = C.back * B.u * w;
+  const tilt = C.tilt * w, over = tilt * 0.4 * B.u;
 
   // Hips drop and sit back a little, so the body stays over its spot,
   // and give way a little to a body pressed close.
-  pose.p[0] += C.gx * w - fx * back; pose.p[1] -= sink; pose.p[2] += C.gz * w - fz * back;
+  pose.p[0] += C.gx * w - fx * back + lx * over; pose.p[1] -= sink; pose.p[2] += C.gz * w - fz * back + lz * over;
   g[3] = pose.p[0]; g[4] = pose.p[1]; g[5] = pose.p[2];
   // About +X tips forward; about -Z tips left.
-  const ax = lx * pitch - fx * bank, az = lz * pitch - fz * bank;
-  turn(rig, pose, fk, 1, ax * SHARE[0], 0, az * SHARE[0]);
+  const ax = lx * pitch - fx * (bank + tilt * 0.5), az = lz * pitch - fz * (bank + tilt * 0.5);
+  turn(rig, pose, fk, 1, ax * SHARE[0] - fx * tilt * 0.5, 0, az * SHARE[0] - fz * tilt * 0.5);
   const beat = C.beat, tw = (C.aim - C.twist * beat) * w, rk = C.rock * beat * w;
   const rx = -fx * rk, rz = -fz * rk;
   for (let i = 1; i < 4; i++) turn(rig, pose, fk, i + 1, ax * SHARE[i] + rx / 3, tw / 3, az * SHARE[i] + rz / 3);
   // The head holds its eyes up and on his man.
-  const hp = -0.8, hb = -0.6, hx = (lx * pitch * hp - fx * bank * hb) - rx * 0.7, hz = (lz * pitch * hp - fz * bank * hb) - rz * 0.7;
+  const hp = -0.8, hb = -0.6, tb = bank + tilt * 0.7, hx = (lx * pitch * hp - fx * tb * hb) - rx * 0.7, hz = (lz * pitch * hp - fz * tb * hb) - rz * 0.7;
   const hy = (C.look + C.twist * beat * 0.8) * w;
   turn(rig, pose, fk, 5, hx * 0.4, hy * 0.4, hz * 0.4);
   turn(rig, pose, fk, 6, hx * 0.6, hy * 0.6, hz * 0.6);
@@ -178,9 +183,10 @@ export function shape(sk, pose, fk, C) {
   // Arms.
   const y2 = yaw + tw, c2 = Math.cos(y2), s2 = Math.sin(y2);
   const A = B.reach, clear = 0.02 + 0.06 * B.girth;
-  const guard = clamp(C.guard * w, 0, 1), punch = clamp(C.punch, 0, 1);
+  const both = clamp(C.guard * w, 0, 1), punch = clamp(C.punch, 0, 1), hug = clamp(C.wrap, 0, 1);
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], L = S.arm, sg = S.sg, a = L.a * 3, h = L.c * 3;
+    const one = clamp(C.arm[i * 4] * w, 0, 1), guard = one > both ? one : both, solo = one > 1e-3 ? one / (one + both) : 0;
     // Collarbones come forward with the hands.
     const reach = (0.03 + 0.06 * guard + 0.05 * punch * guard) * w;
     qaxis(R, 0, 0, 1, 0, -sg * reach); qmul(q, S.clav * 4, R, 0, q, S.clav * 4);
@@ -194,14 +200,24 @@ export function shape(sk, pose, fk, C) {
     if (guard > 1e-3) {
       // Hands in front of the chest, elbows in; out to strike when close.
       const bob = p * 0.07 * (1 - punch);
-      const ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck) * sg * A;
-      const oy = (C.high + 0.06 * punch + bob * 0.6) * A;
-      const oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck) * A;
+      let ox = (-0.06 + clear + 0.03 * punch - 0.03 * C.tuck + 0.3 * hug) * sg * A;
+      let oy = (C.high + 0.06 * punch + bob * 0.6) * A;
+      let oz = (0.62 + 0.12 * punch + bob - 0.1 * C.tuck * (1 - 0.7 * hug)) * A;
       // Fingers up, thumbs in, palms out.
-      const dx = -0.2 * sg, dy = 0.8 + 0.15 * punch, dz = 0.6 - 0.2 * punch, nx = -(0.6 - 0.3 * punch) * sg, ny = -0.35 + 0.15 * punch, nz = 0.7 + 0.25 * punch;
+      let dx = -0.2 * sg, dy = 0.8 + 0.15 * punch, dz = 0.6 - 0.2 * punch, nx = -(0.6 - 0.3 * punch) * sg, ny = -0.35 + 0.15 * punch, nz = 0.7 + 0.25 * punch;
+      let ex = 0.45 * sg, ey = -1, ez = -0.35;
+      if (hug > 1e-3) {
+        // Opened to wrap: palms in, elbows out.
+        dy -= 0.5 * hug; dz += 0.4 * hug; nx -= 0.6 * hug * sg; nz -= 0.5 * hug; ex += 0.6 * hug * sg; ey += 0.5 * hug;
+      }
+      if (solo > 0) {
+        const o = i * 4;
+        ox += (C.arm[o + 1] * sg * A - ox) * solo; oy += (C.arm[o + 2] * A - oy) * solo; oz += (C.arm[o + 3] * A - oz) * solo;
+        dy -= 0.4 * solo; dz += 0.3 * solo; ex += 0.3 * solo * sg;
+      }
       // Wrist sits a palm's length under and behind the palm.
       const wx = ox - dx * S.palmLen, wy = oy - dy * S.palmLen, wz = oz - dz * S.palmLen;
-      const ex = 0.45 * sg, ey = -1, ez = -0.35, el = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      const el = Math.sqrt(ex * ex + ey * ey + ez * ez);
       carryArm(sk, pose, fk, i, g[a] + wx * c2 + wz * s2, g[a + 1] + wy, g[a + 2] + wz * c2 - wx * s2,
         (ex * c2 + ez * s2) / el, ey / el, (ez * c2 - ex * s2) / el, guard, B.sides[i].arm);
       frameQ(tq, dx * c2 + dz * s2, dy, dz * c2 - dx * s2, nx * c2 + nz * s2, ny, nz * c2 - nx * s2);
@@ -233,4 +249,10 @@ export function shape(sk, pose, fk, C) {
   }
   forwardBone(rig, q, fk, 27);
   if (pose.s) { qrot(g, 81, gq, 80, pose.s[0], pose.s[1], pose.s[2]); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
+}
+
+// How far the line from hips to shoulders leans to the left of `yaw`.
+export function tiltOf(fk, yaw) {
+  const g = fk.gp, dx = (g[24] + g[54]) / 2 - g[3], dy = (g[25] + g[55]) / 2 - g[4], dz = (g[26] + g[56]) / 2 - g[5];
+  return Math.atan2(dx * Math.cos(yaw) - dz * Math.sin(yaw), dy);
 }

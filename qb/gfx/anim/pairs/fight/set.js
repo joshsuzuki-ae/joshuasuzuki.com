@@ -43,8 +43,8 @@ const SETS = [
 // How each kind of blocker sets. hip and lean: his carriage. The rest
 // shapes his feet (layers/rush/feet.js) and where his hands ride.
 const ROLES = {
-  tackle: { hip: 1.04, lean: 0.5, width: 0.29, stagger: 0.13, beat: 0.5, stride: 0.54, lift: 0.075, pair: 0.4, open: 0.4, splay: 0.15, hands: 0.01, reach: 0.01, split: 0.06, gather: 0.045, blade: 0.12, rest: 1 },
-  guard: { hip: 0.99, lean: 0.53, width: 0.31, stagger: 0.05, beat: 0.4, stride: 0.42, lift: 0.05, pair: 0.47, open: 0.1, splay: 0.28, hands: -0.03, reach: -0.01, split: 0.015, gather: 0.05, blade: 0, rest: 0.7 },
+  tackle: { hip: 1.05, lean: 0.5, width: 0.26, stagger: 0.13, beat: 0.5, stride: 0.54, lift: 0.075, pair: 0.4, open: 0.4, splay: 0.15, hands: 0.01, reach: 0.01, split: 0.06, gather: 0.045, blade: 0.12, rest: 1 },
+  guard: { hip: 0.99, lean: 0.53, width: 0.29, stagger: 0.05, beat: 0.4, stride: 0.42, lift: 0.05, pair: 0.47, open: 0.1, splay: 0.28, hands: -0.03, reach: -0.01, split: 0.015, gather: 0.05, blade: 0, rest: 0.7 },
   back: { hip: 1.0, lean: 0.5, width: 0.26, stagger: 0.07, beat: 0.4, stride: 0.5, lift: 0.065, pair: 0.46, open: 0.15, splay: 0.2, hands: 0, reach: 0, split: 0.02, gather: 0.05, blade: 0, rest: 0.8 },
 };
 

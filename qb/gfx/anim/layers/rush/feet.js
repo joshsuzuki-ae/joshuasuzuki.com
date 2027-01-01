@@ -57,11 +57,11 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
     const c = Math.cos(yaw), s = Math.sin(yaw), rx = g[0] - cx, ry = g[1] - cy, run = o.run || 0;
     const far = (0.44 + 0.16 * run) * k;
     let u = clamp(rx * c + ry * s, -far, far + 0.1 * k);
-    let v = clamp((-rx * s + ry * c) * f.S.sg, 0.11 * k, (width + 0.4) * k);
+    let v = clamp((-rx * s + ry * c) * f.S.sg, 0.11 * k, (width + 0.28) * k);
     // The trailing foot comes down short of the one ahead of it.
     const o2 = feet[f.S.i ^ 1], q = o2.t < 1 ? o2.to : o2.at;
     const ov = (-(q[0] - cx) * s + (q[1] - cy) * c) * f.S.sg;
-    v = Math.max(v, Math.min(ov + lerp(0.2, 0.12, run) * k, (width + 0.4) * k));
+    v = Math.max(v, Math.min(ov + lerp(0.2, 0.12, run) * k, (width + 0.28) * k));
     let x = cx + c * u - s * v * f.S.sg, y = cy + s * u + c * v * f.S.sg;
     if (o.others) for (const n of o.others) {
       const dx = x - n[0], dy = y - n[1], d = hypot2(dx, dy);
@@ -96,7 +96,7 @@ export function createFeet(P, R, { width = 0.26, stagger = 0.1, lead = 1, beat =
     st.stance = stance;
     st.dur = clamp(Math.max(cyc - stance, 0.1 + sp * cyc * 0.13), 0.18, 0.34);
     st.cycle = st.dur + stance;
-    const spread = st.going ? Math.min(0.12 * k, sp * side * stance * 0.4) * (1 - run) : 0;
+    const spread = st.going ? Math.min(0.06 * k, sp * side * stance * 0.25) * (1 - run) : 0;
     st.spread += (spread - st.spread) * 0.1;
 
     const err = (f) => {
