@@ -22,6 +22,7 @@ import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
 import { createFpSound, CREDITS as SOUND_CREDITS } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
+import { endTiming, sackerOf, withoutRecords } from "./interface/contact-flow.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
 import { createDailyClock, createDaySync } from "../../js/app/daily-clock.js";
@@ -40,7 +41,7 @@ import { createStill } from "./camera/shake-still.js";
 import { laneOn, laneKeeps, laneHides } from "./camera/head-turn-lane.js";
 import { createTurnSetting, turnAsked } from "./camera/head-turn-setting.js";
 import { createTurnTags } from "./camera/head-turn-tags.js";
-import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
@@ -609,7 +610,7 @@ const flow = createSnapFlow({
     deferSettle(s, settle) {
       if (s && s.incompleteTail) return false;
       if (app.sitSnap || app.sideline || app.replay || app.loopReplay || app.lastEntry || gradePending(s)) return false;
-      const timing = postPlayTiming(s);
+      const timing = endTiming(s);
       if (!(timing.replay > 0)) return false;
       if (app.postPlay && app.postPlay.state === s) {
         if (app.postPlay.settled) return false;
@@ -1096,7 +1097,7 @@ function startSitSnap(kind) {
   app.sideline = null;
   stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
-  const st = buildSitSnapState(kind, app.state, info.series);
+  const st = withoutRecords(buildSitSnapState(kind, app.state, info.series));
   app.sitSnap = {
     kind,
     t: 0,
@@ -1667,7 +1668,7 @@ function showCaption(lines, who, relay) {
 // ---------------------------------------------------------------- presses
 
 const live = (s) => !!s && !app.paused && !app.replay && s.phase === "live";
-const canPass = (s) => s.phase === "live" && s.ball.state === "held" && !s.noPass && !s.qbRunner;
+const canPass = (s) => s.phase === "live" && s.ball.state === "held" && !s.noPass && !s.qbRunner && !s.tackle;
 
 function act(cmd) {
   return !!flow.act(cmd);
@@ -1904,7 +1905,7 @@ function steerEyes(s) {
     app.aimMikeId = d && d.id !== s.mikeId ? d.id : null;
     return;
   }
-  if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
+  if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue || s.tackle) return;
   // (A thumb turns his head from the film camera too, where the view's own pitch says nothing about his.)
   const aimed = app.lookSource === "touch" && view.mode === "sky" ? aimedReceiver(s, yaw, s.qb.x, s.qb.y) : aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
   app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: aimed ? aimed.id : null });
@@ -1930,7 +1931,7 @@ function steerEyesFromSky(s) {
     app.aimMikeId = d && d.id !== s.mikeId ? d.id : null;
     return;
   }
-  if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
+  if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue || s.tackle) return;
   const chip = nearestMark(stillCam.marks(app.visibleTargets, picture, lens, tagFrame.players), at.x, at.y, SKY_AIM_PX);
   app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: chip ? chip.id : null });
   if (chip) return command(s, { type: "look", id: chip.id });
@@ -2517,7 +2518,7 @@ function refreshActions() {
   const sit = isSituation();
   const hold = situationHold();
   let runoff = null;
-  const liveDock = s.phase === "live" && !hold && !app.runFilm && !app.replay && !app.sitSnap && !app.postPlay;
+  const liveDock = s.phase === "live" && !s.tackle && !hold && !app.runFilm && !app.replay && !app.sitSnap && !app.postPlay;
   bottomEl.classList.toggle("fp-live", liveDock);
   bottomEl.classList.remove("has-primary");
   if (app.sitSnap || app.postPlay || incompletionTailActive(s) || postPlayAll22Active(s)) {
@@ -2570,11 +2571,11 @@ function refreshActions() {
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     let hasPrimary = false;
-    if (s.drop.option && !s.qbPulled) {
+    if (s.drop.option && !s.qbPulled && !s.tackle) {
       out.push(btn("Keep", null, () => keepSoon(), "primary"));
       hasPrimary = true;
     }
-    if ((s.drop.rpo || s.drop.option) && !s.qbPulled) {
+    if ((s.drop.rpo || s.drop.option) && !s.qbPulled && !s.tackle) {
       out.push(btn("Give", null, () => act({ type: "give" })));
       hasPrimary = true;
     }
@@ -2682,7 +2683,7 @@ function tickHud() {
 // gets close (both, low, when it's behind him). He feels it; he doesn't
 // watch it.
 function tickPressure(s) {
-  const felt = s.phase === "live" && s.ball.state === "held" && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5;
+  const felt = s.phase === "live" && s.ball.state === "held" && !s.tackle && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5;
   liveHud.pressure(s.pressure.ttc, felt ? angleDiff(view.yaw + (headTurn(view)?.yaw || 0), s.pressure.angle) : null);
   const pp = app.postPlay;
   if (pp && pp.state === s && !pp.announced && s.phase === "dead") {
@@ -3566,6 +3567,11 @@ function updateLook(dt) {
 // Each frame of play: a press kept for this moment, and where the buttons are.
 let dockSeen = 0;
 function tickInput(s, dt) {
+  if (s.tackle && s.phase === "live") {
+    if (holdThrow) cancelHoldThrow();
+    if (app.wasdSent) clearWasd(false);
+    app.ease = null;
+  }
   const due = input.due(s, !!holdThrow);
   if (due === "scramble") scramble();
   else if (due === "run") pocketMove("run");
@@ -4522,7 +4528,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);
-  const sk = !replay && s.phase === "dead" && s.result && s.result.kind === "sack" && s.result.by ? out.players.get(s.result.by) : null;
+  const sk = !replay && sackerOf(s) ? out.players.get(sackerOf(s)) : null;
   app.sacker = sk && sk.head ? { head: sk.head, chest: sk.chest || sk.head } : null;
   if (!hideQb) {
     if (me && me.eye) {
@@ -4787,7 +4793,7 @@ function frame(now, paint = true) {
         steerEyes(s);
       }
       // The scramble choice runs the game in slow motion while he picks.
-      if (tickPocket(app.pocket, dtReal) || (app.pocket.mode === "choose" && s.phase !== "live")) {
+      if (tickPocket(app.pocket, dtReal) || (app.pocket.mode === "choose" && (s.phase !== "live" || s.tackle))) {
         closeChoice(app.pocket);
         refreshAll();
       }
@@ -4868,8 +4874,8 @@ function frame(now, paint = true) {
         deadPhaseAt = now;
         if (app.postPlay && app.postPlay.state === s) {
           // Hold the live helmet view through the tackle, OOB step, TD, or incomplete drop.
-        } else if (!app.lastEntry && !app.sitSnap && !app.sideline && !app.runFilm && !(s && s.incompleteTail) && postPlayTiming(s).replay > 0) {
-          const timing = postPlayTiming(s);
+        } else if (!app.lastEntry && !app.sitSnap && !app.sideline && !app.runFilm && !(s && s.incompleteTail) && endTiming(s).replay > 0) {
+          const timing = endTiming(s);
           app.postPlay = {
             state: s,
             elapsed: 0,

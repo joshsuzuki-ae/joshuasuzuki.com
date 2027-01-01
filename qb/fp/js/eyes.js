@@ -60,7 +60,7 @@ export function watchEyes(w, s, dt = 1 / 60) {
   // While he can still be moved: who the eyes are on, and for how long.
   const from = Math.max(EYES.commit, s.drop.fake || 0);
   const to = s.lastBeat - (s.drop.beat || 0.45);
-  if (s.phase === "live" && s.ball.state === "held" && s.t >= from && s.t <= to) {
+  if (s.phase === "live" && s.ball.state === "held" && !s.tackle && s.t >= from && s.t <= to) {
     w.open += dt;
     const id = s.qbEyes && s.qbEyes.id;
     if (id) w.onIt[id] = (w.onIt[id] || 0) + dt;
