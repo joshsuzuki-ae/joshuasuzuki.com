@@ -20,6 +20,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", motion: "js/gameday/motion.js",
     ball: "js/gameday/ball.js", plays: "../scripts/gfx-preview/plays.js", stroke: "gfx/anim/layers/passer/stroke.js",
     plan: "gfx/anim/layers/passer/plan.js", throws: "gfx/anim/qb-throw.js", avoid: "gfx/anim/avoid.js",
+    style: "gfx/anim/layers/throw/style.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -90,10 +91,28 @@ const pop = (frames) => {
   return worst;
 };
 
-function checkThrow(T, frames) {
+// Now and then a bullet is thrown sidearm. Shifting when it was called for
+// by a few frames picks the overhand or the sidearm form of the same throw.
+function thrown(play, sidearm = false) {
+  const s = play.state, ti = s.throwInfo, m = tape(make(), play).show(0, { cut: true }).m;
+  const dist = Number.isFinite(ti.dist) && ti.dist > 0 ? ti.dist : Math.hypot(ti.aim.x - ti.qb.x, ti.aim.y - ti.qb.y);
+  const name = M.throws.pickThrow(ti, dist, 0, m.seed).name;
+  for (let i = 0; i < 300; i++) {
+    const T = i ? { ...ti, commandT: (ti.commandT ?? ti.t) - i / 60 } : ti;
+    if (!!M.style.styleOf(T, dist, 0, name, M.style.keyOf(T, m.seed)).sidearm === sidearm) { s.throwInfo = T; return play; }
+  }
+  assert.fail(`no ${sidearm ? "sidearm" : "overhand"} form of this throw`);
+}
+
+function checkThrow(T, frames, sidearm = false) {
   const cock = near(frames, -0.2), out = near(frames, 0);
   assert.equal(out.layer, "passer");
-  assert.ok(raised(cock) > 0.1, `the ball is up before the release (${raised(cock)})`);
+  assert.equal(!!out.m.qb.th.S.sidearm, sidearm);
+  if (sidearm) {
+    // A sidearm takes the ball back low behind him.
+    const ahead = ((cock.hand[0] - cock.chest[0]) * Math.cos(T.aim) + (cock.hand[1] - cock.chest[1]) * Math.sin(T.aim)) / cock.m.frame.k;
+    assert.ok(ahead < -0.4 && raised(cock) < 0.1, `the ball is back low before the release (${ahead}, ${raised(cock)})`);
+  } else assert.ok(raised(cock) > 0.1, `the ball is up before the release (${raised(cock)})`);
   assert.ok(Math.max(...frames.filter((f) => f.r < 0).map((f) => wrap(f.hipYaw - f.chestYaw))) > 0.25, "hips open ahead of the shoulders");
   assert.ok(Math.abs(wrap(out.chestYaw - T.aim)) < 0.35, "chest faces the target at release");
   const a = near(frames, -0.05), b = near(frames, 0.05);
@@ -141,7 +160,7 @@ test("laid-out footwork moves without jumps and plants for the release", () => {
 test("a tape shows the whole windup, also when cut into, held or scrubbed", () => {
   const core = make(), play = snap();
   const now = live(core, play, { eyes: play.state.qb.id });
-  const T = tape(core, play, { now });
+  const T = tape(core, thrown(play), { now });
   const frames = T.run(-1, 1.4);
   checkThrow(T, frames);
   assert.ok(pop(frames) < 0.12, `smooth hand (${pop(frames)})`);
@@ -163,7 +182,7 @@ test("a tape shows the whole windup, also when cut into, held or scrubbed", () =
 });
 
 test("a tape nobody watched live, at other rates and sizes", () => {
-  const play = snap().finish();
+  const play = thrown(snap().finish());
   const T = tape(make(), play);
   const frames = T.run(-1, 0.5);
   checkThrow(T, frames);
@@ -172,6 +191,15 @@ test("a tape nobody watched live, at other rates and sizes", () => {
     const got = tape(make(), play, more).run(o.speed ? -0.4 : -0.8, 0.1, o), f = near(got, 0);
     assert.ok(dist(f.shape[1], ref.shape[1]) < 0.25, `same release at ${JSON.stringify(o)} (${dist(f.shape[1], ref.shape[1])})`);
   }
+});
+
+test("a sidearm takes the ball back low and keeps the rest of the throw", () => {
+  const play = snap().finish(), ti = play.state.throwInfo;
+  // Firm, mid-range and under pressure, where a sidearm is likeliest.
+  play.state.throwInfo = { ...ti, type: "bullet", dist: 20, pressure: "muddy", hit: false };
+  const T = tape(make(), thrown(play, true)), frames = T.run(-1, 1.4);
+  checkThrow(T, frames, true);
+  assert.ok(pop(frames) < 0.12, `smooth hand (${pop(frames)})`);
 });
 
 test("the hands meet the snap on his midline and close in time", () => {
