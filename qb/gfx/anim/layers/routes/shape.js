@@ -26,7 +26,6 @@ export function shapeBreak(B, body, a, P, src, tg, fqs, dt) {
   const rig = body.rig, fk = body.fk, L0 = rig.legs[0], k = L0.reach / 1.03;
   const w = B.w;
   if (B.hold) {
-    readCycle(rig, tg, fqs);
     const st = a.sel.st;
     // How far the cycle underneath can lend its stride.
     const off = Math.abs(Math.atan2(a.lvx, a.lvz));
@@ -34,7 +33,18 @@ export function shapeBreak(B, body, a, P, src, tg, fqs, dt) {
     // The last braking steps and the cut itself are the break's own.
     if (B.kind === STOP) fit *= 1 - smooth(-B.span - 0.3, -B.span + 0.1, B.tau);
     else if (!B.round) fit *= Math.max(1 - smooth(-B.span - 0.2, -B.span + 0.15, B.tau), smooth(0.45, 0.75, B.tau));
+    // Coming in, less of the swing is borrowed from a driven stride, which
+    // changes shape as he lets go of it, and from one the step clock plays
+    // faster than its own cadence. How long a foot stays down still follows it.
+    B.timed = !B.seen ? fit : B.timed + (fit - B.timed) * damp(0.06, dt);
+    if (B.tau < 0) {
+      fit *= 1 - 0.7 * st.drive;
+      if (st.freq > 0) fit *= 1 - 0.7 * smooth(1.08, 1.25, B.rate / (st.freq * 2));
+    }
     B.under = !B.seen ? fit : B.under + (fit - B.under) * damp(0.06, dt);
+    // The stride underneath is read only while something borrows from it.
+    if (fit === 0 && B.under < 1e-3) B.under = 0;
+    if (B.under > 0 || !B.seen || B.letting || B.feet[0].borrow > 0 || B.feet[1].borrow > 0 || B.feet[0].meet > 0 || B.feet[1].meet > 0) readCycle(rig, tg, fqs);
     if (!B.seen) joinFeet(B, body, a, fqs, dt, k);
     B.fw = dt > 0 ? Math.min(1, B.fw + dt / 0.16) : 1;
     moveFeet(B, a, dt, k);
@@ -293,7 +303,7 @@ function future(B, a, h) {
 function stayFor(B, v) {
   const own = lerp(1.2, 0.55, smooth(1.2, 7, v));
   const cyc = clamp(B.duty * 2, 0.45, 1.2);
-  return Math.min(lerp(own, cyc, B.under), (1.0 * B.rate) / Math.max(1, v));
+  return Math.min(lerp(own, cyc, B.timed), (1.0 * B.rate) / Math.max(1, v));
 }
 
 // Which way from the hips foot s goes in the split after a stop. The foot

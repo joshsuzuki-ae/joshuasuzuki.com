@@ -38,6 +38,7 @@ export const TUNE = {
   handOn: 0.45, outrun: 1.23, // when a start clip that outruns him gives way to the cycles
   open1: 0.95, // shortest the first steps are drawn
   chop: 0.18, // quicker steps while braking
+  gather: 0.14, // half life of the depth and quick steps let go coming into a shaped break
 };
 
 // What a caller fills each frame and passes as inp.gait.
@@ -237,7 +238,10 @@ export function stepGait(a, I, v, dt, far) {
 
   const most = I ? clamp(I.most ?? 1, 0, 1) : 0;
   G.most = most;
-  const quit = Math.max(brake, ahead, bend * 0.8);
+  // Coming into a break that takes his feet, he lets go of the drive
+  // gradually, so the stride under it keeps its shape through a swing.
+  const gather = comesIn(a);
+  const quit = Math.max(brake, gather ? 0 : ahead, bend * 0.8);
   // The speed this push began from, and the speed its curve heads for.
   const idle = !G.fresh && S[WORK] < 0.15 && quick < 1;
   if (v < G.from || idle) G.from = v;
@@ -276,14 +280,14 @@ export function stepGait(a, I, v, dt, far) {
     }
     const held = (1 - (1 - TUNE.after) * bent) * (1 - (1 - TUNE.rolling) * smooth(0.15, 0.45, G.from / G.top));
     const goal = (deep / DEEPEST) * most * held * (other ? 0 : cyc && two ? 0.4 + 0.6 * facing : 1);
-    const d = ease2(S, DEEP, goal, 0.08);
+    const d = ease2(S, DEEP, goal, gather && goal < S[DEEP] ? TUNE.gather : 0.08);
     G.drive = clamp(G.work * d, 0, 1.2) * w;
     G.lean = G.drive * DEEPEST * RAD;
 
     // Quick steps last until he is nearly up to speed. Older bodies keep
     // the cadence their bursts were matched to.
     const pace = two && go > 0 ? go * (1 - smooth(TUNE.pace0, TUNE.pace1, G.along)) * (0.4 + 0.6 * left) * smooth(0.8, 2, a.speed) * most * (1 - 0.5 * bent) * (cyc ? facing : 1) : 0;
-    G.pace = clamp(ease(S, PACE, pace, pace < S[PACE] ? 0.08 : 0.1), 0, 1) * w;
+    G.pace = clamp(ease(S, PACE, pace, pace < S[PACE] ? (gather ? TUNE.gather : 0.08) : 0.1), 0, 1) * w;
     const pump = go <= 0 ? 0 : go * most * (1 - smooth(0.78, 0.92, G.along)) * (1 - 0.4 * bent) * (0.4 + 0.6 * left);
     G.pump = ease(S, PUMP, pump, pump > S[PUMP] ? 0.1 : Math.max(0.12, fall));
     G.rest = go <= 0 && idle && S[WORK] === 0 && S[PACE] === 0 && S[PUMP] === 0;
@@ -343,6 +347,11 @@ export function stepGait(a, I, v, dt, far) {
 function taken(a) {
   const E = a.effort, K = E && E.brk;
   return K && K.live ? clamp(K.hold ? 1 : K.w || 0, 0, 1) : 0;
+}
+// Whether he is coming into a square or stop cut shaped that way.
+export function comesIn(a) {
+  const E = a.effort, K = E && E.brk;
+  return !!K && !!K.live && K.kind > 0 && K.tau < 0.2 && (!!K.hold || K.w > 0);
 }
 
 // After the gait is chosen: eases toward the tip and shift it asked for.
