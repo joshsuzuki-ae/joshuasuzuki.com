@@ -1,9 +1,9 @@
 "use strict";
 
 // Runners carry on through a pressed RPO handoff
-// (qb/gfx/anim/locomotion/animator.js). The press ends the play between two
-// frames and the next frame only starts the run's film, so the phase changes
-// while the play's clock stands still.
+// (qb/gfx/anim/locomotion/animator.js, layers/trench.js). The handoff ends
+// the play between two frames and the next frame only starts the run's
+// film, so the phase changes while the play's clock stands still.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -50,6 +50,26 @@ function rpo({ date, book }) {
   return s;
 }
 
+// A give pressed early waits for the mesh (s.rpoRun.asked), where the step
+// that reaches it hands off. Here that step is drawn first and the handoff
+// is made right after it, on the same instant.
+function awaitMesh(s, draw) {
+  const mesh = s.drop.mesh;
+  let d;
+  for (let n = 0; n < 600 && s.phase === "live" && !s.qbPulled; n++) {
+    if (s.t + E.DT < mesh) { E.step(s, E.DT); d = draw(); continue; }
+    s.drop.mesh = s.t + 2 * E.DT;
+    E.step(s, E.DT);
+    s.drop.mesh = mesh;
+    d = draw();
+    // (A press is taken up to 0.1 s past the mesh; a late back takes longer.)
+    if (s.t >= mesh + 0.1) s.drop.mesh = s.t;
+    E.command(s, { type: "give" });
+    s.drop.mesh = mesh;
+  }
+  return d;
+}
+
 // Plays up to `at`, presses the handoff and watches the runners after it.
 function give(pin, scale = 1) {
   const { at } = pin, s = rpo(pin), core = M.core.createCore({ clips, theme, builds });
@@ -59,10 +79,17 @@ function give(pin, scale = 1) {
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); draw(); }
   let d;
   while (s.phase === "live" && s.t < at - 1e-6) { E.step(s, E.DT); d = draw(); }
-  const runners = d.men.filter((m) => m.anim && m.anim.state === "start" && m.wL === 1).map((m) => m.id);
+  const waits = !!s.rpoRun;
+  if (waits) {
+    assert.ok(E.command(s, { type: "give" }));
+    assert.equal(s.rpoRun.asked, s.t, "the give waits for the mesh");
+    d = awaitMesh(s, draw) || d;
+  }
+  // (By the mesh most runners are out of their start.)
+  const runners = d.men.filter((m) => m.anim && (m.anim.state === "start" || (waits && m.anim.state === "run")) && m.wL === 1).map((m) => m.id);
   const was = new Map(d.men.map((m) => [m.id, { J: limbs(m), clip: m.anim && m.anim.clip, switches: m.anim && m.anim.switches }]));
 
-  assert.ok(E.command(s, { type: "give" }));
+  if (!waits) assert.ok(E.command(s, { type: "give" }));
   s.runAwaitingFilm = false;
   const film = M.film.createRunFilm(s);
   d = draw();
