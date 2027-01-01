@@ -6,6 +6,7 @@
 // Handoffs and shovels are its own too. Falls keep the motion underneath.
 import { releaseLag, playLead, isFlip } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
+import { waitsForRide } from "../../../js/gameday/option-mesh.js";
 import { scrambling, freeSince, freeRunner, freeRun, freeIn } from "../../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { B, P, Q, fkOf, blend, toLocal, copy } from "../skeleton.js";
@@ -56,12 +57,15 @@ export function modeOf(m, F) {
   return flips(s) ? "flip" : "throw";
 }
 
+// Whether a taped throw called early waited for the ride to end.
+const rodeOut = (s) => { const ti = s.throwInfo; return !!ti && ti.t > (s.drop && s.drop.mesh) && waitsForRide(s, ti.commandT, ti.t); };
+
 // How far into its windup a taped throw is.
 function tapedCock(s, t) {
   const ti = s.throwInfo;
   if (!ti || isFlip(s)) return 0;
   const first = snapDuration(s) + 0.05;
-  const from = Math.max(first, Math.min(ti.t - WIND, (ti.commandT ?? ti.t) - 0.1));
+  const from = rodeOut(s) ? s.drop.mesh : Math.max(first, Math.min(ti.t - WIND, (ti.commandT ?? ti.t) - 0.1));
   return smooth(Math.max(from, ti.t - 0.8), ti.t, t);
 }
 
@@ -87,8 +91,8 @@ function rideAt(s, snap, t, giving = -1) {
     return up * (1 - smooth(from, from + 0.22, t));
   }
   if (!s.tape && s.qbRunner) return 0;
-  const until = s.tape && ti ? Math.min(d.mesh, ti.t - 0.15) : d.mesh;
-  if (!s.tape && (s.qbPulled || s.throwQueue)) return 0;
+  const until = s.tape && ti && !rodeOut(s) ? Math.min(d.mesh, ti.t - 0.15) : d.mesh;
+  if (!s.tape && (s.qbPulled || (s.throwQueue && !waitsForRide(s, s.throwQueue.t0, t)))) return 0;
   return up * (1 - smooth(until - 0.1, until + 0.15, t));
 }
 function feedAt(s, t, giving = -1) {
@@ -246,6 +250,8 @@ export default function create() {
     }
     if (cut) { S.cock = 0; S.down = 0; S.lob = 0; held = grace = 0; }
     const q = s.throwQueue && !shovel(s, s.throwQueue.id) ? s.throwQueue : null, W = F.windup && !shovel(s, F.windup.id) && !s.qbRunner ? F.windup : null;
+    // A throw that waits for the ride winds up once the ride is over.
+    const rides = (q || W) && t < d.mesh && waitsForRide(s, q ? q.t0 : s.t, t);
     if (q || W) {
       held += dt; grace = 0.05;
       // Taken up again on the way down, the off hand goes back the way it came.
@@ -255,7 +261,7 @@ export default function create() {
       S.lob = S.cock < 0.05 ? want : ease(S.lob, want, 0.04);
       const top = q || W.lob ? 1 : lerp(0.8, 1, smooth(0.1, 0.26, held));
       // Not before the snap is in his hands.
-      if (t >= S.snap - 0.02) S.cock = Math.min(Math.max(S.cock, top), S.cock + dt / (q ? 0.16 : 0.18));
+      if (t >= S.snap - 0.02 && !rides) S.cock = Math.min(Math.max(S.cock, top), S.cock + dt / (q ? 0.16 : 0.18));
     } else if (grace > 0) grace -= dt; // the throw may land a tick after the hold ends
     else {
       // Let down from a hold, the off hand comes straight back to the ball.
