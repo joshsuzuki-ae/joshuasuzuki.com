@@ -3637,7 +3637,7 @@ function target(p, ctx, r, now, keeps = true) {
     if (legs) o.feet = legs;
     o.rate = 45;
     o.limbRate = 60;
-  } else if (holding && state.throwQueue && !state.qbRunner) {
+  } else if (holding && state.throwQueue && !state.qbRunner && !(waitsForRide(state, state.throwQueue.t0) && state.t < state.drop.mesh)) {
     // Loaded: ball back by the ear, front shoulder to the target.
     const legs = r.free && n > 0.2 ? o.feet : null;
     o.kind = "load";
