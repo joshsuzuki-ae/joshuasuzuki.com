@@ -2,7 +2,7 @@ import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
-import { coverSteer, ballSteer, squareStep, manStep, COVER } from "./cover-move.js";
+import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, COVER } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -564,6 +564,8 @@ function deepMine(state, d, z) {
   // corner takes back a post he handed inside), so a window there on the
   // beat is closed half a second later.
   const late = longDown(state) || (state.ball.state === "held" && state.t > state.lastBeat);
+  // On the later clock a committed safety stays with a route that breaks late.
+  if (late && d.ai.jumped && d.legs && d.attrs.body === 2 && !state.scramble && state.t <= biteUntil(state, d.ai.jumped)) return d.ai.jumped;
   const mid = state.zones.thirdM;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {
@@ -795,6 +797,7 @@ function deepOver(state, d, dt, z, r) {
   const land = state.los + z.ld;
   if (d.ai.jumped === r) {
     // Jumping the route under him the eyes took him to: on it, not over it.
+    if (d.legs && d.attrs.body === 2 && !(d.down > 0)) return biteStep(state, d, r, dt);
     d.faceTarget = { x: qb.x, y: qb.y };
     steer(d, clamp(pr.x, 1.5, FIELD_W - 1.5), pr.y + 1, dt, { arrive: false });
     return;

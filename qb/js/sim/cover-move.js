@@ -17,8 +17,10 @@
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { hypot } from "./math.js";
-import { moveDir, steer, brake, speedOf, delayedState } from "./players.js";
+import { moveDir, steer, brake, speedOf, delayedState, closeTime } from "./players.js";
 import { createRng } from "./rng.js";
+import { fitTime } from "./ball.js";
+import { routeAhead } from "./route-run.js";
 
 export const COVER = {
   gain: 2.2, // yd/s of closing for each yard off his spot
@@ -60,6 +62,15 @@ export const COVER = {
   bail: { go: 0.1, speed: 5.8, until: 1.7, commit: 2.5, offAt: 0.6, offSpeed: 4.8 },
   // Seconds a zone defender keeps his hips square in his drop.
   zone: { go: 0.25, deep: 1.65, safety: 1.8, under: 1.45, back: 1.35, carry: 0.8, flip: 4.2 },
+  // A safety who has committed to the route under him.
+  bite: {
+    pace: 0.88, lead: 0.72, // share of a ball's flight he leads the route by
+    slack: 0.4, // seconds to spare at the place he meets it
+    into: 4, later: 0.8, // yards he will go against the route, and seconds later he will meet it to save that
+    roll: 0.5, push: 4.5, // his run-up
+    hurry: 1.6, gain: 2.2, look: 0, reread: 0.25,
+    after: 1.1, most: 1.2, // how long past the break, and past the last beat, he stays with it
+  },
   // Man coverage once he has read the release.
   man: {
     lag: 1.1, // share of his reaction time he trails by
@@ -157,7 +168,7 @@ export function startCover(state, d) {
     x0: d.x, y0: d.y, c0: r ? d.y - r.y : 0, lev: r ? clamp(d.x - r.x, -1.2, 1.2) : 0,
     on: r ? r.id : null, own, sq: own, deep, go, at, flip,
     bail: tech === "bail", inside: d.x < state.ballX ? 1 : -1,
-    peak: 0, sink: false,
+    peak: 0, sink: false, meet: null, path: null, look: true,
   };
 }
 
@@ -538,6 +549,135 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   }
   note(d, t, gait);
   go(d, ux, uy, w, Math.min(top, a.speed * 0.9), dt);
+}
+
+// Seconds a ball thrown to `p` now would be in the air.
+const flight = (state, p) => fitTime(hypot(p.x - state.qb.x, p.y - state.qb.y)) / (state.knobs.arm || 1);
+
+// The path a route is about to run, sampled every PATH_STEP seconds.
+const PATH_STEP = 0.1;
+const PATH_N = 36;
+function pathOf(state, r) {
+  const xs = [];
+  const ys = [];
+  const runs = r.route && r.route.run && r.status === "route" && !state.scramble;
+  for (let i = 0; i <= PATH_N; i++) {
+    const T = i * PATH_STEP;
+    const q = runs ? routeAhead(state, r, T) : { x: r.x + r.vx * T, y: r.y + r.vy * T };
+    xs.push(q.x);
+    ys.push(q.y);
+  }
+  return { t: state.t, xs, ys };
+}
+function pathAt(P, t) {
+  const f = clamp((t - P.t) / PATH_STEP, 0, PATH_N - 1e-6);
+  const i = Math.floor(f);
+  const u = f - i;
+  const dx = P.xs[i + 1] - P.xs[i];
+  const dy = P.ys[i + 1] - P.ys[i];
+  return { x: P.xs[i] + dx * u, y: P.ys[i] + dy * u, vx: dx / PATH_STEP, vy: dy / PATH_STEP };
+}
+
+// Until when a committed safety stays on his route: past the last beat when
+// the route itself breaks late.
+export function biteUntil(state, r) {
+  const B = COVER.bite;
+  const b = r.breaks && r.breaks[0];
+  return b ? Math.max(state.lastBeat, Math.min(state.lastBeat + B.most, b.t + B.after)) : state.lastBeat;
+}
+
+const SET = { speed: 0, vEnd: 0, drive: 1, brake: 0.9, turn: 1, free: true };
+
+// The jump: he drives on the place a ball to that route will be caught,
+// sets a step behind it with his eyes on the quarterback, and runs with the
+// receiver.
+export function biteStep(state, d, r, dt) {
+  const B = COVER.bite;
+  const L = d.legs;
+  const a = d.attrs;
+  const t = state.t;
+  const b = r.breaks && r.breaks[0];
+  const top = a.speed * B.pace;
+  if (!L.path || t - L.path.t > B.reread) L.path = pathOf(state, r);
+  const P = L.path;
+  const air = flight(state, pathAt(P, Math.max(t, b ? b.t : t) + 0.9));
+  const soon = t + air * B.lead;
+  if (L.meet == null) {
+    // Where he means to meet it, chosen as he commits: the first place past
+    // the break that he can reach. A route coming at him he meets nearer his
+    // own side, so that he can turn and run with it.
+    const first = Math.max(t, b ? b.t : t) + air * B.lead;
+    let m = first;
+    for (let k = 0; k < 12; k++) {
+      const q = pathAt(P, m);
+      const dist = hypot(q.x - d.x, q.y - d.y) || 1e-6;
+      const v = (d.vx * (q.x - d.x) + d.vy * (q.y - d.y)) / dist;
+      const into = -((q.x - d.x) * q.vx + (q.y - d.y) * q.vy) / (hypot(q.vx, q.vy) || 1);
+      if ((into <= B.into || m >= first + B.later) && closeTime(d, dist, v, top) + B.slack <= m - t) break;
+      m += 0.1;
+    }
+    L.meet = m;
+  }
+  const p = pathAt(P, Math.max(soon, L.meet));
+  const sp = hypot(p.vx, p.vy);
+  const ux = sp > 0.5 ? p.vx / sp : 0;
+  const uy = sp > 0.5 ? p.vy / sp : 0;
+  // He gathers speed over the last `roll` seconds before the ball gets there.
+  const roll = Math.min(B.roll, sp / B.push);
+  const early = Math.max(0, L.meet - soon);
+  const going = roll - early;
+  const lag = early <= 0 ? 0 : 0.5 * B.push * (roll * roll - (going > 0 ? going * going : 0));
+  const tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
+  const ty = Math.max(state.los + 6, p.y - uy * lag);
+  const ex = tx - d.x;
+  const ey = ty - d.y;
+  const e = hypot(ex, ey);
+  L.t = -1;
+  L.x = tx;
+  L.y = ty;
+  const qx = state.qb.x - d.x;
+  const qy = state.qb.y - d.y;
+  let wx;
+  let wy;
+  if (going <= 0) {
+    // There in time to set, without charging past it.
+    const need = e / Math.max(0.3, -going);
+    SET.speed = clamp(need * B.hurry, 3, top);
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    L.look = true;
+    note(d, t, speedOf(d) < 0.7 && e < 1 ? "still" : "run");
+    steer(d, tx, ty, dt, SET);
+    return;
+  }
+  const k0 = early > 0 ? clamp((B.push * going) / (sp || 1), 0, 1) : 1;
+  const past = -(ex * ux + ey * uy);
+  if (past > 0.5 && sp > 2) {
+    // Ahead of it: onto the route's line, and let it come to him.
+    const along = Math.max(0, sp * k0 - past * 1.5);
+    wx = ux * along + (ex + ux * past) * B.gain;
+    wy = uy * along + (ey + uy * past) * B.gain;
+  } else {
+    const c = Math.min(e * B.gain, Math.sqrt(2 * a.decel * e) + 1);
+    wx = p.vx * k0 + (e > 1e-6 ? (ex / e) * c : 0);
+    wy = p.vy * k0 + (e > 1e-6 ? (ey / e) * c : 0);
+  }
+  const w = hypot(wx, wy);
+  if (w < 0.3) {
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    note(d, t, "still");
+    brake(d, dt, COVER.brake);
+    return;
+  }
+  // Eyes on the quarterback while he comes downhill or across in front.
+  const k = (qx * wx + qy * wy) / ((hypot(qx, qy) || 1) * w);
+  L.look = L.look ? k > B.look || w < 4.5 : k > B.look + 0.2 || w < 3.2;
+  if (L.look) d.faceTarget = { x: state.qb.x, y: state.qb.y };
+  else {
+    d.faceTarget = null;
+    if (wy / w > -0.2 && w > 3) openHips(d, t);
+  }
+  note(d, t, L.look && k <= 0.3 ? "shuffle" : "run");
+  go(d, wx, wy, Math.min(w, top), top, dt);
 }
 
 const BALL = { speed: 0, vEnd: 0, drive: 1, brake: 1, turn: 0.8, free: true };
