@@ -431,3 +431,26 @@ test("after a fake the drop waits for whoever plays it, then goes on from his fe
   assert.ok(plants(F.filter((f) => f.on)).length >= 2);
   assert.ok(pop(F.slice(5)) < 0.25, `pop ${pop(F.slice(5))}`);
 });
+
+test("a called screen on the measured clock takes the steps its quicker drop asks for", () => {
+  const screen = (o) => M.plan.planDrop(M.read.readDrop({ ...drop(o), dropKey: "screenDrift", screen: { kind: "rb" } }), 1);
+  const quick = screen({ D: 4.5, t0: 0.1, t1: 1.35, steps: 3, style: "backpedal", kind: "center" });
+  assert.equal(quick.n, 5, "more ground than three steps cover");
+  const deep = screen({ D: 7.6, t0: 0.1, t1: 1.8, steps: 3, style: "backpedal", kind: "center" });
+  assert.equal(deep.n, 7);
+  for (const G of [quick, deep, screen({ D: 3.5, t0: 0.42, t1: 1.8, steps: 3, style: "shuffle" })]) {
+    assert.ok(1 / G.I > 3.1 && 1 / G.I < 4.7, `${1 / G.I} steps a second`);
+    assert.ok(Math.abs(G.last - G.R.end) < 0.35, `stops at ${G.last} for ${G.R.end}`);
+  }
+  assert.equal(screen({ D: 0.9, t0: 0.42, t1: 1.05, steps: 1, style: "shuffle" }).n, 1);
+  assert.equal(M.read.readDrop({ ...drop(UC5), physics: 1, screen: { kind: "rb" } }), null);
+
+  for (const [concept, formation] of [["rbScreen", "ucDoubles"], ["bubbleScreen", "gunTrips"]]) {
+    const P = snap({ concept, formation }), s = P.s;
+    if (!s.screen || !s.screen.kind) continue;
+    const F = live(P, s.clock.dropEnd + 0.8), G = F.find((f) => f.G).G;
+    assert.deepEqual(plants(F.filter((f) => f.t <= G.done + 0.02)).map((p) => p.f), G.steps.map((st) => st.f), concept);
+    assert.equal(F[F.length - 1].stage, "pocket", concept);
+    assert.ok(pop(F.slice(5)) < 0.2, `${concept}: pop ${pop(F.slice(5))}`);
+  }
+});

@@ -143,14 +143,19 @@ function calledSteps(s) {
   return key ? +key[1] : 0;
 }
 
+// Whether this snap is a called screen played on the measured clock.
+const screenOf = (s) => !!s.screen && !!s.screen.kind && !s.screen.option && measured(s) && !!clockOf(s);
+
 // Whether this snap has a straight drop to lay steps over.
 export function plannable(s) {
   const d = s && s.drop, c = clockOf(s);
   if (!d || !s.qbStart || !s.dropTarget || !num(s.qbStart.x) || !num(s.dropTarget.y)) return false;
   if (d.boot || d.mesh || d.run || d.rpo || d.option || d.shovel) return false;
   if (c && (c.style === "roll" || c.style === "mesh")) return false;
-  // Called screens and other plays kept on the older legs keep the older steps.
-  if (s.physics === 1 || s.dropKey === "screenDrift" || (s.screen && !s.screen.option) || (s.playDef && s.playDef.family === "screen")) return false;
+  // Plays kept on the older legs keep the older steps. A called screen on
+  // the measured clock (`s.screen.kind`) has a drop like any other.
+  if (s.physics === 1) return false;
+  if (!screenOf(s) && (s.dropKey === "screenDrift" || (s.screen && !s.screen.option) || (s.playDef && s.playDef.family === "screen"))) return false;
   const M = meshOf(s);
   if (M && M.kind !== "fake") return false;
   return num(dropEndOf(s)) && (d.setTime > 0 || (c && num(c.dropEnd)));
@@ -211,7 +216,7 @@ export function readDrop(s, from = 0, tape = false) {
   // Without one the planner chooses.
   const style = c && STYLES.has(c.style) ? c.style : "";
   const setAt = c && num(c.setAt) && c.setAt > start + 0.3 && c.setAt <= end + 0.05 && !from ? c.setAt : 0;
-  return { path: P, start: from || P.go, end, setAt, snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
+  return { path: P, start: from || P.go, end, setAt, screen: screenOf(s), snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
 }
 
 // ---- Pocket moves.

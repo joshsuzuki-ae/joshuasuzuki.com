@@ -48,9 +48,17 @@ const STOP = 0.71; // the last reach of the back foot
 const SPAN = { rg: [-0.7, -GAP], gr: [0.4, 1.6], cx: [0.12, 1.6], xc: [0.2, 1.6], rx: [0.12, 1.6], cg: [-0.7, -GAP], gc: [0.3, 1.55], xr: [0.2, 1.6], pq: [-0.1, 1.4], qp: [0.25, 1.6] };
 const spanOf = (p, q) => SPAN[p + q] || [0.1, 1.5];
 
+// A called screen's clock names a count its path was not fitted to. The
+// count it keeps is the one the ground and the time ask for, in body units.
+function screenSteps(R, D, T) {
+  if (R.steps && R.steps <= 2 && D < 1.6) return R.steps;
+  const byTime = (T - (R.under ? 0.4 : 0.35)) * CADENCE.gun + 1, byGround = D / (R.under ? 0.95 : 0.7);
+  return clamp(2 * Math.round((lerp(byTime, byGround, 0.6) - 1) / 2) + 1, 3, 9);
+}
+
 // ---- Which footwork.
-function styleOf(R, D, peak, n) {
-  if (R.style) return { style: R.style, sure: true };
+function styleOf(R, D, peak, n, free = false) {
+  if (R.style && !free) return { style: R.style, sure: true };
   const r = chance(R.seed, 7);
   if (n < 3) return { style: "shuffle", sure: true };
   if (R.from || R.fake) return { style: D > 2.2 || peak > 2.8 ? "crossover" : "shuffle", sure: false };
@@ -238,7 +246,8 @@ function fit(Q, style) {
   const when = (aa) => timeAt(P, clamp(aa, 0, D) * u);
   const stop = Math.min(P.stop, R.end + 0.3);
   // The stop lands with a little drift still to come.
-  const drift = clamp(0.08 * Q.peak, 0.08, 0.36);
+  // Shuffling out a screen's quick drift, he uses all of its time.
+  const drift = Q.screen && style === "shuffle" && Q.want > 1 ? 0.12 : clamp(0.08 * Q.peak, 0.08, 0.36);
   // With a moment given at which his feet are set, the stop lands on it.
   const setAt = R.setAt || 0, byDrift = clamp(when(D - drift), Math.min(stop - 0.3, Q.go + 0.3), stop);
   const L0 = (setAt ? clamp(setAt - 0.03, byDrift - 0.2, byDrift + 0.2) : byDrift) + vary(R.seed, 2, 0.02);
@@ -247,7 +256,7 @@ function fit(Q, style) {
   let F0 = Q.joined ? Flo + 0.03 : R.under ? Q.go + 0.44 : Math.max(Q.go + 0.26, Math.min(R.snap + 0.3, Q.go + 0.42));
   F0 = clamp(F0 + vary(R.seed, 3, 0.03), Flo, Fhi);
   const nat = (L0 - F0) / I0 + 1;
-  const want = R.steps || 0;
+  const want = Q.want;
   const odd = want ? (want % 2 ? want : want - 1) : 0;
   const [cLo, cHi] = Q.joined ? [3.2, 4.8] : R.under ? [want && want <= 3 ? (setAt ? 3.25 : 3.0) : 3.3, 4.25] : [3.3, 4.5];
 
@@ -291,9 +300,9 @@ function fit(Q, style) {
       // Ground no three strides cover takes more of them.
       const far = n > odd && odd >= 3 ? smooth(1.15, 1.3, D / odd) : 0;
       // A clock that says when he is set has fitted the count to the path.
-      base += dn * (want === 1 ? 1.6 : lerp(setAt ? 4 : 2.6, 0.6, far));
+      base += dn * (want === 1 ? 1.6 : Q.screen ? 1.6 : lerp(setAt ? 4 : 2.6, 0.6, far));
       if (want % 2 === 0) base += tail ? 0 : 0.8;
-      else if (tail && (want > 1 || n > 1)) base += want >= 7 ? 0.4 : setAt ? 3 : 1.8;
+      else if (tail && (want > 1 || n > 1)) base += Q.screen ? 3 : want >= 7 ? 0.4 : setAt ? 3 : 1.8;
     } else if (tail && n > 1) base += 1.0;
     const K = kind(Q, n, tail, style);
     K.toStop = K.wts.slice(0, K.s).reduce((p, q) => p + q, 0);
@@ -345,17 +354,20 @@ export function planDrop(R, k, size = 1, join = null) {
     from[i] = [w[0], w[1], DOWNFIELD - 1.6];
   }
   const wide = 1 + vary(seed, 6, 0.05);
-  const called = R.steps || clamp(Math.round(D / (R.under || joined ? 1.1 : 0.65)), 1, 9);
+  const screen = !!R.screen && !R.setAt && !joined;
+  const called = screen ? screenSteps(R, D, R.end - R.start) : R.steps || clamp(Math.round(D / (R.under || joined ? 1.1 : 0.65)), 1, 9);
   const cad0 = R.under ? CADENCE.under * (called <= 3 ? 0.9 : called >= 7 ? 1.04 : 1) : CADENCE.gun;
   const Q = {
-    R, u, B, V, D, peak, go: R.start, joined, lead: lead === 0, wait: join && join.wait ? join.wait : 0.22,
+    R, u, B, V, D, peak, go: R.start, screen, want: screen ? called : R.steps || 0, joined, lead: lead === 0, wait: join && join.wait ? join.wait : 0.22,
     at: [alongOf(from[0]), alongOf(from[1])], I0: (1 / cad0) * (1 + vary(seed, 1, 0.03)),
     endR: D + BASE.back * wide, endL: D - BASE.front * wide, gap: 0.26 + vary(seed, 9, 0.04), late: vary(seed, 11, 0.02),
     jit: Array.from({ length: 16 }, (_, i) => vary(seed, 40 + i, 0.025)),
   };
   if (joined) Q.I0 = 1 / clamp(2.9 + 0.3 * peak, 3.6, 4.3);
 
-  const S = styleOf(R, D, peak, called);
+
+  // A style chosen for a shorter count than this gives way to one for it.
+  const S = styleOf(R, D, peak, called, screen && called >= 5 && R.steps < 5);
   let T = fit(Q, S.style);
   // Left to choose, and where feet cannot meet and part over ground
   // covered this fast, he crosses over.
