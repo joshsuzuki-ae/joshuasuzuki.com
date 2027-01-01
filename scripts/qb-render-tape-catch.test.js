@@ -21,13 +21,13 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", styles: "gfx/anim/layers/catch/styles.js",
     body: "gfx/anim/layers/catch/body.js", dive: "gfx/anim/layers/catch/dive.js", side: "gfx/anim/layers/catch/sideline.js",
-    flight: "gfx/anim/layers/catch/flight.js", tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
+    flight: "gfx/anim/layers/catch/flight.js", driver: "gfx/anim/driver.js", tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "catch", kickoff: "day", weather: { kind: "clear" } });
-  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
-  make = () => M.core.createCore({ clips, theme: M.theme, builds, layers: ["catch"], passer: false });
+  M.clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = () => M.core.createCore({ clips: M.clips, theme: M.theme, builds, layers: ["catch"], passer: false });
 });
 
 // Plays to try, in order. The first that still fits is used, since the
@@ -177,6 +177,54 @@ test("a catch on the sideline stays in his hands without touching the simulation
   assert.equal(s.ball.state, "dead");
   const mid = { ...s, catchInfo: { kind: "complete" }, ball: { state: "dead", target: { x: 20, y: 40 } } };
   assert.equal(M.side.sidelineCatch(mid), mid);
+});
+
+// A pass in the air, and `end` to finish it `sec` seconds on as the
+// simulation ends a catch made on the sideline. (Staged, since few plays
+// end that way.)
+function sidelinePass() {
+  let r = null;
+  for (const spec of [...SLOW, ...DEEP]) if ((r = thrown(spec))) break;
+  assert.ok(r, "a pass is thrown");
+  const { play, s, id } = r;
+  r.end = (sec) => {
+    const t = s.t + sec;
+    for (let i = 0, n = Math.round(sec / DT); i < n && s.ball.state === "air"; i++) play.tick();
+    const p = s.byId[id];
+    Object.assign(s, { t, phase: "dead", carrier: null, catchPoint: null, catchFrom: { id, x: p.x, y: p.y, t: s.t }, catchInfo: { kind: "complete", toeTap: true }, result: { kind: "complete", catcher: id, yards: 10, oob: true, t: s.t } });
+    s.ball.state = "dead";
+    return s;
+  };
+  return r;
+}
+
+test("skipping to the end of a sideline catch is a cut, as on any other play", () => {
+  const viewer = () => {
+    const D = M.driver.createDriver(M.clips, M.theme);
+    let now = 1;
+    return (state, more = {}) => D.update({ state, theme: M.theme, now: (now += DT), lead: 0, ...more });
+  };
+  // Skipped ahead.
+  let r = sidelinePass(), show = viewer();
+  show(r.s);
+  const d = show(r.end(0.5));
+  assert.equal(d.play.carrier, r.id);
+  assert.equal(r.s.carrier, null);
+  assert.equal(d.cut, true, "the skip cuts");
+  assert.equal(show(r.s).cut, false, "and only once");
+  // Played on through the whistle.
+  r = sidelinePass(); show = viewer();
+  show(r.s);
+  assert.equal(show(r.end(DT)).cut, false, "playing on does not cut");
+  // Another play's end is no skip within this one.
+  r = sidelinePass(); show = viewer();
+  show(r.s);
+  assert.equal(show(sidelinePass().end(0.5)).cut, false, "a different play does not count as a skip");
+  // Each moment of a tape is an object of its own, so it never counts as
+  // the live play.
+  r = sidelinePass(); show = viewer();
+  show(r.s, { tape: { step: Math.round(r.s.t / DT) - 1, fraction: 0, phase: "air" } });
+  assert.equal(show(r.end(0.5)).cut, false, "a tape's moment does not count as the live play");
 });
 
 test("hands go late, a foot is planted through the catch, and the carry takes over", (t) => {

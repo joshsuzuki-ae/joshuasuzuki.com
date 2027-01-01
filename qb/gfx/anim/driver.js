@@ -38,7 +38,9 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   // frame: as scene.js and the renderer take it.
   function update(frame) {
     const s = frame.state, now = frame.now || 0, scale = frame.scale || 1, tape = frame.tape || null;
-    const play = sidelineCatch(tape ? momentOf(s, tape) : s);
+    // `shown` tells one play from the next: a sideline catch is drawn
+    // through a wrapper of it, and each moment of a tape is its own.
+    const shown = tape ? momentOf(s, tape) : s, play = sidelineCatch(shown);
     const lead = Math.min(Math.max(tape ? tape.fraction * DT : frame.lead || 0, 0), 0.05);
     const vis = frame.vision, hide = frame.hide, presnap = s.phase === "presnap";
     let fl = falls.get(s);
@@ -56,8 +58,8 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     // Skipping ahead to the end of a play is a cut. Playing on past the
     // whistle is not, though the clock below starts over when leaving it.
-    if (!first && loose && !wasLoose && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
-    if (!ctx.replay) { lastSeen.play = play; lastSeen.t = play.t; lastSeen.phase = play.phase; }
+    if (!first && loose && !wasLoose && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: shown === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
+    if (!ctx.replay) { lastSeen.play = shown; lastSeen.t = play.t; lastSeen.phase = play.phase; }
     lastSeen.replay = ctx.replay;
     const pLead = loose ? 0 : lead;
     const baseCut = ctx.snap || first || wasLoose;
