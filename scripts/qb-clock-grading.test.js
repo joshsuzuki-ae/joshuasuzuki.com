@@ -338,14 +338,16 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
     const s = createSnap({ ...baseSetup, seed, stopClock });
     let g = 0; while (!readyToSnap(s) && g++ < 600) step(s, DT);
     command(s, { type: "snap" });
+    // No rush, so the ball can be held this long.
+    s.rushers = [];
     return { s, flat: s.receivers.find((r) => r.routeKey === "flat") };
   };
-  // Both balls go at the moment the normal flat has run out and turns back inside.
+  // Both balls go just after the normal flat has run out and turns back inside.
   const turnsBack = (seed) => {
     const { s, flat } = snapFlat(seed, false);
     while (s.phase === "live" && s.t < 8) {
       step(s, DT);
-      if (flat.status === "settled" || (flat.route.sideline && flat.route.sideline.phase === "back")) return s.t;
+      if (flat.status === "settled" || (flat.route.sideline && flat.route.sideline.phase === "back")) return s.t + 0.3;
     }
     return null;
   };
@@ -354,6 +356,13 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
     let thrown = false;
     while (s.phase !== "dead" && s.t < 12) {
       if (!thrown && s.phase === "live" && s.t >= at - 1e-6) {
+        // An open flat: the coverage is sent deep on the far side.
+        const away = flat.x < FIELD_WIDTH / 2 ? 1 : -1;
+        s.defense.filter((d) => !d.rush).forEach((d, k) => {
+          d.x = FIELD_WIDTH / 2 + away * (8 + k * 2);
+          d.y = s.los + 30;
+          d.vx = d.vy = 0;
+        });
         command(s, { type: "throw", id: flat.id, throwType: "bullet" });
         thrown = true;
       }
