@@ -1,0 +1,153 @@
+"use strict";
+
+// Ball carriers in the motion redesign: upright in the open, and the moves
+// read from s.moves or from the path (qb/gfx/anim/layers/carry/).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+const DT = 1 / 60;
+
+const M = {};
+let make;
+test.before(async () => {
+  const files = {
+    core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
+    lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", carry: "gfx/anim/layers/carry.js",
+    path: "gfx/anim/layers/carry/path.js", moves: "gfx/anim/layers/carry/moves.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "carry", kickoff: "day", weather: { kind: "clear" } });
+  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = (layers = ["catch", "carry"]) => M.core.createCore({ clips, theme: M.theme, builds, layers, passer: false });
+});
+
+// The first completion found among the preview plays, so the test holds
+// as the simulation is retuned.
+let found = null;
+const day = (P) => JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
+function find() {
+  for (const pick of [null, "best", "short"]) for (const P of M.plays.PLAYS) {
+    const spec = { ...P, pick: pick || P.pick, pre: 0.05 };
+    if (spec.pick === "hold") continue;
+    const play = M.plays.createPlay(day(P), spec), s = play.state;
+    for (let i = 0; i < 2000 && s.phase !== "yac" && s.phase !== "dead"; i++) play.tick();
+    if (s.phase === "yac" && s.carrier && s.carrier[0] === "o" && s.byId[s.carrier].y < 80) return spec;
+  }
+  throw new Error("no completion found");
+}
+// That play, `lead` seconds before the catch.
+function snap(lead = 0.8) {
+  found ||= find();
+  const play = M.plays.createPlay(day(found), found), s = play.state;
+  for (let i = 0; i < 2000 && !s.throwInfo; i++) play.tick();
+  while (s.phase === "air" && s.ball.releaseT + s.ball.T - s.t > lead) play.tick();
+  return { play, s, who: s.throwInfo.targetId };
+}
+// Keeps the defense off him for a while, then lets one man in.
+const OPEN_FOR = 2.6;
+function clear(s, who) {
+  if (s.phase !== "yac" || s.tackle) return;
+  const c = s.byId[who], since = s.t - s.yacStart;
+  if (since < OPEN_FOR) s.defense.forEach((d, i) => { d.x = c.x + (i % 5) - 2; d.y = c.y - 9 - i * 0.3; d.vx = d.vy = 0; d.tackleCd = s.t + 0.1; });
+  else if (since < OPEN_FOR + 0.05) { const d = s.defense[0]; d.x = c.x; d.y = c.y + 1.2; }
+}
+
+const D = 180 / Math.PI, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const lean = (m) => { const g = m.fk.gp; return Math.atan2(Math.hypot(g[15] - g[3], g[17] - g[5]), g[16] - g[4]) * D; };
+const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
+const facing = (m) => { const g = m.fk.gp; return m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]); };
+
+// Plays the carry. `stage(s, who, t0)` may add records once he is running.
+function carry({ stage, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
+  const { play, s, who } = snap(0.3), core = make(), dt = 1 / fps;
+  let now = 1, acc = 0, dead = 0, t0 = null;
+  const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
+  for (let i = 0; i < 2000 && dead < post; i++) {
+    now += dt; acc += dt;
+    while (acc > DT - 1e-9) {
+      acc -= DT;
+      if (s.phase === "dead") dead += DT;
+      else { play.tick(); clear(s, who); }
+    }
+    frame(i === 0);
+    assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
+    const m = core.men.get(who);
+    assert.ok(m.fk.gp.every(Number.isFinite));
+    if (t0 === null && m.runner && m.runner.run.w >= 1) { t0 = s.t + 0.05; if (stage) stage(s, who, t0); }
+    if (t0 !== null && each) each({ m, s, who, t: s.t - t0, cut: () => { now += 0.001; frame(true); return core.men.get(who); } });
+  }
+  assert.ok(t0 !== null, "he runs with the ball");
+  return core.men.get(who);
+}
+const move = (kind, side = 1, len = 0.64) => (s, id, t0) => { s.moves = [{ id, kind, side, t0, t1: t0 + len }]; };
+
+test("a sharp bend in a path is a cut and a straight line is not", () => {
+  const n = 180, v = new Float32Array(n).fill(7), h = new Float32Array(n);
+  assert.equal(M.path.findCuts(h, v, n, DT, 0).length, 0);
+  for (let i = 0; i < n; i++) h[i] = 0.8 * Math.min(1, Math.max(0, (i - 60) / 24));
+  const [c, ...rest] = M.path.findCuts(h, v, n, DT, 0);
+  assert.ok(c && !rest.length && Math.abs(c.t - 1) < 0.15 && Math.abs(c.turn - 0.8) < 0.1);
+  const W = M.path.createWatch();
+  let seen = 0;
+  for (let i = 0; i < n; i++) seen = seen || M.path.watchPath(W, 7 * Math.cos(h[i]), 7 * Math.sin(h[i]), DT);
+  assert.ok(seen > 0, "live play sees the same cut");
+});
+
+test("the phase tables follow the tape", () => {
+  const k = M.moves.createKey(), at = (kind, t) => ({ ...M.moves.keyAt(k, kind, t) });
+  assert.ok(Math.abs(at("cut", 0.1).hip - 0.8) < 0.03);
+  assert.ok(Math.abs(at("cut", 0.32).side * D - 20) < 3);
+  assert.ok(at("juke", -0.05).hip < 0.76 && at("juke", -0.05).fwd * D > 30);
+  assert.ok(Math.abs(at("spin", 0.6).spin - 2 * Math.PI) < 1e-6);
+  for (const kind of Object.keys(M.moves.TABLES)) assert.equal(at(kind, M.moves.endOf(kind)).w, 0);
+});
+
+test("in the open he runs upright with one arm on the ball", () => {
+  const { s } = snap(0.3), leans = [];
+  const end = carry({ hide: new Set(s.defense.map((p) => p.id)), each({ m, s, t }) {
+    if (t > 0.2 && s.phase === "yac" && !m.runner.act && m.intent.speed > 4) { leans.push(lean(m)); assert.equal(m.runner.cover, 0); }
+  } });
+  const mean = leans.reduce((a, b) => a + b, 0) / leans.length;
+  assert.ok(leans.length > 10 && mean > 12 && mean < 26, `lean ${mean}`);
+  assert.equal(end.runner.run.w, 0);
+});
+
+test("recorded moves play out: juke, spin and stiff arm", () => {
+  let low = 1, act = "";
+  carry({ stage: move("juke"), post: 0.1, each({ m, t }) { if (m.runner.act) { act = m.runner.act; if (t < 0.4) low = Math.min(low, hip(m)); } } });
+  assert.equal(act, "juke");
+  assert.ok(low < 0.8, `hips ${low}`);
+  let turned = 0, last = null;
+  carry({ stage: move("spin", -1, 0.6), fps: 30, extra: { scale: 1.75 }, post: 0.1, each({ m }) {
+    if (m.runner.act !== "spin") return;
+    const f = facing(m);
+    if (last !== null) turned += wrap(f - last);
+    last = f;
+  } });
+  assert.ok(turned < -5, `turned ${turned}`);
+  let stiff = 0;
+  carry({ stage: move("stiff", 1, 0.5), fps: 30, post: 0.1, each({ m }) { stiff = Math.max(stiff, m.runner.stiff); } });
+  assert.ok(stiff > 0.9);
+});
+
+test("a cut lands inside a move, and a tackle ends it", () => {
+  let done = false, after = 0;
+  carry({ stage: move("cut"), post: 0.1, each({ m, s, who, t, cut }) {
+    if (!done && t > 0.15) {
+      done = true;
+      const again = cut();
+      assert.equal(again.runner.act, "cut");
+      assert.ok(again.fk.gp.every(Number.isFinite));
+      s.tackle = { t0: s.t, t1: s.t + 1, fallT: s.t + 0.6, carrier: who, by: s.defense[0].id, helpers: [] };
+    } else if (done && t > 0.6 && s.phase === "yac") { after++; assert.equal(m.runner.act, ""); assert.equal(m.runner.run.w, 0); }
+  } });
+  assert.ok(done && after > 0);
+});
