@@ -3104,13 +3104,21 @@ test("answer keys: an RPO's answer is thrown, not handed off, whenever the playe
 test("screens: a bubble is best thrown on time; held, it is rallied to (and so is a TE screen)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
-  const yardsAt = (bookId, name, coverage, at, n) => {
+  const { held: read } = (await sim("screen-play.js")).SCREEN_PLAY;
+  // Both throws are timed off the last moment the key may give the screen
+  // (s.screen.cap.lastKey): on time is inside that window, held is once the
+  // defense has read it.
+  const ON_TIME = -0.3;
+  const HELD = read.from + read.over;
+  const yardsAt = (bookId, name, coverage, after, n) => {
     const play = playbooks.PLAYBOOKS[bookId].plays.find((p) => p.name === name);
     let y = 0;
     for (let i = 0; i < n; i++) {
       const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, los: 35, formation: play.formations[0], concept: play.concept, kill: play.concept, coverage, personnel: "nickel", runCredibility: 0.6, auto: true, book: playbooks.bookSetup(bookId, play), motion: null }));
       m.engine.command(s, { type: "snap" });
       const r = s.byId[s.reads[0].id];
+      assert.ok(s.screen && s.screen.cap, `${name} has a last moment to be thrown`);
+      const at = s.screen.cap.lastKey + after;
       let thrown = false;
       for (let k = 0; k < 1500 && s.phase !== "dead"; k++) {
         if (!thrown && s.phase === "live" && s.t >= at) thrown = m.engine.command(s, { type: "throw", id: r.id, throwType: m.engine.autoThrowType(s, r) });
@@ -3121,14 +3129,13 @@ test("screens: a bubble is best thrown on time; held, it is rallied to (and so i
     return y / n;
   };
   // Reid's Bubble Screen, 1st and 10 at the 35 (HC1's case: held to 0.7 s it was worth twice as much).
-  // (On the measured clock the bubble's beat is near 1 s.)
   for (const coverage of ["cover3", "cover2", "cover1", "cover4"]) {
-    const onTime = yardsAt("reid", "Bubble Screen", coverage, 1.0, 60);
-    const held = yardsAt("reid", "Bubble Screen", coverage, 1.5, 60);
-    assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held half a second`);
+    const onTime = yardsAt("reid", "Bubble Screen", coverage, ON_TIME, 60);
+    const held = yardsAt("reid", "Bubble Screen", coverage, HELD, 60);
+    assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held past its window`);
   }
-  const te = yardsAt("johnson", "TE Screen", "cover2", 1.4, 150);
-  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.9, 150);
+  const te = yardsAt("johnson", "TE Screen", "cover2", ON_TIME, 150);
+  const teHeld = yardsAt("johnson", "TE Screen", "cover2", HELD, 150);
   assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
 });
 
@@ -3418,17 +3425,27 @@ test("Texas: the angle is thrown from his break, and against zone the ball is le
   assert.ok(readyAt > 1.4, `not before he turns in (${readyAt && readyAt.toFixed(2)} s)`);
   assert.ok(rb.route.idx >= 2);
   // Late in the play against zone, the lead is where he sat down.
-  const s2 = m.engine.createSnap(setup(m, { formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
-  m.engine.command(s2, { type: "snap" });
-  for (let i = 0; i < 60 * 2.4 && s2.phase === "live"; i++) m.engine.step(s2);
-  const r2 = s2.byRole.rb;
-  if (r2.status === "settled") {
-    const p = m.engine.predictRoute(r2, 0.5, s2);
-    assert.ok(Math.hypot(p.x - r2.x, p.y - r2.y) < 1.2, "sitting, he's led to where he is");
-  } else {
-    const p = m.engine.predictRoute(r2, 0.6, s2);
-    const sitPt = r2.route.pts.find((q) => q.settleVsZone);
-    assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), "led to his sit, not past it");
+  for (const seed of s.physics === 2 ? [42, 3, 7, 11] : [42]) {
+    const s2 = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
+    m.engine.command(s2, { type: "snap" });
+    const r2 = s2.byRole.rb;
+    if (s2.physics === 2) {
+      // He has read his window and is closing on it.
+      const off = () => {
+        const w = r2.route.pts.find((q) => q.settleVsZone);
+        return Math.hypot(w.x - r2.x, w.y - r2.y);
+      };
+      while (s2.t < 5 && s2.phase === "live" && r2.status !== "settled" && !(r2.route.windowPicked && off() < 2.5)) m.engine.step(s2);
+      assert.ok(r2.route.windowPicked && off() < 2.5, `seed ${seed}: he came to his window (${off().toFixed(1)} yd off)`);
+    } else for (let i = 0; i < 60 * 2.4 && s2.phase === "live"; i++) m.engine.step(s2);
+    if (r2.status === "settled") {
+      const p = m.engine.predictRoute(r2, 0.5, s2);
+      assert.ok(Math.hypot(p.x - r2.x, p.y - r2.y) < 1.2, "sitting, he's led to where he is");
+    } else {
+      const p = m.engine.predictRoute(r2, 0.6, s2);
+      const sitPt = r2.route.pts.find((q) => q.settleVsZone);
+      assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), `seed ${seed}: led to his sit, not past it`);
+    }
   }
 });
 
