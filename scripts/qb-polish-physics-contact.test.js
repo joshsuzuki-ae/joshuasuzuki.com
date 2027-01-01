@@ -2,7 +2,7 @@
 // (qb/js/sim/contact.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DT, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
+import { DT, createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH, GOAL_OPP } from "../qb/js/sim/field.js";
@@ -250,6 +250,84 @@ test("a tackler arriving at speed stops beside the carrier", () => {
     const g = Math.hypot(d.x - c.x, d.y - c.y);
     assert.ok(g > 0.4, `${T.kind}: ${g} apart`);
   }
+});
+
+// Follow a struggle and return how far round the carrier the tackler swung
+// (1 where he met him, below 0 on the far side) and how near he came.
+function watchSide(s, c, d, advance) {
+  const g0 = Math.hypot(d.x - c.x, d.y - c.y);
+  const ux = (d.x - c.x) / g0;
+  const uy = (d.y - c.y) / g0;
+  let side = 1;
+  let near = g0;
+  for (let n = 0; n < 300 && s.struggle; n++) {
+    advance();
+    const g = Math.hypot(d.x - c.x, d.y - c.y);
+    side = Math.min(side, ((d.x - c.x) * ux + (d.y - c.y) * uy) / g);
+    near = Math.min(near, g);
+  }
+  assert.equal(s.struggle, null);
+  return { side, near, end: Math.hypot(d.x - c.x, d.y - c.y) };
+}
+
+test("a tackler stays on the side he came from at any closing speed", () => {
+  const { s } = staged(1, 26, 50, 0, 6);
+  const qb = s.qb;
+  const d = s.defense[6];
+  const advance = () => {
+    s.t += DT;
+    struggleStep(s, DT);
+    for (const p of [qb, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+  };
+  let i = 0;
+  for (const close of [6, 10, 14, 17, 20, 30]) for (const gap of [0.5, 0.7, 1.1]) for (const a of [0, 0.5, -0.9, 1.6, 3]) for (const skew of [0, 0.5]) {
+    s.setup.throwSeed = i++;
+    const ux = Math.sin(a);
+    const uy = Math.cos(a);
+    const v = Math.min(9, close / 2);
+    Object.assign(qb, { x: 26, y: 50, vx: 0, vy: v, facing: Math.PI / 2 });
+    Object.assign(d, { x: 26 + ux * gap, y: 50 + uy * gap, vx: -Math.sin(a + skew) * close, vy: v - Math.cos(a + skew) * close });
+    const T = startTackle(s, qb, d, { kind: "scramble", catcher: qb.id, by: d.id });
+    const r = watchSide(s, qb, d, advance);
+    const what = `${T.kind} at ${close} yd/s from ${gap} yd, ${a} rad: ${JSON.stringify(r)}`;
+    assert.ok(r.side > 0.1, what);
+    assert.ok(r.near > 0.4, what);
+    if (close <= 20 && !skew) assert.ok(r.end > 0.5 && r.end < 1.1, what);
+  }
+  // An ordinary tackle after the catch is left to the softer hold.
+  const c = s.byId[s.carrier];
+  Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6 });
+  Object.assign(d, { x: 26.3, y: 51.1, vx: -0.5, vy: 3 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  const h = s.struggle.holds[0];
+  watchSide(s, c, d, () => {
+    s.t += DT;
+    struggleStep(s, DT);
+    for (const p of [c, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+  });
+  assert.equal(h.hard, false);
+});
+
+test("a scrambling quarterback met head on keeps his tackler in front", () => {
+  let front = 0;
+  for (let n = 0; n < 12; n++) {
+    const [concept, coverage] = [["verts", "cover2"], ["smash", "cover3"], ["stick", "cover1"], ["flood", "cover3"]][n % 4];
+    const s = createSnap({ seed: 1 + n, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept, kill: "stick", coverage, auto: false, scramble: true });
+    command(s, { type: "snap" });
+    let out = false;
+    let ran = false;
+    for (let k = 0; k < 1500 && s.phase !== "dead" && !s.struggle; k++) {
+      if (!out && s.t >= 2.0) out = command(s, { type: "escape", dir: n % 2 ? 1 : -1 });
+      if (out && !ran && s.t >= 2.8) ran = command(s, { type: "run" });
+      step(s);
+    }
+    if (!s.struggle) continue;
+    const T = s.tackle;
+    const r = watchSide(s, s.byId[T.carrier], s.byId[T.by], () => step(s));
+    assert.ok(r.side > 0.1 && r.near > 0.35, `seed ${n + 1}, ${T.kind} at ${T.close}: ${JSON.stringify(r)}`);
+    if (T.from === "front") front++;
+  }
+  assert.ok(front >= 3, `${front} tackles from in front`);
 });
 
 test("a catch coming back to the ball turns upfield", () => {
