@@ -23,6 +23,7 @@ import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
+import { avoidPocket } from "./route-avoid.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -3390,6 +3391,7 @@ function snap(state) {
   state.platform = "dropping";
   state.qb.faceTarget = null;
   if (state.physics === 2) planBodies(state);
+  if (state.physics === 2) avoidPocket(state);
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
   state.box = boxCount(state);
   if (drop.rpo) setupRpo(state);
@@ -5044,7 +5046,7 @@ function runRoute(state, r, dt) {
   const run = route.run;
   if (state.t < r.startAt) {
     if (r.status === "check") r.faceTarget = { x: r.x, y: r.y + 5 };
-    brake(r, dt);
+    runStep(r, state.t, dt);
     return;
   }
   if (r.status === "check") r.status = "route";
