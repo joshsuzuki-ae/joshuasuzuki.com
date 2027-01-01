@@ -135,7 +135,8 @@ function createTake(scale, build, seed) {
       G.way = G.v ? coastPath(at, spot, G.v[0], G.v[1], R.t1 - R.t0) : evenPath(at, spot);
     }
     const P = makePlan(L, G, (id) => build(s.byId[id]), scale);
-    if (live && take.P && !kept && t > R.t0 + 0.02) { take.old = take.pose; take.oldMen = take.P.men; take.oldAt = t; }
+    // A plan already shown gives way gradually.
+    if (live && take.P && !kept && t >= R.t0) { take.old = take.pose; take.oldMen = take.P.men; take.oldAt = t; }
     else if (!kept) take.old = null;
     take.pose = createPoser(P, kept ? take.pose : null);
     take.R = L; take.P = P; take.cache = null; take.rest = null;
@@ -339,12 +340,12 @@ export function withTakedown(make, opts = {}) {
             let T0 = was && t - dt >= m.from - 1e-4 ? was[i] : null;
             if (T0 && kept) T0 = inside.again(m, T0);
             if (!T0) T0 = stepBack(Q, Q1);
-            N = createEntry(P, m, seen, T0, Q, Q1, dt, scale);
+            N = createEntry(P, m, seen, T0, Q, Q1, dt, scale, m.i && !kept ? [B[0].p[1][0] - (Q.p[1][0] - T0.p[1][0]), B[0].p[1][1] - (Q.p[1][1] - T0.p[1][1])] : null);
           }
           entries.set(m.id, N);
         }
         if (N) {
-          const shown = N.on ? N.apply(Q, dt) : Q, on = N.on;
+          const shown = N.on ? N.apply(Q, dt, B[0].p[1]) : Q, on = N.on;
           const body = !on && !kept && take.cache ? take.cache.bodies[i] : bodyOf(shown, null, M);
           out.set(m.id, { id: m.id, pose: shown, shown, w: 1, mix: 1, kind: M.kind, role: M.role, partner: M.partner, clip: M.clip, edit: null, keepBall: !m.i, body, inside: kept });
           continue;

@@ -4,7 +4,7 @@
 // the difference to the tackle's pose.
 import { createInertia } from "../inertia.js";
 import { Pose, blankPose, blendPose } from "../rig.js";
-import { clamp, len, sub, mul, sat, qangle, qm, qi, qrv, rv, smooth, clampLen } from "../math.js";
+import { clamp, len, sub, mul, sat, qangle, wrap, lerp, qm, qi, qrv, rv, smooth, clampLen } from "../math.js";
 import { createFeet } from "./feet.js";
 
 const NEAR = 3.2; // yards from the carrier within which a chaser is remembered
@@ -114,14 +114,23 @@ export function stepBack(Q, Q1) {
 }
 
 // `seen.now` was drawn `h` seconds before `Q`. `T` is the tackle's pose at
-// that moment and `Q1` its pose `h` seconds on.
-export function createEntry(P, m, seen, T, Q, Q1, h, scale) {
+// that moment and `Q1` its pose `h` seconds on. `C` is where the carrier
+// is, for a man who has to go round him.
+export function createEntry(P, m, seen, T, Q, Q1, h, scale, C = null) {
   const E = seen.now;
   let E0 = seen.then;
   if (E0 && len(sub(E0.p[1], E.p[1])) > 0.5 * Math.max(1, scale) + 12 * seen.gap) E0 = null;
   if (E0 && Math.abs(seen.gap - h) > 1e-4) E0 = blendPose(blankPose(E.build), E, E0, Math.min(3, h / seen.gap));
   const x0 = sub(E.p[1], T.p[1]), far = Math.hypot(x0[0], x0[1]) / scale;
-  const dur = spanOf(P, m, far, qangle(E.q[4], T.q[4])), close = closeOf(P, m, far);
+  // Coming in from another side, he goes round the carrier.
+  let round = null;
+  if (C && m.i) {
+    const ex = E.p[1][0] - C[0], ey = E.p[1][1] - C[1], tx = T.p[1][0] - C[0], ty = T.p[1][1] - C[1];
+    const r0 = Math.hypot(ex, ey), r1 = Math.hypot(tx, ty), by = wrap(Math.atan2(ey, ex) - Math.atan2(ty, tx));
+    const w = smooth((Math.abs(by) - 0.4) / 0.5) * smooth((Math.min(r0, r1) / scale - 0.2) / 0.2);
+    if (w > 0) round = { by, dr: r0 - r1, w, out: 0.25 * scale * sat((Math.abs(by) - 0.5) / 1.2) };
+  }
+  const dur = spanOf(P, m, far, qangle(E.q[4], T.q[4])), close = round ? Math.max(closeOf(P, m, far), Math.min(0.5, 0.2 + 0.16 * Math.abs(round.by) * round.w)) : closeOf(P, m, far);
   const I = createInertia(dur, { maxV: 10, maxLin: 9 * scale, wide: m.i ? 1.4 : 1.8, soft: 0.5 });
   I.start(E, T, { fromV: E0 ? [E0, E] : null, toV: E0 ? [Q, Q1] : null, ahead: true, h });
   // The ground between is worked off along one even curve that sets off
@@ -138,7 +147,7 @@ export function createEntry(P, m, seen, T, Q, Q1, h, scale) {
   return {
     dur,
     get on() { return I.on || t < close || feet.on; },
-    apply(Q, dt) {
+    apply(Q, dt, C = null) {
       if (!first) { I.advance(dt); t += dt; }
       first = false;
       I.apply(out, Q, 0);
@@ -146,6 +155,12 @@ export function createEntry(P, m, seen, T, Q, Q1, h, scale) {
       const u = sat(t / close), q = m.lead ? u + 0.5 * u * (1 - u) : u, a = 1 - q * q * (3 - 2 * q), b = t * (1 - u) * (1 - u);
       const c = sat(t / dur), az = 1 - c * c * (3 - 2 * c), bz = t * (1 - c) * (1 - c);
       const want = [Q.p[1][0] + x0[0] * a + v1[0] * b, Q.p[1][1] + x0[1] * a + v1[1] * b, Q.p[1][2] + x0[2] * az + v1[2] * bz];
+      if (round && C && u < 1) {
+        const tx = Q.p[1][0] - C[0], ty = Q.p[1][1] - C[1];
+        const th = Math.atan2(ty, tx) + round.by * a, r = Math.max(0, Math.hypot(tx, ty) + round.dr * a) + round.out * Math.sin(Math.PI * u);
+        want[0] = lerp(want[0], C[0] + Math.cos(th) * r + v1[0] * b, round.w);
+        want[1] = lerp(want[1], C[1] + Math.sin(th) * r + v1[1] * b, round.w);
+      }
       const d = sub(want, out.p[1]);
       if (d[0] || d[1] || d[2]) { out.shift(d); out.root[2] = 0; out.p[0] = out.root.slice(); }
       feet.apply(out, Q, dt);

@@ -250,7 +250,7 @@ function carrierLimbs(P, C, B, f) {
   let hand = mix(pump, shove, (drag ? 0.2 : 0.7) * front * ramp(C.age, -0.03, 0.15));
   const cover = add(ball, mul(axes(chest, 0.08, 0.03, 0.05), k));
   // The hand is out for the ground a moment before he lands.
-  const out = ease((C.t - (P.t1 - Math.min(0.44, P.total * 0.7))) / 0.2);
+  const out = ease((C.t - (P.t1 - Math.min(drag ? 0.36 : 0.42, P.total * 0.7))) / 0.2);
   const cov = kind === "sack" ? 1 : Math.min(1, S.cover + (P.low ? 0.3 : 0.6) * C.pile) * ramp(C.age, 0, 0.2) * (1 - out);
   hand = mix(hand, cover, cov);
   // Reaching for the ground, or flung out going over backward.
@@ -286,14 +286,14 @@ function restOf(P, m) {
 }
 
 // Drag: he hangs on up high, then slides down the legs.
-const slipOf = (u) => ease((u - 0.42) / 0.45);
+const slipOf = (u) => ease((u - 0.46) / 0.44);
 
 // How far down this tackler is: `f` through his fall, `e` how far over,
 // `z` how far his hips have dropped.
 function downOf(P, C, m) {
   if (m.lead) {
     if (P.kind === "drag") {
-      const f = sat((C.u - 0.45) / 0.55), e = 0.6 * ease(f / 0.8) + 0.4 * ease((f - 0.3) / 0.7);
+      const f = sat((C.u - 0.5) / 0.5), e = 0.6 * ease(f / 0.8) + 0.4 * ease((f - 0.3) / 0.7);
       return { f, e, z: ease(f), g: C.g };
     }
     // A diver is on the ground well before the man he tripped.
@@ -309,7 +309,7 @@ function downOf(P, C, m) {
 function tacklerOff(P, m) {
   if (m.lead) {
     if (P.kind === "dive") return 0;
-    if (P.kind === "drag") return 0.45 * P.total;
+    if (P.kind === "drag") return 0.48 * P.total;
     if (P.kind === "hit") return P.drive + 0.22 * P.drop;
     return P.drive + 0.25 * P.drop;
   }
@@ -373,10 +373,10 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   // Over the top of him as he goes down.
   const side = ride > 0 ? norm(add(out, [0, 0, 1.1 * ride * e * e])) : out;
   const meet = madd(madd(hold, side, gapC), leftT, hs * aside);
-  meet[2] += (drag || dive ? 0.16 : hit ? 0.06 : 0.08) * k * (1 - 0.6 * ride * e);
+  meet[2] += (dive ? 0.16 : drag ? 0.14 : hit ? 0.06 : 0.08) * k * (1 - 0.6 * ride * e);
   const stand = upOf(leaned(face + hs * 0.1, face, tilt * 0.92));
   let posS = madd(meet, ride > 0 ? norm(mix(stand, upOf(slerp(hip, chest, 0.6)), ride)) : stand, -0.52 * k);
-  const floorS = lerp((dive ? 0.7 : drag ? 0.76 : 0.74) * k, rest[2], ride * ez);
+  const floorS = lerp((dive ? 0.7 : drag ? 0.82 : 0.74) * k, rest[2], ride * ez);
   if (posS[2] < floorS) {
     // Too low to stand: step the hips back instead.
     const dz = meet[2] - floorS, hz = Math.sqrt(Math.max(0.06, 0.27 * k * k - dz * dz));
@@ -388,14 +388,14 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   posS[2] = (over > 0.08 ? top : over < -0.08 ? posS[2] : top - ((0.08 - over) ** 2) / 0.32) + 0.012 * sw;
 
   // He goes over with the carrier, swinging round him.
-  const wpos = drag ? ease((C.u - 0.45) / 0.55) : lerp(ease(W.f), ease((W.f - 0.4) / 0.6), ride);
+  const wpos = drag ? ease((C.u - 0.5) / 0.5) : lerp(ease(W.f), ease((W.f - 0.4) / 0.6), ride);
   const c0 = K.p[1];
   const a0 = Math.atan2(posS[1] - c0[1], posS[0] - c0[0]), r0 = Math.hypot(posS[0] - c0[0], posS[1] - c0[1]);
   const a1 = Math.atan2(posR[1] - c0[1], posR[0] - c0[0]), r1 = Math.hypot(posR[0] - c0[0], posR[1] - c0[1]);
   const arc = m.arc + wrap(a1 - a0 - m.arc);
   const aa = a0 + arc * wpos, rr = lerp(r0, r1, wpos) + 0.1 * bump(wpos) * sat(Math.abs(m.arc) - 0.6);
   let pos = [c0[0] + Math.cos(aa) * rr, c0[1] + Math.sin(aa) * rr, lerp(posS[2], posR[2], lerp(ez, wpos, ride))];
-  if (ride > 0) pos = mix(pos, [lerp(posS[0], posR[0], wpos), lerp(posS[1], posR[1], wpos), pos[2]], ride);
+  if (ride > 0) pos = mix(pos, [lerp(posS[0], posR[0], wpos), lerp(posS[1], posR[1], wpos), pos[2]], lead ? ride : ride * (1 - sat((Math.abs(m.arc) - 0.4) / 0.6)));
   if (dive) pos[2] += 0.08 * bump(W.f * 1.4);
   else if (ride > 0) {
     // Never floating above the man he rides down.
@@ -463,7 +463,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   const give = dive ? ease((C.f - 0.2) / 0.8) : drag ? ease((C.u - 0.9) / 0.3) : ease((W.f - 0.6) / 0.5);
   for (const L of SIDES) {
     const sh = B.p[L.arm.a];
-    const hh = gripH + (L.sg === hs ? 0.05 : -0.05) - (drag || dive ? 0.06 : hit ? -0.1 : 0.0);
+    const hh = gripH + (L.sg === hs ? 0.05 : -0.05) - (dive ? 0.06 : drag ? lerp(0, 0.06, slipOf(C.u)) : hit ? -0.16 : 0.0);
     let c = spine(K, hh);
     const thigh = sat((-hh - 0.02) * 5);
     if (thigh > 0) {

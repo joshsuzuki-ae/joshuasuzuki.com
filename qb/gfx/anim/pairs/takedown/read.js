@@ -44,6 +44,24 @@ function beganAs(s, T, kind, helpers) {
   return Math.abs(seen - drive(dur)) < 1e-3 && Math.abs(seen - drive(dur - SHORTER)) > 0.02 ? "wrap" : kind;
 }
 
+// The simulation fits the struggle to its spot on the step after contact,
+// which can lengthen it and, on a run, change how he lands. Seen before
+// that step, the record is read as that step will leave it.
+const HOLD = 0.78; // most of his speed he averages while only slowing
+function refit(s, T, c) {
+  const S = s.struggle, spot = point(T.spot);
+  if (!S || S.ready !== false || !Array.isArray(S.joiners) || T !== s.tackle || !spot || !num(T.t1) || !num(T.fallT) || !num(c.x) || !num(c.y)) return null;
+  const vx = num(c.vx) ? c.vx : 0, vy = num(c.vy) ? c.vy : 0, run = S.end === true;
+  const s0 = num(s.t) ? s.t : T.t0, span = Math.max(0.2, T.t1 - s0);
+  const mx = spot[0] - c.x, my = spot[1] - c.y, L = Math.hypot(mx, my);
+  const ux = L > 0.05 ? mx / L : 0, uy = L > 0.05 ? my / L : 0, al = vx * ux + vy * uy, on = Math.max(0, al);
+  const off = Math.hypot(vx - on * ux, vy - on * uy);
+  const need = Math.min(Math.max(L / Math.max(4, al * HOLD), Math.min(0.95, off / 8)), run ? Math.max(span, 1.3) : 2.2);
+  const t1 = need > span ? s0 + need : T.t1, fallT = need > span ? t1 - (T.t1 - T.fallT) : T.fallT;
+  const fall = run && (T.fall === "back" || al < 0) ? (al < 0 ? "back" : T.from === "side" ? "side" : "forward") : T.fall;
+  return { t1, fallT, fall };
+}
+
 // Everything the drawing needs, in world yards and play seconds.
 export function readTackle(s, T = tackleOf(s)) {
   if (!T) return null;
@@ -65,11 +83,13 @@ export function readTackle(s, T = tackleOf(s)) {
   kind = beganAs(s, T, kind, helpers.length);
   const [usual, share] = USUAL[kind];
   let t1 = num(T.t1) && T.t1 > t0 ? T.t1 : t0 + usual;
+  const fit = refit(s, T, c);
+  if (fit) t1 = fit.t1;
   t1 = clamp(t1, t0 + 0.3, t0 + 4);
   // The whistle blows on the first step at or after the planned time.
   const steps = (t1 - t0) * HZ;
   t1 = t0 + Math.ceil(steps - 1e-4) / HZ;
-  let fallT = num(T.fallT) ? T.fallT : t0 + (t1 - t0) * share;
+  let fallT = fit ? fit.fallT : num(T.fallT) ? T.fallT : t0 + (t1 - t0) * share;
   // He begins to tip a little ahead of a very short fall, so the way down
   // can be followed. No fall drags on.
   const total = t1 - t0, least = Math.min(kind === "sack" ? 0.4 : 0.42, total * 0.8);
@@ -91,7 +111,7 @@ export function readTackle(s, T = tackleOf(s)) {
     // Where the record has them: both men's speeds and his facing as they
     // met, and how he lands.
     hit,
-    lands: LANDS.includes(T.fall) ? T.fall : null,
+    lands: LANDS.includes(T.fall) ? (fit ? fit.fall : T.fall) : null,
   };
 }
 
@@ -112,7 +132,7 @@ export function sameLayout(A, B) {
 // A cheap mark of the raw record, to tell when it has to be read again.
 export function markOf(T, M) {
   const n = Array.isArray(T.helpers) ? T.helpers.length : 0;
-  const same = M.T === T && M.t0 === T.t0 && M.t1 === T.t1 && M.fallT === T.fallT && M.kind === T.kind && M.n === n && M.by === T.by && M.spot === T.spot;
-  if (!same) { M.T = T; M.t0 = T.t0; M.t1 = T.t1; M.fallT = T.fallT; M.kind = T.kind; M.n = n; M.by = T.by; M.spot = T.spot; }
+  const same = M.T === T && M.t0 === T.t0 && M.t1 === T.t1 && M.fallT === T.fallT && M.kind === T.kind && M.n === n && M.by === T.by && M.spot === T.spot && M.fall === T.fall;
+  if (!same) { M.fall = T.fall; M.T = T; M.t0 = T.t0; M.t1 = T.t1; M.fallT = T.fallT; M.kind = T.kind; M.n = n; M.by = T.by; M.spot = T.spot; }
   return same;
 }

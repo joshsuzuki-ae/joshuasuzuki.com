@@ -318,3 +318,40 @@ test("the speeds recorded at contact place the tackle however it is reached", ()
   const headOf = (core) => { replayAt(L.play, core, mid, L.now + 1); return core.contact.bodies.get(E.by).head.slice(); };
   assert.ok(dist(headOf(fresh), headOf(L.core)) < 0.05);
 });
+
+test("a struggle lengthened just after contact is followed without a jump", () => {
+  const { T } = staged("hit", 0.1, { dur: 0.5, far: 1 });
+  const M0 = {};
+  assert.equal(M.read.markOf(T, M0), false);
+  assert.equal(M.read.markOf(T, M0), true);
+  assert.equal(M.read.markOf(Object.assign(T, { fall: "back" }), M0), false, "a changed landing is read again");
+  // Seen on the step of contact, the record reads as the next step leaves it.
+  const men = [{ id: "o_X", side: "O", x: 20, y: 40, vx: 0, vy: 8, facing: Math.PI / 2 }, { id: "d_A", side: "D", x: 20, y: 41, vx: 0, vy: -4 }];
+  const sim = { t: 3, setup: { seed: 5 }, byId: Object.fromEntries(men.map((p) => [p.id, p])), offense: men.slice(0, 1), defense: men.slice(1) };
+  if (!M.read.STRAIGHT) {
+    const K = M.sim.startTackle(sim, men[0], men[1], true);
+    Object.assign(K, { t1: 3.5, fallT: 3.2, fall: "forward", spot: { x: 20, y: 39 } });
+    const early = M.read.readTackle(sim);
+    assert.ok(early.t1 > 3.9 && early.lands === "back");
+    assert.equal(K.t1, 3.5, "the record is left alone");
+    sim.struggle.ready = true;
+    Object.assign(K, { t1: 3.95, fallT: 3.65, fall: "back" });
+    assert.ok(M.read.sameLayout(early, M.read.readTackle(sim)));
+  }
+  // Lengthened some other way, the bodies ease over to the new plan.
+  let moved = false, was = null, jump = 0, end = 0;
+  const play = steered(chosen.P, (q) => {
+    const K = q.tackle;
+    if (!K || moved || q.t < K.t0 - 1e-6) return;
+    moved = true; end = K.t1 += 0.4; K.fallT += 0.4; K.fall = K.fall === "back" ? "forward" : "back";
+  });
+  const L = live({ play, each(q, d) {
+    if (!q.tackle || q.phase === "dead") return;
+    const h = d.info.get(q.tackle.carrier).head.slice();
+    if (was) jump = Math.max(jump, dist(h, was));
+    was = h;
+  } });
+  assert.ok(moved && jump < 0.35, `no jump (${jump})`);
+  const mid = Math.round((end - 0.15) * 60), fresh = M.core.createCore({ ...env, contact: contact() });
+  assert.ok(dist(replayAt(L.play, fresh, mid, 5).info.get(L.s.tackle.carrier).head, L.seen.get(mid)) < 0.15);
+});

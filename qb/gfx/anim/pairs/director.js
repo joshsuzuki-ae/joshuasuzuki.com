@@ -493,15 +493,18 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // beside the pile and reaches over it.
   function crowd() {
     const { c, a: A, b: Bm, sides } = fall, rest = c.core.rest || c.poses, t = c.t;
-    const lying = rest.map(span), clear = 0.8;
+    const take = fall.take, lying = rest.map(span), clear = take ? 0.7 : 0.8;
     const mid = [(rest[0].p[1][0] + rest[1].p[1][0]) / 2, (rest[0].p[1][1] + rest[1].p[1][1]) / 2];
     // Men still letting go of a block or a set give way too, where the fall is in sight.
-    const early = !!look && !!look(A.id) && !!look(Bm.id);
+    // Before the whistle another block may take him up from where that left him.
+    const early = !!look && !!look(A.id) && !!look(Bm.id) && !(take && s.phase !== "dead");
     if (fall.second === undefined) {
       const at0 = last.get(A.id) || man(A);
       const near = (A.side === "D" ? s.offense : s.defense).filter((d) => d !== Bm && !(d.down > 0) && !busy(d.id) && !(fall.take && fall.take.ids.has(d.id)) && gapOf(last.get(d.id) || man(d), at0) < 3);
       near.sort((p, q) => gapOf(p, A) - gapOf(q, A));
       fall.second = near[0] || null;
+      // A pile with men of its own needs nobody else reaching over it.
+      if (take && take.P.men.length > 2) fall.second = null;
     }
     for (const p of everyone()) {
       if (p === A || p === Bm || p.down > 0 || (fall.take && fall.take.ids.has(p.id))) continue;
@@ -544,7 +547,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const l = hypot2(ux, uy) || 1, r = Math.min(0.5, clear - d);
         g = [g[0] + (ux / l) * r, g[1] + (uy / l) * r];
       }
-      const dx = g[0] - at[0], dy = g[1] - at[1];
+      let dx = g[0] - at[0], dy = g[1] - at[1];
+      // Round a pile that forms while they are still running, a shorter
+      // step aside, taken up gradually.
+      if (take) [dx, dy] = clampLen([dx, dy, 0], 0.8 * ramp(t, -0.2, 0.5));
       if (hypot2(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
@@ -650,7 +656,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       });
     }
     if (watch) watch.step();
-    if (down && fall && fall.take) { fall.c.t = Math.max(0, tick * DT - down.P.fallT); if (tick * DT >= down.P.fallT - 0.2) fall.on = true; }
+    if (down && fall && fall.take) { fall.c.t = tick * DT - down.P.fallT; if (tick * DT >= down.P.fallT - 0.2) fall.on = true; }
     think();
   }
 
