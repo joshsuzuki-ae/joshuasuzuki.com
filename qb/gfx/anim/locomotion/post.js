@@ -2,6 +2,7 @@
 // warping, lean and foot locking.
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
+import { gaitTilt, swingArms } from "./gait-drive.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
@@ -150,6 +151,8 @@ export function postProcess(body, a, src, dt, opt) {
     if (gz < 0) gz *= 1 - E.upright;
     gx = clamp(gx + E.tx, -0.36, 0.36); gz = clamp(gz + E.tz, -0.16, 0.22);
   }
+  const D = a.gait && a.gait.on ? a.gait : null;
+  if (D && opt.lean) { gz = gaitTilt(D, a, gz, g); if (!(dt > 0) && !body.feet[0].seen) body.tiltZ.x = gz; }
   const tx = spring(body.tiltX, gx, 0.08, dt);
   const tz = spring(body.tiltZ, gz, 0.1, dt);
 
@@ -186,6 +189,7 @@ export function postProcess(body, a, src, dt, opt) {
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
   if (E) shapeUpper(E, rig, P);
+  if (D) swingArms(D, rig, P);
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {

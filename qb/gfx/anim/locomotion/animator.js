@@ -7,6 +7,7 @@ import { createInertia, transition, applyInertia, createPost, postProcess, copyP
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
 import { createEffort, resetEffort, stepEffort } from "./effort.js";
+import { createGait, resetGait, stepGait, overOther } from "./gait-drive.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
@@ -24,7 +25,8 @@ export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG
 // update() takes { x, y, vx, vy, face, flags } and optionally
 // ahead(t, out) to fill a known future [x, y, face], and
 // route { out, turn, ahead }, a break coming up (route.js),
-// steer (steer.js) to choose the body's heading from what he watches, and
+// steer (steer.js) to choose the body's heading from what he watches,
+// gait (gait-drive.js) to show how hard he drives, and
 // action { clip, t, w } for a throw or catch laid over the upper body.
 export function createAnimator(lib, opts = {}) {
   const opt = { mode: "blend", scale: 1, seed: 1, ...DEFAULTS, ...opts };
@@ -35,7 +37,7 @@ export function createAnimator(lib, opts = {}) {
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
     plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, diceSeq: opt.seed * 2654435761 >>> 0,
-    steer: createSteer(), effort: createEffort(opt.seed), prior: makePose(), dx: 0, dy: 0,
+    steer: createSteer(), effort: createEffort(opt.seed), gait: createGait(), prior: makePose(), dx: 0, dy: 0,
     pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, surge: 0, raw0: 0, burst: false, switches: 0,
   };
   const sel = createBlend(a);
@@ -87,7 +89,7 @@ function update(a, inp, dt) {
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
   const S = inp.steer && inp.steer.on && !(a.flags & 24) ? inp.steer : null;
   if (!a.started) {
-    resetSteer(a.steer); resetEffort(a.effort);
+    resetSteer(a.steer); resetEffort(a.effort); resetGait(a.gait);
     a.x = inp.x; a.y = inp.y; a.vx = a.pvx = vxIn; a.vy = a.pvy = vyIn; a.ax = a.ay = 0; a.turnRate = a.goalRate = 0;
     a.face.x = a.faceGoal = inp.face; a.face.v = 0; a.plantT = 9;
     a.inertia = createInertia(); a.body = createPost(a.lib.rig); a.sel.reset(); a.layerW.fill(0);
@@ -150,7 +152,9 @@ function update(a, inp, dt) {
   a.jump = 0; a.dt = dt; a.match = inp.match || null;
   const E = a.effort;
   stepEffort(a, S, dt);
+  stepGait(a, inp.gait || null, raw0, dt);
   a.sel.update(dt);
+  if (a.gait.on && a.sel.st.mode !== "loco" && a.sel.st.mode !== "start") overOther(a.gait);
   if (E.live) {
     // Effort takes the place of the plain plant; a turn clip keeps its crouch.
     const mode = a.sel.st.mode, base = mode === "turn" ? 0 : inp.sink || 0, kept = mode === "turn" ? 1 : 1 - E.w.x;
