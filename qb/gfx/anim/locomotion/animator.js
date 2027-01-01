@@ -7,7 +7,7 @@ import { createInertia, transition, applyInertia, createPost, postProcess, copyP
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
 import { createEffort, resetEffort, stepEffort } from "./effort.js";
-import { createGait, resetGait, stepGait, overOther } from "./gait-drive.js";
+import { createGait, resetGait, stepGait, overOther, settleShape } from "./gait-drive.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
@@ -155,6 +155,7 @@ function update(a, inp, dt) {
   stepGait(a, inp.gait || null, raw0, dt, S ? S.far : null);
   a.sel.update(dt);
   if (a.gait.on && a.sel.st.mode !== "loco" && a.sel.st.mode !== "start") overOther(a.gait);
+  if (a.gait.on && a.gait.shaped) settleShape(a, a.gait, dt);
   if (E.live) {
     // Effort takes the place of the plain plant; a turn clip keeps its crouch.
     const mode = a.sel.st.mode, base = mode === "turn" ? 0 : inp.sink || 0, kept = mode === "turn" ? 1 : 1 - E.w.x;
@@ -163,7 +164,7 @@ function update(a, inp, dt) {
   }
 
   let src = a.raw;
-  if (a.opt.inertia) { if (a.jump) { copyPose(a.prior, a.before); transition(a.inertia, a.raw, a.before, dt, a.jump); } src = applyInertia(a.inertia, a.raw, dt); }
+  if (a.opt.inertia) { if (a.jump) { copyPose(a.prior, a.before); transition(a.inertia, a.raw, a.before, dt, a.jump); if (a.raw.over) a.raw.over = null; } src = applyInertia(a.inertia, a.raw, dt); }
 
   // Upper-body layers.
   const f = a.flags;

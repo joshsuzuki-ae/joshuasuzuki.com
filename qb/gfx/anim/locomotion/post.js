@@ -3,6 +3,7 @@
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
 import { gaitTilt, swingArms } from "./gait-drive.js";
+import { shapeDrive, capHands } from "./gait-shape.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
@@ -21,13 +22,18 @@ const inward = (x, v) => (x * v < 0 ? Math.sign(v) * Math.min(Math.abs(v) * 0.7,
 const d1 = new Float64Array(3), d2 = new Float64Array(3);
 // Call after the target jumped. `target` is the new pose now, `before` the
 // new source one step ago. An optional `target.fall` above 1 quickens the
-// hips' descent alone.
+// hips' descent alone. Bones marked in `target.over` carry on from the
+// same source and keep the offsets they had.
 export function transition(I, target, before, dt, half = 0.1) {
   if (I.fresh) return;
   const cur = I.out, prev = I.prev;
   const inv = 1 / Math.max(dt, 1 / 240);
   for (let i = 1; i < 27; i++) {
     const o = i * 4, k = i * 3;
+    if (target.over && target.over[i]) {
+      if (!(I.live > 0)) for (let m = 0; m < 3; m++) I.X[k + m] = I.V[k + m] = 0;
+      continue;
+    }
     qmulinv(tr, 0, cur.q, o, target.q, o); qlog(I.X, k, tr, 0);
     qmulinv(tr, 0, cur.q, o, prev.q, o); qlog(d1, 0, tr, 0);
     qmulinv(tr, 0, target.q, o, before.q, o); qlog(d2, 0, tr, 0);
@@ -188,8 +194,9 @@ export function postProcess(body, a, src, dt, opt) {
     rotateGlobal(P, fk, 3, R); forwardBones(rig, P.q, fk, 3, 6);
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
+  if (D && D.shaped && opt.lean) shapeDrive(D, rig, P, tg);
   if (E) shapeUpper(E, rig, P);
-  if (D) swingArms(D, rig, P, dt);
+  if (D) { swingArms(D, rig, P, dt); if (D.shaped) capHands(D, rig, P); }
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {

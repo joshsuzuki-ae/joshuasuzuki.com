@@ -90,7 +90,7 @@ export function readGait(m, inp, F) {
   G.accel = A && A.accel > 2 ? A.accel : A0;
   // Coverage drives at full strength; chases at the share of his position.
   G.use = p.side === "D" && s.phase !== "yac" ? 1 : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
-  G.push = 0; G.most = 1; G.known = NaN; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0;
+  G.push = 0; G.most = 1; G.known = NaN; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0; G.cadence = 1;
   if (two && s.phase === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : shiftOf(s) + 0.45) - s.t);
   if (!runs(m, s) || (ctx && ctx.huddle) || (m.trench && m.trench.on) || (m.qb && m.qb.on)) { G.w = G.was = 0; G.arms = 0; return G; }
 

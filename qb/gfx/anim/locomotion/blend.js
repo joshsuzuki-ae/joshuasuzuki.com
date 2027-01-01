@@ -5,7 +5,8 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, overOther, swingAbout } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startRate, overStart, overOther, swingAbout, outrun, overStride } from "./gait-drive.js";
+import { createHandoff, handoffDue, beginHandoff, stepHandoff, overHandoff, handoffTip } from "./gait-handoff.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const H = Math.PI / 2, SECTORS = [0, H, -H, Math.PI], NAMES = ["run", "shuffle", "shuffle", "backpedal"];
@@ -93,6 +94,7 @@ export function createBlend(a) {
   function reset() {
     Object.assign(st, { mode: "", sector: 0, phase: rand(a), t: 0, c: null, age: 0, cool: 0, rate: 1, drive: 0, end: 0, idle: null, top: 0, sinceBack: 9, wait: 0, kick: false, mix: 0, freq: 1, nominal: 1, cut: 0, go: 0, hard: 0, hardSide: 0, back: 0, aside: 0, prior: 0, guided: false, free: 1e9 });
     st.family = rand(a);
+    hand.c = null; a.raw.over = null;
     recent.fill(0); recentAt = 0; recentT = 0; frame = 0;
   }
   const relOf = () => Math.atan2(a.lvx, a.lvz);
@@ -136,9 +138,14 @@ export function createBlend(a) {
       if (st.mix > 0.01) blendPose(out, gaitNow(mixPose, back), st.mix, st.mix * 0.5);
       return out;
     }
-    return gaitNow(out, back);
+    gaitNow(out, back);
+    return hand.c ? overHandoff(hand, L, out, back) : out;
   }
   function loco(dt) {
+    if (hand.c) {
+      // A stride set afresh from outside takes its own arms.
+      if (phDist(st.phase, hand.ph) > 0.03) hand.c = null; else stepHandoff(hand, dt);
+    }
     const v = dt ? spring(sp, a.speed, 0.025, dt) : sp.x;
     // Driving acceleration pulls in a lower, harder stride.
     const top = drive.length ? drive[drive.length - 1].speed : 0;
@@ -147,14 +154,20 @@ export function createBlend(a) {
     if (E.live && E.drive > 0 && st.sector === 0 && top) want = Math.max(want, E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)));
     // A cut clip mixed over the cycles keeps the plain gait.
     const G = a.gait.on && st.sector === 0 && top && !(st.mode === "cut" && st.mix) ? a.gait : null;
+    let half = 0.1;
     if (G) {
       // Older bodies keep at least the drive they had; newer ones keep
       // what effort asks for and what a carrier or a break's exit had.
       const mine = driven(G, v);
-      if (G.measured) want += (Math.max(mine / Math.max(G.w, 1e-3), E.live ? E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)) : 0, want * Math.max(G.bent, 1 - G.most)) - want) * G.w;
-      else want = Math.max(want, mine);
+      if (G.measured) {
+        const own = mine / Math.max(G.w, 1e-3);
+        const kept = Math.max(E.live ? E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)) : 0, want * Math.max(G.bent, 1 - G.most));
+        // The drive's own share is eased already; what is kept eases as before.
+        half -= 0.05 * G.w * (1 - Math.max(G.bent, smooth(0, 0.2, kept - own)));
+        want += (Math.max(own, kept) - want) * G.w;
+      } else want = Math.max(want, mine);
     } else if (a.gait.on) overOther(a.gait);
-    st.drive += (want - st.drive) * ((E.live || G) && !a.started ? 1 : G && !dt && joining ? 1 : damp(G && G.measured ? 0.1 - 0.05 * G.w : 0.1, dt));
+    st.drive += (want - st.drive) * ((E.live || G) && !a.started ? 1 : G && !dt && joining ? 1 : damp(half, dt));
     const lad = st.kick && kick.length ? kick : ladders[st.sector];
     // After a sudden slowdown the blend walks down the ladder over a few
     // tenths of a second, slowest between the trot and the walk.
@@ -184,12 +197,19 @@ export function createBlend(a) {
     if (E.live) st.freq *= E.cadence;
     st.nominal = st.freq * dist;
     if (G) paced(G, v, dist, dt);
+    if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip);
+    // Steps asked for by a layer, shorter as they quicken.
+    let rate = a.gait.rate;
+    if (G && G.sit > 1e-3) rate *= 1 + TUNE.chop * G.sit;
+    if (rate !== 1) { st.freq *= rate; st.nominal *= rate; }
     st.phase = ph01(st.phase + st.freq * dt);
+    hand.ph = st.phase;
   }
 
   // ---- The driven gait (gait-drive.js).
   const mix = { cu: 0, du: 0, cad: 0 };
   let joining = false;
+  const hand = createHandoff();
   // Speed on ladder `lad` whose cycles step `step` long.
   function speedFor(lad, step) {
     const n = lad.length;
@@ -232,10 +252,14 @@ export function createBlend(a) {
       duty = d;
     }
     const k = d0 ? st.drive : 0;
-    G.tilt = -0.03 * G.calm;
+    G.tilt = -0.03 * G.calm; G.wantTip = G.wantOver = 0;
     if (G.lean >= 1e-3) {
-      const lc = readAt(ladders[0], mix.cu, "lean"), ld = d0 ? readAt(drive, mix.du, "lean") : lc;
-      G.tilt += clamp(G.lean - (ld - lc) * k, 0, TUNE.rest) * smooth(0.6, 1.8, v) * G.facing;
+      const lc = readAt(ladders[0], mix.cu, "lean"), ld = d0 ? readAt(drive, mix.du, "lean") : lc, on = smooth(0.6, 1.8, v) * G.facing;
+      if (G.measured) {
+        G.wantTip = clamp(G.lean - (ld - lc) * k, 0, TUNE.tip) * on;
+        const mc = readAt(ladders[0], mix.cu, "mid");
+        G.wantOver = overStride(G, d0 ? mc + (readAt(drive, mix.du, "mid") - mc) * k : mc) * on;
+      } else G.tilt += clamp(G.lean - (ld - lc) * k, 0, TUNE.rest) * on;
     }
     G.keep = G.measured ? G.w : 0;
     if (G.pump < 0.005 && G.calm < 0.01 && G.swung) return;
@@ -243,7 +267,7 @@ export function createBlend(a) {
     if (d0) { lo += (readAt(drive, mix.du, "lo") - lo) * k; hi += (readAt(drive, mix.du, "hi") - hi) * k; }
     swingAbout(G, lo, hi, dt);
   }
-  function enter(mode, half) { st.mode = mode; st.age = 0; st.cut = half; st.wait = 0; st.go = 0; }
+  function enter(mode, half) { if (mode !== "loco") { hand.c = null; a.raw.over = null; } st.mode = mode; st.age = 0; st.cut = half; st.wait = 0; st.go = 0; }
   function toIdle(idle, half) { st.idle = idle; enter("idle", half); }
   // The phase of the cycle just entered whose legs lie nearest where the
   // legs are now and move the same way. `keep` biases toward `ph`.
@@ -291,9 +315,11 @@ export function createBlend(a) {
     // Leave a start still driving.
     if (st.mode === "start" && st.c.full && drive.length) st.drive = 0.85 * smooth(3, 7.5, a.along);
     joining = a.gait.on && st.mode === "start";
+    hand.c = null; a.raw.over = null;
+    if (joining && a.gait.measured && st.c.full && half && sector === 0) a.raw.over = beginHandoff(hand, st.c, st.t, st.rate, a.gait.wantTip);
     loco(0);
     joining = false;
-    if (half && fit >= 0 && a.started) st.phase = matchPhase(st.phase, fit);
+    if (half && fit >= 0 && a.started) st.phase = hand.ph = matchPhase(st.phase, fit);
     enter("loco", half);
   }
   function shot(mode, c, t, end, rate, half = 0.1) { st.guided = false; st.free = 1e9; st.c = c; st.t = t; st.end = Math.min(end, c.dur - 0.02); st.rate = rate; st.mix = mode === "cut" && !c.full ? 0.55 + 0.25 * smooth(4.5, 8, a.speed) : 0; enter(mode, half); }
@@ -494,7 +520,7 @@ export function createBlend(a) {
         const G = a.gait;
         if (G.on && c.full) {
           target = startRate(a, G, c, st.age, v, cs, target);
-          if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && Math.abs(a.turnRate) > 2.5);
+          if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && (Math.abs(a.turnRate) > 2.5 || handoffDue(c, st.t, st.rate))) || outrun(a, G, c, st.t, st.age, v, cs);
           overStart(a, G, c, st.t, st.age, step);
         }
       } else if (st.mode === "stop") {
@@ -527,6 +553,8 @@ export function createBlend(a) {
           cv = st.nominal; cx = 0; cz = 1; ctl.warp = clamp(rel, -0.5, 0.5);
         } else if (cs > 1.2 && v > 1) {
           cv = cs * st.rate; cx = channel(L, c, st.t, 8) / cs; cz = channel(L, c, st.t, 9) / cs;
+          // The first steps out of a stance keep their length.
+          if (st.mode === "start" && a.gait.on && a.gait.measured && c.full) cv = Math.min(cv, v / (TUNE.open1 + (0.75 - TUNE.open1) * smooth(0.3, 0.6, st.age)));
           ctl.warp = clamp(wrap(rel - Math.atan2(cx, cz)), -0.5, 0.5);
         }
         ctl.lean = c.full ? 0.3 : 0.5; ctl.keepChest = 0.5;

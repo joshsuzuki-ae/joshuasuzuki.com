@@ -36,7 +36,7 @@ function run({ fps = 60, scale = 1, effort = 1, cap = 99, v0 = 0, secs = 4, gait
     a.update(inp, dt);
     if (each) each(a, inp, i / fps);
     const g = a.body.fk.gp;
-    out.push({ t: i / fps, v: inp.vx, lean: leanOf(g), hand: g[32] - g[26], cad: a.sel.st.freq * 2, state: a.state, drive: a.gait.drive });
+    out.push({ t: i / fps, v: inp.vx, lean: leanOf(g), hand: g[32] - g[26], high: Math.max(g[31] + g[34], g[61] + g[64]) / 2 - g[19], cad: a.sel.st.freq * 2, state: a.state, drive: a.gait.drive });
   }
   return out;
 }
@@ -63,6 +63,32 @@ test("the lean of a start lasts past a second and is gone at a sprint", () => {
   assert.ok(at(3.5) < 18, `${at(3.5)}`);
   const cad = mean(span(o, (r) => r.state === "run" && r.t < 1.8), "cad");
   assert.ok(cad > 3.7 && cad < 4.4, `${cad}`);
+  const high = Math.max(...span(o, (r) => r.t > 0.3 && r.t < 1.5).map((r) => r.high));
+  assert.ok(high < -0.1, `hand ${high} against the head`);
+});
+
+test("braking sits the hips down and tips the chest back", () => {
+  const stop = (gait) => {
+    const a = A.createAnimator(lib, { seed: 3 }), inp = { x: 0, y: 0, vx: 7, vy: 0, face: 0, flags: 0, gait }, o = [];
+    for (let i = 0; i < 150; i++) {
+      if (i > 60) inp.vx = Math.max(0, inp.vx - 5 / 60);
+      inp.x += inp.vx / 60; a.update(inp, 1 / 60);
+      const g = a.body.fk.gp;
+      o.push({ v: inp.vx, lean: leanOf(g), hip: g[4] });
+    }
+    return span(o, (r) => r.v > 1 && r.v < 3.5);
+  };
+  const on = stop(input()), off = stop(input({ measured: false }));
+  assert.ok(mean(on, "lean") < 2 && mean(on, "lean") < mean(off, "lean") - 5, `${mean(on, "lean")} ${mean(off, "lean")}`);
+  assert.ok(mean(on, "hip") < mean(off, "hip") - 0.04, `${mean(on, "hip")} ${mean(off, "hip")}`);
+});
+
+test("inp.gait.cadence scales the steps, with the drive on or off", () => {
+  const cad = (o) => mean(span(run({ v0: 5, cap: 5, secs: 1, gait: input(o) }), (r) => r.t > 0.5), "cad");
+  for (const w of [1, 0]) {
+    const k = cad({ w, cadence: 1.3 }) / cad({ w });
+    assert.ok(Math.abs(k - 1.3) < 0.02, `${k}`);
+  }
 });
 
 test("a sprint runs as it did without the gait input", () => {
