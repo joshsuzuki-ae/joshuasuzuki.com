@@ -27,12 +27,15 @@ function key(b, f0, f1, h0, h1) {
 
 // ---- a layout after a ball beyond him
 // The near arm at full stretch, the body following it off the back foot.
-const STRETCH = key({ y: 0.8, z: 0.08, pitch: 0.85, curl: 0.05, roll: 0.2, twist: 0.2, nod: -0.55 },
-  foot(0.2, 0.28, -0.3, 0.7), foot(0.18, 0.05, -0.6, 0.9),
-  hand(0.05, 0.15, 0.98, 0, -0.1), hand(-0.1, -0.1, 0.9, 0, -0.1));
-const LAID = key({ y: 0.6, z: 0.18, pitch: 1.32, curl: 0.0, roll: 0.3, twist: 0.15, nod: -0.65 },
-  foot(0.2, 0.42, -0.72, 1.25, 0.3, -0.8, 0.5), foot(0.18, 0.28, -0.8, 1.3, 0.2, -0.9, 0.4),
-  hand(0.0, 0.05, 0.98, 0, -0.1), hand(-0.15, -0.15, 0.92, 0, -0.1));
+const REACH = key({ y: 0.86, z: 0.04, pitch: 0.6, curl: 0.05, roll: 0.15, twist: 0.25, nod: -0.45 },
+  foot(0.2, 0.22, 0.0, 0.5), foot(0.18, 0.04, -0.5, 0.8),
+  hand(0.1, 0.4, 0.9, 0, -0.1), hand(-0.05, -0.2, 0.8, 0, -0.1));
+const STRETCH = key({ y: 0.76, z: 0.1, pitch: 0.98, curl: 0.05, roll: 0.25, twist: 0.25, nod: -0.6 },
+  foot(0.2, 0.34, -0.4, 0.9, 0.3, -0.4, 0.8), foot(0.18, 0.08, -0.65, 1.0, 0.2, -0.5, 0.8),
+  hand(0.05, 0.25, 0.96, 0, -0.1), hand(-0.1, -0.2, 0.85, 0, -0.1));
+const LAID = key({ y: 0.58, z: 0.18, pitch: 1.34, curl: 0.0, roll: 0.3, twist: 0.15, nod: -0.65 },
+  foot(0.2, 0.45, -0.72, 1.25, 0.3, -0.8, 0.5), foot(0.18, 0.26, -0.8, 1.3, 0.2, -0.9, 0.4),
+  hand(0.0, 0.08, 0.98, 0, -0.1), hand(-0.1, -0.3, 0.9, 0, -0.1));
 // Forearms and chest meet the turf, heels kick up.
 const HIT = key({ y: 0.27, z: 0.2, pitch: 1.5, curl: -0.12, roll: 0.25, twist: 0.1, nod: -0.65 },
   foot(0.24, 0.22, -0.6, 1.3, 0.4, -0.9, 0.4), foot(0.2, 0.08, -0.75, 1.4, 0.3, -0.9, 0.3),
@@ -70,12 +73,12 @@ const UP = key({ y: 0.98, z: 0.0, pitch: 0.25, curl: 0.1, roll: 0, twist: 0, nod
   hand(0.12, -0.9, 0.05, 0, 0.4), hand(0.1, -0.88, 0.15, 0, 0.4));
 
 // Keys by seconds after the miss.
-const RISE = [[1.2, PRESS], [1.4, FOURS], [1.62, KNEE], [1.84, CROUCH], [2.1, UP]];
+const RISE = [[1.12, PRESS], [1.32, FOURS], [1.54, KNEE], [1.76, CROUCH], [2.02, UP]];
 const SEQ = {
-  layout: { keys: [[0.16, STRETCH], [0.32, LAID], [0.52, HIT], [0.78, LIE], [1.0, LIE], ...RISE], into: 0.2 },
-  after: { keys: [[0.2, FOLD], [0.4, FALL], [0.58, SKID], [0.82, LIE], [1.0, LIE], ...RISE], into: 0.26 },
+  layout: { keys: [[0.06, REACH], [0.18, STRETCH], [0.33, LAID], [0.52, HIT], [0.76, LIE], [0.94, LIE], ...RISE], into: 0.18 },
+  after: { keys: [[0.2, FOLD], [0.4, FALL], [0.58, SKID], [0.8, LIE], [0.94, LIE], ...RISE], into: 0.26 },
 };
-export const DIVE_END = 2.2;
+export const DIVE_END = 2.12;
 
 function along(o, L, t) {
   let i = 0;
@@ -132,8 +135,14 @@ export function beginDive(C, m, F, f, t = 0) {
   const v0 = sp + slowed(el), ux = vx / sp, uy = vy / sp, back = covered(v0, el);
   const x0 = p.x - ux * back, y0 = p.y - uy * back, dx = f.tx - x0, dy = f.ty - y0, d = Math.hypot(dx, dy);
   const far = ci && Number.isFinite(ci.dr) ? ci.dr : d;
-  let room = ci && typeof ci.dd === "number" && ci.dd === ci.dd ? ci.dd : 99;
-  if (!ci) for (const it of F.items) if (it.p.side === "D") room = Math.min(room, Math.hypot(it.x - m.it.x, it.y - m.it.y));
+  // Room only from the defenders in view.
+  let room = 99;
+  const foe = ci && ci.def && typeof ci.dd === "number" && ci.dd === ci.dd ? ci.def.id || ci.def : "";
+  for (const it of F.items) {
+    if (it.p.side !== "D") continue;
+    if (!foe) room = Math.min(room, Math.hypot(it.x - m.it.x, it.y - m.it.y));
+    else if (it.p.id === foe) { room = ci.dd; break; }
+  }
   const kind = diveFor(f.why, far, v0, d > 0.05 ? (dx * ux + dy * uy) / d : 1, room, (f.dice * 3.7 + f.dice2) % 1);
   if (!kind) return false;
   const run = Math.atan2(uy, ux);
@@ -163,7 +172,7 @@ export function stepDive(C, m, I, dt, ok) {
   D.w = smooth(0, S.into, t) * (1 - smooth(DIVE_END - 0.35, DIVE_END, t)) * (1 - D.out);
   if (t >= DIVE_END || D.out >= 1) { resetDive(D); return; }
   // His heading comes round along the dive and stays there until he is up.
-  const goal = t < 1.5 ? D.dir : D.dir + wrap(I.face - D.dir) * smooth(1.5, DIVE_END - 0.1, t);
+  const goal = t < 1.45 ? D.dir : D.dir + wrap(I.face - D.dir) * smooth(1.45, DIVE_END - 0.1, t);
   const most = (t < 0.4 ? 8 : 6) * dt;
   C.face = wrap(C.face + clamp(wrap(goal - C.face), -most, most));
   C.turned = wrap(C.face - I.face);
@@ -262,7 +271,7 @@ export function layDive(C, m, f, dt) {
   const want = clamp(off, -0.9, 0.9) * (1 - smooth(2.0, 2.8, Math.abs(off))) * (0.4 + 0.6 * smooth(0.4, 0.9, t));
   D.look = m.cut ? want : D.look + clamp((want - D.look) * damp(0.08, dt), -5 * dt, 5 * dt);
   // Breathing on the turf.
-  ch[3] += 0.03 * Math.sin(t * 6) * smooth(0.7, 0.9, t) * (1 - smooth(1.0, 1.2, t));
+  ch[3] += 0.03 * Math.sin(t * 6) * smooth(0.7, 0.85, t) * (1 - smooth(0.95, 1.12, t));
   lay(m.sk, D.pose, D.fk, ch, yaw, D.side, D.look);
   if (D.w >= 1) copy(m.base, D.pose); else blend(m.base, m.base, D.pose, D.w);
   fkOf(m.sk, m.base, m.fk);

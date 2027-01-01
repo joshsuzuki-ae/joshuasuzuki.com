@@ -517,7 +517,7 @@ function apply(C, m) {
     I.chest *= 1 - c; I.look *= 1 - c; I.bow *= 1 - C.body * C.live;
     if (down > 0) {
       // On the turf, though still posed over locomotion.
-      I.down = C.t > 0.2 && C.t < 1.8 && !C.dive.quit;
+      I.down = C.t > 0.2 && C.t < 1.72 && !C.dive.quit;
       I.chest = I.look = I.bow = 0;
     }
   }

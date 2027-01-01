@@ -30,16 +30,16 @@ const PLANT = [
 // Both taps are down as the ball arrives: a catch on the line ends the
 // play there, and a tape may stop on that frame.
 const TOE = [
-  [-0.34, 0.2, 1, 0.1, ""],
-  [-0.14, 0.24, 0, 0.36, "tap"],
-  [-0.02, 0.26, 1, 0.14, "tap"],
+  [-0.3, 0.2, 1, 0.1, ""],
+  [-0.13, 0.24, 0, 0.34, "tap"],
+  [-0.02, 0.26, 1, 0.13, "tap"],
   [0.25, 0.22, 0, 0.16, "out"],
   [0.45, 0.22, 1, 0.16, "out"],
   [0.66, 0.22, 0, 0.16, "out"],
   [0.88, 0.22, 1, 0.16, "out"],
 ];
 
-const foot = () => ({ aimed: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, down: true, fx: 0, fy: 0, fz: 0, fyaw: 0, fpitch: 0, t0: 0, t1: 0, lift: 0, tx: 0, ty: 0, tyaw: 0, until: 0, kind: "", n: -1, swing: false });
+const foot = () => ({ aimed: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, down: true, fx: 0, fy: 0, fz: 0, fyaw: 0, fpitch: 0, t0: 0, t1: 0, lift: 0, tx: 0, ty: 0, tyaw: 0, until: 0, kind: "", n: -1, swing: false, lag: 0, pole: [0, 0, 1] });
 
 export function createFeet() {
   return {
@@ -75,7 +75,7 @@ function choose(C, m, F, f) {
   }
   if (C.far > 1.9) return;
   const pace = Math.max(sp, m.intent.speed * 0.75);
-  if (pace < 4.3 && C.style !== "basket" && C.style !== "back" && !(C.hop > 0)) {
+  if (pace < 3.8 && C.style !== "basket" && C.style !== "back" && !(C.hop > 0)) {
     W.kind = "plant"; W.plan = PLANT; W.end = 0.56;
     // He will most likely turn upfield, or on along his way.
     let to = UPFIELD;
@@ -86,7 +86,7 @@ function choose(C, m, F, f) {
     W.lead = W.way > 0 ? 1 : 0;
     return;
   }
-  if (pace >= 4.3) {
+  if (pace >= 3.8) {
     W.kind = "chop";
     // Gathering for a ball off his line takes quicker steps than one in stride.
     W.chop = C.style === "basket" ? 0.05 : C.style === "back" ? 0.16 : 0.08 + 0.08 * smooth(0.5, 1.2, C.far) + 0.05 * smooth(0.5, 2.5, m.intent.speed - sp);
@@ -135,7 +135,7 @@ export function stepFeet(C, m, F, f, dt, cut, ok) {
   if (W.kind === "plant" && W.held && u > 0.25 && I.speed > 6.5) W.end = Math.min(W.end, u);
   const want = !W.quit && u > -TAKE - 0.02 && u < W.end && C.yieldTo < 0.3 ? 1 : 0;
   if (cut) W.on = want;
-  else W.on = want ? Math.min(1, W.on + dt / 0.14) : Math.max(0, W.on - dt / (W.quit ? 0.16 : 0.24));
+  else W.on = want ? Math.min(1, W.on + dt / 0.17) : Math.max(0, W.on - dt / (W.quit ? 0.16 : 0.24));
   W.w = smooth(0, 1, W.on);
   if (W.on <= 0) { W.seeded = false; W.drive = W.lean = W.roll = W.twist = 0; }
   // Body over the feet.
@@ -242,10 +242,10 @@ function spot(C, m, i, S, ahead, o) {
   if (W.kind === "plant") {
     if ((kind === "set" || kind === "pivot") && C.mode === "go") {
       // Both feet bracket where he will be as the ball arrives.
-      const ex = C.pred.x + C.apart.gx + C.apart.x, ey = C.pred.y + C.apart.gy + C.apart.y, on = kind === "set" ? -0.04 : 0.1;
+      const ex = C.pred.x + C.apart.gx + C.apart.x, ey = C.pred.y + C.apart.gy + C.apart.y, on = kind === "set" ? -0.08 : 0.1;
       cx = ex + W.vx * on; cy = ey + W.vy * on;
     }
-    if (kind === "pivot") { wide = 0.4; fwd = 0.2; h = W.yaw + W.way * 0.1; }
+    if (kind === "pivot") { wide = 0.4; fwd = 0.2 * (1 - 0.8 * smooth(1, 3, sp)); h = W.yaw + W.way * 0.1; }
     else if (kind === "drive") {
       // Into the way he is going.
       let to = W.going ? C.face + (W.goal - W.turned) : W.yaw + W.way * 1.2;
@@ -262,10 +262,10 @@ function spot(C, m, i, S, ahead, o) {
     if (kind === "tap") {
       // One toe just behind the other along the line, both near where he
       // will be as the ball arrives.
-      const along = (S[2] ? 1 : -1) * 0.16 * L, dir = W.vy >= -0.3 ? 1 : -1, on = ahead + 0.06;
+      const along = (S[2] ? 1 : -1) * 0.16 * L * (1 - 0.7 * smooth(2, 5, sp)), dir = W.vy >= -0.3 ? 1 : -1, on = ahead + 0.06;
       cx = fr.x + W.vx * on; cy = fr.y + W.vy * on + along * dir;
       if (C.mode === "go" && C.left > 0.02) {
-        const ex = C.pred.x + C.apart.gx + C.apart.x, ey = C.pred.y + C.apart.gy + C.apart.y, s = Math.min(1, (ahead + 0.08) / C.left);
+        const ex = C.pred.x + C.apart.gx + C.apart.x, ey = C.pred.y + C.apart.gy + C.apart.y, s = Math.min(1, on / C.left);
         cx = lerp(fr.x, ex, s); cy = lerp(fr.y, ey, s) + along * dir;
       }
       fwd = 0.12;
@@ -274,8 +274,10 @@ function spot(C, m, i, S, ahead, o) {
   let x = cx + wx(h, sg * wide * L, fwd * L), y = cy + wy(h, sg * wide * L, fwd * L);
   // Never across the other foot.
   const O = W.f[1 - i];
-  if (O.down && kind !== "tap") {
-    const lx = -Math.sin(h), ly = Math.cos(h), sep = ((x - O.x) * lx + (y - O.y) * ly) * sg, least = (kind === "pivot" || kind === "set" ? 0.45 : 0.2) * L;
+  const pre = kind === "pivot" || kind === "set";
+  if ((O.down || (pre && O.aimed)) && kind !== "tap") {
+    const ox = O.down ? O.x : O.tx, oy = O.down ? O.y : O.ty;
+    const lx = -Math.sin(h), ly = Math.cos(h), sep = ((x - ox) * lx + (y - oy) * ly) * sg, least = (kind === "pivot" || kind === "set" ? 0.45 : 0.2) * L;
     if (sep < least) { const push = Math.min(least - sep, 0.4 * L) * sg; x += lx * push; y += ly * push; }
   }
   // Nor further than a leg reaches as it lands.
@@ -298,7 +300,8 @@ function spot(C, m, i, S, ahead, o) {
 
 function lift(W, i, n, u, fr) {
   const o = W.f[i], S = W.plan[n];
-  o.swing = true; o.down = false; o.n = n; o.t0 = u; o.t1 = Math.max(S[0], u + (W.kind === "toe" ? 0.12 : 0.14)); o.lift = S[3]; o.kind = S[4];
+  o.lag = o.down && o.z < 0.05 ? 1 : 0;
+  o.swing = true; o.down = false; o.n = n; o.t0 = u; o.t1 = Math.max(S[0], u + 0.14); o.lift = S[3]; o.kind = S[4];
   o.fx = o.x - fr.x; o.fy = o.y - fr.y; o.fz = o.z; o.fyaw = o.yaw; o.fpitch = o.pitch;
   o.until = o.t1 + S[1];
   W.last = i; W.lastT = o.t1;
@@ -315,12 +318,17 @@ function seed(C, m, cut) {
   // The first step still to come.
   let n = 0;
   while (n < plan.length - 1 && plan[n][0] < u + (cut ? 0 : 0.1)) n++;
+  // At a run there is no time for the settling step before the taps.
+  if (!cut && n === 0 && W.kind === "toe" && Math.hypot(W.vx, W.vy) > 4.5 * fr.k) n = 1;
   W.next = n;
   for (let i = 0; i < 2; i++) {
     const o = W.f[i], S = sk.sides[i], b = P(fk, S.toe), w = toWorld(fr, b);
     o.x = w[0]; o.y = w[1]; o.z = Math.max(0, b[1] - S.ball); o.yaw = fr.face + yawOf(Q(fk, S.foot));
     const fw = qv(Q(fk, S.foot), FWD);
     o.pitch = clamp(-Math.asin(clamp(fw[1], -1, 1)), 0, 1);
+    const H = P(fk, S.leg.a), n0 = norm(sub(P(fk, S.foot), H), [0, -1, 0]), bent = perp(sub(P(fk, S.leg.b), H), n0);
+    const ahead = norm(perp(cross(n0, qv(qa(UP, hipYaw(fk)), LEFT)), n0), FWD);
+    o.pole = norm(mad(bent, ahead, 0.04 + 0.3 * (1 - smooth(0.03, 0.15, len(bent)))), ahead);
     o.swing = false; o.aimed = false; o.down = true; o.until = u; o.t0 = u; o.kind = ""; o.n = -1;
     if (cut) {
       // Straight into the stance of this moment.
@@ -335,12 +343,12 @@ function seed(C, m, cut) {
   const i = plan[n][2] ^ W.lead, o = W.f[i], O = W.f[1 - i];
   if (!cut) {
     // The foot left down settles where it is.
-    if (O.z > 0.04) { O.fz = O.z; O.fx = O.x - fr.x; O.fy = O.y - fr.y; O.fyaw = O.yaw; O.fpitch = O.pitch; O.swing = true; O.down = false; O.n = -1; O.t0 = u; O.t1 = u + 0.09; O.lift = 0; O.kind = ""; O.until = u + 0.2; }
+    if (O.z > 0.04) { O.fz = O.z; O.fx = O.x - fr.x; O.fy = O.y - fr.y; O.fyaw = O.yaw; O.fpitch = O.pitch; O.swing = true; O.down = false; O.n = -1; O.t0 = u; O.t1 = u + 0.09; O.lift = 0; O.lag = 0; O.kind = ""; O.until = u + 0.2; }
     else { O.z = 0; O.until = u + 0.2; }
   }
   W.last = 1 - i; W.lastT = u - 0.1;
   const wait = plan[n][0] - u;
-  if (wait < 0.3 || o.z > 0.05) { lift(W, i, n, cut ? Math.min(u, plan[n][0] - 0.18) : u, fr); W.next = n + 1; if (cut) { o.fz = 0; o.fx = o.x - fr.x - W.vx * 0.1; o.fy = o.y - fr.y - W.vy * 0.1; } }
+  if (wait < 0.3 || o.z > 0.05) { lift(W, i, n, cut ? Math.min(u, plan[n][0] - 0.18) : u, fr); W.next = n + 1; if (cut) { o.lag = 1; o.fz = 0; o.fx = o.x - fr.x - W.vx * 0.1; o.fy = o.y - fr.y - W.vy * 0.1; } }
 }
 
 const SETTLE = [0, 0.15, 0, 0, ""];
@@ -352,9 +360,10 @@ function run(C, m, dt) {
     const S = plan[W.next], i = S[2] ^ W.lead, o = W.f[i], O = W.f[1 - i];
     const sp = Math.hypot(W.vx, W.vy) / k;
     const far = Math.hypot(o.x - fr.x, o.y - fr.y) / (L * k);
-    const swingT = S[3] > 0.35 ? 0.3 : lerp(0.17, 0.26, smooth(1.5, 5, sp));
-    const due = S[0] - u <= swingT || (u > o.until && S[0] - u < 0.3) || (far > 0.72 && S[0] - u < 0.34) || (far > 0.6 && S[4] === "out" && u > 0.06);
-    if (!o.swing && due && (O.down || O.t1 - u < (sp > 2.5 ? 0.12 : 0.04) || far > 0.8)) { lift(W, i, W.next, u, fr); W.next++; }
+    const swingT = S[3] > 0.3 ? 0.3 : lerp(0.17, 0.26, smooth(1.5, 5, sp));
+    const due = S[0] - u <= swingT || (u > o.until && S[0] - u < 0.3) || (far > 0.72 && S[0] - u < 0.3) || (far > 0.6 && S[4] === "out" && u > 0.06);
+    const both = S[4] === "pivot" ? 0.06 : sp > 2.5 ? 0.12 : 0.04;
+    if (!o.swing && due && (O.down || O.t1 - u < both || (far > 0.85 && S[4] !== "pivot"))) { lift(W, i, W.next, u, fr); W.next++; }
   }
   for (let i = 0; i < 2; i++) {
     const o = W.f[i], sg = i ? -1 : 1;
@@ -376,21 +385,22 @@ function run(C, m, dt) {
         if (W.kind === "toe") x = W.edge > 0 ? Math.max(x, 0.12 * k) : Math.min(x, FIELD_WIDTH - 0.12 * k);
         o.tx = x; o.ty = y; o.tyaw = h + sg * 0.15;
       }
-      const s = clamp((u - o.t0) / Math.max(1e-3, o.t1 - o.t0), 0, 1), e = 0.7 * s * s * (3 - 2 * s) + 0.3 * s;
-      // Carried along with the body.
+      const T = Math.max(1e-3, o.t1 - o.t0), s = clamp((u - o.t0) / T, 0, 1), e = s * s * (3 - 2 * s);
+      // Carried along with the body, leaving and meeting the turf at rest on it.
       const ax = fr.x + o.fx, ay = fr.y + o.fy;
-      o.x = lerp(ax, o.tx, e); o.y = lerp(ay, o.ty, e);
-      const high = o.lift > 0.35;
-      const arc = Math.sin(Math.PI * (high ? Math.pow(s, 0.8) : Math.pow(s, 0.85)));
-      o.z = o.fz * (1 - e) + o.lift * L * arc;
+      const q = 1 - s, lag = (s * q * q * o.lag - s * s * q * 0.8) * T;
+      o.x = lerp(ax, o.tx, e) - W.vx * lag; o.y = lerp(ay, o.ty, e) - W.vy * lag;
+      const high = o.lift > 0.3;
+      const arc0 = Math.sin(Math.PI * Math.pow(s, 0.85)), arc = arc0 * (0.4 + 0.6 * arc0);
+      o.z = o.fz * (1 - e) + o.lift * L * Math.min(1, T / 0.2) * arc;
       if (high) {
         // The knee drives up ahead of him before the toe comes down.
-        const push = 0.26 * L * k * arc;
+        const push = 0.22 * L * k * arc * arc;
         o.x += Math.cos(W.yaw) * push; o.y += Math.sin(W.yaw) * push;
       }
       o.yaw = o.fyaw + wrap(o.tyaw - o.fyaw) * e;
       const land = o.kind === "tap" ? 0.7 : o.kind === "drive" ? 0.2 : 0.12;
-      o.pitch = lerp(o.fpitch, land, e) + (high ? 0.5 : 0.3) * arc * (o.n >= 0 ? 1 : 0);
+      o.pitch = lerp(o.fpitch, land, e) + (high ? 0.35 : 0.25) * arc * (o.n >= 0 ? 1 : 0);
       if (s >= 1) { o.swing = false; o.down = true; o.aimed = false; o.x = o.tx; o.y = o.ty; o.z = 0; o.yaw = o.tyaw; o.pitch = land; o.t0 = u; }
     } else {
       o.aimed = false;
@@ -472,13 +482,13 @@ export function layFeet(C, m, dt) {
   let drop = 0;
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], H = P(fk, S.leg.a), o = W.f[i];
-    const g = 1 - smooth(0.02, 0.2, o.z);
+    const g = 1 - smooth(0.0, 0.3, o.z);
     if (g <= 0) continue;
     const d = Math.hypot(H[0] - T[i][0], H[2] - T[i][2]), r = L * 0.97, room = Math.sqrt(Math.max(0.05, r * r - d * d));
     drop = Math.max(drop, (H[1] - T[i][1] - room) * g);
   }
   drop = clamp(drop, 0, 0.14 * L);
-  W.drop = fresh ? drop : W.drop + (drop - W.drop) * damp(drop > W.drop ? 0.02 : 0.06, dt);
+  W.drop = fresh ? drop : W.drop + clamp((drop - W.drop) * damp(drop > W.drop ? 0.04 : 0.07, dt), -0.8 * dt, 1.2 * dt);
   pose.p[1] -= W.drop * w;
   // The chest keeps nearer square over the hips than the stride had it.
   const untwist = -clamp(wrap(chestYaw(fk) - hipYaw(fk)), -0.8, 0.8) * 0.7 * w;
@@ -498,12 +508,16 @@ export function layFeet(C, m, dt) {
       const arc = 0.07 * L * 4 * w * (1 - w);
       t = mix(B.p, t, w); t[1] += arc;
       fq = qs(B.q, fq, w); tq = qs(B.t, tq, w);
-      const n = norm(sub(B.p, B.h), [0, -1, 0]), bent = perp(sub(B.k, B.h), n);
-      const sure = smooth(0.03, 0.15, len(bent));
-      const ahead = norm(perp(cross(n, left), n), fwd);
-      pole = norm(mix(norm(mad(bent, ahead, 0.04 + 0.3 * (1 - sure))), pole, w), pole);
+      let from = o.pole;
+      if (u > 0) {
+        const n = norm(sub(B.p, B.h), [0, -1, 0]), bent = perp(sub(B.k, B.h), n);
+        const sure = smooth(0.03, 0.15, len(bent));
+        const ahead = norm(perp(cross(n, left), n), fwd);
+        from = norm(mad(bent, ahead, 0.04 + 0.3 * (1 - sure)));
+      }
+      pole = norm(mix(from, pole, w), pole);
     }
-    setLeg(sk, pose, fk, i, t, pole, fq, tq, 0.01);
+    setLeg(sk, pose, fk, i, t, pole, fq, tq, 0.03);
     pose.c[i] = lerp(pose.c[i], o.down ? 1 : 0, w);
   }
   fkOf(sk, pose, fk);
