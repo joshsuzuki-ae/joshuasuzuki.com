@@ -111,6 +111,9 @@ export const SCREEN_PLAY = {
   breakPace: 2.2, // yd/s he comes in with
 
   // Bubble and stalk routes on other plays.
+  back: 8, // yards off the ball on the far side from which a stalk blocker stays there
+  backReach: 7, // yards within which he takes the man over him
+  backPace: 4.2, // and works back inside after the catch
   stalkPace: 5.0,
   stalkStart: 0.2,
 };
@@ -131,9 +134,10 @@ export function screenDrop(key, d, play) {
 }
 
 // Whether this snap's screen movement is the measured one. (Run-pass
-// options and zone reads keep their own.)
+// options, zone reads and screens inside other plays under
+// setup.screenRules keep their own.)
 export const screenBody = (state) => {
-  if (state.physics !== 2 || !K.on) return false;
+  if (state.physics !== 2 || !K.on || (state.screen && state.screen.option)) return false;
   const d = state.drop;
   return !d || !!d.run || !(d.rpo || d.option || d.shovel);
 };
@@ -160,6 +164,8 @@ export function startScreenPlay(state, target) {
     sb.rec = -1;
     sb.vary = g.range(0.9, 1.1);
     sb.gap = K.gap + g.range(-0.12, 0.15);
+    const at = state.byId[id];
+    if (at.pos !== "OL" && (at.x - state.ballX) * sc.side < -K.back) sb.back = { x: at.x, y: at.y };
     // A lineman about to release sells the set without giving all of a dropback's ground.
     const b = state.byId[id];
     const o = b.pos === "OL" && b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
@@ -629,6 +635,38 @@ export function escortTo(state, b, tx, ty, through, dt) {
   if (!through && isLate(state)) return runTo(b, tx, Math.max(ty, state.los + 4), top, 0, dt);
   if (through) runTo(b, tx, ty, top, top, dt);
   else feetTo(b, tx, ty, top, 0, dt);
+}
+
+// A stalk blocker split wide on the far side: he takes the man over him
+// rather than crossing the field, and comes back inside at a jog once the
+// ball is caught. False when he has a man close enough to block for the ball.
+export function backStep(state, b, d, carrier, dt) {
+  const sb = b.screenBlock;
+  if (!sb.back || (!carrier && isLate(state))) return false;
+  if (d && hypot(d.x - b.x, d.y - b.y) < K.backReach) return false;
+  if (carrier && hypot(carrier.x - b.x, carrier.y - b.y) < 12) return false;
+  const sc = state.screen;
+  b.faceTarget = null;
+  if (!carrier) {
+    let o = null;
+    let od = K.backReach;
+    for (const m of state.defense) {
+      if (m.rush || m.blockedUntil > state.t || m.down > 0) continue;
+      const g = hypot(m.x - b.x, m.y - b.y);
+      if (g < od && (m.x - state.ballX) * sc.side < 0) {
+        od = g;
+        o = m;
+      }
+    }
+    if (o) {
+      feetTo(b, o.x + sc.side * 0.5, o.y - 0.6, K.stalkPace, 0, dt);
+    } else feetTo(b, sb.back.x + sc.side, Math.max(state.los + 3, sb.back.y), K.stalkPace, 0, dt);
+    return true;
+  }
+  const tx = lerp(b.x, carrier.x, 0.5);
+  const ty = Math.max(b.y, carrier.y + 3);
+  runTo(b, tx + sc.side * 3, ty, K.backPace * (sb.vary || 1), K.backPace, dt);
+  return true;
 }
 
 // A defender coming down for a bubble.
