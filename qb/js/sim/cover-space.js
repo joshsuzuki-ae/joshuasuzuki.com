@@ -84,8 +84,7 @@ function around(state, d, o, S, share) {
       let s = mx * px + my * py;
       let side = Math.abs(s) > 0.04 ? Math.sign(s) : share < 1 ? 1 : d.legs.inside;
       // Nearly head on, he goes by on the side coverage is taking him to.
-      const L = d.legs;
-      if (share === 1 && Math.abs(s) < R.pick) {
+      if (Math.abs(s) < R.pick) {
         const to = goal(state, d);
         const lean = to ? (to.x - d.x) * px + (to.y - d.y) * py : 0;
         if (Math.abs(lean) > 0.3) side = Math.sign(lean);
