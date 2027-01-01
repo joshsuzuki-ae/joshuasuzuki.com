@@ -293,6 +293,8 @@ export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.i
   rs.chipped = 0;
   rs.ridden = 0;
   rs.eyes = false;
+  rs.lastX = r.vx;
+  rs.lastY = r.vy;
   rs.sway = g.range(0, 6.28);
   if (b && b.block && state.pocket && state.t > 0) dressBlock(state, b, g);
 }
@@ -320,6 +322,8 @@ function dressBlock(state, b, g) {
   k.laneToX = 0;
   k.laneToY = 0;
   k.laneT = -1;
+  k.lastX = b.vx; // his pace a step ago
+  k.lastY = b.vy;
   k.offOf = null;
   k.offSide = 1;
 }
@@ -742,10 +746,9 @@ function partBodies(state) {
   // No harder than legs can, counting what he was already doing.
   for (let i = 0; i < parted.length; i++) {
     const u = parted[i];
-    const k = u.kin;
-    if (!k) continue;
-    const ex = u.vx - k.vx;
-    const ey = u.vy - k.vy;
+    const o = u.rush || u.block;
+    const ex = u.vx - o.lastX;
+    const ey = u.vy - o.lastY;
     const e = hypot(ex, ey);
     const most = Math.max(lim, partedWas[i]);
     if (e <= most) continue;
@@ -761,12 +764,19 @@ function partBodies(state) {
   }
   parted.length = 0;
   partedMate.length = 0;
-  for (let i = 0; i < n; i++) bodies[i] = units[i] = mates[i] = null;
+  for (let i = 0; i < n; i++) {
+    const p = bodies[i];
+    const o = p.rush || p.block;
+    o.lastX = p.vx;
+    o.lastY = p.vy;
+    bodies[i] = units[i] = mates[i] = null;
+  }
 }
 
 function shift(u, m, vx, vy) {
-  if (u.kin && !parted.includes(u)) {
-    partedWas[parted.length] = hypot(u.vx - u.kin.vx, u.vy - u.kin.vy);
+  const o = u.rush || u.block;
+  if (o.lastX !== undefined && !parted.includes(u)) {
+    partedWas[parted.length] = hypot(u.vx - o.lastX, u.vy - o.lastY);
     parted.push(u);
     partedMate.push(m);
   }
