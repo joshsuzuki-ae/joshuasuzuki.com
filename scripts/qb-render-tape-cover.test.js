@@ -77,11 +77,12 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
 }
 const back = (v) => (t) => [0, Math.min(v, t * 6)];
 
-test("a sound record is followed: he pedals until told to run, and squares up again", () => {
-  const cover = log("zone", 1.2, [0.02, "pedal"], [1.2, "run"], [2, "pedal"]);
+test("the record is followed: he pedals until it opens his hips, and squares up again", () => {
+  // The log notes the run a moment after openT.
+  const cover = log("zone", 1.2, [0.4, "pedal"], [1.4, "run"], [2, "pedal"]);
   for (const [fps, scale] of [[60, 1], [20, 1], [60, 1.75]]) {
     const o = drill({ cover, go: back(3), secs: 3, fps, scale });
-    assert.ok(o.at(1.1).off < 0.3 && !o.at(1.1).open);
+    assert.ok(o.at(1.15).off < 0.3 && !o.at(1.15).open);
     assert.ok(o.turned >= 1.2 && o.turned < 1.35, `turned at ${o.turned}`);
     assert.ok(o.at(1.6).off > 2.6, "hips round within 0.4 s");
     assert.ok(!o.at(2.3).open && o.at(2.8).off < 0.4, "square again");
@@ -89,15 +90,17 @@ test("a sound record is followed: he pedals until told to run, and squares up ag
   // Cut into the middle of it.
   assert.ok(drill({ cover, go: back(3), from: 1.6, secs: 1.8 }).rows[0].open);
   assert.ok(!drill({ cover, go: back(3), from: 0.8, secs: 1 }).rows[0].open);
+  // Early or late, the turn is where the record puts it.
+  for (const at of [0.6, 2]) {
+    const o = drill({ cover: log("off", at, [0.3, "pedal"], [at + 0.13, "run"]), man: 6, depth: 9, go: back(2.5), secs: at + 0.5 });
+    assert.ok(o.turned >= at && o.turned < at + 0.15, `turned at ${o.turned} for ${at}`);
+  }
 });
 
-test("a doubtful record is judged by his legs", () => {
-  // Told to run at the snap, with the log flickering after.
-  const cover = log("zone", 0.25, [0.02, "pedal"], [0.25, "run"], [1.3, "pedal"], [1.5, "run"]);
-  const o = drill({ cover, go: (t) => [0, t < 1.8 ? Math.min(4, t * 6) : 4 + (t - 1.8) * 5], secs: 2.6, watch: (t) => (t > 0.3 ? UP : DOWN) });
-  assert.ok(o.turned > 1.8, `turned at ${o.turned}`);
-  // A run logged before any opening is no opening.
-  assert.equal(drill({ cover: log("off", null, [0.02, "run"]), go: back(2), secs: 1.5 }).turned, -1);
+test("a run logged without an opening comes forward and never flips his hips", () => {
+  assert.equal(drill({ cover: log("zone", null, [0.3, "run"]), go: back(2), secs: 1.5 }).turned, -1);
+  const o = drill({ cover: log("zone", null, [0.3, "run"]), go: (t) => [0, -Math.min(5, t * 6)], secs: 1.5 });
+  assert.ok(o.at(1.4).open && o.rows.every((w) => w.off < 0.4));
 });
 
 test("techniques: press holds square, bail runs side-on, and both are guessed without a record", () => {
@@ -107,18 +110,21 @@ test("techniques: press holds square, bail runs side-on, and both are guessed wi
   assert.equal(askOf({ cover: { tech: "off", gaits: [null, { t: 0, gait: "toString" }] } }, 1), 0);
   assert.equal(askOf({ cover: log("off", null, [0, "pedal"], [1, "run"]) }, 0.5), M.steer.ASK.pedal);
 
-  const press = drill({ cover: log("press", 0.9, [0.02, "still"], [0.9, "run"]), depth: 2, man: 7, go: (t) => [0, t < 0.9 ? 0.3 * t : Math.min(7, 0.3 + (t - 0.9) * 8)], secs: 1.8 });
+  const press = drill({ cover: log("press", 1, [0.5, "pedal"], [1.13, "run"]), depth: 1.5, man: 7, go: (t) => [0, t < 0.4 ? 0 : t < 1 ? 1.5 : Math.min(7, 1.5 + (t - 1) * 8)], secs: 1.8 });
   assert.equal(press.R.tech, "press");
-  assert.ok(press.at(0.6).off < 0.4 && press.turned > 0.6 && press.turned < 1.2, `turned at ${press.turned}`);
-  assert.equal(drill({ cover: log("catch", null), depth: 1.8, go: back(0), secs: 0.2 }).R.tech, "press");
+  assert.ok(press.at(0.95).off < 0.4 && press.turned >= 1 && press.turned < 1.15, `turned at ${press.turned}`);
+  for (const tech of M.read.TECHS) assert.equal(drill({ cover: log(tech, null), depth: 1.8, go: back(0), secs: 0.2 }).R.tech, tech);
 
-  for (const cover of [log("bail", null, [0.02, "shuffle"]), log("zone", 0.25, [0.02, "pedal"], [0.25, "run"]), null]) {
-    const o = drill({ cover, depth: 1.5, go: (t) => [0, Math.min(6, t * 8)], secs: 1.2 });
-    assert.equal(o.R.tech, "bail");
-    const w = o.at(1.1);
-    // Hips open toward the middle of the field, on +x.
-    assert.ok(o.a.steer.bail > 0.9 && Math.cos(w.head) > 0.6, `heading ${w.head}`);
-  }
+  // Hips open toward the middle of the field, on +x, until the log has him run.
+  const bail = drill({ cover: log("bail", 0.02, [0.15, "shuffle"], [1.6, "run"]), depth: 1.5, go: back(5.8), secs: 2.4 });
+  assert.ok(bail.at(1.2).open && Math.cos(bail.at(1.2).head) > 0.6, `heading ${bail.at(1.2).head}`);
+  assert.ok(bail.a.steer.bail === 0 && bail.a.steer.opened && bail.at(2.3).off > 2.6);
+  const late = drill({ cover: log("bail", 0.6, [0.25, "pedal"], [0.73, "shuffle"]), depth: 7, go: back(4.5), secs: 1.3 });
+  assert.ok(!late.at(0.55).open && late.a.steer.bail > 0.9);
+
+  const guessed = drill({ depth: 1.5, go: (t) => [0, Math.min(6, t * 8)], secs: 1.2 });
+  assert.equal(guessed.R.tech, "bail");
+  assert.ok(guessed.a.steer.bail > 0.9 && Math.cos(guessed.at(1.1).head) > 0.6);
 
   const old = drill({ go: (t) => [0, Math.min(8, t * 5)], watch: (t) => (t > 1.1 ? UP : DOWN) });
   assert.equal(old.R.tech, "off");
@@ -137,20 +143,30 @@ test("his feet plant and step at a pedal's cadence, through a turn without a pop
 test("in a live snap defenders take their own feet, with or without a record", () => {
   const P = M.plays.PLAYS.find((p) => p.id === "pass");
   const day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
+  const before = [];
+  let k0 = 0;
   for (const strip of [false, true]) {
-    const c = M.core.createCore({ clips, theme, builds, layers: ["loco", "cover"] }), play = M.plays.createPlay(day, { ...P, pre: 0.05 });
+    const c = M.core.createCore({ clips, theme, builds, layers: ["loco", "cover"] }), play = M.plays.createPlay(day, { ...P, pre: 0.2 });
     const seen = new Set();
     let d, own = 0;
     for (let i = 0; i < 150; i++) {
       play.tick();
       const kept = play.state.defense.map((p) => p.cover);
-      if (strip) for (const p of play.state.defense) p.cover = undefined;
+      const pre = play.state.phase === "presnap";
+      if (strip) for (const p of play.state.defense) p.cover = pre ? log("bail", 0, [0, "shuffle"]) : undefined;
       d = c.update({ state: play.state, theme, now: 1 + i * DT, lead: 0, cut: i === 0 });
-      if (strip) play.state.defense.forEach((p, k) => { if (kept[k]) p.cover = kept[k]; });
+      if (strip) play.state.defense.forEach((p, k) => { p.cover = kept[k]; });
+      // Before the snap no record changes a pose.
+      if (pre) d.men.forEach((m) => {
+        if (m.it.p.side !== "D") return;
+        assert.ok(!m.coverage || !m.coverage.tech);
+        if (!strip) before.push(Array.from(m.fk.gp)); else assert.deepEqual(Array.from(m.fk.gp), before[k0++], m.id);
+      });
       for (const m of d.men) if (m.coverage && m.coverage.own > 0.5) { own++; seen.add(m.coverage.gait); assert.ok(M.read.TECHS.includes(m.coverage.tech)); }
     }
     assert.deepEqual(c.layerErrors.map((e) => String(e.err && e.err.stack)), []);
     for (const m of d.men) assert.ok(m.fk.gp.every(Number.isFinite), m.id);
     assert.ok(own > 100 && seen.size > 1, `${own} ${[...seen]}`);
   }
+  assert.ok(before.length > 0 && k0 === before.length);
 });

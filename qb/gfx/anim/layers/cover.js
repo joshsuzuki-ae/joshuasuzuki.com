@@ -104,7 +104,7 @@ export default function make() {
     },
     intent(m, F, dt, cut) {
       const C = m.coverage;
-      if (cut && C) { reset(C); resetRead(C.read); C.own = 0; C.owns = false; C.snap = true; C.ran = 9; C.held2.on = false; if (C.steps) C.steps.live = false; }
+      if (cut && C) { reset(C); resetRead(C.read); C.own = 0; C.owns = false; C.snap = true; C.tech = ""; C.ran = 9; C.held2.on = false; if (C.steps) C.steps.live = false; }
     },
     loco(m, inp, F, dt) {
       const T = inp.steer;
@@ -142,8 +142,8 @@ export default function make() {
           const off = Math.abs(wrap(S.dir - a.heading));
           const turning = C.owns && (S.flip ? C.ran < 0.45 : C.ran < (v > 6.5 ? 0.12 : S.from === 0 || R.drive > 0.4 ? 0.3 : 0.2));
           // Slow, or caught going across his hips, he stays on his own feet.
-          const slow = C.owns ? v < (R.doubt ? 3.4 : 2.8) : v < 2.0;
-          const across = C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4;
+          const slow = C.owns ? v < 2.8 : v < 2.0;
+          const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
           C.owns = C.snap ? v < 2.2 : !!(turning || slow || across);
           if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
         }
@@ -250,7 +250,7 @@ export default function make() {
     // ---- Settled and ready.
     let ready = 1 - smooth(2.6, 5.2, v);
     if (way > 0) ready = Math.max(ready, 1 - smooth(4.2, 5.5, v));
-    else ready *= 1 - 0.6 * smooth(3, 8, a.surge) * smooth(1.5, 3, v);
+    else ready *= 1 - 0.6 * (a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : smooth(3, 8, a.surge)) * smooth(1.5, 3, v);
     if (mode === "start" || mode === "cut") ready *= 0.4;
     if (a.steer.live && a.steer.flip) ready *= 0.3;
     if (free) C.ready = glide(C, C.rs, ready, 0.09, dt);

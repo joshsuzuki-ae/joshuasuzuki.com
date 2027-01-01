@@ -8,22 +8,21 @@ import { createKin, trackKin, replayed } from "../../sim-read.js";
 
 const DOWN = -Math.PI / 2, UP = Math.PI / 2;
 export const TECHS = ["press", "off", "catch", "bail", "zone"];
-const ASKS = { pedal: ASK.pedal, backpedal: ASK.pedal, back: ASK.pedal, shuffle: ASK.shuffle, slide: ASK.shuffle, bail: ASK.shuffle, cross: ASK.shuffle, crossover: ASK.shuffle, run: ASK.run, turn: ASK.run, drive: ASK.run, sprint: ASK.run, still: ASK.still, hold: ASK.still, wait: ASK.still };
+const ASKS = { pedal: ASK.pedal, shuffle: ASK.shuffle, run: ASK.run, still: ASK.still };
 
 export function createRead() {
   return {
     K: createTech(), kin: createKin(), fresh: true,
     tech: "", told: false, kind: 0, // kind 0 corner, 1 safety, 2 linebacker
-    sx: 0, sy: 0, depth: 0, inside: 1, opened: false, done: false, moved: -1, still: 0, square: DOWN,
+    sx: 0, sy: 0, depth: 0, inside: 1, opened: false, done: false, moved: -1, square: DOWN,
     man: "", has: false, gap: 9, lat: 0, far: 99, toMan: DOWN, mvy: 0, mvx: 0, mdepth: 0, closing: 0,
-    toQb: DOWN, hasQb: false, since: 0, deep: 0, gait: "", drive: 0, jam: 0, wait: 0, watch: DOWN, asked: 0, askedT: 0, rash: false, fickle: 0, marks: false, judged: false, early: false, doubt: false,
+    toQb: DOWN, hasQb: false, since: 0, drive: 0, jam: 0, wait: 0, watch: DOWN, asked: 0, askedT: 0, coming: false,
   };
 }
 export function resetRead(R) {
-  R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.still = 0; R.man = ""; R.has = false;
-  R.rash = R.marks = R.judged = R.early = R.doubt = false; R.fickle = 0;
-  R.gait = ""; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
-  const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.calm = 0;
+  R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
+  R.asked = 0; R.coming = false; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
+  const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN;
 }
 
 // The technique d.cover names, or "".
@@ -50,21 +49,42 @@ export function askOf(d, t, R = null) {
   return ASK.none;
 }
 
-// How far the log before `t` can be taken at its word. `R.rash`: he was
-// told to run almost at the snap. `R.fickle`: how many changes of gait
-// lately came hard on one another. `R.marks`: the record keeps an openT.
-function weigh(R, d, t) {
+// The gait d.cover means at `t`, as an ASK. The log waits a moment before
+// it notes a change, so from openT until the next entry he is opening.
+// `R`, if given, learns when that began.
+function meant(d, t, R) {
+  let ask = askOf(d, t, R);
   const c = d.cover, L = c.gaits;
-  R.rash = openedAt(d, t) && c.openT < 0.65;
-  R.marks = c.openT === null || typeof c.openT === "number";
-  let n = 0;
-  if (Array.isArray(L)) for (let i = L.length - 1; i > 0; i--) {
-    const g = L[i], h = L[i - 1];
-    if (!g || !h || !(g.t <= t)) continue;
-    if (t - g.t > 2.5) break;
-    if (g.t - h.t < 0.33) n++;
+  const logged = Array.isArray(L);
+  // A full log has stopped noting changes.
+  if (logged && L.length >= FULL && t - R.askedT > 1) return ASK.none;
+  if (openedAt(d, t)) {
+    const since = t - c.openT;
+    if (!logged) { R.askedT = c.openT; return ASK.run; }
+    if (c.tech === "bail") {
+      // Side-on from openT until the log next says anything but shuffle.
+      if (R.askedT <= c.openT && (ask === ASK.none || since < LAG)) { R.askedT = c.openT; return ASK.shuffle; }
+      return ask;
+    }
+    if (ask !== ASK.run && R.askedT <= c.openT && since < LAG) { R.askedT = c.openT; return ASK.run; }
+    if (ask === ASK.run && R.askedT < c.openT) R.askedT = c.openT;
+    return ask || ASK.still;
   }
-  R.fickle = n;
+  return ask || (logged ? ASK.still : ASK.none);
+}
+const LAG = 0.5, FULL = 40;
+
+// Whether a bail defender has left his side-on run by `t`.
+function bailOver(d, t) {
+  const c = d.cover, L = c.gaits;
+  if (!Array.isArray(L)) return false;
+  for (let i = L.length - 1; i >= 0; i--) {
+    const g = L[i];
+    if (!g || typeof g !== "object" || !(g.t <= t)) continue;
+    if (g.t <= c.openT) break;
+    if (g.gait !== "shuffle") return true;
+  }
+  return false;
 }
 
 // The technique his alignment suggests.
@@ -73,11 +93,6 @@ export function guessTech(pos, depth) {
   if (depth < 3) return pos === "S" && depth > 2.4 ? "zone" : "press";
   if (pos === "S") return "zone";
   return depth > 11 ? "zone" : "off";
-}
-// The technique shown for the one named. A man defender told to catch
-// from right on the line is pressing.
-function shown(told, kind, depth) {
-  return told === "catch" && kind === 0 && depth < 2.6 ? "press" : told;
 }
 
 function spot(R, p, s, I) {
@@ -118,15 +133,15 @@ export function readCover(R, m, F, T, men, qb, dt) {
   const since = (R.since = t);
   const v = I.speed, dir = Math.atan2(I.vy, I.vx);
   trackKin(R.kin, p, s, I.vx, I.vy, dt, fresh, F.ctx);
-  const told = techOf(p);
+  // The record is written at the snap; nothing of it shows before.
+  const told = s.phase === "presnap" ? "" : techOf(p);
   if (fresh) {
     spot(R, p, s, I);
     R.kind = p.pos === "LB" ? 2 : p.pos === "S" ? 1 : 0;
-    R.tech = told ? shown(told, R.kind, R.depth) : guessTech(p.pos, R.depth);
+    R.tech = told || guessTech(p.pos, R.depth);
     R.square = DOWN;
-  } else if (told && !R.told) R.tech = shown(told, R.kind, R.depth);
+  } else if (told && !R.told) { R.tech = told; R.done = false; }
   R.told = !!told;
-  R.deep = Number.isFinite(s.los) ? I.y - s.los : R.depth;
   R.watch = T.watch;
 
   // ---- Whom he plays.
@@ -145,17 +160,16 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (R.moved < 0 && v > 1) R.moved = since;
   const back = I.vy;
   const scramble = !!(s.free && s.scramble && (!replayed(s, F.ctx) || t >= (s.scramble.t0 || 0)));
-  // The log stops once he breaks on the ball.
-  const logged = !!told && !air && !scramble;
-  const ask = (R.asked = logged ? askOf(p, t, R) : ASK.none);
-  if (logged) weigh(R, p, t);
+  // The log goes on through the ball's flight: breaking on it is a run.
+  const ask = (R.asked = told && !scramble ? meant(p, t, R) : ASK.none);
+  const logged = ask !== ASK.none;
   const flipAt = p.hipFlipAt, flipped = typeof flipAt === "number" && Number.isFinite(flipAt) && t >= flipAt;
   const away = Math.abs(wrap(T.watch - DOWN));
 
-  // ---- What he does first tells a bail, and without a record a catch.
-  if (!R.opened && R.kind !== 2) {
-    if ((told ? R.tech === "zone" && R.kind === 0 && R.depth < 3.2 : R.tech === "press")) { if (leaves(R, I, fresh)) R.tech = "bail"; }
-    else if (!told && R.tech === "off" && R.moved < 0 && since > 0.4 && R.depth < 7 && R.has && R.mvy > 2) R.tech = "catch";
+  // ---- Without a record, what he does first tells a bail or a catch.
+  if (!told && !R.opened && R.kind !== 2) {
+    if (R.tech === "press") { if (leaves(R, I, fresh)) R.tech = "bail"; }
+    else if (R.tech === "off" && R.moved < 0 && since > 0.4 && R.depth < 7 && R.has && R.mvy > 2) R.tech = "catch";
   }
   const tech = R.tech, press = tech === "press", ketch = tech === "catch", bail = tech === "bail", off = tech === "off";
   const corner = (press || ketch || off) && R.kind !== 2;
@@ -165,15 +179,16 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (scramble || air) sq = DOWN + clamp(wrap(T.watch - DOWN), -1.6, 1.6) * (scramble ? 1 : 0.6);
   else if (corner && R.has && R.gap > 0.3) sq = DOWN + clamp(wrap(R.toMan - DOWN), -0.6, 0.6) * (press ? 0.5 : 0.4) + clamp(wrap(T.watch - DOWN), -1.2, 1.2) * (press ? 0 : 0.12);
   else if (!corner) sq = DOWN + clamp(wrap(T.watch - DOWN), -1.3, 1.3) * (away > 1.5 ? 0.3 : 0.45);
-  if (fresh) R.square = sq; else R.square += clamp(wrap(sq - R.square), -3 * dt, 3 * dt);
+  if (fresh) R.square = since < 0.3 ? DOWN : sq; else R.square += clamp(wrap(sq - R.square), -3 * dt, 3 * dt);
   K.square = R.square;
 
   // ---- What his hips are asked.
-  K.on = true; K.ask = ask; K.hold = K.go = false; K.bail = 0; K.calm = 0; R.doubt = false;
+  K.on = true; K.ask = ask; K.hold = K.go = false; K.bail = 0; K.chase = false; K.toward = NaN;
+  if (!logged) R.coming = false;
   K.back = told ? 6.4 : 7.6; K.side = told ? 6.6 : 6.6;
   K.quick = press || ketch ? 1.05 : 0.9;
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
-  if (air) { K.back = 4.5; K.side = 4; }
+  if (air && !logged) { K.back = 4.5; K.side = 4; }
 
   const isOpen = !fresh && S.tech && S.opened;
   if (isOpen && (back > 0.5 || S.from !== 0)) R.opened = true;
@@ -185,81 +200,37 @@ export function readCover(R, m, F, T, men, qb, dt) {
 
   const opened = told && openedAt(p, t);
   if (opened && fresh) R.opened = true;
-  // Where his speed is heading, and the cushion a moment on.
-  const soon = v > 0.4 ? v + clamp(R.kin.accel, -3, 5) * 0.2 : v;
-  const threat = R.has && R.mvy > 3 && Math.abs(R.lat) < 4;
-  const cushion = R.gap - Math.max(0, R.closing) * 0.2;
-
-  if (bail && !air && !scramble) {
+  if (logged) {
+    if (bail && opened && !bailOver(p, t) && ask === ASK.shuffle) K.bail = 1;
+    else if (ask === ASK.run) {
+      const marks = p.cover.openT === null || typeof p.cover.openT === "number";
+      const B = air ? s.ball : null, to = B && B.target;
+      if (to && Number.isFinite(to.x) && Number.isFinite(to.y)) {
+        // Breaking on the ball, he plants out of what carries him away from it.
+        const aim = Math.atan2(to.y - I.y, to.x - I.x), off = Math.abs(wrap(dir - aim));
+        const gone = t - Math.max(R.askedT, Number.isFinite(B.releaseT) ? B.releaseT : 0);
+        if (!isOpen) {
+          if (off > 1.3 && gone < 0.9 && (R.kin.accel < 0.5 || v < 2)) K.hold = true;
+          else K.chase = true;
+        }
+      } else if (isOpen) K.chase = true;
+      else if (marks && !opened) {
+        // A run with his hips never opened is ground taken forward.
+        if (Math.abs(wrap(dir - R.square)) > 1.5 && v < 5.5) K.hold = true;
+        else K.chase = true;
+      } else if (opened && t - p.cover.openT < 0.6) K.go = true;
+    }
+    // Pulling up out of a run to come back the way the simulation looks,
+    // his hips come round with the plant. Kept until he is going again.
+    const round = Math.abs(wrap(T.watch - dir));
+    if (isOpen && ask === ASK.run && (R.coming ? v < 2.5 && (round > 0.8 || v < 1) : v < 3.2 && round > 1.6 && R.kin.accel < -1.5)) { R.coming = true; K.toward = T.watch; }
+    else R.coming = false;
+  } else if (bail && !told && !air && !scramble) {
     if (!R.done) {
-      if (told === "bail") {
-        // Side-on until he commits to a run. A bail opens at the snap, so an
-        // opening logged then is the bail itself and a later one the commit.
-        const late = opened && p.cover.openT > 0.4;
-        if (late || (ask === ASK.run && (v > 7.3 || (R.has && R.gap < 1 && v > 5) || R.gait === "side")) || (ask === ASK.pedal && since > 0.6)) R.done = true;
-        if (ask === ASK.shuffle) R.gait = "side";
-      } else if (told) {
-        if (v > 7.6 || (since > 1.3 && R.has && R.gap < 1.2 && v > 5) || (since > 0.8 && (ask === ASK.pedal || ask === ASK.shuffle) && v < 4.5 && t - R.askedT > 0.1)) R.done = true;
-      } else if ((flipped && v > 7.4) || v > 7.8 || (R.has && R.gap < 0.3 && since > 0.8 && v > 6)) R.done = true;
+      if ((flipped && v > 7.4) || v > 7.8 || (R.has && R.gap < 0.3 && since > 0.8 && v > 6)) R.done = true;
       if ((since > 1 && back < 1.5) || since > 2.4) R.done = true;
     }
-    if (!R.done && (back > 0.8 || (isOpen && back > 0) || (told === "bail" && v < 1 && !isOpen))) { K.bail = 1; K.ask = ASK.none; }
-  }
-  if (K.bail) {
-    // Hips open toward the middle of the field.
-    const d = v > 0.6 ? dir : UP;
-    K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - d)) || 1;
-    K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
-    K.open = -K.inside;
-    if (v <= 0.6) { K.bail = 0; K.square = DOWN + R.inside * 0.9; }
-  } else if (logged) {
-    // The log is followed as it stands while it reads sensibly. Where it
-    // has him run at the snap, flickers, or turns him with room to spare,
-    // his legs decide.
-    const offMan = off && R.kind !== 2;
-    if (opened && !R.judged) {
-      R.judged = true;
-      R.early = offMan && !fresh && p.cover.openT < 1.3 && R.has && R.gap > 4.5 && R.mvy > 2.5;
-    }
-    if (R.early && (isOpen || t - p.cover.openT > 0.6)) R.early = false;
-    const doubt = R.rash || R.fickle > 1 || R.early || (press && told !== "press");
-    R.doubt = doubt;
-    K.calm = doubt ? 1 : 0;
-    // A run logged before he has opened at all is only ground given up
-    // or taken forward.
-    const unopened = ask === ASK.run && R.marks && !opened;
-    if (!ask) {
-      // Nothing logged yet: he waits. A log with no gaits at all goes by openT.
-      const L = p.cover.gaits;
-      if (opened) { K.go = true; K.ask = ASK.run; }
-      else if (Array.isArray(L)) K.ask = ASK.still;
-    } else if (unopened && !isOpen) {
-      if (soon < 3.6) K.hold = true;
-      if (corner && (press || ketch) && R.has && R.mvy > 3 && Math.abs(R.lat) < 2.5 && cushion < (doubt ? 1.5 : 0.4) && since > 0.5) { K.hold = false; K.go = true; }
-    } else if (ask === ASK.run && !isOpen) {
-      if (!doubt) {
-        // Told to run, he turns as he sets off.
-        if (soon < 1.3 && !(threat && cushion < 2.5 && v > 0.7)) K.hold = true;
-      } else if (press || ketch) {
-        if (R.has && cushion > (press ? 1.2 : 2) && soon < 3.4 && Math.abs(R.lat) < 3) K.hold = true;
-        else if (R.has && R.kind !== 2 && cushion < 1.5 && R.mvy > 3 && Math.abs(R.lat) < 2.5) K.go = true;
-        else if (soon < 1.6) K.hold = true;
-      } else if (offMan) {
-        if (R.has && cushion > 4.1 && soon < 5) K.hold = true;
-        else if (soon < 3.2 && !(threat && cushion < 3)) K.hold = true;
-      } else {
-        // A drop told to run at once keeps pedaling or sliding while legs can.
-        let lim = back > Math.abs(I.vx) * 0.8 ? (R.kind === 2 ? 4.8 : 5.4) : 5.3;
-        // Having run once already, or come upon well into a run, he runs sooner.
-        if (R.opened) lim = fresh ? (t - R.askedT > 0.9 ? 3.6 : lim - 0.6) : Math.min(lim, 4);
-        if (soon < lim && !(threat && R.kind !== 2 && cushion < 3.2 && soon > 2.5)) K.hold = true;
-      }
-    } else if ((press || ketch) && R.kind !== 2 && !isOpen && !R.opened && R.has && R.mvy > 3.5 && cushion < (doubt ? 0.8 : 0.1) && Math.abs(R.lat) < 2.5 && since > 0.5) K.go = true;
-    if (isOpen && doubt) {
-      // A doubtful log's latest change waits its turn, and he squares up
-      // again only once he has come down to a speed legs pedal at.
-      if ((ask === ASK.pedal || ask === ASK.shuffle) && (t - R.askedT < 0.25 || v > 3 || R.kin.accel > 1.5)) K.ask = ASK.run;
-    }
+    if (!R.done && (back > 0.8 || (isOpen && back > 0))) K.bail = 1;
   } else if (!air && !scramble && !bail) {
     if ((press || ketch) && !R.opened && R.has && R.far < 7) {
       // Patient: square until his man is on him or he has to run.
@@ -268,13 +239,22 @@ export function readCover(R, m, F, T, men, qb, dt) {
       else if (press && R.gap < 0.8 && back > 1.2) K.go = true;
     }
   }
+  if (K.bail) {
+    // Hips open toward the middle of the field.
+    const d = v > 0.6 ? dir : UP;
+    K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - d)) || 1;
+    K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
+    K.open = -K.inside;
+    if (v <= 0.6 && !(isOpen && S.bail > 0)) { K.bail = 0; K.ask = ASK.none; K.square = DOWN + R.inside * 0.9; }
+  }
   if (fresh && !told && !K.bail && v > 1.5 && away > 1.6 && Math.abs(wrap(T.watch - dir)) < 1) R.opened = true;
 
   // ---- Driving forward out of a plant or on the ball.
   const push = smooth(1.5, 6, R.kin.accel);
   const fwd = v > 0.5 ? smooth(0.3, 0.8, Math.cos(dir - R.square)) : 0;
   // Creeping up to meet his man is no drive.
-  const want = Math.max(push * fwd * smooth(1.2, 3, v), air && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
+  const chase = air && (!logged || ask === ASK.run);
+  const want = Math.max(push * fwd * smooth(1.2, 3, v), chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
   // ---- Hands ready to strike in press, and the patience of a catch.
