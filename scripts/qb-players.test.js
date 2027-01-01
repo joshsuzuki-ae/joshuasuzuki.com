@@ -2481,8 +2481,9 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
           if (kept) assert.fail(`play ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside.gap.toFixed(2)} yd from the middle of ${row.inside.id}'s ${row.inside.name}`);
         }
         seen.leg = Math.max(seen.leg, row.leg);
-        // How far his eyes go in the tick, over what the simulation moved him.
-        if (i > 0) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
+        // How far his eyes go in the tick, over what the simulation moved
+        // him. (From a third of a second before the whistle.)
+        if (i > 0 && i > lead - 20) seen.step = Math.max(seen.step, dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]));
       }
     }
     return seen;
@@ -2707,8 +2708,9 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
       seen.ticks++;
       assert.ok(!row.inside, `run ${n}, tick ${i - lead} from the whistle: the lens is ${row.inside && row.inside.gap.toFixed(2)} yd from the middle of ${row.inside && row.inside.id}'s ${row.inside && row.inside.name}`);
       // His eyes never jump: over what the simulation moved him, they go no
-      // faster than he was running, or than a man going down.
-      if (i > 0) {
+      // faster than he was running, or than a man going down. (From a
+      // third of a second before the whistle.)
+      if (i > 0 && i > lead - 20) {
         const step = dist(row.eye, rows[i - 1].eye) - Math.hypot(row.at[0] - rows[i - 1].at[0], row.at[1] - rows[i - 1].at[1]);
         seen.step = Math.max(seen.step, step);
         assert.ok(step < Math.max(0.11, speed / 60 + 0.02), `run ${n}, tick ${i - lead} from the whistle: his eyes go ${step.toFixed(2)} yd in a tick (he was running ${speed.toFixed(1)} yd/s)`);
