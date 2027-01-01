@@ -65,14 +65,12 @@ export const AIM = {
   // Scale on what a run under free scrambling adds, for a throw of 10 yards
   // or less and for one of 25 or more.
   run: [1.3, 0.55],
-  // Thrown off the drop: `feet` yards just before the top (none on a
-  // straight drop, where his back foot is down early), growing to
-  // `feetMost` from `feetFrom` seconds before it over the next `feetOver`.
-  // None of it on a throw of `feetShort` yards or less, all from `feetLong`.
-  feet: 0.2,
-  feetMost: 0.9,
-  feetFrom: 0.1,
-  feetOver: 0.35,
+  // Thrown off the drop: `feet` yards just before his feet are set, growing
+  // to `feetMost` over the `feetOver` seconds before that. None of it on a
+  // throw of `feetShort` yards or less, all from `feetLong`.
+  feet: 0.25,
+  feetMost: 0.75,
+  feetOver: 0.3,
   feetShort: 6,
   feetLong: 16,
   // Thrown to a spot past a break he hasn't come to. The lead knows where
@@ -250,15 +248,13 @@ export function throwError(ctx) {
   return { sd, parts };
 }
 
-// Yards of scatter for a throw of `dist` yards let go before the top of a
-// drop, or null where the flat cost stands (screens, RPOs, free scrambling).
+// Yards of scatter for a throw of `dist` yards let go off the drop, or null
+// where the flat cost stands (screens, RPOs, free scrambling).
 export function unsetFeet(state, dist, platform) {
   const d = state.drop;
-  if (!d || !state.clock || state.free || state.screen || d.rpo || d.run || d.shovel || d.mesh || !(state.t < d.setTime)) return null;
-  if (platform !== "dropping" && !(platform === "set" && !state.qbSet)) return null;
-  const k = clamp((d.setTime - state.t - AIM.feetFrom) / AIM.feetOver, 0, 1);
-  const least = state.clock.setAt != null ? 0 : AIM.feet;
-  return (least + (AIM.feetMost - least) * k) * clamp((dist - AIM.feetShort) / (AIM.feetLong - AIM.feetShort), 0, 1);
+  if (platform !== "dropping" || !d || !state.clock || state.free || state.screen || d.rpo || d.run || d.shovel || d.mesh) return null;
+  const k = clamp(((state.clock.setAt ?? d.setTime) - state.t) / AIM.feetOver, 0, 1);
+  return (AIM.feet + (AIM.feetMost - AIM.feet) * k) * clamp((dist - AIM.feetShort) / (AIM.feetLong - AIM.feetShort), 0, 1);
 }
 
 // How far ahead of `r`'s break a throw now is, 0 to 1. `T` is about how

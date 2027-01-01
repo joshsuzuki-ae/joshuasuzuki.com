@@ -158,8 +158,10 @@ test("a throw well ahead of the break, or of the top of the drop, scatters more"
   assert.equal(aheadOfBreak(s, quick, 1), 0);
   const top = s.drop.setTime;
   assert.equal(unsetFeet({ ...s, t: top }, 20, "set"), null);
-  assert.equal(unsetFeet({ ...s, t: top - 0.05 }, 20, "set"), 0);
-  assert.ok(unsetFeet({ ...s, t: top - 0.3 }, 20, "dropping") > 0.2);
+  assert.equal(unsetFeet({ ...s, t: top - 0.1 }, 20, "set"), null);
+  const set = s.clock.setAt ?? top;
+  assert.ok(Math.abs(unsetFeet({ ...s, t: set }, 20, "dropping") - AIM.feet) < 1e-9);
+  assert.ok(unsetFeet({ ...s, t: set - 0.15 }, 20, "dropping") > AIM.feet);
   assert.ok(Math.abs(unsetFeet({ ...s, t: top - 0.8 }, 20, "dropping") - AIM.feetMost) < 1e-9);
   assert.equal(unsetFeet({ ...s, t: top - 0.8 }, AIM.feetShort, "dropping"), 0);
   until(s, ready - 0.6);
