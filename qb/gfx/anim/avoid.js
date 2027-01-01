@@ -7,6 +7,9 @@
 // still missing is added.
 import { animDt, playLead, aheadX, aheadY } from "../../js/gameday/motion.js";
 import { scrambling } from "../../js/gameday/free-animation.js";
+import { steer, moveDir, brake } from "../../js/sim/players.js";
+import { runStep } from "../../js/sim/route-run.js";
+import { POCKET } from "../../js/sim/pocket.js";
 import { clamp, lerp, damp } from "./locomotion/math.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
@@ -32,7 +35,7 @@ const CLEAR = 0.62; // yards kept from a lineman there
 const GUARD = 0.73; // and from the quarterback while doing it
 const AHEAD = 0.05, LAG = 0.06; // seconds looked on for the speed to take; seconds given to get going
 const H = 0.05, N = 20; // look ahead in steps of this many seconds
-const FAR_N = 60; // and to foresee a fake
+const FAR_N = 80; // and to foresee a fake
 let steps = N;
 
 const MESH = new Set(["mesh", "shovel"]);
@@ -59,23 +62,32 @@ export const drawnAt = (ctx, id) => { const L = DRAWN.get(ctx); return (L && L.f
 export const onPurpose = (p, s) => MESH.has(p.routeKey) || s.carrier === p.id;
 
 // ---- Where each will be.
-const B = { x: 0, y: 0, vx: 0, vy: 0 };
-let top = 8, acc = 9, dec = 14;
-function body(p) {
-  const a = p.attrs || {};
+// A measured body (sim/players.js) is moved ahead by the simulation's own
+// steering on this scratch copy; earlier legs keep the sums below.
+const B = { x: 0, y: 0, vx: 0, vy: 0, decel: 14, attrs: null, fatigue: 1, held: 1, faceTarget: null, facing: 0, down: 0, kin: null, startAt: 0, route: null, breaks: null };
+const GO = { speedFrac: 1, arrive: true, speed: undefined };
+const GHOST = { pts: null, idx: 0, run: {} };
+let top = 8, acc = 9, dec = 14, real = false;
+function body(p, earlier = false) {
+  let a = p.attrs || {};
+  if (earlier && a.was) a = a.was;
+  real = a.body === 2 && a.speed > 0 && a.accel > 0 && a.lat > 0;
+  B.attrs = a; B.fatigue = p.fatigue ?? 1; B.held = p.held ?? 1;
   B.x = p.x; B.y = p.y; B.vx = p.vx || 0; B.vy = p.vy || 0;
   top = (a.speed || 8) * (p.fatigue ?? 1) * (p.held ?? 1); acc = a.accel || 9; dec = (a.decel || 14) * (0.75 + 0.35 * (a.agility ?? 0.7));
   B.decel = a.decel || 14;
 }
 function toward(wx, wy) {
   const sp = Math.hypot(B.vx, B.vy), ws = Math.hypot(wx, wy);
+  if (real) { if (ws < 1e-3) brake(B, H); else moveDir(B, wx, wy, ws / B.attrs.speed, H); return; }
   const up = sp < 0.5 || (ws > sp && (B.vx * wx + B.vy * wy) / (sp * ws) > 0.85), most = (up ? acc : dec) * H;
   let dx = wx - B.vx, dy = wy - B.vy; const l = Math.hypot(dx, dy);
   if (l > most) { dx *= most / l; dy *= most / l; }
   B.vx += dx; B.vy += dy;
 }
 // Near enough to how sim/players.js steers.
-function go(x, y, k = 1, stop = true) {
+function go(x, y, k = 1, stop = true, speed = undefined) {
+  if (real) { GO.speedFrac = k; GO.arrive = stop; GO.speed = speed; steer(B, x, y, H, GO); return; }
   const dx = x - B.x, dy = y - B.y, d = Math.hypot(dx, dy);
   let w = d < 0.05 ? 0 : top * k;
   if (stop) { const v = Math.hypot(B.vx, B.vy); if (d < (v * v) / (2 * B.decel) + 0.45) w = Math.min(w, Math.sqrt(2 * B.decel * Math.max(0, d - 0.05))); }
@@ -90,9 +102,26 @@ const scrambled = (s, old) => !!s.scramble && (!old || s.t >= (s.scramble.t0 || 
 let unseen = null;
 const hidden = (o) => !!unseen && unseen(o);
 
+// Where the planned drop (s.dropPath) has the quarterback at `t`.
+const AT = { x: 0, y: 0 };
+export function pathAt(L, t, o = AT) {
+  const n = L.length;
+  if (t <= L[0].t) { o.x = L[0].x; o.y = L[0].y; return o; }
+  if (t >= L[n - 1].t) { o.x = L[n - 1].x; o.y = L[n - 1].y; return o; }
+  const h = L[1].t - L[0].t;
+  let i = h > 0 ? Math.min(n - 2, Math.max(0, Math.floor((t - L[0].t) / h))) : 0;
+  while (i > 0 && L[i].t > t) i--;
+  while (i < n - 2 && L[i + 1].t < t) i++;
+  const a = L[i], b = L[i + 1], u = clamp((t - a.t) / Math.max(1e-6, b.t - a.t), 0, 1);
+  o.x = a.x + (b.x - a.x) * u; o.y = a.y + (b.y - a.y) * u;
+  return o;
+}
+const pathOf = (s) => (Array.isArray(s.dropPath) && s.dropPath.length > 1 && Number.isFinite(s.dropPath[1].t) ? s.dropPath : null);
+
 // `old`: shown again after the play, so the state holds how it ended.
 function qbAhead(P, s, old, slow = 1) {
-  body(s.qb); mark(P, 0);
+  // Out of the drop he brakes and is steered on his earlier legs.
+  body(s.qb, s.phase === "live"); mark(P, 0);
   // Out of his drop under the player's hand he goes on as he is going.
   if (s.free && s.phase === "live" && scrambling(s)) { for (let i = 1; i <= steps; i++) on(P, i); return; }
   const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
@@ -100,9 +129,21 @@ function qbAhead(P, s, old, slow = 1) {
   const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
   const rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
   const coasts = (s.phase === "yac" && !s.run) || (live && (steered || s.qbRunner || scrambled(s, old) || (old && !dropping)));
+  // The planned path, carried along from wherever he is now.
+  const L = live && (dropping || rolls) ? pathOf(s) : null, out = s.run && s.phase === "yac" && s.carryOut && Number.isFinite(s.carryOut.x) ? s.carryOut : null;
+  let ox = 0, oy = 0, end = 0;
+  if (L) {
+    pathAt(L, s.t); ox = B.x - AT.x; oy = B.y - AT.y;
+    end = rolls ? L[L.length - 1].t : Math.min(L[L.length - 1].t, d.setTime);
+  }
   for (let i = 1; i <= steps; i++) {
     const t = s.t + i * H;
-    if (dropping) {
+    if (L && t - H < end) {
+      pathAt(L, t);
+      B.vx = (AT.x + ox - B.x) / H; B.vy = (AT.y + oy - B.y) / H;
+      dropping = t < d.setTime;
+    } else if (out && t < out.t1) go(out.x, out.y, 1, true, 4.5);
+    else if (dropping) {
       const k = clamp(t / d.setTime, 0, 1);
       if (t < d.fake) go(rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x, A.y - 1);
       else go(lerp(A.x, E.x, k), lerp(A.y, E.y, Math.min(1, k * 1.15)), slow);
@@ -117,9 +158,13 @@ function qbAhead(P, s, old, slow = 1) {
 // Along his called route or to where he sets up in protection; on as he
 // is going when that is unknown or would give away the coverage.
 function mateAhead(P, s, p, Q, old, gain, plan = false) {
-  body(p); mark(P, 0);
-  const r = p.route, pts = r && r.pts, live = s.phase === "live", sp = Math.hypot(B.vx, B.vy);
-  const start = r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
+  const r = p.route, pts = r && r.pts, live = s.phase === "live";
+  const run = r && r.run && r.run.legs && r.run.legs.length ? r.run : null;
+  // Receivers off the route runner keep their earlier legs (sim/engine.js).
+  body(p, !!r && !r.block && (!run || (!old && run.left)) && !p.block && !(s.run && s.phase === "yac"));
+  mark(P, 0);
+  const sp = Math.hypot(B.vx, B.vy);
+  const start = run && Number.isFinite(p.startAt) ? p.startAt : r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
   const waits = s.t < start;
   let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
   let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
@@ -136,8 +181,29 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   // Leading a run that is being played out (sim/run-film.js).
   const leads = s.run && s.phase === "yac" && p.home && (p.pos === "FB" || p.pos === "TE") ? (s.run.side || 0) * (s.run.runType === "wideZone" ? 2.6 : 0.5) : null;
   let k = old || !r ? 0 : r.idx, sat = false;
+  // His planned route, run ahead on a copy. A break the coverage decides
+  // is not foreseen live.
+  let ghost = !!runs && !!run && real && (old || (!run.left && (!run.covert || plan))), stopAt = -1;
+  if (ghost) {
+    GHOST.run.left = GHOST.run.wallEnd = undefined;
+    Object.assign(GHOST.run, run); GHOST.pts = pts; GHOST.idx = old ? 0 : r.idx;
+    B.route = GHOST; B.startAt = start;
+    if (old) {
+      let j = 0;
+      if (plan <= 1 && p.breaks) for (const b of p.breaks) { if (b.t > s.t) break; for (let q = j; q < run.legs.length - 1; q++) if (run.legs[q].i === b.idx) { j = q + 1; break; } }
+      GHOST.run.k = j; GHOST.run.cutT = -9;
+    }
+    if (!old) for (let q = GHOST.run.k; q < run.legs.length; q++) { const L = run.legs[q]; if (L.end === "sit" || (run.sits && pts[L.i] && pts[L.i].window)) { stopAt = q; break; } }
+    if (!run.legs[GHOST.run.k]) ghost = false;
+  }
+  const body2 = s.physics === 2;
   for (let i = 1; i <= steps; i++) {
-    if (runs) {
+    if (ghost) {
+      const t = s.t + i * H;
+      if (sat) toward(0, 0);
+      else if (stopAt >= 0 && GHOST.run.k >= stopAt && t > s.t + 0.3) { /* on as he is going */ }
+      else { const res = runStep(B, t - H / 2, H); if (res !== "run" && res !== "wait") { sat = true; toward(0, 0); } }
+    } else if (runs) {
       const w = pts[k];
       if (s.t + i * H < start || sat) toward(0, 0);
       else if (w) {
@@ -147,13 +213,22 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
     } else if (blocks) {
       // As sim/rush.js sets him.
       const qx = Q[i * 2 - 2], qy = Q[i * 2 - 1], t = i * H;
-      if (man) {
+      const deep2 = body2 ? POCKET.setIn + Math.max(0, s.t + t - 0.8) * 1.5 : 0;
+      if (man && body2) {
+        const tackle = p.pos === "TE" && (man.pos === "EDGE" || man.pos === "DL"), rx = man.x + (man.vx || 0) * t, ry = man.y + (man.vy || 0) * t;
+        const edge = tackle && !!man.rush.edge, x0 = p.home.x + (edge ? (B.x < s.ballX ? -1.2 : 1.2) : 0);
+        const y = tackle ? Math.max(qy + 1.5, s.los - (edge ? Math.min(6, deep2 - POCKET.setIn + POCKET.setOut) : Math.min(4.5, deep2))) : Math.min(qy + 2.5, s.los - 0.5);
+        const x = rx + (qx - rx) * clamp((y - ry) / ((qy - ry) || -1), 0, 1);
+        if (Math.hypot(rx - B.x, ry - B.y) < 1.15) toward(0, 0);
+        else go(tackle ? clamp(x, x0 - 2.5, x0 + 2.5) : clamp(x, qx - 4.5, qx + 4.5), y);
+      } else if (man) {
         const edge = p.pos === "TE" && (man.pos === "EDGE" || man.pos === "DL"), deep = edge && man.rush.edge, rx = man.x + (man.vx || 0) * t, ry = man.y + (man.vy || 0) * t;
         const y = edge ? Math.max(qy + 1.2, s.los - (deep ? 2.6 : 2.2)) : Math.min(qy + 2.5, s.los - 0.5), x0 = p.home.x + (deep ? (B.x < s.ballX ? -0.9 : 0.9) : 0);
         const x = rx + (qx - rx) * clamp((y - ry) / ((qy - ry) || -1), 0, 1);
         if (Math.hypot(rx - B.x, ry - B.y) < 1.15) toward(0, 0);
         else go(edge ? clamp(x, x0 - 2.5, x0 + 2.5) : clamp(x, qx - 4.5, qx + 4.5), y);
       } else if (help) go(help.x + (help.vx || 0) * t, help.y + (help.vy || 0) * t - 0.8);
+      else if (body2) go(p.home.x, Math.max(qy + 1.5, s.los - Math.min(deep2, 4.5)));
       else go(p.home.x, Math.max(qy + 1.2, s.los - 2.2));
     } else if (leads !== null) {
       go(p.home.x + leads, Math.max(B.y, s.los + 1.8), 0.55);
@@ -196,9 +271,17 @@ function foresee(s, mate, old, first) {
   // Right-handers show the ball on their right; on a boot, on the side they boot away from.
   const usual = d.boot && s.bootSide ? -Math.sign(s.bootSide) : 1;
   best.side = best.x * usual < -BEND ? -usual : usual;
-  best.ok = !edge && best.gap <= WITHIN && best.t <= d.setTime - SPARE && best.t > 0.4 && mate.home.y < s.qbStart.y - 1;
+  // A snap that times its own fake (s.mesh) may also bring a back across
+  // from beside the quarterback.
+  const M2 = s.mesh && s.mesh.kind === "fake" && Number.isFinite(s.mesh.t) ? s.mesh : null;
+  const across = !!M2 && mate.home.y >= s.qbStart.y - 1 && Math.abs(mate.home.x - s.qbStart.x) > 0.8 && best.gap < Math.abs(mate.home.x - s.qbStart.x) - 0.15 && best.t > ((s.clock && s.clock.snap) || 0.3) + 0.25 && best.t < M2.t + 0.6;
+  if (across) best.side = Math.sign(mate.home.x - s.qbStart.x);
+  best.ok = !edge && best.gap <= within(s) && best.t <= d.setTime - spare(s) && best.t > 0.4 && (mate.home.y < s.qbStart.y - 1 || across);
   return best;
 }
+// On the measured clock the fake is met a little wider and later.
+const timed = (s) => !!s.mesh && s.mesh.kind === "fake";
+const within = (s) => (timed(s) ? WITHIN + 0.3 : WITHIN), spare = (s) => (timed(s) ? SPARE - 0.15 : SPARE);
 // `ctx`, when given, lets a live frame settle the plan as the back comes.
 export function fakePlan(s, ctx = null) {
   const mate = fakeMate(s), d = s && s.drop;
@@ -210,14 +293,14 @@ export function fakePlan(s, ctx = null) {
     if (!K) PLANS.set(s.offense, (K = made(mate, foresee(s, mate, true, true), false, 0)));
     return K.plan;
   }
-  if (K && K.live && (K.sure || s.t === K.at)) return K.plan;
+  if (K && K.live && (K.sure || s.t === K.at || (s.physics === 2 && s.t - K.at < 0.05))) return K.plan;
   const was = unseen; unseen = ctx.unseen || null;
   const f = foresee(s, mate, false, false);
   unseen = was;
-  if (!K || !K.live) { PLANS.set(s.offense, (K = made(mate, f, true, s.t))); K.sure = !K.plan || s.t > 0.5; }
+  if (!K || !K.live) { PLANS.set(s.offense, (K = made(mate, f, true, s.t))); K.sure = !K.plan || s.t > 0.5 + ((s.clock && s.clock.shift) || 0); }
   else {
     K.at = s.t;
-    const ok = f.gap <= WITHIN + 0.2 && f.t <= d.setTime - SPARE + 0.1;
+    const ok = f.gap <= within(s) + 0.2 && f.t <= d.setTime - spare(s) + 0.1;
     K.plan = ok ? { id: mate.id, t: f.t, side: f.side } : null;
   }
   K.sure = K.sure || !K.plan || K.plan.t - s.t <= SURE;
