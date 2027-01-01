@@ -75,7 +75,7 @@ export function rep(spec) {
   let side = sideFor(rush.name);
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol() };
   const S = blankShape(), F = blankShape(), L = blankShape();
   let fadeAt = -1, swap = false, drawn = 0;
   let t = 0, first = true, out = null, ot = 0, way = 0, act = null, answered = false;
@@ -327,7 +327,9 @@ export function rep(spec) {
     // handing them back has little way to make up.
     const calm = 1 - 0.8 * to(Q.calm, !won && !out && read.over() ? 1 : out ? Q.calm.x : 0, 7);
     S.off *= calm; S.sway *= calm; S.surge *= calm; S.drive *= calm;
-    if (help && !won) S.off = help > 0 ? Math.min(S.off, 0.08) : Math.max(S.off, -0.08);
+    // Eased, since a helper may come and go within a few frames.
+    const hp = to(Q.help, won ? 0 : help, 8);
+    if (hp) S.off = lerp(S.off, hp > 0 ? Math.min(S.off, 0.08) : Math.max(S.off, -0.08), Math.min(1, Math.abs(hp)));
     return w;
   }
 
