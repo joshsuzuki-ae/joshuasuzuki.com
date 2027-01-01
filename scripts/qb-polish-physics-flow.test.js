@@ -377,7 +377,8 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   const hits = cues.filter((c) => /^hit/.test(c.name));
   assert.ok(hits.length >= 1 && hits.length <= 2);
   assert.ok(hits[0].t - T.t0 < 0.15);
-  const falls = cues.filter((c) => c.name === "bodyfall");
+  // (A tackler beaten just before lands with a quieter fall of his own.)
+  const falls = cues.filter((c) => c.name === "bodyfall" && !(s.misses.length && c.gain === 0.7));
   assert.equal(falls.length, 1);
   assert.ok(Math.abs(falls[0].t - T.t1) < 0.2);
   const whistle = cues.find((c) => /^whistle/.test(c.name));

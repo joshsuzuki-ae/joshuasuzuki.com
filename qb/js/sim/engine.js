@@ -9,7 +9,7 @@ import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-c
 import { runsRoute, planRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
-import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
+import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
@@ -6163,6 +6163,7 @@ function yacStep(state, dt) {
     if (offenseBall) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true });
     return endPlay(state, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
   }
+  if (body && !state.screen) spaceOut(state, c, null, dt);
   if (state.t - state.yacStart > 12) tackleRunner(state, c, null, false);
 }
 
