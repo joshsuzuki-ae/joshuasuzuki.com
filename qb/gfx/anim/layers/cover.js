@@ -47,7 +47,7 @@ function create(m) {
     fresh: true, on: 0, ready: 0, drop: S(), lean: S(), hs: S(), rs: S(), twist: S(), tip: S(), look: S(), nod: S(),
     man: "", arm: -1, hand: 0, eyes: 0, side: 0, held: false, at: v3(), into: v3(), arms: [createArm(), createArm()],
     deep: 0.012 * h(1), wide: 0.06 * h(2), high: 0.05 * h(3), ph: 3 * h(4),
-    read: createRead(), steps: null, own: 0, owns: false, snap: true, ran: 9, held2: { on: false, d: 0 }, tech: "", gait: "",
+    read: createRead(), steps: null, own: 0, owns: false, was: false, snap: true, ran: 9, held2: { on: false, d: 0 }, tech: "", gait: "",
   };
 }
 function reset(C) {
@@ -147,8 +147,12 @@ export default function make() {
           // Slow, or caught going across his hips, he stays on his own feet.
           const slow = C.owns ? v < 2.8 : v < 2.0;
           const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
-          C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across);
-          if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
+          // Gathering to break and driving out of it are his own.
+          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5));
+          C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across || brk);
+          if (C.owns && !brk && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
+          // Half way through handing over, he sees it through unless he must turn.
+          if (C.owns && !C.was && C.own > 0 && C.own < 1 && !S.flip && R.brkT > 0.3) C.owns = false;
         }
         // Whatever else takes his legs has them from locomotion.
         // Out of the stance he is on his own feet underneath at once.
@@ -156,6 +160,7 @@ export default function make() {
         const free = !I.legs || I.over || I.ball.on || m.it.v || (m.owned > 0 && !m.over && m.mix > 0.5) ? 0 : out ? 1 : 1 - smooth(0.3, 0.8, m.inp.steer ? m.inp.steer.give : 0);
         want = C.owns ? free : 0;
       } else C.owns = false;
+      C.was = C.owns;
       C.own = C.snap ? want : toward(C.own, want, 0.25, mine ? 0.28 : 0.25, dt);
       const first = C.snap;
       C.snap = false;
@@ -202,11 +207,8 @@ export default function make() {
     const press = tech === "press", ketch = tech === "catch" && R.kind !== 2, man = press || ketch || (tech === "off" && R.kind !== 2);
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
     A.jam = R.jam; A.wait = R.wait;
-    A.reachAt = R.toMan;
-    // Never at the snap itself: he reads the release first.
-    A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.6, 2.3, R.far)) * smooth(0.45, 0.75, R.since) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
-    // With the arm on the side he opens to.
-    A.hand = S.flip || (R.has && Math.abs(R.lat) > 0.3 ? Math.sign(R.lat) : 0);
+    A.bailT = R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9;
+    A.brkT = S.tech ? R.brkT : 9; A.brkWay = R.brkWay; A.gather = S.tech ? R.gather : 0;
     // Letting go, he keeps the carriage he had.
     if (S.tech) { A.bail = S.bail; A.open = S.opened; } else { A.bail = G.keep; A.open = G.wasOpen; }
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;

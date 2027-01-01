@@ -17,11 +17,13 @@ export function createRead() {
     sx: 0, sy: 0, depth: 0, inside: 1, opened: false, done: false, moved: -1, square: DOWN,
     man: "", has: false, gap: 9, lat: 0, far: 99, toMan: DOWN, mvy: 0, mvx: 0, mdepth: 0, closing: 0,
     toQb: DOWN, hasQb: false, since: 0, drive: 0, jam: 0, wait: 0, watch: DOWN, asked: 0, askedT: 0, coming: false, retreat: 0,
+    // A break: the way he was going, how fast, and the drive back out of it.
+    wasX: 0, wasY: 1, was: 0, wasT: 0, gather: 0, brkT: 9, brkWay: DOWN, brk: 0, ax: 0, ay: 0, pvx: 0, pvy: 0,
   };
 }
 export function resetRead(R) {
   R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
-  R.asked = 0; R.coming = false; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
+  R.asked = 0; R.coming = false; R.was = R.gather = R.brk = 0; R.brkT = 9; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
   const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN; K.led = false; K.since = 9; K.lane = NaN; K.bailed = 9;
 }
 
@@ -199,7 +201,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (!logged) R.coming = false;
   K.back = told ? 6.4 : 7.6; K.side = 6.6;
   // Out of a pedal the hips take a little longer than out of press.
-  K.quick = press ? 1.05 : ketch ? 0.95 : 0.8;
+  K.quick = press ? 1.05 : ketch ? 0.9 : bail ? 0.8 : 0.66;
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
   if (air && !logged) { K.back = 4.5; K.side = 4; }
 
@@ -267,6 +269,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
     }
   }
   K.angle = 1.2 - 0.35 * smooth(3.5, 7, v);
+  if (K.bail) K.quick = 0.62;
   if (K.bailed < 1) K.inside = Math.sign(wrap((R.inside > 0 ? 0 : Math.PI) - UP));
   if (K.bail) {
     // Hips open toward the middle of the field.
@@ -292,6 +295,8 @@ export function readCover(R, m, F, T, men, qb, dt) {
   const want = Math.max(push * fwd * smooth(1.2, 3, v), 0.9 * broke, chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
+  readBreak(R, I, v, dt, fresh, (press && !R.opened) || K.bail > 0 || since < 0.6 || scramble, air ? s.ball && s.ball.target : null, logged ? (ask === ASK.run ? (isOpen && !air && !(R.has && R.mvy < 2.5 && R.far < 6) ? 0 : 1) : -1) : 0);
+
   // ---- Hands ready to strike in press, and the patience of a catch.
   const jam = (press || (ketch && R.kind === 0)) && !air && R.has && R.mdepth < (press ? 6 : 9) ? (1 - smooth(press ? 1.9 : 1.6, press ? 3 : 2.8, R.far)) * (press ? 1 : 0.6) * (R.opened && isOpen ? 1 - smooth(0.3, 0.7, S.openT) : 1) : 0;
   R.jam = fresh ? jam : R.jam + (jam - R.jam) * (1 - Math.exp(-dt / 0.08));
@@ -299,4 +304,44 @@ export function readCover(R, m, F, T, men, qb, dt) {
   R.wait = fresh ? wait : R.wait + (wait - R.wait) * (1 - Math.exp(-dt / 0.12));
   R.fresh = false;
   return R;
+}
+
+// A break back the way he came: he gathers as he pulls up out of his
+// retreat, plants, and drives out against it.
+// `told`: 1 the record has him run, -1 has him do otherwise, 0 says nothing.
+function readBreak(R, I, v, dt, fresh, off, to, told) {
+  if (fresh) { R.was = R.gather = R.brk = R.ax = R.ay = R.wasT = 0; R.brkT = 9; R.pvx = I.vx; R.pvy = I.vy; }
+  if (dt > 1e-4) {
+    const k = 1 - Math.exp(-dt / 0.06);
+    R.ax += (clamp((I.vx - R.pvx) / dt, -20, 20) - R.ax) * k; R.ay += (clamp((I.vy - R.pvy) / dt, -20, 20) - R.ay) * k;
+    R.pvx = I.vx; R.pvy = I.vy;
+  }
+  R.brkT += dt;
+  const along = I.vx * R.wasX + I.vy * R.wasY;
+  // The fastest he went lately, remembered through the stop.
+  if (v > 1.4 && R.brkT > 0.8 && (v >= R.was || R.was < 0.5 || (along > v * 0.8 && R.wasT > 0.9))) { R.wasX = I.vx / v; R.wasY = I.vy / v; R.was = v; R.wasT = 0; }
+  else {
+    R.wasT += dt;
+    if (R.wasT > 1) R.was = Math.max(0, R.was - dt * 4);
+    // Curving on, the old way follows.
+    if (v > 1.6 && along > v * 0.7 && along > R.was * 0.75) { const e = 1 - Math.exp(-dt / 0.15); R.wasX += (I.vx / v - R.wasX) * e; R.wasY += (I.vy / v - R.wasY) * e; const n = Math.hypot(R.wasX, R.wasY) || 1; R.wasX /= n; R.wasY /= n; }
+  }
+  const now = I.vx * R.wasX + I.vy * R.wasY, acc = R.ax * R.wasX + R.ay * R.wasY;
+  // Only a retreat turned into a drive forward counts.
+  const ready = !off && R.was > 1.5 && R.wasY > 0.3 && R.brkT > 1;
+  // Where he means to go: at the ball, else back against his old way.
+  let way = Math.atan2(-R.wasY, -R.wasX), aimed = false;
+  if (to && Number.isFinite(to.x) && Number.isFinite(to.y)) {
+    const aim = Math.atan2(to.y - I.y, to.x - I.x);
+    if (Math.abs(wrap(aim - way)) < 1.3) { way = aim; aimed = true; }
+  }
+  const means = aimed || told > 0;
+  const gather = ready ? smooth(1.5, 1.9, R.was) * (1 - smooth(Math.min(1.3, R.was * 0.65), Math.min(3, R.was), now)) * (means ? 1 : smooth(0.8, 2.2, -acc)) : 0;
+  R.gather = fresh ? gather : R.gather + (gather - R.gather) * (1 - Math.exp(-dt / (gather > R.gather ? 0.05 : 0.12)));
+  if (ready && ((now < -0.3 && acc < -1 && (told >= 0 || now < -0.8)) || (now < (told > 0 ? 0.9 : 0.6) && acc < -2 && means))) {
+    R.brkT = 0; R.brkWay = v > 1 && now < -0.6 ? Math.atan2(I.vy, I.vx) : way; R.was = 0;
+  }
+  if (R.brkT < 1 && v > 0.8) R.brkWay += wrap(Math.atan2(I.vy, I.vx) - R.brkWay) * (1 - Math.exp(-dt / 0.08));
+  R.brk = R.brkT < 1.2 ? 1 - smooth(0.5, 1.1, R.brkT) : 0;
+  if (R.brk > 0) R.drive = Math.max(R.drive, 0.9 * R.brk * smooth(0, 0.12, R.brkT) * (1 - smooth(6.5, 9, v)));
 }
