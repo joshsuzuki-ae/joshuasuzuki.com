@@ -174,6 +174,10 @@ export function freeReady(state) {
   return !state.blind && state.t >= freeFrom(state);
 }
 
+// Whether an assisted run with no steering before it goes on these feet.
+// One called for before his feet are his waits for them.
+export const freeTuck = (state) => !!state.tucked && state.physics === 2 && freeDrop(state) && freeReady(state);
+
 // Whether steering now pulls the ball from an RPO's mesh.
 export function freePulls(state) {
   if (!freeOn(state) || state.phase !== "live" || !state.ball || state.ball.state !== "held") return false;
