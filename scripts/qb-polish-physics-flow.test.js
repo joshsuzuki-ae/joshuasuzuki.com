@@ -309,10 +309,17 @@ function directed(s, early) {
     for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
       each(s);
       step(s);
+      if (s.phase === "dead" && s.result.kind === "run" && s.run) s.runAwaitingFilm = true;
       tick();
     }
     const film = s.result.kind === "run" && s.run ? createRunFilm(s) : null;
-    if (film) while (!film.step(DT)) tick(film);
+    if (film) {
+      s.runAwaitingFilm = false;
+      for (let i = 0; i < 3000 && !film.step(DT); i++) tick(film);
+      if (film.finish) film.finish();
+      s.phase = "dead";
+      tick();
+    }
     for (let i = 0; i < 120; i++) d.tick({ s, frames, dt: DT, ready: true });
     return heard;
   };
@@ -355,10 +362,14 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   assert.deepEqual(heard.filter((h) => h.name === "sack").map((h) => h.phase), ["live"]);
   assert.equal(d.cues.filter((c) => c.name === "bodyfall").length, 1);
 
-  s = live(2, "zoneRun", "gunDoubles");
-  ({ d, play } = directed(s));
-  heard = play();
-  if (s.tackle) assert.ok(heard.some((h) => /^hit/.test(h.name) && h.phase === "yac"), "a run's tackle too");
+  for (let seed = 1; seed < 10; seed++) {
+    s = live(seed, "zoneRun", "gunDoubles");
+    ({ d, play } = directed(s));
+    heard = play();
+    if (s.tackle) break;
+  }
+  assert.ok(s.tackle, "a run with a tackle");
+  assert.ok(heard.some((h) => /^hit/.test(h.name) && h.phase === "yac"), "a run's tackle too");
 
   assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.light - 1 }), "hitLight");
   assert.equal(tackleHit({ kind: "wrap", close: 5 }), "hit");

@@ -623,7 +623,7 @@ const flow = createSnapFlow({
         whistleAt: timing.whistle,
         replayAt: timing.replay,
         settled: false,
-        hitPlayed: !!s.tackle,
+        hitPlayed: false,
         settle,
       };
       return true;
@@ -4882,7 +4882,7 @@ function frame(now, paint = true) {
             whistleAt: timing.whistle,
             replayAt: timing.replay,
             settled: false,
-            hitPlayed: !!s.tackle,
+            hitPlayed: false,
             settle: null,
           };
         } else {

@@ -270,7 +270,7 @@ test("what the cards say holds over hundreds of snaps", () => {
     playOut(s, () => {
       if (s.blind) faked = true;
       if (s.screen && s.screen.releasedAt != null) freed = true;
-      if (rolled === null && s.t >= 2.4) rolled = (s.qb.x - x0) * p.side;
+      if (rolled === null && s.t >= (s.clock ? Math.max(2.4, s.drop.setTime + 0.6) : 2.4)) rolled = (s.qb.x - x0) * p.side;
     });
     if (p.id === "run") {
       assert.equal(s.result.kind, "run", tag);
