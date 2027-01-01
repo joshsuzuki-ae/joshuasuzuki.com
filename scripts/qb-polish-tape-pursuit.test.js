@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js",
-    read: "gfx/anim/layers/pursuit/read.js", sim: "js/sim/contact.js", miss: "gfx/anim/layers/pursuit/miss.js",
+    read: "gfx/anim/layers/pursuit/read.js", layer: "gfx/anim/layers/pursuit.js", sim: "js/sim/contact.js", miss: "gfx/anim/layers/pursuit/miss.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -40,7 +40,7 @@ function path2(x, y, at, vel) {
 
 // A snap frozen after the start, with one carrier and one defender moved
 // by hand and everyone else parked out of the way.
-function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {} }) {
+function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {}, qb = null }) {
   const P = M.plays.PLAYS.find((p) => p.id === "pass");
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
@@ -48,9 +48,11 @@ function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false
   assert.notEqual(s.phase, "presnap");
   const t0 = s.t, ox = 26.6, oy = 40, all = [...s.offense, ...s.defense];
   all.forEach((p, i) => Object.assign(p, { x: 3 + (i % 11) * 1.5, y: 12 - Math.floor(i / 11) * 2, vx: 0, vy: 0, facing: Math.PI / 2, block: null, rush: null, route: null, routeKey: null, status: "idle", down: 0, trail: [], blockedUntil: 0, shedUntil: 0 }));
-  const c = s.offense.find((p) => p.pos === "WR"), d = s.defense.find((p) => p.pos === "CB") || s.defense[s.defense.length - 1];
+  const c = qb ? s.qb : s.offense.find((p) => p.pos === "WR"), d = s.defense.find((p) => p.pos === "CB") || s.defense[s.defense.length - 1];
   Object.assign(s, { phase: "yac", carrier: c.id, yacStart: t0, throwInfo: null, catchFrom: null });
   Object.assign(s.ball, { state: "carried", holder: c.id });
+  // `qb`: the quarterback runs it himself.
+  if (qb) { Object.assign(s, { phase: "live", carrier: null, yacStart: undefined, qbRunner: true, crossedAt: t0, ...qb(t0) }); s.ball.state = "held"; }
   if (old) { s.physics = 1; for (const k of ["moves", "misses", "breakdowns", "blocks", "tackle"]) delete s[k]; for (const p of all) delete p.kin; }
   else Object.assign(s, { physics: 2, moves: [], misses: [], breakdowns: [], blocks: [], tackle: null });
   const shift = (r) => ({ ...r, id: d.id, carrier: c.id, t0: r.t0 + t0, t1: r.t1 + t0 });
@@ -296,4 +298,33 @@ test("on a screen a chaser still gaining runs on, and one losing ground dives", 
   }
   const s = { phase: "yac", screen: { kind: "rb", targetId: "c" } };
   assert.ok(M.read.screenRun(s, "c") && !M.read.screenRun(s, "x") && !M.read.screenRun({ phase: "yac", screen: { targetId: "c" } }, "c"));
+});
+
+test("a quarterback who kept it is chased from the mesh, live and on a tape", () => {
+  const { isRunner, carriedFor } = M.layer, q = { id: "q", side: "O", y: 20 };
+  const s = { phase: "live", t: 2, los: 25, qb: q, ball: { state: "held" }, physics: 2, optionKeep: true, rpoRun: {}, scramble: { t0: 1 }, qbRunner: true };
+  assert.equal(carriedFor(s, q), 1);
+  // The tape knows when he crossed, and may not call him a runner yet.
+  const tape = { ...s, tape: true, crossedAt: 2.5, qbRunner: false };
+  assert.ok(isRunner(tape) && carriedFor(tape, q) === 1);
+  assert.equal(carriedFor({ ...tape, t: 0.5 }, q), -1);
+  assert.equal(M.read.qbRun(s), "keep");
+  assert.equal(M.read.qbRun({ phase: "live", free: {} }), "free");
+  assert.equal(M.read.qbRun({ phase: "live" }), "");
+});
+
+test("chasing a quarterback he gathers on the record and plays the recorded miss", () => {
+  const qb = (t0) => ({ free: { since: t0, broke: t0 } });
+  const read = (sec) => M.read.readApproach(M.read.createRead(), 0, -(M.read.qbTouch("free") + 7 * sec), 0, -2, 0, 5, 10, true, false, false, "free");
+  assert.ok(M.read.breakdownDepth(read(0.9)) < 0.3, "a record begun well out waits");
+  assert.ok(M.read.breakdownDepth(read(0.3)) > 0.6);
+  const G = stage({ ...front(), qb });
+  assert.ok(G.until(1.15).pursuit.gather.x > 0.6, "gathered 0.25 s out");
+  assert.ok(lean(G.until(1.4)) > 36);
+  const X = stage({ ...missed("juke", downFor("juke"), 1.5), qb });
+  const miss = X.until(1.2).pursuit.miss;
+  assert.ok(miss.on && miss.rec && miss.style !== "grab", `missed with a ${miss.style}`);
+  // A keeper's misses go unrecorded.
+  const K = stage({ ...missed("juke"), misses: [], down: [1, 1.55], qb: (t0) => ({ optionKeep: true, rpoRun: { fam: "option" }, scramble: { t0, dir: 1 } }) });
+  assert.equal(K.until(1.2).pursuit.miss.style, "stumble");
 });
