@@ -102,6 +102,11 @@ export const SCREEN_PLAY = {
   // In pass protection on a called screen: how fast an engaged blocker
   // works square on his man, and how quickly his pace changes.
   square: { pull: 2.6, top: 5, rate: 10 },
+  // A lineman just out of his set and a rusher let through pass beside
+  // each other: seconds after the release that they do, yards between them,
+  // seconds ahead they look, yd/s apart at most, yd/s per second each gives
+  // way at, and the lineman's share of it.
+  room: { span: 0.8, wide: 0.8, ahead: 0.7, most: 3.5, rate: 9, share: 0.3 },
   rally: 6.5, // defenders coming down for a bubble
   rallyAt: 1.0, // and how far from the line they come
   // Seconds after the release that defenders near a screen break on it
@@ -864,6 +869,70 @@ export function escortTo(state, b, tx, ty, through, dt) {
   if (!through && isLate(state)) return runTo(b, tx + off, Math.max(ty, state.los + 4), top, 0, dt);
   if (through) runTo(b, tx, ty, top, top, dt);
   else feetTo(b, tx + off, ty, top, 0, dt);
+}
+
+// A lineman just out of his set and a rusher let through each take a
+// shoulder, so the two pass beside each other. After the linemen's steps.
+export function letBy(state, free, dt) {
+  const G = K.room;
+  const sc = state.screen;
+  if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
+  for (const b of free) {
+    const sb = b.screenBlock;
+    if (b.pos !== "OL" || sb.engaged || b.down > 0 || !b.kin) continue;
+    let gave = false;
+    for (const r of state.defense) {
+      if (!r.rush || r.rush.phase !== "free" || r.down > 0 || r.blockedUntil > state.t) continue;
+      const ox = b.x - r.x;
+      const oy = b.y - r.y;
+      if (ox > 3.5 || ox < -3.5 || oy > 3.5 || oy < -3.5) continue;
+      const v = speedOf(r);
+      const to = (r.rush.readsScreen && state.t > sc.releasedAt + 0.3) || state.phase === "air" ? state.byId[sc.targetId] : state.qb;
+      let ux = v > 2.5 ? r.vx : to.x - r.x;
+      let uy = v > 2.5 ? r.vy : to.y - r.y;
+      const l = hypot(ux, uy) || 1;
+      ux /= l;
+      uy /= l;
+      const a0 = ox * ux + oy * uy;
+      if (a0 < -0.3) continue;
+      const tc = Math.max(0, a0) / Math.max(1.5, Math.max(v, 3) - (b.vx * ux + b.vy * uy));
+      if (tc > G.ahead) continue;
+      const nx = -uy;
+      const ny = ux;
+      const off = ox * nx + oy * ny;
+      const across = (b.vx - r.vx) * nx + (b.vy - r.vy) * ny;
+      let way;
+      if (sb.by === r.id && sb.byAt > state.t - 0.4) way = sb.byWay;
+      else {
+        const soon = off + across * Math.min(tc, 0.4);
+        if (Math.abs(off) > 2.5 || (Math.abs(soon) > G.wide && (Math.abs(off) > G.wide || soon * off > 0))) continue;
+        way = Math.abs(off) < 0.2 ? (nx * sc.side >= 0 ? 1 : -1) : off > 0 ? 1 : -1;
+      }
+      sb.by = r.id;
+      sb.byWay = way;
+      sb.byAt = state.t;
+      const need = clamp((G.wide - way * off) / Math.max(tc, 0.25), 0, G.most) - way * across;
+      if (need <= 0) continue;
+      const mine = Math.min(G.rate * dt, need * G.share);
+      const his = Math.min(G.rate * dt, need - mine);
+      b.vx += nx * way * mine;
+      b.vy += ny * way * mine;
+      r.vx -= nx * way * his;
+      r.vy -= ny * way * his;
+      gave = true;
+    }
+    if (gave) {
+      const wx = b.vx;
+      const wy = b.vy;
+      const want = b.kin.want;
+      b.vx = b.kin.vx;
+      b.vy = b.kin.vy;
+      ease(b, wx, wy, G.rate + 2, dt);
+      b.kin.want = want;
+    }
+    // Out of his set he keeps his chest toward where the screen is going.
+    if (speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
+  }
 }
 
 // A stalk blocker split wide on the far side: he takes the man over him

@@ -39,6 +39,12 @@ for (let i = 0; i < 24; i++) {
           v.push(speed(p));
           if (v.length > 12) row.lurch = Math.max(row.lurch, Math.abs(v[v.length - 1] - v[v.length - 13]) / 0.2);
         }
+        if (q.phase === "live" && q.screen.releasedAt != null && q.t < q.screen.releasedAt + 0.8) {
+          for (const id of q.screen.ol) for (const d of q.defense) {
+            const b = q.byId[id];
+            if (d.rush && d.rush.phase === "free" && !b.screenBlock.engaged && Math.hypot(b.x - d.x, b.y - d.y) < 0.3) row.through = true;
+          }
+        }
         if (was === "air" && q.phase === "yac") Object.assign(row, { ct: q.t, cv: speed(man) });
         if (row.ct != null && row.after == null && q.t >= row.ct + 0.5 && !q.tackle) row.after = speed(man);
         if (was === q.phase && q.phase !== "dead" && !q.tackle) assert.ok(Math.hypot(man.x - px, man.y - py) < 0.3, "the screen man never jumps");
@@ -111,12 +117,15 @@ test("the screen man moves at a measured pace and keeps it through the catch", (
   assert.ok(yds > 3 && yds < 11, `${yds} yards a snap`);
 });
 
-test("linemen change pace smoothly and tackles are made under control", () => {
+test("linemen change pace smoothly, let the rush by and tackles are made under control", () => {
   const lurched = PLAYED.filter((r) => r.lurch > 15).length;
   assert.ok(lurched <= PLAYED.length * 0.05, `${lurched} of ${PLAYED.length} screens with a lineman lurching`);
   const close = CAUGHT.filter((r) => r.s.tackle && r.s.tackle.kind !== "sack").map((r) => r.s.tackle.close);
   assert.ok(close.length > 10);
   assert.ok(median(close) > 2.5 && median(close) < 5.5, `median closing speed ${median(close)}`);
+  const released = PLAYED.filter((r) => r.s.screen.ol.length);
+  const through = released.filter((r) => r.through).length;
+  assert.ok(through <= released.length * 0.3, `${through} of ${released.length} screens with a rusher running through a released lineman`);
 });
 
 test("the prediction of his path matches where he goes", () => {

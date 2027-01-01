@@ -11,7 +11,7 @@ import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
-import { stickTo, unsquare } from "./screen-play.js";
+import { stickTo, unsquare, letBy } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -5610,6 +5610,7 @@ function screenStep(state, carrier, dt) {
       if (!screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
     }
   }
+  if (body && !carrier) letBy(state, free, dt);
 }
 
 function escortBlocks(state, carrier) {
