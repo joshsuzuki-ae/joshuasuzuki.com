@@ -11,6 +11,7 @@
 // his line when it arrives, and a blocker is never drawn far off a rusher.
 import { aheadX, aheadY } from "../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../js/gameday/ball.js";
+import { spareSide } from "../../js/gameday/laid-lane.js";
 import { clamp, smooth, wrap, damp } from "./locomotion/math.js";
 import { withTurnRoom, laidSide, leftFake } from "../camera/turn-room.js";
 
@@ -62,6 +63,8 @@ const early = (d) => d.side === "D" && !!d.rush && d.rush.freeAt !== undefined;
 export function sideFor(s, p, list) {
   const laid = laidSide(s, p);
   if (laid) return laid;
+  const spare = s.qbStart ? spareSide(s, p) : 0;
+  if (spare) return spare;
   const from = s.qbStart || s.qb, to = s.dropTarget || from, home = p.home || p, route = p.route || {};
   const mid = s.bootSide ? from.x : to.x;
   let aim = Math.abs(home.x - mid) > 0.5 ? home.x - mid : 0;

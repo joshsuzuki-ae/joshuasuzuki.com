@@ -6,6 +6,7 @@ import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, n
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { inPocket } from "./pocket-fit.js";
 import { levelCross, startCross, holdCross } from "./gait-cross.js";
+import { easesOff, createLensEase } from "./lens-ease.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
@@ -3709,6 +3710,15 @@ export function createEyeGuard() {
     }
     return 0;
   }
+  function gapOf(body, ox, oy, within) {
+    let least = Infinity;
+    for (let i = 0; i < body.length; i++) {
+      const part = body[i], from = part[0], to = part[1], g = part[2] + LENS.room;
+      if (!apartSegs(lo, hi, from, to, ox, oy, g + within)) least = Math.min(least, Math.sqrt(nearSegsSq(lo, hi, from, to, ox, oy)) - g);
+    }
+    return least;
+  }
+  const ease = createLensEase(gapOf);
   return {
     // list: the frame's players with their joints ({ p, x, y, J }); eyes:
     // the id of the player the camera sits in, and eye: where his eye is
@@ -3720,6 +3730,7 @@ export function createEyeGuard() {
       if (!me) {
         who = null;
         was.clear();
+        ease.clear();
         nearest = 0;
         return 0;
       }
@@ -3727,6 +3738,7 @@ export function createEyeGuard() {
       if (cut || who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
         lately.length = 0;
         was.clear();
+        ease.clear();
       }
       const dt = at === null ? 0 : Math.max(0, now - at);
       who = eyes;
@@ -3740,6 +3752,7 @@ export function createEyeGuard() {
         hi[2] = Math.max(hi[2], z);
       }
       let moved = 0;
+      ease.frame();
       for (const it of list) {
         if (it === me || !it.J) continue;
         // Straight away from the lens, over the ground: from where his
@@ -3753,6 +3766,7 @@ export function createEyeGuard() {
         nearest = Math.min(nearest, far);
         const had = was.get(it.p.id);
         const before = had ? hypot2(had[0], had[1]) : 0;
+        const eased = easesOff(it.p) && ease.begin(it.p.id, dx, dy, it.J.pelvis[2] - eye[2], had, dt, far <= LENS.reach + 1 || before > 0);
         if (far > LENS.reach && !before) continue;
         let [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
         // (A man already being moved: the way he is being moved, coming
@@ -3760,7 +3774,8 @@ export function createEyeGuard() {
         if (before > 1e-3) {
           const way = Math.atan2(had[1], had[0]);
           const most = far > LENS.under ? LENS.turns * dt : 0;
-          const to = way + clamp(angleDiff(Math.atan2(ay, ax), way), -most, most);
+          const turn = clamp(angleDiff(Math.atan2(ay, ax), way), -most, most);
+          const to = eased ? ease.turn(way, turn, before) : way + turn;
           ax = Math.cos(to); ay = Math.sin(to);
         }
         const body = partsOf(it);
@@ -3768,6 +3783,7 @@ export function createEyeGuard() {
         // back no sooner than a man steps, and never across the lens: the
         // least is looked for from as far back as he may come this frame.
         let s = Math.max(0, before - LENS.back * dt);
+        if (eased && before > 0) s = ease.back(ax, ay, before, s);
         if (on(body, ax * s, ay * s) > 0) {
           let a = s;
           let b = s + LENS.step;
@@ -3779,6 +3795,7 @@ export function createEyeGuard() {
           }
           s = b;
         }
+        if (eased) s = ease.out(body, ax, ay, before, s);
         if (s <= 0) {
           was.delete(it.p.id);
           continue;
