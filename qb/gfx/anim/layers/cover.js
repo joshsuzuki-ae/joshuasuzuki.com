@@ -13,6 +13,7 @@ import { q4, v3, yawOf, vnorm, vset, getG, fk1 } from "./react/kin.js";
 import { mixOver } from "./stance/body.js";
 import { createRead, resetRead, readCover } from "./cover/read.js";
 import { createSteps, seedSteps, stepSteps, drawSteps, ask } from "./cover/steps.js";
+import { createJam, resetJam, judgeJam, aimJam, turnOf } from "./cover/jam.js";
 import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm } from "./cover/pose.js";
 
 const S = () => ({ x: 0, v: 0 });
@@ -45,16 +46,16 @@ function create(m) {
   const h = (k) => { const x = Math.sin(m.seed * 12.9898 + k * 78.233) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
   return {
     fresh: true, on: 0, ready: 0, drop: S(), lean: S(), hs: S(), rs: S(), twist: S(), tip: S(), look: S(), nod: S(),
-    man: "", arm: -1, hand: 0, eyes: 0, side: 0, held: false, at: v3(), into: v3(), arms: [createArm(), createArm()],
+    man: "", arm: -1, hand: 0, eyes: 0, side: 0, held: false, at: v3(), into: v3(), arms: [createArm(), createArm()], jam: createJam(), bow: S(), bowX: 0, bowZ: 1,
     deep: 0.012 * h(1), wide: 0.06 * h(2), high: 0.05 * h(3), ph: 3 * h(4),
     read: createRead(), steps: null, own: 0, owns: false, was: false, snap: true, ran: 9, held2: { on: false, d: 0 }, tech: "", gait: "",
   };
 }
 function reset(C) {
-  C.fresh = true; C.on = C.ready = C.hand = C.eyes = C.side = 0; C.man = ""; C.arm = -1; C.held = false; C.arms[0].on = C.arms[1].on = false;
+  C.fresh = true; C.on = C.ready = C.hand = C.eyes = C.side = 0; C.man = ""; C.arm = -1; C.held = false; resetJam(C.jam); C.arms[0].on = C.arms[1].on = false;
   for (const k of SPRINGS) { C[k].x = 0; C[k].v = 0; }
 }
-const SPRINGS = ["hs", "rs", "drop", "lean", "twist", "tip", "look", "nod"];
+const SPRINGS = ["hs", "rs", "drop", "lean", "twist", "tip", "look", "nod", "bow"];
 function go(C, s, goal, half, dt) { if (C.fresh) { s.x = goal; s.v = 0; return goal; } return spring(s, goal, half, dt); }
 
 // How free he is of whatever else may have him.
@@ -278,7 +279,11 @@ export default function make() {
     let chest = -Math.atan2(g[26] - g[56], g[24] - g[54]);
     const mx = (g[24] + g[54]) / 2, my = (g[25] + g[55]) / 2, mz = (g[26] + g[56]) / 2;
 
-    let hand = 0, eyes = 0, twist = 0, tip = 0, look = 0, nod = 0, rel = 0, far = 9;
+    let hand = 0, eyes = 0, twist = 0, tip = 0, look = 0, nod = 0, rel = 0, far = 9, bow = 0;
+    const J = C.jam, St = a.steer;
+    // In press, from the release through the first strides out of the turn.
+    const jams = C.tech === "press" && !air && St.tech && St.live && t < 2.6 && (!St.opened || St.openT < (J.live ? 0.75 : 0.45));
+    if (J.on && C.hand <= 0 && !J.live) J.on = false;
     if (o && o !== m) {
       // Where he is from this chest, and how the two move together.
       from(O, o.frame, o.fk, 3, f);
@@ -290,23 +295,30 @@ export default function make() {
         const K = o.catcher, busy = o.intent.down || (o.owned > 0 && !o.over && o.mix > 0.5) ? 0 : K && K.mode ? 1 - smooth(0.4, 0.9, (K.hands || 0) * (K.live ?? 1)) : 1;
         // He feels for a man crossing him too, but not one flying past.
         // In press he gets a hand on as his man comes into him.
-        const press = C.tech === "press" && t < 2.5;
-        const pace = press ? 1 - smooth(5, 8.5, rv) : 1 - smooth(4, 7.5, rv), late = C.tech === "press" ? smooth(0.15, 0.4, t) : smooth(0.3, 0.7, t), off = Math.abs(rel);
+        const pace = 1 - smooth(4, 7.5, rv), late = C.tech === "press" ? smooth(0.15, 0.4, t) : smooth(0.3, 0.7, t), off = Math.abs(rel);
         const span = reach + sk.shoulder[0] + o.sk.chest.half;
         // Where the two will be a moment on, so he lets go in time.
         const c = Math.cos(f.face), sn = Math.sin(f.face), ahead = 0.1 / k;
         const ax = dx - (-rx * sn + ry * c) * ahead, az = dz - (rx * c + ry * sn) * ahead;
         const far2 = Math.sqrt(ax * ax + az * az), rel2 = wrap(Math.atan2(ax, az) - chest);
-        hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (press ? 1 - smooth(9, 14, Math.abs(a.face.v)) : 1 - smooth(6, 11, Math.abs(a.face.v)));
-        // Which hand: the near one, kept while he stays roughly ahead.
-        const near = rel >= 0 ? 0 : 1;
-        if (C.hand <= 0 || C.arm < 0) C.arm = near;
-        const sg = C.arm ? -1 : 1;
-        hand *= smooth(-0.7, -0.3, Math.min(rel * sg, rel2 * sg));
-        // Only where the hand can land on him. Once on, it holds a little further.
-        if (hand > 0) {
-          const slack = (C.hand > 0.5 ? 0.1 : 0) + (press ? 0.08 : 0);
-          hand *= 1 - smooth(1.1 + slack, 1.3 + slack, stretch(C, m, o, reach, ax - dx, az - dz));
+        if (J.on || (jams && C.hand <= 0)) {
+          // One hand to his chest, the one that can stay on through the turn.
+          const soon = !St.opened || St.flip !== 0, turn = turnOf(J, m, C.read.K);
+          const arm = judgeJam(J, m, o, chest, reach, jams && t > 0.6 && busy > 0.5 && rv < 9, soon, turn, (ax - dx) * 0.8, (az - dz) * 0.8, dt);
+          if (arm >= 0) { C.arm = arm; hand = J.live ? 1 : 0; }
+        } else {
+          J.rest -= dt;
+          hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (1 - smooth(6, 11, Math.abs(a.face.v)));
+          // Which hand: the near one, kept while he stays roughly ahead.
+          const near = rel >= 0 ? 0 : 1;
+          if (C.hand <= 0 || C.arm < 0) C.arm = near;
+          const sg = C.arm ? -1 : 1;
+          hand *= smooth(-0.7, -0.3, Math.min(rel * sg, rel2 * sg));
+          // Only where the hand can land on him. Once on, it holds a little further.
+          if (hand > 0) {
+            const slack = C.hand > 0.5 ? 0.1 : 0;
+            hand *= 1 - smooth(1.1 + slack, 1.3 + slack, stretch(C, m, o, reach, ax - dx, az - dz));
+          }
         }
         if (!air) {
           eyes = (1 - smooth(2.0, 3.2, far * Math.min(k, 1.3))) * (1 - smooth(2.3, 2.9, off)) * (1 - smooth(5, 9, rv)) * late * busy;
@@ -315,9 +327,15 @@ export default function make() {
         }
         twist = clamp(rel * 0.35, -0.35, 0.35) * Math.max(hand, eyes * 0.6);
         tip = Math.sign(rel) * 0.07 * hand * smooth(span * 0.8, span * 1.15, far) * smooth(0.5, 1.3, off);
+        if (J.live) {
+          // The shoulder behind the hand comes round to him, and he leans in.
+          twist = J.twist; tip = 0; bow = J.lean;
+          const h = J.way + f.face; C.bowX = Math.cos(h); C.bowZ = Math.sin(h);
+        }
       }
     }
-    C.hand = glide(C, C.hs, smooth(0.05, 0.7, hand), 0.07, dt);
+    if (J.live && !who) { J.live = false; J.rest = 0.3; }
+    C.hand = glide(C, C.hs, smooth(0.05, 0.7, hand), J.on ? (J.live ? 0.04 : 0.065) : 0.07, dt);
     C.eyes = C.fresh ? eyes : toward(C.eyes, eyes, 0.3, 0.3, dt);
     const hw = C.hand * on, ew = ease(C.eyes) * on;
 
@@ -328,13 +346,16 @@ export default function make() {
     const lean = clamp(0.68 - now, 0, 0.4);
     const drop = go(C, C.drop, sink, 0.1, dt) * rd;
     const pitch = go(C, C.lean, lean, 0.1, dt) * rd;
-    const tw = go(C, C.twist, twist, 0.1, dt) * on;
+    const tw = go(C, C.twist, twist, J.on ? 0.06 : 0.1, dt) * on;
     const tp = go(C, C.tip, tip, 0.1, dt) * on;
-    if (drop + pitch + Math.abs(tw) + Math.abs(tp) + hw + ew < 2e-3 && rd < 2e-3) { C.look.x = C.look.v = C.nod.x = C.nod.v = 0; C.arms[0].on = C.arms[1].on = false; return; }
+    const bw = go(C, C.bow, bow, 0.07, dt) * on;
+    if (drop + pitch + Math.abs(tw) + Math.abs(tp) + Math.abs(bw) + hw + ew < 2e-3 && rd < 2e-3) { C.look.x = C.look.v = C.nod.x = C.nod.v = 0; C.arms[0].on = C.arms[1].on = false; return; }
     lower(sk, P, fk, drop);
     // Tipping forward turns about his left; tipping left about his back.
     const lx = fz, lz = -fx;
-    bendTrunk(sk, P, fk, lx * pitch - fx * tp, tw, lz * pitch - fz * tp);
+    // Leaning in toward the man he jams turns about the axis across that way.
+    const bh = Math.atan2(C.bowZ, C.bowX) - f.face, bx = Math.cos(bh) * bw, bz = -Math.sin(bh) * bw;
+    bendTrunk(sk, P, fk, lx * pitch - fx * tp + bx, tw, lz * pitch - fz * tp + bz);
 
     // ---- Eyes.
     fk1(sk, P, fk, 5); fk1(sk, P, fk, 6);
@@ -360,13 +381,17 @@ export default function make() {
       } else { look = C.look.x; nod = C.nod.x; }
     }
     const ly = go(C, C.look, look, 0.1, dt) * ew, ln = go(C, C.nod, nod, 0.1, dt) * ew - pitch * 0.8;
-    bendHead(sk, P, fk, lx * ln + fx * tp * 0.5, ly, lz * ln + fz * tp * 0.5);
-    if (drop >= 1e-4 || pitch + Math.abs(tw) + Math.abs(tp) > 0) refresh(sk, P, fk);
+    bendHead(sk, P, fk, lx * ln + fx * tp * 0.5 - bx * 0.5, ly, lz * ln + fz * tp * 0.5 - bz * 0.5);
+    if (drop >= 1e-4 || pitch + Math.abs(tw) + Math.abs(tp) + Math.abs(bw) > 0) refresh(sk, P, fk);
 
     // ---- Arms.
     const cx = Math.cos(chest), cz = Math.sin(chest); // left = (cx, -cz), forward = (cz, cx)
     if (hw <= 0) C.held = false;
-    else if (o && o !== m) spot(C, m, o, dt, cx, cz, reach, smooth(0.02, 0.3, hand));
+    else if (J.on) {
+      aimJam(J, m, o && o !== m ? o : null, chest, reach, dt);
+      vset(C.at, J.at[0], J.at[1], J.at[2]); vset(C.into, J.into[0], J.into[1], J.into[2]);
+      C.held = true;
+    } else if (o && o !== m) spot(C, m, o, dt, cx, cz, reach, smooth(0.02, 0.3, hand));
     // Wrists turn once the hands are out of the stance.
     const wrist = C.tech === "press" ? smooth(0.12, 0.35, t) : smooth(0.25, 0.5, t);
     for (let i = 0; i < 2; i++) {
@@ -387,12 +412,23 @@ export default function make() {
       }
       if (h > 1e-3) {
         const nx = C.into[0] * cx + C.into[2] * cz, nz = -C.into[0] * cz + C.into[2] * cx;
-        // Fingers up and forward across him, palm flat on him.
-        vnorm(vset(f2, cz * 0.7 - nx * 0.7 * (cz * nx + cx * nz), 0.7, cx * 0.7 - nz * 0.7 * (cz * nx + cx * nz)), 0, 1, 0);
-        vset(p2, nx, -0.1, nz);
-        const back = Sd.palmLen;
+        let back = Sd.palmLen;
+        if (J.on) {
+          // Fingers up and on along the arm, palm driven into him.
+          const ux = C.at[0] * cx + C.at[2] * cz, uz = -C.at[0] * cz + C.at[2] * cx, ul = Math.sqrt(ux * ux + uz * uz) || 1;
+          vnorm(vset(f2, (ux / ul) * 0.85, 0.5, (uz / ul) * 0.85), 0, 1, 0);
+          vnorm(vset(p2, nx * 0.4 + (ux / ul) * 0.8, -0.3, nz * 0.4 + (uz / ul) * 0.8), 0, 0, 1);
+          back *= 0.7;
+        } else {
+          // Fingers up and forward across him, palm flat on him.
+          vnorm(vset(f2, cz * 0.7 - nx * 0.7 * (cz * nx + cx * nz), 0.7, cx * 0.7 - nz * 0.7 * (cz * nx + cx * nz)), 0, 1, 0);
+          vset(p2, nx, -0.1, nz);
+        }
         const to = (C.at[0] * sg - (f2[0] * cx - f2[2] * cz) * sg * back) / reach, tu = (C.at[1] - f2[1] * back) / reach, tf = (C.at[2] - (f2[0] * cz + f2[2] * cx) * back) / reach;
-        within(to, tu, tf);
+        if (J.on) {
+          const hz = Math.sqrt(to * to + tf * tf) || 1e-3, q = hz < 0.5 ? 0.5 / hz : 1;
+          vset(B, to * q, tu, tf * q);
+        } else within(to, tu, tf);
         if (r > 1e-3) {
           u = h / Math.max(h, r);
           out += (B[0] - out) * u; up += (B[1] - up) * u; fw += (B[2] - fw) * u;
