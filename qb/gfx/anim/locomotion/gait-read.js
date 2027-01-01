@@ -2,6 +2,7 @@
 // is to show his effort (gait-drive.js). Only reads the simulation.
 import { clamp, smooth } from "./math.js";
 import { measured, replayed, shiftOf, breakNear, breakdownAt, moveAt, tackleAt } from "../sim-read.js";
+import { runsScreenRoute, screenStart } from "../../../js/sim/screen-play.js";
 import { createGaitInput, TOP, A0 } from "./gait-drive.js";
 
 const SLOTS = 7, HZ = 60; // a recorded step: x, y, facing, vx, vy, ...
@@ -53,7 +54,19 @@ function roomAhead(F, I, k, side) {
   return room;
 }
 
-// Whether he runs on the measured body just now. Screens and the scramble
+// Whether screen-play.js runs his route: a screen or bubble man slipping out.
+function slips(p, s) {
+  const r = p.route;
+  if (!r || r.run) return false;
+  const sc = s.screen;
+  if (r.legal) {
+    const R = sc && sc.rules && (sc.rules.id === p.id ? sc.rules : sc.men && sc.men[p.id]);
+    return !!(R && R.body);
+  }
+  return !!r.pts && runsScreenRoute(s, p);
+}
+
+// Whether he runs on the measured body just now. Options and the scramble
 // drill keep the earlier legs inside a snap on the measured one.
 function onBody(p, s) {
   if (!measured(s)) return false;
@@ -64,7 +77,7 @@ function onBody(p, s) {
   if (p.side === "D") return !(drill && (s.free || s.qbRunner));
   if (drill) return false;
   const r = p.route;
-  return !(r && A && A.was && !r.run && !p.breaks);
+  return !(r && A && A.was && !r.run && !p.breaks) || slips(p, s);
 }
 
 // How close a planned break he means to make is, 0..1.
@@ -124,14 +137,18 @@ export function readGait(m, inp, F) {
   G.accel = A && A.accel > 2 ? A.accel : A0;
   // Coverage drives at full strength, a route at its own share and chases
   // at the share of his position.
-  G.use = def && !yac ? 1 : !def && !yac && A && p.route && p.route.run ? routeDrive(p, s.t) : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
-  if (two && ph === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : shiftOf(s) + 0.45) - s.t);
+  const slip = !def && !yac && !!A && slips(p, s), sc = s.screen;
+  G.use = (def && (!yac || (sc && sc.kind))) || slip ? 1 : !def && !yac && A && p.route && p.route.run ? routeDrive(p, s.t) : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
+  // A receiver keeps his stance until his first step.
+  if (two && !def && ph === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : slip ? screenStart(p) + 0.35 : shiftOf(s) + 0.45) - s.t);
   if (!w) { G.arms = 0; return G; }
 
   const R = m.reach, C = m.catcher && m.catcher.mode ? m.catcher : null, k = m.frame.k || 1;
   const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1) : 0;
   // Coverage pushes are short and he keeps his eyes up through them.
   let most = def ? (yac ? 0.6 : 0.65) : 1, arms = 1;
+  // Slipping out for a screen is a short burst at half speed.
+  if (slip) { most = 0.6; G.cap = 5; }
   if (R && (R.on || R.open > 0 || R.took >= 0)) most *= R.on || R.took >= 0 ? 0 : 1 - smooth(0, 0.5, R.open);
   if (taken > 0) most *= 1 - smooth(0.1, 0.6, taken);
   if (C && C.mode === "go" && C.left >= 0) most *= smooth(0.3, 0.7, C.left);
