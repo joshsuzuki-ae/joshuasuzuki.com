@@ -127,15 +127,25 @@ test("what the time before the snap leaves behind is not read after it", () => {
   }
 });
 
-test("the engine only writes p.kin and never changes a trail entry", () => {
+test("the engine never reads p.kin back, so answer keys may skip it", () => {
   for (const [f, src] of sources()) {
-    for (const line of src.split("\n")) {
-      if (!/\.kin\b|\bkin\s*[,}]|\{[^}]*\bkin\b/.test(line)) continue;
-      const writes = /^\s*(if \(\w+\.kin\)( \{)?|\w+\.kin\.(want|asked) = [^;]*;|\w+\.kin = \{.*\};|const k = p\.kin;)\s*$/.test(line);
-      assert.ok(writes, `${f} reads p.kin, which answer keys skip (REPLAY.unseen in oracle-replay.js): ${line.trim()}`);
-    }
+    const read = src.match(/\.kin\??\.\w+\b(?!\s*=[^=])/);
+    assert.equal(read, null, `${f} reads p.kin: turn REPLAY.unseen off in oracle-replay.js`);
   }
-  for (const c of CASES.slice(0, 3)) {
+  for (const c of CASES) {
+    const d = freshSnap(c, { throwSeed: 2 });
+    const e = freshSnap(c, { throwSeed: 2 });
+    for (const p of [...d.offense, ...d.defense]) if (p.kin) p.kin = null;
+    const at = Math.max(1, d.beats[0]);
+    playOut(d, at);
+    playOut(e, at);
+    for (const p of [...e.offense, ...e.defense]) if (p.kin) p.kin = null;
+    assert.ok(samePrint(snapPrint(d), snapPrint(e)), c.concept);
+  }
+});
+
+test("a man's trail entries never change, so copies may share them", () => {
+  for (const c of CASES) {
     const s = freshSnap(c);
     for (let i = 0; i < 30; i++) step(s);
     for (const p of [...s.offense, ...s.defense]) p.trail.forEach(Object.freeze);

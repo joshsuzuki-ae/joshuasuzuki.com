@@ -1,6 +1,6 @@
 // Work the answer key (oracle.js) would otherwise do many times over. Nothing
-// here changes a result: every snap handed out is, value for value, the snap
-// that playing it from the start would have given.
+// here changes a result: every snap handed out plays on exactly as the snap
+// played from the start would have.
 //
 //   studySnap    the throws a key studies are the same snap until the press
 //                (setup.throwSeed only names the throw's dice), so that
@@ -128,8 +128,6 @@ export function copySnap(state, setup = state.setup, common = null) {
 
 // ------------------------------------------------------------ shared start
 
-const LIMIT = 1500; // steps a studied throw may take (oracle.js study)
-
 // Nobody watches a key's snaps. p.kin (effort, braking, gait) is kept for
 // the picture only: the engine writes it and never reads it back.
 function unseen(s) {
@@ -162,9 +160,9 @@ export function watchSeed(setup) {
 }
 
 // The snap a studied throw starts from and the steps already played on it:
-// [s, i]. `fresh` is oracle.js freshSnap; `acts(s)` says whether the study
-// does anything but step.
-export function studySnap(setup, throwSeed, snapAt, variants, fresh, acts) {
+// [s, i]. `fresh` is oracle.js freshSnap; `limit` the most steps the study
+// plays; `acts(s)` says whether the study does anything but step.
+export function studySnap(setup, throwSeed, snapAt, variants, fresh, limit, acts) {
   const make = (seed) => {
     const s = fresh(setup, { throwSeed: seed }, snapAt);
     if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
@@ -174,7 +172,7 @@ export function studySnap(setup, throwSeed, snapAt, variants, fresh, acts) {
     if (key.start === undefined || key.setup !== setup || key.snapAt !== snapAt) {
       key.setup = setup;
       key.snapAt = snapAt;
-      key.start = sharedStart(make);
+      key.start = sharedStart(make, limit);
     }
     const got = key.start && key.start(acts, throwSeed);
     if (got) {
@@ -187,7 +185,7 @@ export function studySnap(setup, throwSeed, snapAt, variants, fresh, acts) {
 
 // `make(throwSeed)` builds the snap. Returns `(acts, throwSeed)` giving
 // [s, i], or null when the snap has to be played from the start.
-export function sharedStart(make) {
+export function sharedStart(make, limit = 1500) {
   const seen = { read: false };
   let head;
   watching = seen;
@@ -220,7 +218,7 @@ export function sharedStart(make) {
     kept.push({ s: c, i });
     return kept[kept.length - 1];
   };
-  const idle = (s, n, acts) => n < LIMIT && s.phase !== "dead" && !acts(s);
+  const idle = (s, n, acts) => n < limit && s.phase !== "dead" && !acts(s);
   const advance = (acts) => {
     while (!over && idle(head, i, acts)) {
       if (i - kept[kept.length - 1].i >= REPLAY.every && !keep()) return;

@@ -1,10 +1,10 @@
+import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 import { WINDUP } from "./play-clock.js";
-import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -211,11 +211,10 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   let type = "bullet";
   let outs = 0;
   const out = {};
-  // The first step on which the loop below does more than step. Up to it the
-  // throws share one snap (oracle-replay.js), so keep the two in step.
+  // Throws share the snap up to the first step the loop below acts on: keep `acts` in step with it.
   const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - 0.45);
   for (let v = 0; v < variants; v++) {
-    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, acts);
+    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, 1500, acts);
     let thrown = false;
     for (let i = i0; i < 1500 && s.phase !== "dead"; i++) {
       if (!setup.auto && !thrown && s.t >= t - 0.45 && s.t < t) command(s, { type: "look", id });
