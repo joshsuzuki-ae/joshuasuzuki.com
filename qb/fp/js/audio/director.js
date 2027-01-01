@@ -71,14 +71,16 @@ export function hitFor(closing) {
   return closing > 13 ? "hitHeavy" : closing < 2.5 ? "hitLight" : "hit";
 }
 // A tackle played out before the whistle (sim/contact.js): closing speeds
-// (yd/s) of a light and a heavy one, and seconds around it.
-export const TACKLE_SOUND = { light: 1.4, heavy: 15, heavyHit: 8.5, soft: 1.5, lands: 0, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
+// (yd/s) of a light and a heavy one, and seconds around it. Tacklers slow
+// before contact, except on a quarterback nobody steered (`flatOut`).
+export const TACKLE_SOUND = { light: 1.4, heavy: 7.5, heavyHit: 6, flatOut: 15, flatOutHit: 8.5, soft: 1.5, lands: 0, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
 
-export function tackleHit(T) {
+export function tackleHit(T, flatOut = false) {
   const v = T.close || 0;
-  if (T.kind === "hit") return v > TACKLE_SOUND.heavyHit ? "hitHeavy" : "hit";
-  if (T.kind === "drag" || T.kind === "dive") return v < TACKLE_SOUND.soft ? "hitLight" : "hit";
-  return v > TACKLE_SOUND.heavy ? "hitHeavy" : v < TACKLE_SOUND.light ? "hitLight" : "hit";
+  const K = TACKLE_SOUND;
+  if (T.kind === "hit") return v > (flatOut ? K.flatOutHit : K.heavyHit) ? "hitHeavy" : "hit";
+  if (T.kind === "drag" || T.kind === "dive") return v < K.soft ? "hitLight" : "hit";
+  return v > (flatOut ? K.flatOut : K.heavy) ? "hitHeavy" : v < K.light ? "hitLight" : "hit";
 }
 // How fast `d` and `c` came together along the line between them.
 export function closingSpeed(c, d) {
@@ -362,7 +364,7 @@ export function createDirector(out, { dice = Math.random, early = fallsEarly } =
       const lag = play.caught && now - play.caughtAt < 0.1 ? 0.1 : 0;
       if (sack) cue("sack", now, at(c, { from: d ? { x: d.x, y: d.y } : null, held: true }));
       else {
-        const hit = (play.hit = tackleHit(T));
+        const hit = (play.hit = tackleHit(T, c === s.qb && !s.free));
         cue(hit, now + lag, at(c, hit === "hitLight" ? { gain: 1.5, carry: "play" } : {}));
       }
       return;

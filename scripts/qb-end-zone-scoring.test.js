@@ -333,6 +333,37 @@ test("multi-snap sweep: every ended play through snap-flow satisfies the goal-li
   let shortCompletions = 0;
   let nonGainPlays = 0;
   let toeTapsInEndZone = 0;
+  let played = 0;
+
+  // The engine now scores nearly every touchdown itself, so on every other
+  // play a scored completion reaches snap-flow the way a miss used to: no
+  // touchdown, and yards counted on past the goal line.
+  const miss = (r, over) => {
+    if (!r || r.kind !== "complete" || !r.td) return r;
+    const { td, ...rest } = r;
+    return { ...rest, yards: Math.round((r.yards + over) * 10) / 10 };
+  };
+  const missOn = (flow, app, over) => {
+    const tick = flow.tick;
+    let armed = null;
+    flow.tick = (...args) => {
+      const st = app.state;
+      if (st && st !== armed && !st.result) {
+        armed = st;
+        let result = st.result;
+        Object.defineProperty(st, "result", {
+          configurable: true,
+          enumerable: true,
+          get: () => result,
+          set: (r) => {
+            result = miss(r, over);
+            if (r) Object.defineProperty(st, "result", { configurable: true, enumerable: true, writable: true, value: result });
+          },
+        });
+      }
+      return tick(...args);
+    };
+  };
 
   for (const { book, sc } of snaps) {
     const baseOptions = { dateKey: "2026-12-23", playbook: book, terminology: "book", asyncAnalyze: true };
@@ -345,10 +376,14 @@ test("multi-snap sweep: every ended play through snap-flow satisfies the goal-li
           const opts = { ...baseOptions, ...(mode.snapOptions ? { snapOptions: mode.snapOptions } : null) };
           const game = makeFreshGame(KNOBS, opts, [sc]);
           const env = makeFlowEnv({ playbook: book, dateKey: "2026-12-23", snapOptions: mode.snapOptions });
+          const staged = played++ % 2 === 1;
+          const over = [0, 0.4, 3.5, 8][(played >> 1) % 4];
+          if (staged) missOn(env.flow, env.app, over);
           const { state, entry, trace } = runFlowSnap(env, game, sc, { targetId, throwType: mode.throwType, tThrow });
           if (state.phase !== "dead" || !state.result) continue;
           const raw = runRawSnap(game, sc, trace);
           assert.equal(raw.phase, "dead");
+          if (staged) raw.result = miss(raw.result, over);
           const rawRes = { ...raw.result };
           const rawGrade = gradeSnap(raw);
           assert.ok(entry, "every ended snap is recorded");
@@ -402,7 +437,7 @@ test("multi-snap sweep: every ended play through snap-flow satisfies the goal-li
   }
 
   assert.ok(totalPlays >= 500, `expected broad multi-snap sweep (ran ${totalPlays} plays)`);
-  assert.ok(endZoneFixed >= 25, `expected many real engine misses to be fixed (fixed ${endZoneFixed})`);
+  assert.ok(endZoneFixed >= 25, `expected many engine misses, real or staged, to be fixed (fixed ${endZoneFixed})`);
   assert.ok(shortCompletions >= 100, `expected many short-of-line completions checked (checked ${shortCompletions})`);
   assert.ok(nonGainPlays >= 100, `expected many interceptions/incompletions/sacks checked (checked ${nonGainPlays})`);
   assert.ok(endZoneAlreadyTd + endZoneFixed >= 40, `expected end-zone TDs checked (total=${endZoneAlreadyTd + endZoneFixed}, toeTaps=${toeTapsInEndZone})`);
