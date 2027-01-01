@@ -2451,6 +2451,35 @@ function eyeTools(m) {
   return { lib: m.captured.parseClips(bytes("mocap.bin")), skinned, uni: { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" } };
 }
 
+// A second rusher who runs on through the quarterback in the struggle
+// before the whistle. The simulation keeps other men off him now, so that
+// is staged: the nearest defender not on him comes straight in from where
+// he is at contact, crosses the quarterback's spot halfway to the whistle
+// and stops a little past it. Returns what moves him after each step.
+function runThrough(state) {
+  let run = null;
+  return () => {
+    const T = state.tackle, q = state.qb;
+    if (!T || !T.hit) return;
+    if (!run) {
+      const far = (p) => Math.hypot(p.x - q.x, p.y - q.y);
+      const d = state.defense.filter((p) => p.id !== T.by && !(p.down > 0) && far(p) > 0.1).sort((a, b) => far(a) - far(b))[0];
+      if (!d) return;
+      const gap = far(d);
+      run = { d, gap, ux: (d.x - q.x) / gap, uy: (d.y - q.y) / gap, t0: state.t, mid: Math.max(0.1, (T.t1 - state.t) / 2) };
+      return;
+    }
+    const { d, gap, ux, uy, t0, mid } = run;
+    const along = Math.max(-0.15, gap * (1 - (state.t - t0) / mid));
+    // (A hair to one side, so that he never stands on the very spot.)
+    const x = q.x + ux * along - uy * 0.02, y = q.y + uy * along + ux * 0.02;
+    d.vx = (x - d.x) * 60;
+    d.vy = (y - d.y) * 60;
+    d.x = x;
+    d.y = y;
+  };
+}
+
 test("from a camera in the quarterback's eyes a sack never puts the lens inside another man, and the picture never moves him", async () => {
   const m = await load();
   const tools = eyeTools(m);
@@ -2471,10 +2500,13 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
       const [formation, concept, coverage] = plays[n % plays.length];
       const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
       const { frame, rows, seen: its } = watchFromHisEyes(m, tools, state, kept);
+      // (On every fifth sack a second rusher runs on through him.)
+      const through = n % 5 === 0 ? runThrough(state) : null;
       frame({ state, snap: true });
       m.engine.command(state, { type: "snap" });
       for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
         m.engine.step(state);
+        if (through) through();
         if (state.phase !== "dead") frame({ state, snap: false });
       }
       const r = state.result;
