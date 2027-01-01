@@ -2472,10 +2472,14 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
     const s = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
     m.engine.command(s, { type: "snap" });
     while (s.phase === "live" && !s.qbSet) m.engine.step(s);
-    // Walk straight up the middle with non-sprint manual W.
+    // Walk straight up the middle with non-sprint manual W. From the deeper
+    // drop that walk outlasts the pocket, so the rush is kept down until he
+    // crosses.
+    for (const r of s.rushers) r.down = 99;
     m.engine.command(s, { type: "move", x: 0, y: 1, manual: true });
-    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
+    for (let i = 0; i < 400 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
     if (!s.qbRunner || s.phase !== "live") continue;
+    for (const r of s.rushers) r.down = 0;
     crossed = s;
     assert.ok(s.scramble, "crossing LOS without sprint still initializes state.scramble");
     assert.ok(s.qb.y > s.los + 0.3, "qbRunner activates right across the LOS");
@@ -2519,7 +2523,10 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
     m.engine.command(t, { type: "snap" });
     while (t.phase === "live" && !t.qbSet) m.engine.step(t);
     m.engine.command(t, { type: "move", x: 0, y: 1, manual: true });
-    for (let i = 0; i < 400 && t.phase === "live"; i++) m.engine.step(t);
+    for (const r of t.rushers) r.down = 99;
+    for (let i = 0; i < 400 && t.phase === "live" && !t.qbRunner; i++) m.engine.step(t);
+    for (const r of t.rushers) r.down = 0;
+    for (let i = 0; i < 700 && t.phase === "live"; i++) m.engine.step(t);
     if (t.qbRunner && t.result && t.result.kind === "scramble" && t.result.yards > 0) tackledPastLos = true;
   }
   assert.ok(tackledPastLos, "non-sprint LOS crossing tackled downfield ends as positive-yard scramble, not 0-yd sack");
@@ -2591,12 +2598,14 @@ test("scramble: manual WASD runner who comes back behind the line can't throw an
   }
 
   // A throw pressed before he crossed and not yet released dies with the crossing.
+  // He angles toward the left sideline on the way, so he can reach it
+  // before the whistle.
   const q = steeredSnap(m);
   runUntil(m, q, (x) => x.qbSet);
-  steerTo(m, q, 0, 1);
+  steerTo(m, q, -1, 0.6);
   runUntil(m, q, (x) => x.qbRunner);
   q.throwQueue = { type: "throw", id: q.reads[0].id, t0: q.t };
-  steerTo(m, q, 0, -1);
+  steerTo(m, q, -1, -1);
   runUntil(m, q, (x) => x.qb.y < x.los - 2);
   assert.ok(!q.throwQueue && !q.throwInfo && q.phase === "live");
 
