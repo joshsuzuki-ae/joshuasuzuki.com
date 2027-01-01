@@ -20,6 +20,7 @@ export const SPACE = {
     most: 2.6, // the most he steps aside at
     from: 0.5, // seconds after the snap before he does
     clear: 7, // yards from a catch inside which nobody steps aside in the air
+    pick: 0.45, // yards off dead center within which he picks the side his spot is on
     keep: 0.4, // seconds he holds to the side he chose
   },
   hips: {
@@ -74,6 +75,12 @@ function around(state, d, o, S, share) {
       let py = vx / v;
       let s = mx * px + my * py;
       let side = Math.abs(s) > 0.04 ? Math.sign(s) : share < 1 ? 1 : d.legs.inside;
+      // Nearly head on, he goes by on the side coverage is taking him to.
+      const L = d.legs;
+      if (share === 1 && Math.abs(s) < R.pick && L.t >= 0 && state.t - L.t < 0.1) {
+        const lean = (L.x - d.x) * px + (L.y - d.y) * py;
+        if (Math.abs(lean) > 0.3) side = Math.sign(lean);
+      }
       if (S.by === o.id && state.t - S.byT < R.keep) side = S.side;
       else if (g < 3 || tc < 0.3) {
         S.by = o.id;
