@@ -5,7 +5,8 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
-import { SOUND_SHARE, SOUND_INT, isTrap } from "./read-ladder.js";
+import { SOUND_SHARE, SOUND_INT, isTrap, LEAD } from "./read-ladder.js";
+import { leadTrace, traceLead, leadOf } from "./key-lead.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -211,7 +212,8 @@ const RESTUDY_SEED = 100;
 export { caughtEnough };
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
-function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
+// `left`: filled with when the ball left and how far it went.
+function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, left = null) {
   let comp = 0;
   let conv = 0;
   let succ = 0;
@@ -258,6 +260,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
         out.window = s.catchWindow ?? windowAround(s, s.ball.aim);
         out.route = s.byId[id].route ? s.byId[id].route.key : null;
         if (s.physics === 2 && s.throwInfo) guess = s.throwInfo.t - t + flightAndCarry(s.throwInfo.type, s.throwInfo.dist);
+        if (left && s.throwInfo) Object.assign(left, { release: s.throwInfo.t, dist: s.throwInfo.dist, flight: s.t - s.throwInfo.t });
       }
     }
     if (s.throwInfo) outs++;
@@ -309,12 +312,15 @@ export function analyzeSnap(setup, opts = {}) {
   let sackT = Infinity;
   let tick = 0;
   const wanted = scanOnly(scan, routeReady);
+  const trace = leadTrace(scan);
+  const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
     step(scan);
     if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
     }
+    if (trace && scan.t >= traceFrom) traceLead(trace, scan);
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
       for (const s of readSnapshot(scan, wanted)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
@@ -380,8 +386,11 @@ export function analyzeSnap(setup, opts = {}) {
   // 2. Throw to each read at his ideal time, several times.
   // Each read keeps the better of its two beats; the other stays as
   // `other` (its time and what a throw there does), for the grade.
+  const lefts = new Map();
   for (const rd of reads) {
-    const beat = study(setup, rd.id, rd.idealT, variants, snapAt);
+    const left = trace ? {} : null;
+    const beat = study(setup, rd.id, rd.idealT, variants, snapAt, 0, left);
+    if (left && left.release !== undefined) lefts.set(rd.id, left);
     const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
     const later = hitch && hitch.value > beat.value;
     const take = later ? hitch : beat;
@@ -443,6 +452,16 @@ export function analyzeSnap(setup, opts = {}) {
       also.grade = "B";
       answers = [best.id, also.id];
     }
+  }
+  // Where a press in the lead stops being rushed, and whether there is a
+  // break to anticipate (key-lead.js). (After an earlier beat the key
+  // studied, that beat speaks for the lead.)
+  for (const rd of reads) {
+    const left = lefts.get(rd.id);
+    if (!left || rd.onHitch || (rd.grade !== "B" && rd.grade !== "A" && rd !== reads[0])) continue;
+    const l = leadOf(trace, scan, rd.id, rd.idealT, left.release, left.dist, left.flight);
+    if (l && l.rushed) rd.rushed = l.rushed;
+    if (l && l.noBreak) rd.noBreak = true;
   }
   // A later moment for the grade (`rd.later`, never an answer and never a
   // beat): for the answer and each sound read with no later beat studied, a

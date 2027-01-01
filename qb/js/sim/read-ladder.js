@@ -58,7 +58,9 @@ export function readWorth(state, rd) {
 //   "earlyBeat"       at an earlier beat the key found unsound (beatMinus)
 //   "earlyBeatSound"  at an earlier beat that was sound: the read's worth
 //   "step"            between an unsound earlier beat and the point where the
-//                     throw is sound (soundLead): 0, no praise and no blame
+//                     throw is sound (soundLead), or in the lead while the
+//                     throw is still rushed (`rd.rushed`, key-lead.js): 0,
+//                     no praise and no blame
 //   "anticipation"    the lead of the window, sound: the read's worth
 //   "on"              on the beat
 //   "lateBeat"        at a later beat the key found unsound (beatMinus)
@@ -85,6 +87,7 @@ export function beatVerdict(state, rd, t, need, gone = null) {
   }
   if (d >= -LEAD) {
     if (o && o.t < rd.idealT && !sound && d < soundLead(rd, w, need)) return { verdict: "step", timing: "early" };
+    if (rd.rushed && !(o && o.t < rd.idealT) && d < -rd.rushed.lead) return { verdict: "step", timing: "early", rushed: rd.rushed.why };
     return { verdict: d < -ANTICIPATION ? "anticipation" : "on", timing: "on" };
   }
   if (o && o.t < rd.idealT && t - o.t >= -LEAD) return sound ? { verdict: "earlyBeatSound", timing: "on" } : { verdict: "earlyBeat", timing: "early" };
@@ -139,7 +142,7 @@ function soundLead(rd, w, need) {
 // When a read's window starts: where a throw to him first earns his worth.
 export function windowStart(rd, w, need) {
   const o = rd.other;
-  if (!o || o.t > rd.idealT) return rd.idealT - LEAD;
+  if (!o || o.t > rd.idealT) return rd.idealT - (rd.rushed ? rd.rushed.lead : LEAD);
   return soundBeat(rd, need) ? o.t - LEAD : rd.idealT + soundLead(rd, w, need);
 }
 

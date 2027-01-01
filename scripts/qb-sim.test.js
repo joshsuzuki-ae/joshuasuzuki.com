@@ -3771,10 +3771,10 @@ const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, va
 // The key with its answer worth a dime (+1) whatever the key found, and the
 // answer's other beat as given (null: none). The grade reads only the key,
 // so the tests below don't hang on what a round's engine draws. (No later
-// moment either: withLater gives one.)
+// moment either: withLater gives one. Nor a shortened lead.)
 function keyWith(an, gap, share, int = 0) {
   const a = an.reads[0];
-  const answer = { ...a, air: dimeAir(), window: 3, int: 0, later: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const answer = { ...a, air: dimeAir(), window: 3, int: 0, later: undefined, rushed: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...an, reads: [answer, ...an.reads.slice(1)] };
 }
 // The same key with its second read made a sound read worth as much, with
@@ -3782,7 +3782,7 @@ function keyWith(an, gap, share, int = 0) {
 function keyWithSound(an, gap, share, int = 0) {
   const base = keyWith(an, null);
   const [a, b] = base.reads;
-  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: dimeAir(), window: 3, later: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: dimeAir(), window: 3, later: undefined, rushed: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...base, reads: [a, sound, ...base.reads.slice(2)] };
 }
 // Dropback snaps from the Dailies, found by what the tests need (a keyed
@@ -4827,7 +4827,7 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
       for (const key of [an, none]) {
         const { s, g } = play(key, () => ({ id: answer.id, t: answer.idealT - 0.25 }));
         if (!s.throwInfo || s.throwInfo.targetId !== answer.id || g.checks.verdict !== "anticipation") continue;
-        assert.equal(g.notes.includes("Anticipation: the ball was out before he broke. That's throwing a guy open."), key === an, `${where}: ${g.notes.join(" / ")}`);
+        assert.equal(g.notes.includes(answer.noBreak ? "Anticipation: the ball was out ahead of his moment, and he was ready for it." : "Anticipation: the ball was out before he broke. That's throwing a guy open."), key === an, `${where}: ${g.notes.join(" / ")}`);
         seen[key === an ? "anticipationAnswer" : "anticipation"]++;
       }
       // Late, caught short of the sticks on a third and long.

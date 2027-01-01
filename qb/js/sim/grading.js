@@ -339,6 +339,7 @@ function gradePlay(state) {
     // Where the press falls on the read's ladder (beatVerdict).
     const v = verdictOf(state, an, oracleRead, ti.commandT ?? ti.t, view);
     checks.verdict = v.verdict;
+    if (v.rushed) checks.rushed = v.rushed;
     checks.timing = v.timing;
     // Whether this release earns the read its worth (read-ladder.js): the one
     // test, which the no-pick rule reads too (engine.js rightReadOnTime).
@@ -349,7 +350,7 @@ function gradePlay(state) {
       checks.lateBy = v.lateBy;
       notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     // (Not on a key with no answer: nobody was there to be thrown open.)
-    } else if (v.verdict === "anticipation" && !none) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
+    } else if (v.verdict === "anticipation" && !none) notes.push(oracleRead.noBreak ? "Anticipation: the ball was out ahead of his moment, and he was ready for it." : "Anticipation: the ball was out before he broke. That's throwing a guy open.");
     else if (v.verdict === "early" && !view.credited(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
     // (Where the card's reason or its tape says a shade early: the card shows when the ball left his hand, not when he pressed.)
     else if (v.verdict === "step" && (view.credited(oracleRead) || view.isAnswer(oracleRead))) notes.push(`A shade early: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
@@ -436,7 +437,7 @@ function gradePlay(state) {
   checks.accuracy = missed && own ? "miss" : "on";
 
   if (r.kind === "int") {
-    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state, !(free && offSchedule && !held)));
+    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead, checks.rushed) : intNote(state, !(free && offSchedule && !held)));
     const g = done("Pick", { kind: "throw", onTime, optionRead, offSchedule, openThen });
     if (g.play !== null && g.play > -1 && !offSchedule && oracleRead && oracleRead.int < DANGER_INT) {
       g.notes.push(`Graded on the decision (${pct(oracleRead.int)} pick risk on that read), not the bounce: not a danger play.`);
@@ -1041,9 +1042,11 @@ function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
 // 0 whatever became of the ball. Picked, or with a defender on it (broken up,
 // tipped, or knocked loose at the catch), the card doesn't call that the
 // expected play.
-function stepWhy(state, isAnswer) {
+// (Rushed: thrown well ahead of his break, or before the passer's feet were set.)
+const RUSHED_WHY = { break: "too far ahead of his break", feet: "before your feet were set" };
+function stepWhy(state, isAnswer, rushed = null) {
   const r = state.result;
-  const what = isAnswer ? "Between the beats, a shade before he came clear" : "A sound read, between the beats, a shade before he came clear";
+  const what = rushed ? `${isAnswer ? "A" : "A sound read, a"} shade early, ${RUSHED_WHY[rushed]}` : isAnswer ? "Between the beats, a shade before he came clear" : "A sound read, between the beats, a shade before he came clear";
   return r.kind === "int" || defended(r) || r.why === "contested" ? `${what}.` : `${what}: the expected play.`;
 }
 
@@ -1075,7 +1078,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // (The card says a defender had him: the film room doesn't call him open.)
     checks.beatMinus = true;
   }
-  else if (credited && v === "step") [g, why] = [0, stepWhy(state, isAnswer)];
+  else if (credited && v === "step") [g, why] = [0, stepWhy(state, isAnswer, checks.rushed)];
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
@@ -1763,8 +1766,9 @@ function pocketNote(state) {
 
 // The step, picked: the note ties the pick to the press. (The key found the
 // throw unsound that early; the moment is his in every game.)
-function stepPickNote(state, rd) {
+function stepPickNote(state, rd, rushed = null) {
   const who = namedDefender(state.byId[state.result.by]);
+  if (rushed) return `Picked${who ? ` by ${who}` : ""}: the ball was out ${rushed === "feet" ? "before your feet were set" : `too far ahead of the ${routeWord(state, rd)}'s break`}. Wait for the beat.`;
   return `Picked${who ? ` by ${who}` : ""}: the ball was out before the ${routeWord(state, rd)} came clear${who ? " of him" : ""}. Wait for the beat.`;
 }
 
