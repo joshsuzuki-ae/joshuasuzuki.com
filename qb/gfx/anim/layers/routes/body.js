@@ -23,10 +23,10 @@ export function createBreak() {
   const B = {
     plan: createBreakPlan(), live: false, fresh: true, quit: false, done: false, replan: false,
     // Told by the layer.
-    tau: 0, share: 1, arms: 1, eyesFree: 1, hidden: false, gather: 1, face: 0, chestIn: 0, lookIn: 0, thrown: false, seed: 0, fake: 0, sold: 0, aim: 0, aimed: false,
+    tau: 0, share: 1, arms: 1, eyesFree: 1, hidden: false, gather: 1, face: 0, chestIn: 0, lookIn: 0, thrown: false, seed: 0, fake: 0, sold: 0, aim: 0, aimed: false, detour: false, calm: false,
     // Worked out here.
     kind: 0, round: 0, sign: 1, size: 0, deep: 0, hard: 1, span: 0.5, steps: 3, end: 1, arc: 0, bendT: 0.6, curved: false, w: 0, hw: 0, aw: 0, ew: 0, rt: 0, age: 0, lagging: false, carry: false, blend: 0,
-    head: 0, headV: 0, steering: false, hips: 0, chest: 0, eyes: 0, total: 0, path: 0, v: 0, dir: 0, acc: 0,
+    head: 0, headV: 0, steering: false, hips: 0, chest: 0, eyes: 0, total: 0, path: 0, swerve: 0, skew: 0, v: 0, dir: 0, acc: 0,
     drop: 0, lx: 0, ly: 0, leanW: 0, wide: 0, show: 0, low: 0, pump: 0, sit: 0, drive: 0, brakeK: 0, twist: 0, look: 0, ox: 0, oy: 0, bank: 0, go: 0, split: 0, mx: 0, my: 0, surge: 0,
     // Footwork.
     hold: false, seen: false, feet: [createFoot(), createFoot()], c: 0, rate: 4, nat: 3.5, duty: 0.3, cPlant: 0, planted: false, stand: false,
@@ -58,7 +58,7 @@ export function beginBreak(B, fresh) {
   B.end = B.kind === STOP ? 1.6 : B.kind === SQUARE ? clamp(B.bendT - B.arc + 0.45, 1.0, 1.5) : clamp(B.bendT - B.arc + 0.3, 0.8, 1.4);
   B.quit = B.done = false; B.age = 0; B.took = false; B.slip = 0;
   B.rt = B.tau; B.lagging = false;
-  B.hips = B.chest = B.eyes = 0; B.path = 0;
+  B.hips = B.chest = B.eyes = 0; B.path = 0; B.swerve = B.skew = 0;
   if (carry) {
     B.replan = B.hold; B.carry = true; B.blend = 1;
     if (B.stand) leaveStand(B, 0);
@@ -164,7 +164,19 @@ export function stepBreak(B, a, E, dt) {
   B.blend = Math.max(0, ease - dt / 0.5);
   const t = (B.tau += a.started ? dt : 0), v = (B.v = a.speed), vw = v * a.scale;
   if (vw > 0.8) B.dir = Math.atan2(a.vy, a.vx); else if (first) B.dir = t > 0 ? P.out : P.in;
-  const gone = vw > 0.8 ? round1(P.in, B.dir, B.sign, B.size) : t > 0 ? B.size : 0;
+  let gone = vw > 0.8 ? round1(P.in, B.dir, B.sign, B.size) : t > 0 ? B.size : 0;
+  if (B.detour || B.swerve !== 0) {
+    // The angle a way round somebody has him off his line is no part of the
+    // turn. It is read until his path starts round the corner, then let go.
+    const from = -B.arc - 0.05;
+    if (t < from) {
+      const off = B.detour && vw > 0.8 ? clamp(gone, -1, Math.min(1, B.size * 0.6)) : 0;
+      B.swerve = first ? off : B.swerve + (off - B.swerve) * damp(0.05, dt);
+      if (!B.detour && Math.abs(B.swerve) < 1e-3) B.swerve = 0;
+    }
+    B.skew = B.swerve * (1 - smooth(from, from + (B.kind === STOP ? 0.5 : B.bendT), t));
+    if (vw > 0.8) gone -= B.skew;
+  } else B.skew = 0;
   B.path = first ? gone : B.path + (gone - B.path) * damp(0.04, dt);
   B.acc = first ? 0 : B.acc + (a.surge - B.acc) * damp(0.05, dt);
 
@@ -301,8 +313,10 @@ export function stepBreak(B, a, E, dt) {
   B.show += (show - B.show) * ke; B.pump += (pump - B.pump) * ke; B.bank += (bank - B.bank) * ke; B.go += (go - B.go) * ke;
 
   // Lean and the hips' offset as vectors over the ground.
+  const entry = P.in + B.sign * B.skew;
+  into += B.sign * B.skew;
   const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist, cc = Math.cos(ch), cs = Math.sin(ch);
-  const pi = Math.cos(P.in), pj = Math.sin(P.in);
+  const pi = Math.cos(entry), pj = Math.sin(entry);
   let lx = pi * along - si * B.sign * side + cc * fwd, ly = pj * along + ci * B.sign * side + cs * fwd;
   const cap = (B.kind === SQUARE ? (B.round ? 27 : lerp(25.5, 32.5, smooth(0.25, 0.6, t))) : B.kind === STOP ? 38 : 30) * DEG, m = hypot2(lx, ly);
   if (m > cap) { lx *= cap / m; ly *= cap / m; }
@@ -383,7 +397,8 @@ export function stepBreak(B, a, E, dt) {
 function steerHead(B, a, dt, snap) {
   const P = B.plan;
   if (!B.steering) { B.head = a.face.x; B.headV = a.face.v; if (B.hw <= 1e-3) return; }
-  const mine = P.in + B.sign * B.hips;
+  // Off a way round, the hips start from the line he is on.
+  const mine = P.in + B.sign * (B.hips + B.swerve * (1 - clamp(B.hips / Math.max(0.5, B.total), 0, 1)));
   let off = wrap(mine - B.face);
   if (off * B.sign > 2.6 && B.hips < B.size * 0.5) off -= B.sign * TAU;
   const goal = B.face + off * B.hw;
@@ -502,7 +517,8 @@ function clockFeet(B, a, dt) {
 
 // ---- In the selector.
 // Whether the break keeps him off the authored cuts and stops.
-export const keepsGait = (B) => !!B && B.live && !B.quit && (B.hold || B.w > 0.2);
+// So does a way round somebody, which is run through.
+export const keepsGait = (B) => !!B && (B.calm || (B.live && !B.quit && (B.hold || B.w > 0.2)));
 // Whether his feet are the break's own, so the cycle underneath only keeps time.
 export const holdsFeet = (B) => !!B && B.live && B.hold;
 // Keeps the cycle under a break whose feet are its own. True when it has
