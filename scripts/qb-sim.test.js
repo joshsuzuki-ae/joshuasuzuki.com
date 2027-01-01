@@ -3629,7 +3629,10 @@ test("Texas against zone: the back works to the open side of the hook defender o
       const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, formation, concept: "texas", kill: "texas", coverage }));
       const rb = s.byRole.rb;
       m.engine.command(s, { type: "snap" });
-      for (let k = 0; k < 220 && s.phase !== "dead" && rb.status !== "settled"; k++) m.engine.step(s);
+      // The same time on the play's own clock, and he has to sit in his window.
+      const until = 220 / 60 + (s.clock ? s.clock.shift : 0);
+      while (s.t < until && s.phase !== "dead" && rb.status !== "settled") m.engine.step(s);
+      if (rb.route.run) assert.ok(rb.route.run.sits, `${formation} vs ${coverage}: he ran on through his window`);
       if (rb.status !== "settled") continue;
       sat++;
       const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));

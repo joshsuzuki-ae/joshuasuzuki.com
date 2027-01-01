@@ -6,7 +6,7 @@ import { FIELD_WIDTH, GOAL_OPP, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
 import { refitDrop, fitDrop, planBeats, spreadSplits, leaveStep } from "./play-clock.js";
-import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
+import { runsRoute, planRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
@@ -24,9 +24,12 @@ import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
+import { avoidPocket } from "./route-avoid.js";
+import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
+import { nextWindow } from "./route-run.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
@@ -3416,6 +3419,7 @@ function snap(state) {
   state.platform = "dropping";
   state.qb.faceTarget = null;
   if (state.physics === 2) planBodies(state);
+  if (state.physics === 2) avoidPocket(state);
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
   state.box = boxCount(state);
   if (drop.rpo) setupRpo(state);
@@ -5084,19 +5088,18 @@ function runRoute(state, r, dt) {
   const run = route.run;
   if (state.t < r.startAt) {
     if (r.status === "check") r.faceTarget = { x: r.x, y: r.y + 5 };
-    brake(r, dt);
+    runStep(r, state.t, dt);
     return;
   }
   if (r.status === "check") r.status = "route";
   r.faceTarget = null;
   const L = run.legs[run.k];
   const wp = route.pts[L.i];
-  if (wp.window && run.sits && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK + 1.5) {
-    route.pts[L.i] = findWindow(state, r, wp, route);
-    if (route.pts[L.i] !== wp) relayRoute(r);
+  if (wp.window && run.sits) {
+    pickWindow(state, r);
   } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
     // A defender sits in his window: he carries on through it.
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
   }
   const res = runStep(r, state.t, dt);
   if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
@@ -5106,7 +5109,7 @@ function runRoute(state, r, dt) {
   } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
     runStep(r, state.t, dt);
     return;
   }
