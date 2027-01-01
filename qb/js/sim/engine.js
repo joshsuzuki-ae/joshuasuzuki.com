@@ -1,3 +1,4 @@
+import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
@@ -4908,6 +4909,7 @@ function updateEyes(state, dt) {
     if (p) {
       eyes.x = p.x;
       eyes.y = p.y;
+      if (state.playAction) fakeEyes(state, eyes, p);
     }
   }
   if (eyes.fallback || !Number.isFinite(eyes.x) || !Number.isFinite(eyes.y)) {

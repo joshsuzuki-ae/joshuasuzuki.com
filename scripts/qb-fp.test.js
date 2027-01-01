@@ -2637,6 +2637,7 @@ test("clearNearLens preserves blitz pickups, non-PA blockers, and route/checkdow
   let maxFreeShift = 0;
   let blitzWidened = 0;
   let nonBootRouteMoved = 0;
+  let meshNear = Infinity;
   let nonPaMoved = 0;
   for (const b of PLAYBOOK_ORDER) {
     for (const play of PLAYBOOKS[b].plays) {
@@ -2666,7 +2667,12 @@ test("clearNearLens preserves blitz pickups, non-PA blockers, and route/checkdow
                   } else if (shift > maxFreeShift) {
                     maxFreeShift = shift;
                   }
-                  if (p.status === "route" && p.routeKey !== "stalk" && shift > 0.05 && !(st.bootSide && p.pos === "FB")) nonBootRouteMoved++;
+                  // A route back who sells the fake comes through the mesh at his hip. He may be drawn
+                  // around it while he passes, and is back on his own path once he is clear.
+                  const mesh = st.mesh && st.mesh.kind === "fake" && st.mesh.rb === p.id && st.playAction && st.playAction.then === "route" ? st.mesh : null;
+                  const passing = !!mesh && st.t >= mesh.t0 - 0.4 && st.t <= mesh.t1 + 0.4;
+                  if (passing) meshNear = Math.min(meshNear, Math.hypot(p.x - cam.x, p.y - cam.y));
+                  if (p.status === "route" && p.routeKey !== "stalk" && shift > 0.05 && !passing && !(st.bootSide && p.pos === "FB")) nonBootRouteMoved++;
                   const r = p.block && p.block.rusherId && st.byId[p.block.rusherId];
                   if (r) {
                     const delta = Math.hypot(p.x - r.x, p.y - r.y) - Math.hypot(rawX - r.x, p.y - r.y);
@@ -2693,7 +2699,8 @@ test("clearNearLens preserves blitz pickups, non-PA blockers, and route/checkdow
   }
   assert.ok(snaps >= 120, `audited all under-center book snaps (${snaps})`);
   assert.equal(nonPaMoved, 0, "non-PA plays (TE Screen, Dagger-Stick, Shallow, runs) are never shifted");
-  assert.equal(nonBootRouteMoved, 0, "non-boot route and checkdown backs are never displaced");
+  assert.equal(nonBootRouteMoved, 0, "non-boot route and checkdown backs are never displaced outside their pass through the mesh");
+  assert.ok(meshNear >= 1.25, `a route back passing through the mesh is drawn clear of the lens (min dist: ${meshNear.toFixed(2)} yd)`);
   assert.equal(blitzWidened, 0, "no blitz-pickup or pass-pro blocker gap widens past 0.35 yd");
   assert.ok(maxBlockerShift <= 0.785, `blocker near-lens shift stays capped at 0.78 yd (got ${maxBlockerShift.toFixed(3)} yd)`);
   assert.ok(maxFreeShift <= 0.855, `free PA fullback visor clearance stays capped at 0.85 yd (got ${maxFreeShift.toFixed(3)} yd)`);

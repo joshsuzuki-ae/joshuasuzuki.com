@@ -19,6 +19,7 @@ import { moveDir, brake, steer } from "./players.js";
 import { runsRoute, planRoute, relayRoute, routeAhead, spaceRoutes } from "./route-run.js";
 import { coverSteer } from "./cover-move.js";
 import { shaped } from "./pocket.js";
+import { planFakeCover, PACOVER } from "./play-action-cover.js";
 
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
@@ -152,6 +153,14 @@ export const PA = {
     early: 0.5, // share of the fake's hold on the reads of one who didn't bite
     late: 1.25, // and of one who did
   },
+  // His eyes on a back still coming out of the backfield wait out in front.
+  eyes: {
+    ahead: 6, // yards in front of him they wait
+    share: 0.5, // share of the way across to where the back is going
+    ease: 0.6, // seconds before the set point over which they come onto him
+    lead: 0.8, // seconds down the back's route they look
+  },
+  cover: PACOVER, // how coverage plays the two-man shot and the wheel
 };
 
 const H = 1 / 60;
@@ -810,6 +819,7 @@ export function planPlayAction(state) {
   if (F.rb) planBack(state, F, o);
   spaceFrom(state, F);
   planBites(state, F);
+  planFakeCover(state);
 }
 
 const faking = (F, r, t) => !!F && F.path !== undefined && F.rb === r.id && F.off === null && t < F.out - 1e-6;
@@ -954,6 +964,22 @@ export function fakeAhead(state, r, T, heldFor = 0, thrown = false) {
   const e = F.exit;
   const g = { x: e.x, y: e.y, vx: e.vx, vy: e.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: r.route };
   return routeAhead({ t: F.out }, g, T - wait, 0, thrown);
+}
+
+// While the back he reads first is still in the backfield, his eyes wait
+// out in front, toward where that back is going.
+export function fakeEyes(state, eyes, p) {
+  const K = PA.eyes;
+  const qb = state.qb;
+  const left = state.drop.setTime - state.t;
+  if (left <= 0 || state.throwQueue || state.scramble || state.phase !== "live" || !state.auto || state.setup.playerEyes) return;
+  if (!p.route || !p.route.run || (p.home || p).y > state.los - 2.5) return;
+  const near = qb.y + K.ahead;
+  if (p.y >= near) return;
+  const k = sm(left / K.ease) * sm((near - p.y) / 2);
+  const to = fakeAhead(state, p, K.lead);
+  eyes.x = lerp(p.x, qb.x + (to.x - qb.x) * K.share, k);
+  eyes.y = lerp(p.y, near, k);
 }
 
 // ---------------------------------------------------------------- the boot end

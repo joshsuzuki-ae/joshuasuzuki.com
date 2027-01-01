@@ -7139,20 +7139,35 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
   }
 
   // 4. Spare-defender help counts threatening routes: 13 Leak Shot with 2-yard flat outlets (7 on 3) still keeps help active.
+  //    The bracket is read over the stretch of the route the old 2.5 s and 2.9 s spanned, 11 to 13 yd downfield:
+  //    its tightest point there, and where it stands at 13 yd.
   {
-    let sum25 = 0;
-    let sum29 = 0;
+    let sumLow = 0;
+    let sum13 = 0;
     let n = 0;
+    let sat = 0;
     for (let seed = 10; seed < 18; seed++) {
       const s = createSnap({ ...base, seed, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover2", protection: "max" });
       command(s, { type: "snap" });
-      for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.5; i++) step(s);
-      const q25 = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "deepCross");
-      for (let i = 0; i < 60 && s.phase === "live" && s.t < 2.9; i++) step(s);
-      const q29 = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "deepCross");
-      if (q25 && q29) (sum25 += q25.open), (sum29 += q29.open), n++;
+      const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+      const open = () => readSnapshot(s).find((x) => x.id === cross.id);
+      let low = Infinity;
+      let helped = false;
+      for (let i = 0; i < 360 && s.phase === "live" && cross.y - s.los < 13; i++) {
+        step(s);
+        if (s.helpSitT === s.t && (s.helpSit.has(cross.id) || s.helpSitFlat.has(cross.id))) helped = true;
+        if (cross.y - s.los >= 11 && i % 3 === 0) {
+          const q = open();
+          if (q) low = Math.min(low, q.open);
+        }
+      }
+      assert.ok(s.helpCount >= 5, `spare-defender help should count only the threatening route (helpCount ${s.helpCount})`);
+      if (helped) sat++;
+      const q13 = open();
+      if (q13 && Number.isFinite(low)) (sumLow += Math.min(low, q13.open)), (sum13 += q13.open), n++;
     }
-    assert.ok(n > 0 && sum25 / n < 0.35 && sum29 / n < 0.85, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (2.5s=${(sum25 / Math.max(1, n)).toFixed(2)}, 2.9s=${(sum29 / Math.max(1, n)).toFixed(2)})`);
+    assert.ok(sat >= 6, `a spare defender should sit under the 13 Leak Shot deepCross (${sat} of 8 seeds)`);
+    assert.ok(n > 0 && sumLow / n < 0.35 && sum13 / n < 0.85, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (tightest from 11 yd=${(sumLow / Math.max(1, n)).toFixed(2)}, 13 yd=${(sum13 / Math.max(1, n)).toFixed(2)})`);
   }
 
   // 5. No defender steps out of bounds across sideline-pushing deep-cross and boot snaps.
@@ -7179,6 +7194,7 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
 
   // 6. On Long-Fake Dig, underneath spare men bite when the play-action fake convinces them
   //    (leaving the dig open behind the linebackers) and rob the dig when the fake fails.
+  //    Read once the dig is 4 yd inside where he lined up, as he was at the old 2.8 s.
   for (const cov of ["cover2", "cover3"]) {
     let biteOpen = 0;
     let noBiteOpen = 0;
@@ -7187,7 +7203,9 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
       for (const [rc, add] of [[0.85, (v) => (biteOpen += v)], [0.1, (v) => (noBiteOpen += v)]]) {
         const s = createSnap({ ...base, seed, formation: "aceTwins", concept: "longDig", kill: "longDig", coverage: cov, protection: "check", runCredibility: rc });
         command(s, { type: "snap" });
-        for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.8; i++) step(s);
+        const dig = s.receivers.find((r) => r.routeKey === "dig");
+        const from = Math.abs(dig.x - s.ballX);
+        for (let i = 0; i < 300 && s.phase === "live" && Math.abs(dig.x - s.ballX) > from - 4; i++) step(s);
         const q = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "dig");
         if (q) add(q.open);
       }
