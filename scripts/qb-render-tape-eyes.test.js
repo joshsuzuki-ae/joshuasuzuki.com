@@ -28,13 +28,13 @@ test.before(async () => {
 
 // A snap through his eyes. `tell(s)` writes what the renderer is shown,
 // only while it draws, so the engine runs on untouched.
-function watch({ concept = "curlFlat", formation = "gunDoubles", tell = () => ({}), more = {} } = {}) {
+function watch({ concept = "curlFlat", formation = "gunDoubles", tell = () => ({}), more = {}, alone = false } = {}) {
   const E = M.E;
   const s = E.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "verts", coverage: "cover3", seed: 3302, auto: true, playClock: 20 });
   E.command(s, { type: "set" });
   for (const d of s.defense) d.down = 99;
   const core = M.core.createCore({ clips, theme, builds, layers: ["eyes"] });
-  const rb = s.byRole.rb, hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== rb).map((p) => p.id));
+  const rb = s.byRole.rb, hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && (alone || p !== rb)).map((p) => p.id));
   const c = { s, rb, now: 1, eye: [s.qb.x, s.qb.y, 1.8 * (more.scale || 1)], first: true, n: 0, film: null, most: 0, was: null };
   c.draw = (extra = {}, dt = DT) => {
     c.now += dt;
@@ -172,8 +172,9 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
     c.path ||= [{ t: 0, x: s.qb.x, y: s.qb.y }];
     return { mesh: c.mesh, dropPath: c.path, carryOut: { t0: c.mesh.t, t1: c.mesh.t + 1.5, x: 0, y: 0 } };
   };
+  // With no back drawn, only the plan says which side it goes to.
   for (const side of [-1.2, 1.2]) {
-    const c = watch({ concept: "zoneRun", formation: "gunTrips", tell: told("handoff", side) });
+    const c = watch({ concept: "zoneRun", formation: "gunTrips", tell: told("handoff", side), alone: true });
     c.run(live(0.1));
     let last = null;
     c.run((s) => s.phase !== "live", () => { if (c.s.phase === "live") last = c.see(); });
@@ -184,7 +185,15 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
     if (c.s.phase !== "dead") for (const h of c.info.hands) assert.ok(c.see(h)[1] < -1, "then drop");
     assert.ok(c.most < 0.15, `a hand jumped ${c.most}`);
   }
-  const uc = watch({ concept: "zoneRun", formation: "ucDoubles", tell: told("handoff", 1) });
+  // With the back drawn, it goes out toward wherever he takes it.
+  const own = watch({ concept: "zoneRun", formation: "gunTrips", tell: (s, c) => (s.mesh ? {} : told("handoff", 1.2)(s, c)) });
+  own.run(live(0.1));
+  let given = null, way = 0;
+  own.run((s) => s.phase !== "live", () => { if (own.s.phase === "live") { given = own.see(); way = own.rb.x - own.eye[0]; } });
+  assert.ok(given[1] > -1.1 && (Math.abs(way) < 0.5 || given[0] * Math.sign(way) > 0), `given at ${given} to a back ${way} across`);
+  own.run((s) => s.t > s.handoffT + 0.45);
+  assert.ok(own.most < 0.15, `a hand jumped ${own.most}`);
+  const uc = watch({ concept: "zoneRun", formation: "ucDoubles", tell: told("handoff", 1), alone: true });
   let on = null;
   uc.run(live(0.2));
   uc.run((s) => s.phase !== "live", () => { if (uc.s.phase === "live") on = [...uc.man.grip.eyes.on]; });
