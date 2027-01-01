@@ -190,11 +190,14 @@ test("the moves say what the notes say: a deep-third corner bails off Smash, a s
   // (On a snap or two he is still between the two when the stick breaks: no move yet.)
   const stick = moves("stick", "cover3Match", 0);
   assert.ok(stick.filter((x) => x === "sits").length >= 4 && !stick.includes("widens"), `Cover 3 Match: the seam-flat man sits on the stick, so the arrow (${stick.join(", ")})`);
-  // The dig breaks while the post is still on its stem, so this is read once both are under way. Where the
-  // engine committed the safety to the dig he has come down, and the read says so.
+  // The dig's read starts while the quarterback is still in his drop and the post is on its stem, so this
+  // is read on the second beat, the dig's, once both routes are under way. Where the engine committed the
+  // safety to the dig he has come down, and the read says so.
   const post = { stays: 0, held: 0, down: 0, jumped: 0 };
   for (let seed = 500; seed < 512; seed++) {
-    const r = atTheRead(m, snapped(m, "burnerPost", "cover3", seed, { dir: seed % 2 ? -1 : 1 }), 0.4);
+    const s = snapped(m, "burnerPost", "cover3", seed, { dir: seed % 2 ? -1 : 1 });
+    assert.ok(atTheRead(m, s), `seed ${seed}: the read starts`);
+    const r = atTheRead(m, s, Math.max(0.4, s.beats[1] - s.t));
     if (r.fact && r.fact.by === "jumped") {
       post.jumped += 1;
       if (r.move === "comes down") post.down += 1;
