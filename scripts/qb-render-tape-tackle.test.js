@@ -129,6 +129,27 @@ test("feet on the ground stay put through the struggle", () => {
   }
 });
 
+test("a runner stopped short goes down smoothly onto the spot", () => {
+  const run = (kind, angle, far, dur, seed) => {
+    const { s, T } = staged(kind, angle, { dur, far, seed });
+    const R = M.read.readTackle({ ...s, tackle: { ...T, hit: { cvx: 0, cvy: 7, dvx: 0, dvy: 3, facing: Math.PI / 2 } } });
+    return M.plan.makePlan(R, { bearing: Math.PI / 2 + angle, near: {}, way: M.past.coastPath(R.at, R.spot, 0, 7, dur) }, () => "receiver");
+  };
+  assert.equal(run("wrap", 1.5, 3, 0.8, 7).checked, 0, "carried on as usual, nothing changes");
+  for (const [kind, angle, dur] of [["wrap", 1.5, 0.75], ["wrap", -1.2, 0.7], ["gang", 1, 0.8], ["drag", 3, 1.2]]) for (const seed of [3, 7, 11]) {
+    const P = run(kind, angle, 0.8, dur, seed), pose = M.pose.createPoser(P);
+    assert.equal(P.checked, 1);
+    let a = null, b = null, worst = 0;
+    for (let t = 0; t <= P.end - P.t0; t += DT) {
+      const c = pose(P.t0 + t, ...P.way(Math.min(1, t / P.total)))[0].p.map((p) => p.slice());
+      if (a) for (const i of [13, 14, 23, 24]) worst = Math.max(worst, Math.hypot(...[0, 1, 2].map((k) => c[i][k] - 2 * b[i][k] + a[i][k] - (c[1][k] - 2 * b[1][k] + a[1][k]))));
+      a = b; b = c;
+    }
+    assert.ok(worst < 0.15, `${kind} ${seed}: legs jump ${worst}`);
+    assert.ok(b[1][2] < 0.4 && Math.hypot(b[1][0] - P.spot[0], b[1][1] - P.spot[1]) < 0.3, `${kind} ${seed}: down on the spot`);
+  }
+});
+
 test("one more man joining, or a wrap turning into a gang, moves nobody", () => {
   const one = staged("wrap", 0.6), two = staged("wrap", 0.6, { helpers: [{ id: "d_B", t: 3.2 }] });
   assert.ok(M.read.sameLayout(one.R, two.R));

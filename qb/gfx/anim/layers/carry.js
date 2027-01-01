@@ -423,7 +423,7 @@ export default function create() {
       // Cuts of his own replace the stride's.
       const st = m.anim.sel && m.anim.sel.st;
       if (st && st.mode === "loco") {
-        if ((G.w > 0.5 || G.soon || (G.quick && G.act)) && !G.let) {
+        if ((G.w > 0.5 || G.soon || (G.quick && G.act)) && !G.let && !G.wheel) {
           if (m.intent.speed > 3.2 && st.cool < 0.1) { st.cool = 0.1; G.held = true; }
           if (G.act && st.sector === 0) keepStep(G, st, dt);
         } else if (G.held) {

@@ -124,9 +124,11 @@ export function runsThrough(s) {
   if (M.given) return 0;
   const p = s.byId && s.byId[M.rb];
   if (!p || (p.screenBlock && p.screenBlock.released)) return 0;
-  if (M.kind === "option" && s.optionKeep) return Math.max(D, at) + 1;
-  // Kept in to block with a man to pick up, he goes back to that.
-  return at + (p.block && p.block.rusherId ? 0.2 : 0.8);
+  // Kept in to block with a man to pick up, he goes back to that: the
+  // man may meet him while he still sells the fake.
+  const meets = !!(p.block && p.block.rusherId);
+  if (M.kind === "option" && s.optionKeep) return Math.max(D, at) + (meets ? 0.2 : 1);
+  return at + (meets ? 0.2 : 0.8);
 }
 
 // Plans already made, so that a decision that rewrites s.mesh leaves the
@@ -145,7 +147,7 @@ export function planFor(s, F) {
     top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
     // The back's heading and speed through it, the quarterback's speed,
     // the back's arm nearer him, one hand or two, and the window.
-    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, kept: -2, fore: null, way2: null, option: false, reads: false };
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, kept: -2, fore: null, way2: null, option: false, reads: false, arc: false };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
@@ -299,6 +301,8 @@ export function planFor(s, F) {
     if (num(C.t1) && num(C.t0) && C.t1 > C.t0) X.carryFor = clamp(C.t1 - C.t0, 0.5, 2.5);
     // A carry-out cut short once he arrives keeps the time it was given.
     if (C.shape || num(C.peak)) X.carryFor = clamp(0.35 + Math.hypot(X.cx, X.cy) / (C.peak > 0 ? C.peak : 4), 1.1, 1.7);
+    // A called run's carry-out swells along an arc of its own length.
+    if (M && M.kind === "handoff" && C.shape && num(C.t0) && num(C.t1) && C.t1 > C.t0) { X.arc = true; X.carryFor = arcFor(C); }
   } else if (X.laid) {
     X.cx = -side * 2; X.cy = X.style === "open" ? -3 : -0.3; X.carryFor = 1.4;
   } else {
@@ -311,6 +315,9 @@ export function planFor(s, F) {
   if (M && (X.laid || X.fore)) MADE.set(M, X);
   return X;
 }
+
+// How long an arced carry-out lasts. Its end is settled as the ball goes.
+const arcFor = (C) => clamp(C.t1 - C.t0 - 0.05, 1.0, 2.6);
 
 // On a boot that opened toward the fake, when his path bends out toward
 // the boot side. He spins on through until then. NaN on any other.
@@ -511,6 +518,8 @@ export function timeIt(X, s, F, m, mem, K) {
 
   // When the body turns back to whatever comes next, and when it is gone.
   if (K.known === "give") {
+    const C = X.arc ? s.carryOut : null;
+    if (C && num(C.t0) && num(C.t1) && C.t1 > C.t0) X.carryFor = arcFor(C);
     // Straight away from the mesh.
     K.b0 = K.c1 + (open ? 0.02 : 0.04); K.b1 = K.c1 + (open ? (X.reverse ? 0.5 : 0.55) : 0.55);
     K.e0 = Math.max(K.b1, D + X.carryFor + (X.carried ? 0.1 : 0.05)); K.e1 = K.e0 + 0.45;
