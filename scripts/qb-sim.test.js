@@ -420,8 +420,10 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
     for (let i = 0; i < 400 && s.phase === "presnap"; i++) m.engine.step(s);
     const go = s.receivers.find((r) => r.route && r.route.key === "go");
     if (!go) continue;
+    // The measured drop ends later, so the same moments come later too.
+    const shift = s.clock ? s.clock.shift : 0;
     for (const at of [1.5, 2.5, 3.5]) {
-      while (s.phase === "live" && s.t < at) m.engine.step(s);
+      while (s.phase === "live" && s.t < at + shift) m.engine.step(s);
       if (s.phase !== "live") break;
       const lead = m.engine.leadPoint(s, go, "lob");
       const air = Math.hypot(lead.x - s.qb.x, lead.y - s.qb.y);
@@ -429,8 +431,9 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
       assert.ok(lead.y - s.los < 56, `seed ${seed} at ${at}s: led ${(lead.y - s.los).toFixed(0)} yards downfield`);
       assert.ok(lead.y < 110);
       // The ball's flight and the lead agree: he's there when it comes down.
-      const T = ballMod.solveArc(s.qb, lead, "lob", s.knobs.arm).T;
-      const there = m.engine.predictRoute(go, T, s);
+      // (The flight has this throw's own pace, and less arm with a rusher on him.)
+      const T = ballMod.solveArc(s.qb, lead, "lob", m.engine.leadArm(s, go, lead, "lob")).T;
+      const there = m.engine.predictRoute(go, T, s, { thrown: true });
       if (air < ballMod.MAX_AIR - 1) assert.ok(Math.hypot(there.x - lead.x, there.y - lead.y) < 2.5, `seed ${seed} at ${at}s: ${there.y.toFixed(1)} vs ${lead.y.toFixed(1)}`);
       checked++;
     }
@@ -507,16 +510,32 @@ test("a shallow crosser throttles through the zones, and the pass rush has to sh
   const m = await load();
   const routes = await sim("routes.js");
   assert.ok(routes.ROUTES.shallow.pace < 1 && routes.ROUTES.meshLow.pace < 1);
-  const s = m.engine.createSnap(setup(m, { concept: "slantFlat", coverage: "cover3", auto: true }));
-  m.engine.command(s, { type: "snap" });
-  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
-  const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
-  const target = s.receivers.find((r) => r.readNum);
-  m.engine.command(s, { type: "throw", id: target.id });
-  const t0 = s.t;
-  while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
-  for (const e of engaged) if (e.d.rush.phase === "engaged") assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `${e.d.role} left his block at once`);
-  assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+  let held = 0;
+  let locked = 0;
+  for (const seed of [42, 1, 2, 3, 4, 5]) {
+    const s = m.engine.createSnap(setup(m, { seed, concept: "slantFlat", coverage: "cover3", auto: true }));
+    m.engine.command(s, { type: "snap" });
+    // Thrown once the drop is over, and measured from the release: before
+    // that a rusher is still driving his blocker back.
+    const at = 1.3 + (s.clock ? s.clock.shift : 0);
+    while (s.phase === "live" && s.t < at) m.engine.step(s);
+    const target = s.receivers.find((r) => r.readNum);
+    m.engine.command(s, { type: "throw", id: target.id });
+    for (let i = 0; i < 60 && s.phase === "live"; i++) m.engine.step(s);
+    assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+    if (s.phase !== "air") continue;
+    const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
+    const t0 = s.ball.releaseT;
+    while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
+    locked += engaged.length;
+    for (const e of engaged) {
+      if (e.d.rush.phase !== "engaged") continue;
+      assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `seed ${seed}: ${e.d.role} left his block at once`);
+      held++;
+    }
+  }
+  assert.ok(locked >= 8, `only ${locked} rushers were engaged at the throw`);
+  assert.ok(held >= 0.9 * locked, `only ${held} of ${locked} rushers were still blocked half a second after the throw`);
 });
 
 test("a throw pressed before he can release is held and thrown the first moment he can", async () => {
@@ -1339,15 +1358,26 @@ test("a lineup puts each man's speed, hands, blocking and tired legs on the fiel
       return st;
     };
     const p0 = snapWith(null);
-    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT));
+    // (A rep the back simply wins, `whole`, was never timed by his skill.)
+    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT) && !r.rush.whole);
     if (!r0) continue;
     checked++;
-    for (const block of [1.3, 0.8]) {
-      const r1 = snapWith(block).rushers.find((r) => r.id === r0.id);
-      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
-    }
     const others = snapWith(1.3).rushers.filter((r) => r.rush.blockerId !== "o_RB");
     for (const r of others) assert.equal(r.rush.winT, p0.rushers.find((x) => x.id === r.id).rush.winT, "linemen's rushers are untouched");
+    // The hold he is given once their hands meet.
+    const met = (st, r) => {
+      while (st.phase === "live" && r.rush.phase === "approach" && st.t < 4) m.engine.step(st);
+      return r.rush.phase === "engaged" ? r.rush.winT : null;
+    };
+    const scaled = [1.3, 0.8].map((block) => {
+      const st = snapWith(block);
+      const r1 = st.rushers.find((r) => r.id === r0.id);
+      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
+      return [block, met(st, r1)];
+    });
+    const held0 = met(p0, r0);
+    assert.ok(held0 !== null, `seed ${seed}: the back met his rusher`);
+    for (const [block, held] of scaled) assert.ok(Math.abs(held / held0 - block) < 0.02, `seed ${seed}: held ${held} against ${held0} at ${block}`);
   }
   assert.ok(checked >= 3, `${checked} snaps with the back on a rusher`);
 });
@@ -6519,7 +6549,9 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
   {
     const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "iPro", concept: "smash", kill: "stick", coverage: "simPressure", shownShell: "0", press: false }));
     const will = s.byId.d_WILL;
-    const expectedX = s.ballX - s.numbering.strong * 1.95;
+    // (The landmark is written for the narrower front and widened with the line.)
+    const { widen } = await sim("front.js");
+    const expectedX = widen(s.ballX - s.numbering.strong * 1.95, s.ballX);
     assert.ok(Math.abs(will.x - expectedX) <= 0.1, `WILL kept simPressure x landmark (${will.x.toFixed(2)} vs ${expectedX.toFixed(2)})`);
   }
   // 2e. Genuine wrong-job fixes stay fixed: FS over o_Y in cover0, SS over weak inline TE in aceTwins cover1*.
@@ -6532,19 +6564,22 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
     assert.ok(Math.abs(s.byId.d_SS.x - s.byId.o_F.x) <= 1.5, `SS lined up over weak TE o_F in aceTwins/${ck}`);
   }
 
-  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes.
-  for (const [fk, ck, maxSackT] of [["iPro", "cover0", 1.65], ["ucDoubles", "cover0", 1.65], ["iPro", "simPressure", 3.9], ["aceTwins", "simPressure", 3.9]]) {
-    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
-    m.engine.command(s, { type: "snap" });
-    let sackT = null;
-    for (let f = 1; f <= 300; f++) {
-      m.engine.step(s, m.engine.DT);
-      if (s.phase === "dead") {
-        if (s.result?.kind === "sack") sackT = f / 60;
-        break;
+  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes, timed
+  // from the top of the drop to the contact that sacks him. A free rusher is
+  // paced to arrive about a second after the top (POCKET.freeDue).
+  for (const [fk, ck, maxAfter] of [["iPro", "cover0", 1.3], ["ucDoubles", "cover0", 1.3], ["iPro", "simPressure", 2.9], ["aceTwins", "simPressure", 2.9]]) {
+    for (const seed of [42, 7, 101, 256]) {
+      const s = m.engine.createSnap(setup(m, { seed, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
+      m.engine.command(s, { type: "snap" });
+      let hitT = null;
+      for (let f = 1; f <= 480; f++) {
+        m.engine.step(s, m.engine.DT);
+        if (hitT === null && s.tackle) hitT = s.tackle.t0;
+        if (s.phase === "dead") break;
       }
+      const after = s.result?.kind === "sack" ? (hitT ?? s.t) - s.clock.dropEnd : null;
+      assert.ok(after !== null && after <= maxAfter, `${fk}/${ck}/${seed} blitz arrived ${after}s after the top of the drop (max ${maxAfter}s)`);
     }
-    assert.ok(sackT !== null && sackT <= maxSackT, `${fk}/${ck} blitz arrived at ${sackT}s (max ${maxSackT}s)`);
   }
 
   // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes, zero LOS cuts by follower, and no defender moves > 0.5 yd in one tick across all formations, motions, and 7 coverages.
@@ -8105,7 +8140,23 @@ test("pre-snap motion runs cleanly across the formation without twirling, oversh
 
     assert.ok(s.motion.done, `${tag} did not complete within 450 ticks`);
     assert.ok(Math.abs(deg(mNet)) <= 5, `${tag} net yaw ${deg(mNet).toFixed(1)} deg indicates full twirl`);
-    const absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    let absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    if (mt === "orbit") {
+      // An orbit's legs move with the width of the line, and on a wide one
+      // the path alone turns him past 300 deg. Hold him to what his path
+      // asks for, from facing downfield and back to it, and short of a loop.
+      let need = 0;
+      let head = Math.PI / 2;
+      let prev = s.motion.from;
+      for (const p of path) {
+        const leg = Math.atan2(p.y - prev.y, p.x - prev.x);
+        need += Math.abs(angleDiff(head, leg));
+        head = leg;
+        prev = p;
+      }
+      need += Math.abs(angleDiff(head, Math.PI / 2));
+      absCap = Math.min(330, deg(need) + 10);
+    }
     assert.ok(deg(mAbs) <= absCap, `${tag} total yaw ${deg(mAbs).toFixed(1)} deg > ${absCap} deg`);
     assert.ok(deg(mMaxStep) <= 15, `${tag} single-tick yaw jump ${deg(mMaxStep).toFixed(1)} deg > 15 deg`);
     if (f) {
