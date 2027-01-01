@@ -9,6 +9,7 @@ import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBrea
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
+import { heldOff } from "./pocket.js";
 import { LINE_SPLIT, INLINE_TE } from "./field.js";
 import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
@@ -5752,6 +5753,7 @@ function checkSack(state) {
     const d = hypot(r.x - qb.x, r.y - qb.y);
     if (d > 0.85) continue;
     if (state.free && freeClears(state, r)) continue;
+    if (state.pocket && heldOff(state, r)) continue;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;

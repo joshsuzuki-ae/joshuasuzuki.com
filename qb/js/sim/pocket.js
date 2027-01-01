@@ -44,6 +44,12 @@ export const POCKET = {
   clear: 2.75, // yards a held rusher stays off the quarterback
   level: 0.1, // yards in front of the quarterback a tackle stops giving
   arc: 3.3, // yards outside the quarterback a held edge rusher stays
+  // A quarterback rolling out at a held edge rusher.
+  rollAt: 2.2, // yd/s across the pocket from which the tackle sees him go
+  lane: 1.8, // yards upfield of his path the tackle rides his man
+  wash: 4.5, // yd/s the pair is ridden at
+  brush: 1.4, // yards from which a held rusher he runs into comes off the block
+  grab: 0.2, // seconds an edge rusher ridden up the arc needs to get a hand on him
   // Feet.
   gap: 0.88, // yards between an engaged pair
   meet: 1.15, // yards at which hands meet
@@ -217,6 +223,7 @@ export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.i
   rs.wait = 0;
   rs.due = null;
   rs.chipped = 0;
+  rs.ridden = 0;
   rs.sway = g.range(0, 6.28);
   if (b && b.block && state.pocket && state.t > 0) dressBlock(state, b, g);
 }
@@ -334,6 +341,44 @@ function moved(state) {
   if (state.scramble || state.qbRunner || state.tucked || state.escapeDir) return true;
   if (state.pocket.boot) return true;
   return !!state.qbSet && Math.abs(state.qb.x - state.pocket.x) > 2.5;
+}
+
+// The side he is rolling out to on purpose, or 0.
+function rolling(state) {
+  const qb = state.qb;
+  if (!state.qbSet || state.qbRunner || state.tucked || (state.pocket.boot && !state.scramble)) return 0;
+  if (Math.abs(qb.vx) < POCKET.rollAt || Math.abs(qb.vy) > Math.abs(qb.vx)) return 0;
+  const mv = state.moveInput;
+  return state.scramble || state.escapeDir || (mv && mv.x && !mv.boot) ? Math.sign(qb.vx) : 0;
+}
+
+// A quarterback who runs into a held rusher takes him off the block.
+function brushOff(state, r) {
+  const rs = r.rush;
+  const b = state.byId[rs.blockerId];
+  rs.winT = Math.min(rs.winT, rs.engagedT);
+  rs.phase = "free";
+  if (b) {
+    if (b.block) b.block.engaged = false;
+    b.down = 0.25;
+  }
+  if (rs.held >= 0) {
+    state.blocks[rs.held].t1 = state.t;
+    rs.held = -1;
+  }
+  shedOff(state, r);
+}
+
+// Whether a rusher in reach of the quarterback is still held off him. A held
+// man comes off his block before he can finish.
+export function heldOff(state, r) {
+  const rs = r.rush;
+  if (!rs || !shaped(state)) return false;
+  if (rs.phase === "engaged" && rs.blockerId) {
+    brushOff(state, r);
+    return true;
+  }
+  return rs.phase === "free" && rs.ridden > 0 && rs.shedAt !== null && rs.shedAt - rs.ridden < 0.5 && state.t - rs.shedAt < POCKET.grab;
 }
 
 // Turn (ux, uy) toward world side `side` by `ang` radians.
@@ -513,8 +558,7 @@ export function pocketRush(state, r, dt) {
   if (rs.onT === null) locked(state, r);
   rs.engagedT += dt * rateOf(state, rs);
   const qb = state.qb;
-  // A quarterback who runs into a held rusher takes him off the block.
-  const into = dist(r, qb) < 1.4 && (moved(state) || (!!state.qbSet && hypot(qb.vx, qb.vy) > 1.5));
+  const into = dist(r, qb) < POCKET.brush && (moved(state) || (!!state.qbSet && hypot(qb.vx, qb.vy) > 1.5));
   if (rs.engagedT >= rs.winT || into) {
     if (into) rs.winT = Math.min(rs.winT, rs.engagedT);
     rs.phase = "free";
@@ -620,6 +664,23 @@ export function pairStep(state, r, b, dt) {
       }
     }
   }
+  // The quarterback rolling out at this pair: ride the man up the arc, off
+  // his path.
+  const out = k.role !== "in" ? rolling(state) : 0;
+  let washing = false;
+  if (out) {
+    const along = (r.x - qb.x) * out;
+    const ahead = r.y - (qb.y + (qb.vy * Math.max(0, along)) / Math.abs(qb.vx));
+    if (along > -0.5 && along < 6 && ahead > -1 && ahead < POCKET.lane + 0.5) {
+      const need = Math.max(0, POCKET.lane - ahead) + 0.4;
+      tx = b.x + out * 0.6;
+      ty = b.y + need;
+      fvx = qb.vx * 0.4;
+      fvy = Math.min(POCKET.wash, need * 2.5);
+      washing = true;
+      rs.ridden = state.t;
+    }
+  }
   // Keep the pair off the quarterback.
   let rx = tx + ox * gap;
   let ry = ty + oy * gap;
@@ -639,9 +700,9 @@ export function pairStep(state, r, b, dt) {
       fvy -= (cy / cd) * inward;
     }
   }
-  const top = (outside ? POCKET.giveOut : k.role === "back" ? 4 : POCKET.give) + (rs.move === "speed" ? 0.4 : 0);
+  const top = washing ? POCKET.wash + 1 : (outside ? POCKET.giveOut : k.role === "back" ? 4 : POCKET.give) + (rs.move === "speed" ? 0.4 : 0);
   // The fight goes on after the pocket has settled: ground given and taken.
-  if (!away || state.pocket.boot) {
+  if ((!away || state.pocket.boot) && !washing) {
     const late = smooth((state.t - 2.2) / 0.8);
     const ph = state.t * 2.6 + rs.sway;
     tx += sin(ph) * POCKET.fight * late;
@@ -653,7 +714,7 @@ export function pairStep(state, r, b, dt) {
     ty += Math.min(0, (qb.y - b.y) / l) * go * (outside ? 0.5 : 1);
   }
   // The blocker carries the pair; the rusher rides on him.
-  follow(b, tx, ty, fvx, fvy, top, POCKET.ease, dt, 3);
+  follow(b, tx, ty, fvx, fvy, top, washing ? 12 : POCKET.ease, dt, 3);
   const lead = rs.hip > 0 ? 1.2 : 1;
   follow(r, b.x + ox * gap, b.y + oy * gap, b.vx + dox * gap * lead, b.vy + doy * gap * lead, top + 1.2, 12, dt, 7);
   rs.drove = state.t;
