@@ -34,7 +34,7 @@ export function screenCueOf(s, read) {
   let who = "";
   let past = true;
   if (!down) {
-    if (s.phase !== "live" || s.tucked || s.throwQueue) return null;
+    if (s.phase !== "live" || s.tucked || s.throwQueue || s.tackle) return null;
     const c = read(s);
     if (!c || !(c.risk > 0)) return null;
     zone = c.zone;
@@ -61,7 +61,7 @@ export function createCueHold() {
       held = null;
     }
     const now = screenCueOf(s, read);
-    const open = !!s && s.phase === "live" && !s.tucked && !s.qbRunner && !s.throwQueue && !!s.ball && s.ball.state === "held";
+    const open = !!s && s.phase === "live" && !s.tucked && !s.qbRunner && !s.throwQueue && !s.tackle && !!s.ball && s.ball.state === "held";
     if (now) {
       held = held && held.id === "clear" && now.id === "grey" ? { ...now, id: held.id, label: held.label } : now;
       at = s.t;
