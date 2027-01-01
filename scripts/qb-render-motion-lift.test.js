@@ -53,7 +53,7 @@ function snap(spec) {
   return play;
 }
 const OVER = { date: "2027-01-14", book: "shanahan", pick: "o_Y", at: 4 };
-const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H", at: 2.6 };
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
 
 // The ball and the catch's reading of it, with nobody drawn.
 function bare(s, scale) {
