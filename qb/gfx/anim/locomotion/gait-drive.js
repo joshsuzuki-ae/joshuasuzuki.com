@@ -274,7 +274,7 @@ function posture(a, G, v, dt, fwd, most, quit, arms) {
 // After the gait is chosen: eases toward the tip and shift it asked for.
 export function settleShape(a, G, dt) {
   const own = G.measured ? (1 - taken(a)) * G.w : 0;
-  G.tip = ease(G, G.sTip, G.wantTip * own, 0.07, dt);
+  G.tip = ease(G, G.sTip, G.wantTip * own, G.sTip.x < 0 && G.wantTip * own > G.sTip.x ? 0.04 : 0.07, dt);
   G.over = ease(G, G.sOver, G.wantOver * own, 0.12, dt);
   G.seat = false;
   G.low = G.over * TUNE.low;
@@ -351,7 +351,7 @@ export function clipGait(lib, c) {
       if (k[j][0] > k[i][0]) cad = clamp(Math.abs(k[j][1] - k[i][1]) / (k[j][0] - k[i][0]), 2.5, 6);
     }
     if (hi < lo) { lo = -1.5; hi = 0.6; }
-    K = { lean: curve[n >> 1], lo, hi, step: 0, curve, cad, mid: -0.2, mids };
+    K = { lean: curve[n >> 1], lo, hi, step: 0, curve, raw, cad, mid: -0.2, mids };
   }
   known.set(c, K);
   return K;
@@ -387,16 +387,24 @@ export function startStride(a, stride) {
   if (st.mode !== "start" || !a.gait.measured || !st.c.full || stride >= TUNE.open1) return stride;
   return Math.max(stride, TUNE.open1 + (0.75 - TUNE.open1) * smooth(0.3, 0.6, st.age));
 }
+// How far the whole body tips over start clip K at time t. It makes up
+// what the clip lacks; a clip that leans well past a full drive is eased
+// up once the get-off is over.
+export function startTip(G, K, t, age) {
+  const have = startLean(K, t), more = 12 * RAD + G.lean - have;
+  if (more > 0) return Math.min(more, TUNE.tip) * smooth(0.1, 0.6, G.work) * smooth(0.1, 0.4, age);
+  // Neither a held-back drive nor the smoothed curve of a clip that is
+  // rising fast takes off more than the clip shows too much of now.
+  const full = Math.min(G.lean / Math.max(G.most, 0.4), DEEPEST * RAD * 1.06);
+  const less = 12 * RAD + Math.max(G.lean, full) - Math.min(have, along(K.raw, t));
+  return Math.max(Math.min(0, less + TUNE.spare), -0.2) * smooth(0.3, 0.8, G.work) * smooth(0.05, 0.35, age);
+}
 // Lean and swing over a start clip.
 export function overStart(a, G, c, t, age, dt) {
   const K = clipGait(a.lib, c), have = startLean(K, t);
-  let more = 12 * RAD + G.lean - have;
+  const more = 12 * RAD + G.lean - have;
   if (G.measured) {
-    // The whole body tips to make up what the clip lacks. A clip that
-    // leans well past the drive is eased up once the get-off is over.
-    if (more > 0) more = Math.min(more, TUNE.tip) * smooth(0.1, 0.6, G.work) * smooth(0.1, 0.4, age);
-    else more = Math.max(Math.min(0, more + TUNE.spare), -0.2) * smooth(0.3, 0.8, G.work) * smooth(0.05, 0.35, age);
-    G.wantTip = more; G.wantOver = overStride(G, along(K.mids, t)) * smooth(0.1, 0.5, age);
+    G.wantTip = startTip(G, K, t, age); G.wantOver = overStride(G, along(K.mids, t)) * smooth(0.1, 0.5, age);
     G.tilt = 0; G.keep = G.w;
   } else {
     // Only add to what the clip shows, once the get-off is past.

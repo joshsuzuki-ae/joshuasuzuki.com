@@ -5,7 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, overOther, swingAbout, outrun, overStride } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, swingAbout, outrun, overStride } from "./gait-drive.js";
 import { createHandoff, handoffDue, beginHandoff, stepHandoff, overHandoff, handoffTip } from "./gait-handoff.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
@@ -197,7 +197,7 @@ export function createBlend(a) {
     if (E.live) st.freq *= E.cadence;
     st.nominal = st.freq * dist;
     if (G) paced(G, v, dist, dt);
-    if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip);
+    if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip, startTip(G, clipGait(L, hand.c), hand.t, hand.was + hand.age));
     // Steps asked for by a layer, shorter as they quicken.
     let rate = a.gait.rate;
     if (G && G.plant > 1e-3) rate = Math.max(rate, Math.min(rate, 1) * (1 + TUNE.chop * G.plant));
@@ -315,7 +315,7 @@ export function createBlend(a) {
     if (st.mode === "start" && st.c.full && drive.length) st.drive = 0.85 * smooth(3, 7.5, a.along);
     joining = a.gait.on && st.mode === "start";
     hand.c = null; a.raw.over = null;
-    if (joining && a.gait.measured && st.c.full && half && sector === 0) a.raw.over = beginHandoff(hand, st.c, st.t, st.rate, a.gait.wantTip);
+    if (joining && a.gait.measured && st.c.full && half && sector === 0) a.raw.over = beginHandoff(hand, st.c, st.t, st.rate, st.age);
     loco(0);
     joining = false;
     if (half && fit >= 0 && a.started) st.phase = hand.ph = matchPhase(st.phase, fit);

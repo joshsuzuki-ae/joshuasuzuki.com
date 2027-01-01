@@ -10,17 +10,17 @@ export const HANDOFF = 0.28; // seconds the crossover takes
 const OVER = new Float32Array(NB);
 for (let i = 2; i < NB - 1; i++) OVER[i] = UPPER[i] || i < 4 ? 1 : 0;
 
-export const createHandoff = () => ({ c: null, t: 0, rate: 1, age: 0, len: HANDOFF, tip: 0, ph: 0 });
+export const createHandoff = () => ({ c: null, t: 0, rate: 1, age: 0, len: HANDOFF, was: 0, ph: 0 });
 
 // Whether start clip c at time t has just enough left for the crossover.
 export const handoffDue = (c, t, rate) => t >= c.dur - HANDOFF * rate - 0.02;
 
 // Begins crossing over from clip c. Returns the bones it carries, or null.
-export function beginHandoff(H, c, t, rate, tip) {
+export function beginHandoff(H, c, t, rate, was) {
   H.c = null;
   const r = Math.max(0.5, rate), len = Math.min(HANDOFF, (c.dur - t) / r);
   if (len < 0.08) return null;
-  H.c = c; H.t = t; H.rate = r; H.age = 0; H.len = len; H.tip = tip;
+  H.c = c; H.t = t; H.rate = r; H.age = 0; H.len = len; H.was = was;
   return OVER;
 }
 export function stepHandoff(H, dt) {
@@ -34,5 +34,5 @@ export function overHandoff(H, lib, out, back) {
   if (k > 0.001) sample(lib, H.c, H.t - back * H.rate, out, k, OVER);
   return out;
 }
-// The tip laid over the clip goes with it.
-export const handoffTip = (H, tip) => (H.c ? tip + (H.tip - tip) * left(H, 0) : tip);
+// The tip laid over the clip (`was`) goes with it.
+export const handoffTip = (H, tip, was) => tip + (was - tip) * left(H, 0);
