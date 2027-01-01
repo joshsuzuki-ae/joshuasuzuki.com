@@ -1,5 +1,6 @@
 import { CONCEPTS, FORMATIONS, fitPlayName, motionAllowed } from "./offense.js";
 import { ROUTES } from "./routes.js";
+import { refitDrop } from "./play-clock.js";
 
 // Selectable offenses modeled on NFL play-callers' systems (docs: coach-playbooks.md).
 // Labeled "<Coach>-style"; no team names or marks. `colors` is the coach's
@@ -222,7 +223,7 @@ export function hasShortFirstRead(conceptKey) {
   return candidates.some((rk) => SHORT_FIRST_READ_ROUTES.has(rk) || ROUTES[rk]?.depth === "short");
 }
 const isShortChunkExcluded = (p) => p.type === "quick" || p.concept === "mesh" || hasShortFirstRead(p.concept);
-const isDeepDrop = (conceptKey, qb) => DEEP_DROPS.has(CONCEPTS[conceptKey]?.drop?.[qb]);
+const isDeepDrop = (conceptKey, qb) => DEEP_DROPS.has(refitDrop(conceptKey, CONCEPTS[conceptKey]?.drop?.[qb], CONCEPTS[conceptKey]));
 const isClockFitConcept = (concept, los) =>
   SIDELINE_CONCEPTS.has(concept) || (los < 82 && VERTICAL_SHOT_CONCEPTS.has(concept));
 

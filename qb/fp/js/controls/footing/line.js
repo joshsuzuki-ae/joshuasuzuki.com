@@ -22,7 +22,7 @@ export const PAST_LINE = "Past the line";
 export const LINE_AHEAD = "Line ahead";
 
 // A snap he has steered himself, with the ball in hand.
-const steered = (s) => freeOn(s) && !!s.free && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.qb && !s.optionKeep && !s.tucked && !s.noPass;
+const steered = (s) => freeOn(s) && !!s.free && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.qb && !s.optionKeep && !s.tucked && !s.noPass && !s.tackle;
 
 // Whether the steering held now would carry him over the line. Letting go,
 // a shallow angle and a light push all keep him behind it.

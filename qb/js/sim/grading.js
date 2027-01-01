@@ -355,15 +355,16 @@ function gradePlay(state) {
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
-    const lateBy = ti.t - state.lastBeat;
-    if (d < -w && ti.t < state.beats[0] - w) {
+    const at = ti.windT !== undefined ? ti.commandT ?? ti.t : ti.t;
+    const lateBy = at - state.lastBeat;
+    if (d < -w && at < state.beats[0] - w) {
       checks.timing = "early";
       notes.push("Threw before the top of the drop. Fast is good; off-platform costs accuracy.");
-    } else if (Math.abs(d) <= w || (d < 0 && ti.t <= state.lastBeat) || lateBy <= w) checks.timing = "on";
+    } else if (Math.abs(d) <= w || (d < 0 && at <= state.lastBeat) || lateBy <= w) checks.timing = "on";
     else {
       checks.timing = "late";
       checks.lateBy = lateBy - w;
-      if (checks.lateBy > LATE) notes.push(`Late: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last beat. Let your feet tell you when.`);
+      if (checks.lateBy > LATE) notes.push(`Late: released at ${at.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last beat. Let your feet tell you when.`);
     }
   }
 
@@ -1768,7 +1769,7 @@ function intNote(state, beats = true) {
   // (The stare is his own only when the game hands him the eyes; QB1's quarterback works them himself.)
   if (ti && ti.stare > 0.8) return eyesAreHis(state) ? "Picked. You stared him down and the defender read your eyes all the way." : "Picked. His eyes had been on that man the whole way, and the defender read them.";
   // (Off schedule in good time, under free scrambling, no beat was missed.)
-  if (beats && ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
+  if (beats && ti && (ti.windT !== undefined ? ti.commandT ?? ti.t : ti.t) - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
   if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage.`;
   return "Picked off in the throwing lane. Find the underneath defender before you let it go.";
 }
