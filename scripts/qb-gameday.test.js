@@ -526,15 +526,18 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   assert.ok(astray < 0.35, `a jogging lineman was drawn ${astray.toFixed(2)} rad off the way he went`);
 });
 
+// The calls the catch ease is tried on, [concept, formation, los], and when
+// the ball is thrown. (The verticals from near the goal line: a catch in
+// the end zone ends the play on the same step.)
+const CATCH_CALLS = { at: 1.6, calls: [["verts", "gunTrips", 92], ["stick", "gunTrips", 35], ["smash", "gunTrips", 35]] };
+
 test("the catch: the receiver is drawn easing onto the ball instead of jumping to it", async () => {
   const m = await load();
   const { createCatchEase } = m.motion;
   const DT = m.engine.DT;
   let reaches = 0;
   let onTheWhistle = 0;
-  // (The verticals from the 8: a catch in the end zone ends the play on
-  // the same step.)
-  for (const [concept, formation, los] of [["verts", "gunTrips", 92], ["stick", "gunTrips", 35], ["smash", "gunTrips", 35]]) {
+  for (const [concept, formation, los] of CATCH_CALLS.calls) {
     for (let seed = 1; seed <= 30; seed++) {
       const state = m.engine.createSnap(snapSetup(m, { seed, los, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
       m.engine.command(state, { type: "snap" });
@@ -554,7 +557,7 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
           deadFor += DT;
           if (deadFor > 0.5) break;
         } else {
-          if (!thrown && state.phase === "live" && state.t >= 1.6 && state.reads.length) {
+          if (!thrown && state.phase === "live" && state.t >= CATCH_CALLS.at && state.reads.length) {
             m.engine.command(state, { type: "throw", id: state.reads[seed % state.reads.length].id, throwType: "bullet" });
             thrown = true;
           }
@@ -784,6 +787,9 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
 });
 
+// Calls on which men settle before the rush gets home.
+const SETTLED_CALLS = [[{ formation: "gunDoubles", concept: "spacing", kill: "stick" }, ["hitch", "snag"]], [{ formation: "gunTrips", concept: "stick", kill: "verts" }, ["stick"]]];
+
 test("the man the ball is thrown to keeps his chest to it while he works to it, and faces the way he runs at a run", async () => {
   const m = await load();
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
@@ -862,10 +868,7 @@ test("the man the ball is thrown to keeps his chest to it while he works to it, 
 
   // The same for anyone settled when the ball is thrown: never his back to it.
   let settled = 0;
-  for (const [setup, picks] of [
-    [{ formation: "gunDoubles", concept: "spacing", kill: "stick" }, ["hitch", "snag"]],
-    [{ formation: "gunTrips", concept: "stick", kill: "verts" }, ["stick"]],
-  ]) {
+  for (const [setup, picks] of SETTLED_CALLS) {
     for (const coverage of ["cover3", "cover2", "cover4"]) {
       for (let seed = 1; seed <= 3; seed++) {
         for (const pick of picks) {
@@ -1043,7 +1046,6 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
   const { createRunFilm } = await js("sim/run-film.js");
   const { ballHolder, createMeshEase, tackleEase } = m.motion;
   const { HANDOFF_LEAD } = await js("gameday/handoff-time.js");
-  const { MESH } = await js("sim/mesh.js");
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, downhill: 0, tackles: 0 };
   let longest = 0;
@@ -1105,7 +1107,9 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
             if (gap < 1.6) assert.ok(apart(poses.get(state.qb.id).face, Math.atan2(rb.y - state.qb.y, rb.x - state.qb.x)) < 0.6, "turned to him");
             assert.equal(poses.get(rb.id).kind, "mesh");
             assert.equal(poses.get(rb.id).grip, "both");
-            assert.ok(Math.hypot(rb.vx, rb.vy) > (state.mesh ? 0.2 * MESH.speed[state.clock.kind] : 4), "and he is running");
+            // (On the measured clock, against his mean pace to the exchange.)
+            const pace = state.mesh ? Math.hypot(state.mesh.x - rb.home.x, state.mesh.y - rb.home.y) / state.drop.mesh : 0;
+            assert.ok(Math.hypot(rb.vx, rb.vy) > (state.mesh ? Math.max(0.5, 0.6 * pace) : 4), "and he is running");
             seen.downhill++;
           }
         }

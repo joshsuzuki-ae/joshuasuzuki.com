@@ -74,16 +74,18 @@ function bodyOf(s) {
   return BODY;
 }
 
-// Plays a snap as the scene draws it. acts: [{ at, type, ... }] or
-// { at, hold: true|false }. Returns a row a frame.
 // How much later this drop tops out than the one these moments were set
 // on, in whole frames.
 const later = (s) => (s.clock ? Math.round(s.clock.shift / DT) * DT : 0);
 const clocks = {};
 const by = (c = {}) => { const k = `${c.formation}|${c.concept}|${c.seed}`; return (clocks[k] ??= later(snapOf(c))); };
+// Keeps him from taking the small steps in the pocket.
+const keepStill = (s) => Object.assign(s, { hitchN: Infinity, feet: { n: 0, at: Infinity, climbed: true } });
 // A moment `dt` after the snap reaches his hands.
 const caught = (dt, c = {}) => M.B.snapDuration(snapOf(c)) + dt;
 
+// Plays a snap as the scene draws it. acts: [{ at, type, ... }] or
+// { at, hold: true|false }. Returns a row a frame.
 // `set`: its moments come after the top of the drop and move with it.
 // `early`: a throw called before the snap arrives, followed until it has
 // gone. `still`: without the small steps he takes in the pocket.
@@ -99,7 +101,7 @@ function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each 
   let steer = null;
   for (let i = 0; s.t < until - 1e-6 && s.phase !== "dead"; i++) {
     for (const d of s.defense) d.down = 99;
-    if (still) s.hitchN = Infinity;
+    if (still) keepStill(s);
     for (const a of todo) {
       if (a.done || s.t < a.at - 1e-6) continue;
       a.done = true;
@@ -324,7 +326,7 @@ test("the shotgun catch and the under-center take differ", () => {
 test("set in the pocket the ball holds still, whichever way he turns", () => {
   const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), mo = M.Mo.createMotion(), seen = [];
   const late = Math.round(later(s) / DT);
-  s.hitchN = Infinity;
+  keepStill(s);
   for (let i = 0; i < 150 + late; i++) {
     for (const d of s.defense) d.down = 99;
     if (i === 110 + late) M.E.command(s, { type: "look", id: s.receivers.at(-1).id });

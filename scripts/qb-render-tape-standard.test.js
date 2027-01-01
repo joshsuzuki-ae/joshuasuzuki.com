@@ -51,6 +51,10 @@ function picture(s, men, scale = 1.14) {
   };
 }
 
+// Fixed cases: a late start, and throws arriving at different heights.
+const LATE_STARTS = [["smash", "cover1", 3], ["stick", "cover2", 2], ["verts", "cover2", 6]];
+const CATCH_HEIGHTS = [["bullet", 3], ["touch", 5], ["lob", 8]];
+
 test("the snap's flight is known before the snap, for every call and depth", () => {
   const { snapDuration, SNAP_TIME } = M.B;
   const check = (s, what) => {
@@ -90,7 +94,7 @@ test("a queued throw on the tape carries when the ball goes", () => {
 
 test("a man who sets off late out of his stance eases into his stride", () => {
   let worst = 0, seen = 0;
-  for (const [concept, coverage, seed] of [["smash", "cover1", 3], ["stick", "cover2", 2], ["verts", "cover2", 6]]) {
+  for (const [concept, coverage, seed] of LATE_STARTS) {
     const s = snapOf({ concept, coverage, seed, kill: "stick" });
     const men = s.offense.filter((p) => p.pos === "WR" || p.pos === "TE");
     const frame = picture(s, men, 1);
@@ -176,7 +180,7 @@ test("a man snapped in jet motion passes clear of the quarterback", () => {
 
 test("hands and the drawn ball meet at whatever height a throw arrives", () => {
   const heights = [];
-  for (const [type, seed] of [["bullet", 3], ["touch", 5], ["lob", 8]]) {
+  for (const [type, seed] of CATCH_HEIGHTS) {
     const s = snapped({ concept: "verts", kill: "stick", seed });
     until(s, (s) => s.t >= s.clock.dropEnd, "the top of the drop");
     const to = s.byId[s.reads[0].id];
