@@ -18,6 +18,8 @@ import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
+import { setArm, feelArm, feelZ } from "./ball.js";
+import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
@@ -257,6 +259,7 @@ const SHIFT_AT = 0.3;
 const MOTION_AT = 0.6;
 // One press, one throw: the ball type comes from the route and the moment.
 export function autoThrowType(state, r) {
+  if (state.physics === 2) return pickThrow(state, r, 1.2 + SHIFT);
   const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
   const key = r.route ? r.route.key : "";
   if (["go", "fade", "wheel"].includes(key)) return "lob";
@@ -264,7 +267,7 @@ export function autoThrowType(state, r) {
   // screens behind the rush are floated over it.
   if (key === "bubble") return "bullet";
   if (["swing", "tunnel", "screen"].includes(key)) return "touch";
-  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > (state.physics === 2 ? 1.2 + SHIFT : 1.2)) return "touch";
+  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > 1.2) return "touch";
   return "bullet";
 }
 
@@ -3751,8 +3754,8 @@ function throwTo(state, cmd) {
   if (cmd.id) {
     const r = state.byId[cmd.id];
     if (!r) return false;
-    // (Free scrambling leads for the ball that will leave his hand.)
-    aim = leadPoint(state, r, state.pressure.level === "hurried" && ((state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
+    // (Free scrambling and the measured model lead for the ball that will leave his hand.)
+    aim = leadPoint(state, r, state.pressure.level === "hurried" && (state.physics === 2 || (state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
@@ -3878,16 +3881,19 @@ function runFor(state, r, aim, typeKey) {
   return freeThrow(state, aim, typeKey);
 }
 
+const hitNow = (state) => state.rushers.some((d) => hypot(d.x - state.qb.x, d.y - state.qb.y) < 1.25);
+
 // The arm a throw to `aim` would leave with.
 export function armFor(state, r, aim, typeKey) {
   const run = runFor(state, r, aim, typeKey);
-  return run ? runArm(state.knobs, run, state.rushers.some((d) => hypot(d.x - state.qb.x, d.y - state.qb.y) < 1.25)) : state.knobs.arm;
+  if (run) return runArm(state.knobs, run, hitNow(state), state.physics);
+  return state.physics === 2 ? setArm(state.knobs, state.platform, hitNow(state), 2) : state.knobs.arm;
 }
 
 // The same arm with this snap's feel for the throw to him (ball.js throwFeel).
 export function leadArm(state, r, aim, typeKey) {
-  const arm = state.free ? armFor(state, r, aim, typeKey) : state.knobs.arm;
-  return state.physics === 2 ? arm * throwFeel(state, r.id).arm : arm;
+  if (state.physics === 2) return armFor(state, r, aim, typeKey) * feelArm(throwFeel(state, r.id), typeKey, hypot(aim.x - state.qb.x, aim.y - state.qb.y));
+  return state.free ? armFor(state, r, aim, typeKey) : state.knobs.arm;
 }
 
 // leadPoint under free scrambling: the cost of moving is worked out again at
@@ -3896,20 +3902,23 @@ function freeLead(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
-  const settled = r.status === "settled" && !(r.route && r.route.legal);
-  const hit = state.rushers.some((d) => hypot(d.x - qb.x, d.y - qb.y) < 1.25);
+  const body = state.physics === 2;
+  const settled = !body && r.status === "settled" && !(r.route && r.route.legal);
+  const hit = hitNow(state);
   let run = runFor(state, r, r, typeKey);
-  const feel = throwFeel(state, r.id).arm;
-  for (let i = 0; i < 6; i++) {
+  const feel = throwFeel(state, r.id);
+  let T = 0;
+  for (let i = 0; i < (body ? LEAD.rounds : 6); i++) {
     const d = hypot(px - qb.x, py - qb.y);
-    const T = Math.max(0.18, d / throwSpeed(typeKey, d, runArm(state.knobs, run, hit) * feel));
+    T = Math.max(0.18, d / throwSpeed(typeKey, d, runArm(state.knobs, run, hit, state.physics) * feelArm(feel, typeKey, d)));
     const fut = predictRoute(r, T, state, { thrown: true });
     const moved = hypot(fut.x - px, fut.y - py);
     px = fut.x;
     py = fut.y;
     run = runFor(state, r, fut, typeKey);
-    if (settled || (i >= 3 && moved < 0.02)) break;
+    if (settled || (i >= (body ? 1 : 3) && moved < (body ? LEAD.done : 0.02))) break;
   }
+  if (body) ({ x: px, y: py } = meetLead(state, r, { x: px, y: py }, () => predictRoute(r, T / 2, state, { thrown: true }), T, sidelineEdge(state)));
   const reach = runReach(state.knobs, run);
   const d = hypot(px - qb.x, py - qb.y);
   if (d > reach) {
@@ -3926,10 +3935,10 @@ export function leadPoint(state, r, typeKey) {
   let px = r.x;
   let py = r.y;
   const settled = r.status === "settled" && !(r.route && r.route.legal);
-  const arm = state.knobs.arm * throwFeel(state, r.id).arm;
-  for (let i = 0; i < 4; i++) {
+  if (state.physics === 2) ({ x: px, y: py } = bodyLead(state, r, typeKey, setArm(state.knobs, state.platform, hitNow(state), 2), (T) => predictRoute(r, T, state, { thrown: true }), sidelineEdge(state)));
+  else for (let i = 0; i < 4; i++) {
     const d = hypot(px - qb.x, py - qb.y);
-    const T = d / throwSpeed(typeKey, d, arm);
+    const T = d / throwSpeed(typeKey, d, state.knobs.arm);
     // The throw itself frees a held receiver (see contactStep).
     const fut = predictRoute(r, T, state, { thrown: true });
     px = fut.x;
@@ -4199,13 +4208,14 @@ const LANE_COST = 0.3;
 // point is run to within this of it. It isn't the catch's own measure
 // (ball.js closingDistance), and it gives no extra reach for closing speed.
 const CONTEST_REACH = 0.3;
+// (On the measured model ball-read.js runs the defender out instead: what a
+// turn or an overrun costs him decides most deep throws.)
 function reachTime(d, P, react, reach = CONTEST_REACH) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
   const dist = hypot(dx, dy) || 1e-6;
   const v0 = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - reach - v0 * react);
-  if (d.attrs.body === 2) return closeTime(d, D, v0, d.attrs.speed * COVER.ballPace);
   let t = 0;
   let v = v0;
   if (v < 0) {
@@ -4222,6 +4232,14 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
 
 export function catchContest(state, r) {
   if (r.status === "blocking") return null;
+  if (state.physics === 2) {
+    // (A hurried throw is a bullet, whatever was asked for.)
+    const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
+    const P = leadPoint(state, r, kind);
+    const arc = solveArc(state.qb, P, kind, leadArm(state, r, P, kind), undefined, feelZ(throwFeel(state, r.id), kind));
+    const { late, by, room } = raceTo(state, P, arc.T, r.id, kind);
+    return { late, by, T: arc.T, C: P, lane: inLane(state, arc, P), room };
+  }
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
   const qb = state.qb;
@@ -4278,7 +4296,7 @@ export function readSnapshot(state) {
     const c = outOfBounds(r) ? null : catchContest(state, r);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
-    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? LANE_COST : 0), 0, 1.4) : 0;
+    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open, near: near ? near.id : null, contest: c ? c.by : null });
   }
   return out;
