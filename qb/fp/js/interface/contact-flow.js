@@ -39,7 +39,7 @@ export function sackerOf(s) {
 
 // A scripted kneel or spike is copied from the snap before it. What that
 // snap's bodies did isn't part of it.
-const SNAP_RECORDS = ["physics", "clock", "dropPlan", "dropPath", "hitches", "hitch", "mesh", "carryOut", "moves", "misses", "breakdowns", "blocks", "tackle", "struggle", "playAction", "rpoRun", "runFit", "boxAt", "pocket", "feet", "catchWindow"];
+const SNAP_RECORDS = ["physics", "clock", "dropPlan", "dropPath", "hitches", "hitch", "mesh", "carryOut", "moves", "misses", "breakdowns", "blocks", "tackle", "struggle", "playAction", "rpoRun", "runFit", "boxAt", "pocket", "feet", "catchWindow", "checkOn", "handed"];
 const MAN_RECORDS = ["kin", "breaks", "brk", "brkIn", "startAt", "cover", "carry", "chase", "gathering", "heldBy"];
 export function withoutRecords(s) {
   if (!s || s.physics === undefined) return s;

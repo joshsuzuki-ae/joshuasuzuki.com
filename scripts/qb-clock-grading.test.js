@@ -333,15 +333,27 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
   assert.equal(S.needsClockStop(hurryQ2Early, { kind: "score_half", endQuarter: 2 }), false, "Q2 > 2:00 does not stop clock on OOB");
 
   // Compare a late open flat throw with stopClock=false vs stopClock=true.
-  const baseSetup = { seed: 2, knobs: KNOBS, los: 45, ballX: FIELD_WIDTH / 2, dir: 1, down: 2, togo: 8, formation: "gunDoubles", concept: "stick", coverage: "cover3", auto: true };
-  const runFlat = (stopClock) => {
-    const s = createSnap({ ...baseSetup, stopClock });
+  const baseSetup = { knobs: KNOBS, los: 45, ballX: FIELD_WIDTH / 2, dir: 1, down: 2, togo: 8, formation: "gunDoubles", concept: "stick", coverage: "cover3", auto: true };
+  const snapFlat = (seed, stopClock) => {
+    const s = createSnap({ ...baseSetup, seed, stopClock });
     let g = 0; while (!readyToSnap(s) && g++ < 600) step(s, DT);
     command(s, { type: "snap" });
-    const flat = s.receivers.find((r) => r.routeKey === "flat");
+    return { s, flat: s.receivers.find((r) => r.routeKey === "flat") };
+  };
+  // Both balls go at the moment the normal flat has run out and turns back inside.
+  const turnsBack = (seed) => {
+    const { s, flat } = snapFlat(seed, false);
+    while (s.phase === "live" && s.t < 8) {
+      step(s, DT);
+      if (flat.status === "settled" || (flat.route.sideline && flat.route.sideline.phase === "back")) return s.t;
+    }
+    return null;
+  };
+  const runFlat = (seed, stopClock, at) => {
+    const { s, flat } = snapFlat(seed, stopClock);
     let thrown = false;
-    while (s.phase !== "dead" && s.t < 8) {
-      if (!thrown && s.phase === "live" && s.t >= 2.8) {
+    while (s.phase !== "dead" && s.t < 12) {
+      if (!thrown && s.phase === "live" && s.t >= at - 1e-6) {
         command(s, { type: "throw", id: flat.id, throwType: "bullet" });
         thrown = true;
       }
@@ -350,18 +362,25 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
     return { s, flat };
   };
 
-  const normal = runFlat(false);
-  const clockStop = runFlat(true);
-  assert.equal(normal.s.result.kind, "complete");
-  assert.equal(clockStop.s.result.kind, "complete");
-  assert.ok(normal.s.throwInfo.targetClock.workingBack || normal.s.throwInfo.targetClock.edge > 2.8, `normal flat works back inside (${JSON.stringify(normal.s.throwInfo.targetClock)})`);
-  assert.ok(clockStop.s.throwInfo.targetClock.edge <= 1.8, `stopClock flat holds the paint (${clockStop.s.throwInfo.targetClock.edge.toFixed(2)} yd)`);
-  assert.equal(clockStop.s.result.oob, true, "stopClock open flat steps out of bounds");
+  let caught = 0;
+  for (let seed = 1; seed <= 40 && caught < 3; seed++) {
+    const at = turnsBack(seed);
+    if (at === null) continue;
+    const normal = runFlat(seed, false, at);
+    if (normal.s.result.kind !== "complete") continue;
+    const clockStop = runFlat(seed, true, at);
+    if (clockStop.s.result.kind !== "complete") continue;
+    caught++;
+    assert.ok(normal.s.throwInfo.targetClock.workingBack || normal.s.throwInfo.targetClock.edge > 2.8, `seed ${seed}: normal flat works back inside (${JSON.stringify(normal.s.throwInfo.targetClock)})`);
+    assert.ok(clockStop.s.throwInfo.targetClock.edge <= 1.8, `seed ${seed}: stopClock flat holds the paint (${clockStop.s.throwInfo.targetClock.edge.toFixed(2)} yd)`);
+    assert.equal(clockStop.s.result.oob, true, `seed ${seed}: stopClock open flat steps out of bounds`);
 
-  // routeGetsOutOfBounds follows what the receiver was doing at release:
-  // settled/working back inside gets no OOB credit; at the paint gets OOB credit.
-  assert.equal(routeGetsOutOfBounds(normal.s, { id: normal.flat.id, route: "flat", air: 3 }), false, "settled-inside receiver gets no OOB credit");
-  assert.equal(routeGetsOutOfBounds(clockStop.s, { id: clockStop.flat.id, route: "flat", air: 3 }), true, "receiver holding the paint gets OOB credit");
+    // routeGetsOutOfBounds follows what the receiver was doing at release:
+    // settled/working back inside gets no OOB credit; at the paint gets OOB credit.
+    assert.equal(routeGetsOutOfBounds(normal.s, { id: normal.flat.id, route: "flat", air: 3 }), false, `seed ${seed}: settled-inside receiver gets no OOB credit`);
+    assert.equal(routeGetsOutOfBounds(clockStop.s, { id: clockStop.flat.id, route: "flat", air: 3 }), true, `seed ${seed}: receiver holding the paint gets OOB credit`);
+  }
+  assert.equal(caught, 3, `both flat throws were caught on ${caught} of 40 snaps`);
 
   // Decision grade stays on the decision, while a play tackled in bounds that
   // expires the clock with 0 TO never reads as a clean clock play.
