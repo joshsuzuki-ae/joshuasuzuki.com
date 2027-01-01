@@ -326,7 +326,7 @@ function landAt(B, a, s, n, h, k) {
       ox = cd * fwd + sx * lat; oy = sd * fwd + sy * lat;
     } else { ox = cd * fwd + hx * lat; oy = sd * fwd + hy * lat; }
     yaw = head + sg * (0.06 + 0.1 * on);
-    F.stay = stop ? (rel === -1 ? 0.95 : Math.min(1.15, Math.max(stay * 1.15, (0.8 * B.rate) / Math.max(1, v))))
+    F.stay = stop ? (rel === -1 ? 0.8 : Math.min(1.15, Math.max(stay * 1.15, (0.8 * B.rate) / Math.max(1, v))))
       : firm ? Math.min(1.1, Math.max(stay * 1.05, (0.9 * B.rate) / Math.max(1, v))) : stay * 1.05;
     F.land = lerp(0.02, -0.2, on);
   } else if (rel === 0 && !B.hidden) {
@@ -366,7 +366,7 @@ function landAt(B, a, s, n, h, k) {
     const back = smooth(0.4, 1.2, P.back) * (P.edge ? 0.4 : 1);
     // Across the hips from the plant.
     splitAxis(B, s, back);
-    const drift = clamp(v * 0.14, 0, 0.3);
+    const drift = clamp(v * 0.14, 0, 0.3) * (1 - back);
     const O = B.feet[1 - s], px = ((O.down ? O.x : O.lx) - f.x) / sc - cd * drift, py = ((O.down ? O.y : O.ly) - f.y) / sc - sd * drift;
     const pl = Math.hypot(px, py) || 1;
     const dx = AX[0] - (px / pl) * 0.5, dy = AX[1] - (py / pl) * 0.5, dl = Math.hypot(dx, dy) || 1;
@@ -447,7 +447,7 @@ function lift(B, a, s, n, k) {
   F.ex = F.ey = F.eh = F.ep = 0; F.u0 = 0;
   F.c0 = B.c; F.at = n; F.meet = 0;
   // No swing is shorter than a leg can make.
-  const least = B.kind === STOP && n - B.cPlant >= 1 ? (B.go > 0.3 || n - B.cPlant > 1 ? 0.25 : 0.2) * Math.max(B.rate, n - B.cPlant === 1 ? 5.5 : 0) : (B.blend > 0 ? 0.27 : 0.2) * B.rate;
+  const least = B.kind === STOP && n - B.cPlant >= 1 ? (n - B.cPlant === 1 ? 0.17 : 0.25) * Math.max(B.rate, n - B.cPlant === 1 ? 5.5 : 0) : (B.blend > 0 ? 0.27 : 0.2) * B.rate;
   F.c1 = Math.max(n, B.c + Math.max(B.kind === STOP && B.go > 0.3 ? 0.8 : 0.6, Math.min(least, 1.6)));
   const v = B.v;
   F.lift = (v < 2.6 ? lerp(0.08, 0.14, smooth(0.5, 2.6, v)) : v < 5.8 ? lerp(0.14, 0.55, (v - 2.6) / 3.2) : lerp(0.55, 0.8, smooth(5.8, 8.5, v))) * k;

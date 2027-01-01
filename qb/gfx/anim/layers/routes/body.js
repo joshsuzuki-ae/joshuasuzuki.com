@@ -117,7 +117,6 @@ function eyesAt(B, t) {
   if (B.kind === STOP) return smooth(-0.7, -0.02, t);
   return chestAt(B, t + (B.kind === SQUARE ? 0.14 : 0.1));
 }
-// Heading the hips will have `h` seconds on.
 // How far the hips have carried on toward the passer, `t` seconds after a
 // stop. Where his path comes round slowly they travel ahead of it, so that
 // the first strides back cover ground.
@@ -136,6 +135,7 @@ export function driveWay(B, dir, v) {
   const fin = B.plan.in + B.sign * B.total;
   return fin + wrap(dir - fin) * lerp(0.15, lerp(0.65, 1, smooth(2.5, 4.5, v)), smooth(0.8, 2.2, v));
 }
+// Heading the hips will have `h` seconds on.
 export function hipsIn(B, a, h) {
   if (B.hidden || B.hw < 0.5 || B.quit) return a.heading + clamp(B.headV, -9, 9) * Math.min(h, 0.25) * 0.8;
   const more = Math.max(0, hipsAt(B, B.rt + h) - hipsAt(B, B.rt)) * B.total;
@@ -246,9 +246,9 @@ export function stepBreak(B, a, E, dt) {
     drop = lerp(most * (0.45 * smooth(-sp - 0.05, -0.45, t) + 0.55 * smooth(-0.45, 0.05, t)) * (1 - 0.3 * smooth(0.3, 0.9, t)), 0.22, rest);
     // The hips sit back and the chest stays up while the feet reach out.
     back = 0.15 * smooth(-sp, -0.35, t) * (1 - smooth(-0.12, 0.12, t));
-    along = lerp(12, 9, smooth(-sp, -0.45, t)) * DEG * (1 - smooth(-0.5, -0.15, t));
+    along = lerp(lerp(13, 8, smooth(-sp, -0.55, t)), -5, smooth(-0.5, -0.2, t)) * DEG * (1 - smooth(-0.1, 0.12, t));
     side = 10 * DEG * smooth(-0.4, -0.1, t) * (1 - smooth(0.05, 0.3, t));
-    fwd = lerp(lerp(6, 28, smooth(-0.4, 0.05, t)) + 3 * rest, 36, go) * DEG * smooth(-0.75, -0.45, t);
+    fwd = lerp(lerp(6, 28, smooth(-0.3, 0.08, t)) + 3 * rest, 36, go) * DEG * smooth(-0.7, -0.4, t);
     wide = smooth(-0.3, -0.02, t) * (1 - smooth(0.22, 0.4, t));
     low = smooth(-0.75, -0.4, t) * (1 - smooth(0.3, 0.6, t));
     show = smooth(0.3, 0.6, t) * (1 - go);
@@ -463,7 +463,7 @@ function choosePlant(B, snap) {
   // Rather than stretch or rush every step, the plant may fall a little
   // early or late.
   const off = timeFor(B, best - B.c) - until;
-  B.slip = stop ? clamp(off * 0.6, -0.12, 0.1) : clamp(off * 0.5, -0.08, B.kind === STOP ? 0.04 : 0.1);
+  B.slip = stop ? clamp(off * 0.6, -0.12, 0.04) : clamp(off * 0.5, -0.08, B.kind === STOP ? 0.04 : 0.1);
 }
 function clockFeet(B, a, dt) {
   if (B.replan) choosePlant(B, false);
