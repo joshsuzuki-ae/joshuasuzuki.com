@@ -592,13 +592,11 @@ export function createDirector(opts = {}) {
       if (snap) { M.move = null; setRig(closeRig(c.x, c.y, P.runHalf, P.catchFov, P.runPitch, P.runAt)); }
       const goal = runRig(c, dt, P.runW);
       let left = dt;
-      if (M.move) {
-        // Off the line the move was planned for, the follow takes over early.
-        const on = M.move.on;
-        if (on && M.move.t > on.left + 0.1) {
-          const t = M.move.t - on.left, off = Math.hypot(c.x - (on.x + on.vx * t), c.y - (on.y + on.vy * t));
-          if (off > 2.5) M.move = null;
-        }
+      // Off the line the move was planned for, the follow takes over early.
+      const on = M.move && M.move.on;
+      if (on && M.move.t > on.left + 0.1) {
+        const t = M.move.t - on.left, off = Math.hypot(c.x - (on.x + on.vx * t), c.y - (on.y + on.vy * t));
+        if (off > 2.5) M.move = null;
       }
       if (M.move) {
         if (play(M.move, dt)) left = 0;
@@ -619,9 +617,9 @@ export function createDirector(opts = {}) {
         M.restSafe = { ...safe };
         const c = s.carrier && s.byId[s.carrier];
         if (!again) { M.dead = 0; M.g0 = snap ? null : M.move ? { ...M.move.end } : { ...cur }; } // none after a cut
+        else if (snap) M.g0 = null;
         // He won't run on through the catch now, so neither does the move.
         if (!again && spot && M.move && M.move.on) M.move = null;
-        else if (snap) M.g0 = null;
         const g0 = snap ? null : M.g0;
         M.after = null;
         if (again) M.move = null;

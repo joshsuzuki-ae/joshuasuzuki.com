@@ -131,7 +131,8 @@ export function bakeHelmet(play, shape) {
   const pit = G.make();
   const fov = G.make();
   const roll = G.make();
-  const readEnd = Math.min(gone, runs, play.kind === "sack" ? Math.max(0.3, play.end - 1.0) : Infinity, play.len);
+  const met = play.met ?? play.end;
+  const readEnd = Math.min(gone, runs, play.kind === "sack" ? Math.max(0.3, met - 1.0) : Infinity, play.len);
   const share = calm ? 0.4 : lerp(0.6, 0.85, uprightness(aspect));
   const readYaw = (j, t) => {
     play.at(j, t, Q);
@@ -260,7 +261,7 @@ export function bakeHelmet(play, shape) {
   // Where the rusher comes from, judged once so the turn is one move.
   let hitYaw = 0;
   if (hitter >= 0) {
-    const th = Math.max(0, play.end - 0.6);
+    const th = Math.max(0, met - 0.6);
     play.at(hitter, th, Q);
     hitYaw = bearing(idx(th), Q.x, Q.y);
   }
@@ -355,7 +356,7 @@ export function bakeHelmet(play, shape) {
       if (play.kind === "sack" && hitter >= 0) {
         // Turn to meet the rusher, as far round as a head goes. A blind-side
         // hit is only half met.
-        const w = smoother((t - (play.end - 1.3)) / 1.1);
+        const w = smoother((t - (met - 1.3)) / 1.1);
         const reach = clamp(hitYaw, -1.0, 1.0) * (Math.abs(hitYaw) > 2 ? 0.5 : 0.8);
         y = lerp(y, reach, w);
         p = lerp(p, base - 0.03, w);
@@ -363,7 +364,7 @@ export function bakeHelmet(play, shape) {
       }
       if (!calm && (play.kind === "sack" || (play.kind === "scramble" && play.tackler >= 0)) && hitter >= 0) {
         // The hit: a short dip and lean away from it.
-        const hit = smooth((t - (Math.min(play.end, play.len - 0.15) - 0.3)) / 0.3);
+        const hit = smooth((t - (Math.min(met, play.len - 0.15) - 0.3)) / 0.3);
         if (hit > 0) {
           Z[i] -= 0.2 * hit;
           roll[i] = 0.08 * (hitYaw > 0 ? -1 : 1) * hit;
