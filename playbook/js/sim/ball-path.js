@@ -8,11 +8,11 @@ import { FIELD_WIDTH, END_LINE_OPP, GOAL_OPP } from "../../../qb/js/sim/field.js
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot } from "../../../qb/js/sim/math.js";
 import { createRng } from "../../../qb/js/sim/rng.js";
-import { steer, brake, integrate, recordTrail, speedOf } from "../../../qb/js/sim/players.js";
+import { steer, brake, integrate, recordTrail, speedOf } from "./classic-players.js";
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
-import { contactStep } from "../../../qb/js/sim/coverage.js";
-import { launch } from "../../../qb/js/sim/ball.js";
-import { pressureRead } from "../../../qb/js/sim/rush.js";
+import { contactStep } from "./classic-coverage.js";
+import { launch } from "./classic-ball.js";
+import { pressureRead } from "./classic-rush.js";
 import { ARCHETYPES } from "./schema.js";
 import { checkLivePassLegality } from "./nfl-rules.js";
 import { compileCustomRoute } from "./custom-routes.js";
