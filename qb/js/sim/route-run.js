@@ -283,11 +283,13 @@ function reshape(state, r, route, g, edge, run) {
   const last = pts[pts.length - 1];
   const open = END_LINE_OPP - los > 24;
   const free = !FIXED.has(key) && !r.jetSnap;
-  // A slant's first steps go a little deeper.
+  // A slant's or a shallow's corner goes a little deeper, since he bends
+  // through it from well before it.
   if (free && key === "slant" && !route.customDepth && pts.length > 2) {
-    pts[0].y += 0.9 + dd * 0.6;
-    pts[1].y += 0.5 + dd * 0.4;
+    pts[0].y += 1.2 + dd * 0.6;
+    pts[1].y += 0.8 + dd * 0.4;
   }
+  if (free && key === "shallow" && !route.customDepth && pts.length > 2) pts[0].y += 1;
   // A little spread in the stem.
   if (free && gs.length && !route.customDepth && !route.vertical && pts[0].y - los > 4) {
     const k = pts[0].y - los > 9 ? 1.3 : 0.6;
@@ -382,7 +384,7 @@ function mkLeg(run, a, i, j, ax, ay, bx, by, prev) {
     v: run.pace, vEnd: run.pace, lead: 0, dec: a.decel * RUN.brakeStop, lat: a.lat * 0.7,
     kind: null, turn: 0, hold: 0, holdFor: 0, drive: RUN.drive * run.body.drive, end: null, back: false,
     style: run.styles[i] ?? 0.5, wall: null, drawn: l, b: -1, quiet: false, used: 0,
-    f: null, d0: 0, up: false, pivot: false, vEst: 0, vIn: 0,
+    f: null, d0: 0, up: false, pivot: false, build: false, vEst: 0, vIn: 0,
   };
 }
 
@@ -604,8 +606,8 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     }
     let kept = row.kept;
     let lat = row.lat;
-    // A slant bends inside on a wide arc.
-    const slant = route.key === "slant" && k === 0;
+    // Slants and shallows bend inside while still building speed.
+    const slant = (route.key === "slant" || route.key === "shallow") && k === 0 && from === 0 && !run.jet && deg < 80;
     const arc = slant || ARCS.has(route.key) || CROSS.has(route.key) || route.key === "wheel" || route.key === "checkdown" || L.up;
     if (deg >= RUN.square && !(arc && deg < 70) && !(k === 0 && v < 4.8 && deg < 72 && route.key !== "angle")) {
       L.kind = "square";
@@ -617,13 +619,14 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     } else {
       L.kind = "speed";
       lat *= lerp(1.12, 0.85, L.style);
-      if (slant) lat *= 0.6;
+      if (slant) lat *= route.key === "slant" ? 0.92 : 0.85;
       else if (arc) lat = Math.max(lat, 5);
       L.vEnd = kept < 1 && v > 4.8 ? v * kept : 99;
       L.dec = a.decel * 0.4;
       N.drive = RUN.drive * run.body.drive * (k === 0 ? 1 : 0.9);
     }
-    if (route.key === "wheel") L.vEnd = 99;
+    if (route.key === "wheel" || slant) L.vEnd = 99;
+    L.build = slant;
     lat = Math.min(a.lat * RUN.cutLat, lat * (a.lat / 7.48) * (run.body.lat || 1));
     const vEst = v;
     let vc = Math.min(v, L.vEnd);
@@ -631,7 +634,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     const tan = sin(half) / cos(half);
     // The arc has to fit the legs either side of it.
     const wheel = route.key === "wheel" && k === 0 && !lead0;
-    const inRoom = (L.l - L.used) * (wheel ? 0.9 : k === 0 && !lead0 ? (L.l < 5 && !slant ? 0.4 : 0.6) : 0.85);
+    const inRoom = (L.l - L.used) * (wheel ? 0.9 : slant ? (route.key === "slant" ? 0.62 : 0.7) : k === 0 && !lead0 ? (L.l < 5 ? 0.4 : 0.6) : 0.85);
     const outRoom = N.l * (N.end && !N.wall ? 0.45 : N.wall ? 0.5 : legs[k + 2] ? 0.5 : 0.8);
     const most = Math.max(0.4, Math.min(inRoom, outRoom, L.kind === "square" ? RUN.leadSquare : wheel ? 8 : RUN.leadSpeed));
     let need = RUN.leadK * ((vc * vc) / lat) * tan;
@@ -639,7 +642,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
       // Tighten the arc a little, then slow for it.
       lat = Math.min(a.lat * (L.kind === "square" || (arc && !slant) ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
       const fit = Math.max(2.8, Math.sqrt((lat * most * 1.05) / (tan * RUN.leadK)));
-      if (vc > fit) {
+      if (vc > fit && !slant) {
         vc = fit;
         L.vEnd = fit;
       }
@@ -820,7 +823,7 @@ export function planRoute(state, r, o = {}) {
     clock: o.clock ?? edge < 2, los: state.los, qx: q.x, qy: q.y, jet: !!r.jetSnap, body: { ...body },
     legs: null, k: 0, cutT: -9, rel: null, ready: false, readyT: Infinity, now: 0, d: 0, grow: 0, push: 0,
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
-    key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false,
+    key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false, escortT: -1,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
@@ -1028,7 +1031,7 @@ export function runStep(r, t, dt) {
       const inside = off * sg;
       const need = inside > 0.05 ? (v * v * (1 - c)) / inside : 99;
       lat = clamp(need, C.lat * 0.6, C.lat * RUN.tighten);
-      if (need > lat * 1.2 && rem > 0.25) {
+      if (need > lat * 1.2 && rem > 0.25 && !C.build) {
         want = Math.min(want, Math.max(2.8, C.hold * 0.85, Math.sqrt((lat * Math.max(inside, 0.3)) / Math.max(0.05, 1 - c))));
         dec = Math.max(dec, a.decel * 0.6);
       }
@@ -1171,6 +1174,8 @@ function thrownLegs(r) {
 
 const H = 1 / 60;
 const HORIZON = 4;
+// A rollout already run from this same state. It only saves time: every
+// input the rollout reads is checked, so a copied snap predicts the same.
 const cache = new WeakMap();
 
 function rollout(state, r, heldFor, thrown) {
@@ -1179,13 +1184,13 @@ function rollout(state, r, heldFor, thrown) {
   if (!pair) cache.set(run, (pair = [null, null]));
   const slot = thrown && run.aim && !run.thrown ? 1 : 0;
   let c = pair[slot];
-  if (c && c.t === state.t && c.x === r.x && c.y === r.y && c.legs === run.legs && c.heldFor === heldFor) return c;
+  if (c && c.t === state.t && c.x === r.x && c.y === r.y && c.legs === run.legs && c.heldFor === heldFor && c.vx === r.vx && c.vy === r.vy && c.k === run.k && c.d === run.d && c.held === (r.held ?? 1) && c.startAt === r.startAt) return c;
   const g = ghostOf(r);
   if (slot) {
     g.route.run.legs = thrownLegs(r);
     g.route.run.thrown = true;
   }
-  c = { t: state.t, x: r.x, y: r.y, legs: run.legs, heldFor, held: r.held ?? 1, g, xs: [r.x], ys: [r.y], over: false, n: 0 };
+  c = { t: state.t, x: r.x, y: r.y, vx: r.vx, vy: r.vy, k: run.k, d: run.d, startAt: r.startAt, legs: run.legs, heldFor, held: r.held ?? 1, g, xs: [r.x], ys: [r.y], over: false, n: 0 };
   pair[slot] = c;
   return c;
 }
@@ -1727,9 +1732,11 @@ function giveWay(r, tr, m, o, t, i, from) {
 // on a while, then everyone eases off inside the field.
 export function afterCatch(state, c, dt) {
   const since = state.t - state.yacStart;
+  // (On the step of the catch they have run their routes already.)
+  if (since <= 0) return;
   for (const r of state.receivers) {
     const run = r.route && r.route.run;
-    if (!run || r === c || r.screenBlock || r.status === "blocking" || !r.kin || r.kin.asked) continue;
+    if (!run || r === c || r.screenBlock || r.status === "blocking" || run.escortT === state.t) continue;
     const v = speedOf(r);
     if (v < 0.05) continue;
     const L = run.legs[run.k];

@@ -247,3 +247,25 @@ test("the helpers the renderer runs a copy of a route with stay exported", () =>
   }
   assert.ok(Number.isFinite(c.x) && gap(c, r) > 2);
 });
+
+test("after the catch the others run on, with or without p.kin", () => {
+  const play = (seed, kin) => {
+    const { s, r } = solo("dig", { seed, coverage: "cover3" }, { routes: { b1: "go", b2: "go" } });
+    if (!kin) for (const p of [...s.offense, ...s.defense]) p.kin = null;
+    until(s, r.breaks[0].t - 0.3);
+    command(s, { type: "look", id: r.id });
+    command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+    while (s.phase === "live" || s.phase === "air") step(s);
+    if (s.phase !== "yac" || s.carrier !== r.id) return null;
+    const o = s.receivers.find((p) => p.route.key === "go");
+    const y0 = o.y;
+    while (s.phase === "yac" && s.t < s.yacStart + 0.8) step(s);
+    return { ran: (o.y - y0) / (s.t - s.yacStart), at: s.receivers.map((p) => [p.x, p.y]) };
+  };
+  let seed = 1;
+  let a = play(seed, true);
+  while (!a && seed < 10) a = play(++seed, true);
+  assert.ok(a, "a catch");
+  assert.ok(a.ran > 5, `he carries on downfield at ${a.ran.toFixed(1)} yd/s`);
+  assert.deepEqual(play(seed, false), a);
+});
