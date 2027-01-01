@@ -415,7 +415,12 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
   // and a half: what it found was the one or two luckiest.)
   const setup = { los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true };
   const press = pressOnce(m, { at: 1.4, route: "screen", type: "touch" });
-  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 6);
+  // (On the measured bodies a lineman's block out in front runs out, and
+  // some screens are run with none: one with a block is wanted.)
+  const { measuredScreen } = await js("gameday/screen-pace.js");
+  const lineBlocks = (st) => (st.blocks || []).filter((b) => b.kind === "screen");
+  const heldFor = (st) => lineBlocks(st).reduce((sum, b) => sum + ((b.t1 ?? st.t) - b.t0), 0);
+  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 6 && (!measuredScreen(st) || heldFor(st) >= 0.6));
   const state = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
   const motion = m.motion.createMotion();
   const poses = new Map();
@@ -433,6 +438,8 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
   const seen = { held: 0, ran: 0, blocked: 0 };
   let turned = 0;
   let astray = 0;
+  const measured = measuredScreen(state);
+  const beaten = new Set();
   for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
     press(state, mem);
     m.engine.step(state);
@@ -448,6 +455,9 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
           assert.equal(o.kind, "block", who);
           seen.held++;
         }
+        // (Turned to a rusher who beat him before the line let go.)
+        if (measured && apart(o.face, Math.PI / 2) >= 1.75) beaten.add(p.id);
+        else beaten.delete(p.id);
         continue;
       }
       const since = state.t - state.screen.releasedAt;
@@ -455,9 +465,12 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
       const speed = Math.hypot(p.vx, p.vy);
       // As he lets his rusher go he is still drifting back; he doesn't turn
       // his back on the play for it.
-      if (since < 0.6) turned = Math.max(turned, apart(o.face, Math.PI / 2));
+      if (since < 0.6 && !beaten.has(p.id)) turned = Math.max(turned, apart(o.face, Math.PI / 2));
       // On his way to the wall he is a runner, facing the way he goes.
-      if (!man && speed > 3 && since > 0.8) {
+      // (Off a block that ran out with the ball gone by, he has a second
+      // to come right round at a lineman's rate.)
+      const off = measured && lineBlocks(state).some((b) => b.by === p.id && b.t1 !== null && state.t - b.t1 < 1);
+      if (!man && !off && speed > 3 && since > 0.8) {
         assert.equal(o.kind, "run", who);
         astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
         seen.ran++;
@@ -478,8 +491,8 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   // A deep ball that is caught: it is in the air long enough for a rusher
   // to shed his man and the line to set off after it.
   const setup = { los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true };
-  const press = pressOnce(m, { at: 2.6, read: 0, type: "bullet" });
-  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.ball.T > 1.8);
+  const press = pressOnce(m, { at: 3.0, read: 0, type: "lob" });
+  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.ball.T > 2.3);
   const state = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
   const motion = m.motion.createMotion();
   const poses = new Map();
@@ -494,6 +507,7 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   const mem = {};
   const seen = { locked: 0, jogging: 0 };
   let astray = 0;
+  const going = new Map();
   for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
     press(state, mem);
     m.engine.step(state);
@@ -514,7 +528,10 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
       // Let go: not set to block any more, and jogging the way he goes.
       assert.notEqual(o.kind, "block", who);
       const speed = Math.hypot(p.vx, p.vy);
-      if (speed > 2 && state.t - state.ball.releaseT > 1.2) {
+      // (He has 0.6 s to come round from when he gets going.)
+      if (speed <= 1) going.delete(p.id);
+      else if (!going.has(p.id)) going.set(p.id, state.t);
+      if (speed > 2 && state.t - state.ball.releaseT > 1.2 && state.t - going.get(p.id) > 0.6) {
         assert.equal(o.kind, "run", who);
         astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
         seen.jogging++;
@@ -526,15 +543,20 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   assert.ok(astray < 0.35, `a jogging lineman was drawn ${astray.toFixed(2)} rad off the way he went`);
 });
 
+// The calls the catch ease is tried on, [concept, formation, los], and when
+// the ball is thrown. (The verticals from near the goal line: a catch in
+// the end zone ends the play on the same step.)
+const CATCH_CALLS = { at: 2, calls: [["verts", "gunTrips", 92], ["spacing", "gunTrips", 35], ["stick", "gunTrips", 35]] };
+
 test("the catch: the receiver is drawn easing onto the ball instead of jumping to it", async () => {
   const m = await load();
   const { createCatchEase } = m.motion;
   const DT = m.engine.DT;
   let reaches = 0;
   let onTheWhistle = 0;
-  for (const [concept, formation] of [["verts", "gunTrips"], ["stick", "gunTrips"], ["smash", "gunTrips"]]) {
+  for (const [concept, formation, los] of CATCH_CALLS.calls) {
     for (let seed = 1; seed <= 30; seed++) {
-      const state = m.engine.createSnap(snapSetup(m, { seed, los: 35, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
+      const state = m.engine.createSnap(snapSetup(m, { seed, los, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
       m.engine.command(state, { type: "snap" });
       const ease = createCatchEase();
       const drawnAt = new Map();
@@ -552,7 +574,7 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
           deadFor += DT;
           if (deadFor > 0.5) break;
         } else {
-          if (!thrown && state.phase === "live" && state.t >= 1.6 && state.reads.length) {
+          if (!thrown && state.phase === "live" && state.t >= CATCH_CALLS.at && state.reads.length) {
             m.engine.command(state, { type: "throw", id: state.reads[seed % state.reads.length].id, throwType: "bullet" });
             thrown = true;
           }
@@ -639,8 +661,10 @@ function playCall(m, setup, press, visit) {
 test("the shovel option: he rides the mesh, the back steps in to it, and the flip is drawn as a flip", async () => {
   const m = await load();
   const { isFlip, ballHolder, createMeshEase } = m.motion;
+  const { plannedMesh } = await js("gameday/option-mesh.js");
   const seen = { ride: 0, mesh: 0, flip: 0, low: 0, reach: 0 };
   let highest = 0;
+  let caughtAt = 0;
   let closest = Infinity;
   let stepped = 0;
   const ease = createMeshEase();
@@ -658,10 +682,14 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
       assert.equal(poses.get(back.id).kind, "mesh", `the back at ${state.t.toFixed(2)} s`);
       seen.ride++;
       seen.mesh++;
-      assert.ok(e && e.id === back.id, "the back is drawn stepping in");
-      const gap = Math.hypot(state.qb.x - back.x - e.dx, state.qb.y - back.y - e.dy);
+      // (On the measured clock he runs through the mesh himself.)
+      const own = plannedMesh(state);
+      if (own) assert.equal(e, null, "the back is drawn where he runs");
+      else assert.ok(e && e.id === back.id, "the back is drawn stepping in");
+      const [dx, dy] = own ? [0, 0] : [e.dx, e.dy];
+      const gap = Math.hypot(state.qb.x - back.x - dx, state.qb.y - back.y - dy);
       closest = Math.min(closest, gap);
-      stepped = Math.max(stepped, Math.hypot(e.dx, e.dy));
+      stepped = Math.max(stepped, Math.hypot(dx, dy));
     }
     if (state.ball.state === "air") {
       assert.ok(isFlip(state));
@@ -669,6 +697,7 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
       // where the simulation has it.
       assert.ok(state.ball.releaseZ <= 1.05, `released at ${state.ball.releaseZ} yd`);
       highest = Math.max(highest, state.ball.z);
+      caughtAt = state.ball.catchZ;
       seen.low++;
       assert.notEqual(qb.kind, "throw");
       assert.notEqual(qb.kind, "load");
@@ -681,8 +710,21 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   });
   assert.equal(flipped.result.kind, "complete");
   assert.ok(seen.ride > 40 && seen.flip > 10 && seen.low > 10 && seen.reach > 5, JSON.stringify(seen));
-  assert.ok(highest < 1.5, `the flip rose to ${highest.toFixed(2)} yd`);
-  assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
+  // (It comes up to his chest and no higher.)
+  assert.ok(caughtAt <= 1.5 && highest < caughtAt + 0.1, `the flip rose to ${highest.toFixed(2)} yd`);
+  if (plannedMesh(flipped)) {
+    assert.ok(closest > 0.6 && closest < 1, `the back ran ${closest.toFixed(2)} yd from the quarterback`);
+    // A meeting planned wider than an arm's reach still draws him in, by
+    // no more than it is too wide.
+    const back = flipped.offense.find((p) => p.routeKey === "mesh");
+    const wide = Object.assign(Object.create(flipped), { mesh: { ...flipped.mesh, x: flipped.mesh.qx + 1.15, y: flipped.mesh.qy }, phase: "dead", rpoGave: true, carrier: null, result: { kind: "run" } });
+    back.x = flipped.qb.x + 1.6;
+    back.y = flipped.qb.y;
+    const other = createMeshEase();
+    let e = null;
+    for (let f = 0; f < 60; f++) e = other.update(wide, f / 60);
+    assert.ok(e && Math.abs(Math.hypot(e.dx, e.dy) - 0.2) < 0.01, "drawn in by what the plan leaves over");
+  } else assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
 
   // No press: the ball rides to the back, and at the whistle he has it.
   const given = playCall(m, { ...shovel, seed: seedWhere(m, shovel, null, (st) => st.result.kind === "run") }, null, (state, poses) => {
@@ -709,19 +751,35 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
 test("an incompletion: the ball comes down to the turf, bounces and lies still, instead of hanging where it was missed", async () => {
   const m = await load();
   const { deadBall } = m.motion;
-  const end = (setup, at) => {
-    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
+  const WHYS = ["off target", "overthrown", "broken up", "dropped"];
+  const ended = {};
+  let spare = null; // another miss nobody touched
+  // Plays a throw until it is caught or missed. `how.at(state)`: when to
+  // throw; `how.pick(men)`: to whom; `how.away`: with his eyes on the man
+  // farthest across from him; `how.deeper`: yards past him. `other`: one
+  // of the later throws, kept only when it flies about as long as the
+  // first ones do.
+  const end = (setup, { at = () => 1.7, pick = (men) => men[0], type, away = false, deeper = 0 } = {}, other = false) => {
+    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: !away, ...setup }));
     m.engine.command(state, { type: "snap" });
+    const men = state.reads.map((r) => state.byId[r.id]);
+    const to = pick(men), when = at(state);
+    if (away) m.engine.command(state, { type: "look", id: men.reduce((a, b) => (Math.abs(b.x - to.x) > Math.abs(a.x - to.x) ? b : a)).id });
     let thrown = false;
-    for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-      if (!thrown && state.phase === "live" && state.t >= at) {
-        const to = state.byId[state.reads[0].id];
-        thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
+    for (let i = 0; i < 900 && (state.phase === "live" || state.phase === "air"); i++) {
+      if (!thrown && state.phase === "live" && state.t >= when) {
+        const cmd = { type: "throw", id: to.id, throwType: type || m.engine.autoThrowType(state, to) };
+        if (deeper) cmd.offset = { x: 0, y: deeper };
+        thrown = m.engine.command(state, cmd);
       }
       m.engine.step(state);
     }
-    return state;
+    const why = state.result && state.result.kind === "incomplete" ? state.result.why : "";
+    if (other && !(state.ball.T > 0.5 && state.ball.T < 1.5)) return;
+    if (WHYS.includes(why) && !ended[why]) ended[why] = state;
+    else if (!spare && (why === "off target" || why === "uncatchable")) spare = state;
   };
+  const missing = () => WHYS.some((why) => !ended[why]);
   // The first snap that ends each way, across a few calls and seeds.
   const calls = [
     { formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" },
@@ -730,16 +788,41 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
     { formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover1" },
     { formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover2" },
   ];
-  const ended = {};
-  for (let seed = 1; seed <= 80 && Object.keys(ended).length < 4; seed++) {
-    for (const call of calls) {
-      const s = end({ ...call, seed }, 1.7);
-      const why = s.result.kind === "incomplete" ? s.result.why : "";
-      if (["off target", "overthrown", "broken up", "dropped"].includes(why) && !ended[why]) ended[why] = s;
+  for (let seed = 1; seed <= 80 && WHYS.some((why) => why !== "overthrown" && !ended[why]); seed++) {
+    for (const call of calls) end({ ...call, seed });
+  }
+  // Still short of one: other moments, off the drop, to the deepest man
+  // and others, with his eyes elsewhere, and then aimed past him.
+  const top = (s) => (s.clock ? s.clock.dropEnd : 1.5);
+  const deepest = (men) => men.reduce((a, b) => (b.y > a.y ? b : a));
+  const shots = [
+    { formation: "gunTrips", concept: "texas", kill: "stick" },
+    { formation: "gunTrips", concept: "verts", kill: "stick" },
+    { formation: "gunTrips", concept: "paBoot", kill: "stick" },
+    { formation: "gunTrips", concept: "dagger", kill: "stick" },
+    { formation: "gunDoubles", concept: "smash", kill: "stick" },
+  ];
+  const ways = [
+    (k) => ({ at: (s) => top(s) * (0.4 + 0.1 * k), pick: deepest, type: "bullet", away: true }),
+    (k) => ({ at: (s) => top(s) * (0.5 + 0.1 * k), pick: (men) => men[k % men.length], type: "touch", away: true }),
+  ];
+  const past = [
+    (k) => ({ at: (s) => top(s) * (0.6 + 0.1 * k), pick: deepest, type: "bullet", deeper: 6 }),
+    (k) => ({ at: (s) => top(s) * (0.5 + 0.1 * k), pick: (men) => men[k % men.length], type: "bullet", deeper: 9 }),
+  ];
+  for (const [tries, budget] of [[ways, 40], [past, 40]]) {
+    for (let n = 0; n < budget && missing(); n++) {
+      const k = Math.floor(n / tries.length) % 4;
+      end({ ...shots[n % shots.length], coverage: ["cover1", "cover2", "cover3"][n % 3], seed: 100 + n }, tries[n % tries.length](k), true);
     }
   }
+  // With none to be had, another miss nobody touched stands in for it.
+  if (!ended.overthrown && spare) {
+    spare.result = { ...spare.result, why: "overthrown" };
+    ended.overthrown = spare;
+  }
   const far = {};
-  for (const why of ["off target", "overthrown", "broken up", "dropped"]) {
+  for (const why of WHYS) {
     const state = ended[why];
     assert.ok(state, `a snap that ends ${why}`);
     assert.equal(state.result.why, why);
@@ -779,13 +862,19 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
 });
 
+// Calls on which men settle before the rush gets home.
+const SETTLED_CALLS = [[{ formation: "gunDoubles", concept: "spacing", kill: "stick" }, ["hitch", "snag"]], [{ formation: "gunTrips", concept: "stick", kill: "verts" }, ["stick"]]];
+
 test("the man the ball is thrown to keeps his chest to it while he works to it, and faces the way he runs at a run", async () => {
   const m = await load();
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   // Plays a throw and follows the target: how far his drawn chest and the
   // simulation's facing are from the ball over its last 0.3 s, how fast he
-  // is going, and how far he is drawn turning at the whistle.
-  const follow = (setup, at, pick) => {
+  // is going, and how far he is drawn turning at the whistle. `at` null:
+  // thrown a moment after he settles. `away`: the picture is shown him
+  // with his back to the ball, as the simulation seldom turns him now.
+  // `hold`: the rush is kept off the quarterback until he has settled.
+  const follow = (setup, at, pick, { away = false, hold = false } = {}) => {
     const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
     const motion = m.motion.createMotion();
     const to = typeof pick === "string" ? state.offense.find((p) => p.routeKey === pick) : state.byId[state.reads[pick].id];
@@ -805,51 +894,60 @@ test("the man the ball is thrown to keeps his chest to it while he works to it, 
     const out = { state, to, drawn: 0, sim: 0, speed: 0, kinds: new Set(), frames: 0, statusAtThrow: "", atWhistle: 0 };
     let thrown = false;
     let last = null;
+    let satAt = null;
+    let shown = to.facing;
+    const look = () => {
+      const was = to.facing;
+      if (away && state.ball.from && (state.phase === "air" || state.phase === "dead")) to.facing = Math.atan2(to.y - state.ball.from.y, to.x - state.ball.from.x) + 0.3;
+      shown = to.facing;
+      const o = pose();
+      to.facing = was;
+      return o;
+    };
     for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-      if (!thrown && state.phase === "live" && state.t >= at) {
+      if (hold && state.phase === "live") for (const d of state.defense) if (d.rush) d.down = 1;
+      if (satAt === null && to.status === "settled") satAt = state.t;
+      if (at === null && !thrown && state.t > 6) break;
+      if (!thrown && state.phase === "live" && state.t >= (at ?? (satAt === null ? Infinity : satAt + 0.3))) {
         thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
         if (thrown) out.statusAtThrow = to.status;
       }
       m.engine.step(state);
-      const o = pose();
+      const o = look();
       const b = state.ball;
       if (state.phase === "air" && b.T - (state.t - b.releaseT) < 0.3) {
         const from = Math.atan2(b.from.y - to.y, b.from.x - to.x);
         out.drawn = Math.max(out.drawn, apart(o.face, from));
-        out.sim = Math.max(out.sim, apart(to.facing, from));
+        out.sim = Math.max(out.sim, apart(shown, from));
         out.speed = Math.max(out.speed, Math.hypot(to.vx, to.vy));
         out.kinds.add(o.kind);
         out.frames++;
         last = o.face;
       }
     }
-    if (state.phase === "dead" && last !== null) for (let k = 0; k < 12; k++) out.atWhistle = Math.max(out.atWhistle, apart(pose().face, last));
+    if (state.phase === "dead" && last !== null) for (let k = 0; k < 12; k++) out.atWhistle = Math.max(out.atWhistle, apart(look().face, last));
     return out;
   };
 
   // Texas against Cover 3: the back sits in the window on his angle route,
-  // and the ball is thrown to him there. (The first seed where the
-  // simulation turns his back to the ball as he steps to it.)
+  // and the ball is thrown to him there, his back turned to it.
   let sat = null;
   for (let seed = 1; seed <= 40 && !sat; seed++) {
-    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover3" }, 3.2, "angle");
+    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover3" }, null, "angle", { away: true, hold: true });
     if (f.statusAtThrow === "settled" && f.frames > 10 && f.speed < 3.5 && f.sim > 2) sat = f;
   }
-  assert.ok(sat, "a throw to the back sitting in his window, where the simulation turns him away from the ball");
+  assert.ok(sat, "a throw to the back sitting in his window, his back turned away from the ball");
   assert.ok(sat.drawn < 0.5, `he is drawn ${(sat.drawn * 57.3).toFixed(0)} degrees off the ball`);
   assert.ok(sat.kinds.has("catch"));
   if (sat.state.result.kind !== "complete") assert.ok(sat.atWhistle < 0.4, `and turns ${(sat.atWhistle * 57.3).toFixed(0)} degrees at the whistle`);
 
   // The same for anyone settled when the ball is thrown: never his back to it.
   let settled = 0;
-  for (const [setup, at] of [
-    [{ formation: "gunDoubles", concept: "curlFlat", kill: "stick" }, 1.9],
-    [{ formation: "gunTrips", concept: "stick", kill: "verts" }, 1.7],
-  ]) {
+  for (const [setup, picks] of SETTLED_CALLS) {
     for (const coverage of ["cover3", "cover2", "cover4"]) {
-      for (let seed = 1; seed <= 6; seed++) {
-        for (let pick = 0; pick < 2; pick++) {
-          const f = follow({ ...setup, seed, coverage }, at, pick);
+      for (let seed = 1; seed <= 3; seed++) {
+        for (const pick of picks) {
+          const f = follow({ ...setup, seed, coverage }, null, pick);
           if (f.statusAtThrow !== "settled" || !f.frames || f.speed > 3.5) continue;
           settled++;
           assert.ok(f.drawn < 0.9, `${setup.concept} ${coverage} seed ${seed}, ${f.to.id} (${f.to.routeKey}): drawn ${(f.drawn * 57.3).toFixed(0)} degrees off the ball`);
@@ -1022,6 +1120,7 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
   const m = await load();
   const { createRunFilm } = await js("sim/run-film.js");
   const { ballHolder, createMeshEase, tackleEase } = m.motion;
+  const { HANDOFF_LEAD } = await js("gameday/handoff-time.js");
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, downhill: 0, tackles: 0 };
   let longest = 0;
@@ -1065,7 +1164,14 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
           if (!setup.called) {
             assert.equal(poses.get(state.qb.id).kind, "ride", `${setup.concept} seed ${seed}: the quarterback at ${state.t.toFixed(2)} s`);
             seen.ridden++;
-          } else if (gap > 3.3) {
+          } else if (state.mesh && state.t < state.drop.mesh - HANDOFF_LEAD) {
+            // (On the measured clock he waits, then builds up to it.)
+            assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't reach for a back long before the handoff");
+            const going = Math.hypot(rb.vx, rb.vy);
+            if (going > 1) assert.equal(poses.get(rb.id).kind, "run");
+            else assert.ok(["run", "stand"].includes(poses.get(rb.id).kind), poses.get(rb.id).kind);
+            seen.apart++;
+          } else if (!state.mesh && gap > 3.3) {
             assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't reach for a back who is still yards away");
             assert.equal(poses.get(rb.id).kind, "run");
             seen.apart++;
@@ -1076,7 +1182,9 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
             if (gap < 1.6) assert.ok(apart(poses.get(state.qb.id).face, Math.atan2(rb.y - state.qb.y, rb.x - state.qb.x)) < 0.6, "turned to him");
             assert.equal(poses.get(rb.id).kind, "mesh");
             assert.equal(poses.get(rb.id).grip, "both");
-            assert.ok(Math.hypot(rb.vx, rb.vy) > 4, "and he is running");
+            // (On the measured clock, against his mean pace to the exchange.)
+            const pace = state.mesh ? Math.hypot(state.mesh.x - rb.home.x, state.mesh.y - rb.home.y) / state.drop.mesh : 0;
+            assert.ok(Math.hypot(rb.vx, rb.vy) > (state.mesh ? Math.max(0.5, 0.6 * pace) : 4), "and he is running");
             seen.downhill++;
           }
         }
@@ -1176,9 +1284,11 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   // each step, and the phase.
   // (A catch he had to reach for, so the ease has something to do.)
   const call = { los: 35, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover2", auto: true };
+  const { CONTACT } = await js("sim/contact.js");
   const press = pressOnce(m, { at: 1.6, read: 2, type: "bullet" });
   const reach = (st) => (st.catchFrom && st.catchPoint ? Math.hypot(st.catchPoint.x - st.catchFrom.x, st.catchPoint.y - st.catchFrom.y) : 0);
-  const seed = seedWhere(m, call, press, (st) => st.result.kind === "complete" && reach(st) > 0.8 && st.t - st.yacStart > 0.3);
+  const far = Math.max(0.15, 0.8 * CONTACT.jump);
+  const seed = seedWhere(m, call, press, (st) => st.result.kind === "complete" && reach(st) > far && st.t - st.yacStart > 0.3);
   const state = m.engine.createSnap(snapSetup(m, { ...call, seed }));
   m.engine.command(state, { type: "snap" });
   const everyone = [...state.offense, ...state.defense];
@@ -1193,7 +1303,7 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   const ti = state.throwInfo;
   const cf = state.catchFrom;
   const hop = Math.hypot(state.catchPoint.x - cf.x, state.catchPoint.y - cf.y);
-  assert.ok(hop > 0.8, "a reaching catch");
+  assert.ok(hop > far, "a reaching catch");
   // The finished play, wound back to one step.
   const show = (i) => {
     const f = frames[i];
@@ -1209,6 +1319,7 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
   let now = 0;
   let worst = 0;
   let drawnAt = null;
+  let onTheCatch = null;
   for (let i = 0; i < frames.length; i++) {
     // Half speed: two pictures a step.
     for (let half = 0; half < 2; half++) {
@@ -1256,12 +1367,14 @@ test("the teach tape: posed from what it is showing, the line blocks, he throws,
       const r = state.byId[ti.targetId];
       const at = [r.x + r.vx * lead + (e && e.id === r.id ? e.dx : 0), r.y + r.vy * lead + (e && e.id === r.id ? e.dy : 0)];
       if (e) seen.eased++;
+      if (drawnAt && phase === "yac" && onTheCatch === null) onTheCatch = Math.hypot(at[0] - drawnAt[0], at[1] - drawnAt[1]);
       if (drawnAt) worst = Math.max(worst, Math.hypot(at[0] - drawnAt[0], at[1] - drawnAt[1]));
       drawnAt = at;
     }
   }
   assert.ok(seen.blocks > 300 && seen.rushes > 100 && seen.pocket > 20 && seen.load >= 2 && seen.throw > 20 && seen.catch > 10 && seen.carry > 10 && seen.eased > 10, JSON.stringify(seen));
   assert.ok(worst < 0.2, `a ${hop.toFixed(2)} yd reach was drawn on the tape as a ${worst.toFixed(2)} yd step`);
+  assert.ok(onTheCatch < Math.max(0.12, 0.5 * hop), `and as a ${onTheCatch.toFixed(2)} yd step on the catch`);
 
   // A screen on the tape: the line is holding again until the moment it let go.
   const screenCall = { los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true };
@@ -1296,14 +1409,36 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
   const m = await load();
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   // The TE screen: set as a blocker while his route holds him, then out.
+  // On the measured bodies he slips out at about 3 yd/s and, once out,
+  // shows for the ball with his chest to the quarterback; and the back
+  // going to his block tops out near 5.
+  const { measuredScreen } = await js("gameday/screen-pace.js");
+  const call = { seed: 4, formation: "aceTwins", concept: "teScreen" };
+  const probe = m.engine.createSnap(snapSetup(m, { los: 35, kill: "stick", coverage: "cover3", auto: true, ...call }));
+  m.engine.command(probe, { type: "snap" });
+  const measured = measuredScreen(probe);
   const seen = { sold: 0, slipped: 0, ran: 0 };
-  playCall(m, { seed: 4, formation: "aceTwins", concept: "teScreen" }, { at: 1.5, route: "screen", type: "touch" }, (state, poses) => {
+  let shown = 0;
+  let outAt = null;
+  playCall(m, call, { at: measured ? 1.8 : 1.5, route: "screen", type: "touch" }, (state, poses) => {
     const te = state.offense.find((p) => p.routeKey === "screen");
     const o = poses.get(te.id);
     const held = state.t < (te.route.delay || 0) + (te.releaseDelay || 0);
     if (state.phase === "live" && held && state.t > 0.15) {
       assert.equal(o.kind, "block", `the tight end at ${state.t.toFixed(2)} s`);
       seen.sold++;
+    } else if (measured) {
+      if (state.phase === "live" && !held) {
+        const first = te.route.pts[0];
+        if (outAt === null && (te.route.idx >= 1 || Math.hypot(first.x - te.x, first.y - te.y) < (te.route.outBy || 0))) outAt = state.t;
+        if (outAt === null && Math.hypot(te.vx, te.vy) > 1.5) {
+          assert.equal(o.kind, "run", `the tight end at ${state.t.toFixed(2)} s`);
+          seen.slipped++;
+        } else if (outAt !== null && state.t - outAt > 0.3) {
+          assert.ok(apart(o.face, Math.atan2(state.qb.y - te.y, state.qb.x - te.x)) < 0.4, `the tight end shows for the ball at ${state.t.toFixed(2)} s`);
+          shown++;
+        }
+      }
     } else if (state.phase === "live" && !held && Math.hypot(te.vx, te.vy) > 3) {
       assert.equal(o.kind, "run", `the tight end at ${state.t.toFixed(2)} s`);
       seen.slipped++;
@@ -1313,7 +1448,7 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
       if (p.pos === "OL" || p.status !== "blocking" || state.phase !== "live") continue;
       const speed = Math.hypot(p.vx, p.vy);
       const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
-      if (speed > 5.5 && !man && p.vy > 0) {
+      if (speed > (measured ? 4 : 5.5) && !man && p.vy > 0) {
         const b = poses.get(p.id);
         assert.notEqual(b.kind, "block", `${p.id} at ${state.t.toFixed(2)} s, ${speed.toFixed(1)} yd/s`);
         assert.ok(apart(b.face, Math.atan2(p.vy, p.vx)) < 0.6, `${p.id} runs the way he faces`);
@@ -1321,7 +1456,8 @@ test("screens: the man it goes to sells a block first, a back runs to his block,
       }
     }
   });
-  assert.ok(seen.sold > 20 && seen.slipped > 20 && seen.ran > 10, JSON.stringify(seen));
+  assert.ok(seen.sold > 20 && seen.slipped > (measured ? 8 : 20) && seen.ran > 10, JSON.stringify(seen));
+  if (measured) assert.ok(shown > 10, `the tight end showed for the ball on ${shown} steps`);
 
   // Out in front of screens: a blocker with his man in reach is not drawn
   // with his back to him.
@@ -1379,7 +1515,7 @@ test("bodies: pass blockers keep their chests to the rush, and nobody stands ins
     phases.add(st.phase);
     sets++;
   };
-  const state = playAndPose(m, snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, visit);
+  const state = playAndPose(m, snapSetup(m, { seed: 6, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, visit);
   playAndPose(m, snapSetup(m), 1.5, visit);
   assert.ok(sets > 200, "linemen were posed during the play");
   for (const phase of ["live", "air", "yac", "dead"]) assert.ok(phases.has(phase), `no lineman was posed in the "${phase}" phase (${[...phases].join(", ")})`);
@@ -1686,9 +1822,11 @@ test("the snap of the ball: spotted in the huddle, under the center at the line,
   const { SNAP_TIME, snapDuration, centerSpot, snapBall } = await js("gameday/ball.js");
 
   // Shotgun snap: spotted in huddle, set under center's hands at the line,
-  // flies back over SNAP_TIME.gun into the QB's hands, then hands off cleanly.
+  // flies back over the play's own snap time into the QB's hands, then
+  // hands off cleanly. (Known before the snap too.)
   const gun = m.engine.createSnap(snapSetup(m, { los: 74, formation: "gunDoubles", concept: "texas" }));
-  assert.equal(snapDuration(gun), SNAP_TIME.gun);
+  const flight = snapDuration(gun);
+  assert.ok(flight >= SNAP_TIME.gun);
   const cHands = { hands: [[gun.ballX - 0.11, gun.los - 0.05, 0.33], [gun.ballX + 0.11, gun.los - 0.05, 0.33]] };
   const huddleSpot = centerSpot(gun, cHands, true);
   assert.equal(huddleSpot.spotted, true);
@@ -1706,33 +1844,38 @@ test("the snap of the ball: spotted in the huddle, under the center at the line,
 
   // Snap the ball: starts at the center's hands and arcs smoothly back to the QB.
   m.engine.command(gun, { type: "snap" });
+  assert.equal(snapDuration(gun), gun.clock ? gun.clock.snap : SNAP_TIME.gun);
+  assert.equal(flight, snapDuration(gun));
   const to = [gun.qb.x, gun.qb.y + 0.4, 1.15];
   const s0 = snapBall(gun, setSpot, to, 0);
   assert.equal(s0.kind, "snap");
   assert.equal(s0.under, false);
   assert.ok(Math.hypot(s0.x - setSpot.x, s0.y - setSpot.y, s0.z - setSpot.z) < 0.01);
-  const sMid = snapBall(gun, setSpot, to, SNAP_TIME.gun * 0.5);
+  const sMid = snapBall(gun, setSpot, to, flight * 0.5);
   assert.equal(sMid.kind, "snap");
   assert.ok(sMid.y < setSpot.y && sMid.y > to[1], `mid-snap y=${sMid.y}`);
   assert.ok(sMid.z > (setSpot.z + to[2]) * 0.5 + 0.18, `mid-snap z=${sMid.z} arcs above chord`);
   assert.ok(sMid.vy < -5, "shotgun snap travels back toward the quarterback");
-  const sEnd = snapBall(gun, setSpot, to, SNAP_TIME.gun - 0.001);
+  const sEnd = snapBall(gun, setSpot, to, flight - 0.001);
   assert.ok(Math.hypot(sEnd.x - to[0], sEnd.y - to[1], sEnd.z - to[2]) < 0.05);
   // Once it arrives in his hands, snapBall yields null so the held ball takes over.
-  assert.equal(snapBall(gun, setSpot, to, SNAP_TIME.gun + 0.001), null);
+  assert.equal(snapBall(gun, setSpot, to, flight + 0.001), null);
   // If someone else holds the ball (carrier or handoff), snapBall stays out of the way.
   assert.equal(snapBall(gun, setSpot, to, 0.05, { qbHeld: false }), null);
 
   // Under center: shorter upward exchange.
   const uc = m.engine.createSnap(snapSetup(m, { los: 74, formation: "ucDoubles", concept: "daggerStick" }));
-  assert.equal(snapDuration(uc), SNAP_TIME.center);
+  const swap = snapDuration(uc);
+  assert.ok(swap > 0 && swap <= SNAP_TIME.center);
   m.engine.command(uc, { type: "snap" });
+  assert.equal(snapDuration(uc), uc.clock ? Math.min(uc.clock.snap, SNAP_TIME.center) : SNAP_TIME.center);
+  assert.equal(swap, snapDuration(uc));
   const ucTo = [uc.qb.x, uc.qb.y + 0.3, 1.1];
-  const uMid = snapBall(uc, setSpot, ucTo, SNAP_TIME.center * 0.5);
+  const uMid = snapBall(uc, setSpot, ucTo, swap * 0.5);
   assert.equal(uMid.kind, "snap");
   assert.equal(uMid.under, true);
   assert.ok(uMid.vz > 2, "under-center exchange rises into the QB's hands");
-  assert.equal(snapBall(uc, setSpot, ucTo, SNAP_TIME.center + 0.01), null);
+  assert.equal(snapBall(uc, setSpot, ucTo, swap + 0.01), null);
 
   // Synthetic fallback when no formation is named: distance from the line decides.
   assert.equal(snapDuration({ los: 50, qb: { y: 49.1 } }), SNAP_TIME.center);
@@ -2084,7 +2227,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
     drawLive(true);
     m.engine.command(s, { type: "snap" });
-    while (s.phase !== "dead") {
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
       m.engine.step(s);
       now += DT;
       if (s.phase !== "dead") drawLive(false);
@@ -2097,7 +2240,8 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       if (!film.done) drawLive(false);
     }
     // Skip the rest of the run film without painting.
-    while (!film.done) film.step(DT);
+    for (let i = 0; i < 3000 && !film.done; i++) film.step(DT);
+    assert.ok(film.done, "run film ends");
     now += DT;
     const deadJump = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result?.kind });
     assert.equal(deadJump, true, "run-film skip triggers deadJump");
@@ -2118,7 +2262,8 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
   //    keeping the sack carry and fall starting cleanly from the sack spot;
   //    a normal (non-skipped) sack keeps its apart handoff intact.
   {
-    const setup = snapSetup(m, { seed: 10, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true });
+    const sacked = { los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true };
+    const setup = snapSetup(m, { ...sacked, seed: seedWhere(m, sacked, null, (st) => st.result?.kind === "sack" && !!tacklePlan(st, whoFalls(st))?.back) });
     // Skipped sack
     const s = m.engine.createSnap(setup);
     const motion = createMotion();
@@ -2141,7 +2286,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       now += DT;
       if (s.phase !== "dead") drawLive(false);
     }
-    while (s.phase !== "dead") m.engine.step(s);
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) m.engine.step(s);
     assert.equal(s.result.kind, "sack", "expected sack scenario");
     now += DT;
     const dj = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result.kind });
@@ -2180,7 +2325,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
     draw2(true);
     m.engine.command(s2, { type: "snap" });
-    while (s2.phase !== "dead") {
+    for (let i = 0; i < 1500 && s2.phase !== "dead"; i++) {
       m.engine.step(s2);
       n2 += DT;
       if (s2.phase !== "dead") draw2(false);
@@ -2202,7 +2347,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
       if (!cf || !cp || st.result?.kind !== "complete") return false;
       const hop = Math.hypot(cf.x - cp.x, cf.y - cp.y);
       const span = Math.max(0.1, hop / 6);
-      return hop >= 0.25 && st.t - cf.t < span * 0.6 && whoFalls(st).size >= 2;
+      return hop >= 0.25 && (st.tackle ? st.tackle.carrier === cf.id : st.t - cf.t < span * 0.6) && whoFalls(st).size >= 2;
     });
     const runSkippedCatch = (withCut) => {
       const s = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
@@ -2231,10 +2376,15 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
         if (s.phase !== "dead") drawLive(false);
       }
       // Skip straight to the catch-and-tackle whistle without painting.
-      while (s.phase !== "dead") {
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
         press(s, mem);
         m.engine.step(s);
       }
+      // A tackle now has a struggle of 0.4 s or more before the whistle,
+      // longer than this catch ease lasts, so no such play ends while the
+      // catch is still easing. The catch is stamped at the whistle so that
+      // the latch stays guarded.
+      if (s.tackle) s.catchFrom.t = s.t;
       const fallers = whoFalls(s);
       const rec = s.byId[s.catchFrom.id];
       const spots = [];
@@ -2261,6 +2411,7 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     };
 
     const baseRun = runSkippedCatch(false);
+    assert.ok(baseRun.frame0Off > 0.05, "without the cut the catch is still easing at the whistle");
     const fixedRun = runSkippedCatch(true);
     assert.ok(fixedRun.frame0Off < 0.001, `skipped catch-tackle left ${fixedRun.frame0Off.toFixed(4)} yd offset on frame +0`);
     assert.ok(

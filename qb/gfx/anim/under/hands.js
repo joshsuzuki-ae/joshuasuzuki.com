@@ -14,6 +14,7 @@ import { inView, fromView } from "../../football/snap-eyes.js";
 import { SET } from "../../football/stage.js";
 import { EYES, buildFor } from "../core.js";
 import { sideFor, mayBend } from "../lanes.js";
+import { laidSide } from "../../camera/turn-room.js";
 import { BALL, createGrip, stepGrip } from "../grip.js";
 import { createIntent } from "../intent.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
@@ -21,7 +22,7 @@ import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
 import { createTurnedFake } from "./turned.js";
-import { foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
+import { COCKED, foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
 // Seconds after the snap at which the ball reaches the hands, is pulled
@@ -31,8 +32,14 @@ const CLEAR = 0.3 * TAKE.hit;
 const SEATED = 0.2; // as carried() in js/gameday/world.js
 const REST = -0.07;
 const TAU = Math.PI * 2;
+// A throw out of a turned fake takes the ball over in one even sweep of
+// `over` seconds. A quick press may run `past` seconds beyond the release
+// asked for, to have `least` in all.
+const SWEEP = { over: 0.26, least: 0.22, past: 0.05 };
 
 const ease = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
+// Sets off and arrives gently, at an even pace between.
+const even = (t) => { const x = clamp(t, 0, 1); return lerp(ease(x), x, 0.4); };
 const unwind = (a, was) => (was === null ? a : a + TAU * Math.round((was - a) / TAU));
 
 // Whether this frame is live play through the quarterback's own eyes.
@@ -56,7 +63,10 @@ export function fakeOf(s) {
   // When the back draws level, if he comes at once.
   const meets = gap > 1 && !((route.delay || 0) + (mate.releaseDelay || 0) > 0.3) ? 0.4 + Math.max(0, gap - 1) / 8 : 0;
   const latest = Math.max(0.6, Math.min(1.5, (d.setTime || 1.5) - 0.5));
-  const back = clamp(meets > 0 && meets < d.fake + 0.6 ? clamp(d.fake, meets - 0.04, meets + 0.2) : d.fake, 0.58, latest);
+  // A fake the simulation lays out itself says when the two meet.
+  const laid = s.physics === 2 && mate && laidSide(s, mate) && Number.isFinite(s.playAction.t) ? s.playAction.t : 0;
+  const back = laid > 0 ? clamp(laid, 0.58, Math.max(0.6, Math.min(2, (d.setTime || 1.5) - 0.5)))
+    : clamp(meets > 0 && meets < d.fake + 0.6 ? clamp(d.fake, meets - 0.04, meets + 0.2) : d.fake, 0.58, latest);
   const reach = 0.25, ride = clamp(d.fake * 0.35, 0.15, 0.4);
   const go = Math.max(TAKE.hit + 0.14, back - ride - reach), out = Math.max(back, go + reach + 0.08);
   const inn = out + 0.22;
@@ -110,7 +120,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
       fake, mesh: meshed(s.drop || {}), el: -1, plain, grown, size: plain * grown,
       face: 0, tilt: 0, tv: 0, seen: false, seat: null, steadyAt: 0,
-      back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
+      back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, sweep: null, drawn: null, flight: null, out: null,
     };
   }
 
@@ -296,14 +306,35 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         // Done before the ball leaves his hand.
         const b = s.ball, from = Number.isFinite(b.releaseT) ? b.releaseT : s.throwInfo ? s.throwInfo.t : el;
         const left = b.state === "air" && b.T > 0 ? releaseLag(b) - (el - from) - 0.02 : 0;
-        const k = left <= dt ? 1 : dt / left;
+        let k = left <= dt ? 1 : dt / left;
+        if (T.sweep && k < 1) {
+          k = Math.min(1, Math.max(k, dt / SWEEP.over / Math.max(1e-3, 1 - T.sweep.k)));
+          T.sweep.aim *= 1 - k;
+        }
         T.u += (1 - T.u) * k; T.g += (1 - T.g) * k; T.guard *= 1 - k;
+        if (T.sweep) T.sweep.k += (1 - T.sweep.k) * k;
         if (k >= 1) T.u = T.g = 1;
       } else if (T.hurried) {
         // An early throw or scramble waits up here for the real hands to rise.
-        const wait = T.coming && !T.mesh, span = TAKE.hurry + 0.1 * smooth(0.6, 1.8, Math.abs(A[0] - G[0]));
-        T.g = Math.min(1, T.g + dt / span);
-        T.u = Math.min(1, T.u + (dt / span) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
+        const wait = T.coming && !T.mesh;
+        // Only where a press is queued: a throw let go at once leaves no time for it.
+        if (!T.sweep && s.physics === 2 && s.auto && T.turned.on && (f.windup || s.throwQueue)) T.sweep = { from: (T.drawn || A).slice(), u: T.u, g: T.g, k: 0, since: 0, aim: 1 };
+        if (T.sweep) {
+          const W = T.sweep, due = s.throwQueue && s.throwQueue.releaseT;
+          let span = SWEEP.over;
+          if (Number.isFinite(due)) {
+            const left = due - el, time = clamp(SWEEP.least - W.since, left, left + SWEEP.past);
+            span = Math.min(span, Math.max(dt, time) / Math.max(1e-3, 1 - W.k));
+          }
+          W.since += dt;
+          W.aim = clamp(W.aim + (f.windup || s.throwQueue ? dt : -dt) / 0.15, 0, 1);
+          W.k = W.k + dt / span > 0.999 ? 1 : W.k + dt / span;
+          T.u = lerp(W.u, 1, W.k); T.g = lerp(W.g, 1, W.k);
+        } else {
+          const span = TAKE.hurry + 0.1 * smooth(0.6, 1.8, Math.abs(A[0] - G[0]));
+          T.g = Math.min(1, T.g + dt / span);
+          T.u = Math.min(1, T.u + (dt / span) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
+        }
         if (!wait) T.guard = Math.max(0, T.guard - dt / 0.12);
       } else if (ready) {
         // Hands settle into the new grip once it is near enough to read.
@@ -319,15 +350,26 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       let roll = rollOf(from, goal), spin = rollOf(from, goal, sideOf(from), sideOf(goal));
       if (T.flip !== null) { T.roll = roll = unwind(roll, T.roll); T.spin = spin = unwind(spin, T.spin); }
       w = ease(T.u);
-      const g = ease(T.g);
+      const W = T.sweep, along = W ? even(W.k) : 0;
+      if (W) w = lerp(ease(W.u), 1, along);
+      const g = W ? lerp(ease(W.g), 1, ease(W.k)) : ease(T.g);
       const h = mixHold(T.f, from, goal, w, g, roll, size, g, spin);
-      if (holding || lift > 0) {
+      if (W) {
+        // Headed for where the ball will be cocked, so that the real
+        // hands drawing it back do not add to the pace.
+        const cock = seen(spot(V, [COCKED[0] - 0.35 * V.tall, COCKED[1], COCKED[2]]))[0];
+        const to = lerp(G[0], cock, W.aim * (1 - smooth(0.4, 0.95, along)));
+        const z = lerp(W.from[2], G[2], along), x = lerp(W.from[0], to, along), y = lerp(W.from[1], G[1] + lift, along);
+        h.c = add(add(mul(cf, z), mul(cr, x * z * tv)), mul(cu, y * z * tv));
+      } else if (holding || lift > 0) {
         const z = lerp(A[2], G[2], w), x = lerp(A[0], G[0], w), y = lerp(A[1], G[1] + lift, w);
         h.c = add(add(mul(cf, z), mul(cr, x * z * tv)), mul(cu, y * z * tv));
+        const e = smooth(0.7, 1, Math.min(w, ease(T.g))) * (1 - smooth(0, 0.08, lift * w));
+        T.drawn = [lerp(x, G[0], e), lerp(y, G[1], e), lerp(z, G[2], e)];
       }
       const off = smooth(0, 0.08, lift * w), done = Math.min(w, g);
       const free = Math.max(1 - smooth(0.6, 1, done), off);
-      pose(T.f, T.R, h, X, V.floor, { src: real, keep: smooth(0.3, 1, g), exact: smooth(0.7, 1, done) * (1 - off), free, size });
+      pose(T.f, T.R, h, X, V.floor, { src: real, keep: smooth(0.3, 1, g), exact: smooth(0.7, 1, done) * (1 - off), free, size, stay: !!W });
       const grip = Object.assign(T.grip, real.grip);
       grip.on = el < TAKE.hit ? smooth(TAKE.hit - 0.04, TAKE.hit + 0.03, el) : holding ? Math.max(real.grip.on, 1 - g) : real.grip.on;
       Object.assign(man, real, { pose: T.R.pose, fk: T.R.fk, grip, intent: g < 0.5 ? T.intent : real.intent });

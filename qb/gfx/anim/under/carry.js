@@ -4,7 +4,7 @@
 // in with the hand-over.
 import { EYES } from "../core.js";
 import createEyes from "../layers/eyes.js";
-import { CARRY } from "../layers/eyes/poses.js";
+import { CARRY, THROWS } from "../layers/eyes/poses.js";
 import { createGrip } from "../grip.js";
 import { createIntent } from "../intent.js";
 import { newPose, makeFK, fkOf } from "../skeleton.js";
@@ -12,6 +12,9 @@ import { clamp } from "../locomotion/math.js";
 
 const sane = (x) => (Number.isFinite(x) && x > 0.5 && x < 2 ? x : 1);
 const told = (m) => (m && m.layer === "eyes" && m.grip && m.grip.eyes) || null;
+
+// Where in the picture the carry cocks the ball for a throw.
+export const COCKED = THROWS.bullet.cock.at;
 
 // How much larger than the core's own ball the carry draws it.
 export const growOf = (m) => (told(m) ? sane(told(m).grow) : 1);

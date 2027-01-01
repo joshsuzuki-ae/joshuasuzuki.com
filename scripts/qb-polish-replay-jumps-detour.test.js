@@ -4,21 +4,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { DT, PHASES, played } from "./qb-camera-plays.js";
+import { DT, PHASES, played, record } from "./qb-camera-plays.js";
+import { command, step } from "../qb/js/sim/engine.js";
+import { startSnap } from "../qb/js/sim/game.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { PLAYBOOKS } from "../qb/js/sim/playbooks.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
 import { createDriver } from "../qb/gfx/anim/driver.js";
-import { createAvoid } from "../qb/gfx/anim/avoid.js";
+import { createAvoid, fakePlan } from "../qb/gfx/anim/avoid.js";
 
 const b = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.meta.url));
 const clips = parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 const theme = resolveTheme({ playbook: "shanahan", seedKey: "detour", kickoff: "day", weather: { kind: "clear" } });
 const far = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]);
 
-// A play fake in which a teammate goes round the quarterback.
-const G = played("2026-12-30", "shanahan", "best");
-const all = [...G.s.offense, ...G.s.defense], LAST = 150;
+// A play of `book` built here and held until the whistle, for when no
+// fixture's snap has a detour to follow.
+function built(formation, concept, book, seed) {
+  const play = PLAYBOOKS[book].plays.find((p) => p.concept === concept && (p.formations || []).includes(formation));
+  const s = startSnap({ knobs: KNOBS, options: { snapOptions: { ...SNAP_OPTIONS, playerEyes: true } } }, { seed, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10, formation, concept, kill: "verts", coverage: "cover3", book, play, motion: null });
+  command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) { command(s, { type: "hut" }); step(s); }
+  const frames = [];
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) { step(s); record(s, frames); }
+  assert.equal(s.phase, "dead");
+  return { s, frames };
+}
+
+// A play in which a teammate goes round the quarterback: a play fake, or
+// any other where fakes keep clear of him. ["fixture", date, book] or
+// ["built", formation, concept, book, seed].
+const PLAY = ["fixture", "2027-01-01", "shanahan"];
+const G = { fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1));
+const all = [...G.s.offense, ...G.s.defense];
 
 function rig(more = { steadyEye: true }) {
   const D = createDriver(clips, theme), ov = createStateOverlay();
@@ -43,6 +64,17 @@ const gap = (A, B) => Math.max(...[...A].map(([id, a]) => far(a, B.get(id))));
 const most = (run) => Math.max(...run.filter(Boolean).flatMap((m) => [...m.values()].map((a) => Math.hypot(...a))));
 const hop = (run, from, to) => { let h = 0; for (let i = from + 1; i <= to; i++) h = Math.max(h, gap(run[i], run[i - 1])); return h; };
 
+// The steps below were laid out for a detour that begins at step 33 and
+// are moved along to where this one begins. The tape is still played from
+// the snap, where its record begins.
+const END = Math.min(260, G.frames.length - 2);
+const whole = rig().play(0, END);
+const size = whole.map((m) => most([m]));
+let FROM = size.indexOf(Math.max(...size));
+while (FROM > 0 && size[FROM - 1] > 0.1) FROM--;
+const SHIFT = 4 * Math.max(0, Math.floor(Math.min(FROM - 33, END - 150) / 4)); // in whole steps of a drag
+const at = (i) => i + SHIFT, LAST = at(150);
+
 test("scrubbing back shows the detour that was played", () => {
   const R = rig(), run = R.play(0, LAST);
   assert.ok(most(run) > 0.5, `someone detours (${most(run)})`);
@@ -52,23 +84,22 @@ test("scrubbing back shows the detour that was played", () => {
     // The spacing kept under the detour is the one it was laid on.
     for (const [id, a] of run[i]) if (Math.hypot(...a) > 0.05) assert.ok(far(m.at.get(id), run[i].at.get(id)) < 0.01, `${id} stands elsewhere at ${i}`);
   }
-  R.seek(30);
-  for (let i = 33; i < 90; i += 3) assert.ok(gap(R.show(i, { held: true }), run[i]) < 1e-6, `dragged to ${i}`);
-  R.seek(35);
-  const again = R.play(36, LAST, [], false);
-  for (let i = 36; i <= LAST; i++) assert.ok(gap(again[i], run[i]) < 1e-6, `resumed, at ${i}`);
+  R.seek(at(30));
+  for (let i = at(33); i < at(90); i += 3) assert.ok(gap(R.show(i, { held: true }), run[i]) < 1e-6, `dragged to ${i}`);
+  R.seek(at(35));
+  const again = R.play(at(36), LAST, [], false);
+  for (let i = at(36); i <= LAST; i++) assert.ok(gap(again[i], run[i]) < 1e-6, `resumed, at ${i}`);
 });
 
 test("a first playing broken off is carried on smoothly and kept whole", () => {
-  const whole = rig().play(0, LAST);
-  const R = rig(), run = R.play(0, 40);
+  const R = rig(), run = R.play(0, at(40));
   assert.ok(most(run) > 0.1, "broken off mid-detour");
-  R.seek(20);
-  R.play(21, 45, run, false);
+  R.seek(at(20));
+  R.play(at(21), at(45), run, false);
   // A cut to another shot of the same moment.
-  R.play(46, LAST, run, true);
-  assert.ok(hop(run, 21, LAST) < 0.12, `moves ${hop(run, 21, LAST)} yd in a frame`);
-  for (let i = 41; i <= LAST; i++) assert.ok(gap(run[i], whole[i]) < 0.15, `at ${i} it is ${gap(run[i], whole[i])} yd off an unbroken playing`);
+  R.play(at(46), LAST, run, true);
+  assert.ok(hop(run, at(21), LAST) < 0.12, `moves ${hop(run, at(21), LAST)} yd in a frame`);
+  for (let i = at(41); i <= LAST; i++) assert.ok(gap(run[i], whole[i]) < 0.15, `at ${i} it is ${gap(run[i], whole[i])} yd off an unbroken playing`);
   for (let i = 0; i <= LAST; i += 5) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
 });
 
@@ -83,7 +114,7 @@ test("dragging a held tape forward from the snap is not kept", () => {
   for (let i = 4; i <= LAST; i += 4) assert.ok(gap(dragged[i], loose[i]) < 1e-6, `dragged to ${i}`);
   // Nothing was kept, so a look back is worked out afresh.
   let off = 0;
-  for (let i = 20; i <= 100; i += 4) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
+  for (let i = at(20); i <= at(100); i += 4) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
   assert.ok(off > 0.1, `the drag differs from a fresh look (${off})`);
   // The first real playing is what stays.
   const run = R.play(0, LAST);
@@ -91,24 +122,23 @@ test("dragging a held tape forward from the snap is not kept", () => {
 });
 
 test("dragging on past where a playing stopped does not extend what is kept", () => {
-  const whole = rig().play(0, LAST);
-  const R = rig(), run = R.play(0, 30);
-  R.show(30, { held: true });
-  const dragged = drag(R, 34, 130);
+  const R = rig(), run = R.play(0, at(30));
+  R.show(at(30), { held: true });
+  const dragged = drag(R, at(34), at(130));
   assert.ok(most(dragged) > 0.1);
   // The same history where no detour is kept. The spacing under them is
   // remembered from the drag (gameday/tape-kept.js), so it must match.
   const free = rig({});
-  free.play(0, 30);
-  free.show(30, { held: true });
-  drag(free, 34, 130);
+  free.play(0, at(30));
+  free.show(at(30), { held: true });
+  drag(free, at(34), at(130));
   let off = 0;
-  for (let i = 50; i <= 130; i += 8) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
+  for (let i = at(50); i <= at(130); i += 8) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
   assert.ok(off > 0.1, `the drag differs from a fresh look (${off})`);
   // Playing on through it extends the record as if nothing was dragged.
-  R.seek(20);
-  R.play(21, LAST, run, false);
-  for (let i = 31; i <= LAST; i++) assert.ok(gap(run[i], whole[i]) < 0.15, `at ${i} it is ${gap(run[i], whole[i])} yd off an unbroken playing`);
+  R.seek(at(20));
+  R.play(at(21), LAST, run, false);
+  for (let i = at(31); i <= LAST; i++) assert.ok(gap(run[i], whole[i]) < 0.15, `at ${i} it is ${gap(run[i], whole[i])} yd off an unbroken playing`);
   for (let i = 0; i <= LAST; i += 5) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
 });
 
@@ -116,11 +146,11 @@ test("a tape that opens held and stops on captions is still kept", () => {
   const R = rig(), run = [];
   R.seek(1); R.show(1, { held: true });
   for (let i = 2; i <= LAST; i++) {
-    if (i === 40 || i === 80) { R.show(i, { held: true }); R.show(i, { held: true }); continue; }
+    if (i === at(40) || i === at(80)) { R.show(i, { held: true }); R.show(i, { held: true }); continue; }
     run[i] = R.show(i);
   }
   assert.ok(most(run) > 0.5);
-  for (let i = 41; i < 80; i++) assert.ok(gap(run[i], run[i === 41 ? 39 : i - 1]) < 0.15, `moves on smoothly at ${i}`);
+  for (let i = at(41); i < at(80); i++) assert.ok(gap(run[i], run[i === at(41) ? at(39) : i - 1]) < 0.15, `moves on smoothly at ${i}`);
   for (let i = 2; i <= LAST; i += 3) if (run[i]) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
 });
 
@@ -148,4 +178,33 @@ test("what was recorded live still comes first", () => {
   // On the tape he seems to come by on the other side.
   for (let i = 0; i < 60; i++) assert.equal(frame(i, -0.2, true, !i), live[i]);
   assert.equal(frame(37, -0.2, true, true), live[37]);
+});
+
+test("a back on a fake the simulation laid out keeps its side", () => {
+  // He comes up just right of the quarterback, the side a fake would
+  // otherwise take, on a fake laid out to meet him on the left.
+  const come = (laid, { taped = false, scale = 1 } = {}) => {
+    const man = (id, pos, y, vy = 0) => ({ id, pos, side: "O", x: 0, y, vx: 0, vy, home: { x: 0, y }, attrs: { speed: 8 } });
+    const qb = man("qb", "QB", 0), rb = Object.assign(man("rb", "RB", -6, 6), { role: "rb", status: "blocking", block: {} });
+    const s = { t: 0, phase: "live", los: 1, ballX: 0, qb, offense: [qb, rb], drop: { fake: 1, setTime: 2.4 }, qbStart: qb.home, dropTarget: { x: 0, y: -6 }, qbSet: true, byRole: { rb }, byId: { qb, rb }, ball: {} };
+    s.mesh = { kind: "fake", rb: "rb", t0: 0.8, t: 1, t1: 1.2, x: 0, y: 0, given: false };
+    if (laid) s.playAction = { kind: "drop", side: -1, rb: "rb", t: 1, go: 0, out: 1.6, then: "block", off: null, cross: false, qb: { x: 0, y: 0 }, at: { x: -0.95, y: 0 } };
+    const state = taped ? Object.assign(Object.create(s), { tape: true }) : s, around = createAvoid();
+    const plan = fakePlan(state, { state, replay: taped });
+    let right = 0;
+    for (let i = 0; i < 120; i++) {
+      s.t = (i + 1) * DT; rb.y = -6 + 6 * s.t; rb.x = 0.1;
+      const list = s.offense.map((p) => ({ p, x: p.x, y: p.y, pose: { kind: "run" } }));
+      around(list, { state, replay: taped, playDt: i ? DT : 0 }, scale, DT, !i);
+      if (list[1].avoid) right = Math.max(right, list[1].avoid[0]);
+    }
+    return { side: plan && plan.side, right };
+  };
+  for (const how of [{}, { taped: true }, { scale: 1.75 }]) {
+    const what = JSON.stringify(how), plain = come(false, how), kept = come(true, how);
+    assert.equal(plain.side, 1, what);
+    assert.ok(plain.right > 0.3, `${what}: without one he goes round on the right (${plain.right})`);
+    assert.equal(kept.side, -1, `${what}: the ball is offered on the laid side`);
+    assert.ok(kept.right < 0.01, `${what}: pulled across ${kept.right}`);
+  }
 });

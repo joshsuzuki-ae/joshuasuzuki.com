@@ -11,8 +11,9 @@
 // his line when it arrives, and a blocker is never drawn far off a rusher.
 import { aheadX, aheadY } from "../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../js/gameday/ball.js";
+import { spareSide } from "../../js/gameday/laid-lane.js";
 import { clamp, smooth, wrap, damp } from "./locomotion/math.js";
-import { withTurnRoom } from "../camera/turn-room.js";
+import { withTurnRoom, laidSide, leftFake } from "../camera/turn-room.js";
 
 // Yards between the camera and his middle as he passes, and the furthest
 // he is moved.
@@ -60,6 +61,10 @@ const early = (d) => d.side === "D" && !!d.rush && d.rush.freeAt !== undefined;
 
 // The side he takes, read off what the play fixed at the snap.
 export function sideFor(s, p, list) {
+  const laid = laidSide(s, p);
+  if (laid) return laid;
+  const spare = s.qbStart ? spareSide(s, p) : 0;
+  if (spare) return spare;
   const from = s.qbStart || s.qb, to = s.dropTarget || from, home = p.home || p, route = p.route || {};
   const mid = s.bootSide ? from.x : to.x;
   let aim = Math.abs(home.x - mid) > 0.5 ? home.x - mid : 0;
@@ -186,8 +191,14 @@ function plainLanes() {
         const pvx = p.vx || 0, pvy = p.vy || 0, sp = Math.hypot(pvx, pvy);
         const rvx = (pvx - (q.vx || 0)) / k, rvy = (pvy - (q.vy || 0)) / k;
         let l = (dx * L.nx) / k;
-        if (pass && pass.id === p.id && !L.took) { L.nx = pass.nx; l = (dx * L.nx) / k; }
-        else if (!L.took && a < 0.5) {
+        // On the path the simulation laid for the fake he keeps its side.
+        // Off it, and back on his own line, he may take the other.
+        const laid = s.playAction ? laidSide(s, p) : 0, past = !!laid && leftFake(s, t);
+        const free = past && L.off <= 0;
+        if (laid && !past) { if (L.off <= 0) { L.nx = laid; l = (dx * L.nx) / k; } }
+        else if (free && a >= 0.5) { if (l < -0.5) { L.nx = -L.nx; l = -l; } }
+        else if (!laid && pass && pass.id === p.id && !L.took) { L.nx = pass.nx; l = (dx * L.nx) / k; }
+        else if ((!L.took || free) && a < 0.5) {
           // Until he has moved aside he may take the side he is headed for.
           // Judged by the quarterback's middle, so that eyes off to one
           // side of it do not turn him.
@@ -204,7 +215,10 @@ function plainLanes() {
         if (W) ({ want, most } = W);
         // Past the camera he only comes back.
         if (a > BESIDE && !fresh) want = Math.min(want, L.off);
-        let hard = most, press = 0;
+        // Gone over to the other side after a laid fake, he is let go there.
+        const over = past && l < -0.3;
+        if (over) want = 0;
+        let hard = most, press = over ? 0.6 : 0;
         if (blocks && (L.off > 0 || want > 0)) {
           holdTo(list, it, L.nx, pvx, pvy, k, !!s.tape);
           hard = Math.min(most, lim.hard);

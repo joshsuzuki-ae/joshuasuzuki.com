@@ -20,7 +20,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", styles: "gfx/anim/layers/catch/styles.js",
     body: "gfx/anim/layers/catch/body.js", drawn: "gfx/anim/layers/catch/drawn.js", ctl: "gfx/anim/ball.js", ball: "js/sim/ball.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js",
-    tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js",
+    tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js", flight: "gfx/anim/layers/catch/flight.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -35,7 +35,9 @@ function snap(spec) {
   const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")));
   return M.plays.createPlay(day, { ...P, pre: 0.05 });
 }
-const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H" };
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
+const HIGH = { date: "2027-01-10", book: "mccarthy", pick: "o_X", at: 2.6 };
+const PICKED = { date: "2027-01-06", book: "reid", pick: "o_H", at: 2.2 };
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const mid = (h) => [0, 1, 2].map((i) => (h[0][i] + h[1][i]) / 2);
@@ -51,7 +53,7 @@ function thrown(spec) {
   const play = snap(spec), s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo && !play.over; i++) play.tick();
   assert.ok(s.throwInfo && s.ball.state === "air");
-  while (s.ball.releaseT + s.ball.T - s.t > 1.1) play.tick();
+  while (!play.over && s.ball.releaseT + s.ball.T - s.t > 1.1) play.tick();
   return { play, s, hide: nearby(s) };
 }
 
@@ -216,10 +218,10 @@ test("hidden defenders play no part", () => {
 });
 
 test("elbows, swatting hands and the chest stay steady, and a high ball is taken standing", () => {
-  for (const [date, book, pick] of [["2027-01-10", "mccarthy", "o_X"], ["2027-01-22", "shanahan", "o_X"]]) {
-    const seen = new Map();
+  for (const spec of [HIGH, PICKED]) {
+    const { date } = spec, seen = new Map();
     let jolt = 0, drop = 0, swaps = 0, flips = 0;
-    watch({ date, book, pick }, { after: 0.3, each: ({ d }) => {
+    watch(spec, { after: 0.3, each: ({ d }) => {
       for (const m of d.men) {
         const C = m.catcher;
         if (!C || !C.mode || C.mode === "out") continue;
@@ -241,4 +243,37 @@ test("elbows, swatting hands and the chest stay steady, and a high ball is taken
     assert.ok(jolt < 0.22, `${date}: elbow jolted ${jolt}`);
     assert.ok(drop < 0.08, `${date}: crouched ${drop} for a high ball`);
   }
+});
+
+test("the arrival is foreseen without writing to the play", () => {
+  const { play, s } = thrown("pass"), b = s.ball, me = s.byId[s.throwInfo.targetId];
+  while (!play.over && b.releaseT + b.T - s.t > 0.5) play.tick();
+  const f = { key: b.releaseT, T: b.T, skew: 0, tx: b.target.x, ty: b.target.y, fx: b.from.x, fy: b.from.y, settle: Math.min(b.T + DT, Math.max(b.T, Math.ceil((b.releaseT + b.T) / DT - 1e-4) * DT - b.releaseT)) };
+  // Any write through this view of the play throws.
+  const views = new Map(), refuse = (_, k) => { throw new Error(`wrote ${String(k)}`); };
+  const view = (o) => {
+    if (!o || typeof o !== "object" || ArrayBuffer.isView(o) || o instanceof Map || o instanceof Set) return o;
+    if (!views.has(o)) views.set(o, new Proxy(o, { get: (t, k) => view(t[k]), set: refuse, deleteProperty: refuse, defineProperty: refuse }));
+    return views.get(o);
+  };
+  const guess = M.flight.arrival(f, view(s), view(me), {});
+  assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
+  const seen = { ...f, rec: { p: view(me) } }, runs = { ...f, rec: { p: me } };
+  for (const d of s.defense) assert.deepEqual(M.flight.arrival(seen, view(s), view(d), {}, true), M.flight.arrival(runs, s, d, {}, true));
+  if (s.physics === 2 && b.aim) {
+    // Beaten by a miss, he is foreseen running to the spot short of the ball.
+    const was = b.short, off = { x: b.target.x + (b.target.x < 26 ? 1.2 : -1.2), y: b.target.y };
+    b.short = null;
+    const there = M.flight.arrival({ ...f, tx: off.x, ty: off.y }, s, me, {});
+    b.short = { miss: 1.2, beaten: true, ...off, gap: 1.2 };
+    assert.deepEqual(M.flight.arrival(f, view(s), view(me), {}), there, "he heads for the spot short of the ball");
+    // Not yet settled, it is left to the simulation.
+    delete b.short;
+    M.flight.arrival(f, view(s), view(me), {});
+    b.short = was;
+  }
+  let last = { x: me.x, y: me.y };
+  for (let i = 0; i < 120 && s.phase === "air"; i++) { last = { x: me.x, y: me.y }; play.tick(); }
+  const miss = Math.hypot(last.x - guess.x, last.y - guess.y);
+  assert.ok(miss < 0.25, `foreseen ${miss} yd off`);
 });

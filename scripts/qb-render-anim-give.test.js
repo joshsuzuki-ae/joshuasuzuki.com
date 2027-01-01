@@ -1,9 +1,9 @@
 "use strict";
 
 // Runners carry on through a pressed RPO handoff
-// (qb/gfx/anim/locomotion/animator.js). The press ends the play between two
-// frames and the next frame only starts the run's film, so the phase changes
-// while the play's clock stands still.
+// (qb/gfx/anim/locomotion/animator.js, layers/trench.js). The handoff ends
+// the play between two frames and the next frame only starts the run's
+// film, so the phase changes while the play's clock stands still.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -15,7 +15,11 @@ const qb = path.join(__dirname, "..", "qb");
 const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
-let M, E, lib, builds, clips, theme, day;
+// When the handoff is pressed, at true size and enlarged.
+const GIVE = { date: "2027-01-02", book: "reid", pick: "give", at: 0.3 };
+const GIVE_BIG = { date: "2027-01-02", book: "reid", pick: "give", at: 0.5 };
+
+let M, E, lib, builds, clips, theme;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     anim: "gfx/anim/locomotion/animator.js", engine: "js/sim/engine.js", game: "js/sim/game.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js" };
@@ -25,7 +29,6 @@ test.before(async () => {
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, lib);
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "give", kickoff: "day", weather: { kind: "clear" } });
   clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
-  day = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-01-02.json"), "utf8"));
 });
 
 const far = (a, b, from = 0) => { let e = 0; for (let i = from; i < a.length; i += 3) e = Math.max(e, Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2])); return e; };
@@ -37,9 +40,9 @@ function limbs(m) {
   return out;
 }
 
-function rpo() {
-  const b = day.books.reid, sc = b.scenarios[0];
-  const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: "reid", snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
+function rpo({ date, book }) {
+  const day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8")), b = day.books[book], sc = b.scenarios[0];
+  const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: book, snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
   const s = E.createSnap({ ...M.game.snapSetup(game, sc), playClock: 20 });
   s.analysis = sc.analysis;
   E.command(s, { type: "set" });
@@ -47,19 +50,46 @@ function rpo() {
   return s;
 }
 
+// A give pressed early waits for the mesh (s.rpoRun.asked), where the step
+// that reaches it hands off. Here that step is drawn first and the handoff
+// is made right after it, on the same instant.
+function awaitMesh(s, draw) {
+  const mesh = s.drop.mesh;
+  let d;
+  for (let n = 0; n < 600 && s.phase === "live" && !s.qbPulled; n++) {
+    if (s.t + E.DT < mesh) { E.step(s, E.DT); d = draw(); continue; }
+    s.drop.mesh = s.t + 2 * E.DT;
+    E.step(s, E.DT);
+    s.drop.mesh = mesh;
+    d = draw();
+    // (A press is taken up to 0.1 s past the mesh; a late back takes longer.)
+    if (s.t >= mesh + 0.1) s.drop.mesh = s.t;
+    E.command(s, { type: "give" });
+    s.drop.mesh = mesh;
+  }
+  return d;
+}
+
 // Plays up to `at`, presses the handoff and watches the runners after it.
-function give(at, scale = 1) {
-  const s = rpo(), core = M.core.createCore({ clips, theme, builds });
+function give(pin, scale = 1) {
+  const { at } = pin, s = rpo(pin), core = M.core.createCore({ clips, theme, builds });
   let now = 1, n = 0;
   const draw = (cut = false) => { now += E.DT; return core.update({ state: s, theme, now, lead: 0, cut, scale, ballScale: scale }); };
   draw(true);
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); draw(); }
   let d;
-  while (s.t < at - 1e-6) { E.step(s, E.DT); d = draw(); }
-  const runners = d.men.filter((m) => m.anim && m.anim.state === "start" && m.wL === 1).map((m) => m.id);
+  while (s.phase === "live" && s.t < at - 1e-6) { E.step(s, E.DT); d = draw(); }
+  const waits = !!s.rpoRun;
+  if (waits) {
+    assert.ok(E.command(s, { type: "give" }));
+    assert.equal(s.rpoRun.asked, s.t, "the give waits for the mesh");
+    d = awaitMesh(s, draw) || d;
+  }
+  // (By the mesh most runners are out of their start.)
+  const runners = d.men.filter((m) => m.anim && (m.anim.state === "start" || (waits && m.anim.state === "run")) && m.wL === 1).map((m) => m.id);
   const was = new Map(d.men.map((m) => [m.id, { J: limbs(m), clip: m.anim && m.anim.clip, switches: m.anim && m.anim.switches }]));
 
-  assert.ok(E.command(s, { type: "give" }));
+  if (!waits) assert.ok(E.command(s, { type: "give" }));
   s.runAwaitingFilm = false;
   const film = M.film.createRunFilm(s);
   d = draw();
@@ -87,8 +117,8 @@ function give(at, scale = 1) {
 }
 
 test("runners keep their stride when an RPO handoff is pressed", () => {
-  for (const [at, scale] of [[0.3, 1], [0.5, 1.75]]) {
-    const r = give(at, scale);
+  for (const [pin, scale] of [[GIVE, 1], [GIVE_BIG, 1.75]]) {
+    const { at } = pin, r = give(pin, scale);
     assert.ok(r.runners.length >= 2, `${at}: ${r.runners}`);
     assert.ok(r.still < 0.25, `${at} x${scale}: moved ${r.still} on the still frame`);
     assert.ok(r.after < 0.4, `${at} x${scale}: moved ${r.after} in one frame after`);

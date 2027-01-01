@@ -25,9 +25,9 @@ const plays = {};
 const PLAYS = {
   give: { date: "2027-01-02", book: "reid", kind: "run" },
   handoff: { seed: 7, kind: "run" },
-  catch: { date: "2027-01-03", book: "mcvay", how: "throw", kind: "complete" },
+  catch: { date: "2027-01-17", book: "mccarthy", how: "throw", kind: "complete" },
   sack: { date: "2026-12-30", book: "shanahan", kind: "sack" },
-  scramble: { date: "2026-12-28", book: "shanahan", how: "run", kind: "scramble" },
+  scramble: { date: "2027-01-04", book: "johnson", how: "run", kind: "scramble" },
 };
 
 function simulate({ date, book, seed, how }) {
@@ -50,7 +50,8 @@ function simulate({ date, book, seed, how }) {
     if (film) { if (film.step(DT)) s.phase = "dead"; }
     else {
       if (!done && s.phase === "live") {
-        if (how === "run") { if (s.t > 1.2) { done = true; E.command(s, { type: "run", decidedAt: s.t }); } }
+        // The engine refuses a run before 0.6 of the drop.
+        if (how === "run") { if (s.t > Math.max(1.2, 0.7 * s.drop.setTime)) { done = true; E.command(s, { type: "run", decidedAt: s.t }); } }
         else { E.command(s, { type: "look", id: read.id }); if (s.t >= read.idealT) { done = true; E.command(s, { type: "throw", id: read.id, throwType: "bullet" }); } }
       }
       E.step(s, DT);

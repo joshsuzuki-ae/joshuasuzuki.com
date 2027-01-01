@@ -6,6 +6,7 @@ import { bakeFilm, FILM_CAM } from "../qb/fp/js/camera/replay-film.js";
 import { steady, settle, sampleTo } from "../qb/fp/js/camera/film-settle.js";
 import { postInWay, NEAR_POST } from "../qb/fp/js/camera/film-post.js";
 import { plays, SHAPES, KEYS, DT, inside, rig } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
 const PLAYS = plays();
 const WIDE = SHAPES[0];
@@ -82,8 +83,8 @@ test("settling a path keeps its end and leaves its start alone", () => {
 });
 
 test("a cutback after the catch leaves the camera on one line", () => {
-  const P = PLAYS.find(({ play }) => play.caught && play.len - play.arrive > 2);
-  assert.ok(P, "a play with a run after the catch");
+  const P = pinned(PINS.cutback);
+  assert.ok(P.play.caught && P.play.len - P.play.arrive > 2, "a play with a run after the catch");
   const play = cutback(P, 3.5, 6);
   const i0 = Math.round(play.arrive / DT);
   const run = [];
@@ -155,7 +156,11 @@ function backedUp({ s, frames }, los) {
 }
 
 test("the near goal post is hidden for the whole path when it gets in the way", () => {
-  for (const { play } of PLAYS) assert.equal(bakeFilm(play, WIDE).hideNearPost, false, `${play.kind} from the ${play.los}`);
+  // (Deeper drops bring the post in from the 20, so the near ones are moved up.)
+  for (const P of PLAYS) {
+    const { play } = P.play.los < 30 ? backedUp(P, 30) : P;
+    assert.equal(bakeFilm(play, WIDE).hideNearPost, false, `${play.kind} from the ${play.los}`);
+  }
   const { play } = backedUp(PLAYS[4], 4);
   for (const shape of [WIDE, SHAPES[1], { ...WIDE, calm: true }]) assert.equal(bakeFilm(play, shape).hideNearPost, true);
 

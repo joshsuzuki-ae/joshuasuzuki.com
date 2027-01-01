@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
-import { FORMATIONS } from "../sim/offense.js";
+import { FORMATIONS, CONCEPTS } from "../sim/offense.js";
+import { SNAP, onNewClock } from "../sim/play-clock.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { isFlip, deadBall, releaseLag, catchEased, catchBent, ballHolder } from "./motion.js";
 import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, flipped, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
@@ -21,11 +22,22 @@ export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 const BALL_GROUND_Z = 0.11;
 const BALL_SET_Z = 0.15;
 
+function plannedSnap(state) {
+  if (!state || state.physics !== undefined || !state.dropKey || !state.formDef) return 0;
+  if (!onNewClock(state.dropKey, state.playDef || CONCEPTS[state.concept])) return 0;
+  return (SNAP[state.formDef.qb] || SNAP.gun).flight;
+}
+
 export function snapDuration(state) {
   const qb = state && state.formation && FORMATIONS[state.formation] ? FORMATIONS[state.formation].qb : null;
-  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
-  const under = state && state.qb && Number.isFinite(state.los) && state.qb.y > state.los - 2.2;
-  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+  const T = qb && SNAP_TIME[qb] ? SNAP_TIME[qb] : state && state.qb && Number.isFinite(state.los) && state.qb.y > state.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun;
+  // A snap that times its own flight. Under center it stays within
+  // SNAP_TIME.center, which is how callers tell that exchange apart.
+  // (Before the snap there is no clock yet: callers that read it then get
+  // the flight the snap will have.)
+  const c = state && state.clock, own = c ? c.snap : plannedSnap(state);
+  if (!(own > 0)) return T;
+  return T <= SNAP_TIME.center ? Math.min(own, SNAP_TIME.center) : Math.max(own, SNAP_TIME.pistol);
 }
 
 // Where the ball rests on the turf before the snap: spotted at the line while
@@ -317,7 +329,9 @@ export function createBall(material) {
             heldSize = shot.s0;
             glide.cancel();
             if (hand && lag > 0 && since >= lag) {
-              const off = sub([hand[0], hand[1], hand[2] - 0.025], shot.arc.at(0));
+              // (From where he stood as he let it go: he may have moved since.)
+              const q = state.qb, was = shot.stood || q;
+              const off = sub([hand[0] + (q ? was.x - q.x : 0), hand[1] + (q ? was.y - q.y : 0), hand[2] - 0.025], shot.arc.at(0));
               shot.path = drawnPath(shot.arc, { lag, offset: length(off) > 5 ? [0, 0, 0] : off, over: (b.T - lag) * 0.6 });
             }
           }
@@ -347,6 +361,7 @@ export function createBall(material) {
           }
           const gripAt = shot.hold && hold ? hold.at : hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
           if (shot.hold && hold && hold.rel && !shot.path && since >= lag) {
+            if (state.physics === 2 && state.qb) shot.stood = { x: state.qb.x, y: state.qb.y };
             shot.path = drawnPath(shot.arc, { lag, offset: sub(hold.rel, shot.arc.at(0)), over: (b.T - lag) * 0.6 });
             if (hold.turn) shot.path = hold.turn.path(shot.path, lag, hold.rel);
           } else if (shot.seen && !shot.path && since >= lag) {

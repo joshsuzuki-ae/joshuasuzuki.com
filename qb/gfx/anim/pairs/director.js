@@ -112,7 +112,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
     if (kept && B0 && way) way.track = e.from;
-    const P = compose(e, B0, undefined, way);
+    let P = compose(e, B0, undefined, way);
     // The game often jolts a man as he is taken. While he eases in, his
     // body goes the way it was recorded going and only works off the gap.
     if (kept && B0 && into < 1 && e.role !== "carrier" && P !== e.pose) {
@@ -122,6 +122,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
       const k = (1 - e.w) * share;
       P.shift([(g.dx - dx) * k, (g.dy - dy) * k, 0]);
     }
+    if (e.onto) P = applyEdit(blankPose(P.build), P, e.onto);
     slots.set(id, slotOf(id, e, P));
   }
   if (kept) for (const id of kept.keys()) if (!slots.has(id) && !slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
@@ -647,6 +648,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (clock) t = Math.max(0, o.t ?? state.t + (o.deadFor || 0));
       else if (tick >= 0 && !(dt > 0)) return out;
       s = state; get = poseOf || null; look = o.look || null; showing = o.showing || null; frame.clear(); blind = !!o.blind;
+      if (s.physics === 2) recording.layer = true;
       due = o.onTime && clock && !tackled && s.phase === "dead" && findTackle(s) ? whistleTick(s) : -1;
       if (due >= 0 && t < s.t) t = s.t;
       if (due >= 0 && tick >= 0 && s.t - time > BEHIND) {

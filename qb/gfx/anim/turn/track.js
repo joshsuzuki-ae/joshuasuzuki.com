@@ -139,7 +139,10 @@ export function arrives(s, left) {
   const h = Math.max(0, left) + 0.12, vv = vx * vx + vy * vy;
   // The nearest he comes before then, allowing for him picking up speed.
   const at = vv > 0.25 ? clamp(-(dx * vx + dy * vy) / vv, 0, h) : 0;
-  const miss = Math.hypot(0.7 * (dx + vx * at), dy + vy * at) - (dy < 0 && vy > 3.5 ? 1.2 * h : 0);
+  // On the measured movement the quarterback drives back at a back who
+  // may still be waiting, so only the back's own speed counts there.
+  const coming = s.physics === 2 ? rb.vy || 0 : vy;
+  const miss = Math.hypot(0.7 * (dx + vx * at), dy + vy * at) - (dy < 0 && coming > 3.5 ? 1.2 * h : 0);
   return 1 - smooth(2, 3.3, miss);
 }
 export function sizeOffer(O, P, s, t, dt) {

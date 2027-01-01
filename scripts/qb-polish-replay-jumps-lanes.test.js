@@ -15,7 +15,7 @@ import { createLanes } from "../qb/gfx/anim/lanes.js";
 import { rememberLanes } from "../qb/gfx/anim/tape-kept-lanes.js";
 
 // A play fake under center, thrown to the back who faked it.
-const s = snap("2027-01-10", "mcvay"), frames = [], BACK = "o_RB";
+const s = snap("2026-12-28", "mcvay"), frames = [], BACK = "o_RB";
 for (let i = 0, thrown = false; i < 1500 && s.phase !== "dead"; i++) {
   if (!thrown && s.t > 1.1) { thrown = true; command(s, { type: "throw", id: BACK, throwType: "bullet" }); }
   step(s);

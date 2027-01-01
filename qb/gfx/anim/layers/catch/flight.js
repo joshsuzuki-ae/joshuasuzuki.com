@@ -1,10 +1,12 @@
 // The pass in the air as it is drawn, shared by everyone going for it.
 // While it flies this reads only the shape of the throw and the players
 // on screen. How it ended is read once it has.
-import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { ballHeightAt, meetSpot } from "../../../../js/sim/ball.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
 import { steer, integrate } from "../../../../js/sim/players.js";
+import { meetBall } from "../../../../js/sim/contact.js";
+import { ballSteer } from "../../../../js/sim/cover-move.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
@@ -311,6 +313,7 @@ export function arrival(f, s, p, out, def = false) {
     out.x += out.vx * left * 0.8; out.y += out.vy * left * 0.8;
     return out;
   }
+  if (s.physics === 2) return runOut(f, s, p, out, def, n, el);
   ghost.x = p.x; ghost.y = p.y; ghost.vx = out.vx; ghost.vy = out.vy; ghost.facing = out.face; ghost.side = p.side;
   ghost.attrs = A; ghost.fatigue = p.fatigue ?? 1; ghost.held = 1; ghost.down = p.down || 0;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
@@ -325,5 +328,67 @@ export function arrival(f, s, p, out, def = false) {
     integrate(ghost, h);
   }
   out.x = ghost.x; out.y = ghost.y; out.vx = ghost.vx; out.vy = ghost.vy; out.face = ghost.facing;
+  return out;
+}
+
+// The same on the measured bodies, run forward with the steering the
+// simulation itself gives a man going for the ball. A receiver who has
+// left his route (scramble drill, screens) keeps his earlier legs.
+// Nothing of the live play is handed over: the stand-in and the play it
+// runs in are copies throughout.
+const legs = {}, usage = {};
+const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: legs, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
+// A defender running with the receiver may come through beside him, so
+// the stand-in play carries a copy of the receiver too.
+const mate = { x: 0, y: 0, vx: 0, vy: 0 };
+const ahead = { t: 0, los: 0, byId: { r: mate }, ball: { T: 1, releaseT: 0, targetId: "" }, qb: { x: 0, y: 0 } };
+// Only plain values cross over.
+function copyInto(to, from) {
+  for (const k in to) if (!(k in from)) to[k] = undefined;
+  for (const k in from) to[k] = from[k] !== null && typeof from[k] === "object" ? undefined : from[k];
+  return to;
+}
+function copyLegs(A) {
+  copyInto(legs, A);
+  legs.usage = A.usage ? copyInto(usage, A.usage) : A.usage;
+}
+// Whether he meets the ball thrown at `t` on the measured body.
+export function meetsInStride(s, p, t) {
+  const run = p.route && p.route.run;
+  if (s.physics !== 2 || !run || !p.attrs || p.attrs.body !== 2) return false;
+  if (!run.left) return true;
+  // (A tape holds the finished play, where he may have left it later.)
+  if (!s.tape || (s.scramble && s.scramble.t0 + 0.3 < t)) return false;
+  return !p.route.sideline && !!p.screenBlock && p.screenBlock.from > t;
+}
+function runOut(f, s, p, out, def, n, el) {
+  const g = body, A = p.attrs;
+  const own = def ? A.body === 2 && !!p.legs : meetsInStride(s, p, f.key);
+  copyLegs(own || def || A.body !== 2 ? A : A.was || A);
+  g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
+  g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
+  ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
+  // A receiver beaten by a miss heads for a spot off the ball. (meetSpot
+  // writes to the ball until the simulation has settled `short`.)
+  const b = s.ball, to = !def && b && b.short && b.targetId === p.id ? meetSpot(s, p) : null;
+  const bx = clamp(to ? to.x : f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(to ? to.y : f.ty, END_LINE_OPP - 0.4);
+  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  const r = def && own && f.rec ? f.rec.p : null;
+  ahead.ball.targetId = r ? "r" : ""; ahead.los = s.los || 0;
+  if (r) { mate.x = r.x; mate.y = r.y; mate.vx = r.vx || 0; mate.vy = r.vy || 0; }
+  for (let i = 0, e = el; i < n; ) {
+    const k = n - i > 40 ? 2 : 1, h = k * DT;
+    i += k; e += h; ahead.t = e;
+    if (def) {
+      if (e >= react) { if (own) ballSteer(ahead, g, f.tx, f.ty, h, CLOSE); else steer(g, f.tx, f.ty, h, CLOSE); }
+      if (r) { mate.x += mate.vx * h; mate.y += mate.vy * h; }
+    } else if (own) meetBall(ahead, g, bx, by, h);
+    else if (e > 0.12) {
+      const need = Math.hypot(bx - g.x, by - g.y) / Math.max(0.05, f.T - e);
+      steer(g, bx, by, h, need > legs.speed * 1.05 ? THROUGH : ARRIVE);
+    }
+    integrate(g, h);
+  }
+  out.x = g.x; out.y = g.y; out.vx = g.vx; out.vy = g.vy; out.face = g.facing;
   return out;
 }

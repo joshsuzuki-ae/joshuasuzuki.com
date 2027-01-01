@@ -30,14 +30,15 @@ function snap(spec) {
   const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")));
   return M.plays.createPlay(day, { ...P, pre: 0.05 });
 }
-const BROKEN = { date: "2027-01-11", book: "johnson", pick: "o_X" };
-const PICKED = { date: "2027-01-22", book: "shanahan", pick: "o_X" };
+const BROKEN = { date: "2027-01-11", book: "johnson", pick: "o_X", at: 2.8 };
+const PICKED = { date: "2027-01-06", book: "reid", pick: "o_H", at: 2.2 };
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 function thrown(spec) {
   const play = snap(spec), s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo && !play.over; i++) play.tick();
-  while (s.ball.releaseT + s.ball.T - s.t > 1.2) play.tick();
+  assert.ok(s.throwInfo, "the ball is thrown");
+  while (!play.over && s.ball.releaseT + s.ball.T - s.t > 1.2) play.tick();
   const t = s.ball.target;
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p.id !== s.throwInfo.targetId && Math.hypot(p.x - t.x, p.y - t.y) > 12).map((p) => p.id));
   return { play, s, hide };
@@ -104,7 +105,7 @@ test("low frame rates, enlarged figures and a pause", () => {
 
 test("cuts, scrubbing and slow motion on a tape", () => {
   const { play, s, hide } = thrown(PICKED), id = s.throwInfo.targetId;
-  while (s.ball.state === "air") play.tick();
+  while (!play.over && s.ball.state === "air") play.tick();
   const end = play.frames.length / 60;
   play.finish();
   const core = make();

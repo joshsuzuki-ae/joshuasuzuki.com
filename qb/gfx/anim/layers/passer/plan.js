@@ -3,6 +3,7 @@
 // cut into the middle of the windup finds the same throw.
 import { releaseLag, isFlip } from "../../../../js/gameday/motion.js";
 import { snapDuration } from "../../../../js/gameday/ball.js";
+import { waitsForRide } from "../../../../js/gameday/option-mesh.js";
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { pickThrow } from "../../qb-throw.js";
 import { fakePlan } from "../../avoid.js";
@@ -113,8 +114,8 @@ function makePlan(s, ti, r, seed, k) {
   const ran = !!s.free && freeThrown(s, ti);
   if (fake) free = Math.max(free, Math.min(fake.t + 0.16, rel - 0.3));
   if (d.mesh) {
-    // Out of the mesh early enough to show a windup.
-    take = Math.max(Math.min(snap, 0.2), Math.min(d.mesh, rel - 0.5));
+    // Out of the mesh early enough to show a windup, or once a ride the throw waited for is over.
+    take = ti.t > d.mesh && waitsForRide(s, ti.commandT, ti.t) ? d.mesh : Math.max(Math.min(snap, 0.2), Math.min(d.mesh, rel - 0.5));
     free = take + 0.02;
   }
   const W = clamp(rel - free, 0.14, -BEGIN);
