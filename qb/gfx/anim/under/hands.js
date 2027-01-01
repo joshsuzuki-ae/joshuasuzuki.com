@@ -14,6 +14,7 @@ import { inView, fromView } from "../../football/snap-eyes.js";
 import { SET } from "../../football/stage.js";
 import { EYES, buildFor } from "../core.js";
 import { sideFor, mayBend } from "../lanes.js";
+import { laidSide } from "../../camera/turn-room.js";
 import { BALL, createGrip, stepGrip } from "../grip.js";
 import { createIntent } from "../intent.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
@@ -62,7 +63,10 @@ export function fakeOf(s) {
   // When the back draws level, if he comes at once.
   const meets = gap > 1 && !((route.delay || 0) + (mate.releaseDelay || 0) > 0.3) ? 0.4 + Math.max(0, gap - 1) / 8 : 0;
   const latest = Math.max(0.6, Math.min(1.5, (d.setTime || 1.5) - 0.5));
-  const back = clamp(meets > 0 && meets < d.fake + 0.6 ? clamp(d.fake, meets - 0.04, meets + 0.2) : d.fake, 0.58, latest);
+  // A fake the simulation lays out itself says when the two meet.
+  const laid = s.physics === 2 && mate && laidSide(s, mate) && Number.isFinite(s.playAction.t) ? s.playAction.t : 0;
+  const back = laid > 0 ? clamp(laid, 0.58, Math.max(0.6, Math.min(2, (d.setTime || 1.5) - 0.5)))
+    : clamp(meets > 0 && meets < d.fake + 0.6 ? clamp(d.fake, meets - 0.04, meets + 0.2) : d.fake, 0.58, latest);
   const reach = 0.25, ride = clamp(d.fake * 0.35, 0.15, 0.4);
   const go = Math.max(TAKE.hit + 0.14, back - ride - reach), out = Math.max(back, go + reach + 0.08);
   const inn = out + 0.22;
