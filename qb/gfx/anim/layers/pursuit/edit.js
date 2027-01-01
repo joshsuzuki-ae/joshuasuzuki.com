@@ -10,10 +10,13 @@ const ID = Float32Array.of(0, 0, 0, 1), D = new Float32Array(4), LAST = NB - 1;
 export const createEdit = () => ({ q: new Float32Array(NB * 4), y: 0, on: false, gone: 0, from: 0 });
 
 // Leaves `keep` of what contact laid over m.base, and notes the rest.
-export function holdOff(E, m, keep) {
+// `arms` is the share left on the arms, whose elbows that edit can flip.
+const ARMS = [8, 9, 10, 11, 16, 18, 19, 20, 21, 26];
+export function holdOff(E, m, keep, arms = keep) {
   const o = m.pose, b = m.base, q = o.q, dx = o.p[0] - b.p[0], dz = o.p[2] - b.p[2], y = o.p[1];
   E.q.set(q);
   blend(o, b, o, keep);
+  if (arms < keep) for (let i = 0; i < ARMS.length; i++) { const j = ARMS[i] * 4; qnlerp(q, j, b.q, j, E.q, j, arms); }
   o.p[0] = b.p[0] + dx; o.p[2] = b.p[2] + dz;
   for (let i = 1; i < LAST; i++) qinvmul(E.q, i * 4, E.q, i * 4, q, i * 4);
   E.y = o.p[1] - y; E.on = m.owned > 0; E.gone = 0;

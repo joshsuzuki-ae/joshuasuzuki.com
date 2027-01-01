@@ -82,7 +82,7 @@ const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge
 const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4), K0 = new Float64Array(4), H0 = new Float64Array(4);
 function create(m) {
   const P = { on: false, rush: 0, to: 0, gap: 9, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1, vary: dice(m.seed, 11) - 0.5,
-    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, off: null, laid: null,
+    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, own: 0, off: null, laid: null,
     o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, wrap: 0, tall: 0, room: 1, closing: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
       e: { x: 0, z: 0, sink: 0, twist: 0 } } };
   for (const k of KEYS) P[k] = S();
@@ -100,7 +100,7 @@ const one = (s) => clamp(s.x, 0, 1);
 function forget(P) {
   P.on = false; P.steps.rate = 1; P.steps.hold = false;
 }
-function clearEdit(P) { const e = P.o.e; e.x = e.z = e.sink = e.twist = P.ex = P.ey = P.ew = P.rush = 0; P.keep = 1; if (P.off) P.off.on = false; }
+function clearEdit(P) { const e = P.o.e; e.x = e.z = e.sink = e.twist = P.ex = P.ey = P.ew = P.rush = 0; P.keep = 1; P.own = 0; if (P.off) P.off.on = false; }
 // Locomotion keeps his legs whatever the game's figure does.
 function toLegs(I) {
   I.why = ""; I.over = ""; I.legs = true; I.source = "locomotion"; I.rising = 0; I.floored = false;
@@ -769,8 +769,12 @@ export default function make() {
         const near = Math.max(one(P.gather), one(P.reach), one(P.hit));
         const keep = edit && !bracing ? 1 : lerp(1, EDIT, smooth(0.1, 0.7, near) * (m.wL ?? 1));
         P.keep = m.cut || !edit ? keep : P.keep + (keep - P.keep) * damp(bracing ? 0.05 : 0.1, h);
+        // His arms are his own from the chase on: the edit's reach can
+        // flip an elbow as it comes in.
+        const own = edit && !bracing ? 0 : smooth(0.05, 0.3, Math.max(near, one(P.drive))) * (m.wL ?? 1);
+        P.own = m.cut || !edit ? own : P.own + (own - P.own) * damp(bracing ? 0.05 : 0.1, h);
       }
-      if (edit && P.keep < 0.995) holdOff(P.off || (P.off = createEdit()), m, P.keep);
+      if (edit && (P.keep < 0.995 || P.own > 0.005)) holdOff(P.off || (P.off = createEdit()), m, P.keep, P.keep * (1 - P.own));
       else if (P.off && P.off.on) { if (edit) P.off.on = false; else carryOff(P.off, m, h); }
       if (P.held > 0) return;
       let ex = 0, ey = 0, sink = 0, twist = 0;

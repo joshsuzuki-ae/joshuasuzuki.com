@@ -9,6 +9,7 @@ import { q4, v3, qframe, qmul as qm, qaxis as qa, setG, limb, solved, vnorm, vse
 const R = new Float64Array(4), V = new Float64Array(3), W = new Float64Array(3), X = new Float64Array(3);
 const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)], knees = new Float64Array(6);
 const keep = new Float32Array(24), bend = new Float64Array(4), L0 = new Float64Array(2), L1 = new Float64Array(2);
+const AX = v3(), TG = v3(), CR = v3(), OUT = v3();
 const HQ = q4(), H0 = q4(), E0 = v3(), N0 = v3(), PQ = q4(), ID = q4(), D = v3(), N = v3(), POLE = v3(), T = v3();
 const ARM = [[8, 9, 10, 11, 16], [18, 19, 20, 21, 26]];
 const SPINE = [0.4, 0.35, 0.25];
@@ -31,11 +32,25 @@ export function sizeOf(sk) {
 // Per-player memory the shaping needs. x, y: how far each foot stands out,
 // in world yards over scale.
 export const createFeet = () => ({ x: new Float64Array(2), y: new Float64Array(2), any: false, sw: new Float64Array(2), fresh: true, off: 0, hipOff: 0, aim: 0,
-  hx: 0, hz: 0, had: 0, step: -1, who: 0, sx: 0, sy: 0, lead: 0, rest: 0, back: 0, go: 0 });
+  hx: 0, hz: 0, had: 0, step: -1, who: 0, sx: 0, sy: 0, lead: 0, rest: 0, back: 0, go: 0, aw: new Float64Array(2), el: new Float64Array(6), way: new Float64Array(2) });
 export function resetFeet(F) {
   F.x.fill(0); F.y.fill(0); F.sw.fill(0); F.any = false; F.fresh = true; F.off = F.hipOff = F.aim = F.hx = F.hz = F.had = 0;
   F.step = -1; F.who = 0; F.lead = 0; F.rest = 0; F.back = 0; F.go = 0;
+  F.aw.fill(0); F.el.fill(0); F.way.fill(0);
 }
+
+// Turns unit `a` toward unit `b` about unit axis `n`, both square to it,
+// by `k` of the way. `way` keeps the side it set out on. Fills `o`.
+function round(o, a, b, n, k, way, most = 9) {
+  const cx = a[1] * b[2] - a[2] * b[1], cy = a[2] * b[0] - a[0] * b[2], cz = a[0] * b[1] - a[1] * b[0];
+  let ang = Math.atan2(cx * n[0] + cy * n[1] + cz * n[2], a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+  if (way && ang * way < 0 && Math.abs(ang) > 2.2) ang += way * 2 * Math.PI;
+  const t = clamp(ang * k, -most, most), c = Math.cos(t), s = Math.sin(t);
+  CR[0] = n[1] * a[2] - n[2] * a[1]; CR[1] = n[2] * a[0] - n[0] * a[2]; CR[2] = n[0] * a[1] - n[1] * a[0];
+  vset(o, a[0] * c + CR[0] * s, a[1] * c + CR[1] * s, a[2] * c + CR[2] * s);
+  return ang;
+}
+const lenOf = (v) => Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 
 function turn(rig, pose, fk, b, x, y, z) {
   qexp(R, 0, x, y, z);
@@ -249,7 +264,9 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
     const S = sk.sides[i], sg = S.sg, a = S.arm.a, b = S.arm.b, h = S.hand;
     const leads = sg === o.side;
     const one = leads ? Math.max(reach, hit) : Math.max(reach * 0.85 * joins, both);
-    const w = clamp(Math.max(both, one), 0, 1);
+    // An arm takes a fifth of a second to come out of its swing.
+    const goal = clamp(Math.max(both, one), 0, 1), was = F.aw[i];
+    const w = (F.aw[i] = jump ? goal : was + clamp(goal - was, -7 * dt, 5.5 * dt));
 
     // The swing grows with the effort.
     if (pump > 0.01) {
@@ -263,7 +280,8 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
       turn(rig, pose, fk, a, -X[0] * more + W[0] * wideA, -X[1] * more + W[1] * wideA, -X[2] * more + W[2] * wideA);
       forwardBones(rig, q, fk, b, h + 2);
     }
-    if (w < 0.005) continue;
+    if (w < 0.005) { F.way[i] = 0; F.el[i * 3] = F.el[i * 3 + 1] = F.el[i * 3 + 2] = 0; continue; }
+    if (w > goal + 0.01) F.any = true;
 
     const shx = g[a * 3], shy = g[a * 3 + 1], shz = g[a * 3 + 2];
     const r1 = leads ? reach : reach * joins, share = (gather + 0.02) / (gather + r1 + 0.02);
@@ -288,16 +306,40 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
     vnorm(vset(POLE, sx * sg * po - fx * pb, -0.9, sz * sg * po - fz * pb));
     // The hand travels there round the outside. Turning the joints over
     // would flip when the arm swings through half a turn.
+    vset(OUT, sx * sg, 0, sz * sg);
     if (w < 0.999) {
       const ox = g[h * 3] - shx, oy = g[h * 3 + 1] - shy, oz = g[h * 3 + 2] - shz;
-      vnorm(vset(N0, ox, oy, oz));
-      vperp(vset(E0, g[b * 3] - shx, g[b * 3 + 1] - shy, g[b * 3 + 2] - shz), N0);
-      E0[0] += (sx * sg * 0.5 - fx * 0.5) * 0.08; E0[1] -= 0.7 * 0.08; E0[2] += (sz * sg * 0.5 - fz * 0.5) * 0.08;
-      vnorm(vmix(POLE, vnorm(E0), POLE, smooth(0, 0.7, w)));
       getG(H0, fk, h);
       const bow = 0.07 * A * 4 * w * (1 - w), bx = sx * sg * bow + fx * 0.5 * bow, bz = sz * sg * bow + fz * 0.5 * bow;
+      const r0 = Math.sqrt(ox * ox + oy * oy + oz * oz), r1 = Math.sqrt(gx * gx + gy * gy + gz * gz);
       gx = ox + (gx - ox) * w + bx; gy = oy + (gy - oy) * w - 0.5 * bow; gz = oz + (gz - oz) * w + bz;
+      // Never in past the shoulder.
+      const r = Math.sqrt(gx * gx + gy * gy + gz * gz), least = Math.min(r0, r1) * 0.85;
+      if (r < least && r > 1e-4) { gx *= least / r; gy *= least / r; gz *= least / r; }
     }
+    vnorm(vset(AX, gx, gy, gz));
+    vperp(vset(N0, OUT[0], -0.3, OUT[2]), AX);
+    vperp(vset(TG, POLE[0], POLE[1], POLE[2]), AX);
+    // Reaching down the way the elbow points, it turns out.
+    const slack = 1 - smooth(0.15, 0.5, lenOf(TG));
+    vnorm(vset(TG, TG[0] + N0[0] * slack, TG[1] + N0[1] * slack, TG[2] + N0[2] * slack), 0, -1, 0);
+    if (w < 0.999) {
+      // The elbow swings round the arm, by the outside when it has far to go.
+      vperp(vset(E0, g[b * 3] - shx, g[b * 3 + 1] - shy, g[b * 3 + 2] - shz), AX);
+      const soft = 0.1 * A;
+      vnorm(vset(E0, E0[0] + (N0[0] - fx * 0.5) * soft, E0[1] + (N0[1] - 0.7) * soft, E0[2] + (N0[2] - fz * 0.5) * soft), TG[0], TG[1], TG[2]);
+      vnorm(vperp(E0, AX), TG[0], TG[1], TG[2]);
+      const ang = round(POLE, E0, TG, AX, 0, 0);
+      if (!F.way[i] && Math.abs(ang) > 1.8) {
+        round(POLE, E0, TG, AX, 0.5, 0);
+        F.way[i] = (POLE[0] * OUT[0] + POLE[2] * OUT[2] >= 0 ? 1 : -1) * Math.sign(ang);
+      } else if (Math.abs(ang) < 1) F.way[i] = 0;
+      round(POLE, E0, TG, AX, smooth(0, 0.8, w), F.way[i]);
+    } else { F.way[i] = 0; vset(POLE, TG[0], TG[1], TG[2]); }
+    const j3 = i * 3;
+    vperp(vset(E0, F.el[j3], F.el[j3 + 1], F.el[j3 + 2]), AX);
+    if (!jump && lenOf(E0) > 0.3) round(POLE, vnorm(E0), vset(TG, POLE[0], POLE[1], POLE[2]), AX, 1, 0, 16 * dt);
+    F.el[j3] = POLE[0]; F.el[j3 + 1] = POLE[1]; F.el[j3 + 2] = POLE[2];
     limb(sk, pose, fk, S.arm, shx + gx, shy + gy, shz + gz, POLE, 0.03 * w, 0.3 * A * (0.6 + 0.4 * w));
     // Fingers on along the forearm and a little up; palms to the carrier.
     const fa = solved.dir;
@@ -315,8 +357,8 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
     qfromto(R, 0, U[0], U[1], U[2], T[0], T[1], T[2]);
     qnlerp(q, S.pad * 4, ID, 0, R, 0, 0.45);
     // What the solve alone changes comes in gently.
-    if (w < 0.3) {
-      const k = smooth(0, 0.3, w);
+    if (w < 0.4) {
+      const k = smooth(0, 0.4, w);
       for (let j = 0; j < 5; j++) qnlerp(q, B[j] * 4, keep, j * 4, q, B[j] * 4, k);
     }
   }
