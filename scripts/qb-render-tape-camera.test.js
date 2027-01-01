@@ -171,9 +171,11 @@ test("a route the coverage chose is not given away", () => {
       const run = r.route.run, k = run.legs.findIndex((L, i) => i >= run.k && L.kind), L = run.legs[k];
       if (!L) continue;
       if (!run.covert && run.legs.some((q, i) => i >= run.k && q.end === "sit")) {
-        // Taken to run on as drawn, as he would against man.
-        const g = { ...r, kin: null, route: { ...r.route, run: { ...run, sits: false, k: 0, legs: run.legs.slice() } } };
-        relayRoute(g);
+        // Taken to run on as drawn, as he would against man: laid out from
+        // where he lined up, on a copy that keeps no record of breaks.
+        const plan = { x: run.x0, y: run.y0, vx: 0, vy: 0, attrs: r.attrs, route: { ...r.route, idx: 0, run: { ...run, sits: false, k: 0, legs: run.legs.slice() } } };
+        relayRoute(plan);
+        const g = { ...r, kin: null, route: { ...r.route, run: { ...run, sits: false, legs: plan.route.run.legs } } };
         const a = M.routeTrack(r, s, 4, 0.2), b = M.routeTrack(g, s, 4, 0.2);
         if (a) { sits++; a.forEach((p, i) => assert.ok(Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) < 1e-6)); }
       }

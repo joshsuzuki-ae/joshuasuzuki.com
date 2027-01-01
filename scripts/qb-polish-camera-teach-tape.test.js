@@ -10,6 +10,7 @@ import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createTapeControl } from "../qb/fp/js/hud/result-tape.js";
 import { plays, rig, KEYS, DT } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
 const PLAYS = plays();
 const DEEP = PLAYS[0];
@@ -123,7 +124,7 @@ test("the camera rests on each beat and moves smoothly between them", () => {
 });
 
 test("reduced motion holds one framing where it can", () => {
-  const P = PLAYS[1];
+  const P = pinned(PINS.calmTape);
   const beats = teachBeats(P.play, entryOf(P));
   const path = bakeTeach(P.play, beats, { ...SIZES[0], calm: true });
   same(path.at(0), path.at(P.play.len), "calm");
