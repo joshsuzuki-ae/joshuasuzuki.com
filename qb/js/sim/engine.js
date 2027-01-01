@@ -29,6 +29,7 @@ import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
+import { nextWindow } from "./route-run.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
@@ -5074,7 +5075,7 @@ function runRoute(state, r, dt) {
     pickWindow(state, r);
   } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
     // A defender sits in his window: he carries on through it.
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
   }
   const res = runStep(r, state.t, dt);
   if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
@@ -5084,7 +5085,7 @@ function runRoute(state, r, dt) {
   } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
-    runOn(r);
+    if (!nextWindow(state, r)) runOn(r);
     runStep(r, state.t, dt);
     return;
   }
