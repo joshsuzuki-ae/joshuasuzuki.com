@@ -3,6 +3,7 @@ import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
+import { WINDUP } from "./play-clock.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -178,7 +179,8 @@ function tellMoments(setup) {
 function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
   const s = freshSnap(setup, {}, snapAt, true, lag, tick);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-  while (s.phase !== "dead" && s.t < horizon) step(s);
+  while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
+  if (s.tackle) return s.tackle.t0;
   return s.phase === "dead" ? s.t : Infinity;
 }
 
@@ -262,16 +264,18 @@ export function analyzeSnap(setup, opts = {}) {
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
-  const horizon = scan.lastBeat + 0.9;
+  // (On the measured clock the press comes a windup before the release.)
+  const wind = scan.physics === 2 && setup.auto ? WINDUP : 0;
+  const horizon = scan.lastBeat + 0.9 + wind;
   let sackT = Infinity;
   let tick = 0;
   while (scan.phase !== "dead" && scan.t < horizon) {
     step(scan);
-    if (scan.phase === "dead") {
+    if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.t;
       break;
     }
-    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.2)) {
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan) - wind, scan.beats[0] - 0.2 - wind)) {
       for (const s of readSnapshot(scan)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
@@ -309,7 +313,7 @@ export function analyzeSnap(setup, opts = {}) {
     const rules = scan.screen && ((scan.screen.men && scan.screen.men[rd.id]) || scan.screen.rules);
     if (!flip && rules && rules.id === rd.id && curve.length) last = Math.min(last, Math.max(rules.lastKey, curve[0].t));
     for (const c of curve) {
-      if (c.t > sackT - 0.25 || c.t >= before || c.t > last) break;
+      if (c.t > sackT - 0.25 - wind || c.t >= before || c.t > last) break;
       if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
@@ -327,7 +331,7 @@ export function analyzeSnap(setup, opts = {}) {
     // ball out there.
     const hitch = best.t + (scan.drop.beat || HITCH);
     // (Inside the scan, which is where the rush is timed.)
-    if (!flip && hitch < Math.min(sackT - 0.25, before, horizon - 0.25) && hitch <= last) {
+    if (!flip && hitch < Math.min(sackT - 0.25 - wind, before, horizon - 0.25) && hitch <= last) {
       const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
       read.hitch = { t: hitch, open: at.open };
     }
