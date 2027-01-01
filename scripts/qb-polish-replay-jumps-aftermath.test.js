@@ -37,7 +37,7 @@ function scrambled(date, book) {
 // A scramble in which a receiver is about to run through the quarterback
 // as the whistle blows, so that he is drawn detouring round him.
 function crossing() {
-  const G = scrambled("2026-12-28", "shanahan"), { s, frames } = G, all = [...s.offense, ...s.defense], last = frames.length - 1;
+  const G = scrambled("2027-01-04", "johnson"), { s, frames } = G, all = [...s.offense, ...s.defense], last = frames.length - 1;
   assert.equal(s.result.kind, "scramble");
   const q = all.indexOf(s.qb) * 7, mate = s.offense.find((p) => p.pos === "WR"), k = all.indexOf(mate) * 7;
   const end = frames[last], x = end[q] - 0.1, y = end[q + 1] - 0.4;

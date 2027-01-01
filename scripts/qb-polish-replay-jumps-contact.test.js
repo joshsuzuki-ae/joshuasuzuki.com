@@ -25,9 +25,9 @@ const plays = {};
 const PLAYS = {
   give: { date: "2027-01-02", book: "reid", kind: "run" },
   handoff: { seed: 7, kind: "run" },
-  catch: { date: "2027-01-03", book: "mcvay", how: "throw", kind: "complete" },
+  catch: { date: "2027-01-17", book: "mccarthy", how: "throw", kind: "complete" },
   sack: { date: "2026-12-30", book: "shanahan", kind: "sack" },
-  scramble: { date: "2026-12-28", book: "shanahan", how: "run", kind: "scramble" },
+  scramble: { date: "2027-01-04", book: "johnson", how: "run", kind: "scramble" },
 };
 
 function simulate({ date, book, seed, how }) {

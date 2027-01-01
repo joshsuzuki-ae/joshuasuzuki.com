@@ -11,7 +11,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 # QB_SUITES says which of QB1's heavy suites to run. With nothing set this
-# script runs everything, in the order below. CI runs it as three jobs
+# script runs everything listed below. CI runs it as several jobs
 # (.github/workflows/ci.yml), since one job running everything was within a
 # minute of its ten-minute limit:
 #   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
@@ -73,8 +73,20 @@ wants() {
   [[ " ${QB_SUITES} " == *" $1 "* ]]
 }
 
+# Every `node` line below is queued. scripts/verify/run.cjs then runs them up
+# to four at a time (VERIFY_JOBS=1 for one), the longest first, prints each
+# one's output whole and fails if any failed. Long files run in parts
+# (scripts/verify/plan.cjs).
+QUEUE="$(mktemp)"
+trap 'rm -f "${QUEUE}"' EXIT
+queue() { echo "$*" >>"${QUEUE}"; }
+node() { queue node "$@"; }
+
 if wants rest; then
 echo "==> Syntax check"
+# Four `node --check` at a time; any that fails fails the run.
+checked="$(
+node() { echo "$2"; }
 node --check fantasy/app.js
 node --check fantasy/config.js
 node --check fantasy/data.js
@@ -100,14 +112,11 @@ node --check dir-boot.js
 node --check script.js
 node --check home.js
 node --check space.js
-for f in $(git ls-files 'qb/*.js' 'qb/**/*.js'); do
-  node --check "${f}"
-done
-for f in $(git ls-files 'playbook/*.js' 'playbook/**/*.js'); do
-  node --check "${f}"
-done
+git ls-files 'qb/*.js' 'qb/**/*.js'
+git ls-files 'playbook/*.js' 'playbook/**/*.js'
+)"
+tr '\n' '\0' <<<"${checked}" | xargs -0 -n 1 -P 4 node --check
 
-echo "==> Unit tests"
 node scripts/fantasy-trade-engine.test.js
 node scripts/fantasy-espn-client.test.js
 node scripts/fantasy-espn-connector.test.js
@@ -133,37 +142,14 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-situ
 fi
 
 if wants sim; then
-# The simulation suite runs as four shards (scripts/qb-sim.test.js places its
-# tests), those QB_SIM_SHARDS takes at once; each shard's output follows when
-# they're all done.
-sim_shards=(${QB_SIM_SHARDS})
-sim_logs=()
-sim_pids=()
-for shard in "${sim_shards[@]}"; do
-  log="$(mktemp)"
-  sim_logs+=("${log}")
-  QB_SIM_SHARD="${shard}/4" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js >"${log}" 2>&1 &
-  sim_pids+=("$!")
-done
-sim_failed=0
-for k in "${!sim_shards[@]}"; do
-  wait "${sim_pids[$k]}" || sim_failed=1
-  echo "==> Simulation suite, shard ${sim_shards[$k]} of 4"
-  cat "${sim_logs[$k]}"
-  rm -f "${sim_logs[$k]}"
-done
-if [ "${sim_failed}" -ne 0 ]; then
-  echo "ERROR: a simulation suite shard failed (see above)." >&2
-  exit 1
-fi
-fi
-
+# The simulation suite runs as four shards, each in four parts
+# (scripts/verify/plan.cjs places its tests).
+queue "@sim=$(echo ${QB_SIM_SHARDS} | tr ' ' ',')" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js
 # The concept keys' test (all simulation, so it goes with the simulation
-# suite, and with its shard 0) runs beside the tests below.
-if wants sim && [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
-keys_log="$(mktemp)"
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js >"${keys_log}" 2>&1 &
-keys_pid="$!"
+# suite, and with its shard 0).
+if [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
+  node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js
+fi
 fi
 
 if wants rest; then
@@ -204,30 +190,9 @@ run_flow_shard() {
 }
 
 if wants flow; then
-flow_shards=(${QB_FLOW_SHARDS})
-if [ "${#flow_shards[@]}" -eq 1 ]; then
-  run_flow_shard "${flow_shards[0]}"
-else
-  flow_logs=()
-  flow_pids=()
-  for shard in "${flow_shards[@]}"; do
-    log="$(mktemp)"
-    flow_logs+=("${log}")
-    run_flow_shard "${shard}" >"${log}" 2>&1 &
-    flow_pids+=("$!")
-  done
-  flow_failed=0
-  for k in "${!flow_shards[@]}"; do
-    wait "${flow_pids[$k]}" || flow_failed=1
-    echo "==> Flow suite, shard ${flow_shards[$k]} of 2"
-    cat "${flow_logs[$k]}"
-    rm -f "${flow_logs[$k]}"
-  done
-  if [ "${flow_failed}" -ne 0 ]; then
-    echo "ERROR: a flow suite shard failed (see above)." >&2
-    exit 1
-  fi
-fi
+for shard in ${QB_FLOW_SHARDS}; do
+  run_flow_shard "${shard}"
+done
 fi
 
 if wants world; then
@@ -241,27 +206,16 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-weathe
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-football.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-quarterback.test.js
 # The deployed bundles of the games: built as deploy builds them, and loaded.
-./scripts/game-bundle/install.sh
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/game-bundle.test.js
-fi
-
-if wants sim && [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
-keys_failed=0
-wait "${keys_pid}" || keys_failed=1
-echo "==> Concept keys"
-cat "${keys_log}"
-rm -f "${keys_log}"
-if [ "${keys_failed}" -ne 0 ]; then
-  echo "ERROR: the concept keys' test failed (see above)." >&2
-  exit 1
-fi
+queue ./scripts/game-bundle/install.sh @then node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/game-bundle.test.js
 fi
 
 if wants rest; then
-echo "==> ESPN connector"
-npm run check --prefix extensions/rosterlab-espn
-npm test --prefix extensions/rosterlab-espn
+queue npm run check --prefix extensions/rosterlab-espn
+queue npm test --prefix extensions/rosterlab-espn
 fi
+
+echo "==> Unit tests"
+command node scripts/verify/run.cjs "${QUEUE}"
 
 if [ -z "${QB_SUITES}" ]; then
   echo "==> Verify passed"
