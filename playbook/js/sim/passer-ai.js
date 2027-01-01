@@ -6,8 +6,8 @@
 import { FIELD_WIDTH, END_LINE_OPP, GRAVITY } from "../../../qb/js/sim/field.js";
 import { clamp, rotateToward, angleDiff } from "../../../qb/js/sim/geom.js";
 import { hypot, atan2 } from "../../../qb/js/sim/math.js";
-import { speedOf } from "../../../qb/js/sim/players.js";
-import { throwSpeed, launch, THROW_TYPES } from "../../../qb/js/sim/ball.js";
+import { speedOf } from "./classic-players.js";
+import { throwSpeed, launch, THROW_TYPES } from "./classic-ball.js";
 import { findLane, covers } from "./ball-carrier.js";
 import { finalHeading } from "./pass-play.js";
 

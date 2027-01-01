@@ -7,7 +7,7 @@ import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot } from "../../../qb/js/sim/math.js";
 import { createRng } from "../../../qb/js/sim/rng.js";
 import { KNOBS } from "../../../qb/js/sim/knobs.js";
-import { createPlayer, steer, brake, integrate, recordTrail, speedOf } from "../../../qb/js/sim/players.js";
+import { createPlayer, steer, brake, integrate, recordTrail, speedOf } from "./classic-players.js";
 import {
   COVERAGES,
   defenseRoster,
@@ -20,9 +20,9 @@ import {
   matchPersonnel,
   fakeRead,
 } from "../../../qb/js/sim/defense.js";
-import { contactStep } from "../../../qb/js/sim/coverage.js";
-import { pressureRead } from "../../../qb/js/sim/rush.js";
-import { ballStep, inFlightContest, resolveCatch } from "../../../qb/js/sim/ball.js";
+import { contactStep } from "./classic-coverage.js";
+import { pressureRead } from "./classic-rush.js";
+import { ballStep, inFlightContest, resolveCatch } from "./classic-ball.js";
 import { ARCHETYPES, DROP_STYLES, normalizePlay } from "./schema.js";
 import { checkPlayLegality, checkLivePassLegality } from "./nfl-rules.js";
 import { compileCustomRoute } from "./custom-routes.js";
