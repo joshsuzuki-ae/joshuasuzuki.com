@@ -272,6 +272,7 @@ const flow = createSnapFlow({
     bark: (text) => showBark(text),
     banner: (text, tone) => showBanner(text, tone),
     shake: (amount) => shake(amount),
+    hitShake: (amount) => shake(amount),
     cheer: (level) => (cheer.level = level),
     lowerThird: (entry) => {
       entry.playName = snapPlayName(app.state, app.scenario);

@@ -39,6 +39,7 @@ import { tackleOutcome, tackleForce, sackShake } from "./play-moment.js";
 //   bark(text)           a short line on the field
 //   banner(text, tone)   the big word after a play
 //   shake(amount)        a camera jolt
+//   hitShake(amount)     optional: a sack's jolt at contact, in place of the one at the whistle
 //   cheer(level)         the crowd
 //   lowerThird(entry)    the result strip
 //   deferSettle(s, fn)   optional: return true to hold settle() through live tackle/OOB/TD follow-through
@@ -543,7 +544,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       // card, and gets no banner, like any other incompletion.
       const big = flagged ? "Flag: Pass interference" : res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
       if (!app.scenario.isTwoPt && big) ui.banner(big, flagged || rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
-      if ((rk === "sack" && !(s.tackle && hitOn === s.tackle)) || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
+      if ((rk === "sack" && !(ui.hitShake && s.tackle && hitOn === s.tackle)) || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
       ui.dots();
       if (app.game.mode === "daily") saveDaily();
@@ -1124,7 +1125,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const T = (hitOn = s.tackle);
     const kind = tackleOutcome(s);
     events.emit(EV.CONTACT, { kind, tackle: T.kind, force: tackleForce(T), phase: s.phase });
-    if (kind === "sack") ui.shake(sackShake(T));
+    if (kind === "sack" && ui.hitShake) ui.hitShake(sackShake(T));
     if (s.phase === "live") ui.refresh();
   }
 

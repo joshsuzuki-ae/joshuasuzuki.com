@@ -71,7 +71,7 @@ export function hitFor(closing) {
 }
 // A tackle played out before the whistle (sim/contact.js): closing speeds
 // (yd/s) of a light and a heavy one, and seconds around it.
-export const TACKLE_SOUND = { light: 2.2, heavy: 9, heavyHit: 14, soft: 4, lands: 0.05, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
+export const TACKLE_SOUND = { light: 2.2, heavy: 9, heavyHit: 14, soft: 4, lands: 0, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
 
 export function tackleHit(T) {
   const v = T.close || 0;
@@ -341,7 +341,13 @@ export function createDirector(out, { dice = Math.random } = {}) {
     out.lift(v);
   }
 
-  // Contact: the hit now, the next man to join in, and the fall as he lands.
+  // Whether the picture has already taken him down (interface/contact-flow.js).
+  function downed(s) {
+    const g = out.game && out.game();
+    return !!s.tackle && !!g && !!g.app && g.app.downed === s.tackle;
+  }
+
+  // Contact: the hit now, and the next man to join in.
   function watchTackle(now) {
     const s = play.s;
     const T = s.tackle;
@@ -359,15 +365,10 @@ export function createDirector(out, { dice = Math.random } = {}) {
         play.cues = play.cues.filter(kept);
       }
       const lag = play.caught && now - play.caughtAt < 0.1 ? 0.1 : 0;
-      const lands = now + Math.max(lag + 0.2, T.t1 - s.t - TACKLE_SOUND.lands);
-      const spot = T.spot || c;
-      if (sack) {
-        cue("sack", now, at(c, { from: d ? { x: d.x, y: d.y } : null, held: true }));
-        cue("bodyfall", lands, at(c, { held: true }));
-      } else {
-        const hit = tackleHit(T);
+      if (sack) cue("sack", now, at(c, { from: d ? { x: d.x, y: d.y } : null, held: true }));
+      else {
+        const hit = (play.hit = tackleHit(T));
         cue(hit, now + lag, at(c, hit === "hitLight" ? { gain: 1.5, carry: "play" } : {}));
-        cue("bodyfall", lands, { x: spot.x, y: spot.y, self: c === s.qb, gain: hit === "hitHeavy" ? 1.2 : 1 });
       }
       return;
     }
@@ -392,6 +393,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
     const facts = { why: r.why, deep: !!play.deep, pick6: !!r.pick6, yards: r.yards || 0, how: r.kind };
     let spot = s.qb;
     let whistle = 0.6;
+    // He lands as the play ends, or after it where the fall is drawn then.
+    const down = !!play.tackled && downed(s);
 
     if (r.kind === "incomplete") {
       const tail = s.incompleteTail;
@@ -406,16 +409,14 @@ export function createDirector(out, { dice = Math.random } = {}) {
       whistle = start - now + clamp(hits[0].t + 0.3, 0.5, 1.1);
     } else if (r.kind === "sack") {
       const d = r.by && s.byId[r.by];
-      if (!play.tackled) {
-        cue("sack", now, at(s.qb, { from: d ? { x: d.x, y: d.y } : null, held: true }));
-        cue("bodyfall", now + 0.4, at(s.qb, { held: true }));
-      }
+      if (!play.tackled) cue("sack", now, at(s.qb, { from: d ? { x: d.x, y: d.y } : null, held: true }));
+      cue("bodyfall", now + (down ? TACKLE_SOUND.lands : 0.4), at(s.qb, { held: true }));
       if (r.fumble) {
         cue("tip", now + 0.05, at(s.qb, { held: true }));
         stripBounces(s, drawn()).forEach((h, i) => cue("bounce", now + h.t, { x: h.x, y: h.y, gain: h.hard, held: true, nth: i, ...(i ? { minor: true } : null), ...(h.note ? { note: h.note } : null) }));
       }
       cheer(kind, now + (play.tackled ? TACKLE_SOUND.cheer : 0.12), facts);
-      whistle = play.tackled ? TACKLE_SOUND.whistleMine : 0.55;
+      whistle = down ? TACKLE_SOUND.whistleMine : 0.55;
     } else if (kind) {
       if ((r.kind === "complete" || r.kind === "int") && !play.caught) caught(now, r.kind === "int");
       const c = (r.kind === "scramble" ? s.qb : s.byId[s.carrier] || s.byId[r.catcher] || (r.kind === "int" && s.byId[r.by])) || s.qb;
@@ -437,7 +438,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
         cue("plant", now + 0.15, at(c, { minor: true }));
         whistle = 0.55;
       } else if (play.tackled) {
-        whistle = mine ? TACKLE_SOUND.whistleMine : TACKLE_SOUND.whistle;
+        cue("bodyfall", now + (down ? TACKLE_SOUND.lands : lag + (mine ? 0.3 : LANDS)), at(c, { gain: play.hit === "hitHeavy" ? 1.2 : 1 }));
+        whistle = down ? (mine ? TACKLE_SOUND.whistleMine : TACKLE_SOUND.whistle) : mine ? 0.4 : 0.75;
       } else if (slid) {
         cue("slide", now, at(c));
         whistle = 0.55;
@@ -456,7 +458,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
         cue("bodyfall", now + lag + (mine ? 0.3 : LANDS), at(c, { gain: hit === "hitHeavy" ? 1.2 : 1 }));
         whistle = mine ? 0.4 : 0.75;
       }
-      if (mine && !scored) cue("breath", now + (play.tackled ? TACKLE_SOUND.breath : 0.9), { live: true });
+      if (mine && !scored) cue("breath", now + (down ? TACKLE_SOUND.breath : 0.9), { live: true });
       if (flagged) {
         whistle = FLAG_BLOW;
         cheer(kind, now + FLAG_ANSWER, { ...facts, why: s.result.why, yards: s.result.yards || 0, how: s.result.kind });
