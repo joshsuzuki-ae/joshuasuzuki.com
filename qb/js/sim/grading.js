@@ -1449,7 +1449,7 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // says less), and "even" otherwise. The word never follows what happened to
 // the ball: the same throw reads the same caught or broken up.
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
-const FILM_BANDS = [
+export const FILM_BANDS = [
   { under: 6, cuts: [1.0, 0.4, 0.1] },
   { under: 18, cuts: [1.0, 0.7, 0.4] },
   { under: Infinity, cuts: [1.0, 0.7, 0.5] },

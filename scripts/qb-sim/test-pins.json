@@ -11,5 +11,14 @@
   "failsUnderOptions": [
     ["2026-12-12", "johnson",0],
     ["2026-12-11", "shanahan",4]
+  ],
+  "motionSeam": [7,"cover2"],
+  "laterPost": ["shanahan", "2026-09-30",1],
+  "hotNoAnswer": ["johnson", "2026-12-07",3,"o_Y", "fade"],
+  "stepPicked": ["mccarthy", "2026-12-14",0,0.29],
+  "maxProtectKept": [
+    ["mccarthy", "2026-12-03",2],
+    ["johnson", "2026-12-13",1],
+    ["mcvay", "2026-12-18",0]
   ]
 }

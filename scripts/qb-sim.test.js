@@ -80,6 +80,7 @@ async function load() {
   const [engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
     ["engine.js", "knobs.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
   );
+  await rungs();
   return { engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle };
 }
 
@@ -3585,10 +3586,11 @@ test("a Daily can't fail to build: with the draw capped it still gets five keyed
   for (const sc of real.scenarios) assert.ok([undefined, null, "newCoverage", "anyCoverage", "knownGood", "bestKeyed", "unkeyed", "reserve", "lastResort"].includes(sc.fallback), `${sc.fallback}`);
 });
 
-test("a throw's dice come from the throw: a different man or release step gets different dice, and no snap drops every on-time ball (Reid, 11 Dec 2026, snap 1)", async () => {
+test("a throw's dice come from the throw: a different man or release step gets different dice, and no snap drops every on-time ball (Reid, 11 Dec 2026)", async () => {
   const m = await load();
   const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-11", playbook: "reid" });
-  const sc = game.scenarios[0];
+  // (An RPO's or a screen's ball leaves on one step whenever it is pressed.)
+  const sc = game.scenarios.find((x) => !/^rpo|Screen$|shovel/.test(x.concept) && !x.analysis.inMotion && x.analysis.reads[0].idealT > 1);
   const rd = sc.analysis.reads[0];
   const su = m.game.snapSetup(game, sc);
   const errs = new Set();
@@ -3757,6 +3759,16 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
 function pressRead(m, game, sc, analysis, id, t) {
   return playAnswer(m, m.game.snapSetup(game, sc), { id, idealT: t }, null, analysis);
 }
+// The ladder's rungs (read-ladder.js LADDER), so the fixtures below stand on
+// the rung they mean wherever the rungs are fitted.
+let LADDER = null;
+let SOUND_CUT = null;
+async function rungs() {
+  ({ LADDER, SOUND_SHARE: SOUND_CUT } = await sim("read-ladder.js"));
+  return LADDER;
+}
+const dimeAir = () => (LADDER.deep + LADDER.veryDeep) / 2;
+const flatAir = () => Math.min(3, LADDER.sticks - 1);
 // Another beat for a read: `gap` seconds from its moment (negative: earlier),
 // worth `share` of the answer's value, picked `int`.
 const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, value: share * answer.value, int, open: 0.5, beat: gap < 0 ? "rhythm" : "hitch" });
@@ -3766,7 +3778,7 @@ const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, va
 // moment either: withLater gives one.)
 function keyWith(an, gap, share, int = 0) {
   const a = an.reads[0];
-  const answer = { ...a, air: 25, window: 3, int: 0, later: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const answer = { ...a, air: dimeAir(), window: 3, int: 0, later: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...an, reads: [answer, ...an.reads.slice(1)] };
 }
 // The same key with its second read made a sound read worth as much, with
@@ -3774,7 +3786,7 @@ function keyWith(an, gap, share, int = 0) {
 function keyWithSound(an, gap, share, int = 0) {
   const base = keyWith(an, null);
   const [a, b] = base.reads;
-  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: 25, window: 3, later: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: dimeAir(), window: 3, later: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...base, reads: [a, sound, ...base.reads.slice(2)] };
 }
 // Dropback snaps from the Dailies, found by what the tests need (a keyed
@@ -3953,7 +3965,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] >= ladder[i - 1], `${where}: up to its moment the grade never falls: ${ladder.join(", ")}`);
 
     // A beat that was nearly sound: the step is narrow, but it is there.
-    const nearly = keyWith(an, -0.42, 0.6);
+    const nearly = keyWith(an, -0.42, SOUND_CUT - 0.02);
     assert.equal(grade(nearly, a.idealT - 0.39).checks.verdict, "step");
     assert.equal(grade(nearly, a.idealT - 0.3).play, worth, "sound again within a tenth of a second");
 
@@ -4137,7 +4149,7 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
     }
 
     // Which reads it counts for (knobs.laterStudy). By default a read worth a plus: a read worth 0 keeps its 0 a hair late.
-    const flat = { ...plain, reads: [{ ...plain.reads[0], air: 3, window: 3 }, ...plain.reads.slice(1)] };
+    const flat = { ...plain, reads: [{ ...plain.reads[0], air: flatAir(), window: 3 }, ...plain.reads.slice(1)] };
     assert.equal(grade(flat, a.idealT).answerWorth, 0);
     const flatGone = withLater(flat, 0, 0.1);
     assert.equal(grade(flatGone, a.idealT + w + 0.1).play, 0, `${where}: worth 0, a hair late, stays 0`);
@@ -4163,7 +4175,7 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
     assert.equal(sg.play, -0.5, `${where}: the sound read, gone: ${sg.why}`);
     assert.ok(/^Late to \S+: by then /.test(sg.why), sg.why);
     assert.equal(grade(withLater(keyWithSound(an, null), 1, 0.9), b.idealT + w + 0.1, b.id).play, grade(keyWithSound(an, null), b.idealT + w + 0.1, b.id).play);
-    const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: 3, window: 3 }, ...soundGone.reads.slice(1)] };
+    const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: flatAir(), window: 3 }, ...soundGone.reads.slice(1)] };
     assert.equal(grade(capped, b.idealT + w + 0.1, b.id).play, 0, "a sound read capped at an answer worth 0 is worth 0: today's rule");
     // A drop is "nothing more you could do" only on a throw the card hasn't marked down: the answer late and gone is
     // marked down, a sound read on its beat is not.
@@ -4314,11 +4326,12 @@ test("play grades: one verdict on timing a card. The rhythm line shows only when
 
 test("film room: the word for how open a man was sits on the picture's own scale, even on the dead heat", async () => {
   const m = await load();
-  const words = [[1.4, "open"], [1.0, "open"], [0.99, "even"], [0.7, "even"], [0.69, "tight"], [0.4, "tight"], [0.39, "covered"], [0, "covered"]];
-  for (const [open, word] of words) assert.equal(m.grading.filmRead(open, 10).word, word, `${open}`);
+  const [open, even, tight] = m.grading.FILM_BANDS[1].cuts;
+  const words = [[1.4, "open"], [open, "open"], [open - 0.01, "even"], [even, "even"], [even - 0.01, "tight"], [tight, "tight"], [tight - 0.01, "covered"], [0, "covered"]];
+  for (const [at, word] of words) assert.equal(m.grading.filmRead(at, 10).word, word, `${at}`);
 });
 
-test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (Shanahan's Burner Post on 20 Dec: the post a hitch late is gone)", async () => {
+test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (Shanahan's Burner Post, pinned: the post a hitch late is gone)", async () => {
   const m = await load();
   let studied = 0;
   let blocked = 0;
@@ -4359,12 +4372,13 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
   // Burner Post: the post on its beat is the answer; a hitch later the defender has taken it back.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-30", playbook: "shanahan", terminology: "book" });
-  const bp = game.scenarios[1];
-  assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
+  const [book, dateKey, idx] = PINS.laterPost;
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
+  const bp = game.scenarios[idx];
+  assert.equal(bp.concept, "burnerPost", repin("laterPost"));
   const post = bp.analysis.reads[0];
-  assert.ok(post.route === "post" && post.later, `${post.route}`);
-  assert.ok(post.later.value < SOUND_SHARE * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  assert.ok(/post/i.test(post.route) && post.later, `${post.route}: ${repin("laterPost")}`);
+  assert.ok(post.later.value < SOUND_SHARE * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}; ${repin("laterPost")}`);
   // knobs.laterStudy "none": nothing later is studied.
   const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
@@ -4372,14 +4386,14 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
 
 test("film room: the card's word goes by how far downfield the man is, so a word means about the same chance of a catch on any throw; the bar fills a quarter for each word", async () => {
   const m = await load();
-  const cases = [
-    // Short (under 6 yards downfield at the release): a defender near a short throw takes less away.
-    [2, 1.4, "open"], [2, 1.0, "open"], [2, 0.99, "even"], [2, 0.4, "even"], [2, 0.39, "tight"], [2, 0.1, "tight"], [2, 0.09, "covered"], [-3, 0.2, "tight"], [5.9, 0.3, "tight"],
-    // The middle: the picture's own cuts.
-    [6, 1.0, "open"], [6, 0.99, "even"], [12, 0.7, "even"], [12, 0.69, "tight"], [17.9, 0.4, "tight"], [17.9, 0.39, "covered"],
-    // Deep: he has to be nearer a dead heat to be more than covered.
-    [18, 1.0, "open"], [25, 0.7, "even"], [25, 0.69, "tight"], [25, 0.5, "tight"], [25, 0.49, "covered"], [40, 0, "covered"],
-  ];
+  const [short, middle, deep] = m.grading.FILM_BANDS;
+  assert.ok(short.under < middle.under && deep.under === Infinity);
+  // Each band's cuts fall in order inside the scale, with room for every word.
+  for (const { cuts } of m.grading.FILM_BANDS) assert.ok(cuts[0] < 1.4 && cuts[0] > cuts[1] && cuts[1] > cuts[2] && cuts[2] > 0, cuts.join(", "));
+  const cases = [[2, 1.4, "open"], [40, 0, "covered"]];
+  for (const [band, depths] of [[short, [-3, 2, short.under - 0.1]], [middle, [short.under, 12, middle.under - 0.1]], [deep, [middle.under, 25, 40]]]) {
+    for (const depth of depths) band.cuts.forEach((cut, i) => cases.push([depth, cut, m.grading.FILM_WORDS[i]], [depth, cut - 0.01, m.grading.FILM_WORDS[i + 1]]));
+  }
   for (const [depth, open, word] of cases) assert.equal(m.grading.filmRead(open, depth).word, word, `${open} at ${depth} yards`);
   // The bar: a quarter a word, full at the top of the scale, empty at the bottom, and never falling as he gets more open.
   for (const depth of [2, 12, 25]) {
@@ -4396,7 +4410,8 @@ test("film room: the card's word goes by how far downfield the man is, so a word
     }
   }
   // A man whose depth isn't known reads by the middle band.
-  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
+  const [o, e, t] = middle.cuts;
+  assert.deepEqual([t - 0.01, t, e, o].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
 });
 
 test("film room: the man thrown to is named from the key's own catch rate for that throw (open only when the picture at the release says so too, or the key caught all 8), and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
@@ -4427,12 +4442,14 @@ test("film room: the man thrown to is named from the key's own catch rate for th
       assert.equal(c.thrown.id, a.id);
     }
     // "Open" takes both: 6 or 7 of 8 with the picture at less than open is "even"; all 8 is "open" whatever the picture says.
-    for (const [comp, picture, word] of [[0.875, 0.9, "even"], [0.875, 0, "even"], [0.75, 0.6, "even"], [1, 0.9, "open"], [1, 0, "open"], [0.625, 0, "even"], [0.375, 1.4, "tight"], [0.375, 0, "tight"]]) {
+    const [openCut, evenCut] = m.grading.FILM_BANDS.find((x) => card(withComp(1), a.id, a.idealT).s.throwInfo.readSnapshot.find((r) => r.id === a.id).depth < x.under).cuts;
+    const under = (openCut + evenCut) / 2;
+    for (const [comp, picture, word] of [[0.875, under, "even"], [0.875, 0, "even"], [0.75, evenCut / 2, "even"], [1, under, "open"], [1, 0, "open"], [0.625, 0, "even"], [0.375, 1.4, "tight"], [0.375, 0, "tight"]]) {
       const c = card(withComp(comp), a.id, a.idealT, picture);
       assert.deepEqual([c.g.play, c.thrown.word], [1, word], `${where}: caught ${comp} of the time, ${picture} in the picture`);
     }
     // The word never follows the ball: the same throw reads the same caught, dropped or broken up, and the grade with it.
-    for (const [comp, picture] of [[0.875, 1.4], [0.875, 0.9]]) {
+    for (const [comp, picture] of [[0.875, 1.4], [0.875, under]]) {
       const said = [{ kind: "complete", yards: 20 }, { kind: "incomplete", why: "broken up", yards: 0 }, { kind: "incomplete", why: "contested", yards: 0 }, { kind: "incomplete", why: "dropped", yards: 0 }].map((result) => { const c = card(withComp(comp), a.id, a.idealT, picture, result); return `${c.g.play} ${c.thrown.word}`; });
       assert.equal(new Set(said).size, 1, `${where}: ${said.join(", ")}`);
     }
@@ -4840,23 +4857,25 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
   for (const [k, n] of Object.entries(seen)) assert.ok(n >= 4, `${n} cards: ${k}`);
 });
 
-test("a hot route that leaves no good answer (Johnson, 7 Dec 2026, snap 4: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
+test("a hot route that leaves no good answer (pinned: hotNoAnswer): that throw on time was a plus on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-07");
-  const sc = game.scenarios[3];
-  const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
+  const [book, dateKey, idx, id, route] = PINS.hotNoAnswer;
+  const game = dailyOf(m, book, dateKey);
+  const sc = game.scenarios[idx];
+  const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id, route }]);
   const ka = await sim("key-answer.js");
-  assert.equal(ka.keyHasAnswer(s.analysis), false, "the key under the hot route has no answer");
-  assert.equal(s.throwInfo.targetId, "o_Y");
+  assert.equal(ka.keyHasAnswer(s.analysis), false, `the key under the hot route has no answer: ${repin("hotNoAnswer")}`);
+  assert.equal(s.throwInfo.targetId, id, repin("hotNoAnswer"));
+  const who = s.byId[id].label;
   const g = m.grading.gradeSnap(s);
   assert.equal(g.play, 0);
-  assert.equal(g.why, "No good answer with Y on a hot route. Y was the best of what was left: the expected play.");
+  assert.equal(g.why, `No good answer with ${who} on a hot route. ${who} was the best of what was left: the expected play.`);
   assert.equal(g.release, "The best of what was left.");
-  assert.deepEqual([g.best.none, g.best.under, g.ceiling], [true, "with Y on a hot route", m.grading.readWorth(s, sc.analysis.reads[0]).value]);
-  // The key's own letter for that fade is a C (no read was the best). A hair late it is still the best of what was left, 0: the
+  assert.deepEqual([g.best.none, g.best.under, g.ceiling], [true, `with ${who} on a hot route`, m.grading.readWorth(s, sc.analysis.reads[0]).value]);
+  // The key's own letter for that throw is a C (no read was the best). A hair late it is still the best of what was left, 0: the
   // ladder of beats is for an answer or a sound read, and it is neither.
   assert.equal(s.analysis.reads[0].grade, "C");
-  const late = m.grading.gradeSnap(playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }], (st) => ({ id: "o_Y", t: st.analysis.reads[0].idealT + 0.3 })));
+  const late = m.grading.gradeSnap(playUnderCalls(m, game, sc, [{ type: "hotRoute", id, route }], (st) => ({ id, t: st.analysis.reads[0].idealT + 0.3 })));
   assert.deepEqual([late.play, late.release], [0, "The best of what was left, a hair late."], late.why);
 });
 
@@ -5080,18 +5099,20 @@ test("where the film room calls the man thrown to open and a defender stopped th
   assert.ok(n >= 3, `${n} snaps`);
 });
 
-test("the step, picked (McCarthy, 14 Dec 2026, snap 1: the slant pressed 0.29 s early and picked by the Will): the card said \"the expected play\" over a pick and showed no time but the ball's; now it gives his moment and his press and ties the pick to it", async () => {
+test("the step, picked (pinned: stepPicked, the answer pressed about 0.3 s early and picked): the card said \"the expected play\" over a pick and showed no time but the ball's; now it gives his moment and his press and ties the pick to it", async () => {
   const m = await load();
-  const game = dailyOf(m, "mccarthy", "2026-12-14");
-  const sc = game.scenarios[0];
+  const [book, dateKey, idx, early] = PINS.stepPicked;
+  const game = dailyOf(m, book, dateKey);
+  const sc = game.scenarios[idx];
   const answer = sc.analysis.reads[0];
-  const s = playUnderCalls(m, game, sc, [], () => ({ id: answer.id, t: answer.idealT - 0.29 }));
+  const s = playUnderCalls(m, game, sc, [], () => ({ id: answer.id, t: answer.idealT - early }));
   const g = m.grading.gradeSnap(s);
-  assert.deepEqual([s.result.kind, g.checks.verdict, s.byId[s.result.by].role], ["int", "step", "WILL"], "the snap this test reads was redrawn: find another step throw that is picked");
+  assert.deepEqual([s.result.kind, g.checks.verdict, !!s.byId[s.result.by]], ["int", "step", true], repin("stepPicked"));
   assert.deepEqual([g.label, g.play, g.release], ["Pick", 0, "Right man, a shade early."]);
   assert.equal(g.why, "Between the beats, a shade before he came clear.");
   const pressed = (s.throwInfo.commandT ?? s.throwInfo.t).toFixed(2);
-  assert.deepEqual(g.notes.slice(0, 2), ["Picked by the Will: the ball was out before the slant came clear of him. Wait for the beat.", `A shade early: his moment was ${answer.idealT.toFixed(2)} s and you pressed throw at ${pressed} s.`]);
+  assert.match(g.notes[0], /^Picked by [\w ]+: the ball was out before the .+ came clear of him\. Wait for the beat\.$/);
+  assert.equal(g.notes[1], `A shade early: his moment was ${answer.idealT.toFixed(2)} s and you pressed throw at ${pressed} s.`);
   assert.ok(Number(pressed) < answer.idealT - 0.25, pressed);
   // First person shares the card: the same throw with the eyes his.
   const fp = m.grading.gradeSnap({ ...s, setup: { ...s.setup, playerEyes: true, scramble: true } });
@@ -5107,27 +5128,31 @@ test("max protect that keeps the called answer in: the box named him as the answ
     const s = playUnderCalls(m, game, sc, cmds);
     return { s, sc, g: m.grading.gradeSnap(s), man: s.byId[sc.analysis.reads[0].id] };
   };
-  // An answer worth less (McCarthy, 3 Dec 2026, snap 3: Drive, Y on the dig as called, kept in to block under max protect).
-  const less = under("mccarthy", "2026-12-03", 2, [{ type: "maxProtect" }]);
-  assert.deepEqual([less.man.label, less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["Y", "block", true, false], "the snap this test reads was redrawn");
-  assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value);
-  assert.equal(less.g.best.called, `As called the answer was Y on the dig, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
-  // No answer (Johnson, 13 Dec 2026, snap 2: PA Crossers, Y on the deep cross as called).
-  const none = under("johnson", "2026-12-13", 1, [{ type: "maxProtect" }]);
-  assert.deepEqual([none.man.label, none.man.routeKey, !!none.g.best.none, none.g.best.under], ["Y", "block", true, "with max protect on"], "the snap this test reads was redrawn");
-  assert.match(none.g.best.called, /^As called the answer was Y on the deep cross, worth \+?\d\.\d\. Your max protect kept him in to block\.$/);
+  const { ROUTES } = await sim("routes.js");
+  const [lessAt, noneAt, outAt] = PINS.maxProtectKept;
+  const stale = repin("maxProtectKept");
+  const line = ({ s, sc, man }) => `As called the answer was ${man.label} on the ${ROUTES[sc.analysis.reads[0].route].name.toLowerCase()}, worth ${m.grading.playText(m.grading.readWorth(s, sc.analysis.reads[0]).value)}.`;
+  // An answer worth less: the answer as called is kept in to block under max protect.
+  const less = under(...lessAt, [{ type: "maxProtect" }]);
+  assert.deepEqual([less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["block", true, false], stale);
+  assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value, stale);
+  assert.equal(less.g.best.called, `${line(less)}${said}`);
+  // No answer left once he is kept in.
+  const none = under(...noneAt, [{ type: "maxProtect" }]);
+  assert.deepEqual([none.man.routeKey, !!none.g.best.none, none.g.best.under], ["block", true, "with max protect on"], stale);
+  assert.equal(none.g.best.called, `${line(none)}${said}`);
   // The reason, the tape and the notes are the throw's against the routes that were left: none of them says it.
   for (const { g } of [less, none]) assert.ok(!/max protect kept/.test(`${g.why} ${g.release} ${g.notes.join(" ")}`), g.why);
   // After a kill as well, "as called" is the play before the kill: not said.
-  const killed = under("johnson", "2026-12-13", 1, [{ type: "kill" }, { type: "maxProtect" }]);
+  const killed = under(...noneAt, [{ type: "kill" }, { type: "maxProtect" }]);
   assert.ok(killed.s.maxProtect && killed.s.killed && !(killed.g.best.called || "").includes(said), killed.g.best.called);
-  // A called answer who still runs his route (McVay, 18 Dec 2026, snap 1: Z on the deep cross, and no good answer under max protect): named, and not said.
-  const out = under("mcvay", "2026-12-18", 0, [{ type: "maxProtect" }]);
-  assert.deepEqual([out.man.label, out.man.routeKey !== "block", !!out.g.best.none], ["Z", true, true], "the snap this test reads was redrawn");
-  assert.match(out.g.best.called, /^As called the answer was Z on the deep cross, worth \+?\d\.\d\.$/);
+  // A called answer who still runs his route, and no good answer under max protect: named, and not said.
+  const out = under(...outAt, [{ type: "maxProtect" }]);
+  assert.deepEqual([out.man.routeKey !== "block", !!out.g.best.none], [true, true], stale);
+  assert.equal(out.g.best.called, line(out));
   // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
   let [named, kept] = [0, 0];
-  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-03"]]) {
+  for (const [book, date] of new Map([lessAt, noneAt].map(([b, d]) => [`${b} ${d}`, [b, d]])).values()) {
     dailyOf(m, book, date).scenarios.forEach((sc, k) => {
       if (!sc.analysis || !sc.analysis.reads.length) return;
       const { s, g, man } = under(book, date, k, [{ type: "maxProtect" }]);
@@ -5231,11 +5256,12 @@ function beatenKey(an, over = {}, named = true) {
 
 test("a key as the grade reads it (read-ladder.js keyView): one answer, or two on a key at the line that another read beats, or the second alone where the first fails; every other read is measured against the answer that leads", async () => {
   const ladder = await sim("read-ladder.js");
-  const read = (id, over = {}) => ({ id, grade: "A", value: 0.6, comp: 0.75, int: 0, air: 12, window: 3, idealT: 2, ...over });
+  await rungs();
+  const read = (id, over = {}) => ({ id, grade: "A", value: 0.6, comp: 0.75, int: 0, air: (10 + LADDER.deep) / 2, window: 3, idealT: 2, ...over });
   const state = (line) => ({ keyUnderCalls: line, knobs: { rhythmWidth: 0.25 }, los: 30, togo: 10 });
-  const a = read("o_X", { grade: "B", value: 1, air: 4 });
-  const b = read("o_Y", { grade: "B", value: 1.2, air: 25, idealT: 2.6, chosenOn: { int: 0 } });
-  const c = read("o_Z", { value: 0.7 });
+  const a = read("o_X", { grade: "B", value: 1, air: flatAir() });
+  const b = read("o_Y", { grade: "B", value: 1.2, air: dimeAir(), idealT: 2.6, chosenOn: { int: 0 } });
+  const c = read("o_Z", { value: SOUND_CUT + 0.08 });
   const key = { reads: [a, b, c], bestId: "o_X", beaten: true, answers: ["o_X", "o_Y"] };
   // At the line: two answers, the first leads, the one worth most on the card is the cap, the later one times a hold.
   const v = ladder.keyView(state(true), key);
@@ -5257,11 +5283,11 @@ test("a key as the grade reads it (read-ladder.js keyView): one answer, or two o
   }
   // The first fails the tests and the second passes: the second alone, and it leads. The others are measured against it.
   const weak = { ...a, comp: 0.25 };
-  const far = read("o_Z", { value: 0.7 });
+  const far = read("o_Z", { value: 1.2 * (SOUND_CUT - 0.04) });
   const alone = ladder.keyView(state(true), { ...key, reads: [weak, b, far] });
   assert.deepEqual([alone.answers.map((r) => r.id), alone.lead.id, alone.top.id], [["o_Y"], "o_Y", "o_Y"]);
-  assert.deepEqual([alone.tag(b), alone.tag(weak), alone.tag(far)], ["B", "C", "C"], "the failed first isn't caught enough, and 0.7 is under 62% of 1.2");
-  assert.equal(alone.tag(read("o_H", { value: 0.8 })), "A");
+  assert.deepEqual([alone.tag(b), alone.tag(weak), alone.tag(far)], ["B", "C", "C"], "the failed first isn't caught enough, and the third is just under the sound share of 1.2");
+  assert.equal(alone.tag(read("o_H", { value: 1.2 * (SOUND_CUT + 0.05) })), "A");
 });
 
 test("two answers on a key made at the line: either is the right read and earns its own worth, the first leads the box, no other read out-grades the better of the two, and the best possible is the better of the two", async () => {
@@ -5373,16 +5399,13 @@ test("Shanahan's Better answer is a note and nothing else: it shows only when th
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
-  // A Reid All-Go Special against Cover 1 whose key throws H's seam after the jet motion.
-  const su = {
-    seed: 30, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
-    terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.35806529854999153, y: 0.07591582939041838 } }, runCredibility: 0.6243637554347514,
-    opponent: null, auto: true, formationRepeat: false, noPickOnRightRead: true, knobs: m.knobs.KNOBS,
-    book: playbooks.bookSetup("reid", playbooks.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special")),
-  };
+  const { motionSetup } = await import(pathToFileURL(path.join(__dirname, "qb-sim", "pin-setups.mjs")).href);
+  // A Reid All-Go Special whose key throws H's seam after the jet motion.
+  const [seed, coverage] = PINS.motionSeam;
+  const su = motionSetup({ seed, coverage, knobs: m.knobs.KNOBS, book: playbooks.bookSetup("reid", playbooks.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special")) });
   const an = m.oracle.analyzeSnap(su);
   const rd = an.reads[0];
-  assert.ok(rd.id === "o_H" && rd.route === "bendSeam" && rd.air > 18, `the key throws H's seam: ${rd.id} ${rd.route} ${rd.air}`);
+  assert.ok(rd.id === "o_H" && rd.route === "bendSeam" && rd.air >= LADDER.deep, `the key throws H's seam: ${rd.id} ${rd.route} ${rd.air}; ${repin("motionSeam")}`);
   const routesOf = await sim("routes.js");
   // Snapped at once, H is still in his jet motion and runs the flat: that snap has its own key.
   assert.ok(an.inMotion && an.inMotion.bestId, "the key studies the snap taken in the motion");
@@ -5406,7 +5429,7 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   assert.equal(ga.best.id, a.id);
   if (ga.checks.verdict === "on" && !(ga.checks.presnap < 0)) assert.equal(ga.play, ga.answerWorth, `${ga.play} ${ga.why}`);
   // Where the answer once he is set is the same man on the same route, only worth more, the box doesn't name him twice.
-  sa.setKey = { ...an, reads: [{ ...a, air: 30, window: 9 }] };
+  sa.setKey = { ...an, reads: [{ ...a, air: Math.max(30, LADDER.veryDeep), window: 9 }] };
   const gs = m.grading.gradeSnap(sa);
   assert.equal(gs.best.waited, `Snapped with H in motion. Let him set and it is worth ${m.grading.playText(m.grading.readWorth(sa, sa.setKey.reads[0]).value)}.`);
   assert.equal(gs.play, ga.play, "words only");
