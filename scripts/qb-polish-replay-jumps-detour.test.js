@@ -34,11 +34,21 @@ function built(formation, concept, book, seed) {
   return { s, frames };
 }
 
-// A play in which a teammate goes round the quarterback: a play fake, or
-// any other where fakes keep clear of him. ["fixture", date, book] or
-// ["built", formation, concept, book, seed].
-const PLAY = ["fixture", "2027-01-01", "shanahan"];
-const G = { fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1));
+// The simulation keeps teammates clear of the quarterback, so a receiver
+// on this tape is run straight across just behind him, `MEET` steps in.
+const MEET = 110, PACE = 6;
+function crossing(G) {
+  const { s, frames } = G, men = [...s.offense, ...s.defense];
+  const q = men.indexOf(s.qb) * 7, k = men.indexOf(s.offense.find((p) => p.pos === "WR")) * 7;
+  const x = frames[MEET][q], y = frames[MEET][q + 1] - 0.15;
+  frames.forEach((f, i) => f.set([x + (i - MEET) * PACE * DT, y, 0, PACE, 0, 0], k));
+  return G;
+}
+
+// A play in which a teammate goes round the quarterback: ["fixture", date,
+// book] or ["built", formation, concept, book, seed].
+const PLAY = ["built", "ucDoubles", "dagger", "mcvay", 1];
+const G = crossing({ fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1)));
 const all = [...G.s.offense, ...G.s.defense];
 
 function rig(more = { steadyEye: true }) {
@@ -76,6 +86,8 @@ const SHIFT = 4 * Math.max(0, Math.floor(Math.min(FROM - 33, END - 150) / 4)); /
 const at = (i) => i + SHIFT, LAST = at(150);
 
 test("scrubbing back shows the detour that was played", () => {
+  // Past the whistle a cut drops whatever detour is left.
+  assert.ok(G.frames.length > LAST && PHASES[G.frames[LAST].at(-1)] !== "dead", `the whistle comes before step ${LAST}`);
   const R = rig(), run = R.play(0, LAST);
   assert.ok(most(run) > 0.5, `someone detours (${most(run)})`);
   for (let i = LAST; i >= 0; i -= 7) {
@@ -207,4 +219,47 @@ test("a back on a fake the simulation laid out keeps its side", () => {
     assert.equal(kept.side, -1, `${what}: the ball is offered on the laid side`);
     assert.ok(kept.right < 0.01, `${what}: pulled across ${kept.right}`);
   }
+});
+
+// A teammate run past a standing quarterback on the measured movement.
+// `way(t)` gives [x, y, vx, vy]; `nudge` is what spacing has moved him.
+function passBy(way, nudge = [0, 0], more = {}) {
+  const man = (id, pos) => ({ id, pos, side: "O", x: 0, y: 0, vx: 0, vy: 0, attrs: { speed: 8 } });
+  const qb = man("qb"), rb = Object.assign(man("rb", "RB"), more.man);
+  const s = { t: 0, physics: 2, phase: "live", qb, offense: [qb, rb], drop: {}, qbSet: true, byId: {}, ball: {}, ...more.state };
+  const around = createAvoid(), out = { most: 0, near: Infinity, low: 0, high: 0, hop: 0 };
+  let was = [0, 0];
+  for (let i = 0; i < 150; i++) {
+    s.t = (i + 1) * DT; [rb.x, rb.y, rb.vx, rb.vy] = way(s.t);
+    const list = s.offense.map((p) => ({ p, x: p.x, y: p.y, pose: { kind: "run" } }));
+    list[1].x += nudge[0]; list[1].y += nudge[1];
+    around(list, { state: s, playDt: i ? DT : 0 }, 1, DT, !i);
+    const a = list[1].avoid ? list[1].avoid.slice(0, 2) : [0, 0];
+    out.most = Math.max(out.most, Math.hypot(...a)); out.near = Math.min(out.near, Math.hypot(list[1].x, list[1].y));
+    out.low = Math.min(out.low, a[1]); out.high = Math.max(out.high, a[1]); out.hop = Math.max(out.hop, far(a, was));
+    was = a;
+  }
+  return out;
+}
+
+test("a little spacing against the way he passes does not send him across the quarterback", () => {
+  const o = passBy((t) => [-6 + 8 * t, -0.7, 8, 0], [0, 0.13]);
+  assert.ok(o.high < 0.01 && o.low < -0.2, `he goes on behind (${o.low}, ${o.high})`);
+  assert.ok(o.near > 0.85, `clears the quarterback (${o.near})`);
+  // Near dead on, the side spacing gave still stands.
+  assert.ok(passBy((t) => [-6 + 8 * t, -0.1, 8, 0], [0, 0.13]).high > 0.5);
+});
+
+test("a blocker the simulation takes round the quarterback after the throw is left to it", () => {
+  const man = { status: "blocking", block: { by: 0, stepT: 9 } }, state = { phase: "air", pocket: { x: 0, depth: 7 } };
+  // Heading at him, then bending round 0.85 yd off as the simulation does.
+  const way = (t) => {
+    const x = -6 + 5 * t, u = Math.min(1, Math.max(0, (t - 0.75) / 0.3));
+    return [x, 0.1 + 0.75 * u, 5, u > 0 && u < 1 ? 0.75 / 0.3 : 0];
+  };
+  assert.ok(passBy(way, [0, 0], { state: { phase: "air" } }).most > 0.3, "without that he would be steered");
+  assert.equal(passBy(way, [0, 0], { man, state }).most, 0);
+  // Come too close all the same, he is moved out on his own side.
+  const close = passBy((t) => [-6 + 5 * t, 0.5, 5, 0], [0, 0], { man, state });
+  assert.ok(close.high > 0.1 && close.low === 0 && close.hop < 0.12, JSON.stringify(close));
 });

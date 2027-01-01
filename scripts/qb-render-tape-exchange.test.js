@@ -173,3 +173,50 @@ test("a planned zone read keeps its plan through an early keep, with no carry-ou
   assert.equal(M.plan.hasExchange(none), false);
   assert.equal(M.plan.planFor(none, frame(none)), null);
 });
+
+test("a throw called for during a laid fake brings the ball straight up, still in hand", () => {
+  for (const [c, at] of [["burnerPost", -0.2], ["paBoot", -0.5], ["paBoot", 0.1]]) {
+    const s = snap(c, "aceTwins"), what = `${c} ${at}`;
+    assert.ok(M.avoid.laidFake(s), `${what}: the fake is laid out`);
+    let begun = false;
+    const o = show(s, { past: 0.6, act: [(X) => X.T + at, () => { s.auto = true; return { type: "throw", id: s.receivers.find((r) => r.id !== s.playAction.rb).id, throwType: "bullet" }; }], // queued, as in a game
+      each({ q }) { if (s.throwQueue && q.exch && q.exch.w < 1) begun = true; } });
+    assert.ok(s.throwInfo, `${what}: thrown`);
+    assert.ok(begun, `${what}: hands him over before the release`);
+    assert.ok(o.gap < 0.25, `${what}: palm to ball ${o.gap}`);
+    assert.ok(o.jump < 0.3, `${what}: ball jumped ${o.jump}`);
+    assert.ok(!o.q.exch.on);
+  }
+});
+
+test("a faking back comes out of the fake smoothly, onto his route or into a block", () => {
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const chest = (b) => { const g = b.fk.gq, x = g[16], y = g[17], z = g[18], w = g[19]; return b.frame.face - Math.atan2(2 * (x * z - w * y), 1 - 2 * (y * y + z * z)); };
+  for (const [c, f, next, hit] of [["overWheel", "gunBunch", "route", false], ["paBoot", "gunTrey", "block", false], ["burnerPost", "iPro", "block", true]]) {
+    const s = snap(c, f), what = `${c} ${f}`;
+    assert.equal(s.playAction.then, next, what);
+    let last = null, prev = null, yaw = null, pop = 0, turn = 0, took = false;
+    const o = show(s, { past: 1, each({ b, d, core, X }) {
+      const id = X.id, from = X.T + 0.1;
+      if (hit && !took && s.t >= from - 0.05) {
+        took = true;
+        // A block owns him at once and shows over a quarter second.
+        core.setContact({ update(view) {
+          const m = view.get(id);
+          if (!m || s.t < from) return null;
+          return new Map([[id, { kind: "block", partner: s.defense[0].id, pose: m.base, w: 1, mix: Math.min(1, (s.t - from) / 0.25) }]]);
+        } });
+      }
+      assert.equal(core.contactError, null, what);
+      if (s.t < X.T - 0.1) return;
+      const now = d.info.get(id).hands.map((h) => [h[0] - b.frame.x, h[1] - b.frame.y, h[2]]), y = chest(b);
+      if (prev) for (let i = 0; i < 2; i++) pop = Math.max(pop, Math.hypot(...[0, 1, 2].map((j) => now[i][j] - 2 * last[i][j] + prev[i][j])));
+      if (yaw !== null) turn = Math.max(turn, Math.abs(wrap(y - yaw)) / DT);
+      prev = last; last = now; yaw = y;
+    } });
+    assert.equal(o.X.next, next, what);
+    if (hit) assert.ok(o.b.owned > 0.9, `${what}: the block has him`);
+    assert.ok(pop < 0.2, `${what}: hands jumped ${pop}`);
+    assert.ok(turn < 12, `${what}: turned at ${turn} rad/s`);
+  }
+});

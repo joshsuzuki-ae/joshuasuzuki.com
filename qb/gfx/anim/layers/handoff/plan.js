@@ -147,7 +147,7 @@ export function planFor(s, F) {
     top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
     // The back's heading and speed through it, the quarterback's speed,
     // the back's arm nearer him, one hand or two, and the window.
-    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, kept: -2, fore: null, way2: null, option: false, reads: false, arc: false };
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, next: "", kept: -2, fore: null, way2: null, option: false, reads: false, arc: false };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
@@ -177,7 +177,7 @@ export function planFor(s, F) {
       X.pre = M && num(M.t0) ? clamp(X.T - M.t0, 0.06, 0.25) : 0.12; X.post = M && num(M.t1) ? clamp(M.t1 - X.T, 0.04, 0.2) : 0.1;
       X.mid = meetShift(X);
       X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
-      X.off = L.out;
+      X.off = L.out; X.next = L.then;
       X.roll = rollOf(s, X);
       return X;
     }
@@ -460,8 +460,10 @@ export function timeIt(X, s, F, m, mem, K) {
   // The throw that follows.
   K.rel = Infinity; K.flip = false; K.hurry = 0; K.wind = Infinity;
   const ti = s.throwInfo;
-  // Live out of a planned option, the release first planned is kept to.
-  const live = X.option && !old && K.known === "keep";
+  // Live out of a planned option or a fake, the release first planned is kept to.
+  const eased = X.option || (fake && !!X.laid), heard = fake ? t : Math.max(D, t);
+  K.quick = false;
+  const live = eased && !old && K.known === "keep";
   if (live && mem.due > 0) {
     K.rel = mem.due; K.flip = !!mem.flip;
     // A flip held back a moment longer is still to come.
@@ -473,14 +475,14 @@ export function timeIt(X, s, F, m, mem, K) {
     K.rel = ti.t; K.flip = isFlip(s);
     const W = !K.flip && m ? planOf(s, m.seed, m.frame.k) : null;
     K.wind = W && num(W.from) ? W.from : ti.t - 0.4;
-    if (live) { mem.due = ti.t; mem.flip = K.flip; mem.heard = Math.max(D, t); }
+    if (live) { mem.due = ti.t; mem.flip = K.flip; mem.heard = heard; }
   } else {
     const q = !old && s.throwQueue;
     if (q && s.byId && s.byId[q.id]) {
       K.flip = s.byId[q.id].routeKey === "shovel";
       if (live) {
         mem.due = K.rel = Math.max(t, num(q.releaseT) ? q.releaseT : num(s.drop.ride) ? s.drop.ride : t);
-        mem.flip = K.flip; mem.heard = Math.max(D, t);
+        mem.flip = K.flip; mem.heard = heard;
         if (!K.flip) K.wind = K.rel - 0.4;
       } else if (!K.flip && K.known === "keep") {
         // A throw held for later leaves time to finish the pull.
@@ -492,10 +494,10 @@ export function timeIt(X, s, F, m, mem, K) {
   // Thrown before there was time to show the ball at all.
   K.skip = old && K.known === "keep" && !fake && !K.flip && (K.rel <= T + 0.02 || K.rel - K.r0 < 0.45);
   const from = live && mem.due > 0 ? mem.heard : D;
-  if (K.known === "keep" && K.rel < Infinity && !K.flip && X.option) {
+  if (K.known === "keep" && K.rel < Infinity && !K.flip && eased) {
     // Out of a planned mesh the ball comes straight back up to throw.
     // Known ahead, a quick one is pulled a touch sooner.
-    const soonest = old ? Math.min(D, Math.max(K.c0 + 0.08, D - 0.1)) : Math.min(K.c1, from);
+    const soonest = old ? (fake ? Math.min(K.c1, Math.max(K.r0, K.rel - 0.3)) : Math.min(D, Math.max(K.c0 + 0.08, D - 0.1))) : Math.min(K.c1, from);
     K.c1 = Math.max(soonest, Math.min(K.c1, K.rel - 0.32));
     // A pull already under way keeps its pace.
     if (from <= K.c1 + 0.02 || !live) pull = clamp((K.rel - K.c1) * 0.6, 0.12, pull);
@@ -538,12 +540,12 @@ export function timeIt(X, s, F, m, mem, K) {
       const end = K.flip && K.rel < Infinity ? K.flipAt + 0.45 : Math.max(K.p1 + 0.3, (s.drop.shovel || K.D) + 0.5);
       K.b0 = K.c1; K.b1 = K.c1 + 0.3; K.e0 = end; K.e1 = end + 0.35;
     } else { K.b0 = K.c1 + 0.04; K.b1 = K.c1 + (open ? 0.5 : 0.42); K.e0 = K.c1 + (open ? 0.3 : 0.2); K.e1 = K.e0 + 0.32; }
-    if (K.rel < Infinity && !K.flip && X.option) {
+    if (K.rel < Infinity && !K.flip && eased) {
       const go = live && mem.due > 0 ? Math.max(K.c1, from) : K.c1;
       const lim = Math.max(go + 0.22, Math.min(K.rel - 0.04, Math.max(K.wind + 0.25, K.p1 + 0.12)));
       if (K.e1 > lim) {
         K.e1 = lim; K.e0 = Math.max(go, Math.min(K.e0, lim - 0.26));
-        if (go <= K.b0) { K.b0 = Math.min(K.b0, K.e0); K.b1 = Math.min(K.b1, lim); }
+        if (go <= K.b0) { K.b0 = Math.min(K.b0, K.e0); K.b1 = Math.min(K.b1, lim); K.quick = fake && K.b1 - K.b0 < 0.6; }
       }
     } else if (K.rel < Infinity && !K.flip) {
       const lim = Math.max(K.c1 + 0.12, Math.min(K.rel - 0.08, Math.max(K.wind + 0.2, K.p1 + 0.1)));
@@ -558,7 +560,7 @@ export function timeIt(X, s, F, m, mem, K) {
   return K;
 }
 
-export const createClock = () => ({ known: "", out: "", D: 0, r0: 0, c0: 0, c1: 0, p1: 0, reach: 0.3, pull: 0.25, feed: 0, none: false, skip: false, flipAt: Infinity, flipIn: -Infinity, rel: Infinity, wind: Infinity, flip: false, hurry: 0, b0: 0, b1: 0, e0: 0, e1: 0 });
+export const createClock = () => ({ known: "", out: "", D: 0, r0: 0, c0: 0, c1: 0, p1: 0, reach: 0.3, pull: 0.25, feed: 0, none: false, skip: false, quick: false, flipAt: Infinity, flipIn: -Infinity, rel: Infinity, wind: Infinity, flip: false, hurry: 0, b0: 0, b1: 0, e0: 0, e1: 0 });
 
 // How far the ball has been reached out by `t`, before any pull.
 export function reachAt(K, t) {

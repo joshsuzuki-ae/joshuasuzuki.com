@@ -10,6 +10,7 @@ import { scrambling } from "../../js/gameday/free-animation.js";
 import { steer, moveDir, brake } from "../../js/sim/players.js";
 import { runStep } from "../../js/sim/route-run.js";
 import { POCKET, shaped } from "../../js/sim/pocket.js";
+import { PA } from "../../js/sim/play-action.js";
 import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute } from "../../js/sim/screen-play.js";
 import { SCREEN, screenRulesFor } from "../../js/sim/screen-rules.js";
 import { LINE_SPLIT, FIELD_WIDTH, END_LINE_OPP } from "../../js/sim/field.js";
@@ -32,6 +33,7 @@ const EARLY = 0.2, OPENS = 2; // seconds before he is needed that he is out; yar
 const GIVEN = 0.08; // yards aside the game must have moved him for that side to be taken
 const YIELD = 0.15; // and for a side already taken the other way to be given up
 const TIE = 0.12; // nearer dead on than this either way is about as far
+const ASTRAY = 0.3; // yards off on the other side, as drawn, that his own way outweighs what the game gave
 const FLOOR = 0.75; // closest he comes to the quarterback to spare someone else
 // Cutting back in behind the quarterback, clear of whoever stands beyond.
 const TUCK = 4, TGRIP = 45; // yards a second in at most, and how quickly that speed changes
@@ -154,7 +156,11 @@ export function laidFake(s) {
       let cross = own && typeof F.cross === "boolean" ? F.cross : beside && Math.sign(off) !== side;
       if (!own && beside && !boot && y - q.y > Math.abs(x - q.x) * 1.2) { side = -Math.sign(off); cross = true; }
       const P = own && F.path && F.path.xs && F.path.ys && F.path.xs.length > 2 ? F.path : null;
-      out = { id: own ? F.rb : m.rb, t, x, y, qx: q.x, qy: q.y, side, cross, beside, path: P, out: own && fin(F.out) ? F.out : t + 0.3 };
+      out = { id: own ? F.rb : m.rb, t, x, y, qx: q.x, qy: q.y, side, cross, beside, path: P, out: own && fin(F.out) ? F.out : t + 0.3,
+        then: own && (F.then === "route" || F.then === "block") ? F.then : "", boot: own ? F.kind === "boot" : !!boot, ex: x + side * 0.8, ey: y + 0.8 };
+      // Where the path leaves him.
+      const X = own && F.exit && fin(F.exit.x) && fin(F.exit.y) ? F.exit : P ? laidAt(P, out.out) : null;
+      if (X) { out.ex = X.x; out.ey = X.y; }
     }
   }
   LAID.set(m, out);
@@ -178,7 +184,12 @@ function qbAhead(P, s, old, slow = 1) {
   const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
   let dropping = live && !!(d && A && E) && (old ? s.t < d.setTime && !scrambled(s, old) : !s.qbSet);
   const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
-  const rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
+  let rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
+  // Shown again, a laid boot is followed for as long as he is on it.
+  if (old && live && d && d.boot && s.playAction && s.playAction.kind === "boot" && !scrambled(s, old)) {
+    const L0 = pathOf(s);
+    if (L0 && s.t < L0[L0.length - 1].t) { pathAt(L0, s.t); rolls = Math.hypot(B.x - AT.x, B.y - AT.y) < 0.4; }
+  }
   const coasts = (s.phase === "yac" && !s.run) || (live && (steered || s.qbRunner || scrambled(s, old) || (old && !dropping)));
   // The planned path, carried along from wherever he is now.
   const L = live && (dropping || rolls) ? pathOf(s) : null, out = s.run && s.phase === "yac" && s.carryOut && Number.isFinite(s.carryOut.x) ? s.carryOut : null;
@@ -261,6 +272,47 @@ function givenMan(s, p) {
 const FREE = { speed: 5, vEnd: undefined, free: true, arrive: false, drive: undefined };
 function chase(x, y, speed, vEnd, drive) { FREE.speed = speed; FREE.vEnd = vEnd; FREE.drive = drive; steer(B, x, y, H, FREE); }
 
+// ---- A spare back after a laid fake holds in the hole behind the line
+// (holdHole in sim/play-action.js).
+const HOLE = PA.hole;
+function holdsHole(s, p, F, old) {
+  const k = p.block, D = s.free && s.free.def;
+  if (F.then !== "block" || !k.help || !s.dropTarget) return false;
+  if (old) return !givenMan(s, p);
+  return !k.rusherId && k.stepT !== undefined && !s.qbRunner && !s.tucked && !(p.down > 0) && !(D && D.awake !== null && D.awake !== undefined);
+}
+function holdIn(s, p, F, qx, qy, t, shift, old) {
+  const K = HOLE, h = Math.min(t, 0.6);
+  let x = F.boot ? F.ex + F.side * K.drift : F.ex + shift;
+  if (!F.boot && Math.abs(x - qx) < K.off) x = qx + (Math.abs(F.ex - qx) > 0.2 ? Math.sign(F.ex - qx) : F.side) * K.off;
+  let y = Math.max(F.ey, B.y), fvy = 0;
+  for (const o of s.blockers || []) {
+    if (o.id === p.id || Math.abs(o.x + (o.vx || 0) * h - x) > K.lane) continue;
+    const vy = Math.min(0, o.vy || 0), behind = o.y + vy * (0.15 + h) - K.behind;
+    if (behind < y) { y = behind; fvy = vy; }
+  }
+  if (!old) for (const d of s.rushers || []) if (d.rush && d.rush.phase === "engaged" && Math.abs(d.x - x) <= K.lane * 0.8 && !hidden(d)) y = Math.min(y, d.y - K.behind);
+  if (!F.boot) y = Math.max(y, Math.min(qy, s.dropTarget.y + 1) + K.front);
+  let wx = (x - B.x) * 3, wy = fvy + (y - B.y) * 4;
+  const w = Math.hypot(wx, wy);
+  if (w > K.v) { wx *= K.v / w; wy *= K.v / w; }
+  easeTo(wx, wy, K.ease);
+}
+
+// ---- Once the ball is out the simulation itself bends a free blocker in
+// the shaped pocket round the quarterback (goBy in sim/pocket.js).
+function goesBy(s, p, old) {
+  const k = p.block;
+  if (s.phase !== "air" || !k || k.by === undefined || !fin(POCKET.byQb) || !inPocket(s) || p.screenBlock) return false;
+  if (old) {
+    if (Array.isArray(s.blocks)) for (const b of s.blocks) if (b.by === p.id && b.t0 <= s.t && (b.t1 == null || b.t1 > s.t)) return false;
+    return true;
+  }
+  if (p.status !== "blocking" || k.stepT === undefined || s.t - k.stepT > 0.05) return false;
+  const r = k.rusherId ? s.byId[k.rusherId] : null;
+  return !(r && r.rush && r.rush.phase === "engaged");
+}
+
 // ---- A screen man's way (sim/screen-play.js, sim/screen-rules.js).
 function screenOf(s, p) {
   const r = p.route;
@@ -310,10 +362,11 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   mark(P, 0);
   const sp = Math.hypot(B.vx, B.vy);
   const start = scr ? screenStart(p) : run && Number.isFinite(p.startAt) ? p.startAt : r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
+  const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
   const waits = s.t < start;
   let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
   let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
-  if (runs) runs = old ? plan > 1 || (s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
+  if (runs) runs = old ? plan > 1 || (till >= 0 ? s.t < till + 0.8 : s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
   let man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
   let help = null, twin = null, beaten = false, leg = 0;
   if (scr && called && !blocks && !(s.phase === "air" && s.ball && s.ball.targetId === p.id)) {
@@ -360,7 +413,7 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   const role = cup ? roleOf(s, p, man) : "", shift = cup && !old ? s.pocket.shift || 0 : 0, from = cup && man ? (old ? (man.trail && man.trail[0] && man.trail[0].t < 0.2 && man.trail[0]) || man.truePre || man.show || man.home || man : man) : null;
   const off = cup && (!!s.pocket.boot || (!old && (!!s.tucked || !!s.escapeDir || (!!s.qbSet && Math.abs(s.qb.x - s.pocket.x) > 2.5))));
   const setTop = role === "out" ? POCKET.setOut : POCKET.setIn;
-  const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
+  const hole = till >= 0 && blocks && cup && !man && !help && holdsHole(s, p, laid, old);
   let ox = 0, oy = 0;
   if (till > s.t && laid.path) { laidAt(laid.path, s.t); ox = B.x - LQ.x; oy = B.y - LQ.y; }
   for (let i = 1; i <= steps; i++) {
@@ -413,7 +466,8 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
       } else if (help) {
         const rx = help.x + (help.vx || 0) * t, ry = help.y + (help.vy || 0) * t, l = Math.hypot(qx - rx, qy - ry) || 1;
         chase(rx + ((qx - rx) / l) * 0.9, ry + ((qy - ry) / l) * 0.9, POCKET.helpGo, undefined);
-      } else if (twin) trail(twin.x + (twin.vx || 0) * t + (p.block.dblSide || 1) * 0.8, twin.y + (twin.vy || 0) * t + 0.3, twin.vx || 0, twin.vy || 0, 3.6, 8, 5);
+      } else if (hole) holdIn(s, p, laid, qx, qy, t, shift, old);
+      else if (twin) trail(twin.x + (twin.vx || 0) * t + (p.block.dblSide || 1) * 0.8, twin.y + (twin.vy || 0) * t + 0.3, twin.vx || 0, twin.vy || 0, 3.6, 8, 5);
       else {
         const a = spotIn(s, p, role, null, 0, 0, s.t + t + 0.1, shift), ax = a.x, ay = a.y, b = spotIn(s, p, role, null, 0, 0, s.t + t, shift);
         trail(b.x, b.y, (ax - b.x) * 10, (ay - b.y) * 10, setTop, POCKET.setEase);
@@ -582,14 +636,18 @@ function heading(p, nx, ny) {
 
 // Sets the side (e.nx, e.ny) he goes round on. R is the simulated way past,
 // (gx, gy) what the game's own spacing has moved him.
-function choose(e, men, list, it, qb, gx, gy, room, scale) {
+function choose(e, men, list, it, qb, gx, gy, room, scale, measured = false) {
   const { i, t, x, y } = nearest(R), a = Math.max(0, i - 3), b = Math.min(N, i + 3);
   const fx = R[b * 2] - R[a * 2], fy = R[b * 2 + 1] - R[a * 2 + 1], fl = Math.hypot(fx, fy), gl = Math.hypot(gx, gy), c = Math.hypot(x, y);
   let nx, ny, k;
   if (fl / ((b - a) * H) > 1) {
     nx = -fy / fl; ny = fx / fl;
     const gave = gx * nx + gy * ny, off = x * nx + y * ny;
-    if (Math.abs(gave) >= GIVEN * scale) k = Math.sign(gave); // where the game has sent him
+    // A little room given against the way he clearly passes is no choice
+    // of side: following it would take him across the quarterback.
+    const astray = measured && Math.abs(gave) >= GIVEN * scale && -(off + gave) * Math.sign(gave) > ASTRAY * scale;
+    if (astray) { k = Math.sign(off); e.own = true; }
+    else if (Math.abs(gave) >= GIVEN * scale) k = Math.sign(gave); // where the game has sent him
     else if (Math.abs(off) >= TIE * scale) k = Math.sign(off); // the shorter way, as any parting would take
     else {
       // Nearly dead on: the clearer way, or the way he is headed after.
@@ -815,10 +873,15 @@ export function createAvoid() {
           const laid = s.playAction && !leftFake(s) ? laidSide(s, p) : 0;
           const fake = !!laid || (!!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t)), room = (fake ? FAKE_ROOM : ROOM) * scale;
           if (near >= room) continue;
+          // Kept clear by the simulation on a side of its own choosing.
+          // Should he come too close all the same, he is moved straight out.
+          const by = !fake && room < POCKET.byQb + 0.2 && goesBy(s, p, !live), d0 = Math.hypot(D[0], D[1]);
+          if (by && (d0 > 0.65 || d0 < 0.2)) continue;
           const settles = fake && live && !laid;
           if (settles && t > 0.5 && !PLANS.get(s.offense).sure) continue;
           e = entry(); e.fake = fake; if (fake) e.side = laid || plan.side; if (laid) e.laid = true;
-          choose(e, men, list, it, qb, gx, gy, room, scale);
+          if (by) { e.nx = D[0] / d0; e.ny = D[1] / d0; e.own = e.by = true; }
+          else choose(e, men, list, it, qb, gx, gy, room, scale, s.physics === 2 && !fake);
           // The side is settled only once it is time to move.
           if (due(R, e.nx, e.ny, room, scale) <= 0 && due(D, e.nx, e.ny, room, scale) <= 0) continue;
           const gave = gx * e.nx + gy * e.ny;
@@ -828,7 +891,9 @@ export function createAvoid() {
           Object.assign(e, { on: true, got: Math.max(0, gave), against: Math.max(0, -gave), tx: gx - gave * e.nx, ty: gy - gave * e.ny }); men.set(p.id, e);
         }
         // The game has since chosen the other way round: go with it.
-        if (e.on && gx * e.nx + gy * e.ny < -YIELD * scale && Math.hypot(D[0], D[1]) > ROOM * scale) { e.on = false; e.yields = true; }
+        if (e.on && !e.own && gx * e.nx + gy * e.ny < -YIELD * scale && Math.hypot(D[0], D[1]) > ROOM * scale) { e.on = false; e.yields = true; }
+        // Set out before the throw, and the simulation now takes him round.
+        if (e.on && !e.fake && !e.by && s.phase === "air" && ROOM * scale < POCKET.byQb + 0.2 && Math.hypot(D[0], D[1]) > ROOM && goesBy(s, p, !live)) { e.on = false; e.yields = true; }
         if (e.on) {
           // How far the game has moved him that way. The rest of what it
           // moved him is taken gently, as its nudges can be abrupt.
