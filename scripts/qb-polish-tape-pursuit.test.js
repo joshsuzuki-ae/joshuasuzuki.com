@@ -40,14 +40,14 @@ function path2(x, y, at, vel) {
 
 // A snap frozen after the start, with one carrier and one defender moved
 // by hand and everyone else parked out of the way.
-function stage({ car, def, misses = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {} }) {
+function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {} }) {
   const P = M.plays.PLAYS.find((p) => p.id === "pass");
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   for (let i = 0; i < 600 && (s.phase === "presnap" || s.t < 0.3); i++) play.tick();
   assert.notEqual(s.phase, "presnap");
   const t0 = s.t, ox = 26.6, oy = 40, all = [...s.offense, ...s.defense];
-  all.forEach((p, i) => Object.assign(p, { x: 3 + (i % 11) * 1.5, y: 12 - Math.floor(i / 11) * 2, vx: 0, vy: 0, facing: Math.PI / 2, block: null, rush: null, route: null, routeKey: null, status: "idle", down: 0, blockedUntil: 0, shedUntil: 0 }));
+  all.forEach((p, i) => Object.assign(p, { x: 3 + (i % 11) * 1.5, y: 12 - Math.floor(i / 11) * 2, vx: 0, vy: 0, facing: Math.PI / 2, block: null, rush: null, route: null, routeKey: null, status: "idle", down: 0, trail: [], blockedUntil: 0, shedUntil: 0 }));
   const c = s.offense.find((p) => p.pos === "WR"), d = s.defense.find((p) => p.pos === "CB") || s.defense[s.defense.length - 1];
   Object.assign(s, { phase: "yac", carrier: c.id, yacStart: t0, throwInfo: null, catchFrom: null });
   Object.assign(s.ball, { state: "carried", holder: c.id });
@@ -72,7 +72,8 @@ function stage({ car, def, misses = [], breakdowns = [], old = false, down = nul
       const span = down || (misses[0] && [misses[0].t0, misses[0].t1]);
       d.down = span && u >= span[0] && u < span[1] ? span[1] - u : 0;
       if (Math.hypot(d.vx, d.vy) <= 1 && !(d.down > 0)) d.facing = Math.atan2(c.y - d.y, c.x - d.x);
-      if (!old) { s.misses = misses.filter((r) => r.t0 <= u).map(shift); s.breakdowns = breakdowns.filter((r) => r.t0 <= u).map(shift); }
+      for (const p of [c, d]) { if (p.trail.length && p.trail[p.trail.length - 1].t >= s.t) p.trail = p.trail.filter((e) => e.t < s.t); p.trail.push({ t: s.t, x: p.x, y: p.y, vx: p.vx, vy: p.vy }); }
+      if (!old) { s.moves = moves.filter((r) => r.t0 <= u).map((r) => ({ ...shift(r), id: c.id })); s.misses = misses.filter((r) => r.t0 <= u).map(shift); s.breakdowns = breakdowns.filter((r) => r.t0 <= u).map(shift); }
     },
     frame(h = dt, more = {}) {
       now += h;
@@ -102,7 +103,7 @@ const front = () => ({
   def: path2(0.2, 7 + M.read.touchOf(true), 1.4, (t) => [0, -(6 - 3.5 * ease(0.8, 1.1, t))]),
   breakdowns: [{ t0: 0.9, t1: 1.45 }],
 });
-const downFor = (kind) => { const d = M.sim.CONTACT.missDown; return (d && typeof d === "object" ? d[kind] : d) || 0.9; };
+const downFor = (kind) => M.read.missFor(kind);
 const missed = (kind, len = downFor(kind), off = 0.8) => ({
   car: path2(0, 0, 0, (t) => [4.5 * ease(0.7, 0.95, t), 6]),
   def: path2(0.4, 6 + off, 1, (t) => [0.6, -(t < 1 ? 4 : Math.max(0, 4 - 5.7 * (t - 1)))]),
@@ -221,11 +222,54 @@ test("without records a defender floored beside the carrier stumbles", () => {
 });
 
 test("out of reach he grabs after the carrier and stumbles on", () => {
-  const G = stage(missed("juke", downFor("juke"), 1.9));
+  const G = stage(missed("juke", downFor("juke"), 2.3));
   let low = 9, most = 0;
   G.until(1.3, (m) => { low = Math.min(low, hip(m)); most = Math.max(most, lean(m)); });
   assert.equal(G.m.pursuit.miss.style, "grab");
   assert.ok(low > 0.6 && most > 28, `hips ${low.toFixed(2)}, lean ${most.toFixed(0)}`);
   G.until(1.8 + downFor("juke"));
   assert.ok(!G.m.pursuit.miss.on);
+});
+
+test("a miss answers an escape begun well before it", () => {
+  const { moveOf, escapeAt, escapeFrom } = M.read;
+  const q = { id: "c", kind: "juke", side: 1, t0: 2, t1: 2.6 }, other = { id: "c", kind: "cut", side: -1, t0: 4, t1: 4.5 };
+  const r = { id: "d", carrier: "c", kind: "juke", t0: 2.7, t1: 3.8 };
+  assert.equal(moveOf([other, q], r, "c"), q);
+  assert.equal(moveOf([q], { ...r, t0: 4 }, "c"), null);
+  assert.equal(escapeAt([other, q], [r], "c", 1.9), null, "nothing ahead of its time");
+  assert.equal(escapeAt([other, q], [r], "c", 2.3), q);
+  assert.equal(escapeAt([other, q], [r], "c", 2.8), null, "answered");
+  assert.ok(escapeFrom(1.2, 3.5, 0, -4, 0, 6, 1, "juke") < escapeFrom(-1.2, 3.5, 0, -4, 0, 6, 1, "juke"));
+  assert.equal(escapeFrom(0, 9, 0, -4, 0, 6, 1, "juke"), Infinity);
+});
+
+test("the man an escape is meant for commits before the miss", () => {
+  if (!(M.read.ESCAPE > 0)) return;
+  const run = (moves) => {
+    // The carrier breaks off to the side while still two yards away.
+    const G = stage({ car: path2(0, 0, 1, (t) => [5 * ease(0.65, 0.85, t), 4]), def: path2(1.7, 1.0, 1, () => [0, -2]), moves });
+    return G.until(0.95).pursuit.hit.x;
+  };
+  const fooled = run([{ t0: 0.65, t1: 1.2, kind: "juke", side: 1 }]), plain = run([]);
+  assert.ok(fooled > 0.6 && fooled > plain + 0.1, `committed ${fooled.toFixed(2)} against ${plain.toFixed(2)}`);
+});
+
+test("a stiff arm reels him only when the carrier plays one", () => {
+  if (!(M.read.ESCAPE > 0)) return;
+  const run = (as) => {
+    const G = stage({ ...missed("stiff"), moves: [{ t0: 0.7, t1: 1.3, kind: "stiff", side: -1 }] });
+    G.core.men.get(G.c.id).runner = { run: { pick: { t0: G.t0 + 0.7 }, pickAs: as } };
+    return G.until(1.1).pursuit.miss.style;
+  };
+  assert.equal(run("stiff"), "shove");
+  assert.ok(["lunge", "sprawl", "trip"].includes(run("juke")));
+  assert.ok(["lunge", "sprawl", "trip"].includes(run("cover")));
+});
+
+test("on a settled run a breakdown recorded early still comes late", () => {
+  const at = (sec, set) => M.read.breakdownDepth(M.read.readApproach(M.read.createRead(), 0, -(0.8 + 5 * sec), 0, -2, 0, 3, 10, true, set));
+  assert.ok(at(0.8, true) < 0.3, "settling only");
+  assert.ok(at(0.2, true) > 0.8);
+  assert.ok(M.read.settledRun({ runFit: {}, phase: "yac" }) && !M.read.settledRun({ phase: "yac" }));
 });

@@ -81,7 +81,7 @@ const SKID = key({ y: 0.36, z: 0.12, pitch: 1.42, curl: 0, roll: 0.3, twist: 0.1
 
 // ---- staying on his feet
 // Thrown at where the carrier was.
-const STAB = key({ y: 0.8, z: 0.12, x: 0.04, pitch: 0.85, tilt: 0.1, curl: 0.1, twist: 0.15, nod: -0.45 },
+const STAB = key({ y: 0.8, z: 0.12, x: 0.04, pitch: 0.92, tilt: 0.1, curl: 0.1, twist: 0.15, nod: -0.45 },
   foot(0.3, 0.08, 0.32, 0.1, 0.5, 0.2, 1), foot(0.26, 0.05, -0.45, 0.6, 0.3, -0.1, 1),
   hand(0.3, -0.2, 0.92, 0, 0.2), hand(0.0, -0.25, 0.92, 0, 0.2));
 // Caught in a deep split: weight over the near knee, the far leg
@@ -115,7 +115,7 @@ const RIGHT = key({ y: 0.84, z: 0.0, x: -0.08, pitch: 0.5, tilt: -0.06, curl: 0.
 // `up`: played on his feet, start to end in one run.
 const SEQ = {
   dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.51, SWING], [0.64, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9, least: 1.25 },
-  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, SKID]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.36, tRise: 0.62, least: 1.1 },
+  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, SKID]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.34, tRise: 0.6, least: 1.05 },
   trip: { fall: [[0, LAUNCH], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.3, tRise: 0.58, least: 1.0 },
   lunge: { up: [[0, STAB], [0.1, STAB], [0.34, SPLIT], [0.44, SPLIT], [0.66, STAGGER], [0.85, GATHER], [1, BACK]] },
   shove: { up: [[0, STAB], [0.3, SHOVED], [0.55, REEL], [0.8, RIGHT], [1, BACK]] },
@@ -144,7 +144,7 @@ const GROUND = /dive|fall|ground|launch|layout|flat|turf|down/i;
 const KNEES = /sprawl|knee|trip|slip|crawl|low|roll/i;
 const FEET = /arm|lunge|stumble|whiff|grab|swipe|overrun|broken|shrug|stagger|reach/i;
 // Chance that the carrier's move puts him on the turf.
-const ODDS = { juke: 0.7, cut: 0.5, spin: 0.3, truck: 0.8, stiff: 0 };
+const ODDS = { juke: 0.8, cut: 0.65, spin: 0.55, truck: 0.8, stiff: 0 };
 
 // How a miss of `kind` lasting `len` seconds is played. `kind` names the
 // carrier's move or the miss itself. Chosen without his speed, so that a
@@ -166,7 +166,7 @@ export function styleOf(kind, len, seed = 1, far = false) {
 
 export function createMiss(sk) {
   return { on: false, style: "", t: 0, len: 0, end: 0, t0: 0, of: null, had: false, done: NaN, who: null, snap: false, rec: false, dir: 0, side: 1, w: 0, out: 0, quit: false,
-    fall: 0, rise: 0, far: false, fling: 0, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
+    fall: 0, rise: 0, far: false, fling: 0, reach: 0, as: "", ask: false, move: null, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
 }
 
 // Begins a miss. `len` is how long he is kept out of the play.
@@ -321,14 +321,22 @@ function arm(sk, pose, fk, S, tx, ty, tz, pole, down, grip, fx, fz) {
 }
 function getLocal(o, q, b) { o[0] = q[b * 4]; o[1] = q[b * 4 + 1]; o[2] = q[b * 4 + 2]; o[3] = q[b * 4 + 3]; return o; }
 
+// How far through a miss on his feet he is. However long it lasts, the
+// stab and the split come at once; the time over goes to gathering.
+function phaseOf(M, t) {
+  const end = M.end;
+  if (end <= 0.8 || t >= end) return t / end;
+  const a = 0.36;
+  return t < a ? (0.45 * t) / a : 0.45 + (0.55 * (t - a)) / (end - a);
+}
 // The keyed pose at `t` seconds into the miss.
 function channels(M, t) {
   const S = SEQ[M.style], ch = M.ch;
   if (S.up) {
-    along(ch, S.up, t / M.end);
+    along(ch, S.up, phaseOf(M, t));
     // Carried on by his speed, the feet keep catching up under him.
     // The split itself is held.
-    const u = t / M.end, k = smooth(0.8, 3.5, M.pace) * (1 - 0.6 * smooth(0.15, 0.3, u) * (1 - smooth(0.45, 0.6, u)));
+    const u = phaseOf(M, t), k = smooth(0.8, 3.5, M.pace) * (1 - 0.6 * smooth(0.15, 0.3, u) * (1 - smooth(0.45, 0.6, u)));
     if (k > 0) for (let f = 0; f < 2; f++) {
       const j = F0 + f * NF, ph = (M.gait + f * 0.5) % 1, amp = 0.32 * k;
       const sw = ph < 0.5 ? 0 : (ph - 0.5) * 2;
@@ -370,10 +378,10 @@ export function poseMiss(M, m, to, dt, snap) {
   // Thrown on through where the carrier was, and back over his feet as
   // he gathers.
   if (M.fling > 0) {
-    const k = M.fling * (S.up ? smooth(0, 0.3, t / end) * (1 - smooth(0.5, 1, t / end)) : smooth(0, M.fall, t) * (1 - smooth(end - M.rise * 0.8, end, t)));
+    const k = M.fling * (S.up ? smooth(0, 0.3, phaseOf(M, t)) * (1 - smooth(0.5, 1, phaseOf(M, t))) : smooth(0, M.fall, t) * (1 - smooth(end - M.rise * 0.8, end, t)));
     ch[1] += k; ch[F0 + 2] += k * 0.85; ch[F0 + NF + 2] += k * 0.7;
   }
-  const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, t / end) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
+  const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, phaseOf(M, t)) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
   lay(m.sk, M.pose, M.fk, ch, yaw, M.side, M.look, gaze);
   const into = S.up ? 0.16 : Math.min(0.18, M.fall * 0.55);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
