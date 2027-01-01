@@ -11,7 +11,7 @@ import { planOf } from "../qb/gfx/anim/under/turned.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
 
 const BOOT = "2027-01-02:shanahan", OTHER = "2027-01-11:johnson", DEEP = "2026-12-30:shanahan", GUN = "gunTrey/paShot", GUN2 = "gunTrey/paShot/-1";
-const SPUN = "mesh:2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "away:2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
+const SPUN = "2027-01-18:shanahan", LATE = ["away:2026-12-27:shanahan", "away:2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
 const WIDE = swing({ far: 170, from: 0.02, out: 0.4, hold: 0.25 });
 const FAST = swing({ far: 160, way: -1, from: 0, out: 0.25, back: 0.3 });
 const SMALL = swing({ far: 60, out: 0.35 });
@@ -122,8 +122,8 @@ test("the reach is smaller when the back will not arrive in time", () => {
   // Driving back at a back who waits is not the back coming.
   const waiting = { id: "b", x: 0, y: -6.3, vx: 0, vy: 0 };
   assert.equal(sizeOffer(createOffer(), P, { physics: 2, qb: { ...qb, vy: -4 }, byRole: { rb: waiting } }, 0.4, DT), TOKEN);
-  // A quick fake whose back is held, and a fake whose back is kept out of
-  // reach ("away:"), for when every back the game has comes in time.
+  // Fakes whose back is held, or kept out of reach ("away:") for when
+  // every back the game has comes in time.
   for (const name of LATE) {
     let F = null, x = null;
     const away = name.startsWith("away:");
@@ -166,30 +166,10 @@ test("on a boot's spin the ball comes back once the head has passed the back", (
   assert.equal(passedBack(createOffer(), T, s, [], 0, 0, at - 0.6), true);
   assert.equal(passedBack(createOffer(), { ...T, kind: "deep" }, s, [], 0, 0, at - 0.6), false);
   assert.equal(passedBack(createOffer(), { ...T, d: -0.8 }, s, [], 0, 0, at - 0.6), false, "a part turn");
-  // A back run up through the mesh on the side away from the boot, level
-  // as the fake ends ("mesh:"), for when no boot the game has brings one
-  // by in time. The turn is told that side, whatever the pocket planned.
-  const mesh = SPUN.startsWith("mesh:"), name = mesh ? SPUN.slice(5) : SPUN;
-  const drive = () => {
-    let from = null, boot = 0;
-    const stepTurn = (h, view, s, ...rest) => { boot = Math.sign(s.bootSide || 0); return M.turn.stepTurn(h, view, s, ...rest); };
-    // -x on the field is +1 in yaw.
-    const turnTold = (h) => { const o = M.turn.turnTold(h); return o && { ...o, side: boot }; };
-    const extra = (s) => {
-      if (s.phase === "presnap") return null;
-      const b = s.byRole.rb, q = s.qb;
-      if (!from) { const { back } = M.under.fakeOf(s); from = { x: b.x, at: back, v: (q.y - b.y) / back }; }
-      const u = Math.min(1, s.t / from.at), w = u * u * (3 - 2 * u), dw = (6 * u * (1 - u)) / from.at, to = q.x - 0.6 * boot;
-      Object.assign(b, { x: from.x + (to - from.x) * w, y: q.y + from.v * (s.t - from.at), vx: (to - from.x) * dw + (q.vx || 0) * w, vy: from.v + (q.vy || 0) });
-      return null;
-    };
-    return { M: { ...M, turn: { ...M.turn, stepTurn, turnTold } }, extra };
-  };
-  const spun = (o) => { const D = mesh ? drive() : { M, extra: null }; return run(D.M, name, { curve: "own", extra: D.extra, ...o }); };
   // When the head goes on past the back while the ball is out.
   const track = createTrack(), O = createOffer();
   let P = null, past = -1;
-  const r = spun({ until: 1.8, each: (q, { s, d, f }) => {
+  const r = run(M, SPUN, { curve: "own", until: 1.8, each: (q, { s, d, f }) => {
     P ||= planOf(M.under.fakeOf(s), M.under.TAKE.hit);
     const H = track.step(f, s, q.dt);
     if (H && past < 0 && passedBack(O, H, s, d.list, q.cam.x, q.cam.y, q.cam.yaw) && q.t > P.go + P.reach * 0.7 && q.t < P.back) past = q.t;
@@ -199,7 +179,7 @@ test("on a boot's spin the ball comes back once the head has passed the back", (
   const x = (t) => r.frames.find((q) => q.t >= t - 1e-6).v[0];
   assert.ok(x(past) < -0.3, `offered: ${x(past)}`);
   assert.ok(x(past + 0.2) > 0, `back in: ${x(past + 0.2)}`);
-  clean(spun({ act: { kind: "throw", at: past + 0.15 }, until: past + 0.8 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
+  clean(run(M, SPUN, { curve: "own", act: { kind: "throw", at: past + 0.15 }, until: past + 0.8 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
 });
 
 test("early throws and scrambles draw the fake in cleanly", () => {
