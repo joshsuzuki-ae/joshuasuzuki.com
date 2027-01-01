@@ -21,14 +21,15 @@ import { coverSteer } from "./cover-move.js";
 
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
-  // digs have broken. `set` is seconds added to the drop, `hitches` and
+  // digs have broken. `set` and `fake` are seconds added to the drop and
+  // the fake, `hitches` and
   // `beat` the rhythm after it. `dig` is for concepts that carry a dig,
   // `wheel` for a back's wheel out of the fake, `shot` for the rest.
   digs: { dig: true, daggerDig: true, basic: true },
   fit: {
-    paShot: { shot: { set: 0.15, hitches: 3, beat: 0.45 }, dig: { set: 0.2, hitches: 3, beat: 0.46 }, wheel: { set: 0.2, hitches: 3, beat: 0.48 } },
-    paLong: { shot: { set: 0.1, hitches: 2, beat: 0.52 }, dig: { set: 0.1, hitches: 3, beat: 0.45 }, wheel: { set: 0.1, hitches: 3, beat: 0.46 } },
-    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.2, hitches: 3, beat: 0.45 } },
+    paShot: { shot: { set: 0.2, hitches: 3, beat: 0.45 }, dig: { set: 0.2, hitches: 3, beat: 0.45 }, wheel: { set: 0.25, fake: -0.1, hitches: 3, beat: 0.48 } },
+    paLong: { shot: { set: 0.1, hitches: 3, beat: 0.42 }, dig: { set: 0.1, hitches: 3, beat: 0.44 }, wheel: { set: 0.1, fake: -0.1, hitches: 3, beat: 0.46 } },
+    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.2, fake: -0.05, hitches: 3, beat: 0.45 } },
   },
   // The drop.
   peak: { center: 4.5, gun: 2.2 }, // yd/s aimed for
@@ -75,17 +76,21 @@ export const PA = {
   into: 0.1, // seconds past the mesh before a route takes over
   intoMost: 0.5,
   intoV: 5, // yd/s he drives out of the fake into his route
+  driveV: 5.2, // yd/s at the mesh of a back who carries on upfield
+  driveInto: 0.05, // and seconds past it before his route takes over
   pickUp: 3.2, // yards from his rusher at which a blocker leaves the fake
   helpAt: 2.6, // and from a free rusher
   // The end left alone on a boot.
-  chaseFor: 0.55, // seconds past the fake a biting end chases it
+  chaseFor: 0.35, // seconds past the fake a biting end chases it
   chaseWide: 3.0,
   chaseDeep: 1.2,
   chaseV: 0.8,
-  containWide: 5.5, // yards out the boot side a contain end waits
-  containDeep: 2.5,
-  containGo: 0.1, // seconds before the set point he comes
-  containNear: 5,
+  containWide: 8, // yards out the boot side a contain end works to
+  containShort: 4.5, // yards short of the roll's depth he gets to
+  containGo: 0.35, // seconds before the set point he comes
+  containNear: 3.5,
+  containLead: 0.6, // seconds of the roll he leads
+  containV: 0.92,
   // Linebackers.
   bite: {
     center: { p: 0.55, depth: 2.5, flow: 2.0 },
@@ -132,6 +137,7 @@ export function fitFake(key, d, play) {
   const f = row[what];
   if (!f) return d;
   d.setTime = r3(d.setTime + f.set);
+  if (f.fake) d.fake = r3(d.fake + f.fake);
   d.hitches = Math.max(d.hitches || 0, f.hitches);
   d.beat = f.beat;
   d.fit = what;
@@ -517,12 +523,16 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const P = bend(rb.x, rb.y, ax / l2, ay / l2, mx, my, ux, uy);
 
   // When he leaves and how he builds up.
+  const drives = routes && !!rb.route.vertical && !same;
   const most = Math.max(12, im - Math.round(PA.leave[0] / H));
   const least = clamp(im - Math.round(PA.leave[1] / H), 12, most);
   let v = R.v;
   let n = clamp(Math.round(P.l / (MEANS[12] * v) / H), least, most);
   let need = P.l / (n * H) / v;
-  if (need > MEANS[19]) {
+  if (drives) {
+    // Still gathering speed as he passes.
+    n = clamp(Math.round(P.l / (0.6 * PA.driveV) / H), 12, most);
+  } else if (need > MEANS[19]) {
     v = Math.min(PA.maxV, P.l / (n * H) / MEANS[18]);
     need = P.l / (n * H) / v;
   } else if (need < MEANS[4]) {
@@ -537,7 +547,8 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const shape = [];
   let sum = 0;
   for (let i = 0; i < n; i++) {
-    shape.push(build((i + 0.5) / n, qq));
+    const u = (i + 0.5) / n;
+    shape.push(drives ? (u * 2.5) / (1 + 1.5 * u) : build(u, qq));
     sum += shape[i];
   }
   const k = P.l / (sum * H);
@@ -568,8 +579,8 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
       const dl = hypot(dx, dy) || 1;
       const sp = hypot(g.vx, g.vy);
       const cs = sp > 0.1 ? (g.vx * dx + g.vy * dy) / (sp * dl) : 1;
-      if (i * H > PA.into && (cs > 0.85 || sp < 1.5)) break;
-      OPTS.speed = cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
+      if (i * H > (drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
+      OPTS.speed = cs > 0.5 ? Math.max(vend + (drives ? 1 : 0), PA.intoV) : 2.5;
       OPTS.turn = 1.1;
       moveDir(g, dx, dy, 1, H, OPTS);
       g.x += g.vx * H;
@@ -623,7 +634,7 @@ function planBack(state, F, o) {
     const q = F.qb;
     const w = pickUp(rb.route.pts, q.x + F.side, q.y);
     const to = atan2((w.x - q.x) * F.side - PA.gap, w.y - q.y) / DEG;
-    deg = clamp(lerp(deg, to, 0.5), 15, 60);
+    deg = clamp(lerp(deg, to, rb.route.vertical ? 0.8 : 0.5), 15, 60);
   }
   const same = beside && !F.cross;
   let L = layBack(state, rb, F, R, PA.gap, deg, routes, same);
@@ -766,6 +777,9 @@ export function fakeAhead(state, r, T, heldFor = 0, thrown = false) {
 
 // ---------------------------------------------------------------- the boot end
 
+const COME = { arrive: false, speedFrac: 0.92, turn: 1, drive: 1 };
+const WORK = { arrive: true, speed: 4, free: true, vEnd: 2.5 };
+const MEET = { x: 0, y: 0 };
 // The end a boot leaves alone. True while this moves him.
 export function bootEnd(state, r, dt) {
   const F = state.playAction;
@@ -775,14 +789,25 @@ export function bootEnd(state, r, dt) {
   const side = state.bootSide;
   if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
-    const dropping = !state.qbSet || (state.free && state.free.ride && t < state.drop.setTime);
-    if (d > PA.containNear && dropping && t < state.drop.setTime - PA.containGo) {
+    const c = state.dropPlan.legs[0].curve;
+    const go = state.drop.setTime - PA.containGo;
+    const riding = !state.scramble && !state.bootPlanted && !(state.free && state.free.broke !== null && state.free.broke !== undefined && t < state.drop.setTime);
+    if (d > PA.containNear && riding && t < go) {
+      // He stays outside and works up toward where the roll will be.
+      curveAt(c, state.drop.setTime, MEET);
+      const x = state.ballX + side * PA.containWide;
+      const y = MEET.y + PA.containShort;
+      WORK.speed = clamp(hypot(x - r.x, y - r.y) / Math.max(0.4, go - t) + 1, 2.5, 6);
       r.faceTarget = { x: qb.x, y: qb.y };
-      steer(r, state.ballX + side * PA.containWide, state.los - PA.containDeep, dt, { speedFrac: 0.7 });
+      steer(r, x, y, dt, WORK);
       return true;
     }
     r.faceTarget = null;
-    return false;
+    if (rs.phase !== "free" || rs.blockerId) return false;
+    const lead = clamp((d / 7) * PA.containLead, 0.1, 0.9);
+    COME.speedFrac = PA.containV;
+    steer(r, qb.x + qb.vx * lead, qb.y + qb.vy * lead, dt, COME);
+    return true;
   }
   if (rs.chaseFake && t < F.t + PA.chaseFor) {
     steer(r, state.ballX - side * PA.chaseWide, state.los - PA.chaseDeep, dt, { arrive: false, speedFrac: PA.chaseV });
