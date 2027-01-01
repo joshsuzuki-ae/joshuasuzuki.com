@@ -18,6 +18,7 @@
 // comes back.
 import { clamp, ease, smooth, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./shake-model.js";
+import { sacking, tackling } from "./measured.js";
 
 export const SHAKE_LEVELS = Object.freeze({ full: 1, reduced: 0.45, off: 0 });
 export const CHANNELS = Object.freeze(["right", "ahead", "up", "yaw", "pitch", "roll", "fov"]);
@@ -53,6 +54,7 @@ export function shakePhase(s) {
     return s.throwInfo || (r && r.kind === "run") ? "watch" : "over";
   }
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held") return "watch";
+  if (s.tackle && (sacking(s) || tackling(s))) return "down";
   if (s.qbRunner) return "run";
   if (s.scramble || s.tucked || s.escapeDir || s.outsidePocket) return "scramble";
   if (!s.qbSet) return "drop";
@@ -194,7 +196,9 @@ function gather(h, s, view, phase, man) {
     add("throw", T.type === "bullet" ? 1 : T.type === "touch" ? 0.7 : 0.5);
     if (T.hit) add("hit", 0.9, fromOf(s, view, man));
   }
-  if (h.wasSim !== "dead" && s.phase === "dead" && s.result) {
+  const hit = phase === "down" && h.was !== "down" && s.phase === "live" ? sacking(s) || tackling(s) : null;
+  if (hit) add("tackle", 1, fromOf(s, view, (s.byId && s.byId[hit.by]) || man));
+  else if (h.wasSim !== "dead" && s.phase === "dead" && s.result && h.was !== "down") {
     const r = s.result;
     if (r.kind === "scramble" || r.kind === "sack") {
       if (r.td) add("score");
@@ -258,7 +262,7 @@ export function stepShake(h, view, s, ctx, dt, cut, turned = 0) {
   h.wasSim = s.phase;
   i.canThrow = phase === "drop" || phase === "pocket" || phase === "scramble";
 
-  const moving = s.phase !== "dead" || (s.result && s.result.kind === "run");
+  const moving = (s.phase !== "dead" || (s.result && s.result.kind === "run")) && phase !== "down";
   let vx = moving ? s.qb.vx || 0 : 0, vy = moving ? s.qb.vy || 0 : 0;
   if (s.phase === "presnap" && (vx || vy)) {
     const w = Math.min(WALK.share, WALK.most / Math.hypot(vx, vy));
@@ -273,7 +277,7 @@ export function stepShake(h, view, s, ctx, dt, cut, turned = 0) {
   // of speed is taken over its own time.
   // (The clock starts over at the snap.)
   const simT = s.t || 0;
-  if (s.phase === "presnap" || s.phase === "dead") {
+  if (s.phase === "presnap" || s.phase === "dead" || phase === "down") {
     h.ax *= Math.exp(-i.dt * 12); h.ay *= Math.exp(-i.dt * 12);
     const pre = s.phase === "presnap";
     h.vx = pre ? 0 : vx; h.vy = pre ? 0 : vy; h.simT = pre ? 0 : simT;
