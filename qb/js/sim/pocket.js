@@ -604,13 +604,16 @@ export function trackBlocks(state) {
 // Scratch for one step.
 const bodies = [];
 const units = []; // the man who carries this body: a pair moves as one
+const mates = []; // and the man carried with him
 const mobs = []; // how readily he gives way
 const parted = [];
 const partedWas = [];
+const partedMate = [];
 let count = 0;
 
-function body(p, unit, mob) {
+function body(p, unit, mob, mate = null) {
   bodies[count] = p;
+  mates[count] = mate;
   units[count] = unit;
   mobs[count++] = mob;
 }
@@ -656,8 +659,9 @@ function partBodies(state) {
       }
       const mob = back ? 4 : 1;
       const unit = driven ? b : r;
-      body(b, unit, mob);
-      body(r, unit, mob);
+      const mate = driven ? r : b;
+      body(b, unit, mob, mate);
+      body(r, unit, mob, mate);
     } else body(b, b, back ? 6 : r && r.rush && r.rush.phase === "approach" ? 1.5 : 4);
   }
   for (const r of state.rushers) {
@@ -731,8 +735,8 @@ function partBodies(state) {
       const add = Math.min(want - have, lim * 2);
       const sa = (add * ma) / (ma + mb);
       const sb = add - sa;
-      if (sa) shift(ua, -nx * sa, -ny * sa);
-      if (sb) shift(ub, nx * sb, ny * sb);
+      if (sa) shift(ua, mates[i], -nx * sa, -ny * sa);
+      if (sb) shift(ub, mates[j], nx * sb, ny * sb);
     }
   }
   // No harder than legs can, counting what he was already doing.
@@ -744,22 +748,34 @@ function partBodies(state) {
     const ey = u.vy - k.vy;
     const e = hypot(ex, ey);
     const most = Math.max(lim, partedWas[i]);
-    if (e > most) {
-      u.vx = k.vx + (ex * most) / e;
-      u.vy = k.vy + (ey * most) / e;
+    if (e <= most) continue;
+    const cx = (ex * most) / e - ex;
+    const cy = (ey * most) / e - ey;
+    u.vx += cx;
+    u.vy += cy;
+    const m = partedMate[i];
+    if (m) {
+      m.vx += cx;
+      m.vy += cy;
     }
   }
   parted.length = 0;
-  for (let i = 0; i < n; i++) bodies[i] = units[i] = null;
+  partedMate.length = 0;
+  for (let i = 0; i < n; i++) bodies[i] = units[i] = mates[i] = null;
 }
 
-function shift(u, vx, vy) {
+function shift(u, m, vx, vy) {
   if (u.kin && !parted.includes(u)) {
     partedWas[parted.length] = hypot(u.vx - u.kin.vx, u.vy - u.kin.vy);
     parted.push(u);
+    partedMate.push(m);
   }
   u.vx += vx;
   u.vy += vy;
+  if (m) {
+    m.vx += vx;
+    m.vy += vy;
+  }
 }
 
 // How crowded a back's spot is, with his man in front of him.
