@@ -51,6 +51,8 @@ const sane = (c, d) => {
   for (const m of d.men) assert.ok(m.fk.gp.every(Number.isFinite) && m.pose.q.every(Number.isFinite), `${m.id} has a bad pose`);
 };
 const hip = (m) => m.fk.gp[4];
+// When the tackler gets to the carrier; the whistle may come later.
+const hitOf = (s) => (s.tackle ? s.tackle.t0 : s.t);
 const span = (m) => Math.hypot(m.fk.gp[30] - m.fk.gp[60], m.fk.gp[32] - m.fk.gp[62]);
 
 test("a chaser drives from afar, gathers in front and reaches from behind", () => {
@@ -89,9 +91,9 @@ test("only a carried ball is chased", () => {
 });
 
 test("the tackler sinks and spreads before the hit, and lets go after the whistle", () => {
-  const end = snap("tackle").finish().state, by = end.result.by;
+  const end = snap("tackle").finish().state, by = end.result.by, hit = hitOf(end);
   const p = snap("tackle"), s = p.state;
-  while (s.phase !== "air") p.tick();
+  p.until(() => s.phase === "air", "air");
   const c = core(), plain = core({ layers: [] }), v = show(c, s), w = show(plain, s);
   let drop = 0, wide = 0, n = 0, early = 0;
   while (!p.over && s.phase !== "dead") {
@@ -99,7 +101,7 @@ test("the tackler sinks and spreads before the hit, and lets go after the whistl
     const d = v.frame(1 / 30), e = w.frame(1 / 30);
     if (s.phase === "air") early += driven(d).length;
     for (const m of driven(d)) assert.equal(m.it.p.side, "D");
-    if (s.phase === "yac" && s.t > end.t - 0.5 && s.t < end.t - 0.15) {
+    if (s.phase === "yac" && s.t > hit - 0.5 && s.t < hit - 0.15) {
       drop += hip(man(e, by)) - hip(man(d, by)); wide += span(man(d, by)) - span(man(e, by)); n++;
       if (n === 3) {
         const was = man(d, by).fk.gp.slice();
@@ -117,7 +119,7 @@ test("the tackler sinks and spreads before the hit, and lets go after the whistl
 });
 
 test("a cut into a tape shows the chase at once, also enlarged and in slow motion", () => {
-  const p = snap("tackle").finish(), s = p.state, by = s.result.by, at = s.t - 0.35;
+  const p = snap("tackle").finish(), s = p.state, by = s.result.by, at = hitOf(s) - 0.35;
   const play = (c, more, dt) => {
     let now = 5, d;
     for (let i = 0; i < 12; i++) d = c.update({ state: s, theme: env.theme, now: (now += 1 / 30), lead: 0, replay: true, cut: !i, tape: tapeAt(p, at + i * dt), ...more });
@@ -140,7 +142,7 @@ test("a cut into a tape shows the chase at once, also enlarged and in slow motio
 
 test("a carrier out of view is not chased", () => {
   const p = snap("tackle"), s = p.state;
-  while (s.phase !== "yac") p.tick();
+  p.until(() => s.phase === "yac", "yac");
   for (let i = 0; i < 30; i++) p.tick();
   const c = core(), v = show(c, s, { hide: new Set([s.carrier]) });
   for (let i = 0; i < 10; i++) { p.tick(); p.tick(); v.frame(1 / 30); }

@@ -66,7 +66,7 @@ function rig(id, { core = M.core.createCore({ ...env, contact: contact() }), spe
     return R.draw(dt);
   };
   R.run = (sec, dt = 1 / 30) => { for (let t = 0; t < sec - 1e-9; t += dt) R.step(dt); return R.d; };
-  R.toEnd = () => { app.loopReplay.paused = false; R.seek(last() - 6); R.cut = true; R.draw(DT); while (!(app.loopReplay.hold > 0)) R.step(); };
+  R.toEnd = () => { app.loopReplay.paused = false; R.seek(last() - 6); R.cut = true; R.draw(DT); for (let n = 0; n < 600 && !(app.loopReplay.hold > 0); n++) R.step(); assert.ok(app.loopReplay.hold > 0); };
   R.head = () => R.d.info.get(s.carrier || s.qb.id).head[2] / scale;
   // Only the last half second before the whistle is drawn live.
   const end = snap(id).finish().state.t;
