@@ -12,7 +12,8 @@ import { keepStyle } from "./loco.js";
 import { jit } from "./stance/roles.js";
 import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
-import { createShape, shape, chestYaw, leanOf, strideOf } from "./trench/shape.js";
+import { createShape, shape, chestYaw, leanOf, tiltOf, strideOf } from "./trench/shape.js";
+import { createField, readField, seeQb, createRush, trackRush, keepsLegs, steerRush, carryRush, tackling } from "./rush/carry.js";
 
 const NONE = 0, BLOCK = 1, RUSH = 2;
 const HEAVY = { OL: 1, DL: 1, EDGE: 0.9, TE: 0.9, FB: 0.9, LB: 0.75, RB: 0.6, S: 0.45, WR: 0.4, CB: 0.4 };
@@ -73,8 +74,8 @@ export function leanRoom(add, have, reach, room, torso, u, gap = GAP) {
 }
 
 export default function create() {
-  const men = new WeakMap();
-  let live = false, t = 0, runs = false, turned = false, qx = 0, qy = 0, qbSeen = false, cx = 0, cy = 0, cSeen = false;
+  const men = new WeakMap(), W = createField();
+  let live = false, t = 0, runs = false, turned = false, qx = 0, qy = 0, qbSeen = false, cx = 0, cy = 0, cSeen = false, qvx = 0, qvy = 0;
 
   function of(m) {
     let o = men.get(m);
@@ -86,8 +87,8 @@ export default function create() {
     T.heavy = Math.max(0.6, HEAVY[p.pos] ?? 0.6); T.slot = SLOT[p.label] ?? (m.seed % 13);
     o = { T, C: createShape(), role: NONE, w: 0, arms: 1, fresh: true, set: false, on: false, heavy: HEAVY[p.pos] ?? 0.6,
       j0: jit(seed, 1), j1: jit(seed, 2), j2: jit(seed, 3), j3: jit(seed, 4),
-      lean: S(), sink: S(), guard: S(), punch: S(), bank: S(), aim: S(), look: S(), add: S(), beat: S(), room: S(), high: S(), under: S(), sit: S(), gx: S(), gy: S(),
-      B: bodyOf(m.sk), u: bodyOf(m.sk).u, stand: bodyOf(m.sk).stand, ahead: OPEN };
+      lean: S(), sink: S(), guard: S(), punch: S(), bank: S(), aim: S(), look: S(), add: S(), beat: S(), room: S(), high: S(), under: S(), sit: S(), tilt: S(), held: S(), gx: S(), gy: S(),
+      B: bodyOf(m.sk), u: bodyOf(m.sk).u, stand: bodyOf(m.sk).stand, ahead: OPEN, R: null, rush: false };
     m.trench = o;
     men.set(m, o);
     return o;
@@ -100,15 +101,20 @@ export default function create() {
     t = (s.t || 0) + (ctx.lead > 0 ? ctx.lead : 0);
     const d = s.drop;
     runs = !!(d && (d.run || d.option || d.shovel)) || (!F.tape && !!s.runBlocking);
-    turned = qbSeen = cSeen = false;
+    turned = qbSeen = cSeen = false; qvx = qvy = 0;
     const items = F.items;
     for (let i = 0; i < items.length; i++) {
       const it = items[i], q = it.p;
-      if (q.pos === "QB" && q.side === "O") { qx = it.x; qy = it.y; qbSeen = true; }
+      if (q.pos === "QB" && q.side === "O") { qx = it.x; qy = it.y; qbSeen = true; qvx = q.vx || 0; qvy = q.vy || 0; }
       if (s.carrier && q.id === s.carrier) { cx = it.x; cy = it.y; cSeen = true; turned = q.side === "D"; }
     }
     // The quarterback looked out of may be left out of the list.
-    if (!qbSeen && F.eye) { qx = F.eye[0]; qy = F.eye[1]; qbSeen = true; }
+    if (!qbSeen && F.eye) {
+      qx = F.eye[0]; qy = F.eye[1]; qbSeen = true;
+      if (s.qb) { qvx = s.qb.vx || 0; qvy = s.qb.vy || 0; }
+    }
+    readField(W, s, t);
+    if (qbSeen) seeQb(W, qx, qy, qvx, qvy);
   }
 
   function intent(m, F, dt, cut) {
@@ -137,6 +143,14 @@ export default function create() {
     // A rusher gathering himself keeps locomotion's legs, so that slowing
     // under 2 yd/s doesn't drop him onto the old figure.
     const I = m.intent, q = m.it.pose;
+    o.rush = role === RUSH && !runs;
+    if (o.rush) {
+      // On a pass he keeps them coming free of a block and closing to hit.
+      const R = o.R || (o.R = createRush(m.it.p, F.play));
+      trackRush(R, m, F.play, W, dt, cut, F.ctx);
+      if (keepsLegs(m, W)) { I.legs = true; I.source = "locomotion"; I.over = I.hands.reach > 0 ? "right" : ""; }
+      return;
+    }
     if (I.why === "rush" && !I.legs && !I.partner && !q.engaged && !((q.freed && q.freed.by) || q.beaten) && !m.it.v && !(q.rise < 0.5) && I.key.startsWith("held")) {
       I.legs = true; I.source = "locomotion"; I.over = I.hands.reach > 0 ? "right" : "";
     }
@@ -166,6 +180,9 @@ export default function create() {
     const fresh = o.fresh;
     // Whoever else has claimed him this frame has him.
     let want = o.on && (!m.layer || m.layer === "stance" || m.layer === "loco") ? share(m, F) : 0;
+    if (want > 0 && o.rush && W.hit && tackling(W, m.id)) want = 0;
+    // A takedown that claims him over this pose.
+    if (want > 0 && o.rush && m.takedown && m.takedown.w > 0) want *= 1 - clamp(m.takedown.w, 0, 1);
     if (want > 0) want *= smooth(0, 0.15, t);
     if (fresh) o.w = o.on ? want : 0;
     else if (!I.legs) { /* leaving for the bridge: the core's own fade carries it off */ }
@@ -184,6 +201,8 @@ export default function create() {
       if (o.joins) { if (o.w >= want) o.joins = false; else T.effort *= ease(o.w); }
       T.arms = free ? 1 - 0.7 * clamp(o.guard.x, 0, 1) : 0;
       T.threat = o.role === RUSH ? 0.8 : 0.5 * clamp(o.punch.x, 0, 1);
+      if (o.rush && o.R) steerRush(o.R, m, inp, T, W, F.play, dt, fresh, o.on && I.legs ? ease(want) : 0);
+      else T.lead = 0;
       inp.steer = T;
       inp.route = null;
     } else T.on = false;
@@ -205,6 +224,8 @@ export default function create() {
     const v = I.speed / k, along = v > 0.05 ? (I.vx * hc + I.vy * hs) / I.speed : 0;
     const move = smooth(0.4, 2, v), fast = smooth(3, 7, v), fwd = smooth(-0.1, 0.7, along) * move;
     const role = o.role, hv = o.heavy, x = m.frame.x, y = m.frame.y;
+    const R = o.rush ? o.R : null;
+    if (R) { R.foe = false; R.fd = 9; R.fhit = 0; R.bd = 9; }
 
     // Who is in front of him.
     let near = 0, hit = 0, room = OPEN, toX = 0, toY = 0, best = 0, crowd = 0, gx = 0, gy = 0;
@@ -223,8 +244,12 @@ export default function create() {
         // to one side, or already alongside, leaves him room.
         if (f > -0.2 && f < OPEN && l < 1.2) {
           const closing = Math.max(0, ((I.vx - (q.vx || 0)) * hc + (I.vy - (q.vy || 0)) * hs) / k);
-          const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
-          const aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
+          let ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
+          // Seen from outside he may lean into the man he is about to hit.
+          if (R && !F.eye && q.pos === "QB" && s.phase === "live") ahead = f + 0.7;
+          let aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
+          // A rusher running free slips past a man off his shoulder.
+          if (R && (R.loose || R.won >= 0) && q.pos !== "QB") aside = Math.max(aside, smooth(0.35, 0.85, l));
           room = Math.min(room, ahead + (OPEN - ahead) * aside);
         }
         if (q.side !== p.side && f < 2 && f > -2 && l < 2 && it.pose.kind !== "down") {
@@ -238,7 +263,11 @@ export default function create() {
         }
         if (!o.on || q.side === p.side || it.pose.kind === "down") continue;
         const isQb = q.pos === "QB";
-        if (isQb && (role !== RUSH || s.phase !== "live")) continue;
+        if (isQb && (R || role !== RUSH || s.phase !== "live")) continue;
+        if (R && q.id === R.beat) {
+          R.bx = dx; R.by = dy; R.bd = Math.sqrt(dx * dx + dy * dy);
+          if (W.t - R.shown < 1.5) continue;
+        }
         // Judged a moment ahead, so the hands come up in time.
         const rx = dx + ((q.vx || 0) - I.vx) * look / k, ry = dy + ((q.vy || 0) - I.vy) * look / k;
         const pf = rx * hc + ry * hs, pl = Math.abs(-rx * hs + ry * hc);
@@ -247,13 +276,22 @@ export default function create() {
         const n = (1 - smooth(far * 0.45, far, d)) * front;
         if (n > best) { best = n; toX = dx; toY = dy; }
         near = Math.max(near, n);
-        hit = Math.max(hit, (1 - smooth(1.3, role === BLOCK ? 2.8 : 2.5, d)) * front);
+        const h = (1 - smooth(1.3, role === BLOCK ? 2.8 : 2.5, d)) * front;
+        hit = Math.max(hit, h);
+        if (R) {
+          R.fhit = Math.max(R.fhit, h);
+          if (d < R.fd && pf > 0 && pl < (R.loose ? 0.9 + pf * 0.35 : 1 + pf * 0.8)) { R.foe = true; R.fd = d; R.fx = dx; R.fy = dy; }
+        }
       }
       if (o.on && role === RUSH && s.phase === "live" && qbSeen) {
         const dx = (qx - x) / k, dy = (qy - y) / k, d = Math.sqrt(dx * dx + dy * dy), f = dx * hc + dy * hs;
         const front = smooth(0, 0.6, f / Math.max(0.5, d));
         // He may be the one looked out of, left out of the list.
-        if (f > 0 && f < OPEN) { const aside = Math.max(smooth(0.5, 1.2, Math.abs(-dx * hs + dy * hc)), 1 - smooth(-0.1, 0.35, f)); room = Math.min(room, f + (OPEN - f) * aside); }
+        if (f > 0 && f < OPEN) {
+          const aside = Math.max(smooth(0.5, 1.2, Math.abs(-dx * hs + dy * hc)), 1 - smooth(-0.1, 0.35, f));
+          const into = R && !F.eye ? f + 0.7 : f;
+          room = Math.min(room, into + (OPEN - into) * aside);
+        }
         hit = Math.max(hit, (1 - smooth(1.6, 3.4, d)) * front);
         if (best < 0.3 && front > 0) { toX = dx; toY = dy; best = 0.3 * front; }
       }
@@ -263,6 +301,10 @@ export default function create() {
     let clear = 1;
     if (F.eye) clear = smooth(1.2, 2.6, Math.hypot(F.eye[0] - x, F.eye[1] - y) / k);
     if (m.it.lane) clear *= 1 - 0.6 * smooth(0, 0.3, Math.hypot(m.it.lane[0], m.it.lane[1]));
+
+    // Contact's reach-in edits tip him and lower him over this pose.
+    const K = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && K !== "space" && K !== "set" ? m.mix : 0;
+    const under = go(o.under, edit, 0.05, dt, fresh);
 
     if (o.on || fresh) {
       const big = lerp(0.7, 1, hv);
@@ -284,6 +326,9 @@ export default function create() {
           const gone = smooth(8, 16, Math.hypot(cx - x, cy - y));
           lean -= 0.12 * gone; sink -= 0.03 * gone; guard *= 1 - 0.6 * gone;
         }
+      } else if (R) {
+        carryRush(R, m, o, W, s, head, v, move, fwd, clamp(under, 0, 1), dt, fresh);
+        lean = R.lean; sink = R.sink; guard = R.guard; punch = R.punch; high = R.high; bank = R.bank;
       } else {
         const spent = s.phase === "air" ? 1 : 0;
         lean = (0.7 - 0.1 * spent) * lerp(0.8, 1, hv) + 0.05 * o.j0;
@@ -294,21 +339,34 @@ export default function create() {
         high = -0.24 + 0.04 * o.j2;
         bank = bend * 1.3;
       }
-      lean *= lerp(0.4, 1, clear);
+      // Seen from the quarterback's eyes his hands still come up to wrap,
+      // held wide of the eye.
+      const hands = R ? Math.max(clear, 0.75 * R.hug * (m.it.lane ? 0.6 : 1)) : clear;
+      lean *= lerp(R ? 0.55 : 0.4, 1, clear);
       bank *= smooth(1, 2, room);
-      guard *= clear;
+      guard *= hands;
       let off = best > 0 ? wrap(Math.atan2(toY, toX) - head) : 0;
       off *= smooth(0.05, 0.5, best) * (1 - smooth(1.3, 2, Math.abs(off)));
       // The game's own look already turns him.
       const own = 1 - smooth(0.2, 0.6, Math.abs(I.look) + Math.abs(I.chest));
-      go(o.lean, lean, 0.1, dt, fresh);
-      go(o.sink, sink, 0.1, dt, fresh);
+      const quick = R && R.gather.x > 0.1 ? 0.06 : 0.1;
+      go(o.lean, lean, quick, dt, fresh);
+      go(o.sink, sink, quick, dt, fresh);
       go(o.guard, guard, guard > o.guard.x ? 0.06 : 0.12, dt, fresh);
-      go(o.punch, punch * clear, punch > o.punch.x ? 0.05 : 0.12, dt, fresh);
+      go(o.punch, punch * hands, punch > o.punch.x ? 0.05 : 0.12, dt, fresh);
       go(o.high, high, 0.1, dt, fresh);
       go(o.bank, bank * clear, 0.12, dt, fresh);
-      go(o.aim, clamp(off * 0.3, -0.25, 0.25) * own, 0.12, dt, fresh);
-      go(o.look, clamp(off * 0.45, -0.5, 0.5) * own, 0.1, dt, fresh);
+      if (R) {
+        // Whatever the stride already leans into the turn counts toward his.
+        const has = tiltOf(fk, yaw) * Math.sign(R.tilt);
+        const tilt = R.tilt * (1 - 0.7 * clamp(has / (Math.abs(R.tilt) + 0.1), 0, 1));
+        go(o.tilt, tilt * clear * (0.7 + 0.3 * smooth(0.3, 1.3, room)), 0.08, dt, fresh);
+        go(o.aim, R.aim * own, 0.1, dt, fresh);
+        go(o.look, R.look * own, 0.08, dt, fresh);
+      } else {
+        go(o.aim, clamp(off * 0.3, -0.25, 0.25) * own, 0.12, dt, fresh);
+        go(o.look, clamp(off * 0.45, -0.5, 0.5) * own, 0.1, dt, fresh);
+      }
     }
 
     const tight = clamp(go(o.room, crowd, 0.08, dt, fresh), 0, 1);
@@ -317,10 +375,7 @@ export default function create() {
 
     // Whatever lean the stride already has counts toward his.
     const have = leanOf(sk, fk, yaw);
-    // Contact's reach-in edits tip him and lower him over this pose.
-    const K = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && K !== "space" && K !== "set" ? m.mix : 0;
-    const under = go(o.under, edit, 0.05, dt, fresh);
-    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, 0.55), lost = 0;
+    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, R ? -0.2 * (1 - R.keep) : 0, 0.55), lost = 0;
     if (more > 0 && o.ahead < OPEN) {
       const g = fk.gp, B = o.B, sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
       const reach = ((g[24] + g[54]) / 2) * sx + ((g[26] + g[56]) / 2) * sz;
@@ -328,7 +383,10 @@ export default function create() {
       fits = leanRoom(fits, tilt, g[18] * sx + g[20] * sz, o.ahead, B.torso + (sk.headAt[1] - sk.shoulder[1]), B.u, HEADS);
       lost = more - fits; more = fits;
     }
-    const add = go(o.add, more, more < o.add.x ? 0.05 : 0.1, dt, fresh);
+    // A rusher in traffic keeps some of that lean by sitting his hips
+    // further back, so his chest comes no further forward.
+    const held = R ? go(o.held, Math.min(0.18, lost * 0.6) * clear, 0.08, dt, fresh) : 0;
+    const add = go(o.add, more, more < o.add.x ? 0.05 : R ? 0.07 : 0.1, dt, fresh);
     // What he can't lean he takes in the knees.
     const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
     const beat = go(o.beat, clamp(strideOf(fk, yaw) / (0.7 * o.u), -1, 1) * fwd, 0.03, dt, fresh);
@@ -338,17 +396,24 @@ export default function create() {
     const arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);
 
-    C.w = w; C.add = Math.max(0, add); C.back = BACK * C.add;
+    C.w = w; C.add = R ? add + held : Math.max(0, add); C.back = BACK * C.add + (R ? 0.4 * held : 0);
     C.gx = -wx * fs + wy * fc; C.gz = wx * fc + wy * fs;
     // Hips a clip has already dropped go down less, as do his in a crowd.
     C.sink = Math.max(0, (o.sink.x + sit) * (1 - 0.3 * tight) - 0.08 * under) * (0.25 + 0.75 * smooth(0.72, 0.9, fk.gp[4] / o.stand));
     const calm = 1 - 0.8 * tight;
     C.bank = o.bank.x * calm; C.beat = beat;
     C.rock = (0.035 + 0.03 * hv) * (1 + 0.3 * o.j3) * calm; C.twist = (0.05 + 0.05 * hv) * calm;
-    C.aim = o.aim.x * (1 - under) * calm; C.look = o.look.x * (1 - under);
+    C.aim = o.aim.x * (1 - under) * (R ? 1 - 0.5 * tight : calm); C.look = o.look.x * (1 - under);
     C.pump = (role === RUSH ? 0.22 : 0.12) * smooth(1.5, 4, v) * (1 - 0.5 * smooth(7, 10, v));
     C.wide = 0.06 + 0.08 * hv;
     C.guard = clamp(o.guard.x, 0, 1) * ease(o.arms); C.punch = o.punch.x; C.high = o.high.x; C.tuck = tight;
+    if (R) {
+      C.tilt = o.tilt.x * (1 - 0.25 * tight); C.wrap = R.hug;
+      C.rock *= R.rock; C.twist *= R.twist; C.pump = R.pump; C.wide = R.wide;
+      C.sink *= 1 + 0.3 * R.hug * tight;
+      const one = ease(o.arms) * clear;
+      for (let i = 0; i < 8; i += 4) { C.arm[i] = R.arm[i] * one; C.arm[i + 1] = R.arm[i + 1]; C.arm[i + 2] = R.arm[i + 2]; C.arm[i + 3] = R.arm[i + 3]; }
+    } else { C.tilt = C.wrap = 0; C.arm[0] = C.arm[4] = 0; }
     shape(sk, m.run, fk, C);
 
     if (o.on && w > 0.5 && I.legs && !m.layer && !(!m.cut && m.owned > 0 && m.mix > 0.5 && K !== "space")) m.layer = "trench";

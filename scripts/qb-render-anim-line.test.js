@@ -83,7 +83,7 @@ test("a free blocker sits in his set with his hands up in front of him", () => {
     const S = M.set.createSet({ seed: 5, deal: { n, o: 0 } }), P = settle(S, still);
     styles.add(S.style);
     const chest = [0, 1, 2].map((c) => (P.p[8][c] + P.p[18][c]) / 2);
-    assert.ok(P.p[1][2] < 1.0, `hips at ${P.p[1][2]}`);
+    assert.ok(P.p[1][2] < 1.12, `hips at ${P.p[1][2]}`);
     for (const h of [10, 20]) {
       assert.ok(P.p[h][0] - chest[0] > 0.2, "hands out in front");
       assert.ok(P.p[h][2] > chest[2] - 0.35, "hands up");

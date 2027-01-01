@@ -1,10 +1,15 @@
-// A blocker in pass protection with nobody on him: sat down in his set,
-// hands up and ready, eyes and feet on whoever might come. He mirrors the
-// man in front of him, reaches to meet one who closes, and puts a hand
-// into one who passes within reach.
+// A blocker in pass protection with nobody on him. A tackle kick-slides
+// with his outside foot back; a guard sets square on a wide base with
+// short steps. He scans for work, mirrors the man in front of him, gathers
+// and strikes one who closes, and lends a hand to a teammate. Beaten, he
+// reaches after the man who got by, turns and chases.
 //
-//   const S = createSet({ build, seed, enter, deal });
+//   const S = createSet({ build, seed, enter, deal, role, out, beaten });
 //   S.step({ x, y, vx, vy, yaw, foes, around });   // one 1/60 s step
+//
+// role: "tackle", "guard" or "back". out: the side (+1 left) away from the
+//   ball, or 0. beaten: id of the rusher who has just got past him, `ago`
+//   seconds before.
 //
 // foes: [{ id, x, y, vx, vy, kind, P }] with kind "own" (the man coming at
 //   him), "free" (a loose rusher), "held" (one a teammate has) or "near"
@@ -17,8 +22,7 @@ import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
 import { add, sub, mul, madd, len, mix, norm, clamp, lerp, sat, smooth, wrap, dir, rng, hash, reject, clampLen, slerp } from "../math.js";
 import { DT, UP, osc as fol, drive as to, onTrunk, trunkAngle } from "../approaches/ik/common.js";
 import { spanOf, shove } from "../space.js";
-import { createSteps } from "./steps.js";
-import { BLOCK } from "./styles.js";
+import { createFeet } from "../../layers/rush/feet.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const folV = (p = [0, 0, 0]) => p.map(fol);
@@ -31,12 +35,18 @@ const RANGE = { own: 10, free: 7, held: 4, near: 6 };
 // How he waits. out, up, wide: where his palms ride from between his
 // shoulders. scan: seconds on one man. jab: how often he feints a punch.
 const SETS = [
-  { name: "patient", out: 0.36, up: -0.1, wide: 0.17, hip: 0, lean: 0, scan: 1.0, jab: 0.3, bounce: 0.008 },
-  { name: "eager", out: 0.42, up: -0.05, wide: 0.15, hip: 0.01, lean: 0.05, scan: 0.7, jab: 0.7, bounce: 0.014 },
-  { name: "low", out: 0.35, up: -0.13, wide: 0.2, hip: -0.04, lean: 0.06, scan: 0.9, jab: 0.4, bounce: 0.008 },
-  { name: "busy", out: 0.38, up: -0.08, wide: 0.19, hip: 0.02, lean: -0.03, scan: 0.55, jab: 0.6, bounce: 0.016 },
+  { name: "patient", out: 0.37, up: -0.1, wide: 0.17, hip: 0, lean: 0, scan: 0.9, jab: 0.25, bounce: 0.006, tempo: 1.05, flare: 0.3, shift: 0.8, base: 0.01 },
+  { name: "eager", out: 0.42, up: -0.06, wide: 0.15, hip: 0.01, lean: 0.05, scan: 0.65, jab: 0.55, bounce: 0.011, tempo: 0.95, flare: 0.45, shift: 1.2, base: 0 },
+  { name: "low", out: 0.36, up: -0.12, wide: 0.2, hip: -0.03, lean: 0.06, scan: 0.8, jab: 0.3, bounce: 0.006, tempo: 1.02, flare: 0.55, shift: 1, base: 0.02 },
+  { name: "busy", out: 0.39, up: -0.08, wide: 0.18, hip: 0.015, lean: -0.04, scan: 0.5, jab: 0.5, bounce: 0.013, tempo: 0.92, flare: 0.4, shift: 1.4, base: -0.01 },
 ];
-const STYLES = Object.values(BLOCK);
+// How each kind of blocker sets. hip and lean: his carriage. The rest
+// shapes his feet (layers/rush/feet.js) and where his hands ride.
+const ROLES = {
+  tackle: { hip: 1.05, lean: 0.5, width: 0.26, stagger: 0.13, beat: 0.5, stride: 0.58, lift: 0.08, pair: 0.42, open: 0.4, splay: 0.15, hands: 0.01, reach: 0.01, split: 0.06, gather: 0.045, blade: 0.12, rest: 1 },
+  guard: { hip: 0.99, lean: 0.53, width: 0.29, stagger: 0.05, beat: 0.4, stride: 0.46, lift: 0.065, pair: 0.47, open: 0.1, splay: 0.28, hands: -0.03, reach: -0.01, split: 0.015, gather: 0.05, blade: 0, rest: 0.7 },
+  back: { hip: 1.0, lean: 0.5, width: 0.26, stagger: 0.07, beat: 0.4, stride: 0.5, lift: 0.07, pair: 0.46, open: 0.15, splay: 0.2, hands: 0, reach: 0, split: 0.02, gather: 0.05, blade: 0, rest: 0.8 },
+};
 
 // A slow wander in -1..1.
 function wander(R, hz) {
@@ -44,22 +54,35 @@ function wander(R, hz) {
   return (t) => 0.65 * Math.sin(t * a + p) + 0.35 * Math.sin(t * b + q);
 }
 
-export function createSet({ build = "lineman", seed = 1, enter = null, deal = null, from = null } = {}) {
+export function createSet({ build = "lineman", seed = 1, enter = null, deal = null, from = null, role = null, out = 0, beaten = null, ago = 0 } = {}) {
   const R = rng(hash(`set|${seed}`)), rr = (a, b) => a + (b - a) * R();
   const P = new Pose(build), k = P.k, G = GIRTH[P.build];
   const n = deal ? deal.n + deal.o : Math.floor(R() * 16);
-  const H = SETS[n % SETS.length], st = STYLES[(n * 3 + (n >> 2)) % STYLES.length];
-  const steps = createSteps(P, R, { width: 0.24 + st.wide * 0.5 + rr(-0.01, 0.02), stagger: 0.07 + rr(0, 0.06), lead: R() < 0.5 ? 1 : -1, dur: 0.24, lift: 0.065, crisp: true, rest: 0.7, splay: 0.2 + rr(0, 0.1), roam: true });
+  const H = SETS[n % SETS.length];
+  const kind = ROLES[role] ? role : P.build === "lineman" ? "guard" : "back", Q = ROLES[kind], edge = kind === "tackle";
+  const coin = R() < 0.5 ? 1 : -1;
+  // The inside foot leads; the outside one kicks back.
+  const lead = out ? -out : coin, outside = -lead;
+  const steps = createFeet(P, R, { width: Q.width + H.base + rr(-0.01, 0.015), stagger: Q.stagger + rr(-0.01, 0.03), lead, beat: Q.beat, stride: Q.stride, lift: Q.lift, pair: Q.pair, rest: Q.rest, splay: Q.splay + rr(0, 0.08), open: Q.open });
   const W = { sway: wander(R, 0.5), bob: wander(R, 0.7), turn: wander(R, 0.4), nod: wander(R, 0.6) };
-  const hz = rr(2.2, 3) * 6.28, ph = rr(0, 6.28), asym = rr(-0.04, 0.04), first0 = R() < 0.5 ? 1 : -1;
-  const C = { x: fol(), y: fol(), vx: fol(), vy: fol(), yaw: fol(), twist: fol(), look: fol(), nod: fol(), lf: fol(), ll: fol(), hip: fol(), lean: fol(), ready: fol(), meet: fol(), hit: fol(), one: fol(), aim: fol(), load: fol(), drop: fol(), bob: fol(), wide: fol(1), pace: fol(), jam: fol() };
+  // An uncovered man on the edge checks inside first.
+  const hz = rr(2.2, 3) * 6.28, ph = rr(0, 6.28), asym = rr(-0.02, 0.02) + lead * Q.split, first0 = out ? lead : coin;
+  const C = { x: fol(), y: fol(), vx: fol(), vy: fol(), yaw: fol(), twist: fol(), look: fol(), nod: fol(), lf: fol(), ll: fol(), hip: fol(), lean: fol(), ready: fol(), meet: fol(), hit: fol(), one: fol(), aim: fol(), load: fol(), drop: fol(), bob: fol(), wide: fol(1), pace: fol(), jam: fol(),
+    cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol() };
   const hands = SIDES.map(() => ({ at: folV(), jab: -1, next: rr(0.2, 1.4), use: fol(), a: wander(R, 1.1), b: wander(R, 0.9), pole: null, q: null, goal: [0, 0, 0], n: [1, 0, 0] }));
   const shade = fol();
-  let t = 0, first = true, foe = null, foeFor = 0, scan = 0, scanT = rr(0.1, 0.6), scans = 0, span = null;
-  let hit = null, cool = rr(0.1, 0.3), lastHit = null;
+  let t = 0, first = true, foe = null, foeFor = 0, scan = 0, scanT = out ? rr(0.05, 0.25) : rr(0.1, 0.5), scans = 0, span = null;
+  let hit = null, cool = rr(0.05, 0.2), grabSide = 0, mirrored = 0, turnSide = 0, lookSide = 0, backSide = 0;
+  // How long he minds the man who beat him.
+  const MINDS = 2.2;
+  // A bearing off his front that stays on the side it was on while the
+  // man is behind him.
+  const keep = (b, side) => (side && Math.abs(b) > 2.2 && b * side < 0 ? b + side * 2 * Math.PI : b);
 
   function score(o, I, f) {
     const dx = o.x - I.x, dy = o.y - I.y, d = hypot2(dx, dy) || 1e-3, range = RANGE[o.kind];
+    // The man who beat him has his eyes for a while.
+    if (o.id === beaten && t + ago < MINDS && d < 9) return 6;
     if (d > range) return 0;
     const front = (dx * f[0] + dy * f[1]) / d;
     if (front < -0.4 && o.kind !== "free" && o.kind !== "own") return 0;
@@ -83,11 +106,11 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     if (cur) {
       const urgent = best !== cur && (best.kind === "own" || best.kind === "free") && bs > cs * 1.2;
       if (!urgent && (foeFor < H.scan || bs < cs * 1.4)) pick = cur;
-      if (!urgent && alt && foeFor > H.scan * 1.8 && cur.kind !== "own" && (cur.kind !== "free" || hypot2(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
+      if (!urgent && alt && cur.id !== beaten && foeFor > H.scan * 1.4 && cur.kind !== "own" && (cur.kind !== "free" || hypot2(cur.x - I.x, cur.y - I.y) > 3.5)) pick = alt;
     }
     if (hit && hit.t < hit.len) pick = I.foes.find((o) => o.id === hit.id) || pick;
     const id = pick ? pick.id : null;
-    if (id !== foe) { foe = id; foeFor = 0; if (pick && (pick.kind === "own" || pick.kind === "free")) steps.kick(2); }
+    if (id !== foe) { foe = id; foeFor = 0; turnSide = lookSide = 0; if (pick && (pick.kind === "own" || pick.kind === "free")) steps.kick(2); }
     return pick;
   }
 
@@ -110,46 +133,69 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = hypot2(vx, vy);
     const o = choose(I);
     let yaw = I.yaw, d = 99, closing = 0, across = 0;
+    const since = t + ago, lostG = beaten && o && o.id === beaten ? 1 - smooth((since - (MINDS - 0.6)) / 0.6) : 0;
+    if (first) C.lost.x = lostG;
+    const lost = sat(to(C.lost, lostG, 8));
     if (o) {
       const dx = o.x - I.x, dy = o.y - I.y;
       d = hypot2(dx, dy) || 1e-3;
       closing = -((o.vx - vx) * dx + (o.vy - vy) * dy) / d;
       const l0 = left(I.yaw);
       across = (o.vx - vx) * l0[0] + (o.vy - vy) * l0[1];
-      const b = wrap(Math.atan2(dy, dx) - I.yaw), big = o.kind === "own" || o.kind === "free";
+      const bearing = Math.atan2(dy, dx), b = keep(wrap(bearing - I.yaw), turnSide), big = o.kind === "own" || o.kind === "free";
+      turnSide = Math.abs(b) > 0.3 ? Math.sign(b) : 0;
       // Square to a loose man beside him; half turned to one further off.
-      const close = big ? sat((2.6 - d) / 1.2) : 0, most = big ? 0.8 + 0.3 * close : 0.5;
-      yaw += clamp(b * (big ? 0.7 + 0.2 * close : 0.45) * sat((6 - d) / 3), -most, most);
-    }
+      const close = big ? sat((3.4 - d + Math.max(0, closing) * 0.25) / 1.4) : 0, most = big ? 0.8 + 0.4 * close : 0.6;
+      // A man well behind him is only glanced at.
+      const turnTo = clamp(b * (big ? 0.7 + 0.3 * close : 0.55) * sat((6.5 - d) / 3), -most, most) * (1 - 0.6 * sat((Math.abs(b) - 2) / 0.8));
+      if (lostG > 0) {
+        // Beaten, he comes round after him, along the way he chases. Sent
+        // back the other way he keeps his chest to him and gives ground.
+        const off = wrap(Math.atan2(vy, vx) - bearing), moving = sat((sp - 0.6) / 1.2);
+        const chase = bearing + off * 0.6 * moving * (1 - sat((Math.abs(off) - 0.9) / 0.8));
+        const now = first && from ? from.yaw : first ? I.yaw : C.yaw.x;
+        const after = now + wrap(chase - now);
+        const plain = I.yaw + turnTo;
+        let back = wrap(plain - after);
+        if (backSide && Math.abs(back) > 1.8 && back * backSide < 0) back += backSide * 2 * Math.PI;
+        if (lostG < 1 && !backSide) backSide = back >= 0 ? 1 : -1;
+        yaw = after + back * (1 - lostG);
+      } else yaw += turnTo;
+    } else turnSide = 0;
     if (first) C.yaw.x = from ? yaw + clamp(wrap(from.yaw - yaw), -1.2, 1.2) : yaw;
     C.yaw.x = yaw + wrap(C.yaw.x - yaw);
-    to(C.yaw, yaw, 9);
-    C.yaw.v = clamp(C.yaw.v, -5, 5);
+    to(C.yaw, yaw, lostG > 0 ? 11 : 10);
+    const spin = lostG > 0 ? 6.5 : 5.5;
+    C.yaw.v = clamp(C.yaw.v, -spin, spin);
     const face = C.yaw.x, f = dir(face), l = left(face);
-    const rel = o ? wrap(Math.atan2(o.y - I.y, o.x - I.x) - face) : 0;
+    const rel = o ? keep(wrap(Math.atan2(o.y - I.y, o.x - I.x) - face), lookSide) : 0;
+    lookSide = Math.abs(rel) > 0.3 ? Math.sign(rel) : 0;
     const threat = !o ? 0 : o.kind === "own" || o.kind === "free" ? 1 : o.kind === "held" ? 0.6 : 0.45;
     const near = o ? sat((5.5 - d) / 3.5) * threat : 0;
     const soon = d - Math.max(0, closing) * 0.3;
-    const meetG = o && o.kind !== "held" ? sat((2.8 - soon) / 1.4) * (o.kind === "near" ? 0.5 : 0.45 + 0.55 * sat(closing / 2.5)) * sat(1.6 - Math.abs(rel)) : 0;
-    if (first) { C.ready.x = near; C.meet.x = meetG; }
-    const meet = sat(to(C.meet, meetG, 14)), ready = sat(to(C.ready, near, 10));
+    const open = o && o.kind !== "held" ? (o.kind === "near" ? 0.5 : 0.45 + 0.55 * sat(closing / 2.5)) * sat(1.6 - Math.abs(rel)) * (1 - lostG) : 0;
+    // He gathers and loads his hands as the man comes, then strikes.
+    const meetG = sat((2.5 - soon) / 1.0) * open;
+    const cockG = o && (o.kind === "own" || o.kind === "free") ? sat((4 - soon) / 1.3) * sat(1.8 - Math.abs(rel)) * (0.5 + 0.5 * sat(closing / 2)) * (1 - lostG) : 0;
+    if (first) { C.ready.x = near; C.meet.x = meetG; C.cock.x = cockG; }
+    const meet = sat(to(C.meet, meetG, 18)), ready = sat(to(C.ready, near, 10)), cock = sat(to(C.cock, cockG, 12));
 
     // A man who comes within reach gets hit.
     cool -= DT;
     let tgt = hit ? I.foes.find((q) => q.id === hit.id) : null;
     if (!hit && cool <= 0) {
-      let bd = 1.5;
+      let bd = 1.55;
       for (const q of I.foes) {
-        if (q.kind === "near" || (q.pass && t < 1)) continue;
+        if (q.kind === "near" || (q.pass && t < 1) || (q.id === beaten && since < 1.4)) continue;
         const dx = q.x - I.x, dy = q.y - I.y, e = hypot2(dx, dy), b = wrap(Math.atan2(dy, dx) - face);
         // A man somebody else has is helped on from close by and in front.
-        const held = q.kind === "held", far = held ? e + 0.15 : e;
-        if (far < bd && Math.abs(b) < (held ? 1.3 : 1.6)) { bd = far; tgt = q; }
+        const held = q.kind === "held", far = held ? e - 0.05 : e;
+        if (far < bd && Math.abs(b) < (held ? 1.4 : 1.6)) { bd = far; tgt = q; }
       }
       if (tgt) {
         const b = wrap(Math.atan2(tgt.y - I.y, tgt.x - I.x) - face);
-        hit = { id: tgt.id, t: 0, len: tgt.kind === "held" ? rr(0.6, 1.1) : rr(0.8, 1.4), side: Math.abs(b) < 0.75 ? 0 : Math.sign(b), rel: b, x: 0, y: 0 };
-        C.lean.v += 1.2; C.bob.v -= 0.3; steps.kick(2, tgt.id !== lastHit); lastHit = tgt.id;
+        hit = { id: tgt.id, t: 0, len: tgt.kind === "held" ? rr(0.7, 1.2) : rr(0.8, 1.4), side: Math.abs(b) < 0.8 ? 0 : Math.sign(b), rel: b, x: 0, y: 0 };
+        C.lean.v += 1.4; C.bob.v -= 0.35; steps.kick(2);
       }
     }
     let on = false;
@@ -157,7 +203,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       hit.t += DT;
       if (tgt && hit.t < hit.len) {
         const dx = tgt.x - I.x, dy = tgt.y - I.y, e = hypot2(dx, dy) || 1e-3, b = wrap(Math.atan2(dy, dx) - face);
-        if (e < (tgt.kind === "held" ? 1.6 : 1.75) && (Math.abs(b) < 1.9 || (e < 0.5 && hit.t > DT))) {
+        if (e < (tgt.kind === "held" ? 1.85 : 1.8) && (Math.abs(b) < 1.9 || (e < 0.5 && hit.t > DT))) {
           on = true;
           // He stays on a loose man for as long as that one stays close.
           if (tgt.kind !== "held" && e < 1.4 && hit.t > hit.len - 0.1 && hit.t < 3) hit.len = hit.t + 0.4;
@@ -181,16 +227,24 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       if (v) { px += v[0] * q.gain; py += v[1] * q.gain; }
     }
     const give = clampLen([px, py, 0], 0.45);
-    const sh = to(shade, (o ? clamp((Math.sin(rel) * Math.min(d, 3) * 0.08 + across * 0.06) * (0.4 + threat), -0.14, 0.14) : 0) + W.sway(t) * 0.07 * st.shift, 7);
-    let want = madd(mul(l, sh), f, 0.04 * meet + W.bob(t) * 0.025);
+    // Mirroring: his weight goes where his man goes, and his feet follow.
+    const mirror = o ? clamp((Math.sin(rel) * Math.min(d, 3) * 0.1 + across * 0.08) * (0.4 + threat), -0.18, 0.18) * (1 - lost) : 0;
+    if (Math.abs(mirror - mirrored) > 0.12) { mirrored = mirror; steps.kick(2); }
+    const sh = to(shade, mirror + (o ? 0 : C.look.x * 0.06) + W.sway(t) * 0.05 * H.shift, 8);
+    let want = madd(mul(l, sh), f, 0.05 * meet - 0.03 * cock * (1 - meet) + W.bob(t) * 0.02);
+    if (o && o.kind === "held" && !hit && d < 2.8) {
+      // Edging over to help a teammate.
+      const e = 0.12 * sat((2.8 - d) / 1) * sat(1.5 - Math.abs(rel));
+      want = [want[0] + ((o.x - I.x) / d) * e, want[1] + ((o.y - I.y) / d) * e, 0];
+    }
     if (hit) {
       // He steps in to reach a man, and holds off one who is already on him.
-      const into = (on ? clamp(gapTo - 1.0, -0.15, 0.12) : 0) * hw;
+      const into = (on ? clamp(gapTo - 1.0, -0.15, tgt.kind === "held" ? 0.18 : 0.12) : 0) * hw;
       want = [want[0] + hit.x * into, want[1] + hit.y * into, 0];
     }
     want = add(want, give);
     if (first && from) {
-      const back = Math.sin(0.46) * 0.12 * k, g = clampLen([from.p[1][0] + f[0] * back - I.x, from.p[1][1] + f[1] * back - I.y, 0], 0.5);
+      const back = Math.sin(Q.lean) * 0.14 * k, g = clampLen([from.p[1][0] + f[0] * back - I.x, from.p[1][1] + f[1] * back - I.y, 0], 0.5);
       C.x.x = g[0]; C.y.x = g[1];
     }
     // He shifts his weight about his spot no faster than his feet can follow.
@@ -202,29 +256,44 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
 
     // Trunk.
     const vf = vx * f[0] + vy * f[1], vl = vx * l[0] + vy * l[1];
-    const lf = to(C.lf, clamp(vf * 0.04, -0.1, 0.12), 8), ll = to(C.ll, clamp(vl * 0.04, -0.13, 0.13), 8);
+    // Arriving: as he slows out of his slide he sits into it.
+    if (first) C.slow.x = sp;
+    const brake = sat(to(C.brake, sat((C.slow.x - sp) * 2.2), 10));
+    to(C.slow, sp, 5);
+    // Chasing, or running forward to get somewhere, he strides.
+    const runG = lostG > 0 ? sat((vf - 0.8) / 1.4) * lostG : sat((vf - 3) / 1.2) * (1 - cock);
+    if (first) C.run.x = runG;
+    const run = sat(to(C.run, runG, 7));
+    const lf = to(C.lf, clamp(vf * 0.03, -0.06, 0.1), 8), ll = to(C.ll, clamp(vl * 0.04, -0.13, 0.13), 8);
     const pace = to(C.pace, sat((sp - 2.5) / 2.5), 6);
     scanT -= DT;
     if (scanT <= 0) {
       scans++; scanT = H.scan * rr(0.6, 1.3);
-      scan = (scans % 2 ? 1 : -1) * first0 * rr(0.5, 1.0) * (scans % 4 === 0 ? 0.15 : 1);
+      scan = (scans % 2 ? 1 : -1) * first0 * rr(0.6, 1.05) * (scans % 4 === 0 ? 0.15 : 1);
+      if (!o && scans % 2 === 0) steps.kick(1);
     }
-    const lookG = o ? clamp(rel, -1.2, 1.2) : scan;
-    if (first) { C.look.x = lookG; C.aim.x = lookG; C.twist.x = lookG * 0.4; }
+    const lookG = o ? clamp(rel, -1.2, 1.2) * (lostG > 0 ? 1 : 1 - 0.7 * sat((Math.abs(rel) - 2.2) / 0.8)) : scan;
     const look = to(C.look, lookG + W.turn(t) * 0.06, 16);
     const aim = to(C.aim, clamp(rel, -1, 1), 10);
-    const twist = to(C.twist, clamp(look * 0.4 + (hit ? clamp(hit.rel, -1, 1) * 0.3 * hw : 0) + one * 0.2 * hw, -0.65, 0.65), 10);
+    // The near hand stays after the man who beat him for a moment.
+    const grabG = lostG > 0 && d < 3.2 ? 1 - smooth((since - 0.45) / 0.35) : 0;
+    if (grabG > 0 && (!grabSide || C.grab.x < 0.05)) grabSide = rel >= 0 ? 1 : -1;
+    if (first) C.grab.x = grabG * 0.6;
+    const grab = sat(to(C.grab, grabG, grabG > C.grab.x ? 16 : 9));
+    const stride = to(C.stride, clamp(steps.split / (0.6 * k), -1, 1), 20);
+    const twist = to(C.twist, clamp(look * (o ? 0.4 + 0.25 * cock : 0.5) + (hit ? clamp(hit.rel, -1, 1) * 0.3 * hw : 0) + one * 0.2 * hw + grabSide * 0.2 * grab + outside * Q.blade * (1 - cock) * (1 - lost) - stride * 0.12 * run, -0.7, 0.7), 10);
     const load = to(C.load, steps.load, 14);
     const bounce = Math.sin(t * hz + ph) * H.bounce * (1 - sat(sp / 2));
     to(C.bob, 0, 16, 0.6);
-    const leanG = 0.44 + H.lean + st.lean * 0.5 + lf + 0.03 * ready + 0.05 * hw - 0.16 * jam + W.bob(t + 3) * 0.03;
-    const hipG = 0.86 + H.hip + st.hip * 0.6 - 0.03 * ready + 0.03 * jam + 0.04 * pace;
+    const lurch = lost * (1 - smooth((since - 0.1) / 0.6));
+    const leanG = Q.lean + H.lean + lf + 0.02 * ready + 0.05 * meet + 0.05 * hw - 0.14 * jam + 0.03 * brake + 0.1 * lurch - 0.12 * run + W.bob(t + 3) * 0.025;
+    const hipG = Q.hip + H.hip - 0.015 * ready - Q.gather * Math.max(cock, hw) - 0.035 * brake + 0.03 * jam + 0.01 * pace + 0.03 * run - 0.03 * lurch;
     if (first) { C.lean.x = leanG; C.hip.x = hipG; }
-    const pitch = clamp(to(C.lean, leanG, 12, 0.8), 0.25, 0.65);
-    const roll = clamp(ll + sh * 0.6 + load * 0.05 + one * 0.08 * hw, -0.2, 0.2);
+    const pitch = clamp(to(C.lean, leanG, 12, 0.8), 0.25, 0.75);
+    const roll = clamp(ll + sh * 0.5 + load * 0.04 + one * 0.08 * hw + grabSide * 0.1 * grab, -0.22, 0.22);
     const hz0 = (to(C.hip, hipG, 10) + bounce + C.bob.x) * k;
-    const pos = [x + l[0] * load * 0.02 - f[0] * Math.sin(pitch) * 0.12 * k, y + l[1] * load * 0.02 - f[1] * Math.sin(pitch) * 0.12 * k, hz0];
-    const hip = tipped(face, pitch * 1.05, roll * 0.4, twist * 0.35), chest = tipped(face, pitch * 0.8, roll, twist);
+    const pos = [x + l[0] * load * 0.02 - f[0] * Math.sin(pitch) * 0.14 * k, y + l[1] * load * 0.02 - f[1] * Math.sin(pitch) * 0.14 * k, hz0];
+    const hip = tipped(face, pitch * 1.1, roll * 0.4, twist * 0.35), chest = tipped(face, pitch * 0.9, roll, twist);
     const nod = to(C.nod, -0.06 - 0.05 * ready + 0.06 * jam + W.nod(t) * 0.04, 10);
     const head = lookFrame(chest, dir(face + look, nod), 1.1, mix(upOf(chest), UP, 0.7));
     const cf = dir(face + twist), cl = left(face + twist);
@@ -237,18 +306,22 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const others = [];
     for (const q of I.around) if (q.feet && Math.abs(q.span.a[0] - x) < 2 && Math.abs(q.span.a[1] - y) < 2) for (const p of q.feet) others.push([p[0], p[1], 0.32]);
     const vel = clampLen([I.vx + C.x.v, I.vy + C.y.v, 0], 7);
-    const wide = to(C.wide, lerp(1.05, 0.85, sat(sp / 4)), 6);
-    g.feet = steps.update(pos, vel, face, { back: 0.04 + 0.05 * sat(vf * 0.4), wide, heel: 0.04, others, free: sp > 1.5, drag: 0.85, tempo: st.tempo * (1 - 0.1 * ready) });
-    if (steps.landed >= 0) C.bob.v = Math.max(-0.6, C.bob.v - 0.3);
+    const wide = to(C.wide, lerp(1.05, 0.9, sat(sp / 4)) + 0.06 * cock, 6);
+    // Sliding back deep, the split opens; shuffling across, he squares it.
+    const stag = to(C.stag, (1 + 0.15 * sat(-vf / 3)) * (1 - 0.6 * sat(Math.abs(vl) / 2.5 - Math.abs(vf) / 5)), 6);
+    const plant = (cock > 0.5 || on) && sp < 1.5 ? lead : 0;
+    g.feet = steps.update(pos, vel, face, { back: 0.06 + 0.04 * sat(vf * 0.4), wide, stag, heel: 0.03 + 0.05 * pace, others, run, plant, tempo: H.tempo * (1 - 0.08 * ready) });
+    if (steps.landed >= 0) C.bob.v = Math.max(-0.6, C.bob.v - 0.25 - 0.2 * pace);
     let drop = 0;
     for (const S of SIDES) {
       const ft = g.feet[S.i], h = P.p[S.leg.a];
-      const out = clamp(((ft.at[0] - h[0]) * l[0] + (ft.at[1] - h[1]) * l[1]) * S.sg, -0.1, 0.5);
-      ft.pole = norm(add(madd(f, l, (0.3 + out * 0.8) * S.sg), [0, 0, 0.15]));
-      const max = (S.leg.lu + S.leg.ll) * k * 0.95, hd = Math.min(max * 0.97, hypot2(ft.at[0] - h[0], ft.at[1] - h[1]));
-      drop = Math.max(drop, h[2] - ft.at[2] - Math.sqrt(max * max - hd * hd));
+      const outw = clamp(((ft.at[0] - h[0]) * l[0] + (ft.at[1] - h[1]) * l[1]) * S.sg, -0.1, 0.5);
+      ft.pole = norm(add(madd(f, l, (0.25 + outw * 0.8 + (S.sg === outside ? Q.open * 0.6 : 0)) * S.sg * (1 - 0.6 * run)), [0, 0, 0.15]));
+      const max = (S.leg.lu + S.leg.ll) * k * 0.96, hd = Math.min(max * 0.97, hypot2(ft.at[0] - h[0], ft.at[1] - h[1]));
+      const need = h[2] - ft.at[2] - Math.sqrt(max * max - hd * hd);
+      drop = Math.max(drop, ft.planted ? need : need * (1 - 0.6 * run));
     }
-    g.pos = [pos[0], pos[1], pos[2] - Math.max(0, to(C.drop, Math.min(drop, 0.1), 20))];
+    g.pos = [pos[0], pos[1], pos[2] - Math.max(0, to(C.drop, Math.min(drop, 0.2), drop > C.drop.x ? 28 : 14))];
     setTrunk(P, g);
     for (const S of SIDES) { setLeg(P, S, g.feet[S.i]); P.planted[S.i] = g.feet[S.i].planted; }
 
@@ -261,7 +334,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       h.next -= DT;
       if (h.jab < 0 && h.next <= 0) {
         h.next = rr(0.6, 1.8) / (0.6 + H.jab);
-        if (!hit && R() < H.jab + 0.3 * ready) { h.jab = 0; C.twist.v -= sg * 1.5; if (R() < 0.3 && hands[S.i ^ 1].jab < 0) hands[S.i ^ 1].jab = 0; }
+        if (!hit && lost < 0.2 && run < 0.3 && R() < H.jab + 0.3 * ready) { h.jab = 0; C.twist.v -= sg * 1.5; if (R() < 0.3 && hands[S.i ^ 1].jab < 0) hands[S.i ^ 1].jab = 0; }
       }
       let jab = 0;
       if (h.jab >= 0) {
@@ -270,24 +343,43 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
         if (h.jab >= 1) h.jab = -1;
       }
       const na = h.a(t), nb = h.b(t);
-      const out = (H.out - 0.03 + 0.05 * ready + 0.16 * jab + na * 0.03 + sg * asym - 0.04 * pace) * k + (G.front - 0.3) * 0.5;
-      const up = (H.up - 0.03 + 0.04 * ready + 0.03 * jab + nb * 0.025 - bounce - 0.06 * pace) * k;
-      const wd = (H.wide + 0.015 * ready - 0.02 * jab + na * 0.012) * k;
+      const coil = cock * (1 - meet);
+      const out = (H.out + Q.reach - 0.01 + 0.03 * ready - 0.05 * coil + 0.15 * jab + na * 0.025 + sg * asym - 0.03 * pace) * k + (G.front - 0.3) * 0.5;
+      const up = (H.up - 0.04 + 0.04 * ready - 0.03 * coil + 0.03 * jab + nb * 0.02 - bounce - 0.04 * pace - (edge && sg === outside ? 0.03 : 0)) * k;
+      const wd = (H.wide + Q.hands + 0.01 * ready - 0.02 * jab + na * 0.012) * k;
       let at = [mid[0] + cf[0] * out + lat[0] * wd, mid[1] + cf[1] * out + lat[1] * wd, mid[2] + up];
       let fw = cf;
       if (meet > 0.005) {
-        const r = 0.56 * k, w2 = 0.14 * k * sg;
-        at = mix(at, [mid[0] + af[0] * r + al[0] * w2, mid[1] + af[1] * r + al[1] * w2, mid[2] - 0.04 * k], meet * 0.8);
-        fw = norm(mix(cf, af, meet * 0.8), cf);
+        // A tackle's outside hand goes a little higher and wider, for the shoulder.
+        const sh2 = edge && sg === outside ? 1 : 0;
+        const r = (0.58 + 0.02 * sh2) * k, w2 = (0.12 + Q.hands + 0.05 * sh2) * k * sg;
+        at = mix(at, [mid[0] + af[0] * r + al[0] * w2, mid[1] + af[1] * r + al[1] * w2, mid[2] + (-0.06 + 0.07 * sh2) * k], meet * 0.85);
+        fw = norm(mix(cf, af, meet * 0.85), cf);
+      }
+      // Running after him, the arms pump against the legs.
+      const pumpW = run * (1 - meet);
+      if (pumpW > 0.005) {
+        const sw = -sg * stride;
+        const pf = (0.12 + 0.24 * sw) * k, pl2 = 0.03 * k;
+        at = mix(at, [so[0] + cf[0] * pf + lat[0] * pl2, so[1] + cf[1] * pf + lat[1] * pl2, so[2] + (-0.36 + 0.12 * sw) * k], pumpW);
+      }
+      const gw = sg === grabSide ? grab : 0;
+      if (gw > 0.005 && o) {
+        const way = dir(face + clamp(rel, -1.7, 1.7)), r = clamp(d - 0.3, 0.4, 0.66) * k;
+        at = mix(at, [so[0] + way[0] * r + lat[0] * 0.08 * k, so[1] + way[1] * r + lat[1] * 0.08 * k, so[2] - 0.08 * k], gw);
+        fw = norm(mix(fw, way, gw * 0.8), cf);
       }
       const using = on && (hit.side === 0 || hit.side === sg);
       if (using) {
-        const pump = Math.max(0, Math.sin(hit.t * 9 + S.i * 2)) * 0.07 * k * sat((hit.t - 0.3) / 0.2);
+        // One hand re-fits about once a second.
+        const cyc = (hit.t - 0.45) / 1.1, ph2 = cyc - Math.floor(cyc);
+        const pump = cyc > 0 && (Math.floor(cyc) + (lead > 0 ? 0 : 1)) % 2 === S.i ? Math.sin(Math.PI * sat(ph2 / 0.35)) * 0.1 * k : 0;
+        const sh2 = edge && sg === outside ? 1 : 0;
         let goal, nn;
         const toward = [hit.x, hit.y, 0];
         if (tgt.P) {
           const ang = trunkAngle(tgt.P, [-hit.x, -hit.y, 0]);
-          const e = onTrunk(tgt.P, 1.6, ang - sg * 0.35, 0.03);
+          const e = onTrunk(tgt.P, 1.6 + 0.08 * sh2, ang - sg * (0.32 + 0.2 * sh2), 0.03);
           goal = e.p; nn = e.n;
         } else {
           goal = [tgt.x - hit.x * 0.25 - hit.y * 0.12 * sg, tgt.y - hit.y * 0.25 + hit.x * 0.12 * sg, 1.36 * k]; nn = mul(toward, -1);
@@ -300,7 +392,8 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       }
       const use = sat(to(h.use, using ? 1 : 0, using ? 24 : 12));
       let nrm = norm(madd(fw, lat, -0.25)), fd = norm(madd(madd(UP, fw, 0.5), lat, -0.2));
-      const pole = norm(madd(madd([0, 0, -1], lat, 0.35 + st.flare * 0.5), fw, -0.3));
+      const pole = norm(madd(madd([0, 0, -1], lat, 0.3 + H.flare * 0.4), fw, -0.3 - 0.6 * pumpW));
+      if (pumpW > 0.005) { nrm = norm(mix(nrm, mul(lat, -1), pumpW), nrm); fd = norm(mix(fd, madd(fw, UP, 0.3), pumpW), fd); }
       if (use > 0.005) {
         at = mix(at, add(mid, h.goal), use);
         nrm = norm(mix(nrm, norm(madd(mul(h.n, -1), fw, 0.3)), use), nrm);
@@ -328,11 +421,11 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       const q = handFrame(S, fd, nrm);
       h.q = h.q ? slerp(h.q, q, 0.35) : q;
       setArm(P, S, { at, q: h.q, pole: pl, soft: 0.05 });
-      P.curl[S.i] = 0.25 + 0.25 * use;
+      P.curl[S.i] = 0.25 + 0.25 * use + 0.4 * pumpW * (1 - gw) + 0.3 * gw;
     }
     finish(P);
     first = false; t += DT;
     return P;
   }
-  return { step, pose: P, style: H.name, get span() { return span; }, get foe() { return foe; }, get hitting() { return hit && hit.t < hit.len ? hit.id : null; }, feet: () => steps.spots() };
+  return { step, pose: P, style: H.name, role: kind, lead, get chasing() { return C.run.x; }, get span() { return span; }, get foe() { return foe; }, get hitting() { return hit && hit.t < hit.len ? hit.id : null; }, feet: () => steps.spots() };
 }
