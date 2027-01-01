@@ -6,6 +6,7 @@ import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, n
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { inPocket } from "./pocket-fit.js";
 import { levelCross, startCross, holdCross } from "./gait-cross.js";
+import { overFeet } from "./over-feet.js";
 import { easesOff, createLensEase } from "./lens-ease.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
@@ -1918,7 +1919,10 @@ export function createCaptured(lib) {
             // (Into the drop or out of it on the same gait: eased over.)
             if (!jump && r.onSteps && !r.dropped) restep = true;
             r.dropped = { way: face + way, open };
-          } else if (!jump && r.dropped) restep = true;
+          } else {
+            if (!jump && r.dropped) restep = true;
+            if (style === "back") overFeet(state, L, P);
+          }
           stepLegs(L, style, r.ph, sp, way, build, open);
           stepped = true;
         } else if (g !== "fwd") {
