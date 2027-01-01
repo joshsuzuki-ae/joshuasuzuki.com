@@ -72,6 +72,12 @@ export const RUN = {
   ease: 0.55,
   // Seconds before the ball arrives that he leaves his route to meet it.
   handoff: 0.3,
+  // A back checking out leaks to `bend` yards and drifts across at `depth`,
+  // easing to `ease` of his pace, and pulls up `out` yards from his start.
+  check: { bend: 2.6, depth: 3.5, out: 10, ease: 0.75, sit: 1 },
+  // A shallow against zone: with his window taken he works on to the next
+  // one, up to `next` yards further.
+  shallow: { next: 9, room: 3.2 },
 };
 
 // By position: drive off the line, braking at walls and windows, extra pace.
@@ -86,7 +92,7 @@ RUN.body = BODY;
 // Cruise speed as a share of top speed.
 const PACE = {
   go: 0.755, fade: 0.755, seam: 0.755, bendSeam: 0.755, post: 0.755, corner: 0.765, deepCross: 0.76, wheel: 0.8,
-  outUp: 0.76, sluggo: 0.76, sail: 0.75, shallow: 0.77, meshHigh: 0.77, meshLow: 0.77,
+  outUp: 0.76, sluggo: 0.76, sail: 0.75, shallow: 0.74, meshHigh: 0.77, meshLow: 0.77,
   dig: 0.67, daggerDig: 0.73, basic: 0.67, out: 0.68, comeback: 0.78, curl: 0.75,
   slant: 0.6, glance: 0.7, quickOut: 0.64, speedOut: 0.64, stickOut: 0.64, whip: 0.62,
   flat: 0.63, arrow: 0.63, swing: 0.63, angle: 0.68, checkdown: 0.6,
@@ -291,6 +297,13 @@ function reshape(state, r, route, g, edge, run) {
     pts[1].y += 0.8 + dd * 0.4;
   }
   if (free && key === "shallow" && !route.customDepth && pts.length > 2) pts[0].y += 1;
+  if (key === "checkdown" && pts.length === 3 && !r.jetSnap && y0 < los - 2.5) {
+    const K = RUN.check;
+    pts[1].y = Math.min(los + K.bend, top());
+    pts[2].x = clampX(x0 - side * K.out, edge);
+    pts[2].y = Math.min(los + K.depth, top());
+    if (K.sit) pts[2].stop = true;
+  }
   // A little spread in the stem.
   if (free && gs.length && !route.customDepth && !route.vertical && pts[0].y - los > 4) {
     const k = pts[0].y - los > 9 ? 1.3 : 0.6;
@@ -549,6 +562,11 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
         break;
       }
       continue;
+    }
+    if (route.key === "checkdown" && run.y0 < run.los - 2.5) {
+      L.v = run.pace * RUN.check.ease;
+      L.vEnd = L.v;
+      L.dec = a.decel * 0.5;
     }
     if (p.stop) {
       L.end = "stop";
@@ -892,6 +910,42 @@ export function relayRoute(r) {
   }
   run.legs = kept.concat(next);
   schedule(r, run.now);
+}
+
+// A shallow whose window against zone is taken works on to the next one
+// along his line. False when there is none.
+export function nextWindow(state, r) {
+  const route = r.route;
+  const run = route.run;
+  const K = RUN.shallow;
+  if (route.key !== "shallow" || !K.next || run.clock) return false;
+  const L = run.legs[run.k];
+  const wp = route.pts[L.i];
+  const end = route.pts[route.pts.length - 1];
+  if (!wp || end === wp) return false;
+  const dir = end.x < wp.x ? -1 : 1;
+  const v = speedOf(r);
+  const least = Math.max(0, (r.x - wp.x) * dir) + (v * v) / (2 * r.attrs.decel * RUN.brakeSit);
+  let best = null;
+  let top = 0;
+  for (let s = Math.max(2.5, least); s <= K.next; s += 0.75) {
+    const x = wp.x + dir * s;
+    if (Math.min(x, FIELD_WIDTH - x) < 8) break;
+    let g = 9;
+    for (const d of state.defense) {
+      if (d.rush && d.rush.phase !== "dropped") continue;
+      g = Math.min(g, hypot(d.x + d.vx * 0.6 - x, d.y + d.vy * 0.6 - wp.y));
+    }
+    if (g - s * 0.12 > top) {
+      top = g - s * 0.12;
+      best = { x, g };
+    }
+  }
+  if (!best || best.g < K.room) return false;
+  route.windowPicked = true;
+  route.pts[L.i] = { ...wp, x: best.x };
+  relayRoute(r);
+  return true;
 }
 
 // He doesn't sit after all: on down the route.

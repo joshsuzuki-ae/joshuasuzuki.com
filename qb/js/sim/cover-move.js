@@ -21,6 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
+import { COVERAGES } from "./defense.js";
 
 export const COVER = {
   gain: 2.2, // yd/s of closing for each yard off his spot
@@ -142,6 +143,28 @@ export const COVER = {
     cloud: 4.5, // yards off the line a cloud corner holds at
     tight: 1.4, // yards off a man running into the flat
   },
+  // The underneath zone man who stays over a back checking out.
+  check: {
+    on: 1,
+    from: 1.2, // seconds from the snap before he takes him
+    see: -4, // yards past the line the back has to have reached
+    hold: 5.5, // least yards off the line he waits at
+    over: 3.2, // yards over the back he plays
+    lead: 0.5, // seconds ahead of him
+    reach: 11, // yards across from which a man will take him
+    wide: 7, // yards outside his zone he will go with him
+    hand: 7, // yards downfield from which he hands a capped climber off
+  },
+  // A shallow crosser, played from over him.
+  cross: {
+    to: 7.5, // yards downfield up to which a man running across is one
+    over: 2, // yards over him a zone man plays
+    lead: 0.45, // seconds ahead of him
+    keep: 4, // yards past his zone he stays with him
+    room: 1.5, // yards over him a man defender plays
+    trail: 0.02, // seconds a man defender trails him by
+    read: 1.6, // yd/s across from which an off man reads it
+  },
   // Man coverage once he has read the release, for every man defender.
   man: {
     lag: 1.1, // share of his reaction time he trails by
@@ -165,6 +188,9 @@ export const COVER = {
   },
 };
 
+// A shallow crosser: a short route that runs flat across the formation.
+export const isDrag = (r) => !!r.crosser && !!r.route && r.route.key === "shallow";
+
 const isBack = (d) => d.pos === "CB" || d.pos === "S";
 
 // The receiver lined up across from a zone defender.
@@ -182,6 +208,16 @@ function across(state, d) {
   return best;
 }
 
+// In dime the extra back replaces the Will. Given the Sam's zone, which the
+// nickel already has, he takes the one the Will left empty.
+function fillDime(state, d, a) {
+  const call = COVERAGES[state.coverageKey];
+  const w = call && call.roles.WILL;
+  if (!w || w.t !== "zone" || !state.zones[w.zone]) return;
+  const has = (name) => state.defense.some((o) => o !== d && o.ai && o.ai.assign.t === "zone" && state.zones[o.ai.assign.zone] === state.zones[name]);
+  if (has(a.zone) && !has(w.zone)) a.zone = w.zone;
+}
+
 // Sets d.cover at the snap.
 export function startCover(state, d) {
   const a = d.ai && d.ai.assign;
@@ -191,6 +227,7 @@ export function startCover(state, d) {
   const jit = g.range(-1, 1) * COVER.vary;
   const jit2 = g.range(-1, 1);
   const depth = d.y - state.los;
+  if (d.role === "DIME" && a.t === "zone") fillDime(state, d, a);
   const z = a.t === "zone" ? state.zones[a.zone] : null;
   const deep = !!z && z.kind === "deep";
   const r = a.t === "man" ? state.byId[a.targetId] : across(state, d);
@@ -351,7 +388,7 @@ export function squareStep(state, d, r, dt) {
   const c = d.y - r.y;
   const sp = hypot(seen.vx, seen.vy);
   if (sp > L.peak) L.peak = sp;
-  const wide = Math.abs(seen.vx) > 2.2 && Math.abs(seen.vx) > seen.vy * 1.1;
+  const wide = (Math.abs(seen.vx) > 2.2 && Math.abs(seen.vx) > seen.vy * 1.1) || (isDrag(r) && seen.y - state.los < 3 && Math.abs(seen.vx) > COVER.cross.read && seen.vx * (state.ballX - r.x) > 0 && Math.abs(seen.vx) > seen.vy * 0.6);
   const sunk = L.peak > 3 && sp < L.peak - COVER.man.sink * 0.7;
   const climbing = r.vy > 2.2 && Math.abs(r.vx) < r.vy * 1.1 && hypot(r.vx, r.vy) > L.peak - 0.3;
   if (state.scramble || sunk || r.status === "settled" || t > L.at + T.late + 0.6 || (wide && (tech !== "press" || t > L.at - 0.2))) {
@@ -447,16 +484,18 @@ export function manStep(state, d, r, dt, trail) {
     top = paceWith(d, M.run, hypot(r.vx, r.vy));
     if (!L.open && d.y - r.y < L.flip + 0.5 && seen.vy > 3.5) openHips(d, t);
   } else {
-    const room = M.room + slack;
     // Across the field he trails the hip; on the way back he sits over him.
     // Caught under his man as he breaks, he stays under him.
     const across = clamp((Math.abs(seen.vx) - 2) / 3, 0, 1);
+    const X = COVER.cross;
+    const drag = isDrag(r) && !L.back ? across * clamp((X.to + 2 - (seen.y - state.los)) / 2, 0, 1) : 0;
+    const room = lerp(M.room, X.room, drag) + slack;
     if (!L.broke && (L.sink || across > 0.5)) {
       L.broke = true;
       L.low = d.y < r.y - 0.3;
     }
     const low = trail || (L.broke && L.low);
-    const lead = still ? 0 : L.back ? M.lead + 0.15 : M.lead - M.behind * across;
+    const lead = still ? 0 : L.back ? M.lead + 0.15 : M.lead - lerp(M.behind, X.trail, drag) * across;
     tx = seen.x + seen.vx * lead + inside * M.hip * 0.8 * (1 - across);
     ty = Math.max(state.los + 1, seen.y + seen.vy * Math.max(0, lead) + (low ? -room * 0.7 : room));
     if (L.sink && seen.vy > 0) fy = seen.vy * Math.max(low ? 0 : M.carry, clamp(Math.abs(seen.vx) / 4, 0, 1));

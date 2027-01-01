@@ -3,7 +3,7 @@ import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepStep, carryStep, climbing as climbs, ahead, COVER } from "./cover-move.js";
-import { readReact } from "./cover-move.js";
+import { readReact, isDrag } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -1145,10 +1145,17 @@ function zoneMatch(state) {
         if (r.y - los < (own ? -3 : out ? 0.5 : MATCH_PAST_LINE)) continue;
         const pr = project(r, 0.45);
         const up = climbs(r);
-        if (!own && !inZone(z, los, pr.x, pr.y, 1.5) && !inZone(z, los, r.x, r.y, 0.5) && !(up && mine && inZone(z, los, r.x, r.y - U.carry, 1.5))) continue;
+        const drag = !z.flat && dragging(state, r);
+        const stays = drag && mine && inZone(z, los, r.x, r.y, COVER.cross.keep);
+        if (!own && !stays && !inZone(z, los, pr.x, pr.y, 1.5) && !inZone(z, los, r.x, r.y, 0.5) && !(up && mine && inZone(z, los, r.x, r.y - U.carry, 1.5))) continue;
         if (own && !inZone(z, los, pr.x, pr.y, 4)) continue;
         let k = hypot(pr.x - d.x, pr.y - d.y);
         if (mine) k -= U.stick;
+        if (drag) {
+          // The man he is running at takes a crosser, and keeps him.
+          if ((d.x - r.x) * r.vx > 0) k -= U.stick;
+          if (mine) k -= U.stick;
+        }
         // A cloud corner plays his outside man until that man is gone.
         if (own) k -= U.flat * 2;
         else if (out && (z.flat || z.flatCurl || z.seamFlat)) {
@@ -1180,9 +1187,68 @@ function zoneMatch(state) {
     plan.set(d.id, r);
     has.add(r.id);
   }
+  if (legs) checkPlan(state, plan, men);
   state.zoneMatch = plan;
   state.zoneMatchT = state.t;
   return plan;
+}
+
+// A receiver running flat across the field near the line.
+const dragging = (state, r) => isDrag(r) && r.status === "route" && r.y - state.los < COVER.cross.to && Math.abs(r.vx) > 3 && Math.abs(r.vx) > Math.abs(r.vy) * 1.3;
+const checking = (r) => !!r.route && !!r.route.check && r.status !== "blocking";
+
+// Who stays over each back checking out. A man with nobody of his own takes
+// him; failing that, a hook man hands a climber the deep men have off to
+// them. A man on a receiver who has broken in front of him keeps that one.
+function checkPlan(state, plan, men) {
+  const K = COVER.check;
+  const was = state.checkOn || {};
+  const on = (state.checkOn = {});
+  if (!K.on || state.t < K.from + (state.drop.fake || 0)) return;
+  const los = state.los;
+  const busy = new Set();
+  for (const r of state.receivers) {
+    if (!checking(r) || r.y - los < K.see || r.y - los > 9) continue;
+    if (state.defense.some((o) => o.ai.assign.t === "man" && o.ai.assign.targetId === r.id)) continue;
+    const pr = project(r, 0.8);
+    let best = null;
+    let key = Infinity;
+    for (const d of men) {
+      const z = state.zones[d.ai.assign.zone];
+      if (z.flat || z.robber || busy.has(d.id) || d.ai.carryOver || d.ai.cut) continue;
+      const mine = was[r.id] === d.id;
+      const off = Math.abs(pr.x - d.x);
+      if (off > K.reach + (mine ? 4 : 0)) continue;
+      if (!mine && (pr.x < z.x0 - K.wide || pr.x > z.x1 + K.wide)) continue;
+      const m = plan.get(d.id);
+      let cost = 0;
+      if (m && m !== r && !checking(m)) {
+        const inner = !z.flatCurl && !z.seamFlat;
+        const gone = m.y - los > K.hand - (mine ? 3 : 0) && (climbs(m) || (mine && m.vy > 2)) && (deepCovered(state, m) || m.y - los > z.d1);
+        if (!gone || (!inner && !mine)) continue;
+        cost = 6;
+      }
+      const k = off + cost - (mine ? 6 : 0);
+      if (k < key) {
+        key = k;
+        best = d;
+      }
+    }
+    if (!best) continue;
+    on[r.id] = best.id;
+    busy.add(best.id);
+    for (const [id, m] of plan) if (m === r) plan.delete(id);
+    plan.set(best.id, r);
+  }
+}
+
+function overCheck(state, d, dt, r) {
+  const K = COVER.check;
+  const pr = project(r, K.lead);
+  const tx = clamp(pr.x, 3, FIELD_W - 3);
+  const ty = Math.max(state.los + K.hold, pr.y + K.over);
+  d.faceTarget = { x: state.qb.x, y: state.qb.y };
+  steer(d, tx, ty, dt, { speedFrac: 0.9 });
 }
 
 // The down has run long: past his last hitch by this much, or he has left the
@@ -1287,6 +1353,17 @@ function zoneCover(state, d, dt, z, noHelp = false) {
     if (!noHelp) {
       const over = carryCross(state, d, z, best);
       if (over) return sitUnder(state, d, dt, over);
+    }
+    if (legs && m && state.checkOn && state.checkOn[m.id] === d.id) return overCheck(state, d, dt, m);
+    if (legs && m && !z.flat && !z.robber && dragging(state, m)) {
+      const X = COVER.cross;
+      const pr = project(m, X.lead);
+      d.faceTarget = { x: qb.x, y: qb.y };
+      // Ahead of him he waits in his path.
+      let x = pr.x;
+      if ((d.x - m.x) * m.vx > 0 && (d.x - x) * m.vx > 0) x = lerp(d.x, x, 0.3);
+      steer(d, x, Math.max(los + 3, pr.y + X.over), dt, { speedFrac: 1 });
+      return;
     }
   }
   let tx = land.x;
