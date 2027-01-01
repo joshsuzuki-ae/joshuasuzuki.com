@@ -192,11 +192,6 @@ function createTake(scale, build, seed) {
     }
     return take.rest;
   };
-  // Where the bodies in it are at `t`, in unscaled yards.
-  take.spots = (t) => {
-    const P = take.P, [x, y] = take.path(t), k = 1 / scale;
-    return take.pose(t, x * k, y * k).filter((_, i) => t >= P.men[i].from).flatMap((Q) => [Q.p[1].slice(), Q.p[5].slice()]);
-  };
   take.has = (id, t) => { const m = take.ids.get(id); return !!m && t >= m.from - 1e-4; };
   return take;
 }
@@ -312,6 +307,9 @@ export function withTakedown(make, opts = {}) {
       lastT = t; clock = take; prior = null;
       let was = null, next = null;
       const within = (take.told.inside = inside.begin(f, take, t, x, y));
+      // core.js leaves out whoever holds the man we look out of, so what
+      // he is coming out of is let finish.
+      const unseen = !within && !!f.frame && f.frame.eyes === P.R.carrier;
 
       const still = t >= P.end && !take.old;
       let B;
@@ -324,6 +322,7 @@ export function withTakedown(make, opts = {}) {
       for (let i = 0; i < P.men.length; i++) {
         const m = P.men[i];
         if (t < m.from - 1e-4) continue;
+        if (unseen && i > 0 && base.has(m.id) && base.get(m.id).partner !== P.R.carrier) continue;
         const kept = within && i > 0, Q = kept ? inside.clear(m, B[i], dt, scale) : B[i], M = take.meta[i], fade = fadeOf(P, m);
         let N = entries.get(m.id);
         if (N === undefined) {
