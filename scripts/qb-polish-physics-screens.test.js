@@ -25,7 +25,8 @@ for (let i = 0; i < 24; i++) {
     const { setup } = screenSetup(i);
     const s = screenSnap(fp ? setup : plain(setup), { extra: { throwSeed: 300 + i } });
     const man = s.byId[s.screen.targetId];
-    const row = { s, man, fp, peak: 0, jerk: 0, holds: [] };
+    const row = { s, man, fp, peak: 0, jerk: 0, lurch: 0, holds: [] };
+    const line = s.offense.filter((p) => p.pos === "OL").map((p) => ({ p, v: [] }));
     let px = man.x, py = man.y, vx = 0, vy = 0, was = s.phase;
     const seen = new Set();
     playScreen(s, onTime, {
@@ -33,6 +34,10 @@ for (let i = 0; i < 24; i++) {
         if (q.phase === "live") {
           row.peak = Math.max(row.peak, speed(man));
           if (q.t > 0.05) row.jerk = Math.max(row.jerk, Math.hypot(man.vx - vx, man.vy - vy) * 60);
+        }
+        if (!q.tackle) for (const { p, v } of line) {
+          v.push(speed(p));
+          if (v.length > 12) row.lurch = Math.max(row.lurch, Math.abs(v[v.length - 1] - v[v.length - 13]) / 0.2);
         }
         if (was === "air" && q.phase === "yac") Object.assign(row, { ct: q.t, cv: speed(man) });
         if (row.ct != null && row.after == null && q.t >= row.ct + 0.5 && !q.tackle) row.after = speed(man);
@@ -104,6 +109,14 @@ test("the screen man moves at a measured pace and keeps it through the catch", (
   for (const r of CAUGHT) assert.ok(r.man.carry.screen);
   const yds = mean(PLAYED.map((r) => r.s.result.yards || 0));
   assert.ok(yds > 3 && yds < 11, `${yds} yards a snap`);
+});
+
+test("linemen change pace smoothly and tackles are made under control", () => {
+  const lurched = PLAYED.filter((r) => r.lurch > 15).length;
+  assert.ok(lurched <= PLAYED.length * 0.05, `${lurched} of ${PLAYED.length} screens with a lineman lurching`);
+  const close = CAUGHT.filter((r) => r.s.tackle && r.s.tackle.kind !== "sack").map((r) => r.s.tackle.close);
+  assert.ok(close.length > 10);
+  assert.ok(median(close) > 2.5 && median(close) < 5.5, `median closing speed ${median(close)}`);
 });
 
 test("the prediction of his path matches where he goes", () => {

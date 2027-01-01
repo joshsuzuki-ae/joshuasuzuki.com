@@ -11,6 +11,7 @@ import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
+import { stickTo, unsquare } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -5466,6 +5467,7 @@ function screenStep(state, carrier, dt) {
   const focus = carrier || state.byId[sc.targetId];
   const thrown = state.ball.state !== "held";
   const body = !!sc.kind;
+  if (body && !carrier) unsquare(state);
   const blockers = [...sc.ol, ...sc.stalk].map((id) => state.byId[id]).filter((b) => b && b.id !== focus.id);
   // The line releases when the ball goes, or when it's time to set the wall.
   for (const b of blockers) {
@@ -5539,7 +5541,7 @@ function screenStep(state, carrier, dt) {
       let bd = sc.option ? SCREEN.joinTake : 9;
       for (const t of threats) {
         if (taken.has(t.d.id)) continue;
-        const dd = hypot(t.d.x - b.x, t.d.y - b.y);
+        const dd = hypot(t.d.x - b.x, t.d.y - b.y) - (body ? stickTo(b, t.d) : 0);
         if (dd < bd) {
           bd = dd;
           best = t.d;
@@ -5560,7 +5562,7 @@ function screenStep(state, carrier, dt) {
     let bd = Infinity;
     for (const b of free) {
       if (plan.has(b.id) || (b.pos === "OL" && !b.screenBlock.released)) continue;
-      const dd = hypot(fit.x - b.x, fit.y - b.y);
+      const dd = hypot(fit.x - b.x, fit.y - b.y) - (body ? stickTo(b, t.d) : 0);
       if (dd < bd) {
         bd = dd;
         best = b;

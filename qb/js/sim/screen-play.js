@@ -10,13 +10,14 @@
 // spread either way. Released linemen peak near 4.9 yd/s and are about 2
 // yards ahead of the catch; a receiver closes on his man at about 3.5; the
 // screen man catches at about 3 yd/s, keeps that speed and has his hips
-// upfield 0.4 s later.
+// upfield 0.4 s later. Tackler and carrier meet at about 4 yd/s between
+// them.
 //
 // State a picture may read: s.blocks entries of kind "screen" (a released
 // lineman) and "stalk" (a receiver or tight end blocking for the screen).
 
-import { clamp, lerp } from "./geom.js";
-import { hypot, sin, cos } from "./math.js";
+import { clamp, lerp, angleDiff } from "./geom.js";
+import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { moveDir, steer, brake, speedOf, accelAt } from "./players.js";
 import { createRng } from "./rng.js";
@@ -35,7 +36,7 @@ export const SCREEN_PLAY = {
   early: 0.5, // share a block made before the throw holds
 
   // On the measured body: scale on the chance a block is won, by screen.
-  odds: { rb: 1.1, te: 0.95, bubble: 1.2, other: 1 },
+  odds: { rb: 1.05, te: 0.85, bubble: 1.25, other: 1 },
   again: 0.35, // and on a block by a man who has already had one
   renew: 0.6, // share of its full length a block still held at the throw runs from there
   shed: 1.5, // seconds after a block runs out before he can take that man again
@@ -89,34 +90,50 @@ export const SCREEN_PLAY = {
   fit: 0.25, // share of the way from his man to the ball that he aims
   reach: { OL: 1.6, other: 1.3 }, // yards from which he gets hands on him
   gap: 1.0, // yards between an engaged pair
-  hold: 2.4, // yd/s an engaged defender fights toward the ball
+  hold: 2.2, // yd/s an engaged defender fights toward the ball
+  holdLeft: 0.4, // share of that left once the ball has gone by
   give: 0.6, // yd/s a receiver drives his man back before the catch
-  pair: 9, // yd/s per second an engaged pair changes pace
+  pair: 8, // yd/s per second an engaged pair changes pace
+  swing: 0.8, // radians a second an engaged blocker works round his man
+  swingMost: 0.9, // and how far round from where he took him
+  pull: 2.2, // yd/s he closes up on him at, at most
+  absorb: 16, // yd/s per second the contact takes off his man
+  stick: 2.5, // yards nearer another man has to be before a blocker leaves the one he is after
+  // In pass protection on a called screen: how fast an engaged blocker
+  // works square on his man, and how quickly his pace changes.
+  square: { pull: 2.6, top: 5, rate: 10 },
   rally: 6.5, // defenders coming down for a bubble
   rallyAt: 1.0, // and how far from the line they come
   // Seconds after the release that defenders near a screen break on it
   // while the ball is in the air, and from how far.
-  trigger: { rb: 0.4, te: 0.32, bubble: 0.28, other: 0.32 },
+  trigger: { rb: 0.4, te: 0.32, bubble: 0.32, other: 0.32 },
   triggerFrom: 14,
   triggerAt: 1.5, // yards upfield of the catch that they come to
   drive: 2.2, // yd/s a receiver drives his man downfield once the screen is late
 
   // The carry.
-  carry: { rb: 0.74, te: 0.6, bubble: 0.74, other: 0.68 }, // share of top speed
+  carry: { rb: 0.74, te: 0.57, bubble: 0.74, other: 0.68 }, // share of top speed
   carryOpen: 0.08, // more with nobody near
   carryTurn: 0.8,
   turnFor: 0.5, // seconds out of the catch that his feet bring him round
   turnRate: 3.4, // radians a second meanwhile
   turnPush: 1.0, // yd/s per second he gains meanwhile
   turnLeast: 3.0, // yd/s he gets going at meanwhile, at least
-  gather: 0.65, // share of his pace left as he meets a tackler
-  gatherAt: 5,
+  turnLat: 10, // most yd/s per second sideways meanwhile
+  gather: 3.9, // yd/s he meets a tackler at
+  gatherSpread: 1.5, // either way from snap to snap
+  gatherFor: 0.9, // seconds before contact that he gathers
+  gatherDec: 1.0, // share of his braking he gathers with
 
   // The pursuit of a screen: defenders trigger downhill on it.
-  pursue: { rb: 0.72, te: 0.82, bubble: 0.7, other: 0.75 }, // share of top speed
+  pursue: { rb: 0.75, te: 0.82, bubble: 0.7, other: 0.75 }, // share of top speed
   pursueFar: 0.06, // more from far off
-  breakAt: { rb: 5, te: 4.6, bubble: 4.2, other: 4.6 }, // yards from the carrier that a tackler breaks down
-  breakPace: { rb: 2.3, te: 2.5, bubble: 2.7, other: 2.5 }, // yd/s he comes in with
+  breakAt: { rb: 0.9, te: 0.9, bubble: 0.9, other: 0.9 }, // seconds before contact that a tackler comes under control
+  breakPace: { rb: 3.6, te: 3.4, bubble: 3.4, other: 3.4 }, // yd/s of closing speed he meets the carrier at
+  breakSide: 0.8, // more from the side
+  breakFar: 1.1, // and more for each yard beyond arm's length
+  breakGive: 1.0, // most yd/s he gives ground at
+  breakPlant: 1.4, // share of his braking he plants with
   hot: 0.1, // share either way of the pursuit's pace from snap to snap
 
   // Without setup.screenRules: seconds past his first moment (on a bubble,
@@ -130,8 +147,8 @@ export const SCREEN_PLAY = {
     pace: 7.5,
     at: 0.5, // yards upfield of him that they come to
     pursue: 0.2, // more of their top speed in pursuit
-    breakAt: 2.5,
-    breakPace: 4,
+    breakAt: 0.5,
+    breakPace: 5,
     odds: 0.5, // scale on the chance a block is won
   },
 
@@ -184,8 +201,9 @@ export function startScreenPlay(state, target) {
   sc.releaseAt = K.release[line];
   if (sc.bubbleReadAt != null) sc.bubbleReadAt += K.bubbleRead;
   const g = createRng(`${state.setup.seed ?? 1}:screen`);
-  for (const id of [...sc.ol, ...sc.stalk]) {
+  for (const [n, id] of [...sc.ol, ...sc.stalk].entries()) {
     const sb = state.byId[id].screenBlock;
+    sb.n = n;
     sb.rec = -1;
     sb.vary = g.range(0.9, 1.1);
     sb.gap = K.gap + g.range(-0.12, 0.15);
@@ -474,6 +492,8 @@ export function takeScreen(state, r) {
   const sc = state.screen;
   if (!sc || !sc.kind || r.id !== sc.targetId || !r.carry) return false;
   r.carry.screen = true;
+  r.carry.meets = K.gather + createRng(`${state.setup.seed ?? 1}:screen-meet`).range(-1, 1) * K.gatherSpread;
+  r.carry.gathered = 0;
   return true;
 }
 
@@ -484,26 +504,49 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
   const a = c.attrs;
   const v = speedOf(c);
   const since = state.t - k.t0;
-  let front = Infinity;
   let near = Infinity;
+  let press = 0;
+  const late = heldFor(state);
+  const span = K.gatherFor * (1 - 0.5 * late);
+  const fx = v > 1 ? c.vx / v : 0;
+  const fy = v > 1 ? c.vy / v : 1;
   for (const d of chasers) {
-    if (d.down > 0 || d.blockedUntil > state.t) continue;
+    if (d.down > 0) continue;
     const dx = d.x - c.x;
     const dy = d.y - c.y;
-    const g = hypot(dx, dy);
-    if (g < near) near = g;
-    if (g < front && g > 0.01 && dy / g > 0.3) front = g;
+    const g = hypot(dx, dy) || 1e-6;
+    const held = d.blockedUntil > state.t ? d.blockedUntil - state.t : 0;
+    if (!held && g < near) near = g;
+    if (g > 10 || held > 0.6) continue;
+    const front = (dx * fx + dy * fy) / g;
+    if (front < 0) continue;
+    const rvx = d.vx - c.vx;
+    const rvy = d.vy - c.vy;
+    const closing = -(dx * rvx + dy * rvy) / g;
+    const when = Math.max(held, Math.max(0, g - 1.2) / Math.max(closing, front > 0.4 ? Math.max(v, 3) * front + 1 : 0, 1.5));
+    if (when >= span) continue;
+    // A man in his path, or about to cross it.
+    const rv2 = rvx * rvx + rvy * rvy;
+    const tc = rv2 > 0.5 ? clamp(-(dx * rvx + dy * rvy) / rv2, 0, 1.2) : 0;
+    const miss = Math.min(Math.abs(dx * fy - dy * fx) - 0.25 * front * g, hypot(dx + rvx * tc, dy + rvy * tc));
+    const w = clamp((1 - when / span) * 1.7, 0, 1) * clamp((3 - miss) / 1.5, 0, 1) * clamp(front / 0.4, 0, 1);
+    if (w > press) press = w;
   }
+  k.gathered += clamp(press - k.gathered, -2.5 * dt, 6 * dt);
   const cruise = a.speed * (K.carry[state.screen.kind] + K.carryOpen * clamp((near - 4) / 5, 0, 1));
   let want = cruise;
-  if (front < K.gatherAt) want = cruise * lerp(K.gather, 1, clamp((front - 1) / (K.gatherAt - 1), 0, 1));
+  let dec = 0.7;
+  if (k.gathered > 0.01 && want > k.meets) {
+    want = lerp(want, k.meets + late, k.gathered * clamp(0.5 + since, 0, 1));
+    dec = K.gatherDec;
+  }
   const l = hypot(ux, uy) || 1;
   const hx = ux / l;
   const hy = uy / l;
   if (since < K.turnFor) {
     // Out of the catch his feet bring him round without stopping.
     const push = v < K.turnLeast ? 5 : K.turnPush;
-    let sp = v < want ? Math.min(want, v + push * dt) : Math.max(want, v - a.decel * 0.6 * dt);
+    let sp = v < want ? Math.min(want, v + push * dt) : Math.max(want, v - a.decel * Math.max(0.6, dec * k.gathered) * dt);
     let nx = hx;
     let ny = hy;
     if (v > 0.6) {
@@ -511,7 +554,7 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
       ny = c.vy / v;
       const c0 = nx * hx + ny * hy;
       const cross = nx * hy - ny * hx;
-      const w = K.turnRate * dt;
+      const w = Math.min(K.turnRate, K.turnLat / Math.max(v, 2)) * dt;
       if (c0 > 0 && Math.abs(cross) <= sin(w)) {
         nx = hx;
         ny = hy;
@@ -534,7 +577,7 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
     }
     return true;
   }
-  go(c, hx, hy, want, dt, K.carryTurn, 0.7, a.usage ? a.usage.drive : 1);
+  go(c, hx, hy, want, dt, K.carryTurn, dec, a.usage ? a.usage.drive : 1);
   return true;
 }
 
@@ -563,6 +606,8 @@ export function noteBlock(state, b, d) {
   if (state.screen.kind) {
     d.heldBy = b.id;
     sb.until = d.blockedUntil;
+    sb.side0 = sb.side = atan2(b.y - d.y, b.x - d.x);
+    sb.lean = null;
     sb.full = state.ball.state === "held" ? (d.blockedUntil - state.t) / K.early : 0;
   }
 }
@@ -601,22 +646,38 @@ export function holdBlock(state, b, d, focus, dt) {
     sb.full = 0;
   }
   const gap = sb.gap || K.gap;
-  const l = hypot(focus.x - d.x, focus.y - d.y) || 1;
-  // Between the two, eased round from where he stands.
-  const m = hypot(b.x - d.x, b.y - d.y) || 1;
-  let ux = lerp((b.x - d.x) / m, (focus.x - d.x) / l, 0.5);
-  let uy = lerp((b.y - d.y) / m, (focus.y - d.y) / l, 0.5);
-  const n = hypot(ux, uy) || 1;
-  ux /= n;
-  uy /= n;
-  let wx = d.vx + (d.x + ux * gap - b.x) * 5;
-  let wy = d.vy + (d.y + uy * gap - b.y) * 5;
-  const w = hypot(wx, wy);
-  if (w > 6) {
-    wx *= 6 / w;
-    wy *= 6 / w;
+  // Between the two, worked round from the side he took him on. A carrier
+  // running by doesn't spin the pair round.
+  const to = clamp(angleDiff(sb.side0, atan2(focus.y - d.y, focus.x - d.x)), -K.swingMost, K.swingMost);
+  const now = angleDiff(sb.side0, sb.side);
+  sb.side = sb.side0 + now + clamp(to - now, -K.swing * dt, K.swing * dt);
+  let px = (d.x + cos(sb.side) * gap - b.x) * 4;
+  let py = (d.y + sin(sb.side) * gap - b.y) * 4;
+  const pl = hypot(px, py);
+  const most = K.pull + Math.max(0, hypot(d.x - b.x, d.y - b.y) - 1.5) * 2;
+  if (pl > most) {
+    px *= most / pl;
+    py *= most / pl;
   }
-  ease(b, wx, wy, K.pair * 1.4, dt);
+  let wx = d.vx + px;
+  let wy = d.vy + py;
+  const w = hypot(wx, wy);
+  if (w > 5) {
+    wx *= 5 / w;
+    wy *= 5 / w;
+  }
+  // Bodies meeting: neither runs on through the other.
+  const m = hypot(b.x - d.x, b.y - d.y) || 1;
+  const ox = (b.x - d.x) / m;
+  const oy = (b.y - d.y) / m;
+  const shut = -((b.vx - d.vx) * ox + (b.vy - d.vy) * oy);
+  const room = Math.max(-1, (m - gap * 0.9) * 5);
+  if (shut > room) {
+    const take = Math.min(shut - room, K.absorb * dt);
+    d.vx -= ox * take;
+    d.vy -= oy * take;
+  }
+  ease(b, wx, wy, shut > room ? K.pair * 1.6 : K.pair * 1.25, dt);
   b.faceTarget = { x: d.x, y: d.y };
 }
 
@@ -629,9 +690,20 @@ export function heldStep(state, d, carrier, dt) {
   let wx;
   let wy;
   if (carrier) {
+    // He fights toward where the ball was going when the two met. Once it
+    // has gone by he is left working on that line.
+    const sb = b.screenBlock;
     const l = hypot(carrier.x - d.x, carrier.y - d.y) || 1;
-    wx = ((carrier.x - d.x) / l) * K.hold;
-    wy = ((carrier.y - d.y) / l) * K.hold;
+    if (!sb.lean) {
+      const ax = carrier.x + carrier.vx * 0.3 - d.x;
+      const ay = carrier.y + Math.max(carrier.vy, 2) * 0.3 - d.y;
+      const al = hypot(ax, ay) || 1;
+      sb.lean = { x: ax / al, y: ay / al };
+    }
+    const along = ((carrier.x - d.x) * sb.lean.x + (carrier.y - d.y) * sb.lean.y) / l;
+    const v = K.hold * lerp(K.holdLeft, 1, clamp((along - 0.3) / 0.6, 0, 1)) * clamp((l - 0.8) / 1.5, 0.3, 1);
+    wx = sb.lean.x * v;
+    wy = sb.lean.y * v;
   } else {
     const l = hypot(d.x - b.x, d.y - b.y) || 1;
     wx = ((d.x - b.x) / l) * K.give;
@@ -651,14 +723,79 @@ function runTo(b, tx, ty, top, vEnd, dt) {
   const dy = ty - b.y;
   const d = hypot(dx, dy) || 1;
   const c = v > 0.5 ? (b.vx * dx + b.vy * dy) / (v * d) : 1;
+  // Turned back on himself, he plants before he goes the other way.
+  if (c < 0.1 && v > 1.1) return ease(b, 0, 0, Math.min(10, b.attrs.decel * 1.6), dt);
   if (d < 3 || (c < 0.3 && v < 5)) return feetTo(b, tx, ty, top, vEnd, dt, K.feet * 1.2);
   go(b, dx, dy, top, dt);
+}
+
+// Yards of head start `b` gives `d` when he is already after him.
+export const stickTo = (b, d) => (b.screenBlock.after === d.id ? K.stick : 0);
+
+const SQUARE = { free: true };
+
+// A blocker whose man has got away turns to where he goes.
+export function unsquare(state) {
+  for (const b of state.blockers) {
+    if (!b.squared) continue;
+    const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
+    if (r && r.rush && (r.rush.phase === "engaged" || (r.rush.phase === "approach" && state.phase === "live"))) continue;
+    b.squared = false;
+    b.faceTarget = null;
+  }
+}
+
+// One step of a blocker in pass protection on a called screen. He keeps
+// his chest to his man on the way to his set (`setOf` gives the spot), and
+// once locked on him works square between him and the quarterback a step
+// at a time. False when he has no man, and on other plays.
+export function squareUp(state, b, r, dt, setOf) {
+  const sc = state.screen;
+  if (!sc || !sc.kind) return false;
+  const qb = state.qb;
+  const ph = r ? r.rush.phase : null;
+  if (ph === "approach" && state.phase === "live" && !(b.down > 0)) {
+    const sp = setOf(state, b);
+    const t = clamp((sp.y - r.y) / ((qb.y - r.y) || -1), 0, 1);
+    const mx = r.x + (qb.x - r.x) * t;
+    b.squared = true;
+    b.faceTarget = { x: r.x, y: Math.max(r.y, b.y + 1) };
+    steer(b, sp.back ? clamp(mx, qb.x - 4.5, qb.x + 4.5) : clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, dt, SQUARE);
+    return true;
+  }
+  if (ph !== "engaged") {
+    if (b.squared) {
+      b.squared = false;
+      b.faceTarget = null;
+    }
+    return false;
+  }
+  b.squared = true;
+  b.faceTarget = { x: r.x, y: r.y };
+  const l = hypot(qb.x - r.x, qb.y - r.y) || 1;
+  let px = (r.x + ((qb.x - r.x) / l) * 0.95 - b.x) * 5;
+  let py = (r.y + ((qb.y - r.y) / l) * 0.95 - b.y) * 5;
+  const pl = hypot(px, py);
+  if (pl > K.square.pull) {
+    px *= K.square.pull / pl;
+    py *= K.square.pull / pl;
+  }
+  let wx = r.vx + px;
+  let wy = r.vy + py;
+  const w = hypot(wx, wy);
+  if (w > K.square.top) {
+    wx *= K.square.top / w;
+    wy *= K.square.top / w;
+  }
+  ease(b, wx, wy, K.square.rate, dt);
+  return true;
 }
 
 // A free blocker closes on `d`.
 export function closeOn(state, b, d, focus, carrier, dt) {
   const ol = b.pos === "OL";
   const vary = b.screenBlock.vary || 1;
+  b.screenBlock.after = d.id;
   const top = (ol ? (carrier ? K.convoyChase : K.convoy) : carrier ? K.chase : K.stalk) * vary;
   const g = hypot(d.x - b.x, d.y - b.y) || 1;
   if (ol && !carrier && g > 3.5 && b.y < focus.y + K.wall) {
@@ -701,9 +838,32 @@ export const screenReach = (b) => (b.pos === "OL" ? K.reach.OL : K.reach.other);
 export function escortTo(state, b, tx, ty, through, dt) {
   const top = (b.pos === "OL" ? K.convoy : K.stalk) * (b.screenBlock.vary || 1);
   b.faceTarget = null;
-  if (!through && isLate(state)) return runTo(b, tx, Math.max(ty, state.los + 4), top, 0, dt);
+  b.screenBlock.after = null;
+  const sc = state.screen;
+  const n = b.screenBlock.n || 0;
+  const c = state.carrier ? state.byId[state.carrier] : null;
+  if (c && c.side === "O" && state.phase === "yac") {
+    // Each escort keeps a lane of his own ahead of the ball and runs with it.
+    const lane = ((n % 3) - 1) * 1.6;
+    const ex = clamp(lerp(c.x, tx, 0.7) + lane, 1, FIELD_WIDTH - 1);
+    const ey = Math.max(ty, c.y + 1.2 + (n % 2) * 0.8, b.y);
+    const g = hypot(ex - b.x, ey - b.y);
+    if (g > 4) return runTo(b, ex + c.vx * 0.4, ey + Math.max(0, c.vy) * 0.4, top, top, dt);
+    let wx = c.vx + (ex - b.x) * 1.5;
+    let wy = c.vy + (ey - b.y) * 1.5;
+    const w = hypot(wx, wy);
+    if (w > top) {
+      wx *= top / w;
+      wy *= top / w;
+    }
+    const v = speedOf(b);
+    const push = w > v ? Math.max(2, accelAt(b.attrs, v)) : K.feet;
+    return ease(b, wx, wy, v > 1.5 && (wx * b.vx + wy * b.vy) / ((w * v) || 1) < 0.3 ? K.feet : push, dt);
+  }
+  const off = (n % 3) * 1.2 * -sc.side;
+  if (!through && isLate(state)) return runTo(b, tx + off, Math.max(ty, state.los + 4), top, 0, dt);
   if (through) runTo(b, tx, ty, top, top, dt);
-  else feetTo(b, tx, ty, top, 0, dt);
+  else feetTo(b, tx + off, ty, top, 0, dt);
 }
 
 // A stalk blocker split wide on the far side: he takes the man over him
@@ -786,6 +946,7 @@ function comeFor(d, tx, ty, want, dt) {
   const dy = ty - d.y;
   const g = hypot(dx, dy) || 1;
   const c = v > 0.5 ? (d.vx * dx + d.vy * dy) / (v * g) : 1;
+  if (c < -0.2 && v > 1.1) return ease(d, 0, 0, d.attrs.decel * K.breakPlant, dt);
   if (v < 3.2 && (c < 0.5 || g < 4)) return feetTo(d, tx, ty, want, want, dt, d.attrs.lat || K.feet);
   go(d, dx, dy, want, dt, 1, 1, 1);
 }
@@ -813,24 +974,56 @@ export function screenChase(state, d, c, dt) {
     if (t <= 0) t = 1;
   }
   t = clamp(t, 0, 2);
-  let tx = c.x + c.vx * t;
-  let ty = c.y + c.vy * t;
+  const tx = c.x + c.vx * t;
+  const ty = c.y + c.vy * t;
   const late = heldFor(state);
-  const at = lerp(K.breakAt[state.screen.kind], K.held.breakAt, late);
-  if (g < at && into > -1) {
-    if (d.gathering == null && state.breakdowns && state.breakdowns.length < 30) {
+  const kind = state.screen.kind;
+  const a = d.attrs;
+  const ux = dx / g;
+  const uy = dy / g;
+  const v = speedOf(c);
+  const front = v > 1 ? -(ux * c.vx + uy * c.vy) / v : -uy;
+  const gap = Math.max(0, g - 1.2);
+  const closing = into + d.vx * ux + d.vy * uy;
+  const when = gap / Math.max(closing, into + 1.5, 2.5);
+  const at = lerp(K.breakAt[kind], K.held.breakAt, late);
+  const vary = lerp(1 + K.hot * 2 * (state.screen.hot || 0) + (d.chase ? (d.chase.close - 1) * 0.8 : 0), 1, late);
+  const meet = lerp(K.breakPace[kind], K.held.breakPace, late) * vary;
+  const was = !!d.control;
+  d.control = into > -1.5 && !(into < -1 && g > 3) && (g < 2.6 || (g < 10 && when < at + (was ? 0.25 : 0)));
+  if (d.control) {
+    if (front > 0.2 && d.gathering == null && when < 0.4 && state.breakdowns && state.breakdowns.length < 30) {
       d.gathering = state.breakdowns.length;
       state.breakdowns.push({ id: d.id, t0: state.t, t1: state.t + 0.3 });
     }
     if (d.gathering != null) state.breakdowns[d.gathering].t1 = Math.max(state.breakdowns[d.gathering].t1, state.t);
-    const come = lerp(K.breakPace[state.screen.kind], K.held.breakPace, late) + K.hot * 10 * (state.screen.hot || 0) + Math.max(0, -into);
-    want = lerp(come, want, clamp((g - 1.5) / (at - 1.5), 0, 1));
-    tx = c.x + c.vx * 0.15;
-    ty = c.y + c.vy * 0.15;
-  } else {
-    if (d.gathering != null && g > at + 1.5) d.gathering = null;
-    if (into < -2) want = Math.max(want, Math.min(d.attrs.speed * 0.95, -into + 1.5));
+    // Under control he takes up the carrier's motion across him and closes
+    // the gap at a pace he can make the tackle at.
+    const rate = meet + K.breakSide * clamp(1 - front, 0, 1) + K.breakFar * vary * gap;
+    const nx = -uy;
+    const ny = ux;
+    const cap = Math.max(want, Math.min(a.speed * 0.95, v + 2.5));
+    const wn = clamp(rate - into, -K.breakGive, cap);
+    const left = Math.sqrt(Math.max(0, cap * cap - wn * wn));
+    const wt = clamp(c.vx * nx + c.vy * ny + ny * 0.8 * clamp(gap / 2, 0, 1), -left, left);
+    const wx = ux * wn + nx * wt;
+    const wy = uy * wn + ny * wt;
+    const ws = hypot(wx, wy);
+    const dv = speedOf(d);
+    d.faceTarget = front > 0 && ws < 4.5 ? { x: c.x, y: c.y } : null;
+    let acc = a.decel * K.breakPlant;
+    if (ws > dv && (dv < 1 || (wx * d.vx + wy * d.vy) / (ws * dv) > 0.7)) acc = Math.min(acc, Math.max(1.5, accelAt(a, dv)));
+    ease(d, wx, wy, acc, dt);
+    return true;
   }
+  if (d.gathering != null && g > 4) d.gathering = null;
+  if (front > 0.3) {
+    // In his way further off: he arrives under control.
+    const room = gap * clamp(1 - into / Math.max(closing, into + 2, 3), 0.4, 1);
+    const arrive = Math.max(2, meet - into * 0.4);
+    want = Math.min(want, Math.sqrt(arrive * arrive + 2 * a.decel * 0.9 * room));
+  }
+  if (into < -2) want = Math.max(want, Math.min(a.speed * 0.95, -into + 1.5));
   d.faceTarget = null;
   comeFor(d, tx, ty, want, dt);
   return true;
