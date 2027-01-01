@@ -650,7 +650,9 @@ test("at low quality his own arms keep the detailed body; the drawn bodies hold 
 });
 
 test("a play fake tips the ball out and brings it back; looking down shows more of it", () => {
-  const P = run("fake4"), out = at(P, 0.8), back = at(P, 1.45);
+  // (A fake the simulation lays out itself may come later than 0.95 s.)
+  const f = snapOf(CASES.fake4), late = f.playAction ? Math.max(0, f.drop.fake - 0.95) : 0;
+  const P = late ? play({ ...CASES.fake4, until: CASES.fake4.until + late }) : run("fake4"), out = at(P, 0.8 + late), back = at(P, 1.45 + late);
   assert.equal(out.tag, "fake");
   assert.ok(out.nose[1] > back.nose[1] + 0.3 && out.arms.every((a) => a.on === 1));
   const s = snapOf(), lens = lensOf();
