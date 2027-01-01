@@ -193,6 +193,19 @@ export const PIVOTS = BY.pivots;
 // as long as the play's players are: the teach tape, which puts the same
 // men back where they were, draws him going by as he was drawn live.)
 const sheds = new WeakMap();
+// The shoulder a drawn rep has taken a rusher onto before he wins, kept
+// per rusher as `sheds` is. He goes by that one, whatever shedOf chose.
+const shownBy = new WeakMap();
+export function showShed(r, blockerId, side, at) {
+  if (side) shownBy.set(r, { b: blockerId, side, at });
+  else shownBy.delete(r);
+}
+function shownShed(r, rec) {
+  const k = shownBy.get(r);
+  if (!k || k.b !== rec.b || k.side === rec.side || Math.abs(k.at - rec.t0) >= 0.6) return rec;
+  if (!k.rec || k.of !== rec) { k.of = rec; k.rec = { ...rec, side: k.side }; }
+  return k.rec;
+}
 function shedOf(state, r, replay, readonly = false) {
   const rs = r.rush;
   // (A replay that isn't told which moment it is showing draws as it did.)
@@ -228,7 +241,7 @@ function shedOf(state, r, replay, readonly = false) {
       if (!readonly) sheds.set(r, rec);
     }
   }
-  return rec && state.t - rec.t0 > -1e-6 ? rec : null;
+  return rec && state.t - rec.t0 > -1e-6 ? shownShed(r, rec) : null;
 }
 // (While he is going by him: the step and a little after.)
 const goingBy = (state, rec, lead = 0) => state.t + lead - rec.t0 < BY.lasts + BY.tail;

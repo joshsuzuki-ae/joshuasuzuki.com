@@ -1,0 +1,281 @@
+"use strict";
+
+// Pass-protection reps (qb/gfx/anim/pairs/fight/rep/): travelling feet,
+// named rushes, the build to a shed and hand fighting.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const load = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "gfx/anim/pairs", file)).href);
+const DT = 1 / 60;
+const M = {};
+test.before(async () => {
+  [M.fight, M.rig, M.body, M.read, M.steps, M.styles] = await Promise.all(["fight/index.js", "rig.js", "body.js", "fight/rep/read.js", "fight/steps.js", "fight/styles.js"].map(load));
+});
+
+const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const chest = (P) => [0, 1].map((c) => (P.p[8][c] + P.p[18][c]) / 2);
+const solid = (c) => c.group === "core" || c.group === "head";
+
+// One rep on a stand-in for the simulation. `vy` carries the pair back.
+function stage({ move = "power", winSide = 1, shedAt = null, vy = 0, seed = 1, label = "LG", edge = false, kind = "pass" } = {}) {
+  const A = { x: 20, y: 40, vx: 0, vy, yaw: Math.PI / 2 }, B = { x: 20, y: 40.95, vx: 0, vy, yaw: -Math.PI / 2 };
+  const a = { id: "a", label, x: A.x, y: A.y }, b = { id: "b", x: B.x, y: B.y, rush: { phase: "engaged", blockerId: "a", edge, move, winSide, shedAt, winT: shedAt ?? Infinity } };
+  const s = { phase: "live", t: 0, los: 42, togo: 10, setup: { seed }, qb: { x: 20, y: 20 }, defense: [b], blocks: [{ by: "a", on: "b", t0: 0, t1: null, kind }] };
+  const spec = { kind: "block", builds: ["lineman", "lineman"], seed, a: A, b: B, edge, out: 1, sim: { state: () => s, a, b, scale: 1 } };
+  const c = M.fight.fight(spec);
+  const run = (secs, each) => {
+    for (let i = 0; i < Math.round(secs * 60); i++) {
+      s.t += DT;
+      const won = shedAt !== null && s.t >= shedAt;
+      if (won) { b.rush.phase = "free"; s.blocks[0].t1 = shedAt; B.vy = -3.5; A.vy = 0; }
+      for (const [m, p] of [[A, a], [B, b]]) { p.x = m.x += m.vx * DT; p.y = m.y += m.vy * DT; }
+      c.step(A, B, won ? "shed" : null);
+      if (each) each(c.poses, i);
+    }
+  };
+  return { c, A, B, a, b, s, spec, run, across: () => chest(c.poses[1])[0] - chest(c.poses[0])[0] };
+}
+
+test("a travelling pair keeps up on stepping feet that stay planted", () => {
+  for (const vy of [-2, -3.3]) {
+    const g = stage({ vy });
+    let steps = 0, slide = 0, n = 0, still = 0, longest = 0, was = null;
+    g.run(0.4);
+    g.run(2, (poses) => {
+      const lag = (poses[0].p[1][1] + poses[1].p[1][1]) / 2 - (g.A.y + g.B.y) / 2;
+      assert.ok(Math.abs(lag) < 0.5, `lag ${lag}`);
+      for (const [k, P] of poses.entries()) {
+        if (P.planted[0] && P.planted[1]) { if (k === 0) longest = Math.max(longest, ++still); } else if (k === 0) still = 0;
+        for (const S of M.rig.SIDES) {
+          if (!was) continue;
+          const w = was[k][S.i];
+          if (P.planted[S.i] && !w.on) steps++;
+          if (P.planted[S.i] && w.on) { slide += d2(P.p[S.ball], w.at) / DT; n++; }
+        }
+      }
+      was = poses.map((P) => M.rig.SIDES.map((S) => ({ on: P.planted[S.i], at: P.p[S.ball].slice() })));
+    });
+    assert.ok(steps / 4 > 3, `${steps / 4} steps a second`);
+    assert.ok(longest * DT < 0.3, `stood for ${longest * DT}`);
+    assert.ok(slide / n < 0.1, `slide ${slide / n}`);
+  }
+});
+
+test("each named rush is played and keeps the bodies apart", () => {
+  for (const move of ["speed", "power", "inside", "swim"]) {
+    const g = stage({ move, vy: -2.5, edge: move === "speed", shedAt: 2 });
+    assert.equal(g.c.rush, move);
+    let deep = -1;
+    g.run(2.5, (poses, i) => {
+      for (const P of poses) for (const j of [1, 6, 10, 14, 20, 24]) assert.ok(P.p[j].every(Number.isFinite));
+      if (i % 6 === 0) deep = Math.max(deep, M.body.deepest(M.body.capsules(poses[0]), M.body.capsules(poses[1]), (x, y) => solid(x) && solid(y)).depth);
+    });
+    assert.ok(g.c.moves.includes(move) || g.c.moves.includes("long"), g.c.moves.join());
+    assert.ok(deep < 0.1, `${move} overlap ${deep}`);
+  }
+});
+
+test("a shed builds on the named hip and the rusher carries his speed out", () => {
+  for (const winSide of [1, -1]) {
+    const g = stage({ winSide, shedAt: 2.4, vy: -1.5 });
+    g.run(1.4);
+    assert.ok(!g.c.moves.includes("shed"), "nothing early");
+    g.run(0.75);
+    assert.equal(g.c.move, "shed");
+    assert.ok(g.across() * winSide > 0.2, `on the hip early: ${g.across()}`);
+    g.run(0.23);
+    assert.ok(g.across() * winSide > 0.4, `on the hip: ${g.across()}`);
+    g.run(0.05);
+    const y0 = g.c.poses[1].p[1][1];
+    g.run(0.2);
+    assert.ok((y0 - g.c.poses[1].p[1][1]) / 0.2 > 2, "keeps his speed");
+    assert.ok(g.c.holdFor.shed <= 0.2);
+  }
+});
+
+test("hands re-set about once a second, not always, and often off the chest", () => {
+  let resets = 0, none = 0, off = 0, all = 0, edgeOff = 0, edgeAll = 0;
+  const N = 24;
+  for (let i = 0; i < N; i++) {
+    const edge = i % 2 === 0, g = stage({ seed: 100 + i * 7, edge, move: ["power", "speed", "inside", "power"][i % 4] });
+    g.run(2);
+    resets += g.c.resets; if (!g.c.resets) none++;
+    for (const f of g.c.fits[0]) { all++; if (f !== "chest") off++; if (edge) { edgeAll++; if (f !== "chest") edgeOff++; } }
+  }
+  const rate = resets / (N * 2);
+  assert.ok(rate > 0.6 && rate < 1.4, `${rate} re-sets a second`);
+  assert.ok(none >= 2 && none <= 12, `${none} without`);
+  assert.ok(off / all > 0.25 && off / all < 0.65, `${off / all} off the chest`);
+  assert.ok(edgeOff / edgeAll > off / all, "mostly on the edge");
+});
+
+test("other blocks keep the older fight", () => {
+  const g = stage({ kind: "run" });
+  assert.equal(g.c.rush, undefined);
+  assert.ok(!M.read.isPassRep({ ...g.spec, run: true }));
+  assert.ok(M.read.isPassRep({}));
+  assert.equal(typeof M.steps.createSteps, "function");
+  assert.ok(M.styles.BLOCK);
+  // A simulation without the new fields still gets a rep.
+  const h = stage();
+  delete h.b.rush.move; delete h.b.rush.shedAt; delete h.b.rush.winSide; delete h.s.blocks;
+  const c = M.fight.fight({ ...h.spec, shedIn: () => 2 - h.s.t });
+  assert.ok(M.read.RUSHES.includes(c.rush));
+  for (let i = 0; i < 150; i++) { h.s.t += DT; c.step(h.A, h.B, h.s.t > 2 ? "shed" : null); }
+  assert.equal(c.move, "shed");
+});
+
+test("screens and runs stay out whichever clock they are played on", () => {
+  const g = stage();
+  g.s.physics = 2;
+  assert.ok(M.read.isPassRep(g.spec));
+  g.s.screen = { option: true };
+  assert.ok(M.read.isPassRep(g.spec), "a screen kept as an option still protects");
+  g.s.screen = {};
+  assert.ok(!M.read.isPassRep(g.spec));
+  delete g.s.screen;
+  g.a.screenBlock = { engaged: true };
+  assert.ok(!M.read.isPassRep(g.spec));
+  delete g.a.screenBlock;
+  g.s.drop = { run: true };
+  assert.ok(!M.read.isPassRep(g.spec));
+});
+
+test("a rusher the simulation carries round is followed round", () => {
+  const g = stage({ winSide: 1, shedAt: 2.4 });
+  g.b.rush.hip = 0;
+  const c = M.fight.fight(g.spec);
+  let deep = -1;
+  for (let i = 0; i < 170; i++) {
+    g.s.t += DT;
+    const u = Math.min(1, Math.max(0, (g.s.t - 1.8) / 0.6)), ang = Math.PI / 2 - 1.6 * u;
+    g.b.rush.hip = u;
+    const x = g.A.x + Math.cos(ang) * 0.9, y = g.A.y + Math.sin(ang) * 0.9 - Math.max(0, g.s.t - 2.4) * 4;
+    g.B.vx = (x - g.B.x) / DT; g.B.vy = (y - g.B.y) / DT;
+    g.b.x = g.B.x = x; g.b.y = g.B.y = y;
+    const won = g.s.t >= 2.4;
+    if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; }
+    c.step(g.A, g.B, won ? "shed" : null);
+    if (i === 140) {
+      const A = chest(c.poses[0]), B = chest(c.poses[1]);
+      assert.ok(B[0] - A[0] > 0.4 && B[1] - A[1] < 0.3, `beside him: ${B[0] - A[0]}, ${B[1] - A[1]}`);
+    }
+    if (i % 6 === 0) deep = Math.max(deep, M.body.deepest(M.body.capsules(c.poses[0]), M.body.capsules(c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
+  }
+  assert.ok(deep < 0.1, `overlap ${deep}`);
+});
+
+test("feet blended between two poses stay above the turf", async () => {
+  const { floorFeet } = await load("fight/rep/floor.js");
+  const g = stage({ vy: -2 });
+  g.run(0.5);
+  const a = g.c.poses[0].twin(), P = a.twin(), S = M.rig.SIDES[0];
+  P.shift([0, 0, -0.1]);
+  floorFeet(P, a, a, 0.5, "blocker");
+  assert.ok(Math.abs(P.p[S.ball][2] - Math.min(a.p[S.ball][2], 0.02 * P.k)) < 0.03, `${P.p[S.ball][2]}`);
+});
+
+test("a pair swung round while the quarterback scrambles turns without a jump", () => {
+  for (const hip of [undefined, 0]) {
+    const g = stage({ winSide: 1, shedAt: 2.4 });
+    if (hip !== undefined) g.b.rush.hip = hip;
+    const c = M.fight.fight(g.spec);
+    let was = null, worst = 0;
+    for (let i = 0; i < 170; i++) {
+      g.s.t += DT;
+      const u = Math.min(1, Math.max(0, (g.s.t - 1.7) / 0.7)), ang = Math.PI / 2 + 2.2 * u;
+      const x = g.A.x + Math.cos(ang) * 0.9, y = g.A.y + Math.sin(ang) * 0.9;
+      g.B.vx = (x - g.B.x) / DT; g.B.vy = (y - g.B.y) / DT;
+      g.b.x = g.B.x = x; g.b.y = g.B.y = y;
+      g.s.qb = { x: g.A.x - Math.cos(ang) * 1.8, y: g.A.y - Math.sin(ang) * 1.8, vx: 6, vy: 0 };
+      const won = g.s.t >= 2.4;
+      if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; }
+      c.step(g.A, g.B, won ? "shed" : null);
+      const now = c.poses.map((P) => P.p[1].slice());
+      if (was && i > 5) for (const k of [0, 1]) worst = Math.max(worst, d2(now[k], was[k]));
+      was = now;
+    }
+    assert.ok(worst < 0.2, `${worst} yd in a frame`);
+  }
+});
+
+test("a quarterback running past a pair about to part does not drag it round", () => {
+  for (const winSide of [1, -1]) {
+    const g = stage({ winSide, shedAt: 2.4 });
+    g.b.rush.hip = 0;
+    const c = M.fight.fight(g.spec);
+    let was = null, worst = 0;
+    for (let i = 0; i < 143; i++) {
+      g.s.t += DT;
+      const u = Math.min(1, Math.max(0, (g.s.t - 1.9) / 0.45));
+      g.s.qb = { x: g.A.x + 1.5 * winSide, y: g.A.y - 2.5 + 5 * u, vx: 0, vy: 0 };
+      c.step(g.A, g.B, null);
+      const now = c.poses.map((P) => P.p[1].slice());
+      if (was && i > 5) for (const k of [0, 1]) worst = Math.max(worst, d2(now[k], was[k]));
+      was = now;
+    }
+    assert.ok(worst < 0.065, `${worst} yd in a frame`);
+  }
+});
+
+test("once a tackle is made a released rusher goes round his blocker without a shed", () => {
+  const g = stage({ shedAt: 2.2 });
+  g.run(2);
+  assert.equal(g.c.move, "shed");
+  const sack = (g) => {
+    g.s.qb = { x: 20, y: 36 };
+    g.s.byId = { q: g.s.qb };
+    g.s.tackle = { t0: g.s.t, by: "c", carrier: "q" };
+    g.b.rush.phase = "free"; g.b.rush.shedAt = null; g.s.blocks[0].t1 = g.s.t;
+  };
+  sack(g);
+  assert.equal(g.c.holdFor.release, 0.3);
+  g.c.step(g.A, g.B, "release");
+  assert.equal(g.c.move, "release");
+  // Square on, the simulation runs him through the blocker.
+  for (const seed of [1, 2, 3]) {
+    const h = stage({ seed, move: "power" });
+    h.run(1.2); sack(h);
+    h.B.vy = -4;
+    let deep = -1;
+    for (let i = 0; i < 36; i++) {
+      h.s.t += DT; h.b.y = h.B.y += h.B.vy * DT;
+      h.c.step(h.A, h.B, "release");
+      if (i % 4 === 0) deep = Math.max(deep, M.body.deepest(M.body.capsules(h.c.poses[0]), M.body.capsules(h.c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
+    }
+    assert.ok(deep < 0.1, `overlap ${deep}`);
+  }
+});
+
+test("in the shaped pocket the picture underneath sends him by the shoulder shown", async () => {
+  const { freedState } = await load("../../../js/gameday/motion.js");
+  for (const winSide of [1, -1]) {
+    const g = stage({ winSide: -winSide, shedAt: 2.4, edge: true });
+    Object.assign(g.b.rush, { hip: 0, onT: 0, side: 1 });
+    Object.assign(g.s, { pocket: {}, ballX: 18, offense: [g.a], byId: { a: g.a, b: g.b, h: { x: 21.5, y: 40 } }, qb: { x: 20, y: 34 } });
+    g.s.blocks.push({ by: "h", on: "b", t0: 0.5, t1: 1, kind: "double" });
+    const read = M.read.createReader(g.spec);
+    assert.ok(read.rounds());
+    assert.equal(read.helper(), null, "not before he joins");
+    g.s.t = 0.6;
+    assert.deepEqual(read.helper(), [21.5, 40]);
+    g.s.t = 0;
+    const c = M.fight.fight(g.spec);
+    for (let i = 0; i < 150; i++) {
+      g.s.t += DT;
+      if (g.s.t > 0.5) g.b.rush.winSide = winSide;
+      g.b.rush.hip = Math.min(1, Math.max(0, (g.s.t - 1.8) / 0.6));
+      const won = g.s.t >= 2.4;
+      if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; g.a.down = 0.25 - (g.s.t - 2.4); g.a.block = { rusherId: "b", engaged: false }; }
+      c.step(g.A, g.B, won ? "shed" : null);
+    }
+    assert.ok((chest(c.poses[1])[0] - chest(c.poses[0])[0]) * winSide > 0.3, "follows the side named last");
+    assert.ok(freedState(g.s, g.b).by[0] * winSide > 0, "and is drawn going by it");
+  }
+  // Level with the quarterback an outside win goes deep.
+  const k = M.read.shoulderOf(4, 0, -1, true);
+  assert.ok(k < 0 && M.read.shoulderOf(4, 0, 1, false) === 1);
+});

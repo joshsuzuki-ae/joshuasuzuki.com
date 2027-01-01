@@ -20,6 +20,7 @@ import { asPlayed } from "../../../js/gameday/screen-picture.js";
 import { Pose, blankPose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
+import { floorFeet } from "./fight/rep/floor.js";
 import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay, oddsOf } from "./sim-adapter.js";
 import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js";
 import { spanOf, spotSpan, shove } from "./space.js";
@@ -67,7 +68,7 @@ export function compose(e, base, out, way = e.way) {
     if (!e.edit && (e.w >= 0.999 || !base)) { const Q = e.pose.twin(); return e.aside ? Q.shift(e.aside) : Q; }
     out = blankPose((e.pose || base).build);
   }
-  const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : blendPose(out, base, e.pose, e.w, null, way);
+  const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : floorFeet(blendPose(out, base, e.pose, e.w, null, way), base, e.pose, e.w, e.role);
   return e.aside ? P.shift(e.aside) : P;
 }
 
@@ -107,7 +108,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
         // It keeps turning the way it was turning while it was on top.
         const key = `${id}|under`, held = kept && kept.get(id);
         if (held && u.way && held.track === u.from) kept.set(key, held);
-        B0 = compose({ pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(key, u.way));
+        B0 = compose({ role: e.role, pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(key, u.way));
       }
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
@@ -590,7 +591,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const into = exit && watch && o.kind === "block" && o.c.kept && exit[0] && exit[1] ? watch.exitFor(o) : null;
       if (into) exit = [into, exit[1]];
       if (watch) o.eased = !!into;
+      // A man lost sight of on the way out goes on from where he was last going, so the other keeps his.
+      if (exit && !blind && o.went && !exit.every(Boolean)) exit = exit.map((P, i) => P || o.went[i].twin().shift([((i ? o.b : o.a).vx || 0) * DT / scale, ((i ? o.b : o.a).vy || 0) * DT / scale, 0]));
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
+      if (exit && o.c.leaving) o.went = exit.map((P) => P.twin());
       const c = o.c;
       c.step(man(o.a), man(o.b), exit);
       o.n++;
