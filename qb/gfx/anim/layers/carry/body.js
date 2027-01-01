@@ -90,14 +90,16 @@ export function shapeBody(M, A, m, S, dt, snap) {
       // A little arc through the hand-over keeps the feet off the turf.
       const arc = 0.08 * leg * (S.now < S.tOut ? lerp(0.4, 1, smooth(0.12, 0.26, S.ease)) : 1) * Math.pow(4 * fw * (1 - fw), 0.7);
       // From a high heel to the turf the foot swings round the hip
-      // and clear of it.
+      // and clear of it, staying off the turf while it travels.
       const hx = g[L.th * 3], hy = g[L.th * 3 + 1], hz = g[L.th * 3 + 2];
       const span = lerp(Math.hypot(x - hx, y - hy, z - hz), Math.hypot(ax - hx, ay - hy, az - hz), fw);
+      const high = smooth(0.15, 0.35, (y - L.ankleH) / leg);
       x = lerp(x, ax, fw); y = lerp(y, ay, fw) + arc; z = lerp(z, az, fw);
       const cut = Math.hypot(x - hx, y - hy, z - hz);
-      if (cut < span && cut > 1e-3 && fw < 1) {
-        const k2 = lerp(1, span / cut, 0.8 * smooth(0, 0.3, fw) * (1 - smooth(0.7, 1, fw)));
-        x = hx + (x - hx) * k2; y = Math.max(Math.min(y, L.ankleH), hy + (y - hy) * k2); z = hz + (z - hz) * k2;
+      if (high > 0 && cut < span && cut > 1e-3 && fw < 1) {
+        const k2 = lerp(1, span / cut, 0.8 * high * smooth(0, 0.3, fw) * (1 - smooth(0.7, 1, fw)));
+        const low = Math.min(y, L.ankleH + 0.12 * leg * smooth(0, 0.25, 4 * fw * (1 - fw)));
+        x = hx + (x - hx) * k2; y = Math.max(low, hy + (y - hy) * k2); z = hz + (z - hz) * k2;
       }
       qaxis(Q, 0, 0, 1, 0, fy); qaxis(Q2, 0, 1, 0, 0, o.pitch); qmul(Q, 0, Q, 0, Q2, 0);
       qnlerp(fq[i], 0, fq[i], 0, Q, 0, fw);
