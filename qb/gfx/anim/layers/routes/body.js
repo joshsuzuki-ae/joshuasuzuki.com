@@ -14,7 +14,7 @@ const createFoot = () => ({
   sx: 0, sy: 0, syaw: 0, spitch: 0, // where the swing began
   ex: 0, ey: 0, eh: 0, ep: 0, u0: 0, join: false, // what is left to take up of a swing joined midway
   bx: 0, bz: 0, bh: 0, scale: 1, ox: 0, oz: 0, free: 0, // offsets from the stride underneath
-  c0: 0, c1: 0, at: 0, stay: 0.6, lx: 0, ly: 0, lyaw: 0, lift: 0.2, kick: 0, reach: 0, land: 0.1, role: 0, aimed: false, age: 0, borrow: 0,
+  c0: 0, c1: 0, at: 0, stay: 0.6, lx: 0, ly: 0, lyaw: 0, lift: 0.2, kick: 0, reach: 0, land: 0.1, role: 0, aimed: false, age: 0, borrow: 0, gx: 0, gy: 0,
   q: new Float64Array(4), kx: 0, ky: 0, kz: 0, kw: 0, meet: 0, mx: 0, my: 0, mz: 0, mvx: 0, mvy: 0, mvz: 0, heel: 0, hx: 0, hz: 0, cx: 0, cy: 0, cz: 0, cvx: 0, cvy: 0, cvz: 0,
 });
 
@@ -123,6 +123,13 @@ function eyesAt(B, t) {
 // the first strides back cover ground.
 export function surgeAt(B, t) {
   return B.surge * (0.6 * smooth(0.12, 0.75, t) - 0.25) * (1 - smooth(1.0, 1.5, t));
+}
+// How much of the drive back out of a stop is left `t` seconds after it.
+// On the measured body the way back is short and over within a second.
+export function driveLeft(B, t) {
+  const P = B.plan;
+  if (!P.soft || P.back > 2.5) return 1 - smooth(0.85, 1.25, t);
+  return P.edge ? 1 - smooth(0.6, 0.9, t) : 1 - smooth(0.55, 0.85, t);
 }
 // The way he drives back out of a stop.
 export function driveWay(B, dir, v) {
@@ -233,8 +240,8 @@ export function stepBreak(B, a, E, dt) {
     const most = lerp(0.25, 0.29, B.deep) * vary * (B.round ? 0.8 : 1);
     // He drives back out of a stop that has a way back, and sits in a ready
     // base after one that has none.
-    const comes = P.edge ? 0.65 : smooth(0.4, 1.0, P.back) * lerp(0.6, 1, B.deep);
-    go = Math.max(comes * (1 - smooth(0.85, 1.25, t)), B.drive * smooth(1.2, 2.4, vw) * smooth(0.4, 0.7, t)) * smooth(P.edge ? 0.2 : 0.05, P.edge ? 0.42 : 0.26, t);
+    const comes = P.edge ? (P.back > 1 ? 0.65 : 0) : smooth(0.4, 1.0, P.back) * lerp(0.6, 1, B.deep);
+    go = Math.max(comes * driveLeft(B, t), B.drive * smooth(1.2, 2.4, vw) * smooth(0.4, 0.7, t)) * smooth(P.edge ? 0.2 : 0.05, P.edge ? 0.42 : 0.26, t);
     const rest = B.sit * (1 - go);
     drop = lerp(most * (0.45 * smooth(-sp - 0.05, -0.45, t) + 0.55 * smooth(-0.45, 0.05, t)) * (1 - 0.3 * smooth(0.3, 0.9, t)), 0.22, rest);
     // The hips sit back and the chest stays up while the feet reach out.
@@ -261,7 +268,7 @@ export function stepBreak(B, a, E, dt) {
     // The whole body banks from the outside foot to the helmet.
     const lean = smooth(-0.3, 0.06, t) * (1 - smooth(0.45, out + 0.45, t));
     side = (B.round ? 17 : 24.5) * DEG * lean;
-    fwd = (B.round ? 20 : 33) * DEG * lerp(0.2 * smooth(-0.3, 0.05, t), 1, smooth(0.25, 0.65, t)) * (1 - 0.4 * smooth(0.75, B.end, t));
+    fwd = (B.round ? 20 : 31) * DEG * lerp(0.2 * smooth(-0.3, 0.05, t), 1, smooth(0.25, 0.65, t)) * (1 - 0.4 * smooth(0.75, B.end, t));
     wide = (B.round ? 0.45 : 1) * smooth(-0.22, 0.04, t) * (1 - smooth(0.32, 0.62, t));
     low = (B.round ? 0.3 : 1) * smooth(-sp - 0.05, -0.3, t) * (1 - smooth(0.25, 0.55, t));
     pump = smooth(0.4, 0.75, t);
@@ -291,7 +298,7 @@ export function stepBreak(B, a, E, dt) {
   const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist, cc = Math.cos(ch), cs = Math.sin(ch);
   const pi = Math.cos(P.in), pj = Math.sin(P.in);
   let lx = pi * along - si * B.sign * side + cc * fwd, ly = pj * along + ci * B.sign * side + cs * fwd;
-  const cap = (B.kind === SQUARE ? (B.round ? 27 : lerp(25.5, 35, smooth(0.25, 0.6, t))) : B.kind === STOP ? 38 : 30) * DEG, m = Math.hypot(lx, ly);
+  const cap = (B.kind === SQUARE ? (B.round ? 27 : lerp(25.5, 32.5, smooth(0.25, 0.6, t))) : B.kind === STOP ? 38 : 30) * DEG, m = Math.hypot(lx, ly);
   if (m > cap) { lx *= cap / m; ly *= cap / m; }
   B.lx += (lx - B.lx) * ke; B.ly += (ly - B.ly) * ke;
   let ox = -pi * back, oy = -pj * back;
@@ -335,7 +342,7 @@ export function stepBreak(B, a, E, dt) {
   // ---- Footwork.
   if (!B.hold && !B.took && B.kind > SPEED && !B.quit && w > 0.05 && B.gather > 0.5 && t > -sp - (P.soft ? 0.4 : 0.25) && t < (B.kind === STOP ? 0.9 : 0.1)) {
     const mode = st.mode;
-    if (snap || mode === "loco" || mode === "cut" || mode === "stop" || (mode === "start" && ((st.age > 0.35 && t > -Math.max(sp, 0.6) - 0.1) || t > -0.45))) takeFeet(B, a, snap);
+    if (snap || mode === "loco" || mode === "cut" || mode === "stop" || (mode === "start" && ((st.age > 0.35 && t > -Math.max(sp, 0.6) - (B.kind === STOP && P.soft ? 0.35 : 0.1)) || t > -0.45))) takeFeet(B, a, snap);
   }
   if (B.hold) clockFeet(B, a, dt);
   else if (B.gone > 0) B.gone = Math.max(0, B.gone - dt / 0.3);
@@ -443,18 +450,20 @@ function choosePlant(B, snap) {
     return;
   }
   let best = Math.ceil(B.c + 0.3), cost = 1e9;
+  // A stop taken up late has fewer steps to make up the difference in.
+  const stop = B.kind === STOP && B.plan.soft;
   for (let n = Math.ceil(B.c + 0.3); n <= B.c + until * 7 + 2; n++) {
     const q = timeFor(B, n - B.c) / until;
     let e = Math.abs(Math.log(q)) * (q < 1 ? 6 : 5);
-    if (q > 1.3 || q < 0.8) e += 3;
-    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 2.2 : 1.8;
+    if (stop ? q > 1.45 || q < 0.72 : q > 1.3 || q < 0.8) e += 3;
+    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 2.2 : stop ? 3.2 : 1.8;
     if (e < cost) { cost = e; best = n; }
   }
   B.cPlant = best;
   // Rather than stretch or rush every step, the plant may fall a little
   // early or late.
   const off = timeFor(B, best - B.c) - until;
-  B.slip = clamp(off * 0.5, -0.08, B.kind === STOP ? 0.04 : 0.1);
+  B.slip = stop ? clamp(off * 0.6, -0.12, 0.1) : clamp(off * 0.5, -0.08, B.kind === STOP ? 0.04 : 0.1);
 }
 function clockFeet(B, a, dt) {
   if (B.replan) choosePlant(B, false);
@@ -465,7 +474,8 @@ function clockFeet(B, a, dt) {
     if (until <= 0 && left > 0.8) { B.cPlant = Math.ceil(B.c); left = B.cPlant - B.c; }
     else if (left < 0.15 && until > 0.22) { B.cPlant += 1; left += 1; }
     const base = brakeRate(B, left);
-    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), 0.85, 1.25), 3, B.plan.soft ? 5.2 : 5.4);
+    const wide = B.kind === STOP && B.plan.soft;
+    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), wide ? 0.8 : 0.85, wide ? 1.35 : 1.25), wide ? 2.9 : 3, B.plan.soft ? 5.2 : 5.4);
     if (until < 0.08) rate = clamp(left / Math.max(0.03, until), 3.2, 5.2);
   } else {
     const v = B.v, after = B.c - B.cPlant, nat = clamp((st.freq || 1.8) * 2, 2.8, 4.8);

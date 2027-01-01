@@ -3,7 +3,7 @@
 // take their own shortening steps onto a plant outside the hips.
 import { clamp, smooth, wrap, damp, lerp, qmul, qrot, qaxis, qexp, qnlerp, qfromto } from "../../locomotion/math.js";
 import { forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "../../locomotion/rig.js";
-import { SPEED, SQUARE, STOP, sideOf, leaveStand, hipsIn, surgeAt, driveWay } from "./body.js";
+import { SPEED, SQUARE, STOP, sideOf, leaveStand, hipsIn, surgeAt, driveWay, driveLeft } from "./body.js";
 
 const R = new Float64Array(4), Q = new Float64Array(4), Q2 = new Float64Array(4), FR = new Float64Array(4), FR2 = new Float64Array(4);
 const V = new Float64Array(3), U = new Float64Array(3), W = new Float64Array(3), AIM = new Float64Array(4), D = new Float64Array(6), E6 = new Float64Array(6);
@@ -383,7 +383,7 @@ function landAt(B, a, s, n, h, k) {
     role = rel === 1 ? NEXT : EXIT;
     const slow = 1 - smooth(1, 4, v);
     if (stop) {
-      const g = Math.max(B.go, B.surge * smooth(0.1, 0.3, B.tau + h) * (1 - smooth(0.85, 1.25, B.tau)) * (B.hidden ? 0 : 1)), lat = lerp(lerp(0.13, 0.34, 1 - smooth(1.5, 4.5, v)), 0.12, g), fwd = reach * 0.9 + 0.06 * slow;
+      const g = Math.max(B.go, B.surge * smooth(0.1, 0.3, B.tau + h) * driveLeft(B, B.tau + h * 0.5) * (B.hidden ? 0 : 1)), lat = lerp(lerp(0.13, 0.34, 1 - smooth(1.5, 4.5, v)), 0.12, g), fwd = reach * 0.9 + 0.06 * slow;
       ox = cd * fwd + hx * lat; oy = sd * fwd + hy * lat;
       if (g > 0.01) {
         // Driving back, long strides along the line to the passer even
@@ -415,7 +415,7 @@ function landAt(B, a, s, n, h, k) {
   }
   if (B.letting && B.kind === STOP) F.free = B.under;
   F.role = role;
-  F.lx = f.x + ox * sc; F.ly = f.y + oy * sc; F.lyaw = yaw;
+  F.lx = f.x + ox * sc; F.ly = f.y + oy * sc; F.lyaw = yaw; F.gx = f.x - a.x; F.gy = f.y - a.y;
   // Where that is from the hips as they will be.
   const ch = Math.cos(head), sh = Math.sin(head);
   F.ox = (-ox * sh + oy * ch) * k; F.oz = (ox * ch + oy * sh) * k;
@@ -456,7 +456,7 @@ function lift(B, a, s, n, k) {
   const rel = n - B.cPlant;
   F.reach = 0;
   if (B.kind === STOP && rel > 0) {
-    const g = Math.max(B.go, B.hidden ? 0 : B.surge * (1 - smooth(0.85, 1.25, B.tau)));
+    const g = Math.max(B.go, B.hidden ? 0 : B.surge * driveLeft(B, B.tau));
     F.lift = lerp(Math.min(F.lift, 0.14 * k), 0.3 * k, g);
     if (rel === 1) { F.lift = 0.12 * k; F.reach = 0.3; }
     F.kick = lerp(F.kick * 0.3, 0.55, g) * (rel === 1 ? 0 : 1);
@@ -543,8 +543,8 @@ function joinFeet(B, body, a, fqs, dt, k) {
 function moveFeet(B, a, dt, k) {
   const sc = a.scale;
   // Coming to rest after a stop, each foot steps only when it must.
-  const drives = B.go > 0.4;
-  if (!B.stand && B.kind === STOP && B.planted && B.tau > 0.3 && B.c - B.cPlant > 1.2 && B.v < 1.3 && !drives && B.feet[0].down && B.feet[1].down) B.stand = true;
+  const drives = B.go > 0.4, coming = drives || (!B.hidden && B.surge * driveLeft(B, B.tau) > 0.4);
+  if (!B.stand && B.kind === STOP && B.planted && B.tau > 0.3 && B.c - B.cPlant > 1.2 && B.v < 1.3 && !coming && B.feet[0].down && B.feet[1].down) B.stand = true;
   if (B.stand && B.v > 2.2 && B.feet[0].down && B.feet[1].down) {
     // The foot further behind goes first.
     let s = 0, far = -1e9;
@@ -587,9 +587,10 @@ function moveFeet(B, a, dt, k) {
       // A planted foot pivots a little under a turning body.
       const tw = wrap(a.heading - F.yaw);
       if (Math.abs(tw) > 0.7) F.yaw += (tw - Math.sign(tw) * 0.7) * damp(0.06, dt);
-      const held = B.kind === STOP && B.planted && B.v < 1.3 && !drives && B.tau > 0.3 && far < 0.7 * k;
-      // At a walk one foot stays down.
-      const wait = B.v < 3 && !O.down && (drives && B.kind === STOP ? far < 0.85 * k && (u < 1.1 || O.c1 - B.c < 0.25)
+      const held = B.kind === STOP && B.planted && B.v < 1.3 && !coming && B.tau > 0.3 && far < 0.7 * k;
+      // At a walk one foot stays down, unless the leg has run out of length.
+      const spent = F.heel > 0.08 * k && u > 0.6;
+      const wait = B.v < 3 && !O.down && !spent && (drives && B.kind === STOP ? far < 0.85 * k && (u < 1.1 || O.c1 - B.c < 0.25)
         : (B.kind === STOP && F.role === NEXT && far < 0.85 * k) || (B.kind === STOP && F.role === PLANT && O.role === NEXT && far < 0.85 * k) || (far < (drives ? 0.85 : 0.75) * k && (u < 2.2 || (B.v < 2.8 && O.c1 - B.c < 0.5))));
       // Lifted before the leg is pulled straight.
       const stretched = F.heel > 0.035 * k && u > 0.5 && !(B.kind === STOP && (F.role === PLANT || F.role === NEXT) && u < 1) && !(F.role === PLANT && u < 0.8);
@@ -597,7 +598,10 @@ function moveFeet(B, a, dt, k) {
         // Held down late, it lands a little late; only much later does it skip.
         let n = F.at + 2; while (n - B.c < (B.v < 3.5 ? 0.15 : n === B.cPlant && !B.planted ? 0.4 : 0.6)) n += 2;
         lift(B, a, s, n, k);
-        F.ex = (F.hz * a.cos - F.hx * a.sin) * sc; F.ey = (F.hz * a.sin + F.hx * a.cos) * sc;
+        // From where the lock held it, at most as far past the leg's reach
+        // as the lock allows.
+        const hx = F.hx, hz = F.hz, hl = Math.hypot(hx, hz), most = hl > 0.08 * k ? (0.08 * k) / hl : 1;
+        F.ex = (hz * a.cos - hx * a.sin) * sc * most; F.ey = (hz * a.sin + hx * a.cos) * sc * most;
       }
     }
     if (!F.down) {
@@ -647,11 +651,11 @@ function swing(B, a, F, s, u, k) {
     const bx = CYC[i] + F.bx * (1 - g) + (F.ox - landX) * g * own, bz = CYC[i + 2] + F.bz * (1 - g) + clamp(F.oz - landZ, -0.25, 0.15) * g * own;
     const bh = Math.max(0, Math.min(CYC[i + 1], 0.75 * k) * F.scale + F.bh * (1 - g)) * (F.u0 > 0 ? 1 : off);
     let X = wx(a, bx, bz), Y = wy(a, bx, bz);
-    // Settle exactly on the spot.
-    // Late, once the heel has come down, or the leg folds under the hip.
-    const end = smooth(0.45, 1, rest);
+    // Settle exactly on the spot, seen from where the body will be when the
+    // foot lands. Blending toward the spot itself would rush the foot out.
+    const end = smooth(0.4, 1, rest);
     const fr = F.free * F.borrow;
-    X = lerp(X, lerp(F.lx, X, fr), end); Y = lerp(Y, lerp(F.ly, Y, fr), end);
+    X = lerp(X, lerp(F.lx - F.gx, X, fr), end); Y = lerp(Y, lerp(F.ly - F.gy, Y, fr), end);
     const b = F.borrow * 0.85;
     x = lerp(x, X, b); y = lerp(y, Y, b);
     h = lerp(h, bh * (1 - smooth(0.8, 1, rest)), b);

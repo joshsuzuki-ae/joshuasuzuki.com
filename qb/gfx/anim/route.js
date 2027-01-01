@@ -210,7 +210,8 @@ const halfOf = (b) => (fin(b.doneT) ? clamp(b.doneT - b.t, 0, 0.8) : 0);
 // Seconds before a planned break's time that he plants. A curving path is
 // timed at its middle; he plants early in the curve, where he stops slowing.
 function early(b, kind) {
-  if (kind === "stop") return 0.05;
+  // A settle with no way back is marked while he still carries speed.
+  if (kind === "stop") return b.made !== undefined && b.vCut > 1.8 ? 0.05 - clamp((b.vCut - 1.6) * 0.25, 0, 0.2) : 0.05;
   const half = halfOf(b);
   // Records stamped as they are made slow on into the curve.
   if (b.made !== undefined) return half * (kind === "square" ? (b.style === "round" ? 0.4 : 0.5) : 0.4);
@@ -251,6 +252,16 @@ function stillMeets(k, p, s, aim) {
   return bend * turn > 0 && Math.abs(bend) > Math.abs(turn) * 0.45 && Math.abs(wrap(bend - turn)) < 0.9;
 }
 
+// On a replay, whether sit `i` is one he gave up and ran on through. The
+// route was laid out again without it.
+function givenUp(k, i, p) {
+  if (k.made !== false || !k.covert || k.kind !== "stop" || k.off == null || !fin(k.off)) return false;
+  const run = p.route && p.route.run, legs = run && run.legs;
+  if (!legs || run.sits !== false || !(run.dep >= 0)) return false;
+  for (let j = 0; j < legs.length; j++) if (legs[j] && legs[j].b === i) return false;
+  return true;
+}
+
 function planned(o, L, p, s, replay, soon) {
   const t = s.t, v = Math.hypot(p.vx || 0, p.vy || 0), aim = thrownTo(p, s);
   let b = null, at = -1, meet = false, when = 0;
@@ -260,6 +271,7 @@ function planned(o, L, p, s, replay, soon) {
     const kind = runAs(k);
     if (kind === "speed" && Math.abs(turnOf(k)) < 0.4) continue; // a drift, run through
     let kept = false;
+    if (replay && givenUp(k, i, p)) continue;
     if (isOff(k, t)) {
       // A skipped sit leaves the breaks after it on.
       if (!aim || !stillMeets(k, p, s, aim)) continue;
@@ -301,7 +313,8 @@ function planned(o, L, p, s, replay, soon) {
   o.stem = fin(s.los) ? Math.max(0, b.y - s.los) : 10;
   if (w && p.home) {
     let k = b.idx; o.stem = 0;
-    do { const q = k ? pts[k - 1] : p.home; if (!q) break; o.stem += gap(q, pts[k]); k--; } while (k >= 0 && Math.abs(corner(pts, p.home, k)) < 0.4);
+    // A short last leg folded into the stem counts with it.
+    do { const q = k ? pts[k - 1] : p.home; if (!q) break; o.stem += gap(q, pts[k]); k--; } while (k >= 0 && (Math.abs(corner(pts, p.home, k)) < 0.4 || (b.made !== undefined && o.stem < 3.6 && Math.abs(corner(pts, p.home, k)) < 1.2)));
   }
   o.back = kind === "stop" ? (o.stem > 9 ? 1.6 : 0.6) : 0;
   if (kind === "stop") {
@@ -320,6 +333,8 @@ function planned(o, L, p, s, replay, soon) {
         const own = Math.abs(turn) < 2.5 && Math.abs(near) > 2.6 ? (turn < 0 ? -1 : 1) : 0;
         const face = turnToward(way, to, own);
         turn = face * turn > 0 ? turn + (face - turn) * (o.back < 2 ? 0.9 : 0.7) : face;
+        // Never well past a half turn.
+        turn = clamp(turn, -2.95, 2.95);
         out = way + turn;
         if (o.stem > 8) o.back = Math.max(o.back, 1.2);
       } else {
@@ -513,6 +528,7 @@ function edgeStop(o, p, s, r, pts, v, now, dec, top, soon, best, covert, soft, a
   const legs = run && run.legs;
   let leg = legs && legs.length ? legs[legs.length - 1] : null;
   if (leg && leg.wall === "back" && legs.length > 1) leg = legs[legs.length - 2];
+  if (leg && leg.wall === "side" && run.idle !== undefined && fin(leg.bx) && fin(leg.by) && leg.dec > 0) return wallStop(o, p, s, run, leg, v, now, soon, best, covert, acc);
   if (leg && fin(leg.ux) && fin(leg.uy) && !leg.end) {
     // The planned line says where he meets the wall.
     const way = Math.atan2(leg.uy, leg.ux);
@@ -546,5 +562,29 @@ function edgeStop(o, p, s, r, pts, v, now, dec, top, soon, best, covert, soft, a
   o.brake = clamp((o.vIn - vCut) / decel, 0.3, 1.4); o.after = 0.7; o.back = 1.5; o.stem = 10;
   o.covert = covert; o.maybe = false; o.known = false; o.thrown = false; o.edge = true; o.settled = false;
   o.arc = 0; o.curve = 0; o.soft = soft; o.meet = false;
+  return true;
+}
+
+// The same stop, read off the leg the measured route runner lays out to it.
+function wallStop(o, p, s, run, L, v, now, soon, best, covert, acc) {
+  if (run.left && !s.tape) return false;
+  const way = Math.atan2(L.uy, L.ux);
+  if (Math.abs(wrap(way - now)) > 0.6) return false;
+  const dx = L.bx - p.x, dy = L.by - p.y, d = dx * L.ux + dy * L.uy;
+  if (d < 0.1 || Math.abs(dx * L.uy - dy * L.ux) > 1.5 + 0.25 * d) return false;
+  // He turns back a little short of the wall, or pulls up on it.
+  const turns = L.kind === "stop" && L.vEnd > 0;
+  const vCut = turns ? L.vEnd : 1.8, short = turns ? 0.3 : 0.45, decel = L.dec;
+  const top = Math.max(v, (L.v > 0 ? L.v : v) + (run.grow > 0 && run.grow < 5 ? run.grow * 0.5 : 0));
+  const until = timeIn(d - short, v, vCut, decel, acc, top) - 0.05;
+  if (until > soon || until > best) return false;
+  const out = toPasser(s, L.bx, L.by, way);
+  o.key = 500; o.kind = "stop"; o.style = "sharp"; o.x = L.bx; o.y = L.by; o.in = way; o.out = out; o.turn = turnToward(way, out, 0);
+  // Nearly straight back, he comes round by the side the passer is on.
+  if (Math.abs(o.turn) > 2.7 && fin(s.los)) { const back = Math.sign(Math.cos(way) * -1); if (back && o.turn * back < 0 && L.by > s.los + 1.5) o.turn += back * TAU; }
+  o.until = until; o.vIn = Math.max(v, Math.min(top, Math.sqrt(vCut * vCut + 2 * decel * Math.max(0, d - short)))); o.vCut = vCut; o.decel = decel;
+  o.brake = clamp((o.vIn - vCut) / decel, 0.3, 1.4); o.after = 0.7; o.back = turns ? 1.5 : 0.3; o.stem = 10;
+  o.covert = covert; o.maybe = false; o.known = false; o.thrown = false; o.edge = true; o.settled = false;
+  o.arc = 0; o.curve = 0; o.soft = true; o.meet = false;
   return true;
 }
