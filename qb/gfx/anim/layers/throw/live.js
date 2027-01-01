@@ -3,7 +3,7 @@
 // takeback hurried, while the last stretch into the release keeps its pace.
 import { RELEASE, releaseLag } from "../../../../js/gameday/motion.js";
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
-import { queuedRelease } from "../../sim-read.js";
+import { queuedRelease, clockOf } from "../../sim-read.js";
 import { BEGIN, after, before, pace, unpace } from "../passer/stroke.js";
 
 // When a queued live throw is due to leave, or null when nobody says.
@@ -80,4 +80,23 @@ export function goBy(s, t, due) {
   };
   const a = at(t), b = at(due);
   return [b[0] - a[0], b[1] - a[1]];
+}
+
+// The platform a queued throw will have when it leaves. His feet count as
+// set a little before he settles at the top of the drop.
+export function platformAt(s, due) {
+  const c = clockOf(s);
+  return s.platform === "dropping" && !s.free && c && Number.isFinite(c.setAt) && due >= c.setAt - 1e-6 ? "set" : s.platform;
+}
+
+// How far a step under way in the pocket carries him from `t` until he
+// has stopped after letting go at `due`, or null when there is none.
+// `before` is the part of it covered by `due`.
+export function hitchBy(s, t, due, brake) {
+  const h = s.hitch;
+  if (!h || s.free || !(h.t1 > h.t0) || !Number.isFinite(h.dx + h.dy)) return null;
+  const T = h.t1 - h.t0, at = (x) => clamp((x - h.t0) / T, 0, 1), gone = (u) => u * u * (3 - 2 * u);
+  const u = at(due), v = (6 * u * (1 - u)) / T, n = Math.hypot(h.dx, h.dy) * v;
+  const b = gone(u) - gone(at(t)), q = b + (v * n) / (2 * brake);
+  return { go: [h.dx * q, h.dy * q], before: [h.dx * b, h.dy * b] };
 }

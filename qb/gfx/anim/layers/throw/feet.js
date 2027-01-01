@@ -20,6 +20,25 @@ export function brakeOf(qb) {
   return a.body === 2 ? dec * ((a.usage && a.usage.brake) || 1) : dec * 0.96;
 }
 
+// Climbing into a throw, he strides where he lets go and carries on past
+// that spot. `at` is where he lets go, `rest` where he stops. Returns the
+// spot to lay the stride about and how far past it he goes on, or null
+// when he goes too far or too far off the line of the throw.
+export function carryOn(at, rest, aim, k) {
+  const dx = rest[0] - at[0], dy = rest[1] - at[1], n = hyp(dx, dy);
+  if (n / k > 0.8 || n < 1e-6 || (dx * Math.cos(aim) + dy * Math.sin(aim)) / n < 0.4) return null;
+  // His weight is a little ahead of the spot as he lets go.
+  const q = Math.max(0, 1 - (0.12 * k) / n);
+  return { A: [at[0] + dx * (1 - q), at[1] + dy * (1 - q)], on: [dx * q, dy * q] };
+}
+
+// Carried on, he steps through rather than dragging the back foot.
+export function carryShape(S) {
+  if (S.foot === "drag") Object.assign(S, { foot: "step", through: 0.5, kick: 0.08, out: 0.45 });
+  S.preset = false;
+  return S;
+}
+
 // Spots are [left, ahead, yaw] in the throw's frame.
 export function spots(S) {
   // More by what the back foot gives up before the release.
@@ -43,7 +62,8 @@ export function spots(S) {
 // Lays out the steps. `u0` is the reference time they begin at; `start`
 // the feet as they stand ([x, y, yaw, lift, heel, vx, vy] each) or null
 // for a nominal stance about `was`. `pace`: reference seconds a second.
-export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = false, quick = false) {
+export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = false, quick = false, on = null) {
+  if (on) S = carryShape({ ...S });
   const Q = spots(S), W = (p, o = A) => { const v = off(aim, p[0] * k, p[1] * k); return [o[0] + v[0], o[1] + v[1], aim + p[2]]; };
   const from = start || [[...W(Q.from0, was || A), 0, 0.1], [...W(Q.from1, was || A), 0, 0.1]];
   const back = W(Q.back), front = W(Q.front), kind = S.foot || "step";
@@ -57,30 +77,33 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
   // Late, the steps share what time is left.
   const due = S.plant ?? PLANT;
   // Live, with little warning, the stride takes most of what there is.
-  const land = quick ? Math.max(due + 0.04, Math.min(-0.03, u0 + Math.max(0.18, -u0 * 0.62))) : brisk ? u0 + 0.27 : preset ? Math.max(PRESET, u0 + 0.22) : Math.max(due + 0.02, Math.min(-0.04, u0 + 0.2)), room = land - u0;
+  const land = quick ? Math.max(due + 0.04, Math.min(-0.03, u0 + Math.max(0.18, -u0 * 0.62))) : brisk ? u0 + 0.27 : preset ? Math.max(PRESET, u0 + 0.22) : Math.max(due, Math.min(-0.04, u0 + 0.2)), room = land - u0;
 
-  let l0 = preset ? u0 : land - clamp(0.23 + 0.1 * (ff - 0.4), 0.22, 0.28);
+  // The front foot lifts ahead of the hands parting; a long stride sets out sooner.
+  const calm = !preset && !quick && !brisk;
+  let l0 = preset ? u0 : land - (calm ? clamp(0.27 + 0.08 * (ff - 0.4), 0.25, 0.3) + 0.4 * Math.max(0, ff - 0.6) : clamp(0.23 + 0.1 * (ff - 0.4), 0.22, 0.28));
   const backStill = fb <= 0.08 && Math.abs(wrap(from[1][2] - back[2])) <= 0.35 && !up1;
   if (!backStill) {
-    const dur = clamp(0.14 + fb * 0.2, 0.16, Math.max(0.16, Math.min(0.3, room * 0.75, preset || quick || brisk ? 1 : Math.max(0.18, l0 + 0.08 - u0))));
+    const dur = clamp(0.14 + fb * 0.2, 0.16, Math.max(0.16, Math.min(0.3, room * 0.75, calm ? Math.max(0.18, l0 + 0.1 - u0) : 1)));
     steps[1].push({ t0: u0, t1: u0 + dur, to: back, h: clamp(0.03 + fb * 0.12, 0.03, 0.1), v: vel(1) });
-    if (!preset) l0 = Math.max(l0, Math.min(u0 + dur * 0.5, land - 0.22));
+    if (!preset) l0 = Math.max(l0, calm ? Math.min(u0 + dur * 0.4, land - 0.25) : Math.min(u0 + dur * 0.5, land - 0.22));
     else l0 = u0 + dur * 0.3;
   } else {
     back[0] = from[1][0]; back[1] = from[1][1]; back[2] = from[1][2];
     steps[1].push({ t0: u0 - 0.01, t1: u0, to: back, h: 0, heel: from[1][4] });
   }
-  if (up0 && !preset && !brisk && !quick && l0 - u0 > 0.13) {
+  if (up0 && calm && l0 - u0 > 0.11) {
     // Caught in the air well before the stride, the foot comes down first.
     const v = vel(0) || [0, 0], mid = [lerp(from[0][0] + v[0] * 0.05, front[0], 0.2), lerp(from[0][1] + v[1] * 0.05, front[1], 0.2), from[0][2] + wrap(front[2] - from[0][2]) * 0.5];
     const t1 = Math.min(u0 + 0.13, l0 - 0.02);
     steps[0].push({ t0: u0, t1, to: mid, h: 0.03, v: vel(0), settle: true });
     l0 = Math.max(l0, t1);
-  } else if (up0 || ff > 0.6 || (quick && room < 0.3)) l0 = u0;
+  } else if (up0 || (!calm && ff > 0.6) || (quick && room < 0.3)) l0 = u0;
   else if (brisk) l0 = Math.min(l0, u0 + 0.05);
   l0 = Math.max(l0, u0);
   let down = Math.max(land, l0 + 0.16);
-  if (quick && room < 0.3) {
+  const tight = quick && room < 0.3;
+  if (tight) {
     // Too far for the time: each foot goes only as far as it can.
     const trim = (a, b, most) => { const d = far(a, b), q = d > most ? most / d : 1; b[0] = lerp(a[0], b[0], q); b[1] = lerp(a[1], b[1], q); };
     trim(from[0], front, Math.max(0.3, (3.4 * (down - l0)) / pace));
@@ -90,10 +113,13 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
     front[0] = from[0][0]; front[1] = from[0][1]; front[2] = from[0][2];
     steps[0].push({ t0: u0 - 0.01, t1: u0, to: front, h: 0, heel: from[0][4] });
     down = u0;
-  } else steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + ff), 0.06, 0.14), stride: true, v: vel(0) });
+  } else if (tight) steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + far(from[0], front)), 0.04, 0.11), stride: true, tight: true, v: vel(0) });
+  else steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + ff), 0.06, 0.14), stride: true, v: vel(0) });
 
   // After the release.
-  const over = W(Q.over), fo = far(back, over);
+  const over = W(Q.over);
+  if (on) { over[0] += on[0] * 0.7; over[1] += on[1] * 0.7; }
+  const fo = far(back, over);
   let end;
   if (kind === "through") {
     const o0 = Math.max(-0.06, steps[1][0].t1 + 0.04), o1 = 0.43;
@@ -136,7 +162,7 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
   }
   // The line his weight travels along.
   const line = [W([0, Q.back[1]]), W([0, Q.front[1]])];
-  return { S, aim, A, k, toe, from, steps, land: down, end, kind, preset, line, due: preset ? Math.max(down, -0.24) : down };
+  return { S, aim, A, k, toe, from, steps, land: down, end, kind, preset, line, on, due: preset ? Math.max(down, -0.24) : down };
 }
 
 // Footwork for a throw made while drifting to a stop, taken up late. The
@@ -244,7 +270,7 @@ export function footAt(G, i, u, o) {
       let shape;
       if (st.drive) { const s = Math.sin(Math.PI * Math.pow(x, 1.25)); shape = 0.4 * s * s + 0.6 * s; }
       else if (st.kick) { const s = Math.sin(Math.PI * Math.pow(x, 0.85)); shape = 0.5 * s * s + 0.5 * s * (1 - 0.3 * (1 - s)); }
-      else shape = st.stride ? Math.sin(Math.PI * Math.pow(x, 0.7)) ** 1.5 : st.over ? Math.sin(Math.PI * Math.pow(x, 0.8)) ** 2 : soft;
+      else shape = st.tight ? Math.sin(Math.PI * Math.pow(x, 0.85)) ** 2 : st.stride ? Math.sin(Math.PI * Math.pow(x, 0.7)) ** 1.5 : st.over ? Math.sin(Math.PI * Math.pow(x, 0.8)) ** 2 : soft;
       o.lift = a.lift * (1 - e) + st.h * shape;
       o.heel = st.drag ? lerp(a.heel, b.heel, x) : lerp(a.heel, b.heel, e) + (st.stride ? 0.25 * Math.sin(Math.PI * Math.min(1, x * 1.6)) ** 2 : st.drive ? 0.3 * Math.sin(Math.PI * Math.min(1, x * 1.5)) ** 2 : st.kick ? 0.35 * soft : 0.2 * soft);
       o.tx = b.x; o.ty = b.y;

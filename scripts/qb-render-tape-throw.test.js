@@ -253,3 +253,35 @@ test("a deep throw drives the back leg through with the front arm in; under a hi
   assert.ok(near(hit, 0).stride < 0.75);
   assert.ok(near(hit, 0.18).rel[2] > near(mid, 0.18).rel[2] + 0.3, "arm left high");
 });
+
+test("the front foot lifts ahead of the hands parting", () => {
+  const S = { ...shape({ type: "bullet" }, 22), preset: false }, Q = M.feet.spots(S), aim = Math.PI / 2;
+  for (const back of [0, 0.2, 0.4]) {
+    const start = [[20 - Q.front[0], 30 + Q.front[1] - 0.35 - back, aim - 0.5, 0, 0.1], [20 - Q.back[0] + 0.1, 30 + Q.back[1], aim - 1, 0, 0.1]];
+    const G = M.feet.layFeet(S, aim, [20, 30], 1, 0.15, M.feet.SETTLE, start, [20, 30]), st = G.steps[0][0];
+    const lead = M.stroke.unpace(S, M.stroke.PART) - M.stroke.unpace(S, st.t0);
+    assert.ok(lead > 0.08 && lead < 0.35, `lifts ${lead} ahead`);
+    assert.ok(G.land < -0.17 && G.land > -0.25, `lands at ${G.land}`);
+  }
+});
+
+test("a throw due once his feet are set counts as set, and a climb carries through the stride", () => {
+  const { platformAt, hitchBy } = M.live;
+  const s = { platform: "dropping", clock: { dropEnd: 2, setAt: 1.75 } };
+  assert.equal(platformAt(s, 1.8), "set");
+  assert.equal(platformAt(s, 1.7), "dropping");
+  assert.equal(platformAt({ ...s, free: {} }, 1.8), "dropping");
+  assert.equal(platformAt({ platform: "dropping", clock: { dropEnd: 2 } }, 1.9), "dropping");
+  assert.equal(platformAt({ ...s, platform: "moving" }, 1.9), "moving");
+
+  assert.equal(hitchBy({}, 2, 2.15, 5), null);
+  const H = hitchBy({ hitch: { t0: 2, t1: 2.75, dx: 0, dy: 1.1 } }, 2.2, 2.35, 5);
+  assert.ok(H.before[1] > 0.2 && H.go[1] > H.before[1] + 0.3 && H.go[1] < 1.1);
+  const aim = Math.PI / 2, at = [20, 30 + H.before[1]], rest = [20, 30 + H.go[1]], c = M.feet.carryOn(at, rest, aim, 1);
+  assert.ok(c && Math.abs(c.A[1] + c.on[1] - rest[1]) < 1e-9);
+  assert.equal(M.feet.carryOn([20, 30], [20, 29.5], aim, 1), null, "not while backing up");
+  const S = { ...shape({ type: "bullet" }, 22), foot: "drag", preset: false };
+  const G = M.feet.layFeet(S, aim, c.A, 1, 0.15, -0.4, null, [20, 29.8], 1, false, false, c.on), a = {}, b = {};
+  M.feet.footAt(G, 0, G.end, a); M.feet.footAt(G, 1, G.end, b);
+  assert.ok(b.y > a.y && Math.abs(b.y - rest[1]) < 0.6, "the back foot follows him on");
+});

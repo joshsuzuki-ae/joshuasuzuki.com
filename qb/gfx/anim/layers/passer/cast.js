@@ -9,8 +9,8 @@ import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
 import { planOf, clockOf, layFeet, layDrift, footAt, hurry } from "./plan.js";
 import { meshOf } from "../../sim-read.js";
 import { styleOf, keyOf } from "../throw/style.js";
-import { brakeOf } from "../throw/feet.js";
-import { dueOf, lagFor, lagOf, beganOf, liveClock, liveAt, retime, ampFor, velAt, goBy } from "../throw/live.js";
+import { brakeOf, carryOn, carryShape } from "../throw/feet.js";
+import { dueOf, lagFor, lagOf, beganOf, liveClock, liveAt, retime, ampFor, velAt, goBy, platformAt, hitchBy } from "../throw/live.js";
 import { freeStyle, freeShapeNow, freePull, freeThrowLean } from "../../free-animation.js";
 
 const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
@@ -147,8 +147,8 @@ function live(C, m, F, th, dt, still, v, since, lead, now) {
     const due = queued ? dueOf(s) : null, lag = lagFor(dist), W = due === null ? 0 : due + lag - now;
     // A short toss leaves too soon after the call for this stroke.
     if (due !== null && W >= 0.16 && dist >= 6) {
-      const sim = { id: q.id, t0: q.t0 ?? s.t, type: q.type2 || q.throwType, platform: s.platform, pressure: s.pressure && s.pressure.level }, aim = aimAt(f, to);
-      const vel = C.free ? null : velAt(s, due), go = vel && goBy(s, now, due);
+      const sim = { id: q.id, t0: q.t0 ?? s.t, type: q.type2 || q.throwType, platform: platformAt(s, due), pressure: s.pressure && s.pressure.level }, aim = aimAt(f, to);
+      const vel = C.free ? null : velAt(s, due), step = vel || C.free ? null : hitchBy(s, now, due, brakeOf(s.qb)), go = vel ? goBy(s, now, due) : step && step.go;
       let S = vel ? liveShape(sim, dist, hyp(vel[0], vel[1]) / (C.k || 1), m.seed, ampFor(W), C, aim, s, vel) : liveShape(sim, dist, v, m.seed, ampFor(W), C, aim, s);
       S.preset = false;
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aim, null));
@@ -156,6 +156,11 @@ function live(C, m, F, th, dt, still, v, since, lead, now) {
       const K = liveClock(S, now - dt, due + lag, lag), u = liveAt(K, now);
       th = make(C, S, aim, { stopAt: go && [C.X + go[0], C.Y + go[1]], brake: brakeOf(s.qb), id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24) } });
       if (S.free) th.line = 1;
+      if (step) {
+        const k = C.k || 1, at = [C.X + step.before[0], C.Y + step.before[1]];
+        if (hyp(go[0] - step.before[0], go[1] - step.before[1]) / k > 0.3) th.on = carryOn(at, th.stopAt, aim, k);
+        if (th.on) carryShape(S);
+      }
     } else if (dist < 8 || due !== null) { if (!th) return null; }
     else {
       const sim = { id: q.id, t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
@@ -463,11 +468,12 @@ export function over(C, m, th, dt, init) {
   const drive = th.bu !== undefined && T.drive < 0 && th.S.drive > 0 ? T.drive * 0.55 : T.drive;
   const g = off(th.aim, T.shift * k, drive * k), c = lerp(1 - (th.S.free ? 1 : 0.7) * C.run.x, 1, gw);
   let gx = g[0] * c, gy = g[1] * c;
-  if (th.G && th.G.line) th.line2 = th.G.line;
+  if (th.G && th.G.line) { th.line2 = th.G.line; th.on2 = th.G.on; }
   if (th.A && gw > 0) {
     if (th.line2) {
       // Between the laid-out feet.
       const [a, b] = th.line2, sh = off(th.aim, T.shift * k, 0);
+      if (th.on2) { const q = smooth(-0.05, 0.45, th.fu); sh[0] += th.on2[0] * q; sh[1] += th.on2[1] * q; }
       let dx = lerp(a[0], b[0], T.weight) + sh[0] - C.X - gx, dy = lerp(a[1], b[1], T.weight) + sh[1] - C.Y - gy;
       const n = hyp(dx, dy), most = 0.3 * k, q = (n > most ? most / n : 1) * gw;
       gx += dx * q; gy += dy * q;
@@ -516,12 +522,12 @@ export function castFeet(C, m, th, dt, init) {
   if (th.done || th.quit) return false;
   const k = C.k, still = init && !C.seedFrom, P = th.P;
   if (!th.G && !th.freed) {
-    let A = null, u0 = th.u, was = null, drift = !!(P && P.drift);
+    let A = null, u0 = th.u, was = null, drift = !!(P && P.drift), on = null;
     const here = [C.X + C.vx * 0.06, C.Y + C.vy * 0.06];
     if (P && P.path.known) {
       if (P.ground < 0) th.freed = true;
       else if (th.at >= P.ground) {
-        A = P.rest; u0 = clockOf(P, P.ground);
+        A = P.spot || P.rest; u0 = clockOf(P, P.ground); on = P.on || null;
         const q = P.path.at(P.ground); was = [q[0], q[1]];
       }
     } else if (P) {
@@ -549,6 +555,7 @@ export function castFeet(C, m, th, dt, init) {
           if (far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
         }
       } else if (th.t > -0.2 || th.S.how === "run") th.freed = true;
+      else if (th.on && C.v < 3.2 && hyp(th.on.A[0] - C.X, th.on.A[1] - C.Y) / k < 0.55) { A = th.on.A; on = th.on.on; was = [C.X, C.Y]; }
       else if (th.stopAt && th.S.how !== "drift" && C.v < 3 && hyp(th.stopAt[0] - C.X, th.stopAt[1] - C.Y) / k < 0.35) { A = th.stopAt; was = [C.X, C.Y]; }
       else if (C.v < 2.2) {
         const left = Math.min(-th.t, 0.3) * 0.6;
@@ -573,14 +580,14 @@ export function castFeet(C, m, th, dt, init) {
         const known = P && P.path.known && P.ground >= 0;
         if (known && start && Math.abs(th.at - P.ground) < 0.06) P.began = { u0, start, pace };
         const B = known && !start && P.began;
-        th.G = B ? layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], B.u0, B.start, was, B.pace) : layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !sure, !!th.K);
+        th.G = B ? layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], B.u0, B.start, was, B.pace, false, false, on) : layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !sure, !!th.K, on);
         th.fu = f0;
       }
     }
   }
   if (!th.G) return false;
   // He has moved off the spot.
-  if (!still && (hyp(C.X - th.G.A[0], C.Y - th.G.A[1]) / k > (th.G.drift ? 1.0 : P ? (C.free ? 0.6 : 0.8) : th.K ? 0.6 : 0.4) || (C.free && !P && C.v > 2.5))) { freeFeet(C, th); if (!P && !th.K && !th.gone) th.freed = false; return false; }
+  if (!still && (hyp(C.X - th.G.A[0], C.Y - th.G.A[1]) / k > (th.G.drift || th.G.on ? 1.0 : P ? (C.free ? 0.6 : 0.8) : th.K ? 0.6 : 0.4) || (C.free && !P && C.v > 2.5))) { freeFeet(C, th); if (!P && !th.K && !th.gone) th.freed = false; return false; }
   for (const ft of C.feet) {
     const x = footAt(th.G, ft.i, th.fu, ft);
     if (x >= 0) {
