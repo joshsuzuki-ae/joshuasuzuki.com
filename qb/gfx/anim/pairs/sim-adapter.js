@@ -4,6 +4,7 @@
 
 import { hypot2 } from "../../../js/gameday/hypot.js";
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { offTheBall } from "./runblock/read.js";
 export const buildOf = (p) => (p.pos === "QB" ? "quarterback" : p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" ? "lineman" : "receiver");
 
 // Pairs locked in a block right now.
@@ -99,8 +100,9 @@ export function outsideOf(s, a, b) {
   return -(b.y - a.y) * side > 0 ? 1 : -1;
 }
 
-// A spare blocker standing free beside an engaged rusher.
-export const isSpare = (s, p) => p.side === "O" && !!p.block && !p.block.engaged && !(p.down > 0) && s.phase === "live" && !(p.screenBlock && p.screenBlock.released) && !p.block.rusherId;
+// A spare blocker standing free beside an engaged rusher. On a run the
+// run-block layer has him.
+export const isSpare = (s, p) => p.side === "O" && !!p.block && !p.block.engaged && !(p.down > 0) && s.phase === "live" && !(p.screenBlock && p.screenBlock.released) && !p.block.rusherId && !offTheBall(s);
 
 // The stretch of the field (in y) that the ball must stay in to agree
 // with the result.
