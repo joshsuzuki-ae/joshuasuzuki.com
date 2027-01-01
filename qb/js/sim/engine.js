@@ -1,3 +1,5 @@
+import { fakeEyes } from "./play-action.js";
+import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
@@ -39,6 +41,7 @@ import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { bentLane } from "./free-scramble.js";
+import { freeTuck } from "./free-scramble.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
@@ -3263,11 +3266,13 @@ function planBodies(state) {
   for (const r of state.receivers) {
     if (r.status === "blocking" || !runsRoute(r.route)) continue;
     const covert = !!r.busted || r.route.key !== r.routeKey || !!r.route.vsMan;
+    if (state.playAction && holdFakeRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) })) continue;
     planRpoRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) });
   }
-  spaceRoutes(state);
+  if (!state.playAction) spaceRoutes(state);
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
+  if (state.playAction) planPlayAction(state);
 }
 
 function snap(state) {
@@ -4050,6 +4055,10 @@ function predictPath(r, T, state, thrown) {
     }
     return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
   }
+  if (state.playAction && sellsFake(state, r) && r.route.run && (r.status === "route" || r.status === "check")) {
+    const f = fakeAhead(state, r, T, 0, thrown);
+    return { x: clamp(f.x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(f.y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
+  }
   if (r.route && r.route.run && (r.status === "route" || r.status === "check")) {
     const at = routeAhead(state, r, T, r.contact && !thrown ? Math.max(0, r.contact.until - state.t) : 0, thrown);
     const minEdge = !r.route.vertical ? Math.min(sidelineEdge(state), Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
@@ -4383,7 +4392,7 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
-    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.rpoRun && (rpoTakes(state, b) || rpoLine(state, b, dt))) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
+    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.playAction && sellsFake(state, b)) && !(state.rpoRun && (rpoTakes(state, b) || rpoLine(state, b, dt))) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
     const back = state.byRole.rb;
     if (back && takingHandoff(state, back)) {
       if (state.mesh) meshStep(state, back, dt);
@@ -4574,16 +4583,17 @@ function leavePocket(state, dir, ax, ay) {
   log(state, "scramble", "Scramble drill!");
 }
 
-// The QB under setup.freeScramble, from his first steered step. Returns
-// false while the drop still has him and nothing has been steered.
+// The QB under setup.freeScramble, from his first steered step or his
+// assisted run. Returns false until then.
 function updateFreeQb(state, dt) {
   const qb = state.qb;
   const t = state.t;
   const input = state.moveInput;
   const manual = input && input.manual && (input.x || input.y) && freeReady(state) ? input : null;
   if (!state.free) {
-    if (!manual) return false;
-    startFree(state);
+    if (!manual && !freeTuck(state)) return false;
+    if (manual) startFree(state);
+    else startFree(state).tuck = true;
   }
   const f = state.free;
   if (manual) {
@@ -4713,7 +4723,7 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
-  if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
+  if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state)) || freeTuck(state)) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
     // Scripted drop: catch the snap, get to the launch point on time.
@@ -4929,6 +4939,7 @@ function updateEyes(state, dt) {
     if (p) {
       eyes.x = p.x;
       eyes.y = p.y;
+      if (state.playAction) fakeEyes(state, eyes, p);
     }
   }
   if (eyes.fallback || !Number.isFinite(eyes.x) || !Number.isFinite(eyes.y)) {
@@ -5069,6 +5080,7 @@ function receiverStep(state, r, dt) {
   if (state.physics !== 2) return receiverMove(state, r, dt);
   if (state.rpoRun && rpoBackStep(state, r, dt)) return;
   const run = r.route && r.route.run;
+  if (state.playAction && fakeStep(state, r, dt)) return run && trackBreaks(r, state.t);
   if (run && !run.left) {
     trackBreaks(r, state.t);
     return receiverMove(state, r, dt);
@@ -5794,7 +5806,9 @@ function defenderStep(state, d, dt) {
   }
   if (!(state.free && state.screen && freeRally(state, d)) && rallyToBubble(state, d, dt)) return;
   // Play-action: linebackers step up on the fake before they drop.
-  if (d.ai.paBite && state.t < state.drop.fake + d.ai.biteHold) {
+  if (d.ai.bite) {
+    if (biteStep(state, d, dt)) return;
+  } else if (d.ai.paBite && state.t < state.drop.fake + d.ai.biteHold) {
     steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 * d.ai.paBite });
     d.faceTarget = { x: state.qb.x, y: state.qb.y };
     return;
