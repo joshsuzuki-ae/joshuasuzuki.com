@@ -1,4 +1,5 @@
-import { FIELD_WIDTH, NUMBERS_LEFT, NUMBERS_RIGHT, OL_SPACING } from "./field.js";
+import { FIELD_WIDTH, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
+import { LINE_SPLIT, INLINE_TE, WING_OUT } from "./field.js";
 import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
 
@@ -1060,7 +1061,7 @@ export function alignFormation(formKey, dir, ballX, los, opts = {}) {
   const out = [];
   const olNames = ["LT", "LG", "C", "RG", "RT"];
   for (let i = 0; i < 5; i++) {
-    out.push({ label: olNames[i], pos: "OL", role: "ol", x: ballX + (i - 2) * OL_SPACING, y: los - (i === 2 ? 0.4 : 0.75) });
+    out.push({ label: olNames[i], pos: "OL", role: "ol", x: ballX + (i - 2) * LINE_SPLIT, y: los - (i === 2 ? 0.4 : 0.75) });
   }
   const qbDepth = f.qb === "gun" ? 5 : f.qb === "pistol" ? 4 : 0.9;
   out.push({ label: "QB", pos: "QB", role: "qb", x: ballX, y: los - qbDepth });
@@ -1078,10 +1079,10 @@ export function alignFormation(formKey, dir, ballX, los, opts = {}) {
         x = opts.condensed ? ballX + side * 5.6 : ballX + side * Math.max(6.5, (Math.abs(wx - ballX) + 3.9) / 2);
         break;
       case "detached":
-        x = ballX + side * 5.2;
+        x = ballX + side * (f.skill.some((q) => q.align === "inline" && (q.side ?? (q.role.startsWith("b") ? -1 : 1)) * dir === side) ? WING_OUT : 5.2);
         break;
       case "inline":
-        x = ballX + side * (2 * OL_SPACING + 1.25);
+        x = ballX + side * INLINE_TE;
         break;
       case "bunchPoint":
         x = ballX + side * 8.5;
