@@ -128,6 +128,11 @@ test("a run logged without an opening comes forward and never flips his hips", (
   assert.equal(drill({ cover: log("zone", null, [0.3, "run"]), go: back(2), secs: 1.5 }).turned, -1);
   const o = drill({ cover: log("zone", null, [0.3, "run"]), go: (t) => [0, -Math.min(5, t * 6)], secs: 1.5 });
   assert.ok(o.at(1.4).open && o.rows.every((w) => w.off < 0.4));
+  // Following motion across the field through the snap, he runs on.
+  for (const led of [true, false]) {
+    const c = drill({ cover: log("off", null, [0.15, "run"]), pos: "S", go: () => [7, -0.5], watch: (t) => -Math.min(1.5, t * 7.5), led, secs: 0.8 });
+    assert.ok(c.rows.every((w) => w.open) && Math.abs(wrap(c.at(0.5).head)) < 0.6, `heading ${c.at(0.5).head}`);
+  }
 });
 
 test("techniques: press holds square, bail runs side-on, and both are guessed without a record", () => {

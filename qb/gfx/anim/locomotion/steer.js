@@ -330,7 +330,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       else if (told) open = K.ask === ASK.run ? !K.hold && (r > 0.9 || v > 2.2 || K.go) : v > most + 1 || K.go;
       else open = r < 0.9 ? v > 2.6 : v > most || ((turned || K.go) && !K.hold && v > 1.2);
       if (!fresh && open !== (S.way === 0 && Math.abs(wrap(dir - prev)) < 1.2) && v > 2) open = S.way === 0;
-      if (K.chase && !led && Number.isFinite(K.toward) && v > 3) open = true;
+      if (K.chase && Number.isFinite(K.toward) && v > 3) open = true;
     } else if (!S.opened) {
       let want = false, wait = 0.05;
       if (runs && K.go && (r >= 0.9 || v < 1.2)) { want = true; wait = 0.02; }
