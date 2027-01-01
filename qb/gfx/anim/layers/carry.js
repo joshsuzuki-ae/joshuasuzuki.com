@@ -339,7 +339,7 @@ function breaks(m, F, C) {
   if (C.mode !== "held" || !(C.t > 0.12) || (C.hop > 0 && C.t < 0.3) || I.speed < 2.5 || !moveSoon(m, F)) return false;
   if (cut) return true;
   const h = Math.atan2(I.vy, I.vx) - m.frame.face;
-  return Math.abs(wrap(hipYaw(m.fk) - h)) < 0.7 && Math.abs(wrap(chestYaw(m.fk) - h)) < 1.2;
+  return Math.abs(wrap(hipYaw(m.fk) - h)) < 1 && Math.abs(wrap(chestYaw(m.fk) - h)) < 1.8;
 }
 function runs(m, F) {
   const I = m.intent, s = F.play, C = m.catcher;
@@ -364,7 +364,7 @@ export default function create() {
       // Cuts of his own replace the stride's.
       const st = m.anim.sel && m.anim.sel.st;
       if (st && st.mode === "loco") {
-        if ((G.w > 0.5 || G.soon) && !G.let) {
+        if ((G.w > 0.5 || G.soon || (G.quick && G.act)) && !G.let) {
           if (m.intent.speed > 3.2 && st.cool < 0.1) { st.cool = 0.1; G.held = true; }
           if (G.act && st.sector === 0) keepStep(G, st, dt);
         } else if (G.held) {

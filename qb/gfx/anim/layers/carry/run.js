@@ -621,7 +621,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   const s = F.play, I = m.intent, f = m.frame, t = nowOf(F);
   const hit = !snap && m.owned > 0 && !m.over;
   if (snap) { resetRun(G); G.w = on ? 1 : 0; }
-  else if (on) { G.w = Math.min(1, G.w + dt / (G.soon || (G.quick && G.act && !G.path) ? 0.16 : 0.22)); G.gone = 0; }
+  else if (on) { G.w = Math.min(1, G.w + dt / (G.soon || (G.quick && G.act) ? 0.16 : 0.22)); G.gone = 0; }
   // Under a tackle the pose beneath holds while the tackle takes over.
   // Otherwise it holds a moment through the jolt of the hit, then fades.
   else if (!(hit && m.keeps && m.owned < 1) && (G.gone += dt) > SETTLE) {
@@ -726,7 +726,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         const hy = G.h0 + ret + turn * (G.ret ? smooth(-0.08, 0.2, u) : kind === "juke" ? 0.45 * smooth(-0.06, 0.14, u) + 0.55 * smooth(0.1, 0.36, u)
           : G.quick ? 0.5 * smooth(-0.1, 0.14, u) + 0.5 * smooth(0.08, 0.36, u) : 0.3 * smooth(-0.1, 0.18, u) + 0.7 * smooth(0.12, 0.5, u));
         // Still coming round out of the catch, he is turned more gently.
-        const ease = G.soon ? smooth(0.25, 0.5, since) : 1;
+        const ease = G.soon ? lerp(smooth(0.9, 0.4, Math.abs(wrap(hy - G.shape.yaw))), 1, smooth(0.35, 0.55, since)) : 1;
         A.yaw = hy; A.yawW = (G.quick ? 0.8 : 0.7) * w * ease;
         const base = lerp(0, wrap(A.chest - hy), A.chestW * (1 - smooth(-0.1, 0.3, u)));
         A.chest2 = hy + base; A.chest2W = Math.max(A.chestW, 0.85 * w * ease); A.mix2 = smooth(0, 0.5, w);
