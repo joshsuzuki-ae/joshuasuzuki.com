@@ -2,7 +2,7 @@ import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
-import { letGoStep } from "./screen-play.js";
+import { letGoStep, squareUp } from "./screen-play.js";
 import { isWide, inNarrow, narrow } from "./front.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
@@ -419,6 +419,7 @@ export function blockStep(state, b, dt) {
   if (!blk) return;
   if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
+  if (state.screen && squareUp(state, b, r, dt, setPoint)) return;
   // The ball is out and his man has shed him (or he had none): he jogs
   // toward where it's going, as a lineman does after a pass.
   if (state.phase === "air" && !(r && r.rush.phase === "engaged")) {
