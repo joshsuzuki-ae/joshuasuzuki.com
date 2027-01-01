@@ -15,7 +15,7 @@ export const PINS = {
   editRun: ["2026-12-30", "shanahan", "run", 0.5],
   endTackle: ["2026-12-29", "mccarthy", "best"],
   endCatch: ["2027-02-06", "shanahan", "o_Y", 1.2, "bullet"],
-  endTouchdown: ["2027-01-06", "reid", "o_X", 0.6, "bullet"],
+  endTouchdown: ["2027-01-06", "reid", "o_X", 0, "bullet"],
   endPick: ["2027-01-06", "reid", "o_H", 0.6, "bullet"],
   endRun: ["2026-12-30", "shanahan", "run", 0.5],
   endOut: ["2027-01-03", "mcvay", "o_F", 1.2, "bullet"],
@@ -25,7 +25,8 @@ export const PINS = {
   watchNear: ["2027-02-01", "mccarthy", "o_RB", -0.6, "bullet"],
   watchScore: ["2027-01-06", "reid", "o_X", 0, "bullet"],
   calmTape: ["2026-12-29", "mccarthy", "best"],
-  longFilm: ["2027-02-05", "mccarthy", "o_Y", 0.6, "touch"],
+  longFilm: ["2027-01-17", "mccarthy", "o_Z", -0.6, "touch"],
+  holdFall: ["2026-12-28", "reid", "deep"],
   downedSack: ["2026-12-30", "shanahan", "hold"],
   // [date, book, at, who] for the helmet replay's crossings.
   crossThrown: ["2027-01-15", "shanahan", "deep", "o_RB"],
