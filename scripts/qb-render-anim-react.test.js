@@ -32,7 +32,7 @@ const core = (o = {}) => mods.core.createCore({ ...env, layers: ["react"], ...o 
 const play = (P) => mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
 const snap = (id) => play(mods.plays.PLAYS.find((p) => p.id === id));
 // Plays to use when the shared ones no longer end as these tests need.
-const PICKED = { date: "2027-01-10", book: "reid", pick: "o_RB", at: 4 };
+const PICKED = { date: "2026-12-27", book: "shanahan", pick: "o_Y", at: 3.2 };
 const CARRIED = { date: "2027-01-06", book: "reid", pick: "o_RB", at: 3.2 };
 const ending = (id, kind, spare) => (snap(id).finish().state.result.kind === kind ? snap(id) : play(spare));
 // A core showing one state, `step(seconds)` moving it on.

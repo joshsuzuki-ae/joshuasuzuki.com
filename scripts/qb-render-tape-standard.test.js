@@ -21,6 +21,8 @@ test.before(async () => {
     Mo: "js/gameday/motion.js", C: "js/gameday/captured.js", B: "js/gameday/ball.js", H: "js/gameday/handoff-time.js",
     three: "js/gameday/vendor/three.module.min.js", I: "gfx/anim/intent.js",
     S: "js/gameday/scene.js", Ov: "js/gameday/overlay.js", P: "gfx/overlay/plan.js",
+    L: "js/gameday/laid-lane.js", G: "js/gameday/get-off.js", Lens: "js/gameday/lens-ease.js",
+    Turn: "fp/js/camera/head-turn.js", Lanes: "gfx/anim/lanes.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const b = fs.readFileSync(path.join(qb, "js/gameday/assets/mocap.bin"));
@@ -54,7 +56,7 @@ function picture(s, men, scale = 1.14) {
 
 // Fixed cases: a late start, and throws arriving at different heights.
 const LATE_STARTS = [["smash", "cover1", 3], ["stick", "cover2", 2], ["verts", "cover2", 6]];
-const CATCH_HEIGHTS = [["bullet", 3], ["touch", 5], ["lob", 8]];
+const CATCH_HEIGHTS = [["bullet", 2], ["touch", 8], ["lob", 4]];
 
 test("the snap's flight is known before the snap, for every call and depth", () => {
   const { snapDuration, SNAP_TIME } = M.B;
@@ -238,4 +240,77 @@ test("the reading aids go once a sack makes contact, live and on the tape", () =
   assert.equal(s.result.kind, "sack");
   assert.deepEqual(aids(onTape(s, 1, "live")), all, "rewound to before it");
   assert.deepEqual(aids(onTape(s, s.tackle.t0 + 0.1, "live")), [], "and on into it");
+});
+
+test("a spare back in a shaped pocket is given the side he sets off to", () => {
+  // The side the head turn, the lanes and the way round him each give.
+  const sides = (s, p) => {
+    const it = { p, x: s.qb.x, y: s.qb.y };
+    M.Mo.createRoundQb().update([it], s, { scale: 1.14, dt: 0, cut: true });
+    return [M.Turn.passSide(s, p), M.Lanes.sideFor(s, p, s.defense.map((d) => ({ p: d }))), Math.sign(it.x - s.qb.x)];
+  };
+  const check = (s, p, name) => {
+    const side = M.L.spareSide(s, p);
+    assert.ok(side === 1 || side === -1, name);
+    assert.equal(M.L.spareSide(onTape(s, 0.5, "live"), p), side, `${name}: the same on the tape`);
+    assert.equal(M.L.spareSide(Object.assign(Object.create(s), { physics: 1 }), p), 0);
+    until(s, (s) => s.t >= 0.3, "under way");
+    assert.deepEqual(sides(s, p), [side, side, side], `${name}: every lane takes it`);
+    assert.deepEqual(sides(onTape(s, s.t, "live"), p), [side, side, side], `${name}: every lane on the tape`);
+    until(s, (s) => s.t >= s.drop.fake, "the fake");
+    assert.equal(Math.sign(p.x - s.qb.x), side, name);
+  };
+  const spare = (p) => !!p.block && !p.block.rusherId;
+  for (const concept of ["paShot", "yankee", "longDig", "paBoot"]) for (const dir of [1, -1]) {
+    const s = snapped({ formation: "aceTwins", concept, dir }), rb = s.byRole.rb;
+    // (A fake the simulation lays out names his side itself.)
+    if (!s.playAction && spare(rb)) check(s, rb, `${concept} ${dir}`);
+  }
+  // The fullback in the I is spare beside a laid-out fake as well.
+  for (const concept of ["drift", "yankee"]) for (const dir of [1, -1]) {
+    const s = snapped({ formation: "iPro", concept, dir }), fb = s.byId.o_F, rb = s.byRole.rb, name = `fullback ${concept} ${dir}`;
+    assert.ok(spare(fb) && !M.L.fakeLaneOn(s, fb), `${name}: spare`);
+    check(s, fb, name);
+    // Whichever way the other back's fake is laid out.
+    const side = M.L.spareSide(s, fb);
+    const laid = Object.assign(Object.create(s), { playAction: { kind: "drop", side: -side, rb: rb.id, t: 1, go: 0.2, out: 1.1, off: null, cross: false } });
+    assert.deepEqual(sides(laid, fb), [side, side, side], `${name}: beside a laid fake`);
+    assert.deepEqual(sides(laid, rb), [-side, -side, -side], `${name}: the laid side comes first`);
+  }
+});
+
+test("a rusher off the ball brakes his turn early until his first block, live and on the tape", () => {
+  const s = snapped({ formation: "aceTwins" }), d = s.byId.d_LE;
+  M.E.step(s);
+  assert.equal(M.G.turnBrake(s, d), 1);
+  assert.equal(M.G.turnBrake(s, s.byId.o_LT), 2);
+  assert.equal(M.G.turnBrake(Object.assign(Object.create(s), { physics: 1 }), d), 2);
+  until(s, (s) => s.blocks.some((b) => b.on === d.id), "his first block");
+  const b = s.blocks.find((q) => q.on === d.id);
+  assert.equal(M.G.turnBrake(s, d), 2);
+  assert.equal(M.G.turnBrake(onTape(s, DT, "live"), d), 1);
+  assert.equal(M.G.turnBrake(onTape(s, b.t0 + DT, "live"), d), 2);
+});
+
+test("a man the lens comes up to starts giving way before he reaches it and is never let on", () => {
+  const s = snapped(), d = s.byId.d_LE, draw = picture(s, [d], 1);
+  until(s, (s) => s.t >= 0.5, "under way");
+  assert.ok(M.Lens.easesOff(d));
+  const old = { ...d, attrs: { ...d.attrs, body: 1 } };
+  assert.ok(!M.Lens.easesOff(old));
+  // Brings an eye at chest height straight at him: how far he is moved at each step.
+  const walk = (p) => {
+    const guard = M.C.createEyeGuard(), out = [];
+    for (let i = 0; i <= 60; i++) {
+      const [{ it, J }] = draw(), far = 1.2 - i * 0.015;
+      const eye = [J.pelvis[0], J.pelvis[1] - far, J.chest[2]];
+      guard.clear([{ p: s.qb }, { ...it, p, J }], s.qb.id, 1 + i * DT, eye, i === 0);
+      out.push(Math.hypot(J.pelvis[0] - eye[0], J.pelvis[1] - eye[1]) - far);
+    }
+    return out;
+  };
+  const eased = walk(d), plain = walk(old);
+  const first = (o) => o.findIndex((v) => v > 1e-6);
+  assert.ok(first(plain) > 0 && first(eased) < first(plain), `${first(eased)} ${first(plain)}`);
+  eased.forEach((v, i) => assert.ok(v >= plain[i] - 0.01 && v < plain[i] + 0.8, `${i}: ${v} against ${plain[i]}`));
 });

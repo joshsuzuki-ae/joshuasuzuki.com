@@ -244,17 +244,42 @@ test("the ring and shadow lie under the drawn body", async () => {
 
 // Runs a play with every man on offense through the routing, and tells
 // `each` about every frame.
-function routed(w, state, { scale = 1.14, eyes, until = 3, each, act, posed } = {}) {
+function routed(w, state, { scale = 1.14, eyes, until = 3, each, act, steer, posed } = {}) {
   const R = w.M.createRoundQb();
   if (state.phase === "presnap") w.E.command(state, { type: "snap" });
   while (state.phase !== "dead" && state.t < until) {
     if (act) act(state);
     w.E.step(state);
+    if (steer) steer(state);
     const list = state.offense.map((p) => ({ p, x: p.x, y: p.y, ...(posed ? { pose: { kind: "run", face: p.facing } } : {}) }));
     R.update(list, state, { scale, dt: 1 / 60, eyes });
     each(list, R);
   }
   return R;
+}
+
+// Where the simulation carries the faking back clear of the quarterback
+// itself (a laid-out fake, state.playAction, or a back left in to block in
+// a pocket it shapes, state.pocket), he is held on the quarterback's line
+// and keeps his way up the field. `stops`: he runs up that line at 3.5 yd/s
+// and pulls up once 1.5 yards past the quarterback.
+function throughFake({ stops = false } = {}) {
+  let rb = null;
+  let y = null;
+  let v = 3.5;
+  return (state) => {
+    const F = state.playAction;
+    if (!rb) rb = F ? F.rb && state.byId[F.rb] : state.pocket && state.drop.fake && state.byRole.rb && state.byRole.rb.block ? state.byRole.rb : null;
+    if (!rb) return;
+    rb.x = state.qb.x;
+    rb.vx = 0;
+    if (!stops) return;
+    if (y === null) y = rb.y;
+    if (y > state.qb.y + 1.5) v = Math.max(0.3, v - 14 / 60);
+    y += v / 60;
+    rb.y = y;
+    rb.vy = v;
+  };
 }
 
 test("a back coming up the quarterback's line goes round him, starting early, after a play-action fake too", async () => {
@@ -268,6 +293,7 @@ test("a back coming up the quarterback's line goes round him, starting early, af
       const was = new Map();
       routed(w, state, {
         scale,
+        steer: throughFake(),
         each(list) {
           for (const { p, x, y } of list) {
             const off = [x - p.x, y - p.y];
@@ -406,6 +432,7 @@ test("a back who has slowed past the quarterback eases back onto his line as the
     let worst = 0;
     routed(w, state, {
       until: 2.6,
+      steer: throughFake({ stops: true }),
       each(list) {
         for (const it of list) {
           const { off, v, back, sp } = track(it);

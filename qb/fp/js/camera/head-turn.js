@@ -28,6 +28,7 @@ import { DOWNFIELD, DEG, clamp, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./head-turn-model.js";
 import { DROPS } from "../../../js/sim/offense.js";
 import { struggleOf, dropPathAt } from "./measured.js";
+import { spareSide } from "../../../js/gameday/laid-lane.js";
 
 export const TURN_LEVELS = Object.freeze({ full: 1, reduced: 0.5, off: 0 });
 export const TURN_LIMITS = Object.freeze({ pitch: 0.3, roll: 0.06, fov: 0.12 });
@@ -100,6 +101,9 @@ export function passSide(s, rb) {
   // met on the side he comes from.
   const F = s.playAction;
   if (F && (F.side === 1 || F.side === -1) && (rb ? F.rb === rb.id : F.rb == null)) return rb && F.cross ? -F.side : F.side;
+  // With nobody to block in a pocket it shapes, he goes where it sends him.
+  const spare = rb && s.qbStart ? spareSide(s, rb) : 0;
+  if (spare) return spare;
   const from = s.qbStart || s.qb, to = s.dropTarget || from;
   if (!rb) return s.bootSide ? -Math.sign(s.bootSide) : Math.sign(s.dir || 1);
   const home = rb.home || rb, route = rb.route || {};
