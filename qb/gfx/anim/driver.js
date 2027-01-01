@@ -32,7 +32,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart()), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-  let pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
+  let fallers = null, pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
   const lastSeen = { play: null, t: null, phase: null, replay: false };
 
   // frame: as scene.js and the renderer take it.
@@ -44,12 +44,12 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     let fl = falls.get(s);
     if (!fl) falls.set(s, (fl = { deadAt: null, set: null }));
     const tail = !!(play.incompleteTail && play.incompleteTail.active);
-    if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); } }
+    if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); if (fallers) fl.set = fallers(s, fl.set); } }
     else { fl.deadAt = null; fl.set = null; }
     const ctx = { state: play, lead, huddle: !!frame.huddle, fallers: frame.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!frame.replay, snap: !!frame.cut, eyes: frame.eyes, eyesUp: frame.eyesUp || 0, alone: eyeGuard.alone(), driven: true };
     if (tape && frame.steadyEye) ctx.keepsTape = true;
     if (vis) ctx.unseen = (p) => seen(vis.v, p.x, p.y) < 0.2;
-    if (frame.fallers !== undefined) { ctx.fallers = frame.fallers; ctx.deadFor = frame.deadFor || 0; }
+    if (frame.fallers !== undefined) { ctx.fallers = fallers ? fallers(s, frame.fallers) : frame.fallers; ctx.deadFor = frame.deadFor || 0; }
     const first = drawnAt === null;
     const dt = first ? 0 : undust(Math.min(0.1, Math.max(0, now - drawnAt)));
     drawnAt = now;
@@ -163,5 +163,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; } };
+  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
 }

@@ -26,6 +26,7 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
+import { withTakedown, UNDER } from "./takedown/index.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
@@ -129,7 +130,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
   return slots;
 }
 
-export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false, fresh = false } = {}) {
+export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false, fresh = false, takedown = null } = {}) {
   // `fresh`: every pose `poseOf` gives is the director's to keep.
   const mine = (P) => (fresh ? P : P.clone());
   const rested = new Map();
@@ -164,9 +165,12 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   const looked = (id) => { const L = look(id), d = L && back(id); return d ? { ...L, x: L.x + d[0] * scale, y: L.y + d[1] * scale } : L; };
   const everyone = () => [...s.offense, ...s.defense];
   const world = (P) => (scale === 1 ? P : rescale(P, scale));
-  const busy = (id) => { for (const o of pairs.values()) if (o.a.id === id || o.b.id === id) return true; return false; };
+  // The struggle the simulation is playing out (takedown/), whose men are left to it.
+  let down = null;
+  const taken = (id) => down !== null && down.has(id, tick * DT);
+  const busy = (id) => { if (taken(id)) return true; for (const o of pairs.values()) if (o.a.id === id || o.b.id === id) return true; return false; };
   // Free, or nearly done handing back from an earlier block.
-  const released = (id) => { for (const o of pairs.values()) if ((o.a.id === id || o.b.id === id) && !(o.c.outcome && o.c.share < 0.4)) return false; return true; };
+  const released = (id) => { if (taken(id)) return false; for (const o of pairs.values()) if ((o.a.id === id || o.b.id === id) && !(o.c.outcome && o.c.share < 0.4)) return false; return true; };
   // On his way out of a block or a set.
   const going = (id) => {
     if (loose.has(id) || (watch && watch.leaving(id))) return true;
@@ -285,7 +289,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     // times the pair's.
     spec.sim = { state: () => s, a, b, scale };
     if (block) Object.assign(spec, { edge: !!(b.rush && b.rush.edge), out: outsideOf(s, a, b), shedIn: () => shedIn(s, b), around: extras ? () => around(a, b) : null, help: () => o.help,
-      run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b),
+      run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b) || taken(a.id) || taken(b.id),
       // Once the ball is out the rep stays as it stood.
       odds: b.rush ? () => (s.phase === "live" ? (o.odds = oddsOf(s, b)) : o.odds ?? 0.5) : null, deal: { n: dealt++, o: hash(`${seed}|${snap}`) & 0xffff },
       others: () => { const l = []; for (const q of pairs.values()) if (q !== o && q.c.core.move) l.push(q.c.core.move); return l; } });
@@ -324,7 +328,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
 
   function keep(id, P, kept, meta, share, mix = share, under = null) {
     const old = live.get(id);
-    live.set(id, { P: P.twin(), of: P, was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix });
+    const now = { P: P.twin(), of: P, was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix };
+    if (takedown) { now.share = share; now.kept = share < 1 ? kept.twin() : null; }
+    live.set(id, now);
     const tr = recording.pose(tick, id, meta, world(kept), share, between && get ? () => under || own(id) : null);
     tr.holds = meta.kind === "tackle" || meta.kind === "sack";
   }
@@ -385,13 +391,13 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function think() {
     for (const e of edits.values()) { e.goal = 0; e.join = 0; e.ox = 0; e.oy = 0; e.best = -1; }
     const c = anticipation ? carrierOf(s) : null;
-    if (c && !busy(c.id)) {
+    if (c && (!busy(c.id) || taken(c.id))) {
       // Every likely tackler gathers himself; the carrier braces for the worst.
       const C = man(c);
       let most = 0, who = null;
       const pocket = running(s) ? 0.9 : 0.6;
       for (const d of s.defense) {
-        if (!chasing(s, d) || loose.has(d.id)) continue;
+        if (!chasing(s, d) || loose.has(d.id) || taken(d.id)) continue;
         const w = threat(C, man(d));
         // One still coming out of a block is seen coming all the same.
         if (busy(d.id)) { if (extras && w > most) for (const o of pairs.values()) if (o.b === d && o.kind === "block" && o.c.outcome) { most = w; who = d; } continue; }
@@ -399,9 +405,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         want(d.id, "rush", "anticipate", c.id, [C.x, C.y], { w });
         if (w > most) { most = w; who = d; }
       }
-      if (who && brace) { const D = man(who); want(c.id, "brace", "anticipate", who.id, [D.x, D.y], { w: most * pocket }); }
+      if (who && brace && !taken(c.id)) { const D = man(who); want(c.id, "brace", "anticipate", who.id, [D.x, D.y], { w: most * pocket }); }
     }
-    if (extras) { spares(); if (s.phase !== "dead") giveWay(); if (fall) crowd(); }
+    if (extras) { spares(); if (s.phase !== "dead") giveWay(); if (fall && fall.on !== false) crowd(); }
     for (const [id, e] of edits) {
       const w = anticipate(e.a, e.goal, DT), j = sat(spring(e.j, e.join, e.join > e.j.x ? 11 : 7, DT));
       const O = e.best < 0 && s.phase !== "dead" && s.byId[e.on];
@@ -490,18 +496,21 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // beside the pile and reaches over it.
   function crowd() {
     const { c, a: A, b: Bm, sides } = fall, rest = c.core.rest || c.poses, t = c.t;
-    const lying = rest.map(span), clear = 0.8;
+    const take = fall.take, lying = rest.map(span), clear = take ? 0.7 : 0.8;
     const mid = [(rest[0].p[1][0] + rest[1].p[1][0]) / 2, (rest[0].p[1][1] + rest[1].p[1][1]) / 2];
     // Men still letting go of a block or a set give way too, where the fall is in sight.
-    const early = !!look && !!look(A.id) && !!look(Bm.id);
+    // Before the whistle another block may take him up from where that left him.
+    const early = !!look && !!look(A.id) && !!look(Bm.id) && !(take && s.phase !== "dead");
     if (fall.second === undefined) {
       const at0 = last.get(A.id) || man(A);
-      const near = (A.side === "D" ? s.offense : s.defense).filter((d) => d !== Bm && !(d.down > 0) && !busy(d.id) && gapOf(last.get(d.id) || man(d), at0) < 3);
+      const near = (A.side === "D" ? s.offense : s.defense).filter((d) => d !== Bm && !(d.down > 0) && !busy(d.id) && !(fall.take && fall.take.ids.has(d.id)) && gapOf(last.get(d.id) || man(d), at0) < 3);
       near.sort((p, q) => gapOf(p, A) - gapOf(q, A));
       fall.second = near[0] || null;
+      // A pile with men of its own needs nobody else reaching over it.
+      if (take && take.P.men.length > 2) fall.second = null;
     }
     for (const p of everyone()) {
-      if (p === A || p === Bm || p.down > 0) continue;
+      if (p === A || p === Bm || p.down > 0 || (fall.take && fall.take.ids.has(p.id))) continue;
       const held = busy(p.id) || loose.has(p.id) || (watch && watch.has(p.id));
       if (held && !(early && shown.has(p.id) && going(p.id) && look(p.id))) continue;
       const M = man(p);
@@ -541,11 +550,47 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const l = hypot2(ux, uy) || 1, r = Math.min(0.5, clear - d);
         g = [g[0] + (ux / l) * r, g[1] + (uy / l) * r];
       }
-      const dx = g[0] - at[0], dy = g[1] - at[1];
+      let dx = g[0] - at[0], dy = g[1] - at[1];
+      // Round a pile that forms while they are still running, a shorter
+      // step aside, taken up gradually.
+      if (take) [dx, dy] = clampLen([dx, dy, 0], 0.8 * ramp(t, -0.2, 0.5));
       if (hypot2(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
       if (held) edits.get(p.id).aside = true;
+    }
+  }
+
+  // Men joining the struggle leave whatever held them here. A block ends
+  // as any other does, so that the man left behind comes out of it the
+  // usual way. Anything else stays underneath while they ease in.
+  const seized = new Map();
+  function seize() {
+    for (const m of down.P.men) {
+      if (!taken(m.id)) continue;
+      let H = seized.get(m.id);
+      if (!H) {
+        const p = s.byId[m.id], e = live.get(m.id);
+        H = { left: Math.round(UNDER / DT), e: e || null, from: man(p), P: e && !e.edit ? e.P.twin() : null };
+        seized.set(m.id, H);
+        let ends = false;
+        for (const [k, o] of [...pairs]) if (o.a === p || o.b === p) { if (o.kind === "block") ends = true; else drop(k, o, [p]); }
+        if (ends) { H.e = H.P = null; edits.delete(m.id); continue; }
+        if (watch) watch.forget(m.id);
+        loose.delete(m.id); edits.delete(m.id); live.delete(m.id); shown.delete(m.id); before.delete(m.id);
+        if (e && !e.edit) live.set(m.id, e);
+      }
+      if (!H.e) continue;
+      if (H.left-- <= 0) { H.e = H.P = null; live.delete(m.id); continue; }
+      if (H.e.edit) { live.set(m.id, H.e); recording.edit(tick, m.id, H.e.meta, scaleEdit(H.e.edit, scale)); }
+      else {
+        const q = man(s.byId[m.id]), d = [q.x - H.from.x, q.y - H.from.y, 0], P = H.P.twin().shift(d), K = H.e.kept;
+        keep(m.id, P, K ? K.twin().shift(d) : P, H.e.meta, H.e.share ?? 1, H.e.mix);
+      }
+    }
+    if (!fall || fall.plan !== down.P) {
+      const rest = down.lying(), a = s.byId[down.R.carrier], b = s.byId[down.R.by];
+      fall = { take: down, plan: down.P, on: fall && fall.take ? fall.on : false, a, b, sides: fall && fall.take ? fall.sides : new Map(), c: { t: 0, poses: rest, core: { rest, poses: rest } } };
     }
   }
 
@@ -557,7 +602,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     const now = new Set();
     spans.clear();
     if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
-    const locked = findBlocks(s);
+    if (takedown) down = s.tackle ? takedown.of(s, tick * DT) : null;
+    if (down) { recording.asWas = true; seize(); }
+    const locked = down ? findBlocks(s).filter((q) => !taken(q.a.id) && !taken(q.b.id)) : findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
       const held = [];
       for (const o of pairs.values()) if (o.prox && !o.c.outcome) held.push({ a: o.a, b: o.b, age: o.n * DT });
@@ -572,7 +619,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
     if (s.phase === "dead" && !tackled && tick >= due) {
       tackled = true; recording.deadAt = tick * DT;
-      const t = findTackle(s);
+      const t = down ? null : findTackle(s);
       if (t) {
         // Keep the momentum they had just before the whistle.
         for (const p of [t.a, t.b]) { const m = man(p), o = last.get(p.id); if (o && hypot2(m.vx, m.vy) > hypot2(o.vx, o.vy)) last.set(p.id, m); }
@@ -615,6 +662,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       });
     }
     if (watch) watch.step();
+    if (down && fall && fall.take) { fall.c.t = tick * DT - down.P.fallT; if (tick * DT >= down.P.fallT - 0.2) fall.on = true; }
     think();
   }
 
@@ -700,6 +748,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
       if (watch) watch.reset();
+      down = null; seized.clear();
       tackled = false; due = -1; bridge = null; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
       recording.clear();
     },
@@ -718,7 +767,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
 // paceFall() turn on too, a tackle or sack recorded for a replay, or on a
 // live frame further behind than any ordinary frame, is never recorded
 // before its whistle. Ordinary live frames stamp it as ever.
-export function createSession(approach, { fade = 0, onTime = false, ...opts } = {}) {
+export function createSession(approach, opts = {}) {
+  return withTakedown((takedown) => session(approach, { ...opts, takedown }), opts);
+}
+function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
   const plays = new WeakMap(), memory = {}, fresh = !!opts.fresh;
   const mine = (P) => (fresh ? P : P.clone());
   let kept = new Map(), run = null, cur = null, hist = [], gap = DT, slots = new Map(), bodies = new Map(), lastT = null;
