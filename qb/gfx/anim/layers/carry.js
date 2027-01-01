@@ -1,11 +1,13 @@
-// Running with the ball: tucked high and tight, and answering the nearest
-// tackler with a stiff arm or by covering up behind a lowered shoulder.
-// See index.js for the hooks a layer may have.
-import { fkOf } from "../skeleton.js";
+// Running with the ball: tucked high and tight in one arm, upright in the
+// open, cutting and dodging on the way (carry/run.js), and answering the
+// nearest tackler with a stiff arm or by covering up behind a lowered
+// shoulder. See index.js for the hooks a layer may have.
+import { fkOf, blend } from "../skeleton.js";
 import { norm } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { chestYaw } from "./catch/body.js";
-import { bendTrunk, strideOf, tuck, freeArm } from "./carry/pose.js";
+import { bendTrunk, strideOf, tuck, freeArm, balanceArm } from "./carry/pose.js";
+import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt } from "./carry/run.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
 const FREE = new Set(["", "catch", "shoved", "shed"]);
@@ -13,16 +15,32 @@ const TIED = new Set(["block", "set", "help", "chip"]); // contact kinds of a ma
 const sp = () => ({ x: 0, v: 0 });
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
 const ramp = (v, g, up, down, dt) => clamp(g, v - dt / down, v + dt / up);
+// Like ramp, gathering and shedding pace so a change of mind is no jolt.
+function glide(R, g, up, down, dt) {
+  if (!(dt > 0)) return;
+  const n = Math.max(1, Math.ceil(dt * 120 - 1e-6)), h = dt / n, acc = 60;
+  for (let i = 0; i < n; i++) {
+    const d = g - R.cover, most = Math.min(Math.sqrt(2 * acc * Math.abs(d)), Math.abs(d) / h);
+    R.pace += clamp(clamp(Math.sign(d) * most, -1 / down, 1 / up) - R.pace, -acc * h, acc * h);
+    const x = R.cover + R.pace * h;
+    if (x <= 0 || x >= 1) { R.cover = clamp(x, 0, 1); R.pace = 0; }
+    else if (Math.abs(g - x) < 1e-3 && Math.abs(R.pace) < 1) { R.cover = g; R.pace = 0; }
+    else R.cover = x;
+  }
+}
 
 export const createRunner = () => ({
   w: 0, body: 0, on: false, move: "", foe: null, shoved: null, held: 0, rest: 0, broken: false,
   stiff: 0, cover: 0, aim: sp(), far: sp(), side: sp(), ride: 0, yaw: 0,
   bend: { b: [null, null], dt: 0 }, into: null, dt: 0, size: 0, share: 1,
+  // `act` names the cut, jump cut, juke or spin under way; `run` holds his
+  // running body.
+  act: "", run: createRun(), stamp: false, byHead: false, brace: 1, braced: false, told: false, pace: 0, shovedOnce: false, bal: { b: [null, null], dt: 0 },
 });
 function reset(R) {
   R.w = R.body = 0; R.on = false; R.move = ""; R.foe = R.shoved = null; R.held = R.rest = 0; R.ride = 0;
-  R.stiff = R.cover = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
-  R.bend.b[0] = R.bend.b[1] = null;
+  R.stiff = R.cover = R.pace = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
+  R.bend.b[0] = R.bend.b[1] = null; R.bal.b[0] = null; R.told = false; R.braced = false; R.shovedOnce = false;
 }
 
 // Whether he runs with the ball secured.
@@ -56,23 +74,55 @@ const me = { x: 0, y: 0, vx: 0, vy: 0 };
 const sideOf = (off) => clamp(Math.sin(off) * 1.3, -1, 1);
 // Whether tackler `it` is tied up with someone other than the carrier.
 function tied(it, m, F) {
+  if (F.play) return tiedUp(it, m, F);
   if (it.pose && it.pose.engaged) return true;
   const o = F.last(it.p.id);
   return !!o && o.owned > 0 && !!o.took && TIED.has(o.took.kind) && o.took.partner !== m.id;
 }
+// In play he covers up for a hit about to land in front of him. One
+// chasing from behind, or tied up a step away, leaves his arm free.
+// `reach` is how far off a tackle is tried; `calm` 0..1 how little he
+// minds men running alongside.
+function heed(it, held, way, k, reach, calm) {
+  const dx = it.x - me.x, dy = it.y - me.y, d = Math.hypot(dx, dy), gap = d - 0.8 * (k - 1);
+  if (gap > 5 || d < 1e-3) return 0;
+  const off = Math.abs(wrap(Math.atan2(dy, dx) - way));
+  if (held) return smooth(1.25, 0.85, gap) * smooth(1.6, 1, off);
+  const vx = me.vx - (it.p.vx || 0), vy = me.vy - (it.p.vy || 0), close = (vx * dx + vy * dy) / d;
+  let soon = 0;
+  if (close > 0.5) {
+    const v2 = vx * vx + vy * vy, tc = (vx * dx + vy * dy) / v2, miss = Math.hypot(dx - vx * tc, dy - vy * tc) / k;
+    const lead = lerp(0.6, 0.45, calm);
+    soon = smooth(lead, lead - 0.22, Math.max(0, gap - reach) / close) * smooth(lerp(2.1, 1.5, calm), lerp(1.2, 0.8, calm), miss) * smooth(0.6, 1.8, close);
+  }
+  const near = smooth(reach + lerp(0.6, 0.3, calm), reach + lerp(0.2, -0.1, calm), gap) * smooth(-2.5, 0, close);
+  const behind = smooth(lerp(1.6, 1.1, calm), lerp(2.1, 1.7, calm), off);
+  return Math.max(soon, near) * (1 - behind);
+}
+
 // Chooses and weighs his answer to the tacklers around him.
 export function read(R, m, F, dt, cut) {
-  const I = m.intent, k = F.scale || 1, face = m.frame.face + R.yaw;
+  const I = m.intent, k = F.scale || 1, G = F.play ? R.run : null;
+  const byHead = !!G && G.seen && I.speed > 2, face = byHead ? G.head : m.frame.face + R.yaw;
+  if (byHead !== R.byHead) {
+    // The same aim, read off the other heading.
+    if (R.stiff > 0 && G) R.aim.x = clamp(wrap(R.aim.x + (byHead ? m.frame.face + R.yaw - G.head : G.head - m.frame.face - R.yaw)), 0.2, 1.6);
+    R.byHead = byHead;
+  }
   me.x = m.frame.x; me.y = m.frame.y; me.vx = I.vx; me.vy = I.vy;
   const offOf = (it) => wrap(Math.atan2(it.y - me.y, it.x - me.x) - face);
   const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
+  if (G && told(R, m, F, G, dt, cut, offOf, farOf)) return;
   let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
+  const reach = G && F.play.physics === 2 ? 1.15 : 0.95;
+  // On a run he keeps going through men he is passing, until he is slowed.
+  const calm = G && G.seen && isRun(F.play, m) ? 1 - smooth(-1, -3, G.kin.accel) * (1 - G.press) : 0;
   for (const it of F.items) {
     const p = it.p;
-    if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down")) continue;
-    let v = pressing(me, it, k);
+    if (p.side === m.it.p.side || p.down > 0 || (it.pose && it.pose.kind === "down") || (G && p.id === G.beat)) continue;
+    let v = G ? heed(it, false, face, k, reach, calm) : pressing(me, it, k);
     const held = v > 0 && tied(it, m, F);
-    if (held) v *= 0.5;
+    if (held) v = G ? heed(it, true, face, k, reach, calm) : v * 0.5;
     if (p.id === R.foe) { mine = it; kept = v; }
     // The man he has shoved off gets no second answer while he stays near.
     if (p.id === R.shoved && v > 0.1) { still = true; continue; }
@@ -86,31 +136,103 @@ export function read(R, m, F, dt, cut) {
     const stiff = R.move === "stiff";
     // A stiff arm is one shove, over once he is past. It stays out while
     // he keeps running alongside.
-    const spent = stiff && ((R.held > 0.35 && (off > 2.2 || off < -0.1)) || R.held > (mine && farOf(mine) < 2 ? 1.6 : 0.8));
-    if (!mine || spent || (kept < 0.15 && R.held > 0.45) || (foe && foe !== mine && best > kept + 0.5 && R.held > 0.5)) {
+    const spent = stiff && ((R.held > 0.35 && (off > 2.2 || off < -0.1)) || R.held > (mine && farOf(mine) < 2 ? (G ? 0.9 : 1.6) : G ? 0.6 : 0.8));
+    const dodging = !!G && G.free > 0.3 && G.act !== "";
+    if (!mine || spent || dodging || (kept < 0.15 && R.held > (G && !stiff ? 0.3 : 0.45)) || (foe && foe !== mine && best > kept + 0.5 && R.held > 0.5)) {
       if (stiff && mine) { R.rest = 0.6; R.shoved = R.foe; if (foe === mine) foe = null; }
       R.move = ""; R.foe = null;
     }
   }
-  if (!R.move && foe && best > 0.45) {
+  if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin"))) {
     off = offOf(foe);
     let move = moveFor(off, I.speed);
-    if (move === "stiff" && (R.rest > 0 || busy)) move = "cover";
+    if (move === "stiff" && (R.rest > 0 || busy || (G && (G.act || G.press > 0.4 || !shoves(R, m, F, G, foe))))) move = "cover";
     // The arm waits until he is nearly in reach.
     if (move === "cover" || farOf(foe) < 3.3 / Math.sqrt(k)) {
       R.move = move; R.foe = foe.p.id; R.held = 0; mine = foe; kept = best;
+      if (move === "stiff") R.shovedOnce = true;
       if (R.stiff <= 0) { R.aim.x = clamp(off, 0.2, 1.6); R.aim.v = 0; R.far.x = farOf(mine); R.far.v = 0; }
       if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
     }
   }
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
   const gs = R.move === "stiff" ? (kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
-  R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
-  R.cover = cut ? gc : ramp(R.cover, gc, 0.28, 0.4, dt);
+  R.stiff = cut ? gs : ramp(R.stiff, gs, G && R.cover > 0.1 ? 0.28 : 0.22, 0.4, dt);
+  if (cut) { R.cover = gc; R.pace = 0; }
+  else if (G) glide(R, gc, 0.26, G.free > 0.3 ? 0.24 : 0.4, dt);
+  else R.cover = ramp(R.cover, gc, 0.28, 0.4, dt);
   if (R.move === "stiff") {
     spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt);
     spring(R.far, farOf(mine), 0.08, dt);
   } else if (R.move === "cover") spring(R.side, sideOf(off), 0.12, dt);
+}
+
+// A guessed stiff arm is an occasional thing, once a carry and mostly
+// once he has got going.
+function shoves(R, m, F, G, foe) {
+  const s = F.play, since = Number.isFinite(s.yacStart) ? s.t - s.yacStart : 9;
+  if (R.shovedOnce || since < 0.8) return false;
+  return hash(saltOf(s, m), idSalt(foe.p.id)) < lerp(0.2, 0.6, smooth(1, 2.5, since));
+}
+
+// A stiff arm the simulation recorded. The ball rides in the right arm, so
+// the left goes out at the man on that side; a man on the ball side is
+// met covered up. `r.side` is the way the carrier goes, away from him.
+function told(R, m, F, G, dt, cut, offOf, farOf) {
+  const r = G.stiffBy;
+  if (!r) {
+    if (R.told) { R.told = false; if (R.move === "stiff") { R.rest = 0.6; R.shoved = R.foe; } R.move = ""; R.foe = null; }
+    return false;
+  }
+  let it = null, best = 3.5, other = null, ob = 3;
+  for (const o of F.items) {
+    if (o.p.side === m.it.p.side) continue;
+    const d = Math.hypot(o.x - me.x, o.y - me.y), a = offOf(o);
+    if (o.p.id === R.foe && R.told) { it = o; best = -1; continue; }
+    if (a > -0.2 && a < 2.4) { if (d < best) { best = d; it = o; } }
+    else if (d < ob) { ob = d; other = o; }
+  }
+  // The man who missed is the one he answers.
+  let by = null;
+  if (G.stiffAt != null && !R.told) for (const o of F.items) if (o.p.id === G.stiffAt) { by = o; break; }
+  let shield = !!other && (r.side > 0 || !it);
+  if (shield) it = other;
+  if (by) { const a = offOf(by); shield = a < -0.5 || a > 2.6; it = by; }
+  // With no man in view there is nothing to shove.
+  if (!it) {
+    if (R.told) { R.told = false; R.move = ""; R.foe = null; }
+    return false;
+  }
+  const move = R.told ? R.move : shield ? "cover" : "stiff";
+  const off = offOf(it), far = farOf(it);
+  if (!R.told) {
+    R.told = true; R.move = move; R.foe = it.p.id; R.held = 0;
+    if (R.stiff <= 0) { R.aim.x = clamp(off, 0.2, 1.6); R.aim.v = 0; R.far.x = far; R.far.v = 0; }
+    if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
+  }
+  R.held += dt;
+  const gs = move === "stiff" ? 1 : 0, gc = 1 - gs;
+  R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.26 : 0.18, 0.3, dt);
+  if (cut) { R.cover = gc; R.pace = 0; } else glide(R, gc, 0.24, 0.3, dt);
+  if (gs) { spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt); spring(R.far, far, 0.08, dt); }
+  else spring(R.side, sideOf(off), 0.12, dt);
+  return true;
+}
+
+// Bracing for a hit is laid over the stride for tacklers well off. He
+// keeps most of his own carriage until he covers up.
+function unbrace(R, m, dt, cut) {
+  const G = R.run;
+  if (!((m.owned > 0 || m.leaving > 0) && m.over && m.took && m.took.kind === "anticipate")) return;
+  const w = ease(G.w) * m.wL;
+  const keep = lerp(1, 0.15 + 0.4 * ease(R.cover), w);
+  R.brace = cut || !R.braced ? keep : R.brace + (keep - R.brace) * damp(0.06, dt);
+  R.braced = true;
+  if (R.brace > 0.995) return;
+  const P = m.pose.p, B = m.base.p, dx = P[0] - B[0], dz = P[2] - B[2];
+  blend(m.pose, m.base, m.pose, R.brace);
+  P[0] = B[0] + dx; P[2] = B[2] + dz;
+  fkOf(m.sk, m.pose, m.fk);
 }
 
 function pose(R, m, dt, size, share) {
@@ -121,37 +243,95 @@ function pose(R, m, dt, size, share) {
   R.ride = m.cut ? ride : R.ride + (ride - R.ride) * damp(0.03, dt);
   // Covered up he bows in behind the free shoulder and turns the ball
   // away. Behind a stiff arm he leans off the tackler.
-  const side = R.side.x, c = cv * w, s = st * w, run = smooth(2, 7, m.intent.speed) * w * ease(R.body);
+  // The running body carries most of this itself.
+  const G = R.run, left = 1 - (G.seen ? ease(G.w) * m.wL : 0);
+  const side = R.side.x, c = cv * w, s = st * w, run = smooth(2, 7, m.intent.speed) * w * ease(R.body) * left;
   bendTrunk(sk, P0, fk,
-    c * lerp(-0.34, -0.24, smooth(-0.5, 0.8, side)) + s * 0.18,
-    0.04 * run + c * 0.16,
-    c * (0.12 + 0.08 * side) - s * 0.24);
+    left * (c * lerp(-0.34, -0.24, smooth(-0.5, 0.8, side)) + s * 0.18),
+    0.04 * run + left * c * 0.16,
+    left * (c * (0.12 + 0.08 * side) - s * 0.24));
   const b = tuck(sk, P0, fk, size, w, cv, R.ride * (1 - 0.6 * cv));
-  R.bend.dt = dt;
+  R.bend.dt = R.bal.dt = dt;
+  const bal = G.seen ? Math.max(G.arm * 0.7, G.brush) * w * (1 - Math.min(1, c + s)) : 0;
+  if (bal > 1e-3) balanceArm(sk, P0, fk, bal, G.brush, wrap(G.brushAt - m.frame.face), G.act === "spin", R.bal);
+  else R.bal.b[0] = null;
   if (c + s > 1e-3) {
-    const a = R.yaw + R.aim.x;
+    const a = (R.byHead ? wrap(G.head - m.frame.face) : R.yaw) + R.aim.x;
     freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend);
   } else R.bend.b[0] = null;
   fkOf(sk, P0, fk);
 }
 
+function runnerOf(m) {
+  const R = (m.runner = createRunner());
+  // Runs inside the catch's hold, so a fault here must stay here.
+  R.into = () => {
+    try { if (m.grip.on > 0) { pose(R, m, R.dt, R.size, R.share); } }
+    catch (err) { reset(R); resetRun(R.run); R.broken = true; console.warn("[anim] carry:", err); }
+  };
+  return R;
+}
+
+// Whether his running body is his own: past the exchange and the tuck,
+// and not yet hit.
+function runs(m, F) {
+  const I = m.intent, s = F.play, C = m.catcher;
+  if (!I.ball.held || I.eyes || I.down || !m.anim) return false;
+  if (C && C.mode && ((C.mode !== "out" && C.mode !== "held") || C.stays || (C.body || 0) * (C.live ?? 1) > 0.4)) return false;
+  if (!carries(m, F)) {
+    // Out of the exchange his legs are his before the second hand lets go.
+    const early = !!s.ball && s.ball.state === "carried" && isRun(s, m) && I.kind === "carry" && FREE.has(I.why) && I.legs && !I.hands.press && !(m.pass && m.pass.on);
+    if (!early) return false;
+  }
+  return !inMesh(s, m.id) && !tackled(s, m.id);
+}
+
 export default function create() {
   return {
+    loco(m, inp, F, dt) {
+      const R = m.runner;
+      if (!R || !R.run.seen || m.cut || F.cut) return;
+      const G = R.run, T = inp.steer;
+      if (T && T.carry) T.threat = lerp(T.threat, Math.max(G.crowd * 0.6, R.cover, G.press * 0.5), G.w);
+      if (inp.gait && G.w > 0 && Number.isFinite(inp.gait.most)) inp.gait.most = Math.min(inp.gait.most, lerp(1, 0.5, G.w));
+      // Cuts of his own replace the stride's.
+      const st = m.anim.sel && m.anim.sel.st;
+      if (st && st.mode === "loco" && G.w > 0.5) {
+        if (m.intent.speed > 3.2 && st.cool < 0.1) st.cool = 0.1;
+        if (G.act && st.sector === 0) keepStep(G, st, dt);
+      }
+    },
+    base(m, F, dt) {
+      let R = m.runner;
+      if (!R && !m.intent.ball.held) return;
+      const on = runs(m, F);
+      if (!R) { if (!on) return; R = runnerOf(m); }
+      if (R.broken) return;
+      const G = R.run, cut = m.cut || F.cut;
+      if (!on && !G.seen) { R.act = ""; return; }
+      if (m.intent.eyes) { resetRun(G); R.act = ""; return; }
+      if (cut) reset(R);
+      const hit = !cut && m.owned > 0 && !m.over, C = m.catcher;
+      if (on && !hit && carries(m, F) && !(C && C.mode === "held")) {
+        if (cut) G.seen = false;
+        read(R, m, F, dt, cut);
+        R.stamp = true;
+      } else R.stamp = false;
+      stepRun(G, m, F, dt, cut, on && !hit, ease(R.cover), ease(R.stiff), R.side.x);
+      R.act = G.act;
+    },
     hold(m, F, dt, size, below) {
       let R = m.runner;
       const want = carries(m, F);
       if (!R) {
         if (!want) return false;
-        R = m.runner = createRunner();
-        // Runs inside the catch's hold, so a fault here must stay here.
-        R.into = () => {
-          try { if (m.grip.on > 0) { pose(R, m, R.dt, R.size, R.share); } }
-          catch (err) { reset(R); R.broken = true; console.warn("[anim] carry:", err); }
-        };
+        R = runnerOf(m);
       }
       if (R.broken) return false;
+      const early = R.stamp; R.stamp = false;
       const cut = m.cut || F.cut;
-      if (cut || m.intent.eyes || (m.qb && m.qb.on)) reset(R);
+      if (R.run.seen) unbrace(R, m, dt, cut);
+      if ((cut && !early) || m.intent.eyes || (m.qb && m.qb.on)) reset(R);
       if (!want && !R.on) return false;
       const hit = m.owned > 0 && !m.over, kept = hit && m.keeps;
       // A tackle that keeps the ball starts from the pose he was drawn in,
@@ -182,7 +362,7 @@ export default function create() {
       // Read off the way he runs more than off his swinging chest.
       const yaw = clamp(chestYaw(m.fk), -0.8, 0.8) * 0.5;
       R.yaw = cut || R.body <= 0.05 ? yaw : R.yaw + (yaw - R.yaw) * damp(0.15, dt);
-      if (on) read(R, m, F, dt, cut);
+      if (on && !early) read(R, m, F, dt, cut);
       pose(R, m, dt, size, share);
       if (R.w * share > 0.3) m.layer = "carry";
       return true;
