@@ -68,13 +68,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   // An uncovered man on the edge checks inside first.
   const hz = rr(2.2, 3) * 6.28, ph = rr(0, 6.28), asym = rr(-0.02, 0.02) + lead * Q.split, first0 = out ? lead : coin;
   const C = { x: fol(), y: fol(), vx: fol(), vy: fol(), yaw: fol(), twist: fol(), look: fol(), nod: fol(), lf: fol(), ll: fol(), hip: fol(), lean: fol(), ready: fol(), meet: fol(), hit: fol(), one: fol(), aim: fol(), load: fol(), drop: fol(), bob: fol(), wide: fol(1), pace: fol(), jam: fol(),
-    cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol(), away: fol() };
+    cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol() };
   const hands = SIDES.map(() => ({ at: folV(), jab: -1, next: rr(0.2, 1.4), use: fol(), a: wander(R, 1.1), b: wander(R, 0.9), pole: null, q: null, goal: [0, 0, 0], n: [1, 0, 0] }));
   const shade = fol();
   let t = 0, first = true, foe = null, foeFor = 0, scan = 0, scanT = out ? rr(0.05, 0.25) : rr(0.1, 0.5), scans = 0, span = null;
-  let hit = null, cool = rr(0.05, 0.2), grabSide = 0, mirrored = 0, gaveUp = 9, turnSide = 0, lookSide = 0, backSide = 0;
+  let hit = null, cool = rr(0.05, 0.2), grabSide = 0, mirrored = 0, turnSide = 0, lookSide = 0, backSide = 0;
   // How long he minds the man who beat him.
-  const minds = () => Math.min(2.2, gaveUp);
+  const MINDS = 2.2;
   // A bearing off his front that stays on the side it was on while the
   // man is behind him.
   const keep = (b, side) => (side && Math.abs(b) > 2.2 && b * side < 0 ? b + side * 2 * Math.PI : b);
@@ -82,7 +82,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
   function score(o, I, f) {
     const dx = o.x - I.x, dy = o.y - I.y, d = hypot2(dx, dy) || 1e-3, range = RANGE[o.kind];
     // The man who beat him has his eyes for a while.
-    if (o.id === beaten && t + ago < minds() && d < 9) return 6;
+    if (o.id === beaten && t + ago < MINDS && d < 9) return 6;
     if (d > range) return 0;
     const front = (dx * f[0] + dy * f[1]) / d;
     if (front < -0.4 && o.kind !== "free" && o.kind !== "own") return 0;
@@ -133,7 +133,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = hypot2(vx, vy);
     const o = choose(I);
     let yaw = I.yaw, d = 99, closing = 0, across = 0;
-    const since = t + ago, lostG = beaten && o && o.id === beaten ? 1 - smooth((since - (minds() - 0.6)) / 0.6) : 0;
+    const since = t + ago, lostG = beaten && o && o.id === beaten ? 1 - smooth((since - (MINDS - 0.6)) / 0.6) : 0;
     if (first) C.lost.x = lostG;
     const lost = sat(to(C.lost, lostG, 8));
     if (o) {
@@ -149,19 +149,12 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       // A man well behind him is only glanced at.
       const turnTo = clamp(b * (big ? 0.7 + 0.3 * close : 0.55) * sat((6.5 - d) / 3), -most, most) * (1 - 0.6 * sat((Math.abs(b) - 2) / 0.8));
       if (lostG > 0) {
-        // Beaten, he comes round after him. Sent the other way, back to
-        // his spot or to help, he looks after him over his shoulder and
-        // then goes about it.
-        const way = Math.atan2(vy, vx), off = wrap(way - bearing), moving = sat((sp - 0.6) / 1.2);
-        const awayG = moving * sat((Math.abs(off) - 1.1) / 0.8);
-        if (first) C.away.x = awayG;
-        const away = sat(to(C.away, awayG, 6));
-        if (gaveUp > 9 && away > 0.6 && since > 0.5) gaveUp = Math.max(1.2, since + 0.6);
-        const chase = bearing + off * 0.6 * moving * (1 - away);
+        // Beaten, he comes round after him, along the way he chases. Sent
+        // back the other way he keeps his chest to him and gives ground.
+        const off = wrap(Math.atan2(vy, vx) - bearing), moving = sat((sp - 0.6) / 1.2);
+        const chase = bearing + off * 0.6 * moving * (1 - sat((Math.abs(off) - 0.9) / 0.8));
         const now = first && from ? from.yaw : first ? I.yaw : C.yaw.x;
-        const round = now + wrap(chase - now);
-        const glance = way + clamp(keep(wrap(bearing - way), turnSide), -1.1, 1.1);
-        const after = round + wrap(glance - round) * away;
+        const after = now + wrap(chase - now);
         const plain = I.yaw + turnTo;
         let back = wrap(plain - after);
         if (backSide && Math.abs(back) > 1.8 && back * backSide < 0) back += backSide * 2 * Math.PI;
@@ -268,7 +261,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const brake = sat(to(C.brake, sat((C.slow.x - sp) * 2.2), 10));
     to(C.slow, sp, 5);
     // Chasing, or running forward to get somewhere, he strides.
-    const runG = lostG > 0 ? sat((vf - 0.8) / 1.4) * lostG * (1 - 0.5 * sat(C.away.x)) : sat((vf - 3) / 1.2) * (1 - cock);
+    const runG = lostG > 0 ? sat((vf - 0.8) / 1.4) * lostG : sat((vf - 3) / 1.2) * (1 - cock);
     if (first) C.run.x = runG;
     const run = sat(to(C.run, runG, 7));
     const lf = to(C.lf, clamp(vf * 0.03, -0.06, 0.1), 8), ll = to(C.ll, clamp(vl * 0.04, -0.13, 0.13), 8);

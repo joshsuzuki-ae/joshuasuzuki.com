@@ -75,7 +75,7 @@ test("a beaten blocker turns after the man who beat him", () => {
     const foe = { id: "d", x: -1.5, y: 1, vx: -4, vy: 0, kind: "free", P: null, pass: true };
     let x = 0, most = 0, spin = 0, was = null;
     for (let i = 0; i < 90; i++) {
-      x += vx * DT; foe.x += foe.vx * DT;
+      x += vx * DT; foe.x = vx > 0 ? Math.max(-4, foe.x + foe.vx * DT) : foe.x + foe.vx * DT;
       const P = S.step({ ...still, x, vx, foes: [foe] });
       if (was !== null) spin = Math.max(spin, Math.abs(wrap(P.yaw - was)) / DT);
       was = P.yaw;
@@ -85,9 +85,9 @@ test("a beaten blocker turns after the man who beat him", () => {
   };
   const chase = run(-3);
   assert.ok(chase.off < 0.5 && chase.most > 0.5, `chases: ${chase.off} off, run ${chase.most}`);
-  // Sent back the other way he looks round but goes where he is going.
+  // Sent back the other way he keeps his chest to him.
   const back = run(3);
-  assert.ok(back.off > 1.2, `going away: ${back.off} off`);
+  assert.ok(back.off < 0.5 && back.most < 0.3, `going away: ${back.off} off, run ${back.most}`);
   for (const r of [chase, back]) assert.ok(r.spin < 8, `spins at ${r.spin}`);
 });
 

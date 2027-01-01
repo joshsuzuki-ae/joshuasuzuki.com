@@ -87,7 +87,7 @@ export default function create() {
     T.heavy = Math.max(0.6, HEAVY[p.pos] ?? 0.6); T.slot = SLOT[p.label] ?? (m.seed % 13);
     o = { T, C: createShape(), role: NONE, w: 0, arms: 1, fresh: true, set: false, on: false, heavy: HEAVY[p.pos] ?? 0.6,
       j0: jit(seed, 1), j1: jit(seed, 2), j2: jit(seed, 3), j3: jit(seed, 4),
-      lean: S(), sink: S(), guard: S(), punch: S(), bank: S(), aim: S(), look: S(), add: S(), beat: S(), room: S(), high: S(), under: S(), sit: S(), tilt: S(), gx: S(), gy: S(),
+      lean: S(), sink: S(), guard: S(), punch: S(), bank: S(), aim: S(), look: S(), add: S(), beat: S(), room: S(), high: S(), under: S(), sit: S(), tilt: S(), held: S(), gx: S(), gy: S(),
       B: bodyOf(m.sk), u: bodyOf(m.sk).u, stand: bodyOf(m.sk).stand, ahead: OPEN, R: null, rush: false };
     m.trench = o;
     men.set(m, o);
@@ -181,6 +181,8 @@ export default function create() {
     // Whoever else has claimed him this frame has him.
     let want = o.on && (!m.layer || m.layer === "stance" || m.layer === "loco") ? share(m, F) : 0;
     if (want > 0 && o.rush && W.hit && tackling(W, m.id)) want = 0;
+    // A takedown that claims him over this pose.
+    if (want > 0 && o.rush && m.takedown && m.takedown.w > 0) want *= 1 - clamp(m.takedown.w, 0, 1);
     if (want > 0) want *= smooth(0, 0.15, t);
     if (fresh) o.w = o.on ? want : 0;
     else if (!I.legs) { /* leaving for the bridge: the core's own fade carries it off */ }
@@ -247,7 +249,7 @@ export default function create() {
           if (R && !F.eye && q.pos === "QB" && s.phase === "live") ahead = f + 0.7;
           let aside = Math.max(smooth(0.5, 1.2, l), 1 - smooth(-0.1, 0.35, f));
           // A rusher running free slips past a man off his shoulder.
-          if (R && (R.loose || R.won >= 0) && q.pos !== "QB") aside = Math.max(aside, smooth(0.4, 0.95, l));
+          if (R && (R.loose || R.won >= 0) && q.pos !== "QB") aside = Math.max(aside, smooth(0.35, 0.85, l));
           room = Math.min(room, ahead + (OPEN - ahead) * aside);
         }
         if (q.side !== p.side && f < 2 && f > -2 && l < 2 && it.pose.kind !== "down") {
@@ -357,8 +359,8 @@ export default function create() {
       if (R) {
         // Whatever the stride already leans into the turn counts toward his.
         const has = tiltOf(fk, yaw) * Math.sign(R.tilt);
-        const tilt = R.tilt * (1 - clamp(has / (Math.abs(R.tilt) + 0.05), 0, 1));
-        go(o.tilt, tilt * clear * (0.4 + 0.6 * smooth(0.3, 1.3, room)), 0.1, dt, fresh);
+        const tilt = R.tilt * (1 - 0.7 * clamp(has / (Math.abs(R.tilt) + 0.1), 0, 1));
+        go(o.tilt, tilt * clear * (0.7 + 0.3 * smooth(0.3, 1.3, room)), 0.08, dt, fresh);
         go(o.aim, R.aim * own, 0.1, dt, fresh);
         go(o.look, R.look * own, 0.08, dt, fresh);
       } else {
@@ -381,6 +383,9 @@ export default function create() {
       fits = leanRoom(fits, tilt, g[18] * sx + g[20] * sz, o.ahead, B.torso + (sk.headAt[1] - sk.shoulder[1]), B.u, HEADS);
       lost = more - fits; more = fits;
     }
+    // A rusher in traffic keeps some of that lean by sitting his hips
+    // further back, so his chest comes no further forward.
+    const held = R ? go(o.held, Math.min(0.18, lost * 0.6) * clear, 0.08, dt, fresh) : 0;
     const add = go(o.add, more, more < o.add.x ? 0.05 : R ? 0.07 : 0.1, dt, fresh);
     // What he can't lean he takes in the knees.
     const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
@@ -391,7 +396,7 @@ export default function create() {
     const arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);
 
-    C.w = w; C.add = R ? add : Math.max(0, add); C.back = BACK * C.add;
+    C.w = w; C.add = R ? add + held : Math.max(0, add); C.back = BACK * C.add + (R ? 0.4 * held : 0);
     C.gx = -wx * fs + wy * fc; C.gz = wx * fc + wy * fs;
     // Hips a clip has already dropped go down less, as do his in a crowd.
     C.sink = Math.max(0, (o.sink.x + sit) * (1 - 0.3 * tight) - 0.08 * under) * (0.25 + 0.75 * smooth(0.72, 0.9, fk.gp[4] / o.stand));
@@ -403,7 +408,7 @@ export default function create() {
     C.wide = 0.06 + 0.08 * hv;
     C.guard = clamp(o.guard.x, 0, 1) * ease(o.arms); C.punch = o.punch.x; C.high = o.high.x; C.tuck = tight;
     if (R) {
-      C.tilt = o.tilt.x * (1 - 0.45 * tight); C.wrap = R.hug;
+      C.tilt = o.tilt.x * (1 - 0.25 * tight); C.wrap = R.hug;
       C.rock *= R.rock; C.twist *= R.twist; C.pump = R.pump; C.wide = R.wide;
       C.sink *= 1 + 0.3 * R.hug * tight;
       const one = ease(o.arms) * clear;
