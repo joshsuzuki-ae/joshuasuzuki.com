@@ -6543,12 +6543,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s40 curlFlat t=2.85", seed: 40, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: 0 },
-    { label: "s34 curlFlat t=1.6", seed: 34, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.6, readIdx: 1, over: 0.3 },
-    { label: "s13 curlFlat t=1.6", seed: 13, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.6, readIdx: 2, over: -0.3 },
-    { label: "s28 mesh t=2.2", seed: 28, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 2.2, readIdx: 1, over: 0.15 },
-    { label: "s15 curlFlat t=2.85", seed: 15, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: -0.15 },
-    { label: "s8 curlFlat t=2.85", seed: 8, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 2.85, readIdx: 1, over: 0.4 },
+    { label: "s3 flood t=1.8", seed: 3, formation: "aceTwins", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { label: "s5 curlFlat t=1.8", seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
+    { label: "s6 mesh t=1.8", seed: 6, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 0, over: 0.4 },
+    { label: "s1 curlFlat t=1.8", seed: 1, formation: "aceTwins", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
+    { label: "s1 flood t=1.8", seed: 1, formation: "aceTwins", concept: "flood", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
   ];
 
   let tackles = 0;
