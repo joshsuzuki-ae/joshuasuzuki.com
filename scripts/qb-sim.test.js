@@ -4395,8 +4395,9 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 20.7 }), b.id, b.idealT, caught).g.why, `${A} was the better read.`);
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 21.4, int: 0.25 }), b.id, b.idealT, caught).g.why, `${A} was the better read: the ${route} is picked 25% of the time.`);
     assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 19.4 }), b.id, b.idealT, caught).g.why, `${A} was the better read: 22 yards a throw, against 19 for the ${route}.`, "two yards apart is said");
-    // Late on top of it, the reason still carries the numbers. (A press laddered() knows gets out.)
-    assert.equal(play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT + w + 0.15, caught).g.why, `Late. ${A} was the better read: caught 88% of the time, against 25% for the ${route}.`);
+    // Late on top of it, the reason still carries the numbers. (Pressed at the latest moment laddered() knows
+    // gets out, with his moment set back in the key so that the press is half a second past the window.)
+    assert.equal(play(worse({ comp: 0.25, succ: 0.25, idealT: b.idealT + 0.45 - (w + 0.5) }), b.id, b.idealT + 0.45, caught).g.why, `Late. ${A} was the better read: caught 88% of the time, against 25% for the ${route}.`);
 
     // An unsound beat, early or late, and the ball caught: how a throw there fares beside his own beat.
     const beat = (gap, over) => {
