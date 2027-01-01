@@ -126,7 +126,7 @@ export function makePlan(R, G, buildOf, scale = 1) {
     at, spot, low, over: kind === "dive" && A < 1.2,
     prone: sat(Math.cos(relF) * 0.5 + 0.5), // 1 face down, 0 on his back
     // Hips come to rest a little short of the spot, so the body lies across it.
-    rest: -0.15,
+    rest: -0.25,
     settle: (kind === "sack" ? 0.4 : 0.34) + 0.1 * u[4],
     roll: (u[5] < 0.5 ? -1 : 1) * (0.15 + 0.2 * u[6]),
     phase: u[7],

@@ -147,10 +147,10 @@ test("one more man joining, or a wrap turning into a gang, moves nobody", () => 
 // Plays the chosen snap live from just before contact.
 function live({ scale = 1, fps = 60, strip = false } = {}) {
   const play = snap(), s = play.state, core = M.core.createCore({ ...env, contact: contact() });
-  while (s.t < chosen.t0 - 0.3) play.tick();
+  for (let n = 0; s.t < chosen.t0 - 0.3 && s.phase !== "dead" && n < 3600; n++) play.tick();
   const dt = 1 / fps, seen = new Map();
   let now = 1, acc = 0, dead = 0, d, i = 0, kept = null;
-  while (dead < 0.5) {
+  for (let n = 0; dead < 0.5 && n < 10 * fps; n++) {
     now += dt; acc += dt;
     if (kept) s.tackle = kept;
     while (acc > DT - 1e-9) { acc -= DT; if (s.phase === "dead") dead += DT; else play.tick(); }
@@ -159,6 +159,7 @@ function live({ scale = 1, fps = 60, strip = false } = {}) {
     assert.equal(core.contactError, null);
     if (s.tackle && s.phase !== "dead") seen.set(play.frames.length - 1, d.info.get(s.tackle.carrier).head.slice());
   }
+  assert.ok(dead >= 0.5, "the play ends");
   return { play, s, core, d, seen, now };
 }
 
