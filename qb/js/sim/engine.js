@@ -25,7 +25,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { RPO, planRpo, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
+import { RPO, planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3423,7 +3423,7 @@ function setupRpo(state) {
   const apex = (state.ballX + f.x) / 2;
   const cands = state.defense.filter((d) => (d.pos === "LB" || d.role === "NB" || d.role === "SS") && d.y - state.los < 9);
   cands.sort((a, b) => Math.abs(a.x - apex) - Math.abs(b.x - apex));
-  const c = cands[0];
+  const c = rpoReader(state, cands);
   if (!c) return;
   state.conflictId = c.id;
   const zone = c.ai.assign.t !== "man";
