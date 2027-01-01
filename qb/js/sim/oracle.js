@@ -1,9 +1,10 @@
+import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
-import { WINDUP } from "./play-clock.js";
+import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -34,7 +35,7 @@ export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = fals
   // the defense's answer to them run on the player's clock.
   // `lag` frames: his count lands that many frames after the key's. `tick`
   // frames: the play clock reads that many frames off the key's when he sets.
-  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 });
+  const s = createSnap(watchSeed({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 }));
   command(s, { type: "set" });
   makeLineCalls(s, setup.lineCalls);
   const calls = callsAt(s, setup);
@@ -179,9 +180,11 @@ function tellMoments(setup) {
 function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
   const s = freshSnap(setup, {}, snapAt, true, lag, tick);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-  while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
-  if (s.tackle) return s.tackle.t0;
-  return s.phase === "dead" ? s.t : Infinity;
+  return sameSack(s, horizon, () => {
+    while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
+    if (s.tackle) return s.tackle.t0;
+    return s.phase === "dead" ? s.t : Infinity;
+  });
 }
 
 // A read's value is what the throw does for the series. A successful play
@@ -191,8 +194,6 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 // conversion rate as before; on early downs a throw that stays on schedule
 // counts even short of the sticks. Big plays, yards and picks count as before.
 const SUCCESS_WEIGHT = 0.7;
-// A hitch, for a drop with no beat of its own (seconds).
-const HITCH = 0.45;
 // The answer's second study throws with these dice (study's seeds are 1..variants).
 const RESTUDY_SEED = 100;
 export { caughtEnough };
@@ -207,13 +208,16 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   let yards = 0;
   let type = "bullet";
   let outs = 0;
+  let span = 0;
+  let guess = null;
   const out = {};
+  // Throws share the snap up to the first step the loop below acts on: keep `acts` in step with it.
+  const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - KEY_CLOCK.look);
   for (let v = 0; v < variants; v++) {
-    const s = freshSnap(setup, { throwSeed: seedBase + v + 1 }, snapAt);
-    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, KEY_CLOCK.steps, acts);
     let thrown = false;
-    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
-      if (!setup.auto && !thrown && s.t >= t - 0.45 && s.t < t) command(s, { type: "look", id });
+    for (let i = i0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
+      if (!setup.auto && !thrown && s.t >= t - KEY_CLOCK.look && s.t < t) command(s, { type: "look", id });
       if (!thrown && s.phase === "live" && s.t >= t) {
         const r = s.byId[id];
         type = autoThrowType(s, r);
@@ -226,14 +230,16 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
       // down: the same on every variant (the dice only move the ball).
       if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
         out.air = s.ball.aim.y - s.los;
-        out.window = windowAround(s, s.ball.aim);
+        out.window = s.catchWindow ?? windowAround(s, s.ball.aim);
         out.route = s.byId[id].route ? s.byId[id].route.key : null;
+        if (s.physics === 2 && s.throwInfo) guess = s.throwInfo.t - t + flightAndCarry(s.throwInfo.type, s.throwInfo.dist);
       }
     }
     if (s.throwInfo) outs++;
     const res = s.result || { kind: "none" };
     if (res.kind === "complete") {
       comp++;
+      span += res.t - t;
       yards += res.yards;
       if (res.yards >= setup.togo || res.td) conv++;
       if (res.yards >= successYards(setup) || res.td) succ++;
@@ -242,6 +248,8 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
     else if (res.kind === "penalty") yards += res.yards;
   }
   const n = variants;
+  // Seconds from the press to the whistle when it's caught, for the clock.
+  if (guess !== null) out.span = Math.round((comp ? span / comp : guess) * 100) / 100;
   out.out = outs / n;
   out.type = type;
   out.comp = comp / n;
@@ -255,6 +263,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
 }
 
 export function analyzeSnap(setup, opts = {}) {
+  newKey();
   const variants = opts.variants ?? 5;
   // `opts.snapAt`: the moment the key's snap is taken (the in-motion key's is
   // the first the game allows).
@@ -264,23 +273,28 @@ export function analyzeSnap(setup, opts = {}) {
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
-  // (On the measured clock the press comes a windup before the release.)
-  const wind = scan.physics === 2 && setup.auto ? WINDUP : 0;
-  const horizon = scan.lastBeat + 0.9 + wind;
+  // On the measured clock the press comes a windup before the release. The
+  // key's times and the beats are presses: each press is judged by the field
+  // as it stands when that ball leaves, and keeps its room from the rush
+  // counted from that release.
+  const wind = windupOf(scan);
+  const HITCH = KEY_CLOCK.hitch;
+  const margin = KEY_CLOCK.sackMargin + wind;
+  const horizon = scan.lastBeat + KEY_CLOCK.horizon + wind;
   let sackT = Infinity;
   let tick = 0;
   while (scan.phase !== "dead" && scan.t < horizon) {
     step(scan);
     if (scan.phase === "dead" || scan.tackle) {
-      sackT = scan.t;
+      sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
     }
-    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan) - wind, scan.beats[0] - 0.2 - wind)) {
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
       for (const s of readSnapshot(scan)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
-        curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
+        curves.get(s.id).push({ t: scan.t - wind, open: s.open, depth: s.depth });
       }
     }
   }
@@ -313,8 +327,8 @@ export function analyzeSnap(setup, opts = {}) {
     const rules = scan.screen && ((scan.screen.men && scan.screen.men[rd.id]) || scan.screen.rules);
     if (!flip && rules && rules.id === rd.id && curve.length) last = Math.min(last, Math.max(rules.lastKey, curve[0].t));
     for (const c of curve) {
-      if (c.t > sackT - 0.25 - wind || c.t >= before || c.t > last) break;
-      if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
+      if (c.t > sackT - margin || c.t >= before || c.t > last) break;
+      if (flip && (c.t + wind < flip - 0.02 || c.t + wind > flip + 0.3)) continue;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.
@@ -331,7 +345,7 @@ export function analyzeSnap(setup, opts = {}) {
     // ball out there.
     const hitch = best.t + (scan.drop.beat || HITCH);
     // (Inside the scan, which is where the rush is timed.)
-    if (!flip && hitch < Math.min(sackT - 0.25 - wind, before, horizon - 0.25) && hitch <= last) {
+    if (!flip && hitch < Math.min(sackT - margin, before, horizon - margin) && hitch <= last) {
       const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
       read.hitch = { t: hitch, open: at.open };
     }
@@ -368,6 +382,7 @@ export function analyzeSnap(setup, opts = {}) {
     if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
     rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
     for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) rd[k] = again[k];
+    if (again.span !== undefined && again.comp > 0) rd.span = again.span;
   };
   let beaten = false;
   if (best) {

@@ -50,9 +50,21 @@ export const MAX_FG_DIST = 68;
 // Typical chunk gain per remaining play when testing if plays still needed fit the clock.
 export const HURRY_CHUNK_YARDS = 25;
 
-// Live play duration from simulation elapsed seconds `t`.
-export function playDuration(t) {
-  return Math.max(2, Math.round((t || 4) + 2));
+// Seconds added to a simulated play's length. Plays on the earlier clock run
+// short. Plays on the measured one (s.physics 2) last about as long as real
+// ones, and half a second keeps what they cost where it was.
+export const PLAY_PAD = { earlier: 2, measured: 0.5 };
+
+// The padding for a play on `snap`. A handoff's simulated time ends at the
+// mesh, so it keeps the earlier padding.
+export function playPad(snap) {
+  return snap && snap.physics === 2 && !snap.run && !(snap.drop && snap.drop.run) ? PLAY_PAD.measured : PLAY_PAD.earlier;
+}
+
+// Live play duration from simulation elapsed seconds `t`. `snap` is the
+// simulated snap it was played on, where there is one.
+export function playDuration(t, snap = null) {
+  return Math.max(2, Math.round((t || 4) + playPad(snap)));
 }
 
 export function clockText(sec) {

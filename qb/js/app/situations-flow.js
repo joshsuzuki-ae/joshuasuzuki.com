@@ -489,7 +489,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const endX = (meta ? meta.carrierX : carrierX(s)) ?? ballX;
     const oob = !!(r.oob || (r.kind === "complete" && nearSide) || (r.kind === "scramble" && nearSide));
     const snapT = meta && meta.t !== undefined ? meta.t : s.t;
-    const playTime = playDuration(snapT ?? PLAY_TIME.pass);
+    const playTime = playDuration(snapT ?? PLAY_TIME.pass, s);
     // After an interception the opponent takes over where the return ended.
     const spot = r.kind === "int" && Number.isFinite(r.returnTo) ? { spotY: r.returnTo, touchback: r.returnTo >= GOAL_OPP } : null;
     // (A drill keeps the ball where it started, so its picked snaps play out alike.)
