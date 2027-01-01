@@ -16,9 +16,9 @@ import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
 import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
-import { stepDrop, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
+import { stepDrop, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
 
 const DOWNFIELD = Math.PI / 2;
 const IN = 0.28, OUT = 0.3, OUT_DOWN = 0.2;
@@ -423,7 +423,10 @@ function think(C, m, F, dt, ahead) {
     }
   }
   // Both are unwound about downfield, so the blend goes round the front.
-  if (ww > 0) { hipG = lerp(hipG, W.hip, ww); chestG = lerp(chestG, W.chest, ww); }
+  if (ww > 0) {
+    if (mode === "after") { hipG = DOWNFIELD + wrap(hipG - DOWNFIELD); chestG = DOWNFIELD + wrap(chestG - DOWNFIELD); }
+    hipG = lerp(hipG, W.hip, ww); chestG = lerp(chestG, W.chest, ww);
+  }
   if (mode === "after") C.ending = Math.max(0, C.ending - dt / 0.4);
   if (kept) C.ending = kept.b[4];
   C.dropping = dropping;
@@ -433,7 +436,7 @@ function think(C, m, F, dt, ahead) {
   const sw = swayAt(C.S, C.clock), breathe = Math.sin(C.clock * 2.1), shift = Math.sin(C.clock * 1.15 + 1) + 0.4 * Math.sin(C.clock * 2.9);
   const live = (1 - moving) * ready;
   let h, lean, ox = 0, oy = 0, lx = 0, ly = 0;
-  const stanceH = (C.underC ? 0.825 : 0.95) * H0, stanceL = C.underC ? 0.8 : 0.16;
+  const stanceH = (C.underC ? 0.825 : 0.972) * H0, stanceL = C.underC ? 0.8 : 0.32;
   // Rhythm: a small hitch up on each beat after the top of the drop.
   let hitch = 0, pulse = 0;
   if ((mode === "pocket" || mode === "load" || mode === "after") && s.beats && !d.boot) {
@@ -505,7 +508,7 @@ function think(C, m, F, dt, ahead) {
   // Offset of the hips from his spot.
   const side = off(hip, 1, 0), fwd = off(hip, 0, 1);
   const put = (a, l, fw) => { const o = off(a, l * k, fw * k); ox += o[0]; oy += o[1]; };
-  put(DOWNFIELD, 0, (C.underC ? -0.2 : 0) * (1 - ready));
+  put(DOWNFIELD, 0, (C.underC ? -0.2 : -0.04) * (1 - ready));
   put(line, (0.02 + 0.02 * watch) * shift * live + sw[0] * live, (clamp(hitch, 0, 2.5) * 0.1 - 0.08) * ready * (1 - moving));
   ox += side[0] * 0.025 * k * carry; oy += side[1] * 0.025 * k * carry;
   const bob = (Z ? 0.022 + 0.014 * Z.g : 0.022) * (C.bob || 0) * moving;
@@ -534,8 +537,9 @@ function think(C, m, F, dt, ahead) {
   }
   const lo = leftover(C, dt);
   if (lo) { ox += lo[0]; oy += lo[1]; }
-  ease2(C.ox, ox, th && !th.done ? 0.06 : 0.1);
-  ease2(C.oy, oy, th && !th.done ? 0.06 : 0.1);
+  const so = th && !th.done ? 0.06 : lerp(0.1, 0.06, ww);
+  ease2(C.ox, ox, so);
+  ease2(C.oy, oy, so);
 
   // Head.
   let hg = look;
@@ -1014,6 +1018,7 @@ function build(C, m, F, dt) {
     const A = feetAt[i], L = legs[i];
     let k = wrap(L.k + C.part[i]);
     if (!first && C.free) k = C.knees[i] + clamp(wrap(k - C.knees[i]) * damp(0.025, dt), -9 * dt, 9 * dt);
+    else if (!first && dw > 0 && !cast) k = C.knees[i] + clamp(wrap(k - C.knees[i]) * damp(0.03, dt), -8 * dt, 8 * dt);
     else if (!first) k = C.knees[i] + clamp(wrap(k - C.knees[i]), -12 * dt, 12 * dt);
     C.knees[i] = k;
     setLeg(sk, o, g, i, L.a, poleOf(L, k), A.fq, A.tq, L.soft);
@@ -1036,8 +1041,8 @@ function clearKnees(C, sk, legs, poleOf, dt, first) {
       if (c < cost) { cost = c; best = [a, b]; }
     }));
   }
-  const most = C.free ? 5 : 9;
-  for (let i = 0; i < 2; i++) C.part[i] = first ? best[i] : C.part[i] + clamp((best[i] - C.part[i]) * damp(C.free ? 0.08 : 0.045, dt), -most * dt, most * dt);
+  const calm = C.free || (C.drop && C.drop.on), most = calm ? 5 : 9;
+  for (let i = 0; i < 2; i++) C.part[i] = first ? best[i] : C.part[i] + clamp((best[i] - C.part[i]) * damp(calm ? 0.08 : 0.045, dt), -most * dt, most * dt);
 }
 
 function armOf(sk, g, i) {

@@ -149,6 +149,8 @@ export function plannable(s) {
   if (!d || !s.qbStart || !s.dropTarget || !num(s.qbStart.x) || !num(s.dropTarget.y)) return false;
   if (d.boot || d.mesh || d.run || d.rpo || d.option || d.shovel) return false;
   if (c && (c.style === "roll" || c.style === "mesh")) return false;
+  // Called screens and other plays kept on the older legs keep the older steps.
+  if (s.physics === 1 || s.dropKey === "screenDrift" || (s.screen && !s.screen.option) || (s.playDef && s.playDef.family === "screen")) return false;
   const M = meshOf(s);
   if (M && M.kind !== "fake") return false;
   return num(dropEndOf(s)) && (d.setTime > 0 || (c && num(c.dropEnd)));

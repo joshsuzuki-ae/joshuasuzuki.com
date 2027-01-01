@@ -97,6 +97,8 @@ test("rolls, meshes and broken records are left alone", () => {
   const s = drop(GUN5);
   assert.equal(readDrop({ ...s, clock: { ...s.clock, style: "roll" } }), null);
   assert.equal(readDrop({ ...s, drop: { ...s.drop, mesh: 1 } }), null);
+  assert.equal(readDrop({ ...s, screen: { side: 1 } }), null);
+  assert.ok(readDrop({ ...s, screen: { side: 1, option: true } }));
   assert.equal(readDrop({}), null);
   assert.ok(readDrop({ ...s, dropPath: [{ t: 0 }] }).path.guess, "a broken path is guessed from its ends");
   const h = { t0: 2.3, t1: 2.8, dx: 0, dy: 0.4, kind: "hitch" };

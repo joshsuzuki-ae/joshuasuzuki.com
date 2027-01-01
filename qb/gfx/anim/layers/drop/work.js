@@ -26,7 +26,7 @@ function planFor(s, k, size, tape) {
 }
 
 // Takes up the rest of a drop from wherever the fake left his feet.
-function joinAt(D, C, s, t) {
+function joinAt(D, C, s, t, dt) {
   const G0 = D.G0, [L, R] = C.feet;
   let lead;
   if (L.sw && !R.sw) lead = L.sw.u < 0.55 ? 0 : 1;
@@ -37,16 +37,17 @@ function joinAt(D, C, s, t) {
     lead = Math.abs(al) > 0.15 * G0.u ? (al < 0 ? 0 : 1) : C.lastLift >= 0 ? 1 - C.lastLift : 1;
   }
   const up = C.feet[lead].sw, o = C.feet[1 - lead], os = o.sw;
-  const rem = os ? clamp((1 - os.u) * (os.dur || 0.2), 0.06, 0.16) : 0;
+  const rem = os ? clamp((1 - os.u) * (os.dur || 0.2), 0.08, 0.16) : 0;
   const at = [null, null];
   at[lead] = [C.feet[lead].x - D.ex, C.feet[lead].y - D.ey];
   at[1 - lead] = os ? [os.tx + C.vx * rem * 0.5 - D.ex, os.ty + C.vy * rem * 0.5 - D.ey] : [o.x - D.ex, o.y - D.ey];
-  const wait = clamp(Math.max(rem + 0.1, up ? (1 - up.u) * (up.dur || 0.25) : 0.24), 0.18, 0.3);
+  const wait = clamp(Math.max(rem + 0.1, up ? (1 - up.u) * (up.dur || 0.25) : 0.24), 0.2, 0.3);
   const Rd = readDrop(s, t, G0.tape);
   if (!Rd || Rd.end - t < 0.6) return false;
   D.G = planDrop(Rd, G0.k, G0.size, { lead, at, wait, rem });
   D.join = { lead, rem };
-  D.G.steps[0].t0 = Math.min(D.G.steps[0].t0, t);
+  // A foot in the air goes on moving in this very step.
+  D.G.steps[0].t0 = Math.min(D.G.steps[0].t0, up ? t - dt : t);
   return true;
 }
 
@@ -104,20 +105,20 @@ export function stepDrop(C, m, F, dt, init, line) {
     if (gone) leave(D, C, "gone", first);
     else if (t >= G.R.from && (!G.R.from || first || C.fakeDone || t > Math.max(G.R.from, C.met || 0) + 0.2)) {
       if (t >= G.done - 0.05 || (t > G.last && moveBefore(s, t))) {
-        if (speed / u < 1.5 || moveBefore(s, t)) { take(D, C, first); settleIn(D, C, s, t, line, true); }
+        if (speed / u < 1.5 || moveBefore(s, t)) { take(D, C, first, dt); settleIn(D, C, s, t, line, true); }
         else leave(D, C, "fast", first);
       } else if (err > most || (!tape && s.qbSet && t < G.R.end - 0.15)) leave(D, C, "off", first);
       else if (!first && (G.R.from || (D.enter && t > G.t0 + 0.3))) {
         // In mid stride: lay the rest from where his feet are.
         D.ex = ex; D.ey = ey;
-        if (joinAt(D, C, s, t)) {
+        if (joinAt(D, C, s, t, dt)) {
           G = D.G;
           D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = D.gC = undefined; D.next = 0; D.joined = true;
           const o = C.feet[1 - D.join.lead], S = o.sw, rem = D.join.rem;
-          if (S) begin(D, C, o, { f: o.i, t0: t, t1: t + rem, to: [S.tx + C.vx * rem * 0.5, S.ty + C.vy * rem * 0.5, S.tyaw ?? o.yaw], h: 0.02, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
+          if (S) begin(D, C, o, { f: o.i, t0: t - dt, t1: t + rem, to: [S.tx + C.vx * rem * 0.5, S.ty + C.vy * rem * 0.5, S.tyaw ?? o.yaw], h: 0.02, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
         } else leave(D, C, "late", first);
       } else {
-        take(D, C, first);
+        take(D, C, first, dt);
         D.stage = "drop"; D.ex = ex; D.ey = ey;
         D.next = 0;
         while (D.next < G.steps.length && G.steps[D.next].t0 < t - 1e-6) D.next++;
@@ -141,7 +142,7 @@ export function stepDrop(C, m, F, dt, init, line) {
   } else if (D.stage === "off" && D.why !== "gone" && !gone && !th && t > G.last + 0.3 && mode === "pocket") {
     // Come to rest again in the pocket, he sets his feet as before.
     D.calm = speed / u < 0.5 && !C.feet[0].sw && !C.feet[1].sw ? D.calm + dt : 0;
-    if (D.calm > 0.15) { take(D, C, false); settleIn(D, C, s, t, line, true); D.back = true; }
+    if (D.calm > 0.15) { take(D, C, false, dt); settleIn(D, C, s, t, line, true); D.back = true; }
   }
   if (quick && D.on) leave(D, C, "throw", first);
 
@@ -168,7 +169,7 @@ function leavesToGait(th, C, D) {
   return false;
 }
 
-function take(D, C, first) {
+function take(D, C, first, dt = 0) {
   D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = D.gC = undefined;
   if (first) return;
   // Feet in the air come down where they were going.
@@ -176,7 +177,7 @@ function take(D, C, first) {
     const S = ft.sw;
     if (!S || S.drop) continue;
     const rem = clamp((1 - S.u) * (S.dur || 0.2), 0.1, 0.22);
-    begin(D, C, ft, { f: ft.i, t0: C.t, t1: C.t + rem, to: [S.tx + C.vx * rem * 0.5, S.ty + C.vy * rem * 0.5, S.tyaw ?? ft.yaw], h: 0.02, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
+    begin(D, C, ft, { f: ft.i, t0: C.t - dt, t1: C.t + rem, to: [S.tx + C.vx * rem * 0.5, S.ty + C.vy * rem * 0.5, S.tyaw ?? ft.yaw], h: 0.02, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
   }
 }
 
@@ -209,7 +210,7 @@ function handBack(C) {
     const S = ft.sw;
     if (!S || !S.drop) continue;
     const o = A[1 - ft.i], later = !!o.sw && (o.sw.drop ? o.sw.t1 > S.t1 : (1 - o.sw.u) * o.sw.dur > (1 - S.u) * S.dur);
-    const rem = clamp((1 - S.u) * S.dur, moving ? 0.14 : 0.12, moving ? (later ? 0.2 : 0.26) : 0.22), far = hyp(S.tx - ft.x, S.ty - ft.y) / k;
+    const rem = clamp((1 - S.u) * S.dur, moving ? 0.14 : 0.12, moving ? (later || C.free ? 0.2 : 0.26) : 0.22), far = hyp(S.tx - ft.x, S.ty - ft.y) / k;
     let tx = S.tx, ty = S.ty;
     const nx = C.X + C.ox.x + C.vx * rem, ny = C.Y + C.oy.x + C.vy * rem, d = hyp(tx - nx, ty - ny) / (0.46 * k);
     if (d > 1) { tx = nx + (tx - nx) / d; ty = ny + (ty - ny) / d; }
@@ -218,7 +219,8 @@ function handBack(C) {
       cv: [(ft.vx || 0) * q * rem, (ft.vy || 0) * q * rem] };
     if (!later) { C.lastLift = ft.i; C.sinceLift = Math.max(0, 0.3 - rem); }
   }
-  C.gait = moving ? 1 : 0; C.rest = 0; C.fixing = false; C.chop = 0.5;
+  // Setting off from a stand, the first step leaves at once.
+  C.gait = moving && (A[0].sw || A[1].sw || C.v > 3) ? 1 : 0; C.rest = 0; C.fixing = false; C.chop = 0.5;
   C.n = Math.max(C.n, 1);
 }
 
@@ -236,8 +238,8 @@ function steer(D, C, s, t, dt, line, first) {
   // Turned toward where he looks, a little in the drop and more once set.
   const set = smooth(G.last - 0.25, G.last + 0.5, t);
   const open = smooth(G.t0, G.first + 0.1, t);
-  // Looking to his right in the drop opens him little further.
-  const lean2 = rel < 0 ? rel * lerp(0.4, 1, set) : rel;
+  // In the drop his eyes turn him only a little.
+  const lean2 = rel * lerp(rel < 0 ? 0.4 : 0.55, 1, set);
   let hip = DOWNFIELD - b.hip + lean2 * lerp(0.25, 0.7, set) * open + G.skew * 0.5 * b.go;
   let chest = DOWNFIELD - b.chest + lean2 * lerp(0.4, 0.85, set) * open;
   // Chest square to the snap until it is caught.
@@ -272,13 +274,13 @@ function steer(D, C, s, t, dt, line, first) {
 
   // Offset of the hips.
   // The hips follow through a spring, so the planned shift is asked early.
-  let back = b.back + (first ? 0 : G.shift(t + 0.12) - G.shift(t)) + 0.035 * shift * alive;
+  let back = b.back + (first ? 0 : G.shift(t + 0.08) - G.shift(t)) + 0.035 * shift * alive;
   let ox = (P.ux * back + G.cx * b.side) * u, oy = (P.uy * back + G.cy * b.side) * u;
   if (D.stage === "pocket") {
     // Over the middle of his feet, and carried into a move.
     const [L, R] = C.feet, lx = L.sw ? L.sw.tx : L.x, ly = L.sw ? L.sw.ty : L.y, rx = R.sw ? R.sw.tx : R.x, ry = R.sw ? R.sw.ty : R.y;
     const cx = (lx + rx) / 2 - C.X, cy = (ly + ry) / 2 - C.Y, n = hyp(cx, cy), q = (n > 0.2 * u ? (0.2 * u) / n : 1) * 0.6;
-    const c = Math.cos(D.line), sn = Math.sin(D.line), f = -(back - BASE.rest) * u - 0.01 * u;
+    const c = Math.cos(D.line), sn = Math.sin(D.line), f = -(back - G.rest) * u - 0.01 * u;
     const tx = cx * q + c * f + D.px * 0.05 * u * D.push, ty = cy * q + sn * f + D.py * 0.05 * u * D.push;
     const mix = D.back ? 1 : smooth(Math.min(G.done, D.since), Math.min(G.done, D.since) + 0.4, t);
     ox = lerp(ox, tx, mix); oy = lerp(oy, ty, mix);
@@ -287,9 +289,9 @@ function steer(D, C, s, t, dt, line, first) {
 
   // Lean: a few degrees toward the line, a little over his toes.
   const fc = Math.cos(chest), fs = Math.sin(chest), lc = Math.cos(DOWNFIELD + rel * 0.5), ls = Math.sin(DOWNFIELD + rel * 0.5);
-  const lean = b.lean + 0.03 * alive;
-  D.lx = lc * lean * 0.8 + fc * 0.05 + D.px * 0.08 * D.push;
-  D.ly = ls * lean * 0.8 + fs * 0.05 + D.py * 0.08 * D.push;
+  const lean = b.lean + 0.04 * alive;
+  D.lx = lc * lean * 0.8 + fc * 0.04 + D.px * 0.08 * D.push;
+  D.ly = ls * lean * 0.8 + fs * 0.04 + D.py * 0.08 * D.push;
 }
 
 // Follows a planned turn closely, closing whatever gap there was.
@@ -306,8 +308,14 @@ export function trackTurn(D, S, g, key, dt) {
 
 // ---- Feet.
 function begin(D, C, ft, st, ox, oy, quiet = false) {
-  const tx = st.to[0] + ox, ty = st.to[1] + oy;
-  ft.sw = { drop: st, A: [ft.x, ft.y, ft.yaw, ft.lift, ft.heel], x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur: Math.max(0.05, st.t1 - st.t0), h: st.h,
+  const tx = st.to[0] + ox, ty = st.to[1] + oy, dur = Math.max(0.05, st.t1 - st.t0);
+  // Taken over in the air, it keeps the pace it had.
+  let cv = null;
+  if (ft.sw && !ft.sw.drop) {
+    const vx = ft.vx || 0, vy = ft.vy || 0, sp = hyp(vx, vy), most = 12 * C.k, q = (sp > most ? most / sp : 1) * dur;
+    cv = [vx * q, vy * q];
+  }
+  ft.sw = { cv, drop: st, A: [ft.x, ft.y, ft.yaw, ft.lift, ft.heel], x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur, h: st.h,
     to: null, tx, ty, tyaw: st.to[2], set: true, ox, oy, t0: st.t0, t1: st.t1 };
   if (!quiet) { C.lastLift = ft.i; C.sinceLift = 0; C.rest = 0; C.n++; }
 }
@@ -323,7 +331,7 @@ function heelAt(G, i, t) {
   }
   const rest = lerp(0, 0.08, smooth(0, 0.3, t));
   // Pushes off before it leaves.
-  const push = up < Infinity ? smooth(0.16, 0, up - t) * (down > -Infinity ? 0.4 : 0.3) : 0;
+  const push = up < Infinity ? smooth(0.16, 0, up - t) * (down > -Infinity ? 0.32 : 0.26) : 0;
   // The front heel stays light while the weight is back.
   const light = i ? 0 : 0.25 * smooth(G.last - 0.1, G.last + 0.15, t) * (1 - smooth(G.last + 0.3, G.last + 0.8, t));
   return rest + Math.max(push, light);
@@ -347,7 +355,7 @@ function layAt(D, C, t) {
 }
 
 function pose(D, ft, t) {
-  const S = ft.sw, x = clamp((t - S.t0) / (S.t1 - S.t0), 0, 1), o = swingAt(S.drop, S.A, S.tx, S.ty, x, D.o);
+  const S = ft.sw, x = clamp((t - S.t0) / (S.t1 - S.t0), 0, 1), o = swingAt(S.drop, S.A, S.tx, S.ty, x, D.o, S.cv);
   S.u = x; ft.x = o.x; ft.y = o.y; ft.yaw = o.yaw; ft.lift = o.lift; ft.heel = o.heel;
   if (x >= 1) { ft.x = S.tx; ft.y = S.ty; ft.lift = 0; ft.sw = null; ft.down = 0; }
 }
@@ -375,7 +383,7 @@ export function dropFeet(C, m, dt, init) {
         const rem = st.t1 - t, lim = (D.riding ? 0.6 : 0.3) * u;
         ox = D.rx + clamp(D.dvx * rem, -lim, lim); oy = D.ry + clamp(D.dvy * rem, -lim, lim);
       }
-      if (t - st.t0 > 0.05) begin(D, C, ft, { ...st, t0: t, t1: Math.max(st.t1, t + 0.16) }, ox, oy);
+      if (t - st.t0 > 0.06) begin(D, C, ft, { ...st, t0: t, t1: Math.max(st.t1, t + 0.16) }, ox, oy);
       else begin(D, C, ft, st, ox, oy);
     }
     C.gait = t < G.last ? 1 : 0;
@@ -453,7 +461,7 @@ function settleIn(D, C, s, t, line, placed) {
   if (!placed) { D.ax = G.end[0] + D.ex; D.ay = G.end[1] + D.ey; D.rest = t + 0.6; }
   else D.rest = 0;
   // A base left wide at the stop is kept until he next moves.
-  D.slack = placed ? 0 : 0.15;
+  D.slack = placed ? 0 : 0.15 + G.miss;
   if (h && D.seen < 0) {
     const x = ease((t - h.t0) / (hitchEnd(h) - h.t0));
     D.ax = C.X - h.dx * x; D.ay = C.Y - h.dy * x; D.rest = 0;
