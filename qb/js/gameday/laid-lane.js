@@ -31,3 +31,11 @@ export function spareSide(state, p) {
   const off = P.x + (k.side || 1) * 1.2 - state.qbStart.x;
   return Math.abs(off) > 0.3 ? Math.sign(off) : 0;
 }
+
+// The side, in x, on which a laid-out fake meets the back, or 0 when none
+// is laid out. One who crosses in front is met on the side he comes from.
+export function fakeSide(state) {
+  const F = state.playAction;
+  if (state.physics !== 2 || !F || (F.side !== 1 && F.side !== -1)) return 0;
+  return F.cross ? -F.side : F.side;
+}
