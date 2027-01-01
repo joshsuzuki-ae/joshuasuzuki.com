@@ -293,8 +293,22 @@ test("where he meets the ball is foreseen from the throw alone, and remembered a
   };
   const guess = M.flight.arrival(f, view(s), view(me), {});
   assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
+  // A defender running with him is foreseen off the receiver handed over.
+  const seen = { ...f, rec: { p: view(me) } }, runs = { ...f, rec: { p: me } };
+  let near = null, nd = 3, his = null, stood = null;
+  for (const d of s.defense) {
+    const g = M.flight.arrival(seen, view(s), view(d), {}, true);
+    assert.deepEqual(g, M.flight.arrival(runs, s, d, {}, true));
+    const far = Math.hypot(g.x - f.tx, g.y - f.ty);
+    if (far < nd && M.flight.breaks(s, d)) { nd = far; near = d; his = g; }
+  }
   let last = me;
-  for (let i = 0; i < 120 && s.ball.state === "air"; i++) { last = { x: me.x, y: me.y, vx: me.vx, vy: me.vy }; play.tick(); }
+  for (let i = 0; i < 120 && s.ball.state === "air"; i++) {
+    last = { x: me.x, y: me.y, vx: me.vx, vy: me.vy };
+    if (near) stood = { x: near.x, y: near.y };
+    play.tick();
+  }
+  if (stood) assert.ok(Math.hypot(stood.x - his.x, stood.y - his.y) < 0.5, `defender foreseen ${Math.hypot(stood.x - his.x, stood.y - his.y)} yd off`);
   assert.ok(Math.hypot(last.x - guess.x, last.y - guess.y) < 0.4, "foreseen near where he was");
   for (let i = 0; i < 12; i++) play.tick();
   const was = {};

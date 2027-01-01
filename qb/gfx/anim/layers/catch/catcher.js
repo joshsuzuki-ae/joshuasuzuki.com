@@ -48,7 +48,7 @@ export function createCatcher(m, def) {
     arms: [new Float32Array(24), new Float32Array(24)], bend: { b: [null, null], dt: 0 },
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
-    screen: false, rolls: 0, way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, recall: false, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(), feet: createFeet(), dive: createDive(),
+    screen: false, rolls: 0, keepTo: 0, way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, recall: false, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(), feet: createFeet(), dive: createDive(),
   };
 }
 
@@ -59,7 +59,7 @@ export function resetCatcher(C) {
   C.bend.b[0] = C.bend.b[1] = null;
   C.aim = null; C.aims = C.cover = C.yieldTo = C.room = 0; C.told = "";
   resetApart(C.apart); resetFeet(C.feet); resetDive(C.dive);
-  C.screen = false; C.rolls = 0; C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
+  C.screen = false; C.rolls = C.keepTo = 0; C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
 }
 
@@ -184,6 +184,12 @@ function pick(C, m, F, f) {
     if (Math.abs(up) > 0.4 && Math.abs(up) < 2.8) side = -Math.sign(up);
     hold = !C.fresh && C.mode === "go";
   }
+  if (C.def && g.true && !C.lane && Math.abs(g.src) > 2.2 && Math.abs(C.lat) > 0.1) {
+    // Running with the receiver, he opens on the side the ball comes
+    // down on, so that turning to the passer brings it in front of him.
+    side = Math.sign(C.lat);
+    hold = !C.fresh && C.mode === "go" && (C.left < 0.5 || Math.abs(C.lat) < 0.2);
+  }
   if (hold) side = C.side;
   // A hand already on its way up keeps the job.
   if (!C.fresh && C.mode === "go" && style === "swat" && C.one >= 0 && C.hands > 0.05) side = C.one ? -1 : 1;
@@ -296,13 +302,25 @@ function going(C, m, F, f, dt, cut) {
   // Once settled he keeps coming round the way he began. (A swat's side
   // is only the hand he uses.)
   if (!snap && C.quick < 0.5 && C.locked && Math.abs(C.off) > 1.6 && Math.abs(C.off) < 5.6) off = C.off + wrap(off - C.off);
-  else if (off * C.side < -2.2 && C.style !== "swat") off += C.side * 2 * Math.PI;
+  else if (off * C.side < -2.2 && (C.style !== "swat" || (C.g.true && Math.abs(C.lat) > 0.15))) off += C.side * 2 * Math.PI;
   C.off = off;
   // A ball well off to one side draws the chest round to it.
   const toBall = wrap(Math.atan2(C.meet[1] - C.pred.y, C.meet[0] - C.pred.x) - C.src);
   const pull = clamp(toBall, -1.6, 1.6) * (C.style === "swat" ? 0.8 : 0.5) * smooth(0.3, 1.0, C.far) * (1 - smooth(2.2, 3, Math.abs(toBall)));
   C.pull = snap ? pull : C.pull + clamp((pull - C.pull) * damp(0.1, dt), -2 * dt, 2 * dt);
   let want = (off + C.pull) * (C.screen ? 0.92 : S.open);
+  if (C.def && C.g.true && !C.lane) {
+    // He comes round only so far that the ball stays within reach of his
+    // chest. Standing between the passer and the spot, he opens part way
+    // and takes it beside him.
+    const sg = off < 0 ? -1 : 1, w0 = want * sg;
+    let to = sg * wrap(off + toBall);
+    if (to < -1.2) to += 2 * Math.PI;
+    const keep = to + clamp(w0 - to, -0.45, 0.45);
+    const adj = (clamp(keep, Math.min(w0, 0.5), Math.max(w0, 2.6)) - w0) * sg * smooth(0.15, 0.4, C.far);
+    C.keepTo = snap ? adj : C.keepTo + clamp((adj - C.keepTo) * damp(0.08, dt), -4 * dt, 4 * dt);
+    want += C.keepTo;
+  }
   // Over the shoulder the chest opens far enough to reach out beside
   // him and no further, so the ball stays ahead of his run.
   if (S === OVER) want = Math.sign(want) * clamp(Math.abs(want), 0.8, 0.98);
@@ -998,7 +1016,8 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
     // Over the shoulder, where the drawn ball follows the hands, they hold
     // nearer the spot beside the helmet.
     const over = S === OVER, follow = over ? 0.6 - 0.4 * C.room : 0.6;
-    const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : 0.06) * A * C.lock, room);
+    // (A defender stretches a little further for a ball that bends less to him.)
+    const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : C.def && C.g.true ? 0.16 : 0.06) * A * C.lock, room);
     if (over) reachOut(goal, sx, A, C.lock);
     // Caught off the release, the hands meet it out in front.
     if (C.quick > 0) goal[2] = lerp(goal[2], Math.max(goal[2], 0.55 * A), C.quick);
