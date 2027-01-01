@@ -163,7 +163,7 @@ export function createReader(ctx) {
 
       o.t = s.t || 0;
       o.holding = !!(s.ball && s.ball.state === "held");
-      o.pulled = !!s.qbPulled;
+      o.pulled = !!s.qbPulled || !!(s.rpoRun && s.rpoRun.asked != null); // (the choice is made)
       o.choosing = !!(app.pocket && app.pocket.mode === "choose");
       o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner && !inStruggle(s));
       o.thrown = pre ? null : thrownOf(s);
