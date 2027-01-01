@@ -5,10 +5,11 @@ import { snapDuration } from "../../../../js/gameday/ball.js";
 import { isFlip } from "../../../../js/gameday/motion.js";
 import { freeSince } from "../../../../js/gameday/free-animation.js";
 import { runCall } from "../../../../js/sim/run-game.js";
-import { fakePlan, fakeMate, pathAt } from "../../avoid.js";
+import { fakePlan, fakeMate, pathAt, laidFake, laidAt } from "../../avoid.js";
 import { meshOf, clockOf, replayed } from "../../sim-read.js";
 import { planOf } from "../passer/plan.js";
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
+import { foreseeMesh } from "./approach.js";
 
 export const DOWNFIELD = Math.PI / 2;
 const TAU = Math.PI * 2;
@@ -30,13 +31,17 @@ const callOf = (s) => { try { return s.setup ? runCall(s) : null; } catch { retu
 export function mateOf(s) {
   const M = meshOf(s), d = s.drop;
   if (!d || !s.offense || !s.qb) return null;
+  if (M && M.kind === "fake") return fakeMate(s);
   if (M && M.rb != null && s.byId && s.byId[M.rb]) return s.byId[M.rb];
+  // Planned without a mesh: the back is too far off for one.
+  if (!M && s.rpoRun && typeof s.rpoRun === "object" && s.rpoRun.rb == null && d.mesh) return null;
   if (d.mesh) return s.offense.find((p) => p.routeKey === "mesh") || null;
   return d.fake ? fakeMate(s) : null;
 }
 
-// Whether this snap has any exchange in it.
-export const hasExchange = (s) => !!s && !!s.drop && !!s.qb && !!s.ball && (!!meshOf(s) || (num(s.drop.mesh) && s.drop.mesh > 0 && !!(s.drop.run || s.drop.rpo || s.drop.option)) || !!s.drop.fake);
+// Whether this snap has any exchange in it. A measured snap always plans
+// its mesh, so one without any has had it taken away.
+export const hasExchange = (s) => !!s && !!s.drop && !!s.qb && !!s.ball && (!!meshOf(s) || (!(s.physics === 2 && s.mesh === null) && ((num(s.drop.mesh) && s.drop.mesh > 0 && !!(s.drop.run || s.drop.rpo || s.drop.option)) || !!s.drop.fake)));
 
 // When the ball was handed over, or -1. On a tape this may lie ahead.
 export function givenAt(s) {
@@ -46,23 +51,65 @@ export function givenAt(s) {
   return num(s.handoffT) ? s.handoffT : num(s.yacStart) ? s.yacStart : -1;
 }
 
+// The finished play behind a tape, where the tape carries it.
+const recordOf = (s, tape) => { const rec = tape && tape.recording; return rec && rec.state && rec.state.offense === s.offense ? rec : null; };
+// The recorded steps and where the two men sit in them.
+function stepsOf(s, mate, tape) {
+  const rec = recordOf(s, tape), f = rec && rec.frames;
+  if (!f || !f.length || !rec.state.defense) return null;
+  const qi = s.offense.indexOf(s.qb), bi = s.offense.indexOf(mate);
+  if (qi < 0 || bi < 0 || f[0].length !== (s.offense.length + s.defense.length) * 7 + 5) return null;
+  return { f, q: qi * 7, b: bi * 7 };
+}
 // On a tape with its recording, when the back really passes the
 // quarterback. Null without one.
 function passed(s, mate, tape) {
-  const rec = tape && tape.recording, f = rec && rec.frames, st = rec && rec.state;
-  if (!f || !f.length || !st || st.offense !== s.offense || !st.defense) return null;
-  const qi = s.offense.indexOf(s.qb), bi = s.offense.indexOf(mate);
-  if (qi < 0 || bi < 0 || f[0].length !== (s.offense.length + s.defense.length) * 7 + 5) return null;
+  const R = stepsOf(s, mate, tape);
+  if (!R) return null;
+  const { f, q, b } = R;
   let best = Infinity, at = -1, x = 0;
   const n = Math.min(f.length, Math.ceil(((s.drop.setTime || 2) + 0.3) * 60));
   for (let i = 0; i < n; i++) {
     const r = f[i];
     if (r[r.length - 1] !== 0) break;
-    const dx = r[bi * 7] - r[qi * 7], g = Math.hypot(dx, r[bi * 7 + 1] - r[qi * 7 + 1]);
+    const dx = r[b] - r[q], g = Math.hypot(dx, r[b + 1] - r[q + 1]);
     if (g < best) { best = g; at = i; x = dx; }
   }
-  return at < 0 ? null : { t: (at + 1) / 60, gap: best, x };
+  if (at < 0) return null;
+  const a = R.f[Math.max(0, at - 3)], c = R.f[Math.min(n - 1, at + 3)];
+  return { t: (at + 1) / 60, gap: best, x, v: Math.hypot(c[b] - a[b] - c[q] + a[q], c[b + 1] - a[b + 1] - c[q + 1] + a[q + 1]) * 10 };
 }
+// On a tape with its recording, when the quarterback set off running.
+function keptOnTape(s, X, tape) {
+  const mate = s.byId && s.byId[X.id], R = mate && stepsOf(s, mate, tape);
+  if (!R) return -1;
+  const { f, q } = R, n = Math.min(f.length - 6, Math.ceil((X.T + 0.4) * 60));
+  for (let i = 12; i < n; i++) {
+    const a = f[i], c = f[i + 6];
+    if (Math.hypot(c[q] - a[q], c[q + 1] - a[q + 1]) * 10 > 2.2 && c[q + 1] > a[q + 1]) return Math.max(0.25, i / 60 - 0.08);
+  }
+  return -1;
+}
+
+// Whether the simulation has laid this exchange out itself: the back
+// really runs through (x, y) at `t`. An earlier mesh only marked a spot
+// 0.7 yd beside the quarterback's set point and 0.2 behind it.
+function laidMesh(s, M, E) {
+  if (!M || M.kind === "fake" || !num(M.x) || !num(M.y)) return false;
+  if (M.track || M.path || num(M.head) || (s.rpoRun && s.rpoRun.back)) return true;
+  return Math.abs(Math.abs(M.x - E.x) - 0.7) > 0.02 || Math.abs(M.y - E.y + 0.2) > 0.02;
+}
+// The end of a laid path and the way it arrives.
+function endOf(P) {
+  if (!P || !P.xs || !P.ys || P.xs.length < 3) return null;
+  const n = P.xs.length - 1, i = Math.max(0, n - 2), dx = P.xs[n] - P.xs[i], dy = P.ys[n] - P.ys[i], l = Math.hypot(dx, dy);
+  return num(P.xs[n]) && num(P.ys[n]) && l > 1e-4 ? { x: P.xs[n], y: P.ys[n], hx: dx / l, hy: dy / l } : null;
+}
+const unit = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+
+// Plans already made, so that a decision that rewrites s.mesh leaves the
+// same picture on every showing.
+const MADE = new WeakMap();
 
 // The lasting facts of one snap's exchange, or null when there is none to show.
 export function planFor(s, F) {
@@ -71,69 +118,195 @@ export function planFor(s, F) {
   const A = s.qbStart || s.qb.home || s.qb, E = s.dropTarget || A, H = mate.home || mate;
   const snap = snapDuration(s), c = clockOf(s);
   const under = c && c.kind ? c.kind === "center" : snap < 0.2;
-  const X = { kind: "", style: "", under, snap, id: mate.id, qb: s.qb.id, timed: !!M, T: 0, side: 1, from: 1, way: -1, reverse: false, boot: 0,
-    ax: A.x, ay: A.y, ex: E.x, ey: E.y, hx: H.x, hy: H.y, mx: 0, my: 0, sure: true, run: "", go: c && num(c.dropStart) ? c.dropStart : under ? 0.08 : 0.1,
-    top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2, live: false };
+  const X = { kind: "", style: "", under, snap, id: mate.id, qb: s.qb.id, timed: !!M, laid: false, T: 0, side: 1, from: 1, way: -1, reverse: false, boot: 0,
+    ax: A.x, ay: A.y, ex: E.x, ey: E.y, hx: H.x, hy: H.y, mx: 0, my: 0, run: "", go: c && num(c.dropStart) ? c.dropStart : under ? 0.08 : 0.1,
+    top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
+    // The back's heading and speed through it, the quarterback's speed,
+    // the back's arm nearer him, one hand or two, and the window.
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, rel: 5, kept: -2, fore: null, way2: null };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
     const P = fakePlan(s, F.ctx);
     if (!P) return null;
     X.kind = "fake"; X.id = P.id; X.T = P.t; X.side = P.side < 0 ? -1 : 1;
-    const R = passed(s, mate, F.tape);
-    if (R && R.gap < 1.8 && Math.abs(R.t - P.t) < 0.5) X.T = R.t;
     X.boot = d.boot && s.bootSide ? Math.sign(s.bootSide) : 0;
+    const L = laidFake(s);
+    if (L && L.id === P.id) {
+      X.laid = true; X.side = L.side; X.T = L.t; X.ex = L.qx; X.ey = L.qy; X.mx = L.x - L.qx; X.my = L.y - L.qy;
+      X.from = L.beside ? Math.sign(H.x - A.x) || L.side : L.side;
+      X.style = !L.beside ? "open" : L.cross ? "cross" : "side";
+      X.way = X.style === "open" ? -X.side : -X.from;
+      X.one = X.style === "open";
+      const a = dropAt(s, X, X.T - 0.1), ax = a.x, ay = a.y, b = dropAt(s, X, X.T + 0.1);
+      X.qvx = (b.x - ax) / 0.2; X.qvy = (b.y - ay) / 0.2;
+      if (L.path) {
+        const o = laidAt(L.path, X.T - 0.05, { x: 0, y: 0 }), ox = o.x, oy = o.y;
+        laidAt(L.path, X.T + 0.05, o);
+        const vx = (o.x - ox) / 0.1, vy = (o.y - oy) / 0.1;
+        X.v = Math.hypot(vx, vy); [X.dx, X.dy] = unit(vx, vy);
+      } else {
+        X.v = X.style === "open" ? 4.2 : 3.2;
+        [X.dx, X.dy] = X.style === "open" ? unit(X.side * 0.6, 0.8) : X.style === "cross" ? unit(X.side * 0.9, 0.4) : unit(-X.side * 0.2, 1);
+      }
+      X.near = nearOf(X);
+      X.pre = M && num(M.t0) ? clamp(X.T - M.t0, 0.06, 0.25) : 0.12; X.post = M && num(M.t1) ? clamp(M.t1 - X.T, 0.04, 0.2) : 0.1;
+      X.mid = meetShift(X);
+      X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
+      X.off = L.out;
+      return X;
+    }
     X.from = X.side;
     X.style = under || H.y < A.y - 1.5 ? "open" : "side";
-    // Where the two meet: the back beside him and a little deep.
+    const R = passed(s, mate, F.tape);
+    if (R && R.gap < 1.8 && Math.abs(R.t - P.t) < 0.5) {
+      // The pocket passes a little before the back himself is level.
+      X.rel = clamp(R.v, 1, 12);
+      X.T = X.style === "open" ? R.t - clamp(0.5 / X.rel, 0.04, 0.12) : R.t;
+    } else if (X.style === "open") X.rel = 7;
     X.mx = X.side * 0.85; X.my = X.style === "open" ? -0.3 : 0.25;
-    X.way = -X.side;
+    X.way = -X.side; X.near = X.side; X.one = X.style === "open";
     return X;
   }
 
+  if (M && MADE.has(M)) return MADE.get(M);
   X.kind = d.run || (M && M.kind === "handoff") ? "run" : d.option || (M && M.kind === "option") ? "read" : d.shovel ? "shovel" : "rpo";
-  X.T = M ? (num(d.mesh) && d.mesh > 0 ? d.mesh : M.t) : d.mesh;
-  if (M && M.given == null) X.T = M.t;
-  const call = callOf(s);
-  X.run = (call && call.runType) || (s.run && s.run.runType) || "";
+  X.T = M ? (num(M.at) ? M.at : M.given == null || !(num(d.mesh) && d.mesh > 0) ? M.t : d.mesh) : d.mesh;
+  const call = callOf(s), RP = s.rpoRun && typeof s.rpoRun === "object" ? s.rpoRun : null, RB = RP && RP.back && typeof RP.back === "object" ? RP.back : null;
+  X.run = (M && typeof M.runType === "string" && M.runType) || (call && call.runType) || (s.run && s.run.runType) || "";
   const off = H.x - A.x;
   let side = call ? Math.sign(call.side) || 1 : Math.sign(s.dir || 1) || 1;
-  if (M && num(M.x) && Math.abs(M.x - E.x) > 0.1) side = Math.sign(M.x - E.x);
-  X.side = side;
-  X.from = Math.abs(off) > 0.4 ? Math.sign(off) : side;
-  X.mx = M && num(M.x) ? M.x - E.x : side * 0.7; X.my = M && num(M.y) ? M.y - E.y : -0.2;
-  const deep = H.y < E.y - 1.2;
-  if (under || (deep && Math.abs(off) < 0.8 && X.kind === "run")) X.style = "open";
-  else if (M && X.from !== side) X.style = "cross";
-  else X.style = "side";
-  if (X.style === "open") {
-    X.reverse = X.kind === "run" && REVERSE.has(X.run) && X.T > 1;
-    X.way = X.reverse ? side : -side;
+  X.laid = laidMesh(s, M, E);
+  if (X.laid) {
+    if (num(M.qx) && num(M.qy)) { X.ex = M.qx; X.ey = M.qy; }
+    const end = endOf(RB || M.path);
+    // Decided early, the mesh may have been moved to where the back was.
+    const early = M.given != null && M.t < X.T - 0.02 && !num(M.at);
+    if (num(M.side) && M.side) side = Math.sign(M.side);
+    else if (RP && num(RP.side) && RP.side) side = Math.sign(RP.side);
+    else if (X.kind === "read" && s.readSide && !(s.setup && s.setup.runSide)) side = -Math.sign(s.readSide);
+    else if (!early && Math.abs(M.x - X.ex) > 0.1 && M.y > X.ey) side = Math.sign(M.x - X.ex);
+    X.side = side;
+    X.from = Math.abs(off) > 0.4 ? Math.sign(off) : side;
+    const track = M.track || (RB && RB.kind) || "";
+    if (track === "cross") X.style = "cross";
+    else if (track === "same") X.style = "side";
+    else if (track === "center" || track === "pistol" || track === "under") X.style = "open";
+    else if (M.cross === true) X.style = "cross";
+    else if (under || (H.y < E.y - 1.2 && Math.abs(off) < 1)) X.style = "open";
+    else X.style = X.from !== side ? "cross" : "side";
+    if (end) { X.mx = end.x - X.ex; X.my = end.y - X.ey; }
+    else if (!early) { X.mx = M.x - X.ex; X.my = M.y - X.ey; }
+    else if (X.style === "open") { X.mx = side * 0.8; X.my = -0.35; }
+    else if (X.style === "cross") { X.mx = side * 0.2; X.my = 0.72; }
+    else { X.mx = side * 0.65; X.my = 0.5; }
+    if (X.style === "open" && Math.abs(X.mx) > 0.15 && !(num(M.side) && M.side) && !(RP && RP.side)) X.side = side = Math.sign(X.mx);
+    if (num(M.head)) { X.dx = Math.cos(M.head); X.dy = Math.sin(M.head); }
+    else if (RB && num(RB.hx) && num(RB.hy)) [X.dx, X.dy] = unit(RB.hx, RB.hy);
+    else if (end) { X.dx = end.hx; X.dy = end.hy; }
+    else [X.dx, X.dy] = X.style === "open" ? unit(side * 0.35, 0.94) : X.style === "cross" ? unit(side * 0.8, 0.6) : unit(-side * 0.35, 0.94);
+    X.v = num(M.v) && M.v > 0 ? M.v : RB && num(RB.v) && RB.v > 0 ? RB.v : X.style === "open" ? 4.8 : X.style === "cross" ? 3.9 : 3.2;
+    const a = dropAt(s, X, X.T - 0.15), ax = a.x, ay = a.y, b = dropAt(s, X, X.T);
+    X.qvx = (b.x - ax) / 0.15; X.qvy = (b.y - ay) / 0.15;
+    X.reverse = X.style === "open" && (M.pivot ? M.pivot === "reverse" : X.kind === "run" && REVERSE.has(X.run));
+    X.way = X.style === "open" ? (X.reverse ? side : -side) : -X.from;
+    X.one = M.hands === 1 || M.hands === 2 ? M.hands === 1 : X.style === "open" && X.kind === "run";
+    X.near = M.near === 1 || M.near === -1 ? M.near : nearOf(X);
+    if (num(M.t0) && num(M.t1) && M.t1 > M.t0) {
+      X.pre = clamp(M.t - M.t0, 0.05, 0.3); X.post = clamp(M.t1 - M.t, 0.04, 0.25);
+      if (early) { X.pre = 0.18; X.post = 0.08; }
+    } else { X.pre = X.kind === "run" ? 0.1 : 0.18; X.post = 0.08; }
+    if (num(M.reach) && num(M.t0)) X.lead = clamp(M.t0 - M.reach, 0.15, 0.45);
+    X.mid = meetShift(X);
+    X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
   } else {
-    // Opens toward the back as he comes.
-    X.way = -X.from;
-    if (X.style === "side" && !M) { X.mx = off; X.my = H.y - E.y; }
+    if (M && num(M.x) && Math.abs(M.x - E.x) > 0.1) side = Math.sign(M.x - E.x);
+    X.side = side;
+    X.from = Math.abs(off) > 0.4 ? Math.sign(off) : side;
+    X.mx = M && num(M.x) ? M.x - E.x : side * 0.7; X.my = M && num(M.y) ? M.y - E.y : -0.2;
+    const deep = H.y < E.y - 1.2;
+    if (under || (deep && Math.abs(off) < 0.8 && X.kind === "run")) X.style = "open";
+    else if (M && X.from !== side) X.style = "cross";
+    else X.style = "side";
+    if (X.style === "open") {
+      X.reverse = X.kind === "run" && REVERSE.has(X.run) && X.T > 1;
+      X.way = X.reverse ? side : -side;
+      X.one = true; X.near = side;
+    } else {
+      // Opens toward the back as he comes. Crossing in front, the back has
+      // the quarterback on his other side.
+      X.way = -X.from;
+      X.near = X.style === "cross" ? -X.from : X.from;
+      if (X.style === "side" && !M) { X.mx = off; X.my = H.y - E.y; }
+    }
+    if (M && X.kind === "run" && mate.home) {
+      X.fore = foreseeMesh(s, mate, X);
+      if (X.fore) {
+        const wide = X.run === "wideZone";
+        if (X.style === "cross") { [X.dx, X.dy] = unit(side * (wide ? 0.92 : 0.8), wide ? 0.4 : 0.6); X.v = wide ? 3.6 : 3.3; }
+        else if (X.style === "side") { [X.dx, X.dy] = unit(-side * 0.45, 0.9); X.v = 2.8; }
+        else { [X.dx, X.dy] = unit(X.fore.vx, X.fore.vy); X.v = Math.hypot(X.fore.vx, X.fore.vy); }
+        X.rel = X.v;
+      }
+    }
+  }
+  if (X.kind === "shovel") {
+    const r = s.offense.find((p) => p.routeKey === "shovel"), h = r && (r.home || r);
+    X.flipSide = RP && num(RP.flipSide) && RP.flipSide ? Math.sign(RP.flipSide) : h ? -Math.sign(h.x - A.x) : 0;
   }
   const C = s.carryOut;
   if (C && num(C.x) && num(C.y)) {
-    X.carried = true; X.cx = C.x - E.x; X.cy = C.y - E.y;
+    X.carried = true; X.cx = C.x - X.ex; X.cy = C.y - X.ey;
     if (num(C.t1) && num(C.t0) && C.t1 > C.t0) X.carryFor = clamp(C.t1 - C.t0, 0.5, 2.5);
+    // A carry-out cut short once he arrives keeps the time it was given.
+    if (C.shape || num(C.peak)) X.carryFor = clamp(0.35 + Math.hypot(X.cx, X.cy) / (C.peak > 0 ? C.peak : 4), 1.1, 1.7);
+  } else if (X.laid) {
+    X.cx = -side * 2; X.cy = X.style === "open" ? -3 : -0.3; X.carryFor = 1.4;
   } else {
-    // Away from where the back goes.
-    const away = X.style === "side" && !M ? -X.from : -side;
-    X.cx = away * 1.05; X.cy = -0.4; X.carryFor = 1.0;
+    // Away from where the back goes. Where he crosses in front, a step
+    // back out of his way.
+    if (X.style === "side" && side !== X.from) { X.cx = X.from * 0.45; X.cy = -0.85; }
+    else { X.cx = -side * 1.0; X.cy = -0.4; }
+    X.carryFor = 1.0;
   }
+  if (M && (X.laid || X.fore)) MADE.set(M, X);
   return X;
+}
+
+// Which of the back's arms is nearer the quarterback: +1 left, -1 right.
+function nearOf(X) {
+  const c = X.dx * -X.my - X.dy * -X.mx;
+  return Math.abs(c) < 0.05 ? (X.style === "cross" ? -X.from : X.from) : c > 0 ? 1 : -1;
+}
+
+// Seconds off the planned moment at which the back's pocket passes nearest
+// the quarterback. Where the two pass fast, the ball is shared about then.
+function meetShift(X) {
+  const rx = X.dx * X.v - X.qvx, ry = X.dy * X.v - X.qvy, r2 = rx * rx + ry * ry;
+  if (r2 < 4) return 0;
+  const px = X.mx + X.dx * 0.3, py = X.my + X.dy * 0.3;
+  return clamp(-(px * rx + py * ry) / r2, -0.12, 0.12);
 }
 
 // When he pulled the ball, or -1 while he has not. On a tape this may lie ahead.
 export function keptAt(X, s, F, mem) {
-  const d = s.drop, M = meshOf(s), old = replayed(s, F.ctx);
+  const d = s.drop, M = meshOf(s), old = replayed(s, F.ctx) || !!mem.old;
   if (X.kind === "fake") return X.T;
   if (X.kind === "run" || givenAt(s) >= 0) return -1;
   if (M && M.given === false) return M.t;
   if (X.kind === "read") {
-    if (s.optionKeep || (!old && s.qbPulled)) return s.scramble && num(s.scramble.t0) ? s.scramble.t0 : mem.kept >= 0 ? mem.kept : (mem.kept = s.t);
+    const rec = recordOf(s, F.tape), sc = s.scramble || (rec && rec.state.scramble);
+    if (s.optionKeep || (!old && s.qbPulled)) {
+      if (sc && num(sc.t0)) return (mem.kept = sc.t0);
+      if (mem.kept >= 0) return mem.kept;
+      // A tape that hides when he kept it: once he is seen going.
+      if (old) {
+        if (X.kept === -2) X.kept = keptOnTape(s, X, F.tape);
+        if (X.kept >= 0) return (mem.kept = X.kept);
+        return s.t >= X.T - 0.02 ? (mem.kept = Math.min(s.t, X.T)) : -1;
+      }
+      return (mem.kept = s.t);
+    }
     return -1;
   }
   let at = X.T;
@@ -142,7 +315,6 @@ export function keptAt(X, s, F, mem) {
     // He rides on until the flip is called for.
     const called = old ? (ti ? ti.commandT ?? ti.t : Infinity) : s.throwQueue ? s.throwQueue.t0 ?? s.t : Infinity;
     at = Math.max(X.T, Math.min(called, (d.shovel || X.T) - 0.05));
-    if (called < X.T) at = X.T;
     if (!old && !s.qbPulled && !s.throwQueue && s.t < at + 0.1) return -1;
     if (s.free && num(freeSince(s.free))) at = Math.min(at, Math.max(X.T, freeSince(s.free)));
     return at;
@@ -159,60 +331,84 @@ export function keptAt(X, s, F, mem) {
 // Lays out the moments of the exchange for what is known now.
 // D: when it is decided. out: "give", "keep" or "" while open.
 export function timeIt(X, s, F, m, mem, K) {
-  const t = s.t, old = replayed(s, F.ctx);
-  let G = X.kind === "fake" ? -1 : givenAt(s), P = keptAt(X, s, F, mem);
+  const t = s.t, old = replayed(s, F.ctx) || !!mem.old;
+  const G = X.kind === "fake" ? -1 : givenAt(s), P = keptAt(X, s, F, mem);
   const T = X.T;
   const D = G >= 0 ? G : P >= 0 ? P : T;
   K.known = G >= 0 ? "give" : P >= 0 ? "keep" : "";
-  K.out = t >= D - 1e-6 ? K.known : "";
   K.D = D;
 
   const open = X.style === "open", fake = X.kind === "fake", run = X.kind === "run";
-  const win = meshOf(s), half = win && num(win.t1) && num(win.t0) ? clamp((win.t1 - win.t0) / 2, 0.08, 0.3) : 0.15;
   // Seconds the ball is shared, reached out and brought back.
-  let ride = fake ? 0.2 : open ? (run ? 0.16 : 0.22) : X.style === "cross" ? 0.3 : run ? 0.24 : 0.28;
-  if (win && !fake) ride = clamp(lerp(ride, half * 2 * (open ? 0.6 : 1), 0.5), 0.12, 0.4);
-  let reach = open ? 0.34 : 0.3, pull = fake ? 0.26 : 0.24;
-  // The shared stretch ends a little after a give and at a pull.
-  const after = fake ? 0.06 : run ? (open ? 0.05 : X.style === "cross" ? 0.08 : 0.08) : 0.1;
+  let ride = fake ? 0.2 : open ? (run ? 0.12 : 0.2) : X.style === "cross" ? 0.2 : run ? 0.17 : X.kind === "read" ? 0.17 : 0.2;
+  let reach = X.lead ? clamp(X.lead + 0.12, 0.3, 0.44) : open ? 0.4 : 0.36, pull = fake ? 0.36 : 0.28;
+  let after = fake ? 0.05 : run ? (open ? 0.07 : 0.08) : 0.06;
   const first = X.under ? X.snap + 0.12 : X.snap - 0.02;
 
   // Nominal, from the planned moment.
-  let c0 = fake ? T - 0.14 : T + (run ? after : 0) - ride;
+  if (fake) { ride = clamp(1.3 / X.rel, 0.16, 0.22); after = ride * 0.55; }
+  let c0 = T + (run || fake ? after : 0) - ride;
+  if (X.laid) {
+    ride = clamp(X.pre + X.post, 0.14, 0.36);
+    if (run || fake) {
+      // Fast past each other, the shared stretch is short and centred on
+      // where the pocket passes.
+      ride = clamp(Math.min(Math.max(ride, 0.16), (fake ? 1.7 : 1.3) / Math.max(X.rel, 1)), 0.14, fake ? 0.26 : open ? 0.18 : 0.24);
+      const mid = T + X.mid * (open ? 1 : 0.5);
+      c0 = mid - ride * (fake ? 0.45 : 0.55);
+      after = c0 + ride - T;
+    } else {
+      const pre = clamp(X.pre, 0.12, 0.18);
+      c0 = T - pre; after = Math.min(X.post, 0.08);
+      ride = pre + after;
+    }
+  } else {
+    const win = meshOf(s);
+    if (win && !fake && num(win.t1) && num(win.t0)) {
+      ride = clamp(lerp(ride, clamp(win.t1 - win.t0, 0.16, 0.5) * (open ? 0.4 : 0.65), 0.5), 0.1, 0.3);
+      c0 = T + (run ? after : 0) - ride;
+    }
+  }
   let r0 = c0 - reach;
   if (r0 < first) {
     // Little time between the catch and the mesh: share it out.
     const room = Math.max(0.06, T - first);
     r0 = first;
-    reach = Math.min(reach, Math.max(0.1, room * 0.45));
+    reach = Math.min(reach, Math.max(0.1, room * 0.5, T - first - ride));
     c0 = r0 + reach;
   }
   K.r0 = r0; K.c0 = c0; K.reach = reach;
 
   // Release from the shared ball.
   let c1;
+  K.feed = 0;
   if (K.known === "give") {
     const short = Math.max(0, ride - (D - c0));
-    c1 = D + (run ? after : clamp(short, after, 0.16));
+    c1 = D + (run ? clamp(after, 0.04, 0.16) : clamp(short, Math.max(0.05, after), 0.08));
     // Given before it was ever out: fed across at once.
     if (D < c0) { K.feed = 0.16; c1 = Math.max(c1, D + 0.2); }
-    else K.feed = 0;
-  } else if (fake) { c1 = D + after; K.feed = 0; }
-  else { c1 = D; K.feed = 0; }
+  } else if (fake) c1 = Math.max(c0 + 0.08, D + after);
+  // Kept on time, the ball rides a moment longer.
+  else c1 = X.laid && Math.abs(D - T) < 0.04 && X.kind !== "shovel" ? D + Math.min(after, 0.05) : D;
   K.c1 = c1;
 
   // The throw that follows.
-  K.rel = Infinity; K.flip = false; K.hurry = 0;
+  K.rel = Infinity; K.flip = false; K.hurry = 0; K.wind = Infinity;
   const ti = s.throwInfo;
   if (ti && num(ti.t) && (old || t >= ti.t - 1e-6)) {
     K.rel = ti.t; K.flip = isFlip(s);
     const W = !K.flip && m ? planOf(s, m.seed, m.frame.k) : null;
     K.wind = W && num(W.from) ? W.from : ti.t - 0.4;
   } else {
-    K.wind = Infinity;
     const q = !old && s.throwQueue;
-    if (q && s.byId && s.byId[q.id]) { K.flip = s.byId[q.id].routeKey === "shovel"; if (!K.flip && K.out === "keep") K.hurry = 1; }
-    else if (!old && F.windup && K.out === "keep") K.hurry = 1;
+    if (q && s.byId && s.byId[q.id]) {
+      K.flip = s.byId[q.id].routeKey === "shovel";
+      if (!K.flip && K.known === "keep") {
+        // A throw held for later leaves time to finish the pull.
+        const due = num(q.releaseT) ? q.releaseT : num(s.drop.ride) ? Math.max(s.drop.ride, t) : t;
+        if (due - t < 0.4) K.hurry = 1;
+      }
+    } else if (!old && F.windup && K.known === "keep") K.hurry = 1;
   }
   if (K.known === "keep" && K.rel < Infinity && !K.flip) {
     // Out of the mesh in time to throw.
@@ -222,20 +418,24 @@ export function timeIt(X, s, F, m, mem, K) {
   }
   if (K.known === "keep" && K.flip && K.rel < Infinity) pull = clamp((K.rel - K.c1) * 0.7, 0.1, pull);
   K.pull = pull; K.p1 = K.c1 + pull;
+  K.out = t >= (K.known === "keep" ? Math.min(D, K.c1) : D) - 1e-6 ? K.known : "";
+  // Never reached out at all.
+  K.none = K.known === "keep" && K.c1 <= K.r0 + 0.04;
 
   // When the body turns back to whatever comes next, and when it is gone.
   if (K.known === "give") {
-    K.b0 = K.c1 + 0.05; K.b1 = K.c1 + (open ? 0.75 : 0.6);
-    K.e0 = D + X.carryFor + (X.carried ? 0.15 : 0.05); K.e1 = K.e0 + 0.4;
+    K.b0 = K.c1 + (open ? (X.reverse ? 0.12 : 0.3) : 0.06); K.b1 = K.c1 + (open ? (X.reverse ? 0.6 : 1.0) : 0.6);
+    K.e0 = Math.max(K.b1, D + X.carryFor + (X.carried ? 0.1 : 0.05)); K.e1 = K.e0 + 0.45;
   } else if (K.known === "keep") {
     if (fake) {
-      K.b0 = K.c1 + (X.boot ? 0.02 : 0.08); K.b1 = K.b0 + (X.boot ? 0.85 : 0.5);
-      K.e0 = X.boot ? K.b1 - 0.2 : K.b1 - 0.25; K.e1 = K.e0 + 0.35;
+      const spin = X.boot ? clamp(X.top - K.c1 - 0.3, 0.8, 1.1) : open ? 0.45 : 0.35;
+      K.b0 = K.c1 + (X.boot ? 0.02 : 0.05); K.b1 = K.b0 + spin;
+      K.e0 = X.boot ? K.b1 - 0.2 : K.c1 + 0.3; K.e1 = K.e0 + 0.35;
     } else if (X.kind === "read") { K.b0 = K.c1; K.b1 = K.c1 + 0.3; K.e0 = K.c1 + 0.14; K.e1 = K.e0 + 0.28; }
     else if (X.kind === "shovel" && (K.flip || K.rel === Infinity)) {
-      const end = K.flip ? K.rel + 0.45 : Math.max(K.p1 + 0.3, (s.drop.shovel || K.D) + 0.5);
-      K.b0 = K.c1; K.b1 = K.c1 + 0.35; K.e0 = end; K.e1 = end + 0.35;
-    } else { K.b0 = K.c1 + 0.04; K.b1 = K.c1 + 0.34; K.e0 = K.c1 + 0.16; K.e1 = K.e0 + 0.3; }
+      const end = K.flip && K.rel < Infinity ? K.rel + 0.45 : Math.max(K.p1 + 0.3, (s.drop.shovel || K.D) + 0.5);
+      K.b0 = K.c1; K.b1 = K.c1 + 0.3; K.e0 = end; K.e1 = end + 0.35;
+    } else { K.b0 = K.c1 + 0.04; K.b1 = K.c1 + (open ? 0.5 : 0.42); K.e0 = K.c1 + (open ? 0.3 : 0.2); K.e1 = K.e0 + 0.32; }
     if (K.rel < Infinity && !K.flip) {
       const lim = Math.max(K.c1 + 0.12, Math.min(K.rel - 0.08, Math.max(K.wind + 0.2, K.p1 + 0.1)));
       if (K.e1 > lim) {
@@ -247,15 +447,22 @@ export function timeIt(X, s, F, m, mem, K) {
   return K;
 }
 
-export const createClock = () => ({ known: "", out: "", D: 0, r0: 0, c0: 0, c1: 0, p1: 0, reach: 0.3, pull: 0.25, feed: 0, rel: Infinity, wind: Infinity, flip: false, hurry: 0, b0: 0, b1: 0, e0: 0, e1: 0 });
+export const createClock = () => ({ known: "", out: "", D: 0, r0: 0, c0: 0, c1: 0, p1: 0, reach: 0.3, pull: 0.25, feed: 0, none: false, rel: Infinity, wind: Infinity, flip: false, hurry: 0, b0: 0, b1: 0, e0: 0, e1: 0 });
 
 // How far the ball has been reached out by `t`, before any pull.
 export function reachAt(K, t) {
-  const a = smooth(K.r0, Math.max(K.c0, K.r0 + 0.05), t);
+  // Out briskly, then held for him to run onto.
+  const u = clamp((t - K.r0) / Math.max(0.05, K.c0 - K.r0), 0, 1), e = 1 - (1 - u) * (1 - u);
+  const a = lerp(e, e * e * (3 - 2 * e), 0.35) * 0.8 + 0.2 * u * u * (3 - 2 * u);
   return K.feed > 0 ? Math.max(a, smooth(K.D, K.D + K.feed, t)) : a;
 }
 // How far it has come back after a pull.
-export const pullAt = (K, t) => (K.known === "keep" ? smooth(K.c1, K.p1, t) : 0);
+export function pullAt(K, t) {
+  if (K.known !== "keep") return 0;
+  // Comes straight back in, easing home.
+  const u = clamp((t - K.c1) / Math.max(0.05, K.p1 - K.c1), 0, 1);
+  return lerp(u, u * u * (3 - 2 * u), 0.5);
+}
 
 // Where the planned drop has the quarterback.
 const AT = { x: 0, y: 0 };

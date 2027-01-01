@@ -1,0 +1,134 @@
+"use strict";
+
+// Handoffs, meshes and fakes seen from outside (qb/gfx/anim/layers/handoff.js).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+const DT = 1 / 60;
+
+let M, E, make;
+test.before(async () => {
+  const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
+    lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
+    options: "fp/js/options.js", plan: "gfx/anim/layers/handoff/plan.js", giver: "gfx/anim/layers/handoff/giver.js", avoid: "gfx/anim/avoid.js" };
+  M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
+  E = M.engine;
+  const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  const theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "exchange", kickoff: "day", weather: { kind: "clear" } });
+  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = () => ({ core: M.core.createCore({ clips, theme, builds, layers: ["stance", "loco", "carry", "handoff", "drop", "passer"] }), theme });
+});
+
+function snap(concept, formation, more = {}) {
+  const s = E.createSnap({ seed: 7, knobs: M.knobs.KNOBS, auto: false, ballX: 26.67, dir: 1, formation, concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, ...M.options.SNAP_OPTIONS, playerEyes: true, ...more });
+  E.command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) { E.command(s, { type: "hut" }); E.step(s); }
+  assert.equal(s.phase, "live");
+  return s;
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const frame = (s) => ({ ctx: {}, play: s, tape: null, last: () => null });
+
+// Plays a snap until `past` seconds after its exchange.
+function show(s, { fps = 60, scale = 1, past = 0.6, act, each } = {}) {
+  const { core, theme } = make(), dt = 1 / fps, X = M.plan.planFor(s, frame(s));
+  assert.ok(X, "the snap has an exchange");
+  const o = { X, core, s, driven: 0, shared: 0, gap: 0, jump: 0, turn: 0, reach: 0 };
+  let now = 1, acc = 0, film = null, last = null, prev = null;
+  const draw = (cut = false) => core.update({ state: s, theme, now, lead: 0, cut, scale, ballScale: scale });
+  for (let i = 0; i < 2000 && s.t < X.T + past && s.phase !== "dead"; i++) {
+    now += dt; acc += dt;
+    while (acc > DT - 1e-9) {
+      acc -= DT;
+      if (act && s.t >= act[0](X)) { assert.ok(E.command(s, act[1](s))); act = null; }
+      if (film) film.step(DT); else E.step(s);
+      if (!film && s.run) { s.runAwaitingFilm = false; film = M.film.createRunFilm(s); }
+    }
+    const d = draw(i === 0);
+    assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
+    const q = core.men.get(X.qb), b = core.men.get(X.id), I = d.info.get(X.qb), J = d.info.get(X.id);
+    assert.ok(q.fk.gp.every(Number.isFinite) && b.fk.gp.every(Number.isFinite));
+    const mine = q.grip.on > 0, ball = mine ? I.ball : J.ball, k = q.frame.k;
+    const hq = Math.min(dist(ball, I.hands[0]), dist(ball, I.hands[1])) / k, hb = Math.min(dist(ball, J.hands[0]), dist(ball, J.hands[1])) / k;
+    if (q.layer === "handoff") {
+      o.driven += dt;
+      if (s.t <= X.T) o.turn = Math.max(o.turn, Math.abs(q.exch.chest));
+      if (mine && s.t > X.snap + 0.1) { o.gap = Math.max(o.gap, hq); o.reach = Math.max(o.reach, dist(ball, I.chest) / k); }
+    }
+    if (hq < 0.3 && hb < 0.3) o.shared += dt;
+    if ((mine || b.grip.on > 0) && s.t > X.snap + 0.1) {
+      if (last && prev) o.jump = Math.max(o.jump, (Math.hypot(ball[0] - 2 * last[0] + prev[0], ball[1] - 2 * last[1] + prev[1], ball[2] - 2 * last[2] + prev[2]) / k) * (fps / 60));
+      prev = last; last = Array.from(ball);
+    } else last = prev = null;
+    if (each) each({ q, b, d, core, draw, X });
+  }
+  o.q = core.men.get(X.qb); o.b = core.men.get(X.id);
+  return o;
+}
+
+test("under center he pivots round and hands off, and the ball never jumps across", () => {
+  const s = snap("zoneRun", "iPro", { runType: "insideZone" });
+  const o = show(s, { past: 0.8 });
+  assert.equal(o.X.style, "open");
+  assert.ok(o.driven > 1, `driven ${o.driven}`);
+  assert.ok(o.turn > 1.8 && o.turn < 4.2, `turned ${o.turn}`);
+  assert.ok(o.shared > 0.05, `shared ${o.shared}`);
+  assert.ok(o.gap < 0.2, `palm to ball ${o.gap}`);
+  assert.ok(o.jump < 0.2, `ball jumped ${o.jump}`);
+  assert.ok(M.plan.givenAt(s) >= 0 && o.b.grip.on > 0, "the back has it");
+});
+
+test("an RPO ride shares the ball, and a pull hands him back to the passer", () => {
+  const s = snap("rpoStick", "gunTrey");
+  const o = show(s, { past: 1.2, act: [(X) => X.T - 0.05, () => ({ type: "pull" })] });
+  assert.ok(o.shared > 0.1, `shared ${o.shared}`);
+  assert.ok(o.gap < 0.2 && o.jump < 0.2, `gap ${o.gap}, jump ${o.jump}`);
+  assert.notEqual(o.q.layer, "handoff");
+  assert.ok(!o.q.exch.on && o.q.grip.on > 0);
+});
+
+test("a play-action fake reaches out and lets go", () => {
+  const s = snap("burnerPost", "iPro");
+  assert.ok(M.avoid.fakePlan(s), "fakePlan still answers");
+  const o = show(s, { past: 1.1 });
+  assert.equal(o.X.kind, "fake");
+  assert.ok(o.reach > 0.5, `reached ${o.reach}`);
+  assert.ok(o.gap < 0.2, `palm to ball ${o.gap}`);
+  assert.ok(!o.q.exch.on);
+});
+
+test("timing follows s.mesh and falls back to s.drop", () => {
+  const s = snap("zoneRun", "gunTrey", { runType: "insideZone" });
+  const at = (s.drop.mesh || 1) + 0.2, E0 = s.dropTarget;
+  const laid = { ...s, mesh: { kind: "handoff", rb: s.byRole.rb.id, t0: at - 0.12, t: at, t1: at + 0.1, x: E0.x + 0.8, y: E0.y - 0.2, given: null } };
+  const X = M.plan.planFor(laid, frame(laid)), K = M.plan.timeIt(X, laid, frame(laid), null, { kept: -1 }, M.plan.createClock());
+  assert.equal(X.T, at);
+  assert.ok(K.r0 < K.c0 && K.c0 < at && K.e1 === Infinity);
+  const bare = { ...s, mesh: undefined, carryOut: undefined, physics: 1 };
+  const Y = M.plan.planFor(bare, frame(bare));
+  assert.equal(Y.T, s.drop.mesh);
+  assert.ok(Number.isFinite(M.giver.shapeOf(Y).at));
+  assert.equal(M.plan.hasExchange(snap("stick", "gunTrey")), false);
+});
+
+test("it holds at 20 fps on larger figures, stands still when held, and a cut lands in the mesh", () => {
+  const s = snap("zoneRun", "gunTrey", { runType: "insideZone" });
+  let cut = false;
+  const o = show(s, { fps: 20, scale: 1.75, each({ q, draw, X }) {
+    if (cut || s.t < X.T - 0.1) return;
+    cut = true;
+    const was = Array.from(q.fk.gp);
+    draw();
+    assert.deepEqual(Array.from(q.fk.gp), was);
+    draw(true);
+    assert.ok(q.exch.on && q.grip.on > 0 && q.fk.gp.every(Number.isFinite));
+  } });
+  assert.ok(cut && o.gap < 0.25, `palm to ball ${o.gap}`);
+});

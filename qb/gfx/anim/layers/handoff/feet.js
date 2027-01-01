@@ -3,7 +3,7 @@
 // World yards and world headings throughout.
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 
-const foot = (i) => ({ i, sg: i ? -1 : 1, x: 0, y: 0, yaw: 0, lift: 0, heel: 0, up: false, u: 0, dur: 0.2, fx: 0, fy: 0, fyaw: 0, tx: 0, ty: 0, tyaw: 0, high: 0.06, down: 1, fl: 0 });
+const foot = (i) => ({ i, sg: i ? -1 : 1, x: 0, y: 0, yaw: 0, lift: 0, heel: 0, up: false, u: 0, dur: 0.2, fx: 0, fy: 0, fyaw: 0, tx: 0, ty: 0, tyaw: 0, high: 0.06, down: 1, fl: 0, fh: 0.1 });
 // G: { x, y, vx, vy, yaw, spin, k, wide, deep, lead }
 export const createFeet = () => ({ f: [foot(0), foot(1)], last: 1, since: 1, phase: 0, run: 0 });
 
@@ -59,7 +59,7 @@ function aim(G, F, left, v, run) {
 function begin(S, G, F, v) {
   const run = S.run, spin = smooth(2, 6, Math.abs(G.spin));
   F.dur = lerp(lerp(0.22, 0.16, spin), lerp(0.3, 0.27, smooth(3.5, 7, v)), run);
-  F.up = true; F.u = 0; F.fx = F.x; F.fy = F.y; F.fyaw = F.yaw; F.fl = F.lift;
+  F.up = true; F.u = 0; F.fx = F.x; F.fy = F.y; F.fyaw = F.yaw; F.fl = F.lift; F.fh = F.heel;
   aim(G, F, F.dur, v, run);
   const d = Math.hypot(F.tx - F.x, F.ty - F.y) / G.k;
   if (run < 0.5) F.dur = clamp(F.dur * (0.75 + d * 0.7), 0.13, 0.26);
@@ -81,13 +81,15 @@ function one(S, G, dt) {
         const a = 1 - Math.exp(-dt * 25);
         F.tx = lerp(px, F.tx, a); F.ty = lerp(py, F.ty, a);
       }
-      const e = F.u * F.u * (3 - 2 * F.u), e2 = lerp(e, F.u, 0.35);
+      const e = F.u * F.u * (3 - 2 * F.u), e2 = lerp(e, F.u, 0.15);
       F.x = lerp(F.fx, F.tx, e2); F.y = lerp(F.fy, F.ty, e2);
       F.yaw = F.fyaw + wrap(F.tyaw - F.fyaw) * e;
       // Off the turf early and down late, so it never drags.
       const arc = Math.sin(Math.PI * Math.pow(F.u, lerp(0.9, 0.75, run)));
-      F.lift = Math.max(F.high * Math.pow(Math.max(0, arc), 0.7), F.fl * (1 - F.u));
-      F.heel = lerp(0.15 + 0.3 * arc, 0.25 + 0.55 * Math.sin(Math.PI * Math.min(1, F.u * 1.2)) - 0.2 * smooth(0.7, 1, F.u), run);
+      const rise = Math.max(0, arc);
+      F.lift = Math.max(F.high * rise * (1.25 - 0.25 * rise), F.fl * (1 - F.u));
+      const heel = lerp(0.15 + 0.3 * rise, 0.25 + 0.5 * Math.sin(Math.PI * Math.min(1, F.u * 1.2)) - 0.15 * smooth(0.7, 1, F.u), run);
+      F.heel = lerp(F.fh, heel, smooth(0, 0.35, F.u));
       if (F.u >= 1) { F.up = false; F.lift = 0; F.down = 0; }
       continue;
     }
@@ -97,7 +99,7 @@ function one(S, G, dt) {
     // The heel comes up as the body passes over.
     const n = Math.hypot(G.vx, G.vy) || 1, behind = (ex * G.vx + ey * G.vy) / n / G.k;
     const heel = 0.08 + 0.5 * smooth(0.05, 0.45, behind) * smooth(0.5, 2.5, v);
-    F.heel += (heel - F.heel) * (1 - Math.exp(-dt * 20));
+    F.heel += (heel - F.heel) * (1 - Math.exp(-dt * 14));
     // A planted foot pivots on its ball when the hips turn far off it.
     const tw = wrap(G.yaw - F.yaw);
     if (Math.abs(tw) > 0.7) F.yaw += (tw - Math.sign(tw) * 0.7) * (1 - Math.exp(-dt * 14));

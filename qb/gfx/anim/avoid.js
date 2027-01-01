@@ -47,6 +47,8 @@ const BUSY = new Set(["carry", "catch", "down", "mesh", "ride", "flip"]);
 // man all through the play, live or on a tape.
 export function fakeMate(s) {
   if (!s || !s.drop || !s.drop.fake || !s.offense) return null;
+  const laid = s.playAction && s.playAction.rb != null && s.byId ? s.byId[s.playAction.rb] : null;
+  if (laid && s.mesh && s.mesh.kind === "fake") return laid;
   const b = (s.byRole && s.byRole.rb) || s.offense.find((p) => p.role === "rb") || null;
   return b && !MESH.has(b.routeKey) ? b : null;
 }
@@ -118,6 +120,51 @@ export function pathAt(L, t, o = AT) {
 }
 const pathOf = (s) => (Array.isArray(s.dropPath) && s.dropPath.length > 1 && Number.isFinite(s.dropPath[1].t) ? s.dropPath : null);
 
+// ---- A fake the simulation lays out itself.
+// Where the back and the quarterback meet on such a fake: { t, x, y, qx, qy,
+// side, cross, path, out } or null. Read off s.playAction where there is
+// one, else off an s.mesh set beside the quarterback's own path. (An
+// earlier s.mesh only marks where the quarterback is.)
+const LAID = new WeakMap(), LQ = { x: 0, y: 0 };
+const fin = Number.isFinite;
+export function laidFake(s) {
+  const m = s && s.mesh;
+  if (!m || m.kind !== "fake" || !fin(m.t) || !fin(m.x) || !fin(m.y) || !s.qbStart) return null;
+  const had = LAID.get(m);
+  if (had !== undefined) return had;
+  const F = s.playAction && typeof s.playAction === "object" ? s.playAction : null, L = pathOf(s);
+  let out = null;
+  const own = !!F && F.rb != null && !!F.at && fin(F.at.x) && fin(F.at.y);
+  if (own || (!F && L)) {
+    const t = own && fin(F.t) ? F.t : m.t, x = own ? F.at.x : m.x, y = own ? F.at.y : m.y;
+    let q = own && F.qb && fin(F.qb.x) && fin(F.qb.y) ? F.qb : L ? pathAt(L, t, LQ) : null;
+    const leg = s.dropPlan && s.dropPlan.legs && s.dropPlan.legs[0];
+    if (!q && leg && fin(leg.x1)) q = { x: leg.x1, y: leg.y1 };
+    const gap = q ? Math.hypot(x - q.x, y - q.y) : 0;
+    const marked = !own && leg && Math.hypot(x - leg.x1, y - leg.y1) < 0.3;
+    if (q && !marked && gap > (own ? 0.2 : 0.45) && gap < 2.2) {
+      const rb = s.byId && s.byId[own ? F.rb : m.rb], home = (rb && rb.home) || { x, y };
+      const off = home.x - s.qbStart.x, beside = s.qbStart.y - home.y < 1.5 && Math.abs(off) > 0.6;
+      const boot = s.drop && s.drop.boot && s.bootSide ? Math.sign(s.bootSide) : 0;
+      let side = own && fin(F.side) && F.side ? Math.sign(F.side) : boot ? -boot : Math.sign(x - q.x) || 1;
+      let cross = own && typeof F.cross === "boolean" ? F.cross : beside && Math.sign(off) !== side;
+      if (!own && beside && !boot && y - q.y > Math.abs(x - q.x) * 1.2) { side = -Math.sign(off); cross = true; }
+      const P = own && F.path && F.path.xs && F.path.ys && F.path.xs.length > 2 ? F.path : null;
+      out = { id: own ? F.rb : m.rb, t, x, y, qx: q.x, qy: q.y, side, cross, beside, path: P, out: own && fin(F.out) ? F.out : t + 0.3 };
+    }
+  }
+  LAID.set(m, out);
+  return out;
+}
+// Where that path has the back at `t`, sixty samples a second.
+export function laidAt(P, t, o = LQ) {
+  const n = P.xs.length - 1, f = clamp(t * 60, 0, n), i = Math.min(n - 1, Math.floor(f)), u = f - i;
+  o.x = P.xs[i] + (P.xs[i + 1] - P.xs[i]) * u; o.y = P.ys[i] + (P.ys[i + 1] - P.ys[i]) * u;
+  return o;
+}
+// Until when he is on it.
+const laidTill = (s, F) => (s.playAction && fin(s.playAction.off) ? Math.min(F.out, s.playAction.off) : F.out);
+
 // `old`: shown again after the play, so the state holds how it ended.
 function qbAhead(P, s, old, slow = 1) {
   // Out of the drop he brakes and is steered on his earlier legs.
@@ -142,7 +189,7 @@ function qbAhead(P, s, old, slow = 1) {
       pathAt(L, t);
       B.vx = (AT.x + ox - B.x) / H; B.vy = (AT.y + oy - B.y) / H;
       dropping = t < d.setTime;
-    } else if (out && t < out.t1) go(out.x, out.y, 1, true, 4.5);
+    } else if (out && t < out.t1) go(out.x, out.y, 1, true, out.peak > 0 ? out.peak : 4.5);
     else if (dropping) {
       const k = clamp(t / d.setTime, 0, 1);
       if (t < d.fake) go(rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x, A.y - 1);
@@ -197,8 +244,17 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
     if (!run.legs[GHOST.run.k]) ghost = false;
   }
   const body2 = s.physics === 2;
+  const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
+  let ox = 0, oy = 0;
+  if (till > s.t && laid.path) { laidAt(laid.path, s.t); ox = B.x - LQ.x; oy = B.y - LQ.y; }
   for (let i = 1; i <= steps; i++) {
-    if (ghost) {
+    if (s.t + i * H <= till) {
+      const t = s.t + i * H;
+      if (laid.path) {
+        laidAt(laid.path, t);
+        B.vx = (LQ.x + ox - B.x) / H; B.vy = (LQ.y + oy - B.y) / H;
+      } else if (t < laid.t) { B.vx = (laid.x - B.x) / Math.max(H, laid.t - t + H); B.vy = (laid.y - B.y) / Math.max(H, laid.t - t + H); }
+    } else if (ghost) {
       const t = s.t + i * H;
       if (sat) toward(0, 0);
       else if (stopAt >= 0 && GHOST.run.k >= stopAt && t > s.t + 0.3) { /* on as he is going */ }
@@ -288,6 +344,12 @@ export function fakePlan(s, ctx = null) {
   if (!mate || !mate.home || !s.qbStart || !s.dropTarget || !d.setTime || d.mesh) return null;
   let K = PLANS.get(s.offense);
   const live = !!ctx && !ctx.replay && !s.tape && s.phase === "live" && !ctx.huddle;
+  const laid = laidFake(s);
+  if (laid && laid.id === mate.id) {
+    // Settled by the simulation. `side` is where he comes from on a crossing.
+    if (!K || !K.laid) PLANS.set(s.offense, (K = { live: true, at: 0, sure: true, laid: true, plan: { id: mate.id, t: laid.t, side: laid.cross ? -laid.side : laid.side } }));
+    return K.plan;
+  }
   if (K && live && K.live && s.t < K.at - 0.05) K = null;
   if (!live) {
     if (!K) PLANS.set(s.offense, (K = made(mate, foresee(s, mate, true, true), false, 0)));
@@ -575,7 +637,9 @@ export function createAvoid() {
       if (p.side !== "O" || p.pos === "OL" || p.pos === "QB" || it === qb) continue;
       let e = men.get(p.id);
       if (!e && (!open || MESH.has(p.routeKey) || Math.abs(it.x - qb.x) > 12 || Math.abs(it.y - qb.y) > 12)) { if (seen.size) seen.delete(p.id); continue; }
-      const busy = !open || busyWith(it, s, !live) || !!(e && (e.left || e.yields));
+      // A back on a path laid for the fake is kept clear by the simulation.
+      const laid = mate && p === mate && s.mesh ? laidFake(s) : null;
+      const busy = !open || busyWith(it, s, !live) || !!(e && (e.left || e.yields)) || (!!laid && laid.id === p.id && s.t < laidTill(s, laid) + 0.2);
       let to = 0, tight = false, brisk = 0, ff = 0;
       const was = e ? e.x : 0;
       if (!busy) {

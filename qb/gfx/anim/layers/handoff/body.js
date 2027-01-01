@@ -30,7 +30,7 @@ export function buildBody(G, m, B, dt, first) {
     // The foot turns and tips about its ball.
     const S = sk.sides[i], toe = toLocal(f, [ft.x, ft.y, 0]), yq = qa(UP, wrap(ft.yaw - f.face)), fq = qm(yq, qa(LEFT, ft.heel));
     toe[1] = S.ankle + S.toeOff[1] + ft.lift;
-    return { a: sub(toe, qv(fq, S.toeOff)), fq, tq: ft.up ? qm(yq, qa(LEFT, ft.heel * 0.6)) : yq };
+    return { a: sub(toe, qv(fq, S.toeOff)), fq, tq: qm(yq, qa(LEFT, ft.heel * 0.6 * clamp(ft.lift / 0.05, 0, 1))) };
   });
 
   const pel = toLocal(f, [f.x + B.ox, f.y + B.oy, 0]);
@@ -62,7 +62,7 @@ export function buildBody(G, m, B, dt, first) {
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], ft = S2.f[i], A = feet[i], hp = P(g, S.leg.a);
     let a = A.a;
-    const d = sub(a, hp), n = len(d), max = reach * 0.99;
+    const d = sub(a, hp), n = len(d), max = reach * 0.985;
     if (n > max) {
       const r0 = Math.hypot(d[0], d[2]) || 1;
       const q = Math.sqrt(Math.max(0, max * max - d[1] * d[1])) / r0;
@@ -73,7 +73,7 @@ export function buildBody(G, m, B, dt, first) {
     if (!first) k = G.knees[i] + clamp(wrap(k - G.knees[i]), -10 * dt, 10 * dt);
     G.knees[i] = k;
     const dir = norm(sub(a, hp), DOWN), p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)];
-    setLeg(sk, o, g, i, a, norm(perp(p, dir), p), A.fq, A.tq, 0.01);
+    setLeg(sk, o, g, i, a, norm(perp(p, dir), p), A.fq, A.tq, 0.03);
   }
   // Arms hang ready; the hands are laid on later.
   const A = sk.sides[0].arm, L = A.lu + A.ll, mid = mix(P(g, 8), P(g, 18), 0.5);
@@ -124,4 +124,27 @@ export function mixBody(G, m, w) {
     setLeg(sk, base, fk, i, t, mad(mix(norm(pa, hint), norm(pb, hint), w), norm(perp(hint, n), hint), 0.4), qs(B[1], Q(g, S.foot), w), qs(B[2], Q(g, S.toe), w), 0.006);
   }
   mixArms(sk, base, fk, under, readArms(sk, G.pose, g), w);
+}
+
+// Sets the feet of the stepper beneath where these are, so that it goes on
+// from them. Its feet are kept by the ankle.
+export function handFeet(G, m, C, dt) {
+  const k = m.frame.k, S2 = G.feet;
+  for (let i = 0; i < 2; i++) {
+    const F = S2.f[i], ft = C.feet[i], S = m.sk.sides[i];
+    const at = (x, y, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw), l = S.toeOff[0] * k, f = S.toeOff[2] * k; return [x - f * c + l * s, y - f * s - l * c]; };
+    const [x, y] = at(F.x, F.y, F.yaw);
+    ft.vx = dt > 0 && G.handed ? (x - ft.x) / dt : 0; ft.vy = dt > 0 && G.handed ? (y - ft.y) / dt : 0;
+    ft.px = ft.x; ft.py = ft.y;
+    ft.x = x; ft.y = y; ft.yaw = wrap(F.yaw); ft.lift = Math.min(F.lift, 0.2); ft.heel = Math.min(F.heel, 0.6); ft.down = F.down;
+    if (F.up) {
+      const [tx, ty] = at(F.tx, F.ty, F.tyaw), u = Math.min(F.u, 0.8), e = u * u * (3 - 2 * u);
+      // Backs out a start that puts the foot here at this point of the step.
+      const sx = (x - tx * e) / (1 - e), sy = (y - ty * e) / (1 - e);
+      ft.sw = { x: sx, y: sy, yaw: ft.yaw, l: ft.lift * 0.6, heel: ft.heel, u, dur: clamp(F.dur, 0.18, 0.28), h: Math.min(F.high, 0.14), to: null, tx, ty, tyaw: wrap(F.tyaw), set: true, by: [0, 0] };
+    } else ft.sw = null;
+  }
+  C.lastLift = S2.last; C.sinceLift = S2.since; C.rest = 0; C.n = Math.max(C.n || 0, 2);
+  if (Math.hypot(C.vx || 0, C.vy || 0) / k > 1) C.gait = 1;
+  G.handed = true;
 }

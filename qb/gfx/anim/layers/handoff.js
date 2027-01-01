@@ -12,6 +12,7 @@ import { DOWNFIELD, bearing, hasExchange, planFor, createClock, timeIt, near } f
 import { createSpace, spaceAt } from "./handoff/space.js";
 import { createGiver, shapeOf, shareAt, stepGiver } from "./handoff/giver.js";
 import { createHands, resetHands, backShare, layHands } from "./handoff/hands.js";
+import { handFeet } from "./handoff/body.js";
 
 const OURS = new Set(["ride", "mesh", "ball", "pocket", "flip", "rise", "qbGun", "qbUnder"]);
 const BUSY = new Set(["block", "contact", "catch", "shed", "shoved", "fall"]);
@@ -30,14 +31,16 @@ const itemOf = (F, id) => {
 };
 // How much of him a contact has.
 const held = (m) => (m.owned > 0 && !m.over && !(m.took && SHIFT.has(m.took.kind)) ? m.owned : 0);
+// A back getting set to block may still finish selling the fake.
+const setting = (m) => !!m.took && m.took.kind === "set";
 
 export default function create() {
   const K = createClock(), S = createSpace(), E = createSpace(), H = createHands();
-  const mem = { kept: -1 }, mate = { x: 0, y: 0 };
+  const mem = { kept: -1, old: false }, mate = { x: 0, y: 0 };
   let X = null, shape = null, of = null, qi = null, bi = null, giver = null;
   let on = false, t = 0, after = 0, lastT = -1, fresh = true, over = false, taped = false;
   let allow = true, quit = false, back = 1, backQuit = false, known = "", eased = false, dead = 1;
-  let steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0;
+  let steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0, soft = 0, letGo = false;
 
   const stop = () => {
     if (giver) giver.on = false;
@@ -46,7 +49,7 @@ export default function create() {
   };
   const reset = () => {
     stop();
-    mem.kept = -1; allow = true; quit = backQuit = false; back = 1; known = ""; eased = false; dead = 1;
+    mem.kept = -1; mem.old = false; soft = 0; letGo = false; allow = true; quit = backQuit = false; back = 1; known = ""; eased = false; dead = 1;
     steerW = faceW = 0; after = 0; over = false; fresh = true;
     for (const k of KEYS) E[k] = 0;
   };
@@ -71,18 +74,20 @@ export default function create() {
         if (of) { stop(); of = null; }
         return;
       }
-      const old = replayed(s, ctx);
+      // A replay's aftermath plays straight on without its tape.
+      const seen = replayed(s, ctx), tail = !seen && taped && !cut && of === s.offense && s.phase === "dead" && Math.abs(s.t - lastT) < 0.1;
+      const old = seen || tail;
       // A handoff pressed between two ticks may step the clock back a hair.
       const slip = !old && !cut && s.t < lastT && lastT - s.t < 0.06;
       if (cut || of !== s.offense || old !== taped || (s.t < lastT - 1e-6 && !slip)) reset();
-      of = s.offense; taped = old; lastT = s.t;
+      of = s.offense; taped = mem.old = old; lastT = s.t;
       if (over) return;
       // The play's clock stops at the whistle; this one runs on.
       if (s.phase === "dead") after = fresh ? ctx.deadFor || 0 : after + dt;
       t = s.t + after;
 
       // A live fake may be planned again until shortly before it.
-      if (!X || (X.kind === "fake" && !old && !quit && t < X.T - 0.6)) {
+      if (!X || (X.kind === "fake" && !X.laid && !old && !quit && t < X.T - 0.6)) {
         const N = planFor(s, F);
         if (!N) {
           if (!X) { if (t > 0.6 || old || !s.drop.fake || s.phase !== "live") over = true; return; }
@@ -98,7 +103,7 @@ export default function create() {
       qi = itemOf(F, X.qb); bi = itemOf(F, X.id);
       if (!qi || !bi) { stop(); over = true; return; }
       timeIt(X, s, F, F.last(X.qb), mem, K);
-      if (fresh && K.known && t > Math.max(K.e1, K.c1 + 0.8) && (K.known === "keep" || X.carried)) { stop(); over = true; return; }
+      if (fresh && K.known && t > Math.max(K.e1, K.c1 + 0.8) && (K.known === "keep" || X.carried || X.laid)) { stop(); over = true; return; }
 
       const px = S.qx, py = S.qy, pbx = S.bx, pby = S.by;
       spaceAt(X, K, s, t, F.scale || 1, qi, bi, S);
@@ -114,7 +119,9 @@ export default function create() {
       if (s.phase === "dead") {
         // After the whistle he drifts back to where the game has him.
         dead = 1 - smooth(0.6, 3, after);
+        const rate = (1 - smooth(0.6, 3, after + 0.02) - dead) / 0.02;
         for (const k of KEYS) S[k] *= dead;
+        if (dead > 0) { S.qvx += (S.qx / dead) * rate; S.qvy += (S.qy / dead) * rate; S.bvx += (S.bx / dead) * rate; S.bvy += (S.by / dead) * rate; }
       }
       on = true;
     },
@@ -125,19 +132,45 @@ export default function create() {
       else if (m.id === X.id) backIntent(m, F, dt, cut || fresh);
     },
 
+    loco(m, inp) {
+      if (!on || m.id !== X.id) return;
+      // Through the mesh he faces the way this has him.
+      const T = inp.steer;
+      if (steerW > 0) {
+        const u = smooth(0, 1, steerW);
+        if (T && T.on) { T.give = Math.max(T.give, u); if (steerW >= 1) T.close = true; }
+        inp.face += wrap(steer - inp.face) * u;
+      }
+      const g = inp.gait;
+      if (g && wb > 0) {
+        if (Number.isFinite(g.arms)) g.arms *= 1 - wb;
+        if (Number.isFinite(g.most)) g.most = Math.min(g.most, lerp(1, 0.5, wb));
+      }
+    },
+
     base(m, F, dt) {
       if (!on || m.id !== X.qb) return;
-      const C = m.qb, s = F.play;
-      if (C && X.kind === "fake" && (quit || t > K.c1)) C.fakeDone = true;
+      const C = m.qb, s = F.play, D = C && C.on && C.drop && typeof C.drop === "object" ? C.drop : null;
+      if (C && X.kind === "fake") {
+        if (quit || t > K.c1) C.fakeDone = true;
+        else if (C.met != null) C.met = Math.max(C.met, K.c1);
+      }
       if (!giver || giver.m !== m) giver = m.exch = createGiver(m);
       if (!allow && !giver.on) { w = 0; return; }
       mate.x = bi.x + S.bx; mate.y = bi.y + S.by;
       let look = NaN;
       const foe = s.conflictId != null && X.kind !== "run" && X.kind !== "fake" ? itemOf(F, s.conflictId) : null;
       if (foe) look = bearing(foe.x - m.frame.x, foe.y - m.frame.y);
-      stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow);
+      const aim = D && D.on && Number.isFinite(D.chest) ? wrap(D.chest - DOWNFIELD) : NaN;
+      stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow, aim);
       w = giver.on ? giver.w : 0;
-          },
+      // While hidden, the stepper beneath keeps its feet under these.
+      if (m.cut) letGo = false;
+      if (!letGo && w >= 1 && C && C.on && C.feet && !C.free && !(D && D.on) && !(C.th && C.th.G)) {
+        handFeet(giver, m, C, dt);
+        if (K.known === "keep" && t + dt >= (X.kind === "fake" ? K.c1 : K.e0 - 0.05)) letGo = true;
+      } else if (w < 1 && w > 0) letGo = true;
+    },
 
     hold(m, F, dt, size, below) {
       if (!on || m.id !== X.qb || w <= 0) return false;
@@ -156,10 +189,11 @@ export default function create() {
       if (!on) return;
       const q = F.man(X.qb), b = F.man(X.id);
       if (!q) { stop(); over = true; return; }
-      const wq = w * (1 - held(q)), wbb = b ? back * (1 - held(b)) : 0;
+      const wq = w * (1 - held(q)), wbb = b ? back * (1 - held(b) * (setting(b) ? soft : 1)) : 0;
       if (wq > 1e-3 || (b && backShare(X, K, t) * wbb > 1e-3)) {
         let aim = null;
         if (K.flip) { const ti = F.play.throwInfo, ball = F.play.ball, to = ti && (ti.aim || ball.aim || ball.target); if (to) aim = [to.x, to.y]; }
+        H.face = steer; H.faceW = smooth(0, 1, steerW);
         layHands(H, q, b, X, shape, K, t, dt, fresh || q.cut || (!!b && b.cut), wq, wbb, aim);
         // Whoever eases his hands next starts from where they are drawn.
         if (q.calm && wq > 0) { q.calm.live = 0; calmHands(q.calm, q, false, dt); }
@@ -181,7 +215,10 @@ export default function create() {
     const give = K.out === "give", keep = K.out === "keep";
     if (share > 0) {
       if (m.pace) m.pace.wary = 0.3;
-      if (m.qb && X.kind === "fake" && (quit || t > K.c1)) m.qb.fakeDone = true;
+      if (m.qb && X.kind === "fake") {
+        if (quit || t > K.c1) m.qb.fakeDone = true;
+        else if (m.qb.met != null) { m.qb.met = Math.max(m.qb.met, K.c1); if (!m.qb.free && m.qb.fakeDone && t < K.c1) m.qb.fakeDone = false; }
+      }
       if (share > 0.5) m.layer = "handoff";
       // Beneath him stand the legs he will be handed back to.
       if (OURS.has(I.why) || (I.why && !I.legs && !BUSY.has(I.why) && I.why !== "load" && I.why !== "throw" && I.why !== "catch" && I.why !== "rising")) {
@@ -211,15 +248,18 @@ export default function create() {
   function backIntent(m, F, dt, first) {
     const I = m.intent, s = F.play, give = K.out === "give";
     const hit = I.down || I.rising > 0 || I.eyes || (give && !!tackleAt(s, t));
-    const busy = BUSY.has(I.why) || (!first && held(m) > 0.3);
-    if (hit || (busy && t > K.c1 - 0.05) || (quit && t < K.c0) || (s.phase === "dead" && !give)) backQuit = true;
+    const busy = BUSY.has(I.why) || (!first && held(m) > 0.3 && !setting(m));
+    soft = K.known ? smooth(K.c1, K.c1 + 0.25, t) : 0;
+    // Getting set to block, he finishes the fake first.
+    const sets = I.why === "block" && !m.it.pose.engaged && (first || held(m) <= 0.3 || setting(m));
+    if (hit || (busy && t > K.c1 + (sets ? 0.05 : -0.05)) || (quit && t < K.c0) || (s.phase === "dead" && !give)) backQuit = true;
     if (backQuit) back = first ? 0 : Math.max(0, back - dt / (hit ? 0.15 : 0.3));
     wb = backShare(X, K, t) * back;
     if (S.bx || S.by || S.bvx || S.bvy) {
       I.x += S.bx; I.y += S.by; I.vx += S.bvx; I.vy += S.bvy; I.speed = hyp(I.vx, I.vy);
     }
     if (hit) { steerW = 0; return; }
-    const until = give ? K.c1 + 0.8 : K.c1 + 0.7;
+    const until = give ? K.c1 + 0.8 : Math.max(K.c1 + 0.7, X.laid && X.off < Infinity ? Math.min(X.off, K.c1 + 1) : 0);
     if (t < until && !(backQuit && back <= 0)) {
       if (m.pace) m.pace.wary = 0.3;
       if (!busy && m.anim) {
@@ -232,15 +272,21 @@ export default function create() {
           if (I.over === "right") { I.over = ""; I.hands.reach = 0; }
         }
       }
-      if (wb > 0.3 || (!backQuit && X.kind !== "fake" && t < K.c1)) m.layer = "handoff";
+      if (wb > 0.3 && !busy) m.layer = "handoff";
     }
-    // Waiting for the ball he opens a little toward the quarterback.
-    const want = !backQuit && !busy && !X.timed && X.kind !== "run" && X.kind !== "fake" ? smooth(K.c0 - 0.4, K.c0 - 0.05, t) * (1 - smooth(K.c1, K.c1 + 0.4, t)) : 0;
-    steerW = first ? want : steerW + clamp(want - steerW, -dt / 0.3, dt / 0.3);
+    // He comes through the mesh facing the way he runs, opened a little
+    // toward the quarterback.
+    const free = !backQuit && !busy && s.phase !== "dead";
+    const want = free ? smooth(Math.max(0, K.c0 - 0.8), Math.max(0.15, K.c0 - 0.35), t) * (K.known ? 1 - smooth(K.c1 + 0.05, K.c1 + 0.45, t) : 1) : 0;
+    steerW = first ? want : steerW + clamp(want - steerW, -dt / 0.35, dt / 0.3);
     if (steerW > 0) {
       const v = I.speed / (F.scale || 1);
-      let goal = DOWNFIELD + X.from * 0.45;
-      if (v > 1.5) goal = lerp(goal, near(Math.atan2(I.vy, I.vx), goal), smooth(1.5, 3, v));
+      const cross = X.style === "cross", most = cross ? (X.laid || X.fore ? 1.1 : 0.95) : X.style === "open" ? 0.5 : 0.55;
+      let goal = X.laid || X.fore ? bearing(X.dx, X.dy) : cross ? -X.side * 0.9 : X.style === "open" ? -X.side * 0.2 : X.from * 0.2;
+      const way = near(bearing(I.vx, I.vy), goal);
+      if (X.laid || X.timed) goal = lerp(goal, way, smooth(1.2, 2.5, v) * (X.fore && !give ? 0.35 : cross ? 0.5 : 0.6));
+      else goal = lerp(goal, way, smooth(2.2, 4, v));
+      goal = DOWNFIELD + clamp(goal + X.near * 0.1, -most, most);
       steer = first || steerW <= dt / 0.3 + 1e-9 ? goal : steer + wrap(goal - steer) * damp(0.1, dt);
       I.face += wrap(steer - I.face) * smooth(0, 1, steerW);
     }
