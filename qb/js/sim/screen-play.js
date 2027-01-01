@@ -739,8 +739,17 @@ export const stickTo = (b, d) => (b.screenBlock.after === d.id ? K.stick : 0);
 
 const SQUARE = { free: true };
 
-// A blocker whose man has got away turns to where he goes.
+// Before the screen's step: a blocker whose man has got away turns to where
+// he goes, and each lineman's pace going into the step is kept for `letBy`.
 export function unsquare(state) {
+  const sc = state.screen;
+  if (sc.releasedAt == null || state.t <= sc.releasedAt + K.room.span) {
+    for (const id of sc.ol) {
+      const b = state.byId[id];
+      b.screenBlock.wasX = b.vx;
+      b.screenBlock.wasY = b.vy;
+    }
+  }
   for (const b of state.blockers) {
     if (!b.squared) continue;
     const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
@@ -879,7 +888,7 @@ export function letBy(state, free, dt) {
   if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
   for (const b of free) {
     const sb = b.screenBlock;
-    if (b.pos !== "OL" || sb.engaged || b.down > 0 || !b.kin) continue;
+    if (b.pos !== "OL" || sb.engaged || b.down > 0 || sb.wasX == null) continue;
     let gave = false;
     for (const r of state.defense) {
       if (!r.rush || r.rush.phase !== "free" || r.down > 0 || r.blockedUntil > state.t) continue;
@@ -922,13 +931,16 @@ export function letBy(state, free, dt) {
       gave = true;
     }
     if (gave) {
-      const wx = b.vx;
-      const wy = b.vy;
-      const want = b.kin.want;
-      b.vx = b.kin.vx;
-      b.vy = b.kin.vy;
-      ease(b, wx, wy, G.rate + 2, dt);
-      b.kin.want = want;
+      let ex = b.vx - sb.wasX;
+      let ey = b.vy - sb.wasY;
+      const e = hypot(ex, ey);
+      const lim = (G.rate + 2) * dt;
+      if (e > lim) {
+        ex *= lim / e;
+        ey *= lim / e;
+      }
+      b.vx = sb.wasX + ex;
+      b.vy = sb.wasY + ey;
     }
     // Out of his set he keeps his chest toward where the screen is going.
     if (speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
