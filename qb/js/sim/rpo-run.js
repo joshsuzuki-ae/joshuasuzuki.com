@@ -60,26 +60,27 @@ export const RPO = {
   // The read defender on an RPO: the underneath man nearest where the first
   // read will be caught (`pick` seconds in).
   pick: 1.9,
-  bite: { from: 0.05, speed: 4.6, depth: 2.4, floor: 1.2, inside: 2.2, hold: 0.7 },
+  bite: { from: 0.05, speed: 4.6, depth: 2.4, floor: 1.2, inside: 2.2, hold: 0.7, late: 0.4 }, // (`late`: seconds into the throw he stays in it)
   sit: { from: 0.05, speed: 2.6, back: 1.6, hold: 0.1, give: 0.5, until: -0.1 }, // (`give`: yards he gives while he sits on a route, until `until` past the mesh)
+  drift: 1.5, // yd/s a man in his run fit goes on through it
   // Defenders who sit on a quick route: the share of them in man and in
   // zone (and for the man read when he sits), when they go, how far ahead
   // they play him, the room they leave over him and inside him, their pace,
   // and how they read and drive on the throw.
-  squat: { man: 0.6, zone: 0.6, read: 0.8, from: 0.3, lead: 0.3, room: 0.7, inside: 0.4, gain: 2.6, pace: 0.85, reach: 8, pad: 2, until: 1.2, ball: 0.7, drive: 0.92 },
+  squat: { man: 0.6, zone: 0.7, read: 0.8, from: 0.3, lead: 0.3, room: 0.7, inside: 0.4, gain: 2.6, pace: 0.85, reach: 8, pad: 2, until: 1.2, ball: 0.7, drive: 0.92 },
   // When the man read bites, the rest of the coverage is late to the throw
   // (a scale on its reaction, underneath and deep) and sits on fewer routes.
-  fooled: 1.6,
+  fooled: 1.3,
   fooledDeep: 1.1,
-  sold: 0.7,
+  sold: 0.9,
   // Other box defenders who read the run first, and the safeties with a run fit.
-  flow: { share: 0.5, bit: 0.8, wide: 9, from: 0.3, speed: 3.2, depth: 1.6, side: 1.6, hold: 0.7, fit: 1.5, fitHold: 0.3 },
+  flow: { share: 0.5, bit: 0.7, wide: 9, from: 0.3, speed: 3.2, depth: 1.6, side: 1.6, hold: 0.7, late: 0.25, fit: 1.5, fitHold: 0.3 },
   // A ball thrown at or behind `under` yards: defenders within `reach` come
   // for it `after` seconds on.
-  swarm: { under: 3.2, reach: 16, after: 0.05, bit: 0.3, pace: 0.95, up: 0.3 },
+  swarm: { under: 3.2, reach: 16, after: 0, bit: 0.15, pace: 0.95, up: 0.3 },
   // The defender who widens with a bubble or a flat: how often, when he
   // goes, how far over and outside the catch he sets, and his pace.
-  widen: { share: 0.8, bit: 0.5, from: 0.45, over: 2.2, out: 0.8, speed: 5, reach: 12 },
+  widen: { share: 1, bit: 0.8, from: 0.3, over: 1.6, out: 0.8, speed: 6, reach: 12 },
   // The zone read.
   // The end crashes flat down the line to (x, y), then turns to the back.
   crash: { from: 0.05, speed: 7, flat: 1.2, flatY: -0.4, x: -1.8, y: -3.2, recover: 1.1 },
@@ -89,7 +90,8 @@ export const RPO = {
   chase: { flow: 0.5, other: 0.1 },
   // The shovel: the end chases the back to (x, y) off the mesh or sits at
   // (sitX, sitY) off the ball; `arm` and `dz` firm up and lower the flip.
-  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.5, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.4, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05 },
+  // `fit`: the share of linebackers who fill the hole it is flipped into.
+  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.4, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.3, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05, fit: 0.5, fitY: 2.6, fitX: 1.5, fitSpeed: 4.5 },
   // Option routes: when he leaves, how hard he runs, how deep the stem is,
   // `squat` (how often a defender sits on it; `read` for the man read) and
   // `wait` past the ride.
@@ -97,9 +99,9 @@ export const RPO = {
   routes: {
     slant: { squat: 1.4, wait: 0 },
     glance: { stem: 3, squat: 0.7, wait: 0.15 },
-    hitch: { stem: 5, squat: 1.1, wait: 0.15 },
-    stick: { stem: 5, squat: 0.3, read: 0.2, wait: 0.25 },
-    stickOut: { stem: 5, squat: 1, read: 0.3, wait: 0.25 },
+    hitch: { stem: 5, squat: 1.3, wait: 0.15 },
+    stick: { stem: 5, squat: 0.4, read: 0.35, wait: 0.25 },
+    stickOut: { stem: 5, squat: 0.6, read: 0.2, wait: 0.25 },
     flat: { squat: 1.5, wait: 0 },
   },
   // The bubble, where no screen rules shape it: out and back, then along the line.
@@ -168,6 +170,13 @@ export function planRpo(state) {
         f.arm = 1;
       }
       f.dz = S.dz;
+    }
+    const h = dice(state, "fit");
+    for (const m of state.defense) {
+      const roll = h.next();
+      if (m.rush || m.pos !== "LB" || m.id === state.conflictId || !m.ai || !m.ai.assign || m.ai.assign.t !== "zone" || roll >= S.fit) continue;
+      const off = m.x - state.ballX;
+      m.ai.rpoFlow = { x: state.ballX + state.rpoRun.flipSide * S.fitX + off * 0.4, y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
 }
@@ -640,6 +649,13 @@ const eyes = (state, d) => {
   d.faceTarget = { x: state.qb.x, y: state.qb.y };
 };
 
+// Into his run fit, and on through it once he is there.
+function fill(state, d, at, v, dt) {
+  const on = clamp((state.t - state.drop.mesh + 0.2) * RPO.drift, 0, 1.5);
+  const off = at.x - state.ballX;
+  to(d, at.x + state.rpoRun.side * on * 0.3 - Math.sign(off) * Math.min(on, Math.abs(off)) * 0.7, Math.max(state.los + 0.8, at.y - on * 0.5), v, dt);
+}
+
 // A ball thrown out to the flat or behind the line: the defense comes for it.
 function swarmStep(state, d, dt) {
   const W = RPO.swarm;
@@ -654,7 +670,7 @@ function swarmStep(state, d, dt) {
 }
 
 // Whether the man who bit is still in his run fit.
-const rpoBiting = (state, d) => !!d.ai.rpoBite && state.t < state.drop.mesh + RPO.bite.hold;
+const rpoBiting = (state, d) => !!d.ai.rpoBite && state.t < state.drop.mesh + RPO.bite.hold && !(state.phase === "air" && state.t - state.ball.releaseT > RPO.bite.late);
 
 // One step of a defender these plays script. False leaves him to engine.js.
 export function rpoDefend(state, d, dt) {
@@ -702,8 +718,15 @@ function defend(state, d, dt) {
   if (P.fam === "shovel") {
     const S = RPO.shovel;
     const side = P.flipSide || 1;
-    if (d.id !== state.conflictId) return false;
     if (state.phase !== "live" && state.phase !== "air") return false;
+    if (d.id !== state.conflictId) {
+      const f = d.ai.rpoFlow;
+      if (!f || d.rush || state.scramble || state.free || t >= f.until || (state.phase === "air" && t - state.ball.releaseT > 0.2)) return false;
+      eyes(state, d);
+      if (t < 0.25) brake(d, dt);
+      else to(d, f.x, f.y, S.fitSpeed, dt);
+      return true;
+    }
     if (!d.ai.rpoBite && state.phase === "air" && S.close && state.ball.targetId === P.flip) {
       const r = state.byId[P.flip];
       d.faceTarget = null;
@@ -782,11 +805,11 @@ function defend(state, d, dt) {
   if (d.id === state.conflictId) {
     if (d.ai.rpoBite) {
       const B = RPO.bite;
-      if (t >= mesh + B.hold) return false;
+      if (!rpoBiting(state, d)) return state.phase === "air" && swarmStep(state, d, dt);
       if (!d.ai.rpoSpot) d.ai.rpoSpot = { x: intoBox(state, d, B.inside), y: Math.min(d.y, Math.max(state.los + B.floor, d.y - B.depth)) };
       eyes(state, d);
       if (t < B.from) brake(d, dt);
-      else to(d, d.ai.rpoSpot.x, d.ai.rpoSpot.y, B.speed, dt);
+      else fill(state, d, d.ai.rpoSpot, B.speed, dt);
       return true;
     }
     if (d.ai.rpoOn) return squatStep(state, d, dt);
@@ -804,10 +827,10 @@ function defend(state, d, dt) {
   if (d.ai.rpoOn) return squatStep(state, d, dt);
   if (state.phase === "air" && swarmStep(state, d, dt)) return true;
   const f = d.ai.rpoFlow;
-  if (f && live && !state.scramble && !state.free && t < f.until) {
+  if (f && (live || (state.phase === "air" && t - state.ball.releaseT < RPO.flow.late)) && !state.scramble && !state.free && t < f.until) {
     eyes(state, d);
     if (t < RPO.flow.from) brake(d, dt);
-    else to(d, f.x, f.y, RPO.flow.speed, dt);
+    else fill(state, d, f, RPO.flow.speed, dt);
     return true;
   }
   return false;
