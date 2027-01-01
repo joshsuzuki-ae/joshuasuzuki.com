@@ -63,8 +63,9 @@ function pocket(G, it, man, ahead, o) {
 
 // The aim before the exchange. `left`: seconds to it. `side`: the side
 // it is planned on. `cross`: 0..1 how much the back crosses in front.
-// `plan`: where a called run puts the exchange ({ x, y }), or null.
-export function aimGive(G, V, it, left, side, cross, k, reach, plan = null) {
+// `plan`: where a planned mesh puts the exchange ({ x, y }), or null.
+// `close`: an RPO's or option's back, met nearer to where he is.
+export function aimGive(G, V, it, left, side, cross, k, reach, plan = null, close = false) {
   G.w = 0; G.front = 0;
   if (!it || !Number.isFinite(it.x + it.y)) return G;
   G.k = k;
@@ -83,13 +84,14 @@ export function aimGive(G, V, it, left, side, cross, k, reach, plan = null) {
   // How far in front of the eye he takes it.
   const front = smooth(0.1, 0.45, q[2] / k);
   if (cross > 0) {
-    const r = cam(E, pocket(G, it, null, lerp(0.05, wait * 0.6 + 0.1, front), [0, 0, 0]));
+    const r = cam(E, pocket(G, it, null, lerp(0.05, close ? wait * 0.45 + 0.04 : wait * 0.6 + 0.1, front), [0, 0, 0]));
     for (let i = 0; i < 3; i++) q[i] = lerp(q[i], r[i], cross);
   }
   const s = screen(E, q, [0, 0, 0], 0.7 * k);
   // A plan on the other side of where he is keeps its own side.
   const sure = (1 - cross) * smooth(0.2, 0.5, Math.abs(side)), way = Math.sign(side) || 1;
   const agree = lerp(1, smooth(-0.15, 0.15, (q[0] / k) * way), sure);
+  if (close) reach *= lerp(1, 0.85, cross);
   let x = clamp(s[0], -reach, reach);
   if (sure > 0) x = lerp(x, way * Math.max(x * way, reach * 0.85), sure);
   G.x = x; G.y = clamp(s[1], -0.76 + 0.06 * front * cross, -0.62); G.w = near * agree; G.front = front * cross * G.w;

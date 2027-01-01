@@ -355,7 +355,7 @@ test("a back kept in to block runs through an option's mesh before he sets", () 
   const busy = { ...p, block: { rusherId: "d" } };
   assert.ok(M.read.throughMesh(s, busy, 1.05) && !M.read.throughMesh(s, busy, 1.3));
   assert.ok(M.read.throughMesh({ ...s, tape: true }, p, 0.5));
-  assert.ok(!M.read.throughMesh({ ...s, mesh: { ...s.mesh, kind: "fake" } }, p, 0.5), "play-action fakes are left as they were");
+  assert.ok(!M.read.throughMesh({ ...s, mesh: { ...s.mesh, kind: "fake" } }, p, 0.5), "play-action fakes are read from s.playAction");
   assert.ok(!M.read.throughMesh({ ...s, mesh: null }, p, 0.5));
 });
 
@@ -379,4 +379,53 @@ test("a spare blocker turns to a held rusher about to win", () => {
   let on = 0;
   for (let i = 0; i < 150; i++) { S.step(I); if (i > 30 && S.foe === other.id) on++; }
   assert.ok(on > 110, `watched him ${on} of 119`);
+});
+
+test("a back who blocks after a play-action fake sells the fake before he sets", () => {
+  const qb0 = { id: "q", x: 20, y: 36, pos: "QB", side: "O" }, p = { id: "b", x: 21, y: 36.5, pos: "RB", side: "O", routeKey: "block", status: "blocking", block: { engaged: false, rusherId: null } };
+  const fake = { kind: "drop", side: 1, rb: "b", t: 1.2, go: 0.1, out: 1.9, then: "block", off: null };
+  const s = { phase: "live", t: 0, los: 41, ballX: 20, qb: qb0, carrier: null, offense: [qb0, p], defense: [], byId: { q: qb0, b: p },
+    drop: { fake: 1.2 }, mesh: { kind: "fake", rb: "b", t: 1.2, given: false }, playAction: fake };
+  const own = M.set.createSet({ seed: 9 }).step({ x: 21, y: 36.5, vx: 0, vy: 0, yaw: Math.PI / 2, foes: [], around: [] }).clone();
+  const shown = new Map(), before = new Map();
+  const W = M.watch.createWatch({ scale: 1, build: () => "lineman", seed: () => "s", own: (id, o = {}) => (id !== "b" || o.ago ? null : own), busy: () => false, shown, before, edits: new Map(),
+    take() {}, let(id) { shown.delete(id); before.delete(id); }, pre() {}, keep() {} });
+  const look = (id) => ({ x: s.byId[id].x, y: s.byId[id].y, vx: 0, vy: 0, yaw: Math.PI / 2, set: id === "b", down: false });
+  let tick = 0;
+  const until = (t) => { while (s.t < t) { tick++; s.t = tick * DT; W.begin(s, look, tick); W.step(); } };
+  until(1.85);
+  const m = { anim: {}, it: { p, pose: {} }, intent: { kind: "block", why: "block", legs: false, speed: 3.5, hands: { pin: 1 } } };
+  assert.ok(!W.has("b") && !M.trench.roleOf(m, s), "he sells the fake");
+  const L = M.trench.default(), F = { play: s, ctx: {}, items: [] };
+  L.frame(F, DT, false); L.intent(m, F, DT, false);
+  assert.ok(m.intent.legs && m.intent.kind === "run" && !m.intent.hands.pin, "on his running legs");
+  until(2.4);
+  assert.ok(W.has("b") && M.trench.roleOf(m, s), "then he protects");
+  const early = { ...s, tape: true, playAction: { ...fake, off: 1.4 } };
+  assert.ok(M.read.throughFake(early, p, 1.3) && !M.read.throughFake(early, p, 1.5), "sooner when he leaves it early");
+  assert.ok(!M.read.throughFake({ ...s, playAction: { ...fake, rb: null, out: null } }, p, 1));
+});
+
+test("a boot's contain end waits under control and comes at his time", () => {
+  const boot = { kind: "boot", side: -1, rb: "b", t: 1.2, out: 2, off: null, come: 2.2 };
+  const end = (how) => { const r = rusher({ edge: true, move: "speed", onT: null, [how]: true }); r.s.pocket = {}; r.s.playAction = boot; r.s.t = 1; r.m.intent.y = 10; return r; };
+  const creep = (I) => { I.vx = 0; I.vy = -3; I.y += I.vy * DT; };
+  const c = end("contain");
+  c.go(60, creep);
+  assert.ok(c.R.bend.x < 0.05 && c.R.burst.x < 0.05 && c.R.guard > 0.5, `waits: bend ${c.R.bend.x}, guard ${c.R.guard}`);
+  c.go(30, creep);
+  assert.ok(c.R.burst.x > 0.7 && c.R.guard < 0.3, `comes: burst ${c.R.burst.x}, guard ${c.R.guard}`);
+  // He comes sooner when the quarterback leaves the roll.
+  const d = c.m.it.p, tape = { ...c.s, tape: true, t: 1 };
+  assert.equal(M.read.comesAt({ ...tape, bootPlanted: true }, d), 2.2);
+  assert.equal(M.read.comesAt({ ...tape, t: 1.6, scramble: { t0: 1.6 } }, d), 1.6);
+  assert.equal(M.read.comesAt({ ...tape, free: { broke: 1.7 }, steered: { since: 1.5 } }, d), 1.7);
+  assert.equal(M.read.comesAt({ ...c.s, t: 1.8, bootPlanted: true }, d), 1.8);
+  // One who bites on the fake pays the quarterback no mind at first.
+  const b = end("chaseFake");
+  b.go(20, creep);
+  assert.ok(!b.R.on && b.R.bend.x < 0.05 && b.R.aim === 0);
+  b.go(30, creep);
+  assert.ok(b.R.on && b.R.burst.x > 0.4, `burst ${b.R.burst.x}`);
+  assert.equal(M.read.bootEndOf({ playAction: null }, d), "");
 });

@@ -14,7 +14,7 @@ import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
 import { createShape, shape, chestYaw, leanOf, tiltOf, strideOf } from "./trench/shape.js";
 import { spreadSteps } from "./rush/steps.js";
-import { throughMesh } from "./rush/read.js";
+import { throughMesh, throughFake } from "./rush/read.js";
 import { createRecover, trackRecover, chaseOf, steerRecover } from "./rush/recover.js";
 import { createField, readField, seeQb, createRush, trackRush, keepsLegs, steerRush, carryRush, tackling, anticipates } from "./rush/carry.js";
 
@@ -45,9 +45,19 @@ function carried(s) {
 function meshing(p, s) {
   const d = s.drop;
   if (s.mesh && throughMesh(s, p)) return true;
+  if (s.playAction && throughFake(s, p)) return true;
   if (!d || p.routeKey !== "mesh") return false;
   if (d.run) return true;
   return !!(d.rpo || d.option || d.shovel) && s.phase === "live" && s.t < (d.shovel || d.mesh || 0) + 0.35;
+}
+
+// A back who blocks after his fake runs the fake on locomotion's legs.
+function sellsFake(m) {
+  const I = m.intent, q = m.it.pose;
+  if (I.kind !== "block" || I.why !== "block" || !m.anim || I.eyes || q.engaged || I.partner || m.it.v || q.rise < 0.5) return;
+  I.why = ""; I.over = ""; I.legs = true; I.source = "locomotion";
+  const H = I.hands; H.pin = H.world = H.meet = H.press = H.open = H.reach = 0;
+  I.kind = I.speed > 0.6 ? "run" : "stand"; I.fade = 0.3;
 }
 
 // What this layer makes of him now.
@@ -127,6 +137,7 @@ export default function create() {
     const role = live ? roleOf(m, F.play) : NONE;
     let o = men.get(m);
     if (!role) {
+      if (live && F.play.playAction && F.play.phase === "live" && throughFake(F.play, m.it.p)) sellsFake(m);
       if (!o) return;
       if (cut) { o.w = 0; o.fresh = true; o.role = NONE; }
       o.on = false;
@@ -136,9 +147,10 @@ export default function create() {
     // A receiver who turns to block in mid-stride (screenBlock.from) eases
     // into this carriage, as he does when this layer has had him before.
     const sb = m.it.p.screenBlock, mesh = F.play.mesh;
-    // So does a back out of the mesh he ran through, and one whom a
-    // handoff at the mesh makes a blocker (s.runFit.t0).
-    const joined = (!!sb && sb.from !== undefined) || (!!mesh && mesh.rb === m.it.p.id && m.it.p.routeKey !== "mesh" && Number.isFinite(mesh.at) && (mesh.kind === "rpo" || mesh.kind === "option"));
+    // So does a back out of the mesh he ran through or out of a fake, and
+    // one whom a handoff at the mesh makes a blocker (s.runFit.t0).
+    const fake = F.play.playAction;
+    const joined = (!!sb && sb.from !== undefined) || (!!fake && fake.rb === m.it.p.id && Number.isFinite(fake.out)) || (!!mesh && mesh.rb === m.it.p.id && m.it.p.routeKey !== "mesh" && Number.isFinite(mesh.at) && (mesh.kind === "rpo" || mesh.kind === "option"));
     if (!cut && !(o && o.on) && (joined || (given && m.it.p.pos !== "OL")) && m.anim.started) {
       o ||= of(m);
       if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }

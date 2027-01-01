@@ -36,6 +36,42 @@ export function throughMesh(s, p, t = s.t) {
   return t < m.at + (p.block && p.block.rusherId ? 0.2 : 0.8);
 }
 
+// Whether `p` is the back of a play-action fake and still selling it at
+// `t`. A blocker among them goes to his protection once it is over.
+export function throughFake(s, p, t = s.t) {
+  const F = s && s.playAction;
+  if (!F || !p || F.rb == null || F.rb !== p.id || !Number.isFinite(F.out)) return false;
+  return t < (Number.isFinite(F.off) ? Math.min(F.off, F.out) : F.out) - 1e-6;
+}
+
+// What the end a boot leaves alone is playing: "contain" when he stays
+// home, "chase" when he bites on the fake, "" for anyone else.
+export function bootEndOf(s, d) {
+  const F = s && s.playAction, r = d && d.rush;
+  if (!F || !r || F.kind !== "boot") return "";
+  if (r.contain || s.containId === d.id) return Number.isFinite(F.come) ? "contain" : "";
+  return r.chaseFake && Number.isFinite(F.t) ? "chase" : "";
+}
+
+// When that end comes for the quarterback. A contain end comes sooner
+// when the quarterback leaves his roll.
+export function comesAt(s, d, ctx = null) {
+  const F = s.playAction;
+  if (bootEndOf(s, d) === "chase") return F.t + 0.35;
+  let at = F.come;
+  const sc = s.scramble, f = s.free, st = s.steered;
+  if (sc && Number.isFinite(sc.t0)) at = Math.min(at, sc.t0);
+  if (s.tucked > 0) at = Math.min(at, s.tucked);
+  if (f) {
+    // Steered along the roll he may still be riding it.
+    const b = Number.isFinite(f.firstBroke) ? f.firstBroke : f.broke;
+    if (Number.isFinite(b)) at = Math.min(at, b);
+  } else if (st && Number.isFinite(st.since)) at = Math.min(at, st.since);
+  // Planting his feet leaves no time behind for a replay.
+  if (s.bootPlanted && !replayed(s, ctx)) at = Math.min(at, s.t);
+  return at;
+}
+
 // Whether the snap plays the shaped pocket, where rushers round their
 // blocker's hip and beaten blockers chase.
 export const shaped = (s) => !!s && !!s.pocket;

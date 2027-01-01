@@ -277,31 +277,33 @@ test("screens without p.startAt are timed from the screen's own start", () => {
   }
 });
 
+// The first 1.3 s of a snap and one cold look back at its back.
+function started(concept, formation = "gunDoubles", k = 18) {
+  const s = M.engine.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "smash", coverage: "cover3", seed: 1, playClock: 20 });
+  M.engine.command(s, { type: "set" });
+  const c = core(), held = {}, all = [...s.offense, ...s.defense], o = all.length * 7, frames = [];
+  for (let i = 0; i < 200 && (s.phase === "presnap" || s.t < 1.3); i++) {
+    if (i > 30 && s.phase === "presnap") M.engine.command(s, { type: "snap" });
+    M.engine.step(s, DT);
+    const d = c.update({ state: s, theme: env.theme, now: i * DT, lead: 0, cut: i === 0 });
+    if (s.phase === "presnap") continue;
+    const f = new Float32Array(o + 5);
+    all.forEach((p, j) => f.set([p.x, p.y, p.facing, p.vx, p.vy, 0, -1], j * 7));
+    frames.push(f);
+    for (const m of d.men) if (m.layer === "stance") held[m.id] = s.t;
+  }
+  assert.deepEqual(c.layerErrors, []);
+  const f = frames[k - 1], cold = core();
+  all.forEach((p, j) => { const q = j * 7; p.x = f[q]; p.y = f[q + 1]; p.facing = f[q + 2]; p.vx = f[q + 3]; p.vy = f[q + 4]; });
+  const d = cold.update({ state: s, theme: env.theme, now: 20, lead: 0, replay: true, cut: true, tape: { t: k / 60, step: k - 1, fraction: 0, phase: "live", holding: true, paused: true, duration: frames.length / 60, recording: { state: s, frames } } });
+  assert.deepEqual(cold.layerErrors, []);
+  return { s, held, again: d.men.find((m) => m.id === (s.playAction || s.mesh).rb) };
+}
+
 test("RPOs, zone reads and shovels start from what the snap settles", () => {
   const R = M.read;
-  const play = (concept) => {
-    const s = M.engine.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept, kill: "smash", coverage: "cover3", seed: 1, playClock: 20 });
-    M.engine.command(s, { type: "set" });
-    const c = core(), held = {}, all = [...s.offense, ...s.defense], o = all.length * 7, frames = [];
-    for (let i = 0; i < 200 && (s.phase === "presnap" || s.t < 1.3); i++) {
-      if (i > 30 && s.phase === "presnap") M.engine.command(s, { type: "snap" });
-      M.engine.step(s, DT);
-      const d = c.update({ state: s, theme: env.theme, now: i * DT, lead: 0, cut: i === 0 });
-      if (s.phase === "presnap") continue;
-      const f = new Float32Array(o + 5);
-      all.forEach((p, j) => f.set([p.x, p.y, p.facing, p.vx, p.vy, 0, -1], j * 7));
-      frames.push(f);
-      for (const m of d.men) if (m.layer === "stance") held[m.id] = s.t;
-    }
-    assert.deepEqual(c.layerErrors, []);
-    const k = 18, f = frames[k - 1], cold = core();
-    all.forEach((p, j) => { const q = j * 7; p.x = f[q]; p.y = f[q + 1]; p.facing = f[q + 2]; p.vx = f[q + 3]; p.vy = f[q + 4]; });
-    const d = cold.update({ state: s, theme: env.theme, now: 20, lead: 0, replay: true, cut: true, tape: { t: k / 60, step: k - 1, fraction: 0, phase: "live", holding: true, paused: true, duration: frames.length / 60, recording: { state: s, frames } } });
-    assert.deepEqual(cold.layerErrors, []);
-    return { s, held, again: d.men.find((m) => m.id === s.mesh.rb) };
-  };
   for (const [concept, fam, runs] of [["rpo", "rpo", false], ["zoneRead", "option", true], ["shovel", "shovel", false]]) {
-    const { s, held, again } = play(concept), X = s.mesh, back = s.byId[X.rb];
+    const { s, held, again } = started(concept), X = s.mesh, back = s.byId[X.rb];
     assert.equal(R.optionOf(s), fam);
     assert.equal(R.runsOff(s), runs);
     assert.equal(R.runsOff({ ...s, mesh: null }), runs);
@@ -319,5 +321,24 @@ test("RPOs, zone reads and shovels start from what the snap settles", () => {
       assert.equal(R.routes(s, p), false);
     }
     assert.equal(R.optionOf({ ...s, physics: 1 }), "");
+  }
+});
+
+test("a back selling a fake starts as for a handoff, whether he blocks or runs on", () => {
+  const R = M.read;
+  for (const [concept, formation, then] of [["yankee", "iPro", "block"], ["paBoot", "gunDoubles", "block"], ["overWheel", "aceTwins", "route"]]) {
+    const { s, held, again } = started(concept, formation, 27), F = s.playAction, back = s.byId[F.rb];
+    assert.equal(F.then, then);
+    assert.ok(R.fakes(s, back) && !R.fakes(s, s.qb));
+    assert.equal(R.meshGo(s), F.go);
+    assert.equal(R.downhillAt(s, back, 0, 0), F.t);
+    if (then === "route") assert.equal(R.startOf(back, s), F.go);
+    // He waits for `go` and is free before the mesh.
+    assert.ok(held[back.id] > F.go && held[back.id] < F.t - 0.2, `${concept}: back held to ${held[back.id]}`);
+    assert.equal(again.layer, "stance");
+    const early = { ...s, playAction: { ...F, off: 0.4 } };
+    assert.equal(R.leftFake(early, 0.3), -1);
+    assert.equal(R.leftFake(early, 0.5), 0.4);
+    assert.equal(R.fakes({ ...s, playAction: { ...F, go: null } }, back), false);
   }
 });

@@ -21,11 +21,13 @@ export function createRead() {
     wasX: 0, wasY: 1, was: 0, wasT: 0, gather: 0, brkT: 9, brkWay: DOWN, brk: 0, ax: 0, ay: 0, pvx: 0, pvy: 0,
     // The way round he comes back, settled as he gathers, and how near the break is.
     round: 0, soon: 0, calm: 0, mtop: 0, mwho: "", seen: 0, out: NaN, aim: DOWN, aimed: false, carried: false,
+    // Biting on a fake: how far he has bought it, how settled he is in his fit, and where he looks.
+    bite: 0, fit: 0, toFake: DOWN, bites: false,
   };
 }
 export function resetRead(R) {
   R.fresh = true; R.tech = ""; R.told = false; R.opened = R.done = false; R.moved = -1; R.man = ""; R.has = false;
-  R.asked = 0; R.coming = false; R.was = R.gather = R.brk = R.round = R.soon = R.mtop = 0; R.mwho = ""; R.out = NaN; R.carried = false; R.brkT = 9; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
+  R.asked = 0; R.coming = false; R.was = R.gather = R.brk = R.round = R.soon = R.mtop = 0; R.mwho = ""; R.out = NaN; R.carried = R.bites = false; R.bite = R.fit = 0; R.brkT = 9; R.retreat = 0; R.drive = R.jam = R.wait = 0; R.kin.seen = false;
   const K = R.K; K.on = false; K.ask = 0; K.hold = K.go = false; K.bail = 0; K.open = 0; K.chase = false; K.toward = NaN; K.led = false; K.since = 9; K.lane = NaN; K.bailed = 9; K.round = 0; K.steady = 0;
 }
 
@@ -99,6 +101,12 @@ function ranBefore(d, t0) {
   for (let i = L.length - 1; i >= 0; i--) if (L[i] && typeof L[i] === "object" && L[i].t < t0 - 0.02) { g = L[i]; break; }
   if (c.tech === "bail") return true;
   return !g || g.t <= c.openT || g.gait === "run";
+}
+
+// The bite d.ai plans for a linebacker on a fake, or null.
+export function biteOf(d, s) {
+  const b = s && s.playAction && d && d.ai && d.ai.bite;
+  return b && typeof b === "object" && b.on === true && Number.isFinite(b.t0) && Number.isFinite(b.peak) && Number.isFinite(b.t1) ? b : null;
 }
 
 // The technique his alignment suggests.
@@ -193,6 +201,9 @@ export function readCover(R, m, F, T, men, qb, dt) {
   // past a shuffle's pace he runs.
   const fast = aside && (scramble || !!s.rpoRun) && (isOpen ? v > 3.4 : v > 5 && Math.abs(wrap(dir - R.square)) > 0.9);
   const runs = ask === ASK.run || into || fast;
+  // Biting on a fake, until he has backed out of his fit or the ball is gone.
+  const B = logged && !air && !scramble && !openedAt(p, t) ? biteOf(p, s) : null;
+  const bites = (R.bites = !!B && t >= B.t0 && t < B.t1 + 0.35);
 
   // ---- Without a record, what he does first tells a bail or a catch.
   if (!told && !R.opened && R.kind !== 2) {
@@ -321,7 +332,20 @@ export function readCover(R, m, F, T, men, qb, dt) {
   const broke = smooth(1.2, 2.4, R.retreat) * smooth(0.2, 1.2, -backNow) * (R.tech === "press" && !R.opened ? 0 : 1);
   // Creeping up to meet his man is no drive.
   const chase = air && (!logged || ask === ASK.run);
-  const want = Math.max(push * fwd * smooth(1.2, 3, v), 0.9 * broke, chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
+  let want = Math.max(push * fwd * smooth(1.2, 3, v), 0.9 * broke, chase && v > 1.5 ? 0.5 + 0.5 * push : 0) * (1 - smooth(6.5, 9, v));
+  // He comes downhill hard on the fake, then sinks into his fit with his
+  // eyes on the mesh until he lets go of it.
+  let bought = 0, fit = 0;
+  if (bites) {
+    const u = (t - B.t0) / Math.max(0.3, B.peak - B.t0);
+    bought = smooth(B.t0, B.t0 + 0.2, t) * (1 - smooth(B.t1, B.t1 + 0.3, t));
+    want = Math.max(want, 0.85 * smooth(0.8, 2.4, v) * (1 - smooth(0.45, 0.8, u)) * smooth(-0.2, 0.3, -Math.sin(dir)));
+    fit = smooth(0.35, 0.6, u) * (1 - smooth(1.8, 3.4, v)) * (1 - smooth(B.t1 + 0.05, B.t1 + 0.35, t));
+    const P = s.playAction, at = P.at || P.qb;
+    R.toFake = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? Math.atan2(at.y - I.y, at.x - I.x) : R.hasQb ? R.toQb : R.watch;
+  }
+  R.bite = fresh ? bought : R.bite + (bought - R.bite) * (1 - Math.exp(-dt / 0.08));
+  R.fit = fresh ? fit : R.fit + (fit - R.fit) * (1 - Math.exp(-dt / 0.1));
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
   // Whether his man has come back toward the line, or is visibly sinking to.

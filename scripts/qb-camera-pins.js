@@ -11,10 +11,10 @@ import { DT, played, record, snap } from "./qb-camera-plays.js";
 // the drop it is made. [date, book, how] goes to played().
 export const PINS = {
   editDeep: ["2027-02-05", "mccarthy", "o_X", 0.6, "bullet"],
-  editShort: ["2026-12-30", "johnson", "o_Z", 0, "touch"],
+  editShort: ["2027-01-01", "johnson", "o_Z", 0.6, "bullet"],
   editRun: ["2026-12-30", "shanahan", "run", 0.5],
   endTackle: ["2026-12-29", "mccarthy", "best"],
-  endCatch: ["2027-02-06", "shanahan", "o_Y", 1.2, "bullet"],
+  endCatch: ["2027-01-23", "reid", "o_Z", 1.2, "bullet"],
   endTouchdown: ["2027-01-06", "reid", "o_X", 0, "bullet"],
   endPick: ["2027-01-06", "reid", "o_H", 0.6, "bullet"],
   endRun: ["2026-12-30", "shanahan", "run", 0.5],
@@ -30,9 +30,9 @@ export const PINS = {
   holdFall: ["2026-12-29", "mccarthy", "o_X", -0.6, "touch"],
   downedSack: ["2026-12-30", "shanahan", "hold"],
   // [date, book, at, who] for the helmet replay's crossings.
-  crossThrown: ["2026-12-27", "shanahan", "o_X", 0, "bullet", "o_RB"],
-  crossEscape: ["2026-12-27", "shanahan", 1.6, "o_RB"],
-  crossStep: ["2027-01-24", "mcvay", 1.6, "d_RE"],
+  crossThrown: ["2027-01-07", "mcvay", "o_X", 0.6, "bullet", "d_RDT"],
+  crossEscape: ["2026-12-28", "johnson", 1.6, "o_RT"],
+  crossStep: ["2026-12-19", "johnson", 1.6, "d_RDT"],
   // [date, book, turn] for the head turn's tags.
   tagsMouse: ["2026-12-27", "shanahan"],
   tagsSmall: ["2026-12-28", "mcvay", 1],

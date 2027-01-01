@@ -70,10 +70,13 @@ export const meshAt = (s) => { const X = meshOf(s); return X ? X.t : -1; };
 // Seconds before the handoff that a back coming downhill opens his arms
 // for the ball.
 const OPENS = 0.4;
-// When p, a back on a called handoff, meets the quarterback, or -1 for
+// When p, a back on a called handoff or laid fake, meets the
+// quarterback, or -1 for
 // anyone else. That is a back whose path is laid out, or one lined up
 // deep behind the quarterback. (x, y): where he stood at the snap.
 export function downhillAt(s, p, x, y) {
+  const F = fakeOf(s);
+  if (F) return F.rb === p.id ? F.t : -1;
   const X = meshOf(s), q = s && s.qbStart;
   if (!measured(s) || !X || X.rb !== p.id) return -1;
   // Through the mesh of an option play too. `at` is the planned moment;
@@ -86,12 +89,25 @@ export function downhillAt(s, p, x, y) {
   const at = s.drop && s.drop.mesh;
   return Number.isFinite(at) && at > 0 ? at : X.t;
 }
+// The fake a back sells on play action or a boot, laid out at the snap,
+// or null.
+function fakeOf(s) {
+  const F = s && s.playAction;
+  return F && typeof F === "object" && F.rb != null && measured(s) && Number.isFinite(F.t) && F.t > 0 && Number.isFinite(F.go) && F.go >= 0 ? F : null;
+}
+// Whether p sells that fake, whatever he does after it.
+export const fakes = (s, p) => { const F = fakeOf(s); return !!F && F.rb === p.id; };
+// When he left that fake early, or -1 while he hadn't by `t`.
+export const leftFake = (s, t) => { const F = fakeOf(s); return F && Number.isFinite(F.off) && t >= F.off ? F.off : -1; };
+// Seconds before a fake's mesh that the back's arms are to be free for
+// it. Beside the quarterback in the gun he has only just set off by then.
+const FAKE_OPENS = 0.4;
 const laid = (X) => Number.isFinite(X.go) && X.go >= 0 && Number.isFinite(X.reach) && X.reach > 0;
 // When the back's planned path sets off, or -1.
-export const meshGo = (s) => { const X = meshOf(s); return X && Number.isFinite(X.go) && X.go >= 0 ? X.go : -1; };
+export const meshGo = (s) => { const F = fakeOf(s); if (F) return F.go; const X = meshOf(s); return X && Number.isFinite(X.go) && X.go >= 0 ? X.go : -1; };
 // When he opens his arms for a handoff at `at`. On a laid path they are
 // open by the time the quarterback reaches out.
-export const opensAt = (s, at) => { const X = meshOf(s); return X && laid(X) ? Math.min(at, X.reach - 0.12) : at - OPENS; };
+export const opensAt = (s, at) => { const F = fakeOf(s); if (F) return Math.max(F.go + 0.12, at - FAKE_OPENS); const X = meshOf(s); return X && laid(X) ? Math.min(at, X.reach - 0.12) : at - OPENS; };
 // The jab the wrong way his path opens with, { t0, t1, dx, dy }, or null.
 export function jabOf(s) {
   const X = meshOf(s), j = X && X.jab;
