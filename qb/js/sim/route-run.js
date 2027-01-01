@@ -72,9 +72,10 @@ export const RUN = {
   ease: 0.55,
   // Seconds before the ball arrives that he leaves his route to meet it.
   handoff: 0.3,
-  // A back checking out leaks to `bend` yards and drifts across at `depth`,
-  // easing to `ease` of his pace, and pulls up `out` yards from his start.
-  check: { bend: 2.6, depth: 3.5, out: 10, ease: 0.75, sit: 1 },
+  // A back checking out bends across from `bend` yards and drifts on to
+  // `depth`, easing to `ease` of his pace, and pulls up `out` yards from his
+  // start. `lat` is the most sideways pull he bends with.
+  check: { bend: 0.5, depth: 4.5, out: 7, ease: 0.7, lat: 4.2, brake: 0.7 },
   // A shallow against zone: with his window taken he works on to the next
   // one, up to `next` yards further.
   shallow: { next: 9, room: 3.2 },
@@ -271,6 +272,16 @@ function sweep(route, x0, y0, los, side, moving) {
   pts[2].x = pts[3].x = clampX(cx + side * 0.5, 1.5);
 }
 
+// A back's checkdown: through the line, then a short drift across it.
+function leak(pts, x0, los, side, edge) {
+  const K = RUN.check;
+  const n = pts.length;
+  pts[n - 2].y = Math.min(los + K.bend, top());
+  pts[n - 1].x = clampX(x0 - side * K.out, edge);
+  pts[n - 1].y = Math.min(los + K.depth, top());
+  pts[n - 1].stop = true;
+}
+
 function reshape(state, r, route, g, edge, run) {
   const pts = route.pts;
   const x0 = r.x;
@@ -297,13 +308,7 @@ function reshape(state, r, route, g, edge, run) {
     pts[1].y += 0.8 + dd * 0.4;
   }
   if (free && key === "shallow" && !route.customDepth && pts.length > 2) pts[0].y += 1;
-  if (key === "checkdown" && pts.length === 3 && !r.jetSnap && y0 < los - 2.5) {
-    const K = RUN.check;
-    pts[1].y = Math.min(los + K.bend, top());
-    pts[2].x = clampX(x0 - side * K.out, edge);
-    pts[2].y = Math.min(los + K.depth, top());
-    if (K.sit) pts[2].stop = true;
-  }
+  if (key === "checkdown" && pts.length >= 3 && !r.jetSnap && y0 < los - 2.5) leak(pts, x0, los, side, edge);
   // A little spread in the stem.
   if (free && gs.length && !route.customDepth && !route.vertical && pts[0].y - los > 4) {
     const k = pts[0].y - los > 9 ? 1.3 : 0.6;
@@ -563,10 +568,10 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
       }
       continue;
     }
-    if (route.key === "checkdown" && run.y0 < run.los - 2.5) {
+    if (route.key === "checkdown" && p.stop && !run.jet) {
       L.v = run.pace * RUN.check.ease;
       L.vEnd = L.v;
-      L.dec = a.decel * 0.5;
+      L.dec = a.decel * RUN.check.brake;
     }
     if (p.stop) {
       L.end = "stop";
@@ -654,10 +659,14 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     // The arc has to fit the legs either side of it.
     const wheel = route.key === "wheel" && k === 0 && !lead0;
     const inRoom = (L.l - L.used) * (wheel ? 0.9 : slant ? (route.key === "slant" ? 0.62 : 0.7) : k === 0 && !lead0 ? (L.l < 5 ? 0.4 : 0.6) : 0.85);
-    const outRoom = N.l * (N.end && !N.wall ? 0.45 : N.wall ? 0.5 : legs[k + 2] ? 0.5 : 0.8);
+    const leaky = route.key === "checkdown" && N.end === "stop" && !N.wall;
+    const outRoom = N.l * (leaky ? 0.8 : N.end && !N.wall ? 0.45 : N.wall ? 0.5 : legs[k + 2] ? 0.5 : 0.8);
     const most = Math.max(0.4, Math.min(inRoom, outRoom, L.kind === "square" ? RUN.leadSquare : wheel ? 8 : RUN.leadSpeed));
     let need = RUN.leadK * ((vc * vc) / lat) * tan;
-    if (need > most) {
+    if (leaky) {
+      lat = Math.min(lat, RUN.check.lat);
+      need = RUN.leadK * ((vc * vc) / lat) * tan;
+    } else if (need > most) {
       // Tighten the arc a little, then slow for it.
       lat = Math.min(a.lat * (L.kind === "square" || (arc && !slant) ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
       const fit = Math.max(2.8, Math.sqrt((lat * most * 1.05) / (tan * RUN.leadK)));
