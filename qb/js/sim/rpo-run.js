@@ -90,8 +90,9 @@ export const RPO = {
   chase: { flow: 0.5, other: 0.1 },
   // The shovel: the end chases the back to (x, y) off the mesh or sits at
   // (sitX, sitY) off the ball; `arm` and `dz` firm up and lower the flip.
+  // `sold`: how long past the flip's moment he follows the fake if the ball is still held.
   // `fit`: the share of linebackers who fill the hole it is flipped into (`fitBit` when the end chases).
-  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.4, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.3, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05, fit: 0.75, fitBit: 0.35, fitY: 2.6, fitX: 1.5, fitSpeed: 4.5 },
+  shovel: { from: 0.05, speed: 7.5, x: 2.2, y: 1.4, hold: 0.4, sold: 1.1, sitSpeed: 5, sitX: 2.8, sitY: 0.2, close: 7, late: 0.3, lead: 0.3, delay: 0.25, arm: 1.4, dz: -0.2, meet: 0.05, fit: 0.75, fitBit: 0.35, fitY: 2.6, fitX: 1.5, fitSpeed: 4.5 },
   // Option routes: when he leaves, how hard he runs, how deep the stem is,
   // `squat` (how often a defender sits on it; `read` for the man read) and
   // `wait` past the ride.
@@ -733,7 +734,14 @@ function defend(state, d, dt) {
       closeOn(d, r, S.lead, S.close, dt);
       return true;
     }
-    if (state.scramble || t >= state.drop.shovel + (d.ai.rpoBite ? S.hold : 0)) return false;
+    if (state.scramble) return false;
+    if (t >= state.drop.shovel + (d.ai.rpoBite ? S.hold : 0)) {
+      // The ball still held, he goes on after the fake before he turns back.
+      if (!d.ai.rpoBite || !live || t >= state.drop.shovel + S.sold) return false;
+      d.faceTarget = null;
+      to(d, state.ballX + side * S.x, state.los - 1.5, S.speed * 0.6, dt);
+      return true;
+    }
     if (d.ai.rpoBite) {
       d.faceTarget = null;
       if (t < S.from) brake(d, dt);
