@@ -2,6 +2,7 @@ import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
 import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos, log, exp } from "./math.js";
 import { createRng } from "./rng.js";
+import { driftShare } from "./play-clock.js";
 
 // `time`: flight time as a share of the measured fit (fitTime), every 5 yards
 // from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
@@ -226,8 +227,8 @@ export function launch(state, aim, typeKey, opts, rng) {
   const throwAngle = atan2(aim.y - from.y, aim.x - from.x);
   // Backpedaling in the drop isn't throwing on the run; drifting sideways or
   // up the pocket is.
-  const mvx = qb.vx;
-  const mvy = Math.max(0, qb.vy);
+  const mvx = qb.vx * driftShare(state);
+  const mvy = Math.max(0, qb.vy) * driftShare(state);
   const err = throwError({
     dist,
     type: typeKey,
