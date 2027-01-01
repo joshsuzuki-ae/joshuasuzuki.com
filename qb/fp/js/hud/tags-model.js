@@ -85,7 +85,7 @@ export function lineMarks(s, huddle, out = []) {
     const key = (s.drop.rpo || s.drop.option) && s.conflictId;
     if (s.mikeId) out.push({ id: s.mikeId, kind: "mike", text: key && s.conflictId === s.mikeId ? "MIKE · READ" : "MIKE" });
     if (key && s.conflictId !== s.mikeId) out.push({ id: s.conflictId, kind: "key", text: "READ" });
-  } else if (s.phase === "live" && s.conflictId && s.ball.state === "held") out.push({ id: s.conflictId, kind: "key", text: "READ" });
+  } else if (s.phase === "live" && s.conflictId && s.ball.state === "held" && !s.tackle) out.push({ id: s.conflictId, kind: "key", text: "READ" });
   return out;
 }
 

@@ -49,17 +49,24 @@ function taped(i, at, each = () => {}, more) {
   playScreen(s, at, { type: "bullet", each: (q) => { record(q, frames); each(q, frames); } });
   return { i, at, s, frames, play: readPlay(s, frames) };
 }
-// The first of these late throws that ends as wanted.
-function find(tries, want) {
+// The first of these late throws that ends as wanted, or else of others on
+// the snaps `more` gives.
+function find(tries, want, more) {
   for (const [i, d] of tries) {
     const T = taped(i, late(d));
     if (want(T.s.result, T.s)) return T;
   }
+  for (let n = 0; n < 60; n++) {
+    const i = more(n), d = [0.8, 1, 1.2][n % 3];
+    const s = make(i);
+    playScreen(s, late(d), { type: "bullet" });
+    if (want(s.result, s)) return taped(i, late(d));
+  }
   assert.fail("no flagged screen among the tries");
 }
 const accepted = (r) => r.kind === "penalty";
-const GAIN = find([[10, 0.8], [7, 1.2], [13, 0.8], [35, 0.8], [4, 1.2], [9, 1.2]], (r, s) => accepted(r) && !r.calledBack.td && !r.calledBack.oob && r.calledBack.by && r.calledBack.yards >= s.togo);
-const SCORE = find([[26, 0.8], [25, 1.2], [24, 1], [27, 1.2], [28, 0.8], [29, 1.2], [62, 0.8], [61, 1.2]], (r) => accepted(r) && r.calledBack.td);
+const GAIN = find([[10, 0.8], [7, 1.2], [13, 0.8], [35, 0.8], [4, 1.2], [9, 1.2]], (r, s) => accepted(r) && !r.calledBack.td && !r.calledBack.oob && r.calledBack.by && r.calledBack.yards >= s.togo, (n) => n);
+const SCORE = find([[26, 0.8], [25, 1.2], [24, 1], [27, 1.2], [28, 0.8], [29, 1.2], [62, 0.8], [61, 1.2]], (r, s) => accepted(r) && r.calledBack.td && !(s.misses && s.misses.length), (n) => 24 + 36 * Math.floor(n / 6) + (n % 6));
 const CLEAN = taped(1, onTime);
 
 // The same play with another result in place.

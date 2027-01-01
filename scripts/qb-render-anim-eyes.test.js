@@ -344,9 +344,60 @@ test("handoffs and the zone read stay in view, given or kept", () => {
   }
   const play = meshPlay("zoneRead", "gunTrips", once(0.55, () => ({ type: "keep" }))), c = camera(play), w = stepper(c);
   c.run(live(0.3));
-  c.run(live(1.1), undefined, () => { assert.equal(c.man.layer, "eyes"); w.each(); });
+  c.run(live(Math.max(1.1, play.state.drop.mesh + 0.3)), undefined, () => { assert.equal(c.man.layer, "eyes"); w.each(); });
   assert.ok(play.state.optionKeep);
   assert.ok(w.most < 0.15, `a hand jumped ${w.most}`);
+});
+
+test("a throw called early in an RPO is drawn waiting for the ride", (t) => {
+  for (const [concept, form] of [["rpoSlants", "gunTrey"], ["rpoSlants", "ucDoubles"]]) {
+    const view = (p) => { const c = camera(p); c.hide.delete(p.state.offense.find((q) => q.routeKey === "mesh").id); return c; };
+    const o = view(meshPlay(concept, form));
+    o.run(live(0));
+    const d = o.s.drop;
+    // Only the measured clock makes an early throw wait for the ride.
+    if (o.s.physics !== 2 || !d.ride) return t.skip("no ride to wait for");
+    const at = d.mesh - 0.5, mid = d.mesh - 0.12, id = o.s.reads[0].id;
+    const play = meshPlay(concept, form, once(at, () => ({ type: "throw", id }))), s = play.state;
+    const c = view(play), w = stepper(c), snap = M.ball.snapDuration(s);
+    const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    // Seen from outside: whether his throwing motion has taken him over.
+    const outside = () => {
+      const core = newCore(), hide = onlyQb(s);
+      let now = 1;
+      return (extra = {}) => { const m = core.update({ state: s, theme, now: (now += DT), hide, ...extra }).men.find((q) => q.id === s.qb.id); return !!(m.qb && m.qb.want); };
+    };
+    const out = outside();
+    const each = () => {
+      if (s.phase !== "live") return;
+      if (s.t > snap + 0.1) w.each();
+      if (s.t < d.mesh - 1e-6) assert.ok(!out(), `${form}: left the ride at ${s.t}`);
+    };
+    c.run(live(mid), (q) => (q.phase === "live" && q.t >= at - 0.1 && q.t < at ? { windup: { id, lob: false } } : {}), each);
+    o.run(live(mid));
+    assert.ok(s.throwQueue, `${form}: the throw waits`);
+    assert.ok(gap(c.see(c.info.ball), o.see(o.info.ball)) < 0.05, `${form}: out of the ride at ${c.see(c.info.ball)}`);
+    c.run((q) => q.phase === "air", undefined, each);
+    assert.ok(out(), `${form}: throwing once the ride is over`);
+    assert.ok(w.most < 0.15, `${form}: a hand jumped ${w.most}`);
+
+    // On a tape, against the same tape with the throw still far off.
+    for (let n = 0; n < 1500 && s.phase !== "dead"; n++) play.tick();
+    const ti = s.throwInfo, tape = (sec, cut = false) => ({ replay: true, tape: tapeAt(play, sec), cut });
+    const shown = (info) => {
+      s.throwInfo = info;
+      tapeAt(play, mid);
+      const r = view(play);
+      r.eye = [s.qb.x, s.qb.y, 1.8];
+      r.draw(tape(mid, true)); r.draw(tape(mid));
+      return r.see(r.info.ball);
+    };
+    const far = shown({ ...ti, t: ti.t + 2, commandT: ti.t + 1.8 }), seen = shown(ti);
+    assert.ok(gap(seen, far) < 0.05, `${form}: out of the taped ride at ${seen}`);
+    const back = outside();
+    for (let sec = at; sec < d.mesh - 0.02; sec += DT) assert.ok(!back(tape(sec, sec === at)), `${form}: left the taped ride at ${sec}`);
+    assert.ok(back(tape(d.mesh + 0.05)), `${form}: throwing on the tape once the ride is over`);
+  }
 });
 
 test("the hands hang from the camera they are given", () => {

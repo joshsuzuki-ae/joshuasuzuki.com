@@ -95,6 +95,11 @@ function backOf(s) {
 // The side the back is drawn going by on, in x. It is the side the new
 // renderer gives him (sideFor in qb/gfx/anim/lanes.js).
 export function passSide(s, rb) {
+  // Where the simulation lays the fake out itself (s.playAction), he goes
+  // by on the side it meets him on. One who crosses in front of him is
+  // met on the side he comes from.
+  const F = s.playAction;
+  if (F && (F.side === 1 || F.side === -1) && (rb ? F.rb === rb.id : F.rb == null)) return rb && F.cross ? -F.side : F.side;
   const from = s.qbStart || s.qb, to = s.dropTarget || from;
   if (!rb) return s.bootSide ? -Math.sign(s.bootSide) : Math.sign(s.dir || 1);
   const home = rb.home || rb, route = rb.route || {};

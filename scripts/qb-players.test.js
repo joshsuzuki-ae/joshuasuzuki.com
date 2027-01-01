@@ -2662,7 +2662,10 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
     return Math.hypot(p[0] - a[0] - sx * t, p[1] - a[1] - sy * t);
   };
   const from = 0;
-  for (let n = from; n < from + 24; n++) {
+  // (Seeds of a few more runs after those 24, for when no 24 in a row have
+  // every kind of ending. Each is played as run n = seed - 1.)
+  const extra = [];
+  for (const n of [...Array.from({ length: 24 }, (_, i) => from + i), ...extra.map((seed) => seed - 1)]) {
     const [concept, coverage] = plays[n % plays.length];
     // (Every third run ends in a slide, four yards past the line.)
     const slideAt = n % 3 === 2 ? 4 : null;
