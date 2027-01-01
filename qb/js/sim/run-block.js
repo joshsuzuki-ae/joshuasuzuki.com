@@ -544,13 +544,16 @@ export function moveFit(state, dt, run) {
     }
     if (d.by.length) pair(state, fit, S, d, q, flow, dt, run);
     else foe(state, fit, S, d, q, flow, dt, run, rb);
-    if (q.cover && d.gait !== 2 && t > d.off) {
-      // What his coverage record says of how he moves.
+    if (q.cover && q.cover.gaits && d.gait !== 2 && t > d.off) {
+      // What his coverage record says of how he moves. He only comes
+      // forward, so his hips never open.
       const going = d.free || (run && run.t > 0.3 && t > d.read);
-      if (going || d.gait === undefined) {
+      const G = q.cover.gaits;
+      const last = G[G.length - 1];
+      if (going || (d.gait === undefined && (!last || t - last.t >= 0.4))) {
         d.gait = going ? 2 : 1;
-        q.cover.gaits.push({ t, gait: going ? "run" : d.lvl === 2 ? "pedal" : "shuffle" });
-        if (going && q.cover.openT == null) q.cover.openT = t;
+        const gait = going ? "run" : d.lvl === 2 ? "pedal" : "shuffle";
+        if (!last || last.gait !== gait) G.push({ t, gait });
       }
     }
   }
@@ -588,7 +591,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
       vx = fit.side * B.kick * clamp(1.3 - age, 0.2, 1);
       vy = 0.3 + surge * 0.5;
     } else if (m.job === "hinge") {
-      vx = fit.side * 1.0;
+      vx = fit.side * (1.0 + clamp(-(q.x - state.ballX) * fit.side - 3.2 * fit.wide, 0, 1));
       vy = push * 0.5 + surge;
     } else if (S.kind === "draw" && d.role === "rush") {
       vy = -1.2 * clamp(1.5 - age, 0.2, 1.2);
@@ -617,6 +620,12 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   face(q, state.byId[m.id]);
   if (q.rush) q.rush.engagedT += dt;
 }
+
+const backEndOf = (fit) => {
+  let b = null;
+  for (const d of fit.foes) if (d.lvl === 0 && d.l < -2.5 * fit.wide && (!b || d.l < b.l)) b = d;
+  return b;
+};
 
 const CL = { x: 0, y: 0 };
 // A push away from the carrier's path just ahead of him.
@@ -886,6 +895,10 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
       const out = Math.sign(d.l) * side;
       runTo(q, x0 + out * (d.role === "rush" ? 0.8 : 0), los - (d.role === "rush" ? 2.6 : 0.8), d.role === "rush" ? 4.2 : 2.6, dt, 0.5);
       return;
+    }
+    if (claimed && d === backEndOf(fit) && S.kind === "gap" && d.l < -3.4 * fit.wide) {
+      // The backside end on a gap run comes inside to the hinge.
+      return runTo(q, state.ballX - side * 3.2 * fit.wide, los + d.f - S.give, 2.4, dt, 0.3);
     }
     if (d.role === "spill") return runTo(q, Math.abs(d.l) > fit.edge + 1 ? state.ballX + side * (fit.edge + 1) : x0 - side * 0.9, los - 0.9, 2.6, dt);
     if (claimed) {

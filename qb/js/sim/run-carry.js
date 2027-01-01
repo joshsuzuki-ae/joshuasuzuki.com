@@ -14,22 +14,22 @@ import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ea
 export const CARRY = {
   atLine: [4.8, 5.7], // yd/s crossing the line
   atLineLong: 0.12, // more of it for each yard the run gains past 3
-  dip: 1.1, // most he eases off while he reads
-  press: 1.5, // most he adds to his pace before the line
+  dip: 0.45, // most he eases off while he reads
+  press: 1.0, // most he adds to his pace before the line
   burst: 5.4, // yd/s per second once through
-  ease: 2.6, // yd/s per second he settles into his read
-  cruise: [[0, 6.1], [4, 6.9], [8, 7.4], [14, 7.9], [25, 8.7], [60, 9.2]],
-  meet: [3.6, 4.5], // yd/s as he meets the tackler
-  gather: 5.5, // yd/s per second he slows for him
+  ease: 1.4, // yd/s per second he settles into his read
+  cruise: [[0, 6.4], [4, 7.2], [8, 7.5], [14, 7.8], [25, 8.2], [60, 8.8]],
+  meet: [3.3, 4.2], // yd/s as he meets the tackler
+  gather: 4.5, // yd/s per second he slows for him
   gain: [1.0, 2.5], // yards after contact
   fall: [0.8, 1.1], // seconds from contact to the ground
   reach: 1.1,
-  closing: [3, 4.2], // yd/s the tackler means to close at
+  closing: [2.6, 3.6], // yd/s the tackler means to close at
   longest: 12, // seconds a carry may take before contact
   miss: 0.5, // chance of a missed tackle on a run of 10+
   edge: 2.5, // yards kept inside the sideline
-  bend: 0.55, // radians a yard he turns behind the line
-  cut: 0.8, // and in a cut
+  bend: 0.5, // radians a yard he turns behind the line
+  cut: 0.65, // and in a cut
   open: 0.3, // and in the open field
   cuts: {
     insideZone: [["bang", 0.5], ["bend", 0.32], ["bounce", 0.18]],
@@ -61,16 +61,18 @@ function chooseLane(fit, runType, yards, T, g) {
   const w = fit.wide || 1;
   let h = T.cross * w;
   // A gap run hits off the last man on the line, inside the kick-out.
-  if (gap && T.cross > 2.5) h = lerp(h, clamp(fit.edge, 2.6 * w, 4.5 * w), 0.6) - 0.5;
+  if (gap && T.cross > 2.5) h = lerp(h, clamp(fit.edge + 1.2, 3.4 * w, 5.5 * w), 0.5);
   let aim = T.aim * w + (h - T.cross * w) * 0.6;
   if (cut === "bend") {
-    aim = Math.max(aim, h) + (wide ? 0.3 : 0.5);
-    h = aim - (wide ? g.range(2, 3.2) : g.range(1.2, 2));
+    // A cutback off a wide track is mostly a plant and a turn upfield.
+    const slant = wide || (gap && T.cross > 2.5);
+    aim = Math.max(aim, h) + (slant ? -0.6 : 0.4);
+    h = aim - (slant ? g.range(0, 0.5) : g.range(0.8, 1.4));
   } else if (cut === "bounce") {
     aim = Math.min(aim, h);
-    h = aim + (wide ? g.range(2.2, 3.4) : g.range(1.3, 2.2));
+    h = aim + (wide ? g.range(1.8, 3) : g.range(1.2, 2));
   } else h += g.range(-0.4, 0.4);
-  const dir = cut === "bend" ? -g.range(0.5, 1) : cut === "bounce" ? g.range(0.5, 1) : wide ? 0.4 : g.range(-0.4, 0.6);
+  const dir = cut === "bend" ? -g.range(0.3, 0.8) * (wide || gap ? 0.5 : 1) : cut === "bounce" ? g.range(0.5, 1) : wide ? 0.4 : gap ? g.range(0.2, 0.8) : g.range(-0.4, 0.6);
   return { cut, h, aim, dir };
 }
 
@@ -108,24 +110,29 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
     }
   }
 
-  if (room < 1.5) {
+  if (room < 2.8) {
     // Hardly any ground ahead: he works sideways along his track.
-    let way = Math.abs(cos(head)) > 0.3 ? Math.sign(cos(head)) : side;
-    if (Math.abs(cos(head)) <= 0.3 && Math.abs(state.qb.x - rb.x) > 0.3) way = Math.sign(rb.x - state.qb.x);
-    let nd = Infinity;
-    for (const d of fit.foes) {
-      const q = state.byId[d.id];
-      const dd = dist(q, rb) + (d.by.length ? 1.5 : 0) + ((q.x - rb.x) * cos(head) < 0 ? 1.5 : 0);
-      if (dd < nd && Math.abs(q.x - rb.x) > 0.5) {
-        nd = dd;
-        way = Math.sign(q.x - rb.x);
+    let way = Math.abs(cos(head)) > 0.2 ? Math.sign(cos(head)) : side;
+    if (Math.abs(cos(head)) <= 0.2) {
+      if (Math.abs(qb.x - rb.x) > 0.3) way = Math.sign(rb.x - qb.x);
+      let nd = Infinity;
+      for (const d of fit.foes) {
+        const q = state.byId[d.id];
+        if (d.lvl > 0) continue;
+        const dd = dist(q, rb) + (d.by.length ? 1.5 : 0);
+        if (dd < nd && Math.abs(q.x - rb.x) > 0.5) {
+          nd = dd;
+          way = Math.sign(q.x - rb.x);
+        }
       }
     }
     if (inWay) way = Math.sign(rb.x - qb.x) || -way;
-    const wide = clamp(3.6 - room, 2.2, 4.5);
+    const wide = clamp(5.4 - room, 3, 5);
     if (rb.x + way * wide < C.edge || rb.x + way * wide > FIELD_WIDTH - C.edge) way = -way;
     const e = { x: rb.x + way * wide, y: endY };
-    return finishPath(state, m, T, lane, curve([{ x: rb.x, y: rb.y }, e], [cos(head), sin(head)], [way, 0], 24), []);
+    const up = clamp(room / wide, 0, 0.6);
+    const n = hypot(1, up);
+    return finishPath(state, m, T, lane, curve([{ x: rb.x, y: rb.y }, e], [cos(head), sin(head)], [way / n, up / n], 24), []);
   }
 
   if (yards <= 0) {
@@ -141,21 +148,25 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
     let bd = 5;
     for (const d of fit.foes) {
       const q = state.byId[d.id];
-      if (d.lvl > 1 || q.y < endY - 1.5) continue;
-      const dd = hypot(q.x - X(l), q.y - endY) + (d.by.length ? 1.5 : 0);
+      if (d.lvl > 1 || q.y < endY - 1.5 || (q.x - rb.x) * side * way < -0.5) continue;
+      const dd = hypot(q.x - X(l), q.y - endY) + (d.by.length ? 1.5 : 0) + (d.lvl ? 1.5 : 0);
       if (dd < bd) {
         bd = dd;
         ex = inX(clamp(lerp(X(l), q.x, 0.6), rb.x - room - 1.5, rb.x + room + 1.5));
+        if ((ex - rb.x) * side * way < least) ex = inX(rb.x + side * way * least);
       }
     }
     leg(ex + (ex - rb.x) * 0.5, endY + room * 0.5, C.bend);
   } else {
-    const cutY = los - (lane.cut === "bang" ? 2 : 2.3);
+    const cutY = los - (lane.cut === "bang" ? 2 : 2.6);
     if (cutY - rb.y > 1) {
       leg(X(lane.aim), cutY, C.bend, 0.8);
     }
     const from = legs.length ? legs[0] : rb;
-    const hx = clamp(X(lane.h), from.x - 3.2, from.x + 3.2);
+    const reach = Math.min(3.2, Math.max(1.2, (los - from.y) * 1.1));
+    let hx = clamp(X(lane.h), from.x - reach, from.x + reach);
+    const back = runType === "wideZone" || runType === "power" || runType === "counter" ? 0.6 : 1.3;
+    if (lane.cut === "bend" && (hx - from.x) * side < -back) hx = from.x - side * back;
     const far = endY - los;
     const drift = lane.dir * clamp(far * 0.3, 0, 8);
     const bend = lane.cut === "bang" ? C.bend : C.cut;
@@ -237,7 +248,7 @@ function drive(x, y, a, legs, endY, qb) {
     const flat = clamp(0.15 + (endY - y) * 0.1, 0.2, 0.35);
     want = clamp(Math.PI / 2 + angleDiff(Math.PI / 2, want), flat, Math.PI - flat);
     const err = angleDiff(a, want);
-    const most2 = Math.abs(err) > 1.4 ? Math.max(G.bend, 1) : G.bend;
+    const most2 = Math.abs(err) > 1.6 ? Math.max(G.bend, 1) : G.bend;
     const ask = clamp(err * 1.2, -most2, most2);
     const jerk = (G.sharp ? 12 : 1.5) * h;
     w += clamp(ask - w, -jerk, jerk);
@@ -286,7 +297,7 @@ function schedule(state, R, v0, yards, td, g) {
   const left = Math.max(0, sEnd - pre);
   const budget = (C.longest - want) * 0.85;
   if (left / cruise > budget) cruise = Math.max(cruise, Math.min(10, left / budget));
-  const burst = C.burst * (cruise > 9 ? 1.5 : 1);
+  const burst = C.burst * (cruise > 9.2 ? 1.5 : 1);
   const start = Math.max(v0, 0.5);
   const pace = Math.max(start, 3.6);
 
@@ -302,14 +313,14 @@ function schedule(state, R, v0, yards, td, g) {
       if (s < pre) {
         // Press, read, then go.
         const u = s / pre;
-        w = through ? (u < 0.4 ? vRead : lerp(vRead, vLine, smooth(clamp((u - 0.4) / 0.4, 0, 1)))) : Math.max(vRead, pace);
+        w = through ? lerp(vRead, vLine, smooth(clamp((u - 0.25) / 0.7, 0, 1))) : Math.max(vRead, pace);
         up = start < 2.5 ? 6 : C.burst;
       } else {
         w = Math.max(cruise, vLine);
         for (const c of R.cuts) if (c > pre && Math.abs(s - c) < 1.5) w *= 0.92;
       }
       if (!td) w = Math.min(w, Math.sqrt(vMeet * vMeet + 2 * C.gather * Math.max(0, sEnd - s)));
-      const down = s < pre * 0.6 && sEnd - s > 3 ? C.ease : C.gather * 1.2;
+      const down = s < pre && sEnd - s > 3 ? C.ease : C.gather * 1.2;
       v = w > v ? Math.min(w, v + up * STEP) : Math.max(w, v - down * STEP);
       s = Math.min(td ? sEnd : P.len, s + v * STEP);
       if (tLine < 0 && R.sLine >= 0 && s >= R.sLine) {
@@ -325,7 +336,7 @@ function schedule(state, R, v0, yards, td, g) {
     return { ss, vs, tLine, gain: P.len - s, vMeet: v };
   };
   // The pace he reads at, so as to reach the line about on time.
-  let lo = Math.max(3.4, pace - C.dip);
+  let lo = Math.max(Math.min(pace, 3.6), pace - C.dip);
   let hi = pace + C.press;
   if (through) {
     for (let i = 0; i < 7; i++) {
@@ -414,14 +425,14 @@ export function createCarry(state, run) {
     const need = eta(q, c) + (d.by.length ? 0.3 : 0);
     let w = Math.max(0, need - t + 0.8) * 15 + Math.max(0, t - need - 0.8) * 0.3;
     const want = depth < 1 ? 0 : depth < 9 ? 1 : 2;
-    w += Math.abs(d.lvl - want) * (depth < 1 ? 0.9 : 1.3);
+    w += Math.abs(d.lvl - want) * (depth < 1 ? (depth < -1.5 ? 2.5 : 0.9) : 1.3);
     if (d.by.length) w += 0.4 + 0.4 * d.by.length;
     const ahead = (q.x - c.x) * c.hx + (q.y - c.y) * c.hy;
     const across = Math.abs((q.x - c.x) * c.hy - (q.y - c.y) * c.hx);
     if (ahead < -2) w += 1 - ahead * 0.3;
     else if (across < ahead * 0.7) w += 1.2;
-    // A man well short of the spot would have to turn and run with him.
-    if (depth > 8 && ahead < -3) w += 2;
+    // A man well short of the spot has to run him down: the quickest do.
+    if (depth > 8 && ahead < -3) w += 2 + Math.max(0, 10.2 - q.attrs.speed) * 4;
     w += read(d);
     if (d.meets) w += 2;
     else if (d.role === "spill") w += 1.5;
@@ -444,6 +455,22 @@ export function createCarry(state, run) {
   // Nobody near enough yet: he picks his way a little longer.
   let easy = 1;
   if (hunter && tEnd < 1.6) easy = clamp(tEnd / (eta(state.byId[hunter.id], meet) + 0.2), 0.7, 1);
+  // Run down from behind on a long run.
+  let down = null;
+  if (hunter && yards > 8 && K.tLine >= 0) {
+    const q = state.byId[hunter.id];
+    if (meet.y - q.y > 2.5) {
+      // Where beside the carrier's path he takes up the chase.
+      let tp = Math.min(tEnd - 0.8, K.tLine + 0.3);
+      for (; tp < tEnd - 1; tp += 0.1) {
+        const c = at(tp);
+        if (c.y > q.y - 4 && eta(q, c) < tp + 0.2) break;
+      }
+      const c = at(tp, {});
+      const sg = (q.x - c.x) * c.hy - (q.y - c.y) * c.hx >= 0 ? 1 : -1;
+      down = { tp, sg, off: clamp(Math.abs((q.x - c.x) * c.hy - (q.y - c.y) * c.hx) * 0.5, 2.2, 3.5), lag: 0 };
+    }
+  }
   let misser = null;
   let tMiss = 0;
   let missAt = null;
@@ -483,7 +510,8 @@ export function createCarry(state, run) {
     const h = atan2(meet.hy, meet.hx);
     let a = angleDiff(h, atan2(q.y - meet.y, q.x - meet.x));
     const sg = a >= 0 ? 1 : -1;
-    a = sg * clamp(Math.abs(a), g.range(0.5, 1.2), 2.3);
+    a = sg * clamp(Math.abs(a), g.range(0.8, 1.4), 2.3);
+    if (down) a = -down.sg * g.range(2.0, 2.6);
     from = { x: cos(h + a), y: sin(h + a) };
   }
 
@@ -528,13 +556,13 @@ export function createCarry(state, run) {
       let wx = (fx / f) * Math.min(v, f * 4 + 0.5);
       let wy = (fy / f) * Math.min(v, f * 4 + 0.5);
       // Keep off the carrier's line on the way there.
-      if (rem > 0.6 && gap < 5) {
-        const w = ((5 - gap) / 5) * 6 * clamp((rem - 0.6) / 0.4, 0, 1);
+      if (rem > 0.7 && gap < 5) {
+        const w = ((5 - gap) / 5) * 6 * clamp((rem - 0.7) / 0.4, 0, 1);
         wx += (rx / gap) * w;
         wy += (ry / gap) * w;
       }
       // Near the end he squares up and closes at an even rate.
-      const mix = smooth(clamp(1 - (rem - 0.45) / 0.45, 0, 1)) * clamp(1.5 - (gap - last) / (close * rem + 0.5) / 2, 0, 1);
+      const mix = smooth(clamp(1 - (rem - 0.6) / 0.5, 0, 1)) * clamp(1.5 - (gap - last) / (close * rem + 0.5) / 2, 0, 1);
       if (mix > 0) {
         const k = 1 / Math.max(rem, 0.15);
         let ux = lerp(rx / gap, ox, 0.4);
@@ -563,7 +591,61 @@ export function createCarry(state, run) {
       return true;
     };
   };
-  if (hunter) view.hunt = approach(meet, tEnd, from.x, from.y, g.range(CARRY.closing[0], CARRY.closing[1]), 0.6, true);
+  // Comes down on an angle, lets the carrier by and runs him down.
+  const runDown = (last) => {
+    const c0 = at(down.tp, {});
+    const sx = c0.x + c0.hy * down.sg * down.off;
+    const sy = c0.y - c0.hx * down.sg * down.off;
+    const c = { x: 0, y: 0, hx: 0, hy: 1 };
+    let on = false;
+    return (q, d, dt) => {
+      const rem = tEnd - view.t;
+      const top = q.attrs.speed;
+      if (rem <= 0.02) {
+        q.faceTarget = null;
+        runTo(q, rb.x + from.x * 0.4, rb.y + from.y * 0.4, top, dt, top, 0, 0, 12);
+        return true;
+      }
+      const gap = dist(q, rb);
+      if (q.gathering == null && gap < 4 && rem < 0.8) {
+        q.gathering = state.breakdowns.length;
+        state.breakdowns.push({ id: q.id, t0: state.t, t1: state.t + 0.3 });
+      }
+      if (q.gathering != null) state.breakdowns[q.gathering].t1 = Math.max(state.breakdowns[q.gathering].t1, state.t);
+      q.faceTarget = null;
+      const pre = down.tp - view.t;
+      if (!on && pre > 0.1) {
+        const e = hypot(sx - q.x, sy - q.y);
+        if (pre > 2.5 && e / pre < 2.5) return false;
+        runTo(q, sx, sy, clamp((e / pre) * 1.3, 2.5, top * 0.95), dt, 2.5);
+        return true;
+      }
+      if (!on) {
+        on = true;
+        down.t1 = view.t;
+        down.lag = clamp(sAt(view.t) - sAt(down.tp) + 1.2, 0.5, 2.5);
+      }
+      const u = clamp((view.t - down.t1) / Math.max(0.3, tEnd - down.t1), 0, 1);
+      const ahead = 0.25;
+      const k = smooth(clamp(u + ahead / Math.max(0.5, tEnd - down.t1), 0, 1));
+      const kl = k * k;
+      along(R.P, sAt(view.t + ahead) - down.lag * (1 - kl), c);
+      const off = down.off * (1 - k) * down.sg;
+      const tx = c.x + c.hy * off + from.x * last * k;
+      const ty = c.y - c.hx * off + from.y * last * k;
+      let wx = (tx - q.x) / ahead;
+      let wy = (ty - q.y) / ahead;
+      const sp = hypot(wx, wy);
+      const cap = top * (rem < 1 ? 1.08 : 1);
+      if (sp > cap) {
+        wx *= cap / sp;
+        wy *= cap / sp;
+      }
+      ease(q, wx, wy, dt, rem < 0.8 ? 12 : 9);
+      return true;
+    };
+  };
+  if (hunter) view.hunt = down ? runDown(0.6) : approach(meet, tEnd, from.x, from.y, g.range(CARRY.closing[0], CARRY.closing[1]), 0.6, true);
   if (misser) {
     const q = state.byId[misser.id];
     const sg = (q.x - missAt.x) * missAt.hy - (q.y - missAt.y) * missAt.hx > 0 ? 1 : -1;

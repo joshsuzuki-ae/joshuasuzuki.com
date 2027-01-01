@@ -49,8 +49,8 @@ export const TRACKS = {
     insideZone: { t: 0, depth: 5.3, lat: 1.6, head: 24, v: 5.2, aim: 2.0, cross: 1.8, out: [-0.9, 10.6], line: 2.6 },
     wideZone: { t: 0.03, depth: 5.4, lat: 2.7, head: 48, v: 5.6, aim: 6.6, cross: 8.2, out: [-0.6, 10.5], line: 2.8 },
     duo: { t: -0.03, depth: 5.2, lat: 1.1, head: 15, v: 5.05, aim: 1.5, cross: 1.8, out: [0.0, 10.4], line: 2.55 },
-    power: { t: 0.02, depth: 5.3, lat: 1.1, head: 22, v: 5.05, aim: 2.4, cross: 3.4, out: [-1.3, 10.3], rev: true, line: 2.7 },
-    counter: { t: 0.06, depth: 5.35, lat: 1.0, head: 22, v: 4.9, aim: 2.3, cross: 3.4, out: [-1.4, 10.3], rev: true, line: 2.75 },
+    power: { t: 0.02, depth: 5.3, lat: 1.1, head: 24, v: 5.05, aim: 2.9, cross: 4.3, out: [-1.3, 10.3], rev: true, line: 2.7 },
+    counter: { t: 0.06, depth: 5.35, lat: 1.0, head: 24, v: 4.9, aim: 2.8, cross: 4.2, out: [-1.4, 10.3], rev: true, line: 2.75 },
     draw: { t: 0.1, depth: 5.5, lat: 1.0, head: 15, v: 3.8, aim: 1.2, cross: 1.6, out: [0.3, 9.6], line: 2.9 },
   },
   pistol: {
@@ -66,8 +66,8 @@ export const TRACKS = {
     insideZone: { t: 0.02, ql: 0, qd: 5.1, head: 48, v: 3.8, aim: 1.2, cross: 1.8, out: [-3.4, 5.0], line: 2.35, share: 0.8 },
     wideZone: { t: -0.02, ql: 0.1, qd: 5.2, head: 70, v: 4.4, aim: 4.6, cross: 6.4, out: [-2.6, 5.6], line: 2.65, share: 1 },
     duo: { t: 0.02, ql: 0, qd: 5.1, head: 42, v: 3.5, aim: 0.9, cross: 1.3, out: [-2.6, 5.4], line: 2.40, share: 0.2 },
-    power: { t: 0.04, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 2.8, cross: 4.2, out: [-2.8, 5.7], line: 2.65, share: 0.8 },
-    counter: { t: 0.1, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 2.8, cross: 4.2, out: [-2.8, 5.7], line: 2.70, share: 0.9 },
+    power: { t: 0.04, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 3.2, cross: 5.0, out: [-2.8, 5.7], line: 2.65, share: 0.8 },
+    counter: { t: 0.1, ql: 0, qd: 5.2, head: 60, v: 3.9, aim: 3.2, cross: 5.0, out: [-2.8, 5.7], line: 2.70, share: 0.9 },
     draw: { t: 0.22, ql: 0, qd: 5.5, head: 40, v: 3.2, aim: 0.8, cross: 1.2, out: [-0.8, 8.0], line: 2.75, share: 0.2 },
   },
   // And from the side the run goes to.
