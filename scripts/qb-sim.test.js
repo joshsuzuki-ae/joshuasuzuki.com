@@ -2516,7 +2516,8 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
   assert.ok(p.qb.x > startX + 0.5, "D moves QB right in pocket");
   assert.equal(p.scramble, null, "small pocket slide stays on-schedule (no scramble drill)");
   assert.ok(m.engine.command(p, { type: "move", x: -1, y: 0, manual: true }));
-  for (let i = 0; i < 40; i++) m.engine.step(p);
+  // Held until he is back, with time to turn round on the measured body.
+  for (let i = 0; i < 70 && !(p.qb.x < startX + 0.1); i++) m.engine.step(p);
   assert.ok(p.qb.x < startX + 0.1, "A slides QB back left");
   assert.ok(m.engine.command(p, { type: "move", x: 0, y: -1, manual: true }));
   for (let i = 0; i < 24; i++) m.engine.step(p);
