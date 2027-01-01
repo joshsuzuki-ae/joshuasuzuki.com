@@ -115,10 +115,12 @@ function helps(T, id, t) {
   return false;
 }
 
+const AGAIN = 0.05; // seconds a reading of the play serves for
+
 // Fills inp.gait for this frame. Layers may change it afterwards.
 export function readGait(m, inp, F) {
-  const G = inp.gait || (inp.gait = createGaitInput()), s = F.play, p = m.it.p, I = m.intent, ctx = F.ctx, an = m.anim;
-  G.push = 0; G.most = 1; G.known = NaN; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0; G.cadence = 1;
+  const G = inp.gait || (inp.gait = createGaitInput()), s = F.play, p = m.it.p, I = m.intent, ctx = F.ctx, an = m.anim, K = an.gait.seen;
+  G.push = 0; G.known = NaN; G.cadence = 1;
   const ph = s.phase, yac = ph === "yac";
   const free = (yac || ph === "live" || ph === "air") && runs(p, I, s, yac) && !(ctx && ctx.huddle) && !(m.trench && m.trench.on) && !(m.qb && m.qb.on);
   let w = 0;
@@ -128,9 +130,46 @@ export function readGait(m, inp, F) {
     if (!I.legs) w = an.started ? G.was : 0;
   }
   G.was = w; G.w = w;
-  // Nothing of his body is read while the gait is off.
-  if (!w && !(an.gait.on && an.started)) { G.arms = 0; return G; }
+  if (!w) {
+    K.at = -1; G.arms = 0; G.most = 1; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0;
+    // Nothing of his body is read while the gait is off.
+    if (an.gait.on && an.started) { body(G, p, s, yac); G.hold = Math.min(1.5, heldTo(G.measured, p, s) - s.t); }
+    return G;
+  }
 
+  const R = m.reach, C = m.catcher && m.catcher.mode ? m.catcher : null, k = m.frame.k || 1, A2 = m.react;
+  // The play is read afresh twenty times a second, and at once when
+  // something else takes hold of him.
+  const key = (I.ball.on ? 1 : 0) | (C ? 2 : 0) | (m.owned > 0 ? 4 : 0) | (R && (R.on || R.open > 0 || R.took >= 0) ? 8 : 0) | (A2 && A2.mode && A2.w > 0 ? 16 : 0) | (I.over ? 32 : 0) | (s.tackle ? 64 : 0);
+  const age = an.time - K.at;
+  let taken = -1;
+  if (K.at < 0 || !an.started || m.cut || key !== K.key || ph !== K.ph || age >= AGAIN || age < 0) {
+    K.at = an.time; K.key = key; K.ph = ph;
+    taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1) : 0;
+    look(K, G, m, F, s, p, I, R, C, A2, k, taken, yac);
+  }
+  G.measured = K.two; G.top = K.top; G.accel = K.accel; G.use = K.use;
+  G.most = K.most; G.cap = K.cap; G.near = K.near; G.planned = K.planned;
+  G.hold = Math.min(1.5, K.held - s.t);
+  const H = I.hands;
+  let arms = K.arms;
+  if (arms > 0 && (I.over || H.meet > 0 || H.world > 0 || H.pin > 0 || I.ball.both > 0.2 || (R && R.w > 0))) arms = 0;
+  if (arms > 0 && C) {
+    if (taken < 0) taken = clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1);
+    if (taken > 0.02) arms = 0;
+  }
+  // Near the first-person eye the arms stay in.
+  if (F.eye && arms > 0) {
+    const dx = (F.eye[0] - I.x) / k, dy = (F.eye[1] - I.y) / k, d = dx * dx + dy * dy;
+    if (d < 6.25) arms *= smooth(1, 2.5, Math.sqrt(d));
+  }
+  G.arms = arms;
+  if (!an.started && F.tape && replayed(s, ctx)) G.known = taped(F.tape, s, p.id);
+  return G;
+}
+
+// His body and the share of it he gives. Whether he slips out on a screen.
+function body(G, p, s, yac) {
   const two = onBody(p, s), A = two && p.attrs ? p.attrs : null, def = p.side === "D";
   G.measured = two;
   G.top = A && A.speed > 3 ? A.speed : TOP;
@@ -139,16 +178,23 @@ export function readGait(m, inp, F) {
   // at the share of his position.
   const slip = !def && !yac && !!A && slips(p, s), sc = s.screen;
   G.use = (def && (!yac || (sc && sc.kind))) || slip ? 1 : !def && !yac && A && p.route && p.route.run ? routeDrive(p, s.t) : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
-  // A receiver keeps his stance until his first step.
-  if (two && !def && ph === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : slip ? screenStart(p) + 0.35 : shiftOf(s) + 0.45) - s.t);
-  if (!w) { G.arms = 0; return G; }
+  return slip;
+}
+// A receiver keeps his stance until his first step.
+function heldTo(two, p, s, slip = false) {
+  if (!two || p.side === "D" || s.phase !== "live") return -1;
+  return Number.isFinite(p.startAt) ? p.startAt + 0.35 : slip ? screenStart(p) + 0.35 : shiftOf(s) + 0.45;
+}
 
-  const R = m.reach, C = m.catcher && m.catcher.mode ? m.catcher : null, k = m.frame.k || 1;
-  const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1) : 0;
+function look(K, G, m, F, s, p, I, R, C, A2, k, taken, yac) {
+  const an = m.anim, def = p.side === "D", slip = body(G, p, s, yac), two = (K.two = G.measured);
+  K.top = G.top; K.accel = G.accel; K.use = G.use;
+  K.held = heldTo(two, p, s, slip);
+  K.cap = 0; K.near = 0; K.planned = false;
   // Coverage pushes are short and he keeps his eyes up through them.
   let most = def ? (yac ? 0.6 : 0.65) : 1, arms = 1;
   // Slipping out for a screen is a short burst at half speed.
-  if (slip) { most = 0.6; G.cap = 5; }
+  if (slip) { most = 0.6; K.cap = 5; }
   if (R && (R.on || R.open > 0 || R.took >= 0)) most *= R.on || R.took >= 0 ? 0 : 1 - smooth(0, 0.5, R.open);
   if (taken > 0) most *= 1 - smooth(0.1, 0.6, taken);
   if (C && C.mode === "go" && C.left >= 0) most *= smooth(0.3, 0.7, C.left);
@@ -159,14 +205,11 @@ export function readGait(m, inp, F) {
     const dx = F.holder.x - I.x, dy = F.holder.y - I.y, near = 1 - smooth(2.5, 7, Math.sqrt(dx * dx + dy * dy) / k);
     most *= 1 - 0.7 * near; arms *= 1 - near;
   }
-  const A2 = m.react;
   if (A2 && A2.mode && A2.w > 0) { const r = 1 - smooth(0, 0.8, A2.w); most *= r; arms *= r; }
   if (two) {
-    if (!yac) {
-      // Where he means to level off is left to be read from his velocity,
-      // alike in live play and in replays.
-      if (!def && p.breaks && p.breaks.length) { G.planned = true; G.near = nearBreak(p, s.t); }
-    }
+    // Where he means to level off is left to be read from his velocity,
+    // alike in live play and in replays.
+    if (!yac && !def && p.breaks && p.breaks.length) { K.planned = true; K.near = nearBreak(p, s.t); }
     if (yac || s.tackle) {
       const T = tackleAt(s);
       if ((T && (T.carrier === p.id || T.by === p.id || helps(T, p.id, s.t))) || breakdownAt(s, p.id) || moveAt(s, p.id)) { most = 0; arms = 0; }
@@ -174,14 +217,6 @@ export function readGait(m, inp, F) {
   }
   if (most > 0 && (an.gait.work > 0.02 || !an.started)) most *= 0.65 + 0.35 * smooth(0.6, 1.8, roomAhead(F, I, k, p.side));
   const brace = m.owned > 0 && m.over && m.took && m.took.kind !== "space" ? smooth(0.3, 0.8, m.mix) : 0;
-  G.most = most * (1 - 0.6 * brace);
-  const H = I.hands;
-  G.arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 || I.ball.both > 0.2 || (R && R.w > 0) || taken > 0.02 ? 0 : arms * (1 - 0.8 * brace);
-  // Near the first-person eye the arms stay in.
-  if (F.eye && G.arms > 0) {
-    const dx = (F.eye[0] - I.x) / k, dy = (F.eye[1] - I.y) / k, d = dx * dx + dy * dy;
-    if (d < 6.25) G.arms *= smooth(1, 2.5, Math.sqrt(d));
-  }
-  if (!an.started && F.tape && replayed(s, ctx)) G.known = taped(F.tape, s, p.id);
-  return G;
+  K.most = most * (1 - 0.6 * brace);
+  K.arms = arms * (1 - 0.8 * brace);
 }

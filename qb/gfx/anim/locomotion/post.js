@@ -3,8 +3,8 @@
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
 import { hypot2, hypot3 } from "../../../js/gameday/hypot.js";
-import { gaitTilt, swingArms, startStride } from "./gait-drive.js";
-import { shapeDrive, capHands, easeReach } from "./gait-shape.js";
+import { gaitTilt, startStride } from "./gait-drive.js";
+import { shapeDrive, swingArms, easeReach } from "./gait-shape.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
@@ -199,9 +199,9 @@ export function postProcess(body, a, src, dt, opt) {
     rotateGlobal(P, fk, 3, R); forwardBones(rig, P.q, fk, 3, 6);
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
-  if (D && D.shaped && opt.lean) shapeDrive(D, rig, P, tg);
+  if (D) shapeDrive(D, a, rig, P, tg, dt, tz, opt.lean);
   if (E) shapeUpper(E, rig, P);
-  if (D) { swingArms(D, rig, P, dt); if (D.shaped) capHands(D, rig, P); }
+  if (D) swingArms(D, rig, P);
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {

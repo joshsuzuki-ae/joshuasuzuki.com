@@ -35,5 +35,6 @@ export function overHandoff(H, lib, out, back) {
   if (k > 0.001) sample(lib, H.c, H.t - back * H.rate, out, k, OVER);
   return out;
 }
+export const handoffLeft = (H) => left(H, 0);
 // The tip laid over the clip (`was`) goes with it.
 export const handoffTip = (H, tip, was) => tip + (was - tip) * left(H, 0);

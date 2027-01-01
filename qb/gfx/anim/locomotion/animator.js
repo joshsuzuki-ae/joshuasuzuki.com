@@ -156,7 +156,7 @@ function update(a, inp, dt) {
   stepEffort(a, S, dt);
   stepGait(a, inp.gait || null, raw0, dt, S ? S.far : null);
   a.sel.update(dt);
-  if (a.gait.on && a.sel.st.mode !== "loco" && a.sel.st.mode !== "start") overOther(a.gait);
+  if (a.gait.on && a.sel.st.mode !== "loco" && (a.sel.st.mode !== "start" || !a.sel.st.c.full)) overOther(a.gait);
   if (a.gait.on && a.gait.shaped) settleShape(a, a.gait, dt);
   if (E.live) {
     // Effort takes the place of the plain plant; a turn clip keeps its crouch.

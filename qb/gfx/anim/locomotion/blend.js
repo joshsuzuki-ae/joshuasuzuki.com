@@ -5,7 +5,8 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, RIGHT_LEG, LEGS, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, swingAbout, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, BACK, FORE, MID } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, MID } from "./gait-drive.js";
+import { shelfOf, lookOf } from "./gait-shape.js";
 import { createHandoff, handoffDue, beginHandoff, stepHandoff, overHandoff, handoffTip } from "./gait-handoff.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
@@ -249,10 +250,11 @@ export function createBlend(a) {
       } else G.tilt += clamp(G.lean - (ld - lc) * k, 0, TUNE.rest) * on;
     }
     G.keep = G.measured ? G.w : 0;
-    if (G.pump < 0.005 && G.calm < 0.01 && G.swung) return;
-    let lo = between(KC, c, w, BACK), hi = between(KC, c, w, FORE);
-    if (d0) { lo += (between(KD, e, dw, BACK) - lo) * k; hi += (between(KD, e, dw, FORE) - hi) * k; }
-    swingAbout(G, lo, hi, dt);
+    // What is under him, for gait-shape.js to read once the phase is set.
+    const K = G.look, S = K.lib || (K.lib = shelfOf(L));
+    K.live = true; K.shot = null; K.c0 = lookOf(S, c0); K.c1 = lookOf(S, c1); K.w = w;
+    if (d0) { K.d0 = lookOf(S, d0); K.d1 = lookOf(S, d1); K.dw = dw; K.k = k; } else K.d0 = null;
+    K.hand = hand; K.over = hand.c ? lookOf(S, hand.c) : null;
   }
   function enter(mode, half) { if (mode !== "loco") { hand.c = null; a.raw.over = null; } st.mode = mode; st.age = 0; st.cut = half; st.wait = 0; st.go = 0; }
   function toIdle(idle, half) { st.idle = idle; enter("idle", half); }
@@ -508,7 +510,8 @@ export function createBlend(a) {
         if (G.on && c.full) {
           target = startRate(a, G, c, st.age, v, cs, target);
           if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && (Math.abs(a.turnRate) > (v < 4.5 ? 3.5 : 2.5) || handoffDue(c, st.t, st.rate))) || outrun(a, G, c, st.t, st.age, v, cs);
-          overStart(a, G, c, st.t, st.age, step);
+          overStart(a, G, c, st.t, st.age);
+          const K = G.look; K.live = true; K.shot = lookOf(K.lib || (K.lib = shelfOf(L)), c);
         }
       } else if (st.mode === "stop") {
         target = st.t < c.mid ? clamp(1.1 + (cs - v) * 0.5, 0.85, 1.6) : 1;
