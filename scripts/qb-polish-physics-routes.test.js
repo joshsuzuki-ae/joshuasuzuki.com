@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step, predictRoute, routeReady, autoThrowType, outOfBounds } from "../qb/js/sim/engine.js";
-import { RUN, runOn, relayRoute } from "../qb/js/sim/route-run.js";
+import { RUN, runOn, relayRoute, runStep, settleBreak } from "../qb/js/sim/route-run.js";
+import { timeToCover, curveS0 } from "../qb/js/sim/players.js";
 import { ROUTES } from "../qb/js/sim/routes.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT } from "../qb/js/sim/field.js";
@@ -203,4 +204,46 @@ test("mesh runners cross without running through each other", () => {
     });
     assert.ok(near > 0.8, `seed ${seed}: ${near.toFixed(2)} yd apart`);
   }
+});
+
+test("settling keeps the time he stopped", () => {
+  for (const key of ["hitch", "curl", "comeback"]) {
+    const { s, r } = solo(key, { coverage: "cover3" });
+    while (s.phase === "live" && s.t < 6 && !r.breaks[0].made) step(s);
+    const { t, brakeT, doneT } = r.breaks[0];
+    while (s.phase === "live" && s.t < 6.5 && r.status !== "settled") step(s);
+    assert.equal(r.status, "settled");
+    assert.ok(s.t > t + 0.2, `${key} settles after his stop`);
+    const b = r.breaks[0];
+    assert.ok(b.settled);
+    assert.deepEqual([b.t, b.brakeT, b.doneT], [t, brakeT, doneT], `${key} keeps its times`);
+    settleBreak(r, s.t + 1);
+    assert.equal(b.t, t);
+  }
+  // A stop made earlier on the route isn't the one he settles at.
+  const { r } = solo("out");
+  const earlier = { ...r.breaks[0], kind: "stop", t: 2, brakeT: 1.2, doneT: 2.5, made: true };
+  r.breaks = [earlier];
+  r.route.run.k = r.route.run.legs.length - 1;
+  settleBreak(r, 2.5);
+  assert.deepEqual([earlier.t, earlier.brakeT, earlier.doneT, earlier.settled], [2, 1.2, 2.5, false]);
+});
+
+test("the helpers the renderer runs a copy of a route with stay exported", () => {
+  for (const f of [runStep, relayRoute, timeToCover, curveS0]) assert.equal(typeof f, "function");
+  const { s, r } = solo("shallow", { coverage: "cover3" });
+  until(s, 0.8);
+  const run = r.route.run;
+  const kept = JSON.stringify([run.legs, r.breaks]);
+  const g = { x: run.x0, y: run.y0, vx: 0, vy: 0, attrs: r.attrs, route: { pts: r.route.pts, idx: 0, run: { ...run, sits: false, k: 0 } } };
+  relayRoute(g);
+  assert.ok(g.route.run.legs.every((L) => L.end !== "sit"));
+  assert.equal(JSON.stringify([run.legs, r.breaks]), kept, "his own plan is untouched");
+  const c = { x: r.x, y: r.y, vx: r.vx, vy: r.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: { pts: r.route.pts, idx: r.route.idx, run: { ...run, legs: g.route.run.legs, sits: false } } };
+  for (let i = 1; i <= 60; i++) {
+    runStep(c, s.t + i / 60, 1 / 60);
+    c.x += c.vx / 60;
+    c.y += c.vy / 60;
+  }
+  assert.ok(Number.isFinite(c.x) && gap(c, r) > 2);
 });
