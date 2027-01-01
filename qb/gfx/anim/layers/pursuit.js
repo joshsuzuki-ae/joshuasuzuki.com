@@ -79,7 +79,7 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
 }
 
 const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square", "wrap", "tall"];
-const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4), K0 = new Float64Array(4), H0 = new Float64Array(4);
+const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4), K0 = new Float64Array(4), H0 = new Float64Array(4), W0 = new Float64Array(4);
 function create(m) {
   const P = { on: false, rush: 0, to: 0, gap: 9, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1, vary: dice(m.seed, 11) - 0.5,
     feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, own: 0, off: null, laid: null,
@@ -97,6 +97,26 @@ function ease(s, goal, up, down, dt, snap, most = 0) {
   return s.x;
 }
 const one = (s) => clamp(s.x, 0, 1);
+const bankOf = (K, v, cap) => clamp(K.lat / (cap * 0.75), -1, 1) * smooth(2.5, 5, v);
+const pushOf = (K, acc) => clamp(K.accel / (acc * 0.5), -1, 1);
+// On a cut into a replay, runs his effort, bank and push up over the path
+// he has just covered, so he lands leaning as he would have.
+function warmUp(P, p, s, F, cap, acc) {
+  if (!replayed(s, F.ctx) || !F.tape) return false;
+  const K = P.kin, dt = 1 / 30;
+  let n = 18;
+  while (n > 0 && !pastOf(p, s.t - n * dt, s, F.tape, W0)) n -= 6;
+  if (n <= 0) return false;
+  trackKin(K, p, s, W0[2], W0[3], 0, true, F.ctx);
+  ease(P.bank, 0, 0.1, 0.1, 0, true); ease(P.push, 0, 0.1, 0.1, 0, true);
+  for (let i = n - 1; i >= 0; i--) {
+    if (!pastOf(p, s.t - i * dt, s, F.tape, W0)) return false;
+    trackKin(K, p, s, W0[2], W0[3], dt, false, F.ctx);
+    ease(P.bank, bankOf(K, Math.hypot(W0[2], W0[3]), cap), 0.1, 0.1, dt, false);
+    ease(P.push, pushOf(K, acc), 0.1, 0.1, dt, false);
+  }
+  return true;
+}
 function forget(P) {
   P.on = false; P.steps.rate = 1; P.steps.hold = false;
 }
@@ -623,12 +643,16 @@ export default function make() {
           goal.hit *= near;
         }
         // How hard he goes: what the chase asks, and what his body gives.
-        const K = trackKin(P.kin, p, s, I.vx, I.vy, h, snap, F.ctx);
-        const urge = clamp(lerp(0.5, body ? lerp(goal.urge, smooth(0.55, 0.95, K.effort), 0.15) : goal.urge, 1.3) + 0.4 * P.vary, 0, 1);
         const cap = A && A.lat > 1 ? A.lat : 7.5, acc = A && A.accel > 1 ? A.accel : 8;
+        const warm = snap && warmUp(P, p, s, F, cap, acc);
+        const K = warm ? P.kin : trackKin(P.kin, p, s, I.vx, I.vy, h, snap, F.ctx);
+        if (warm) { K.vx = I.vx; K.vy = I.vy; }
+        const urge = clamp(lerp(0.5, body ? lerp(goal.urge, smooth(0.55, 0.95, K.effort), 0.15) : goal.urge, 1.3) + 0.4 * P.vary, 0, 1);
         ease(P.urge, urge, 0.2, 0.3, h, snap || was < 0.02);
-        ease(P.bank, clamp(K.lat / (cap * 0.75), -1, 1) * smooth(2.5, 5, I.speed), 0.1, 0.1, h, snap);
-        ease(P.push, clamp(K.accel / (acc * 0.5), -1, 1), 0.1, 0.1, h, snap);
+        if (!warm) {
+          ease(P.bank, bankOf(K, I.speed, cap), 0.1, 0.1, h, snap);
+          ease(P.push, pushOf(K, acc), 0.1, 0.1, h, snap);
+        }
         ease(P.close, goal.close, 0.05, 0.12, h, snap);
         ease(P.lunge, goal.lunge, 0.1, 0.15, h, snap);
         ease(P.look, w * Math.max(goal.drive, goal.gather, goal.reach, goal.hit) * (1 - smooth(12, 24, gap)) * 0.85, 0.1, 0.15, h, snap);
