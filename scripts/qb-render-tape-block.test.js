@@ -201,3 +201,32 @@ test("a pair swung round while the quarterback scrambles turns without a jump", 
     assert.ok(worst < 0.2, `${worst} yd in a frame`);
   }
 });
+
+test("once a tackle is made a released rusher goes round his blocker without a shed", () => {
+  const g = stage({ shedAt: 2.2 });
+  g.run(2);
+  assert.equal(g.c.move, "shed");
+  const sack = (g) => {
+    g.s.qb = { x: 20, y: 36 };
+    g.s.byId = { q: g.s.qb };
+    g.s.tackle = { t0: g.s.t, by: "c", carrier: "q" };
+    g.b.rush.phase = "free"; g.b.rush.shedAt = null; g.s.blocks[0].t1 = g.s.t;
+  };
+  sack(g);
+  assert.equal(g.c.holdFor.release, 0.3);
+  g.c.step(g.A, g.B, "release");
+  assert.equal(g.c.move, "release");
+  // Square on, the simulation runs him through the blocker.
+  for (const seed of [1, 2, 3]) {
+    const h = stage({ seed, move: "power" });
+    h.run(1.2); sack(h);
+    h.B.vy = -4;
+    let deep = -1;
+    for (let i = 0; i < 36; i++) {
+      h.s.t += DT; h.b.y = h.B.y += h.B.vy * DT;
+      h.c.step(h.A, h.B, "release");
+      if (i % 4 === 0) deep = Math.max(deep, M.body.deepest(M.body.capsules(h.c.poses[0]), M.body.capsules(h.c.poses[1]), (x, y) => solid(x) && solid(y)).depth);
+    }
+    assert.ok(deep < 0.1, `overlap ${deep}`);
+  }
+});

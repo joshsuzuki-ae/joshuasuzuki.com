@@ -345,8 +345,8 @@ export function rep(spec) {
       // A rep ended as it began finishes taking the bodies over first.
       if (spec.enter && t < api.blendIn) return true;
       const U = spanOf(E[0]), V = spanOf(E[1]);
-      if (out !== "shed") return more < 0.25 && !!shove(U, V);
-      if (more > 0.45) return false;
+      if (out !== "shed" && !by) return more < 0.25 && !!shove(U, V);
+      if (more > (by ? 0.6 : 0.45)) return false;
       const g = hypot2(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
       // Nor while the poses underneath have them the other way about.
       const crossed = !!aside && g < 1.5 * size && dot([E[1].p[1][0] - E[0].p[1][0], E[1].p[1][1] - E[0].p[1][1], 0], aside) < 0.1 * size;
@@ -520,7 +520,7 @@ export function rep(spec) {
     } else {
       const want = parting();
       part = part ? norm(mix(part, want, 0.15), want) : want;
-      const wide = rounds && out === "shed";
+      const wide = out === "shed" || !!by;
       const need = clamp(crowding(poses[0], poses[1], part[0], part[1], wide ? 0.1 : 0.04, wide ? 0.1 : 0.05), 0, 0.7);
       const sm = to(Q.push, need, need > Q.push.x ? (wide ? 32 : 24) : 8), c = Math.max(sm, Math.min(need - 0.06, Q.push.x + 0.02), 0);
       const sa = out === "shed" ? 0.7 : 0.5;
@@ -673,7 +673,7 @@ export function rep(spec) {
   }
 
   // ---- Letting go.
-  let aside = null, part = null, carry = 0, goX = 0, goY = 0, room = 0, lead = 0;
+  let by = 0, passX = 0, passY = 0, aside = null, part = null, carry = 0, goX = 0, goY = 0, room = 0, lead = 0;
   function leave(A, B, how) {
     if (first) step(A, B, null);
     if (how !== "shed" && read.won()) how = "shed";
@@ -697,7 +697,7 @@ export function rep(spec) {
       m.y0 = m.yaw.x; m.off0 = m.raw0 - I.x; m.off1 = m.raw1 - I.y;
       m.ex = { x: m.raw0, v: m.vel[0] }; m.ey = { x: m.raw1, v: m.vel[1] };
     }
-    carry = clamp(hypot2(MB.vel[0], MB.vel[1]) + 0.5, 2.2, 5);
+    carry = clamp(hypot2(MB.vel[0], MB.vel[1]) + 0.5, 1.8, 5);
     const q = read.aim();
     const qx = q ? q[0] - MB.raw0 : -Math.cos(ax), qy = q ? q[1] - MB.raw1 : -Math.sin(ax), ql = hypot2(qx, qy) || 1;
     // Out past the hip and on toward the quarterback.
@@ -713,13 +713,18 @@ export function rep(spec) {
     const keep = 1 - smoother(ot / (own ? 0.9 : shed ? 1.1 : 0.35));
     let gx = I.x + m.off0 * keep, gy = I.y + m.off1 * keep;
     let ivx = I.vx, ivy = I.vy;
+    if (!shed && m.k === 0) passBy(A, B, keep);
+    if (by) {
+      const r = (m.k ? 0.5 : -0.5) * Q.round.x;
+      gx += aside[0] * r; gy += aside[1] * r;
+    }
     if (shed) {
       if (m.k === 0) {
         // Should the simulation run him through the blocker, go round.
         const rx = B.x - A.x + (MB.off0 - MA.off0) * keep, ry = B.y - A.y + (MB.off1 - MA.off1) * keep;
         const a0 = rx * fx + ry * fy, a1 = a0 + 0.3 * ((B.vx - A.vx) * fx + (B.vy - A.vy) * fy);
         const al = a0 * a1 <= 0 ? 0 : Math.min(Math.abs(a0), Math.abs(a1));
-        const need = Math.max(0, (own ? 1.2 : 1.05) * size * (1 - ramp(al, 1.0, 1.8)) - (rx * lx + ry * ly) * way);
+        const need = Math.max(0, 1.2 * size * (1 - ramp(al, 1.0, 1.8)) - (rx * lx + ry * ly) * way);
         to(Q.round, need, need > Q.round.x ? 18 : 7);
       }
       const r = way * (m.k ? 0.4 : -0.6) * Q.round.x;
@@ -735,6 +740,31 @@ export function rep(spec) {
     }
     const w = shed && m.k ? 16 : 11;
     to(m.ex, gx + (2 * ivx) / w, w); to(m.ey, gy + (2 * ivy) / w, w);
+  }
+  // Let go once the tackle is made, a rusher may be run straight through
+  // his blocker on the way to the pile. Take him round one side.
+  function passBy(A, B, keep) {
+    const rx = B.x - A.x, ry = B.y - A.y, vx = B.vx - A.vx, vy = B.vy - A.vy, v = hypot2(vx, vy);
+    if (!by) {
+      if (ot > 0.3 || v < 0.8 || !read.pile()) return;
+      // He is making for the carrier.
+      const q = read.pileAt();
+      let ux = vx / v, uy = vy / v;
+      if (q) {
+        const dx = q[0] - B.x, dy = q[1] - B.y, l = hypot2(dx, dy);
+        if (l > 1 && (dx * ux + dy * uy) / l > 0.5) { ux = dx / l; uy = dy / l; }
+      }
+      const ahead = -(rx * ux + ry * uy), off = -rx * uy + ry * ux;
+      if (ahead < 0.1 || ahead > 2 || Math.abs(off) > 0.6) return;
+      const drawn = -(MB.raw0 - MA.raw0) * uy + (MB.raw1 - MA.raw1) * ux;
+      by = (Math.abs(off) > 0.06 ? off : drawn) >= 0 ? 1 : -1;
+      passX = ux; passY = uy; aside = [-uy * by, ux * by, 0];
+    }
+    const qx = rx + (MB.off0 - MA.off0) * keep, qy = ry + (MB.off1 - MA.off1) * keep;
+    const a0 = qx * passX + qy * passY, a1 = a0 + 0.35 * (vx * passX + vy * passY);
+    const al = a0 * a1 <= 0 ? 0 : Math.min(Math.abs(a0), Math.abs(a1));
+    const need = Math.min(1.3, Math.max(0, 1.2 * size * (1 - ramp(al, 1.0, 1.8)) - (qx * aside[0] + qy * aside[1])));
+    to(Q.round, need, need > Q.round.x ? 20 : 7);
   }
   function parting() {
     const U = spanOf(poses[0]), V = spanOf(poses[1]);

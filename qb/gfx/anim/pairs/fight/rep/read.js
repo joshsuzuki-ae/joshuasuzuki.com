@@ -1,7 +1,7 @@
 // What the simulation says about one pass-protection rep. Read only.
 // Fields a snap lacks come back as null, so that the rep can choose for
 // itself.
-import { blockAt, replayed, meshOf } from "../../../sim-read.js";
+import { blockAt, replayed, meshOf, tackleAt } from "../../../sim-read.js";
 import { hash } from "../../math.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
@@ -9,6 +9,9 @@ export const RUSHES = ["speed", "power", "inside", "swim"];
 const ALIAS = { bull: "power", counter: "inside", spin: "inside", rip: "speed", edge: "speed", longarm: "power" };
 
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
+// Whether the ball is still in the quarterback's hands and he is still up.
+// A sack leaves the phase "live" until he is down.
+const open = (s) => s.phase === "live" && !tackleAt(s);
 
 // The record of this pair's block at the moment shown, if there is one.
 function recordOf(s, a, b) {
@@ -136,12 +139,12 @@ export function createReader(spec) {
       let due = Infinity;
       if (s && r && kept) {
         const at = shedAt(s, r);
-        if (s.phase === "live" && at !== null && at - s.t > -0.5) due = left(s, r, at);
+        if (open(s) && at !== null && at - s.t > -0.5) due = left(s, r, at);
       } else {
         const d = spec.shedIn ? spec.shedIn() : Infinity;
         due = Number.isFinite(d) ? Math.max(0, d) : Infinity;
       }
-      if (Number.isFinite(due)) was = due; else if (s && s.phase === "live" && r && r.phase === "engaged") was = Infinity;
+      if (Number.isFinite(due)) was = due; else if (s && open(s) && r && r.phase === "engaged") was = Infinity;
       return due;
     },
     // How far the rusher is winning, 0..1. A quick win shows from the
@@ -149,7 +152,7 @@ export function createReader(spec) {
     odds(due) {
       if (!kept) return spec.odds ? spec.odds() : 0.5;
       const s = stateOf(spec);
-      if (!s || s.phase !== "live") return odds;
+      if (!s || !open(s)) return odds;
       if (!Number.isFinite(due)) return (odds = 0.2);
       const age = rec && Number.isFinite(rec.t0) ? Math.max(0, s.t - rec.t0) : 0;
       const base = Math.min(0.8, Math.max(0.2, 0.5 + (usual - (age + due)) * 0.35));
@@ -158,7 +161,7 @@ export function createReader(spec) {
     // Whether a rep that has just ended was won, where the caller did not say so.
     won() {
       const s = stateOf(spec), r = rush();
-      if (!s || !r || !kept || s.phase !== "live" || r.phase === "engaged" || b.down > 0) return false;
+      if (!s || !r || !kept || !open(s) || r.phase === "engaged" || b.down > 0) return false;
       return was < 0.35;
     },
     // The world direction the rusher means to go round in, or null.
@@ -180,7 +183,7 @@ export function createReader(spec) {
     // Zero when the quarterback is too near or running for it to tell.
     askew() {
       const s = stateOf(spec), q = s && s.qb;
-      if (!kept || !told || !q || s.phase !== "live" || hypot2(q.vx || 0, q.vy || 0) > 3) return 0;
+      if (!kept || !told || !q || !open(s) || hypot2(q.vx || 0, q.vy || 0) > 3) return 0;
       const qx = a.x - q.x, qy = a.y - q.y, dx = b.x - a.x, dy = b.y - a.y;
       if (hypot2(qx, qy) < 2 || hypot2(dx, dy) < 0.4) return 0;
       return Math.abs(Math.atan2(qx * dy - qy * dx, qx * dx + qy * dy));
@@ -209,8 +212,17 @@ export function createReader(spec) {
     },
     // Whether the simulation itself takes him round that way.
     told: () => !!(sideOf(rec) || sideOf(rush()) || told),
-    // Whether the ball has gone and the rep is only winding down.
-    over() { const s = stateOf(spec); return !!s && s.phase !== "live"; },
+    // Whether the ball has gone, or the tackle is made, and the rep is
+    // only winding down.
+    over() { const s = stateOf(spec); return !!s && !open(s); },
+    // Whether a tackle is under way, when rushers let go run to the pile.
+    pile() { const s = stateOf(spec); return !!s && !!tackleAt(s); },
+    pileAt() {
+      const s = stateOf(spec), T = s && tackleAt(s), c = T && s.byId && s.byId[T.carrier];
+      if (!c || !Number.isFinite(c.x)) return null;
+      aim[0] = c.x / scale; aim[1] = c.y / scale;
+      return aim;
+    },
     // The quarterback, in the pair's yards.
     aim() {
       const s = stateOf(spec), q = s && s.qb;
