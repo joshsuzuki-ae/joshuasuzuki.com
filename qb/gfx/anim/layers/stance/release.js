@@ -16,20 +16,20 @@ const SPAN = { chop: 0.6, swim: 0.62, push: 0.66, swipe: 0.6 };
 const RIP = [0.16, -0.6, -0.5];
 const PATHS = {
   // Both hands up before the face, then straight down through his arms.
-  chop: [[0.0, -0.15, 0.5], [-0.04, 0.32, 0.55], [-0.06, 0.3, 0.62], [-0.06, -0.25, 0.84], [0.0, -0.8, 0.34], RIP],
+  chop: [[0.04, -0.2, 0.45], [-0.1, 0.36, 0.58], [-0.1, 0.34, 0.64], [-0.1, -0.3, 0.86], [-0.04, -0.82, 0.36], RIP],
   // One hand dipped, thrown over the top and pulled down and back.
-  swim: [[0.1, -0.55, 0.3], [0.14, -0.62, 0.55], [0.3, 0.62, 0.6], [0.26, 0.08, 0.92], [0.16, -0.72, 0.3], RIP],
+  swim: [[0.1, -0.5, 0.35], [0.14, -0.56, 0.6], [0.3, 0.66, 0.62], [0.26, 0.12, 0.92], [0.16, -0.72, 0.3], RIP],
   // Loaded at the chest, punched out straight and held on him.
   push: [[0.08, -0.4, 0.4], [0.1, -0.3, 0.4], [0.4, -0.06, 0.92], [0.48, -0.08, 0.9], [0.2, -0.62, 0.3], RIP],
   // Cocked across the chest, then swept flat and wide out to the side.
-  swipe: [[-0.25, -0.3, 0.5], [-0.55, -0.1, 0.55], [-0.5, -0.08, 0.6], [0.35, -0.08, 0.9], [0.92, -0.14, 0.25], [0.5, -0.7, 0.05], RIP],
+  swipe: [[-0.3, -0.3, 0.5], [-0.62, -0.12, 0.55], [-0.6, -0.1, 0.6], [0.3, -0.06, 0.92], [0.95, -0.08, 0.3], [0.55, -0.62, 0.1], RIP],
 };
-const KEYS = { chop: [0, 0.18, 0.3, 0.48, 0.68, 0.9], swim: [0, 0.12, 0.36, 0.54, 0.73, 0.9], push: [0, 0.1, 0.28, 0.66, 0.8, 0.93], swipe: [0, 0.14, 0.26, 0.46, 0.64, 0.8, 0.95] };
+const KEYS = { chop: [0, 0.24, 0.35, 0.5, 0.7, 0.92], swim: [0, 0.1, 0.37, 0.55, 0.73, 0.9], push: [0, 0.1, 0.28, 0.66, 0.8, 0.93], swipe: [0, 0.18, 0.3, 0.48, 0.66, 0.82, 0.96] };
 // When in each move the hand is on the man.
 const ONTO = { chop: [0.3, 0.46, 0.52, 0.66], swim: [0.36, 0.5, 0.56, 0.68], push: [0.12, 0.28, 0.64, 0.78], swipe: [0.3, 0.44, 0.5, 0.64] };
 // How far each move is pulled onto him, and how far it turns toward him.
-const PULL = { chop: 0.3, swim: 0.4, push: 0.9, swipe: 0.25 };
-const AIMS = { chop: 0.35, swim: 0.6, push: 0.9, swipe: 0.2 };
+const PULL = { chop: 0.12, swim: 0.4, push: 0.9, swipe: 0.25 };
+const AIMS = { chop: 0.4, swim: 0.6, push: 0.9, swipe: 0 };
 const ease = (t) => t * t * (3 - 2 * t);
 const S = () => ({ x: 0, v: 0 });
 const LOG = 7, LOGS = 90; // t, dx, dy, vx, vy, ox, oy
@@ -102,8 +102,8 @@ export function stepRelease(R, dx, dy, vx, vy, ox, oy, t, dt) {
   if (tt > R.stop && R.at < 0) low = 0;
   R.guard = toward(R.guard, close * window, 0.2, 0.25, dt);
   R.low = toward(R.low, low, 0.25, 0.35, dt);
-  R.near = toward(R.near, near, 0.13, 0.2, dt);
-  R.far = toward(R.far, far, 0.13, 0.22, dt);
+  R.near = toward(R.near, near, 0.15, 0.2, dt);
+  R.far = toward(R.far, far, 0.2, 0.22, dt);
   R.onto += ((1 - smooth(1.0, 1.7, gap)) - R.onto) * damp(0.08, dt);
   R.rel += ((v > 0.5 ? clamp((-vx / v) * 4, -1, 1) : 0) * (1 - smooth(0.8, 1.3, tt)) - R.rel) * damp(0.1, dt);
   if (tt > R.stop && R.near <= 0 && R.far <= 0 && R.low <= 0) R.done = true;
@@ -198,8 +198,9 @@ export function drawRelease(R, m, F, t, dt, own, shown) {
   // ---- Trunk. He stays down over his toes through the move, turns his
   // shoulder through it and away.
   const strike = Math.sin(Math.PI * clamp((u - 0.1) / 0.75, 0, 1)), sg = R.side || 1;
-  const turn = R.move === "chop" ? 0.12 : R.move === "push" ? 0.3 : R.move === "swim" ? -0.4 : 0.3;
-  const tw = go(R, R.twist, (clamp(rel * 0.25, -0.2, 0.2) * (1 - smooth(0.1, 0.4, u)) * 0.6 + sg * turn * strike) * near, 0.06, dt);
+  // A swipe winds in across the chest and opens out through the sweep.
+  const turn = R.move === "swim" ? -0.4 * strike : R.move === "swipe" ? lerp(-0.3, 0.3, smooth(0.25, 0.6, u)) * (1 - smooth(0.7, 1, u)) : 0.3 * strike;
+  const tw = go(R, R.twist, (clamp(rel * 0.25, -0.2, 0.2) * (1 - smooth(0.1, 0.4, u)) * 0.6 + sg * turn) * near, 0.06, dt);
   const tp = go(R, R.tip, (R.rel * 0.12 * (1 - own) - sg * (R.move === "swim" ? 0.16 : 0.08) * strike) * low, 0.08, dt);
   const fx = Math.sin(chest), fz = Math.cos(chest);
   const now = Math.atan2((mx - g[3]) * fx + (mz - g[5]) * fz, my - g[4]);
@@ -222,7 +223,7 @@ export function drawRelease(R, m, F, t, dt, own, shown) {
   const T = ONTO[R.move];
   const hit = smooth(T[0], T[1], u) * (1 - smooth(T[2], T[3], u));
   // Past the man the arm comes back in line with the run.
-  const back = smooth(T[2], T[3] + 0.12, u), ca = Math.cos(R.aim * (1 - back)), sa = Math.sin(R.aim * (1 - back));
+  const back = smooth(T[2], T[3] + 0.18, u), ca = Math.cos(R.aim * (1 - back)), sa = Math.sin(R.aim * (1 - back));
   for (let i = 0; i < 2; i++) {
     const Sd = sk.sides[i], s = Sd.sg, mine = s === sg, w = mine ? near : far, mem = R.arms[i];
     if (w <= 1e-3) { mem.on = false; continue; }
@@ -248,7 +249,7 @@ export function drawRelease(R, m, F, t, dt, own, shown) {
     } else if (R.move === "chop") {
       // Both hands chop down together.
       along("chop", u);
-      out = B[0] - 0.12 * (1 - back); h = B[1] - 0.03; z = B[2]; open = 0.3 + 0.4 * back;
+      out = B[0] * ca - B[2] * sa; h = B[1] - 0.03; z = B[2] * ca + B[0] * sa; open = 0.3 + 0.4 * back;
     } else {
       // Under a swim the other hand jams the chest.
       out = 0.0; h = -0.3; z = 0.62;
@@ -256,8 +257,8 @@ export function drawRelease(R, m, F, t, dt, own, shown) {
     const x = g[sh] + (cx * out * s + cz * z) * reach, y = g[sh + 1] + h * reach, zz = g[sh + 2] + (-cz * out * s + cx * z) * reach;
     // Elbow under the arm and out; over it as a swim goes by; driven
     // back as the arm rips through.
-    const high = smooth(-0.1, 0.3, h) * (R.move === "swim" && mine ? 1 : 0.3);
-    const po = lerp(lerp(0.55, 0.9, high), 0.3, back), pu = lerp(lerp(-0.8, 0.3, high), -0.1, back), pf = lerp(lerp(-0.35, -0.1, high), -1, back);
+    const high = R.move === "swim" && mine ? smooth(0.02, 0.36, u) * (1 - smooth(0.42, 0.8, u)) : R.move === "chop" ? 0.3 * strike : 0;
+    const po = lerp(lerp(0.55, 1, high), 0.3, back), pu = lerp(lerp(-0.8, 0.05, high), -0.1, back), pf = lerp(lerp(-0.35, -0.2, high), -1, back);
     vset(pole, cx * po * s + cz * pf, pu, -cz * po * s + cx * pf);
     // Fingers up and forward, palm toward the man.
     const fu = lerp(0.75, -0.6, smooth(T[0], T[3], u) * (R.move !== "push" ? 1 : back)), ff = lerp(0.7, 0.2, back);
