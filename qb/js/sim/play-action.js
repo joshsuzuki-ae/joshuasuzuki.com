@@ -22,9 +22,9 @@ import { coverSteer } from "./cover-move.js";
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
   // digs have broken. `set` and `fake` are seconds added to the drop and
-  // the fake, `hitches` and
-  // `beat` the rhythm after it. `dig` is for concepts that carry a dig,
-  // `wheel` for a back's wheel out of the fake, `shot` for the rest.
+  // the fake, `hitches` and `beat` the rhythm after it. `dig` is for
+  // concepts that carry a dig, `wheel` for a back's wheel out of the fake,
+  // `shot` for the rest.
   digs: { dig: true, daggerDig: true, basic: true },
   fit: {
     paShot: { shot: { set: 0.2, hitches: 3, beat: 0.45 }, dig: { set: 0.2, hitches: 3, beat: 0.45 }, wheel: { set: 0.25, fake: -0.1, hitches: 3, beat: 0.48 } },
@@ -76,8 +76,9 @@ export const PA = {
   into: 0.1, // seconds past the mesh before a route takes over
   intoMost: 0.5,
   intoV: 5, // yd/s he drives out of the fake into his route
-  driveV: 5.2, // yd/s at the mesh of a back who carries on upfield
-  driveInto: 0.05, // and seconds past it before his route takes over
+  drive: 1.1, // share of his push a back uses who carries on upfield
+  driveInto: 0.05, // and seconds past the mesh before his route takes over
+  sweepDeg: 42, // degrees off straight up he carries a wheel through the mesh
   pickUp: 3.2, // yards from his rusher at which a blocker leaves the fake
   helpAt: 2.6, // and from a free rusher
   // The end left alone on a boot.
@@ -465,6 +466,20 @@ function pickUp(pts, x, y) {
   return pts[pts.length - 1];
 }
 
+// Yards a back covers in each tick of a hard start.
+function hardStart(rb, most) {
+  const g = { x: 0, y: 0, vx: 0, vy: 0, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null };
+  const o = { speed: rb.attrs.speed * 0.9, cruise: rb.attrs.speed, drive: PA.drive, brake: 1, turn: 1, free: true, planned: true };
+  const steps = [];
+  const sums = [0];
+  for (let i = 0; i < most; i++) {
+    moveDir(g, 0, 1, 1, H, o);
+    steps.push(g.vy);
+    sums.push(sums[i] + g.vy * H);
+  }
+  return { steps, sums };
+}
+
 // Lays the back's path through the mesh.
 function layBack(state, rb, F, R, gap, deg, routes, same) {
   const c = state.dropPlan.legs[0].curve;
@@ -473,6 +488,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const q = curveAt(c, tm, { x: 0, y: 0 });
   const qv = curveVel(c, tm, { x: 0, y: 0 });
   const s = F.side;
+  const sweeps = routes && rb.route.key === "wheel" && !same && !F.cross;
   const ux = s * sin(deg * DEG);
   const uy = cos(deg * DEG);
   let nx;
@@ -529,10 +545,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   let v = R.v;
   let n = clamp(Math.round(P.l / (MEANS[12] * v) / H), least, most);
   let need = P.l / (n * H) / v;
-  if (drives) {
-    // Still gathering speed as he passes.
-    n = clamp(Math.round(P.l / (0.6 * PA.driveV) / H), 12, most);
-  } else if (need > MEANS[19]) {
+  if (need > MEANS[19]) {
     v = Math.min(PA.maxV, P.l / (n * H) / MEANS[18]);
     need = P.l / (n * H) / v;
   } else if (need < MEANS[4]) {
@@ -544,12 +557,20 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   let j = 0;
   while (j < 20 && MEANS[j] < need) j++;
   const qq = j / 10 - 1;
-  const shape = [];
+  let shape = [];
   let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const u = (i + 0.5) / n;
-    shape.push(drives ? (u * 2.5) / (1 + 1.5 * u) : build(u, qq));
-    sum += shape[i];
+  if (drives) {
+    // Still gathering speed as he passes, leaving in time to meet him.
+    const S = hardStart(rb, most);
+    n = 12;
+    while (n < most && S.sums[n] < P.l) n++;
+    shape = S.steps.slice(0, n);
+    sum = S.sums[n] / H;
+  } else {
+    for (let i = 0; i < n; i++) {
+      shape.push(build((i + 0.5) / n, qq));
+      sum += shape[i];
+    }
   }
   const k = P.l / (sum * H);
   const xs = [];
@@ -570,9 +591,9 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
 
   // Out of the mesh on his own legs.
   const g = { x: mx, y: my, vx: ux * vend, vy: uy * vend, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null };
-  OPTS.cruise = Math.max(6.5, vend);
+  OPTS.cruise = drives ? rb.attrs.speed : Math.max(6.5, vend);
   if (routes) {
-    const w = pickUp(rb.route.pts, mx, my);
+    const w = sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : pickUp(rb.route.pts, mx, my);
     for (let i = 1; i * H <= PA.intoMost + 1e-6; i++) {
       const dx = w.x - g.x;
       const dy = w.y - g.y;
@@ -580,7 +601,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
       const sp = hypot(g.vx, g.vy);
       const cs = sp > 0.1 ? (g.vx * dx + g.vy * dy) / (sp * dl) : 1;
       if (i * H > (drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
-      OPTS.speed = cs > 0.5 ? Math.max(vend + (drives ? 1 : 0), PA.intoV) : 2.5;
+      OPTS.speed = drives ? rb.attrs.speed * 0.9 : cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
       OPTS.turn = 1.1;
       moveDir(g, dx, dy, 1, H, OPTS);
       g.x += g.vx * H;
@@ -634,7 +655,7 @@ function planBack(state, F, o) {
     const q = F.qb;
     const w = pickUp(rb.route.pts, q.x + F.side, q.y);
     const to = atan2((w.x - q.x) * F.side - PA.gap, w.y - q.y) / DEG;
-    deg = clamp(lerp(deg, to, rb.route.vertical ? 0.8 : 0.5), 15, 60);
+    deg = rb.route.key === "wheel" ? PA.sweepDeg : clamp(lerp(deg, to, rb.route.vertical ? 0.8 : 0.5), 15, 60);
   }
   const same = beside && !F.cross;
   let L = layBack(state, rb, F, R, PA.gap, deg, routes, same);
