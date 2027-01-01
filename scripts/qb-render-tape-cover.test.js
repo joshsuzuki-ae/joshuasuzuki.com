@@ -33,13 +33,13 @@ const log = (tech, openT, ...gaits) => ({ tech, openT, gaits: gaits.map(([t, gai
 
 // One defender on the left, `depth` off the line, going as `go(t)` says,
 // with a receiver coming at him when `man` gives that one's speed.
-function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false }) {
+function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false, breaks }) {
   const b = builds.receiver, a = M.anim.createAnimator(b.lib, { seed: 3, scale }), T = M.steer.createSteerInput();
   Object.assign(T, { on: true, cover: true, watch: DOWN });
   const R = M.read.createRead(), p = { id: "d_LCB", pos, side: "D", cover, truePre: { x: 10, y: 30 + depth } };
   const I = { x: 10, y: 30 + depth, vx: 0, vy: 0, speed: 0 }, m = { intent: I, it: { p }, anim: a };
   const F = { play: { t: 0, los: 30, ballX: 26, phase: "live" }, ctx: {} };
-  const r = { x: 10.5, y: 29.5, p: { id: "o_X", vx: 0, vy: 0 } }, q = { x: 26, y: 25, p: { id: "o_QB" } };
+  const r = { x: 10.5, y: 29.5, p: { id: "o_X", vx: 0, vy: 0, breaks } }, q = { x: 26, y: 25, p: { id: "o_QB" } };
   const men = man ? [r] : [], inp = { x: 0, y: 0, vx: 0, vy: 0, face: DOWN, flags: 0, steer: T };
   const G = body ? M.steps.createSteps(b.sk, 5) : null;
   const o = { R, a, G, turned: -1, broke: -1, rows: [], steps: 0, slide: 0, pop: 0, roles: new Set() };
@@ -58,12 +58,12 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     a.update(inp, dt);
     if (o.turned < 0 && a.steer.opened) o.turned = t;
     if (o.broke < 0 && R.brkT === 0) o.broke = t;
-    const row = { t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading, gather: R.gather };
+    const row = { t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading, gather: R.gather, seen: R.seen, round: R.round };
     o.rows.push(row);
     if (!G) continue;
     const f = { x: a.x, y: a.y, face: a.heading, k: a.scale }, S = a.steer;
     if (!G.live) M.steps.seedSteps(G, a, null, f, NaN);
-    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, bailT: R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9, brkT: R.brkT, brkWay: R.brkWay, gather: R.gather });
+    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, bailT: R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9, brkT: R.brkT, brkWay: R.brkWay, gather: R.gather, round: R.round });
     M.steps.stepSteps(G, a, dt); M.steps.drawSteps(G, f, dt);
     const g = G.fk.gp, c = Math.cos(f.face), s = Math.sin(f.face);
     assert.ok(g.every(Number.isFinite));
@@ -186,6 +186,27 @@ test("out of a pedal he plants and drives forward; a bail opens on a wide first 
   assert.ok(bail.roles.has(6) && Math.max(...bail.rows.filter((w) => w.t < 0.5).map((w) => w.base)) > 0.5);
   assert.ok(bail.at(0.1).lean > bail.at(0.9).lean + 0.1, "rises out of the crouch");
   assert.ok(bail.pop < 0.13, `pop ${bail.pop}`);
+});
+
+test("out of a run he comes round the way the simulation turns; a covert break waits until it is made", () => {
+  // Up the field at 5 yd/s until 1.6 s, stopped by 2.3 s, then back.
+  const go = (t) => [0, t < 1.6 ? Math.min(5, t * 8) : Math.max(-5, 5 - (t - 1.6) * 7)];
+  const cover = log("off", 0.3, [0.43, "run"]);
+  const stop = (covert) => [{ kind: "stop", t: 2.2, brakeT: 1.6, doneT: 2.5, covert, off: null }];
+  for (const side of [1, -1]) {
+    const watch = (t) => wrap(t < 1 ? DOWN + Math.min(Math.PI, Math.max(0, t - 0.3) * 7.5) : UP + side * Math.min(Math.PI - 0.05, Math.max(0, t - 2) * 7.5));
+    const o = drill({ cover, go, watch, led: true, man: 6, depth: 4, breaks: stop(false), secs: 3, body: true });
+    assert.ok(o.broke > 2 && o.broke < 2.5, `broke at ${o.broke}`);
+    assert.equal(o.at(o.broke).round, side);
+    assert.ok(wrap(o.at(o.broke + 0.15).head - UP) * side > 0.5 && o.at(2.9).off < 0.4, `heading ${o.at(2.9).head}`);
+    assert.ok(o.roles.has(5) && o.pop < 0.15, `pop ${o.pop}`);
+    assert.equal(o.at(1.9).seen, 1);
+    const hid = drill({ cover, go, watch, led: true, man: 6, depth: 4, breaks: stop(true), secs: 2.4 });
+    assert.ok(hid.at(1.9).seen < 1 && hid.at(2.3).seen === 1);
+  }
+  // Pedaling on a slant, his hips keep the path behind him.
+  const slant = drill({ cover: log("zone", null, [0, "pedal"]), go: (t) => [1.8, 2.4].map((v) => v * Math.min(1, t * 2)), led: true, secs: 1.5 });
+  assert.ok(Math.abs(wrap(slant.at(1.4).head - Math.atan2(2.4, 1.8))) > 2.6);
 });
 
 test("in press one hand goes to the receiver's chest once he is in reach, and stays through the open", () => {
