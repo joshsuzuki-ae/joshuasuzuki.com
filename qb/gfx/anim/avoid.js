@@ -64,7 +64,7 @@ export const drawnAt = (ctx, id) => { const L = DRAWN.get(ctx); return (L && L.f
 
 // Men who come to the quarterback on purpose: the back in a handoff, option
 // or RPO mesh, the man taking a shovel, and whoever has the ball.
-export const onPurpose = (p, s) => MESH.has(p.routeKey) || s.carrier === p.id;
+export const onPurpose = (p, s) => MESH.has(p.routeKey) || s.carrier === p.id || (!!s.mesh && s.mesh.rb === p.id && s.mesh.kind !== "fake" && Number.isFinite(s.mesh.at));
 
 // ---- Where each will be.
 // A measured body (sim/players.js) is moved ahead by the simulation's own
@@ -792,7 +792,7 @@ export function createAvoid() {
       const p = it.p;
       if (p.side !== "O" || p.pos === "OL" || p.pos === "QB" || it === qb) continue;
       let e = men.get(p.id);
-      if (!e && (!open || MESH.has(p.routeKey) || Math.abs(it.x - qb.x) > 12 || Math.abs(it.y - qb.y) > 12)) { if (seen.size) seen.delete(p.id); continue; }
+      if (!e && (!open || MESH.has(p.routeKey) || (s.mesh && s.mesh.rb === p.id && onPurpose(p, s)) || Math.abs(it.x - qb.x) > 12 || Math.abs(it.y - qb.y) > 12)) { if (seen.size) seen.delete(p.id); continue; }
       // A back on a path laid for the fake is kept clear by the simulation.
       const laid = mate && p === mate && s.mesh ? laidFake(s) : null;
       const busy = !open || busyWith(it, s, !live) || !!(e && (e.left || e.yields)) || (!!laid && laid.id === p.id && s.t < laidTill(s, laid) + 0.2);

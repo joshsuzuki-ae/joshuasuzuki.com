@@ -37,12 +37,15 @@ export function meetOf(X, o) {
   return o;
 }
 const W = { x: 0, y: 0 };
+const behind = (X, K) => X.reads && X.kind === "read" && K.known === "keep" && K.D < X.T;
 
 // Offsets that depend on the clock alone.
 function fixed(X, K, s, t, k, o) {
   o.qx = o.qy = o.bx = o.by = 0;
   const T = X.T, D = K.known ? K.D : T;
   if (X.laid) {
+    // Kept early on a zone read, the back goes by behind him.
+    if (behind(X, K)) return o;
     // The path is right; only fit its gap to the size the men are drawn.
     const g = gapOf(X);
     if (g < 0.2) return o;
@@ -177,6 +180,7 @@ function keepClear(X, K, t, k, rx, ry, o) {
   const short = least + knee - d, lack = short < 2 * knee ? (short * short) / (4 * knee) : short - knee;
   const n = Math.hypot(W.x, W.y) || 1;
   let ux = dx + (W.x / n) * 0.25, uy = dy + (W.y / n) * 0.25;
+  if (behind(X, K)) { ux = dx; uy = dy - 0.25; }
   const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
   const push = Math.min(0.5, lack) * w * k;
   // Mostly the quarterback gives way.

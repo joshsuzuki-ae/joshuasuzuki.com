@@ -137,3 +137,30 @@ test("it holds at 20 fps on larger figures, stands still when held, and a cut la
   } });
   assert.ok(cut && o.gap < 0.25, `palm to ball ${o.gap}`);
 });
+
+test("a planned zone read keeps its plan through an early keep, with no carry-out and a blocking back", () => {
+  const s = snap("zoneRead", "gunTrey"), E0 = s.dropTarget, at = 1.1, rb = { ...s.byRole.rb, routeKey: "block" };
+  const mesh = { kind: "option", rb: rb.id, t0: at - 0.12, t: at, t1: at + 0.14, x: E0.x - 0.6, y: E0.y + 0.56, given: null, side: 1, track: "cross", cross: true,
+    pivot: "open", hands: 2, near: -1, head: 0.64, v: 4, qx: E0.x, qy: E0.y, go: 0.3, reach: at - 0.37, at, early: null };
+  const open = { ...s, physics: 2, byId: { ...s.byId, [rb.id]: rb }, drop: { ...s.drop, mesh: at, option: true }, mesh, rpoRun: { fam: "option", side: 1, rb: rb.id, decided: null },
+    carryOut: { t0: at, t1: at + 1.9, x: E0.x - 4, y: E0.y + 0.8, peak: 4, shape: "gun" } };
+  const kept = (t) => ({ ...open, t, carryOut: null, optionKeep: true, rpoRun: { ...open.rpoRun, decided: t }, mesh: { ...mesh, given: false, t, t0: t - 0.18, t1: t + 0.08, early: { x: rb.x, y: rb.y } } });
+  const clock = (X, st) => M.plan.timeIt(X, st, frame(st), null, { kept: -1, due: 0 }, M.plan.createClock());
+  assert.ok(M.avoid.onPurpose(rb, open), "the back named by s.mesh.rb comes to him on purpose");
+  const X = M.plan.planFor(open, frame(open));
+  assert.equal(X.kind, "read");
+  assert.equal(clock(X, { ...open, t: at + 0.3 }).known, "", "waits while the mesh is open");
+
+  const early = kept(0.5), Y = M.plan.planFor(early, frame(early));
+  for (const k of ["T", "side", "style", "mx", "my"]) assert.equal(Y[k], X[k], k);
+  for (const k of ["pre", "post", "lead"]) assert.ok(Math.abs(Y[k] - X[k]) < 1e-6, k);
+  assert.ok(Number.isFinite(M.giver.shapeOf(Y).at));
+  assert.equal(clock(Y, early).D, 0.5);
+  assert.ok(M.plan.runsThrough(early) > at, "the back sells the run on");
+  const late = kept(at - 0.1);
+  assert.ok(clock(M.plan.planFor(late, frame(late)), late).c1 > at, "a late keep rides the mesh out");
+
+  const none = { ...open, mesh: null, carryOut: null, rpoRun: { ...open.rpoRun, rb: null } };
+  assert.equal(M.plan.hasExchange(none), false);
+  assert.equal(M.plan.planFor(none, frame(none)), null);
+});

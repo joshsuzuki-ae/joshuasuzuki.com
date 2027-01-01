@@ -81,7 +81,7 @@ export function createGiver(m) {
   return { m, pose: newPose(m.sk), fk: makeFK(), tmp: newPose(m.sk), took: null, feet: createFeet(), sink: 0, knees: [0, 0], on: false, w: 0, cutOff: 1,
     B: { hip: 0, chest: 0, head: 0, nod: 0, h: 1, lx: 0, ly: 0, ox: 0, oy: 0 },
     G: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0, spin: 0, k: 1, wide: 0.22, deep: 0.08, toe: 0.15, loose: 0, drive: 0 },
-    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, run: 0, plan: null, clock: null, handed: false };
+    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, left: false, run: 0, plan: null, clock: null, handed: false };
 }
 
 // How much of him this has at `t`.
@@ -95,6 +95,9 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   const f = m.frame, k = f.k, I = m.intent, B = G.B;
   let w = shareAt(K, t);
   const first = cut || !G.on;
+  // Handed on once, he stays handed on.
+  if (cut) G.left = false;
+  if (G.left) { G.w = 0; G.on = false; return; }
   if (first) { G.cutOff = allow ? 1 : 0; G.hurry = 0; }
   else {
     G.cutOff = clamp(G.cutOff + (allow ? dt / 0.2 : -dt / 0.22), 0, 1);
@@ -102,7 +105,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   }
   w *= smooth(0, 1, G.cutOff) * (1 - smooth(0, 1, G.hurry));
   G.w = w;
-  if (w <= 1e-3) { G.on = false; return; }
+  if (w <= 1e-3) { if (G.on || K.known === "keep") G.left = true; G.on = false; return; }
   G.on = true;
 
   const open = X.style === "open", give = K.known === "give", keep = K.known === "keep";
@@ -218,7 +221,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
     const gone = smooth(K.c1, K.p1 + 0.15, t);
     h = lerp(h, 0.95, gone); lean = lerp(lean, X.boot ? 0.3 : 0.14, gone);
   }
-  if (K.flip && K.rel < Infinity) lean += 0.2 * smooth(K.rel - 0.15, K.rel + 0.05, t) * (1 - smooth(K.rel + 0.2, K.rel + 0.6, t));
+  if (K.flip && K.rel < Infinity) lean += 0.2 * smooth(K.flipAt - 0.15, K.flipAt + 0.05, t) * (1 - smooth(K.flipAt + 0.2, K.flipAt + 0.6, t));
   const bob = 0.012 * Math.sin(G.feet.phase * 2) * run;
   B.h = h + bob;
   const cw = DOWNFIELD + a, hw = DOWNFIELD + hip;

@@ -7,8 +7,8 @@ import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { stepGrip } from "../grip.js";
 import { scrambling } from "../../../js/gameday/free-animation.js";
 import { replayed, tackleAt } from "../sim-read.js";
-import { calmHands } from "./passer/hands.js";
-import { DOWNFIELD, bearing, hasExchange, planFor, createClock, timeIt, near } from "./handoff/plan.js";
+import { createCalm, calmHands } from "./passer/hands.js";
+import { DOWNFIELD, bearing, hasExchange, planFor, createClock, timeIt, near, plannedOption, runsThrough } from "./handoff/plan.js";
 import { createSpace, spaceAt } from "./handoff/space.js";
 import { createGiver, shapeOf, shareAt, stepGiver } from "./handoff/giver.js";
 import { createHands, resetHands, backShare, readyShare, layHands } from "./handoff/hands.js";
@@ -35,23 +35,24 @@ const held = (m) => (m.owned > 0 && !m.over && !(m.took && SHIFT.has(m.took.kind
 // A back getting set to block may still finish selling the fake.
 const setting = (m) => !!m.took && m.took.kind === "set";
 
+
 export default function create() {
   const K = createClock(), S = createSpace(), E = createSpace(), H = createHands();
-  const mem = { kept: -1, old: false }, mate = { x: 0, y: 0 };
+  const mem = { kept: -1, old: false, due: 0 }, calm = createCalm(), mate = { x: 0, y: 0 };
   let X = null, shape = null, of = null, qi = null, bi = null, giver = null;
   let on = false, t = 0, after = 0, lastT = -1, fresh = true, over = false, taped = false;
   let allow = true, quit = false, back = 1, backQuit = false, known = "", eased = false, dead = 1;
-  let sells = null, sellsTill = 0;
+  let sells = null, sellsTill = 0, through = false, easing = 0;
   let steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0, soft = 0, letGo = false;
 
   const stop = () => {
-    if (giver) giver.on = false;
-    on = false; X = null; qi = bi = null; w = wb = 0;
+    if (giver) { giver.on = false; giver.left = false; }
+    on = false; X = null; calm.seen = calm.live = 0; easing = 0; qi = bi = null; w = wb = 0;
     resetHands(H);
   };
   const reset = () => {
     stop();
-    mem.kept = -1; mem.old = false; soft = 0; letGo = false; allow = true; quit = backQuit = false; back = 1; known = ""; eased = false; dead = 1;
+    mem.kept = -1; mem.due = 0; mem.old = false; soft = 0; letGo = false; allow = true; quit = backQuit = false; back = 1; known = ""; eased = false; dead = 1;
     steerW = faceW = 0; after = 0; over = false; fresh = true;
     for (const k of KEYS) E[k] = 0;
   };
@@ -77,6 +78,9 @@ export default function create() {
       const L = s && s.mesh && s.mesh.kind === "fake" && s.phase === "live" && !ctx.huddle ? laidFake(s) : null;
       sells = L && !(s.free && scrambling(s)) ? L.id : null;
       if (L) { const off = s.playAction && Number.isFinite(s.playAction.off) ? s.playAction.off : Infinity; sellsTill = Math.min(L.t + 0.35, Math.max(off, L.t - 0.1)); }
+      // So does the back of a planned option, also one kept in to block.
+      through = !L && !!s && !!s.mesh && (s.phase === "live" || s.phase === "air") && !ctx.huddle && plannedOption(s);
+      if (through) { sells = s.mesh.rb; sellsTill = runsThrough(s); }
       if (!hasExchange(s) || F.eye || ctx.huddle || s.phase === "presnap" || !(s.t >= 0)) {
         if (of) { stop(); of = null; }
         return;
@@ -110,6 +114,7 @@ export default function create() {
       qi = itemOf(F, X.qb); bi = itemOf(F, X.id);
       if (!qi || !bi) { stop(); over = true; return; }
       timeIt(X, s, F, F.last(X.qb), mem, K);
+      if (fresh && K.skip) { stop(); over = true; return; }
       if (fresh && K.known && t > Math.max(K.e1, K.c1 + 0.8) && (K.known === "keep" || X.carried || X.laid)) { stop(); over = true; return; }
 
       const px = S.qx, py = S.qy, pbx = S.bx, pby = S.by;
@@ -136,7 +141,16 @@ export default function create() {
     intent(m, F, dt, cut) {
       if (sells !== null && m.id === sells && F.play.t < sellsTill) {
         const I = m.intent, q = m.it.pose;
-        if (I.kind === "block" && I.why === "block" && m.anim && !q.engaged && !I.partner && !m.it.v && !(q.rise < 0.5)) { toLegs(I); I.kind = I.speed > 0.6 ? "run" : "stand"; I.fade = 0.3; }
+        if (I.kind === "block" && I.why === "block" && m.anim && !q.engaged && !I.partner && !m.it.v && (through || !(q.rise < 0.5))) {
+          toLegs(I); I.kind = I.speed > 0.6 ? "run" : "stand"; I.fade = 0.3;
+          if (through) {
+            // Faces the way he runs.
+            const v = I.speed / (F.scale || 1);
+            I.face = DOWNFIELD + (v > 0.05 ? clamp(wrap(Math.atan2(I.vy, I.vx) - DOWNFIELD), -1.6, 1.6) * smooth(0.3, 1.5, v) : 0);
+            I.look = I.chest = I.bow = 0;
+          }
+        }
+        if (through && !I.why && (!m.layer || m.layer === "trench")) m.layer = "handoff";
       }
       if (!on) return;
       if (m.id === X.qb) giverIntent(m, F, dt, cut || fresh);
@@ -173,6 +187,8 @@ export default function create() {
       const foe = s.conflictId != null && X.kind !== "run" && X.kind !== "fake" ? itemOf(F, s.conflictId) : null;
       if (foe) look = bearing(foe.x - m.frame.x, foe.y - m.frame.y);
       const aim = D && D.on && Number.isFinite(D.chest) ? wrap(D.chest - DOWNFIELD) : NaN;
+      // Beneath a body wholly this one's, the passer has no pose of his own to carry off.
+      if (X.option && C && C.took && giver.on && giver.w >= 1 && !m.cut && K.known === "keep" && K.rel < Infinity && !K.flip) C.took = null;
       stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow, aim);
       w = giver.on ? giver.w : 0;
       // While hidden, the stepper beneath keeps its feet under these.
@@ -203,25 +219,48 @@ export default function create() {
       const wq = w * (1 - held(q)), wbb = b ? back * (1 - held(b) * (setting(b) ? soft : 1)) : 0;
       if (wq > 1e-3 || (b && Math.max(backShare(X, K, t), readyShare(X, K, t)) * wbb > 1e-3)) {
         let aim = null;
-        if (K.flip) { const ti = F.play.throwInfo, ball = F.play.ball, to = ti && (ti.aim || ball.aim || ball.target); if (to) aim = [to.x, to.y]; }
+        if (K.flip) {
+          const ti = F.play.throwInfo, ball = F.play.ball, to = ti && (ti.aim || ball.aim || ball.target);
+          if (to) aim = [to.x, to.y];
+          else if (X.option && F.play.throwQueue) { const r = itemOf(F, F.play.throwQueue.id); if (r) aim = [r.x + (r.p.vx || 0) * 0.3, r.y + (r.p.vy || 0) * 0.3]; }
+        }
         H.face = steer; H.faceW = smooth(0, 1, steerW);
         layHands(H, q, b, X, shape, K, t, dt, fresh || q.cut || (!!b && b.cut), wq, wbb, aim);
-        // Whoever eases his hands next starts from where they are drawn.
-        if (q.calm && wq > 0) { q.calm.live = 0; calmHands(q.calm, q, false, dt); }
       } else if (H.on || H.bon || H.ron) resetHands(H);
+      easeOut(q, wq, dt);
+      // Whoever eases his hands next starts from where they are drawn.
+      if (q.calm && (wq > 0 || easing > 0)) { q.calm.live = 0; calmHands(q.calm, q, false, dt); }
       fresh = false;
-      if (steerW > 0 || faceW > 0 || w > 0 || (b && backShare(X, K, t) * back > 1e-3)) return;
+      if (easing > 0 || steerW > 0 || faceW > 0 || w > 0 || (b && backShare(X, K, t) * back > 1e-3)) return;
       const left = hyp(S.qx, S.qy) + hyp(S.bx, S.by) > 1e-3;
       if (!left && (t > Math.max(K.e1, K.c1 + 0.8) || (quit && back <= 0) || dead <= 0)) { stop(); over = true; }
     },
   };
+
+  // Out of an option into a throw, his hands are eased across the handover
+  // and a moment past it.
+  function easeOut(q, wq, dt) {
+    if (X.kind === "fake" || X.kind === "run" || X.kind === "read" || K.flip) return;
+    if (q.cut || fresh) { calm.seen = calm.live = 0; easing = 0; }
+    const throws = K.known === "keep" && (K.rel < Infinity || K.hurry > 0 || (giver && giver.hurry > 0));
+    const free = !q.intent.down && !(q.owned > 0.05) && !(q.leaving > 0) && !q.intent.eyes;
+    if (throws && free && wq > 1e-3 && wq < 1 && calm.seen) { calmHands(calm, q, true, dt); easing = 0.3; }
+    else if (throws && free && wq <= 1e-3 && easing > 0) {
+      easing -= dt;
+      calmHands(calm, q, easing > 0.2, dt);
+      if (easing <= 0) { easing = 0; calm.seen = calm.live = 0; }
+    } else {
+      easing = 0;
+      if (wq > 1e-3) { calm.live = 0; calmHands(calm, q, false, dt); } else calm.seen = calm.live = 0;
+    }
+  }
 
   function giverIntent(m, F, dt, first) {
     const I = m.intent, s = F.play;
     if (!quit && taken(s, m)) quit = true;
     allow = !quit && !I.eyes;
     if (S.qx || S.qy || S.qvx || S.qvy) { I.x += S.qx; I.y += S.qy; I.vx += S.qvx; I.vy += S.qvy; I.speed = hyp(I.vx, I.vy); }
-    const share = allow ? shareAt(K, t) : first || !giver || !giver.on ? 0 : giver.w;
+    const share = allow ? (!first && giver && giver.left ? 0 : shareAt(K, t)) : first || !giver || !giver.on ? 0 : giver.w;
     if (I.down || I.eyes) { faceW = 0; return; }
     const give = K.out === "give", keep = K.out === "keep";
     if (share > 0) {

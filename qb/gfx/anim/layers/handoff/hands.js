@@ -290,7 +290,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   if (keep && X.kind === "shovel" && K.flip && K.rel < Infinity) {
     const d = aim ? dirLocal(f, [aim[0] - f.x, aim[1] - f.y, 0]) : V(FWD);
     flipDir = norm([d[0], 0, d[2]], V(FWD));
-    const load = smooth(K.rel - 0.22, K.rel - 0.1, t), out = smooth(K.rel - 0.1, K.rel + 0.02, t), fol = smooth(K.rel, K.rel + 0.2, t);
+    const R = K.flipAt, load = smooth(R - 0.22, R - 0.1, t) * (K.flipIn > -Infinity ? smooth(K.flipIn, K.flipIn + 0.08, t) : 1), out = smooth(R - 0.1, R + 0.02, t), fol = smooth(R, R + 0.2, t);
     const low = add(mid, add(mul(flipDir, 0.12 * A), [0, -0.85 * A, 0]));
     const hi = add(mid, add(mul(flipDir, lerp(0.85, 0.95, fol) * A), [0, lerp(-0.45, -0.1, fol) * A, 0]));
     c = mix(mix(c, low, load * pull), hi, out);
