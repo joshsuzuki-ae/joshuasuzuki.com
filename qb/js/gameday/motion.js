@@ -12,7 +12,7 @@ import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
 import { measuredScreen, SCREEN_WAY, convoyFace } from "./screen-pace.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
+import { winShoulder, rushFace, squaresUp, keepsOn, letGoInStruggle, markWin, gatherAsFull } from "./pocket-fit.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
 import { hitOf, struggleFace } from "./struggle.js";
@@ -289,7 +289,7 @@ function freed(state, r, replay, readonly = false, lead = 0) {
   const yields = smooth(clamp((d - BY.clear) / BY.fade, 0, 1));
   if (!goingBy(state, rec, lead)) return { beat: rec.b, to, by: null, yields };
   const far = BY.far * sideStep(state, r, rec, false, lead) * yields * rec.side;
-  return { beat: rec.b, to, by: [-to[1] * far, to[0] * far], yields };
+  return { beat: rec.b, to, by: markWin(r, [-to[1] * far, to[0] * far], state.t + lead - rec.t0), yields };
 }
 // The rusher who has just beaten this blocker and is going by him, or null.
 function beatenBy(p, state, replay, readonly = false, lead = 0) {
@@ -3799,7 +3799,7 @@ function target(p, ctx, r, now, keeps = true) {
       const locked = !!(man && !man.free && (drives || leads || (p.block && p.block.engaged) || state.tape));
       const strikeFar = !man || man.free ? 1.25 : locked || p.vy > 0.5 ? 1.55 : 1.25;
       const frontMin = locked ? 0.15 : 0.22;
-      if (man && !o.beaten && md < strikeFar && mf > frontMin) {
+      if (man && !o.beaten && md < strikeFar && mf > frontMin && !(state.tackle && letGoInStruggle(p, man, state))) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
         const punch = 0.34 + 0.1 * smooth(clamp((1.55 - md) / 0.5, 0, 1));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
@@ -4445,6 +4445,7 @@ export function createApart() {
             if (far > cap) [tx, ty] = [(tx * cap) / far, (ty * cap) / far];
           }
           aim = [tx, ty];
+          if (!steps && going && freeR && freeR.pose.freed) gatherAsFull(stepAside, g, aim[0] - o[0], aim[1] - o[1], top, eDt, back, freeR.pose.freed.by);
           stepAside(o, g, aim[0] - o[0], aim[1] - o[1], top, eDt, back);
           if ((aside || steps) && was && eDt > 0) {
             const sdx = o[0] - was[0];

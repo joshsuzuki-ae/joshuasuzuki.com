@@ -21,6 +21,26 @@ const winners = new WeakSet();
 // he is slowed and turned and that easing outweighs his own step.
 export const keepsOn = (r) => winners.has(r);
 
+// How long ago such a winner won, by the step to one side he is drawn with
+// (`by`), for the first 60 Hz tick after it.
+const TICK = 1 / 60;
+const fresh = new WeakMap();
+export function markWin(r, by, since) {
+  if (since < TICK && winners.has(r)) fresh.set(by, since);
+  return by;
+}
+const SCRATCH = [0, 0];
+// At 60 Hz the blocker he beat gathers a whole tick's speed on the first
+// frame after the win. On a shorter step (slow motion, the teach tape) that
+// straddles the win, he is given the rest of that tick's speed, without
+// being moved, so that he sets off as he does at full speed. `step` is
+// createApart's stepAside.
+export function gatherAsFull(step, g, dx, dy, top, dt, back, by) {
+  if (dt >= TICK - 1e-9 || !by) return;
+  const since = fresh.get(by);
+  if (since !== undefined && since < dt - 1e-6) step(SCRATCH, g, dx, dy, top, TICK - dt, back);
+}
+
 // The shoulder a winner goes by, as motion.js counts it (1 to the left of
 // his way to the quarterback), or `or` when the simulation names none.
 // `b` is the man he beat, [qx, qy] the way to the quarterback and `d` its
@@ -75,6 +95,19 @@ const cut = (state, k) => !!state.tackle && Math.abs(state.tackle.t0 - k.t1) < 0
 export function squaresUp(p, state) {
   const k = blockOf(p, state);
   return !!k && (holds(k, state.t) || (state.t - k.t1 < TURNS && (won(p, k) || cut(state, k))));
+}
+
+// Whether `r`, the rusher `b` had, was let go in the struggle without
+// winning his block: to make or join the tackle, or because the pair was
+// still travelling. His blocker keeps no hands on him. (Every s.blocks
+// record closes at contact, so his rush phase says whether he was let go.
+// He is let go as the struggle starts, and a replay, which has that phase
+// as the play ended, agrees with the live play.)
+export function letGoInStruggle(b, r, state) {
+  const T = state.tackle;
+  if (!T || !r.rush || r.rush.phase !== "free" || state.t < T.t0 - 1e-6) return false;
+  const k = blockOf(r, state);
+  return !!k && k.by === b.id && !holds(k, state.t) && k.t1 >= T.t0 - 1e-6 && !won(r, k);
 }
 
 // The way a rusher faces. The simulation turns him along the way the pair
