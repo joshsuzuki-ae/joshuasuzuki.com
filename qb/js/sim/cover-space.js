@@ -286,7 +286,6 @@ export function spaceFace(state, d, target, dt) {
     S.turn = true;
     S.turnT = t;
     S.way = diff >= 0 ? 1 : -1;
-    if (d.ai.jumped && d.cover.openT === null && d.vy > 0) d.cover.openT = t;
   } else if (t - S.turnT > H.hold && (sp < H.stop || off < 0.6)) {
     S.turn = false;
     S.ask = 0;
