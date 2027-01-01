@@ -4,8 +4,8 @@
 // shoulder. See index.js for the hooks a layer may have.
 import { fkOf, blend } from "../skeleton.js";
 import { norm } from "../vec.js";
-import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
-import { chestYaw, hipYaw } from "./catch/body.js";
+import { clamp, lerp, wrap, smooth, damp, spring, qnlerp } from "../locomotion/math.js";
+import { ARM, chestYaw, hipYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm, balanceArm } from "./carry/pose.js";
 import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, moveSoon, STAY, SETTLE } from "./carry/run.js";
 import { createShove, resetShove, aimShove, reaim, holds, shoveWay } from "./carry/shove.js";
@@ -288,7 +288,7 @@ function unbrace(R, m, dt, cut) {
 
 function pose(R, m, dt, size, share) {
   const { sk, pose: P0, fk } = m, w = ease(R.w) * share;
-  if (w <= 1e-3) return;
+  if (w <= 1e-3) return 0;
   const G = R.run, st = ease(R.stiff), cv = Math.max(ease(R.cover), G.seen ? G.hug : 0);
   const ride = strideOf(sk, fk) * smooth(1.5, 5, m.intent.speed);
   R.ride = m.cut ? ride : G.let ? R.ride : R.ride + (ride - R.ride) * damp(0.03, dt);
@@ -316,13 +316,24 @@ function pose(R, m, dt, size, share) {
   } else R.bend.b[0] = null;
   if (R.stiff <= 0 && H.seen) resetShove(H);
   fkOf(sk, P0, fk);
+  return Math.min(1, bal + c + s);
 }
 
 function runnerOf(m) {
   const R = (m.runner = createRunner());
   // Runs inside the catch's hold, so a fault here must stay here.
   R.into = () => {
-    try { if (m.grip.on > 0) { pose(R, m, R.dt, R.size, R.share); } }
+    try {
+      if (m.grip.on > 0) {
+        const free = pose(R, m, R.dt, R.size, R.share), U = m.catcher && m.catcher.under;
+        // The catch lets the free hand go onto the pose beneath, so that
+        // pose takes the arm this carry has laid out.
+        if (free > 1e-3 && U && U.q) {
+          const k = smooth(0, 0.2, free), L = ARM[0];
+          for (let j = 0; j < 6; j++) qnlerp(U.q, L[j] * 4, U.q, L[j] * 4, m.pose.q, L[j] * 4, k);
+        }
+      }
+    }
     catch (err) { reset(R); resetRun(R.run); R.broken = true; console.warn("[anim] carry:", err); }
   };
   return R;

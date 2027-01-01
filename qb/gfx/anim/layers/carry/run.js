@@ -720,7 +720,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         A.look = 0.5 * sd * Math.sin(Math.PI * clamp(u / 0.6, 0, 1)) * e;
         free = w;
         // Both hands stay on the ball through the turn.
-        hug = smooth(-0.2, 0.02, u) * (1 - smooth(0.58, 0.85, u)) * e;
+        hug = (G.soon ? smooth(-0.3, -0.12, u) : smooth(-0.2, 0.02, u)) * (1 - smooth(0.58, 0.85, u)) * e;
       } else {
         // Hips come round through the plant and the drive.
         const hy = G.h0 + ret + turn * (G.ret ? smooth(-0.08, 0.2, u) : kind === "juke" ? 0.45 * smooth(-0.06, 0.14, u) + 0.55 * smooth(0.1, 0.36, u)
