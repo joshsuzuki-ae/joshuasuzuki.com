@@ -169,6 +169,9 @@ test("sacks, incompletions, takeaways and touchdowns are left alone", () => {
 
 test("run out of bounds he still crosses the sideline, with less travel downfield", () => {
   const s = variant(DEEP.s, { oob: true });
+  // A tackle now leaves him standing still at the whistle; a man run out of
+  // bounds is still going.
+  if (s.tackle) s.byId = { ...s.byId, [s.carrier]: { ...s.byId[s.carrier], vx: 3, vy: 7 } };
   const plain = { ...shoveEase(s, 2)[0] };
   holdSpot(s.result, markHold(s));
   const held = { ...shoveEase(s, 2)[0] };

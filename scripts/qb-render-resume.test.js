@@ -34,7 +34,7 @@ test("a camera first placed on a play held under a menu takes the play's own fra
   const BESIDE = { left: 0.35, right: 0.96, top: 0.08, bottom: 0.88 };
   for (const [phase, mode] of [["live", "broadcast"], ["air", "broadcast"], ["yac", "broadcast"], ["live", "all22"]]) {
     const P = play("pass"), s = P.state;
-    while (s.phase !== phase) P.tick();
+    P.until(() => s.phase === phase, phase);
     for (let i = 0; i < 10; i++) P.tick();
     assert.equal(s.phase, phase);
     const B = await backend(s, true, mode), free = await backend(s, false, mode);

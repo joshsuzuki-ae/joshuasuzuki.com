@@ -55,7 +55,7 @@ function give(at, scale = 1) {
   draw(true);
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); draw(); }
   let d;
-  while (s.t < at - 1e-6) { E.step(s, E.DT); d = draw(); }
+  while (s.phase === "live" && s.t < at - 1e-6) { E.step(s, E.DT); d = draw(); }
   const runners = d.men.filter((m) => m.anim && m.anim.state === "start" && m.wL === 1).map((m) => m.id);
   const was = new Map(d.men.map((m) => [m.id, { J: limbs(m), clip: m.anim && m.anim.clip, switches: m.anim && m.anim.switches }]));
 

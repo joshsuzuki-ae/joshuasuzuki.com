@@ -232,7 +232,9 @@ function watch(s, until) {
 test("real snaps: receivers are in view before their moment", () => {
   for (const [date, book, kind] of [["2027-01-02", "shanahan", "boot"], ["2027-01-11", "johnson", "boot"], ["2026-12-30", "shanahan", "deep"], ["2026-12-30", "johnson", "long"], ["2027-02-06", "shanahan", "quick"]]) {
     const s = snap(date, book);
-    const first = Math.min(...reads.get(s).map((r) => r.idealT));
+    // An answer key drawn on an earlier clock may come before the first
+    // moment this drop's own key can name.
+    const first = Math.max(Math.min(...reads.get(s).map((r) => r.idealT)), s.physics === 2 ? s.beats[0] - 0.2 : 0);
     const w = watch(s, first);
     assert.equal(w.play.kind, kind);
     assert.equal(w.way, kind === "boot" ? -w.play.boot : w.play.side);

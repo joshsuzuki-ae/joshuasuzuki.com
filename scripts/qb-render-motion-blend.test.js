@@ -166,7 +166,7 @@ test("the animation core holds the carrier's way and forgets it on a cut or a ne
   const P = M.plays.PLAYS.find((p) => p.id === "tackle");
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
-  while (s.phase === "presnap") play.tick();
+  play.until(() => s.phase !== "presnap", "the snap");
   const who = s.offense.find((p) => p.pos !== "QB" && p.pos !== "OL").id;
   let deg = 140, on = true;
   const pose = M.sk.newPose(M.skel), out = new Map();

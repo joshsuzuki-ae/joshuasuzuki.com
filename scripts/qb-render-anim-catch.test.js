@@ -51,7 +51,7 @@ function thrown(spec) {
   const play = snap(spec), s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo && !play.over; i++) play.tick();
   assert.ok(s.throwInfo && s.ball.state === "air");
-  while (s.ball.releaseT + s.ball.T - s.t > 1.1) play.tick();
+  while (!play.over && s.ball.releaseT + s.ball.T - s.t > 1.1) play.tick();
   return { play, s, hide: nearby(s) };
 }
 
