@@ -2,11 +2,13 @@
 import { sub, mad, mix, norm, perp, qm, qv, qa, qs, frame, LEFT, UP } from "../../vec.js";
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { gripOf, handOf, mixLayout, regrip, copyLayout, newLayout } from "./rig.js";
-import { CARRY, CATCH, UNDER, MESH, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
+import { CARRY, CATCH, UNDER, MESH, MESH_LEFT, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
 import { across } from "./view.js";
 import { ballFrame } from "./clutch.js";
 import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
+import { strokeOf } from "./stroke.js";
+import { droppingAt, PART } from "./timing.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -80,31 +82,44 @@ const A = newLayout(), Bk = newLayout(), C = newLayout(), W = newLayout(), G = {
 //   guard, roam (out of the pocket), drift (-1 running left .. 1 right),
 //   cock, down (the cock a hold was let down from), lob, rise,
 //   ride, side, lean (radians the center lies left of the view)
+//   drop, hitch, stroke, mesh: the measured timing (timing.js), when told
 export function carry(K, S, o) {
-  const t = S.t, since = t - S.snap;
+  const t = S.t, since = t - S.snap, D = S.drop && S.drop.on ? S.drop : null, Hc = D ? S.hitch : null;
   // The drop: carried a touch lower and tighter, then set with a bounce.
-  let dropping = S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
+  let dropping = D ? droppingAt(D, t) : S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
   let plant = S.set > 0 ? bounce(t - S.set + 0.08, 2.6, 6.5) : 0;
   // Broken out of the drop, it ends there without the plant.
-  if (S.broke >= 0 && S.set > 0) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
+  if (S.broke >= 0 && (S.set > 0 || D)) { const left = 1 - smooth(S.broke, S.broke + 0.25, t); dropping *= left; plant *= left; }
   const breath = Math.sin(t * 2.4 + S.seed) * 0.005;
   const bob = S.bob || 0, step = S.rock || 0, roam = Math.max(S.roam || 0, S.guard), drift = S.drift || 0;
   // Out of the pocket he carries it higher and closer, still in both
   // hands, and turns it a little the way he runs.
-  const dx = 0.035 * step - S.sway[0] + 0.04 * dropping + (drift > 0 ? 0.18 : 0.17) * drift * roam + 0.02 * S.guard;
-  const dy = 0.03 * bob + S.sway[1] + breath - 0.02 * dropping - 0.03 * plant + 0.05 * roam;
-  const dd = S.sway[2] - 0.02 * dropping - 0.04 * roam;
+  let dx = 0.035 * step - S.sway[0] + 0.04 * dropping + (drift > 0 ? 0.18 : 0.17) * drift * roam + 0.02 * S.guard;
+  let dy = 0.03 * bob + S.sway[1] + breath - 0.02 * dropping - 0.03 * plant + 0.05 * roam;
+  let dd = S.sway[2] - 0.02 * dropping - 0.04 * roam;
+  let open = -0.1 * dropping, tip = 0;
+  if (D) {
+    // Each way of dropping opens the shoulders its own amount. Rolling
+    // out, the ball goes with him; out of a boot fake it is kept in close.
+    const way = S.way || 0, hide = S.hide || 0, o2 = D.open * (1 - 0.5 * Hc.square);
+    dx += 0.07 * dropping * (o2 - 0.8) + way * 0.1 * dropping + Hc.x - 0.06 * hide;
+    dy += (0.02 - D.low) * dropping + Hc.y - 0.03 * hide;
+    dd += Hc.d - 0.06 * hide;
+    open = -0.14 * dropping * o2 - (way > 0 ? 0.04 : 0.14) * way * dropping;
+    tip = Hc.roll;
+  }
   keyed(K, CARRY, o, dx, dy, dd);
   // Ball and hands turn as one with each step, into a turn, and with
   // his shoulders on the drop and on the run.
   // Less so running right, where it would hide the off hand.
-  const yaw = qa(UP, -0.1 * dropping - (drift > 0 ? 0.05 : 0.22) * drift * roam);
-  const roll = qa([0, 0, 1], 0.05 * step - 1.0 * S.sway[0] + 0.05 * plant + 0.04 * drift * roam);
+  const yaw = qa(UP, open - (drift > 0 ? 0.05 : 0.22) * drift * roam);
+  const roll = qa([0, 0, 1], 0.05 * step - 1.0 * S.sway[0] + 0.05 * plant + 0.04 * drift * roam + tip);
   turnHold(o, qm(yaw, qm(roll, qa(LEFT, 0.08 * plant + 0.03 * bob))));
   o.twist -= 0.15 * drift * roam;
+  if (D) o.twist -= 0.1 * dropping * D.open;
 
   // Catching the snap.
-  o.show = 0; o.wait = 0;
+  o.show = 0; o.wait = 0; o.close = 0;
   if (S.under) {
     // Up from under the center already in the grip, drawn in and settled
     // into the carry before his body comes back into view.
@@ -119,20 +134,24 @@ export function carry(K, S, o) {
   } else if (since < 0.5) {
     // Up in good time, so the snap flies to a settled spot. Looking
     // aside, the hands lean a little toward where it comes from.
-    const come = smooth(0, S.snap * 0.6, t), lean = S.lean || 0;
+    // A longer snap brings them up no slower.
+    const up = D ? Math.min(S.snap * 0.8, 0.26) : S.snap * 0.8, shut = D ? Math.min(S.snap * 0.25, 0.09) : S.snap * 0.25;
+    const come = smooth(0, D ? Math.min(S.snap * 0.6, 0.2) : S.snap * 0.6, t), lean = S.lean || 0;
     // The hands rise from just under the edge, slowing as they arrive.
-    const u = clamp(t / (S.snap * 0.8), 0, 1), rise = 1 - (1 - u) ** 1.6;
+    const u = clamp(t / up, 0, 1), rise = 1 - (1 - u) ** 1.6;
     // The hands give back toward the chest as it lands.
     const give = smooth(0, 0.07, since) * (1 - smooth(0.07, 0.26, since));
+    // Waiting on a long snap they reach out a little to meet it.
+    const meet = D ? 0.04 * smooth(up * 0.6, S.snap, t) * (1 - smooth(0, 0.12, since)) : 0;
     const ax = -0.3 * Math.sin(lean), ay = lerp(-0.8, 0, come) - 0.04 * give, ad = lerp(-0.12, 0.03, come) - 0.12 * give;
     keyed(K, CATCH, A, ax, ay, ad);
     if (lean) turnHold(A, qa(UP, 0.5 * lean));
     // Offered with the fingers spread, a little curled, and the thumbs
     // together, closing round the ball as it comes in.
-    const open = 1 - smooth(S.snap * 0.75, S.snap + 0.04, t);
+    const open = 1 - smooth(S.snap - shut, S.snap + 0.04, t);
     if (open > 0) for (let i = 0; i < 2; i++) {
       const H = A.hands[i], g = CATCH.offer, sx = i ? 1 : -1;
-      spot(K, g.at, H.at, ax + (sx - 1) * g.at[0], lerp(-0.9, 0, rise) - 0.04 * give + lift(K) * rise, lerp(-0.12, 0.03, rise) - 0.12 * give);
+      spot(K, g.at, H.at, ax + (sx - 1) * g.at[0] + sx * meet * 0.5, lerp(-0.9, 0, rise) - 0.04 * give + lift(K) * rise + meet * 0.6, lerp(-0.12, 0.03, rise) - 0.12 * give + meet);
       set(H.fwd, [g.fwd[0] * sx, g.fwd[1], g.fwd[2]]); set(H.palm, [g.palm[0] * sx, g.palm[1], g.palm[2]]);
       if (lean) { const q = qa(UP, 0.5 * lean); set(H.fwd, qv(q, H.fwd)); set(H.palm, qv(q, H.palm)); }
       H.on = 1 - open; H.curl = lerp(H.curl, -0.35, open);
@@ -140,14 +159,16 @@ export function carry(K, S, o) {
     o.wait = 1 - smooth(0.04, 0.2, since);
     // Caught end-on, then the off hand drops to its place ahead of the
     // other, so the thumbs pass clear of each other.
-    const w = smooth(0.06, 0.44, since);
+    // Brought in to the chest in about a third of a second.
+    const q = D && D.timed ? since * 1.2 : since;
+    const w = smooth(0.06, 0.44, q);
     copyLayout(W, o);
     mixLayout(o, A, o, w);
-    if (since > 0.06 && w < 1) {
-      regrip(o, A, W, smooth(0.06, 0.33, since), 0, smooth(0.06, 0.18, since));
-      regrip(o, A, W, smooth(0.16, 0.35, since), 1, smooth(0.16, 0.33, since));
-      o.hands[0].fit = since < 0.19 ? A.hands[0].fit : W.hands[0].fit;
-      o.hands[1].fit = since < 0.28 ? A.hands[1].fit : W.hands[1].fit;
+    if (q > 0.06 && w < 1) {
+      regrip(o, A, W, smooth(0.06, 0.33, q), 0, smooth(0.06, 0.18, q));
+      regrip(o, A, W, smooth(0.16, 0.35, q), 1, smooth(0.16, 0.33, q));
+      o.hands[0].fit = q < 0.19 ? A.hands[0].fit : W.hands[0].fit;
+      o.hands[1].fit = q < 0.28 ? A.hands[1].fit : W.hands[1].fit;
     }
     // Brought in and up round the front, the laces worked round under
     // the fingers on the way.
@@ -157,7 +178,40 @@ export function carry(K, S, o) {
 
   // Offered out to the back at the mesh, and fed on toward him as the
   // handoff nears.
-  if (S.ride > 0.001) {
+  if (S.ride > 0.001 && S.mesh) {
+    const feed = S.feed || 0, side = S.side, way = S.cross || 0, to = S.to || 0, drive = clamp(S.drive ?? feed, 0, 1);
+    // Shown clear of the body on the way out, then set in lower.
+    const show = Math.sin(Math.PI * clamp(S.ride, 0, 1)) * (1 - feed);
+    // Aimed at where the back will take it, when that is known.
+    const ax = (S.toX || 0) / K.wide, ay = (S.toY || 0) - MESH.at[1] - lift(K);
+    // One push from the carry to the exchange, still moving as it ends.
+    const go = S.gives ? Math.min(lerp(drive * (0.55 + 0.45 * drive), S.ride, S.early || 0), S.ride) : S.ride;
+    const c0 = o.c.slice();
+    if (S.mesh === 1) {
+      // Under center one arm reaches it out and down to the back's
+      // pocket while the other stays in at the belly.
+      const near = S.one ?? (side < -0.2 ? 0 : 1), far = 1 - near;
+      const x = lerp(((near ? 0.78 : 0.7) + 0.3 * feed) * side, ax, to), sx = clamp(x, -1.3, 1.3);
+      keyed(K, near ? MESH : MESH_LEFT, A, x, lerp(0.02 + 0.04 * feed, ay, to), 0.12 - 0.04 * feed);
+      turnHold(A, qa(UP, -(0.25 + 0.15 * feed) * sx));
+      A.twist = -(0.4 + 0.15 * feed) * sx; A.lean = 0.24; A.body[0] = -0.3 * sx; A.body[2] = 0.08;
+      const H = A.hands[far];
+      belly(K, H, far);
+      H.on = 0; H.curl = PUSHES.fold.curl; H.pull = 0.3; H.bend = 1.2;
+      mixLayout(o, o, A, S.ride);
+      o.hands[far].on = Math.min(o.hands[far].on, 1 - smooth(0.05, 0.85, S.ride));
+    } else {
+      // From the gun both hands put it out at the belly and ride it
+      // across with the back.
+      const x = lerp((0.66 + 0.2 * feed) * side + 0.6 * way * (feed - 0.5), ax, to), sx = clamp(x, -1.2, 1.2);
+      keyed(K, MESH, A, x, lerp(0.02 + 0.02 * feed, ay, to), 0.1 + 0.04 * feed);
+      turnHold(A, qa(UP, -0.35 * sx));
+      A.twist = -0.45 * sx; A.lean = 0.24 + 0.05 * feed; A.body[0] = -0.25 * sx; A.body[2] = 0.06;
+      mixLayout(o, o, A, S.ride);
+    }
+    set(o.c, mix(c0, A.c, go));
+    set(o.c, mad(o.c, K.up, 0.035 * K.L * show));
+  } else if (S.ride > 0.001) {
     const feed = S.feed || 0;
     keyed(K, MESH, A, (0.6 + 0.3 * feed) * S.side, -0.08 - 0.04 * feed, 0.06 + 0.1 * feed);
     turnHold(A, qa(UP, -(0.2 + 0.1 * feed) * S.side));
@@ -199,7 +253,8 @@ export function carry(K, S, o) {
     mixLayout(o, o, A, smooth(0, 1, S.gather));
   }
 
-  if (S.cock > 0.001) {
+  if (S.cock > 0.001 && S.stroke) takeBack(K, S, o, Math.max(0, drift) * roam);
+  else if (S.cock > 0.001) {
     cocked(K, S.lob, Bk);
     const w = S.cock, e = w * w * (3 - 2 * w) * 0.5 + w * 0.5;
     const down = S.tuck < 0.001 ? S.down || 0 : 0;
@@ -227,6 +282,97 @@ export function carry(K, S, o) {
   }
   if (S.rise < 1) sink(K, o, 1 - smooth(0, 1, S.rise));
   return o;
+}
+
+// The measured takeback, one unbroken arc. Both hands carry the ball
+// toward the throwing shoulder and part; it goes out and back first,
+// then climbs to full cock and on into the swing without stopping.
+// It picks up speed over the first moment.
+const easeIn = (w, r) => (w < r ? (w * w) / (2 * r) : w - r / 2) / (1 - r / 2);
+const outOf = (w, r) => { const u = easeIn(w, r); return u * (1.65 - 0.65 * u); };
+let ramp = 0.12;
+const upOf = (w) => w * (0.45 + 0.55 * w);
+const turnOf = (w) => w * w * (3 - 2 * w) * 0.3 + w * 0.7;
+function drawn(K, T, a, w, o) {
+  mixLayout(o, a, Bk, turnOf(w));
+  // Carried a touch low and back toward the shoulder midway.
+  const dip = Math.sin(Math.PI * w);
+  const c = mix(a.c, Bk.c, upOf(w));
+  c[0] = lerp(a.c[0], Bk.c[0], outOf(w, ramp));
+  c[2] += 0.03 * K.L * dip;
+  set(o.c, mad(c, K.up, -T.dip * K.L * dip));
+  return o;
+}
+// The off hand off the ball: out at the target, then in to the chest.
+// `u` runs 0..1 from where the hands part to full cock. `far` scales
+// how far it reaches.
+const G0 = {}, G1 = {}, D1 = newLayout();
+const APEX = 0.55;
+function offHand(K, T, H, u, from, far = 1) {
+  const up = lift(K) * 0.5;
+  const Q = spot(K, T.draw.at, undefined, 0, up);
+  const R = mix(mix(from, Q, 0.5), spot(K, T.reach.at, undefined, 0, up), far);
+  // One curve out through the furthest point and back, moving throughout.
+  const go = [0.25 * K.L, 0.02 * K.L, -0.12 * K.L];
+  const seg = (p, q, m, n, t, h) => [0, 1, 2].map((i) => (2 * t ** 3 - 3 * t * t + 1) * p[i] + (t ** 3 - 2 * t * t + t) * h * m[i] + (3 * t * t - 2 * t ** 3) * q[i] + (t ** 3 - t * t) * h * n[i]);
+  const rate = (p, q, h, k) => p.map((v, i) => ((q[i] - v) / h) * k);
+  set(H.at, u < APEX ? seg(from, R, rate(from, R, APEX, 1.1), go, u / APEX, APEX) : seg(R, Q, go, rate(R, Q, 1 - APEX, 1.1), (u - APEX) / (1 - APEX), 1 - APEX));
+  const k = clamp((u - 0.4) / 0.6, 0, 1);
+  set(H.fwd, mixDir(T.reach.fwd, T.draw.fwd, k)); set(H.palm, mixDir(T.reach.palm, T.draw.palm, k));
+  set(H.pole, mixDir(T.reach.pole, T.draw.pole, k));
+  H.curl = lerp(-0.35, 0.85, clamp((u - 0.45) / 0.45, 0, 1));
+  H.bend = 1.1; H.pull = 0.5;
+}
+function offOf(K, T, a, w, part, o, far) {
+  const H = o.hands[0];
+  drawn(K, T, a, part, D1);
+  gripOf(K.f, D1.hands[0], D1.c, D1.nose, K.size, G0, 0);
+  const was = H.curl, pole = H.pole.slice(), u = clamp((w - part) / (1 - part), 0, 1);
+  offHand(K, T, H, u, G0.wrist, far);
+  // Leaves the grip exactly where it held the ball.
+  const k = smooth(0, 0.4, u);
+  set(H.fwd, mixDir(G0.fwd, H.fwd, k)); set(H.palm, mixDir(G0.palm, H.palm, k));
+  H.curl = lerp(was, H.curl, k); set(H.pole, mixDir(pole, H.pole, k));
+  H.bend = lerp(LOCKED, H.bend, k); H.pull = lerp(1, H.pull, k);
+  H.on = 0;
+}
+const D0 = newLayout();
+function takeBack(K, S, o, open) {
+  const T = strokeOf(S.lob, S.deep ?? 0.5, S.run || 0, S.hit);
+  cockOf(K, T, Bk);
+  const w = S.cock, part = PART - 0.08 * open, far = 1 - 0.5 * (S.hurry || 0), down = S.tuck < 0.001 ? S.down || 0 : 0;
+  copyLayout(D0, o);
+  // Out of a mesh the ball has further to come and starts more gently.
+  ramp = 0.12 + 0.3 * Math.max(S.ride || 0, S.offer || 0);
+  drawn(K, T, D0, w, o);
+  const H = o.hands[0];
+  if (S.tuck >= 0.001) {
+    // Tucked, the off hand is already off the ball and goes on from there.
+    offHand(K, T, C.hands[0], clamp((w - part) / (1 - part), 0, 1), D0.hands[0].at, far);
+    const k = smooth(0, 0.6, w);
+    set(H.at, mix(D0.hands[0].at, C.hands[0].at, k));
+    set(H.fwd, mixDir(D0.hands[0].fwd, C.hands[0].fwd, k)); set(H.palm, mixDir(D0.hands[0].palm, C.hands[0].palm, k));
+    H.on = Math.min(1 - smooth(part, part + 0.3, w), 1 - smooth(0, 0.7, S.tuck));
+    return;
+  }
+  if (w > part) offOf(K, T, D0, w, part, o, far);
+  else H.on = 1;
+  if (down > part) {
+    // Let down, the off hand goes straight back to where it holds the ball.
+    const u = clamp(1 - w / down, 0, 1), go = u * 0.75 + 0.25 * u * u * (3 - 2 * u);
+    drawn(K, T, D0, down, C);
+    offOf(K, T, D0, down, part, C, far);
+    handOf(K.f, C, 0, K.size, G);
+    const curl = C.hands[0].curl;
+    set(H.at, G.wrist); set(H.fwd, G.fwd); set(H.palm, G.palm);
+    set(H.pole, mixDir(C.hands[0].pole, D0.hands[0].pole, go));
+    H.curl = lerp(curl, D0.hands[0].curl, go); H.pull = lerp(C.hands[0].pull, 1, go); H.bend = lerp(C.hands[0].bend, LOCKED, go);
+    gripOf(K.f, D0.hands[0], D0.c, D0.nose, K.size, G1, 0);
+    set(H.at, mix(H.at, G1.wrist, go));
+    set(H.fwd, norm(mix(H.fwd, G1.fwd, go), G1.fwd)); set(H.palm, norm(mix(H.palm, G1.palm, go), G1.palm));
+    // The wrist is steered all the way home; only the fingers close early.
+    H.on = 0; o.close = smooth(0.6, 1, u);
+  }
 }
 
 // Lowers ball and hands out of the picture.
@@ -278,7 +424,7 @@ function released(K, T, o, aim) {
   set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(R.lace, o.nose), UP));
   spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1]);
   hold(o.hands[1], R.r, norm(R.pole), R.curl, ballFrame(o.nose, o.lace));
-  loose(K, o.hands[0], T.off, REST.pole[0], 0.4, 0);
+  loose(K, o.hands[0], T.off, REST.pole[0], T.stroke ? 0.8 : 0.4, 0);
   trunk(o, R);
   set(o.hang, R.hang);
   return o;
@@ -319,21 +465,23 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   o.show = from.show || 0;
   if (since < lag) {
     const u = clamp(since / Math.max(lag, 1e-3), 0, 1);
-    // Gathers speed all the way to the release.
-    const e = u * (0.55 + 0.45 * u);
+    // Gathers speed all the way to the release. Off a full cock it
+    // carries on at the pace the takeback brought it up with.
+    const e = T.stroke ? u * (0.85 + 0.15 * u) : u * (0.55 + 0.45 * u);
     mixLayout(o, from, R0, e);
     // The grip holds until the swing is at its fastest.
     regrip(o, from, R0, smooth(0.35, 1, u));
     // Round the outside and over, less so from a full cock.
     const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall), mid = mix(from.c, R0.c, 0.5);
-    const ctl = mix(via, mad(mid, sub(via, mid), 0.6), cock);
+    const ctl = T.stroke ? mix(via, [from.c[0] + (via[0] - from.c[0]) * 0.5, lerp(from.c[1], R0.c[1], 0.8), lerp(from.c[2], R0.c[2], 0.3)], cock) : mix(via, mad(mid, sub(via, mid), 0.6), cock);
     set(o.c, bez(from.c, ctl, R0.c, e));
     // The off hand pulls down out of the way.
     handOf(K.f, from, 0, K.size, H0);
-    const Lh = o.hands[0], w = smooth(0, 1, u);
+    const Lh = o.hands[0], w = T.stroke ? u * (1.2 - 0.2 * u) : smooth(0, 1, u);
     Lh.on = 0; set(Lh.at, mix(H0.wrist, R0.hands[0].at, w * 0.8));
     set(Lh.fwd, mixDir(H0.fwd, R0.hands[0].fwd, w)); set(Lh.palm, mixDir(H0.palm, R0.hands[0].palm, w));
     Lh.pull = lerp(from.hands[0].pull, 0, w);
+    if (T.stroke) Lh.curl = Math.max(Lh.curl, from.hands[0].curl);
     o.low = smooth(0, Math.max(lag, SETTLE), since); set(o.hang, R0.hang);
     aside(K, o);
     return o;
@@ -344,6 +492,12 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   for (let j = 0; j < T.after.length; j++) {
     const [at, p] = T.after[j], out = REACH[j] || 0;
     ts.push(at);
+    // On an upright screen a crossing finish keeps to its own side.
+    if (T.stroke && K.tall > 0 && j > 0 && j < 3) {
+      const k = K.tall * smooth(0, 0.2, at), q = [lerp(p[0], Math.max(p[0], 1.05), K.tall), p[1], p[2]];
+      ps.push(spot(K, q, undefined, (1.3 - q[0]) * 0.6 * K.tall, (-0.3 * k - 0.06 * K.tall - 0.1 * out) * smooth(-1.5, 0, p[1]), (0.42 + 0.12 * K.tall) * out));
+      continue;
+    }
     // The arm reaches on after the ball and comes down a little lower, so
     // the forearm covers less of the picture. On an upright screen it
     // keeps to its own side and drops sooner.
@@ -395,8 +549,9 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
 // Both hands go on after a ball pushed out of them, then drop. `shift`
 // moves the path sideways. `from` is the layout the ball left.
 const P0 = [{}, {}];
-export const pushLength = (kind) => { const a = PUSHES[kind].after; return a[a.length - 1][0]; };
-export function pushing(K, kind, from, since, shift, o) {
+export const pushLength = (kind, fold = 0) => { const a = PUSHES[kind].after; return fold > 0 ? fold + 0.25 : a[a.length - 1][0]; };
+export function pushing(K, kind, from, since, shift, o, fold = 0, after = null, rush = 0) {
+  if (fold > 0) return folding(K, from, since, shift, o, fold, after, rush);
   const T = PUSHES[kind], end = pushLength(kind), s = Math.max(0, since);
   const k = smooth(0, 0.12, s), back = smooth(end * 0.55, end + 0.3, s);
   copyLayout(o, from);
@@ -421,6 +576,48 @@ export function pushing(K, kind, from, since, shift, o) {
   }
   set(o.body, mix(from.body, [0, 0, 0], back));
   o.twist = lerp(from.twist, 0, back); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, back);
+  return o;
+}
+
+const mirror = (v, i) => (i ? v : [-v[0], v[1], v[2]]);
+// Hand `i` drawn in empty to the belly.
+function belly(K, H, i, shift = 0) {
+  const T = PUSHES.fold, at = underEdge(K, [i ? T.at[0] : -T.at[0], T.at[1], T.at[2]]);
+  at[0] -= shift;
+  set(H.at, [at[0] * K.L, at[1] * K.L, at[2] * K.L]);
+  underEdge(K, mirror(T.fwd, i), H.fwd); underEdge(K, mirror(T.palm, i), H.palm);
+  return H;
+}
+
+// After a handoff the hands go on after the ball a moment and open, then
+// come back in to the belly, under the picture, and stay there a while
+// before they drop.
+const F0 = newLayout().hands[0];
+// `rush`: 0..1 how fast the back goes by, which takes them away sooner.
+function folding(K, from, since, shift, o, fold, after, rush = 0) {
+  const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since), w0 = after ? 0.12 * (1 - rush) : 0;
+  const k = smooth(0.05 + w0, 0.36 + w0 * 0.5, s), open = smooth(w0 * 0.8, 0.12 + w0 * 0.6, s), back = smooth(fold - 0.1, end + 0.3, s);
+  // Down out of sight first, then in, so neither hand sweeps across the ball.
+  const drop = smooth(0.03 + w0 * 0.6, 0.26 - 0.06 * rush, s), inn = smooth(0.12 + w0 * 0.6, 0.4 + w0 * 0.3, s);
+  const on = after ? 0 : Math.sin(Math.PI * clamp(s / 0.24, 0, 1));
+  copyLayout(o, from);
+  for (let i = 0; i < 2; i++) {
+    const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), was = from.hands[i], held = was.on;
+    belly(K, F0, i, shift * 0.1);
+    // Off the ball along the palm, and on the way it went.
+    let out = mad(mad(mad(mad(g.wrist, g.palm, -0.05 * K.L * open * held), [i ? -1 : 1, 0, 0], 0.07 * K.L * open * held), [0, 0, 1], 0.03 * K.L * on * held), [-1, 0, 0], 0.06 * K.L * on * shift * held);
+    if (after) out = mad(out, after, held);
+    const f = mixDir(g.fwd, mirror(T.open.fwd, i), 0.3 * open * held), p = mixDir(g.palm, mirror(T.open.palm, i), 0.3 * open * held);
+    H.on = 0; set(H.at, [lerp(out[0], F0.at[0], inn), lerp(out[1], F0.at[1], drop), lerp(out[2], F0.at[2], drop)]);
+    set(H.fwd, mixDir(f, F0.fwd, inn)); set(H.palm, mixDir(p, F0.palm, inn));
+    H.curl = lerp(lerp(lerp(was.curl, -0.1, open * held), T.curl, k), 0.3, back);
+    H.pull = lerp(was.pull, 0.3, k) * (1 - back); H.bend = lerp(lerp(was.bend, 1.2, k), 0.8, back);
+    if (back > 0) settle(K, H, i, back);
+  }
+  set(o.body, mix(from.body, [0, 0, 0], k));
+  // The body leans after the hands that follow the ball.
+  if (after) { o.body[0] += (after[0] / K.L) * 0.6 * (1 - k); o.body[2] += (after[2] / K.L) * 0.4 * (1 - k); }
+  o.twist = lerp(from.twist, 0, k); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, k);
   return o;
 }
 

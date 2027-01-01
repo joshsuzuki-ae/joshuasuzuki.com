@@ -80,6 +80,14 @@ export const MESH = {
   body: [0, 0, 0], twist: 0, lean: 0.15, roll: 0,
 };
 
+// Reached out to the left in the off hand alone, which takes it up as
+// the throwing hand would.
+const MIRROR = onBall({ ...HOLD, round: -HOLD.round, turn: -HOLD.turn, roll: -HOLD.roll });
+export const MESH_LEFT = {
+  ...MESH, ...rolledBy(facing([-0.1, -0.95, 0.2], MIRROR, [0.88, 0, -0.47]), 30),
+  l: MIRROR,
+};
+
 // High and tight on the run: the tail up and in, fingers hooked over it,
 // the forearm up the outside and the nose down toward the elbow.
 const tucked = attitude([-0.3, -0.92, -0.23], [-0.6, 0.3, 0.75]);
@@ -201,5 +209,13 @@ export const PUSHES = {
       [0.36, [0.6, -1.7, 0.85], n([0.1, -0.4, 0.9]), n([0.9, -0.3, 0])],
     ],
     curl: -0.15, lean: 0.2,
+  },
+  // Empty hands drawn in to the belly after a handoff, which lies under
+  // the picture. Laid out against its lower edge like REST, for the
+  // right hand; the left mirrors it. `open`: how the fingers let go.
+  fold: {
+    ...free([-0.3, -0.42, 0.9], [0.6, -0.3, 0.75], [0.7, -0.55, -0.45]),
+    open: { fwd: n([0.15, 0.05, 0.98]), palm: n([0.85, -0.4, 0.3]) },
+    curl: 0.45, lean: 0.3,
   },
 };
