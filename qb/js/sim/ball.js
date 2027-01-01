@@ -65,6 +65,26 @@ export const AIM = {
   // Scale on what a run under free scrambling adds, for a throw of 10 yards
   // or less and for one of 25 or more.
   run: [1.3, 0.55],
+  // Thrown off the drop: `feet` yards just before his feet are set, growing
+  // to `feetMost` over the `feetOver` seconds before that. None of it on a
+  // throw of `feetShort` yards or less, all from `feetLong`.
+  feet: 0.25,
+  feetMost: 0.75,
+  feetOver: 0.3,
+  feetShort: 6,
+  feetLong: 16,
+  // Thrown to a spot past a break he hasn't come to. The lead knows where
+  // he will be; a passer is guessing. Up to `guess` yards, all of it
+  // `guessOver` seconds before the route may be thrown (route-run.js
+  // run.readyT). Inside that, up to `guessIn` of it for a break still more
+  // than `guessFree` seconds off, in full from a turn of `guessTurn[1]`
+  // radians. With his feet unset too, `both` of the smaller cost counts.
+  guess: 0.6,
+  guessOver: 0.4,
+  guessIn: 0.6,
+  guessFree: { speed: 0.2, square: 0.15, stop: 0.5 },
+  guessTurn: [0.55, 0.9],
+  both: 0.5,
 };
 
 const RELEASE_Z = 2.2;
@@ -207,7 +227,15 @@ export function throwError(ctx) {
   if (ctx.pressure === "hurried") sd += add("pressure", (A ? A.hurried : 0.75) * reach);
   if (ctx.hit) sd += add("hit as he threw", A ? A.hit : 1.5);
   // Screens and dump-offs come off the drop; a deep throw needs his feet.
-  if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
+  let feet = A && ctx.unset != null ? ctx.unset : 0;
+  let guess = A && ctx.guess > 0 ? A.guess * ctx.guess : 0;
+  if (guess > 0 && feet > 0) {
+    if (feet > guess) guess *= A.both;
+    else feet *= A.both;
+  }
+  if (A && ctx.unset != null) sd += add("feet not set", feet);
+  else if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
+  sd += add("ahead of his break", guess);
   // Under free scrambling the whole cost of his feet is in ctx.run.
   if (ctx.platform === "resetting" && !ctx.run) sd += add("resetting feet", 0.22);
   if (ctx.run) sd += add(ctx.run.label || "throwing on the run", (ctx.run.sd || 0) * (A ? A.run[0] + (A.run[1] - A.run[0]) * clamp((ctx.dist - 10) / 15, 0, 1) : 1));
@@ -220,6 +248,33 @@ export function throwError(ctx) {
   return { sd, parts };
 }
 
+// Yards of scatter for a throw of `dist` yards let go off the drop, or null
+// where the flat cost stands (screens, RPOs, free scrambling).
+export function unsetFeet(state, dist, platform) {
+  const d = state.drop;
+  if (platform !== "dropping" || !d || !state.clock || state.free || state.screen || d.rpo || d.run || d.shovel || d.mesh) return null;
+  const k = clamp(((state.clock.setAt ?? d.setTime) - state.t) / AIM.feetOver, 0, 1);
+  return (AIM.feet + (AIM.feetMost - AIM.feet) * k) * clamp((dist - AIM.feetShort) / (AIM.feetLong - AIM.feetShort), 0, 1);
+}
+
+// How far ahead of `r`'s break a throw now is, 0 to 1. `T` is about how
+// long the ball will be in the air. Quick routes and checkdowns may be
+// thrown from the snap.
+export function aheadOfBreak(state, r, T) {
+  const route = r && r.route;
+  const run = route && route.run;
+  if (!run || run.left || r.status !== "route" || state.scramble) return 0;
+  if (!route.readyAt && (route.depth === "short" || route.check)) return 0;
+  let k = Number.isFinite(run.readyT) ? clamp((run.readyT - state.t) / AIM.guessOver, 0, 1) : 0;
+  for (const b of r.breaks || []) {
+    const dt = b.t - state.t;
+    if (b.off != null || b.made || dt > T) continue;
+    const turn = clamp((Math.abs(b.turn) - AIM.guessTurn[0]) / (AIM.guessTurn[1] - AIM.guessTurn[0]), 0, 1);
+    k = Math.max(k, AIM.guessIn * turn * clamp((dt - (AIM.guessFree[b.kind] ?? 0.2)) / AIM.guessOver, 0, 1));
+  }
+  return k;
+}
+
 export function launch(state, aim, typeKey, opts, rng) {
   const qb = state.qb;
   const from = { x: qb.x, y: qb.y };
@@ -229,6 +284,7 @@ export function launch(state, aim, typeKey, opts, rng) {
   // up the pocket is.
   const mvx = qb.vx * driftShare(state);
   const mvy = Math.max(0, qb.vy) * driftShare(state);
+  const guess = state.physics === 2 && opts.targetId && state.byId ? aheadOfBreak(state, state.byId[opts.targetId], 0.2 + dist * 0.034) : 0;
   const err = throwError({
     dist,
     type: typeKey,
@@ -243,6 +299,8 @@ export function launch(state, aim, typeKey, opts, rng) {
     accuracyScale: state.knobs.accuracy,
     run: opts.run || null,
     physics: state.physics,
+    unset: state.physics === 2 && !opts.run && !opts.flip ? unsetFeet(state, dist, opts.platform) : null,
+    guess,
   });
   if (state.weather && state.weather.kind === "rain") {
     err.sd += 0.12;
@@ -318,6 +376,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     targetId: opts.targetId || null,
     throwaway: !!opts.throwaway,
     error: err,
+    ...(guess > 0 ? { guess } : null),
     windDrift: drift,
     touched: [],
     releaseDef,
@@ -373,20 +432,37 @@ export const CATCH = {
   offFree: 0.55,
   offShare: 0.65,
   offDeep: 0.4, // the same share on a long throw, which he has time to run under
+  guessOff: 0.4, // more of it when he had a break to make first (aheadOfBreak), and less let go free
   // A defender on the ball first: nearer it than the receiver by `firstBy`,
   // with `firstOff` of the charged miss counted against the receiver.
   first: 1.0,
   firstBy: 0.3,
   firstOff: 0.6,
+  deepFirstOff: 0.45, // the same on a deep ball
   firstInt: 1,
   // The contest.
   contest: 1.6, // yards within which he contests it
+  // Deep, a defender running with the receiver keeps about a yard off the
+  // ball (cover-move.js COVER.strideOff), so the contest reaches farther:
+  // `wide` yards are taken off his distance, coming in from `wideFrom` yards
+  // downfield over the next `wideOver`, and it then spans `deepContest`.
+  wide: 0.42,
+  wideFrom: 14,
+  wideOver: 9,
+  deepContest: 1.5,
+  // A second defender at a deep catch takes `help` yards more off, all of
+  // it from `helpFull` yards in and none from `helpAt` out.
+  help: 0.4,
+  helpAt: 2.5,
+  helpFull: 1.2,
   floor: 0.5, // share of the catch left with him on the ball
   deepFloor: 0.42, // and on a deep ball
   pbu: 0.35,
   deepPbu: 0.02,
   pick: 0.24, // chance he takes it when he is on the ball with the receiver
   pickAt: 1.0, // yards within which he can
+  deepPick: 0.36, // the same two on a deep ball, where picks keep to the tightest contests
+  deepPickAt: 0.6,
   pickFront: 1.5, // times that with him between the ball and the passer
   underInt: 1.4,
   deepIntCut: 0.4,
@@ -399,13 +475,19 @@ export const CATCH = {
   hot: 0.94,
 };
 
+// How much of the deep contest applies to a ball caught `air` yards downfield.
+export const wideShare = (air) => clamp((air - CATCH.wideFrom) / CATCH.wideOver, 0, 1);
+// Yards a second defender `second` yards off takes off the first one's distance.
+export const helpOf = (second, air) => CATCH.help * wideShare(air) * clamp((CATCH.helpAt - second) / (CATCH.helpAt - CATCH.helpFull), 0, 1);
+
 // How far off the receiver a throw plays, in yards: where he is, or what
 // share of the miss his adjustment doesn't make good.
 function missOf(b, dr) {
   if (!b.aim) return dr;
   const off = hypot(b.target.x - b.aim.x, b.target.y - b.aim.y);
-  const k = CATCH.offShare + (CATCH.offDeep - CATCH.offShare) * clamp((b.T - 0.8) / 1.2, 0, 1);
-  return Math.max(dr, 0.3 + Math.max(0, off - CATCH.offFree) * k);
+  const g = b.guess || 0;
+  const k = CATCH.offShare + (CATCH.offDeep - CATCH.offShare) * clamp((b.T - 0.8) / 1.2, 0, 1) + CATCH.guessOff * g;
+  return Math.max(dr, 0.3 + Math.max(0, off - CATCH.offFree * (1 - g)) * k);
 }
 
 function laneContest(state, rng) {
@@ -622,8 +704,27 @@ function measuredCatch(state, rng, info) {
   const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
   const intShare = (1 - C.deepIntCut * deep) * (1 + (C.underInt - 1) * (1 - deep));
   const faces = (d) => Math.abs(angleDiff(d.facing, atan2(b.from.y - d.y, b.from.x - d.x))) < 1.4;
-  if (def && dd < C.first && (dd + C.firstBy < Math.max(dr, miss * C.firstOff) || dr > 1.7)) {
-    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare * C.firstInt;
+  let near = null;
+  let de = Infinity;
+  let second = Infinity;
+  const air = P.y - state.los;
+  const reach = CATCH_REACH_T * arrivalShare(air);
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const e = closingDistance(d, P, reach, rec);
+    if (e < de) {
+      second = de;
+      de = e;
+      near = d;
+    } else if (e < second) second = e;
+  }
+  const w = wideShare(air);
+  const mix = (a, z) => a + (z - a) * w;
+  const off = C.wide * w + helpOf(second, air);
+  const at = Math.max(0, dd - off);
+  de = Math.max(0, de - off);
+  if (def && at < C.first && (at + C.firstBy < Math.max(dr, miss * mix(C.firstOff, C.deepFirstOff)) || dr > 1.7)) {
+    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - at), 0, 0.85) * intShare * C.firstInt;
     const pInt = baseInt * catchVisibility(b, def);
     const r = rng.next();
     if (r < pInt) return { kind: "int", ...info };
@@ -635,28 +736,19 @@ function measuredCatch(state, rng, info) {
   const len = hypot(P.x - b.from.x, P.y - b.from.y);
   p -= Math.min(C.longMost, Math.max(0, len - C.longFrom) * C.longCost);
   p *= miss < 0.65 ? 1 : clamp(1 - (miss - 0.65) * 0.55, 0.2, 1);
-  let near = null;
-  let de = Infinity;
-  const reach = CATCH_REACH_T * arrivalShare(P.y - state.los);
-  for (const d of state.defense) {
-    if (d.rush && d.rush.phase !== "dropped") continue;
-    const e = closingDistance(d, P, reach, rec);
-    if (e < de) {
-      de = e;
-      near = d;
-    }
-  }
-  const contested = !!near && de < C.contest;
+  const span = mix(C.contest, C.deepContest);
+  const pickAt = mix(C.pickAt, C.deepPickAt);
+  const contested = !!near && de < span;
   if (contested) {
     const floor = C.floor + (C.deepFloor - C.floor) * deep;
-    p *= floor + (1 - floor) * clamp(de / C.contest, 0, 1);
-    if (def && dd < C.pickAt) {
+    p *= floor + (1 - floor) * clamp(de / span, 0, 1);
+    if (def && at < pickAt) {
       // Between the ball and the passer, he sees it first.
       const front = len > 1e-6 && ((def.x - P.x) * (b.from.x - P.x) + (def.y - P.y) * (b.from.y - P.y)) / len > 0;
-      const baseInt = C.pick * hawk * (1 - dd / C.pickAt) * intShare * (front ? C.pickFront : 1) * (faces(def) ? 1 : 0.55);
+      const baseInt = mix(C.pick, C.deepPick) * hawk * (1 - at / pickAt) * intShare * (front ? C.pickFront : 1) * (faces(def) ? 1 : 0.55);
       if (rng.chance(baseInt)) return { kind: catchVisibility(b, def) >= 1 ? "int" : "pbu", ...info };
     }
-    if (rng.chance((C.pbu + C.deepPbu * deep) * (C.contest - de))) return { kind: "pbu", ...info };
+    if (rng.chance((C.pbu + C.deepPbu * deep) * C.contest * (1 - de / span))) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < C.hotT && miss > 0.5) p *= C.hot;
   p = clamp(p, 0.05, 0.97);
