@@ -34,7 +34,10 @@ export function dropPathAt(s, t, out = { x: 0, y: 0 }) {
   let a = P[0], b = a;
   if (t >= last.t) a = b = last;
   else if (t > a.t) {
-    const i = Math.min(P.length - 2, Math.max(0, Math.floor(((t - a.t) / (last.t - a.t)) * (P.length - 1))));
+    // Samples are not always evenly spaced.
+    let i = Math.min(P.length - 2, Math.max(0, Math.floor(((t - a.t) / (last.t - a.t)) * (P.length - 1))));
+    while (i > 0 && P[i].t > t) i--;
+    while (i < P.length - 2 && P[i + 1].t < t) i++;
     a = P[i]; b = P[i + 1];
   }
   const k = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 0;
@@ -65,11 +68,33 @@ export function onRoute(r, s) {
   return measured(s) && !!run && !run.left && !!run.legs && !!run.legs[run.k] && !!r.attrs && r.attrs.body === 2 && (r.status === "route" || r.status === "check");
 }
 
+// On a route the coverage chose, he is taken to run straight on past his
+// next break until he has begun to show it.
+const blind = new WeakMap();
+function blindLegs(r) {
+  const run = r.route.run, legs = run.legs;
+  let k = run.k;
+  while (k < legs.length && !legs[k].kind) k++;
+  if (k >= legs.length) return legs;
+  let c = blind.get(legs);
+  if (!c) blind.set(legs, (c = { shown: -1, legs: [] }));
+  const L = legs[k];
+  if (k === run.k && c.shown < k) {
+    const left = L.l - ((r.x - L.ax) * L.ux + (r.y - L.ay) * L.uy);
+    const v = Math.hypot(r.vx || 0, r.vy || 0);
+    const slowing = left < L.lead + (v * v) / (2 * Math.max(1, L.dec)) && v > L.vEnd;
+    if (left < L.lead + 0.5 || (slowing && r.kin && r.kin.brake > 0.1)) c.shown = k;
+  }
+  if (c.shown >= k) return legs;
+  return (c.legs[k] ||= [...legs.slice(0, k), { ...L, kind: null, end: null, turn: 0, lead: 0, hold: 0, holdFor: 0, vEnd: L.v }]);
+}
+
 // His legs as drawn, whatever the coverage: a sit he plans against zone is
 // run through, so the camera gives nothing away before he shows it.
 const drawn = new WeakMap();
 function drawnLegs(r) {
   const run = r.route.run;
+  if (run.covert && !r.jetSnap) return blindLegs(r);
   if (!run.sits) return run.legs;
   let c = drawn.get(run.legs);
   if (!c) {

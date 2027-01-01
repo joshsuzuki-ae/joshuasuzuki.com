@@ -5,6 +5,7 @@
 import { arcAt } from "../../../js/gameday/interpolate.js";
 import { clamp, lerp, smooth, ease, wrap, tanOf, fovOf, who, settleFrom, trackSet, trackPlan, trackTo } from "./track.js";
 import { wasSeated } from "./free-scramble.js";
+import { struggleOf } from "./measured.js";
 import { createFollow, slackFor, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
 
 // ------------------------------------------------------------ the lens
@@ -254,15 +255,19 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   let skip = null;
   let ahead = 0;
   const c = what === "carry" ? who(s) : null;
-  const dead = s.phase === "dead" && what !== "tail";
+  // From contact on he is going down: come to rest where he will lie.
+  const fight = c ? struggleOf(s) : null;
+  const hit = fight && fight.carrier === c.id ? fight : null;
+  const dead = (s.phase === "dead" || !!hit) && what !== "tail";
   if (what === "air") {
     tx = b.target.x;
     ty = b.target.y;
     skip = b.targetId || (s.throwInfo && s.throwInfo.targetId);
     ahead = Math.max(0, (b.T || 1) - (now - (b.releaseT || 0)));
   } else if (what === "carry") {
-    tx = c.x + (dead ? 0 : (c.vx || 0) * lead);
-    ty = c.y + (dead ? 0 : (c.vy || 0) * lead);
+    const at = hit ? hit.spot : c;
+    tx = at.x + (dead ? 0 : (c.vx || 0) * lead);
+    ty = at.y + (dead ? 0 : (c.vy || 0) * lead);
     if (!dead) {
       tvx = c.vx || 0;
       tvy = c.vy || 0;
@@ -440,7 +445,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, 0.9, 3);
   } else if (stop && !braked) trackPlan(f.lens, lens, 0, 0.8, 1);
   // (He has stopped, so the head comes to rest on the man himself.)
-  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? Math.atan2(c.y - f.ey, c.x - f.ex) : toward, room, hold);
+  if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? hit ? Math.atan2(hit.spot.y - f.ey, hit.spot.x - f.ex) : Math.atan2(c.y - f.ey, c.x - f.ex) : toward, room, hold);
   f.free = true;
   f.what = what;
   if (!cut) {

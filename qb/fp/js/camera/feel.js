@@ -16,6 +16,7 @@ import { clamp, tanOf, fovOf, createTrack } from "./track.js";
 import { watch } from "./watch.js";
 import { weigh, fall } from "./run.js";
 import { chase } from "./chase.js";
+import { sacking, tackling, knocked, wasKnocked } from "./measured.js";
 import { handStart, handOn } from "./handover.js";
 import { createShake, stepShake, shakeOn, shakeLeft } from "./shake.js";
 import { createTurn, stepTurn, turnOn } from "./head-turn.js";
@@ -139,7 +140,11 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   f.of = of;
   f.mode = view.mode;
   f.kept = kit.keep;
-  if (view.shake > f.shaken + 0.05 && !ctx.calm) {
+  if (!kit.keep && !ctx.calm && knocked(f, s)) {
+    // The page's knock comes at the whistle; this one comes with the hit.
+    f.jolt = 1;
+    f.joltT = 0;
+  } else if (view.shake > f.shaken + 0.05 && !ctx.calm && !wasKnocked(f, s)) {
     f.jolt = view.shake;
     f.joltT = 0;
   }
@@ -171,7 +176,7 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
     f.joltT += dt;
     if (f.arrive < 1) f.arrive = Math.min(1, f.arrive + dt / ARRIVE.time);
     if (!sky) {
-      const live = !kit.keep && (s.phase === "presnap" || s.phase === "live");
+      const live = !kit.keep && (s.phase === "presnap" || (s.phase === "live" && !sacking(s) && !tackling(s)));
       if (s.phase === "live" && f.phase === "presnap" && !ctx.calm) f.knock = 0.03;
       weigh(f, view, s, ctx, dt, live);
     }
