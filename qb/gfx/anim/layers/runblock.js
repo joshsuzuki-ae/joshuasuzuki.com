@@ -140,11 +140,14 @@ export default function create() {
     if (cut) { o.fresh = true; o.set = false; o.steer = false; o.late = false; o.mode = NONE; o.was = null; o.ox.x = o.oy.x = o.ox.v = o.oy.v = 0; }
     else if (anew) {
       o.mode = NONE; o.was = null;
-      o.late = t > 0.3 && m.legs < 0.5;
+      // However early the handoff comes, a play that only now turns into
+      // a run finds him under way.
+      const mid = t > 0.3 || (W.runs && W.given && !W.called);
+      o.late = mid && m.legs < 0.5;
       o.holds = o.late ? 1 : 0;
       // Taken over in mid-stride, he eases across and keeps his way of running.
-      if (m.anim.started && m.legs > 0.5 && t > 0.3) { o.fresh = false; o.keeps = p.pos !== "OL" && !(m.trench && m.trench.w > 0.5); }
-      else if (o.fresh && t > 0.3 && o.w <= 0) { o.fresh = false; o.keeps = false; }
+      if (m.anim.started && m.legs > 0.5 && mid) { o.fresh = false; o.keeps = p.pos !== "OL" && !(m.trench && m.trench.w > 0.5); }
+      else if (o.fresh && mid && o.w <= 0) { o.fresh = false; o.keeps = false; }
       if (o.keeps) keepStyle(o.T, p);
       else { o.T.heavy = Math.max(0.6, o.heavy); o.T.slot = SLOT[p.label] ?? (m.seed % 13); }
     }
