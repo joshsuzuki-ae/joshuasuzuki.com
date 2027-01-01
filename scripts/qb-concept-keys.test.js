@@ -348,12 +348,14 @@ test("the move the record names is where he is when the ball arrives (and a jump
 test("watchKey keeps the read on the snap: who, when it started, every change of his move, and nothing once the ball is gone", async () => {
   const m = await load();
   const s = snapped(m, "stick", "cover3");
+  // (Times set on the earlier clock, moved by how much later this drop is.)
+  const shift = s.clock ? s.clock.shift : 0;
   let thrown = false;
   let atThrow = null;
   for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
     const rec = m.keys.watchKey(s);
     assert.equal(rec, s.keyMoves);
-    if (!thrown && s.phase === "live" && s.t >= 2.2) {
+    if (!thrown && s.phase === "live" && s.t >= 2.2 + shift) {
       m.engine.command(s, { type: "throw", id: s.byRole.f2.id, throwType: "bullet" });
       thrown = true;
     }
@@ -365,7 +367,7 @@ test("watchKey keeps the read on the snap: who, when it started, every change of
   assert.equal(rec.job, "flat");
   assert.equal(coverageOf(s, rec.id), "NB curlFlatS");
   assert.equal(rec.after, "f2");
-  assert.ok(rec.startedAt > 0.8 && rec.startedAt < 1.8, `the stick breaks at ${rec.startedAt}`);
+  assert.ok(rec.startedAt > 0.8 + shift && rec.startedAt < 1.8 + shift, `the stick breaks at ${rec.startedAt}`);
   assert.ok(rec.moves.length >= 1, "he makes a move while the ball is held");
   const names = m.offense.CONCEPTS.stick.keyRead.moves.map((x) => x.name);
   let last = rec.startedAt;
