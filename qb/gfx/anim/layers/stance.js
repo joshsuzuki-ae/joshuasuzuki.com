@@ -14,7 +14,7 @@ import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
-import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo, optionOf, optionPart } from "./stance/read.js";
+import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo, optionOf, optionPart, fakes, leftFake } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
@@ -159,6 +159,8 @@ export default function create() {
     if (p.routeKey === "mesh" && (d.run || d.mesh)) return "burst";
     // Kept in to block, a back comes through an option's mesh all the same.
     if (optionOf(s) && downhillAt(s, p, 0, 0) > 0) return "burst";
+    // So does one selling a fake, whether he blocks or runs on after it.
+    if (fakes(s, p)) return "burst";
     const r = p.route;
     // On the measured legs a screen man shows his block while he waits.
     const part = screenPart(s, p);
@@ -194,13 +196,14 @@ export default function create() {
     const go = sells ? -1 : startOf(p, s), clocked = timed(s) || go >= 0, line = mode === "set" || mode === "fire" || mode === "rush";
     const back = S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst");
     // A back coming for a handoff is his own until he opens for it.
-    const takes = clocked && back && mode === "burst" ? downhillAt(s, p, G.x0, G.y0) : -1;
+    const faking = mode === "burst" && fakes(s, p);
+    const takes = faking || (clocked && back && mode === "burst") ? downhillAt(s, p, G.x0, G.y0) : -1;
     P.opens = takes > 0 ? Math.max(0.22, opensAt(s, takes)) : -1; P.after = 0;
     const jab = P.opens > 0 && go < 0 ? jabOf(s) : null;
     let waits = -1;
     if (clocked) {
       const most = patience(s), late = back ? 1.15 : 1.0;
-      if (go >= 0) { delay = Math.max(delay, Math.min(go, late)); waits = Math.min(delay + 0.3, late + 0.05); }
+      if (go >= 0 && !faking) { delay = Math.max(delay, Math.min(go, late)); waits = Math.min(delay + 0.3, late + 0.05); }
       else if (P.opens > 0) {
         const leaves = meshGo(s);
         waits = clamp(leaves >= 0 ? leaves + 0.3 : P.opens - 0.1, most, 1.1);
@@ -223,7 +226,7 @@ export default function create() {
       G.relTo = Math.abs(off) > 0.07 ? -Math.sign(off) * clamp(0.35 + Math.abs(off) * 0.8, 0, 1) : 0;
     }
     if (slips) G.slips = true;
-    else if (go > 0.6 && back && p.routeKey !== "mesh") G.checks = true;
+    else if (go > 0.6 && !faking && back && p.routeKey !== "mesh") G.checks = true;
     else if (P.opens > 0) { G.loads = true; G.laid = meshGo(s) >= 0; }
     if (jab) { G.jabX = jab.dx; G.jabY = jab.dy; G.jab0 = jab.t0; G.jab1 = jab.t1; }
     P.mark = "";
@@ -644,6 +647,7 @@ export default function create() {
         const soon = released(G, I, p, G.timed ? t : 1);
         if (soon && G.timed) { from = Math.min(from, G.delay + 0.4); over = 0.25; }
         else if (soon && t > soon + 0.2) { from = Math.min(from, soon + 0.2); over = 0.25; }
+        if (P.opens > 0 && fakes(s, p)) { const off = leftFake(s, t); if (off >= 0 && off < from) { from = off; over = 0.25; } }
         if (mesh) { const at = meshFrom(G, s, P); if (t > at) { from = Math.min(from, at); over = 0.25; } }
         if (G.strides && P.brake >= 0) from = Math.min(from, Math.max(G.delay + 0.15, P.brake - 0.15));
       }
@@ -746,9 +750,9 @@ export default function create() {
       else if (!MINE.has(I.why)) leave(P, 0.22);
       else if (m.reach && m.reach.w > 0.05) leave(P, 0.2);
       if (!P.leaving && t > 0.12) {
-        const soon = released(G, I, p, t);
-        if (soon) leave(P, 0.25);
-        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !(G.laid && P.opens > 0 && optionOf(s)) && !(G.strides && G.stalks) && !G.slips && t - (G.timed ? G.delay : 0) < 0.4) {
+        const soon = released(G, I, p, t), faking = P.opens > 0 && fakes(s, p);
+        if (soon || (faking && leftFake(s, t) >= 0)) leave(P, 0.25);
+        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !faking && !(G.laid && P.opens > 0 && optionOf(s)) && !(G.strides && G.stalks) && !G.slips && t - (G.timed ? G.delay : 0) < 0.4) {
           switchTo(G, "set"); P.under = false; P.hold = Math.max(P.hold, 0.5); P.legsLead = 0.1;
         }
       }
