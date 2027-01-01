@@ -17,8 +17,10 @@ export const KEY_CLOCK = {
   look: 0.45, // how long before a throw the eyes go to the man
   steps: 2400, // most steps one studied throw is played (40 s)
   // How long a caught ball is carried, struggle included, where no study
-  // measured it: a short carry, so an unmeasured play is seldom overstated.
-  carry: 0.8,
+  // measured it: a short carry (three in four run longer, and it is the
+  // median with a defender within 1.5 yd), so an unmeasured play is seldom
+  // overstated.
+  carry: 1.1,
 };
 
 // Seconds from a press to the release, at the least. Throws that skip the

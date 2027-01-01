@@ -6,7 +6,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, step, autoThrowType, earliestRelease, windowAround, leadPoint, leadArm } from "../qb/js/sim/engine.js";
 import { analyzeSnap, freshSnap } from "../qb/js/sim/oracle.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
-import { readClockInfo } from "../qb/js/sim/clock-grade.js";
+import { readClockInfo, routeGetsOutOfBounds, CARRY_OUT } from "../qb/js/sim/clock-grade.js";
 import { keyMove, watchKey, KEY_REACH, KEY_THERE, KEY_GONE } from "../qb/js/sim/concept-keys.js";
 import { newSeries, playDuration, PLAY_PAD } from "../qb/js/sim/series.js";
 import { flightTime } from "../qb/js/sim/ball.js";
@@ -230,4 +230,18 @@ test("a play on the measured clock costs the game clock about its own length", (
   const ctx = { series: newSeries({ quarter: 4, clock: 60, los: 35, down: 2, togo: 8, us: 20, them: 27, timeouts: 1, twoMinute: true }), goal: { kind: "win", endQuarter: 4 } };
   const info = readClockInfo(s, { ...key.reads[0], oob: false, air: 6, ypa: 5, comp: 0.8, idealT: 2, span: 3.2 }, ctx);
   assert.equal(info.rem, 60 - playDuration(5.2, s));
+});
+
+test("with the clock to stop, a man running hard for the sideline is counted out from further in", () => {
+  const says = (more, physics = 2) => {
+    const targetClock = { edge: 20, aimEdge: 14, settled: false, workingBack: false, outward: 7.5, stopClock: true, ...more };
+    return routeGetsOutOfBounds({ physics, byId: {}, throwInfo: { targetId: "a", targetClock } }, { id: "a", route: "shallow" });
+  };
+  assert.ok(14 <= CARRY_OUT.seconds * 7.5);
+  assert.equal(says({}), true);
+  assert.equal(says({ aimEdge: 22 }), false, "too far in");
+  assert.equal(says({ aimEdge: 6, outward: CARRY_OUT.outward - 0.5 }), false, "too slow");
+  assert.equal(says({ workingBack: true }), false);
+  assert.equal(says({ stopClock: false }), false);
+  assert.equal(says({}, 1), false, "the earlier model keeps its rule");
 });
