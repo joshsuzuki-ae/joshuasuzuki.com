@@ -6,7 +6,7 @@ import { createSnap, command, step, leadPoint, leadArm, autoThrowType, catchCont
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRng } from "../qb/js/sim/rng.js";
-import { FLIGHT, CATCH, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
+import { FLIGHT, AIM, CATCH, wideShare, helpOf, unsetFeet, aheadOfBreak, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
 import { roomAt, lateFor } from "../qb/js/sim/ball-read.js";
 
 function snap(more = {}, clear = true) {
@@ -94,14 +94,14 @@ test("a hurried lob is led as the bullet that leaves his hand", () => {
 });
 
 // A bare catch point.
-function atCatch(off = 0, def = null) {
+function atCatch(off = 0, def = null, air = 15, help = null) {
   const s = { physics: 2, t: 1, los: 30, knobs: { ...KNOBS }, qb: { x: 26, y: 23, vx: 0, vy: 0 }, receivers: [], defense: [] };
-  const aim = { x: 26, y: 45 };
+  const aim = { x: 26, y: 30 + air };
   launch(s, aim, "bullet", { targetId: "r", pressure: "clean", platform: "set", eyeAngle: Math.PI / 2, noError: true }, createRng(1));
   s.ball.target.x += off;
   const P = s.ball.target;
   s.receivers.push({ id: "r", x: P.x, y: P.y, vx: 0, vy: 0, status: "route", attrs: { hands: 0.82 } });
-  if (def) s.defense.push({ id: "d", x: P.x + def[0], y: P.y + def[1], vx: 0, vy: 0, facing: -Math.PI / 2, attrs: { hands: 0.6, reach: 2.9 } });
+  for (const [i, at] of [def, help].entries()) if (at) s.defense.push({ id: `d${i}`, x: P.x + at[0], y: P.y + at[1], vx: 0, vy: 0, facing: -Math.PI / 2, attrs: { hands: 0.6, reach: 2.9 } });
   return s;
 }
 function rates(s, n = 3000) {
@@ -131,6 +131,44 @@ test("a defender on the ball contests it and can take it", () => {
   assert.ok(on.complete < by.complete && by.complete < off.complete);
   assert.ok(on.int > 0.01 && on.int < 0.5, `int ${on.int}`);
   assert.equal(off.int, 0);
+});
+
+test("deep, a defender a stride off still contests it, and a second one helps", () => {
+  assert.equal(wideShare(CATCH.wideFrom), 0);
+  assert.equal(wideShare(CATCH.wideFrom + CATCH.wideOver), 1);
+  assert.equal(helpOf(1, 10), 0);
+  assert.equal(helpOf(CATCH.helpAt, 30), 0);
+  const one = rates(atCatch(0, [1.1, 0], 30));
+  const two = rates(atCatch(0, [1.1, 0], 30, [-1.2, 0]));
+  const clear = rates(atCatch(0, [5, 0], 30));
+  assert.ok(one.complete < clear.complete - 0.3, `${one.complete} against ${clear.complete}`);
+  assert.ok(two.complete < one.complete, `${two.complete} against ${one.complete}`);
+  assert.ok(two.int > one.int && rates(atCatch(0, [0.7, 0], 30)).int > 0);
+});
+
+test("a throw well ahead of the break, or of the top of the drop, scatters more", () => {
+  const s = until(snap({ concept: "dagger" }), 1.5);
+  const dig = s.receivers.find((r) => r.route && r.route.key === "daggerDig");
+  const quick = s.receivers.find((r) => r.route && r.route.key === "shallow");
+  const ready = dig.route.run.readyT;
+  assert.ok(Number.isFinite(ready));
+  assert.equal(aheadOfBreak({ ...s, t: ready - AIM.guessOver - 0.01 }, dig, 1), 1);
+  assert.ok(aheadOfBreak({ ...s, t: ready }, dig, 1) <= AIM.guessIn);
+  assert.equal(aheadOfBreak({ ...s, t: ready + 1.5 }, dig, 1), 0);
+  assert.equal(aheadOfBreak(s, quick, 1), 0);
+  const top = s.drop.setTime;
+  assert.equal(unsetFeet({ ...s, t: top }, 20, "set"), null);
+  assert.equal(unsetFeet({ ...s, t: top - 0.05 }, 20, "set"), 0);
+  assert.ok(unsetFeet({ ...s, t: top - 0.3 }, 20, "dropping") > 0.2);
+  assert.ok(Math.abs(unsetFeet({ ...s, t: top - 0.8 }, 20, "dropping") - AIM.feetMost) < 1e-9);
+  assert.equal(unsetFeet({ ...s, t: top - 0.8 }, AIM.feetShort, "dropping"), 0);
+  until(s, ready - 0.6);
+  const b = release(s, dig.id, "bullet");
+  assert.ok(b.guess > 0.5 && b.error.parts.some((p) => p.label === "ahead of his break"));
+  const plain = atCatch(1.4);
+  const guessed = atCatch(1.4);
+  guessed.ball.guess = 1;
+  assert.ok(rates(guessed).complete < rates(plain).complete - 0.1);
 });
 
 test("a rusher held on a block seldom bats the ball", () => {
