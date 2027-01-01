@@ -189,9 +189,10 @@ export default function create() {
       const foe = s.conflictId != null && X.kind !== "run" && X.kind !== "fake" ? itemOf(F, s.conflictId) : null;
       if (foe) look = bearing(foe.x - m.frame.x, foe.y - m.frame.y);
       const aim = D && D.on && Number.isFinite(D.chest) ? wrap(D.chest - DOWNFIELD) : NaN;
+      const aimHip = Number.isFinite(aim) && Number.isFinite(D.hip) ? wrap(D.hip - DOWNFIELD) : NaN;
       // Beneath a body wholly this one's, the passer has no pose of his own to carry off.
       if ((X.option || (X.kind === "fake" && X.laid)) && C && C.took && giver.on && giver.w >= 1 && !m.cut && K.known === "keep" && K.rel < Infinity && !K.flip) C.took = null;
-      stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow, aim);
+      stepGiver(giver, m, X, shape, K, s, t, dt, m.cut, mate, look, allow, aim, aimHip);
       w = giver.on ? giver.w : 0;
       // While hidden, the stepper beneath keeps its feet under these.
       if (m.cut) letGo = false;

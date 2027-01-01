@@ -220,3 +220,27 @@ test("a faking back comes out of the fake smoothly, onto his route or into a blo
     assert.ok(turn < 12, `${what}: turned at ${turn} rad/s`);
   }
 });
+
+test("out of a drop fake opened to his left, chest and hips come round together", () => {
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const hips = (q) => { const g = q.fk.gq, x = g[4], y = g[5], z = g[6], w = g[7]; return q.frame.face - Math.atan2(2 * (x * z - w * y), 1 - 2 * (y * y + z * z)); };
+  for (const [c, f] of [["longDig", "aceTwins"], ["leakShot", "tight13"]]) {
+    for (const fps of [60, 20]) {
+      const s = snap(c, f, { dir: -1 }), what = `${c} ${f} at ${fps} fps`;
+      let yaw = null, turned = 0, rate = 0, dropped = false;
+      const o = show(s, { fps, past: 1, each({ q }) {
+        const G = q.exch, K = G && G.clock;
+        if (!K || !K.known || s.t < K.c1) return;
+        if (G.on && q.qb && q.qb.drop && q.qb.drop.on) dropped = true;
+        const y = hips(q);
+        if (yaw !== null) { const d = wrap(y - yaw); turned += d; rate = Math.max(rate, Math.abs(d) * fps); }
+        yaw = y;
+      } });
+      assert.ok(o.X.laid && o.X.style === "open" && o.X.way === 1 && !o.X.boot, `${what}: a drop fake opened left`);
+      assert.ok(dropped, `${what}: the drop takes over`);
+      assert.ok(turned > 0.8 && turned < 3.2, `${what}: spun on through, ${turned} rad`);
+      assert.ok(rate < 14, `${what}: hips turned at ${rate} rad/s`);
+      assert.ok(!o.q.exch.on);
+    }
+  }
+});

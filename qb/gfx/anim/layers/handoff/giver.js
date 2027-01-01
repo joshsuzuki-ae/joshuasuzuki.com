@@ -81,7 +81,8 @@ export function createGiver(m) {
   return { m, pose: newPose(m.sk), fk: makeFK(), tmp: newPose(m.sk), took: null, feet: createFeet(), sink: 0, knees: [0, 0], on: false, w: 0, cutOff: 1,
     B: { hip: 0, chest: 0, head: 0, nod: 0, h: 1, lx: 0, ly: 0, ox: 0, oy: 0 },
     G: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0, spin: 0, k: 1, wide: 0.22, deep: 0.08, toe: 0.15, loose: 0, drive: 0 },
-    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, left: false, mixed: NaN, run: 0, plan: null, clock: null, handed: false };
+    follow: 0, spin: 0, vx: 0, vy: 0, exit: NaN, aimed: false, under: NaN, underSet: false, called: false, short: false, share: 1, lag: 0, lagH: 0,
+    head: 0, chest: 0, hip: 0, hurry: 0, left: false, mixed: NaN, run: 0, plan: null, clock: null, handed: false };
 }
 
 // How much of him this has at `t`.
@@ -90,8 +91,8 @@ export function shareAt(K, t) {
 }
 
 // mate: { x, y } where the back is drawn. look: heading to read, or NaN.
-// `aim`: the heading the drop beneath is turning him to, or NaN.
-export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim = NaN) {
+// `aim`: the heading the drop beneath is turning him to, or NaN. `aimHip`: the same for his hips.
+export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim = NaN, aimHip = NaN) {
   const f = m.frame, k = f.k, I = m.intent, B = G.B;
   let w = shareAt(K, t);
   const first = cut || !G.on;
@@ -103,6 +104,10 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
     G.cutOff = clamp(G.cutOff + (allow ? dt / 0.2 : -dt / 0.22), 0, 1);
     if (K.hurry && t > K.c1) G.hurry = Math.min(1, G.hurry + dt / 0.25);
   }
+  const settles = X.style === "open" && K.known === "keep" && X.kind === "fake" && !!X.laid && !X.boot && !K.quick;
+  // A throw called while he is being handed back does not take him again.
+  if (settles && !first && t > K.c1) w = Math.min(w, G.share);
+  G.share = w;
   w *= smooth(0, 1, G.cutOff) * (1 - smooth(0, 1, G.hurry));
   G.w = w;
   if (w <= 1e-3) { if (G.on || K.known === "keep") G.left = true; G.on = false; return; }
@@ -134,7 +139,10 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   const held = a;
 
   // Out of it.
-  let back = 0;
+  let back = 0, again = false;
+  // Out of a laid fake under center, chest and hips go round the same way.
+  const named = settles && Number.isFinite(aim), called = settles && K.rel < Infinity && !K.flip;
+  const going = !first && Number.isFinite(G.exit);
   if (K.known && t > K.b0) {
     back = smooth(K.b0, Math.max(K.b1, K.b0 + 0.1), t);
     let goal;
@@ -175,12 +183,19 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
       goal = near(underChest, X.way * 0.6);
       if (goal * X.way > held * X.way + 0.3) goal -= X.way * TAU;
       if (!X.reverse && (held - goal) * X.way > 3.3) goal += X.way * TAU;
+      // A throw called just as he sets off takes him the short way.
+      if (going && called && (G.short || (!G.called && back < 0.3))) { goal = near(seen, held); G.short = true; }
     } else goal = near(underChest, 0);
     // The way round is chosen once.
     // A drop that takes over meanwhile may name another heading.
-    if (first || !Number.isFinite(G.exit)) G.exit = goal;
-    else G.exit += clamp(wrap(goal - G.exit) * damp(give && X.arc && t < K.D + X.carryFor * 0.75 ? 0.04 : 0.08, dt), -5 * dt, 5 * dt);
+    if (!going) { G.exit = goal; G.aimed = named; G.under = NaN; G.lag = G.lagH = 0; G.called = called; G.short = false; }
+    else if ((named && !G.aimed && back < 0.25) || (settles && G.short && !G.called)) {
+      // The drop names it, or a throw is called, a moment after he sets
+      // off: chosen again then, with what shows of the first guess carried off.
+      G.lag += (G.exit - goal) * back; G.exit = goal; again = true;
+    } else G.exit += clamp(wrap(goal - G.exit) * damp(give && X.arc && t < K.D + X.carryFor * 0.75 ? 0.04 : 0.08, dt), -5 * dt, 5 * dt);
     a = lerp(held, G.exit, back);
+    if (settles) { G.aimed = G.aimed || named; G.called = G.called || called; G.lag -= G.lag * damp(0.05, dt); a += G.lag; }
   } else G.exit = NaN;
 
   // Hips lead the opening and trail the chest in the gun.
@@ -190,11 +205,20 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
     hip = lead;
   } else hip = X.style === "cross" ? lerp(a, turnAt(X, S, K, Math.min(t, K.c0 + 0.1)) + 0.4 * G.follow, track) * HIPS : a * HIPS;
   if (K.known && t > K.b0) {
-    const uh = near(underHip, G.exit);
-    const gh = K.quick ? uh : Number.isFinite(X.roll) ? lerp(round(bearing(X.boot, -0.15), held, X.way, 0), uh, smooth(K.e0 - 0.35, K.e1 - 0.1, t)) : give ? lerp(G.exit, uh, smooth(K.e0 - 0.1, K.e1, t)) : X.kind === "fake" && X.boot ? lerp(open ? G.exit : G.exit * 0.85, uh, smooth(K.b0 + 0.3, K.b1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
+    let uh = near(underHip, G.exit);
     // Into a carry-out the hips lead.
     const hb = give ? smooth(K.b0 - 0.06, Math.max(K.b1, K.b0 + 0.1) - 0.06, t) : smooth(K.b0, Math.max(K.b1, K.b0 + 0.1) + 0.05, t);
+    if (settles) {
+      // Heads for where the drop will have them, beside the chest's goal,
+      // since the hips beneath may still be half a turn off.
+      const set = Number.isFinite(aimHip) && !G.short, to = set ? aimHip : underHip, had = Number.isFinite(G.under);
+      uh = near(to, set || !had || again ? G.exit : G.under);
+      if (had && (again || set !== G.underSet)) G.lagH += (G.under - uh) * hb;
+      G.under = uh; G.underSet = set; G.lagH -= G.lagH * damp(0.05, dt);
+    }
+    const gh = K.quick ? uh : Number.isFinite(X.roll) ? lerp(round(bearing(X.boot, -0.15), held, X.way, 0), uh, smooth(K.e0 - 0.35, K.e1 - 0.1, t)) : give ? lerp(G.exit, uh, smooth(K.e0 - 0.1, K.e1, t)) : X.kind === "fake" && X.boot ? lerp(open ? G.exit : G.exit * 0.85, uh, smooth(K.b0 + 0.3, K.b1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
     hip = lerp(hip, gh, hb);
+    if (settles) hip += G.lagH;
   }
   hip = a + clamp(hip - a, -1, 1);
 
@@ -301,5 +325,5 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   buildBody(G, m, B, dt, first);
   if (first) { G.took = null; G.handed = false; if (joined) takeOver(G, m, t < 0.1 ? 0.22 : 0.3); }
   carryOff(G, m, dt);
-  mixBody(G, m, w, X.kind === "fake" && !!X.laid && K.rel < Infinity);
+  mixBody(G, m, w, settles || (X.kind === "fake" && !!X.laid && K.rel < Infinity));
 }
