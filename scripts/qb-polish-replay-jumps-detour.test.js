@@ -37,7 +37,7 @@ function built(formation, concept, book, seed) {
 // A play in which a teammate goes round the quarterback: a play fake, or
 // any other where fakes keep clear of him. ["fixture", date, book] or
 // ["built", formation, concept, book, seed].
-const PLAY = ["fixture", "2026-12-28", "mcvay"];
+const PLAY = ["fixture", "2027-01-01", "shanahan"];
 const G = { fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1));
 const all = [...G.s.offense, ...G.s.defense];
 
