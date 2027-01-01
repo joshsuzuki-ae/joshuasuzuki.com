@@ -2920,15 +2920,23 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
   command(stUcShift, { type: "audible", concept: "mesh" });
   assert.equal(playDiagram(stUcShift, { play: slantFlat, book: "johnson" }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
 
-  // Sweep all 45 shipped Daily first snaps for Johnson (plus 2026-12-19 if rolled out of the window): card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
+  // Sweep all 45 shipped Daily first snaps for Johnson: card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
   const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
-  const shipped = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
-  const dates = shipped.includes("2026-12-19") ? shipped : ["2026-12-19", ...shipped];
-  // Jan 3's snap without a shift is checked as it was first drawn, beside the sweep.
+  const dates = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  // Jan 3's snap without a shift and Dec 19's with its Y-Shift are checked as they were first drawn, beside the sweep.
   const jan3 = await fixtureFirstOf("2027-01-03", "johnson");
+  const dec19Weather = { kind: "clear", mph: 4, wind: { x: -1.8892058271788579, y: -0.16559645115088212 } };
+  const dec19 = {
+    weather: dec19Weather,
+    scenarios: [{
+      daily: true, weather: dec19Weather, down: 1, togo: 10, los: 45, ballX: 23.583, quarter: "Q2", clock: "9:03", score: -10, us: 3, them: 13,
+      runCredibility: 0.6950659482041374, formation: "gunTrips", concept: "slantFlat", kill: "longDig", coverage: "cover2", dir: -1, book: "johnson",
+      play: { name: "Slant-Flat", type: "quick", condensed: false, motion: null, runType: null }, seed: 1065861643, formationRepeat: false, fallback: null,
+    }],
+  };
   let jan3Checked = false;
   let dec19Checked = false;
-  for (const [date, kept] of [...dates.map((d) => [d, null]), ["2027-01-03", jan3]]) {
+  for (const [date, kept] of [...dates.map((d) => [d, null]), ["2027-01-03", jan3], ["2026-12-19", dec19]]) {
     const { knobs, options } = dailyRequest(date, "johnson");
     const snapPath = path.join(snapsDir, `${date}.json`);
     const day = kept || (fs.existsSync(snapPath) ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books.johnson) : null);
@@ -2955,14 +2963,14 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
       }
     }
     assert.equal(sawShiftBark, actualShift, `Johnson ${date}: SHIFT! bark fires iff a man actually shifts (${actualShift})`);
-    if (kept) {
+    if (kept === jan3) {
       jan3Checked = true;
       assert.equal(actualShift, false, "Johnson Jan 3 has no shift");
       assert.equal(st.motionMan, null, "Johnson Jan 3 has no motion");
       assert.equal(sawShiftBark, false, "Johnson Jan 3 fires no SHIFT! bark");
       assert.equal(diag.title, "Slant-Flat", "Johnson Jan 3 card reads Slant-Flat");
     }
-    if (date === "2026-12-19") {
+    if (kept === dec19) {
       dec19Checked = true;
       assert.equal(actualShift, true, "Johnson Dec 19 has Y-Shift");
       assert.equal(sawShiftBark, true, "Johnson Dec 19 fires SHIFT! bark");
@@ -2988,7 +2996,7 @@ test("first-person Situations propagate stopClock through situations-flow and su
     { gradeSnap },
     { createSnap, command, step },
     { KNOBS },
-    { HASH_RIGHT },
+    { HASH_RIGHT, FIELD_WIDTH },
     { needsClockStop },
     { eyesLine },
   ] = await Promise.all([
@@ -3042,11 +3050,12 @@ test("first-person Situations propagate stopClock through situations-flow and su
 
   // Under SNAP_OPTIONS, stopClock=false slows and works back inside SIDELINE_OUTLET while stopClock=true holds SIDELINE_PAINT and steps out
   const baseSetup = { ...SNAP_OPTIONS, seed: 7, knobs: KNOBS, auto: true, ballX: HASH_RIGHT, formation: "gunTrips", dir: 1, concept: "slantFlat", kill: "stick", coverage: "cover3", los: 65, down: 1, togo: 10 };
-  // Dagger-Stick's flat is still open by the time he gets to the sideline. Each ball goes a moment after
-  // he has turned back inside (normal) or settled on the paint (stopClock).
+  // Each ball goes a moment after he has turned back inside (normal) or settled on the paint (stopClock).
   const lateFlat = (seed, stopClock) => {
-    const s = createSnap({ ...baseSetup, seed, formation: "gunDoubles", concept: "daggerStick", stopClock });
+    const s = createSnap({ ...baseSetup, seed, stopClock });
     command(s, { type: "snap" });
+    // No rush, so the ball can be held this long.
+    s.rushers = [];
     const flat = s.receivers.find((r) => r.routeKey === "flat");
     let since = null;
     let threw = false;
@@ -3056,6 +3065,13 @@ test("first-person Situations propagate stopClock through situations-flow and su
       if (since === null && !stopClock) assert.notEqual(flat.status, "settled", `normal flat settled at the sideline without working back (seed ${seed})`);
       if (since === null && there) since = s.t;
       if (!threw && since !== null && s.phase === "live" && s.t >= since + 0.1) {
+        // An open flat: the coverage is sent deep on the far side.
+        const away = flat.x < FIELD_WIDTH / 2 ? 1 : -1;
+        s.defense.filter((d) => !d.rush).forEach((d, k) => {
+          d.x = FIELD_WIDTH / 2 + away * (8 + k * 2);
+          d.y = s.los + 30;
+          d.vx = d.vy = 0;
+        });
         command(s, { type: "look", id: flat.id });
         command(s, { type: "throw", id: flat.id, throwType: "bullet" });
         threw = true;
@@ -3067,8 +3083,7 @@ test("first-person Situations propagate stopClock through situations-flow and su
   for (let seed = 1; seed <= 12; seed++) {
     const sNormal = lateFlat(seed, false);
     const sStop = lateFlat(seed, true);
-    // (A rush that gets home first leaves nothing to read.)
-    if (!sNormal.throwInfo || !sStop.throwInfo) continue;
+    assert.ok(sNormal.throwInfo && sStop.throwInfo, `both late flats are thrown (seed ${seed})`);
     assert.equal(sNormal.throwInfo.targetClock.workingBack, true, `normal flat works back inside SIDELINE_OUTLET under SNAP_OPTIONS (seed ${seed})`);
     assert.ok(sNormal.throwInfo.targetClock.edge >= 2.5, `normal flat stays inside SIDELINE_OUTLET (edge=${sNormal.throwInfo.targetClock.edge.toFixed(2)} yd)`);
     assert.equal(sStop.throwInfo.targetClock.workingBack, false, `stopClock flat does not work back inside (seed ${seed})`);
@@ -3578,12 +3593,12 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
 });
 
 test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live view until the play genuinely finishes before All-22 replay", async () => {
-  const [{ postPlayTiming, POST_PLAY_TIMING }, { createSnapFlow }, { createGameEvents, EV }, { unpack }, { createGame }, { KNOBS }, { SNAP_OPTIONS }] = await Promise.all([
+  const [{ postPlayTiming, POST_PLAY_TIMING }, { createSnapFlow }, { createGameEvents, EV }, { createGame, snapSetup }, { analyzeSnap }, { KNOBS }, { SNAP_OPTIONS }] = await Promise.all([
     fp("view.js"),
     load("js/app/snap-flow.js"),
     load("js/app/game-events.js"),
-    load("js/app/first-snaps.js"),
     sim("game.js"),
+    sim("oracle.js"),
     sim("knobs.js"),
     fp("options.js"),
   ]);
@@ -3616,18 +3631,16 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
     assert.ok(t.replay > t.whistle, `${label}: replay hands off after whistle (${t.replay}s > ${t.whistle}s)`);
   }
 
-  // 2. Live snap-flow integration across shipped snaps: YAC plays through naturally,
+  // 2. Live snap-flow integration across real snaps: YAC plays through naturally,
   //    deferSettle holds whistle/result on catches until tackle/OOB/TD finishes,
   //    and sacks settle immediately without deferring.
-  // Jan 24's touchdown is kept; the December dates keep their original draw.
-  const tdDay = await fixtureFirstOf("2027-01-24", "mcvay");
-  const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false, kept = null } = {}) => {
-    const snapPath = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
-    const daily = kept || (fs.existsSync(snapPath)
-      ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books[book])
-      : createGame("daily", KNOBS, { dateKey, playbook: book, asyncAnalyze: true }));
-    const sc = daily.scenarios[0];
-    const g = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: daily, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+  const dateKey = "2026-12-17";
+  const book = "shanahan";
+  const gameFor = (sc) => createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: { scenarios: [sc], weather: sc.weather }, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+  const runLive = (sc, { readIdx = 0, throwType = "bullet", holdForSack = false } = {}) => {
+    const g = gameFor(sc);
+    // The search runs without an answer key; nothing waits for one.
+    if (!sc.analysis) g.options.analyze = true;
     const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
     const events = createGameEvents();
     const noop = () => {};
@@ -3635,7 +3648,7 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
     const flow = createSnapFlow({
       app,
       events,
-      oracle: { analyze: async () => sc.analysis, daily: async () => daily },
+      oracle: { analyze: async () => sc.analysis, daily: async () => ({ scenarios: [sc], weather: sc.weather }) },
       prefs: { playbook: book },
       savePrefs: noop,
       tendencies: { observe: noop, finishDaily: noop },
@@ -3660,7 +3673,7 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
     }
     let threw = holdForSack;
     let yacSteps = 0;
-    const throwAt = app.state.beats[0] || 0.9;
+    const throwAt = (app.state.beats && app.state.beats[0]) || 0.9;
     for (let i = 0; i < 600 && app.state.phase !== "dead"; i++) {
       if (!threw && app.state.phase === "live" && app.state.t >= throwAt) {
         const rd = app.state.reads[readIdx];
@@ -3680,7 +3693,30 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
     return { s: app.state, app, flow, yacSteps, deferred: !!deferred, whistleBeforeRelease, entryBeforeRelease, whistleAfterRelease };
   };
 
-  const tackleRun = runShipped("2026-12-17", "shanahan", { readIdx: 1, throwType: "bullet" });
+  // Each outcome is the first that turns up over a few plays likely to give it, on a run of seeds.
+  // The snap found is then played again with its answer key in, as a Daily snap is.
+  const findRun = (plays, fits, opts = {}) => {
+    for (let seed = 1; seed <= 16; seed++) {
+      for (const [formation, concept, coverage, los, ...reads] of plays) {
+        for (const readIdx of reads.length ? reads : [0]) {
+          const weather = { kind: "clear", mph: 3, wind: { x: 0, y: 0 } };
+          const sc = { daily: true, weather, down: 1, togo: 10, los, ballX: 160 / 6, quarter: "Q2", clock: "8:00", score: 0, us: 7, them: 7, runCredibility: 0.5, formation, concept, kill: "stick", coverage, dir: 1, motion: null, seed };
+          const how = { ...opts, readIdx };
+          const found = runLive(sc, how);
+          if (!found.s.result || !fits(found.s.result, found)) continue;
+          sc.analysis = analyzeSnap({ ...snapSetup(gameFor(sc), sc), playerEyes: false });
+          const keyed = runLive(sc, how);
+          if (keyed.s.result && fits(keyed.s.result, keyed)) return keyed;
+        }
+      }
+    }
+    return null;
+  };
+  const caught = (r) => r.kind === "complete" && !r.turnover && !r.fumble;
+  const tackled = (r) => caught(r) && !r.td && !r.oob && !!r.by;
+
+  const tackleRun = findRun([["gunDoubles", "drive", "cover3", 59, 0, 1], ["gunTrips", "stick", "cover3", 50, 0, 1]], (r, run) => tackled(r) && run.yacSteps > 30);
+  assert.ok(tackleRun, "found an open catch run on before the tackle");
   assert.equal(tackleRun.s.result.kind, "complete");
   assert.ok(tackleRun.yacSteps > 30, `open catch continues through YAC before tackle (${tackleRun.yacSteps} steps)`);
   assert.equal(tackleRun.deferred, true, "tackle completion defers whistle & All-22 through the tackle fall");
@@ -3689,7 +3725,8 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.equal(tackleRun.whistleAfterRelease, true, "whistle fires once follow-through settles");
   assert.ok(tackleRun.app.frames.length > tackleRun.yacSteps, "All-22 replay captures full live + air + YAC frames");
 
-  const oobRun = runShipped("2026-12-16", "johnson", { readIdx: 0, throwType: "bullet" });
+  const oobRun = findRun([["gunTrips", "slantFlat", "cover2", 78, 1], ["gunTrips", "overWheel", "cover2", 70, 2], ["gunTrips", "longDig", "cover4", 70, 2], ["gunTrips", "flood", "cover2", 70, 2]], (r, run) => caught(r) && r.oob === true && run.yacSteps > 40);
+  assert.ok(oobRun, "found a sideline catch run on before going out");
   assert.equal(oobRun.s.result.kind, "complete");
   assert.equal(oobRun.s.result.oob, true);
   assert.ok(oobRun.yacSteps > 40, `sideline catch runs YAC before going OOB (${oobRun.yacSteps} steps)`);
@@ -3697,7 +3734,8 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.equal(oobRun.whistleBeforeRelease, false);
   assert.equal(oobRun.whistleAfterRelease, true);
 
-  const tdRun = runShipped("2027-01-24", "mcvay", { readIdx: 1, throwType: "bullet", kept: tdDay });
+  const tdRun = findRun([["gunDoubles", "verts", "cover2", 60, 2], ["gunDoubles", "flood", "cover2", 60, 0], ["gunDoubles", "drift", "cover2", 68, 1], ["gunDoubles", "verts", "cover2", 68, 2]], (r, run) => caught(r) && r.td === true && run.yacSteps > 80);
+  assert.ok(tdRun, "found a catch run into the end zone");
   assert.equal(tdRun.s.result.kind, "complete");
   assert.equal(tdRun.s.result.td, true);
   assert.ok(tdRun.yacSteps > 80, `TD catch continues through YAC into end zone (${tdRun.yacSteps} steps)`);
@@ -3705,13 +3743,16 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.equal(tdRun.whistleBeforeRelease, false);
   assert.equal(tdRun.whistleAfterRelease, true);
 
-  const contestedRun = runShipped("2026-12-17", "reid", { readIdx: 1, throwType: "bullet" });
+  // A defender within 1.3 yd of the ball as it is caught.
+  const contestedRun = findRun([["gunDoubles", "zIn", "cover3", 59, 0, 1, 2], ["gunDoubles", "drive", "cover1", 59, 0, 1, 2], ["gunTrips", "mesh", "cover2", 59, 0, 1, 2]], (r, run) => tackled(r) && run.s.catchInfo && run.s.catchInfo.dd < 1.3);
+  assert.ok(contestedRun, "found a contested catch");
   assert.equal(contestedRun.s.result.kind, "complete");
   assert.equal(contestedRun.deferred, true, "contested catch at contact still holds live helmet view through catch & tackle fall");
   assert.equal(contestedRun.whistleBeforeRelease, false);
   assert.equal(contestedRun.whistleAfterRelease, true);
 
-  const sackRun = runShipped("2026-12-16", "shanahan", { holdForSack: true });
+  const sackRun = findRun([["gunDoubles", "drive", "cover3", 73]], (r) => r.kind === "sack" && !r.fumble, { holdForSack: true });
+  assert.ok(sackRun, "found a sack");
   assert.equal(sackRun.s.result.kind, "sack");
   assert.equal(sackRun.deferred, false, "sack settles immediately with zero turf-staring hold");
   assert.equal(sackRun.whistleBeforeRelease, true, "sack whistle fires immediately");
@@ -5311,6 +5352,8 @@ test("first-person incompletion tail runs live and replay for ~1s across every i
       const t = (sub / 4) * DT;
       const sb = sampleTailBall(tail, t);
       assert.ok(sb.z >= BALL_TURF_Z - 1e-9, `seed ${seed}: sub-step z=${sb.z} >= ${BALL_TURF_Z}`);
+      // A hard bounce can touch down between two 60 Hz frames.
+      if (sb.z <= BALL_TURF_Z + 0.03) hitTurf = true;
     }
     if (missBallZ < 3.5) {
       assert.equal(hitTurf, true, `seed ${seed} (${bucket}): ball reached turf during tail (minZ=${minBallZ.toFixed(3)})`);
@@ -6943,13 +6986,17 @@ test("the sideline camera keeps clear of the chains and the down marker across t
 
 test("the gliding view leaves his aim alone and turns gently after the throw", async () => {
   const v = await fp("view.js");
-  const { state } = await daily();
-  const { command, step } = await snapIt(state);
+  const { state, command, step } = await called("gunDoubles", "texas");
   const look = { yaw: 0, pitch: 0 };
   const base = () => ({ eye: [state.qb.x, state.qb.y, 1.8], qbX: 0, qbY: 0, look, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true });
   const [a, b, ca, cb] = [v.createView(), v.createView(), base(), { ...base(), glide: true, lead: 0, softLook: true }];
+  // The ball goes to the read furthest from where he is looking, so the view has a turn to make.
+  const offLook = (rd) => {
+    const p = state.byId[rd.id];
+    return Math.abs(v.angleDiff(Math.PI / 2 + 0.7, Math.atan2(p.y - state.qb.y, p.x - state.qb.x)));
+  };
   for (let i = 0; i < 400 && state.phase === "live"; i++) {
-    if (i === 90) command(state, { type: "throw", id: state.reads[state.reads.length - 1].id });
+    if (i === 90) command(state, { type: "throw", id: state.reads.reduce((far, rd) => (offLook(rd) > offLook(far) ? rd : far)).id });
     step(state);
     look.yaw = Math.min(0.7, i * 0.03);
     look.pitch = -0.1;

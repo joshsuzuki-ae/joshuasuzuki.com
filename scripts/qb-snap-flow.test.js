@@ -14,6 +14,9 @@ import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit, HOLDS as VERB_HOLDS, CAME_OFF as VERB_CAME_OFF } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
+import { windupOf } from "../qb/js/sim/key-clock.js";
+import { KEY_MARGIN } from "../qb/js/sim/concept-keys.js";
+import { MOMENT, sackShake } from "../qb/js/app/play-moment.js";
 import { flowFor, playSnap as playThrough } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict, keyView } from "../qb/js/sim/read-ladder.js";
@@ -269,7 +272,8 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
 // A snap played headlessly with the key defender watched as the flow watches
 // him. `eyes(s)`, when given, is the receiver the player's eyes are on each
 // tick (the snap is then set up with the player's eyes, as first person's
-// mouse is); `to` is the role thrown to at `at` (default read 1).
+// mouse is); `to` is the role thrown to at `at` (default read 1), a time or
+// a test of the snap.
 function keyedSnap({ seed = 7, concept, formation, coverage, at, to = null, eyes = null }) {
   const s = createSnap({ seed, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: concept, coverage, auto: true, ...(eyes ? { playerEyes: true } : {}) });
   const before = [keyLine(s)];
@@ -279,7 +283,7 @@ function keyedSnap({ seed = 7, concept, formation, coverage, at, to = null, eyes
   let thrown = false;
   for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
     if (eyes && s.phase === "live" && s.ball.state === "held") command(s, { type: "look", id: eyes(s) });
-    if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: to ? s.byRole[to].id : s.reads[0].id, throwType: "bullet" });
+    if (!thrown && s.phase === "live" && (typeof at === "function" ? at(s) : s.t >= at)) thrown = command(s, { type: "throw", id: to ? s.byRole[to].id : s.reads[0].id, throwType: "bullet" });
     step(s);
     watchKeyDefender(s);
   }
@@ -366,15 +370,19 @@ test("the card's key line: the post safety is said to have jumped a route only w
   // show, not by seed: one where the old reading (the route he would be less late to) says he jumped and he never did.
   const under = { yankee: "f1", burnerPost: "f2" };
   const post = { yankee: "b1", burnerPost: "f1" };
-  const when = { yankee: 2.2, burnerPost: 3.2 };
-  const seen = { committed: 0, never: 0, nearerUnderButNever: 0, atCatch: 0 };
-  let theCase = null;
+  const STAYED = /^The key was the post safety \(No\. \d+\)\. He stayed on the post\.$/;
+  const seen = { committed: 0, never: 0, nearerUnderButNever: 0, atCatch: 0, stayed: 0 };
+  const leans = (km) => !!km && !!km.now && km.now !== "stays";
   for (const [concept, formation] of [["yankee", "iPro"], ["burnerPost", "gunTrips"]]) {
     if (!keyedSnap({ concept, formation, coverage: "cover3", at: 9 }).s.keyMoves) continue;
+    const lean = CONCEPTS[concept].keyRead.moves.find((m) => m.name !== "stays");
+    const route = concept === "yankee" ? "deep cross" : "dig";
     for (let seed = 1; seed <= 24; seed++) {
       for (const how of ["stare", "hold"]) {
-        // The post on its beat; held, the eyes leave the route under him 0.2 s after the fake ends.
-        const { s, line } = keyedSnap({ seed, concept, formation, coverage: "cover3", at: when[concept], to: post[concept], eyes: (st) => st.byRole[how === "hold" && st.t <= Math.max(st.drop.fake || 0, 0.75) + 0.2 ? under[concept] : post[concept]].id });
+        // The post on one of its beats. Every third snap waits for the lean to the route under him, up to a
+        // second past the last beat. Held, the eyes leave the route under him 0.2 s after the fake ends.
+        const at = seed % 3 === 0 ? (st) => leans(st.keyMoves) || st.t >= st.lastBeat + 1 : (st) => st.t >= st.beats[(seed >> 1) % st.beats.length] - windupOf(st);
+        const { s, line } = keyedSnap({ seed, concept, formation, coverage: "cover3", at, to: post[concept], eyes: (st) => st.byRole[how === "hold" && st.t <= Math.max(st.drop.fake || 0, 0.75) + 0.2 ? under[concept] : post[concept]].id });
         const km = s.keyMoves;
         if (!km || km.job !== "post") continue;
         const where = `${concept} seed ${seed}, ${how}: ${line}`;
@@ -395,17 +403,31 @@ test("the card's key line: the post safety is said to have jumped a route only w
         } else {
           seen.never++;
           // The old reading: the nearer of the two throws at the release was the route under him.
-          if (km.now && km.now !== "stays") {
+          const late = s.keySeen.late;
+          if (leans(km)) {
             seen.nearerUnderButNever++;
-            if (!theCase && how === "stare" && !saidWhere) theCase = { where, line };
+            // Late to the post by 0.6 s or more he has left it, and that is said without a jump.
+            if (!saidWhere) assert.match(line, late[post[concept]] >= 0.6 ? new RegExp(`\\. He left the post for the ${route}\\.$`) : STAYED, where);
+          }
+          // He stood over the post, and the catch bore it out. The lean seldom reads the route under him as the
+          // nearer one then, so it is put on the record of each such snap: the cross running by under him.
+          if (how === "stare" && STAYED.test(line) && s.keySeen.arrived) {
+            seen.stayed++;
+            const over = Math.min(late[post[concept]], 0.3);
+            s.keyMoves = { ...km, now: lean.name, moves: [...km.moves, { move: lean.name, to: lean.to, toId: s.byRole[lean.to].id, at: km.startedAt }] };
+            s.keySeen = { ...s.keySeen, late: { [post[concept]]: over, [under[concept]]: over - 2 * KEY_MARGIN } };
+            assert.match(keyLine(s), STAYED, `${where}, leaning to the ${route}`);
+            // The same lean with the post out of his reach.
+            s.keySeen = { ...s.keySeen, arrived: null, late: { [post[concept]]: 1, [under[concept]]: 0 } };
+            assert.ok(keyLine(s).endsWith(`He left the post for the ${route}.`), `${where}, gone from the post: ${keyLine(s)}`);
           }
         }
       }
     }
   }
   assert.ok(seen.committed >= 3 && seen.never >= 3, JSON.stringify(seen));
-  assert.ok(seen.nearerUnderButNever >= 1 && theCase, `a snap where he stood over the post while the route under him ran by: ${JSON.stringify(seen)}`);
-  assert.match(theCase.line, /^The key was the post safety \(No\. \d+\)\. He stayed on the post\.$/, theCase.where);
+  assert.ok(seen.nearerUnderButNever >= 1, `a snap where the route under him was the nearer throw and he never jumped it: ${JSON.stringify(seen)}`);
+  assert.ok(seen.stayed >= 3, `snaps where he stood over the post: ${JSON.stringify(seen)}`);
 });
 
 test("the card's key line: no card says a verb that doesn't hold up. Such a verb, and any verb with no count, is said only when the catch bears it out; otherwise the line says where he was when the ball came out, or only names him", async (t) => {
@@ -777,14 +799,17 @@ test("snap flow: a first snap handed in keyed under a game's own options is play
 test("snap flow: the first snap a game with its own options draws in the page is the one it can be handed (replaceSnap's, keyed with the engine working the eyes, packed as the first snaps are shipped), and handed in it plays the same snap, key, result and card", { timeout: 300000 }, async () => {
   const { flowFor, playSnap } = await import("./qb-sim/flow-player.mjs");
   const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // A shipped date-book whose first snap's key under these options fails the Daily's tests.
+  // Any Daily: the first snap's key under these options comes back beaten, so it fails the Daily's tests
+  // (key-answer.js) whichever snaps a redraw gives. That a real key can fail them is qb-calls.test.js's.
   const [dateKey, book] = ["2026-12-12", "johnson"];
   const { knobs, options } = dailyRequest(dateKey, book);
   const daily = createGame("daily", knobs, options);
+  const first = daily.scenarios[0];
+  const beaten = { ...first.analysis, beaten: true };
   const keysFor = (asked) => {
     const real = createOracle();
     return {
-      analyze: (setup) => (asked.push(["analyze", setup.seed, setup.playerEyes]), real.analyze(setup)),
+      analyze: (setup) => (asked.push(["analyze", setup.seed, setup.playerEyes]), setup.seed === first.seed ? Promise.resolve(beaten) : real.analyze(setup)),
       replace: (game, index, snapOptions) => (asked.push(["replace", index, snapOptions.playerEyes]), real.replace(game, index, snapOptions)),
     };
   };
@@ -800,7 +825,7 @@ test("snap flow: the first snap a game with its own options draws in the page is
   const page = await start(null);
   for (let i = 0; i < 20000 && !page.h.app.state; i++) await new Promise((r) => setTimeout(r, 0));
   const drawn = page.h.app.game.scenarios[0];
-  assert.ok(drawn.replaced, `${dateKey} ${book}: its first snap is replaced under the options (if a redraw kept it, pin another: first person's qb/fp/data/first-snap-verdicts.json lists them)`);
+  assert.ok(drawn.replaced, `${dateKey} ${book}: a first snap whose key fails is replaced under the options`);
   assert.deepEqual(page.asked.slice(0, 2), [["analyze", daily.scenarios[0].seed, false], ["replace", 0, false]], "keyed and redrawn with the engine working the eyes");
   assert.deepEqual(page.loading.filter((t) => /^Reading/.test(t)), ["Reading the defense…"], "and he waits for it");
 
@@ -1227,12 +1252,10 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 });
 
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
-  const dateKey = "2026-12-31";
-  const book = "johnson";
-  const snapUrl = new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url);
-  const day = unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]);
+  const dir = new URL("./fixtures/first-snaps/", import.meta.url);
+  const kept = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().flatMap((f) => Object.entries(JSON.parse(readFileSync(new URL(f, dir), "utf8")).books).map(([book, packed]) => ({ dateKey: f.slice(0, 10), book, day: unpack(packed) })));
 
-  const runSack = async (useMaxProtect) => {
+  const runSack = async ({ dateKey, book, day }, useMaxProtect) => {
     const banners = [];
     const shakes = [];
     const events = createGameEvents();
@@ -1289,22 +1312,41 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
     return { app, events, banners, shakes };
   };
 
-  // Without max protect on 2026-12-31 Johnson snap 1: blind-side strip sack.
-  const strip = await runSack(false);
+  // One shake, as hard as the hit was (play-moment.js sackShake), or the full one where no struggle came first.
+  const shaken = (run, what) => {
+    const T = run.app.state.tackle;
+    assert.deepEqual(run.shakes, [T ? sackShake(T) : 1], what);
+    assert.ok(run.shakes[0] >= MOMENT.sackShake[0] && run.shakes[0] <= 1, `${what}: ${run.shakes[0]}`);
+  };
+
+  // A snap found by how it ends: a blind-side strip sack as called, and a plain sack with max protect.
+  // The kept first snaps as drawn, then the same snaps on other dice.
+  let strip = null;
+  let plain = null;
+  for (let k = 0; k < kept.length * 4 && !plain; k++) {
+    const { dateKey, book, day } = kept[k % kept.length];
+    const sc = day.scenarios[0];
+    const snap = { dateKey, book, day: { ...day, scenarios: [{ ...sc, seed: sc.seed + Math.floor(k / kept.length) }] } };
+    const run = await runSack(snap, false);
+    if (!run.app.state.result || !run.app.state.result.fumble) continue;
+    const other = await runSack(snap, true);
+    const res = other.app.state.result;
+    if (res && res.kind === "sack" && !res.fumble) [strip, plain] = [run, other];
+  }
+  assert.ok(strip && plain, "a snap that ends in a strip sack, and in a plain sack with max protect");
   assert.equal(strip.app.state.result.kind, "sack");
   assert.equal(strip.app.state.result.fumble, true, "snap ends in a strip sack");
   assert.equal(strip.app.lastEntry.grade.label, "Strip sack");
   assert.deepEqual(strip.banners, [["Strip sack", "bad"]], "Strip sack banner must use the bad (red) tone");
-  assert.deepEqual(strip.shakes, [1], "Strip sack still triggers sack camera shake");
+  shaken(strip, "Strip sack still triggers sack camera shake");
   assert.ok(strip.events.log.some((e) => e.name === EV.SACK), "Strip sack emits EV.SACK for sack audio");
 
   // With max protect on the same snap: plain sack.
-  const plain = await runSack(true);
   assert.equal(plain.app.state.result.kind, "sack");
   assert.equal(plain.app.state.result.fumble, false);
   assert.equal(plain.app.lastEntry.grade.label, "Sack");
   assert.deepEqual(plain.banners, [["Sack", "bad"]], "plain Sack banner uses the bad (red) tone");
-  assert.deepEqual(plain.shakes, [1]);
+  shaken(plain, "plain Sack triggers sack camera shake");
   assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
 });
 
