@@ -5568,17 +5568,6 @@ test("the picture is the contest at the catch point, for every throw: the bracke
   assert.ok(kept.open < 0.6 && released.open < 0.6, said);
   assert.ok(released.open < kept.open + 0.15, said);
 });
-      command(s, { type: "snap" });
-      for (let k = 0; k < 600 && s.phase === "live" && s.t < 2.9; k++) step(s);
-      const x = readSnapshot(s).find((q) => s.byId[q.id].routeKey === "deepCross");
-      if (x) (sum += x.open), n++;
-    }
-    return sum / n;
-  };
-  const kept = at("max");
-  const released = at("check");
-  assert.ok(kept < 0.4 && released < 0.4, `the deep cross at 2.9 s reads ${kept.toFixed(2)} kept in, ${released.toFixed(2)} with checkdown released`);
-});
 
 test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
   const m = await load();
