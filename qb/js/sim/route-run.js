@@ -60,8 +60,9 @@ export const RUN = {
   early: 0.6,
   earlyK: 0.55,
   // The verticals a shot play reads run harder: pace, drive, and how soon
-  // they leave. A post saves most of it for after his break.
-  shot: { pace: 0.9, stem: 0.84, drive: 1.1, start: 0.5 },
+  // they leave. A post saves most of it for after his break; a tight end
+  // runs `te` under that pace.
+  shot: { pace: 0.9, stem: 0.84, drive: 1.1, start: 0.5, te: 0.05 },
   // A wheel is thrown once he has turned up and is this far downfield.
   wheelUp: 6,
   space: 1.1, // yards teammates keep between them
@@ -378,7 +379,7 @@ function mkLeg(run, a, i, j, ax, ay, bx, by, prev) {
     i, j, ax, ay, bx, by, l,
     ux: l > 1e-3 ? (bx - ax) / l : prev ? prev.ux : 0,
     uy: l > 1e-3 ? (by - ay) / l : prev ? prev.uy : 1,
-    v: run.cruise, vEnd: run.cruise, lead: 0, dec: a.decel * RUN.brakeStop, lat: a.lat * 0.7,
+    v: run.pace, vEnd: run.pace, lead: 0, dec: a.decel * RUN.brakeStop, lat: a.lat * 0.7,
     kind: null, turn: 0, hold: 0, holdFor: 0, drive: RUN.drive * run.body.drive, end: null, back: false,
     style: run.styles[i] ?? 0.5, wall: null, drawn: l, b: -1, quiet: false, used: 0,
     f: null, d0: 0, up: false, pivot: false, vEst: 0, vIn: 0,
@@ -564,7 +565,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     const v0 = Math.min(v, cap);
     return Math.min(cap, s0 - (s0 - v0) * exp(-timeToCover(a, v0, Math.max(0, len), cap) / tau));
   };
-  let d0 = run.d || 0;
+  let d0 = from ? run.d : 0;
   legs[0].used = lead0;
   for (let k = 0; k < legs.length; k++) {
     const L = legs[k];
@@ -603,7 +604,9 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     }
     let kept = row.kept;
     let lat = row.lat;
-    const arc = ARCS.has(route.key) || CROSS.has(route.key) || route.key === "wheel" || route.key === "checkdown" || L.up;
+    // A slant bends inside on a wide arc.
+    const slant = route.key === "slant" && k === 0;
+    const arc = slant || ARCS.has(route.key) || CROSS.has(route.key) || route.key === "wheel" || route.key === "checkdown" || L.up;
     if (deg >= RUN.square && !(arc && deg < 70) && !(k === 0 && v < 4.8 && deg < 72 && route.key !== "angle")) {
       L.kind = "square";
       kept = clamp(kept + lerp(-0.1, 0.08, L.style), 0.5, 0.97);
@@ -614,7 +617,8 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     } else {
       L.kind = "speed";
       lat *= lerp(1.12, 0.85, L.style);
-      if (arc) lat = Math.max(lat, 5);
+      if (slant) lat *= 0.6;
+      else if (arc) lat = Math.max(lat, 5);
       L.vEnd = kept < 1 && v > 4.8 ? v * kept : 99;
       L.dec = a.decel * 0.4;
       N.drive = RUN.drive * run.body.drive * (k === 0 ? 1 : 0.9);
@@ -626,13 +630,14 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     const half = Math.abs(th) / 2;
     const tan = sin(half) / cos(half);
     // The arc has to fit the legs either side of it.
-    const inRoom = (L.l - L.used) * (k === 0 && !lead0 ? (L.l < 5 ? 0.4 : 0.6) : 0.85);
+    const wheel = route.key === "wheel" && k === 0 && !lead0;
+    const inRoom = (L.l - L.used) * (wheel ? 0.9 : k === 0 && !lead0 ? (L.l < 5 && !slant ? 0.4 : 0.6) : 0.85);
     const outRoom = N.l * (N.end && !N.wall ? 0.45 : N.wall ? 0.5 : legs[k + 2] ? 0.5 : 0.8);
-    const most = Math.max(0.4, Math.min(inRoom, outRoom, L.kind === "square" ? RUN.leadSquare : RUN.leadSpeed));
+    const most = Math.max(0.4, Math.min(inRoom, outRoom, L.kind === "square" ? RUN.leadSquare : wheel ? 8 : RUN.leadSpeed));
     let need = RUN.leadK * ((vc * vc) / lat) * tan;
     if (need > most) {
       // Tighten the arc a little, then slow for it.
-      lat = Math.min(a.lat * (L.kind === "square" || arc ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
+      lat = Math.min(a.lat * (L.kind === "square" || (arc && !slant) ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
       const fit = Math.max(2.8, Math.sqrt((lat * most * 1.05) / (tan * RUN.leadK)));
       if (vc > fit) {
         vc = fit;
@@ -815,7 +820,7 @@ export function planRoute(state, r, o = {}) {
     clock: o.clock ?? edge < 2, los: state.los, qx: q.x, qy: q.y, jet: !!r.jetSnap, body: { ...body },
     legs: null, k: 0, cutT: -9, rel: null, ready: false, readyT: Infinity, now: 0, d: 0, grow: 0, push: 0,
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
-    key: route.key, shot: false, burst: null, heldUp: false, sitY: null, eased: false,
+    key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
@@ -827,11 +832,10 @@ export function planRoute(state, r, o = {}) {
   const room = Math.max(0, RUN.grow - base) * body.grow;
   run.grow = r.attrs.speed * (fast ? room : Math.min(room, RUN.growMid * body.grow));
   run.shot = isShot(state, r);
-  run.burst = null;
   if (run.shot) {
     const S = RUN.shot;
-    const most = S.pace + vary * 0.5;
-    share = Math.max(share, route.key === "post" ? S.stem + vary * 0.5 : most);
+    const most = S.pace + vary * 0.5 - (r.pos === "TE" || r.pos === "FB" ? S.te : 0);
+    share = Math.max(share, route.key === "post" ? Math.min(most, S.stem + vary * 0.5) : most);
     run.grow = r.attrs.speed * Math.max(0, most + 0.03 - share);
     run.burst = route.key === "post" ? Math.max(0, route.pts[0].y - r.y - 3) : 12;
     run.push = r.attrs.speed;
@@ -840,7 +844,7 @@ export function planRoute(state, r, o = {}) {
     run.push = r.attrs.speed;
     run.burst = 8;
   }
-  run.cruise = r.attrs.speed * share;
+  run.cruise = run.pace = r.attrs.speed * share;
   run.legs = layout(r, route, run, r.x, r.y, 0);
   // The release: a little sideways off the line, more against press.
   const L = run.legs[0];
@@ -1494,6 +1498,9 @@ export function trackBreaks(r, t) {
   const run = r.route.run;
   run.now = t;
   if (!run.ready && t >= run.readyT) run.ready = true;
+  // The pace he is running at now, for whoever reads it.
+  const L = run.legs[run.k];
+  if (run.grow && L && !L.back) run.cruise = paceAt(run, L, run.d);
   // Held up in a defender's hands: plan again once free.
   if (r.held < 1) run.heldUp = true;
   else if (run.heldUp) {
