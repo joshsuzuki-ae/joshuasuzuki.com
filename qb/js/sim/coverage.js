@@ -2,11 +2,15 @@ import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
+import { coverSteer, ballSteer, COVER } from "./cover-move.js";
+import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
 const EDGE_FLOOR = 0.35;
 const EDGE_BACK = 3; // yd/s a defender found outside the floor walks back in, once the QB is steered
 let guarded = false; // whether the snap being stepped has state.free; set on entry below
+let snapNow = null; // the snap being stepped, for the measured legs (cover-move.js)
+let onBall = false;
 
 // Keep every coverage defender in bounds without altering normal sideline play.
 function steer(d, tx, ty, dt, opts) {
@@ -21,7 +25,8 @@ function steer(d, tx, ty, dt, opts) {
     x = Math.min(x, FIELD_W - 1.2);
     opts = opts ? { ...opts, arrive: true } : { arrive: true };
   }
-  rawSteer(d, x, ty, dt, opts);
+  if (d.legs && d.attrs.body === 2) (onBall ? ballSteer : coverSteer)(snapNow, d, x, ty, dt, opts);
+  else rawSteer(d, x, ty, dt, opts);
   const nextX = d.x + d.vx * dt;
   if (guarded && (d.x < EDGE_FLOOR || d.x > FIELD_W - EDGE_FLOOR)) {
     // Already outside: closing that gap in one step would launch him.
@@ -135,6 +140,8 @@ function manCover(state, d, dt, a = d.ai.assign) {
     // toward him; to anything else he plays off what he sees.
     ty = r.y + Math.max(1.5, a.cushion0 - gained);
     if (seen.vy > 1 && seen.vy > 2 * Math.abs(seen.vx)) ty = Math.max(ty, d.y);
+    // On the measured legs he gives ground from the start, or a man at speed runs through him.
+    if (d.legs && d.attrs.body === 2 && state.t > COVER.read && a.cushion0 > 3) ty = Math.max(ty, d.y + COVER.give);
     d.faceTarget = { x: qb.x, y: qb.y };
     steer(d, clamp(seen.x + insideSign * 0.9, 0.8, FIELD_W - 0.8), ty, dt, { speedFrac: 0.6 });
     return;
@@ -156,7 +163,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
     // Off him, he gives ground as the man comes on: never planted on a
     // vertical stem.
     if (!trail) ty = Math.max(ty, d.y + seen.vy * lead);
-    const flip = cushion < 3 || r.y > d.y - 4;
+    const flip = d.legs && d.attrs.body === 2 ? cushion < COVER.flip || r.y > d.y - COVER.flip - 1 : cushion < 3 || r.y > d.y - 4;
     d.faceTarget = flip ? null : { x: qb.x, y: qb.y };
     if (!flip) tx = seen.x + insideSign * 0.9;
   } else {
@@ -968,7 +975,7 @@ function sideHasVertical(state, side) {
     if (r.routeKey === "deepCross") continue;
     if ((r.x - state.ballX) * side <= 0) continue;
     if (r.y - los > 5.5 || r.vy > 2.0) return true;
-    if (Math.abs(r.x - state.ballX) > 6 && state.t < 1.35) return true;
+    if (Math.abs(r.x - state.ballX) > 6 && state.t < 1.35 + (state.physics === 2 ? SHIFT : 0)) return true;
   }
   return false;
 }
@@ -1033,6 +1040,11 @@ function sitUnder(state, d, dt, r, lead = UNDER_LEAD, xBounds = null) {
 const LOOK_OVER = Math.PI / 4;
 function eyesOrRun(state, d, tx, ty) {
   const qb = state.qb;
+  if (d.legs && d.attrs.body === 2) {
+    // (cover-move.js opens his hips when his feet can't keep up.)
+    d.faceTarget = { x: qb.x, y: qb.y };
+    return;
+  }
   const run = atan2(ty - d.y, tx - d.x);
   const look = atan2(qb.y - d.y, qb.x - d.x);
   const over = Math.abs(atan2(sin(run - look), cos(run - look))) < LOOK_OVER;
@@ -1196,7 +1208,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
       if (z.palms) {
         // Two-read corner: #2 out to the flat fast means drive on him.
         const two = secondFrom(state, side);
-        if (two && two.y - los < 6 && Math.abs(two.vx) > 3 && Math.sign(two.vx) === side && state.t < 1.8) {
+        if (two && two.y - los < 6 && Math.abs(two.vx) > 3 && Math.sign(two.vx) === side && state.t < 1.8 + (state.physics === 2 ? SHIFT : 0)) {
           d.faceTarget = { x: qb.x, y: qb.y };
           const pr = project(two, 0.3);
           steer(d, pr.x, pr.y, dt, { arrive: false });
@@ -1286,12 +1298,21 @@ function quarterInsideRead(state, d, z) {
   }
   d.ai.jump = null;
   if (two && two.y - state.los > 7 && two.vy > 2.5) return two;
-  if (state.t > 1.0 && one && one.y - state.los > 8) return one;
+  if (state.t > 1.0 + (state.physics === 2 ? SHIFT : 0) && one && one.y - state.los > 8) return one;
   return null;
 }
 
 // After the throw: break on the ball once the defender has read it.
 export function reactToBall(state, d, dt) {
+  if (!d.legs) return readBall(state, d, dt);
+  snapNow = state;
+  onBall = true;
+  const out = readBall(state, d, dt);
+  onBall = false;
+  return out;
+}
+
+function readBall(state, d, dt) {
   guarded = !!state.free;
   const ball = state.ball;
   const tSince = state.t - ball.releaseT;
@@ -1324,6 +1345,7 @@ export function reactToBall(state, d, dt) {
 
 export function coverageStep(state, d, dt) {
   guarded = !!state.free;
+  snapNow = state;
   const a = d.ai.assign;
   if (state.ball.state === "air") {
     if (reactToBall(state, d, dt)) return;
