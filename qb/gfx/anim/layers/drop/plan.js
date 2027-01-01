@@ -31,15 +31,16 @@ export function stanceSpot(i, x, y, under, k, o = [0, 0, 0]) {
 
 // How far each foot reaches ahead of the hips along the drop, and holds
 // behind them. r: back foot in a shuffle; g: front foot gathering to it;
-// c, x: back and front foot crossing over; p: backpedalling.
+// c, x: back and front foot crossing over; p, q: back and front foot
+// backpedalling, each on its own track.
 const REACH = {
   r: { ahead: 0.66, behind: 0.46 }, g: { ahead: 0.36, behind: 0.68 },
   c: { ahead: 0.56, behind: 0.48 }, x: { ahead: 0.44, behind: 0.6 },
-  p: { ahead: 0.5, behind: 0.55 },
+  p: { ahead: 0.6, behind: 0.48 }, q: { ahead: 0.42, behind: 0.62 },
 };
 const STOP = 0.7; // the last reach of the back foot
 // How far one plant may lie beyond the one before.
-const SPAN = { rg: [-0.75, 0.04], gr: [0.25, 1.3], cx: [0.12, 1.6], xc: [0.2, 1.6], rx: [0.12, 1.6], cg: [-0.75, 0.04], gc: [0.25, 1.5], xr: [0.2, 1.6], pp: [0.1, 1.5] };
+const SPAN = { rg: [-0.75, 0.04], gr: [0.25, 1.3], cx: [0.12, 1.6], xc: [0.2, 1.6], rx: [0.12, 1.6], cg: [-0.75, 0.04], gc: [0.25, 1.5], xr: [0.2, 1.6], pq: [-0.1, 1.4], qp: [0.25, 1.6] };
 const spanOf = (p, q) => SPAN[p + q] || [0.1, 1.5];
 
 // ---- Which footwork.
@@ -48,7 +49,7 @@ function styleOf(R, D, peak, n) {
   const r = chance(R.seed, 7);
   if (n < 3) return { style: "shuffle", sure: true };
   if (R.from || R.fake) return { style: D > 2.2 || peak > 2.8 ? "crossover" : "shuffle", sure: false };
-  if (R.under) return { style: r < (n >= 5 ? 0.85 : 0.5) ? "crossover" : "shuffle", sure: false };
+  if (R.under) return { style: r < (n >= 5 ? 0.8 : 0.4) ? "crossover" : "backpedal", sure: false };
   if (n < 5) return { style: "shuffle", sure: true };
   return { style: r < 0.4 ? "crossover" : "shuffle", sure: false };
 }
@@ -111,10 +112,12 @@ function lay(Q, K, F, E, gv, keep) {
     let p;
     if (k === "r") p = Math.max(mid + 0.22, b[i] + 0.42);
     else if (k === "g") p = Math.max(b[i] - 0.08, Math.min(a[i - 1] - Q.gap, H(t[i] + gd[i] * 0.8) - R.behind + 0.08));
-    else p = mid + (k === "c" ? 0.05 : k === "x" ? -0.07 : 0);
+    else if (k === "p") p = mid + 0.14;
+    else if (k === "q") p = mid - 0.14;
+    else p = mid + (k === "c" ? 0.05 : -0.07);
     p += Q.jit[i];
     const lastL = !tail && i === s - 1;
-    if (lastL) p = k === "x" ? Math.max(Q.endL - 0.06, Math.min(Q.endL + 0.02, p)) : Q.endL - 0.05;
+    if (lastL) p = k === "x" || k === "q" ? Math.max(Q.endL - 0.06, Math.min(Q.endL + 0.02, p)) : Q.endL - 0.05;
     else p = Math.max(p, need[i]);
     let top = hi[i] + (lastL && k === "g" ? 0.06 : 0), bot = lo[i];
     if (i > 0) {
@@ -159,7 +162,7 @@ function kind(Q, n, tail, style) {
   const both = Q.R.under || Q.joined || n < 5 || chance(Q.R.seed, 8) < 0.4 || Q.peak > 3.3;
   for (let i = 0; i < m; i++) feet.push((s - i) % 2 ? 0 : 1);
   for (let i = 0; i < m; i++) {
-    if (style === "backpedal") { kinds.push("p"); continue; }
+    if (style === "backpedal") { kinds.push(feet[i] ? "p" : "q"); continue; }
     if (feet[i]) { kinds.push("r"); continue; }
     kinds.push(style === "crossover" && i < s && (both || i === s - 1) ? "x" : "g");
   }
@@ -169,6 +172,7 @@ function kind(Q, n, tail, style) {
     let x = 1 + vary(Q.R.seed, 20 + i, 0.04);
     // A shuffle gathers quickly and reaches a little longer.
     if (kinds[i] === "g") x *= 0.95; else if (kinds[i - 1] === "g") x *= 1.05;
+    if (kinds[i] === "q") x *= 0.96; else if (kinds[i - 1] === "q") x *= 1.04;
     if (i === s && kinds[i - 1] === "g") x *= 0.94;
     if (i > s) x *= 1.05;
     wts.push(x); sum += x;
@@ -289,8 +293,9 @@ export function planDrop(R, k, size = 1, join = null) {
 
   const S = styleOf(R, D, peak, called);
   let T = fit(Q, S.style);
-  // Feet cannot meet and part over ground covered this fast.
-  if (S.style === "shuffle" && T.n >= 3 && (!S.sure || T.cost > 6) && (T.cost > 0.8 || T.n !== T.want || T.tl || peak > 4.2)) {
+  // Left to choose, and where feet cannot meet and part over ground
+  // covered this fast, he crosses over.
+  if (S.style === "shuffle" && T.n >= 3 && (!S.sure || (!R.style && T.cost > 6)) && (T.cost > 0.8 || T.n !== T.want || T.tl || peak > 4.2)) {
     const X = fit(Q, "crossover");
     if (X.total < T.total - (S.sure ? 4 : 0.8)) T = X;
   }
@@ -300,15 +305,15 @@ export function planDrop(R, k, size = 1, join = null) {
 
   // How far open the hips go.
   const deep = smooth(1, 5, D);
-  const open = pedal ? 0.55 : cross ? lerp(1.55, 1.8, deep) : lerp(1.25, 1.42, deep);
+  const open = pedal ? lerp(1.05, 1.2, deep) : cross ? lerp(1.55, 1.8, deep) : lerp(1.25, 1.42, deep);
   const hipOpen = open + vary(seed, 4, 0.06);
-  const chestOpen = pedal ? 0.4 : clamp(hipOpen - (cross ? 0.5 : 0.22), 1.0, 1.3) + vary(seed, 5, 0.05);
+  const chestOpen = (pedal ? hipOpen - 0.15 : clamp(hipOpen - (cross ? 0.5 : 0.22), 1.0, 1.3)) + vary(seed, 5, 0.05);
 
   // Across the drop.
   const c = new Array(n).fill(0);
   for (let i = 0; i < n; i++) {
     const f = feet[i], kd = kinds[i];
-    if (pedal) c[i] = f ? 0.16 : -0.16;
+    if (pedal) c[i] = f ? 0.15 : -0.15;
     else if (f) c[i] = kd === "c" ? -0.1 : 0.1;
     else c[i] = kd === "x" ? 0.15 : -0.13;
     // Feet that meet stand a little further apart.
@@ -364,7 +369,7 @@ export function planDrop(R, k, size = 1, join = null) {
     if (last) yaw = clamp(DOWNFIELD - BASE.hip - 0.22, hip - 0.7, hip + 0.6);
     if (i === lastL) yaw = Math.max(DOWNFIELD - BASE.hip + (x ? 0.35 : after ? 0.62 : 0.55), x ? hip - 0.5 : -9);
     if (i === lastL) yaw = Math.min(yaw, hip + 0.5);
-    const kd = last ? "plant" : after ? "settle" : x ? "cross" : f || pedal ? "reach" : "gather";
+    const kd = last ? "plant" : after ? "settle" : x ? "cross" : f ? "reach" : "gather";
     let h = x ? lerp(0.12, 0.17, fast) : f ? lerp(0.09, 0.14, fast) : lerp(0.075, 0.11, fast);
     if (last) h = lerp(0.1, 0.15, fast);
     h = Math.max(0.07, h * clamp(0.6 + len * 0.5, 0.75, 1.1)) * size;
@@ -372,6 +377,7 @@ export function planDrop(R, k, size = 1, join = null) {
     // The crossing foot swings round in front; the back foot comes through behind.
     let bow = 0;
     if (x) bow = 0.1; else if (f && kinds[i - 1] === "x") bow = -0.1;
+    else if (pedal && i > 0 && !after) bow = f ? 0.05 : -0.05;
     const st = { i, f, t0: up, t1: t[i], to: [w[0], w[1], yaw], h, kind: kd, a: a[i], c: c[i], bx: cx * bow * u, by: cy * bow * u, g: g[i] || 0 };
     steps.push(st); prev[f] = st.to; prevI[f] = i;
   }

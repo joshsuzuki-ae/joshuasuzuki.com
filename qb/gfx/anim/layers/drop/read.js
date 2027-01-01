@@ -205,11 +205,8 @@ export function readDrop(s, from = 0, tape = false) {
   if (P.D < 0.3 || P.uy > (from ? -0.5 : -0.8) || P.bend > 1.2) return null;
   if (c && num(c.dropStart) && !from) P.go = P.known ? clamp(start, P.go - 0.15, P.go + 0.15) : start;
   const steps = calledSteps(s);
-  let style = c && STYLES.has(c.style) ? c.style : "";
-  // "backpedal" from under center names the drop, not the footwork, and a
-  // short drop from shotgun is shuffled whatever it is called.
-  if (under && style === "backpedal") style = "";
-  if (!under && style === "crossover" && steps > 0 && steps < 5 && !fake) style = "shuffle";
+  // Without one the planner chooses.
+  const style = c && STYLES.has(c.style) ? c.style : "";
   return { path: P, start: from || P.go, end, snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
 }
 

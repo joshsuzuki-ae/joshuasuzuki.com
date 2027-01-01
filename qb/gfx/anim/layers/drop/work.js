@@ -54,7 +54,7 @@ function create(G) {
   return {
     G, G0: G, join: null, on: false, w: 0, stage: "wait", why: "", next: 0, fresh: false, calm: 0,
     at: { x: 0, y: 0, a: 0, v: 0 }, mv: { x: 0, y: 0 }, b: {}, o: { x: 0, y: 0, yaw: 0, lift: 0, heel: 0 },
-    ex: 0, ey: 0, hip: DOWNFIELD, chest: DOWNFIELD, h: 0.95, ox: 0, oy: 0, lx: 0, ly: 0, twist: 0, go: 0, pulse: 0, give: 0,
+    ex: 0, ey: 0, rx: 0, ry: 0, dvx: 0, dvy: 0, hip: DOWNFIELD, chest: DOWNFIELD, h: 0.95, ox: 0, oy: 0, lx: 0, ly: 0, twist: 0, go: 0, pulse: 0, give: 0,
     // The pocket.
     ax: 0, ay: 0, line: DOWNFIELD, gx: 0, gy: 0, queue: [], move: null, seen: -1, beats: 0, rest: 0, spot: [0, 0, 0],
     since: 0, slack: 0, square: 0, push: 0, px: 0, py: 0, dip: 0, still: 0, gH: undefined, gC: undefined,
@@ -90,6 +90,13 @@ export function stepDrop(C, m, F, dt, init, line) {
   const most = (riding ? 1.35 : G.P.guess ? 1.0 : 0.55) * Math.max(1, u * 0.8) + (G.R.from ? 0.3 : 0);
   const speed = hyp(C.vx, C.vy);
   D.riding = riding;
+  // How fast he is being taken off the plan.
+  if (riding || G.P.guess) {
+    const q = pathAt(G.P, t + 0.05, D.at2 || (D.at2 = {})), vx = C.vx - (q.x - D.at.x) / 0.05, vy = C.vy - (q.y - D.at.y) / 0.05;
+    const kk = first ? 1 : damp(0.03, dt);
+    D.dvx += (vx - D.dvx) * kk; D.dvy += (vy - D.dvy) * kk;
+  } else D.dvx = D.dvy = 0;
+  D.rx = ex; D.ry = ey;
   const gone = !!C.free || mode === "after" || !!tackleAt(s, t) || (!!s.scramble && t >= (s.scramble.t0 ?? 0));
   const quick = !!th && !th.full && !th.done;
 
@@ -123,6 +130,7 @@ export function stepDrop(C, m, F, dt, init, line) {
     else if (th && th.full && !th.quit && !th.done && !th.G && leavesToGait(th, C, D)) leave(D, C, "throw");
     else if (D.stage === "drop") {
       if (err > most) leave(D, C, "off");
+      else if (riding && stranded(D, C, t)) leave(D, C, "off");
       else if (!tape && s.qbSet && t < G.R.end - 0.15) leave(D, C, "cut short");
       else if (t > G.last - 0.1 && t < G.done + 0.1 && moveBefore(s, t) && moveBefore(s, t).t0 > G.last - 0.3) settleIn(D, C, s, t, line, false);
     } else if (D.stage === "pocket") {
@@ -140,7 +148,7 @@ export function stepDrop(C, m, F, dt, init, line) {
   // How much of his body follows.
   const want = D.on ? 1 : 0;
   if (first) D.w = want;
-  else D.w = clamp(D.w + (want ? dt / (D.back ? 0.4 : G.R.from ? 0.45 : 0.2) : -dt / (C.free ? 0.2 : 0.35)), 0, 1);
+  else D.w = clamp(D.w + (want ? dt / (D.back ? 0.4 : G.R.from ? 0.45 : 0.2) : -dt / (C.free ? 0.25 : 0.35)), 0, 1);
   if (!D.on && D.w <= 0) return null;
 
   if (D.on) {
@@ -180,20 +188,45 @@ function leave(D, C, why, first = false) {
   handBack(C);
 }
 
-// Gives the feet to the usual stepper as they are.
-function handBack(C) {
+// Steered across his drop so far that a planted foot cannot hold until
+// its turn comes.
+function stranded(D, C, t) {
+  const G = D.G, u = G.u;
   for (const ft of C.feet) {
+    if (ft.sw || hyp(ft.x - C.X - C.ox.x, ft.y - C.Y - C.oy.x) / u < 0.68) continue;
+    let up = Infinity;
+    for (let j = D.next; j < G.steps.length; j++) if (G.steps[j].f === ft.i) { up = G.steps[j].t0; break; }
+    if (up - t > 0.08 && hyp(D.dvx, D.dvy) > 0.8) return true;
+  }
+  return false;
+}
+
+// Gives the feet to the usual stepper as they are. A foot in the air
+// keeps its pace and comes down where that stepper would put it.
+function handBack(C) {
+  const A = C.feet, k = C.k, moving = C.v > 0.6;
+  for (const ft of A) {
     const S = ft.sw;
     if (!S || !S.drop) continue;
-    const rem = clamp((1 - S.u) * S.dur, 0.12, 0.24), far = hyp(S.tx - ft.x, S.ty - ft.y) / C.k;
+    const o = A[1 - ft.i], later = !!o.sw && (o.sw.drop ? o.sw.t1 > S.t1 : (1 - o.sw.u) * o.sw.dur > (1 - S.u) * S.dur);
+    const rem = clamp((1 - S.u) * S.dur, moving ? 0.14 : 0.12, moving ? (later ? 0.2 : 0.26) : 0.22), far = hyp(S.tx - ft.x, S.ty - ft.y) / k;
     let tx = S.tx, ty = S.ty;
-    // No further than he will be able to reach.
-    const nx = C.X + C.vx * rem, ny = C.Y + C.vy * rem, d = hyp(tx - nx, ty - ny) / (0.46 * C.k);
+    const nx = C.X + C.ox.x + C.vx * rem, ny = C.Y + C.oy.x + C.vy * rem, d = hyp(tx - nx, ty - ny) / (0.46 * k);
     if (d > 1) { tx = nx + (tx - nx) / d; ty = ny + (ty - ny) / d; }
-    ft.sw = { x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur: rem, h: Math.min(0.06, 0.02 + far * 0.08), to: [tx, ty, S.tyaw], tx, ty, tyaw: S.tyaw, set: true, by: [0, 0] };
+    const sp = hyp(ft.vx || 0, ft.vy || 0), q = sp > 12 * k ? (12 * k) / sp : 1;
+    ft.sw = { x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur: rem, h: Math.min(0.08, 0.02 + far * 0.08), to: null, tx, ty, tyaw: S.tyaw, set: true, by: [0, 0], g: 0,
+      cv: [(ft.vx || 0) * q * rem, (ft.vy || 0) * q * rem] };
+    if (!later) { C.lastLift = ft.i; C.sinceLift = Math.max(0, 0.3 - rem); }
   }
-  C.gait = C.v > 0.6 ? 1 : 0; C.rest = 0; C.fixing = false; C.chop = 0.5;
+  C.gait = moving ? 1 : 0; C.rest = 0; C.fixing = false; C.chop = 0.5;
   C.n = Math.max(C.n, 1);
+}
+
+// Where a foot handed back in the air is at `u` of what was left of its
+// step: on with the pace it had, then down onto its mark.
+export function handedAt(S, ft, u) {
+  const u2 = u * u, u3 = u2 * u, a = u3 - 2 * u2 + u, b = 3 * u2 - 2 * u3;
+  ft.x = S.x + S.cv[0] * a + (S.tx - S.x) * b; ft.y = S.y + S.cv[1] * a + (S.ty - S.y) * b;
 }
 
 // ---- Body.
@@ -339,8 +372,8 @@ export function dropFeet(C, m, dt, init) {
       // Where he will be off the plan by the time it lands.
       let ox = D.ex, oy = D.ey;
       if (G.P.guess || D.riding) {
-        const rem = st.t1 - t, q = pathAt(G.P, st.t1, D.at2 || (D.at2 = {}));
-        ox = clamp(C.X + C.vx * rem - q.x, D.ex - 0.3 * u, D.ex + 0.3 * u); oy = clamp(C.Y + C.vy * rem - q.y, D.ey - 0.3 * u, D.ey + 0.3 * u);
+        const rem = st.t1 - t, lim = (D.riding ? 0.6 : 0.3) * u;
+        ox = D.rx + clamp(D.dvx * rem, -lim, lim); oy = D.ry + clamp(D.dvy * rem, -lim, lim);
       }
       if (t - st.t0 > 0.05) begin(D, C, ft, { ...st, t0: t, t1: Math.max(st.t1, t + 0.16) }, ox, oy);
       else begin(D, C, ft, st, ox, oy);
@@ -353,7 +386,16 @@ export function dropFeet(C, m, dt, init) {
     const S = ft.sw;
     if (S && S.drop) {
       // A landing follows him a little if he strays from the plan.
-      if (D.stage === "drop" && S.u < 0.6 && !G.P.guess) {
+      if (D.stage === "drop" && (D.riding || G.P.guess) && S.drop.i !== undefined && S.u < 0.9) {
+        const rem = Math.max(0, S.t1 - t), lim = (D.riding ? 0.6 : 0.3) * u;
+        let mx = (D.rx + clamp(D.dvx * rem, -lim, lim) - S.ox), my = (D.ry + clamp(D.dvy * rem, -lim, lim) - S.oy);
+        const kk = damp(0.04, dt) * (1 - smooth(0.7, 0.9, S.u));
+        mx *= kk; my *= kk;
+        const n = hyp(mx, my), most = (6 * u * dt) / Math.max(0.3, ease(S.u));
+        if (n > most) { mx *= most / n; my *= most / n; }
+        S.ox += mx; S.oy += my;
+        S.tx = S.drop.to[0] + S.ox; S.ty = S.drop.to[1] + S.oy;
+      } else if (D.stage === "drop" && S.u < 0.6 && !G.P.guess && !D.riding) {
         const kk = damp(0.08, dt) * (1 - smooth(0.3, 0.6, S.u));
         S.ox += (D.ex - S.ox) * kk; S.oy += (D.ey - S.oy) * kk;
         S.tx = S.drop.to[0] + S.ox; S.ty = S.drop.to[1] + S.oy;

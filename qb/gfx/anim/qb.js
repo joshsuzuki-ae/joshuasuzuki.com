@@ -16,7 +16,7 @@ import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
 import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
-import { stepDrop, dropFeet, dropTaken, trackTurn } from "./layers/drop/work.js";
+import { stepDrop, dropFeet, dropTaken, trackTurn, handedAt } from "./layers/drop/work.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
 
@@ -422,7 +422,8 @@ function think(C, m, F, dt, ahead) {
       chestG = lerp(chestG, C.fakeTo + clamp(C.fakeSide * 0.5, -0.4, 0.4), fk_ * (1 - 0.7 * sq));
     }
   }
-  if (ww > 0) { hipG += wrap(W.hip - hipG) * ww; chestG += wrap(W.chest - chestG) * ww; }
+  // Both are unwound about downfield, so the blend goes round the front.
+  if (ww > 0) { hipG = lerp(hipG, W.hip, ww); chestG = lerp(chestG, W.chest, ww); }
   if (mode === "after") C.ending = Math.max(0, C.ending - dt / 0.4);
   if (kept) C.ending = kept.b[4];
   C.dropping = dropping;
@@ -888,7 +889,7 @@ function feet(C, m, dt, init) {
         }
       }
       const u = S.u, e = S.g ? freeGlide(u, S.g) : ease(u), arc = Math.sin(Math.PI * u), up = Math.sin(Math.PI * (u + 0.1 * arc));
-      ft.x = lerp(S.x, S.tx, e); ft.y = lerp(S.y, S.ty, e);
+      if (S.cv) handedAt(S, ft, u); else { ft.x = lerp(S.x, S.tx, e); ft.y = lerp(S.y, S.ty, e); }
       // Carried round the other foot, the left one in front.
       if (!S.by) {
         const o = A[1 - ft.i], px = S.tx - S.x, py = S.ty - S.y, pl = hyp(px, py) || 1e-6, qx = px / pl, qy = py / pl;
@@ -962,7 +963,7 @@ function build(C, m, F, dt) {
   }
   const gw = cast ? cast.gw : 0;
   C.deep = first ? gw : C.deep + clamp(gw - C.deep, -dt / 0.4, dt / 0.2);
-  const drop = clamp(h - need, 0, lerp(lerp(C.drop && C.drop.on ? 0.12 : 0.07, C.drop && C.drop.on ? 0.12 : 0.1, 1 - C.run.x), 0.16, C.deep));
+  const dw = C.drop ? C.drop.w : 0, drop = clamp(h - need, 0, lerp(lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.12, dw), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
   h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
