@@ -149,7 +149,7 @@ export default function make() {
           const slow = C.owns ? v < 2.8 : v < 2.0;
           const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
           // Gathering to break and driving out of it are his own.
-          const brk = v < 6.5 && (R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5) || R.soon > (C.owns ? 0 : 0.5));
+          const brk = v < 6.5 && (R.bites || R.brkT < 0.75 || R.gather > (C.owns ? 0.25 : 0.5) || R.soon > (C.owns ? 0 : 0.5));
           C.owns = C.snap ? v < 2.2 || (S.flip !== 0 && v < 7.5) : !!(turning || slow || across || brk);
           if (C.owns && !brk && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
           // Half way through handing over, he sees it through unless he must turn.
@@ -207,7 +207,7 @@ export default function make() {
     const a = m.anim, S = a.steer, R = C.read, A = ask, h = a.heading, tech = R.tech;
     const press = tech === "press", ketch = tech === "catch" && R.kind !== 2, man = press || ketch || (tech === "off" && R.kind !== 2);
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
-    A.jam = R.jam; A.wait = R.wait;
+    A.jam = R.jam; A.wait = R.wait; A.fit = S.tech ? R.fit : 0;
     A.bailT = R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9;
     A.brkT = S.tech ? R.brkT : 9; A.brkWay = R.brkWay; A.gather = S.tech ? R.gather : 0; A.round = S.tech ? R.round : 0;
     // Letting go, he keeps the carriage he had.
@@ -236,6 +236,8 @@ export default function make() {
       look = S.flip ? h + S.flip * Math.min(0.45, S.flipT * 6, Math.abs(wrap(S.goal - h))) : S.goal;
       if (R.has && R.far < 6 && !air && Math.abs(wrap(R.toMan - S.goal)) < 2.2 && m.intent.vy > 0 && (press || !S.flip || Math.abs(wrap(R.toMan - h)) < 1.2)) look = R.toMan;
     }
+    // Fooled by a fake, his eyes stay on the mesh.
+    if (R.bite > 0.01 && !S.flip) look += clamp(wrap(R.toFake - look), -1.6, 1.6) * R.bite;
     A.look = look;
     let chest = clamp(wrap(look - h), -1.5, 1.5) * 0.35;
     if (S.bail > 0.05) chest = R.K.inside * 0.6 * S.bail + chest * (1 - S.bail);
@@ -324,6 +326,7 @@ export default function make() {
           eyes = (1 - smooth(2.0, 3.2, far * Math.min(k, 1.3))) * (1 - smooth(2.3, 2.9, off)) * (1 - smooth(5, 9, rv)) * late * busy;
           // Running with him counts for more than drifting past him.
           eyes *= 0.6 + 0.4 * smooth(1.5, 4, v);
+          if (St.tech) eyes *= 1 - C.read.bite;
         }
         twist = clamp(rel * 0.35, -0.35, 0.35) * Math.max(hand, eyes * 0.6);
         tip = Math.sign(rel) * 0.07 * hand * smooth(span * 0.8, span * 1.15, far) * smooth(0.5, 1.3, off);

@@ -14,7 +14,7 @@ const sp = () => ({ x: 0, v: 0 });
 const ph01 = (x) => x - Math.floor(x);
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const foot = () => ({ x: 0, y: 0, yaw: 0, down: true, t: 0, u: 0, dur: 0.25, ox: 0, oy: 0, mx: 0, my: 0, tx: 0, ty: 0, yaw0: 0, yaw1: 0, lift: 0, lift0: 0, h: 0.1, heel: 0.15, heel0: 0.15, w: 1, c: 0.2, bow: 0, role: 0, kick: 0, soft: 0, plants: false, hold: 0, splay: 0 });
-const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull", "fore", "burst", "side0", "arms", "push", "sit", "fire", "set", "beat", "hard"];
+const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull", "fore", "burst", "side0", "arms", "push", "sit", "fire", "set", "beat", "hard", "fit"];
 
 export function createSteps(sk, seed) {
   const j = (k) => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
@@ -381,7 +381,7 @@ function swingFoot(G, i, dt) {
 }
 
 // What the body is asked this frame, filled by the caller.
-export const ask = { look: 0, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: 0, open: false, flip: 0, flipT: 9, goal: 0, sync: NaN, pull: 0, stag: 0.5, bailT: 9, brkT: 9, brkWay: 0, gather: 0, round: 0 };
+export const ask = { look: 0, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: 0, open: false, flip: 0, flipT: 9, goal: 0, sync: NaN, pull: 0, stag: 0.5, bailT: 9, brkT: 9, brkWay: 0, gather: 0, round: 0, fit: 0 };
 
 export function stepSteps(G, a, dt) {
   const B = G.B, u = B.u, A = ask;
@@ -425,7 +425,8 @@ export function stepSteps(G, a, dt) {
   const fire = go(G, G.fire, A.brkT < 0.8 ? (1 - smooth(0.5, 0.8, A.brkT)) * lerp(1, smooth(0.5, 1.6, v), smooth(0.3, 0.45, A.brkT)) : 0, A.brkT < 0.5 ? 0.04 : 0.12, dt);
   // Out of a pedal he stays in his crouch for the first half of the turn.
   const rise = G.burstT < 0.5 && !G.brk ? smooth(0.05, 0.3, G.burstT) : 1;
-  const run = go(G, G.run, Math.max(up0, (A.open && A.bail < 0.5 ? smooth(1, 2.6, v) : 0) * rise, fwd * smooth(2.5, 4.5, v), fire), G.burstT < 0.5 ? 0.06 : 0.08, dt);
+  const fit = go(G, G.fit, A.fit, 0.08, dt);
+  const run = go(G, G.run, Math.max(up0, (A.open && A.bail < 0.5 ? smooth(1, 2.6, v) : 0) * rise * (1 - fit), fwd * smooth(2.5, 4.5, v), fire), G.burstT < 0.5 ? 0.06 : 0.08, dt);
   const cross = go(G, G.cross, Math.max(A.bail * (1 - shove), A.open && A.bail < 0.5 ? 1 : 0, smooth(4.2, 5.8, pace) * lat, fire), 0.08, dt);
   // He stays sunk over the plant until he is going again.
   const brake = go(G, G.brake, A.brake * (1 - fire) * (G.burstT < 0.4 && !G.brk ? 0.4 : 1), A.brake > G.brake.x ? 0.05 : v < 1.5 && !A.open ? 0.22 : 0.14, dt);
@@ -477,6 +478,8 @@ export function stepSteps(G, a, dt) {
   hip -= 0.03 * drive * push0; lean += 0.13 * drive * push0;
   hip -= 0.035 * turn * (1 - 0.5 * A.bail); lean += 0.06 * turn;
   // Sunk over the plant, then thrown forward out of it.
+  // Settled in his fit on a fake, low and ready to take on a block.
+  if (fit > 1e-3) { hip = lerp(hip, 0.81, fit); lean = lerp(lean, 0.6, fit); }
   hip = lerp(hip, 0.82, sit); lean = lerp(lean, 0.4, sit);
   hip = lerp(hip, 0.84 + 0.06 * smooth(0.15, 0.6, A.brkT), fire); lean = lerp(lean, 0.78 - 0.22 * smooth(0.25, 0.75, A.brkT), fire);
   hip = go(G, G.hip, hip, fire > 0.1 ? 0.05 : 0.07, dt); lean = go(G, G.lean, lean, fire > 0.1 ? 0.05 : 0.08, dt);
@@ -484,6 +487,7 @@ export function stepSteps(G, a, dt) {
   let wide = 0.25 + 0.03 * lb + 0.03 * A.press + 0.02 * A.wait;
   wide = lerp(wide, 0.17, back); wide = lerp(wide, 0.16, fwd); wide = lerp(wide, 0.37, base);
   wide = lerp(wide, 0.11, run);
+  if (fit > 1e-3) wide = lerp(wide, 0.34, fit);
   wide = lerp(wide, 0.4, shove);
   go(G, G.wide, (wide + 0.03 * brake) * u * Math.sqrt(B.w), 0.06, dt);
   go(G, G.stag, 0.13 * u * A.stag * (1 - move) * (1 - A.press), 0.1, dt);
@@ -651,8 +655,8 @@ export function stepSteps(G, a, dt) {
   s[YAW] = 0.07 * sw * (0.5 + run); s[TWIST] = tw - (0.14 * (0.5 + run) + 0.08 * fire) * sw;
   s[LEAN] = lean + push * (1 - fire); s[ARCH] = 0.06 + 0.06 * brake - 0.06 * back * (1 - run) - 0.06 * fire; s[SIDE] = side; s[ROLL] = 0.03 * sw;
   s[LOOK] = lk; s[NOD] = 0.06 + lean * 0.22 - 0.1 * fire; s[TILT] = 0;
-  const guard = go(G, G.guard, Math.max(A.press * 0.8, A.jam, A.wait * 0.8, lat * (1 - cross) * 0.7, (1 - move) * 0.55) * (1 - arms), 0.08, dt);
-  const low = go(G, G.low, Math.max(brake, sit) * (1 - arms), G.brk && G.burstT < 0.3 ? 0.035 : 0.06, dt);
+  const guard = go(G, G.guard, Math.max(A.press * 0.8, A.jam, A.wait * 0.8, fit, lat * (1 - cross) * 0.7, (1 - move) * 0.55) * (1 - arms), 0.08, dt);
+  const low = go(G, G.low, Math.max(brake * (1 - fit), sit) * (1 - arms), G.brk && G.burstT < 0.3 ? 0.035 : 0.06, dt);
   s[SHRUG] = 0.03; s[REACH] = 0.06 + 0.1 * guard;
 
   for (let i = 0; i < 2; i++) {
@@ -685,7 +689,7 @@ export function stepSteps(G, a, dt) {
     x = lerp(x, rx, arms); y = lerp(y, ry, arms); z = lerp(z, rz, arms); ey = lerp(ey, lerp(-1, 0.2 + 0.3 * hard, lerp(clamp(-q, 0, 1), smooth(-0.3, 1, -q), hard)), arms); ex = lerp(ex, 0.3 + 0.3 * A.bail + 0.15 * hard, arms);
     // Ready: hands hang before the thighs and come up to strike.
     // In press they stay in close until the one hand goes out to strike.
-    const up = Math.max(A.jam * lerp(0.8, 0.5, A.press), A.wait * 0.6);
+    const up = Math.max(A.jam * lerp(0.8, 0.5, A.press), A.wait * 0.6, 0.9 * fit);
     const gx = 0.1 + 0.08 * lat * (1 - up) - 0.1 * up, gy = lerp(-0.76, -0.46, up) + jit + 0.015 * breathe, gz = lerp(0.28, 0.66, up) - 0.1 * A.press + 0.06 * p;
     x = lerp(x, gx, guard); y = lerp(y, gy, guard); z = lerp(z, gz, guard);
     ex = lerp(ex, 0.5, guard); ey = lerp(ey, -1, guard); ez = lerp(ez, -0.4, guard);
