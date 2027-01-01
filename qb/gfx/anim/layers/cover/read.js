@@ -201,7 +201,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (!logged) R.coming = false;
   K.back = told ? 6.4 : 7.6; K.side = 6.6;
   // Out of a pedal the hips take a little longer than out of press.
-  K.quick = press ? 1.05 : ketch ? 0.9 : bail ? 0.8 : 0.66;
+  K.quick = press ? 1.05 : ketch ? 0.9 : bail ? 0.8 : 0.8;
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
   if (air && !logged) { K.back = 4.5; K.side = 4; }
 
@@ -328,7 +328,7 @@ function readBreak(R, I, v, dt, fresh, off, to, told) {
   }
   const now = I.vx * R.wasX + I.vy * R.wasY, acc = R.ax * R.wasX + R.ay * R.wasY;
   // Only a retreat turned into a drive forward counts.
-  const ready = !off && R.was > 1.5 && R.wasY > 0.3 && R.brkT > 1;
+  const ready = !off && R.was > 1.5 && R.wasY > 0.55 && R.brkT > 1;
   // Where he means to go: at the ball, else back against his old way.
   let way = Math.atan2(-R.wasY, -R.wasX), aimed = false;
   if (to && Number.isFinite(to.x) && Number.isFinite(to.y)) {

@@ -42,7 +42,7 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
   const r = { x: 10.5, y: 29.5, p: { id: "o_X", vx: 0, vy: 0 } }, q = { x: 26, y: 25, p: { id: "o_QB" } };
   const men = man ? [r] : [], inp = { x: 0, y: 0, vx: 0, vy: 0, face: DOWN, flags: 0, steer: T };
   const G = body ? M.steps.createSteps(b.sk, 5) : null;
-  const o = { R, a, G, turned: -1, rows: [], steps: 0, slide: 0, pop: 0 };
+  const o = { R, a, G, turned: -1, broke: -1, rows: [], steps: 0, slide: 0, pop: 0, roles: new Set() };
   const dt = 1 / fps, was = [null, null];
   let h1 = null, h2 = null;
   for (let i = 0; i * dt < secs; i++) {
@@ -57,15 +57,19 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     Object.assign(inp, { x: I.x, y: I.y, vx, vy, face: T.watch });
     a.update(inp, dt);
     if (o.turned < 0 && a.steer.opened) o.turned = t;
-    o.rows.push({ t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading });
+    if (o.broke < 0 && R.brkT === 0) o.broke = t;
+    const row = { t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading, gather: R.gather };
+    o.rows.push(row);
     if (!G) continue;
     const f = { x: a.x, y: a.y, face: a.heading, k: a.scale }, S = a.steer;
     if (!G.live) M.steps.seedSteps(G, a, null, f, NaN);
-    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, reach: 0, reachAt: 0 });
+    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, bailT: R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9, brkT: R.brkT, brkWay: R.brkWay, gather: R.gather });
     M.steps.stepSteps(G, a, dt); M.steps.drawSteps(G, f, dt);
     const g = G.fk.gp, c = Math.cos(f.face), s = Math.sin(f.face);
     assert.ok(g.every(Number.isFinite));
+    Object.assign(row, { lean: G.lean.x, swing: Math.abs(G.swing), split: Math.abs(g[14 * 3 + 2] - g[24 * 3 + 2]), base: g[14 * 3] - g[24 * 3] });
     G.feet.forEach((F0, k) => {
+      if (F0.role) o.roles.add(F0.role);
       if (was[k] && F0.down && !was[k].down) o.steps++;
       if (was[k] && F0.down && was[k].down) o.slide = Math.max(o.slide, Math.hypot(F0.x - was[k].x, F0.y - was[k].y));
       was[k] = { x: F0.x, y: F0.y, down: F0.down };
@@ -161,6 +165,56 @@ test("his feet plant and step at a pedal's cadence, through a turn without a pop
   const turn = drill({ cover: log("zone", 1.2, [0, "pedal"], [1.2, "run"]), go: (t) => [0.5, Math.min(5, t * 4)], secs: 2, body: true });
   assert.ok(turn.pop < 0.13, `pop ${turn.pop}`);
   drill({ cover: log("zone", 1.2, [0, "shuffle"], [1.2, "run"]), go: (t) => [Math.min(3, t * 5), 1], secs: 1.8, fps: 20, scale: 1.75, body: true });
+});
+
+test("out of a pedal he plants and drives forward; a bail opens on a wide first push", () => {
+  // Back at 3 yd/s until 1.2 s, stopped by 1.7 s, then forward.
+  const go = (t) => [0, t < 1.2 ? Math.min(3, t * 6) : Math.max(-5, 3 - (t - 1.2) * 6)];
+  for (const cover of [log("off", null, [0, "pedal"], [1.7, "run"]), null]) {
+    const o = drill({ cover, go, secs: 2.5, body: true });
+    assert.ok(o.broke > 1.5 && o.broke < 1.95, `broke at ${o.broke}`);
+    assert.ok(o.at(o.broke - 0.02).gather > 0.5, "gathers before he breaks");
+    assert.ok(o.roles.has(5), "a driven first stride");
+    const out = o.rows.filter((w) => w.t > o.broke && w.t < o.broke + 0.45);
+    assert.ok(Math.max(...out.map((w) => w.lean)) > o.at(1.1).lean + 0.15, "leans into the drive");
+    assert.ok(Math.max(...out.map((w) => w.split)) > 0.7 && Math.max(...out.map((w) => w.swing)) > 0.7, "a long stride and driving arms");
+    assert.ok(o.pop < 0.13, `pop ${o.pop}`);
+  }
+  // Merely stopping is no break.
+  assert.equal(drill({ cover: log("off", null, [0, "pedal"]), go: (t) => [0, Math.max(0, go(t)[1])], secs: 2.5 }).broke, -1);
+  const bail = drill({ cover: log("bail", 0.02, [0.15, "shuffle"]), depth: 1.5, go: back(5.8), led: true, secs: 1, body: true });
+  assert.ok(bail.roles.has(6) && Math.max(...bail.rows.filter((w) => w.t < 0.5).map((w) => w.base)) > 0.5);
+  assert.ok(bail.at(0.1).lean > bail.at(0.9).lean + 0.1, "rises out of the crouch");
+  assert.ok(bail.pop < 0.13, `pop ${bail.pop}`);
+});
+
+test("in press one hand goes to the receiver's chest once he is in reach, and stays through the open", () => {
+  const P = M.plays.PLAYS.find((p) => p.id === "pass");
+  const day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
+  const c = M.core.createCore({ clips, theme, builds, layers: ["loco", "cover"] }), play = M.plays.createPlay(day, { ...P, pre: 0.05 }), S = play.state;
+  for (let i = 0; i < 300 && (S.phase === "presnap" || S.t < 0.5); i++) play.tick();
+  const cb = S.byId.d_LCB, wr = S.offense.find((q) => q.pos === "WR"), x = cb.x, t0 = S.t, open = t0 + 0.6;
+  const cover = log("press", open, [0.2, "pedal"], [open + 0.13, "run"]);
+  let y = S.los + 3, gap = 3, on = -1, held = 0, d;
+  for (let i = 0; i < 80; i++) {
+    S.t += DT;
+    const since = S.t - open, v = since < 0 ? 1 : Math.min(5, 1 + since * 8), close = gap > 1.3 ? 3.5 : 0;
+    y += v * DT; gap = Math.max(1.3, gap - close * DT);
+    const side = Math.min(1, Math.max(0, since / 0.3));
+    Object.assign(cb, { x, y, vx: 0, vy: v, facing: wrap(DOWN - Math.min(3, Math.max(0, since) * 10)), cover });
+    Object.assign(wr, { x: x - 0.4 - 0.8 * side, y: y - gap * (1 - 0.6 * side), vx: 0, vy: v + close, facing: UP });
+    d = c.update({ state: S, theme, now: 1 + i * DT, lead: 0, cut: i === 0 });
+    const m = d.men.find((q) => q.id === "d_LCB"), C = m.coverage;
+    assert.ok(m.fk.gp.every(Number.isFinite));
+    if (C && C.jam.live) {
+      if (on < 0) on = gap;
+      assert.equal(C.jam.arm, 0, "the arm that can stay on as he opens right");
+      if (since > 0.3 && C.hand > 0.8) held++;
+    }
+  }
+  assert.deepEqual(c.layerErrors.map((e) => String(e.err && e.err.stack)), []);
+  assert.ok(on > 0 && on < 2, `jam began ${on} yd off`);
+  assert.ok(held > 3, `held ${held} frames after the open`);
 });
 
 test("in a live snap defenders take their own feet, with or without a record", () => {

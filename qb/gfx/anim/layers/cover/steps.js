@@ -14,7 +14,7 @@ const sp = () => ({ x: 0, v: 0 });
 const ph01 = (x) => x - Math.floor(x);
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const foot = () => ({ x: 0, y: 0, yaw: 0, down: true, t: 0, u: 0, dur: 0.25, ox: 0, oy: 0, mx: 0, my: 0, tx: 0, ty: 0, yaw0: 0, yaw1: 0, lift: 0, lift0: 0, h: 0.1, heel: 0.15, heel0: 0.15, w: 1, c: 0.2, bow: 0, role: 0, kick: 0, soft: 0, plants: false, hold: 0, splay: 0 });
-const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull", "fore", "burst", "side0", "arms", "push", "sit", "fire", "set", "beat"];
+const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull", "fore", "burst", "side0", "arms", "push", "sit", "fire", "set", "beat", "hard"];
 
 export function createSteps(sk, seed) {
   const j = (k) => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
@@ -22,12 +22,24 @@ export function createSteps(sk, seed) {
     B: bodyOf(sk), spec: newSpec(), abs: newSpec(), out: newPose(sk), fk: makeFK(), feet: [foot(), foot()],
     live: false, fresh: true, x: 0, y: 0, h: 0, k: 1, vx: 0, vy: 0, v: 0, lx: 0, lz: 0,
     going: false, phase: 0, freq: 2, duty: 0.4, stride: 0.5, lead: 0.5, rest: 0, last: 1, clock: 0, drop: 0,
-    flip: 0, flipT: 9, seen: 9, lastFlip: 1, height: 0.1, seedFk: null, seedF: null, lookSide: 0, swing: 0, aim: 0, lead0: 0, top: 0, keep: 0, wasOpen: false, burstT: 9, burstN: 0, eager: -1, goal: 0, brk: false, brkT: 9, way: 0, bailT: 9, first: -1, shoves: -1,
+    flip: 0, flipT: 9, seen: 9, lastFlip: 1, height: 0.1, seedFk: null, seedF: null, lookSide: 0, swing: 0, aim: 0, lead0: 0, top: 0, keep: 0, wasOpen: false, burstT: 9, burstN: 0, eager: -1, goal: 0, brk: false, brkT: 9, way: 0, bailT: 9, first: -1, shoves: -1, brkK: 0,
     // His own way of carrying himself.
     j: [j(11), j(12), j(13), j(14), j(15), j(16)], front: j(17) > 0 ? 1 : -1,
   };
   for (const k of SPRINGS) G[k] = sp();
   return G;
+}
+// A spring whose push is bounded, so the arms never jerk.
+function swingTo(s, goal, half, most, fast, dt) {
+  if (!(dt > 0)) return s.x;
+  const y = 1.386 / half, n = Math.min(12, Math.max(1, Math.ceil(dt * 240 - 1e-6))), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    const e = goal - s.x, top = Math.min(fast, Math.sqrt(1.6 * most * Math.abs(e)));
+    const want = clamp(e * y * 0.6, -top, top);
+    s.v += clamp((want - s.v) * Math.min(1, y * 1.5 * h), -most * h, most * h);
+    s.x += s.v * h;
+  }
+  return s.x;
 }
 const go = (G, s, goal, half, dt) => { if (G.fresh) { s.x = goal; s.v = 0; return goal; } return spring(s, goal, half, dt); };
 
@@ -61,18 +73,18 @@ function target(G, i, h) {
     const dx = (-G.vx * s + G.vy * c) * inv, dz = (G.vx * c + G.vy * s) * inv;
     // The plant lands a little ahead, so he can stay on it; the opening
     // leg reaches out wide on its own side.
-    const L = (role === 1 ? clamp(0.08 * G.v, 0.14, 0.34) : role === 3 ? 0.24 + 0.025 * Math.min(G.v, 6) : 0.25 + 0.022 * Math.min(G.v, 6)) * u * smooth(0.3, 2, G.v);
-    const w = (role === 1 ? 0.22 : role === 3 ? 0.24 - 0.06 * ask.press : 0.15) * u;
+    const L = (role === 1 ? clamp(0.08 * G.v, 0.14, 0.34) : role === 3 ? 0.2 + 0.025 * Math.min(G.v, 6) : 0.25 + 0.022 * Math.min(G.v, 6)) * u * smooth(0.3, 2, G.v);
+    const w = (role === 1 ? 0.2 : role === 3 ? 0.2 - 0.03 * ask.press : 0.15) * u;
     let x = sg * w + dx * L;
     if (role !== 2) x = sg * Math.max(x * sg, 0.14 * u);
     if (role === 1) {
       // The plant stays out on its own side of where his hips are now.
       const q = (G.h - H) * 0.67, qc = Math.cos(q), qs = Math.sin(q), z = toe + dz * L;
-      out(G, H + q, sg * Math.max((x * qc - z * qs) * sg, 0.22 * u), z * qc + x * qs);
+      out(G, H + q, sg * Math.max((x * qc - z * qs) * sg, 0.18 * u), z * qc + x * qs);
       return H + sg * 0.1;
     }
     out(G, H, x, toe + dz * L);
-    return H + sg * (role === 3 ? 0.25 : 0.1);
+    return H + sg * (role === 3 ? 0.15 : 0.1);
   }
   // Breaking: the back foot plants behind his hips and the first stride
   // reaches out the way he drives.
@@ -80,7 +92,7 @@ function target(G, i, h) {
     const H = role === 6 ? G.h + (G.goal - G.h) * 0.6 : G.h + clamp(G.goal - G.h, -1.2, 1.2) * 0.7;
     const c = Math.cos(H), s = Math.sin(H), wx = Math.cos(G.way), wy = Math.sin(G.way);
     const dx = -wx * s + wy * c, dz = wx * c + wy * s;
-    const L = (role === 4 ? -0.36 : role === 5 ? 0.4 + 0.02 * Math.min(G.v, 5) : 0.3) * u;
+    const L = (role === 4 ? -0.4 : role === 5 ? lerp(0.4, 0.3, smooth(0.25, 0.45, G.burstT)) + 0.02 * Math.min(G.v, 5) : 0.3) * u;
     const w = (role === 6 ? 0.3 : 0.15) * u;
     const x = sg * Math.max(w + sg * dx * L, 0.1 * u);
     out(G, H, x, toe + dz * L);
@@ -104,6 +116,12 @@ function target(G, i, h) {
     // Pushing out of a bail, no foot reaches past a wide stride.
     if (G.push.x > 0 && x * sg > 0.5 * u) x = lerp(x, sg * (0.5 * u + (x * sg - 0.5 * u) * 0.3), G.push.x);
   }
+  // Gathering to break, the last step back reaches behind his hips, to
+  // plant on.
+  if (G.sit.x > 0.05 && G.going && G.burstT > 1 && G.lz < 0.2) {
+    const o = G.feet[1 - i], free = smooth(-0.25 * u, -0.1 * u, bz(G, o.x - G.x, o.y - G.y));
+    z = lerp(z, Math.min(z, toe - 0.4 * u), Math.min(1, G.sit.x * 1.3) * (1 - G.run.x) * free);
+  }
   out(G, h, x, z);
   return h + sg * (0.16 - 0.1 * G.run.x) + footTurn(G, h);
 }
@@ -123,7 +141,7 @@ function lift(G, i, dur, h) {
   f.h = h; G.last = i; G.eager = -1; f.role = 0; f.kick = 0; f.soft = 0; f.plants = false; f.hold = 0; f.splay = 0;
   if (G.burstN > 0 && G.burstT < 0.7) {
     if (G.brk) { f.role = 5; f.kick = G.burstN > 1 ? 1.1 : 0.8; f.h = 0.12 * G.B.u; }
-    else if (G.burstN > 1) { f.role = 3; f.kick = 1.0 - 0.3 * ask.press; f.splay = (0.12 - 0.06 * ask.press) * G.B.u; f.h = 0.12 * G.B.u; }
+    else if (G.burstN > 1) { f.role = 3; f.kick = 0.9 - 0.2 * ask.press; f.splay = (0.07 - 0.02 * ask.press) * G.B.u; f.h = 0.12 * G.B.u; }
     else { f.role = 2; f.kick = 0.8; f.h = Math.min(h, 0.13 * G.B.u); }
     G.burstN--;
   }
@@ -136,11 +154,13 @@ function lift(G, i, dur, h) {
 }
 // Carries a swinging foot on from where it is, to land in `dur`.
 function again(G, i, dur) {
-  const f = G.feet[i], x = f.x - G.x, y = f.y - G.y, l = f.lift, yaw = f.yaw, heel = f.heel, e = Math.min(0.05, 1 - f.u);
+  const f = G.feet[i], x = f.x - G.x, y = f.y - G.y, l = f.lift, yaw = f.yaw, heel = f.heel, e = f.u > 0.98 ? -0.02 : Math.min(0.05, 1 - f.u);
   // It keeps the speed it had, so the change of course is no jolt.
   f.u += e; swingFoot(G, i, 1e-9);
-  const k = dur / Math.max(1e-3, e * f.dur);
-  f.mx = (f.x - G.x - x) * k * 0.8; f.my = (f.y - G.y - y) * k * 0.8;
+  let k = (dur / (e * f.dur)) * 0.8;
+  const mx = f.x - G.x - x, my = f.y - G.y - y, most = (e < 0.05 ? 5 : 10) * dur * G.k, sp0 = Math.sqrt(mx * mx + my * my) * Math.abs(k);
+  if (sp0 > most) k *= most / sp0;
+  f.mx = mx * k; f.my = my * k;
   f.ox = x; f.oy = y; f.x = G.x + x; f.y = G.y + y; f.u = 0; f.dur = dur; f.lift = l; f.lift0 = Math.max(1e-3, l);
   f.yaw = f.yaw0 = yaw; f.heel = f.heel0 = heel; f.bow = 0; f.soft = 1;
 }
@@ -165,7 +185,7 @@ function plantSoon(G, i, role = 1) {
 function strideOn(G, i, d) {
   const f = G.feet[i], u = G.B.u;
   again(G, i, d); f.plants = false; f.h = 0.1 * u; G.burstN = 1; G.first = i;
-  if (G.brk) { f.role = 5; f.kick = 1.1; f.splay = 0; } else { f.role = 3; f.kick = 1.0 - 0.3 * ask.press; f.splay = (0.12 - 0.06 * ask.press) * u; }
+  if (G.brk) { f.role = 5; f.kick = 1.1; f.splay = 0; } else { f.role = 3; f.kick = 0.9 - 0.2 * ask.press; f.splay = (0.07 - 0.02 * ask.press) * u; }
   G.phase = ph01(1 - d * G.freq + i * 0.5);
 }
 // Foot `p` takes his weight and foot `o` goes out into the first stride
@@ -197,7 +217,7 @@ function breakStep(G, way) {
   if (!G.feet[p].down && G.feet[1 - p].down && at(G.feet[1 - p]) < 0.02 * G.k && leftOf(G.feet[p]) > 0.06) p = 1 - p;
   const F = G.feet[p];
   G.brk = true; G.way = way; G.brkT = 0; G.going = true;
-  if (F.down && at(F) > 0.02 * G.k && G.feet[1 - p].down) {
+  if (F.down && at(F) > -0.16 * G.k * G.B.u && G.feet[1 - p].down) {
     // Both feet under him: set one back first.
     G.burstN = 0; lift(G, p, 0.14, 0.07 * G.B.u); F.role = 4; F.plants = true; F.bow = 0;
     target(G, p, G.h); F.tx = WX; F.ty = WY;
@@ -211,7 +231,7 @@ function land(G, i) {
   f.down = true; f.t = 0; f.u = 0; f.lift = 0; f.heel0 = f.heel; f.c = G.duty / G.freq;
   f.hold = 0;
   if (f.plants) { f.c = 0.2; f.hold = f.role === 4 || G.brk ? 0.4 : 0.3; G.phase = ph01(G.duty + 0.5 * (1 - i)); }
-  else if (f.role === 3 || f.role === 5 || f.role === 6) { f.c = Math.max(f.c, 0.14); G.phase = ph01(0.5 * i); }
+  else if (f.role === 3 || f.role === 5 || f.role === 6) { f.c = Math.max(f.c, f.role === 5 ? 0.26 : 0.14); G.phase = ph01(0.5 * i); if (f.role === 5 && G.burstT < 0.5) f.hold = 0.3; }
   f.role = 0; f.kick = 0; f.soft = 0; f.plants = false; f.splay = 0;
 }
 
@@ -229,7 +249,7 @@ export function cadence(v, back, lat, run, brake) {
 // Sets the feet down where `fk` (in frame f) has them, or under him.
 export function seedSteps(G, a, fk, f, phase) {
   G.x = a.x; G.y = a.y; G.h = G.aim = a.heading; G.k = a.scale; G.vx = a.vx; G.vy = a.vy; G.v = Math.hypot(a.vx, a.vy) / a.scale;
-  G.fresh = true; G.live = true; G.drop = 0; G.flip = 0; G.flipT = 9; G.seen = 9; G.lookSide = 0; G.rest = 0; G.swing = 0; G.top = G.v * G.k; G.lead0 = 0; G.keep = 0; G.burstT = 9; G.burstN = 0; G.eager = -1; G.brk = false; G.brkT = 9; G.bailT = 9; G.first = -1; G.shoves = -1; G.feet[0].hold = G.feet[1].hold = G.feet[0].splay = G.feet[1].splay = 0; G.goal = a.heading; G.feet[0].role = G.feet[1].role = 0; G.feet[0].kick = G.feet[1].kick = G.feet[0].soft = G.feet[1].soft = 0; G.feet[0].plants = G.feet[1].plants = false; G.turn.x = G.turn.v = 0;
+  G.fresh = true; G.live = true; G.drop = 0; G.flip = 0; G.flipT = 9; G.seen = 9; G.lookSide = 0; G.rest = 0; G.swing = 0; G.top = G.v * G.k; G.lead0 = 0; G.keep = 0; G.burstT = 9; G.burstN = 0; G.eager = -1; G.brk = false; G.brkT = 9; G.bailT = 9; G.first = -1; G.shoves = -1; G.brkK = 0; G.feet[0].hold = G.feet[1].hold = G.feet[0].splay = G.feet[1].splay = 0; G.goal = a.heading; G.feet[0].role = G.feet[1].role = 0; G.feet[0].kick = G.feet[1].kick = G.feet[0].soft = G.feet[1].soft = 0; G.feet[0].plants = G.feet[1].plants = false; G.turn.x = G.turn.v = 0;
   G.going = G.v > 0.5;
   G.phase = Number.isFinite(phase) ? ph01(phase) : ph01(0.37 + G.j[0]);
   G.seedFk = fk; G.seedF = f;
@@ -290,12 +310,12 @@ function swingFoot(G, i, dt) {
   if (f.role === 3) {
     // The opening leg swings out round its own side.
     const sg = i ? -1 : 1, k = ease(u * 2.6) * (1 - ease((u - 0.6) / 0.4));
-    const x = bx(G, ox, oy) * sg, want = Math.max(x, 0.18 * G.B.u) + f.splay * Math.sin(Math.PI * (u + 0.6 * u * (1 - u)));
+    const x = bx(G, ox, oy) * sg, want = Math.max(x, 0.16 * G.B.u) + f.splay * Math.sin(Math.PI * (u + 0.6 * u * (1 - u)));
     out(G, G.h, sg * (want - x) * k, 0); ox += WX; oy += WY;
   }
   if (f.role === 2 || f.role === 3) {
     // No leg is flung past its reach.
-    const d = Math.sqrt(ox * ox + oy * oy) / G.k, cap = (f.role === 3 ? 0.58 : 0.52) * G.B.u;
+    const d = Math.sqrt(ox * ox + oy * oy) / G.k, cap = (f.role === 3 ? 0.54 : 0.52) * G.B.u;
     if (d > cap) { const q = 1 - (1 - cap / d) * 0.6 * ease(u * 3) * (1 - ease((u - 0.55) / 0.45)); ox *= q; oy *= q; }
   }
   if (f.bow) { out(G, G.h, 0, f.bow * arc); ox += WX; oy += WY; }
@@ -359,7 +379,7 @@ export function stepSteps(G, a, dt) {
   if (breaks && !G.fresh) { G.goal = G.h + ahead0(G, A); breakStep(G, A.brkWay); }
   if (G.brk && G.burstT < 0.8 && A.brkT < 1) G.way += wrap(A.brkWay - G.way) * damp(0.05, dt);
   const sit = go(G, G.sit, A.gather, A.gather > G.sit.x ? 0.045 : 0.1, dt);
-  const fire = go(G, G.fire, A.brkT < 0.8 ? 1 - smooth(0.5, 0.8, A.brkT) : 0, A.brkT < 0.5 ? 0.04 : 0.12, dt);
+  const fire = go(G, G.fire, A.brkT < 0.8 ? (1 - smooth(0.5, 0.8, A.brkT)) * lerp(1, smooth(0.5, 1.6, v), smooth(0.3, 0.45, A.brkT)) : 0, A.brkT < 0.5 ? 0.04 : 0.12, dt);
   // Out of a pedal he stays in his crouch for the first half of the turn.
   const rise = G.burstT < 0.5 && !G.brk ? smooth(0.05, 0.3, G.burstT) : 1;
   const run = go(G, G.run, Math.max(up0, (A.open && A.bail < 0.5 ? smooth(1, 2.6, v) : 0) * rise, fwd * smooth(2.5, 4.5, v), fire), G.burstT < 0.5 ? 0.06 : 0.08, dt);
@@ -371,7 +391,7 @@ export function stepSteps(G, a, dt) {
     G.flip = G.lastFlip = A.flip; G.flipT = 0;
     // The foot on the side he opens to swings round; the other plants.
     const i = A.flip > 0 ? 0 : 1, o = G.feet[1 - i];
-    if (G.brk && G.burstT < 0.5) { /* the break has his feet */ }
+    if (G.brk && G.burstT < 0.8) { /* the break has his feet */ }
     else if (A.open && A.bail < 0.05 && v > 1.2) { G.goal = G.h + ahead0(G, A); openStep(G, A.flip); }
     else if (A.bailT < 0.3) G.shoves = i;
     else if (G.feet[i].down && o.down) {
@@ -384,10 +404,12 @@ export function stepSteps(G, a, dt) {
   G.seen = A.flipT; G.flipT += dt; G.burstT += dt;
   if (!A.open && !G.brk) { G.burstN = 0; G.eager = -1; G.burstT = Math.max(G.burstT, 0.7); }
   G.goal = G.h + ahead0(G, A);
-  const burst = go(G, G.burst, G.burstT < 0.5 ? 1 : 0, G.burstT < 0.5 ? 0.05 : 0.15, dt);
+  const bursts = G.burstT < (G.brk ? 0.75 : 0.5);
+  const burst = go(G, G.burst, bursts ? 1 : 0, bursts ? 0.05 : 0.15, dt);
+  G.brkK = G.fresh ? +G.brk : G.brkK + (+G.brk - G.brkK) * damp(0.05, dt);
   const turn = go(G, G.turn, G.flipT < 0.3 ? 1 : 0, G.flipT < 0.3 ? 0.04 : 0.12, dt);
   // Which arm leads, eased should he turn back the other way.
-  const lead1 = go(G, G.set, G.brk && G.burstT < 0.7 ? 0 : G.burstT < 0.7 ? 1 - smooth(0.16, 0.34, G.burstT) : 0.6, 0.04, dt);
+  const lead1 = go(G, G.set, G.brk && G.burstT < 1 ? 0 : G.burstT < 0.7 ? 1 - smooth(0.16, 0.34, G.burstT) : 0.6, 0.04, dt);
   const pull = go(G, G.pull, G.lastFlip, turn < 0.05 ? 0.001 : 0.06, dt) * turn * (1 - A.bail) * lead1;
   // The arms take up their pump as the turn begins.
   const arms = go(G, G.arms, Math.max(run, G.burstT < 0.6 ? 1 : 0, fire, A.bail * smooth(0, 0.25, A.bailT)), G.burstT < 0.6 ? (G.brk ? 0.035 : 0.04) : 0.07, dt);
@@ -505,7 +527,7 @@ export function stepSteps(G, a, dt) {
       // The opening leg goes as the plant comes down, sooner if it is being carried under him.
       const mine = bx(G, f.x - G.x, f.y - G.y) * (i ? -1 : 1);
       const goes = G.eager === i && (o.down || (!G.brk && leftOf(o) <= (mine < 0.14 * u ? 0.07 : 0.03)));
-      const held = (f.hold > 0 && off < 0.72 * u && (o.down ? G.eager === 1 - i : o.u < (G.brk ? 0.85 : 0.75))) || (G.eager === i && !goes && off < 0.6 * u);
+      const held = (f.hold > 0 && off < 0.72 * u && (o.down ? G.eager === 1 - i : o.u < (G.brk ? 0.95 : 0.65))) || (G.eager === i && !goes && off < 0.6 * u) || (sit > 0.6 && G.burstT > 1 && v < 1.2 && far < 0.6 * u);
       const free = o.down || o.u > (o.role >= 2 ? 0.6 : 0.45) || far > reach * 1.3;
       const close = shove > 0.5 && f.t > 0.06 && (((o.down || o.u > 0.6) && mine < 0.26 * u) || ((o.down || o.u > 0.45) && mine > 0.6 * u));
       if (!held && ((due && free) || close || (goes && f.t > 0.02) || (far > reach && (o.down || o.u > 0.3)) || (twist > 0.85 && o.down && f.t > 0.08))) {
@@ -545,18 +567,19 @@ export function stepSteps(G, a, dt) {
   const cyc = Math.cos(TAU * (G.phase - G.duty * 0.3));
   const sep = clamp((bz(G, L.x - G.x, L.y - G.y) - bz(G, R.x - G.x, R.y - G.y)) / (0.5 * u), -1, 1);
   // Which way the arms swing against the stride, eased where he goes square across.
-  const fore = go(G, G.fore, A.bail > 0.5 || G.burstT < 0.6 || G.lz >= 0 ? 1 : -1, G.burstT < 0.6 ? 0.05 : 0.1, dt);
+  const fore = go(G, G.fore, A.bail > 0.5 || G.burstT < (G.brk ? 0.9 : 0.6) || G.lz >= 0 ? 1 : -1, G.burstT < 0.6 ? 0.05 : 0.1, dt);
   let stroke = 0;
   if (burst > 0.01) for (let i = 0; i < 2; i++) {
-    const f = G.feet[i], sg = i ? -1 : 1;
+    const f = G.feet[i], o = G.feet[1 - i], sg = i ? -1 : 1;
     // The arms lead the first stride a little.
-    const lead = (G.brk ? 0.75 : 0.3) * (1 - smooth(0.25, 0.45, G.burstT));
-    if (f.down) stroke += sg * (G.eager === i ? (G.brk ? 0.2 : -0.8) : f.hold > 0 ? -0.8 : 0.8 - 1.6 * ease(f.t / (G.brk ? Math.max(0.12, f.c * 0.8) : Math.max(0.16, f.c))));
-    else stroke += sg * (f.plants ? -0.8 : 1.6 * ease(f.u * (G.brk ? 1.4 : 1.15) + lead * (1 - f.u)) - 0.8);
+    const lead = G.brk ? 0.6 : 0.3 * (1 - smooth(0.25, 0.45, G.burstT));
+    if (f.down) stroke += sg * (G.eager === i ? (G.brk ? 0.1 : -0.8) : f.hold > 0 ? (G.brk && !o.down && o.role === 5 ? 0.8 - 1.6 * ease(o.u * 1.2 + lead * (1 - o.u)) : -0.8) : 0.8 - 1.6 * ease(f.t / Math.max(0.16, f.c)));
+    else stroke += sg * (f.plants ? -0.8 : 1.6 * ease(f.u * (G.brk ? 1.2 : 1.15) + lead * (1 - f.u)) - 0.8);
   }
   // Out of the turn the arms pump against the feet themselves.
   const pump = G.going ? lerp(sep, cyc * fore * Math.max(0.5 + 0.5 * Math.max(A.bail, burst), Math.abs(G.lz)), 0.6 + 0.3 * Math.max(A.bail, burst)) : 0;
-  const sw = (G.swing = go(G, G.beat, lerp(pump, clamp(stroke, -1, 1), burst) * Math.max(move, burst), burst > 0.3 ? (G.brk ? 0.04 : 0.05) : 0.035, dt));
+  const aimB = lerp(pump, clamp(stroke, -1, 1), burst) * Math.max(move, burst), halfB = lerp(0.035, 0.05, smooth(0, 0.5, burst)), big0 = smooth(0, 0.5, Math.max(burst, fire));
+  const sw = (G.swing = G.fresh ? go(G, G.beat, aimB, halfB, dt) : swingTo(G.beat, aimB, halfB, lerp(500, 170, big0), lerp(40, G.brk ? lerp(14, 10.5, smooth(0.2, 0.35, G.burstT)) : 14, big0), dt));
   const bob = G.going ? Math.cos(2 * TAU * (G.phase - G.duty * 0.5)) : 0;
   const breathe = Math.sin(G.clock * 5.5 + G.j[3] * 3) * (1 - move);
 
@@ -596,23 +619,27 @@ export function stepSteps(G, a, dt) {
     s[o + LIFT] = f.lift; s[o + FYAW] = fy; s[o + HEEL] = Math.max(0.01, f.heel); s[o + TOE] = f.down ? 0.1 : 0.1 + 0.6 * Math.sin(Math.PI * f.u);
     // The opening knee turns out with the hips.
     const opens = f.role === 3 || f.role === 6 ? Math.sin(Math.PI * f.u) : 0;
-    s[o + KNEE] = 0.08 + 0.14 * (1 - move) + 0.16 * base + 0.3 * shove + 0.08 * sit + (f.role === 6 ? 0.4 : 0.3) * opens; s[o + DOWN] = f.w;
+    s[o + KNEE] = 0.08 + 0.14 * (1 - move) + 0.16 * base + 0.3 * shove + 0.08 * sit + (f.role === 6 ? 0.4 : 0.15) * opens; s[o + DOWN] = f.w;
   }
 
   // ---- Arms: a short swing by the ribs, hands up in front, or a full pump.
   const R0 = B.reach, clear = 0.03 + 0.08 * B.girth;
+  const hard = go(G, G.hard, Math.max(fire, G.brk ? 0 : burst * 0.5), 0.05, dt);
   for (let i = 0; i < 2; i++) {
     const o = A0 + i * AN, sg = i ? -1 : 1, p = (i ? sw : -sw), jit = G.j[4 + i] * 0.03;
     // Pedal: low and loose beside the hips.
     let x = 0.13, y = -0.86 + 0.07 * p * p + 0.03 * p + jit, z = -0.02 + 0.22 * p;
     let ex = 0.35, ey = -0.7, ez = -1;
     // Run.
-    const hard = Math.max(fire, G.brk ? 0 : burst * 0.5);
-    const q = clamp(p * (0.85 + 0.3 * drive + 0.35 * A.bail + 0.2 * burst + 0.5 * fire), -1.25, 1.25);
+    let q = p * (0.85 + 0.3 * drive + 0.35 * A.bail + 0.2 * burst + 0.35 * fire);
+    const aq = Math.abs(q);
+    if (aq > 0.95) q = Math.sign(q) * (0.95 + 0.3 * (1 - Math.exp((0.95 - aq) / 0.3)));
     // Leaning hard, the back hand still passes the hip.
-    const over = (G.brk ? 1.0 : 0.9) * Math.max(0, lean - 0.35) * Math.max(fire, burst);
-    const ry = q > 0 ? lerp(-0.62, -0.26 + 0.14 * hard, q) : lerp(-0.62, -0.6 + 0.1 * hard, -q), rz = q > 0 ? lerp(0.16, 0.62 + 0.06 * hard, q) : lerp(0.16, -0.4 - 0.15 * hard - over, -q), rx = q > 0 ? lerp(0.1, -0.06, q) : lerp(0.1, 0.2 + 0.12 * A.bail + 0.06 * hard, -q);
-    x = lerp(x, rx, arms); y = lerp(y, ry, arms); z = lerp(z, rz, arms); ey = lerp(ey, lerp(-1, 0.2 + 0.3 * hard, clamp(-q, 0, 1)), arms); ex = lerp(ex, 0.3 + 0.3 * A.bail + 0.15 * hard, arms);
+    const over = lerp(0.9, 0.6, G.brkK) * Math.max(0, lean - 0.35) * Math.max(fire, burst);
+    // Rounded through the middle of the swing.
+    const bend = Math.sqrt(q * q + 0.09) - 0.3, qf = (bend + q) * 0.5, qb = (bend - q) * 0.5;
+    const ry = -0.62 + (0.36 + 0.2 * hard) * qf + (0.02 + 0.2 * hard) * qb, rz = 0.16 + (0.46 - 0.16 * hard) * qf - (0.56 + 0.04 * hard + over) * qb, rx = 0.1 - 0.16 * qf + (0.1 + 0.12 * A.bail + 0.06 * hard) * qb;
+    x = lerp(x, rx, arms); y = lerp(y, ry, arms); z = lerp(z, rz, arms); ey = lerp(ey, lerp(-1, 0.2 + 0.3 * hard, lerp(clamp(-q, 0, 1), smooth(-0.3, 1, -q), hard)), arms); ex = lerp(ex, 0.3 + 0.3 * A.bail + 0.15 * hard, arms);
     // Ready: hands hang before the thighs and come up to strike.
     // In press they stay in close until the one hand goes out to strike.
     const up = Math.max(A.jam * lerp(0.8, 0.5, A.press), A.wait * 0.6);
@@ -628,11 +655,15 @@ export function stepSteps(G, a, dt) {
       if (pull * sg > 0) { x = lerp(x, 0.36, k); y = lerp(y, -0.42, k); z = lerp(z, -0.5 - 1.2 * Math.max(0, lean - 0.35), k); ex = lerp(ex, 0.9, k); ey = lerp(ey, 0.4, k); ez = lerp(ez, -1, k); }
       else { x = lerp(x, -0.3, k); y = lerp(y, -0.24, k); z = lerp(z, 0.62, k); ex = lerp(ex, 0.6, k); ey = lerp(ey, -0.8, k); ez = lerp(ez, -0.3, k); }
     }
+    // Driving, the hand stays inside the arm's reach, so it never locks straight.
+    const far0 = Math.sqrt(x * x + y * y + z * z);
+    if (hard > 0.01 && far0 > 0.8) { const k = lerp(1, (0.8 + 0.15 * (1 - Math.exp((0.8 - far0) / 0.15))) / far0, Math.min(1, hard * 2)); x *= k; y *= k; z *= k; }
     s[o] = (x + clear) * sg * R0; s[o + 1] = y * R0; s[o + 2] = z * R0;
     s[o + EX] = ex * sg; s[o + EX + 1] = ey; s[o + EX + 2] = ez;
     s[o + DX] = -0.2 * sg; s[o + DX + 1] = lerp(0.1, 0.75, A.jam); s[o + DX + 2] = 0.9;
     s[o + NX] = -0.7 * sg; s[o + NX + 1] = -0.5 + 0.2 * A.jam; s[o + NX + 2] = 0.4 + 0.5 * A.jam;
-    s[o + GRIP] = 0.75 * guard * (1 - low); s[o + CURL] = lerp(0.7, 0.3, guard);
+    // A hand drawn back behind him hangs loose.
+    s[o + GRIP] = 0.75 * guard * (1 - low) * smooth(-0.15, 0.2, z); s[o + CURL] = lerp(0.7, 0.3, guard);
   }
 }
 

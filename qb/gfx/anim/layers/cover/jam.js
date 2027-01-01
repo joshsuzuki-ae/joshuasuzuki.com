@@ -120,7 +120,9 @@ export function judgeJam(J, m, o, chest, reach, may, soon, turn, ax, az, dt) {
     if (keep) {
       const d = measure(m, o, J.arm, chest, reach, 0, 0);
       J.far = d; J.az = A.az; J.twist = A.twist; J.lean = A.lean; J.way = A.way;
-      keep = d < (J.t < 0.12 ? 1.4 : 1.28) && d > 0.1 && A.az > -0.85 && A.az < 2.35;
+      // Swinging round fast, he lets go before the arm is carried behind him.
+      const next = A.az + Math.max(0, J.spin * (J.arm ? -1 : 1)) * 0.05;
+      keep = d < (J.t < 0.12 ? 1.4 : 1.28) && d > 0.1 && A.az > -0.85 && next < 2.4;
       // Opened the other way than he expected, he lets go before the arm crosses.
       if (keep && soon && turn && J.arm !== (turn > 0 ? 1 : 0) && A.raw < 0.15) keep = false;
     }
@@ -166,7 +168,7 @@ export function aimJam(J, m, o, chest, reach, dt) {
     const mx = C0[0] - g[sh], mz = C0[2] - g[sh + 2], ml = Math.sqrt(mx * mx + mz * mz) || 1e-3;
     let az = Math.atan2(out + ((mx * c - mz * s) * sg / ml + 0.25) * lean, fw + ((mx * s + mz * c) / ml + 0.1) * lean), hz = hz0;
     if (az < -2.2) az += 2 * Math.PI;
-    az = clamp(az, -0.85, 2.4);
+    az = clamp(az, -0.85, 2.5);
     hz = Math.max(hz, 0.55 * reach);
     y = clamp(y, -0.7 * hz, 0.7 * hz);
     const r = Math.sqrt(hz * hz + y * y), hi = 1.25 * reach;
@@ -195,10 +197,10 @@ export function aimJam(J, m, o, chest, reach, dt) {
     // Let go mid-turn, it carries on round a moment before it comes with him.
     const az = Math.atan2(J.at[0] * sg, J.at[2]), hz = Math.sqrt(J.at[0] * J.at[0] + J.at[2] * J.at[2]);
     // From across his chest it draws back out in front of its own shoulder.
-    const home = Math.max(az, 0.1), to = clamp(az + J.spin * sg * dt, -0.85, 2.4) + (home - az) * damp(0.05, dt), d = (to - az) * sg, dc = Math.cos(d), ds = Math.sin(d);
+    const home = Math.max(az, 0.1), to = clamp(az + J.spin * sg * dt * (1 - smooth(2.2, 2.8, az)), -0.85, 2.8) + (home - az) * damp(0.06, dt), d = (to - az) * sg, dc = Math.cos(d), ds = Math.sin(d);
     vset(J.at, Math.sin(to) * hz * sg, J.at[1], Math.cos(to) * hz);
     vset(J.into, J.into[0] * dc + J.into[2] * ds, J.into[1], J.into[2] * dc - J.into[0] * ds);
-    J.spin *= 1 - damp(0.04, dt);
+    J.spin *= 1 - damp(0.07, dt);
   }
   return J;
 }

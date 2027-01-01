@@ -335,7 +335,7 @@ export default function make() {
       }
     }
     if (J.live && !who) { J.live = false; J.rest = 0.3; }
-    C.hand = glide(C, C.hs, smooth(0.05, 0.7, hand), J.on ? (J.live ? 0.04 : 0.065) : 0.07, dt);
+    C.hand = glide(C, C.hs, smooth(0.05, 0.7, hand), J.on ? (J.live ? 0.045 : 0.085) : 0.07, dt);
     C.eyes = C.fresh ? eyes : toward(C.eyes, eyes, 0.3, 0.3, dt);
     const hw = C.hand * on, ew = ease(C.eyes) * on;
 
