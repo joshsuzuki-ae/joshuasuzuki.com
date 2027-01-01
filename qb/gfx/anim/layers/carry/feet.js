@@ -135,6 +135,15 @@ export function rollSteps(S, arc, from) {
   S.lastT = S.plan[S.lastLeg][S.n[S.lastLeg] - 1].t0;
 }
 
+// Keeps the plants of a wide, fast cut shorter and nearer under him.
+export function tightSteps(S) {
+  for (let i = 0; i < 2; i++) for (let j = 0; j < S.n[i]; j++) {
+    const P = S.plan[i][j];
+    if (P.t0 < 0) continue;
+    P.t1 = P.t0 + (P.t1 - P.t0) * 0.8; P.lat *= 0.8;
+  }
+}
+
 // The heading the feet are laid out along at `u`.
 function along(S, u) {
   if (S.kind === "spin") return S.h0 + spinBy(u, S.arc, S.from) * S.side;
