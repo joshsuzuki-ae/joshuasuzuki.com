@@ -1,6 +1,7 @@
 // How the helmet camera turns with a thrown ball's receiver and comes to
 // rest after the whistle (see watch.js). Angles across the picture are
 // shares of its half width, `room`.
+import { struggleOf } from "./measured.js";
 import { clamp, lerp, smooth, ease, wrap, trackPlan, trackStop } from "./track.js";
 
 // A quick throw is left a little off the middle, on the side it was thrown
@@ -48,7 +49,12 @@ export function followOn(o, yaw, rate, room, dt, calm = false) {
 // The banner a finished play is held under, or null.
 export function holdOf(s) {
   const r = s && s.result;
-  if (!r) return null;
+  if (!r) {
+    // A defender brought down with the ball: the banner is coming.
+    const hit = struggleOf(s);
+    const c = hit && s.byId ? s.byId[hit.carrier] : null;
+    return c && c.side === "D" ? { kind: "int", time: HOLD.int, push: HOLD.pushInt } : null;
+  }
   if (r.kind === "int") return { kind: "int", time: HOLD.int, push: HOLD.pushInt };
   if (r.td && r.kind === "complete") return { kind: "td", time: HOLD.td, push: HOLD.push };
   return null;

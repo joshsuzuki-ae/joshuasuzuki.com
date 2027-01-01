@@ -13,7 +13,7 @@ import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "./ui/slow-build.js";
-import { rhythmBar } from "./ui/rhythm-bar.js";
+import { rhythmBar, rhythmMark, rhythmOnBeat } from "./ui/rhythm-bar.js";
 import { receiverButtons, situationLine, routeName, recallBlock, wristBlock, snapPlayName } from "./ui/panels.js";
 import { huddleSheet, gradeCard, protectChoice, yardsText, plainWeather, keepDaily, keptDaily } from "./ui/qb1-sheet.js";
 import { createOracle } from "./app/oracle-client.js";
@@ -35,6 +35,7 @@ import { visionFor, updateMemory } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "./sim/playbooks.js";
 import { createTendencies } from "./app/tendencies.js";
 import { codeFor } from "./sim/audible-codes.js";
+import { pocketTime } from "./app/play-moment.js";
 import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
@@ -707,6 +708,10 @@ function snapCue(s) {
   return { armed, huts, label: keying ? "Reading your call…" : label, tip };
 }
 
+// Whether the choice at the mesh is still open: not once he has kept it or asked for the give.
+const giveAsked = (s) => !!s.rpoRun && s.rpoRun.asked != null && s.rpoRun.decided == null;
+const meshOpen = (s) => !s.qbPulled && !giveAsked(s);
+
 function refreshActions(changed) {
   const s = app.state;
   if (!s) return;
@@ -763,10 +768,15 @@ function refreshActions(changed) {
     const extra = [];
     const back = checkdownBack(s);
     if (back && !s.reads.some((r) => r.id === back.id) && !s.noPass) extra.push(btn(`Check down: ${back.label}`, ["C"], () => throwTo(back.id)));
-    if (s.drop.option && !s.qbPulled) extra.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
-    if ((s.drop.rpo || s.drop.option) && !s.qbPulled) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
+    if (s.drop.option && meshOpen(s)) extra.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
+    if ((s.drop.rpo || s.drop.option) && meshOpen(s)) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
     if (!s.noPass) extra.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
+    // Hit with the ball in hand: nothing left to press.
+    if (s.tackle && s.phase === "live") {
+      for (const b of extra) b.disabled = true;
+      for (const el of out) for (const b of el.querySelectorAll("[data-rcv]")) b.classList.add("dim");
+    }
   } else if (s.phase === "dead") {
     if (isSituation()) {
       if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
@@ -1052,9 +1062,9 @@ function refreshStrip() {
         text = cue.tip;
       }
     }
-  } else if (s.phase === "live") {
-    if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
-    else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
+  } else if (s.phase === "live" && !s.tackle && !giveAsked(s)) {
+    if (s.drop.option && s.ball.state === "held" && meshOpen(s)) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
+    else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && meshOpen(s)) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
     else if (coaching() && s.reads.length && !s.noPass && s.ball.state === "held") text = touch ? "Tap a receiver, or his button, to throw." : "Press a receiver's number, or click him, to throw.";
   } else if (s.phase === "dead" && !app.replay && !film) {
@@ -1087,7 +1097,7 @@ function refreshKeyline() {
     k(["R"], "hear the call again");
     k(["F"], "hot route");
     k(["?"], "all keys");
-  } else if (!between && s.phase === "live") {
+  } else if (!between && s.phase === "live" && !s.tackle) {
     if (!s.noPass && !(s.drop.option && !s.qbPulled)) {
       const n = s.reads.length;
       if (n) k([n > 1 ? `1–${n}` : "1"], "throw");
@@ -1100,12 +1110,6 @@ function refreshKeyline() {
   }
   if (film) items.length = 0;
   clear(keyline).append(...items);
-}
-
-// The score bug's clock times the pocket: it stops when the ball leaves his
-// hands (the throw or the handoff).
-function pocketTime(s) {
-  return s.throwInfo ? s.throwInfo.t : s.handoffT ?? s.t;
 }
 
 function refreshHud() {
@@ -1153,7 +1157,7 @@ function tickHud() {
     pc.classList.toggle("low", s.playClock < 5 && (!s.huddleFrozen || isSituation()));
   }
   // The receiver button his eyes are on.
-  const eyesId = s.phase === "live" && s.qbEyes ? s.qbEyes.id : null;
+  const eyesId = s.phase === "live" && !s.tackle && s.qbEyes ? s.qbEyes.id : null;
   if (eyesId !== app.eyesShown) {
     app.eyesShown = eyesId;
     for (const el of actions.querySelectorAll("[data-rcv]")) el.classList.toggle("eyes", el.dataset.rcv === eyesId);
@@ -1188,11 +1192,11 @@ function tickHud() {
       rhythm.dataset.built = String(s.setup.seed);
       rhythm.dataset.span = String(span);
     }
-    const t = s.throwInfo ? s.throwInfo.t : s.t;
-    const out = !!s.throwInfo;
+    const t = rhythmMark(s);
+    const out = !!s.throwInfo || !!s.tackle;
     if (out !== rhythm.classList.contains("out")) {
       rhythm.classList.toggle("out", out);
-      const onBeat = out && s.beats.some((b) => Math.abs((s.throwInfo.commandT ?? t) - b) <= s.knobs.rhythmWidth);
+      const onBeat = rhythmOnBeat(s);
       rhythm.classList.toggle("on-beat", onBeat);
     }
     const w = rhythm.clientWidth || 1;
@@ -2464,7 +2468,7 @@ function frame(now) {
       hoverId: app.hoverId,
       // No defensive markers before the snap: the defense reads from how it
       // lines up. Live, the RPO or option conflict defender stays ringed.
-      keyDefender: !clean && s.conflictId && s.phase === "live" ? s.conflictId : null,
+      keyDefender: !clean && s.conflictId && s.phase === "live" && !s.tackle ? s.conflictId : null,
       huddle: huddleK < 1,
       vision: clean ? null : visionView(s, pictureNow),
       focusId: clean ? null : presnap ? app.hoverId : s.qbEyes && s.qbEyes.id,

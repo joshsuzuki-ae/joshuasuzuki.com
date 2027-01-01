@@ -3,6 +3,7 @@ import { steer, integrate, brake } from "./players.js";
 import { clamp } from "./geom.js";
 import { RUN_TYPES } from "./run-game.js";
 import { hypot } from "./math.js";
+import { createCarry } from "./run-carry.js";
 
 // The picture of a run, after the handoff's result is in (state.run, from
 // run-game.js): the back follows his path to the spot the result gave him,
@@ -29,6 +30,8 @@ function nearestDefender(state, rb) {
 export function createRunFilm(state, run = state.run) {
   const rb = state.byRole.rb;
   if (!rb || !run) return null;
+  // On the measured body the carry and its blocking are run-carry.js's.
+  if (state.physics === 2 && rb.attrs.body === 2) return createCarry(state, run);
   const { runType, side } = run;
   const yards = run.yards ?? run.roll.yards;
   const los = state.los;

@@ -21,6 +21,7 @@ import { createInterpolator, createFollow, followSet, followTo, arcAt, hermite }
 import { FIELD_W, MID_X, clamp, lerp, tanHalf, fovOf, orient, basis, project, slopes, extents, mergeExtents, solveRig, addBody, fitRig, rigPose, floorAt, quintic, closest, room, toView, fromView, smoother } from "./geom.js";
 import { presetOf } from "./presets.js";
 import { createRead } from "./qb1-push.js";
+import { measured, tackleOf, struggleAt, strideOn, earlierLegs, onRoute, routeTrack, coverIn } from "./measured.js";
 
 const DOWNFIELD = Math.PI / 2;
 // The glide out of the huddle begins once the walk is `from` along, as the
@@ -42,11 +43,18 @@ export function eligible(s) {
 export function alongRoute(r, s, T) {
   const path = r.route;
   if (!path || !path.pts || r.status === "settled" || r.status === "blocking") return [r.x + (r.vx || 0) * T * 0.3, r.y + (r.vy || 0) * T * 0.3];
+  const body = measured(s);
+  if (body && T > 0 && !s.scramble && onRoute(r, s)) {
+    const ahead = routeTrack(r, s, T, T / Math.max(1, Math.ceil(T / 0.2)));
+    if (ahead) { const [ax, ay] = ahead[ahead.length - 1]; return [clamp(ax, 1, FIELD_W - 1), clamp(ay, -8, 108)]; }
+  }
   T -= Math.max(0, (path.delay || 0) + (r.releaseDelay || 0) - s.t);
   if (T <= 0) return [r.x, r.y];
-  const v = Math.hypot(r.vx || 0, r.vy || 0), top = ((r.attrs && r.attrs.speed) || 9) * (path.pace || 1);
+  const legs = body ? earlierLegs(r) : r.attrs;
+  const v = Math.hypot(r.vx || 0, r.vy || 0), top = ((legs && legs.speed) || 9) * (path.pace || 1);
   const up = Math.min(T, Math.max(0, (top - v) / 6));
   let left = ((v + Math.min(top, v + 6 * up)) / 2) * up + top * (T - up);
+  if (body && legs && legs.accel > 0 && legs.speed > 0) left = coverIn(legs, v, T, top);
   let x = r.x, y = r.y, hx = 0, hy = 1;
   const pts = path.pts;
   for (let i = path.idx || 0; i < pts.length; i++) {
@@ -167,7 +175,8 @@ export function createDirector(opts = {}) {
     // moves nothing.
     if (P.track === "held") for (const r of eligible(s)) {
       if (r.route && r.route.block) continue;
-      const [ax, ay] = alongRoute(r, s, P.ahead);
+      // A drop timed later than it was leaves the read that much longer.
+      const [ax, ay] = alongRoute(r, s, P.ahead + (s.drop && s.drop.was !== undefined ? Math.max(0, s.drop.setTime - s.drop.was) : 0));
       addBody(pts, ax, ay, h, P.pad);
       if (P.above) pts.push([ax, Math.min(109, ay + P.above), h * 0.8]);
     }
@@ -271,7 +280,11 @@ export function createDirector(opts = {}) {
     const tg = tgt ? pos(tgt, fr) : null;
     const rx = tg ? (c.x - tg.x) / left : 0, ry = tg ? (c.y - tg.y) / left : 0;
     const moving = !!tg && tgt.status !== "settled" && Math.hypot(rx, ry) > 2.5;
-    const vx = moving ? clamp(rx * P.carry * P.cutSide, -6, 6) : 0, vy = moving ? clamp(ry * P.carry, -2, 8) : 0;
+    let vx = moving ? clamp(rx * P.carry * P.cutSide, -6, 6) : 0, vy = moving ? clamp(ry * P.carry, -2, 8) : 0;
+    // Caught in stride on the measured movement he holds his line and
+    // nearly all his speed, across the field too.
+    const on = moving && measured(s) && !ball.throwaway ? strideOn(rx, ry) : null;
+    if (on) { vx = clamp(on[0] * Math.min(1, P.carry * 1.4) * P.runSide, -7.5, 7.5); vy = clamp(on[1] * Math.min(1, P.carry * 1.25), -2, 8); }
     const half = P.catchHalf * (ball.throwaway ? 1.6 : 1);
     const g0 = closeRig(c.x, c.y, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const span = (Math.hypot(g0.px - cur.px, g0.py - cur.py) / (half * 2)) * 0.32 + 0.7;
@@ -279,6 +292,7 @@ export function createDirector(opts = {}) {
     const ex = c.x + vx * (T - left), ey = c.y + vy * (T - left);
     const g = closeRig(ex, ey, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const pl = plan(g, T, { px: vx, py: vy });
+    if (on) pl.on = { x: c.x, y: c.y, vx: on[0], vy: on[1], left };
     if (P.close > 0) {
       // Stay wide in flight and close in near the catch.
       const wait = left * P.close;
@@ -469,6 +483,13 @@ export function createDirector(opts = {}) {
     M.mode = mode;
     let phase = s.phase;
     if (phase === "dead" && s.runAwaitingFilm) phase = "live";
+    // Contact after the catch decides the play, so the closing shot sets
+    // off then, for the spot he will go down on, and carries on through the
+    // whistle. A sack waits for the whistle, when the defense is shown.
+    if (phase === "yac") {
+      const held = M.held || struggleAt(s);
+      if (held && held.spot && held.carrier === s.carrier) { M.held = held; if (mode !== "all22") phase = "dead"; }
+    }
     if (o.huddle) phase = "huddle";
     const entered = phase !== M.phase;
     M.phase = phase;
@@ -571,6 +592,12 @@ export function createDirector(opts = {}) {
       if (snap) { M.move = null; setRig(closeRig(c.x, c.y, P.runHalf, P.catchFov, P.runPitch, P.runAt)); }
       const goal = runRig(c, dt, P.runW);
       let left = dt;
+      // Off the line the move was planned for, the follow takes over early.
+      const on = M.move && M.move.on;
+      if (on && M.move.t > on.left + 0.1) {
+        const t = M.move.t - on.left, off = Math.hypot(c.x - (on.x + on.vx * t), c.y - (on.y + on.vy * t));
+        if (off > 2.5) M.move = null;
+      }
       if (M.move) {
         if (play(M.move, dt)) left = 0;
         else { left = over; M.move = null; }
@@ -581,7 +608,7 @@ export function createDirector(opts = {}) {
       }
     } else {
       // Whistle.
-      const r = s.result || {};
+      const r = s.result || {}, tk = tackleOf(s), spot = tk && tk.spot;
       const again = !entered && M.rest;
       const moved = again && (resized || !same(M.restSafe, nextSafe));
       if (!again || snap || moved) {
@@ -591,6 +618,8 @@ export function createDirector(opts = {}) {
         const c = s.carrier && s.byId[s.carrier];
         if (!again) { M.dead = 0; M.g0 = snap ? null : M.move ? { ...M.move.end } : { ...cur }; } // none after a cut
         else if (snap) M.g0 = null;
+        // He won't run on through the catch now, so neither does the move.
+        if (!again && spot && M.move && M.move.on) M.move = null;
         const g0 = snap ? null : M.g0;
         M.after = null;
         if (again) M.move = null;
@@ -606,7 +635,7 @@ export function createDirector(opts = {}) {
           M.move = snap ? null : plan(M.rest, T);
           M.deadShot = r.kind === "sack" ? "sack" : "whistle";
         } else {
-          const at = c ? pos(c, fr) : s.ball.target;
+          const at = c ? (spot && c.id === tk.carrier ? spot : pos(c, fr)) : s.ball.target;
           const base = g0 || closeRig(at.x, at.y, P.catchHalf, P.catchFov, P.catchPitch, 0.56);
           const half = clamp((base.d * tanHalf(base.fov)) / (g0 ? openness(M.g0Safe || safe) : openness()), P.runHalf, P.catchHalf * 1.3);
           M.rest = closeRig(at.x, at.y, half * P.push, base.fov, base.pitch, M.runT > 1 ? P.runAt : 0.57, base.yaw, P.runSide);

@@ -60,6 +60,8 @@ const calmLens = (W, du) => steadyLens(W, du, 0.25, 0.3);
 export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
   return (tape, A, kit, { tail = 0 } = {}) => {
     const S0 = A.start, end = A.end, stop = A.whistle ?? end, { P } = tape;
+    // Contact, which the shots are timed to when a struggle follows it.
+    const hit = A.hitT ?? stop;
     // The last shot may be shorter on the tape when it runs on past it.
     const lastLeast = SHORTEST_SHOT - clamp(tail || 0, 0, 0.5);
     const thrown = A.relT !== null, away = A.kind === "away";
@@ -69,6 +71,7 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
     // Each beat runs from where the last ended to `to`.
     const cut = (to, o) => {
       if (to - at < SHORTEST_SHOT - 1e-6 || end - to < lastLeast - 1e-6) return false;
+      if (hit < stop && to > hit - 0.4) return false;
       beats.push({ ...o, t0: at, t1: to });
       at = to;
       return true;
@@ -144,10 +147,10 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
     // Runs from `at` to the end in one shot, or two when it is long.
     const runOut = (o) => {
       const left = end - at;
-      if (left > 5.2) cut(at + left * 0.5, { ...o, key: at + left * 0.25 });
+      if (left - (stop - hit) > 5.2) cut(at + left * 0.5, { ...o, key: at + left * 0.25 });
       close(o);
     };
-    const run = (line) => ({ type: "run", subject: A.subject, other: A.tackler || null, key: stop - 0.1, line, frame: kit.one(A.subject, A.tackler || null, 4), prefer: RUN, want: 0.3, rig: runRig });
+    const run = (line) => ({ type: "run", subject: A.subject, other: A.tackler || null, key: hit - 0.1, line, frame: kit.one(A.subject, A.tackler || null, 4), prefer: RUN, want: 0.3, rig: runRig });
 
     if (calm || end - S0 < SHORTEST_SHOT + lastLeast) {
       close(calm ? wide({ key: A.keyT, prefer: STILL, ease: 2.2, want: 0.1, scale: 1.25, frame: away ? gone : calmWhole, calm: true }) : wide({ key: A.keyT, ease: 1 }));
@@ -209,13 +212,13 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
         else close(g);
       }
     } else if (A.kind === "sack") {
-      cut(Math.max(S0 + SHORTEST_SHOT, stop - 1.4), wide({ subject: A.qb, frame: kit.one(A.qb, A.other || null, 7), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.24, scale: 0.68 }));
-      close({ type: "hit", subject: A.qb, other: A.other || null, key: stop, frame: kit.one(A.qb, A.other || null, 6), prefer: HIT, want: 0.32 });
+      cut(Math.max(S0 + SHORTEST_SHOT, hit - 1.4), wide({ subject: A.qb, frame: kit.one(A.qb, A.other || null, 7), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.24, scale: 0.68 }));
+      close({ type: "hit", subject: A.qb, other: A.other || null, key: hit, frame: kit.one(A.qb, A.other || null, 6), prefer: HIT, want: 0.32 });
     } else if (A.runT !== null) {
       // Close on the man with the ball while he finds his way out, cutting
       // on where he has the most room about him.
-      const lo = S0 + SHORTEST_SHOT, hi = Math.min(end - lastLeast - 0.01, Math.max(lo, stop - 1.9));
-      const want = clamp(Math.min(A.runT + 0.2, stop - 2.3), lo, Math.max(lo, hi));
+      const lo = S0 + SHORTEST_SHOT, hi = Math.min(end - lastLeast - 0.01, Math.max(lo, hit - 1.9));
+      const want = clamp(Math.min(A.runT + 0.2, hit - 2.3), lo, Math.max(lo, hi));
       let to = want, least = Infinity;
       for (let t = Math.max(lo, want - 0.4); t <= Math.min(hi, want + 0.3) + 1e-6; t += 0.1) {
         const c = room(tape, A.subject, t) + room(tape, A.subject, t + 0.3) + Math.abs(t - want) * 1.5;

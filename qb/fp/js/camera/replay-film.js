@@ -137,7 +137,7 @@ export function bakeFilm(play, shape) {
   else if (play.away) go = play.release + 0.1;
   else if (play.handed) go = play.handoff;
   else if (play.takeoff >= 0) go = roam && play.left >= 0 ? Math.min(play.left, play.takeoff) : play.takeoff;
-  else if (play.kind === "sack") go = Math.max(0.4, play.end - 1.5);
+  else if (play.kind === "sack") go = Math.max(0.4, (play.met ?? play.end) - 1.5);
   const travel = play.thrown && !play.away ? Math.max(0, play.land.y - play.los - 8) : 0;
   const move = play.thrown ? clamp(Math.max((play.arrive - play.release) * 1.3, 1.3 + travel * 0.07), 1.3, C.move + 1.3) : C.move;
   const goFrom = go - (play.thrown ? 0.25 + Math.min(0.35, travel * 0.02) : 0.35);

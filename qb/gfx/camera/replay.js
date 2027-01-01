@@ -15,6 +15,7 @@ import { createAfter, whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { FIELD_W, MID_X, BODY, clamp, lerp, smooth, wrap, tanHalf, fovOf, basis, occlusion, blocked, floorAt, postBlocks, blur, orient, DEG } from "./geom.js";
 import { sizeOf, pointIn } from "./metrics.js";
+import { measured, tackleOf } from "./measured.js";
 
 const HZ = 60, BAKE = 20, SLOTS = 7;
 export const TAPE_PHASES = ["live", "air", "yac", "dead"];
@@ -149,6 +150,18 @@ export function analyze(tape, { whistle = false } = {}) {
   A.runFor = A.runT !== null ? end - A.runT : 0;
   A.stop = P(A.subject, end);
   if (A.runT !== null) A.tackler = has(r.by) || nearest(s.defense, A.stop.x, A.stop.y, end).id;
+  if (measured(s)) {
+    // Contact, where the whistle used to blow, and the struggle after it.
+    const tk = tackleOf(s);
+    if (tk && tk.t0 < end && end - tk.t1 < 0.2) {
+      A.hitT = clamp(tk.t0, A.runT ?? A.start, end);
+      if (A.runT !== null) { A.runFor = A.hitT - A.runT; A.tackler = has(tk.by) || A.tackler; }
+      else if (A.relT === null) {
+        A.keyT = A.hitT; A.to = P(A.subject, A.keyT); A.other = has(tk.by) || A.other;
+        if (A.other) { const opp = P(A.other, Math.max(0, A.hitT - 0.6)); A.heading = Math.atan2(A.to.y - opp.y, A.to.x - opp.x); }
+      }
+    }
+  }
   if (A.kind === "run" || (W && A.relT === null && A.runT !== null)) { A.other = A.tackler; A.heading = Math.atan2(A.stop.y - A.to.y, A.stop.x - A.to.x); }
   if (W) { A.whistle = end; A.landT = W.land; A.end = tape.len; }
   A.story = A.kind === "complete" ? (A.td ? "touchdown" : A.air >= 18 ? "deep" : A.runFor > 1.8 ? "yac" : "short") : A.kind === "incomplete" && A.sep < 2 ? "breakup" : A.kind;
@@ -159,8 +172,9 @@ export function analyze(tape, { whistle = false } = {}) {
 
 // Playback speed through a shot: `slow` around `key`, `fast` elsewhere.
 const pace = (t, key, fast, slow, width) => (key === null || slow >= fast ? fast : lerp(slow, fast, smooth((Math.abs(t - key) - width * 0.5) / (width * 1.4))));
-function timing(t0, t1, key, fast, slow, width = 0.45, hold = 0) {
-  const speed = (t) => pace(t, key, fast, slow, width);
+// `through`: seconds past `key` the slow pace lasts, for a struggle.
+function timing(t0, t1, key, fast, slow, width = 0.45, hold = 0, through = 0) {
+  const speed = through > 0 ? (t) => pace(t > key ? Math.max(key, t - through) : t, key, fast, slow, width) : (t) => pace(t, key, fast, slow, width);
   const ts = [], vs = [];
   let t = t0;
   const step = 1 / 120;
@@ -221,7 +235,7 @@ const wobble = (t, s) => (Math.sin(t * 1.7 + s) * 0.6 + Math.sin(t * 3.1 + s * 2
 function bake(tape, A, beat, kind, side, v, opt) {
   let def = SHOTS[kind];
   const aspect = opt.aspect;
-  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, beat.tail || (opt.aftermath ? beat.hold : 0));
+  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, beat.tail || (opt.aftermath ? beat.hold : 0), beat.through || 0);
   const N = Math.max(2, Math.ceil(tm.dur * BAKE)), du = tm.dur / N;
   const keyT = beat.key ?? (beat.t0 + beat.t1) / 2;
   const key = tape.P(beat.subject, keyT);
@@ -601,7 +615,13 @@ function edits(tape, A, style, edit = null) {
   const qbF = one(A.qb, null, 0, 2.5);
   const E = [];
   const S0 = A.start, end = A.end;
+  // The moment of the hit, and how long the struggle after it lasts.
+  const hit = A.hitT ?? end, fight = end - hit;
   const wide = { broadcast: 1, skycam: 0.95, reverse: 0.7, endzone: 0.65 };
+  // A shot that would end inside the struggle, or just before it, runs on
+  // through it.
+  const through = (t1) => (fight > 0 && t1 > hit - 0.3 ? end : t1);
+  const slowOn = fight > 0 ? { through: Math.min(0.5, fight) } : null;
   // `hold`: seconds of play shown past the whistle.
   const add = (o) => { o.t0 = clamp(o.t0, S0, end); o.t1 = clamp(o.t1, S0, end); if (o.hold && o.t1 < end - 1e-6) o.hold = 0; if (o.t1 - o.t0 > 0.25) E.push({ fast: 1, slow: 1, width: 0.5, hold: 0, ...o }); };
   if (edit) { edit(tape, A, { add, one, whole, body, qbF, wide, beats: E }); return E; }
@@ -609,18 +629,18 @@ function edits(tape, A, style, edit = null) {
   if (style === "single" || A.kind === "away" || (A.relT === null && A.kind !== "sack" && A.runT === null)) {
     const from = Math.max(S0, (A.relT ?? A.keyT) - 1.5);
     if (A.kind === "away") add({ type: "wide", subject: A.qb, t0: from, t1: Math.min(end, A.relT + 1.0), key: A.relT, slow: 0.7, frame: qbF, prefer: { broadcast: 1, skycam: 0.8 }, want: 0.16 });
-    else add({ type: "wide", subject: A.subject, other: A.other, t0: A.runT !== null && A.relT === null ? S0 : from, t1: Math.min(end, A.keyT + 4), key: A.keyT, slow: 0.6, hold: 0.4, ball: true, frame: whole, prefer: { broadcast: 1 }, want: 0.13 });
+    else add({ type: "wide", subject: A.subject, other: A.other, t0: A.runT !== null && A.relT === null ? S0 : from, t1: through(Math.min(end, A.keyT + 4)), key: A.keyT, slow: 0.6, hold: 0.4, ball: true, frame: whole, prefer: { broadcast: 1 }, want: 0.13 });
     return E;
   }
   if (A.kind === "sack") {
     const pair = (t, ball) => one(A.qb, A.other, 6)(t, ball);
-    add({ type: "wide", subject: A.qb, other: A.other, t0: end - 2.2, t1: end - 0.5, key: null, frame: (t, b) => one(A.qb, A.other, 12)(t, b), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.2, scale: 0.85 });
-    add({ type: "hit", subject: A.qb, other: A.other, t0: end - 1.1, t1: end, key: end, fast: 0.8, slow: 0.35, width: 0.5, hold: 0.9, frame: pair, prefer: { iso: 1, pocket: 0.95, orbit: 0.75, hard: 0.85, slash: 0.8, cart: 0.7 }, want: 0.32 });
+    add({ type: "wide", subject: A.qb, other: A.other, t0: hit - 2.2, t1: hit - 0.5, key: null, frame: (t, b) => one(A.qb, A.other, 12)(t, b), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.2, scale: 0.85 });
+    add({ type: "hit", subject: A.qb, other: A.other, t0: hit - 1.1, t1: end, key: hit, ...slowOn, fast: 0.8, slow: 0.35, width: 0.5, hold: 0.9, frame: pair, prefer: { iso: 1, pocket: 0.95, orbit: 0.75, hard: 0.85, slash: 0.8, cart: 0.7 }, want: 0.32 });
     return E;
   }
   if (A.relT === null) {
-    add({ type: "wide", subject: A.subject, other: A.tackler, t0: S0, t1: Math.min(end, A.runT + 1.2), key: A.runT, slow: 0.8, frame: whole, prefer: wide, want: 0.14 });
-    add({ type: "run", subject: A.subject, other: A.tackler, t0: Math.max(A.runT, end - 2.5), t1: end, key: end - 0.1, slow: 0.45, width: 0.5, hold: 0.7, frame: one(A.subject, A.tackler, 4), prefer: { headon: 1, cart: 0.9, chase: 0.95, slash: 0.9, hard: 0.8, endzone: 0.8 }, want: 0.3 });
+    add({ type: "wide", subject: A.subject, other: A.tackler, t0: S0, t1: Math.min(hit, A.runT + 1.2), key: A.runT, slow: 0.8, frame: whole, prefer: wide, want: 0.14 });
+    add({ type: "run", subject: A.subject, other: A.tackler, t0: Math.max(A.runT, hit - 2.5), t1: end, key: hit - 0.1, ...slowOn, slow: 0.45, width: 0.5, hold: 0.7, frame: one(A.subject, A.tackler, 4), prefer: { headon: 1, cart: 0.9, chase: 0.95, slash: 0.9, hard: 0.8, endzone: 0.8 }, want: 0.3 });
     return E;
   }
   const big = A.story === "deep" || A.story === "touchdown" || A.kind === "int" || A.yards >= 20 || A.runFor > 2.5;
@@ -631,14 +651,14 @@ function edits(tape, A, style, edit = null) {
   const cut = A.relT + Math.min(0.3, A.T * 0.3);
   if (big && A.T > 0.9) {
     add({ type: "release", subject: A.qb, t0: A.relT - 1.0, t1: cut, key: A.relT, slow: 0.55, width: 0.4, ball: true, frame: qbF, prefer: { shoulder: 1.06, pocket: 1.0, cart: 0.8, hard: 0.85, endzone: 0.5 }, want: 0.4, face: 0.3 });
-    add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT, A.keyT - Math.min(1.3, Math.max(0.6, A.T))), t1: Math.min(end, A.keyT + (A.runFor > 1.8 ? 0.8 : 1.8)), key: A.keyT, slow: 0.3, width: 0.5, hold: end - A.keyT < 1.5 ? 0.7 : 0, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
+    add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT, A.keyT - Math.min(1.3, Math.max(0.6, A.T))), t1: through(Math.min(end, A.keyT + (A.runFor > 1.8 ? 0.8 : 1.8))), key: A.keyT, slow: 0.3, width: 0.5, hold: hit - A.keyT < 1.5 ? 0.7 : 0, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
   } else {
-    add({ type: "wide", subject: A.subject, other: A.other, t0: A.relT - 1.0, t1: Math.min(end, A.keyT + (A.runFor > 1.8 ? 0.6 : 1.5)), key: A.keyT, slow: 0.75, ball: true, frame: whole, prefer: wide, want: 0.13, hold: A.runFor ? 0 : 0.3 });
-    if (A.runFor <= 1.8) add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT + A.T * 0.3, A.keyT - 0.8), t1: Math.min(end, A.keyT + 0.9), key: A.keyT, fast: 0.7, slow: 0.33, width: 0.45, hold: 0.6, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
+    add({ type: "wide", subject: A.subject, other: A.other, t0: A.relT - 1.0, t1: through(Math.min(end, A.keyT + (A.runFor > 1.8 ? 0.6 : 1.5))), key: A.keyT, slow: 0.75, ball: true, frame: whole, prefer: wide, want: 0.13, hold: A.runFor ? 0 : 0.3 });
+    if (A.runFor <= 1.8) add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT + A.T * 0.3, A.keyT - 0.8), t1: through(Math.min(end, A.keyT + 0.9)), key: A.keyT, fast: 0.7, slow: 0.33, width: 0.45, hold: 0.6, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
   }
   if (A.runFor > 1.8) {
-    const from = Math.max(A.keyT + (big && A.T > 0.9 ? 0.7 : -0.2), end - 3.2);
-    add({ type: "run", subject: A.subject, other: A.tackler, t0: from, t1: end, key: end - 0.1, slow: 0.5, width: 0.5, hold: 0.7, line: ang(A.to, A.stop), frame: one(A.subject, A.tackler, 4), prefer: { headon: 0.97, cart: 1.0, chase: 1.0, hard: 0.95, skycam: 0.7 }, want: 0.3 });
+    const from = Math.max(A.keyT + (big && A.T > 0.9 ? 0.7 : -0.2), hit - 3.2);
+    add({ type: "run", subject: A.subject, other: A.tackler, t0: from, t1: end, key: hit - 0.1, ...slowOn, slow: 0.5, width: 0.5, hold: 0.7, line: ang(A.to, A.stop), frame: one(A.subject, A.tackler, 4), prefer: { headon: 0.97, cart: 1.0, chase: 1.0, hard: 0.95, skycam: 0.7 }, want: 0.3 });
   }
   return E;
 }
@@ -649,9 +669,10 @@ function withFall(tape, A, E, style) {
   if (!tape.fell.length || !lastBeat || A.kind === "away") return E;
   for (const b of E) if (b.hold) b.hold = Math.max(b.hold, tape.hold);
   if (lastBeat.hold) return E;
-  if (A.end - lastBeat.t1 < 1.5 || style === "single") { lastBeat.t1 = A.end; lastBeat.hold = tape.hold; return E; }
+  const hit = A.hitT ?? A.end;
+  if (hit - lastBeat.t1 < 1.5 || style === "single") { lastBeat.t1 = A.end; lastBeat.hold = tape.hold; return E; }
   const [id, other = null] = tape.fell.includes(A.subject) ? [A.subject, ...tape.fell.filter((m) => m !== A.subject)] : tape.fell;
-  E.push({ type: "hit", subject: id, other, t0: Math.max(A.start, A.end - 1.0), t1: A.end, key: A.end, fast: 0.8, slow: 0.45, width: 0.5, hold: tape.hold, prefer: { iso: 1, headon: 0.95, slash: 1, hard: 0.95, cart: 0.9 }, want: 0.32,
+  E.push({ type: "hit", subject: id, other, t0: Math.max(A.start, hit - 1.0), t1: A.end, key: hit, ...(hit < A.end ? { through: Math.min(0.5, A.end - hit) } : null), fast: 0.8, slow: 0.45, width: 0.5, hold: tape.hold, prefer: { iso: 1, headon: 0.95, slash: 1, hard: 0.95, cart: 0.9 }, want: 0.32,
     frame: (t) => { const pts = [], p = tape.P(id, t); pts.push([p.x, p.y, 0], [p.x, p.y, BODY * Z]); for (const m of tape.fell) { const q = tape.P(m, t); if (q.body) lying(pts, q); }
       return { c: [p.x, p.y, (p.body ? lerp(1.15, 0.6, smooth((t - tape.len) / 0.8)) : 1.15) * Z], pts }; } });
   return E;

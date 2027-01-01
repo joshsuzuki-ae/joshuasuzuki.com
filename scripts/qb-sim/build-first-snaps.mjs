@@ -9,7 +9,7 @@
 //       and removes files outside it
 //   ... build-first-snaps.mjs --check            every file: drawn again and compared
 //   ... build-first-snaps.mjs --check --sample 3 a spread of three files (verify.sh)
-//   ... build-first-snaps.mjs --check --shard 1/4 every fourth file from the second (k from 0 to n - 1; CI runs 0/4 to 3/4 at once)
+//   ... build-first-snaps.mjs --check --shard 1/4 every fourth file from the second (k from 0 to n - 1; CI runs 0/8 to 7/8, four in each of two jobs)
 //
 // The check doesn't depend on the day it runs: it compares the files there
 // are with the same dates drawn again. It fails if the mark isn't this

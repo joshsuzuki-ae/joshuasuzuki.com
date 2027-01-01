@@ -11,6 +11,7 @@ import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 import { dropShake } from "./camera/shake.js";
+import { sacking, tackling, seeFall } from "./camera/measured.js";
 import { dropTurn, turning, turnTold } from "./camera/head-turn.js";
 import { laneOn, laneSide, clearLane } from "./camera/head-turn-lane.js";
 
@@ -26,9 +27,11 @@ export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 
 export function snapDuration(s) {
   const qb = s && s.formation && FORMATIONS[s.formation] ? FORMATIONS[s.formation].qb : null;
-  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
-  const under = s && s.qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2;
-  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+  const T = qb && SNAP_TIME[qb] ? SNAP_TIME[qb] : s && s.qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun;
+  // As in js/gameday/ball.js.
+  const c = s && s.clock, own = c && c.snap;
+  if (!(own > 0)) return T;
+  return T <= SNAP_TIME.center ? Math.min(own, SNAP_TIME.center) : Math.max(own, SNAP_TIME.pistol);
 }
 
 export function watchingSnap(s) {
@@ -136,6 +139,8 @@ export const SACK = { most: 0.14, lean: 0.2, minPitch: -0.52, maxPitch: 0.24, tu
 export function isSack(s) {
   return !!s && s.phase === "dead" && !!s.result && s.result.kind === "sack";
 }
+// On the measured movement he may go down before the whistle.
+const goingDown = (s) => isSack(s) || !!sacking(s);
 
 // Live first-person follow-through after the simulation marks a play dead
 // (seconds): `whistle` fires once the ending action lands (tackle hits the
@@ -301,7 +306,9 @@ function goal(view, s, ctx, out) {
   let tx = null;
   let ty = 0;
   let tz = 1.2;
-  if (s.phase === "live" && !s.qbRunner) {
+  const hit = sacking(s);
+  const tackled = hit ? null : tackling(s);
+  if (s.phase === "live" && !s.qbRunner && !hit && !tackled) {
     if (ctx.mouseLook) {
       if (ucKeep > 0) out.pitch += (UC_PITCH + ctx.look.pitch - out.pitch) * ucKeep;
       return out;
@@ -350,7 +357,7 @@ function goal(view, s, ctx, out) {
     if (ucKeep > 0) out.pitch += (UC_PITCH - out.pitch) * ucKeep;
     return out;
   }
-  if (s.qbRunner && s.phase === "live") {
+  if (s.qbRunner && s.phase === "live" && !tackled) {
     // Steered by the player, the keys keep to the field, so the view holds
     // downfield: forward stays up the screen and left stays left.
     // Otherwise he looks where he's going.
@@ -405,7 +412,7 @@ function goal(view, s, ctx, out) {
   // Down after the whistle, however he got there: on a sack, follow the
   // tackler through the fall and settle low and near level on the turf; on
   // other dead balls, tip and turn with his head up to `DOWN.most`.
-  if (isSack(s) && eye) {
+  if ((hit || isSack(s)) && eye) {
     const k = downAmount(eye[2]);
     const turf = smooth((0.62 - eye[2]) / 0.2);
     const anchor = view.sackYaw !== null ? view.sackYaw : out.yaw;
@@ -452,7 +459,7 @@ function goal(view, s, ctx, out) {
       out.pitch = restPitch;
       if (k > 0) out.k = 8;
     }
-  } else if (s.phase === "dead" && eye && ctx.head) {
+  } else if ((s.phase === "dead" || tackled) && eye && ctx.head) {
     const k = downAmount(eye[2]);
     if (k > 0) {
       headAim(ctx.head, out.yaw, H);
@@ -936,7 +943,7 @@ function glideBy(view, gl, c, to, w, dt, top) {
   return view[c];
 }
 // Whether the view can still bear on where the simulation is told he looks.
-const canAim = (s) => s.phase === "presnap" || (s.phase === "live" && !s.qbRunner);
+const canAim = (s) => s.phase === "presnap" || (s.phase === "live" && !s.qbRunner && !sacking(s) && !tackling(s));
 
 // While he can aim, the view eases exactly as ever and his aim is read from
 // that. Only the drawn camera is softened, a little off it at most.
@@ -1022,6 +1029,7 @@ function feelView(view, s, ctx, dt, cut) {
 }
 
 export function updateView(view, s, ctx, dt) {
+  if (s.tackle) seeFall(s, ctx);
   if (ctx.polish && ctx.glide) {
     const cut = view.snapped || dt <= 0;
     if (feelView(view, s, ctx, dt, cut)) return view;
@@ -1041,7 +1049,7 @@ export function updateView(view, s, ctx, dt) {
 
 function moveView(view, s, ctx, dt) {
   const sky = view.mode === "sky";
-  const sack = isSack(s);
+  const sack = goingDown(s);
   const cut = view.snapped || dt <= 0;
   if (sky || !sack || cut) {
     view.sackYaw = null;

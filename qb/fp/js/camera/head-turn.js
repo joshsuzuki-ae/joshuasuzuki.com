@@ -26,6 +26,9 @@
 // The drawn head points at yaw + look * (1 - on * (1 - share)).
 import { DOWNFIELD, DEG, clamp, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./head-turn-model.js";
+import { DROPS } from "../../../js/sim/offense.js";
+import { struggleOf, dropPathAt } from "./measured.js";
+import { spareSide } from "../../../js/gameday/laid-lane.js";
 
 export const TURN_LEVELS = Object.freeze({ full: 1, reduced: 0.5, off: 0 });
 export const TURN_LIMITS = Object.freeze({ pitch: 0.3, roll: 0.06, fov: 0.12 });
@@ -93,6 +96,14 @@ function backOf(s) {
 // The side the back is drawn going by on, in x. It is the side the new
 // renderer gives him (sideFor in qb/gfx/anim/lanes.js).
 export function passSide(s, rb) {
+  // Where the simulation lays the fake out itself (s.playAction), he goes
+  // by on the side it meets him on. One who crosses in front of him is
+  // met on the side he comes from.
+  const F = s.playAction;
+  if (F && (F.side === 1 || F.side === -1) && (rb ? F.rb === rb.id : F.rb == null)) return rb && F.cross ? -F.side : F.side;
+  // With nobody to block in a pocket it shapes, he goes where it sends him.
+  const spare = rb && s.qbStart ? spareSide(s, rb) : 0;
+  if (spare) return spare;
   const from = s.qbStart || s.qb, to = s.dropTarget || from;
   if (!rb) return s.bootSide ? -Math.sign(s.bootSide) : Math.sign(s.dir || 1);
   const home = rb.home || rb, route = rb.route || {};
@@ -119,7 +130,7 @@ export function passSide(s, rb) {
 // about where he is as the fake ends.
 function readBearing(s, far = 8) {
   const a = s.qbStart || s.qb, b = s.dropTarget || a;
-  const from = { x: a.x + (b.x - a.x) * 0.2, y: a.y + (b.y - a.y) * 0.4 };
+  const from = dropPathAt(s, (s.drop && s.drop.fake) || 0) || { x: a.x + (b.x - a.x) * 0.2, y: a.y + (b.y - a.y) * 0.4 };
   for (const r of s.reads || []) {
     const p = s.byId && s.byId[r.id];
     if (!p || !p.route || p.block || p.status === "blocking") continue;
@@ -142,7 +153,7 @@ export function playOf(s, view, ctx, level) {
   const rb = backOf(s);
   const key = s.dropKey || "";
   const kind = d.boot ? "boot" : key === "paQuick" || (!key && d.setTime < 1.8) ? "quick" : key === "paLong" ? "long" : "deep";
-  return {
+  const play = {
     kind, // "boot", "deep", "long" or "quick"
     stance: under ? "center" : "gun",
     fake: d.fake, // seconds the fake lasts
@@ -159,6 +170,9 @@ export function playOf(s, view, ctx, level) {
     rb, // the back, or null
     s,
   };
+  const was = s.physics === 2 && DROPS[key] ? DROPS[key].fake : 0;
+  if (was > 0 && d.fake > was) play.later = d.fake - was; // seconds later than the fake TURNS was fitted to
+  return play;
 }
 
 function clear(h) {
@@ -184,7 +198,7 @@ function broke(h, e) {
 // ("away", "run", "scramble"), "choose" in the scramble choice, or "steer"
 // when movement follows the view.
 function cutShort(s, ctx) {
-  if (s.phase === "dead") return s.throwInfo ? "throw" : "down";
+  if (s.phase === "dead" || (s.tackle && struggleOf(s))) return s.throwInfo ? "throw" : "down";
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held" || s.throwQueue || ctx.holding || ctx.asked === "away") return "throw";
   if (ctx.asked === "choose" || (ctx.pace > 0 && ctx.pace < 0.95)) return "choose";
   if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.climbs || (ctx.asked && ctx.asked !== "steer")) return "move";

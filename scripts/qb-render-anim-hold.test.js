@@ -36,7 +36,8 @@ function hold(creep, { wall = false } = {}) {
   const step = (lead = 0) => c.update({ state: d.state, theme, now, lead, cut: i++ === 0 });
   const run = () => { d.tick(); now += 1 / 60; return step(); };
   step();
-  while (d.state.phase === "presnap" || d.state.t < 1) run();
+  while (!d.over && (d.state.phase === "presnap" || d.state.t < 1)) run();
+  assert.ok(!d.over, "the play is still on at 1 s");
   now += 1 / 60;
   const before = poses(step()), dts = [];
   let o;

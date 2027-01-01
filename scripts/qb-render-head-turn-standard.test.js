@@ -195,6 +195,9 @@ const CALLS = { deep: {}, boot: { formation: "aceTwins", concept: "paBoot" }, qu
 const nearest = (P) => P.rows.reduce((a, b) => (Math.hypot(...b.back) < Math.hypot(...a.back) ? b : a));
 const cuts = (P) => [...new Set(P.rows.map((r) => r.cut).filter(Boolean))];
 const reachAt = (P) => at(P, Math.max(0.7, P.s.drop.fake));
+// How much later than 0.95 s a fake the simulation lays out itself comes.
+// He is let go to scramble only after it.
+const laterFake = (call = {}) => { const s = snapOf(call); return s.playAction ? Math.max(0, s.drop.fake - 0.95) : 0; };
 
 function clean(P, name, view = "desk", reach = 0.01) {
   for (const r of P.rows) {
@@ -278,7 +281,8 @@ test("without a turn nothing of this runs", () => {
 test("the body under the helmet faces where he looks, not where the turn draws", () => {
   for (const yaw of [-3, -1, 0.4, 2.9]) assert.ok(Math.abs(M.HT.unturned(1.2 + yaw, { yaw }) - 1.2) < 1e-9);
   const acts = [{ at: 0.5, type: "move", x: 1, y: 0 }];
-  const off = play({ acts, until: 1.3 }), on = play({ acts, curve: "deep", until: 1.3 }), bare = play({ acts, curve: "deep", tell: false, until: 1.3 });
+  const until = 1.3 + laterFake();
+  const off = play({ acts, until }), on = play({ acts, curve: "deep", until }), bare = play({ acts, curve: "deep", tell: false, until });
   const gap = (P) => Math.max(...P.rows.map((r, i) => Math.abs(r.face - off.rows[i].face)));
   assert.ok(gap(bare) > 0.02, "the turned camera alone would move it");
   assert.ok(gap(on) < 1e-9);
@@ -298,23 +302,30 @@ test("the ball goes out toward the back and comes home", () => {
   assert.equal(Math.sign(r.scr[0] - M.HT.OFFER.wide.x[1]), Math.sign(r.backSeen[0]));
 });
 
+// Fakes on which the back still comes up close behind the quarterback, so
+// that either side can be named for him. Seconds after the fake.
+const EITHER_SIDE = { calls: [{ protection: "check" }, { formation: "aceTwins", concept: "paBoot", protection: "check" }], after: 0.35 };
+
 test("the back passes and the hands reach on the side the turn names", () => {
   const boot = { formation: "aceTwins", book: ["johnson", "Boot Flood"], seed: 12 };
   const check = { formation: "ucDoubles", book: ["mcvay", "Drift"], protection: "check" };
   const long = { formation: "aceTwins", book: ["johnson", "Long-Fake Dig"], protection: "check" };
   for (const call of [boot, check, long]) for (const dir of [1, -1]) {
-    const P = play({ ...call, dir, curve: "slight", until: 2.1 }), Q = play({ ...call, dir, until: 1.4 });
+    const late = laterFake({ ...call, dir });
+    const P = play({ ...call, dir, curve: "slight", until: 2.1 + late }), Q = play({ ...call, dir, until: 1.4 + late });
     const r = reachAt(P), want = -r.side, mid = M.HT.OFFER.wide.x[1];
     const name = `${call.book[1]} ${dir}`, s0 = snapOf({ ...call, dir });
     assert.equal(want, M.C.passSide(s0, s0.byRole.rb), name);
-    assert.equal(Math.sign(at(Q, r.t).scr[0] - mid), -want, `${name}: the plain fake reaches the other way`);
+    // (A laid-out fake names its side for the plain fake too.)
+    if (s0.playAction) assert.equal(Math.sign(at(Q, r.t).scr[0] - mid), want, `${name}: the plain fake reaches that way too`);
+    else assert.equal(Math.sign(at(Q, r.t).scr[0] - mid), -want, `${name}: the plain fake reaches the other way`);
     assert.equal(Math.sign(r.scr[0] - mid), want, `${name} hands`);
     assert.equal(Math.sign(nearest(P).back[0]), want, `${name} back`);
     const A = M.HT.aimOf({ sx: want, under: true }, P.s, [P.s.qb.x, P.s.qb.y, 1.8]);
     assert.equal(Math.sign(A.x), want);
   }
-  for (const side of [1, -1]) for (const call of [CALLS.deep, CALLS.boot]) {
-    const P = play({ ...call, curve: "slight", side, until: 1.3 });
+  for (const side of [1, -1]) for (const call of EITHER_SIDE.calls) {
+    const P = play({ ...call, curve: "slight", side, until: snapOf(call).drop.fake + EITHER_SIDE.after });
     assert.equal(Math.sign(reachAt(P).scr[0] - M.HT.OFFER.wide.x[1]), -side);
     assert.equal(Math.sign(nearest(P).back[0]), -side);
   }
@@ -328,8 +339,8 @@ test("every kind of turn keeps the ball in view without pops", () => {
 
 test("an early throw leaves cleanly from the offer", () => {
   for (const curve of ["deep", "away", "spinback"]) for (const k of ["deep", "gun"]) {
-    const name = `${k} ${curve}`;
-    const tap = play({ ...CALLS[k], curve, acts: [{ at: 0.65, type: "throw", id: "o_Z" }], until: 1.6 });
+    const name = `${k} ${curve}`, fake = snapOf(CALLS[k]).drop.fake;
+    const tap = play({ ...CALLS[k], curve, acts: [{ at: fake - 0.1, type: "throw", id: "o_Z" }], until: fake + 0.85 });
     assert.deepEqual(cuts(tap), ["throw"]);
     const t = worst(tap, (r) => r.tag === "throw");
     assert.ok(t.hand < 0.16 && t.turn < 40, `${name} tap ${t.hand.toFixed(3)} ${t.turn.toFixed(0)}`);
@@ -338,7 +349,7 @@ test("an early throw leaves cleanly from the offer", () => {
     assert.ok(out.length > 10);
     assert.ok(out.every((r) => r.drawn[1] > 0), `${name}: the ball stays in front of the eye`);
     assert.ok(inView(out[2].seen), `${name}: and leaves inside the picture`);
-    const held = play({ ...CALLS[k], curve, acts: [{ at: 0.6, hold: true }, { at: 0.85, type: "throw", id: "o_Z" }], until: 1.4 });
+    const held = play({ ...CALLS[k], curve, acts: [{ at: fake - 0.15, hold: true }, { at: fake + 0.1, type: "throw", id: "o_Z" }], until: fake + 0.8 });
     clean(held, `${name} held`);
     const h = worst(held, (r) => r.tag === "throw");
     assert.ok(h.hand < 0.16 && h.turn < 40, `${name} held ${h.hand.toFixed(3)} ${h.turn.toFixed(0)}`);
@@ -358,12 +369,15 @@ test("a bent throw ends on its true line", () => {
 
 test("a scramble or a tuck takes the ball back in cleanly", () => {
   for (const curve of ["deep", "away", "spin"]) {
-    const P = play({ curve, acts: [{ at: 0.5, type: "move", x: 1, y: 0 }], until: 1.8 });
+    const late = laterFake();
+    const P = play({ curve, acts: [{ at: 0.5, type: "move", x: 1, y: 0 }], until: 1.8 + late });
     assert.deepEqual(cuts(P), ["move"]);
-    assert.ok(at(P, 1.2).at[1] < 0.6, "back in");
+    assert.ok(at(P, 1.2 + late).at[1] < 0.6, "back in");
     // (The plain scramble reaches about 0.0104 here.)
     clean(P, `scramble ${curve}`, "desk", 0.015);
-    const R = play({ ...CALLS.quick, curve, acts: [{ at: 0.85, type: "run" }], until: 1.8 });
+    // (As soon as the simulation lets him tuck it.)
+    const tuck = 0.6 * snapOf(CALLS.quick).drop.setTime + 0.05;
+    const R = play({ ...CALLS.quick, curve, acts: [{ at: tuck, type: "run" }], until: tuck + 0.95 });
     assert.equal(R.rows.at(-1).tag, "run");
     clean(R, `tuck ${curve}`);
   }
@@ -401,29 +415,35 @@ test("run at by a scrambling quarterback, the back gives way round him", () => {
     assert.ok(L.jump < 0.18, `jump ${L.jump.toFixed(3)}`);
   }
   // Left well behind on the other side, he is not dragged after him.
-  const L = lanes({ formation: "iPro", concept: "yankee", runAt: 0.75, until: 2.4 });
+  const away = { formation: "iPro", concept: "yankee" };
+  const L = lanes({ ...away, runAt: 0.75, until: 2.4 + laterFake(away) });
   const gone = L.rows.filter((r) => r[3] * L.want < -3.5);
   assert.ok(gone.length > 5 && gone.every((r) => Math.abs(r[2]) < 0.5), "left where he is");
 });
 
+// A fake on which the lane holds the back well aside, and how long after
+// the fake the ball is thrown and the whistle blown.
+const HELD_ASIDE = { call: { formation: "ucDoubles", concept: "paShot", protection: "check" }, after: -0.05 };
+
 test("a lane outlives the throw and lets go smoothly", () => {
-  const L = lanes({ throwAt: 0.9, until: 2 });
+  const { call } = HELD_ASIDE, thrown = snapOf(call).drop.fake + HELD_ASIDE.after;
+  const L = lanes({ ...call, throwAt: thrown, until: thrown + 1.1 });
   const air = L.rows.filter((r) => r[1] === "air");
   assert.ok(air.length > 10 && Math.abs(air[0][2]) > 0.5, "still aside at release");
   assert.ok(L.jump < 0.13, `jump ${L.jump}`);
-  const end = lanes({ until: 3.4 }).rows.at(-1);
-  assert.ok(end[0] > 3.3 && Math.abs(end[2]) < 0.05, "home again");
+  const home = 3.4 + laterFake(call), end = lanes({ ...call, until: home }).rows.at(-1);
+  assert.ok(end[0] > home - 0.1 && Math.abs(end[2]) < 0.05, "home again");
   // Nor does an early whistle drop him back.
-  const w = snapOf(), kept = new Map(), rb = w.byRole.rb;
+  const w = snapOf(call), kept = new Map(), rb = w.byRole.rb, blow = Math.round((thrown + 0.1) * 60);
   let last = 0, most = 0, jump = 0;
-  for (let i = 0; i < 220; i++) {
-    if (i < 60) M.E.step(w, DT);
-    const st = i < 60 ? w : { ...w, phase: "dead" }, cam = { x: w.qb.x, y: w.qb.y };
-    assert.ok(i < 60 || M.L.laneKeeps(kept, st));
-    if (i >= 60) assert.ok(!M.L.laneHides(kept, rb, cam), "stays drawn");
-    const sh = M.W.clearNearLens(st, cam, kept, 0, DT, i < 60 ? { side: -M.C.passSide(w, rb) } : undefined);
+  for (let i = 0; i < blow + 160; i++) {
+    if (i < blow) M.E.step(w, DT);
+    const st = i < blow ? w : { ...w, phase: "dead" }, cam = { x: w.qb.x, y: w.qb.y };
+    assert.ok(i < blow || M.L.laneKeeps(kept, st));
+    if (i >= blow) assert.ok(!M.L.laneHides(kept, rb, cam), "stays drawn");
+    const sh = M.W.clearNearLens(st, cam, kept, 0, DT, i < blow ? { side: -M.C.passSide(w, rb) } : undefined);
     const now = Math.hypot(rb.x - cam.x, rb.y - cam.y);
-    jump = Math.max(jump, Math.abs(now - last) * (i > 60 ? 1 : 0));
+    jump = Math.max(jump, Math.abs(now - last) * (i > blow ? 1 : 0));
     most = Math.max(most, now); last = now;
     M.W.restoreNearLens(sh);
   }

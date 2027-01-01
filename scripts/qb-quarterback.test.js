@@ -244,17 +244,49 @@ test("the ring and shadow lie under the drawn body", async () => {
 
 // Runs a play with every man on offense through the routing, and tells
 // `each` about every frame.
-function routed(w, state, { scale = 1.14, eyes, until = 3, each, act, posed } = {}) {
+function routed(w, state, { scale = 1.14, eyes, until = 3, each, act, steer, posed } = {}) {
   const R = w.M.createRoundQb();
   if (state.phase === "presnap") w.E.command(state, { type: "snap" });
   while (state.phase !== "dead" && state.t < until) {
     if (act) act(state);
     w.E.step(state);
+    if (steer) steer(state);
     const list = state.offense.map((p) => ({ p, x: p.x, y: p.y, ...(posed ? { pose: { kind: "run", face: p.facing } } : {}) }));
     R.update(list, state, { scale, dt: 1 / 60, eyes });
     each(list, R);
   }
   return R;
+}
+
+// Where the simulation carries the faking back clear of the quarterback
+// itself (a laid-out fake, state.playAction, or a back left in to block in
+// a pocket it shapes, state.pocket), he is held on the quarterback's line
+// and keeps his way up the field. A back whose route it takes round him
+// (route.run in such a pocket) is held 0.3 yards off that line, on the
+// side he set off to. `stops`: he runs up that line at 3.5 yd/s
+// and pulls up once 1.5 yards past the quarterback.
+function throughFake({ stops = false } = {}) {
+  let rb = null;
+  let y = null;
+  let v = 3.5;
+  let off = 0;
+  return (state) => {
+    const F = state.playAction;
+    if (!rb) rb = F ? F.rb && state.byId[F.rb] : state.pocket && state.drop.fake && state.byRole.rb && state.byRole.rb.block ? state.byRole.rb : null;
+    if (!rb && !stops) {
+      rb = state.pocket && !state.drop.fake ? state.offense.find((p) => p.pos === "RB" && p.route && p.route.run && Math.abs(p.x - state.qb.x) < 1.5) : null;
+      if (rb) off = 0.3 * (rb.vx < 0 ? -1 : 1);
+    }
+    if (!rb) return;
+    rb.x = state.qb.x + off;
+    rb.vx = 0;
+    if (!stops) return;
+    if (y === null) y = rb.y;
+    if (y > state.qb.y + 1.5) v = Math.max(0.3, v - 14 / 60);
+    y += v / 60;
+    rb.y = y;
+    rb.vy = v;
+  };
 }
 
 test("a back coming up the quarterback's line goes round him, starting early, after a play-action fake too", async () => {
@@ -268,6 +300,7 @@ test("a back coming up the quarterback's line goes round him, starting early, af
       const was = new Map();
       routed(w, state, {
         scale,
+        steer: throughFake(),
         each(list) {
           for (const { p, x, y } of list) {
             const off = [x - p.x, y - p.y];
@@ -308,6 +341,7 @@ test("going round him holds on a held frame and comes out the same when sought o
   let tape = null;
   routed(w, state, {
     until: 2,
+    steer: throughFake(),
     each(list, R) {
       const rb = list.find((it) => it.p.pos === "RB");
       if (tape || Math.abs(rb.p.y - state.qb.y) > 0.3) return;
@@ -335,9 +369,13 @@ function tracker() {
   };
 }
 
+// A short throw the back catches: the seed, and how far past the
+// quarterback he is when it is thrown.
+const SHORT_THROW = { seed: 11, past: 0.3 };
+
 test("a short throw to a back passing the quarterback eases him back through the catch, and the ball meets him there", async () => {
   const w = await world();
-  const state = snapOf(w, { auto: false });
+  const state = snapOf(w, { auto: false, seed: SHORT_THROW.seed });
   const rb = state.offense.find((p) => p.pos === "RB");
   const ball = w.B.createBall((o) => new w.three.MeshStandardMaterial(o));
   const cam = new w.three.PerspectiveCamera(40, 1.6, 0.1, 900);
@@ -349,8 +387,9 @@ test("a short throw to a back passing the quarterback eases him back through the
   let after = null;
   routed(w, state, {
     until: 3,
+    steer: throughFake(),
     act: (s) => {
-      if (!thrown && s.phase === "live" && Math.abs(rb.y - s.qb.y) < 0.5) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
+      if (!thrown && s.phase === "live" && rb.y - s.qb.y > SHORT_THROW.past) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
     },
     each(list) {
       const it = list.find((q) => q.p === rb);
@@ -378,7 +417,11 @@ test("on a longer throw the man thrown to is back on his line by the catch", asy
   const state = snapOf(w, { auto: false });
   const rb = state.offense.find((p) => p.pos === "RB");
   w.E.command(state, { type: "snap" });
-  while (rb.y < state.qb.y) w.E.step(state);
+  const steer = throughFake();
+  while (rb.y < state.qb.y) {
+    w.E.step(state);
+    steer(state);
+  }
   // (Beside him no throw is that long: a long flight is laid over the moment.)
   const at = (since) => {
     const long = Object.assign(Object.create(state), { phase: "air", t: state.t + since, carrier: null, throwInfo: { t: state.t, targetId: rb.id }, ball: { state: "air", T: 1 } });
@@ -402,6 +445,7 @@ test("a back who has slowed past the quarterback eases back onto his line as the
     let worst = 0;
     routed(w, state, {
       until: 2.6,
+      steer: throughFake({ stops: true }),
       each(list) {
         for (const it of list) {
           const { off, v, back, sp } = track(it);
@@ -425,6 +469,7 @@ test("a running back turns into his way round and straightens after", async () =
   routed(w, state, {
     until: 2.8,
     posed: true,
+    steer: throughFake(),
     each(list) {
       const it = list.find((q) => q.p.pos === "RB");
       const turn = it.bend || 0;
@@ -489,13 +534,19 @@ test("a man snapped in jet motion goes round from where the snap found him", asy
   assert.ok(near > 0.7, `passes ${near.toFixed(2)} from him`);
 });
 
+// A drop on which he has turned to face downfield while still going back.
+const LONG_DROP = "dagger";
+
 test("leaving the drop to run on the same gait, his hips ease over", async () => {
   const w = await world();
-  const state = snapOf(w, { concept: "dagger" });
+  const state = snapOf(w, { concept: LONG_DROP });
   const P = passer(w, state, { scale: 1 });
   w.E.command(state, { type: "snap" });
   let f = null;
-  for (let i = 0; i < 50; i++) {
+  // (Until he has turned to face downfield, so that running he goes on
+  // stepping back.)
+  const back = () => { const v = Math.hypot(P.qb.vx, P.qb.vy) || 1; return -(P.qb.vx * Math.cos(f.pose.face) + P.qb.vy * Math.sin(f.pose.face)) / v; };
+  for (let i = 0; i < 50 || (i < 100 && back() < 0.65); i++) {
     w.E.step(state);
     f = P.frame();
   }

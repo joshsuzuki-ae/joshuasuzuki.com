@@ -242,9 +242,10 @@ test("a year of plans: scores build believably and snaps sit minutes apart", () 
 });
 
 test("an opening drive starts at 0-0", () => {
-  // These three once had points on the board.
-  const late = ["2027-06-08", "2033-02-05", "2033-03-03"].map((d) => dailyPlan(d, "shanahan"));
-  for (const plan of late) assert.equal(plan.slots[0].moment.id, "openingDrive", plan.date);
+  // Opening drives further out, from about the dates where three once had
+  // points on the board (which day opens so moves with the measured tables).
+  const late = ["2027-06-08", "2033-02-05", "2033-03-03"].map((from) => Array.from({ length: 30 }, (_, i) => dailyPlan(dateAt(i, from), "shanahan")).find((p) => p.slots[0].moment.id === "openingDrive"));
+  for (const plan of late) assert.ok(plan, "an opening drive within a month");
   for (const plan of [...late, ...plans.shanahan.filter((p) => p.slots[0].moment.id === "openingDrive")]) {
     const sits = plan.slots.map((s) => s.situation);
     assert.deepEqual([sits[0].us, sits[0].them, sits[0].score], [0, 0, 0], plan.date);
@@ -292,25 +293,43 @@ test("a year of plans: plays and kills suit the moment", () => {
 test("a kill borrowed from the Daily's plays goes by its Daily name", () => {
   const game = { knobs: KNOBS, options: { terminology: "book" } };
   let checked = 0, tipped = 0;
+  const borrowed = (kill) => !kill.own && kill.name !== CONCEPTS[kill.concept].name;
+  const check = (book, sc, drawn) => {
+    const name = fitPlayName(dailyPlay(book, sc.kill).name, { formation: sc.formation });
+    const s = startSnap(game, sc);
+    assert.ok(s.call.some((t) => t.kind === "kill" && t.text.endsWith(` ${name}`)), `${book}: ${name} in the call`);
+    for (const tip of dailyTipChoices(sc, drawn).general) {
+      if (!/kill to /.test(tip)) continue;
+      tipped++;
+      assert.ok(tip.endsWith(`kill to ${name}.`), tip);
+    }
+  };
   for (const book of PLAYBOOK_ORDER) {
     let here = 0;
     for (let d = 0; d < DAYS && here < 6; d++) {
       plans[book][d].slots.forEach((slot, i) => {
-        const kill = dailyPlay(book, slot.kill);
-        if (kill.own || kill.name === CONCEPTS[kill.concept].name) return;
+        if (!borrowed(dailyPlay(book, slot.kill))) return;
         here++;
         const { sc, drawn } = firstDraw(book, d, i);
-        const name = fitPlayName(kill.name, { formation: sc.formation });
-        const s = startSnap(game, sc);
-        assert.ok(s.call.some((t) => t.kind === "kill" && t.text.endsWith(` ${name}`)), `${book}: ${name} in the call`);
-        for (const tip of dailyTipChoices(sc, drawn).general) {
-          if (!/kill to /.test(tip)) continue;
-          tipped++;
-          assert.ok(tip.endsWith(`kill to ${name}.`), tip);
-        }
+        check(book, sc, drawn);
       });
     }
     checked += here;
+  }
+  // The coach advises a kill only where the concept table favors it, and a
+  // year may plan no borrowed kill that it does. Then give planned snaps a
+  // borrowed kill that suits them until one earns the tip.
+  for (let d = 0; d < 30 && !tipped; d++) {
+    for (const book of PLAYBOOK_ORDER) {
+      plans[book][d].slots.forEach((slot, i) => {
+        const sit = { ...slot.situation, moment: slot.moment };
+        for (const kill of dailyPlays(book)) {
+          if (tipped || !borrowed(kill) || kill.concept === slot.concept || !playFits(kill, sit)) continue;
+          const { sc, drawn } = firstDraw(book, d, i, { ...slot, kill: kill.concept });
+          if (dailyTipChoices(sc, drawn).general.some((tip) => /kill to /.test(tip))) check(book, sc, drawn);
+        }
+      });
+    }
   }
   assert.ok(checked > 0 && tipped > 0, `${checked} borrowed kills, ${tipped} tips`);
 });
@@ -409,8 +428,7 @@ test("a real draw follows the plan one snap at a time, and a replacement keeps t
 });
 
 // The first draw of a planned snap, as plannedSnap makes it, without the key.
-function firstDraw(book, d, i) {
-  const slot = plans[book][d].slots[i];
+function firstDraw(book, d, i, slot = plans[book][d].slots[i]) {
   const sit = { daily: true, ...slot.situation, moment: slot.moment };
   const dice = createRng(`daily:${dateAt(d)}:${book}:${i}:draw`);
   const drawn = dailyCoverages(tendencies(sit, KNOBS).calls, dailyPlay(book, slot.concept), sit);

@@ -6,6 +6,7 @@ import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manO
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
 import { screenNotes, screenSection } from "./screen-card-model.js";
 import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
+import { later } from "../../../js/app/play-moment.js";
 
 const TIMING = {
   on: ["On time", "good"],
@@ -158,7 +159,7 @@ function answerOf(c) {
   if (b.none) return { title: "No good answer", under, calls: "", rows: b.id ? [one(b, "")] : [], lead: b.id ? "Best left" : "", notes: b.id ? notes : ["The answer key found no throw to study.", ...notes] };
   if (!b.simulated) return { title: b.openest ? "Most open" : "The read", under, calls: "", rows: [one(b, "")], lead: "", notes };
   const rows = [one(b, worth)];
-  if (b.second) rows.push(one(b.second, num(b.second.worth) ? gradeText(b.second.worth) : ""));
+  if (b.second) rows.push({ ...one(b.second, num(b.second.worth) ? gradeText(b.second.worth) : ""), ...(b.second.twin ? { twin: true } : null) });
   return { title: b.second ? "The answers" : "The answer", under, calls: b.calls ? cap(clean(b.calls)) : "", rows, lead: "", notes };
 }
 
@@ -174,14 +175,24 @@ function feetStats(c) {
   return out;
 }
 
+// When he was sacked: the moment the grade names, or contact.
+function sackedAt(c) {
+  if (!c.s.tackle) return c.r.t;
+  for (const n of c.g.notes || []) {
+    const m = /^Sacked (?:from the blind side )?at ([\d.]+) s\./.exec(n || "");
+    if (m) return Number(m[1]);
+  }
+  return c.s.tackle.t0;
+}
+
 function timingSection(c, notes) {
   const stats = [];
   const rest = [];
   let verdict = timingOf(c);
   const t = c.g.timeToThrow;
-  if (num(t) && t > 0) stats.push(stat("Release", sec(t, 2), verdict ? (verdict[1] === "good" ? "" : verdict[1]) : t < 2.5 ? "good" : t < 3 ? "warn" : "bad"));
+  if (num(t) && t > 0) stats.push(stat("Release", sec(t, 2), verdict ? (verdict[1] === "good" ? "" : verdict[1]) : t < later(c.s, 2.5) ? "good" : t < later(c.s, 3) ? "warn" : "bad"));
   const released = stats[0];
-  if (c.kind === "sack" && num(c.r.t)) stats.push(stat(c.r.blind ? "Blind side" : "Sacked at", sec(c.r.t, 2), "bad"));
+  if (c.kind === "sack" && num(c.r.t)) stats.push(stat(c.r.blind ? "Blind side" : "Sacked at", sec(sackedAt(c), 2), "bad"));
   for (const n of notes) {
     let m;
     if ((m = /^(Late|A shade early): his moment was ([\d.]+) s and you pressed throw at ([\d.]+) s\.$/.exec(n))) {
@@ -302,7 +313,7 @@ function foldAnswer(a, reads) {
   a.rows.forEach((x, i) => {
     const r = at[i];
     r.route = r.route || x.route;
-    r.tag = a.lead || (i ? "Second" : a.title === "Most open" ? "Most open" : a.title === "The read" ? "The read" : "Answer");
+    r.tag = a.lead || (i && !x.twin ? "Second" : a.title === "Most open" ? "Most open" : a.title === "The read" ? "The read" : "Answer");
     r.tone = a.lead ? "" : "good";
     r.lead = true;
     r.type = x.type;

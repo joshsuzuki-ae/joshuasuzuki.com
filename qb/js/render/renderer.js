@@ -11,6 +11,7 @@ import { assetsFor, prepareTheme } from "./assets.js";
 import { drawFigure, drawShadows, holdPoint } from "./figures.js";
 import { drawPresnapRoutes } from "./route-art.js";
 import { READ_COLORS, readColor } from "./read-colors.js";
+import { bodyMoment } from "./body-moment.js";
 
 export { READ_COLORS, readColor };
 const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
@@ -109,7 +110,7 @@ function drawFog(ctx, cam, v, W, H) {
 function ghostFigure(ctx, cam, p, m, alpha, info, now, figScale) {
   const ghost = { ...p, x: m.x, y: m.y, facing: m.facing, vx: 0, vy: 0, num: 0 };
   ctx.globalAlpha = alpha;
-  drawFigure(ctx, cam, ghost, GHOST, info, now, { figScale });
+  drawFigure(ctx, cam, ghost, GHOST, info.moment ? { ...info, moment: null } : info, now, { figScale });
   ctx.globalAlpha = 1;
 }
 
@@ -338,7 +339,9 @@ export function render(ctx, cam, state, view, W, H, now) {
   const presnap = state.phase === "presnap";
   const aids = view.aids;
   const sc = sceneFor(state, now, view.replay);
-  const info = { state, huddle: !!view.huddle, deadFor: sc.deadAt === null ? 0 : now - sc.deadAt, fallers: sc.fallers, replay: !!view.replay };
+  const info = { state, huddle: !!view.huddle, deadFor: sc.deadAt === null ? 0 : now - sc.deadAt, fallers: sc.fallers, replay: !!view.replay, moment: bodyMoment(state, view.tape, !!view.replay) };
+  // Once he is hit there is nothing left to read or throw.
+  const reading = state.phase === "live" && !state.tackle;
 
   // Coverage reveal (after the play).
   if (state.phase === "dead" && view.reveal) drawReveal(ctx, cam, state);
@@ -350,7 +353,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   if (presnap && view.routes && !view.huddle) drawPresnapRoutes(ctx, cam, view.routes, { colorOf: readColor, focusId: view.focusId, hud: view.hud, scale: Math.min(1.3, view.figScale || 1) });
   // After the snap he still knows where his routes go: faint paths for the
   // reads outside his eyes, live ghosts (an aid) for the ones he can see.
-  if ((state.phase === "live" || state.phase === "air") && view.knownRoutes) {
+  if ((reading || state.phase === "air") && view.knownRoutes) {
     for (const rt of view.knownRoutes) {
       if (rt.block || !rt.readNum) continue;
       const r = state.byId[rt.id];
@@ -358,7 +361,7 @@ export function render(ctx, cam, state, view, W, H, now) {
       groundPath(ctx, cam, [{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 1.5, [2, 6], 0.28);
     }
   }
-  if (state.phase === "live" && aids.ghost > 0) {
+  if (reading && aids.ghost > 0) {
     for (const r of state.receivers) {
       if (r.status === "blocking" || !r.readNum) continue;
       if (vis && seen(vis.v, r.x, r.y) < 1) continue;
@@ -369,14 +372,14 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
   // QB eye cone (the vision fog replaces it when vision is on) and the pocket clock ring.
-  if (!view.coach && state.qbEyes && state.phase !== "dead" && !state.blind && !view.huddle && !vis) {
+  if (!view.coach && state.qbEyes && state.phase !== "dead" && !state.tackle && !state.blind && !view.huddle && !vis) {
     const q = state.qb;
     const a = state.qbEyes.angle;
     const len = 16;
     const spread = 0.16;
     groundPoly(ctx, cam, [[q.x, q.y], [q.x + Math.cos(a - spread) * len, q.y + Math.sin(a - spread) * len], [q.x + Math.cos(a + spread) * len, q.y + Math.sin(a + spread) * len]], `rgba(255,255,255,${0.08 + Math.min(state.qbEyes.stare, 1.2) * 0.1})`);
   }
-  if (!view.coach && (state.phase === "live" || presnap) && state.ball.state === "held" && !view.huddle) {
+  if (!view.coach && (reading || presnap) && state.ball.state === "held" && !view.huddle) {
     const q = state.qb;
     const ttc = presnap ? 3 : state.pressure.ttc;
     const frac = Math.max(0, Math.min(1, ttc / 2.6));
@@ -420,7 +423,8 @@ export function render(ctx, cam, state, view, W, H, now) {
     if (vis && p.pos !== "OL" && p.pos !== "QB") {
       const sv = seen(vis.v, p.x, p.y);
       sight.set(p.id, sv);
-      if (p.side === "D" && sv < 0.2) {
+      // The man who has him is felt, seen or not.
+      if (p.side === "D" && sv < 0.2 && !(state.tackle && state.tackle.by === p.id)) {
         // Out of sight: where he last saw him, fading.
         const m = vis.mem.get(p.id);
         const f = m ? memoryFade(vis.v, m, vis.now) : 0;
@@ -434,7 +438,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     if (alpha < 1) ctx.globalAlpha = 1;
     if (res) heads.set(p.id, res);
   }
-  drawBall(ctx, cam, state, view.figScale || 1);
+  drawBall(ctx, cam, state, view.figScale || 1, info.moment);
 
   // Labels above heads, nearest first so the closest players keep their spot.
   const placed = [];
@@ -447,7 +451,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     // Only the reads get a label; the route name only for the man in focus.
     if (!p.readNum && view.focusId !== p.id) continue;
     if (!presnap && !aids.readNums && view.focusId !== p.id) continue;
-    if (state.phase !== "presnap" && state.phase !== "live") continue;
+    if (state.phase !== "presnap" && !reading) continue;
     const focus = view.focusId === p.id;
     const bg = p.readNum ? readColor(p.readNum) : "rgba(20,24,32,0.75)";
     const badge = p.readNum ? String(p.readNum) : null;
@@ -598,7 +602,7 @@ function arcAt(b, s) {
 // In flight it's a spiral: the nose follows the arc (up on the way up, down
 // on the way down), the laces turn around the long axis, and the trail is a
 // tight corkscrew; bullets, touch throws and lobs each read differently.
-function drawBall(ctx, cam, state, figScale = 1) {
+function drawBall(ctx, cam, state, figScale = 1, moment = null) {
   const b = state.ball;
   let x;
   let y;
@@ -608,9 +612,10 @@ function drawBall(ctx, cam, state, figScale = 1) {
     y = b.y;
     z = b.z;
   } else {
-    const holder = state.carrier ? state.byId[state.carrier] : state.qb;
+    const carrier = moment ? moment.carrier : state.carrier;
+    const holder = carrier ? state.byId[carrier] : state.qb;
     if (!holder) return;
-    ({ x, y, z } = holdPoint(holder, state));
+    ({ x, y, z } = holdPoint(holder, state, moment));
   }
   if (b.state === "dead" && state.result && state.result.kind !== "incomplete") return;
   const g = P(cam, x, y, 0);
@@ -737,7 +742,7 @@ function drawSpiral(ctx, cam, b, x, y, g, p, r) {
 }
 
 function drawPressure(ctx, cam, state, W, H) {
-  if (state.phase !== "live" || state.ball.state !== "held") return;
+  if (state.phase !== "live" || state.ball.state !== "held" || state.tackle) return;
   const pr = state.pressure;
   const k = pr.level === "hurried" ? 0.75 : pr.level === "muddy" ? 0.4 : pr.ttc < 1.6 ? 0.15 : 0;
   if (!k) return;

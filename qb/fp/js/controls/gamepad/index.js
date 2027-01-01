@@ -152,9 +152,9 @@ export function create(host) {
       return app.huddle ? "huddle" : "line";
     }
     if (s.phase === "live") {
-      if (!s.ball || s.ball.state !== "held" || s.throwQueue) return "idle";
+      if (!s.ball || s.ball.state !== "held" || s.throwQueue || s.tackle) return "idle";
       if (app.pocket.mode === "choose") return "choose";
-      if (s.drop && s.drop.option && !s.qbPulled) return "option";
+      if (s.drop && s.drop.option && !s.qbPulled) return s.rpoRun && s.rpoRun.asked != null ? "idle" : "option";
       if (s.qbRunner || s.tucked) return "run";
       return host.canPass(s) ? "pass" : "idle";
     }
@@ -383,7 +383,7 @@ export function create(host) {
       if (base === "pass") {
         const back = host.checkdown ? host.checkdown(s) : null;
         slots = throwSlots(s, back, (p) => !host.eligible || host.eligible(s, p));
-        give = !!(s.drop && s.drop.rpo && !s.qbPulled);
+        give = !!(s.drop && s.drop.rpo && !s.qbPulled && !(s.rpoRun && s.rpoRun.asked != null));
       }
     }
     if (base === "hold") {

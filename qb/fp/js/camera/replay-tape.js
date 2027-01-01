@@ -323,6 +323,9 @@ export function readPlay(s, frames) {
   }
 
   const kind = away ? "away" : r.kind || "other";
+  // Contact, where the whistle used to blow. A struggle may follow it.
+  const tk = s.physics === 2 ? s.tackle : null;
+  const met = tk && Number.isFinite(tk.t0) && Math.abs(sec(dead) - tk.t1) < 0.2 ? { met: sec(Math.max(frameOf(tk.t0), caught ? arrive : 0)) } : null;
   return {
     s, frames, all, n, nO, qb, kind, last, len: Math.max(1, last) / HZ,
     at, ball, holder, px, py, of,
@@ -333,6 +336,7 @@ export function readPlay(s, frames) {
     takeoff: takeoff >= 0 ? sec(takeoff) : -1,
     left: left >= 0 ? sec(left) : -1,
     end: sec(dead),
+    ...met,
     from, land, mark, reads, routes,
     los: s.los, ballX: Number.isFinite(s.ballX) ? s.ballX : CENTER_X, togo: s.togo || 10,
     flight: thrown ? Math.hypot(land.x - from.x, land.y - from.y) : 0,

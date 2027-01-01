@@ -2,14 +2,15 @@
 // (qb/js/sim/free-scramble-throw.js, grading.js freeGrade, the result card).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step, DT, leadPoint, armFor, autoThrowType, noPickFor, keyAtSnap, keyFits, answerRead, readSnapshot } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, DT, leadPoint, armFor, leadArm, autoThrowType, noPickFor, keyAtSnap, keyFits, answerRead, readSnapshot } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
-import { throwError, throwSpeed, MAX_AIR } from "../qb/js/sim/ball.js";
+import { throwError, throwSpeed, MAX_AIR, setArm } from "../qb/js/sim/ball.js";
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { newSeries } from "../qb/js/sim/series.js";
 import { gradeSnap, FEET_WORDS } from "../qb/js/sim/grading.js";
+import { atContact, downAt } from "../qb/js/sim/key-clock.js";
 import { keyView, readWorth, keepsWorth, keepsWorthFree, LATE } from "../qb/js/sim/read-ladder.js";
 import { freeReady, freeFrom, startFree } from "../qb/js/sim/free-scramble.js";
 import { THROW, freeThrow, pressThrow, trackFeet, commitment, pressed, offSchedule, ranInto, climbed, circled, ridesRoll, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "../qb/js/sim/free-scramble-throw.js";
@@ -62,7 +63,7 @@ test("nothing changes until he is steered", () => {
     const r = s.receivers[0];
     const lead = leadPoint(s, r, "bullet");
     assert.equal(freeThrow(s, lead, "bullet"), null);
-    assert.equal(armFor(s, r, lead, "bullet"), s.knobs.arm);
+    assert.equal(armFor(s, r, lead, "bullet"), setArm(s.knobs, s.platform, false, s.physics));
     command(s, { type: "throw", id: r.id, throwType: "bullet" });
     wait(s, 1);
     finish(s);
@@ -168,6 +169,7 @@ test("the lead and the reach follow the slower ball", (t) => {
   const moving = leadPoint(s, r, "bullet");
   const arm = armFor(s, r, moving, "bullet");
   assert.ok(arm < s.knobs.arm);
+  const felt = leadArm(s, r, moving, "bullet"); // with this throw's own pace
   const ahead = (p) => Math.hypot(p.x - r.x, p.y - r.y);
   assert.ok(ahead(moving) > ahead(still) + 0.1, `a slower ball is led farther: ${ahead(moving)} against ${ahead(still)}`);
   const c = freeThrow(s, moving, "bullet");
@@ -177,7 +179,7 @@ test("the lead and the reach follow the slower ball", (t) => {
   assert.equal(s.throwInfo.run.way, "across");
   assert.ok(s.ball.error.parts.some((p) => p.label === "throwing across his body"));
   const d = Math.hypot(s.ball.target.x - s.ball.from.x, s.ball.target.y - s.ball.from.y);
-  assert.ok(Math.abs(s.ball.T - Math.max(0.18, d / throwSpeed("bullet", d, arm))) < 0.02);
+  assert.ok(Math.abs(s.ball.T - Math.max(0.18, d / throwSpeed("bullet", d, felt))) < 0.02);
 
   // Out of reach on the run.
   Object.assign(THROW, { reach, reachOff });
@@ -381,7 +383,7 @@ function look(s) {
   const ti = s.throwInfo;
   const run = (ti && ti.run) || null;
   const m = s.free.footwork;
-  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(s, s.result.by), climbed: climbed(s), circled: circled(s), dodge: s.result.kind === "sack" ? dodgeHeld(s, s.result.t) : run && run.dodge, cut: cutShort(s), fled: fledAt(s), none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
+  return { r: s.result, ti, run, m, off: offSchedule(s), left: commitment(s), into: ranInto(atContact(s), s.result.by), climbed: climbed(atContact(s)), circled: circled(s), dodge: s.result.kind === "sack" ? dodgeHeld(s, downAt(s)) : run && run.dodge, cut: cutShort(s), fled: fledAt(s), none: !!s.keyUnderCalls && !answerRead(s), holdAt: holdAt(s), thrown: thrown(s) };
 }
 
 // ------------------------------------------------------------ the rules
@@ -695,8 +697,8 @@ test("standing still after an escape ends it before a sack", () => {
 test("a light push away from the rush in a real pocket counts as an escape", () => {
   let n = 0;
   let counted = 0;
-  for (const c of SNAPS) {
-    const s = make(c);
+  for (const [c, seed] of SNAPS.flatMap((c) => [[c, c.setup.seed], [c, 7]])) {
+    const s = make(c, { extra: { seed } });
     wait(s, 6, (x) => x.t > 1.2 && x.pressure.ttc < 1 && freeReady(x));
     const r = s.byId[s.pressure.rusherId];
     if (s.phase !== "live" || !r || Math.abs(r.x - s.qb.x) < 1.5) continue;
@@ -704,7 +706,7 @@ test("a light push away from the rush in a real pocket counts as an escape", () 
     wait(s, 0.6);
     steer(s, 0, 0);
     wait(s, 0.2);
-    if (s.phase !== "live" || !s.free || !s.free.footwork) continue;
+    if (s.phase !== "live" || s.struggle || !s.free || !s.free.footwork) continue;
     n++;
     if (s.free.footwork.dodge) counted++;
   }
@@ -913,8 +915,8 @@ test("running out of a real drop is charged once", () => {
     if (s.qbSet || s.drop.boot || s.drop.setTime - s.t < 0.5) continue;
     steer(s, 1, 0, 1);
     finish(s);
-    if (s.result.kind !== "sack" || brokeAt(s) === null || fledAt(s) || s.result.t > holdAt(s) + THROW.brokeFor) continue;
-    if (s.result.t <= holdAt(s)) continue;
+    if (s.result.kind !== "sack" || brokeAt(s) === null || fledAt(s) || downAt(s) > holdAt(s) + THROW.brokeFor) continue;
+    if (downAt(s) <= holdAt(s)) continue;
     n++;
     const g = gradeSnap(s);
     assert.notEqual(g.checks.feet.fault, "held", g.why);
@@ -955,7 +957,7 @@ test("a pick after leaving in good time isn't blamed on a late throw", () => {
   const p = of("out").find((x) => x.k && thrown(x.s) && x.s.throwInfo.run.off);
   const late = (at) => regrade(p.s, (s) => {
     Object.assign(s.result, { kind: "int", why: "", yards: 0, td: false });
-    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1 });
+    Object.assign(s.throwInfo, { stare: 0, t: s.lastBeat + 1, commandT: s.lastBeat + 1 });
     s.free.footwork.commit = RUSHED(s, at(s));
   }).g.notes.some((n) => /Late throws give/.test(n));
   assert.equal(late(() => 0.3), false);

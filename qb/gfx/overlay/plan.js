@@ -106,7 +106,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
       art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
     }
   }
-  if ((s.phase === "live" || s.phase === "air") && view.knownRoutes) {
+  if (((s.phase === "live" && !(s.tackle && s.t >= s.tackle.t0)) || s.phase === "air") && view.knownRoutes) {
     for (const rt of view.knownRoutes) {
       if (rt.block || !rt.readNum) continue;
       const r = byId[rt.id];
@@ -115,7 +115,7 @@ export function drawArt(art, F, { spot = () => null, turn = null, cut = F.cut } 
       art.line([{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 0.2, 0.42, [0.5, 0.5]);
     }
   }
-  if (s.phase === "live" && aids.ghost > 0) {
+  if ((s.phase === "live" && !(s.tackle && s.t >= s.tackle.t0)) && aids.ghost > 0) {
     for (const r of s.receivers || []) {
       if (r.status === "blocking" || !r.readNum || (vis && seen(vis.v, r.x, r.y) < 1)) continue;
       const pts = [];

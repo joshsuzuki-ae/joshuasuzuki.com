@@ -153,8 +153,10 @@ test("after the throw the helmet camera keeps the ball and the catch in view", (
 
 test("a throw outside the picture comes into view quickly", () => {
   const s = snap();
+  // Well away from him: a man right beside him is watched upfield.
+  const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
   for (let i = 0; i < 400 && s.phase === "live"; i++) {
-    if (i === 90) command(s, { type: "throw", id: s.reads[s.reads.length - 1].id });
+    if (i === 90) command(s, { type: "throw", id: read.id });
     step(s);
   }
   assert.equal(s.phase, "air");

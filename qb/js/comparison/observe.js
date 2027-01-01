@@ -2,6 +2,8 @@ import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
 import { filmRead } from "../sim/grading.js";
 import { keyAnswers } from "../sim/key-answer.js";
+import { heldForRide } from "../sim/read-ladder.js";
+import { downAt, beatenPress } from "../sim/key-clock.js";
 
 // What one finished snap says about how the player plays quarterback. Every
 // tendency is measured against what that snap offered, in two ways.
@@ -120,7 +122,7 @@ export function observeSnap(state, grade = null) {
   // Sacked with the throw already called (he was turning to his man): he
   // made his decision in time, so it says when he decides but not that he
   // holds the ball.
-  const midThrow = sacked && state.throwQueue ? state.throwQueue : null;
+  const midThrow = sacked ? beatenPress(state) : null;
 
   const key = answerKey(state);
   // The key's answers (key-answer.js: one, or two on a key made at the line
@@ -150,8 +152,8 @@ export function observeSnap(state, grade = null) {
   };
 
   const width = onTimeWindow(state);
-  const decisionT = midThrow ? midThrow.t0 : sacked ? r.t : (ti.commandT ?? ti.t);
-  obs.time = round(sacked ? r.t : ti.t, 2);
+  const decisionT = midThrow ? midThrow.t0 : sacked ? downAt(state) : (ti.commandT ?? ti.t);
+  obs.time = round(sacked ? downAt(state) : ti.t, 2);
   const beats = state.beats && state.beats.length ? state.beats : null;
   const window = beats ? state.lastBeat - beats[0] + POCKET_CLOSES : 1;
   const tempoOf = (t) => clamp((t - beats[0]) / window, TEMPO_MIN, TEMPO_MAX);
@@ -165,7 +167,9 @@ export function observeSnap(state, grade = null) {
   else if (key && targetId) moment = state.lastBeat ?? null;
   else if (best) moment = best.idealT;
   else if (beats) moment = beats.reduce((near, b) => (Math.abs(decisionT - b) < Math.abs(decisionT - near) ? b : near), beats[0]);
-  const gap = moment === null ? null : decisionT - moment;
+  // A press held for the ride leaves when one on his moment does.
+  const rode = !!keyed && heldForRide(state, keyed, decisionT);
+  const gap = moment === null ? null : rode ? 0 : decisionT - moment;
   const over = gap === null || credited ? 0 : gap > width ? gap - width : gap < -ON_TIME_EARLY ? gap + ON_TIME_EARLY : 0;
   const right = onAnswer && targeted && over === 0 && !foul;
   if (key || marks) obs.right = right ? 1 : 0;
@@ -183,7 +187,7 @@ export function observeSnap(state, grade = null) {
   obs.away = obs.kind === "away" ? 1 : 0;
   obs.expect.away = right ? 0 : rushed ? AWAY_RUSHED : AWAY_CLEAN;
   // A sack that got home before the answer's window closed wasn't his to avoid.
-  const beaten = sacked && best && r.t <= best.idealT + width;
+  const beaten = sacked && best && downAt(state) <= best.idealT + width;
   if (rushed && !midThrow && !beaten) {
     obs.sack = sacked ? 1 : 0;
     // The right read on time with the rush on him is what the snap asked for, not a knack for escaping.

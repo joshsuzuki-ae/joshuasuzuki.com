@@ -69,7 +69,7 @@ function marksOf(play, kind, i, entry, closing) {
     const ti = s.throwInfo || {};
     const g = entry && entry.grade;
     const tgt = play.of(ti.targetId);
-    const best = g && g.best ? play.of(g.best.id) : -1;
+    const best = g && g.best ? play.of(g.best.second && g.best.second.id === ti.targetId ? ti.targetId : g.best.id) : -1;
     if (tgt >= 0) {
       on(tgt, "your throw");
       let near = -1;

@@ -124,7 +124,7 @@ test("a camera that joins a huddle, a scramble, a throwaway or a delay of game k
 
   for (const [cmd, done] of [[{ type: "move", x: 0.6, y: 1, sprint: true }, (s) => s.qbRunner], [{ type: "throwAway" }, (s) => s.phase === "air"]]) {
     const P = play("deep", "hold"), s = P.state;
-    while (s.phase === "presnap" || s.t < 0.5) P.tick();
+    P.until(() => s.phase !== "presnap" && s.t >= 0.5, "0.5 s");
     assert.ok(command(s, cmd), cmd.type);
     while (!done(s) && !P.over) P.tick();
     for (let i = 0; i < 10; i++) P.tick();

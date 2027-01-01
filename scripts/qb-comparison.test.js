@@ -10,9 +10,9 @@ const QB = path.join(__dirname, "..", "qb");
 const mod = (file) => import(pathToFileURL(path.join(QB, "js", file)).href);
 
 async function load() {
-  const names = ["comparison/observe.js", "comparison/profile.js", "comparison/match.js", "comparison/traits.js", "comparison/nfl-qbs.js", "app/tendencies.js", "sim/engine.js", "sim/game.js", "sim/knobs.js", "sim/rng.js"];
-  const [observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng] = await Promise.all(names.map(mod));
-  return { observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng };
+  const names = ["comparison/observe.js", "comparison/profile.js", "comparison/match.js", "comparison/traits.js", "comparison/nfl-qbs.js", "app/tendencies.js", "sim/engine.js", "sim/game.js", "sim/knobs.js", "sim/rng.js", "sim/grading.js"];
+  const [observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng, grading] = await Promise.all(names.map(mod));
+  return { observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng, grading };
 }
 
 function memoryStorage(initial = {}) {
@@ -72,6 +72,21 @@ test("throw depth is where the target sat between the shallowest and deepest rou
   quick.byId.o_X.route = { key: "slant", depth: "short", pts: [{ x: 10, y: 41 }] };
   quick.byId.o_Z.route = { key: "hitch", depth: "short", pts: [{ x: 10, y: 35 }] };
   assert.equal(observe.observeSnap(quick).depth, null);
+});
+
+test("a press held for the ride on an RPO reads as one on the man's moment", async () => {
+  const { observe } = await load();
+  const rpo = { drop: { rpo: true, mesh: 0.95, ride: 1.2 }, beats: [0.8], lastBeat: 0.8, analysis: answerKey(["o_Z", 0.8], ["o_Y", 0.8]) };
+  const at = (id, commandT) => observe.observeSnap(snapState({ ...rpo, throwInfo: throwTo(id, { t: 1.2, commandT }) }));
+  for (const id of ["o_Z", "o_Y"]) {
+    const on = at(id, 0.8);
+    for (const t of [0.1, 0.6]) {
+      const o = at(id, t);
+      assert.deepEqual([o.off, o.tempo, o.right], [0, on.tempo, on.right], `${id} pressed at ${t}`);
+    }
+  }
+  assert.equal(at("o_Z", 0.1).right, 1);
+  assert.equal(at("o_Z", 1.5).off, 0.7, "a late press is still late");
 });
 
 test("tempo is the release against the man's own moment: on time is neither quick nor slow, and a sack counts as holding it", async () => {
@@ -1047,7 +1062,7 @@ test("the playbook doesn't decide the match: no leanings reads as none in all fi
 });
 
 test("a covered man is the card's covered man: the film room's word where the card has one, the picture's word at his depth otherwise", async () => {
-  const { observe } = await load();
+  const { observe, grading } = await load();
   const key = answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]);
   const at = (open, depth, film) => {
     const st = snapState({ analysis: key });
@@ -1060,19 +1075,29 @@ test("a covered man is the card's covered man: the film room's word where the ca
   assert.equal(at(0.1, 12, row("tight")).risk, 0, "covered in the picture, but the card calls him tight");
   assert.equal(at(0.1, 12, row("open")).risk, 0);
   // With no card (or a man the film room doesn't list), the picture's word at his depth.
-  assert.deepEqual([at(0.39, 12).risk, at(0.4, 12).risk], [1, 0], "6 to 18 yards downfield: covered under 0.4");
-  assert.deepEqual([at(0.09, 3).risk, at(0.2, 3).risk], [1, 0], "under 6 yards: covered only under 0.1");
-  assert.deepEqual([at(0.45, 20).risk, at(0.5, 20).risk], [1, 0], "18 yards and more: covered under 0.5");
-  assert.equal(at(0.39, undefined).risk, 1, "a depth that isn't known reads as the middle band");
+  // (The cuts are read from the card's bands, so a refit of those moves these cases with them.)
+  const [short, middle, deep] = grading.FILM_BANDS.map((b) => b.cuts[2]);
+  const depths = [grading.FILM_BANDS[0].under / 2, (grading.FILM_BANDS[0].under + grading.FILM_BANDS[1].under) / 2, grading.FILM_BANDS[1].under + 2];
+  [short, middle, deep].forEach((cut, i) => assert.deepEqual([at(cut - 0.01, depths[i]).risk, at(cut, depths[i]).risk], [1, 0], `${depths[i]} yards downfield: covered under ${cut}`));
+  // One picture that two bands read differently: covered in the stricter band only.
+  const between = (a, b) => (a === b ? null : (a + b) / 2);
+  const cuts = [short, middle, deep];
+  for (const [i, j] of [[0, 1], [1, 2], [0, 2]]) {
+    const open = between(cuts[i], cuts[j]);
+    if (open !== null) assert.deepEqual([at(open, depths[i]).risk, at(open, depths[j]).risk], [cuts[i] > cuts[j] ? 1 : 0, cuts[j] > cuts[i] ? 1 : 0], `${open} at ${depths[i]} and at ${depths[j]} yards`);
+  }
+  assert.deepEqual([at(middle - 0.01, undefined).risk, at(middle, undefined).risk], [1, 0], "a depth that isn't known reads as the middle band");
   // What the snap expected of the other men uses the same words.
   const others = (rows, film) => {
     const st = snapState({ analysis: key, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) });
     for (const [id, open, depth] of rows) Object.assign(st.throwInfo.readSnapshot.find((x) => x.id === id), { open, depth });
     return observe.observeSnap(st, film ? { checks: {}, film } : null).expect.risk;
   };
-  assert.equal(others([["o_Z", 0.2, 3], ["o_RB", 0.2, 2]]), 0, "short men at 0.2 are tight, not covered");
-  assert.ok(Math.abs(others([["o_Z", 0.45, 20]]) - 1 / 3) < 0.002, "a deep man at 0.45 is covered: one of the three other men");
-  assert.ok(Math.abs(others([["o_Z", 0.45, 20]], [{ id: "o_Z", label: "Z", word: "tight", fill: 0.3, thrown: false }])) < 0.002, "the film room's word for a man it lists stands");
+  const shortTight = short < middle ? between(short, middle) : short;
+  const deepCovered = deep > middle ? between(middle, deep) : deep - 0.01;
+  assert.equal(others([["o_Z", shortTight, depths[0]], ["o_RB", shortTight, depths[0] - 1]]), 0, `short men at ${shortTight} are tight, not covered`);
+  assert.ok(Math.abs(others([["o_Z", deepCovered, depths[2]]]) - 1 / 3) < 0.002, `a deep man at ${deepCovered} is covered: one of the three other men`);
+  assert.ok(Math.abs(others([["o_Z", deepCovered, depths[2]]], [{ id: "o_Z", label: "Z", word: "tight", fill: 0.3, thrown: false }])) < 0.002, "the film room's word for a man it lists stands");
   assert.ok(Math.abs(others([], [{ id: "o_X", label: "X", word: "covered", fill: 0.1, thrown: true }]) - 1 / 3) < 0.002, "and the man thrown to counts among them by the card's word for him");
 });
 

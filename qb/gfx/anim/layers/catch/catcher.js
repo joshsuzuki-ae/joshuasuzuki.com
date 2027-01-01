@@ -8,7 +8,7 @@ import { clamp, lerp, wrap, smooth, damp, qnlerp } from "../../locomotion/math.j
 import { STYLES, choose } from "./styles.js";
 import { resetFollow, missDt, beginFollow, turnAfter, homeLeft, lookAfter, lookAhead } from "./follow.js";
 import { DT } from "../../../../js/sim/engine.js";
-import { arrival } from "./flight.js";
+import { arrival, meetsInStride } from "./flight.js";
 import { BENDS, paceX, paceY } from "./drawn.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
@@ -96,6 +96,10 @@ function predict(C, m, F, f) {
   }
 }
 
+// The catches in styles.js were chosen for legs that pulled up short of
+// the ball. A man who runs through it arrives that much further on.
+const through = (C, m, F, f) => (!C.def && !C.lane && meetsInStride(F.play, m.it.p, f.key) ? 0.3 : 0);
+
 function read(C, m, F, f) {
   const sk = m.sk, z = sizeOf(sk), k = m.frame.k, o = C.pred, g = C.g, I = m.intent;
   const sp = Math.hypot(o.vx, o.vy), now = I.speed;
@@ -113,7 +117,7 @@ function read(C, m, F, f) {
   C.far = Math.hypot(dx, dy);
   const rx = Math.cos(line), ry = Math.sin(line);
   g.up = (C.meet[2] / k - z.usual) / z.arm;
-  g.along = f.along; g.lead = dx * rx + dy * ry;
+  g.along = f.along; g.lead = dx * rx + dy * ry + through(C, m, F, f);
   const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux;
   g.stray = ex * rx + ey * ry;
   g.speed = Math.max(sp, now * 0.8); g.src = wrap(src - line);
@@ -456,7 +460,7 @@ export function resume(C, m, F, f) {
   read(C, m, F, f);
   if (cf && cf.id === m.id && s.catchPoint) {
     const dx = s.catchPoint.x - cf.x, dy = s.catchPoint.y - cf.y;
-    C.g.lead = dx * Math.cos(C.line) + dy * Math.sin(C.line);
+    C.g.lead = dx * Math.cos(C.line) + dy * Math.sin(C.line) + through(C, m, F, f);
   }
   C.g.foe = 99;
   for (const it of F.items) if (it.p.side === "D" && !it.p.rush) C.g.foe = Math.min(C.g.foe, Math.hypot(it.x - f.meet[0], it.y - f.meet[1]) - f.since * 4);

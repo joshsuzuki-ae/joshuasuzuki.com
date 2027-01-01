@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { DT, PHASES, PLAYS_OF, played, build } from "./qb-camera-plays.js";
+import { DT, PHASES, build } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 import { createAfter } from "../qb/fp/js/camera/replay-after.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
@@ -25,7 +26,7 @@ const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 // A sack whose tackler missed a tackle half a second earlier and is
 // counted up again on the whistle.
 function downed() {
-  const G = played(...PLAYS_OF.sack), all = [...G.s.offense, ...G.s.defense], k = all.findIndex((p) => p.id === G.s.result.by);
+  const G = pinned(PINS.downedSack), all = [...G.s.offense, ...G.s.defense], k = all.findIndex((p) => p.id === G.s.result.by);
   assert.equal(G.s.result.kind, "sack");
   const n = G.frames.length;
   for (let i = n - 30; i < n; i++) G.frames[i][k * 7 + 5] = (n - 1 - i) * DT;
@@ -75,7 +76,9 @@ const G = downed(), D = build(G);
 let eased;
 
 test("a tackler already down stays down as the ending begins", () => {
-  const raw = runOff(G, D, { ease: false });
+  // On a copy of the snap of its own: the first ending shown leaves a
+  // record of who beat his block, which later showings draw from.
+  const H = downed(), raw = runOff(H, build(H), { ease: false });
   assert.ok(raw.z0 < 1.4, `down on the tape (${raw.z0})`);
   eased = runOff(G, D, { pause: 12 });
   assert.ok(eased.first < 0.1, `no jump on the first frame (${eased.first})`);

@@ -4,6 +4,7 @@ import { ROUTES } from "./routes.js";
 import { PLAY_TIME, playDuration, clockRegime, clockAssessment, clockText, outOfBoundsStops } from "./series.js";
 import { SOUND_SHARE, SOUND_INT, readWorth } from "./read-ladder.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
+import { thrownWhistle } from "./key-clock.js";
 
 // Opt-in clock-aware grading for Situations mode (off by default for Daily
 // Five and First Person unless `state.clockCtx` is attached).
@@ -16,7 +17,8 @@ import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 //    leaving no next snap at all, or while a clock-legal read of comparable
 //    worth was sound).
 // 3. Uses zero clock constants of its own: every duration, runoff, spike set
-//    time, FG range, and kneel-out test comes from series.js.
+//    time, FG range, and kneel-out test comes from series.js. How long a
+//    read's play lasts on the measured clock is the answer key's (`rd.span`).
 
 const SIDELINE_ROUTES = new Set([
   "out", "quickOut", "speedOut", "sail", "corner", "comeback",
@@ -24,8 +26,14 @@ const SIDELINE_ROUTES = new Set([
 ]);
 const SIDELINE_BAND = 7.5; // yards from sideline (outside the numbers)
 const PAINT_OOB_BAND = 2.8; // yards from sideline where a settled outlet can still step out
+// On the measured bodies a man running hard for the sideline (faster than
+// `outward` yd/s at the release) carries on out of bounds from further in
+// when the clock has to stop: caught within `seconds` of it at that speed,
+// about two times in three.
+export const CARRY_OUT = { outward: 4, seconds: 2 };
 const RUN_OUT_STOP_WEIGHT = 0.85;
 const RUN_OUT_HIGH_STOP = 0.45;
+const MEASURED = { physics: 2 }; // only reads timed on the measured clock carry `span`
 
 // Pre-dice lateral catch coordinate for a read, interpolated along its route
 // waypoints at `los + air`.
@@ -59,6 +67,7 @@ export function routeGetsOutOfBounds(state, rd) {
     if (tc.workingBack) return false;
     if (tc.settled) return tc.edge <= PAINT_OOB_BAND;
     const nearEdge = Math.min(tc.edge, tc.aimEdge);
+    if (state.physics === 2 && tc.stopClock && tc.outward > CARRY_OUT.outward && tc.aimEdge <= CARRY_OUT.seconds * tc.outward) return true;
     if (SIDELINE_ROUTES.has(rKey)) {
       return tc.stopClock
         ? nearEdge <= SIDELINE_BAND
@@ -79,7 +88,8 @@ export function readClockInfo(state, rd, clockCtx) {
   const td = state.los + air >= GOAL_OPP || state.los + expGain >= GOAL_OPP;
   const oob = routeGetsOutOfBounds(state, rd);
   const idealT = rd && typeof rd.idealT === "number" ? rd.idealT : 2.0;
-  const playTime = playDuration(idealT + Math.min(2.0, air / 20));
+  // (On the measured clock the key timed it: windup, flight and carry.)
+  const playTime = rd && Number.isFinite(rd.span) ? playDuration(idealT + rd.span, MEASURED) : playDuration(idealT + Math.min(2.0, air / 20));
   return clockAssessment(
     clockCtx.series,
     { gain: expGain, td, oob, playTime, comp, kind: "pass" },
@@ -353,6 +363,8 @@ export function applyClockDecision(state, play, ctx, out) {
       const p = state.byId && state.byId[state.throwInfo.targetId];
       const aimY = state.ball && state.ball.aim ? state.ball.aim.y : p ? p.y : state.los;
       const proj = { id: state.throwInfo.targetId, air: Math.max(0, aimY - state.los), comp: 0.5, idealT: state.throwInfo.t ?? 2.0 };
+      const whistle = thrownWhistle(state);
+      if (whistle !== null) proj.span = whistle - proj.idealT;
       info = readClockInfo(state, proj, clockCtx);
       if (regime.mode === "hurry" && info.noNextSnap) fault = "killsClock";
     }
@@ -395,7 +407,7 @@ export function applyClockDecision(state, play, ctx, out) {
       const clk = clockText(series.clock);
       if (regime.mode === "hurry") {
         if (!res.oob) {
-          const actualTime = playDuration(res.t ?? state.t ?? PLAY_TIME.pass);
+          const actualTime = playDuration(res.t ?? state.t ?? PLAY_TIME.pass, state);
           const actual = clockAssessment(
             series,
             { gain: res.yards ?? 0, td: false, oob: false, playTime: actualTime, comp: 1, kind: "pass" },

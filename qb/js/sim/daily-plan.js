@@ -188,7 +188,19 @@ const MOMENT_AGE = [0, 0, 0.7, 1.2, 2, 3.2, 5, 8];
 const hasMoment = (day, id) => day.some((s) => s.id === id);
 const BY_SLOT = [0, 1, 2, 3, 4].map((i) => MOMENT_IDS.filter((id) => MOMENTS[id].slots.includes(i)));
 const FINALE_AGE = [0, 0, 1, 1.3, 1.7, 2.2, 3, 4];
-const WORTH_AIM = 0.46;
+// What a day's answers aim to be worth (read-ladder.js readWorth), measured
+// with the tables in daily-plays.js and daily-moments.js.
+export const PLAN_FIT = {
+  // <fit>
+  worthAim: 0.43, // over the day's five moments
+  // Each book's answers: a little under its pool's mean, moved together
+  // until a perfect day comes to about 84.
+  answerAim: { shanahan: 0.5, mcvay: 0.51, mccarthy: 0.5, reid: 0.4, johnson: 0.49 },
+  dear: [0.83, 0.71], // plays worth this much come less often
+  cheap: 0.38, // and dropbacks and play action under this more often
+  weak: 0.23, // a play clear less often than this seldom opens a day
+  // </fit>
+};
 // The least game clock between two snaps, in seconds.
 const APART = 240;
 
@@ -258,7 +270,7 @@ function dayScore(day, weights) {
   if (day.some((s) => s.down === 3 && s.togo >= 8)) score += 0.5;
   if (count(day, isLong) > 1) score -= 2;
   if (day[0].down === 1) score -= 0.3;
-  const off = (worth - WORTH_AIM) * 30;
+  const off = (worth - PLAN_FIT.worthAim) * 30;
   return score - off * off;
 }
 
@@ -357,10 +369,6 @@ const RESERVES_KEPT = 1.5;
 const WEEK_CAP = 3;
 // Different plays a week should show, with one to spare over the least.
 const WEEK_FLOOR = 15;
-// What each book's answers aim for, a little over what they were worth
-// before the wider pools where the pool can't reach that without leaning on
-// screens.
-const ANSWER_AIM = { shanahan: 0.42, mcvay: 0.4, mccarthy: 0.37, reid: 0.34, johnson: 0.43 };
 
 function preference(p, sit) {
   const M = MOMENTS[sit.id];
@@ -379,7 +387,7 @@ function preference(p, sit) {
   if (p.type === "rpo") w *= 3;
   if (p.type === "quick") w *= 1.5;
   // Dearer answers come less often.
-  if (M.only !== "shot" && !p.signature) w *= p.worth >= 0.85 ? 0.65 : p.worth >= 0.7 ? 0.8 : p.worth < 0.45 && !short ? 1.3 : 1;
+  if (M.only !== "shot" && !p.signature) w *= p.worth >= PLAN_FIT.dear[0] ? 0.65 : p.worth >= PLAN_FIT.dear[1] ? 0.8 : p.worth < PLAN_FIT.cheap && !short ? 1.3 : 1;
   return w;
 }
 
@@ -578,7 +586,7 @@ function planPlays(bookId, dayNo, sits, past, ahead, gap, wantRare) {
 
   const recentOpeners = new Set([...past.slice(-4), ...ahead.slice(0, Math.max(0, 5 - gap))].map((d) => d[0].concept));
   const nearOpeners = [prev, next].filter(Boolean).map((d) => d[0]);
-  const openerSoft = (p) => (recentOpeners.has(p.concept) ? 0.01 : 1) * (nearOpeners.some((o) => o.play.type === p.type) ? 0.25 : 1) * (p.clear < 0.45 ? 0.4 : 1);
+  const openerSoft = (p) => (recentOpeners.has(p.concept) ? 0.01 : 1) * (nearOpeners.some((o) => o.play.type === p.type) ? 0.25 : 1) * (p.clear < PLAN_FIT.weak ? 0.4 : 1);
   const fits = sits.map((sit, i) => {
     const list = [];
     for (const p of open) {
@@ -595,7 +603,7 @@ function planPlays(bookId, dayNo, sits, past, ahead, gap, wantRare) {
     // One signature a day where the book has only two to alternate.
     maxSigs: count(regular, (p) => p.signature) > 2 ? 2 : 1,
     finaleSig: bookId === "mccarthy" ? 1 : bookId === "johnson" ? 8 : 2,
-    worthAim: ANSWER_AIM[bookId],
+    worthAim: PLAN_FIT.answerAim[bookId],
     clearAim: regular.reduce((a, p) => a + p.clear, 0) / regular.length - 0.03,
   };
   let best = null;

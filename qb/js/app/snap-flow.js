@@ -18,6 +18,7 @@ import { dailyRequest } from "./daily-request.js";
 import { keyLine, watchKeyDefender } from "./key-line.js";
 import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
 import { hypot } from "../sim/math.js";
+import { tackleOutcome, tackleForce, sackShake } from "./play-moment.js";
 
 // A game's flow from one snap to the next, with no DOM: the Daily's
 // lifecycle, the call and relay before the snap, the snap and throw presses,
@@ -542,7 +543,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       // card, and gets no banner, like any other incompletion.
       const big = flagged ? "Flag: Pass interference" : res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
       if (!app.scenario.isTwoPt && big) ui.banner(big, flagged || rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
-      if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
+      if ((rk === "sack" && !(s.tackle && hitOn === s.tackle)) || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
       ui.dots();
       if (app.game.mode === "daily") saveDaily();
@@ -876,6 +877,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
+    // A give asked for early waits for the mesh, and settles the choice now.
+    else if (ok && cmd.type === "give" && s.rpoRun && s.rpoRun.asked != null) ui.refresh();
     return ok;
   }
 
@@ -1032,7 +1035,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function pumpEvents() {
     const s = app.state;
     if (!s) return;
-    if (s.phase === "live" && app.beatIdx < s.beats.length && s.t >= s.beats[app.beatIdx]) {
+    if (s.phase === "live" && !s.tackle && app.beatIdx < s.beats.length && s.t >= s.beats[app.beatIdx]) {
       events.emit(EV.BEAT, { index: app.beatIdx, phase: "live" });
       app.beatIdx++;
     }
@@ -1099,6 +1102,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
           acc -= DT;
           if (s.phase !== "presnap") recordFrame();
           if (s.phase === "dead") break;
+          if (s.tackle && hitOn !== s.tackle) madeContact(s);
         }
         if (s.phase === "dead" && !app.recorded) {
           acc = 0;
@@ -1115,6 +1119,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     return acc;
   }
 
+  // Contact is made (sim/contact.js): the hit is felt now, and the controls
+  // for the play go away. The result waits for the whistle.
+  let hitOn = null;
+  function madeContact(s) {
+    const T = (hitOn = s.tackle);
+    const kind = tackleOutcome(s);
+    events.emit(EV.CONTACT, { kind, tackle: T.kind, force: tackleForce(T), phase: s.phase });
+    if (kind === "sack") ui.shake(sackShake(T));
+    if (s.phase === "live") ui.refresh();
+  }
+
   // ------------------------------------------------------------ the tape
 
   function filmStep() {
@@ -1122,6 +1137,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     recordFrame();
     app.lastPhase = app.state.phase;
     if (done) endFilm();
+    else if (app.state.tackle && hitOn !== app.state.tackle) madeContact(app.state);
   }
   function endFilm(skipped = false) {
     const film = app.runFilm;
@@ -1331,7 +1347,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     });
     if (s.throwInfo) {
       const ti = s.throwInfo;
-      const best = g && g.best ? s.byId[g.best.id] : null;
+      const best = g && g.best ? s.byId[g.best.second && g.best.second.id === ti.targetId ? ti.targetId : g.best.id] : null;
       const tgt = ti.targetId ? s.byId[ti.targetId] : null;
       beats.push({
         t: ti.t,

@@ -1,6 +1,7 @@
 // The live film camera once the ball is gone (see feel.js).
 import { arcAt } from "../../../js/gameday/interpolate.js";
 import { rideOn } from "./free-scramble.js";
+import { struggleOf } from "./measured.js";
 import { DOWNFIELD, DEG, clamp, lerp, smooth, ease, tanOf, fovOf, who, trackSet, trackPlan, trackTo, trackStop } from "./track.js";
 
 const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -16,7 +17,8 @@ export function chase(f, view, s, ctx, dt, cut, kit) {
   const b = s.ball || {};
   const c = who(s);
   const runner = s.qbRunner && s.phase === "live" ? s.qb : null;
-  const dead = s.phase === "dead";
+  const hit = struggleOf(s);
+  const dead = s.phase === "dead" || !!hit;
   const tail = s.incompleteTail && (s.incompleteTail.active || dead);
   const lead = ctx.lead || 0;
   let x;
@@ -31,7 +33,7 @@ export function chase(f, view, s, ctx, dt, cut, kit) {
     x = lerp(from.x, b.target.x, k);
     y = lerp(from.y, b.target.y, k);
   } else if (c || runner) {
-    const p = c || runner;
+    const p = hit && hit.carrier === (c || runner).id ? hit.spot : c || runner;
     x = p.x;
     y = p.y;
     if (!dead) {

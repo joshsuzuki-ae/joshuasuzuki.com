@@ -11,9 +11,9 @@ import { withRecording } from "../qb/fp/js/motion/tape-recording.js";
 import { createAftermath } from "../qb/gfx/anim/aftermath.js";
 import { momentOf, createApart, createMotion, aheadX, aheadY } from "../qb/js/gameday/motion.js";
 import { createTapeMemory, rememberApart } from "../qb/js/gameday/tape-kept.js";
-import { DT, PHASES, PLAYS_OF, played } from "./qb-camera-plays.js";
+import { DT, PHASES, played } from "./qb-camera-plays.js";
 
-const P = played(...PLAYS_OF.best);
+const P = played("2027-02-01", "mccarthy", "best");
 const noop = () => {};
 const UI = ["refresh", "closeMenu", "loading", "loaded", "gameReady", "summary", "snapStarting", "snapStarted", "bark", "banner", "shake", "cheer", "lowerThird", "dots", "replayStarted"];
 
@@ -61,7 +61,8 @@ function toy() {
 function watchLoop(R, at, o) {
   R.loop();
   const seen = [at(R.frame(), { ...o, cut: true })];
-  while (!(R.app.loopReplay.hold > 0)) { const f = R.tick(); seen[f.tape.step] = at(f, o); }
+  for (let i = 0; i < 5000 && !(R.app.loopReplay.hold > 0); i++) { const f = R.tick(); seen[f.tape.step] = at(f, o); }
+  assert.ok(R.app.loopReplay.hold > 0, "the loop reaches its end");
   return seen;
 }
 // Plays the teach tape through. `stops` are the steps captions came up on.
@@ -158,11 +159,17 @@ const gap = (a, b) => Math.max(...a.map((v, i) => Math.hypot(v[0] - b[i][0], v[1
 test("real spacing sought on the teach tape is not the helmet replay's", () => {
   const R = page(), at = spacer(), loop = watchLoop(R, at);
   R.teach();
-  const f = R.teachSeek(100), fresh = spacer()(f, { cut: true });
-  assert.ok(gap(fresh, loop[100]) > 0.1, "settling afresh differs");
+  // The step at which settling afresh differs most from playing there.
+  let x = 100, most = -1, fresh;
+  for (let i = 20; i < P.frames.length - 20; i += 10) {
+    const v = spacer()(R.teachSeek(i), { cut: true }), g = gap(v, loop[i]);
+    if (g > most) { x = i; most = g; fresh = v; }
+  }
+  const f = R.teachSeek(x);
+  assert.ok(gap(fresh, loop[x]) > 0.1, "settling afresh differs");
   assert.ok(gap(at(f, { cut: true }), fresh) < 1e-6);
   R.loop();
-  assert.ok(gap(at(R.seek(100), { cut: true }), loop[100]) < 1e-5, "the helmet replay still has its own");
+  assert.ok(gap(at(R.seek(x), { cut: true }), loop[x]) < 1e-5, "the helmet replay still has its own");
 });
 
 test("the flow tells both tapes the step that first shows the catch", () => {

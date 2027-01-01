@@ -462,3 +462,18 @@ test("the new guide code only reads", () => {
   pack.watch({ key: 1, phase: "line" }, t);
   assert.equal(pack.offer({ key: 1, phase: "line" }, t), null);
 });
+
+test("an assisted run isn't read as his own steering until he steers it", () => {
+  const r = rig().begin(GUN()).snap();
+  for (const d of r.s.rushers) d.down = 99;
+  r.live(r.s.drop.setTime + 0.1);
+  assert.ok(M.E.command(r.s, { type: "run" }));
+  r.live(r.s.t + 0.4);
+  assert.ok(r.s.free && r.s.scramble);
+  assert.equal(r.read().moved, null);
+  assert.ok(!r.read().broke);
+  steer(r.s, 0.5, 1);
+  r.live(r.s.t + 0.1);
+  assert.equal(r.read().moved, "keys");
+  assert.ok(r.read().broke);
+});

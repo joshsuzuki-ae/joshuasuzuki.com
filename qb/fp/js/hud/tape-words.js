@@ -44,6 +44,8 @@ const SHORT = [
   [/^Late throws give the defense time to close\.$/, "Late throw gave the defense time to close."],
   [/^Picked off in the throwing lane\. Find the underneath defender before you let it go\.$/, "Picked in the lane. Find the underneath defender first."],
   [/^Picked(?: by [^:]+)?: the ball was out before the (.+?) came clear(?: of him)?\. Wait for the beat\.$/, "Out before the $1 came clear. Wait for the beat."],
+  [/^Picked(?: by [^:]+)?: the ball was out too far ahead of the .+'s break\. Wait for the beat\.$/, "Out too far ahead of his break. Wait for the beat."],
+  [/^Picked(?: by [^:]+)?: the ball was out before your feet were set\. Wait for the beat\.$/, "Out before your feet were set. Wait for the beat."],
   // Incompletions.
   [/^(?:Right read|The best of what was left), on time\. /, ""],
   [/ ?Graded (?:as the read|the same caught or not)\.$/, ""],

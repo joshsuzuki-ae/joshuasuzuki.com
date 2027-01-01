@@ -74,7 +74,7 @@ export function leanRoom(add, have, reach, room, torso, u, gap = GAP) {
 
 export default function create() {
   const men = new WeakMap();
-  let live = false, t = 0, runs = false, turned = false, qx = 0, qy = 0, qbSeen = false, cx = 0, cy = 0, cSeen = false;
+  let live = false, t = 0, runs = false, given = false, turned = false, qx = 0, qy = 0, qbSeen = false, cx = 0, cy = 0, cSeen = false;
 
   function of(m) {
     let o = men.get(m);
@@ -100,6 +100,7 @@ export default function create() {
     t = (s.t || 0) + (ctx.lead > 0 ? ctx.lead : 0);
     const d = s.drop;
     runs = !!(d && (d.run || d.option || d.shovel)) || (!F.tape && !!s.runBlocking);
+    given = s.physics === 2 && !!s.runFit && s.runFit.t0 > 0 && s.t >= s.runFit.t0 - 1e-6;
     turned = qbSeen = cSeen = false;
     const items = F.items;
     for (let i = 0; i < items.length; i++) {
@@ -122,8 +123,9 @@ export default function create() {
     }
     // A receiver who turns to block in mid-stride (screenBlock.from) eases
     // into this carriage, as he does when this layer has had him before.
+    // So does one whom a handoff at the mesh makes a blocker (s.runFit.t0).
     const sb = m.it.p.screenBlock, joined = !!sb && sb.from !== undefined;
-    if (!cut && !(o && o.on) && joined && m.anim.started) {
+    if (!cut && !(o && o.on) && (joined || (given && m.it.p.pos !== "OL")) && m.anim.started) {
       o ||= of(m);
       if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }
     }
