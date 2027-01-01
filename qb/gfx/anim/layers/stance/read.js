@@ -32,6 +32,8 @@ export const meshAt = (s) => { const X = meshOf(s); return X ? X.t : -1; };
 // The kind of the first block `id` makes, once it is near enough to shape
 // his steps, or "". Only the blocker's own record is read.
 export function blockKind(s, id, t, ahead = 0.8) {
+  const job = jobOf(s, id, t);
+  if (job) return job;
   const L = s && s.blocks;
   if (!L || !L.length) return "";
   let best = null;
@@ -45,6 +47,26 @@ export function blockKind(s, id, t, ahead = 0.8) {
   // A pull or a climb is a path he takes from the snap on.
   const far = best.kind === "pull" || best.kind === "climb" ? 2.6 : ahead;
   return best.t0 - t <= far ? best.kind || "" : "";
+}
+
+// The job a run scheme gave `id` at the snap, as the kind of block it
+// leads to, or "".
+function jobOf(s, id, t) {
+  const fit = s && s.runFit, J = fit && fit.jobs;
+  if (!J || !J.length || !(fit.t0 <= t)) return "";
+  for (let i = 0; i < J.length; i++) {
+    const j = J[i];
+    if (!j || j.id !== id) continue;
+    switch (j.job) {
+      case "pull": case "wrap": case "kick": return "pull";
+      case "climb": return "climb";
+      case "combo": return "double";
+      case "stalk": return "stalk";
+      case "base": case "down": case "reach": case "hinge": case "lead": return "run";
+      default: return "";
+    }
+  }
+  return "";
 }
 
 // Whether a defender has opened his hips by `t`.

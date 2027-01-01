@@ -269,7 +269,7 @@ export default function create() {
     if (!foe) return;
     const E = P.rel || (P.rel = createRelease());
     if (!m.release) m.release = createShown();
-    beginRelease(E, foe, from, P.G.k, (Math.imul(m.seed, 2654435761) ^ seed) | 0, releaseOf(p), brakeAt(p, from));
+    beginRelease(E, foe, from, P.G.k, (Math.imul(m.seed, 2654435761) ^ seed) | 0, releaseOf(p), brakeAt(p, from), go < 0 && !timed(s));
     P.log = null;
     if (!F.tape) {
       if (!R.log) R.log = createLog();
