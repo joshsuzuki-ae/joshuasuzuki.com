@@ -218,3 +218,31 @@ test("a back kept in to block can still be given the ball for a loss", () => {
   }
   assert.ok(n >= 6, `${n} gives`);
 });
+
+test("the back stays out of the line to the end being read, and out of a keep's way", () => {
+  for (const [concept, formation] of [["shovel", "gunTrey"], ["zoneRead", "gunDoubles"], ["zoneRead", "gunTrips"]]) {
+    for (let i = 0; i < 4; i++) {
+      const s = snap(i, concept, formation);
+      const c = s.byId[s.conflictId];
+      const rb = s.byRole.rb;
+      until(s, s.drop.mesh - 0.1, () => {
+        const dx = c.x - s.qb.x, dy = c.y - s.qb.y, l = Math.hypot(dx, dy);
+        const bx = rb.x - s.qb.x, by = rb.y - s.qb.y;
+        const along = (bx * dx + by * dy) / l;
+        assert.ok(along <= 0 || Math.abs(bx * dy - by * dx) / l > 0.3, `${concept}: the back hides the end at ${s.t}`);
+      });
+      const end = s.dropPath[s.dropPath.length - 1];
+      assert.ok(apart(end, s.qb) < 0.05, "the planned drop ends where he stands");
+    }
+  }
+  for (const before of [0.8, 0.4, 0.3, 0.2, 0.05]) {
+    const s = snap(1, "zoneRead", "gunTrips");
+    until(s, s.drop.mesh - before);
+    assert.ok(keep(s));
+    const from = { x: s.qb.x, y: s.qb.y };
+    let near = 9;
+    until(s, s.drop.mesh + 0.6, () => (near = Math.min(near, apart(s.byRole.rb, s.qb))));
+    assert.ok(near > 0.6, `kept ${before} s early: came within ${near}`);
+    assert.ok(apart(from, s.qb) > 1.5, "and he is away");
+  }
+});
