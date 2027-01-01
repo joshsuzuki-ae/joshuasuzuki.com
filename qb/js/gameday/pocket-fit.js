@@ -125,3 +125,24 @@ export function rushFace(p, state) {
   const w = on ? clamp((state.t - k.t0) / TURNS, 0, 1) : free ? Math.min(1, (AFTER - since) / EASE) : 1 - since / TURNS;
   return face - Math.sign(off) * (a - kept) * w;
 }
+
+// Yards a second at contact beyond which a blocker is running, and the
+// share of his braking the simulation gives a teammate in the struggle
+// (sim/contact.js; a touch over, so that he never drops back into his set).
+const RUNS = 4.5;
+const BRAKES = 0.65;
+const BEATEN = 1.2; // seconds a beaten blocker keeps his set (BY.lasts + BY.tail)
+// Whether a blocker is out of his set for the struggle after contact: he
+// was going faster than a man steps when it began. (The simulation only
+// brakes him from there, so how fast that was is read back off his speed
+// now, the same on a replay, and he stays out of his set to the whistle.)
+// A blocker just beaten keeps his set.
+export function runsOut(p, state) {
+  const T = state.tackle;
+  if (!T || !(state.t >= T.t0 - 1e-6) || p.side !== "O") return false;
+  const sp = Math.sqrt((p.vx || 0) * (p.vx || 0) + (p.vy || 0) * (p.vy || 0));
+  const dec = p.attrs && p.attrs.decel > 0 ? BRAKES * p.attrs.decel : 0;
+  if (!(sp > 0) || sp + dec * (state.t - T.t0) <= RUNS || !inPocket(state)) return false;
+  const r = p.block && p.block.rusherId && state.byId ? state.byId[p.block.rusherId] : null;
+  return !(r && r.rush && r.rush.phase === "free" && Number.isFinite(r.rush.shedAt) && T.t0 - r.rush.shedAt < BEATEN);
+}
