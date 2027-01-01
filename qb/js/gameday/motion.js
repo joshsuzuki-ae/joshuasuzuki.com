@@ -8,7 +8,7 @@ import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
-import { winShoulder, rushFace, squaresUp } from "./pocket-fit.js";
+import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -4493,8 +4493,9 @@ export function createApart() {
           if (far > cap) [o[0], o[1]] = [(o[0] * cap) / far, (o[1] * cap) / far];
         }
         // Prevent Step-1 unwind of an air pair-clearance offset from pulling a
-        // turning rusher backward into a new hitch or reversal.
-        if (it.pose && it.pose.airFree && shiftedByPair.has(it.p.id) && was && eDt > 0) {
+        // turning rusher backward into a new hitch or reversal. (keepsOn: nor
+        // any easing back of a rusher who won close to the quarterback.)
+        if (it.pose && it.pose.airFree && (shiftedByPair.has(it.p.id) || (liveFreed && keepsOn(it.p))) && was && eDt > 0) {
           const pr = prevRaw.get(it.p.id);
           if (pr) {
             const rvx = it.ox - pr[0];

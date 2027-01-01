@@ -7,26 +7,35 @@
 // Whether this is ordinary pass protection on the measured movement.
 export function inPocket(state) {
   if (!state || state.physics !== 2 || state.runBlocking) return false;
-  if ((state.screen && !state.screen.option) || state.dropKey === "screenDrift") return false;
+  if ((state.screen && !state.screen.option) || (state.playDef && state.playDef.family === "screen") || state.dropKey === "screenDrift") return false;
   const m = state.mesh;
   if (m && (m.kind === "rpo" || m.kind === "option")) return false;
   const d = state.drop;
   return !(d && (d.run || d.rpo || d.option || d.shovel));
 }
 
+// Winners in the measured pocket, for createApart, which is handed no state.
+const winners = new WeakSet();
+// Whether easing such a winner back onto his spot once the ball is out must
+// not hold him up: he often wins a yard or two from the quarterback, where
+// he is slowed and turned and that easing outweighs his own step.
+export const keepsOn = (r) => winners.has(r);
+
 // The shoulder a winner goes by, as motion.js counts it (1 to the left of
 // his way to the quarterback), or `or` when the simulation names none.
 // `b` is the man he beat, [qx, qy] the way to the quarterback and `d` its
 // length. (winSide is named before the snap; it counts once the simulation
 // has him winning.) A rusher already on one hip goes by that one. winSide
-// is across the field, so it says little for a man coming in level with
-// the quarterback.
+// is across the field, so it says nothing for a man coming in level with
+// the quarterback: he goes by on the upfield side, where he turns once the
+// ball is out, and his blocker gives way into the open backfield.
 export function winShoulder(state, r, b, qx, qy, d, or) {
   const side = r.rush.winSide;
   if (!side || !Number.isFinite(r.rush.shedAt) || !inPocket(state)) return or;
+  winners.add(r);
   const hip = b ? ((r.y - b.y) * qx - (r.x - b.x) * qy) / d : 0;
   if (Math.abs(hip) > 0.15) return hip > 0 ? 1 : -1;
-  if (Math.abs(qy) < 0.4 * d) return or;
+  if (Math.abs(qy) < 0.4 * d) return qx > 0 ? 1 : -1;
   return -qy * side > 0 ? 1 : -1;
 }
 
