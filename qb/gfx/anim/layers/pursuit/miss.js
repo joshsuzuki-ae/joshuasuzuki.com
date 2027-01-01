@@ -52,12 +52,16 @@ const PRESS = key({ y: 0.3, z: 0.08, pitch: 1.22, curl: -0.2, roll: 0.15, twist:
   hand(0.2, -0.9, 0.15, 1, 0.05, 0.6, 0.3, -0.8), hand(0.2, -0.9, 0.15, 1, 0.05, 0.6, 0.3, -0.8));
 // Hands and knees.
 const FOURS = key({ y: 0.54, z: 0.0, pitch: 1.42, curl: 0.05, roll: 0.05, twist: 0, nod: -0.7 },
-  foot(0.2, 0.0, -0.48, 1.2, 0.15, -0.8, 0.6), foot(0.2, 0.0, -0.5, 1.2, 0.15, -0.8, 0.6),
+  foot(0.2, 0.0, -0.48, 1.2, 0.3, -0.8, 0.6), foot(0.2, 0.0, -0.5, 1.2, 0.15, -0.8, 0.6),
   hand(0.12, -0.95, 0.15, 1, 0.05, 0.5, 0.1, -0.9), hand(0.12, -0.95, 0.15, 1, 0.05, 0.5, 0.1, -0.9));
 // One foot brought under him.
 const KNEE = key({ y: 0.56, z: 0.0, pitch: 1.05, curl: 0.2, roll: 0.05, twist: 0.1, nod: -0.55 },
-  foot(0.26, 0.0, 0.28, 0, 0.4, 0.5, 1), foot(0.2, 0.02, -0.52, 1.1, 0.15, -0.7, 0.7),
+  foot(0.26, 0.0, 0.28, 0, 0.5, 0.3, 1), foot(0.2, 0.02, -0.52, 1.1, 0.15, -0.7, 0.7),
   hand(0.25, -0.75, 0.4, 0, 0.3, 0.6, -0.2, -0.7), hand(0.15, -0.95, 0.3, 0.8, 0.05, 0.5, 0, -0.9));
+// The lead knee swings out and forward.
+const SWING = key({ y: 0.56, z: 0.0, pitch: 1.22, curl: 0.12, roll: 0.0, twist: 0.05, nod: -0.62 },
+  foot(0.42, 0.1, -0.08, 0.6, 1, 0.1, 0.6), foot(0.2, 0.01, -0.51, 1.15, 0.15, -0.75, 0.65),
+  hand(0.2, -0.85, 0.28, 0.5, 0.15, 0.55, -0.05, -0.8), hand(0.14, -0.95, 0.22, 0.9, 0.05, 0.5, 0.05, -0.9));
 // Both feet under, low and driving up.
 const CROUCH = key({ y: 0.68, z: 0.0, pitch: 0.85, curl: 0.2, roll: 0, twist: 0.05, nod: -0.5 },
   foot(0.24, 0.0, 0.22, 0, 0.3, 0.2, 1), foot(0.22, 0.05, -0.3, 0.6, 0.2, -0.2, 1),
@@ -98,21 +102,21 @@ const BACK = key({ y: 0.92, z: 0.0, pitch: 0.45, curl: 0.1, twist: 0.2, turn: 0.
   hand(0.15, -0.7, -0.15, 0, 0.6), hand(0.08, -0.55, 0.4, 0, 0.6));
 
 // Shoved off by a stiff arm: head and chest knocked back and away.
-const SHOVED = key({ y: 0.86, z: -0.12, x: -0.12, pitch: -0.12, tilt: -0.36, curl: -0.15, twist: -0.5, turn: -0.2, nod: -0.4 },
-  foot(0.3, 0.12, 0.28, -0.1, 0.3, 0.4, 1), foot(0.42, 0.0, -0.2, 0, 0.5, 0.2, 1),
-  hand(0.4, -0.25, 0.75, 0, 0.7), hand(0.7, -0.2, -0.25, 0, 0.2, 0.6, -0.5, -0.6));
-const REEL = key({ y: 0.74, z: -0.14, x: -0.22, pitch: 0.05, tilt: -0.34, curl: 0.05, twist: -0.4, turn: -0.3, nod: -0.15 },
-  foot(0.22, 0.04, 0.28, 0, 0.3, 0.3, 1), foot(0.62, 0.0, -0.2, 0, 0.7, 0.3, 0.8),
-  hand(0.65, -0.35, 0.5, 0, 0.7), hand(0.55, -0.85, 0.05, 0, 0.2));
-const RIGHT = key({ y: 0.82, z: -0.04, x: -0.08, pitch: 0.5, tilt: -0.08, curl: 0.15, twist: 0.3, turn: 0.2, nod: -0.3 },
-  foot(0.3, 0.0, 0.1, 0, 0.4, 0.2, 1), foot(0.38, 0.02, -0.18, 0.3, 0.4, 0.1, 1),
+const SHOVED = key({ y: 0.9, z: -0.04, x: -0.1, pitch: -0.14, tilt: -0.34, curl: -0.12, twist: -0.55, turn: -0.25, nod: -0.5 },
+  foot(0.3, 0.1, 0.12, 0.1, 0.3, 0.3, 1), foot(0.42, 0.0, -0.3, 0, 0.5, 0.2, 1),
+  hand(0.45, -0.2, 0.75, 0, 0.7), hand(0.75, -0.15, -0.2, 0, 0.2, 0.6, -0.5, -0.6));
+const REEL = key({ y: 0.82, z: -0.08, x: -0.22, pitch: 0.12, tilt: -0.3, curl: 0.12, twist: -0.4, turn: -0.4, nod: -0.1 },
+  foot(0.18, 0.06, 0.1, 0.2, 0.3, 0.3, 1), foot(0.6, 0.0, -0.28, 0, 0.7, 0.3, 0.8),
+  hand(0.7, -0.35, 0.45, 0, 0.7), hand(0.6, -0.75, 0.0, 0, 0.2));
+const RIGHT = key({ y: 0.84, z: 0.0, x: -0.08, pitch: 0.5, tilt: -0.06, curl: 0.15, twist: 0.3, turn: 0.15, nod: -0.3 },
+  foot(0.3, 0.0, 0.12, 0, 0.4, 0.2, 1), foot(0.38, 0.02, -0.22, 0.3, 0.4, 0.1, 1),
   hand(0.4, -0.6, 0.2, 0, 0.6), hand(0.25, -0.6, 0.35, 0, 0.6));
 
 // `up`: played on his feet, start to end in one run.
 const SEQ = {
-  dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.62, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9, least: 1.25 },
-  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, SKID]], lie: FOURS, rise: [[0, FOURS], [0.4, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.36, tRise: 0.62, least: 1.1 },
-  trip: { fall: [[0, LAUNCH], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.4, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.3, tRise: 0.58, least: 1.0 },
+  dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.51, SWING], [0.64, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9, least: 1.25 },
+  sprawl: { fall: [[0, LAUNCH], [0.45, FLY], [1, SKID]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.36, tRise: 0.62, least: 1.1 },
+  trip: { fall: [[0, LAUNCH], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.3, tRise: 0.58, least: 1.0 },
   lunge: { up: [[0, STAB], [0.1, STAB], [0.34, SPLIT], [0.44, SPLIT], [0.66, STAGGER], [0.85, GATHER], [1, BACK]] },
   shove: { up: [[0, STAB], [0.3, SHOVED], [0.55, REEL], [0.8, RIGHT], [1, BACK]] },
 };
@@ -225,22 +229,24 @@ function lay(sk, pose, fk, ch, yaw0, side, look0, gaze) {
     let lx = ch[o] * sg * L, ly = S.ankle + ch[o + 1] * L + 0.06 * L * smooth(0.6, 1.3, ch[o + 6]), lz = ch[o + 2] * L;
     vset(P, ch[o + 3] * sg, ch[o + 4], ch[o + 5]);
     const px = P[0] * c + P[2] * s, pz = -P[0] * s + P[2] * c; P[0] = px; P[2] = pz;
-    limb(sk, pose, fk, S.leg, lx * c + lz * s, ly, -lx * s + lz * c, P, 0.03, 0.3 * L);
-    // A knee never goes through the turf.
-    const low = 0.08 * L - solved.mid[1];
-    if (low > 0) {
-      vnorm(vset(P, P[0] + (sg * c) * 0.8, P[1] + low * 12, P[2] - sg * s * 0.8));
-      limb(sk, pose, fk, S.leg, lx * c + lz * s, ly, -lx * s + lz * c, P, 0.03, 0.3 * L);
+    const toe = ch[o + 6], ax = lx * c + lz * s, az = -lx * s + lz * c;
+    for (let pass = 0; pass < 2; pass++) {
+      vset(KNEE_P, P[0], P[1], P[2]);
+      kneeUp(g, S.leg, ax, ly, az, KNEE_P, 0.08 * L, sg * c, -sg * s);
+      limb(sk, pose, fk, S.leg, ax, ly, az, KNEE_P, 0.03, 0.3 * L);
+      qypr(Q, yaw + sg * 0.15, toe, 0);
+      // Pointed toes follow the shin.
+      getG(Q3, fk, S.leg.b);
+      qmul(Q4, Q3, qaxis(Q2, 1, 0, 0, 0.5));
+      qmix(Q, Q, Q4, smooth(0.7, 1.3, toe));
+      setG(sk, pose, fk, S.foot, Q);
+      qput(q, S.toe, qaxis(Q2, 1, 0, 0, -0.6 * smooth(0.3, 0.8, toe) * (1 - smooth(1.0, 1.3, toe))));
+      fk1(sk, pose, fk, S.toe);
+      // Nor do the toes.
+      const under = 0.01 * L - g[S.toe * 3 + 1];
+      if (under <= 0.002) break;
+      ly += under;
     }
-    const toe = ch[o + 6];
-    qypr(Q, yaw + sg * 0.15, toe, 0);
-    // Pointed toes follow the shin.
-    getG(Q3, fk, S.leg.b);
-    qmul(Q4, Q3, qaxis(Q2, 1, 0, 0, 0.5));
-    qmix(Q, Q, Q4, smooth(0.7, 1.3, toe));
-    setG(sk, pose, fk, S.foot, Q);
-    qput(q, S.toe, qaxis(Q2, 1, 0, 0, -0.6 * smooth(0.3, 0.8, toe) * (1 - smooth(1.0, 1.3, toe))));
-    fk1(sk, pose, fk, S.toe);
 
     // Arm.
     o = H0 + lead * NH;
@@ -255,6 +261,29 @@ function lay(sk, pose, fk, ch, yaw0, side, look0, gaze) {
     arm(sk, pose, fk, S, tx, ty, tz, P, down, ch[o + 7], s, c);
   }
   fkOf(sk, pose, fk);
+}
+// Swings the knee about the line from hip to ankle, outward first, just
+// far enough to keep it above `floor`.
+const KNEE_P = v3(), AX = v3(), UPW = v3(), OUTW = v3();
+function kneeUp(g, G, tx, ty, tz, pole, floor, ox, oz) {
+  const a = G.a * 3, l1 = G.lu, l2 = G.ll;
+  vset(AX, tx - g[a], ty - g[a + 1], tz - g[a + 2]);
+  const r = clamp(Math.sqrt(AX[0] * AX[0] + AX[1] * AX[1] + AX[2] * AX[2]), Math.max(0.3 * (l1 + l2), 0.05), l1 + l2 - 0.001);
+  vnorm(AX);
+  const x = (l1 * l1 - l2 * l2 + r * r) / (2 * r), h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
+  const mid = g[a + 1] + AX[1] * x;
+  vnorm(vperp(pole, AX), 0, 1, 0);
+  if (mid + pole[1] * h >= floor || h < 1e-4) return;
+  vperp(vset(UPW, 0, 1, 0), AX);
+  const u = Math.sqrt(UPW[0] * UPW[0] + UPW[1] * UPW[1] + UPW[2] * UPW[2]);
+  if (u < 0.05) return;
+  vnorm(UPW);
+  vset(OUTW, AX[1] * UPW[2] - AX[2] * UPW[1], AX[2] * UPW[0] - AX[0] * UPW[2], AX[0] * UPW[1] - AX[1] * UPW[0]);
+  const cu = pole[0] * UPW[0] + pole[1] * UPW[1] + pole[2] * UPW[2], co = pole[0] * OUTW[0] + pole[1] * OUTW[1] + pole[2] * OUTW[2];
+  const sg = co + 0.3 * (OUTW[0] * ox + OUTW[2] * oz) >= 0 ? 1 : -1;
+  const want = clamp((floor - mid) / (h * u), -1, 1), wide = Math.sqrt(1 - want * want) * sg;
+  if (want <= cu) return;
+  vset(pole, UPW[0] * want + OUTW[0] * wide, UPW[1] * want + OUTW[1] * wide, UPW[2] * want + OUTW[2] * wide);
 }
 function qput(q, b, v) { q[b * 4] = v[0]; q[b * 4 + 1] = v[1]; q[b * 4 + 2] = v[2]; q[b * 4 + 3] = v[3]; }
 
@@ -340,8 +369,45 @@ export function poseMiss(M, m, to, dt, snap) {
   const into = S.up ? 0.18 : Math.min(0.2, M.fall * 0.6);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
   if (w <= 0) return;
-  if (w >= 1) copy(m.base, M.pose); else blend(m.base, m.base, M.pose, w);
-  fkOf(m.sk, m.base, m.fk);
+  if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
+  carryOver(m, M, w);
+}
+
+// Part way between two poses the joints' own arcs can swing a foot
+// through the turf, so the feet travel straight across.
+const WAS = new Float64Array(12), LEGQ = new Float32Array(12), FQ = q4();
+function carryOver(m, M, w) {
+  const sk = m.sk, pose = m.base, fk = m.fk, g = fk.gp, to = M.fk.gp, L = sizeOf(sk).leg;
+  for (let i = 0; i < 2; i++) {
+    const S = sk.sides[i], k = S.leg.b * 3, f = S.foot * 3, j = i * 6;
+    for (let c = 0; c < 3; c++) { WAS[j + c] = lerp(g[k + c], to[k + c], w); WAS[j + 3 + c] = lerp(g[f + c], to[f + c], w); }
+  }
+  blend(pose, pose, M.pose, w);
+  fkOf(sk, pose, fk);
+  const on = smooth(0, 0.15, w) * (1 - smooth(0.9, 1, w));
+  for (let i = 0; i < 2; i++) {
+    const S = sk.sides[i], a = S.leg.a, b = S.leg.b, f = S.foot, j = i * 6, q = pose.q;
+    for (let c = 0; c < 12; c++) LEGQ[c] = q[a * 4 + c];
+    getG(FQ, fk, f);
+    const tx = WAS[j + 3], tz = WAS[j + 5];
+    let ty = Math.max(WAS[j + 4], 0.6 * S.ankle);
+    const hx = g[a * 3], hy = g[a * 3 + 1], hz = g[a * 3 + 2];
+    for (let pass = 0; pass < 2; pass++) {
+      vnorm(vset(AX, tx - hx, ty - hy, tz - hz));
+      vperp(vset(P, WAS[j] - hx, WAS[j + 1] - hy, WAS[j + 2] - hz), AX);
+      // A straight leg bends the way the blended one does.
+      vset(V, g[b * 3] - hx, g[b * 3 + 1] - hy, g[b * 3 + 2] - hz); vperp(V, AX);
+      P[0] += V[0] * 0.3; P[1] += V[1] * 0.3; P[2] += V[2] * 0.3 + 0.01;
+      kneeUp(g, S.leg, tx, ty, tz, P, 0.07 * L, S.sg, 0);
+      limb(sk, pose, fk, S.leg, tx, ty, tz, P, 0.02, 0.25 * L);
+      setG(sk, pose, fk, f, FQ); fk1(sk, pose, fk, S.toe);
+      const under = 0.01 * L - g[S.toe * 3 + 1];
+      if (under <= 0.002) break;
+      ty += under;
+    }
+    if (on < 1) for (let c = 0; c < 3; c++) qnlerp(q, (a + c) * 4, LEGQ, c * 4, q, (a + c) * 4, on);
+  }
+  fkOf(sk, pose, fk);
 }
 
 // ---- the stumble, over locomotion's legs

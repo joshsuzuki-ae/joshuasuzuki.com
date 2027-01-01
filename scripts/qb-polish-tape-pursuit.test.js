@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js",
-    read: "gfx/anim/layers/pursuit/read.js", miss: "gfx/anim/layers/pursuit/miss.js",
+    read: "gfx/anim/layers/pursuit/read.js", sim: "js/sim/contact.js", miss: "gfx/anim/layers/pursuit/miss.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -44,7 +44,8 @@ function stage({ car, def, misses = [], breakdowns = [], old = false, down = nul
   const P = M.plays.PLAYS.find((p) => p.id === "pass");
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
-  while (s.phase === "presnap" || s.t < 0.3) play.tick();
+  for (let i = 0; i < 600 && (s.phase === "presnap" || s.t < 0.3); i++) play.tick();
+  assert.notEqual(s.phase, "presnap");
   const t0 = s.t, ox = 26.6, oy = 40, all = [...s.offense, ...s.defense];
   all.forEach((p, i) => Object.assign(p, { x: 3 + (i % 11) * 1.5, y: 12 - Math.floor(i / 11) * 2, vx: 0, vy: 0, facing: Math.PI / 2, block: null, rush: null, route: null, routeKey: null, status: "idle", down: 0, blockedUntil: 0, shedUntil: 0 }));
   const c = s.offense.find((p) => p.pos === "WR"), d = s.defense.find((p) => p.pos === "CB") || s.defense[s.defense.length - 1];
@@ -96,23 +97,27 @@ function lean(m) {
 const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
 const width = (m) => Math.abs(m.fk.gp[42] - m.fk.gp[72]);
 
-const front = {
+const front = () => ({
   car: path2(0, 0, 0, () => [0, 5]),
-  def: path2(0.2, 8.1, 1.4, (t) => [0, -(6 - 3.5 * ease(0.8, 1.1, t))]),
+  def: path2(0.2, 7 + M.read.touchOf(true), 1.4, (t) => [0, -(6 - 3.5 * ease(0.8, 1.1, t))]),
   breakdowns: [{ t0: 0.9, t1: 1.45 }],
-};
-const missed = (kind, len = 0.9) => ({
+});
+const missed = (kind, len = M.sim.CONTACT.missDown) => ({
   car: path2(0, 0, 0, (t) => [4.5 * ease(0.7, 0.95, t), 6]),
   def: path2(0.4, 6.8, 1, (t) => [0.6, -(t < 1 ? 4 : Math.max(0, 4 - 5.7 * (t - 1)))]),
   misses: [{ t0: 1, t1: 1 + len, kind }],
 });
 
 test("the approach gathers a third of a second out and leans in at the end", () => {
-  const read = (...a) => M.read.readApproach(M.read.createRead(), ...a, 10, true);
+  // Gaps below are given for a reach of 1.15 yd.
+  const more = M.read.touchOf(true) - 1.15;
+  const read = (x, y, ...a) => M.read.readApproach(M.read.createRead(), x, y + Math.sign(y) * more, ...a, 10, true);
   const far = read(0, -16, 0, -7, 0, 6);
   assert.ok(far.drive > 0.9 && far.gather === 0 && far.hit === 0);
   const soon = read(0, -4, 0, -3, 0, 5);
-  assert.ok(soon.gather > 0.9 && soon.hit < 0.2);
+  assert.ok(soon.gather > 0.9 && soon.hit < 0.8);
+  const early = read(0, -7, 0, -3, 0, 5);
+  assert.ok(early.gather > 0.3 && early.hit < 0.1);
   const hit = read(0, -1.3, 0, -3, 0, 5);
   assert.ok(hit.hit > 0.9);
   const behind = read(0.3, 1.4, 0, 8, 0, 7);
@@ -136,15 +141,16 @@ test("a miss is played to suit its kind and length", () => {
   assert.ok(seen.has("lunge") && seen.size >= 2, "some go down and some stay up");
   for (const style of ["lunge", "sprawl", "trip", "dive"]) {
     const o = { style };
-    timeMiss(o, 0.9);
-    assert.ok(spanOf(o) >= 0.9 && spanOf(o) < 1.5, `${style} lasts ${spanOf(o)}`);
+    const len = M.sim.CONTACT.missDown;
+    timeMiss(o, len);
+    assert.ok(spanOf(o) >= len && spanOf(o) < len + 0.6, `${style} lasts ${spanOf(o)}`);
     timeMiss(o, 3);
     assert.ok(Math.abs(o.end - 3) < 1e-9);
   }
 });
 
 test("head-on he sinks, widens and arrives leaning", () => {
-  const G = stage(front), B = stage({ ...front, layers: [] });
+  const G = stage(front()), B = stage({ ...front(), layers: [] });
   let drop = 0, wide = 0, n = 0;
   G.until(1.1); B.until(1.1);
   for (let i = 0; i < 12; i++) {
@@ -163,7 +169,7 @@ test("head-on he sinks, widens and arrives leaning", () => {
 test("a missed tackler goes down and gets back up", () => {
   const G = stage(missed("dive"));
   let low = 9, jump = 0, last = null;
-  G.until(2.6, (m) => {
+  G.until(1.8 + M.sim.CONTACT.missDown, (m) => {
     low = Math.min(low, hip(m));
     const g = m.fk.gp, cur = [g[18] - g[3], g[19], g[20] - g[5]];
     if (last && G.t > 0.5) jump = Math.max(jump, Math.hypot(cur[0] - last[0], cur[1] - last[1], cur[2] - last[2]));
@@ -189,7 +195,7 @@ test("misses hold up enlarged, at other frame rates and after a cut", () => {
     G.place(1.35); G.frame(0, { cut: true });
     assert.equal(G.m.pursuit.miss.style, style);
     assert.ok(Math.abs(hip(G.m) - h) < 0.12, `${kind}: cut lands near the played pose`);
-    G.until(2.5);
+    G.until(1.8 + M.sim.CONTACT.missDown);
     assert.ok(!G.m.pursuit.miss.on && hip(G.m) > 0.7, kind);
   }
 });
