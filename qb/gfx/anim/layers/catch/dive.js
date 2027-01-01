@@ -114,11 +114,13 @@ function covered(v0, t) {
 // yards to the nearest defender. `dice` 0..1 is fixed for the throw.
 export function diveFor(why, far, v, ahead, room, dice) {
   if (v < 4.2 || room < 1.2) return "";
-  if (why === "off target" || why === "overthrown" || why === "uncatchable") {
+  // (A throw off its aim that he has run under gets away as a drop does.)
+  const under = why === "off target" && far < 0.6;
+  if (!under && (why === "off target" || why === "overthrown" || why === "uncatchable")) {
     if (far < 0.6 || far > 3.4 || ahead < -0.1) return "";
     return dice < (far > 0.9 ? 0.9 : 0.6) ? "layout" : "";
   }
-  if (why === "dropped" && v > 5.5 && dice < 0.6) return "after";
+  if ((why === "dropped" || under) && v > 5.5 && dice < 0.6) return "after";
   return "";
 }
 

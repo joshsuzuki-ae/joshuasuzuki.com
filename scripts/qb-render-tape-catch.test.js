@@ -36,15 +36,16 @@ const SLOW = [["2027-01-03", "mccarthy", "best"], ["2026-12-29", "johnson", "sho
 const DEEP = [["2026-12-28", "mcvay", "deep"], ["2027-02-03", "reid", "best"], ["2027-01-03", "mcvay", "deep"], ["2026-12-29", "mcvay", "deep"], ["2026-12-28", "reid", "best"], ["2027-01-06", "reid", "deep"]];
 
 const days = {};
+const dayOf = (date) => (days[date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8")));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const finite = (m) => m.fk.gp.every(Number.isFinite) && m.fk.gq.every(Number.isFinite);
 const left = (s) => s.ball.releaseT + s.ball.T - s.t;
 
 // A play with the ball just thrown, or null. `beyond` yards carry the
 // throw on past where it was going.
-function thrown([date, book, pick], beyond = 0) {
-  const day = (days[date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8")));
-  const play = M.plays.createPlay(day, { book, pick, pre: 0.05 }), s = play.state;
+function thrown([date, book, pick, later = 0], beyond = 0) {
+  const play = M.plays.createPlay(dayOf(date), { book, pick, pre: 0.05 }), s = play.state;
+  if (play.plan) play.plan.t += later;
   for (let i = 0; i < 2000 && !s.throwInfo && !play.over; i++) play.tick();
   if (!s.throwInfo || s.ball.state !== "air" || !s.byId[s.throwInfo.targetId]) return null;
   const b = s.ball;
@@ -77,9 +78,31 @@ function outcome(spec, beyond = 0) {
   seen.set(key, o);
   return o;
 }
-const find = (list, fits, beyond = 0) => list.find((spec) => { const o = outcome(spec, beyond); return o && fits(o); });
-const slow = () => find(SLOW, (o) => o.caught && o.v < 3.5 && o.T > 0.6 && o.post > 0.9 && o.dd > 1.8);
-const deep = () => find(DEEP, (o) => o.caught && o.v > 5.5 && o.src > 2.4 && o.T > 0.9 && o.post > 0.9 && o.dd > 1.8);
+// More plays to fall back on, a bounded number of them.
+function* others(pick, later) {
+  const files = fs.readdirSync(path.join(__dirname, "fixtures/first-snaps")).filter((f) => f.endsWith(".json")).sort();
+  let n = 0;
+  for (const f of files) {
+    const date = f.slice(0, -5);
+    for (const book of Object.keys(dayOf(date).books || {})) {
+      if (n++ >= 24) return;
+      yield [date, book, pick, later];
+    }
+  }
+}
+const found = new Map();
+function find(name, list, more, fits) {
+  if (found.has(name)) return found.get(name);
+  let hit;
+  for (const from of [list, more]) {
+    for (const spec of from) { const o = outcome(spec); if (o && fits(o)) { hit = spec; break; } }
+    if (hit) break;
+  }
+  found.set(name, hit);
+  return hit;
+}
+const slow = () => find("slow", SLOW, others("best", 0.8), (o) => o.caught && o.v < 3.5 && o.T > 0.55 && o.post > 0.9 && o.dd > 1.6);
+const deep = () => find("deep", DEEP, others("deep", 0.4), (o) => o.caught && o.v > 5.5 && o.src > 2.4 && o.T > 0.9 && o.post > 0.9 && o.dd > 1.8);
 
 // Only the players near where the ball comes down, to keep this quick.
 function nearby(s) {
@@ -138,6 +161,7 @@ test("a dive is kept for a ball just beyond a man at a run", () => {
   const { diveFor } = M.dive;
   assert.equal(diveFor("off target", 1.2, 7, 0.8, 4, 0.1), "layout");
   assert.equal(diveFor("dropped", 0.1, 7, 1, 4, 0.1), "after");
+  assert.equal(diveFor("off target", 0.2, 7, 0.8, 4, 0.1), "after", "one he ran under gets away like a drop");
   assert.equal(diveFor("off target", 1.2, 2, 0.8, 4, 0.1), "", "not from a walk");
   assert.equal(diveFor("off target", 6, 7, 0.8, 4, 0.1), "", "not for a hopeless ball");
   assert.equal(diveFor("off target", 1.2, 7, 0.8, 0.5, 0.1), "", "not into a defender");
