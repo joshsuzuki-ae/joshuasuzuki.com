@@ -298,6 +298,7 @@ function steer(D, C, s, t, dt, line, first) {
     // Held on the back leg through the stop, unless a move takes him on.
     let from = G.adjust ? G.adjust.t0 : Math.min(G.done, D.since);
     if (D.moved) from = Math.min(from, D.moved);
+    if (D.kept) from += 0.5;
     const mix = D.back ? 1 : smooth(from, from + 0.4, t);
     ox = lerp(ox, tx, mix); oy = lerp(oy, ty, mix);
   }
@@ -438,7 +439,7 @@ export function dropFeet(C, m, dt, init) {
     else {
       heel = 0.08 + 0.06 * D.give;
       for (const q of D.queue) if (q.f === ft.i) { heel = Math.max(heel, 0.08 + 0.3 * smooth(0.14, 0, q.t0 - t)); break; }
-      if (!ft.i && !D.moved) heel = Math.max(heel, heelAt(G, 0, t));
+      if (!ft.i && !D.moved && !D.back) heel = Math.max(heel, heelAt(G, 0, t));
     }
     ft.heel = init ? heel : ft.heel + (heel - ft.heel) * damp(0.035, dt);
     // Pivots on the ball of the foot when the hips have turned past it.
@@ -462,7 +463,7 @@ const lineOf = (line) => DOWNFIELD + clamp(wrap(line - DOWNFIELD), -0.65, 0.65) 
 // `placed`: lay the feet about where he is, rather than keep the drop's.
 function settleIn(D, C, s, t, line, placed) {
   const G = D.G, u = G.u;
-  D.stage = "pocket"; D.since = t; D.queue.length = 0; D.move = null; D.still = 0; C.gait = 0; D.moved = 0;
+  D.stage = "pocket"; D.since = t; D.queue.length = 0; D.move = null; D.still = 0; C.gait = 0; D.moved = 0; D.kept = false;
   D.line = placed ? lineOf(line) : DOWNFIELD;
   D.gx = D.gy = 0;
   // Moves already over are behind him.
@@ -546,17 +547,26 @@ function startMove(D, C, h, t) {
     if (coming) {
       carryOn(D, C, L, home, t, Math.max(0.18, d));
       queue(D, 1, t0 + 0.1, d * 1.1, x1, y1, D.line, 1, lift);
-    } else if (out && hyp(home[0] - L.x, home[1] - L.y) / u < 0.14) {
+    } else if (out && hyp(home[0] - L.x, home[1] - L.y) / u < 0.1) {
       // The front foot already stands where this move would put it.
       queue(D, 1, t0, d * 1.2, x1, y1, D.line, 1, lift);
     } else if (out && D.G.crossedEnd) {
-      // Uncrosses first.
+      // Opens the front foot to its own side first.
       queue(D, 0, t0, d, x1, y1, D.line, 1, lift);
       queue(D, 1, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
     } else {
       queue(D, 1, t0, d, x1, y1, D.line, 0.75, lift);
       queue(D, 0, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
     }
+  } else if (kind === "climb" && fwd > 0.5 && len > 0.55 && len < 1.4) {
+    // Up into the pocket in three quick steps: the front foot leads, the
+    // back foot comes through under him, the front foot sets.
+    const T3 = clamp(left, 0.5, 0.8), d = T3 * 0.36, gapT = (T3 - d) / 2;
+    const [xa, ya] = at(out ? 0.75 : 0.62), [xb, yb] = at(1);
+    if (coming) carryOn(D, C, L, setSpot(0, xa, ya, D.line, u, [0, 0, 0]), t, Math.max(0.18, d));
+    else queue(D, 0, t0, d, xa, ya, D.line, 1, lift, "gather", out ? 0.75 : 0.62);
+    queue(D, 1, t0 + gapT, d * 1.15, xb, yb, D.line, 0.85, lift);
+    queue(D, 0, t0 + 2 * gapT + 0.03, d * 0.95, x1, y1, D.line, 1, lift * 0.85);
   } else if (len < 0.6) {
     // A short slide: the near foot opens and the far one follows.
     const side = -D.px * sn + D.py * c, f = out && D.G.crossedEnd ? 0 : fwd < -0.5 ? 1 : fwd > 0.5 ? 0 : side > 0 ? 0 : 1;
@@ -575,6 +585,7 @@ function startMove(D, C, h, t) {
     let f = fwd > 0.5 ? (len > 0.8 ? 0 : 1) : fwd < -0.5 ? 1 : side > 0 ? 0 : 1;
     if (kind === "climb" && fwd > 0.5) f = count % 2 ? 0 : 1;
     const gapT = left / (count + 0.25), d = Math.min(0.3, gapT * 1.2);
+    if (coming) f = 1;
     for (let i = 0; i < count; i++) {
       const lastTwo = i >= count - 2, share = lastTwo ? 1 : Math.min(1, (i + 1.3) / count);
       const [x, y] = at(share);
@@ -628,6 +639,8 @@ function pocket(D, C, s, t, dt) {
   while (D.queue.length && D.queue[0].t0 <= t) {
     const q = D.queue[0], ft = A[q.f];
     if (ft.sw) break;
+    // A throw about to take his feet strides from the base he has.
+    if (q.adjust && th && (!th.P || !(th.P.ground >= 0) || th.P.ground < q.t1)) { D.queue.shift(); D.kept = true; D.rest = t + 0.5; continue; }
     D.queue.shift();
     const far = hyp(q.to[0] - ft.x, q.to[1] - ft.y) / u;
     if (!q.adjust && far < (q.kind === "settle" ? 0.08 : 0.04) && Math.abs(wrap(q.to[2] - ft.yaw)) < (q.kind === "settle" ? 0.45 : 0.3)) continue;

@@ -91,7 +91,7 @@ function lay(Q, K, F, E, gv, keep) {
   const I = m > 1 ? (E - F) / (m - 1) : Q.I0;
   const tail = s < m - 1, shuf = K.style === "shuffle";
   // Weight held over the front leg while the back leg reaches for the stop.
-  const hold = tail || s === 0 ? 0 : clamp(B(t[s]) + gv * 0.6 + 0.62 - Q.endR, 0, 0.16);
+  const hold = tail || s === 0 ? 0 : clamp(B(t[s]) + gv * 0.6 + (shuf ? 0.68 : 0.64) - Q.endR, 0, shuf ? 0.22 : 0.2);
   const sh = shiftOf(Q, F, t[s], gv, hold), H = (tt) => B(tt) + sh(tt);
   let cost = 0;
 
@@ -172,7 +172,7 @@ function lay(Q, K, F, E, gv, keep) {
       const miss = Q.endL - p;
       cost += 8 * sq(over(miss - LONG - 0.08)) + 80 * sq(over(miss - LONGEST)) + 4 * over(miss - LONGEST) + 8 * sq(over(LONG - 0.1 - miss));
       // Left long, the back foot comes down a little nearer.
-      if (miss > LONG + 0.02) a[s] = endR = Q.endR - Math.max(Q.endR - endR, Math.min(0.1, (miss - LONG - 0.02) * 0.8));
+      if (miss > LONG + 0.02) a[s] = endR = Q.endR - Math.max(Q.endR - endR, Math.min(0.12, (miss - LONG - 0.02) * 0.9));
     }
     // Down as long as the leg holds.
     const lim = p + R.behind;
@@ -194,11 +194,12 @@ function lay(Q, K, F, E, gv, keep) {
   // Where the weight sits at the stop, no further from the front foot than
   // that leg reaches.
   const fl = s > 0 ? a[s - 1] : Q.at[0], span = endR - fl;
-  let sit = clamp(Math.min(fl + SIT * span, fl + 0.7) - D, -0.05, 0.24);
+  let sit = clamp(Math.max(Math.min(fl + SIT * span, fl + 0.7) - D, Math.min(BASE.rest + 0.06, fl + 0.76 - D)), -0.05, 0.24);
   if (tail) sit = clamp(sit, 0.05, 0.16);
   const crossed = !tail && s > 0 && kinds[s - 1] === "x";
-  // Held on the back leg a moment; a move begun then takes this up.
-  const up = L + (crossed ? 0.2 : 0.24) + Q.late, down = up + clamp(0.18 + miss * 0.15, 0.2, 0.25);
+  // Held on the back leg through the top of the drop; a move begun then
+  // takes this up.
+  const up = clamp(Q.R.end + 0.14, L + 0.26, L + 0.42) + Q.late, down = up + clamp(0.18 + miss * 0.15, 0.2, 0.25);
   return { ...K, t, a, g, I, F, E, gv, sh: stopShift(Q, F, L, gv, hold, sit, tail ? L + 0.15 : up, tail ? E + 0.4 : down + 0.25), cost, tail, endR, miss, rest: BASE.rest, sit, up, down, crossed };
 }
 
@@ -233,7 +234,9 @@ function fit(Q, style) {
   const stop = Math.min(P.stop, R.end + 0.3);
   // The stop lands with a little drift still to come.
   const drift = clamp(0.08 * Q.peak, 0.08, 0.36);
-  const L0 = clamp(when(D - drift), Math.min(stop - 0.3, Q.go + 0.3), stop) + vary(R.seed, 2, 0.02);
+  // With a moment given at which his feet are set, the stop lands on it.
+  const setAt = R.setAt || 0, byDrift = clamp(when(D - drift), Math.min(stop - 0.3, Q.go + 0.3), stop);
+  const L0 = (setAt ? clamp(setAt - 0.03, byDrift - 0.2, byDrift + 0.2) : byDrift) + vary(R.seed, 2, 0.02);
   const Flo = Q.joined ? Q.go + Q.wait : Math.max(Q.go + 0.16, 0.2);
   const Fhi = Math.max(Flo + 0.02, Math.min(when(Q.at[Q.lead ? 1 : 0] + 0.64 + 0.6), Q.go + (Q.joined ? Q.wait + 0.12 : 0.75)));
   let F0 = Q.joined ? Flo + 0.03 : R.under ? Q.go + 0.44 : Math.max(Q.go + 0.26, Math.min(R.snap + 0.3, Q.go + 0.42));
@@ -241,7 +244,7 @@ function fit(Q, style) {
   const nat = (L0 - F0) / I0 + 1;
   const want = R.steps || 0;
   const odd = want ? (want % 2 ? want : want - 1) : 0;
-  const [cLo, cHi] = Q.joined ? [3.2, 4.8] : R.under ? [want && want <= 3 ? 3.0 : 3.3, 4.25] : [3.3, 4.5];
+  const [cLo, cHi] = Q.joined ? [3.2, 4.8] : R.under ? [want && want <= 3 ? (setAt ? 3.25 : 3.0) : 3.3, 4.25] : [3.3, 4.5];
 
   const counts = new Set();
   const near = clamp(2 * Math.round((nat - 1) / 2) + 1, 1, 11);
@@ -259,7 +262,7 @@ function fit(Q, style) {
       if (m > 2) cost += 40 * sq(over(cLo - cad)) + 40 * sq(over(cad - cHi)) + 2 * over(cLo - cad) + 2 * over(cad - cHi);
     }
     const L = m > 1 ? F + ((E - F) * K.toStop) / K.sum : F;
-    cost += 8 * sq(L - (L0 - (K.tl ? 0.7 * I : 0)));
+    cost += (setAt ? 14 : 8) * sq(L - (L0 - (K.tl ? 0.7 * I : 0)));
     if (K.s > 0) cost += (R.under && K.n <= 3 ? 3 : 8) * sq(F - F0);
     if (K.tl) cost += 60 * sq(over(E - (stop + 0.18)));
     else cost += 40 * sq(over(L - stop - 0.1));
@@ -275,9 +278,10 @@ function fit(Q, style) {
       const dn = Math.abs(n - odd) / 2;
       // Ground no three strides cover takes more of them.
       const far = n > odd && odd >= 3 ? smooth(1.15, 1.3, D / odd) : 0;
-      base += dn * (want === 1 ? 1.6 : lerp(2.6, 0.6, far));
+      // A clock that says when he is set has fitted the count to the path.
+      base += dn * (want === 1 ? 1.6 : lerp(setAt ? 4 : 2.6, 0.6, far));
       if (want % 2 === 0) base += tail ? 0 : 0.8;
-      else if (tail && (want > 1 || n > 1)) base += want >= 7 ? 0.4 : 1.8;
+      else if (tail && (want > 1 || n > 1)) base += want >= 7 ? 0.4 : setAt ? 3 : 1.8;
     } else if (tail && n > 1) base += 1.0;
     const K = kind(Q, n, tail, style);
     K.toStop = K.wts.slice(0, K.s).reduce((p, q) => p + q, 0);
@@ -285,7 +289,7 @@ function fit(Q, style) {
     for (const gv of gvs) {
       if (K.s === 0) {
         // One step back.
-        const f0 = Math.max(Flo, when(Q.endR - STOP - 0.1)), f1 = Math.max(f0, stop);
+        const f0 = Math.max(Flo, when(Q.endR - STOP - 0.1), setAt ? Math.min(setAt - 0.2, stop) : 0), f1 = Math.max(f0, stop);
         for (let i = 0; i <= 8; i++) { const F = lerp(f0, f1, i / 8); tryIt(K, F, tail ? F + I0 : F, gv, base); }
         continue;
       }
@@ -355,7 +359,7 @@ export function planDrop(R, k, size = 1, join = null) {
   const deep = smooth(1, 5, D), shuf = style === "shuffle";
   const open = pedal ? lerp(1.4, 1.5, deep) : cross ? lerp(1.8, 2.0, deep) : lerp(1.4, 1.55, deep);
   const hipOpen = open + vary(seed, 4, 0.05);
-  const chestOpen = (pedal ? 1.3 + 0.06 * deep : cross ? (R.under ? 1.46 : 1.38) : lerp(1.2, 1.3, deep)) + vary(seed, 5, 0.04);
+  const chestOpen = (pedal ? 1.28 + 0.06 * deep : cross ? (R.under ? 1.44 : 1.34) : lerp(1.2, 1.28, deep)) + vary(seed, 5, 0.04);
 
   // Across the drop.
   const c = new Array(n).fill(0);
@@ -368,10 +372,11 @@ export function planDrop(R, k, size = 1, join = null) {
     if (kd === "g" && i > 0) c[i] -= 0.05 * smooth(0.25, 0.1, a[i - 1] - a[i]);
     c[i] += vary(seed, 60 + i, 0.02);
   }
-  // After a crossover the front foot is left a little across, on the side
-  // it came through, and steps back to its own side as he settles.
-  c[lastR] = T.crossed ? 0.06 : BASE.wide;
-  if (lastL >= 0) c[lastL] = T.crossed ? 0.08 : -BASE.wide;
+  // Out of the last crossover the back foot comes through onto its own
+  // side and the front foot is left on the line, so that a throw made at
+  // once has a sound base. Settling, the front foot opens to its own side.
+  c[lastR] = T.crossed ? 0.1 : BASE.wide;
+  if (lastL >= 0) c[lastL] = T.crossed ? 0.02 : -BASE.wide;
 
   // ---- Body turn over time.
   const tEnd = t[lastR];

@@ -184,7 +184,8 @@ function seenPath(s, end) {
   return r.at;
 }
 
-// { path, start, end, snap, under, steps, style, seed, from, fake }
+// { path, start, end, setAt, snap, under, steps, style, seed, from, fake }
+// `setAt`: when his feet are set to throw, or 0 when the clock gives none.
 // `from` > 0: the part of the drop after a fake.
 export function readDrop(s, from = 0, tape = false) {
   if (!plannable(s)) return null;
@@ -209,7 +210,8 @@ export function readDrop(s, from = 0, tape = false) {
   const steps = calledSteps(s);
   // Without one the planner chooses.
   const style = c && STYLES.has(c.style) ? c.style : "";
-  return { path: P, start: from || P.go, end, snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
+  const setAt = c && num(c.setAt) && c.setAt > start + 0.3 && c.setAt <= end + 0.05 && !from ? c.setAt : 0;
+  return { path: P, start: from || P.go, end, setAt, snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
 }
 
 // ---- Pocket moves.

@@ -21,7 +21,7 @@ test.before(async () => {
   const files = {
     E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "fp/js/view.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
     core: "gfx/anim/core.js", gltf: "gfx/anim/gltf.js", lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js",
-    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js",
+    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js", escape: "gfx/anim/layers/drop/escape.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -31,7 +31,7 @@ test.before(async () => {
 });
 
 // A drop of `D` yards from `t0` to `t1`, sampled at the given times.
-function drop({ D, t0, t1, steps, style, kind = "gun", seed = 1, every = 0.1 }) {
+function drop({ D, t0, t1, steps, style, kind = "gun", seed = 1, every = 0.1, setAt }) {
   const A = { x: 20, y: kind === "center" ? 39 : 35 }, E = { x: 20, y: A.y - D };
   const at = (t) => { const u = Math.max(0, Math.min(1, (t - t0) / (t1 - t0))); return { t, x: 20, y: A.y - D * u * u * (3 - 2 * u) }; };
   const dropPath = [];
@@ -40,7 +40,7 @@ function drop({ D, t0, t1, steps, style, kind = "gun", seed = 1, every = 0.1 }) 
   return {
     physics: 2, setup: { seed, los: 40 }, los: 40, formDef: { qb: kind }, qb: { ...A, attrs: {} }, qbStart: A, dropTarget: E,
     drop: { setDepth: 40 - E.y, setTime: t1 }, dropPath, hitches: [],
-    clock: { snap: kind === "center" ? 0 : 0.45, dropStart: t0, dropEnd: t1, kind, style, steps },
+    clock: { snap: kind === "center" ? 0 : 0.45, dropStart: t0, dropEnd: t1, kind, style, steps, setAt },
   };
 }
 const GUN3 = { D: 1.6, t0: 0.5, t1: 1.63, steps: 3, style: "shuffle" };
@@ -108,13 +108,91 @@ test("rolls, meshes and broken records are left alone", () => {
   assert.ok(Math.abs(movedBy(H, 3, {}).y - 0.4) < 1e-9);
 });
 
+// Where foot f is at t in a plan: [along, across].
+function footAt(G, f, t) {
+  let p = G.from[f];
+  for (const st of [...G.steps, ...(G.adjust ? [G.adjust] : [])]) {
+    if (st.f !== f || st.t0 > t) continue;
+    if (t < st.t1) { const o = M.plan.swingAt(st, [p[0], p[1], p[2], 0, 0], st.to[0], st.to[1], (t - st.t0) / (st.t1 - st.t0), {}); p = [o.x, o.y]; break; }
+    p = st.to;
+  }
+  const dx = p[0] - G.P.x0, dy = p[1] - G.P.y0;
+  return [(dx * G.P.ux + dy * G.P.uy) / G.u, (dx * G.cx + dy * G.cy) / G.u];
+}
+const hipsAt = (G, t) => M.read.alongAt(G.P, t) / G.u + M.plan.bodyAt(G, t, {}).back;
+
+test("a shuffle keeps its spread, a gap on the gather and level hips", () => {
+  for (const o of [GUN3, GUN5]) for (const seed of [1, 2, 3]) {
+    const G = plan({ ...o, seed }), b = {};
+    let wide = 0, lo = 9, hi = 0;
+    for (let t = G.steps[0].t0; t <= G.times[G.n - 2]; t += DT) {
+      wide = Math.max(wide, footAt(G, 1, t)[0] - footAt(G, 0, t)[0]);
+      if (t >= G.first) { const h = M.plan.bodyAt(G, t, b).h; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    }
+    assert.ok(wide > 0.8 && wide < 1.25, `widest ${wide}`);
+    assert.ok(hi - lo < 0.05, `hips bob ${hi - lo}`);
+    for (let i = 1; i < G.n; i += 2) assert.ok(G.steps[i - 1].a - G.steps[i].a > 0.1, "a gap is left on the gather");
+    const t = G.first, L = footAt(G, 0, t)[0], R = footAt(G, 1, t)[0];
+    assert.ok((hipsAt(G, t) - L) / (R - L) < 0.42, "the weight stays over the front leg as the back leg reaches");
+  }
+});
+
+test("he opens side-on through the drop, stops long on the back leg and settles", () => {
+  const deg = (r) => (r * 180) / Math.PI;
+  for (const o of [GUN3, GUN5, { ...GUN5, style: "crossover" }, UC5, { ...UC5, style: "backpedal" }, UC7]) {
+    const G = plan(o), what = `${o.kind || "gun"} ${o.steps} ${o.style}`;
+    const chest = deg(G.chestOpen), hip = deg(G.hipOpen);
+    assert.ok(chest > (o.kind ? 70 : 62) && chest < 90, `${what}: chest ${chest}`);
+    assert.ok(hip > 75 && (o.style !== "crossover" || hip > 95), `${what}: hips ${hip}`);
+    assert.ok(G.chestAt(G.t0 + 0.15) < G.chestOpen * 0.9, "the turn builds");
+    const L = footAt(G, 0, G.last)[0], R = footAt(G, 1, G.last)[0];
+    assert.ok(R - L > 0.85 && R - L < 1.25, `${what}: stop ${R - L}`);
+    assert.ok((hipsAt(G, G.last + 0.22) - L) / (R - L) > 0.58, `${what}: weight on the back leg`);
+    assert.ok(G.adjust && G.adjust.f === 0 && G.adjust.t0 > G.last + 0.2, `${what}: settles after a moment`);
+    const t = G.adjust.t1 + 0.5, l = footAt(G, 0, t), r = footAt(G, 1, t);
+    assert.ok(r[0] - l[0] < R - L - 0.1 && r[0] - l[0] < 0.9, `${what}: settled ${r[0] - l[0]}`);
+    assert.ok(r[1] - l[1] > 0.2, `${what}: each foot on its own side`);
+    assert.ok(footAt(G, 1, G.last)[1] > footAt(G, 0, G.last)[1], `${what}: not left crossed`);
+    assert.ok((hipsAt(G, t) - l[0]) / (r[0] - l[0]) < (hipsAt(G, G.last + 0.22) - L) / (R - L), `${what}: the weight comes off the back leg`);
+  }
+});
+
+test("the stop lands when the clock says he is set", () => {
+  for (const o of [{ ...GUN3, t0: 0.44, t1: 1.8 }, { ...UC5, D: 5.4, t1: 2.08 }, { D: 3, t0: 0.14, t1: 1.52, steps: 3, style: "backpedal", kind: "center" }]) {
+    const G = plan({ ...o, setAt: o.t1 - 0.25 });
+    assert.equal(G.R.setAt, o.t1 - 0.25);
+    assert.equal(G.n, o.steps);
+    assert.ok(Math.abs(G.last - G.R.setAt) < 0.2, `${G.last} for ${G.R.setAt}`);
+  }
+  assert.equal(plan({ ...GUN5, setAt: NaN }).R.setAt, 0);
+});
+
+test("scrambles are shaped on the newer physics, by the acceleration seen", () => {
+  const { softness, readEscape } = M.escape;
+  assert.equal(softness({ physics: 1 }, 6), 0);
+  assert.equal(softness({}, 6), 0);
+  assert.equal(softness({ physics: 2 }, 8), 1);
+  assert.ok(softness({ physics: 2 }, 16) > 0 && softness({ physics: 2 }, 16) < 1);
+  const run = (acc, s) => {
+    const Z = { vx: 0, vy: 0 }, C = { k: 1, vx: 0, vy: 0, ax: 0, ay: 0 };
+    readEscape(Z, C, DT, true, s);
+    for (let i = 0; i < 30; i++) { Z.vy += acc * DT; readEscape(Z, C, DT, false, s); }
+    return Z;
+  };
+  const soft = run(9, { physics: 2 }), hard = run(16, { physics: 2 });
+  assert.ok(soft.drive > 0.3 && soft.soft > hard.soft);
+  assert.equal(run(9, { physics: 1 }).soft, 0);
+});
+
 // ---- On a real snap.
-function snap({ formation = "gunTrips", concept = "verts", moves = [], throwAt = 0 } = {}) {
+function snap({ formation = "gunTrips", concept = "verts", moves = [], throwAt = 0, seed = 11, style, still = false } = {}) {
   const { command, step, createSnap, autoThrowType } = M.E;
-  const s = createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "drive", coverage: "cover3",
+  const s = createSnap({ seed, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "drive", coverage: "cover3",
     ...M.O.SNAP_OPTIONS, playerEyes: true });
   command(s, { type: "set" });
   command(s, { type: "snap" });
+  if (style && s.clock) s.clock = { ...s.clock, style };
+  if (still) s.hitchN = 1e9;
   const all = [...s.offense, ...s.defense], frames = [];
   let k = -1, n = 0, thrown = !throwAt;
   return {
@@ -154,7 +232,7 @@ function drawer(P, extra = {}) {
     assert.ok(m.fk.gp.every(Number.isFinite), "finite pose");
     const C = m.qb, D = C.drop || null, at = (b) => M.sk.toWorld(m.frame, M.sk.P(m.fk, b));
     return { t: C.t, C, D, G: D && D.G, on: !!(D && D.on), stage: D ? D.stage : "", move: D && D.move, free: !!C.free, root: [C.X, C.Y], k: C.k,
-      up: C.feet.map((ft) => !!ft.sw), feet: C.feet.map((ft) => [ft.x, ft.y]), joints: [at(1), at(14), at(24)], raw: Array.from(m.fk.gp) };
+      chest: Math.PI / 2 - C.chestOut, up: C.feet.map((ft) => !!ft.sw), feet: C.feet.map((ft) => [ft.x, ft.y]), joints: [at(1), at(14), at(24)], raw: Array.from(m.fk.gp) };
   };
 }
 function live(P, until, extra) {
@@ -232,4 +310,45 @@ test("steered away he is handed back cleanly, and a throw takes his feet", () =>
   assert.ok(T.some((f) => f.on));
   assert.ok(!T[T.length - 1].on, "the throw has his feet");
   assert.ok(pop(T.slice(5)) < 0.25, `pop ${pop(T.slice(5))}`);
+});
+
+test("left alone after a crossover he settles into a normal base", () => {
+  const P = snap({ formation: "ucDoubles", style: "crossover", still: true }), end = P.s.clock.dropEnd;
+  const F = live(P, end + 1.3), G = F.find((f) => f.G).G;
+  assert.equal(G.style, "crossover");
+  assert.ok(Math.max(...F.map((f) => f.chest)) > 1.2, "chest well open");
+  assert.ok(G.adjust);
+  const stop = near(F, G.last + 0.15), set = near(F, G.adjust.t1 + 0.3);
+  assert.ok(flat(...stop.feet) > flat(...set.feet) + 0.1 * G.u, "the long stop shortens");
+  assert.ok(set.feet[0][0] < set.feet[1][0] - 0.12 * G.u, "front foot on its own side");
+  assert.ok(set.feet[0][1] > set.feet[1][1] + 0.4 * G.u, "and ahead");
+  assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
+  // Cut into the stop, the feet stand as they did.
+  for (let i = 0; i < 900 && P.s.phase !== "dead"; i++) P.tick();
+  const cut = taped(P, G.last + 0.1, G.adjust.t1 + 0.3);
+  for (const i of [0, 1]) {
+    assert.ok(flat(cut[0].feet[i], near(F, cut[0].t).feet[i]) < 0.15, "scrub into the stop");
+    assert.ok(flat(cut[cut.length - 1].feet[i], set.feet[i]) < 0.15, "and the same settle");
+  }
+});
+
+test("a climb is taken in quick steps", () => {
+  const P = snap({ still: true }), s = P.s, draw = drawer(P), F = [];
+  let h = null, x0 = 0, y0 = 0;
+  for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 1.4; i++) {
+    P.tick();
+    if (!h && s.t > s.clock.dropEnd + 0.2) { h = { t0: s.t, t1: s.t + 0.65, dx: 0.2, dy: 0.85, kind: "climb" }; s.hitches.push(h); x0 = s.qb.x; y0 = s.qb.y; }
+    if (h) {
+      const u = Math.min(1, (s.t - h.t0) / 0.65), e = u * u * (3 - 2 * u), v = (6 * u * (1 - u)) / 0.65;
+      Object.assign(s.qb, { x: x0 + h.dx * e, y: y0 + h.dy * e, vx: h.dx * v, vy: h.dy * v });
+    }
+    F.push(draw({ state: s, cut: i === 0 }));
+  }
+  const C = F.filter((f) => f.t >= h.t0 - 0.02 && f.t <= h.t1 + 0.2);
+  assert.ok(C.some((f) => f.move && f.move.kind === "climb"));
+  assert.ok(C.every((f) => f.on), "keeps his pocket feet");
+  assert.ok(plants(C).length >= 2, `${plants(C).length} steps`);
+  const z = F[F.length - 1];
+  assert.ok(z.feet[0][1] > z.root[1] && z.feet[1][1] < z.root[1], "set again at the end of it");
+  assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
 });

@@ -1008,7 +1008,7 @@ function build(C, m, F, dt) {
     const sep = (p, q) => (((p[0] - q[0]) * lw[0] + (p[1] - q[1]) * lw[1]) * S.sg) / f.k;
     const over = smooth(0.05, -0.2, Math.min(sep([P0.x, P0.y], [P1.x, P1.y]), (sep(end(P0), end(P1)) + sep([P0.x, P0.y], [P1.x, P1.y])) / 2));
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
-    if (!i && dw > 0 && !cast) k += (C.drop.knee || 0) * dw;
+    if (!i && dw > 0) k += (C.drop.knee || 0) * dw * (1 - C.deep);
     // The back knee drives in toward the target.
     if (i && gw > 0) k += 0.45 * gw * smooth(-0.22, 0.05, cast.fu) * (1 - smooth(0.15, 0.45, cast.fu));
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
