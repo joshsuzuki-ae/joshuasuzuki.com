@@ -3605,7 +3605,9 @@ function target(p, ctx, r, now, keeps = true) {
     // of the picture. For the man the camera sits in it comes up through
     // his chest and finishes out in front of him, so he sees both forearms
     // go after the ball.
-    if (ctx.eyes === p.id) reachFor(o, tf, tr, 1.34 + 0.34 * k - 0.12 * f, 0.42 + 0.4 * k - 0.2 * f, 0.07);
+    // (Nearly straight out: a flip led across him took his far hand out
+    // of reach and down out of the picture.)
+    if (ctx.eyes === p.id) reachFor(o, Math.max(0.2, tf), clamp(tr, -0.15 * Math.max(0.2, tf), 0.15 * Math.max(0.2, tf)), 1.34 + 0.34 * k - 0.12 * f, 0.42 + 0.4 * k - 0.2 * f, 0.07);
     o.headYaw = clamp(Math.atan2(tr, Math.max(0.15, tf)), -1.1, 1.1) * (1 - f);
     o.rate = 40;
     o.limbRate = 50;
