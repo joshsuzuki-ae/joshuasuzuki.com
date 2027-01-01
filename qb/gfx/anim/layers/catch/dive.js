@@ -1,6 +1,7 @@
-// Going to the ground after a pass that got away. A ball just beyond him
-// at a run takes his body after the reach and onto his front; one dropped
-// in stride folds him over and down after it. He lies a moment, pushes up
+// Going to the ground after a pass that got away ahead of him. A ball
+// just beyond him at a run takes his body after the reach and onto his
+// front; one that slips through his hands in stride folds him over and
+// down after it. He lies a moment, pushes up
 // through hands and knees and stands. Whole-body poses are keyed along
 // the dive (+z along it, +x toward the side the ball was on).
 import { newPose, makeFK, fkOf, blend, copy, toLocal } from "../../skeleton.js";
@@ -119,9 +120,9 @@ export function diveFor(why, far, v, ahead, room, dice) {
   const under = why === "off target" && far < 0.6;
   if (!under && (why === "off target" || why === "overthrown" || why === "uncatchable")) {
     if (far < 0.6 || far > 3.4 || ahead < -0.1) return "";
-    return dice < (far > 0.9 ? 0.9 : 0.6) ? "layout" : "";
+    return dice < (far > 0.9 ? 0.95 : 0.75) ? "layout" : "";
   }
-  if ((why === "dropped" || under) && v > 5.5 && dice < 0.6) return "after";
+  if ((why === "dropped" || under) && v > 5.5 && dice < 0.8) return "after";
   return "";
 }
 
@@ -160,7 +161,7 @@ export function beginDive(C, m, F, f, t = 0) {
     // stretched for.
     const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux, e = Math.hypot(ex, ey);
     const on = ex * ux + ey * uy;
-    if (e > 0.9 && on > 0.6) { far = e; ahead = on / e; lx = ex; ly = ey; }
+    if (e > 0.9 && on > 0.6) { far = Math.min(e, 3); ahead = on / e; lx = ex; ly = ey; }
   }
   // Room only from the defenders in view.
   let room = 99;
@@ -175,16 +176,15 @@ export function beginDive(C, m, F, f, t = 0) {
   if (!kind) return false;
   const run = Math.atan2(uy, ux);
   let to = wrap(Math.atan2(ly, lx) - run);
-  if (kind === "after") {
-    // After a drop only when the ball carries on the way he runs.
-    const path = f.run || looseOf(F), b = path ? looseAt(path, 0.6, at) : null, d0 = b ? null : deadBall(f.wrap, 0.6);
-    const bx = (b ? b[0] : d0.x) - f.tx, by = (b ? b[1] : d0.y) - f.ty;
-    if (!(Math.hypot(bx, by) > 0.3)) return false;
-    to = wrap(Math.atan2(by, bx) - run);
-    if (Math.abs(to) > 1.2) return false;
-  }
+  // Only after a ball that is still ahead of him as he goes down. One
+  // that flies off across his path, or drops behind him, is watched.
+  const path = f.run || looseOf(F), b = path ? looseAt(path, 0.3, at) : null, d0 = b ? null : deadBall(f.wrap, 0.3);
+  const on = covered(v0, 0.3), bx = (b ? b[0] : d0.x) - x0 - ux * on, by = (b ? b[1] : d0.y) - y0 - uy * on;
+  const gone = wrap(Math.atan2(by, bx) - run);
+  if (!(bx * ux + by * uy > 0.3) || Math.abs(gone) > 0.65) return false;
+  if (kind === "after" || Math.abs(to) > 1.2) to = gone;
   D.on = true; D.kind = kind;
-  D.dir = run + clamp(to * 0.5, -0.45, 0.45);
+  D.dir = run + clamp(lerp(to, gone, 0.6) * 0.75, -0.45, 0.45);
   D.side = Math.abs(to) > 0.08 ? Math.sign(to) : f.dice2 < 0.5 ? 1 : -1;
   if (!D.pose) { D.ch = new Float64Array(NCH); D.pose = newPose(m.sk); D.fk = makeFK(); }
   return true;

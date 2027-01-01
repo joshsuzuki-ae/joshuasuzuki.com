@@ -38,7 +38,7 @@ export function createCatcher(m, def) {
     meet: [0, 0, 0], vel: [0, 0, 0], meetT: 0, left: 0, span: 1, t: 0, size: 0.25,
     pred: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, predAt: -1,
     g: { up: 0, along: 0, lead: 0, stray: 0, speed: 0, src: 0, foe: 99, T: 0, flip: false, lifts: false, true: false },
-    kind: "", lead: 0.27, secure: 0.26, keep: 0.3, cover: 0, aim: null, aimAt: [0, 0, 0], aims: 0, yieldTo: 0, room: 0, told: "",
+    kind: "", lead: 0.27, secure: 0.26, keep: 0.3, cover: 0, coverAt: 0, aim: null, aimAt: [0, 0, 0], aims: 0, yieldTo: 0, room: 0, told: "",
     line: 0, src: 0, face: 0, turned: 0, twist: 0, chest: 0, ox: 0, oy: 0, far: 0,
     eyes: 0, body: 0, hands: 0, reach: 0, lock: 0, live: 1, stays: false,
     look: { yaw: 0, pitch: 0 },
@@ -57,7 +57,7 @@ export function resetCatcher(C) {
   C.eyes = C.body = C.hands = C.reach = C.lock = C.w = C.hop = C.hit = 0; C.live = 1; C.stays = false; C.shed = false; C.watch = C.round = C.home = C.rise = 0; C.draw[0] = C.draw[1] = C.draw[2] = 0;
   C.look.yaw = C.look.pitch = 0; C.fresh = true; C.set = false; C.predAt = -1; C.one = -1; C.two = 1; C.other = "";
   C.bend.b[0] = C.bend.b[1] = null;
-  C.aim = null; C.aims = C.cover = C.yieldTo = C.room = 0; C.told = "";
+  C.aim = null; C.aims = C.cover = C.coverAt = C.yieldTo = C.room = 0; C.told = "";
   resetApart(C.apart); resetFeet(C.feet); resetDive(C.dive);
   C.screen = false; C.rolls = C.keepTo = 0; C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
@@ -215,6 +215,18 @@ function pick(C, m, F, f) {
   C.lead = (C.def ? (C.lane ? 0.3 : Math.min(S.lead, 0.33)) : S.lead) * vary;
   C.secure = S.secure * (1.1 - 0.2 * f.dice2);
   C.keep = Math.max(S.keep, C.secure);
+}
+
+// Hit `at` seconds into securing it, he clamps it in and keeps both hands on.
+function coverUp(C, at) { C.cover = 1; C.coverAt = Math.max(0, at); C.keep = Math.max(C.keep, 0.42); }
+
+// Seconds into the draw-in. Under a hit the rest of it is hurried from
+// where it had got to, ending by 0.29 s or 0.14 s after the hit.
+function drawnIn(C, t) {
+  const S = C.secure, a = C.coverAt;
+  if (!C.cover || S <= 0.29 || t <= a || a >= S) return t;
+  const b = Math.min(S, Math.max(0.29, a + 0.14));
+  return t < b ? a + ((t - a) * (S - a)) / (b - a) : S + (t - b);
 }
 
 // What the simulation made of the catch, once it has.
@@ -486,8 +498,7 @@ function after(C, m, F, f, dt) {
   let eyes = 0, body = 0, hands = 0, hold = 0;
   if (C.mode === "held") {
     if (!I.ball.held) { C.mode = "out"; }
-    // Hit as he secures it, he clamps it in and keeps both hands on.
-    if (t < 0.2 && !C.def && tackleAt(s)) { C.cover = 1; C.keep = Math.max(C.keep, 0.42); }
+    if (t < 0.2 && !C.def && !C.cover && tackleAt(s)) coverUp(C, t - dt);
     const end = C.keep + TUCK;
     hands = t < end ? 1 : 0;
     body = 1 - smooth(C.keep * 0.8, end + 0.14, t);
@@ -657,7 +668,7 @@ function recall(C, m, F, f) {
   C.keepS = C.S; C.face0 = C.face;
   settleOn(C, m, F, f);
   const T = tackleAt(s);
-  if (T && T.t0 - s.catchFrom.t < 0.2) { C.cover = 1; C.keep = Math.max(C.keep, 0.42); }
+  if (T && T.t0 - s.catchFrom.t < 0.2) coverUp(C, T.t0 - s.catchFrom.t);
   if (since >= C.keep + TUCK) { resetCatcher(C); return false; }
   C.aimT = C.twist; C.aimP = C.S.pitch; C.aimR = (C.style === "contest" ? -C.foeSide : C.side) * C.S.roll;
   C.body = 1 - smooth(C.keep * 0.8, C.keep + TUCK + 0.14, since);
@@ -1148,7 +1159,7 @@ export function holdCatch(C, m, F, dt, size, below) {
   const lag = clamp(wrap(C.f0 - m.frame.face), -0.6, 0.6) * 0.35 * (1 - own) * (1 - smooth(0.05, 0.3, t));
   const c0 = qv(qa(UP, lag), C.c0), v0 = qv(qa(UP, lag), C.v0);
 
-  const keep = C.keep, into = C.cover ? Math.min(C.secure, 0.29) : C.secure;
+  const keep = C.keep, into = C.secure, ti = drawnIn(C, t);
   let secure = [S.hold[0] * A, S.hold[1] * A, Math.max(S.hold[2] * A, z.front + size * 0.3)];
   if (C.style === "contest") secure[0] = -C.foeSide * 0.1 * A;
   // Held against the chest as it leans over the ball.
@@ -1167,7 +1178,7 @@ export function holdCatch(C, m, F, dt, size, below) {
   // Round the front of the facemask from above.
   ctrl[2] = Math.max(ctrl[2], lerp(ctrl[2], z.head + 0.24, smooth(0, 0.2, c0[1])));
   // A high ball is held up a moment before it comes down.
-  const x = clamp(t / into, 0, 1), lead0 = S.dip ? 0.4 : C.style === "point" ? 0 : 0.25, u = x * (1.6 - 0.6 * x) * lead0 + (1 - lead0) * smooth(0, 1, x);
+  const x = clamp(ti / into, 0, 1), lead0 = S.dip ? 0.4 : C.style === "point" ? 0 : 0.25, u = x * (1.6 - 0.6 * x) * lead0 + (1 - lead0) * smooth(0, 1, x);
   let r = bez(c0, ctrl, secure, u);
   if (t > 0) r = mix(r, clearBody(sk, r, size, 0.3), smooth(0, 0.12, t) * (1 - smooth(0.4, 1, u)));
   let c = add(mid, qv(lv, r));
@@ -1182,7 +1193,7 @@ export function holdCatch(C, m, F, dt, size, below) {
   let nose = norm(qv(lv, v0), FWD);
   const held = qv(fq, norm([0.05, 0.95, 0.3]));
   if (dot(nose, held) < 0) nose = mul(nose, -1);
-  const sec = smooth(0.03, into + 0.04, t);
+  const sec = smooth(0.03, into + 0.04, ti);
   const q = qs(socketQ(norm(mix(nose, held, 0.1 + 0.9 * sec), held), mul(qv(fq, [-0.8, 0.3, 0.5]), -1)), endQ, k);
 
   // Hands. The left lets go as the ball goes under the right arm.
@@ -1192,7 +1203,7 @@ export function holdCatch(C, m, F, dt, size, below) {
   const off = Math.max(smooth(keep + 0.02, keep + TUCK, t), smooth(0, 1, C.hit));
   C.bend.dt = dt; if (m.cut) C.bend.b[0] = C.bend.b[1] = null;
   // Underhand catches keep their palms under it through the scoop.
-  arms(C, m, pose, c, mid, lv, on, 0, curl, two, { q: fq, k: S.dip ? smooth(into * 0.35, into + 0.08, t) : sec, tuck: k, off });
+  arms(C, m, pose, c, mid, lv, on, 0, curl, two, { q: fq, k: S.dip ? smooth(into * 0.35, into + 0.08, ti) : sec, tuck: k, off });
   if (k > 0) {
     const L = ARM[1];
     if (k < 1) {

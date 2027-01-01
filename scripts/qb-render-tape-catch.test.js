@@ -250,7 +250,7 @@ test("a cut into the tape lands on his feet", (t) => {
 });
 
 test("he goes to the ground after a ball beyond him and gets back up", (t) => {
-  const fits = (o) => o.T > 0.6 && o.v > 5 && o.dd > 1.8 && o.dr > 1 && o.dr < 3.2 && /off target|overthrown|uncatchable/.test(o.why);
+  const fits = (o) => o.T > 0.6 && o.v > 5 && o.src > 2.5 && o.dd > 1.8 && o.dr > 1 && o.dr < 3.2 && /off target|overthrown|uncatchable/.test(o.why);
   let low = 9, down = false, end = 0, r = null, tried = 0, again = "";
   // (Not every such miss is dived for.)
   for (const beyond of [3, 4, 5]) for (const spec of DEEP) {
