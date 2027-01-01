@@ -12,12 +12,16 @@ import { TRACKS, along, carryOutStep } from "./mesh.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
 export const CARRY = {
-  atLine: [4.8, 5.7], // yd/s crossing the line
+  atLine: [4.6, 5.9], // yd/s crossing the line
   atLineLong: 0.12, // more of it for each yard the run gains past 3
-  dip: 0.45, // most he eases off while he reads
-  press: 1.0, // most he adds to his pace before the line
+  dip: 0.75, // most he eases off while he reads
+  press: 1.2, // most his mean pace to the line is over his pace at the mesh
+  swell: [0.5, 0.75], // about the least his pace changes on the way to the line
+  presses: 0.3, // share of carries on which he presses early and settles
+  readAt: [0.4, 0.55], // share of the way to the line at which he has read it
   burst: 5.4, // yd/s per second once through
-  ease: 1.4, // yd/s per second he settles into his read
+  ease: 3.5, // yd/s per second he settles into his read
+  round: 1.0, // yd/s over which a burst rounds off into his top pace
   cruise: [[0, 6.4], [4, 7.2], [8, 7.5], [14, 7.8], [25, 8.2], [60, 8.8]],
   meet: [3.3, 4.2], // yd/s as he meets the tackler
   gather: 4.5, // yd/s per second he slows for him
@@ -337,6 +341,12 @@ function drive(x, y, a, legs, endY, qb) {
   return { P: { xs, ys, ss, len: ss[n + 1] }, marks };
 }
 
+// The lesser of two speeds, rounded where they cross.
+function softMin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
 // The carry's timetable: distance along the path and speed at each step.
 // Speed only ever changes at a runner's rate.
 function schedule(state, R, v0, yards, td, g) {
@@ -363,7 +373,46 @@ function schedule(state, R, v0, yards, td, g) {
   const start = Math.max(v0, 0.5);
   const pace = Math.max(start, 3.6);
 
-  const run = (vRead, keep) => {
+  // How this carry is shaped. Drawn apart, so the rest of it is as it was.
+  const h = createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:pace:${yards}`);
+  const readAt = h.range(C.readAt[0], C.readAt[1]);
+  const swell = h.range(C.swell[0], C.swell[1]);
+  const presses = h.chance(C.presses);
+  const roll = h.range(0, 6.28);
+  const wave = h.range(10, 16);
+
+  // From the mesh to the line his pace is always on its way somewhere. `k`
+  // is how far his mean pace over that stretch sits above his pace at the
+  // mesh. With time in hand he gathers to read and then goes; in a hurry
+  // he builds the whole way; between the two he presses and settles.
+  const leg = (a, b, u) => a + (b - a) * (0.4 * u + 0.6 * smooth(u));
+  const shape = (k) => {
+    const mean = start + k;
+    const tilt = (vLine - 5.25) * 0.5;
+    let mid;
+    let end;
+    let at = readAt;
+    if (start < 2.5 || k > 0.45 + tilt) {
+      // Building all the way.
+      end = Math.min(7.6, start + Math.max(swell * 1.5, 2 * k));
+      mid = lerp(start, end, presses ? 0.62 : 0.4);
+    } else if (presses ? k > -0.15 : k > 0.4) {
+      // Pressing the hole, then settling for the cut.
+      at = readAt + 0.1;
+      mid = start + Math.max(swell, k + swell);
+      // mean ~ at (start+mid)/2 + (1-at) (mid+end)/2
+      end = clamp((2 * (mean - (at * (start + mid)) / 2)) / (1 - at) - mid, Math.max(3.8, start - 0.6), mid - swell * 0.8);
+    } else {
+      // Gathering, then going.
+      mid = start - clamp(swell - k, swell * 0.7, C.dip);
+      end = clamp((2 * (mean - (at * (start + mid)) / 2)) / (1 - at) - mid, mid + swell * 1.8, 7.4);
+    }
+    return { mid, end, at };
+  };
+  const top = Math.max(cruise, vLine + 0.5);
+
+  const run = (k, keep) => {
+    const S = shape(k);
     const ss = [0];
     const vs = [start];
     let s = 0;
@@ -372,17 +421,32 @@ function schedule(state, R, v0, yards, td, g) {
     for (let i = 0; i < 60 * 13.5 && s < sEnd - 1e-6; i++) {
       let w;
       let up = burst;
+      let down = C.gather * 1.2;
       if (s < pre) {
-        // Press, read, then go.
-        const u = s / pre;
-        w = through ? lerp(vRead, vLine, smooth(clamp((u - 0.25) / 0.7, 0, 1))) : Math.max(vRead, pace);
-        up = start < 2.5 ? 6 : C.burst;
+        if (through) {
+          const u = s / pre;
+          w = u < S.at ? leg(start, S.mid, u / S.at) : leg(S.mid, S.end, (u - S.at) / (1 - S.at));
+          up = 6.5;
+          down = C.ease;
+        } else {
+          w = Math.max(start + k, pace) + 0.4 * sin(Math.PI * Math.min(1, s / pre));
+          up = start < 2.5 ? 6 : C.burst;
+          down = C.ease;
+        }
       } else {
-        w = Math.max(cruise, vLine);
-        for (const c of R.cuts) if (c > pre && Math.abs(s - c) < 1.5) w *= 0.92;
+        // Past the line his pace keeps drifting a little about his cruise.
+        w = Math.max(top, S.end + 0.4) + 0.2 * sin(roll + ((s - pre) / wave) * 2 * Math.PI);
+        for (const c of R.cuts) if (c > pre && Math.abs(s - c) < 2.5) w *= 1 - 0.09 * (0.5 + 0.5 * cos((Math.PI * (s - c)) / 2.5));
+        up = burst * clamp((w - v) / C.round, 0.25, 1);
+        down = 3;
       }
-      if (!td) w = Math.min(w, Math.sqrt(vMeet * vMeet + 2 * C.gather * Math.max(0, sEnd - s)));
-      const down = s < pre && sEnd - s > 3 ? C.ease : C.gather * 1.2;
+      if (!td) {
+        const cap = Math.sqrt(vMeet * vMeet + 2 * C.gather * Math.max(0, sEnd - s));
+        if (cap < w + C.round) {
+          w = Math.max(Math.min(w, vMeet), softMin(w, cap, C.round));
+          if (cap < v + 0.3) down = C.gather * 1.3;
+        }
+      }
       v = w > v ? Math.min(w, v + up * STEP) : Math.max(w, v - down * STEP);
       s = Math.min(td ? sEnd : P.len, s + v * STEP);
       if (tLine < 0 && R.sLine >= 0 && s >= R.sLine) {
@@ -398,10 +462,10 @@ function schedule(state, R, v0, yards, td, g) {
     return { ss, vs, tLine, gain: P.len - s, vMeet: v };
   };
   // The pace he reads at, so as to reach the line about on time.
-  let lo = Math.max(Math.min(pace, 3.6), pace - C.dip);
-  let hi = pace + C.press;
+  let lo = Math.max(Math.min(pace, 3.4), pace - C.dip * 0.6) - start;
+  let hi = pace + C.press - start;
   if (through) {
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 9; i++) {
       const mid = (lo + hi) / 2;
       if (run(mid, false) > want) lo = mid;
       else hi = mid;
