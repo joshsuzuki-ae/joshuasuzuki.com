@@ -6,6 +6,7 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
+import { turnBrake } from "./get-off.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
 import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
 import { measuredScreen, SCREEN_WAY, convoyFace } from "./screen-pace.js";
@@ -6327,12 +6328,13 @@ export function createMotion() {
             r.faceV = 0;
           } else {
             const gain = want === p.facing && !turning && !on ? 30 : 9;
+            const brake = turnBrake(st, p);
             const subN = Math.max(1, Math.ceil(turnDt * 60 - 1e-9));
             const h = turnDt / subN;
             let rem = swing;
             for (let s = 0; s < subN; s++) {
               const aRem = Math.abs(rem);
-              const wantV = Math.sign(rem) * Math.min(cap, aRem * gain, Math.sqrt(2 * alpha * aRem));
+              const wantV = Math.sign(rem) * Math.min(cap, aRem * gain, Math.sqrt(brake * alpha * aRem));
               r.faceV += clamp(wantV - r.faceV, -alpha * h, alpha * h);
               const step = r.faceV * h;
               if ((aRem < 1e-4 && Math.abs(r.faceV) < alpha * h) || (rem * step > 0 && Math.abs(step) >= aRem)) {
