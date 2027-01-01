@@ -39,7 +39,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepFrom, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
+import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepStep, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -4747,7 +4747,7 @@ function updateQb(state, dt) {
     else if (!mv.x && !mv.y) mv = { x: state.bootSide, y: 0.12, boot: true };
   }
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
-  if (state.optionKeep && t - (state.rpoRun ? rpoKeepFrom(state) : state.scramble.t0) < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
+  if (state.optionKeep && !state.rpoRun && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
   const tackleBox = 2 * LINE_SPLIT + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
@@ -4755,7 +4755,11 @@ function updateQb(state, dt) {
   }
   // Steered with the ball tucked, he runs at a runner's pace.
   const running = !!mv.manual && !!(state.tucked || state.qbRunner);
-  if (moving) {
+  if (state.rpoRun && state.optionKeep) {
+    rpoKeepStep(state, qb, mv, state.auto && !manualMove, dt);
+    state.platform = "moving";
+    state.resetUntil = t + 0.22;
+  } else if (moving) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble || running;
     // The designed boot roll is not a scramble: his receivers stay on their routes.
     const bootRoll = state.drop.boot && (mv.manual ? mv.y <= 0 : !mv.y);

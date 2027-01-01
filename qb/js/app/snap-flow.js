@@ -877,6 +877,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
+    // A give asked for early waits for the mesh, and settles the choice now.
+    else if (ok && cmd.type === "give" && s.rpoRun && s.rpoRun.asked != null) ui.refresh();
     return ok;
   }
 

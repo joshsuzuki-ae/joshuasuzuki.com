@@ -3415,28 +3415,39 @@ test("Texas: the angle is thrown from his break, and against zone the ball is le
 
 test("the sideline: a carrier along it with a pursuer inside him and on him goes out of bounds", async () => {
   const m = await load();
-  const s = m.engine.createSnap(setup(m, { concept: "stick", kill: "stick", coverage: "cover3" }));
-  m.engine.command(s, { type: "snap" });
-  for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
-  const c = s.byRole.f1;
-  for (const d of s.defense) {
-    d.x = 40;
-    d.y = s.los + 40;
-    d.vx = 0;
-    d.vy = 0;
+  const { FIELD_WIDTH } = await sim("field.js");
+  for (const seed of [42, 7, 19, 500]) {
+    for (const right of [false, true]) {
+      const at = (x) => (right ? FIELD_WIDTH - x : x);
+      const s = m.engine.createSnap(setup(m, { seed, concept: "stick", kill: "stick", coverage: "cover3" }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
+      const c = s.byRole.f1;
+      for (const d of s.defense) {
+        d.x = at(40);
+        d.y = s.los + 40;
+        d.vx = 0;
+        d.vy = 0;
+      }
+      const d = s.defense.find((p) => p.pos === "CB");
+      Object.assign(c, { x: at(1), y: s.los + 12, vx: 0, vy: 8 });
+      Object.assign(d, { x: at(2.6), y: s.los + 11.5, vx: 0, vy: 4 });
+      s.ball.state = "carried";
+      s.phase = "yac";
+      s.carrier = c.id;
+      s.yacStart = s.t;
+      // He gets a quarter second with the ball before he can be forced out.
+      for (let i = 0; i < 30 && s.phase !== "dead"; i++) m.engine.step(s);
+      const label = `seed ${seed}, ${right ? "right" : "left"} sideline`;
+      assert.equal(s.phase, "dead", `${label}: over within half a second`);
+      assert.equal(s.result.kind, "complete");
+      assert.ok(s.result.oob, `${label}: run out of bounds`);
+      assert.equal(s.result.by, d.id, `${label}: forced out by the pursuer`);
+      // Where he was when forced out, and no more than a few strides on.
+      assert.ok(Math.abs(s.result.yards - (c.y - s.los)) < 0.6, `${label}: spotted where he went out`);
+      assert.ok(s.result.yards >= 12 && s.result.yards < 15, `${label}: out at ${s.result.yards} yd`);
+    }
   }
-  const d = s.defense.find((p) => p.pos === "CB");
-  Object.assign(c, { x: 1, y: s.los + 12, vx: 0, vy: 8 });
-  Object.assign(d, { x: 2.6, y: s.los + 11.5, vx: 0, vy: 4 });
-  s.ball.state = "carried";
-  s.phase = "yac";
-  s.carrier = c.id;
-  s.yacStart = s.t;
-  m.engine.step(s);
-  assert.equal(s.phase, "dead");
-  assert.equal(s.result.kind, "complete");
-  assert.ok(s.result.oob, "run out of bounds");
-  assert.ok(Math.abs(s.result.yards - 12) < 0.6);
 });
 
 test("runs: the shape of the yards (NFL 2024: 10+ on 10.7% of carries, 20+ on 2.5%)", async () => {
