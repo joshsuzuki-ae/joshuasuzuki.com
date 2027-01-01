@@ -607,7 +607,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     let kept = row.kept;
     let lat = row.lat;
     // Slants and shallows bend inside while still building speed.
-    const slant = (route.key === "slant" || route.key === "shallow") && k === 0 && from === 0 && !run.jet && deg < 80;
+    const slant = (route.key === "slant" || route.key === "shallow") && k === 0 && from === 0 && !run.jet && deg < 72 && L.l < 5.6 && N.l > 8;
     const arc = slant || ARCS.has(route.key) || CROSS.has(route.key) || route.key === "wheel" || route.key === "checkdown" || L.up;
     if (deg >= RUN.square && !(arc && deg < 70) && !(k === 0 && v < 4.8 && deg < 72 && route.key !== "angle")) {
       L.kind = "square";
@@ -642,7 +642,9 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
       // Tighten the arc a little, then slow for it.
       lat = Math.min(a.lat * (L.kind === "square" || (arc && !slant) ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
       const fit = Math.max(2.8, Math.sqrt((lat * most * 1.05) / (tan * RUN.leadK)));
-      if (vc > fit && !slant) {
+      // Building through it, he may carry a little past the line.
+      if (slant && vc > fit * 1.4) L.build = false;
+      if (vc > fit && !L.build) {
         vc = fit;
         L.vEnd = fit;
       }
@@ -1031,7 +1033,8 @@ export function runStep(r, t, dt) {
       const inside = off * sg;
       const need = inside > 0.05 ? (v * v * (1 - c)) / inside : 99;
       lat = clamp(need, C.lat * 0.6, C.lat * RUN.tighten);
-      if (need > lat * 1.2 && rem > 0.25 && !C.build) {
+      if (C.build) lat = clamp(need, C.lat * 0.6, Math.max(lat, a.lat * 0.9));
+      else if (need > lat * 1.2 && rem > 0.25) {
         want = Math.min(want, Math.max(2.8, C.hold * 0.85, Math.sqrt((lat * Math.max(inside, 0.3)) / Math.max(0.05, 1 - c))));
         dec = Math.max(dec, a.decel * 0.6);
       }
