@@ -15,7 +15,7 @@
 // }
 import { TOUCHED, afterTape, bounces, missBounces, stripBounces } from "./bounces.js";
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
-import { fallsEarly } from "../interface/early-fall.js";
+import { fallsEarly } from "../interface/contact-flow.js";
 import { FLAG_ANSWER, FLAG_BLOW, FLAG_VERDICT, FLAG_WHISTLE, flagVerdict, mayFlag } from "./screen-picture.js";
 
 const WIDTH = 160 / 3;

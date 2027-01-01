@@ -301,7 +301,7 @@ test("the breakdown times a sack as the grade does", () => {
 function directed(s, early) {
   const heard = [];
   let x = 7;
-  const d = createDirector({ ear: { x: s.qb.x, y: s.qb.y, inside: true }, home: () => true, step: () => "step", lift: noop, drop: noop, cut: noop, react: (k) => heard.push({ name: `crowd.${k}`, t: s.t, phase: s.phase }), play: (c) => (c.minor || heard.push({ name: c.name, t: s.t, phase: s.phase }), {}) }, { dice: () => (x = (x * 16807) % 2147483647) / 2147483647, early: () => early });
+  const d = createDirector({ ear: { x: s.qb.x, y: s.qb.y, inside: true }, home: () => true, step: () => "step", lift: noop, drop: noop, cut: noop, react: (k) => heard.push({ name: `crowd.${k}`, t: s.t, phase: s.phase }), play: (c) => (c.minor || heard.push({ name: c.name, t: s.t, phase: s.phase }), {}) }, { dice: () => (x = (x * 16807) % 2147483647) / 2147483647, early: early === undefined ? undefined : () => early });
   let frames = 0;
   const tick = (film) => d.tick({ s, frames: ++frames, film, dt: DT, ready: true });
   const play = (each = noop) => {
@@ -361,6 +361,8 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   heard = play();
   assert.deepEqual(heard.filter((h) => h.name === "sack").map((h) => h.phase), ["live"]);
   assert.equal(d.cues.filter((c) => c.name === "bodyfall").length, 1);
+  const fall = d.cues.find((c) => c.name === "bodyfall").t - s.tackle.t1;
+  assert.ok(fallsEarly(s) ? fall < 0.2 : fall > 0.3, "by default the fall follows fallsEarly");
 
   for (let seed = 1; seed < 10; seed++) {
     s = live(seed, "zoneRun", "gunDoubles");

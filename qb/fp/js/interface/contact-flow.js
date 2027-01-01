@@ -1,13 +1,18 @@
 import { postPlayTiming, POST_PLAY_TIMING } from "../view.js";
 import { inStruggle, tackleOutcome } from "../../../js/app/play-moment.js";
-import { fallsEarly } from "./early-fall.js";
-
-export { fallsEarly };
 
 // First Person's flow around a tackle that is played out before the whistle
-// (sim/contact.js). Where he is drawn on the ground as the play ends
-// (early-fall.js), the whistle and the cut to the replay come sooner than
-// when the fall follows it.
+// (sim/contact.js). Where he is drawn on the ground as the play ends, the
+// whistle and the cut to the replay come sooner than when the fall follows
+// it.
+
+// Whether the picture takes the carrier down during the tackle, so that he
+// lies on the turf when the play ends. While it doesn't, the fall is drawn
+// after the end, and the wait for the replay (endTiming) and the sound of
+// the landing (audio/director.js) keep their earlier timing. A renderer
+// that draws the fall early answers true here for the tackles it covers.
+// `s` is the finished play, with s.tackle.
+export const fallsEarly = (s) => false;
 
 // Seconds after the play ends. The gap stays under BANNER_MIN
 // (hud/live-banner-words.js), so the same banners show as before.
