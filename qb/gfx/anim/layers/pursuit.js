@@ -78,12 +78,12 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
   return o;
 }
 
-const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square", "wrap"];
+const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square", "wrap", "tall"];
 const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4);
 function create(m) {
   const P = { on: false, rush: 0, to: 0, gap: 9, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1, vary: dice(m.seed, 11) - 0.5,
-    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, off: null, laid: null,
-    o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, wrap: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
+    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, off: null, laid: null,
+    o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, wrap: 0, tall: 0, room: 1, closing: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
       e: { x: 0, z: 0, sink: 0, twist: 0 } } };
   for (const k of KEYS) P[k] = S();
   return P;
@@ -304,14 +304,14 @@ export default function make() {
     const o = P.o, h = dt > step ? dt : step;
     o.drive = one(P.drive); o.gather = one(P.gather); o.reach = one(P.reach); o.hit = one(P.hit);
     o.look = one(P.look);
-    if (o.drive + o.gather + o.reach + o.hit + o.look < 0.01 && !P.feet.any) return;
-    o.close = one(P.close); o.wrap = one(P.wrap); o.lunge = one(P.lunge); o.side = P.side || P.pref; o.rush = P.rush * P.keep;
+    if (o.drive + o.gather + o.reach + o.hit + o.look + P.tall.x < 0.01 && !P.feet.any) return;
+    o.close = one(P.close); o.wrap = one(P.wrap); o.tall = one(P.tall); o.room = P.room; o.lunge = one(P.lunge); o.side = P.side || P.pref; o.rush = P.rush * P.keep;
     o.urge = one(P.urge); o.bank = clamp(P.bank.x, -1, 1); o.push = clamp(P.push.x, -1, 1);
     const k = m.frame.k || 1, v = m.intent.speed / k;
     o.still = 1 - smooth(0.8, 2.2, v);
     o.calm = calmOf(F);
     o.chop = o.gather * (1 - 0.7 * o.hit) * (1 - o.calm);
-    o.to = wrap(P.to - m.frame.face); o.gap = P.gap / k;
+    o.to = wrap(P.to - m.frame.face); o.gap = P.gap / k; o.closing = P.closing / k;
     o.lean = LEAN + 0.2 * P.vary + 0.26 * o.lunge - 0.3 * o.calm * (1 - 0.4 * o.lunge);
     o.low = 0.77 - 0.08 * o.lunge;
     const G = m.anim.gait;
@@ -398,7 +398,7 @@ export default function make() {
       }
       const snap = !P.on && cut;
       if (!P.on) {
-        P.on = true; P.room = 1; P.round = false; P.way = 0; P.over = false; P.held = 0; P.out = 0; P.spent = false; P.side = 0; P.to = Math.atan2(ry, rx); P.gap = Math.sqrt(r2);
+        P.on = true; P.room = 1; P.closing = 0; P.round = false; P.way = 0; P.over = false; P.held = 0; P.out = 0; P.spent = false; P.side = 0; P.to = Math.atan2(ry, rx); P.gap = Math.sqrt(r2);
         resetFeet(P.feet); clearEdit(P); P.kin.seen = false;
         for (let i = 0; i < KEYS.length; i++) { const k = P[KEYS[i]]; k.x = 0; k.v = 0; }
         P.urge.x = 0.5;
@@ -490,7 +490,7 @@ export default function make() {
         }
         const to = Math.atan2(ry, rx);
         P.to = snap || was < 0.02 ? to : wrap(P.to + clamp(wrap(to - P.to) * damp(0.04, h), -9 * h, 9 * h));
-        P.gap = gap;
+        P.gap = gap; P.closing = clamp(goal.closing, 0, 12);
         // The arm nearer the carrier leads, and keeps the lead.
         const head = m.anim.started && !snap ? m.anim.heading : I.face;
         const rel = wrap(P.to - head), arel = Math.abs(rel);
@@ -506,6 +506,7 @@ export default function make() {
         else P.round = away > 1.3 - 0.5 * more && slow < 4.4 + 0.6 * more && gap < 11 && (gap < 7 + more || (goal.eta < 1.1 + 0.3 * more && (more || goal.square * goal.meets > 0.15))) && (more || (gap > 2.2 && goal.eta > 0.3)) && goal.closing > 1.5 - more && goal.front > 0.3 - 0.3 * more && free > 0.5 - 0.3 * more;
         if (P.round && !more) P.way = Math.sign(rel) || P.pref;
         ease(P.square, P.round ? 1 : 0, 0.015, 0.15, h, snap);
+        ease(P.tall, P.round && !T ? w : 0, 0.1, 0.15, h, snap);
         // Nothing to reach for behind his back. Coming round, he begins to
         // sink as he turns.
         const back = mine ? 0.3 : 0, coming = P.round && !T ? 0.8 * one(P.square) : 0;
@@ -544,7 +545,7 @@ export default function make() {
       } else {
         ease(P.look, 0, 0.1, 0.15, h, snap);
         ease(P.watch, 0, 0.1, 0.2, h, snap);
-        P.round = false; ease(P.square, 0, 0.1, 0.15, h, snap);
+        P.round = false; ease(P.square, 0, 0.1, 0.15, h, snap); ease(P.tall, 0, 0.1, 0.15, h, snap);
       }
       const out = missed ? 0.09 : live ? 0.12 : 0.18;
       ease(P.drive, goal.drive * w, 0.12, out, h, snap);

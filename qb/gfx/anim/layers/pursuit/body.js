@@ -60,7 +60,7 @@ function trunk(rig, q, fk) {
 }
 
 // o: { drive, urge, gather, reach, hit, close, lunge, look, still, chop
-// wrap (0..1), bank, push (-1..1), side (+1 left arm leads), to (rig yaw of the
+// wrap, tall, room (0..1), closing (rig yards a second), bank, push (-1..1), side (+1 left arm leads), to (rig yaw of the
 // carrier), gap (rig yards), rush, lean (radians at the hit), low (hips at
 // the hit), beat, e: what a contact edit adds over this pose }.
 export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
@@ -94,6 +94,9 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   let want = had + drive * (lerp(-0.16, 0.24, urge) + 0.1 * o.push);
   if (want > had) want = Math.min(want, Math.max(had, 0.68));
   else want = Math.max(want, Math.min(had, 0.12));
+  // Turned to face him and still waiting, he stays tall for the drop.
+  const tall = o.tall * (1 - near);
+  want = lerp(want, Math.min(want, 0.3), tall);
   want = lerp(want, clamp(had, 0.5, 0.58), gather);
   want = lerp(want, clamp(Math.max(had, 0.42 + 0.15 * close + 0.15 * lunge), 0, 0.85), reach);
   want = lerp(want, Math.max(o.lean, Math.min(had, o.lean + 0.1)), hit);
@@ -119,14 +122,16 @@ export function shape(m, o, F, dt, snap, pose = m.run, fk = m.runFk) {
   low = lerp(low, Math.min(low - 0.05 * z.leg, z.tall * (0.8 - 0.05 * lunge)), reach);
   low = lerp(low, Math.min(low, z.tall * o.low), hit);
   low = Math.max(low, Math.min(now, z.tall * 0.64));
-  const sink = clamp(now - low - e.sink * comp, 0, 0.26 * z.leg);
+  const sink = clamp(now - low - e.sink * comp, 0, 0.26 * z.leg) - clamp(z.tall * 0.9 - now, 0, 0.08 * z.leg) * tall;
   // Leaning in close, the hips stay back so the pads arrive first and the
   // helmet stays out of the carrier's chest.
   const over = z.torso * Math.sin(want) + z.front * (1.8 + 0.5 * o.calm) - o.gap;
   // The last step drives the hips forward into him, off the trailing leg.
+  // Only as far as there is room, counting the ground still to close.
   const go = (F.go = follow(F.go, hit * (1 - o.calm) * (1 - 0.6 * lunge) * (1 - 0.5 * reach), dt, jump));
-  const thrust = go * lerp(0.1, 0.2, o.still) * z.leg;
-  const back = (F.back = follow(F.back, clamp(Math.max(over, -thrust), -thrust, (0.25 + 0.07 * o.calm) * z.leg) * near, dt, jump));
+  const thrust = go * lerp(0.08, 0.2, o.still) * z.leg * o.room;
+  const spare = Math.min(0, over + 0.8 * z.front + 0.12 * o.closing);
+  const back = (F.back = follow(F.back, clamp(over > 0 ? over : Math.max(spare, -thrust), -thrust, (0.25 + 0.07 * o.calm) * z.leg) * near, dt, jump));
   const shift = (0.05 * o.bank * drive + 0.06 * slip * (1 - 0.5 * o.calm)) * z.leg;
 
   for (let i = 0; i < 2; i++) {
