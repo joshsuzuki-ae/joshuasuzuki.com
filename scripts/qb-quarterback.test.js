@@ -335,9 +335,13 @@ function tracker() {
   };
 }
 
+// A short throw the back catches: the seed, and how far past the
+// quarterback he is when it is thrown.
+const SHORT_THROW = { seed: 11, past: 0.3 };
+
 test("a short throw to a back passing the quarterback eases him back through the catch, and the ball meets him there", async () => {
   const w = await world();
-  const state = snapOf(w, { auto: false });
+  const state = snapOf(w, { auto: false, seed: SHORT_THROW.seed });
   const rb = state.offense.find((p) => p.pos === "RB");
   const ball = w.B.createBall((o) => new w.three.MeshStandardMaterial(o));
   const cam = new w.three.PerspectiveCamera(40, 1.6, 0.1, 900);
@@ -350,7 +354,7 @@ test("a short throw to a back passing the quarterback eases him back through the
   routed(w, state, {
     until: 3,
     act: (s) => {
-      if (!thrown && s.phase === "live" && Math.abs(rb.y - s.qb.y) < 0.5) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
+      if (!thrown && s.phase === "live" && rb.y - s.qb.y > SHORT_THROW.past) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
     },
     each(list) {
       const it = list.find((q) => q.p === rb);

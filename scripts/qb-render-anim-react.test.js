@@ -98,7 +98,8 @@ test("a first down is signalled within half a second, with varied and staggered 
 
 test("the defense celebrates an interception and the passer reacts once his throw is done", () => {
   const p = snap("pick"), s = p.state, c = core();
-  while (s.phase !== "air") p.tick();
+  while (!p.over && s.phase !== "air") p.tick();
+  assert.equal(s.phase, "air", "the ball is thrown");
   const v = show(c, s);
   let early = false, over = false;
   const watch = (d) => {
@@ -279,7 +280,7 @@ test("men left behind the play watch it, and carry that over the whistle", () =>
 
 test("before the throw, blockers and rushers are left alone", () => {
   const p = snap("deep"), s = p.state, c = core();
-  while (s.t < 1.1) p.tick();
+  while (!p.over && s.t < 1.1) p.tick();
   const v = show(c, s);
   while (s.phase === "live" || s.phase === "air") {
     p.tick(); p.tick();
