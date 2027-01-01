@@ -6,7 +6,7 @@ import { createSnap, step, command, earliestRelease } from "../qb/js/sim/engine.
 import { freshSnap } from "../qb/js/sim/oracle.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { alignFormation } from "../qb/js/sim/offense.js";
-import { WINDUP, TIMED, RHYTHM, FEET, SPLIT, countSteps, dropAt, pocketStep, driftShare, fitDrop, refitDrop } from "../qb/js/sim/play-clock.js";
+import { WINDUP, TIMED, RHYTHM, FEET, SPLIT, countSteps, dropAt, dropStep, pocketStep, driftShare, fitDrop, refitDrop } from "../qb/js/sim/play-clock.js";
 
 const setup = (o = {}) => ({ seed: 11, knobs: KNOBS, los: 35, ballX: 26.6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "drive", kill: o.concept || "drive", coverage: "cover3", auto: true, motion: null, ...o });
 const snap = (o) => freshSnap(setup(o));
@@ -41,6 +41,24 @@ test("a longer path than its count fills reports more steps", () => {
   assert.equal(countSteps(3, "gun", 3.2, 1.85), 5);
   assert.equal(countSteps(5, "center", 5.45, 1.96), 5);
   assert.equal(countSteps(1, "gun", 1.1, 1.1), 1);
+});
+
+test("the drop holds its pace through uneven steps", () => {
+  const s = snap();
+  const t0 = (s.clock.dropStart + s.clock.dropEnd) / 2 - 0.2;
+  const p = dropAt(s, t0);
+  let t = t0;
+  for (const dt of [1 / 60, 1 / 20, 1 / 240, 1 / 30, 1 / 120, 1 / 60]) {
+    const was = p.y;
+    t += dt;
+    dropStep(s, p, t, dt);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    assert.ok(Math.abs(p.y - dropAt(s, t).y) < 1e-9);
+    assert.ok(Math.abs((p.y - was) / dt - (dropAt(s, t).y - dropAt(s, t - dt).y) / dt) < 1e-6);
+  }
+  until(s, t0);
+  assert.ok(Math.abs(s.qb.y - dropAt(s, s.t).y) < 1e-6);
 });
 
 test("concepts with late breaks take a longer drop", () => {

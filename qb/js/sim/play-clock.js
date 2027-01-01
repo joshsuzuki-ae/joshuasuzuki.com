@@ -261,9 +261,10 @@ export function dropAt(state, t, out = { x: 0, y: 0 }) {
 
 const AT = { x: 0, y: 0 };
 const DROP_TOP = 8; // yd/s, the most a drop ever asks of him
-// One step of the planned drop for body `p`, whose next position is at t + dt.
+// One step of the planned drop for body `p`, whose next position is at t:
+// the clock has already advanced by dt.
 export function dropStep(state, p, t, dt) {
-  dropAt(state, t + dt, AT);
+  dropAt(state, t, AT);
   let vx = (AT.x - p.x) / dt;
   let vy = (AT.y - p.y) / dt;
   const sp = hypot(vx, vy);
