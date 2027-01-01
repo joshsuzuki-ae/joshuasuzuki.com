@@ -5,8 +5,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Rough seconds a file and a test took (CI on the old game, raised where the
-// new engine measured slower). Only the balance depends on them.
+// Rough seconds a file and a test took, read from the logs of all eight jobs
+// on the rebuilt engine. Only the balance depends on them.
 const TIMES = JSON.parse(fs.readFileSync(path.join(__dirname, "times.json"), "utf8"));
 
 // Long files whose tests stand alone, and how many parts each runs in.
@@ -23,7 +23,7 @@ const PARTS = {
 
 // Seconds already spoken for in a file's parts: qb-concept-keys runs beside
 // the first four parts of qb-sim.
-const BESIDE = { "qb-sim": [18, 18, 18, 18] };
+const BESIDE = { "qb-sim": [22, 22, 22, 22] };
 
 // Tests that read the same cached Dailies (dailyOf in qb-sim.test.js) stay
 // in one part, so each Daily is built about as often as before.
