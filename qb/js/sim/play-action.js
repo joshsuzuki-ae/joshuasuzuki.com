@@ -16,22 +16,21 @@ import { hypot, atan2, sin, cos } from "./math.js";
 import { createRng } from "./rng.js";
 import { FIELD_WIDTH, END_LINE_OWN } from "./field.js";
 import { moveDir, brake, steer } from "./players.js";
-import { runsRoute, planRoute, relayRoute, routeAhead } from "./route-run.js";
+import { runsRoute, planRoute, relayRoute, routeAhead, spaceRoutes } from "./route-run.js";
 import { coverSteer } from "./cover-move.js";
 
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
-  // digs have broken. `set` and `fake` are seconds added to the drop and
-  // the fake (from the gun `fitGun` scales `set` and the fake keeps its
-  // time), `hitches` and `beat` the rhythm after it. `dig` is for concepts
-  // that carry a dig, `wheel` for a back's wheel out of the fake, `shot`
-  // for the rest.
+  // digs have broken. `set` is seconds added to the drop (from the gun
+  // `fitGun` scales it), `hitches` and `beat` the rhythm after it. `dig` is
+  // for concepts that carry a dig, `shot` for the rest. A long fake with
+  // only verticals to read keeps its own time.
   digs: { dig: true, daggerDig: true, basic: true },
   fitGun: 0.6,
   fit: {
-    paShot: { shot: { set: 0.3, hitches: 2, beat: 0.48 }, wheel: { set: 0.35, fake: -0.2, hitches: 2, beat: 0.5 } },
-    paLong: { shot: { set: 0.15, hitches: 2, beat: 0.48 }, wheel: { set: 0.2, fake: -0.15, hitches: 2, beat: 0.5 } },
-    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 }, wheel: { set: 0.3, fake: -0.05, hitches: 2, beat: 0.5 } },
+    paShot: { shot: { set: 0.2, hitches: 2, beat: 0.45 } },
+    paLong: { dig: { set: 0.05, hitches: 2, beat: 0.45 } },
+    paQuick: { dig: { set: 0.15, hitches: 2, beat: 0.45 } },
   },
   // The drop.
   peak: { center: 4.6, gun: 2.3 }, // yd/s aimed for
@@ -139,12 +138,10 @@ export function fitFake(key, d, play, qb) {
   if (!row || !d.fake || !play || !play.routes || typeof play.routes !== "object") return d;
   let what = "shot";
   for (const role in play.routes) if (PA.digs[play.routes[role]] === true) what = "dig";
-  if (play.routes.rb === "wheel") what = "wheel";
   if (!row[what]) what = "shot";
   const f = row[what];
   if (!f) return d;
   d.setTime = r3(d.setTime + f.set * (qb === "center" ? 1 : PA.fitGun));
-  if (f.fake && qb === "center") d.fake = r3(d.fake + f.fake);
   d.hitches = Math.max(d.hitches || 0, f.hitches);
   d.beat = f.beat;
   d.fit = what;
@@ -379,8 +376,8 @@ const W = { x: 0, y: 0 };
 export function fakeRoll(state, p, dt) {
   const c = state.dropPlan.legs[0].curve;
   const t = state.t;
-  curveAt(c, t, A);
-  curveAt(c, t + dt, B);
+  curveAt(c, t - dt, A);
+  curveAt(c, t, B);
   const wx = (B.x - A.x) / dt;
   const wy = (B.y - A.y) / dt;
   let ex = wx - p.vx;
@@ -688,43 +685,56 @@ function planBack(state, F, o) {
   if (routes) planFrom(state, rb, F, o);
 }
 
-// The route from where the fake leaves him, its breaks on the snap's clock.
-function planFrom(state, rb, F, o) {
+// Runs `fn` with the back standing where the fake leaves him.
+function atExit(rb, F, fn) {
   const was = { x: rb.x, y: rb.y, vx: rb.vx, vy: rb.vy };
-  const e = F.exit;
-  rb.x = e.x;
-  rb.y = e.y;
-  rb.vx = e.vx;
-  rb.vy = e.vy;
-  planRoute(state, rb, o);
-  const run = rb.route.run;
-  const wait = rb.startAt || 0;
-  rb.startAt = F.go;
-  if (run && run.readyT !== undefined) {
-    // This runner plans its breaks again from `run.now`.
-    run.now = F.out;
-    relayRoute(rb);
-    run.now = 0;
-    if (Number.isFinite(run.readyT) && run.readyT < F.out) run.readyT = r3(F.out);
-  } else {
-    const sh = F.out - wait;
-    for (const b of rb.breaks || []) {
-      b.t = r3(b.t + sh);
-      b.brakeT = r3(b.brakeT + sh);
-      b.doneT = r3(b.doneT + sh);
-    }
-  }
+  Object.assign(rb, F.exit);
+  fn();
   Object.assign(rb, was);
   if (rb.brk) rb.brkIn = rb.brk.t;
 }
 
-// Sets up the back's fake and the linebackers' bites, after the bodies are planned.
+const notBefore = (run, F) => {
+  if (Number.isFinite(run.readyT) && run.readyT < F.out) run.readyT = r3(F.out);
+};
+
+// The route from where the fake leaves him, its breaks on the snap's clock.
+function planFrom(state, rb, F, o) {
+  atExit(rb, F, () => {
+    planRoute(state, rb, o);
+    const run = rb.route.run;
+    rb.startAt = F.go;
+    run.now = F.out;
+    relayRoute(rb);
+    run.now = 0;
+    notBefore(run, F);
+  });
+}
+
+// Spaces the routes with the back's real way through the fake.
+function spaceFrom(state, F) {
+  if (F.then !== "route") return spaceRoutes(state);
+  const rb = state.byId[F.rb];
+  const run = rb.route.run;
+  atExit(rb, F, () => {
+    run.pre = { t: F.out, xs: F.path.xs, ys: F.path.ys };
+    run.now = F.out;
+    spaceRoutes(state);
+    delete run.pre;
+    run.now = 0;
+    notBefore(run, F);
+  });
+}
+
+// Sets up the back's fake, spaces the routes and plans the linebackers'
+// bites, after the bodies are planned.
 export function planPlayAction(state) {
   const F = state.playAction;
   if (!F) return;
   const o = F.held || null;
   delete F.held;
   if (F.rb) planBack(state, F, o);
+  spaceFrom(state, F);
   planBites(state, F);
 }
 
@@ -747,11 +757,12 @@ function needed(state, r, F) {
   return false;
 }
 
-// One tick of the back's fake. False once it is over.
+// One tick of the back's fake, whose next position is at state.t. False
+// once it is over.
 export function fakeStep(state, r, dt) {
   const F = state.playAction;
   const t = state.t;
-  if (!faking(F, r, t)) return false;
+  if (!faking(F, r, t - dt)) return false;
   if (F.then === "block") {
     if (r.status !== "blocking" || needed(state, r, F)) {
       F.off = t;
@@ -767,7 +778,7 @@ export function fakeStep(state, r, dt) {
     }
     if (r.status === "check" && t >= F.go) r.status = "route";
   }
-  curveAt(F.path, t + dt, W);
+  curveAt(F.path, t, W);
   let vx = (W.x - r.x) / dt;
   let vy = (W.y - r.y) / dt;
   const sp = hypot(vx, vy);

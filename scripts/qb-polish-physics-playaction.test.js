@@ -121,6 +121,25 @@ test("after the fake the back goes on to his route or his block", () => {
   assert.ok(!sellsFake(b, b.byRole.rb));
 });
 
+test("routes make room for the back coming out of the fake", () => {
+  for (const [concept, formation, seed] of [["overWheel", "gunBunch", 20], ["paCrossers", "tight13", 22]]) {
+    const s = snap(concept, formation, { seed, ballX: 26.67, protection: "check" });
+    const rb = s.byRole.rb;
+    const F = s.playAction;
+    assert.equal(F.then, "route");
+    assert.ok(rb.y < s.los - 3 && rb.vx === 0 && rb.vy === 0, "he starts where he lined up");
+    assert.equal(rb.route.run.pre, undefined);
+    assert.equal(rb.startAt, F.go);
+    for (const b of rb.breaks) assert.ok(b.t > F.out, `${concept}: breaks come after the fake`);
+    let near = 99;
+    for (const r of s.receivers) {
+      if (r === rb || !r.route.run) continue;
+      for (let t = 0.6; t < 4; t += 0.1) near = Math.min(near, gap(predictRoute(rb, t, s), predictRoute(r, t, s)));
+    }
+    within(near, 1, 99, `${concept} ${formation} room`);
+  }
+});
+
 test("about half the linebackers bite, deepest near 2.1 s", () => {
   let n = 0;
   let bit = 0;
@@ -165,14 +184,15 @@ test("shot plays and the wheel get time for the verticals", () => {
     for (const key of ["yankee", "burnerPost", "paShot", "overWheel"]) {
       const d = timedDrop("paShot", DROPS.paShot, qb, CONCEPTS[key]);
       assert.ok(d.setTime > plain.setTime && last(d) > last(plain), key);
-      within(last(d), 3.3, 4.0, `${key} ${qb} last beat`);
+      within(last(d), 3.3, 3.7, `${key} ${qb} last beat`);
     }
     const long = timedDrop("paLong", DROPS.paLong, qb, CONCEPTS.longDig);
     assert.ok(last(long) > last(timedDrop("paLong", DROPS.paLong, qb)));
     assert.equal(timedDrop("paQuick", DROPS.paQuick, qb, CONCEPTS.drift).fit, undefined);
   }
   assert.equal(fitFake("paQuick", { ...DROPS.paQuick }, { routes: { f1: "dig" } }, "center").fit, "dig");
-  assert.equal(fitFake("paShot", { ...DROPS.paShot }, CONCEPTS.overWheel, "center").fit, "wheel");
+  assert.equal(fitFake("paShot", { ...DROPS.paShot }, CONCEPTS.overWheel, "center").fit, "shot");
+  assert.equal(fitFake("paLong", { ...DROPS.paLong }, CONCEPTS.fleaFlicker, "center").fit, undefined);
   const s = snap("burnerPost", "aceTwins");
   assert.ok(s.lastBeat >= 3.3 && s.beats.length === 1 + PA.fit.paShot.shot.hitches);
 });
