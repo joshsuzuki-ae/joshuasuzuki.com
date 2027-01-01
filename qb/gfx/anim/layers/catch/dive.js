@@ -27,18 +27,18 @@ function key(b, f0, f1, h0, h1) {
 
 // ---- a layout after a ball beyond him
 // The near arm at full stretch, the body following it off the back foot.
-const REACH = key({ y: 0.86, z: 0.04, pitch: 0.6, curl: 0.05, roll: 0.15, twist: 0.25, nod: -0.45 },
-  foot(0.2, 0.22, 0.0, 0.5), foot(0.18, 0.08, -0.5, 0.8),
-  hand(0.1, 0.4, 0.9, 0, -0.1), hand(-0.05, -0.2, 0.8, 0, -0.1));
-const STRETCH = key({ y: 0.76, z: 0.1, pitch: 0.98, curl: 0.05, roll: 0.25, twist: 0.25, nod: -0.6 },
-  foot(0.2, 0.34, -0.4, 0.9, 0.3, -0.4, 0.8), foot(0.18, 0.08, -0.65, 1.0, 0.2, -0.5, 0.8),
-  hand(0.05, 0.25, 0.96, 0, -0.1), hand(-0.1, -0.2, 0.85, 0, -0.1));
-const LAID = key({ y: 0.58, z: 0.18, pitch: 1.34, curl: 0.0, roll: 0.3, twist: 0.15, nod: -0.65 },
-  foot(0.2, 0.45, -0.72, 1.25, 0.3, -0.8, 0.5), foot(0.18, 0.26, -0.8, 1.3, 0.2, -0.9, 0.4),
-  hand(0.0, 0.08, 0.98, 0, -0.1), hand(-0.1, -0.3, 0.9, 0, -0.1));
+const REACH = key({ y: 0.9, z: 0.04, pitch: 0.55, curl: 0.05, roll: 0.15, twist: 0.25, nod: -0.45 },
+  foot(0.2, 0.2, 0.05, 0.5), foot(0.18, 0.1, -0.55, 0.8),
+  hand(0.05, 0.45, 0.88, 0, -0.1), hand(-0.15, 0.15, 0.9, 0, -0.1));
+const STRETCH = key({ y: 0.9, z: 0.1, pitch: 0.88, curl: 0.0, roll: 0.25, twist: 0.25, nod: -0.6 },
+  foot(0.2, 0.12, -0.25, 0.8, 0.3, -0.2, 1), foot(0.18, 0.3, -0.8, 1.0, 0.2, -0.5, 0.8),
+  hand(0.0, 0.4, 0.92, 0, -0.1), hand(-0.25, 0.25, 0.92, 0, -0.1));
+const LAID = key({ y: 0.72, z: 0.15, pitch: 1.3, curl: 0.0, roll: 0.3, twist: 0.15, nod: -0.65 },
+  foot(0.2, 0.22, -0.55, 1.2, 0.3, -0.8, 0.5), foot(0.18, 0.62, -0.85, 1.3, 0.2, -0.9, 0.4),
+  hand(0.0, 0.12, 0.98, 0, -0.1), hand(-0.2, -0.1, 0.96, 0, -0.1));
 // Forearms and chest meet the turf, heels kick up.
-const HIT = key({ y: 0.27, z: 0.2, pitch: 1.5, curl: -0.12, roll: 0.25, twist: 0.1, nod: -0.65 },
-  foot(0.24, 0.22, -0.6, 1.3, 0.4, -0.9, 0.4), foot(0.2, 0.08, -0.75, 1.4, 0.3, -0.9, 0.3),
+const HIT = key({ y: 0.3, z: 0.2, pitch: 1.58, curl: -0.14, roll: 0.25, twist: 0.1, nod: -0.65 },
+  foot(0.24, 0.55, -0.4, 1.3, 0.4, -0.9, 0.4), foot(0.2, 0.3, -0.7, 1.4, 0.3, -0.9, 0.3),
   hand(0.1, -0.6, 0.75, 1, 0.1, 0.9, 0.1, -0.3), hand(0.05, -0.6, 0.7, 1, 0.1, 0.9, 0.1, -0.3));
 const LIE = key({ y: 0.22, z: 0.2, pitch: 1.52, curl: -0.06, roll: 0.3, twist: 0.1, nod: -0.5 },
   foot(0.36, 0.02, -0.45, 1.15, 1, -0.2, 0.6), foot(0.2, 0.03, -0.75, 1.4, 0.4, -0.9, 0.3),
@@ -75,7 +75,7 @@ const UP = key({ y: 0.98, z: 0.0, pitch: 0.25, curl: 0.1, roll: 0, twist: 0, nod
 // Keys by seconds after the miss.
 const RISE = [[1.12, PRESS], [1.32, FOURS], [1.54, KNEE], [1.76, CROUCH], [2.02, UP]];
 const SEQ = {
-  layout: { keys: [[0.06, REACH], [0.18, STRETCH], [0.33, LAID], [0.52, HIT], [0.76, LIE], [0.94, LIE], ...RISE], into: 0.2 },
+  layout: { keys: [[0.06, REACH], [0.2, STRETCH], [0.4, LAID], [0.58, HIT], [0.84, LIE], [0.94, LIE], ...RISE], into: 0.2 },
   after: { keys: [[0.2, FOLD], [0.4, FALL], [0.58, SKID], [0.8, LIE], [0.94, LIE], ...RISE], into: 0.26 },
 };
 export const DIVE_END = 2.12;
