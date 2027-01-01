@@ -1,4 +1,4 @@
-import { bootEnd } from "./play-action.js";
+import { bootEnd, holdHole } from "./play-action.js";
 import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
@@ -420,6 +420,7 @@ const ENGAGED_TOP = 7;
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
+  if (state.playAction && holdHole(state, b, dt)) return;
   if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
   // The ball is out and his man has shed him (or he had none): he jogs

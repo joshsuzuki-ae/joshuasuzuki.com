@@ -18,6 +18,7 @@ import { FIELD_WIDTH, END_LINE_OWN } from "./field.js";
 import { moveDir, brake, steer } from "./players.js";
 import { runsRoute, planRoute, relayRoute, routeAhead, spaceRoutes } from "./route-run.js";
 import { coverSteer } from "./cover-move.js";
+import { shaped } from "./pocket.js";
 
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
@@ -81,8 +82,37 @@ export const PA = {
   drive: 1.1, // share of his push a back uses who carries on upfield
   driveInto: 0.05, // and seconds past the mesh before his route takes over
   sweepDeg: 42, // degrees off straight up he carries a wheel through the mesh
+  // The wheel he carries out of the fake. Tracked wheels top out near 8 yd/s.
+  wheel: {
+    pace: 0.77, // share of his top speed out of the turn
+    grow: 0.03, // and what he adds up the field
+    vary: 0.02, // either way
+    burst: 14, // yards into the route before he adds it
+    push: 0.25, // share over his pace whose sprint curve he leaves on
+    wide: 7.2, // yards from the ball he turns up at
+    up: 2.5, // yards past the line that turn is laid at
+    drift: 0.1, // yards wider for each yard up the field
+    edge: 4, // yards inside the sideline he stays
+    // From beside the quarterback he dips in front of him and comes out
+    // heading for the end of the line.
+    gunAt: 25, // degrees off straight ahead of the quarterback they meet at
+    gunDeg: 50, // degrees off straight up he comes through at
+    gunV: 3.4, // and his speed
+  },
   pickUp: 3.2, // yards from his rusher at which a blocker leaves the fake
   helpAt: 2.6, // and from a free rusher
+  // A spare back after the fake holds in the hole behind the line.
+  hole: {
+    behind: 1.15, // yards behind the linemen in front of him
+    lane: 1.5, // yards either side of him that count
+    off: 1.3, // yards to the side of the quarterback he keeps
+    front: 1.4, // and in front of him
+    drift: 0.5, // yards more he carries on toward the fake on a boot
+    v: 4.2, // yd/s
+    ease: 12,
+    chip: 3.5, // yards from which he goes to chip a free rusher
+    bump: 1.2, // yards from a lineman half a second on at which he stops pulling up
+  },
   // The end left alone on a boot.
   chaseFor: 0.35, // seconds past the fake a biting end chases it
   chaseWide: 3.0,
@@ -487,12 +517,20 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const q = curveAt(c, tm, { x: 0, y: 0 });
   const qv = curveVel(c, tm, { x: 0, y: 0 });
   const s = F.side;
-  const sweeps = routes && rb.route.key === "wheel" && !same && !F.cross;
+  const sweeps = routes && rb.route.key === "wheel" && !F.cross && F.kind === "drop";
+  const dips = sweeps && same;
   let ux = s * sin(deg * DEG);
   let uy = cos(deg * DEG);
   let nx;
   let ny;
-  if (same) {
+  if (dips) {
+    // He dips across in front of him and bends back out.
+    const a = (PA.wheel.gunAt + (deg - R.deg) * 0.5) * DEG;
+    nx = s * sin(a);
+    ny = cos(a);
+    ux = s * sin(PA.wheel.gunDeg * DEG);
+    uy = cos(PA.wheel.gunDeg * DEG);
+  } else if (same) {
     // From beside him he steps in and goes by in front of his shoulder.
     const a = (PA.sameAt + deg * 0.5) * DEG;
     nx = s * sin(a);
@@ -533,6 +571,9 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   if (F.cross) {
     // Across and a touch back first, so he comes through in front.
     ay -= 0.35;
+  } else if (dips) {
+    ax = -s * 0.8;
+    ay = 0.6;
   } else if (same) {
     ax = lerp(ax, ux, 0.5);
     ay = lerp(ay, uy, 0.5);
@@ -547,7 +588,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const drives = routes && !!rb.route.vertical && !same;
   const most = Math.max(12, im - Math.round(PA.leave[0] / H));
   const least = clamp(im - Math.round(PA.leave[1] / H), 12, most);
-  let v = R.v;
+  let v = dips ? PA.wheel.gunV : R.v;
   let n = clamp(Math.round(P.l / (MEANS[12] * v) / H), least, most);
   let need = P.l / (n * H) / v;
   if (need > MEANS[19]) {
@@ -605,8 +646,8 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
       const dl = hypot(dx, dy) || 1;
       const sp = hypot(g.vx, g.vy);
       const cs = sp > 0.1 ? (g.vx * dx + g.vy * dy) / (sp * dl) : 1;
-      if (i * H > (drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
-      OPTS.speed = drives ? rb.attrs.speed * 0.9 : cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
+      if (i * H > (drives || dips ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
+      OPTS.speed = drives || dips ? rb.attrs.speed * 0.9 : cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
       OPTS.turn = 1.1;
       moveDir(g, dx, dy, 1, H, OPTS);
       g.x += g.vx * H;
@@ -698,11 +739,41 @@ const notBefore = (run, F) => {
   if (Number.isFinite(run.readyT) && run.readyT < F.out) run.readyT = r3(F.out);
 };
 
+// Out around the end of the line and up the field at a back's usual pace.
+function layWheel(state, rb, F, run) {
+  const K = PA.wheel;
+  const pts = rb.route.pts;
+  const s = F.side;
+  const top = rb.attrs.speed;
+  const g = createRng(`${seedOf(state)}:wheel`);
+  const by = g.range(-1, 1) * K.vary;
+  run.cruise = run.pace = top * (K.pace + by);
+  run.grow = top * K.grow;
+  run.burst = K.burst;
+  run.push = top * Math.min(1, K.pace + by + K.push);
+  if (pts.length !== 4) return;
+  const room = (s > 0 ? FIELD_WIDTH - state.ballX : state.ballX) - K.edge;
+  const x0 = (rb.x - state.ballX) * s;
+  const wide = Math.max(x0 + 3, Math.min(K.wide, room));
+  const cx = state.ballX + s * wide;
+  const cy = Math.min(Math.max(state.los + K.up, rb.y + 3), pts[2].y - 2);
+  if (cy <= rb.y + 1) return;
+  pts[0].x = lerp(rb.x, cx, 0.5);
+  pts[0].y = lerp(rb.y, cy, 0.5);
+  pts[1].x = cx;
+  pts[1].y = cy;
+  // One straight line up the field, kept inside the sideline.
+  const len = Math.max(1, pts[3].y - cy);
+  const k = Math.min(K.drift, Math.max(0, room + K.edge - 1.5 - wide) / len);
+  for (let i = 2; i < 4; i++) pts[i].x = state.ballX + s * (wide + (pts[i].y - cy) * k);
+}
+
 // The route from where the fake leaves him, its breaks on the snap's clock.
 function planFrom(state, rb, F, o) {
   atExit(rb, F, () => {
     planRoute(state, rb, o);
     const run = rb.route.run;
+    if (rb.route.key === "wheel" && !F.cross && F.kind === "drop") layWheel(state, rb, F, run);
     rb.startAt = F.go;
     run.now = F.out;
     relayRoute(rb);
@@ -750,11 +821,83 @@ function needed(state, r, F) {
     const d = state.byId[blk.rusherId];
     return !!d && hypot(d.x - r.x, d.y - r.y) < PA.pickUp;
   }
+  // (The end who chases the fake is left alone by design.)
   for (const d of state.rushers) {
-    if (d.rush.phase !== "free" || (blk.only && !blk.only.has(d.id))) continue;
+    if (d.rush.phase !== "free" || d.rush.chaseFake || (blk.only && !blk.only.has(d.id))) continue;
     if (hypot(d.x - r.x, d.y - r.y) < PA.helpAt) return true;
   }
+  if (state.t > F.t + PA.window && shaped(state)) {
+    for (const o of state.blockers) {
+      if (o === r || o.y < r.y - 0.3) continue;
+      if (hypot(o.x + o.vx * 0.5 - r.x - r.vx * 0.3, o.y + Math.min(0, o.vy) * 0.5 - r.y - r.vy * 0.3) < PA.hole.bump) return true;
+    }
+  }
   return false;
+}
+
+// One tick of a spare back after his fake: he sets up in the hole behind
+// the line and gives ground with it. False leaves him to the pocket, to
+// pick up a man or chip a free rusher.
+export function holdHole(state, b, dt) {
+  const F = state.playAction;
+  const k = b.block;
+  if (F.rb !== b.id || F.then !== "block" || !k || k.rusherId || !k.help || k.stepT === undefined) return false;
+  if (state.phase !== "live" || state.scramble || state.qbRunner || state.tucked || b.down > 0 || !shaped(state)) return false;
+  const D = state.free && state.free.def;
+  if (D && D.awake !== null && D.awake !== undefined) return false;
+  const K = PA.hole;
+  for (const d of state.rushers) {
+    const rs = d.rush;
+    if (rs.phase !== "free" || d.down > 0 || rs.chaseFake || (k.only && !k.only.has(d.id))) continue;
+    if (d.y > b.y - 1 && hypot(d.x - b.x, d.y - b.y) < K.chip) return false;
+  }
+  const qb = state.qb;
+  const boot = F.kind === "boot";
+  let x = boot ? F.exit.x + F.side * K.drift : F.exit.x + (state.pocket.shift || 0);
+  if (!boot && Math.abs(x - qb.x) < K.off) x = qb.x + (Math.abs(F.exit.x - qb.x) > 0.2 ? Math.sign(F.exit.x - qb.x) : F.side) * K.off;
+  // Behind the deepest of those in front of him.
+  let y = Math.max(F.exit.y, b.y);
+  let fvy = 0;
+  for (const o of state.blockers) {
+    if (o === b || Math.abs(o.x - x) > K.lane) continue;
+    const behind = o.y + Math.min(0, o.vy) * 0.15 - K.behind;
+    if (behind < y) {
+      y = behind;
+      fvy = Math.min(0, o.vy);
+    }
+  }
+  for (const d of state.rushers) {
+    if (d.rush.phase !== "engaged" || Math.abs(d.x - x) > K.lane * 0.8) continue;
+    y = Math.min(y, d.y - K.behind);
+  }
+  if (!boot) y = Math.max(y, Math.min(qb.y, state.dropTarget.y + 1) + K.front);
+  let wx = (x - b.x) * 3;
+  let wy = fvy + (y - b.y) * 4;
+  const w = hypot(wx, wy);
+  if (w > K.v) {
+    wx *= K.v / w;
+    wy *= K.v / w;
+  }
+  let ex = wx - b.vx;
+  let ey = wy - b.vy;
+  const e = hypot(ex, ey);
+  const lim = K.ease * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  b.vx += ex;
+  b.vy += ey;
+  if (b.kin) {
+    b.kin.want = hypot(wx, wy);
+    b.kin.asked = true;
+  }
+  if (b.faceTarget) {
+    b.faceTarget.x = b.x;
+    b.faceTarget.y = b.y + 5;
+  } else b.faceTarget = { x: b.x, y: b.y + 5 };
+  k.stepT = state.t;
+  return true;
 }
 
 // One tick of the back's fake, whose next position is at state.t. False
