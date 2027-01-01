@@ -21,6 +21,26 @@ const winners = new WeakSet();
 // he is slowed and turned and that easing outweighs his own step.
 export const keepsOn = (r) => winners.has(r);
 
+// How long ago such a winner won, by the step to one side he is drawn with
+// (`by`), for the first 60 Hz tick after it.
+const TICK = 1 / 60;
+const fresh = new WeakMap();
+export function markWin(r, by, since) {
+  if (since < TICK && winners.has(r)) fresh.set(by, since);
+  return by;
+}
+const SCRATCH = [0, 0];
+// At 60 Hz the blocker he beat gathers a whole tick's speed on the first
+// frame after the win. On a shorter step (slow motion, the teach tape) that
+// straddles the win, he is given the rest of that tick's speed, without
+// being moved, so that he sets off as he does at full speed. `step` is
+// createApart's stepAside.
+export function gatherAsFull(step, g, dx, dy, top, dt, back, by) {
+  if (dt >= TICK - 1e-9 || !by) return;
+  const since = fresh.get(by);
+  if (since !== undefined && since < dt - 1e-6) step(SCRATCH, g, dx, dy, top, TICK - dt, back);
+}
+
 // The shoulder a winner goes by, as motion.js counts it (1 to the left of
 // his way to the quarterback), or `or` when the simulation names none.
 // `b` is the man he beat, [qx, qy] the way to the quarterback and `d` its
