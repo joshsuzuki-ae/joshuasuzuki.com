@@ -1,4 +1,5 @@
 import { postPlayTiming, POST_PLAY_TIMING } from "../view.js";
+import { drawnEarly } from "../motion/aftermath.js";
 import { inStruggle, tackleOutcome } from "../../../js/app/play-moment.js";
 
 // First Person's flow around a tackle that is played out before the whistle
@@ -12,7 +13,7 @@ import { inStruggle, tackleOutcome } from "../../../js/app/play-moment.js";
 // the landing (audio/director.js) keep their earlier timing. A renderer
 // that draws the fall early answers true here for the tackles it covers.
 // `s` is the finished play, with s.tackle.
-export const fallsEarly = (s) => false;
+export const fallsEarly = drawnEarly;
 
 // Seconds after the play ends. The gap stays under BANNER_MIN
 // (hud/live-banner-words.js), so the same banners show as before.
