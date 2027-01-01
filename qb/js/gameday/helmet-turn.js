@@ -6,6 +6,7 @@
 // runs on a snap until a turn has been told. Only the back and the
 // quarterback are read.
 import { clamp, smooth, turn, pose as poseOf, sub, mix } from "../../gfx/football/flight.js";
+import { fakeSide } from "./laid-lane.js";
 
 const TAU = Math.PI * 2;
 const wrap = (a) => a - TAU * Math.round(a / TAU);
@@ -53,6 +54,8 @@ export function offerTimes(fake, kind, T, under) {
 // The side, in x, the back goes by on.
 export function offerSide(s, told) {
   if (told && told.side) return -Math.sign(told.side);
+  const laid = fakeSide(s);
+  if (laid) return laid;
   const rb = backOf(s);
   const home = rb ? (rb.home || rb).x - (s.qbStart || s.qb).x : 0;
   return Math.sign(Math.abs(home) > 0.5 ? home : s.bootSide ? -s.bootSide : s.dir || 1) || 1;

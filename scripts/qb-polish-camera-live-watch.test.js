@@ -96,7 +96,7 @@ test("at the whistle the head pulls up without swinging back", () => {
 
 test("a completion is followed calmly and comes to rest on the man", () => {
   for (const aspect of [16 / 9, 390 / 844]) {
-    const s = snap("2027-01-25", "johnson");
+    const s = snap("2026-12-28", "shanahan");
     const c = camera("helmet", { aspect });
     let n = 0, turn = 0, was = null, up = 0, down = 0;
     play(s, [c], {

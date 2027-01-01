@@ -9,11 +9,11 @@ import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createGame, snapSetup } from "../../qb/js/sim/game.js";
 
 export const PLAYS = [
-  { id: "pass", label: "Pass", date: "2026-12-31", book: "reid", pick: "o_Z", at: 2.8 },
-  { id: "tackle", label: "Tackle", date: "2027-01-06", book: "reid", pick: "o_Z", at: 3.8 },
+  { id: "pass", label: "Pass", date: "2027-01-03", book: "johnson", pick: "o_Z", at: 3.2 },
+  { id: "tackle", label: "Tackle", date: "2027-01-06", book: "reid", pick: "o_RB", at: 3.6 },
   { id: "sack", label: "Sack", date: "2027-01-12", book: "reid", pick: "hold" },
-  { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y", at: 3.4 },
-  { id: "pick", label: "Interception", date: "2027-01-10", book: "reid", pick: "o_Z", at: 3.4 },
+  { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y", at: 2.6 },
+  { id: "pick", label: "Interception", date: "2027-02-03", book: "reid", pick: "o_Y", at: 3.2 },
 ];
 
 const PHASES = ["live", "air", "yac", "dead"];

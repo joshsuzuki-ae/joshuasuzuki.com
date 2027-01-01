@@ -17,8 +17,8 @@ import { scrubbable, spacingDt } from "../qb/js/gameday/tape-scrub.js";
 import { DT, PHASES, played } from "./qb-camera-plays.js";
 
 // A catch with a hop onto the ball of over 0.3 yd, and a sack.
-const PASS = played("2027-01-03", "mccarthy", "best");
-const SACK = played("2026-12-30", "shanahan", "hold");
+const PASS = played("2027-01-14", "shanahan", "best");
+const SACK = played("2027-01-01", "shanahan", "hold");
 const bytes = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.meta.url));
 const clips = parseClips(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const theme = resolveTheme({ playbook: "reid", seedKey: "scrub", kickoff: "day", weather: { kind: "clear" } });

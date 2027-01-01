@@ -49,12 +49,21 @@ function gap(d, id, at) {
 }
 const items = (s) => [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: { kind: "run", face: p.facing } }));
 
+// Whether the simulation keeps backs off the quarterback: in a shaped
+// pocket (s.pocket) or on a fake it lays out beside him (s.playAction).
+const keptOff = (s) => !!(s.pocket || s.playAction);
+// The lanes are handed each back on the quarterback's own line instead.
+function throughHim(s, list) {
+  for (const it of list) if (it.p.pos === "RB" || it.p.pos === "FB") { it.p = { ...it.p, x: s.qb.x, vx: s.qb.vx }; it.x = it.p.x; }
+  return list;
+}
+
 test("a back coming through the quarterback goes round him smoothly", () => {
   const s = snap(), lanes = M.lanes.createLanes(), was = new Map();
   let raw = 9, drawn = 9, most = 0, jump = 0;
   for (let i = 0; i < 150 && s.phase === "live"; i++) {
     M.engine.step(s, DT);
-    const list = items(s), before = s.offense.map((p) => p.x);
+    const list = s.playAction ? throughHim(s, items(s)) : items(s), before = s.offense.map((p) => p.x);
     lanes.update(list, s, { eyes: s.qb.id, dt: DT });
     assert.deepEqual(s.offense.map((p) => p.x), before, "the simulation is untouched");
     for (const it of list) {
@@ -66,7 +75,7 @@ test("a back coming through the quarterback goes round him smoothly", () => {
       if (s.t > 0.3) { raw = Math.min(raw, Math.hypot(it.p.x - s.qb.x, it.p.y - s.qb.y)); drawn = Math.min(drawn, Math.hypot(it.x - s.qb.x, it.y - s.qb.y)); }
     }
   }
-  assert.ok(raw < 0.6, `the simulation runs a back through him (${raw})`);
+  assert.ok(raw < 0.6, `${s.playAction ? "a back on his line runs" : "the simulation runs a back"} through him (${raw})`);
   assert.ok(drawn > 0.75, `drawn, he passes clear (${drawn})`);
   assert.ok(most <= 0.855 && jump < 0.12, `bounded and smooth (${most}, ${jump})`);
 });
@@ -102,12 +111,9 @@ test("only backs on play fakes go round, and blockers stay on their rushers", ()
     for (const coverage of ["cover3", "cover0"]) {
       n++;
       const s = snap({ seed: 2000 + n, formation, dir: n % 2 ? 1 : -1, concept: play.concept, runType: play.runType, kill: "stick", coverage, book: M.books.bookSetup(b, play, formation) });
-      const lanes = M.lanes.createLanes();
+      const lanes = M.lanes.createLanes(), staged = keptOff(s) ? M.lanes.createLanes() : null;
       let any = false;
-      for (let i = 0; i < 180 && s.phase === "live"; i++) {
-        M.engine.step(s, DT);
-        const list = items(s);
-        lanes.update(list, s, { eyes: s.qb.id, dt: DT });
+      const watch = (list) => {
         for (const it of list) {
           const p = it.p, o = Math.abs(it.x - p.x);
           if (!o) continue;
@@ -120,6 +126,14 @@ test("only backs on play fakes go round, and blockers stay on their rushers", ()
             if (was < 1.8 || d.id === p.block.rusherId) widest = Math.max(widest, Math.hypot(it.x - d.x, it.y - d.y) - was);
           }
         }
+      };
+      for (let i = 0; i < 180 && s.phase === "live"; i++) {
+        M.engine.step(s, DT);
+        const list = items(s);
+        lanes.update(list, s, { eyes: s.qb.id, dt: DT });
+        watch(list);
+        // Few backs come through him there, so they are also run through.
+        if (staged) { const other = throughHim(s, items(s)); staged.update(other, s, { eyes: s.qb.id, dt: DT }); watch(other); }
       }
       if (any) moved++;
     }

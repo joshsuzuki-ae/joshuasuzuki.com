@@ -21,6 +21,7 @@ import { releaseLag, isFlip, ballHolder } from "./motion.js";
 import { scrambling, freeRunner, freeSince } from "./free-animation.js";
 import { snapDuration, SNAP_TIME } from "./ball.js";
 import { waitsForRide } from "./option-mesh.js";
+import { fakeSide } from "./laid-lane.js";
 import { basePose } from "./rig.js";
 import { weight, createGait, stepGait } from "./helmet-gait.js";
 import { createOffer, keepOffer, stepOffer, acrossStill, offerOver, shouldersWith, ballTurn, windPace, swingFrom, farOff } from "./helmet-turn.js";
@@ -349,7 +350,7 @@ function carryAt(s, t, T, under, mv) {
       // Out toward the side the back comes from, or the side he opens to.
       const rb = s.byRole && s.byRole.rb;
       const off = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 1.5, -1, 1) : 0;
-      const way = Math.abs(off) > 0.2 ? off : s.bootSide ? -s.bootSide : s.dir || 1;
+      const way = fakeSide(s) || (Math.abs(off) > 0.2 ? off : s.bootSide ? -s.bootSide : s.dir || 1);
       const ride = 0.04 * span(t, T + 0.3, end);
       const out = turned(shifted(POSES.fake, (way < 0 ? 0.22 + ride : 0.08 + ride) * way, 0), [0, 0, 1], -0.25 * way);
       p = mixPose(p, out, k);
