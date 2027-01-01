@@ -31,7 +31,7 @@ export function createBreak() {
     // Footwork.
     hold: false, seen: false, feet: [createFoot(), createFoot()], c: 0, rate: 4, nat: 3.5, duty: 0.3, cPlant: 0, planted: false, stand: false,
     armOff: new Float64Array(12),
-    slip: 0, fw: 0, letting: false, letT: 0, gone: 0, took: false, under: 0, match: false, sag: 0,
+    slip: 0, fw: 0, letting: false, letT: 0, gone: 0, took: false, under: 0, timed: 0, match: false, sag: 0,
   };
   return B;
 }

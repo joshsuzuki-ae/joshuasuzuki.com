@@ -14,9 +14,9 @@ const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const UP = Math.PI / 2;
 
-let L, A, S, R, B, layer, lib;
+let L, A, S, R, B, layer, D, lib;
 test.before(async () => {
-  [L, A, S, R, B, layer] = await Promise.all(["locomotion/library", "locomotion/animator", "locomotion/steer", "route", "layers/routes/body", "layers/routes"].map((f) => load(`gfx/anim/${f}.js`)));
+  [L, A, S, R, B, layer, D] = await Promise.all(["locomotion/library", "locomotion/animator", "locomotion/steer", "route", "layers/routes/body", "layers/routes", "locomotion/gait-drive"].map((f) => load(`gfx/anim/${f}.js`)));
   lib = L.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin"));
 });
 
@@ -280,6 +280,45 @@ test("the older hint is held back only where the layer sets it aside", () => {
   R.holdHint(h);
   assert.equal(R.routeBreak(h, p, snapOf()), null);
   assert.ok(R.routeBreak(h, p, snapOf()));
+});
+
+test("coming into a break out of a hard drive, the drive fades gradually and less of it is borrowed", () => {
+  const go = (driven) => {
+    const a = A.createAnimator(lib, { seed: 3 }), lay = layer.default(), dt = 1 / 60;
+    const gait = Object.assign(D.createGaitInput(), { w: 1, top: 10, accel: 8.9, measured: true, planned: true });
+    const p = receiver({ y: 26, vy: driven ? 2.5 : 6.6, breaks: [record({ t: 2.4, brakeT: 1.7, doneT: 2.9 })] });
+    const s = snapOf({ t: 0.3 });
+    const I = { x: 20, y: 26, face: UP, legs: true, eyes: false, chest: 0, look: 0, ball: { on: false }, hands: { meet: 0, world: 0, pin: 0 } };
+    const m = { it: { p, x: 20, y: 26 }, anim: a, intent: I, seed: 7, chest: 0, look: 0, layer: "" };
+    const F = { play: s, ctx: { replay: false }, items: [m.it] }, inp = { x: 20, y: 26, vx: 0, vy: p.vy, face: UP, flags: 0, gait };
+    const o = { drive: 0, fall: 0, under: 0, pop: 0, held: 0 }, hist = [];
+    let was = 0;
+    for (let i = 0; i < 110; i++) {
+      s.t += dt;
+      if (driven) p.vy += 8.9 * (1 - p.vy / 10.26) * dt;
+      p.y += p.vy * dt; I.y = inp.y = p.y; inp.vy = p.vy;
+      gait.near = 0; gait.most = 1; gait.arms = 1;
+      lay.frame(F); lay.intent(m, F, dt, i === 0); lay.loco(m, inp, F, dt);
+      a.update(inp, dt);
+      const K = a.effort.brk, st = a.sel.st;
+      if (D.comesIn(a)) {
+        o.drive = Math.max(o.drive, st.drive); o.fall = Math.max(o.fall, was - st.drive);
+        if (K.hold && K.seen) { o.held++; o.under = Math.max(o.under, K.under); }
+      }
+      was = st.drive;
+      hist.push(a.joints(new Float32Array(60)));
+      if (hist.length > 10 && K.live && K.hold) {
+        const [q0, q1, q2] = hist.slice(-3);
+        for (let k = 3; k < 60; k += 3) o.pop = Math.max(o.pop, Math.hypot(q2[k] - 2 * q1[k] + q0[k], q2[k + 1] - 2 * q1[k + 1] + q0[k + 1], q2[k + 2] - 2 * q1[k + 2] + q0[k + 2]));
+      }
+    }
+    return o;
+  };
+  const hard = go(true), easy = go(false);
+  assert.ok(hard.held > 30 && easy.held > 30 && hard.drive > 0.6 && easy.drive < 0.1, JSON.stringify([hard, easy]));
+  assert.ok(hard.fall < 0.055, `drive fell ${hard.fall} in a frame`);
+  assert.ok(hard.under < 0.8 && easy.under > 0.95, `borrowed ${hard.under} ${easy.under}`);
+  assert.ok(hard.pop * 91.44 < 20, `pop ${hard.pop * 91.44} cm`);
 });
 
 test("ordinary braking and turning show on the gentler measured body", () => {

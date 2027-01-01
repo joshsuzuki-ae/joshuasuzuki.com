@@ -6,7 +6,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, RIGHT_LEG, LEGS, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, MID } from "./gait-drive.js";
+import { TUNE, comesIn, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, MID } from "./gait-drive.js";
 import { shelfOf, lookOf } from "./gait-shape.js";
 import { createHandoff, handoffDue, beginHandoff, stepHandoff, overHandoff, handoffTip } from "./gait-handoff.js";
 
@@ -163,7 +163,7 @@ export function createBlend(a) {
         const own = mine / Math.max(G.w, 1e-3);
         const kept = Math.max(E.live ? E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)) : 0, want * Math.max(G.bent, 1 - G.most));
         // The drive's own share is eased already; what is kept eases as before.
-        half -= 0.05 * G.w * (1 - Math.max(G.bent, smooth(0, 0.2, kept - own)));
+        if (!comesIn(a)) half -= 0.05 * G.w * (1 - Math.max(G.bent, smooth(0, 0.2, kept - own)));
         want += (Math.max(own, kept) - want) * G.w;
       } else want = Math.max(want, mine);
     } else if (a.gait.on) overOther(a.gait);

@@ -36,7 +36,7 @@ export default function create() {
       let o = men.get(m);
       if (!o) {
         if (p.pos === "OL" || p.pos === "QB" || (!p.route && !p.breaks)) return;
-        o = { B: createBreak(), kin: createKin(), fresh: true, key: -1, lost: 0, held: 0, shown: false, wait: 0, gather: 1, slow: 0, dice: 0 };
+        o = { B: createBreak(), kin: createKin(), fresh: true, key: -1, lost: 0, held: 0, shown: false, wait: 0, gather: 1, slow: 0, dice: 0, sells: false, fix: 0 };
         men.set(m, o); m.anim.effort.brk = o.B;
       }
       if (cut) { o.fresh = true; o.key = -1; o.wait = 0; dropBreak(o.B); }
@@ -105,15 +105,18 @@ export default function create() {
     const going = B.live && !B.quit && !fresh;
     // Past the plant only a new break or a throw matters.
     const past = going && B.tau > 0;
+    // A known plan well ahead of its plant is read twenty times a second.
+    const rests = going && !past && o.wait > 0 && B.plan.known && B.tau < -0.4 && o.lost === 0 && isThrownTo(p, s) === B.plan.thrown;
     if (past && o.wait > 0) {
       if (B.kind !== SPEED && !B.plan.edge) B.plan.thrown = isThrownTo(p, s);
-    } else if (B.live || fresh || o.wait <= 0) {
+    } else if (!rests && (B.live || fresh || o.wait <= 0)) {
       N = share > 0.3 || B.live ? planBreak(next, p, s, replay, 1.3, o.slow > 0.08 || (B.live && B.plan.maybe), going ? B.plan.key : -1) : null;
       if (N && N.known && N.until < -0.3 && N.kind !== "stop" && Array.isArray(p.breaks)) {
         const W = wallBreak(wall, p, s, replay, 1.3);
         if (W) N = W;
       }
       if (!N || past) o.wait = 0.08;
+      else if (going && N.known && N.key === B.plan.key && N.until > 0.4) o.wait = 0.045;
     }
 
     // Bending round the quarterback or a lineman.
@@ -130,6 +133,8 @@ export default function create() {
         copyPlan(B.plan, N);
         B.tau = -N.until; o.dice = (m.seed * 31 + Math.round(N.x * 3) * 131 + Math.round(N.y * 3) * 17) | 0; B.seed = hash(o.dice, N.key); B.share = share;
         beginBreak(B, fresh);
+        o.sells = !N.covert && B.kind !== STOP && B.size > 0.7 && N.stem > 7 && hash(o.dice, N.key + 50) < 0.4;
+        o.fix = 0;
         o.key = N.key; o.wait = 0; o.lost = 0; o.held = 0; o.shown = false; o.gather = N.maybe && !replay ? 0 : 1;
         N = null;
       }
@@ -147,12 +152,15 @@ export default function create() {
     B.detour = round && B.tau < 0.1 && detouring(p, s, P.key, replay);
     const aside = B.detour && B.tau < -P.arc - 0.05;
 
-    if (N && N.key === P.key && !B.quit) {
+    if (rests) {
+      // The correction found at the last reading goes on between readings.
+      const d = clamp(o.fix, -2 * dt, 2 * dt); B.tau += d; o.fix -= d;
+    } else if (N && N.key === P.key && !B.quit) {
       o.lost = 0;
       const tau = -N.until;
       if (P.known) {
         // The plan may still be corrected.
-        if (tau < 0) { B.tau += clamp(tau - B.tau, -2 * dt, 2 * dt); P.brake = N.brake; P.vIn = N.vIn; P.vCut = N.vCut; }
+        if (tau < 0) { const d = clamp(tau - B.tau, -2 * dt, 2 * dt); o.fix = tau - B.tau - d; B.tau += d; P.brake = N.brake; P.vIn = N.vIn; P.vCut = N.vCut; }
         else if (B.tau < 0) B.tau += clamp(tau - B.tau, 0, 3 * dt);
         P.thrown = N.thrown; P.after = N.after; P.settled = N.settled;
       } else {
@@ -200,7 +208,7 @@ export default function create() {
 
     // Some receivers sell the other way before a break they chose.
     B.fake = 0;
-    if (!P.covert && !B.quit && B.kind !== STOP && B.size > 0.7 && P.stem > 7 && hash(o.dice, P.key + 50) < 0.4) {
+    if (o.sells && !B.quit) {
       const t0 = -(B.span + 0.1);
       B.fake = -B.sign * smooth(t0 - 0.5, t0 - 0.28, B.tau) * (1 - smooth(t0 - 0.2, t0 + 0.02, B.tau)) * smooth(3.5, 5, v) * smooth(0, 0.2, B.age) * B.share;
     }
