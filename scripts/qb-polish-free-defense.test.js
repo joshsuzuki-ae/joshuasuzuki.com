@@ -581,3 +581,39 @@ test("on a screen an assisted move after a tap is met a little later", () => {
   wait(s, DEFEND.graceAid * 0.8);
   assert.equal(chasing(s).length, 0);
 });
+
+test("an assisted run with no steering goes on the same feet", () => {
+  const tuck = (s) => {
+    wait(s, s.drop.setTime + 0.3);
+    assert.ok(command(s, { type: "run" }));
+    return wait(s, 0.3);
+  };
+  const s = tuck(snap({}, { quiet: true }));
+  assert.ok(s.free && s.free.tuck);
+  assert.ok(s.free.def.awake !== null && s.free.def.aid, "the defense reads it as an assisted run");
+  wait(s, 3, (q) => q.qbRunner);
+  assert.ok(s.qbRunner && s.scramble);
+  wait(s, 10);
+  assert.equal(s.result.kind, "scramble");
+
+  // Called for as soon as it is allowed, and out of an assisted escape.
+  const soon = snap({ formation: "ucDoubles" }, { quiet: true });
+  wait(soon, 3, (q) => command(q, { type: "run" }));
+  assert.ok(soon.tucked);
+  wait(soon, 2, (q) => !!q.free);
+  assert.ok(soon.free && soon.free.tuck);
+  const out = wait(snap({}, { quiet: true }), 2);
+  assert.ok(command(out, { type: "escape", dir: 1 }));
+  wait(out, 0.5);
+  assert.equal(out.free, undefined, "the escape itself is as it was");
+  assert.ok(command(out, { type: "run" }));
+  wait(out, 0.2);
+  assert.ok(out.free && out.free.tuck);
+
+  // After a tap, and without free scrambling, nothing is marked.
+  const tapped = go(go(wait(snap({}, { quiet: true }), 2), 1, 0, 0.1), 0, 0, 0.3);
+  assert.ok(command(tapped, { type: "run" }));
+  wait(tapped, 0.2);
+  assert.equal(tapped.free.tuck, undefined);
+  assert.equal(tuck(snap({ freeScramble: false }, { quiet: true })).free, undefined);
+});

@@ -17,15 +17,15 @@ export const RARE_TIPS = {
   fleaFlicker: "We're taking our shot. Wait for the pitch back, then look deep to the post or the go.",
 };
 
-// How these plays' answers fell over 2,688 measured Daily draws.
+// How these plays' answers fell over 3,360 measured Daily draws.
 // Released at 2.3 s or later about nine times in ten.
 const PATIENT = new Set(["leakShot", "longDig", "overWheel", "paCrossers", "paShot", "dagger", "flood", "drive", "yCross", "curlFlat", "zIn", "daggerStick"]);
 // Released before 2.3 s about nine times in ten.
 const EARLY = new Set(["slantFlat", "lion", "spacing"]);
 // Ten air yards or more about nine times in ten.
-const DOWNFIELD = new Set(["burnerPost", "leakShot", "overWheel", "paShot", "yankee", "paBoot", "flood", "curlFlat", "drift", "dagger", "zIn"]);
+const DOWNFIELD = new Set(["burnerPost", "overWheel", "paShot", "yankee", "paBoot", "flood", "curlFlat", "drift", "dagger", "zIn"]);
 // Past the sticks in the air on third down about nine times in ten.
-const PAST_STICKS = new Set(["burnerPost", "leakShot", "overWheel", "paShot", "yankee", "paBoot", "dagger", "yCross", "stick", "texas", "curlFlat", "drift", "flood", "zIn"]);
+const PAST_STICKS = new Set(["burnerPost", "leakShot", "overWheel", "paShot", "yankee", "dagger", "yCross", "stick", "texas", "curlFlat", "drift", "flood", "zIn", "longDig", "spacing"]);
 
 // A shown rate is said when the drawn one is at least this share of it, and
 // a leading family when no other is drawn much more often.
