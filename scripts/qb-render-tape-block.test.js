@@ -177,3 +177,27 @@ test("feet blended between two poses stay above the turf", async () => {
   floorFeet(P, a, a, 0.5, "blocker");
   assert.ok(Math.abs(P.p[S.ball][2] - Math.min(a.p[S.ball][2], 0.02 * P.k)) < 0.03, `${P.p[S.ball][2]}`);
 });
+
+test("a pair swung round while the quarterback scrambles turns without a jump", () => {
+  for (const hip of [undefined, 0]) {
+    const g = stage({ winSide: 1, shedAt: 2.4 });
+    if (hip !== undefined) g.b.rush.hip = hip;
+    const c = M.fight.fight(g.spec);
+    let was = null, worst = 0;
+    for (let i = 0; i < 170; i++) {
+      g.s.t += DT;
+      const u = Math.min(1, Math.max(0, (g.s.t - 1.7) / 0.7)), ang = Math.PI / 2 + 2.2 * u;
+      const x = g.A.x + Math.cos(ang) * 0.9, y = g.A.y + Math.sin(ang) * 0.9;
+      g.B.vx = (x - g.B.x) / DT; g.B.vy = (y - g.B.y) / DT;
+      g.b.x = g.B.x = x; g.b.y = g.B.y = y;
+      g.s.qb = { x: g.A.x - Math.cos(ang) * 1.8, y: g.A.y - Math.sin(ang) * 1.8, vx: 6, vy: 0 };
+      const won = g.s.t >= 2.4;
+      if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; }
+      c.step(g.A, g.B, won ? "shed" : null);
+      const now = c.poses.map((P) => P.p[1].slice());
+      if (was && i > 5) for (const k of [0, 1]) worst = Math.max(worst, d2(now[k], was[k]));
+      was = now;
+    }
+    assert.ok(worst < 0.2, `${worst} yd in a frame`);
+  }
+});

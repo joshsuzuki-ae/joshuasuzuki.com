@@ -175,6 +175,16 @@ export function createReader(spec) {
     },
     // Whether the simulation carries him round the blocker itself.
     rounds: () => { const r = rush(); return !!r && Number.isFinite(r.hip); },
+    // Where it does not say so: how far off the line from the quarterback
+    // the pair stands. Such a simulation works him off that line early.
+    // Zero when the quarterback is too near or running for it to tell.
+    askew() {
+      const s = stateOf(spec), q = s && s.qb;
+      if (!kept || !told || !q || s.phase !== "live" || hypot2(q.vx || 0, q.vy || 0) > 3) return 0;
+      const qx = a.x - q.x, qy = a.y - q.y, dx = b.x - a.x, dy = b.y - a.y;
+      if (hypot2(qx, qy) < 2 || hypot2(dx, dy) < 0.4) return 0;
+      return Math.abs(Math.atan2(qx * dy - qy * dx, qx * dx + qy * dy));
+    },
     // Where round the blocker that will take him, as a world direction.
     roundTo(wide) {
       const s = stateOf(spec), q = s && s.qb, w = sideOf(rec) || sideOf(rush()) || told;

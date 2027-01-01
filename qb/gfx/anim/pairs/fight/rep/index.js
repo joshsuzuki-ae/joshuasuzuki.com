@@ -75,12 +75,12 @@ export function rep(spec) {
   let side = sideFor(rush.name);
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.6), push: fol(), round: fol(), tilt: fol(), kick: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol() };
   const S = blankShape(), F = blankShape(), L = blankShape();
   let fadeAt = -1, swap = false, drawn = 0;
   let t = 0, first = true, out = null, ot = 0, way = 0, act = null, answered = false;
   let nextReset = 0.4 + R() * 0.12, home = side, lastReset = -1, lastLane = R() < 0.5 ? 0 : 1, lastBy = 1;
-  let due = Infinity, won = 0, winAt = 0, from = 0, gKick = 0, gTilt = 0, beatBy = 0, beatSg = 1, beatAmp = 0, rounds = read.rounds();
+  let due = Infinity, won = 0, winAt = 0, from = 0, gKick = 0, gTilt = 0, beatBy = 0, beatSg = 1, beatAmp = 0, askew = 0, rounds = read.rounds();
   // Late enough that the move is not lost in taking the bodies over.
   const startAt = rush.name === "speed" || rush.name === "power" ? 0.1 + R() * 0.08 : rush.name === "inside" ? 0.2 + R() * 0.2 : 0.15 + R() * 0.15;
   // Who has the inside hand on each lane: 0 the blocker, 1 the rusher.
@@ -208,7 +208,10 @@ export function rep(spec) {
     due = forced && !spec.shedIn ? Infinity : read.due();
     if (!named && !forced && t < 0.3) { const n = read.rush(); if (n) { named = n; rush = style.b = RUSHES[n]; api.rush = n; act = null; side = sideFor(n); } }
     const od = Q.odds.x;
+    if (!rounds && !won && t > 0.3) { const k = read.askew(); if (k > 0.2 && k < 1.5) askew += DT; }
     if (!won && due < TUNE.build) {
+      // Decided once, as the build begins, so that nothing switches midway.
+      if (!rounds && askew > 0.15) rounds = true;
       won = winSide(A, B); winAt = t; C.held = C.axis.x; C.held0 = C.held; C.far = -1; C.swung = wrap(Math.atan2(B.y - A.y, B.x - A.x) - C.held); from = Q.surge.x;
       api.move = "shed"; api.moves.push("shed");
       const l = laneOf(won);
@@ -218,9 +221,6 @@ export function rep(spec) {
       if (h.fit.kind === "chest") refit(h, { kind: edge ? "shoulder" : "arm", h: 1.56, a: 0.5 }, "press", 0.3, 0.1);
       if (hand(1, l ^ 1).fit.kind === "arm") refit(hand(1, l ^ 1), { kind: "chest", h: 1.55, a: 0.6 }, "press", 0.25);
       MB.gait.kick(3);
-    } else if (won && C.swung * won < -0.6 && due < 0.4) {
-      // The simulation has taken him the other way round.
-      won = -won; C.far = -1;
     } else if (won && !(due < TUNE.build + 0.4) && t - winAt > 0.1) {
       // Called off: he goes on working the same side.
       if (act) { act.side = won; act.t0 = Math.max(act.t0, t - act.A.dur * 0.6); act.beat = act.A.beats.length; }
@@ -342,6 +342,8 @@ export function rep(spec) {
     // Held on only while handing back would put one man inside the other.
     holds(more, E) {
       if (spec.urgent && spec.urgent()) return false;
+      // A rep ended as it began finishes taking the bodies over first.
+      if (spec.enter && t < api.blendIn) return true;
       const U = spanOf(E[0]), V = spanOf(E[1]);
       if (out !== "shed") return more < 0.25 && !!shove(U, V);
       if (more > 0.45) return false;
@@ -373,11 +375,6 @@ export function rep(spec) {
       let goal = raw;
       if (C.held !== null) {
         if (gap > 0.25) C.swung += wrap(raw - C.held0 - C.swung);
-        // Swung far round, the simulation is taking him round itself.
-        if (!rounds && Math.abs(C.swung) > 0.6 && won) {
-          rounds = true; C.swung -= C.axis.x - C.held0; C.held = C.held0 = C.axis.x;
-          if (C.swung * won < 0) won = -won;
-        }
         if (!rounds) { const d = wrap(raw - C.held); C.held += (d - clamp(d, -0.6, 0.6)) + d * 0.004; }
         goal = C.held;
       }
@@ -456,8 +453,13 @@ export function rep(spec) {
       if (rounds && w > 0) {
         // Carried round, the rusher keeps his chest to the quarterback.
         const q = k && read.aim();
-        if (q) yaw += clamp(wrap(Math.atan2(q[1] - B.y, q[0] - B.x) - yaw), -1.3, 1.3) * smooth(w);
-        else if (!k) yaw = ax + clamp(th * fa, -1.5, 1.5);
+        if (q) {
+          const d = wrap(Math.atan2(q[1] - B.y, q[0] - B.x) - yaw);
+          // With him behind, keep turning the way already begun.
+          const g = Math.abs(d) > 2.4 && d * Q.face.x < 0 ? -Math.sign(d) * 1.3 : clamp(d, -1.3, 1.3);
+          if (!out) { to(Q.face, g, 18); Q.face.v = clamp(Q.face.v, -6, 6); }
+          yaw += Q.face.x * smooth(w);
+        } else if (!k) yaw = ax + clamp(th * fa, -1.5, 1.5);
       }
       if (out) {
         let goal = m.y0;
@@ -518,8 +520,9 @@ export function rep(spec) {
     } else {
       const want = parting();
       part = part ? norm(mix(part, want, 0.15), want) : want;
-      const need = clamp(crowding(poses[0], poses[1], part[0], part[1], 0.04, 0.05), 0, 0.7);
-      const sm = to(Q.push, need, need > Q.push.x ? 24 : 8), c = Math.max(sm, Math.min(need - 0.06, Q.push.x + 0.02), 0);
+      const wide = rounds && out === "shed";
+      const need = clamp(crowding(poses[0], poses[1], part[0], part[1], wide ? 0.1 : 0.04, wide ? 0.1 : 0.05), 0, 0.7);
+      const sm = to(Q.push, need, need > Q.push.x ? (wide ? 32 : 24) : 8), c = Math.max(sm, Math.min(need - 0.06, Q.push.x + 0.02), 0);
       const sa = out === "shed" ? 0.7 : 0.5;
       MA.fig.pos[0] -= part[0] * c * sa; MA.fig.pos[1] -= part[1] * c * sa; MB.fig.pos[0] += part[0] * c * (1 - sa); MB.fig.pos[1] += part[1] * c * (1 - sa);
     }
@@ -716,7 +719,7 @@ export function rep(spec) {
         const rx = B.x - A.x + (MB.off0 - MA.off0) * keep, ry = B.y - A.y + (MB.off1 - MA.off1) * keep;
         const a0 = rx * fx + ry * fy, a1 = a0 + 0.3 * ((B.vx - A.vx) * fx + (B.vy - A.vy) * fy);
         const al = a0 * a1 <= 0 ? 0 : Math.min(Math.abs(a0), Math.abs(a1));
-        const need = Math.max(0, 1.05 * size * (1 - ramp(al, 1.0, 1.8)) - (rx * lx + ry * ly) * way);
+        const need = Math.max(0, (own ? 1.2 : 1.05) * size * (1 - ramp(al, 1.0, 1.8)) - (rx * lx + ry * ly) * way);
         to(Q.round, need, need > Q.round.x ? 18 : 7);
       }
       const r = way * (m.k ? 0.4 : -0.6) * Q.round.x;
