@@ -338,7 +338,10 @@ export function arrival(f, s, p, out, def = false) {
 // runs in are copies throughout.
 const legs = {}, usage = {};
 const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: legs, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
-const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
+// A defender running with the receiver may come through beside him, so
+// the stand-in play carries a copy of the receiver too.
+const mate = { x: 0, y: 0, vx: 0, vy: 0 };
+const ahead = { t: 0, los: 0, byId: { r: mate }, ball: { T: 1, releaseT: 0, targetId: "" }, qb: { x: 0, y: 0 } };
 // Only plain values cross over.
 function copyInto(to, from) {
   for (const k in to) if (!(k in from)) to[k] = undefined;
@@ -367,11 +370,15 @@ function runOut(f, s, p, out, def, n, el) {
   ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
   const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  const r = def && own && f.rec ? f.rec.p : null;
+  ahead.ball.targetId = r ? "r" : ""; ahead.los = s.los || 0;
+  if (r) { mate.x = r.x; mate.y = r.y; mate.vx = r.vx || 0; mate.vy = r.vy || 0; }
   for (let i = 0, e = el; i < n; ) {
     const k = n - i > 40 ? 2 : 1, h = k * DT;
     i += k; e += h; ahead.t = e;
     if (def) {
       if (e >= react) { if (own) ballSteer(ahead, g, f.tx, f.ty, h, CLOSE); else steer(g, f.tx, f.ty, h, CLOSE); }
+      if (r) { mate.x += mate.vx * h; mate.y += mate.vy * h; }
     } else if (own) meetBall(ahead, g, bx, by, h);
     else if (e > 0.12) {
       const need = Math.hypot(bx - g.x, by - g.y) / Math.max(0.05, f.T - e);

@@ -35,9 +35,9 @@ function snap(spec) {
   const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")));
   return M.plays.createPlay(day, { ...P, pre: 0.05 });
 }
-const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_H", at: 2.6 };
+const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
 const HIGH = { date: "2027-01-10", book: "mccarthy", pick: "o_X", at: 2.4 };
-const PICKED = { date: "2027-02-05", book: "mccarthy", pick: "o_Z", at: 3 };
+const PICKED = { date: "2027-02-05", book: "mccarthy", pick: "o_Z", at: 2.4 };
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const mid = (h) => [0, 1, 2].map((i) => (h[0][i] + h[1][i]) / 2);
@@ -258,7 +258,8 @@ test("the arrival is foreseen without writing to the play", () => {
   };
   const guess = M.flight.arrival(f, view(s), view(me), {});
   assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
-  for (const d of s.defense) assert.deepEqual(M.flight.arrival(f, view(s), view(d), {}, true), M.flight.arrival(f, s, d, {}, true));
+  const seen = { ...f, rec: { p: view(me) } }, runs = { ...f, rec: { p: me } };
+  for (const d of s.defense) assert.deepEqual(M.flight.arrival(seen, view(s), view(d), {}, true), M.flight.arrival(runs, s, d, {}, true));
   let last = { x: me.x, y: me.y };
   for (let i = 0; i < 120 && s.phase === "air"; i++) { last = { x: me.x, y: me.y }; play.tick(); }
   const miss = Math.hypot(last.x - guess.x, last.y - guess.y);
