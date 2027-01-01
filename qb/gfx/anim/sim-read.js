@@ -3,8 +3,14 @@
 // come back as null or as a plain estimate, and every event is judged at
 // the moment being drawn, so the same calls serve live play and replays.
 
+import { accelAt, timeToCover, closeTime, kinOf, breakAt } from "../../js/sim/players.js";
+
+// The simulation's own movement helpers, for code that predicts a path.
+export { accelAt, timeToCover, closeTime, kinOf, breakAt };
+
 const NONE = Object.freeze([]);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const lim = (v) => (v < -20 ? -20 : v > 20 ? 20 : v);
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 
 // Whether this snap runs on the measured movement model.
@@ -28,12 +34,12 @@ export const createKin = () => ({ effort: 0, accel: 0, brake: 0, lat: 0, vx: 0, 
 // share of his drive in use, `accel` along his path, `brake` 0..1 the share
 // of his braking, `lat` sideways (positive turning left).
 export function kinFrom(o, p, vx, vy, ax, ay) {
-  const A = (p && p.attrs) || {}, top = A.speed > 0 ? A.speed : 9, a0 = A.accel > 0 ? A.accel : 8, dec = A.decel > 0 ? A.decel : 6;
+  const A = (p && p.attrs) || {}, top = A.speed > 0 ? A.speed : 9, a0 = A.accel > 0 ? A.accel : 8, dec = A.decel > 0 ? A.decel : 5.5;
   const v = hyp(vx, vy);
-  if (v < 0.2) { o.accel = hyp(ax, ay); o.lat = 0; }
+  if (v <= 0.3) { o.accel = hyp(ax, ay); o.lat = 0; }
   else { const ux = vx / v, uy = vy / v; o.accel = ax * ux + ay * uy; o.lat = ux * ay - uy * ax; }
-  const room = Math.max(0.5, a0 * (1 - v / (top * 1.026)));
-  o.effort = clamp01(Math.max(o.accel / room, v / top));
+  const room = Math.max(1.5, a0 * (1 - v / (top * 1.0264))), hold = clamp01(v / top);
+  o.effort = o.accel < -1 ? hold * 0.5 : clamp01(Math.max(o.accel / room, hold));
   o.brake = clamp01(-o.accel / dec);
   return o;
 }
@@ -49,7 +55,7 @@ export function trackKin(o, p, s, vx, vy, dt, reset = false, ctx = null) {
     kinFrom(o, p, vx, vy, 0, 0);
   } else if (dt > 1e-4) {
     const was = o.accel, lat = o.lat, eff = o.effort, brk = o.brake;
-    kinFrom(o, p, vx, vy, (vx - o.vx) / dt, (vy - o.vy) / dt);
+    kinFrom(o, p, vx, vy, lim((vx - o.vx) / dt), lim((vy - o.vy) / dt));
     const k = 1 - Math.exp(-dt / 0.08);
     o.accel = was + (o.accel - was) * k; o.lat = lat + (o.lat - lat) * k;
     o.effort = eff + (o.effort - eff) * k; o.brake = brk + (o.brake - brk) * k;
@@ -60,13 +66,13 @@ export function trackKin(o, p, s, vx, vy, dt, reset = false, ctx = null) {
 
 // ---- Planned breaks.
 // The break that matters at `t`: the one just made until he is through it,
-// else the next. Null without planned breaks.
+// else the next. Abandoned breaks are passed over. Null without any.
 export function breakNear(p, t) {
   const L = p && p.breaks;
   if (!L || !L.length) return null;
   for (let i = 0; i < L.length; i++) {
     const b = L[i];
-    if (b.off != null && t >= b.off) return null;
+    if (b.off != null && t >= b.off) continue;
     if (t <= (Number.isFinite(b.doneT) ? b.doneT : b.t)) return b;
   }
   return null;

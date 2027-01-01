@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { COVERAGES } from "../qb/js/sim/defense.js";
-import { createPlayer, integrate } from "../qb/js/sim/players.js";
+import { createPlayer, integrate } from "../playbook/js/sim/classic-players.js";
 import { SIM_ID } from "../qb/js/app/sim-id.js";
 import { simId } from "./qb-sim/build-first-snaps.mjs";
 
