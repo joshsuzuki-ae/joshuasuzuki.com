@@ -8,9 +8,10 @@
 // gone by the men underneath close on the cross and the corner tightens on
 // the post. A safety who jumped the cross stays with it.
 //
-// The back's wheel out of the fake. A half safety with no other vertical in
-// his half stays over it, and when nobody has the back in man coverage a
-// spare man picks him up.
+// The dig off a long fake against zone coverage. When the defense buys the
+// fake, the men underneath sit in their own zones short of the dig and the
+// deep man over it keeps his cushion, until the last beat has gone by. When
+// it doesn't, up to two of them rob the dig and the deep man drives on it.
 //
 // state.playAction.cover holds the plan; d.ai.pc is each man's part in it
 // and how he plays a ball in the air (cover-move.js reads `wait` and `off`).
@@ -30,7 +31,8 @@ export const PACOVER = {
   gain: 2.4,
   reread: 0.2, // seconds between looks down a route
   vary: 0.08, // seconds either way on when each man closes
-  slack: 0.3, turnIn: 0.3, roll: 0.6, push: 4.5,
+  slack: 0.3, turnIn: 0.3, // seconds to spare meeting a route, and more coming at it
+  roll: 0.6, push: 4.5, // his run-up
   // The two-man shot. Times are seconds from the first beat.
   shot: {
     on: true,
@@ -51,43 +53,31 @@ export const PACOVER = {
     named: 0.6, // when the deep men's plan names him on it
     // The safety who jumps.
     jumpWait: 0.1, // seconds more before he turns for a ball over him
-    jumpRide: -0.9, jumpLead: 0.9, jumpOver: 0.4, jumpOff: 0.9, jumpLess: 1, offTwo: 0.95,
+    jumpRide: 0.7, // when he stops driving on it and runs with it
+    jumpLead: 0.9, jumpOver: 0.4, jumpOff: 0.9,
+    jumpLess: 1, // fewer men underneath take it with him
+    offTwo: 0.95, // yards off a late ball to a post two men are on
     // The corner over the post.
     give: 0, // seconds more on time
-    giveOff: 1.1,
-    giveJump: 0,
+    giveOff: 1.1, // yards off a ball on time
+    giveJump: 0, // the same two when the safety jumped
     giveJumpOff: 1.15,
-    ride: false, // whether he is moved onto the post once it closes
     // The far corner.
-    far: 0.1,
+    far: 0.1, // when he leaves for the post
     farLead: 0.7,
     // The man on the cross.
-    trail: true, trailWait: 0, trailOff: 1.1,
+    trail: true, // whether he closes on it once the window shuts
+    trailWait: 0, trailOff: 1.1,
     // Underneath.
     under: -0.6, // when they are chosen and go
     underMost: 3,
-    underLead: 0.5,
-    underSpread: 0.25, // seconds along the route between them
-    underLow: 4.2, underHigh: 0,
+    underLead: 0.8,
+    underSpread: 0.15, // seconds along the route between them
+    underLow: 4.2, // yards under it they wait
     underBy: 0.4, // yards under the cross
-    close: -0.2, closeOver: 0.5,
-    underTop: 0.85,
-    underWait: 0.08, underOff: 1.3,
-  },
-  // The wheel.
-  wheel: {
-    on: true,
-    read: 0.6, // seconds past the fake a deep man sees it coming
-    over: 2.0, // yards over it he plays
-    hip: 0.8, // yards inside it
-    floor: 1.5, // yards under his landmark he comes down to
-    lead: 0.4,
-    off: 0.8,
-    wait: 0,
-    lone: false, // whether a lone safety takes an uncovered wheel
-    spareRead: 0.6,
-    spareOver: 1.0,
-    spareOff: 0.9,
+    close: -0.2, closeOver: 0.5, // when they close, from `shut`, and over how long
+    underTop: 0.85, // share of top speed until then
+    underWait: 0.08, underOff: 1.3, // ball play on time
   },
   // The dig off a long fake against zone coverage. Pairs are for a fake
   // nobody bought and for one that was bought.
@@ -113,17 +103,16 @@ export const PACOVER = {
     flat: 4, // the same for a cloud corner
     flatIn: 1.5, // and yards inside the stem he keeps
     clear: 2, // yards to the side of the throwing lane
-    holdTop: 0.6,
+    holdTop: 0.6, // share of top speed
     wait: [0.05, 0], // seconds on his delay breaking on the ball
     // Over the top.
     topBy: -0.3, // seconds from the break he takes it
     over: 3.8, // yards over it he keeps when bought
-    topLead: 0.3,
+    topLead: 0.3, // seconds ahead of it he plays
     topWait: [0.1, 0],
     jumpKeep: 0.08, // share of snaps a fooled middle safety still jumps it
   },
 };
-
 
 const sm = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 const seedOf = (state) => (state.setup && state.setup.seed) ?? 1;
@@ -133,7 +122,6 @@ const runs = (r) => !!r && !!r.route && !r.route.block && !!r.route.run && r.sta
 const outlet = (r) => !!r.route.check || r.route.key === "checkdown" || r.route.key === "flat" || r.route.key === "swing" || r.route.key === "arrow";
 const covers = (d) => !d.rush && !!d.legs && d.attrs.body === 2 && !!d.ai.assign && (d.ai.assign.t === "zone" || d.ai.assign.t === "man");
 const isMiddle = (d) => d.ai.assign.t === "zone" && (d.ai.assign.zone === "thirdM" || d.ai.assign.zone === "deepMiddle");
-const isDeep = (state, d) => !!zoneOf(state, d) && zoneOf(state, d).kind === "deep";
 const freed = (state, d) => {
   const r = manOf(state, d);
   return !!r && r.status === "blocking" && !(r.route && r.route.check);
@@ -147,8 +135,7 @@ export function planFakeCover(state) {
   if (state.playDef && state.playDef.runAction) return;
   const men = state.defense.filter(covers);
   if (PACOVER.shot.on && planShot(state, F, men)) return;
-  if (PACOVER.dig.on && planDig(state, F, men)) return;
-  if (PACOVER.wheel.on) planWheel(state, F, men);
+  if (PACOVER.dig.on) planDig(state, F, men);
 }
 
 // `on` is the receiver whose throws `wait` and `off` are for.
@@ -194,39 +181,6 @@ function xAt(state, r, depth) {
   return a.x;
 }
 const deepest = (state, r) => r.route.pts.reduce((m, p) => Math.max(m, p.y - state.los), 0);
-
-function planWheel(state, F, men) {
-  const rb = F.rb && state.byId[F.rb];
-  if (!rb || F.then !== "route" || !runs(rb) || rb.route.key !== "wheel" || F.cross) return;
-  const side = F.side;
-  const wx = xAt(state, rb, 20);
-  const own = men.find((d) => manOf(state, d) === rb);
-  const deep = men.filter((d) => isDeep(state, d));
-  const halves = deep.filter((d) => !zoneOf(state, d).quarter && zoneOf(state, d).x1 - zoneOf(state, d).x0 > 24);
-  let any = false;
-  if (halves.length === 2) {
-    const cap = halves.find((d) => (zoneOf(state, d).lx - state.ballX) * side > 1);
-    const other = state.receivers.some((r) => r !== rb && runs(r) && r.route.key !== "deepCross" && deepest(state, r) >= 20 && (xAt(state, r, 22) - state.ballX) * side > 0);
-    if (cap && !other) {
-      part(state, cap, "cap", rb.id);
-      any = true;
-    }
-  } else if (!own && (deep.length === 0 || (deep.length === 1 && isMiddle(deep[0])))) {
-    if (deep.length && PACOVER.wheel.lone) {
-      part(state, deep[0], "cap", rb.id);
-      any = true;
-    } else {
-      let best = null;
-      for (const d of men) if (freed(state, d) && (!best || Math.abs(d.x - wx) < Math.abs(best.x - wx))) best = d;
-      if (best) {
-        part(state, best, "spare", rb.id);
-        best.ai.assign.addOn = false;
-        any = true;
-      }
-    }
-  }
-  if (any) F.cover = { kind: "wheel", rb: rb.id, side, paths: {} };
-}
 
 function planDig(state, F, men) {
   const K = PACOVER.dig;
@@ -452,6 +406,7 @@ function meet(state, d, p, P, lead, from, along, up, top, dt) {
   }
   move(state, d, wx, wy, top, dt, false);
 }
+
 // ---------------------------------------------------------------- the shot
 
 const paceOf = (d, q) => Math.max(d.attrs.speed * PACOVER.pace, Math.min(d.attrs.speed * COVER.most, hypot(q.vx, q.vy) + COVER.spare));
@@ -553,10 +508,7 @@ function shotStep(state, C, d, p, dt, kit) {
     const kc = sm((t - C.b0 - K.shutPost - p.jit * PACOVER.vary) / K.over);
     const jumped = !!state.byId[C.mid].ai.jumped;
     set(lerp(jumped ? K.giveJump : K.give, K.wait, kc), lerp(jumped ? K.giveJumpOff : K.giveOff, jumped ? K.off : K.offTwo, kc));
-    if (!K.ride || kc <= 0) return false;
-    const q = at(pathOf(state, C, r), t + 0.1);
-    ride(state, d, q.x + C.side * 0.6, q.y + 0.8, q.vx, q.vy, paceOf(d, q), dt, false);
-    return true;
+    return false;
   }
   if (p.role === "far") {
     if (t < C.b0 + K.far) return false;
@@ -577,46 +529,12 @@ function shotStep(state, C, d, p, dt, kit) {
     set(lerp(K.underWait, K.wait, k), lerp(K.underOff, K.offCross, k));
     const lead = Math.max(0, airTo(state, P) * K.underLead + p.k * K.underSpread);
     const g = sm((t - shut - K.close) / K.closeOver);
-    const high = p.k < 0 && K.underHigh > 0;
-    const up = high ? lerp(K.underHigh, K.underBy, g) : -lerp(K.underLow, K.underBy, g);
+    const up = -lerp(K.underLow, K.underBy, g);
     withRoute(state, d, P, lead, up, lerp(d.attrs.speed * K.underTop, paceOf(d, r), g), dt, false);
     return true;
   }
   if (p.role === "spare" && k > 0 && free(state, d)) set(lerp(0, K.wait, k), lerp(COVER.strideMid, K.offCross, k));
   return false;
-}
-
-// ---------------------------------------------------------------- the wheel
-
-function wheelStep(state, C, d, p, dt) {
-  const K = PACOVER.wheel;
-  const F = state.playAction;
-  const t = state.t;
-  const rb = state.byId[C.rb];
-  const a = d.ai;
-  if (F.off !== null || !runs(rb)) return false;
-  if ((a.runFit && t < a.runFit.until) || (a.held && t < a.held.until) || t < (a.rotateDelay || 0) || a.jumped) return false;
-  const top = paceOf(d, rb);
-  const held = state.ball.state === "held";
-  if (p.role === "cap") {
-    if (t < F.t + K.read + p.jit * PACOVER.vary) return false;
-    const z = zoneOf(state, d);
-    if (held) {
-      p.wait = K.wait;
-      p.off = K.off;
-    }
-    const q = at(pathOf(state, C, rb), t + K.lead);
-    const floor = state.los + z.ld - K.floor;
-    const rising = q.y + K.over > floor;
-    ride(state, d, q.x - C.side * K.hip, Math.max(floor, q.y + K.over), q.vx * 0.7, rising ? q.vy : 0, top, dt, !rising);
-    return true;
-  }
-  if (t < F.t + K.spareRead) return false;
-  if (held) p.off = K.spareOff;
-  const q = at(pathOf(state, C, rb), t + 0.3);
-  const floor = state.los + 3.5;
-  ride(state, d, q.x - C.side * 0.8, Math.max(floor, q.y + K.spareOver), q.vx, q.y + K.spareOver > floor ? q.vy : 0, top, dt, false);
-  return true;
 }
 
 // ---------------------------------------------------------------- the dig
@@ -697,5 +615,5 @@ export function fakeCover(state, d, dt, kit) {
     return false;
   }
   if (C.kind === "dig") return digStep(state, C, d, p, dt, kit);
-  return C.kind === "shot" ? shotStep(state, C, d, p, dt, kit) : wheelStep(state, C, d, p, dt);
+  return shotStep(state, C, d, p, dt, kit);
 }

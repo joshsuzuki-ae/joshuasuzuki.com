@@ -160,7 +160,7 @@ export const PA = {
     ease: 0.6, // seconds before the set point over which they come onto him
     lead: 0.8, // seconds down the back's route they look
   },
-  cover: PACOVER, // how coverage plays the two-man shot and the wheel
+  cover: PACOVER, // how coverage plays the two-man shot and the long-fake dig
 };
 
 const H = 1 / 60;
