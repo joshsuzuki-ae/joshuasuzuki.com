@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createSnap, command, step, autoThrowType, DT } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
-import { COVER, ballSteer } from "../qb/js/sim/cover-move.js";
+import { COVER, ballSteer, shortReact } from "../qb/js/sim/cover-move.js";
 
 const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins" };
 
@@ -200,6 +200,39 @@ test("a defender running with a receiver runs through a ball taken in stride", (
   }
   assert.ok(median(ends) > COVER.ballEnd, `arrives at ${median(ends)} yd/s`);
   assert.ok(median(gaps) < 2.5, `arrives ${median(gaps)} yd off`);
+});
+
+test("underneath defenders read a throw near the line sooner", () => {
+  // How fast the nearest underneath man closes on the ball as it arrives.
+  const play = (seed, reads) => {
+    const s = snap("verts", "cover3", seed);
+    until(s, 2.2);
+    const r = s.receivers.find((o) => o.routeKey === "checkdown");
+    assert.ok(r, "verts has a checkdown");
+    const under = s.defense.filter((d) => d.legs && !d.legs.deep);
+    const deep = s.defense.find((d) => d.legs && d.legs.deep);
+    const usual = under[0].ai.ballReact + 0.18;
+    assert.ok(shortReact(s, { ...under[0], vy: 0 }, s.los + 1, r.id, usual) < under[0].ai.ballReact);
+    assert.equal(shortReact(s, under[0], s.los + COVER.short.to + COVER.short.fade, r.id, usual), usual);
+    assert.equal(shortReact(s, deep, s.los + 1, r.id, usual), usual);
+    assert.equal(shortReact(s, under[0], s.los + 1, null, usual), usual);
+    if (!reads) for (const d of under) d.legs.reads = false;
+    assert.ok(command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) }));
+    for (let i = 0; i < 120 && s.phase === "live"; i++) step(s);
+    assert.equal(s.phase, "air");
+    const to = s.ball.target;
+    const d = under.slice().sort((a, b) => dist(a, to) - dist(b, to))[0];
+    let closing = 0;
+    while (s.phase === "air") {
+      closing = (d.vx * (to.x - d.x) + d.vy * (to.y - d.y)) / (dist(d, to) || 1);
+      step(s);
+    }
+    if (reads) assert.ok(d.legs.read !== null && d.legs.read < d.ai.ballReact + 0.18, `reads it at ${d.legs.read}`);
+    assert.equal(deep.legs.read, null);
+    return closing;
+  };
+  const gain = seeds(6).map((seed) => play(seed, true) - play(seed, false));
+  assert.ok(median(gain) > 0.5, `closes ${median(gain)} yd/s faster`);
 });
 
 test("the same snap plays out the same", () => {

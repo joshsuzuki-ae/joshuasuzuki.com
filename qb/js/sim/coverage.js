@@ -3,6 +3,7 @@ import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepStep, carryStep, climbing as climbs, ahead, COVER } from "./cover-move.js";
+import { readReact } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -1463,7 +1464,8 @@ function readBall(state, d, dt) {
   guarded = !!state.free;
   const ball = state.ball;
   const tSince = state.t - ball.releaseT;
-  const react = d.faceTarget ? d.ai.ballReact : d.ai.ballReact + 0.18;
+  let react = d.faceTarget ? d.ai.ballReact : d.ai.ballReact + 0.18;
+  if (onBall && d.attrs.body === 2) react = readReact(state, d, react);
   if (tSince < react) return false;
   const remain = Math.max(0.05, ball.T - (state.t - ball.releaseT));
   const dx = ball.target.x - d.x;

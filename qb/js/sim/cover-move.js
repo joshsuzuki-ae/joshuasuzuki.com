@@ -52,6 +52,13 @@ export const COVER = {
   strideDeep: 21,
   strideCos: 0.6, // how nearly along the receiver's line he has to be going
   strideGain: 1.5,
+  // An underneath man reads a throw near the line off the passer's motion.
+  short: {
+    to: 3, // yards downfield up to which he reads it early
+    fade: 3, // and yards more over which that eases off
+    react: 0.4, // share of his usual delay he takes
+    away: 3, // yd/s upfield from which a man with his hips open still sees it late
+  },
   most: 0.97, // the most he gives to stay with a fast receiver
   spare: 0.7, // yd/s over that receiver's speed he may use
   // Working backpedal and shuffle, yd/s.
@@ -240,6 +247,7 @@ export function startCover(state, d) {
     bail: tech === "bail", inside: d.x < state.ballX ? 1 : -1,
     peak: 0, sink: false, meet: null, roll: 0, fast: false, path: null, look: true,
     slack: g.range(-1, 1), back: a.t === "man" && !!r && r.y < state.los - 2.5, broke: false, low: false,
+    reads: !deep && !(state.drop.run || state.drop.rpo || state.drop.option || state.drop.shovel), read: null,
   };
 }
 
@@ -1040,6 +1048,29 @@ function inStride(state, d, tx, ty, remain, dt) {
   STRIDE.cruise = top;
   moveDir(d, lerp(d.vx / v, ux, k), lerp(d.vy / v, uy, k), 1, dt, STRIDE);
   return true;
+}
+
+// Seconds after the release that `d` breaks on a ball coming down at `y`
+// for receiver `id`, given `react`, his delay on any other throw. Underneath,
+// with the passer in front of him, he starts on the throwing motion.
+export function shortReact(state, d, y, id, react) {
+  const S = COVER.short;
+  const k = clamp((S.to + S.fade - (y - state.los)) / S.fade, 0, 1);
+  if (k <= 0 || !id || !d.legs || !d.legs.reads || state.screen) return react;
+  const own = d.ai.ballReact;
+  const late = d.vy > S.away ? react - own : 0;
+  return lerp(react, own * S.react + late, k);
+}
+
+// The same for the ball in the air, settled as it leaves the hand.
+export function readReact(state, d, react) {
+  const L = d.legs;
+  if (L.read === null) {
+    const r = shortReact(state, d, state.ball.target.y, state.ball.targetId, react);
+    if (r === react) return react;
+    L.read = r;
+  }
+  return L.read;
 }
 
 // Breaking on a ball in the air: he comes through the catch point.
