@@ -4501,7 +4501,6 @@ function updateFreeQb(state, dt) {
   const manual = input && input.manual && (input.x || input.y) && freeReady(state) ? input : null;
   if (!state.free) {
     if (!manual) return false;
-    state.hitch = null;
     startFree(state);
   }
   const f = state.free;
