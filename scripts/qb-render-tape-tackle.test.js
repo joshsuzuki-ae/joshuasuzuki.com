@@ -301,6 +301,23 @@ test("tackled on a scramble, the eye in his helmet goes down before the whistle"
   const f = { state: L.s, theme: env.theme, now: L.now, lead: 0, cut: false, scale: 1, eyes: "o_QB", steadyEye: true };
   const a = L.core.update(f).info.get("o_QB").eye.slice();
   assert.ok(dist(a, L.core.update(f).info.get("o_QB").eye) < 1e-6);
+  // Replayed from his helmet, whose camera stays up, the tackler drives on
+  // from where that camera stood him.
+  const T = L.s.tackle, i = Math.round((T.t1 - 0.1) * 60), by = L.s.byId[T.by];
+  const seen = (now, more) => {
+    L.play.show(i);
+    const x = L.s.qb.x + 1.7, y = L.s.qb.y;
+    Object.assign(by, { x, y });
+    const tape = M.rec.withRecording({ t: (i + 1) * DT, step: i, fraction: 0, phase: "live", holding: false, paused: false }, L.s, L.play.frames);
+    L.core.update({ state: M.view.replayViewState(L.s, tape, M.view.createStateOverlay()), theme: env.theme, now, lead: 0, replay: true, tape, cut: true, ...more });
+    const b = L.core.contact.bodies.get(T.by);
+    return { off: Math.hypot(b.x - x, b.y - y), head: b.head.slice(), ahead: b.head[0] - b.x };
+  };
+  const lens = { eyes: "o_QB", steadyEye: true, hide: new Set(["o_QB"]) }, inLens = seen(L.now + 1, lens);
+  assert.ok(inLens.off < 0.6 && inLens.head[2] > 1.2 && inLens.ahead < -0.1, `off the lens, facing it (${inLens.off}, ${inLens.head[2]}, ${inLens.ahead})`);
+  const outside = seen(L.now + 2, {});
+  assert.ok(outside.off > 0.8 && outside.head[2] < 1.2, "seen from outside he goes down on the carrier");
+  assert.ok(dist(seen(L.now + 3, lens).head, inLens.head) < 0.02);
 });
 
 test("the speeds recorded at contact place the tackle however it is reached", () => {

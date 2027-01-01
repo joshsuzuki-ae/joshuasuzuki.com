@@ -12,8 +12,9 @@ import { tackleOf, readTackle, sameLayout, markOf, begun, STRAIGHT } from "./rea
 import { recorded, fromFrames, fromTrail, headingOf, heldOffset, guessBearing, coastPath, evenPath } from "./past.js";
 import { canEnter, createEntry, stepBack } from "./enter.js";
 import { createInside } from "./inside.js";
+import { fromLens, offLens } from "./lens.js";
 import { makePlan } from "./plan.js";
-import { createPoser } from "./pose.js";
+import { createPoser, heldPlan } from "./pose.js";
 
 const SLOTS = 7, HZ = 60;
 const REVISE = 0.25; // seconds to ease onto a plan the simulation changed
@@ -139,7 +140,7 @@ function createTake(scale, build, seed) {
     if (live && take.P && !kept && t >= R.t0) { take.old = take.pose; take.oldMen = take.P.men; take.oldAt = t; }
     else if (!kept) take.old = null;
     take.pose = createPoser(P, kept ? take.pose : null);
-    take.R = L; take.P = P; take.cache = null; take.rest = null;
+    take.R = L; take.P = P; take.cache = null; take.rest = null; take.held = null;
     take.ids = new Map(P.men.map((m) => [m.id, m]));
     take.meta = P.men.map((m) => ({ kind, role: m.role, partner: m.i ? R.carrier : R.by, clip }));
     take.out = P.men.map((m, i) => take.out[i] || new Pose(m.build));
@@ -186,6 +187,13 @@ function createTake(scale, build, seed) {
     }
     return into;
   };
+  // The same with nobody going down, for the helmet replay.
+  take.up = (t, x, y, into = take.out) => {
+    if (!take.held) { const P = heldPlan(take.P); take.held = { P, pose: createPoser(P) }; }
+    const B = take.held.pose(t, x / scale, y / scale);
+    for (let i = 0; i < B.length; i++) scaled(B[i], scale, into[i] || (into[i] = new Pose(B[i].build)));
+    return into;
+  };
   take.lying = () => {
     if (!take.rest) {
       const P = take.P, k = 1 / scale;
@@ -200,7 +208,7 @@ function createTake(scale, build, seed) {
 // Lays tackles over a contact session (createSession in director.js).
 export function withTakedown(make, opts = {}) {
   const build = opts.build || usualBuild;
-  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), entries = new Map(), lastT = null, lag = 0, taped0 = false, rec = null, clock = null, size = 1, prior = null, before = [], after = [];
+  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), entries = new Map(), lastT = null, lag = 0, taped0 = false, wasLensed = false, rec = null, clock = null, size = 1, prior = null, before = [], after = [];
   const hook = {
     // For the director: the tackle under way in `s` at `t`.
     of(s, t) {
@@ -300,31 +308,33 @@ export function withTakedown(make, opts = {}) {
       cur = take;
       const base = inner.update(f, read, drawn);
       const P = take.P, [x, y] = take.place(s, t, lead);
-      const jump = f.cut || lastT === null || t < lastT - 1e-6 || t - lastT > 0.25 || clock !== take;
+      const within = (take.told.inside = inside.begin(f, take, t, x, y));
+      const lensed = !within && fromLens(f, take);
+      const jump = f.cut || lastT === null || t < lastT - 1e-6 || t - lastT > 0.25 || clock !== take || (lensed !== wasLensed && lastT !== null);
       // Played into from before contact, or on through it.
       const flowing = !f.cut && !f.rewound && (jump ? lastT === null && prior === s.offense : true);
       const dt = jump ? (f.seen ? f.seen.h : 0) : t - lastT;
       if (jump) { ways = new Map(); entries = new Map(); }
-      lastT = t; clock = take; prior = null;
+      lastT = t; clock = take; prior = null; wasLensed = lensed;
       let was = null, next = null;
-      const within = (take.told.inside = inside.begin(f, take, t, x, y));
+      const at = lensed ? take.up : take.at;
       // core.js leaves out whoever holds the man we look out of, so what
       // he is coming out of is let finish.
       const unseen = !within && !!f.frame && f.frame.eyes === P.R.carrier;
 
-      const still = t >= P.end && !take.old;
+      const still = t >= P.end && !take.old && !lensed;
       let B;
       if (still && take.cache && take.cache.x === x && take.cache.y === y) B = take.cache.B;
       else {
-        B = take.at(t, x, y);
+        B = at(t, x, y);
         take.cache = still ? { x, y, B, bodies: B.map((Q, i) => bodyOf(Q, null, take.meta[i])) } : null;
       }
       const out = new Map(base);
       for (let i = 0; i < P.men.length; i++) {
         const m = P.men[i];
         if (t < m.from - 1e-4) continue;
-        if (unseen && i > 0 && base.has(m.id) && base.get(m.id).partner !== P.R.carrier) continue;
-        const kept = within && i > 0, Q = kept ? inside.clear(m, B[i], dt, scale) : B[i], M = take.meta[i], fade = fadeOf(P, m);
+        if (unseen && !lensed && i > 0 && base.has(m.id) && base.get(m.id).partner !== P.R.carrier) continue;
+        const kept = (within || lensed) && i > 0, Q = !kept ? B[i] : lensed ? offLens(f, take, m, B[i], lead) : inside.clear(m, B[i], dt, scale), M = take.meta[i], fade = fadeOf(P, m);
         let N = entries.get(m.id);
         if (N === undefined) {
           N = null;
@@ -332,15 +342,15 @@ export function withTakedown(make, opts = {}) {
           if (seen && Math.hypot(seen.now.p[1][0] - Q.p[1][0], seen.now.p[1][1] - Q.p[1][1]) < 3 * scale) {
             if (!next) {
               const a = take.path(t - dt), b = take.path(t), c = take.path(t + dt);
-              next = take.at(t + dt, x + c[0] - b[0], y + c[1] - b[1], after);
-              if (t - dt >= P.t0 - 1e-4) was = take.at(t - dt, x + a[0] - b[0], y + a[1] - b[1], before);
+              next = at(t + dt, x + c[0] - b[0], y + c[1] - b[1], after);
+              if (t - dt >= P.t0 - 1e-4) was = at(t - dt, x + a[0] - b[0], y + a[1] - b[1], before);
             }
             // His speed is read ahead of this moment, where his part has begun.
-            const Q1 = kept ? inside.again(m, next[i]) : next[i];
+            const Q1 = !kept ? next[i] : lensed ? offLens(f, take, m, next[i], lead, dt) : inside.again(m, next[i]);
             let T0 = was && t - dt >= m.from - 1e-4 ? was[i] : null;
-            if (T0 && kept) T0 = inside.again(m, T0);
+            if (T0 && kept) T0 = lensed ? offLens(f, take, m, T0, lead, -dt) : inside.again(m, T0);
             if (!T0) T0 = stepBack(Q, Q1);
-            N = createEntry(P, m, seen, T0, Q, Q1, dt, scale, m.i && !kept ? [B[0].p[1][0] - (Q.p[1][0] - T0.p[1][0]), B[0].p[1][1] - (Q.p[1][1] - T0.p[1][1])] : null);
+            N = createEntry(lensed ? take.held.P : P, lensed ? take.held.P.men[i] : m, seen, T0, Q, Q1, dt, scale, m.i && !kept ? [B[0].p[1][0] - (Q.p[1][0] - T0.p[1][0]), B[0].p[1][1] - (Q.p[1][1] - T0.p[1][1])] : null);
           }
           entries.set(m.id, N);
         }

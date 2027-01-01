@@ -40,8 +40,8 @@ const turned = (P, age) => {
 function clock(P, t, cx, cy) {
   const age = Math.max(0, t - P.t0);
   const s = P.drive > 1e-3 ? sat(age / P.drive) : 1; // through the struggle
-  const f = sat((t - P.fallT) / P.drop); // through the fall
-  const g = Math.max(0, t - P.t1); // since down
+  const f = P.held ? 0 : sat((t - P.fallT) / P.drop); // through the fall
+  const g = P.held ? 0 : Math.max(0, t - P.t1); // since down
   const dx = cx - P.at[0] / P.scale, dy = cy - P.at[1] / P.scale;
   const gone = clamp(dx * Math.cos(P.travel) + dy * Math.sin(P.travel), -0.5, P.far + 1);
   // How many more men have hold of him.
@@ -97,7 +97,7 @@ function carrierTrunk(P, C) {
   // Turning.
   let yaw = P.head + P.turn * C.turned;
   // Fighting to get free.
-  const fight = on * (1 - ramp(C.f, 0.1, 0.7));
+  const fight = on * (P.held ? 1 - ramp(C.t - P.t1, 0, 0.5) : 1 - ramp(C.f, 0.1, 0.7));
   const twistAmp = kind === "sack" ? 0.1 + 0.5 * P.long : kind === "gang" ? 0.3 : kind === "wrap" ? 0.22 + 0.08 * C.pile : drag ? 0.14 : 0.08 + 0.06 * C.pile;
   const wiggle = Math.sin(C.age * (kind === "sack" ? 12 : 9) + P.u[3] * 6) * twistAmp * fight;
   if (kind === "sack") yaw += wiggle * 0.6;
@@ -172,6 +172,7 @@ function carrierStance(P, B, f) {
 // When the carrier's feet leave the ground. Dragged, he keeps stepping
 // well into the fall.
 function carrierOff(P) {
+  if (P.held) return P.total;
   if (P.kind === "hit") return 0.06;
   const share = P.kind === "drag" ? 0.4 : P.kind === "dive" ? 0.15 : lerp(0.12, 0.35, P.prone);
   return Math.max(0, Math.min(P.drive + share * P.drop, P.total - 0.32));
@@ -288,9 +289,12 @@ function restOf(P, m) {
 // Drag: he hangs on up high, then slides down the legs.
 const slipOf = (u) => ease((u - 0.46) / 0.44);
 
+const HELD = { f: 0, e: 0, z: 0, g: 0 };
+
 // How far down this tackler is: `f` through his fall, `e` how far over,
 // `z` how far his hips have dropped.
 function downOf(P, C, m) {
+  if (P.held) return HELD;
   if (m.lead) {
     if (P.kind === "drag") {
       const f = sat((C.u - 0.5) / 0.5), e = 0.6 * ease(f / 0.8) + 0.4 * ease((f - 0.3) / 0.7);
@@ -307,6 +311,7 @@ function downOf(P, C, m) {
 }
 // When a tackler's feet leave the ground, in seconds after he joined.
 function tacklerOff(P, m) {
+  if (P.held) return Math.max(0.3, P.t1 - m.from);
   if (m.lead) {
     if (P.kind === "dive") return 0;
     if (P.kind === "drag") return 0.48 * P.total;
@@ -336,7 +341,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   const hold = spine(K, Math.max(gripH, -0.15));
   const sIn = lead ? ease(C.u / 0.6) : ease(age / 0.4);
   const tilt = lerp(m.lean[0], m.lean[1], sIn) + 0.03 * sw;
-  const leftT = flatDir(face + Math.PI / 2), hs = m.hs;
+  const leftT = flatDir(face + Math.PI / 2), hs = m.hs, sq = P.held ? 0.35 : 1;
   const kup = upOf(K.q[3]), facing = dot(fwdOf(K.q[3]), out);
   const depth = (facing > 0 ? lerp(gc.half, gc.front, facing) : lerp(gc.half, gc.back, -facing)) * K.k;
 
@@ -359,13 +364,13 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   const wr = drag ? e : ease(W.f * 1.05), wrot = m.stays ? wr * 0.8 : lerp(wr, e, ride);
   // Turned and tipped by angle, so a long turn keeps to one way round.
   const toward = face + (m.turnBy + wrap(axis - face - m.turnBy)) * wrot;
-  const yaw = toward + lerp(hs * 0.1, sideC * rollIn, wrot);
+  const yaw = toward + lerp(hs * 0.1 * sq, sideC * rollIn, wrot);
   const tiltN = lerp(tilt, tiltR, wrot);
-  const chest = bent(leaned(yaw, toward, tiltN), lerp(0.08, 0.1, wrot), 0, lerp(-hs * 0.18, sideC * 0.15, wrot));
+  const chest = bent(leaned(yaw, toward, tiltN), lerp(0.08, 0.1, wrot), 0, lerp(-hs * 0.18 * sq, sideC * 0.15, wrot));
   const hip = leaned(yaw, toward, lerp(tilt * 0.8, tiltR + 0.06, wrot));
   // Head up and slipped to the side of the man.
-  const slip = (drag || dive ? 0.3 : 0.6) * (1 - wrot);
-  const head = bent(leaned(yaw, toward + hs * 0.9 * (1 - wrot), lerp(tilt * 0.6, tiltR, wrot)), lerp(-0.05, -0.2 + 0.15 * settle, wrot), hs * slip, lerp(hs * 0.45, sideC * 0.6, wrot));
+  const slip = (drag || dive ? 0.3 : 0.6) * (1 - wrot) * sq;
+  const head = bent(leaned(yaw, toward + hs * 0.9 * (1 - wrot), lerp(tilt * (P.held ? 0.4 : 0.6), tiltR, wrot)), lerp(P.held ? -0.12 : -0.05, -0.2 + 0.15 * settle, wrot), hs * slip, lerp(hs * 0.45 * sq, sideC * 0.6, wrot));
 
   // His shoulders meet the carrier, offset so one shoulder leads.
   const gapC = depth + gt.chestFront * k * (lead ? 0.4 : 0.55);
@@ -384,7 +389,8 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
     posS = [posS[0] + out[0] * more, posS[1] + out[1] * more, floorS];
   }
   // Hips kept low under the drive, as he arrived.
-  const top = (hit ? 0.86 : lead ? 0.9 : 0.96) * k, over = posS[2] - top;
+  if (P.held) posS[2] = (0.95 - 0.05 * ease(C.u / 0.8)) * k;
+  const top = (P.held ? 1.1 : hit ? 0.86 : lead ? 0.9 : 0.96) * k, over = posS[2] - top;
   posS[2] = (over > 0.08 ? top : over < -0.08 ? posS[2] : top - ((0.08 - over) ** 2) / 0.32) + 0.012 * sw;
 
   // He goes over with the carrier, swinging round him.
@@ -432,7 +438,7 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
 
   // Legs.
   const offAt = tacklerOff(P, m), endAt = (lead ? P.t1 : m.goes[1]) - m.from;
-  const off = dive ? 0.5 + 0.5 * sat(age / 0.2) : sat((age - offAt + 0.04) / clamp((endAt - offAt) * 0.9, 0.36, 0.46));
+  const off = P.held ? 0 : dive ? 0.5 + 0.5 * sat(age / 0.2) : sat((age - offAt + 0.04) / clamp((endAt - offAt) * 0.9, 0.36, 0.46));
   const free = m.stays ? ease(W.f) * 0.25 : ease(off);
   for (const L of SIDES) {
     const st = stepped(P, C, m, L.i);
@@ -461,6 +467,17 @@ function tacklerPose(P, C, m, B, K, others, bare = false) {
   const mid = square(add(add(rel, mul(out, 0.35 * (1 - 0.6 * e))), [0, 0, 0.45 * e]), kup, mul(cf, -1));
   const across = norm(cross(mid, kup)); // to his left as he faces the carrier
   const give = dive ? ease((C.f - 0.2) / 0.8) : drag ? ease((C.u - 0.9) / 0.3) : ease((W.f - 0.6) / 0.5);
+  if (P.held) {
+    // Reaching round either side of the lens, below the face.
+    const fw = flatDir(face), shut = ease((age + 0.05) / 0.3), pump = 0.03 * sw;
+    for (const L of SIDES) {
+      const sh = B.p[L.arm.a], wide = (lerp(0.3, 0.1, shut) + (L.sg === hs ? 0.02 : 0)) * L.sg * k, fore = lerp(0.42, 0.58, shut) * k;
+      const at = [sh[0] + fw[0] * fore + leftT[0] * wide, sh[1] + fw[1] * fore + leftT[1] * wide, sh[2] - (0.2 - 0.04 * shut + pump * L.sg) * k];
+      arm(B, L, { at, f: norm([fw[0] - leftT[0] * L.sg * 0.4, fw[1] - leftT[1] * L.sg * 0.4, 0.1]), n: mul(leftT, -L.sg), track: C.arms, curl: lerp(0.25, 0.5, shut) });
+    }
+    B.socket = null;
+    return done(B);
+  }
   for (const L of SIDES) {
     const sh = B.p[L.arm.a];
     const hh = gripH + (L.sg === hs ? 0.05 : -0.05) - (dive ? 0.06 : drag ? lerp(0, 0.06, slipOf(C.u)) : hit ? -0.16 : 0.0);
@@ -635,7 +652,7 @@ function layOut(P, bodies, had) {
   // Footsteps.
   for (let j = first; j < P.men.length; j++) {
     const m = P.men[j], F = fix[j], until = j ? tacklerOff(P, m) : carrierOff(P), dt = 1 / 30;
-    const track = [], cnt = Math.max(3, Math.ceil((until + (m.stays ? 0.5 : 0.2)) / dt) + 1);
+    const rests = !!m.stays || !!P.held, track = [], cnt = Math.max(3, Math.ceil((until + (rests ? 0.5 : 0.2)) / dt) + 1);
     for (let i = 0; i < cnt; i++) {
       const t = m.from + i * dt, E = pathAt(P, t), C = clock(P, t, E[0], E[1]);
       C.pile = 0;
@@ -646,7 +663,7 @@ function layOut(P, bodies, had) {
     }
     const moving = sat(P.speed / 3.5);
     F.steps = laySteps(track, dt, {
-      until, rest: !!m.stays, k: m.k, reach: (j ? 0.97 : 0.98) * m.k, phase: j ? m.phase : P.phase,
+      until, rest: rests, k: m.k, reach: (j ? 0.97 : 0.98) * m.k, phase: j ? m.phase : P.phase,
       stride: (j ? 2.4 : P.kind === "drag" ? 2.8 : 2.6) * m.k, churn: Math.max(1.1, P.S.churn),
       lift: lerp(0.1, !j && P.kind === "drag" ? 0.32 : 0.16, moving),
     });
@@ -698,6 +715,18 @@ function layOut(P, bodies, had) {
     F.arms = blur(F.arms, n, 12, 2, 1);
   }
   return { n, fix };
+}
+
+// The same tackle with nobody going down: each tackler drives on through
+// to the whistle where he met the carrier. For a camera that stays up
+// (lens.js).
+export function heldPlan(P) {
+  const kind = P.kind === "sack" || P.kind === "gang" ? P.kind : "wrap";
+  return {
+    ...P, held: true, kind, S: P.low || P.kind === "hit" ? { ...P.S, grip: 0.3, cLean: [8, 12], jolt: 0.18, sway: 0.1, churn: 1.4 } : P.S,
+    low: false, over: false, turn: 0, roll: 0, slide: 0, drive: P.total,
+    men: P.men.map((m) => (!m.i ? { ...m } : { ...m, stays: false, ride: 0, grip: clamp(m.grip, 0.28, 0.4), lean: [clamp(m.lean[0] * 0.7, 24 * D, 32 * D), clamp(m.lean[1] * 0.7, 30 * D, 36 * D)] })),
+  };
 }
 
 // `had`: the poser of the same plan with fewer men in it.
