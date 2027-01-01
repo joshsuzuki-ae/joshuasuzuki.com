@@ -4,7 +4,7 @@
 // acceleration lasts, and rises out of it as he nears the speed he is
 // driving toward. A cruise at the same speed runs taller and easier.
 import { clamp, smooth, damp, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
-import { sample, clipSpeed } from "./library.js";
+import { sample } from "./library.js";
 import { makePose, makeFK, forward } from "./rig.js";
 
 // Capacity assumed for bodies that don't state one.
@@ -15,22 +15,19 @@ const RAD = Math.PI / 180, S0 = 1.0264;
 export const TUNE = {
   lo: 0.3, hi: 0.85, // share of a committed drive's acceleration that counts as driving
   curve: 0.9, // asymptote of a committed drive in play, as a share of the all-out one
-  rise: 0.06, fall: 0.14, drop: 0.07, // half lives of the posture
+  rise: 0.06, fall: 0.11, drop: 0.07, // half lives of the posture
   linger: 0.3, flat: 0.6, // bodies with constant acceleration: half life and share of the depth kept
   cad0: 3.7, cad1: 0.05, // steps a second while driving, by rig speed
   longest: 2.0, // longest step taken while driving
   reach: 0.25, // longest driving step over its natural share in a start
   duty: 0.6, // share of a stride mismatch taken by contact time
-  back: 1.8, fore: 0.85, // radians the upper arm reaches behind and ahead in a full drive
-  pumpB: 0.35, pumpF: 0.16, open: 0.2, // most added to the swing behind and ahead, and at the elbow
+  back: 1.85, fore: 0.68, // radians the upper arm reaches behind and ahead in a full drive
+  pumpB: 0.35, pumpF: 0.14, open: 0.25, // most added to the swing behind and ahead, and at the elbow
   easy: 0.12, // arm swing taken off a cruise
-  leave: 9, // seconds into a start at which the cycles take over
-  fits: 0, // how much a start clip is chosen for how its speed builds
-  byStep: 0.5,
+  byStep: 0.5, // how far the cruise cycles are chosen by step length
   after: 0.75, // depth kept just out of a break
   rolling: 0.8, // depth kept by a push begun on the move
   rest: 0.14, // most tilt added beyond what the cycles give
-  deep: 1, // scale on the depth of the posture
   settle: 0.55, // seconds before a known cruise speed that he starts to rise
 };
 
@@ -131,9 +128,15 @@ export function stepGait(a, I, v, dt, far) {
   const mode = st.mode, cyc = mode === "loco" || !mode;
   const steered = St.live && !St.given;
   let facing = cyc ? (st.sector === 0 ? 1 : 0) : mode === "start" || mode === "idle" ? 1 : 0;
-  if (steered && (St.way > 0 || St.flip)) facing = 0;
-  else if (steered && St.flipT < 0.7) facing *= smooth(0.25, 0.7, St.flipT);
-  if (cyc && a.speed > 1) facing *= smooth(0.45, 0.8, a.lvz / a.speed);
+  // Out of a hip flip the push is under way before the hips are round.
+  let opening = facing;
+  if (steered && St.way > 0) facing = opening = 0;
+  else if (steered) {
+    if (St.flip) facing = 0;
+    else if (St.flipT < 0.45) facing *= smooth(0.15, 0.45, St.flipT);
+    if (St.flipT < 0.3) opening *= smooth(0.05, 0.3, St.flipT);
+  }
+  if (cyc && a.speed > 1) { facing *= smooth(0.45, 0.8, a.lvz / a.speed); opening *= smooth(0.2, 0.7, a.lvz / a.speed); }
   G.facing = facing;
 
   // Braking, hard turns and breaks let go of it.
@@ -151,7 +154,7 @@ export function stepGait(a, I, v, dt, far) {
   const other = mode === "cut" || mode === "stop" || mode === "turn";
   G.bent = Math.max(G.bent - dt * 1.2, bend, other ? 1 : 0, mode === "loco" && st.sector !== 0 ? 0.8 : 0);
   go *= (1 - brake) * (1 - 0.8 * bend) * (1 - ahead);
-  if (cyc) go *= facing;
+  if (cyc) go *= G.measured ? opening : facing;
 
   const most = I ? clamp(I.most ?? 1, 0, 1) : 0;
   G.most = most;
@@ -160,7 +163,7 @@ export function stepGait(a, I, v, dt, far) {
   // The speed this push began from, and the speed its curve heads for.
   const idle = !G.fresh && G.sWork.x < 0.15 && G.quick < 1;
   if (v < G.from || idle) G.from = v;
-  const work = ease(G, G.sWork, go, go > G.sWork.x ? TUNE.rise + 0.08 * G.bent : fall, dt);
+  const work = ease(G, G.sWork, go, go > G.sWork.x ? TUNE.rise : fall, dt);
   G.work = clamp(work, 0, 1);
 
   let deep, left = 1;
@@ -170,10 +173,10 @@ export function stepGait(a, I, v, dt, far) {
     if (G.fresh || idle || !G.aim) G.aim = aim;
     else if (commit > 0.5 && G.quick > 0.7 * G.acc) G.aim += (aim - G.aim) * damp(0.15, dt);
     G.along = v / G.aim;
-    deep = depthAt(G.along) * TUNE.deep;
+    deep = depthAt(G.along);
     // Knowing where he will level off, he comes up into it.
     const cap = I && I.cap > 2 ? I.cap : 0;
-    if (cap && TUNE.settle > 0 && v < cap + 0.3) {
+    if (cap && v < cap + 0.3) {
       const until = Math.max(0, cap - v) / Math.max(1, G.acc);
       left = smooth(0, TUNE.settle, until);
       deep *= 0.25 + 0.75 * left;
@@ -188,15 +191,15 @@ export function stepGait(a, I, v, dt, far) {
     deep = G.deep * TUNE.flat;
   }
   const held = (1 - (1 - TUNE.after) * G.bent) * (1 - (1 - TUNE.rolling) * smooth(0.15, 0.45, G.from / G.top));
-  const goal = (deep / DEEPEST) * most * held * (other ? 0 : 1);
+  const goal = (deep / DEEPEST) * most * held * (other ? 0 : cyc && G.measured ? 0.4 + 0.6 * facing : 1);
   const d = ease(G, G.sDeep, goal, 0.08, dt);
   G.drive = clamp(G.work * d, 0, 1.2) * w;
   G.lean = G.drive * DEEPEST * RAD;
 
   // Quick steps last until he is nearly up to speed. Older bodies keep
   // the cadence their bursts were matched to.
-  const pace = G.measured ? G.work * (1 - smooth(0.74, 0.88, G.along)) * (0.4 + 0.6 * left) * smooth(0.8, 2, a.speed) * most * (1 - 0.5 * G.bent) : 0;
-  G.pace = clamp(ease(G, G.sPace, pace, pace < G.sPace.x ? 0.06 : 0.08, dt), 0, 1) * w;
+  const pace = G.measured ? go * (1 - smooth(0.74, 0.88, G.along)) * (0.4 + 0.6 * left) * smooth(0.8, 2, a.speed) * most * (1 - 0.5 * G.bent) * (cyc ? facing : 1) : 0;
+  G.pace = clamp(ease(G, G.sPace, pace, pace < G.sPace.x ? 0.08 : 0.1, dt), 0, 1) * w;
   G.cad = driveCadence(a.speed);
 
   const fwd = cyc ? facing : mode === "start" ? 1 : 0;
@@ -205,8 +208,8 @@ export function stepGait(a, I, v, dt, far) {
 
   const arms = I ? clamp(I.arms ?? 1, 0, 1) : 0;
   const free = ease(G, G.sArm, arms * fwd * smooth(1, 2.4, a.speed) * (1 - 0.8 * bend) * (1 - ahead), 0.08, dt) * w;
-  const pump = G.work * most * (1 - smooth(0.74, 0.9, G.along)) * (1 - 0.4 * G.bent) * (0.4 + 0.6 * left);
-  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.08 : 0.1, dt);
+  const pump = go * most * (1 - smooth(0.74, 0.9, G.along)) * (1 - 0.4 * G.bent) * (0.4 + 0.6 * left);
+  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.1 : 0.12, dt);
   const W = a.layerW;
   G.armL = free * (1 - W[0]) * (1 - W[2]);
   G.armR = G.armL * (1 - (a.started ? W[1] : a.flags & 2 ? 1 : 0));
@@ -265,7 +268,7 @@ export function clipGait(lib, c) {
       if (k[j][0] > k[i][0]) cad = clamp(Math.abs(k[j][1] - k[i][1]) / (k[j][0] - k[i][0]), 2.5, 6);
     }
     if (hi < lo) { lo = -1.5; hi = 0.6; }
-    K = { lean: curve[n >> 1], lo, hi, step: 0, curve, cad, build: clipSpeed(lib, c, Math.min(c.dur, (c.mid || 0) + 0.8)) };
+    K = { lean: curve[n >> 1], lo, hi, step: 0, curve, cad };
   }
   known.set(c, K);
   return K;
@@ -282,13 +285,6 @@ export const hardStart = (G) => G.quick > 0.45 * G.a0;
 export const spent = (a, G) => a.surge < -20 || (G.age > 0.1 && G.quick < 0.1 * G.a0 && G.acc < 0.18 * G.a0)
   || (a.sel.st.age > 0.25 && G.sWork.x < 0.4 && G.quick < 0.4 * G.a0);
 
-// Cost of start clip c for a body that builds speed as his does.
-export function startFit(a, G, c) {
-  if (!G.measured || !TUNE.fits || !c.full) return 0;
-  const s0 = G.top * S0, his = (s0 * TUNE.curve * (1 - Math.exp((-0.8 * G.a0 * G.use) / s0))) / a.scale;
-  return TUNE.fits * Math.abs(clipGait(a.lib, c).build - his);
-}
-
 // Playback rate of start clip c at rig speed v and clip speed cs.
 export function startRate(a, G, c, age, v, cs, old) {
   if (!G.measured) return old;
@@ -301,9 +297,6 @@ export function startRate(a, G, c, age, v, cs, old) {
   r = clamp(r, 0.75, 1.4);
   return old + (r - old) * smooth(0.1, 0.35, age) * G.w;
 }
-// Whether the cycles should take over from start clip c.
-export const startOver = (G, age, v, cs) => G.measured && age > TUNE.leave && G.drive > 0.2;
-
 // Lean and swing over a start clip.
 export function overStart(a, G, c, t, age, dt) {
   const K = clipGait(a.lib, c), have = startLean(K, t);

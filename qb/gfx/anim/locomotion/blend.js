@@ -5,7 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startFit, startRate, startOver, overStart, overOther, swingAbout } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startRate, overStart, overOther, swingAbout } from "./gait-drive.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const H = Math.PI / 2, SECTORS = [0, H, -H, Math.PI], NAMES = ["run", "shuffle", "shuffle", "backpedal"];
@@ -154,7 +154,7 @@ export function createBlend(a) {
       if (G.measured) want += (Math.max(mine / Math.max(G.w, 1e-3), E.live ? E.drive * smooth(1.5, 3, v) * (1 - smooth(top, top + 2.5, v)) : 0, want * Math.max(G.bent, 1 - G.most)) - want) * G.w;
       else want = Math.max(want, mine);
     } else if (a.gait.on) overOther(a.gait);
-    st.drive += (want - st.drive) * ((E.live || G) && !a.started ? 1 : G && !dt && joining ? 1 : damp(G && G.measured ? 0.1 - 0.04 * G.w : 0.1, dt));
+    st.drive += (want - st.drive) * ((E.live || G) && !a.started ? 1 : G && !dt && joining ? 1 : damp(G && G.measured ? 0.1 - 0.05 * G.w : 0.1, dt));
     const lad = st.kick && kick.length ? kick : ladders[st.sector];
     // After a sudden slowdown the blend walks down the ladder over a few
     // tenths of a second, slowest between the trot and the walk.
@@ -430,15 +430,13 @@ export function createBlend(a) {
   }
   function pickStart(idle, back) {
     let best = null, be = 1e9;
-    const G = a.gait.on && a.gait.measured && TUNE.fits ? a.gait : null;
     for (let i = 0; i < SH.start.length; i++) {
       const c = SH.start[i];
-      if (stoodIn(c) && !G) continue;
-      let d = (c.from && c.from !== idle.name ? 2 : 0) + (leftFootBack(L, c) === back ? 0 : 1) + ph01(i * 0.37 + st.family) * 0.5;
-      if (G) d += startFit(a, G, c);
+      if (stoodIn(c)) continue;
+      const d = (c.from && c.from !== idle.name ? 2 : 0) + (leftFootBack(L, c) === back ? 0 : 1) + ph01(i * 0.37 + st.family) * 0.5;
       if (d < be) { be = d; best = c; }
     }
-    return G ? best : own(best);
+    return own(best);
   }
 
   const startsFrom = (idle) => SH.start.some((c) => !c.from || c.from === idle.name);
@@ -497,7 +495,6 @@ export function createBlend(a) {
         if (G.on && c.full) {
           target = startRate(a, G, c, st.age, v, cs, target);
           if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && Math.abs(a.turnRate) > 2.5);
-          if (startOver(G, st.age, v, cs)) leave = true;
           overStart(a, G, c, st.t, st.age, step);
         }
       } else if (st.mode === "stop") {

@@ -88,7 +88,8 @@ export function readGait(m, inp, F) {
   G.measured = two;
   G.top = A && A.speed > 3 ? A.speed : TOP;
   G.accel = A && A.accel > 2 ? A.accel : A0;
-  G.use = A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
+  // Coverage drives at full strength; chases at the share of his position.
+  G.use = p.side === "D" && s.phase !== "yac" ? 1 : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
   G.push = 0; G.most = 1; G.known = NaN; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0;
   if (two && s.phase === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : shiftOf(s) + 0.45) - s.t);
   if (!runs(m, s) || (ctx && ctx.huddle) || (m.trench && m.trench.on) || (m.qb && m.qb.on)) { G.w = G.was = 0; G.arms = 0; return G; }
@@ -101,7 +102,8 @@ export function readGait(m, inp, F) {
 
   const R = m.reach, C = m.catcher && m.catcher.mode ? m.catcher : null, k = m.frame.k || 1;
   const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * (C.live ?? 1), 0, 1) : 0;
-  let most = p.side === "D" && s.phase !== "yac" ? 0.8 : 1, arms = 1;
+  // Coverage pushes are short and he keeps his eyes up through them.
+  let most = p.side === "D" ? (s.phase !== "yac" ? 0.65 : 0.8) : 1, arms = 1;
   if (R && (R.on || R.open > 0 || R.took >= 0)) most *= R.on || R.took >= 0 ? 0 : 1 - smooth(0, 0.5, R.open);
   if (taken > 0) most *= 1 - smooth(0.1, 0.6, taken);
   if (C && C.mode === "go" && C.left >= 0) most *= smooth(0.3, 0.7, C.left);
