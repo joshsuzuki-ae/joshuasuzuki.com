@@ -208,6 +208,7 @@ test("out of a run he comes round the way the simulation turns; a covert break w
     assert.equal(o.at(1.9).seen, 1);
     const hid = drill({ cover, go, watch, led: true, man: 6, depth: 4, breaks: stop(true), secs: 2.4 });
     assert.ok(hid.at(1.9).seen < 1 && hid.at(2.3).seen === 1);
+    if (side > 0) assert.ok(drill({ cover, go, watch, led: true, man: 6, depth: 4, breaks: [{ ...stop(true)[0], made: false }], secs: 2.4 }).at(2.3).seen < 1, "planned time passed, break not made");
   }
   // Pedaling on a slant, his hips keep the path behind him.
   const slant = drill({ cover: log("zone", null, [0, "pedal"]), go: (t) => [1.8, 2.4].map((v) => v * Math.min(1, t * 2)), led: true, secs: 1.5 });
