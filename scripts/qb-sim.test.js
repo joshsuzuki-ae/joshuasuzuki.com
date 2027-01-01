@@ -1298,15 +1298,26 @@ test("a lineup puts each man's speed, hands, blocking and tired legs on the fiel
       return st;
     };
     const p0 = snapWith(null);
-    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT));
+    // (A rep the back simply wins, `whole`, was never timed by his skill.)
+    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT) && !r.rush.whole);
     if (!r0) continue;
     checked++;
-    for (const block of [1.3, 0.8]) {
-      const r1 = snapWith(block).rushers.find((r) => r.id === r0.id);
-      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
-    }
     const others = snapWith(1.3).rushers.filter((r) => r.rush.blockerId !== "o_RB");
     for (const r of others) assert.equal(r.rush.winT, p0.rushers.find((x) => x.id === r.id).rush.winT, "linemen's rushers are untouched");
+    // The hold he is given once their hands meet.
+    const met = (st, r) => {
+      while (st.phase === "live" && r.rush.phase === "approach" && st.t < 4) m.engine.step(st);
+      return r.rush.phase === "engaged" ? r.rush.winT : null;
+    };
+    const scaled = [1.3, 0.8].map((block) => {
+      const st = snapWith(block);
+      const r1 = st.rushers.find((r) => r.id === r0.id);
+      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
+      return [block, met(st, r1)];
+    });
+    const held0 = met(p0, r0);
+    assert.ok(held0 !== null, `seed ${seed}: the back met his rusher`);
+    for (const [block, held] of scaled) assert.ok(Math.abs(held / held0 - block) < 0.02, `seed ${seed}: held ${held} against ${held0} at ${block}`);
   }
   assert.ok(checked >= 3, `${checked} snaps with the back on a rusher`);
 });
@@ -6412,7 +6423,9 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
   {
     const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "iPro", concept: "smash", kill: "stick", coverage: "simPressure", shownShell: "0", press: false }));
     const will = s.byId.d_WILL;
-    const expectedX = s.ballX - s.numbering.strong * 1.95;
+    // (The landmark is written for the narrower front and widened with the line.)
+    const { widen } = await sim("front.js");
+    const expectedX = widen(s.ballX - s.numbering.strong * 1.95, s.ballX);
     assert.ok(Math.abs(will.x - expectedX) <= 0.1, `WILL kept simPressure x landmark (${will.x.toFixed(2)} vs ${expectedX.toFixed(2)})`);
   }
   // 2e. Genuine wrong-job fixes stay fixed: FS over o_Y in cover0, SS over weak inline TE in aceTwins cover1*.
@@ -6425,19 +6438,22 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
     assert.ok(Math.abs(s.byId.d_SS.x - s.byId.o_F.x) <= 1.5, `SS lined up over weak TE o_F in aceTwins/${ck}`);
   }
 
-  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes.
-  for (const [fk, ck, maxSackT] of [["iPro", "cover0", 1.65], ["ucDoubles", "cover0", 1.65], ["iPro", "simPressure", 3.9], ["aceTwins", "simPressure", 3.9]]) {
-    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
-    m.engine.command(s, { type: "snap" });
-    let sackT = null;
-    for (let f = 1; f <= 300; f++) {
-      m.engine.step(s, m.engine.DT);
-      if (s.phase === "dead") {
-        if (s.result?.kind === "sack") sackT = f / 60;
-        break;
+  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes, timed
+  // from the top of the drop to the contact that sacks him. A free rusher is
+  // paced to arrive about a second after the top (POCKET.freeDue).
+  for (const [fk, ck, maxAfter] of [["iPro", "cover0", 1.3], ["ucDoubles", "cover0", 1.3], ["iPro", "simPressure", 2.9], ["aceTwins", "simPressure", 2.9]]) {
+    for (const seed of [42, 7, 101, 256]) {
+      const s = m.engine.createSnap(setup(m, { seed, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
+      m.engine.command(s, { type: "snap" });
+      let hitT = null;
+      for (let f = 1; f <= 480; f++) {
+        m.engine.step(s, m.engine.DT);
+        if (hitT === null && s.tackle) hitT = s.tackle.t0;
+        if (s.phase === "dead") break;
       }
+      const after = s.result?.kind === "sack" ? (hitT ?? s.t) - s.clock.dropEnd : null;
+      assert.ok(after !== null && after <= maxAfter, `${fk}/${ck}/${seed} blitz arrived ${after}s after the top of the drop (max ${maxAfter}s)`);
     }
-    assert.ok(sackT !== null && sackT <= maxSackT, `${fk}/${ck} blitz arrived at ${sackT}s (max ${maxSackT}s)`);
   }
 
   // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes, zero LOS cuts by follower, and no defender moves > 0.5 yd in one tick across all formations, motions, and 7 coverages.
