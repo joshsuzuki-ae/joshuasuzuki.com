@@ -250,8 +250,9 @@ export function runBlock(spec) {
     },
   };
 
-  // Out in space the two often meet facing well apart.
-  if (name === "stalk") api.steps = STEPS;
+  // Out in space the two often meet facing well apart, and a block begun
+  // before the exchange of an option is often let go standing.
+  if (name === "stalk" || early) api.steps = STEPS;
 
   // What the simulation shows now.
   function watch(A, Bm) {
