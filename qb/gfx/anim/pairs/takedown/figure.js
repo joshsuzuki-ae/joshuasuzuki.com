@@ -113,6 +113,63 @@ export function clearTwist(N, was) {
 
 const softMax = (a, b, z) => { const d = a - b; return d > z ? a : d < -z ? b : b + ((d + z) * (d + z)) / (4 * z); };
 
+// Where an arm's wrist goes from its shoulder, and which way the elbow
+// bends, with both kept above the turf, over a run of noted reaches. The
+// drawing follows the smoothed result.
+export function armTrack(list) {
+  const out = [];
+  let was = null;
+  for (const N of list) {
+    const { n, r, oz, A, C, k } = N;
+    let d = mul(n, r);
+    d[2] = Math.max(d[2], 0.07 * k - oz);
+    if (was) {
+      const step = sub(d, was.d), l = len(step), most = 0.14 * k;
+      if (l > most) d = madd(was.d, step, most / l);
+      d[2] = Math.max(d[2], 0.07 * k - oz);
+    }
+    const m = norm(d, n);
+    const rr = clamp(len(d), 0.32 * k, A + C - 0.01 * k), x = (A * A - C * C + rr * rr) / (2 * rr), h = Math.sqrt(Math.max(0, A * A - x * x));
+    const up = reject(Z, m), ul = len(up);
+    const want = h > 1e-3 && ul > 0.2 ? clamp((0.1 * k - (oz + m[2] * x)) / (h * ul), -1, 0.9) : -1;
+    const u = want > -1 ? mul(up, 1 / ul) : null;
+    let b = norm(reject(N.pv, m), N.pv);
+    const p = was ? norm(reject(was.b, m), b) : b;
+    if (u && dot(b, u) < want) {
+      // Clear on the side the elbow is already on.
+      const side = norm(add(reject(p, u), mul(reject(b, u), 0.3)), cross(m, u));
+      b = add(mul(u, want), mul(side, Math.sqrt(1 - want * want)));
+    }
+    if (was) b = turnTo(p, b, m, u);
+    out.push((was = { d: mul(m, rr), b, m, u, want }));
+  }
+  // Looking back from the end, so an elbow sets off early enough to clear.
+  for (let i = out.length - 2; i >= 0; i--) {
+    const o = out[i], next = norm(reject(out[i + 1].b, o.m), o.b);
+    let b = turnTo(next, o.b, o.m, o.u);
+    if (o.u && dot(b, o.u) < o.want - 0.2) b = turnTo(next, b, o.m, o.u, 0.15);
+    o.b = b;
+  }
+  return out;
+}
+function turnTo(p, b, m, u, most = 0.35) {
+  let ang = Math.atan2(dot(cross(p, b), m), dot(p, b));
+  // Round over the top rather than under.
+  if (u && Math.abs(ang) > 1.6 && qrot(qa(m, ang / 2), p)[2] < 0) ang -= Math.sign(ang) * 2 * Math.PI;
+  return Math.abs(ang) > most ? qrot(qa(m, clamp(ang, -most, most)), p) : b;
+}
+
+// An arm along a laid-out track, `o` into `T`.
+function follow(P, L, T, o) {
+  const k = P.k, A = L.lu * k, C = L.ll * k, s = P.p[L.a];
+  const d = [T[o], T[o + 1], softMax(s[2] + T[o + 2], 0.06 * k, 0.03 * k) - s[2]];
+  const n = norm(d, Z), max = A + C - 1e-4;
+  const r = clamp(len(d), 0.2 * k, max);
+  const x = (A * A - C * C + r * r) / (2 * r), h = Math.sqrt(Math.max(0, A * A - x * x));
+  const pv = norm(reject([T[o + 3], T[o + 4], T[o + 5]], n), norm(cross(n, Math.abs(n[2]) < 0.9 ? Z : X1)));
+  setLimb(P, L, madd(madd(s, n, x), pv, h), madd(s, n, r), cross(pv, n));
+}
+
 // Two-bone reach. Whatever of the middle joint would still go under
 // `floor` is taken up by straightening the limb.
 function reach(P, L, kind, S, q, at, twist, floor, soft, least) {
@@ -128,9 +185,9 @@ function reach(P, L, kind, S, q, at, twist, floor, soft, least) {
   r = Math.min(r, max);
   let x = (A * A - C * C + r * r) / (2 * r), h = Math.sqrt(Math.max(0, A * A - x * x));
   const pv = bendFor(R, q, n, twist);
-  if (noted) noted.push({ n, pv, bz: o[2] + n[2] * x, h, floor, slot: (kind === "leg" ? 0 : 2) + S.i });
-  else if (pv[2] < 0 && o[2] + n[2] * x + pv[2] * h < floor) {
-    const bz = o[2] + n[2] * x, h2 = Math.max(0.25 * h, (floor - bz) / pv[2]);
+  if (noted) noted.push({ n, pv, bz: o[2] + n[2] * x, h, floor, r, oz: o[2], A, C, k, slot: (kind === "leg" ? 0 : 2) + S.i });
+  else if (pv[2] < -0.05 && o[2] + n[2] * x + pv[2] * h < floor) {
+    const bz = o[2] + n[2] * x, h2 = lerp(h, Math.max(0.4 * h, (floor - bz) / pv[2]), sat((-pv[2] - 0.05) / 0.3));
     if (h2 < h) {
       const r2 = Math.min(max, Math.sqrt(A * A - h2 * h2) + Math.sqrt(C * C - h2 * h2));
       if (r2 > r) { r = r2; x = (A * A - C * C + r * r) / (2 * r); h = Math.sqrt(Math.max(0, A * A - x * x)); }
@@ -141,25 +198,31 @@ function reach(P, L, kind, S, q, at, twist, floor, soft, least) {
 
 const above = (p, z, s = 0.03) => [p[0], p[1], softMax(p[2], z, s)];
 
-// A leg. `free` 0..1 takes the foot from flat on the ground to hanging
-// off the shin. `twist` turns the knee about the leg.
+// A leg. `at` is where the ankle stands with the foot flat; `pitch` lifts
+// the heel about the toes. `free` 0..1 takes the foot from flat on the
+// ground to hanging off the shin. `twist` turns the knee about the leg.
 export function leg(P, S, at, twist, yaw, pitch, free, point = 0.5) {
-  const k = P.k;
+  const k = P.k, toeAt = BONES[S.ball].at;
   at = above(at, lerp(ANKLE, 0.09, free) * k, 0.01);
+  let g = null;
+  if (free < 1) {
+    const flatQ = upright(yaw);
+    g = pitch ? qm(flatQ, qa(X1, pitch)) : flatQ;
+    if (pitch) at = madd(at, sub(qrot(flatQ, toeAt), qrot(g, toeAt)), k * (1 - sat(free)));
+  }
   reach(P, S.leg, "leg", S, P.q[1], at, twist, 0.05 * k, 0.03, 0.42);
   const hang = qm(P.q[S.leg.b], qa(X1, point));
   let q = hang;
-  if (free < 1) {
-    const g = qm(upright(yaw), qa(X1, pitch));
+  if (g) {
     const r = rv(qm(qi(P.q[S.leg.b]), g)), l = len(r);
     // Past what an ankle allows the foot goes with the shin.
-    const keep = 1 - sat((l - 1.2) / 1.2);
+    const keep = 1 - sat((l - 1.5) / 1.0);
     q = keep <= 0 ? hang : slerp(hang, g, (1 - sat(free)) * keep);
   }
   // Toes stay out of the turf.
-  const toe = mul(qrot(q, BONES[S.ball].at), k), tl = len(toe), low = P.p[S.foot][2] + toe[2];
-  if (low < 0.05 * k) {
-    const dz = clamp((softMax(low, 0.03 * k, 0.02 * k) - P.p[S.foot][2]) / tl, -1, 1);
+  const toe = mul(qrot(q, toeAt), k), tl = len(toe), low = P.p[S.foot][2] + toe[2];
+  if (low < 0.045 * k) {
+    const dz = clamp((softMax(low, 0.03 * k, 0.015 * k) - P.p[S.foot][2]) / tl, -1, 1);
     const td = mul(toe, 1 / tl);
     const side = add([td[0], td[1], 0], mul(qrot(q, Y1), 0.3));
     const fl = norm([side[0], side[1], 0], X1), hz = Math.sqrt(1 - dz * dz);
@@ -173,24 +236,38 @@ export function leg(P, S, at, twist, yaw, pitch, free, point = 0.5) {
 
 // An arm reaching its palm to `h.at`, fingers along `h.f`, palm facing `h.n`.
 export function arm(P, S, h) {
+  const k = P.k;
+  if (h.track) follow(P, S.arm, h.track, S.i * 6);
+  else aim(P, S, h);
+  hand(P, S, h, k);
+}
+
+function aim(P, S, h) {
   const k = P.k, ch = P.q[4], sh = P.p[S.arm.a], R = BEND[S.i].arm;
   // Hands keep to the front and outside of the shoulder.
-  let v = qrot(qi(ch), mul(sub(h.at, sh), 1 / k));
+  const v = qrot(qi(ch), mul(sub(h.at, sh), 1 / k));
   v[0] = S.sg * softMax(v[0] * S.sg, -0.3, 0.1);
   v[2] = softMax(v[2], 0.06 - 0.5 * Math.max(0, v[0] * S.sg), 0.1);
-  // Too close to the shoulder, the hand is carried out the usual way.
-  const vl = len(v);
-  if (vl < 0.5) v = madd(v, R.n, (0.5 - vl) * 1.1);
-  let at = above(add(sh, mul(qrot(ch, v), k)), 0.08 * k);
-  // The same over the turf: out along the ground.
-  const g = sub(at, sh), gl = len(g);
-  if (gl < 0.42 * k) {
-    const w0 = add(qrot(ch, R.n), [g[0] * 0.5, g[1] * 0.5, 0]);
-    at = [at[0] + w0[0] * (0.42 * k - gl) * 1.2, at[1] + w0[1] * (0.42 * k - gl) * 1.2, at[2]];
+  let g = mul(qrot(ch, v), k);
+  g[2] = softMax(sh[2] + g[2], 0.08 * k, 0.04 * k) - sh[2];
+  // Too close to the shoulder, the hand is carried out the usual way, or
+  // along the turf when the shoulder is down on it.
+  const gl = len(g), room = 0.5 * k;
+  if (gl < room) {
+    const w0 = qrot(ch, R.n), lowS = 1 - sat((sh[2] / k - 0.15) / 0.4);
+    const out = qrot(ch, [S.sg, 0.3, 0.3]);
+    const way = [lerp(w0[0], out[0], lowS), lerp(w0[1], out[1], lowS), w0[2] * (1 - lowS)];
+    const push = ((room - gl) * (room - gl)) / room;
+    g = madd(g, way, push * 1.6);
+    g[2] = softMax(sh[2] + g[2], 0.08 * k, 0.04 * k) - sh[2];
   }
-  const to = norm(sub(at, sh), qrot(ch, R.n));
-  const wrist = above(madd(at, to, -0.09 * k), 0.07 * k);
+  const at = add(sh, g);
+  const to = norm(g, qrot(ch, R.n));
+  const wrist = madd(at, to, -Math.min(0.09 * k, 0.25 * len(g)));
   reach(P, S.arm, "arm", S, ch, wrist, h.twist || 0, 0.04 * k, 0.04, 0.2);
+}
+
+function hand(P, S, h, k) {
   const L = norm(sub(P.p[S.hand], P.p[S.arm.b]));
   const base = P.q[S.arm.b];
   let q = base;
@@ -234,12 +311,3 @@ export function holdBall(P, G, off = null, twist = 0) {
 }
 
 export function done(P) { finish(P); return P; }
-
-// Where a foot is in one stride. `c` cycles; `duty` share on the ground;
-// `A` half the ground covered in stance. Returns [along, lift, down].
-export function stride(c, duty, A, lift) {
-  c -= Math.floor(c);
-  if (c < duty) { const u = c / duty; return [A * (1 - 2 * u), 0, u]; }
-  const u = (c - duty) / (1 - duty), e = u * u * (3 - 2 * u);
-  return [A * (2 * e - 1), lift * Math.sin(Math.PI * u), -1 - u];
-}

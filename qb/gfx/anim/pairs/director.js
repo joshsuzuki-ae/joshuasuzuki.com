@@ -25,7 +25,7 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
-import { withTakedown } from "./takedown/index.js";
+import { withTakedown, UNDER } from "./takedown/index.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
@@ -327,7 +327,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
 
   function keep(id, P, kept, meta, share, mix = share, under = null) {
     const old = live.get(id);
-    live.set(id, { P: P.twin(), of: P, was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix });
+    const now = { P: P.twin(), of: P, was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix };
+    if (takedown) { now.share = share; now.kept = share < 1 ? kept.twin() : null; }
+    live.set(id, now);
     const tr = recording.pose(tick, id, meta, world(kept), share, between && get ? () => under || own(id) : null);
     tr.holds = meta.kind === "tackle" || meta.kind === "sack";
   }
@@ -550,22 +552,35 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
   }
 
-  // Men joining the struggle leave whatever held them here.
+  // Men joining the struggle leave whatever held them here. What was on
+  // them stays underneath while they ease in.
+  const seized = new Map();
   function seize() {
     for (const m of down.P.men) {
-      if (!taken(m.id) || seized.has(m.id)) continue;
-      seized.add(m.id);
-      const p = s.byId[m.id];
-      for (const [k, o] of [...pairs]) if (o.a === p || o.b === p) drop(k, o, [p]);
-      if (watch) watch.forget(m.id);
-      loose.delete(m.id); edits.delete(m.id); live.delete(m.id); shown.delete(m.id); before.delete(m.id);
+      if (!taken(m.id)) continue;
+      let H = seized.get(m.id);
+      if (!H) {
+        const p = s.byId[m.id], e = live.get(m.id);
+        H = { left: Math.round(UNDER / DT), e: e || null, from: man(p), P: e && !e.edit ? e.P.twin() : null };
+        seized.set(m.id, H);
+        for (const [k, o] of [...pairs]) if (o.a === p || o.b === p) drop(k, o, [p]);
+        if (watch) watch.forget(m.id);
+        loose.delete(m.id); edits.delete(m.id); live.delete(m.id); shown.delete(m.id); before.delete(m.id);
+        if (e && !e.edit) live.set(m.id, e);
+      }
+      if (!H.e) continue;
+      if (H.left-- <= 0) { H.e = H.P = null; live.delete(m.id); continue; }
+      if (H.e.edit) { live.set(m.id, H.e); recording.edit(tick, m.id, H.e.meta, scaleEdit(H.e.edit, scale)); }
+      else {
+        const q = man(s.byId[m.id]), d = [q.x - H.from.x, q.y - H.from.y, 0], P = H.P.twin().shift(d), K = H.e.kept;
+        keep(m.id, P, K ? K.twin().shift(d) : P, H.e.meta, H.e.share ?? 1, H.e.mix);
+      }
     }
     if (!fall || fall.plan !== down.P) {
       const rest = down.lying(), a = s.byId[down.R.carrier], b = s.byId[down.R.by];
       fall = { take: down, plan: down.P, on: fall && fall.take ? fall.on : false, a, b, sides: fall && fall.take ? fall.sides : new Map(), c: { t: 0, poses: rest, core: { rest, poses: rest } } };
     }
   }
-  const seized = new Set();
 
   function once() {
     tick++;
