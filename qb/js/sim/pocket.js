@@ -83,6 +83,7 @@ export const POCKET = {
   freeDue: 0.95, // seconds after the top of the drop before which he doesn't arrive
   freeWait: 1.0, // most of that he spends reading before he comes
   freeRun: 6.2, // yd/s he means to come at once he does
+  recover: 6.0, // yd/s an end who bit on a boot's fake comes back at
   // Double teams.
   doubleFrom: 0.35, // seconds before a spare blocker joins a neighbour
   doubleReach: 4,
@@ -813,7 +814,9 @@ function freeStep(state, r, b, dt) {
   let ax = qb.x + qb.vx * lead;
   let ay = qb.y + qb.vy * lead;
   const climbed = won && state.pocket.up > 0;
-  if (rs.edge && r.y > qb.y + 0.5 && !(won && rs.move === "inside") && !climbed) {
+  // The end left alone on a boot has no arc to run: he goes at the man.
+  const bootEnd = !won && (rs.contain || rs.chaseFake) && !state.scramble && !state.qbRunner;
+  if (rs.edge && r.y > qb.y + 0.5 && !(won && rs.move === "inside") && !climbed && !bootEnd) {
     // The arc: a quarterback who climbs makes him overshoot.
     const k = away && !won ? 1 : clamp((r.y - qb.y - 0.5) / 3, 0, 1) * clamp((d - 1.2) / 3, 0, 1) + (state.moveUntil ? 0.6 : 0);
     ax += rs.side * 0.6 * k;
@@ -866,6 +869,17 @@ function freeStep(state, r, b, dt) {
   const sp = hypot(r.vx, r.vy);
   const c = sp > 1 ? (r.vx * (qb.x - r.x) + r.vy * (qb.y - r.y)) / (sp * d) : 1;
   if (!away && c < 0.85 && d < 5) speed = Math.min(speed, 2.5 + 4 * Math.max(0, c));
+  if (bootEnd) {
+    // Headed the wrong way: plant and come back, without swinging wide.
+    if (rs.chaseFake) speed = Math.min(speed, POCKET.recover);
+    if (c < 0.2 && d > 1.5) {
+      brake(r, dt, 1);
+      return;
+    }
+    if (c < 0.85) speed = Math.min(speed, 2.2 + 6 * Math.max(0, c - 0.2));
+    steer(r, ax, ay, dt, { arrive: false, speed, turn: 1.4, drive });
+    return;
+  }
   steer(r, ax, ay, dt, { arrive: false, speed, turn: away ? 1.1 : 1.3, drive });
 }
 
@@ -993,7 +1007,7 @@ function helpStep(state, b, dt) {
   let nd = 3.5;
   for (const rr of state.rushers) {
     if (k.only && !k.only.has(rr.id)) continue;
-    if (rr.rush.phase !== "free" || rr.down > 0) continue;
+    if (rr.rush.phase !== "free" || rr.down > 0 || rr.rush.chaseFake) continue;
     const g = dist(rr, b);
     if (g < nd && rr.y > b.y - 1) {
       nd = g;

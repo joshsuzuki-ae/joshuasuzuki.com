@@ -212,6 +212,20 @@ test("climbing up into the line buys no time", () => {
   assert.ok(lasted(3) < lasted(0));
 });
 
+test("the end who bites on a boot's fake comes back without swinging behind the quarterback", () => {
+  each((o) => {
+    const s = snap({ ...o, formation: "aceTwins", concept: "paBoot" });
+    const r = s.rushers.find((d) => d.rush.contain || d.rush.chaseFake);
+    assert.ok(r);
+    Object.assign(r.rush, { contain: false, chaseFake: true });
+    s.containId = null;
+    let behind = 0;
+    until(s, 12, () => (behind = Math.max(behind, s.qb.y - r.y)));
+    assert.ok(behind < 1.5 || r.missed, `${behind} yd behind`);
+    assert.ok(s.tackle || s.result?.kind === "sack");
+  });
+});
+
 test("screens keep the earlier pocket and the same seed plays the same", () => {
   const s = snap({ concept: "rbScreen", formation: "gunDoubles" });
   assert.equal(shaped(s), false);
