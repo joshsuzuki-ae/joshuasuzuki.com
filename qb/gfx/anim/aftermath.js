@@ -9,7 +9,7 @@
 // something, every frame passes through untouched.
 import { whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
-import { drawnEarly } from "./layers/takedown/early.js";
+import { drawnEarly, fallersOf } from "./layers/takedown/early.js";
 import { keepFrames } from "./layers/takedown/frames.js";
 
 // Seconds of aftermath worth holding the replay for.
@@ -31,6 +31,9 @@ export function createAftermath(core) {
   const kept = { state: null, id: 0, dt: 0, last: 0, onward: false };
   let news = null, run = null, clock = null, armed = null, slotWas = null;
   let live = null; // { of, s, at }: when the live aftermath of a play began
+  // However the time after the whistle is shown, the man who made the
+  // tackle is the one down with the carrier.
+  if (core.driver && core.driver.setFallers) core.driver.setFallers((s, set) => (core.contact ? fallersOf(s, set) : set));
 
   function arm(s) {
     const slot = core.contact || null;

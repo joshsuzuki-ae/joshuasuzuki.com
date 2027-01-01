@@ -196,6 +196,10 @@ test("live, replayed, scrubbed and skipped, it is the same tackle", () => {
     assert.equal(core.contactError, null);
   }
   assert.equal(JSON.stringify(T), was, "the record is left alone");
+  // A bystander guessed to have made the tackle stays on his feet.
+  const other = L.s.defense.find((d) => d.id !== T.by).id;
+  const after = fresh.update({ state: L.s, theme: env.theme, now: L.now + 2, lead: 0, cut: true, contactReplay: true, fallers: new Set([T.carrier, other]), deadFor: 0.5 });
+  assert.deepEqual([...after.ctx.fallers], [T.carrier, T.by]);
 });
 
 test("enlarged figures at a low frame rate go down the same way", () => {

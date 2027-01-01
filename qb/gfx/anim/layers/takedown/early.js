@@ -22,3 +22,13 @@ export function tackleOf(s) {
 // and lie on the ground at `s.tackle.t1`. False where the fall still
 // begins at the whistle, or there is none.
 export const drawnEarly = (s) => tackleOf(s) !== null;
+
+// Who lies on the ground after the whistle. Where a result names nobody,
+// the game guesses the nearest man; a drawn struggle knows who it was.
+export function fallersOf(s, set) {
+  if (!set || set.size !== 2) return set;
+  const T = tackleOf(s);
+  if (!T) return set;
+  const c = idOf(T.carrier), d = idOf(T.by);
+  return set.has(c) && !set.has(d) ? new Set([c, d]) : set;
+}
