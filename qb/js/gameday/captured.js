@@ -2064,7 +2064,10 @@ export function createCaptured(lib) {
     // free:back <-> free as a lineman slows on a throw) has no jump in P;
     // restarting a fade there only froze the joints for a frame.
     const nearZeroW = sameBase && ((riseBase(r.key) && riseGait(key) && w < 0.1) || (riseGait(r.key) && riseBase(key) && r.w < 0.1));
-    const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
+    // (A man who waits through the rise has the standing take on him by
+    // the time he sets off: that change is eased.)
+    const leavesIdle = state.physics === 2 && pose.rise > 0 && baseTag(r.key) !== baseTag(key) && (baseTag(r.key) === 3 || baseTag(key) === 3);
+    const snapSmooth = pose.rise < 1 && !leavesIdle && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
     const riseLegsOnly = key !== r.key && pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     r.onSteps = stepped;
     if (!stepped || kind !== "pocket") r.dropped = null;
