@@ -4,7 +4,7 @@
 // the difference to the tackle's pose.
 import { createInertia } from "../inertia.js";
 import { Pose, blankPose, blendPose } from "../rig.js";
-import { clamp, len, sub, mul, sat, qangle, qm, qi, smooth, clampLen } from "../math.js";
+import { clamp, len, sub, mul, sat, qangle, qm, qi, qrv, rv, smooth, clampLen } from "../math.js";
 import { createFeet } from "./feet.js";
 
 const NEAR = 3.2; // yards from the carrier within which a chaser is remembered
@@ -105,6 +105,14 @@ function closeOf(P, m, far) {
 
 export const canEnter = (m, t) => t - m.from < LATE;
 
+// The pose a step before `Q`, carried back from the step on to `Q1`, so
+// that a turn already under way is not added on top of the one he had.
+export function stepBack(Q, Q1) {
+  const T = Q.clone().shift([Q.p[1][0] - Q1.p[1][0], Q.p[1][1] - Q1.p[1][1], 0]);
+  for (let i = 1; i < T.q.length; i++) T.q[i] = qm(qrv(clampLen(rv(qm(Q.q[i], qi(Q1.q[i]))), 0.15)), Q.q[i]);
+  return T;
+}
+
 // `seen.now` was drawn `h` seconds before `Q`. `T` is the tackle's pose at
 // that moment and `Q1` its pose `h` seconds on.
 export function createEntry(P, m, seen, T, Q, Q1, h, scale) {
@@ -122,7 +130,9 @@ export function createEntry(P, m, seen, T, Q, Q1, h, scale) {
   const v0 = E0 ? clampLen(sub(mul(sub(E.p[1], E0.p[1]), 1 / h), tv), 9 * scale) : [0, 0, 0];
   const v1 = clampLen(v0, Math.max(3 * scale, (2.5 * len(x0)) / close));
   const go = [tv[0] * dur - x0[0], tv[1] * dur - x0[1]];
-  const feet = createFeet(E, E0, h, Q, Math.max(dur + 0.06, close + 0.12, 0.36), go);
+  // Going down soon, his feet come along with him at once.
+  const left = (m.goes ? m.goes[1] : P.t1) - m.from, soon = !m.stays && (left < 0.8 || (!m.i && P.kind === "hit") || (m.lead && P.kind === "dive"));
+  const feet = createFeet(E, E0, h, Q, soon ? clamp(left * 0.8, 0.36, 0.5) : Math.max(dur + 0.06, close + 0.12, 0.36), go, soon);
   const out = new Pose(Q.build);
   let first = true, t = h;
   return {

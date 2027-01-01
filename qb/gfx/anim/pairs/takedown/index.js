@@ -10,7 +10,7 @@ import { buildOf as usualBuild, snapSeed } from "../sim-adapter.js";
 import { clamp, sat, smooth, smoother, wrap, lerp } from "../math.js";
 import { tackleOf, readTackle, sameLayout, markOf, begun, STRAIGHT } from "./read.js";
 import { recorded, fromFrames, fromTrail, headingOf, heldOffset, guessBearing, coastPath, evenPath } from "./past.js";
-import { canEnter, createEntry } from "./enter.js";
+import { canEnter, createEntry, stepBack } from "./enter.js";
 import { createInside } from "./inside.js";
 import { makePlan } from "./plan.js";
 import { createPoser } from "./pose.js";
@@ -204,7 +204,7 @@ function createTake(scale, build, seed) {
 // Lays tackles over a contact session (createSession in director.js).
 export function withTakedown(make, opts = {}) {
   const build = opts.build || usualBuild;
-  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), entries = new Map(), lastT = null, rec = null, clock = null, size = 1, prior = null, before = [], after = [];
+  let takes = new WeakMap(), cur = null, slots = null, bodies = null, ways = new Map(), entries = new Map(), lastT = null, lag = 0, taped0 = false, rec = null, clock = null, size = 1, prior = null, before = [], after = [];
   const hook = {
     // For the director: the tackle under way in `s` at `t`.
     of(s, t) {
@@ -275,7 +275,7 @@ export function withTakedown(make, opts = {}) {
       const lead = s.phase === "dead" ? 0 : Math.min(f.lead || 0, 0.05);
       let t = f.t ?? s.t + (s.phase === "dead" ? f.deadFor || 0 : lead);
       if (!T || !begun(T, t)) {
-        slots = bodies = null; lastT = null;
+        slots = bodies = null; lastT = null; lag = 0;
         cur = T ? find(s, replay) || null : null;
         prior = s.offense;
         return inner.update(f, read, drawn);
@@ -291,6 +291,16 @@ export function withTakedown(make, opts = {}) {
         const tape = f.tape || (f.frame && f.frame.tape) || null, taped = replay ? lastStep(s, tape) : null;
         take.sync(s, T, t, taped ? (id) => taped(id) || s.byId[id] : (id) => s.byId[id], !replay && !f.cut, tape);
       } else if (s.phase === "dead") take.deadAt = s.t;
+      // A tape that runs on into its ending skips a step at the whistle.
+      // That step is taken up over the moments after.
+      if (lag || taped0) {
+        const on = !f.cut && !f.rewound && lastT !== null && clock === take && s.phase === "dead" && f.dt >= 0;
+        if (!on) lag = 0;
+        else if (taped0 && !s.tape) { const skip = t - lastT - f.dt; lag = skip > 1e-3 && skip < 0.05 && f.dt > 0 ? skip : 0; }
+        else lag = Math.max(0, lag - 0.1 * f.dt);
+        t -= lag;
+      }
+      taped0 = !!s.tape;
       cur = take;
       const base = inner.update(f, read, drawn);
       const P = take.P, [x, y] = take.place(s, t, lead);
@@ -329,7 +339,7 @@ export function withTakedown(make, opts = {}) {
             const Q1 = kept ? inside.again(m, next[i]) : next[i];
             let T0 = was && t - dt >= m.from - 1e-4 ? was[i] : null;
             if (T0 && kept) T0 = inside.again(m, T0);
-            if (!T0) T0 = Q.clone().shift([Q.p[1][0] - Q1.p[1][0], Q.p[1][1] - Q1.p[1][1], 0]);
+            if (!T0) T0 = stepBack(Q, Q1);
             N = createEntry(P, m, seen, T0, Q, Q1, dt, scale);
           }
           entries.set(m.id, N);
