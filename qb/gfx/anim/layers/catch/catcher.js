@@ -949,7 +949,8 @@ export function holdCatch(C, m, F, dt, size, below) {
     // Which hands have it.
     const solo = (i) => dist(r, [(i ? -1 : 1) * z.half, 0, 0]) / A;
     if (C.one < 0 && !C.relSet && Math.max(solo(0), solo(1)) > 1.25) { C.one = solo(0) < solo(1) ? 0 : 1; C.two0 = 0.6; }
-    else if (C.one < 0 && Math.max(solo(0), solo(1)) > 1.3) { C.one = solo(0) < solo(1) ? 0 : 1; C.two0 = 0.75; }
+    // (Hands that reached it together keep it together.)
+    else if (C.one < 0 && C.relSet && Math.max(solo(0), solo(1)) > (S === OVER || C.hands0 > 0.8 ? 1.7 : 1.3)) { C.one = solo(0) < solo(1) ? 0 : 1; C.two0 = 0.75; }
   }
   // The spot he took it at turns only part way with him at first.
   const lag = clamp(wrap(C.f0 - m.frame.face), -0.6, 0.6) * 0.35 * (1 - own) * (1 - smooth(0.05, 0.3, t));

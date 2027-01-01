@@ -361,7 +361,7 @@ export function arrival(f, s, p, out, def = false) {
 // The same on the measured bodies, run forward with the steering the
 // simulation itself gives a man going for the ball. A receiver who has
 // left his route (scramble drill, screens) keeps his earlier legs.
-const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1 } };
+const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
 const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
 const onRoute = (s, p) => {
   const run = p.route && p.route.run;
