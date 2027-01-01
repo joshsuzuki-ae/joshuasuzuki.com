@@ -8,6 +8,7 @@ import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
+import { hitOf, struggleFace } from "./struggle.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -666,10 +667,12 @@ export function tacklePlan(state, fallers) {
   if (d) {
     const gx = c.x - d.x;
     const gy = c.y - d.y;
-    const dvx = d.vx || 0;
-    const dvy = d.vy || 0;
-    const cvx = c.vx || 0;
-    const cvy = c.vy || 0;
+    // (After a struggle both are at rest: the hit is as they met.)
+    const met = hitOf(state, c, d);
+    const dvx = met ? met.dvx : d.vx || 0;
+    const dvy = met ? met.dvy : d.vy || 0;
+    const cvx = met ? met.cvx : c.vx || 0;
+    const cvy = met ? met.cvy : c.vy || 0;
     const sd = hypot2(dvx, dvy);
     const sc = hypot2(cvx, cvy);
     // He comes at the man; on top of him already, the way he was running.
@@ -689,7 +692,7 @@ export function tacklePlan(state, fallers) {
     const bend = clamp(0.45 * dSide * stand, -0.75 * hit, 0.75 * hit);
     const into = Math.min(0, cvx * fx + cvy * fy);
     const way = Math.atan2(fy * (hit - into) + fx * bend + cvy, fx * (hit - into) - fy * bend + cvx);
-    const back = Math.abs(angleDiff(way, c.facing)) > BEHIND;
+    const back = Math.abs(angleDiff(way, met ? met.facing : c.facing)) > BEHIND;
     // He ends along the man's legs, on the side of them he came from, his
     // head beside the man's hip; from straight behind or straight on,
     // either side.
@@ -2876,6 +2879,10 @@ function protecting(p, state) {
 function wantFace(p, state, was, replay) {
   const phase = state.phase;
   if (phase === "presnap" || p.side !== "O") return p.facing;
+  if (state.tackle) {
+    const held = struggleFace(state, p);
+    if (held !== null) return held;
+  }
   if (p === state.qb && state.drop && state.drop.run && riding(state)) {
     // A called run: he turns to the back coming for the ball. (He has no
     // read to look at, and the simulation gives him no facing here.)
