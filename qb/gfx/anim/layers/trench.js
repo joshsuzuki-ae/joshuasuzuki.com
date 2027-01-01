@@ -150,7 +150,7 @@ export default function create() {
     // So does a back out of the mesh he ran through or out of a fake, and
     // one whom a handoff at the mesh makes a blocker (s.runFit.t0).
     const fake = F.play.playAction;
-    const joined = (!!sb && sb.from !== undefined) || (!!fake && fake.rb === m.it.p.id && Number.isFinite(fake.out)) || (!!mesh && mesh.rb === m.it.p.id && m.it.p.routeKey !== "mesh" && Number.isFinite(mesh.at) && (mesh.kind === "rpo" || mesh.kind === "option"));
+    const joined = (!!sb && sb.from !== undefined) || (!!fake && fake.rb === m.it.p.id && Number.isFinite(fake.out)) || (!!mesh && mesh.rb === m.it.p.id && Number.isFinite(mesh.at) && (mesh.kind === "rpo" || mesh.kind === "option"));
     if (!cut && !(o && o.on) && (joined || (given && m.it.p.pos !== "OL")) && m.anim.started) {
       o ||= of(m);
       if (o.fresh) { o.fresh = false; o.w = 0; o.joins = true; }
