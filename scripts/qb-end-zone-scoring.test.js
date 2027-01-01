@@ -142,7 +142,7 @@ function runRawSnap(game, sc, { hutTicks, throwTick, targetId, throwType, lookOn
   return s;
 }
 
-function runFlowSnap(env, game, sc, { targetId, throwType, tThrow }) {
+function runFlowSnap(env, game, sc, { targetId, throwType, tThrow, atTick = null }) {
   const { app, flow } = env;
   app.game = game;
   flow.startPreparedSnap(game, sc, { huddle: false });
@@ -158,7 +158,7 @@ function runFlowSnap(env, game, sc, { targetId, throwType, tThrow }) {
       const queuedBefore = s.queuedHuts || 0;
       flow.doSnap();
       if (s.huts !== hutsBefore || (s.queuedHuts || 0) !== queuedBefore || s.phase === "live") hutTicks.push(tick);
-    } else if (!threw && s.phase === "live" && s.t >= tThrow) {
+    } else if (!threw && s.phase === "live" && (atTick === null ? s.t >= tThrow : tick === atTick)) {
       const p = s.byId[targetId];
       if (p) flow.throwTo(targetId, throwType || autoThrowType(s, p));
       throwTick = tick;
@@ -172,6 +172,52 @@ function runFlowSnap(env, game, sc, { targetId, throwType, tThrow }) {
   // Finish any run film synchronously so settle runs
   if (app.runFilm) flow.skipFilm();
   return { state: app.state, entry: app.lastEntry, trace: { hutTicks, throwTick, targetId, throwType, lookOnLive: true } };
+}
+
+// The engine now scores nearly every touchdown itself, so a scored completion
+// can be handed to snap-flow the way a miss used to arrive: no touchdown, and
+// yards counted on past the goal line.
+function miss(r, over) {
+  if (!r || r.kind !== "complete" || !r.td) return r;
+  const { td, ...rest } = r;
+  return { ...rest, yards: Math.round((r.yards + over) * 10) / 10 };
+}
+
+function missOn(flow, app, over) {
+  const tick = flow.tick;
+  let armed = null;
+  flow.tick = (...args) => {
+    const st = app.state;
+    if (st && st !== armed && !st.result) {
+      armed = st;
+      let result = st.result;
+      Object.defineProperty(st, "result", {
+        configurable: true,
+        enumerable: true,
+        get: () => result,
+        set: (r) => {
+          result = miss(r, over);
+          if (r) Object.defineProperty(st, "result", { configurable: true, enumerable: true, writable: true, value: result });
+        },
+      });
+    }
+    return tick(...args);
+  };
+}
+
+// The first throw on this snap that is caught for a touchdown, found on the
+// raw engine. `hutTicks` are the ticks the flow snaps on.
+function findTouchdownThrow(game, sc, hutTicks, { throwType = null, targets = ["o_Z", "o_X", "o_Y", "o_H", "o_RB"], times = [2.0, 2.6, 1.6, 3.0, 1.2] } = {}) {
+  const liveTick = hutTicks.at(-1) + 1;
+  for (const tThrow of times) {
+    for (const targetId of targets) {
+      const throwTick = liveTick + Math.ceil(tThrow / DT);
+      const raw = runRawSnap(game, sc, { hutTicks, throwTick, targetId, throwType, lookOnLive: true });
+      const r = raw.result;
+      if (r && r.kind === "complete" && r.catcher === targetId && !r.turnover && !r.fumble && raw.los + r.yards >= GOAL_OPP) return { targetId, throwTick };
+    }
+  }
+  return null;
 }
 
 // Build Dec 23 McCarthy Daily once for the suite
@@ -241,26 +287,46 @@ test("scoreGoalLine: handles completions, toe-taps, scrambles, runs, and leaves 
   }
 });
 
-test("December 23 McCarthy snap 4: Z's end-zone catch scores a touchdown in QB1 and First Person with every reader in agreement", () => {
-  const sc4 = DEC23_DAILY.scenarios[3];
-  assert.equal(sc4.los, 64, "Dec 23 McCarthy snap 4 starts at OPP 36 (los = 64)");
-  const toGoal = GOAL_OPP - sc4.los;
-
+test("an end-zone catch from OPP 36 scores a touchdown in QB1 and First Person with every reader in agreement", () => {
   const cases = [
-    { label: "QB1", snapOptions: null, throwType: null, tThrow: 2.6 },
-    { label: "First Person", snapOptions: { ...SNAP_OPTIONS, playerEyes: true }, throwType: "lob", tThrow: 1.85 },
+    { label: "QB1", snapOptions: null, throwType: null },
+    { label: "First Person", snapOptions: { ...SNAP_OPTIONS, playerEyes: true }, throwType: "lob" },
   ];
+  const gameFor = (tc, sc) => makeFreshGame(DEC23_DAILY.knobs, { ...DEC23_REQ.options, ...(tc.snapOptions ? { snapOptions: tc.snapOptions } : null) }, [sc]);
+  const envFor = (tc) => makeFlowEnv({ playbook: "mccarthy", dateKey: "2026-12-23", snapOptions: tc.snapOptions });
 
-  for (const tc of cases) {
-    const opts = { ...DEC23_REQ.options, ...(tc.snapOptions ? { snapOptions: tc.snapOptions } : null) };
-    const game = makeFreshGame(DEC23_DAILY.knobs, opts, DEC23_DAILY.scenarios);
+  // A McCarthy snap from OPP 36 on which both games have a touchdown throw.
+  const sit = { daily: true, weather: { kind: "clear", mph: 3, wind: { x: 0, y: 0 } }, down: 1, togo: 10, los: 64, ballX: CENTER_X, quarter: "Q4", clock: "4:12", score: -3, us: 20, them: 23, runCredibility: 0.6 };
+  const rng = createRng("end-zone-scoring-opp-36");
+  let sc4 = null;
+  let throws = null;
+  for (let i = 0; i < 40 && !throws; i++) {
+    sc4 = buildScenario(rng, sit, DEC23_DAILY.knobs, { book: "mccarthy" });
+    const found = [];
+    for (const tc of cases) {
+      const game = gameFor(tc, sc4);
+      const { trace } = runFlowSnap(envFor(tc), game, sc4, { targetId: "o_Z", throwType: tc.throwType, tThrow: Infinity });
+      const pick = trace.hutTicks.length ? findTouchdownThrow(game, sc4, trace.hutTicks, { throwType: tc.throwType, times: [2.6, 2.2, 3.0, 1.85] }) : null;
+      if (!pick) break;
+      found.push(pick);
+    }
+    if (found.length === cases.length) throws = found;
+  }
+  assert.ok(throws, "a snap from OPP 36 has a touchdown throw in both games");
+  const toGoal = GOAL_OPP - sc4.los;
+  assert.equal(toGoal, 36);
 
-    const env = makeFlowEnv({ playbook: "mccarthy", dateKey: "2026-12-23", snapOptions: tc.snapOptions });
-    const { state, entry, trace } = runFlowSnap(env, game, sc4, { targetId: "o_Z", throwType: tc.throwType, tThrow: tc.tThrow });
+  for (const [i, tc] of cases.entries()) {
+    const game = gameFor(tc, sc4);
+    const env = envFor(tc);
+    const over = 9.2;
+    missOn(env.flow, env.app, over);
+    const { state, entry, trace } = runFlowSnap(env, game, sc4, { targetId: throws[i].targetId, throwType: tc.throwType, atTick: throws[i].throwTick });
     const raw = runRawSnap(game, sc4, trace);
-    assert.equal(raw.result.kind, "complete", `${tc.label}: Z completes the catch`);
-    assert.ok(!raw.result.td, `${tc.label}: raw engine missed the touchdown`);
-    assert.ok(raw.los + raw.result.yards > GOAL_OPP, `${tc.label}: raw engine counted yards past the goal line (${raw.result.yards})`);
+    raw.result = miss(raw.result, over);
+    assert.equal(raw.result.kind, "complete", `${tc.label}: ${throws[i].targetId} completes the catch`);
+    assert.ok(!raw.result.td, `${tc.label}: raw result missed the touchdown`);
+    assert.ok(raw.los + raw.result.yards > GOAL_OPP, `${tc.label}: raw result counted yards past the goal line (${raw.result.yards})`);
     const rawGrade = gradeSnap(raw);
 
     // Result, yards, touchdown count, passer rating, shared text
@@ -334,36 +400,6 @@ test("multi-snap sweep: every ended play through snap-flow satisfies the goal-li
   let nonGainPlays = 0;
   let toeTapsInEndZone = 0;
   let played = 0;
-
-  // The engine now scores nearly every touchdown itself, so on every other
-  // play a scored completion reaches snap-flow the way a miss used to: no
-  // touchdown, and yards counted on past the goal line.
-  const miss = (r, over) => {
-    if (!r || r.kind !== "complete" || !r.td) return r;
-    const { td, ...rest } = r;
-    return { ...rest, yards: Math.round((r.yards + over) * 10) / 10 };
-  };
-  const missOn = (flow, app, over) => {
-    const tick = flow.tick;
-    let armed = null;
-    flow.tick = (...args) => {
-      const st = app.state;
-      if (st && st !== armed && !st.result) {
-        armed = st;
-        let result = st.result;
-        Object.defineProperty(st, "result", {
-          configurable: true,
-          enumerable: true,
-          get: () => result,
-          set: (r) => {
-            result = miss(r, over);
-            if (r) Object.defineProperty(st, "result", { configurable: true, enumerable: true, writable: true, value: result });
-          },
-        });
-      }
-      return tick(...args);
-    };
-  };
 
   for (const { book, sc } of snaps) {
     const baseOptions = { dateKey: "2026-12-23", playbook: book, terminology: "book", asyncAnalyze: true };
@@ -501,51 +537,72 @@ test("QB scramble slide at or past the goal line scores a touchdown via flow.act
 });
 
 test("Situations: end-zone catch credits only yards to goal line and never shows Moves the chains beside Touchdown!", async () => {
-  const sitHooks = {};
-  const env = makeFlowEnv({ playbook: "shanahan", dateKey: "2026-12-23", sitHooks });
-  const sitCtrl = createSituationsController({ app: env.app, flow: env.flow, prefs: env.prefs, ui: env.ui });
-  Object.assign(sitHooks, {
-    tickPresnap: sitCtrl.tickPresnap,
-    applyCommandCost: sitCtrl.applyCommandCost,
-    onBeforeSnap: sitCtrl.onBeforeSnap,
-    onSnapCompleted: sitCtrl.onSnapCompleted,
-  });
-
-  const game = sitCtrl.start("2003-mnf-colts-down-21-bucs", { seed: "2003-mnf-colts-down-21-bucs:2026-12-23", asyncAnalyze: false });
-  const sc = env.app.scenario;
-  assert.equal(sc.los, 88, "2003 Colts-Bucs starts at OPP 12 (los = 88)");
-  const toGoal = GOAL_OPP - sc.los;
+  const open = (seed, asyncAnalyze = false) => {
+    const sitHooks = {};
+    const env = makeFlowEnv({ playbook: "shanahan", dateKey: "2026-12-23", sitHooks });
+    const sitCtrl = createSituationsController({ app: env.app, flow: env.flow, prefs: env.prefs, ui: env.ui });
+    Object.assign(sitHooks, {
+      tickPresnap: sitCtrl.tickPresnap,
+      applyCommandCost: sitCtrl.applyCommandCost,
+      onBeforeSnap: sitCtrl.onBeforeSnap,
+      onSnapCompleted: sitCtrl.onSnapCompleted,
+    });
+    const game = sitCtrl.start("2003-mnf-colts-down-21-bucs", { seed, asyncAnalyze });
+    return { env, game, sc: env.app.scenario };
+  };
 
   // Play the snap live through Situations + snap-flow and record the exact tick trace
-  let clockMs = 0;
-  let tick = 0;
-  const hutTicks = [];
-  let throwTick = -1;
-  let threw = false;
-  for (let i = 0; i < 1000 && !env.app.recorded; i++) {
-    const s = env.app.state;
-    if (s.phase === "presnap") {
-      const hutsBefore = s.huts;
-      env.flow.doSnap();
-      if (s.huts !== hutsBefore || s.phase === "live") hutTicks.push(tick);
-    } else if (!threw && s.phase === "live" && s.t >= 2.0) {
-      env.flow.throwTo("o_Z", "lob");
-      throwTick = tick;
-      threw = true;
+  const play = (env, pick) => {
+    let clockMs = 0;
+    let tick = 0;
+    const hutTicks = [];
+    let throwTick = -1;
+    for (let i = 0; i < 1000 && !env.app.recorded; i++) {
+      const s = env.app.state;
+      if (s.phase === "presnap") {
+        const hutsBefore = s.huts;
+        env.flow.doSnap();
+        if (s.huts !== hutsBefore || s.phase === "live") hutTicks.push(tick);
+      } else if (!pick) {
+        break;
+      } else if (tick === pick.throwTick && s.phase === "live") {
+        env.flow.throwTo(pick.targetId, "lob");
+        throwTick = tick;
+      }
+      clockMs += 1000 * DT;
+      env.flow.tick(DT, clockMs);
+      env.flow.pumpEvents();
+      tick++;
     }
-    clockMs += 1000 * DT;
-    env.flow.tick(DT, clockMs);
-    env.flow.pumpEvents();
-    tick++;
+    return { hutTicks, throwTick };
+  };
+
+  // The first deal of this situation with a touchdown lob on its opening snap.
+  let seed = null;
+  let pick = null;
+  for (let i = 0; i < 20 && !pick; i++) {
+    seed = i ? `2003-mnf-colts-down-21-bucs:${i}` : "2003-mnf-colts-down-21-bucs:2026-12-23";
+    const probe = open(seed, true);
+    const { hutTicks } = play(probe.env, null);
+    if (hutTicks.length) pick = findTouchdownThrow(probe.game, probe.sc, hutTicks, { throwType: "lob" });
   }
+  assert.ok(pick, "an opening snap of 2003 Colts-Bucs has a touchdown lob");
+
+  const { env, game, sc } = open(seed);
+  assert.equal(sc.los, 88, "2003 Colts-Bucs starts at OPP 12 (los = 88)");
+  const toGoal = GOAL_OPP - sc.los;
+  const over = 7;
+  missOn(env.flow, env.app, over);
+  const { hutTicks, throwTick } = play(env, pick);
   if (sc.analysisPromise) await sc.analysisPromise;
   await Promise.resolve();
 
-  // Confirm raw engine on the exact same ticks returned yards well past the goal line without td
-  const raw = runRawSnap(game, sc, { hutTicks, throwTick, targetId: "o_Z", throwType: "lob", lookOnLive: true });
+  // Confirm the raw result on the exact same ticks has yards well past the goal line without td
+  const raw = runRawSnap(game, sc, { hutTicks, throwTick, targetId: pick.targetId, throwType: "lob", lookOnLive: true });
+  raw.result = miss(raw.result, over);
   assert.equal(raw.result.kind, "complete");
-  assert.ok(!raw.result.td, "raw engine missed the TD on this Situations snap");
-  assert.ok(raw.result.yards > toGoal + 5, `raw engine over-counted yards (${raw.result.yards} vs ${toGoal})`);
+  assert.ok(!raw.result.td, "raw result missed the TD on this Situations snap");
+  assert.ok(raw.result.yards > toGoal + 5, `raw result over-counted yards (${raw.result.yards} vs ${toGoal})`);
   const rawGrade = gradeSnap(raw);
 
   const s = env.app.state;

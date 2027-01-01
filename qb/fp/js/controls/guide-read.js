@@ -39,6 +39,7 @@ function brokeOf(s) {
   const f = s.free;
   if (!f) return false;
   if (s.escapeDir) return false; // an assisted escape
+  if (f.tuck && !(s.moveInput && s.moveInput.manual)) return false; // an assisted run
   if (f.left || s.scramble) return true;
   return f.gait === "run" && (f.held || 0) >= FREE_GUIDE.burst;
 }
@@ -50,7 +51,9 @@ function thrownOf(s) {
 }
 
 function movedOf(s, app) {
-  if (s.steered || app.wasdSent) return app.touch ? "stick" : "keys";
+  // An assisted run starts the same feet, but nobody steered it.
+  const helped = !!s.free && !!s.free.tuck && !(s.moveInput && s.moveInput.manual);
+  if ((s.steered && !helped) || app.wasdSent) return app.touch ? "stick" : "keys";
   if (s.climbs) return "climb";
   if (s.escapeDir) return s.escapeDir < 0 ? "left" : "right";
   return null;
