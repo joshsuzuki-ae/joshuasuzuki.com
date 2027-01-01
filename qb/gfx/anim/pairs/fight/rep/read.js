@@ -69,12 +69,15 @@ const BUILD = { speed: 0.8, power: 0.55, inside: 0.7, swim: 0.6 };
 
 // The shoulder a winner in the shaped pocket goes by, given [dx, dy] his
 // way to the quarterback and `w` the side named in world x: 1 to the left
-// of that way. Coming in level with the quarterback, a win off the outside
-// (`deep`) bends round the deep side and one inside goes by upfield.
-export function shoulderOf(dx, dy, w, deep) {
+// of that way. The simulation turns him the same way round his blocker
+// however far up the arc he has been ridden, so that an outside win goes
+// by the deep side and one inside by the upfield side. Only off the
+// outside with the quarterback on the run (`chasing`) does he go by the
+// side named across that way.
+export function shoulderOf(dx, dy, w, chasing) {
   const d = hypot2(dx, dy);
   if (d < 1e-3 || !w) return 0;
-  return (-dy * w + (deep ? -0.5 : 0.5) * dx) / d > 0 ? 1 : -1;
+  return chasing ? ((-dy * w - 0.1 * dx) / d > 0 ? 1 : -1) : w;
 }
 
 // How long an ordinary rep holds on the measured clock, should the snap
@@ -224,7 +227,9 @@ export function createReader(spec) {
       const h = Math.min(0.7, Math.max(0, ahead));
       const dx = q.x - b.x + ((q.vx || 0) - (b.vx || 0)) * h, dy = q.y - b.y + ((q.vy || 0) - (b.vy || 0)) * h;
       const out = r.side || Math.sign(b.x - (s.ballX ?? 26.65)) || 1;
-      return shoulderOf(dx, dy, w, w === out);
+      // His drop early on says nothing of where he will run.
+      const chasing = w === out && (!!r.edge || a.label === "LT" || a.label === "RT") && ahead <= 1 && hypot2(q.vx || 0, q.vy || 0) > 3;
+      return shoulderOf(dx, dy, w, chasing);
     },
     // Tells the drawing underneath which shoulder he is shown taking, for
     // a win due `ahead` seconds from now, so that it sends him by that one
