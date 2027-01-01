@@ -9,11 +9,12 @@ import { screenStart, screenBody } from "../../../../js/sim/screen-play.js";
 export const timed = (s) => measured(s) || !!clockOf(s);
 
 // When p sets off, or -1 when the snap doesn't say. Given the snap `s`,
-// a screen or stalk route without a start of its own has one too.
+// a screen or stalk route without a start of its own has one too, and so
+// have the bubble and the shovel of an option play.
 export function startOf(p, s) {
   if (p && Number.isFinite(p.startAt) && p.startAt >= 0) return p.startAt;
-  if (!s || !screenPart(s, p)) return -1;
-  const at = screenStart(p);
+  if (!s) return -1;
+  const at = screenPart(s, p) ? screenStart(p) : optionPart(s, p) ? (p.route.delay || 0) + (p.releaseDelay || 0) : -1;
   return Number.isFinite(at) && at >= 0 ? at : -1;
 }
 
@@ -29,6 +30,18 @@ export function screenPart(s, p) {
   const pts = r.pts;
   return pts && pts.length && pts[pts.length - 1].stop && screenBody(s) ? key : "";
 }
+// An RPO, zone read or shovel on the measured legs: "rpo", "option",
+// "shovel", or "" for any other play.
+const readOf = (s) => { const r = s && s.rpoRun; return r && typeof r === "object" && measured(s) ? r : null; };
+export const optionOf = (s) => { const r = readOf(s); return r ? r.fam || "" : ""; };
+// What p does on such a play off the measured routes: "bubble", "shovel",
+// "stalk", or "".
+export function optionPart(s, p) {
+  const r = p && p.route;
+  if (!r || r.run || r.block || p.side === "D" || p.jetSnap || !readOf(s)) return "";
+  const key = r.key;
+  return key === "bubble" || key === "shovel" || key === "stalk" ? key : "";
+}
 // When the line of a called screen lets its rushers go, or -1.
 export const screenLetGo = (s) => { const sc = s && s.screen; return sc && sc.kind && Number.isFinite(sc.releaseAt) && sc.releaseAt > 0 ? sc.releaseAt : -1; };
 
@@ -41,6 +54,9 @@ export const pushOf = (p) => (p && p.attrs && p.attrs.accel > 1 ? p.attrs.accel 
 // Whether the line blocks for a run, as far as the exchange tells: true,
 // false, or null when nothing is said.
 export function runsOff(s) {
+  // On an option play the family settles it, with or without a back.
+  const fam = optionOf(s);
+  if (fam) return fam === "option";
   const X = meshOf(s);
   if (!X) return null;
   if (X.kind === "handoff" || X.kind === "option") return true;
@@ -59,7 +75,10 @@ const OPENS = 0.4;
 // deep behind the quarterback. (x, y): where he stood at the snap.
 export function downhillAt(s, p, x, y) {
   const X = meshOf(s), q = s && s.qbStart;
-  if (!measured(s) || !X || X.kind !== "handoff" || X.rb !== p.id) return -1;
+  if (!measured(s) || !X || X.rb !== p.id) return -1;
+  // Through the mesh of an option play too. `at` is the planned moment;
+  // `t` moves when the read is made early.
+  if (X.kind !== "handoff") return readOf(s) && laid(X) && Number.isFinite(X.at) && X.at > 0 ? X.at : -1;
   if (laid(X)) return X.t;
   if (!q || !Number.isFinite(q.x)) return -1;
   const h = p.home && Number.isFinite(p.home.x) ? p.home : null;
@@ -135,6 +154,8 @@ export const showsPass = (s) => { const fit = fitOf(s, 0); return !!fit && fit.r
 // lined up in the backfield.
 export function stepOf(s, id, deep) {
   const fit = fitOf(s, 0), j = fit && jobOf(fit, id);
+  // The line of a zone read steps with the run together.
+  if (!fit && !deep && optionOf(s) === "option") return "zone";
   if (!j) return "";
   const zone = fit.runType === "insideZone" || fit.runType === "wideZone" || fit.runType === "outsideZone";
   switch (j.job) {
@@ -150,9 +171,9 @@ export function stepOf(s, id, deep) {
   }
 }
 // Which way across the field a planned run goes, in world x, or 0.
-export const runSide = (s) => { const fit = fitOf(s, 0); return fit && Number.isFinite(fit.side) ? Math.sign(fit.side) : 0; };
+export const runSide = (s) => { const fit = fitOf(s, 0) || (optionOf(s) === "option" ? s.rpoRun : null); return fit && Number.isFinite(fit.side) ? Math.sign(fit.side) : 0; };
 // Whether a planned run stretches the whole line wide.
-export const stretches = (s) => { const fit = fitOf(s, 0); return !!fit && (fit.runType === "wideZone" || fit.runType === "outsideZone"); };
+export const stretches = (s) => { const fit = fitOf(s, 0) || (optionOf(s) === "option" ? s.rpoRun : null); return !!fit && (fit.runType === "wideZone" || fit.runType === "outsideZone"); };
 // The defender `id` is to block on a planned run, or "".
 export const markOf = (s, id) => { const fit = fitOf(s, 0), j = fit && jobOf(fit, id); return (j && j.on) || ""; };
 
@@ -179,7 +200,7 @@ export function releaseOf(p) {
 // Whether p runs a route off the line.
 export function routes(s, p) {
   const r = p && p.route, d = (s && s.drop) || {};
-  return !!r && !r.block && !r.stalk && !r.check && !d.run && !d.option && !d.shovel && !p.jetSnap && p.routeKey !== "mesh" && p.routeKey !== "screen" && !(r.key === "bubble" && screenPart(s, p));
+  return !!r && !r.block && !r.stalk && !r.check && !d.run && !d.option && !d.shovel && !p.jetSnap && p.routeKey !== "mesh" && p.routeKey !== "screen" && !(r.key === "bubble" && (screenPart(s, p) || optionPart(s, p)));
 }
 
 // When p starts slowing for his first real break, or -1. Breaks that

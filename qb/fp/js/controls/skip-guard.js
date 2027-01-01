@@ -26,7 +26,7 @@ export function skipGuardFor(s, film) {
 }
 
 // Whether the mesh ran out on him, rather than his asking for the handoff.
-export const meshRanOut = (s) => !!s && !!s.drop && !s.drop.run && !!(s.drop.rpo || s.drop.option) && s.handoffT >= s.drop.mesh;
+export const meshRanOut = (s) => !!s && !!s.drop && !s.drop.run && !!(s.drop.rpo || s.drop.option) && s.handoffT >= s.drop.mesh && !(s.rpoRun && s.rpoRun.asked != null);
 
 // `say(text)` shows the note.
 export function createSkipGuard({ app, say = () => {} }) {
