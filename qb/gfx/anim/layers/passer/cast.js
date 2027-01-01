@@ -6,7 +6,11 @@ import { earliestRelease } from "../../../../js/sim/engine.js";
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
 import { pickThrow } from "../../qb-throw.js";
 import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
-import { planOf, clockOf, layFeet, footAt, hurry } from "./plan.js";
+import { planOf, clockOf, layFeet, layDrift, footAt, hurry } from "./plan.js";
+import { meshOf } from "../../sim-read.js";
+import { styleOf, keyOf } from "../throw/style.js";
+import { brakeOf } from "../throw/feet.js";
+import { dueOf, lagFor, lagOf, beganOf, liveClock, liveAt, retime, ampFor, velAt, goBy } from "../throw/live.js";
 import { freeStyle, freeShapeNow, freePull, freeThrowLean } from "../../free-animation.js";
 
 const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
@@ -34,6 +38,9 @@ function waitOf(s, q) {
   return Math.max(earliestRelease(s) - s.t, Math.min(turn, 0.6 - (s.t - q.t0)));
 }
 
+const metOf = (s) => { const M = meshOf(s); return M && M.kind !== "fake" && !(s.drop && s.drop.run) ? M.t : s.drop && s.drop.mesh; };
+const meshed = (s) => { const t = metOf(s); return !!t && s.t < t + 0.3; };
+
 function cueOf(C, F, th) {
   const s = F.play;
   if (s.phase !== "live" || s.tape || F.ctx.replay || !C.want) return null;
@@ -42,12 +49,21 @@ function cueOf(C, F, th) {
     const r = s.byId[q.id];
     if (!r || r.routeKey === "shovel") return null;
     if (th && !th.quit) return q;
+    // Told when it goes, he winds up to meet it.
+    const due = dueOf(s);
+    if (due !== null) return C.mode === "load" && due - s.t < 0.5 && !meshed(s) ? q : null;
     // A short wait stays with the quicker throw.
     return C.mode === "load" && waitOf(s, q) > 0.16 && !(s.drop && s.drop.mesh && s.t < s.drop.mesh) ? q : null;
   }
   const w = F.windup, r = w && s.byId[w.id];
   if (!r || C.mode !== "pocket" || r.routeKey === "shovel" || s.t < snapDuration(s) - 0.02) return null;
   return w;
+}
+
+// Whether a queued throw is still too far off to begin.
+export function castWaits(C, F) {
+  const s = F.play, due = C.mode === "load" && !C.th && !F.ctx.replay ? dueOf(s) : null;
+  return due !== null && due - s.t >= 0.5 && C.want && !!s.byId[s.throwQueue.id] && s.byId[s.throwQueue.id].routeKey !== "shovel" && !meshed(s);
 }
 
 // Advances the cast. `since` is seconds since the throw in "after", else
@@ -78,11 +94,21 @@ export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
     th.t = C.mode === "after" ? Math.max(th.t, since - th.P.lag) : th.t + dt;
     th.at = th.P.rel + th.t; th.u = th.fu = after(th.S, th.t); th.gone = true; th.fade = 1;
   } else {
-    th = live(C, m, F, th, dt, still, v, since, lead);
+    th = live(C, m, F, th, dt, still, v, since, lead, s.t + playLead(F.ctx) - ahead);
     if (!th) return null;
   }
   C.aim = th.aim;
-  if (th.bu === undefined) th.T = strokeBody(th.S, th.u, th.t);
+  if (th.K) {
+    th.T = strokeBody(th.S, th.u, th.t);
+    const R = th.into;
+    if (R) {
+      R.at += dt;
+      const x = ease(R.at / R.arm), y = ease(R.at / R.body);
+      th.T.part = lerp(R.part, 1, x); th.T.take = lerp(R.take, 1, y); th.T.gather = lerp(R.gather, 1, x);
+      th.hw = lerp(R.head, 1, y);
+      if (x >= 1 && y >= 1) { th.into = null; th.hw = 1; }
+    } else { th.T.take = 1; th.hw = 1; }
+  } else if (th.bu === undefined) th.T = strokeBody(th.S, th.u, th.t);
   else {
     const A = strokeBody(th.S, th.u, th.t);
     th.T = strokeBody(th.S, th.bu, th.t);
@@ -104,19 +130,36 @@ export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
   if (Q.on) { Q.gone = th.gone; Q.w = th.T.take * th.w * (1 - 0.48 * th.T.settle) * (C.want ? 1 : C.w); }
   return th;
 }
+const UNDER_WAY = ["wide", "coil", "span", "drive", "dip", "slot", "reach", "arch", "side", "amp", "sidearm", "low", "back", "fwd", "sideMax", "tilt", "knee", "wind", "how"];
+const LAID = ["through", "kick", "foot", "out", "deep"];
+function liveShape(ti, dist, v, seed, amp, C, aim, s, vel = [C.vx || 0, C.vy || 0]) {
+  const S = pickThrow(ti, dist, v, seed), k = C.k || 1, runs = !!(C.free || (s.drop && s.drop.boot) || s.scramble);
+  return shapeOf(S, amp, styleOf(ti, dist, v, S.name, keyOf(ti, seed), { along: (vel[0] * Math.cos(aim) + vel[1] * Math.sin(aim)) / k, wide: wrap(aim - DOWNFIELD), runs }));
+}
 const liftOf = (u) => ease((u + 0.3) / 0.2) * (1 - ease((u - 0.08) / 0.25));
 function stop(C) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = 0; T.t = 0; T.kind = ""; }
 
-function live(C, m, F, th, dt, still, v, since, lead) {
+function live(C, m, F, th, dt, still, v, since, lead, now) {
   const s = F.play, f = m.frame, gone = C.mode === "after";
   const q = gone ? null : cueOf(C, F, th);
   if (q && (!th || th.quit)) {
     const r = s.byId[q.id], to = lead(r, f, q), queued = q === s.throwQueue, dist = hyp(to.x - f.x, to.y - f.y);
+    const due = queued ? dueOf(s) : null, lag = lagFor(dist), W = due === null ? 0 : due + lag - now;
     // A short toss leaves too soon after the call for this stroke.
-    if (dist < 8) { if (!th) return null; }
+    if (due !== null && W >= 0.16 && dist >= 6) {
+      const sim = { id: q.id, t0: q.t0 ?? s.t, type: q.type2 || q.throwType, platform: s.platform, pressure: s.pressure && s.pressure.level }, aim = aimAt(f, to);
+      const vel = C.free ? null : velAt(s, due), go = vel && goBy(s, now, due);
+      let S = vel ? liveShape(sim, dist, hyp(vel[0], vel[1]) / (C.k || 1), m.seed, ampFor(W), C, aim, s, vel) : liveShape(sim, dist, v, m.seed, ampFor(W), C, aim, s);
+      S.preset = false;
+      if (C.free) S = freeStyle(S, freeShapeNow(C, F, aim, null));
+      if (th) { handBack(C, th); C.jump = true; }
+      const K = liveClock(S, now - dt, due + lag, lag), u = liveAt(K, now);
+      th = make(C, S, aim, { stopAt: go && [C.X + go[0], C.Y + go[1]], brake: brakeOf(s.qb), id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24) } });
+      if (S.free) th.line = 1;
+    } else if (dist < 8 || due !== null) { if (!th) return null; }
     else {
-      const sim = { t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
-      let S = shapeOf(pickThrow(sim, dist, v, m.seed), 0.85);
+      const sim = { id: q.id, t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
+      let S = liveShape(sim, dist, v, m.seed, 0.85, C, aimAt(f, to), s);
       S.coil *= 0.9; S.drive *= 0.85;
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aimAt(f, to), null));
       if (th) { handBack(C, th); C.jump = true; }
@@ -126,18 +169,21 @@ function live(C, m, F, th, dt, still, v, since, lead) {
     }
   }
   if (!th) return null;
+  if (!th.K && !th.quit && q && q === s.throwQueue && q.id === th.id && th.T && dueOf(s) !== null) join(th, s, now - dt);
+  if (th.K) return timed(C, m, F, th, q, dt, still, v, since, lead, now);
   if (gone) {
     if (!th.gone) {
       const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = Math.max(releaseLag(s.ball), 0.03);
       const from = clamp(since - dt, 0, lag), span = Math.max(lag - from, 0.02);
       if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
-      let S = shapeOf(pickThrow({ ...ti, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed), 0.85);
+      let S = liveShape({ ...ti, targetId: th.sim.id, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed, 0.85, C, to ? aimAt(f, to) : th.aim, s);
       const O = th.S;
       if (C.free) { S = freeStyle(S, freeShapeNow(C, F, to ? aimAt(f, to) : th.aim, ti)); if (S.free) th.line = 1; }
       // What is already under way keeps its shape.
-      th.S = { ...S, coil: O.coil, span: O.span, drive: O.drive, dip: O.dip, slot: O.slot, reach: O.reach, arch: O.arch, side: O.side, amp: O.amp };
+      th.S = { ...S };
+      for (const n of UNDER_WAY) th.S[n] = O[n];
       if (th.G) {
-        th.S.through = O.through; th.S.kick = O.kick;
+        for (const n of LAID) th.S[n] = O[n];
         // A stride only just begun is cut short; one under way hurries down.
         const st = th.G.steps[0][0];
         if (th.fu < st.t0 + 0.03) {
@@ -221,6 +267,63 @@ function live(C, m, F, th, dt, still, v, since, lead) {
   th.fr = 1.2;
   return th;
 }
+// A held throw now has a time to go.
+function join(th, s, now) {
+  const lag = lagFor(th.S.dist), rel = dueOf(s) + lag, W = rel - now;
+  if (W < 0.16) return;
+  const T = th.T;
+  th.K = liveClock(th.S, now, rel, lag, th.u); th.queued = true; th.brake = brakeOf(s.qb);
+  th.into = { at: 0, part: T.part, take: th.took ?? T.take, gather: T.gather, head: th.hw ?? 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.6, 0.12, 0.24) };
+  th.bu = undefined; th.carry = true; th.span = Math.min(W, 0.2);
+  if (th.G) th.G.late = true;
+}
+
+// A live throw on a known clock.
+function timed(C, m, F, th, q, dt, still, v, since, lead, now) {
+  const s = F.play, f = m.frame;
+  if (C.mode === "after") {
+    if (!th.gone) {
+      const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = lagOf(s.ball);
+      if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
+      const aim = to ? aimAt(f, to) : th.aim, dist = Number.isFinite(ti.dist) && ti.dist > 0 ? ti.dist : to ? hyp(to.x - f.x, to.y - f.y) : 15;
+      let S = liveShape({ ...ti, targetId: th.sim.id, commandT: th.sim.t0 ?? beganOf(ti) }, dist, v, m.seed, th.S.amp, C, aim, s);
+      const O = th.S;
+      if (C.free) { S = freeStyle(S, freeShapeNow(C, F, aim, ti)); if (S.free) th.line = 1; }
+      th.S = { ...S, preset: false };
+      for (const n of UNDER_WAY) th.S[n] = O[n];
+      // So does the finish, which was chosen with it.
+      for (const n of [...LAID, "past", "turn", "lean", "held", "loft", "hold", "tempo"]) th.S[n] = O[n];
+      C.pass.kind = S.name;
+      th.aimTo = aim;
+      th.K = retime(th.K, now - dt, now - since + lag, th.u); th.K.S = th.S;
+      th.gone = true; th.lag = lag;
+    }
+    th.t = since - th.lag;
+    th.u = th.t >= 0 ? Math.max(th.u, after(th.S, th.t)) : Math.max(th.u, Math.min(liveAt(th.K, th.K.rel + th.t), 0));
+  } else {
+    if (!th.quit) {
+      th.gap = q ? 0 : th.gap + dt;
+      if (th.gap > 0.08 || (q && q.id !== th.id) || !C.want) { th.quit = true; freeFeet(C, th); }
+    }
+    if (th.quit) { th.fade -= dt / 0.3; return th.fade <= 0 ? drop(C, th, true) : th; }
+    th.held += dt;
+    if (q) {
+      th.aimTo = aimAt(f, lead(s.byId[q.id], f, q));
+      const due = dueOf(s);
+      if (due !== null && now < th.K.rel - th.K.lag) th.K = retime(th.K, now - dt, due + th.K.lag, th.u);
+    }
+    // Held up past its time, he waits just short of letting go.
+    const u = liveAt(th.K, now), most = -0.04;
+    if (now > th.K.rel - th.K.lag + 0.03 && u > most - 0.03) th.u = Math.max(th.u, Math.min(u, th.u + dt * clamp((most - th.u) * 10, 0, 1.2)));
+    else th.u = Math.max(th.u, Math.min(u, most));
+    th.t = Math.min(now - th.K.rel, most);
+  }
+  th.aim = still ? th.aimTo : th.aim + wrap(th.aimTo - th.aim) * damp(0.04, dt);
+  // A stride begun while the throw was held comes down at its own pace.
+  th.fu = th.G && th.G.late ? Math.max(th.u, th.fu, Math.min(th.G.land, th.fu + dt)) : th.u;
+  return th;
+}
+
 // While a throw is held the trunk waits further on than the arm, so that
 // it has less turning left for the instant before release.
 const bodyOf = (u) => (u < -0.36 ? u : u < WAIT ? lerp(-0.36, -0.105, (u + 0.36) / (WAIT + 0.36)) : lerp(-0.105, 0, 1 - u / WAIT));
@@ -264,9 +367,10 @@ export function over(C, m, th, dt, init) {
   for (const n of KEPT) { U[n].x = C[n].x; U[n].v = C[n].v; }
   // A long way round is spread over more of the windup.
   let took = th.slow ? lerp(T.take, smooth(BEGIN, -0.14, th.u), th.slow) : T.take;
-  if (th.gone && !th.P) took = th.ramp ? T.take : 1;
+  if (th.gone && !th.P && !th.K) took = th.ramp ? T.take : 1;
   th.took = took;
   const take = took * th.w, w = take * (1 - T.settle);
+  th.bw = w;
 
   let gH = th.aim + T.hip, gC = th.aim + T.chest;
   // Which way round he comes into the throw is settled once: the nearer
@@ -277,9 +381,15 @@ export function over(C, m, th, dt, init) {
     if (Math.abs(e) > 2.2 && Math.abs(mid) > 2.2) e -= Math.sign(e) * TAU;
     th.eH = e;
     // Turned away with little time, he coils only as far as he can.
-    const time = th.P ? Math.max(0.1, -th.t) : 0.3, need = wrap(U.chest.x - (th.aim - 1.45 * th.S.coil));
-    th.trim = still ? 0 : clamp(need - 5.5 * time, 0, 1.5) * (need > 0 ? 1 : 0);
-    th.slow = still ? 0 : smooth(0.8, 2.0, Math.max(Math.abs(e), Math.abs(need)));
+    const time = th.P || th.K ? Math.max(0.1, -th.t) : 0.3, need = wrap(U.chest.x - (th.aim - 1.45 * th.S.coil));
+    th.trim = still ? 0 : clamp(need - (th.K ? 4.5 : 5.5) * time, 0, th.K ? 1.8 : 1.5) * (need > 0 ? 1 : 0);
+    if (th.K && th.into) {
+      // A long way round takes all the time there is.
+      const far = smooth(0.8, 2.2, Math.max(Math.abs(e), Math.abs(need)));
+      th.into.body = lerp(th.into.body, Math.max(th.into.body, time + 0.04), far);
+      th.into.arm = lerp(th.into.arm, Math.max(th.into.arm, time * 0.75), far);
+    }
+    th.slow = still || th.K ? 0 : smooth(0.8, 2.0, Math.max(Math.abs(e), Math.abs(need)));
   } else th.eH += wrap(U.hip.x - gH - th.eH);
   if (th.trim > 0) {
     const tr = th.trim * (1 - smooth(-0.3, 0.05, th.eased ? th.bu : th.u));
@@ -301,7 +411,8 @@ export function over(C, m, th, dt, init) {
   const hipG = gC + clamp(gH + th.pull - gC, -1.05, 1.05);
   // Held on the move, his hips stay with his stride until he lets go.
   let own = 0;
-  if (!th.P) {
+  if (th.K) { th.own = (th.own || 0) * (1 - damp(0.06, dt)); own = th.own; }
+  else if (!th.P) {
     if (!th.gone) { const o = th.G ? 0 : lerp(0.8, 1, smooth(0.3, 0.5, th.held)) * smooth(0.8, 2.2, C.v); th.own = still || th.own === undefined ? o : th.own + (o - th.own) * damp(0.08, dt); }
     own = (th.own || 0) * (th.gone ? 1 - 0.7 * smooth(-0.14, 0.12, th.t) : 1);
   }
@@ -323,8 +434,8 @@ export function over(C, m, th, dt, init) {
   // Never whipped round, whatever the mix asks.
   if (!still && dt > 0 && O.hip !== undefined) {
     const lim = (a, b, r) => a + clamp(wrap(b - a), -r * dt, r * dt);
-    const more = th.S.free ? 3 : 0;
-    hip = lim(O.hip, hip, lerp(10, 14, smooth(-0.2, -0.1, th.u)) + more); chest = lim(O.chest, chest, lerp(12, 17, smooth(-0.2, -0.1, th.u)) + more);
+    const more = (th.S.free ? 3 : 0) + (th.K && th.u < 0 && th.mv < 0.3 ? 2 : 0);
+    hip = lim(O.hip, hip, lerp(10, 15, smooth(-0.24, -0.16, th.u)) + more); chest = lim(O.chest, chest, lerp(12, 19, smooth(-0.2, -0.12, th.u)) + more);
   }
   O.hip = hip; O.chest = chest;
   th.rc = wrap(O.chest - (th.aim + T.chest0));
@@ -339,11 +450,12 @@ export function over(C, m, th, dt, init) {
   if (th.S.free) [mx, my] = freeThrowLean(th.S.free, C, th.t);
   O.lx = lerp(U.lx.x, la[0] * T.side + fa[0] * T.lean + mx, w); O.ly = lerp(U.ly.x, la[1] * T.side + fa[1] * T.lean + my, w);
 
+  if (still && !th.G && th.P) castFeet(C, m, th, dt, init);
   const g1 = th.G ? 1 : 0;
   th.gw = still ? g1 : clamp(th.gw + clamp(g1 - th.gw, -dt / 0.3, dt / 0.2), 0, 1);
   if (th.G) th.A = th.G.A;
   const gw = ease(th.gw), sc = H0 / 1.135;
-  const h = H0 * 0.955 - T.dip * sc * lerp(0.6, 1.1, gw) - 0.035 * sc * gw * smooth(-0.4, -0.16, th.fu) * (1 - smooth(0.1, 0.45, th.fu));
+  const h = H0 * 0.955 - T.dip * sc * lerp(0.6, 1.1, gw);
   O.h = lerp(U.h.x, th.S.free ? h - 0.02 * H0 * th.mv + 0.03 * C.bob * th.mv : h, w);
 
   // Weight goes from the back foot through onto the front one.
@@ -351,9 +463,18 @@ export function over(C, m, th, dt, init) {
   const drive = th.bu !== undefined && T.drive < 0 && th.S.drive > 0 ? T.drive * 0.55 : T.drive;
   const g = off(th.aim, T.shift * k, drive * k), c = lerp(1 - (th.S.free ? 1 : 0.7) * C.run.x, 1, gw);
   let gx = g[0] * c, gy = g[1] * c;
+  if (th.G && th.G.line) th.line2 = th.G.line;
   if (th.A && gw > 0) {
-    const dx = th.A[0] - C.X, dy = th.A[1] - C.Y, n = hyp(dx, dy), most = 0.25 * k, q = (n > most ? most / n : 1) * gw;
-    gx += dx * q; gy += dy * q;
+    if (th.line2) {
+      // Between the laid-out feet.
+      const [a, b] = th.line2, sh = off(th.aim, T.shift * k, 0);
+      let dx = lerp(a[0], b[0], T.weight) + sh[0] - C.X - gx, dy = lerp(a[1], b[1], T.weight) + sh[1] - C.Y - gy;
+      const n = hyp(dx, dy), most = 0.3 * k, q = (n > most ? most / n : 1) * gw;
+      gx += dx * q; gy += dy * q;
+    } else {
+      const dx = th.A[0] - C.X, dy = th.A[1] - C.Y, n = hyp(dx, dy), most = 0.25 * k, q = (n > most ? most / n : 1) * gw;
+      gx += dx * q; gy += dy * q;
+    }
   }
   O.ox = lerp(U.ox.x, gx, take); O.oy = lerp(U.oy.x, gy, take);
   if (th.dT !== undefined) {
@@ -395,7 +516,7 @@ export function castFeet(C, m, th, dt, init) {
   if (th.done || th.quit) return false;
   const k = C.k, still = init && !C.seedFrom, P = th.P;
   if (!th.G && !th.freed) {
-    let A = null, u0 = th.u, was = null;
+    let A = null, u0 = th.u, was = null, drift = !!(P && P.drift);
     const here = [C.X + C.vx * 0.06, C.Y + C.vy * 0.06];
     if (P && P.path.known) {
       if (P.ground < 0) th.freed = true;
@@ -418,23 +539,48 @@ export function castFeet(C, m, th, dt, init) {
         if (P.guessed && hyp(P.rest[0] - P.at[0], P.rest[1] - P.at[1]) / k > 0.15) A = P.at;
       }
     } else if (th.gone) th.freed = true;
-    else if (C.v < 1.4 && (th.queued || th.held > 0.06) && (th.u <= -0.36 || (th.held > 0.3 && !C.feet[0].sw && !C.feet[1].sw))) A = here;
+    else if (th.K) {
+      if (th.S.how === "drift" && !C.free && C.v >= 1.2) {
+        if (th.t > -0.05) th.freed = true;
+        else if (th.t > -0.26 && C.v < 4.5) {
+          // On until he lets go, then braking to a stop.
+          const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
+          const far = (hyp(C.vx, C.vy) * go) / k;
+          if (far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
+        }
+      } else if (th.t > -0.2 || th.S.how === "run") th.freed = true;
+      else if (th.stopAt && th.S.how !== "drift" && C.v < 3 && hyp(th.stopAt[0] - C.X, th.stopAt[1] - C.Y) / k < 0.35) { A = th.stopAt; was = [C.X, C.Y]; }
+      else if (C.v < 2.2) {
+        const left = Math.min(-th.t, 0.3) * 0.6;
+        A = [C.X + C.vx * left, C.Y + C.vy * left];
+      }
+    } else if (C.v < 1.4 && (th.queued || th.held > 0.06) && (th.u <= -0.36 || (th.held > 0.3 && !C.feet[0].sw && !C.feet[1].sw))) A = here;
     if (A) {
       const start = still ? null : C.feet.map((ft) => {
         const S = ft.sw;
         return [ft.x, ft.y, ft.yaw, S ? Math.max(ft.lift, 0.021) : ft.lift, ft.heel, S ? ft.vx || 0 : 0, S ? ft.vy || 0 : 0];
       });
-      const pace = !P ? 1.2 : th.t < 0 ? clamp(th.u / th.t, 0.5, 2.5) : 1;
+      const sure = !!(P || th.K), pace = !sure ? 1.2 : th.t < 0 ? clamp(th.u / th.t, 0.5, 2.5) : 1;
       // Coming to rest while a throw is held, he still sets his feet.
-      const f0 = P ? th.u : Math.min(th.u, -0.4);
+      const f0 = sure ? th.u : Math.min(th.u, -0.4);
       if (start) u0 = f0 - dt * pace;
-      if (start && u0 > -0.24) th.freed = true;
-      else { th.G = layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !P); th.fu = f0; }
+      if (drift) {
+        if (start && u0 > 0) th.freed = true;
+        else { th.G = layDrift(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace); th.fu = f0; }
+      } else if (start && u0 > (th.K ? -0.2 : -0.24)) th.freed = true;
+      else {
+        // Cut into later, the steps set out from where they did before.
+        const known = P && P.path.known && P.ground >= 0;
+        if (known && start && Math.abs(th.at - P.ground) < 0.06) P.began = { u0, start, pace };
+        const B = known && !start && P.began;
+        th.G = B ? layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], B.u0, B.start, was, B.pace) : layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !sure, !!th.K);
+        th.fu = f0;
+      }
     }
   }
   if (!th.G) return false;
   // He has moved off the spot.
-  if (!still && (hyp(C.X - th.G.A[0], C.Y - th.G.A[1]) / k > (P ? (C.free ? 0.6 : 0.8) : 0.4) || (C.free && !P && C.v > 2.5))) { freeFeet(C, th); if (!P && !th.gone) th.freed = false; return false; }
+  if (!still && (hyp(C.X - th.G.A[0], C.Y - th.G.A[1]) / k > (th.G.drift ? 1.0 : P ? (C.free ? 0.6 : 0.8) : th.K ? 0.6 : 0.4) || (C.free && !P && C.v > 2.5))) { freeFeet(C, th); if (!P && !th.K && !th.gone) th.freed = false; return false; }
   for (const ft of C.feet) {
     const x = footAt(th.G, ft.i, th.fu, ft);
     if (x >= 0) {
