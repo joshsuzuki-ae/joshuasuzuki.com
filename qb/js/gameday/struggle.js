@@ -1,4 +1,4 @@
-import { hypot2 } from "./legacy-math.js";
+import { hypot2, unit3, square3 } from "./legacy-math.js";
 
 // The struggle between contact and the whistle (sim/contact.js, s.tackle).
 // The simulation carries the man hit and the man on him on together and
@@ -90,16 +90,23 @@ export function struggleFace(state, p) {
 }
 
 const off = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const ease = (x) => {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
+};
 
 // The head of the man the camera sits in, down after a hit from the side
-// (most sacks now). Nobody sees it but him. It is kept
-// within `HELD` radians of downfield, so that a view following it is never
-// drawn round past a quarter turn, where it takes the head for one tipped
-// over the top, and has time to come back downfield as he gets up. The
-// head turns about the upright through his neck, keeping its tip and
-// height. `held` is kept between frames and has `yaw`, the way the head
-// now faces; `u` is seconds since the whistle.
-const HELD = 0.6;
+// (most sacks now). Nobody sees it but him. Left as it fell, a view that
+// follows it is drawn round past a quarter turn, where it takes the head
+// for one tipped over the top, or has too far to come back downfield in
+// the half second he takes to sit up. So while he lies, between one second
+// after the whistle and when he may first get up (3.5 s), it comes slowly
+// round: on his front to within `HELD` radians of downfield, turning about
+// the upright through his neck; on his back forward from the sky to `TIP`
+// and all the way downfield, so that a view left where the fall took it
+// follows it back. The fall itself is left alone. `held` is kept between
+// frames; `u` is seconds since the whistle.
+const HELD = 0.6, TIP = 0.45;
 export function holdHead(J, held, u, back, len) {
   const f = J.headFwd, t = J.headUp;
   // (On his back, the way his body faces, as aimHead in captured.js has it.)
@@ -107,18 +114,25 @@ export function holdHead(J, held, u, back, len) {
   // (Followed on round, so that it never swaps sides behind him.)
   const was = held.off === undefined ? 0 : held.off;
   held.off = was + off(yaw - UP, was);
-  const far = Math.abs(held.off), soft = HELD / 2;
-  const kept = far <= soft ? far : soft + soft * Math.tanh((far - soft) / soft);
-  // (Left alone for the first part of the fall. Going onto his back it
-  // comes round before his face is to the sky and a view stops following
-  // it; on his front, slowly as he lies, before he may get up at 3.5 s.)
-  const k = Math.min(1, Math.max(0, back ? (u - 0.4) / 0.25 : (u - 1) / 2.3));
-  const by = -Math.sign(held.off) * (far - kept) * k * k * (3 - 2 * k);
-  held.yaw = yaw + by;
-  if (by === 0) return J;
-  const c = Math.cos(by), s = Math.sin(by);
-  J.headFwd = [f[0] * c - f[1] * s, f[0] * s + f[1] * c, f[2]];
-  J.headUp = [t[0] * c - t[1] * s, t[0] * s + t[1] * c, t[2]];
+  const k = ease((u - 1) / 2.3);
+  if (k === 0) return J;
+  if (back) {
+    const tip0 = Math.atan2(f[2], f[0] * Math.cos(yaw) + f[1] * Math.sin(yaw));
+    const to = yaw - off(held.off, 0) * k, tip = tip0 + (Math.min(tip0, TIP) - tip0) * k;
+    const cy = Math.cos(to), sy = Math.sin(to), ct = Math.cos(tip), st = Math.sin(tip);
+    // (From exactly how it lay.)
+    const q = 1 - ease((u - 1) / 0.9), w = 1 - q;
+    J.headFwd = unit3(cy * ct * w + f[0] * q, sy * ct * w + f[1] * q, st * w + f[2] * q);
+    J.headUp = square3(-st * cy * w + t[0] * q, -st * sy * w + t[1] * q, ct * w + t[2] * q, J.headFwd);
+  } else {
+    const far = Math.abs(held.off), soft = HELD / 2;
+    const kept = far <= soft ? far : soft + soft * Math.tanh((far - soft) / soft);
+    const by = -Math.sign(held.off) * (far - kept) * k;
+    if (by === 0) return J;
+    const c = Math.cos(by), s = Math.sin(by);
+    J.headFwd = [f[0] * c - f[1] * s, f[0] * s + f[1] * c, f[2]];
+    J.headUp = [t[0] * c - t[1] * s, t[0] * s + t[1] * c, t[2]];
+  }
   J.head = [J.neck[0] + J.headUp[0] * len, J.neck[1] + J.headUp[1] * len, J.neck[2] + J.headUp[2] * len];
   return J;
 }
