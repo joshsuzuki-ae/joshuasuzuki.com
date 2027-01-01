@@ -415,14 +415,15 @@ test("run at by a scrambling quarterback, the back gives way round him", () => {
     assert.ok(L.jump < 0.18, `jump ${L.jump.toFixed(3)}`);
   }
   // Left well behind on the other side, he is not dragged after him.
-  const L = lanes({ formation: "iPro", concept: "yankee", runAt: 0.75, until: 2.4 });
+  const away = { formation: "iPro", concept: "yankee" };
+  const L = lanes({ ...away, runAt: 0.75, until: 2.4 + laterFake(away) });
   const gone = L.rows.filter((r) => r[3] * L.want < -3.5);
   assert.ok(gone.length > 5 && gone.every((r) => Math.abs(r[2]) < 0.5), "left where he is");
 });
 
 // A fake on which the lane holds the back well aside, and how long after
 // the fake the ball is thrown and the whistle blown.
-const HELD_ASIDE = { call: { protection: "check" }, after: 0.35 };
+const HELD_ASIDE = { call: { formation: "ucDoubles", concept: "paShot", protection: "check" }, after: -0.05 };
 
 test("a lane outlives the throw and lets go smoothly", () => {
   const { call } = HELD_ASIDE, thrown = snapOf(call).drop.fake + HELD_ASIDE.after;

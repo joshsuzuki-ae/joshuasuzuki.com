@@ -7,6 +7,7 @@ import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, se
 import { inPocket } from "./pocket-fit.js";
 import { levelCross, startCross, holdCross } from "./gait-cross.js";
 import { overFeet } from "./over-feet.js";
+import { raisedLoad, easeRaisedLoad } from "./raised-load.js";
 import { easesOff, createLensEase } from "./lens-ease.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
@@ -2100,8 +2101,10 @@ export function createCaptured(lib) {
       r.cross = false;
       r.fade = 0;
       r.over = BLEND;
+      r.raised = 0;
     }
     if (key !== r.key) {
+      r.raised = 0;
       // (A fall starts from how he stood: there is nothing to ease.)
       if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth && !nearZeroW) {
         const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
@@ -2122,6 +2125,7 @@ export function createCaptured(lib) {
           r.cross = false;
           r.fade = 0;
           r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
+          if (key === "throw") r.raised = raisedLoad(state, ctx, p.id, kind);
         }
       } else if (!snapSmooth && !nearZeroW) {
         r.fade = 1;
@@ -2163,6 +2167,7 @@ export function createCaptured(lib) {
         if (hand > 0) for (let i = (R_SH + 1) * 3; i < (R_SH + 4) * 3; i++) r.out[i] = P[i] + (r.out[i] - P[i]) * (1 - hand);
       } else {
         for (let i = 0; i < N * 3; i++) r.out[i] = P[i] + r.off[i] * k;
+        if (r.raised > 0) easeRaisedLoad(r.out, P, r.off, r.fade, k, r.raised);
         // (An arm up for the ball is not held back by it. A defender who
         // has just pulled up, or who sets off as the ball gets there, had
         // his hand half his size under where the pose had it while how he
