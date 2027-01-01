@@ -23,6 +23,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", motion: "js/gameday/motion.js",
     plays: "../scripts/gfx-preview/plays.js", stroke: "gfx/anim/layers/passer/stroke.js", throws: "gfx/anim/qb-throw.js",
     style: "gfx/anim/layers/throw/style.js", feet: "gfx/anim/layers/throw/feet.js", live: "gfx/anim/layers/throw/live.js",
+    body: "gfx/anim/layers/throw/body.js", cast: "gfx/anim/layers/passer/cast.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -284,4 +285,27 @@ test("a throw due once his feet are set counts as set, and a climb carries throu
   const G = M.feet.layFeet(S, aim, c.A, 1, 0.15, -0.4, null, [20, 29.8], 1, false, false, c.on), a = {}, b = {};
   M.feet.footAt(G, 0, G.end, a); M.feet.footAt(G, 1, G.end, b);
   assert.ok(b.y > a.y && Math.abs(b.y - rest[1]) < 0.6, "the back foot follows him on");
+});
+
+test("a back leg let go of mid-swing comes down without a jump", () => {
+  const leg = (a) => ({ leg: { a, lu: 0.5, ll: 0.5, reach: 1 } });
+  const m = { sk: { sides: [leg(0), leg(1)], rig: { world: [0, 0, 0, 0, 1.1] }, rest: [0.1, 0, 0, -0.1, 0, 0] }, frame: { x: 0, y: 0, face: 0.7, k: 1 } };
+  const S = { ...shape({ type: "bullet" }, 42), foot: "through", kick: 0.3, preset: false };
+  const G = M.feet.layFeet(S, 0.7, [0, 0], 1, 0.15, -0.55, null, [0, 0], 1, false, true);
+  const C = { feet: [0, 1].map((i) => ({ i, x: 0, y: 0, yaw: 0, lift: 0.1, heel: 0, sw: null })) };
+  C.feet[1].sw = { cast: true, u: 0.45, tx: 0.5, ty: 0.5 };
+  const th = { full: true, K: {}, S, G, aim: 0.7, u: 0.15, fu: 0.15, bw: 1, gw: 1, T: M.stroke.strokeBody(S, 0.15, 0.15) };
+  const fit = () => { const F = [{ a: [0.1, 0.1, 0.3] }, { a: [-0.1, 0.2, -0.5] }]; M.body.fitHeight(C, m, th, [0, 0, 0], [0, 0, 0, 1], F, 1.05, DT, false); return F[1].a; };
+  let was = fit();
+  assert.ok(dist(was, [-0.1, 0.2, -0.5]) > 0.1, "the swing lifts the foot");
+  const knee = M.body.fitKnee(th, 0);
+  M.cast.freeFeet(C, th);
+  assert.ok(Math.abs(M.body.fitKnee(th, 0) - knee) < 1e-9, "the knee keeps its heading");
+  for (let i = 0; i < 30; i++) {
+    th.gw = Math.max(0, 1 - i / 18);
+    const now = fit();
+    assert.ok(dist(now, was) < 0.06, `frame ${i}: ${dist(now, was)}`);
+    was = now;
+  }
+  assert.ok(dist(was, [-0.1, 0.2, -0.5]) < 1e-9);
 });

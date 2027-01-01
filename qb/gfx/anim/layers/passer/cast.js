@@ -508,10 +508,12 @@ export function over(C, m, th, dt, init) {
 export function freeFeet(C, th) {
   th.freed = true;
   if (!th.G) return;
-  th.G = null;
+  th.was = th.G; th.G = null;
   for (const ft of C.feet) {
     const S = ft.sw;
-    if (S && S.cast) ft.sw = { x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur: 0.18, h: 0.02, to: [S.tx, S.ty, ft.yaw], tx: S.tx, ty: S.ty, tyaw: ft.yaw, set: true };
+    // A leg caught high in its swing takes a little longer to come down.
+    const dur = th.K && ft.i === 1 && th.gave ? lerp(0.18, 0.3, smooth(0.05, 0.4, Math.hypot(th.gave[0], th.gave[1], th.gave[2]))) : 0.18;
+    if (S && S.cast) ft.sw = { x: ft.x, y: ft.y, yaw: ft.yaw, l: ft.lift, heel: ft.heel, u: 0, dur, h: 0.02, to: [S.tx, S.ty, ft.yaw], tx: S.tx, ty: S.ty, tyaw: ft.yaw, set: true };
     ft.down = 0;
   }
   C.rest = 0; C.gait = 0; C.fixing = false;
