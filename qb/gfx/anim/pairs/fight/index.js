@@ -1,4 +1,5 @@
-// An engaged block. Authored exchanges (moves.js) are chosen by what the
+// An engaged block. Pass protection is played in rep/. For any other
+// block, authored exchanges (moves.js) are chosen by what the
 // simulation shows and played on two planted, stepping bodies, with
 // helmets kept clear and arms held in their own lanes.
 //
@@ -15,6 +16,7 @@
 //   deal          { n, o }: this pair's turn in the snap, for variety
 //   others()      names of the moves other pairs are playing
 //   move          play only this move (for inspection)
+//   rush          in pass protection, play this rush (for inspection)
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
 import { SHAPES, GIRTH, overlapNow } from "../body.js";
 import { setTrunk, moveTrunk, setLeg, setArm, lookFrame } from "../poser.js";
@@ -25,6 +27,8 @@ import { spanOf, spotSpan, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
 import { pickStyles } from "./styles.js";
+import { rep } from "./rep/index.js";
+import { isPassRep } from "./rep/read.js";
 import { hypot2, hypot3 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
@@ -83,6 +87,7 @@ const ZERO = [0, 0, 0], CHAN = ["away", "up", "out"], DOWN = [0, 0, -1];
 const pushOf = (o, x) => Math.max(0, to(o, Math.min(x, 0.16), x > o.x ? 30 : 12));
 
 export function fight(spec) {
+  if (!(spec.move && MOVES[spec.move]) && isPassRep(spec)) return rep(spec);
   const R = rng(hash(`fight|${spec.seed}`));
   const poses = spec.builds.map((b) => new Pose(b));
   const share = poses[1].mass / (poses[0].mass + poses[1].mass);
