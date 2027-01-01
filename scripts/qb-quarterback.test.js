@@ -261,17 +261,24 @@ function routed(w, state, { scale = 1.14, eyes, until = 3, each, act, steer, pos
 // Where the simulation carries the faking back clear of the quarterback
 // itself (a laid-out fake, state.playAction, or a back left in to block in
 // a pocket it shapes, state.pocket), he is held on the quarterback's line
-// and keeps his way up the field. `stops`: he runs up that line at 3.5 yd/s
+// and keeps his way up the field. A back whose route it takes round him
+// (route.run in such a pocket) is held 0.3 yards off that line, on the
+// side he set off to. `stops`: he runs up that line at 3.5 yd/s
 // and pulls up once 1.5 yards past the quarterback.
 function throughFake({ stops = false } = {}) {
   let rb = null;
   let y = null;
   let v = 3.5;
+  let off = 0;
   return (state) => {
     const F = state.playAction;
     if (!rb) rb = F ? F.rb && state.byId[F.rb] : state.pocket && state.drop.fake && state.byRole.rb && state.byRole.rb.block ? state.byRole.rb : null;
+    if (!rb && !stops) {
+      rb = state.pocket && !state.drop.fake ? state.offense.find((p) => p.pos === "RB" && p.route && p.route.run && Math.abs(p.x - state.qb.x) < 1.5) : null;
+      if (rb) off = 0.3 * (rb.vx < 0 ? -1 : 1);
+    }
     if (!rb) return;
-    rb.x = state.qb.x;
+    rb.x = state.qb.x + off;
     rb.vx = 0;
     if (!stops) return;
     if (y === null) y = rb.y;
@@ -334,6 +341,7 @@ test("going round him holds on a held frame and comes out the same when sought o
   let tape = null;
   routed(w, state, {
     until: 2,
+    steer: throughFake(),
     each(list, R) {
       const rb = list.find((it) => it.p.pos === "RB");
       if (tape || Math.abs(rb.p.y - state.qb.y) > 0.3) return;
@@ -379,6 +387,7 @@ test("a short throw to a back passing the quarterback eases him back through the
   let after = null;
   routed(w, state, {
     until: 3,
+    steer: throughFake(),
     act: (s) => {
       if (!thrown && s.phase === "live" && rb.y - s.qb.y > SHORT_THROW.past) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
     },
@@ -408,7 +417,11 @@ test("on a longer throw the man thrown to is back on his line by the catch", asy
   const state = snapOf(w, { auto: false });
   const rb = state.offense.find((p) => p.pos === "RB");
   w.E.command(state, { type: "snap" });
-  while (rb.y < state.qb.y) w.E.step(state);
+  const steer = throughFake();
+  while (rb.y < state.qb.y) {
+    w.E.step(state);
+    steer(state);
+  }
   // (Beside him no throw is that long: a long flight is laid over the moment.)
   const at = (since) => {
     const long = Object.assign(Object.create(state), { phase: "air", t: state.t + since, carrier: null, throwInfo: { t: state.t, targetId: rb.id }, ball: { state: "air", T: 1 } });
@@ -456,6 +469,7 @@ test("a running back turns into his way round and straightens after", async () =
   routed(w, state, {
     until: 2.8,
     posed: true,
+    steer: throughFake(),
     each(list) {
       const it = list.find((q) => q.p.pos === "RB");
       const turn = it.bend || 0;

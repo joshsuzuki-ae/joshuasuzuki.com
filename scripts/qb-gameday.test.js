@@ -546,7 +546,7 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
 // The calls the catch ease is tried on, [concept, formation, los], and when
 // the ball is thrown. (The verticals from near the goal line: a catch in
 // the end zone ends the play on the same step.)
-const CATCH_CALLS = { at: 1.6, calls: [["verts", "gunTrips", 92], ["stick", "gunTrips", 35], ["smash", "gunTrips", 35]] };
+const CATCH_CALLS = { at: 2, calls: [["verts", "gunTrips", 92], ["spacing", "gunTrips", 35], ["stick", "gunTrips", 35]] };
 
 test("the catch: the receiver is drawn easing onto the ball instead of jumping to it", async () => {
   const m = await load();

@@ -1671,6 +1671,10 @@ test("after the whistle nobody is left in mid-stride, and a man run out of bound
   assert.equal(out.pose.kind, "carry");
 });
 
+// The seed of the ninth play below (spacing against cover 3), on which a
+// defender misses a tackle after the catch and goes down.
+const FLOORED_SEED = 6;
+
 test("nothing of a player jumps: through whole plays, the whistle and after it, every part of him moves at a body's speed", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -1726,7 +1730,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
     const setup = { ...snapSetup(m), los: 35, formation, concept, kill: "stick", coverage, auto: !running, scramble: running };
     // (A run that ends the way it is here for: tackled in the field of
     // play, or with him sliding.)
-    const seed = running ? seedFor(m, setup, 1 + n, (st) => runWithIt(m, st, n % 2 ? 1 : -1, slideAt, () => {}), (st) => (slideAt === null ? whoFalls(st).has(st.qb.id) && !slides(st) : slides(st))) : 1 + n;
+    const seed = running ? seedFor(m, setup, 1 + n, (st) => runWithIt(m, st, n % 2 ? 1 : -1, slideAt, () => {}), (st) => (slideAt === null ? whoFalls(st).has(st.qb.id) && !slides(st) : slides(st))) : n === 8 ? FLOORED_SEED : 1 + n;
     const state = m.engine.createSnap(score ? scoreSetup(m, score) : { ...setup, seed });
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
@@ -9504,6 +9508,9 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
   }
 });
 
+// Sacks at whose whistle a blocker is still twisted toward his man.
+const TWISTED_SEEDS = { yankee: 24, drift: 5 };
+
 test("dead-phase beaten blockers unwind chest twist after the whistle while post-whistle pause stays frozen", async () => {
   const m = await load();
   const { createMotion, createApart } = m.motion;
@@ -9511,8 +9518,8 @@ test("dead-phase beaten blockers unwind chest twist after the whistle while post
   const DT = m.engine.DT;
 
   const cases = [
-    { concept: "yankee", coverage: "cover0", seed: 24 },
-    { concept: "drift", coverage: "cover1", seed: 8 },
+    { concept: "yankee", coverage: "cover0", seed: TWISTED_SEEDS.yankee },
+    { concept: "drift", coverage: "cover1", seed: TWISTED_SEEDS.drift },
   ];
 
   for (const c of cases) {
