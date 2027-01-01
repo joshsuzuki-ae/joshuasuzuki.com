@@ -33,12 +33,12 @@ const log = (tech, openT, ...gaits) => ({ tech, openT, gaits: gaits.map(([t, gai
 
 // One defender on the left, `depth` off the line, going as `go(t)` says,
 // with a receiver coming at him when `man` gives that one's speed.
-function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false, breaks }) {
+function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false, breaks, play = null, eyes = null }) {
   const b = builds.receiver, a = M.anim.createAnimator(b.lib, { seed: 3, scale }), T = M.steer.createSteerInput();
   Object.assign(T, { on: true, cover: true, watch: DOWN });
   const R = M.read.createRead(), p = { id: "d_LCB", pos, side: "D", cover, truePre: { x: 10, y: 30 + depth } };
   const I = { x: 10, y: 30 + depth, vx: 0, vy: 0, speed: 0 }, m = { intent: I, it: { p }, anim: a };
-  const F = { play: { t: 0, los: 30, ballX: 26, phase: "live" }, ctx: {} };
+  const F = { play: { t: 0, los: 30, ballX: 26, phase: "live", ...play }, ctx: {} };
   const r = { x: 10.5, y: 29.5, p: { id: "o_X", vx: 0, vy: 0, breaks } }, q = { x: 26, y: 25, p: { id: "o_QB" } };
   const men = man ? [r] : [], inp = { x: 0, y: 0, vx: 0, vy: 0, face: DOWN, flags: 0, steer: T };
   const G = body ? M.steps.createSteps(b.sk, 5) : null;
@@ -52,6 +52,7 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     if (t < from) continue;
     T.watch = watch(t);
     if (led) p.facing = T.watch;
+    if (eyes) T.watch = eyes(t);
     M.read.readCover(R, m, F, T, men, q, dt);
     T.tech = R.K;
     Object.assign(inp, { x: I.x, y: I.y, vx, vy, face: T.watch });
@@ -133,6 +134,37 @@ test("a run logged without an opening comes forward and never flips his hips", (
     const c = drill({ cover: log("off", null, [0.15, "run"]), pos: "S", go: () => [7, -0.5], watch: (t) => -Math.min(1.5, t * 7.5), led, secs: 0.8 });
     assert.ok(c.rows.every((w) => w.open) && Math.abs(wrap(c.at(0.5).head)) < 0.6, `heading ${c.at(0.5).head}`);
   }
+});
+
+test("he follows the turns the record leaves out, and the record through scrambles and RPOs", () => {
+  const across = (v) => (t) => [Math.min(v, t * 8), 0.5];
+  const into = (from, most = 1.2) => (t) => DOWN + Math.min(most, Math.max(0, t - from) * 7.5);
+  // Turned into a fast sideways run while the log still says shuffle.
+  const side = log("off", null, [0.2, "shuffle"]);
+  assert.equal(drill({ cover: side, go: across(5.5), led: true, secs: 1.6 }).turned, -1);
+  for (const o of [{}, { fps: 20 }, { from: 1.3 }]) {
+    const d = drill({ cover: side, go: across(5.5), watch: into(0.8), led: true, secs: 1.6, ...o });
+    assert.ok(d.at(1.5).open && Math.abs(wrap(d.at(1.5).head)) < 0.6, `heading ${d.at(1.5).head}`);
+  }
+  // A run the simulation turns him into without marking an opening.
+  const rpo = { rpoRun: { fam: "rpo" } };
+  assert.equal(drill({ cover: log("zone", null, [0.3, "run"]), go: back(3.5), led: true, play: rpo, secs: 1.5 }).turned, -1);
+  const out = drill({ cover: log("zone", null, [0.3, "run"]), go: back(3.5), watch: into(0.6, 3), led: true, play: rpo, secs: 1.6 });
+  assert.ok(out.turned > 0.6 && out.turned < 1.1 && out.at(1.5).off > 2.4, `turned at ${out.turned}`);
+  // Through a scramble his hips keep to the record though his eyes go to the quarterback.
+  const play = { free: { since: 0.5 }, scramble: { t0: 0.8 } };
+  const run = log("zone", 0.4, [0.5, "run"], [2, "pedal"]);
+  const go = (t) => [0, t < 1.8 ? Math.min(4, t * 6) : Math.max(2, 4 - (t - 1.8) * 8)];
+  const watch = (t) => wrap(t < 1.8 ? into(0.4, 3.1)(t) : DOWN + Math.max(0, 3.1 - (t - 1.8) * 7.5));
+  for (const o of [{}, { fps: 20 }, { from: 1.4 }]) {
+    const d = drill({ cover: run, go, watch, eyes: () => DOWN, led: true, play, secs: 3, ...o });
+    assert.ok(d.at(1.6).open && d.at(1.6).off > 2.5, `heading ${d.at(1.6).head}`);
+    assert.ok(!d.at(2.9).open && d.at(2.9).off < 1.2, `heading ${d.at(2.9).head}`);
+  }
+  // Too fast for the shuffle it logs, he runs.
+  assert.ok(drill({ cover: log("zone", null, [0.2, "shuffle"]), go: across(6.5), led: true, play, secs: 1.8 }).at(1.7).open);
+  // With no log to follow he is read from how he moves.
+  assert.equal(drill({ cover: { tech: "zone", openT: null }, go: back(3), led: true, play, secs: 1.2 }).R.K.ask, M.steer.ASK.none);
 });
 
 test("techniques: press holds square, bail runs side-on, and both are guessed without a record", () => {
