@@ -454,7 +454,7 @@ function settle(state, c, k, d, chasers, late) {
   const ex = c.x - side * k.dir * 4 + laneX(base) * 2;
   if (ex < 2 || ex > FIELD_WIDTH - 2 || Math.abs(base - side * k.dir * 0.6) > 1.4) side = -side;
   // The ball is in his right arm: only a man on his left gets the stiff arm.
-  const stiff = side < 0 && rel >= 0 && g.chance(big ? 0.5 : 0.36);
+  const stiff = side < 0 && rel >= 0 && g.chance(big ? 0.55 : 0.42);
   let kind;
   if (stiff) kind = "stiff";
   else if (late) kind = abs < 1.2 && u < 0.5 ? "juke" : "spin";
@@ -1291,7 +1291,12 @@ export function struggleStep(state, dt) {
       // Wrapped on: he goes with the carrier and draws in to him.
       letGo(state, d);
       const l = len(h.ox, h.oy) || 1;
-      const pull = clamp(l, CONTACT.apart, T.kind === "drag" ? 0.85 : 0.7) / l;
+      // Swung round him, he holds on where he is.
+      if (g > 0.25 && (ox * h.ox + oy * h.oy) / (g * l) < 0.8) {
+        h.ox = (ox / g) * l;
+        h.oy = (oy / g) * l;
+      }
+      const pull = clamp(l, CONTACT.apart + 0.07, T.kind === "drag" ? 0.85 : 0.7) / l;
       const tight = g < CONTACT.apart - 0.05;
       const rate = tight ? 10 : g > 1.1 ? 5 : 3.5;
       let ex = (c.x + h.ox * pull - d.x) * rate;
