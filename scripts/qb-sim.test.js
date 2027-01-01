@@ -420,8 +420,10 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
     for (let i = 0; i < 400 && s.phase === "presnap"; i++) m.engine.step(s);
     const go = s.receivers.find((r) => r.route && r.route.key === "go");
     if (!go) continue;
+    // The measured drop ends later, so the same moments come later too.
+    const shift = s.clock ? s.clock.shift : 0;
     for (const at of [1.5, 2.5, 3.5]) {
-      while (s.phase === "live" && s.t < at) m.engine.step(s);
+      while (s.phase === "live" && s.t < at + shift) m.engine.step(s);
       if (s.phase !== "live") break;
       const lead = m.engine.leadPoint(s, go, "lob");
       const air = Math.hypot(lead.x - s.qb.x, lead.y - s.qb.y);
@@ -429,8 +431,9 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
       assert.ok(lead.y - s.los < 56, `seed ${seed} at ${at}s: led ${(lead.y - s.los).toFixed(0)} yards downfield`);
       assert.ok(lead.y < 110);
       // The ball's flight and the lead agree: he's there when it comes down.
-      const T = ballMod.solveArc(s.qb, lead, "lob", s.knobs.arm).T;
-      const there = m.engine.predictRoute(go, T, s);
+      // (The flight has this throw's own pace, and less arm with a rusher on him.)
+      const T = ballMod.solveArc(s.qb, lead, "lob", m.engine.leadArm(s, go, lead, "lob")).T;
+      const there = m.engine.predictRoute(go, T, s, { thrown: true });
       if (air < ballMod.MAX_AIR - 1) assert.ok(Math.hypot(there.x - lead.x, there.y - lead.y) < 2.5, `seed ${seed} at ${at}s: ${there.y.toFixed(1)} vs ${lead.y.toFixed(1)}`);
       checked++;
     }
