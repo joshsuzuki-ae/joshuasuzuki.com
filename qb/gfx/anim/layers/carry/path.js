@@ -120,7 +120,8 @@ export function tapedPath(tape, s, id) {
         cuts = cuts.filter((o) => end - o.t > 0.35);
       }
     }
-    path = { x, y, h, v, n, cuts, end, rec };
+    // `stop`: when the tape's clock stops, on the measured body.
+    path = { x, y, h, v, n, cuts, end, rec, stop: st.physics === 2 ? n * STEP : Infinity };
   }
   taped.set(rec, { id, n, first: F[0], path });
   return path;

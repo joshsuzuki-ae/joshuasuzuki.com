@@ -6,13 +6,13 @@ import { pathAt } from "./path.js";
 import { spinAt } from "./moves.js";
 
 const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, yaw0: 0, pitch: 0, down: 0, toe: 0 });
-const plant = () => ({ t0: 0, t1: 0, fwd: 0, lat: 0, yaw: 0, x: 0, y: 0, set: false });
+const plant = () => ({ t0: 0, t1: 0, fwd: 0, lat: 0, yaw: 0, x: 0, y: 0, set: false, off: false, ox: 0, oy: 0, gx: 0, gy: 0 });
 
 export const createSteps = () => ({
   on: false, t0: 0, tIn: 0, tOut: 0, end: 0, rate: 1, k: 1, z: 1, side: 1, h0: 0, h1: 0, v: 5, kind: "",
   path: null, ox: 0, oy: 0, rx: 0, ry: 0, now: 0,
   plan: [0, 1].map(() => [plant(), plant(), plant()]), n: [0, 0],
-  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0, back: 0, backAt: 0.3, quick: false,
+  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0, back: 0, backAt: 0.3, quick: false, vx: 0, vy: 0, live: false, until: Infinity,
 });
 
 const R = { x: 0, y: 0, h: 0, v: 0 }, R2 = { x: 0, y: 0, h: 0, v: 0 };
@@ -26,7 +26,13 @@ function rootAt(S, u, o) {
   }
   // Unrecorded: along the way in before the plant and the way out after.
   ahead(S, u, A); ahead(S, S.now, B);
-  o.x = S.rx + A.x - B.x; o.y = S.ry + A.y - B.y;
+  let dx = A.x - B.x, dy = A.y - B.y;
+  if (S.live) {
+    // The next moments go on as he is moving now.
+    const d = (u - S.now) / S.rate, k = 0.85 - 0.5 * smooth(0.05, 0.3, Math.abs(d));
+    dx = lerp(dx, S.vx * d, k); dy = lerp(dy, S.vy * d, k);
+  }
+  o.x = S.rx + dx; o.y = S.ry + dy;
   return o;
 }
 const A = { x: 0, y: 0 }, B = { x: 0, y: 0 };
@@ -57,7 +63,7 @@ const VA = { x: 0, y: 0 }, VB = { x: 0, y: 0 };
 
 function add(S, leg, t0, t1, fwd, lat, yaw) {
   const P = S.plan[leg][S.n[leg]++];
-  P.t0 = t0; P.t1 = t1; P.fwd = fwd; P.lat = lat; P.yaw = yaw; P.set = false;
+  P.t0 = t0; P.t1 = t1; P.fwd = fwd; P.lat = lat; P.yaw = yaw; P.set = P.off = false;
   S.lastLeg = leg; S.lastT = t0;
 }
 
@@ -66,23 +72,24 @@ function add(S, leg, t0, t1, fwd, lat, yaw) {
 // `tight` 0..1 how close a tackler is on the plant side. `back` radians
 // his way comes back from h1 from `backAt` on; `quick` for a sharp turn.
 export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, tight = 0, back = 0, backAt = 0.3, quick = false) {
-  S.back = back; S.backAt = backAt; S.quick = quick;
+  S.back = back; S.backAt = backAt; S.quick = quick; S.live = false; S.until = Infinity;
+  const blind = !S.path;
   S.on = true; S.kind = kind; S.side = side; S.t0 = t0; S.rate = rate; S.h0 = h0; S.h1 = h1; S.v = Math.max(v, 1.5); S.k = k; S.z = z;
   S.n[0] = S.n[1] = 0; S.w = 0;
   const out = side > 0 ? 1 : 0, inn = 1 - out, turn = wrap(h1 - h0) * side;
   // Seconds a planted foot can stay down at this speed.
   const rv = (S.v / k) / rate; // rig yd per table second
-  const C = clamp((0.8 * z) / rv, 0.1, 0.2), C2 = clamp((0.65 * z) / rv, 0.09, 0.17);
-  const wide = (kind === "cut" ? lerp(0.24, 0.5, gain) : lerp(0.38, 0.5, gain)) * z;
+  const C = clamp(((blind ? 0.65 : 0.8) * z) / rv, 0.1, blind ? 0.17 : 0.2), C2 = clamp((0.65 * z) / rv, 0.09, 0.17);
+  const wide = (kind === "cut" ? lerp(0.24, blind ? 0.42 : 0.5, gain) : lerp(0.38, 0.5, gain)) * z;
   S.tIn = -lead; S.lift = 0.2 * z; S.ease = clamp(lead + 0.02, 0.18, 0.26);
   if (kind === "spin") {
     // Short quick steps round with the hips.
-    const c = clamp((0.6 * z) / rv, 0.08, 0.13), gap = 0.165;
+    const c = clamp(((blind ? 0.5 : 0.6) * z) / rv, 0.08, blind ? 0.11 : 0.13), gap = 0.165;
     for (let i = 0; i < 4; i++) {
       const mid = 0.05 + i * gap;
       add(S, i % 2 ? inn : out, mid - c / 2, mid + c / 2, 0.03 * z, (i % 2 ? 0.2 : -0.2) * z, 0);
     }
-    S.tOut = 0.05 + 3 * gap + c / 2; S.end = S.tOut + 0.26; S.lift = 0.16 * z; S.ease = clamp(lead, 0.14, 0.2);
+    S.tOut = 0.05 + 3 * gap + c / 2; S.end = S.tOut + 0.26; S.lift = 0.16 * z; S.ease = clamp(lead + 0.04, 0.18, 0.22);
     return S;
   }
   if (kind === "jump") {
@@ -150,6 +157,7 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
   if (S.path) { pathAt(S.path, S.t0 + u / S.rate, R); S.ox = rx - R.x; S.oy = ry - R.y; }
   const into = clamp((u - S.tIn) / S.ease, 0, 1);
   S.w = into * into * (3 - 2 * into) * (1 - smooth(S.tOut, S.end, u));
+  if (S.until < S.end) S.w *= 1 - smooth(S.until - 0.2, S.until, u);
   const spin = S.kind === "spin";
   for (let i = 0; i < 2; i++) {
     const L = S.plan[i], n = S.n[i], o = S.out[i], sg = (i ? -1 : 1) * S.side; // +1 for the inside foot
@@ -173,9 +181,17 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     let ax, ay, az, ayaw, ap, ta;
     VA.x = VA.y = VB.x = VB.y = 0;
     if (prev) {
-      place(S, prev, shiftAt(shiftT(S, prev))); rootAt(S, prev.t1, R2);
-      ax = prev.x - R2.x; ay = prev.y - R2.y; az = 0; ayaw = S.h0 + prev.yaw * S.side; ap = 0.6; ta = prev.t1;
-      under(S, ta, VA);
+      place(S, prev, shiftAt(shiftT(S, prev)));
+      ta = prev.t1;
+      if (S.live) {
+        // Leaves from where he really was as the foot came up.
+        if (!prev.off) {
+          rootAt(S, ta, R2); prev.ox = prev.x - R2.x; prev.oy = prev.y - R2.y;
+          under(S, ta, VA); prev.gx = VA.x; prev.gy = VA.y; prev.off = true;
+        }
+        ax = prev.ox; ay = prev.oy; VA.x = prev.gx; VA.y = prev.gy;
+      } else { rootAt(S, ta, R2); ax = prev.x - R2.x; ay = prev.y - R2.y; under(S, ta, VA); }
+      az = 0; ayaw = S.h0 + prev.yaw * S.side; ap = 0.6;
     } else { ax = ay = 0; az = 0.1 * S.z; ayaw = S.h0; ap = 0.3; ta = S.tIn; }
     let bx, by, bz, byaw, bp, tb;
     if (next) {
@@ -190,11 +206,18 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
       bx = c * f - s * l; by = s * f + c * l; bz = (juke && sg < 0 ? 0.12 : 0.2) * S.z; byaw = h; bp = juke && sg < 0 ? 0.15 : 0.5;
       if (spin) { const d = shiftAt(tb) * S.side * S.k; bx -= Math.sin(S.h0) * d; by += Math.cos(S.h0) * d; }
     }
+    let calm = 1;
     if (!prev && next) {
       // The first swing comes straight out of the stride beneath.
       const l = sg * 0.12 * S.z * S.k, f = -0.15 * S.z * S.k, c = Math.cos(S.h0), s = Math.sin(S.h0);
       ax = c * f - s * l * S.side; ay = s * f + c * l * S.side;
       if (tb - ta > 0.3) ta = tb - 0.3;
+      // Given little time, it comes in low and from nearer the plant.
+      calm = smooth(0.06, 0.3, tb - ta);
+      if (calm < 1 && S.kind !== "jump") {
+        const near = 0.6 * (1 - calm);
+        ax = lerp(ax, bx, near); ay = lerp(ay, by, near); az *= lerp(0.5, 1, calm);
+      } else calm = 1;
     }
     const len = Math.max(0.05, tb - ta), q = clamp((u - ta) / len, 0, 1);
     // A long swing holds back under the body before reaching.
@@ -226,9 +249,9 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     o.y = ry + my + VA.y * ka + VB.y * kb;
     // Off the turf promptly and down onto it, so a swinging foot never skims.
     const through = trail && S.kind === "juke";
-    const up = Math.pow(next || through ? Math.sin(Math.PI * Math.pow(q, 0.85)) : Math.sin(Math.PI * q * 0.75), spin || through ? 0.8 : 0.6);
+    const up = Math.pow(next || through ? Math.sin(Math.PI * Math.pow(q, 0.85)) : Math.sin(Math.PI * q * 0.75), spin || through ? 0.8 : lerp(1, 0.6, calm));
     const hop = S.kind === "jump" && !prev;
-    o.z = lerp(az, bz, next ? e : Math.sqrt(e)) + S.lift * (across ? 0.9 : trail ? (through ? 1.1 : 0.7) : 1) * up * (prev ? 1 : hop ? 1.3 : 0.7);
+    o.z = lerp(az, bz, next ? e : Math.sqrt(e)) + S.lift * (across ? 0.9 : trail ? (through ? 1.1 : 0.7) : 1) * up * (prev ? 1 : hop ? 1.3 : 0.7 * lerp(0.25, 1, calm));
     o.yaw = spin ? along(S, u) : ayaw + wrap(byaw - ayaw) * e;
     // The heel swings back under the ankle once the foot is off.
     o.yaw0 = !spin ? o.yaw : prev ? o.yaw + wrap(along(S, prev.t0) - o.yaw) * (1 - smooth(0, 0.6, q)) : o.yaw;

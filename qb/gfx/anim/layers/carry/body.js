@@ -88,7 +88,7 @@ export function shapeBody(M, A, m, S, dt, snap) {
       if (turnBy) { ax += (Math.sin(fy + turnBy) - Math.sin(fy)) * toe; az += (Math.cos(fy + turnBy) - Math.cos(fy)) * toe; }
       const ay = L.ankleH + Math.max(0, up) + o.z;
       // A little arc through the hand-over keeps the feet off the turf.
-      const arc = 0.08 * leg * Math.pow(4 * fw * (1 - fw), 0.7);
+      const arc = 0.08 * leg * (S.now < S.tOut ? lerp(0.4, 1, smooth(0.12, 0.26, S.ease)) : 1) * Math.pow(4 * fw * (1 - fw), 0.7);
       x = lerp(x, ax, fw); y = lerp(y, ay, fw) + arc; z = lerp(z, az, fw);
       qaxis(Q, 0, 0, 1, 0, fy); qaxis(Q2, 0, 1, 0, 0, o.pitch); qmul(Q, 0, Q, 0, Q2, 0);
       qnlerp(fq[i], 0, fq[i], 0, Q, 0, fw);
@@ -159,7 +159,7 @@ export function shapeBody(M, A, m, S, dt, snap) {
       const hx2 = g[L.th * 3], hy2 = g[L.th * 3 + 1], hz2 = g[L.th * 3 + 2];
       const ox = feet[j] - hx2, oy = feet[j + 1] - hy2, oz = feet[j + 2] - hz2;
       // Planted, it holds on to the end of the leg's reach.
-      const d = Math.hypot(ox, oy, oz), hold = 1 - smooth(0, 0.08 * leg, S.out[i].z), r = leg * lerp(0.93, 0.975, hold), span = leg * lerp(0.06, 0.02, hold);
+      const d = Math.hypot(ox, oy, oz), hold = 1 - smooth(0, 0.16 * leg, S.out[i].z), r = leg * lerp(0.93, 0.975, hold), span = leg * lerp(0.06, 0.02, hold);
       if (d > r) { const k2 = lerp(1, (r + span * (1 - Math.exp((r - d) / span))) / d, fw); feet[j] = hx2 + ox * k2; feet[j + 1] = hy2 + oy * k2; feet[j + 2] = hz2 + oz * k2; }
       // Knees over the toes.
       qrot(V, 0, fq[i], 0, 0, 0, 1);

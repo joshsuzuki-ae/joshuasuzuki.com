@@ -220,7 +220,10 @@ function begin(G, m, kind, side, t0, rate, h0, h1, gain, slide, t, snap, foe = n
   const tight = kind === "juke" && foe ? clearOf(G, m, foe, t) : 0;
   G.away = 0.12 * tight;
   planSteps(S, kind, side, t0, rate, h0, h1, v, f.k, rig.legs[0].reach, lead, gain, tight, ret, retAt, quick);
-  if (quick && lead < 0.18 && kind !== "spin") S.ease = Math.max(0.13, lead + 0.01);
+  if (quick && lead < 0.18 && kind !== "spin") S.ease = Math.max(0.16, lead + 0.03);
+  // The clock stops with the tape, so the feet are handed back before.
+  if (G.path) S.until = (G.path.stop - t0) * rate;
+  else if (m.intent.speed > 1) { S.live = true; S.vx = m.intent.vx; S.vy = m.intent.vy; }
   // Entered after its table began, the move eases in.
   G.enter = snap ? 1 : smooth(startOf(kind), startOf(kind) + 0.12, u) > 0 ? 0 : 1;
   G.by = null;
@@ -266,6 +269,7 @@ function wayOf(G, m, F, r, kind, side, t0, rate, t, start, laid) {
     const c = ownOf(m, F, r), known = !!c && Number.isFinite(c.mh) && c.mv > 1 && t - r.t0 < 0.2;
     W.h0 = known ? c.mh : G.head;
     if (laid) { W.h1 = W.h0 + side * 0.4; return 0; }
+    if (kind === "spin") { W.h1 = W.h0 + side * (c ? (c.tight ? 0.2 : 0.36) : 0.2); return 0; }
     // The lane he settles into once the push across is over.
     const lane = c && Number.isFinite(c.lane) && (c.dir === 1 || c.dir === -1) ? wrap(Math.atan2(Math.cos(c.lane) * c.dir, Math.sin(c.lane)) - W.h0) * side : NaN;
     if (juke && c && t0 - r.t0 > 0.22) {
@@ -470,7 +474,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       // He plants as he leaves his line, near when the tackler misses.
       else t0 = !q && who == null ? r.t0 + lead / rate : kind === "spin" ? r.t0 + clamp(gap - 0.05, 0.05, 0.4)
         : r.kind === "stiff" ? r.t0 + clamp(gap - 0.05, 0.14, 0.7) : r.t0 + clamp(LEAD + 0.5 * (gap - 0.15), 0.14, 0.42);
-      const start = t - since, gather = kind === "spin" ? (quick ? 0.1 : 0.12) : quick ? (G.path ? 0.12 : 0.1) : 0.17;
+      const start = t - since, gather = kind === "spin" ? (quick ? 0.1 : 0.12) : quick ? 0.12 : 0.17;
       // Out of the catch he cannot plant before he has the ball in.
       const held = quick && !run && !qb && start + 0.3 > t0;
       if (held) t0 = start + 0.3;
@@ -530,6 +534,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
         const gain = plain ? clamp((real - 0.05) / 0.7, 0.4, 1) : 1;
         const slide = plain ? slideOf(real) : kind === "juke" ? lerp(1, quick ? 0.85 : 0.7, smooth(0.25, 0.7, real)) : lerp(kind === "cut" ? 1.3 : 1.1, 0.8, smooth(0.25, 0.7, real));
         const foe = by || (G.near && G.nearD < 4 ? G.near : null);
+        if (quick && kind === "spin" && !G.path) P0.h = P1.h;
         begin(G, m, kind, side, t0, rate, P0.h, kind === "spin" ? P0.h : P1.h, gain, slide, t, snap, foe, W.ret, W.retAt, quick);
         G.src = r;
         G.foe = foe ? foe.p.id : null;
@@ -609,7 +614,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
   // A shallow bend moves the body less.
   const slide = kind === "juke" ? 0.8 : kind === "jump" ? lerp(0.6, 1.1, smooth(0.2, 1, size)) : slideOf(size);
   // Seen late out of a catch, the plant waits a step.
-  if (cut && !snap && t0 - t < 0.26) t0 = Math.min(t0 + 0.12, t + 0.26);
+  if (cut && !snap && t0 - t < 0.3) t0 = Math.min(t0 + 0.15, t + 0.3);
   if (kind !== "juke") foe = null;
   begin(G, m, kind, side, cut ? t0 : inStep(m, kind, side, t0, t, snap), 1, h0, h1, gain, slide, t, snap, foe);
   G.src = cut; G.foe = foe ? foe.p.id : null;
@@ -746,6 +751,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         }
       }
       cur = G;
+      if (G.steps.live && !keep) { G.steps.vx = I.vx; G.steps.vy = I.vy; }
       S = stepFeet(G.steps, u, f.x, f.y, shiftAt);
       S.w *= smooth(0, 1, G.fade);
       cur = null;
