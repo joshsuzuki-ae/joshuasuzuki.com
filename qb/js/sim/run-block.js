@@ -49,6 +49,23 @@ export const RUNBLOCK = {
   drive: -0.1, // yd/s an even pair drifts downfield
   push: 0.9, // spread of that between pairs
   surge: 0.9, // yd/s the front gains downfield once the back is coming
+  // Keeping bodies apart.
+  apart: {
+    gap: 0.75, // yards between centers of two men not blocking each other
+    rb: 0.95, // a blocker off the carrier
+    qb: 0.95, // anyone off the quarterback
+    look: 0.4, // seconds ahead a meeting is seen
+    lookRb: 0.6, // and one with the carrier or the quarterback
+    out: 5, // yd/s apart for each yard too close
+    most: 3, // the most they part at
+    mostRb: 4,
+    acc: 8, // yd/s per second
+    hard: 11, // and once touching
+    hardRb: 13,
+    all: 12, // yd/s per second for that and his own steering together
+    back: 4, // yd/s per second he comes out of a step aside
+    held: 0.35, // how much a man in a block gives way beside a free one
+  },
 };
 
 // flow: yd/s the front moves to the play side; flowFor: seconds it keeps
@@ -489,6 +506,10 @@ export function endFit(state) {
   const fit = state.runFit;
   if (!fit) return;
   for (const d of fit.foes) state.byId[d.id].blockedUntil = 0;
+  for (const r of [...fit.men, ...fit.foes]) if (r.eyes) {
+    state.byId[r.id].faceTarget = null;
+    r.eyes = false;
+  }
 }
 
 // The ball was thrown away on a called run: everyone goes back to the
@@ -534,6 +555,7 @@ export function moveFit(state, dt, run) {
   const side = fit.side;
   const flow = flowAt(S, t) * side;
   const rb = state.byRole.rb;
+  before(state, fit);
 
   for (const d of fit.foes) {
     const q = state.byId[d.id];
@@ -616,7 +638,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     vx += c.x * 3;
     vy += c.y * 3;
   }
-  ease(q, vx, vy, dt, age < 0.5 ? 8 : 5);
+  ease(q, vx, vy, dt, age < 0.5 ? (q.vy < -1.5 ? 11 : 8) : 5);
   face(q, state.byId[m.id]);
   if (q.rush) q.rush.engagedT += dt;
 }
@@ -682,6 +704,21 @@ function hold(state, fit, S, m, p, dt, run) {
   m.oy /= ol;
   const gap = m.gap + (d.by.length > 1 ? 0.08 : 0);
   runTo(p, q.x + m.ox * gap, q.y + m.oy * gap, 3, dt, 0, q.vx, q.vy, 14);
+  // Met at speed, the two trade momentum and keep off each other's chests.
+  const gx = p.x - q.x;
+  const gy = p.y - q.y;
+  const g = hypot(gx, gy);
+  if (g < gap && g > 1e-3) {
+    const out = ((p.vx - q.vx) * gx + (p.vy - q.vy) * gy) / g;
+    const want = (gap - g) * 5;
+    if (out < -1.5 || (g < gap * 0.7 && out < want)) {
+      const k = Math.min((want - out) / 2, 7 * dt) / g;
+      p.vx += gx * k;
+      p.vy += gy * k;
+      q.vx -= gx * k;
+      q.vy -= gy * k;
+    }
+  }
   face(p, q);
 
   if (m.cake && age > m.cake && d.by.length === 1) {
@@ -693,7 +730,9 @@ function hold(state, fit, S, m, p, dt, run) {
   if (m.leave) {
     const n = m.next ? state.byId[m.next] : null;
     const shows = n && dist(n, p) < 2.3 && age > 0.4;
-    if (age > m.leave || shows) {
+    // He stays on while the carrier is coming through beside him.
+    const waits = run && d.by.length > 1 && age < m.leave + 0.8 && run.rb.y < p.y + 0.5 && dist(run.rb, p) < 2.5;
+    if ((age > m.leave || shows) && !waits) {
       const next = m.next;
       m.next = null;
       if (d.by.length > 1 || age > m.leave + 0.6) {
@@ -777,6 +816,20 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     if (m.job === "climb" && d.lvl > 0) {
       // Through his own gap first, then to his man.
       if (p.y < state.los + 0.2 && Math.abs(ax - p.x) > 1.5) ax = lerp(p.x + flow * 0.5, ax, 0.6);
+      // Coming off a double, he goes up his own side of it.
+      const was = m.was ? foeOf(fit, m.was) : null;
+      if (was && was.by.length) {
+        const o = state.byId[was.id];
+        const b = state.byId[was.by[0]];
+        if (o.y > p.y - 0.3 && dist(o, p) < 2.2) {
+          const way = Math.sign(p.x - (o.x + b.x) / 2) || 1;
+          const by = (way > 0 ? Math.max(o.x, b.x) : Math.min(o.x, b.x)) + way * 0.8;
+          if ((ax - by) * way < 0) {
+            ax = by;
+            ay = Math.max(ay, p.y + 1.5);
+          }
+        }
+      }
     }
     if (S.kind === "zone" && m.unit === "line" && t < 0.6 && !m.was) {
       // The first step is sideways, with the rest of the line.
@@ -788,6 +841,12 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
       // Clear of the quarterback on the way out.
       const lx = X(Math.max(1.6, Math.min(fit.edge + 0.5, d.l + 0.8)));
       ax = lerp(lx, ax, clamp((p.y - (state.los - 4)) / 3, 0.2, 1));
+      const qb = state.qb;
+      if (qb.y > p.y - 0.5 && qb.y - p.y < 4.5) {
+        const way = Math.abs(p.x - qb.x) > 0.8 ? Math.sign(p.x - qb.x) : side;
+        const by = qb.x + way * 1.5;
+        if ((ax - by) * way < 0) ax = by;
+      }
       ay = Math.max(ay, p.y + 1);
       if (t < 0.12) return ease(p, 0, 0, dt);
     }
@@ -839,7 +898,8 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     const o = m.was ? state.byId[m.was] : rb;
     if (dist(o, p) < 3 && o.y > p.y - 0.5) {
       face(p, o);
-      runTo(p, o.x, o.y - 1, 1.6, dt);
+      // Each keeps to his own side of the man he had.
+      runTo(p, o.x + (m.ox || 0) * 0.7, o.y - 1, 1.6, dt);
     } else {
       face(p, rb);
       ease(p, clamp((rb.x - p.x) * 0.3, -1.2, 1.2), clamp((rb.y - p.y) * 0.4, 0.6, 1.8), dt, 4);
@@ -991,51 +1051,219 @@ function chase(state, fit, d, q, dt, run) {
   }
 }
 
-// Bodies keep out of one another.
+// Bodies keep out of one another. Each pair that is too close, or about to
+// be, is given the change of velocity that parts them. A man in a block
+// gives way less than a free one, and his whole block moves with him; the
+// carrier, the quarterback and the man making the tackle give none.
+const BODIES = [];
+const FIX = [];
+const MEET = { x: 0, y: 0, hard: false };
+
+// The change in b's velocity relative to a that keeps them `room` apart.
+function parting(a, b, room, look, most, tie) {
+  const A = RUNBLOCK.apart;
+  MEET.x = 0;
+  MEET.y = 0;
+  MEET.hard = false;
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const vx = b.vx - a.vx;
+  const vy = b.vy - a.vy;
+  const vv = vx * vx + vy * vy;
+  const g = hypot(rx, ry);
+  const tc = vv > 1 ? -(rx * vx + ry * vy) / vv : -1;
+  if (tc > 0 && tc < look) {
+    const mx = rx + vx * tc;
+    const my = ry + vy * tc;
+    if (mx * mx + my * my < room * room) {
+      const v = Math.sqrt(vv);
+      const px = -vy / v;
+      const py = vx / v;
+      const s = mx * px + my * py;
+      const side = Math.abs(s) > 0.05 ? Math.sign(s) : tie;
+      const need = Math.min(most, (room - s * side) / Math.max(tc, 0.18));
+      MEET.x = px * side * need;
+      MEET.y = py * side * need;
+      if (tc < 0.25) MEET.hard = true;
+    }
+  }
+  if (g < room) {
+    const nx = g > 0.03 ? rx / g : tie;
+    const ny = g > 0.03 ? ry / g : 0;
+    const out = (vx + MEET.x) * nx + (vy + MEET.y) * ny;
+    const want = Math.min(most, (room - g) * A.out);
+    if (out < want) {
+      MEET.x += nx * (want - out);
+      MEET.y += ny * (want - out);
+    }
+    if (g < room * 0.85) MEET.hard = true;
+  }
+  return MEET.x !== 0 || MEET.y !== 0;
+}
+
+// The step aside each man is taking (r.sx, r.sy) rides on top of his own
+// steering, which goes on underneath as if it weren't there.
+function before(state, fit) {
+  const nb = fit.men.length;
+  BODIES.length = nb + fit.foes.length;
+  for (let i = 0; i < BODIES.length; i++) {
+    const B = BODIES[i] || (BODIES[i] = { p: null, r: null, w: 1, lead: -1, held: false, lim: 0, vx: 0, vy: 0 });
+    const r = (B.r = i < nb ? fit.men[i] : fit.foes[i - nb]);
+    const p = (B.p = state.byId[r.id]);
+    if (r.sx === undefined) r.sx = r.sy = 0;
+    B.vx = p.vx;
+    B.vy = p.vy;
+    if (r.eyes) {
+      p.faceTarget = null;
+      r.eyes = false;
+    }
+    p.vx -= r.sx;
+    p.vy -= r.sy;
+  }
+}
+
 function apart(state, fit, dt, run) {
-  const all = [];
-  for (const m of fit.men) all.push(state.byId[m.id]);
-  const nb = all.length;
-  for (const d of fit.foes) all.push(state.byId[d.id]);
-  const rb = state.byRole.rb;
-  const qb = state.qb;
-  for (let i = 0; i < all.length; i++) {
-    const a = all[i];
-    const held = i < nb ? fit.men[i].rec >= 0 : fit.foes[i - nb].by.length > 0;
-    for (let j = i + 1; j < all.length; j++) {
-      const b = all[j];
+  const A = RUNBLOCK.apart;
+  const nb = fit.men.length;
+  const n = BODIES.length;
+  for (let i = 0; i < n; i++) {
+    const B = BODIES[i];
+    const p = B.p;
+    B.held = i < nb ? fit.men[i].rec >= 0 : fit.foes[i - nb].by.length > 0;
+    B.lead = i;
+    B.lim = 0;
+    const fixed = p.down > 0 || (i >= nb && run && (p.id === run.tackler || p.id === run.misser));
+    B.w = fixed ? 0 : B.held ? A.held : 1;
+    FIX[2 * i] = 0;
+    FIX[2 * i + 1] = 0;
+  }
+  for (let i = 0; i < nb; i++) {
+    const m = fit.men[i];
+    if (m.rec < 0) continue;
+    for (let j = nb; j < n; j++) if (BODIES[j].p.id === m.on) {
+      BODIES[i].lead = j;
+      BODIES[i].w = BODIES[j].w;
+      break;
+    }
+  }
+  // What each would be doing without his step aside.
+  for (let i = 0; i < n; i++) {
+    const B = BODIES[i];
+    if (B.w === 0) {
+      B.p.vx += B.r.sx;
+      B.p.vy += B.r.sy;
+      B.r.sx = B.r.sy = 0;
+    }
+  }
+  const reach = A.gap + 10 * A.lookRb;
+  for (let i = 0; i < n; i++) {
+    const I = BODIES[i];
+    const a = I.p;
+    for (let j = i + 1; j < n; j++) {
+      const J = BODIES[j];
+      const b = J.p;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
-      if (dx > 0.8 || dx < -0.8 || dy > 0.8 || dy < -0.8) continue;
+      if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
+      if (I.lead === J.lead || I.w + J.w === 0) continue;
+      let room = A.gap;
       if (i < nb && j >= nb) {
-        const f = fit.foes[j - nb];
-        if (f.by.includes(a.id) || fit.men[i].on === b.id) continue;
+        const m = fit.men[i];
+        if (m.on === b.id) {
+          // On his way to block him, until his hands are on.
+          if (state.t >= m.rest - 0.1) continue;
+          room = 0.6;
+        } else if (m.next === b.id) room = 0.6;
+      } else if (j < nb) {
+        const m = fit.men[i];
+        const o = fit.men[j];
+        // Two men going for the same defender come in shoulder to shoulder.
+        if (m.on && m.on === o.on) room = 0.6;
       }
-      const g = hypot(dx, dy);
-      if (g >= 0.75 || g < 1e-6) continue;
-      const w = ((0.75 - g) * 9 * dt) / g;
-      a.vx -= dx * w;
-      a.vy -= dy * w;
-      b.vx += dx * w;
-      b.vy += dy * w;
+      // The man going for the tackle is seen sooner.
+      const one = I.w === 0 || J.w === 0;
+      if (!parting(a, b, one ? room + 0.15 : room, one ? A.lookRb : I.held && J.held ? A.look * 0.5 : A.look, one ? A.mostRb : A.most, (i + j) % 2 ? 1 : -1)) continue;
+      const lim = (MEET.hard || one ? A.hard : A.acc) * dt;
+      const si = I.w / (I.w + J.w);
+      shift(i, -MEET.x * si, -MEET.y * si, lim);
+      shift(j, MEET.x * (1 - si), MEET.y * (1 - si), lim);
+    }
+  }
+
+  const rb = state.byRole.rb;
+  const qb = state.qb;
+  for (let i = 0; i < n; i++) {
+    const I = BODIES[i];
+    const a = I.p;
+    const isFoe = i >= nb;
+    if (I.w === 0) continue;
+    for (let c = 0; c < 2; c++) {
+      const o = c ? qb : rb;
+      const room = c ? A.qb : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : A.rb;
+      const far = room + 10 * A.lookRb;
+      if (Math.abs(a.x - o.x) > far || Math.abs(a.y - o.y) > far) continue;
+      const tie = (a.x - o.x) * o.vy - (a.y - o.y) * o.vx >= 0 ? -1 : 1;
+      if (!parting(o, a, room, A.lookRb, A.mostRb, tie)) continue;
+      shift(i, MEET.x, MEET.y, (MEET.hard ? A.hardRb : A.acc) * dt);
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const B = BODIES[i];
+    const a = B.p;
+    const r = B.r;
+    let x = FIX[2 * i];
+    let y = FIX[2 * i + 1];
+    const l = hypot(x, y);
+    if (l > A.mostRb) {
+      x *= A.mostRb / l;
+      y *= A.mostRb / l;
+    }
+    let cx = x - r.sx;
+    let cy = y - r.sy;
+    const c = hypot(cx, cy);
+    // Into it briskly, out of it gently.
+    const lim = l > 1e-6 ? B.lim : A.back * dt;
+    if (c > lim) {
+      cx *= lim / c;
+      cy *= lim / c;
+    }
+    r.sx += cx;
+    r.sy += cy;
+    if (r.sx !== 0 || r.sy !== 0) {
+      // His chest stays on the way he means to go.
+      if (!a.faceTarget && hypot(a.vx, a.vy) > 0.8 && hypot(a.vx + r.sx, a.vy + r.sy) < 5) {
+        a.faceTarget = { x: a.x + a.vx * 3 + r.sx, y: a.y + a.vy * 3 + r.sy };
+        r.eyes = true;
+      }
+      a.vx += r.sx;
+      a.vy += r.sy;
+      // Both together stay within what legs can do.
+      const tx = a.vx - B.vx;
+      const ty = a.vy - B.vy;
+      const tl = hypot(tx, ty);
+      const cap = Math.max(B.lim, A.all * dt);
+      if (tl > cap) {
+        a.vx = B.vx + (tx * cap) / tl;
+        a.vy = B.vy + (ty * cap) / tl;
+      }
     }
     // Nobody wanders off the back of an end zone.
     if (a.y > END_LINE_OPP - 1 && a.vy > 0) a.vy = Math.max(0, a.vy - 8 * dt);
     else if (a.y < END_LINE_OWN + 1 && a.vy < 0) a.vy = Math.min(0, a.vy + 8 * dt);
-    const isFoe = i >= nb;
-    if (isFoe && run && (a.id === run.tackler || a.id === run.misser)) continue;
-    for (let n = 0; n < 2; n++) {
-      const c = n ? qb : rb;
-      if (n && run && run.t > 1) continue;
-      const room = n ? 0.9 : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : 0.95;
-      const dx = a.x - c.x;
-      const dy = a.y - c.y;
-      if (dx > room || dx < -room || dy > room || dy < -room) continue;
-      const g = hypot(dx, dy) || 1e-3;
-      if (g >= room) continue;
-      const w = ((room - g) * (held ? 30 : 24) * dt) / g;
-      a.vx += dx * w;
-      a.vy += dy * w;
-    }
+  }
+}
+
+// A blocker in a block is moved with the man he has.
+function shift(i, x, y, lim) {
+  if (x === 0 && y === 0) return;
+  const lead = BODIES[i].lead;
+  FIX[2 * lead] += x;
+  FIX[2 * lead + 1] += y;
+  if (lim > BODIES[lead].lim) BODIES[lead].lim = lim;
+  if (lead !== i) {
+    FIX[2 * i] += x;
+    FIX[2 * i + 1] += y;
+    if (lim > BODIES[i].lim) BODIES[i].lim = lim;
   }
 }

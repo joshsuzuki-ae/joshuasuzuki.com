@@ -238,8 +238,10 @@ test("the engine walks on a light push and runs on a firm one", async () => {
   const { freeStickVector } = await ctl("stick.js");
   const { strideBy } = await ctl("gamepad/pad.js");
   for (const [light, firm] of [[freeStickVector(15, 0), freeStickVector(40, 0)], [strideBy(0.35, 0), strideBy(0.8, 0)]]) {
-    const a = to(live("verts"), 1.5);
-    const b = to(live("verts"), 1.5);
+    const a = live("verts");
+    const b = live("verts");
+    to(a, a.drop.setTime + 0.2);
+    to(b, b.drop.setTime + 0.2);
     go(a, light);
     go(b, firm);
     assert.equal(a.moveInput.pace, 0);
@@ -435,8 +437,9 @@ test("early presses for the assisted moves still land while he steers, on every 
   // Setting off after an early E drops it; an E pressed while moving stands.
   const { app, input } = await rig();
   const s = live("verts");
+  to(s, Math.max(0, M.feetAt(s) - M.EARLY + 0.05));
   assert.ok(input.later("scramble", s));
-  to(s, F.freeFrom(s) + 0.02);
+  to(s, Math.max(s.t, F.freeFrom(s)) + 0.02);
   input.steered({ x: 1, y: 0 }, s, true);
   assert.equal(input.st.early, null);
   app.wasd = { right: true };
