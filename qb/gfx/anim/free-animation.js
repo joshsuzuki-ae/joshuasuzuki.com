@@ -5,6 +5,7 @@
 // from positions, velocities and timestamps.
 import { scrambling, freeSince, freeRegains, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeSure, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "./locomotion/math.js";
+import { readEscape, fitEscape, leanEscape } from "./layers/drop/escape.js";
 
 const DOWNFIELD = Math.PI / 2;
 const hyp = Math.hypot;
@@ -23,7 +24,8 @@ export function freeQb(C, m, F, dt, init, vx, vy) {
   const v = hyp(vx, vy) / C.k;
   Z.vx = vx; Z.vy = vy;
   if (v > 0.7) Z.dir = Math.atan2(vy, vx);
-  const run = freeRun(v);
+  readEscape(Z, C, dt, init);
+  const run = freeRun(Z.soft ? Z.lead : v);
   Z.run = init ? run : Z.run + (run - Z.run) * damp(0.07, dt);
   Z.at = freeSince(s.free);
   // Taken up again, the drop opens his hips as it carries him back.
@@ -37,7 +39,7 @@ export function freeQb(C, m, F, dt, init, vx, vy) {
   Z.dur = clamp(cyc * (1 - Z.duty), 0.21, lerp(0.27, 0.33, g));
   Z.h = lerp(lerp(0.07, 0.16, smooth(1.5, 5.5, C.v)), 0.27, g);
   Z.far = lerp(0.46, 0.5, g);
-  return Z;
+  return fitEscape(Z, C);
 }
 
 // Where his eyes go.
@@ -51,9 +53,10 @@ export function freeLook(m, F) {
 // stands set. Fills Z.hip and Z.chest.
 export function freeTurn(Z, C, look, setHip, setChest) {
   const L = about(look);
-  const [turn, side] = freeHips(Z.dir, L, C.v * C.k, Z.side);
+  const v = Z.soft ? Math.max(C.v, Z.lead) : C.v;
+  const [turn, side] = freeHips(Z.dir, L, v * C.k, Z.side);
   Z.side = side;
-  const go = smooth(0.6, 2.2, C.v), r = Z.run;
+  const go = smooth(0.6, 2.2, v), r = Z.run;
   // Running right his hips open a little past square; running left they
   // stay a little shy of it, as a right-hander's do.
   const bias = lerp(-0.3, turn > 0 ? -0.12 : 0.08, r);
@@ -81,10 +84,12 @@ export function freeWay(now, goal) {
   return now + d;
 }
 
+const LEAN = [0, 0];
 // Lean into the run and against a cut or a stop, added to what he has.
 export function freeLean(Z, C) {
   const k = C.k, r = Z.run;
   let x = (C.vx / k) * 0.012 * r + (C.ax / k) * 0.005, y = (C.vy / k) * 0.012 * r + (C.ay / k) * 0.005;
+  if (Z.soft) [x, y] = leanEscape(Z, C, LEAN);
   const n = hyp(x, y), q = n > 0.16 ? 0.16 / n : 1;
   Z.lx = x * q; Z.ly = y * q;
   return Z;
