@@ -561,12 +561,12 @@ function startMove(D, C, h, t) {
   } else if (kind === "climb" && fwd > 0.5 && len > 0.55 && len < 1.4) {
     // Up into the pocket in three quick steps: the front foot leads, the
     // back foot comes through under him, the front foot sets.
-    const T3 = clamp(left, 0.5, 0.8), d = T3 * 0.36, gapT = (T3 - d) / 2;
-    const [xa, ya] = at(out ? 0.75 : 0.62), [xb, yb] = at(1);
+    const T3 = clamp(left, 0.5, 0.8), d = T3 * 0.34, share = out ? 0.75 : 0.6;
+    const [xa, ya] = at(share);
     if (coming) carryOn(D, C, L, setSpot(0, xa, ya, D.line, u, [0, 0, 0]), t, Math.max(0.18, d));
-    else queue(D, 0, t0, d, xa, ya, D.line, 1, lift, "gather", out ? 0.75 : 0.62);
-    queue(D, 1, t0 + gapT, d * 1.15, xb, yb, D.line, 0.85, lift);
-    queue(D, 0, t0 + 2 * gapT + 0.03, d * 0.95, x1, y1, D.line, 1, lift * 0.85);
+    else queue(D, 0, t0, d, xa, ya, D.line, 1, lift, "gather", share);
+    queue(D, 1, t0 + T3 * 0.2, T3 * 0.42, x1, y1, D.line, 0.8, lift);
+    queue(D, 0, t0 + T3 * 0.6, d, x1, y1, D.line, 1, lift * 0.85);
   } else if (len < 0.6) {
     // A short slide: the near foot opens and the far one follows.
     const side = -D.px * sn + D.py * c, f = out && D.G.crossedEnd ? 0 : fwd < -0.5 ? 1 : fwd > 0.5 ? 0 : side > 0 ? 0 : 1;
