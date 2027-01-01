@@ -83,6 +83,7 @@ export const CONTACT = {
   closeFar: 1.0, // and more for each yard beyond arm's length
   reach: 1.2, // yards from which a tackle is made
   dive: 1.8, // and from which he dives at the legs
+  lean: 0.6, // most yards short of the goal line from which he falls in anyway
   // Escapes.
   escape: 0.17, // chance a carry's first tackle is missed
   escapeAgain: 0.5, // share of that left after each escape
@@ -109,6 +110,7 @@ export const CONTACT = {
   helpFrom: 5.5, // yards within which a second man comes to join
   helpShare: 0.9,
   join: 12, // yd/s^2 a tackler takes up the carrier's motion at
+  apart: 0.55, // least yards between a tackler and the man he holds
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -296,7 +298,7 @@ export function startCarry(state, c, keep = 0.92) {
   c.faceTarget = null;
   c.held = 1;
   c.carry = {
-    t0: state.t, v, dir, own: false,
+    t0: state.t, v, dir, own: false, pivot: v > 1.2 && c.vy * dir < -0.6 * v,
     keep: clamp(keep + tri(g) * CONTACT.keepSpread, 0.7, 1.15),
     bend: Math.max(0.04, CONTACT.secureBend + tri(g) * CONTACT.secureSpread),
     meet: CONTACT.gather + tri(g) * CONTACT.gatherSpread,
@@ -607,6 +609,18 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
   const build = lerp(CONTACT.build, CONTACT.buildOpen, open * clamp((since - 0.3) / 0.8, 0, 1));
   let want;
   let acc = 6;
+  if (move) k.pivot = false;
+  if (k.pivot) {
+    // Caught coming back toward his own goal: he plants and pivots upfield.
+    if (since < 0.15) shift(c, c.vx * 0.8, c.vy * 0.8, 4, dt);
+    else {
+      const to = clamp(k.lane, -0.6, 0.6);
+      shift(c, laneX(to) * CONTACT.startTo, laneY(to, dir) * CONTACT.startTo, v > 1.5 && c.vy * dir < 0 ? a.decel * 1.2 : CONTACT.start + 1.5, dt);
+      if (c.vy * dir > 1.8 || since > 1.2) k.pivot = false;
+    }
+    k.pace = Math.max(speedOf(c), 2);
+    return;
+  }
   if (since < CONTACT.secure && k.v >= 3.2) {
     want = lerp(k.v, k.v * k.keep, since / CONTACT.secure);
     k.pace = want;
@@ -664,8 +678,8 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
     const cur = atan2(c.vy, c.vx);
     const diff = angleDiff(cur, atan2(ty, tx));
     const w = clamp((since - CONTACT.secure * 0.6) / (CONTACT.ease - CONTACT.secure * 0.6), 0, 1);
-    // Caught coming back toward his own goal, he plants once it is secure.
-    if (Math.abs(diff) > 2 && since > CONTACT.secure * 0.7) lat = a.lat;
+    // Well off his lane, he comes round harder once it is secure.
+    if (Math.abs(diff) > 1.9 && since > CONTACT.secure * 0.7) lat = a.lat * 1.3;
     else {
       let bend = lerp(k.bend, 1.4, w * w);
       if (vout > 1) bend = Math.max(bend, clamp((need + 2.5 - edge) / 2.5, 0, 1) * 2);
@@ -848,6 +862,9 @@ export function tryTackle(state, c, d) {
     k.news = false;
     return 2;
   }
+  // A stride from the goal line his momentum takes him in.
+  const togo = k.dir > 0 ? GOAL_OPP - c.y : c.y;
+  if (c.vy * k.dir > 1 && togo < Math.min(CONTACT.lean, 0.15 + c.vy * k.dir * 0.1)) return 0;
   const dx = c.x - d.x;
   const dy = c.y - d.y;
   const g = len(dx, dy) || 1e-6;
@@ -975,7 +992,7 @@ export function startTackle(state, c, by, end, sack = false) {
   }
   cands.sort((p, q) => p.o - q.o);
   const most = scripted ? 2 : g.chance(0.4) ? 2 : 1;
-  const share = scripted ? 1 : CONTACT.helpShare * (sack ? 0.5 : runner ? 1 : 0.7);
+  const share = scripted ? 1 : CONTACT.helpShare * (sack ? 0.25 : runner ? 1 : 0.7);
   for (const o of cands) {
     if (joiners.length >= most) break;
     if (g.chance(share * clamp(1.3 - o.o / CONTACT.helpFrom, 0.2, 1))) joiners.push(o.id);
@@ -1007,8 +1024,8 @@ export function startTackle(state, c, by, end, sack = false) {
   let my;
   let fall = "forward";
   if (sack) {
-    mx = px * gain + c.vx * dur * 0.25;
-    my = py * gain + c.vy * dur * 0.25;
+    mx = px * gain + c.vx * dur * 0.35;
+    my = py * gain + c.vy * dur * 0.35;
     fall = "back";
   } else if (kind === "hit") {
     // Driven back off the hit, or stood up.
@@ -1040,10 +1057,20 @@ export function startTackle(state, c, by, end, sack = false) {
     if (from === "side") fall = abs > 1.9 || g.chance(0.2) ? "forward" : g.chance(0.85) ? "side" : "back";
     else if (from === "front") fall = kind === "dive" || g.chance(0.45) ? "forward" : g.chance(0.45) ? "side" : "back";
   }
+  // Stopped at the goal line, he goes down there and doesn't slide along it.
+  const left = dir > 0 ? GOAL_OPP - 0.1 - c.y : c.y - 0.1;
+  if (!sack && !scripted && my * dir > Math.max(0, left) && my * dir > 0) {
+    const part = clamp(left / (my * dir), 0, 1);
+    mx *= Math.max(part, 0.3);
+    my *= part;
+    dur = lerp(Math.min(dur, 0.5), dur, part);
+  }
   const sx = clamp(c.x + mx, Math.min(c.x, 0.3), Math.max(c.x, FIELD_WIDTH - 0.3));
   let sy = c.y + my;
-  if (sack) sy = Math.min(sy, Math.max(c.y, state.los - 0.2));
-  else if (dir > 0) {
+  if (sack) {
+    sy = Math.min(sy, Math.max(c.y, state.los - 0.2));
+    if (c.y > 0 && sy < 0.1) sy = Math.min(c.y, 0.1);
+  } else if (dir > 0) {
     if (sy >= GOAL_OPP) sy = Math.max(c.y, GOAL_OPP - 0.1);
     // Never driven back into his own end zone.
     if (c.y > 0 && sy < 0.1) sy = Math.min(c.y, 0.1);
@@ -1058,11 +1085,37 @@ export function startTackle(state, c, by, end, sack = false) {
     t0: t, t1: t + dur, fallT: t + Math.max(0.1, dur - K.fall),
     carrier: c.id, by: by.id, helpers: [], kind, from, angle, close,
     at: { x: c.x, y: c.y }, spot: { x: sx, y: sy }, stage: "drive", fall,
+    hit: { cvx: c.vx, cvy: c.vy, dvx: by.vx, dvy: by.vy, facing: c.facing },
   };
-  state.struggle = { end, holds: [{ id: by.id, ox: by.x - c.x, oy: by.y - c.y, v: len(by.vx, by.vy) }], joiners, ready: false };
+  state.struggle = { end, holds: [holdOn(c, by, head)], joiners, ready: false, face: c.facing, steady: sack || fall === "back" };
   c.faceTarget = null;
   by.faceTarget = { x: c.x, y: c.y };
   return state.tackle;
+}
+
+// Where a tackler holds on. Met in the same spot, he holds from the side
+// he came from, or from in front.
+function holdOn(c, d, head) {
+  let ox = d.x - c.x;
+  let oy = d.y - c.y;
+  if (len(ox, oy) < 0.15) {
+    const sp = len(d.vx, d.vy);
+    ox = sp > 1 ? -d.vx / sp : cos(head);
+    oy = sp > 1 ? -d.vy / sp : sin(head);
+    ox *= 0.2;
+    oy *= 0.2;
+  }
+  return { id: d.id, ox, oy, v: len(d.vx, d.vy) };
+}
+
+// The block is over for a rusher who comes to the pile.
+function letGo(state, d) {
+  const rs = d.rush;
+  if (!rs || rs.phase !== "engaged") return;
+  rs.phase = "free";
+  if (rs.shedAt != null && rs.shedAt > state.t) rs.shedAt = null;
+  const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+  if (b && b.block) b.block.engaged = false;
 }
 
 const pw = (x, n) => (x <= 0 ? 0 : exp(n * log(x)));
@@ -1104,9 +1157,11 @@ function fitPath(state, T, S, c, dt) {
   let a0 = Math.max(0, al);
   if (r <= 0.5) {
     S.held = false;
-    S.n = Math.min(8, 1 / r - 1);
-    // Stopped short of a goal line: no further than the spot.
+    S.n = Math.min(5, 1 / r - 1);
+    // What that can't hold is carried on a moment and given back.
     a0 = Math.min(a0, (L * (S.n + 1)) / span);
+    lx += (al - a0) * ux;
+    ly += (al - a0) * uy;
   } else {
     S.held = true;
     const h = Math.min(r, HOLD);
@@ -1123,16 +1178,22 @@ function fitPath(state, T, S, c, dt) {
   S.m = clamp((ll * span) / (al < 0 ? 0.5 : 0.6) - 1, 1.5, al < 0 ? 3 : 6);
   // Keep the drift inside the field and short of either goal line.
   const drift = span / (S.m + 1);
-  const dir = c.side === "O" ? 1 : -1;
-  const py = c.y + ly * drift;
+  const py = c.y + (ly + (S.ay * ly > 0 ? S.ay : 0)) * drift;
   const px = c.x + lx * drift;
   if (S.end !== true) {
-    const over = dir > 0 ? (c.y < GOAL_OPP && py > GOAL_OPP - 0.05) || (c.y > 0 && py < 0.05) : (c.y > 0 && py < 0.05) || (c.y < GOAL_OPP && py > GOAL_OPP - 0.05);
-    if (over || px < Math.min(c.x, 0.1) || px > Math.max(c.x, FIELD_WIDTH - 0.1)) {
-      S.m = 10;
-      lx *= 0.2;
-      ly *= 0.2;
-      if (over) ly = 0;
+    const y0 = T.at.y;
+    const over = (y0 < GOAL_OPP && py > GOAL_OPP - 0.05) || (y0 > 0 && py < 0.05);
+    if (over) {
+      // Held to the ground left before the line.
+      const room = Math.max(0, (ly > 0 ? GOAL_OPP - 0.05 - c.y : c.y - 0.05) - (S.ay * ly > 0 ? Math.abs(my) : 0));
+      S.m = Math.max(S.m, 6);
+      const most = (room * (S.m + 1)) / span;
+      ly = clamp(ly, -most, most);
+    }
+    if (px < Math.min(c.x, 0.1) || px > Math.max(c.x, FIELD_WIDTH - 0.1)) {
+      const room = Math.max(0, lx > 0 ? FIELD_WIDTH - 0.1 - c.x : c.x - 0.1);
+      const most = (room * (S.m + 1)) / span;
+      lx = clamp(lx, -most, most);
     }
   }
   S.lx = lx;
@@ -1141,6 +1202,12 @@ function fitPath(state, T, S, c, dt) {
   const fl = span / (S.m + 1);
   S.rx = mx - S.ax * fa - lx * fl;
   S.ry = my - S.ay * fa - ly * fl;
+  // Driven back against his own run, he keeps facing the way he was.
+  if (S.end === true) {
+    if (T.fall === "back" || al < 0) T.fall = al < 0 ? "back" : T.from === "side" ? "side" : "forward";
+    S.steady = false;
+  }
+  if (al < -0.5) S.steady = true;
 }
 
 // One step of the struggle. Returns `end` once he is down.
@@ -1157,10 +1224,15 @@ export function struggleStep(state, dt) {
   // The driven part: speed 6 u (1 - u).
   const fr = u * u * (3 - 2 * u);
   const nx = S.x0 + S.ax * fa + S.lx * fl + S.rx * fr;
-  const ny = S.y0 + S.ay * fa + S.ly * fl + S.ry * fr;
+  let ny = S.y0 + S.ay * fa + S.ly * fl + S.ry * fr;
+  if (S.end !== true) {
+    if (T.at.y < GOAL_OPP) ny = Math.min(ny, Math.max(T.spot.y, GOAL_OPP - 0.02));
+    if (T.at.y > 0) ny = Math.max(ny, Math.min(T.spot.y, 0.02));
+  }
   c.vx = (nx - c.x) / dt;
   c.vy = (ny - c.y) / dt;
   const cv = len(c.vx, c.vy);
+  if (S.steady) c.faceTarget = { x: nx + cos(S.face) * 5, y: ny + sin(S.face) * 5 };
   T.stage = t >= T.fallT ? "fall" : "drive";
   const chasers = chasersOf(state, c);
   for (const d of chasers) {
@@ -1172,19 +1244,22 @@ export function struggleStep(state, dt) {
     const g = len(ox, oy) || 1e-6;
     const joins = !h && S.joiners.includes(d.id);
     if (joins && g < CONTACT.help && u < 0.85) {
-      h = { id: d.id, ox, oy, v: len(d.vx, d.vy) };
+      h = holdOn(c, d, S.face);
       S.holds.push(h);
       T.helpers.push({ id: d.id, t });
       if (T.kind === "wrap" && T.helpers.length >= 2) T.kind = "gang";
     }
     if (h) {
       // Wrapped on: he goes with the carrier and draws in to him.
+      letGo(state, d);
       const l = len(h.ox, h.oy) || 1;
-      const pull = Math.min(l, T.kind === "drag" ? 0.85 : 0.7) / l;
-      let ex = (c.x + h.ox * pull - d.x) * 3.5;
-      let ey = (c.y + h.oy * pull - d.y) * 3.5;
+      const pull = clamp(l, CONTACT.apart, T.kind === "drag" ? 0.85 : 0.7) / l;
+      const tight = g < CONTACT.apart - 0.05;
+      const rate = tight ? 9 : 3.5;
+      let ex = (c.x + h.ox * pull - d.x) * rate;
+      let ey = (c.y + h.oy * pull - d.y) * rate;
       const e = len(ex, ey);
-      const most = 1.6 * (u > 0.7 ? (1 - u) / 0.3 : 1);
+      const most = tight ? 2.5 : 1.6 * (u > 0.7 ? (1 - u) / 0.3 : 1);
       if (e > most) {
         ex *= most / e;
         ey *= most / e;
@@ -1192,21 +1267,30 @@ export function struggleStep(state, dt) {
       let wx = c.vx + ex;
       let wy = c.vy + ey;
       const ws = len(wx, wy);
-      const cap = Math.max(cv + 0.5, lerp(h.v, cv, clamp(u * 2, 0, 1)));
+      const cap = Math.max(cv + (tight ? 2.5 : 0.5), lerp(h.v, cv, clamp(u * 2, 0, 1)));
       if (ws > cap) {
         wx *= cap / ws;
         wy *= cap / ws;
       }
-      shift(d, wx, wy, CONTACT.join + u * 8, dt);
+      // Coming in too fast to stop beside him, he checks harder.
+      const rush = -((d.vx - c.vx) * ox + (d.vy - c.vy) * oy) / g;
+      const stop = rush > 0 ? (rush * rush) / (2 * Math.max(0.05, g - CONTACT.apart)) : 0;
+      const acc = CONTACT.join + u * 8;
+      shift(d, wx, wy, Math.max(acc + (tight ? 14 : 0), Math.min(45, stop * 1.5)), dt);
       d.faceTarget = { x: c.x, y: c.y };
     } else if (d.down > 0) downStep(state, d, dt);
     else if (joins && u < 0.85) {
+      letGo(state, d);
       d.faceTarget = null;
       const sp = clamp(2.5 + g * 0.8, 3, 6.5);
       shift(d, c.vx * 0.8 - (ox / g) * sp, c.vy * 0.8 - (oy / g) * sp, 8, dt);
-    } else if (g > 14 || d.blockedUntil > t) brake(d, dt, 0.6);
-    else {
+    } else if (g > 14 || d.blockedUntil > t || (d.rush && d.rush.phase === "engaged" && (T.kind === "sack" || g > 8))) {
+      // Already running, he is off his block.
+      if (len(d.vx, d.vy) > 2) letGo(state, d);
+      brake(d, dt, 0.6);
+    } else {
       // The rest pull up around the pile.
+      letGo(state, d);
       d.faceTarget = g < 5 ? { x: c.x, y: c.y } : null;
       const dec = Math.min(d.attrs.decel || 5, 6);
       const sp = Math.min(4.5, Math.sqrt(2 * dec * 0.6 * Math.max(0, g - 2.8)));
@@ -1214,7 +1298,11 @@ export function struggleStep(state, dt) {
     }
   }
   const mates = c.side === "O" ? state.offense : state.defense;
-  for (const p of mates) if (p !== c) brake(p, dt, 0.6);
+  for (const p of mates) {
+    if (p === c) continue;
+    if (p.down > 0) p.down = Math.max(0, p.down - dt);
+    brake(p, dt, 0.6);
+  }
   if (t < T.t1 - 1e-9) return null;
   c.x = T.spot.x;
   c.y = T.spot.y;
@@ -1222,6 +1310,7 @@ export function struggleStep(state, dt) {
   c.vy = 0;
   T.t1 = t;
   T.stage = "down";
+  if (S.steady) c.faceTarget = null;
   state.struggle = null;
   return S.end;
 }

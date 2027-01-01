@@ -203,6 +203,43 @@ test("an interception is returned the other way and tackled", () => {
   assert.equal(s.tackle.carrier, d.id);
 });
 
+test("a sacked quarterback keeps his facing and the tackler stays off his spot", () => {
+  const { s } = staged(0, 26, 50, 0, 6);
+  const qb = s.qb;
+  const d = s.defense[0];
+  Object.assign(qb, { x: 26, y: 28, vx: 0, vy: 0, facing: Math.PI / 2 });
+  Object.assign(d, { x: 26, y: 28.9, vx: 0, vy: -6 });
+  const T = startTackle(s, qb, d, { kind: "sack", by: d.id }, true);
+  assert.equal(T.kind, "sack");
+  assert.equal(T.hit.dvy, -6);
+  assert.equal(T.hit.facing, Math.PI / 2);
+  const mate = s.offense.find((p) => p !== qb);
+  mate.down = 0.3;
+  let near = 9;
+  finish(s, () => {
+    assert.ok(Math.abs(qb.facing - Math.PI / 2) < 0.1, `turned to ${qb.facing}`);
+    if (s.t - T.t0 > 0.25) near = Math.min(near, Math.hypot(d.x - qb.x, d.y - qb.y));
+  });
+  assert.ok(near > 0.4, `tackler ${near} from him`);
+  assert.equal(mate.down, 0);
+});
+
+test("a man who meets the carrier on the same spot still holds on beside him", () => {
+  const { s, c } = staged(1, 26, 50, 0, 5);
+  const d = s.defense[6];
+  Object.assign(d, { x: 26, y: 50, vx: 0, vy: 4 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  finish(s);
+  assert.ok(Math.hypot(d.x - c.x, d.y - c.y) > 0.4);
+});
+
+test("a catch coming back to the ball turns upfield", () => {
+  const { s, c } = staged(2, 26, 50, 0.5, -4);
+  for (let n = 0; n < 75; n++) step(s);
+  assert.ok(c.vy > 1.5, `vy ${c.vy}`);
+  assert.ok(Math.abs(c.x - 26) < 4);
+});
+
 test("the same snap plays out the same way", () => {
   const run = () => JSON.stringify(finish(toCatch(3) || staged(3, 26, 50, 0, 6).s).result);
   assert.equal(run(), run());
