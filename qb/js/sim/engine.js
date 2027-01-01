@@ -11,7 +11,7 @@ import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, misse
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
-import { planRun, fitStep } from "./run-block.js";
+import { planRun, fitStep, dropFit } from "./run-block.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
@@ -3497,6 +3497,7 @@ function backToMesh(state) {
 
 function handOff(state) {
   if (state.ball.state !== "held") return;
+  if (state.runFit && state.t < state.mesh.at - 0.01) return; // an early give waits for the mesh
   // What the run gains is the run game's (run-game.js): the box by side,
   // the run, the defense's run read and call, the back, down and distance.
   // setup.runType and setup.runSide name the run; setup.runKey (0 by
@@ -4301,6 +4302,7 @@ export function step(state, dt = DT) {
   for (const p of state.defense) recordTrail(p, t);
   state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
   if (state.struggle) return struggle(state, dt);
+  if (state.runFit && state.phase !== "live") dropFit(state);
   if (state.runFit && state.phase === "live") return updateEyes(state, dt), fitStep(state, dt) && handOff(state);
   if (state.phase === "live" || state.phase === "air") {
     updateQb(state, dt);

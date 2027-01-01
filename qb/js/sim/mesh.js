@@ -42,11 +42,12 @@ export const MESH = {
 // The exchange by run. t: added to the drop's mesh time; depth, lat: where
 // the back takes it (lat toward the run); head: his heading in degrees off
 // downfield; v: his speed; aim, cross: his lat 2 yd behind the line and at
-// it; out: [lat, depth] the quarterback carries out to; rev: reverse pivot.
+// it; line: when he reaches the line; out: [lat, depth] the quarterback
+// carries out to; rev: reverse pivot; share: how often he crosses the face.
 export const TRACKS = {
   center: {
     insideZone: { t: 0, depth: 5.3, lat: 1.6, head: 24, v: 5.2, aim: 2.0, cross: 1.8, out: [-0.9, 10.6], line: 2.6 },
-    wideZone: { t: 0.03, depth: 5.4, lat: 2.7, head: 48, v: 5.6, aim: 6.0, cross: 7.4, out: [-0.6, 10.5], line: 2.8 },
+    wideZone: { t: 0.03, depth: 5.4, lat: 2.7, head: 48, v: 5.6, aim: 6.6, cross: 8.2, out: [-0.6, 10.5], line: 2.8 },
     duo: { t: -0.03, depth: 5.2, lat: 1.1, head: 15, v: 5.05, aim: 1.5, cross: 1.8, out: [0.0, 10.4], line: 2.55 },
     power: { t: 0.02, depth: 5.3, lat: 1.1, head: 22, v: 5.05, aim: 2.4, cross: 3.4, out: [-1.3, 10.3], rev: true, line: 2.7 },
     counter: { t: 0.06, depth: 5.35, lat: 1.0, head: 22, v: 4.9, aim: 2.3, cross: 3.4, out: [-1.4, 10.3], rev: true, line: 2.75 },
@@ -72,7 +73,7 @@ export const TRACKS = {
   // And from the side the run goes to.
   same: {
     insideZone: { t: -0.02, ql: 0.25, qd: 5.05, head: -38, v: 3.4, aim: 0.3, cross: 0.6, out: [2.6, 5.6], line: 2.40 },
-    wideZone: { t: 0, ql: 0.9, qd: 5.25, head: 30, v: 3.4, aim: 4.4, cross: 5.8, out: [-2.0, 5.8], line: 2.70 },
+    wideZone: { t: 0, ql: 1.0, qd: 4.9, head: 15, v: 3.4, aim: 4.4, cross: 5.8, out: [-2.0, 5.8], line: 2.70 },
     duo: { t: 0.02, ql: 0.3, qd: 5.05, head: -28, v: 3.3, aim: 0.9, cross: 1.3, out: [2.0, 6.8], line: 2.40 },
     power: { t: 0.04, ql: 0.3, qd: 5.15, head: -36, v: 3.5, aim: 1.2, cross: 2.0, out: [1.8, 7.4], line: 2.60 },
     counter: { t: 0.1, ql: 0.3, qd: 5.15, head: -36, v: 3.5, aim: 1.2, cross: 2.0, out: [1.8, 7.4], line: 2.65 },
@@ -89,7 +90,7 @@ const RAD = Math.PI / 180;
 export function setBack(state) {
   const rb = state.byRole && state.byRole.rb;
   const d = state.drop;
-  if (!rb || !d || !d.run || d.was === undefined || rb.routeKey !== "mesh") return;
+  if (!rb || !d || !d.run || d.was === undefined) return;
   const kind = state.formDef && state.formDef.qb;
   const A = MESH.align;
   const off = rb.x - state.ballX;
@@ -118,6 +119,9 @@ export function nameBack(state) {
   state.call = state.call.map((c) => (/^Back (Strong|Weak)$/.test(c.text) ? { ...c, text: strong ? "Back Strong" : "Back Weak", gloss: `The back sets ${strong ? "to the call side" : "away from the call side"}, next to you.` } : c));
 }
 
+// Set to take a handoff: not motioned out wide or up on the line.
+const inBackfield = (state, rb) => Math.abs(rb.x - state.ballX) < 3.6 && state.los - rb.y > 3.8 && !rb.jetSnap;
+
 // `side`: the side the run goes to.
 export function planMesh(state, side) {
   const d = state.drop;
@@ -131,7 +135,7 @@ export function planMesh(state, side) {
     return;
   }
   const kind = d.run ? "handoff" : d.option ? "option" : "rpo";
-  if (d.run && rb.attrs.body === 2 && rb.routeKey === "mesh") return planPath(state, rb, kind, side || 1);
+  if (d.run && rb.attrs.body === 2 && inBackfield(state, rb)) return planPath(state, rb, kind, side || 1);
   const x = state.dropTarget.x + side * 0.7;
   const y = state.dropTarget.y - 0.2;
   state.mesh = { kind, rb: rb.id, t0: d.mesh - MESH.window, t: d.mesh, t1: d.mesh + MESH.window, x, y, given: null };
@@ -237,7 +241,7 @@ function planPath(state, rb, kind, side) {
   const table = beside ? (l0 < 0 ? "cross" : "same") : k === "center" ? "center" : "pistol";
   const T = TRACKS[table][runType] || TRACKS[table].insideZone;
   const shape = beside ? "gun" : table;
-  const t = d.mesh + T.t + jit(S.t);
+  const t = Math.round((d.mesh + T.t + jit(S.t)) * 60) / 60; // on a step
   let v = T.v + jit(S.v);
   const gap = MESH.gap[shape];
   const head = T.head * RAD;
@@ -260,6 +264,15 @@ function planPath(state, rb, kind, side) {
     qd = T.qd + (los - state.qbStart.y - 5) + jit(S.depth);
     bl = ql + ol;
     bd = qd - of;
+    // Set tight to the quarterback (a pass killed to a run), he takes it
+    // further on, so that he still has a run at it.
+    const short = Math.abs(l0) < 2 ? 1.75 - hypot(bl - l0, bd - d0) : 0;
+    if (short > 0) {
+      ql += hl * short;
+      qd -= hf * short;
+      bl += hl * short;
+      bd -= hf * short;
+    }
   } else {
     bl = T.lat + l0 * 0.5 + jit(S.lat);
     // Set shallower than usual, he still gets a run at it.
@@ -290,7 +303,7 @@ function planPath(state, rb, kind, side) {
   const sl = hypot(sx, sy) || 1;
   sx /= sl;
   sy /= sl;
-  const P = curve([from, M], [sx, sy], [hx, hy], 16);
+  const P = curve([from, M], [sx, sy], [hx, hy], 32);
 
   // Fit the build-up to the ground he has.
   const room = Math.max(0.3, t - t0);
@@ -329,8 +342,11 @@ function planPath(state, rb, kind, side) {
   const e = beside ? 0.3 : 1;
   const r = beside ? 0.4 : 0.5;
   // Under center he opens out toward his spot before he runs back.
-  const mid = { x: lerp(q0.x, Q.x, 0.62), y: lerp(q0.y, Q.y, 0.5) };
-  const QP = dist > 0.05 ? curve([{ x: q0.x, y: q0.y }, mid, Q], null, beside ? null : [0, -1], 8) : null;
+  const ox = (Q.x - q0.x) / (dist || 1);
+  const oy = (Q.y - q0.y) / (dist || 1);
+  const ol2 = hypot(ox * 1.8, oy) || 1;
+  const il = hypot(ox * 0.5, oy) || 1;
+  const QP = dist > 0.05 ? curve([{ x: q0.x, y: q0.y }, Q], beside ? null : [(ox * 1.8) / ol2, oy / ol2], beside ? null : [(ox * 0.5) / il, oy / il], 32) : null;
   m.qbPath = QP ? { ...QP, t0: start, r, e } : null;
   state.drop = { ...d, mesh: t, setTime: t + 0.5, setDepth: los - Q.y };
   state.dropTarget = { x: Q.x, y: Q.y };
@@ -362,7 +378,8 @@ function qbAt(m, state, t) {
     AT.y = state.qbStart.y;
     return AT;
   }
-  return along(Q, Q.len * qbShare(clamp((t - Q.t0) / (m.at - Q.t0), 0, 1), Q.r, Q.e), AT);
+  const u = Math.max(0, (t - Q.t0) / (m.at - Q.t0));
+  return along(Q, Q.len * (u <= 1 ? qbShare(u, Q.r, Q.e) : 1 + (u - 1) * Q.e), AT);
 }
 
 function follow(p, x, y, dt, most = 11) {
