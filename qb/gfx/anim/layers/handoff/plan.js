@@ -147,7 +147,7 @@ export function planFor(s, F) {
     top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
     // The back's heading and speed through it, the quarterback's speed,
     // the back's arm nearer him, one hand or two, and the window.
-    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, kept: -2, fore: null, way2: null, option: false, reads: false, arc: false };
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, roll: NaN, rel: 5, next: "", kept: -2, fore: null, way2: null, option: false, reads: false, arc: false };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
@@ -177,7 +177,7 @@ export function planFor(s, F) {
       X.pre = M && num(M.t0) ? clamp(X.T - M.t0, 0.06, 0.25) : 0.12; X.post = M && num(M.t1) ? clamp(M.t1 - X.T, 0.04, 0.2) : 0.1;
       X.mid = meetShift(X);
       X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
-      X.off = L.out;
+      X.off = L.out; X.next = L.then;
       X.roll = rollOf(s, X);
       return X;
     }

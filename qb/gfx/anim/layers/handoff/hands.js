@@ -181,7 +181,10 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       // Shoulders nearer the way he means to go than hips that follow his path.
       const sq = clamp(wrap(H.face - b.frame.face - chestYaw(bfk)), -0.6, 0.6) * H.faceW;
       H.square = bfirst ? sq : H.square + (sq - H.square) * damp(0.06, dt);
-      const twist = clamp(H.square + clamp(off - H.square, -1.4, 1.4) * 0.16 * (1 - 0.6 * shut), -0.6, 0.6);
+      // With the quarterback behind him after a fake he squares up again,
+      // so his shoulders never flip from one side to the other.
+      const toward = X.kind === "fake" && X.laid ? 1 - smooth(1.7, 2.8, Math.abs(off)) : 1;
+      const twist = clamp(H.square + clamp(off - H.square, -1.4, 1.4) * 0.16 * (1 - 0.6 * shut) * toward, -0.6, 0.6);
       bendTrunk(b.sk, b.pose, bfk, twist * bw, (0.04 + 0.1 * shut) * bw, 0);
       // Eyes on the ball coming in, then up.
       const look = (X.kind === "run" || X.kind === "fake" ? 1 : 0.5) * (1 - shut);

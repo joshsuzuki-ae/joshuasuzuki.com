@@ -42,7 +42,7 @@ export default function create() {
   let on = false, t = 0, after = 0, lastT = -1, fresh = true, over = false, taped = false;
   let allow = true, quit = false, back = 1, backQuit = false, known = "", eased = false, dead = 1;
   let sells = null, sellsTill = 0, through = false, easing = 0;
-  let steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0, soft = 0, letGo = false;
+  let gave = 0, once = false, steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0, soft = 0, letGo = false;
 
   const stop = () => {
     if (giver) { giver.on = false; giver.left = false; }
@@ -52,7 +52,7 @@ export default function create() {
   const reset = () => {
     stop();
     mem.kept = -1; mem.due = 0; mem.old = false; soft = 0; letGo = false; allow = true; quit = backQuit = false; back = 1; known = ""; eased = false; dead = 1;
-    steerW = faceW = 0; after = 0; over = false; fresh = true;
+    steerW = faceW = gave = 0; once = false; after = 0; over = false; fresh = true;
     for (const k of KEYS) E[k] = 0;
   };
 
@@ -166,7 +166,7 @@ export default function create() {
       if (steerW > 0) {
         const u = smooth(0, 1, steerW);
         if (T && T.on) { T.give = Math.max(T.give, u); if (steerW >= 1) T.close = true; }
-        inp.face += wrap(steer - inp.face) * u;
+        if (!once) inp.face += wrap(steer - inp.face) * u;
       }
       const g = inp.gait;
       if (g && wb > 0) {
@@ -218,7 +218,16 @@ export default function create() {
       if (!on) return;
       const q = F.man(X.qb), b = F.man(X.id);
       if (!q) { stop(); over = true; return; }
-      const wq = w * (1 - held(q)), wbb = b ? back * (1 - held(b) * (setting(b) ? soft : 1)) : 0;
+      const wq = w * (1 - held(q));
+      let took = b ? held(b) * (setting(b) ? soft : 1) : 0;
+      if (b && X.kind === "fake" && X.laid) {
+        // A block may own him at once and show over a few frames. His arms
+        // come out of the fake as it does.
+        took = Math.min(took, smooth(0, 0.6, b.mix ?? 1));
+        gave = fresh || b.cut ? took : gave + clamp(took - gave, -dt / 0.25, dt / 0.2);
+        took = gave;
+      }
+      const wbb = b ? back * (1 - took) : 0;
       if (wq > 1e-3 || (b && Math.max(backShare(X, K, t), readyShare(X, K, t)) * wbb > 1e-3)) {
         let aim = null;
         if (K.flip) {
@@ -330,7 +339,12 @@ export default function create() {
     // He comes through the mesh facing the way he runs, opened a little
     // toward the quarterback.
     const free = !backQuit && !busy && s.phase !== "dead";
-    const want = free ? smooth(Math.max(0, K.c0 - 0.8), Math.max(0.15, K.c0 - 0.35), t) * (K.known ? 1 - smooth(K.c1 + 0.05, K.c1 + 0.45, t) : 1) : 0;
+    // Out of a laid fake a back on a route turns onto it at once, and one
+    // who blocks squares up over what is left of the fake.
+    const fakes = X.kind === "fake" && X.laid;
+    const runsOn = fakes && X.next === "route" ? smooth(K.c1 - 0.08, K.c1 + 0.25, t) : 0;
+    const squares = fakes && X.next === "block" ? clamp(X.off - 0.1, K.c1 + 0.45, K.c1 + 0.7) : K.c1 + 0.45;
+    const want = free ? smooth(Math.max(0, K.c0 - 0.8), Math.max(0.15, K.c0 - 0.35), t) * (K.known ? 1 - smooth(K.c1 + 0.05, squares, t) : 1) : 0;
     steerW = first ? want : steerW + clamp(want - steerW, -dt / 0.35, dt / 0.3);
     if (steerW > 0) {
       const v = I.speed / (F.scale || 1);
@@ -342,7 +356,10 @@ export default function create() {
       // Out of his stance he turns only as he gets going.
       const going = smooth(0.1, Math.max(0.3, K.c0 - 0.2), t);
       goal = DOWNFIELD + clamp(goal + X.near * 0.1, -most, most) * lerp(0.4, 1, going);
+      if (runsOn > 0) goal += clamp(wrap(I.face - goal), -1.6, 1.6) * runsOn;
       steer = first || steerW <= dt / 0.3 + 1e-9 ? goal : steer + wrap(goal - steer) * damp(0.1, dt);
+      // Letting go after a fake, he is turned here alone, over the whole ease.
+      once = fakes && t > K.c1;
       I.face += wrap(steer - I.face) * smooth(0, 1, steerW);
     }
   }
