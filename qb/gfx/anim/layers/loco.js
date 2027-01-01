@@ -29,7 +29,9 @@ function softLegs(p, s) {
   if (!measured(s)) return false;
   const A = p.attrs;
   if (A && A.body !== undefined && A.body !== 2) return false;
-  if (s.phase === "yac" || s.phase === "dead") return !(s.carrier && s.qb && s.carrier === s.qb.id);
+  // After the whistle the run-out brakes as it always did.
+  if (s.phase === "dead") return false;
+  if (s.phase === "yac") return !(s.carrier && s.qb && s.carrier === s.qb.id);
   const sc = s.scramble, drill = !!sc && (!Number.isFinite(sc.t0) || s.t - sc.t0 > 0.3);
   if (p.side === "D") return !(drill && (s.free || s.qbRunner));
   if (drill) return false;
