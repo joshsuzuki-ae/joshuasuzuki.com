@@ -232,10 +232,7 @@ function shedOf(state, r, replay, readonly = false) {
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
-      // (Where the simulation names the side, in world x, he takes that one;
-      // level with the quarterback, round the deep side. As in pairs/fight/rep/read.js.)
-      const named = rs.winSide ? ((-(q.y - r.y) * rs.winSide - 0.7 * (q.x - r.x)) / d > 0 ? 1 : -1) : 0;
-      rec = { t0, side: named || (rs.edge ? outside : inside), b: b.id };
+      rec = { t0, side: rs.edge ? outside : inside, b: b.id };
       if (!readonly) sheds.set(r, rec);
     }
   }
