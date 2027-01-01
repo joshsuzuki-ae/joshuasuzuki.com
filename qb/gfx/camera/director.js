@@ -483,11 +483,12 @@ export function createDirector(opts = {}) {
     M.mode = mode;
     let phase = s.phase;
     if (phase === "dead" && s.runAwaitingFilm) phase = "live";
-    // Contact decides the play, so the closing shot sets off then, for the
-    // spot he will go down on, and carries on through the whistle.
-    if (phase === "live" || phase === "yac") {
+    // Contact after the catch decides the play, so the closing shot sets
+    // off then, for the spot he will go down on, and carries on through the
+    // whistle. A sack waits for the whistle, when the defense is shown.
+    if (phase === "yac") {
       const held = M.held || struggleAt(s);
-      if (held && held.spot) { M.held = held; if (mode !== "all22") phase = "dead"; }
+      if (held && held.spot && held.carrier === s.carrier) { M.held = held; if (mode !== "all22") phase = "dead"; }
     }
     if (o.huddle) phase = "huddle";
     const entered = phase !== M.phase;
@@ -609,8 +610,7 @@ export function createDirector(opts = {}) {
       }
     } else {
       // Whistle.
-      const tk = tackleOf(s), r = s.result || (tk ? { kind: tk.kind === "sack" ? "sack" : "", by: tk.by } : {});
-      const spot = tk && tk.spot;
+      const r = s.result || {}, tk = tackleOf(s), spot = tk && tk.spot;
       const again = !entered && M.rest;
       const moved = again && (resized || !same(M.restSafe, nextSafe));
       if (!again || snap || moved) {
@@ -631,8 +631,7 @@ export function createDirector(opts = {}) {
           M.move = moved && !snap ? plan(M.rest, 1) : null; M.deadShot = "whistle";
         } else if (!c && !(s.ball && s.ball.target)) {
           const qb = pos(s.qb, fr), by = s.byId[r.by];
-          let x = by ? (qb.x + by.x) / 2 : qb.x, y = by ? (qb.y + by.y) / 2 : qb.y;
-          if (spot) { x += spot.x - s.qb.x; y += spot.y - s.qb.y; }
+          const x = by ? (qb.x + by.x) / 2 : qb.x, y = by ? (qb.y + by.y) / 2 : qb.y;
           M.rest = closeRig(x, y, P.sackHalf, P.catchFov, Math.max(P.catchPitch, 0.36), 0.56, DOWNFIELD, 1);
           if (again) T = 1;
           M.move = snap ? null : plan(M.rest, T);

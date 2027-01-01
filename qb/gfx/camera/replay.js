@@ -15,7 +15,7 @@ import { createAfter, whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { FIELD_W, MID_X, BODY, clamp, lerp, smooth, wrap, tanHalf, fovOf, basis, occlusion, blocked, floorAt, postBlocks, blur, orient, DEG } from "./geom.js";
 import { sizeOf, pointIn } from "./metrics.js";
-import { measured, shiftOf, tackleOf, longHang } from "./measured.js";
+import { measured, tackleOf } from "./measured.js";
 
 const HZ = 60, BAKE = 20, SLOTS = 7;
 export const TAPE_PHASES = ["live", "air", "yac", "dead"];
@@ -153,8 +153,6 @@ export function analyze(tape, { whistle = false } = {}) {
   if (measured(s)) {
     // Contact, where the whistle used to blow, and the struggle after it.
     const tk = tackleOf(s);
-    A.shift = shiftOf(s);
-    A.longT = longHang(s, 0.9, 17);
     if (tk && tk.t0 < end && end - tk.t1 < 0.2) {
       A.hitT = clamp(tk.t0, A.runT ?? A.start, end);
       if (A.runT !== null) { A.runFor = A.hitT - A.runT; A.tackler = has(tk.by) || A.tackler; }
@@ -650,8 +648,8 @@ function edits(tape, A, style, edit = null) {
   if (A.story === "deep" || A.story === "touchdown") impact.iso = 1.08;
   if (A.story === "breakup" || A.kind === "int") { impact.orbit = 1; impact.hard = 1.05; }
   if (A.story === "short") { impact.slash = 1.05; impact.hard = 1.05; impact.iso = 0.9; }
-  const cut = A.relT + Math.min(0.3, A.T * 0.3), longT = A.longT ?? 0.9;
-  if (big && A.T > longT) {
+  const cut = A.relT + Math.min(0.3, A.T * 0.3);
+  if (big && A.T > 0.9) {
     add({ type: "release", subject: A.qb, t0: A.relT - 1.0, t1: cut, key: A.relT, slow: 0.55, width: 0.4, ball: true, frame: qbF, prefer: { shoulder: 1.06, pocket: 1.0, cart: 0.8, hard: 0.85, endzone: 0.5 }, want: 0.4, face: 0.3 });
     add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT, A.keyT - Math.min(1.3, Math.max(0.6, A.T))), t1: through(Math.min(end, A.keyT + (A.runFor > 1.8 ? 0.8 : 1.8))), key: A.keyT, slow: 0.3, width: 0.5, hold: hit - A.keyT < 1.5 ? 0.7 : 0, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
   } else {
@@ -659,7 +657,7 @@ function edits(tape, A, style, edit = null) {
     if (A.runFor <= 1.8) add({ type: "catch", subject: A.subject, other: A.other, t0: Math.max(A.relT + A.T * 0.3, A.keyT - 0.8), t1: through(Math.min(end, A.keyT + 0.9)), key: A.keyT, fast: 0.7, slow: 0.33, width: 0.45, hold: 0.6, ball: true, frame: one(A.subject, A.other, 3.5, 3, A.from), prefer: impact, want: 0.42 });
   }
   if (A.runFor > 1.8) {
-    const from = Math.max(A.keyT + (big && A.T > longT ? 0.7 : -0.2), hit - 3.2);
+    const from = Math.max(A.keyT + (big && A.T > 0.9 ? 0.7 : -0.2), hit - 3.2);
     add({ type: "run", subject: A.subject, other: A.tackler, t0: from, t1: end, key: hit - 0.1, ...slowOn, slow: 0.5, width: 0.5, hold: 0.7, line: ang(A.to, A.stop), frame: one(A.subject, A.tackler, 4), prefer: { headon: 0.97, cart: 1.0, chase: 1.0, hard: 0.95, skycam: 0.7 }, want: 0.3 });
   }
   return E;

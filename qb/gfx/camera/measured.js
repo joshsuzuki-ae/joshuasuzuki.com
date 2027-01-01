@@ -3,7 +3,6 @@
 // snaps played on the earlier movement, so callers keep their old path.
 import { brake, timeToCover } from "../../js/sim/players.js";
 import { runStep, relayRoute } from "../../js/sim/route-run.js";
-import { flightTime } from "../../js/sim/ball.js";
 import { CONTACT } from "../../js/sim/contact.js";
 
 export const measured = (s) => !!s && s.physics === 2;
@@ -42,13 +41,6 @@ export function dropPathAt(s, t, out = { x: 0, y: 0 }) {
   out.x = a.x + (b.x - a.x) * k; out.y = a.y + (b.y - a.y) * k;
   return out;
 }
-
-// Seconds a throw of `type` hangs over `dist` yards.
-export const hangOf = (type, dist, s) => flightTime(type, dist, (s && s.knobs && s.knobs.arm) || 1);
-// The flight time past which a throw counts as long enough for a shot of
-// its release: `was` on the earlier flight, and on the measured one the
-// time a middling throw takes over the same `dist` yards.
-export const longHang = (s, was, dist) => (measured(s) ? Math.min(was, hangOf("touch", dist, s)) : was);
 
 // Yards a man covers in a straight line in `T` seconds from speed `v0`.
 export function coverIn(attrs, v0, T, cap = attrs.speed) {

@@ -61,7 +61,7 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
   return (tape, A, kit, { tail = 0 } = {}) => {
     const S0 = A.start, end = A.end, stop = A.whistle ?? end, { P } = tape;
     // Contact, which the shots are timed to when a struggle follows it.
-    const hit = A.hitT ?? stop, later = A.shift || 0;
+    const hit = A.hitT ?? stop;
     // The last shot may be shorter on the tape when it runs on past it.
     const lastLeast = SHORTEST_SHOT - clamp(tail || 0, 0, 0.5);
     const thrown = A.relT !== null, away = A.kind === "away";
@@ -190,8 +190,8 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
       const lead = Math.max(S0 + SHORTEST_SHOT, Math.min(latest, clamp(near, A.keyT - 1.0, A.keyT - 0.6)));
       const release = { type: "release", subject: A.qb, key: A.relT, ball: true, frame: passer, prefer: RELEASE, want: 0.38, face: 0.3, rig: releaseRig };
       const out = A.relT + Math.min(0.15, A.T * 0.2);
-      if (A.T > (A.longT ?? 0.9) && (big || A.relT - S0 < 2.6 + later) && out - S0 >= SHORTEST_SHOT && out <= latest) {
-        if (out - S0 > 3 + later) cut(out - 1.5, wide({ subject: A.qb, other: null, ball: false, want: 0.18 }));
+      if (A.T > 0.9 && (big || A.relT - S0 < 2.6) && out - S0 >= SHORTEST_SHOT && out <= latest) {
+        if (out - S0 > 3) cut(out - 1.5, wide({ subject: A.qb, other: null, ball: false, want: 0.18 }));
         cut(out, release);
         // A long flight is followed from high up before the close shot.
         const fly = Math.min(latest, Math.max(out + SHORTEST_SHOT, clamp(near, A.keyT - 1.0, A.keyT - 0.7)));
