@@ -6,6 +6,7 @@ import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
 import { tapeEase } from "./ease.js";
+import { sidelineCatch } from "./layers/catch/sideline.js";
 import { rememberApart } from "../../js/gameday/tape-kept.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { createAvoid } from "./avoid.js";
@@ -37,7 +38,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   // frame: as scene.js and the renderer take it.
   function update(frame) {
     const s = frame.state, now = frame.now || 0, scale = frame.scale || 1, tape = frame.tape || null;
-    const play = tape ? momentOf(s, tape) : s;
+    const play = sidelineCatch(tape ? momentOf(s, tape) : s);
     const lead = Math.min(Math.max(tape ? tape.fraction * DT : frame.lead || 0, 0), 0.05);
     const vis = frame.vision, hide = frame.hide, presnap = s.phase === "presnap";
     let fl = falls.get(s);

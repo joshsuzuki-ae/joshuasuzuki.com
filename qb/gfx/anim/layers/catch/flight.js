@@ -1,10 +1,13 @@
 // The pass in the air as it is drawn, shared by everyone going for it.
 // While it flies this reads only the shape of the throw and the players
 // on screen. How it ended is read once it has.
-import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { ballHeightAt, THROW_TYPES } from "../../../../js/sim/ball.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
-import { steer, integrate } from "../../../../js/sim/players.js";
+import * as sim from "../../../../js/sim/players.js";
+import { CONTACT, meetBall } from "../../../../js/sim/contact.js";
+import { ballSteer } from "../../../../js/sim/cover-move.js";
+import { measured } from "../../sim-read.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
@@ -22,6 +25,7 @@ function flightOf(F) {
       at: [0, 0, 0], meet: [0, 0, 0], vel: [0, 0, 0], last: [0, 0, 0], lastT: 0, seen: false,
       since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0], rest: [0, 0, 0], run: null, rival: 0, whole: false, scale: 1, lift: null,
       rec: null, foe: null, foeD: 99, recAt: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, recT: -1, settle: 0, shown: 0, skew: 0, other: "", stamp: null,
+      z: 1.45, own: false, dice: 0, dice2: 0, grav: GRAVITY, told: "", toldZ: NaN, toe: false,
       wrap: { ball: null, result: { why: "" }, t: 0 },
     };
     shared.set(F, f);
@@ -43,7 +47,7 @@ export function flightAt(f, t, o = [0, 0, 0]) {
 export function flightVel(f, t, o = [0, 0, 0]) {
   const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
   o[0] = (f.tx - f.fx + f.bx) / span; o[1] = (f.ty - f.fy + f.by) / span;
-  o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - GRAVITY * k * f.T) * f.T) / span;
+  o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - (f.grav || GRAVITY) * k * f.T) * f.T) / span;
   return o;
 }
 
@@ -70,6 +74,29 @@ function begin(f, F, s, b) {
   // The simulation settles the catch on its first step at or past T.
   f.settle = clamp(Math.ceil((f.key + f.T) / DT - 1e-4) * DT - f.key, f.T, f.T + DT);
   f.skew = 0; f.run = null; f.rival = 0; f.whole = false;
+  // Whether this throw has a height of its own.
+  f.z = ballHeightAt(b, b.T);
+  const kind = THROW_TYPES[b.type];
+  f.own = measured(s) || (!!kind && Number.isFinite(b.catchZ) && Math.abs(b.catchZ - kind.catchZ) > 0.02);
+  // The pull the arc falls under, should a throw carry one of its own.
+  const pull = (2 * (ballHeightAt(b, 0) + b.vz0 * b.T - f.z)) / (b.T * b.T);
+  f.grav = Math.abs(pull - GRAVITY) > 0.05 && pull > 1 ? pull : GRAVITY;
+  // Two numbers fixed by the throw alone, the same live and on a tape.
+  f.dice = hash(f.key * 7.13 + f.tx * 3.71 + f.ty * 1.37);
+  f.dice2 = hash(f.ty * 5.31 + f.tx * 1.93 + f.key * 2.17);
+  f.told = ""; f.toldZ = NaN; f.toe = false;
+}
+
+const hash = (v) => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+// What the simulation says of the catch it settled. Read only once the
+// ball has come down: a tape carries it from the start.
+function told(f, s) {
+  const ci = s.catchInfo;
+  if (!ci || typeof ci !== "object") return;
+  if (typeof ci.style === "string") f.told = ci.style;
+  if (Number.isFinite(ci.z) && ci.z > 0.2 && ci.z < 3.5) f.toldZ = ci.z;
+  f.toe = !!ci.toeTap;
 }
 
 // Seconds a tape's clock runs ahead of the simulation's, read off where
@@ -231,6 +258,8 @@ function settle(f, F, s, b, lead, after) {
   }
   f.left = 0;
   flightVel(f, f.meetT, f.vel);
+  told(f, s);
+  if (f.taker && !f.seen && f.toldZ === f.toldZ) f.meet[2] = f.toldZ * (f.lift ? f.lift.scale : 1);
   if (f.loose) {
     f.wrap.ball = tail || b; f.wrap.t = tail ? tail.missT : s.t; f.wrap.result.why = f.why;
     f.touched = deadBall(f.wrap, 0).loose;
@@ -311,19 +340,66 @@ export function arrival(f, s, p, out, def = false) {
     out.x += out.vx * left * 0.8; out.y += out.vy * left * 0.8;
     return out;
   }
+  if (measured(s)) return runOut(f, s, p, out, def, n, el);
   ghost.x = p.x; ghost.y = p.y; ghost.vx = out.vx; ghost.vy = out.vy; ghost.facing = out.face; ghost.side = p.side;
   ghost.attrs = A; ghost.fatigue = p.fatigue ?? 1; ghost.held = 1; ghost.down = p.down || 0;
   const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
   for (let i = 0, e = el; i < n; ) {
     const k = n - i > 40 ? 2 : 1, h = k * DT;
     i += k; e += h;
-    if (def) steer(ghost, f.tx, f.ty, h, CLOSE);
+    if (def) sim.steer(ghost, f.tx, f.ty, h, CLOSE);
     else if (e > 0.12) {
       const need = Math.hypot(bx - ghost.x, by - ghost.y) / Math.max(0.05, f.T - e);
-      steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
+      sim.steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
     }
-    integrate(ghost, h);
+    sim.integrate(ghost, h);
   }
   out.x = ghost.x; out.y = ghost.y; out.vx = ghost.vx; out.vy = ghost.vy; out.face = ghost.facing;
   return out;
+}
+
+// The same on the measured bodies, run forward with the steering the
+// simulation itself gives a man going for the ball. A receiver who has
+// left his route (scramble drill, screens) keeps his earlier legs.
+const body = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null, kin: null, legs: { t: -1, gait: "run" }, cover: { gaits: [] } };
+const ahead = { t: 0, ball: { T: 1, releaseT: 0 }, qb: { x: 0, y: 0 } };
+const onRoute = (s, p) => {
+  const run = p.route && p.route.run;
+  if (!run) return false;
+  if (!run.left) return true;
+  // (A tape holds the finished play, where he may have left it later.)
+  if (!s.tape) return false;
+  if (s.scramble && s.scramble.t0 + 0.3 < s.t) return false;
+  return !p.route.sideline && !!p.screenBlock && p.screenBlock.from > s.t;
+};
+function runOut(f, s, p, out, def, n, el) {
+  const g = body, A = p.attrs;
+  const own = A.body === 2 && (def ? !!p.legs : onRoute(s, p));
+  g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
+  g.attrs = own || A.body !== 2 ? A : A.was || A; g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
+  ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
+  const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
+  const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
+  for (let i = 0, e = el; i < n; ) {
+    const k = n - i > 40 ? 2 : 1, h = k * DT;
+    i += k; e += h; ahead.t = e;
+    if (def) {
+      if (e >= react) { if (own) ballSteer(ahead, g, f.tx, f.ty, h, CLOSE); else sim.steer(g, f.tx, f.ty, h, CLOSE); }
+    } else if (own) meetBall(ahead, g, bx, by, h);
+    else if (e > 0.12) {
+      const need = Math.hypot(bx - g.x, by - g.y) / Math.max(0.05, f.T - e);
+      sim.steer(g, bx, by, h, need > g.attrs.speed * 1.05 ? THROUGH : ARRIVE);
+    }
+    sim.integrate(g, h);
+  }
+  out.x = g.x; out.y = g.y; out.vx = g.vx; out.vy = g.vy; out.face = g.facing;
+  return out;
+}
+
+// Share of his speed a receiver keeps as he takes the ball at (x, y).
+export function keptThrough(s, x, y, vx, vy, tx, ty) {
+  const sp = Math.hypot(vx, vy), dx = tx - x, dy = ty - y, lead = (dx * vx + dy * vy) / (sp + 0.01);
+  if (!measured(s)) return lead < -0.4 ? 0.35 : Math.abs(vx) > 1.5 * Math.abs(vy) ? 0.6 : 1;
+  const K = CONTACT.keep;
+  return Math.hypot(dx, dy) > 0.9 || lead < -0.5 ? K.adjust : sp >= CONTACT.stride ? K.stride : K.gather;
 }
