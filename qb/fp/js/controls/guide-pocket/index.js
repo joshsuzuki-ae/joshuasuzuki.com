@@ -39,7 +39,7 @@ function passPlay(s) {
 // Sacked with the ball still in hand and no throw on its way.
 export function sacked(s) {
   const r = s && s.result;
-  if (!r || r.kind !== "sack" || r.oob || s.throwQueue || s.throwInfo || s.tucked || s.qbRunner) return false;
+  if (!r || r.kind !== "sack" || r.oob || s.throwQueue || (s.tackle && s.tackle.press) || s.throwInfo || s.tucked || s.qbRunner) return false;
   return passPlay(s);
 }
 
