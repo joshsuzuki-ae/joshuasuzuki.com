@@ -877,7 +877,7 @@ export function relayRoute(r) {
 export function runOn(r) {
   const run = r.route.run;
   run.sits = false;
-  const L = run.legs[run.k];
+  const L = run.legs.find((q, k) => k >= run.k && q.end === "sit") || run.legs[run.k];
   const b = L && r.breaks[L.b];
   if (b && b.off == null) {
     b.off = run.now;
@@ -1104,6 +1104,8 @@ export function runStep(r, t, dt) {
 export function settleSlide(r, x, dt) {
   const run = r.route.run;
   if (run.sitY == null) run.sitY = Math.min(r.y, top());
+  // Worked back off the sideline, he doesn't slide out to it again.
+  if (run.wall === "back") x = r.x < CENTER_X ? Math.max(x, r.settleX) : Math.min(x, r.settleX);
   const dx = x - r.x;
   shift(r, Math.sign(dx) * Math.min(2.4, Math.sqrt(6 * Math.abs(dx))), clamp((run.sitY - r.y) * 2, -1.5, 1.5), 5 * dt);
 }
