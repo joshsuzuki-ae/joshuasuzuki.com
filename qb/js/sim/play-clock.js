@@ -1,3 +1,4 @@
+import { fitFake, fakeLegs, fakeDropAt, fakeRoll } from "./play-action.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot } from "./math.js";
 import { createRng } from "./rng.js";
@@ -36,14 +37,15 @@ export const TIMED = {
   uc3: { setDepth: 3.9, setTime: 1.52, hitches: 1, beat: 0.45, steps: 3, go: 0.02, wide: 0.2, long: 0.05, most: 2 },
   uc5: { setDepth: 6.35, setTime: 2.08, hitches: 2, beat: 0.45, steps: 5, go: 0, wide: 0.35, long: 0.1, most: 3 },
   uc7: { setDepth: 7.7, setTime: 2.5, hitches: 3, beat: 0.45, steps: 7, go: 0, wide: 0.4, long: 0.1, most: 3 },
-  zoneRead: { setDepth: 5.0, setTime: 0.7, mesh: 1.1, steps: 1 },
-  rpo: { setDepth: 5.4, setTime: 0.8, mesh: 1.0, steps: 1 },
-  shovel: { setDepth: 5.4, setTime: 0.75, mesh: 1.1, shovel: 1.25, steps: 1 },
+  zoneRead: { setDepth: 5.1, setTime: 0.7, mesh: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.9, steps: 3 } },
+  // `ride`: when a throw pressed before the mesh leaves.
+  rpo: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, ride: 1.2, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
+  shovel: { setDepth: 5.2, setTime: 0.75, mesh: 0.95, shovel: 1.1, steps: 1, center: { setDepth: 4.0, setTime: 0.85, steps: 3 } },
   screenDrift: { setDepth: 8.5, setTime: 1.8, steps: 3 },
-  paBoot: { setDepth: 7.0, setTime: 2.3, fake: 0.95, steps: 5 },
-  paShot: { setDepth: 8.7, setTime: 2.45, fake: 0.95, steps: 7, gun: { setDepth: 7.3 } },
-  paQuick: { setDepth: 7.6, setTime: 2.1, fake: 0.8, hitches: 1, steps: 5, gun: { setDepth: 6.6 } },
-  paLong: { setDepth: 8.8, setTime: 2.6, fake: 1.15, steps: 7, gun: { setDepth: 7.5 } },
+  paBoot: { setDepth: 9.5, setTime: 2.6, fake: 1.2, hitches: 1, beat: 0.55, steps: 7, gun: { setDepth: 7.5, setTime: 2.5, fake: 1.1, steps: 5 } },
+  paShot: { setDepth: 8.8, setTime: 2.45, fake: 1.3, steps: 7, gun: { setDepth: 7.3, setTime: 2.35, fake: 1.05, steps: 3 } },
+  paQuick: { setDepth: 7.7, setTime: 2.2, fake: 1.1, hitches: 1, steps: 5, gun: { setDepth: 6.7, setTime: 2.1, fake: 0.95, steps: 3 } },
+  paLong: { setDepth: 8.9, setTime: 2.6, fake: 1.3, steps: 7, gun: { setDepth: 7.6, setTime: 2.5, fake: 1.15, steps: 3 } },
   handoff: { setDepth: 5.1, setTime: 1.13, mesh: 1.13, steps: 1, center: { setDepth: 4.9, setTime: 1.4, mesh: 1.4 } },
 };
 
@@ -89,7 +91,7 @@ export function fitDrop(key, play) {
 }
 
 // Plays whose rules were built on the earlier legs and clock, and keep them.
-const EARLIER = new Set(["zoneRead", "rpo", "shovel"]);
+const EARLIER = new Set();
 export const onNewClock = (key, play) => !EARLIER.has(key) && (screensOnClock() || (key !== "screenDrift" && !(play && play.family === "screen")));
 
 // The drop the engine plays for `key` (whose older entry is `base`).
@@ -98,7 +100,7 @@ export function timedDrop(key, base, qb, play = null) {
   if (!t || !base || !onNewClock(key, play)) return base;
   const { gun, center, ...all } = t;
   const own = (qb === "center" ? center : gun) || null;
-  const d = { ...base, ...all, ...own };
+  const d = fitFake(key, { ...base, ...all, ...own }, play, qb);
   d.was = base.setTime;
   if (t.wide !== undefined && fits(key, play)) d.straight = true;
   return screenDrop(key, d, play);
@@ -165,7 +167,9 @@ export function planDrop(state) {
   if (d.run) start = kind === "center" ? 0.1 : 0.3;
   const legs = [];
   const rb = state.byRole && state.byRole.rb;
-  if (d.fake) {
+  if (d.fake && fakeLegs(state, legs, kind, start)) {
+    // Laid by play-action.js.
+  } else if (d.fake) {
     const fx = rb ? lerp(a.x, rb.home.x, 0.6) : a.x;
     const back = kind === "center" ? Math.min(2.4, (a.y - b.y) * 0.32) : 0.3;
     const m = { x: fx, y: a.y - back };
@@ -214,7 +218,7 @@ function samplePath(state) {
   const end = top + (d.boot ? 1.8 : 0);
   const at = (t) => {
     const p = dropAt(state, t);
-    if (d.boot && t > top) {
+    if (d.boot && t > top && !state.dropPlan.legs[0].curve) {
       p.x += state.bootSide * BOOT_ROLL * (t - top);
       p.y += 0.12 * BOOT_ROLL * (t - top);
     }
@@ -252,6 +256,7 @@ export function varyDrop(state) {
 // Where the planned drop has the quarterback at time t.
 export function dropAt(state, t, out = { x: 0, y: 0 }) {
   const P = state.dropPlan;
+  if (P.legs[0].curve) return fakeDropAt(state, t, out);
   let L = P.legs[0];
   for (let i = 1; i < P.legs.length; i++) if (t > P.legs[i].t0) L = P.legs[i];
   const u = clamp((t - L.t0) / Math.max(0.05, L.t1 - L.t0), 0, 1);
@@ -288,6 +293,7 @@ export function dropStep(state, p, t, dt) {
 // The roll after a boot's set point.
 export const BOOT_ROLL = 3.2;
 export function rollStep(state, p, dt) {
+  if (state.dropPlan.legs[0].curve) return fakeRoll(state, p, dt);
   const l = hypot(1, 0.12);
   const wx = (state.bootSide / l) * BOOT_ROLL;
   const wy = (0.12 / l) * BOOT_ROLL;

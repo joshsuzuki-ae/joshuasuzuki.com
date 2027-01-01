@@ -35,17 +35,17 @@ const MIDDLE = [1, 2, 3];
 export const MOMENTS = {
   openingDrive: {
     label: "Opening drive", slots: [0], at: [at(1, 14, 30), at(1, 11)],
-    downs: [FIRST(2), [2, 5, 9, 1.3]], los: [25, 42], margin: [0, 0], run: [0.5, 0.8], worth: 0.55,
+    downs: [FIRST(2), [2, 5, 9, 1.3]], los: [25, 42], margin: [0, 0], run: [0.5, 0.8], worth: 0.53,
   },
   scriptedShot: {
     label: "Scripted shot", slots: [0, 1, 2], often: 0.55,
     downs: [FIRST(3), [2, 3, 6, 1]], los: [35, 60], margin: [-7, 7], run: [0.7, 0.9],
-    lean: { runRead: 0.7 }, only: "shot", air: 10, prefer: { deep: 1.5 }, worth: 0.78,
+    lean: { runRead: 0.7 }, only: "shot", air: 10, prefer: { deep: 1.5 }, worth: 0.83,
   },
   backedUp: {
     label: "Backed up", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 5, 10, 1.4]], los: [6, 12], margin: [-7, 7], run: [0.5, 0.85],
-    lean: { runRead: 0.65 }, prefer: { pa: 1.5 }, worth: 0.54,
+    lean: { runRead: 0.65 }, prefer: { pa: 1.5 }, worth: 0.53,
     tips: [
       "Backed up near our own goal. Be patient and let this one develop.",
       "Backed up near our own goal. There's room to work, so look downfield.",
@@ -55,60 +55,60 @@ export const MOMENTS = {
   shortField: {
     label: "Short field", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 4, 8, 1.3]], los: [58, 76], margin: [-7, 7], run: [0.5, 0.85],
-    lean: { runRead: 0.6 }, prefer: { pa: 1.5 }, worth: 0.42,
+    lean: { runRead: 0.6 }, prefer: { pa: 1.5 }, worth: 0.45,
   },
   behindChains: {
     label: "Behind the chains", slots: MIDDLE,
     downs: [[2, 11, 15, 1]], los: [20, 70], margin: [-10, 7], run: [0.3, 0.6],
-    lean: { runRead: 0.3 }, prefer: { dropback: 2, pa: 2 }, worth: 0.6,
+    lean: { runRead: 0.3 }, prefer: { dropback: 2, pa: 2 }, worth: 0.49,
   },
   aheadOfChains: {
     label: "Ahead of the chains", slots: [0, 1, 2, 3],
     downs: [[2, 2, 4, 1]], los: [22, 72], margin: [-7, 7], run: [0.65, 0.95],
-    lean: { runRead: 0.7 }, prefer: { pa: 1.2, rpo: 1.5 }, worth: 0.46,
+    lean: { runRead: 0.7 }, prefer: { pa: 1.2, rpo: 1.5 }, worth: 0.42,
   },
   moneyDown: {
     label: "Money down", slots: [0, 1, 2, 3],
     downs: [[3, 3, 7, 1]], los: [25, 75], margin: [-7, 7], run: [0.3, 0.7],
-    prefer: { dropback: 1.3 }, worth: 0.42,
+    prefer: { dropback: 1.3 }, worth: 0.43,
   },
   thirdAndLong: {
     label: "Third and long", slots: MIDDLE, often: 1.6,
     downs: [[3, 8, 12, 1]], los: [25, 72], margin: [-10, 7], run: [0.25, 0.5],
-    prefer: { pa: 1.4, dropback: 1.2 }, worth: 0.68,
+    prefer: { pa: 1.4, dropback: 1.2 }, worth: 0.63,
   },
   shortYardage: {
     label: "Short yardage", slots: MIDDLE,
     downs: [[3, 1, 2, 1]], los: [22, 74], margin: [-7, 7], run: [0.6, 0.9],
-    prefer: { quick: 2, rpo: 2, pa: 1.2, deep: 0.5 }, worth: 0.32,
+    prefer: { quick: 2, rpo: 2, pa: 1.2, deep: 0.5 }, worth: 0.19,
   },
   fieldGoalRange: {
     label: "Into field goal range", slots: MIDDLE,
     downs: [[2, 6, 10, 1], [3, 4, 9, 1.2]], los: [52, 62], margin: [-7, 7], run: [0.35, 0.7],
-    prefer: { dropback: 1.4, quick: 1.2 }, worth: 0.46,
+    prefer: { dropback: 1.4, quick: 1.2 }, worth: 0.5,
   },
   redZone: {
     label: "Red zone", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 4, 9, 2], [3, 3, 7, 1]], los: [80, 88], margin: [-7, 7], run: [0.4, 0.8],
-    prefer: { pa: 1.4, quick: 1.3, deep: 0.6 }, worth: 0.38,
+    prefer: { pa: 1.4, quick: 1.3, deep: 0.6 }, worth: 0.32,
     tips: ["Red zone. They play more man coverage here than usual, so watch the matchups."],
   },
   beforeHalf: {
     label: "Points before the half", slots: [2], at: [at(2, 1, 50), at(2, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1]], los: [30, 55], margin: [-7, 7], run: [0.2, 0.4],
-    lean: { runRead: 0.25 }, stopClock: true, only: "chase", prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.45,
+    lean: { runRead: 0.25 }, stopClock: true, only: "chase", prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.48,
     tips: ["Before the half, expect two safeties deep more often than not."],
   },
   twoMinute: {
     label: "Two-minute drill", slots: [4], often: 0.9, at: [at(4, 1, 55), at(4, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1], [3, 4, 9, 1.2]], los: [25, 60], margin: [-7, -1], run: [0.2, 0.4],
-    lean: { runRead: 0.25 }, stopClock: true, only: "chase", prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.44,
+    lean: { runRead: 0.25 }, stopClock: true, only: "chase", prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.47,
     tips: ["Two-minute drill. Expect two safeties deep more often than not."],
   },
   sealWin: {
     label: "Seal the win", slots: [4], often: 2, at: [at(4, 3, 30), at(4, 1, 30)],
     downs: [[3, 2, 6, 1]], los: [20, 60], margin: [1, 7], run: [0.7, 0.95],
-    lean: { runRead: 0.8 }, prefer: { pa: 1.6, quick: 1.5, deep: 0.3 }, worth: 0.48,
+    lean: { runRead: 0.8 }, prefer: { pa: 1.6, quick: 1.5, deep: 0.3 }, worth: 0.36,
     tips: ["A first down here goes a long way. They'll be selling out to stop us."],
   },
   comeback: {
@@ -120,7 +120,7 @@ export const MOMENTS = {
   goAhead: {
     label: "Go-ahead drive", slots: [4], at: [at(4, 7), at(4, 3)],
     downs: [FIRST(1), [2, 5, 10, 1], [3, 3, 10, 1.6]], los: [40, 74], margin: [-6, 0], run: [0.35, 0.7],
-    prefer: { dropback: 1.3, pa: 1.2 }, worth: 0.47,
+    prefer: { dropback: 1.3, pa: 1.2 }, worth: 0.35,
   },
 };
 
