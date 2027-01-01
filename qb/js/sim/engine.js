@@ -11,6 +11,8 @@ import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
+import { setBack, nameBack } from "./mesh.js";
+import { planRun, fitStep, dropFit } from "./run-block.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
@@ -181,6 +183,7 @@ export function createSnap(setup) {
     state.centerCalls = { mikeId: state.mikeId, slide: state.slide };
   }
   if (setup.lineup) applyLineup(state, setup.lineup);
+  setBack(state);
   chooseMotion(state);
   state.audibles = audibleOptions(state);
   rebuildCall(state);
@@ -335,6 +338,7 @@ function rebuildCall(state) {
   // (The RPO's name doesn't say who has the bubble.)
   const option = screenRulesOn(state) && state.concept === "rpo" ? optionMen(Object.entries(routes || conceptRoutes(state.concept, state.formation)).map(([id, key]) => ({ id, key })), CONCEPTS.rpo.reads) : null;
   state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall, ...(option && option.men.length ? { option } : null) });
+  nameBack(state);
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -3387,6 +3391,7 @@ function snap(state) {
   log(state, "snap", "Hut!");
   state.hotFree = state.protection.free.length > 0;
   state.coverageName = call.name;
+  if (state.physics === 2 && drop.run) planRun(state);
 }
 
 // Defenders in the box (between the tight ends, inside 7 yards) versus the
@@ -3494,12 +3499,14 @@ function meshPoint(state) {
 function backToMesh(state) {
   const rb = state.byRole.rb;
   if (!state.drop.run || !rb || !takingHandoff(state, rb) || state.t >= state.drop.mesh + MESH_WAIT) return false;
+  if (state.mesh && state.mesh.path) return false;
   const m = meshPoint(state);
   return hypot(rb.x - m.x, rb.y - m.y) > MESH_REACH;
 }
 
 function handOff(state) {
   if (state.ball.state !== "held") return;
+  if (state.runFit && state.t < state.mesh.at - 0.01) return; // an early give waits for the mesh
   // What the run gains is the run game's (run-game.js): the box by side,
   // the run, the defense's run read and call, the back, down and distance.
   // setup.runType and setup.runSide name the run; setup.runKey (0 by
@@ -4320,6 +4327,8 @@ export function step(state, dt = DT) {
   for (const p of state.defense) recordTrail(p, t);
   state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
   if (state.struggle) return struggle(state, dt);
+  if (state.runFit && state.phase !== "live") dropFit(state);
+  if (state.runFit && state.phase === "live") return updateEyes(state, dt), fitStep(state, dt) && handOff(state);
   if (state.phase === "live" || state.phase === "air") {
     updateQb(state, dt);
     if (state.free) freeDefenseTick(state, dt);
