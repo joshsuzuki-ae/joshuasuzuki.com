@@ -38,7 +38,7 @@ const dates = Array.from({ length: days }, (_, i) => new Date(Date.UTC(fy, fm - 
 const FIRST_PERSON = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
 const snapOptions = process.env.OPTIONS === "firstPerson" ? FIRST_PERSON : null;
 
-const total = { snaps: 0, keyed: 0, clear: 0, failed: 0, replaced: 0 };
+const total = { snaps: 0, keyed: 0, clear: 0, failed: 0, replaced: 0, twins: 0 };
 const fallbacks = {};
 const by = Object.fromEntries(modes.map((m) => [m, { n: 0, complete: 0, sack: 0, handoff: 0, int: 0, loss: 0, bad: [] }]));
 for (const book of books) {
@@ -58,29 +58,33 @@ for (const book of books) {
       total.snaps++;
       let first = true;
       for (const m of modes) {
-        const { s, an, rd } = await playSnap(h, i, m);
+        const played = await playSnap(h, i, m);
         const sc = h.app.scenario;
         if (first) {
           first = false;
           if (sc.fallback) fallbacks[sc.fallback] = (fallbacks[sc.fallback] || 0) + 1;
           if (sc.replaced) total.replaced++;
-          if (!rd) break;
+          if (!played.rd) break;
           total.keyed++;
-          if (an.clear) total.clear++;
+          if (played.an.clear) total.clear++;
+          if (played.an.twin) total.twins++;
         }
-        const r = s.result || {};
-        const o = by[m];
-        o.n++;
-        if (r.kind === "complete") o.complete++;
-        const bad = r.kind === "sack" ? "sack" : r.kind === "run" ? "handoff" : r.kind === "int" ? "int" : r.kind === "complete" && r.yards < 0 ? "loss" : null;
-        if (!bad) continue;
-        o[bad]++;
-        if (bad !== "loss") o.bad.push(`${bad}: ${book} ${dateKey} snap ${i + 1} ${sc.concept}, ${rd.id} at ${rd.idealT.toFixed(2)} s`);
+        // Either of two answers is held to the same.
+        for (const { s, rd } of played.an.twin ? [played, await playSnap(h, i, m, { twin: true })] : [played]) {
+          const r = s.result || {};
+          const o = by[m];
+          o.n++;
+          if (r.kind === "complete") o.complete++;
+          const bad = r.kind === "sack" ? "sack" : r.kind === "run" ? "handoff" : r.kind === "int" ? "int" : r.kind === "complete" && r.yards < 0 ? "loss" : null;
+          if (!bad) continue;
+          o[bad]++;
+          if (bad !== "loss") o.bad.push(`${bad}: ${book} ${dateKey} snap ${i + 1} ${sc.concept}, ${rd.id} at ${rd.idealT.toFixed(2)} s`);
+        }
       }
     }
   }
 }
-console.log(`${dates[0]} to ${dates.at(-1)}${snapOptions ? ", first person's options" : ""}: ${total.failed} Dailies failed to build; ${total.snaps} snaps, ${total.keyed} keyed, ${total.clear} clear${snapOptions ? `, ${total.replaced} replaced` : ""} (${days} days, ${books.length} books)`);
+console.log(`${dates[0]} to ${dates.at(-1)}${snapOptions ? ", first person's options" : ""}: ${total.failed} Dailies failed to build; ${total.snaps} snaps, ${total.keyed} keyed, ${total.clear} clear (${total.twins} with twins)${snapOptions ? `, ${total.replaced} replaced` : ""} (${days} days, ${books.length} books)`);
 console.log(`past the draw cap: ${Object.keys(fallbacks).length ? Object.entries(fallbacks).map(([k, n]) => `${k} ${n}`).join(", ") : "none"}`);
 for (const m of modes) {
   const o = by[m];

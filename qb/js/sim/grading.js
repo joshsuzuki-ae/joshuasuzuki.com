@@ -6,7 +6,7 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -89,8 +89,9 @@ function gradePlay(state) {
   const kc = !isPureRun && state.analysis && state.protectionReview && state.analysis.calls ? state.analysis.calls : null;
   const an = !isPureRun && keyFits(state) ? state.analysis : null;
   // The key's answers and the read the card leads with (read-ladder.js
-  // keyView): one answer, or two on a key at the line that another read
-  // beats, and there the answer isn't always the key's first read. When
+  // keyView): one answer, two where it has a twin on the same route, or two
+  // on a key at the line that another read beats, and there the answer isn't
+  // always the key's first read. When
   // Situations mode attaches `state.clockCtx`, clockKeyView filters reads
   // the clock makes wrong (opt-in; off for Daily).
   const view = clockKeyView(state, an, keyView(state, an));
@@ -120,6 +121,7 @@ function gradePlay(state) {
       const o = view.answers[1];
       const q = state.byId[o.id];
       best.second = { id: o.id, label: q.label, route: ROUTES[o.route] ? ROUTES[o.route].name : q.route ? q.route.name : q.routeKey, type: o.type, t: o.idealT, worth: worthOf(o) };
+      if (an.twin === o.id) best.second.twin = true;
     }
     // The moment he snapped can change the route the key threw to (a man
     // still in jet motion runs the flat): the answer is the key's route, and
@@ -146,7 +148,7 @@ function gradePlay(state) {
     const called = calledAnswer(state, an);
     if (called) {
       const [was, now] = [readWorth(state, called).value, readWorth(state, view.top).value];
-      const same = called.id === b.id && called.route === b.route;
+      const same = (called.id === b.id && called.route === b.route) || (!!best.second && !!best.second.twin && called.id === best.second.id && called.route === view.answers[1].route);
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
       if (played || !same || none) best.under = callsWords(state);
@@ -1070,7 +1072,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   // was before anything the key studied, what the key knows at a beat it
   // found unsound, the step, then the read's worth.
   const credited = tag === "B" || tag === "A";
-  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
+  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, BEAT_SHARE * answer.value, isAnswer);
   let g;
   let why;
   if (credited && (v === "earlyBeat" || v === "lateBeat" || v === "lateGone")) {
@@ -1104,7 +1106,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // Once late the grade only falls: past a later beat the key found
     // unsound, never better than that beat's minus.
     const gone = credited && checks.verdict === "late" && !checks.keeps ? laterBeat(rd) : null;
-    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, SOUND_SHARE * answer.value) && beatMinus(gone) < v) {
+    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, BEAT_SHARE * answer.value) && beatMinus(gone) < v) {
       const [floor, said] = unsoundBeat(state, rd, "late", isAnswer);
       return out(floor, said);
     }

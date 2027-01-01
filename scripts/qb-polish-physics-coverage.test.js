@@ -9,7 +9,7 @@ import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { angleDiff } from "../qb/js/sim/geom.js";
 import { COVER, ballSteer, shortReact } from "../qb/js/sim/cover-move.js";
 
-const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins" };
+const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins", stick: "gunTrips", spacing: "gunEmpty", drive: "gunDoubles", slantFlat: "gunTrips" };
 
 // A snap with the rush taken away, so the ball can be held.
 function snap(concept, coverage, seed, more = {}) {
@@ -262,4 +262,110 @@ test("zone defenders don't spin all the way round in a second", () => {
 test("the same snap plays out the same", () => {
   const play = () => until(snap("yankee", "cover3", 500), 3.5).defense.map((d) => [d.x, d.y, d.cover && d.cover.openT]);
   assert.deepEqual(play(), play());
+});
+
+const holder = (s, r) => {
+  for (const [id, m] of s.zoneMatch || []) if (m === r) return s.byId[id];
+  return null;
+};
+const zoneOf = (s, d) => s.zones[d.ai.assign.zone];
+
+test("with the receivers gone deep, an underneath zone man stays over the back checking out", () => {
+  const across = [];
+  for (const coverage of ["cover2", "cover3", "cover4"]) {
+    for (const seed of seeds(3)) {
+      const s = until(snap("verts", coverage, seed), 3);
+      const r = s.receivers.find((o) => o.routeKey === "checkdown");
+      const d = s.byId[s.checkOn[r.id]];
+      assert.ok(d, `${coverage} ${seed}: nobody over the back`);
+      assert.equal(holder(s, r), d);
+      assert.ok(d.y > r.y + 1 && d.y - s.los > COVER.check.hold - 1.5, `${coverage} ${seed}: ${(d.y - r.y).toFixed(1)} yd over him`);
+      across.push(Math.abs(d.x - r.x));
+    }
+  }
+  assert.ok(median(across) < 4, `${median(across)} yd across from him`);
+});
+
+test("a back checking out drifts across and pulls up short", () => {
+  const s = snap("verts", "cover3", 1);
+  const r = s.receivers.find((o) => o.routeKey === "checkdown");
+  const x0 = r.x;
+  until(s, 4.6);
+  assert.equal(r.status, "settled");
+  assert.ok(r.y - s.los > 2 && r.y - s.los < 6, `${(r.y - s.los).toFixed(1)} yd deep`);
+  assert.ok(Math.abs(r.x - x0) > 4 && Math.abs(r.x - x0) < 10, `${Math.abs(r.x - x0).toFixed(1)} yd across`);
+});
+
+test("a shallow crosser is played from over him, in man and in zone", () => {
+  for (const [concept, coverage, t] of [["drive", "cover0", 2.6], ["drive", "cover4", 3], ["dagger", "cover3", 3]]) {
+    const gaps = [];
+    const over = [];
+    for (const seed of seeds(6)) {
+      const s = until(snap(concept, coverage, seed), t);
+      const r = s.receivers.find((o) => o.routeKey === "shallow");
+      const d = s.defense.filter((o) => !o.rush).sort((a, b) => dist(a, r) - dist(b, r))[0];
+      gaps.push(dist(d, r));
+      over.push(d.y - r.y);
+    }
+    const most = coverage === "cover0" ? 3 : 4;
+    assert.ok(median(gaps) < most, `${concept} ${coverage}: ${median(gaps).toFixed(1)} yd off him`);
+    assert.ok(median(over) > 0.8, `${concept} ${coverage}: ${median(over).toFixed(1)} yd over him`);
+  }
+});
+
+test("in dime somebody has the zone the Will left, and the underneath men don't cross", () => {
+  for (const coverage of ["cover2", "cover3", "cover4", "cover6"]) {
+    for (const seed of seeds(2)) {
+      const s = snap("stick", coverage, seed, { down: 3, togo: 9 });
+      assert.ok(s.defense.some((d) => d.role === "DIME"), "dime personnel");
+      const under = s.defense.filter((d) => !d.rush && d.ai.assign.t === "zone" && zoneOf(s, d).kind !== "deep");
+      assert.equal(new Set(under.map((d) => zoneOf(s, d))).size, under.length, `${coverage}: two men in one zone`);
+      for (const a of under) for (const b of under) if (a.x < b.x - 1.5) assert.ok(zoneOf(s, a).lx < zoneOf(s, b).lx, `${coverage}: ${a.role} crosses ${b.role}`);
+    }
+  }
+});
+
+test("a curl-flat man widens with the arrow and hands the stick inside; a seam-flat man sits", () => {
+  for (const coverage of ["cover3", "cover4", "cover6"]) {
+    for (const seed of seeds(3)) {
+      const s = until(snap("stick", coverage, seed), 2.6);
+      const out = holder(s, s.byRole.f3);
+      const inside = holder(s, s.byRole.f2);
+      assert.ok(out && zoneOf(s, out).flatCurl, `${coverage} ${seed}: the curl-flat man has the arrow`);
+      assert.ok(inside && !zoneOf(s, inside).flatCurl, `${coverage} ${seed}: an inside man has the stick`);
+      assert.deepEqual(JSON.parse(JSON.stringify(s.handed)), s.handed);
+    }
+  }
+  const s = until(snap("stick", "cover3Match", 500), 2.4);
+  assert.ok(zoneOf(s, holder(s, s.byRole.f2)).seamFlat, "the seam-flat man keeps the stick");
+});
+
+test("a cloud corner takes the flat under a hitch and stays with a slant", () => {
+  for (const seed of seeds(3)) {
+    const s = until(snap("spacing", "cover2", seed), 2.6);
+    const d = holder(s, s.byRole.f3);
+    assert.ok(d && zoneOf(s, d).flat, `seed ${seed}: the cloud corner has the flat`);
+  }
+  for (const seed of seeds(6, 500)) {
+    until(snap("slantFlat", "cover2", seed), 2.2, (s) => {
+      for (const id in s.handed || {}) assert.ok(!zoneOf(s, s.byId[id]).flat, `seed ${seed}: the cloud corner left his slant`);
+    });
+  }
+});
+
+test("an idle underneath man doesn't run away from his spot as the passer's stare grows", () => {
+  let wrong = 0;
+  let ticks = 0;
+  for (const seed of seeds(4)) {
+    const s = snap("stick", "cover3", seed);
+    const under = s.defense.filter((d) => d.legs && !d.legs.deep);
+    until(s, 1.1, () => {
+      for (const d of under) {
+        if (s.zoneMatch.has(d.id) || Math.abs(d.legs.x - d.x) < 1) continue;
+        ticks++;
+        if (d.vx * Math.sign(d.legs.x - d.x) < -1) wrong++;
+      }
+    });
+  }
+  assert.ok(ticks > 50 && wrong / ticks < 0.05, `${wrong} of ${ticks} ticks`);
 });

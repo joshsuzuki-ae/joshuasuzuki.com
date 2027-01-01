@@ -10,15 +10,15 @@ import { keyAnswers, caughtEnough } from "./key-answer.js";
 // The rungs a throw's worth is read from, fitted so that a perfect Daily
 // comes to about 84 and each rung comes up about as often as it always has.
 export const LADDER = {
-  deep: 16, // air yards that make a throw a big-time throw
-  veryDeep: 23, // and a bigger one
+  deep: 17, // air yards that make a throw a big-time throw
+  veryDeep: 24, // and a bigger one
   openDeep: 0.6, // a deep ball needs this much room to count: closer, it's thrown into the defender
-  sticks: 4, // air yards a throw past the sticks needs for half a point
+  sticks: 5, // air yards a throw past the sticks needs for half a point
   // A window this narrow (yards from the nearest defender to where the ball
   // was put, but not closer than openDeep), or a throw made under pressure
   // (unkeyed throws only), earns half a point more when it's thrown on time
   // and accurately at least narrowAir downfield.
-  narrow: 1.6,
+  narrow: 1.4,
   narrowAir: 8,
 };
 
@@ -73,7 +73,7 @@ export function readWorth(state, rd) {
 //                     worth for LATE, then late (throwGrade). The later
 //                     moment, when it is sound, changes nothing here
 // `timing` is the plain word for it (on, early, late). `need` is the value a
-// beat has to reach to be sound: SOUND_SHARE of the answer's.
+// beat has to reach to be sound: BEAT_SHARE of the answer's.
 export const LEAD = 0.4;
 export const ANTICIPATION = 0.12;
 export function beatVerdict(state, rd, t, need, gone = null) {
@@ -95,12 +95,17 @@ export function beatVerdict(state, rd, t, need, gone = null) {
   return { verdict: "early", timing: "early" };
 }
 
-// A read's other beat is sound when a throw there is worth SOUND_SHARE of the
-// answer's value and is picked under SOUND_INT: the cutoffs any other read is
-// held to (oracle.js grades). (SOUND_SHARE leaves a clear Daily key about
-// 0.3 sound reads beside its answer.) Unsound, it is -0.5, and a danger play when
-// the key's throws there are picked DANGER_INT or more.
-export const SOUND_SHARE = 0.74;
+// Another read is sound when it is worth SOUND_SHARE of the answer's value
+// and is picked under SOUND_INT (oracle.js grades). SOUND_SHARE is fitted to
+// leave a clear Daily key about 0.3 sound reads beside its answer.
+export const SOUND_SHARE = 0.72;
+// A read's other beat, or its later moment, is sound when a throw there is
+// worth BEAT_SHARE of the answer's value and is picked under SOUND_INT. It
+// has a share of its own: how much of a throw the defense takes back in a
+// hitch doesn't move with how close the other reads come. Unsound, it is
+// -0.5, and a danger play when the key's throws there are picked DANGER_INT
+// or more.
+export const BEAT_SHARE = 0.62;
 export const SOUND_INT = 0.3;
 // The trap: a read that looks open and is picked this often.
 export const TRAP_INT = 0.4;
@@ -164,8 +169,8 @@ export const LATE = 0.3;
 const KEEPS = new Set(["anticipation", "on", "earlyBeatSound", "lateBeatSound"]);
 export const keepsWorthAt = (v) => KEEPS.has(v.verdict) || (v.verdict === "late" && v.lateBy <= LATE);
 // A key as the grade reads it. `answers`: its answers (key-answer.js
-// keyAnswers: one, or two on a key made at the line that another read beats,
-// and there not always its first read). `lead`: the read the card leads
+// keyAnswers: one, two where the answer has a twin, or two on a key made at
+// the line that another read beats, and there not always its first read). `lead`: the read the card leads
 // with, the first answer, or on a key with none its first read. `tag`: a
 // read's letter against that lead (B an answer, A sound, C worth less, T the
 // trap): the key's own, but where the lead isn't the key's first read the
@@ -179,7 +184,7 @@ export function keyView(state, an) {
   const tag = (rd) => {
     if (answers.includes(rd)) return "B";
     // (The key's own letter, also for the first read of a key with no answer: it may be a C.)
-    if (!moved) return rd.grade;
+    if (!moved) return rd.id === an.twin && rd.grade === "B" ? "A" : rd.grade;
     if (rd.grade === "T" || isTrap(rd)) return "T";
     return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
   };
@@ -192,7 +197,7 @@ export function keyView(state, an) {
 // beat must reach to be sound (a share of the lead answer's value) and the
 // later moment that counts for him (an answer's on its own worth).
 export function verdictOf(state, an, rd, t, view = keyView(state, an)) {
-  return beatVerdict(state, rd, t, SOUND_SHARE * view.lead.value, laterMoment(state, rd, view.isAnswer(rd) ? rd : view.lead, view));
+  return beatVerdict(state, rd, t, BEAT_SHARE * view.lead.value, laterMoment(state, rd, view.isAnswer(rd) ? rd : view.lead, view));
 }
 // The same for a throw to read `rd` of the key `an`, pressed at `t` (seconds
 // from the snap): the test the grade and the no-pick rule share.
