@@ -90,49 +90,62 @@ export function struggleFace(state, p) {
 }
 
 const off = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const part = (x) => Math.min(1, Math.max(0, x));
 const ease = (x) => {
-  const t = Math.min(1, Math.max(0, x));
+  const t = part(x);
   return t * t * (3 - 2 * t);
 };
+const within = (x, most) => Math.max(-most, Math.min(most, x));
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 // The head of the man the camera sits in, down after a hit from the side
-// (most sacks now). Nobody sees it but him. Left as it fell, a view that
-// follows it is drawn round past a quarter turn, where it takes the head
-// for one tipped over the top, or has too far to come back downfield in
-// the half second he takes to sit up. So while he lies, between one second
-// after the whistle and when he may first get up (3.5 s), it comes slowly
-// round: on his front to within `HELD` radians of downfield, turning about
-// the upright through his neck; on his back forward from the sky to `TIP`
-// and all the way downfield, so that a view left where the fall took it
-// follows it back. The fall itself is left alone. `held` is kept between
-// frames; `u` is seconds since the whistle.
-const HELD = 0.6, TIP = 0.45;
-export function holdHead(J, held, u, back, len) {
+// (most sacks now). Nobody sees it but him. Left as it fell, it has too far
+// to come back downfield in the half second he takes to sit up, and a view
+// that follows it takes a head more than a quarter turn round for one
+// tipped over the top, and spins when that changes. So it is brought round
+// while it is tipped past `STEEP`, where a view doesn't turn with it, and
+// then comes slowly back toward level, near downfield, before he may first
+// get up (3.5 s). On his front it stays down from the landing for that, so
+// that no view is led round after it. `u` is seconds since the whistle;
+// `lies` is the way his body ends up facing, `len` his neck to his head.
+const STEEP = 0.82, REST = 0.48, TURNED = 1.7, SETTLED = 3.4;
+// [forward, up, right] of a head `yaw` off downfield and tipped `tip`.
+function headAt(yaw, tip) {
+  const cy = Math.cos(UP + yaw), sy = Math.sin(UP + yaw), ct = Math.cos(tip), st = Math.sin(tip);
+  return [[cy * ct, sy * ct, st], [-st * cy, -st * sy, ct], [sy, -cy, 0]];
+}
+export function holdHead(J, u, back, lies, len) {
+  const from = back ? 1 : 0.2, steep = back ? 1 : 0.5;
+  if (u <= from) return J;
   const f = J.headFwd, t = J.headUp;
-  // (On his back, the way his body faces, as aimHead in captured.js has it.)
-  const yaw = back ? Math.atan2(J.right[0] + J.hipRight[0], -(J.right[1] + J.hipRight[1])) : Math.atan2(f[1], f[0]);
-  // (Followed on round, so that it never swaps sides behind him.)
-  const was = held.off === undefined ? 0 : held.off;
-  held.off = was + off(yaw - UP, was);
-  const k = ease((u - 1) / 2.3);
-  if (k === 0) return J;
-  if (back) {
-    const tip0 = Math.atan2(f[2], f[0] * Math.cos(yaw) + f[1] * Math.sin(yaw));
-    const to = yaw - off(held.off, 0) * k, tip = tip0 + (Math.min(tip0, TIP) - tip0) * k;
-    const cy = Math.cos(to), sy = Math.sin(to), ct = Math.cos(tip), st = Math.sin(tip);
-    // (From exactly how it lay.)
-    const q = 1 - ease((u - 1) / 0.9), w = 1 - q;
-    J.headFwd = unit3(cy * ct * w + f[0] * q, sy * ct * w + f[1] * q, st * w + f[2] * q);
-    J.headUp = square3(-st * cy * w + t[0] * q, -st * sy * w + t[1] * q, ct * w + t[2] * q, J.headFwd);
-  } else {
-    const far = Math.abs(held.off), soft = HELD / 2;
-    const kept = far <= soft ? far : soft + soft * Math.tanh((far - soft) / soft);
-    const by = -Math.sign(held.off) * (far - kept) * k;
-    if (by === 0) return J;
-    const c = Math.cos(by), s = Math.sin(by);
-    J.headFwd = [f[0] * c - f[1] * s, f[0] * s + f[1] * c, f[2]];
-    J.headUp = [t[0] * c - t[1] * s, t[0] * s + t[1] * c, t[2]];
-  }
+  // (The way his body faces, as aimHead in captured.js has it. Angles are
+  // measured round past it, so that the head never turns the long way or
+  // swaps sides.)
+  const body = off(lies, UP) + off(Math.atan2(J.right[0] + J.hipRight[0], -(J.right[1] + J.hipRight[1])), lies);
+  const yaw0 = back ? body : body + off(Math.atan2(f[1], f[0]), UP + body);
+  const tip0 = back ? Math.atan2(f[2], f[0] * Math.cos(UP + body) + f[1] * Math.sin(UP + body)) : Math.atan2(f[2], hypot2(f[0], f[1]));
+  // (On his back a view is often left where the fall took it: met partway.)
+  const way = back ? 1 : -1;
+  const meet = back ? within(yaw0, 0.7) : 0, left = back ? within(meet, 0.3) : 0;
+  const on = back ? 1 : ease(Math.abs(yaw0) / 0.6);
+  if (on === 0) return J;
+  const turn = ease((u - steep) / (TURNED - steep)), settle = part((u - TURNED) / (SETTLED - TURNED));
+  const yaw = yaw0 + (meet - yaw0) * turn + (left - meet) * ease((settle - 0.3) / 0.7);
+  const deep = way * Math.max(STEEP, way * tip0);
+  let tip = tip0 + (deep - tip0) * (back ? 1 : ease((u - from) / (steep - from)));
+  tip += (way * STEEP - deep) * turn + way * (REST - STEEP) * settle;
+  tip = tip0 + (tip - tip0) * on;
+  // From exactly how it lay: what is left over of that fades as it turns.
+  const [f0, u0, r0] = headAt(yaw0, tip0);
+  const [f1, u1, r1] = headAt(yaw, tip);
+  const q = 1 - turn * on;
+  const carry = (v, to) => {
+    const a = dot(v, f0) * q + to * (1 - q), b = dot(v, u0) * q + (1 - to) * (1 - q), c = dot(v, r0) * q;
+    return unit3(f1[0] * a + u1[0] * b + r1[0] * c, f1[1] * a + u1[1] * b + r1[1] * c, f1[2] * a + u1[2] * b + r1[2] * c);
+  };
+  J.headFwd = carry(f, 1);
+  const up = carry(t, 0);
+  J.headUp = square3(up[0], up[1], up[2], J.headFwd);
   J.head = [J.neck[0] + J.headUp[0] * len, J.neck[1] + J.headUp[1] * len, J.neck[2] + J.headUp[2] * len];
   return J;
 }

@@ -2249,7 +2249,7 @@ export function createCaptured(lib) {
         const rising = d.rises && u >= d.rises.rise ? (u - d.rises.rise) / (d.rises.up - d.rises.rise) : -1;
         const J = place(r.out, x, y, d.face + (rising >= 0 ? d.rises.spin * smooth(SLOW_RISE.spins[0], SLOW_RISE.spins[1], rising) : 0), k, build);
         // (His head comes round toward downfield while he lies: struggle.js.)
-        if (state.physics === 2 && ctx.eyes === p.id && !d.wrap && (rising < 0 || d.rises.aim.yaw === undefined)) holdHead(J, (d.held ||= {}), u, d.back, DIM.head * k);
+        if (state.physics === 2 && ctx.eyes === p.id && !d.wrap && (rising < 0 || d.rises.aim.yaw === undefined)) holdHead(J, u, d.back, d.plan && d.plan.carrier === p.id ? d.plan.way + (d.back ? Math.PI : 0) : d.face, DIM.head * k);
         if (rising >= 0) aimHead(J, d.rises.aim, u - d.rises.rise, dt, k);
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {
