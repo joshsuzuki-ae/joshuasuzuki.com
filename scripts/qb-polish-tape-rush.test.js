@@ -287,3 +287,38 @@ test("the second man of a double team stays on his man", () => {
   assert.ok(on > 170, `on him ${on} of 179`);
   assert.ok(Math.abs(wrap(S.pose.yaw - Math.atan2(0.8, 1.1))) < 0.5);
 });
+
+test("a blocker steps out of his set when the ball is thrown", () => {
+  const qb0 = { id: "q", x: 20, y: 34, pos: "QB" }, p = { id: "b", x: 20, y: 40, pos: "OL", label: "C", block: { engaged: false } };
+  const s = { phase: "live", t: 0, los: 41, ballX: 20, qb: qb0, carrier: "q", offense: [qb0, p], defense: [], byId: { q: qb0, b: p } };
+  // His own pose stands a step off to the side.
+  const own = M.set.createSet({ seed: 9 }).step({ x: 20.35, y: 40, vx: 0, vy: 0, yaw: Math.PI / 2, foes: [], around: [] }).clone();
+  const shown = new Map(), before = new Map(), rows = [];
+  const W = M.watch.createWatch({ scale: 1, build: () => "lineman", seed: () => "s", own: (id, o = {}) => (id !== "b" || o.ago ? null : own), busy: () => false, shown, before, edits: new Map(),
+    take() {}, let(id) { shown.delete(id); before.delete(id); }, pre() {}, keep(id, P, kept, meta, share) { rows.push({ P: P.clone(), kept: kept.clone(), share }); } });
+  const look = (id) => ({ x: s.byId[id].x, y: s.byId[id].y, vx: 0, vy: 0, yaw: Math.PI / 2, set: id === "b", down: false });
+  let tick = 0;
+  const step = () => { tick++; s.t = tick * DT; W.begin(s, look, tick); W.step(); };
+  for (let i = 0; i < 120; i++) step();
+  assert.ok(W.has("b"));
+  const from = rows.at(-1).P;
+  rows.length = 0; s.phase = "air";
+  for (let i = 0; i < 60 && W.has("b"); i++) step();
+  assert.ok(!W.has("b") && rows.length > 20);
+  let dragged = 0, lifted = 0;
+  for (const S of M.rig.SIDES) {
+    const z0 = Math.max(from.p[S.ball][2], own.p[S.ball][2]);
+    let was = from.p[S.ball];
+    for (const { P } of rows) {
+      const b = P.p[S.ball];
+      if (b[2] < z0 + 0.02 && was[2] < z0 + 0.02) dragged += Math.hypot(b[0] - was[0], b[1] - was[1]);
+      lifted = Math.max(lifted, b[2] - z0);
+      was = b;
+    }
+    assert.ok(Math.hypot(was[0] - own.p[S.ball][0], was[1] - own.p[S.ball][1]) < 0.02, "lands where his own pose has it");
+  }
+  assert.ok(lifted > 0.05 && dragged < 0.15, `lifted ${lifted}, dragged ${dragged}`);
+  // Replays show the same steps and let go by the end.
+  assert.ok(rows[10].share === 1 && rows.at(-1).share < 0.05);
+  assert.deepEqual(rows[10].kept.p[14], rows[10].P.p[14]);
+});

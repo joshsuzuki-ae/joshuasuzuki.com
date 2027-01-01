@@ -314,10 +314,11 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // Out of the stance he keeps whatever drive his stride has.
   R.keep = Math.max(early, burst, 0.6 * (1 - spent));
   R.legs = lerp(lerp(0.04, 0.015, sp) + Math.max(0.03 * drive, 0.02 * bend), 0.05, gather) * (1 - 0.6 * spent);
-  // Quicker, shorter steps out of the stance and as he gathers, over a
-  // wider base for the hit.
+  // Quicker, shorter steps over a wider base as he gathers for the hit.
+  // Driving out he keeps his full stride, which a block taking him over
+  // carries on from.
   const run = smooth(1.2, 3, v) * (1 - spent);
-  R.rate = 1 + run * Math.max(0.12 * push, 0.35 * gather) * (1 - 0.5 * sprint);
+  R.rate = 1 + run * 0.35 * gather * (1 - 0.5 * sprint);
   R.spread = 0.15 * gather * (1 - spent) * (1 - 0.3 * sprint);
 
   const still = (1 - smooth(0.8, 2.6, v)) * 0.85 * (1 - 0.6 * spent) * (1 - 0.8 * burst);

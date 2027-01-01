@@ -6,7 +6,7 @@
 //
 // Same ground frame as pairs/rig.js: yards, z up, one step of 1/60 s.
 import { BONES, SIDES, upright, solveLimb } from "../../pairs/rig.js";
-import { clamp, lerp, sat, smooth, wrap, lerpA, qa, qm, qrot, clampLen, norm } from "../../pairs/math.js";
+import { clamp, lerp, sat, smooth, wrap, lerpA, qa, qm, qrot, clampLen, norm, mix, slerp, sub, add, mul, madd, len, cross, reject, qbetween } from "../../pairs/math.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
@@ -268,4 +268,57 @@ export function keepUp(P, T) {
     P.place(S.ball);
   }
   return P;
+}
+
+// Moves a leg's ankle to `to` by swinging its bones from where they are,
+// so that a leg left in place stays as it was.
+function swingLeg(P, L, to) {
+  const o = P.p[L.a], m0 = P.p[L.b], e0 = P.p[L.c], u = sub(m0, o), l = sub(e0, m0), A = len(u), C = len(l);
+  const d = sub(to, o), raw = len(d), was = len(sub(e0, o));
+  if (raw < 1e-4 || A < 1e-4 || C < 1e-4 || len(sub(to, e0)) < 1e-5) return;
+  const n = mul(d, 1 / raw), n0 = norm(sub(e0, o), n), max = A + C - 1e-4, high = Math.max(was, max - 0.02 * P.k);
+  let r = Math.max(raw, Math.min(was, (A + C) * 0.45));
+  if (r > high) r = high + (Math.max(high, max) - high) * (1 - Math.exp(-(r - high) / Math.max(1e-5, max - high)));
+  r = Math.min(r, Math.max(max, was));
+  const bend = norm(madd(reject(u, n0), cross(n0, qrot(P.q[L.a], L.H)), 0.03));
+  const x = (A * A - C * C + r * r) / (2 * r), h = Math.sqrt(Math.max(0, A * A - x * x));
+  const m = madd(madd(o, n, x), norm(reject(qrot(qbetween(n0, n), bend), n), bend), h), e = madd(o, n, r);
+  const u0 = mul(u, 1 / A), l0 = mul(l, 1 / C);
+  P.q[L.a] = qm(qbetween(u0, norm(sub(m, o), u0)), P.q[L.a]);
+  P.q[L.b] = qm(qbetween(l0, norm(sub(e, m), l0)), P.q[L.b]);
+  P.p[L.b] = m; P.p[L.c] = e;
+}
+
+// Leaving his set, a blocker whose feet stand off where his own pose has
+// them steps over one foot at a time, the one further off or already up
+// first. Each is held where it stood until its turn. Null when neither
+// has far to go.
+export function stepOut(from, to, dur) {
+  const k = from.k, gap = SIDES.map((S) => hypot2(from.p[S.ball][0] - to.p[S.ball][0], from.p[S.ball][1] - to.p[S.ball][1]));
+  if (Math.max(gap[0], gap[1]) < 0.15 * k) return null;
+  const high = from.p[SIDES[0].ball][2] - from.p[SIDES[1].ball][2];
+  const lead = Math.abs(high) > 0.04 * k ? (high > 0 ? 0 : 1) : gap[0] >= gap[1] ? 0 : 1;
+  const feet = SIDES.map((S) => ({ S, b: from.p[S.ball].slice(), q: from.q[S.foot].slice(), qb: from.q[S.ball].slice(),
+    t0: S.i === lead ? 0 : dur * 0.3, len: dur * 0.42, lift: (0.06 + 0.06 * sat(gap[S.i] / (0.6 * k))) * k }));
+  let t = 0, held = 1;
+  // `P`: the eased pose, changed in place. `U`: the pose underneath.
+  // `off` lets go of the steps, as when he sets off running.
+  return (P, U, off = false) => {
+    t += DT;
+    if (off || held < 1) held = Math.max(0, held - DT / 0.15);
+    if (held <= 0) return P;
+    const w = smooth(t / 0.05) * smooth(held);
+    for (const f of feet) {
+      const S = f.S, u = sat((t - f.t0) / f.len), e = smooth((u - 0.12) / 0.76);
+      const up = smooth(u / 0.3) * (1 - smooth((u - 0.68) / 0.32));
+      const Z = U.p[S.ball];
+      // Carried by the ball of the foot, so that turning it drags nothing.
+      const q = slerp(f.q, U.q[S.foot], e), o = BONES[S.ball].at, d = qrot(q, [o[0] * k, o[1] * k, o[2] * k]);
+      const g = u >= 1 ? U.p[S.foot] : [lerp(f.b[0], Z[0], e) - d[0], lerp(f.b[1], Z[1], e) - d[1], lerp(f.b[2], Z[2], e) + f.lift * up - d[2]];
+      swingLeg(P, S.leg, mix(P.p[S.foot], g, w));
+      P.q[S.foot] = slerp(P.q[S.foot], q, w); P.q[S.ball] = slerp(P.q[S.ball], slerp(f.qb, U.q[S.ball], e), w);
+      P.place(S.ball);
+    }
+    return P;
+  };
 }

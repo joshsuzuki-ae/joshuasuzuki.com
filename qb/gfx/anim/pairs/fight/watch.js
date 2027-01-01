@@ -15,7 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
-import { keepUp } from "../../layers/rush/feet.js";
+import { keepUp, stepOut } from "../../layers/rush/feet.js";
 import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
@@ -36,6 +36,8 @@ const IN = { stiff: 5, ends: true, maxLin: 4, maxV: 8, steady: {}, swing: 0.05, 
 const OUT = { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.06, knees: true };
 // After the whistle the pose underneath may turn about sharply to get clear of a fall.
 const DONE = { ...OUT, steady: { most: 1, turn: 2 } };
+// Seconds he takes to step out of his set.
+const STEP = 0.6;
 
 export function createWatch(host) {
   const { scale, shown, before } = host;
@@ -242,7 +244,9 @@ export function createWatch(host) {
       // Nobody keeps his own pose from then while he is in his set, so it
       // is taken to have travelled as he does.
       const B1 = host.own(id, { ago: true }) || behind(B0, L), fromV = [W.was || behind(W.keep, L), W.keep];
-      W.ease = createInertia(L.down ? 0.3 : 0.5, s.phase === "dead" && !L.down ? DONE : OUT);
+      // Standing about as the ball goes, he steps back under himself.
+      W.steps = (s.phase === "air" || s.phase === "yac") && !L.down && !W.by && hypot2(L.vx, L.vy) / scale < 1.5 ? stepOut(W.keep, B0, STEP) : null;
+      W.ease = createInertia(L.down ? 0.3 : W.steps ? STEP : 0.5, s.phase === "dead" && !L.down ? DONE : OUT);
       W.ease.start(W.keep, W.current ? B0 : B1, { fromV, toV: [B1, B0], ahead: !W.current });
       W.left = { P: W.keep, x: L.x, y: L.y };
     }
@@ -254,6 +258,13 @@ export function createWatch(host) {
       if (!under || !W.ease.on) { drop(id); return; }
       P = W.ease.apply(new Pose(P.build), under);
       share = mix = W.ease.left;
+      // Those steps are recorded as shown, and let go of once both feet are down.
+      if (W.steps) {
+        W.steps(P, under, !!L.down || hypot2(L.vx, L.vy) / scale > 2.5);
+        // Taken up by another showing of the aftermath, it goes on from where it was.
+        kept = W.by ? P.clone().shift([W.by[0] / scale, W.by[1] / scale, 0]) : P;
+        share = smooth(mix / 0.35);
+      }
     } else if (W.ease) {
       if (W.ease.on) { P = kept = keepUp(W.ease.apply(new Pose(P.build), P), P); if (W.rise) mix = Math.max(0.02, smooth(1 - W.ease.left)); }
       else W.ease = null;
