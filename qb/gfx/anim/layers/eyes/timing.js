@@ -31,7 +31,7 @@ const STYLES = {
   mesh: { open: 0, bob: 1, rock: 1, low: 0 },
 };
 
-export const createDrop = () => ({ on: false, timed: false, start: 0, end: 0, steps: 0, rate: 3.6, style: "", open: 1, bob: 1, rock: 1, low: 0.02, roll: 0, boot: false, after: 0 });
+export const createDrop = () => ({ on: false, timed: false, start: 0, end: 0, steps: 0, rate: 3.6, style: "", open: 1, bob: 1, rock: 1, low: 0.02, roll: 0, boot: false, after: 0, plant: 0 });
 
 // Steps a second on a drop of `steps` steps over `span` seconds. The
 // steps themselves fill the quicker middle of that span.
@@ -67,6 +67,8 @@ export function readDrop(D, s) {
   }
   if (style === "mesh" || !(D.end > D.start + 0.1)) D.end = 0;
   else if (D.after > D.end - 0.3) D.after = Math.max(0, D.end - 0.3);
+  // When his back foot goes down, a little before his body has settled.
+  D.plant = D.end > 0 && Number.isFinite(c.setAt) ? clamp(c.setAt + 0.12, Math.max(D.start + 0.3, D.end - 0.25), D.end) : D.end;
   return D;
 }
 
@@ -74,12 +76,15 @@ export function readDrop(D, s) {
 export function droppingAt(D, t) {
   if (!(D.end > 0)) return 0;
   const from = Math.min(Math.max(D.start, D.after), D.end - 0.3), span = Math.max(0.3, D.end - from);
-  return smooth(from - 0.12, from + Math.min(0.5, span * 0.45), t) * (1 - smooth(D.end - Math.min(0.35, span * 0.4), D.end + 0.08, t));
+  const end = D.plant > 0 ? Math.min(D.end, D.plant) : D.end;
+  return smooth(from - 0.12, from + Math.min(0.5, span * 0.45), t) * (1 - smooth(end - Math.min(0.35, span * 0.4), end + 0.08, t));
 }
 
 // How much more of each step reaches the hands at `sp` yards a second.
 // Short drops and pocket moves are slow and still step.
 export const dropGain = (sp) => 1 + 0.9 * smooth(0.4, 1.3, sp) * (1 - smooth(2.8, 5, sp));
+// And how much more again the slowest drops need for each step to show.
+export const slowGain = (sp) => 1 + 0.7 * smooth(0.5, 1.1, sp) * (1 - smooth(1.6, 2.6, sp));
 
 // ---- Pocket moves.
 export const createHitch = () => ({ x: 0, y: 0, d: 0, roll: 0, square: 0, on: 0 });
@@ -88,7 +93,7 @@ const bump = (u) => (u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2);
 
 // What the pocket moves under way at `t` do to the carry. `face` is the
 // way the hands face. Only moves already begun count.
-export function hitchAt(H, list, t, face) {
+export function hitchAt(H, list, t, face, beats = null) {
   H.x = H.y = H.d = H.roll = H.square = H.on = 0;
   if (!Array.isArray(list) || !list.length) return H;
   const c = Math.cos(face), n = Math.sin(face);
@@ -97,27 +102,27 @@ export function hitchAt(H, list, t, face) {
     if (!r || !Number.isFinite(r.t0) || t < r.t0) continue;
     const dx = num(r.dx, 0), dy = num(r.dy, 0), far = Math.hypot(dx, dy), slide = r.kind === "slide";
     // One short step, or two or three on a longer climb or slide.
-    const one = r.kind === "hitch" || (r.kind !== "climb" && r.kind !== "slide") || far < 0.7;
+    const one = r.kind === "climb" ? far < 0.5 : r.kind !== "slide" || far < 0.7;
     const span = clamp(num(r.t1, r.t0 + (one ? 0.5 : 0.75)) - r.t0, 0.25, 1.6), e = t - r.t0;
     if (e > span + TAIL) continue;
     const right = far > 0.02 ? (dx * n - dy * c) / far : 0, ahead = far > 0.02 ? (dx * c + dy * n) / far : slide ? 0 : 1;
     // A reset in place still shows.
-    const k = lerp(0.65, 1.1, smooth(0.05, one ? 0.45 : 1.4, far));
+    const k = lerp(0.65, 1.1, smooth(0.05, one ? 0.45 : 1.1, far));
     const u = clamp(e / span, 0, 1), whole = bump(u), late = e - span * 0.75;
     const settle = late > 0 ? Math.exp(-8 * late) * Math.sin(2 * Math.PI * 2.8 * late) * (1 - smooth(span, span + TAIL, e)) : 0;
     if (one) {
       // Push off the back foot, gather under the hips, reset the front.
-      const push = bump(u / 0.6), reset = bump((u - 0.45) / 0.55), side = slide && Math.abs(right) < 0.3 ? 0.6 : right;
-      H.y += k * ((slide ? 0.035 : 0.065) * push - 0.025 * reset - 0.012 * settle);
+      const top = beatIn(beats, r.t0, span), push = bump(u / (2 * top)), reset = bump((u - top - 0.15) / (0.85 - top)), side = slide && Math.abs(right) < 0.3 ? 0.6 : right;
+      H.y += k * ((slide || ahead < -0.3 ? 0.035 : 0.065) * push - 0.025 * reset - 0.012 * settle);
       H.d += k * 0.05 * whole * ahead;
       H.x += k * (slide ? 0.1 : 0.06) * whole * side;
       H.roll += k * (slide ? 0.08 * whole * side : 0.06 * (push - reset) * (Math.abs(right) > 0.3 ? right : 0.7));
       if (slide) H.square = Math.max(H.square, whole);
     } else {
-      const steps = clamp(Math.round(span / 0.3), 2, 4), env = smooth(0, 0.25, u) * (1 - smooth(0.75, 1, u));
+      const steps = r.kind === "climb" ? clamp(Math.round(span / 0.24), 3, 4) : clamp(Math.round(span / 0.3), 2, 4), env = smooth(0, 0.25, u) * (1 - smooth(0.75, 1, u));
       const ph = u * steps, beat = Math.sin(2 * Math.PI * ph), sway = Math.sin(Math.PI * ph);
       const side = slide && Math.abs(right) < 0.3 ? 1 : right;
-      H.y += k * (0.03 * env + 0.025 * beat * env - 0.012 * settle);
+      H.y += k * ((slide ? 0.03 : 0.04) * env + (r.kind === "climb" ? 0.024 : 0.03) * beat * env - 0.012 * settle);
       H.d += k * 0.04 * env * ahead;
       H.x += k * (0.09 * env * side + 0.025 * sway * env);
       H.roll += k * (0.07 * env * side + 0.04 * sway * env);
@@ -126,6 +131,34 @@ export function hitchAt(H, list, t, face) {
     H.on = Math.max(H.on, smooth(0, 0.1, e) * (1 - smooth(span - 0.1, span + 0.1, e)));
   }
   H.x = clamp(H.x, -0.12, 0.12); H.y = clamp(H.y, -0.05, 0.08); H.d = clamp(H.d, -0.05, 0.06); H.roll = clamp(H.roll, -0.12, 0.12);
+  return H;
+}
+
+// How far through a hitch its push peaks: toward the rhythm beat it
+// leads into, when one falls inside it.
+function beatIn(beats, t0, span) {
+  if (Array.isArray(beats)) for (let i = 1; i < beats.length; i++) {
+    const u = (beats[i] - t0) / span;
+    if (u > 0.15 && u < 0.9) return clamp(lerp(0.3, u, 0.5), 0.25, 0.42);
+  }
+  return 0.3;
+}
+
+// Where a snap tells its rhythm beats and no pocket moves at all, each
+// beat after the top gets a small hitch of its own.
+export function beatsAt(H, beats, t) {
+  if (!Array.isArray(beats)) return H;
+  for (let i = 1; i < beats.length; i++) {
+    const b = beats[i];
+    if (!Number.isFinite(b)) continue;
+    const span = clamp(num(b - beats[i - 1], 0.45), 0.3, 0.6), u = (t - b + span * 0.6) / span;
+    if (u <= 0 || u >= 1) continue;
+    const push = bump(u / 0.6), reset = bump((u - 0.45) / 0.55);
+    H.y += 0.04 * push - 0.015 * reset;
+    H.d += 0.03 * bump(u);
+    H.roll += 0.03 * (push - reset);
+    H.on = Math.max(H.on, bump(u));
+  }
   return H;
 }
 
@@ -185,9 +218,12 @@ export function queuedAt(s) {
   const q = s.throwQueue;
   if (!q) return NaN;
   const at = queuedRelease(s);
-  if (Number.isFinite(at)) return at;
-  const d = s.drop || NONE, late = q.late && Number.isFinite(q.late.at) ? q.late.at : 0;
-  return Math.max(num(q.t0, s.t) + (timed(s) ? LEAD : 0), earliest(s), num(d.shovel, 0), late);
+  const d = s.drop || NONE;
+  // Pressed before an RPO's mesh, it waits until the ride is over.
+  const ride = d.ride > 0 && num(q.t0, s.t) < num(d.mesh, 0) && !s.scramble && !s.qbRunner ? d.ride : 0;
+  if (Number.isFinite(at)) return Math.max(at, ride);
+  const late = q.late && Number.isFinite(q.late.at) ? q.late.at : 0;
+  return Math.max(num(q.t0, s.t) + (timed(s) ? LEAD : 0), earliest(s), num(d.shovel, 0), late, ride);
 }
 
 // Where the takeback should be `left` seconds before full cock, for a
@@ -219,9 +255,15 @@ export function knownCock(s, ti, t, span) {
   const k = room < need ? need / Math.max(room, 0.08) : 1;
   let cock = cockBefore((top - t) * k, use);
   // Pressed long before it could go, the hands load then and wait.
-  const early = Math.max(first, Math.min(num(ti.commandT, ti.t), num(ti.windT, ti.t)));
+  const early = Math.max(first, Math.min(heldUntil(s), ti.t), Math.min(num(ti.commandT, ti.t), num(ti.windT, ti.t)));
   if (early < top - need - 0.05) cock = Math.max(cock, PART * smooth(early, early + 0.15, t));
   return cock;
+}
+
+// Until when a throw called during an RPO's mesh stays in the ride.
+export function heldUntil(s) {
+  const d = s.drop || NONE, M = meshOf(s);
+  return M && M.kind === "rpo" && d.ride > 0 ? M.t + 0.08 : 0;
 }
 
 // One step of a live takeback. `left`: seconds to full cock, or NaN while
@@ -257,7 +299,7 @@ export function hurryOf(left, cock, span) {
 
 // ---- The exchange.
 export const REACH = 0.25, PULL = 0.24;
-export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false });
+export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false, rides: false });
 
 // Fits the reach, the ride and the pull to s.mesh. `given`: when the ball
 // is known to be handed over, or -1. The window t0..t1 sets how long the
@@ -273,10 +315,13 @@ export function readMesh(X, s, given = -1) {
   X.given = M.given == null ? null : !!M.given;
   // Under center a handoff goes out in one hand. A fake keeps both, as
   // the stand-in hands that show it first do.
-  X.one = under && X.kind !== "fake";
+  X.one = X.kind !== "fake" && (M.hands === 1 || M.hands === 2 ? M.hands === 1 : under);
+  X.rides = X.kind === "rpo" && d.ride > 0;
   const t = given >= 0 ? given : M.t, pre = Math.max(0, M.t - num(M.t0, M.t)), post = Math.max(0, num(M.t1, M.t) - M.t);
-  // A late exchange moves `t` and leaves t0 behind, so the half after counts.
-  const half = post > 0.04 ? post : pre, whole = half * 2, told = whole > 0.05;
+  // A late exchange moves `t` and leaves t0 behind, so the half after
+  // counts most. A window set mostly before `t` counts whole.
+  const half = post > 0.04 ? post : pre, told = half > 0.025;
+  const whole = pre > half && post > 0.04 ? Math.max(half * 2, Math.min(pre + post, 0.3)) : half * 2;
   let meet, out, reach = REACH;
   if (X.kind !== "fake") {
     // The ball changes hands at `t`, so the ride leads up to it, whether
@@ -305,6 +350,8 @@ export function meshRide(X, t, pull = X.out) {
   return X.gives ? up : up * (1 - smooth(pull, pull + PULL, t));
 }
 export const meshFeed = (X, t) => smooth(X.meet - 0.08, X.out, t);
+// How far through the whole reach and ride, at an even pace.
+export const meshDrive = (X, t) => clamp((t - X.go) / Math.max(0.1, X.out - X.go), 0, 1);
 
 // Seconds the empty hands stay in at the belly after a give.
 export function foldFor(s, at) {

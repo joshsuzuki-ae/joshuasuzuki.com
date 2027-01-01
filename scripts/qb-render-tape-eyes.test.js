@@ -19,7 +19,7 @@ let M, builds, clips, theme;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     E: "js/sim/engine.js", knobs: "js/sim/knobs.js", ball: "js/gameday/ball.js", film: "js/sim/run-film.js",
-    T: "gfx/anim/layers/eyes/timing.js", stroke: "gfx/anim/layers/eyes/stroke.js", under: "gfx/anim/under/hands.js" };
+    T: "gfx/anim/layers/eyes/timing.js", stroke: "gfx/anim/layers/eyes/stroke.js", under: "gfx/anim/under/hands.js", give: "gfx/anim/layers/eyes/give.js", view: "gfx/anim/layers/eyes/view.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "eyes", kickoff: "day", weather: { kind: "clear" } });
@@ -138,6 +138,9 @@ test("pocket moves show in the carry only once begun", () => {
   assert.ok(T.hitchAt(H, L, 2.4, Math.PI / 2).x > 0.04, "goes the way he slides");
   assert.ok(T.hitchAt(H, L, 2.4, -Math.PI / 2).x < -0.04);
   assert.equal(T.hitchAt(H, L, 3.5, Math.PI / 2).x, 0);
+  assert.ok(T.hitchAt(H, L, 1.2, Math.PI / 2, [0.8, 1.3]).y > T.hitchAt(H, L, 1.2, Math.PI / 2).y, "a hitch leans toward its beat");
+  assert.ok(T.beatsAt(T.hitchAt(H, null, 1.15, 0), [0.8, 1.3], 1.15).y > 0.02, "beats alone still show");
+  assert.ok(T.hitchAt(H, [{ t0: 1, t1: 1.65, dx: 0, dy: 0.85, kind: "climb" }], 1.3, Math.PI / 2).square > 0.5, "a climb takes several steps");
   const at = (hitches, more) => watch({ tell: () => ({ clock: CLOCK, hitches }), more }).run(live(2.2)).see();
   const slide = [{ t0: 1.8, t1: 2.6, dx: 1.2, dy: 0, kind: "slide" }];
   assert.ok(at(slide)[0] > at([])[0] + 0.04);
@@ -189,4 +192,26 @@ test("a planned mesh is reached for, ridden and pulled on its own clock", () => 
   const s = { formation: "ucDoubles", drop: { fake: 1.2, setTime: 2.4 }, qb: { x: 20, y: 34 }, offense: [], clock: { snap: 0.1, dropStart: 0.25, dropEnd: 2.4, steps: 7 }, mesh: { kind: "fake", t0: 1.1, t: 1.2, t1: 1.3, x: 19, y: 31 } };
   const F = M.under.fakeOf(s);
   assert.ok(Math.abs(F.go + F.reach - 1.12) < 0.01 && Math.abs(F.back - 1.28) < 0.01 && F.side === -1, JSON.stringify(F));
+});
+
+test("a handed-off ball goes out toward the back and ends in his hands", () => {
+  const { createGive, startGive, stepGive, passBall } = M.give;
+  for (const [x, y] of [[0.7, -0.3], [-0.7, -0.3], [0.5, 0.6]]) {
+    const V = M.view.createView(), G = createGive(), it = { x, y, v: [0, 4], p: { id: "rb" } }, from = [0.3 * Math.sign(x), 0.55, 1.45];
+    V.at = [0, 0, 1.75];
+    startGive(G, V, it, null, from, 1);
+    assert.ok(G.going);
+    const way = [];
+    for (let i = 0; i < 30 && G.u < 1; i++) {
+      stepGive(G, V, it, null, DT);
+      const to = [it.x, it.y + 0.2, 1.1], h = { changed: i === 0, out: { at: to }, hv: [0, 4, 0] }, c = { who: "rb", last: { inEyes: true }, o: {} };
+      passBall(G, c, h);
+      if (i === 0) assert.ok(dist(h.out.at, from) < 1e-6 && h.entry.place === false);
+      way.push(h.out.at);
+      it.y += 4 * DT;
+    }
+    assert.ok(G.u >= 1);
+    if (y < 0) assert.ok(way[5][0] * Math.sign(x) > Math.abs(from[0]) + 0.03, "out toward his side");
+    for (let i = 2; i < way.length; i++) assert.ok(Math.hypot(...[0, 1, 2].map((k) => way[i][k] - 2 * way[i - 1][k] + way[i - 2][k])) < 0.15, "no jump on the way");
+  }
 });

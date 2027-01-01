@@ -179,16 +179,22 @@ export function carry(K, S, o) {
   // Offered out to the back at the mesh, and fed on toward him as the
   // handoff nears.
   if (S.ride > 0.001 && S.mesh) {
-    const feed = S.feed || 0, side = S.side, way = S.cross || 0;
+    const feed = S.feed || 0, side = S.side, way = S.cross || 0, to = S.to || 0, drive = clamp(S.drive ?? feed, 0, 1);
     // Shown clear of the body on the way out, then set in lower.
     const show = Math.sin(Math.PI * clamp(S.ride, 0, 1)) * (1 - feed);
+    // Aimed at where the back will take it, when that is known.
+    const ax = (S.toX || 0) / K.wide, ay = (S.toY || 0) - MESH.at[1] - lift(K);
+    // One push from the carry to the exchange, still moving as it ends.
+    const go = S.gives ? Math.min(lerp(drive * (0.55 + 0.45 * drive), S.ride, S.early || 0), S.ride) : S.ride;
+    const c0 = o.c.slice();
     if (S.mesh === 1) {
       // Under center one arm reaches it out and down to the back's
       // pocket while the other stays in at the belly.
       const near = S.one ?? (side < -0.2 ? 0 : 1), far = 1 - near;
-      keyed(K, near ? MESH : MESH_LEFT, A, ((near ? 0.78 : 0.7) + 0.14 * feed) * side, 0.02 - 0.06 * feed, 0.12 + 0.06 * feed);
-      turnHold(A, qa(UP, -(0.25 + 0.1 * feed) * side));
-      A.twist = -(0.4 + 0.1 * feed) * side; A.lean = 0.24; A.body[0] = -0.12 * side; A.body[2] = 0.08;
+      const x = lerp(((near ? 0.78 : 0.7) + 0.3 * feed) * side, ax, to), sx = clamp(x, -1.3, 1.3);
+      keyed(K, near ? MESH : MESH_LEFT, A, x, lerp(0.02 + 0.04 * feed, ay, to), 0.12 - 0.04 * feed);
+      turnHold(A, qa(UP, -(0.25 + 0.15 * feed) * sx));
+      A.twist = -(0.4 + 0.15 * feed) * sx; A.lean = 0.24; A.body[0] = -0.3 * sx; A.body[2] = 0.08;
       const H = A.hands[far];
       belly(K, H, far);
       H.on = 0; H.curl = PUSHES.fold.curl; H.pull = 0.3; H.bend = 1.2;
@@ -197,12 +203,13 @@ export function carry(K, S, o) {
     } else {
       // From the gun both hands put it out at the belly and ride it
       // across with the back.
-      const x = (0.66 + 0.12 * feed) * side + 0.6 * way * (feed - 0.5);
-      keyed(K, MESH, A, x, 0.02 - 0.06 * feed, 0.1 + 0.06 * feed);
-      turnHold(A, qa(UP, -0.35 * x));
-      A.twist = -0.4 * x; A.lean = 0.24 + 0.05 * feed; A.body[2] = 0.06;
+      const x = lerp((0.66 + 0.2 * feed) * side + 0.6 * way * (feed - 0.5), ax, to), sx = clamp(x, -1.2, 1.2);
+      keyed(K, MESH, A, x, lerp(0.02 + 0.02 * feed, ay, to), 0.1 + 0.04 * feed);
+      turnHold(A, qa(UP, -0.35 * sx));
+      A.twist = -0.45 * sx; A.lean = 0.24 + 0.05 * feed; A.body[0] = -0.25 * sx; A.body[2] = 0.06;
       mixLayout(o, o, A, S.ride);
     }
+    set(o.c, mix(c0, A.c, go));
     set(o.c, mad(o.c, K.up, 0.035 * K.L * show));
   } else if (S.ride > 0.001) {
     const feed = S.feed || 0;
@@ -543,8 +550,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
 // moves the path sideways. `from` is the layout the ball left.
 const P0 = [{}, {}];
 export const pushLength = (kind, fold = 0) => { const a = PUSHES[kind].after; return fold > 0 ? fold + 0.25 : a[a.length - 1][0]; };
-export function pushing(K, kind, from, since, shift, o, fold = 0) {
-  if (fold > 0) return folding(K, from, since, shift, o, fold);
+export function pushing(K, kind, from, since, shift, o, fold = 0, after = null) {
+  if (fold > 0) return folding(K, from, since, shift, o, fold, after);
   const T = PUSHES[kind], end = pushLength(kind), s = Math.max(0, since);
   const k = smooth(0, 0.12, s), back = smooth(end * 0.55, end + 0.3, s);
   copyLayout(o, from);
@@ -586,18 +593,19 @@ function belly(K, H, i, shift = 0) {
 // come back in to the belly, under the picture, and stay there a while
 // before they drop.
 const F0 = newLayout().hands[0];
-function folding(K, from, since, shift, o, fold) {
-  const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since);
-  const k = smooth(0.05, 0.36, s), open = smooth(0, 0.12, s), back = smooth(fold - 0.1, end + 0.3, s);
+function folding(K, from, since, shift, o, fold, after) {
+  const T = PUSHES.fold, end = fold + 0.25, s = Math.max(0, since), w0 = after ? 0.12 : 0;
+  const k = smooth(0.05 + w0, 0.36 + w0 * 0.5, s), open = smooth(w0 * 0.8, 0.12 + w0 * 0.6, s), back = smooth(fold - 0.1, end + 0.3, s);
   // Down out of sight first, then in, so neither hand sweeps across the ball.
-  const drop = smooth(0.03, 0.26, s), inn = smooth(0.12, 0.4, s);
-  const on = Math.sin(Math.PI * clamp(s / 0.24, 0, 1));
+  const drop = smooth(0.03 + w0 * 0.6, 0.26, s), inn = smooth(0.12 + w0 * 0.6, 0.4 + w0 * 0.3, s);
+  const on = after ? 0 : Math.sin(Math.PI * clamp(s / 0.24, 0, 1));
   copyLayout(o, from);
   for (let i = 0; i < 2; i++) {
     const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), was = from.hands[i], held = was.on;
     belly(K, F0, i, shift * 0.1);
     // Off the ball along the palm, and on the way it went.
-    const out = mad(mad(mad(mad(g.wrist, g.palm, -0.05 * K.L * open * held), [i ? -1 : 1, 0, 0], 0.07 * K.L * open * held), [0, 0, 1], 0.03 * K.L * on * held), [-1, 0, 0], 0.06 * K.L * on * shift * held);
+    let out = mad(mad(mad(mad(g.wrist, g.palm, -0.05 * K.L * open * held), [i ? -1 : 1, 0, 0], 0.07 * K.L * open * held), [0, 0, 1], 0.03 * K.L * on * held), [-1, 0, 0], 0.06 * K.L * on * shift * held);
+    if (after) out = mad(out, after, held);
     const f = mixDir(g.fwd, mirror(T.open.fwd, i), 0.3 * open * held), p = mixDir(g.palm, mirror(T.open.palm, i), 0.3 * open * held);
     H.on = 0; set(H.at, [lerp(out[0], F0.at[0], inn), lerp(out[1], F0.at[1], drop), lerp(out[2], F0.at[2], drop)]);
     set(H.fwd, mixDir(f, F0.fwd, inn)); set(H.palm, mixDir(p, F0.palm, inn));
@@ -606,6 +614,8 @@ function folding(K, from, since, shift, o, fold) {
     if (back > 0) settle(K, H, i, back);
   }
   set(o.body, mix(from.body, [0, 0, 0], k));
+  // The body leans after the hands that follow the ball.
+  if (after) { o.body[0] += (after[0] / K.L) * 0.6 * (1 - k); o.body[2] += (after[2] / K.L) * 0.4 * (1 - k); }
   o.twist = lerp(from.twist, 0, k); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, k);
   return o;
 }
