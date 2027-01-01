@@ -1,0 +1,334 @@
+// The catch, the run after it and the tackle on the measured body
+// (qb/js/sim/contact.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DT, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
+import { freshSnap } from "../qb/js/sim/oracle.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { FIELD_WIDTH, GOAL_OPP } from "../qb/js/sim/field.js";
+import { CONTACT, meetBall, startCarry, startTackle, struggleStep, missed } from "../qb/js/sim/contact.js";
+
+const CONCEPTS = ["stick", "slantFlat", "mesh", "curlFlat", "drive", "flood", "dagger", "texas"];
+const COVERS = ["cover3", "cover1", "cover2", "cover4", "tampa2"];
+const setup = (i, extra = {}) => {
+  const concept = CONCEPTS[i % CONCEPTS.length];
+  return { seed: 400 + i * 13, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: i % 2 ? -1 : 1, down: 1, togo: 10, formation: "gunDoubles", concept, kill: concept, coverage: COVERS[i % COVERS.length], auto: true, motion: null, ...extra };
+};
+const speed = (p) => Math.hypot(p.vx, p.vy);
+const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+
+// Play up to the catch. Null when the ball isn't caught.
+function toCatch(i, extra) {
+  const s = freshSnap(setup(i, extra));
+  const r = s.byId[s.reads[i % Math.min(3, s.reads.length)].id];
+  let thrown = false;
+  for (let n = 0; n < 900 && s.phase !== "dead" && s.phase !== "yac"; n++) {
+    if (!thrown && s.phase === "live" && s.t >= Math.max(earliestRelease(s), s.drop.setTime)) thrown = command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+    step(s);
+  }
+  return s.phase === "yac" && s.catchKind === "complete" ? s : null;
+}
+
+function finish(s, each) {
+  for (let n = 0; n < 1200 && s.phase !== "dead"; n++) {
+    step(s);
+    if (each) each(s);
+  }
+  assert.equal(s.phase, "dead");
+  return s;
+}
+
+// A caught ball with the carrier put at (x, y) and the defense cleared away.
+function staged(i, x, y, vx, vy, extra) {
+  for (let j = i; j < i + 40; j++) {
+    const s = toCatch(j, extra);
+    if (!s) continue;
+    const c = s.byId[s.carrier];
+    Object.assign(c, { x, y, vx, vy });
+    c.carry = null;
+    startCarry(s, c);
+    s.defense.forEach((d, n) => Object.assign(d, { x: 10 + n * 3, y: y - 30, vx: 0, vy: 0, blockedUntil: 0, down: 0 }));
+    return { s, c };
+  }
+  throw new Error("no catch");
+}
+
+const PLAYS = [];
+for (let i = 0; i < 40; i++) {
+  const s = toCatch(i);
+  if (!s) continue;
+  const c = s.byId[s.carrier];
+  const v0 = speed(c);
+  const t0 = s.t;
+  let v5 = null;
+  let jolt = 0;
+  let prev = [c.vx, c.vy];
+  let late = 0;
+  let seen = s.moves.length;
+  finish(s, () => {
+    for (; seen < s.moves.length; seen++) late = Math.max(late, s.t - s.moves[seen].t0);
+    if (v5 === null && s.t >= t0 + 0.5 - 1e-6 && !s.tackle) v5 = speed(c);
+    if (s.tackle && s.phase !== "dead") jolt = Math.max(jolt, Math.hypot(c.vx - prev[0], c.vy - prev[1]));
+    prev = [c.vx, c.vy];
+  });
+  PLAYS.push({ s, c, v0, v5, jolt, late });
+}
+
+test("a catch keeps its speed and is named", () => {
+  assert.ok(PLAYS.length > 15);
+  for (const { s } of PLAYS) {
+    assert.equal(s.physics, 2);
+    assert.ok(["stride", "gather", "adjust", "contested"].includes(s.catchInfo.style));
+    assert.ok(Number.isFinite(s.catchInfo.z));
+  }
+  const kept = PLAYS.filter((p) => p.v0 > 3.5 && p.v5 !== null).map((p) => p.v5 / p.v0);
+  assert.ok(kept.length > 4);
+  assert.ok(median(kept) > 0.8 && median(kept) < 1.1, `kept ${median(kept)}`);
+});
+
+test("a tackle plays out smoothly and ends on its spot", () => {
+  const tackled = PLAYS.filter((p) => p.s.tackle);
+  assert.ok(tackled.length > 10);
+  for (const { s, c, jolt } of tackled) {
+    const T = s.tackle;
+    assert.ok(T.kind in CONTACT.kinds);
+    assert.ok(["front", "side", "behind"].includes(T.from));
+    assert.ok(["forward", "side", "back"].includes(T.fall));
+    assert.equal(T.stage, "down");
+    assert.ok(T.t0 < T.fallT && T.fallT < T.t1);
+    assert.ok(Math.hypot(c.x - T.spot.x, c.y - T.spot.y) < 0.05);
+    assert.ok(Math.abs(s.result.yards - (T.spot.y - s.los)) < 0.1);
+    assert.ok(jolt < 1.5, `velocity jumped ${jolt} in one step`);
+    for (const h of T.helpers) assert.ok(h.t >= T.t0 && h.t <= T.t1 && h.id !== T.by);
+  }
+  const dur = median(tackled.map((p) => p.s.tackle.t1 - p.s.tackle.t0));
+  assert.ok(dur > 0.55 && dur < 1.4, `struggle ${dur}`);
+});
+
+test("moves are recorded as they start, and stiff arms come off the free arm", () => {
+  const was = CONTACT.escape;
+  CONTACT.escape = 3;
+  try {
+    let misses = 0;
+    for (let i = 0; i < 6; i++) {
+      const { s, c } = staged(i, 26, 50, 0, 6);
+      const d = s.defense[8];
+      Object.assign(d, { x: 26 + (i % 2 ? 1.5 : -1.5), y: 56, vx: 0, vy: -3 });
+      let seen = s.moves.length;
+      for (let n = 0; n < 150 && s.phase !== "dead"; n++) {
+        step(s);
+        for (; seen < s.moves.length; seen++) assert.ok(s.t - s.moves[seen].t0 < 1e-6);
+      }
+      for (const m of s.misses) {
+        misses++;
+        assert.equal(m.carrier, c.id);
+        assert.ok(m.t1 - m.t0 > 0.8);
+        assert.ok(s.moves.some((v) => v.kind === m.kind && v.t0 <= m.t0));
+      }
+      for (const v of s.moves) if (v.kind === "stiff") assert.equal(v.side, -1);
+    }
+    assert.ok(misses >= 4, `${misses} misses`);
+  } finally {
+    CONTACT.escape = was;
+  }
+  for (const p of PLAYS) assert.ok(p.late < 1e-6);
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  for (let i = 0; i < 40; i++) {
+    const d = s.defense[i % 11];
+    Object.assign(d, { x: c.x + (i % 2 ? 1 : -1), y: c.y });
+    missed(s, c, d);
+  }
+  const st = s.moves.filter((m) => m.kind === "stiff");
+  assert.ok(st.length > 4 && st.every((m) => m.side === -1));
+});
+
+test("a struggle never crosses a goal line", () => {
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  const d = s.defense[5];
+  const play = (who, by, x, y, vy, oy, seed) => {
+    s.setup.throwSeed = seed;
+    Object.assign(who, { x, y, vx: 0, vy });
+    Object.assign(by, { x: x + 0.2, y: y + oy, vx: 0, vy: -oy * 2 });
+    const T = startTackle(s, who, by, { kind: "complete" });
+    let lo = y;
+    let hi = y;
+    for (let n = 0; n < 200; n++) {
+      s.t += DT;
+      const end = struggleStep(s, DT);
+      who.x += who.vx * DT;
+      who.y += who.vy * DT;
+      lo = Math.min(lo, who.y);
+      hi = Math.max(hi, who.y);
+      if (end) break;
+    }
+    assert.equal(s.struggle, null);
+    assert.ok(Math.abs(who.y - T.spot.y) < 1e-6);
+    return { lo, hi };
+  };
+  for (let i = 0; i < 12; i++) {
+    const oy = i % 2 ? 1 : -1;
+    assert.ok(play(c, d, 26, GOAL_OPP - 0.6, 7, oy, i).hi < GOAL_OPP);
+    assert.ok(play(c, d, 26, 0.4, 3, 1, i).lo > 0);
+    assert.ok(play(d, c, 26, 0.6, -7, -oy, i).lo > 0);
+    assert.ok(play(d, c, 26, GOAL_OPP - 0.4, -3, -1, i).hi < GOAL_OPP);
+  }
+});
+
+test("a run in the open scores, and one at the sideline stays in bounds", () => {
+  const a = staged(0, 26, 85, 0, 7);
+  finish(a.s);
+  assert.ok(a.s.result.td);
+  const b = staged(1, 4, 50, -5, 3);
+  finish(b.s);
+  assert.ok(b.s.result.td && !b.s.result.oob, JSON.stringify(b.s.result));
+  const o = staged(2, 4, 50, -3, 3);
+  o.s.stopClock = true;
+  finish(o.s);
+  assert.ok(o.s.result.oob);
+});
+
+test("an interception is returned the other way and tackled", () => {
+  const { s, c } = staged(0, 26, 60, 0, 0);
+  c.carry = null;
+  const d = s.defense[9];
+  Object.assign(d, { x: 26, y: 60, vx: 0, vy: -5, carry: null });
+  for (const p of s.defense) p.chase = null;
+  s.carrier = d.id;
+  s.catchKind = "int";
+  startCarry(s, d);
+  s.offense.forEach((p, n) => Object.assign(p, { x: 24 + (n % 3) * 2, y: 48 - n, vx: 0, vy: 0 }));
+  finish(s);
+  assert.equal(s.result.kind, "int");
+  assert.ok(s.result.returnTo < 60 && s.result.returnTo > 30, JSON.stringify(s.result));
+  assert.equal(s.tackle.carrier, d.id);
+});
+
+test("a sacked quarterback keeps his facing and the tackler stays off his spot", () => {
+  const { s } = staged(0, 26, 50, 0, 6);
+  const qb = s.qb;
+  const d = s.defense[0];
+  Object.assign(qb, { x: 26, y: 28, vx: 0, vy: 0, facing: Math.PI / 2 });
+  Object.assign(d, { x: 26, y: 28.9, vx: 0, vy: -6 });
+  const T = startTackle(s, qb, d, { kind: "sack", by: d.id }, true);
+  assert.equal(T.kind, "sack");
+  assert.equal(T.hit.dvy, -6);
+  assert.equal(T.hit.facing, Math.PI / 2);
+  const mate = s.offense.find((p) => p !== qb);
+  mate.down = 0.3;
+  let near = 9;
+  finish(s, () => {
+    assert.ok(Math.abs(qb.facing - Math.PI / 2) < 0.1, `turned to ${qb.facing}`);
+    if (s.t - T.t0 > 0.25) near = Math.min(near, Math.hypot(d.x - qb.x, d.y - qb.y));
+  });
+  assert.ok(near > 0.4, `tackler ${near} from him`);
+  assert.equal(mate.down, 0);
+});
+
+test("a man who meets the carrier on the same spot still holds on beside him", () => {
+  const { s, c } = staged(1, 26, 50, 0, 5);
+  const d = s.defense[6];
+  Object.assign(d, { x: 26, y: 50, vx: 0, vy: 4 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  finish(s);
+  assert.ok(Math.hypot(d.x - c.x, d.y - c.y) > 0.4);
+});
+
+test("a tackler arriving at speed stops beside the carrier", () => {
+  const { s, c } = staged(1, 26, 50, 0, 6);
+  const d = s.defense[6];
+  for (let i = 0; i < 8; i++) {
+    s.setup.throwSeed = i;
+    Object.assign(c, { x: 26, y: 50, vx: 5.7, vy: 5.7 });
+    Object.assign(d, { x: 25.86, y: 51.07, vx: 6.9, vy: -5.1 });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    T.spot = { x: 27.6, y: 51.7 };
+    while (s.t - T.t0 < 0.3) {
+      s.t += DT;
+      struggleStep(s, DT);
+      for (const p of [c, d]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+    }
+    const g = Math.hypot(d.x - c.x, d.y - c.y);
+    assert.ok(g > 0.4, `${T.kind}: ${g} apart`);
+  }
+});
+
+test("a catch coming back to the ball turns upfield", () => {
+  const { s, c } = staged(2, 26, 50, 0.5, -4);
+  for (let n = 0; n < 75; n++) step(s);
+  assert.ok(c.vy > 1.5, `vy ${c.vy}`);
+  assert.ok(Math.abs(c.x - 26) < 4);
+});
+
+test("contact leaves the carrier's velocity continuous", () => {
+  const { s, c } = staged(0, 26, 50, 0, 6);
+  const d = s.defense[7];
+  for (let i = 0; i < 24; i++) {
+    s.setup.throwSeed = i;
+    const a = (i / 24) * 2 * Math.PI;
+    const v = 3 + (i % 5) * 1.2;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: v });
+    Object.assign(d, { x: 26 + Math.sin(a), y: 50 + Math.cos(a), vx: -3 * Math.sin(a), vy: -3 * Math.cos(a) });
+    const T = startTackle(s, c, d, { kind: "complete" }, i % 6 === 5);
+    assert.deepEqual(T.hit, { cvx: 0, cvy: v, dvx: d.vx, dvy: d.vy, facing: c.facing });
+    s.t += DT;
+    struggleStep(s, DT);
+    const jump = Math.hypot(c.vx, c.vy - v);
+    assert.ok(jump < 0.5, `${T.kind}: velocity jumped ${jump}`);
+  }
+});
+
+test("a rusher who comes to the pile is off his block", () => {
+  const { s, c } = staged(0, 26, 50, 0, 5);
+  const r = s.defense.find((d) => d.rush);
+  r.rush.phase = "engaged";
+  Object.assign(r, { x: 26, y: 44, vx: 0, vy: 5 });
+  const d = s.defense.find((o) => !o.rush);
+  Object.assign(d, { x: 26, y: 51, vx: 0, vy: -2 });
+  startTackle(s, c, d, { kind: "complete", catcher: c.id, by: d.id });
+  step(s);
+  assert.equal(r.rush.phase, "free");
+  assert.equal(typeof meetBall, "function");
+  assert.equal(typeof CONTACT.missDown, "number");
+  // And one escorting an interception return.
+  r.rush.phase = "engaged";
+  Object.assign(r, { vx: 0, vy: -5 });
+  startTackle(s, d, c, { kind: "int", by: d.id, turnover: true });
+  s.t += DT;
+  struggleStep(s, DT);
+  assert.equal(r.rush.phase, "free");
+});
+
+test("the tackler comes off his block and blockers pull up in the struggle", () => {
+  const { s } = staged(0, 26, 50, 0, 6);
+  const qb = s.qb;
+  const [d, other] = s.defense.filter((p) => p.rush);
+  const [b, mate] = s.offense.filter((p) => p.pos === "OL");
+  Object.assign(qb, { x: 26, y: 28, vx: 0, vy: 5 });
+  Object.assign(d, { x: 26.8, y: 28.6, vx: 0, vy: 0 });
+  Object.assign(b, { x: 26.5, y: 28, vx: 0, vy: 5 });
+  Object.assign(other, { x: 31, y: 31, vx: 0, vy: 2 });
+  Object.assign(mate, { x: 31, y: 30, vx: 0, vy: 4 });
+  for (const [r, o] of [[d, b], [other, mate]]) {
+    Object.assign(r.rush, { phase: "engaged", blockerId: o.id, held: s.blocks.length });
+    o.block = { rusherId: r.id, engaged: true };
+    s.blocks.push({ by: o.id, on: r.id, t0: s.t, t1: null, kind: "pass" });
+  }
+  const rec = s.blocks[s.blocks.length - 2];
+  const T = startTackle(s, qb, d, { kind: "sack", by: d.id }, true);
+  assert.equal(d.rush.phase, "free");
+  assert.equal(b.block.engaged, false);
+  assert.equal(rec.t1, T.t0);
+  finish(s);
+  assert.ok(speed(b) < 1.5 && speed(mate) < 1, `still going at ${speed(b)} and ${speed(mate)}`);
+  // A blocker who makes the tackle on an interception return lets go too.
+  other.rush.phase = "engaged";
+  mate.block.engaged = true;
+  startTackle(s, d, mate, { kind: "int", by: d.id, turnover: true });
+  assert.equal(mate.block.engaged, false);
+  assert.equal(other.rush.phase, "free");
+});
+
+test("the same snap plays out the same way", () => {
+  const run = () => JSON.stringify(finish(toCatch(3) || staged(3, 26, 50, 0, 6).s).result);
+  assert.equal(run(), run());
+});

@@ -3,6 +3,7 @@ import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
 import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
+import { letGoStep } from "./screen-play.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -355,6 +356,7 @@ export function rushStep(state, r, dt) {
   const collapse = state.pocketCollapse;
   if (rs.phase === "free" || !b) {
     const aim = rushAim(state, r);
+    if (rs.letGo !== undefined && letGoStep(state, r, aim, dt)) return;
     steer(r, aim.x, aim.y, dt, state.physics === 2 ? FREE_GO : { arrive: false });
     return;
   }
