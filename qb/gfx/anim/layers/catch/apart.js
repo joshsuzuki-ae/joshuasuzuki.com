@@ -8,7 +8,7 @@
 // correction rides on top of the catcher's own offset.
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 import { sizeOf } from "./body.js";
-import { arrival, itemOf } from "./flight.js";
+import { arrival, itemOf, breaks } from "./flight.js";
 
 const ROOM = 1.42; // between chests, in half widths of the two trunks
 const LATER = 1.5; // and once the ball has come down
@@ -181,7 +181,7 @@ export function stepApart(C, m, F, f, dt, cut) {
   // Just cut in, the other man may not have been stepped yet.
   let extra = null;
   if (going && cut) {
-    extra = C.def ? f.rec : f.foe && f.foeD < 1.5 ? f.foe : null;
+    extra = C.def ? f.rec : f.foe && f.foeD < (breaks(s, f.foe.p) ? 1.7 : 1.5) ? f.foe : null;
     if (extra && (extra.p.id === m.id || F.man(extra.p.id))) extra = null;
   }
   const k = Math.max(1, F.scale || 1);
