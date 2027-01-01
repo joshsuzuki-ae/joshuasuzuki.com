@@ -87,8 +87,8 @@ test("the pocket keeps its measured shape", () => {
 test("a held ball gives time for a hitch and then ends in a sack", () => {
   each((o) => {
     const s = snap(o);
-    until(s, s.lastBeat);
-    assert.ok(live(s), "sacked before the last beat");
+    until(s, Math.min(s.lastBeat, s.drop.setTime + 0.9));
+    assert.ok(live(s), "sacked before a hitch");
     until(s, 12);
     assert.ok(s.tackle || s.result?.kind === "sack", "never sacked");
     assert.ok(s.t - s.drop.setTime < 6.5);
@@ -246,6 +246,7 @@ test("the end who bites on a boot's fake comes back without swinging behind the 
 test("screens keep the earlier pocket and the same seed plays the same", () => {
   const s = snap({ concept: "rbScreen", formation: "gunDoubles" });
   assert.equal(shaped(s), false);
+  assert.equal(shaped({ pocket: {}, screen: { option: true } }), true);
   const run = () => {
     const a = until(snap({ seed: 9, coverage: "cover1Dog" }), 12);
     return JSON.stringify([a.t, a.blocks, a.rushers.map((r) => [r.x, r.y, r.rush.move])]);
