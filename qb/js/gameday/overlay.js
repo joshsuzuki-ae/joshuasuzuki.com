@@ -2,6 +2,7 @@ import { seen } from "../sim/vision.js";
 import { drawWeather } from "../render/stadium.js";
 import { BRAND } from "../brand.js";
 import { readColor } from "./scene.js";
+import { contactMade } from "./contact-made.js";
 
 // The flat layer over the 3D picture: the receivers' badges, defender labels
 // on the film, the teach tape's notes, rain and snow in front of the lens,
@@ -11,7 +12,7 @@ const FONT = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
 const SHORT = { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" };
 
 export const blindfoldShown = (s, { coach = false } = {}) => !coach && !!s.blind;
-export const pressureVignetteShown = (s, { coach = false } = {}) => !coach && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.pressure;
+export const pressureVignetteShown = (s, { coach = false } = {}) => !coach && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.pressure && !contactMade(s);
 
 const overlapArea = (a, b) => {
   const ox = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
@@ -225,9 +226,9 @@ export function drawOverlay(o) {
   const placed = [];
 
   // Badges: the reads at the line; after the snap the man in focus (and the
-  // read numbers when that aid is on).
+  // read numbers when that aid is on), until he is hit.
   if (view.clean) return;
-  if (!view.huddle && (presnap || s.phase === "live")) {
+  if (!view.huddle && (presnap || (s.phase === "live" && !contactMade(s)))) {
     const items = [];
     for (const p of s.offense) {
       if (p.pos === "OL" || p.pos === "QB") continue;
