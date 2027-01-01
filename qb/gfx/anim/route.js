@@ -154,6 +154,8 @@ function toPasser(s, x, y, way) {
   return Math.hypot(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
 }
 
+// On a replay a man sent to block later still runs his route until then.
+const blocks = (p, s) => !!p.screenBlock && !(p.screenBlock.from > s.t);
 const isOff = (k, t) => k.off != null && fin(k.off) && t >= k.off;
 const usable = (k) => !!k && fin(k.t) && fin(k.x) && fin(k.y);
 
@@ -162,7 +164,7 @@ export function planBreak(o, p, s, replay = false, soon = SOON, slowing = false)
   if (!p || !s || p.side === "D" || p.pos === "QB" || p.pos === "OL") return null;
   if (s.phase !== "live" && s.phase !== "air") return null;
   const r = p.route;
-  if (p.screenBlock || p.block || (r && (r.block || r.stalk || r.legal))) return null;
+  if (blocks(p, s) || p.block || (r && (r.block || r.stalk || r.legal))) return null;
   const L = p.breaks;
   if (!Array.isArray(L)) return worked(o, p, s, replay, soon, slowing, false, -1);
   const got = planned(o, L, p, s, replay, soon);
@@ -187,7 +189,7 @@ export function planBreak(o, p, s, replay = false, soon = SOON, slowing = false)
 // listed break is still being run out.
 export function wallBreak(o, p, s, replay = false, soon = SOON) {
   const L = p.breaks, r = p.route;
-  if (!Array.isArray(L) || !r || r.block || r.stalk || r.legal || p.screenBlock || p.block || thrownTo(p, s)) return null;
+  if (!Array.isArray(L) || !r || r.block || r.stalk || r.legal || blocks(p, s) || p.block || thrownTo(p, s)) return null;
   if (s.phase !== "live" && s.phase !== "air") return null;
   for (let i = 0; i < L.length; i++) {
     const k = L[i];

@@ -30,7 +30,7 @@ export function createBreak() {
     // Footwork.
     hold: false, seen: false, feet: [createFoot(), createFoot()], c: 0, rate: 4, nat: 3.5, duty: 0.3, cPlant: 0, planted: false, stand: false,
     armOff: new Float64Array(12),
-    fw: 0, letting: false, letT: 0, gone: 0, took: false, under: 0,
+    slip: 0, fw: 0, letting: false, letT: 0, gone: 0, took: false, under: 0,
   };
   B.dbg = () => (B.live ? `| ${"sqt"[B.kind]}${B.round ? "r" : ""} t${B.tau.toFixed(2)} w${B.w.toFixed(2)} c${B.c.toFixed(2)}/${B.cPlant} r${B.rate.toFixed(1)} ${B.hold ? (B.letting ? "let" : "hold") : "-"}${B.stand ? "S" : ""} ${B.feet.map((f) => (f.down ? "D" : "u") + f.role).join("")}${B.hidden ? " hid" : ""}${B.quit ? " quit" : ""}` : "");
   return B;
@@ -55,7 +55,7 @@ export function beginBreak(B, fresh) {
   else B.span = 0.3;
   B.hard = 0.75 + 0.25 * smooth(3.5, 7, P.vIn);
   B.end = B.kind === STOP ? 1.6 : B.kind === SQUARE ? clamp(B.bendT - B.arc + 0.45, 1.0, 1.5) : clamp(B.bendT - B.arc + 0.3, 0.8, 1.4);
-  B.quit = B.done = false; B.age = 0; B.took = false;
+  B.quit = B.done = false; B.age = 0; B.took = false; B.slip = 0;
   B.rt = B.tau; B.lagging = false;
   B.hips = B.chest = B.eyes = 0; B.path = 0;
   if (carry) {
@@ -132,7 +132,7 @@ export function stepBreak(B, a, E, dt) {
   const P = B.plan, st = a.sel.st;
   const first = B.fresh || !a.started;
   const snap = !a.started;
-  if (snap) { B.hold = false; B.fw = 0; B.letting = false; B.seen = false; B.gone = 0; B.steering = false; B.took = false; B.stand = false; }
+  if (snap) { B.armOff.fill(0); B.hold = false; B.fw = 0; B.letting = false; B.seen = false; B.gone = 0; B.steering = false; B.took = false; B.stand = false; }
   B.age += dt;
   const t = (B.tau += a.started ? dt : 0), v = (B.v = a.speed), vw = v * a.scale;
   if (vw > 0.8) B.dir = Math.atan2(a.vy, a.vx); else if (first) B.dir = t > 0 ? P.out : P.in;
@@ -216,27 +216,28 @@ export function stepBreak(B, a, E, dt) {
   let drop, along, side, fwd, wide, low = 0, show = 0, pump = 0, shift = 0;
   const vary = 0.9 + 0.2 * B.seed;
   if (B.kind === STOP) {
-    const most = lerp(0.15, 0.21, B.deep) * vary * (B.round ? 0.7 : 1);
+    const most = lerp(0.18, 0.24, B.deep) * vary * (B.round ? 0.7 : 1);
     // Coming to rest he stays down in a ready base.
-    drop = lerp(most * smooth(-sp, -0.15, t) * (1 - 0.4 * smooth(0.3, 0.9, t)), 0.17, B.sit);
-    along = 10 * DEG * (1 - smooth(-0.65, -0.35, t)) - 4 * DEG * smooth(-0.55, -0.3, t) * (1 - smooth(-0.05, 0.15, t));
-    side = 18 * DEG * smooth(-0.4, -0.1, t) * (1 - smooth(0.05, 0.35, t));
-    const push = Math.max(B.drive, (P.back > 1 ? 0.7 : 0.4) * smooth(0.6, 2.2, vw)) * (1 - B.sit);
-    fwd = (lerp(16, 31, push) + 12 * B.sit) * DEG * smooth(0.0, 0.35, t);
-    wide = smooth(-0.4, -0.1, t) * (1 - smooth(0.15, 0.45, t));
-    low = smooth(-0.6, -0.3, t) * (1 - smooth(0.25, 0.6, t));
-    show = smooth(0.1, 0.4, t) * (1 - 0.6 * B.drive * smooth(2, 3.5, vw));
+    drop = lerp(most * smooth(-sp, -0.2, t) * (1 - 0.35 * smooth(0.35, 1.0, t)), 0.19, B.sit);
+    // The chest comes up as he brakes and goes on over his knees as he turns.
+    along = 12 * DEG * (1 - smooth(-0.75, -0.4, t));
+    side = 15 * DEG * smooth(-0.45, -0.12, t) * (1 - smooth(0.05, 0.35, t));
+    const push = Math.max(B.drive, (P.back > 1 ? 0.75 : 0.4) * smooth(0.6, 2.2, vw)) * (1 - B.sit);
+    fwd = (lerp(8, lerp(20, 32, push) + 10 * B.sit, smooth(-0.15, 0.25, t))) * DEG * smooth(-0.7, -0.4, t);
+    wide = smooth(-0.45, -0.1, t) * (1 - smooth(0.15, 0.5, t));
+    low = smooth(-0.7, -0.35, t) * (1 - smooth(0.25, 0.6, t));
+    show = smooth(0.15, 0.45, t) * (1 - 0.6 * B.drive * smooth(2, 3.5, vw));
     pump = B.drive * smooth(0.2, 0.5, t);
   } else if (B.kind === SQUARE) {
     const r = B.round ? 0.5 : 1, out = B.curved ? clamp(B.bendT - B.arc, 0.4, 1) : 0.45;
-    drop = 0.13 * r * vary * B.hard * smooth(-sp, 0, t) * (1 - smooth(0.2, out + 0.3, t));
-    along = 12 * DEG * (1 - smooth(-0.2, 0.15, t));
-    side = (B.round ? 16 : 21) * DEG * smooth(-0.3, 0.05, t) * (1 - smooth(0.25, out + 0.1, t));
-    fwd = (B.round ? 18 : 28) * DEG * smooth(0.1, 0.45, t) * (1 - 0.45 * smooth(0.6, B.end, t));
-    wide = (B.round ? 0.35 : 1) * smooth(-0.2, 0.1, t) * (1 - smooth(0.3, 0.65, t));
-    low = (B.round ? 0.2 : 0.5) * smooth(-sp, -0.15, t) * (1 - smooth(0.25, 0.6, t));
+    drop = 0.15 * r * vary * B.hard * smooth(-sp, -0.05, t) * (1 - smooth(0.25, out + 0.35, t));
+    along = 14 * DEG * (1 - smooth(-0.35, 0.05, t));
+    side = (B.round ? 13 : 19) * DEG * smooth(-0.35, 0.0, t) * (1 - smooth(0.25, out + 0.1, t));
+    fwd = (B.round ? 18 : 27) * DEG * lerp(0.5 * smooth(-0.35, 0.05, t), 1, smooth(0.1, 0.4, t)) * (1 - 0.45 * smooth(0.6, B.end, t));
+    wide = (B.round ? 0.35 : 1) * smooth(-0.3, 0.05, t) * (1 - smooth(0.3, 0.7, t));
+    low = (B.round ? 0.2 : 0.6) * smooth(-sp, -0.2, t) * (1 - smooth(0.25, 0.6, t));
     pump = smooth(0.3, 0.6, t);
-    shift = (B.round ? 0.03 : 0.06) * smooth(-0.15, 0.1, t) * (1 - smooth(0.3, 0.7, t));
+    shift = (B.round ? 0.03 : 0.08) * smooth(-0.2, 0.08, t) * (1 - smooth(0.3, 0.7, t));
   } else {
     const sharp = B.round ? 0 : 1, out = B.curved ? clamp(B.bendT - B.arc, 0.4, 1) : 0.5;
     drop = (sharp ? 0.04 : 0.015) * smooth(-0.25, 0, t) * (1 - smooth(0.1, 0.5, t));
@@ -247,7 +248,7 @@ export function stepBreak(B, a, E, dt) {
     pump = 0.5 * sharp * smooth(0.2, 0.5, t);
   }
   side *= open; wide *= open; show *= open; shift *= open;
-  if (B.hidden) { fwd = 0; along = Math.max(along, 5 * DEG); }
+  if (B.hidden) { fwd = 0; along = Math.max(along, 8 * DEG); }
   const ke = first ? 1 : damp(0.05, dt);
   B.drop += (drop - B.drop) * ke; B.wide += (wide - B.wide) * ke; B.low += (low - B.low) * ke;
   B.show += (show - B.show) * ke; B.pump += (pump - B.pump) * ke; B.shift += (shift - B.shift) * ke;
@@ -257,7 +258,7 @@ export function stepBreak(B, a, E, dt) {
   const into = B.curved ? P.in + B.sign * clamp(B.path, 0, B.size) * 0.6 : P.in;
   const ci = Math.cos(into), si = Math.sin(into), ch = a.heading + B.twist;
   let lx = ci * along - si * B.sign * side + Math.cos(ch) * fwd, ly = si * along + ci * B.sign * side + Math.sin(ch) * fwd;
-  const cap = (B.kind === SQUARE ? lerp(23, 31, smooth(0.2, 0.45, t)) : 31) * DEG, m = Math.hypot(lx, ly);
+  const cap = (B.kind === SQUARE ? lerp(25, 31, smooth(0.15, 0.45, t)) : 32) * DEG, m = Math.hypot(lx, ly);
   if (m > cap) { lx *= cap / m; ly *= cap / m; }
   B.lx += (lx - B.lx) * ke; B.ly += (ly - B.ly) * ke;
   // A slant taken while still driving off the line keeps some of that drive.
@@ -281,10 +282,10 @@ export function stepBreak(B, a, E, dt) {
     E.sink *= soft; E.splay *= r; E.tx *= soft; E.tz *= soft; E.pitch *= soft; E.roll *= r; E.yaw *= r; E.head *= r;
     E.wideL *= r; E.wideR *= r; E.turn *= 1 - 0.6 * w; E.rock *= r;
     // The arms keep their swing, looser and wider while he gathers.
-    const u = B.aw * E.armL, out = 0.28 * B.low * u, fling = 0.3 * B.wide * u;
+    const u = B.aw * E.armL, out = 0.2 * B.low * u, fling = 0.15 * B.wide * u;
     E.pump = E.pump * r + (0.2 * B.pump - 0.3 * B.low) * u;
     E.wideL += out + (B.sign < 0 ? fling : 0); E.wideR += out + (B.sign > 0 ? fling : 0);
-    E.elbow = E.elbow * r - 0.45 * B.low * u;
+    E.elbow = E.elbow * r - 0.3 * B.low * u;
     E.drive *= B.kind === SPEED ? 1 - 0.4 * w : r;
     E.cadence = 1 + (E.cadence - 1) * r;
     if (B.kind > SPEED) E.held *= r;
@@ -339,8 +340,8 @@ export const sideOf = (n) => ((n % 2) + 2) % 2;
 // step is shorter than the one before.
 function brakeRate(B, left) {
   const near = 1 - clamp(left / Math.max(1, B.steps), 0, 1);
-  const top = B.kind === STOP ? 4.3 : B.round ? 3.8 : 4.5;
-  return lerp(clamp(B.nat, 3.2, 4.2), Math.max(top, B.nat * 1.1), near);
+  const top = B.kind === STOP ? 4.4 : B.round ? 3.8 : 4.4;
+  return lerp(clamp(B.nat, 3.3, 4.2), Math.max(top, B.nat * 1.1), near);
 }
 // Seconds that `n` steps before the plant take.
 function timeFor(B, n) {
@@ -367,7 +368,7 @@ function choosePlant(B, snap) {
     else B.cPlant = Math.round(B.c);
     return;
   }
-  B.planted = false;
+  B.planted = false; B.slip = 0;
   if (snap) {
     B.cPlant = 20 + par;
     let n = 0; while (n < 10 && timeFor(B, n + 0.1) < until) n += 0.1;
@@ -377,27 +378,31 @@ function choosePlant(B, snap) {
   let best = Math.ceil(B.c + 0.3), cost = 1e9;
   for (let n = Math.ceil(B.c + 0.3); n <= B.c + until * 7 + 2; n++) {
     const q = timeFor(B, n - B.c) / until;
-    let e = Math.abs(Math.log(q)) * (q < 1 ? 7 : 5);
+    let e = Math.abs(Math.log(q)) * (q < 1 ? 6 : 5);
     if (q > 1.3 || q < 0.8) e += 3;
-    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 1.5 : 1.0;
+    if (!B.hidden && sideOf(n) !== par) e += B.kind === SQUARE ? 1.6 : 1.2;
     if (e < cost) { cost = e; best = n; }
   }
   B.cPlant = best;
+  // Rather than stretch or rush every step, the plant may fall a little
+  // early or late.
+  const off = timeFor(B, best - B.c) - until;
+  B.slip = clamp(off * 0.5, -0.08, 0.1);
 }
 function clockFeet(B, a, dt) {
   if (B.replan) choosePlant(B, false);
-  const until = -B.tau, st = a.sel.st;
+  const until = -B.tau + B.slip, st = a.sel.st;
   let rate;
   if (!B.planted) {
     let left = B.cPlant - B.c;
     if (until <= 0 && left > 0.8) { B.cPlant = Math.ceil(B.c); left = B.cPlant - B.c; }
     else if (left < 0.15 && until > 0.22) { B.cPlant += 1; left += 1; }
     const base = brakeRate(B, left);
-    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), 0.85, 1.3), 2.8, 5.2);
-    if (until < 0.08) rate = clamp(left / Math.max(0.03, until), 3, 5.6);
+    rate = clamp(base * clamp(timeFor(B, Math.max(0, left)) / Math.max(0.04, until), 0.85, 1.25), 3, 5);
+    if (until < 0.08) rate = clamp(left / Math.max(0.03, until), 3.2, 5.2);
   } else {
     const v = B.v, after = B.c - B.cPlant, nat = clamp((st.freq || 1.8) * 2, 2.8, 4.8);
-    if (B.kind === STOP) rate = after < 1 ? 4.0 : lerp(3.3, 4.0, smooth(1, 4, v));
+    if (B.kind === STOP) rate = after < 1 ? 4.6 : lerp(3.2, 4.0, smooth(1, 4, v));
     else rate = after < 1 ? (B.round ? 3.7 : 3.6) : lerp(3.8, nat, smooth(1, 2.5, after));
     if (B.letting) rate = nat;
   }

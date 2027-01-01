@@ -34,11 +34,13 @@ export default function create() {
       let o = men.get(m);
       if (!o) {
         if (p.pos === "OL" || p.pos === "QB" || (!p.route && !p.breaks)) return;
-        o = { B: createBreak(), kin: createKin(), fresh: true, key: -1, lost: 0, held: 0, shown: false, wait: 0, gather: 1, slow: 0 };
+        o = { B: createBreak(), kin: createKin(), fresh: true, key: -1, lost: 0, held: 0, shown: false, wait: 0, gather: 1, slow: 0, dice: 0 };
         men.set(m, o); m.anim.effort.brk = o.B;
       }
       if (cut) { o.fresh = true; o.key = -1; o.wait = 0; dropBreak(o.B); }
       const B = o.B;
+      // Locomotion was stopped under him: what it holds next starts clean.
+      if (B.live && !m.anim.started && !m.intent.legs) dropBreak(B);
       if (B.live && B.w > 0.3 && !m.layer && m.intent.legs) m.layer = "loco";
     },
     loco(m, inp, F, dt) {
@@ -98,13 +100,20 @@ export default function create() {
         const late = !fresh && N.until < (N.kind === "stop" ? -0.5 : -0.15);
         if (!again && !busy && !late && share > 0.3 && !(fresh && N.until < -1)) {
           copyPlan(B.plan, N);
-          B.tau = -N.until; B.seed = hash(m.seed, N.key); B.share = share;
+          B.tau = -N.until; o.dice = (m.seed * 31 + Math.round(N.x * 3) * 131 + Math.round(N.y * 3) * 17) | 0; B.seed = hash(o.dice, N.key); B.share = share;
           beginBreak(B, fresh);
           o.key = N.key; o.lost = 0; o.held = 0; o.shown = false; o.gather = N.maybe && !replay ? 0 : 1;
           N = null;
         }
       }
-      if (!B.live) return;
+      if (!B.live) {
+        // With every break planned, the older hints have nothing to add.
+        if (Array.isArray(p.breaks) && share > 0.3 && !(p.route && p.route.run && p.route.run.left && !replay)) {
+          inp.route = null;
+          if (inp.steer && inp.steer.on) inp.steer.far = null;
+        }
+        return;
+      }
       const P = B.plan;
 
       if (N && N.key === P.key && !B.quit) {
@@ -157,7 +166,7 @@ export default function create() {
 
       // Some receivers sell the other way before a break they chose.
       B.fake = 0;
-      if (!P.covert && B.kind !== STOP && B.size > 0.7 && P.stem > 7 && v > 5 && hash(m.seed, P.key + 50) < 0.45) {
+      if (!P.covert && B.kind !== STOP && B.size > 0.7 && P.stem > 7 && v > 5 && hash(o.dice, P.key + 50) < 0.4) {
         const t0 = -(B.span + 0.15);
         B.fake = -B.sign * smooth(t0 - 0.5, t0 - 0.3, B.tau) * (1 - smooth(t0 - 0.15, t0, B.tau));
       }
@@ -170,8 +179,10 @@ export default function create() {
       }
       const G = inp.gait;
       if (G && B.w > 0 && B.kind !== SPEED) {
+        // The drive gait (inp.gait, where locomotion has one) gives way.
         G.most = Math.min(G.most ?? 1, 1 - 0.7 * B.w);
         G.arms = Math.min(G.arms ?? 1, 1 - B.aw);
+        if (!B.hidden && B.tau < 0.2) G.near = Math.max(G.near || 0, B.w);
       }
     },
   };
