@@ -45,7 +45,7 @@ function roomAhead(F, I, k, side) {
     if (dx > far || dx < -far || dy > far || dy < -far || !it.p || it.p.side === side) continue;
     dx *= inv; dy *= inv;
     const f = dx * ux + dy * uy;
-    if (f < 0.2 || f >= room || Math.abs(dx * uy - dy * ux) > 0.7) continue;
+    if (f < 0.2 || f >= room || Math.abs(dx * uy - dy * ux) > 0.6) continue;
     // A man running along ahead of him leaves room to drive.
     if (sp - ((it.p.vx || 0) * ux + (it.p.vy || 0) * uy) < 1.5) continue;
     room = f;
@@ -74,12 +74,32 @@ function nearBreak(p, t) {
   // A break the coverage decides is only followed once he is in it.
   if (b.covert && t < b.t) return 0;
   const size = Math.abs(b.turn || 0);
-  const sharp = b.kind === "stop" ? 1 : b.kind === "square" ? 0.6 + 0.4 * smooth(1, 1.5, size) : 0.35 * smooth(0.5, 1, size);
+  // A bend he builds speed through is still part of the drive.
+  const lost = b.vIn > 0 && b.vCut > 0 ? smooth(0.02, 0.12, 1 - b.vCut / b.vIn) : 1;
+  const sharp = b.kind === "stop" ? 1 : b.kind === "square" ? 0.6 + 0.4 * smooth(1, 1.5, size) : 0.35 * smooth(0.5, 1, size) * (0.3 + 0.7 * lost);
   if (sharp <= 0) return 0;
   // brakeT marks his fastest moment, which may lie well back.
   const from = clamp(Number.isFinite(b.brakeT) ? b.brakeT : b.t, b.t - 0.8, b.t - 0.25), done = Number.isFinite(b.doneT) ? b.doneT : b.t + 0.3;
   // Out of it he drives again.
   return sharp * smooth(from - 0.45, from - 0.05, t) * (1 - smooth(b.t, Math.max(done, b.t + 0.15), t));
+}
+
+// Share of his acceleration a receiver gives on his route, as route-run.js
+// has it: backs and tight ends leave the line harder, and everyone comes
+// out of a square cut at half.
+function routeDrive(p, t) {
+  const pos = p.pos, d = pos === "TE" ? 1.22 : pos === "RB" || pos === "FB" ? 1.1 : 1, L = p.breaks;
+  if (L) for (let i = L.length - 1; i >= 0; i--) {
+    const b = L[i];
+    if (b.kind === "square" && t >= b.t && !(b.off != null && b.off <= b.t)) return d * 0.6;
+  }
+  return d;
+}
+
+function helps(T, id, t) {
+  const H = T.helpers;
+  if (H) for (let i = 0; i < H.length; i++) if (H[i] && H[i].id === id && !(t < H[i].t)) return true;
+  return false;
 }
 
 // Fills inp.gait for this frame. Layers may change it afterwards.
@@ -102,8 +122,9 @@ export function readGait(m, inp, F) {
   G.measured = two;
   G.top = A && A.speed > 3 ? A.speed : TOP;
   G.accel = A && A.accel > 2 ? A.accel : A0;
-  // Coverage drives at full strength; chases at the share of his position.
-  G.use = def && !yac ? 1 : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
+  // Coverage drives at full strength, a route at its own share and chases
+  // at the share of his position.
+  G.use = def && !yac ? 1 : !def && !yac && A && p.route && p.route.run ? routeDrive(p, s.t) : A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
   if (two && ph === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : shiftOf(s) + 0.45) - s.t);
   if (!w) { G.arms = 0; return G; }
 
@@ -125,17 +146,16 @@ export function readGait(m, inp, F) {
   if (A2 && A2.mode && A2.w > 0) { const r = 1 - smooth(0, 0.8, A2.w); most *= r; arms *= r; }
   if (two) {
     if (!yac) {
-      const run = p.route && p.route.run;
-      // A route the coverage converted keeps its pace to itself.
-      if (run && !run.covert && run.cruise > 2 && (ph === "live" || (s.ball && s.ball.targetId !== p.id))) G.cap = run.cruise * (p.fatigue ?? 1);
+      // Where he means to level off is left to be read from his velocity,
+      // alike in live play and in replays.
       if (!def && p.breaks && p.breaks.length) { G.planned = true; G.near = nearBreak(p, s.t); }
     }
     if (yac || s.tackle) {
       const T = tackleAt(s);
-      if ((T && (T.carrier === p.id || T.by === p.id)) || breakdownAt(s, p.id) || moveAt(s, p.id)) { most = 0; arms = 0; }
+      if ((T && (T.carrier === p.id || T.by === p.id || helps(T, p.id, s.t))) || breakdownAt(s, p.id) || moveAt(s, p.id)) { most = 0; arms = 0; }
     }
   }
-  if (most > 0 && (an.gait.work > 0.02 || !an.started)) most *= 0.5 + 0.5 * smooth(0.8, 2, roomAhead(F, I, k, p.side));
+  if (most > 0 && (an.gait.work > 0.02 || !an.started)) most *= 0.65 + 0.35 * smooth(0.6, 1.8, roomAhead(F, I, k, p.side));
   const brace = m.owned > 0 && m.over && m.took && m.took.kind !== "space" ? smooth(0.3, 0.8, m.mix) : 0;
   G.most = most * (1 - 0.6 * brace);
   const H = I.hands;

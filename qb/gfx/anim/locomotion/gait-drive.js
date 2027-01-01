@@ -15,7 +15,7 @@ const RAD = Math.PI / 180, S0 = 1.0264;
 export const TUNE = {
   lo: 0.3, hi: 0.85, // share of a committed drive's acceleration that counts as driving
   curve: 0.9, // asymptote of a committed drive in play, as a share of the all-out one
-  rise: 0.06, fall: 0.11, drop: 0.07, // half lives of the posture
+  rise: 0.06, fall: 0.11, glide: 0.2, drop: 0.07, // half lives of the posture; `glide` once a start has leveled off
   linger: 0.3, flat: 0.6, // bodies with constant acceleration: half life and share of the depth kept
   cad0: 3.85, cad1: 0.05, // steps a second while driving, by rig speed
   longest: 2.0, // longest step taken while driving
@@ -80,10 +80,11 @@ function settle(s, goal, half, dt) {
 // he is. About 43 in all near 0.5 s, 38 at 1 s, 33 at 1.5 s, upright by 2.5 s.
 const DEPTH = Float64Array.of(0, 20, 0.15, 28, 0.3, 32, 0.42, 31, 0.52, 29, 0.6, 28, 0.66, 25, 0.71, 18, 0.76, 9, 0.81, 4, 0.87, 0, 3, 0);
 // The same on the measured body, where the whole frame tips from the
-// feet: about 46 near 0.5 s, 41 at 1 s, 35 at 1.5 s.
-const DEPTH2 = Float64Array.of(0, 26, 0.15, 31, 0.3, 34, 0.4, 34, 0.48, 32.5, 0.55, 30.5, 0.62, 28, 0.67, 24, 0.71, 18.5, 0.76, 9, 0.81, 4, 0.87, 0, 3, 0);
+// feet: about 46 near 0.5 s, 41 at 1 s, 34 at 1.5 s. Routes level off
+// between 0.7 and 0.8 of the way along their curve.
+const DEPTH2 = Float64Array.of(0, 26, 0.15, 31, 0.3, 34, 0.4, 34, 0.48, 32.5, 0.58, 30, 0.66, 27, 0.73, 23, 0.78, 17, 0.83, 9, 0.88, 3, 0.92, 0, 3, 0);
 function depthAt(u, D = DEPTH) {
-  if (u >= 0.87) return 0;
+  if (u >= 0.92) return 0;
   for (let i = 2; i < D.length; i += 2) if (u <= D[i]) {
     const k = clamp((u - D[i - 2]) / (D[i] - D[i - 2]), 0, 1);
     return D[i - 1] + (D[i + 1] - D[i - 1]) * k;
@@ -114,7 +115,7 @@ export function stepGait(a, I, v, dt, far) {
   G.w = w;
   if (I) {
     G.top = I.top > 3 ? I.top : TOP; G.a0 = I.accel > 2 ? I.accel : A0;
-    G.use = I.use > 0.3 ? Math.min(1.2, I.use) : 0.95;
+    G.use = I.use > 0.3 ? Math.min(1.3, I.use) : 0.95;
     G.measured = !!I.measured; G.hold = I.hold > 0 ? I.hold : 0; G.planned = !!I.planned;
   }
 
@@ -163,9 +164,16 @@ export function stepGait(a, I, v, dt, far) {
   // Braking, hard turns and breaks let go of it.
   const brake = smooth(0.6, 2.2, -Math.min(G.acc, G.quick));
   const tr = Math.abs(a.turnRate);
-  let bend = v > 2.5 ? Math.max(smooth(1.3, 2.8, tr), G.measured ? smooth(4.5, 8, tr * v) : 0) * smooth(2.5, 4, v) : 0;
-  if (E) bend = Math.max(bend, E.load.x, E.brake.x);
-  let ahead = I ? clamp(I.near || 0, 0, 1) : 0;
+  let ahead = I ? clamp(I.near || 0, 0, 1) : 0, bend = 0;
+  if (G.measured) {
+    // The sway of a release off the line is no break.
+    if (v > 3) bend = Math.max(smooth(1.6, 3.2, tr), smooth(5.5, 9, tr * v)) * smooth(3, 5, v);
+    // Nor is a bend his plan has him build speed through.
+    if (E) bend = Math.max(bend, E.load.x * smooth(3, 5, v), G.planned ? E.brake.x * Math.max(smooth(0.1, 0.4, ahead), smooth(0.5, 1.5, -G.acc)) : E.brake.x);
+  } else {
+    if (v > 2.5) bend = smooth(1.3, 2.8, tr) * smooth(2.5, 4, v);
+    if (E) bend = Math.max(bend, E.load.x, E.brake.x);
+  }
   const R = G.planned ? null : a.route || far;
   if (R && R.sure !== false && Math.abs(R.turn) > 0.7) {
     const sharp = 0.3 + 0.7 * smooth(0.7, 1.3, Math.abs(R.turn));
@@ -180,7 +188,8 @@ export function stepGait(a, I, v, dt, far) {
   const most = I ? clamp(I.most ?? 1, 0, 1) : 0;
   G.most = most;
   const quit = Math.max(brake, ahead, bend * 0.8);
-  const eased = G.measured ? TUNE.fall : 0.22, fall = eased + (TUNE.drop - eased) * quit;
+  // Out of a start from rest he comes up gradually once he has leveled off.
+  const eased = G.measured ? TUNE.fall + (TUNE.glide - TUNE.fall) * (1 - smooth(0.1, 0.35, G.from / G.top)) * (1 - G.bent) : 0.22, fall = eased + (TUNE.drop - eased) * quit;
   // The speed this push began from, and the speed its curve heads for.
   const idle = !G.fresh && G.sWork.x < 0.15 && G.quick < 1;
   if (v < G.from || idle) G.from = v;
@@ -190,9 +199,11 @@ export function stepGait(a, I, v, dt, far) {
   let deep, left = 1;
   if (G.measured) {
     // What is left of the acceleration says where the curve levels off.
-    const aim = clamp(v + Math.max(0, G.acc) / gain, 0.8 * G.top, s0);
+    // The smoothing reads a fading push a little late.
+    const late = G.fresh ? 1 : (1 - gain * 0.05) * (1 - gain * 0.072);
+    const aim = clamp(v + (Math.max(0, G.acc) * late) / gain, 0.82 * G.top, s0);
     if (G.fresh || idle || !G.aim) G.aim = aim;
-    else if (commit > 0.5 && G.quick > 0.7 * G.acc) G.aim += (aim - G.aim) * damp(0.15, dt);
+    else if (commit > 0.5 && G.quick > 0.7 * G.acc && v > 1.5) G.aim += (aim - G.aim) * damp(0.12, dt);
     G.along = v / G.aim;
     deep = depthAt(G.along, DEPTH2);
     // Knowing where he will level off, he comes up into it.
@@ -219,7 +230,7 @@ export function stepGait(a, I, v, dt, far) {
 
   // Quick steps last until he is nearly up to speed. Older bodies keep
   // the cadence their bursts were matched to.
-  const pace = G.measured && go > 0 ? go * (1 - smooth(0.74, 0.88, G.along)) * (0.4 + 0.6 * left) * smooth(0.8, 2, a.speed) * most * (1 - 0.5 * G.bent) * (cyc ? facing : 1) : 0;
+  const pace = G.measured && go > 0 ? go * (1 - smooth(0.76, 0.9, G.along)) * (0.4 + 0.6 * left) * smooth(0.8, 2, a.speed) * most * (1 - 0.5 * G.bent) * (cyc ? facing : 1) : 0;
   G.pace = clamp(ease(G, G.sPace, pace, pace < G.sPace.x ? 0.08 : 0.1, dt), 0, 1) * w;
   G.cad = driveCadence(a.speed);
 
@@ -229,8 +240,8 @@ export function stepGait(a, I, v, dt, far) {
 
   const arms = I ? clamp(I.arms ?? 1, 0, 1) : 0;
   const free = ease(G, G.sArm, arms * fwd * smooth(1, 2.4, a.speed) * (1 - 0.8 * bend) * (1 - ahead), 0.08, dt) * w;
-  const pump = go <= 0 ? 0 : go * most * (1 - smooth(0.74, 0.9, G.along)) * (1 - 0.4 * G.bent) * (0.4 + 0.6 * left);
-  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.1 : 0.12, dt);
+  const pump = go <= 0 ? 0 : go * most * (1 - smooth(0.78, 0.92, G.along)) * (1 - 0.4 * G.bent) * (0.4 + 0.6 * left);
+  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.1 : Math.max(0.12, fall), dt);
   const W = a.layerW;
   G.armL = free * (1 - W[0]) * (1 - W[2]);
   G.armR = G.armL * (1 - (a.started ? W[1] : a.flags & 2 ? 1 : 0));
