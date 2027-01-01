@@ -86,11 +86,13 @@ export const CONTACT = {
   slip: 4, // yd/s pulling apart beyond which a man behind gets no hold
   lean: 0.6, // most yards short of the goal line from which he falls in anyway
   // Escapes.
-  escape: 0.17, // chance a carry's first tackle is missed
+  escape: 0.15, // chance a carry's first tackle is missed
   escapeAgain: 0.5, // share of that left after each escape
   escapeAt: 0.55, // seconds before contact that it is settled
   escapeCost: 0.85, // share of speed kept through it
   missDown: { juke: 1.1, cut: 0.95, spin: 1.0, stiff: 1.2 },
+  stiff: 0.36, // share of escapes to his right that are stiff arms
+  stiffBig: 0.46, // for backs, tight ends and linebackers
   // The struggle, by kind: seconds [lo, hi], yards [lo, hi], and the share
   // of his speed at contact he averages over it [lo, hi].
   kinds: {
@@ -109,7 +111,7 @@ export const CONTACT = {
   lowCut: 0.12, // share from the front-side taken low
   help: 1.6, // yards from which a second man joins
   helpFrom: 5.5, // yards within which a second man comes to join
-  helpShare: 0.9,
+  helpShare: 0.85,
   join: 12, // yd/s^2 a tackler takes up the carrier's motion at
   check: 22, // most yd/s^2 the first instant of contact takes off him
   apart: 0.55, // least yards between a tackler and the man he holds
@@ -187,10 +189,9 @@ function run(p, ux, uy, want, lat, acc, dec, dt) {
   const cross = hx * uy - hy * ux;
   asked(p, want);
   if (c < -0.6) {
-    const v = Math.max(0, sp - Math.max(dec, p.attrs.decel) * dt);
-    p.vx = hx * v;
-    p.vy = hy * v;
-    return;
+    // Turning back on himself: he sheds speed as he comes round.
+    want = Math.min(want, 3);
+    dec = Math.max(dec, p.attrs.decel);
   }
   let nx = ux;
   let ny = uy;
@@ -307,7 +308,7 @@ export function startCarry(state, c, keep = 0.92) {
     legs: tri(g) * CONTACT.carrySpread,
     cutter: g.chance(CONTACT.oneCut),
     lane: 0, lookT: 0, cutT: -9, move: -1, mv: 0, mh: 0, room: -1, threat: null, ttc: 9, press: 0,
-    escapes: 0, rolls: 0, news: false, pace: v, out: 0, dodge: null, rankT: 0,
+    escapes: 0, rolls: 0, news: false, pace: v, out: 0, dodge: null, rankT: 0, tight: false,
   };
   for (const d of chasersOf(state, c)) {
     d.chase = { pace: tri(g) * CONTACT.chaseSpread * 1.4, close: 1 + tri(g) * 0.45, roll: 0, until: 0, kind: "", fx: 0, fy: 0, fvx: 0, fvy: 0, ft: 0, rank: 9, eta: 9, near: false };
@@ -447,16 +448,24 @@ function settle(state, c, k, d, chasers, late) {
   const abs = Math.abs(rel);
   const big = c.pos === "TE" || c.pos === "FB" || c.pos === "RB" || c.pos === "LB";
   const u = g.next();
-  // Away from him, unless that runs out of the field.
-  let side = rel > 0 ? -1 : 1;
-  if (abs < 0.15) side = g.chance(0.5) ? 1 : -1;
+  // `side` always points away from him. Straight ahead, he takes the side
+  // with more field.
   const base = clamp(laneOf(cos(head), sin(head), k.dir), -1, 1);
-  const ex = c.x - side * k.dir * 4 + laneX(base) * 2;
-  if (ex < 2 || ex > FIELD_WIDTH - 2 || Math.abs(base - side * k.dir * 0.6) > 1.4) side = -side;
+  const boxed = (sd) => {
+    const ex = c.x - sd * k.dir * 3 + laneX(base) * 2;
+    return ex < 1.5 || ex > FIELD_WIDTH - 1.5;
+  };
+  let side = rel > 0 ? -1 : 1;
+  if (abs < 0.15) {
+    side = g.chance(0.5) ? 1 : -1;
+    if (boxed(side)) side = -side;
+  }
+  const tight = boxed(side);
   // The ball is in his right arm: only a man on his left gets the stiff arm.
-  const stiff = side < 0 && rel >= 0 && g.chance(big ? 0.55 : 0.42);
+  const stiff = side < 0 && g.chance(big ? CONTACT.stiffBig : CONTACT.stiff);
   let kind;
   if (stiff) kind = "stiff";
+  else if (tight) kind = u < 0.5 ? "spin" : "juke";
   else if (late) kind = abs < 1.2 && u < 0.5 ? "juke" : "spin";
   else if (abs > 2.1) kind = u < 0.55 ? "cut" : "spin";
   else if (abs > 1.2) kind = u < 0.4 ? "cut" : u < 0.7 ? "spin" : "juke";
@@ -464,13 +473,14 @@ function settle(state, c, k, d, chasers, late) {
   else kind = u < 0.62 ? "juke" : u < 0.9 ? "cut" : "spin";
   q.kind = kind;
   k.dodge = d.id;
-  const swing = kind === "cut" ? 0.8 : kind === "stiff" ? 0.2 : 0.35;
+  const swing = tight ? 0.1 : kind === "cut" ? 0.5 : kind === "stiff" ? 0.2 : 0.3;
+  k.tight = tight;
   const lane = base - side * k.dir * swing;
   addMove(state, c, kind, side, kind === "juke" || kind === "spin" ? 0.65 : 0.55);
   k.lane = clamp(lane, -1.3, 1.3);
   k.lookT = state.t + 0.9;
   // The tackler commits to where the carrier was going, a step the wrong way.
-  const bite = kind === "juke" || kind === "cut" ? 0.4 : 0;
+  const bite = kind === "juke" || kind === "cut" ? 0.3 : 0;
   q.fx = c.x + sin(head) * side * bite;
   q.fy = c.y - cos(head) * side * bite;
   const fv = Math.max(v, 3);
@@ -576,10 +586,10 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
       const closing = -(dx * (o.vx - c.vx) + dy * (o.vy - c.vy)) / g;
       if (g >= CONTACT.dive && (closing < 0.5 || t - o.chase.ft > 0.8)) {
         // Gone by him out of reach: a miss if he was near enough to try.
-        if (g < 3.5) {
+        if (g < 2.3) {
           missed(state, c, o);
           k.news = true;
-        } else if (t - o.chase.ft > 1) {
+        } else if (t - o.chase.ft > 0.9 || (closing < -2 && g > 3)) {
           o.chase.roll = 0;
           o.chase.kind = "";
           k.dodge = null;
@@ -590,7 +600,7 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
       }
     }
   }
-  if (threat && ttc < CONTACT.escapeAt && !out) {
+  if (threat && ttc < CONTACT.escapeAt && !out && len(threat.x - c.x, threat.y - c.y) < 4.5) {
     const q = threat.chase;
     if (!q.roll || t > q.until) settle(state, c, k, threat, chasers, ttc < 0.1);
   }
@@ -651,7 +661,7 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
     lat = a.lat * CONTACT.cutTurn;
     if (move.kind === "juke" || move.kind === "spin") {
       // One hard push across, then back upfield.
-      const swing = move.kind === "juke" ? 0.9 : 0.7;
+      const swing = k.tight ? 0.2 : move.kind === "juke" ? 0.9 : 0.7;
       if (s < 0.3) {
         tx = cos(k.mh + move.side * swing);
         ty = sin(k.mh + move.side * swing);
@@ -738,19 +748,31 @@ export function chaseStep(state, d, c, tx, ty, dt) {
 
   // Beaten by a move: he lunges where the carrier was headed.
   if (q.roll === 2) {
-    const s = t - q.ft + 0.2;
+    const s = t - q.ft + 0.15;
     let fx = q.fx + q.fvx * s - d.x;
     let fy = q.fy + q.fvy * s - d.y;
     if (q.kind === "stiff" || q.kind === "spin") {
       fx = dx + c.vx * 0.1;
       fy = dy + c.vy * 0.1;
     } else {
-      fx = lerp(fx, dx, 0.4);
-      fy = lerp(fy, dy, 0.4);
+      // Still well off, he closes first and bites late.
+      const w = clamp(0.6 + (g - 1.5) * 0.3, 0.6, 1);
+      fx = lerp(fx, dx + c.vx * 0.15, w);
+      fy = lerp(fy, dy + c.vy * 0.15, w);
     }
     const fl = len(fx, fy) || 1;
-    const sp = clamp(fl * 3, 3.5, 6.5);
-    shift(d, (fx / fl) * sp, (fy / fl) * sp, a.decel * 1.2, dt);
+    const sp = clamp(fl * 3 + v * 0.5, 4, 7);
+    let wx = (fx / fl) * sp;
+    let wy = (fy / fl) * sp;
+    if (g < 1.3) {
+      // At arm's length he is held off and slides by.
+      const into = (wx - c.vx) * ux + (wy - c.vy) * uy - (g - 0.8) * 6;
+      if (into > 0) {
+        wx -= ux * into;
+        wy -= uy * into;
+      }
+    }
+    shift(d, wx, wy, a.decel * (g < 1.3 ? 2 : 1.2), dt);
     d.faceTarget = { x: c.x, y: c.y };
     return;
   }
@@ -851,6 +873,17 @@ export function chaseStep(state, d, c, tx, ty, dt) {
 // A man on the ground after a miss.
 export function downStep(state, d, dt) {
   d.down = Math.max(0, d.down - dt);
+  const c = state.carrier && state.byId[state.carrier];
+  if (c && c !== d) {
+    const dx = d.x - c.x;
+    const dy = d.y - c.y;
+    const g = len(dx, dy);
+    if (g > 0.01 && g < 0.9) {
+      // Pushed off the man who got away.
+      shift(d, (dx / g) * 2.5, (dy / g) * 2.5, 14, dt);
+      return;
+    }
+  }
   shift(d, 0, 0, 7, dt);
 }
 
@@ -881,7 +914,7 @@ export function tryTackle(state, c, d) {
   if (q.roll === 2) {
     // He has gone by, or run through the arms.
     const contact = q.kind === "stiff" || q.kind === "spin";
-    if (g < (contact ? 1.25 : 1.1) || (closing < 0.5 && t - q.ft > 0.15) || t - q.ft > 0.7) {
+    if (g < (contact ? 1.25 : 1.4) || (closing < 0.5 && t - q.ft > 0.15) || t - q.ft > 0.7) {
       missed(state, c, d);
       return 2;
     }
@@ -929,7 +962,7 @@ export function missed(state, c, d) {
     const hy = v > 0.5 ? c.vy : sin(c.facing);
     const side = hx * (d.y - c.y) - hy * (d.x - c.x) > 0 ? -1 : 1;
     const g = dice(state, `miss:${state.misses.length}`);
-    kind = side < 0 && g.chance(0.4) ? "stiff" : g.pick(["juke", "juke", "spin", "cut"]);
+    kind = side < 0 && g.chance(CONTACT.stiff) ? "stiff" : g.pick(["juke", "juke", "spin", "cut"]);
     state.moves.push({ id: c.id, kind, side, t0: state.t, t1: state.t + 0.5 });
   }
   const down = CONTACT.missDown[kind] || 1;
@@ -1062,7 +1095,7 @@ export function startTackle(state, c, by, end, sack = false) {
     if (al > 1.5) {
       dur = clamp(gain / (al * ratio), Math.max(K.dur[0], dur - 0.1), Math.min(K.dur[1], dur + 0.1));
       gain = clamp(gain, Math.min(al, 7) * dur * 0.3, Math.max(al * dur * 0.85, CONTACT.churn * dur * 0.7));
-    }
+    } else if (!scripted) gain = Math.min(gain, CONTACT.churn * dur * 0.7);
     mx = ax * gain;
     my = ay * gain;
     if (from === "side") fall = abs > 1.9 || g.chance(0.2) ? "forward" : g.chance(0.85) ? "side" : "back";
