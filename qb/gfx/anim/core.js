@@ -3,6 +3,7 @@
 // blend-space locomotion, then takes whatever the contact slot returns, and
 // last closes the hands on the ball.
 import { createAnimator, FLAG } from "./locomotion/animator.js";
+import { readGait } from "./locomotion/gait-read.js";
 import { UPPER, rotateGlobal, forwardBone } from "./locomotion/rig.js";
 import { clamp, wrap, damp, qnlerp, qaxis } from "./locomotion/math.js";
 import { socketQ, NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, fkOf, P, Q, at, setQ, setArm, setLeg, rebase, toWorld, dirWorld, toLocal, blend } from "./skeleton.js";
@@ -137,6 +138,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       LEGS.forEach((b, i) => put3(m.key, i * 3, sub(P(tmp, b), P(tmp, 1))));
       inp.match = m.key;
     }
+    readGait(m, inp, F);
     if (hooks.loco.length) over.call("loco", m, inp, F, dt);
     if (m.carry) { inp.x -= m.carry[0]; inp.y -= m.carry[1]; }
     a.scale = m.frame.k;
