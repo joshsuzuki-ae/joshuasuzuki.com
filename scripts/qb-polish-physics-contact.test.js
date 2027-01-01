@@ -269,6 +269,14 @@ test("a rusher who comes to the pile is off his block", () => {
   step(s);
   assert.equal(r.rush.phase, "free");
   assert.equal(typeof meetBall, "function");
+  assert.equal(typeof CONTACT.missDown, "number");
+  // And one escorting an interception return.
+  r.rush.phase = "engaged";
+  Object.assign(r, { vx: 0, vy: -5 });
+  startTackle(s, d, c, { kind: "int", by: d.id, turnover: true });
+  s.t += DT;
+  struggleStep(s, DT);
+  assert.equal(r.rush.phase, "free");
 });
 
 test("the same snap plays out the same way", () => {

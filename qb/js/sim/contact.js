@@ -90,7 +90,8 @@ export const CONTACT = {
   escapeAgain: 0.5, // share of that left after each escape
   escapeAt: 0.55, // seconds before contact that it is settled
   escapeCost: 0.85, // share of speed kept through it
-  missDown: { juke: 1.1, cut: 0.95, spin: 1.0, stiff: 1.2 },
+  missDown: 1, // seconds a beaten tackler stays down
+  missDownBy: { juke: 1.1, cut: 0.95, spin: 1.0, stiff: 1.2 }, // times that, by move
   stiff: 0.36, // share of escapes to his right that are stiff arms
   stiffBig: 0.46, // for backs, tight ends and linebackers
   // The struggle, by kind: seconds [lo, hi], yards [lo, hi], and the share
@@ -965,7 +966,7 @@ export function missed(state, c, d) {
     kind = side < 0 && g.chance(CONTACT.stiff) ? "stiff" : g.pick(["juke", "juke", "spin", "cut"]);
     state.moves.push({ id: c.id, kind, side, t0: state.t, t1: state.t + 0.5 });
   }
-  const down = CONTACT.missDown[kind] || 1;
+  const down = CONTACT.missDown * (CONTACT.missDownBy[kind] || 1);
   d.down = down;
   endBreak(state, d);
   d.faceTarget = null;
@@ -1318,7 +1319,6 @@ export function struggleStep(state, dt) {
       h = holdOn(c, d, S.face);
       S.holds.push(h);
       T.helpers.push({ id: d.id, t });
-      if (T.kind === "wrap" && T.helpers.length >= 2) T.kind = "gang";
     }
     if (h) {
       // Wrapped on: he goes with the carrier and draws in to him.
@@ -1378,6 +1378,8 @@ export function struggleStep(state, dt) {
   }
   const mates = c.side === "O" ? state.offense : state.defense;
   for (const p of mates) {
+    // (On an interception return the rushers are on his side.)
+    if (p.rush && len(p.vx, p.vy) > 2) letGo(state, p);
     if (p === c) continue;
     if (p.down > 0) p.down = Math.max(0, p.down - dt);
     brake(p, dt, 0.6);
