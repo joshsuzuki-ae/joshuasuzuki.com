@@ -3102,13 +3102,14 @@ test("screens: a bubble is best thrown on time; held, it is rallied to (and so i
     return y / n;
   };
   // Reid's Bubble Screen, 1st and 10 at the 35 (HC1's case: held to 0.7 s it was worth twice as much).
+  // (On the measured clock the bubble's beat is near 1 s.)
   for (const coverage of ["cover3", "cover2", "cover1", "cover4"]) {
-    const onTime = yardsAt("reid", "Bubble Screen", coverage, 0.47, 60);
-    const held = yardsAt("reid", "Bubble Screen", coverage, 0.97, 60);
+    const onTime = yardsAt("reid", "Bubble Screen", coverage, 1.0, 60);
+    const held = yardsAt("reid", "Bubble Screen", coverage, 1.5, 60);
     assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held half a second`);
   }
-  const te = yardsAt("johnson", "TE Screen", "cover2", 1.32, 150);
-  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 150);
+  const te = yardsAt("johnson", "TE Screen", "cover2", 1.4, 150);
+  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.9, 150);
   assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
 });
 
