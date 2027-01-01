@@ -16,6 +16,14 @@ const DEEP_CAUGHT = 0.375;
 const DEEP_AIR = 20;
 export const caughtEnough = (rd) => rd.comp >= ((rd.air ?? 0) >= DEEP_AIR ? DEEP_CAUGHT : CAUGHT) - 1e-9;
 
+// The answer's twin, while the key still holds what made it one.
+function twinOf(key) {
+  if (!key.twin || key.beaten || key.answers) return null;
+  const [a, b] = key.reads;
+  const holds = !!b && a.id === key.bestId && b.id === key.twin && b.grade === "B" && !!a.route && b.route === a.route && b.value <= a.value;
+  return holds && b.value >= ANSWER_WORTH && caughtEnough(b) && b.int === 0 && !(b.chosenOn && b.chosenOn.int) ? b : null;
+}
+
 // The key's answers, in order: the reads a right read is thrown to. A
 // pure function of the key's own fields. Each passes the answer's tests:
 // studied as the best (bestId), or named in `answers`; worth ANSWER_WORTH or
@@ -28,9 +36,14 @@ export const caughtEnough = (rd) => rd.comp >= ((rd.air ?? 0) >= DEEP_AIR ? DEEP
 // of its studied throws. If only the second passes, it is the answer alone.
 // (The Daily also makes a shovel's only throw once and draws again if it
 // isn't caught: game.js onlyThrowCaught, which needs the game.)
+// `twin`: on any key, the id of the second read when it runs the first's
+// route and neither is clearly the better throw (oracle.js TWIN). Both are
+// answers, wherever the key was made.
 export function keyAnswers(key, { atTheLine = false } = {}) {
   if (!key || !key.bestId || !key.reads.length) return [];
   const passes = (rd) => !!rd && rd.value >= ANSWER_WORTH && caughtEnough(rd);
+  const twin = twinOf(key);
+  if (twin) return passes(key.reads[0]) ? [key.reads[0], twin] : [];
   if (!atTheLine) return !key.beaten && passes(key.reads[0]) ? [key.reads[0]] : [];
   const ids = key.answers || [key.bestId];
   return ids.map((id) => key.reads.find((rd) => rd.id === id)).filter((rd, i) => passes(rd) && (i === 0 || (rd.chosenOn && rd.chosenOn.int === 0 && rd.int === 0)));
