@@ -12,16 +12,16 @@ import { reachAt, pullAt } from "./plan.js";
 import { meetOf } from "./space.js";
 
 const DOWN = [0, -1, 0];
-const mem = () => ({ b: [null, null], dt: 0, face: 0 });
+const mem = () => ({ b: [null, null], dt: 0, face: 0, way: {}, last: [null, null] });
 // Elbows are remembered in the rig's frame, which may turn under them.
 function keepMem(M, f, dt) {
   const d = wrap(M.face - f.face);
-  if (d) { const r = qa(UP, d); for (let i = 0; i < 2; i++) if (M.b[i]) M.b[i] = qv(r, M.b[i]); }
+  if (d) { const r = qa(UP, d); for (let i = 0; i < 2; i++) { if (M.b[i]) M.b[i] = qv(r, M.b[i]); if (M.last[i]) M.last[i] = qm(r, M.last[i]); } }
   M.face = f.face; M.dt = dt;
 }
 const W = { x: 0, y: 0 };
-export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, spare: null });
-export function resetHands(H) { H.q = mem(); H.b = mem(); H.on = H.bon = false; H.rel = null; H.gone = null; H.aim = null; H.ready = 0; H.ron = false; }
+export const createHands = () => ({ q: mem(), b: mem(), on: false, bon: false, rel: null, spot: null, head: { yaw: 0, pitch: 0 }, yaw: 0, gone: null, aim: null, flipN: 0, face: 0, faceW: 0, square: 0, ready: 0, ron: false, spare: null });
+export function resetHands(H) { H.q = mem(); H.b = mem(); H.on = H.bon = false; H.rel = null; H.spot = null; H.gone = null; H.aim = null; H.ready = 0; H.ron = false; }
 
 // Keeps a ball at `c` (from between the shoulders, in the chest's frame)
 // out of his trunk. Unlike a hard edge at his side, the push fades out
@@ -53,15 +53,40 @@ const frameOf = (fk, share) => qs(qa(UP, yawOf(Q(fk, 4))), Q(fk, 4), share);
 // A hand laid out as { wrist, q, pole }.
 const hand = (sk, i, wrist, fwd, palm, pole) => ({ wrist, q: handQ(sk.sides[i], norm(fwd), norm(perp(palm, norm(fwd)), DOWN)), pole });
 const onBall = (sk, i, c, out, along, size, pole, spread = 0) => { const h = handOn(sk, i, c, out, along, size, spread); return { wrist: h.wrist, q: h.q, pole }; };
-const between2 = (a, b, w) => (w <= 0 ? a : w >= 1 ? b : { wrist: mix(a.wrist, b.wrist, w), q: qs(a.q, b.q, w), pole: norm(mix(norm(a.pole), norm(b.pole), w), b.pole) });
+const dot4 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+// Turns from a to b the way this blend set off, even past half a turn.
+function turnTo(M, key, a, b, w) {
+  let r = qm(qi(a), b);
+  const was = M.way[key];
+  if (dot4(r, was || [0, 0, 0, 1]) < 0) r = [-r[0], -r[1], -r[2], -r[3]];
+  M.way[key] = r;
+  const ang = Math.acos(clamp(r[3], -1, 1)), sn = Math.sin(ang);
+  if (sn < 1e-4) return qs(a, b, w);
+  const g = Math.sin(ang * w) / sn;
+  return qm(a, [r[0] * g, r[1] * g, r[2] * g, Math.cos(ang * w)]);
+}
+const between2 = (a, b, w, M = null, key = "") => {
+  if (w <= 0 || w >= 1) { if (M && M.way[key]) delete M.way[key]; return w <= 0 ? a : b; }
+  return { wrist: mix(a.wrist, b.wrist, w), q: M ? turnTo(M, key, a.q, b.q, w) : qs(a.q, b.q, w), pole: norm(mix(norm(a.pole), norm(b.pole), w), b.pole) };
+};
+// No wrist turns faster than a wrist can.
+function steady(M, i, q) {
+  const was = M.last[i];
+  if (was) {
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(dot4(was, q)))), most = 16 * M.dt;
+    if (ang > most) q = qs(was, q, most / ang);
+  }
+  M.last[i] = q;
+  return q;
+}
 const within2 = (from, to, most) => { const d = sub(to, from), n = len(d); return n > most ? mad(from, d, most / n) : to; };
 // Keeps a nose pointing the same way round as `like`.
 const same = (n, like) => (dot(n, like) < 0 ? mul(n, -1) : n);
 
 // Where the ball sits in the back's pocket, in his rig space.
-function pocketOf(b, fq, mid, sg, size) {
+function pocketOf(b, fq, mid, sg, size, out = 0) {
   const z = sizeOf(b.sk), A = z.arm;
-  return add(mid, qv(fq, [sg * 0.3 * A, -0.48 * A, z.front + 0.3 * fitOf(size) + 0.07]));
+  return add(mid, qv(fq, [sg * (0.3 + out) * A, -0.42 * A, z.front + 0.3 * fitOf(size) + 0.08]));
 }
 
 // When the back starts tucking the ball away, and when it is there.
@@ -78,7 +103,8 @@ export function readyShare(X, K, t) {
 // How far the back's arms are in the exchange.
 export function backShare(X, K, t) {
   if (K.none) return 0;
-  const inn = smooth(Math.max(0.05, K.c0 - (X.kind === "run" || X.kind === "fake" ? 0.42 : 0.34)), K.c0 - 0.08, t);
+  const early = X.kind === "run" || X.kind === "fake";
+  const inn = smooth(Math.max(0.05, K.c0 - (early ? 0.38 : 0.3)), K.c0 - (early ? 0.1 : 0.04), t);
   if (K.known === "give") {
     const a = K.feed > 0 ? Math.max(inn, smooth(K.D, K.D + 0.12, t)) : inn;
     const e = tuckEnd(X, K);
@@ -104,7 +130,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
 
   const mid = midOf(fk), fq = frameOf(fk, 0.5), V = (v) => qv(fq, v), G = (v) => add(mid, V([v[0] * u, v[1] * u, v[2] * u + z.front - 0.2]));
   const gi = S.hand, gs = gi ? -1 : 1, oi = 1 - gi;
-  const sg = X.near;
+  const sg = X.near, side = X.kind === "fake" && X.style !== "open" ? 0.16 : !S.one && X.kind !== "run" && X.laid ? 0.14 : 0;
 
   // ---- The back's pocket.
   let bw = b ? backShare(X, K, t) * wb : 0, pocket = null, bfq = null, bmid = null, bsize = 0;
@@ -118,7 +144,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       H.ready = cut || !H.ron ? still : H.ready + (still - H.ready) * damp(0.08, dt);
       H.ron = true;
       const r = rs * H.ready;
-      crouch(b, rs * lerp(0.5, 1, H.ready), lerp(0.9, 0.84, H.ready), lerp(0.45, 0.6, H.ready));
+      crouch(b, rs * lerp(0.5, 1, H.ready), lerp(0.9, 0.84, H.ready), lerp(X.style === "open" ? 0.45 : 0.28, 0.6, H.ready));
       if (r > 1e-3 && bw < 1) {
         const bz = sizeOf(b.sk), L = bz.arm, rq = frameOf(bfk, 0.5), rm = midOf(bfk);
         for (let i = 0; i < 2; i++) {
@@ -131,7 +157,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
     } else H.ron = false;
     const bfirst = cut || !H.bon;
     if (bw > 1e-3) {
-      if (bfirst) { H.b = mem(); H.head.yaw = H.head.pitch = 0; H.square = 0; }
+      if (bfirst) { H.b = mem(); H.spot = null; H.head.yaw = H.head.pitch = 0; H.square = 0; }
       keepMem(H.b, b.frame, dt);
       // Bows over the ball as he takes it and opens a little to it.
       const shut = give ? smooth(K.c0, K.c1 + 0.1, t) : keep ? smooth(K.c1 - 0.08, K.c1 + 0.12, t) : smooth(K.c0, K.c0 + 0.3, t) * 0.5;
@@ -150,8 +176,8 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       layHead(b.sk, b.pose, bfk, H.head, bw * 0.8);
     }
     H.bon = bw > 1e-3;
-    bfq = frameOf(bfk, 0.6); bmid = midOf(bfk);
-    pocket = toLocal(f, toWorld(b.frame, pocketOf(b, bfq, bmid, sg, bsize)));
+    bfq = frameOf(bfk, X.style === "open" ? 0.6 : 0.4); bmid = midOf(bfk);
+    pocket = toLocal(f, toWorld(b.frame, pocketOf(b, bfq, bmid, sg, bsize, side)));
   }
 
   // ---- The quarterback's hold.
@@ -178,19 +204,49 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   const ahead = X.laid || X.fore ? 0.3 : 0.25, hx = X.laid || X.fore ? X.dx : X.style === "cross" ? X.side * 0.8 : 0, hy = X.laid || X.fore ? X.dy : X.style === "cross" ? 0.6 : 1;
   let px = W.x + hx * ahead - hy * sg * 0.12, py = W.y + hy * ahead + hx * sg * 0.12;
   // Crossing, it is offered on the side he comes from.
-  if (X.style === "cross") { px -= hx * 0.2; py -= hy * 0.2; }
-  const pl = Math.hypot(px, py) || 1, far = clamp(pl, S.one ? 0.62 : 0.56, S.one ? 0.72 : 0.62);
-  px *= far / pl; py *= far / pl;
-  const plan = toLocal(f, [f.x + px * f.k, f.y + py * f.k, (mid[1] - (S.one ? 0.26 : 0.3) * u) * f.k]);
+  if (X.style === "cross") { px -= hx * 0.3; py -= hy * 0.3; }
+  let plan;
+  if (S.one) {
+    if (X.style === "open") {
+      // Out to the side, into the lane he runs through, where it shows.
+      const lat = Math.sign(W.x) || X.side;
+      px = lat; py = -0.35;
+    }
+    const pl = Math.hypot(px, py) || 1, d = dirLocal(f, [px / pl, py / pl, 0]);
+    // The arm nearly straight.
+    plan = add(sh, [d[0] * A * 1.12, -0.2 * u, d[2] * A * 1.12]);
+  } else {
+    // In both hands, out in front of his chest toward where the back comes.
+    const pl = Math.hypot(px, py) || 1, d = dirLocal(f, [px / pl, py / pl, 0]), yaw = yawOf(Q(fk, 4));
+    const a = yaw + clamp(wrap(Math.atan2(d[0], d[2]) - yaw), -0.12, 0.12);
+    let far = 0.7 * u;
+    // Held out short of him, with daylight between, until he runs onto it.
+    if (pocket) far = clamp(Math.hypot(pocket[0] - mid[0], pocket[2] - mid[2]) - 0.36 * u, 0.5 * u, far);
+    plan = add(mid, [Math.sin(a) * far, -0.24 * u, Math.cos(a) * far]);
+  }
   const limit = (c) => {
-    if (S.one) return within2(sh, c, A * 1.16);
+    if (S.one) return within2(sh, c, A * 1.24);
     // Both hands on it: the far one may stretch a little short.
-    return within2(sh2, within2(sh, c, A * 1.16), A * 1.36);
+    return within2(sh2, within2(sh, c, A * 1.25), A * 1.4);
   };
-  let meet = pocket ? mix(plan, pocket, K.feed > 0 ? Math.max(smooth(K.c0 - 0.14, K.c0 + 0.02, t), smooth(K.D, K.D + K.feed, t)) : smooth(K.c0 - 0.14, K.c0 + 0.02, t)) : plan;
-  meet = limit(meet);
+  let into = S.one ? smooth(K.c0 - 0.14, K.c0 + 0.02, t) : smooth(K.c0 - 0.12, K.c0 + 0.03, t);
+  if (K.feed > 0) into = Math.max(into, smooth(K.D, K.D + K.feed, t));
+  let meet = pocket ? mix(plan, pocket, into) : plan;
+  if (S.one && X.style === "open") {
+    // Swings round at arm's length rather than cutting across.
+    const a0 = Math.atan2(plan[0] - mid[0], plan[2] - mid[2]), r0 = Math.hypot(plan[0] - mid[0], plan[2] - mid[2]);
+    let a1 = a0 + clamp(wrap(Math.atan2(meet[0] - mid[0], meet[2] - mid[2]) - a0), -1.2, 1.2), r1 = Math.hypot(meet[0] - mid[0], meet[2] - mid[2]);
+    if (X.kind === "fake") {
+      // A fake stays out to the side and is not dragged round behind him.
+      const yaw = yawOf(Q(fk, 4)), o = wrap(a1 - yaw) * gs;
+      a1 = yaw + gs * clamp(o, 0.5, 1.75);
+      r1 = Math.max(r1, 0.8 * u);
+    }
+    meet = [mid[0] + Math.sin(a1) * Math.max(r1, r0 * (1 - into)), meet[1], mid[2] + Math.cos(a1) * Math.max(r1, r0 * (1 - into))];
+  }
   // At waist height, whatever the back's stride does.
-  meet[1] = clamp(meet[1], mid[1] - 0.4 * u, mid[1] - 0.16 * u);
+  meet = [meet[0], clamp(meet[1], mid[1] - (S.one ? 0.3 : 0.36) * u, mid[1] - 0.15 * u), meet[2]];
+  meet = limit(meet);
   meet = add(mid, V(clearOf(sk, qv(qi(fq), sub(meet, mid)), size, 0.5)));
   // A little smoothing against the back's stride. Once let go of, the
   // spot stays out where it was on him.
@@ -200,15 +256,20 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   if (past > 0) {
     if (first || !H.rel) H.rel = mix(relNow, qv(inv, sub(limit(plan), mid)), smooth(0, 0.2, past));
     else H.rel = mix(H.rel, relNow, damp(0.02, dt) * (1 - smooth(0, 0.05, past)));
-  } else H.rel = first || !H.rel ? relNow : mix(H.rel, relNow, damp(0.02, dt));
+  } else if (first || !H.rel) H.rel = relNow;
+  else {
+    // Never whipped round after a body that lurches.
+    const to = mix(H.rel, relNow, damp(0.02, dt));
+    H.rel = X.kind === "fake" && reach > 0 ? within2(H.rel, to, 9 * u * dt) : to;
+  }
   let shown = H.rel;
   if (keep && !K.none && past > 0) {
     // Let go of, the arm is out straight before it comes in.
-    const r = Math.hypot(shown[0], shown[2]), least = (S.one ? 0.7 : 0.56) * u;
+    const r = Math.hypot(shown[0], shown[2]), least = (S.one ? 0.9 : 0.6) * u;
     if (r < least && r > 0.05) { const g = lerp(1, least / r, smooth(0, 0.12, past)); shown = [shown[0] * g, shown[1], shown[2] * g]; }
   }
   meet = add(mid, qv(up4, shown));
-  if (past > 0 && keep) meet = within2(sh, meet, A * 1.16);
+  if (past > 0 && keep) meet = within2(sh, meet, A * (S.one ? 1.26 : 1.2));
 
   let c = mix(home, meet, reach);
   // Out round the front of him.
@@ -236,7 +297,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   // ---- The ball's lie.
   const dir = norm(sub(meet, mid), V(FWD)), flat = norm([dir[0], 0, dir[2]], V(FWD)), across = norm(cross(UP, flat), [1, 0, 0]);
   let n0 = norm(V(mix(X.under ? [0.05, 0.9, 0.4] : [0, 0.75, 0.66], [0.5 * -gs, 0.75, 0.45], come)));
-  let n1 = S.one ? norm(add(mul(flat, 0.55), [0, 0.8, 0])) : norm(add(mul(across, -gs * 0.8), [0, 0.6, 0]));
+  let n1 = S.one ? norm(add(mul(flat, 0.9), [0, 0.45, 0])) : norm(add(add(mul(across, -gs * 0.75), mul(flat, 0.3)), [0, 0.6, 0]));
   // Chosen once, so that it never flips over on the way.
   if (first || !H.flipN || reach <= 0) H.flipN = dot(n1, n0) < 0 ? -1 : 1;
   if (H.flipN < 0) n1 = mul(n1, -1);
@@ -251,13 +312,13 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
     // After a give the hands go with the ball a moment and come home empty.
     let hc = c, empty = 0, loose = 0;
     if (give && t > K.c1) {
-      empty = smooth(K.c1, K.c1 + 0.22, t);
+      empty = smooth(K.c1, K.c1 + 0.26, t);
       const belly = G([0, -0.3, 0.27]);
       hc = mix(c, belly, empty);
       const off = Math.max(K.c1 + 1.0, K.D + X.carryFor * 0.85);
       loose = smooth(off, off + 0.4, t);
     }
-    const ext = reach * (1 - pull) * (1 - empty);
+    const ext = reach * (1 - pull);
     const hands = [null, null];
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1;
@@ -269,42 +330,45 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
         if (open > 0) {
           const o = X.under ? hand(sk, i, add(P(fk, sk.sides[i].arm.a), V([s * -0.19 * u, -0.51 * u, 0.16 * u])), V([-s * 0.15, -0.85, 0.5]), V([0, -0.3, -1]), V([s * 0.8, -0.3, -0.5]))
             : hand(sk, i, add(P(fk, sk.sides[i].arm.a), V([s * -0.08 * u, -0.36 * u, 0.28 * u])), V([-s * 0.3, 0.2, 1]), V([-s, 0, 0.2]), V([s * 0.6, -0.7, -0.4]));
-          h = between2(h, o, open);
+          h = between2(h, o, open, H.q, "o" + i);
         }
       }
       if (ext > 0) {
         let e;
         const side = mul(across, s); // `across` points to the left of the reach
         if (S.one) {
-          if (i === gi) e = onBall(sk, i, hc, norm(add(add(mul(flat, -0.75), mul(side, 0.45)), [0, -0.45, 0])), norm(add(flat, [0, 0.35, 0])), size, V([s * 0.6, -0.8, -0.1]));
-          else if (X.kind === "fake") e = hand(sk, i, add(sh2, V([s * 0.42 * A, -0.62 * A, 0.12 * A])), V([s * 0.4, -0.8, 0.4]), V([-s, 0, 0.3]), V([s * 0.6, -0.3, -0.7]));
-          else e = hand(sk, i, G([s * 0.1, -0.4, 0.27]), V([-s, 0.1, 0.2]), V([0, 0, -1]), V([s * 0.7, -0.7, -0.1]));
+          // Palm beneath and behind, so the ball shows over the hand.
+          if (i === gi) e = onBall(sk, i, mad(hc, flat, -0.2 * fit), norm(add(add(mul(flat, -0.6), mul(side, 0.3)), [0, -0.8, 0])), norm(add(flat, [0, 0.35, 0])), size, V([s * 0.5, -0.8, -0.3]));
+          else if (X.kind === "fake") e = hand(sk, i, add(sh2, V([s * 0.45 * A, -0.68 * A, 0.1 * A])), V([s * 0.4, -0.8, 0.4]), V([-s, 0, 0.3]), V([s * 0.6, -0.3, -0.7]));
+          else e = hand(sk, i, G([s * 0.17, -0.36, 0.25]), V([-s * 0.8, -0.3, 0.4]), V([-s * 0.3, 0, -1]), V([s * 0.8, -0.5, -0.4]));
         } else {
-          const o = norm(add(add(mul(side, 0.8), mul(flat, -0.5)), [0, i === gi ? -0.3 : 0.1, 0]));
-          e = onBall(sk, i, hc, o, norm(add(flat, [0, 0.4, 0])), size, V([s * 0.6, -0.8, 0]));
+          // Held by its near half, so that the ball shows past the hands.
+          const o = norm(add(add(mul(side, 0.85), mul(flat, -0.5)), [0, i === gi ? -0.45 : -0.1, 0]));
+          e = onBall(sk, i, mad(hc, flat, -0.15 * fit), o, norm(add(flat, [0, 0.45, 0])), size, V([s * 0.6, -0.8, 0]));
         }
-        h = between2(h, e, S.one && i !== gi ? smooth(0, 0.7, ext) : ext);
+        h = between2(h, e, S.one && i !== gi ? smooth(0, 0.7, ext) : ext, H.q, "e" + i);
       }
       if (empty > 0) {
         // Folded over where the ball was.
         const e = hand(sk, i, G([s * 0.06, i ? -0.32 : -0.25, 0.27]), V([-s, 0.15, 0.2]), V([0, 0.2, -1]), V([s * 0.5, -0.85, -0.15]));
-        h = between2(h, e, empty);
+        h = between2(h, e, empty, H.q, "m" + i);
         if (loose > 0) {
           const v = Math.hypot(q.intent.vx, q.intent.vy) / f.k, run = smooth(1, 3, v);
           const pump = Math.sin(t * 13 + i * Math.PI) * run;
           const l = hand(sk, i, add(P(fk, sk.sides[i].arm.a), mul(V([s * 0.14, lerp(-0.85, -0.6, run), 0.15 + 0.3 * pump]), A)), V([-s * 0.1, -1, 0.4 + pump]), V([-s, 0, 0]), V([s * 0.4, -0.2, -1]));
-          h = between2(h, l, loose);
+          h = between2(h, l, loose, H.q, "l" + i);
         }
       }
       if (flip > 0) {
         const e = onBall(sk, i, hc, norm(add(mul(cross(UP, flipDir), s * 0.6), [0, -0.8, 0])), norm(add(flipDir, [0, 0.3, 0])), size, V([s * 0.5, -0.8, -0.2]));
-        h = between2(h, e, flip);
+        h = between2(h, e, flip, H.q, "f" + i);
       }
+      h.q = steady(H.q, i, h.q);
       hands[i] = h;
     }
     for (let i = 0; i < 2; i++) {
-      const reachOut = S.one && i !== gi ? 0 : ext;
-      if (reachOut > 0.01) layClav(sk, q.pose, fk, i, (S.one ? 0.22 : 0.3) * reachOut * w, 0);
+      const reachOut = S.one && i !== gi ? 0 : ext * (1 - empty);
+      if (reachOut > 0.01) layClav(sk, q.pose, fk, i, (S.one ? 0.1 : 0.35) * reachOut * w, 0);
       layArm(sk, q.pose, fk, i, hands[i].wrist, hands[i].q, hands[i].pole, -0.04 + 0.3 * loose, w, null, H.q);
     }
     if (q.grip.on > 0) {
@@ -329,7 +393,7 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
   if (b && bw > 1e-3) {
     const bsk = b.sk, bfk = b.fk, bz = sizeOf(bsk), L = bz.arm, bf = b.frame;
     const BV = (v) => qv(bfq, v);
-    const own = pocketOf(b, bfq, bmid, sg, bsize);
+    const own = pocketOf(b, bfq, bmid, sg, bsize, side);
     let bc = toLocal(bf, toWorld(f, c));
     // How far his hands go to the ball itself.
     let on = smooth(K.c0 - 0.03, K.c0 + 0.05, t);
@@ -345,13 +409,20 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       if (away > 0) T = tuckOf(H, b, bsize);
     }
     // Given out of reach, the ball comes across from where it was.
-    const far = within2(own, bc, (keep ? 0.4 : 0.5) * L);
-    bc = give && t >= K.D ? mix(bc, far, smooth(K.D, K.D + 0.12, t)) : far;
-    const spot = mix(own, bc, on);
+    const far = within2(own, bc, (keep ? 0.45 : 0.5) * L);
+    const come2 = give && t >= K.D ? 1 - smooth(K.D, K.D + 0.12, t) : 0;
+    let spot = mix(own, mix(far, bc, come2 * 0.6 * smooth(K.D, K.D + 0.05, t)), on);
+    if (keep) {
+      // Steadies the hands on a body that is stepped unevenly.
+      const inv2 = qi(bfq), r2 = qv(inv2, sub(spot, bmid));
+      H.spot = H.spot ? mix(H.spot, r2, damp(0.025, dt)) : r2;
+      spot = add(bmid, BV(H.spot));
+    }
+    bc = mix(far, bc, come2);
     const top = sg > 0 ? 0 : 1, low = 1 - top, gap = (1 - shut) * (1 - 0.6 * on);
     // Near arm on top: elbow high, forearm across the chest.
-    const tc = add(spot, BV([-sg * 0.12 * L * gap, 0.4 * L * gap, 0]));
-    let th = onBall(bsk, top, tc, BV([sg * 0.15, 1, 0.35]), BV([-sg, -0.1, 0.25]), bsize, BV([sg, lerp(0.9, -0.3, shut), 0.15]));
+    const tc = add(spot, BV([-sg * 0.12 * L * gap, 0.4 * L * gap, 0.1 * L * gap]));
+    let th = onBall(bsk, top, tc, BV([sg * 0.15, 1, 0.35]), BV([-sg, -0.15, 0.3]), bsize, BV([sg * 1.3, lerp(0.75, -0.3, shut), lerp(0.05, 0.15, shut)]));
     // Far arm beneath.
     const lc = add(spot, BV([sg * 0.08 * L * gap, -0.34 * L * gap, 0.02 * L]));
     let lh = onBall(bsk, low, lc, BV([-sg * 0.2, -0.9, 0.45]), BV([sg, 0.1, 0.2]), bsize, BV([-sg * 0.5, -0.85, -0.2]));
@@ -361,10 +432,11 @@ export function layHands(H, q, b, X, S, K, t, dt, cut, w, wb, aim) {
       r = qs(r, T.r, away);
       // The left hand lets go as the right takes it away.
       const free = 1 - smooth(tuckFrom(K) + 0.02, tuckEnd(X, K) + 0.1, t);
-      if (top === 1) { th = between2(th, T.hand, away); lw = free; }
-      else { lh = between2(lh, T.hand, away); rw = free; }
+      if (top === 1) { th = between2(th, T.hand, away, H.b, "t"); lw = free; }
+      else { lh = between2(lh, T.hand, away, H.b, "t"); rw = free; }
     }
     const via = (i) => add(P(bfk, bsk.sides[i].arm.a), BV([bsk.sides[i].sg * 0.15 * L, -0.5 * L, 0.6 * L]));
+    layClav(bsk, b.pose, bfk, top, 0.08 * bw * (1 - shut), 0.2 * bw * (1 - shut));
     layArm(bsk, b.pose, bfk, top, th.wrist, th.q, th.pole, -0.05 + 0.3 * shut * (1 - away), bw * rw, via(top), H.b);
     layArm(bsk, b.pose, bfk, low, lh.wrist, lh.q, lh.pole, -0.05 + 0.3 * shut * (1 - away), bw * lw, via(low), H.b);
     if (had) setSocket(bsk, b.pose, bfk, mix(had.c, bc, bw), qs(had.q, r, bw), 1);

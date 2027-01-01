@@ -13,6 +13,7 @@ import { createSpace, spaceAt } from "./handoff/space.js";
 import { createGiver, shapeOf, shareAt, stepGiver } from "./handoff/giver.js";
 import { createHands, resetHands, backShare, readyShare, layHands } from "./handoff/hands.js";
 import { handFeet } from "./handoff/body.js";
+import { laidFake } from "../avoid.js";
 
 const OURS = new Set(["ride", "mesh", "ball", "pocket", "flip", "rise", "qbGun", "qbUnder"]);
 const BUSY = new Set(["block", "contact", "catch", "shed", "shoved", "fall"]);
@@ -40,6 +41,7 @@ export default function create() {
   let X = null, shape = null, of = null, qi = null, bi = null, giver = null;
   let on = false, t = 0, after = 0, lastT = -1, fresh = true, over = false, taped = false;
   let allow = true, quit = false, back = 1, backQuit = false, known = "", eased = false, dead = 1;
+  let sells = null, sellsTill = 0;
   let steer = 0, steerW = 0, face = 0, faceW = 0, w = 0, wb = 0, soft = 0, letGo = false;
 
   const stop = () => {
@@ -70,6 +72,11 @@ export default function create() {
   return {
     frame(F, dt, cut) {
       const s = F.play, ctx = F.ctx;
+      // A back on a path laid for a fake runs it through before he settles
+      // to block. Decided in first person too, where contact is recorded.
+      const L = s && s.mesh && s.mesh.kind === "fake" && s.phase === "live" && !ctx.huddle ? laidFake(s) : null;
+      sells = L && !(s.free && scrambling(s)) ? L.id : null;
+      if (L) { const off = s.playAction && Number.isFinite(s.playAction.off) ? s.playAction.off : Infinity; sellsTill = Math.min(L.t + 0.35, Math.max(off, L.t - 0.1)); }
       if (!hasExchange(s) || F.eye || ctx.huddle || s.phase === "presnap" || !(s.t >= 0)) {
         if (of) { stop(); of = null; }
         return;
@@ -127,6 +134,10 @@ export default function create() {
     },
 
     intent(m, F, dt, cut) {
+      if (sells !== null && m.id === sells && F.play.t < sellsTill) {
+        const I = m.intent, q = m.it.pose;
+        if (I.kind === "block" && I.why === "block" && m.anim && !q.engaged && !I.partner && !m.it.v && !(q.rise < 0.5)) { toLegs(I); I.kind = I.speed > 0.6 ? "run" : "stand"; I.fade = 0.3; }
+      }
       if (!on) return;
       if (m.id === X.qb) giverIntent(m, F, dt, cut || fresh);
       else if (m.id === X.id) backIntent(m, F, dt, cut || fresh);

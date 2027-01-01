@@ -342,9 +342,9 @@ export function timeIt(X, s, F, m, mem, K) {
   const open = X.style === "open", fake = X.kind === "fake", run = X.kind === "run";
   // Seconds the ball is shared, reached out and brought back.
   let ride = fake ? 0.2 : open ? (run ? 0.13 : 0.2) : X.style === "cross" ? 0.2 : run ? 0.17 : 0.17;
-  let reach = X.lead ? clamp(X.lead + 0.14, 0.32, 0.44) : open ? 0.42 : 0.38, pull = fake ? 0.38 : 0.28;
+  let reach = X.lead ? clamp(X.lead + 0.16, 0.34, 0.44) : open ? 0.42 : 0.4, pull = fake ? 0.36 : 0.28;
   let after = fake ? 0.05 : run ? (open ? 0.07 : 0.08) : 0.06;
-  const first = X.under ? X.snap + 0.12 : X.snap - 0.02;
+  const first = X.under ? X.snap + 0.12 : X.snap - (run || fake ? 0.02 : 0.06);
 
   // Nominal, from the planned moment.
   if (fake) { ride = clamp(1.3 / X.rel, 0.16, 0.22); after = ride * 0.55; }
@@ -355,12 +355,14 @@ export function timeIt(X, s, F, m, mem, K) {
       // Fast past each other, the shared stretch is short and centred on
       // where the pocket passes.
       ride = clamp(Math.min(Math.max(ride, 0.16), (fake ? 1.7 : 1.3) / Math.max(X.rel, 1)), 0.14, fake ? 0.26 : open ? 0.18 : 0.24);
-      const mid = T + X.mid * (open ? 1 : 0.5);
+      // Out of the gun a fake is shown while the back is still coming.
+      // A fake is let go before the back has carried it round behind him.
+      const mid = T + X.mid * (open ? 1 : 0.5) - (fake ? (open ? 0.04 : 0.1) : 0);
       c0 = mid - ride * (fake ? 0.45 : 0.55);
       after = c0 + ride - T;
     } else {
       // The pocket passes before the back does, so most of it comes early.
-      const pre = clamp(X.pre - Math.min(0, X.mid) * 0.5, 0.14, 0.22);
+      const pre = X.style === "cross" ? clamp(X.pre - Math.min(0, X.mid) * 0.3, 0.14, 0.2) : clamp(X.pre, 0.12, 0.15);
       c0 = T - pre; after = Math.min(X.post, X.mid < -0.06 ? 0.05 : 0.07);
       ride = pre + after;
     }
@@ -376,7 +378,7 @@ export function timeIt(X, s, F, m, mem, K) {
     // Little time between the catch and the mesh: share it out.
     const room = Math.max(0.06, T - first);
     r0 = first;
-    reach = Math.min(reach, Math.max(0.1, room * 0.5, T - first - ride));
+    reach = Math.min(reach, Math.max(0.1, room * 0.55, T - first - ride));
     c0 = Math.max(c0, r0 + reach);
   }
   K.r0 = r0; K.c0 = c0; K.reach = reach;

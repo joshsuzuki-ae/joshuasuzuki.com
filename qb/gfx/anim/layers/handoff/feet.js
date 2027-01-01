@@ -124,7 +124,7 @@ function one(S, G, dt) {
     if (O.up && O.u < lerp(0.85, 0.42, run)) continue;
     if (F.down < lerp(0.06, 0.07, run)) continue;
     const lim = lerp(0.13, 0.3, run) + (G.loose || 0);
-    let need = Math.max(F.err / lim, F.tw / 0.75);
+    let need = Math.max(F.err / lim, F.tw / (0.75 + 2 * (G.loose || 0)));
     // At a run each foot leaves on the beat.
     if (run > 0.5 && F.down > lerp(0.2, 0.12, smooth(3, 7, v)) && F.err > 0.12) need = Math.max(need, 1.05);
     if (Math.hypot(F.x - G.x, F.y - G.y) / G.k > 0.62) need = Math.max(need, 2);

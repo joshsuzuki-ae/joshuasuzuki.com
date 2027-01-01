@@ -10,7 +10,7 @@ import { buildBody, mixBody, feetOf, takeOver, carryOff } from "./body.js";
 
 const TAU = Math.PI * 2;
 const W = { x: 0, y: 0 };
-const HIPS = 0.82; // share of the chest's turn the hips take in the gun
+const HIPS = 0.75; // share of the chest's turn the hips take in the gun
 
 // The shape of one exchange's turn, fixed for the snap.
 export function shapeOf(X) {
@@ -24,13 +24,13 @@ export function shapeOf(X) {
     S.to = b;
     let turn;
     if (X.reverse) turn = 3.45; // about 200 degrees
-    else turn = clamp(Math.abs(b) + (X.kind === "fake" ? 0.6 : 0.8), X.kind === "fake" ? 2.5 : 2.6, X.kind === "fake" ? 2.75 : 3.0);
+    else turn = clamp(Math.abs(b) + 0.8, X.kind === "fake" ? 2.9 : 2.75, 3.05);
     if (read) turn = Math.min(turn, 2.5);
     S.at = way * turn;
     S.follow = clamp(wrap(b - S.at), -1.3, 1.3);
     S.end = S.at;
     // One turn, about 250 degrees a second.
-    const span = clamp(turn / 3.3, 0.6, 0.95);
+    const span = clamp(turn / 3.6, 0.6, 0.9);
     S.t0 = X.run === "draw" ? Math.max(0.25, X.T - 1.1) : Math.max(0.06, Math.min(0.12, X.go));
     S.t1 = Math.min(S.t0 + span, Math.max(S.t0 + 0.4, X.T - 0.15));
     S.open = S.at;
@@ -44,9 +44,9 @@ export function shapeOf(X) {
       S.watch = round(-X.side * 0.5, S.out, S.outWay, 0.2);
     }
   } else if (X.style === "cross") {
-    S.at = way * (read || X.kind === "fake" ? 1.1 : 1.3); S.open = S.at;
-    S.end = way * (read ? 0.2 : X.fore ? 0.65 : X.laid ? clamp(to * way, 0.4, 1.0) : 0.4);
-    S.t0 = Math.max(0.12, X.snap - (read ? 0.28 : 0.2)); S.t1 = Math.max(S.t0 + 0.3, Math.min(S.t0 + 0.38, X.T - 0.3));
+    S.at = way * (read ? 1.25 : X.kind === "fake" ? 1.2 : 1.4); S.open = S.at;
+    S.end = way * (read ? 0.3 : X.fore ? 0.65 : X.laid ? clamp(to * way, 0.4, 1.0) : 0.4);
+    S.t0 = Math.max(0.1, X.snap - (read ? 0.32 : 0.2)); S.t1 = Math.max(S.t0 + 0.3, Math.min(S.t0 + 0.38, X.T - 0.3));
     S.hand = way > 0 ? 0 : 1;
     S.outWay = way;
     if (X.kind === "fake") S.out = X.boot ? bearing(X.boot, 0) * 0.9 : 0;
@@ -117,13 +117,16 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   const track = smooth(K.r0 - 0.2, K.c0, t) * (1 - smooth(1.6, 2.6, gap));
   let want = 0;
   if (track > 0 && gap > 0.2) {
-    const b = bearing(dx, dy), off = wrap(b - a);
-    want = clamp(wrap(off - S.follow), -0.6, 0.6) * track * (open ? (X.reverse ? 0.3 : 0.5) : 0.7);
+    // In both hands the shoulders stay behind the ball, at his pocket.
+    const lead = X.style === "cross" && (X.laid || X.fore) ? (X.kind === "run" || X.kind === "fake" ? 0.25 + 0.05 * X.v : 0.3 + 0.06 * X.v) * k : 0;
+    const b = bearing(dx + X.dx * lead, dy + X.dy * lead), off = wrap(b - a);
+    want = X.style === "cross" ? clamp(wrap(off - S.follow), -1.1, 1.1) * track : clamp(wrap(off - S.follow), -0.6, 0.6) * track * (open ? (X.reverse ? 0.3 : 0.5) : 0.7);
     // Turned about, he gives ground back toward the back and no further round.
-    if (open && !X.reverse) want = X.way * Math.min(want * X.way, -0.06 * track);
+    if (open && !X.reverse) want = X.way * clamp(want * X.way, -0.3, -0.06 * track);
   }
   if (K.out && t > K.c1) want = first ? want * (1 - smooth(K.c1, K.c1 + 0.3, t)) : G.follow;
-  G.follow = first ? want : G.follow + clamp((want - G.follow) * damp(0.07, dt), -(open ? 2.5 : 3.5) * dt, (open ? 2.5 : 3.5) * dt);
+  const most = (open ? 2.5 : 6) * dt;
+  G.follow = first ? want : G.follow + clamp((want - G.follow) * damp(open ? 0.07 : 0.04, dt), -most, most);
   a += G.follow;
   const held = a;
 
@@ -162,7 +165,9 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
       if (!X.reverse && (held - goal) * X.way > 3.3) goal += X.way * TAU;
     } else goal = near(underChest, 0);
     // The way round is chosen once.
-    if (first || !Number.isFinite(G.exit)) G.exit = goal; else G.exit = near(goal, G.exit);
+    // A drop that takes over meanwhile may name another heading.
+    if (first || !Number.isFinite(G.exit)) G.exit = goal;
+    else G.exit += clamp(wrap(goal - G.exit) * damp(0.08, dt), -5 * dt, 5 * dt);
     a = lerp(held, G.exit, back);
   } else G.exit = NaN;
 
@@ -171,13 +176,13 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   if (open) {
     const lead = turnAt(X, S, K, t + 0.08) + G.follow + X.way * 0.15 * smooth(S.t0, S.t1, t);
     hip = lead;
-  } else hip = a * HIPS;
+  } else hip = X.style === "cross" ? lerp(a, turnAt(X, S, K, Math.min(t, K.c0 + 0.1)) + 0.4 * G.follow, track) * HIPS : a * HIPS;
   if (K.known && t > K.b0) {
     const uh = near(underHip, G.exit);
     const gh = give ? lerp(G.exit, uh, smooth(K.e0 - 0.1, K.e1, t)) : X.kind === "fake" && X.boot ? lerp(open ? G.exit : G.exit * 0.85, uh, smooth(K.b0 + 0.3, K.b1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
     // Into a carry-out the hips lead.
     const hb = give ? smooth(K.b0 - 0.06, Math.max(K.b1, K.b0 + 0.1) - 0.06, t) : smooth(K.b0, Math.max(K.b1, K.b0 + 0.1) + 0.05, t);
-    hip = lerp(open ? hip : held * HIPS, gh, hb);
+    hip = lerp(hip, gh, hb);
   }
   hip = a + clamp(hip - a, -1, 1);
 
@@ -189,22 +194,22 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   // Posture.
   const reach = K.none ? 0 : reachAt(K, t), pull = pullAt(K, t), ext = reach * (1 - pull);
   const up = smooth(0, X.under ? 0.3 : 0.25, t);
-  const set = smooth(K.r0 - 0.3, K.c0, t);
+  const set = open ? smooth(K.r0 - 0.3, K.c0, t) : smooth(K.r0 - 0.4, K.c0 - 0.15, t);
   const kv = first ? 1 : damp(0.05, dt);
   G.vx += (I.vx - G.vx) * kv; G.vy += (I.vy - G.vy) * kv;
   const v = Math.hypot(G.vx, G.vy) / k, run = smooth(1.2, 4, v);
   let h = lerp(X.under ? 0.84 : 0.93, open ? 0.91 : 0.92, up), lean = lerp(X.under ? 0.7 : 0.2, open ? 0.3 : 0.22, up);
-  h = lerp(h, open ? 0.9 : 0.85, set); lean = lerp(lean, open ? 0.34 : 0.36, set);
-  lean += (open ? 0.06 : 0.04) * ext;
+  h = lerp(h, open ? 0.9 : 0.82, set); lean = lerp(lean, open ? 0.3 : 0.22, set);
+  lean += (open ? 0.06 : 0.02) * ext;
   // Reaches with the arms; the trunk stays off the back.
-  let toward = (open ? 0.06 : 0.1) * ext * smooth(0.72, 1.0, gap) + (!open ? 0.1 * ext * smooth(0.85, 1.15, gap) : 0);
+  let toward = 0.06 * ext * smooth(0.95, 1.2, gap) + (!open ? 0.1 * ext * smooth(1.05, 1.35, gap) : 0);
   let sell = 0;
   if (give) {
     sell = smooth(K.c1, K.c1 + 0.22, t) * (1 - smooth(K.D + X.carryFor * 0.75, K.e0 + 0.15, t));
     const gone = smooth(K.c1, K.c1 + 0.25, t);
     toward *= 1 - gone;
     h = lerp(h, 0.93, gone); lean = lerp(lean, 0.14, gone);
-    lean += (open ? 0.3 : 0.62) * sell; h -= (open ? 0.02 : 0.07) * sell;
+    lean += (open ? 0.3 : 0.38) * sell; h -= (open ? 0.02 : 0.04) * sell;
   } else if (keep) {
     const gone = smooth(K.c1, K.p1 + 0.15, t);
     h = lerp(h, 0.95, gone); lean = lerp(lean, X.boot ? 0.3 : 0.14, gone);
@@ -218,6 +223,11 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   B.lx = Math.cos(cw) * lean + ux * toward + (G.vx / k) * 0.02;
   B.ly = Math.sin(cw) * lean + uy * toward + (G.vy / k) * 0.02;
   B.ox = ux * toward * 0.5 * k; B.oy = uy * toward * 0.5 * k;
+  if (!open) {
+    // Sat down, the hips go back so that the chest stays over his spot.
+    const sit = 0.3 * lean * set * (1 - back) * k;
+    B.ox -= Math.cos(cw) * sit; B.oy -= Math.sin(cw) * sit;
+  }
   if (!open && sell > 0) {
     // Hunched, the hips sit back under him.
     B.ox -= Math.cos(cw) * 0.08 * sell * k; B.oy -= Math.sin(cw) * 0.08 * sell * k;
@@ -249,7 +259,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
     } else if (open && Number.isFinite(G.exit)) after = a + clamp(G.exit - a, -1.1, 1.1);
     else after = a + clamp(wrap((Number.isFinite(look) ? look : 0) - a), -1.1, 1.1);
     if (X.kind === "read") after = a;
-    look1 = lerp(look1, after, gone); nod = lerp(nod, give ? 0.1 + (open ? 0.25 : 0.4) * sell : 0.05, gone);
+    look1 = lerp(look1, after, gone); nod = lerp(nod, give ? 0.1 + (open ? 0.25 : 0.3) * sell : 0.05, gone);
   }
   const rel = clamp(look1 - a, -1.3, 1.3);
   G.head = first ? rel : G.head + clamp((rel - G.head) * damp(0.07, dt), -7 * dt, 7 * dt);
@@ -260,7 +270,11 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
   F.x = f.x + B.ox; F.y = f.y + B.oy; F.vx = G.vx; F.vy = G.vy; F.yaw = hw; F.spin = G.spin; F.k = k;
   F.toe = m.sk.sides[0].toeOff[2];
   const stance = set * (1 - back);
-  F.wide = lerp(give && t > K.c1 ? lerp(0.22, 0.16, back) : 0.22, open ? 0.18 : 0.36, stance); F.deep = lerp(0.07, open ? 0.16 : 0.1, stance);
+  F.wide = lerp(give && t > K.c1 ? lerp(0.22, 0.16, back) : 0.22, open ? 0.18 : 0.34, stance);
+  // In the gun the foot on the side he opens to steps out toward the back.
+  F.deep = lerp(0.07, open ? 0.16 : 0.26 * X.way, stance);
+  // Through the ride the feet stay where they are.
+  F.loose = !open && v < 1.5 ? 0.14 * smooth(K.c0 - 0.1, K.c0 + 0.05, t) * (K.known ? 1 - smooth(K.c1, K.c1 + 0.15, t) : 1) : 0;
   F.drive = give ? back * (1 - smooth(K.D + X.carryFor * 0.75, K.e0 + 0.1, t)) : 0;
   // Taken over from the pose last shown, whatever differs is carried off.
   const joined = first && !cut;

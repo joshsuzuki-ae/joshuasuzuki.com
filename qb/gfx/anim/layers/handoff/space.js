@@ -16,12 +16,12 @@ export function gapOf(X) {
   return Math.abs(X.mx * -ry + X.my * rx);
 }
 // How far apart the two are wanted on a laid path, in body yards.
-const wantGap = (X) => (X.kind === "fake" ? (X.style === "open" ? 0.92 : 0.86) : X.style === "open" ? 0.88 : X.kind === "run" ? 0.82 : 0.84);
+const wantGap = (X) => (X.style === "open" ? (X.kind === "fake" ? (X.boot ? 1.2 : 1.16) : X.one ? 1.08 : 0.98) : X.kind === "fake" ? 0.88 : X.kind === "run" ? 0.96 : 0.96);
 
 // Where the back is wanted from the quarterback at the exchange, in body yards.
 export function meetOf(X, o) {
   if (X.laid) {
-    const g = gapOf(X) || 1, f = clamp(wantGap(X), g * 0.75, g * 1.3) / g;
+    const g = gapOf(X) || 1, f = clamp(wantGap(X), g * 0.75, g * 1.4) / g;
     o.x = X.mx * f + X.dx * X.v * X.mid - X.qvx * X.mid; o.y = X.my * f + X.dy * X.v * X.mid - X.qvy * X.mid;
     return o;
   }
@@ -50,11 +50,17 @@ function fixed(X, K, s, t, k, o) {
     const r = Math.hypot(rx, ry);
     if (r >= 1.5) { rx /= r; ry /= r; const c = X.mx * -ry + X.my * rx; nx = -ry * c; ny = rx * c; }
     const move = clamp(wantGap(X) * k - g, -0.3, 0.75 * k) / g;
-    const w = smooth(Math.max(0.05, T - 0.7), T - 0.15, t) * (K.known ? 1 - smooth(D + 0.1, D + 0.8, t) : 1);
+    const read = X.kind !== "run" && X.kind !== "fake";
+    const w = (!read ? smooth(Math.max(0.05, T - 0.9), T - 0.3, t) : smooth(0.05, Math.max(0.4, T - 0.4), t)) * (K.known ? 1 - smooth(D + 0.1, D + 0.8, t) : 1);
     // On a fake the quarterback keeps to his drop.
     const share = X.kind === "fake" ? 0 : X.style === "open" ? 0.4 : 0.7;
     o.qx = -nx * move * share * w; o.qy = -ny * move * share * w;
     o.bx = nx * move * (1 - share) * w; o.by = ny * move * (1 - share) * w;
+    if (read && X.style === "cross") {
+      // Holds a beat, so that the ball is shown before he runs onto it.
+      const lag = 0.35 * k * smooth(0.1, Math.max(0.35, T - 0.35), t) * (1 - smooth(T - 0.35, T + 0.05, t)) * (K.known ? 1 - smooth(D, D + 0.3, t) : 1);
+      o.bx -= X.dx * lag; o.by -= X.dy * lag;
+    }
     return o;
   }
   meetOf(X, W);
@@ -165,12 +171,14 @@ function keepClear(X, K, t, k, rx, ry, o) {
   const w = smooth(0.05, 0.3, t) * (1 - smooth(D + 0.5, D + 1.1, t));
   if (w <= 0) return;
   const dx = (rx + o.bx - o.qx) / k, dy = (ry + o.by - o.qy) / k, d = Math.hypot(dx, dy);
-  const least = X.style === "open" ? 0.8 : 0.76;
-  if (d >= least) return;
+  const least = X.style === "open" ? 0.84 : X.kind === "run" || X.kind === "fake" ? 0.82 : 0.84, knee = 0.16;
+  if (d >= least + knee) return;
+  // Eased in, so that neither is jerked aside.
+  const short = least + knee - d, lack = short < 2 * knee ? (short * short) / (4 * knee) : short - knee;
   const n = Math.hypot(W.x, W.y) || 1;
   let ux = dx + (W.x / n) * 0.25, uy = dy + (W.y / n) * 0.25;
   const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
-  const push = Math.min(0.5, least - d) * w * k;
+  const push = Math.min(0.5, lack) * w * k;
   // Mostly the quarterback gives way.
   const share = X.kind === "fake" ? 0.6 : 0.7;
   o.qx -= ux * push * share; o.qy -= uy * push * share;
