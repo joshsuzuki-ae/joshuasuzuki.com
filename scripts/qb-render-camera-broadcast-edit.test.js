@@ -2,14 +2,15 @@
 // (qb/gfx/camera/fp-edit*.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DT, KEYS, PLAYS_OF, SHAPES, played, build, shotAt, inside } from "./qb-camera-plays.js";
+import { DT, KEYS, SHAPES, build, shotAt, inside } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { createReplay, replayJob, readTape, analyze, SHOTS } from "../qb/gfx/camera/replay.js";
 import { forwardEdit, candidates, lean, SHORTEST_SHOT } from "../qb/gfx/camera/fp-edit.js";
 import { operate, steadyLens, drawnAt } from "../qb/gfx/camera/fp-edit-frame.js";
 import { company, overlap, clearest, buried } from "../qb/gfx/camera/fp-edit-judge.js";
 
-const DEEP = played(...PLAYS_OF.deep), BEST = played(...PLAYS_OF.best), RUN = played(...PLAYS_OF.scramble);
+const DEEP = pinned(PINS.editDeep), BEST = pinned(PINS.editShort), RUN = pinned(PINS.editRun);
 
 // The same throw on a much higher arc.
 function lofted(P, rise = 10) {

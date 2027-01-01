@@ -6,7 +6,8 @@ import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { SIGHT } from "../qb/fp/js/camera/helmet-sight.js";
 import { BERTH } from "../qb/fp/js/camera/helmet-berth.js";
-import { plays, played, snap, record, SHAPES, KEYS, DT, inside } from "./qb-camera-plays.js";
+import { plays, snap, record, SHAPES, KEYS, DT, inside } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
 const PLAYS = plays();
 const WIDE = SHAPES[0];
@@ -43,10 +44,11 @@ function kept(date, book, at, move) {
 }
 
 // Plays on which a man runs straight through the lens.
+const crossing = ([date, book, at, who], move) => ({ ...kept(date, book, at, move), who });
 const CROSSING = [
-  { ...played("2027-01-15", "shanahan", "deep"), who: "o_RB" },
-  { ...kept("2026-12-28", "johnson", 1.0, { type: "escape", dir: 1 }), who: "o_RB" },
-  { ...kept("2027-01-24", "mcvay", 1.2, { type: "move", x: 0.3, y: 1, manual: true }), who: "d_RDT" },
+  { ...pinned(PINS.crossThrown.slice(0, -1)), who: PINS.crossThrown.at(-1) },
+  crossing(PINS.crossEscape, { type: "escape", dir: 1 }),
+  crossing(PINS.crossStep, { type: "move", x: 0.3, y: 1, manual: true }),
 ];
 
 // How far each man is drawn off his true place at frame i.

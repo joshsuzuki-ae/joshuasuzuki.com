@@ -18,7 +18,7 @@
 // comes back.
 import { clamp, ease, smooth, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./shake-model.js";
-import { sacking, tackling } from "./measured.js";
+import { sacking, tackling, struck, knockFor } from "./measured.js";
 
 export const SHAKE_LEVELS = Object.freeze({ full: 1, reduced: 0.45, off: 0 });
 export const CHANNELS = Object.freeze(["right", "ahead", "up", "yaw", "pitch", "roll", "fov"]);
@@ -54,7 +54,7 @@ export function shakePhase(s) {
     return s.throwInfo || (r && r.kind === "run") ? "watch" : "over";
   }
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held") return "watch";
-  if (s.tackle && (sacking(s) || tackling(s))) return "down";
+  if (s.tackle && (sacking(s) || tackling(s) || struck(s))) return "down";
   if (s.qbRunner) return "run";
   if (s.scramble || s.tucked || s.escapeDir || s.outsidePocket) return "scramble";
   if (!s.qbSet) return "drop";
@@ -196,8 +196,8 @@ function gather(h, s, view, phase, man) {
     add("throw", T.type === "bullet" ? 1 : T.type === "touch" ? 0.7 : 0.5);
     if (T.hit) add("hit", 0.9, fromOf(s, view, man));
   }
-  const hit = phase === "down" && h.was !== "down" && s.phase === "live" ? sacking(s) || tackling(s) : null;
-  if (hit) add("tackle", 1, fromOf(s, view, (s.byId && s.byId[hit.by]) || man));
+  const hit = phase === "down" && h.was !== "down" && s.phase === "live" ? sacking(s) || tackling(s) || struck(s) : null;
+  if (hit) add("tackle", knockFor(hit), fromOf(s, view, (s.byId && s.byId[hit.by]) || man));
   else if (h.wasSim !== "dead" && s.phase === "dead" && s.result && h.was !== "down") {
     const r = s.result;
     if (r.kind === "scramble" || r.kind === "sack") {

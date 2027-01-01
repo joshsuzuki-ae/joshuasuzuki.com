@@ -10,10 +10,13 @@ import { createTrack, trackTo } from "../qb/fp/js/camera/track.js";
 import { bannerHold } from "../qb/fp/js/hud/live-words.js";
 import { DT, snap, reads, play, camera, see, onScreen, finite } from "./qb-camera-plays.js";
 
-// Throws to the surest or the shortest read, looking at him as a player would.
+import { PINS, pinnedAt } from "./qb-camera-pins.js";
+
+// Throws to the surest or the shortest read, or as a pin says, looking at
+// him as a player would.
 function thrower(s, how, cams) {
   const rs = [...reads.get(s)].sort((a, b) => (how === "short" ? (a.air || 0) - (b.air || 0) : (b.comp || 0) - (a.comp || 0)));
-  const r = rs[0];
+  const r = Array.isArray(how) ? { id: how[2], idealT: pinnedAt(s, how[3]), type: how[4] } : rs[0];
   let done = false;
   return (st) => {
     if (done || st.phase !== "live") return;
@@ -23,7 +26,7 @@ function thrower(s, how, cams) {
     command(st, { type: "look", id: r.id });
     if (st.t >= r.idealT) {
       done = true;
-      command(st, { type: "throw", id: r.id, throwType: "bullet" });
+      command(st, { type: "throw", id: r.id, throwType: r.type || "bullet" });
     }
   };
 }
@@ -119,11 +122,11 @@ test("a completion is followed calmly and comes to rest on the man", () => {
 });
 
 test("a catch right beside him keeps the man's feet in the picture", () => {
-  const s = snap("2027-01-14", "mccarthy");
+  const s = snap(...PINS.watchNear);
   const c = camera();
   let n = 0, cut = 0;
   play(s, [c], {
-    act: thrower(s, "short", [c]),
+    act: thrower(s, PINS.watchNear, [c]),
     each(st) {
       if (st.phase !== "yac") return;
       const man = st.byId[st.carrier];
@@ -149,12 +152,12 @@ test("under a banner the view settles on the scorer and eases in through the hol
     assert.ok(Math.tan(Math.atan2(2.3 - 2.8, far) - pitch) / t <= HOLD.under + 1e-6, `head clear of the banner at ${far} yd`);
   }
 
-  const s = snap("2027-01-04", "johnson");
+  const s = snap(...PINS.watchScore);
   const c = camera(), calm = camera("helmet", { calm: true });
   const seen = [], still = [];
   play(s, [c, calm], {
     after: 96,
-    act: thrower(s, "best", [c, calm]),
+    act: thrower(s, PINS.watchScore, [c, calm]),
     each(st) {
       if (st.phase !== "dead") return;
       c.ctx.lift = 0.6;

@@ -356,7 +356,7 @@ function bakeWith(play, beats, shape, fov) {
   let go = thrown ? play.release : play.handed ? play.handoff : play.takeoff >= 0 ? play.takeoff : Infinity;
   if (!thrown && !play.handed) {
     // A sack, or a quarterback who leaves the pocket, is followed in good time.
-    if (play.kind === "sack") go = Math.min(go, play.end - 1.8);
+    if (play.kind === "sack") go = Math.min(go, (play.met ?? play.end) - 1.8);
     if (play.left >= 0) go = Math.min(go, play.left);
     if (go < Infinity) go = Math.max(lastKey.t1, Math.min(go, play.len - 1.6));
   }

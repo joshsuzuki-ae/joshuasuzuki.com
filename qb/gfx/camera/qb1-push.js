@@ -53,7 +53,7 @@ export function track(r, s, T, h) {
   const n = Math.ceil(T / h - 1e-9);
   // On the measured movement the route runner's own step says where he goes.
   const body = measured(s);
-  if (body && !s.scramble && !r.screenBlock && onRoute(r, s)) { const ahead = routeTrack(r, s, T, h); if (ahead) return ahead; }
+  if (body && !s.scramble && onRoute(r, s)) { const ahead = routeTrack(r, s, T, h); if (ahead) return ahead; }
   const R = r.route, A = body ? earlierLegs(r) : r.attrs || {};
   const vx = r.vx || 0, vy = r.vy || 0;
   let x = r.x, y = r.y, v = Math.hypot(vx, vy);

@@ -17,6 +17,7 @@ import { createControlSettings } from "../qb/fp/js/controls/settings.js";
 import { smoother } from "../qb/fp/js/camera/track.js";
 import { staged } from "./qb-audio/fp/test-kit.mjs";
 import { DT, snap, camera, see } from "./qb-camera-plays.js";
+import { PINS } from "./qb-camera-pins.js";
 
 const DEG = Math.PI / 180;
 const BOOT = ["2027-01-02", "shanahan"];
@@ -281,7 +282,7 @@ test("keys and Tab pick the same man", () => {
 });
 
 test("the mouse steers, rests and turns at the edge as without the turn", () => {
-  const { s, A, B } = pair(DEEP, {}, 0.7);
+  const { s, A, B } = pair(PINS.tagsMouse, {}, 0.7);
   let px = 640, py = 360, rested = 0, edged = 0;
   const move = (R, x, y) => {
     const chip = R.turn.on ? R.turn.under({ target: R.canvas, clientX: x, clientY: y }) : null;
@@ -383,7 +384,7 @@ test("on a small turn the drawn tags alone take clicks", () => {
     run(s, [A], 1.5, () => { if (A.turn.on && A.turn.phase.away) { assert.equal(A.turn.state.clicks, "drawn"); n++; } });
     assert.ok(n > 30);
   }
-  const { s, A } = pair(DEEP, { make: outAndBack(45) }, 0.3);
+  const { s, A } = pair(PINS.tagsSmall, { make: outAndBack(45, PINS.tagsSmall[2]) }, 0.3);
   const empty = () => A.turn.on && A.app.visibleTargets.find((u) => A.turn.state.marks.every((m) => Math.hypot(m.x - u.x, m.y - u.y) > 200));
   until(s, [A], () => !!apart(A) && !!empty());
   const t = apart(A), u = empty();
@@ -549,7 +550,7 @@ test("drawn tags neither flicker, pile up nor linger at an edge", () => {
 });
 
 test("a man the board lets in just after the turn doesn't blink to an edge", () => {
-  for (const [at, way, o] of [[["2027-01-24", "mcvay"], 1, {}], [DEEP, -1, { w: 844, h: 390, touch: true }]]) {
+  for (const [at, way, o] of [[PINS.tagsKept, PINS.tagsKept[2], {}], [PINS.tagsKeptTouch, PINS.tagsKeptTouch[2], { w: 844, h: 390, touch: true }]]) {
     const kept = (A) => (!A.turn.on && A.turn.takes ? A.drawn.find((d) => d.m && d.m.side) : null);
     const { s, A, B } = pair(at, { make: outAndBack(160, way), ...o });
     until(s, [A, B], () => !!kept(A));
