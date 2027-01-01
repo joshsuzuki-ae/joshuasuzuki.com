@@ -76,6 +76,7 @@ export function leashed(mid, x, y, leash = STICK.leash) {
 // "off", "wait" (shown dim until his feet are free) or "on".
 export function stickState(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble) return "off";
+  if (s.tackle && s.t >= s.tackle.t0) return "off";
   if (canManualMove(s)) return "on";
   const d = s.drop || {};
   // (Where he scrambles freely, steering through an RPO's mesh keeps the ball.)

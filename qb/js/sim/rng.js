@@ -12,7 +12,16 @@ export function hashString(str) {
 }
 
 export function createRng(seed) {
-  let s = (typeof seed === "string" ? hashString(seed) : seed >>> 0) || 1;
+  return streamAt((typeof seed === "string" ? hashString(seed) : seed >>> 0) || 1);
+}
+
+// Where each stream stands, so a snap's state can be copied or compared
+// (oracle-replay.js). Kept off the stream itself.
+const stands = new WeakMap();
+export const rngStands = (rng) => (stands.has(rng) ? stands.get(rng)() : undefined);
+export const copyRng = (rng) => (stands.has(rng) ? streamAt(stands.get(rng)()) : null);
+
+function streamAt(s) {
   const next = () => {
     s = (s + 0x6d2b79f5) >>> 0;
     let t = s;
@@ -42,5 +51,6 @@ export function createRng(seed) {
     },
     fork: (label) => createRng(hashString(`${s}:${label}`)),
   };
+  stands.set(rng, () => s);
   return rng;
 }
