@@ -57,6 +57,21 @@ export function bails(d, t) {
   return c.tech === "bail" || coverGait(d, t) === "run";
 }
 
+// Which way across the field p means to release, in world x: -1..1, or 0.
+// The side and the share are the same whoever covers him; how much
+// further a pressed receiver goes is taken back out.
+export function releaseOf(p) {
+  const r = p && p.route && p.route.run && p.route.run.rel;
+  if (!r || !Number.isFinite(r.off)) return 0;
+  const a = Math.abs(r.off), share = r.pressed ? (a - 0.5) / 0.8 : a / 0.7;
+  return Math.sign(r.off) * Math.min(1, Math.max(0, share));
+}
+// Whether p runs a route off the line.
+export function routes(s, p) {
+  const r = p && p.route, d = (s && s.drop) || {};
+  return !!r && !r.block && !r.stalk && !r.check && !d.run && !d.option && !d.shovel && !p.jetSnap && p.routeKey !== "mesh" && p.routeKey !== "screen";
+}
+
 // When p starts slowing for his first real break, or -1. Breaks that
 // coverage decides are not foreseen.
 export function brakeAt(p, t) {

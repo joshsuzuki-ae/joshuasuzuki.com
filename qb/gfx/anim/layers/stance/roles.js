@@ -313,7 +313,7 @@ export function build(B, C, seed, env = {}) {
       lead = IN;
       // Deeper lean goes with a more bent front knee.
       const low = spread(5, 4), deg = (on ? 28 : tight ? 32 : 27) + low * (low < 0 ? 10 : 12), z = 0.04;
-      const share = 0.4 + j(17) * 0.03;
+      const share = 0.37 + j(17) * 0.03;
       trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.12 + j(9) * 0.06, reach: 0.04 });
       s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
       foot(IN, w, z + st * share, { turn: 0.06, heel: 0.06 + j(10) * 0.05, knee: 0.04 });
