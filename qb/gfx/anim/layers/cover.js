@@ -1,15 +1,18 @@
-// Defenders in coverage, from the snap until the catch. Settled, drifting,
-// shuffling or pedaling, a defender stays down in his hips with his hands
-// up in front of him. Running with a receiver at his side, he puts his near
-// hand on him and keeps his eyes between that man and the quarterback.
-// All of it follows from where the players are and how they move, so it
-// tells nothing of the call. It is laid over locomotion's pose once the
-// stance has handed him over, so his feet stay put, and under reactions,
-// catches and contact.
+// Defenders in coverage, from the snap until the catch. Each plays his
+// technique (cover/read.js): square in press, pedaling from off, waiting
+// in catch, side-on in a bail. While he waits, pedals, shuffles, turns his
+// hips or comes out of a plant he moves on his own feet (cover/steps.js);
+// once he is running, locomotion has him. Running with a receiver at his
+// side, he puts his near hand on him and keeps his eyes between that man
+// and the quarterback. Hands and eyes are laid over the pose under
+// reactions, catches and contact.
 // See index.js for the hooks a layer may have.
 import { scrambling, freeRunner } from "../../../js/gameday/free-animation.js";
 import { clamp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { q4, v3, yawOf, vnorm, vset, getG, fk1 } from "./react/kin.js";
+import { mixOver } from "./stance/body.js";
+import { createRead, resetRead, readCover } from "./cover/read.js";
+import { createSteps, seedSteps, stepSteps, drawSteps, ask } from "./cover/steps.js";
 import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm } from "./cover/pose.js";
 
 const S = () => ({ x: 0, v: 0 });
@@ -44,6 +47,7 @@ function create(m) {
     fresh: true, on: 0, ready: 0, drop: S(), lean: S(), hs: S(), rs: S(), twist: S(), tip: S(), look: S(), nod: S(),
     man: "", arm: -1, hand: 0, eyes: 0, side: 0, held: false, at: v3(), into: v3(), arms: [createArm(), createArm()],
     deep: 0.012 * h(1), wide: 0.06 * h(2), high: 0.05 * h(3), ph: 3 * h(4),
+    read: createRead(), steps: null, own: 0, owns: false, snap: true, ran: 9, held2: { on: false, d: 0 }, tech: "", gait: "",
   };
 }
 function reset(C) {
@@ -99,7 +103,72 @@ export default function make() {
       }
     },
     intent(m, F, dt, cut) {
-      if (cut && m.coverage) reset(m.coverage);
+      const C = m.coverage;
+      if (cut && C) { reset(C); resetRead(C.read); C.own = 0; C.owns = false; C.snap = true; C.tech = ""; C.ran = 9; C.held2.on = false; if (C.steps) C.steps.live = false; }
+    },
+    loco(m, inp, F, dt) {
+      const T = inp.steer;
+      if (!T) return;
+      let C = m.coverage;
+      const p = m.it.p;
+      if (!live || !T.on || !T.cover || m.intent.eyes || !covers(p)) {
+        if (C && T.tech === C.read.K) { T.tech = null; C.read.K.on = false; C.read.fresh = true; }
+        return;
+      }
+      if (!C) { C = m.coverage = create(m); C.snap = !!m.cut || F.play.t < 0.4; }
+      const R = readCover(C.read, m, F, T, men, qb, dt);
+      T.tech = R.K; C.tech = R.tech;
+      // Coming out of a plant or closing on the ball, he drives hard.
+      const urge = R.drive * (1 - T.give);
+      if (urge > 0.05) {
+        T.threat = Math.max(T.threat || 0, 0.8 * urge);
+        if (inp.gait && typeof inp.gait.push === "number") inp.gait.push = Math.max(inp.gait.push, 0.7 * urge);
+      }
+    },
+    run(m, F, dt) {
+      const C = m.coverage;
+      if (!C) return;
+      const a = m.anim, S = a.steer, R = C.read, I = m.intent;
+      const mine = live && S.tech && S.live && R.K.on && !I.eyes;
+      if (!mine && C.snap && C.own <= 0 && live && R.K.on && !S.live) return; // still in the stance underneath
+      let want = 0;
+      if (mine) {
+        const v = I.speed, st = a.sel && a.sel.st;
+        if (!S.opened) { C.owns = true; C.ran = 0; }
+        else if (S.bail > 0.05) { C.owns = true; C.ran = 0; }
+        else {
+          C.ran += dt;
+          // Through the turn and the first strides, then locomotion runs.
+          const off = Math.abs(wrap(S.dir - a.heading));
+          const turning = C.owns && (S.flip ? C.ran < 0.45 : C.ran < (v > 6.5 ? 0.12 : S.from === 0 || R.drive > 0.4 ? 0.3 : 0.2));
+          // Slow, or caught going across his hips, he stays on his own feet.
+          const slow = C.owns ? v < 2.8 : v < 2.0;
+          const across = R.coming || (C.owns ? off > 0.9 && v < 5 && C.ran < 1 : off > 1.3 && v < 4);
+          C.owns = C.snap ? v < 2.2 : !!(turning || slow || across);
+          if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
+        }
+        // Whatever else takes his legs has them from locomotion.
+        // Out of the stance he is on his own feet underneath at once.
+        const out = F.play.t < 0.5 && !(m.owned > 0 && !m.over) && !(m.leaving > 0);
+        const free = !I.legs || I.over || I.ball.on || m.it.v || (m.owned > 0 && !m.over && m.mix > 0.5) ? 0 : out ? 1 : 1 - smooth(0.3, 0.8, m.inp.steer ? m.inp.steer.give : 0);
+        want = C.owns ? free : 0;
+      } else C.owns = false;
+      C.own = C.snap ? want : toward(C.own, want, 0.25, mine ? 0.28 : 0.25, dt);
+      const first = C.snap;
+      C.snap = false;
+      C.gait = !mine ? "" : C.own < 0.5 ? "run" : S.bail > 0.5 ? "bail" : S.flip ? "turn" : S.opened ? "drive" : S.way === 3 ? "pedal" : S.way > 0 ? "shuffle" : S.way === 0 ? "creep" : "set";
+      if (C.own <= 0) { if (C.steps) C.steps.live = false; C.held2.on = false; return; }
+      const G = C.steps || (C.steps = createSteps(m.sk, m.seed));
+      const st = a.sel && a.sel.st, cyc = !!st && st.mode === "loco" && Number.isFinite(st.phase);
+      // Out of a stance his feet start where the stance had them.
+      if (!G.live) seedSteps(G, a, m.cut ? null : first ? m.fk : m.runFk, m.cut ? null : first ? m.before : m.frame, cyc ? st.phase : NaN);
+      fill(C, m, G, cyc ? st : null);
+      stepSteps(G, a, dt);
+      // Hidden underneath, locomotion keeps step with him for the handover.
+      if (cyc && G.going && C.own >= 1 && want >= 1) st.phase = G.phase;
+      drawSteps(G, m.frame, dt);
+      const w = ease(C.own);
+      mixOver(G.B, m.run, m.runFk, G.out, G.fk, w, w, w, null, C.held2);
     },
     base(m, F, dt) {
       let C = m.coverage;
@@ -111,6 +180,7 @@ export default function make() {
       if (I.eyes) return;
       // The stance has him for the first instant.
       const want = live && covers(p) && m.anim.started ? freedom(m) * smooth(0.08, 0.36, s.t) : 0;
+      if (C.own > 0.5 && (!m.layer || m.layer === "loco")) m.layer = "cover";
       if (want <= 0 && C.on <= 0) { if (!C.fresh) reset(C); return; }
       // Only a cut shows it at once. Coming back mid-play, as when a
       // scrambling quarterback throws, he eases in.
@@ -123,6 +193,44 @@ export default function make() {
       if (on > 0.3 && (C.ready > 0.3 || C.hand > 0.3 || C.eyes > 0.3) && (!m.layer || m.layer === "loco")) m.layer = "cover";
     },
   };
+
+  function fill(C, m, G, st) {
+    const a = m.anim, S = a.steer, R = C.read, A = ask, h = a.heading, tech = R.tech;
+    const press = tech === "press", ketch = tech === "catch" && R.kind !== 2, man = press || ketch || (tech === "off" && R.kind !== 2);
+    A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
+    A.jam = R.jam; A.wait = R.wait;
+    A.reachAt = R.toMan;
+    A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.8, 2.5, R.far)) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
+    A.bail = S.bail; A.open = S.opened;
+    A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;
+    A.drive = R.drive; A.stag = R.kind === 0 ? 1 : 0.4;
+    const work = a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : 0;
+    if (S.opened && !S.bail) A.drive = Math.max(A.drive, 0.6 * work, 0.4 * (1 - smooth(0.1, 0.5, S.openT)) * smooth(0.5, 2, m.intent.speed));
+    const hard = smooth(0.4, 0.95, R.kin.brake) * smooth(1.2, 3, G.top);
+    A.brake = S.opened && !S.flip ? 0.5 * hard : hard;
+    A.sync = st ? st.phase : NaN; A.pull = C.own < 1 && !C.owns ? 1 : 0;
+
+    // Eyes: on his man in man coverage, inside to the quarterback otherwise.
+    const qbAt = R.hasQb ? R.toQb : R.watch;
+    let look = qbAt;
+    if (air) look = R.watch;
+    else if (S.bail > 0.5) look = qbAt;
+    else if (R.has && (man || R.far < 4)) {
+      look = R.toMan;
+      if (!press && !ketch && R.hasQb) { const d = wrap(qbAt - look); if (Math.abs(d) < 1.6) look += d * 0.3; }
+      if (!man) { const d = wrap(look - qbAt); look = qbAt + (Math.abs(d) < 1.8 ? d * 0.5 : 0); }
+    } else if (!R.hasQb) look = R.watch;
+    if (S.opened && S.bail < 0.5) {
+      // Out of the turn he looks where he goes, or at the man he goes with.
+      look = S.goal;
+      if (R.has && R.far < 6 && !air && Math.abs(wrap(R.toMan - S.goal)) < 2.2 && m.intent.vy > 0) look = R.toMan;
+    }
+    A.look = look;
+    let chest = clamp(wrap(look - h), -1.5, 1.5) * 0.35;
+    if (S.bail > 0.05) chest = R.K.inside * 0.6 * S.bail + chest * (1 - S.bail);
+    else if (press) chest *= 0.5;
+    A.chest = chest;
+  }
 
   // The receiver he plays: the nearest one.
   function pick(C, m) {
@@ -145,11 +253,12 @@ export default function make() {
     // ---- Settled and ready.
     let ready = 1 - smooth(2.6, 5.2, v);
     if (way > 0) ready = Math.max(ready, 1 - smooth(4.2, 5.5, v));
-    else ready *= 1 - 0.6 * smooth(3, 8, a.surge) * smooth(1.5, 3, v);
+    else ready *= 1 - 0.6 * (a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : smooth(3, 8, a.surge)) * smooth(1.5, 3, v);
     if (mode === "start" || mode === "cut") ready *= 0.4;
     if (a.steer.live && a.steer.flip) ready *= 0.3;
     if (free) C.ready = glide(C, C.rs, ready, 0.09, dt);
-    const rd = C.ready * on;
+    // On his own feet the body underneath already sits and carries itself.
+    const rd = C.ready * on * (1 - ease(C.own));
 
     // ---- The man beside him.
     let who = free ? pick(C, m) : null;
@@ -170,13 +279,15 @@ export default function make() {
         const q = who.p, rx = I.vx - (q.vx || 0), ry = I.vy - (q.vy || 0), rv = Math.sqrt(rx * rx + ry * ry);
         const K = o.catcher, busy = o.intent.down || (o.owned > 0 && !o.over && o.mix > 0.5) ? 0 : K && K.mode ? 1 - smooth(0.4, 0.9, (K.hands || 0) * (K.live ?? 1)) : 1;
         // He feels for a man crossing him too, but not one flying past.
-        const pace = 1 - smooth(4, 7.5, rv), late = smooth(0.3, 0.7, t), off = Math.abs(rel);
+        // In press he gets a hand on as his man comes into him.
+        const press = C.tech === "press" && t < 2.5;
+        const pace = press ? 1 - smooth(5, 8.5, rv) : 1 - smooth(4, 7.5, rv), late = C.tech === "press" ? smooth(0.15, 0.4, t) : smooth(0.3, 0.7, t), off = Math.abs(rel);
         const span = reach + sk.shoulder[0] + o.sk.chest.half;
         // Where the two will be a moment on, so he lets go in time.
         const c = Math.cos(f.face), sn = Math.sin(f.face), ahead = 0.1 / k;
         const ax = dx - (-rx * sn + ry * c) * ahead, az = dz - (rx * c + ry * sn) * ahead;
         const far2 = Math.sqrt(ax * ax + az * az), rel2 = wrap(Math.atan2(ax, az) - chest);
-        hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (1 - smooth(6, 11, Math.abs(a.face.v)));
+        hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (press ? 1 - smooth(9, 14, Math.abs(a.face.v)) : 1 - smooth(6, 11, Math.abs(a.face.v)));
         // Which hand: the near one, kept while he stays roughly ahead.
         const near = rel >= 0 ? 0 : 1;
         if (C.hand <= 0 || C.arm < 0) C.arm = near;
@@ -184,7 +295,7 @@ export default function make() {
         hand *= smooth(-0.7, -0.3, Math.min(rel * sg, rel2 * sg));
         // Only where the hand can land on him. Once on, it holds a little further.
         if (hand > 0) {
-          const slack = C.hand > 0.5 ? 0.1 : 0;
+          const slack = (C.hand > 0.5 ? 0.1 : 0) + (press ? 0.08 : 0);
           hand *= 1 - smooth(1.1 + slack, 1.3 + slack, stretch(C, m, o, reach, ax - dx, az - dz));
         }
         if (!air) {
@@ -247,7 +358,7 @@ export default function make() {
     if (hw <= 0) C.held = false;
     else if (o && o !== m) spot(C, m, o, dt, cx, cz, reach, smooth(0.02, 0.3, hand));
     // Wrists turn once the hands are out of the stance.
-    const wrist = smooth(0.25, 0.5, t);
+    const wrist = C.tech === "press" ? smooth(0.12, 0.35, t) : smooth(0.25, 0.5, t);
     for (let i = 0; i < 2; i++) {
       const r = rd * 0.9, h = i === C.arm && C.held ? hw : 0;
       const mem = C.arms[i];
