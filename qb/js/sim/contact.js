@@ -117,6 +117,12 @@ export const CONTACT = {
   check: 22, // most yd/s^2 the first instant of contact takes off him
   apart: 0.55, // least yards between a tackler and the man he holds
   body: 45, // yd/s^2 at which their bodies stop one running into the other
+  core: 0.45, // yards inside which no closing speed takes a tackler
+  crash: 120, // yd/s^2 beyond which a hit is taken up at once
+  crashAt: 5, // least yd/s of closing speed for that
+  swing: 0.15, // cosine of the furthest a tackler swings off the side he came from
+  swingHit: 0.6, // the same after a hard hit
+  grip: 40, // yd/s^2 at which he goes with the carrier after a hard hit
   pullUp: 8, // most yd/s^2 a blocker pulls up at once the tackle is made
 };
 
@@ -1142,13 +1148,16 @@ export function startTackle(state, c, by, end, sack = false) {
     hit: { cvx: c.vx, cvy: c.vy, dvx: by.vx, dvy: by.vy, facing: c.facing },
   };
   const h0 = holdOn(c, by, head);
-  if (gap < CONTACT.apart * 0.6) {
+  if (gap < CONTACT.apart * 0.6 && !h0.hard) {
     // In the same spot: he holds from the side the carrier is pushed off.
+    // (Met hard, he keeps to the side he came from.)
     const ml = len(sx - c.x, sy - c.y);
     if (ml > 0.1) {
       h0.ox = (-(sx - c.x) / ml) * 0.2;
       h0.oy = (-(sy - c.y) / ml) * 0.2;
     }
+    sideOf(h0);
+    h0.lost = true;
   }
   state.struggle = { end, holds: [h0], joiners, ready: false, face: c.facing, steady: sack || fall === "back" };
   c.faceTarget = state.struggle.steady ? { x: c.x + cos(c.facing) * 5, y: c.y + sin(c.facing) * 5 } : null;
@@ -1169,7 +1178,79 @@ function holdOn(c, d, head) {
     ox *= 0.2;
     oy *= 0.2;
   }
-  return { id: d.id, ox, oy, v: len(d.vx, d.vy) };
+  const g = len(d.x - c.x, d.y - c.y);
+  const h = { id: d.id, ox, oy, v: len(d.vx, d.vy), sx: 0, sy: 0, hard: false, swing: CONTACT.swing, lost: g < 0.15 };
+  sideOf(h);
+  // Met harder than their bodies can softly take: the hit is taken up at
+  // once and he stays close to the side he came from.
+  const rush = -((d.vx - c.vx) * h.sx + (d.vy - c.vy) * h.sy);
+  if (g >= 0.15 && rush > CONTACT.crashAt && (rush * rush) / (2 * Math.max(0.05, g - CONTACT.core)) > CONTACT.crash) {
+    h.hard = true;
+    h.swing = CONTACT.swingHit;
+  }
+  return h;
+}
+
+function sideOf(h) {
+  const l = len(h.ox, h.oy) || 1;
+  h.sx = h.ox / l;
+  h.sy = h.oy / l;
+}
+
+function struck(h, g, along) {
+  h.hard = true;
+  h.swing = Math.max(h.swing, Math.min(CONTACT.swingHit, g > 0.2 ? along / g : 1));
+}
+
+// However fast the two met, a tackler never goes through the man he holds
+// and stays on the side of him he came from. It acts only where the softer
+// hold in struggleStep would fail.
+function keepSide(c, d, h, dt) {
+  const ox = d.x - c.x;
+  const oy = d.y - c.y;
+  const g = len(ox, oy);
+  let rx = d.vx - c.vx;
+  let ry = d.vy - c.vy;
+  let hit = false;
+  const along = ox * h.sx + oy * h.sy;
+  const across = h.sx * oy - h.sy * ox;
+  const inside = g > 0.2 && along >= 0;
+  const bx = inside ? ox / g : h.sx;
+  const by = inside ? oy / g : h.sy;
+  const room = ox * bx + oy * by;
+  const out = rx * bx + ry * by;
+  // (Already nearer than that, he comes no nearer.)
+  const give = Math.max(0, room - CONTACT.core);
+  const least = -Math.min(give / dt, Math.sqrt(2 * CONTACT.crash * give));
+  if (!h.hard && out < least && -out > CONTACT.crashAt * 0.7 && room >= 0.15) struck(h, g, along);
+  if (h.hard && out < least) {
+    rx += bx * (least - out);
+    ry += by * (least - out);
+    hit = true;
+  }
+  // The edge of his side, on the hand he is swinging to.
+  const k = h.swing;
+  const w = Math.sqrt(1 - k * k);
+  const turn = across + (h.sx * ry - h.sy * rx) * dt >= 0 ? 1 : -1;
+  const mx = w * h.sx + turn * k * h.sy; // inward from that edge
+  const my = w * h.sy - turn * k * h.sx;
+  const off = ox * mx + oy * my;
+  const into = rx * mx + ry * my;
+  // Met on the same spot, he is held to his side once he is out on it.
+  if (h.lost && g > 0.3 && off > 0) h.lost = false;
+  if (!h.lost) {
+    const left = Math.max(0, off);
+    const lim = -Math.min(left / dt, Math.sqrt(2 * CONTACT.crash * left));
+    if (into < lim) {
+      rx += mx * (lim - into);
+      ry += my * (lim - into);
+      hit = true;
+      if (!h.hard && lim - into > CONTACT.body * dt) struck(h, g, along);
+    }
+  }
+  if (!hit) return;
+  d.vx = c.vx + rx;
+  d.vy = c.vy + ry;
 }
 
 // The block is over for a rusher who comes to the pile.
@@ -1363,7 +1444,7 @@ export function struggleStep(state, dt) {
       if (d.rush && d.rush.phase === "engaged") untie(state, d);
       const l = len(h.ox, h.oy) || 1;
       // Swung round him, he holds on where he is.
-      if (g > 0.25 && (ox * h.ox + oy * h.oy) / (g * l) < 0.8) {
+      if (g > 0.25 && (ox * h.ox + oy * h.oy) / (g * l) < 0.8 && (!h.hard || (ox * h.sx + oy * h.sy) / g > h.swing)) {
         h.ox = (ox / g) * l;
         h.oy = (oy / g) * l;
       }
@@ -1393,7 +1474,7 @@ export function struggleStep(state, dt) {
       const acc = CONTACT.join + u * 8;
       // Going past him the other way, the hold drags him round.
       const part = rush < -1 ? Math.min(14, -rush * 3) : 0;
-      shift(d, wx, wy, Math.max(acc + (tight ? 16 : loose ? 10 : 0) + part, Math.min(45, stop * 1.5)), dt);
+      shift(d, wx, wy, Math.max(acc + (tight ? 16 : loose ? 10 : 0) + part, Math.min(45, stop * 1.5), h.hard ? CONTACT.grip : 0), dt);
       // Bodies meet: he goes no further into the carrier than their pads
       // give, and is eased back out when the two overlap.
       const near = g > 0.2;
@@ -1406,6 +1487,7 @@ export function struggleStep(state, dt) {
         d.vx += bx * add;
         d.vy += by * add;
       }
+      keepSide(c, d, h, dt);
       d.faceTarget = { x: c.x, y: c.y };
     } else if (d.down > 0) downStep(state, d, dt);
     else if (joins && u < 0.85) {

@@ -324,7 +324,7 @@ export function analyzeSnap(setup, opts = {}) {
     const lastBeat = Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH));
     let last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
     // (Under setup.screenRules, early enough that he holds behind the line through all of it.)
-    const rules = scan.screen && ((scan.screen.men && scan.screen.men[rd.id]) || scan.screen.rules);
+    const rules = scan.screen && ((scan.screen.men && scan.screen.men[rd.id]) || scan.screen.rules || scan.screen.cap);
     if (!flip && rules && rules.id === rd.id && curve.length) last = Math.min(last, Math.max(rules.lastKey, curve[0].t));
     for (const c of curve) {
       if (c.t > sackT - margin || c.t >= before || c.t > last) break;
