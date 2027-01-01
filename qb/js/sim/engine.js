@@ -41,6 +41,7 @@ import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { bentLane } from "./free-scramble.js";
+import { freeTuck } from "./free-scramble.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
@@ -4582,16 +4583,17 @@ function leavePocket(state, dir, ax, ay) {
   log(state, "scramble", "Scramble drill!");
 }
 
-// The QB under setup.freeScramble, from his first steered step. Returns
-// false while the drop still has him and nothing has been steered.
+// The QB under setup.freeScramble, from his first steered step or his
+// assisted run. Returns false until then.
 function updateFreeQb(state, dt) {
   const qb = state.qb;
   const t = state.t;
   const input = state.moveInput;
   const manual = input && input.manual && (input.x || input.y) && freeReady(state) ? input : null;
   if (!state.free) {
-    if (!manual) return false;
-    startFree(state);
+    if (!manual && !freeTuck(state)) return false;
+    if (manual) startFree(state);
+    else startFree(state).tuck = true;
   }
   const f = state.free;
   if (manual) {
@@ -4721,7 +4723,7 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
-  if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state))) && updateFreeQb(state, dt)) return;
+  if ((state.free || (state.moveInput && state.moveInput.manual && freeDrop(state)) || freeTuck(state)) && updateFreeQb(state, dt)) return;
   const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
     // Scripted drop: catch the snap, get to the launch point on time.
