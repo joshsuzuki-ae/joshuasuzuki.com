@@ -17,6 +17,7 @@
 //   motion / shift / kill / audible / dummy / hard-count / mike / reveal   { text }
 //   hut            { text, n, playClock }     snap { text }          hitch {}       beat { index }
 //   throw          { text, throwType } throwaway {}          scramble { text }   tackle:miss { text }
+//   tackle:contact { kind, tackle, force }   (contact is made; the whistle follows once he is down)
 //   result:catch / result:incomplete / result:interception / result:sack / result:touchdown
 //                  { kind, yards, note, grade, label }
 //   result         { kind, yards, note, grade, label, td, firstDown, turnover }
@@ -57,6 +58,7 @@ export const EV = Object.freeze({
   THROWAWAY: "throwaway",
   SCRAMBLE: "scramble",
   TACKLE_MISS: "tackle:miss",
+  CONTACT: "tackle:contact",
   CATCH: "result:catch",
   INCOMPLETE: "result:incomplete",
   INTERCEPTION: "result:interception",

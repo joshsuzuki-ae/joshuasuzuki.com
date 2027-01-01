@@ -15,6 +15,11 @@ export const END_LINE_OWN = -10;
 export const GRAVITY = 10.73; // yd/s^2
 
 export const OL_SPACING = 1.3; // center to center, with 2-3 ft splits
+// The shared engine's front (front.js): measured splits, and where an inline
+// tight end stands, inside the 4.5 yards that mark him as inline.
+export const LINE_SPLIT = 1.6;
+export const INLINE_TE = 4.38;
+export const WING_OUT = 5.7; // a wing off an inline tight end's hip
 
 export function hashX(spot) {
   if (spot === "L") return HASH_LEFT;
