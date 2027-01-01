@@ -10,6 +10,7 @@ import { createRunFilm } from "../qb/js/sim/run-film.js";
 import { blocking } from "../qb/js/gameday/tape-blocker.js";
 import { momentOf } from "../qb/js/gameday/motion.js";
 import { createDriver } from "../qb/gfx/anim/driver.js";
+import { createExchange } from "../qb/gfx/football/exchange.js";
 
 const M = await loadTree();
 const { command, step } = M.engine;
@@ -18,13 +19,14 @@ const AFTER = 30; // frames watched past the handoff
 const others = (s, keep) => new Set([...s.offense, ...s.defense].map((p) => p.id).filter((id) => !keep.includes(id)));
 
 // The new renderer's bodies and ball, seen from above.
-function picture(s) {
+// `reach`: also notes, as the ball changes hands, how far it has to go.
+function picture(s, reach = false) {
   const core = M.core.createCore({ clips: M.clips, theme: M.theme, builds: M.builds });
   const ball = M.ball.createBallMotion({ eyesBall: core.eyesBall });
   const hide = others(s, [s.qb.id, s.byRole.rb.id, "o_C"]);
   const half = Math.tan((66 * Math.PI) / 360), at = [s.ballX + 8, s.los - 14, 9], fwd = [-0.5, 0.62, -0.6];
   const view = { at, ...M.handling.viewFrame(fwd), half, perYard: 720 / (2 * half), pxH: 720 };
-  let now = 1;
+  let now = 1, held = null;
   return (frame) => {
     now += DT;
     core.look({ x: at[0], y: at[1], z: at[2], fwd, fov: 66, aspect: 16 / 9 });
@@ -32,7 +34,10 @@ function picture(s) {
     const d = core.update(f);
     assert.deepEqual(core.layerErrors.map((e) => String(e.err)), []);
     const rb = d.list.find((it) => it.p.id === s.byRole.rb.id);
-    return { phase: d.play.phase, kind: rb.pose.kind, holder: d.holder.id, at: ball.step(f, d, view).at };
+    const row = { phase: d.play.phase, kind: rb.pose.kind, holder: d.holder.id, at: ball.step(f, d, view).at };
+    if (reach && held && held.holder !== row.holder) row.reach = [held.at, M.ball.createBallMotion({ eyesBall: core.eyesBall }).step(f, d, view).at];
+    held = row;
+    return row;
   };
 }
 
@@ -104,7 +109,20 @@ const blocks = (rows) => rows.filter((r) => r.phase === "live" && r.kind === "bl
 const back = (rows, P) => rows.map((r) => r.find((q) => q.id === P.rb.id));
 const PROTECT = { type: "maxProtect" };
 
-const KEPT = play("gunTrey/rpoStick", { pre: PROTECT, watch: picture });
+// The plain handoff. Where the measured clock leaves this back further
+// off than the ball is eased across (gfx/football/exchange.js), he is
+// given it earlier, while still near enough.
+function kept() {
+  const P = play("gunTrey/rpoStick", { pre: PROTECT, watch: picture });
+  if (P.s.physics !== 2) return P;
+  const { reach } = watch(P, (s) => picture(s, true)).find((r) => r.reach) || {};
+  if (!reach || createExchange().arrival({ last: { at: reach[0] } }, { at: reach[1] }, [0, 0, 0]).entry.place) return P;
+  const q = P.s.offense.indexOf(P.s.qb) * 7, b = P.s.offense.indexOf(P.rb) * 7;
+  let i = Math.min(P.at - 2, Math.round(0.65 / DT));
+  while (i > 24 && Math.hypot(P.frames[i][q] - P.frames[i][b], P.frames[i][q + 1] - P.frames[i][b + 1]) > 2.2) i--;
+  return play("gunTrey/rpoStick", { pre: PROTECT, act: [i * DT, () => ({ type: "give" })], watch: picture });
+}
+const KEPT = kept();
 
 test("a back kept in to block is blocking on the replay before the handoff", () => {
   assert.equal(KEPT.status, "blocking");

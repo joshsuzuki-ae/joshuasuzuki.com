@@ -2,24 +2,24 @@
 // play's whole time off at once, after the whistle, and that time is two
 // seconds more than the play was seen for. Here the shown clock takes
 // those two seconds in early on and then runs at the play's own pace, so
-// it arrives where the series will put it.
-import { playDuration, runoff, spike, kneel, SPIKE_SET_TIME } from "../../../js/sim/series.js";
+// it arrives where the series will put it. (A play on the measured clock
+// has less added, and the shown clock leads it by that much less.)
+import { playDuration, playPad, runoff, spike, kneel, SPIKE_SET_TIME } from "../../../js/sim/series.js";
 
 // The series rounds to the nearest second, so staying half a second short
-// of its two keeps the shown clock from ever running past the real one.
-const LEAD = 1.5;
+// of what it adds keeps the shown clock from ever running past the real one.
 const RAMP = 1.5; // seconds of play over which the lead is taken in
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 // Seconds shown off the clock `t` seconds into a play.
-export function liveCost(t) {
+export function liveCost(t, snap = null) {
   const at = Math.max(0, t || 0);
-  return at + LEAD * clamp01(at / RAMP);
+  return at + (playPad(snap) - 0.5) * clamp01(at / RAMP);
 }
 
 // What the series will take off for a play that ended at `t`.
-export const finalCost = (t) => playDuration(t ?? 5);
+export const finalCost = (t, snap = null) => playDuration(t ?? 5, snap);
 
 // Seconds a spike or a kneel will take off the clock, worked out on a copy
 // of the series the way situations-flow.js does it.
@@ -64,13 +64,13 @@ export function createLiveClock() {
     const run = !tail && !!s.run && !!s.result && s.result.kind === "run";
     const t = Math.max(0, s.t || 0);
     let now;
-    if (!tail && !run && s.phase !== "dead") now = liveCost(t);
+    if (!tail && !run && s.phase !== "dead") now = liveCost(t, s);
     else {
       if (endT === null) {
         endT = tail ? tail.missT : run && app.runFilm ? s.yacStart : t;
-        from = Math.max(shown, liveCost(endT));
+        from = Math.max(shown, liveCost(endT, s));
       }
-      const to = Math.max(from, finalCost(endT));
+      const to = Math.max(from, finalCost(endT, s));
       const pp = app.postPlay && app.postPlay.state === s ? app.postPlay : null;
       const gw = app.gradeWait && app.gradeWait.state === s ? app.gradeWait : null;
       let k;

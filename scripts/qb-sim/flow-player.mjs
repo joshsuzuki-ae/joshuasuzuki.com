@@ -156,7 +156,7 @@ export function simAnswer(game, sc, rd, snapAt) {
   }
   for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
   let thrown = false;
-  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+  for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
     if (!thrown && s.phase === "live" && s.t >= rd.idealT) thrown = command(s, { type: "throw", id: rd.id, throwType: autoThrowType(s, s.byId[rd.id]) });
     step(s);
   }
