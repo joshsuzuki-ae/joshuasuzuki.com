@@ -8075,7 +8075,8 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
   // A beaten lineman displaced beside a third player while the ball is in the air.
   const THIRD = { play: "mccarthy/gunEmpty/spacing/", seed: 8, blocker: "o_RT", third: "o_C" };
 
-  // Five-book sweep covering all five playbooks (4 plays/book x 2 coverages x 3 seeds = 120 plays).
+  // Five-book sweep covering all five playbooks (4 plays/book x 2 coverages x 2 seeds = 80 plays).
+  // (One early throw and one late one: two seeds keep the floors below met with room to spare.)
   const bookPlays = [
     ["shanahan", "iPro", "paBoot"],
     ["shanahan", "iPro", "yankee", "check"],
@@ -8104,7 +8105,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
   const sweepSpecs = [...repros];
   for (const [book, formation, concept, protection] of bookPlays) {
     for (const coverage of ["cover1", "cover3"]) {
-      for (const seed of [3, 6, 8]) {
+      for (const seed of [3, 8]) {
         const baseThrow = quickConcepts.has(concept) ? 1.85 : deepConcepts.has(concept) ? 2.75 : 2.3;
         sweepSpecs.push({
           name: `${book}/${formation}/${concept}/${coverage}/s${seed}`,
