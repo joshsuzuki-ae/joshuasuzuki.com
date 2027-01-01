@@ -21,6 +21,7 @@ import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
+import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
@@ -3826,7 +3827,7 @@ function throwTo(state, cmd) {
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
-    readSnapshot: readSnapshot(state),
+    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state) : null, // (only the grade reads it)
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
     targetClock,
@@ -4301,15 +4302,16 @@ function laneMan(state, qb, C, type, r) {
   return null;
 }
 
-export function readSnapshot(state) {
+// `only(r)`: just these men, and without their separation (the answer key's scan).
+export function readSnapshot(state, only = null) {
   const out = [];
   const qb = state.qb;
   for (const r of state.receivers) {
-    if (r.status === "blocking") continue;
+    if (r.status === "blocking" || (only && !only(r))) continue;
     let dd = Infinity;
     let near = null;
-    const ahead = predictRoute(r, 0.5, state);
-    for (const d of state.defense) {
+    const ahead = only ? null : predictRoute(r, 0.5, state);
+    if (ahead) for (const d of state.defense) {
       if (d.rush && d.rush.phase !== "dropped") continue;
       const dist = Math.min(hypot(d.x - r.x, d.y - r.y), hypot(d.x - ahead.x, d.y - ahead.y) + 0.4);
       if (dist < dd) {
