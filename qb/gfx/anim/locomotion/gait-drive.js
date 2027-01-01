@@ -53,7 +53,7 @@ export function createGait() {
   const G = { on: false, fresh: true, age: 0, w: 0, v0: 0, quick: 0, acc: 0, avail: A0, share: 0, effort: 0, work: 0, drive: 0,
     top: TOP, a0: A0, use: 0.95, measured: false, hold: 0, u: 0, aim: 0, along: 0, lean: 0, pace: 0, tilt: 0, keep: 0, calm: 0, bent: 0, cad: 0,
     lo: -1, hi: 0.6, swung: false, pump: 0, armL: 0, armR: 0, deep: 0, from: 0, facing: 0, most: 1, near: 0, planned: false, rate: 1,
-    shape: 0, tip: 0, over: 0, low: 0, sit: 0, cap: 0, heldL: 0, heldR: 0, wantTip: 0, wantOver: 0, peak: 0, free: 0, sunk: 0, shaped: false, seat: false };
+    shape: 0, tip: 0, over: 0, low: 0, sit: 0, cap: 0, heldL: 0, heldR: 0, wantTip: 0, wantOver: 0, peak: 0, free: 0, sunk: 0, plant: 0, shaped: false, seat: false };
   for (const k of SPRINGS) G[k] = S();
   return G;
 }
@@ -61,7 +61,7 @@ export function resetGait(G) {
   G.on = false; G.fresh = true; G.swung = false; G.age = 0; G.w = 0; G.v0 = G.quick = G.acc = 0; G.share = G.effort = G.work = G.drive = 0;
   G.lean = G.pace = G.tilt = G.keep = G.calm = G.bent = G.pump = G.armL = G.armR = G.deep = G.from = G.facing = G.near = G.aim = G.along = 0; G.hold = 0;
   G.planned = false;
-  G.shape = G.tip = G.over = G.low = G.sit = G.cap = G.heldL = G.heldR = G.wantTip = G.wantOver = G.peak = G.free = G.sunk = 0; G.shaped = G.seat = false;
+  G.shape = G.tip = G.over = G.low = G.sit = G.cap = G.heldL = G.heldR = G.wantTip = G.wantOver = G.peak = G.free = G.sunk = G.plant = 0; G.shaped = G.seat = false;
   for (let i = 0; i < SPRINGS.length; i++) { const s = G[SPRINGS[i]]; s.x = 0; s.v = 0; }
 }
 function ease(G, s, goal, half, dt) {
@@ -262,7 +262,7 @@ function posture(a, G, v, dt, fwd, most, quit, arms) {
   let sit = 0;
   if (own > 0 && (mode === "loco" || !mode) && st.sector === 0 && dec > 1.5) {
     const shed = 1 - v / Math.max(G.peak, 1);
-    sit = smooth(1.8, 3.8, dec) * smooth(0.3, 1.8, -G.quick) * smooth(3, 4.5, G.peak) * (0.25 + 0.75 * smooth(0.15, 0.65, shed))
+    sit = smooth(1.8, 3.8, dec) * smooth(0.3, 1.8, -G.quick) * smooth(3, 4.5, G.peak) * (0.3 + 0.7 * smooth(0.1, 0.6, shed))
       * smooth(0.2, 1, v) * (1 - smooth(1.2, 2.5, Math.abs(a.turnRate))) * fwd * free;
     // Where effort.js was retuned for this body it already sits him back some.
     if (a.effort && a.effort.soft) sit *= 0.6;
@@ -278,10 +278,12 @@ export function settleShape(a, G, dt) {
   G.over = ease(G, G.sOver, G.wantOver * own, 0.12, dt);
   G.seat = false;
   G.low = G.over * TUNE.low;
+  // The hips come back over the feet for the last step.
+  G.plant = G.sit * smooth(0.8, 2.4, a.speed);
   const E = a.effort;
   G.sunk = E && E.live ? E.sink : 0;
   if (!G.measured && G.shape < 1e-3 && G.sit < 1e-3 && G.cap < 1e-3 && Math.abs(G.tip) + G.over < 1e-3) {
-    G.shaped = false; G.shape = G.sit = G.cap = G.tip = G.over = G.low = 0;
+    G.shaped = false; G.shape = G.sit = G.plant = G.cap = G.tip = G.over = G.low = 0;
     for (let i = SPRINGS.length - 6; i < SPRINGS.length; i++) { G[SPRINGS[i]].x = 0; G[SPRINGS[i]].v = 0; }
   }
 }
@@ -378,6 +380,12 @@ export function startRate(a, G, c, age, v, cs, old) {
   r = clamp(r, fit / (1 + TUNE.reach), fit / 0.78);
   r = clamp(r, 0.75, 1.4);
   return old + (r - old) * smooth(0.1, 0.35, age) * G.w;
+}
+// The first steps out of a stance keep their length.
+export function startStride(a, stride) {
+  const st = a.sel.st;
+  if (st.mode !== "start" || !a.gait.measured || !st.c.full || stride >= TUNE.open1) return stride;
+  return Math.max(stride, TUNE.open1 + (0.75 - TUNE.open1) * smooth(0.3, 0.6, st.age));
 }
 // Lean and swing over a start clip.
 export function overStart(a, G, c, t, age, dt) {

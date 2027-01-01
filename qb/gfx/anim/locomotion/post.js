@@ -2,8 +2,8 @@
 // warping, lean and foot locking.
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
 import { createFollow, follow, settleFollow } from "./steady.js";
-import { gaitTilt, swingArms } from "./gait-drive.js";
-import { shapeDrive, capHands } from "./gait-shape.js";
+import { gaitTilt, swingArms, startStride } from "./gait-drive.js";
+import { shapeDrive, capHands, easeReach } from "./gait-shape.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
@@ -142,8 +142,9 @@ export function postProcess(body, a, src, dt, opt) {
     const dw = clamp(warp - w0, Math.min(0, -most - turn), Math.max(0, most - turn));
     if (dt > 0 && dw !== warp - w0) { warp = body.warp.x = w0 + dw; body.warp.v = dw / dt; }
   } else warp = spring(body.warp, warp, 0.09, dt);
-  const sx = spring(body.sdx, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
-  const sz = spring(body.sdz, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
+  const D = a.gait && a.gait.on ? a.gait : null, len = D ? startStride(a, a.ctl.stride) : a.ctl.stride;
+  const sx = spring(body.sdx, opt.stride ? (len - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
+  const sz = spring(body.sdz, opt.stride ? (len - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
   const stride = 1 + sx + sz, keep = spring(body.keep, a.ctl.keepChest, 0.1, dt);
   const E = a.effort && a.effort.live ? a.effort : null;
   if (E && !(dt > 0) && !body.feet[0].seen && opt.plant) { body.sink.x = a.ctl.sink; body.tiltX.x = E.tx; body.tiltZ.x = E.tz; }
@@ -157,7 +158,6 @@ export function postProcess(body, a, src, dt, opt) {
     if (gz < 0) gz *= 1 - E.upright;
     gx = clamp(gx + E.tx, -0.36, 0.36); gz = clamp(gz + E.tz, -0.16, 0.22);
   }
-  const D = a.gait && a.gait.on ? a.gait : null;
   if (D && opt.lean) { gz = gaitTilt(D, a, gz, g); if (!(dt > 0) && !body.feet[0].seen) body.tiltZ.x = gz; }
   const tx = spring(body.tiltX, gx, 0.08, dt);
   const tz = spring(body.tiltZ, gz, 0.1, dt);
@@ -304,6 +304,7 @@ export function postProcess(body, a, src, dt, opt) {
   }
   P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
   forwardLegs(rig, P, fk);
+  if (D && D.shaped) easeReach(D, rig, gp, tg);
   if (opt.lock && opt.steady !== false) steadyLegs(body, a, P, fk, dt, jumped && dt > 0 && !!a.prior, c, s_);
   else for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s]);
   // The legs are placed already.

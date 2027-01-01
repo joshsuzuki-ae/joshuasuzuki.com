@@ -142,10 +142,7 @@ export function createBlend(a) {
     return hand.c ? overHandoff(hand, L, out, back) : out;
   }
   function loco(dt) {
-    if (hand.c) {
-      // A stride set afresh from outside takes its own arms.
-      if (phDist(st.phase, hand.ph) > 0.03) hand.c = null; else stepHandoff(hand, dt);
-    }
+    if (hand.c) stepHandoff(hand, dt);
     const v = dt ? spring(sp, a.speed, 0.025, dt) : sp.x;
     // Driving acceleration pulls in a lower, harder stride.
     const top = drive.length ? drive[drive.length - 1].speed : 0;
@@ -200,10 +197,9 @@ export function createBlend(a) {
     if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip);
     // Steps asked for by a layer, shorter as they quicken.
     let rate = a.gait.rate;
-    if (G && G.sit > 1e-3) rate *= 1 + TUNE.chop * G.sit;
+    if (G && G.plant > 1e-3) rate *= 1 + TUNE.chop * G.plant;
     if (rate !== 1) { st.freq *= rate; st.nominal *= rate; }
     st.phase = ph01(st.phase + st.freq * dt);
-    hand.ph = st.phase;
   }
 
   // ---- The driven gait (gait-drive.js).
@@ -319,7 +315,7 @@ export function createBlend(a) {
     if (joining && a.gait.measured && st.c.full && half && sector === 0) a.raw.over = beginHandoff(hand, st.c, st.t, st.rate, a.gait.wantTip);
     loco(0);
     joining = false;
-    if (half && fit >= 0 && a.started) st.phase = hand.ph = matchPhase(st.phase, fit);
+    if (half && fit >= 0 && a.started) st.phase = matchPhase(st.phase, fit);
     enter("loco", half);
   }
   function shot(mode, c, t, end, rate, half = 0.1) { st.guided = false; st.free = 1e9; st.c = c; st.t = t; st.end = Math.min(end, c.dur - 0.02); st.rate = rate; st.mix = mode === "cut" && !c.full ? 0.55 + 0.25 * smooth(4.5, 8, a.speed) : 0; enter(mode, half); }
@@ -553,8 +549,6 @@ export function createBlend(a) {
           cv = st.nominal; cx = 0; cz = 1; ctl.warp = clamp(rel, -0.5, 0.5);
         } else if (cs > 1.2 && v > 1) {
           cv = cs * st.rate; cx = channel(L, c, st.t, 8) / cs; cz = channel(L, c, st.t, 9) / cs;
-          // The first steps out of a stance keep their length.
-          if (st.mode === "start" && a.gait.on && a.gait.measured && c.full) cv = Math.min(cv, v / (TUNE.open1 + (0.75 - TUNE.open1) * smooth(0.3, 0.6, st.age)));
           ctl.warp = clamp(wrap(rel - Math.atan2(cx, cz)), -0.5, 0.5);
         }
         ctl.lean = c.full ? 0.3 : 0.5; ctl.keepChest = 0.5;

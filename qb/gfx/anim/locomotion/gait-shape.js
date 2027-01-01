@@ -12,9 +12,10 @@ export const SHAPE = {
   neck: 0.12, head: 0.42, // neck behind the trunk's line, head's share of it
   carry: 0.8, // how far neck and head are brought to that
   hang: 0.7, // share of the chest's turn the arms do not follow
-  chin: -0.15, soft: 0.1, // highest the hand swings against the head joint
-  sitBack: -0.15, sitMost: 0.35, // braking: lean aimed for, and most taken off
-  sitDown: 0.13, sitHips: 0.1, // hips down and back
+  chin: -0.19, soft: 0.12, // highest the hand swings against the head joint
+  give: 0.08, // share of the leg over which it eases into full stretch
+  sitBack: -0.2, sitMost: 0.4, // braking: lean aimed for, and most taken off
+  sitDown: 0.15, sitHips: 0.1, // hips down and back
   sitArms: 0.4, sitWide: 0.18, sitElbow: 0.5, // arms forward, out and bent for balance
 };
 
@@ -47,7 +48,7 @@ function turn(q, i, par, ang) { qaxis(R, 0, 1, 0, 0, ang); turnBy(q, i, par); }
 export function shapeDrive(G, rig, P, tg) {
   const w = G.shape, add = G.tip, sit = G.sit;
   if (w < 2e-3 && sit < 2e-3 && G.over < 1e-4 && add < 1e-4 && add > -1e-4) return;
-  const k = rig.legs[0].reach, q = P.q, moved = (G.over - SHAPE.sitHips * sit) * k, down = Math.max(0, SHAPE.sitDown * sit * k - G.sunk);
+  const k = rig.legs[0].reach, q = P.q, moved = (G.over - SHAPE.sitHips * G.plant) * k, down = Math.max(0, SHAPE.sitDown * sit * k - G.sunk);
   P.p[2] += moved;
   P.p[1] -= G.low * k + down;
   // A foot in the air goes part of the way with the hips.
@@ -121,8 +122,8 @@ export function capHands(G, rig, P) {
     if (w < 0.01) continue;
     const A = rig.arms[s], sh = A.up * 3, el = A.lo * 3, ha = A.ha * 3, fi = A.fi * 3;
     forwardBones(rig, q, fk, A.lo, A.fi + 1);
-    // The middle of the hand.
-    const y = (g[ha + 1] + g[fi + 1]) / 2;
+    // The knuckles, or the wrist when that is higher.
+    const y = Math.max(g[ha + 1], g[ha + 1] + (g[fi + 1] - g[ha + 1]) * 0.7);
     if (y <= knee) continue;
     const want = knee + s0 * (1 - Math.exp(-(y - knee) / s0));
     const z = (g[ha + 2] + g[fi + 2]) / 2, fw = z - g[sh + 2];
@@ -132,7 +133,7 @@ export function capHands(G, rig, P) {
     // rest from the shoulder.
     const e = lower(g[el + 1], g[el + 2], y, z, y + (want - y) * 0.45, k) * f;
     if (e > 1e-4) { turn(q, A.lo, A.up, e); forwardBones(rig, q, fk, A.lo, A.fi + 1); }
-    const a = lower(g[sh + 1], g[sh + 2], (g[ha + 1] + g[fi + 1]) / 2, (g[ha + 2] + g[fi + 2]) / 2, want, k) * f;
+    const a = lower(g[sh + 1], g[sh + 2], Math.max(g[ha + 1], g[ha + 1] + (g[fi + 1] - g[ha + 1]) * 0.7), (g[ha + 2] + g[fi + 2]) / 2, want, k) * f;
     if (a > 1e-4) turn(q, A.up, A.cl, a);
   }
 }
@@ -141,4 +142,18 @@ function lower(py, pz, y, z, want, k) {
   const up = y - py, fw = z - pz, r = Math.sqrt(up * up + fw * fw);
   if (r < 0.05 * k) return 0;
   return clamp(Math.atan2(up, fw) - Math.asin(clamp((want - py) / r, -1, 1)), 0, 0.6) * smooth(0.05 * k, 0.15 * k, r);
+}
+
+// A driving leg pushed out behind the hips comes to full stretch softly,
+// so that the knee does not snap as the foot leaves the turf.
+export function easeReach(G, rig, gp, tg) {
+  const w = Math.max(G.shape, smooth(0, 0.05, G.over));
+  if (w < 0.01) return;
+  for (let s = 0; s < 2; s++) {
+    const L = rig.legs[s], h = L.th * 3, o = s * 3, x = tg[o] - gp[h], y = tg[o + 1] - gp[h + 1], z = tg[o + 2] - gp[h + 2];
+    const d = Math.sqrt(x * x + y * y + z * z), span = SHAPE.give * L.reach, from = L.reach * 0.99 - span;
+    if (d <= from) continue;
+    const f = 1 + ((from + span * (1 - Math.exp((from - d) / span))) / d - 1) * w;
+    tg[o] = gp[h] + x * f; tg[o + 1] = gp[h + 1] + y * f; tg[o + 2] = gp[h + 2] + z * f;
+  }
 }
