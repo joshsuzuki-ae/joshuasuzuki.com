@@ -67,8 +67,6 @@ function watch({ formation = "gunDoubles", concept = "curlFlat", outside = false
   return c;
 }
 const live = (t) => (s) => s.phase === "live" && s.t >= t - 1e-6;
-// Seconds the snap flies. The simulation settles it at the snap.
-const snapped = (c) => M.ball.snapDuration(c.run(live(0)).s);
 const inGrip = (c, what) => {
   assert.equal(c.man.layer, "eyes", what);
   assert.ok(angle(c.out.pose.nose, c.info.ballPose.nose) < 1 && angle(c.out.pose.lace, c.info.ballPose.lace) < 1, `${what}: the drawn ball is off the grip`);
@@ -76,7 +74,7 @@ const inGrip = (c, what) => {
 };
 
 for (const type of ["bullet", "lob"]) test(`the drawn ball stays in the grip from the snap until a ${type} leaves`, () => {
-  const c = watch(), s = c.s, snap = snapped(c);
+  const c = watch(), s = c.s, snap = M.ball.snapDuration(s);
   c.run(live(snap + 0.05));
   assert.ok(c.man.grip.eyes.show > 1, "caught with the laces elsewhere");
   assert.ok(angle(c.out.pose.nose, c.info.ballPose.nose) < 6, "caught end-on, as the hands hold it");
@@ -102,7 +100,7 @@ for (const type of ["bullet", "lob"]) test(`the drawn ball stays in the grip fro
 
 test("a throw straight out of the catch keeps the laces where they were", () => {
   for (const after of [0.05, 0.15]) {
-    const c = watch(), s = c.s, at = snapped(c) + after;
+    const c = watch(), s = c.s, at = M.ball.snapDuration(s) + after;
     c.run(live(at));
     assert.ok(c.man.grip.eyes.show > 1.2, "still rolled off the grip");
     let was = c.out.pose.lace.slice(), most = 0, into = -1;

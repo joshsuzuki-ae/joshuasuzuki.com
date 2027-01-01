@@ -102,9 +102,11 @@ function toSeg(p, a, b) {
 // Plays one snap. curve: null for no turn, "own" for the tree's model, or
 // a createModel. tell: false turns the camera but withholds frame.headTurn.
 // act: { at, kind: "throw" | "move" | "run", to: "rb" to throw to the back }. all: pose every player.
-// dt: seconds a frame, or a function of the frame number. hides: leave out
-// backs near the camera once the ball is thrown, as main.js does.
-export function run(M, name, { curve = null, tell = true, act = null, until = 2.2, aspect = 16 / 9, all = false, layers = all ? true : ["eyes"], look = null, each = null, extra = null, level = "full", dt: step = DT, hides = false } = {}) {
+// dt: seconds a frame, or a function of the frame number. fixed: step the
+// simulation at its own rate under any dt and draw ahead of it, as the
+// game does. hides: leave out backs near the camera once the ball is
+// thrown, as main.js does.
+export function run(M, name, { curve = null, tell = true, act = null, until = 2.2, aspect = 16 / 9, all = false, layers = all ? true : ["eyes"], look = null, each = null, extra = null, level = "full", dt: step = DT, fixed = false, hides = false } = {}) {
   const { engine, view: V, turn: T, sk } = M;
   const s = makeSnap(M, name), id = s.qb.id;
   const core = M.core.createCore({ clips: M.clips, theme: M.theme, builds: M.builds, layers });
@@ -119,7 +121,7 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
   const steady = M.interp.createSteadyEye();
   const isUnder = M.old.snapDuration(s) <= M.old.SNAP_TIME.center;
   const frames = [];
-  let now = 1, first = true, hidden = false, eye = null, head = null, off = null, seat = null, steadyAt = 0, n = 0, done = false, ok = null, windup;
+  let now = 1, first = true, hidden = false, eye = null, head = null, off = null, seat = null, steadyAt = 0, n = 0, done = false, ok = null, windup, owed = 0;
   const joint = (m, b) => sk.toWorld(m.frame, sk.P(m.fk, b));
   for (let i = 0; i < 1500 && (s.phase === "presnap" || (s.t < until && s.phase !== "dead")); i++) {
     if (s.phase === "presnap") {
@@ -134,7 +136,10 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
       }
     }
     const dt = s.phase === "presnap" ? DT : typeof step === "function" ? step(i) : step;
-    engine.step(s, dt);
+    if (fixed && s.phase !== "presnap") {
+      for (owed += dt; owed >= DT - 1e-9 && s.phase !== "dead"; owed -= DT) engine.step(s, DT);
+      ctx.lead = Math.max(0, owed);
+    } else engine.step(s, dt);
     // Only the last moments before the snap are drawn.
     if (s.phase === "presnap" && n < 3) continue;
     now += dt;
@@ -142,6 +147,7 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     if (look) ctx.look.yaw = look(t);
     Object.assign(ctx, { eye, head, qbX: s.qb.x, qbY: s.qb.y, holding: !!windup });
     ctx.ball = [s.ball.x ?? s.qb.x, s.ball.y ?? s.qb.y, s.ball.z ?? 1.5];
+    if (fixed) { ctx.qbX += s.qb.vx * ctx.lead; ctx.qbY += s.qb.vy * ctx.lead; V.ballAhead(s, ctx.lead, ctx.ball); }
     V.updateView(view, s, ctx, dt);
     V.cameraOf(view, now, cam, aspect);
     if (host) { T.stepTurn(host, view, s, { ...ctx, turn: level }, dt, first); T.turnOn(host, view, cam); }
@@ -152,7 +158,7 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     core.look(lens);
     const gone = hides && (s.phase === "air" || s.phase === "yac") ? s.offense.filter((p) => backs.includes(p.id) && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3).map((p) => p.id) : [];
     const hide = hidden ? new Set([...others, id]) : others.length || gone.length ? new Set([...others, ...gone]) : undefined;
-    const f = { state: s, theme: M.theme, now, lead: 0, cut: first, eyes: id, eyesUp: view.over, steadyEye: true, handBob: 1, headTurn: told, windup, hide, ...(extra ? extra(s) : null) };
+    const f = { state: s, theme: M.theme, now, lead: ctx.lead, cut: first, eyes: id, eyesUp: view.over, steadyEye: true, handBob: 1, headTurn: told, windup, hide, ...(extra ? extra(s) : null) };
     const d = core.update(f);
     if (core.layerErrors.length) throw core.layerErrors[0].err;
     const o = under.step(core.drawn || f, d, lens);
@@ -162,9 +168,9 @@ export function run(M, name, { curve = null, tell = true, act = null, until = 2.
     const raw = me ? me.eye.slice() : null;
     let e = raw;
     if (me) {
-      const q = steady.place(me.eye[0] - s.qb.x, me.eye[1] - s.qb.y, Math.min(0.1, now - steadyAt), s.phase === "air" || s.phase === "yac", first || !seat);
+      const q = steady.place(me.eye[0] - ctx.qbX, me.eye[1] - ctx.qbY, Math.min(0.1, now - steadyAt), s.phase === "air" || s.phase === "yac", first || !seat);
       steadyAt = now;
-      e = [s.qb.x + q[0], s.qb.y + q[1], me.eye[2]];
+      e = [ctx.qbX + q[0], ctx.qbY + q[1], me.eye[2]];
     }
     const at = [cam.x, cam.y, cam.z];
     if (e && seat && Math.hypot(cam.x - seat[0], cam.y - seat[1]) <= M.interp.seatedWithin(f, 0.2)) { at[0] += e[0] - seat[0]; at[1] += e[1] - seat[1]; }
