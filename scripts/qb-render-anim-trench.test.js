@@ -186,7 +186,8 @@ test("a receiver who turns to block in mid-stride eases into it, and a cut still
   const run = (c, n, cut = false) => { let d; for (let i = 0; i < n; i++) { play.tick(); now += DT; d = c.update(frame(cut && !i)); } return d; };
   const c = core();
   let d = run(c, 1, true);
-  while (!(s.phase === "live" && s.t > 0.6)) d = run(c, 1);
+  while (!play.over && !(s.phase === "live" && s.t > 0.6)) d = run(c, 1);
+  assert.equal(s.phase, "live");
   const free = d.men.filter((m) => m.it.p.side === "O" && m.it.p.pos === "WR" && !m.trench && m.anim && m.anim.started && m.wL === 1);
   assert.ok(free.length >= 2, `${free.length} receivers running`);
   const [a, b] = free.map((m) => m.it.p);
