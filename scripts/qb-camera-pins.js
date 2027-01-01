@@ -1,0 +1,61 @@
+// Snaps the camera tests are pinned to, one a line. When the engine moves
+// an outcome, put another snap that passes the same test in its place.
+import assert from "node:assert/strict";
+import { command, step } from "../qb/js/sim/engine.js";
+import * as T from "../qb/fp/js/camera/replay-tape.js";
+import { createIncompleteTail } from "../qb/fp/js/incompletion-tail.js";
+import { DT, played, record, snap } from "./qb-camera-plays.js";
+
+// [date, book, move, at, type] is played without the answer key: `move` is
+// a receiver's id, "run" or "hold", and `at` the seconds past the top of
+// the drop it is made. [date, book, how] goes to played().
+export const PINS = {
+  editDeep: ["2026-12-31", "reid", "deep"],
+  editShort: ["2026-12-30", "johnson", "o_Z", 0, "touch"],
+  editRun: ["2026-12-30", "shanahan", "run", 0.5],
+  endTackle: ["2026-12-29", "mccarthy", "best"],
+  endCatch: ["2027-01-22", "mccarthy", "o_H", 0.6, "touch"],
+  endTouchdown: ["2027-01-04", "johnson", "o_Z", 0, "bullet"],
+  endPick: ["2027-01-24", "mcvay", "o_X", 0, "bullet"],
+  endRun: ["2026-12-30", "shanahan", "run", 0.5],
+  endOut: ["2027-01-03", "mccarthy", "o_H", 1.2, "touch"],
+  venueSack: ["2026-12-30", "shanahan", "hold"],
+  watchNear: ["2027-02-01", "mccarthy", "o_RB", -0.6, "bullet"],
+  watchScore: ["2027-01-13", "mccarthy", "o_X", 0, "bullet"],
+  // [date, book, at, who] for the helmet replay's crossings.
+  crossThrown: ["2027-01-15", "shanahan", "deep", "o_RB"],
+  crossEscape: ["2026-12-28", "johnson", 1.0, "o_RB"],
+  crossStep: ["2027-01-24", "mcvay", 1.6, "d_RDT"],
+  // [date, book, turn] for the head turn's tags.
+  tagsMouse: ["2026-12-27", "shanahan"],
+  tagsSmall: ["2026-12-28", "mcvay", 1],
+  tagsKept: ["2026-12-28", "mcvay", 1],
+  tagsKeptTouch: ["2026-12-28", "mcvay", -1],
+};
+
+export const pinnedAt = (s, at) => Math.max(0.5, s.drop.setTime + at);
+
+// The snap of a pin, taped as played() in qb-camera-plays.js tapes one.
+export function pinned([date, book, move, at, type = "bullet"]) {
+  if (at === undefined) return played(date, book, move);
+  const s = snap(date, book), frames = [], when = pinnedAt(s, at);
+  let done = move === "hold";
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!done && s.phase === "live") {
+      if (move !== "run") command(s, { type: "look", id: move });
+      if (s.t >= when) {
+        const ok = command(s, move === "run" ? { type: "run", decidedAt: s.t } : { type: "throw", id: move, throwType: type });
+        done = ok !== false || s.t > when + 1;
+      }
+    }
+    step(s);
+    record(s, frames);
+  }
+  assert.equal(s.phase, "dead");
+  const tail = createIncompleteTail(s, { missTapeT: frames.length * DT });
+  for (let i = 0; i < 600 && tail && !tail.done; i++) {
+    tail.step(DT);
+    record(s, frames);
+  }
+  return { s, frames, play: T.readPlay(s, frames) };
+}

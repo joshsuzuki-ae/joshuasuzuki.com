@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DT, PLAYS_OF, SHAPES, WORLD, KEYS, played, handedOff, build, inside, rig } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 import { replayAngles } from "../qb/fp/js/camera/replay.js";
 import { createAfter, AFTER_REST } from "../qb/fp/js/camera/replay-after.js";
 import { createCarryOn } from "../qb/fp/js/camera/carry-on.js";
@@ -15,14 +16,14 @@ import { bodyOf } from "../qb/gfx/anim/pairs/replay.js";
 import { readFrame, drawArt } from "../qb/gfx/overlay/plan.js";
 
 const PLAYS = {
-  tackle: played(...PLAYS_OF.best),
-  catch: played("2026-12-28", "reid", "deep"),
-  touchdown: played("2027-01-04", "johnson", "best"),
-  interception: played("2026-12-27", "shanahan", "deep"),
+  tackle: pinned(PINS.endTackle),
+  catch: pinned(PINS.endCatch),
+  touchdown: pinned(PINS.endTouchdown),
+  interception: pinned(PINS.endPick),
   sack: played(...PLAYS_OF.sack),
-  scramble: played(...PLAYS_OF.scramble),
+  scramble: pinned(PINS.endRun),
   handoff: handedOff(),
-  outOfBounds: played("2027-01-02", "shanahan", "best"),
+  outOfBounds: pinned(PINS.endOut),
 };
 const AWAY = played(...PLAYS_OF.away);
 const cam = (c) => KEYS.map((k) => c[k]);
@@ -63,7 +64,9 @@ function rests(speeds, what) {
 }
 
 test("every ending runs on past the whistle, holds its men and comes to rest", () => {
-  assert.ok(PLAYS.catch.play.len - PLAYS.catch.play.arrive < 0.05);
+  // Hit as he catches it: a struggle may follow before the whistle.
+  const { s: hit, play: caught } = PLAYS.catch;
+  assert.ok((hit.tackle ? hit.tackle.t0 : caught.len) - caught.arrive < 0.05);
   assert.ok(PLAYS.touchdown.s.result.td && PLAYS.outOfBounds.s.result.oob);
   assert.deepEqual(["interception", "sack", "scramble", "handoff"].map((k) => PLAYS[k].s.result.kind), ["int", "sack", "scramble", "run"]);
   for (const [name, P] of Object.entries(PLAYS)) {

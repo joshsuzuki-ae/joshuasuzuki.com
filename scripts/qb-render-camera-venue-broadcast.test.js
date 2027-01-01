@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DT, KEYS, PLAYS_OF, SHAPES, WORLD, played, build, shotAt, inside } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import * as venue from "../qb/gfx/camera/venue.js";
 import { backdropOf, lightOf, look, glare, worth } from "../qb/gfx/camera/venue-backdrop.js";
@@ -14,7 +15,7 @@ const { stageFor } = venue;
 const KINDS = ["open", "mast", "span", "halo", "heritage", "cauldron"];
 const BOWL = { hw: 39.67, hl: 74, depth: 66, top: 55 };
 const NORTH = Math.PI / 2;
-const DEEP = played(...PLAYS_OF.deep), BEST = played(...PLAYS_OF.best), SACK = played(...PLAYS_OF.sack);
+const DEEP = played(...PLAYS_OF.deep), BEST = played(...PLAYS_OF.best), SACK = pinned(PINS.venueSack);
 
 // A ring of seats, low across the north end when `gap`.
 function seats(gap) {
