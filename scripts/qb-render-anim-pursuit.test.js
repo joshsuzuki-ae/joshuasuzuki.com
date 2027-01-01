@@ -54,6 +54,12 @@ const hip = (m) => m.fk.gp[4];
 // When the tackler gets to the carrier; the whistle may come later.
 const hitOf = (s) => (s.tackle ? s.tackle.t0 : s.t);
 const span = (m) => Math.hypot(m.fk.gp[30] - m.fk.gp[60], m.fk.gp[32] - m.fk.gp[62]);
+// Degrees the trunk leans off upright, hips to shoulders.
+function lean(m) {
+  const g = m.fk.gp, mid = (a, b, k) => (g[a * 3 + k] + g[b * 3 + k]) / 2;
+  const [x, y, z] = [0, 1, 2].map((k) => mid(8, 18, k) - mid(12, 22, k));
+  return (Math.atan2(Math.hypot(x, z), y) * 180) / Math.PI;
+}
 
 test("a chaser drives from afar, gathers in front and reaches from behind", () => {
   const read = (...a) => mods.pursuit.readChase({}, ...a);
@@ -90,28 +96,33 @@ test("only a carried ball is chased", () => {
   assert.equal(carriedFor({ ...s, tape: true, qbRunner: true, crossedAt: 2 }, q), 1);
 });
 
-test("the tackler sinks and spreads before the hit, and lets go after the whistle", () => {
+test("the tackler sinks before the hit, spreads and leans into it, and lets go after the whistle", () => {
   const end = snap("tackle").finish().state, by = end.result.by, hit = hitOf(end);
   const p = snap("tackle"), s = p.state;
   p.until(() => s.phase === "air", "air");
   const c = core(), plain = core({ layers: [] }), v = show(c, s), w = show(plain, s);
-  let drop = 0, wide = 0, n = 0, early = 0;
+  let drop = 0, wide = 0, tilt = 0, n = 0, k = 0, early = 0;
   while (!p.over && s.phase !== "dead") {
     p.tick(); p.tick();
     const d = v.frame(1 / 30), e = w.frame(1 / 30);
     if (s.phase === "air") early += driven(d).length;
     for (const m of driven(d)) assert.equal(m.it.p.side, "D");
     if (s.phase === "yac" && s.t > hit - 0.5 && s.t < hit - 0.15) {
-      drop += hip(man(e, by)) - hip(man(d, by)); wide += span(man(d, by)) - span(man(e, by)); n++;
+      drop += hip(man(e, by)) - hip(man(d, by)); n++;
       if (n === 3) {
         const was = man(d, by).fk.gp.slice();
         assert.deepEqual(man(v.frame(0), by).fk.gp, was, "a held frame holds");
       }
     }
+    // The hands stay in while he gathers and go out for the wrap at the end.
+    if (s.phase === "yac" && s.t > hit - 0.15 && s.t <= hit + 0.05) {
+      wide += span(man(d, by)) - span(man(e, by)); tilt += lean(man(d, by)); k++;
+    }
   }
   assert.equal(early, 0, "nobody chases before the catch");
   assert.ok(n > 5 && drop / n > 0.04, `hips drop ${(drop / n).toFixed(3)}`);
-  assert.ok(wide / n > 0.1, `hands spread ${(wide / n).toFixed(3)}`);
+  assert.ok(k > 3 && wide / k > 0.1, `hands spread ${(wide / k).toFixed(3)}`);
+  assert.ok(tilt / k > 32 && tilt / k < 68, `leans ${(tilt / k).toFixed(1)} into the hit`);
   sane(c, v.d);
   for (let i = 0; i < 45; i++) v.frame(1 / 30);
   sane(c, v.d);
@@ -119,17 +130,23 @@ test("the tackler sinks and spreads before the hit, and lets go after the whistl
 });
 
 test("a cut into a tape shows the chase at once, also enlarged and in slow motion", () => {
-  const p = snap("tackle").finish(), s = p.state, by = s.result.by, at = hitOf(s) - 0.35;
+  const p = snap("tackle").finish(), s = p.state, by = s.result.by, hit = hitOf(s), at = hit - 0.35;
+  // Up to the hit; past it he settles into the wrap.
   const play = (c, more, dt) => {
-    let now = 5, d;
-    for (let i = 0; i < 12; i++) d = c.update({ state: s, theme: env.theme, now: (now += 1 / 30), lead: 0, replay: true, cut: !i, tape: tapeAt(p, at + i * dt), ...more });
+    let now = 5, d, first, low = 0, n = 0;
+    for (let i = 0; i < 12 && at + i * dt <= hit + 0.05; i++) {
+      d = c.update({ state: s, theme: env.theme, now: (now += 1 / 30), lead: 0, replay: true, cut: !i, tape: tapeAt(p, at + i * dt), ...more });
+      if (!i) first = man(d, by).layer;
+      low += hip(man(d, by)); n++;
+    }
     sane(c, d);
-    return { d, now };
+    return { d, now, low: low / n, first };
   };
   for (const [more, dt] of [[{}, 1 / 30], [{ scale: 1.75, ballScale: 1.5 }, 1 / 20], [{ scale: 1.14 }, 0.004]]) {
-    const c = core(), { d, now } = play(c, more, dt), e = play(core({ layers: [] }), more, dt).d;
+    const c = core(), { d, now, low, first: landed } = play(c, more, dt), e = play(core({ layers: [] }), more, dt);
+    assert.equal(landed, "pursuit", "chasing from the first frame");
     assert.equal(man(d, by).layer, "pursuit");
-    assert.ok(hip(man(e, by)) - hip(man(d, by)) > 0.04, "hips are low");
+    assert.ok(e.low - low > 0.04, `hips are low (${(e.low - low).toFixed(3)})`);
     // Scrubbed back before the catch, then forward again.
     const back = c.update({ state: s, theme: env.theme, now: now + 0.03, lead: 0, replay: true, tape: tapeAt(p, s.yacStart - 0.3, true), ...more });
     sane(c, back);
