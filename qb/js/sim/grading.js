@@ -5,8 +5,8 @@ import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
-import { keyHasAnswer } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
+import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -89,8 +89,9 @@ function gradePlay(state) {
   const kc = !isPureRun && state.analysis && state.protectionReview && state.analysis.calls ? state.analysis.calls : null;
   const an = !isPureRun && keyFits(state) ? state.analysis : null;
   // The key's answers and the read the card leads with (read-ladder.js
-  // keyView): one answer, or two on a key at the line that another read
-  // beats, and there the answer isn't always the key's first read. When
+  // keyView): one answer, two where it has a twin on the same route, or two
+  // on a key at the line that another read beats, and there the answer isn't
+  // always the key's first read. When
   // Situations mode attaches `state.clockCtx`, clockKeyView filters reads
   // the clock makes wrong (opt-in; off for Daily).
   const view = clockKeyView(state, an, keyView(state, an));
@@ -120,6 +121,7 @@ function gradePlay(state) {
       const o = view.answers[1];
       const q = state.byId[o.id];
       best.second = { id: o.id, label: q.label, route: ROUTES[o.route] ? ROUTES[o.route].name : q.route ? q.route.name : q.routeKey, type: o.type, t: o.idealT, worth: worthOf(o) };
+      if (an.twin === o.id) best.second.twin = true;
     }
     // The moment he snapped can change the route the key threw to (a man
     // still in jet motion runs the flat): the answer is the key's route, and
@@ -146,7 +148,7 @@ function gradePlay(state) {
     const called = calledAnswer(state, an);
     if (called) {
       const [was, now] = [readWorth(state, called).value, readWorth(state, view.top).value];
-      const same = called.id === b.id && called.route === b.route;
+      const same = (called.id === b.id && called.route === b.route) || (!!best.second && !!best.second.twin && called.id === best.second.id && called.route === view.answers[1].route);
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
       if (played || !same || none) best.under = callsWords(state);
@@ -339,6 +341,7 @@ function gradePlay(state) {
     // Where the press falls on the read's ladder (beatVerdict).
     const v = verdictOf(state, an, oracleRead, ti.commandT ?? ti.t, view);
     checks.verdict = v.verdict;
+    if (v.rushed) checks.rushed = v.rushed;
     checks.timing = v.timing;
     // Whether this release earns the read its worth (read-ladder.js): the one
     // test, which the no-pick rule reads too (engine.js rightReadOnTime).
@@ -349,7 +352,7 @@ function gradePlay(state) {
       checks.lateBy = v.lateBy;
       notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     // (Not on a key with no answer: nobody was there to be thrown open.)
-    } else if (v.verdict === "anticipation" && !none) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
+    } else if (v.verdict === "anticipation" && !none) notes.push(oracleRead.noBreak ? "Anticipation: the ball was out ahead of his moment, and he was ready for it." : "Anticipation: the ball was out before he broke. That's throwing a guy open.");
     else if (v.verdict === "early" && !view.credited(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
     // (Where the card's reason or its tape says a shade early: the card shows when the ball left his hand, not when he pressed.)
     else if (v.verdict === "step" && (view.credited(oracleRead) || view.isAnswer(oracleRead))) notes.push(`A shade early: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
@@ -436,7 +439,7 @@ function gradePlay(state) {
   checks.accuracy = missed && own ? "miss" : "on";
 
   if (r.kind === "int") {
-    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state, !(free && offSchedule && !held)));
+    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead, checks.rushed) : intNote(state, !(free && offSchedule && !held)));
     const g = done("Pick", { kind: "throw", onTime, optionRead, offSchedule, openThen });
     if (g.play !== null && g.play > -1 && !offSchedule && oracleRead && oracleRead.int < DANGER_INT) {
       g.notes.push(`Graded on the decision (${pct(oracleRead.int)} pick risk on that read), not the bounce: not a danger play.`);
@@ -601,10 +604,10 @@ function rawPlayGrade(state, checks, ctx, out) {
       if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
       if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
       if (ctx.offSchedule) {
-        if (!leftUnderPressure(state)) return out(-0.5, `Left a clean pocket and threw it away.${answer && answer.value >= 0.25 ? ` ${state.byId[answer.id].label} was the answer.` : ""}`);
+        if (!leftUnderPressure(state)) return out(-0.5, `Left a clean pocket and threw it away.${answer && answer.value >= ANSWER_WORTH ? ` ${state.byId[answer.id].label} was the answer.` : ""}`);
         return out(0, "Got outside under pressure and threw it away: the expected play.");
       }
-      if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
+      if (ti.pressure === "clean" && answer && answer.value >= ANSWER_WORTH) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
     default:
@@ -832,7 +835,7 @@ function freeSack(state, checks, ctx, out, charge) {
   }
   const m = state.free.footwork || null;
   const answer = ctx.an && ctx.view.last;
-  const there = !ctx.none && (!answer || answer.value >= 0.25);
+  const there = !ctx.none && (!answer || answer.value >= ANSWER_WORTH);
   // Cutting the drop well short is his doing unless the rush made him.
   const cut = there ? cutShort(state) : null;
   // After escaping pressure the hold is timed at the commitment, for as long
@@ -1041,9 +1044,11 @@ function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
 // 0 whatever became of the ball. Picked, or with a defender on it (broken up,
 // tipped, or knocked loose at the catch), the card doesn't call that the
 // expected play.
-function stepWhy(state, isAnswer) {
+// (Rushed: thrown well ahead of his break, or before the passer's feet were set.)
+const RUSHED_WHY = { break: "too far ahead of his break", feet: "before your feet were set" };
+function stepWhy(state, isAnswer, rushed = null) {
   const r = state.result;
-  const what = isAnswer ? "Between the beats, a shade before he came clear" : "A sound read, between the beats, a shade before he came clear";
+  const what = rushed ? `${isAnswer ? "A" : "A sound read, a"} shade early, ${RUSHED_WHY[rushed]}` : isAnswer ? "Between the beats, a shade before he came clear" : "A sound read, between the beats, a shade before he came clear";
   return r.kind === "int" || defended(r) || r.why === "contested" ? `${what}.` : `${what}: the expected play.`;
 }
 
@@ -1067,7 +1072,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   // was before anything the key studied, what the key knows at a beat it
   // found unsound, the step, then the read's worth.
   const credited = tag === "B" || tag === "A";
-  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
+  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, BEAT_SHARE * answer.value, isAnswer);
   let g;
   let why;
   if (credited && (v === "earlyBeat" || v === "lateBeat" || v === "lateGone")) {
@@ -1075,7 +1080,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // (The card says a defender had him: the film room doesn't call him open.)
     checks.beatMinus = true;
   }
-  else if (credited && v === "step") [g, why] = [0, stepWhy(state, isAnswer)];
+  else if (credited && v === "step") [g, why] = [0, stepWhy(state, isAnswer, checks.rushed)];
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
@@ -1101,7 +1106,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // Once late the grade only falls: past a later beat the key found
     // unsound, never better than that beat's minus.
     const gone = credited && checks.verdict === "late" && !checks.keeps ? laterBeat(rd) : null;
-    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, SOUND_SHARE * answer.value) && beatMinus(gone) < v) {
+    if (gone && (gone === rd.other || laterMoment(state, rd, isAnswer ? rd : answer, ctx.view)) && !soundAt(gone, BEAT_SHARE * answer.value) && beatMinus(gone) < v) {
       const [floor, said] = unsoundBeat(state, rd, "late", isAnswer);
       return out(floor, said);
     }
@@ -1290,19 +1295,18 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const goal = at ? at.y >= GOAL_OPP : false;
   const room = windowAt(state, ci, !!ctx.inside);
   const pressured = ti.pressure !== "clean" || !!ti.hit;
-  let v = 0;
   // Out of the pocket there's no beat to be on time to; "on the money" only
   // for a ball he could catch.
   const when = ctx.offSchedule ? "on the move" : "on time";
   const how = r.kind === "complete" || r.why === "dropped" ? `${when} and on the money` : when;
-  let why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}.` : `Underneath, ${how}.`;
-  if (air >= VERY_DEEP && room >= OPEN_DEEP) [v, why] = [1.5, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
-  else if (air >= DEEP && room >= OPEN_DEEP) [v, why] = [1, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
-  else if ((air >= state.togo || goal) && air >= 5) [v, why] = [0.5, `Through the sticks in the air: ${Math.round(air)} yards, ${how}.`];
-  else why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}: the expected play.` : `Underneath, ${when}: the expected play.`;
-  if (air >= NARROW_AIR && ((room <= NARROW && room >= OPEN_DEEP) || pressured)) {
+  const rung = rungOf(air, room, air >= state.togo || goal);
+  let v = rung.value;
+  let why = v >= 1 ? `A dime: ${Math.round(air)} yards in the air, ${how}.`
+    : v > 0 ? `Through the sticks in the air: ${Math.round(air)} yards, ${how}.`
+    : air >= LADDER.sticks ? `${Math.round(air)} yards in the air, ${when}: the expected play.` : `Underneath, ${when}: the expected play.`;
+  if (rung.narrow || (pressured && air >= LADDER.narrowAir)) {
     v += 0.5;
-    why = `${why.replace(/:? the expected play\.$/, ".")} ${room <= NARROW && room >= OPEN_DEEP ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
+    why = `${why.replace(/:? the expected play\.$/, ".")} ${rung.narrow ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
   }
   return lift(v, why);
 }
@@ -1325,7 +1329,7 @@ const HELD_PAST = 0.5;
 function passedUp(state, ctx) {
   // (Timed from the answer whose moment comes last: with two, he may have been waiting for the second.)
   const a = ctx.an && ctx.view.last;
-  if (!a || a.value < 0.25) return false;
+  if (!a || a.value < ANSWER_WORTH) return false;
   const ti = state.throwInfo;
   // Timed at the decision: the press that left the pocket (decidedAt, from a
   // game that slows time for the choice) or the throw's press.
@@ -1376,7 +1380,7 @@ function sackGrade(state, checks, ctx, at = downAt(state)) {
   // A press the rusher beat is excused only if it came inside the allowance.
   const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
   const queued = !!press && press.t0 <= limit;
-  const heldPast = answer && answer.value >= 0.25 && at > limit && !queued;
+  const heldPast = answer && answer.value >= ANSWER_WORTH && at > limit && !queued;
   const heldLong = !answer && at > limit && !queued;
   if (heldPast || heldLong) {
     const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
@@ -1424,23 +1428,23 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // left, from the picture's scale (engine.js readSnapshot: 0.7 is a dead heat
 // between the ball and the first defender to the catch, more when the ball is
 // there first). A word should mean about the same chance of a catch on any throw,
-// and one cut on the picture's scale doesn't: under 0.4 a deep throw is
-// caught about one time in eight and a short one nearly half the time. So
-// the cuts go by how far downfield the man is at the release (FILM_BANDS).
-// Measured on 19,728 throws over 600 Daily snaps (every keyed read at its
-// moment and 0.3 s either side), the words then stand for:
-//   open     caught about 83% (84% short, 79% in the middle, 80% deep)
-//   even     about 64% (63%, 65%, 63%)
-//   tight    about 44% (51%, 42%, 50%)
-//   covered  about 22% (36%, 24%, 13%)
+// and one cut on the picture's scale doesn't quite: under 0.4 a throw from
+// 6 yards or more downfield is caught about one time in five and a shorter
+// one one time in three. So the cuts go by how far downfield the man is at
+// the release (FILM_BANDS). From 6 yards on "even" starts at the dead heat.
+// Measured on 2,749 throws over 400 snaps, the words then stand for:
+//   open     caught about 89% (90% short, 85% from 6 yards)
+//   even     about 70% (72%, 67%)
+//   tight    about 45% (48%, 44%)
+//   covered  about 19% (22%, 18%)
 // The man thrown to on a keyed throw is named from the key's own numbers for
 // that throw (how often the key's throws to him at that moment are caught,
 // the card's "Every throw" column), which know what the picture at the
 // release can't: a defender running the other way, a window that opens as
 // the ball flies. FILM_RATES puts the key's rate on the same words: played
 // again with fresh dice, a throw the key caught 6 times in 8 or more is
-// caught 78% and up, 4 or 5 in 8 is 60 to 69%, 3 in 8 is 41%, and 2 in 8 or
-// fewer is 29% and down.
+// caught 81% and up, 4 or 5 in 8 is 50 to 66%, 3 in 8 is 40%, and 2 in 8 or
+// fewer is about 30% and down.
 // "Open" takes both. Eight throws can't tell 7 in 8 from a contest that went
 // the receiver's way: where the key caught 6 or 7 of 8 and the picture at
 // the release says less than open, fresh throws are caught 67% with a
@@ -1450,10 +1454,10 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // says less), and "even" otherwise. The word never follows what happened to
 // the ball: the same throw reads the same caught or broken up.
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
-const FILM_BANDS = [
-  { under: 6, cuts: [1.0, 0.4, 0.1] },
+export const FILM_BANDS = [
+  { under: 6, cuts: [1.0, 0.55, 0.3] },
   { under: 18, cuts: [1.0, 0.7, 0.4] },
-  { under: Infinity, cuts: [1.0, 0.7, 0.5] },
+  { under: Infinity, cuts: [1.0, 0.7, 0.4] },
 ];
 const FILM_RATES = [0.75, 0.5, 0.3];
 const SCALE_TOP = 1.4;
@@ -1764,8 +1768,9 @@ function pocketNote(state) {
 
 // The step, picked: the note ties the pick to the press. (The key found the
 // throw unsound that early; the moment is his in every game.)
-function stepPickNote(state, rd) {
+function stepPickNote(state, rd, rushed = null) {
   const who = namedDefender(state.byId[state.result.by]);
+  if (rushed) return `Picked${who ? ` by ${who}` : ""}: the ball was out ${rushed === "feet" ? "before your feet were set" : `too far ahead of the ${routeWord(state, rd)}'s break`}. Wait for the beat.`;
   return `Picked${who ? ` by ${who}` : ""}: the ball was out before the ${routeWord(state, rd)} came clear${who ? " of him" : ""}. Wait for the beat.`;
 }
 

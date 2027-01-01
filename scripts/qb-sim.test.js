@@ -80,6 +80,7 @@ async function load() {
   const [engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
     ["engine.js", "knobs.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
   );
+  await rungs();
   return { engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle };
 }
 
@@ -3891,15 +3892,27 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
 function pressRead(m, game, sc, analysis, id, t) {
   return playAnswer(m, m.game.snapSetup(game, sc), { id, idealT: t }, null, analysis);
 }
+// The ladder's rungs (read-ladder.js LADDER), so the fixtures below stand on
+// the rung they mean wherever the rungs are fitted.
+let LADDER = null;
+let SOUND_CUT = null;
+let BEAT_CUT = null;
+async function rungs() {
+  ({ LADDER, SOUND_SHARE: SOUND_CUT, BEAT_SHARE: BEAT_CUT } = await sim("read-ladder.js"));
+  return LADDER;
+}
+const dimeAir = () => (LADDER.deep + LADDER.veryDeep) / 2;
+const flatAir = () => Math.min(3, LADDER.sticks - 1);
 // Another beat for a read: `gap` seconds from its moment (negative: earlier),
 // worth `share` of the answer's value, picked `int`.
 const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, value: share * answer.value, int, open: 0.5, beat: gap < 0 ? "rhythm" : "hitch" });
 // The key with its answer worth a dime (+1) whatever the key found, and the
 // answer's other beat as given (null: none). The grade reads only the key,
-// so the tests below don't hang on what a round's engine draws.
+// so the tests below don't hang on what a round's engine draws. (No later
+// moment either: withLater gives one. Nor a shortened lead.)
 function keyWith(an, gap, share, int = 0) {
   const a = an.reads[0];
-  const answer = { ...a, air: 25, window: 3, int: 0, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const answer = { ...a, air: dimeAir(), window: 3, int: 0, later: undefined, rushed: undefined, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...an, reads: [answer, ...an.reads.slice(1)] };
 }
 // The same key with its second read made a sound read worth as much, with
@@ -3907,11 +3920,12 @@ function keyWith(an, gap, share, int = 0) {
 function keyWithSound(an, gap, share, int = 0) {
   const base = keyWith(an, null);
   const [a, b] = base.reads;
-  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: 25, window: 3, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: dimeAir(), window: 3, later: undefined, rushed: undefined, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
   return { ...base, reads: [a, sound, ...base.reads.slice(2)] };
 }
 // Dropback snaps from the Dailies, found by what the tests need (a keyed
-// answer and a second read with room before them to be early), not by date.
+// answer and a second read with room before them to be early and after them
+// to be late, and one key however he snaps), not by date.
 function laddered(m, want) {
   const out = [];
   for (let day = 11; day <= 30 && out.length < want; day++) {
@@ -3920,9 +3934,12 @@ function laddered(m, want) {
       for (const sc of game.scenarios) {
         const an = sc.analysis;
         const [a, b] = an ? an.reads : [];
-        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls) continue;
+        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls || an.inMotion || an.twin) continue;
+        const latest = m.knobs.KNOBS.rhythmWidth + 0.9;
+        if (a.idealT + latest > an.sackT - 0.3 || b.idealT + 0.5 > an.sackT - 0.3) continue;
         const s = pressRead(m, game, sc, an, a.id, a.idealT);
         if (!s.throwInfo || s.throwInfo.targetId !== a.id || (s.byId[a.id].route && a.route && s.byId[a.id].route.key !== a.route)) continue;
+        if (![[a, latest], [b, 0], [b, 0.45]].every(([rd, d]) => { const t = pressRead(m, game, sc, an, rd.id, rd.idealT + d); return t.throwInfo && t.throwInfo.targetId === rd.id; })) continue;
         out.push({ game, sc, an });
       }
       if (out.length >= want) break;
@@ -4082,7 +4099,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] >= ladder[i - 1], `${where}: up to its moment the grade never falls: ${ladder.join(", ")}`);
 
     // A beat that was nearly sound: the step is narrow, but it is there.
-    const nearly = keyWith(an, -0.42, 0.6);
+    const nearly = keyWith(an, -0.42, BEAT_CUT - 0.02);
     assert.equal(grade(nearly, a.idealT - 0.39).checks.verdict, "step");
     assert.equal(grade(nearly, a.idealT - 0.3).play, worth, "sound again within a tenth of a second");
 
@@ -4266,7 +4283,7 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
     }
 
     // Which reads it counts for (knobs.laterStudy). By default a read worth a plus: a read worth 0 keeps its 0 a hair late.
-    const flat = { ...plain, reads: [{ ...plain.reads[0], air: 3, window: 3 }, ...plain.reads.slice(1)] };
+    const flat = { ...plain, reads: [{ ...plain.reads[0], air: flatAir(), window: 3 }, ...plain.reads.slice(1)] };
     assert.equal(grade(flat, a.idealT).answerWorth, 0);
     const flatGone = withLater(flat, 0, 0.1);
     assert.equal(grade(flatGone, a.idealT + w + 0.1).play, 0, `${where}: worth 0, a hair late, stays 0`);
@@ -4292,7 +4309,7 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
     assert.equal(sg.play, -0.5, `${where}: the sound read, gone: ${sg.why}`);
     assert.ok(/^Late to \S+: by then /.test(sg.why), sg.why);
     assert.equal(grade(withLater(keyWithSound(an, null), 1, 0.9), b.idealT + w + 0.1, b.id).play, grade(keyWithSound(an, null), b.idealT + w + 0.1, b.id).play);
-    const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: 3, window: 3 }, ...soundGone.reads.slice(1)] };
+    const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: flatAir(), window: 3 }, ...soundGone.reads.slice(1)] };
     assert.equal(grade(capped, b.idealT + w + 0.1, b.id).play, 0, "a sound read capped at an answer worth 0 is worth 0: today's rule");
     // A drop is "nothing more you could do" only on a throw the card hasn't marked down: the answer late and gone is
     // marked down, a sound read on its beat is not.
@@ -4490,7 +4507,7 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
-  assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  assert.ok(post.later.value < BEAT_CUT * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
   // knobs.laterStudy "none": nothing later is studied.
   const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
@@ -4498,14 +4515,14 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
 
 test("film room: the card's word goes by how far downfield the man is, so a word means about the same chance of a catch on any throw; the bar fills a quarter for each word", async () => {
   const m = await load();
-  const cases = [
-    // Short (under 6 yards downfield at the release): a defender near a short throw takes less away.
-    [2, 1.4, "open"], [2, 1.0, "open"], [2, 0.99, "even"], [2, 0.4, "even"], [2, 0.39, "tight"], [2, 0.1, "tight"], [2, 0.09, "covered"], [-3, 0.2, "tight"], [5.9, 0.3, "tight"],
-    // The middle: the picture's own cuts.
-    [6, 1.0, "open"], [6, 0.99, "even"], [12, 0.7, "even"], [12, 0.69, "tight"], [17.9, 0.4, "tight"], [17.9, 0.39, "covered"],
-    // Deep: he has to be nearer a dead heat to be more than covered.
-    [18, 1.0, "open"], [25, 0.7, "even"], [25, 0.69, "tight"], [25, 0.5, "tight"], [25, 0.49, "covered"], [40, 0, "covered"],
-  ];
+  const [short, middle, deep] = m.grading.FILM_BANDS;
+  assert.ok(short.under < middle.under && deep.under === Infinity);
+  // Each band's cuts fall in order inside the scale, with room for every word.
+  for (const { cuts } of m.grading.FILM_BANDS) assert.ok(cuts[0] < 1.4 && cuts[0] > cuts[1] && cuts[1] > cuts[2] && cuts[2] > 0, cuts.join(", "));
+  const cases = [[2, 1.4, "open"], [40, 0, "covered"]];
+  for (const [band, depths] of [[short, [-3, 2, short.under - 0.1]], [middle, [short.under, 12, middle.under - 0.1]], [deep, [middle.under, 25, 40]]]) {
+    for (const depth of depths) band.cuts.forEach((cut, i) => cases.push([depth, cut, m.grading.FILM_WORDS[i]], [depth, cut - 0.01, m.grading.FILM_WORDS[i + 1]]));
+  }
   for (const [depth, open, word] of cases) assert.equal(m.grading.filmRead(open, depth).word, word, `${open} at ${depth} yards`);
   // The bar: a quarter a word, full at the top of the scale, empty at the bottom, and never falling as he gets more open.
   for (const depth of [2, 12, 25]) {
@@ -4522,7 +4539,8 @@ test("film room: the card's word goes by how far downfield the man is, so a word
     }
   }
   // A man whose depth isn't known reads by the middle band.
-  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
+  const [o, e, t] = middle.cuts;
+  assert.deepEqual([t - 0.01, t, e, o].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
 });
 
 test("film room: the man thrown to is named from the key's own catch rate for that throw (open only when the picture at the release says so too, or the key caught all 8), and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
@@ -4553,12 +4571,14 @@ test("film room: the man thrown to is named from the key's own catch rate for th
       assert.equal(c.thrown.id, a.id);
     }
     // "Open" takes both: 6 or 7 of 8 with the picture at less than open is "even"; all 8 is "open" whatever the picture says.
-    for (const [comp, picture, word] of [[0.875, 0.9, "even"], [0.875, 0, "even"], [0.75, 0.6, "even"], [1, 0.9, "open"], [1, 0, "open"], [0.625, 0, "even"], [0.375, 1.4, "tight"], [0.375, 0, "tight"]]) {
+    const [openCut, evenCut] = m.grading.FILM_BANDS.find((x) => card(withComp(1), a.id, a.idealT).s.throwInfo.readSnapshot.find((r) => r.id === a.id).depth < x.under).cuts;
+    const under = (openCut + evenCut) / 2;
+    for (const [comp, picture, word] of [[0.875, under, "even"], [0.875, 0, "even"], [0.75, evenCut / 2, "even"], [1, under, "open"], [1, 0, "open"], [0.625, 0, "even"], [0.375, 1.4, "tight"], [0.375, 0, "tight"]]) {
       const c = card(withComp(comp), a.id, a.idealT, picture);
       assert.deepEqual([c.g.play, c.thrown.word], [1, word], `${where}: caught ${comp} of the time, ${picture} in the picture`);
     }
     // The word never follows the ball: the same throw reads the same caught, dropped or broken up, and the grade with it.
-    for (const [comp, picture] of [[0.875, 1.4], [0.875, 0.9]]) {
+    for (const [comp, picture] of [[0.875, 1.4], [0.875, under]]) {
       const said = [{ kind: "complete", yards: 20 }, { kind: "incomplete", why: "broken up", yards: 0 }, { kind: "incomplete", why: "contested", yards: 0 }, { kind: "incomplete", why: "dropped", yards: 0 }].map((result) => { const c = card(withComp(comp), a.id, a.idealT, picture, result); return `${c.g.play} ${c.thrown.word}`; });
       assert.equal(new Set(said).size, 1, `${where}: ${said.join(", ")}`);
     }
@@ -4945,7 +4965,7 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
       for (const key of [an, none]) {
         const { s, g } = play(key, () => ({ id: answer.id, t: answer.idealT - 0.25 }));
         if (!s.throwInfo || s.throwInfo.targetId !== answer.id || g.checks.verdict !== "anticipation") continue;
-        assert.equal(g.notes.includes("Anticipation: the ball was out before he broke. That's throwing a guy open."), key === an, `${where}: ${g.notes.join(" / ")}`);
+        assert.equal(g.notes.includes(answer.noBreak ? "Anticipation: the ball was out ahead of his moment, and he was ready for it." : "Anticipation: the ball was out before he broke. That's throwing a guy open."), key === an, `${where}: ${g.notes.join(" / ")}`);
         seen[key === an ? "anticipationAnswer" : "anticipation"]++;
       }
       // Late, caught short of the sticks on a third and long.
@@ -5357,11 +5377,12 @@ function beatenKey(an, over = {}, named = true) {
 
 test("a key as the grade reads it (read-ladder.js keyView): one answer, or two on a key at the line that another read beats, or the second alone where the first fails; every other read is measured against the answer that leads", async () => {
   const ladder = await sim("read-ladder.js");
-  const read = (id, over = {}) => ({ id, grade: "A", value: 0.6, comp: 0.75, int: 0, air: 12, window: 3, idealT: 2, ...over });
+  await rungs();
+  const read = (id, over = {}) => ({ id, grade: "A", value: 0.6, comp: 0.75, int: 0, air: (10 + LADDER.deep) / 2, window: 3, idealT: 2, ...over });
   const state = (line) => ({ keyUnderCalls: line, knobs: { rhythmWidth: 0.25 }, los: 30, togo: 10 });
-  const a = read("o_X", { grade: "B", value: 1, air: 4 });
-  const b = read("o_Y", { grade: "B", value: 1.2, air: 25, idealT: 2.6, chosenOn: { int: 0 } });
-  const c = read("o_Z", { value: 0.7 });
+  const a = read("o_X", { grade: "B", value: 1, air: flatAir() });
+  const b = read("o_Y", { grade: "B", value: 1.2, air: dimeAir(), idealT: 2.6, chosenOn: { int: 0 } });
+  const c = read("o_Z", { value: SOUND_CUT + 0.08 });
   const key = { reads: [a, b, c], bestId: "o_X", beaten: true, answers: ["o_X", "o_Y"] };
   // At the line: two answers, the first leads, the one worth most on the card is the cap, the later one times a hold.
   const v = ladder.keyView(state(true), key);
@@ -5383,11 +5404,11 @@ test("a key as the grade reads it (read-ladder.js keyView): one answer, or two o
   }
   // The first fails the tests and the second passes: the second alone, and it leads. The others are measured against it.
   const weak = { ...a, comp: 0.25 };
-  const far = read("o_Z", { value: 0.7 });
+  const far = read("o_Z", { value: 1.2 * (SOUND_CUT - 0.04) });
   const alone = ladder.keyView(state(true), { ...key, reads: [weak, b, far] });
   assert.deepEqual([alone.answers.map((r) => r.id), alone.lead.id, alone.top.id], [["o_Y"], "o_Y", "o_Y"]);
-  assert.deepEqual([alone.tag(b), alone.tag(weak), alone.tag(far)], ["B", "C", "C"], "the failed first isn't caught enough, and 0.7 is under 62% of 1.2");
-  assert.equal(alone.tag(read("o_H", { value: 0.8 })), "A");
+  assert.deepEqual([alone.tag(b), alone.tag(weak), alone.tag(far)], ["B", "C", "C"], "the failed first isn't caught enough, and the third is just under the sound share of 1.2");
+  assert.equal(alone.tag(read("o_H", { value: 1.2 * (SOUND_CUT + 0.05) })), "A");
 });
 
 test("two answers on a key made at the line: either is the right read and earns its own worth, the first leads the box, no other read out-grades the better of the two, and the best possible is the better of the two", async () => {

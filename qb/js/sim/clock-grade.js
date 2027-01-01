@@ -26,6 +26,11 @@ const SIDELINE_ROUTES = new Set([
 ]);
 const SIDELINE_BAND = 7.5; // yards from sideline (outside the numbers)
 const PAINT_OOB_BAND = 2.8; // yards from sideline where a settled outlet can still step out
+// On the measured bodies a man running hard for the sideline (faster than
+// `outward` yd/s at the release) carries on out of bounds from further in
+// when the clock has to stop: caught within `seconds` of it at that speed,
+// about two times in three.
+export const CARRY_OUT = { outward: 4, seconds: 2 };
 const RUN_OUT_STOP_WEIGHT = 0.85;
 const RUN_OUT_HIGH_STOP = 0.45;
 const MEASURED = { physics: 2 }; // only reads timed on the measured clock carry `span`
@@ -62,6 +67,7 @@ export function routeGetsOutOfBounds(state, rd) {
     if (tc.workingBack) return false;
     if (tc.settled) return tc.edge <= PAINT_OOB_BAND;
     const nearEdge = Math.min(tc.edge, tc.aimEdge);
+    if (state.physics === 2 && tc.stopClock && tc.outward > CARRY_OUT.outward && tc.aimEdge <= CARRY_OUT.seconds * tc.outward) return true;
     if (SIDELINE_ROUTES.has(rKey)) {
       return tc.stopClock
         ? nearEdge <= SIDELINE_BAND
