@@ -115,14 +115,19 @@ test("the controls at the mesh are the same", () => {
     const g = until(snap(2, concept, formation), 0.5);
     const spot = { x: g.mesh.x, y: g.mesh.y };
     assert.ok(command(g, { type: "give" }));
+    // Asked for early, the give stands and is made at the mesh.
+    assert.equal(g.phase, "live");
+    assert.ok(!keep(g) && !command(g, { type: "pull" }) && !command(g, { type: "throwAway" }));
+    finish(g);
     assert.equal(g.result.kind, "run");
     assert.equal(g.mesh.given, true);
-    assert.ok(g.mesh.early && g.mesh.x === spot.x && g.mesh.y === spot.y);
+    assert.ok(Math.abs(g.handoffT - g.drop.mesh) < 0.02 && apart(g.byRole.rb, g.qb) <= RPO.reach);
     const k = until(snap(2, concept, formation), 0.5);
     if (k.drop.option) {
       assert.ok(command(k, { type: "keep" }));
       assert.ok(k.optionKeep && k.qbRunner);
       assert.equal(k.mesh.given, false);
+      assert.ok(k.mesh.early && k.mesh.x === spot.x && k.mesh.y === spot.y);
     } else {
       assert.ok(command(k, { type: "pull" }));
       until(k, k.drop.mesh + 0.5);
@@ -152,7 +157,7 @@ test("what the read defender does shows before the mesh", () => {
     const z = snap(i, "zoneRead", "gunDoubles");
     const e = z.byId[z.conflictId];
     const x = e.x;
-    until(z, z.drop.mesh - 0.4);
+    until(z, z.drop.mesh - 0.3);
     seen.option[z.endCrash ? 1 : 0].push((x - e.x) * z.readSide);
   }
   for (const [fam, [sits, bites]] of Object.entries(seen)) {
@@ -245,4 +250,88 @@ test("the back stays out of the line to the end being read, and out of a keep's 
     assert.ok(near > 0.6, `kept ${before} s early: came within ${near}`);
     assert.ok(apart(from, s.qb) > 1.5, "and he is away");
   }
+});
+
+test("a back kept in to block comes through the mesh to take the ball, and protects once it is kept", () => {
+  for (const [concept, formation] of [...PLAYS, ["rpo", "ucDoubles"], ["zoneRead", "iPro"]]) {
+    for (const [i, extra] of [[0, {}], [5, FP]]) {
+      const make = () => {
+        const s = createSnap(setup(i, concept, formation, extra));
+        assert.ok(command(s, i ? { type: "protect", id: s.byRole.rb.id } : { type: "maxProtect" }));
+        command(s, { type: "snap" });
+        return s;
+      };
+      const s = make();
+      const rb = s.byRole.rb;
+      assert.equal(rb.status, "blocking");
+      assert.equal(s.mesh && s.mesh.rb, rb.id, `${concept} ${formation}: he has a mesh`);
+      finish(s);
+      assert.equal(s.result.kind, "run");
+      assert.ok(apart(rb, s.qb) < 1.05, `${concept} ${formation}: given ${apart(rb, s.qb)} yd away`);
+      assert.ok(speed(rb) > 2.6 && s.mesh.given && s.carryOut);
+
+      const k = until(make(), 0.6);
+      assert.ok(k.drop.option ? keep(k) : command(k, { type: "pull" }));
+      const b = k.byRole.rb;
+      let at = { x: b.x, y: b.y };
+      until(k, 2.5, () => {
+        assert.ok(apart(at, b) < 0.16, `${concept} ${formation}: no jump`);
+        at = { x: b.x, y: b.y };
+      });
+      assert.ok(k.qbPulled && !k.run);
+      assert.equal(b.status, "blocking");
+      finish(k);
+    }
+  }
+  // With a man to block he goes to him after the mesh.
+  let picked = 0;
+  for (let i = 0; i < 12 && !picked; i++) {
+    const s = createSnap(setup(i, "rpoSlants", "gunTrips", { ...FP, coverage: ["cover1Blitz", "fireZone", "cover0"][i % 3] }));
+    command(s, { type: "maxProtect" });
+    command(s, { type: "snap" });
+    const rb = s.byRole.rb;
+    if (!rb.block.rusherId) continue;
+    command(s, { type: "pull" });
+    until(s, 3, () => (picked += rb.block.engaged ? 1 : 0));
+  }
+  assert.ok(picked > 0, "he picks up his man");
+});
+
+test("the ball changes hands only within reach", () => {
+  for (const [concept, formation] of [["rpoStick", "gunTrey"], ["zoneRead", "gunTrips"], ["shovel", "gunTrey"]]) {
+    // Sent out on a route, he is nowhere near: the quarterback keeps it.
+    const s = createSnap(setup(1, concept, formation));
+    command(s, { type: "hotRoute", id: s.byRole.rb.id, route: "flat" });
+    command(s, { type: "snap" });
+    assert.equal(s.mesh, null);
+    until(s, s.drop.mesh + 0.1);
+    assert.ok(!s.run && s.qbPulled && s.ball.state === "held", concept);
+    assert.equal(!!s.optionKeep, !!s.drop.option);
+    finish(s);
+
+    // Held up on the way, he is waited for.
+    const w = snap(1, concept, formation);
+    until(w, w.drop.mesh - 0.1);
+    const rb = w.byRole.rb;
+    rb.x = w.qb.x - w.mesh.side * 1.6;
+    rb.y = w.qb.y - 0.4;
+    finish(w);
+    assert.equal(w.result.kind, "run");
+    assert.ok(w.handoffT > w.drop.mesh + 0.05 && apart(rb, w.qb) <= RPO.reach, `${concept}: ${w.handoffT}`);
+    assert.equal(w.mesh.t, w.handoffT);
+  }
+});
+
+test("his eyes go to an early throw once the mesh is over", () => {
+  const s = snap(1, "rpo", "ucDoubles");
+  const was = s.qbEyes.id;
+  const far = s.reads.map((r) => s.byId[r.id]).sort((a, b) => Math.abs(b.x - s.byId[was].x) - Math.abs(a.x - s.byId[was].x))[0];
+  until(s, 0.3);
+  assert.ok(command(s, { type: "throw", id: far.id, throwType: "bullet" }));
+  const due = s.throwQueue.releaseT;
+  until(s, s.drop.mesh - 0.05, () => assert.equal(s.qbEyes.id, was));
+  until(s, s.drop.mesh + 0.05);
+  assert.equal(s.qbEyes.id, far.id);
+  finish(s);
+  assert.ok(s.throwInfo.eyesOn && s.throwInfo.t < due + 0.1, `thrown at ${s.throwInfo.t}`);
 });

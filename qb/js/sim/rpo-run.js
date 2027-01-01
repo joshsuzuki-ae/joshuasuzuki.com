@@ -17,11 +17,13 @@
 //               (his heading there), `v` (his speed), `qx`, `qy`, `go` (when
 //               he leaves), `reach`, `at` (the planned moment) and `early`
 //               { x, y } (where he was when it was decided before that; x, y
-//               stay the planned spot).
+//               stay the planned spot). A back kept in to block has one too.
 //   s.carryOut  { t0, t1, x, y, peak, shape }; null once the ball is kept.
 //   s.drop.ride when a throw pressed before the mesh leaves at the earliest.
 //   s.rpoRun    { fam: "rpo" | "option" | "shovel", side, rb, decided (when
-//               the mesh was settled, or null), settle { t0, t1, dy }, ... }.
+//               the mesh was settled, or null), asked (when an early give
+//               was pressed, or null), turn { at, done } (when his eyes go
+//               to a throw that waited for the ride), settle { t0, t1, dy }, ... }.
 
 import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
@@ -33,6 +35,7 @@ import { createRng } from "./rng.js";
 import { throwFeel } from "./ball.js";
 import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
+import { widen, narrow } from "./front.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -53,6 +56,13 @@ export const RPO = {
   same: { x: 0.64, y: 0.52, hx: -0.35, hy: 0.95, sx: -0.8, sy: -0.6, r1: 0.75, r2: 0.75 },
   under: { x: 0.8, y: -0.3, hx: 0.35, hy: 0.94, sx: 0.3, sy: 0.95, r1: 0.45, r2: 0.45 },
   far: 6, // yards from the quarterback beyond which a back has no mesh
+  // The ball changes hands only with the back within `reach` yards. One
+  // held up on his way is waited for `grace` seconds; then it is kept.
+  reach: 1.1,
+  grace: 0.4,
+  // A back kept in to block goes back to his protection `after` seconds
+  // past the mesh when he has a man to block, or a free one within `help`.
+  protect: { after: 0.15, help: 4 },
   // After a pull he sells the run on.
   sell: 2.6, // yards
   sellFor: 1.0,
@@ -126,6 +136,8 @@ export const RPO = {
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:rpo:${what}`);
 const r3 = (v) => Math.round(v * 1000) / 1000;
+// Spots across the box are written for the narrower front (front.js).
+const boxX = (state, off) => widen(state.ballX + off, state.ballX);
 
 // Whether this snap is one of these plays on the measured clock.
 const isRpoRun = (state) => state.physics === 2 && !!state.drop && !state.drop.run && !!(state.drop.rpo || state.drop.option);
@@ -156,10 +168,11 @@ export function planRpo(state) {
   const g = dice(state, "mesh");
   rpoBeats(state);
   const lined = [...state.defense, ...state.offense.filter((p) => p.pos === "TE" || p.pos === "FB")].map((p) => [p.id, p.x, p.y]);
-  state.rpoRun = { fam, side, runType: call.runType, rb: null, back: null, settle: null, decided: null, flip: null, flipSide: 0, lined, readY: state.byId[state.conflictId] ? state.byId[state.conflictId].y : 0 };
+  state.rpoRun = { fam, side, runType: call.runType, rb: null, back: null, settle: null, decided: null, asked: null, turn: null, flip: null, flipSide: 0, lined, readY: state.byId[state.conflictId] ? state.byId[state.conflictId].y : 0 };
   state.mesh = null;
   state.carryOut = null;
-  if (rb && rb.route && rb.route.key === "mesh" && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) planBack(state, rb, g);
+  // Kept in to block, he comes through the mesh all the same.
+  if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) planBack(state, rb, g);
   if (fam === "rpo") {
     for (const r of state.receivers) if (r.route && r.route.key === "bubble") shapeBubble(state, r);
     planCover(state);
@@ -186,8 +199,8 @@ export function planRpo(state) {
     for (const m of state.defense) {
       const roll = h.next();
       if (m.rush || m.pos !== "LB" || m.id === state.conflictId || !m.ai || !m.ai.assign || m.ai.assign.t !== "zone" || roll >= (state.rpoBite ? S.fitBit : S.fit)) continue;
-      const off = m.x - state.ballX;
-      m.ai.rpoFlow = { x: state.ballX + state.rpoRun.flipSide * S.fitX + off * 0.4, y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
+      const off = narrow(m.x, state.ballX) - state.ballX;
+      m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
 }
@@ -271,6 +284,7 @@ function planBack(state, rb, g) {
   P.rb = rb.id;
   P.back = { kind, xs, ys, ls, L, t0: d.mesh - span, span, k, v, hx, hy, sx: mx + (ax / bl) * RPO.sell, sy: my + (ay / bl) * RPO.sell };
   if (reads) P.back.reads = true;
+  if (rb.status === "blocking") P.back.kept = true;
   const shape = kind !== "under" ? "gun" : state.clock && state.clock.kind === "center" ? "center" : "pistol";
   state.mesh = {
     kind: d.option ? "option" : "rpo", rb: rb.id, t0: r3(d.mesh - ride[0]), t: d.mesh, t1: r3(d.mesh + ride[1]), x: mx, y: my, given: null,
@@ -307,8 +321,22 @@ export function rpoBackStep(state, r, dt) {
   const m = state.mesh;
   if (!m) return false;
   // Thrown away, or never settled: he runs the fake out all the same.
-  if (P.decided === null && (state.ball.state !== "held" || state.t > m.at + 0.1)) rpoDone(state, false);
+  if (P.decided === null && (state.ball.state !== "held" || state.t > m.at + RPO.grace + 0.1)) rpoDone(state, false);
+  if (B.kept && P.decided !== null && !state.optionKeep) {
+    const k = r.block;
+    if (!B.back && k && (k.engaged || (state.t > m.at + RPO.protect.after && (k.rusherId || state.rushers.some((d) => d.rush && d.rush.phase === "free" && hypot(d.x - r.x, d.y - r.y) < RPO.protect.help))))) B.back = true;
+    if (B.back) return false;
+  }
   r.faceTarget = null;
+  if (P.decided === null && state.t > m.at + 1e-6) {
+    // Held up on his way: on to the quarterback's side.
+    const dx = state.qb.x + (m.x - m.qx) - r.x;
+    const dy = state.qb.y + (m.y - m.qy) - r.y;
+    const l = hypot(dx, dy) || 1;
+    const v = Math.min(6, l * 8);
+    ease(r, (dx / l) * v, (dy / l) * v, 20, dt);
+    return true;
+  }
   if (B.pass && B.pass.behind && state.t < B.pass.until) return passStep(state, r, B, dt);
   if (state.t <= m.at + 1e-6) {
     // (His place now is where the last step left him.)
@@ -340,6 +368,37 @@ export function rpoBackStep(state, r, dt) {
   steer(r, B.sx, B.sy, dt, SELL);
   return true;
 }
+
+// Whether `b`, a back kept in to block, is on his way through the mesh.
+export const rpoTakes = (state, b) => b.id === state.rpoRun.rb && !!state.rpoRun.back.kept && !state.rpoRun.back.back && !b.screenBlock && !(state.optionKeep && !rpoSells(state, b));
+
+// Whether the ball may go to the back now. A give asked for early stands
+// and waits for the mesh. With the back out of reach the quarterback keeps
+// it: `keep` is engine.js's keep on an option.
+export function rpoGives(state, keep) {
+  const P = state.rpoRun;
+  const rb = state.byRole.rb;
+  if (!rb) return true;
+  const m = state.mesh;
+  const t = state.t;
+  const due = state.drop.mesh;
+  if (t < due) {
+    if (P.asked === null) P.asked = t;
+    state.pullRequested = false;
+    state.throwQueue = null;
+    return false;
+  }
+  if (hypot(rb.x - state.qb.x, rb.y - state.qb.y) <= RPO.reach) return true;
+  if (m && !rb.screenBlock && t < due + RPO.grace) return false;
+  if (state.drop.option) keep(state, state.readSide);
+  else {
+    state.qbPulled = true;
+    rpoDone(state, false);
+  }
+  return false;
+}
+// Whether a give has been asked for and waits for the mesh.
+export const rpoAsked = (state) => state.rpoRun.asked !== null;
 
 // Whether `r` is the back still selling the run after a keep.
 export const rpoSells = (state, r) => r.id === state.rpoRun.rb && !!state.mesh && !!state.optionKeep && state.t - Math.max(state.scramble.t0, state.mesh.at) <= RPO.sellFor;
@@ -411,6 +470,18 @@ export function rpoDone(state, given) {
   if (!m) return;
   m.given = given;
   const early = state.t < d.mesh - 1e-6;
+  if (given && state.t > d.mesh + 0.05) {
+    // Waited for.
+    const rb = state.byId[m.rb];
+    m.t = state.t;
+    m.t1 = m.t + RPO.ride[1];
+    m.x = rb.x;
+    m.y = rb.y;
+    if (state.carryOut) {
+      state.carryOut.t1 += m.t - state.carryOut.t0;
+      state.carryOut.t0 = m.t;
+    }
+  }
   if (early) {
     // Decided before the mesh. The spot stays the planned one.
     const rb = state.byId[m.rb];
@@ -419,19 +490,7 @@ export function rpoDone(state, given) {
     m.t1 = m.t + RPO.ride[1];
     m.early = { x: rb.x, y: rb.y };
   }
-  if (given) {
-    if (early) {
-      const C = state.carryOut;
-      if (C) {
-        const span = C.t1 - C.t0;
-        C.x += state.qb.x - state.dropTarget.x;
-        C.y += state.qb.y - state.dropTarget.y;
-        C.t0 = m.t;
-        C.t1 = m.t + span;
-      }
-    }
-    return;
-  }
+  if (given) return;
   state.carryOut = null;
   if (state.optionKeep && P.back && P.back.reads) {
     const behind = state.t < m.at - RPO.pass.late;
@@ -474,6 +533,27 @@ export function rpoHolds(state, q) {
   if (q.releaseT !== undefined && q.releaseT < at) q.releaseT = at;
   return state.t < at - 1e-6;
 }
+
+// Whether his eyes stay where they are for now on a throw that waits for
+// the ride: they go to the man once the mesh is over. `look` is engine.js's
+// setEyes.
+export function rpoHoldsEyes(state, cmd) {
+  const d = state.drop;
+  const P = state.rpoRun;
+  P.turn = null;
+  if (!d.ride || state.t >= d.mesh || !state.byId[cmd.id] || !state.qbEyes || state.qbEyes.id === cmd.id || state.scramble || state.qbRunner) return false;
+  P.turn = { at: d.mesh, done: false };
+  return true;
+}
+export function rpoTurns(state, q, look) {
+  const T = state.rpoRun.turn;
+  if (!T || T.done || (state.t < T.at - 1e-6 && !state.scramble && !state.qbRunner)) return;
+  T.done = true;
+  T.at = state.t;
+  look(state, { id: q.id });
+}
+// Since when his eyes have been on their way to the queued throw.
+export const rpoTurnFrom = (state, q) => (state.rpoRun.turn ? state.rpoRun.turn.at : q.t0);
 
 // A short step back out of the mesh, his platform kept.
 export function rpoQbStep(state, qb, dt) {
@@ -711,9 +791,9 @@ function planFlow(state) {
 // Where a defender filling against the run ends up across the field: in
 // toward the box, and with the flow once he is in it.
 function intoBox(state, d, by) {
-  const off = d.x - state.ballX;
-  if (Math.abs(off) > 3.5) return d.x - Math.sign(off) * Math.min(by, Math.abs(off) - 2);
-  return d.x + state.rpoRun.side * by * 0.7;
+  const off = narrow(d.x, state.ballX) - state.ballX;
+  if (Math.abs(off) > 3.5) return boxX(state, off - Math.sign(off) * Math.min(by, Math.abs(off) - 2));
+  return boxX(state, off + state.rpoRun.side * by * 0.7);
 }
 
 const GO = { speed: 0, arrive: true, vEnd: undefined, brake: 1, drive: 1, turn: 1, free: false };
@@ -815,7 +895,7 @@ function defend(state, d, dt) {
       // The ball still held, he goes on after the fake before he turns back.
       if (!d.ai.rpoBite || !live || t >= state.drop.shovel + S.sold) return false;
       d.faceTarget = null;
-      to(d, state.ballX + side * S.x, state.los - 1.5, S.speed * 0.6, dt);
+      to(d, boxX(state, side * S.x), state.los - 1.5, S.speed * 0.6, dt);
       return true;
     }
     if (d.ai.rpoBite) {
@@ -824,7 +904,7 @@ function defend(state, d, dt) {
       else to(d, state.dropTarget.x + side * S.x, state.dropTarget.y + S.y, S.speed, dt, 2);
     } else {
       eyes(state, d);
-      to(d, state.ballX + side * S.sitX, state.los + S.sitY, S.sitSpeed, dt);
+      to(d, boxX(state, side * S.sitX), state.los + S.sitY, S.sitSpeed, dt);
     }
     return true;
   }

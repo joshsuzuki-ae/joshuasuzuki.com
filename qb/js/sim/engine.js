@@ -37,7 +37,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepFrom, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
+import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoRides, rpoKeepFrom, rpoSells, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally, rpoTakes, rpoGives, rpoAsked, rpoHoldsEyes, rpoTurns, rpoTurnFrom } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3515,6 +3515,7 @@ function backToMesh(state) {
 function handOff(state) {
   if (state.ball.state !== "held") return;
   if (state.runFit && state.t < state.mesh.at - 0.01) return; // an early give waits for the mesh
+  if (state.rpoRun && !rpoGives(state, keepIt)) return;
   // What the run gains is the run game's (run-game.js): the box by side,
   // the run, the defense's run read and call, the back, down and distance.
   // setup.runType and setup.runSide name the run; setup.runKey (0 by
@@ -3533,6 +3534,7 @@ function handOff(state) {
 
 function liveCommand(state, cmd) {
   if (state.ball.state !== "held" || state.qbDown || state.struggle) return false;
+  if (state.rpoRun && rpoAsked(state) && cmd.type !== "look" && cmd.type !== "give") return false;
   switch (cmd.type) {
     case "look":
       setEyes(state, cmd);
@@ -4346,7 +4348,7 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
-    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
+    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.rpoRun && rpoTakes(state, b)) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
     const back = state.byRole.rb;
     if (back && takingHandoff(state, back)) {
       if (state.mesh) meshStep(state, back, dt);
@@ -4372,7 +4374,7 @@ export function step(state, dt = DT) {
       checkSack(state);
       if (state.drop.option && state.ball.state === "held" && !state.qbPulled && !state.struggle) {
         const mv = state.moveInput;
-        if (mv && (mv.x || mv.y) && !mv.manual && state.t > 0.25) keepIt(state, mv.x || state.readSide);
+        if (mv && (mv.x || mv.y) && !mv.manual && state.t > 0.25 && !(state.rpoRun && rpoAsked(state))) keepIt(state, mv.x || state.readSide);
         else if (state.t >= state.drop.mesh) handOff(state);
       }
       // RPO: moving during the mesh pulls the ball; you keep it to throw or run.
@@ -4380,7 +4382,7 @@ export function step(state, dt = DT) {
       if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled && !state.struggle) {
         // No throw during the mesh: the ball rides to the back, unless he
         // pulled it or has already pressed to throw (he keeps it to throw).
-        if ((state.pullRequested || state.throwQueue) && !state.drop.run) {
+        if ((state.pullRequested || state.throwQueue) && !state.drop.run && !(state.rpoRun && rpoAsked(state))) {
           state.qbPulled = true;
           if (state.rpoRun) rpoDone(state, false); else if (state.mesh) meshDone(state, false);
         }
@@ -4833,7 +4835,7 @@ function progressionTarget(state) {
 // go once he's on him (or gives up waiting).
 function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
-  setEyes(state, { id: cmd.id });
+  if (!(state.rpoRun && rpoHoldsEyes(state, cmd))) setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
   if (state.physics === 2 && state.byId[cmd.id]) {
     // On the frame it will leave, so the planned and the real release agree.
@@ -4851,13 +4853,14 @@ function releaseQueuedThrow(state) {
   if (!q) return;
   if (state.phase !== "live" || state.ball.state !== "held" || crossedLine(state)) return (state.throwQueue = null);
   // Pressed before he can let it go: hold the press and throw the first moment he can.
+  if (state.rpoRun) rpoTurns(state, q, setEyes);
   if (state.rpoRun && rpoHolds(state, q)) return;
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
-  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) {
+  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - (state.rpoRun ? rpoTurnFrom(state, q) : q.t0) < 0.6) {
     if (q.releaseT !== undefined) q.releaseT = Math.max(q.releaseT, state.t + DT);
     return;
   }
