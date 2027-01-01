@@ -91,6 +91,7 @@ const AGAIN = 2; // frames drawn after the loop starts over
 // `steps`: how many steps the tape records.
 // `all22`, `helmet`: [from, to] seconds of the tape played in that view,
 // `to` left out for the whistle. A view not named plays the whole tape.
+// Either may be a function of the play's moments (momentsOf() below).
 // Detours round the quarterback are kept only when the outside view
 // starts at the snap (gfx/anim/avoid.js), so that view starts later only
 // on plays where none showed.
@@ -103,12 +104,12 @@ const PLAYS = [
   { id: "RPO give", ...RPO, kind: "run", steps: 151, all22: [0, 1.2], helmet: [0.3, 1.1] },
   { id: "RPO give skipped at the handoff", ...RPO, kind: "run", skip: 0, steps: 151, only: "new", all22: [0, 0.8], helmet: [0, 0.5] },
   { id: "RPO keep and scramble", ...RPO, concept: "rpoStick", kind: "scramble", moves: [[0.3, 0.5, 1], [1.2, 0.2, 1]], steps: 118, all22: [0, 1.6], helmet: [0.6, 1.4] },
-  { id: "RPO throw", ...RPO, kind: "complete", to: "o_H", steps: 69, helmet: [0.3] },
-  { id: "called handoff", date: "2027-01-10", book: "mcvay", concept: "zoneRun", kind: "run", steps: 99, all22: [0, 1.1], helmet: [0.4, 1.1] },
-  { id: "play action", date: "2026-12-30", book: "shanahan", kind: "complete", to: "o_Y", at: 1, steps: 121, all22: [0, 1.6], helmet: [0.7, 1.55] },
-  { id: "dropback catch", date: "2027-01-03", book: "johnson", kind: "complete", to: "o_Z", steps: 105, all22: [0.6], helmet: [1.1] },
-  { id: "sack", date: "2027-01-17", book: "mccarthy", kind: "sack", steps: 121, all22: [0.9], helmet: [1.2] },
-  { id: "free scramble", date: "2026-12-30", book: "johnson", kind: "scramble", moves: [[1.0, 0.8, 0.6], [1.8, 0.2, 1]], steps: 128, helmet: [1.3] },
+  { id: "RPO throw", ...RPO, kind: "complete", to: "o_H", steps: 68, helmet: [0.3] },
+  { id: "called handoff", date: "2027-01-10", book: "mcvay", concept: "zoneRun", kind: "run", steps: 196, all22: (m) => [0, m.mesh + 0.5], helmet: (m) => [m.mesh - 0.2, m.mesh + 0.5] },
+  { id: "play action", date: "2026-12-30", book: "shanahan", kind: "complete", to: "o_Y", at: 1, steps: 164, all22: (m) => [0, m.catch + 0.2], helmet: (m) => [m.mesh - 0.05, m.catch + 0.2] },
+  { id: "dropback catch", date: "2027-01-03", book: "johnson", kind: "complete", to: "o_Z", steps: 164, all22: (m) => [m.throw - 0.35], helmet: (m) => [m.catch - 0.4] },
+  { id: "sack", date: "2027-01-17", book: "mccarthy", kind: "sack", steps: 175, all22: (m) => [m.hit - 0.9], helmet: (m) => [m.hit - 0.6] },
+  { id: "free scramble", date: "2026-12-30", book: "johnson", kind: "scramble", moves: [[1.0, 0.8, 0.6], [1.8, 0.2, 1]], steps: 211, helmet: (m) => [m.scramble - 0.7] },
 ];
 // ----------------------------------------------------------------------
 // Loading.
@@ -553,10 +554,22 @@ function hold(P, w, how, n) {
   w.loops++;
 }
 
+// When things happen on the tape, in seconds. Without a struggle before
+// the whistle the hit is the whistle.
+function momentsOf(P) {
+  const s = P.s, end = (P.app.frames.length - 1) * DT, caught = catchStep(P);
+  return {
+    mesh: s.mesh ? s.mesh.t : s.drop.mesh || s.drop.fake, throw: s.throwInfo && s.throwInfo.t, catch: caught < 0 ? NaN : caught * DT,
+    hit: s.tackle ? s.tackle.t0 : end, scramble: s.scramble ? s.scramble.t0 : end,
+  };
+}
+
 // The steps of the tape played in a view: [start, stop].
 function spanOf(P, angle) {
-  const last = P.app.frames.length - 1, [from = 0, to] = P.c[angle] || [], grid = (sec) => Math.round(sec * HZ) * PACE;
-  return [grid(from), to ? Math.min(last, grid(to)) : last];
+  const span = typeof P.c[angle] === "function" ? P.c[angle](momentsOf(P)) : P.c[angle];
+  const last = P.app.frames.length - 1, [from = 0, to] = span || [], grid = (sec) => Math.round(sec * HZ) * PACE;
+  assert.ok(Number.isFinite(from) && (to === undefined || Number.isFinite(to)), `${P.c.id}: ${angle} is timed from a moment the play has`);
+  return [Math.max(0, grid(from)), to ? Math.min(last, grid(to)) : last];
 }
 
 function sweepView(P, w, angle, after) {

@@ -7,9 +7,11 @@ import { DT, loadTree, makeSnap, run, measure, parity, reachSide, swing, spin } 
 import { createTrack, createOffer, meshSpot, aimOffer, keepOffer, cutTrack, sizeOffer, passedBack, TOKEN } from "../qb/gfx/anim/turn/track.js";
 import { turningSettle, createTurnAim, createRound, roundAngle, roundSnap, roundPath, clearOfEye } from "../qb/gfx/football/snap-turn.js";
 import { createAim, createSettle, eyesSnapPoint } from "../qb/gfx/football/handling.js";
+import { planOf } from "../qb/gfx/anim/under/turned.js";
 import { ballistic, drawnPath, pose } from "../qb/gfx/football/flight.js";
 
 const BOOT = "2027-01-02:shanahan", OTHER = "2027-01-11:johnson", DEEP = "2026-12-30:shanahan", GUN = "gunTrey/paShot", GUN2 = "gunTrey/paShot/-1";
+const SPUN = "2027-01-28:johnson", LATE = ["2026-12-28:shanahan", "2027-01-01:johnson"], PLAIN = "2027-01-01:shanahan";
 const WIDE = swing({ far: 170, from: 0.02, out: 0.4, hold: 0.25 });
 const FAST = swing({ far: 160, way: -1, from: 0, out: 0.25, back: 0.3 });
 const SMALL = swing({ far: 60, out: 0.35 });
@@ -89,14 +91,16 @@ test("hands come round with the head on wide, fast, small and spinning turns", (
     assert.ok(r.frames.some((q) => q.turn), what);
     clean(r, what);
   }
-  const lag = measure(run(M, GUN, { curve: WIDE, tell: false, until: 0.8 }));
+  const snap = M.old.snapDuration(makeSnap(M, GUN));
+  const lag = measure(run(M, GUN, { curve: spin({ from: snap - 0.2, over: 0.5 }), tell: false, until: snap + 0.5 }));
   assert.ok(lag.step > 0.2, "untold, the hands lag");
 });
 
 test("hands reach toward headTurn.side", () => {
   for (const name of [OTHER, BOOT]) {
-    const F = M.under.fakeOf(makeSnap(M, name)), [a, b] = [F.go + F.reach, F.back + 0.05];
-    const on = reachSide(run(M, name, { curve: SLIGHT, until: 1.3 }), a, b);
+    let F = null;
+    const r = run(M, name, { curve: SLIGHT, until: 1.6, each: (q, { s }) => { F ||= M.under.fakeOf(s); } }), [a, b] = [F.go + F.reach, F.back + 0.05];
+    const on = reachSide(r, a, b);
     assert.ok(on.told && on.across * on.told > 0.4, `${name}: ${on.across}`);
     assert.equal(Math.sign(on.back), on.told);
     const extra = (s) => ({ headTurn: s.t > 0.05 ? told({ on: 0.1, yaw: 0, side: on.told, t: s.t }) : undefined });
@@ -104,7 +108,8 @@ test("hands reach toward headTurn.side", () => {
     assert.ok(flip.across * on.told < -0.4, `${name} flipped: ${flip.across}`);
   }
   for (const name of [GUN, GUN2]) {
-    const off = reachSide(run(M, name, { until: 0.7 }), 0.55, 0.65), on = reachSide(run(M, name, { curve: SLIGHT, until: 0.7 }), 0.55, 0.65);
+    const snap = M.old.snapDuration(makeSnap(M, name)), [a, b] = [snap + 0.25, snap + 0.35];
+    const off = reachSide(run(M, name, { until: b + 0.05 }), a, b), on = reachSide(run(M, name, { curve: SLIGHT, until: b + 0.05 }), a, b);
     assert.ok((on.across - off.across) * on.told > 0.1, `${name}: ${on.across - off.across}`);
   }
 });
@@ -114,8 +119,11 @@ test("the reach is smaller when the back will not arrive in time", () => {
   const size = (rb) => sizeOffer(createOffer(), P, { qb, byRole: { rb } }, 0.4, DT);
   assert.equal(size({ id: "b", x: 0, y: -4.8, vx: 0, vy: 5.6 }), 1);
   assert.equal(size({ id: "b", x: 0, y: -5.6, vx: 0, vy: 2.2 }), TOKEN);
+  // Driving back at a back who waits is not the back coming.
+  const waiting = { id: "b", x: 0, y: -6.3, vx: 0, vy: 0 };
+  assert.equal(sizeOffer(createOffer(), P, { physics: 2, qb: { ...qb, vy: -4 }, byRole: { rb: waiting } }, 0.4, DT), TOKEN);
   // A quick fake, and a back held back to check.
-  for (const name of ["2026-12-28:shanahan", "2026-12-30:johnson"]) {
+  for (const name of LATE) {
     let F = null;
     const r = run(M, name, { curve: SLIGHT, until: 1.8, each: (q, { s }) => { F ||= M.under.fakeOf(s); } });
     clean(r, name);
@@ -132,7 +140,8 @@ test("a gun snap comes evenly into the hands on a small turn", () => {
   assert.ok(dist(roundSnap(E, d, to, 0, path), from) < 1e-9 && dist(roundSnap(E, d, to, 1, path), to) < 1e-9);
   assert.deepEqual(roundSnap(E, 0.2, to, 0.5, path, 0), path(to, 0.5));
   for (const name of [GUN, GUN2]) {
-    const F = run(M, name, { curve: "own", until: 0.4 }).frames.filter((q) => q.v && q.hands.length && q.t < 0.35);
+    const snap = M.old.snapDuration(makeSnap(M, name));
+    const F = run(M, name, { curve: "own", until: snap + 0.1 }).frames.filter((q) => q.v && q.hands.length && q.t < snap + 0.05);
     const x = F.map((q) => q.v[0] - (q.hands[0][0] + q.hands[1][0]) / 2);
     assert.ok(F.some((q) => q.turn && Math.abs(q.turn.yaw) > 0.3), name);
     assert.ok(Math.max(...x.map(Math.abs)) < 0.2, `${name}: ${Math.max(...x.map(Math.abs))}`);
@@ -147,12 +156,20 @@ test("on a boot's spin the ball comes back once the head has passed the back", (
   assert.equal(passedBack(createOffer(), T, s, [], 0, 0, at - 0.6), true);
   assert.equal(passedBack(createOffer(), { ...T, kind: "deep" }, s, [], 0, 0, at - 0.6), false);
   assert.equal(passedBack(createOffer(), { ...T, d: -0.8 }, s, [], 0, 0, at - 0.6), false, "a part turn");
-  const r = run(M, BOOT, { curve: "own", until: 1.6 });
+  // When the head goes on past the back while the ball is out.
+  const track = createTrack(), O = createOffer();
+  let P = null, past = -1;
+  const r = run(M, SPUN, { curve: "own", until: 1.8, each: (q, { s, d, f }) => {
+    P ||= planOf(M.under.fakeOf(s), M.under.TAKE.hit);
+    const H = track.step(f, s, q.dt);
+    if (H && past < 0 && passedBack(O, H, s, d.list, q.cam.x, q.cam.y, q.cam.yaw) && q.t > P.go + P.reach * 0.7 && q.t < P.back) past = q.t;
+  } });
   clean(r, "own spin");
-  const x = (t) => r.frames.find((q) => q.t >= t).v[0];
-  assert.ok(x(0.8) < -0.3, `offered: ${x(0.8)}`);
-  assert.ok(x(1.0) > 0, `back in: ${x(1.0)}`);
-  clean(run(M, BOOT, { curve: "own", act: { kind: "throw", at: 0.95 }, until: 1.6 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
+  assert.ok(past > 0, `${SPUN}: the head never passed the back`);
+  const x = (t) => r.frames.find((q) => q.t >= t - 1e-6).v[0];
+  assert.ok(x(past) < -0.3, `offered: ${x(past)}`);
+  assert.ok(x(past + 0.2) > 0, `back in: ${x(past + 0.2)}`);
+  clean(run(M, SPUN, { curve: "own", act: { kind: "throw", at: past + 0.15 }, until: past + 0.8 }), "throw while coming back", { step: 0.22, jerk: 0.13 });
 });
 
 test("early throws and scrambles draw the fake in cleanly", () => {
@@ -168,7 +185,7 @@ test("hands hold up on a phone, looking aside and at uneven frame rates", () => 
   clean(run(M, BOOT, { curve: WIDE, aspect: 390 / 844, until: 1.6 }), "phone");
   clean(run(M, GUN2, { curve: SMALL, aspect: 390 / 844, until: 1.3 }), "phone gun");
   clean(run(M, DEEP, { curve: WIDE, look: () => 0.8, until: 1.6 }), "looking aside");
-  clean(run(M, OTHER, { curve: spin({}), dt: (i) => (i % 47 === 0 ? 0.05 : 0.008 + ((i * 7) % 17) / 1000), until: 1.6 }), "uneven");
+  clean(run(M, OTHER, { curve: spin({}), dt: (i) => (i % 47 === 0 ? 0.05 : 0.008 + ((i * 7) % 17) / 1000), fixed: true, until: 1.6 }), "uneven");
 });
 
 test("a turn first told partway through eases in", () => {
@@ -181,9 +198,8 @@ test("a turn first told partway through eases in", () => {
 test("with no turn told, and on plays with no fake, nothing changes", () => {
   const same = (a, b) => assert.deepEqual(a.frames.map((q) => [q.at, q.hands]), b.frames.map((q) => [q.at, q.hands]));
   same(run(M, GUN, { until: 0.6 }), run(M, GUN, { until: 0.6, extra: () => ({ headTurn: undefined }) }));
-  const plain = "2027-01-01:shanahan";
-  assert.ok(!M.turn.fakes(makeSnap(M, plain)));
-  same(run(M, plain, { until: 0.6 }), run(M, plain, { until: 0.6, extra: (s) => ({ headTurn: s.t > 0.05 ? told({ yaw: 0 }) : undefined }) }));
+  assert.ok(!M.turn.fakes(makeSnap(M, PLAIN)));
+  same(run(M, PLAIN, { until: 0.6 }), run(M, PLAIN, { until: 0.6, extra: (s) => ({ headTurn: s.t > 0.05 ? told({ yaw: 0 }) : undefined }) }));
 });
 
 test("the ball settles in the frame the hands turn with", () => {

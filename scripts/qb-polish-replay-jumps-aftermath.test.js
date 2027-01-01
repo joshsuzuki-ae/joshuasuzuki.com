@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { DT, PHASES, PLAYS_OF, played } from "./qb-camera-plays.js";
+import { DT, PHASES, snap, record } from "./qb-camera-plays.js";
+import { command, step } from "../qb/js/sim/engine.js";
 import { createAftermath as createPage } from "../qb/fp/js/motion/aftermath.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
@@ -20,13 +21,26 @@ const env = {
   builds: describeBuilds({ receiver: await parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin"))),
 };
 
+// The engine refuses a run before 0.6 of the drop.
+function scrambled(date, book) {
+  const s = snap(date, book), frames = [];
+  let ran = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!ran && s.phase === "live" && s.t > Math.max(1.2, 0.7 * s.drop.setTime)) { ran = true; command(s, { type: "run", decidedAt: s.t }); }
+    step(s);
+    record(s, frames);
+  }
+  assert.equal(s.phase, "dead");
+  return { s, frames };
+}
+
 // A scramble in which a receiver is about to run through the quarterback
 // as the whistle blows, so that he is drawn detouring round him.
 function crossing() {
-  const G = played(...PLAYS_OF.scramble), { s, frames } = G, all = [...s.offense, ...s.defense], last = frames.length - 1;
+  const G = scrambled("2026-12-28", "shanahan"), { s, frames } = G, all = [...s.offense, ...s.defense], last = frames.length - 1;
   assert.equal(s.result.kind, "scramble");
   const q = all.indexOf(s.qb) * 7, mate = s.offense.find((p) => p.pos === "WR"), k = all.indexOf(mate) * 7;
-  const end = frames[last], x = end[q] - 0.3, y = end[q + 1] - 0.2;
+  const end = frames[last], x = end[q] - 0.1, y = end[q + 1] - 0.4;
   for (let i = 0; i <= last; i++) frames[i].set([x, y - (last - i) * 5 * DT, Math.PI / 2, 0, 5, 0], k);
   return { ...G, all, last, mate };
 }

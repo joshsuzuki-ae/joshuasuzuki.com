@@ -42,10 +42,11 @@ function taped(concept, act = null, more = {}) {
   assert.ok(done, `${concept}: the call was taken`);
   assert.equal(s.phase, "dead");
   const film = s.run ? createRunFilm(s) : null;
-  while (film && !film.done) {
+  for (let i = 0; i < 1500 && film && !film.done; i++) {
     film.step(DT);
     record(s, frames);
   }
+  assert.ok(!film || film.done, `${concept}: the film ends`);
   s.phase = "dead";
   return { s, frames, back: s.offense.find((p) => p.routeKey === "mesh") };
 }
@@ -146,10 +147,11 @@ test("slow motion and any frame rate draw the same curve", () => {
     R.flow.setLoopTime(0);
     R.flow.toggleLoopPause(false);
     R.app.loopReplay.speed = speed;
-    while (R.app.loopReplay.i < 60) {
+    for (let n = 0; n < 1000 && R.app.loopReplay.i < 60; n++) {
       const got = R.draw(dt);
       seen.push([index(R.tape), got]);
     }
+    assert.ok(R.app.loopReplay.i >= 60, "the tape plays on");
   }
   for (const [i, got] of seen) same(got, direct(R, i), `step ${i}`);
   // Between steps it moves on smoothly.
@@ -241,7 +243,9 @@ test("leaving the tape eases on from what it showed", () => {
 test("plays without a mesh ride are left alone", () => {
   const P = taped("zoneRun", null, { runType: "insideZone" });
   const R = replay(P);
-  for (const i of [5, 20, 40]) assert.equal(len(direct(R, i)), 0);
+  // From early on up to just past the handoff.
+  const mesh = Math.round(P.s.drop.mesh * 60);
+  for (const i of [5, mesh - 16, mesh + 4]) assert.equal(len(direct(R, i)), 0);
   // A back too far off to ride stays where he is.
   const far = GIVE.frames.map((f) => { const g = f.slice(); g[GIVE.s.offense.indexOf(GIVE.back) * 7 + 1] -= 4; return g; });
   const F = replay({ ...GIVE, frames: far });
