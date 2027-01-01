@@ -10,22 +10,22 @@ import { DT, played, record, snap } from "./qb-camera-plays.js";
 // a receiver's id, "run" or "hold", and `at` the seconds past the top of
 // the drop it is made. [date, book, how] goes to played().
 export const PINS = {
-  editDeep: ["2026-12-31", "reid", "deep"],
+  editDeep: ["2027-02-05", "mccarthy", "o_X", 0.6, "bullet"],
   editShort: ["2026-12-30", "johnson", "o_Z", 0, "touch"],
   editRun: ["2026-12-30", "shanahan", "run", 0.5],
   endTackle: ["2026-12-29", "mccarthy", "best"],
-  endCatch: ["2027-01-22", "mccarthy", "o_H", 0.6, "touch"],
-  endTouchdown: ["2027-01-04", "johnson", "o_Z", 0, "bullet"],
-  endPick: ["2027-01-24", "mcvay", "o_X", 0, "bullet"],
+  endCatch: ["2027-02-06", "shanahan", "o_Y", 1.2, "bullet"],
+  endTouchdown: ["2027-01-06", "reid", "o_X", 0.6, "bullet"],
+  endPick: ["2027-01-06", "reid", "o_H", 0.6, "bullet"],
   endRun: ["2026-12-30", "shanahan", "run", 0.5],
-  endOut: ["2027-01-03", "mccarthy", "o_H", 1.2, "touch"],
+  endOut: ["2027-01-03", "mcvay", "o_F", 1.2, "bullet"],
   endSack: ["2026-12-30", "shanahan", "hold"],
-  endCrowd: ["2026-12-30", "shanahan", "hold"],
+  endCrowd: ["2026-12-27", "shanahan", "hold"],
   venueSack: ["2026-12-30", "shanahan", "hold"],
   watchNear: ["2027-02-01", "mccarthy", "o_RB", -0.6, "bullet"],
-  watchScore: ["2027-01-13", "mccarthy", "o_X", 0, "bullet"],
+  watchScore: ["2027-01-06", "reid", "o_X", 0, "bullet"],
   calmTape: ["2026-12-29", "mccarthy", "best"],
-  longFilm: ["2026-12-31", "reid", "deep"],
+  longFilm: ["2027-02-05", "mccarthy", "o_Y", 0.6, "touch"],
   downedSack: ["2026-12-30", "shanahan", "hold"],
   // [date, book, at, who] for the helmet replay's crossings.
   crossThrown: ["2027-01-15", "shanahan", "deep", "o_RB"],
@@ -34,8 +34,8 @@ export const PINS = {
   // [date, book, turn] for the head turn's tags.
   tagsMouse: ["2026-12-27", "shanahan"],
   tagsSmall: ["2026-12-28", "mcvay", 1],
-  tagsKept: ["2026-12-28", "mcvay", 1],
-  tagsKeptTouch: ["2026-12-28", "mcvay", -1],
+  tagsKept: ["2027-01-10", "mcvay", 1],
+  tagsKeptTouch: ["2026-12-28", "shanahan", -1],
 };
 
 export const pinnedAt = (s, at) => Math.max(0.5, s.drop.setTime + at);
