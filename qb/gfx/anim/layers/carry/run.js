@@ -407,7 +407,7 @@ const lands = (d, a) => a > -0.35 && a < 2.55 && d < lerp(1.5, 1.4, smooth(1.8, 
 // `more` widens that for a forecast.
 export function meetAt(G, m, it, t, from, to, more = 0) {
   const end = G.path ? Math.min(to, G.path.end - 0.05) : to;
-  for (let u = from; u <= end + 1e-6; u += 0.04) { relAt(G, m, it, t, u); if (lands(O.d - more, O.a - (O.a > 1 ? more : 0))) return u; }
+  for (let u = from; u <= end + 1e-6; u += 0.04) { relAt(G, m, it, t, u); if (lands(O.d - more, O.a - (O.a > 1 ? more / 3 : 0))) return u; }
   return NaN;
 }
 // The same for a recorded stiff arm on the measured body: a short, sharp
@@ -515,8 +515,9 @@ function choose(G, m, F, t, dt, snap, run, since) {
         const at = meetAt(G, m, by, t, Math.max(t, run || qb ? -9 : t - since + 0.32), t + 0.8, 0.3);
         const d = relAt(G, m, by, t, t).d;
         if (at === at && at - t <= 0.22 && d < 2.6) { G.meet = at; G.go = true; }
-        else if (t - r.t0 > 1.1 || (q && t - q.t0 > 0.2)) {
-          // He never came: answer as for a man out of reach.
+        else if (t - r.t0 > 1.1 || (q && t >= q.t0 && at !== at)) {
+          // He never came: answer as for a man out of reach, settled by
+          // the miss, when pursuit asks.
           const as = answerTo(G, m, by, t, r.t0 + gap, since);
           G.pickAs = as === "stiff" ? "cover" : as; G.lapsed = r;
         }
