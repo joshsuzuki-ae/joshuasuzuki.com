@@ -14,7 +14,7 @@ import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, planted, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
-import { timed, startOf, patience, pushOf, runsOff, meshAt, blockKind, opened, bails, brakeAt, slotIn, taped, releaseOf, routes } from "./stance/read.js";
+import { timed, startOf, patience, pushOf, runsOff, meshAt, OPENS, downhillAt, meshGo, jabs, blockKind, opened, bails, brakeAt, slotIn, taped, releaseOf, routes } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
@@ -103,7 +103,7 @@ export default function create() {
       const B = bodyOf(m.sk);
       P = { m, B, G: createBody(B, m.frame.k), state: OFF, w: 0, wl: 0, wa: 0, inn: 0, out: 0, rate: 0, leaving: false, fresh: true,
         S: null, key: "", R: null, forced: false, under: false, sway: 0, sway0: 0, hold: 0, fade: 0.25, swapped: false,
-        carry: createCarry(), pocket: 0, lagX: 0, lagY: 0, laneX: 0, laneY: 0, rides: false, lo: 0, lr: 0, foe: "", synced: false, brake: -1,
+        carry: createCarry(), pocket: 0, lagX: 0, lagY: 0, laneX: 0, laneY: 0, rides: false, lo: 0, lr: 0, foe: "", synced: false, brake: -1, opens: -1, after: 0,
         ghost: null, ghostFk: null, g: 0, still: 0, legsLead: 0, C: null, cx: 0, cy: 0, kx: 0, ky: 0, kat: 0, ox: 0, oy: 0, held: { on: false, d: 0 }, rel: null, log: null };
       men.set(m.id, P);
     }
@@ -165,11 +165,19 @@ export default function create() {
     else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
     // A snap that times its own start: he holds the stance until he goes.
     const go = startOf(p), clocked = timed(s) || go >= 0, line = mode === "set" || mode === "fire" || mode === "rush";
+    const back = S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst");
+    // A back coming downhill for a handoff is his own until he opens for it.
+    const takes = clocked && back && mode === "burst" ? downhillAt(s, p, G.x0, G.y0) : -1;
+    P.opens = takes > 0 ? Math.max(0.1, takes - OPENS) : -1; P.after = 0;
     let waits = -1;
     if (clocked) {
-      const most = patience(s);
-      if (go >= 0) { delay = Math.max(delay, Math.min(go, 1.0)); waits = Math.min(delay + 0.3, 1.05); }
-      else waits = line ? Math.min(most, mode === "rush" ? 0.45 : 0.35) : most;
+      const most = patience(s), late = back ? 1.25 : 1.0;
+      if (go >= 0) { delay = Math.max(delay, Math.min(go, late)); waits = Math.min(delay + 0.3, late + 0.05); }
+      else if (P.opens > 0) {
+        const leaves = meshGo(s);
+        waits = clamp(leaves >= 0 ? leaves + 0.3 : P.opens - 0.1, most, 1.1);
+        if (leaves >= 0 && jabs(s)) P.after = leaves;
+      } else waits = line ? Math.min(most, mode === "rush" ? 0.45 : 0.35) : most;
       if (S.role === "center") waits = Math.min(waits, 0.3);
     }
     launch(G, mode, delay, snap, under);
@@ -185,7 +193,8 @@ export default function create() {
       const off = releaseOf(p);
       G.relTo = Math.abs(off) > 0.07 ? -Math.sign(off) * clamp(0.35 + Math.abs(off) * 0.8, 0, 1) : 0;
     }
-    if (go > 0.6 && S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst") && p.routeKey !== "mesh") G.checks = true;
+    if (go > 0.6 && back && p.routeKey !== "mesh") G.checks = true;
+    else if (P.opens > 0) G.loads = true;
     if (mode === "fire") G.kind = blockKind(s, p.id, t);
     P.state = GO; P.out = 0; P.leaving = false; P.rate = 0; P.swapped = false; P.still = 0; P.forced = false;
     P.carry.on = P.held.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0;
@@ -203,6 +212,8 @@ export default function create() {
       if (mode === "cover" && S.role === "press") { P.hold = 0.3; P.fade = 0.3; }
       else if (mode === "cover" && p.side === "D") P.hold = 0.1;
       if (mode === "cover" && p.side === "O") P.hold = 0.15;
+      // Downhill he drives through his first steps before he is let go.
+      if (P.opens > 0) { P.hold = 0.34 + (j - 0.5) * 0.06; P.fade = 0.3; }
     }
   }
 
@@ -424,13 +435,15 @@ export default function create() {
   function dueOf(P) {
     const G = P.G;
     if (G.strides) return Math.min(G.timed ? end - 0.5 : LAST, (G.waitsTo >= 0 ? t : G.delay) + P.hold);
-    if (G.timed) return Math.min(LAST, (G.waitsTo >= 0 ? t : Math.max(0, G.delay - 0.03)) + P.hold);
+    if (P.opens > 0) return Math.min(LAST, Math.max(G.delay + 0.1, Math.min(P.opens - 0.12, Math.max(P.after, G.waitsTo >= 0 ? t : G.delay) + P.hold)));
+    if (G.timed) return Math.min(G.checks ? LAST + 0.2 : LAST, (G.waitsTo >= 0 ? t : Math.max(0, G.delay - 0.03)) + P.hold);
     return P.hold;
   }
 
   // When a back going to the handoff is let go.
-  function meshFrom(G, s) {
+  function meshFrom(G, s, P) {
     if (!G.timed) return 0.1;
+    if (P.opens > 0) return P.opens - 0.12;
     const at = meshAt(s), from = Math.min(G.delay, 0.12);
     return at >= 0 ? Math.max(0.1, Math.min(from, at - 0.45)) : from;
   }
@@ -572,7 +585,7 @@ export default function create() {
         const soon = released(G, I, p, G.timed ? t : 1);
         if (soon && G.timed) { from = Math.min(from, G.delay + 0.4); over = 0.25; }
         else if (soon && t > soon + 0.2) { from = Math.min(from, soon + 0.2); over = 0.25; }
-        if (mesh) { const at = meshFrom(G, s); if (t > at) { from = Math.min(from, at); over = 0.25; } }
+        if (mesh) { const at = meshFrom(G, s, P); if (t > at) { from = Math.min(from, at); over = 0.25; } }
         if (G.strides && P.brake >= 0) from = Math.min(from, Math.max(G.delay + 0.15, P.brake - 0.15));
       }
       if (t > from) { leave(P, over); P.out = (t - from) / over; }
@@ -583,7 +596,7 @@ export default function create() {
         // Caught halfway into the stance, or the play never started.
         if (P.inn <= 0) { P.state = DONE; return; }
         P.state = GO; P.out = 1 - P.inn; P.leaving = true; P.rate = 1 / OUT; P.under = false; P.forced = false; P.legsLead = 0; P.R = null;
-        launch(G, "cover", 0, 0, false); P.sway0 = P.sway; P.hold = 0; P.fade = OUT; P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0; P.foe = ""; P.synced = false;
+        launch(G, "cover", 0, 0, false); P.sway0 = P.sway; P.hold = 0; P.fade = OUT; P.carry.on = false; P.lagX = P.lagY = P.laneX = P.laneY = 0; P.rides = false; P.lo = 0; P.lr = 0; P.foe = ""; P.synced = false; P.opens = -1; P.after = 0;
       } else {
         const R = (P.R = rec(p.id));
         R.mode = modeFor(p, s, P.S, I, !!F.tape); R.n = 0; R.gone = R.left = -1;
@@ -663,7 +676,7 @@ export default function create() {
       if (!live) leave(P, 0.25);
       else if (I.down || I.why === "fall" || I.why === "down") leave(P, 0.15);
       else if (I.why === "catch" || I.why === "ball" || I.ball.on) leave(P, 0.18);
-      else if (I.why === "mesh" && I.legs) { if (t >= Math.min(dueOf(P), meshFrom(G, s))) leave(P, 0.25); }
+      else if (I.why === "mesh" && I.legs) { if (t >= Math.min(dueOf(P), meshFrom(G, s, P))) leave(P, 0.25); }
       else if (!MINE.has(I.why)) leave(P, 0.22);
       else if (m.reach && m.reach.w > 0.05) leave(P, 0.2);
       if (!P.leaving && t > 0.12) {
@@ -686,7 +699,7 @@ export default function create() {
       if (!G.timed) {
         if (G.mode === "burst" && G.v < 0.4 && t < 0.4) { P.still = t; }
         if (G.mode === "burst" && P.still > 0) hold = G.strides ? Math.max(hold, Math.min(0.6, P.still + 0.3)) : Math.max(hold, P.still + 0.08);
-      } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : LAST;
+      } else if (G.waitsTo >= 0) hold = G.strides ? end - 0.5 : P.opens > 0 ? Math.min(LAST, P.opens - 0.12) : G.checks ? LAST + 0.2 : LAST;
       // Out of his own strides the legs go over just after a foot lands.
       if (G.strides && G.timed && G.waitsTo < 0 && G.steps > 0) hold = planted(G) ? hold - 0.12 : hold + 0.14;
       if (!P.leaving && t >= hold) leave(P, P.fade);
@@ -787,6 +800,7 @@ export default function create() {
     if (P.state === GO && P.lr > 0) {
       const C = P.carry;
       if (!C.on) carryFrom(C, m.sk, G.fk, m.fk, m.frame, G.out.c[0], G.out.c[1], P.synced && G.strides);
+      C.floor = G.timed;
       carry = carryOn(C, m.sk, m.fk, m.base, m.frame, 1 - clamp(P.lo, 0, 1), dt, P.B.u, G.fk, 1 / Math.max(P.lr, P.rate * 0.8), (P.w + P.wl) / 2);
     }
     mixOver(P.B, m.base, m.fk, G.out, G.fk, P.w, P.wl, P.wa, carry, P.state === GO ? P.held : null);

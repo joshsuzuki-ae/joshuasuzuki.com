@@ -29,6 +29,24 @@ export function runsOff(s) {
 // When the back meets the quarterback, or -1.
 export const meshAt = (s) => { const X = meshOf(s); return X ? X.t : -1; };
 
+// Seconds before the handoff that a back coming downhill opens his arms
+// for the ball.
+export const OPENS = 0.4;
+// When p, a back lined up deep behind the quarterback, takes a called
+// handoff, or -1 for anyone else. (x, y): where he stood at the snap.
+export function downhillAt(s, p, x, y) {
+  const X = meshOf(s), q = s && s.qbStart;
+  if (!measured(s) || !X || X.kind !== "handoff" || X.rb !== p.id || !q || !Number.isFinite(q.x)) return -1;
+  const h = p.home && Number.isFinite(p.home.x) ? p.home : null;
+  if (Math.hypot((h ? h.x : x) - q.x, (h ? h.y : y) - q.y) <= 3.2) return -1;
+  const at = s.drop && s.drop.mesh;
+  return Number.isFinite(at) && at > 0 ? at : X.t;
+}
+// When the back's planned path sets off, or -1.
+export const meshGo = (s) => { const X = meshOf(s); return X && Number.isFinite(X.go) && X.go >= 0 ? X.go : -1; };
+// Whether that path opens with a jab the wrong way.
+export const jabs = (s) => { const X = meshOf(s); return !!(X && X.jab && typeof X.jab === "object"); };
+
 // The kind of the first block `id` makes, once it is near enough to shape
 // his steps, or "". Only the blocker's own record is read.
 export function blockKind(s, id, t, ahead = 0.8) {

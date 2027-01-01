@@ -169,7 +169,7 @@ export function breaksUnder(m) {
 }
 
 // ---- Carrying the feet over.
-export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0, step: false, rate: new Float64Array(2) });
+export const createCarry = () => ({ on: false, off: new Float64Array(6), at: new Float64Array(4), held: [false, false], r: new Float64Array(2), span: new Float64Array(2), out: new Float64Array(6), t: 0, step: false, floor: false, rate: new Float64Array(2) });
 
 // Starts carrying: `mine` and `under` are FKs in rig frame f. `step`:
 // the two strides already keep time with each other.
@@ -242,6 +242,8 @@ export function carryOn(C, sk, under, pose, f, left, dt, u, mine = null, over = 
     const k = r * r * (3 - 2 * r), far = Math.hypot(C.off[o], C.off[o + 2]);
     C.out[o] = C.off[o] * k; C.out[o + 2] = C.off[o + 2] * k;
     C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
+    // Never lower than either foot, should the one underneath come down.
+    if (C.floor && C.out[o + 1] < 0) C.out[o + 1] = Math.max(C.out[o + 1], Math.min(0, S.ankle + 0.01 * u - uy));
   }
   return C.out;
 }
