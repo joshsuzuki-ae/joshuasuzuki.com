@@ -41,17 +41,18 @@ export const createSteerInput = () => ({ on: false, watch: 0, cover: true, give:
 //   open    side he would rather open to, or 0
 //   quick   how fast his hip turn is, 1 being the usual
 //   slide   0..1: how far his hips open into a sideways drop
+//   calm    1 where what he is asked is doubtful, so he keeps to a choice
 export const ASK = { none: 0, pedal: 1, shuffle: 2, run: 3, still: 4 };
-export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5 });
+export const createTech = () => ({ on: false, square: -H, ask: 0, hold: false, go: false, back: 7.4, side: 6.4, bail: 0, angle: 1.1, inside: 1, open: 0, quick: 1, slide: 0.5, calm: 0 });
 
 export function createSteer() {
   return { way: -1, age: 0, want: -1, wantT: 0, flip: 0, flipT: 9, side: 0, goal: 0, live: false, given: false, dir: 0, own: true, adrift: 0, calm: 0, low: 0, bias: 0, watchV: 0, watch: 0,
-    tech: false, opened: false, openT: 9, bail: 0, lean: 0, askT: 0, from: 0, swing: 0 };
+    tech: false, opened: false, openT: 9, bail: 0, lean: 0, askT: 0, from: 0, swing: 0, up: false };
 }
 export function resetSteer(S) {
   S.way = -1; S.age = 0; S.want = -1; S.wantT = 0; S.flip = 0; S.flipT = 9; S.side = 0;
   S.live = false; S.given = false; S.own = true; S.adrift = 0; S.calm = 0; S.low = 0; S.bias = 0; S.watchV = 0;
-  S.tech = false; S.opened = false; S.openT = 9; S.bail = 0; S.lean = 0; S.askT = 0; S.from = 0; S.swing = 0;
+  S.tech = false; S.opened = false; S.openT = 9; S.bail = 0; S.lean = 0; S.askT = 0; S.from = 0; S.swing = 0; S.up = false;
 }
 
 // Speeds (rig yards a second) up to which each way is kept and taken up.
@@ -123,7 +124,12 @@ export function steer(a, I, face, dt, fresh) {
   if (joined) S.goal = prev;
   if (fresh || joined) S.watch = I.watch;
   else if (dt > 0) { S.watchV += (clamp(wrap(I.watch - S.watch) / dt, -10, 10) - S.watchV) * damp(0.05, dt); S.watch = I.watch; }
-  if (v > 0.5 || fresh) S.dir = Math.atan2(a.vy, a.vx);
+  if (S.up && !fresh) {
+    // Opened from a standstill, he faces downfield until he is going.
+    const w = v * a.scale;
+    if (!S.opened || w > 2.4 || S.openT > 1.2 || (w > 0.9 && Math.abs(wrap(Math.atan2(a.vy, a.vx) - S.dir)) < 1.3)) S.up = false;
+  }
+  if ((v > 0.5 || fresh) && !S.up) S.dir = Math.atan2(a.vy, a.vx);
   S.age += dt; S.flipT += dt;
 
   // A receiver goes as the game turns him, unless that has him going
@@ -283,24 +289,25 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
     if (bailing) open = true;
     else if (anew && (fresh || !S.opened)) {
       if (v < 0.8) open = false;
-      else if (told) open = K.ask === ASK.run ? r > 0.9 || v > 2.5 : v > most + 1;
+      else if (told) open = K.ask === ASK.run ? !K.hold && (r > 0.9 || v > 3) : v > most + 1 || K.go;
       else open = r < 0.9 ? v > 2.6 : v > most || ((turned || K.go) && !K.hold && v > 1.2);
       if (!fresh && open !== (S.way === 0 && Math.abs(wrap(dir - prev)) < 1.2) && v > 2) open = S.way === 0;
     } else if (!S.opened) {
       let want = false, wait = 0.05;
-      if (r < 0.9) { want = (v > (told && K.ask !== ASK.run ? 3.6 : 2.6 + 0.8 * (K.hold ? 1 : 0)) && along > -3) || (K.ask === ASK.run && v > 1.4) || (v > 1.3 && along > 4 && I.press > 0); wait = 0.04; }
+      if (K.go && told && (v <= 0.8 || r < 0.9)) { want = true; wait = 0.02; }
+      else if (r < 0.9) { want = told ? (v > (K.ask === ASK.run ? (K.calm || K.hold ? 3.2 : 2.6) : 3.8) && along > -2) : (v > 2.6 + 0.8 * (K.hold ? 1 : 0) && along > -3) || (v > 1.3 && along > 4 && I.press > 0); wait = 0.04; }
       else if (v > most) { want = true; wait = 0.06; }
       else if (K.hold) want = false;
-      else if (told) { want = (K.ask === ASK.run || K.go) && v > 0.7; wait = 0.02; }
+      else if (told) { want = (K.ask === ASK.run || K.go) && v > 0.7; wait = K.calm && !K.go ? 0.08 : 0.02; }
       else if (K.go) { want = v > 0.7; wait = 0.02; }
       else { want = turned && v > 1.1; wait = v > 2.5 ? 0.03 : 0.08; }
       S.askT = want ? S.askT + dt : 0;
       if (want && S.askT >= wait) open = true;
     } else {
       let want = false, wait = 0.15;
-      if (v < 0.6) { want = true; wait = 0.12; }
+      if (v < 0.6) { want = !(told && S.from !== 0 && S.openT < 1.2 && (K.go || K.ask === ASK.run || K.ask === ASK.still)); wait = 0.12; }
       else if (K.hold) { want = v < most - 1; wait = 0.1; }
-      else if (told) { want = (K.ask === ASK.pedal || K.ask === ASK.shuffle || (K.ask === ASK.still && v < 1.5)) && !K.go && v < most - 0.6; wait = 0.06; }
+      else if (told) { want = (K.ask === ASK.pedal || K.ask === ASK.shuffle || (K.ask === ASK.still && v < 1.5)) && !K.go && v < most - 0.8; wait = K.calm ? 0.12 : 0.05; }
       else if (r < 0.9) { want = v < 1.8; wait = 0.2; }
       else {
         // Back to a pedal only once he has gathered himself.
@@ -308,7 +315,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
         want = !K.go && slow && away < 0.9 && off > 1.3 && v < most - 1.2; wait = 0.12;
       }
       S.askT = want ? S.askT + dt : 0;
-      if (want && S.askT >= wait && (S.openT > (S.from === 0 ? 0.3 : 0.6) || told)) open = false;
+      if (want && S.askT >= wait && S.openT > (S.from === 0 ? 0.3 : told ? (K.calm ? 0.7 : 0.4) : 0.6)) open = false;
     }
     if (open !== S.opened || anew) {
       const was = S.opened;
@@ -316,6 +323,7 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       if (open) {
         S.openT = anew ? 9 : 0; S.from = S.way;
         if (!anew && !was && I.give < 0.5) {
+          if (told && K.go && !bailing && (v <= 0.8 || r < 0.9)) { S.dir = K.square + Math.PI; S.from = -1; S.up = true; }
           const goal = bailing ? S.dir + K.inside * K.angle : S.dir, swing = wrap(goal - prev);
           if (Math.abs(swing) > 0.9) flipTech(S, I, K, a, prev, swing);
         }
@@ -349,7 +357,8 @@ function steerTech(a, S, I, K, face, dt, fresh, joined) {
       let t = giveWay(rel, v, K.slide);
       if (K.ask === ASK.pedal && r > 1.2) t = (rel < 0 ? -1 : 1) * Math.max(0, Math.PI - r - 0.55) * smooth(0.4, 1.4, v);
       else if (K.ask === ASK.shuffle && r > 1.9) t = (rel < 0 ? -1 : 1) * (r - H - 0.35) * smooth(0.6, 1.8, v);
-      else if (K.hold) t *= 0.4;
+      else if (K.hold && !told) t *= 0.4;
+      else if (K.hold && K.slide < 0.5) t *= 0.6;
       S.lean = anew ? t : S.lean + clamp(t - S.lean, -4 * dt, 4 * dt);
       S.goal = K.square + S.lean;
       // The way underneath, for locomotion and whoever reads it.

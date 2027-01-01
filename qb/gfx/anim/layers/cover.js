@@ -10,7 +10,6 @@
 import { scrambling, freeRunner } from "../../../js/gameday/free-animation.js";
 import { clamp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { q4, v3, yawOf, vnorm, vset, getG, fk1 } from "./react/kin.js";
-import { shiftOf } from "../sim-read.js";
 import { mixOver } from "./stance/body.js";
 import { createRead, resetRead, readCover } from "./cover/read.js";
 import { createSteps, seedSteps, stepSteps, drawSteps, ask } from "./cover/steps.js";
@@ -116,7 +115,7 @@ export default function make() {
         if (C && T.tech === C.read.K) { T.tech = null; C.read.K.on = false; C.read.fresh = true; }
         return;
       }
-      if (!C) { C = m.coverage = create(m); C.snap = !!m.cut || F.play.t - shiftOf(F.play) < 0.4; }
+      if (!C) { C = m.coverage = create(m); C.snap = !!m.cut || F.play.t < 0.4; }
       const R = readCover(C.read, m, F, T, men, qb, dt);
       T.tech = R.K; C.tech = R.tech;
       // Coming out of a plant or closing on the ball, he drives hard.
@@ -149,7 +148,9 @@ export default function make() {
           if (C.owns && st && st.mode === "cut" && C.ran > 0.15 && v > 3) C.owns = false;
         }
         // Whatever else takes his legs has them from locomotion.
-        const free = !I.legs || I.over || I.ball.on || m.it.v || (m.owned > 0 && !m.over && m.mix > 0.5) ? 0 : 1 - smooth(0.3, 0.8, m.inp.steer ? m.inp.steer.give : 0);
+        // Out of the stance he is on his own feet underneath at once.
+        const out = F.play.t < 0.5 && !(m.owned > 0 && !m.over) && !(m.leaving > 0);
+        const free = !I.legs || I.over || I.ball.on || m.it.v || (m.owned > 0 && !m.over && m.mix > 0.5) ? 0 : out ? 1 : 1 - smooth(0.3, 0.8, m.inp.steer ? m.inp.steer.give : 0);
         want = C.owns ? free : 0;
       } else C.owns = false;
       C.own = C.snap ? want : toward(C.own, want, 0.25, mine ? 0.28 : 0.25, dt);
@@ -195,13 +196,13 @@ export default function make() {
 
   function fill(C, m, G, st) {
     const a = m.anim, S = a.steer, R = C.read, A = ask, h = a.heading, tech = R.tech;
-    const press = tech === "press", ketch = tech === "catch", man = press || ketch || tech === "off";
+    const press = tech === "press", ketch = tech === "catch" && R.kind !== 2, man = press || ketch || (tech === "off" && R.kind !== 2);
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
     A.jam = R.jam; A.wait = R.wait; A.bail = S.bail; A.open = S.opened;
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;
     A.drive = R.drive; A.stag = R.kind === 0 ? 1 : 0.4;
     const work = a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : 0;
-    if (S.opened && !S.bail) A.drive = Math.max(A.drive, 0.6 * work, 0.5 * (1 - smooth(0.1, 0.5, S.openT)));
+    if (S.opened && !S.bail) A.drive = Math.max(A.drive, 0.6 * work, 0.4 * (1 - smooth(0.1, 0.5, S.openT)) * smooth(0.5, 2, m.intent.speed));
     const hard = smooth(0.4, 0.95, R.kin.brake) * smooth(1.2, 3, G.top);
     A.brake = S.opened && !S.flip ? 0.5 * hard : hard;
     A.sync = st ? st.phase : NaN; A.pull = C.own < 1 && !C.owns ? 1 : 0;

@@ -87,7 +87,7 @@ function lift(G, i, dur, h) {
   f.bow = G.cross.x * G.lat.x * (G.lx * sg < 0 ? 0.1 : -0.06) * G.B.u;
 }
 // How far a swinging foot carries on with the turf at either end.
-const tangent = (G, f) => f.dur * Math.min(0.8, 3.2 / Math.max(1, G.v));
+const tangent = (G, f) => f.dur * Math.min(1, 6 / Math.max(1, G.v));
 function land(G, i) {
   const f = G.feet[i];
   f.down = true; f.t = 0; f.u = 0; f.lift = 0; f.heel0 = f.heel; f.c = G.duty / G.freq;
@@ -95,13 +95,13 @@ function land(G, i) {
 
 // Steps a second at `v` rig yards a second.
 export function cadence(v, back, lat, run, brake) {
-  const pedal = clamp(3.45 + 0.25 * v, 3.2, 4.9);
-  const shuffle = clamp(3.6 + 0.3 * v, 3.4, 5.0);
+  const pedal = clamp(3.6 + 0.2 * v, 3.6, 4.6);
+  const shuffle = clamp(3.5 + 0.28 * v, 3.4, 4.8);
   const fwd = clamp(2.6 + 0.3 * v, 2.6, 4.4) + 0.5 * (1 - smooth(3, 7, v));
   let c = lerp(fwd, pedal, back);
   c = lerp(c, shuffle, lat);
   c = lerp(c, clamp(3.3 + 0.16 * v, 3.3, 4.4), run);
-  return c + 0.7 * brake;
+  return c + 0.3 * brake;
 }
 
 // Sets the feet down where `fk` (in frame f) has them, or under him.
@@ -154,9 +154,9 @@ function swingFoot(G, i, dt) {
   const e = dt > 0 ? damp(0.04 + 0.2 * smooth(0.5, 1, f.u), dt) : 1;
   f.tx += (WX - f.tx) * e; f.ty += (WY - f.ty) * e;
   f.yaw1 += wrap(yaw - f.yaw1) * e;
-  // Quintic, so the foot leaves and meets the turf without a jolt.
-  const u = f.u, u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
-  const h01 = 10 * u3 - 15 * u4 + 6 * u5, h00 = 1 - h01, h10 = u - 6 * u3 + 8 * u4 - 3 * u5, h11 = -4 * u3 + 7 * u4 - 3 * u5;
+  // Leaves and meets the turf at the turf's own speed.
+  const u = f.u, u2 = u * u, u3 = u2 * u;
+  const h01 = 3 * u2 - 2 * u3, h00 = 1 - h01, h10 = u - 2 * u2 + u3, h11 = u3 - u2;
   const m = tangent(G, f);
   let ox = h00 * f.ox + h10 * f.mx + h01 * f.tx - h11 * G.vx * m, oy = h00 * f.oy + h10 * f.my + h01 * f.ty - h11 * G.vy * m;
   const arc = Math.sin(Math.PI * u);
@@ -164,8 +164,9 @@ function swingFoot(G, i, dt) {
   f.x = G.x + ox; f.y = G.y + oy;
   f.yaw = f.yaw0 + wrap(f.yaw1 - f.yaw0) * ease(u * 1.1);
   // Pedaling, the foot skims; running, it peaks early behind him.
+  // It clears the turf early and comes down onto its spot.
   const w = Math.sin(Math.PI * (u + 0.5 * G.run.x * u * (1 - u)));
-  f.lift = f.lift0 * (1 - ease(u)) + f.h * w * w * (1.4 - 0.4 * w) * (f.lift0 > 0 ? 0.6 : 1);
+  f.lift = f.lift0 * (1 - ease(u)) + f.h * w * (1.35 - 0.35 * w) * (f.lift0 > 0 ? 0.6 : 1);
   const land0 = 0.18 + 0.12 * G.back.x;
   f.heel = lerp(f.heel0, land0, ease(u)) + (0.12 + 0.3 * G.run.x) * arc * arc;
 }
@@ -218,16 +219,16 @@ export function stepSteps(G, a, dt) {
   const lb = A.kind === 2 ? 1 : 0, sf = A.kind === 1 ? 1 : 0;
   // Hip height as a share of standing, and lean in radians.
   let hip = 0.885 + 0.012 * G.j[0] - 0.02 * lb + 0.01 * sf;
-  let lean = 0.5 + 0.04 * G.j[1] + 0.04 * lb;
+  let lean = 0.44 + 0.04 * G.j[1] + 0.04 * lb;
   hip = lerp(hip, 0.905 + 0.01 * G.j[0] - 0.015 * lb, back);
-  lean = lerp(lean, 0.4 + 0.04 * G.j[1] + 0.03 * lb, back);
-  hip = lerp(hip, 0.87 - 0.01 * lb, lat * (1 - cross)); lean = lerp(lean, 0.46, lat * (1 - cross));
-  hip = lerp(hip, 0.87, fwd * (1 - run));
-  hip = lerp(hip, 0.865, A.press * (1 - run)); lean = lerp(lean, 0.54 + 0.06 * A.jam, A.press * (1 - run));
+  lean = lerp(lean, 0.37 + 0.04 * G.j[1] + 0.03 * lb, back);
+  hip = lerp(hip, 0.885 - 0.01 * lb, lat * (1 - cross)); lean = lerp(lean, 0.4, lat * (1 - cross));
+  hip = lerp(hip, 0.89, fwd * (1 - run));
+  hip = lerp(hip, 0.865, A.press * (1 - run)); lean = lerp(lean, 0.47 + 0.05 * A.jam, A.press * (1 - run));
   hip -= 0.025 * A.wait; lean += 0.06 * A.wait;
   hip = lerp(hip, 0.925 - 0.015 * lat, run); lean = lerp(lean, A.bail > 0.5 ? 0.2 : 0.3, run);
   hip -= 0.06 * brake * (1 - 0.5 * run); lean += (0.22 * (1 - fwd) - 0.1 * fwd) * brake;
-  hip -= 0.03 * drive * fwd; lean += 0.22 * drive * fwd;
+  hip -= 0.03 * drive * fwd; lean += 0.16 * drive * fwd;
   hip -= 0.035 * turn * (1 - 0.5 * A.bail); lean += 0.06 * turn;
   hip = go(G, G.hip, hip, 0.07, dt); lean = go(G, G.lean, lean, 0.08, dt);
 
@@ -243,8 +244,8 @@ export function stepSteps(G, a, dt) {
   if (Number.isFinite(A.sync) && A.pull > 0) freq *= 1 + clamp((ph01(A.sync - G.phase + 0.5) - 0.5) * 2.5, -0.35, 0.35) * A.pull;
   G.freq = freq;
   // Ground covered on one foot.
-  let C = lerp(0.3 + 0.09 * v, 0.32 + 0.085 * v, back);
-  C = Math.min(C, lerp(0.85, 0.68, back));
+  let C = lerp(0.3 + 0.09 * v, 0.3 + 0.08 * v, back);
+  C = Math.min(C, lerp(0.8, 0.6, back));
   C = lerp(C, Math.min(0.42, 0.25 + 0.06 * v), lat * (1 - cross));
   C = lerp(C, Math.min(C, 0.62), smooth(0.2, 0.6, Math.abs(G.lx)) * (1 - cross));
   C = lerp(C, Math.min(lerp(0.8, 0.66, lat), 0.4 + 0.08 * v), run);
@@ -314,7 +315,7 @@ export function stepSteps(G, a, dt) {
       if (o.down && G.rest > 0.05) {
         home(G, 1 - i);
         const ofar = Math.hypot(bx(G, o.x - G.x, o.y - G.y) - HX, bz(G, o.x - G.x, o.y - G.y) - HZ);
-        const tol = (G.last === i ? 0.2 : 0.14) * u;
+        const tol = (G.last === i ? 0.26 : 0.2) * u;
         if ((far > tol && (far >= ofar || G.last !== i)) || twist > 0.6 || far > 0.4 * u) { lift(G, i, 0.2, 0.07 * u); G.rest = -0.2; continue; }
       }
     }
