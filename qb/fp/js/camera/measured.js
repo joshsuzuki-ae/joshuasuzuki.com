@@ -26,12 +26,13 @@ function qbHit(s) {
 }
 
 // The helmet view goes down with the drawn body. A body that stays on its
-// feet until the whistle keeps the view it always had until then.
+// feet until the whistle keeps the view it always had until then. Only the
+// drawn eye's height says which: ctx.sacker may be given from contact on.
 const FALLING = 1.5; // yards: an eye this low is on its way to the turf
 const falls = new WeakSet();
 export function seeFall(s, ctx) {
   const T = s && s.tackle && s.phase === "live" ? qbHit(s) : null;
-  if (T && (ctx.sacker || (ctx.eye && ctx.eye[2] < FALLING))) falls.add(T);
+  if (T && ctx.eye && ctx.eye[2] < FALLING) falls.add(T);
 }
 
 // Live play only: a replay keeps its result aside after the whistle, so a
@@ -49,14 +50,27 @@ export const tackling = (s) => {
   return T && T.kind !== "sack" ? T : null;
 };
 
-// The knock of a sack, taken as he goes down. True once a snap.
-export function knocked(f, s) {
-  const T = sacking(s);
-  if (!T || f.knocked === T) return false;
-  f.knocked = T;
-  return true;
+// The one knock a sack gets. `asked` is the page's knock this frame, which
+// may come at contact or at the whistle, or 0. Without one by the time he
+// goes down, the fall brings its own. Returns the knock to play now.
+const knocks = new WeakMap();
+export function knockOf(f, s, asked, keep) {
+  const T = hitOf(s);
+  if (!T || T.kind !== "sack") return asked;
+  if (f.knocked === T) return 0;
+  const k = asked || (!keep && sacking(s) ? 1 : 0);
+  if (k) {
+    f.knocked = T;
+    if (!keep) knocks.set(T, k);
+  }
+  return k;
 }
-export const wasKnocked = (f, s) => !!f.knocked && f.knocked === hitOf(s);
+// The sack whose knock has come, and how hard it was.
+export const struck = (s) => {
+  const T = s && s.phase === "live" && !s.scrubbable ? qbHit(s) : null;
+  return T && knocks.has(T) ? T : null;
+};
+export const knockFor = (T) => knocks.get(T) || 1;
 
 // ---- The drop.
 // Where the planned drop has the quarterback at `t`, or null.

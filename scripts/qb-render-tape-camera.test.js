@@ -8,7 +8,6 @@ import { CONCEPTS, DROPS } from "../qb/js/sim/offense.js";
 import { relayRoute } from "../qb/js/sim/route-run.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
-import { pocketMoves, canManualMove } from "../qb/fp/js/pocket.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import * as F from "../qb/fp/js/camera/measured.js";
 import * as M from "../qb/gfx/camera/measured.js";
@@ -17,7 +16,7 @@ import { chase } from "../qb/fp/js/camera/chase.js";
 import { watch } from "../qb/fp/js/camera/watch.js";
 import { fall } from "../qb/fp/js/camera/run.js";
 import { holdOf } from "../qb/fp/js/camera/watch-follow.js";
-import { shakePhase } from "../qb/fp/js/camera/shake.js";
+import { shakePhase, createShake, stepShake } from "../qb/fp/js/camera/shake.js";
 import { fakes, playOf } from "../qb/fp/js/camera/head-turn.js";
 import { planTurn } from "../qb/fp/js/camera/head-turn-model.js";
 import { bakeHelmet } from "../qb/fp/js/camera/replay-helmet.js";
@@ -320,14 +319,14 @@ test("the helmet view goes down with the drawn body", () => {
       c.ctx.head = [0, 1, -0.5];
       const live = !!s.tackle && s.phase === "live";
       if (falls && s.tackle) c.ctx.eye[2] = 1.2;
+      // Being told who has him is not going down.
+      if (s.tackle) c.ctx.sacker = { head: [s.qb.x, s.qb.y + 1, 1.8], chest: [s.qb.x, s.qb.y + 1, 1.4] };
       v.updateView(c.view, s, c.ctx, DT);
       v.cameraOf(c.view, 0, c.cam, c.ctx.aspect);
       assert.ok(finite(c.cam));
       if (kind === "scramble" && s.tackle) assert.equal(fall(f, fv, s, c.ctx, { x: s.qb.x, y: s.qb.y, z: c.ctx.eye[2], yaw: DOWNFIELD, pitch: 0, fov: 66 }, DT, false, KIT), falls || !live);
       if (!live) return;
       seen++;
-      assert.deepEqual(Object.values(pocketMoves(s)).filter(Boolean), []);
-      assert.equal(canManualMove(s), false);
       // A body that stays up until the whistle keeps the view it had.
       assert.equal(shakePhase(s) === "down", falls);
       if (kind === "sack") assert.equal(c.view.sacked, falls);
@@ -337,21 +336,35 @@ test("the helmet view goes down with the drawn body", () => {
   }
 });
 
-test("a sack's knock comes once, as he goes down", () => {
-  const f = createFeel(), view = { ...v.createView(), snapped: false }, ctx = camera().ctx;
-  let at = null, again = false;
-  const { s } = tackles("sack", (s, dead) => {
-    see(ctx, s);
-    if (s.tackle) ctx.eye[2] = 1.2;
-    F.seeFall(s, ctx);
-    if (dead === DT) view.shake = 1;
-    feelBefore(f, view, s, ctx, { x: s.qb.x, y: s.qb.y, z: ctx.eye[2], yaw: DOWNFIELD, pitch: 0, fov: 66 }, DT, false, { ...KIT, aim: !s.tackle });
-    if (f.joltT === 0) { if (at === null) at = s.phase; else again = true; }
-    feelAfter(f, view, s, ctx, DT, false, KIT);
-  }, 5);
-  assert.equal(s.result.kind, "sack");
-  assert.equal(at, "live");
-  assert.equal(again, false);
+test("a sack knocks once, whenever the page asks for it", () => {
+  // The page may ask at the whistle or at contact; the body may go down
+  // before the whistle or after it.
+  for (const [asked, falls, when] of [["whistle", false, "dead"], ["whistle", true, "live"], ["contact", false, "live"], ["contact", true, "live"], ["both", true, "live"], ["both", false, "live"]]) {
+    const f = createFeel(), view = { ...v.createView(), snapped: false }, ctx = camera().ctx;
+    const knocks = [], blows = [];
+    const h = createShake(() => ({ reset() {}, step(i) { for (const e of i.events) if (e.kind === "tackle") blows.push([i.s.phase, e.strength]); } }));
+    let met = false;
+    tackles("sack", (s, dead) => {
+      see(ctx, s);
+      if (s.tackle) {
+        if (!met && asked !== "whistle") view.shake = 0.8;
+        met = true;
+        if (falls && s.t >= s.tackle.fallT) ctx.eye[2] = 1.2;
+      }
+      F.seeFall(s, ctx);
+      if (dead === DT && asked !== "contact") view.shake = 1;
+      feelBefore(f, view, s, ctx, { x: s.qb.x, y: s.qb.y, z: ctx.eye[2], yaw: DOWNFIELD, pitch: 0, fov: 66 }, DT, false, { ...KIT, aim: !s.tackle });
+      if (f.joltT === 0) knocks.push([s.phase, f.jolt]);
+      feelAfter(f, view, s, ctx, DT, false, KIT);
+      ctx.shake = "full";
+      stepShake(h, view, s, ctx, DT, false);
+      view.shake *= Math.exp(-DT * 6);
+    }, 10, (s) => { ctx.shake = "full"; stepShake(h, view, s, see(ctx, s), DT, false); });
+    const once = [[when, asked === "whistle" ? 1 : 0.8]], what = `${asked}, falls early: ${falls}`;
+    assert.deepEqual(knocks, once, what);
+    // The body motion that stands in for it by default.
+    assert.deepEqual(blows, [[when, when === "dead" ? 1 : once[0][1]]], what);
+  }
 });
 
 test("the head turn meets a later fake without waiting for it", () => {

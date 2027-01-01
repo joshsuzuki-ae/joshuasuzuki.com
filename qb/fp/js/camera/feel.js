@@ -16,7 +16,7 @@ import { clamp, tanOf, fovOf, createTrack } from "./track.js";
 import { watch } from "./watch.js";
 import { weigh, fall } from "./run.js";
 import { chase } from "./chase.js";
-import { sacking, tackling, knocked, wasKnocked } from "./measured.js";
+import { sacking, tackling, knockOf } from "./measured.js";
 import { handStart, handOn } from "./handover.js";
 import { createShake, stepShake, shakeOn, shakeLeft } from "./shake.js";
 import { createTurn, stepTurn, turnOn } from "./head-turn.js";
@@ -140,12 +140,10 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   f.of = of;
   f.mode = view.mode;
   f.kept = kit.keep;
-  if (!kit.keep && !ctx.calm && knocked(f, s)) {
-    // The page's knock comes at the whistle; this one comes as he goes down.
-    f.jolt = 1;
-    f.joltT = 0;
-  } else if (view.shake > f.shaken + 0.05 && !ctx.calm && !wasKnocked(f, s)) {
-    f.jolt = view.shake;
+  let knock = view.shake > f.shaken + 0.05 && !ctx.calm ? view.shake : 0;
+  if (s.tackle && !ctx.calm) knock = knockOf(f, s, knock, kit.keep);
+  if (knock) {
+    f.jolt = knock;
     f.joltT = 0;
   }
   const sky = view.mode === "sky";
