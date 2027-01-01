@@ -224,12 +224,7 @@ function shedOf(state, r, replay, readonly = false) {
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
-      // (Where the simulation names the side, in world x, he takes that one;
-      // level with the quarterback, round the deep side. As in pairs/fight/rep/read.js.)
-      let named = rs.winSide ? ((-(q.y - r.y) * rs.winSide - 0.7 * (q.x - r.x)) / d > 0 ? 1 : -1) : 0;
-      // (Carried round by the simulation itself, he goes on by the side he is on.)
-      if (named && b && Number.isFinite(rs.hip)) { const by = (-(r.x - b.x) * (q.y - r.y) + (r.y - b.y) * (q.x - r.x)) / d; named = Math.abs(by) > 0.3 ? Math.sign(by) : -(q.y - r.y) * rs.winSide < 0 ? -1 : 1; }
-      rec = { t0, side: named || (rs.edge ? outside : inside), b: b.id };
+      rec = { t0, side: rs.edge ? outside : inside, b: b.id };
       if (!readonly) sheds.set(r, rec);
     }
   }
@@ -257,6 +252,14 @@ function sideStep(state, r, rec, all = false, lead = 0) {
   const since = state.t + lead - rec.t0;
   return (all ? +(since > 0) : smooth(clamp(since / BY.into, 0, 1))) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
 }
+// The shoulder a drawn rep has taken a rusher onto before he wins, kept
+// per rusher as `sheds` is. He goes by that one, whatever shedOf chose.
+const shownBy = new WeakMap();
+export function showShed(r, blockerId, side, at) {
+  if (side) shownBy.set(r, { b: blockerId, side, at });
+  else shownBy.delete(r);
+}
+const shoulder = (r, rec) => { const k = shownBy.get(r); return k && k.b === rec.b && Math.abs(k.at - rec.t0) < 0.6 ? k.side : rec.side; };
 // A rusher who has beaten his man, for the rest of the play: { beat: that
 // man's id, to: the way to the quarterback from him, by: while he is going
 // by him, how far to one side of where the simulation has him he is drawn
@@ -277,7 +280,7 @@ function freed(state, r, replay, readonly = false, lead = 0) {
   const to = [(qx - rx) / d, (qy - ry) / d];
   const yields = smooth(clamp((d - BY.clear) / BY.fade, 0, 1));
   if (!goingBy(state, rec, lead)) return { beat: rec.b, to, by: null, yields };
-  const far = BY.far * sideStep(state, r, rec, false, lead) * yields * rec.side;
+  const far = BY.far * sideStep(state, r, rec, false, lead) * yields * shoulder(r, rec);
   return { beat: rec.b, to, by: [-to[1] * far, to[0] * far], yields };
 }
 // The rusher who has just beaten this blocker and is going by him, or null.
@@ -299,7 +302,7 @@ function givesWay(state, r, all = false, replay = false, readonly = false, lead 
   if (d < 1e-3) return null;
   // (Hard by the quarterback the rusher takes less of a step, or none: the
   // blocker gives what he doesn't.)
-  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec, all, lead);
+  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * shoulder(r, rec) * sideStep(state, r, rec, all, lead);
   return [(-(qy - ry) / d) * far, ((qx - rx) / d) * far];
 }
 // Read-only lookup of whether `p` is currently a freed rusher or the blocker
