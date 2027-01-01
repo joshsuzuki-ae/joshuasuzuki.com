@@ -46,6 +46,11 @@ export const FLIGHT = {
   // Arm left throwing on the move outside free scrambling, and when hit.
   moveArm: 0.96,
   hitArm: 0.9,
+  // Arm lost throwing on the run under free scrambling: all of the first
+  // `runArm` of it and `runArmPast` of the rest. Defenders close on a slower
+  // deep ball sooner than they used to.
+  runArm: 0.05,
+  runArmPast: 0.4,
 };
 
 // The same for where the ball comes down (throwError).
@@ -54,9 +59,11 @@ export const AIM = {
   perYard: 0.013, // for each yard past 10
   type: { bullet: 0, touch: 0.06, lob: 0.15 },
   muddy: 0.28,
-  hurried: 0.6,
+  hurried: 0.5,
   hit: 1.5,
-  run: 1, // scale on what a run under free scrambling adds
+  // Scale on what a run under free scrambling adds, for a throw of 10 yards
+  // or less and for one of 25 or more.
+  run: [1.3, 0.55],
 };
 
 const RELEASE_Z = 2.2;
@@ -68,7 +75,12 @@ export const MAX_AIR = 62;
 // The arm a throw under free scrambling is thrown with, and the farthest he
 // leads a man with it. `run` is freeThrow's answer (free-scramble-throw.js).
 export function runArm(knobs, run, hit = false, physics = 1) {
-  return Math.min(run.arm || 1, hit ? (physics === 2 ? FLIGHT.hitArm : 0.88) : 1) * knobs.arm;
+  if (physics === 2) {
+    const lost = 1 - (run.arm || 1);
+    const arm = 1 - Math.min(lost, FLIGHT.runArm) - Math.max(0, lost - FLIGHT.runArm) * FLIGHT.runArmPast;
+    return Math.min(arm, hit ? FLIGHT.hitArm : 1) * knobs.arm;
+  }
+  return Math.min(run.arm || 1, hit ? 0.88 : 1) * knobs.arm;
 }
 
 // The arm any other throw leaves with.
@@ -197,7 +209,7 @@ export function throwError(ctx) {
   if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
   // Under free scrambling the whole cost of his feet is in ctx.run.
   if (ctx.platform === "resetting" && !ctx.run) sd += add("resetting feet", 0.22);
-  if (ctx.run) sd += add(ctx.run.label || "throwing on the run", (ctx.run.sd || 0) * (A ? A.run : 1));
+  if (ctx.run) sd += add(ctx.run.label || "throwing on the run", (ctx.run.sd || 0) * (A ? A.run[0] + (A.run[1] - A.run[0]) * clamp((ctx.dist - 10) / 15, 0, 1) : 1));
   else if (ctx.moving > 1.2) {
     const across = Math.abs(angleDiff(ctx.moveAngle, ctx.throwAngle)) > Math.PI / 2 ? 1 : 0.35;
     sd += add(across === 1 ? "throwing across his body" : "throwing on the run", ctx.moving * 0.07 * across + 0.15);
@@ -345,7 +357,7 @@ export const CATCH = {
   batNear: 2.4,
   batFor: 0.25,
   batWide: 0.75, // yards to either side of the ball's line
-  bat: 0.07,
+  bat: 0.09,
   batHeld: 0.15, // share of that for a rusher still on a block
   // In the lane.
   laneWide: 0.95,
@@ -358,7 +370,7 @@ export const CATCH = {
   // the aim the ball came down is still charged: `offShare` of what is past
   // `offFree` yards counts as yards he is off the ball.
   offFree: 0.55,
-  offShare: 0.7,
+  offShare: 0.65,
   offDeep: 0.4, // the same share on a long throw, which he has time to run under
   // A defender on the ball first: nearer it than the receiver by `firstBy`,
   // with `firstOff` of the charged miss counted against the receiver.
@@ -368,15 +380,15 @@ export const CATCH = {
   firstInt: 1,
   // The contest.
   contest: 1.6, // yards within which he contests it
-  floor: 0.45, // share of the catch left with him on the ball
+  floor: 0.5, // share of the catch left with him on the ball
   deepFloor: 0.42, // and on a deep ball
   pbu: 0.35,
   deepPbu: 0.02,
-  pick: 0.2, // chance he takes it when he is on the ball with the receiver
+  pick: 0.24, // chance he takes it when he is on the ball with the receiver
   pickAt: 1.0, // yards within which he can
   pickFront: 1.5, // times that with him between the ball and the passer
-  underInt: 1.6,
-  deepIntCut: 0.45,
+  underInt: 1.4,
+  deepIntCut: 0.4,
   // A long throw is harder to finish even in the clear.
   longFrom: 25,
   longCost: 0.003, // for each yard past that

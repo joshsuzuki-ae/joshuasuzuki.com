@@ -6,7 +6,7 @@ import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from ".
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
-import { startCover, COVER } from "./cover-move.js";
+import { startCover } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
@@ -19,7 +19,7 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
-import { READ, LEAD, pickThrow, raceTo, inLane, meetLead } from "./ball-read.js";
+import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
@@ -3754,7 +3754,7 @@ function throwTo(state, cmd) {
   if (cmd.id) {
     const r = state.byId[cmd.id];
     if (!r) return false;
-    // (Free scrambling leads for the ball that will leave his hand.)
+    // (Free scrambling and the measured model lead for the ball that will leave his hand.)
     aim = leadPoint(state, r, state.pressure.level === "hurried" && (state.physics === 2 || (state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
@@ -3934,31 +3934,16 @@ export function leadPoint(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
-  if (state.physics === 2) {
-    const arm = setArm(state.knobs, state.platform, hitNow(state), 2);
-    const feel = throwFeel(state, r.id);
-    let T = 0;
-    for (let i = 0; i < LEAD.rounds; i++) {
-      const d = hypot(px - qb.x, py - qb.y);
-      T = Math.max(0.18, d / throwSpeed(typeKey, d, arm * feelArm(feel, typeKey, d)));
-      const fut = predictRoute(r, T, state, { thrown: true });
-      const moved = hypot(fut.x - px, fut.y - py);
-      px = fut.x;
-      py = fut.y;
-      if (moved < LEAD.done) break;
-    }
-    ({ x: px, y: py } = meetLead(state, r, { x: px, y: py }, () => predictRoute(r, T / 2, state, { thrown: true }), T, sidelineEdge(state)));
-  } else {
-    const settled = r.status === "settled" && !(r.route && r.route.legal);
-    for (let i = 0; i < 4; i++) {
-      const d = hypot(px - qb.x, py - qb.y);
-      const T = d / throwSpeed(typeKey, d, state.knobs.arm);
-      // The throw itself frees a held receiver (see contactStep).
-      const fut = predictRoute(r, T, state, { thrown: true });
-      px = fut.x;
-      py = fut.y;
-      if (settled) break;
-    }
+  const settled = r.status === "settled" && !(r.route && r.route.legal);
+  if (state.physics === 2) ({ x: px, y: py } = bodyLead(state, r, typeKey, setArm(state.knobs, state.platform, hitNow(state), 2), (T) => predictRoute(r, T, state, { thrown: true }), sidelineEdge(state)));
+  else for (let i = 0; i < 4; i++) {
+    const d = hypot(px - qb.x, py - qb.y);
+    const T = d / throwSpeed(typeKey, d, state.knobs.arm);
+    // The throw itself frees a held receiver (see contactStep).
+    const fut = predictRoute(r, T, state, { thrown: true });
+    px = fut.x;
+    py = fut.y;
+    if (settled) break;
   }
   // No farther than he can throw it, and in bounds at the back of the end zone.
   const reach = MAX_AIR * state.knobs.arm;
@@ -4252,7 +4237,7 @@ export function catchContest(state, r) {
     const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
     const P = leadPoint(state, r, kind);
     const arc = solveArc(state.qb, P, kind, leadArm(state, r, P, kind), undefined, feelZ(throwFeel(state, r.id), kind));
-    const { late, by, room } = raceTo(state, P, arc.T);
+    const { late, by, room } = raceTo(state, P, arc.T, r.id, kind);
     return { late, by, T: arc.T, C: P, lane: inLane(state, arc, P), room };
   }
   const type = autoThrowType(state, r);

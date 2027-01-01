@@ -8,7 +8,7 @@ import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { COVER, ballSteer } from "./cover-move.js";
 import { CONTACT, meetBall } from "./contact.js";
-import { CATCH, ballHeightAt } from "./ball.js";
+import { CATCH, ballHeightAt, flightTime, throwFeel, feelArm } from "./ball.js";
 
 export const READ = {
   // The dry run of a defender breaking on the ball.
@@ -20,14 +20,14 @@ export const READ = {
   // From yards off the ball at the catch (`at`) to seconds late, by how far
   // downfield it comes down (`airs`). Set so the same lateness is caught
   // about as often at any depth: a fifth at -0.3, half at -0.1, two in three
-  // at 0, four in five at 0.2.
+  // near 0, four in five at 0.2.
   at: [0, 0.4, 1, 1.6, 2.4, 3.5, 5, 10],
   airs: [2, 9, 16, 25],
   late: [
-    [-0.42, -0.32, -0.22, -0.05, 0.18, 0.32, 0.48, 1.2],
-    [-0.24, -0.14, -0.02, 0.1, 0.24, 0.34, 0.48, 1.2],
-    [-0.26, -0.16, -0.05, 0.08, 0.2, 0.3, 0.45, 1.2],
-    [-0.4, -0.27, -0.12, 0.02, 0.15, 0.26, 0.42, 1.2],
+    [-0.42, -0.32, -0.22, -0.02, 0.2, 0.34, 0.5, 1.2],
+    [-0.22, -0.1, 0.04, 0.15, 0.26, 0.36, 0.5, 1.2],
+    [-0.24, -0.14, -0.02, 0.12, 0.23, 0.32, 0.46, 1.2],
+    [-0.4, -0.26, -0.1, 0.06, 0.18, 0.28, 0.44, 1.2],
   ],
   // What a man in the lane takes off the picture: about one such throw in
   // twenty-five more is tipped.
@@ -87,54 +87,84 @@ export function pickThrow(state, r, after) {
 
 // ------------------------------------------------------------ the race
 
-const ghost = { x: 0, y: 0, vx: 0, vy: 0, attrs: null, legs: { t: -1 }, cover: { tech: "zone", openT: 0, gaits: [] }, down: 0, fatigue: 1, held: 1, faceTarget: null, kin: null, facing: 0, side: "D", ai: null, id: null, pos: "" };
-const dry = { t: 0, los: 0, physics: 2, phase: "air", ball: { state: "air", T: 1, releaseT: 0, target: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, from: { x: 0, y: 0 }, targetId: null, type: "bullet" }, qb: null, byId: null, free: null };
+// Stand-ins for the man and the snap in a dry run.
+const legs = { t: -1 };
+const gaits = [];
+const cover = { tech: "zone", openT: 0, gaits };
+const ghost = { x: 0, y: 0, vx: 0, vy: 0, attrs: null, legs, cover, down: 0, fatigue: 1, held: 1, faceTarget: null, kin: null, facing: 0, side: "D", ai: null, id: null, pos: "", status: "" };
+const dryBall = { state: "air", T: 1, releaseT: 0, target: { x: 0, y: 0, z: 1.5 }, aim: { x: 0, y: 0 }, from: { x: 0, y: 0 }, x: 0, y: 0, z: 2, targetId: null, type: "bullet", throwaway: false };
+const dry = { t: 0, los: 0, ballX: 0, physics: 2, phase: "air", ball: dryBall, qb: null, byId: null, setup: null, knobs: null, defense: null, receivers: null, free: null, scramble: null, moves: [], misses: [], breakdowns: [], tackle: null, throwInfo: null };
 const ARRIVE = { arrive: true };
+
+function stage(state, P, T, id, type) {
+  dry.los = state.los;
+  dry.ballX = state.ballX;
+  dry.qb = state.qb;
+  dry.byId = state.byId;
+  dry.setup = state.setup;
+  dry.knobs = state.knobs;
+  dry.defense = state.defense;
+  dry.receivers = state.receivers;
+  dry.free = state.free || null;
+  dry.scramble = state.scramble || null;
+  dryBall.T = T;
+  dryBall.releaseT = state.t;
+  dryBall.target.x = dryBall.aim.x = P.x;
+  dryBall.target.y = dryBall.aim.y = P.y;
+  dryBall.from.x = dryBall.x = state.qb.x;
+  dryBall.from.y = dryBall.y = state.qb.y;
+  dryBall.targetId = id;
+  dryBall.type = type;
+}
+function stand(g, p, wait) {
+  g.x = p.x + p.vx * wait;
+  g.y = p.y + p.vy * wait;
+  g.vx = p.vx;
+  g.vy = p.vy;
+  g.attrs = p.attrs;
+  g.down = p.down > 0 ? p.down : 0;
+  g.fatigue = p.fatigue ?? 1;
+  g.held = p.held ?? 1;
+  g.facing = p.facing || 0;
+  g.id = p.id;
+  g.pos = p.pos;
+  g.status = p.status;
+  g.faceTarget = null;
+  dry.t = dryBall.releaseT + wait;
+}
+function walk(g, h) {
+  g.x += g.vx * h;
+  g.y += g.vy * h;
+  dry.t += h;
+  const k = (dry.t - dryBall.releaseT) / dryBall.T;
+  dryBall.x = dryBall.from.x + (dryBall.target.x - dryBall.from.x) * k;
+  dryBall.y = dryBall.from.y + (dryBall.target.y - dryBall.from.y) * k;
+}
 
 export const reactOf = (d) => d.ai.ballReact + (d.faceTarget ? 0 : READ.blind);
 
 // Yards off `P` that `d` will be when a ball thrown now comes down in `T`
 // seconds: he carries on until he reads it, then breaks as cover-move.js
 // has him break.
-export function roomAt(state, d, P, T, react = reactOf(d)) {
+export function roomAt(state, d, P, T, react = reactOf(d), id = null, type = "bullet") {
   const wait = Math.min(T, react);
-  const g = ghost;
-  g.x = d.x + d.vx * wait;
-  g.y = d.y + d.vy * wait;
-  g.vx = d.vx;
-  g.vy = d.vy;
   const left = T - wait;
-  if (left > 1e-3) {
-    g.attrs = d.attrs;
-    g.down = d.down > 0 ? d.down : 0;
-    g.fatigue = d.fatigue ?? 1;
-    g.held = d.held ?? 1;
-    g.facing = d.facing || 0;
-    g.ai = d.ai;
-    g.id = d.id;
-    g.pos = d.pos;
-    g.faceTarget = null;
-    g.cover.gaits.length = 0;
-    const b = dry.ball;
-    b.T = T;
-    b.target.x = b.aim.x = P.x;
-    b.target.y = b.aim.y = P.y;
-    b.from.x = state.qb.x;
-    b.from.y = state.qb.y;
-    dry.los = state.los;
-    dry.qb = state.qb;
-    dry.byId = state.byId;
-    dry.t = wait;
-    const n = clamp(Math.ceil(left / READ.step), READ.fewest, READ.most);
-    const h = left / n;
-    const tx = clamp(P.x, 0.6, FIELD_WIDTH - 0.6);
-    for (let i = 0; i < n; i++) {
-      ballSteer(dry, g, tx, P.y, h, ARRIVE);
-      g.x += g.vx * h;
-      g.y += g.vy * h;
-      dry.t += h;
-    }
-    dry.qb = dry.byId = g.ai = null;
+  if (left <= 1e-3) return hypot(d.x + d.vx * wait - P.x, d.y + d.vy * wait - P.y);
+  const g = ghost;
+  stage(state, P, T, id, type);
+  stand(g, d, wait);
+  g.ai = d.ai;
+  Object.assign(legs, d.legs);
+  legs.t = -1;
+  cover.tech = d.cover ? d.cover.tech : "zone";
+  cover.openT = d.cover ? d.cover.openT : 0;
+  gaits.length = 0;
+  const n = clamp(Math.ceil(left / READ.step), READ.fewest, READ.most);
+  const h = left / n;
+  const tx = clamp(P.x, 0.6, FIELD_WIDTH - 0.6);
+  for (let i = 0; i < n; i++) {
+    ballSteer(dry, g, tx, P.y, h, ARRIVE);
+    walk(g, h);
   }
   return hypot(g.x - P.x, g.y - P.y);
 }
@@ -162,7 +192,8 @@ const order = [];
 const bound = [];
 
 // The first defender to the catch: { late, by, room }.
-export function raceTo(state, C, T) {
+export function raceTo(state, C, T, id = null, type = "bullet") {
+  const pace = COVER.ballPace ?? 1;
   let n = 0;
   for (const d of state.defense) {
     if (!covering(d)) continue;
@@ -170,7 +201,7 @@ export function raceTo(state, C, T) {
     const wait = Math.min(T, react);
     const gap = hypot(d.x + d.vx * wait - C.x, d.y + d.vy * wait - C.y);
     // No nearer than a flat-out run could bring him.
-    const least = Math.max(0, gap - Math.max(d.attrs.speed * COVER.ballPace, hypot(d.vx, d.vy)) * (T - wait) - 0.5);
+    const least = Math.max(0, gap - Math.max(d.attrs.speed * pace, hypot(d.vx, d.vy)) * (T - wait) - 0.5);
     let i = n++;
     while (i > 0 && bound[i - 1] > least) {
       bound[i] = bound[i - 1];
@@ -184,7 +215,7 @@ export function raceTo(state, C, T) {
   let by = null;
   for (let i = 0; i < n; i++) {
     if (bound[i] >= room) break;
-    const e = bound[i] > READ.far ? bound[i] : roomAt(state, order[i], C, T);
+    const e = bound[i] > READ.far ? bound[i] : roomAt(state, order[i], C, T, reactOf(order[i]), id, type);
     if (e < room) {
       room = e;
       by = order[i].id;
@@ -209,45 +240,42 @@ export function inLane(state, arc, C) {
 
 // ------------------------------------------------------------ the lead
 
+// The lead with this arm and this throw's own pace. `ahead(T)` is where his
+// route has him in T seconds.
+export function bodyLead(state, r, typeKey, arm, ahead, edge) {
+  const qb = state.qb;
+  const feel = throwFeel(state, r.id);
+  let P = { x: r.x, y: r.y };
+  let T = 0;
+  for (let i = 0; i < LEAD.rounds; i++) {
+    const d = hypot(P.x - qb.x, P.y - qb.y);
+    T = flightTime(typeKey, d, arm * feelArm(feel, typeKey, d));
+    const fut = ahead(T);
+    const moved = hypot(fut.x - P.x, fut.y - P.y);
+    P = { x: fut.x, y: fut.y };
+    if (moved < LEAD.done) break;
+  }
+  return meetLead(state, r, P, () => ahead(T / 2), T, edge);
+}
+
 const runner = { x: 0, y: 0, vx: 0, vy: 0, attrs: null, down: 0, fatigue: 1, held: 1, faceTarget: null, kin: null, facing: 0, side: "O", id: null, pos: "", route: null, status: "route" };
 
 // Where a receiver going to `P` ends up when the ball comes down.
 function meetAt(state, r, P, T) {
   const g = runner;
-  const wait = Math.min(T, CONTACT.read);
-  g.x = r.x + r.vx * wait;
-  g.y = r.y + r.vy * wait;
-  g.vx = r.vx;
-  g.vy = r.vy;
-  g.attrs = r.attrs;
-  g.fatigue = r.fatigue ?? 1;
+  const wait = Math.min(T, CONTACT.read ?? 0.08);
+  stage(state, P, T, r.id, "bullet");
+  stand(g, r, wait);
   g.held = 1;
-  g.facing = r.facing || 0;
-  g.id = r.id;
-  g.pos = r.pos;
   g.route = r.route;
-  g.status = r.status;
-  const b = dry.ball;
-  b.T = T;
-  b.target.x = b.aim.x = P.x;
-  b.target.y = b.aim.y = P.y;
-  b.targetId = r.id;
-  b.from.x = state.qb.x;
-  b.from.y = state.qb.y;
-  dry.los = state.los;
-  dry.qb = state.qb;
-  dry.byId = state.byId;
   const left = T - wait;
   const n = Math.max(1, Math.ceil(left / LEAD.meetStep));
   const h = left / n;
-  dry.t = wait;
   for (let i = 0; i < n && left > 1e-3; i++) {
     meetBall(dry, g, P.x, P.y, h);
-    g.x += g.vx * h;
-    g.y += g.vy * h;
-    dry.t += h;
+    walk(g, h);
   }
-  dry.qb = dry.byId = g.route = b.targetId = null;
+  g.route = null;
   return { x: g.x, y: g.y };
 }
 
