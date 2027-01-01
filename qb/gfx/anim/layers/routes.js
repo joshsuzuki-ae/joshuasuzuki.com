@@ -70,6 +70,8 @@ export default function create() {
           const live = C.live ?? 1, body = (C.body || 0) * live, hands = (C.hands || 0) * live;
           share = 1 - smooth(0.15, 0.7, Math.max(body, hands));
           if (C.mode === "go" && !C.lane && C.left >= 0) share = Math.min(share, smooth(0.35, 0.7, C.left));
+          // A catch that plants its own feet takes them over.
+          if (C.feet && C.feet.kind && C.feet.kind !== "chop") share *= 1 - smooth(0.05, 0.5, C.feet.w || 0);
           arms = 1 - smooth(0.02, 0.3, hands);
           eyes = 1 - smooth(0.05, 0.5, (C.eyes || 0) * live);
         }
