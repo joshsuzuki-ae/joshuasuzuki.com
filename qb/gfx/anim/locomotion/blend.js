@@ -509,7 +509,11 @@ export function createBlend(a) {
         const G = a.gait;
         if (G.on && c.full) {
           target = startRate(a, G, c, st.age, v, cs, target);
-          if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && (Math.abs(a.turnRate) > (v < 4.5 ? 3.5 : 2.5) || handoffDue(c, st.t, st.rate))) || outrun(a, G, c, st.t, st.age, v, cs);
+          if (G.measured) {
+            // Judge the clip where this step leaves it, at the same instant as his speed.
+            const r = st.rate + (target - st.rate) * damp(0.05, dt), t1 = st.t + step * r;
+            leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && (Math.abs(a.turnRate) > (v < 4.5 ? 3.5 : 2.5) || handoffDue(c, t1, r))) || outrun(a, G, c, t1, st.age, v, clipSpeed(L, c, t1));
+          }
           overStart(a, G, c, st.t, st.age);
           const K = G.look; K.live = true; K.shot = lookOf(K.lib || (K.lib = shelfOf(L)), c);
         }

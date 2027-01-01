@@ -35,7 +35,7 @@ export const TUNE = {
   spare: 0.06, // lean a start clip may show beyond the drive's before it is eased
   under: -0.3, // middle of a foot's contact against the hips in a full drive
   over: 0.16, low: 0.3, // most the hips go ahead of the stride, and how far they sink for it
-  handOn: 0.45, outrun: 1.2, // when a start clip that outruns him gives way to the cycles
+  handOn: 0.45, outrun: 1.23, // when a start clip that outruns him gives way to the cycles
   open1: 0.95, // shortest the first steps are drawn
   chop: 0.18, // quicker steps while braking
 };

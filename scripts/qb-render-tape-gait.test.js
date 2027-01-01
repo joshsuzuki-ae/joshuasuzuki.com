@@ -158,3 +158,16 @@ test("the core gives the gait to runners and leaves linemen and the quarterback 
   assert.deepEqual(c.layerErrors, []);
   assert.ok(most > 0.5, `${most}`);
 });
+
+test("a sliver of time after a frame does not end a start early", () => {
+  let starts = 0;
+  for (const [stance, effort] of [[A.FLAG.STANCE_WR, 1], [A.FLAG.STANCE_WR, 0.85], [A.FLAG.STANCE_LOW, 1], [A.FLAG.STANCE_LOW, 0.85]]) {
+    run({ stance, effort, secs: 1.5, wait: 0.3, gait: input({ hold: 0.3 }), each: (a, inp, t) => {
+      if (a.state !== "start") return;
+      starts++;
+      a.update(inp, 5e-5);
+      assert.equal(a.state, "start", `${stance} ${effort} at ${t}`);
+    } });
+  }
+  assert.ok(starts > 60, `${starts}`);
+});
