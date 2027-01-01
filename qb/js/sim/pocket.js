@@ -422,13 +422,14 @@ function wantOffset(state, b, r, out) {
   }
   if (outside && rs.winSide !== rs.side && hip > 0) {
     // Across the face: the inside hip is the one toward the ball.
-    ux *= 1 - hip;
-    uy += (1 - uy) * hip;
+    const cross = smooth(hip * 1.6);
+    ux *= 1 - cross;
+    uy += (1 - uy) * cross;
     const l = hypot(ux, uy) || 1;
     ux /= l;
     uy /= l;
   }
-  s = s + (mv.hip - s) * hip;
+  s = s + (mv.hip - s) * (outside && rs.winSide !== rs.side ? smooth(hip * 1.2) : hip);
   side = s < 0 ? -rs.winSide : rs.winSide;
   return turn(ux, uy, side, Math.abs(s), out);
 }
@@ -608,7 +609,8 @@ export function pairStep(state, r, b, dt) {
   const outside = k.role === "out";
   wantOffset(state, b, r, A);
   // Ease round to it.
-  const e = Math.min(1, dt * (rs.hip > 0 ? 6 : 3.5));
+  const cross = outside && rs.winSide !== rs.side;
+  const e = Math.min(1, dt * (rs.hip > 0 ? (cross ? 7 : 6) : 3.5));
   let ox = rs.ox + (A.x - rs.ox) * e;
   let oy = rs.oy + (A.y - rs.oy) * e;
   const ol = hypot(ox, oy) || 1;
@@ -710,13 +712,21 @@ export function pairStep(state, r, b, dt) {
     // Working onto the hip carries the pair on toward the quarterback.
     const l = dist(qb, b) || 1;
     const go = rs.hip * Math.min(POCKET.press, Math.max(0, l - 1.8));
-    tx += ((qb.x - b.x) / l) * go;
-    ty += Math.min(0, (qb.y - b.y) / l) * go * (outside ? 0.5 : 1);
+    if (cross) {
+      // Sold upfield, the tackle gives a step out.
+      tx += rs.side * rs.hip * 0.3;
+      ty += rs.hip * 0.3;
+    }
+    else {
+      tx += ((qb.x - b.x) / l) * go;
+      ty += Math.min(0, (qb.y - b.y) / l) * go * (outside ? 0.5 : 1);
+    }
   }
   // The blocker carries the pair; the rusher rides on him.
   follow(b, tx, ty, fvx, fvy, top, washing ? 12 : POCKET.ease, dt, 3);
   const lead = rs.hip > 0 ? 1.2 : 1;
-  follow(r, b.x + ox * gap, b.y + oy * gap, b.vx + dox * gap * lead, b.vy + doy * gap * lead, top + 1.2, 12, dt, 7);
+  const round = cross && rs.hip > 0;
+  follow(r, b.x + ox * gap, b.y + oy * gap, b.vx + dox * gap * lead, b.vy + doy * gap * lead, top + (round ? 2 : 1.2), round ? 16 : 12, dt, 7);
   rs.drove = state.t;
 }
 
