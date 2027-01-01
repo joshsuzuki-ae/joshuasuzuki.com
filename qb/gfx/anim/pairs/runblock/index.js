@@ -14,7 +14,7 @@ import { pressing, spanOf, spotSpan, shove } from "../space.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 import { createFeet } from "./feet.js";
 import { TECH, BEATS, POOLS, BEAT } from "./kinds.js";
-import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime, fitOf, jobOf, mateOf, tracked, sinceOf, cameOff } from "./read.js";
+import { FRONT, LINERS, calledRun, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime, fitOf, jobOf, mateOf, tracked, sinceOf, cameOff, screenOf, frontOf } from "./read.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], DOWN = [0, 0, -1], RAD = Math.PI / 180;
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
@@ -107,6 +107,9 @@ export function runBlock(spec) {
   const rec = s0 ? recordOf(s0, sim.a.id, sim.b.id, s0.t || 0) : null;
   // `sure`: the records are the whole truth about this block.
   const sure = !!rec && !spec.tech && tracked(s0), fit = sure ? fitOf(s0) : null, job = jobOf(fit, sim && sim.a.id);
+  // `held`: a screen block the simulation keeps between the defender and
+  // the ball, turning with them.
+  const held = !!rec && !sure && !spec.tech && (rec.kind === "screen" || rec.kind === "stalk") && !!screenOf(s0);
   // Taken over from a partner who has left, the defender is already met.
   const taken = sure && (s0.t || 0) - sinceOf(s0, rec) > 0.3;
   const girth = poses.reduce((g, P) => g + GIRTH[P.build].front * P.k, 0);
@@ -126,7 +129,7 @@ export function runBlock(spec) {
     let raw = g > 0.2 ? Math.atan2(dy, dx) : was ?? A.yaw;
     // Two on one defender drive him the same way, straight ahead.
     if (Q.dbl.x > 0.01 && line && (s0 || spec.tech)) raw += wrap(Math.PI / 2 + clamp(wrap(raw - Math.PI / 2), -1.2, 1.2) * 0.15 - raw) * sat(Q.dbl.x);
-    if (T.square > 0 && (s0 || spec.tech)) {
+    if (T.square > 0 && !held && (s0 || spec.tech)) {
       // At the line a run block faces downfield while the two drift. The
       // further apart they stand, the less it turns them off their spots.
       let off = wrap(raw - Math.PI / 2);
@@ -141,6 +144,7 @@ export function runBlock(spec) {
     // Where the blocking is only guessed, a man drifting past is not
     // swung round after.
     if (line && s0 && !sure && !spec.tech) raw = Math.PI / 2 + clamp(wrap(raw - Math.PI / 2), -1.1, 1.1);
+    if (held && was !== null) return was + wrap(raw - was) * ramp(g, 0.2, 0.5);
     // In space the simulation may run one man through the other. The
     // blocker then keeps driving the way he met him.
     if (!line && was !== null && home !== null) {
@@ -181,7 +185,7 @@ export function runBlock(spec) {
     else if (name === "drive" || name === "draw") {
       const out = (B0.x * scale - (s0.ballX ?? 26.65));
       // At the edge he walls his man out; inside he takes the play side.
-      lev = Math.abs(out) > 3.5 ? -(Math.sign(out * L0[0]) || 1) : name === "drive" ? play : lev;
+      lev = Math.abs(out) > 3.5 * frontOf(s0) ? -(Math.sign(out * L0[0]) || 1) : name === "drive" ? play : lev;
     }
   }
 
@@ -276,6 +280,9 @@ export function runBlock(spec) {
         if (rs && !s.tape && !h && rs.blockerId === sim.a.id && Number.isFinite(rs.shedAt) && rs.shedAt >= now - 0.1 && (s.phase === "yac" || rs.shedAt - sinceOf(s, r) < 0.95)) due = Math.max(0, rs.shedAt - now);
         if (rs && Number.isFinite(rs.winSide)) win = Math.abs(L[0]) > 0.3 ? Math.sign(L[0] * rs.winSide) : 0;
         if (!win && s.phase === "yac" && s.byId[s.carrier]) { const c = s.byId[s.carrier]; win = Math.sign((c.x - sim.b.x) * L[0] + (c.y - sim.b.y) * L[1]) || 0; }
+      } else if (held) {
+        // What a rusher's marks say belongs to the protection before.
+        due = Infinity;
       } else if (rs && s.phase === "live" && Number.isFinite(rs.shedAt) && rs.shedAt >= now) due = Math.min(due, rs.shedAt - now);
       if (tackling(s, sim.b.id, now)) urgent = true;
       const c = s.phase === "yac" && s.byId ? s.byId[s.carrier] : null;
@@ -347,8 +354,8 @@ export function runBlock(spec) {
     C.axis.x = raw + wrap(C.axis.x - raw);
     // Left far behind, it hurries after them.
     const lag = ramp(Math.abs(C.axis.x - raw), 0.5, 1.4);
-    const most = line ? 3.5 + 2.5 * lag : 3;
-    to(C.axis, raw, line ? 8 + 6 * lag : 8); C.axis.v = clamp(C.axis.v, -most, most);
+    const most = line || held ? 3.5 + 2.5 * lag : 3;
+    to(C.axis, raw, line || held ? 8 + 6 * lag : 8); C.axis.v = clamp(C.axis.v, -most, most);
     const F = dir(C.axis.x), gg = clamp(C.vx * F[0] + C.vy * F[1], -3, 3), ga = clamp(-C.vx * F[1] + C.vy * F[0], -4, 4);
     if (first) { C.go.x = gg * 0.5; C.across.x = ga * 0.5; }
     to(C.go, gg, 5); to(C.across, ga, 5);

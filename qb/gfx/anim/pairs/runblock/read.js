@@ -70,7 +70,15 @@ export function meshTime(s) {
 // pass protection too, so it counts only on a run.
 export function runRecord(s, r) {
   if (!r || KINDS[r.kind] !== 1) return false;
-  return r.kind !== "double" || calledRun(s) || s.phase === "yac" || s.phase === "dead";
+  if (r.kind !== "double") return true;
+  if (!calledRun(s) && !((s.phase === "yac" || s.phase === "dead") && s.run)) return false;
+  // In protection the helper joins a man who keeps his "pass" record.
+  const L = blocksOf(s);
+  for (let i = 0; i < L.length; i++) {
+    const q = L[i];
+    if (q && q.kind === "pass" && q.on === r.on && q.by !== r.by && q.t0 <= r.t0 + 0.05 && (q.t1 == null || q.t1 > r.t0 + 0.02)) return false;
+  }
+  return true;
 }
 // Whether the simulation has recorded any run block by now. What lies
 // ahead on a tape is not known yet.
@@ -196,12 +204,27 @@ export function tackling(s, id, t = s.t) {
 
 // Whether a blocker's screen block has this defender.
 export const screening = (a, b) => !!(a && a.screenBlock && a.screenBlock.engaged && (!b || a.screenBlock.engaged === b.id));
+// A called screen whose blockers are held between their men and the ball:
+// { kind, side, targetId, ... }. Else null.
+export function screenOf(s) {
+  const S = s && s.screen;
+  return S && S.kind && !S.option && s.phase !== "presnap" ? S : null;
+}
+// How much wider the line stands than the 1.3 yd splits that distances
+// across the front were laid out for.
+export function frontOf(s) {
+  const l = s && s.byId && s.byId.o_LT, r = l && s.byId.o_RT;
+  if (!r || !l.home || !r.home) return 1;
+  const w = Math.abs(l.home.x - r.home.x) / 5.2;
+  return w > 1 ? Math.min(w, 1.4) : 1;
+}
 
 // The back who is to take the handoff, or has it.
 export function carrierOf(s) {
   if (!s.byId) return null;
   if (s.carrier && s.byId[s.carrier]) return s.byId[s.carrier];
-  const M = meshOf(s);
+  const M = meshOf(s), S = screenOf(s);
+  if (S && s.byId[S.targetId]) return s.byId[S.targetId];
   return (M && s.byId[M.rb]) || (s.byRole && s.byRole.rb) || null;
 }
 

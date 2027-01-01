@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", game: "js/sim/game.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
-    pair: "gfx/anim/pairs/runblock/index.js", find: "gfx/anim/pairs/runblock/find.js", kinds: "gfx/anim/pairs/runblock/kinds.js",
+    pair: "gfx/anim/pairs/runblock/index.js", find: "gfx/anim/pairs/runblock/find.js", read: "gfx/anim/pairs/runblock/read.js", kinds: "gfx/anim/pairs/runblock/kinds.js",
     scene: "gfx/anim/layers/runblock/scene.js", shape: "gfx/anim/layers/runblock/shape.js", steps: "gfx/anim/layers/runblock/steps.js",
   };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
@@ -151,6 +151,38 @@ test("planned blocking is followed by its jobs and records, and falls back witho
   // When the first man leaves, the second takes over.
   s.blocks[2] = rec("o_C", "d_RDT", "run", 1.3);
   assert.deepEqual(M.find.findRunBlocks(s, [], [], (id) => id === "d_RDT").map((p) => p.a.id), ["o_C"]);
+});
+
+test("a helper in pass protection is no run block, before the catch or after it", () => {
+  const blocks = [rec("o_RG", "d_RDT", "pass", 0.5), rec("o_C", "d_RDT", "double", 0.8)];
+  for (const phase of ["live", "air", "yac", "dead"]) {
+    const s = field({ phase, run: null, carrier: phase === "yac" ? "o_X" : null, drop: {}, setup: {}, throwInfo: { t: 1.2 }, blocks });
+    assert.ok(!M.find.runPlay(s), phase);
+    assert.ok(!M.pair.isRunBlock(spec(s, "o_C", "d_RDT")), phase);
+    assert.equal(read(s, "o_C"), null, phase);
+    // Nor once such a play has been handed off after all.
+    if (phase === "yac") assert.ok(!M.read.runRecord({ ...s, run: { runType: "insideZone" } }, blocks[1]));
+  }
+  assert.ok(M.read.runRecord(field({ drop: {}, blocks: [rec("o_C", "d_RDT", "double")] }), rec("o_C", "d_RDT", "double")));
+});
+
+test("blocks on a called screen turn with their men, and free blockers there are left alone", () => {
+  const screen = { kind: "rb", side: 1, targetId: "o_RB", ol: ["o_LG"], stalk: ["o_X"], releaseAt: 1.2, releasedAt: 1.2 };
+  const s = field({ phase: "live", t: 1.6, run: null, carrier: null, drop: {}, setup: {}, screen, blocks: [] });
+  s.byId.o_LG.screenBlock = { engaged: null, released: true };
+  s.byId.o_X.screenBlock = { engaged: null, released: true };
+  assert.equal(read(s, "o_LG"), null);
+  assert.equal(M.read.carrierOf(s), s.byId.o_RB);
+  assert.equal(M.read.screenOf({ ...s, screen: { ...screen, kind: undefined, option: true } }), null, "other screens keep their own rules");
+  s.blocks = [rec("o_LG", "d_MIKE", "screen", 1.5), rec("o_X", "d_CB", "stalk", 1.5)];
+  assert.equal(M.pair.techOf(spec(s, "o_LG", "d_MIKE")), "screen");
+  assert.equal(M.pair.techOf(spec(s, "o_X", "d_CB")), "stalk");
+  // The pair swings half round with the ball, and the drawn pair follows.
+  const at = (a) => [{ x: 30 - Math.cos(a) * 0.5, y: 42 - Math.sin(a) * 0.5, vx: 0, vy: 0, yaw: a }, { x: 30 + Math.cos(a) * 0.5, y: 42 + Math.sin(a) * 0.5, vx: 0, vy: 0, yaw: a + Math.PI }];
+  const [A, B] = at(0), c = M.pair.runBlock(spec(s, "o_LG", "d_MIKE", { a: A, b: B }));
+  for (let i = 0; i < 180; i++) { const [a, b] = at(Math.min(2.6, i / 60)); c.step(a, b, null); }
+  const [p, q] = c.poses.map((P) => P.p[1]), e = Math.atan2(q[1] - p[1], q[0] - p[0]) - 2.6;
+  assert.ok(Math.abs(Math.atan2(Math.sin(e), Math.cos(e))) < 0.9, `drawn ${e} rad off the pair`);
 });
 
 test("the second man of a double churns his feet in short planted steps at any frame rate", () => {

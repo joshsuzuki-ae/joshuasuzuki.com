@@ -23,7 +23,7 @@ export const TECH = {
   kick: { lean: 0.73, leanB: 0.68, knee: 59, gap: 0.53, half: 0.4, turn: 0, back: 0.16, stag: 0.1, width: 0.24, churn: 1, churnB: 0.75, dur: 0.19, lift: 0.15, hit: 1.6, lock: 0.15, push: 0.18, square: 0.1, mirror: 0.03, cross: false },
   climb: { lean: 0.68, leanB: 0.64, knee: 59, gap: 0.55, half: 0.38, turn: 0.1, back: 0.14, stag: 0.1, width: 0.23, churn: 0.9, churnB: 0.7, dur: 0.19, lift: 0.14, hit: 1.1, lock: 0.2, push: 0.1, square: 0.3, mirror: 0.06, cross: false },
   stalk: { lean: 0.52, leanB: 0.54, knee: 56, gap: 0.62, half: 0.16, turn: 0, back: 0.14, stag: 0.08, width: 0.26, churn: 0.9, churnB: 0.85, dur: 0.19, lift: 0.12, hit: 0.7, lock: 0.7, push: 0.04, square: 0, mirror: 0.12, cross: false },
-  screen: { lean: 0.66, leanB: 0.62, knee: 58, gap: 0.46, half: 0.34, turn: 0.1, back: 0.14, stag: 0.1, width: 0.24, churn: 0.95, churnB: 0.75, dur: 0.19, lift: 0.12, hit: 1.3, lock: 0.4, push: 0.12, square: 0.1, mirror: 0.06, cross: false },
+  screen: { lean: 0.66, leanB: 0.62, knee: 58, gap: 0.56, half: 0.34, turn: 0.1, back: 0.14, stag: 0.1, width: 0.24, churn: 0.95, churnB: 0.75, dur: 0.19, lift: 0.12, hit: 1.3, lock: 0.4, push: 0.12, square: 0.1, mirror: 0.06, cross: false },
   draw: { lean: 0.62, leanB: 0.68, knee: 56, gap: 0.55, half: 0.34, turn: 0, back: 0.14, stag: 0.1, width: 0.25, churn: 0.8, churnB: 0.75, dur: 0.2, lift: 0.13, hit: 0.7, lock: 0.4, push: 0, square: 0.5, mirror: 0.05, cross: false },
 };
 
