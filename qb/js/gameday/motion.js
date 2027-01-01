@@ -98,6 +98,8 @@ export function momentOf(state, tape) {
   if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = queued(state, ti);
   // Scrambling freely he runs at that pace with the ball still up.
   if (phase === "live" && state.free && t >= freeSince(state.free) - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
+  // A keeper builds speed out of the mesh, so he runs from the keep on.
+  if (phase === "live" && state.rpoRun && state.optionKeep && state.scramble) m.qbRunner = !!state.qbRunner && t >= state.scramble.t0 - 1e-6;
   m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
   return m;
 }
