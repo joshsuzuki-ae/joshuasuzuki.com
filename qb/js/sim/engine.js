@@ -25,7 +25,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { RPO, planRpo, planRpoRoute, rpoBackStep, rpoDone, rpoGive, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
+import { RPO, planRpo, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3498,7 +3498,7 @@ function handOff(state) {
   // the run, the defense's run read and call, the back, down and distance.
   // setup.runType and setup.runSide name the run; setup.runKey (0 by
   // default) is what a defense that has seen it takes back.
-  const outlook = state.rpoRun ? rpoOutlook(state, runOutlook(state, rpoGive(state))) : runOutlook(state, { runKey: state.setup.runKey });
+  const outlook = state.rpoRun ? rpoOutlook(state) : runOutlook(state, { runKey: state.setup.runKey });
   // A snap replayed with another throwSeed rolls the run again.
   if (state.setup.throwSeed !== undefined) state.rng = createRng(`${state.setup.seed}:run:${state.setup.throwSeed}`);
   const roll = rollRun(state.rng, outlook, state.los);
@@ -5979,7 +5979,7 @@ function yacStep(state, dt) {
       if (offenseBall && hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
-    pursue(state, d, c, dt);
+    if (!(state.rpoRun && rpoPursue(state, d, c, dt))) pursue(state, d, c, dt);
     const dist = hypot(d.x - c.x, d.y - c.y);
     if (dist < reach && tackleAttempt(state, c, d)) {
       if (offenseBall && wantsClockStop(state) && c.y < GOAL_OPP - 5) {
