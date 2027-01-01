@@ -174,7 +174,9 @@ function carrierStance(P, B, f) {
 function carrierOff(P) {
   if (P.held) return P.total;
   if (P.kind === "hit") return 0.06;
-  const share = P.kind === "drag" ? 0.4 : P.kind === "dive" ? 0.15 : lerp(0.12, 0.35, P.prone);
+  let share = P.kind === "drag" ? 0.4 : P.kind === "dive" ? 0.15 : lerp(0.12, 0.35, P.prone);
+  // Stopped short, he has no ground left to step on.
+  if (P.checked > 0) share *= 1 - 1.5 * P.checked;
   return Math.max(0, Math.min(P.drive + share * P.drop, P.total - 0.32));
 }
 // A foot swung from one place to another round its hip `o`, so that it
