@@ -1447,7 +1447,8 @@ test("the boot rolls toward its flat and corner", async () => {
   for (const dir of [1, -1]) {
     const s = m.engine.createSnap(setup(m, { formation: "iPro", concept: "paBoot", kill: "smash", dir }));
     m.engine.command(s, { type: "snap" });
-    for (let i = 0; i < 130; i++) m.engine.step(s);
+    // (A measured boot gains its depth first and crosses over near 2.2 s.)
+    for (let i = 0; i < 130 || (s.physics === 2 && i < 170); i++) m.engine.step(s);
     const flat = s.offense.find((p) => p.routeKey === "flat");
     assert.equal(Math.sign(s.qb.x - s.ballX), Math.sign(flat.x - s.ballX), `dir ${dir}`);
   }

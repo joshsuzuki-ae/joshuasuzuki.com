@@ -347,7 +347,6 @@ function dropCurve(state, kind, start, side, a, b, shade) {
 // Fills `legs` for a play-action drop. False leaves the earlier legs.
 export function fakeLegs(state, legs, kind, start) {
   const d = state.drop;
-  held = null;
   state.playAction = null;
   if (d.was === undefined || !d.fake || d.setTime - d.fake < 0.4) return false;
   const a = state.qbStart;
@@ -402,14 +401,12 @@ export function fakeRoll(state, p, dt) {
 
 // ---------------------------------------------------------------- the back
 
-// The back's route waits for his fake, within one call of planBodies.
-let held = null;
-
-// Holds the faking back's route until his fake is laid. True when held.
+// Holds the faking back's route until his fake is laid, within one call of
+// planBodies. True when held.
 export function holdFakeRoute(state, r, o) {
   const F = state.playAction;
   if (!F || F.rb !== r.id) return false;
-  held = { state, r, o };
+  F.held = o;
   return true;
 }
 
@@ -723,11 +720,11 @@ function planFrom(state, rb, F, o) {
 
 // Sets up the back's fake and the linebackers' bites, after the bodies are planned.
 export function planPlayAction(state) {
-  const h = held;
-  held = null;
   const F = state.playAction;
   if (!F) return;
-  if (F.rb) planBack(state, F, h && h.state === state ? h.o : null);
+  const o = F.held || null;
+  delete F.held;
+  if (F.rb) planBack(state, F, o);
   planBites(state, F);
 }
 
@@ -791,20 +788,15 @@ export function fakeStep(state, r, dt) {
 
 export const sellsFake = (state, b) => faking(state.playAction, b, state.t);
 
-const ghosts = new WeakMap();
 // Where a receiver will be T seconds on, through his fake if he is in it.
 export function fakeAhead(state, r, T, heldFor = 0, thrown = false) {
   const F = state.playAction;
   if (!faking(F, r, state.t) || F.then !== "route") return routeAhead(state, r, T, heldFor, thrown);
   const wait = F.out - state.t;
   if (T <= wait) return curveAt(F.path, state.t + T, { x: 0, y: 0 });
-  let G = ghosts.get(F);
-  if (!G) {
-    const e = F.exit;
-    G = { at: { t: F.out }, g: { x: e.x, y: e.y, vx: e.vx, vy: e.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: r.route } };
-    ghosts.set(F, G);
-  }
-  return routeAhead(G.at, G.g, T - wait, 0, thrown);
+  const e = F.exit;
+  const g = { x: e.x, y: e.y, vx: e.vx, vy: e.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: r.route };
+  return routeAhead({ t: F.out }, g, T - wait, 0, thrown);
 }
 
 // ---------------------------------------------------------------- the boot end
