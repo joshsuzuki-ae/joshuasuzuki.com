@@ -6,7 +6,7 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { winShoulder, rushFace, squaresUp, keepsOn, runsOut } from "./pocket-fit.js";
+import { winShoulder, rushFace, squaresUp, keepsOn } from "./pocket-fit.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { blocking } from "./tape-blocker.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
@@ -2855,9 +2855,8 @@ function onTheWay(p, man) {
 // In pass protection: all through the drop, and after the throw only for as
 // long as his rusher is still locked up with him. Once the ball is out and
 // the rusher has shed him, the block is over and he jogs after the ball.
-// (runsOut: so is it for one running when the quarterback is hit.)
 function protecting(p, state) {
-  if (state.phase === "live") return !runsOut(p, state);
+  if (state.phase === "live") return true;
   if (state.phase !== "air") return false;
   if (state.tape) {
     // The tape doesn't keep when his rusher shed him: he is blocking while
