@@ -15,11 +15,11 @@ const plans = [];
 function planFor(s, k, size, tape) {
   const key = s.offense || s.qb, from = fakeOf(s) ? fakeOf(s) + 0.2 : 0;
   let r = plans.find((p) => p.of === key);
-  if (r && r.k === k && r.drop === s.drop && r.start === s.qbStart && r.clock === s.clock && r.path === s.dropPath && !(tape && r.G && r.G.P.guess)) return r.G;
+  if (r && r.k === k && r.drop === s.drop && r.start === s.qbStart && r.clock === s.clock && r.path === s.dropPath && !(tape && !r.tape && r.G && r.G.P.guess)) return r.G;
   const R = readDrop(s, from, tape);
   const G = R && (!from || R.end - from > 0.7) ? planDrop(R, k, size) : null;
   if (!r) { plans.unshift((r = { of: key })); if (plans.length > 4) plans.pop(); }
-  Object.assign(r, { k, drop: s.drop, start: s.qbStart, clock: s.clock, path: s.dropPath, G });
+  Object.assign(r, { k, drop: s.drop, start: s.qbStart, clock: s.clock, path: s.dropPath, tape, G });
   return G;
 }
 
@@ -27,9 +27,9 @@ function create(G) {
   return {
     G, on: false, w: 0, stage: "wait", why: "", next: 0, fresh: false, calm: 0,
     at: { x: 0, y: 0, a: 0, v: 0 }, mv: { x: 0, y: 0 }, b: {}, o: { x: 0, y: 0, yaw: 0, lift: 0, heel: 0 },
-    ex: 0, ey: 0, hip: DOWNFIELD, chest: DOWNFIELD, h: 0.95, ox: 0, oy: 0, lx: 0, ly: 0, twist: 0, go: 0, pulse: 0, hold: 0,
+    ex: 0, ey: 0, hip: DOWNFIELD, chest: DOWNFIELD, h: 0.95, ox: 0, oy: 0, lx: 0, ly: 0, twist: 0, go: 0, pulse: 0, give: 0,
     // The pocket.
-    ax: 0, ay: 0, line: DOWNFIELD, gx: 0, gy: 0, queue: [], move: null, seen: -1, beats: 0, idle: 0, fixes: 0, spot: [0, 0, 0],
+    ax: 0, ay: 0, line: DOWNFIELD, gx: 0, gy: 0, queue: [], move: null, seen: -1, beats: 0, rest: 0, spot: [0, 0, 0],
     square: 0, push: 0, px: 0, py: 0, dip: 0, still: 0, gH: undefined, gC: undefined,
   };
 }
@@ -98,7 +98,7 @@ export function stepDrop(C, m, F, dt, init, line) {
     D.calm = speed / u < 0.5 && !C.feet[0].sw && !C.feet[1].sw ? D.calm + dt : 0;
     if (D.calm > 0.15) { take(D, C, false); settleIn(D, C, s, t, line, true); D.back = true; }
   }
-  if (first && quick && D.on) leave(D, C, "throw", true);
+  if (quick && D.on) leave(D, C, "throw", first);
 
   // How much of his body follows.
   const want = D.on ? 1 : 0;
@@ -115,7 +115,7 @@ export function stepDrop(C, m, F, dt, init, line) {
 }
 
 function take(D, C, first) {
-  D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = undefined;
+  D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = D.gC = undefined;
   if (first) return;
   // Feet in the air come down where they were going.
   for (const ft of C.feet) {
@@ -157,10 +157,12 @@ function steer(D, C, s, t, dt, line, first) {
   // Turned toward where he looks, a little in the drop and more once set.
   const set = smooth(G.last - 0.25, G.last + 0.5, t);
   const open = smooth(G.t0, G.first + 0.1, t);
-  let hip = DOWNFIELD - b.hip + rel * lerp(0.25, 0.7, set) * open + G.skew * 0.5 * b.go;
-  let chest = DOWNFIELD - b.chest + rel * lerp(0.45, 0.85, set) * open;
+  // Looking to his right in the drop opens him little further.
+  const lean2 = rel < 0 ? rel * lerp(0.4, 1, set) : rel;
+  let hip = DOWNFIELD - b.hip + lean2 * lerp(0.25, 0.7, set) * open + G.skew * 0.5 * b.go;
+  let chest = DOWNFIELD - b.chest + lean2 * lerp(0.4, 0.85, set) * open;
   // Chest square to the snap until it is caught.
-  const sq = G.R.from ? 0 : 1 - smooth(G.R.snap - 0.06, G.R.snap + 0.12, t);
+  const sq = G.R.from ? 0 : 1 - smooth(G.R.snap - 0.08, G.R.snap + 0.1, t);
   chest = lerp(chest, DOWNFIELD, sq);
 
   // Pocket moves square him up.
@@ -196,7 +198,7 @@ function steer(D, C, s, t, dt, line, first) {
     // Over the middle of his feet, and carried into a move.
     const [L, R] = C.feet, lx = L.sw ? L.sw.tx : L.x, ly = L.sw ? L.sw.ty : L.y, rx = R.sw ? R.sw.tx : R.x, ry = R.sw ? R.sw.ty : R.y;
     const cx = (lx + rx) / 2 - C.X, cy = (ly + ry) / 2 - C.Y, n = hyp(cx, cy), q = (n > 0.2 * u ? (0.2 * u) / n : 1) * 0.6;
-    const c = Math.cos(D.line), sn = Math.sin(D.line), f = -back * u;
+    const c = Math.cos(D.line), sn = Math.sin(D.line), f = -back * u - 0.02 * u;
     const tx = cx * q + c * f + D.px * 0.05 * u * D.push, ty = cy * q + sn * f + D.py * 0.05 * u * D.push;
     const mix = D.back ? 1 : smooth(G.done, G.done + 0.4, t);
     ox = lerp(ox, tx, mix); oy = lerp(oy, ty, mix);
@@ -319,7 +321,7 @@ export function dropFeet(C, m, dt, init) {
     let heel;
     if (D.stage === "drop") heel = heelAt(G, ft.i, t);
     else {
-      heel = 0.08 + 0.06 * (D.give || 0);
+      heel = 0.08 + 0.06 * D.give;
       for (const q of D.queue) if (q.f === ft.i) { heel = Math.max(heel, 0.08 + 0.3 * smooth(0.14, 0, q.t0 - t)); break; }
       if (!ft.i) heel = Math.max(heel, heelAt(G, 0, t));
     }
@@ -358,7 +360,13 @@ function settleIn(D, C, s, t, line, placed) {
     while (D.beats < B.length && B[D.beats] < t - 0.1) { if (placed) D.gy += B.gain * u; D.beats++; }
   }
   D.ax = C.X + D.gx; D.ay = C.Y + D.gy;
-  if (h && D.seen < 0) { const x = ease((t - h.t0) / (hitchEnd(h) - h.t0)); D.ax -= h.dx * x; D.ay -= h.dy * x; }
+  // The drop's feet stand about where it ends, though he is still drifting there.
+  if (!placed) { D.ax = G.end[0] + D.ex; D.ay = G.end[1] + D.ey; D.rest = t + 0.5; }
+  else D.rest = 0;
+  if (h && D.seen < 0) {
+    const x = ease((t - h.t0) / (hitchEnd(h) - h.t0));
+    D.ax = C.X - h.dx * x; D.ay = C.Y - h.dy * x; D.rest = 0;
+  }
   if (placed && D.lay) {
     for (const ft of C.feet) { const g = setSpot(ft.i, D.ax, D.ay, D.line, u, D.spot); ft.x = g[0]; ft.y = g[1]; ft.yaw = g[2]; ft.lift = 0; ft.heel = 0.08; ft.sw = null; ft.down = 1; ft.vx = ft.vy = 0; }
   }
@@ -370,7 +378,7 @@ function rhythm(D, s) {
   const G = D.G;
   if (G.rhythm) return G.rhythm;
   const B = [], src = Array.isArray(s.beats) ? s.beats : [];
-  let last = G.done + 0.1;
+  let last = Math.max(G.done + 0.1, G.last + 0.3);
   for (let i = 1; i < src.length && B.length < 2; i++) {
     const at = Math.max(src[i] - 0.2 + vary(G.R.seed, 100 + i, 0.04), last + (B.length ? 0.6 : 0.1));
     if (!Number.isFinite(at)) continue;
@@ -380,10 +388,9 @@ function rhythm(D, s) {
   return (G.rhythm = B);
 }
 
-function queue(D, f, t0, dur, x, y, line, wide, h, kind = "gather", lead = 0) {
+function queue(D, f, t0, dur, x, y, line, wide, h, kind = "gather", share = 1) {
   const g = setSpot(f, x, y, line, D.G.u, [0, 0, 0], wide);
-  if (lead) { g[0] += D.px * lead; g[1] += D.py * lead; }
-  D.queue.push({ f, t0, t1: t0 + dur, to: g, h: h * D.G.size, kind, bx: 0, by: 0, wide });
+  D.queue.push({ f, t0, t1: t0 + dur, to: g, h: h * D.G.size, kind, bx: 0, by: 0, share });
 }
 
 // Lays out the steps of one move from where he is to (x, y).
@@ -414,11 +421,11 @@ function startMove(D, C, h, t) {
     for (let i = 0; i < count; i++) {
       const lastTwo = i >= count - 2, share = lastTwo ? 1 : Math.min(1, (i + 1.3) / count);
       const [x, y] = at(share);
-      queue(D, f, t0 + i * gapT, d, x, y, D.line, lastTwo ? 1 : 0.8, lift);
+      queue(D, f, t0 + i * gapT, d, x, y, D.line, lastTwo ? 1 : 0.8, lift, "gather", share);
       f = 1 - f;
     }
   }
-  D.ax = x1; D.ay = y1;
+  D.ax = x1; D.ay = y1; D.rest = 0;
 }
 
 function pocket(D, C, s, t, dt) {
@@ -451,15 +458,13 @@ function pocket(D, C, s, t, dt) {
   const busy = !!H && (t < H.t1 || D.queue.length > 0);
 
   // An estimated move ends where he really stops.
-  if (H && H.est && D.queue.length) {
+  if (H && H.est && t > H.t0 + 0.1) {
     const rem = Math.max(0, H.t1 - t), sp = hyp(C.vx, C.vy), dec = (s.qb && s.qb.attrs && s.qb.attrs.decel) || 12;
-    const run = Math.min(sp * rem * 0.8, (sp * sp) / (2 * dec) + sp * rem * 0.5);
-    if (t > H.t0 + 0.1) {
-      const ex = C.X + (sp > 0.05 ? (C.vx / sp) * run : 0), ey = C.Y + (sp > 0.05 ? (C.vy / sp) * run : 0);
-      const mx = ex - D.ax, my = ey - D.ay;
-      for (const q of D.queue) { q.to[0] += mx; q.to[1] += my; }
-      D.ax = ex; D.ay = ey;
-    }
+    const run = Math.min(sp * rem * 0.6, (sp * sp) / (2 * dec));
+    const ex = C.X + D.gx + (sp > 0.05 ? (C.vx / sp) * run : 0), ey = C.Y + D.gy + (sp > 0.05 ? (C.vy / sp) * run : 0);
+    const mx = ex - D.ax, my = ey - D.ay;
+    for (const q of D.queue) { q.to[0] += mx * q.share; q.to[1] += my * q.share; }
+    D.ax = ex; D.ay = ey;
   }
 
   // Due steps.
@@ -468,7 +473,7 @@ function pocket(D, C, s, t, dt) {
     if (ft.sw) break;
     D.queue.shift();
     const far = hyp(q.to[0] - ft.x, q.to[1] - ft.y) / u;
-    if (far < 0.04 && Math.abs(wrap(q.to[2] - ft.yaw)) < 0.3) continue;
+    if (far < (q.kind === "settle" ? 0.08 : 0.04) && Math.abs(wrap(q.to[2] - ft.yaw)) < (q.kind === "settle" ? 0.45 : 0.3)) continue;
     if (t - q.t0 > 0.04) { const d = q.t1 - q.t0; q.t0 = t; q.t1 = t + Math.max(0.16, d - 0.04); }
     begin(D, C, ft, q, 0, 0);
   }
@@ -477,7 +482,9 @@ function pocket(D, C, s, t, dt) {
   D.still += dt;
 
   // Drifted off his spot, or turned to another read: reset the feet.
-  const sp = hyp(C.vx, C.vy), ahead = 0.25;
+  if (t < D.rest) return;
+  const sp = hyp(C.vx, C.vy), dec = (s.qb && s.qb.attrs && s.qb.attrs.decel) || 12;
+  const ahead = Math.min(0.25, sp / (2 * dec) + 0.08);
   const tx = C.X + D.gx + C.vx * ahead, ty = C.Y + D.gy + C.vy * ahead;
   const off = hyp(tx - D.ax, ty - D.ay) / u, want = lineOf(C.line.x), turned = Math.abs(wrap(want - D.line));
   let worst = 0, wi = 0;
@@ -486,7 +493,7 @@ function pocket(D, C, s, t, dt) {
     if (e > worst) { worst = e; wi = ft.i; }
   }
   const moving = sp / u > 0.6;
-  if ((off > 0.2 && (moving || D.still > 0.05)) || (turned > 0.32 && D.still > 0.2) || (worst > 0.34 && D.still > 0.15)) {
+  if ((off > 0.2 && (moving || D.still > 0.05)) || (turned > 0.36 && D.still > 0.25) || (worst > 0.3 && D.still > 0.15)) {
     const dx = tx - D.ax, dy = ty - D.ay, n = hyp(dx, dy) || 1;
     D.line = want;
     if (off > 0.2) {

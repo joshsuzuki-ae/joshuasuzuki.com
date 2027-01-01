@@ -11,8 +11,9 @@ const DOWNFIELD = Math.PI / 2;
 const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 
 export const CADENCE = { gun: 3.7, under: 3.65 };
-// The set he finishes in: back foot behind his spot, front foot ahead.
-export const BASE = { back: 0.36, front: 0.42, wide: 0.1, hip: 1.08, chest: 0.78 };
+// The set he finishes in: back foot behind his spot, front foot ahead,
+// with room left to stride into a throw.
+export const BASE = { back: 0.31, front: 0.27, wide: 0.11, hip: 1.05, chest: 0.8 };
 
 // Where foot i stands in the set about (x, y) on `line`: [x, y, yaw].
 export function setSpot(i, x, y, line, u, o = [0, 0, 0], wide = 1) {
@@ -32,7 +33,7 @@ function pace(R, B, V, n, I0, W) {
   // Best first and last plant for n plants.
   let best = null;
   const m = n - 1;
-  for (let li = -3; li <= 3; li++) {
+  for (let li = -2; li <= 4; li++) {
     const L = W.L + li * 0.04;
     for (let fi = 0; fi <= 12; fi++) {
       const F = lerp(W.Flo, W.Fhi, fi / 12), I = (L - F) / m;
@@ -41,7 +42,9 @@ function pace(R, B, V, n, I0, W) {
       let cost = 40 * Math.log(I / I0) ** 2 + 6 * (F - W.F) ** 2 + 14 * (L - W.L) ** 2;
       cost += 20 * Math.max(0, stride - W.long) ** 2 + 20 * Math.max(0, W.short - stride) ** 2;
       // The front foot's last plant should reach about where it will stand.
-      if (n % 2 === 1) cost += 4 * Math.max(0, W.D - BASE.front - B(L - I * 1.05) - W.reach) ** 2;
+      if (n % 2 === 1) cost += 5 * Math.min(0.4, Math.max(0, W.D - BASE.front - B(L - I) - W.reach)) ** 2;
+      // Nor does the last plant land further out than the leg reaches.
+      cost += 12 * Math.min(0.3, Math.max(0, W.D + BASE.back - B(L) - 0.6)) ** 2;
       if (!best || cost < best.cost) best = { n, F, L, I, stride, cost };
     }
   }
@@ -64,7 +67,7 @@ function choose(R, B, V, u) {
   const Fhi = Math.max(Flo + 0.02, Math.min(spent, go + 0.5, L - 0.2));
   let F = R.from ? go + 0.26 : R.under ? go + 0.36 : Math.max(go + 0.26, Math.min(R.snap + 0.28, go + 0.4));
   F = clamp(F + vary(seed, 3, 0.03), Flo, Fhi);
-  const W = { L, F, Flo, Fhi, D, long: R.under || R.from ? 1.45 : 1.05, short: 0.3, reach: 0.45 };
+  const W = { L, F, Flo, Fhi, D, long: R.under || R.from ? 1.45 : 1.05, short: 0.3, reach: 0.5 };
 
   let want = R.steps;
   if (!want) {
@@ -87,7 +90,7 @@ function choose(R, B, V, u) {
     if (n < 3 || n > 11) continue;
     const r = pace(R, B, V, n, I0, W);
     if (!r) continue;
-    r.cost += Math.abs(dn) * 0.45;
+    r.cost += Math.abs(dn) * 0.6;
     if (!best || r.cost < best.cost) best = r;
   }
   if (!best) {
@@ -135,7 +138,9 @@ export function planDrop(R, k, size = 1) {
       let x = 1 + vary(seed, 20 + i, 0.04);
       // A shuffle gathers quickly and reaches a little longer.
       if (!cross && !pedal && n > 2) x *= i % 2 ? 0.95 : 1.05;
-      if (i === n - 1 && n > 2) x *= cross ? 1.04 : 1.0;
+      // The last gather comes late and the last reach soon after it.
+      if (i === n - 2 && n > 2 && !crosses[i] && !pedal) x *= 1.1;
+      if (i === n - 1 && n > 2) x *= crosses[i - 1] || pedal ? 0.96 : 0.88;
       w.push(x);
     }
     const sum = w.reduce((p, q) => p + q, 0);
@@ -146,51 +151,54 @@ export function planDrop(R, k, size = 1) {
 
   // How far open the hips go.
   const deep = smooth(1, 5, D);
-  const open = pedal ? 0.55 : cross ? lerp(1.55, 1.85, deep) + (R.under ? 0.1 : 0) : lerp(1.2, 1.42, deep);
+  const open = pedal ? 0.55 : cross ? lerp(1.55, 1.8, deep) : lerp(1.25, 1.42, deep);
   const hipOpen = open + vary(seed, 4, 0.06);
-  const chestOpen = pedal ? 0.4 : clamp(hipOpen - (cross ? 0.42 : 0.24), 0.9, 1.42) + vary(seed, 5, 0.05);
+  const chestOpen = pedal ? 0.4 : clamp(hipOpen - (cross ? 0.5 : 0.22), 1.0, 1.3) + vary(seed, 5, 0.05);
 
   // Reach of each foot ahead of and behind the hips along the drop.
-  const ahead = (f, x) => (f ? 0.58 : x ? 0.5 : 0.42), behind = (f, x) => (f ? (x ? 0.5 : 0.4) : x ? 0.58 : 0.62);
+  const ahead = (f, x) => (f ? 0.58 : x ? 0.52 : 0.42), behind = (f, x) => (f ? (x ? 0.5 : 0.4) : x ? 0.58 : 0.62);
   const wide = 1 + vary(seed, 6, 0.06);
   let endR = D + BASE.back * wide, endL = D - BASE.front * wide;
 
   // Contact time and place of each plant.
   const g = new Array(n).fill(0), a = new Array(n).fill(0), c = new Array(n).fill(0);
-  const gap = 0.16 + vary(seed, 9, 0.03);
+  const gap = 0.14 + vary(seed, 9, 0.03);
   const lastR = n % 2 ? n - 1 : n - 2, lastL = n % 2 ? n - 2 : n - 1;
   const contact = (i, budget) => clamp(budget / Math.max(V(t[i] + 0.06), 0.3), 0.1, Math.min(0.34, (i < n - 1 ? t[i + 1] - t[i] : T.I) * 1.15));
   const gathers = (i) => i > 0 && !foot(i) && !crosses[i] && !pedal;
+  // A gather that would leave the foot out of reach has to cross.
+  if (!pedal) for (let i = 1; i < n - 1; i += 2) if (!crosses[i] && B(t[i + 1]) - B(t[i - 1]) > 1.6) crosses[i] = true;
 
   for (let i = 0; i < n; i++) {
-    const f = foot(i), b = B(t[i]), x = f ? cross : crosses[i];
+    const f = foot(i), b = B(t[i]), x = f ? cross || crosses[i - 1] || crosses[i + 1] : crosses[i];
     g[i] = contact(i, x ? 0.74 : f ? 0.7 : 0.55);
     const mid = B(t[i] + g[i] / 2);
-    if (i === lastR) { a[i] = endR; continue; }
+    if (i === lastR) { a[i] = clamp(endR, b - 0.1, b + 0.62); endR = a[i]; endL = Math.min(endL, endR - 0.5); continue; }
     if (i === lastL) {
       if (n === 2) { a[i] = endL; continue; }
       let want = endL;
-      if (gathers(i)) want = Math.min(want, a[i - 1] + 0.12);
-      else if (x) want = Math.max(want, Math.min(a[i - 1] + 0.2, b + ahead(0, true)));
-      a[i] = clamp(want, b - 0.45, b + ahead(0, x));
+      // The last gather takes the spot the back foot has just left.
+      if (gathers(i)) want = Math.min(want, a[i - 1] + 0.18);
+      else if (x) want = Math.max(want, Math.min(a[i - 1] + 0.15, b + 0.4));
+      a[i] = clamp(want, b - 0.4, b + (gathers(i) ? 0.45 : ahead(0, x)));
       continue;
     }
     let p;
     if (pedal) p = mid + 0.05;
-    else if (x || (f && crosses[i + 1])) p = mid + (f ? 0.05 : 0.02);
-    else p = f ? Math.max(mid + 0.25, b + 0.45) : b - 0.05;
+    else if (!f ? x : crosses[i + 1]) p = mid + (f ? 0.05 : 0.02);
+    else p = f ? Math.max(mid + 0.25, b + 0.45) : b - 0.02;
     p += vary(seed, 40 + i, 0.03);
     // The reach before the last gather goes long, so the gather lands near home.
-    if (f && i === lastL - 1 && gathers(lastL)) p = Math.max(p, endL - 0.2);
+    const far = f && i === lastL - 1 && gathers(lastL);
+    if (far) p = Math.max(p, endL - 0.18);
     if (f && i > 0) p = Math.max(p, a[i - 1] + 0.3);
     if (!f && i > 0 && !pedal) p = x ? Math.max(p, a[i - 1] + 0.22) : Math.min(p, a[i - 1] - gap * 0.5);
-    a[i] = clamp(p, b - (f ? 0.2 : 0.4), b + ahead(f, x));
+    a[i] = clamp(p, b - (f ? 0.2 : 0.4), b + ahead(f, x) + (far ? 0.04 : 0));
   }
   // Left a little long, the front foot stays and the base is a little wide.
   if (lastL >= 0 && n > 2 && !T.tail) {
     const miss = endL - a[lastL];
-    if (miss > 0) endR -= Math.min(0.07, miss * 0.35);
-    a[lastR] = endR;
+    if (miss > 0) { endR -= Math.min(0.06, miss * 0.4); a[lastR] = endR; }
   }
   // No plant stands on past what the leg can hold.
   for (let i = 0; i < n; i++) {
@@ -203,18 +211,18 @@ export function planDrop(R, k, size = 1) {
     const f = foot(i);
     if (pedal) c[i] = f ? 0.16 : -0.16;
     else if (f) c[i] = crosses[i + 1] || crosses[i - 1] ? -0.1 : 0.1;
-    else c[i] = crosses[i] ? 0.15 : -0.12;
+    else c[i] = crosses[i] ? 0.15 : -0.13;
     c[i] += vary(seed, 60 + i, 0.025);
   }
   // After a crossover the feet finish nearer in line, so the legs need
   // not unwind through each other.
   const crossedEnd = lastL >= 0 && crosses[lastL];
-  c[lastR] = crossedEnd ? 0.0 : BASE.wide;
-  if (lastL >= 0) c[lastL] = crossedEnd ? 0.04 : -BASE.wide;
+  c[lastR] = crossedEnd ? 0.04 : BASE.wide;
+  if (lastL >= 0) c[lastL] = crossedEnd ? -0.02 : -BASE.wide;
 
   // ---- Body turn over time.
   const t0 = R.from ? R.start - 0.2 : R.under ? Math.max(0.04, R.start - 0.12) : Math.max(R.start - 0.06, Math.min(R.snap - 0.12, R.start + 0.05));
-  const build = clamp((t[n - 1] - t0) * 0.55, 0.3, R.under ? 0.75 : 0.55);
+  const build = clamp((t[n - 1] - t0) * 0.5, 0.3, R.under ? 0.7 : 0.5);
   const tEnd = t[n - 1];
   const closeFrom = tEnd - Math.min(0.4, T.I * 1.4), closeTo = tEnd + 0.4;
   const hipAt = (tt) => {
@@ -222,8 +230,8 @@ export function planDrop(R, k, size = 1) {
     return lerp(o * hipOpen, BASE.hip, ease((tt - closeFrom) / (closeTo - closeFrom)));
   };
   const chestAt = (tt) => {
-    const lag = R.under || R.from ? 0.06 : 0.1, s0 = R.under || R.from ? t0 + lag : Math.max(t0 + lag, R.snap - 0.04);
-    const o = ease((tt - s0) / (build * 1.1));
+    const lag = 0.05, s0 = R.under || R.from ? t0 + lag : Math.max(t0 + lag, R.snap - 0.06);
+    const o = ease((tt - s0) / build);
     return lerp(o * chestOpen, BASE.chest, ease((tt - closeFrom) / (closeTo - closeFrom)));
   };
 
@@ -260,9 +268,9 @@ export function planDrop(R, k, size = 1) {
     const hip = DOWNFIELD - hipAt(t[i] + 0.05) + skew * 0.5;
     let yaw = f ? hip - 0.18 : x ? hip - 0.25 : hip + 0.3;
     if (last) yaw = DOWNFIELD - BASE.hip - 0.22;
-    if (i === lastL) yaw = DOWNFIELD - BASE.hip + 0.55;
+    if (i === lastL) yaw = DOWNFIELD - BASE.hip + (x ? 0.35 : 0.55);
     const kind = last ? "plant" : x ? "cross" : f ? "reach" : pedal ? "reach" : "gather";
-    let h = x ? lerp(0.13, 0.2, fast) : f ? lerp(0.09, 0.16, fast) : lerp(0.075, 0.12, fast);
+    let h = x ? lerp(0.12, 0.17, fast) : f ? lerp(0.09, 0.14, fast) : lerp(0.075, 0.11, fast);
     if (last) h = lerp(0.1, 0.15, fast);
     h = Math.max(0.07, h * clamp(0.6 + len * 0.5, 0.75, 1.1)) * size;
     // The crossing foot swings round in front; the back foot comes through behind.
@@ -272,17 +280,19 @@ export function planDrop(R, k, size = 1) {
     steps.push(st); prev[f] = st.to; prevI[f] = i;
   }
 
-  // The front foot draws in under him as the weight settles, when it was left long.
+  // Left long at the stop, the front foot draws in under him as the
+  // weight settles. Sooner when it would be left out of reach.
   let settle = null;
   const leftA = lastL >= 0 ? a[lastL] : alongOf(from[0]);
   const miss = endL - leftA;
-  if (T.tail || miss > 0.2 || (lastL < 0 && miss > 0.1)) {
-    const keep = T.tail ? 0 : clamp(miss - 0.32, 0.05, 0.14);
-    const aa = endL - keep, w = world(aa, -BASE.wide);
-    const up = T.tail ? tEnd + T.I - 0.24 : tEnd + 0.14 + vary(seed, 11, 0.03);
-    const dur = T.tail ? 0.24 : clamp(0.22 + miss * 0.15, 0.24, 0.32);
-    settle = { i: n, f: 0, t0: Math.max(up, lastL >= 0 ? t[lastL] + 0.1 : 0), t1: 0, to: [w[0], w[1], DOWNFIELD - BASE.hip + 0.62], h: 0.055 * size, kind: "settle", a: aa, c: -BASE.wide, bx: 0, by: 0, g: 0 };
-    settle.t1 = settle.t0 + dur;
+  if (T.tail || miss > 0.18 || (lastL < 0 && miss > 0.1)) {
+    const aa = endL - (T.tail ? 0 : clamp(miss - 0.3, 0.04, 0.1)), w = world(aa, -BASE.wide);
+    const dur = T.tail ? 0.24 : clamp(0.2 + miss * 0.15, 0.22, 0.3);
+    let up = T.tail ? tEnd + T.I - 0.24 : tEnd + 0.12 + vary(seed, 11, 0.03);
+    const lim = leftA + 0.72;
+    if (B(up) > lim) up = Math.min(up, timeAt(P, lim * u));
+    up = Math.max(up, T.tail ? tEnd - 0.04 : tEnd + 0.03);
+    settle = { i: n, f: 0, t0: up, t1: up + dur, to: [w[0], w[1], DOWNFIELD - BASE.hip + 0.62], h: 0.06 * size, kind: "settle", a: aa, c: -BASE.wide, bx: 0, by: 0, g: 0 };
     steps.push(settle);
   }
 
@@ -316,13 +326,13 @@ export function bodyAt(G, t, o) {
   const s = t - last;
   const sink = smooth(-0.12, 0.14, s) * (1 - smooth(0.2, 0.85, s));
   const rock = smooth(-0.15, 0.16, s) * (1 - smooth(0.25, 0.95, s));
-  const amp = lerp(0.012, 0.022, fast);
-  o.h = lerp(0.955, lerp(0.962, 0.972, fast), go) + go * amp * (0.45 - dip) - 0.03 * sink;
-  o.back = 0.1 * rock * lerp(0.7, 1.1, fast) - 0.03 * smooth(0.5, 1.2, s);
+  const amp = lerp(0.016, 0.026, fast);
+  o.h = lerp(0.955, lerp(0.97, 0.985, fast), go) + go * amp * (0.45 - dip) - 0.04 * sink;
+  o.back = 0.13 * rock * lerp(0.7, 1.1, fast) - 0.03 * smooth(0.5, 1.2, s);
   o.side = 0.018 * tw * go;
   o.twist = (G.style === "crossover" ? 0.1 : 0.05) * tw * go;
   // Nearly upright, a few degrees toward the line; more as he brakes.
-  o.lean = 0.07 + 0.05 * sink;
+  o.lean = 0.045 + 0.1 * sink;
   o.sink = sink;
   return o;
 }
