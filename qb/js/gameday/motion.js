@@ -5,6 +5,7 @@ import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
+import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
 import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
 import { measuredScreen, SCREEN_WAY, convoyFace } from "./screen-pace.js";
@@ -5756,6 +5757,7 @@ function laneBy(state, p) {
     const sg = (ux < 0 ? -1 : 1) * (-hx * way > 2.3 ? 1 : -1);
     return { ux, uy, nx: -uy * sg, ny: ux * sg, long: 1.5 };
   }
+  if (fakeLaneOn(state, p)) return fakeLane(state);
   if (Math.abs(hx) > 1.5 && pts.length) {
     // Lined up wide of him: across in front of him, upfield of the spot.
     let ux = pts[0].x - home.x;
@@ -5778,6 +5780,7 @@ function laneBy(state, p) {
   // (Blocking, toward the man he has to block.)
   const man = !aim && !(route.pts || []).length && p.block && p.block.rusherId && state.byId && state.byId[p.block.rusherId];
   if (man && man.rush) aim = man.rush.side || 0;
+  else if (!aim) aim = spareSide(state, p);
   const side = Math.sign(aim || (state.drop.boot ? -(state.bootSide || 0) : 0) || route.side || p.alignSide || 1);
   return { ux: 0, uy: 1, nx: side, ny: 0 };
 }
