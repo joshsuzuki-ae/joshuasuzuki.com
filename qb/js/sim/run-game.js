@@ -41,12 +41,23 @@ export function runCall(state) {
 
 const HAT = { DL: 1, EDGE: 1, LB: 1, S: 0.85, CB: 0.55 };
 
+// Keeps where everyone stood at the snap, so that the box is read as it
+// was lined up however the blocking moves before the handoff.
+export function keepBox(state) {
+  const at = {};
+  for (const p of state.defense) at[p.id] = [p.x, p.y];
+  for (const p of state.offense) at[p.id] = [p.x, p.y];
+  state.boxAt = at;
+}
+
 // Defenders who can fit the run and the men who can block them, by side.
 export function runBox(state, side) {
   const hats = { play: 0, back: 0, count: 0 };
+  const at = state.boxAt || {};
   for (const d of state.defense) {
-    const dx = d.x - state.ballX;
-    const depth = d.y - state.los;
+    const k = at[d.id];
+    const dx = (k ? k[0] : d.x) - state.ballX;
+    const depth = (k ? k[1] : d.y) - state.los;
     // A defensive back counts only if he is really in the box, not over a slot.
     const back = d.pos === "CB" || d.pos === "S";
     let w = 0;
@@ -60,7 +71,7 @@ export function runBox(state, side) {
   const blk = { play: 2.5, back: 2.5, count: 5 };
   for (const p of state.offense) {
     if (p.pos !== "TE" && p.pos !== "FB") continue;
-    const dx = p.x - state.ballX;
+    const dx = (at[p.id] ? at[p.id][0] : p.x) - state.ballX;
     const skill = p.blockSkill ?? 1;
     if (p.pos === "FB" || Math.abs(dx) < 1.5) {
       blk.play += 0.8 * skill; // a lead blocker goes where the ball goes
