@@ -36,8 +36,8 @@ function snap(spec) {
   return M.plays.createPlay(day, { ...P, pre: 0.05 });
 }
 const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
-const HIGH = { date: "2027-01-10", book: "mccarthy", pick: "o_X", at: 2.4 };
-const PICKED = { date: "2027-01-24", book: "mcvay", pick: "o_Z", at: 3.1 };
+const HIGH = { date: "2027-01-10", book: "mccarthy", pick: "o_X", at: 2.6 };
+const PICKED = { date: "2027-01-24", book: "mcvay", pick: "o_Z", at: 2.2 };
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const mid = (h) => [0, 1, 2].map((i) => (h[0][i] + h[1][i]) / 2);
@@ -260,6 +260,18 @@ test("the arrival is foreseen without writing to the play", () => {
   assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
   const seen = { ...f, rec: { p: view(me) } }, runs = { ...f, rec: { p: me } };
   for (const d of s.defense) assert.deepEqual(M.flight.arrival(seen, view(s), view(d), {}, true), M.flight.arrival(runs, s, d, {}, true));
+  if (s.physics === 2 && b.aim) {
+    // Beaten by a miss, he is foreseen running to the spot short of the ball.
+    const was = b.short, off = { x: b.target.x + (b.target.x < 26 ? 1.2 : -1.2), y: b.target.y };
+    b.short = null;
+    const there = M.flight.arrival({ ...f, tx: off.x, ty: off.y }, s, me, {});
+    b.short = { miss: 1.2, beaten: true, ...off, gap: 1.2 };
+    assert.deepEqual(M.flight.arrival(f, view(s), view(me), {}), there, "he heads for the spot short of the ball");
+    // Not yet settled, it is left to the simulation.
+    delete b.short;
+    M.flight.arrival(f, view(s), view(me), {});
+    b.short = was;
+  }
   let last = { x: me.x, y: me.y };
   for (let i = 0; i < 120 && s.phase === "air"; i++) { last = { x: me.x, y: me.y }; play.tick(); }
   const miss = Math.hypot(last.x - guess.x, last.y - guess.y);
