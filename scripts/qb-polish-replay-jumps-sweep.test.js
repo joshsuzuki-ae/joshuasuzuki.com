@@ -93,19 +93,21 @@ const AGAIN = 2; // frames drawn after the loop starts over
 // Either may be a function of the play's moments (momentsOf() below).
 // Detours round the quarterback are kept only when the outside view
 // starts at the snap (gfx/anim/avoid.js), so that view starts later only
-// on plays where none showed.
+// on plays where none showed. Likewise the helmet view of the keep
+// starts before the mesh, as the side a back is eased to off the lens
+// is chosen once (gfx/anim/free-clear.js).
 // `only`: the one renderer swept. The skipped give records the same tape
 // as the give played out, and only the new renderer keeps anything of
 // live play.
 // ======================================================================
-const RPO = { date: "2027-01-18", book: "reid" };
+const RPO = { date: "2027-01-02", book: "reid" };
 const PLAYS = [
-  { id: "RPO give", ...RPO, kind: "run", all22: [0, 1.2], helmet: [0.3, 1.1] },
-  { id: "RPO give skipped at the handoff", ...RPO, kind: "run", skip: 0, only: "new", all22: [0, 0.8], helmet: [0, 0.5] },
-  { id: "RPO keep and scramble", ...RPO, concept: "rpoStick", kind: "scramble", moves: [[0.3, 0.5, 1], [1.2, 0.2, 1]], all22: [0, 1.6], helmet: [0.6, 1.4] },
-  { id: "RPO throw", ...RPO, kind: "complete", to: "o_H", helmet: [0.3] },
+  { id: "RPO give", ...RPO, kind: "run", all22: (m) => [0, m.mesh + 0.55], helmet: (m) => [m.mesh - 0.35, m.mesh + 0.45] },
+  { id: "RPO give skipped at the handoff", ...RPO, kind: "run", skip: 0, only: "new", all22: (m) => [0, m.mesh + 0.15], helmet: (m) => [0, m.mesh - 0.15] },
+  { id: "RPO keep and scramble", ...RPO, concept: "rpoStick", kind: "scramble", moves: [[0.9, 1, 1], [1.8, 0.4, 1]], all22: (m) => [0, m.mesh + 0.95], helmet: (m) => [m.mesh - 0.35, m.mesh + 0.75] },
+  { id: "RPO throw", ...RPO, kind: "complete", to: "o_Z", helmet: (m) => [m.mesh - 0.35] },
   { id: "called handoff", date: "2027-01-10", book: "mcvay", concept: "zoneRun", kind: "run", all22: (m) => [0, m.mesh + 0.5], helmet: (m) => [m.mesh - 0.2, m.mesh + 0.5] },
-  { id: "play action", date: "2026-12-30", book: "shanahan", kind: "complete", to: "o_Y", at: 1, all22: (m) => [0, m.catch + 0.2], helmet: (m) => [m.mesh - 0.05, m.catch + 0.2] },
+  { id: "play action", date: "2027-02-06", book: "shanahan", kind: "complete", to: "o_Y", at: 1.05, all22: (m) => [0, m.catch + 0.2], helmet: (m) => [m.mesh - 0.05, m.catch + 0.2] },
   { id: "dropback catch", date: "2027-01-03", book: "johnson", kind: "complete", to: "o_Z", all22: (m) => [m.throw - 0.35], helmet: (m) => [m.catch - 0.4] },
   { id: "sack", date: "2027-01-17", book: "mccarthy", kind: "sack", all22: (m) => [m.hit - 0.9], helmet: (m) => [m.hit - 0.6] },
   { id: "free scramble", date: "2026-12-30", book: "johnson", kind: "scramble", moves: [[1.0, 0.8, 0.6], [1.8, 0.2, 1]], helmet: (m) => [m.scramble - 0.7] },
