@@ -1,3 +1,5 @@
+import { biteRead } from "./play-action.js";
+import { fakeCover } from "./play-action-cover.js";
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
@@ -336,7 +338,7 @@ function fakeBitesUnder(state) {
 
 function fakeCleared(state, d, scale = 0.75) {
   if (!state.drop.fake) return true;
-  const bite = d && d.ai.paBite > 0 ? d.ai.paBite : teamPaBite(state) * scale;
+  const bite = d && d.ai.paBite > 0 ? biteRead(d, d.ai.paBite) : teamPaBite(state) * scale;
   if (bite <= 0) return state.t >= state.drop.fake + 0.15;
   return state.t >= state.drop.fake + SINK_READS * (0.45 + 1.15 * bite);
 }
@@ -1643,6 +1645,7 @@ function readBall(state, d, dt) {
   return true;
 }
 
+const FAKE_KIT = { biteOn, plan: deepPlan, jumps: (state, d) => d.ai.expand < MOF_EYES_SHARE && !seamCarried(state) };
 export function coverageStep(state, d, dt) {
   coverStep(state, d, dt);
   coverFace(state, d, dt);
@@ -1655,6 +1658,7 @@ function coverStep(state, d, dt) {
   if (state.ball.state === "air") {
     if (reactToBall(state, d, dt)) return;
   }
+  if (d.ai.pc && fakeCover(state, d, dt, FAKE_KIT)) return;
   if (a.t === "man") return manCover(state, d, dt);
   if (a.t === "zone") return zoneCover(state, d, dt, state.zones[a.zone] || state.zones.hookMid);
   if (a.t === "spy") {

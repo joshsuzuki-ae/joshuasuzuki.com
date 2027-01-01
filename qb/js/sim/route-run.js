@@ -63,7 +63,7 @@ export const RUN = {
   // pace they build to once clear (`from` yards in, over `over` yards),
   // drive, and how soon they leave. A post saves most of it for after his
   // break; a tight end runs `te` under that pace.
-  shot: { pace: 0.78, clear: 0.9, from: 16, stem: 0.78, post: 0.93, over: 10, drive: 1.03, start: 0.85, te: 0.04 },
+  shot: { pace: 0.755, clear: 0.89, from: 18, stem: 0.76, post: 0.9, over: 16, drive: 1, start: 1, te: 0.04 },
   // A wheel is thrown once he has turned up and is this far downfield.
   wheelUp: 4,
   space: 1.1, // yards teammates keep between them
@@ -1881,6 +1881,8 @@ function closest(A, B, from) {
 
 // Teammates whose routes would cross at the same moment make room for each
 // other before the snap: one goes over or under, or lets the other clear.
+// A man whose route begins later stands where it begins, with `run.pre`
+// { t, xs, ys }: the way he comes until t, a sample every tick.
 export function spaceRoutes(state) {
   const rs = state.receivers.filter((r) => r.route && r.route.run);
   if (rs.length < 2) return;
@@ -1940,7 +1942,13 @@ function dryRun(r) {
   const out = [];
   const h = 1 / 20;
   let over = false;
-  for (let n = 1; n <= 90; n++) {
+  const pre = r.route.run.pre;
+  const n0 = pre ? Math.round(pre.t / h) : 0;
+  for (let n = 2; n <= n0; n += 2) {
+    const i = Math.min(pre.xs.length - 1, Math.round((n * h) / H));
+    out.push(pre.xs[i], pre.ys[i]);
+  }
+  for (let n = n0 + 1; n <= 90; n++) {
     if (!over) {
       const res = runStep(g, n * h, h);
       over = res !== "run" && res !== "wait";
@@ -1981,13 +1989,13 @@ function giveWay(r, tr, m, o, t, i, from) {
   const key = route.key;
   const tries = [];
   const early = t < 1.8;
-  if (early) tries.push({ wait: 0.2 }, { wait: 0.35 }, { wait: 0.5 });
+  if (early && !run.pre) tries.push({ wait: 0.2 }, { wait: 0.35 }, { wait: 0.5 });
   const s = key === "meshLow" ? (ny < 0 ? 1 : -1) : key === "meshHigh" ? (ny > 0 ? 1 : -1) : away;
   for (const d of route.vertical ? [1.2, 2.2] : [1, 1.8]) {
     tries.push({ sh: s * d });
     if (key !== "meshLow" && key !== "meshHigh") tries.push({ sh: -s * d });
   }
-  if (!early) tries.push({ wait: 0.25 });
+  if (!early && !run.pre) tries.push({ wait: 0.25 });
   const score = (T) => {
     let w = 99;
     for (let k = 0; k < tr.length; k++) if (k !== m) w = Math.min(w, closest(T, tr[k], from).d);
@@ -2032,7 +2040,7 @@ function giveWay(r, tr, m, o, t, i, from) {
   tr[m] = bestT;
   r.breaks = [];
   for (const L of run.legs) L.b = -1;
-  schedule(r, 0);
+  schedule(r, run.pre ? run.pre.t : 0);
   return bestD >= RUN.space * 0.8;
 }
 
