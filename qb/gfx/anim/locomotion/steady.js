@@ -2,6 +2,8 @@
 // or a planted foot is let go. Each joint follows where the legs would put
 // it, but while a change is under way it may change velocity only so fast.
 
+import { hypot3 } from "../../../js/gameday/hypot.js";
+
 export const createFollow = () => ({ p: new Float64Array(3), v: new Float64Array(3), t: new Float64Array(3), tv: new Float64Array(3), n: 0, off: false, seen: 0 });
 
 // The shortest time over which a velocity is measured. A stray step far
@@ -27,15 +29,15 @@ export function follow(f, x, y, z, acc, dt, known, gx, gy, gz, slack = 0.3) {
   t[0] = x; t[1] = y; t[2] = z;
   const dx = (x - p[0]) * inv, dy = (y - p[1]) * inv, dz = (z - p[2]) * inv;
   let most = acc * dt;
-  if (acc <= 0 || f.n < 2 || Math.hypot(dx - v[0], dy - v[1], dz - v[2]) <= most) {
+  if (acc <= 0 || f.n < 2 || hypot3(dx - v[0], dy - v[1], dz - v[2]) <= most) {
     v[0] = dx; v[1] = dy; v[2] = dz; p[0] = x; p[1] = y; p[2] = z; f.n = 2; f.off = false;
     return false;
   }
   // Take up the target's motion and close the gap no faster than it can stop.
-  const ex = x - tv[0] * dt - p[0], ey = y - tv[1] * dt - p[1], ez = z - tv[2] * dt - p[2], g = Math.hypot(ex, ey, ez);
+  const ex = x - tv[0] * dt - p[0], ey = y - tv[1] * dt - p[1], ez = z - tv[2] * dt - p[2], g = hypot3(ex, ey, ez);
   if (g > slack) { acc *= 1 + 3 * (g / slack - 1); most = acc * dt; }
   const k = g > 1e-6 ? Math.min(g * inv, Math.sqrt(1.2 * acc * g), g * 25) / g : 0;
-  const cx = tv[0] + ex * k - v[0], cy = tv[1] + ey * k - v[1], cz = tv[2] + ez * k - v[2], c = Math.hypot(cx, cy, cz);
+  const cx = tv[0] + ex * k - v[0], cy = tv[1] + ey * k - v[1], cz = tv[2] + ez * k - v[2], c = hypot3(cx, cy, cz);
   const u = c > most ? most / c : 1;
   v[0] += cx * u; v[1] += cy * u; v[2] += cz * u;
   p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
@@ -54,15 +56,15 @@ function creep(f, x, y, z, acc, dt, known, gx, gy, gz, slack) {
   t[0] = x; t[1] = y; t[2] = z;
   const dx = (x - p[0] - v[0] * dt) * per, dy = (y - p[1] - v[1] * dt) * per, dz = (z - p[2] - v[2] * dt) * per;
   let most = acc * dt;
-  if (acc <= 0 || fresh || Math.hypot(dx, dy, dz) <= most) {
+  if (acc <= 0 || fresh || hypot3(dx, dy, dz) <= most) {
     v[0] += dx; v[1] += dy; v[2] += dz; p[0] = x; p[1] = y; p[2] = z; f.off = false;
     if (fresh && f.seen >= SPAN) f.n = 2;
     return false;
   }
-  const ex = x - tv[0] * dt - p[0], ey = y - tv[1] * dt - p[1], ez = z - tv[2] * dt - p[2], g = Math.hypot(ex, ey, ez);
+  const ex = x - tv[0] * dt - p[0], ey = y - tv[1] * dt - p[1], ez = z - tv[2] * dt - p[2], g = hypot3(ex, ey, ez);
   if (g > slack) { acc *= 1 + 3 * (g / slack - 1); most = acc * dt; }
   const k = g > 1e-6 ? Math.min(g * inv, Math.sqrt(1.2 * acc * g), g * 25) / g : 0;
-  const cx = tv[0] + ex * k - v[0], cy = tv[1] + ey * k - v[1], cz = tv[2] + ez * k - v[2], c = Math.hypot(cx, cy, cz);
+  const cx = tv[0] + ex * k - v[0], cy = tv[1] + ey * k - v[1], cz = tv[2] + ez * k - v[2], c = hypot3(cx, cy, cz);
   const u = c > most ? most / c : 1;
   v[0] += cx * u; v[1] += cy * u; v[2] += cz * u;
   p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;

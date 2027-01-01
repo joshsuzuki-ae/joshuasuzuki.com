@@ -1,6 +1,6 @@
 // The baked motion library: clips sampled on a uniform grid.
+import { hypot2 } from "../../../js/gameday/hypot.js";
 import { NB, makeRig, makePose, makeFK, forwardLegs } from "./rig.js";
-import { qnlerp } from "./math.js";
 import { packBody, unpackBody } from "./pack.js";
 
 // Stored per frame: 26 rotations (root and socket_ball stay at identity),
@@ -144,6 +144,49 @@ export function packLibrary(head, frames) {
   return buf;
 }
 
+// qnlerp between two stored frames over the rotations from `i0` to `i1`.
+function between(q, Q, qa, qb, t, i0, i1) {
+  const u = 1 - t;
+  for (let i = i0; i < i1; i += 4) {
+    const a = qa + i, b = qb + i, ax = Q[a], ay = Q[a + 1], az = Q[a + 2], aw = Q[a + 3], bx = Q[b], by = Q[b + 1], bz = Q[b + 2], bw = Q[b + 3];
+    const s = ax * bx + ay * by + az * bz + aw * bw < 0 ? -t : t;
+    const x = ax * u + bx * s, y = ay * u + by * s, z = az * u + bz * s, w = aw * u + bw * s;
+    const l = 1 / Math.sqrt(x * x + y * y + z * z + w * w);
+    q[i] = x * l; q[i + 1] = y * l; q[i + 2] = z * l; q[i + 3] = w * l;
+  }
+}
+// The same, blended into `q` by w.
+function over(q, Q, qa, qb, f, w, i0, i1) {
+  for (let i = i0; i < i1; i += 4) {
+    const a = qa + i, b = qb + i, ax = Q[a], ay = Q[a + 1], az = Q[a + 2], aw = Q[a + 3], bx = Q[b], by = Q[b + 1], bz = Q[b + 2], bw = Q[b + 3];
+    const qx = q[i], qy = q[i + 1], qz = q[i + 2], qw = q[i + 3];
+    let s = ax * bx + ay * by + az * bz + aw * bw < 0 ? -f : f, u = 1 - f;
+    let x0 = ax * u + bx * s, x1 = ay * u + by * s, x2 = az * u + bz * s, x3 = aw * u + bw * s;
+    s = (qx * x0 + qy * x1 + qz * x2 + qw * x3 < 0 ? -w : w) / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3); u = 1 - w;
+    x0 = qx * u + x0 * s; x1 = qy * u + x1 * s; x2 = qz * u + x2 * s; x3 = qw * u + x3 * s;
+    const l = 1 / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+    q[i] = x0 * l; q[i + 1] = x1 * l; q[i + 2] = x2 * l; q[i + 3] = x3 * l;
+  }
+}
+// Masks for sample(). `runs` lists the stretches of bones a mask takes
+// whole, so that the rest are passed over.
+export function maskOf(mask) {
+  const runs = [];
+  for (let i = 1; i < 27; i++) if (mask[i]) {
+    if (runs.length && runs[runs.length - 1] === i * 4) runs[runs.length - 1] = i * 4 + 4;
+    else runs.push(i * 4, i * 4 + 4);
+  }
+  mask.runs = Int32Array.from(runs);
+  mask.whole = mask.every((m) => m === 0 || m === 1);
+  return mask;
+}
+const bones = (...spans) => { const m = new Float32Array(NB); for (const [a, b] of spans) m.fill(1, a, b + 1); return maskOf(m); };
+export const RIGHT_LEG = bones([22, 25]);
+// Hips and legs, with the hips' place and the contacts: for probes that
+// read only where the feet are.
+export const LEGS = bones([1, 1], [12, 14], [22, 24]);
+LEGS.body = true;
+
 // Sample clip c at time t (seconds). With w < 1 blends into `out`.
 export function sample(lib, c, t, out, w = 1, mask = null) {
   let x = t / c.dt, a, b;
@@ -152,23 +195,20 @@ export function sample(lib, c, t, out, w = 1, mask = null) {
   const f = x - a;
   a += c.at; b += c.at;
   const Q = lib.Q, X = lib.X, qa = a * 112, qb = b * 112, q = out.q;
-  if (w >= 1) {
-    for (let i = 4; i < 108; i += 4) if (!mask || mask[i >> 2]) qnlerp(q, i, Q, qa + i, Q, qb + i, f);
+  if (!mask) {
+    if (w >= 1) between(q, Q, qa, qb, f, 4, 108); else over(q, Q, qa, qb, f, w, 4, 108);
+  } else if (mask.whole) {
+    const R = mask.runs;
+    for (let k = 0; k < R.length; k += 2) if (w >= 1) between(q, Q, qa, qb, f, R[k], R[k + 1]); else over(q, Q, qa, qb, f, w, R[k], R[k + 1]);
+    if (!mask.body) return out;
   } else {
     for (let i = 4; i < 108; i += 4) {
-      if (mask && !mask[i >> 2]) continue;
-      let d = Q[qa + i] * Q[qb + i] + Q[qa + i + 1] * Q[qb + i + 1] + Q[qa + i + 2] * Q[qb + i + 2] + Q[qa + i + 3] * Q[qb + i + 3];
-      let s = d < 0 ? -f : f, u = 1 - f;
-      let x0 = Q[qa + i] * u + Q[qb + i] * s, x1 = Q[qa + i + 1] * u + Q[qb + i + 1] * s, x2 = Q[qa + i + 2] * u + Q[qb + i + 2] * s, x3 = Q[qa + i + 3] * u + Q[qb + i + 3] * s;
-      d = q[i] * x0 + q[i + 1] * x1 + q[i + 2] * x2 + q[i + 3] * x3;
-      const ww = mask ? w * mask[i >> 2] : w;
-      s = (d < 0 ? -ww : ww) / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3); u = 1 - ww;
-      x0 = q[i] * u + x0 * s; x1 = q[i + 1] * u + x1 * s; x2 = q[i + 2] * u + x2 * s; x3 = q[i + 3] * u + x3 * s;
-      const l = 1 / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
-      q[i] = x0 * l; q[i + 1] = x1 * l; q[i + 2] = x2 * l; q[i + 3] = x3 * l;
+      const m = mask[i >> 2];
+      if (!m) continue;
+      if (w >= 1) between(q, Q, qa, qb, f, i, i + 4); else over(q, Q, qa, qb, f, w * m, i, i + 4);
     }
+    return out;
   }
-  if (mask) return out;
   const xa = a * STRIDE, xb = b * STRIDE;
   for (let k = 0; k < 3; k++) out.p[k] += (X[xa + k] + (X[xb + k] - X[xa + k]) * f - out.p[k]) * w;
   for (let k = 0; k < 2; k++) out.c[k] += (X[xa + 3 + k] + (X[xb + 3 + k] - X[xa + 3 + k]) * f - out.c[k]) * w;
@@ -183,11 +223,11 @@ export function channel(lib, c, t, k) {
   const f = x - a, X = lib.X, va = X[(c.at + a) * STRIDE + k];
   return va + (X[(c.at + b) * STRIDE + k] - va) * f;
 }
-export const clipSpeed = (lib, c, t) => Math.hypot(channel(lib, c, t, 8), channel(lib, c, t, 9));
+export const clipSpeed = (lib, c, t) => hypot2(channel(lib, c, t, 8), channel(lib, c, t, 9));
 
 // Leg layout of a frame relative to the pelvis, for matching steps.
 function legKey(lib, c, t, out, o) {
-  const tmp = (lib.tmp ||= { pose: makePose(), fk: makeFK() }), g = forwardLegs(lib.rig, sample(lib, c, t, tmp.pose), tmp.fk).gp;
+  const tmp = (lib.tmp ||= { pose: makePose(), fk: makeFK() }), g = forwardLegs(lib.rig, sample(lib, c, t, tmp.pose, 1, LEGS), tmp.fk).gp;
   for (const b of [13, 14, 23, 24]) { out[o++] = g[b * 3] - g[3]; out[o++] = g[b * 3 + 1] - g[4]; out[o++] = g[b * 3 + 2] - g[5]; }
 }
 // The gait phase of clip c at time t: from its footfalls when known, else the
