@@ -2962,7 +2962,13 @@ export function createCaptured(lib) {
     const r = recs.get(id), F = r ? r.fight : null;
     return F && fighting(F) ? F.trunk.pitch : 0;
   };
-  return { joints, placeHands, surge: surgeOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
+  // fights(id): he is in a fight. (surge can be 0 there: a rusher driving
+  // in with his helmet close to the other man's does not tip forward.)
+  const fightsOf = (id) => {
+    const r = recs.get(id);
+    return !!(r && r.fight && fighting(r.fight));
+  };
+  return { joints, placeHands, surge: surgeOf, fights: fightsOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
 }
 
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
