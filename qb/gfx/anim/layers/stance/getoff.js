@@ -60,6 +60,8 @@ export function createBody(B, k) {
     // hard: how hard he is driving out, 0..1, read off the acceleration
     // he has. shove: how far that throws his hips ahead.
     hard: 0, shove: 0, top: 0,
+    // gone: how far the handover out of his strides has come, 0..1.
+    gone: 0,
   };
 }
 
@@ -205,7 +207,7 @@ export function launch(G, mode, delay, snap, under) {
   G.t = 0; G.mode = mode; G.M = MODES[mode]; G.delay = delay; G.snap = snap; G.snapUnder = under;
   G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = G.turned = 0;
   G.steps = 0; G.last = G.first = -1; G.pin0.set(G.pinW); G.px = G.pz = 0; G.switched = false; G.t0 = 0; G.want = -1; G.waits = false;
-  G.timed = G.strides = G.pressed = false; G.waitsTo = -1; G.a0 = 9; G.kind = G.way = ""; G.flow = G.side = G.open = G.beat = G.lands = G.pace = G.across = G.met = G.metTo = G.surge = G.rel = G.relTo = G.keepX = G.keepZ = G.pumps = 0; G.clear = 1; G.checks = G.loads = false; G.read = 0; G.hard = G.shove = G.top = 0;
+  G.timed = G.strides = G.pressed = false; G.waitsTo = -1; G.a0 = 9; G.kind = G.way = ""; G.flow = G.side = G.open = G.beat = G.lands = G.pace = G.across = G.met = G.metTo = G.surge = G.rel = G.relTo = G.keepX = G.keepZ = G.pumps = 0; G.clear = 1; G.checks = G.loads = false; G.read = 0; G.hard = G.shove = G.top = G.gone = 0;
   for (const f of G.feet) { f.lead = 0; f.rest = 1; f.run = false; }
 }
 
@@ -737,7 +739,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   if (G.strides && G.last >= 0) {
     // Arms swing through in step with the footfalls, a little ahead, and
     // hold the split at each end.
-    sep = clamp(Math.cos(Math.PI * (G.beat + (G.timed ? 0.28 : 0.15))) * 1.45, -1, 1);
+    sep = clamp(Math.cos(Math.PI * (G.beat + (G.timed ? lerp(0.28, 0.1, G.gone) : 0.15))) * 1.45, -1, 1);
     // Off the mark the arms go straight into the first split.
     if (G.timed && G.steps === 1) sep = (G.last ? -1 : 1) * smooth(0, 0.45, G.feet[G.last].t);
   } else if ((M.arms === "pump" || runs) && G.last >= 0 && v > 0.6) {
@@ -801,6 +803,11 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
       }
     } else if (G.strides) {
       driveArm(to, i, clamp(p, -1, 1), lerp(0.7, 1, G.go) * (G.timed ? lerp(0.6, 1.08, G.hard) : 0.9) * (1 - 0.2 * G.met), A, clear);
+      // Handed on, the long swing settles into an ordinary one.
+      if (G.gone > 0) {
+        pumpArm(spare, i, clamp(p, -1, 1), 0.8, A, clear);
+        for (let j = HX; j < DX; j++) to[o + j] = lerp(to[o + j], spare[o + j], G.gone);
+      }
     } else if (M.arms === "pump") {
       pumpArm(to, i, clamp(p * 1.15, -1, 1), lerp(0.6, 1, G.go) * (G.loads ? 0.8 : 1), A, clear);
       const hit = G.mode === "rush" ? G.strike : 0;

@@ -731,6 +731,7 @@ export default function create() {
     // Underneath, locomotion's heading is the one to meet.
     let face = I.face;
     if (P.under && m.anim && m.anim.started && m.legs > 0 && !cut) face = m.anim.heading;
+    if (G.strides) G.gone = smooth(0, 0.45, P.out);
     drive(G, x, y, vx, vy, face, t, dt);
     if (P.R && !F.tape && !cut) record(P.R, G);
   }
