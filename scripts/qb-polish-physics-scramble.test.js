@@ -308,6 +308,36 @@ test("a tackler meeting him head on breaks down and closes at a speed he can tac
   });
 });
 
+test("tacklers gather for a quarterback who kept it on a zone read too", () => {
+  const covers = ["cover3", "cover1", "cover2", "cover4", "cover6", "tampa2"];
+  const keeps = () => {
+    const close = [];
+    const yds = [[], []];
+    let gathered = 0;
+    for (let i = 0; i < 24; i++) {
+      const s = snap({ seed: 500 + i * 61, formation: i % 2 ? "gunTrips" : "gunDoubles", concept: "zoneRead", kill: "zoneRead", coverage: covers[i % covers.length], runCredibility: 0.6 });
+      wait(s, 3, (q) => q.t >= q.drop.mesh - 0.15);
+      assert.ok(command(s, { type: "keep" }));
+      wait(s, 12, (q) => !!q.tackle);
+      if (s.tackle && s.endCrash) {
+        close.push(s.tackle.close);
+        gathered += s.breakdowns.length;
+      }
+      wait(s, 5);
+      assert.equal(s.phase, "dead");
+      yds[s.endCrash ? 1 : 0].push(s.result.yards || 0);
+    }
+    const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    return { close: avg(close), gathered, edge: avg(yds[1]) - avg(yds[0]) };
+  };
+  const now = keeps();
+  const wild = tuned({ bControlAt: -5 }, keeps);
+  assert.ok(now.gathered > 0, "someone gathered");
+  within(now.close, 3, 10, "closing speed");
+  assert.ok(wild.close > now.close + 2, `${wild.close} without gathering, ${now.close} with`);
+  assert.ok(now.edge > 2, `keeping on a crash gains ${now.edge} more than on a sit`);
+});
+
 test("a step up early in the drop isn't taken for a climb into the line", () => {
   for (const seed of [1, 2, 3, 4]) {
     const s = wait(snap({ seed, formation: "ucDoubles" }), 3, freeReady);

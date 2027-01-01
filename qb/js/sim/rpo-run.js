@@ -120,9 +120,10 @@ export const RPO = {
   fit: { speed: 5, x: 3, y: 2.2, on: 1.8 },
   // Seconds after a keep before they come for him. When the end crashed the
   // rest are sold on the fake: linebackers flow on with it, the one who
-  // scrapes over the top and the others sooner. When the end sat they are
-  // quicker to it.
-  chase: { flow: 1.25, other: 0.85, scrape: 0.7, sat: 0.4, satFlow: 0.6 },
+  // scrapes goes over the top, the others come a little sooner. When the
+  // end sat the others are quicker to it. (They gather before they meet
+  // him, so they start sooner than a chase at full speed would.)
+  chase: { flow: 0.5, other: 0.4, scrape: 0.55, sat: 0.4, satFlow: 0.6 },
   // The shovel: the end chases the back to (x, y) off the mesh or sits at
   // (sitX, sitY) off the ball; `arm` and `dz` firm up and lower the flip.
   // `sold`: how long past the flip's moment he follows the fake if the ball is still held.
