@@ -1,0 +1,246 @@
+// What is known of a quarterback's drop before he takes it: when he sets
+// off and arrives, how many steps and of what kind, and the path between.
+// Everything is read from fields fixed at the snap, so live play and every
+// replay of the same snap agree.
+import { snapDuration } from "../../../../js/gameday/ball.js";
+import { clockOf, dropStartOf, dropEndOf, measured, meshOf } from "../../sim-read.js";
+import { clamp, lerp } from "../../locomotion/math.js";
+
+export const HZ = 60;
+const hyp = Math.hypot, num = Number.isFinite;
+const STYLES = new Set(["shuffle", "crossover", "backpedal"]);
+
+// ---- One number for this snap, the same live and on its tape.
+export function snapSeed(s) {
+  let h = 2166136261;
+  const mix = (v) => { const str = String(v ?? ""); for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0; h = Math.imul(h ^ 124, 16777619) >>> 0; };
+  const S = s.setup || {};
+  mix(S.seed); mix(S.los ?? s.los); mix(S.ballX ?? s.ballX); mix(S.down); mix(S.togo);
+  mix(S.formation ?? s.formation); mix(S.concept ?? s.concept); mix(s.dropKey);
+  return h;
+}
+// A steady 0..1 for (seed, i).
+export function chance(seed, i) {
+  let h = Math.imul((seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+export const vary = (seed, i, by) => (chance(seed, i) * 2 - 1) * by;
+
+// ---- The path, sampled evenly from the snap.
+function sampled(n) { return { n, x: new Float64Array(n), y: new Float64Array(n), a: new Float64Array(n), v: new Float64Array(n), ux: 0, uy: -1, D: 0, go: 0, stop: 0, peak: 0, known: false }; }
+
+export function pathAt(P, t, o) {
+  const f = clamp(t * HZ, 0, P.n - 1), i = Math.min(P.n - 2, Math.floor(f)), u = f - i;
+  o.x = P.x[i] + (P.x[i + 1] - P.x[i]) * u; o.y = P.y[i] + (P.y[i + 1] - P.y[i]) * u;
+  o.a = P.a[i] + (P.a[i + 1] - P.a[i]) * u; o.v = t * HZ >= P.n - 1 ? 0 : P.v[i] + (P.v[i + 1] - P.v[i]) * u;
+  return o;
+}
+export function alongAt(P, t) { const f = clamp(t * HZ, 0, P.n - 1), i = Math.min(P.n - 2, Math.floor(f)); return P.a[i] + (P.a[i + 1] - P.a[i]) * (f - i); }
+export function speedAt(P, t) { const f = clamp(t * HZ, 0, P.n - 1), i = Math.min(P.n - 2, Math.floor(f)); return P.v[i] + (P.v[i + 1] - P.v[i]) * (f - i); }
+// When he has come `a` yards along it.
+export function timeAt(P, a) {
+  if (a <= 0) return P.go;
+  for (let i = 1; i < P.n; i++) if (P.a[i] >= a) { const d = P.a[i] - P.a[i - 1]; return (i - 1 + (d > 1e-9 ? (a - P.a[i - 1]) / d : 0)) / HZ; }
+  return P.stop;
+}
+
+// Fills in distance, speed and the moments he sets off and stops.
+// `from`: seconds before which the path does not count.
+function finish(P, from = 0) {
+  const n = P.n, i0 = clamp(Math.round(from * HZ), 0, n - 1);
+  const dx = P.x[n - 1] - P.x[i0], dy = P.y[n - 1] - P.y[i0], D = hyp(dx, dy);
+  P.D = D; P.x0 = P.x[i0]; P.y0 = P.y[i0];
+  if (D > 1e-6) { P.ux = dx / D; P.uy = dy / D; }
+  for (let i = 0; i < n; i++) P.a[i] = i <= i0 ? 0 : (P.x[i] - P.x0) * P.ux + (P.y[i] - P.y0) * P.uy;
+  for (let i = 0; i < n; i++) { const p = Math.max(i0, i - 2), q = Math.min(n - 1, i + 2); P.v[i] = i < i0 || q <= p ? 0 : ((P.a[q] - P.a[p]) * HZ) / (q - p); }
+  P.peak = 0; P.bend = 0;
+  for (let i = i0; i < n; i++) { P.peak = Math.max(P.peak, P.v[i]); P.bend = Math.max(P.bend, Math.abs((P.y[i] - P.y0) * P.ux - (P.x[i] - P.x0) * P.uy)); }
+  let g = i0; while (g < n - 1 && P.v[g] < 0.2) g++;
+  let e = n - 1; while (e > g && D - P.a[e] < 0.02) e--;
+  P.go = Math.max(from, g / HZ - 2 / HZ); P.stop = e / HZ;
+  return P;
+}
+
+function given(L, end) {
+  if (!Array.isArray(L) || L.length < 2) return null;
+  for (const p of L) if (!p || !num(p.t) || !num(p.x) || !num(p.y)) return null;
+  // Only as far as the drop goes; what follows is the pocket's.
+  let last = L.length - 1;
+  while (last > 1 && L[last - 1].t > end + 0.4) last--;
+  // A move back upfield after the top is not part of it.
+  for (let i = 2; i <= last; i++) if (L[i].t > end - 0.1 && L[i].y > L[i - 1].y + 0.01) { last = i - 1; break; }
+  const T = Math.min(L[last].t, 8), n = Math.max(3, Math.ceil(T * HZ) + 2), P = sampled(n);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / HZ;
+    while (j < last - 1 && L[j + 1].t <= t) j++;
+    const p = L[j], q = L[j + 1], u = clamp((t - p.t) / Math.max(q.t - p.t, 1e-6), 0, 1);
+    P.x[i] = lerp(p.x, q.x, u); P.y[i] = lerp(p.y, q.y, u);
+  }
+  P.known = true;
+  return P;
+}
+
+// The older bodies' drop, as sim/engine.js steers it.
+function steered(s, A, E, top) {
+  const at = (s.qb && s.qb.attrs) || {}, d = s.drop, dt = 1 / HZ;
+  const sp = at.speed > 0 ? at.speed : 8, acc = at.accel > 0 ? at.accel : 8.6, dec = at.decel > 0 ? at.decel : 13, turn = dec * (0.75 + 0.35 * (at.agility ?? 0.6));
+  const n = Math.ceil((top + 0.8) * HZ), P = sampled(n);
+  const rb = d.fake && s.byRole ? s.byRole.rb : null, fx = rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x;
+  let x = A.x, y = A.y, vx = 0, vy = 0, on = true;
+  P.x[0] = x; P.y[0] = y;
+  for (let i = 1; i < n; i++) {
+    const t = i * dt;
+    let wx = 0, wy = 0;
+    if (on) {
+      const k = clamp(t / top, 0, 1), faking = d.fake && t < d.fake;
+      const tx = faking ? fx : lerp(A.x, E.x, k), ty = faking ? A.y - 1 : lerp(A.y, E.y, Math.min(1, k * 1.15));
+      const dx = tx - x, dy = ty - y, r = hyp(dx, dy), v = hyp(vx, vy);
+      let w = sp;
+      if (r < (v * v) / (2 * dec) + 0.45) w = Math.min(w, Math.sqrt(2 * dec * Math.max(0, r - 0.05)));
+      w = r < 0.05 ? 0 : w * 0.7;
+      if (r > 1e-6) { wx = (dx / r) * w; wy = (dy / r) * w; }
+      if (t >= top - 1e-9) on = false;
+    }
+    const v = hyp(vx, vy), w = hyp(wx, wy), most = (v < 0.5 || (w > v && (vx * wx + vy * wy) / (v * Math.max(w, 1e-6)) > 0.85) ? acc : turn) * dt;
+    let ex = wx - vx, ey = wy - vy; const l = hyp(ex, ey);
+    if (l > most) { ex *= most / l; ey *= most / l; }
+    vx += ex; vy += ey; x += vx * dt; y += vy * dt;
+    P.x[i] = x; P.y[i] = y;
+  }
+  return P;
+}
+
+// A drop known only by its ends: speed builds over the first part and
+// bleeds off over the last.
+export function eased(A, E, t0, t1, up = 0.45, down = 0.45) {
+  const T = Math.max(0.2, t1 - t0), n = Math.ceil((t0 + T + 0.3) * HZ), P = sampled(n);
+  const area = 1 - (up + down) / 2;
+  for (let i = 0; i < n; i++) {
+    const u = clamp((i / HZ - t0) / T, 0, 1);
+    let f;
+    if (u < up) f = (u * u) / (2 * up);
+    else if (u < 1 - down) f = up / 2 + (u - up);
+    else { const r = 1 - u; f = area - (r * r) / (2 * down); }
+    f /= area;
+    P.x[i] = lerp(A.x, E.x, f); P.y[i] = lerp(A.y, E.y, f);
+  }
+  return P;
+}
+
+// Steps the drop is called by, or 0.
+function calledSteps(s) {
+  const c = clockOf(s);
+  if (c && num(c.steps) && c.steps >= 1) return Math.min(11, Math.round(c.steps));
+  const key = /^(?:gun|uc|pistol)(\d)$/.exec(s.dropKey || "") || /(\d+)[- ]?step/i.exec((s.drop && s.drop.name) || "");
+  return key ? +key[1] : 0;
+}
+
+// Whether this snap has a straight drop to lay steps over.
+export function plannable(s) {
+  const d = s && s.drop, c = clockOf(s);
+  if (!d || !s.qbStart || !s.dropTarget || !num(s.qbStart.x) || !num(s.dropTarget.y)) return false;
+  if (d.boot || d.mesh || d.run || d.rpo || d.option || d.shovel) return false;
+  if (c && (c.style === "roll" || c.style === "mesh")) return false;
+  const M = meshOf(s);
+  if (M && M.kind !== "fake") return false;
+  return num(dropEndOf(s)) && (d.setTime > 0 || (c && num(c.dropEnd)));
+}
+
+// When a play fake is over, or 0.
+export function fakeOf(s) {
+  const d = s && s.drop, M = meshOf(s);
+  return Math.max((d && d.fake) || 0, M ? (num(M.t1) ? M.t1 : M.t) : 0);
+}
+
+// ---- His path as it was seen live, for a snap that gives none. Only a
+// replay reads it.
+const tracks = [];
+export function noteDrop(s, ctx) {
+  const q = s && s.qb;
+  if (!q || !s.offense || s.tape || (ctx && (ctx.replay || ctx.huddle)) || s.phase !== "live" || Array.isArray(s.dropPath)) return;
+  if (!clockOf(s) && !measured(s)) return;
+  const end = dropEndOf(s);
+  if (s.t > end + 0.6) return;
+  let r = tracks.find((x) => x.of === s.offense);
+  if (!r) { tracks.unshift((r = { of: s.offense, at: [] })); if (tracks.length > 3) tracks.pop(); }
+  const L = r.at;
+  if (L.length && s.t < L[L.length - 1].t - 0.1) L.length = 0;
+  if (!L.length || s.t > L[L.length - 1].t + 1e-4) L.push({ t: s.t, x: q.x, y: q.y });
+}
+function seenPath(s, end) {
+  const r = tracks.find((x) => x.of === s.offense);
+  if (!r || r.at.length < 10 || r.at[0].t > 0.1 || r.at[r.at.length - 1].t < end) return null;
+  if ((s.steered && s.steered.since < end) || (s.throwInfo && s.throwInfo.t < end)) return null;
+  return r.at;
+}
+
+// { path, start, end, snap, under, steps, style, seed, from, fake }
+// `from` > 0: the part of the drop after a fake.
+export function readDrop(s, from = 0, tape = false) {
+  if (!plannable(s)) return null;
+  const d = s.drop, c = clockOf(s), snap = snapDuration(s);
+  const under = c && c.kind ? c.kind === "center" : snap < 0.2;
+  const end = dropEndOf(s), start = clamp(dropStartOf(s), 0, Math.max(0, end - 0.2));
+  if (!(end > 0.2) || end > 8) return null;
+  const fake = fakeOf(s);
+  let P = given(s.dropPath, end);
+  if (!P && (c || measured(s)) && (s.tape || tape)) P = given(seenPath(s, end), end);
+  if (!P) {
+    if (!c && !measured(s)) P = steered(s, s.qbStart, s.dropTarget, end);
+    else {
+      const A = from > 0 && fake ? { x: s.qbStart.x, y: s.qbStart.y - Math.min(1, (s.qbStart.y - s.dropTarget.y) * 0.2) } : s.qbStart;
+      P = eased(A, s.dropTarget, from > 0 ? Math.max(start, fake || from) : start, end, under ? 0.5 : 0.4, under ? 0.45 : 0.4);
+      P.guess = true;
+    }
+  }
+  finish(P, from);
+  if (P.D < 0.3 || P.uy > -0.8 || P.bend > 1.2) return null;
+  if (c && num(c.dropStart) && !from && !P.known) P.go = start;
+  return {
+    path: P, start: from || P.go, end, snap, under, from, fake,
+    steps: from ? 0 : calledSteps(s), style: c && STYLES.has(c.style) ? c.style : "",
+    seed: snapSeed(s),
+  };
+}
+
+// ---- Pocket moves.
+// The records of s.hitches; null when the snap keeps none.
+export const hitchesOf = (s) => (s && Array.isArray(s.hitches) ? s.hitches : null);
+export const soundHitch = (h) => !!h && num(h.t0) && num(h.dx) && num(h.dy);
+export const hitchEnd = (h) => (num(h.t1) && h.t1 > h.t0 + 0.05 ? Math.min(h.t1, h.t0 + 1.6) : h.t0 + 0.45);
+
+// The latest pocket move begun by `t`: { t0, t1, dx, dy, kind }. Older
+// bodies only log the command; its reach is estimated.
+const OLD = new WeakMap();
+export function moveBefore(s, t) {
+  const L = hitchesOf(s);
+  if (L) {
+    for (let i = L.length - 1; i >= 0; i--) if (soundHitch(L[i]) && L[i].t0 <= t) return L[i];
+    return null;
+  }
+  const E = s && s.events;
+  if (!Array.isArray(E)) return null;
+  for (let i = E.length - 1; i >= 0; i--) {
+    const e = E[i];
+    if (!e || (e.kind !== "hitch" && e.kind !== "climb") || e.phase === "presnap" || e.t > t) continue;
+    let h = OLD.get(e);
+    if (!h) OLD.set(e, (h = e.kind === "hitch" ? { t0: e.t, t1: e.t + 0.45, dx: 0, dy: 0.6, kind: "hitch", est: true } : { t0: e.t, t1: e.t + 0.7, dx: 0, dy: 1.5, kind: "climb", est: true }));
+    return h;
+  }
+  return null;
+}
+// Ground the recorded moves have covered by `t`.
+export function movedBy(s, t, o) {
+  o.x = o.y = 0;
+  const L = hitchesOf(s);
+  if (!L) return o;
+  for (let i = 0; i < L.length; i++) {
+    const h = L[i];
+    if (!soundHitch(h) || h.t0 > t) continue;
+    const u = clamp((t - h.t0) / (hitchEnd(h) - h.t0), 0, 1), e = u * u * (3 - 2 * u);
+    o.x += h.dx * e; o.y += h.dy * e;
+  }
+  return o;
+}
