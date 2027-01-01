@@ -10,7 +10,7 @@ import { bodyOf } from "../stance/body.js";
 // palm from the shoulder in arm lengths, in the frame the chest faces
 // (+x outward, +y up, +z ahead). `on` 0..1 takes it over to the rig-space
 // point (wx, wy, wz). `grip` 0..1 turns the palm from inward to outward.
-const hand = () => ({ k: 0, x: 0, y: 0, z: 0.6, on: 0, wx: 0, wy: 0, wz: 0, out: 0.45, back: 0.35, grip: 1, most: 0.8, curl: 0.25 });
+const hand = () => ({ k: 0, py: 0, pz: 0, x: 0, y: 0, z: 0.6, on: 0, wx: 0, wy: 0, wz: 0, out: 0.45, back: 0.35, grip: 1, most: 0.8, curl: 0.25 });
 
 // What `shape` lays over a pose. `w` scales all of it.
 //   add, bank        lean forward and to the left, radians
@@ -19,15 +19,18 @@ const hand = () => ({ k: 0, x: 0, y: 0, z: 0.6, on: 0, wx: 0, wy: 0, wz: 0, out:
 //   aim, look        chest and head turned left
 //   chop, chopPh     feet churning in place, and where in the beat (0..2)
 //   spread           feet set wider
+//   step, at, turn, sway  feet carried to planted steps: weight, rig-space
+//                    ankles, each foot's turn, and the weight shift
+//   low              hip height to settle at while stepping, or 0
 export const createShape = () => ({
   w: 0, sink: 0, back: 0, gx: 0, gz: 0, bank: 0, rock: 0, twist: 0, aim: 0, look: 0, nod: 0,
-  pump: 0, wide: 0, beat: 0, add: 0, chop: 0, chopPh: 0, spread: 0, shrug: 0, hands: [hand(), hand()],
+  pump: 0, wide: 0, beat: 0, add: 0, chop: 0, chopPh: 0, spread: 0, shrug: 0, step: 0, at: new Float64Array(6), turn: [0, 0], sway: 0, low: 0, hands: [hand(), hand()],
 });
 
 const R = new Float64Array(4), R2 = new Float64Array(4), G = new Float64Array(4), H = new Float64Array(4);
 const v = new Float64Array(3), u3 = new Float64Array(3), w3 = new Float64Array(3);
 const legs = new Float64Array(12), feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)], hq = new Float64Array(4), tq = new Float64Array(4);
-const ID = Float64Array.of(0, 0, 0, 1);
+const ID = Float64Array.of(0, 0, 0, 1), bend = new Float64Array(4);
 
 // The level way the chest faces, as a turn about +Y (+left).
 export function chestYaw(fk) {
@@ -158,8 +161,17 @@ export function shape(sk, pose, fk, C) {
   const pitch = C.add * w, bank = C.bank * w, sink = C.sink * B.u * w, back = C.back * B.u * w;
 
   // Churning feet: one after the other, a short lift each.
-  const chop = C.chop * w;
+  const step = clamp(C.step, 0, 1) * w, chop = C.chop * w * (1 - step);
   let sway = 0;
+  if (step > 1e-3) {
+    for (let i = 0; i < 2; i++) {
+      for (let j = 0; j < 3; j++) feet[i * 3 + j] += (C.at[i * 3 + j] - feet[i * 3 + j]) * step;
+      const lift = clamp((C.at[i * 3 + 1] - rig.legs[i].ankleH) / (0.15 * B.u), 0, 1);
+      qaxis(R, 0, 0, 1, 0, C.turn[i]); qaxis(R2, 0, 1, 0, 0, 0.2 + 0.3 * lift); qmul(G, 0, R, 0, R2, 0);
+      qnlerp(fq[i], 0, fq[i], 0, G, 0, step);
+    }
+    sway = C.sway * step;
+  }
   if (chop > 1e-3) {
     for (let i = 0; i < 2; i++) {
       let u = C.chopPh - i; u -= 2 * Math.floor(u / 2);
@@ -175,7 +187,9 @@ export function shape(sk, pose, fk, C) {
     feet[0] += lx * spread; feet[2] += lz * spread; feet[3] -= lx * spread; feet[5] -= lz * spread;
   }
 
-  pose.p[0] += C.gx * w - fx * back + lx * sway * 0.015; pose.p[1] -= sink + 0.008 * Math.abs(sway); pose.p[2] += C.gz * w - fz * back + lz * sway * 0.015;
+  let down = sink;
+  if (step > 1e-3 && C.low > 0) down = lerp(sink, clamp(pose.p[1] - C.low, -0.15 * B.u, 0.2 * B.u), step);
+  pose.p[0] += C.gx * w - fx * back + lx * sway * 0.015; pose.p[1] -= down + 0.008 * Math.abs(sway); pose.p[2] += C.gz * w - fz * back + lz * sway * 0.015;
   g[3] = pose.p[0]; g[4] = pose.p[1]; g[5] = pose.p[2];
   // About +X tips forward; about -Z tips left.
   const ax = lx * pitch - fx * bank, az = lz * pitch - fz * bank;
@@ -195,7 +209,11 @@ export function shape(sk, pose, fk, C) {
     const L = rig.legs[i];
     forwardBones(rig, q, fk, L.th, L.ba + 1);
     if (k < 1) for (let j = 0; j < 12; j++) legs[j] = q[L.th * 4 + j];
-    solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], 0, fq[i]);
+    if (step > 1e-3) {
+      const h = L.th * 3, sg = i ? -1 : 1;
+      bend[0] = g[h] + fx + lx * 0.3 * sg; bend[1] = g[h + 1] - 0.3; bend[2] = g[h + 2] + fz + lz * 0.3 * sg; bend[3] = step;
+    }
+    solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], 0, fq[i], step > 1e-3 ? bend : null);
     if (k < 1) {
       for (let j = 0; j < 12; j += 4) qnlerp(q, L.th * 4 + j, legs, j, q, L.th * 4 + j, k);
       forwardBones(rig, q, fk, L.th, L.ba + 1);
@@ -217,9 +235,9 @@ export function shape(sk, pose, fk, C) {
     turn(rig, pose, fk, L.a, c2 * swing + s2 * out, 0, -s2 * swing + c2 * out);
     forwardBones(rig, q, fk, L.b, L.c + 1);
     if (guard > 1e-3) {
-      const ox = (H1.x + clear) * sg * A, oy = H1.y * A, oz = H1.z * A, gr = H1.grip;
+      const ox = (H1.x + clear) * sg * A, oy = (H1.y + H1.py) * A, oz = (H1.z + H1.pz) * A, gr = H1.grip;
       // Fingers up, thumbs in, palms out; or fingers ahead, palms in.
-      const dx = -0.2 * sg * gr, dy = lerp(0.35, 0.9, gr), dz = lerp(0.9, 0.45, gr);
+      const dx = -0.2 * sg * gr, dy = lerp(0.1, 0.9, gr), dz = lerp(0.9, 0.45, gr);
       const nx = -lerp(1, 0.4, gr) * sg, ny = -0.25 * gr, nz = lerp(0.1, 0.9, gr);
       const dl0 = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const fxw = (dx * c2 + dz * s2) / dl0, fyw = dy / dl0, fzw = (dz * c2 - dx * s2) / dl0;
@@ -257,5 +275,31 @@ export function shape(sk, pose, fk, C) {
     forwardBone(rig, q, fk, S.pad);
   }
   forwardBone(rig, q, fk, 27);
+  if (pose.s) { qrot(g, 81, gq, 80, pose.s[0], pose.s[1], pose.s[2]); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
+}
+
+// Opens the whole body `by` radians to the left over feet that stay
+// where they are and pivot part of the way. The shoulders lead.
+export function open(sk, pose, fk, by) {
+  const rig = sk.rig, g = fk.gp, gq = fk.gq, q = pose.q, k = smooth(0, 0.08, Math.abs(by));
+  if (k <= 0) return;
+  for (let j = 0; j < 3; j++) { feet[j] = g[42 + j]; feet[j + 3] = g[72 + j]; }
+  qaxis(R2, 0, 0, 1, 0, by * 0.45);
+  qmul(fq[0], 0, R2, 0, gq, 56); qmul(fq[1], 0, R2, 0, gq, 96);
+  turn(rig, pose, fk, 1, 0, by * 0.55, 0);
+  for (let i = 2; i < 5; i++) turn(rig, pose, fk, i, 0, by * 0.15, 0);
+  turn(rig, pose, fk, 5, 0, -by * 0.1, 0);
+  turn(rig, pose, fk, 6, 0, -by * 0.15, 0);
+  for (let i = 0; i < 2; i++) {
+    const L = rig.legs[i];
+    forwardBones(rig, q, fk, L.th, L.ba + 1);
+    if (k < 1) for (let j = 0; j < 12; j++) legs[j] = q[L.th * 4 + j];
+    solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], 0, fq[i]);
+    if (k < 1) {
+      for (let j = 0; j < 12; j += 4) qnlerp(q, L.th * 4 + j, legs, j, q, L.th * 4 + j, k);
+      forwardBones(rig, q, fk, L.th, L.ba + 1);
+    }
+  }
+  forwardBones(rig, q, fk, 7, 12); forwardBone(rig, q, fk, 16); forwardBones(rig, q, fk, 17, 22); forwardBones(rig, q, fk, 26, 28);
   if (pose.s) { qrot(g, 81, gq, 80, pose.s[0], pose.s[1], pose.s[2]); g[81] += g[60]; g[82] += g[61]; g[83] += g[62]; }
 }

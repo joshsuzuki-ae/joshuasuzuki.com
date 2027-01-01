@@ -15,16 +15,16 @@
 //   square          how firmly the pair keeps facing downfield
 //   mirror          sideways give and take
 export const TECH = {
-  drive: { lean: 0.88, leanB: 0.8, knee: 60, gap: 0.44, half: 0.3, turn: 0, back: 0.2, stag: 0.08, width: 0.24, churn: 1, churnB: 0.7, dur: 0.19, lift: 0.14, hit: 1, lock: 0.15, push: 0.12, square: 0.6, mirror: 0.03, cross: false },
-  zone: { lean: 0.84, leanB: 0.78, knee: 59, gap: 0.46, half: 0.3, turn: 0.5, back: 0.2, stag: 0.08, width: 0.24, churn: 1, churnB: 0.7, dur: 0.2, lift: 0.135, hit: 0.9, lock: 0.25, push: 0.08, square: 0.6, mirror: 0.04, cross: true },
-  reach: { lean: 0.78, leanB: 0.76, knee: 58, gap: 0.48, half: 0.32, turn: 0.95, back: 0.18, stag: 0.08, width: 0.22, churn: 1, churnB: 0.75, dur: 0.19, lift: 0.13, hit: 0.8, lock: 0.3, push: 0.05, square: 0.55, mirror: 0.04, cross: true },
-  down: { lean: 0.88, leanB: 0.8, knee: 60, gap: 0.44, half: 0.32, turn: 0.3, back: 0.2, stag: 0.08, width: 0.24, churn: 1, churnB: 0.7, dur: 0.19, lift: 0.14, hit: 1.1, lock: 0.15, push: 0.12, square: 0.4, mirror: 0.03, cross: false },
-  double: { lean: 0.86, leanB: 0.78, knee: 60, gap: 0.48, half: 0.32, turn: 0, back: 0.2, stag: 0.08, width: 0.21, churn: 1, churnB: 0.6, dur: 0.2, lift: 0.135, hit: 1, lock: 0.1, push: 0.12, square: 0.7, mirror: 0.02, cross: false },
-  kick: { lean: 0.86, leanB: 0.8, knee: 60, gap: 0.44, half: 0.32, turn: 0, back: 0.22, stag: 0.1, width: 0.24, churn: 1, churnB: 0.75, dur: 0.19, lift: 0.14, hit: 1.6, lock: 0.15, push: 0.18, square: 0.1, mirror: 0.03, cross: false },
-  climb: { lean: 0.74, leanB: 0.7, knee: 58, gap: 0.52, half: 0.28, turn: 0.1, back: 0.2, stag: 0.1, width: 0.25, churn: 0.9, churnB: 0.7, dur: 0.19, lift: 0.12, hit: 1.1, lock: 0.5, push: 0.1, square: 0.3, mirror: 0.06, cross: false },
+  drive: { lean: 0.72, leanB: 0.67, knee: 62, gap: 0.4, half: 0.4, turn: 0, back: 0.14, stag: 0.07, width: 0.27, churn: 1, churnB: 0.85, dur: 0.18, lift: 0.16, hit: 1, lock: 0.15, push: 0.12, square: 0.6, mirror: 0.03, cross: false },
+  zone: { lean: 0.72, leanB: 0.67, knee: 61, gap: 0.41, half: 0.38, turn: 0.5, back: 0.14, stag: 0.08, width: 0.24, churn: 1, churnB: 0.7, dur: 0.2, lift: 0.15, hit: 0.9, lock: 0.25, push: 0.08, square: 0.6, mirror: 0.04, cross: true },
+  reach: { lean: 0.68, leanB: 0.67, knee: 59, gap: 0.42, half: 0.38, turn: 0.95, back: 0.14, stag: 0.08, width: 0.22, churn: 1, churnB: 0.75, dur: 0.19, lift: 0.14, hit: 0.8, lock: 0.3, push: 0.05, square: 0.55, mirror: 0.04, cross: true },
+  down: { lean: 0.72, leanB: 0.67, knee: 62, gap: 0.4, half: 0.4, turn: 0.3, back: 0.14, stag: 0.07, width: 0.27, churn: 1, churnB: 0.85, dur: 0.18, lift: 0.16, hit: 1.1, lock: 0.15, push: 0.12, square: 0.4, mirror: 0.03, cross: false },
+  double: { lean: 0.72, leanB: 0.68, knee: 62, gap: 0.4, half: 0.32, turn: 0, back: 0.14, stag: 0.08, width: 0.21, churn: 1, churnB: 0.6, dur: 0.2, lift: 0.15, hit: 1, lock: 0.1, push: 0.12, square: 0.7, mirror: 0.02, cross: false },
+  kick: { lean: 0.76, leanB: 0.68, knee: 62, gap: 0.41, half: 0.4, turn: 0, back: 0.16, stag: 0.1, width: 0.24, churn: 1, churnB: 0.75, dur: 0.19, lift: 0.15, hit: 1.6, lock: 0.15, push: 0.18, square: 0.1, mirror: 0.03, cross: false },
+  climb: { lean: 0.68, leanB: 0.64, knee: 62, gap: 0.42, half: 0.38, turn: 0.1, back: 0.14, stag: 0.1, width: 0.23, churn: 0.9, churnB: 0.7, dur: 0.19, lift: 0.14, hit: 1.1, lock: 0.2, push: 0.1, square: 0.3, mirror: 0.06, cross: false },
   stalk: { lean: 0.52, leanB: 0.54, knee: 56, gap: 0.62, half: 0.16, turn: 0, back: 0.14, stag: 0.08, width: 0.26, churn: 0.9, churnB: 0.85, dur: 0.19, lift: 0.09, hit: 0.7, lock: 0.7, push: 0.04, square: 0, mirror: 0.12, cross: false },
-  screen: { lean: 0.72, leanB: 0.7, knee: 58, gap: 0.52, half: 0.28, turn: 0.1, back: 0.2, stag: 0.1, width: 0.24, churn: 0.95, churnB: 0.75, dur: 0.19, lift: 0.12, hit: 1.3, lock: 0.4, push: 0.12, square: 0.1, mirror: 0.06, cross: false },
-  draw: { lean: 0.66, leanB: 0.78, knee: 59, gap: 0.54, half: 0.28, turn: 0, back: 0.16, stag: 0.1, width: 0.25, churn: 0.8, churnB: 0.75, dur: 0.2, lift: 0.11, hit: 0.7, lock: 0.4, push: 0, square: 0.5, mirror: 0.05, cross: false },
+  screen: { lean: 0.66, leanB: 0.62, knee: 58, gap: 0.46, half: 0.34, turn: 0.1, back: 0.14, stag: 0.1, width: 0.24, churn: 0.95, churnB: 0.75, dur: 0.19, lift: 0.12, hit: 1.3, lock: 0.4, push: 0.12, square: 0.1, mirror: 0.06, cross: false },
+  draw: { lean: 0.62, leanB: 0.68, knee: 59, gap: 0.48, half: 0.34, turn: 0, back: 0.14, stag: 0.1, width: 0.25, churn: 0.8, churnB: 0.75, dur: 0.2, lift: 0.11, hit: 0.7, lock: 0.4, push: 0, square: 0.5, mirror: 0.05, cross: false },
 };
 
 // Beats of a held block. Each is a pulse over `dur` seconds.
@@ -52,7 +52,7 @@ export const POOLS = {
   down: ["drive", "drive", "fit", "press", "peek"],
   double: ["drive", "drive", "fit", "press"],
   kick: ["drive", "drive", "press", "fit", "tug"],
-  climb: ["lock", "drive", "peek", "club", "tug", "fit"],
+  climb: ["drive", "drive", "peek", "club", "tug", "fit"],
   stalk: ["mirror", "mirror", "lock", "fit", "club"],
   screen: ["drive", "fit", "lock", "mirror", "club"],
   draw: ["lock", "fit", "peek", "press"],

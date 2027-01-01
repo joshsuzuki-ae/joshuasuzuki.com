@@ -20,7 +20,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", game: "js/sim/game.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
     pair: "gfx/anim/pairs/runblock/index.js", find: "gfx/anim/pairs/runblock/find.js", kinds: "gfx/anim/pairs/runblock/kinds.js",
-    scene: "gfx/anim/layers/runblock/scene.js", shape: "gfx/anim/layers/runblock/shape.js",
+    scene: "gfx/anim/layers/runblock/scene.js", shape: "gfx/anim/layers/runblock/shape.js", steps: "gfx/anim/layers/runblock/steps.js",
   };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   E = M.engine;
@@ -115,6 +115,62 @@ test("doubles and climbs are read from where men stand, among those in view", ()
   assert.equal(read(s, "o_RB"), null);
   assert.equal(read(s, "o_QB"), null);
   assert.equal(read(field({ phase: "live", run: null, carrier: null, setup: { runType: "draw" } }), "o_C"), null, "a draw shows pass first");
+});
+
+test("planned blocking is followed by its jobs and records, and falls back without them", () => {
+  const plan = (runType, jobs, more = {}) => field({ runFit: { runType, side: 1, t0: 0, jobs: jobs.map(([id, job, on, next = null]) => ({ id, job, on, next })) }, blocks: [], ...more });
+  const live = { phase: "live", run: null, carrier: null, t: 0.3 };
+  // Only recorded blocks pair up.
+  assert.deepEqual(pairs(plan("duo", [["o_RG", "base", "d_RDT"]], { blocks: [rec("o_RG", "d_RDT", "run")] })), ["o_RG>d_RDT"]);
+  const want = [["kick", "pull", "kick"], ["wrap", "pull", "climb"], ["climb", "climb", "climb"], ["down", "down", "down"], ["reach", "zone", "zone"], ["base", "fire", "drive"]];
+  for (const [job, mode, tech] of want) {
+    assert.equal(read(plan("power", [["o_RG", job, "d_RDT"]], live), "o_RG").mode, mode, job);
+    assert.equal(M.pair.techOf(spec(plan("power", [["o_RG", job, "d_RDT"]], { blocks: [rec("o_RG", "d_RDT", "run")] }), "o_RG", "d_RDT")), tech, job);
+  }
+  // A job or a plan not known here is read as before.
+  assert.equal(read(plan("duo", [["o_RG", "mystery", "d_RDT"]], live), "o_RG").mode, "fire");
+  assert.equal(M.pair.techOf(spec(plan("duo", [["o_RG", "mystery", "d_RDT"]], { blocks: [rec("o_RG", "d_RDT", "run")] }), "o_RG", "d_RDT")), "drive");
+  assert.deepEqual(pairs(field({ runFit: { jobs: 3 } })), ["o_RG>d_RDT", "o_X>d_CB"]);
+
+  // The second man of a double, and his climb off it.
+  const jobs = [["o_RG", "base", "d_RDT"], ["o_C", "combo", "d_RDT", "d_MIKE"]];
+  const s = plan("duo", jobs, { blocks: [rec("o_RG", "d_RDT", "run", 0.5, 0.6), rec("o_RG", "d_RDT", "double", 0.6), rec("o_C", "d_RDT", "double", 0.6)] });
+  const R = read(s, "o_C");
+  assert.deepEqual([R.mode, R.mate.p.id, R.eye.p.id], ["double", "o_RG", "d_MIKE"]);
+  assert.deepEqual(pairs(s), ["o_RG>d_RDT"]);
+  const A = { x: 26.3, y: 39.5, vx: 0, vy: 0.5, yaw: 1.57 }, B = { x: 26, y: 40.4, vx: 0, vy: 0.5, yaw: -1.57 };
+  const c = M.pair.runBlock(spec(s, "o_RG", "d_RDT", { a: A, b: B }));
+  for (let i = 0; i < 40; i++) c.step(A, B, null);
+  assert.ok(c.mate(s.byId.o_C) && !c.mate(s.byId.o_LG));
+  assert.ok(c.poses[0].p[1][0] - c.poses[1].p[1][0] > 0.15, "the first man takes his own half");
+  s.blocks = [rec("o_RG", "d_RDT", "double", 0.6, 1.3), rec("o_C", "d_RDT", "double", 0.6, 1.3), rec("o_RG", "d_RDT", "run", 1.3)];
+  const C = read(s, "o_C");
+  assert.deepEqual([C.mode, C.foe.p.id], ["climb", "d_MIKE"]);
+  c.step(A, B, null);
+  assert.ok(!c.mate(s.byId.o_C));
+  // When the first man leaves, the second takes over.
+  s.blocks[2] = rec("o_C", "d_RDT", "run", 1.3);
+  assert.deepEqual(M.find.findRunBlocks(s, [], [], (id) => id === "d_RDT").map((p) => p.a.id), ["o_C"]);
+});
+
+test("the second man of a double churns his feet in short planted steps at any frame rate", () => {
+  for (const hz of [20, 60, 144]) {
+    const S = M.steps.createSteps(), dt = 1 / hz, vy = 1.2;
+    M.steps.startSteps(S, [-0.25, 0, 0.1, 0.25, 0.1, 0], Math.PI / 2);
+    let steps = 0, far = 0, slide = 0, was = S.feet.map((f) => ({ ...f }));
+    for (let i = 1; i <= 2 * hz; i++) {
+      const t = i * dt, y = t * vy;
+      M.steps.stepSteps(S, 0, y, 0, vy, Math.PI / 2, 1, t * M.kinds.BEAT, dt);
+      S.feet.forEach((f, j) => {
+        if (f.t >= 1 && was[j].t < 1) steps++;
+        if (f.t >= 1 && was[j].t >= 1 && i > hz / 2) slide = Math.max(slide, Math.hypot(f.x - was[j].x, f.y - was[j].y));
+        if (i > hz / 2) far = Math.max(far, Math.hypot(f.x, f.y - y));
+        was[j] = { ...f };
+      });
+    }
+    assert.ok(steps >= 5, `${hz} Hz: ${steps} steps`);
+    assert.ok(far < 0.7 && slide < 0.02, `${hz} Hz: ${far} off, slides ${slide}`);
+  }
 });
 
 test("an engaged run block keeps its knees open, its feet moving and its bodies apart", () => {
