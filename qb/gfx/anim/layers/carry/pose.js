@@ -104,3 +104,20 @@ export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem) {
   via = mix(mix(P(fk, S.hand), wrist, 0.5), via, 0.6);
   layArm(sk, pose, fk, 0, wrist, q, pole, lerp(-0.04, -0.1, k), w, via, mem);
 }
+
+// The free arm thrown out for balance through a move, or reaching to
+// brush off a beaten tackler. `at` is the way to him in rig space.
+export function balanceArm(sk, pose, fk, w, brush, at, spin, mem) {
+  if (w <= 1e-3) return;
+  const S = sk.sides[0], A = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a), lv = level(fk), V = (v) => norm(qv(lv, v));
+  let dir = V(spin ? [0.85, -0.45, 0.3] : [0.7, -0.55, 0.45]);
+  let reach = (spin ? 0.72 : 0.78) * A, fwd = V([0.35, -0.3, 1]), palm = V([-0.6, -0.8, 0]);
+  if (brush > 1e-3) {
+    const c = chestYaw(fk), a = c + clamp(Math.atan2(Math.sin(at - c), Math.cos(at - c)), 0.2, 1.9);
+    const to = norm([Math.sin(a), -0.2, Math.cos(a)]);
+    dir = norm(mix(dir, to, brush)); reach = lerp(reach, 0.9 * A, brush);
+    fwd = norm(mix(fwd, norm(mad(to, UP, 1.2)), brush)); palm = norm(mix(palm, to, brush));
+  }
+  const q = handQ(S, fwd, norm(perp(palm, fwd), [0, -1, 0]));
+  layArm(sk, pose, fk, 0, mad(sh, dir, reach), q, V([0.5, -0.8, -0.6]), lerp(0.1, -0.05, brush), w, null, mem);
+}
