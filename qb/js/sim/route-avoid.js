@@ -34,6 +34,7 @@ export const AVOID = {
   waitCost: 3, // what a second held up costs
   hit: 30, // and a yard inside the room he wants
   cutTries: 3, // places for a moved cut checked by running them
+  longer: 1.5, // what each yard a moved cut adds to his way costs
   tries: 5, // ways checked by running them
   guess: 0.7, // yards across per yard run that a first guess allows
 };
@@ -388,24 +389,29 @@ function plan(r, M, bodies, n, scratch) {
     const s0 = T[i * 3 + 2];
     const k = run.legs.findIndex((L) => L.d0 + L.l > s0);
     const L = run.legs[k];
-    if (L && L.kind === "square" && L.l < 16) {
+    if (L && L.kind === "square" && L.l < 16 && run.legs[k + 1]) {
       const reach = clamp(L.l / Math.max(2, s0 - L.d0), 1, 1.8);
+      const N = run.legs[k + 1];
+      const way = (x, y) => hypot(L.bx + x - L.ax, L.by + y - L.ay) + (N.wall ? 0 : hypot(N.bx - L.bx - x, N.by - L.by - y));
+      const way0 = way(0, 0);
+      const cost = (x, y, m) => price({ x, y }, m) + Math.max(0, way(x, y) - way0) * AVOID.longer;
       const list = [];
-      for (const sg of [1, -1]) {
+      for (const [nx, ny] of [[-L.uy, L.ux], [1, 0]]) for (const sg of [1, -1]) {
+        if (ny === 0 && nx === 1 && Math.abs(L.ux) < 0.25) continue;
         let pick = null;
         for (const sh of AVOID.shifts) {
           const m = Math.min(4, sh * reach);
-          const x = -L.uy * m * sg;
-          const y = L.ux * m * sg;
-          const own = price({ x, y }, m);
+          const x = nx * m * sg;
+          const y = ny * m * sg;
+          const own = cost(x, y, m);
           const h = hits(swung(T, L, x, y, n, scratch), bodies, n, null, M);
           const c = { x, y, own, guess: own + h };
           if (!pick || c.guess < pick.guess) pick = c;
           if (h === 0) {
             // And half a yard further, in case the guess was kind.
-            const x2 = -L.uy * (m + 0.5) * sg;
-            const y2 = L.ux * (m + 0.5) * sg;
-            const own2 = price({ x: x2, y: y2 }, m + 0.5);
+            const x2 = nx * (m + 0.5) * sg;
+            const y2 = ny * (m + 0.5) * sg;
+            const own2 = cost(x2, y2, m + 0.5);
             list.push({ x: x2, y: y2, own: own2, guess: own2 });
             break;
           }

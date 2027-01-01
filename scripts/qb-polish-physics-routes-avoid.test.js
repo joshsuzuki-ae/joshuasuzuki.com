@@ -114,3 +114,29 @@ test("looking ahead leaves the pocket as it was", () => {
   assert.ok(forecast(s, 30).length > 5);
   assert.equal(see(), before);
 });
+
+test("a crosser caught in a defender's hands loses his speed at once", () => {
+  const s = snap("gunDoubles", "drive", "cover3");
+  const r = s.offense.find((p) => p.routeKey === "shallow");
+  while (s.t < 1.9) step(s);
+  const v0 = Math.hypot(r.vx, r.vy);
+  assert.ok(v0 > 6);
+  r.held = 0.45;
+  r.contact = { by: r.id, until: s.t + 0.6 };
+  const at = predictRoute(r, 0.5, s);
+  const until = s.t + 0.5;
+  while (s.t < until - 1e-9) step(s);
+  const v1 = Math.hypot(r.vx, r.vy);
+  assert.ok(v1 < v0 - 4, `${v0.toFixed(1)} to ${v1.toFixed(1)} yd/s in half a second`);
+  assert.ok(gap(at, r) < 0.3, `prediction ${gap(at, r).toFixed(2)} yd off`);
+});
+
+test("an angle against zone always sits in a window", () => {
+  for (const f of ["gunDoubles", "gunTrey"]) for (const cov of ["cover2", "cover3", "cover4"]) for (const seed of [1000, 8919, 16838]) {
+    const s = snap(f, "texas", cov, seed);
+    const rb = s.byRole.rb;
+    while (s.t < 5 && rb.status !== "settled") step(s);
+    assert.equal(rb.status, "settled", `${f} ${cov} ${seed}`);
+    assert.ok(rb.route.run.sits && rb.route.windowPicked);
+  }
+});

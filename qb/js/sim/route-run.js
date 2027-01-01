@@ -67,6 +67,15 @@ export const RUN = {
   // A wheel is thrown once he has turned up and is this far downfield.
   wheelUp: 4,
   space: 1.1, // yards teammates keep between them
+  // Caught in a defender's hands (third and short): the collision takes
+  // his speed off at `hit` yd/s², down to `r.held` of his pace.
+  held: { hit: 11 },
+  // A back's angle against zone reads the window `look` yards out. With
+  // less than `open` yards of room there he works up to `short` yards short
+  // of it or `far` past it, each yard costing `per`. `again` yards out he
+  // looks once more, and moves up to `shift` yards if a defender has closed
+  // to `close`. He brakes into it with `brake` of his legs.
+  window: { look: 5.5, open: 3, short: 3, far: 4, per: 0.2, ahead: 0.7, brake: 0.85, again: 3.5, close: 2, shift: 2.5 },
   // Going round the quarterback and the linemen (route-avoid.js): how far
   // ahead he aims, how steeply he may cut across and how hard he turns.
   around: { look: 0.9, lookV: 0.28, steep: 1.3, lat: 0.95, back: 1.6, stepV: 2.6 },
@@ -541,7 +550,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
       L.kind = "stop";
       L.vEnd = 0;
       L.turn = Math.PI;
-      L.dec = a.decel * RUN.brakeSit * soft;
+      L.dec = p.window ? a.decel * RUN.window.brake : a.decel * RUN.brakeSit * soft;
       break;
     }
     if (k < cs.length - 1) {
@@ -830,7 +839,7 @@ export function planRoute(state, r, o = {}) {
     legs: null, k: 0, cutT: -9, rel: null, ready: false, readyT: Infinity, now: 0, d: 0, grow: 0, push: 0,
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
     key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false, escortT: -1,
-    around: null,
+    around: null, looked: false,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
@@ -897,6 +906,58 @@ export function relayRoute(r) {
   }
   run.legs = kept.concat(next);
   schedule(r, run.now);
+}
+
+// Coming to a window he may move (a back's angle against zone), he reads
+// where the underneath defenders will be and sits in the open grass nearest
+// his spot. Closer in he checks it once more. He always sits.
+export function pickWindow(state, r) {
+  const route = r.route;
+  const run = route.run;
+  const L = run.legs[run.k];
+  const wp = route.pts[L.i];
+  const W = RUN.window;
+  const again = !!route.windowPicked;
+  if (again && (run.looked || run.thrown)) return;
+  if (hypot(wp.x - r.x, wp.y - r.y) >= (again ? W.again : W.look)) return;
+  if (again) run.looked = true;
+  route.windowPicked = true;
+  const under = [];
+  for (const d of state.defense) {
+    if ((d.rush && d.rush.phase !== "dropped") || d.y - state.los >= 12) continue;
+    under.push({ x: d.x + d.vx * W.ahead, y: d.y + d.vy * W.ahead });
+  }
+  const gap = (x, y) => {
+    let g = 99;
+    for (const d of under) g = Math.min(g, hypot(d.x - x, d.y - y));
+    return g;
+  };
+  const here = gap(wp.x, wp.y);
+  if (here >= (again ? W.close : W.open)) return;
+  const dir = wp.x < r.x ? -1 : 1;
+  const v = speedOf(r);
+  const least = (v * v) / (2 * r.attrs.decel * W.brake) + 0.3;
+  const togo = (wp.x - r.x) * dir;
+  let best = here;
+  let bx = wp.x;
+  let by = wp.y;
+  const far = again ? W.shift : W.far;
+  for (let u = -W.short; u <= far + 1e-6; u += 0.5) {
+    if (togo + u < least) continue;
+    const x = clamp(wp.x + dir * u, Math.min(wp.x, state.ballX - 9), Math.max(wp.x, state.ballX + 9));
+    for (const dy of [0, -1, 1]) {
+      const y = clamp(wp.y + dy, Math.min(wp.y, state.los + 3), Math.min(top(), wp.y + 1));
+      const g = Math.min(gap(x, y), W.open + 0.5) - (Math.abs(u) + Math.abs(dy)) * W.per;
+      if (g > best + 0.1) {
+        best = g;
+        bx = x;
+        by = y;
+      }
+    }
+  }
+  if (bx === wp.x && by === wp.y) return;
+  route.pts[L.i] = { ...wp, x: bx, y: by };
+  relayRoute(r);
 }
 
 // He doesn't sit after all: on down the route.
@@ -1149,6 +1210,18 @@ export function runStep(r, t, dt) {
   }
   let drive = L.drive;
   if (run.k === 0 && run.rel && run.rel.pressed && along < 3) drive = RUN.pressDrive;
+  if (r.held < 1) {
+    // In a defender's hands: moveDir takes his pace down by `held`, and
+    // the collision sheds the rest faster than he would brake himself.
+    const cap = want * r.held * (r.fatigue ?? 1);
+    const shed = Math.max(0, RUN.held.hit - a.decel) * dt;
+    if (v > cap) {
+      const k = Math.max(cap, v - shed) / v;
+      r.vx *= k;
+      r.vy *= k;
+    }
+    dec = a.decel;
+  }
   go(r, dx, dy, want, Math.max(push, want), dt, drive, Math.min(a.decel, dec * 1.08), lat, feet);
   return "run";
 }
