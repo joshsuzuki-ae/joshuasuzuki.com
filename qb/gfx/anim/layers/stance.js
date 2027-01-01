@@ -14,7 +14,7 @@ import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
-import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes } from "./stance/read.js";
+import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo } from "./stance/read.js";
 import { WITHIN, createRelease, createShown, createLog, beginRelease, endRelease, stepRelease, logRelease, relive, drawRelease } from "./stance/release.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
@@ -156,6 +156,9 @@ export default function create() {
     if (p.pos === "OL") return sells ? "fire" : "set";
     if (p.routeKey === "mesh" && (d.run || d.mesh)) return "burst";
     const r = p.route;
+    // On the measured legs a screen man shows his block while he waits.
+    const part = screenPart(s, p);
+    if (part) return part === "screen" && startOf(p, s) > 0.3 ? "set" : "burst";
     if (p.routeKey === "screen" && r && (r.delay || 0) + (p.releaseDelay || 0) > 0.1) return "set";
     // A back the scheme sends ahead of the carrier runs there.
     if (leads(p, s)) return "burst";
@@ -183,7 +186,8 @@ export default function create() {
     else if (p.side === "O") delay = 0.01 + j * 0.035;
     else delay = (mode === "rush" ? 0.03 : 0.06) + j * 0.05;
     // A snap that times its own start: he holds the stance until he goes.
-    const go = startOf(p), clocked = timed(s) || go >= 0, line = mode === "set" || mode === "fire" || mode === "rush";
+    const part = p.side === "O" ? screenPart(s, p) : "", sells = part === "screen" && mode === "set";
+    const go = sells ? -1 : startOf(p, s), clocked = timed(s) || go >= 0, line = mode === "set" || mode === "fire" || mode === "rush";
     const back = S.kind === "rb" && !S.low && (mode === "cover" || mode === "burst");
     // A back coming for a handoff is his own until he opens for it.
     const takes = clocked && back && mode === "burst" ? downhillAt(s, p, G.x0, G.y0) : -1;
@@ -203,9 +207,10 @@ export default function create() {
     launch(G, mode, delay, snap, under);
     // Wings drive out the same way on a timed start. Tight ends on the
     // line pick their way through traffic.
-    const strides = mode === "burst" && p.routeKey !== "mesh" && (S.kind === "wr" || (go >= 0 && go < 0.7 && S.role === "wing"));
+    const slips = mode === "burst" && (part === "screen" || part === "bubble");
+    const strides = mode === "burst" && p.routeKey !== "mesh" && !slips && (S.kind === "wr" || (go >= 0 && go < 0.7 && S.role === "wing"));
     P.foe = ""; P.synced = false; P.brake = strides ? brakeAt(p, t) : -1;
-    if (strides && runsOff(s) !== true) P.foe = presserOf(p, F, G.x0, G.y0);
+    if (strides && !part && runsOff(s) !== true) P.foe = presserOf(p, F, G.x0, G.y0);
     else if (mode === "cover" && S.role === "press") P.foe = pressedOf(F, G.x0, G.y0);
     if (clocked || strides) plan(G, clocked, waits, strides, pushOf(p) / G.k, strides && !!P.foe);
     if (G.pressed) {
@@ -213,7 +218,8 @@ export default function create() {
       const off = releaseOf(p);
       G.relTo = Math.abs(off) > 0.07 ? -Math.sign(off) * clamp(0.35 + Math.abs(off) * 0.8, 0, 1) : 0;
     }
-    if (go > 0.6 && back && p.routeKey !== "mesh") G.checks = true;
+    if (slips) G.slips = true;
+    else if (go > 0.6 && back && p.routeKey !== "mesh") G.checks = true;
     else if (P.opens > 0) { G.loads = true; G.laid = meshGo(s) >= 0; }
     if (jab) { G.jabX = jab.dx; G.jabY = jab.dy; G.jab0 = jab.t0; G.jab1 = jab.t1; }
     P.mark = "";
@@ -241,8 +247,9 @@ export default function create() {
     P.under = mode === "burst" || mode === "cover" || mode === "rush";
     P.legsLead = mode === "burst" || mode === "cover" ? 0.4 : 0.2;
     if (G.strides) { P.hold = (clocked ? STRIDES : STRIDES_OLD) + (j - 0.5) * 0.06; P.fade = clocked ? 0.36 : 0.3; P.legsLead = 0.3; }
-    // Going out to block on a run he drives less hard and is let go sooner.
-    if (G.strides && clocked && runsOff(s) === true) { G.stalks = true; G.hard = G.shove = Math.min(G.hard, 0.6); P.hold -= 0.14; }
+    // Going out to block on a run he drives less hard and is let go
+    // sooner, and sooner still on a screen, where he eases off early.
+    if (G.strides && clocked && (part === "stalk" || runsOff(s) === true)) { G.stalks = true; G.hard = G.shove = Math.min(G.hard, 0.6); P.hold -= part ? 0.3 : 0.14; }
     if (clocked) {
       // Counted from his first move. Deeper sets take a step or two more.
       if (mode === "set" && G.edge && p.pos === "OL") P.hold += 0.15;
@@ -251,6 +258,12 @@ export default function create() {
       if (mode === "cover" && p.side === "O") P.hold = 0.15;
       // Downhill he drives through his first steps before he is let go.
       if (P.opens > 0) { P.hold = 0.34 + (j - 0.5) * 0.06; P.fade = G.laid ? 0.25 : 0.3; }
+      if (slips) { P.hold = 0.26 + (j - 0.5) * 0.04; P.fade = 0.28; }
+      // The block he sells lasts until he slips out of it.
+      if (sells) { P.hold = Math.max(0.2, startOf(p, s) - 0.06 - Math.max(delay, 0.05)); P.fade = 0.3; }
+      // The line of a screen is out of its set before it lets go.
+      const lets = mode === "set" && p.pos === "OL" ? screenLetGo(s) : -1;
+      if (lets > 0) P.hold = Math.max(0.3, Math.min(P.hold, lets - P.fade - Math.max(delay, 0.08)));
     }
   }
 
@@ -307,7 +320,7 @@ export default function create() {
     const p = m.it.p, s = F.play, I = m.intent;
     if (P.rel) endRelease(P.rel, m.release);
     if (!live || p.side !== "O" || !m.anim || !routes(s, p)) return;
-    const go = startOf(p), from = go >= 0 ? go : 0.03;
+    const go = startOf(p, s), from = go >= 0 ? go : 0.03;
     if (t > from + WITHIN) return;
     const R = rec(p.id);
     if (R.moving || (R.mode && R.mode !== "burst") || (!R.mode && (I.kind === "block" || (!F.tape && p.status === "blocking")))) return;
@@ -731,7 +744,7 @@ export default function create() {
       if (!P.leaving && t > 0.12) {
         const soon = released(G, I, p, t);
         if (soon) leave(P, 0.25);
-        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !(G.strides && G.timed && runsOff(s) === true) && t - (G.timed ? G.delay : 0) < 0.4) {
+        else if ((G.mode === "burst" || G.mode === "cover") && I.kind === "block" && !G.leads && !(G.strides && G.stalks) && !G.slips && t - (G.timed ? G.delay : 0) < 0.4) {
           switchTo(G, "set"); P.under = false; P.hold = Math.max(P.hold, 0.5); P.legsLead = 0.1;
         }
       }
@@ -763,7 +776,7 @@ export default function create() {
         P.out += dt * P.rate;
       }
       // A runner holds his first step a moment for locomotion to set off.
-      G.waits = !G.strides && G.mode === "burst" && P.S.kind === "wr" && !P.swapped && !P.leaving && P.under && t - G.delay < 0.16 && (I.legs || I.why === "rise" || !!I.stance);
+      G.waits = !G.strides && !G.slips && G.mode === "burst" && P.S.kind === "wr" && !P.swapped && !P.leaving && P.under && t - G.delay < 0.16 && (I.legs || I.why === "rise" || !!I.stance);
       if (P.lr > 0) P.lo += dt * Math.max(P.lr, P.rate * 0.8);
     }
     if (P.out >= 1 && (!P.lr || P.lo >= 1)) { P.state = DONE; P.w = P.wl = P.wa = 0; return; }
@@ -771,7 +784,7 @@ export default function create() {
     // Underneath, locomotion's heading is the one to meet.
     let face = I.face;
     if (P.under && m.anim && m.anim.started && m.legs > 0 && !cut) face = m.anim.heading;
-    if (G.strides || G.job || G.laid) G.gone = smooth(0, G.strides ? 0.45 : 0.8, P.out);
+    if (G.strides || G.job || G.laid || G.slips) G.gone = smooth(0, G.strides ? 0.45 : 0.8, P.out);
     drive(G, x, y, vx, vy, face, t, dt);
     if (P.R && !F.tape && !cut) record(P.R, G);
   }
@@ -821,7 +834,7 @@ export default function create() {
     if (P.swapped || P.leaving || G.M.arms !== "pump") return;
     // Lead with the same foot as the stance.
     const lead = sepOf(G), first = G.first >= 0 ? G.first : Math.abs(lead) > 0.08 * P.B.u ? (lead < 0 ? 0 : 1) : -1;
-    const ride = G.mode === "burst" && G.steps === 0 && t < 0.3 && P.S.kind === "wr";
+    const ride = G.mode === "burst" && G.steps === 0 && t < 0.3 && P.S.kind === "wr" && !G.slips;
     const k = matchStart(m, lead, first, ride);
     if (!k) return;
     P.swapped = true;

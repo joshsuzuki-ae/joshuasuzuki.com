@@ -65,7 +65,7 @@ export function createBody(B, k) {
     // job: how a planned run has him come off the ball. play: the play
     // side, +left. wide: 1 where the whole line stretches wide. mark: the
     // man he is to block. led: the run blocking underneath steers him.
-    job: "", play: 0, wide: 0, mark: "", led: false, leads: false, stalks: false, laid: false,
+    job: "", play: 0, wide: 0, mark: "", led: false, leads: false, stalks: false, laid: false, slips: false, // slips: runs out sideways on a screen
     // jab: a back's step the wrong way before he goes, in world yards.
     jabX: 0, jabY: 0, jab0: 0, jab1: -1, jabbed: 0, jabW: 0, jabS: 0,
   };
@@ -214,7 +214,7 @@ export function launch(G, mode, delay, snap, under) {
   G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = G.turned = 0;
   G.steps = 0; G.last = G.first = -1; G.pin0.set(G.pinW); G.px = G.pz = 0; G.switched = false; G.t0 = 0; G.want = -1; G.waits = false;
   G.timed = G.strides = G.pressed = false; G.waitsTo = -1; G.a0 = 9; G.kind = G.way = ""; G.flow = G.side = G.open = G.beat = G.lands = G.pace = G.across = G.met = G.metTo = G.surge = G.rel = G.relTo = G.keepX = G.keepZ = G.pumps = 0; G.clear = 1; G.checks = G.loads = false; G.read = 0; G.hard = G.shove = G.top = G.gone = 0;
-  G.job = G.mark = ""; G.play = G.wide = 0; G.led = G.leads = G.stalks = G.laid = false; G.jabX = G.jabY = G.jab0 = G.jabbed = G.jabW = G.jabS = 0; G.jab1 = -1;
+  G.job = G.mark = ""; G.play = G.wide = 0; G.led = G.leads = G.stalks = G.laid = G.slips = false; G.jabX = G.jabY = G.jab0 = G.jabbed = G.jabW = G.jabS = 0; G.jab1 = -1;
   for (const f of G.feet) { f.lead = 0; f.rest = 1; f.run = false; }
 }
 
@@ -232,7 +232,7 @@ export function switchTo(G, mode) {
   G.from.set(G.spec);
   G.from[DROP] = 0;
   for (let i = 0; i < 2; i++) G.from[A0 + i * AN + PIN] = 0;
-  G.mode = mode; G.M = MODES[mode]; G.t0 = G.t; G.switched = true; G.turned = 0; G.strides = false; G.waitsTo = -1;
+  G.mode = mode; G.M = MODES[mode]; G.t0 = G.t; G.switched = true; G.turned = 0; G.strides = G.slips = false; G.waitsTo = -1;
   for (const f of G.feet) f.run = false;
 }
 
@@ -542,7 +542,7 @@ function gait(G, dt) {
     } else if (G.flow && G.way !== "climb") i = G.flow > 0 ? 0 : 1;
     else if (G.job === "hinge" && G.play) i = G.play > 0 ? 0 : 1;
     // Crossing in front of the quarterback, the near foot opens first.
-    else if (G.laid && G.jab1 < 0 && Math.abs(dx) > 0.55) i = dx > 0 ? 0 : 1;
+    else if ((G.laid || G.slips) && G.jab1 < 0 && Math.abs(dx) > 0.55) i = dx > 0 ? 0 : 1;
     else if (G.mode === "fire" && G.timed && Math.abs(dx) > 0.2) i = dx > 0 ? 0 : 1;
     else if (Math.abs(dx) > 0.7 && M.arms !== "pump") i = dx > 0 ? 0 : 1;
     else if (dz < -0.3) i = d > 0.05 ? 0 : d < -0.05 ? 1 : G.j[2] > 0 ? 0 : 1;
@@ -740,6 +740,10 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     // A back crossing over opens his hips the way he goes.
     const r = wrap(face - G.h0), way = clamp(wrap(Math.atan2(G.vy, G.vx) - G.h0), -1.3, 1.3);
     goal = G.h0 + lerp(r, way, 0.6 * smooth(0.3, 1.5, G.v) * (1 - smooth(0.3, 0.7, tt)) * (1 - G.gone));
+  } else if (G.slips && sp0 > 0.3) {
+    // Slipping out on a screen he opens the way he goes at once.
+    const r = wrap(face - G.h0), way = clamp(wrap(Math.atan2(G.vy, G.vx) - G.h0), -2.2, 2.2);
+    goal = G.h0 + r + wrap(way - r) * 0.7 * smooth(0.3, 1.5, G.v) * (1 - G.gone);
   } else if (G.strides && G.pressed) {
     // Against a corner the chest stays squarer while the feet go across.
     const r = wrap(face - G.h0);
@@ -792,6 +796,9 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     hip = 1.04 + 0.03 * run + G.j[3] * 0.015; z = 0.04;
     lean = lerp(Math.max(from[LEAN], 0.4), 0.56 + G.j[4] * 0.05, G.go * (0.4 + 0.6 * fwd));
     hip -= 0.03 * G.jabW;
+  } else if (G.slips) {
+    hip = 1.03 + 0.03 * run + G.j[3] * 0.015; z = 0.03;
+    lean = lerp(0.42, 0.54 + G.j[4] * 0.05, fwd * G.go);
   } else if (G.leads) {
     hip = 1.0 + 0.03 * run + G.j[3] * 0.015; z = 0.04;
     lean = lerp(0.5, 0.68 + G.j[4] * 0.05, fwd * G.go);
@@ -886,7 +893,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
         for (let j = HX; j < DX; j++) to[o + j] = lerp(to[o + j], spare[o + j], G.gone);
       }
     } else if (M.arms === "pump") {
-      pumpArm(to, i, clamp(p * 1.15, -1, 1), lerp(0.6, 1, G.go) * (G.loads ? 0.8 : 1) * (G.jab1 > 0 ? smooth(G.jab1 - 0.1, G.jab1 + 0.2, t) * 0.6 + 0.4 : 1), A, clear);
+      pumpArm(to, i, clamp(p * 1.15, -1, 1), lerp(0.6, 1, G.go) * (G.loads || G.slips ? 0.8 : 1) * (G.jab1 > 0 ? smooth(G.jab1 - 0.1, G.jab1 + 0.2, t) * 0.6 + 0.4 : 1), A, clear);
       const hit = G.mode === "rush" ? G.strike : 0;
       if (G.mode === "rush") {
         const sg = i ? -1 : 1;

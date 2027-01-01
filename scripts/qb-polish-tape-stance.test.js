@@ -232,3 +232,47 @@ test("a replay cut into the release shows the same hands and holds still", () =>
     assert.deepEqual(c.layerErrors, []);
   }
 });
+
+test("a helper in pass protection sets like the blocker he helps", () => {
+  const R = M.read, help = { by: "b", on: "d", kind: "double", t0: 0.6 };
+  assert.equal(R.blockKind({ pocket: {}, blocks: [help] }, "b", 0, 2), "pass");
+  assert.equal(R.blockKind({ blocks: [{ by: "a", on: "d", kind: "pass", t0: 0.4 }, help] }, "b", 0, 2), "pass");
+  assert.equal(R.blockKind({ blocks: [{ by: "a", on: "d", kind: "run", t0: 0.4 }, help] }, "b", 0, 2), "double");
+});
+
+test("screens without p.startAt are timed from the screen's own start", () => {
+  const R = M.read;
+  const s = M.engine.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "rbScreen", kill: "smash", coverage: "cover3", seed: 1, playClock: 20 });
+  M.engine.command(s, { type: "set" });
+  const c = core(), held = {};
+  for (let i = 0; i < 200 && (s.phase === "presnap" || s.t < 1.8); i++) {
+    if (i > 30 && s.phase === "presnap") M.engine.command(s, { type: "snap" });
+    M.engine.step(s, DT);
+    const d = c.update({ state: s, theme: env.theme, now: i * DT, lead: 0, cut: i === 0 });
+    if (s.phase === "presnap") continue;
+    for (const m of d.men) if (m.layer === "stance") held[m.id] = s.t;
+  }
+  assert.deepEqual(c.layerErrors, []);
+  const man = s.offense.find((p) => R.screenPart(s, p) === "screen"), stalk = s.offense.filter((p) => R.screenPart(s, p) === "stalk");
+  assert.ok(man && stalk.length >= 2);
+  const go = R.startOf(man, s);
+  assert.ok(go > 0.3 && held[man.id] > go && held[man.id] < go + 0.5, `sells the block to ${held[man.id]} from ${go}`);
+  for (const p of stalk) assert.ok(held[p.id] > R.startOf(p, s) + 0.1 && held[p.id] < R.startOf(p, s) + 1, `${p.id} held to ${held[p.id]}`);
+  assert.ok(R.screenLetGo(s) > 0);
+  assert.equal(R.startOf(man, { ...s, physics: 1 }), -1);
+  // Out sideways, the near foot goes first and the hips open that way.
+  for (const flow of [1, -1]) {
+    const G = posed("flanker", "wr", 3);
+    M.getoff.launch(G, "burst", 0.15, 0, false);
+    M.getoff.plan(G, true, 0.45, false, 7, false);
+    G.slips = true;
+    let y = 0, v = 0;
+    for (let i = 1; i <= 30; i++) {
+      if (i > 9) { v += 8 * DT; y += flow * v * DT; }
+      M.getoff.drive(G, 0, y, 0, flow * v, 0, i * DT, DT);
+      M.getoff.draw(G, { x: 0, y, face: 0, k: 1 }, DT, i === 1);
+    }
+    assert.equal(G.first, flow > 0 ? 0 : 1);
+    assert.ok((G.h - G.h0) * flow > 0.4, `hips open ${G.h - G.h0}`);
+  }
+});

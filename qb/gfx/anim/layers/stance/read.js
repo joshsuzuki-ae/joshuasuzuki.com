@@ -3,12 +3,34 @@
 // with a plain fallback.
 
 import { measured, clockOf, shiftOf, meshOf, coverGait, breakNear } from "../../sim-read.js";
+import { screenStart, screenBody } from "../../../../js/sim/screen-play.js";
 
 // Whether this snap times its own start.
 export const timed = (s) => measured(s) || !!clockOf(s);
 
-// When p sets off, or -1 when the snap doesn't say.
-export const startOf = (p) => (p && Number.isFinite(p.startAt) && p.startAt >= 0 ? p.startAt : -1);
+// When p sets off, or -1 when the snap doesn't say. Given the snap `s`,
+// a screen or stalk route without a start of its own has one too.
+export function startOf(p, s) {
+  if (p && Number.isFinite(p.startAt) && p.startAt >= 0) return p.startAt;
+  if (!s || !screenPart(s, p)) return -1;
+  const at = screenStart(p);
+  return Number.isFinite(at) && at >= 0 ? at : -1;
+}
+
+// What p does on a screen run on the measured legs: "screen" (sells a
+// block, then slips out), "bubble", "stalk", or "" for anyone else. Only
+// what is settled at the snap is read, so replays answer alike.
+export function screenPart(s, p) {
+  const r = p && p.route;
+  if (!r || !measured(s) || r.run || r.block || p.side === "D" || p.jetSnap) return "";
+  const key = r.key;
+  if (r.legal) return s.screen && s.screen.kind ? (key === "bubble" ? "bubble" : key === "screen" ? "screen" : "") : "";
+  if (key !== "screen" && key !== "bubble" && key !== "stalk") return "";
+  const pts = r.pts;
+  return pts && pts.length && pts[pts.length - 1].stop && screenBody(s) ? key : "";
+}
+// When the line of a called screen lets its rushers go, or -1.
+export const screenLetGo = (s) => { const sc = s && s.screen; return sc && sc.kind && Number.isFinite(sc.releaseAt) && sc.releaseAt > 0 ? sc.releaseAt : -1; };
 
 // The longest anyone waits in his stance for his first move.
 export const patience = (s) => Math.min(0.8, 0.35 + shiftOf(s) * 0.75);
@@ -84,9 +106,16 @@ export function blockKind(s, id, t, ahead = 0.8) {
     if (!best || r.t0 < best.t0) best = r;
   }
   if (!best) return "";
+  // A helper in pass protection is recorded as a double too.
+  if (best.kind === "double" && (s.pocket || helpsPass(L, best))) return "pass";
   // A pull or a climb is a path he takes from the snap on.
   const far = best.kind === "pull" || best.kind === "climb" ? 2.6 : ahead;
   return best.t0 - t <= far ? best.kind || "" : "";
+}
+
+function helpsPass(L, r) {
+  for (let i = 0; i < L.length; i++) if (L[i] && L[i].on === r.on && L[i].kind === "pass") return true;
+  return false;
 }
 
 // The plan of a run blocked by scheme, once made, or null.
@@ -150,7 +179,7 @@ export function releaseOf(p) {
 // Whether p runs a route off the line.
 export function routes(s, p) {
   const r = p && p.route, d = (s && s.drop) || {};
-  return !!r && !r.block && !r.stalk && !r.check && !d.run && !d.option && !d.shovel && !p.jetSnap && p.routeKey !== "mesh" && p.routeKey !== "screen";
+  return !!r && !r.block && !r.stalk && !r.check && !d.run && !d.option && !d.shovel && !p.jetSnap && p.routeKey !== "mesh" && p.routeKey !== "screen" && !(r.key === "bubble" && screenPart(s, p));
 }
 
 // When p starts slowing for his first real break, or -1. Breaks that
