@@ -7,7 +7,7 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
 import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
-import { startTackle, struggleStep, missed } from "./contact.js";
+import { CONTACT, startTackle, struggleStep, missed } from "./contact.js";
 import { TRACKS, curve, along, carryOutStep } from "./mesh.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
@@ -84,7 +84,7 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   const X = (l) => inX(state.ballX + l * side);
   const k = state.clock ? state.clock.kind : "gun";
   const home = rb.home || rb;
-  const table = m ? m.track : k === "center" ? "center" : k === "pistol" || Math.abs(home.x - state.ballX) < 0.7 ? "pistol" : (home.x - state.ballX) * side > 0 ? "same" : "cross";
+  const table = state.mesh && TRACKS[state.mesh.track] ? state.mesh.track : k === "center" ? "center" : k === "pistol" || Math.abs(home.x - state.ballX) < 0.7 ? "pistol" : (home.x - state.ballX) * side > 0 ? "same" : "cross";
   const T = (TRACKS[table] || TRACKS.center)[runType] || TRACKS.center.insideZone;
   const v0 = hypot(rb.vx, rb.vy);
   const l0 = L(rb.x);
@@ -680,6 +680,7 @@ export function createCarry(state, run) {
     }
     const T = startTackle(state, rb, q, true);
     T.spot = { x: spot.x, y: spot.y };
+    if (!T.hit) T.hit = { cvx: rb.vx, cvy: rb.vy, dvx: q.vx, dvy: q.vy, facing: rb.facing };
     const S = state.struggle;
     // A struggle that fits itself to a given spot is left to it.
     fitted = Array.isArray(S.joiners);
@@ -789,11 +790,11 @@ export function createCarry(state, run) {
       qb.vy = qvy;
       quarterback(dt);
       for (const m of fit.men) {
-        if (state.byId[m.id].down > 0) state.byId[m.id].down = Math.max(0, state.byId[m.id].down - dt);
+        if (!fitted && state.byId[m.id].down > 0) state.byId[m.id].down = Math.max(0, state.byId[m.id].down - dt);
         if (m.rec < 0) continue;
         const p = state.byId[m.id];
         const q = state.byId[m.on];
-        if (dist(p, q) > 1.8) release(state, m, foeOf(fit, m.on));
+        if (dist(p, q) > 1.8 || (q.rush && q.rush.phase !== "engaged")) release(state, m, foeOf(fit, m.on));
         else runTo(p, q.x + m.ox * m.gap, q.y + m.oy * m.gap, 3, dt, 0, q.vx, q.vy, 10);
       }
       for (const p of state.offense) integrate(p, dt);
@@ -842,7 +843,7 @@ export function createCarry(state, run) {
         const ms = state.misses[state.misses.length - 1];
         if (mv && ms && mv.kind === ms.kind) {
           if (mv.side > 0 && mv.kind === "stiff") mv.kind = ms.kind = "juke";
-          else if (mv.side < 0 && mv.kind === "juke" && g.chance(0.5)) mv.kind = ms.kind = "stiff";
+          else if (mv.side < 0 && mv.kind === "juke" && typeof CONTACT.missDown === "number" && g.chance(0.5)) mv.kind = ms.kind = "stiff";
         }
       }
       view.misser = null;

@@ -550,7 +550,7 @@ export function moveFit(state, dt, run) {
       const going = d.free || (run && run.t > 0.3 && t > d.read);
       const G = q.cover.gaits;
       const last = G[G.length - 1];
-      if (going || (d.gait === undefined && (!last || t - last.t >= 0.4))) {
+      if ((going || d.gait === undefined) && (!last || t - last.t >= 0.4)) {
         d.gait = going ? 2 : 1;
         const gait = going ? "run" : d.lvl === 2 ? "pedal" : "shuffle";
         if (!last || last.gait !== gait) G.push({ t, gait });
@@ -1019,6 +1019,9 @@ function apart(state, fit, dt, run) {
       b.vx += dx * w;
       b.vy += dy * w;
     }
+    // Nobody wanders off the back of an end zone.
+    if (a.y > END_LINE_OPP - 1 && a.vy > 0) a.vy = Math.max(0, a.vy - 8 * dt);
+    else if (a.y < END_LINE_OWN + 1 && a.vy < 0) a.vy = Math.min(0, a.vy + 8 * dt);
     const isFoe = i >= nb;
     if (isFoe && run && (a.id === run.tackler || a.id === run.misser)) continue;
     for (let n = 0; n < 2; n++) {
