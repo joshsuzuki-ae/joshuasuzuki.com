@@ -2,7 +2,7 @@
 // the hole, and the cuts, jukes and spins he makes on the way.
 import { clamp, lerp, wrap, smooth, damp } from "../../locomotion/math.js";
 import { createKin, trackKin, tackleAt, meshOf, blockAt, measured, replayed } from "../../sim-read.js";
-import { tapedPath, pathAt, otherAt, createWatch, resetWatch, watchPath } from "./path.js";
+import { onScreen, tapedPath, pathAt, otherAt, createWatch, resetWatch, watchPath } from "./path.js";
 import { createKey, keyAt, startOf, endOf } from "./moves.js";
 import { createSteps, planSteps, stepFeet } from "./feet.js";
 import { createShape, createAsk, shapeBody } from "./body.js";
@@ -21,12 +21,12 @@ export function createRun() {
     kin: createKin(), watch: createWatch(), shape: createShape(), ask: createAsk(), key: createKey(), key2: createKey(), steps: createSteps(),
     // The move under way.
     act: "", dir: 1, t0: 0, rate: 1, h0: 0, h1: 0, gain: 1, slide: 1, fade: 1, quit: false, u: 0, foe: null, src: null, done: -9, doneSrc: null,
-    path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, stretch: 0, since: 9, now: 0, ret: 0, retAt: 0.3, quick: false, soon: false,
+    path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, stretch: 0, since: 9, now: 0, ret: 0, retAt: 0.3, quick: false, soon: false, screen: false,
   };
 }
 export function resetRun(G) {
   G.w = 0; G.seen = false; G.act = ""; G.src = G.doneSrc = null; G.done = -9; G.missed = null; G.missedT = -9; G.foe = null;
-  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = false;
+  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = false;
   resetWatch(G.watch);
 }
 
@@ -266,6 +266,7 @@ function wayOf(G, m, F, r, kind, side, t0, rate, t, start, laid) {
   const s = F.play, juke = kind === "juke";
   W.ret = 0; W.retAt = 0.3;
   if (!G.path) {
+    if (G.screen) { W.h0 = G.head; W.h1 = W.h0 + side * (kind === "spin" ? 0.1 : 0.35); return 0; }
     const c = ownOf(m, F, r), known = !!c && Number.isFinite(c.mh) && c.mv > 1 && t - r.t0 < 0.2;
     W.h0 = known ? c.mh : G.head;
     if (laid) { W.h1 = W.h0 + side * 0.4; return 0; }
@@ -419,7 +420,7 @@ function roomAt(G, m, F, t, t0, foe) {
 function choose(G, m, F, t, dt, snap, run, since) {
   const s = F.play, id = m.id, I = m.intent, k = Math.sqrt(F.scale || 1), qb = m.it.p === s.qb;
   const soft = measured(s), depth = m.frame.y - (s.los || 0);
-  const first = run ? (soft ? 0.5 : 0.35) : 0.55;
+  const first = run ? (soft ? 0.5 : 0.35) : G.screen ? 0.75 : 0.55;
   // A turn seen too soon out of the exchange or the catch waits.
   if (!G.path && since + 0.16 < first) G.watch.rest = Math.max(G.watch.rest, 0.02);
   const turned = G.path ? 0 : watchPath(G.watch, I.vx, I.vy, dt, soft, run, run && depth < 1.5 && depth > -4, m.it.p.side === "D" ? -Math.PI / 2 : Math.PI / 2);
@@ -645,6 +646,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   G.let = !on;
   G.now = t;
   const since = G.since = s.phase === "yac" && Number.isFinite(s.yacStart) ? t - s.yacStart : 9;
+  if (!keep) G.screen = onScreen(s, m.it.p);
   if (v > 1 && !keep) { const h = Math.atan2(I.vy, I.vx); G.head = fresh ? h : G.head + wrap(h - G.head) * damp(0.04, dt); }
   else if (fresh) G.head = f.face;
   G.path = F.tape ? tapedPath(F.tape, s, m.id) : null;
@@ -657,7 +659,8 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
 
   // Pressing the hole: behind the line on a run, easing off through it.
   const y = f.y - (Number.isFinite(s.los) ? s.los : -99);
-  const press = run ? 1 - smooth(-1, 2.5, y) : 0;
+  // Out of a screen he drives up behind his blockers.
+  const press = run ? 1 - smooth(-1, 2.5, y) : G.screen ? 0.6 * (1 - smooth(0, 5, y)) : 0;
   G.press = fresh ? press : G.press + (press - G.press) * damp(0.15, dt);
   G.crowd = fresh ? G.crowdNow : G.crowd + (G.crowdNow - G.crowd) * damp(0.15, dt);
 

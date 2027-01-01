@@ -78,6 +78,17 @@ export function holeCut(h, v, y, dt, t0, a, b) {
   return null;
 }
 
+// Whether `p` carries a called screen. Such a carry is steered apart: he
+// comes round upfield over half a second, and a move is recorded on the
+// tick the tackler misses, with no push across of its own.
+export function onScreen(s, p) {
+  if (!p || !s || s.physics !== 2) return false;
+  const c = p.carry;
+  if (c && typeof c === "object") return c.screen === true;
+  const sc = s.screen;
+  return !!sc && !!sc.kind && sc.targetId === p.id;
+}
+
 // The carrier's recorded path on this tape, or null.
 export function tapedPath(tape, s, id) {
   const rec = tape && tape.recording;
@@ -111,7 +122,8 @@ export function tapedPath(tape, s, id) {
       const soft = st.physics === 2, M = st.mesh;
       const run = !!st.run || (!!M && M.kind !== "fake" && M.given !== false && !st.throwInfo);
       end = (b + 1) * STEP;
-      cuts = findCuts(h, v, n, STEP, STEP, a, b, soft, a + Math.round((run ? 0.55 : 0.6) / STEP), run);
+      const who = idx < st.offense.length ? st.offense[idx] : null, screen = onScreen(st, who);
+      cuts = findCuts(h, v, n, STEP, STEP, a, b, soft, a + Math.round((run ? 0.55 : screen ? 0.8 : 0.6) / STEP), run);
       if (soft) {
         // One cut a run, at the hole where there is one.
         const c = run && Number.isFinite(st.los) ? holeCut(h, v, y.map((q) => q - st.los), STEP, STEP, a, b) : null;
