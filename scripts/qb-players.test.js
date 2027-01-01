@@ -9509,7 +9509,7 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
 });
 
 // Sacks at whose whistle a blocker is still twisted toward his man.
-const TWISTED_SEEDS = { yankee: 24, drift: 5 };
+const TWISTED_SEEDS = { yankee: 24, drift: 1 };
 
 test("dead-phase beaten blockers unwind chest twist after the whistle while post-whistle pause stays frozen", async () => {
   const m = await load();
