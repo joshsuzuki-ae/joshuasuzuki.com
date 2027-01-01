@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeSnap, freshSnap } from "../qb/js/sim/oracle.js";
-import { step, command, autoThrowType } from "../qb/js/sim/engine.js";
+import { step, command, autoThrowType, readSnapshot, routeReady } from "../qb/js/sim/engine.js";
+import { markStudied } from "../qb/js/sim/unseen.js";
 import { createRng, copyRng, rngStands } from "../qb/js/sim/rng.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { REPLAY, replayed, copySnap, sharedStart, snapPrint, samePrint, BEFORE_SNAP, BEFORE_SNAP_MAN } from "../qb/js/sim/oracle-replay.js";
+import { REPLAY, replayed, copySnap, sharedStart, snapPrint, samePrint, scanOnly, BEFORE_SNAP, BEFORE_SNAP_MAN } from "../qb/js/sim/oracle-replay.js";
 
 // The answer key's shortcuts (qb/js/sim/oracle-replay.js) give the same keys
 // as playing every snap from the start.
@@ -25,7 +26,7 @@ const CASES = [
 
 function withReplay(on, fn) {
   const was = { ...REPLAY };
-  Object.assign(REPLAY, { shared: on, sacks: on, unseen: on });
+  Object.assign(REPLAY, { shared: on, sacks: on, unseen: on, windup: 2 });
   try {
     return fn();
   } finally {
@@ -52,12 +53,13 @@ const sources = () => fs.readdirSync(SIM).filter((f) => f.endsWith(".js") && f !
 test("answer keys are identical with and without the shortcuts", () => {
   const before = { ...replayed };
   for (const c of CASES) {
-    const fast = analyzeSnap(c, { variants: 3 });
+    const fast = withReplay(true, () => analyzeSnap(c, { variants: 3 }));
     const plain = withReplay(false, () => analyzeSnap(c, { variants: 3 }));
     assert.deepStrictEqual(fast, plain, c.concept);
   }
   assert.ok(replayed.copies > before.copies, "throws started from a shared snap");
   assert.ok(replayed.sacks > before.sacks, "a repeated sack run was skipped");
+  assert.ok(replayed.windups > before.windups, "throws shared the windup");
 });
 
 test("a copied stream of dice goes on as the first does", () => {
@@ -150,5 +152,108 @@ test("a man's trail entries never change, so copies may share them", () => {
     for (let i = 0; i < 30; i++) step(s);
     for (const p of [...s.offense, ...s.defense]) p.trail.forEach(Object.freeze);
     playOut(s, Math.max(1, s.beats[0]));
+  }
+});
+
+test("the shared windup stops before the throw's dice are read", () => {
+  let shared = 0;
+  for (const c of CASES) {
+    const take = sharedStart((throwSeed) => freshSnap(c, { throwSeed }));
+    assert.ok(take, c.concept);
+    const probe = freshSnap(c);
+    for (const [n, at] of [probe.beats[0], 0.2, probe.lastBeat + 0.6].entries()) {
+      const id = probe.reads[n % probe.reads.length].id;
+      const acts = (q) => q.t >= at - 0.3;
+      const act = (q) => {
+        if (!c.auto && q.t >= at - 0.3 && q.t < at) command(q, { type: "look", id });
+        if (q.phase !== "live" || q.t < at) return undefined;
+        const kind = autoThrowType(q, q.byId[id]);
+        command(q, { type: "throw", id, throwType: kind });
+        return kind;
+      };
+      for (const seed of [2, 3]) {
+        if (seed === 3 && n) continue;
+        const [s, i, pressed] = take(acts, seed, act);
+        const plain = freshSnap(c, { throwSeed: seed });
+        let was;
+        for (let k = 0; k < i; k++) {
+          if (was === undefined) was = act(plain);
+          step(plain);
+        }
+        assert.equal(pressed, was, `${c.concept} at ${at}`);
+        assert.ok(samePrint(snapPrint(s), snapPrint(plain)), `${c.concept} at ${at}`);
+        if (pressed !== undefined) shared++;
+        for (const q of [s, plain]) {
+          let done = pressed !== undefined;
+          for (let k = i; k < 1500 && q.phase !== "dead"; k++) {
+            if (!done) done = act(q) !== undefined;
+            step(q);
+          }
+        }
+        assert.deepStrictEqual(s.result, plain.result, `${c.concept} at ${at}`);
+      }
+    }
+  }
+  assert.ok(shared > 0, "a shared snap had its throw pressed");
+});
+
+test("only the grade reads the picture kept with a throw, so answer keys may skip it", () => {
+  for (const [f, src] of sources()) {
+    if (f === "grading.js") continue;
+    assert.equal(src.match(/\.readSnapshot|\{[^}]*\breadSnapshot\b[^}]*\}\s*=/), null, `${f} reads throwInfo.readSnapshot: keep it in engine.js throwTo`);
+  }
+  const s = freshSnap(CASES[0], { throwSeed: 2 });
+  playOut(s, Math.max(1, s.beats[0]));
+  assert.ok(Array.isArray(s.throwInfo.readSnapshot), "a played snap keeps it");
+});
+
+test("a studied throw ends as the played one does", () => {
+  const run = (c, seed, until) => {
+    const s = freshSnap(c, { throwSeed: seed });
+    if (until !== null) markStudied(s, until);
+    const at = Math.max(1, s.beats[0]);
+    let thrown = false;
+    let steps = 0;
+    let window;
+    for (; steps < 1500 && s.phase !== "dead"; steps++) {
+      if (!thrown && s.phase === "live" && s.t >= at) {
+        const id = s.reads[0].id;
+        command(s, { type: "throw", id, throwType: autoThrowType(s, s.byId[id]) });
+        thrown = true;
+      }
+      const inAir = s.phase === "air";
+      step(s);
+      if (inAir && s.phase !== "air") window = [s.ball.aim, s.catchWindow];
+    }
+    if (until !== null && s.throwInfo) assert.equal(s.throwInfo.readSnapshot, null);
+    return { steps, seen: [s.result, window, s.throwInfo && [s.throwInfo.t, s.throwInfo.type, s.throwInfo.dist]] };
+  };
+  let settled = null;
+  for (const c of CASES) {
+    for (const seed of [2, 5, 8]) {
+      const fast = run(c, seed, 30);
+      const plain = run(c, seed, null);
+      assert.deepStrictEqual(fast.seen, plain.seen, `${c.concept} ${seed}`);
+      if (fast.steps < plain.steps) settled = settled || { c, seed, plain };
+    }
+  }
+  assert.ok(settled, "a struggle went straight to its end");
+  // One that might outlast the study is played in full.
+  assert.deepStrictEqual(run(settled.c, settled.seed, 0), settled.plain);
+}
+
+test("the scan's leaner picture agrees with the whole one", () => {
+  for (const c of CASES) {
+    const s = freshSnap(c, {}, 12, true);
+    const only = scanOnly(s, routeReady);
+    const reads = s.reads.map((rd) => rd.id);
+    const pick = (x) => [x.id, x.open, x.depth];
+    for (let k = 0; k < 240 && s.phase === "live"; k++) {
+      step(s);
+      if (k % 12) continue;
+      const whole = readSnapshot(s).filter((x) => reads.includes(x.id) && routeReady(s.byId[x.id]));
+      assert.deepStrictEqual(readSnapshot(s, only).map(pick), whole.map(pick), c.concept);
+    }
+    assert.deepStrictEqual(s.reads.map((rd) => rd.id), reads, "reads changed after the snap: see scanOnly in oracle-replay.js");
   }
 });
