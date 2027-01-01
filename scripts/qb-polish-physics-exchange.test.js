@@ -261,3 +261,58 @@ test("other gives still play, on either body", () => {
   show(o);
   assert.ok(o.blocks.some((b) => b.kind !== "pass"));
 });
+
+test("bodies stay apart before the tackle", () => {
+  let stacked = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = live(make(i, { formation: "aceTwins" }));
+    const all = [...s.offense, ...s.defense];
+    const held = new Map();
+    let worst = 0;
+    const watch = () => {
+      if (s.struggle) return;
+      for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
+        const key = a * 32 + b;
+        const t = apart(all[a], all[b]) < 0.4 ? (held.get(key) || 0) + DT : 0;
+        held.set(key, t);
+        worst = Math.max(worst, t);
+      }
+    };
+    finish(s, watch);
+    show(s, 8, watch);
+    if (worst >= 0.5) stacked++;
+  }
+  assert.ok(stacked <= 1, `${stacked} of 12 runs had two men in one spot`);
+});
+
+test("carry-outs differ from snap to snap and the back's pace keeps changing", () => {
+  const peaks = new Set();
+  let level = 0;
+  for (let i = 0; i < 10; i++) {
+    const runType = RUNS.filter((r) => r !== "draw")[i % 5];
+    const s = finish(live(make(i, { formation: i < 5 ? "aceTwins" : "gunDoubles", runType })));
+    const rb = s.byRole.rb;
+    const vs = [];
+    let peak = 0;
+    show(s, 12, () => {
+      if (rb.y < s.los) vs.push(speed(rb));
+      peak = Math.max(peak, speed(s.qb));
+    });
+    peaks.add(peak.toFixed(1));
+    let longest = 0;
+    for (let a = 0; a < vs.length; a += 3) {
+      let lo = vs[a];
+      let hi = vs[a];
+      let b = a;
+      while (b + 1 < vs.length && Math.max(hi, vs[b + 1]) - Math.min(lo, vs[b + 1]) <= 0.15) {
+        b++;
+        lo = Math.min(lo, vs[b]);
+        hi = Math.max(hi, vs[b]);
+      }
+      longest = Math.max(longest, (b - a) * DT);
+    }
+    if (longest >= 0.45) level++;
+  }
+  assert.ok(peaks.size >= 5, `only ${peaks.size} different carry-out speeds`);
+  assert.ok(level <= 1, `${level} of 10 backs held one pace to the line`);
+});

@@ -312,3 +312,89 @@ test("a blitzer met head on doesn't run through his blocker", () => {
   }
   assert.ok(met > 0);
 });
+
+test("blockers and rushers keep out of each other's way", () => {
+  let backs = 0;
+  let worst = 0;
+  let where = "";
+  const plays = ["gunFlex12", "gunTrips", "gunDoubles", "ucDoubles", "gunTrey"].flatMap((f, i) => [
+    [f, "yCross", "cover1Dog", SEEDS[i]],
+    [f, "dagger", i % 2 ? "fireZone" : "cover0", SEEDS[i + 1]],
+  ]);
+  for (const [formation, concept, coverage, seed] of plays) {
+    const s = snap({ formation, concept, coverage, seed });
+    backs += s.blockers.filter((b) => b.block && b.block.role === "back").length;
+    const men = [...s.blockers.filter((b) => b.block), ...s.rushers];
+    const under = new Map();
+    until(s, 6, () => {
+      for (let i = 0; i < men.length; i++) {
+        for (let j = i + 1; j < men.length; j++) {
+          if (gap(men[i], men[j]) >= 0.4) continue;
+          const key = i * 100 + j;
+          const t = (under.get(key) || 0) + DT;
+          under.set(key, t);
+          if (t > worst) {
+            worst = t;
+            where = `${men[i].id} and ${men[j].id} on ${concept} against ${coverage}`;
+          }
+        }
+      }
+    });
+  }
+  assert.ok(backs >= 4, `only ${backs} backs kept in`);
+  assert.ok(worst < 0.5, `${where} share a spot for ${worst} s`);
+});
+
+test("the front keeps working on a held ball and pressure comes soon after the rhythm", () => {
+  const rows = [];
+  for (let seed = 1; rows.length < 8 && seed < 40; seed++) {
+    const s = snap({ seed, coverage: COVS[seed % COVS.length] });
+    if (s.rushers.some((r) => !r.rush.blockerId)) continue;
+    const sum = s.rushers.map(() => 0);
+    let n = 0;
+    let hurry = null;
+    let threat = 0;
+    until(s, 12, () => {
+      if (s.t >= 2.5 && s.t < 3.5) {
+        n++;
+        s.rushers.forEach((r, i) => (sum[i] += Math.hypot(r.vx, r.vy)));
+      }
+      if (hurry === null && s.pressure.level === "hurried") hurry = s.t - s.lastBeat;
+      for (const r of s.rushers) if (r.rush.phase === "engaged" && r.rush.hip === 0) threat = Math.max(threat, r.rush.threat);
+    });
+    rows.push({ top: Math.max(...sum) / n, hurry, threat, sack: (s.tackle ? s.tackle.t0 : s.t) - s.lastBeat });
+  }
+  assert.equal(rows.length, 8);
+  assert.ok(rows.filter((l) => l.top > 1.2).length >= 6, `fastest rushers ${rows.map((l) => l.top.toFixed(2))}`);
+  for (const l of rows) {
+    assert.ok(l.threat > 0.2, "no ground gained before the win");
+    assert.ok(l.hurry > 0.4 && l.sack > 0.8, `hurried ${l.hurry}, sacked ${l.sack} s after the last beat`);
+  }
+  const hurry = mean(rows.map((l) => l.hurry));
+  assert.ok(hurry < 0.9, `hurried ${hurry} s after the last beat`);
+});
+
+test("the center waits for a quarterback under him and a late rusher goes round him", () => {
+  for (const seed of SEEDS) {
+    const s = snap({ seed, formation: "ucDoubles", coverage: "cover1Dog" });
+    const c = man(s, "C");
+    until(s, 1.2, () => assert.ok(gap(c, s.qb) > 0.4, `center ${gap(c, s.qb)} yd from the quarterback at ${s.t}`));
+  }
+  let seen = 0;
+  for (let seed = 1; seen < 6 && seed < 40; seed++) {
+    const s = snap({ seed, concept: "mesh", coverage: "cover0" });
+    const r = s.rushers.find((d) => !d.rush.blockerId);
+    if (!r) continue;
+    while (live(s) && gap(r, s.qb) > 3) step(s);
+    if (!live(s) || !command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" })) continue;
+    let least = 9;
+    for (let i = 0; i < 240 && (s.phase === "live" || s.phase === "air") && !s.tackle; i++) {
+      step(s);
+      if (s.phase === "air") least = Math.min(least, gap(r, s.qb));
+    }
+    if (least === 9) continue;
+    seen++;
+    assert.ok(least > 0.35, `${r.id} ran ${least} yd from the quarterback after the throw`);
+  }
+  assert.ok(seen >= 4, `only ${seen} throws in front of a free rusher`);
+});
