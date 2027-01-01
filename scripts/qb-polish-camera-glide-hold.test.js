@@ -16,8 +16,9 @@ import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
 import { downedWith, whoFalls, tacklePlan, tackleCarry, shoveEase, holdSpot, spotHeld, upTimes } from "../qb/js/gameday/motion.js";
 import { DT, KEYS, PLAYS_OF, played, handedOff, rig, snap, play, camera } from "./qb-camera-plays.js";
+import { PINS, pinned } from "./qb-camera-pins.js";
 
-const DEEP = played(...PLAYS_OF.deep);
+const DEEP = pinned(PINS.holdFall);
 const BEST = played(...PLAYS_OF.best);
 const SACK = played(...PLAYS_OF.sack);
 const AWAY = played(...PLAYS_OF.away);
