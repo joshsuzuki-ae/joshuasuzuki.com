@@ -235,6 +235,11 @@ test("underneath defenders read a throw near the line sooner", () => {
   assert.ok(median(gain) > 0.5, `closes ${median(gain)} yd/s faster`);
 });
 
+test("the same snap plays out the same", () => {
+  const play = () => until(snap("yankee", "cover3", 500), 3.5).defense.map((d) => [d.x, d.y, d.cover && d.cover.openT]);
+  assert.deepEqual(play(), play());
+});
+
 const holder = (s, r) => {
   for (const [id, m] of s.zoneMatch || []) if (m === r) return s.byId[id];
   return null;
@@ -334,9 +339,4 @@ test("an idle underneath man doesn't run away from his spot as the passer's star
     });
   }
   assert.ok(ticks > 50 && wrong / ticks < 0.05, `${wrong} of ${ticks} ticks`);
-});
-
-test("the same snap plays out the same", () => {
-  const play = () => until(snap("yankee", "cover3", 500), 3.5).defense.map((d) => [d.x, d.y, d.cover && d.cover.openT]);
-  assert.deepEqual(play(), play());
 });
