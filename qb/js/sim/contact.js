@@ -19,6 +19,7 @@ import { hypot, atan2, sin, cos, exp, log } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { moveDir, steer, brake, speedOf } from "./players.js";
 import { createRng } from "./rng.js";
+import { studiedUntil } from "./unseen.js";
 
 export const CONTACT = {
   // Meeting the ball.
@@ -1401,13 +1402,35 @@ function fitPath(state, T, S, c, dt) {
   if (al < -0.5) S.steady = true;
 }
 
+// In a snap only the answer key plays (unseen.js), a struggle after a throw
+// goes straight to its last step: when and where he goes down is settled
+// once the path is fitted, and the key reads nothing else of it.
+function settleNow(state, T, S, c, dt) {
+  const until = studiedUntil(state);
+  if (until === undefined || !state.throwInfo || state.phase === "live" || S.end === true || !(T.t1 < until)) return false;
+  let t = state.t;
+  while (t < T.t1 - 1e-9) t += dt;
+  state.t = t;
+  c.x = T.spot.x;
+  c.y = T.spot.y;
+  c.vx = 0;
+  c.vy = 0;
+  T.t1 = t;
+  T.stage = "down";
+  state.struggle = null;
+  return true;
+}
+
 // One step of the struggle. Returns `end` once he is down.
 export function struggleStep(state, dt) {
   const T = state.tackle;
   const S = state.struggle;
   const c = state.byId[T.carrier];
   const t = state.t;
-  if (!S.ready) fitPath(state, T, S, c, dt);
+  if (!S.ready) {
+    fitPath(state, T, S, c, dt);
+    if (settleNow(state, T, S, c, dt)) return S.end;
+  }
   const span = S.span;
   const u = clamp((t - S.s0) / span, 0, 1);
   const fa = coast(S, u);
