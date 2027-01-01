@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createSnap, command, step, autoThrowType, DT } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { angleDiff } from "../qb/js/sim/geom.js";
 import { COVER, ballSteer, shortReact } from "../qb/js/sim/cover-move.js";
 
 const FORMATION = { verts: "gunDoubles", smash: "gunDoubles", dagger: "gunDoubles", mesh: "gunDoubles", yankee: "iPro", burnerPost: "aceTwins" };
@@ -233,6 +234,29 @@ test("underneath defenders read a throw near the line sooner", () => {
   };
   const gain = seeds(6).map((seed) => play(seed, true) - play(seed, false));
   assert.ok(median(gain) > 0.5, `closes ${median(gain)} yd/s faster`);
+});
+
+test("zone defenders don't spin all the way round in a second", () => {
+  let opened = 0;
+  for (const [concept, coverage, formation] of [["spacing", "cover3", "gunEmpty"], ["stick", "cover4", "gunTrey"], ["dagger", "cover3", "gunDoubles"]]) {
+    for (const seed of seeds(4)) {
+      const s = snap(concept, coverage, seed, { formation });
+      const men = s.defense.filter((d) => d.legs).map((d) => ({ d, was: d.facing, turned: [0], most: 0 }));
+      until(s, 4, () => {
+        for (const m of men) {
+          const now = m.turned.at(-1) + angleDiff(m.was, m.d.facing);
+          m.was = m.d.facing;
+          m.turned.push(now);
+          if (m.turned.length > 60) m.most = Math.max(m.most, Math.abs(now - m.turned.at(-61)));
+        }
+      });
+      for (const m of men) {
+        assert.ok(m.most < 5, `${concept} ${coverage} ${seed}: ${m.d.role} turns ${m.most.toFixed(2)} rad in a second`);
+        if (m.d.cover.openT !== null && m.most > 1.5) opened++;
+      }
+    }
+  }
+  assert.ok(opened > 30, `${opened} defenders still turn and run`);
 });
 
 test("the same snap plays out the same", () => {
