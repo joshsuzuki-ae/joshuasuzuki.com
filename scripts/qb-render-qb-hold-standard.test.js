@@ -76,15 +76,30 @@ function bodyOf(s) {
 
 // Plays a snap as the scene draws it. acts: [{ at, type, ... }] or
 // { at, hold: true|false }. Returns a row a frame.
-function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, bob, ...call } = {}) {
+// How much later this drop tops out than the one these moments were set
+// on, in whole frames.
+const later = (s) => (s.clock ? Math.round(s.clock.shift / DT) * DT : 0);
+const clocks = {};
+const by = (c = {}) => { const k = `${c.formation}|${c.concept}|${c.seed}`; return (clocks[k] ??= later(snapOf(c))); };
+// A moment `dt` after the snap reaches his hands.
+const caught = (dt, c = {}) => M.B.snapDuration(snapOf(c)) + dt;
+
+// `set`: its moments come after the top of the drop and move with it.
+// `early`: a throw called before the snap arrives, followed until it has
+// gone. `still`: without the small steps he takes in the pocket.
+function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, bob, set = false, early = false, still = false, ...call } = {}) {
   const s = snapOf(call);
+  const late = set ? later(s) : 0;
+  until += late;
+  if (early) until = Math.max(until, s.clock.release + 0.6);
   const hh = M.H.createHelmetHold(), mo = M.Mo.createMotion(), lens = lensOf(view, yaw);
   lens.bob = bob;
-  const todo = acts.map((a) => ({ ...a }));
+  const todo = acts.map((a) => ({ ...a, at: a.at + late }));
   const rows = [];
   let steer = null;
   for (let i = 0; s.t < until - 1e-6 && s.phase !== "dead"; i++) {
     for (const d of s.defense) d.down = 99;
+    if (still) s.hitchN = Infinity;
     for (const a of todo) {
       if (a.done || s.t < a.at - 1e-6) continue;
       a.done = true;
@@ -123,7 +138,7 @@ function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each 
     rows.push(row);
     if (each) each({ s, h, lens, row, info, item, ctx, hh });
   }
-  return { s, rows, lens, hh, mo };
+  return { s, rows, lens, hh, mo, by: late };
 }
 const at = (P, t) => P.rows.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
 const tags = (P) => P.rows.map((r) => r.tag).filter((t, i, a) => t !== a[i - 1]);
@@ -151,25 +166,25 @@ function worst(P, keep = () => true) {
 }
 
 const CASES = {
-  gun: { acts: [{ at: 1.6, hold: true }, { at: 1.9, type: "throw" }], until: 2.9 },
-  tap: { acts: [{ at: 1.6, type: "throw", throwType: "lob" }], until: 2.2 },
-  early: { acts: [{ at: 0.1, type: "throw" }], until: 1 },
-  cancel: { acts: [{ at: 1.5, hold: true, lob: true }, { at: 1.8, hold: false }], until: 2.2 },
-  uc: { formation: "ucDoubles", hide: 0.47, view: "wide", acts: [{ at: 2.1, type: "throw" }], until: 2.6 },
-  ucearly: { formation: "ucDoubles", acts: [{ at: 0.05, type: "throw" }], until: 1.2 },
+  gun: { set: true, acts: [{ at: 1.6, hold: true }, { at: 1.9, type: "throw" }], until: 2.9 },
+  tap: { set: true, acts: [{ at: 1.6, type: "throw", throwType: "lob" }], until: 2.2 },
+  early: { early: true, acts: [{ at: 0.1, type: "throw" }], until: 1 },
+  cancel: { set: true, still: true, acts: [{ at: 1.5, hold: true, lob: true }, { at: 1.8, hold: false }], until: 2.2 },
+  uc: { set: true, formation: "ucDoubles", hide: 0.47, view: "wide", acts: [{ at: 2.1, type: "throw" }], until: 2.6 },
+  ucearly: { early: true, formation: "ucDoubles", acts: [{ at: 0.05, type: "throw" }], until: 1.2 },
   fake: { formation: "ucDoubles", concept: "paBoot", until: 1.6 },
   fake2: { concept: "paShot", until: 1.6 },
   fake3: { formation: "gunTrips", concept: "paShot", until: 1.4 },
   fake4: { formation: "iPro", concept: "yankee", until: 1.5 },
-  run: { acts: [{ at: 1.4, type: "escape", dir: 1 }, { at: 1.9, type: "run" }], until: 2.8 },
-  runw: { acts: [{ at: 1.4, type: "escape", dir: -1 }, { at: 1.6, hold: true }, { at: 1.9, type: "run" }], until: 2.4 },
+  run: { set: true, acts: [{ at: 1.4, type: "escape", dir: 1 }, { at: 1.9, type: "run" }], until: 2.8 },
+  runw: { set: true, acts: [{ at: 1.4, type: "escape", dir: -1 }, { at: 1.6, hold: true }, { at: 1.9, type: "run" }], until: 2.4 },
   free: { free: true, acts: [{ at: 1, type: "move", x: 1, y: 0 }, { at: 1.5, type: "move", x: 0, y: 1 }], until: 3.3 },
   freet: { free: true, acts: [{ at: 1, type: "move", x: -1, y: 0 }, { at: 2, type: "throw" }], until: 2.5 },
   rpo: { concept: "rpo", acts: [{ at: 0.4, type: "pull" }, { at: 1.3, type: "throw" }], until: 1.8 },
   rpot: { concept: "rpo", acts: [{ at: 0.45, type: "throw" }], until: 1 },
   zr: { concept: "zoneRead", acts: [{ at: 0.5, type: "keep" }], until: 1.4 },
   sh2: { formation: "gunTrey", concept: "shovel", acts: [{ at: 0.5, type: "pull" }, { at: 1.5, type: "throw", id: (s) => s.receivers.find((r) => r.routeKey !== "shovel").id }], until: 2 },
-  away: { acts: [{ at: 1.6, type: "throwAway" }], until: 2.1 },
+  away: { set: true, acts: [{ at: 1.6, type: "throwAway" }], until: 2.1 },
 };
 const memo = {};
 const run = (k, view = "desk") => (memo[k + view] ||= play({ ...CASES[k], view }));
@@ -189,7 +204,7 @@ function fingers(s, h, side) {
 // One moment drawn on the modeled body.
 function moment(c, t, look) {
   let got = null;
-  play({ ...c, until: t, body: M.sk, each: (f) => { if (Math.abs(f.s.t - t) < DT / 2) got = look(f); } });
+  play({ ...c, until: c.set ? t - by(c) : t, body: M.sk, each: (f) => { if (Math.abs(f.s.t - t) < DT / 2) got = look(f); } });
   assert.ok(got !== null, `reached ${t}`);
   return got;
 }
@@ -222,7 +237,7 @@ test("the eye, look and chest are where they were", () => {
 });
 
 test("the carry stands nearly upright, tail up, laces away under the right fingers", () => {
-  moment({}, 1.8, ({ s, h, lens, row }) => {
+  moment({ still: true }, 1.8 + by(), ({ s, h, lens, row }) => {
     assert.equal(row.tag, "pocket");
     const nose = lens.dir(h.ball.pose.nose), lace = lens.dir(h.ball.pose.lace);
     assert.ok(nose[2] < -0.9, "the end that leads in flight points down");
@@ -243,7 +258,8 @@ test("the carry stands nearly upright, tail up, laces away under the right finge
 });
 
 test("fingers rest on the ball without sinking in, and the arms reach it", () => {
-  const looks = [[{}, 0.3], [{}, 1.6], [{ acts: [{ at: 1.5, hold: true }] }, 1.8], [{ formation: "ucDoubles" }, 0.15], [CASES.run, 2.4], [{ view: "phone" }, 1.6], [{ ...CASES.run, view: "phone" }, 2.4]];
+  const uc = { formation: "ucDoubles" };
+  const looks = [[{}, caught(0)], [{}, 1.6 + by()], [{ set: true, acts: [{ at: 1.5, hold: true }] }, 1.8 + by()], [uc, caught(0.01, uc)], [CASES.run, 2.4 + by()], [{ view: "phone" }, 1.6 + by()], [{ ...CASES.run, view: "phone" }, 2.4 + by()]];
   for (const [c, t] of looks) moment(c, t, ({ s, h, row }) => {
     ["l", "r"].forEach((side, i) => {
       const a = row.arms[i];
@@ -265,8 +281,8 @@ test("fingers rest on the ball without sinking in, and the arms reach it", () =>
 
 test("the same grip carries from the pocket through the windup", () => {
   const seen = [];
-  play({ acts: [{ at: 1.6, hold: true }], until: 1.9, each: ({ s, h, row }) => {
-    if (s.t < 1.55) return;
+  play({ set: true, acts: [{ at: 1.6, hold: true }], until: 1.9, each: ({ s, h, row }) => {
+    if (s.t < 1.55 + by()) return;
     const b = h.ball, d = M.V.sub(h.arms[1].at, b.at), p = M.V.cross(b.pose.nose, b.pose.lace);
     seen.push({ row, g: [M.V.dot(d, b.pose.nose), M.V.dot(d, b.pose.lace), M.V.dot(d, p)] });
   } });
@@ -281,38 +297,41 @@ test("the same grip carries from the pocket through the windup", () => {
 
 test("a cancelled hold comes back to the carry", () => {
   const P = run("cancel");
-  assert.equal(at(P, 1.75).tag, "windup");
-  assert.equal(at(P, 2.15).tag, "pocket");
-  assert.ok(dist(at(P, 1.5).at, at(P, 2.15).at) < 0.005);
+  assert.equal(at(P, 1.75 + P.by).tag, "windup");
+  assert.equal(at(P, 2.15 + P.by).tag, "pocket");
+  assert.ok(dist(at(P, 1.5 + P.by).at, at(P, 2.15 + P.by).at) < 0.005);
 });
 
 test("the shotgun catch and the under-center take differ", () => {
   const G = run("gun"), U = run("uc", "wide");
   assert.deepEqual(tags(G).slice(0, 4), ["snap", "catch", "drop", "pocket"]);
   assert.deepEqual(tags(U).slice(0, 3), ["take", "drop", "pocket"]);
-  const c = at(G, 0.3), u = at(U, 0.15);
-  assert.ok(at(G, 0.2).arms.every((a) => a.on === 0), "open hands wait for the snap");
+  const T = M.B.snapDuration(G.s), T0 = M.B.snapDuration(U.s);
+  const c = at(G, T), u = at(U, T0 + 0.01);
+  assert.ok(at(G, (2 * T) / 3).arms.every((a) => a.on === 0), "open hands wait for the snap");
   assert.ok(c.arms.every((a) => a.on === 1 && a.along[2] > 0.2), "fingers up in the catch");
-  assert.ok(at(G, 0.4).at[1] < c.at[1] - 0.04, "the catch gives");
+  assert.ok(at(G, T + M.H.HOLD.give).at[1] < c.at[1] - 0.04, "the catch gives");
   assert.ok(u.arms[1].face[2] < -0.3 && u.arms[1].at[2] > u.arms[0].at[2], "right hand on top under center");
-  const seat = at(U, 0.3);
+  const seat = at(U, T0 + M.H.HOLD.seat);
   assert.ok(seat.scr[1] < u.scr[1] - 0.08 && seat.at[1] < u.at[1] - 0.05, "pulled down to the belly");
   // Drawn from the first frame while his body is hidden, and no jump after.
   assert.ok(U.rows[0].stand && U.rows[0].arms && dist(U.rows[0].drawn, U.rows[0].at) < 1e-9);
   assert.ok(worst(U, (r) => r.t > 0.4 && r.t < 0.6).ball < 0.02);
-  const thumbs = moment({}, 0.3, ({ s, h }) => [fingers(s, h, "l").thumb[3].q, fingers(s, h, "r").thumb[3].q, h.ball.size]);
+  const thumbs = moment({}, T, ({ s, h }) => [fingers(s, h, "l").thumb[3].q, fingers(s, h, "r").thumb[3].q, h.ball.size]);
   assert.ok(dist(thumbs[0], thumbs[1]) < thumbs[2] * 0.15, "thumbs together behind the ball");
 });
 
 test("set in the pocket the ball holds still, whichever way he turns", () => {
   const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), mo = M.Mo.createMotion(), seen = [];
-  for (let i = 0; i < 150; i++) {
+  const late = Math.round(later(s) / DT);
+  s.hitchN = Infinity;
+  for (let i = 0; i < 150 + late; i++) {
     for (const d of s.defense) d.down = 99;
-    if (i === 110) M.E.command(s, { type: "look", id: s.receivers.at(-1).id });
+    if (i === 110 + late) M.E.command(s, { type: "look", id: s.receivers.at(-1).id });
     M.E.step(s, DT);
     const ctx = { state: s, eyes: s.qb.id, lead: 0, snap: i === 0 }, pose = mo.pose(s.qb, ctx, DT);
     const h = hh.begin(ctx, lens, pose.kind);
-    if (s.t < 1.75) { h.fit(bodyOf(s)); continue; }
+    if (s.t < 1.75 + late * DT) { h.fit(bodyOf(s)); continue; }
     M.sk.update([{ p: s.qb, pose, uni: M.uni, near: true, headless: true, hold: h }], 1);
     seen.push(lens.local(h.ball.at));
   }
@@ -343,7 +362,7 @@ test("tucking or crossing the line eases into a one-handed carry in view", () =>
 });
 
 test("tucked, the fingers hook over the top tip and the forearm lies along the outside", () => {
-  for (const view of ["desk", "phone"]) moment({ ...CASES.run, view }, 2.4, ({ s, h, lens, row }) => {
+  for (const view of ["desk", "phone"]) moment({ ...CASES.run, view }, 2.4 + by(), ({ s, h, lens, row }) => {
     const F = fingers(s, h, "r"), a = row.arms[1], axis = lens.dir(h.ball.pose.nose);
     const off = (v) => M.V.sub(v, axis.map((x) => x * M.V.dot(v, axis)));
     for (const fn of ["middle", "ring"]) {
@@ -362,7 +381,7 @@ test("tucked, the fingers hook over the top tip and the forearm lies along the o
 
 test("the swing keeps toward the right edge", () => {
   for (const [view, least] of [["desk", 0.65], ["phone", 0.5]]) {
-    const P = play({ view, acts: [{ at: 1.5, hold: true, lob: true }, { at: 1.8, type: "throw", throwType: "lob" }], until: 2 }), lag = M.Mo.releaseLag(P.s.ball);
+    const P = play({ set: true, view, acts: [{ at: 1.5, hold: true, lob: true }, { at: 1.8, type: "throw", throwType: "lob" }], until: 2.1 }), lag = M.Mo.releaseLag(P.s.ball);
     assert.equal(P.s.ball.type, "lob");
     const swing = P.rows.filter((r) => r.tag === "throw" && r.t - P.s.ball.releaseT <= lag + 1e-6);
     for (const r of swing.slice(swing.length >> 1)) assert.ok(r.scr[0] > least && inView(r.scr), `${view} ${r.scr[0].toFixed(2)}`);
@@ -399,7 +418,7 @@ test("every phase shows the ball and moves without pops", () => {
         if (inView(a.scr)) assert.ok(bendOf(a) < 55, `${name} ${r.t.toFixed(2)} wrist ${bendOf(a).toFixed(0)}`);
       }
     }
-    const w = worst(P, (r, a) => holding(r) && holding(a) && r.t > 0.31);
+    const w = worst(P, (r, a) => holding(r) && holding(a) && r.t > Math.max(0.3, M.B.snapDuration(P.s)) + 0.01);
     const say = (n) => `${name} ${n} ${w[n].toFixed(3)} at ${w.where[n]}`;
     assert.ok(w.ball < 0.06, say("ball"));
     assert.ok(w.nose < 18, say("nose"));
@@ -542,7 +561,7 @@ test("a replay that keeps his body winds an early throw up from the catch, as it
 
 test("a replay that keeps his body winds a queued lob up as a lob", () => {
   const last = (throwType) => {
-    const P = play({ formation: "ucDoubles", acts: [{ at: 0.05, type: "throw", throwType }], until: 0.8 }), R = replayed(P, P.s.throwInfo.t + 0.1);
+    const P = play({ early: true, formation: "ucDoubles", acts: [{ at: 0.05, type: "throw", throwType }], until: 0.8 }), R = replayed(P, P.s.throwInfo.t + 0.1);
     const i = R.rows.findIndex((r) => r.tag === "throw");
     assert.equal(R.rows[i - 1].tag, "windup");
     assert.ok(dist(R.rows[i - 1].at, R.rows[i].at) < 0.005, `${throwType} goes on from the windup`);
@@ -555,9 +574,10 @@ test("a replay that keeps his body winds a queued lob up as a lob", () => {
 test("leaving the helmet view mid-throw gives back the plain flight", () => {
   const flight = (held, leave) => {
     const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), ball = M.B.createBall((o) => new M.T.MeshStandardMaterial(o)), body = bodyOf(s), out = [];
-    for (let i = 0; i < 200; i++) {
+    const late = Math.round(later(s) / DT);
+    for (let i = 0; i < 200 + late; i++) {
       for (const d of s.defense) d.down = 99;
-      if (i === 90) M.E.command(s, { type: "throw", id: target(s), throwType: "lob" });
+      if (i === 90 + late) M.E.command(s, { type: "throw", id: target(s), throwType: "lob" });
       M.E.step(s, DT);
       const air = s.ball.state === "air", since = air ? s.t - s.ball.releaseT : -1, inside = since < leave;
       const eye = [s.qb.x, s.qb.y, 1.8], own = [s.qb.x + 0.2, s.qb.y + 0.2, 1.9];
@@ -659,7 +679,7 @@ test("the bob keeps time with the camera's shake", () => {
 
 test("a throw that goes after all while he tucks it starts from the tuck", () => {
   for (const view of ["desk", "phone"]) for (const after of [0.05, 0.15, 0.4]) {
-    const P = play({ view, acts: [{ at: 1.6, hold: true }, { at: 1.75, type: "run" }, { at: 1.75 + after, type: "throw" }], until: 2.6 });
+    const P = play({ set: true, view, acts: [{ at: 1.6, hold: true }, { at: 1.75, type: "run" }, { at: 1.75 + after, type: "throw" }], until: 2.6 });
     const i = P.rows.findIndex((r) => r.tag === "throw"), a = P.rows[i - 1], b = P.rows[i], name = `${view} ${after}`;
     assert.equal(a.tag, "run");
     assert.ok(dist(a.at, b.at) < 0.01 && dist(a.drawn, b.drawn) < 0.01, `${name} ball`);
@@ -691,7 +711,7 @@ test("coming back from the film view, the ball is in his grip at once", () => {
 
 test("at the whistle on a run the hold is lowered out of view over 0.2 s", () => {
   const ended = (view) => {
-    const P = play({ view, acts: [{ at: 1.2, type: "run" }], until: 2.2 });
+    const P = play({ set: true, view, acts: [{ at: 1.2, type: "run" }], until: 2.2 });
     Object.assign(P.s, { phase: "dead", result: { kind: "scramble", yards: 2, t: P.s.t } });
     return P;
   };
