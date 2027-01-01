@@ -385,7 +385,7 @@ export function rpoOutlook(state) {
 // ------------------------------------------------------------ the quarterback
 
 // Whether a press made before the mesh still waits for the ride. The planned
-// release on the queue says so from the first step.
+// release on the queue says so from the press on.
 export function rpoHolds(state, q) {
   const d = state.drop;
   let at = d.shovel || 0;

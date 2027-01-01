@@ -4828,6 +4828,7 @@ function queueThrow(state, cmd) {
     // On the frame it will leave, so the planned and the real release agree.
     const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
     state.throwQueue.releaseT = state.t + Math.ceil(wait / DT - 1e-6) * DT;
+    if (state.rpoRun) rpoHolds(state, state.throwQueue);
   }
   if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);

@@ -96,7 +96,6 @@ test("a throw pressed before the mesh leaves after the ride, and the back sells 
     const s = snap(1, concept, formation);
     until(s, 0.6);
     assert.ok(throwTo(s));
-    step(s);
     const at = s.drop.shovel || s.drop.ride;
     assert.ok(s.throwQueue && s.throwQueue.releaseT >= at - 1e-6);
     until(s, s.drop.mesh + 0.05);
