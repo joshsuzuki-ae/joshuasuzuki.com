@@ -6,6 +6,8 @@ import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
+import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
+import { measuredScreen, SCREEN_WAY, convoyFace } from "./screen-pace.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { winShoulder, rushFace, squaresUp, keepsOn, goneToTackle } from "./pocket-fit.js";
@@ -466,7 +468,7 @@ function riding(state) {
   if (!d || !d.mesh || !(d.rpo || d.option) || state.phase !== "live" || state.ball.state !== "held" || state.carrier || state.qbRunner) return false;
   // A called run is handed off whenever the back gets there.
   if (d.run) return true;
-  return d.shovel ? state.t < d.shovel : !state.qbPulled && state.t < d.mesh && !state.throwQueue;
+  return d.shovel ? state.t < d.shovel : !state.qbPulled && state.t < d.mesh && (!state.throwQueue || waitsForRide(state, state.throwQueue.t0));
 }
 const meshBack = (state) => state.offense.find((p) => p.routeKey === "mesh") || null;
 // The back coming for the ball on a called run: a runner, nobody's blocker.
@@ -812,11 +814,14 @@ export function createMeshEase() {
       if (taped !== null) k = taped;
       else k += ((meshWith(state) && !state.drop.run ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
       if (k < 0.01) return null;
+      // (On the measured clock he runs to the ball himself.)
+      const most = plannedMesh(state) ? Math.min(0.45, meshShort(state, 0.95)) : 0.45;
+      if (most <= 0) return null;
       const dx = state.qb.x - b.x;
       const dy = state.qb.y - b.y;
       const l = hypot2(dx, dy) || 1;
       // No closer than two men standing side by side.
-      const step = Math.min(0.45, Math.max(0, l - 0.95)) * k;
+      const step = Math.min(most, Math.max(0, l - 0.95)) * k;
       out.id = b.id;
       out.dx = (dx / l) * step;
       out.dy = (dy / l) * step;
@@ -2855,9 +2860,9 @@ function selling(p, state) {
 
 // A blocker (a back, most often) on the run to where he will block, with
 // nobody near him yet: he is drawn running, not sliding along in his set.
-function onTheWay(p, man) {
+function onTheWay(p, man, state) {
   const sp = hypot2(p.vx || 0, p.vy || 0);
-  return p.pos !== "OL" && sp > 4.5 && !(man && hypot2(man.x - p.x, man.y - p.y) < 2.5);
+  return p.pos !== "OL" && sp > (measuredScreen(state) ? SCREEN_WAY : 4.5) && !(man && hypot2(man.x - p.x, man.y - p.y) < 2.5);
 }
 
 // In pass protection: all through the drop, and after the throw only for as
@@ -2931,6 +2936,7 @@ function wantFace(p, state, was, replay) {
     if (d) return squareTo(p, d, state);
     const sp = hypot2(p.vx || 0, p.vy || 0);
     const sc = state.screen;
+    if (p.pos === "OL" && measuredScreen(state)) return convoyFace(p, state, was) ?? was;
     const drifting = sc && sc.releasedAt != null && state.t - sc.releasedAt < 0.6 && (p.vy || 0) < -0.3 * sp;
     return sp > 1.5 && !drifting ? p.facing : was;
   }
@@ -2948,7 +2954,7 @@ function wantFace(p, state, was, replay) {
     return sp > 1 && (p.vy || 0) > -0.3 * sp ? Math.atan2(p.vy, p.vx) : was;
   }
   const man = squaresTo(p, state, replay);
-  if (onTheWay(p, man)) return (p.vy || 0) > -0.3 * hypot2(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
+  if (onTheWay(p, man, state)) return (p.vy || 0) > -0.3 * hypot2(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
   if (man) {
     const d = hypot2(man.x - p.x, man.y - p.y);
     // (A free rusher by him he turns to wherever he is; the man he has,
@@ -3553,7 +3559,7 @@ function target(p, ctx, r, now, keeps = true) {
     const side = qr < 0 ? -1 : 1;
     o.kind = "mesh";
     o.twist = 0;
-    if (speed < 2 && !(speed > 0.25 && downhill(state, p))) {
+    if (speed < 2 && !(speed > 0.25 && (downhill(state, p) || plannedMesh(state)))) {
       // Set beside him, as in the gun.
       o.pelvisZ = 0.9;
       o.pitch = 0.3;
@@ -3642,7 +3648,7 @@ function target(p, ctx, r, now, keeps = true) {
     if (legs) o.feet = legs;
     o.rate = 45;
     o.limbRate = 60;
-  } else if (holding && state.throwQueue && !state.qbRunner) {
+  } else if (holding && state.throwQueue && !state.qbRunner && !(waitsForRide(state, state.throwQueue.t0) && state.t < state.drop.mesh)) {
     // Loaded: ball back by the ear, front shoulder to the target.
     const legs = r.free && n > 0.2 ? o.feet : null;
     o.kind = "load";
@@ -3757,7 +3763,7 @@ function target(p, ctx, r, now, keeps = true) {
     const drives = running && p.side === "O" && !!blockMan(p, state);
     const fights = running && p.side === "D" ? fighting(p, state) : null;
     const leads = !running && leading(p, state);
-    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (blocking(p, state) || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
+    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (blocking(p, state) || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state), state));
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has. A
       // run block comes forward instead of sitting back.

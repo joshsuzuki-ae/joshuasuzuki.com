@@ -5,6 +5,7 @@ import { holdHead } from "./struggle.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { inPocket } from "./pocket-fit.js";
+import { levelCross, startCross, holdCross } from "./gait-cross.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
@@ -2101,6 +2102,7 @@ export function createCaptured(lib) {
         const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
         if (gaitSwap) {
           r.from.set(r.out);
+          r.crossed = levelCross(state, r.key, key) ? startCross(r.out, r.cross && r.fade < 1 ? r.crossed : null) : null;
           // (Over the time that movement took, r.took: the first step of
           // the play's clock can be a sliver after a whole frame before it.)
           if (r.hasPrev && dt > 0 && r.took > 0) {
@@ -2278,6 +2280,7 @@ export function createCaptured(lib) {
     }
     const x = rel ? it.x + rel[0] : it.x, y = rel ? it.y + rel[1] : it.y;
     const J = place(r.out, x, y, face, k, build);
+    if (r.crossed && r.cross && r.fade < 1) holdCross(r.crossed, J, r.out, P, smooth(0, 1, r.fade), jointed);
     if (!ctx.driven && ctx.eyes === p.id && (pose.helmet || r.level)) {
       const on = !!pose.helmet && kind === "pocket" && !going && !floored && r.rise < 0;
       if (jump) r.level = null;
