@@ -198,7 +198,10 @@ export default function make() {
     const a = m.anim, S = a.steer, R = C.read, A = ask, h = a.heading, tech = R.tech;
     const press = tech === "press", ketch = tech === "catch" && R.kind !== 2, man = press || ketch || (tech === "off" && R.kind !== 2);
     A.kind = R.kind; A.press = press && !R.opened ? 1 : press ? 1 - smooth(0, 0.3, S.openT) : 0;
-    A.jam = R.jam; A.wait = R.wait; A.bail = S.bail; A.open = S.opened;
+    A.jam = R.jam; A.wait = R.wait;
+    A.reachAt = R.toMan;
+    A.reach = press && R.has && !air && R.mdepth < 6 ? (1 - smooth(1.8, 2.5, R.far)) * (S.opened ? 1 - smooth(0.5, 0.9, S.openT) : R.opened ? 0 : 1) : 0;
+    A.bail = S.bail; A.open = S.opened;
     A.flip = S.flip; A.flipT = S.flipT; A.goal = S.goal;
     A.drive = R.drive; A.stag = R.kind === 0 ? 1 : 0.4;
     const work = a.gait && a.gait.on && Number.isFinite(a.gait.work) ? a.gait.work : 0;
@@ -276,13 +279,15 @@ export default function make() {
         const q = who.p, rx = I.vx - (q.vx || 0), ry = I.vy - (q.vy || 0), rv = Math.sqrt(rx * rx + ry * ry);
         const K = o.catcher, busy = o.intent.down || (o.owned > 0 && !o.over && o.mix > 0.5) ? 0 : K && K.mode ? 1 - smooth(0.4, 0.9, (K.hands || 0) * (K.live ?? 1)) : 1;
         // He feels for a man crossing him too, but not one flying past.
-        const pace = 1 - smooth(4, 7.5, rv), late = C.tech === "press" ? smooth(0.15, 0.4, t) : smooth(0.3, 0.7, t), off = Math.abs(rel);
+        // In press he gets a hand on as his man comes into him.
+        const press = C.tech === "press" && t < 2.5;
+        const pace = press ? 1 - smooth(5, 8.5, rv) : 1 - smooth(4, 7.5, rv), late = C.tech === "press" ? smooth(0.15, 0.4, t) : smooth(0.3, 0.7, t), off = Math.abs(rel);
         const span = reach + sk.shoulder[0] + o.sk.chest.half;
         // Where the two will be a moment on, so he lets go in time.
         const c = Math.cos(f.face), sn = Math.sin(f.face), ahead = 0.1 / k;
         const ax = dx - (-rx * sn + ry * c) * ahead, az = dz - (rx * c + ry * sn) * ahead;
         const far2 = Math.sqrt(ax * ax + az * az), rel2 = wrap(Math.atan2(ax, az) - chest);
-        hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (1 - smooth(6, 11, Math.abs(a.face.v)));
+        hand = Math.min(room(far, off, span), room(far2, Math.abs(rel2), span)) * pace * late * busy * (press ? 1 - smooth(9, 14, Math.abs(a.face.v)) : 1 - smooth(6, 11, Math.abs(a.face.v)));
         // Which hand: the near one, kept while he stays roughly ahead.
         const near = rel >= 0 ? 0 : 1;
         if (C.hand <= 0 || C.arm < 0) C.arm = near;
@@ -290,7 +295,7 @@ export default function make() {
         hand *= smooth(-0.7, -0.3, Math.min(rel * sg, rel2 * sg));
         // Only where the hand can land on him. Once on, it holds a little further.
         if (hand > 0) {
-          const slack = C.hand > 0.5 ? 0.1 : 0;
+          const slack = (C.hand > 0.5 ? 0.1 : 0) + (press ? 0.08 : 0);
           hand *= 1 - smooth(1.1 + slack, 1.3 + slack, stretch(C, m, o, reach, ax - dx, az - dz));
         }
         if (!air) {

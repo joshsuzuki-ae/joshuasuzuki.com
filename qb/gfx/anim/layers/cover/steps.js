@@ -14,7 +14,7 @@ const sp = () => ({ x: 0, v: 0 });
 const ph01 = (x) => x - Math.floor(x);
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const foot = () => ({ x: 0, y: 0, yaw: 0, down: true, t: 0, u: 0, dur: 0.25, ox: 0, oy: 0, mx: 0, my: 0, tx: 0, ty: 0, yaw0: 0, yaw1: 0, lift: 0, lift0: 0, h: 0.1, heel: 0.15, heel0: 0.15, w: 1, c: 0.2, bow: 0 });
-const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull"];
+const SPRINGS = ["hip", "lean", "wide", "twist", "look", "side", "px", "pz", "back", "lat", "fwd", "move", "cross", "run", "brake", "drive", "guard", "low", "turn", "stag", "sway", "pull", "fore", "reach", "reachTo"];
 
 export function createSteps(sk, seed) {
   const j = (k) => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
@@ -176,7 +176,7 @@ function swingFoot(G, i, dt) {
 }
 
 // What the body is asked this frame, filled by the caller.
-export const ask = { look: 0, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: 0, open: false, flip: 0, flipT: 9, goal: 0, sync: NaN, pull: 0, stag: 0.5 };
+export const ask = { look: 0, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: 0, open: false, flip: 0, flipT: 9, goal: 0, sync: NaN, pull: 0, stag: 0.5, reach: 0, reachAt: 0 };
 
 export function stepSteps(G, a, dt) {
   const B = G.B, u = B.u, A = ask;
@@ -246,7 +246,7 @@ export function stepSteps(G, a, dt) {
   go(G, G.stag, 0.13 * u * A.stag * (1 - move) * (1 - A.press), 0.1, dt);
 
   // ---- Stride.
-  const cad = cadence(pace, back, lat * (1 - cross), run, brake) * (1 + 0.03 * G.j[2] - 0.1 * A.bail);
+  const cad = cadence(pace, back, lat * (1 - cross), run, brake) * (1 + 0.03 * G.j[2] - 0.12 * A.bail);
   let freq = cad / 2;
   if (Number.isFinite(A.sync) && A.pull > 0) freq *= 1 + clamp((ph01(A.sync - G.phase + 0.5) - 0.5) * 2.5, -0.35, 0.35) * A.pull;
   G.freq = freq;
@@ -255,7 +255,7 @@ export function stepSteps(G, a, dt) {
   C = Math.min(C, lerp(0.8, 0.6, back));
   C = lerp(C, Math.min(0.42, 0.25 + 0.06 * v), lat * (1 - cross));
   C = lerp(C, Math.min(C, 0.62), smooth(0.2, 0.6, Math.abs(G.lx)) * (1 - cross));
-  C = lerp(C, Math.min(lerp(0.8, 0.66 + 0.1 * A.bail, lat), 0.4 + 0.08 * v), run);
+  C = lerp(C, Math.min(lerp(0.8, 0.66 + 0.2 * A.bail, lat), 0.4 + 0.08 * v + 0.1 * A.bail), run);
   C *= u * (1 - 0.2 * brake);
   G.duty = clamp((C * freq) / Math.max(0.3, v), 0.2, 0.62);
   G.stride = (v * G.duty) / freq;
@@ -337,7 +337,9 @@ export function stepSteps(G, a, dt) {
   // +1 with the left foot ahead.
   const cyc = Math.cos(TAU * (G.phase - G.duty * 0.3));
   const sep = clamp((bz(G, L.x - G.x, L.y - G.y) - bz(G, R.x - G.x, R.y - G.y)) / (0.5 * u), -1, 1);
-  const sw = (G.swing += ((G.going ? lerp(sep, cyc * (G.lz >= 0 ? 1 : -1) * Math.max(0.5 + 0.5 * A.bail, Math.abs(G.lz)), 0.6 + 0.3 * A.bail) : 0) * move - G.swing) * (G.fresh ? 1 : damp(0.035, dt)));
+  // Which way the arms swing against the stride, eased where he goes square across.
+  const fore = go(G, G.fore, A.bail > 0.5 || G.lz >= 0 ? 1 : -1, 0.1, dt);
+  const sw = (G.swing += ((G.going ? lerp(sep, cyc * fore * Math.max(0.5 + 0.5 * A.bail, Math.abs(G.lz)), 0.6 + 0.3 * A.bail) : 0) * move - G.swing) * (G.fresh ? 1 : damp(0.035, dt)));
   const bob = G.going ? Math.cos(2 * TAU * (G.phase - G.duty * 0.5)) : 0;
   const breathe = Math.sin(G.clock * 5.5 + G.j[3] * 3) * (1 - move);
 
@@ -379,15 +381,20 @@ export function stepSteps(G, a, dt) {
 
   // ---- Arms: a short swing by the ribs, hands up in front, or a full pump.
   const R0 = B.reach, clear = 0.03 + 0.08 * B.girth;
+  // In press the near arm reaches out to meet his man.
+  const at = wrap(A.reachAt - G.h - tw);
+  if (G.fresh || G.reach.x < 0.02) { G.reachTo.x = clamp(at, -2, 2); G.reachTo.v = 0; }
+  const to = go(G, G.reachTo, A.reach > 0 ? clamp(at, -2, 2) : G.reachTo.x, 0.06, dt);
+  const reach = go(G, G.reach, A.reach * (1 - smooth(1.8, 2.4, Math.abs(at))), 0.07, dt);
   for (let i = 0; i < 2; i++) {
     const o = A0 + i * AN, sg = i ? -1 : 1, p = (i ? sw : -sw), jit = G.j[4 + i] * 0.03;
     // Pedal: elbows bent, hands by the belt.
     let x = 0.12, y = -0.7 + 0.1 * p + jit, z = 0.12 + 0.24 * p;
     let ex = 0.3, ey = -0.8, ez = -1;
     // Run.
-    const q = p * (0.75 + 0.3 * drive);
-    const ry = q > 0 ? lerp(-0.68, -0.28, q) : -0.68, rz = q > 0 ? lerp(0.14, 0.62, q) : lerp(0.14, -0.36, -q), rx = q > 0 ? lerp(0.1, -0.06, q) : lerp(0.1, 0.18, -q);
-    x = lerp(x, rx, run); y = lerp(y, ry, run); z = lerp(z, rz, run); ey = lerp(ey, lerp(-1, 0.2, clamp(-q, 0, 1)), run);
+    const q = p * (0.85 + 0.3 * drive + 0.35 * A.bail);
+    const ry = q > 0 ? lerp(-0.62, -0.26, q) : lerp(-0.62, -0.6, -q), rz = q > 0 ? lerp(0.16, 0.62, q) : lerp(0.16, -0.4, -q), rx = q > 0 ? lerp(0.1, -0.06, q) : lerp(0.1, 0.2 + 0.12 * A.bail, -q);
+    x = lerp(x, rx, run); y = lerp(y, ry, run); z = lerp(z, rz, run); ey = lerp(ey, lerp(-1, 0.2, clamp(-q, 0, 1)), run); ex = lerp(ex, 0.3 + 0.3 * A.bail, run);
     // Ready: hands hang before the thighs and come up to strike.
     const up = Math.max(A.jam, A.wait * 0.6);
     const gx = 0.1 + 0.08 * lat * (1 - up) - 0.1 * up, gy = lerp(-0.76, -0.46, up) + jit + 0.015 * breathe, gz = lerp(0.28, 0.66, up) + 0.06 * p;
@@ -400,6 +407,11 @@ export function stepSteps(G, a, dt) {
       const k = Math.abs(pull);
       if (pull * sg > 0) { x = lerp(x, 0.3, k); y = lerp(y, -0.5, k); z = lerp(z, -0.15, k); }
       else { x = lerp(x, -0.25, k); y = lerp(y, -0.42, k); z = lerp(z, 0.55, k); }
+    }
+    if (reach > 0.01) {
+      const k = reach * smooth(-0.35, 0.25, to * sg), az = clamp(to * sg, -0.1, 1.6);
+      x = lerp(x, Math.sin(az) * 0.9, k); y = lerp(y, -0.25, k); z = lerp(z, Math.cos(az) * 0.9, k);
+      ex = lerp(ex, 0.6, k); ey = lerp(ey, -1, k); ez = lerp(ez, -0.3, k);
     }
     s[o] = (x + clear) * sg * R0; s[o + 1] = y * R0; s[o + 2] = z * R0;
     s[o + EX] = ex * sg; s[o + EX + 1] = ey; s[o + EX + 2] = ez;

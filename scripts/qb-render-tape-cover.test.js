@@ -21,6 +21,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", anim: "gfx/anim/locomotion/animator.js", steer: "gfx/anim/locomotion/steer.js",
     read: "gfx/anim/layers/cover/read.js", steps: "gfx/anim/layers/cover/steps.js", plays: "../scripts/gfx-preview/plays.js",
+    vision: "js/sim/vision.js", knobs: "js/sim/knobs.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -59,7 +60,7 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     if (!G) continue;
     const f = { x: a.x, y: a.y, face: a.heading, k: a.scale }, S = a.steer;
     if (!G.live) M.steps.seedSteps(G, a, null, f, NaN);
-    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1 });
+    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, reach: 0, reachAt: 0 });
     M.steps.stepSteps(G, a, dt); M.steps.drawSteps(G, f, dt);
     const g = G.fk.gp, c = Math.cos(f.face), s = Math.sin(f.face);
     assert.ok(g.every(Number.isFinite));
@@ -169,4 +170,27 @@ test("in a live snap defenders take their own feet, with or without a record", (
     assert.ok(own > 100 && seen.size > 1, `${own} ${[...seen]}`);
   }
   assert.ok(before.length > 0 && k0 === before.length);
+});
+
+test("under QB1 vision hidden defenders stay hidden and the rest keep their feet", () => {
+  const P = M.plays.PLAYS.find((p) => p.id === "pass");
+  const day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
+  const c = M.core.createCore({ clips, theme, builds, layers: ["loco", "cover"] }), play = M.plays.createPlay(day, { ...P, pre: 0.1 }), s = play.state;
+  const mem = new Map();
+  let hidden = 0, own = 0;
+  for (let i = 0; i < 120; i++) {
+    play.tick();
+    const now = 1 + i * DT, v = { ...M.vision.visionFor(s, M.knobs.KNOBS), angle: i < 70 ? 0.2 : 2.4 };
+    M.vision.updateMemory(mem, s, v, now);
+    const d = c.update({ state: s, theme, now, lead: 0, cut: i === 0, scale: 1.75, vision: { v, mem, now } });
+    const seen = new Set(d.men.map((m) => m.id));
+    hidden += s.defense.filter((p) => !seen.has(p.id)).length;
+    for (const m of d.men) {
+      assert.ok(m.fk.gp.every(Number.isFinite), m.id);
+      if (m.coverage && m.coverage.own > 0.5) own++;
+      if (m.coverage && m.coverage.read.has) assert.ok(seen.has(m.coverage.read.man));
+    }
+  }
+  assert.deepEqual(c.layerErrors.map((e) => String(e.err && e.err.stack)), []);
+  assert.ok(hidden > 0 && own > 20, `${hidden} ${own}`);
 });

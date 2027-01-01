@@ -49,13 +49,13 @@ export function askOf(d, t, R = null) {
   return ASK.none;
 }
 
+const LAG = 0.5, FULL = 40;
 // The gait d.cover means at `t`, as an ASK. The log waits a moment before
 // it notes a change, so from openT until the next entry he is opening.
 // `R`, if given, learns when that began.
 function meant(d, t, R) {
   let ask = askOf(d, t, R);
-  const c = d.cover, L = c.gaits;
-  const logged = Array.isArray(L);
+  const c = d.cover, L = c.gaits, logged = Array.isArray(L);
   // A full log has stopped noting changes.
   if (logged && L.length >= FULL && t - R.askedT > 1) return ASK.none;
   if (openedAt(d, t)) {
@@ -72,7 +72,6 @@ function meant(d, t, R) {
   }
   return ask || (logged ? ASK.still : ASK.none);
 }
-const LAG = 0.5, FULL = 40;
 
 // Whether a bail defender has left his side-on run by `t`.
 function bailOver(d, t) {
@@ -185,7 +184,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   // ---- What his hips are asked.
   K.on = true; K.ask = ask; K.hold = K.go = false; K.bail = 0; K.chase = false; K.toward = NaN;
   if (!logged) R.coming = false;
-  K.back = told ? 6.4 : 7.6; K.side = told ? 6.6 : 6.6;
+  K.back = told ? 6.4 : 7.6; K.side = 6.6;
   K.quick = press || ketch ? 1.05 : 0.9;
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
   if (air && !logged) { K.back = 4.5; K.side = 4; }
@@ -258,7 +257,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   R.drive = fresh ? want : R.drive + (want - R.drive) * (1 - Math.exp(-dt / (want > R.drive ? 0.06 : 0.35)));
 
   // ---- Hands ready to strike in press, and the patience of a catch.
-  const jam = (press || (ketch && R.kind === 0)) && !air && R.has && R.mdepth < (press ? 6 : 9) ? (1 - smooth(1.6, 2.8, R.far)) * (press ? 1 : 0.6) * (R.opened && isOpen ? 1 - smooth(0.3, 0.7, S.openT) : 1) : 0;
+  const jam = (press || (ketch && R.kind === 0)) && !air && R.has && R.mdepth < (press ? 6 : 9) ? (1 - smooth(press ? 1.9 : 1.6, press ? 3 : 2.8, R.far)) * (press ? 1 : 0.6) * (R.opened && isOpen ? 1 - smooth(0.3, 0.7, S.openT) : 1) : 0;
   R.jam = fresh ? jam : R.jam + (jam - R.jam) * (1 - Math.exp(-dt / 0.08));
   const wait = ketch && !isOpen && R.has ? 1 - smooth(2, 5, R.gap) : 0;
   R.wait = fresh ? wait : R.wait + (wait - R.wait) * (1 - Math.exp(-dt / 0.12));

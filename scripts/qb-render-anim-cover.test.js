@@ -85,7 +85,7 @@ test("slow defenders sit in their stance over planted feet, and nobody else is t
   // Where the play brings nobody alongside, run a receiver beside a corner.
   if (!hands) {
     const c = make(), Q = snap(), S = Q.state;
-    while (S.phase === "presnap" || S.t < 0.8) Q.tick();
+    for (let i = 0; i < 300 && (S.phase === "presnap" || S.t < 0.8); i++) Q.tick();
     const cb = S.byId.d_LCB, wr = S.offense.find((q) => q.pos === "WR");
     let y = cb.y;
     const x = cb.x;
