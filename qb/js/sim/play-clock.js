@@ -67,16 +67,20 @@ export const REFIT = {
   texas: { gun3: "gun5" },
 };
 
+// Whether a play called with `key` takes the fitted straight drop. Screens
+// called with one keep the path and spread their own timing was built on.
+const fits = (key, play) => onNewClock(key, play) && !(play && play.family === "screen");
+
 // The drop the engine plays for a concept called with `key`.
 export function refitDrop(concept, key, play = null) {
-  if (!onNewClock(key, play)) return key;
+  if (!fits(key, play)) return key;
   const m = REFIT[concept];
   return (m && m[key]) || key;
 }
 
 // The same for a custom play that names no drop: by the route read first.
 export function fitDrop(key, play) {
-  if (!play || play.drop || play.family === "quick" || !onNewClock(key, play) || !play.routes) return key;
+  if (!play || play.drop || play.family === "quick" || !fits(key, play) || !play.routes) return key;
   const order = Array.isArray(play.reads) && play.reads.length ? play.reads : Object.keys(play.routes);
   const R = ROUTES[play.routes[order[0]]];
   if (!R || R.quick || R.check || (R.depth !== "mid" && R.depth !== "deep")) return key;
@@ -95,7 +99,7 @@ export function timedDrop(key, base, qb, play = null) {
   const own = (qb === "center" ? center : gun) || null;
   const d = { ...base, ...all, ...own };
   d.was = base.setTime;
-  if (t.wide !== undefined) d.straight = true;
+  if (t.wide !== undefined && fits(key, play)) d.straight = true;
   return d;
 }
 
@@ -519,7 +523,7 @@ export const SPLIT = { wide: 0.6, slot: 0.4, guard: 0.3, lines: [3, 4.5, 5, 5.8,
 
 // `align` is alignFormation's list for `form`; `key` and `play` the call.
 export function spreadSplits(align, form, ballX, seed, key, play) {
-  if (!key || !TIMED[key] || !onNewClock(key, play) || (!TIMED[key].wide && !TIMED[key].fake) || !form || !form.skill) return align;
+  if (!key || !TIMED[key] || !fits(key, play) || (!TIMED[key].wide && !TIMED[key].fake) || !form || !form.skill) return align;
   const rng = createRng(`${seed ?? 1}:split`);
   for (const a of align) {
     const u = rng.range(-1, 1);
