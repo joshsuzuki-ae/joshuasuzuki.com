@@ -25,6 +25,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
   let caught = false;
   let ran = false;
   let thrown = false;
+  let hit = false; // the tackle was heard at contact
 
   const timed = typeof audio.after === "function" && typeof audio.cancelAfter === "function";
   const after = (fn, ms) => (timed ? audio.after(fn, ms) : setTimeout(fn, ms));
@@ -55,7 +56,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     supersedePlayCall();
     home = d.offenseHome;
     count = null;
-    hutHeld = caught = ran = thrown = false;
+    hutHeld = caught = ran = thrown = hit = false;
     audio.setSituation({
       down: d.down,
       togo: d.togo,
@@ -238,8 +239,14 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     on(EV.TOUCHDOWN, (d) => (d.kind === "complete" || (thrown && d.kind === undefined)) && contact());
   }
   on(EV.INCOMPLETE, () => fx("bounce"));
-  on(EV.TACKLE_MISS, () => fx("hit"));
-  on(EV.SACK, () => fx("sack"));
+  on(EV.TACKLE_MISS, () => hit || fx("hit"));
+  on(EV.CONTACT, (d) => {
+    if (hit) return;
+    hit = true;
+    if (d.kind === "sack") fx("sack");
+    else if (catchOnYac && (d.kind === "complete" || d.kind === "int" || d.kind === "run")) fx("hit");
+  });
+  on(EV.SACK, () => hit || fx("sack"));
   on(EV.HITCH, () => fx("tick"));
   on(EV.BEAT, (d) => audio.sfx("tick", { accent: d.index === 0 }));
   // The whistle comes just ahead of what happened: it waits a tick for that,
@@ -249,7 +256,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     if (!whistleDue) return;
     whistleDue = false;
     // (First Person's own whistle gate counts on no delay.)
-    fx(big ? "whistle" : "whistleShort", catchOnYac ? { delay: 0.2 } : undefined);
+    fx(big ? "whistle" : "whistleShort", catchOnYac ? { delay: hit ? 0 : 0.2 } : undefined);
   };
   on(EV.WHISTLE, () => {
     quiet();
@@ -267,7 +274,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
   on(EV.RESULT, (d) => {
     const gain = d.kind === "complete" || d.kind === "run" || d.kind === "scramble";
     const kind = d.td ? "td" : gain ? (d.yards >= 20 ? "bigPlay" : d.firstDown ? "firstDown" : d.yards > 0 ? "complete" : "incomplete") : REACT[d.kind];
-    if (catchOnYac && !d.td && (ran || d.kind === "int" || d.kind === "run")) {
+    if (catchOnYac && !hit && !d.td && (ran || d.kind === "int" || d.kind === "run")) {
       const s = getState && getState();
       const ended = s && s.result && asPlayed(s.result);
       if (!(ended && (ended.oob || (ended.td && ended !== s.result)))) fx("hit");

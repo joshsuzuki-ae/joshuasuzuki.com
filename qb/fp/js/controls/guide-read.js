@@ -5,6 +5,7 @@ import { pocketMoves } from "../pocket.js";
 import { FREE_GUIDE } from "./guide-free.js";
 import { explainGrade } from "./guide-grade.js";
 import { isShort } from "./guide-place.js";
+import { dropClass, inStruggle } from "../../../js/app/play-moment.js";
 
 const GOAL = 100;
 
@@ -19,6 +20,8 @@ export function playOf(s) {
     drift: s.dropKey === "screenDrift",
     canMove: !!(s.setup && s.setup.scramble),
   };
+  // (What tells a quick drop from a deep one on the measured clock.)
+  if (d.was !== undefined) play.depth = dropClass(d);
   if (!freeOn(s)) return play;
   const c = s.playDef || CONCEPTS[s.concept] || {};
   const from = freeFrom(s);
@@ -114,7 +117,7 @@ export function createReader(ctx) {
       const entry = app.lastEntry;
       if (aside) o.phase = "aside";
       else if (pre) o.phase = app.huddle || (ctx.atLine && !ctx.atLine()) ? "huddle" : "line";
-      else if (s.phase === "live" && !app.runFilm) o.phase = "live";
+      else if (s.phase === "live" && !app.runFilm && !inStruggle(s)) o.phase = "live";
       else if (s.phase === "dead" && !app.postPlay && !app.runFilm && !app.replay && entry) o.phase = "post";
       else o.phase = "after";
       o.stage = app.flow ? (app.flow.lineReplay ? "line" : app.flow.stage) : "line";
@@ -162,7 +165,7 @@ export function createReader(ctx) {
       o.holding = !!(s.ball && s.ball.state === "held");
       o.pulled = !!s.qbPulled;
       o.choosing = !!(app.pocket && app.pocket.mode === "choose");
-      o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner);
+      o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner && !inStruggle(s));
       o.thrown = pre ? null : thrownOf(s);
       o.moved = pre || play.kind !== "pass" ? null : movedOf(s, app);
       if (play.free && !pre && play.kind === "pass") {
