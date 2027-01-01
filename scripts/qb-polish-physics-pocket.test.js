@@ -84,14 +84,28 @@ test("the pocket keeps its measured shape", () => {
   assert.ok(i > 3.2 && i < 5.6 && i < t, `interior depth at 2 s ${i}`);
 });
 
-test("a held ball gives time for a hitch and then ends in a sack", () => {
+test("a short drop keeps room in front and tackles on the arc", () => {
+  const rows = each((o) => {
+    const s = until(snap({ ...o, concept: "mesh" }), 2);
+    const i = Math.max(...["LG", "C", "RG"].map((l) => s.los - man(s, l).y));
+    const room = s.los - s.qb.y - i;
+    until(s, 2.5);
+    return { room, t: s.los - (man(s, "LT").y + man(s, "RT").y) / 2, depth: s.drop.setDepth };
+  });
+  assert.ok(mean(rows.map((r) => r.room)) > 2.2);
+  const t = mean(rows.map((r) => r.t));
+  const depth = mean(rows.map((r) => r.depth));
+  assert.ok(t > depth - 1.8 && t < depth + 0.3, `tackles ${t} on a ${depth} yd drop`);
+});
+
+test("a held ball gives time for the progression and then ends in a sack", () => {
   each((o) => {
     const s = snap(o);
-    until(s, Math.min(s.lastBeat, s.drop.setTime + 1.3));
-    if (!s.rushers.some((r) => !r.rush.blockerId)) assert.ok(live(s), "sacked before a hitch");
+    until(s, s.lastBeat);
+    if (!s.rushers.some((r) => !r.rush.blockerId)) assert.ok(live(s), "sacked before the last beat");
     until(s, 12);
     assert.ok(s.tackle || s.result?.kind === "sack", "never sacked");
-    assert.ok(s.t - s.drop.setTime < 6.5);
+    assert.ok(s.t - s.drop.setTime < 6.5 && s.t - s.lastBeat < 4.5, `sacked ${s.t - s.lastBeat} s after the last beat`);
   });
 });
 
