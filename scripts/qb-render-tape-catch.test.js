@@ -33,7 +33,7 @@ test.before(async () => {
 // Plays to try, in order. The first that still fits is used, since the
 // simulation keeps changing under them.
 const SLOW = [["2027-01-03", "mccarthy", "best"], ["2026-12-29", "johnson", "short"], ["2027-01-25", "johnson", "best"], ["2026-12-30", "johnson", "short"], ["2027-01-11", "johnson", "best"]];
-const DEEP = [["2026-12-28", "mcvay", "deep"], ["2027-02-03", "reid", "best"], ["2027-01-03", "mcvay", "deep"], ["2026-12-29", "mcvay", "deep"], ["2026-12-28", "reid", "best"], ["2027-01-06", "reid", "deep"]];
+const DEEP = [["2026-12-28", "mcvay", "deep"], ["2027-02-03", "reid", "best"], ["2027-01-03", "mcvay", "deep"], ["2026-12-29", "mcvay", "deep"], ["2026-12-28", "reid", "best"], ["2027-01-06", "reid", "deep"], ["2027-02-06", "shanahan", "deep"], ["2027-02-03", "reid", "deep", 0.4], ["2027-01-11", "mcvay", "deep"]];
 
 const days = {};
 const dayOf = (date) => (days[date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8")));
