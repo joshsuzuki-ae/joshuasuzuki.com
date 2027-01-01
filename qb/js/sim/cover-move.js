@@ -14,9 +14,9 @@
 //   openT  when he first opened his hips, or null
 //   gaits  [{ t, gait }] each change of how he means to move
 
-import { clamp, lerp } from "./geom.js";
+import { clamp, lerp, angleDiff } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
-import { hypot, sin, cos, log, exp } from "./math.js";
+import { hypot, sin, cos, atan2, log, exp } from "./math.js";
 import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } from "./players.js";
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
@@ -36,6 +36,14 @@ export const COVER = {
   openFor: 0.12, // seconds of asking before he does
   shut: 0.7, // under this share of his pedal he squares up again
   hold: 0.6, // least seconds his hips stay open
+  // Which way his body faces (coverFace).
+  face: {
+    drift: 2.5, // yd/s under which a man with open hips keeps the facing he has
+    unwind: 4, // radians he will go the long way round to undo a turn just made
+    sure: 1, // radians that way has to save, so a turn just begun carries on
+    forget: 1, // seconds over which that turn is forgotten
+    rate: 7.5, // rad/s, as integrate() turns him
+  },
   brake: 0.9,
   turn: 0.75,
   drive: 1,
@@ -248,6 +256,7 @@ export function startCover(state, d) {
     peak: 0, sink: false, meet: null, roll: 0, fast: false, path: null, look: true,
     slack: g.range(-1, 1), back: a.t === "man" && !!r && r.y < state.los - 2.5, broke: false, low: false,
     reads: !deep && !(state.drop.run || state.drop.rpo || state.drop.option || state.drop.shovel), read: null,
+    wound: 0, face: null,
   };
 }
 
@@ -1093,4 +1102,28 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
     if (inStride(state, d, tx, ty, remain, dt)) return;
   }
   steer(d, tx, ty, dt, BALL);
+}
+
+// Turns his body for this step, after coverage has moved him. His hips and
+// what he watches (d.faceTarget) stay as they are. Drifting with his hips
+// open he holds his facing, and a wide turn soon after another goes back the
+// way he came, so he never winds all the way round.
+export function coverFace(state, d, dt) {
+  const L = d.legs;
+  if (!L || d.attrs.body !== 2 || d.down > 0 || state.drop.run) return;
+  const F = COVER.face;
+  let target = null;
+  if (d.faceTarget) target = atan2(d.faceTarget.y - (d.y + d.vy * dt), d.faceTarget.x - (d.x + d.vx * dt));
+  else if (speedOf(d) > F.drift) target = atan2(d.vy, d.vx);
+  let turn = 0;
+  L.face = d.facing;
+  if (target !== null) {
+    let diff = angleDiff(d.facing, target);
+    const other = diff - Math.sign(diff) * 2 * Math.PI;
+    if (Math.abs(other) < F.unwind && Math.abs(L.wound + other) + F.sure < Math.abs(L.wound + diff)) diff = other;
+    const most = F.rate * dt;
+    turn = clamp(diff, -most, most);
+    L.face = turn === diff ? target : d.facing + turn;
+  }
+  L.wound += turn - (L.wound * dt) / F.forget;
 }
