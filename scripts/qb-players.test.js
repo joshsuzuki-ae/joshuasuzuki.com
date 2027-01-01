@@ -7021,7 +7021,9 @@ test("lineman engagement intent releases cleanly on shed, pumps free-rusher spri
         if (!d.rush) continue;
         const b = d.rush.blockerId ? state.byId[d.rush.blockerId] : null;
         if (d.rush.phase === "engaged") hadContact.add(d.id);
-        if (d.rush.phase === "free" && hadContact.has(d.id) && !shedAt.has(d.id)) shedAt.set(d.id, { t: now, blockerId: d.rush.blockerId });
+        // (A rusher let go in the struggle without having won his block has neither shed it nor set off on a rush.)
+        const letGo = !!state.tackle && hadContact.has(d.id) && !shedAt.has(d.id) && !(d.rush.engagedT >= d.rush.winT);
+        if (d.rush.phase === "free" && hadContact.has(d.id) && !shedAt.has(d.id) && !letGo) shedAt.set(d.id, { t: now, blockerId: d.rush.blockerId });
         const itD = byId.get(d.id);
         const itB = b ? byId.get(b.id) : null;
         // Pre-contact far approach should not engage into empty air.
@@ -7052,7 +7054,7 @@ test("lineman engagement intent releases cleanly on shed, pumps free-rusher spri
         if (d.rush.phase === "free") {
           const qd = Math.hypot(d.x - state.qb.x, d.y - state.qb.y);
           if (qd < 1.6 && itD.pose.handTarget && itD.pose.handTarget.role === "sackReach") sawSackReach = true;
-          if (qd > 2.5 && state.t >= 0.5 && itD.pose.kind === "rush") {
+          if (qd > 2.5 && state.t >= 0.5 && itD.pose.kind === "rush" && !letGo) {
             const armLen = (m.rig.DIM.upperArm + m.rig.DIM.foreArm) * itD.J.k;
             const e0 = Math.hypot(itD.J.arms[0].hand[0] - itD.J.arms[0].sh[0], itD.J.arms[0].hand[1] - itD.J.arms[0].sh[1], itD.J.arms[0].hand[2] - itD.J.arms[0].sh[2]) / armLen;
             const e1 = Math.hypot(itD.J.arms[1].hand[0] - itD.J.arms[1].sh[0], itD.J.arms[1].hand[1] - itD.J.arms[1].sh[1], itD.J.arms[1].hand[2] - itD.J.arms[1].sh[2]) / armLen;
@@ -7440,7 +7442,9 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
             if (faceRate > maxBeatenFaceRate) maxBeatenFaceRate = faceRate;
           }
           if (state.phase === "air" && isTrench && pr) {
-            if (faceRate > maxThrowTrenchFaceRate) maxThrowTrenchFaceRate = faceRate;
+            // (A defender caught mid-turn at the release, where he may turn at 8 rad/s, brakes down to 5 at 45 rad/s².)
+            const braking = p.side === "D" && !!state.throwInfo && state.t - state.throwInfo.t < 0.1 && pr.faceRate <= 8.01 && faceRate <= pr.faceRate - 40 * dt;
+            if (!braking && faceRate > maxThrowTrenchFaceRate) maxThrowTrenchFaceRate = faceRate;
             if ((pr.made === "free:back" && made === "free") || (pr.made === "free" && made === "free:back")) {
               fbThrowSwaps++;
               if (upperDv > maxFbThrowUpperDv) maxFbThrowUpperDv = upperDv;
@@ -7498,7 +7502,7 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
             }
           }
 
-          nextPrev.set(p.id, { x: it.x, y: it.y, vx, vy, hasV: !!pr, face: it.pose.face, made, upperPts, upperV });
+          nextPrev.set(p.id, { x: it.x, y: it.y, vx, vy, hasV: !!pr, face: it.pose.face, faceRate, made, upperPts, upperV });
         }
         prev.clear();
         for (const [k, v] of nextPrev) prev.set(k, v);
@@ -7506,7 +7510,7 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
         for (const it of list) {
           const J = it.J;
           const upperPts = [J.chest, J.head, J.arms[0].sh, J.arms[0].elbow, J.arms[0].hand, J.arms[1].sh, J.arms[1].elbow, J.arms[1].hand].map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
-          prev.set(it.p.id, { x: it.x, y: it.y, vx: 0, vy: 0, hasV: false, face: it.pose.face, made: captured.made(it.p.id), upperPts, upperV: null });
+          prev.set(it.p.id, { x: it.x, y: it.y, vx: 0, vy: 0, hasV: false, face: it.pose.face, faceRate: 0, made: captured.made(it.p.id), upperPts, upperV: null });
         }
       }
       now += dt;
@@ -7590,8 +7594,10 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
               if (pr.has && vx * pr.vx + vy * pr.vy < 0 && Math.hypot(vx, vy) > 2.5 && Math.hypot(pr.vx, pr.vy) > 2.5) vFlips++;
               const df = angDiff(it.pose.face, pr.face);
               const dsf = angDiff(p.facing, pr.sf);
-              // (Turns in the struggle after a tackle's contact are not trench turns.)
-              if (pr.has && !state.tackle && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
+              // (Turns in the struggle after a tackle's contact are not trench turns. Nor is a rusher on his way in
+              // turning onto his path and then bending with it, while he is drawn turning as the simulation turns him.)
+              const bends = !!p.rush && p.rush.phase === "approach" && df * dsf > 0 && Math.abs(dsf) > 0.04 && Math.abs(angDiff(it.pose.face, p.facing)) < 0.1;
+              if (pr.has && !state.tackle && !bends && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx, vy, face: it.pose.face, sf: p.facing, df, has: true });
             } else {
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx: 0, vy: 0, face: it.pose.face, sf: p.facing, df: 0, has: false });
@@ -7683,6 +7689,7 @@ test("engaged blockers keep both hands on the chest or pads below the rusher's s
     let reachFarReachable = 0;
     let reachFarOff15 = 0;
     let reachFarOff25 = 0;
+    let shaped = false;
 
     for (const [formation, concept, coverage, seed] of plays) {
       const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
@@ -7763,6 +7770,7 @@ test("engaged blockers keep both hands on the chest or pads below the rusher's s
 
       stepFrame(true);
       m.engine.command(state, { type: "snap" });
+      if (state.pocket) shaped = true;
       for (let f = 1; f <= 200 && state.phase !== "dead"; f++) {
         m.engine.step(state);
         stepFrame(false);
@@ -7773,7 +7781,8 @@ test("engaged blockers keep both hands on the chest or pads below the rusher's s
     assert.strictEqual(abvOwnSh, 0, `scale ${scale}: blocker hand rose >0.05 yd above own shoulder ${abvOwnSh}/${olArmFrames} times`);
     assert.strictEqual(abvFoeRim, 0, `scale ${scale}: blocker hand rose above rusher helmet rim ${abvFoeRim}/${olArmFrames} times`);
     assert.strictEqual(abvFoeSh, 0, `scale ${scale}: blocker hand rose above rusher shoulder line ${abvFoeSh}/${olArmFrames} times (max=+${maxOverFoeSh.toFixed(3)} yd)`);
-    assert.ok(reachFarFrames > 600 && reachFarReachable > 400, `scale ${scale}: expected outside-reach far-hand frames, got ${reachFarFrames} (${reachFarReachable} reachable)`);
+    // (The shaped pocket holds a rusher's chest to the quarterback and his blocker square to him, so outside reaches are rare there: about 100-250 frames in these plays.)
+    assert.ok(reachFarFrames > (shaped ? 60 : 600) && reachFarReachable > (shaped ? 50 : 400), `scale ${scale}: expected outside-reach far-hand frames, got ${reachFarFrames} (${reachFarReachable} reachable)`);
     assert.ok(reachFarGapSum / reachFarFrames < 0.18, `scale ${scale}: outside-reach far-hand mean gap=${(reachFarGapSum / reachFarFrames).toFixed(3)} yd (expected < 0.18)`);
     assert.ok(reachFarOff15 / reachFarReachable < 0.2, `scale ${scale}: reachable outside-reach far hand >0.15 yd off rusher on ${(100 * reachFarOff15 / reachFarReachable).toFixed(1)}% (${reachFarOff15}/${reachFarReachable})`);
     assert.ok(reachFarOff25 / reachFarReachable < 0.03, `scale ${scale}: reachable outside-reach far hand >0.25 yd off rusher on ${(100 * reachFarOff25 / reachFarReachable).toFixed(1)}% (${reachFarOff25}/${reachFarReachable})`);
@@ -8672,8 +8681,9 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
   // 2. End-to-end slow-motion, teach-tape hold, pause hold, and choice open/close
   // on Shanahan Gun Trips Drift vs Cover 1. Each case is a win more than
   // 2.5 yd from the quarterback. The blocker's offset can still depend on
-  // the step size, mostly nearer him (seed 9 d_RDT, won at 1.9 yd, is a
-  // known fault) and on some farther wins too.
+  // the step size, mostly late in the struggle after a tackle, once he has
+  // chased his man into the pile (seed 11 d_LE, won at 3.5 yd, is a known
+  // fault).
   const play = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
   const makeDrift = (seed) => {
     const s = m.engine.createSnap({
@@ -9061,7 +9071,10 @@ test("play-clock rewind cuts leftover offsets across mid-play, hold, air, post-w
   const TAPE_PHASES = ["presnap", "live", "air", "yac", "dead"];
   const playDef = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
 
-  function recordPlay({ seed, throwAt = null, targetId = "o_Y" }) {
+  // (On the measured movement blocks hold longer: the ball is held until `afterWin` seconds past the first win, 3 s at the most.)
+  const firstWin = (s) => Math.min(Infinity, ...s.defense.map((r) => (r.rush && Number.isFinite(r.rush.shedAt) ? r.rush.shedAt : Infinity)));
+  const heldForWin = (s, from, afterWin) => s.physics === 2 && s.t < Math.min(firstWin(s) + afterWin, from + 3);
+  function recordPlay({ seed, throwAt = null, afterWin = 0, targetId = "o_Y" }) {
     const s = m.engine.createSnap({
       seed, knobs: m.knobs.KNOBS, los: 35, ballX: 29.75, dir: 1, down: 1, togo: 10,
       formation: "gunTrips", concept: "drift", kill: null, coverage: "cover1",
@@ -9071,8 +9084,8 @@ test("play-clock rewind cuts leftover offsets across mid-play, hold, air, post-w
     m.engine.command(s, { type: "snap" });
     const frames = [];
     let thrown = false;
-    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
-      if (throwAt !== null && !thrown && s.t >= throwAt) {
+    for (let i = 0; i < 600 && s.phase !== "dead"; i++) {
+      if (throwAt !== null && !thrown && s.t >= throwAt && !heldForWin(s, throwAt, afterWin)) {
         m.engine.command(s, { type: "throw", id: targetId, throwType: "touch" });
         thrown = true;
       }
@@ -9149,9 +9162,12 @@ test("play-clock rewind cuts leftover offsets across mid-play, hold, air, post-w
 
   // 1. Teach tape restarted from mid-play (live), during a hold, in the air,
   // and after the whistle (both inside a running tape and from live dead).
-  const { s, frames } = recordPlay({ seed: 8, throwAt: 2.59, targetId: "o_Y" });
+  const afterWin = 0.15;
+  const { s, frames } = recordPlay({ seed: 8, throwAt: 2.59, afterWin, targetId: "o_Y" });
   const phaseOf = (idx) => TAPE_PHASES[frames[idx][frames[idx].length - 1]] ?? "live";
-  const liveIdx = frames.findIndex((_, i) => i >= 145 && phaseOf(i) === "live");
+  // (The mid-play stop comes 0.1 s after that throw is called, while the ball is still in hand.)
+  const fromIdx = s.physics === 2 && Number.isFinite(firstWin(s)) ? Math.max(145, Math.round((firstWin(s) + afterWin + 0.1) / DT)) : 145;
+  const liveIdx = frames.findIndex((_, i) => i >= fromIdx && phaseOf(i) === "live");
   const airIdx = frames.findIndex((_, i) => phaseOf(i) === "air");
   const deadIdx = frames.length - 1;
   assert.ok(liveIdx >= 145, "expected live frame after a won block");
@@ -10486,7 +10502,7 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
           if (q === it || Math.hypot(q.x - it.x, q.y - it.y) > 2.5) continue;
           if (J.legs.some((L) => q.J.legs.some((R) => Math.min(dist(L.knee, R.knee), dist(L.knee, R.ankle), dist(L.ankle, R.knee)) / k < 0.12))) knees += DT;
         }
-        if (it.p.side === "D" && captured.surge(id) !== 0 && (!last || Math.hypot(it.p.vx, it.p.vy) < Math.hypot(last.p.vx, last.p.vy))) last = it;
+        if (it.p.side === "D" && captured.fights(id) && (!last || Math.hypot(it.p.vx, it.p.vy) < Math.hypot(last.p.vx, last.p.vy))) last = it;
       }
     }
     const tag = `${concept} at ${scale}`;
@@ -10495,7 +10511,8 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
     kneeT += knees; allT += t;
     assert.ok(steps / t > 1.5, `${tag}: ${(steps / t).toFixed(1)} steps a second`);
 
-    // The same moment sought cold in a replay has the fight on it.
+    // The same moment sought cold in a replay has the fight on it. (Asked of
+    // `fights`: a fighting rusher's surge is 0 when the helmets are close.)
     assert.ok(last, `${tag}: no rusher fighting`);
     const cold = m.captured.createCaptured(lib);
     const again = (snapped) => {
@@ -10506,7 +10523,7 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
       return men;
     };
     const sought = again(true).find((it) => it.p === last.p);
-    assert.notEqual(cold.surge(last.p.id), 0, `${tag}: no fight on a sought replay frame`);
+    assert.ok(cold.fights(last.p.id), `${tag}: no fight on a sought replay frame`);
     const held = again(false).find((it) => it.p === last.p);
     const drift = Math.max(dist(sought.J.chest, held.J.chest), ...legs(sought.J).map((v, i) => dist(v, legs(held.J)[i])));
     assert.ok(drift < 0.02, `${tag}: a sought frame drifts ${drift.toFixed(3)} yd`);
@@ -10518,9 +10535,9 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
       view.t = at; view.phase = phase; now += DT;
       const ctx = { state: view, lead: 0, playDt: dt, snap: false, replay: true };
       for (const { p, pose, x, y } of list) ahead.joints({ p, pose, x, y }, ctx, now, scale);
-      return list.filter((it) => ahead.surge(it.p.id) !== 0).length;
+      return list.filter((it) => ahead.fights(it.p.id)).length;
     };
-    const coldly = list.filter((it) => cold.surge(it.p.id) !== 0).length;
+    const coldly = list.filter((it) => cold.fights(it.p.id)).length;
     show(0.5, "live", DT);
     show(0.5 + DT, "live", DT);
     assert.equal(show(state.t, state.phase, 0.1), coldly, `${tag}: seeking forward leaves men out of the fight`);
