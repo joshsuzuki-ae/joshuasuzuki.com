@@ -1,10 +1,12 @@
 // What the simulation says about one pass-protection rep. Read only.
 // Fields a snap lacks come back as null, so that the rep can choose for
 // itself.
-import { blockAt, replayed, meshOf, tackleAt } from "../../../sim-read.js";
+import { blockAt, replayed, meshOf, tackleAt, measured } from "../../../sim-read.js";
 import { hash } from "../../math.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { freedState, showShed } from "../../../../../js/gameday/motion.js";
+import { runStep } from "../../../../../js/sim/route-run.js";
+import { brake } from "../../../../../js/sim/players.js";
 
 export const RUSHES = ["speed", "power", "inside", "swim"];
 const ALIAS = { bull: "power", counter: "inside", spin: "inside", rip: "speed", edge: "speed", longarm: "power" };
@@ -95,6 +97,69 @@ function usualOf(s, b) {
   return sum / n;
 }
 
+// ---- Where a man running a route will be.
+export const AHEAD = { n: 12, h: 0.1 };
+const tracks = new WeakMap(), spot = { x: 0, y: 0 };
+// Half a man's width as the picture spaces men (motion.js).
+const girthOf = (p) => (p && (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE") ? 0.45 : 0.31);
+
+// The path a play fake lays out for its back, while he is on it.
+function fakeOf(s, p) {
+  const F = s.playAction;
+  return F && F.path && F.path.xs && F.path.xs.length > 1 && F.rb === p.id && F.off == null && F.then === "route" && F.exit && s.t < F.out - 1e-6 ? F : null;
+}
+function fakeAt(P, t, o) {
+  const n = P.xs.length - 1, f = Math.min(n, Math.max(0, t * 60)), i = Math.min(n - 1, Math.floor(f)), u = f - i;
+  o.x = P.xs[i] + (P.xs[i + 1] - P.xs[i]) * u; o.y = P.ys[i] + (P.ys[i + 1] - P.ys[i]) * u;
+}
+// Whether his route can be run ahead. A route the coverage chooses is not
+// foreseen, nor one he has been knocked off or has left.
+function foreseen(s, p) {
+  const r = p.route, run = r && r.run;
+  if (!measured(s) || replayed(s) || !run || run.left || run.covert || !Array.isArray(run.legs) || !run.legs[run.k] || !Array.isArray(r.pts)) return false;
+  if (p.busted || (p.routeKey && r.key && r.key !== p.routeKey && !p.jetSnap)) return false;
+  if (!p.attrs || p.attrs.body !== 2 || p.contact || s.scramble || s.rpoRun || (s.phase !== "live" && s.phase !== "air")) return false;
+  if (s.phase === "air" && s.ball && s.ball.targetId === p.id) return false;
+  return p.status === "route" || p.status === "check";
+}
+// His spots every AHEAD.h seconds from now, in the simulation's yards, run
+// on a copy of him. Kept for a few frames and shared by the pairs.
+function trackOf(s, p) {
+  let T = tracks.get(p);
+  if (T && s.t >= T.t && s.t - T.t < 0.09 && Math.abs(p.x - T.x0) + Math.abs(p.y - T.y0) < 1.5) return T;
+  if (!T) tracks.set(p, (T = { t: 0, x0: 0, y0: 0, at: new Float64Array(2 * (AHEAD.n + 2)) }));
+  T.t = s.t; T.x0 = p.x; T.y0 = p.y;
+  const r = p.route, F = fakeOf(s, p), o = F ? F.exit : p;
+  const g = { x: o.x, y: o.y, vx: o.vx || 0, vy: o.vy || 0, attrs: p.attrs, fatigue: p.fatigue, held: 1, faceTarget: null, startAt: p.startAt || 0, route: { pts: r.pts, idx: r.idx || 0, run: { ...r.run } } };
+  const run = g.route.run;
+  let t = F ? F.out : s.t, over = false, blind = false, ox = 0, oy = 0;
+  const q = spot;
+  if (F) { fakeAt(F.path, s.t, q); ox = p.x - q.x; oy = p.y - q.y; }
+  T.at[0] = p.x; T.at[1] = p.y;
+  for (let i = 1; i < AHEAD.n + 2; i++) {
+    const to = s.t + i * AHEAD.h;
+    if (F && to <= F.out) fakeAt(F.path, to, q);
+    else {
+      const n = Math.max(1, Math.ceil((to - t) * 30 - 1e-6)), h = (to - t) / n;
+      for (let j = 0; j < n && h > 0; j++) {
+        t += h;
+        // Coming to a spot where the coverage decides what he does, he is
+        // taken to run straight on.
+        const L = run.legs[run.k];
+        if (!blind && run.dep >= 0 && L.j >= run.dep && L.l - ((g.x - L.ax) * L.ux + (g.y - L.ay) * L.uy) < 4) blind = true;
+        if (!blind) {
+          if (!over) { const res = runStep(g, t, h); over = res !== "run" && res !== "wait"; }
+          if (over) brake(g, h);
+        }
+        g.x += g.vx * h; g.y += g.vy * h;
+      }
+      q.x = g.x; q.y = g.y;
+    }
+    T.at[i * 2] = q.x + ox; T.at[i * 2 + 1] = q.y + oy;
+  }
+  return T;
+}
+
 // A reader for one rep.
 export function createReader(spec) {
   const sim = spec.sim, a = sim && sim.a, b = sim && sim.b, scale = (sim && sim.scale) || 1;
@@ -118,6 +183,7 @@ export function createReader(spec) {
       if (!!d.rush.edge === !!r0.edge) nth++;
     }
   }
+  const passers = [], pool = [];
   // When he is due to come free. A replay keeps only the last time, which
   // belongs to this rep if the rep ended then.
   function shedAt(s, r) {
@@ -281,6 +347,33 @@ export function createReader(spec) {
       aim[0] = c.x / scale; aim[1] = c.y / scale;
       return aim;
     },
+    // Teammates of the blocker within `reach` of (x, y) who keep to their
+    // own path past a pair (canGive in director.js), in the pair's yards.
+    // Defenders are left out, since some may be hidden from the viewer.
+    // `track`: where his route takes him, every AHEAD.h seconds, when that
+    // can be told.
+    passers(x, y, reach) {
+      passers.length = 0;
+      const s = stateOf(spec);
+      if (!s || !a || !b || s.phase === "dead" || !Array.isArray(s.offense)) return passers;
+      const X = x * scale, Y = y * scale, far = reach * scale;
+      for (const p of s.offense) {
+        if (!p || Math.abs(p.x - X) > far || Math.abs(p.y - Y) > far || p === a || p === s.qb || p.down > 0 || p.block || p.screenBlock) continue;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+        const o = pool[passers.length] || (pool[passers.length] = {});
+        o.id = p.id; o.x = p.x / scale; o.y = p.y / scale; o.vx = (p.vx || 0) / scale; o.vy = (p.vy || 0) / scale; o.girth = girthOf(p);
+        o.track = null;
+        if (foreseen(s, p)) {
+          const T = trackOf(s, p), u = (s.t - T.t) / AHEAD.h, K = o.own || (o.own = new Float64Array(2 * (AHEAD.n + 1)));
+          K[0] = o.x; K[1] = o.y;
+          for (let j = 2; j < K.length; j++) K[j] = (T.at[j] + (T.at[j + 2] - T.at[j]) * u) / scale;
+          o.track = K;
+        }
+        passers.push(o);
+      }
+      return passers;
+    },
+    girth: (k) => girthOf(k ? b : a),
     // The quarterback, in the pair's yards.
     aim() {
       const s = stateOf(spec), q = s && s.qb;
