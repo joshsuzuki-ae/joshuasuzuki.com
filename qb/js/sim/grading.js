@@ -6,7 +6,7 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, heldForRide, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -1408,7 +1408,7 @@ function onTimeAnswer(state, an, ti, view) {
   const rd = view.answers.length ? view.answers.find((x) => x.id === ti.targetId) : view.clockNoAnswer ? (view.isAnswer(view.lead) && view.lead.id === ti.targetId ? view.lead : null) : an.reads.find((x) => x.id === an.bestId && x.id === ti.targetId);
   if (!rd) return null;
   const d = (ti.commandT ?? ti.t) - rd.idealT;
-  return d >= -LEAD && d <= state.knobs.rhythmWidth ? rd : null;
+  return (d >= -LEAD || heldForRide(state, rd, ti.commandT ?? ti.t)) && d <= state.knobs.rhythmWidth ? rd : null;
 }
 
 // What a throw's error owes to the player: he could have called protection,
