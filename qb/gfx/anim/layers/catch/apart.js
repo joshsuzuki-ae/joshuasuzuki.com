@@ -181,7 +181,7 @@ export function stepApart(C, m, F, f, dt, cut) {
   // Just cut in, the other man may not have been stepped yet.
   let extra = null;
   if (going && cut) {
-    extra = C.def ? f.rec : f.foe && f.foeD < (breaks(s, f.foe.p) ? 1.7 : 1.5) ? f.foe : null;
+    extra = C.def ? f.rec : f.foe && f.foeD < (breaks(s, f.foe.p) ? 1.7 + (f.wide || 0) : 1.5) ? f.foe : null;
     if (extra && (extra.p.id === m.id || F.man(extra.p.id))) extra = null;
   }
   const k = Math.max(1, F.scale || 1);

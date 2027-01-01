@@ -302,6 +302,19 @@ test("where he meets the ball is foreseen from the throw alone, and remembered a
     const far = Math.hypot(g.x - f.tx, g.y - f.ty);
     if (far < nd && M.flight.breaks(s, d)) { nd = far; near = d; his = g; }
   }
+  if (s.physics === 2 && b.aim) {
+    // Beaten by the throw, he is foreseen at the spot short of it.
+    const was = b.short, off = { x: b.target.x + (b.target.x < 26 ? 1.2 : -1.2), y: b.target.y };
+    b.short = null;
+    const there = M.flight.arrival({ ...f, tx: off.x, ty: off.y }, s, me, {});
+    b.short = { miss: 1.2, beaten: true, ...off, gap: 1.2 };
+    assert.deepEqual(M.flight.arrival(f, view(s), view(me), {}), there, "he heads for the spot short of the ball");
+    const own = M.flight.ownOff({ ...f, short: b.short, wide: 0 }, off.x, off.y);
+    assert.ok(own < 1, `a defender counts him ${own} yd off`);
+    delete b.short;
+    M.flight.arrival(f, view(s), view(me), {});
+    b.short = was;
+  }
   let last = me;
   for (let i = 0; i < 120 && s.ball.state === "air"; i++) {
     last = { x: me.x, y: me.y, vx: me.vx, vy: me.vy };

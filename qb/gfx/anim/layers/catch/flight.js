@@ -2,6 +2,8 @@
 // While it flies this reads only the shape of the throw and the players
 // on screen. How it ended is read once it has.
 import { ballHeightAt, THROW_TYPES } from "../../../../js/sim/ball.js";
+import * as arc from "../../../../js/sim/ball.js";
+import * as rpo from "../../../../js/sim/rpo-run.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
 import * as sim from "../../../../js/sim/players.js";
@@ -22,7 +24,7 @@ function flightOf(F) {
     f = {
       of: null, key: NaN, on: false, air: false, was: false, ended: false, b: null, id: "", flip: false,
       T: 0, lag: 0, now: 0, left: 0, meetT: 0, step: DT, bx: 0, by: 0, fx: 0, fy: 0, tx: 0, ty: 0, ux: 0, uy: 1, len: 1,
-      along: 0, across: 0,
+      along: 0, across: 0, short: null, wide: 0, span: 1.6, foeE: 99,
       at: [0, 0, 0], meet: [0, 0, 0], vel: [0, 0, 0], last: [0, 0, 0], lastT: 0, seen: false,
       since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0], rest: [0, 0, 0], run: null, rival: 0, whole: false, scale: 1, lift: null,
       rec: null, foe: null, foeD: 99, recAt: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, recT: -1, settle: 0, shown: 0, skew: 0, other: "", stamp: null,
@@ -71,7 +73,7 @@ function begin(f, F, s, b) {
   f.lag = !f.flip && s.qb && itemOf(F, s.qb.id) ? releaseLag(b) : 0;
   f.bx = f.by = 0; f.seen = false; f.air = false; f.ended = false;
   f.since = 0; f.taker = ""; f.loose = f.touched = false; f.why = "";
-  f.foe = null; f.other = ""; f.foeD = 99; f.endT = f.T; f.recT = -1;
+  f.foe = null; f.other = ""; f.foeD = f.foeE = 99; f.endT = f.T; f.recT = -1;
   // The simulation settles the catch on its first step at or past T.
   f.settle = clamp(Math.ceil((f.key + f.T) / DT - 1e-4) * DT - f.key, f.T, f.T + DT);
   f.skew = 0; f.run = null; f.rival = 0; f.whole = false;
@@ -86,6 +88,42 @@ function begin(f, F, s, b) {
   f.dice = hash(f.key * 7.13 + f.tx * 3.71 + f.ty * 1.37);
   f.dice2 = hash(f.ty * 5.31 + f.tx * 1.93 + f.key * 2.17);
   f.told = ""; f.toldZ = NaN; f.toe = false;
+  f.short = shortOf(s, b, f.id); f.wide = wideOf(s, f.ty);
+  f.span = 1.6 + f.wide;
+}
+
+// Where the man thrown to comes up short of a throw that beats him, or
+// null. The simulation settles it on the first step of the flight and
+// keeps it on the ball. (Read off the ball: meetSpot would settle it.)
+function shortOf(s, b, id) {
+  const S = b && b.short;
+  if (!S || !S.beaten || !measured(s) || !Number.isFinite(S.x + S.y)) return null;
+  return id && b.targetId && b.targetId !== id ? null : S;
+}
+// Yards further off that a defender still contests a deep ball, where
+// he keeps wider of the spot.
+function wideOf(s, y) {
+  const K = arc.CATCH;
+  if (typeof arc.wideShare !== "function" || !K || !measured(s) || !Number.isFinite(s.los)) return 0;
+  const w = arc.wideShare(y - s.los) * (K.wide + (K.deepContest - K.contest));
+  return w > 0 ? w : 0;
+}
+// How far off the ball the receiver counts as being to a defender who
+// would be there first. On a throw that beats him that is how far he is
+// from the spot he made for, or a share of the miss.
+export function ownOff(f, x, y) {
+  const S = f.short;
+  if (!S) return Math.hypot(x - f.tx, y - f.ty);
+  const K = arc.CATCH || {}, share = (K.firstOff ?? 0.6) + ((K.deepFirstOff ?? 0.45) - (K.firstOff ?? 0.6)) * clamp(f.wide / 0.32, 0, 1);
+  return Math.max(Math.hypot(x - S.x, y - S.y), (S.miss || 0) * share);
+}
+// How near the nearest defender counts as being, as the simulation
+// judges a contest, with what a closing man and a second one add.
+function contestOff(f, s, best, bd, second) {
+  if (!best || typeof arc.closingDistance !== "function") return bd;
+  const air = f.ty - s.los, c = foretold.get(best.p), q = c && c.key === f.key && breaks(s, best.p) ? c.at : best.p;
+  const e = arc.closingDistance(q, { x: f.tx, y: f.ty }, arc.CATCH_REACH_T * arc.arrivalShare(air), f.rec ? f.recAt : null);
+  return e - (typeof arc.helpOf === "function" ? arc.helpOf(second, air) : 0);
 }
 
 const hash = (v) => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };
@@ -137,6 +175,7 @@ export function stepFlight(F, dt, cut) {
   const fresh = cut || !f.on || f.of !== s.offense || f.key !== b.releaseT;
   if (fresh) begin(f, F, s, b);
   f.b = b; f.scale = F.scale || 1;
+  if (!f.short && b.short) f.short = shortOf(s, b, f.id);
   if (fresh || f.scale !== (f.lift ? f.lift.scale : 1)) f.lift = BENDS ? arcLift(b, f.scale, ballHeightAt) : null;
   if (dt > 0.002) f.step = dt;
   const lead = F.ctx.lead || 0;
@@ -173,7 +212,7 @@ export function stepFlight(F, dt, cut) {
 // Nearest defender in view to where the ball comes down.
 function scout(f, F) {
   const L = F.items, left = f.left, x = f.meet[0], y = f.meet[1];
-  let best = null, bd = 99;
+  let best = null, bd = 99, second = 99;
   // (A defender running with him is foreseen off where he will be.)
   if (f.rec && f.recT !== F.play.t) {
     arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t;
@@ -183,9 +222,10 @@ function scout(f, F) {
     const it = L[i], p = it.p;
     if (p.side !== "D" || (p.rush && p.rush.phase !== "dropped")) continue;
     const d = left < 1 ? closesIn(f, F.play, it) : closes(it, x, y, left);
-    if (d < bd) { bd = d; best = it; }
+    if (d < bd) { second = bd; bd = d; best = it; } else if (d < second) second = d;
   }
   f.foe = best; f.foeD = bd;
+  f.foeE = f.short ? contestOff(f, F.play, best, bd, second) : bd;
   if (BENDS) f.rival = rivalOf(f, F);
   // A teammate nearer the spot than the man it was meant for.
   f.other = "";
@@ -227,10 +267,11 @@ export function closesIn(f, s, it) {
     // he looked last, so that says nothing here.)
     if (d > 3 + f.left * 10) return d - f.left * 10;
     let c = foretold.get(p);
-    if (!c) foretold.set(p, (c = { t: NaN, key: NaN, x: 0, y: 0, d: 0 }));
+    if (!c) foretold.set(p, (c = { t: NaN, key: NaN, x: 0, y: 0, d: 0, at: { x: 0, y: 0, vx: 0, vy: 0 } }));
     if (c.t !== s.t || c.key !== f.key || c.x !== p.x || c.y !== p.y) {
       arrival(f, s, p, probe, true);
       c.t = s.t; c.key = f.key; c.x = p.x; c.y = p.y; c.d = Math.hypot(f.tx - probe.x, f.ty - probe.y);
+      c.at.x = probe.x; c.at.y = probe.y; c.at.vx = probe.vx; c.at.vy = probe.vy;
     }
     return c.d;
   }
@@ -443,7 +484,11 @@ function runOut(f, s, p, out, def, n, el) {
   const B = ahead.ball;
   B.T = f.T; B.from.x = ahead.qb.x = f.fx; B.from.y = ahead.qb.y = f.fy; B.target.x = f.tx; B.target.y = f.ty; B.targetId = null;
   ahead.los = Number.isFinite(s.los) ? s.los : -1e3;
-  const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
+  // A throw that beats him is run at a spot off to one side of it.
+  const S = def ? null : shortOf(s, s.ball || f.b, p.id);
+  const bx = clamp(S ? S.x : f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(S ? S.y : f.ty, END_LINE_OPP - 0.4);
+  const R = s.rpoRun && RPO && s.drop ? s.rpoRun : null;
+  const scripted = !!R && def && !!p.ai && !p.rush && R.fam === "rpo" && !!RPO.swarm && !!RPO.squat && !!RPO.bite;
   let react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + (p.faceTarget && !s.tape ? 0 : 0.18) : 0;
   let r = null, comes = false, held = false;
   if (def && own) {
@@ -461,7 +506,8 @@ function runOut(f, s, p, out, def, n, el) {
       held = !!k && k.on === p.id && (k.kind === "screen" || k.kind === "stalk");
     }
   }
-  // Still running his route through a break on the way to the ball.
+  // Still running his route through a break, or round somebody, on the
+  // way to the ball. The path laid out for that already bends round.
   let ch = own && !def && !slips ? chaseOf(p, f.key) : null;
   if (ch && ch.done && !s.tape) ch = null;
   let cx = 0, cy = 0, last = 0, end = null, cutT = 0;
@@ -502,6 +548,7 @@ function runOut(f, s, p, out, def, n, el) {
         mate.vx = (r.vx || 0) + (o.vx - (r.vx || 0)) * u; mate.vy = (r.vy || 0) + (o.vy - (r.vy || 0)) * u;
       }
       if (held) { /* kept where a blocker has him */ }
+      else if (scripted && rpoGoes(f, s, p, e, h)) { /* driven as an RPO sends him */ }
       else if (comes && comesFor(f, h)) { /* downhill to meet the screen */ }
       else if (e >= react) {
         if (!own) sim.steer(g, f.tx, f.ty, h, CLOSE);
@@ -519,6 +566,33 @@ function runOut(f, s, p, out, def, n, el) {
   out.x = g.x; out.y = g.y; out.vx = g.vx; out.vy = g.vy; out.face = g.facing;
   if (comes) { ahead.screen = ahead.throwInfo = g.ai = g.rush = null; }
   return out;
+}
+const RPO = rpo.RPO || null;
+const GO = { speed: 0, arrive: true, vEnd: 0, brake: 1, drive: 1, turn: 1, free: false };
+function goTo(x, y, v, end, h) { GO.speed = v; GO.vEnd = end; sim.steer(body, x, y, h, GO); }
+// The steps an RPO scripts for a defender while the ball is up.
+function rpoGoes(f, s, p, e, h) {
+  const g = body, ai = p.ai, t = f.key + e, top = g.attrs.speed, read = p.id === s.conflictId;
+  const biting = !!ai.rpoBite && t < s.drop.mesh + RPO.bite.hold && !(e > RPO.bite.late);
+  if (read && biting) return true;
+  const dist = Math.hypot(f.tx - g.x, f.ty - g.y), sc = s.screen;
+  if (ai.rpoOn && !(read && ai.rpoBite) && !s.scramble && !s.free) {
+    if (e < ai.ballReact) return true;
+    if (dist <= 10) { goTo(f.tx, f.ty, clamp((dist / Math.max(0.1, f.T - e)) * 1.3, 4, top * RPO.squat.drive), 3.5, h); return true; }
+  } else {
+    const W = RPO.swarm;
+    if (f.ty - s.los <= W.under && !(sc && sc.option) && !(p.blockedUntil > t) && !s.free && e >= (s.rpoBite ? W.bit : W.after) && dist <= W.reach) {
+      goTo(f.tx, Math.max(s.los + 0.5, f.ty + W.up), top * W.pace, top * W.pace, h);
+      return true;
+    }
+    if (!read && ai.rpoFlow && RPO.flow && e < RPO.flow.late && t < ai.rpoFlow.until) return true;
+  }
+  if (sc && sc.option && sc.rules && sc.rules.bubble && RPO.screen && sc.targetId === (f.id || (s.ball && s.ball.targetId)) && !biting && e >= RPO.screen.rally
+    && f.ty <= s.los && Math.abs(g.x - f.tx) <= 12 && g.y - s.los <= 9) {
+    goTo(f.tx + sc.side, s.los + 0.5, top * RPO.screen.rallyPace, top, h);
+    return true;
+  }
+  return false;
 }
 // A defender coming down for a called screen, as the simulation sends him.
 function comesFor(f, h) {
