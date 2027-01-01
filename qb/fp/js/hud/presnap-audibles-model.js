@@ -1,6 +1,7 @@
 // What the audible menu offers and previews.
 import { codeFor } from "../../../js/sim/audible-codes.js";
 import { CONCEPTS, DROPS, FORMATIONS, conceptRoutes, calledRoutes, dropFor, fitPlayName } from "../../../js/sim/offense.js";
+import { refitDrop } from "../../../js/sim/play-clock.js";
 import { playDiagram } from "../play-card.js";
 import { COST, costText, keepsIn } from "./presnap-shared.js";
 
@@ -18,7 +19,7 @@ export function previewState(s, concept) {
   const ref = su.alignment ? form : s.formation;
   const called = concept === su.concept && (su.protection || su.tag) ? calledRoutes(concept, ref, { protection: su.protection, tag: su.tag }) : null;
   const routes = called ? called.routes : conceptRoutes(concept, ref);
-  const dropKey = dropFor(concept, ref);
+  const dropKey = refitDrop(concept, dropFor(concept, ref), c);
   const offense = s.offense.map((p) => ({ ...p }));
   const byRole = {};
   for (const p of offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
