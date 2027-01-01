@@ -80,7 +80,8 @@ export const POCKET = {
   square: 14, // yd/s per second a winner turns onto a quarterback in the pocket
   chase: 0.86, // share of top speed against a quarterback on the move
   // A rusher nobody blocks.
-  free: 0.95,
+  free: 0.92, // share of top speed, as other drivers of a free rusher read it
+  freeGo: 0.95, // and in this pocket
   freeDue: 0.95, // seconds after the top of the drop before which he doesn't arrive
   freeWait: 1.0, // most of that he spends reading before he comes
   freeRun: 6.2, // yd/s he means to come at once he does
@@ -92,10 +93,10 @@ export const POCKET = {
   doubleGive: 0.35, // yards less ground a doubled pair gives
   chip: 0.55, // share of speed a chipped free rusher keeps for a moment
   // The pressure read.
-  close: 3.5, // yd/s a winner is reckoned to close at
-  closeFree: 6.5, // and a rusher nobody blocked
+  close: 6.5, // yd/s a rusher nobody blocked is reckoned to close at
+  closeWon: 3.5, // and one who beat his block
   warn: 0.8, // share of the time left on a block that counts
-  held: 0, // seconds added while he is held
+  held: 0.7, // seconds more a held rusher needs where another driver reads it
   trail: 5.6, // yd/s a beaten blocker trails a scramble at
 };
 
@@ -170,8 +171,9 @@ function face(p, x, y) {
   } else p.faceTarget = { x, y };
 }
 
-// Whether this snap's line plays the shaped pocket.
-export const shaped = (state) => !!state.pocket && !state.runBlocking && !state.screen;
+// Whether this snap's line plays the shaped pocket. A screen inside another
+// play (`s.screen.option`) keeps the line in, so it does too.
+export const shaped = (state) => !!state.pocket && !state.runBlocking && !(state.screen && !state.screen.option);
 
 const seedOf = (state) => state.setup.seed ?? 1;
 const lastBeatOf = (d) => d.setTime + (d.hitches || 0) * (d.beat || 0.45);
@@ -180,11 +182,12 @@ export function startPocket(state) {
   state.blocks = [];
   const d = state.drop;
   const g = createRng(`${seedOf(state)}:pocket`);
-  // Runs, options and screens keep the plainer pocket.
-  if (d.run || d.rpo || d.option || d.shovel) {
+  // Runs, options and called screens keep the plainer pocket. (`s.screen`
+  // is set after this.)
+  if (d.run || d.rpo || d.option || d.shovel || (state.playDef && state.playDef.family === "screen")) {
     for (const r of state.rushers) {
       if (!r.rush) continue;
-      r.rush.winT = r.rush.winT + 0.9;
+      r.rush.winT = r.rush.winT * PLAIN.hold + PLAIN.holdAdd;
       dressRush(state, r, g);
     }
     return;
@@ -213,6 +216,14 @@ export function startPocket(state) {
 
 export function dressRush(state, r, g = createRng(`${seedOf(state)}:pocket:${r.id}`)) {
   const rs = r.rush;
+  if (!state.pocket) {
+    rs.move = g.pick(rs.edge ? PLAIN_EDGE : PLAIN_IN);
+    rs.winSide = rs.move === "inside" ? -rs.side : rs.move === "speed" ? rs.side : g.chance(0.5) ? 1 : -1;
+    rs.shedAt = null;
+    rs.give = g.range(-0.5, 0.5);
+    rs.held = -1;
+    return;
+  }
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
   const out = !!rs.edge || !!(b && (b.label === "LT" || b.label === "RT"));
   rs.move = g.pick(out ? EDGE_MOVES : IN_MOVES);
@@ -472,7 +483,10 @@ export function trackBlocks(state) {
       held.t1 = state.t;
       rs.held = -1;
     }
-    if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + leftOf(state, rs);
+    if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + (P ? leftOf(state, rs) : Math.max(0, rs.winT - rs.engagedT) / (1 + (state.pocketCollapse || 0) * 0.8));
+    else if (!P) {
+      if (!on && rs.shedAt !== null && rs.shedAt > state.t) rs.shedAt = null;
+    }
     else if (!on && rs.phase === "free" && held && state.phase === "live" && rs.engagedT >= rs.winT - 1e-6) rs.shedAt = state.t;
     else if (!on && rs.shedAt !== null && rs.shedAt > state.t) rs.shedAt = null;
     if (P) faceRush(state, r, on);
@@ -642,7 +656,7 @@ function comeStep(state, r, b, dt) {
 // One step of an engaged pair.
 export function pairStep(state, r, b, dt) {
   const rs = r.rush;
-  if (!shaped(state)) return runPair(state, r, b, dt);
+  if (!shaped(state)) return plainPair(state, r, b, dt);
   const qb = state.qb;
   const k = b.block;
   const outside = k.role === "out";
@@ -770,27 +784,79 @@ export function pairStep(state, r, b, dt) {
   rs.drove = state.t;
 }
 
-// Run blocking on the measured body, as it was.
-function runPair(state, r, b, dt) {
+// The plainer pocket, as runs, options and screens were tuned to it.
+const PLAIN = {
+  hold: 1.0,
+  holdAdd: 0.9,
+  inside: [[0.5, 1.2], [1.5, 3.4], [2.0, 4.6], [2.5, 5.6], [3.5, 6.6]],
+  outside: [[0.5, 1.8], [1.5, 4.6], [2.0, 6.4], [2.5, 7.2], [3.5, 7.8]],
+  wide: [[0.5, 3.6], [1.5, 4.3], [2.0, 4.0], [2.5, 3.5], [3.5, 2.8]],
+  give: 2.6,
+  giveOut: 3.4,
+  room: 2.6,
+  ease: 10,
+  narrow: 0.5,
+  shed: 0.9,
+  build: 0.5,
+};
+const PLAIN_EDGE = ["speed", "speed", "power", "inside", "swim"];
+const PLAIN_IN = ["power", "power", "swim", "inside", "speed"];
+
+function plainPair(state, r, b, dt) {
+  const rs = r.rush;
   const qb = state.qb;
-  const d = dist(qb, r) || 1;
-  const back = 0.4;
-  ease(r, ((qb.x - r.x) / d) * back * 0.6 * 0.15, -back * 0.15, 10, dt);
+  const out = rs.edge || (b && (b.label === "LT" || b.label === "RT"));
+  const dx = qb.x - r.x;
+  const dy = qb.y - r.y;
+  const d = hypot(dx, dy) || 1;
+  const collapse = state.pocketCollapse || 0;
+  const want = at(out ? PLAIN.outside : PLAIN.inside, state.t) + (rs.give || 0) + collapse;
+  const depth = state.los - r.y;
+  let back = clamp((want - depth) * 2.2, 0.2, out ? PLAIN.giveOut : PLAIN.give);
+  if (rs.move === "power") back *= 1.2;
+  let wx = (dx / d) * back * 0.6;
+  let wy = -back;
+  if (out) {
+    const off = (r.x - state.ballX) * rs.side;
+    wx = rs.side * clamp((at(PLAIN.wide, state.t) - off) * 2, -PLAIN.narrow * 2, 1.6);
+    if (r.y < qb.y + 0.3) {
+      wx = (dx / d) * 1.5;
+      wy = (dy / d) * 1.5;
+    }
+  }
+  const room = clamp((d - PLAIN.room) / 1.5, 0.15, 1);
+  wx *= room;
+  wy *= room;
+  if (rs.shedAt !== null && rs.shedAt !== undefined && rs.shedAt - state.t < PLAIN.build) wx += rs.winSide * 1.2;
+  if (state.runBlocking) {
+    wx *= 0.15;
+    wy *= 0.15;
+  }
+  let ex = wx - r.vx;
+  let ey = wy - r.vy;
+  const e = hypot(ex, ey);
+  const lim = PLAIN.ease * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  r.vx += ex;
+  r.vy += ey;
 }
 
 export function shedOff(state, r) {
   const qb = state.qb;
   const rs = r.rush;
   rs.shedAt = state.t;
-  rs.hip = 1;
   const d = dist(qb, r) || 1;
   const ux = (qb.x - r.x) / d;
   const uy = (qb.y - r.y) / d;
   if (!shaped(state)) {
-    r.vx = r.vx * 0.8 + ux * 0.9 + (rs.winSide || 0) * 0.6;
-    r.vy = r.vy * 0.8 + uy * 0.9;
+    r.vx = r.vx * 0.8 + ux * PLAIN.shed + (rs.winSide || 0) * 0.6;
+    r.vy = r.vy * 0.8 + uy * PLAIN.shed;
     return;
   }
+  rs.hip = 1;
   const mv = MOVES[rs.move] || MOVES.power;
   // On round the hip: along the way to the quarterback, a little wide.
   let px = -uy;
@@ -862,7 +928,7 @@ function freeStep(state, r, b, dt) {
   }
   // Nobody has him. He gets there in time to matter, and late enough for a
   // hot throw.
-  let speed = r.attrs.speed * POCKET.free;
+  let speed = r.attrs.speed * POCKET.freeGo;
   if (rs.due === null || rs.due === undefined) {
     rs.due = state.drop.setTime + POCKET.freeDue + (rs.give / (POCKET.spread || 1)) * 0.12;
     const need = (d - 0.8) / POCKET.freeRun + 0.35;
@@ -1096,10 +1162,10 @@ export function pocketTtc(state, r, d, away) {
   const rs = r.rush;
   const won = rs.onT !== null && rs.onT !== undefined;
   const off = Math.max(0, d - 0.85);
-  if (rs.phase === "engaged") return Math.min(3, leftOf(state, rs)) * POCKET.warn + off / Math.max(1, POCKET.close - away) + POCKET.held;
+  if (rs.phase === "engaged") return Math.min(3, leftOf(state, rs)) * POCKET.warn + off / Math.max(1, POCKET.closeWon - away);
   if (rs.phase === "approach") return d / Math.max(1, 6.5 - away) + Math.min(3, rs.winT) * 0.7 + 0.35;
-  if (won) return off / Math.max(1, POCKET.close - away);
-  const ttc = d / Math.max(1, POCKET.closeFree - away);
+  if (won) return off / Math.max(1, POCKET.closeWon - away);
+  const ttc = d / Math.max(1, POCKET.close - away);
   // Paced to arrive after the top of the drop: read as coming, not yet on him.
   if (rs.due && !moved(state) && !rs.contain && !rs.chaseFake) return Math.max(ttc, Math.min(0.95, rs.due - state.t));
   return ttc;
