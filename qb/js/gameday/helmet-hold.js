@@ -20,6 +20,7 @@ import { ballHeightAt } from "../sim/ball.js";
 import { releaseLag, isFlip, ballHolder } from "./motion.js";
 import { scrambling, freeRunner, freeSince } from "./free-animation.js";
 import { snapDuration, SNAP_TIME } from "./ball.js";
+import { waitsForRide } from "./option-mesh.js";
 import { basePose } from "./rig.js";
 import { weight, createGait, stepGait } from "./helmet-gait.js";
 import { createOffer, keepOffer, stepOffer, acrossStill, offerOver, shouldersWith, ballTurn, windPace, swingFrom, farOff } from "./helmet-turn.js";
@@ -275,7 +276,7 @@ function meshes(s, t) {
   if (!d || !d.mesh || !(d.rpo || d.option)) return false;
   if (d.run) return true;
   if (d.shovel) return t < d.shovel;
-  return t < d.mesh && !(s.qbPulled && !s.tape) && !s.throwQueue;
+  return t < d.mesh && !(s.qbPulled && !s.tape) && (!s.throwQueue || waitsForRide(s, s.throwQueue.t0, t));
 }
 
 // What he is doing with the ball `lead` seconds past the state's clock.
@@ -306,7 +307,7 @@ function holdPhase(s, lead = 0, kind = "") {
   if (ran !== null) return { kind: "run", t, since: ran < 0 ? null : t - ran, held, T, under };
   const base = { t, held, T, under };
   // (A throw called before the snap arrives winds up from the catch.)
-  if (q) return { ...base, kind: "windup", since: clamp(t - (q.t0 ?? t), 0, held) };
+  if (q) return { ...base, kind: "windup", since: clamp(t - (waitsForRide(s, q.t0, q.t0) ? d.mesh : q.t0 ?? t), 0, held) };
   if (!d.mesh && held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
   const left = leftAt(s, t);
   if (left !== null) return { ...base, kind: "scramble", since: t - left };
