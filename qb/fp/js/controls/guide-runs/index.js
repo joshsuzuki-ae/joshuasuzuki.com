@@ -5,6 +5,7 @@
 // controls. The lob and move lessons keep theirs.
 // (See ../guide-tips.js and ../guide-kit.js.)
 import { CONCEPTS } from "../../../../js/sim/offense.js";
+import { dropClass } from "../../../../js/app/play-moment.js";
 import { cap, how, snapAct } from "../guide-kit.js";
 import { RULE_TIP, OPTION_TIP, ruledScreen, ruleAbout, optionMan, firstRpoRule } from "../guide-screen.js";
 
@@ -20,6 +21,8 @@ export const TUNING = Object.freeze({
 // Plays met seldom enough that the first meeting shouldn't be passed over.
 const RARE = new Set(["run", "rpo", "boot", "screen", RULE_TIP, OPTION_TIP]);
 const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, [RULE_TIP]: 5, [OPTION_TIP]: 5, playaction: 2 };
+// The longest RPO mesh the card fits, on the earlier and the measured clock.
+export const MESH = { most: 1, measured: 1.6 };
 const BLOCKS = new Set(["block", "stalk", "mesh"]);
 
 // What is special about the play called, from the call alone. Null for an
@@ -39,8 +42,8 @@ function callOf(s) {
   const c = s.playDef || CONCEPTS[s.concept] || {};
   const man = (r) => (s.byId && s.byId[r.id]) || null;
   if (d.rpo) {
-    if (!(d.mesh < 1)) return null;
-    return { id: "rpo", shovel: !!d.shovel };
+    if (!(d.mesh < (d.was !== undefined ? MESH.measured : MESH.most))) return null;
+    return { id: "rpo", shovel: !!d.shovel, ...(d.mesh >= MESH.most ? { long: true } : null) };
   }
   if (d.boot) {
     const side = c.bootSide ? Math.sign(c.bootSide * s.dir) : 0;
@@ -57,7 +60,7 @@ function callOf(s) {
     if (p.pos === "TE") return { id: "screen", kind: "end" };
     return null;
   }
-  if (d.fake && d.setTime >= TUNING.deep && c.family === "playaction" && !c.trick) return { id: "playaction" };
+  if (d.fake && dropClass(d) >= TUNING.deep && c.family === "playaction" && !c.trick) return { id: "playaction" };
   return null;
 }
 
@@ -91,10 +94,12 @@ function about(p) {
   switch (p.id) {
     case "run":
       return { eyebrow: "Run play", icon: "run", title: "This one's a run", text: "Just snap it. You hand off automatically and your back runs." };
-    case "rpo":
+    case "rpo": {
+      const span = p.long ? "about a second" : "under a second";
       return p.shovel
-        ? { eyebrow: "Shovel option", icon: "swap", title: "Flip it or hand off", text: "Your target crosses underneath. Decide in under a second.", short: "Decide in under a second.", how: "him at once. Otherwise you hand off." }
-        : { eyebrow: "Run-pass option", icon: "swap", title: "Pass fast or hand off", text: "You get under a second, so pick before you snap.", short: "You get under a second.", how: "a receiver at once. Otherwise you hand off." };
+        ? { eyebrow: "Shovel option", icon: "swap", title: "Flip it or hand off", text: `Your target crosses underneath. Decide in ${span}.`, short: `Decide in ${span}.`, how: "him at once. Otherwise you hand off." }
+        : { eyebrow: "Run-pass option", icon: "swap", title: "Pass fast or hand off", text: `You get ${span}, so pick before you snap.`, short: `You get ${span}.`, how: "a receiver at once. Otherwise you hand off." };
+    }
     case "boot": {
       const way = p.side < 0 ? "left" : "right";
       return { eyebrow: "Bootleg", icon: way, title: `You'll roll out ${way}`, text: "After a fake handoff you roll outside on your own. Throw on the move.", how: "a receiver on the move", short: "You roll outside on your own." };

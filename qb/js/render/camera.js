@@ -1,5 +1,6 @@
 import { CENTER_X, FIELD_WIDTH } from "../sim/field.js";
 import { predictRoute } from "../sim/engine.js";
+import { later } from "../app/play-moment.js";
 
 // A pinhole camera over the field. World: x across, y downfield, z up (yards).
 export function createCamera() {
@@ -118,6 +119,12 @@ function framePoints(state, huddle) {
     return f;
   }
   const b = state.ball;
+  // From contact on, hold the shot on where he goes down.
+  const T = state.tackle;
+  if (T && T.spot && state.phase !== "live" && (state.carrier || state.qbRunner)) {
+    const c = state.byId[T.carrier] || state.qb;
+    return at(near(all, T.spot.x, T.spot.y, 9)).concat([[c.x, c.y], [T.spot.x, T.spot.y + 5]]);
+  }
   if (state.qbRunner && state.phase !== "dead") return at(near(all, state.qb.x, state.qb.y, 9)).concat([[state.qb.x, state.qb.y + 6]]);
   if (state.carrier && (state.phase === "yac" || state.phase === "dead")) {
     const c = state.byId[state.carrier];
@@ -140,7 +147,7 @@ function framePoints(state, huddle) {
       const dropY = state.los - (state.drop ? state.drop.setDepth : 7);
       f = [[state.qb.x, dropY - 1], ...at(state.defense)];
       for (const r of state.receivers.length ? state.receivers : state.offense.filter((o) => o.readNum)) {
-        const q = predictRoute(r, 2.2, state);
+        const q = predictRoute(r, later(state, 2.2), state);
         f.push([r.x, r.y], [q.x, q.y]);
       }
       f.box = bounds(f);
