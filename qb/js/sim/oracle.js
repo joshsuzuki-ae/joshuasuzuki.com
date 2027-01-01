@@ -1,3 +1,4 @@
+import { newKey, watchSeed, studySnap, sameSack } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -34,7 +35,7 @@ export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = fals
   // the defense's answer to them run on the player's clock.
   // `lag` frames: his count lands that many frames after the key's. `tick`
   // frames: the play clock reads that many frames off the key's when he sets.
-  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 });
+  const s = createSnap(watchSeed({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 }));
   command(s, { type: "set" });
   makeLineCalls(s, setup.lineCalls);
   const calls = callsAt(s, setup);
@@ -179,9 +180,11 @@ function tellMoments(setup) {
 function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
   const s = freshSnap(setup, {}, snapAt, true, lag, tick);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-  while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
-  if (s.tackle) return s.tackle.t0;
-  return s.phase === "dead" ? s.t : Infinity;
+  return sameSack(s, horizon, () => {
+    while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
+    if (s.tackle) return s.tackle.t0;
+    return s.phase === "dead" ? s.t : Infinity;
+  });
 }
 
 // A read's value is what the throw does for the series. A successful play
@@ -208,11 +211,12 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   let span = 0;
   let guess = null;
   const out = {};
+  // Throws share the snap up to the first step the loop below acts on: keep `acts` in step with it.
+  const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - KEY_CLOCK.look);
   for (let v = 0; v < variants; v++) {
-    const s = freshSnap(setup, { throwSeed: seedBase + v + 1 }, snapAt);
-    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    const [s, i0] = studySnap(setup, seedBase + v + 1, snapAt, variants, freshSnap, KEY_CLOCK.steps, acts);
     let thrown = false;
-    for (let i = 0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
+    for (let i = i0; i < KEY_CLOCK.steps && s.phase !== "dead"; i++) {
       if (!setup.auto && !thrown && s.t >= t - KEY_CLOCK.look && s.t < t) command(s, { type: "look", id });
       if (!thrown && s.phase === "live" && s.t >= t) {
         const r = s.byId[id];
@@ -259,6 +263,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
 }
 
 export function analyzeSnap(setup, opts = {}) {
+  newKey();
   const variants = opts.variants ?? 5;
   // `opts.snapAt`: the moment the key's snap is taken (the in-motion key's is
   // the first the game allows).
