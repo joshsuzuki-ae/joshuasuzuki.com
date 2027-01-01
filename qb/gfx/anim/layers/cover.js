@@ -106,6 +106,8 @@ export default function make() {
     intent(m, F, dt, cut) {
       const C = m.coverage;
       if (cut && C) { reset(C); resetRead(C.read); C.own = 0; C.owns = false; C.snap = true; C.tech = ""; C.ran = 9; C.held2.on = false; if (C.steps) C.steps.live = false; }
+      // Set in his fit on a fake he is no idle onlooker, so claim him early.
+      else if (C && live && C.own > 0.5 && (C.read.bites || C.read.fit > 0.1) && !m.it.p.rush && (!m.layer || m.layer === "loco")) m.layer = "cover";
     },
     loco(m, inp, F, dt) {
       const T = inp.steer;
