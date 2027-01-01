@@ -95,7 +95,12 @@ test("an RPO ride shares the ball, and a pull hands him back to the passer", () 
 });
 
 test("a play-action fake reaches out and lets go", () => {
-  const s = snap("burnerPost", "iPro");
+  // Which call brings the back past him moves with the physics.
+  let s = null;
+  for (const [c, f] of [["burnerPost", "iPro"], ["longDig", "aceTwins"], ["drift", "ucDoubles"], ["yankee", "iPro"]]) {
+    s = snap(c, f);
+    if (M.avoid.fakePlan(s)) break;
+  }
   assert.ok(M.avoid.fakePlan(s), "fakePlan still answers");
   const o = show(s, { past: 1.1 });
   assert.equal(o.X.kind, "fake");

@@ -9,7 +9,10 @@ import { animDt, playLead, aheadX, aheadY } from "../../js/gameday/motion.js";
 import { scrambling } from "../../js/gameday/free-animation.js";
 import { steer, moveDir, brake } from "../../js/sim/players.js";
 import { runStep } from "../../js/sim/route-run.js";
-import { POCKET } from "../../js/sim/pocket.js";
+import { POCKET, shaped } from "../../js/sim/pocket.js";
+import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute } from "../../js/sim/screen-play.js";
+import { SCREEN, screenRulesFor } from "../../js/sim/screen-rules.js";
+import { LINE_SPLIT, FIELD_WIDTH, END_LINE_OPP } from "../../js/sim/field.js";
 import { clamp, lerp, damp } from "./locomotion/math.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
@@ -202,25 +205,134 @@ function qbAhead(P, s, old, slow = 1) {
   }
 }
 
+// ---- The shaped pocket (sim/pocket.js).
+const ease3 = (u) => { const k = clamp(u, 0, 1); return k * k * (3 - 2 * k); };
+function rowAt(rows, t) {
+  if (t <= rows[0][0]) return rows[0][1];
+  for (let i = 1; i < rows.length; i++) if (t <= rows[i][0]) { const a = rows[i - 1], b = rows[i]; return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]); }
+  return rows[rows.length - 1][1];
+}
+const inPocket = (s) => !!s.pocket && fin(s.pocket.x) && fin(s.pocket.depth) && fin(POCKET.backUp) && Array.isArray(POCKET.outside) && shaped(s);
+function easeTo(wx, wy, rate) {
+  const ex = wx - B.vx, ey = wy - B.vy, e = Math.hypot(ex, ey), k = e > rate * H ? (rate * H) / e : 1;
+  B.vx += ex * k; B.vy += ey * k;
+}
+function trail(x, y, fvx, fvy, most, rate, gain = 4) {
+  let wx = fvx + (x - B.x) * gain, wy = fvy + (y - B.y) * gain;
+  const w = Math.hypot(wx, wy);
+  if (w > most) { wx *= most / w; wy *= most / w; }
+  easeTo(wx, wy, rate);
+}
+const sideOf = (s, p) => (Math.abs(p.home.x - s.ballX) < 0.3 ? 0 : p.home.x < s.ballX ? -1 : 1);
+const roleOf = (s, p, r) => p.block.role || (p.pos === "TE" && (!r || r.pos === "EDGE" || r.pos === "DL") ? (Math.abs(p.home.x - s.ballX) > 2 * LINE_SPLIT ? "out" : "in") : "back");
+const SPOT = { x: 0, y: 0 };
+// Where he means to set at `t`, with `r` to block or nobody.
+function spotIn(s, p, role, r, rx, ry, t, shift) {
+  const K = s.pocket, side = sideOf(s, p), c = Math.max(0, t - (K.lag || 0) * ease3(t / 0.6));
+  if (role === "back") {
+    const ly = s.los - K.depth;
+    if (!r) { SPOT.x = K.x + shift + (side || 1) * 1.2; SPOT.y = Math.min(s.los - 1.5, Math.max(p.home.y, ly + POCKET.backUp)); return SPOT; }
+    const up = Math.min(K.depth - 1, POCKET.backUp + Math.max(0, 2.4 - c) * 1.1), dx = rx - K.x, dy = Math.max(0.5, ry - ly), l = Math.hypot(dx, dy);
+    const reach = Math.min(up * 1.3, Math.max(1.6, l - 0.6));
+    SPOT.x = K.x + shift + (Math.abs(dx) < 0.4 ? ((r.rush && r.rush.side) || 1) * 0.5 : (dx / l) * reach);
+    SPOT.y = ly + Math.max(1.2, (dy / l) * reach);
+    return SPOT;
+  }
+  const out = role === "out", home = p.home.x - s.ballX, grow = ease3((c - 0.6) / 1.4), start = s.los - p.home.y;
+  let depth = rowAt(out ? POCKET.outside : POCKET.inside, c);
+  let x = out ? home + side * rowAt(POCKET.wide, c) * (Math.abs(home) - 2 * LINE_SPLIT > 0.3 ? 0.5 : 1) : home * rowAt(POCKET.squeeze, c);
+  if (!out) depth -= 0.15;
+  depth += (start - 0.75) * (1 - ease3(c / 0.8));
+  if (!r) depth -= (out ? 0.3 : POCKET.spare * (1 - 0.5 * ease3(c - 1.5))) * ease3(c);
+  depth = depth * (1 + (((out ? K.scaleOut : K.scale) || 1) - 1) * grow) + (s.pocketCollapse || 0) * 0.5;
+  const most = K.depth - (out ? POCKET.roomOut : POCKET.room + POCKET.roomEarly * clamp((K.depth - 4) / 2.5, 0, 1) * (1 - ease3((c - 1.95) / 0.75)));
+  if (depth > most - 0.6) depth = most - 0.6 + 0.6 * (1 - 1 / (1 + (depth - most + 0.6) / 0.6));
+  if (K.boot) { depth = Math.min(depth, start + 1.2 + 1.6 * ease3(t / 3)); x -= K.boot * 2.2 * ease3(t / 2.5); }
+  SPOT.x = s.ballX + x + shift; SPOT.y = s.los - Math.max(depth, Math.min(start, 0.75) * 0.8);
+  return SPOT;
+}
+// The rusher he was given at the snap, read off how the play went.
+function givenMan(s, p) {
+  if (Array.isArray(s.blocks)) for (const b of s.blocks) if (b.by === p.id && b.kind === "pass") { const r = s.byId[b.on]; return r && r.rush ? r : null; }
+  const r = p.block.rusherId ? s.byId[p.block.rusherId] : null;
+  return r && r.rush ? r : null;
+}
+const FREE = { speed: 5, vEnd: undefined, free: true, arrive: false, drive: undefined };
+function chase(x, y, speed, vEnd, drive) { FREE.speed = speed; FREE.vEnd = vEnd; FREE.drive = drive; steer(B, x, y, H, FREE); }
+
+// ---- A screen man's way (sim/screen-play.js, sim/screen-rules.js).
+function screenOf(s, p) {
+  const r = p.route;
+  if (s.physics !== 2 || !r || !r.pts || !r.pts.length || r.run || !p.attrs || p.attrs.body !== 2) return null;
+  if (r.legal) { const R = screenRulesFor(s, p.id); return R && R.body && fin(R.holdX) ? R : null; }
+  return runsScreenRoute(s, p) ? OWN_WAY : null;
+}
+const OWN_WAY = {}, AIM = { x: 0, y: 0 };
+const inField = (x) => clamp(x, 3, FIELD_WIDTH - 3);
+// One step of it. Returns the waypoint he is on, or -1 once settled.
+function screenLeg(s, p, R, i, t, start) {
+  const K = SCREEN_PLAY, pts = p.route.pts, own = R === OWN_WAY;
+  if (!own && t > R.turnAt && !(s.phase === "air" && R.safe)) {
+    const up = R.bubble || R.kind === "shovel";
+    feetTo(B, R.turned ? R.upX : inField(B.x + R.side * (R.bubble ? SCREEN.bubbleUpOut : SCREEN.upOut)), R.turned ? R.upY : Math.min(s.los + SCREEN.upTo, END_LINE_OPP - 2), up ? K.bubbleUp : K.up, 0, H, K.upRate);
+    return i;
+  }
+  if (t < start) { easeTo(0, 0, K.feet); return i; }
+  if (i < 0) { easeTo(0, 0, B.attrs.decel); return i; }
+  if (own) {
+    const j = Math.min(i, pts.length - 1), w = pts[j], last = j === pts.length - 1;
+    bendTo(pts, j, B.x, B.y, AIM);
+    feetTo(B, AIM.x, AIM.y, p.route.key === "stalk" ? K.stalkPace : screenPace(p, j, B), last ? 0 : K.through, H);
+    if (last) return Math.hypot(w.x - B.x, w.y - B.y) < 0.45 ? -1 : j;
+    return throughAt(pts, j, B.x, B.y) ? j + 1 : j;
+  }
+  const eased = clamp(1 - (R.turnAt - t) / K.ease, 0, 1), holdY = lerp(R.holdY, Math.max(R.holdY, s.los + K.easeTo), eased);
+  if (i >= pts.length) { feetTo(B, inField(R.holdX + R.side * SCREEN.slide), holdY, K.slide + eased * 1.5, eased * 1.5, H); return i; }
+  const w = pts[i], past = (B.x - w.x) * R.side > 0 && Math.abs(B.y - w.y) < 1.5;
+  if (i === pts.length - 1) {
+    feetTo(B, inField(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(p, i, B), K.slide, H);
+    return Math.hypot(w.x - B.x, w.y - B.y) < 0.8 || past ? i + 1 : i;
+  }
+  bendTo(pts, i, B.x, B.y, AIM);
+  feetTo(B, AIM.x, AIM.y, screenPace(p, i, B), K.through, H);
+  return throughAt(pts, i, B.x, B.y) || past ? i + 1 : i;
+}
+
 // Along his called route or to where he sets up in protection; on as he
 // is going when that is unknown or would give away the coverage.
 function mateAhead(P, s, p, Q, old, gain, plan = false) {
   const r = p.route, pts = r && r.pts, live = s.phase === "live";
   const run = r && r.run && r.run.legs && r.run.legs.length ? r.run : null;
   // Receivers off the route runner keep their earlier legs (sim/engine.js).
-  body(p, !!r && !r.block && (!run || (!old && run.left)) && !p.block && !(s.run && s.phase === "yac"));
+  const scr = screenOf(s, p);
+  body(p, !!r && !scr && !r.block && (!run || (!old && run.left)) && !p.block && !(s.run && s.phase === "yac"));
   mark(P, 0);
   const sp = Math.hypot(B.vx, B.vy);
-  const start = run && Number.isFinite(p.startAt) ? p.startAt : r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
+  const start = scr ? screenStart(p) : run && Number.isFinite(p.startAt) ? p.startAt : r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
   const waits = s.t < start;
   let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
   let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
   if (runs) runs = old ? plan > 1 || (s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
   let man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
-  let help = null;
+  let help = null, twin = null, beaten = false, leg = 0;
+  if (scr && called && !blocks && !(s.phase === "air" && s.ball && s.ball.targetId === p.id)) {
+    runs = old ? plan > 1 || (s.t < start + 0.6 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check" || p.status === "settled") && fin(r.idx);
+    if (runs && !old) leg = scr === OWN_WAY && p.status === "settled" ? -1 : r.idx;
+  } else if (scr) runs = false;
+  const cup = blocks && inPocket(s);
   // A rusher out of sight tells nothing of where he goes.
   if (man && hidden(man)) { if (plan) man = null; else blocks = false; }
-  if (man && !(man.rush && man.rush.phase === "approach")) blocks = false;
+  if (cup) {
+    if (blocks && old && plan > 1) man = givenMan(s, p);
+    else if (man && !(man.rush && man.rush.phase === "approach")) {
+      if (man.rush && man.rush.phase === "free" && !(p.down > 0) && !plan) beaten = true; else blocks = false;
+    } else if (blocks && !man && !old && !p.block.rusherId && p.block.help) {
+      let nd = 3.5;
+      for (const o of s.rushers || []) { const d = Math.hypot(o.x - p.x, o.y - p.y); if (d < nd && !hidden(o) && o.rush && o.rush.phase === "free" && !(o.down > 0) && !o.rush.chaseFake && o.y > p.y - 1 && (!p.block.only || p.block.only.has(o.id))) { nd = d; help = o; } }
+      const o = !help && p.block.dbl ? s.byId[p.block.dbl] : null;
+      if (o && o.rush && o.rush.phase !== "free" && o.rush.blockerId && !hidden(o)) twin = s.byId[o.rush.blockerId] || null;
+    }
+  } else if (man && !(man.rush && man.rush.phase === "approach")) blocks = false;
   else if (blocks && !man && p.block.help && !old && !p.block.rusherId) {
     let nd = 4;
     for (const o of s.rushers || []) { const d = Math.hypot(o.x - p.x, o.y - p.y); if (d < nd && !hidden(o) && o.rush && o.rush.phase !== "engaged" && (!p.block.only || p.block.only.has(o.id))) { nd = d; help = o; } }
@@ -244,6 +356,9 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
     if (!run.legs[GHOST.run.k]) ghost = false;
   }
   const body2 = s.physics === 2;
+  const role = cup ? roleOf(s, p, man) : "", shift = cup && !old ? s.pocket.shift || 0 : 0, from = cup && man ? (old ? (man.trail && man.trail[0] && man.trail[0].t < 0.2 && man.trail[0]) || man.truePre || man.show || man.home || man : man) : null;
+  const off = cup && (!!s.pocket.boot || (!old && (!!s.tucked || !!s.escapeDir || (!!s.qbSet && Math.abs(s.qb.x - s.pocket.x) > 2.5))));
+  const setTop = role === "out" ? POCKET.setOut : POCKET.setIn;
   const laid = s.mesh && s.mesh.kind === "fake" ? laidFake(s) : null, till = laid && laid.id === p.id && called ? laidTill(s, laid) : -1;
   let ox = 0, oy = 0;
   if (till > s.t && laid.path) { laidAt(laid.path, s.t); ox = B.x - LQ.x; oy = B.y - LQ.y; }
@@ -259,6 +374,8 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
       if (sat) toward(0, 0);
       else if (stopAt >= 0 && GHOST.run.k >= stopAt && t > s.t + 0.3) { /* on as he is going */ }
       else { const res = runStep(B, t - H / 2, H); if (res !== "run" && res !== "wait") { sat = true; toward(0, 0); } }
+    } else if (runs && scr) {
+      leg = screenLeg(s, p, scr, leg, s.t + i * H, start);
     } else if (runs) {
       const w = pts[k];
       if (s.t + i * H < start || sat) toward(0, 0);
@@ -266,14 +383,48 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
         go(w.x, w.y, r.pace || 1, !!w.stop);
         if (Math.hypot(w.x - B.x, w.y - B.y) < (w.stop ? 0.4 : 0.8)) { if (w.stop) sat = true; else k++; }
       }
+    } else if (blocks && cup) {
+      const qx = Q[i * 2 - 2], qy = Q[i * 2 - 1], t = i * H;
+      if (man) {
+        // Over the length of a fake his man is taken to come in at the launch point.
+        let rx = from.x + (man.vx || 0) * t, ry = from.y + (man.vy || 0) * t;
+        if (plan) {
+          const dx = s.pocket.x - from.x, dy = s.los - s.pocket.depth - from.y, l = Math.hypot(dx, dy) || 1, e = Math.max(0, t - Math.max(0, 0.25 - s.t));
+          const g = Math.min(Math.max(0, l - 2), (e * e * 5) / (e + (s.t < 0.5 ? 0.4 : 0.01)));
+          rx = from.x + (dx / l) * g; ry = from.y + (dy / l) * g;
+        }
+        const g = Math.hypot(rx - B.x, ry - B.y);
+        if (beaten) {
+          const since = (fin(man.rush.shedAt) ? s.t - man.rush.shedAt : 1) + t;
+          if (Math.hypot(qx - B.x, qy - B.y) <= 1.5) brake(B, H, 0.8);
+          else if (g > 1) chase(rx, ry, since < 1.2 ? 4.6 : 3.6, 1.5, 1);
+          else if (since < 1.2) easeTo((man.vx || 0) * 0.6, (man.vy || 0) * 0.6, 8);
+          else brake(B, H, 0.8);
+        } else if (g < POCKET.meet) toward(0, 0);
+        else {
+          let { x, y } = spotIn(s, p, role, man, rx, ry, s.t + t, shift);
+          const l = Math.hypot(rx - qx, ry - qy) || 1;
+          if (off && (role === "back" || !s.pocket.boot)) { const reach = role === "back" ? 2.2 : Math.min(l * 0.6, 3.5); x = qx + ((rx - qx) / l) * reach; y = qy + ((ry - qy) / l) * reach; }
+          if (role !== "back") trail(x, y, 0, 0, setTop, POCKET.setEase);
+          else if (!off && Math.hypot(x - B.x, y - B.y) > 3) chase(x, y, 6, 1);
+          else trail(x, y, 0, 0, 5, 10);
+        }
+      } else if (help) {
+        const rx = help.x + (help.vx || 0) * t, ry = help.y + (help.vy || 0) * t, l = Math.hypot(qx - rx, qy - ry) || 1;
+        chase(rx + ((qx - rx) / l) * 0.9, ry + ((qy - ry) / l) * 0.9, POCKET.helpGo, undefined);
+      } else if (twin) trail(twin.x + (twin.vx || 0) * t + (p.block.dblSide || 1) * 0.8, twin.y + (twin.vy || 0) * t + 0.3, twin.vx || 0, twin.vy || 0, 3.6, 8, 5);
+      else {
+        const a = spotIn(s, p, role, null, 0, 0, s.t + t + 0.1, shift), ax = a.x, ay = a.y, b = spotIn(s, p, role, null, 0, 0, s.t + t, shift);
+        trail(b.x, b.y, (ax - b.x) * 10, (ay - b.y) * 10, setTop, POCKET.setEase);
+      }
     } else if (blocks) {
       // As sim/rush.js sets him.
       const qx = Q[i * 2 - 2], qy = Q[i * 2 - 1], t = i * H;
-      const deep2 = body2 ? POCKET.setIn + Math.max(0, s.t + t - 0.8) * 1.5 : 0;
+      const deep2 = body2 ? 1.4 + Math.max(0, s.t + t - 0.8) * 1.5 : 0;
       if (man && body2) {
         const tackle = p.pos === "TE" && (man.pos === "EDGE" || man.pos === "DL"), rx = man.x + (man.vx || 0) * t, ry = man.y + (man.vy || 0) * t;
         const edge = tackle && !!man.rush.edge, x0 = p.home.x + (edge ? (B.x < s.ballX ? -1.2 : 1.2) : 0);
-        const y = tackle ? Math.max(qy + 1.5, s.los - (edge ? Math.min(6, deep2 - POCKET.setIn + POCKET.setOut) : Math.min(4.5, deep2))) : Math.min(qy + 2.5, s.los - 0.5);
+        const y = tackle ? Math.max(qy + 1.5, s.los - (edge ? Math.min(6, deep2 + 1.4) : Math.min(4.5, deep2))) : Math.min(qy + 2.5, s.los - 0.5);
         const x = rx + (qx - rx) * clamp((y - ry) / ((qy - ry) || -1), 0, 1);
         if (Math.hypot(rx - B.x, ry - B.y) < 1.15) toward(0, 0);
         else go(tackle ? clamp(x, x0 - 2.5, x0 + 2.5) : clamp(x, qx - 4.5, qx + 4.5), y);
@@ -330,9 +481,14 @@ function foresee(s, mate, old, first) {
   // A snap that times its own fake (s.mesh) may also bring a back across
   // from beside the quarterback.
   const M2 = s.mesh && s.mesh.kind === "fake" && Number.isFinite(s.mesh.t) ? s.mesh : null;
-  const across = !!M2 && mate.home.y >= s.qbStart.y - 1 && Math.abs(mate.home.x - s.qbStart.x) > 0.8 && best.gap < Math.abs(mate.home.x - s.qbStart.x) - 0.15 && best.t > ((s.clock && s.clock.snap) || 0.3) + 0.25 && best.t < M2.t + 0.6;
+  // In the shaped pocket a blocking back beside him only steps up to set.
+  const sets = !!mate.block && !!s.pocket;
+  const across = !!M2 && !sets && mate.home.y >= s.qbStart.y - 1 && Math.abs(mate.home.x - s.qbStart.x) > 0.8 && best.gap < Math.abs(mate.home.x - s.qbStart.x) - 0.15 && best.t > ((s.clock && s.clock.snap) || 0.3) + 0.25 && best.t < M2.t + 0.6;
   if (across) best.side = Math.sign(mate.home.x - s.qbStart.x);
-  best.ok = !edge && best.gap <= within(s) && best.t <= d.setTime - spare(s) && best.t > 0.4 && (mate.home.y < s.qbStart.y - 1 || across);
+  // A back drifting out the way he boots is not one to fake to.
+  const astray = timed(s) && !!d.boot && !!s.bootSide && best.side !== usual && !!s.pocket;
+  best.astray = astray;
+  best.ok = !edge && !astray && best.gap <= within(s) && best.t <= d.setTime - spare(s) && best.t > 0.4 && (mate.home.y < s.qbStart.y - 1 || across);
   return best;
 }
 // On the measured clock the fake is met a little wider and later.
@@ -362,7 +518,7 @@ export function fakePlan(s, ctx = null) {
   if (!K || !K.live) { PLANS.set(s.offense, (K = made(mate, f, true, s.t))); K.sure = !K.plan || s.t > 0.5 + ((s.clock && s.clock.shift) || 0); }
   else {
     K.at = s.t;
-    const ok = f.gap <= within(s) + 0.2 && f.t <= d.setTime - spare(s) + 0.1;
+    const ok = !f.astray && f.gap <= within(s) + 0.2 && f.t <= d.setTime - spare(s) + 0.1;
     K.plan = ok ? { id: mate.id, t: f.t, side: f.side } : null;
   }
   K.sure = K.sure || !K.plan || K.plan.t - s.t <= SURE;
