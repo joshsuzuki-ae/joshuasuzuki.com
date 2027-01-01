@@ -213,6 +213,14 @@ test("an over-the-shoulder catch runs on, at 20 fps on larger figures and throug
   const m = r.core.men.get(r.id), before = Array.from(m.fk.gp);
   r.core.update({ ...r.frame, cut: false });
   assert.deepEqual(Array.from(m.fk.gp), before);
+  // Cut into the same moment, he is still securing the same catch.
+  const core = make();
+  core.update({ ...r.frame, cut: true });
+  assert.equal(core.layerErrors.length, 0);
+  const C = core.men.get(r.id).catcher;
+  assert.equal(C.mode, "held");
+  assert.equal(C.feet.kind, r.feet);
+  assert.ok(finite(core.men.get(r.id)));
 });
 
 test("a cut into the tape lands on his feet", (t) => {
@@ -243,23 +251,30 @@ test("a cut into the tape lands on his feet", (t) => {
 
 test("he goes to the ground after a ball beyond him and gets back up", (t) => {
   const fits = (o) => o.T > 0.6 && o.v > 5 && o.dd > 1.8 && o.dr > 1 && o.dr < 3.2 && /off target|overthrown|uncatchable/.test(o.why);
-  let low = 9, down = false, end = 0, r = null, tried = 0;
+  let low = 9, down = false, end = 0, r = null, tried = 0, again = "";
   // (Not every such miss is dived for.)
   for (const beyond of [3, 4, 5]) for (const spec of DEEP) {
     if (tried >= 4 || (r && r.dive)) break;
     const o = outcome(spec, beyond);
     if (!o || !fits(o)) continue;
     tried++;
-    r = watch(spec, { fps: 30, after: M.dive.DIVE_END + 0.2, beyond, each: ({ m, C, since }) => {
+    r = watch(spec, { fps: 30, after: M.dive.DIVE_END + 0.2, beyond, each: ({ m, C, s, since }) => {
       end = m.fk.gp[4];
       if (since > 0.5 && since < 1) { low = Math.min(low, end); down ||= !!m.intent.down; }
+      // Cut into the same fall once he has slowed.
+      if (!again && since > 0.9) {
+        const core = make();
+        core.update({ state: s, theme: M.theme, now: 1, lead: 0, cut: true, hide: nearby(s) });
+        again = core.men.get(m.id).catcher?.dive.kind || "none";
+      }
       return since >= 0 && !(C && C.dive.on) && since < 0.1;
     } });
-    if (!r.dive) { low = 9; down = false; }
+    if (!r.dive) { low = 9; down = false; again = ""; }
   }
   if (!r) return t.skip("no overthrow among the plays tried");
   assert.equal(r.dive, "layout");
   assert.ok(down && low < 0.5, `hips ${low} on the turf`);
+  assert.equal(again, "layout", "a cut into the fall finds it");
   assert.ok(end > 0.7, `hips ${end} back up`);
   assert.ok(!r.core.men.get(r.id).catcher.dive.on);
 });

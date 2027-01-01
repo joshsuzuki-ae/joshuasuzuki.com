@@ -403,3 +403,13 @@ export function keptThrough(s, x, y, vx, vy, tx, ty) {
   const K = CONTACT.keep;
   return Math.hypot(dx, dy) > 0.9 || lead < -0.5 ? K.adjust : sp >= CONTACT.stride ? K.stride : K.gather;
 }
+
+// Where a receiver was and how he ran as the ball reached him, from what
+// the simulation kept of that moment. False when it kept nothing.
+export function ranInto(s, p, o) {
+  const cf = s.catchFrom, k = p.carry;
+  if (!cf || cf.id !== p.id || !k || typeof k !== "object" || !(Math.abs(k.t0 - cf.t) < 0.05) || !Number.isFinite(cf.x + cf.y + k.v + k.hx + k.hy)) return false;
+  const kept = s.catchInfo && CONTACT.keep[s.catchInfo.style], v = kept > 0.3 ? k.v / kept : k.v;
+  o.x = cf.x; o.y = cf.y; o.vx = k.hx * v; o.vy = k.hy * v;
+  return true;
+}

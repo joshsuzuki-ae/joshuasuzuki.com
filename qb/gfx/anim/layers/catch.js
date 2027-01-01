@@ -32,7 +32,7 @@ export default function create() {
             C = m.catcher ||= createCatcher(m, false);
             start(C, m, f);
             stepCatcher(C, m, F, f, dt, cut);
-          } else if (f.taker === m.id && f.since < 0.6 && (cut || f.was || !C)) {
+          } else if (f.taker === m.id && f.since < (f.seen ? 0.6 : 0.7) && (cut || f.was || !C)) {
             C = m.catcher ||= createCatcher(m, false);
             C.size = (BALL * F.ballK * 0.72) / m.frame.k;
             resume(C, m, F, f);

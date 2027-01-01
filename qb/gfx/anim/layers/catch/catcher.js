@@ -9,8 +9,8 @@ import { STYLES, OVER, choose, overHigh, heightFor } from "./styles.js";
 import { breakNear, tackleAt } from "../../sim-read.js";
 import { resetFollow, missDt, beginFollow, turnAfter, homeLeft, lookAfter, lookAhead } from "./follow.js";
 import { DT } from "../../../../js/sim/engine.js";
-import { arrival, keptThrough } from "./flight.js";
-import { BENDS, paceX, paceY } from "./drawn.js";
+import { arrival, keptThrough, ranInto, itemOf } from "./flight.js";
+import { BENDS, rivalShare, paceX, paceY } from "./drawn.js";
 import { createFeet, resetFeet, feetOn, keepIn, stepFeet, pivot, layFeet } from "./feet.js";
 import { createDive, resetDive, beginDive, stepDive, layDive } from "./dive.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
@@ -48,7 +48,7 @@ export function createCatcher(m, def) {
     arms: [new Float32Array(24), new Float32Array(24)], bend: { b: [null, null], dt: 0 },
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
-    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(), feet: createFeet(), dive: createDive(),
+    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, recall: false, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(), feet: createFeet(), dive: createDive(),
   };
 }
 
@@ -67,6 +67,7 @@ const free = (I) => !I.eyes && !I.down && (!I.why || (I.why === "catch" && I.leg
 
 // ---------------------------------------------------------------- reading
 function predict(C, m, F, f) {
+  if (C.recall) return;
   const p = m.it.p, I = m.intent, o = C.pred, s = F.play;
   // What he is drawn off his place by, apart from the lead between steps.
   const ld = F.ctx.lead || 0, ex = I.x - p.x - (p.vx || 0) * ld, ey = I.y - p.y - (p.vy || 0) * ld;
@@ -480,7 +481,12 @@ function after(C, m, F, f, dt) {
     }
     C.turned = wrap(C.face - I.face);
   }
-  // And drift back onto his spot as he runs.
+  const n = driftBack(C, I, t, ok, dt);
+  if (C.mode === "out" && !C.stays && !C.dive.on && !feetOn(C.feet) && Math.abs(C.turned) < 0.01 && n < 0.01 && !apartOn(C.apart) && !C.hands && !C.body && !C.eyes) resetCatcher(C);
+}
+
+// He drifts back onto his spot as he runs. Returns how far off it he was.
+function driftBack(C, I, t, ok, dt) {
   const n = Math.hypot(C.ox, C.oy);
   const shed = n > 0 ? shedRate(C) : 0;
   if (n > 0 && (t > 0.12 || shed > 0)) {
@@ -498,7 +504,7 @@ function after(C, m, F, f, dt) {
       C.ox = lerp(C.ox * k, cx * ck + ux * na, run); C.oy = lerp(C.oy * k, cy * ck + uy * na, run);
     } else { C.ox *= k; C.oy *= k; }
   }
-  if (C.mode === "out" && !C.stays && !C.dive.on && !feetOn(C.feet) && Math.abs(C.turned) < 0.01 && n < 0.01 && !apartOn(C.apart) && !C.hands && !C.body && !C.eyes) resetCatcher(C);
+  return n;
 }
 
 function apply(C, m) {
@@ -528,6 +534,7 @@ function apply(C, m) {
 export function resume(C, m, F, f) {
   const I = m.intent, s = F.play;
   start(C, m, f);
+  if (!C.def && !f.seen && f.rec === m.it && f.id === m.id && ranInto(s, m.it.p, C.pred)) return recall(C, m, F, f);
   C.left = 0;
   const o = C.pred, cf = s.catchFrom;
   o.x = I.x; o.y = I.y; o.vx = I.vx; o.vy = I.vy; o.face = I.face;
@@ -560,6 +567,63 @@ export function resume(C, m, F, f) {
     C.mode = "held"; C.left = 0;
     stepFeet(C, m, F, f, 0, true, free(I));
   }
+  apply(C, m);
+  return true;
+}
+
+// The same from how he ran into the catch: settled as it would have been
+// then, and carried on to now.
+function recall(C, m, F, f) {
+  const I = m.intent, s = F.play, o = C.pred, ci = s.catchInfo, since = f.since;
+  const x = I.x, y = I.y, vx = I.vx, vy = I.vy, speed = I.speed, face = I.face, now = f.now;
+  const sp = Math.hypot(o.vx, o.vy), run = sp > 0.5 ? Math.atan2(o.vy, o.vx) : face;
+  const keep = keptThrough(s, o.x, o.y, o.vx, o.vy, f.tx, f.ty), on = DT * keep;
+  o.x += o.vx * on; o.y += o.vy * on; o.face = run;
+  // Only a defender in view counts.
+  let foe = null, fd = 99;
+  const named = ci && ci.def && typeof ci.dd === "number" && ci.dd === ci.dd ? ci.def.id || ci.def : "";
+  if (named) { foe = itemOf(F, named); if (foe) fd = ci.dd; }
+  else if (!(ci && ci.dd === Infinity)) for (const it of F.items) {
+    if (it.p.side !== "D" || (it.p.rush && it.p.rush.phase !== "dropped")) continue;
+    const d = Math.hypot(it.x - f.tx, it.y - f.ty);
+    if (d < fd) { fd = d; foe = it; }
+  }
+  const k = f.scale, his = fd / k;
+  f.foe = foe; f.foeD = fd; f.rival = BENDS && his < 1.4 ? rivalShare(Math.hypot(o.x - f.tx, o.y - f.ty) / k, his) : 0;
+  I.x = o.x; I.y = o.y; I.vx = o.vx; I.vy = o.vy; I.speed = sp;
+  I.face = run + wrap(Math.atan2(f.fy - f.ty, f.fx - f.tx) - run) * clamp((5.5 - sp) / 2, 0, 1);
+  f.now = f.T; C.recall = true;
+  going(C, m, F, f, 0, true);
+  C.recall = false; f.now = now; f.foe = null; f.foeD = 99; f.rival = 0;
+  I.x = x; I.y = y; I.vx = vx; I.vy = vy; I.speed = speed; I.face = face;
+  C.rebuilt = true; C.aims = 0;
+  C.mode = "held"; C.t = since; C.hands = 1; C.hands0 = 1; C.two0 = 1; C.one = -1; C.two = 1;
+  C.keepS = C.S; C.face0 = C.face;
+  settleOn(C, m, F, f);
+  const T = tackleAt(s);
+  if (T && T.t0 - s.catchFrom.t < 0.2) { C.cover = 1; C.keep = Math.max(C.keep, 0.42); }
+  if (since >= C.keep + TUCK) { resetCatcher(C); return false; }
+  C.aimT = C.twist; C.aimP = C.S.pitch; C.aimR = (C.style === "contest" ? -C.foeSide : C.side) * C.S.roll;
+  C.body = 1 - smooth(C.keep * 0.8, C.keep + TUCK + 0.14, since);
+  C.eyes = 1 - smooth(0.08, 0.3, since);
+  C.reach = C.lock = 1; C.set = false; C.live = free(I) ? 1 : 0;
+  // The heading and the step he took are given back as they would be.
+  const ok = C.live, n = Math.ceil(since * 30 - 1e-6), h = n ? since / n : 0;
+  C.shed = true; C.feet.held = true;
+  C.turned = wrap(C.face - face);
+  for (let i = 1; i <= n; i++) {
+    const t = (C.t = i * h);
+    if (!(ok && pivot(C, I, h))) {
+      const a = Math.abs(C.turned);
+      C.turned -= Math.sign(C.turned) * Math.min(a, (1 + 3.5 * a) * h * smooth(0.06, 0.3, t) * (ok ? 1 : 2));
+      C.face = wrap(face + C.turned);
+    }
+    driftBack(C, I, t, ok, h);
+  }
+  C.t = since;
+  // (The pivot finds its way afresh from here.)
+  C.feet.going = false;
+  stepFeet(C, m, F, f, 0, true, !!ok);
   apply(C, m);
   return true;
 }

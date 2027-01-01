@@ -125,6 +125,18 @@ export function diveFor(why, far, v, ahead, room, dice) {
 }
 
 const at = [0, 0, 0];
+// Where he was and how he ran as the pass came down, from the history the
+// simulation keeps of him. It stops there, so live play and a tape agree.
+function atMiss(p, t) {
+  const tr = p.trail;
+  if (!Array.isArray(tr) || !Number.isFinite(t)) return null;
+  for (let i = tr.length - 1; i >= 0; i--) {
+    const e = tr[i];
+    if (e && e.t <= t + 1e-4) return t - e.t < 0.05 && Number.isFinite(e.x + e.y + e.vx + e.vy) ? e : null;
+  }
+  return null;
+}
+
 // Settled from what a tape still holds later on, so a cut into the fall
 // finds the same one. `t` seconds since the miss.
 export function beginDive(C, m, F, f, t = 0) {
@@ -132,18 +144,20 @@ export function beginDive(C, m, F, f, t = 0) {
   resetDive(D);
   if (C.def || C.lane || f.id !== m.id || f.flip || !f.loose || !tail || f.T < 0.5 || m.it.v || p === s.qb || p.pos === "OL") return false;
   if (ci && ci.rec && (ci.rec.id || ci.rec) !== m.id) return false;
-  const el = Math.min(t, tail.duration || 1.15), vx = p.vx || 0, vy = p.vy || 0, sp = Math.hypot(vx, vy);
+  const was = atMiss(p, tail.missT), el = was ? 0 : Math.min(t, tail.duration || 1.15), q = was || p;
+  const vx = q.vx || 0, vy = q.vy || 0, sp = Math.hypot(vx, vy);
   if (sp < 0.3) return false;
   const v0 = sp + slowed(el), ux = vx / sp, uy = vy / sp, back = covered(v0, el);
-  const x0 = p.x - ux * back, y0 = p.y - uy * back, dx = f.tx - x0, dy = f.ty - y0, d = Math.hypot(dx, dy);
+  const x0 = q.x - ux * back, y0 = q.y - uy * back, dx = f.tx - x0, dy = f.ty - y0, d = Math.hypot(dx, dy);
   const far = ci && Number.isFinite(ci.dr) ? ci.dr : d;
   // Room only from the defenders in view.
   let room = 99;
   const foe = ci && ci.def && typeof ci.dd === "number" && ci.dd === ci.dd ? ci.def.id || ci.def : "";
   for (const it of F.items) {
     if (it.p.side !== "D") continue;
-    if (!foe) room = Math.min(room, Math.hypot(it.x - m.it.x, it.y - m.it.y));
-    else if (it.p.id === foe) { room = ci.dd; break; }
+    if (foe) { if (it.p.id === foe) { room = ci.dd; break; } continue; }
+    const o = was && atMiss(it.p, tail.missT);
+    room = Math.min(room, o ? Math.hypot(o.x - x0, o.y - y0) : Math.hypot(it.x - m.it.x, it.y - m.it.y));
   }
   const kind = diveFor(f.why, far, v0, d > 0.05 ? (dx * ux + dy * uy) / d : 1, room, (f.dice * 3.7 + f.dice2) % 1);
   if (!kind) return false;
