@@ -26,6 +26,8 @@ import { hypot } from "./math.js";
 import { LATE } from "./read-ladder.js";
 import { noThrowaway } from "./clock-grade.js";
 import { ROUTES } from "./routes.js";
+import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute, screenRouteStep, meetScreen } from "./screen-play.js";
+import { firstRelease } from "./play-clock.js";
 
 export const SCREEN = {
   // The deepest a protected throw may come down (yards from the line).
@@ -187,9 +189,11 @@ export function startScreenRules(state, r, side = state.screen.side, spare = fal
   if (!sc.men || !sc.rules) sc.rules = R;
   if (spare) R.spare = true;
   r.route.legal = true;
+  if (sc.kind) R.body = true;
   // When he can first be thrown to, run ahead through the same steps.
   const drop = state.drop;
-  const first = Math.max(drop.setTime - 0.2, state.formDef && state.formDef.qb === "center" ? 0.6 : 0.42);
+  const qb = state.formDef && state.formDef.qb;
+  const first = Math.max(drop.setTime - 0.2, R.body ? firstRelease(qb) : qb === "center" ? 0.6 : 0.42);
   if (key === "screen") R.readyAt = readyTime(state, r);
   const lastBeat = drop.setTime + (drop.hitches || 0) * (drop.beat || 0);
   R.lastKey = key !== "screen" ? Math.max(lastBeat, drop.setTime + SCREEN.bubbleRoom) : Math.max(first, R.readyAt, Math.min(drop.setTime, R.readyAt + 0.3)) + SCREEN.keyRoom;
@@ -203,10 +207,10 @@ export function startScreenRules(state, r, side = state.screen.side, spare = fal
 }
 
 // A copy of the man to run ahead.
-const ghost = (r) => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: oldLegs(r), fatigue: r.fatigue, held: 1, down: r.down || 0, side: r.side, route: { idx: r.route.idx }, status: r.status, up: null });
+const ghost = (r, body) => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: body ? r.attrs : oldLegs(r), fatigue: r.fatigue, held: 1, down: r.down || 0, side: r.side, route: { idx: r.route.idx }, status: r.status, up: null });
 
 function readyTime(state, r) {
-  const g = ghost(r);
+  const g = ghost(r, rulesFor(state, r).body);
   let t = 0;
   while (t < 4 && g.route.idx < 1) {
     t += STEP;
@@ -218,9 +222,75 @@ function readyTime(state, r) {
 
 const upSpot = (state, R, x) => ({ x: inside(x + R.side * (R.bubble ? SCREEN.bubbleUpOut : SCREEN.upOut)), y: Math.min(state.los + SCREEN.upTo, END_LINE_OPP - 2) });
 
+// The same step on the measured body (screen-play.js).
+const AIM = { x: 0, y: 0 };
+function moveBody(state, R, r, g, t, dt, mayTurn) {
+  const K = SCREEN_PLAY;
+  const route = r.route;
+  g.faceTarget = null;
+  const look = () => (g.faceTarget = { x: state.qb.x, y: state.qb.y });
+  if (mayTurn && t > R.turnAt) {
+    if (!g.up) g.up = R.turned ? { x: R.upX, y: R.upY } : upSpot(state, R, g.x);
+    g.status = "route";
+    feetTo(g, g.up.x, g.up.y, R.bubble || R.kind === "shovel" ? K.bubbleUp : K.up, 0, dt, K.upRate);
+    if (speedOf(g) < 3) look();
+    return;
+  }
+  if (t < screenStart(r)) {
+    feetTo(g, g.x, g.y, 0, 0, dt);
+    return;
+  }
+  const pts = route.pts;
+  const i = g.route.idx;
+  const eased = clamp(1 - (R.turnAt - t) / K.ease, 0, 1);
+  const holdY = lerp(R.holdY, Math.max(R.holdY, state.los + K.easeTo), eased);
+  if (i < pts.length) {
+    const wp = pts[i];
+    const last = i === pts.length - 1;
+    const past = (g.x - wp.x) * R.side > 0 && Math.abs(g.y - wp.y) < 1.5;
+    if (last) {
+      // Through his spot and on along the line.
+      feetTo(g, inside(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(r), K.slide, dt);
+      if (hypot(wp.x - g.x, wp.y - g.y) < 0.8 || past) {
+        g.route.idx = i + 1;
+        g.status = "settled";
+      }
+    } else {
+      bendTo(pts, i, g.x, g.y, AIM);
+      feetTo(g, AIM.x, AIM.y, screenPace(r), K.through, dt);
+      if (throughAt(pts, i, g.x, g.y) || past) g.route.idx = i + 1;
+    }
+    if (!R.bubble && i >= 1 && speedOf(g) < 4.5) look();
+    return;
+  }
+  g.status = "settled";
+  feetTo(g, inside(R.holdX + R.side * SCREEN.slide), holdY, K.slide + eased * 1.5, eased * 1.5, dt);
+  if (speedOf(g) < 4.5) look();
+}
+
+// A screen man's or stalk blocker's step on the measured body. False when
+// the earlier legs have him (the scramble drill, an option's late block).
+export function screenLegs(state, r, dt) {
+  if (!r.route) return false;
+  const R = r.route.legal ? rulesFor(state, r) : null;
+  if (R ? !R.body : !runsScreenRoute(state, r)) return false;
+  if (r.contact) {
+    r.contact = null;
+    r.held = 1;
+  }
+  if (r.screenBlock && state.t >= 0.3) return true;
+  if (r.status === "blocking") return false;
+  const b = state.ball;
+  const step = () => (R ? screenManStep(state, r, dt) : (screenRouteStep(state, r, dt), true));
+  if (state.phase === "air" && b.targetId === r.id && !b.throwaway) return meetScreen(state, r, clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4), Math.min(b.target.y, END_LINE_OPP - 0.4), dt) || step();
+  if (!R && drilling(state)) return false;
+  return step();
+}
+
 // One step of the screen man `g`: the man himself, or a copy run ahead.
 function move(state, r, g, t, dt, mayTurn) {
   const R = rulesFor(state, r);
+  if (R.body) return moveBody(state, R, r, g, t, dt, mayTurn);
   const route = r.route;
   g.faceTarget = null;
   if (mayTurn && t > R.turnAt) {
@@ -275,7 +345,8 @@ export function screenManStep(state, r, dt) {
   }
   // Once upfield, a scramble drill takes him as it takes any receiver.
   if (R.turned && drilling(state)) return false;
-  const g = ghost(r);
+  const g = ghost(r, R.body);
+  if (R.body) g.kin = r.kin;
   move(state, r, g, state.t, dt, turn);
   r.vx = g.vx;
   r.vy = g.vy;
@@ -294,13 +365,14 @@ export function screenManAhead(state, r, T, thrown) {
   const held = thrown && (state.t <= R.turnAt || R.safe);
   if (R.turned && held) return { x: r.x, y: Math.min(r.y, R.holdY) };
   if (R.turned && drilling(state)) return null;
-  const g = ghost(r);
+  const g = ghost(r, R.body);
   for (let t = 0; t < T - 1e-9; t += STEP) {
     const h = Math.min(STEP, T - t);
     move(state, r, g, state.t + t + h, h, !held);
     integrate(g, h);
   }
   const at = { x: clamp(g.x, 0.5, FIELD_WIDTH - 0.5), y: g.y };
+  if (R.body && thrown && !held) return { x: at.x, y: Math.min(at.y, r.y + SCREEN_PLAY.upLead) };
   return thrown && !held ? screenLead(r, at) : at;
 }
 
