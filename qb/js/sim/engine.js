@@ -1,3 +1,4 @@
+import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
@@ -3228,11 +3229,13 @@ function planBodies(state) {
   for (const r of state.receivers) {
     if (r.status === "blocking" || !runsRoute(r.route)) continue;
     const covert = !!r.busted || r.route.key !== r.routeKey || !!r.route.vsMan;
+    if (state.playAction && holdFakeRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) })) continue;
     planRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) });
   }
-  spaceRoutes(state);
+  if (!state.playAction) spaceRoutes(state);
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
+  if (state.playAction) planPlayAction(state);
 }
 
 function snap(state) {
@@ -4009,6 +4012,10 @@ function predictPath(r, T, state, thrown) {
     }
     return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
   }
+  if (state.playAction && sellsFake(state, r) && r.route.run && (r.status === "route" || r.status === "check")) {
+    const f = fakeAhead(state, r, T, 0, thrown);
+    return { x: clamp(f.x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(f.y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
+  }
   if (r.route && r.route.run && (r.status === "route" || r.status === "check")) {
     const at = routeAhead(state, r, T, r.contact && !thrown ? Math.max(0, r.contact.until - state.t) : 0, thrown);
     const minEdge = !r.route.vertical ? Math.min(sidelineEdge(state), Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
@@ -4340,7 +4347,7 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
-    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
+    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b) && !(state.playAction && sellsFake(state, b)) && !(state.free && freeBlock(state, b, dt))) blockStep(state, b, dt);
     const back = state.byRole.rb;
     if (back && takingHandoff(state, back)) {
       if (state.mesh) meshStep(state, back, dt);
@@ -5018,6 +5025,7 @@ function keepInside(state, r, dt) {
 function receiverStep(state, r, dt) {
   if (state.physics !== 2) return receiverMove(state, r, dt);
   const run = r.route && r.route.run;
+  if (state.playAction && fakeStep(state, r, dt)) return run && trackBreaks(r, state.t);
   if (run && !run.left) {
     trackBreaks(r, state.t);
     return receiverMove(state, r, dt);
@@ -5717,7 +5725,9 @@ function defenderStep(state, d, dt) {
   }
   if (!(state.free && state.screen && freeRally(state, d)) && rallyToBubble(state, d, dt)) return;
   // Play-action: linebackers step up on the fake before they drop.
-  if (d.ai.paBite && state.t < state.drop.fake + d.ai.biteHold) {
+  if (d.ai.bite) {
+    if (biteStep(state, d, dt)) return;
+  } else if (d.ai.paBite && state.t < state.drop.fake + d.ai.biteHold) {
     steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 * d.ai.paBite });
     d.faceTarget = { x: state.qb.x, y: state.qb.y };
     return;

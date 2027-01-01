@@ -1,3 +1,4 @@
+import { biteRead } from "./play-action.js";
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
@@ -334,7 +335,7 @@ function fakeBitesUnder(state) {
 
 function fakeCleared(state, d, scale = 0.75) {
   if (!state.drop.fake) return true;
-  const bite = d && d.ai.paBite > 0 ? d.ai.paBite : teamPaBite(state) * scale;
+  const bite = d && d.ai.paBite > 0 ? biteRead(d, d.ai.paBite) : teamPaBite(state) * scale;
   if (bite <= 0) return state.t >= state.drop.fake + 0.15;
   return state.t >= state.drop.fake + SINK_READS * (0.45 + 1.15 * bite);
 }
