@@ -1,0 +1,120 @@
+// Reads the struggle the simulation plays between contact and the whistle
+// (`s.tackle`). Every field is read defensively; `stage` is live only and
+// is never read. Nothing here writes to the simulation.
+import { createRng } from "../../../../js/sim/rng.js";
+import { CONTACT } from "../../../../js/sim/contact.js";
+import { asPlayed } from "../../../../js/gameday/screen-picture.js";
+import { clamp, wrap, hash } from "../math.js";
+
+export const KINDS = ["wrap", "drag", "dive", "hit", "gang", "sack"];
+// Seconds from contact to the ground, and the share of them spent on his feet.
+const USUAL = { wrap: [0.85, 0.55], drag: [1.1, 0.65], dive: [0.9, 0.6], hit: [0.7, 0.5], gang: [0.75, 0.55], sack: [0.55, 0.35] };
+const FROM = { front: 0.35, side: 1.57, behind: 2.6 };
+const HZ = 60;
+export const MOST_HELPERS = 3;
+
+const num = (v) => typeof v === "number" && Number.isFinite(v);
+const idOf = (v) => (v && typeof v === "object" ? v.id : v);
+const manOf = (s, v) => { const id = idOf(v); return id !== undefined && id !== null && s.byId ? s.byId[id] || null : null; };
+function point(v) {
+  if (!v) return null;
+  const x = Array.isArray(v) ? v[0] : v.x, y = Array.isArray(v) ? v[1] : v.y;
+  return num(x) && num(y) ? [x, y] : null;
+}
+
+// The raw record when this snap has one that can be drawn, else null.
+// Snaps without it keep the fall that starts at the whistle.
+export function tackleOf(s) {
+  const T = s && s.tackle;
+  if (!T || typeof T !== "object" || !num(T.t0) || !s.byId || s.physics === 1) return null;
+  const c = manOf(s, T.carrier), d = manOf(s, T.by);
+  if (!c || !d || c === d) return null;
+  // Decided from what is known at contact, so that nothing changes when
+  // the result comes in. A return after an interception keeps its ending.
+  if (c.side === "D") return null;
+  const end = point(T.spot);
+  if (end && end[1] >= 100) return null;
+  return T;
+}
+
+// Whether the struggle has begun at `t`.
+export const begun = (T, t) => !!T && t >= T.t0 - 1e-4;
+
+// The same number for one tackle however it is reached.
+export const seedOf = (s, T) => hash(`${s.setup && s.setup.seed !== undefined ? s.setup.seed : ""}|${idOf(T.carrier)}|${idOf(T.by)}|${Math.round(T.t0 * 20)}`);
+
+// A wrap that two more men join is renamed a gang part way through, but
+// keeps the length it was given. That length tells which it began as, so
+// a play first seen at its end is laid out as it was live.
+const SHORTER = 0.1; // seconds a gang begun as one is cut by
+function beganAs(s, T, kind, helpers) {
+  if (kind !== "gang" || helpers < 2 || !s.setup || !num(T.fallT) || !CONTACT.dur) return kind;
+  const g = createRng(`${s.setup.seed ?? 1}:${s.setup.throwSeed ?? 0}:tackle`), u = (g.next() + g.next()) / 2;
+  const dur = CONTACT.dur[0] + (CONTACT.dur[1] - CONTACT.dur[0]) * u, drive = (d) => Math.max(0.1, d - CONTACT.fall);
+  const seen = T.fallT - T.t0;
+  return Math.abs(seen - drive(dur)) < 1e-3 && Math.abs(seen - drive(dur - SHORTER)) > 0.02 ? "wrap" : kind;
+}
+
+// Everything the drawing needs, in world yards and play seconds.
+export function readTackle(s, T = tackleOf(s)) {
+  if (!T) return null;
+  const c = manOf(s, T.carrier), d = manOf(s, T.by), t0 = T.t0;
+  const r = asPlayed(s.result || s.keptResult);
+  const list = Array.isArray(T.helpers) ? T.helpers : [];
+  const helpers = [], ids = new Set([c.id, d.id]);
+  for (const h of list) {
+    const p = manOf(s, h);
+    if (!p || ids.has(p.id) || p.side === c.side) continue;
+    ids.add(p.id);
+    const at = h && num(h.t) ? h.t : t0 + 0.15;
+    helpers.push({ id: p.id, t: at });
+    if (helpers.length >= MOST_HELPERS) break;
+  }
+  let kind = USUAL[T.kind] ? T.kind : null;
+  if (!kind) kind = c === s.qb && ((r && r.kind === "sack") || (!r && s.phase === "live" && !s.qbRunner)) ? "sack" : helpers.length > 1 ? "gang" : "wrap";
+  const named = kind;
+  kind = beganAs(s, T, kind, helpers.length);
+  const [usual, share] = USUAL[kind];
+  let t1 = num(T.t1) && T.t1 > t0 ? T.t1 : t0 + usual;
+  t1 = clamp(t1, t0 + 0.3, t0 + 4);
+  // The whistle blows on the first step at or after the planned time.
+  const steps = (t1 - t0) * HZ;
+  t1 = t0 + Math.ceil(steps - 1e-4) / HZ;
+  let fallT = num(T.fallT) ? T.fallT : t0 + (t1 - t0) * share;
+  // He begins to tip a little ahead of a very short fall, so the way down
+  // can be followed. No fall drags on.
+  const total = t1 - t0, least = Math.min(kind === "sack" ? 0.4 : 0.42, total * 0.8);
+  fallT = clamp(fallT, Math.max(t0, t1 - 0.8), t1 - least);
+  for (const h of helpers) h.t = clamp(h.t, t0, t1 + 0.4);
+  const seed = seedOf(s, T);
+  const angle = num(T.angle) ? wrap(T.angle) : null;
+  const from = FROM[T.from] !== undefined ? T.from : angle === null ? null : Math.abs(angle) < 1 ? "front" : Math.abs(angle) > 2.2 ? "behind" : "side";
+  return {
+    t0, t1, fallT, kind, named, from, angle, guess: angle === null ? (FROM[from] ?? 1.2) * (seed & 1 ? 1 : -1) : angle,
+    close: num(T.close) ? clamp(T.close, 0, 20) : 4,
+    carrier: c.id, by: d.id, helpers, at: point(T.at), spot: point(T.spot), seed,
+    sack: kind === "sack",
+  };
+}
+
+// Whether `B` is the tackle `A` was read from, with at most more men in it.
+// A wrap that turns into a gang keeps the layout it began with.
+export function sameLayout(A, B) {
+  if (!A || !B) return false;
+  const kin = (k) => (k === "gang" ? "wrap" : k);
+  if (kin(A.kind) !== kin(B.kind) || A.carrier !== B.carrier || A.by !== B.by || A.t0 !== B.t0) return false;
+  if (Math.abs(A.t1 - B.t1) > 0.04 || Math.abs(A.fallT - B.fallT) > 0.04) return false;
+  if (A.angle !== B.angle || A.from !== B.from) return false;
+  const off = (p, q) => (!p || !q ? p !== q : Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.05);
+  if (off(A.at, B.at) || off(A.spot, B.spot)) return false;
+  if (A.helpers.length > B.helpers.length) return false;
+  return A.helpers.every((h, i) => h.id === B.helpers[i].id && Math.abs(h.t - B.helpers[i].t) < 0.02);
+}
+
+// A cheap mark of the raw record, to tell when it has to be read again.
+export function markOf(T, M) {
+  const n = Array.isArray(T.helpers) ? T.helpers.length : 0;
+  const same = M.T === T && M.t0 === T.t0 && M.t1 === T.t1 && M.fallT === T.fallT && M.kind === T.kind && M.n === n && M.by === T.by && M.spot === T.spot;
+  if (!same) { M.T = T; M.t0 = T.t0; M.t1 = T.t1; M.fallT = T.fallT; M.kind = T.kind; M.n = n; M.by = T.by; M.spot = T.spot; }
+  return same;
+}
