@@ -50,6 +50,14 @@ const live = (state, d) => d.legs && d.cover && d.attrs.body === 2 && !(d.down >
 
 // Adds to PUSH the change of velocity that takes d around o.
 const PUSH = { x: 0, y: 0, hard: false };
+// Where coverage is taking him: his man, or the spot he was last sent to.
+function goal(state, d) {
+  const L = d.legs;
+  if (L.t >= 0 && state.t - L.t < 0.1) return L;
+  const a = d.ai.assign;
+  return a.t === "man" && a.targetId ? state.byId[a.targetId] || null : null;
+}
+
 function around(state, d, o, S, share) {
   const R = SPACE.room;
   const rx = d.x - o.x;
@@ -77,8 +85,9 @@ function around(state, d, o, S, share) {
       let side = Math.abs(s) > 0.04 ? Math.sign(s) : share < 1 ? 1 : d.legs.inside;
       // Nearly head on, he goes by on the side coverage is taking him to.
       const L = d.legs;
-      if (share === 1 && Math.abs(s) < R.pick && L.t >= 0 && state.t - L.t < 0.1) {
-        const lean = (L.x - d.x) * px + (L.y - d.y) * py;
+      if (share === 1 && Math.abs(s) < R.pick) {
+        const to = goal(state, d);
+        const lean = to ? (to.x - d.x) * px + (to.y - d.y) * py : 0;
         if (Math.abs(lean) > 0.3) side = Math.sign(lean);
       }
       if (S.by === o.id && state.t - S.byT < R.keep) side = S.side;
@@ -108,8 +117,27 @@ function around(state, d, o, S, share) {
     const want = Math.min(R.most, (R.gap - g) * R.out);
     if (out < want) {
       const k = (want - out) * share;
-      PUSH.x += nx * k;
-      PUSH.y += ny * k;
+      let cx = nx * k;
+      let cy = ny * k;
+      // He steps out of a runner's way and isn't carried along by him.
+      const ov = hypot(o.vx, o.vy);
+      if (ov > 2) {
+        const ux = o.vx / ov;
+        const uy = o.vy / ov;
+        const along = cx * ux + cy * uy;
+        if (along > 0) {
+          const qx = -uy;
+          const qy = ux;
+          const lat = rx * qx + ry * qy;
+          const to = goal(state, d);
+          const lean = to ? (to.x - d.x) * qx + (to.y - d.y) * qy : 0;
+          const way = Math.abs(lat) < R.pick && Math.abs(lean) > 0.5 ? Math.sign(lean) : lat >= 0 ? 1 : -1;
+          cx += qx * way * along - ux * along;
+          cy += qy * way * along - uy * along;
+        }
+      }
+      PUSH.x += cx;
+      PUSH.y += cy;
       PUSH.hard = true;
     }
   }
