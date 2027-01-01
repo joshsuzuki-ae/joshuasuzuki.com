@@ -1,7 +1,7 @@
 // What each free run blocker is doing, read from the men drawn this frame
 // and from the records the simulation keeps. Nothing here writes to
 // simulation state, and nobody outside F.items is looked at.
-import { LINERS, FRONT, blocksOf, under, runRecord, recorded, detailed, runBlocking, exchanging, calledRun, callOf, meshTime, firstOn, partnerOf, tackling, tackleAt, fitOf, jobOf, mateOf, tracked, selling, fromBack, lastOf, sinceOf, cameOff } from "../../pairs/runblock/read.js";
+import { LINERS, FRONT, blocksOf, under, runRecord, recorded, detailed, runBlocking, exchanging, calledRun, callOf, meshTime, firstOn, partnerOf, tackling, tackleAt, fitOf, jobOf, mateOf, tracked, selling, fromBack, lastOf, sinceOf, cameOff, optionOf, keepsIt, lateOf, readMan } from "../../pairs/runblock/read.js";
 import { meshOf } from "../../sim-read.js";
 
 export const NONE = "", FIRE = "fire", ZONE = "zone", DOWN = "down", PULL = "pull", CLIMB = "climb", DOUBLE = "double", STALK = "stalk", CONVOY = "convoy", EASE = "ease";
@@ -12,7 +12,7 @@ const down = (it) => it.pose.kind === "down";
 
 export const createScene = () => ({
   s: null, on: false, runs: false, called: false, kept: false, fine: false, fit: null, sure: false, tape: false, given: false, over: false, between: false,
-  t: 0, mesh: 0.7, los: 0, bx: 26.65, call: { type: "", scheme: "inside", side: 1 },
+  t: 0, late: 0, opt: "", keeps: false, read: null, mesh: 0.7, los: 0, bx: 26.65, call: { type: "", scheme: "inside", side: 1 },
   foes: [], mates: [], byId: new Map(), held: new Map(), mine: new Map(), doubles: new Map(),
   car: null, cx: 0, cy: 0, cvx: 0, cvy: 0, seen: false, back: null,
 });
@@ -32,7 +32,9 @@ export function blocker(W, p) {
   const r = W.mine.get(p.id);
   if (r && r.kind !== "run") return true;
   if (!W.runs || p.screenBlock) return false;
-  if (p.routeKey === "mesh" || p.routeKey === "shovel") return false;
+  if (p.routeKey === "mesh") return false;
+  // The man a shovel is meant for blocks too once the ball is given.
+  if (p.routeKey === "shovel" && !(W.late && jobOf(W.fit, p.id))) return false;
   if (r) return true;
   if (W.fit) { const j = jobOf(W.fit, p.id); if (j && JOBS[j.job]) return true; }
   // Before the exchange only men with a block to make.
@@ -57,6 +59,8 @@ export function readScene(W, F) {
   // blocking is planned until the line turns upfield.
   if (W.runs && !W.given && W.call.scheme === "draw" && (!W.fit || selling(s))) W.runs = false;
   W.sure = W.runs && tracked(s);
+  const O = W.sure ? optionOf(s) : null;
+  W.late = lateOf(W.fit); W.opt = O && !W.fit ? O.fam : ""; W.keeps = !!W.opt && keepsIt(s, W.t); W.read = O ? readMan(s) : null;
   W.fine = W.sure || (W.kept && detailed(s));
   W.los = Number.isFinite(s.los) ? s.los : 0; W.bx = Number.isFinite(s.ballX) ? s.ballX : 26.65;
   W.over = !!tackleAt(s, W.t);
@@ -64,7 +68,7 @@ export function readScene(W, F) {
   W.back = M ? M.rb : null;
   W.foes.length = W.mates.length = 0; W.byId.clear(); W.held.clear(); W.mine.clear(); W.doubles.clear();
   W.car = null; W.seen = false;
-  const items = F.items, cid = W.given ? s.carrier : W.back;
+  const items = F.items, cid = W.given ? s.carrier : W.keeps && s.qb ? s.qb.id : W.back;
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = it.p;
     W.byId.set(p.id, it);
@@ -73,7 +77,7 @@ export function readScene(W, F) {
   }
   if (W.car && W.car.p.side !== "O") { W.runs = false; W.car = null; }
   if (W.car) { W.cx = W.car.x; W.cy = W.car.y; W.cvx = vxOf(W.car); W.cvy = vyOf(W.car); W.seen = true; }
-  else if (F.eye && W.given && s.qb && s.carrier === s.qb.id) { W.cx = F.eye[0]; W.cy = F.eye[1]; W.cvx = W.cvy = 0; W.seen = true; }
+  else if (F.eye && (W.given || W.keeps) && s.qb && cid === s.qb.id) { W.cx = F.eye[0]; W.cy = F.eye[1]; W.cvx = W.cvy = 0; W.seen = true; }
 
   // Who has whom, by the records.
   const L = blocksOf(s);
@@ -90,7 +94,7 @@ export function readScene(W, F) {
     if (p.side !== "O" || !LINERS[p.pos] || down(it) || p.id === W.back) continue;
     W.mates.push(it);
     // Without records, the man assigned to a defender and on him has him.
-    const id = !W.kept && p.block && p.block.rusherId, f = id && W.byId.get(id);
+    const id = !W.kept && !W.opt && p.block && p.block.rusherId, f = id && W.byId.get(id);
     if (f && !W.held.has(id) && gap(it, f) < 1.5 && f.y > it.y - 0.5) W.held.set(id, p.id);
   }
   if (W.runs && !W.fine) guessDoubles(W);
@@ -148,7 +152,7 @@ function backer(W, it, most, was) {
   let best = null, bg = most;
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], q = f.p;
-    if (FRONT[q.pos] || q.pos === "CB" || f.y < it.y + 0.6 || W.held.has(q.id)) continue;
+    if (FRONT[q.pos] || q.pos === "CB" || f.y < it.y + 0.6 || W.held.has(q.id) || q.id === W.read) continue;
     const dx = f.x - it.x - 0.6 * W.call.side, dy = f.y - it.y;
     const g = hyp(dx * 1.4, dy) - (q.id === was ? 0.4 : 0) + (q.pos === "LB" ? 0 : 1.5);
     if (g < bg) { best = f; bg = g; }
@@ -172,6 +176,8 @@ function pick(W, it, vx, vy, most, was, wide) {
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], q = f.p, dx = f.x - it.x, dy = f.y - it.y, g = hyp(dx, dy);
     if (g > most + 2 || (dy < -1 && !(W.given && g < 2.5))) continue;
+    // The man an option reads is left alone.
+    if (q.id === W.read) continue;
     if (FRONT[q.pos] && wide && g > 3) continue;
     let c = g;
     // One closing on the ball is less and less his.
@@ -221,6 +227,7 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
   if (W.sure && !dbl && kind !== "screen") {
     R.sure = true;
     if (J) { planned = true; f = byJob(W, R, J, it, r, f, vx, vy, was, mode0); }
+    else if (W.opt && !r) { planned = true; f = unplanned(W, R, it, vx, vy, was, mode0, wide); }
     else if (!r) {
       const L = lastOf(s, p.id, W.t);
       if (L && !wide) { planned = true; f = after(W, R, null, L, it, vx, vy, was, mode0); }
@@ -273,7 +280,7 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
     R.soon = Math.min(R.d, hyp(dx + (vxOf(f) - vx) * 0.35, dy + (vyOf(f) - vy) * 0.35));
   }
   // The play has gone by him.
-  if (W.given && W.seen && R.mode !== DOUBLE && !(r && (kind !== "run" || W.sure))) {
+  if ((W.given || W.keeps) && W.seen && R.mode !== DOUBLE && !(r && (kind !== "run" || W.sure))) {
     const past = W.cy - it.y, far = hyp(W.cx - it.x, W.cy - it.y), since = W.t - W.mesh;
     let gone = Math.min(1, Math.max(0, (past - 3) / 5));
     if (R.mode === STALK) gone = Math.max(gone, Math.min(1, Math.max(0, (far - 14) / 8)) * Math.min(1, Math.max(0, (since - 1.2) / 1)));
@@ -284,6 +291,45 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
     if (gone > 0.85 && (!f || R.d > 2.5)) R.mode = EASE;
   }
   return R;
+}
+
+// ---- Before the exchange of a zone read or shovel, and on a keep.
+// The free defender in front whom he is most likely going to meet. Read
+// from where men stand, since a tape does not keep who was given whom.
+function assigned(W, it, was) {
+  if (W.t > 0.9 && !was) return null;
+  let best = null, bg = 2.6;
+  for (let i = 0; i < W.foes.length; i++) {
+    const f = W.foes[i], q = f.p;
+    if (f.y < it.y - 0.2 || f.y - W.los > 2.5 || W.held.has(q.id) || q.id === W.read || !(q.rush || FRONT[q.pos])) continue;
+    if (W.t > 0.9 && q.id !== was) continue;
+    let g = gap(it, f) - (q.id === was ? 0.4 : 0);
+    // Another free lineman nearer him has him.
+    for (let j = 0; j < W.mates.length; j++) { const o = W.mates[j]; if (o !== it && !W.mine.has(o.p.id) && gap(o, f) < g - 0.2) { g = 9; break; } }
+    if (g < bg) { best = f; bg = g; }
+  }
+  return best;
+}
+function unplanned(W, R, it, vx, vy, was, mode0, wide) {
+  const p = it.p, s = W.s, C = W.call;
+  if (wide || (p.pos !== "OL" && p.route && p.route.stalk)) {
+    // Nobody is held out here, so he only shows the block.
+    R.mode = STALK;
+    return pick(W, it, vx, vy, 11, was, true);
+  }
+  const L = W.kept ? lastOf(s, p.id, W.t) : null;
+  if (W.opt !== "option") {
+    // On a shovel the line sets as in protection until the exchange.
+    if (L) return after(W, R, null, L, it, vx, vy, was, mode0);
+    R.mode = schemeMode(C); R.sure = false;
+    return pick(W, it, vx, vy, 5, was, false);
+  }
+  const f = L ? null : assigned(W, it, was);
+  if (f) { R.mode = schemeMode(C); return f; }
+  // A spare lineman on a zone read steps with the run and climbs.
+  if (L) { R.since = W.t - L.t1; R.left = L.on; }
+  R.mode = W.t < 0.45 ? schemeMode(C) : CLIMB;
+  return R.mode === CLIMB ? backer(W, it, mode0 === CLIMB ? 7.5 : 7, was) : null;
 }
 
 // ---- Planned blocking.
@@ -298,6 +344,8 @@ function seeking(W, it, f, vx, vy, was) {
   if (dy < -1.2 && g > 2) return false;
   // Once the ball is out he may have been called off. How he moves tells.
   if (!W.given || g < 2) return true;
+  // Given his man at the handoff, he needs a moment to come round.
+  if (W.late && W.t - W.late < 0.6) return true;
   if (v < 1.2) return W.t - W.mesh < 1.2 || g < 3;
   return (dx * vx + dy * vy) / (g * v) > (f.p.id === was ? 0 : 0.2);
 }
@@ -309,7 +357,7 @@ function sought(W, it, vx, vy, was, not) {
   let best = null, bg = 4.5;
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], q = f.p, dx = f.x - it.x, dy = f.y - it.y, g = hyp(dx, dy) - (q.id === was ? 0.4 : 0);
-    if (g >= bg || q.id === not || dy < -0.3 || W.held.has(q.id)) continue;
+    if (g >= bg || q.id === not || dy < -0.3 || W.held.has(q.id) || q.id === W.read) continue;
     const e = hyp(dx, dy) || 1;
     if ((dx * vx + dy * vy) / (e * v) > 0.8 && !tackling(W.s, q.id, W.t)) { best = f; bg = g; }
   }
@@ -346,7 +394,8 @@ function byJob(W, R, J, it, r, f, vx, vy, was, mode0) {
     if (Math.abs(vx) > 1 && R.mode === PULL && !own) R.way = Math.sign(vx);
     return f;
   }
-  const L = W.kept ? lastOf(s, p.id, W.t) : null;
+  // A block from before a plan made at the handoff is over and done.
+  const L = W.kept ? lastOf(s, p.id, W.t, W.late || -Infinity) : null;
   if (L) {
     if (job !== "stalk") return after(W, R, J, L, it, vx, vy, was, mode0);
     R.mode = STALK; R.since = W.t - L.t1; R.idle = true;
@@ -354,6 +403,8 @@ function byJob(W, R, J, it, r, f, vx, vy, was, mode0) {
     return o && gap(it, o) < 4 ? o : null;
   }
   R.since = W.t - (W.fit.t0 || 0);
+  // The line's first steps are counted from the snap, whenever the plan began.
+  const age = W.late ? W.t : R.since;
   f = up(W, J.on);
   const mate = mateOf(W.fit, J), holder = f ? W.held.get(f.p.id) : null;
   if (f && ((holder && !(mate && mate.id === holder)) || (job !== "stalk" && !seeking(W, it, f, vx, vy, was)) || (job === "stalk" && tackling(s, f.p.id, W.t)))) f = null;
@@ -373,12 +424,12 @@ function byJob(W, R, J, it, r, f, vx, vy, was, mode0) {
       return f || sought(W, it, vx, vy, was, null);
     case "climb":
       // On zone the first step goes with the rest of the line.
-      R.mode = zone && R.since < 0.45 ? ZONE : CLIMB;
+      R.mode = zone && age < 0.45 ? ZONE : CLIMB;
       return f || sought(W, it, vx, vy, was, null);
     default: {
       R.mode = job === "reach" ? ZONE : job === "down" ? DOWN : job === "combo" ? schemeMode(C) : FIRE;
       if (f) { if (mate) R.mate = W.byId.get(mate.id) || null; return f; }
-      if (R.since < 0.8) return null;
+      if (age < 0.8) return null;
       f = sought(W, it, vx, vy, was, null);
       if (depth > 0.8 || (f && !FRONT[f.p.pos])) R.mode = CLIMB;
       return f;

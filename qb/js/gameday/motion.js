@@ -10,7 +10,7 @@ import { ownSide, keepSide, sideShare } from "./own-side.js";
 import { turnOver } from "./turn-over.js";
 import { turnBrake } from "./get-off.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
-import { plannedMesh, meshShort, waitsForRide } from "./option-mesh.js";
+import { plannedMesh, meshShort, waitsForRide, givenFace } from "./option-mesh.js";
 import { measuredScreen, SCREEN_WAY, convoyFace } from "./screen-pace.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
@@ -2946,6 +2946,8 @@ function wantFace(p, state, was, replay) {
     // everyone else is a runner.
     if (!LINE[p.pos] || p.id === state.carrier) return p.facing;
     const d = blockMan(p, state);
+    const given = plannedMesh(state) ? givenFace(p, state, d, was) : null;
+    if (given !== null) return given;
     if (d) return Math.atan2(d.y - p.y, d.x - p.x);
     return hypot2(p.vx || 0, p.vy || 0) > 1 ? Math.atan2(p.vy, p.vx) : was;
   }

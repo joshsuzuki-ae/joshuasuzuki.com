@@ -142,7 +142,7 @@ export default function create() {
       o.mode = NONE; o.was = null;
       // However early the handoff comes, a play that only now turns into
       // a run finds him under way.
-      const mid = t > 0.3 || (W.runs && W.given && !W.called);
+      const mid = t > 0.3 || (W.runs && W.given && (!W.called || W.late > 0));
       o.late = mid && m.legs < 0.5;
       o.holds = o.late ? 1 : 0;
       // Taken over in mid-stride, he eases across and keeps his way of running.
@@ -195,15 +195,18 @@ export default function create() {
     // Off the snap the hips open in the first step.
     // Taken off the old figure in mid-play, he turns once he is off it.
     if (o.late && m.legs >= 1) o.late = false;
-    if (!cut && !o.late) turnTo(o, o.goal, dt, o.mode === PULL || (t < 0.5 && o.mode !== STALK) ? 10 : 7.5, t < 0.5 ? 1.8 : 1.3);
+    if (!cut && !o.late) turnTo(o, o.goal, dt, o.mode === PULL || (t < 0.5 && o.mode !== STALK) ? 10 : 7.5, t < 0.5 ? 1.8 : 1.3, settling(o.mode) > 0);
     I.face = o.face;
     // The game's name for how he moves may no longer fit how he is shown.
     if (I.kind === "backpedal" && o.mode !== STALK && (o.mode === DOUBLE || I.speed < 0.6 || Math.abs(wrap(Math.atan2(I.vy, I.vx) - o.goal)) < 2)) I.kind = I.speed > 0.6 ? "run" : "stand";
   }
 
-  function turnTo(o, goal, dt, most, quick = 1) {
+  // `front`: by way of downfield when that is not much further.
+  function turnTo(o, goal, dt, most, quick = 1, front = false) {
     if (!(dt > 0)) return;
-    const err = wrap(goal - o.face), want = clamp(err * 9 * quick, -most, most);
+    let err = wrap(goal - o.face);
+    if (front) { const by = wrap(goal - UP) - wrap(o.face - UP); if (Math.abs(by) < 4.2) err = by; }
+    const want = clamp(err * 9 * quick, -most, most);
     o.faceV += clamp(want - o.faceV, -60 * quick * dt, 60 * quick * dt);
     o.face = wrap(o.face + o.faceV * dt);
   }
@@ -265,7 +268,9 @@ export default function create() {
     const to = R.foe && d > 0.25 ? Math.atan2(o.fy - I.y, o.fx - I.x) : NaN, has = to === to;
     const near = has ? 1 - smooth(C.near, C.far + 1, Math.min(d, R.soon / k)) : 0;
     const loose = !R.sure && !(R.kind && R.kind !== "run");
-    const face = loose && R.mode !== PULL && R.mode !== CONVOY ? square(o, m, vx, v, run, d, to, near) : facing(o, m, k, vx, v, run, d, to, near);
+    let face = loose && R.mode !== PULL && R.mode !== CONVOY ? square(o, m, vx, v, run, d, to, near) : facing(o, m, k, vx, v, run, d, to, near);
+    const out = loose ? 0 : settling(R.mode);
+    if (out > 0) face = outOfSet(o, m, k, vx, v, run, d, to, near, face, out);
     // Contact has him: keep to the way it holds him, and come round as
     // it lets him go.
     const held = !cut && m.owned > 0.5 && m.mix > 0.3 && !m.over && m.took && m.took.kind === "block" && m.took.body;
@@ -286,7 +291,7 @@ export default function create() {
   // Where the blocking is only guessed, men drift back and across one
   // another. He keeps his chest to the defense there and turns only so
   // far off straight downfield. Angles here are measured from that.
-  function square(o, m, vx, v, run, d, to, near) {
+  function square(o, m, vx, v, run, d, to, near, held = false) {
     const R = o.R, I = m.intent, call = W.call, ps = -call.side, has = to === to;
     const te = has ? wrap(to - UP) : 0, re = v > 0.2 ? wrap(run - UP) : 0;
     // A man behind him, or a drift back toward his own goal, is let be.
@@ -328,8 +333,27 @@ export default function create() {
         e = lerp(e, way, ahead * smooth(1, 3, v) * 0.7 * (1 - 0.7 * near));
     }
     // At a real run back toward his own goal he does turn and go.
-    const gone = (1 - ahead) * smooth(3, 4.5, v);
+    const gone = held ? 0 : (1 - ahead) * smooth(3, 4.5, v);
     return gone > 0 ? mixA(UP + e, run, gone) : UP + e;
+  }
+  // How much a lineman given his block at the handoff is still coming out
+  // of his pass set, 0..1.
+  const settling = (mode) => (W.late > 0 && mode !== STALK && mode !== CONVOY && mode !== EASE ? 1 - smooth(0.9, 1.4, t - W.late) : 0);
+  // Out of that set he still drifts back, and may have to walk round his
+  // man. He keeps his chest to the defense meanwhile. Going forward he
+  // faces as on any run.
+  function outOfSet(o, m, k, vx, v, run, d, to, near, face, w) {
+    const R = o.R, has = to === to;
+    const te = has ? wrap(to - UP) : 0, re = v > 0.2 ? wrap(run - UP) : 0;
+    let e;
+    if (R.mode === PULL) e = clamp(wrap(face - UP), -1.9, 1.9);
+    else {
+      const ahead = v > 0.3 ? 1 - smooth(1.75, 2.4, Math.abs(re)) : 1;
+      const man = has ? UP + clamp(te, -1.5, 1.5) * (1 - smooth(2, 2.8, Math.abs(te))) : to;
+      e = ahead > 0 ? clamp(wrap(facing(o, m, k, vx, v, run, d, man, near) - UP), -1.5, 1.5) : 0;
+      if (ahead < 1) e = lerp(wrap(square(o, m, vx, v, run, d, to, near, true) - UP), e, ahead);
+    }
+    return w < 1 ? mixA(face, UP + e, w) : UP + e;
   }
   const lean1 = (x, y) => { const e = wrap(Math.atan2(y, x) - UP); return clamp(e, -1.3, 1.3) * (1 - smooth(1.8, 2.8, Math.abs(e))); };
 
@@ -374,7 +398,7 @@ export default function create() {
         // On zone both keep their shoulders down the track.
         return call.scheme === "wide" || call.scheme === "inside" ? mixA(face, off(call.side, call.scheme === "wide" ? 0.8 : 0.45), 0.6) : face;
       case STALK: {
-        let rest = has ? to : W.given && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
+        let rest = has ? to : (W.given || W.keeps) && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
         // He keeps the play in front of him unless his man is close.
         const lim = lerp(1.5, 2.6, near);
         rest = UP + clamp(wrap(rest - UP), -lim, lim);
@@ -735,7 +759,7 @@ export default function create() {
     if (t > 1.8 && !o.open.x) return;
     let want = 0;
     const side = o.mode === ZONE ? -W.call.side : o.mode === PULL ? -o.R.way : o.mode === DOWN ? W.call.side : 0;
-    if (side && o.on && live && !o.late && o.w > 0 && t < 1.6 && m.anim && m.anim.started && m.legs > 0) {
+    if (side && o.on && live && !o.late && o.w > 0 && t < 1.6 && !(W.late && !W.called) && m.anim && m.anim.started && m.legs > 0) {
       const aim = wrap(m.frame.face + chestYaw(m.runFk) - UP) * side, has = wrap(m.frame.face + chestYaw(m.fk) - UP) * side;
       const most = o.mode === PULL ? 1.1 : o.mode === DOWN ? 0.4 : 0.8;
       // Only while both face much the same way.
