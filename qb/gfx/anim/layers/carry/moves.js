@@ -84,6 +84,13 @@ export function keyAt(o, kind, t) {
   o.spin = kind === "spin" ? spinAt(t) : 0;
   return o;
 }
+// A spin of `arc` radians begun at `from`, ending a full turn on, so that
+// one begun facing another way still comes out along his run.
+export function spinBy(t, arc, from = 0) {
+  if (arc === 2 * Math.PI && !from) return spinAt(t);
+  const s = t < from ? 0 : t > 0.6 ? 1 : (t - from) / (0.6 - from);
+  return 2 * Math.PI - arc * (1 - (s * s * (3 - 2 * s) * 0.4 + s * 0.6));
+}
 // How far round a spin has come at `t`.
 export function spinAt(t) {
   const s = t < 0 ? 0 : t > 0.6 ? 1 : t / 0.6;

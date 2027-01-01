@@ -79,7 +79,7 @@ export function tuck(sk, pose, fk, size, w, cover, ride) {
 // The free arm: across over the ball (`cover`) or shot out at a tackler
 // (`stiff`). `dir` is the way to him in rig space, `far` how far off he is.
 // `spot`, when given, is where on him the palm lands.
-export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem, spot = null) {
+export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem, spot = null, jab = false) {
   const w = Math.min(1, cover + stiff);
   if (w <= 1e-3) return;
   const k = stiff / (cover + stiff);
@@ -101,15 +101,17 @@ export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem, spot
     let to;
     if (spot) {
       const d = sub(spot, sh), n = len(d) || 1, c = chestYaw(fk), off = Math.atan2(d[0], d[2]) - c;
-      const rel = clamp(Math.atan2(Math.sin(off), Math.cos(off)), -0.5, 2.1) + c;
-      const up = clamp(d[1] / n, -0.62, 0.3), flat = Math.sqrt(1 - up * up);
+      let o2 = Math.atan2(Math.sin(off), Math.cos(off));
+      if (jab && o2 < -2) o2 += 2 * Math.PI;
+      const rel = clamp(o2, -0.5, jab ? 2.3 : 2.1) + c;
+      const up = clamp(d[1] / n, jab ? -0.72 : -0.62, jab ? 0.4 : 0.3), flat = Math.sqrt(1 - up * up);
       dir = [Math.sin(rel) * flat, up, Math.cos(rel) * flat];
       // Out of reach the arm is nearly straight, waiting for him.
-      to = mad(mad(sh, dir, clamp(n - 0.3 * S.palmLen, 0.6 * A, 0.97 * A)), UP, -0.3 * S.palmLen);
+      to = mad(mad(sh, dir, clamp(n - 0.3 * S.palmLen, 0.6 * A, (jab ? 0.99 : 0.97) * A)), UP, -0.3 * S.palmLen);
     } else to = mad(sh, dir, clamp(far - 0.4 * A, 0.86 * A, 0.96 * A));
     // Heel of the hand first, fingers up.
     const fwd = norm(mad(dir, UP, 1.4)), q2 = handQ(S, fwd, norm(perp(dir, fwd), dir));
-    const p2 = norm(add(qv(level(fk), [0.45, -1, -0.3]), mul(dir, -0.2))), v2 = mad(sh, norm(add(dir, [0, -0.6, 0])), 0.55 * A);
+    const p2 = jab ? norm([0.5 * dir[2], -1, -0.5 * dir[0]]) : norm(add(qv(level(fk), [0.45, -1, -0.3]), mul(dir, -0.2))), v2 = mad(sh, norm(add(dir, [0, -0.6, 0])), 0.55 * A);
     if (k < 1) { wrist = mix(wrist, to, k); q = qs(q, q2, k); pole = norm(mix(pole, p2, k)); via = mix(via, v2, k); }
     else { wrist = to; q = q2; pole = p2; via = v2; }
   }

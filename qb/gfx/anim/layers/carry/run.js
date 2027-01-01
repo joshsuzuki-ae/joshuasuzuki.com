@@ -3,11 +3,11 @@
 import { clamp, lerp, wrap, smooth, damp } from "../../locomotion/math.js";
 import { createKin, trackKin, tackleAt, meshOf, blockAt, measured, replayed } from "../../sim-read.js";
 import { onScreen, tapedPath, pathAt, otherAt, createWatch, resetWatch, watchPath } from "./path.js";
-import { createKey, keyAt, startOf, endOf } from "./moves.js";
-import { createSteps, planSteps, stepFeet } from "./feet.js";
+import { createKey, keyAt, startOf, endOf, spinBy } from "./moves.js";
+import { createSteps, planSteps, rollSteps, stepFeet } from "./feet.js";
 import { createShape, createAsk, shapeBody } from "./body.js";
 
-const D = Math.PI / 180;
+const D = Math.PI / 180, TURN = 2 * Math.PI;
 export const OPEN = 18 * D, PRESS = 26 * D, COVERED = 29 * D;
 export const SETTLE = 0.06; // seconds the carriage holds through a hit
 const LEAD = 0.2; // seconds from a recorded move's start to its plant
@@ -22,11 +22,12 @@ export function createRun() {
     // The move under way.
     act: "", dir: 1, t0: 0, rate: 1, h0: 0, h1: 0, gain: 1, slide: 1, fade: 1, quit: false, u: 0, foe: null, src: null, done: -9, doneSrc: null,
     path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, stretch: 0, since: 9, now: 0, ret: 0, retAt: 0.3, quick: false, soon: false, screen: false,
+    jab: 0, open: 0, out: false, arc: TURN, from: 0, meet: 0, sharp: false, faced: 0, facing: 0, pickT: 0,
   };
 }
 export function resetRun(G) {
   G.w = 0; G.seen = false; G.act = ""; G.src = G.doneSrc = null; G.done = -9; G.missed = null; G.missedT = -9; G.foe = null;
-  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = false;
+  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = G.out = G.sharp = false; G.arc = TURN; G.facing = G.jab = G.open = 0;
   resetWatch(G.watch);
 }
 
@@ -164,18 +165,49 @@ function ownOf(m, F, r) {
 }
 // Whether a recorded move is about to be made, or is being made, out of
 // the catch, so that his legs are wanted before the tuck is done.
+// Returns the kind of that move, or "".
 export function moveSoon(m, F) {
   const s = F.play;
-  if (!measured(s) || !s.moves || !s.moves.length || s.phase !== "yac") return false;
-  const t = nowOf(F), r = recorded(s, m.id, t, F.tape ? 0.25 : 0), kind = r ? kindOf(r.kind) : "";
-  if (!kind || t > r.t0 + 0.5) return false;
+  if (!measured(s) || !s.moves || !s.moves.length || s.phase !== "yac") return "";
+  const t = nowOf(F), r = recorded(s, m.id, t, F.tape ? 0.25 : 0), kind = r ? (r.kind === "stiff" ? "stiff" : kindOf(r.kind)) : "";
+  if (!kind || t > r.t0 + 0.7) return "";
   // Only for a move that will be played.
   const start = Number.isFinite(s.yacStart) ? s.yacStart : t, plant = Math.max(r.t0 + 0.04, start + 0.3, t + 0.12);
   const q = missOf(s, r), who = q ? q.id : dodgeOf(m, F, r);
-  if (who != null && !itemOf(F, who)) return false;
-  if (F.tape) { const P = tapedPath(F.tape, s, m.id); if (P && P.end - plant < 0.3) return false; }
-  if (plant - r.t0 <= 0.25) return true;
-  return q ? q.t0 >= plant - 0.05 && kind !== "cut" : who != null;
+  if (who != null && !itemOf(F, who)) return "";
+  // An escape is played out of the catch whenever there is room for it.
+  if (kind !== "cut") {
+    const P = F.tape ? tapedPath(F.tape, s, m.id) : null;
+    return P && P.end - Math.max(r.t0, start + 0.25, t + 0.1) < 0.25 ? "" : kind;
+  }
+  if (t > r.t0 + 0.5) return "";
+  if (F.tape) { const P = tapedPath(F.tape, s, m.id); if (P && P.end - plant < 0.3) return ""; }
+  if (plant - r.t0 <= 0.25) return kind;
+  return (q ? q.t0 >= plant - 0.05 : who != null) ? kind : "";
+}
+// Seconds after the catch by which the ball is in at his body.
+export function secured(m) {
+  const C = m.catcher;
+  if (!C || !C.mode) return 0.28;
+  const at = Number.isFinite(C.secure) ? C.secure : C.keepS && Number.isFinite(C.keepS.keep) ? C.keepS.keep : 0.26;
+  return clamp(at, 0.24, 0.36);
+}
+// The way his body faces now, between hips and chest.
+function facedBy(m) {
+  const g = m.fk.gp, h = -Math.atan2(g[38] - g[68], g[36] - g[66]), c = -Math.atan2(g[26] - g[56], g[24] - g[54]);
+  return m.frame.face + h + 0.5 * wrap(c - h);
+}
+// A spin out of the catch starts from the way his hips face and carries
+// on round the way he is turning upfield. Returns the side; W.arc is set.
+function rollOut(G, m, to, side) {
+  const g = m.fk.gp, hips = m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]), d = wrap(to - hips);
+  const arcOf = (sd) => { let a = (d * sd) % TURN; if (a < 0) a += TURN; return a < 3.4 ? a + TURN : a; };
+  // Already coming round, he goes on that way.
+  const going = Math.sign(G.facing), pull = 1.5 * smooth(1.5, 6, Math.abs(G.facing));
+  const cost = (sd) => Math.abs(arcOf(sd) - TURN) - (sd === side ? 0.5 : 0) - (sd === going ? pull : 0);
+  const sd = cost(side) <= cost(-side) ? side : -side;
+  W.arc = arcOf(sd);
+  return sd;
 }
 function missedBy(s, id, t) {
   const L = s.misses;
@@ -208,7 +240,7 @@ function inStep(m, kind, side, t0, t, snap, most = 0.1) {
 // `ret`: radians his way comes back from h1, from `retAt` into the move.
 function begin(G, m, kind, side, t0, rate, h0, h1, gain, slide, t, snap, foe = null, ret = 0, retAt = 0.3, quick = false) {
   const f = m.frame, rig = m.sk.rig, S = G.steps;
-  G.ret = ret; G.retAt = retAt; G.quick = quick;
+  G.ret = ret; G.retAt = retAt; G.quick = quick; G.out = false; G.arc = TURN;
   G.act = kind; G.dir = side; G.t0 = t0; G.rate = rate; G.h0 = h0; G.h1 = h1; G.gain = gain; G.slide = slide; G.fade = 1; G.quit = false; G.hurry = false; G.spun = G.back = 0;
   const u = (t - t0) * rate;
   let v = m.intent.speed;
@@ -261,7 +293,7 @@ function headings(G, t0, side, size) {
 // The way a move of the measured body takes: his path leaves its line on
 // the tick the move is recorded, and out of a juke comes part way back.
 // Fills W and returns the radians the path really turns.
-const W = { h0: 0, h1: 0, ret: 0, retAt: 0.3 };
+const W = { h0: 0, h1: 0, ret: 0, retAt: 0.3, arc: TURN };
 function wayOf(G, m, F, r, kind, side, t0, rate, t, start, laid) {
   const s = F.play, juke = kind === "juke";
   W.ret = 0; W.retAt = 0.3;
@@ -368,6 +400,32 @@ export function coming(G, m, it, t, lead) {
   return false;
 }
 
+// Whether a short stiff arm could plausibly land on a man `d` rig yd off
+// at angle `a`. Behind the hip he turns his shoulders back to meet him.
+const lands = (d, a) => a > -0.35 && a < 2.55 && d < lerp(1.5, 1.4, smooth(1.8, 2.5, a));
+// When the hand can first land on man `it` between `from` and `to`, or NaN.
+export function meetAt(G, m, it, t, from, to) {
+  const end = G.path ? Math.min(to, G.path.end - 0.05) : to;
+  for (let u = from; u <= end + 1e-6; u += 0.04) { relAt(G, m, it, t, u); if (lands(O.d, O.a)) return u; }
+  return NaN;
+}
+// The same for a recorded stiff arm on the measured body: a short, sharp
+// one wherever the hand can land on him before he is down.
+function shoveAt(G, m, it, t, at, since, known, run) {
+  const start = t - since, first = run ? -9 : start + 0.32;
+  if (G.path) {
+    const from = Math.max(at - 0.35, first), to = at + 0.22;
+    G.meet = from <= to ? meetAt(G, m, it, t, from, to) : NaN;
+    if (G.meet === G.meet && stays(G, m, it, t, Math.max(at - 0.3, start), 1.2, 0.6) >= STAY) G.sharp = false; else G.sharp = true;
+  } else {
+    G.meet = meetAt(G, m, it, t, Math.max(t, first), known ? at + 0.22 : t + 0.75);
+    G.sharp = !(G.meet === G.meet && stays(G, m, it, t, t, 1.2, 0.6) >= STAY);
+  }
+  if (G.meet === G.meet) return "stiff";
+  const as = answerTo(G, m, it, t, at, since);
+  return as === "stiff" ? "cover" : as;
+}
+
 // What a recorded stiff arm is played as. A man gone in a moment is
 // juked, or passed covered up when he brushes by.
 function answerTo(G, m, it, t, at, since) {
@@ -442,11 +500,16 @@ function choose(G, m, F, t, dt, snap, run, since) {
     const gap = q ? q.t0 - r.t0 : who != null ? 0.45 : 0.15;
     let side = r.side < 0 ? -1 : 1;
     if (r.kind === "stiff" && r !== G.doneSrc) {
-      if (G.pick !== r || (!G.pickAs && by)) {
-        G.pick = r; G.pickBy = who; G.pickAs = "";
-        if (by) G.pickAs = answerTo(G, m, by, t, r.t0 + gap, since);
+      // Live, a man not yet foreseen in reach is looked at again until he misses.
+      const again = soft && !G.path && G.pick === r && !!by && G.pickAs !== "stiff" && G.src !== r && t - G.pickT > 0.08 && (!q || t - q.t0 < 0.1) && t - r.t0 < 0.9;
+      if (G.pick !== r || (!G.pickAs && by) || again) {
+        G.pick = r; G.pickBy = who; G.pickAs = ""; G.pickT = t;
+        if (by) G.pickAs = soft ? shoveAt(G, m, by, t, r.t0 + gap, since, !!q, run || qb) : answerTo(G, m, by, t, r.t0 + gap, since);
+        if (!soft) G.sharp = false;
       }
-      if ((who != null && !by) || G.pickAs === "none") { G.doneSrc = r; if (q) G.missed = q; }
+      const waits = soft && !G.path && !q && !!by && G.pickAs !== "stiff" && t - r.t0 < 0.3;
+      if (waits) { /* he may yet come into reach */ }
+      else if ((who != null && !by) || G.pickAs === "none") { G.doneSrc = r; if (q) G.missed = q; }
       else if (G.pickAs === "juke") {
         kind = "juke";
         // Away from him.
@@ -454,8 +517,9 @@ function choose(G, m, F, t, dt, snap, run, since) {
         if (Math.abs(a) > 0.15 && Math.abs(a) < 2.8) side = a > 0 ? -1 : 1;
       } else {
         // The arm goes out a little before the two meet.
-        const as = G.pickAs || "any", from = as === "stiff" ? r.t0 + gap - 0.4 : Math.max(r.t0, r.t0 + gap - 0.2);
-        const to = as === "stiff" ? Math.max(endAt(r), r.t0 + gap + 0.7) : as === "cover" ? r.t0 + gap + 0.25 : Math.max(endAt(r), r.t0 + gap + 0.3);
+        const as = G.pickAs || "any", sharp = as === "stiff" && G.sharp;
+        const from = sharp ? G.meet - 0.16 : as === "stiff" ? r.t0 + gap - 0.4 : Math.max(r.t0, r.t0 + gap - 0.2);
+        const to = sharp ? G.meet + 0.9 : as === "stiff" ? Math.max(endAt(r), r.t0 + gap + 0.7) : as === "cover" ? r.t0 + gap + 0.25 : Math.max(endAt(r), r.t0 + gap + 0.3);
         if (t >= from && t <= to) { G.stiffBy = r; G.stiffAt = who; G.stiffAs = as; }
         else if (t > to) G.doneSrc = r;
       }
@@ -475,27 +539,38 @@ function choose(G, m, F, t, dt, snap, run, since) {
       // He plants as he leaves his line, near when the tackler misses.
       else t0 = !q && who == null ? r.t0 + lead / rate : kind === "spin" ? r.t0 + clamp(gap - 0.05, 0.05, 0.4)
         : r.kind === "stiff" ? r.t0 + clamp(gap - 0.05, 0.14, 0.7) : r.t0 + clamp(LEAD + 0.5 * (gap - 0.15), 0.14, 0.42);
-      const start = t - since, gather = kind === "spin" ? (quick ? 0.1 : 0.12) : quick ? 0.12 : 0.17;
-      // Out of the catch he cannot plant before he has the ball in.
-      const held = quick && !run && !qb && start + 0.3 > t0;
-      if (held) t0 = start + 0.3;
+      const start = t - since;
+      let gather = kind === "spin" ? (quick ? 0.1 : 0.12) : quick ? 0.12 : 0.17;
+      // Out of the catch he cannot plant before he has the ball in. An
+      // escape recorded on the catch is played as soon as he has.
+      const escape = quick && !run && !qb && (kind === "juke" || kind === "spin") && r.kind !== "stiff";
+      const ready = escape ? start + secured(m) + (kind === "spin" ? -0.06 : 0.02) : start + 0.3;
+      const held = quick && !run && !qb && ready > t0;
+      if (held) t0 = ready;
+      const out = escape && (held || (r.t0 - start < 0.5 && Math.max(t0, t + gather) - r.t0 > 0.25));
+      if (out) {
+        gather = 0.14;
+        // A juke waits a moment while he still has his back to his way.
+        if (kind === "juke" && !snap && t - start < 0.45 && Math.abs(wrap(facedBy(m) - G.head)) > 1.7) return;
+        if (!snap) t0 = Math.max(t0, t + gather);
+      }
       let cramped = false;
       if (kind === "spin") {
         // The full turn where there is room for it; a spin he would be
         // hit in the middle of is a juke.
         const room = roomAt(G, m, F, t, t0, by || (who == null ? G.near : null));
-        if (room < 0.6) { kind = "juke"; cramped = room < (quick ? 0.35 : 0.3); if (quick && !held) t0 = r.t0 + 0.04; } else rate = clamp(0.62 / room, 1, 1.15);
+        if (room < (out && !G.path ? 0.3 : 0.6)) { kind = "juke"; cramped = room < (out ? 0.25 : quick ? 0.35 : 0.3); if (quick && !held && !out) t0 = r.t0 + 0.04; } else rate = clamp(0.62 / room, 1, 1.15);
       } else if (soft && G.path && G.path.end - t0 < 0.25) cramped = true;
       // A cut broken off at once by the next move is left out.
       if (soft && G.path && kind === "cut" && nextAt(s, r) - t0 < 0.45) cramped = true;
       const late = (t - t0) * rate;
-      // A dodge at the moment of the catch is the catch's, unless the
-      // tackler is still to be beaten once he is clear of it.
+      // On the earlier body a dodge at the moment of the catch is the catch's.
       let early = kind !== "cut" && !run && r.t0 + (who != null ? gap : 0.15) - start < 0.35;
       if (quick) {
         early = false;
         const plant = snap ? t0 : Math.max(t0, t + gather);
-        if (!run && !qb && plant - r.t0 > 0.25 && (held || r.t0 - start < 0.5)) {
+        if (out) early = t - r.t0 > 0.8;
+        else if (!run && !qb && plant - r.t0 > 0.25 && (held || r.t0 - start < 0.5)) {
           if (q) early = q.t0 < plant - 0.05 || (kind === "cut" && plant - r.t0 > 0.28);
           else if (by) { relAt(G, m, by, t, t); early = plant - r.t0 > 0.45 || (Math.abs(O.a) > 1.6 && kind !== "spin") || O.d > 4.5; }
           else early = true;
@@ -522,8 +597,23 @@ function choose(G, m, F, t, dt, snap, run, since) {
         // Told late, he still gets a step to gather.
         if (!snap) t0 = Math.max(t0, t + gather / rate);
         if (!snap || late < -0.1) t0 = inStep(m, kind, side, t0, t, snap, quick ? (G.path ? 0.05 : 0.03) : 0.1);
-        let real;
-        if (soft) { real = wayOf(G, m, F, r, kind, side, t0, rate, t, start, laid); P0.h = W.h0; P1.h = W.h1; }
+        let real, arc = TURN;
+        if (out) {
+          real = 0; W.ret = 0; W.retAt = 0.3;
+          const P = G.path, end = P ? Math.min(P.end - 0.02, Math.max(t0, nextAt(s, r))) : 0;
+          if (kind === "spin") {
+            const to = P ? pathAt(P, Math.min(end, t0 + 0.6), P2).h : G.head;
+            side = rollOut(G, m, to, side); arc = W.arc;
+            rate = clamp(Math.sqrt(TURN / arc), rate > 1 ? rate : 0.8, 1.15);
+            P0.h = P1.h = to;
+          } else {
+            // The push across is mostly spent, so the juke is laid along
+            // the way he is leaving on.
+            const on = P ? pathAt(P, Math.min(end, t0 + 0.2), P2).h : G.head;
+            P0.h = on - side * 0.2; P1.h = on + side * 0.25;
+          }
+        }
+        else if (soft) { real = wayOf(G, m, F, r, kind, side, t0, rate, t, start, laid); P0.h = W.h0; P1.h = W.h1; }
         else {
           headings(G, t0, side, 0.8);
           real = G.path ? Math.abs(wrap(pathAt(G.path, t0 + 0.35, P2).h - P0.h)) : 0;
@@ -537,6 +627,16 @@ function choose(G, m, F, t, dt, snap, run, since) {
         const foe = by || (G.near && G.nearD < 4 ? G.near : null);
         if (quick && kind === "spin" && !G.path) P0.h = P1.h;
         begin(G, m, kind, side, t0, rate, P0.h, kind === "spin" ? P0.h : P1.h, gain, slide, t, snap, foe, W.ret, W.retAt, quick);
+        if (out) {
+          G.out = true; G.arc = arc; G.from = 0;
+          if (kind === "spin") {
+            if (!snap) {
+              // He is turning from the first moment.
+              G.enter = 0; G.from = G.steps.tIn = Math.min(-0.02, (t - t0) * rate); G.steps.ease = Math.max(0.2, -G.steps.tIn + 0.08);
+            }
+            rollSteps(G.steps, arc, G.from);
+          }
+        }
         G.src = r;
         G.foe = foe ? foe.p.id : null;
         G.by = by ? who : null;
@@ -633,7 +733,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   else if (!(hit && m.keeps && m.owned < 1) && (G.gone += dt) > SETTLE) {
     G.w = Math.max(0, G.w - dt / (I.down ? 0.2 : 0.3));
     // A spin given up finishes coming round first.
-    if (G.act === "spin" && G.seen && Math.abs(wrap(G.ask.spin)) > 0.02) G.w = Math.max(G.w, 0.02);
+    if (G.act === "spin" && G.seen && Math.abs(wrap(G.out ? G.shape.dy : G.ask.spin)) > 0.02) G.w = Math.max(G.w, 0.02);
   }
   if (hit && m.owned >= 1) G.w = 0;
   if (G.w <= 0) { if (G.seen) resetRun(G); return; }
@@ -650,6 +750,12 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   if (v > 1 && !keep) { const h = Math.atan2(I.vy, I.vx); G.head = fresh ? h : G.head + wrap(h - G.head) * damp(0.04, dt); }
   else if (fresh) G.head = f.face;
   G.path = F.tape ? tapedPath(F.tape, s, m.id) : null;
+  if (since < 1.2 && !keep) {
+    // How fast he is coming round out of the catch.
+    const now = facedBy(m);
+    if (fresh) G.facing = 0; else if (dt > 0) G.facing += (clamp(wrap(now - G.faced) / dt, -15, 15) - G.facing) * damp(0.05, dt);
+    G.faced = now;
+  }
   trackKin(G.kin, m.it.p, s, I.vx, I.vy, dt, fresh, F.ctx);
   if (G.path) {
     const a = pathAt(G.path, t - 0.1, P0), va = a.v, ha = a.h, b = pathAt(G.path, t + 0.1, P1);
@@ -692,19 +798,29 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   const off = wrap(up - G.head);
   A.chest = G.head + clamp(off * 0.45, -0.4, 0.4) * (1 - smooth(1.3, 1.9, Math.abs(off)));
   A.chestW = G.press * going * 0.8;
-  A.yaw = G.head; A.yawW = 0; A.look = 0; A.mix2 = 0;
+  A.yaw = G.head; A.yawW = 0; A.look = 0; A.mix2 = 0; A.round = false;
   A.twist = cover * lerp(-0.3, -0.2, smooth(-0.5, 0.8, side)) - stiff * lerp(0.28, 0.08, smooth(0.3, 1.5, G.pushAt));
+  // A short stiff arm at a man behind the hip opens the shoulders to him.
+  const opened = G.jab > 0 && stiff > 0 ? G.jab * stiff * smooth(1.3, 2.4, G.pushAt) : 0;
+  G.open = fresh ? opened : G.open + (opened - G.open) * damp(0.04, dt);
+  if (G.open < 1e-3) G.open = 0;
+  const open = G.open;
+  if (open > 0) {
+    A.twist += 0.75 * open; A.look = 0.5 * open;
+    A.yaw = G.head + 0.4 * open; A.yawW = 0.8 * Math.min(1, 3 * open);
+  }
 
   // He gives a little ground toward the man he holds off.
-  if (stiff > 0) { const d = 0.1 * stiff * G.push * G.stretch * f.k, a = G.head + G.pushAt; A.dx = Math.cos(a) * d; A.dy = Math.sin(a) * d; }
+  if (stiff > 0) { const d = (0.1 + 0.1 * G.jab) * stiff * G.push * G.stretch * f.k, a = G.head + G.pushAt; A.dx = Math.cos(a) * d; A.dy = Math.sin(a) * d; }
   let S = null, arm = 0, brush = 0, free = 0, hug = 0;
   if (G.act) {
     const u = (G.u = (t - G.t0) * G.rate), kind = G.act, end = endOf(kind);
     if (G.quit && !(keep && G.gone <= SETTLE)) G.fade = Math.max(0, G.fade - dt / (kind === "spin" ? 0.2 + 0.06 * Math.abs(G.back) : G.hurry ? 0.12 : 0.2));
-    G.enter = Math.min(1, G.enter + dt / (kind === "spin" ? 0.25 : G.quick ? 0.14 : 0.2));
+    G.enter = Math.min(1, G.enter + dt / (kind === "spin" ? (G.out ? 0.16 : 0.25) : G.quick ? 0.14 : 0.2));
     if ((u >= end && !(kind === "spin" && G.quit)) || G.fade <= 0) finish(G, t);
     else {
       const K = keyAt(G.key, kind, u), e = smooth(0, 1, G.fade) * smooth(0, 1, G.enter), w = K.w * e;
+      const rolls = G.out && kind === "spin";
       const sd = G.dir, turn = wrap(G.h1 - G.h0), amp = G.lean, ret = G.ret ? G.ret * smooth(G.retAt, G.retAt + 0.25, u) : 0;
       // The frame the lean is keyed in comes round a little behind the cut.
       const fr = kind === "spin" ? G.h0 : G.h0 + turn * 0.8 * smooth(-0.05, G.quick ? 0.3 : kind === "juke" ? 0.36 : 0.5, u) + ret * 0.8;
@@ -718,9 +834,13 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
       const sh = shiftOf(G, u, K.shift) * sd * f.k * e, c0 = Math.cos(G.h0), s0 = Math.sin(G.h0);
       A.dx += -s0 * sh; A.dy += c0 * sh;
       if (kind === "spin") {
-        A.yaw = G.h0; A.yawW = w; A.chest2 = G.h0; A.chest2W = 1; A.mix2 = w; A.twist *= 1 - w;
+        // Out of the catch the turn takes him from the way he faces.
+        const yw = rolls ? e * (u < 0.3 ? 1 : K.w) : w;
+        A.yaw = G.h0; A.yawW = yw; A.chest2 = G.h0; A.chest2W = 1; A.mix2 = yw; A.twist *= 1 - yw; A.round = rolls;
         // Given up partway, the turn unwinds the short way, sooner onward.
-        if (G.fade >= 1) {
+        if (rolls) {
+          if (G.fade >= 1) { A.spin = G.spun = spinBy(u, G.arc, G.from) * sd; G.back = wrap(G.shape.dy); } else A.spin = G.spun;
+        } else if (G.fade >= 1) {
           A.spin = G.spun = K.spin * sd * (G.enter < 1 ? smooth(0, 1, G.enter) : 1);
           const done = A.spin * sd;
           G.back = (done < 2.6 ? done : done - 2 * Math.PI) * sd;
@@ -734,14 +854,18 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         const hy = G.h0 + ret + turn * (G.ret ? smooth(-0.08, 0.2, u) : kind === "juke" ? 0.45 * smooth(-0.06, 0.14, u) + 0.55 * smooth(0.1, 0.36, u)
           : G.quick ? 0.5 * smooth(-0.1, 0.14, u) + 0.5 * smooth(0.08, 0.36, u) : 0.3 * smooth(-0.1, 0.18, u) + 0.7 * smooth(0.12, 0.5, u));
         // Still coming round out of the catch, he is turned more gently.
-        const ease = G.soon ? lerp(smooth(0.9, 0.4, Math.abs(wrap(hy - G.shape.yaw))), 1, smooth(0.35, 0.55, since)) : 1;
+        const ease = G.out ? lerp(smooth(1.5, 0.7, Math.abs(wrap(hy - G.shape.yaw))), 1, smooth(0.1, 0.35, u) * smooth(2.2, 1.4, Math.abs(wrap(hy - G.shape.yaw))))
+          : G.soon ? lerp(smooth(0.9, 0.4, Math.abs(wrap(hy - G.shape.yaw))), 1, smooth(0.35, 0.55, since)) : 1;
+        const yaw0 = A.yaw, yawW0 = A.yawW;
         A.yaw = hy; A.yawW = (G.quick ? 0.8 : 0.7) * w * ease;
+        // Shoulders still open from a stiff arm come back as the move takes over.
+        if (open > 0) { const k = smooth(0, 0.4, w); A.yaw = yaw0 + wrap(hy - yaw0) * k; A.yawW = lerp(yawW0, A.yawW, k); }
         const base = lerp(0, wrap(A.chest - hy), A.chestW * (1 - smooth(-0.1, 0.3, u)));
         A.chest2 = hy + base; A.chest2W = Math.max(A.chestW, 0.85 * w * ease); A.mix2 = smooth(0, 0.5, w);
         // Where the whole body swings across, the shoulders add less.
         const tw = G.quick && kind === "juke" && K.twist > 0 ? K.twist * lerp(1, 0.65, smooth(0.4, 0.9, Math.abs(turn))) : K.twist;
         A.twist = A.twist * (1 - w * (kind === "juke" ? 1 : 0.6)) + tw * sd * w * Math.min(amp, 1.1);
-        A.look = clamp(wrap(G.h1 + (G.ret ? G.ret * smooth(G.retAt - 0.1, G.retAt + 0.15, u) : 0) - hy), -0.6, 0.6) * 0.6 * w;
+        A.look = clamp(wrap(G.h1 + (G.ret ? G.ret * smooth(G.retAt - 0.1, G.retAt + 0.15, u) : 0) - hy), -0.6, 0.6) * 0.6 * w + 0.5 * open * (1 - w);
         if (kind === "juke") free = w;
       }
       A.steady = lerp(0.35, 0.8, w);

@@ -3,7 +3,7 @@
 // time into the move, so a scrub lands mid-stride.
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { pathAt } from "./path.js";
-import { spinAt } from "./moves.js";
+import { spinBy } from "./moves.js";
 
 const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, yaw0: 0, pitch: 0, down: 0, toe: 0 });
 const plant = () => ({ t0: 0, t1: 0, fwd: 0, lat: 0, yaw: 0, x: 0, y: 0, set: false, off: false, ox: 0, oy: 0, gx: 0, gy: 0 });
@@ -12,7 +12,7 @@ export const createSteps = () => ({
   on: false, t0: 0, tIn: 0, tOut: 0, end: 0, rate: 1, k: 1, z: 1, side: 1, h0: 0, h1: 0, v: 5, kind: "",
   path: null, ox: 0, oy: 0, rx: 0, ry: 0, now: 0,
   plan: [0, 1].map(() => [plant(), plant(), plant()]), n: [0, 0],
-  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0, back: 0, backAt: 0.3, quick: false, vx: 0, vy: 0, live: false, until: Infinity,
+  out: [foot(), foot()], w: 0, lift: 0.2, ease: 0.12, lastLeg: 0, lastT: 0, back: 0, backAt: 0.3, quick: false, vx: 0, vy: 0, live: false, until: Infinity, arc: 2 * Math.PI, from: 0,
 });
 
 const R = { x: 0, y: 0, h: 0, v: 0 }, R2 = { x: 0, y: 0, h: 0, v: 0 };
@@ -72,7 +72,7 @@ function add(S, leg, t0, t1, fwd, lat, yaw) {
 // `tight` 0..1 how close a tackler is on the plant side. `back` radians
 // his way comes back from h1 from `backAt` on; `quick` for a sharp turn.
 export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, tight = 0, back = 0, backAt = 0.3, quick = false) {
-  S.back = back; S.backAt = backAt; S.quick = quick; S.live = false; S.until = Infinity;
+  S.back = back; S.backAt = backAt; S.quick = quick; S.live = false; S.until = Infinity; S.arc = 2 * Math.PI; S.from = 0;
   const blind = !S.path;
   S.on = true; S.kind = kind; S.side = side; S.t0 = t0; S.rate = rate; S.h0 = h0; S.h1 = h1; S.v = Math.max(v, 1.5); S.k = k; S.z = z;
   S.n[0] = S.n[1] = 0; S.w = 0;
@@ -122,9 +122,22 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain, 
   return S;
 }
 
+// Turns a laid-out spin into one of `arc` radians begun at `from`. A
+// long one keeps the feet nearer under him and down for less time.
+export function rollSteps(S, arc, from) {
+  S.arc = arc; S.from = from;
+  const long = smooth(6.3, 9, arc);
+  if (long <= 0) return;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < S.n[i]; j++) {
+    const P = S.plan[i][j], mid = (P.t0 + P.t1) / 2, c = ((P.t1 - P.t0) / 2) * lerp(1, 0.7, long);
+    P.t0 = mid - c; P.t1 = mid + c; P.lat *= lerp(1, 0.75, long);
+  }
+  S.lastT = S.plan[S.lastLeg][S.n[S.lastLeg] - 1].t0;
+}
+
 // The heading the feet are laid out along at `u`.
 function along(S, u) {
-  if (S.kind === "spin") return S.h0 + spinAt(u) * S.side;
+  if (S.kind === "spin") return S.h0 + spinBy(u, S.arc, S.from) * S.side;
   const h = S.h0 + wrap(S.h1 - S.h0) * (S.kind === "juke" || S.quick ? smooth(-0.05, S.quick ? 0.22 : 0.25, u) : smooth(-0.05, 0.4, u));
   return S.back ? h + S.back * smooth(S.backAt, S.backAt + 0.2, u) : h;
 }
@@ -209,7 +222,7 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     let calm = 1;
     if (!prev && next) {
       // The first swing comes straight out of the stride beneath.
-      const l = sg * 0.12 * S.z * S.k, f = -0.15 * S.z * S.k, c = Math.cos(S.h0), s = Math.sin(S.h0);
+      const l = sg * 0.12 * S.z * S.k, f = -0.15 * S.z * S.k, h = S.from ? along(S, ta) : S.h0, c = Math.cos(h), s = Math.sin(h);
       ax = c * f - s * l * S.side; ay = s * f + c * l * S.side;
       if (tb - ta > 0.3) ta = tb - 0.3;
       // Given little time, it comes in low and from nearer the plant.

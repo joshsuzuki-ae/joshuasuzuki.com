@@ -7,7 +7,7 @@ import { fkOf } from "../../skeleton.js";
 const Q = new Float64Array(4), Q2 = new Float64Array(4), V = new Float64Array(3);
 const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)], bend = new Float64Array(4);
 
-export const createShape = () => ({ seen: false, lx: 0, ly: 0, hip: 0.9, yaw: 0, chest: 0 });
+export const createShape = () => ({ seen: false, lx: 0, ly: 0, hip: 0.9, yaw: 0, chest: 0, dy: 0, held: false });
 // What the body is asked for. Lean and yaw in world terms.
 //   lx, ly  lean as a world vector (radians)
 //   hold    0..1 how firmly that lean replaces the stride's own
@@ -16,7 +16,9 @@ export const createShape = () => ({ seen: false, lx: 0, ly: 0, hip: 0.9, yaw: 0,
 //   yaw     world heading for the hips, yawW its weight; spin added on top
 //   chest2  a move's heading for the chest, mix2 of the way over `chest`
 //   twist   chest turned left of the hips
-export const createAsk = () => ({ w: 0, lx: 0, ly: 0, hold: 0.6, hip: 0.9, hipW: 0, lift: 0, dx: 0, dy: 0, yaw: 0, yawW: 0, chest: 0, chestW: 0, chest2: 0, chest2W: 0, mix2: 0, twist: 0, spin: 0, look: 0, steady: 0 });
+//   round   yaw + spin is one heading, blended in from the stride's own
+//           and followed past half a turn
+export const createAsk = () => ({ w: 0, lx: 0, ly: 0, hold: 0.6, hip: 0.9, hipW: 0, lift: 0, dx: 0, dy: 0, yaw: 0, yawW: 0, chest: 0, chestW: 0, chest2: 0, chest2W: 0, mix2: 0, twist: 0, spin: 0, look: 0, steady: 0, round: false });
 
 const yawOf = (g, a, b) => -Math.atan2(g[a * 3 + 2] - g[b * 3 + 2], g[a * 3] - g[b * 3]);
 
@@ -43,13 +45,13 @@ export function shapeBody(M, A, m, S, dt, snap) {
   let hl = Math.hypot(tx, tz), ang = Math.atan2(hl, ty), sc = hl > 1e-6 ? ang / hl : 0;
   const wx = (tz * c - tx * s) * sc, wy = (tz * s + tx * c) * sc, hipNow = g[4] / tall;
   const wyaw = f.face + hip0, wch = f.face + chest0;
-  if (snap || !M.seen) { M.lx = wx; M.ly = wy; M.hip = hipNow; M.yaw = wyaw; M.chest = wch; M.seen = true; }
+  if (snap || !M.seen) { M.lx = wx; M.ly = wy; M.hip = hipNow; M.yaw = wyaw; M.chest = wch; M.seen = true; M.held = false; }
   else {
     const e = damp(0.1, dt), eh = damp(0.12, dt), ey = damp(0.08, dt);
     M.lx += (wx - M.lx) * e; M.ly += (wy - M.ly) * e; M.hip += (hipNow - M.hip) * eh;
     M.yaw += wrap(wyaw - M.yaw) * ey; M.chest += wrap(wch - M.chest) * ey;
   }
-  if (w <= 1e-3) return;
+  if (w <= 1e-3) { M.held = false; return; }
 
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i];
@@ -58,8 +60,17 @@ export function shapeBody(M, A, m, S, dt, snap) {
   }
 
   // Hips turn.
-  const dyaw = clamp(wrap(A.yaw - M.yaw), -1.2, 1.2) * A.yawW * w, whole = dyaw + A.spin;
-  const spin = A.spin;
+  let whole = clamp(wrap(A.yaw - M.yaw), -1.2, 1.2) * A.yawW * w + A.spin, spin = A.spin;
+  const rk = A.round ? A.yawW * w : 0;
+  if (A.round) {
+    // The body beneath may come round either way under a spin. Held in
+    // full, the turn is counted the short way, so it lets go that way.
+    const off = wrap(A.yaw + A.spin - M.yaw);
+    M.dy = M.held && rk < 0.999 ? M.dy + wrap(off - M.dy) : off;
+    whole = M.dy * rk;
+    spin = rk > 0 ? wrap(M.yaw + whole - A.yaw) : 0;
+  }
+  M.held = A.round;
   // Pelvis moves.
   const px = (-A.dx * s + A.dy * c) / f.k * w, pz = (A.dx * c + A.dy * s) / f.k * w;
   const fw = S ? S.w * w : 0;
@@ -130,7 +141,7 @@ export function shapeBody(M, A, m, S, dt, snap) {
   // Chest.
   const wantC = A.chest + spin, hadC = M.chest + whole;
   let tw = clamp(wrap(wantC - hadC), -0.9, 0.9) * A.chestW * w;
-  if (A.mix2 > 0) tw = lerp(tw, clamp(wrap(A.chest2 + spin - hadC), -0.9, 0.9) * A.chest2W * w, A.mix2);
+  if (A.mix2 > 0) tw = lerp(tw, clamp(A.round ? wrap(M.yaw - M.chest) : wrap(A.chest2 + spin - hadC), -0.9, 0.9) * A.chest2W * w, A.mix2);
   tw += A.twist * w;
   // The swing of the shoulders is calmed.
   tw -= clamp(wrap(wch - M.chest), -0.4, 0.4) * A.steady * w;

@@ -7,7 +7,7 @@ import { norm } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring, qnlerp } from "../locomotion/math.js";
 import { ARM, chestYaw, hipYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm, balanceArm } from "./carry/pose.js";
-import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, moveSoon, STAY, SETTLE } from "./carry/run.js";
+import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, moveSoon, meetAt, STAY, SETTLE } from "./carry/run.js";
 import { createShove, resetShove, aimShove, reaim, holds, shoveWay } from "./carry/shove.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
@@ -115,6 +115,11 @@ export function read(R, m, F, dt, cut) {
   const offOf = (it) => wrap(Math.atan2(it.y - me.y, it.x - me.x) - face);
   const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
   if (G && told(R, m, F, G, dt, cut, offOf)) return;
+  // While the catch still has his hands only a recorded stiff arm is read.
+  if (G && m.catcher && m.catcher.mode === "held") {
+    R.stiff = ramp(R.stiff, 0, OUT_IN, 0.24, dt);
+    return;
+  }
   let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
   const reach = G && F.play.physics === 2 ? 1.15 : 0.95;
   // On a run he keeps going through men he is passing, until he is slowed.
@@ -153,7 +158,7 @@ export function read(R, m, F, dt, cut) {
   if (by) {
     off = offOf(by); mine = by; kept = 1; R.shovedOnce = true;
     startShove(R, m, F, by, off);
-  } else if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin"))) {
+  } else if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin" || (R.shove.jab && R.stiff > 0.3)))) {
     off = offOf(foe);
     let move = G ? "cover" : moveFor(off, I.speed);
     if (move === "stiff" && (R.rest > 0 || busy)) move = "cover";
@@ -166,7 +171,7 @@ export function read(R, m, F, dt, cut) {
   }
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
   const gs = R.move === "stiff" ? (G || kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
-  if (G) R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.24 : OUT_IN, BACK, dt);
+  if (G) R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.24 : OUT_IN, R.shove.jab ? 0.24 : BACK, dt);
   else R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
   if (cut) { R.cover = gc; R.pace = 0; }
   else if (G) glide(R, gc, 0.26, G.free > 0.3 ? 0.24 : 0.4, dt);
@@ -197,14 +202,37 @@ function alongside(R, m, F, G, offOf) {
   return null;
 }
 
-function startShove(R, m, F, it, off) {
+function startShove(R, m, F, it, off, jab = false) {
   const H = R.shove;
   R.move = "stiff"; R.foe = it.p.id; R.held = 0;
   const fresh = R.stiff <= 0;
   if (fresh) resetShove(H);
-  H.on = false; H.gone = 0; R.run.stretch = H.stretch;
+  H.on = false; H.gone = 0; H.kept = 0; H.least = 9; H.jab = jab; if (fresh) H.way = NaN; R.run.stretch = H.stretch; R.run.jab = jab ? 1 : 0;
   aimShove(H, m, F, it, 0, fresh);
-  R.run.pushAt = clamp(off, 0, 1.8);
+  R.run.pushAt = clamp(off, 0, jab ? 2.6 : 1.8);
+}
+
+// A short, sharp stiff arm: the hand lands as he passes and comes back
+// as he drops away.
+function jabbing(R, m, F, G, it, off, dt, cut) {
+  // Once posed, the arm is steered from the shoulder as drawn.
+  const H = aimShove(R.shove, m, F, it, R.shove.posed ? 0 : dt, cut);
+  if (off < -2) off += 2 * Math.PI;
+  const side = off > -0.6 && off < 2.75;
+  const near = side && H.far < (H.on ? 1.9 : 1.5) && H.low < 0.95;
+  if (near) { H.on = true; H.gone = 0; }
+  else if (H.on) H.gone += dt;
+  if (H.on) { H.kept += dt; H.least = Math.min(H.least, H.far); }
+  H.push = cut ? (near ? 1 : 0) : ramp(H.push, near ? 1 : 0.4, 0.08, 0.2, dt);
+  G.push = H.push;
+  const stretch = side ? smooth(0.85, 1.4, H.far) : 0;
+  H.stretch = G.stretch = cut ? stretch : ramp(H.stretch, stretch, 0.12, 0.3, dt);
+  const to = clamp(off, 0, 2.6);
+  G.pushAt = cut ? to : G.pushAt + (to - G.pushAt) * damp(0.06, dt);
+  // Let go once he is dropping away past the hip.
+  if (H.on && H.kept > 0.12 && R.held > 0.24 && (H.far > H.least + 0.5 || H.low > 0.75)) return false;
+  if (R.held < 0.26) return true;
+  return H.on ? H.gone < 0.03 && H.kept < 0.26 && R.held < 0.55 : R.held < 0.36;
 }
 
 // Keeps the hand on man `it`. False once he is out of reach.
@@ -251,11 +279,17 @@ function told(R, m, F, G, dt, cut, offOf) {
   if (!it) { if (R.told) G.doneSrc = r; return end(); }
   const off = offOf(it);
   if (!R.told) {
-    const stiff = G.stiffAs === "stiff" || (G.stiffAs === "any" && off > -0.2 && off < 1.9 && stays(G, m, it, G.now, G.now, 1.1, 0.4) >= STAY);
+    let jab = G.stiffAs === "stiff" && G.sharp;
+    if (G.stiffAs === "any" && F.play.physics === 2 && !G.act && !(it.p.down > 0)) {
+      const at = meetAt(G, m, it, G.now, G.now, G.now + 0.5);
+      if (at > G.now + 0.18) return false;
+      jab = at === at && stays(G, m, it, G.now, G.now, 1.1, 0.4) < STAY;
+    }
+    const stiff = jab || G.stiffAs === "stiff" || (G.stiffAs === "any" && off > -0.2 && off < 1.9 && stays(G, m, it, G.now, G.now, 1.1, 0.4) >= STAY);
     // The arm goes out a moment before he comes into reach.
-    if (stiff && !coming(G, m, it, G.now, 0.18)) return false;
+    if (jab ? G.stiffAs === "stiff" && G.now > G.meet + 0.3 : stiff && !coming(G, m, it, G.now, 0.18)) { if (jab) G.doneSrc = r; return false; }
     R.told = true;
-    if (stiff) startShove(R, m, F, it, off);
+    if (stiff) startShove(R, m, F, it, off, jab);
     else {
       R.move = "cover"; R.foe = it.p.id; R.held = 0;
       if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
@@ -263,8 +297,9 @@ function told(R, m, F, G, dt, cut, offOf) {
   }
   R.held += dt;
   const gs = R.move === "stiff" ? 1 : 0, gc = 1 - gs;
-  if (gs && !shoving(R, m, F, G, it, off, dt, cut)) { G.doneSrc = r; return end(); }
-  R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.24 : OUT_IN, BACK, dt);
+  const jab = gs && R.shove.jab;
+  if (gs && !(jab ? jabbing : shoving)(R, m, F, G, it, off, dt, cut)) { G.doneSrc = r; return end(); }
+  R.stiff = cut ? gs : ramp(R.stiff, gs, jab ? (R.cover > 0.1 ? 0.22 : 0.2) : R.cover > 0.1 ? 0.24 : OUT_IN, BACK, dt);
   if (cut) { R.cover = gc; R.pace = 0; } else glide(R, gc, 0.24, 0.3, dt);
   if (!gs) spring(R.side, sideOf(off), 0.12, dt);
   return true;
@@ -297,12 +332,13 @@ function pose(R, m, dt, size, share) {
   const left = 1 - (G.seen ? ease(G.w) * m.wL : 0);
   const side = R.side.x, c = cv * w, s = st * w, run = smooth(2, 7, m.intent.speed) * w * ease(R.body) * left;
   const H = R.shove, spot = H.seen && s > 1e-3 ? H.at : null;
-  if (spot && R.move === "stiff" && !G.let) reaim(H, m, dt);
+  if (spot && (R.move === "stiff" || H.jab) && !G.let) reaim(H, m, dt, R.move !== "stiff");
   let tw = left * (c * lerp(-0.34, -0.24, smooth(-0.5, 0.8, side)) + (spot ? 0 : s * 0.18)), pt = 0.04 * run + left * c * 0.16, rl = left * (c * (0.12 + 0.08 * side) - (spot ? 0 : s * 0.24));
   if (spot) {
     // The upper body reaches after the hand, and down a little with it.
     const rel = clamp(wrap(shoveWay(H, m) - chestYaw(fk)), -0.3, 1.9), k = s * (0.05 + 0.07 * H.push + 0.06 * smooth(0.8, 1.2, H.far) + 0.08 * smooth(0.3, 0.9, H.low));
     pt += k * Math.cos(rel); rl += k * Math.sin(rel); tw -= 0.08 * s * H.push;
+    if (H.jab) { const more = 0.08 * s * H.push * smooth(0.9, 1.5, H.far); pt += more * Math.cos(rel); rl += more * Math.sin(rel); }
   }
   bendTrunk(sk, P0, fk, tw, pt, rl);
   const b = tuck(sk, P0, fk, size, w, cv, R.ride * (1 - 0.6 * cv));
@@ -312,7 +348,7 @@ function pose(R, m, dt, size, share) {
   else R.bal.b[0] = null;
   if (c + s > 1e-3) {
     const a = (R.byHead ? wrap(G.head - m.frame.face) : R.yaw) + R.aim.x;
-    freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend, spot);
+    freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend, spot, H.jab);
   } else R.bend.b[0] = null;
   if (R.stiff <= 0 && H.seen) resetShove(H);
   fkOf(sk, P0, fk);
@@ -347,7 +383,12 @@ function breaks(m, F, C) {
   const G = m.runner && m.runner.run, cut = m.cut || F.cut;
   if (G && G.seen && G.soon && !cut) return true;
   const I = m.intent;
-  if (C.mode !== "held" || !(C.t > 0.12) || (C.hop > 0 && C.t < 0.3) || I.speed < 2.5 || !moveSoon(m, F)) return false;
+  if (C.mode !== "held" || !(C.t > 0.05) || (C.dive && C.dive.on)) return false;
+  const kind = moveSoon(m, F);
+  if (!kind) return false;
+  // An escape takes him however he came down with it.
+  if (kind !== "cut") return !(C.hop > 0.1 && C.t < 0.12);
+  if (!(C.t > 0.12) || (C.hop > 0 && C.t < 0.3) || I.speed < 2.5) return false;
   if (cut) return true;
   const h = Math.atan2(I.vy, I.vx) - m.frame.face;
   return Math.abs(wrap(hipYaw(m.fk) - h)) < 1 && Math.abs(wrap(chestYaw(m.fk) - h)) < 1.8;
@@ -355,7 +396,12 @@ function breaks(m, F, C) {
 function runs(m, F) {
   const I = m.intent, s = F.play, C = m.catcher;
   if (!I.ball.held || I.eyes || I.down || !m.anim) return false;
-  if (C && C.mode && ((C.mode !== "out" && C.mode !== "held") || C.stays || ((C.body || 0) * (C.live ?? 1) > 0.4 && !breaks(m, F, C)))) return false;
+  if (C && C.mode) {
+    if ((C.mode !== "out" && C.mode !== "held") || (C.dive && C.dive.on)) return false;
+    // One who has just picked it off may still spin away.
+    if (C.stays && !(s.phase === "yac" && breaks(m, F, C))) return false;
+    if ((C.body || 0) * (C.live ?? 1) > 0.4 && !breaks(m, F, C)) return false;
+  }
   if (!carries(m, F)) {
     // Out of the exchange his legs are his before the second hand lets go.
     const early = !!s.ball && s.ball.state === "carried" && isRun(s, m) && I.kind === "carry" && FREE.has(I.why) && I.legs && !I.hands.press && !(m.pass && m.pass.on);
@@ -396,12 +442,14 @@ export default function create() {
       if (m.intent.eyes) { resetRun(G); R.act = ""; return; }
       if (cut) reset(R);
       const hit = !cut && m.owned > 0 && !m.over, C = m.catcher;
-      if (on && !hit && carries(m, F) && !(C && C.mode === "held")) {
+      // A recorded stiff arm out of the catch goes out as the free hand lets go.
+      const early = !!C && C.mode === "held" && G.seen && (R.told || R.stiff > 0 || (G.stiffAs === "stiff" && !!G.stiffBy));
+      if (on && !hit && carries(m, F) && (!(C && C.mode === "held") || early)) {
         if (cut) G.seen = false;
         read(R, m, F, dt, cut);
         R.stamp = true;
       } else R.stamp = false;
-      const soon = on && !hit && (!G.seen || cut) && !!C && C.mode === "held" && (C.body || 0) * (C.live ?? 1) > 0.4;
+      const soon = on && !hit && (!G.seen || cut) && !!C && C.mode === "held" && ((C.body || 0) * (C.live ?? 1) > 0.4 || !!C.stays);
       if (soon) G.soon = true;
       stepRun(G, m, F, dt, cut, on && !hit, ease(R.cover), ease(R.stiff), R.side.x);
       if (soon) G.soon = true;

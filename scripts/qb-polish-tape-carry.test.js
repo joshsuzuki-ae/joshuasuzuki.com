@@ -72,7 +72,7 @@ const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
 const facing = (m) => { const g = m.fk.gp; return m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]); };
 
 // Plays the carry. `stage(s, who, t0)` may add records once he is running.
-function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
+function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, post = 0.5, caught = false } = {}) {
   const { play, s, who } = snap(0.3), core = make(), dt = 1 / fps;
   let now = 1, acc = 0, dead = 0, t0 = null;
   const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
@@ -87,7 +87,7 @@ function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, 
     assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
     const m = core.men.get(who);
     assert.ok(m.fk.gp.every(Number.isFinite));
-    if (t0 === null && m.runner && m.runner.run.w >= 1) { t0 = s.t + 0.05; if (stage) stage(s, who, t0); }
+    if (t0 === null && (caught ? s.phase === "yac" : m.runner && m.runner.run.w >= 1)) { t0 = caught ? s.yacStart : s.t + 0.05; if (stage) stage(s, who, t0); }
     if (t0 !== null && each) each({ m, s, who, t: s.t - t0, cut: () => { now += 0.001; frame(true); return core.men.get(who); } });
   }
   assert.ok(t0 !== null, "he runs with the ball");
@@ -156,7 +156,40 @@ test("recorded moves play out: juke, spin and stiff arm", () => {
   assert.equal(back, 0, "and comes back once he is gone");
 });
 
-test("a stiff arm at a man gone at once is played as another move", () => {
+test("a stiff arm at a man passing behind the hip is one short shove", () => {
+  if (snap(0.3).s.physics !== 2) return;
+  let stiff = 0, back = 1, as = "";
+  carry({ stage: beaten("stiff", -1), near: 2.25, stay: 0.4, fps: 30, post: 0.05, each({ m, s, t }) {
+    if (m.runner.run.pick === s.moves[0]) as ||= m.runner.run.pickAs;
+    if (t < 0.5) stiff = Math.max(stiff, m.runner.stiff);
+    if (t > 1) back = Math.min(back, m.runner.stiff);
+  } });
+  assert.equal(as, "stiff");
+  assert.ok(stiff > 0.9, `stiff ${stiff}`);
+  assert.equal(back, 0);
+});
+
+test("an escape recorded on the catch is played out of it", () => {
+  if (snap(0.3).s.physics !== 2) return;
+  for (const kind of ["juke", "spin"]) {
+    let at = null, act = "", turned = 0, last = null;
+    const stage = (s, id, t0) => { move(kind, 1, 0.6)(s, id, t0); s.misses = [{ id: s.defense[0].id, carrier: id, t0, t1: t0 + 1, kind }]; };
+    carry({ stage, caught: true, fps: 30, post: 0.05, each({ m, s, t }) {
+      const G = m.runner && m.runner.run;
+      if (!G || G.src !== s.moves[0] || t > 1.5) return;
+      if (at === null) { at = G.t0 - s.yacStart; act = G.act; }
+      const f = facing(m);
+      if (last !== null) turned += wrap(f - last);
+      last = f;
+    } });
+    assert.equal(act, kind);
+    assert.ok(at > 0.15 && at < 0.65, `${kind} planted ${at} s after the catch`);
+    if (kind === "spin") assert.ok(Math.abs(turned) > 3, `turned ${turned}`);
+  }
+  assert.ok(Math.abs(M.moves.spinBy(0.6, 4.5, -0.1) - 2 * Math.PI) < 1e-6);
+});
+
+test("a stiff arm at a man out of the hand's reach is played as another move", () => {
   let answered = "";
   carry({ stage: beaten("stiff", 1), near: -0.6, stay: 0.4, fps: 30, post: 0.1, each({ m, t }) {
     if (t > 0.6) return;
