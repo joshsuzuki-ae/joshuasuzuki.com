@@ -1,0 +1,224 @@
+// How the quarterback turns, sinks and leans through an exchange.
+// Angles are off downfield, unwrapped along the way he turns.
+import { newPose, makeFK, fkOf, Q } from "../../skeleton.js";
+import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
+import { yawOf } from "../../twist.js";
+import { DOWNFIELD, bearing, near, round, reachAt, pullAt, dropAt } from "./plan.js";
+import { meetOf } from "./space.js";
+import { createFeet, seedFeet, stepFeet } from "./feet.js";
+import { buildBody, mixBody, feetOf, takeOver, carryOff } from "./body.js";
+
+const TAU = Math.PI * 2;
+const W = { x: 0, y: 0 };
+
+// The shape of one exchange's turn, fixed for the snap.
+export function shapeOf(X) {
+  meetOf(X, W);
+  const to = bearing(W.x, W.y), S = { to, open: 0, at: 0, end: 0, t0: 0, t1: 0, hand: 1, one: false, out: 0, outWay: 0 };
+  const way = X.way;
+  if (X.style === "open") {
+    // Faces past the back, so that he meets him off the near shoulder.
+    const b = round(to, 0, way, 0);
+    S.to = b;
+    S.at = X.reverse ? b + way * 0.55 : b + way * 0.62;
+    if (X.kind === "fake") S.at = b + way * 0.5;
+    S.end = S.at;
+    S.one = true;
+    const span = X.reverse ? 0.85 : 0.68;
+    S.t0 = X.run === "draw" ? Math.max(0.3, X.T - 0.95) : Math.max(0.06, Math.min(0.12, X.go));
+    // A late meeting: he opens part way at once and finishes as the back comes.
+    S.t1 = Math.min(S.t0 + span, Math.max(S.t0 + 0.4, X.T - 0.15));
+    S.open = X.T - S.t1 > 0.45 ? S.at * 0.72 : S.at;
+    S.hand = wrap(b - S.at) > 0 ? 0 : 1;
+    // On round the same way into the carry-out or the boot.
+    S.outWay = way;
+    if (X.kind === "fake") S.out = X.boot ? round(bearing(X.boot, -0.25), S.at, way, 0.3) : 0;
+    else S.out = round(bearing(X.cx, X.cy), S.at, way, 0.3);
+  } else if (X.style === "cross") {
+    S.at = way * 1.05; S.open = S.at;
+    S.end = -way * 0.25;
+    S.t0 = Math.max(0.15, X.snap - 0.2); S.t1 = Math.max(S.t0 + 0.3, Math.min(S.t0 + 0.42, X.T - 0.3));
+    S.hand = way > 0 ? 0 : 1;
+    S.outWay = way;
+    S.out = round(bearing(X.cx, X.cy), S.end, way, 0.3);
+    S.out = S.end + clamp(S.out - S.end, -2.4, 2.4);
+  } else {
+    const read = X.kind !== "run" && X.kind !== "fake";
+    S.at = way * clamp(Math.abs(to) - (read ? 0.35 : 0.2), 0.6, read ? 1.05 : 1.3);
+    S.open = S.at; S.end = S.at - way * 0.12;
+    S.t0 = Math.max(0.05, Math.min(X.snap - 0.25, X.T - 0.55)); S.t1 = Math.max(S.t0 + 0.28, Math.min(S.t0 + 0.4, X.T - 0.12));
+    S.hand = way > 0 ? 0 : 1;
+    S.outWay = -way;
+    S.out = X.kind === "fake" ? 0 : clamp(bearing(X.cx, X.cy), -1.7, 1.7) * 0.8;
+  }
+  return S;
+}
+
+// His chest's heading before anything is decided.
+function turnAt(X, S, K, t) {
+  let a = S.open * smooth(S.t0, S.t1, t);
+  if (S.open !== S.at) a += (S.at - S.open) * smooth(Math.max(S.t1, K.r0 - 0.35), Math.max(S.t1 + 0.2, K.c0), t);
+  if (S.end !== S.at) a = lerp(a, S.end, smooth(K.c0 - 0.08, X.T + 0.08, t));
+  return a;
+}
+
+export function createGiver(m) {
+  return { m, pose: newPose(m.sk), fk: makeFK(), tmp: newPose(m.sk), took: null, feet: createFeet(), sink: 0, knees: [0, 0], on: false, w: 0, cutOff: 1,
+    B: { hip: 0, chest: 0, head: 0, nod: 0, h: 1, lx: 0, ly: 0, ox: 0, oy: 0 },
+    G: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0, spin: 0, k: 1, wide: 0.22, deep: 0.08, toe: 0.15, loose: 0 },
+    follow: 0, last: 0, spin: 0, vx: 0, vy: 0, exit: NaN, head: 0, chest: 0, hip: 0, hurry: 0, dbg: "" };
+}
+
+// How much of him this has at `t`.
+export function shareAt(K, t) {
+  return K.e1 === Infinity ? 1 : 1 - smooth(K.e0, Math.max(K.e1, K.e0 + 0.05), t);
+}
+
+// mate: { x, y } where the back is drawn. look: heading to read, or NaN.
+export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow) {
+  const f = m.frame, k = f.k, I = m.intent, B = G.B;
+  let w = shareAt(K, t);
+  const first = cut || !G.on;
+  if (first) { G.cutOff = allow ? 1 : 0; G.hurry = 0; }
+  else {
+    G.cutOff = clamp(G.cutOff + (allow ? dt / 0.2 : -dt / 0.22), 0, 1);
+    if (K.hurry && t > K.c1) G.hurry = Math.min(1, G.hurry + dt / 0.25);
+  }
+  w *= smooth(0, 1, G.cutOff) * (1 - smooth(0, 1, G.hurry));
+  G.w = w;
+  if (w <= 1e-3) { G.on = false; return; }
+  G.on = true;
+
+  const open = X.style === "open", give = K.known === "give", keep = K.known === "keep";
+  const underHip = wrap(f.face + yawOf(Q(m.fk, 1)) - DOWNFIELD), underChest = wrap(f.face + yawOf(Q(m.fk, 4)) - DOWNFIELD);
+  const dx = mate.x - f.x, dy = mate.y - f.y, gap = Math.hypot(dx, dy) / k;
+
+  // Chest.
+  let a = turnAt(X, S, K, t);
+  // Follows the back a little as he really goes.
+  const track = smooth(K.r0 - 0.2, K.c0, t) * (1 - smooth(1.6, 2.6, gap));
+  let want = 0;
+  if (track > 0 && gap > 0.2) {
+    const b = bearing(dx, dy), off = wrap(b - a);
+    const ideal = open ? -X.way * 0.55 : X.style === "cross" ? 0 : X.way * 0.3;
+    want = clamp(wrap(off - ideal), -0.45, 0.45) * track * (open ? 0.6 : 0.7);
+  }
+  if (K.out && t > K.c1) want = first ? want * (1 - smooth(K.c1, K.c1 + 0.3, t)) : G.follow;
+  G.follow = first ? want : G.follow + clamp((want - G.follow) * damp(0.08, dt), -2.5 * dt, 2.5 * dt);
+  a += G.follow;
+  const held = a;
+
+  // Out of it.
+  let back = 0;
+  if (K.known && t > K.b0) {
+    back = smooth(K.b0, Math.max(K.b1, K.b0 + 0.1), t);
+    let goal;
+    if (give) {
+      goal = S.out;
+      // Once carried out he comes round to watch.
+      const settle = smooth(K.D + X.carryFor * 0.75, K.e0 + 0.15, t);
+      goal = lerp(goal, near(underChest, goal + (open ? X.way * 1.2 : 0)), settle);
+    } else if (X.kind === "fake" && X.boot && open) {
+      goal = round(underChest, S.out - X.way * 0.6, X.way, 0.6);
+      if ((goal - held) * X.way > TAU * 0.95) goal -= X.way * TAU;
+    } else if (X.kind === "shovel" && K.flip) goal = near(Number.isFinite(look) ? clamp(look, -0.8, 0.8) * 0.6 : 0, 0);
+    else if (X.kind === "shovel" && K.rel === Infinity) goal = lerp(held * 0.3, near(underChest, 0), smooth(K.e0 - 0.3, K.e0, t));
+    else if (open) {
+      // Unwinds the way he came.
+      goal = near(underChest, -X.way * 0 + X.way * 1.2);
+      if (goal * X.way > held * X.way) goal -= X.way * TAU;
+    } else goal = near(underChest, 0);
+    // The way round is chosen once.
+    if (first || !Number.isFinite(G.exit)) G.exit = goal; else G.exit = near(goal, G.exit);
+    a = lerp(held, G.exit, back);
+  } else G.exit = NaN;
+
+  // Hips lead the opening and trail the chest in the gun.
+  let hip;
+  if (open) {
+    const lead = turnAt(X, S, K, t + 0.08) + G.follow + X.way * 0.15 * smooth(S.t0, S.t1, t);
+    hip = lead;
+  } else hip = a * 0.72 + (held - turnAt(X, S, K, t)) * 0;
+  if (K.known && t > K.b0) {
+    const uh = near(underHip, G.exit);
+    const gh = give ? lerp(G.exit, uh, smooth(K.D + X.carryFor * 0.7, K.e0 + 0.1, t)) : X.kind === "shovel" && (K.flip || K.rel === Infinity) ? lerp(G.exit * 0.7, uh, smooth(K.e0 - 0.2, K.e0, t)) : uh;
+    hip = lerp(open ? hip : held * 0.72, gh, smooth(K.b0, Math.max(K.b1, K.b0 + 0.1) + 0.05, t));
+  }
+  hip = a + clamp(hip - a, -1, 1);
+
+  const sp = first ? 0 : (hip - G.hip) / Math.max(dt, 1e-3);
+  if (first) G.spin = 0; else if (dt > 0) G.spin += (clamp(sp, -9, 9) - G.spin) * damp(0.04, dt);
+  G.chest = a; G.hip = hip;
+  G.dbg = `${X.kind}/${X.style} ${K.out} w${w.toFixed(2)} r${K.r0.toFixed(2)} c${K.c0.toFixed(2)}-${K.c1.toFixed(2)} e${K.e0.toFixed(2)}`;
+
+  // Posture.
+  const reach = reachAt(K, t), pull = pullAt(K, t), ext = reach * (1 - pull);
+  const up = smooth(0, X.under ? 0.3 : 0.25, t);
+  const set = smooth(K.r0 - 0.3, K.c0, t);
+  const kv = first ? 1 : damp(0.05, dt);
+  G.vx += (I.vx - G.vx) * kv; G.vy += (I.vy - G.vy) * kv;
+  const v = Math.hypot(G.vx, G.vy) / k, run = smooth(1.2, 4, v);
+  let h = lerp(X.under ? 0.84 : 0.95, 0.94, up), lean = lerp(X.under ? 0.7 : 0.16, 0.2, up);
+  h = lerp(h, open ? 0.92 : 0.89, set); lean = lerp(lean, open ? 0.3 : 0.36, set);
+  lean += 0.1 * ext;
+  let toward = 0.1 * ext;
+  let sell = 0;
+  if (give) {
+    sell = smooth(K.c1, K.c1 + 0.3, t) * (1 - smooth(K.D + X.carryFor * 0.7, K.e0 + 0.1, t));
+    const gone = smooth(K.c1, K.c1 + 0.3, t);
+    toward *= 1 - gone;
+    h = lerp(h, 0.93, gone); lean = lerp(lean, 0.14, gone);
+    lean += (open ? 0.22 : 0.4) * sell; h -= 0.03 * sell;
+  } else if (keep) {
+    const gone = smooth(K.c1, K.p1 + 0.15, t);
+    h = lerp(h, 0.95, gone); lean = lerp(lean, X.boot ? 0.3 : 0.14, gone);
+  }
+  if (K.flip && K.rel < Infinity) lean += 0.2 * smooth(K.rel - 0.15, K.rel + 0.05, t) * (1 - smooth(K.rel + 0.2, K.rel + 0.6, t));
+  const bob = 0.012 * Math.sin(G.feet.phase * 2) * run;
+  B.h = h + bob;
+  const cw = DOWNFIELD + a, hw = DOWNFIELD + hip;
+  B.chest = cw; B.hip = hw;
+  const gl = Math.hypot(dx, dy) || 1, ux = dx / gl, uy = dy / gl;
+  B.lx = Math.cos(cw) * lean + ux * toward + (G.vx / k) * 0.02;
+  B.ly = Math.sin(cw) * lean + uy * toward + (G.vy / k) * 0.02;
+  B.ox = ux * toward * 0.6 * k; B.oy = uy * toward * 0.6 * k;
+
+  // Head: on the back for a handoff, on the man he reads otherwise.
+  let look1 = a, nod = 0.1;
+  const toMate = gap > 0.2 ? near(bearing(dx, dy), a) : a;
+  if (X.kind === "run" || X.kind === "fake") {
+    const on = smooth(S.t0, S.t0 + 0.3, t);
+    look1 = lerp(a, a + clamp(toMate - a, -1.2, 1.2), on * (open ? 0.8 : 0.6));
+    nod = lerp(0.1, 0.4, ext);
+    if (open && t < S.t1) look1 = Math.abs(look1 - a) < 0.5 && (look1 - a) * X.way < 0.5 ? a + X.way * 0.5 * (1 - smooth(S.t0, S.t1, t)) + (look1 - a) * smooth(S.t0, S.t1, t) : look1;
+  } else {
+    look1 = a + clamp(wrap((Number.isFinite(look) ? look : 0) - a), -1.1, 1.1);
+    nod = 0.05;
+  }
+  if (K.known && t > K.c1) {
+    const gone = smooth(K.c1, K.c1 + 0.35, t);
+    let after = give ? a + clamp(wrap(toMate - a), -0.9, 0.9) * (0.3 + 0.6 * smooth(K.D + 0.6, K.D + 1.2, t)) : a + clamp(wrap((Number.isFinite(look) ? look : 0) - a), -1.1, 1.1);
+    if (X.kind === "read") after = a;
+    look1 = lerp(look1, after, gone); nod = lerp(nod, give ? 0.1 + 0.25 * sell : 0.05, gone);
+  }
+  const rel = clamp(look1 - a, -1.3, 1.3);
+  G.head = first ? rel : G.head + clamp((rel - G.head) * damp(0.07, dt), -7 * dt, 7 * dt);
+  B.head = cw + G.head; B.nod = nod;
+
+  // Feet.
+  const F = G.G;
+  F.x = f.x + B.ox; F.y = f.y + B.oy; F.vx = G.vx; F.vy = G.vy; F.yaw = hw; F.spin = G.spin; F.k = k;
+  F.toe = m.sk.sides[0].toeOff[2];
+  F.wide = lerp(0.22, open ? 0.2 : 0.3, set * (1 - back)); F.deep = lerp(0.07, open ? 0.16 : 0.08, set * (1 - back));
+  // Taken over from the pose last shown, whatever differs is carried off.
+  const joined = first && !cut;
+  if (joined) {
+    const was = fkOf(m.sk, m.prev, G.fk), from = feetOf(m, was, m.before);
+    seedFeet(G.feet, F, from.every((p) => Math.hypot(p[0] - F.x, p[1] - F.y) < 0.8 * k) ? from : null);
+  } else if (first) seedFeet(G.feet, F, null);
+  else stepFeet(G.feet, F, dt);
+  buildBody(G, m, B, dt, first);
+  if (first) { G.took = null; if (joined) takeOver(G, m, t < 0.1 ? 0.22 : 0.3); }
+  carryOff(G, m, dt);
+  mixBody(G, m, w);
+}
