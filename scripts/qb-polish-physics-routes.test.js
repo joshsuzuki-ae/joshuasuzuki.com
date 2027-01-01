@@ -164,8 +164,8 @@ test("a wheel gets upfield and is ready once he has turned up", () => {
 
 test("the verticals a shot play reads run harder", () => {
   const depth = (reads) => {
-    const { s, r } = solo("go", { coverage: "cover3" }, { family: "pa", drop: "paShot", reads, routes: { b1: "dig" } });
-    until(s, 4);
+    const { s, r } = solo("post", { coverage: "cover3" }, { family: "pa", drop: "paShot", reads, routes: { b1: "dig" } });
+    until(s, 4.5);
     return { r, d: r.y - s.los };
   };
   const shot = depth(["f1", "b1"]);

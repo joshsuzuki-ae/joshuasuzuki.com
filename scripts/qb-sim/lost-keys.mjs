@@ -48,7 +48,8 @@ const pressure = (coverage) => !!(COVERAGES[coverage] && COVERAGES[coverage].pre
 // ------------------------------------------------------------ the draws
 
 // A second copy of game.js that asks `peek` for its answer keys, so the
-// draws it would try can be seen without keying them.
+// draws it would try can be seen without keying them. A prebuilt game made
+// by the copy still rolls its weather from the game's own dice.
 let peek = null;
 let drawer = null;
 async function loadDrawer() {
@@ -56,10 +57,11 @@ async function loadDrawer() {
   try {
     const url = new URL("../../qb/js/sim/game.js", import.meta.url);
     const hook = /import\s*\{\s*analyzeSnap\s*\}\s*from\s*"\.\/oracle\.js";?/;
+    const weather = "game.weather = options.prebuilt.weather;";
     const src = fs.readFileSync(url, "utf8");
-    if (!hook.test(src)) return (drawer = false);
+    if (!hook.test(src) || !src.includes(weather)) return (drawer = false);
     globalThis.lostKeysPeek = (setup) => peek(setup);
-    const copy = src.replace(hook, "const analyzeSnap = (setup) => globalThis.lostKeysPeek(setup);").replace(/from\s*"(\.[^"]+)"/g, (_, p) => `from "${new URL(p, url).href}"`);
+    const copy = src.replace(hook, "const analyzeSnap = (setup) => globalThis.lostKeysPeek(setup);").replace(weather, "game.weather = rollWeather(rng);").replace(/from\s*"(\.[^"]+)"/g, (_, p) => `from "${new URL(p, url).href}"`);
     drawer = await import(`data:text/javascript;base64,${Buffer.from(copy).toString("base64")}`);
   } catch {
     drawer = false;
@@ -72,7 +74,6 @@ const KEPT = { reads: [{ id: "none", value: 9, comp: 1, air: 99, ypa: 99, idealT
 // [{ slot, draw, setup }] for the first draws of each slot.
 function drawsOf(G, book, dateKey) {
   const game = G.createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book", prebuilt: { scenarios: [], weather: null } });
-  game.weather = G.rollWeather(game.rng);
   const out = [];
   for (let slot = 0; slot < game.total; slot++) {
     let draw = 0;
