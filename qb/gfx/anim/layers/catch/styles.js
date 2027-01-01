@@ -152,7 +152,7 @@ export function overHigh(g, dice) {
   if (g.true) {
     // The lowest throws drop into the basket; of the rest most go high.
     if (!g.lifts) return g.up > 0.15;
-    return g.up > -0.36 && (g.up > 0.25 || dice < 0.9);
+    return g.up > -0.36 && (g.up > 0.25 || dice < 0.55 + 0.8 * clamp(g.up + 0.2, 0, 0.45));
   }
   if (!g.lifts) return g.up > 0.3;
   if (g.up > 0.5) return true;
@@ -173,6 +173,7 @@ export function heightFor(S, z, g, dice) {
 // kinds taken up high on tape meet it a little above where the arc ends.
 function followHeight(S, z) {
   if (S === OVER) return Math.max(z, Math.min(z + 0.36, 1.9 + 0.5 * (z - 1.6)));
+  if (S === STYLES.basket) return Math.min(z, Math.max(z - 0.2, 1.5 + 0.4 * (z - 1.55)));
   if (S === STYLES.point) return Math.max(z, Math.min(z + 0.2, 2.15));
   if (S === STYLES.contest) return Math.max(z, Math.min(z + 0.16, 1.72 + 0.6 * (z - 1.55)));
   return z;

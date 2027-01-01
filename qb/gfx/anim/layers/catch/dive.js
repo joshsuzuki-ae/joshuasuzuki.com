@@ -149,7 +149,16 @@ export function beginDive(C, m, F, f, t = 0) {
   if (sp < 0.3) return false;
   const v0 = sp + slowed(el), ux = vx / sp, uy = vy / sp, back = covered(v0, el);
   const x0 = q.x - ux * back, y0 = q.y - uy * back, dx = f.tx - x0, dy = f.ty - y0, d = Math.hypot(dx, dy);
-  const far = ci && Number.isFinite(ci.dr) ? ci.dr : d;
+  let far = ci && Number.isFinite(ci.dr) ? ci.dr : d, ahead = d > 0.05 ? (dx * ux + dy * uy) / d : 1;
+  let lx = dx, ly = dy;
+  if (f.own && f.why === "off target" && far < 0.6) {
+    // He runs under nearly every ball here, and how far the throw missed
+    // its aim is what makes it hard. One that carried well past him is
+    // stretched for.
+    const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux, e = Math.hypot(ex, ey);
+    const on = ex * ux + ey * uy;
+    if (e > 0.9 && on > 0.6) { far = e; ahead = on / e; lx = ex; ly = ey; }
+  }
   // Room only from the defenders in view.
   let room = 99;
   const foe = ci && ci.def && typeof ci.dd === "number" && ci.dd === ci.dd ? ci.def.id || ci.def : "";
@@ -159,10 +168,10 @@ export function beginDive(C, m, F, f, t = 0) {
     const o = was && atMiss(it.p, tail.missT);
     room = Math.min(room, o ? Math.hypot(o.x - x0, o.y - y0) : Math.hypot(it.x - m.it.x, it.y - m.it.y));
   }
-  const kind = diveFor(f.why, far, v0, d > 0.05 ? (dx * ux + dy * uy) / d : 1, room, (f.dice * 3.7 + f.dice2) % 1);
+  const kind = diveFor(f.why, far, v0, ahead, room, (f.dice * 3.7 + f.dice2) % 1);
   if (!kind) return false;
   const run = Math.atan2(uy, ux);
-  let to = wrap(Math.atan2(dy, dx) - run);
+  let to = wrap(Math.atan2(ly, lx) - run);
   if (kind === "after") {
     // After a drop only when the ball carries on the way he runs.
     const path = f.run || looseOf(F), b = path ? looseAt(path, 0.6, at) : null, d0 = b ? null : deadBall(f.wrap, 0.6);

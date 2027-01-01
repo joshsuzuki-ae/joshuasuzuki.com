@@ -45,12 +45,12 @@ export function createFeet() {
   return {
     kind: "", w: 0, on: 0, chosen: false, seeded: false, quit: false, lead: 0, way: 1, edge: 0, u: 0, next: 0, plan: PLANT, end: 0.5,
     f: [foot(), foot()], yaw: 0, spin: 0, h: 1, vx: 0, vy: 0, px: 0, py: 0, seen: false, drive: 0, lean: 0, roll: 0, twist: 0, sink: 0,
-    rate: 1, chop: 0, hooked: null, face: 0, turned: 0, goal: 0, going: false, held: false, drop: 0, last: 0, lastT: 0,
+    rate: 1, chop: 0, hooked: null, face: 0, turned: 0, goal: 0, going: false, held: false, drop: 0, last: 0, lastT: 0, early: 0, over: false,
   };
 }
 export function resetFeet(W) {
   W.kind = ""; W.w = W.on = 0; W.chosen = W.seeded = W.quit = W.seen = W.going = W.held = false;
-  W.drive = W.lean = W.roll = W.twist = W.sink = W.chop = W.spin = W.turned = W.drop = W.edge = 0; W.rate = 1;
+  W.drive = W.lean = W.roll = W.twist = W.sink = W.chop = W.spin = W.turned = W.drop = W.edge = W.early = 0; W.over = false; W.rate = 1;
 }
 export const feetOn = (W) => W.on > 0 && W.kind !== "" && W.kind !== "chop";
 const steps = (W) => W.kind === "plant" || W.kind === "toe";
@@ -118,7 +118,12 @@ export function stepFeet(C, m, F, f, dt, cut, ok) {
     choose(C, m, F, f);
   }
   if (!W.kind) return;
-  const u = (W.u = C.mode === "go" ? -C.left : C.t);
+  // A pass tipped on its way ends early; the steps keep their own time.
+  if (C.mode !== "go" && !W.over) {
+    W.over = true;
+    if (!cut && W.seeded && W.u < -0.08) W.early = C.t - (W.u + dt);
+  }
+  const u = (W.u = C.mode === "go" ? -C.left : C.t - W.early);
   if (W.kind === "chop") {
     const on = ok && (C.mode === "go" || C.mode === "held" || W.held) ? smooth(-0.5, -0.25, u) * (1 - smooth(0.15, 0.5, u)) : 0;
     if (C.mode === "held") W.held = true;
