@@ -381,6 +381,31 @@ test("a climb is taken in quick steps", () => {
   assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
 });
 
+test("a hitch that catches the settling foot in the air carries it clear of the ground", () => {
+  const P = snap({ formation: "ucDoubles", style: "crossover", still: true }), s = P.s, draw = drawer(P), F = [];
+  let h = null, x0 = 0, y0 = 0, S = null, from = null, high = 0;
+  for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 1.4; i++) {
+    P.tick();
+    const L = F.length && F[F.length - 1].C.feet[0];
+    if (!h && L && L.sw && L.sw.drop && L.sw.drop.adjust) {
+      h = { t0: s.t, t1: s.t + 0.45, dx: 0, dy: 0.45, kind: "hitch" }; s.hitches.push(h); x0 = s.qb.x; y0 = s.qb.y; from = [L.x, L.y];
+    }
+    if (h) {
+      const u = Math.min(1, (s.t - h.t0) / 0.45), e = u * u * (3 - 2 * u), v = (6 * u * (1 - u)) / 0.45;
+      Object.assign(s.qb, { x: x0, y: y0 + h.dy * e, vx: 0, vy: h.dy * v });
+    }
+    const f = draw({ state: s, cut: i === 0 });
+    F.push(f);
+    const ft = f.C.feet[0];
+    if (h && !S) S = ft.sw;
+    if (S && ft.sw === S) high = Math.max(high, ft.lift / f.G.size);
+  }
+  assert.ok(h && S && S.cv, "the foot goes on in the air");
+  assert.ok(flat(from, [S.tx, S.ty]) > 0.2, "to a new mark");
+  assert.ok(high > 0.04, `lifted ${high}`);
+  assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
+});
+
 test("after a fake the drop waits for whoever plays it, then goes on from his feet", () => {
   const P = snap({ formation: "ucDoubles", concept: "paShot" }), s = P.s, draw = drawer(P), F = [];
   assert.ok(s.drop.fake > 0);

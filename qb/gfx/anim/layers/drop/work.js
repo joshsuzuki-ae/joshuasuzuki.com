@@ -540,10 +540,12 @@ function queue(D, f, t0, dur, x, y, line, wide, h, kind = "gather", share = 1) {
   D.queue.push({ f, t0, t1: t0 + dur, to: g, h: h * D.G.size, kind, bx: 0, by: 0, share });
 }
 
-// A foot in the air goes on to another mark, keeping the pace it had.
+// A foot in the air goes on to another mark, keeping the pace it had and
+// clearing the ground by as much as the way there asks.
 function carryOn(D, C, ft, to, t, dur) {
   const vx = ft.vx || 0, vy = ft.vy || 0, sp = hyp(vx, vy), most = 8 * C.k, q = (sp > most ? most / sp : 1) * dur;
-  begin(D, C, ft, { f: ft.i, t0: t, t1: t + dur, to, h: 0.02 * D.G.size, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
+  const h = Math.min(0.065, 0.02 + (0.15 * hyp(to[0] - ft.x, to[1] - ft.y)) / D.G.u) * D.G.size;
+  begin(D, C, ft, { f: ft.i, t0: t, t1: t + dur, to, h, kind: "settle", bx: 0, by: 0, onward: true }, 0, 0, true);
   ft.sw.cv = [vx * q, vy * q];
 }
 

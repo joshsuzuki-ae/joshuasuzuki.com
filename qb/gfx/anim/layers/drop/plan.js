@@ -604,7 +604,7 @@ export function swingAt(st, A, tx, ty, x, o, cv = null) {
   if (cv) {
     const w = x * (1 - x) * (1 - x);
     o.x += cv[0] * w; o.y += cv[1] * w;
-    o.lift = A[3] * (1 - ease(x)) + st.h * soft;
+    o.lift = A[3] * (1 - ease(x)) + st.h * (st.onward ? arc : soft);
     heel *= 0.5;
   } else o.lift = A[3] * (1 - ease(x)) + st.h * up;
   o.heel = lerp(A[4], 0.08, ease(x)) + heel;
