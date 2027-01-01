@@ -89,8 +89,9 @@ function gradePlay(state) {
   const kc = !isPureRun && state.analysis && state.protectionReview && state.analysis.calls ? state.analysis.calls : null;
   const an = !isPureRun && keyFits(state) ? state.analysis : null;
   // The key's answers and the read the card leads with (read-ladder.js
-  // keyView): one answer, or two on a key at the line that another read
-  // beats, and there the answer isn't always the key's first read. When
+  // keyView): one answer, two where it has a twin on the same route, or two
+  // on a key at the line that another read beats, and there the answer isn't
+  // always the key's first read. When
   // Situations mode attaches `state.clockCtx`, clockKeyView filters reads
   // the clock makes wrong (opt-in; off for Daily).
   const view = clockKeyView(state, an, keyView(state, an));
@@ -120,6 +121,7 @@ function gradePlay(state) {
       const o = view.answers[1];
       const q = state.byId[o.id];
       best.second = { id: o.id, label: q.label, route: ROUTES[o.route] ? ROUTES[o.route].name : q.route ? q.route.name : q.routeKey, type: o.type, t: o.idealT, worth: worthOf(o) };
+      if (an.twin === o.id) best.second.twin = true;
     }
     // The moment he snapped can change the route the key threw to (a man
     // still in jet motion runs the flat): the answer is the key's route, and
@@ -146,7 +148,7 @@ function gradePlay(state) {
     const called = calledAnswer(state, an);
     if (called) {
       const [was, now] = [readWorth(state, called).value, readWorth(state, view.top).value];
-      const same = called.id === b.id && called.route === b.route;
+      const same = (called.id === b.id && called.route === b.route) || (!!best.second && !!best.second.twin && called.id === best.second.id && called.route === view.answers[1].route);
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
       if (played || !same || none) best.under = callsWords(state);

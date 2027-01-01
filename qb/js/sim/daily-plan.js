@@ -192,13 +192,13 @@ const FINALE_AGE = [0, 0, 1, 1.3, 1.7, 2.2, 3, 4];
 // with the tables in daily-plays.js and daily-moments.js.
 export const PLAN_FIT = {
   // <fit>
-  worthAim: 0.46, // over the day's five moments
+  worthAim: 0.44, // over the day's five moments
   // Each book's answers: a little under its pool's mean, moved together
   // until a perfect day comes to about 84.
-  answerAim: { shanahan: 0.44, mcvay: 0.48, mccarthy: 0.5, reid: 0.42, johnson: 0.46 },
-  dear: [0.91, 0.7], // plays worth this much come less often
-  cheap: 0.34, // and dropbacks and play action under this more often
-  weak: 0.23, // a play clear less often than this seldom opens a day
+  answerAim: { shanahan: 0.5, mcvay: 0.49, mccarthy: 0.52, reid: 0.39, johnson: 0.47 },
+  dear: [0.83, 0.72], // plays worth this much come less often
+  cheap: 0.39, // and dropbacks and play action under this more often
+  weak: 0.26, // a play clear less often than this seldom opens a day
   // </fit>
 };
 // The least game clock between two snaps, in seconds.

@@ -3,8 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { command, step, autoThrowType, earliestRelease, windowAround, leadPoint, leadArm } from "../qb/js/sim/engine.js";
-import { analyzeSnap, freshSnap } from "../qb/js/sim/oracle.js";
+import { command, step, autoThrowType, earliestRelease, windowAround, leadPoint, leadArm, answerReads, noPickFor } from "../qb/js/sim/engine.js";
+import { analyzeSnap, freshSnap, twinOf, TWIN } from "../qb/js/sim/oracle.js";
+import { keyAnswers } from "../qb/js/sim/key-answer.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
 import { readClockInfo, routeGetsOutOfBounds, CARRY_OUT } from "../qb/js/sim/clock-grade.js";
 import { keyMove, watchKey, KEY_REACH, KEY_THERE, KEY_GONE } from "../qb/js/sim/concept-keys.js";
@@ -323,4 +324,58 @@ test("a later moment is judged on BEAT_SHARE, apart from how close other reads m
   const g = gradeSnap(s);
   assert.deepEqual([g.checks.verdict, g.play], ["lateGone", -0.5], g.why);
   assert.equal(keepsWorth(s, an, rd, s.throwInfo.commandT), false);
+});
+
+test("twins: two alike throws on one route, both clearly ahead of the rest", () => {
+  const field = { los: 35, togo: 5 };
+  const read = (id, more = {}) => ({ id, route: "slant", idealT: 1.6, air: 7, window: 3, out: 1, comp: 0.875, int: 0, value: 1, ...more });
+  const a = read("a"), c = read("c", { route: "flat", value: 0.4 });
+  const twin = (more = {}, rest = [c]) => twinOf([a, read("b", { value: 0.95, ...more }), ...rest], field);
+  assert.equal(twin().id, "b");
+  assert.equal(twin({ value: 1 }).id, "b");
+  for (const [why, more] of [
+    ["another route", { route: "curl" }],
+    ["clearly behind", { value: 0.7 }],
+    ["ahead", { value: 1.05 }],
+    ["picked", { int: 0.125 }],
+    ["picked in its first throws", { chosenOn: { int: 0.125 } }],
+    ["not always out", { out: 0.875 }],
+    ["worth less on the card", { air: LADDER.sticks - 0.5 }],
+  ]) assert.equal(twin(more), null, why);
+  assert.equal(twin({}, [read("c", { route: "flat", value: 0.9 })]), null, "a third read close by");
+  assert.equal(twin({}, [read("c", { route: "flat", value: 0.78 })]), null, "the twin isn't clearly ahead of the third");
+  const deep = (id, air, value) => read(id, { route: "go", air, value });
+  assert.equal(twinOf([deep("a", TWIN.air + 40, 1), deep("b", 39, 0.95)], field), null, "caught too far apart");
+});
+
+test("twins: either is the right read, graded and protected alike", () => {
+  const pair = setupOf({ concept: "slantFlat", kill: "slantFlat", formation: "gunDoubles" });
+  const s0 = freshSnap(pair);
+  const route = (id) => s0.byId[id].route.key;
+  const ids = s0.reads.map((r) => r.id);
+  const x = ids.find((id) => ids.filter((o) => route(o) === route(id)).length > 1);
+  const y = ids.find((id) => id !== x && route(id) === route(x));
+  const t = s0.beats[1];
+  const an = keyAt(s0, t);
+  an.bestId = x;
+  const a = Object.assign(an.reads[0], { id: x, route: route(x), air: (LADDER.deep + LADDER.veryDeep) / 2 });
+  const b = { ...a, id: y, n: 2, value: 0.95 };
+  Object.assign(an, { reads: [a, b], twin: y });
+  assert.deepEqual(keyAnswers(an).map((r) => r.id), [x, y]);
+  assert.deepEqual(keyAnswers(an, { atTheLine: true }).map((r) => r.id), [x, y]);
+  assert.deepEqual(keyAnswers({ ...an, beaten: true }), []);
+  assert.deepEqual(keyAnswers({ ...an, reads: [a, { ...b, int: 0.125 }] }).map((r) => r.id), [x]);
+  const graded = [a, b].map((rd) => {
+    const s = play(pair, { id: rd.id, t });
+    s.analysis = an;
+    assert.equal(answerReads(s).length, 2);
+    assert.equal(noPickFor(s), true);
+    return gradeSnap(s);
+  });
+  for (const g of graded) {
+    assert.deepEqual([g.play, g.checks.decision, g.release, g.ceiling, g.answerWorth], [1, "right", "Right read.", 1, 1], g.why);
+    assert.deepEqual([g.best.id, g.best.second.id, g.best.second.worth, g.best.second.twin], [x, y, 1, true]);
+    assert.deepEqual(g.everyThrow.map((r) => r.grade), ["B", "B"]);
+  }
+  assert.equal(graded[0].why, graded[1].why);
 });

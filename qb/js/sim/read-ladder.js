@@ -10,15 +10,15 @@ import { keyAnswers, caughtEnough } from "./key-answer.js";
 // The rungs a throw's worth is read from, fitted so that a perfect Daily
 // comes to about 84 and each rung comes up about as often as it always has.
 export const LADDER = {
-  deep: 16, // air yards that make a throw a big-time throw
-  veryDeep: 23, // and a bigger one
+  deep: 17, // air yards that make a throw a big-time throw
+  veryDeep: 24, // and a bigger one
   openDeep: 0.6, // a deep ball needs this much room to count: closer, it's thrown into the defender
-  sticks: 4, // air yards a throw past the sticks needs for half a point
+  sticks: 5, // air yards a throw past the sticks needs for half a point
   // A window this narrow (yards from the nearest defender to where the ball
   // was put, but not closer than openDeep), or a throw made under pressure
   // (unkeyed throws only), earns half a point more when it's thrown on time
   // and accurately at least narrowAir downfield.
-  narrow: 1.6,
+  narrow: 1.4,
   narrowAir: 8,
 };
 
@@ -98,7 +98,7 @@ export function beatVerdict(state, rd, t, need, gone = null) {
 // Another read is sound when it is worth SOUND_SHARE of the answer's value
 // and is picked under SOUND_INT (oracle.js grades). SOUND_SHARE is fitted to
 // leave a clear Daily key about 0.3 sound reads beside its answer.
-export const SOUND_SHARE = 0.74;
+export const SOUND_SHARE = 0.72;
 // A read's other beat, or its later moment, is sound when a throw there is
 // worth BEAT_SHARE of the answer's value and is picked under SOUND_INT. It
 // has a share of its own: how much of a throw the defense takes back in a
@@ -169,8 +169,8 @@ export const LATE = 0.3;
 const KEEPS = new Set(["anticipation", "on", "earlyBeatSound", "lateBeatSound"]);
 export const keepsWorthAt = (v) => KEEPS.has(v.verdict) || (v.verdict === "late" && v.lateBy <= LATE);
 // A key as the grade reads it. `answers`: its answers (key-answer.js
-// keyAnswers: one, or two on a key made at the line that another read beats,
-// and there not always its first read). `lead`: the read the card leads
+// keyAnswers: one, two where the answer has a twin, or two on a key made at
+// the line that another read beats, and there not always its first read). `lead`: the read the card leads
 // with, the first answer, or on a key with none its first read. `tag`: a
 // read's letter against that lead (B an answer, A sound, C worth less, T the
 // trap): the key's own, but where the lead isn't the key's first read the
@@ -184,7 +184,7 @@ export function keyView(state, an) {
   const tag = (rd) => {
     if (answers.includes(rd)) return "B";
     // (The key's own letter, also for the first read of a key with no answer: it may be a C.)
-    if (!moved) return rd.grade;
+    if (!moved) return rd.id === an.twin && rd.grade === "B" ? "A" : rd.grade;
     if (rd.grade === "T" || isTrap(rd)) return "T";
     return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
   };

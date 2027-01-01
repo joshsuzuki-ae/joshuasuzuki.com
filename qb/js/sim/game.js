@@ -256,7 +256,7 @@ export function replaceSnap(game, index, snapOptions) {
 // reserves, so two drawn at once can't take the same concept; with none
 // left it holds its concept longer before the last resort.
 // Draws a planned snap spends looking for a clear key.
-export const PLAN_TRIES = { tries: 5, quick: 7 };
+export const PLAN_TRIES = { tries: 6, quick: 8 };
 const PLAN_NARROW_TRIES = 3;
 const PLAN_HELD_TRIES = 12;
 const PLAN_RESERVES = 2;

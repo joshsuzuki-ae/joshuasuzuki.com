@@ -3820,7 +3820,7 @@ function laddered(m, want) {
       for (const sc of game.scenarios) {
         const an = sc.analysis;
         const [a, b] = an ? an.reads : [];
-        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls || an.inMotion) continue;
+        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls || an.inMotion || an.twin) continue;
         const latest = m.knobs.KNOBS.rhythmWidth + 0.9;
         if (a.idealT + latest > an.sackT - 0.3 || b.idealT + 0.5 > an.sackT - 0.3) continue;
         const s = pressRead(m, game, sc, an, a.id, a.idealT);
