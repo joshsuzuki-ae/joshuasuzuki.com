@@ -40,7 +40,10 @@ export const canDirect = (s) => !!s && !!s.qb && Array.isArray(s.offense) && Arr
 
 export function snapTime(s) {
   const stance = s.formDef && s.formDef.qb;
-  return SNAP_TIME[stance] || (s.qb.y > s.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun);
+  const T = SNAP_TIME[stance] || (s.qb.y > s.los - 2.2 ? SNAP_TIME.center : SNAP_TIME.gun);
+  const own = s.clock && s.clock.snap;
+  if (!(own > 0)) return T;
+  return T <= SNAP_TIME.center ? Math.min(own, SNAP_TIME.center) : Math.max(own, SNAP_TIME.pistol);
 }
 
 export { bounces };
