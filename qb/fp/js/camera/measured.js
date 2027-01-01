@@ -109,7 +109,7 @@ export function coverIn(a, v0, T, cap) {
 // sit against zone and past a break the coverage chose.
 export function manAhead(s, p, T, out = { x: 0, y: 0 }) {
   const run = s.physics === 2 && p.route ? p.route.run : null;
-  if (!run || run.left || !run.legs || !run.legs[run.k] || !p.attrs || p.attrs.body !== 2 || (p.status !== "route" && p.status !== "check")) return null;
+  if (!run || run.left || p.screenBlock || !run.legs || !run.legs[run.k] || !p.attrs || p.attrs.body !== 2 || (p.status !== "route" && p.status !== "check")) return null;
   const legs = run.legs;
   let L = legs[run.k];
   let far = coverIn(p.attrs, Math.hypot(p.vx || 0, p.vy || 0), T - Math.max(0, (p.startAt || 0) - (s.t || 0)), run.cruise);

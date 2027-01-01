@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { command, createSnap, step, autoThrowType } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { CONCEPTS, DROPS } from "../qb/js/sim/offense.js";
+import { DROPS } from "../qb/js/sim/offense.js";
 import { relayRoute } from "../qb/js/sim/route-run.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
@@ -387,9 +387,10 @@ test("the head turn meets a later fake without waiting for it", () => {
 });
 
 test("plays on the earlier movement read nothing new", () => {
-  const concept = Object.keys(CONCEPTS).find((k) => CONCEPTS[k].family === "screen");
-  const s = go(make(concept));
-  assert.notEqual(s.physics, 2);
+  // Whatever records a snap carries, only the measured movement's are read.
+  const s = go(make("dagger"));
+  assert.ok(eligible(s).some((r) => M.onRoute(r, s)));
+  s.physics = 1;
   assert.equal(M.shiftOf(s), 0);
   assert.equal(M.dropPathAt(s, 0.5), null);
   assert.equal(F.dropPathAt(s, 0.5), null);

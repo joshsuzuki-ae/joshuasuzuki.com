@@ -65,7 +65,7 @@ export const earlierLegs = (r) => (r.attrs && r.attrs.was) || r.attrs || {};
 // Whether the measured route runner has him now.
 export function onRoute(r, s) {
   const R = r.route, run = R && R.run;
-  return measured(s) && !!run && !run.left && !!run.legs && !!run.legs[run.k] && !!r.attrs && r.attrs.body === 2 && (r.status === "route" || r.status === "check");
+  return measured(s) && !!run && !run.left && !r.screenBlock && !!run.legs && !!run.legs[run.k] && !!r.attrs && r.attrs.body === 2 && (r.status === "route" || r.status === "check");
 }
 
 // On a route the coverage chose, he is taken to run straight on past his
