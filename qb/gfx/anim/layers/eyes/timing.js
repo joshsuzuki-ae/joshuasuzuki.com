@@ -15,6 +15,8 @@ const NONE = Object.freeze({});
 
 // Whether this snap carries the measured timing.
 export const timed = (s) => !!s && (measured(s) || !!clockOf(s));
+// The play fake as the simulation lays it (s.playAction), or null.
+export const actionOf = (s) => { const A = s && s.playAction; return A && typeof A === "object" && Number.isFinite(A.t) ? A : null; };
 
 // ---- The drop.
 // How each way of dropping shows in the hands. `open`: how far the
@@ -46,13 +48,14 @@ export function readDrop(D, s) {
   const c = clockOf(s) || NONE, d = s.drop || NONE, snap = snapDuration(s), under = snap <= SNAP_TIME.center;
   D.start = clamp(num(c.dropStart, under ? 0.2 : D.timed ? snap : 0.1), 0, 4);
   D.end = num(c.dropEnd, num(d.setTime, 0));
-  D.boot = !!d.boot;
+  const A = actionOf(s);
+  D.boot = !!d.boot || (!!A && A.kind === "boot");
   D.steps = num(c.steps, 0);
   const mesh = meshOf(s);
   // After a fake the drop proper begins.
-  D.after = mesh && (mesh.kind === "fake" || (!mesh.kind && d.fake > 0)) ? mesh.t : num(d.fake, 0);
+  D.after = mesh && (mesh.kind === "fake" || (!mesh.kind && d.fake > 0)) ? mesh.t : A ? A.t : num(d.fake, 0);
   D.rate = dropRate(D.steps, D.end - D.start);
-  let style = STYLES[c.style] ? c.style : d.boot ? "roll" : under || D.steps > 3 || (!D.steps && D.end - D.start > 1.25) ? "crossover" : "shuffle";
+  let style = STYLES[c.style] ? c.style : D.boot ? "roll" : under || D.steps > 3 || (!D.steps && D.end - D.start > 1.25) ? "crossover" : "shuffle";
   if (style === "backpedal" && under) style = "opened";
   if (d.run || d.rpo || d.option || d.shovel) style = "mesh";
   D.style = style;
@@ -60,7 +63,8 @@ export function readDrop(D, s) {
   D.open = k.open; D.bob = k.bob; D.rock = k.rock; D.low = D.timed ? k.low : 0.02;
   // Which way a rollout goes, +1 toward +x on the field.
   D.roll = 0;
-  if (style === "roll" || d.boot) {
+  if (A && A.kind === "boot" && num(A.side, 0)) D.roll = -Math.sign(A.side);
+  else if (style === "roll" || D.boot) {
     const P = s.dropPath, last = Array.isArray(P) && P.length ? P[P.length - 1] : s.dropTarget, from = s.qbStart;
     const dx = last && from ? num(last.x - from.x, 0) : 0;
     D.roll = Math.abs(dx) > 1 ? Math.sign(dx) : Math.sign(num(s.bootSide, 0));
@@ -299,7 +303,7 @@ export function hurryOf(left, cock, span) {
 
 // ---- The exchange.
 export const REACH = 0.25, PULL = 0.24;
-export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false, rides: false, planned: false, qx: 0, qy: 0, crosses: null, head: NaN });
+export const createMesh = () => ({ on: false, kind: "", rb: null, t: 0, go: 0, meet: 0, out: 0, home: 0, x: NaN, y: NaN, given: null, one: false, gives: false, rides: false, planned: false, qx: 0, qy: 0, crosses: null, head: NaN, reads: false, way: 0, cut: Infinity });
 
 // Fits the reach, the ride and the pull to s.mesh. `given`: when the ball
 // is known to be handed over, or -1. The window t0..t1 sets how long the
@@ -317,7 +321,15 @@ export function readMesh(X, s, given = -1) {
   // the stand-in hands that show it first do.
   X.one = X.kind !== "fake" && (M.hands === 1 || M.hands === 2 ? M.hands === 1 : under);
   X.rides = X.kind === "rpo" && d.ride > 0;
-  const t = given >= 0 ? given : M.t, pre = Math.max(0, M.t - num(M.t0, M.t)), post = Math.max(0, num(M.t1, M.t) - M.t);
+  // An RPO or an option that plans its mesh keeps that plan when the
+  // ball is kept early, and `cut` is when it was pulled out of it.
+  X.reads = (X.kind === "rpo" || X.kind === "option") && Number.isFinite(M.at) && Number.isFinite(M.qx + M.qy);
+  const early = X.reads && given < 0 && !!M.early && M.at > M.t;
+  X.cut = early ? M.t : Infinity;
+  const t = given >= 0 ? given : early ? M.at : M.t;
+  // The decision rewrote the window; `reach` still tells the planned one.
+  const told0 = early && Number.isFinite(M.reach) && M.reach > 0 ? clamp(M.at - M.reach - 0.25, 0.08, 0.25) : NaN;
+  const pre = Number.isFinite(told0) ? told0 : Math.max(0, M.t - num(M.t0, M.t)), post = Number.isFinite(told0) ? 0.26 - told0 : Math.max(0, num(M.t1, M.t) - M.t);
   // A late exchange moves `t` and leaves t0 behind, so the half after
   // counts most. A window set mostly before `t` counts whole.
   const half = post > 0.04 ? post : pre, told = half > 0.025;
@@ -327,8 +339,17 @@ export function readMesh(X, s, given = -1) {
   X.qx = num(M.qx, 0); X.qy = num(M.qy, 0);
   X.crosses = typeof M.cross === "boolean" ? M.cross : M.track === "cross" ? true : M.track === "same" || M.track === "center" ? false : null;
   X.head = num(M.head, NaN);
+  // A laid fake tells the same: where he stands, which way it goes and
+  // whether the back crosses in front of him.
+  const A = X.kind === "fake" ? actionOf(s) : null;
+  X.way = A ? Math.sign(num(A.side, 0)) : 0;
+  if (X.way) {
+    if (A.qb && Number.isFinite(X.x + X.y + A.qb.x + A.qb.y)) { X.planned = true; X.qx = A.qb.x; X.qy = A.qb.y; }
+    X.crosses = !!A.cross; X.head = X.way > 0 ? 0 : Math.PI;
+    if (Number.isFinite(A.off)) X.cut = A.off;
+  }
   let meet, out, reach = REACH;
-  if (Number.isFinite(M.reach) && Number.isFinite(M.t0)) reach = clamp(M.t0 - M.reach, 0.18, 0.32);
+  if (Number.isFinite(M.reach) && Number.isFinite(M.t0) && !early) reach = clamp(M.t0 - M.reach, 0.18, 0.32);
   if (X.kind !== "fake") {
     // The ball changes hands at `t`, so the ride leads up to it, whether
     // or not it will be given. One hand touches briefly, two ride longer.
@@ -370,6 +391,8 @@ export function foldFor(s, at) {
 // plan puts it straight in line with him: to the side the back lined up
 // on, away from a boot, or the way the back's route goes.
 export function fakeSide(s, rb) {
+  const A = actionOf(s);
+  if (A && num(A.side, 0)) return Math.sign(A.side);
   const usual = s.bootSide ? -Math.sign(s.bootSide) : 1;
   if (!rb) return usual;
   const from = s.qbStart || s.qb, home = rb.home || rb, route = rb.route || NONE;
