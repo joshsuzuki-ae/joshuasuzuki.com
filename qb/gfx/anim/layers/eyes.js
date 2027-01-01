@@ -18,7 +18,7 @@ import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 import { strokeOf } from "./eyes/stroke.js";
-import { createDrop, readDrop, droppingAt, dropGain, createHitch, hitchAt, ACCEL, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, createMesh, readMesh, meshRide, meshFeed, foldFor, fakeSide } from "./eyes/timing.js";
+import { createDrop, readDrop, droppingAt, dropGain, createHitch, hitchAt, swingOf, hurryOf, PART, HELD, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, createMesh, readMesh, meshRide, meshFeed, foldFor, fakeSide } from "./eyes/timing.js";
 import { createTrack } from "../turn/track.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
@@ -132,7 +132,7 @@ export default function create() {
   const passing = { on: [1, 1], fit: null, grow: 1, show: 0, locked: false };
   const G = createSteps(), H = createTurnedEyes();
   const D = createDrop(), Hc = createHitch(), X = createMesh(), turn = createTrack();
-  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, even: 0 });
+  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0 });
   let pulled = Infinity;
   let clock = 0;
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
@@ -142,7 +142,7 @@ export default function create() {
   function reset(m) {
     if (!R || R.sk !== m.sk) R = createRig(m.sk);
     who = m; fresh = true; held = grace = 0; swung = false; S.seed = (m.seed % 100) / 10;
-    pulled = Infinity; S.cross = 0;
+    pulled = Infinity; S.cross = S.hurry = 0;
   }
 
   // His steps, counted every frame from the snap whether or not he is drawn.
@@ -278,22 +278,20 @@ export default function create() {
 
     // Windup.
     if (s.tape) {
-      S.cock = tapedCock(s, t); S.down = 0; S.even = 0;
+      S.cock = tapedCock(s, t); S.down = 0; S.hurry = 0;
       S.lob = s.throwInfo ? lobOf(s.throwInfo.type) : 0;
       if (ti) known(s, ti);
       return;
     }
-    if (cut) { S.cock = 0; S.down = 0; S.lob = 0; held = grace = 0; S.deep = 0.5; S.run = 0; S.hit = false; S.even = 0; }
+    if (cut) { S.cock = 0; S.down = 0; S.lob = 0; held = grace = 0; S.deep = 0.5; S.run = 0; S.hit = false; S.hurry = 0; }
     const q = s.throwQueue && !shovel(s, s.throwQueue.id) ? s.throwQueue : null, W = F.windup && !shovel(s, F.windup.id) && !s.qbRunner ? F.windup : null;
     if (q || W) {
       held += dt; grace = 0.05;
       // Taken up again on the way down, the off hand goes back the way it came.
       if (S.cock >= S.down) S.down = 0;
-      S.even = S.cock > 0 ? Math.max(0, S.even - dt / 0.2) : 0;
       // A click is a tenth of a second; held on, it becomes a lob.
       const want = q ? lobOf(q.throwType || q.type2) : W.lob ? 1 : smooth(0.13, 0.26, held);
       S.lob = S.cock < 0.05 ? want : ease(S.lob, want, 0.04);
-      const top = q || W.lob ? 1 : lerp(0.85, 1, smooth(0.1, 0.26, held));
       // How far it will go and whether he is on the run.
       const id = q ? q.id : W.id;
       let far = 20;
@@ -303,15 +301,23 @@ export default function create() {
       S.run = S.cock < 0.05 ? run : ease(S.run, run, 0.08);
       S.hit = false;
       // Not before the snap is in his hands.
-      if (t >= S.snap - 0.02) S.cock = liveCock(S.cock, q ? queuedAt(s) + RELEASE - ACCEL - t : NaN, motionOf(far, run), top, dt);
-    } else if (grace > 0) grace -= dt; // the throw may land a tick after the hold ends
+      if (t >= S.snap - 0.02) {
+        const left = q ? queuedAt(s) + RELEASE - swingOf(RELEASE) - t : NaN, span = motionOf(far, run);
+        // Called with no hold before it, the off hand takes a shorter way.
+        if (S.cock < PART) S.hurry = q ? hurryOf(left, S.cock, span) : 0;
+        S.cock = liveCock(S.cock, left, span, HELD, dt);
+      }
+    } else if (grace > 0) {
+      // The throw may land a tick after the hold ends; the hands go on.
+      grace -= dt;
+      if (grace > 0.03 && t >= S.snap - 0.02) S.cock = liveCock(S.cock, NaN, motionOf(20, S.run), HELD, dt);
+    }
     else {
       // Let down from a hold, the off hand comes straight back to the ball.
       held = 0;
       // Once thrown, the swing keeps leaving from where it began.
       if (mode === "hold" && !S.down) S.down = S.cock;
-      S.cock = Math.max(0, S.cock - dt / 0.37);
-      S.even = S.cock > 0 ? Math.min(1, S.even + dt / 0.18) : 0;
+      S.cock = Math.max(0, S.cock - dt / 0.45);
       if (!S.cock && mode === "hold") S.down = 0;
     }
   }
@@ -401,7 +407,7 @@ export default function create() {
     // the hands up in the picture before the snap.
     if (mode === "ready") {
       S.cock = S.down = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = S.roam = S.drift = 0;
-      held = grace = wait = 0; pulled = Infinity; S.cross = S.run = S.hide = S.even = 0; S.hit = false;
+      held = grace = wait = 0; pulled = Infinity; S.cross = S.run = S.hide = S.hurry = 0; S.hit = false;
     }
     // Through the snap and the throw the hands keep close to the picture.
     const want = mode === "throw" ? 1 - smooth(lag + throwLength(T), lag + throwLength(T) + 0.4, since)
@@ -462,7 +468,7 @@ export default function create() {
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) { S.lob = lobOf(ti.type); known(s, ti); }
         if (cut) H.clear(S);
-        if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
+        if (s.tape || cut) { S.hurry = 0; S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;

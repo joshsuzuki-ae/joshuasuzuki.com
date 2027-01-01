@@ -130,10 +130,16 @@ export function hitchAt(H, list, t, face) {
 }
 
 // ---- The throw.
-export const ACCEL = 0.07; // seconds from full cock to release
-export const LOAD = 0.1; // seconds both hands carry it toward the shoulder first
-export const PART = 0.25; // how far cocked the hands part
-export const QUICKEST = 0.18; // least seconds the whole takeback may be squeezed into
+// Seconds from full cock to release on screen, a little over the 0.07
+// measured on tape. The takeback runs straight into the swing, so the
+// ball never waits at full cock.
+export const SWING = 0.1;
+export const LOAD = 0.06; // seconds both hands carry it toward the shoulder first
+export const PART = 0.18; // how far cocked the hands part
+export const QUICKEST = 0.13; // least seconds the whole takeback may be squeezed into
+export const HELD = 0.8; // how far a throw only held is taken back
+// Seconds before the release that the takeback ends and the swing begins.
+export const swingOf = (lag) => Math.min(SWING, lag);
 const LEAD = WINDUP > 0 ? WINDUP : 0.15; // least seconds from the command to the release
 
 // Yards a throw covers.
@@ -187,7 +193,7 @@ export function queuedAt(s) {
 // Where the takeback should be `left` seconds before full cock, for a
 // motion of `span` seconds. 0 before the load begins.
 export function cockBefore(left, span) {
-  const back = span - ACCEL;
+  const back = span - SWING;
   if (left <= 0) return 1;
   if (left < back) return lerp(1, PART, left / back);
   return PART * clamp(1 - (left - back) / LOAD, 0, 1);
@@ -206,8 +212,8 @@ export function knownSpan(s, ti, span) {
 // The takeback of a known throw at `t`.
 export function knownCock(s, ti, t, span) {
   const lag = lagOf(s);
-  const top = ti.t + lag - Math.min(ACCEL, lag), first = snapDuration(s), use = knownSpan(s, ti, span);
-  const room = top - first, need = use - ACCEL + LOAD;
+  const top = ti.t + lag - swingOf(lag), first = snapDuration(s), use = knownSpan(s, ti, span);
+  const room = top - first, need = use - SWING + LOAD;
   if (room <= 0) return 0;
   // Straight out of the catch the whole of it is squeezed in.
   const k = room < need ? need / Math.max(room, 0.08) : 1;
@@ -221,18 +227,32 @@ export function knownCock(s, ti, t, span) {
 // One step of a live takeback. `left`: seconds to full cock, or NaN while
 // the throw is only being held. `top`: how far a hold takes it.
 export function liveCock(cock, left, span, top, dt) {
-  const back = span - ACCEL, most = dt / QUICKEST;
-  // A press answers at once.
-  const pace = cock < PART ? PART / 0.06 : (1 - PART) / (back * 0.8);
-  if (!Number.isFinite(left)) return cock >= top ? cock : Math.min(top, cock + Math.min(most, pace * dt));
+  const back = span - SWING, most = dt / QUICKEST, need = back + LOAD;
+  // A press answers at once and the takeback keeps going at an even pace.
+  const pace = (1 - PART) / back;
+  if (!Number.isFinite(left)) {
+    if (cock >= top) return cock;
+    // Held on, it slows toward where it waits and never stops dead.
+    return Math.min(top, cock + Math.min(most, Math.min(pace, 0.12 + 6.5 * (top - cock)) * dt));
+  }
   if (cock >= 1) return 1;
   if (left <= 0) return Math.min(1, cock + most);
-  if (left > back) {
+  if (left > need) {
     // Called early, the hands load at once and wait there for the moment.
-    return cock >= PART ? cock : Math.min(PART, cock + Math.min(most, Math.max(pace, (PART - cock) / (left - back)) * dt));
+    return cock >= PART ? cock : Math.min(PART, cock + Math.min(most, Math.max(PART / 0.1, (PART - cock) / (left - need)) * dt));
+  }
+  if (left > back && cock < PART) {
+    // The load fills what is left before the hands part.
+    return Math.min(PART, cock + Math.min(most, Math.max((PART - cock) / (left - back), 0.5) * dt));
   }
   // Whatever is left is fitted into the time there is.
   return Math.min(1, cock + Math.min(most, ((1 - cock) / left) * dt));
+}
+
+// 0..1 how hurried a takeback is that has `left` seconds for the rest.
+export function hurryOf(left, cock, span) {
+  const need = (1 - cock) * (span - SWING) / (1 - PART);
+  return smooth(0.95, 0.6, left / need);
 }
 
 // ---- The exchange.

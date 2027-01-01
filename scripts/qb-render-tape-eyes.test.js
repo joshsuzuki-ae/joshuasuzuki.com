@@ -97,8 +97,8 @@ test("a queued throw answers at once and fills the lead it has", () => {
   const run = (lead, fps = 60) => {
     let k = 0, part = null;
     const dt = 1 / fps, span = 0.32;
-    for (let t = 0; t < lead + 0.03 - 1e-9; t += dt) {
-      k = T.liveCock(k, lead + 0.03 - t, span, 1, dt);
+    for (let t = 0; t < lead - 1e-9; t += dt) {
+      k = T.liveCock(k, lead - t, span, 1, dt);
       if (part === null && k > T.PART) part = t + dt;
       if (t === 0) assert.ok(k > 0, "answers on the first frame");
     }
@@ -111,8 +111,9 @@ test("a queued throw answers at once and fills the lead it has", () => {
   const s = { formation: "gunDoubles", ball: { T: 1 }, clock: CLOCK };
   const ti = { t: 2, commandT: 1.85, windT: 1.85 };
   assert.equal(T.knownCock(s, ti, 1.6, 0.32), 0);
-  assert.ok(Math.abs(T.knownCock(s, ti, 2.03 - 0.25, 0.32) - T.PART) < 0.01, "hands part 0.32 s before release");
-  assert.equal(T.knownCock(s, ti, 2.04, 0.32), 1);
+  assert.ok(Math.abs(T.knownCock(s, ti, 2.1 - 0.32, 0.32) - T.PART) < 0.01, "hands part 0.32 s before release");
+  assert.equal(T.knownCock(s, ti, 2.01, 0.32), 1);
+  for (let t = 1.75; t < 1.99; t += 0.02) assert.ok(T.knownCock(s, ti, t + 0.02, 0.32) - T.knownCock(s, ti, t, 0.32) > 0.05, "the takeback never waits");
   assert.ok(T.knownSpan(s, { t: 2, windT: 1.84 }, 0.32) < T.knownSpan(s, { t: 2, windT: 1.7 }, 0.32));
 
   let q = null;

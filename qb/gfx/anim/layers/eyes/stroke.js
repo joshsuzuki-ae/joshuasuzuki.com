@@ -5,7 +5,6 @@ import { norm, mix } from "../../vec.js";
 import { clamp, lerp } from "../../locomotion/math.js";
 import { THROWS } from "./poses.js";
 import { facing } from "./clutch.js";
-import { ACCEL } from "./timing.js";
 
 const n = (v) => norm(v);
 const B = THROWS.bullet, L = THROWS.lob;
@@ -45,6 +44,11 @@ const struck = (end) => [
 ];
 // On a deep throw the off arm swings out wide beside him, out of sight.
 const WIDE = { ...B.off, at: [-1.5, -1.6, 0.4], down: [-1.5, -1.9, 0.4] };
+// The off hand on the way back: it reaches out at the target, fingers
+// leading and the palm turned in and down, then is drawn in to the chest
+// with the fingers closing.
+const REACHING = { fwd: n([-0.3, 0.36, 0.88]), palm: n([-0.55, -0.82, 0.15]), pole: n([0.75, -0.65, -0.1]) };
+const DRAWING = { fwd: n([-0.75, 0.25, 0.6]), palm: n([-0.55, -0.3, -0.78]), pole: n([0.9, -0.4, -0.25]) };
 
 const mixPath = (a, b, k) => (k <= 0 ? a : k >= 1 ? b : a.map((p, i) => [lerp(p[0], b[i][0], k), mix(p[1], b[i][1], k), n(mix(p[2], b[i][2], k)), n(mix(p[3], b[i][3], k))]));
 
@@ -62,18 +66,21 @@ function build(lob, depth, run, hit) {
   const rel = mix(B.let.at, L.let.at, high);
   rel[0] += 0.16 * slot; rel[1] += 0.04 * depth - 0.24 * slot;
   const nose = n(mix(B.let.nose, L.let.nose, high));
-  const cock = mix(B.cock.at, L.cock.at, high);
-  cock[0] += 0.08 * depth + 0.08 * slot; cock[1] += -0.04 * depth - 0.1 * slot; cock[2] -= 0.04 * depth;
-  const over = mix(B.over, L.over, high);
-  over[0] += 0.2 * slot; over[1] -= 0.3 * slot;
+  // Full cock is the top of one unbroken arc out and up.
+  const cock = [1.1 + 0.08 * depth + 0.06 * slot, -0.3 + 0.1 * high - 0.03 * depth - 0.16 * slot, 0.95 - 0.03 * depth];
+  const over = [cock[0] + 0.02 + 0.12 * slot, rel[1] - 0.12 - 0.1 * slot, 0.92];
+  const draw = [-0.4 - 0.25 * clamp((depth - 0.55) / 0.35, 0, 1) * (hit ? 0 : 1), -1.16, 0.86];
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);
   const off = wide > 0 ? { at: mix(B.off.at, WIDE.at, wide), fwd: n(mix(B.off.fwd, WIDE.fwd, wide)), palm: n(mix(B.off.palm, WIDE.palm, wide)), down: mix(B.off.down, WIDE.down, wide) } : B.off;
   return {
-    stroke: true, accel: ACCEL, dip: 0.015 + 0.02 * depth + 0.04 * slot,
+    stroke: true, dip: 0.01 + 0.02 * depth + 0.03 * slot,
+    reach: { ...REACHING, at: [-0.12 - 0.08 * depth, -0.84 + 0.04 * high + 0.02 * depth, 1.16 + 0.04 * depth] },
+    draw: { ...DRAWING, at: draw },
     cock: {
       ...base.cock, at: cock,
-      ...facing(mix([-0.5, -0.85, 0.12], [-0.5, -0.85, 0], high), B.cock.r, mix([-0.75, 0.1, -0.65], [-0.7, 0.2, -0.7], high)),
-      free: { ...base.cock.free, at: [-0.25 - 0.08 * depth, -1.04 + 0.06 * high + 0.02 * depth, 0.92] },
+      ...facing(mix([-0.6, -0.78, 0.05], [-0.58, -0.8, -0.05], high), B.cock.r, mix([-0.7, 0.2, -0.68], [-0.68, 0.25, -0.7], high)),
+      free: { ...DRAWING, at: draw },
+      body: [-0.1, 0.02, 0],
       twist: lerp(-0.35, -0.42, depth), lean: lerp(0.06, -0.04, depth),
     },
     over,
