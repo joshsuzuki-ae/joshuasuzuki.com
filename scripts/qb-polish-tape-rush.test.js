@@ -100,6 +100,11 @@ test("wins are read at the moment drawn", () => {
   assert.equal(M.read.wonAt(s, d, 2.5), 2);
   assert.equal(M.read.beatenOf(s, d, 2.5), "a");
   assert.equal(M.read.wonAt({ ...s, throwInfo: { t: 1.8 } }, d, 2.5), -1, "let go after the throw");
+  assert.equal(M.read.wonAt({ ...s, tackle: { t0: 2, by: "d" } }, d, 2.5), -1, "let go to make the tackle");
+  assert.equal(M.read.wonAt({ ...s, tackle: { t0: 2.4, by: "d" } }, d, 2.5), 2);
+  const dbl = { by: "c", on: "d", t0: 1.2, t1: 2, kind: "double" };
+  assert.equal(M.read.wonAt({ ...s, blocks: [...s.blocks, dbl] }, d, 2.5), 2, "through a double team");
+  assert.equal(M.read.wonAt({ ...s, blocks: [{ ...s.blocks[0], kind: "double" }, dbl] }, d, 2.5), -1, "a run block's double is no win");
   assert.ok(M.read.beat({ ...s, tape: false, t: 2.2 }, a, d, null));
   // Older snaps keep no record.
   const old = { phase: "live", t: 2 };

@@ -275,10 +275,12 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     }
     const give = clampLen([px, py, 0], 0.45);
     // Mirroring: his weight goes where his man goes, and his feet follow.
-    const mirror = o ? clamp((Math.sin(rel) * Math.min(d, 3) * 0.1 + across * 0.08) * (0.4 + threat), -0.18, 0.18) * (1 - lost) : 0;
+    // Judged from the way he was set, so that turning to him keeps it.
+    const side = o ? Math.sin(wrap(Math.atan2(o.y - I.y, o.x - I.x) - I.yaw)) : 0, sl = left(I.yaw);
+    const mirror = o ? clamp((side * Math.min(d, 3) * 0.09 + across * 0.08) * (0.4 + threat), -0.18, 0.18) * (1 - lost) : 0;
     if (Math.abs(mirror - mirrored) > 0.12) { mirrored = mirror; steps.kick(2); }
     const sh = to(shade, mirror + (o ? 0 : C.look.x * 0.06) + W.sway(t) * 0.05 * H.shift, 8);
-    let want = madd(mul(l, sh), f, 0.05 * meet - 0.03 * cock * (1 - meet) + W.bob(t) * 0.02);
+    let want = madd(mul(sl, sh), f, 0.05 * meet - 0.03 * cock * (1 - meet) + W.bob(t) * 0.02);
     if (o && o.kind === "held" && !hit && d < 2.8) {
       // Edging over to help a teammate.
       const e = 0.12 * sat((2.8 - d) / 1) * sat(1.5 - Math.abs(rel));
@@ -423,13 +425,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       // Running after him, the arms pump against the legs.
       const gw = sg === grabSide ? grab : 0, pumpW = pumping * (1 - meet);
       if (pumpW > 0.005) {
-        const sw = -sg * clamp(stride * 0.7 + beat * 0.6, -1, 1) * lerp(0.3, 1, run);
-        const pf = (0.1 + 0.28 * sw) * k, pl2 = 0.05 * k;
-        at = mix(at, [so[0] + cf[0] * pf + lat[0] * pl2, so[1] + cf[1] * pf + lat[1] * pl2, so[2] + (-0.4 + 0.13 * sw) * k], pumpW);
+        const sw = -sg * clamp(stride * 1.5, -1, 1) * lerp(0.3, 1, run);
+        const pf = (0.12 + 0.3 * sw) * k, pl2 = 0.06 * k;
+        at = mix(at, [so[0] + cf[0] * pf + lat[0] * pl2, so[1] + cf[1] * pf + lat[1] * pl2, so[2] + (-0.38 + 0.15 * sw) * k], pumpW);
       }
       if (gw > 0.005 && o) {
         const to2 = dir(face + clamp(rel, -1.7, 1.7)), r = clamp(d - 0.25, 0.6, 0.7) * k;
-        at = mix(at, [so[0] + to2[0] * r + lat[0] * 0.08 * k, so[1] + to2[1] * r + lat[1] * 0.08 * k, so[2] - 0.08 * k], gw);
+        at = mix(at, [so[0] + to2[0] * r + lat[0] * 0.08 * k, so[1] + to2[1] * r + lat[1] * 0.08 * k, so[2] - 0.02 * k], gw);
         fw = norm(mix(fw, to2, gw * 0.8), cf);
       }
       const using = on && (hit.side === 0 || hit.side === sg);

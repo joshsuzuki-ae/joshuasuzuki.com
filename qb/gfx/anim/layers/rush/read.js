@@ -51,6 +51,23 @@ export function lastBlock(s, id, t = s.t) {
   return best;
 }
 
+// Whether record `b` is of pass protection. Run blocks double too, so a
+// double counts only beside a pass block on the same man.
+function protects(s, b) {
+  if (b.kind === "pass" || !b.kind) return true;
+  if (b.kind !== "double") return false;
+  const L = s.blocks;
+  for (let i = 0; i < L.length; i++) {
+    const r = L[i];
+    if (r && r.on === b.on && r.kind === "pass" && r.t0 <= b.t1 + 1e-6 && !(r.t1 < b.t0 - 1e-6)) return true;
+  }
+  return false;
+}
+
+// Whether a block that ended at `at` ended with the tackle: the men in it
+// come off their blocks then.
+const atTackle = (s, at) => !!s.tackle && Number.isFinite(s.tackle.t0) && at >= s.tackle.t0 - 1e-6;
+
 // Whether block `b` on rusher `d` ended because the blocker let him go.
 function letGo(s, d, b) {
   const r = d.rush, a = s.byId ? s.byId[b.by] : null;
@@ -71,10 +88,10 @@ export function wonAt(s, d, t = s.t) {
     // ended with the ball still in hand was won.
     if (!s.blocks.length || blockAt(s, d.id, t)) return -1;
     const b = lastBlock(s, d.id, t);
-    if (!b || b.on !== d.id || !(b.kind === "pass" || b.kind === "double" || !b.kind)) return -1;
-    const ti = s.throwInfo, T = s.tackle;
+    if (!b || b.on !== d.id || !protects(s, b)) return -1;
+    const ti = s.throwInfo;
     if (ti && Number.isFinite(ti.t) && b.t1 > ti.t + 1e-6) return -1;
-    if (T && Number.isFinite(T.t0) && b.t1 > T.t0 + 1e-6) return -1;
+    if (atTackle(s, b.t1)) return -1;
     if (s.phase !== "live" && !(ti && Number.isFinite(ti.t))) return said && Math.abs(at - b.t1) < 0.1 && !letGo(s, d, b) ? b.t1 : -1;
     return letGo(s, d, b) ? -1 : b.t1;
   }
@@ -134,7 +151,7 @@ export function beatenBy(s, a, most = 2.5, t = s.t, at = null) {
   if (a.screenBlock && a.screenBlock.released && releasedAt(s, a, t)) return null;
   let d = null, when = -1;
   const b = s.blocks ? lastBlock(s, a.id, t) : null;
-  if (b && b.by === a.id && t - b.t1 < most && (b.kind === "pass" || b.kind === "double" || !b.kind) && !blockAt(s, a.id, t)) {
+  if (b && b.by === a.id && t - b.t1 < most && protects(s, b) && !blockAt(s, a.id, t)) {
     d = s.byId[b.on] || null;
     when = d ? wonAt(s, d, t) : -1;
     if (when >= 0 && Math.abs(when - b.t1) > 0.1) when = -1;
@@ -147,7 +164,7 @@ export function beatenBy(s, a, most = 2.5, t = s.t, at = null) {
     if (r && !said && !heldAt(s, d, t) && (s.tape || (r.phase !== "dropped" && r.phase !== "engaged")) && (!r.blockerId || r.blockerId === a.id)) {
       const w = Number.isFinite(r.shedAt) && r.shedAt <= t + 1e-6 ? r.shedAt : -1;
       const ti = s.throwInfo;
-      if (w >= 0 && !(ti && Number.isFinite(ti.t) && w > ti.t + 1e-6) && (isDropback(s) || r.engagedT >= r.winT)) when = w;
+      if (w >= 0 && !(ti && Number.isFinite(ti.t) && w > ti.t + 1e-6) && !atTackle(s, w) && (isDropback(s) || r.engagedT >= r.winT)) when = w;
     }
   }
   if (when < 0 || t - when >= most) return null;
