@@ -121,6 +121,13 @@ test("timing follows s.mesh and falls back to s.drop", () => {
   assert.equal(Y.T, s.drop.mesh);
   assert.ok(Number.isFinite(M.giver.shapeOf(Y).at));
   assert.equal(M.plan.hasExchange(snap("stick", "gunTrey")), false);
+  // A called run's carry-out is held for as long as it really lasts.
+  const out = { ...laid, carryOut: { t0: at, t1: at + 1.6, x: E0.x - 3, y: E0.y - 0.5, peak: 3.5, shape: "gun" } };
+  const Z = M.plan.planFor(out, frame(out));
+  out.carryOut.t1 = at + 2.3;
+  const given = { ...out, t: at + 0.5, run: true, handoffT: at, mesh: { ...laid.mesh, given: true } };
+  const L = M.plan.timeIt(Z, given, frame(given), null, { kept: -1 }, M.plan.createClock());
+  assert.ok(Math.abs(L.e0 - out.carryOut.t1) < 0.15, `let go at ${L.e0}`);
 });
 
 test("it holds at 20 fps on larger figures, stands still when held, and a cut lands in the mesh", () => {
@@ -157,6 +164,8 @@ test("a planned zone read keeps its plan through an early keep, with no carry-ou
   assert.ok(Number.isFinite(M.giver.shapeOf(Y).at));
   assert.equal(clock(Y, early).D, 0.5);
   assert.ok(M.plan.runsThrough(early) > at, "the back sells the run on");
+  const meets = { ...early, byId: { ...early.byId, [rb.id]: { ...rb, block: { rusherId: "d_WILL" } } } };
+  assert.ok(M.plan.runsThrough(meets) < at + 0.5, "with a man to block he gets set for him");
   const late = kept(at - 0.1);
   assert.ok(clock(M.plan.planFor(late, frame(late)), late).c1 > at, "a late keep rides the mesh out");
 

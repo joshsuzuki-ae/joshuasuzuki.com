@@ -145,8 +145,11 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
       // Faces the way he is really going.
       const v0 = Math.hypot(G.vx, G.vy) / k;
       let run0 = S.out;
-      if (v0 > 0.8 && (X.carried || X.laid) && Math.hypot(X.cx, X.cy) > 1.3) run0 = S.out + clamp(wrap(bearing(G.vx, G.vy) - S.out), -0.6, 0.6) * smooth(0.8, 2, v0);
-      G.run = first || !Number.isFinite(G.exit) ? run0 : G.run + clamp((run0 - G.run) * damp(0.1, dt), -3 * dt, 3 * dt);
+      // An arc bows further off its chord, and he ends it facing along it.
+      const bow = X.arc ? 1.2 : 0.6;
+      if (v0 > 0.8 && (X.carried || X.laid) && Math.hypot(X.cx, X.cy) > 1.3) run0 = S.out + clamp(wrap(bearing(G.vx, G.vy) - S.out), -bow, bow) * smooth(0.8, 2, v0);
+      else if (X.arc && !first && Number.isFinite(G.exit) && t > K.b1) run0 = G.run;
+      G.run = first || !Number.isFinite(G.exit) ? run0 : G.run + clamp((run0 - G.run) * damp(X.arc ? 0.06 : 0.1, dt), -3 * dt, 3 * dt);
       goal = lerp(G.run, S.watch, settle * 0.8);
       goal = lerp(goal, near(underChest, goal), smooth(K.e0 - 0.1, K.e1, t));
     } else if (X.kind === "fake" && X.boot && !open) {
@@ -174,7 +177,7 @@ export function stepGiver(G, m, X, S, K, s, t, dt, cut, mate, look, allow, aim =
     // The way round is chosen once.
     // A drop that takes over meanwhile may name another heading.
     if (first || !Number.isFinite(G.exit)) G.exit = goal;
-    else G.exit += clamp(wrap(goal - G.exit) * damp(0.08, dt), -5 * dt, 5 * dt);
+    else G.exit += clamp(wrap(goal - G.exit) * damp(give && X.arc && t < K.D + X.carryFor * 0.75 ? 0.04 : 0.08, dt), -5 * dt, 5 * dt);
     a = lerp(held, G.exit, back);
   } else G.exit = NaN;
 
