@@ -21,6 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
+import { spaceFace } from "./cover-space.js";
 
 export const COVER = {
   gain: 2.2, // yd/s of closing for each yard off his spot
@@ -1114,6 +1115,7 @@ export function coverFace(state, d, dt) {
   const F = COVER.face;
   let target = null;
   if (d.faceTarget) target = atan2(d.faceTarget.y - (d.y + d.vy * dt), d.faceTarget.x - (d.x + d.vx * dt));
+  if (target !== null) target = spaceFace(state, d, target, dt);
   else if (speedOf(d) > F.drift) target = atan2(d.vy, d.vx);
   let turn = 0;
   L.face = d.facing;

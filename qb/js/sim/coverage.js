@@ -4,6 +4,7 @@ import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepStep, carryStep, climbing as climbs, ahead, COVER } from "./cover-move.js";
 import { readReact, coverFace } from "./cover-move.js";
+import { spaceStep } from "./cover-space.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -1494,6 +1495,7 @@ function readBall(state, d, dt) {
 
 export function coverageStep(state, d, dt) {
   coverStep(state, d, dt);
+  spaceStep(state, d, dt);
   coverFace(state, d, dt);
 }
 
