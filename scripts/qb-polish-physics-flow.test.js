@@ -33,6 +33,7 @@ import { sacked } from "../qb/fp/js/controls/guide-pocket/index.js";
 import { lineMarks } from "../qb/fp/js/hud/tags-model.js";
 import { BANNER_MIN } from "../qb/fp/js/hud/live-banner-words.js";
 import { breakdownOf } from "../qb/fp/js/hud/result-breakdown-model.js";
+import { reasonOf } from "../qb/fp/js/hud/result-model.js";
 import { createDirector, tackleHit, snapTime, TACKLE_SOUND } from "../qb/fp/js/audio/director.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -301,6 +302,30 @@ test("the breakdown times a sack as the grade does", () => {
   assert.ok(at(["Sacked at 2.71 s."]).includes("2.71 s"));
 });
 
+test("the card times a late throw at the press, as the grade does", () => {
+  let s = null;
+  for (let seed = 1; seed <= 20 && !s; seed++) {
+    const q = live(seed);
+    until(q, (x) => x.t >= x.lastBeat + 0.7);
+    if (!throwOpen(q) || !until(q, () => false).throwInfo) continue;
+    const shown = (t) => (t - q.lastBeat).toFixed(1);
+    if (shown(q.throwInfo.commandT) !== shown(q.throwInfo.t) && gradeSnap(q).notes.some((n) => /^Late: released/.test(n))) s = q;
+  }
+  assert.ok(s, "a throw past the last beat");
+  const ti = s.throwInfo;
+  assert.ok(ti.t > ti.commandT);
+  const g = gradeSnap(s);
+  const said = (state, notes) => reasonOf(state, { grade: { ...g, play: -0.5, why: "Late.", notes, everyThrow: null }, result: s.result }).full;
+  const note = g.notes.find((n) => /^Late: released/.test(n));
+  const by = ti.commandT - s.lastBeat;
+  assert.ok(Math.abs(Number(/([\d.]+) s after/.exec(note)[1]) - by) < 0.01);
+  const late = `${by.toFixed(1)} s past the last beat`;
+  assert.ok(said(s, g.notes).includes(late), said(s, g.notes));
+  // Without a windup the release is the moment.
+  const { windT, ...bare } = ti;
+  assert.ok(said({ ...s, throwInfo: bare }, []).includes(`${(ti.t - s.lastBeat).toFixed(1)} s past the last beat`));
+});
+
 function directed(s, early) {
   const heard = [];
   let x = 7;
@@ -380,7 +405,12 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.light - 1 }), "hitLight");
   assert.equal(tackleHit({ kind: "wrap", close: 5 }), "hit");
   assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.heavy + 1 }), "hitHeavy");
-  assert.equal(tackleHit({ kind: "hit", close: 7 }), "hit");
+  assert.equal(tackleHit({ kind: "hit", close: TACKLE_SOUND.heavyHit - 1 }), "hit");
+  assert.equal(tackleHit({ kind: "hit", close: TACKLE_SOUND.heavyHit + 1 }), "hitHeavy");
+  // A tackler who never slowed meets him far faster.
+  assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.heavy + 1 }, true), "hit");
+  assert.equal(tackleHit({ kind: "hit", close: 7 }, true), "hit");
+  assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.flatOut + 1 }, true), "hitHeavy");
 });
 
 test("2D figures go down with the tackle, live and on the tape", () => {
