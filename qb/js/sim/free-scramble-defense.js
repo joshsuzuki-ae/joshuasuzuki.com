@@ -458,6 +458,11 @@ export const DEFEND = {
   bTrig: 2, // more defenders who come before he crosses
   bTrigWait: 0.3, // times the wait before they come
   bAidTrig: 0.5, // times the extra wait on an assisted escape (`aidTrig`)
+  // An assisted run with no steering before it (free.tuck).
+  bTuckTrig: 0, // times the extra wait on it (`aidTrig`)
+  bTuckRead: 0.2, // times the wait before defenders come at one out of an assisted escape, which they saw begin
+  bTuckMore: 1, // more defenders who come at that one before he crosses
+  bTuckBust: 0.4, // times the chance that one breaks away
   bTrigRange: 8, // extra yards from which they come
   bBust: 1.2, // times the chance of a breakaway
   bRunMiss: 0.55, // times the missed tackles on a run
@@ -654,7 +659,7 @@ export function freeDefenseTick(state, dt) {
   if (crossed) D.runAt = t;
   if (!D.sneak && t < DEFEND.sneakBy + later(state) && !state.drop.boot && Math.abs(off) < 4.5 && (state.qbRunner || (qb.vy > DEFEND.threatSpeed && state.los - qb.y < DEFEND.charge + 1))) D.sneak = true;
   if (crossed) {
-    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? DEFEND.bBust : 1));
+    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? DEFEND.bBust : 1) * (outOfEscape(state) ? DEFEND.bTuckBust : 1));
     D.bustMissed = 0;
   }
 
@@ -1637,7 +1642,7 @@ function readCover(state, D) {
       const early = f.threat !== null && !aided(D) ? Math.min(wait * 0.5, Math.max(0, D.runAt - f.threat)) : 0;
       wait = (wait * vary(d) + gap(d, qb) * DEFEND.runFar) * quick - early;
       if (D.bust && gap(d, qb) > DEFEND.bustNear) wait += DEFEND.bustRead * vary(d) * busted(state, D);
-      else if (!D.fit) wait *= DEFEND.tightRead;
+      else if (!D.fit) wait *= DEFEND.tightRead * (outOfEscape(state) ? DEFEND.bTuckRead : 1);
       if (m.force || t - D.runAt >= wait) go(m, t, "run");
     }
     fillSides(state, D);
@@ -1665,7 +1670,8 @@ function readCover(state, D) {
   if (D.fit) readFit(state, D, depth);
 
   const body = measured(state);
-  const most = DEFEND.trigMax + (late > 0.6 ? 1 : 0) + (body ? DEFEND.bTrig : 0);
+  const seen = outOfEscape(state);
+  const most = DEFEND.trigMax + (late > 0.6 ? 1 : 0) + (body ? DEFEND.bTrig : 0) + (seen ? DEFEND.bTuckMore : 0);
   if (!D.fit && f.threat !== null && trig < most) {
     const since = t - f.threat;
     const cross = { x: qb.x + qb.vx * clamp(depth / Math.max(qb.vy, 2), 0, 1), y: state.los };
@@ -1680,7 +1686,7 @@ function readCover(state, D) {
       const kind = kindOf(state, d);
       const wait = kind === "man" ? DEFEND.trigMan : kind === "deep" ? DEFEND.trigDeep : DEFEND.trigZone;
       if (kind === "man" && depth > DEFEND.trigManDepth + (body ? DEFEND.bTrigMan : 0)) continue;
-      if (since < (wait * vary(d) * quick + DEFEND.graceTrig * D.grace) * (body ? DEFEND.bTrigWait : 1) + (aided(D) ? DEFEND.aidTrig * (body ? DEFEND.bAidTrig : 1) : 0)) continue;
+      if (since < (wait * vary(d) * quick + DEFEND.graceTrig * D.grace) * (body ? DEFEND.bTrigWait : 1) * (seen ? DEFEND.bTuckRead : 1) + (aided(D) ? DEFEND.aidTrig * (body ? DEFEND.bAidTrig * (f.tuck ? DEFEND.bTuckTrig : 1) : 1) : 0)) continue;
       cands.push({ m, k: gap(d, cross) + (kind === "under" ? 0 : 4) });
     }
     cands.sort((a, b) => a.k - b.k);
@@ -1866,6 +1872,7 @@ function fillSides(state, D) {
 const busted = (state, D) => (D.bust ? clamp(Math.min(1 - (state.qb.y - state.los - DEFEND.bustFor) / DEFEND.bustOver, 1 + DEFEND.bustBy + later(state) + (measured(state) ? DEFEND.bBustBy : 0) - state.t), 0, 1) : 0);
 
 const aided = (D) => D.aid && D.escape;
+const outOfEscape = (state) => !!state.free.tuck && !!state.escapeDir;
 
 function go(m, t, why) {
   m.chase = t;
