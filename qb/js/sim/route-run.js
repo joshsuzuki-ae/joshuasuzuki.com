@@ -59,12 +59,13 @@ export const RUN = {
   // ball's flight, at most `early` seconds.
   early: 0.6,
   earlyK: 0.55,
-  // The verticals a shot play reads run harder: pace, drive, and how soon
-  // they leave. A post saves most of it for after his break; a tight end
-  // runs `te` under that pace.
-  shot: { pace: 0.9, stem: 0.84, drive: 1.1, start: 0.5, te: 0.05 },
+  // The verticals a shot play reads run harder: pace on the way out, the
+  // pace they build to once clear (`from` yards in, over `over` yards),
+  // drive, and how soon they leave. A post saves most of it for after his
+  // break; a tight end runs `te` under that pace.
+  shot: { pace: 0.78, clear: 0.9, from: 16, stem: 0.78, post: 0.93, over: 10, drive: 1.03, start: 0.85, te: 0.04 },
   // A wheel is thrown once he has turned up and is this far downfield.
-  wheelUp: 6,
+  wheelUp: 4,
   space: 1.1, // yards teammates keep between them
   // After the catch, receivers nobody needs run on for this long.
   runOn: 2.2,
@@ -105,7 +106,7 @@ const ARCS = new Set(["flat", "arrow", "swing"]);
 const DOUBLE = new Set(["outUp", "sluggo", "whip", "angle"]);
 // Thrown before the break.
 const EARLY = new Set(["dig", "daggerDig", "basic", "curl", "comeback"]);
-const SHOTS = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "outUp", "sluggo"]);
+const SHOTS = new Set(["go", "fade", "seam", "bendSeam", "post", "outUp", "sluggo"]);
 
 // Speed kept and sideways acceleration used, by the angle of the cut.
 const CUT = [
@@ -798,7 +799,7 @@ function aimBack(L, N, to) {
 // His pace `d` yards into the run.
 function paceAt(run, L, d) {
   if (L.back || !run.grow) return L.v;
-  if (run.burst != null) return d < run.burst ? L.v : L.v + run.grow * clamp((d - run.burst) / 6, 0, 1);
+  if (run.burst != null) return d < run.burst ? L.v : L.v + run.grow * clamp((d - run.burst) / (run.shot ? RUN.shot.over : 6), 0, 1);
   const u = clamp((d - RUN.growFrom) / (RUN.growTo - RUN.growFrom), 0, 1);
   return L.v + run.grow * u;
 }
@@ -839,11 +840,13 @@ export function planRoute(state, r, o = {}) {
   run.shot = isShot(state, r);
   if (run.shot) {
     const S = RUN.shot;
-    const most = S.pace + vary * 0.5 - (r.pos === "TE" || r.pos === "FB" ? S.te : 0);
-    share = Math.max(share, route.key === "post" ? Math.min(most, S.stem + vary * 0.5) : most);
-    run.grow = r.attrs.speed * Math.max(0, most + 0.03 - share);
-    run.burst = route.key === "post" ? Math.max(0, route.pts[0].y - r.y - 3) : 12;
-    run.push = r.attrs.speed;
+    const post = route.key === "post";
+    const by = vary * 0.5 - (r.pos === "TE" || r.pos === "FB" ? S.te : 0);
+    share = Math.max(share, (post ? S.stem : S.pace) + by);
+    const most = (post ? S.post : S.clear) + by;
+    run.grow = r.attrs.speed * Math.max(0.03, most - share);
+    run.burst = post ? Math.max(0, route.pts[0].y - r.y) : S.from;
+    run.push = r.attrs.speed * Math.min(1, most + 0.04);
     run.body.drive = Math.max(body.drive, S.drive);
   } else if (route.key === "wheel") {
     run.push = r.attrs.speed;
@@ -860,7 +863,7 @@ export function planRoute(state, r, o = {}) {
     run.rel = { off: side * (pressed ? lerp(0.6, 1.3, mag) : lerp(0, 0.6, mag)), pressed };
   }
   route.run = run;
-  const wait = g.range(RUN.start[0], RUN.start[1]) * (run.shot || route.key === "wheel" ? RUN.shot.start : 1);
+  const wait = g.range(RUN.start[0], RUN.start[1]) * (route.key === "wheel" ? 0.5 : run.shot ? RUN.shot.start : 1);
   r.startAt = r.jetSnap || speedOf(r) > 1 ? 0 : r3((route.delay || 0) + (route.delay ? (route.delay < 0.5 ? 0 : wait * 0.5) : wait) + (r.releaseDelay || 0));
   r.breaks = [];
   schedule(r, 0);

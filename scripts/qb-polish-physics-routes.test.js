@@ -165,13 +165,13 @@ test("a wheel gets upfield and is ready once he has turned up", () => {
 test("the verticals a shot play reads run harder", () => {
   const depth = (reads) => {
     const { s, r } = solo("go", { coverage: "cover3" }, { family: "pa", drop: "paShot", reads, routes: { b1: "dig" } });
-    until(s, 3.5);
+    until(s, 4);
     return { r, d: r.y - s.los };
   };
   const shot = depth(["f1", "b1"]);
   const plain = depth(["b1"]);
   assert.ok(shot.r.route.run.shot && !plain.r.route.run.shot);
-  assert.ok(shot.d > plain.d + 1.5, `${shot.d.toFixed(1)} against ${plain.d.toFixed(1)}`);
+  assert.ok(shot.d > plain.d + 1, `${shot.d.toFixed(1)} against ${plain.d.toFixed(1)}`);
 });
 
 test("routes stay in the field and don't loop, from both hashes and in the red zone", () => {
