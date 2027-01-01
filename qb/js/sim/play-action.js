@@ -88,26 +88,27 @@ export const PA = {
   containNear: 5,
   // Linebackers.
   bite: {
-    center: { p: 0.6, depth: 2.5, flow: 1.6 },
-    gun: { p: 0.52, depth: 2.2, flow: 1.6 },
-    centerBoot: { p: 0.72, depth: 2.2, flow: 2.6 },
-    gunBoot: { p: 0.55, depth: 2.1, flow: 2.4 },
+    center: { p: 0.55, depth: 2.5, flow: 2.0 },
+    gun: { p: 0.46, depth: 2.25, flow: 1.7 },
+    centerBoot: { p: 0.72, depth: 2.1, flow: 3.2 },
+    gunBoot: { p: 0.5, depth: 2.2, flow: 2.4 },
     cred: 0.7, // change in the chance per unit of run credibility off 0.6
     man: 0.6, // share of the chance for a man on a releasing receiver
     manHold: 0.45, // and seconds sooner he lets go
     wide: 9, // yards off the ball past which he doesn't bite
-    on: 0.45, // seconds after the snap he starts forward
-    peak: 1.0, // seconds after the fake he is deepest
-    hold: 0.15,
-    back: 0.5, // seconds he pedals out of it before coverage has him
-    backV: 2.2,
+    on: 0.35, // seconds after the snap he starts forward
+    peak: 0.85, // seconds after the fake he is deepest
+    vary: 0.4, // seconds either way
+    hold: 0.1,
+    back: 0.35, // seconds he pedals out of it before coverage has him
+    backV: 2.4,
     floor: 1.2, // yards past the line he never comes inside
-    read: [0.15, 0.7], // yards of the read step of one who doesn't bite
-    readFor: 0.25, // seconds past the fake he reads
-    spread: 0.5,
+    read: [0.1, 0.6], // yards of the read step of one who doesn't bite
+    readFor: 0.1, // seconds past the fake he reads
+    spread: 1.1,
     trick: 3.2, // yards on run action
     trickHold: 0.2,
-    square: 0.7, // seconds after a bite his hips stay square
+    square: 0.6, // seconds after a bite his hips stay square
     early: 0.5, // share of the fake's hold on the reads of one who didn't bite
     late: 1.25, // and of one who did
   },
@@ -805,6 +806,7 @@ function planBites(state, F) {
     const j1 = g.range(-1, 1);
     const j2 = g.range(-1, 1);
     const j3 = g.next();
+    const j4 = g.range(-1, 1);
     const a = d.ai.assign;
     const man = a.t === "man" ? state.byId[a.targetId] : null;
     const loose = !!man && man.status !== "blocking" && man.id !== F.rb;
@@ -819,15 +821,15 @@ function planBites(state, F) {
     let flow;
     if (on) {
       depth = (trick ? Bt.trick : K.depth) * (0.75 + 0.4 * k) + j2 * Bt.spread;
-      depth = Math.max(1.1, depth);
-      peak = F.t + Bt.peak + j1 * 0.2 - (loose && !trick ? Bt.manHold : 0);
+      depth = Math.max(1.3, depth);
+      peak = F.t + Bt.peak + j4 * Bt.vary - (loose && !trick ? Bt.manHold : 0);
       t1 = peak + Bt.hold + (trick ? Bt.trickHold + d.ai.biteHold * 0.5 : 0);
-      flow = K.flow * (0.5 + j3);
+      flow = K.flow * (0.6 + j3);
     } else {
       depth = lerp(Bt.read[0], Bt.read[1], j3);
       peak = F.t + j2 * 0.15;
       t1 = peak + Bt.readFor * (loose ? 0 : 1);
-      flow = K.flow * (0.3 + 0.6 * (j2 + 1) * 0.5);
+      flow = K.flow * (0.4 + 0.5 * (j2 + 1) * 0.5);
     }
     // Those on the far side flow further.
     const far = clamp(1 - ((d.x - state.ballX) * F.side) / 6, 0.5, 1.4);
@@ -869,8 +871,8 @@ export function biteStep(state, d, dt) {
   }
   // A spot that runs a little ahead of him.
   const span = Math.max(0.3, b.peak - b.t0);
-  const u = clamp((t - b.t0 + 0.35) / span, 0, 1);
-  const s = t < b.t0 ? 0 : 1 - (1 - u) * (1 - u);
+  const u = clamp((t - b.t0 + 0.3) / span, 0, 1);
+  const s = t < b.t0 ? 0 : 1 - (1 - u) * (1 - u * 0.5);
   coverSteer(state, d, lerp(b.x0, b.x, s), lerp(b.y0, b.y, s), dt, BITE);
   return true;
 }
