@@ -85,12 +85,13 @@ export function stepSteps(G, speed, ahead, right, winding, dt) {
 
 // On a tape, where any moment may be jumped to, the rhythm follows from
 // the clock alone.
-export function stepsAt(G, t, speed, ahead) {
+// `rate`: steps a second of this snap's drop, when told.
+export function stepsAt(G, t, speed, ahead, rate = 0) {
   const sp = clamp(speed || 0, 0, 12), back = sp > 0.3 ? ease(-ahead / sp) : 0;
   const w = (0.3 + 0.14 * back) * ease((sp - 0.3) / 2) + (0.7 - 0.24 * back) * clamp((sp - 2) / 6, 0, 1) ** 0.85;
   // One middling cadence, since a phase read off the clock would race
   // whenever the speed changed.
-  const k = t * cadence(4.5);
+  const k = t * (rate > 0 ? rate : cadence(4.5));
   G.weight = w; G.bob = w * Math.sin(TAU * k); G.side = w * Math.sin(Math.PI * k); G.stride = Math.PI * k;
   return G;
 }

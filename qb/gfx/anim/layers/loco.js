@@ -5,12 +5,39 @@ import { forwardBone, rotateGlobal } from "../locomotion/rig.js";
 import { createSteerInput } from "../locomotion/steer.js";
 import { createBreakHint, routeBreak } from "../route.js";
 import { createFreeMind, freeMind } from "../free-animation.js";
+import { measured } from "../sim-read.js";
 
 const LINE = new Set(["OL", "DL", "EDGE", "QB"]);
 const HEAVY = { TE: 1, FB: 1, LB: 0.8, RB: 0.5, S: 0.3, WR: 0.1, CB: 0 };
 const SLOT = { X: 0, Z: 1, H: 2, Y: 3, RB: 4, F: 5, LCB: 6, RCB: 7, FS: 8, SS: 9, MIKE: 10, WILL: 11, NB: 12, SAM: 13, DIME: 14 };
 // The way of running this layer gives `p`, for a layer that takes him over in mid-stride.
 export function keepStyle(T, p) { T.heavy = HEAVY[p.pos] ?? 0.3; T.slot = SLOT[p.label] ?? -1; }
+// Whether a screen or stalk route, which has no planned breaks, runs on the
+// measured body too (sim/screen-play.js). Option screens, RPOs, zone reads
+// and shovels keep the earlier legs.
+function screenLegs(r, s) {
+  if (s.screen && s.screen.option) return false;
+  if (r.legal) return !!(s.screen && s.screen.kind);
+  if (r.block || (r.key !== "screen" && r.key !== "bubble" && r.key !== "stalk")) return false;
+  const d = s.drop;
+  return !d || !!d.run || !(d.rpo || d.option || d.shovel);
+}
+// Whether he moves on the measured body, which slows and turns more gently.
+// Option screens, the scramble drill and a chase after the quarterback keep
+// the earlier legs inside such a snap.
+function softLegs(p, s) {
+  if (!measured(s)) return false;
+  const A = p.attrs;
+  if (A && A.body !== undefined && A.body !== 2) return false;
+  // After the whistle the run-out brakes as it always did.
+  if (s.phase === "dead") return false;
+  if (s.phase === "yac") return !(s.carrier && s.qb && s.carrier === s.qb.id);
+  const sc = s.scramble, drill = !!sc && (!Number.isFinite(sc.t0) || s.t - sc.t0 > 0.3);
+  if (p.side === "D") return !(drill && (s.free || s.qbRunner));
+  if (drill) return false;
+  const r = p.route;
+  return !(r && A && A.was && !r.run && !p.breaks) || screenLegs(r, s);
+}
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 
 // Whether this layer has a say in how he moves.
@@ -26,7 +53,7 @@ export default function create() {
   const men = new WeakMap();
   const of = (m) => {
     let o = men.get(m);
-    if (!o) men.set(m, (o = { inp: createSteerInput(), give: 0, side: 0, look: 0, watch: 0, fresh: true, chest: 0, head: 0, cv: 0, hv: 0, snap: false, set0: 0, set1: 0, far: createBreakHint(), lead: 0 }));
+    if (!o) men.set(m, (o = { inp: createSteerInput(), give: 0, side: 0, look: 0, watch: 0, fresh: true, chest: 0, head: 0, cv: 0, hv: 0, snap: false, set0: 0, set1: 0, far: createBreakHint(), lead: 0, was: 0, owed: null }));
     return o;
   };
   return {
@@ -46,7 +73,7 @@ export default function create() {
       // How far a catch has his body, where that layer keeps its own account.
       const C = m.catcher && m.catcher.mode ? m.catcher : null, live = C ? C.live ?? 1 : 0;
       const taken = C ? clamp(Math.max(C.body || 0, C.hands || 0) * live, 0, 1) : 0;
-      T.on = true; T.cover = cover;
+      T.on = true; T.cover = cover; T.soft = softLegs(p, s);
       // Whoever turns him after the whistle has his heading.
       const led = dead && !!(m.react && m.react.mode && m.react.steer) && !I.why;
       T.hold = dead && !m.it.v && !led;
@@ -167,16 +194,36 @@ function strive(o, m, inp, F, dt, fresh, cover, dead, yieldTo, taken) {
     }
     T.threat = 1 - smooth(2, 6, Math.sqrt(best));
   }
-  T.far = !cover && w > 0 && !inp.route && !carry ? routeBreak(o.far, p, s, !!F.ctx.replay, 10) : null;
-  // Into a known break his hips come round a little ahead of his path.
-  const B = inp.route;
+  const far = !cover && w > 0 && !carry, leads = !cover && !yieldTo && w > 0, snap = fresh || !a.started;
+  if (m.bend && m.bend.later === 2) {
+    // The hint waits on the routes layer, which calls this if it is kept.
+    const H = o.owed || (o.owed = { o, w: 0, dt: 0, face: 0, far: false, leads: false, snap: false, replay: false });
+    H.w = w; H.dt = dt; H.face = inp.face; H.far = far; H.leads = leads; H.snap = snap; H.replay = !!F.ctx.replay;
+    T.owed = H; T.far = null;
+    leadInto(o, null, H.face, w, dt, snap);
+    return;
+  }
+  if (o.owed) T.owed = null;
+  T.far = far && !inp.route ? routeBreak(o.far, p, s, !!F.ctx.replay, 10) : null;
+  leadInto(o, leads ? inp.route : null, inp.face, w, dt, snap);
+}
+// Into a known break his hips come round a little ahead of his path.
+function leadInto(o, B, face, w, dt, snap) {
   let lead = 0;
-  if (B && B.sure !== false && !cover && !yieldTo && w > 0 && B.ahead < 1) {
-    const sg = B.turn < 0 ? -1 : 1, left = wrap(B.out - inp.face) * sg;
+  if (B && B.sure !== false && B.ahead < 1) {
+    const sg = B.turn < 0 ? -1 : 1, left = wrap(B.out - face) * sg;
     lead = sg * clamp(left * 0.3, 0, 0.25) * w * (1 - smooth(0, 1, B.ahead));
   }
-  o.lead = fresh || !a.started ? lead : o.lead + (lead - o.lead) * damp(0.07, dt);
-  T.lead = Math.abs(o.lead) > 1e-3 ? o.lead : 0;
+  o.was = o.lead;
+  o.lead = snap ? lead : o.lead + (lead - o.lead) * damp(0.07, dt);
+  o.inp.lead = Math.abs(o.lead) > 1e-3 ? o.lead : 0;
+}
+// Fills in what this layer left out while the hint `B` (inp.route) waited.
+export function oweHint(T, B, p, s) {
+  const H = T.owed, o = H.o;
+  T.owed = null;
+  T.far = H.far && !B ? routeBreak(o.far, p, s, H.replay, 10) : null;
+  if (B && H.leads) { o.lead = o.was; leadInto(o, B, H.face, H.w, H.dt, H.snap); }
 }
 
 const R = new Float64Array(4);

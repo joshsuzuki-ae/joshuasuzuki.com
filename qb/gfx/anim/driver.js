@@ -6,6 +6,7 @@ import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
 import { tapeEase } from "./ease.js";
+import { sidelineCatch } from "./layers/catch/sideline.js";
 import { rememberApart } from "../../js/gameday/tape-kept.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { createAvoid } from "./avoid.js";
@@ -31,32 +32,34 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart()), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-  let pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
+  let fallers = null, pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
   const lastSeen = { play: null, t: null, phase: null, replay: false };
 
   // frame: as scene.js and the renderer take it.
   function update(frame) {
     const s = frame.state, now = frame.now || 0, scale = frame.scale || 1, tape = frame.tape || null;
-    const play = tape ? momentOf(s, tape) : s;
+    // `shown` tells one play from the next: a sideline catch is drawn
+    // through a wrapper of it, and each moment of a tape is its own.
+    const shown = tape ? momentOf(s, tape) : s, play = sidelineCatch(shown);
     const lead = Math.min(Math.max(tape ? tape.fraction * DT : frame.lead || 0, 0), 0.05);
     const vis = frame.vision, hide = frame.hide, presnap = s.phase === "presnap";
     let fl = falls.get(s);
     if (!fl) falls.set(s, (fl = { deadAt: null, set: null }));
     const tail = !!(play.incompleteTail && play.incompleteTail.active);
-    if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); } }
+    if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); if (fallers) fl.set = fallers(s, fl.set); } }
     else { fl.deadAt = null; fl.set = null; }
     const ctx = { state: play, lead, huddle: !!frame.huddle, fallers: frame.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!frame.replay, snap: !!frame.cut, eyes: frame.eyes, eyesUp: frame.eyesUp || 0, alone: eyeGuard.alone(), driven: true };
     if (tape && frame.steadyEye) ctx.keepsTape = true;
     if (vis) ctx.unseen = (p) => seen(vis.v, p.x, p.y) < 0.2;
-    if (frame.fallers !== undefined) { ctx.fallers = frame.fallers; ctx.deadFor = frame.deadFor || 0; }
+    if (frame.fallers !== undefined) { ctx.fallers = fallers ? fallers(s, frame.fallers) : frame.fallers; ctx.deadFor = frame.deadFor || 0; }
     const first = drawnAt === null;
     const dt = first ? 0 : undust(Math.min(0.1, Math.max(0, now - drawnAt)));
     drawnAt = now;
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     // Skipping ahead to the end of a play is a cut. Playing on past the
     // whistle is not, though the clock below starts over when leaving it.
-    if (!first && loose && !wasLoose && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
-    if (!ctx.replay) { lastSeen.play = play; lastSeen.t = play.t; lastSeen.phase = play.phase; }
+    if (!first && loose && !wasLoose && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: shown === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
+    if (!ctx.replay) { lastSeen.play = shown; lastSeen.t = play.t; lastSeen.phase = play.phase; }
     lastSeen.replay = ctx.replay;
     const pLead = loose ? 0 : lead;
     const baseCut = ctx.snap || first || wasLoose;
@@ -162,5 +165,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; } };
+  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
 }

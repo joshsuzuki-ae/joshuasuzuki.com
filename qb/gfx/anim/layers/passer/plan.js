@@ -3,17 +3,20 @@
 // cut into the middle of the windup finds the same throw.
 import { releaseLag, isFlip } from "../../../../js/gameday/motion.js";
 import { snapDuration } from "../../../../js/gameday/ball.js";
-import { waitsForRide } from "../../../../js/gameday/option-mesh.js";
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { pickThrow } from "../../qb-throw.js";
 import { fakePlan } from "../../avoid.js";
 import { freeThrown, freePath, freeStyle } from "../../free-animation.js";
 import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.js";
-import { shapeOf, before, after, BEGIN, PLANT } from "./stroke.js";
+import { shapeOf, before, after, pace, unpace, BEGIN } from "./stroke.js";
+import { styleOf, keyOf } from "../throw/style.js";
+import { EARLY, SETTLE, brakeOf, carryOn, carryShape } from "../throw/feet.js";
+import { ridesOut } from "../throw/live.js";
+import { meshOf, dropEndOf, hitchAt, clockOf as snapClock } from "../../sim-read.js";
+
+export { layFeet, layDrift, hurry, footAt } from "../throw/feet.js";
 
 const hyp = Math.hypot;
-const off = (a, l, f) => { const c = Math.cos(a), s = Math.sin(a); return [f * c - l * s, f * s + l * c]; };
-const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 
 // ---- Where he has been. Kept per snap, also while he is seen from inside.
 const HZ = 60, tracks = [];
@@ -48,13 +51,15 @@ function seen(r, t) {
 
 // His path about the throw: recorded where it was seen, guessed elsewhere.
 function pathOf(s, ti, r, at) {
-  const d = s.drop || {}, dec = ((s.qb.attrs && s.qb.attrs.decel) || 13) * 0.96;
+  const d = s.drop || {}, dec = brakeOf(s.qb);
   const rec = seen(r, ti.t);
   if (s.free && freeThrown(s, ti)) {
     const guess = freePath(s, ti, at, rec);
     return { known: !!rec, at: (t) => seen(r, t) || guess(t) };
   }
   let vx = 0, vy = 0;
+  const laid = !rec && Array.isArray(s.dropPath) && s.dropPath.length > 1 ? laidPath(s.dropPath, ti.t, at) : null;
+  if (laid) return { known: false, at: (t) => seen(r, t) || laid(t) };
   if (rec) { vx = rec[2]; vy = rec[3]; }
   else if (ti.platform === "moving") {
     const sp = d.boot ? 3.4 : 5;
@@ -62,7 +67,7 @@ function pathOf(s, ti, r, at) {
     else if (s.scramble) vx = (s.scramble.dir || 1) * sp;
     else vy = -sp * 0.6;
   } else if (ti.platform === "dropping" && s.qbStart && s.dropTarget && d.setTime) {
-    const k = 1.1 / d.setTime;
+    const k = 1.1 / dropEndOf(s);
     vx = (s.dropTarget.x - s.qbStart.x) * k; vy = (s.dropTarget.y - s.qbStart.y) * k;
   }
   const sp = hyp(vx, vy);
@@ -71,13 +76,27 @@ function pathOf(s, ti, r, at) {
     if (e >= 0) { const b = Math.min(e, sp / dec), g = b - (dec * b * b) / (2 * (sp || 1)); return [at.x + vx * g, at.y + vy * g, vx * (1 - (dec * b) / (sp || 1)), vy * (1 - (dec * b) / (sp || 1))]; }
     if (ti.platform === "set" && s.qbStart && s.dropTarget && d.setTime && !d.boot) {
       // Coming to rest at the top of the drop.
-      const left = Math.max(0, d.setTime + 0.2 - t), dx = s.dropTarget.x - s.qbStart.x, dy = s.dropTarget.y - s.qbStart.y, n = hyp(dx, dy) || 1;
-      const v = Math.min(n / d.setTime * 1.2, left * 9), back = Math.min(n, left < 0.6 ? 4.5 * left * left : 1.62 + (left - 0.6) * v);
+      const top = dropEndOf(s), left = Math.max(0, top + 0.2 - t), dx = s.dropTarget.x - s.qbStart.x, dy = s.dropTarget.y - s.qbStart.y, n = hyp(dx, dy) || 1;
+      const v = Math.min(n / top * 1.2, left * 9), back = Math.min(n, left < 0.6 ? 4.5 * left * left : 1.62 + (left - 0.6) * v);
       return [at.x - (dx / n) * back, at.y - (dy / n) * back, (dx / n) * v, (dy / n) * v];
     }
     return [at.x + vx * e, at.y + vy * e, vx, vy];
   };
   return { known: !!rec, at: (t) => seen(r, t) || guess(t) };
+}
+
+// The drop the simulation planned, brought to where he threw from.
+function laidPath(L, t0, at) {
+  const on = (t) => {
+    let i = 0;
+    while (i < L.length - 2 && L[i + 1].t < t) i++;
+    const a = L[i], b = L[i + 1], h = Math.max(b.t - a.t, 1e-3), x = clamp((t - a.t) / h, 0, 1), go = t > a.t && t < b.t ? 1 / h : 0;
+    return [lerp(a.x, b.x, x), lerp(a.y, b.y, x), (b.x - a.x) * go, (b.y - a.y) * go];
+  };
+  const o = on(t0);
+  if (![o[0], o[1]].every(Number.isFinite)) return null;
+  const dx = at.x - o[0], dy = at.y - o[1];
+  return (t) => { if (t >= t0) return [at.x, at.y, 0, 0]; const q = on(t); return [q[0] + dx, q[1] + dy, q[2], q[3]]; };
 }
 
 // The plan for the throw a tape holds, or null.
@@ -103,36 +122,51 @@ function makePlan(s, ti, r, seed, k) {
   const to = ti.aim || b.aim || b.target;
   if (!to) return null;
   const lag = Math.max(releaseLag(b), 0.03), rel = ti.t + lag;
-  const dist = hyp(to.x - at.x, to.y - at.y);
+  const dist = Number.isFinite(ti.dist) && ti.dist > 0 ? ti.dist : hyp(to.x - at.x, to.y - at.y);
   let aim = Math.atan2(to.y - at.y, to.x - at.x);
   const path = pathOf(s, ti, r, at), v0 = path.at(ti.t), speed = hyp(v0[2], v0[3]);
 
   // When he is free to begin.
-  const snap = snapDuration(s);
+  const clock = snapClock(s), snap = snapDuration(s) || (clock && clock.snap) || 0;
   let free = snap < 0.2 ? 0.2 : snap + 0.02, take = 0;
-  const fake = d.fake ? fakePlan(s) : null;
+  const fake = d.fake ? fakePlan(s) : null, mesh = meshOf(s);
   const ran = !!s.free && freeThrown(s, ti);
-  if (fake) free = Math.max(free, Math.min(fake.t + 0.16, rel - 0.3));
-  if (d.mesh) {
-    // Out of the mesh early enough to show a windup, or once a ride the throw waited for is over.
-    take = ti.t > d.mesh && waitsForRide(s, ti.commandT, ti.t) ? d.mesh : Math.max(Math.min(snap, 0.2), Math.min(d.mesh, rel - 0.5));
+  // The fake the simulation ran counts too, also where none was foreseen.
+  const faked = Math.max(fake ? fake.t : -1, s.playAction && Number.isFinite(s.playAction.t) ? s.playAction.t : -1);
+  if (faked >= 0) free = Math.max(free, Math.min((mesh && mesh.kind === "fake" ? Math.max(faked, mesh.t) : faked) + 0.16, rel - 0.3));
+  const met = mesh && mesh.kind !== "fake" && !d.run ? mesh.t : d.mesh;
+  if (met) {
+    // Out of the mesh early enough to show a windup.
+    take = Math.max(Math.min(snap, 0.2), Math.min(met, rel - 0.5));
+    // A throw that waited for the ride begins once the ride is over.
+    if (ti.t > d.mesh && ridesOut(s, ti.commandT, ti.t)) take = d.mesh;
     free = take + 0.02;
   }
-  const W = clamp(rel - free, 0.14, -BEGIN);
-  const amp = lerp(0.4, 1, smooth(0.2, 0.52, W));
-  // With little time the gather is skipped.
-  const u0 = lerp(-0.42, BEGIN, smooth(0.25, 0.5, W));
   let S = pickThrow(ti, dist, speed / k, seed);
+  const K = styleOf(ti, dist, speed / k, S.name, keyOf(ti, seed), { along: (v0[2] * Math.cos(aim) + v0[3] * Math.sin(aim)) / k, wide: wrap(aim - Math.PI / 2), runs: !!(ran || d.boot || (s.scramble && (s.scramble.t0 || 0) <= ti.t)) });
+  const full = -unpace(K, BEGIN);
+  const W = clamp(rel - free, 0.14, full);
+  const amp = lerp(0.4, 1, smooth(0.2, full - 0.03, W));
+  // With little time the load is skipped.
+  const u0 = lerp(-0.4, BEGIN, smooth(0.25, full - 0.05, W));
   // A very short toss is pushed out without a full turn.
   const toss = 1 - smooth(2.5, 6, dist);
   if (toss > 0) aim = Math.PI / 2 + wrap(aim - Math.PI / 2) * (1 - 0.5 * toss);
   // A throw far round to his left is coiled less, so he need not whip round.
   const wide = smooth(0.3, 1.3, wrap(aim - Math.PI / 2));
-  S = shapeOf(S, amp * (1 - 0.3 * toss));
-  S.coil *= 1 - 0.15 * wide;
-  if (toss > 0) { S.turn *= 1 - 0.5 * toss; S.span *= 1 - 0.15 * toss; S.drive *= 1 - 0.6 * toss; S.through *= 1 - toss; }
+  S = shapeOf(S, amp * (1 - 0.3 * toss), K);
+  S.coil *= 1 - 0.12 * wide;
+  if (toss > 0) { S.turn *= 1 - 0.5 * toss; S.span *= 1 - 0.15 * toss; S.drive *= 1 - 0.6 * toss; if (toss > 0.5) { S.foot = "drag"; S.through = 0; } }
   if (ran) S = freeStyle(S, freeThrowShape(v0[2], v0[3], aim, ti.run, freeSure(ti)));
-  const P = { ti, k, at: [at.x, at.y], lag, rel, W, u0, from: rel - W, take, aim, S, path };
+  // A preset front foot sets out before the load.
+  let lead = W;
+  if (S.preset) {
+    const want = -unpace(S, EARLY);
+    if (rel - free >= want && !met) lead = want;
+    else if (S.how !== "hit") S.preset = false;
+  }
+  if (!S.preset && W >= full && !met && !ran && S.how === "set" && speed / k < 1.5) lead = clamp(rel - free, W, -unpace(S, SETTLE));
+  const P = { ti, k, at: [at.x, at.y], lag, rel, W, full, u0, from: rel - lead, take, aim, S, path };
   if (ran && !path.known && !(ti.run && Number.isFinite(ti.run.vx) && freeSure(ti))) { P.guessed = true; P.guessedAt = s.t; }
 
   // Footwork is laid out when he is near where he will stop in time to stride.
@@ -140,152 +174,43 @@ function makePlan(s, ti, r, seed, k) {
   P.rest = [rest[0], rest[1]];
   const slide = hyp(rest[0] - at.x, rest[1] - at.y) / k;
   P.ground = -1;
-  if (slide < 0.5 && speed / k < 3.8) {
+  if (slide < 0.5 && speed / k < 3.8 && S.how !== "run") {
     for (let t = P.from; t <= rel - 0.24; t += 1 / 60) {
       const q = path.at(t);
       if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.45 && hyp(q[2], q[3]) / k < 3.6) { P.ground = t; break; }
+    }
+  }
+  // Counted as set a moment before he has quite stopped at the top.
+  if (P.ground < 0 && !ran && !d.boot && ti.platform === "set" && S.how === "set" && clock && Number.isFinite(clock.setAt) && ti.t < dropEndOf(s) && slide < 0.5) {
+    for (let t = P.from; t <= rel - 0.24; t += 1 / 60) {
+      const q = path.at(t);
+      if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.6) { P.ground = t; break; }
+    }
+  }
+  // Climbing into the throw, he strides on through it.
+  if (P.ground < 0 && path.known && !ran && !d.boot && ti.platform === "set" && (S.how === "set" || S.how === "rushed") && speed / k < 3.2 && (hitchAt(s, ti.t) || ti.t > dropEndOf(s))) {
+    const c = carryOn(P.at, P.rest, aim, k);
+    for (let t = P.from; c && t <= rel - 0.24; t += 1 / 60) {
+      const q = path.at(t);
+      if (hyp(q[0] - c.A[0], q[1] - c.A[1]) / k < 0.55) { P.ground = t; P.spot = c.A; P.on = c.on; carryShape(S); break; }
+    }
+  }
+  // Drifting to a stop, he gathers his feet just before he lets go.
+  if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.5) {
+    for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.06; t += 1 / 60) {
+      const q = path.at(t);
+      if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.85) { P.ground = t; P.drift = true; break; }
     }
   }
   return P;
 }
 
 // Reference time at play time t.
-export const clockOf = (P, t) => (t < P.rel ? before(t - P.rel, P.W, P.u0) : after(P.S, t - P.rel));
-
-// ---- Footwork about a fixed spot.
-// Spots are [left, ahead, yaw] in the throw's frame.
-function spots(S) {
-  const span = S.span, back = -0.44 * span + (S.drive < 0 ? 0.08 : 0), front = back + span;
-  const wide = 0.09 + 0.04 * (1 - clamp(S.coil, 0, 1));
-  const th = S.through, end = 0.25 * S.drive;
-  return {
-    back: [-wide, back, -1.3], front: [wide, front, -0.4],
-    // Where the back foot comes through to.
-    over: th > 0.2 ? [-0.2, lerp(back + 0.25, front + 0.04, th), lerp(-0.6, 0.05, th)] : [-wide - 0.04, back + 0.06, -0.7],
-    // And the front foot settles beside it.
-    rest: [0.17, th > 0.2 ? Math.max(end + 0.02, lerp(front, front - 0.12, th)) : front - 0.1, 0.25],
-    from0: [0.16, 0.2, -0.4], from1: [-0.14, -0.26, -1.0],
-  };
-}
-
-// Lays out the steps. `u0` is the reference time they begin at; `start`
-// the feet as they stand ([x, y, yaw, lift, heel, vx, vy] each) or null
-// for a nominal stance about `was`. `pace`: reference seconds a second.
-export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = false) {
-  const Q = spots(S), W = (p, o = A) => { const v = off(aim, p[0] * k, p[1] * k); return [o[0] + v[0], o[1] + v[1], aim + p[2]]; };
-  const from = start || [[...W(Q.from0, was || A), 0, 0.1], [...W(Q.from1, was || A), 0, 0.1]];
-  const back = W(Q.back), front = W(Q.front), th = S.through;
-  // Late, the steps share what time is left.
-  const land = brisk ? u0 + 0.27 : Math.max(PLANT, Math.min(-0.04, u0 + 0.2)), room = land - u0;
-  const far = (a, b) => hyp(a[0] - b[0], a[1] - b[1]) / k;
-  const steps = [[], []];
-  const fb = far(from[1], back), ff = far(from[0], front);
-  let l0 = u0 + room * 0.3;
-  const up0 = from[0][3] > 0.02, up1 = from[1][3] > 0.02;
-  const vel = (i) => (from[i][5] !== undefined && from[i][3] > 0.02 ? [from[i][5] / pace, from[i][6] / pace] : null);
-  if (fb > 0.05 || Math.abs(wrap(from[1][2] - back[2])) > 0.3 || up1) {
-    const dur = clamp(0.14 + fb * 0.22, 0.16, Math.max(0.16, room * 0.65));
-    steps[1].push({ t0: u0, t1: u0 + dur, to: back, h: clamp(0.03 + fb * 0.12, 0.03, 0.1), v: vel(1) });
-    l0 = Math.max(l0, u0 + dur * (room < 0.3 ? 0.55 : 0.8));
-  } else {
-    back[0] = from[1][0]; back[1] = from[1][1]; back[2] = from[1][2]; l0 = u0 + room * 0.15;
-    steps[1].push({ t0: u0 - 0.01, t1: u0, to: back, h: 0, heel: from[1][4] });
-  }
-  // A front foot far off its spot sets out sooner.
-  l0 = Math.min(l0, land - 0.18 - 0.2 * ff);
-  if (up0 || ff > 0.5) l0 = u0;
-  else if (brisk) l0 = Math.min(l0, u0 + 0.05);
-  l0 = Math.max(l0, u0);
-  steps[0].push({ t0: l0, t1: Math.max(land, l0 + 0.16), to: front, h: clamp(S.lift * (0.5 + ff), 0.04, 0.14), stride: true, v: vel(0) });
-
-  // After the release.
-  const over = W(Q.over), fo = far(back, over);
-  const o0 = S.through > 0.2 ? 0.07 : 0.16, o1 = o0 + clamp(0.22 + fo * 0.18, 0.26, 0.4);
-  steps[1].push({ t0: o0, t1: o1, to: over, h: S.through > 0.2 ? 0.06 + S.kick : 0.04, over: true });
-  if (th < 0.2) {
-    const rest = W(Q.rest);
-    steps[0].push({ t0: o1 + 0.04, t1: o1 + 0.3, to: rest, h: 0.05 });
-  }
-  // Steps that would pass through the other foot bow round it.
-  const bend = (st, a, o, sg) => {
-    const px = st.to[0] - a[0], py = st.to[1] - a[1], pl = hyp(px, py);
-    if (pl < 0.1 * k) return;
-    const qx = px / pl, qy = py / pl, along = ((o[0] - a[0]) * qx + (o[1] - a[1]) * qy) / pl, aside = ((o[0] - a[0]) * -qy + (o[1] - a[1]) * qx) / k;
-    if (along < 0 || along > 1 || Math.abs(aside) > 0.2) return;
-    const l = off(aim, sg, 0), way = Math.abs(aside) > 0.05 ? -Math.sign(aside) : -qy * l[0] + qx * l[1] >= 0 ? 1 : -1;
-    const b = (0.2 - Math.abs(aside)) * k * way;
-    st.by = [-qy * b, qx * b];
-  };
-  bend(steps[0][0], from[0], back, 1);
-  if (steps[1][0].heel === undefined) {
-    bend(steps[1][0], from[1], from[0], -1);
-    // Both feet moving at once pass each other where they meet.
-    const mid = (a, b) => [lerp(a[0], b[0], 0.5), lerp(a[1], b[1], 0.5)];
-    if (steps[0][0].t0 < steps[1][0].t1 - 0.05) {
-      if (!steps[0][0].by) bend(steps[0][0], from[0], mid(from[1], back), 1);
-      if (!steps[1][0].by) bend(steps[1][0], from[1], mid(from[0], front), -1);
-    }
-  }
-  return { S, aim, A, k, toe, from, steps, land, end: o1 + (th < 0.2 ? 0.32 : 0.05) };
-}
-
-// Brings a step under way down within `left`, without a break in its pace.
-export function hurry(st, u, left) {
-  if (u <= st.t0 || u >= st.t1 || st.t1 - u <= left) return;
-  const D = st.t1 - st.t0, x = (u - st.t0) / D, rem = 1 - x;
-  // The rest of the step runs on a clock that gathers pace.
-  const T = Math.max(left, (rem * D) / 1.8);
-  st.D = D; st.q = { x, T, a: T / D / rem }; st.t1 = u + T;
-}
-
-// How a planted foot stands at u: [turn on the ball of the foot, heel].
-function stance(G, i, n, u) {
-  const S = G.S, th = S.through;
-  if (i === 1 && n === 0) {
-    // The back foot drives: heel up, knee and toe turning in.
-    const go = smooth(G.land - 0.06, 0.1, u);
-    return [go * (th > 0.2 ? 0.75 : 0.45), lerp(0.08, th > 0.2 ? 0.75 : 0.5, go)];
-  }
-  if (i === 0 && n === 0) return [0.3 * smooth(0.0, 0.35, u), 0.02 + 0.06 * smooth(0.3, 0.6, u)];
-  return [0, 0.05];
-}
-
-function stand(G, i, n, p, u, o) {
-  let [turn, heel] = n < 0 ? [0, G.from[i][4]] : stance(G, i, n, u);
-  if (n === 0 && G.steps[i][0].heel !== undefined) heel = lerp(G.steps[i][0].heel, heel, smooth(G.steps[i][0].t1, G.steps[i][0].t1 + 0.1, u));
-  const a = off(p[2], 0, G.toe * G.k), b = off(p[2] + turn, 0, G.toe * G.k);
-  o.x = p[0] + a[0] - b[0]; o.y = p[1] + a[1] - b[1]; o.yaw = p[2] + turn; o.heel = heel; o.lift = n < 0 ? G.from[i][3] : 0;
-  return o;
-}
-const A_ = {}, B_ = {};
-
-// Puts foot i where the plan has it at u. Returns how far through a step
-// it is, or -1 when planted.
-export function footAt(G, i, u, o) {
-  const L = G.steps[i];
-  let n = -1, p = G.from[i];
-  for (let j = 0; j < L.length; j++) {
-    const st = L[j];
-    if (u < st.t0) break;
-    if (u < st.t1) {
-      const a = stand(G, i, n, p, st.t0, A_), b = stand(G, i, j, st.to, st.t1, B_);
-      let x = (u - st.t0) / (st.t1 - st.t0);
-      if (st.q) { const q = st.q, y = clamp(1 - (st.t1 - u) / q.T, 0, 1); x = q.x + (1 - q.x) * (q.a * y + (1 - q.a) * y * y); }
-      const e = ease(x), arc = Math.sin(Math.PI * x), soft = arc * arc;
-      o.x = lerp(a.x, b.x, e); o.y = lerp(a.y, b.y, e);
-      if (st.v) { const c = x * (1 - x) * (1 - x) * (st.D || st.t1 - st.t0); o.x += st.v[0] * c; o.y += st.v[1] * c; }
-      if (st.by) { o.x += st.by[0] * soft; o.y += st.by[1] * soft; }
-      if (st.over) { const v = off(G.aim, -0.08 * G.k * soft, 0); o.x += v[0]; o.y += v[1]; }
-      o.yaw = a.yaw + wrap(b.yaw - a.yaw) * e;
-      // The stride foot rises early and reaches; the back foot kicks up behind.
-      const shape = st.stride || st.over ? Math.sin(Math.PI * Math.pow(x, 0.8)) ** 2 : soft;
-      o.lift = a.lift * (1 - e) + st.h * shape;
-      o.heel = lerp(a.heel, b.heel, e) + (st.stride ? 0.25 * Math.sin(Math.PI * Math.min(1, x * 1.6)) ** 2 : 0.15 * soft);
-      o.tx = b.x; o.ty = b.y;
-      return x;
-    }
-    n = j; p = st.to;
-  }
-  stand(G, i, n, p, u, o);
-  return -1;
+export function clockOf(P, t) {
+  const r = t - P.rel;
+  if (r >= 0) return after(P.S, r);
+  if (!P.full) return before(r, P.W, P.u0);
+  if (P.W >= P.full) return pace(P.S, r);
+  const q = -BEGIN / P.full;
+  return before(r * q, P.W * q, P.u0);
 }

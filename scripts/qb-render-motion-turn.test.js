@@ -3,7 +3,10 @@
 // A lineman the game turns more than half way round during his get-off
 // keeps to the side he was turning to (qb/gfx/anim/layers/stance.js).
 // Where a give waits for the mesh (s.rpoRun.asked), his get-off is over by
-// then and the first test watches his turn from the handoff on.
+// then. The first test watches the whole line from the handoff on: out of
+// their pass sets the linemen turn smoothly and none of them spins round
+// through the backfield (qb/js/gameday/option-mesh.js and
+// qb/gfx/anim/layers/runblock.js).
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -21,7 +24,7 @@ let M, env, sk, B;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     engine: "js/sim/engine.js", game: "js/sim/game.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js", skel: "gfx/anim/skeleton.js", intent: "gfx/anim/intent.js",
-    stance: "gfx/anim/layers/stance.js", body: "gfx/anim/layers/stance/body.js", roles: "gfx/anim/layers/stance/roles.js", getoff: "gfx/anim/layers/stance/getoff.js" };
+    stance: "gfx/anim/layers/stance.js", body: "gfx/anim/layers/stance/body.js", roles: "gfx/anim/layers/stance/roles.js", getoff: "gfx/anim/layers/stance/getoff.js", mesh: "js/gameday/option-mesh.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   env = {
     clips: M.cap.parseClips(bytes("js/gameday/assets/mocap.bin")),
@@ -34,45 +37,88 @@ test.before(async () => {
 // Which way the hips face on the field.
 const heading = (fk, face) => { const g = fk.gp; return face + Math.atan2(-(g[38] - g[68]), g[36] - g[66]); };
 
-// The lineman watched and when the handoff is pressed. `runType` and
-// `runSide`, when given, name the run handed off.
-const TURN = { date: "2027-01-07", book: "reid", pick: "o_LT", at: 0.4 };
+// Gives on which a spare lineman has to come round his man, and when the
+// handoff is pressed. `runType` and `runSide`, when given, name the run
+// handed off.
+const GIVES = [
+  { date: "2027-01-07", book: "reid", at: 0.4 },
+  { date: "2027-01-18", book: "reid", at: 0.4, runType: "insideZone", runSide: -1 },
+];
 
-test("a lineman turns smoothly after an RPO give", () => {
-  const E = M.engine, day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${TURN.date}.json`), "utf8")), b = day.books[TURN.book], sc = b.scenarios[0];
-  const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: TURN.book, snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
-  const run = TURN.runType ? { runType: TURN.runType, runSide: TURN.runSide } : {};
+// How each lineman's hips, and the way the game faces him, turn over the
+// 0.7 s after the handoff.
+function lineAfterGive(G) {
+  const E = M.engine, day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${G.date}.json`), "utf8")), b = day.books[G.book], sc = b.scenarios[0];
+  const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: G.book, snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
+  const run = G.runType ? { runType: G.runType, runSide: G.runSide } : {};
   const s = E.createSnap({ ...M.game.snapSetup(game, sc), playClock: 20, ...run });
   s.analysis = sc.analysis;
   E.command(s, { type: "set" });
   assert.ok(s.drop.rpo, "the snap is an RPO");
   const core = M.core.createCore(env);
-  let now = 1, n = 0, last = null, worst = 0, total = 0;
+  let now = 1, n = 0, line = new Map();
   const draw = (cut = false) => { now += E.DT; return core.update({ state: s, theme: env.theme, now, lead: 0, cut }); };
   draw(true);
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); if (n % 6 === 0 || s.phase !== "presnap") draw(); }
   const watch = () => {
-    const m = draw().men.find((q) => q.id === TURN.pick), h = heading(m.fk, m.frame.face);
-    if (last !== null) { const d = wrap(h - last); worst = Math.max(worst, Math.abs(d)); total += d; }
-    last = h;
+    for (const m of draw().men) {
+      if (m.it.p.pos !== "OL") continue;
+      const h = heading(m.fk, m.frame.face), g = m.it.pose.face;
+      let w = line.get(m.id);
+      if (!w) line.set(m.id, (w = { h, g, total: 0, worst: 0, back: 0, game: 0, gameBack: 0 }));
+      const d = wrap(h - w.h);
+      w.worst = Math.max(w.worst, Math.abs(d)); w.total += d; w.game += wrap(g - w.g);
+      w.back = Math.max(w.back, Math.abs(wrap(h - UP))); w.gameBack = Math.max(w.gameBack, Math.abs(wrap(g - UP)));
+      w.h = h; w.g = g;
+    }
   };
-  while (s.phase === "live" && s.t < TURN.at - 1e-6) { E.step(s, E.DT); draw(); }
+  while (s.phase === "live" && s.t < G.at - 1e-6) { E.step(s, E.DT); draw(); }
   assert.ok(E.command(s, { type: "give" }));
-  // A give pressed early waits for the mesh. He is then watched from the
-  // frame before the handoff for 0.7 s after it.
-  const waits = !!s.rpoRun;
+  // A give pressed early waits for the mesh. The line is watched from the
+  // frame before the handoff.
   for (let k = 0; k < 600 && s.phase === "live" && !s.qbPulled; k++) {
     E.step(s, E.DT);
-    if (s.phase === "live") { last = null; watch(); }
+    if (s.phase === "live") { line = new Map(); watch(); }
   }
   s.runAwaitingFilm = false;
   const film = M.film.createRunFilm(s);
   assert.ok(film, "the ball is handed off");
-  const until = waits ? s.t + 0.7 : 1.1;
+  const until = s.t + 0.7;
   for (let k = 0; k < 600 && s.t < until; k++) { film.step(E.DT); watch(); }
   assert.deepEqual(core.layerErrors, []);
-  assert.ok(Math.abs(total) > 2.5, `he turned ${total} rad`);
-  assert.ok(worst < 0.7, `he turned ${worst} rad in one frame`);
+  return line;
+}
+
+test("linemen turn smoothly after an RPO give and none of them spins", () => {
+  for (const G of GIVES) {
+    const line = lineAfterGive(G);
+    assert.equal(line.size, 5);
+    let most = 0;
+    for (const [id, w] of line) {
+      const who = `${id} on ${G.date}`;
+      most = Math.max(most, Math.abs(w.total));
+      assert.ok(w.worst < 0.7, `${who} turned ${w.worst} rad in one frame`);
+      assert.ok(Math.abs(w.total) < Math.PI, `${who} turned ${w.total} rad`);
+      assert.ok(w.back < 2.4, `${who} faced ${w.back} rad off downfield`);
+      assert.ok(Math.abs(w.game) < 4 && w.gameBack < 2.4, `the game turned ${who} ${w.game} rad, to ${w.gameBack} rad off downfield`);
+    }
+    assert.ok(most > 0.8, `on ${G.date} no lineman turned more than ${most} rad`);
+  }
+});
+
+test("after a give a lineman comes right round by way of downfield", () => {
+  const d = { id: "d", x: 1, y: -0.2 }, p = { id: "o", x: 0, y: 0, vx: 0, vy: -2 };
+  const s = { t: 1, yacStart: 1, mesh: { t: 1 } };
+  // From square left to a man on his right and a little behind.
+  let face = UP + 1.7, total = 0;
+  for (let i = 0; i < 60; i++) {
+    const step = wrap(M.mesh.givenFace(p, s, d, face) - face), by = Math.max(-0.1, Math.min(0.1, step));
+    face += by; total += by;
+    assert.ok(Math.abs(wrap(face - UP)) < 1.8, `faced ${wrap(face - UP)} off downfield`);
+  }
+  assert.ok(total < -3, `he turned ${total} rad`);
+  // With nobody to block he lets a backward drift be.
+  assert.ok(Math.abs(wrap(M.mesh.givenFace(p, s, null, UP + 0.5) - (UP + 0.5))) < 1e-9);
 });
 
 function body() {

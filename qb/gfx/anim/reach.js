@@ -4,12 +4,15 @@
 // the lane he gets his hands up as the ball comes by. The motion itself
 // is the catcher's (layers/catch/catcher.js), driven by the catch layer.
 import { wrap } from "./locomotion/math.js";
-import { flightAt, flightVel, closesIn, laneAt } from "./layers/catch/flight.js";
+import { flightAt, flightVel, closesIn, breaks, laneAt } from "./layers/catch/flight.js";
 import { DT } from "../../js/sim/engine.js";
 import { createCatcher, resetCatcher, start, startLane, aimLane, stepCatcher, resume } from "./layers/catch/catcher.js";
 
 const OPEN = 0.8; // seconds before the ball arrives that he may commit
 const NEAR = 1.5; // yards he expects to be from where it comes down
+// Where his run is foreseen outright, as far as the simulation counts him
+// in the contest, with a little for what the forecast misses.
+const nearOf = (s, p, f) => (breaks(s, p) ? 1.7 + (f.wide || 0) : NEAR);
 const LANE = 1.0; // yards off the flight line he reaches for a pass going by
 
 // on: he is going for the catch point with both hands (the drawn ball may
@@ -51,7 +54,7 @@ export function defend(R, m, F, f, dt, cut) {
     if (C.key !== f.key || C.of !== f.of || !f.on) resetCatcher(C);
     else {
       // Called off when he can no longer get there.
-      if (C.mode === "go" && !C.lane && f.air && C.left > 0.3 && closesIn(f, F.play, m.it) > NEAR + 0.8) C.mode = "out";
+      if (C.mode === "go" && !C.lane && f.air && C.left > 0.3 && closesIn(f, F.play, m.it) > nearOf(F.play, p, f) + 0.8) C.mode = "out";
       // In the lane he keeps adjusting as he moves.
       if (C.mode === "go" && C.lane && f.air && C.meetT - f.now > 0.03) {
         const t = laneAt(f, p.x, p.y, p.vx || 0, p.vy || 0, reachOf(p), 0.7);
@@ -66,7 +69,7 @@ export function defend(R, m, F, f, dt, cut) {
         if (f.left < OPEN && Math.abs(dx) < 9 && Math.abs(dy) < 9 && f.now > Math.min(0.2, f.T * 0.3)) {
           const far = closesIn(f, F.play, m.it);
           // Too late to start this close to the end of the flight.
-          if (far < NEAR && (f.left > 0.16 || cut)) {
+          if (far < nearOf(F.play, p, f) && (f.left > 0.16 || cut)) {
             C = R.C ||= createCatcher(m, true);
             R.tried = f.key;
             start(C, m, f);
@@ -93,7 +96,7 @@ export function defend(R, m, F, f, dt, cut) {
   }
   if (!C || !C.mode) { rest(R); return null; }
   R.w = C.w; R.up = C.hands * C.live; R.turned = C.turned;
-  R.on = C.mode === "go" && !C.lane && R.up > 0.5 && C.two > 0.5;
+  R.on = C.mode === "go" && !C.lane && (R.up > 0.5 || (C.aims > 0.5 && C.left < 0.3)) && C.two > 0.5;
   R.took = C.mode === "held" ? C.t : -1;
   return C;
 }

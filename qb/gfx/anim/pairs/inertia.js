@@ -212,6 +212,7 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
       t += h;
       return out;
     },
+    advance(h) { t += h; },
     stop() { X = null; },
   };
   return api;

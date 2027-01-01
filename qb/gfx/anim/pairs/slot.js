@@ -18,6 +18,7 @@ import { lyingPoints } from "./replay.js";
 import { buildOf } from "./sim-adapter.js";
 import { blankPose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
 import { APPROACHES, DEFAULT, init } from "./approaches/index.js";
+import { createSeen } from "./takedown/enter.js";
 
 // The carrier's ball arm while he only braces, left to the layer.
 const FREE_ARM = Float32Array.from(BONES, (b, i) => (i && (i < 17 || i > 21) && i < 26 ? 1 : 0));
@@ -118,7 +119,7 @@ function watcher() {
 // The layer closes the carrier's hands on the ball after contact has run,
 // so his fall starts from what was drawn.
 function follower(session) {
-  const past = {}, watching = watcher();
+  const past = {}, watching = watcher(), seen = createSeen(read);
   return (v) => {
     // A man stripped of the ball as the whistle blows is still that man.
     let who = v.holder ? v.holder.id : null;
@@ -126,7 +127,10 @@ function follower(session) {
     const c = who && v.get(who), h = c && !c.cut ? c : null;
     const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
     past.id = v.holder && who === v.holder.id && h ? h.id : null; past.P = past.id ? now : null;
-    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay && !(v.frame && v.frame.pacedFall) ? null : watching(v) }, (id, carried) => { const m = v.get(id); return !m ? null : carried === true ? new Later(m, m.carried || m.base) : read(m.need ? m.need() : m); }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+    seen.begin(v);
+    const out = session.update({ ...v, seen, lead: v.ctx ? v.ctx.lead : 0, look: v.replay && !(v.frame && v.frame.pacedFall) ? null : watching(v) }, (id, carried) => { const m = v.get(id); return !m ? null : carried === true ? new Later(m, m.carried || m.base) : read(m.need ? m.need() : m); }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+    seen.end();
+    return out;
   };
 }
 
@@ -160,7 +164,8 @@ export function makeSlot(approach, opts = {}) {
         const held = v.holder && v.holder.id === id && x.keepBall, P = sized(held ? x.pose : x.shown, m), w = held ? x.w : 1;
         o.local = toLocal(P, o.local);
         o.local.k = P.k;
-        o.w = w; o.keepBall = x.keepBall; o.mask = x.role === "brace" ? FREE_ARM : null; o.kind = x.kind; o.role = x.role; o.partner = x.partner; o.clip = x.clip; o.mix = x.mix; o.body = x.body; o.over = x.kind === "space" || x.kind === "set" ? true : undefined;
+        // core.js leaves out whoever holds the man we look out of; one kept clear of him stays.
+        o.w = w; o.keepBall = x.keepBall; o.mask = x.role === "brace" ? FREE_ARM : null; o.kind = x.kind; o.role = x.role; o.partner = x.inside ? null : x.partner; o.clip = x.clip; o.mix = x.mix; o.body = x.body; o.over = x.kind === "space" || x.kind === "set" ? true : undefined;
         out.set(id, o);
       }
       return out;

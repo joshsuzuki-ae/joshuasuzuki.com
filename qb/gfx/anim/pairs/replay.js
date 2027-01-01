@@ -116,6 +116,7 @@ export function createRecording(scale = 1) {
     },
     edit(tick, id, meta, e) {
       const tr = begin(id, meta, tick);
+      if (tr.n && (tr.kind !== meta.kind || tr.partner !== meta.partner)) (tr.kinds ||= [{ j: 0, kind: tr.kind, partner: tr.partner }]).push({ j: tr.n, kind: meta.kind, partner: meta.partner });
       tr.edit = e.role; tr.kind = meta.kind; tr.partner = meta.partner;
       const row = new Float32Array(7);
       for (let i = 0; i < 7; i++) row[i] = e[FIELDS[i]] ?? (i === 3 ? 1.15 : 0);
@@ -150,6 +151,12 @@ export function createRecording(scale = 1) {
         const o = { age: (x - tr.since) / HZ, from: tr.from, kind: tr.kind, role: tr.role, partner: tr.partner, clip: tr.clip || null, w: 1 };
         if (tr.edit) {
           o.edit = editOf(tr, A, C, g);
+          // What the edit was for at that moment, where the play asks for it.
+          if (tr.kinds && this.asWas) {
+            let K = tr.kinds[0];
+            for (const q of tr.kinds) if (q.j <= j) K = q;
+            o.kind = K.kind; o.partner = K.partner;
+          }
           // Fade across the ends of the stretch.
           const fade = lone ? 1 - f : tail;
           if (fade < 1) for (const k of FADES) o.edit[k] *= fade;
@@ -159,6 +166,7 @@ export function createRecording(scale = 1) {
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
           o.w = lerp(tape.weight(A), tape.weight(C), g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
+          if (tr.steps) o.steps = tr.steps;
           if (tr.aside) {
             // Carries on into whatever follows, an edit included.
             const P0 = tr.aside[j] || NONE;
@@ -180,6 +188,6 @@ export function createRecording(scale = 1) {
       }
       return out;
     },
-    clear() { this.deadAt = null; this.layer = false; tracks.length = 0; open.clear(); cache.clear(); tape.clear(); last = -1; },
+    clear() { this.deadAt = null; this.layer = false; this.asWas = false; tracks.length = 0; open.clear(); cache.clear(); tape.clear(); last = -1; },
   };
 }

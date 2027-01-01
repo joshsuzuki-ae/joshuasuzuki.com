@@ -9,6 +9,8 @@
 // something, every frame passes through untouched.
 import { whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
+import { drawnEarly, fallersOf } from "./layers/takedown/early.js";
+import { keepFrames } from "./layers/takedown/frames.js";
 
 // Seconds of aftermath worth holding the replay for.
 export const LENGTH = 1.4;
@@ -18,6 +20,8 @@ const MOST = 0.1; // the longest step driver.js takes
 export function falls(s) {
   const r = s && asPlayed(s.result);
   if (!r || s.phase !== "dead" || r.fumble || r.td || s.incompleteTail || !s.byId || !s.qb || !s.offense || !s.defense) return false;
+  // A return after an interception, where the struggle brought him down.
+  if (r.kind === "int") return !r.oob && !r.pick6 && drawnEarly(s);
   return whoFalls(s).size === 2;
 }
 
@@ -27,6 +31,9 @@ export function createAftermath(core) {
   const kept = { state: null, id: 0, dt: 0, last: 0, onward: false };
   let news = null, run = null, clock = null, armed = null, slotWas = null;
   let live = null; // { of, s, at }: when the live aftermath of a play began
+  // However the time after the whistle is shown, the man who made the
+  // tackle is the one down with the carrier.
+  if (core.driver && core.driver.setFallers) core.driver.setFallers((s, set) => (core.contact ? fallersOf(s, set) : set));
 
   function arm(s) {
     const slot = core.contact || null;
@@ -41,12 +48,14 @@ export function createAftermath(core) {
     //         names this showing, `dt` is seconds of it since the last
     //         frame, `last` the tape's last step.
     //         { state, keep: true }    only keep its fall for later.
+    //         `frames` on either: the play's recorded steps.
     //         null                     show the tape.
     // Returns the seconds of aftermath there are to show, or 0.
     tell(n) {
       news = null; kept.state = null;
       const s = n && n.state;
       if (!s || !falls(s)) return 0;
+      if (n.frames) keepFrames(s, n.frames);
       arm(s);
       if (n.keep) return LENGTH;
       news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: !!n.onward });
@@ -54,6 +63,8 @@ export function createAftermath(core) {
       if (n.onward && live && live.of === s.offense && clock !== null) return Math.max(0.01, LENGTH - (clock - live.at));
       return LENGTH;
     },
+    // Whether `s.tackle` is drawn going down before the whistle.
+    drawnEarly: (s) => !!core.contact && drawnEarly(s),
     // Seconds into the aftermath on screen, or -1.
     get shown() { return run ? run.t : -1; },
     // Every frame core.update() is given, held ones too. Returns the frame

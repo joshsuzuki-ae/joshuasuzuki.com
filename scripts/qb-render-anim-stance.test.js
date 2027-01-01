@@ -186,7 +186,9 @@ test("a back runs to the handoff on his own legs and keeps his hands where the b
     const x = back(a.update({ ...f })), y = back(b.update({ ...f }));
     if (s.phase !== "live" || x.intent.why !== "mesh") continue;
     assert.ok(x.intent.legs && x.intent.over === "upper");
-    if (++n > 18) {
+    // A laid path says when the ball is reached out; until then he runs.
+    const reach = s.mesh && s.mesh.reach;
+    if (++n > 18 && !(reach > 0 && s.t < reach)) {
       const p = joints(x), q = joints(y);
       off = Math.max(off, Math.hypot((p[9] + p[18] - q[9] - q[18]) / 2, (p[10] + p[19] - q[10] - q[19]) / 2, (p[11] + p[20] - q[11] - q[20]) / 2));
     }

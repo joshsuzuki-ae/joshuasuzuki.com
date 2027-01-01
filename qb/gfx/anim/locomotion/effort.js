@@ -3,6 +3,7 @@
 // a receiver's head fake, the lower, harder stride of a ball carrier or a
 // defender closing on the ball, and each player's own way of running.
 import { clamp, smooth, wrap, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
+import { stepBreak } from "../layers/routes/body.js";
 
 const S = () => ({ x: 0, v: 0 });
 const SPRINGS = ["brake", "load", "bend", "push", "fake", "lead", "flip", "fwd", "back", "side", "own", "carry", "urge", "w", "arms"];
@@ -45,7 +46,7 @@ export function styleOf(seed, heavy = 0, slot = -1) {
 export function createEffort(seed) {
   const E = { seed, heavy: 0, slot: -1, style: styleOf(seed), live: false, fresh: true, cover: false, held: 0, side0: 0, out: 0, known: 0, fakeFor: 0, fakeOn: 0, top: 0,
     cadence: 1, drive: 0, sink: 0, splay: 0, tx: 0, tz: 0, upright: 0,
-    pitch: 0, roll: 0, yaw: 0, head: 0, nod: 0, pump: 0, wideL: 0, wideR: 0, cross: 0, elbow: 0, fore: 0, rock: 0, turn: 0, mid: 0, armL: 0, armR: 0 };
+    pitch: 0, roll: 0, yaw: 0, head: 0, nod: 0, pump: 0, wideL: 0, wideR: 0, cross: 0, elbow: 0, fore: 0, rock: 0, turn: 0, mid: 0, armL: 0, armR: 0, brk: null, soft: false };
   for (const k of SPRINGS) E[k] = S();
   return E;
 }
@@ -63,6 +64,14 @@ function ease(E, s, goal, half, dt) {
 
 // Before the gait is chosen. I is inp.steer or null.
 export function stepEffort(a, I, dt) {
+  // `soft` (layers/loco.js): he moves on the measured body.
+  a.effort.soft = !!(I && I.soft);
+  gatherEffort(a, I, dt);
+  // A route break under way (layers/routes.js).
+  const K = a.effort.brk;
+  if (K && K.live) stepBreak(K, a, a.effort, dt);
+}
+function gatherEffort(a, I, dt) {
   const E = a.effort;
   const want = I ? clamp(I.effort || 0, 0, 1) : 0;
   if (!E.live) {
@@ -99,8 +108,10 @@ export function stepEffort(a, I, dt) {
   const rate = a.turnRate;
   E.top = Math.max(v, E.top - dt * 4);
   const fast = smooth(2, 4.5, E.top), going = fast * smooth(2.5, 4, v);
-  let bend = lat * rate > 0 ? smooth(5, 13, Math.abs(lat)) * (0.35 + 0.65 * smooth(0.7, 2, Math.abs(rate))) * going : 0;
-  let brake = smooth(3, 12, -Math.min(along, a.surge * 0.8)) * fast;
+  // The measured body brakes at about 4-6 and turns at about 5-7.
+  const soft = E.soft, wl = soft ? a.scale : 1, slows = -Math.min(along, a.surge * 0.8) * wl;
+  let bend = lat * rate > 0 ? (soft ? smooth(3.6, 7.5, Math.abs(lat) * wl) * (0.25 + 0.75 * smooth(0.7, 1.8, Math.abs(rate))) : smooth(5, 13, Math.abs(lat)) * (0.35 + 0.65 * smooth(0.7, 2, Math.abs(rate)))) * going : 0;
+  let brake = (soft ? smooth(2.2, 6.2, slows) : smooth(3, 12, slows)) * fast;
   let sign = lat < 0 ? -1 : 1, lead = 0, fake = 0;
 
   // A break he knows is coming.
@@ -135,7 +146,7 @@ export function stepEffort(a, I, dt) {
   const St = a.steer, flipping = St.live && St.flipT < 0.5 && St.way === 0;
   const flip = ease(E, E.flip, flipping ? 1 - smooth(0.25, 0.5, St.flipT) : 0, 0.05, dt);
   if (flipping) E.held = Math.max(E.held, 0.6);
-  const out = E.held * smooth(1, 6, a.surge) * (1 - 0.6 * gather) * run * (1 - 0.6 * smooth(8, 10.5, v));
+  const out = E.held * (soft ? smooth(0.6, 3.5, a.surge * wl) : smooth(1, 6, a.surge)) * (1 - 0.6 * gather) * run * (1 - 0.6 * smooth(8, 10.5, v));
   const push = ease(E, E.push, out, out > E.push.x ? 0.07 : 0.1, dt);
   const fk = ease(E, E.fake, fake, 0.06, dt);
   const ld = ease(E, E.lead, lead, 0.06, dt);
@@ -160,6 +171,8 @@ export function stepEffort(a, I, dt) {
   // Whatever the drive gait already leans counts against more.
   const spare = 1 - clamp((st.drive || 0) * 1.6, 0, 1);
   E.tz = w * 0.05 * back + m * spare * Math.max(0.08 * push, 0.08 * carry * run + 0.05 * urge * run);
+  // Gentler braking sits him back less by itself.
+  if (soft) E.tz -= 0.06 * gather * m * (1 - push);
   E.upright = w * Math.max(back, side);
 
   // Upper body, in the chest's frame.

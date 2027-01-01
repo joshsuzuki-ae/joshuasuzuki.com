@@ -884,13 +884,15 @@ test("a replay that cannot be built is withdrawn; one without a fall is built ah
   assert.ok(good.built);
 }));
 
-test("after a skipped run contact starts over at the whistle, so replays show no early tackle", async () => {
-  const [{ createSlot }, { momentOf }, { shouldCutDeadJump }] = await Promise.all(["gfx/anim/pairs/slot.js", "js/gameday/motion.js", "js/gameday/scene.js"].map(load));
+for (const old of [false, true]) test(`after a skipped run contact starts over at the whistle, so replays show no early tackle${old ? ", falling from the whistle" : ""}`, async () => {
+  const [{ createSlot }, { momentOf }, { shouldCutDeadJump }, { drawnEarly }] = await Promise.all(["gfx/anim/pairs/slot.js", "js/gameday/motion.js", "js/gameday/scene.js", "gfx/anim/layers/takedown/early.js"].map(load));
   const phases = ["live", "air", "yac", "dead"];
   // The real contact recorder behind the frames the backend draws.
   const run = async (left) => {
     const P = play("sack"), s = P.state, B = await mounted(P), slot = await createSlot();
-    const total = play("sack").finish().state.t, drawn = B.world.draw;
+    const whole = play("sack").finish().state, total = whole.t, drawn = B.world.draw;
+    // A struggle the simulation plays out is drawn from its contact on.
+    const from = !old && drawnEarly(whole) ? whole.tackle.t0 : total - 0.05;
     let dead = null, early = 0, resets = 0;
     const reset = slot.reset;
     slot.reset = () => { resets++; reset(); };
@@ -898,8 +900,11 @@ test("after a skipped run contact starts over at the whistle, so replays show no
     B.world.draw = (f) => {
       const st = f.tape ? momentOf(f.state, f.tape) : f.state;
       if (!f.tape && dead === null && st.phase === "dead") dead = f.now;
+      const T = s.tackle;
+      if (old) s.tackle = null;
       slot.update({ state: st, live: f.state, dt: DT, scale: f.scale, cut: !!f.cut, replay: !!f.replay || !!f.contactReplay, deadFor: f.deadFor ?? (dead === null || f.tape ? 0 : f.now - dead), get: () => null });
-      if (f.tape && st.phase !== "dead" && st.t < total - 0.05) for (const x of slot.slots.values()) if (x.kind === "tackle" || x.kind === "sack") early++;
+      if (old) s.tackle = T;
+      if (f.tape && st.phase !== "dead" && st.t < from - 1e-3) for (const x of slot.slots.values()) if (x.kind === "tackle" || x.kind === "sack") early++;
       return drawn(f);
     };
     B.frame();
