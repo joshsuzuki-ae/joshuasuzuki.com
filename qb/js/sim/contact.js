@@ -117,7 +117,9 @@ export const CONTACT = {
   ownGain: 0.8,
   ownHit: 0.28,
   ownDrag: 0.5,
-  dragMost: [4.6, 5.9], // yards a struggle's path is eased in from, and never passes
+  pathMost: [4.6, 5.9], // yards a struggle's path is eased in from, and never passes
+  dragMost: [4, 5.9], // the same for a drag, pressed evenly
+  dragFrom: 7.8, // from up to this many yards
   frontMost: [2.2, 2.9], // the same for ground gained into a tackler in front
   frontPath: [2.6, 3.6], // and for the whole path into him
   momentum: 0.5, // how far the ground gained follows his speed at contact
@@ -129,6 +131,7 @@ export const CONTACT = {
   helpFrom: 5.5, // yards within which a second man comes to join
   helpShare: 0.85,
   helpBy: 0.6, // seconds in which a second man must be able to reach him for a gang tackle
+  helpAcc: 12, // yd/s^2 he comes in at then
   helpSpread: 1.15, // least radians round the carrier between two men holding him
   join: 12, // yd/s^2 a tackler takes up the carrier's motion at
   check: 22, // most yd/s^2 the first instant of contact takes off him
@@ -1069,7 +1072,7 @@ export function startTackle(state, c, by, end, sack = false) {
     endBreak(state, d);
     if (!free(d, t)) continue;
     const o = len(d.x - c.x, d.y - c.y);
-    if (o < CONTACT.helpFrom) cands.push({ id: d.id, o, soon: o < CONTACT.help || helpTime(c, d, o) < CONTACT.helpBy });
+    if (o < CONTACT.helpFrom) cands.push({ id: d.id, o });
   }
   cands.sort((p, q) => p.o - q.o);
   const most = scripted ? 2 : g.chance(0.4) ? 2 : 1;
@@ -1079,7 +1082,7 @@ export function startTackle(state, c, by, end, sack = false) {
     if (joiners.length >= most) break;
     if (g.chance(share * clamp(1.3 - o.o / CONTACT.helpFrom, 0.2, 1))) {
       joiners.push(o.id);
-      if (o.soon) sure = true;
+      if (!sure && helpTime(c, state.byId[o.id], scripted ? 0.45 : 0.9) < (scripted ? CONTACT.helpBy * 0.7 : CONTACT.helpBy)) sure = true;
     }
   }
   endBreak(state, by);
@@ -1143,7 +1146,11 @@ export function startTackle(state, c, by, end, sack = false) {
     } else if (!scripted) gain = Math.min(gain, CONTACT.churn * dur * 0.7);
     if (!scripted) {
       const was = gain;
-      gain = easeIn(gain, CONTACT.dragMost);
+      if (kind === "drag") {
+        // Pressed evenly into the room left, so long drags still differ.
+        const [lo, hi] = CONTACT.dragMost;
+        if (gain > lo) gain = Math.min(hi, lo + ((gain - lo) * (hi - lo)) / (CONTACT.dragFrom - lo));
+      } else gain = easeIn(gain, CONTACT.pathMost);
       if (from === "front") {
         gain = easeIn(gain, CONTACT.frontPath);
         if (ay * dir > 0.3) gain = easeIn(gain * ay * dir, CONTACT.frontMost) / (ay * dir);
@@ -1164,7 +1171,7 @@ export function startTackle(state, c, by, end, sack = false) {
     my = lerp(my, (c.vy + by.vy) * 0.5 * dur * 0.6 + dir * 0.4, w);
     let cut = 1;
     const l = len(mx, my);
-    const top = from === "front" ? CONTACT.frontPath[1] : CONTACT.dragMost[1];
+    const top = from === "front" ? CONTACT.frontPath[1] : CONTACT.pathMost[1];
     if (l > top) cut = top / l;
     if (from === "front" && my * dir * cut > CONTACT.frontMost[1]) cut = CONTACT.frontMost[1] / (my * dir);
     mx *= cut;
@@ -1228,19 +1235,34 @@ function easeIn(x, lim) {
   return lim[0] + (w * over) / (w + over);
 }
 
-// About how long a second man `o` yards off takes to get hold of the carrier.
-function helpTime(c, d, o) {
-  const ux = (c.x - d.x) / o;
-  const uy = (c.y - d.y) / o;
-  const now = (d.vx - c.vx) * ux + (d.vy - c.vy) * uy;
-  const top = clamp(2.5 + o * 0.8, 3, 6.5) - 0.2 * (c.vx * ux + c.vy * uy);
+// About how long a second man takes to get hold of the carrier, played out
+// as struggleStep brings him in while the carrier slows over `span` seconds.
+function helpTime(c, d, span) {
+  let ox = d.x - c.x;
+  let oy = d.y - c.y;
+  let vx = d.vx;
+  let vy = d.vy;
+  const h = 0.05;
   let t = 0;
-  let left = o - CONTACT.help;
-  let v = now;
-  while (left > 0 && t < 1.5) {
-    v = Math.min(top, v + 1.2);
-    left -= v * 0.1;
-    t += 0.1;
+  for (; t < CONTACT.helpBy; t += h) {
+    const o = len(ox, oy) || 1e-6;
+    if (o < CONTACT.help) break;
+    const k = Math.max(0, 1 - t / span);
+    const cx = c.vx * k;
+    const cy = c.vy * k;
+    const sp = clamp(2.5 + o * 0.8, 3, 6.5);
+    let ex = cx - (ox / o) * sp - vx;
+    let ey = cy - (oy / o) * sp - vy;
+    const e = len(ex, ey);
+    const lim = CONTACT.helpAcc * h;
+    if (e > lim) {
+      ex *= lim / e;
+      ey *= lim / e;
+    }
+    vx += ex;
+    vy += ey;
+    ox += (vx - cx) * h;
+    oy += (vy - cy) * h;
   }
   return t;
 }
@@ -1741,7 +1763,7 @@ export function struggleStep(state, dt) {
       d.faceTarget = null;
       const sp = clamp(2.5 + g * 0.8, 3, 6.5);
       const go = gang ? 1 : 0.8;
-      shift(d, c.vx * go - (ox / g) * sp, c.vy * go - (oy / g) * sp, gang ? 12 : 8, dt);
+      shift(d, c.vx * go - (ox / g) * sp, c.vy * go - (oy / g) * sp, gang ? CONTACT.helpAcc * (u > 0.5 ? 1.5 : 1) : 8, dt);
     } else if (g > 14 || d.blockedUntil > t || (d.rush && d.rush.phase === "engaged" && (T.kind === "sack" || g > 8))) {
       // Already running, he is off his block.
       if (len(d.vx, d.vy) > 2) letGo(state, d);
@@ -1768,8 +1790,6 @@ export function struggleStep(state, dt) {
   if (S.end !== true) spaceOut(state, c, S, dt);
   else spreadHolds(state, c, S, dt);
   if (t < T.t1 - 1e-9) return null;
-  // Nobody else got there: it was one man's tackle.
-  if (T.kind === "gang" && !T.helpers.length) T.kind = "wrap";
   c.x = T.spot.x;
   c.y = T.spot.y;
   c.vx = 0;

@@ -519,6 +519,30 @@ test("a gang tackle always has a second man", () => {
     Object.assign(o, { x: 25, y: 45.5, vx: 0, vy: 1 });
     assert.notEqual(startTackle(s, c, d, { kind: "complete" }).kind, "gang");
   }
+  // Nearer, from any side and at any pace: the kind holds and he gets there.
+  let gangs = 0;
+  for (let i = 0; i < 80; i++) {
+    s.setup.throwSeed = i;
+    const a = i * 2.4;
+    const r = 1.4 + (i % 7) * 0.4;
+    const b = i * 1.3;
+    const v = (i % 5) * 1.5;
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: 2 + (i % 6) });
+    Object.assign(d, { x: 27, y: 50.2, vx: -3, vy: 2 });
+    Object.assign(o, { x: 26 + Math.sin(a) * r, y: 50 + Math.cos(a) * r, vx: Math.sin(b) * v, vy: Math.cos(b) * v });
+    const T = startTackle(s, c, d, { kind: "complete" });
+    const kind = T.kind;
+    for (let n = 0; n < 300 && s.struggle; n++) {
+      s.t += DT;
+      struggleStep(s, DT);
+      for (const p of [c, d, o]) Object.assign(p, { x: p.x + p.vx * DT, y: p.y + p.vy * DT });
+    }
+    assert.equal(T.kind, kind);
+    if (kind !== "gang") continue;
+    gangs++;
+    assert.ok(T.helpers.length > 0, `no helper on gang tackle ${i}`);
+  }
+  assert.ok(gangs >= 5, `${gangs} gang tackles`);
 });
 
 test("two bystanders on one spot move apart in the struggle", () => {
