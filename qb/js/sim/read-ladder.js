@@ -7,17 +7,18 @@ import { clamp } from "./geom.js";
 import { GOAL_OPP } from "./field.js";
 import { keyAnswers, caughtEnough } from "./key-answer.js";
 
-// The rungs a throw's worth is read from.
+// The rungs a throw's worth is read from, fitted so that a perfect Daily
+// comes to about 84 and each rung comes up about as often as it always has.
 export const LADDER = {
-  deep: 18, // air yards that make a throw a big-time throw
-  veryDeep: 30, // and a bigger one
+  deep: 16, // air yards that make a throw a big-time throw
+  veryDeep: 23, // and a bigger one
   openDeep: 0.6, // a deep ball needs this much room to count: closer, it's thrown into the defender
-  sticks: 5, // air yards a throw past the sticks needs for half a point
+  sticks: 4, // air yards a throw past the sticks needs for half a point
   // A window this narrow (yards from the nearest defender to where the ball
   // was put, but not closer than openDeep), or a throw made under pressure
   // (unkeyed throws only), earns half a point more when it's thrown on time
   // and accurately at least narrowAir downfield.
-  narrow: 1.3,
+  narrow: 1.6,
   narrowAir: 8,
 };
 
@@ -96,9 +97,10 @@ export function beatVerdict(state, rd, t, need, gone = null) {
 
 // A read's other beat is sound when a throw there is worth SOUND_SHARE of the
 // answer's value and is picked under SOUND_INT: the cutoffs any other read is
-// held to (oracle.js grades). Unsound, it is -0.5, and a danger play when
+// held to (oracle.js grades). (SOUND_SHARE leaves a clear Daily key about
+// 0.3 sound reads beside its answer.) Unsound, it is -0.5, and a danger play when
 // the key's throws there are picked DANGER_INT or more.
-export const SOUND_SHARE = 0.62;
+export const SOUND_SHARE = 0.74;
 export const SOUND_INT = 0.3;
 // The trap: a read that looks open and is picked this often.
 export const TRAP_INT = 0.4;

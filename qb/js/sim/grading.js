@@ -1426,23 +1426,23 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // left, from the picture's scale (engine.js readSnapshot: 0.7 is a dead heat
 // between the ball and the first defender to the catch, more when the ball is
 // there first). A word should mean about the same chance of a catch on any throw,
-// and one cut on the picture's scale doesn't: under 0.4 a deep throw is
-// caught about one time in eight and a short one nearly half the time. So
-// the cuts go by how far downfield the man is at the release (FILM_BANDS).
-// Measured on 19,728 throws over 600 Daily snaps (every keyed read at its
-// moment and 0.3 s either side), the words then stand for:
-//   open     caught about 83% (84% short, 79% in the middle, 80% deep)
-//   even     about 64% (63%, 65%, 63%)
-//   tight    about 44% (51%, 42%, 50%)
-//   covered  about 22% (36%, 24%, 13%)
+// and one cut on the picture's scale doesn't quite: under 0.4 a throw from
+// 6 yards or more downfield is caught about one time in five and a shorter
+// one one time in three. So the cuts go by how far downfield the man is at
+// the release (FILM_BANDS). From 6 yards on "even" starts at the dead heat.
+// Measured on 2,749 throws over 400 snaps, the words then stand for:
+//   open     caught about 89% (90% short, 85% from 6 yards)
+//   even     about 70% (72%, 67%)
+//   tight    about 45% (48%, 44%)
+//   covered  about 19% (22%, 18%)
 // The man thrown to on a keyed throw is named from the key's own numbers for
 // that throw (how often the key's throws to him at that moment are caught,
 // the card's "Every throw" column), which know what the picture at the
 // release can't: a defender running the other way, a window that opens as
 // the ball flies. FILM_RATES puts the key's rate on the same words: played
 // again with fresh dice, a throw the key caught 6 times in 8 or more is
-// caught 78% and up, 4 or 5 in 8 is 60 to 69%, 3 in 8 is 41%, and 2 in 8 or
-// fewer is 29% and down.
+// caught 81% and up, 4 or 5 in 8 is 50 to 66%, 3 in 8 is 40%, and 2 in 8 or
+// fewer is about 30% and down.
 // "Open" takes both. Eight throws can't tell 7 in 8 from a contest that went
 // the receiver's way: where the key caught 6 or 7 of 8 and the picture at
 // the release says less than open, fresh throws are caught 67% with a
@@ -1453,9 +1453,9 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // the ball: the same throw reads the same caught or broken up.
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
 export const FILM_BANDS = [
-  { under: 6, cuts: [1.0, 0.4, 0.1] },
+  { under: 6, cuts: [1.0, 0.55, 0.3] },
   { under: 18, cuts: [1.0, 0.7, 0.4] },
-  { under: Infinity, cuts: [1.0, 0.7, 0.5] },
+  { under: Infinity, cuts: [1.0, 0.7, 0.4] },
 ];
 const FILM_RATES = [0.75, 0.5, 0.3];
 const SCALE_TOP = 1.4;
