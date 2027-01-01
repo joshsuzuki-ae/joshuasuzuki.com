@@ -33,10 +33,10 @@ const log = (tech, openT, ...gaits) => ({ tech, openT, gaits: gaits.map(([t, gai
 
 // One defender on the left, `depth` off the line, going as `go(t)` says,
 // with a receiver coming at him when `man` gives that one's speed.
-function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false, breaks, play = null, eyes = null }) {
+function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, fps = 60, scale = 1, from = 0, watch = () => DOWN, body = false, led = false, breaks, play = null, eyes = null, ai = null }) {
   const b = builds.receiver, a = M.anim.createAnimator(b.lib, { seed: 3, scale }), T = M.steer.createSteerInput();
   Object.assign(T, { on: true, cover: true, watch: DOWN });
-  const R = M.read.createRead(), p = { id: "d_LCB", pos, side: "D", cover, truePre: { x: 10, y: 30 + depth } };
+  const R = M.read.createRead(), p = { id: "d_LCB", pos, side: "D", cover, ai, truePre: { x: 10, y: 30 + depth } };
   const I = { x: 10, y: 30 + depth, vx: 0, vy: 0, speed: 0 }, m = { intent: I, it: { p }, anim: a };
   const F = { play: { t: 0, los: 30, ballX: 26, phase: "live", ...play }, ctx: {} };
   const r = { x: 10.5, y: 29.5, p: { id: "o_X", vx: 0, vy: 0, breaks } }, q = { x: 26, y: 25, p: { id: "o_QB" } };
@@ -59,12 +59,12 @@ function drill({ cover = null, pos = "CB", depth = 7, go, man = 0, secs = 2.5, f
     a.update(inp, dt);
     if (o.turned < 0 && a.steer.opened) o.turned = t;
     if (o.broke < 0 && R.brkT === 0) o.broke = t;
-    const row = { t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading, gather: R.gather, seen: R.seen, round: R.round };
+    const row = { t, open: a.steer.opened, off: Math.abs(wrap(a.heading - DOWN)), head: a.heading, gather: R.gather, seen: R.seen, round: R.round, bite: R.bite, fit: R.fit, drive: R.drive };
     o.rows.push(row);
     if (!G) continue;
     const f = { x: a.x, y: a.y, face: a.heading, k: a.scale }, S = a.steer;
     if (!G.live) M.steps.seedSteps(G, a, null, f, NaN);
-    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, bailT: R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9, brkT: R.brkT, brkWay: R.brkWay, gather: R.gather, round: R.round });
+    Object.assign(M.steps.ask, { look: DOWN, chest: 0, kind: 0, press: 0, jam: 0, wait: 0, drive: 0, brake: 0, bail: S.bail, open: S.opened, flip: S.flip, flipT: S.flipT, goal: S.goal, sync: NaN, pull: 0, stag: 1, bailT: R.K.bail > 0 ? (R.K.since < 9 ? R.K.since : S.openT) : 9, brkT: R.brkT, brkWay: R.brkWay, gather: R.gather, round: R.round, fit: R.fit });
     M.steps.stepSteps(G, a, dt); M.steps.drawSteps(G, f, dt);
     const g = G.fk.gp, c = Math.cos(f.face), s = Math.sin(f.face);
     assert.ok(g.every(Number.isFinite));
@@ -165,6 +165,27 @@ test("he follows the turns the record leaves out, and the record through scrambl
   assert.ok(drill({ cover: log("zone", null, [0.2, "shuffle"]), go: across(6.5), led: true, play, secs: 1.8 }).at(1.7).open);
   // With no log to follow he is read from how he moves.
   assert.equal(drill({ cover: { tech: "zone", openT: null }, go: back(3), led: true, play, secs: 1.2 }).R.K.ask, M.steer.ASK.none);
+});
+
+test("a linebacker who bites on a fake drives in, settles low in his fit and backs out", () => {
+  const play = { playAction: { kind: "drop", side: 1, t: 1.2, at: { x: 14, y: 26 } } };
+  const ai = { bite: { on: true, t0: 0.3, peak: 1.8, t1: 1.9 } };
+  const cover = log("zone", null, [0.45, "run"], [1.7, "still"], [2.1, "pedal"]);
+  const go = (t) => [0, t < 0.3 ? 0 : t < 1.8 ? -3.6 * Math.sin(Math.PI * (t - 0.3) / 1.5) : t < 1.9 ? 0 : Math.min(2.5, (t - 1.9) * 6)];
+  const o = { cover, pos: "LB", depth: 5, go, led: true, play, ai, secs: 2.8 };
+  const plain = drill({ ...o, ai: { bite: { ...ai.bite, on: false } }, body: true });
+  assert.ok(plain.rows.every((w) => w.bite === 0 && w.fit === 0));
+  const d = drill({ ...o, body: true });
+  assert.equal(d.at(0.2).bite, 0);
+  assert.ok(d.at(0.8).open && d.at(0.8).bite > 0.9 && d.at(0.8).drive > 0.7 && d.at(0.8).fit === 0);
+  assert.ok(d.at(1.85).fit > 0.8 && !d.at(2.6).open && d.at(2.6).fit < 0.1 && d.at(2.6).bite < 0.1);
+  assert.ok(d.at(1.85).lean > plain.at(1.85).lean + 0.05, `lean ${d.at(1.85).lean}`);
+  assert.ok(d.pop < 0.13, `pop ${d.pop}`);
+  for (const v of [{ fps: 20 }, { from: 1.7 }]) assert.ok(Math.abs(drill({ ...o, ...v }).at(1.9).fit - d.at(1.9).fit) < 0.2);
+  // A throw ends it, and without a record or a fake there is no bite.
+  assert.equal(drill({ ...o, play: { ...play, phase: "air" }, secs: 1 }).R.bite, 0);
+  assert.equal(drill({ ...o, cover: null, secs: 1 }).R.bite, 0);
+  assert.equal(M.read.biteOf({ ai }, {}), null);
 });
 
 test("techniques: press holds square, bail runs side-on, and both are guessed without a record", () => {
