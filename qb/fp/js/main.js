@@ -22,7 +22,7 @@ import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
 import { createFpSound, CREDITS as SOUND_CREDITS } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
-import { endTiming, seeDowned, wasDowned, withoutRecords } from "./interface/contact-flow.js";
+import { endTiming, sackerOf, withoutRecords } from "./interface/contact-flow.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
 import { createDailyClock, createDaySync } from "../../js/app/daily-clock.js";
@@ -610,7 +610,7 @@ const flow = createSnapFlow({
     deferSettle(s, settle) {
       if (s && s.incompleteTail) return false;
       if (app.sitSnap || app.sideline || app.replay || app.loopReplay || app.lastEntry || gradePending(s)) return false;
-      const timing = endTiming(s, wasDowned(app, s));
+      const timing = endTiming(s);
       if (!(timing.replay > 0)) return false;
       if (app.postPlay && app.postPlay.state === s) {
         if (app.postPlay.settled) return false;
@@ -4528,8 +4528,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);
-  const sk = !replay && s.phase === "dead" && s.result && s.result.kind === "sack" && s.result.by ? out.players.get(s.result.by) : null;
-  if (!replay && !preview) seeDowned(app, app.state, out.players);
+  const sk = !replay && sackerOf(s) ? out.players.get(sackerOf(s)) : null;
   app.sacker = sk && sk.head ? { head: sk.head, chest: sk.chest || sk.head } : null;
   if (!hideQb) {
     if (me && me.eye) {
@@ -4876,7 +4875,7 @@ function frame(now, paint = true) {
         if (app.postPlay && app.postPlay.state === s) {
           // Hold the live helmet view through the tackle, OOB step, TD, or incomplete drop.
         } else if (!app.lastEntry && !app.sitSnap && !app.sideline && !app.runFilm && !(s && s.incompleteTail) && endTiming(s).replay > 0) {
-          const timing = endTiming(s, wasDowned(app, s));
+          const timing = endTiming(s);
           app.postPlay = {
             state: s,
             elapsed: 0,

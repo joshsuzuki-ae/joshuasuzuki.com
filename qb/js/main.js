@@ -272,7 +272,6 @@ const flow = createSnapFlow({
     bark: (text) => showBark(text),
     banner: (text, tone) => showBanner(text, tone),
     shake: (amount) => shake(amount),
-    hitShake: (amount) => shake(amount),
     cheer: (level) => (cheer.level = level),
     lowerThird: (entry) => {
       entry.playName = snapPlayName(app.state, app.scenario);
@@ -769,6 +768,11 @@ function refreshActions(changed) {
     if ((s.drop.rpo || s.drop.option) && !s.qbPulled) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
     if (!s.noPass) extra.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
+    // Hit with the ball in hand: nothing left to press.
+    if (s.tackle && s.phase === "live") {
+      for (const b of extra) b.disabled = true;
+      for (const el of out) for (const b of el.querySelectorAll("[data-rcv]")) b.classList.add("dim");
+    }
   } else if (s.phase === "dead") {
     if (isSituation()) {
       if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));

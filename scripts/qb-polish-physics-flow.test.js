@@ -20,7 +20,7 @@ import { pose, holdPoint } from "../qb/js/render/figures.js";
 import { createCamera, cameraGoal } from "../qb/js/render/camera.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { postPlayTiming, POST_PLAY_TIMING, snapDuration } from "../qb/fp/js/view.js";
-import { DOWNED, DRAWN_FALL, endTiming, seeDowned, wasDowned, withoutRecords } from "../qb/fp/js/interface/contact-flow.js";
+import { DOWNED, endTiming, fallsEarly, sackerOf, withoutRecords } from "../qb/fp/js/interface/contact-flow.js";
 import { pocketMoves, canManualMove } from "../qb/fp/js/pocket.js";
 import { createEyesWatch, watchEyes } from "../qb/fp/js/eyes.js";
 import { keepEarly, earlyNow, awayFrom, throwRefusal, feetAt, EARLY } from "../qb/fp/js/controls/moves.js";
@@ -117,7 +117,7 @@ test("the tackle's stages come from its times, so a tape shows the same", () => 
 });
 
 // A flow over one prepared snap, with what it asked the page for.
-function flowRig(seed, { catchOnYac = false, hitShake = true } = {}) {
+function flowRig(seed, { catchOnYac = false } = {}) {
   const app = { knobs: { ...KNOBS }, game: null, scenario: null, state: null, flow: null, plan: null, huddle: false, paused: false, lastEntry: null, recorded: false, frames: [], replay: null, loopReplay: null, runFilm: null, afterFilm: null, eventsSeen: 0, lastPhase: null };
   const events = createGameEvents();
   const seen = [];
@@ -125,7 +125,7 @@ function flowRig(seed, { catchOnYac = false, hitShake = true } = {}) {
   const qb = new Proxy({}, { get: () => () => 0 });
   wireSound(events, { calling: false, setSituation: noop, playCall: () => ({ duration: 0 }), cutRadio: noop, qb, sfx: (n) => note(`sfx:${n}`), react: noop, after: (fn) => (fn(), 1), cancelAfter: noop }, { catchOnYac, getState: () => app.state });
   events.on("*", (name, d) => note(name, d));
-  const ui = new Proxy({ radio: new Proxy({}, { get: () => noop }), shake: (k) => note("shake", k), hitShake: hitShake ? (k) => note("shake", k) : undefined, refresh: () => note("refresh"), lowerThird: () => note("card") }, { get: (o, k) => o[k] || (k === "hitShake" || k === "deferSettle" || k === "createPostFilm" || k === "onFilmEnd" || k === "playPostFilmBeforeGrade" || k === "then" ? undefined : noop) });
+  const ui = new Proxy({ radio: new Proxy({}, { get: () => noop }), shake: (k) => note("shake", k), refresh: () => note("refresh"), lowerThird: () => note("card") }, { get: (o, k) => o[k] || (k === "deferSettle" || k === "createPostFilm" || k === "onFilmEnd" || k === "playPostFilmBeforeGrade" || k === "then" ? undefined : noop) });
   const flow = createSnapFlow({ app, events, oracle: { analyze: async () => null, daily: async () => null }, prefs: { playbook: "mccarthy", huddle: false, daily: {} }, savePrefs: noop, tendencies: { observe: noop, finishDaily: noop }, dateKey: "2027-01-04", clock: { now: () => 0, later: () => 0, cancel: noop }, ui });
   const sc = { ...buildScenario(createRng(`flow:${seed}`), { down: 1, togo: 10, los: 30, ballX: 160 / 6, quarter: "Q2", clock: "8:00", score: 0, runCredibility: 0.6 }, KNOBS, { book: "mccarthy" }), motion: null };
   const game = { mode: "daily", knobs: KNOBS, road: false, seedKey: "2027-01-04", snaps: [], stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 }, index: 0, over: false, options: { playbook: "mccarthy", analyze: true }, total: 5, scenarios: [sc], rating: 0 };
@@ -148,7 +148,7 @@ function flowRig(seed, { catchOnYac = false, hitShake = true } = {}) {
     }
     return app.state;
   };
-  return { seed, app, flow, seen, tick, end, of: (w) => seen.filter((e) => e.what === w) };
+  return { app, flow, seen, tick, end, of: (w) => seen.filter((e) => e.what === w) };
 }
 
 test("the flow feels a sack at contact and shows the result at the whistle", () => {
@@ -174,10 +174,6 @@ test("the flow feels a sack at contact and shows the result at the whistle", () 
   assert.ok(r.of(EV.WHISTLE).every((e) => e.t >= T.t1 - 1e-6));
   assert.deepEqual(r.of("card").map((e) => e.phase), ["dead"]);
   assert.ok(!r.of(EV.BEAT).some((e) => e.t > T.t0));
-  // A page whose camera times its own knock keeps the jolt at the whistle.
-  const late = flowRig(r.seed, { hitShake: false });
-  late.end();
-  assert.deepEqual(late.of("shake").map((e) => e.phase), ["dead"]);
 });
 
 test("a tackle after the catch is heard once, at contact", () => {
@@ -214,6 +210,7 @@ test("once he is hit his controls and cues are off", () => {
   assert.equal(earlyNow({ kind: "away", of: s, until: s.t + 1 }, s), "drop");
   assert.equal(throwRefusal("give", s), "");
   assert.deepEqual(lineMarks({ ...s, conflictId: s.defense[0].id }, false), []);
+  assert.equal(sackerOf(s), s.tackle.by);
   assert.equal(M.pocketTime(s), s.tackle.t0);
   const w = { ...createEyesWatch(), looked: true, plays: true, mid: { ai: {} } };
   watchEyes(w, { ...s, lastBeat: s.t + 5 }, DT);
@@ -226,6 +223,7 @@ test("once he is hit his controls and cues are off", () => {
   const r = struggle("scramble", run);
   assert.equal(canManualMove(r), false);
   assert.ok(!pocketMoves(r).slide);
+  assert.equal(sackerOf(r), null);
 
   const src = fs.readFileSync(path.join(ROOT, "qb/fp/js/main.js"), "utf8");
   assert.match(src, /const canPass = .*!s\.tackle/);
@@ -238,29 +236,18 @@ test("a man already down gets a shorter wait before the replay", () => {
   const s = until(struggle("complete", throwOpen), () => false);
   const was = postPlayTiming(s);
   assert.equal(was, POST_PLAY_TIMING.completeTackle);
-  assert.equal(endTiming(s), was, "a fall still to be drawn keeps its time");
-  assert.equal(endTiming(s, true), DOWNED.tackle);
+  assert.equal(endTiming(s), fallsEarly(s) ? DOWNED.tackle : was);
+  assert.equal(endTiming(s, () => false), was, "a fall drawn after the end keeps its time");
+  const sooner = (q) => endTiming(q, () => true);
+  assert.equal(sooner({ result: s.result }), was);
+  assert.equal(sooner(s), DOWNED.tackle);
   assert.ok(DOWNED.tackle.replay < was.replay && DOWNED.tackle.whistle < was.whistle);
   assert.ok(DOWNED.scramble.replay <= POST_PLAY_TIMING.scrambleTackle.replay);
   for (const k of Object.values(DOWNED)) assert.ok(k.whistle < k.replay && k.replay - k.whistle < BANNER_MIN);
   const T = s.tackle;
-  assert.equal(endTiming({ tackle: T, result: { kind: "sack" } }, true), POST_PLAY_TIMING.instant);
-  assert.equal(endTiming({ tackle: T, result: { kind: "complete", oob: true } }, true), POST_PLAY_TIMING.completeOob);
-  assert.equal(endTiming({ tackle: T, result: { kind: "scramble", by: "d" } }, true), DOWNED.scramble);
-
-  const drawn = (z) => new Map([[T.carrier, { chest: [0, 0, z] }]]);
-  const wait = (elapsed = 0) => ({ postPlay: { state: s, elapsed, whistleAt: was.whistle, replayAt: was.replay, settled: false } });
-  const app = { postPlay: null };
-  seeDowned(app, { ...s, phase: "yac" }, drawn(1.5));
-  assert.equal(wasDowned(app, s), false);
-  seeDowned(app, { ...s, phase: "yac" }, drawn(DRAWN_FALL.chest - 0.2));
-  assert.equal(wasDowned(app, s), true);
-  const soon = wait();
-  seeDowned(soon, s, drawn(0.4));
-  assert.deepEqual([soon.postPlay.whistleAt, soon.postPlay.replayAt], [DOWNED.tackle.whistle, DOWNED.tackle.replay]);
-  const after = wait(DRAWN_FALL.late + 0.2);
-  seeDowned(after, s, drawn(0.4));
-  assert.equal(after.postPlay.replayAt, was.replay, "the fall drawn after the end doesn't shorten itself");
+  assert.equal(sooner({ tackle: T, result: { kind: "sack" } }), POST_PLAY_TIMING.instant);
+  assert.equal(sooner({ tackle: T, result: { kind: "complete", oob: true } }), POST_PLAY_TIMING.completeOob);
+  assert.equal(sooner({ tackle: T, result: { kind: "scramble", by: "d" } }), DOWNED.scramble);
 
   const copy = { ...s, offense: s.offense.map((p) => ({ ...p })), defense: s.defense.map((p) => ({ ...p })) };
   withoutRecords(copy);
@@ -311,10 +298,10 @@ test("the breakdown times a sack as the grade does", () => {
   assert.ok(at(["Sacked at 2.71 s."]).includes("2.71 s"));
 });
 
-function directed(s, down = true) {
+function directed(s, early) {
   const heard = [];
   let x = 7;
-  const d = createDirector({ game: () => ({ app: { downed: down ? s.tackle : null } }), ear: { x: s.qb.x, y: s.qb.y, inside: true }, home: () => true, step: () => "step", lift: noop, drop: noop, cut: noop, react: (k) => heard.push({ name: `crowd.${k}`, t: s.t, phase: s.phase }), play: (c) => (c.minor || heard.push({ name: c.name, t: s.t, phase: s.phase }), {}) }, { dice: () => (x = (x * 16807) % 2147483647) / 2147483647 });
+  const d = createDirector({ ear: { x: s.qb.x, y: s.qb.y, inside: true }, home: () => true, step: () => "step", lift: noop, drop: noop, cut: noop, react: (k) => heard.push({ name: `crowd.${k}`, t: s.t, phase: s.phase }), play: (c) => (c.minor || heard.push({ name: c.name, t: s.t, phase: s.phase }), {}) }, { dice: () => (x = (x * 16807) % 2147483647) / 2147483647, early: () => early });
   let frames = 0;
   const tick = (film) => d.tick({ s, frames: ++frames, film, dt: DT, ready: true });
   const play = (each = noop) => {
@@ -333,9 +320,16 @@ function directed(s, down = true) {
 }
 
 test("First Person hears the hit at contact and the fall as he lands", () => {
+  struggle("sack");
+  const up = live(seeds.sack);
+  const late = directed(up, false);
+  const heardUp = late.play();
+  assert.deepEqual(heardUp.filter((h) => h.name === "sack").map((h) => h.phase), ["live"]);
+  const lands = late.d.cues.find((c) => c.name === "bodyfall");
+  assert.ok(lands.t - up.tackle.t1 > 0.3, "a fall drawn after the end lands after it");
   struggle("complete", throwOpen);
   let s = live(seeds.complete);
-  let { d, play } = directed(s);
+  let { d, play } = directed(s, true);
   let thrown = false;
   let heard = play((q) => {
     if (!thrown && q.t >= q.drop.setTime) {
@@ -356,12 +350,6 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   assert.ok(heard.some((h) => /^hit/.test(h.name) && h.phase === "yac"));
 
   s = live(seeds.sack);
-  ({ d, play } = directed(s, false));
-  play();
-  const stands = d.cues.find((c) => c.name === "bodyfall");
-  assert.ok(stands.t - s.tackle.t1 > 0.3, "a body still drawn standing lands after the end");
-
-  s = live(seeds.sack);
   ({ d, play } = directed(s));
   heard = play();
   assert.deepEqual(heard.filter((h) => h.name === "sack").map((h) => h.phase), ["live"]);
@@ -375,7 +363,7 @@ test("First Person hears the hit at contact and the fall as he lands", () => {
   assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.light - 1 }), "hitLight");
   assert.equal(tackleHit({ kind: "wrap", close: 5 }), "hit");
   assert.equal(tackleHit({ kind: "wrap", close: TACKLE_SOUND.heavy + 1 }), "hitHeavy");
-  assert.equal(tackleHit({ kind: "hit", close: 1 }), "hit");
+  assert.equal(tackleHit({ kind: "hit", close: 7 }), "hit");
 });
 
 test("2D figures go down with the tackle, live and on the tape", () => {

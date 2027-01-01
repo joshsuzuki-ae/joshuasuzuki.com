@@ -15,6 +15,7 @@
 // }
 import { TOUCHED, afterTape, bounces, missBounces, stripBounces } from "./bounces.js";
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { fallsEarly } from "../interface/early-fall.js";
 import { FLAG_ANSWER, FLAG_BLOW, FLAG_VERDICT, FLAG_WHISTLE, flagVerdict, mayFlag } from "./screen-picture.js";
 
 const WIDTH = 160 / 3;
@@ -71,7 +72,7 @@ export function hitFor(closing) {
 }
 // A tackle played out before the whistle (sim/contact.js): closing speeds
 // (yd/s) of a light and a heavy one, and seconds around it.
-export const TACKLE_SOUND = { light: 2.2, heavy: 9, heavyHit: 14, soft: 4, lands: 0, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
+export const TACKLE_SOUND = { light: 1.4, heavy: 15, heavyHit: 8.5, soft: 1.5, lands: 0, pile: 0.2, whistle: 0.25, whistleMine: 0.3, cheer: 0.05, breath: 0.5 };
 
 export function tackleHit(T) {
   const v = T.close || 0;
@@ -103,7 +104,7 @@ function nearest(list, p, reach = Infinity, ok = null) {
   return best;
 }
 
-export function createDirector(out, { dice = Math.random } = {}) {
+export function createDirector(out, { dice = Math.random, early = fallsEarly } = {}) {
   let play = null;
   let feet = new Map();
   let stepAt = -1;
@@ -341,12 +342,6 @@ export function createDirector(out, { dice = Math.random } = {}) {
     out.lift(v);
   }
 
-  // Whether the picture has already taken him down (interface/contact-flow.js).
-  function downed(s) {
-    const g = out.game && out.game();
-    return !!s.tackle && !!g && !!g.app && g.app.downed === s.tackle;
-  }
-
   // Contact: the hit now, and the next man to join in.
   function watchTackle(now) {
     const s = play.s;
@@ -394,7 +389,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
     let spot = s.qb;
     let whistle = 0.6;
     // He lands as the play ends, or after it where the fall is drawn then.
-    const down = !!play.tackled && downed(s);
+    const down = !!play.tackled && !!early(s);
 
     if (r.kind === "incomplete") {
       const tail = s.incompleteTail;
@@ -415,7 +410,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
         cue("tip", now + 0.05, at(s.qb, { held: true }));
         stripBounces(s, drawn()).forEach((h, i) => cue("bounce", now + h.t, { x: h.x, y: h.y, gain: h.hard, held: true, nth: i, ...(i ? { minor: true } : null), ...(h.note ? { note: h.note } : null) }));
       }
-      cheer(kind, now + (play.tackled ? TACKLE_SOUND.cheer : 0.12), facts);
+      cheer(kind, now + (down ? TACKLE_SOUND.cheer : 0.12), facts);
       whistle = down ? TACKLE_SOUND.whistleMine : 0.55;
     } else if (kind) {
       if ((r.kind === "complete" || r.kind === "int") && !play.caught) caught(now, r.kind === "int");
@@ -462,7 +457,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
       if (flagged) {
         whistle = FLAG_BLOW;
         cheer(kind, now + FLAG_ANSWER, { ...facts, why: s.result.why, yards: s.result.yards || 0, how: s.result.kind });
-      } else if (r.kind !== "int") cheer(kind, now + (scored || play.tackled ? TACKLE_SOUND.cheer : 0.2), facts);
+      } else if (r.kind !== "int") cheer(kind, now + (scored || down ? TACKLE_SOUND.cheer : 0.2), facts);
       else if (r.pick6) cheer("int", now + 0.05, { ...facts, again: true });
     }
     // The official nearest the spot.
