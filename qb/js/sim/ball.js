@@ -1,14 +1,18 @@
 import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
 import { angleDiff, clamp, pointSegment } from "./geom.js";
-import { hypot, atan2, sin, cos } from "./math.js";
+import { hypot, atan2, sin, cos, log, exp } from "./math.js";
+import { createRng } from "./rng.js";
 
+// `time`: flight time as a share of the measured fit (fitTime), every 5 yards
+// from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
+// where a throw of that kind usually arrives; each throw varies around it.
 export const THROW_TYPES = {
-  bullet: { name: "Bullet", vh: 23, catchZ: 1.45, sd: 0 },
-  touch: { name: "Touch", vh: 17, catchZ: 1.7, sd: 0.12 },
-  lob: { name: "Lob", vh: 13, catchZ: 2.0, sd: 0.3 },
+  bullet: { name: "Bullet", vh: 22, catchZ: 1.5, sd: 0, time: [0.97, 0.965, 0.97, 0.97, 0.97, 0.965, 0.96, 0.965, 0.97, 0.965, 0.96, 0.955] },
+  touch: { name: "Touch", vh: 20.5, catchZ: 1.65, sd: 0.12, time: [1.04, 1.015, 1.01, 1.01, 1.0, 0.995, 1.0, 1.015, 1.03, 1.02, 1.01, 1.0] },
+  lob: { name: "Lob", vh: 18.5, catchZ: 1.8, sd: 0.3, time: [1.14, 1.11, 1.1, 1.1, 1.09, 1.09, 1.09, 1.1, 1.1, 1.09, 1.08, 1.08] },
 };
 
-const RELEASE_Z = 2.05;
+const RELEASE_Z = 2.2;
 // A shovel flip, underhand from about belt height.
 const FLIP_Z = 1.0;
 // The farthest he throws it in the air, in yards, at full arm.
@@ -24,25 +28,62 @@ export function runReach(knobs, run) {
   return MAX_AIR * knobs.arm * (run.reach || 1);
 }
 
-// Horizontal speed for a throw of `dist` yards. Long bullets lose some
-// flatness (nobody throws 50 yards on a line); deep lobs and touch throws go
-// out harder, or a lob over a go route could never catch the receiver.
-export function throwSpeed(typeKey, dist, armScale = 1) {
-  const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
-  const k = typeKey === "bullet" ? clamp(1.05 - dist / 220, 0.82, 1.05) : typeKey === "lob" ? clamp(0.9 + dist / 150, 1, 1.25) : typeKey === "touch" ? clamp(0.9 + dist / 150, 1, 1.2) : 1;
-  return type.vh * armScale * k;
+// Typical flight time of a real throw over `dist` yards (fitted to about
+// 5,000 tracked completions): quick and flat up close, bending up past 22.
+const FIT = { a: 0.22627, s1: 0.03041, s2: 0.05808, x0: 22.27233, w: 2.79864 };
+const fitAt = (d) => {
+  const z = (d - FIT.x0) / FIT.w;
+  return FIT.a + FIT.s1 * d + (FIT.s2 - FIT.s1) * FIT.w * (z > 30 ? z : log(1 + exp(z)));
+};
+const FIT_6 = fitAt(6);
+export function fitTime(dist) {
+  return dist < 6 ? (Math.max(0, dist) * FIT_6) / 6 : fitAt(dist);
 }
+
+// Flight time of a throw of `typeKey` over `dist` yards.
+export function flightTime(typeKey, dist, armScale = 1) {
+  const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
+  const u = clamp((dist - 5) / 5, 0, 11);
+  const i = Math.min(10, Math.floor(u));
+  const k = type.time[i] + (type.time[i + 1] - type.time[i]) * (u - i);
+  return Math.max(0.18, (fitTime(dist) * k) / armScale);
+}
+
+// Average horizontal speed for a throw of `dist` yards.
+export function throwSpeed(typeKey, dist, armScale = 1) {
+  const d = Math.max(0.5, dist);
+  return d / flightTime(typeKey, d, armScale);
+}
+
+// How this snap's throw to one man differs from the usual: a little harder
+// or softer (`arm`, a scale on the arm) and higher or lower at the catch
+// (`dz`). The lead and the throw read the same one.
+const ARM_SPREAD = 0.09; // about 7% either way in flight time
+const Z_SPREAD = 0.2;
+export function throwFeel(state, id) {
+  if (!id || state.physics !== 2) return NO_FEEL;
+  if (!state.feel) state.feel = {};
+  let f = state.feel[id];
+  if (!f) {
+    const g = createRng(`${state.setup ? state.setup.seed : 1}:feel:${id}`);
+    const u = () => g.next() + g.next() - 1; // -1..1, peaked in the middle
+    f = state.feel[id] = { arm: 1 + u() * ARM_SPREAD * 1.4, dz: u() * Z_SPREAD * 1.4 };
+  }
+  return f;
+}
+const NO_FEEL = { arm: 1, dz: 0 };
 
 // Solve the arc for a throw from `from` to `to` at a throw type, returning
 // flight time, initial vertical speed and apex height.
-export function solveArc(from, to, typeKey, armScale = 1, releaseZ = RELEASE_Z) {
+export function solveArc(from, to, typeKey, armScale = 1, releaseZ = RELEASE_Z, catchZ = null) {
   const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
   const dist = hypot(to.x - from.x, to.y - from.y);
-  const vh = throwSpeed(typeKey, dist, armScale);
-  const T = Math.max(0.18, dist / vh);
-  const vz0 = (type.catchZ - releaseZ + 0.5 * GRAVITY * T * T) / T;
+  const T = flightTime(typeKey, dist, armScale);
+  const vh = dist / T;
+  const z = catchZ ?? type.catchZ;
+  const vz0 = (z - releaseZ + 0.5 * GRAVITY * T * T) / T;
   const apex = vz0 > 0 ? releaseZ + (vz0 * vz0) / (2 * GRAVITY) : releaseZ;
-  return { dist, vh, T, vz0, apex, catchZ: type.catchZ };
+  return { dist, vh, T, vz0, apex, catchZ: z, releaseZ };
 }
 
 export function ballHeightAt(ball, s) {
@@ -119,10 +160,12 @@ export function launch(state, aim, typeKey, opts, rng) {
     if (opts.minY != null && target.y < opts.minY) target.y = opts.minY;
   };
   hold();
-  const armScale = opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit) : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
+  const feel = throwFeel(state, opts.targetId);
+  const armScale = (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit) : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm) * feel.arm;
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
-  let arc = solveArc(from, target, typeKey, armScale, releaseZ);
+  const catchZ = clamp((THROW_TYPES[typeKey] || THROW_TYPES.bullet).catchZ + feel.dz, 1.3, 2.0);
+  let arc = solveArc(from, target, typeKey, armScale, releaseZ, catchZ);
   // Wind pushes the ball in proportion to its hang time squared; the higher
   // the arc, the more it rides. Throwaways sail too, but nobody's catching them.
   const w = state.weather ? state.weather.wind : null;
@@ -135,7 +178,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     target.y += dy;
     hold();
     drift = hypot(dx, dy);
-    arc = solveArc(from, target, typeKey, armScale, releaseZ);
+    arc = solveArc(from, target, typeKey, armScale, releaseZ, catchZ);
   }
   const targetRec = opts.targetId && state.byId ? state.byId[opts.targetId] : null;
   const releaseDef = {};
