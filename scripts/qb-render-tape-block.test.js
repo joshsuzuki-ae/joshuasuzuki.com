@@ -230,3 +230,33 @@ test("once a tackle is made a released rusher goes round his blocker without a s
     assert.ok(deep < 0.1, `overlap ${deep}`);
   }
 });
+
+test("in the shaped pocket the picture underneath sends him by the shoulder shown", async () => {
+  const { freedState } = await load("../../../js/gameday/motion.js");
+  for (const winSide of [1, -1]) {
+    const g = stage({ winSide: -winSide, shedAt: 2.4, edge: true });
+    Object.assign(g.b.rush, { hip: 0, onT: 0, side: 1 });
+    Object.assign(g.s, { pocket: {}, ballX: 18, offense: [g.a], byId: { a: g.a, b: g.b, h: { x: 21.5, y: 40 } }, qb: { x: 20, y: 34 } });
+    g.s.blocks.push({ by: "h", on: "b", t0: 0.5, t1: 1, kind: "double" });
+    const read = M.read.createReader(g.spec);
+    assert.ok(read.rounds());
+    assert.equal(read.helper(), null, "not before he joins");
+    g.s.t = 0.6;
+    assert.deepEqual(read.helper(), [21.5, 40]);
+    g.s.t = 0;
+    const c = M.fight.fight(g.spec);
+    for (let i = 0; i < 150; i++) {
+      g.s.t += DT;
+      if (g.s.t > 0.5) g.b.rush.winSide = winSide;
+      g.b.rush.hip = Math.min(1, Math.max(0, (g.s.t - 1.8) / 0.6));
+      const won = g.s.t >= 2.4;
+      if (won) { g.b.rush.phase = "free"; g.s.blocks[0].t1 = 2.4; g.a.down = 0.25 - (g.s.t - 2.4); g.a.block = { rusherId: "b", engaged: false }; }
+      c.step(g.A, g.B, won ? "shed" : null);
+    }
+    assert.ok((chest(c.poses[1])[0] - chest(c.poses[0])[0]) * winSide > 0.3, "follows the side named last");
+    assert.ok(freedState(g.s, g.b).by[0] * winSide > 0, "and is drawn going by it");
+  }
+  // Level with the quarterback an outside win goes deep.
+  const k = M.read.shoulderOf(4, 0, -1, true);
+  assert.ok(k < 0 && M.read.shoulderOf(4, 0, 1, false) === 1);
+});

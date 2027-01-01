@@ -4,6 +4,7 @@
 import { blockAt, replayed, meshOf, tackleAt } from "../../../sim-read.js";
 import { hash } from "../../math.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
+import { freedState, showShed } from "../../../../../js/gameday/motion.js";
 
 export const RUSHES = ["speed", "power", "inside", "swim"];
 const ALIAS = { bull: "power", counter: "inside", spin: "inside", rip: "speed", edge: "speed", longarm: "power" };
@@ -62,6 +63,20 @@ export const rushOf = (r) => nameOf(r && r.move);
 // `d.rush.winSide` is +1 or -1 along world x.
 const sideOf = (r) => (r && Number.isFinite(r.winSide) && r.winSide !== 0 ? Math.sign(r.winSide) : 0);
 const sat = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+// Seconds each move takes to get onto the hip in the shaped pocket, a
+// little ahead of the simulation's own 0.42-0.78.
+const BUILD = { speed: 0.8, power: 0.55, inside: 0.7, swim: 0.6 };
+
+// The shoulder a winner in the shaped pocket goes by, given [dx, dy] his
+// way to the quarterback and `w` the side named in world x: 1 to the left
+// of that way. Coming in level with the quarterback, a win off the outside
+// (`deep`) bends round the deep side and one inside goes by upfield.
+export function shoulderOf(dx, dy, w, deep) {
+  const d = hypot2(dx, dy);
+  if (d < 1e-3 || !w) return 0;
+  return (-dy * w + (deep ? -0.5 : 0.5) * dx) / d > 0 ? 1 : -1;
+}
+
 // How long an ordinary rep holds on the measured clock, should the snap
 // itself say too little.
 const USUAL = 3.6;
@@ -85,8 +100,9 @@ export function createReader(spec) {
   const rec = s0 ? recordOf(s0, a, b) : null;
   const r0 = rush();
   const kept = !!r0 && "shedAt" in r0;
-  let seenE = -1, seenT = 0, stalled = false, was = Infinity, told = sideOf(rec) || sideOf(r0), odds = 0.5;
-  const way = [0, 0, 0], aim = [0, 0, 0], usual = kept ? usualOf(s0, b) : USUAL;
+  const shaped = kept && (Number.isFinite(r0.hip) || "onT" in r0 || !!(s0 && s0.pocket));
+  let shown = 0, shownAt = 0, seenE = -1, seenT = 0, stalled = false, was = Infinity, told = sideOf(rec) || sideOf(r0), odds = 0.5;
+  const way = [0, 0, 0], aim = [0, 0, 0], mate = [0, 0], usual = kept ? usualOf(s0, b) : USUAL;
   const snap = s0 ? `${s0.setup ? s0.setup.seed : ""}|${s0.los}|${s0.togo}` : "";
   // His place among the rushers of the snap, the same however it is drawn.
   let nth = -1, all = -1;
@@ -116,12 +132,21 @@ export function createReader(spec) {
     if (replayed(s) || !Number.isFinite(r.winT) || !Number.isFinite(r.engagedT) || r.phase !== "engaged") return said;
     if (r.engagedT !== seenE) { seenE = r.engagedT; seenT = s.t; stalled = false; } else if (s.t - seenT > 0.2) stalled = true;
     if (stalled) return Infinity;
-    const c = s.pocketCollapse || 0, rate = 1 + c * 0.8, need = Math.max(0, r.winT - r.engagedT);
+    const c = s.pocketCollapse || 0, wear = shaped ? 1.3 : 0.8, rate = 1 + c * wear, need = Math.max(0, r.winT - r.engagedT);
     const r0 = rate + (s.qbDrift || 0) * 0.6 * (r.edge ? 1 : 0.2);
     // A clock kept some other way is taken at its word.
     if (Math.min(Math.abs(need / rate - said), Math.abs(need / r0 - said)) > 0.08) return said;
-    // The collapse grows 0.9 a second up to 1.2, and the clock with it.
-    const g = 0.72, span = c > 0 && c < 1.2 ? (1.2 - c) / 0.9 : 0, got = r0 * span + 0.5 * g * span * span;
+    // The collapse grows 0.9 a second up to 1.2, from 0.35 s after the
+    // last beat, and the clock with it.
+    const wait = shaped && !(c > 0) && Number.isFinite(s.lastBeat) ? Math.max(0, s.lastBeat + 0.35 - s.t) : 0;
+    if (wait > 0) {
+      if (need <= r0 * wait) return need / r0;
+      return wait + worn(need - r0 * wait, r0, 0, wear);
+    }
+    return worn(need, r0, c, wear);
+  }
+  function worn(need, r0, c, wear) {
+    const g = 0.9 * wear, span = (c > 0 || shaped) && c < 1.2 ? (1.2 - c) / 0.9 : 0, got = r0 * span + 0.5 * g * span * span;
     if (need <= got) return (Math.sqrt(r0 * r0 + 2 * g * need) - r0) / g;
     return span + (need - got) / (r0 + g * span);
   }
@@ -162,6 +187,8 @@ export function createReader(spec) {
     won() {
       const s = stateOf(spec), r = rush();
       if (!s || !r || !kept || !open(s) || r.phase === "engaged" || b.down > 0) return false;
+      // Brushed free by a quarterback on the move, he is given the moment.
+      if (shaped && Number.isFinite(r.shedAt) && Math.abs(s.t - r.shedAt) < 0.2 && r.blockerId === a.id) return true;
       return was < 0.35;
     },
     // The world direction the rusher means to go round in, or null.
@@ -176,39 +203,65 @@ export function createReader(spec) {
       }
       return (spec.byWay && spec.byWay()) || null;
     },
-    // Whether the simulation carries him round the blocker itself.
-    rounds: () => { const r = rush(); return !!r && Number.isFinite(r.hip); },
-    // Where it does not say so: how far off the line from the quarterback
-    // the pair stands. Such a simulation works him off that line early.
-    // Zero when the quarterback is too near or running for it to tell.
-    askew() {
-      const s = stateOf(spec), q = s && s.qb;
-      if (!kept || !told || !q || !open(s) || hypot2(q.vx || 0, q.vy || 0) > 3) return 0;
-      const qx = a.x - q.x, qy = a.y - q.y, dx = b.x - a.x, dy = b.y - a.y;
-      if (hypot2(qx, qy) < 2 || hypot2(dx, dy) < 0.4) return 0;
-      return Math.abs(Math.atan2(qx * dy - qy * dx, qx * dx + qy * dy));
+    // Whether the simulation carries him round the blocker itself, as the
+    // shaped pocket does.
+    rounds: () => shaped,
+    // The side named now, in world x. It may change early in a rep.
+    named: () => sideOf(rec) || sideOf(rush()) || told,
+    // Seconds before the win that this move starts for the hip.
+    build(name) { return BUILD[name] || 0.6; },
+    // How far onto the hip the simulation has him, 0..1, or null where
+    // that is not kept.
+    hip() {
+      const s = stateOf(spec), r = rush();
+      return s && r && !replayed(s) && r.phase === "engaged" && Number.isFinite(r.hip) ? sat(r.hip) : null;
     },
-    // Where round the blocker that will take him, as a world direction.
-    roundTo(wide) {
-      const s = stateOf(spec), q = s && s.qb, w = sideOf(rec) || sideOf(rush()) || told;
-      if (!q || !w) return null;
-      let ux = a.x - q.x, uy = Math.max(1.5, a.y - q.y);
-      const l = hypot2(ux, uy);
-      ux /= l; uy /= l;
-      // Crossing a tackle's face he goes upfield of him.
-      if (wide && ux * w < -0.3) { ux = 0; uy = 1; }
-      let px = uy, py = -ux;
-      if (px * w < 0) { px = -px; py = -py; }
-      way[0] = ux * 0.3 + px * 0.95; way[1] = uy * 0.3 + py * 0.95;
-      return way;
+    // The shoulder he will come out by `ahead` seconds from now: 1 to the
+    // left of his way to the quarterback, -1 to the right, 0 unknown.
+    shoulder(ahead = 0) {
+      const s = stateOf(spec), q = s && s.qb, r = rush(), w = sideOf(rec) || sideOf(r) || told;
+      if (!q || !r || !w) return 0;
+      const h = Math.min(0.7, Math.max(0, ahead));
+      const dx = q.x - b.x + ((q.vx || 0) - (b.vx || 0)) * h, dy = q.y - b.y + ((q.vy || 0) - (b.vy || 0)) * h;
+      const out = r.side || Math.sign(b.x - (s.ballX ?? 26.65)) || 1;
+      return shoulderOf(dx, dy, w, w === out);
     },
-    // Across his way to the quarterback, on the side he is carried round.
-    roundBy(wide) {
-      const T = this.roundTo(wide), s = stateOf(spec), q = s && s.qb;
-      if (!T) return null;
-      const dx = q.x - b.x, dy = q.y - b.y, l = hypot2(dx, dy) || 1, k = -dy * T[0] + dx * T[1] >= 0 ? 1 : -1;
-      way[0] = (-dy / l) * k; way[1] = (dx / l) * k;
-      return way;
+    // Tells the drawing underneath which shoulder he is shown taking, for
+    // a win due `ahead` seconds from now, so that it sends him by that one
+    // (showShed in gameday/motion.js). 0 takes it back.
+    show(k, ahead = 0) {
+      const s = stateOf(spec);
+      if (!s || !b || !kept || replayed(s)) return;
+      const at = s.t + (Number.isFinite(ahead) ? ahead : 0);
+      if (k === shown && (!k || Math.abs(at - shownAt) < 0.1)) return;
+      shown = k; shownAt = at;
+      showShed(b, a.id, k, at);
+    },
+    // The shoulder the drawing underneath sends him by, once he has won,
+    // counted the same way. 0 while that is not known.
+    drawn() {
+      const s = stateOf(spec);
+      if (!s || !s.byId || !s.qb || !a.block || s.phase !== "live") return 0;
+      const F = freedState(s, a, replayed(s)), g = F && F.rusherId === b.id && F.givesAll;
+      if (!g) return 0;
+      // He gives way to the other side.
+      const c = g[0] * (s.qb.y - b.y) - g[1] * (s.qb.x - b.x);
+      return Math.abs(c) < 1e-3 ? 0 : c > 0 ? 1 : -1;
+    },
+    // A second blocker the simulation has on this rusher, in the pair's
+    // yards, or null.
+    helper() {
+      const s = stateOf(spec), L = s && s.blocks;
+      if (!Array.isArray(L) || !s.byId) return null;
+      for (let i = L.length - 1; i >= 0; i--) {
+        const r = L[i];
+        if (!r || r.kind !== "double" || r.on !== b.id || r.by === a.id || s.t < r.t0 || (r.t1 != null && s.t > r.t1)) continue;
+        const h = s.byId[r.by];
+        if (!h || !Number.isFinite(h.x)) return null;
+        mate[0] = h.x / scale; mate[1] = h.y / scale;
+        return mate;
+      }
+      return null;
     },
     // Whether the simulation itself takes him round that way.
     told: () => !!(sideOf(rec) || sideOf(rush()) || told),
