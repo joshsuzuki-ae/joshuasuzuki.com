@@ -252,13 +252,13 @@ function fit(Q, style) {
   const setAt = R.setAt || 0, byDrift = clamp(when(D - drift), Math.min(stop - 0.3, Q.go + 0.3), stop);
   const L0 = (setAt ? clamp(setAt - 0.03, byDrift - 0.2, byDrift + 0.2) : byDrift) + vary(R.seed, 2, 0.02);
   const Flo = Q.joined ? Q.go + Q.wait : Math.max(Q.go + 0.16, 0.2);
-  const Fhi = Math.max(Flo + 0.02, Math.min(when(Q.at[Q.lead ? 1 : 0] + 0.64 + 0.6), Q.go + (Q.joined ? Q.wait + 0.12 : 0.75)));
+  const Fhi = Math.max(Flo + 0.02, Math.min(when(Q.at[Q.lead ? 1 : 0] + 0.64 + 0.6), Q.go + (Q.eased ? Q.wait + 0.3 : Q.joined ? Q.wait + 0.12 : 0.75)));
   let F0 = Q.joined ? Flo + 0.03 : R.under ? Q.go + 0.44 : Math.max(Q.go + 0.26, Math.min(R.snap + 0.3, Q.go + 0.42));
   F0 = clamp(F0 + vary(R.seed, 3, 0.03), Flo, Fhi);
   const nat = (L0 - F0) / I0 + 1;
   const want = Q.want;
   const odd = want ? (want % 2 ? want : want - 1) : 0;
-  const [cLo, cHi] = Q.joined ? [3.2, 4.8] : R.under ? [want && want <= 3 ? (setAt ? 3.25 : 3.0) : 3.3, 4.25] : [3.3, 4.5];
+  const [cLo, cHi] = Q.eased ? [2.6, 4.0] : Q.joined ? [3.2, 4.8] : R.under ? [want && want <= 3 ? (setAt ? 3.25 : 3.0) : 3.3, 4.25] : [3.3, 4.5];
 
   const counts = new Set();
   const near = clamp(2 * Math.round((nat - 1) / 2) + 1, 1, 11);
@@ -266,6 +266,7 @@ function fit(Q, style) {
     // The back foot stops him, so which foot leads sets odd or even.
     const mid = clamp(2 * Math.round((nat - (Q.lead ? 2 : 1)) / 2) + (Q.lead ? 2 : 1), Q.lead ? 2 : 1, 12);
     for (const c of [mid - 2, mid, mid + 2]) if (c >= 1 && c <= 13 && (c > 1 || D < 2.2)) counts.add(c);
+    if (Q.eased) { counts.add(Q.lead ? Math.max(2, odd - 1) : odd); if (Q.lead) counts.add(odd + 1); }
     if (!counts.size) counts.add(Q.lead ? 2 : 3);
   } else {
     for (const c of [near - 2, near, near + 2, odd, odd - 2, odd + 2]) if (c >= 1 && c <= 13 && (c > 1 || D < 2.2)) counts.add(c);
@@ -295,7 +296,11 @@ function fit(Q, style) {
   for (const n of counts) for (const tail of [0, 1]) {
     if (n === 1 && !tail && D > 0.42) continue;
     let base = 0;
-    if (want) {
+    if (Q.eased) {
+      // Leading with the front foot he has one step fewer to take.
+      const aim = Q.lead ? Math.max(2, D < 1.6 ? odd - 1 : odd + 1) : odd;
+      base += (Math.abs(n - aim) / 2) * (Q.lead ? 1.5 : 2.5) + (tail && n > 1 ? (Q.lead ? 1 : 2.5) : 0);
+    } else if (want) {
       const dn = Math.abs(n - odd) / 2;
       // Ground no three strides cover takes more of them.
       const far = n > odd && odd >= 3 ? smooth(1.15, 1.3, D / odd) : 0;
@@ -314,7 +319,7 @@ function fit(Q, style) {
         for (let i = 0; i <= 8; i++) { const F = lerp(f0, f1, i / 8); tryIt(K, F, tail ? F + I0 : F, gv, base); }
         continue;
       }
-      const nf = Q.joined ? 3 : 7, nl = 8;
+      const nf = Q.eased ? 5 : Q.joined ? 3 : 7, nl = 8;
       for (let j = 0; j < nl; j++) {
         const L = L0 + lerp(tail ? -0.45 : -0.24, tail ? 0.04 : 0.2, j / (nl - 1));
         for (let i = 0; i < nf; i++) {
@@ -364,10 +369,11 @@ export function planDrop(R, k, size = 1, join = null) {
     jit: Array.from({ length: 16 }, (_, i) => vary(seed, 40 + i, 0.025)),
   };
   if (joined) Q.I0 = 1 / clamp(2.9 + 0.3 * peak, 3.6, 4.3);
-
+  // Out of the gun the whole drop comes after the fake, at the count called.
+  if (joined && R.laid && !R.under && R.called > 0) { Q.eased = true; Q.want = R.called; Q.I0 = 1 / clamp(2.6 + 0.35 * peak, 3.0, 3.6); }
 
   // A style chosen for a shorter count than this gives way to one for it.
-  const S = styleOf(R, D, peak, called, screen && called >= 5 && R.steps < 5);
+  const S = styleOf(R, D, peak, Q.eased ? Q.want : called, screen && called >= 5 && R.steps < 5);
   let T = fit(Q, S.style);
   // Left to choose, and where feet cannot meet and part over ground
   // covered this fast, he crosses over.
@@ -631,6 +637,7 @@ export function swingAt(st, A, tx, ty, x, o, cv = null) {
   const e = carry(x, cv ? 0 : m0, m1);
   o.x = A[0] + (tx - A[0]) * e + st.bx * soft; o.y = A[1] + (ty - A[1]) * e + st.by * soft;
   let d = st.to[2] - A[2]; d = Math.atan2(Math.sin(d), Math.cos(d));
+  if (st.round && d * st.round < -1.2) d += st.round * 2 * Math.PI;
   o.yaw = A[2] + d * ease(x);
   if (cv) {
     const w = x * (1 - x) * (1 - x);

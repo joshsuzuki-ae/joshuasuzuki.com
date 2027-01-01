@@ -21,7 +21,7 @@ test.before(async () => {
   const files = {
     E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "fp/js/view.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
     core: "gfx/anim/core.js", gltf: "gfx/anim/gltf.js", lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js",
-    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js", escape: "gfx/anim/layers/drop/escape.js", work: "gfx/anim/layers/drop/work.js",
+    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js", escape: "gfx/anim/layers/drop/escape.js", work: "gfx/anim/layers/drop/work.js", fake: "gfx/anim/layers/drop/fake.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -199,9 +199,9 @@ test("scrambles are shaped on the newer physics, by the acceleration seen", () =
 });
 
 // ---- On a real snap.
-function snap({ formation = "gunTrips", concept = "verts", moves = [], throwAt = 0, seed = 11, style, still = false } = {}) {
+function snap({ formation = "gunTrips", concept = "verts", moves = [], throwAt = 0, seed = 11, style, still = false, dir = 1 } = {}) {
   const { command, step, createSnap, autoThrowType } = M.E;
-  const s = createSnap({ seed, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "drive", coverage: "cover3",
+  const s = createSnap({ seed, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir, down: 1, togo: 10, formation, concept, kill: "drive", coverage: "cover3",
     ...M.O.SNAP_OPTIONS, playerEyes: true });
   command(s, { type: "set" });
   command(s, { type: "snap" });
@@ -245,7 +245,7 @@ function drawer(P, extra = {}) {
     const m = d.men.find((x) => x.id === P.s.qb.id);
     assert.ok(m.fk.gp.every(Number.isFinite), "finite pose");
     const C = m.qb, D = C.drop || null, at = (b) => M.sk.toWorld(m.frame, M.sk.P(m.fk, b));
-    return { t: C.t, C, D, G: D && D.G, on: !!(D && D.on), stage: D ? D.stage : "", move: D && D.move, free: !!C.free, root: [C.X, C.Y], k: C.k,
+    return { t: C.t, C, D, hip: C.hipOut - Math.PI / 2, over: !!(m.exch && m.exch.on), G: D && D.G, on: !!(D && D.on), stage: D ? D.stage : "", move: D && D.move, free: !!C.free, root: [C.X, C.Y], k: C.k,
       chest: Math.PI / 2 - C.chestOut, up: C.feet.map((ft) => !!ft.sw), feet: C.feet.map((ft) => [ft.x, ft.y]), joints: [at(1), at(14), at(24)], raw: Array.from(m.fk.gp) };
   };
 }
@@ -503,5 +503,128 @@ test("steering out of a hitch hands him over on the breakout", () => {
   assert.ok(out.length > 20 && out.every((f) => !f.on));
   assert.ok(Math.abs(out[0].t - s.free.broke) < 0.04, `handed over at ${out[0].t} for ${s.free.broke}`);
   assert.equal(out[out.length - 1].C.free.soft, 1);
+  assert.ok(pop(F.slice(5)) < 0.25, `pop ${pop(F.slice(5))}`);
+});
+
+// ---- Fakes the simulation lays out (s.playAction).
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const turned = (F) => F.reduce((a, f, i) => (i ? a + wrap(f.hip - F[i - 1].hip) : a), 0);
+
+test("a laid fake is read from its record, and a boot sets where its second leg ends", () => {
+  const { laidOf, readDrop } = M.read;
+  const s = drop({ D: 3, t0: 0.1, t1: 2.6, steps: 7, style: "roll", kind: "center" });
+  const rec = (o = {}) => ({ kind: "boot", side: 1, rb: 7, t: 1.2, qb: { x: 20, y: 36 }, at: { x: 21, y: 35.5 }, ...o });
+  const legs = [{ t0: 0.1, t1: 1.2 }, { t0: 1.2, t1: 2.6, x1: 18, y1: 33 }];
+  const boot = { ...s, drop: { ...s.drop, fake: 1.2, boot: true }, bootSide: -1, dropTarget: { x: 13, y: 33 }, dropPlan: { legs }, playAction: rec() };
+  const L = laidOf(boot);
+  assert.equal(L.boot, -1);
+  assert.equal(L.from, 1);
+  assert.deepEqual(L.set, { x: 18, y: 33 });
+  assert.equal(L.end, 2.6);
+  assert.equal(laidOf(boot), L, "read once");
+  assert.equal(readDrop(boot, 1.3), null, "no planned drop on a boot");
+  const bare = laidOf({ ...boot, dropPlan: null, dropPath: null, playAction: rec({ rb: null }) });
+  assert.equal(bare.id, null, "with no back");
+  assert.equal(bare.path.length, 3, "a path from the three spots");
+  assert.equal(laidOf({ ...boot, playAction: rec({ cross: true }) }).from, -1);
+  assert.equal(laidOf({ ...boot, physics: 1 }), null);
+  assert.equal(laidOf({ ...boot, playAction: rec({ t: NaN }) }), null);
+  assert.equal(laidOf({ ...boot, playAction: rec({ qb: null }) }), null);
+  assert.equal(laidOf({ ...boot, drop: { ...boot.drop, mesh: 1 } }), null);
+
+  // Out of the gun the whole called count follows the fake.
+  for (const [D, T] of [[1.3, 1.1], [1.6, 1.25], [1.9, 1.35]]) {
+    const g = drop({ D, t0: 1.05, t1: 1.17 + T, steps: 3, style: "shuffle" });
+    g.drop.fake = 1.05; g.playAction = rec({ kind: "drop", t: 1.05, qb: { x: 20, y: 35 }, at: { x: 21, y: 35.3 } });
+    const R = readDrop(g, 1.17);
+    assert.ok(R.laid && R.called === 3);
+    const G = M.plan.planDrop(R, 1, 1, { lead: 1, at: [[19.8, 35.1], [20.2, 34.9]], wait: 0.24, rem: 0 });
+    assert.equal(G.n, 3, `${D} yd over ${T} s`);
+    assert.equal(G.style, "shuffle");
+  }
+});
+
+test("he opens toward a laid fake and drops out of it", () => {
+  for (const [formation, concept, dir] of [["ucDoubles", "paShot", 1], ["ucDoubles", "drift", -1], ["gunDoubles", "overWheel", 1], ["gunTrips", "paShot", -1]]) {
+    const P = snap({ formation, concept, dir, still: true }), s = P.s, what = `${concept} ${formation}`;
+    const L = M.read.laidOf(s);
+    if (!L) continue;
+    const F = live(P, L.end + 0.6), at = near(F, L.t), way = -L.from;
+    const j = F.findIndex((f) => f.on);
+    assert.ok(j > 0 && F[j].t > L.t - 0.3 && F[j].t < L.t + 1, `${what}: joined at ${j > 0 && F[j].t}`);
+    assert.equal(F[F.length - 1].stage, "pocket", what);
+    if (F.some((f) => f.over)) continue; // whoever plays the fake over him chooses the turn
+    assert.ok(wrap(at.hip) * way > (L.under ? 1.7 : 0.2), `${what}: open ${wrap(at.hip) * way}`);
+    if (L.under && way > 0) assert.ok(turned(F.slice(j - 1)) > 1.5, `${what}: spins on through, ${turned(F.slice(j - 1))}`);
+    if (!L.under) assert.equal(F[j].G.n, s.clock.steps, what);
+    assert.ok(pop(F.slice(5)) < 0.2, `${what}: pop ${pop(F.slice(5))}`);
+  }
+});
+
+test("a bootleg spins through under center, comes round in front from the gun, and replays the same", () => {
+  for (const [formation, dir] of [["ucDoubles", 1], ["iPro", -1], ["gunDoubles", 1], ["gunTrips", -1]]) {
+    const P = snap({ formation, concept: "paBoot", dir }), s = P.s, what = `${formation} ${dir}`;
+    const L = M.read.laidOf(s);
+    if (!L) continue;
+    assert.ok(L.boot && Math.abs(L.set.x - s.dropPlan.legs[1].x1) < 1e-9);
+    const F = live(P, L.end + 0.6), at = near(F, L.t), way = -L.from;
+    assert.ok(F.every((f) => !f.on), "no planned drop");
+    const out = F.filter((f) => f.t >= L.t && f.t <= L.end);
+    const over = F.some((f) => f.over);
+    if (!over) {
+      assert.ok(wrap(at.hip) * way > (L.under ? 1.8 : 0.2), `${what}: open ${wrap(at.hip) * way}`);
+      const a = turned(out) * way;
+      if (L.under) assert.ok(a > 1.8, `${what}: spins through, ${a}`);
+      else if (!L.cross) assert.ok(a < -1, `${what}: back through the front, ${a}`);
+      assert.ok(wrap(out[out.length - 1].hip) * -L.boot > 0.5, `${what}: hips toward the roll`);
+      assert.ok(plants(out).length >= 4);
+      assert.ok(pop(F.slice(5)) < 0.2, `${what}: pop ${pop(F.slice(5))}`);
+    }
+    if (dir < 0) continue;
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) P.tick();
+    const R = taped(P, 0.1, L.end + 0.3);
+    assert.ok(pop(R.slice(5)) < 0.2, `${what}: replay pop ${pop(R.slice(5))}`);
+    if (over) continue;
+    for (const t of [L.t, L.t + 0.6, L.end]) {
+      assert.ok(Math.abs(wrap(near(R, t).hip - near(F, t).hip)) < 0.25, `${what}: replay at ${t}`);
+      const cut = taped(P, t, t + 0.4);
+      assert.ok(Math.abs(wrap(cut[0].hip - near(R, cut[0].t).hip)) < 0.3, `${what}: scrub to ${t}`);
+      assert.ok(pop(cut.slice(5)) < 0.2, `${what}: pop after a scrub ${pop(cut.slice(5))}`);
+    }
+  }
+});
+
+test("a throw straight out of a laid fake, and an assisted run, take him cleanly", () => {
+  for (const [formation, concept, dir] of [["ucDoubles", "paBoot", -1], ["ucDoubles", "paShot", -1], ["gunDoubles", "paBoot", 1]]) {
+    const t = snap({ formation, concept, dir }).s.drop.fake;
+    const P = snap({ formation, concept, dir, throwAt: t + 0.05 }), s = P.s;
+    if (!M.read.laidOf(s)) continue;
+    const draw = drawer(P), F = [];
+    for (let i = 0; i < 900 && s.phase !== "dead" && s.t < t + 1.8; i++) { P.tick(); F.push(draw({ state: s, cut: i === 0 })); }
+    assert.ok(s.throwInfo, "threw");
+    assert.ok(s.throwInfo.t < t + 0.7);
+    assert.ok(F.every((f) => !f.on), `${concept}: no drop before a throw at ${s.throwInfo.t}`);
+    if (!F.some((f) => f.over)) assert.ok(pop(F.slice(5)) < 0.25, `${concept}: pop ${pop(F.slice(5))}`);
+  }
+  // Beneath a throw laid over him, with his back to the field.
+  const S = (x) => ({ x, v: 0 }), th = { full: true, eH: 2.6, t: -0.4 };
+  const C = { th, t: 1.5, hip: S(4), chest: S(4.2) }, B = { L: { boot: -1 }, w: 1 };
+  assert.ok(M.fake.driveFake(B, C, 0, 0, DT));
+  assert.ok(th.eH < 0, "round the way a throw turns");
+  for (let i = 0; i < 10; i++) M.fake.driveFake(B, C, 0, 0, DT);
+  assert.ok(C.hip.x > 4 && Math.abs(C.chest.x - C.hip.x - 0.2) < 1e-9);
+  C.th = { full: true, eH: 2.6, t: -0.05 };
+  M.fake.driveFake(B, C, 0, 0, DT);
+  assert.equal(C.th.eH, 2.6, "too late to change");
+
+  const P = snap({ still: true }), s = P.s, draw = drawer(P), F = [];
+  let ran = false;
+  for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 1.2; i++) {
+    if (!ran && s.t > s.clock.dropEnd + 0.1) ran = M.E.command(s, { type: "run" });
+    P.tick(); F.push(draw({ state: s, cut: i === 0 }));
+  }
+  assert.ok(ran && s.free, "an assisted run");
+  const out = F.filter((f) => f.free);
+  assert.ok(out.length > 20 && out.every((f) => !f.on));
   assert.ok(pop(F.slice(5)) < 0.25, `pop ${pop(F.slice(5))}`);
 });

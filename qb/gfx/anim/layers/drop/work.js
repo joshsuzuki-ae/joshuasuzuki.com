@@ -42,9 +42,11 @@ function fakeOver(C, G, t) {
 
 // Takes up the rest of a drop from wherever the fake left his feet.
 function joinAt(D, C, s, t, dt) {
-  const G0 = D.G0, [L, R] = C.feet;
+  const G0 = D.G0, [L, R] = C.feet, R0 = G0.R;
   let lead;
-  if (L.sw && !R.sw) lead = L.sw.u < 0.55 ? 0 : 1;
+  // Out of a fake in the gun he sets off with the back foot, as from a stand.
+  if (R0.laid && !R0.under && !(L.sw && !L.sw.loose && L.sw.u < 0.4) && (R.sw || (L.x - R.x) * G0.P.ux + (L.y - R.y) * G0.P.uy > -0.35 * G0.u)) lead = 1;
+  else if (L.sw && !R.sw) lead = L.sw.u < 0.55 ? 0 : 1;
   else if (R.sw && !L.sw) lead = R.sw.u < 0.55 ? 1 : 0;
   else if (L.sw && R.sw) lead = L.sw.u < R.sw.u ? 0 : 1;
   else {
@@ -109,7 +111,7 @@ export function stepDrop(C, m, F, dt, init, line) {
   let G = D.G;
   const u = G.u, th = C.th, tape = replayed(s, F.ctx);
   D.s = s;
-  const first = D.fresh; D.fresh = false; D.lay = first;
+  const first = D.fresh; D.fresh = false; D.lay = first; D.snap = false;
 
   // Where he is against the plan.
   pathAt(G.P, t, D.at);
@@ -134,7 +136,8 @@ export function stepDrop(C, m, F, dt, init, line) {
     else if (G.R.pull) {
       if (speed / u > 1.5) leave(D, C, "fast", first);
       else { take(D, C, first, dt); D.ex = ex; D.ey = ey; settleIn(D, C, s, t, line, true); D.back = true; D.pulled = true; }
-    } else if (t >= G.R.from && (!G.R.from || first || fakeOver(C, G, t))) {
+    } else if (!first && G.R.laid && C.fakeDone && throwSoon(C, m, s, t, tape)) leave(D, C, "throw");
+    else if ((t >= G.R.from && (!G.R.from || first || fakeOver(C, G, t))) || (!first && G.R.laid && C.fakeDone && hidden(m) && t > G.R.from - 0.3)) {
       if (t >= G.done - 0.05 || (t > G.last && moveBefore(s, t))) {
         if (first && G.adjust && t < G.adjust.t1 && !moveBefore(s, t) && err < most) {
           // Cut into the stop: the feet as the drop left them.
@@ -152,6 +155,16 @@ export function stepDrop(C, m, F, dt, init, line) {
         if (joinAt(D, C, s, t, dt)) {
           G = D.G;
           D.on = true; D.stage = "drop"; D.why = ""; D.calm = 0; D.back = false; D.gH = D.gC = undefined; D.next = 0; D.joined = true;
+          // Wholly hidden beneath whoever played the fake, he stands turned
+          // as the drop has him at once, so that the way out is chosen by it.
+          D.snap = !!G.R.laid && hidden(m);
+          // Opened well to his left, he spins on through to the drop.
+          const B = C.laid;
+          if (B && !D.snap && B.S.through && !B.left && C.hip.x - DOWNFIELD > 1.2) {
+            for (const S of [C.hip, C.chest, C.head]) S.x -= 2 * Math.PI;
+            B.wound = true;
+            for (const st of G.steps) if (st.t0 < t + 0.6) st.round = 1;
+          }
           const o = C.feet[1 - D.join.lead], S = o.sw, rem = D.join.rem;
           if (S) begin(D, C, o, { f: o.i, t0: t - dt, t1: t + rem, to: [S.tx + C.vx * rem * 0.5, S.ty + C.vy * rem * 0.5, S.tyaw ?? o.yaw], h: 0.02, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
         } else leave(D, C, "late", first);
@@ -192,8 +205,8 @@ export function stepDrop(C, m, F, dt, init, line) {
 
   // How much of his body follows.
   const want = D.on ? 1 : 0;
-  if (first) D.w = want;
-  else D.w = clamp(D.w + (want ? dt / (D.pulled ? 0.42 : D.back ? 0.4 : G.R.from ? 0.45 : 0.2) : -dt / (C.free ? 0.25 : 0.35)), 0, 1);
+  if (first || D.snap) D.w = want;
+  else D.w = clamp(D.w + (want ? dt / (D.pulled ? 0.42 : D.back ? 0.4 : G.R.from ? (C.laid && C.laid.wound ? 0.55 : 0.45) : 0.2) : -dt / (C.free ? 0.25 : 0.35)), 0, 1);
   if (!D.on && D.w <= 0) return null;
 
   if (D.on) {
@@ -202,6 +215,17 @@ export function stepDrop(C, m, F, dt, init, line) {
     steer(D, C, s, t, dt, line, first);
   }
   return D;
+}
+
+const hidden = (m) => !!m.exch && !!m.exch.on && m.exch.w >= 1;
+// A throw right out of the fake leaves no time to drop.
+function throwSoon(C, m, s, t, tape) {
+  const th = C.th;
+  if (th && !th.done && !th.quit) return !th.full || th.t > -0.5;
+  const K = m.exch && m.exch.on && m.exch.clock;
+  if (K && (K.hurry > 0 || K.rel < t + 0.6)) return true;
+  const due = tape ? s.throwInfo && s.throwInfo.t : s.throwQueue && s.throwQueue.releaseT;
+  return Number.isFinite(due) && due < t + 0.6;
 }
 
 // Whoever plays the mesh over him (layers/handoff.js) keeps his feet
@@ -365,6 +389,7 @@ function steer(D, C, s, t, dt, line, first) {
 
 // Follows a planned turn closely, closing whatever gap there was.
 export function trackTurn(D, S, g, key, dt) {
+  if (D.snap) { S.x = g; S.v = 0; D[key] = g; return g; }
   if (dt <= 0) return S.x;
   const prev = D[key], ff = prev === undefined ? 0 : clamp(wrap(g - prev) / dt, -12, 12);
   D[key] = g;

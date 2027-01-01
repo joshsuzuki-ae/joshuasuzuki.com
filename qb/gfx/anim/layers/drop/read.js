@@ -167,6 +167,46 @@ export function fakeOf(s) {
   return Math.max((d && num(d.fake) && d.fake) || 0, M ? M.t : 0);
 }
 
+// ---- A fake the simulation lays out itself (s.playAction).
+const spot = (p) => !!p && num(p.x) && num(p.y);
+const LAID = new WeakMap();
+// { kind, boot (±1 world x he rolls to, or 0), side (±1 world x toward the
+// fake), from (the side the back comes from), cross, id (or null with no
+// back), t, qb, at, under, snap, start, end, set, path } or null.
+export function laidOf(s) {
+  const A = s && s.playAction, d = s && s.drop;
+  if (!A || typeof A !== "object" || !d || !measured(s) || !num(A.t) || A.t <= 0 || !spot(A.qb) || !spot(s.qbStart)) return null;
+  if (d.mesh || d.run || d.rpo || d.option || d.shovel) return null;
+  const had = LAID.get(A);
+  if (had !== undefined) return had;
+  const c = clockOf(s), snap = snapDuration(s), under = c && c.kind ? c.kind === "center" : snap < 0.2;
+  const boot = A.kind === "boot" || d.boot ? Math.sign((num(s.bootSide) && s.bootSide) || -(A.side || 0)) : 0;
+  const side = Math.sign((num(A.side) && A.side) || -boot) || 1;
+  const met = A.rb != null && spot(A.at) && hyp(A.at.x - A.qb.x, A.at.y - A.qb.y) < 2.5;
+  const cross = met && !!A.cross;
+  // On a boot s.dropTarget lies wide of where he really sets.
+  const leg = s.dropPlan && Array.isArray(s.dropPlan.legs) ? s.dropPlan.legs[1] : null;
+  const end = leg && num(leg.t1) && leg.t1 > A.t ? leg.t1 : dropEndOf(s);
+  let L = Array.isArray(s.dropPath) && s.dropPath.length > 1 && s.dropPath.every((p) => spot(p) && num(p.t)) ? s.dropPath : null;
+  const set = leg && num(leg.x1) && num(leg.y1) ? { x: leg.x1, y: leg.y1 } : L ? spotAt(L, end, {}) : spot(s.dropTarget) ? s.dropTarget : null;
+  const start = clamp(dropStartOf(s), 0, A.t - 0.2);
+  if (!L && set) L = [{ t: start, x: s.qbStart.x, y: s.qbStart.y }, { t: A.t, x: A.qb.x, y: A.qb.y }, { t: end, x: set.x, y: set.y }];
+  const out = ((A.kind === "boot" || d.boot) && !boot) || !set || !(end > A.t) ? null : {
+    kind: boot ? "boot" : "drop", boot, side, from: cross ? -side : side, cross, id: met ? A.rb : null, t: A.t,
+    qb: A.qb, at: met ? A.at : null, under, snap, start, end, set, path: L,
+  };
+  LAID.set(A, out);
+  return out;
+}
+// Where a list of { t, x, y } has him at `t`.
+export function spotAt(L, t, o) {
+  let i = 0;
+  while (i < L.length - 2 && L[i + 1].t <= t) i++;
+  const p = L[i], q = L[i + 1], u = clamp((t - p.t) / Math.max(q.t - p.t, 1e-6), 0, 1);
+  o.x = lerp(p.x, q.x, u); o.y = lerp(p.y, q.y, u);
+  return o;
+}
+
 // ---- His path as it was seen live, for a snap that gives none. Only a
 // replay reads it.
 const tracks = [];
@@ -208,14 +248,14 @@ export function readDrop(s, from = 0, tape = false) {
   const under = c && c.kind ? c.kind === "center" : snap < 0.2;
   const end = dropEndOf(s), start = clamp(dropStartOf(s), 0, Math.max(0, end - 0.2));
   if (!(end > 0.2) || end > 8) return null;
-  const fake = fakeOf(s);
+  const fake = fakeOf(s), laid = from > 0 ? laidOf(s) : null;
   let P = given(s.dropPath, end, s.dropTarget);
   if (!P && (c || measured(s)) && (s.tape || tape)) P = given(seenPath(s, end), end);
   if (!P) {
     if (!c && !measured(s)) P = steered(s, s.qbStart, s.dropTarget, end);
     else {
-      const A = from > 0 && fake ? { x: s.qbStart.x, y: s.qbStart.y - Math.min(1, (s.qbStart.y - s.dropTarget.y) * 0.2) } : s.qbStart;
-      P = eased(A, s.dropTarget, from > 0 ? Math.max(start, fake || from) : start, end, 0.25, 0.32);
+      const A = laid ? laid.qb : from > 0 && fake ? { x: s.qbStart.x, y: s.qbStart.y - Math.min(1, (s.qbStart.y - s.dropTarget.y) * 0.2) } : s.qbStart;
+      P = eased(A, s.dropTarget, from > 0 ? Math.max(start, fake || from) : start, end, laid && under ? 0.05 : 0.25, 0.32);
       P.guess = true;
     }
   }
@@ -226,7 +266,11 @@ export function readDrop(s, from = 0, tape = false) {
   // Without one the planner chooses.
   const style = c && STYLES.has(c.style) ? c.style : "";
   const setAt = c && num(c.setAt) && c.setAt > start + 0.3 && c.setAt <= end + 0.05 && !from ? c.setAt : 0;
-  return { path: P, start: from || P.go, end, setAt, screen: screenOf(s), snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
+  const R = { path: P, start: from || P.go, end, setAt, screen: screenOf(s), snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
+  // Out of a laid fake: `called` is the count the clock gives the whole drop.
+  // A drop lengthened for its routes (`s.drop.fit`) shows in its end.
+  if (laid) { R.laid = true; R.called = steps; }
+  return R;
 }
 
 // ---- Pocket moves.
