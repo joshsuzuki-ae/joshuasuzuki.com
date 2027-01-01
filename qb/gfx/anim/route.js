@@ -154,6 +154,21 @@ function toPasser(s, x, y, way) {
   return Math.hypot(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
 }
 
+// Heading from the called corner (x, y) to the pocket behind the snap. It
+// is the same whenever it is read, so which way round he turns at a stop
+// agrees between live play, the replay and a scrub into it.
+function toPocket(s, x, y, way) {
+  const h = s.qb && s.qb.home;
+  const qx = h && fin(h.x) ? h.x : s.ballX, qy = fin(s.los) ? s.los - 7 : NaN;
+  if (!fin(qx) || !fin(qy)) return toPasser(s, x, y, way);
+  return Math.hypot(qx - x, qy - y) > 0.5 ? Math.atan2(qy - y, qx - x) : way + Math.PI;
+}
+// The angle from `from` to `to` the way `sign` says, unless that is far round.
+function turnRound(from, to, sign) {
+  const t = wrap(to - from);
+  return t * sign < -1.8 ? t + sign * TAU : t;
+}
+
 // On a replay a man sent to block later still runs his route until then.
 const blocks = (p, s) => !!p.screenBlock && !(p.screenBlock.from > s.t);
 const isOff = (k, t) => k.off != null && fin(k.off) && t >= k.off;
@@ -322,16 +337,18 @@ function planned(o, L, p, s, replay, soon) {
     if (ends || Math.abs(turn) < 0.8) {
       // A settle with no way back of its own turns to the passer.
       out = toPasser(s, b.x, b.y, way); turn = turnToward(way, out, 0);
+      if (b.made !== undefined) turn = turnRound(way, out, wrap(toPocket(s, w ? w.x : b.x, w ? w.y : b.y, way) - way) < 0 ? -1 : 1);
       if (ends) o.back = 0.3;
     } else if (n && n.stop) {
       o.back = Math.min(6, gap(w, n));
       // Over a short way back his body comes round to the passer.
-      const to = toPasser(s, b.x, b.y, way), near = wrap(to - way);
+      const to = toPasser(s, b.x, b.y, way);
       if (b.made !== undefined) {
         // A short drift, often sideways: he turns the short way to the
         // passer unless the drift clearly goes the other.
-        const own = Math.abs(turn) < 2.5 && Math.abs(near) > 2.6 ? (turn < 0 ? -1 : 1) : 0;
-        const face = turnToward(way, to, own);
+        const near = wrap(toPocket(s, w.x, w.y, way) - way);
+        const own = Math.abs(turn) < 2.5 && Math.abs(near) > 2.6 ? (turn < 0 ? -1 : 1) : near < 0 ? -1 : 1;
+        const face = turnRound(way, to, own);
         turn = face * turn > 0 ? turn + (face - turn) * (o.back < 2 ? 0.9 : 0.7) : face;
         // Never well past a half turn.
         turn = clamp(turn, -2.95, 2.95);

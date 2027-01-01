@@ -44,6 +44,16 @@ test("planned breaks are told about a second ahead, past a skipped sit", () => {
   assert.ok(Number.isFinite(R.planBreak(plan, p, s).until));
 });
 
+test("a stop turns the same way round whenever it is read", () => {
+  const plan = R.createBreakPlan(), turn = 2.26;
+  const p = receiver({ y: 36, route: { key: "curl", idx: 0, pts: [{ x: 20, y: 40 }, { x: 19.2, y: 39.3, stop: true }] },
+    breaks: [record({ kind: "stop", turn, out: UP + turn, vCut: 1.4, made: false })] });
+  const side = (x, y, t, replay) => Math.sign(R.planBreak(plan, p, snapOf({ t, qb: { id: "o_QB", x, y, home: { x: 30, y: 20 } } }), replay).turn);
+  const first = side(30, 19, 2.2, false);
+  assert.equal(side(30, 16, 2.8, false), first);
+  assert.equal(side(29, 15, 3.2, true), first);
+});
+
 test("a break he still makes after an early throw is kept", () => {
   const plan = R.createBreakPlan(), p = receiver({ breaks: [record({ off: 2.1 })] });
   const s = snapOf({ phase: "air", throwInfo: { targetId: "o_X", t: 2.02, aim: { x: 12, y: 40 } }, ball: { targetId: "o_X", target: { x: 12, y: 40 } } });
