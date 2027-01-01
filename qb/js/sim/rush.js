@@ -2,6 +2,7 @@ import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
+import { POCKET, startPocket, pairStep, shedOff } from "./pocket.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -194,6 +195,7 @@ export function initRush(state, rng) {
   }
   // A back or tight end who blocks well holds his man longer (setup.lineup).
   for (const r of rushers) r.rush.winT *= blockSkill(state, r.rush.blockerId);
+  if (state.physics === 2) startPocket(state);
 }
 
 // How long a back or tight end holds a rusher, against the engine's own: 1
@@ -249,6 +251,10 @@ function setPoint(state, b) {
   }
   const isTackle = b.label === "LT" || b.label === "RT" || (b.pos !== "OL" && !!(r && r.rush && r.rush.edge && (r.pos === "EDGE" || r.pos === "DL")));
   const out = b.x < state.ballX ? -1 : 1;
+  if (state.physics === 2) {
+    const deep = (isTackle ? POCKET.setOut : POCKET.setIn) + Math.max(0, state.t - 0.8) * 1.5;
+    return { x: b.home.x + out * (isTackle ? 1.2 : 0), y: Math.max(qb.y + 1.5, los - Math.min(deep, isTackle ? 6 : 4.5)) };
+  }
   const depth = isTackle ? 2.6 : b.pos === "OL" ? 1.6 : 2.2;
   const wide = isTackle ? 0.9 : 0;
   return { x: b.home.x + out * wide, y: Math.max(qb.y + 1.2, los - depth) };
@@ -298,6 +304,9 @@ function meetBlocker(state, r, b, aim, dt) {
 
 const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
 
+const FREE_GO = { arrive: false, speedFrac: POCKET.free, turn: 0.8, drive: 1 };
+const COME_GO = { arrive: false, speedFrac: POCKET.approach };
+
 export function rushStep(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
@@ -314,7 +323,7 @@ export function rushStep(state, r, dt) {
   if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
     // (state.free.ride with qbSet: a drop taken up again after a brief breakout.)
-    if (d > 4.5 && (!state.qbSet || (state.free && state.free.ride && state.t < state.drop.setTime)) && state.t < 2.3) {
+    if (d > 4.5 && (!state.qbSet || (state.free && state.free.ride && state.t < state.drop.setTime)) && state.t < (state.physics === 2 ? 2.7 : 2.3)) {
       // Stay home: squeeze to the spot the boot is headed for; attack once
       // he pulls up to throw.
       r.faceTarget = { x: qb.x, y: qb.y };
@@ -325,7 +334,7 @@ export function rushStep(state, r, dt) {
   }
   // Biting on the fake: he crashes down the line after the back, not into the
   // QB's mesh spot, and the boot gets out behind him.
-  if (rs.chaseFake && state.t < 0.9) {
+  if (rs.chaseFake && state.t < (state.physics === 2 ? 1.2 : 0.9)) {
     steer(r, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
     return;
   }
@@ -346,13 +355,13 @@ export function rushStep(state, r, dt) {
   const collapse = state.pocketCollapse;
   if (rs.phase === "free" || !b) {
     const aim = rushAim(state, r);
-    steer(r, aim.x, aim.y, dt, { arrive: false });
+    steer(r, aim.x, aim.y, dt, state.physics === 2 ? FREE_GO : { arrive: false });
     return;
   }
   if (rs.phase === "approach") {
     const aim = rushAim(state, r);
-    if (state.free && meetBlocker(state, r, b, aim, dt)) return;
-    steer(r, aim.x, aim.y, dt, { arrive: false, speedFrac: 0.92 });
+    if ((state.free || (state.physics === 2 && !rs.crash && !rs.loop)) && meetBlocker(state, r, b, aim, dt)) return;
+    steer(r, aim.x, aim.y, dt, state.physics === 2 ? COME_GO : { arrive: false, speedFrac: 0.92 });
     // A twist: the man taking the crasher (and the looper, if the line passed
     // it) is waiting for him and gets a hand on him as he comes across. A
     // looper the line didn't pass is free: the twist won.
@@ -371,12 +380,14 @@ export function rushStep(state, r, dt) {
       rs.phase = "free";
       b.block.engaged = false;
       b.down = 0.25;
+      if (state.physics === 2) return shedOff(state, r);
       r.vx *= 0.4;
       r.vy *= 0.4;
       return;
     }
     // Locked up: the pair drifts toward the QB at a push rate; edge rushers
     // also bend the arc around the corner.
+    if (state.physics === 2) return pairStep(state, r, b, dt);
     const toQ = atan2(qb.y - r.y, qb.x - r.x);
     const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse) * (state.runBlocking ? 0.15 : 1);
     let ux = cos(toQ) * push;
@@ -478,8 +489,8 @@ export function pressureRead(state) {
     // Closing speed: a QB rolling away from a trailing rusher buys time; one
     // standing in the pocket reads as before.
     const away = d > 1e-6 ? (qb.vx * (qb.x - r.x) + qb.vy * (qb.y - r.y)) / d : 0;
-    let ttc = d / Math.max(1, Math.max(4, r.attrs.speed * 0.9) - Math.max(0, away));
-    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35;
+    let ttc = d / Math.max(1, (state.physics === 2 ? POCKET.close : Math.max(4, r.attrs.speed * 0.9)) - Math.max(0, away));
+    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35 + (state.physics === 2 ? POCKET.held : 0);
     else if (r.rush.phase === "approach") ttc += Math.min(3, r.rush.winT) * 0.7 + 0.35;
     if (ttc < best) {
       best = ttc;
