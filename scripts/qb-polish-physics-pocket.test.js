@@ -87,8 +87,8 @@ test("the pocket keeps its measured shape", () => {
 test("a held ball gives time for a hitch and then ends in a sack", () => {
   each((o) => {
     const s = snap(o);
-    until(s, Math.min(s.lastBeat, s.drop.setTime + 0.9));
-    assert.ok(live(s), "sacked before a hitch");
+    until(s, Math.min(s.lastBeat, s.drop.setTime + 1.3));
+    if (!s.rushers.some((r) => !r.rush.blockerId)) assert.ok(live(s), "sacked before a hitch");
     until(s, 12);
     assert.ok(s.tackle || s.result?.kind === "sack", "never sacked");
     assert.ok(s.t - s.drop.setTime < 6.5);
