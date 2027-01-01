@@ -128,7 +128,7 @@ function carrierTrunk(P, C) {
   else if (hit) up += 0.04 * bump(C.age / 0.35);
   else up -= 0.04 * ease(C.s);
   const low = lerp(0.19, 0.23, 1 - Math.abs(Math.cos(P.relF - P.roll * 0.5))) + (m.build === "lineman" ? 0.05 : 0);
-  const bounce = 0.025 * bump(C.g / 0.26) * (hit ? 1.8 : 1);
+  const bounce = 0.025 * bump(C.g / 0.26) * (hit ? 1.8 : 1 + 0.5 * P.rush);
   const z = (lerp(up, low, C.z) + bounce) * k;
 
   // Over the ground. Hit, his hips are driven back ahead of the rest.
@@ -212,7 +212,7 @@ function carrierLimbs(P, C, B, f) {
     // Lying: one knee drawn up, the other leg longer. They land straighter
     // and draw in as he settles.
     const bendK = clamp(lerp(lerp(0.2, 0.75, odd), lerp(0.25, 0.85, top), Math.abs(hl[2])) * (0.8 + 0.4 * v), 0, 1) * lerp(0.25, 1, ease((C.g + 0.02) / 0.36));
-    const kick = (hit ? 0.55 : kind === "dive" ? 0.35 : 0.3) * bump((C.t - P.t1 + 0.2) / (0.2 + P.settle)) * (odd ? 1 : 0.55);
+    const kick = (hit ? 0.55 : kind === "dive" ? 0.35 : 0.3 + 0.15 * P.rush) * bump((C.t - P.t1 + 0.2) / (0.2 + P.settle)) * (odd ? 1 : 0.55);
     const lying = lyingFoot(o, hip, L.sg, k, lerp(0.96, 0.6, bendK), 0.08 + 0.12 * v + 0.1 * back, 0.05 + 0.42 * bendK, lerp(0.9, 0.45, top * Math.abs(hl[2])));
     lying[2] += kick * (0.45 + 0.55 * back) * k;
     lying[0] += fv[0] * kick * (0.25 - 0.5 * back); lying[1] += fv[1] * kick * (0.25 - 0.5 * back);

@@ -107,7 +107,9 @@ export function makePlan(R, G, buildOf, scale = 1) {
   // The landing the simulation named, where it names one. A hit puts him
   // on his back whatever it says.
   if (R.lands && kind !== "sack" && kind !== "hit") {
-    const [lo, hi] = R.lands === "forward" ? [0.3, 0.85] : R.lands === "side" ? [1.2, 1.9] : [2.35, 2.9];
+    // Dragged down going forward, he gets no further round than his side.
+    const lands = low && R.lands === "back" && R0 < 1.2 ? "side" : R.lands;
+    const [lo, hi] = lands === "forward" ? [0.3, 0.85] : lands === "side" ? [1.2, 1.9] : [2.35, 2.9];
     if (relF < lo || relF > hi) relF = lerp(lo, hi, u[2]);
   }
   // The ball is in his right arm: seldom flat on that side.
@@ -171,10 +173,14 @@ export function makePlan(R, G, buildOf, scale = 1) {
   const inward = low ? 0.3 : kind === "hit" ? 0.2 + 0.12 * u[9] : kind === "wrap" ? 0.4 + 0.2 * u[9] : 0.3 + 0.15 * u[9];
   // How closely he rides the carrier down: fully from the far side of the fall.
   const ride = S.ride * sat((-Math.cos(wrap(bearing - F)) + (kind === "wrap" ? 0.6 : kind === "sack" ? 0.4 : 0.1)) / 0.7);
+  // A rusher arriving at speed comes in lower and carries on further.
+  const rush = kind === "sack" ? sat((hard - 0.3) / 0.6) : 0;
+  plan.rush = rush;
+  plan.slide *= 1 + 0.4 * rush;
   plan.men.push({
     id: R.by, role: "tackler", build: db, k: BUILDS[db].scale, from: R.t0, i: 1, lead: true,
     bearing, lie, along, across: lie * across, axis: F - lie * inward, ride,
-    grip: S.grip + (u[10] - 0.5) * 0.06, lean: [S.lean[0] * D, S.lean[1] * D],
+    grip: S.grip + (u[10] - 0.5) * 0.06, lean: [(S.lean[0] + 6 * rush) * D, (S.lean[1] + 4 * rush) * D],
     over: kind === "hit" ? 1 : low ? 0.3 : 0.7,
     phase: u[11], bulk,
   });
