@@ -1,7 +1,7 @@
 // What the play tells locomotion about one runner's body and how free he
 // is to show his effort (gait-drive.js). Only reads the simulation.
 import { clamp, smooth } from "./math.js";
-import { measured, replayed, shiftOf } from "../sim-read.js";
+import { measured, replayed, shiftOf, breakNear, breakdownAt, moveAt, tackleAt } from "../sim-read.js";
 import { createGaitInput, TOP, A0 } from "./gait-drive.js";
 
 const OTHER = new Set(["OL", "DL", "EDGE", "QB"]);
@@ -34,30 +34,62 @@ function taped(tape, s, id) {
   return ((Math.hypot(B[o], B[o + 1]) - Math.hypot(A[o], A[o + 1])) * HZ) / (b - a);
 }
 
-// How near the closest body ahead of him is, in rig units.
-function roomAhead(F, I, k) {
+// How near the closest opponent he is closing on is, in rig units.
+function roomAhead(F, I, k, side) {
   const sp = Math.hypot(I.vx, I.vy);
   if (sp < 1 || !F.items) return 9;
   const ux = I.vx / sp, uy = I.vy / sp;
   let room = 9;
   for (let i = 0; i < F.items.length; i++) {
     const it = F.items[i], dx = (it.x - I.x) / k, dy = (it.y - I.y) / k;
-    if (dx > 3 || dx < -3 || dy > 3 || dy < -3) continue;
+    if (dx > 2.5 || dx < -2.5 || dy > 2.5 || dy < -2.5 || !it.p || it.p.side === side) continue;
     const f = dx * ux + dy * uy;
-    if (f < 0.2 || Math.abs(dx * uy - dy * ux) > 0.9) continue;
-    if (f < room) room = f;
+    if (f < 0.2 || f >= room || Math.abs(dx * uy - dy * ux) > 0.7) continue;
+    // A man running along ahead of him leaves room to drive.
+    if (sp - ((it.p.vx || 0) * ux + (it.p.vy || 0) * uy) < 1.5) continue;
+    room = f;
   }
   return room;
+}
+
+// Whether he runs on the measured body just now. Screens and the scramble
+// drill keep the earlier legs inside a snap on the measured one.
+function onBody(p, s) {
+  if (!measured(s)) return false;
+  const A = p.attrs;
+  if (A && A.body !== undefined && A.body !== 2) return false;
+  if (s.phase !== "live" && s.phase !== "air") return !(s.carrier && s.qb && s.carrier === s.qb.id);
+  const sc = s.scramble, drill = !!sc && (!Number.isFinite(sc.t0) || s.t - sc.t0 > 0.3);
+  if (p.side === "D") return !(drill && (s.free || s.qbRunner));
+  if (drill) return false;
+  const r = p.route;
+  return !(r && A && A.was && !r.run && !p.breaks);
+}
+
+// How close a planned break he means to make is, 0..1.
+function nearBreak(p, t) {
+  const b = breakNear(p, t);
+  if (!b || !Number.isFinite(b.t)) return 0;
+  // A break the coverage decides is only followed once he is in it.
+  if (b.covert && t < b.t) return 0;
+  const size = Math.abs(b.turn || 0);
+  const sharp = b.kind === "stop" ? 1 : b.kind === "square" ? 0.6 + 0.4 * smooth(1, 1.5, size) : 0.35 * smooth(0.5, 1, size);
+  if (sharp <= 0) return 0;
+  // brakeT marks his fastest moment, which may lie well back.
+  const from = clamp(Number.isFinite(b.brakeT) ? b.brakeT : b.t, b.t - 0.8, b.t - 0.25), done = Number.isFinite(b.doneT) ? b.doneT : b.t + 0.3;
+  // Out of it he drives again.
+  return sharp * smooth(from - 0.45, from - 0.05, t) * (1 - smooth(b.t, Math.max(done, b.t + 0.15), t));
 }
 
 // Fills inp.gait for this frame. Layers may change it afterwards.
 export function readGait(m, inp, F) {
   const G = inp.gait || (inp.gait = createGaitInput()), s = F.play, p = m.it.p, I = m.intent, ctx = F.ctx;
-  const two = measured(s), A = two && p.attrs ? p.attrs : null;
+  const two = onBody(p, s), A = two && p.attrs ? p.attrs : null;
   G.measured = two;
   G.top = A && A.speed > 3 ? A.speed : TOP;
   G.accel = A && A.accel > 2 ? A.accel : A0;
-  G.push = 0; G.most = 1; G.known = NaN; G.hold = 0;
+  G.use = A && A.usage && A.usage.drive > 0.3 ? A.usage.drive : 0.95;
+  G.push = 0; G.most = 1; G.known = NaN; G.hold = 0; G.near = 0; G.planned = false; G.cap = 0;
   if (two && s.phase === "live") G.hold = Math.min(1.5, (Number.isFinite(p.startAt) ? p.startAt + 0.35 : shiftOf(s) + 0.45) - s.t);
   if (!runs(m, s) || (ctx && ctx.huddle) || (m.trench && m.trench.on) || (m.qb && m.qb.on)) { G.w = G.was = 0; G.arms = 0; return G; }
 
@@ -82,7 +114,17 @@ export function readGait(m, inp, F) {
   }
   const A2 = m.react;
   if (A2 && A2.mode && A2.w > 0) { const r = 1 - smooth(0, 0.8, A2.w); most *= r; arms *= r; }
-  if (most > 0 && (m.anim.gait.work > 0.02 || !m.anim.started)) most *= smooth(0.9, 2.2, roomAhead(F, I, k));
+  if (two) {
+    const run = p.route && p.route.run;
+    // A route the coverage converted keeps its pace to itself.
+    if (run && !run.covert && run.cruise > 2 && (s.phase === "live" || (s.phase === "air" && s.ball && s.ball.targetId !== p.id))) G.cap = run.cruise * (p.fatigue ?? 1);
+    if (p.breaks && p.breaks.length && p.side !== "D" && (s.phase === "live" || s.phase === "air")) { G.planned = true; G.near = nearBreak(p, s.t); }
+    if (s.phase === "yac" || s.tackle) {
+      const T = tackleAt(s);
+      if ((T && (T.carrier === p.id || T.by === p.id)) || breakdownAt(s, p.id) || moveAt(s, p.id)) { most = 0; arms = 0; }
+    }
+  }
+  if (most > 0 && (m.anim.gait.work > 0.02 || !m.anim.started)) most *= 0.5 + 0.5 * smooth(0.8, 2, roomAhead(F, I, k, p.side));
   const brace = m.owned > 0 && m.over && m.took && m.took.kind !== "space" ? smooth(0.3, 0.8, m.mix) : 0;
   G.most = most * (1 - 0.6 * brace);
   const H = I.hands;

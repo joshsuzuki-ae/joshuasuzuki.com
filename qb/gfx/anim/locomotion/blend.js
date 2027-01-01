@@ -5,7 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, overOther, swingAbout } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startFit, startRate, startOver, overStart, overOther, swingAbout } from "./gait-drive.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const H = Math.PI / 2, SECTORS = [0, H, -H, Math.PI], NAMES = ["run", "shuffle", "shuffle", "backpedal"];
@@ -430,13 +430,15 @@ export function createBlend(a) {
   }
   function pickStart(idle, back) {
     let best = null, be = 1e9;
+    const G = a.gait.on && a.gait.measured && TUNE.fits ? a.gait : null;
     for (let i = 0; i < SH.start.length; i++) {
       const c = SH.start[i];
-      if (stoodIn(c)) continue;
-      const d = (c.from && c.from !== idle.name ? 2 : 0) + (leftFootBack(L, c) === back ? 0 : 1) + ph01(i * 0.37 + st.family) * 0.5;
+      if (stoodIn(c) && !G) continue;
+      let d = (c.from && c.from !== idle.name ? 2 : 0) + (leftFootBack(L, c) === back ? 0 : 1) + ph01(i * 0.37 + st.family) * 0.5;
+      if (G) d += startFit(a, G, c);
       if (d < be) { be = d; best = c; }
     }
-    return own(best);
+    return G ? best : own(best);
   }
 
   const startsFrom = (idle) => SH.start.some((c) => !c.from || c.from === idle.name);
@@ -495,7 +497,7 @@ export function createBlend(a) {
         if (G.on && c.full) {
           target = startRate(a, G, c, st.age, v, cs, target);
           if (G.measured) leave = (st.age > 0.25 && (a.along < -1 || Math.abs(rel) > 1 || (v < 2 && a.along < 1))) || spent(a, G) || (st.age > 0.5 && Math.abs(a.turnRate) > 2.5);
-          if (G.measured && st.age > TUNE.leave && G.drive > 0.2) leave = true;
+          if (startOver(G, st.age, v, cs)) leave = true;
           overStart(a, G, c, st.t, st.age, step);
         }
       } else if (st.mode === "stop") {
