@@ -329,7 +329,9 @@ export function createBall(material) {
             heldSize = shot.s0;
             glide.cancel();
             if (hand && lag > 0 && since >= lag) {
-              const off = sub([hand[0], hand[1], hand[2] - 0.025], shot.arc.at(0));
+              // (From where he stood as he let it go: he may have moved since.)
+              const q = state.qb, was = shot.stood || q;
+              const off = sub([hand[0] + (q ? was.x - q.x : 0), hand[1] + (q ? was.y - q.y : 0), hand[2] - 0.025], shot.arc.at(0));
               shot.path = drawnPath(shot.arc, { lag, offset: length(off) > 5 ? [0, 0, 0] : off, over: (b.T - lag) * 0.6 });
             }
           }
@@ -359,6 +361,7 @@ export function createBall(material) {
           }
           const gripAt = shot.hold && hold ? hold.at : hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
           if (shot.hold && hold && hold.rel && !shot.path && since >= lag) {
+            if (state.physics === 2 && state.qb) shot.stood = { x: state.qb.x, y: state.qb.y };
             shot.path = drawnPath(shot.arc, { lag, offset: sub(hold.rel, shot.arc.at(0)), over: (b.T - lag) * 0.6 });
             if (hold.turn) shot.path = hold.turn.path(shot.path, lag, hold.rel);
           } else if (shot.seen && !shot.path && since >= lag) {
