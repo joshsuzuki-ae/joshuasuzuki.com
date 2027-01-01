@@ -103,8 +103,7 @@ export function planDrop(state) {
     legs.push({ t0: start, t1: d.setTime, x0: a.x, y0: a.y, x1: b.x, y1: b.y, hold: 0 });
   }
   state.dropPlan = { legs, x: a.x, y: a.y };
-  const dist = hypot(b.x - a.x, b.y - a.y);
-  const style = mesh ? "mesh" : d.boot ? "roll" : kind === "center" ? "backpedal" : dist > 2.2 && rng.chance(0.4) ? "crossover" : "shuffle";
+  const style = dropStyle(d, kind, mesh, rng);
   state.clock = {
     snap: S.flight,
     dropStart: start,
@@ -116,19 +115,48 @@ export function planDrop(state) {
     shift: d.was !== undefined ? Math.max(0, d.setTime - d.was) : SHIFT,
   };
   state.hitches = [];
+  state.dropPath = samplePath(state);
+  return state.clock;
+}
+
+// Share of drops taken with crossovers. Under center most longer drops and
+// nearly every fake cross over; from the gun only drops of five steps or more.
+export const STYLE = { center: 0.8, centerShort: 0.4, centerFake: 0.9, gun: 0.4, gunFrom: 5 };
+
+function dropStyle(d, kind, mesh, rng) {
+  if (mesh) return "mesh";
+  if (d.boot) return "roll";
+  const steps = d.steps || 3;
+  if (kind === "center") return rng.chance(d.fake ? STYLE.centerFake : steps >= 5 ? STYLE.center : STYLE.centerShort) ? "crossover" : "backpedal";
+  return steps >= STYLE.gunFrom && rng.chance(STYLE.gun) ? "crossover" : "shuffle";
+}
+
+// The planned path every 0.1 s, with a sample exactly at the top of the drop.
+function samplePath(state) {
+  const d = state.drop;
+  const top = d.setTime;
+  const end = top + (d.boot ? 1.8 : 0);
+  const at = (t) => {
+    const p = dropAt(state, t);
+    if (d.boot && t > top) {
+      p.x += state.bootSide * BOOT_ROLL * (t - top);
+      p.y += 0.12 * BOOT_ROLL * (t - top);
+    }
+    return { t, x: p.x, y: p.y };
+  };
   const path = [];
-  const end = d.setTime + (d.boot ? 1.8 : 0);
+  let topped = false;
   for (let i = 0; i * 0.1 <= end + 1e-6; i++) {
     const t = i * 0.1;
-    const p = dropAt(state, t);
-    if (d.boot && t > d.setTime) {
-      p.x += state.bootSide * BOOT_ROLL * (t - d.setTime);
-      p.y += 0.12 * BOOT_ROLL * (t - d.setTime);
+    if (!topped && t > top - 1e-6) {
+      path.push(at(top));
+      topped = true;
+      if (t < top + 1e-6) continue;
     }
-    path.push({ t, x: p.x, y: p.y });
+    path.push(at(t));
   }
-  state.dropPath = path;
-  return state.clock;
+  if (!topped) path.push(at(top));
+  return path;
 }
 
 // A little spread in how deep and how long this drop is.

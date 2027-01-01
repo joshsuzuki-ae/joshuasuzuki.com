@@ -2,7 +2,7 @@ import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer as rawSteer, delayedState } from "./players.js";
 import { hypot, atan2, sin, cos } from "./math.js";
-import { coverSteer, ballSteer, COVER } from "./cover-move.js";
+import { coverSteer, ballSteer, squareStep, manStep, COVER } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 
 const EDGE_PAD = 0.6;
@@ -124,6 +124,12 @@ function manCover(state, d, dt, a = d.ai.assign) {
     d.ai.rushConvert = true;
     return;
   }
+  // On the measured legs his technique carries him until he opens his hips.
+  const own = !!d.legs && d.legs.own && d.attrs.body === 2 && a === d.ai.assign && !state.scramble;
+  if (own) {
+    if (!squareStep(state, d, r, dt)) manStep(state, d, r, dt, !!a.trail);
+    return;
+  }
   const seen = delayedState(r, state.t, d.ai.react);
   const insideSign = r.x < state.ballX ? 1 : -1;
   const settled = r.status === "settled" || !!(r.route && r.route.sideline && r.route.sideline.phase === "back");
@@ -140,8 +146,6 @@ function manCover(state, d, dt, a = d.ai.assign) {
     // toward him; to anything else he plays off what he sees.
     ty = r.y + Math.max(1.5, a.cushion0 - gained);
     if (seen.vy > 1 && seen.vy > 2 * Math.abs(seen.vx)) ty = Math.max(ty, d.y);
-    // On the measured legs he gives ground from the start, or a man at speed runs through him.
-    if (d.legs && d.attrs.body === 2 && state.t > COVER.read && a.cushion0 > 3) ty = Math.max(ty, d.y + COVER.give);
     d.faceTarget = { x: qb.x, y: qb.y };
     steer(d, clamp(seen.x + insideSign * 0.9, 0.8, FIELD_W - 0.8), ty, dt, { speedFrac: 0.6 });
     return;
