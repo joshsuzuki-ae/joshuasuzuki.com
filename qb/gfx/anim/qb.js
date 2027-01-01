@@ -967,9 +967,9 @@ function build(C, m, F, dt) {
   }
   const gw = cast ? cast.gw : 0;
   C.deep = first ? gw : C.deep + clamp(gw - C.deep, -dt / 0.4, dt / 0.2);
-  const dw = C.drop ? C.drop.w : 0, drop = clamp(h - need, 0, lerp(lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.12, dw), 0.16, C.deep));
+  const dw = C.drop ? C.drop.w : 0, drop = clamp(h - need, 0, lerp(lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.14, dw), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
-  h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
+  h = Math.max((0.83 - Math.max(0.04 * C.deep, 0.03 * dw)) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
   o.c[0] = C.feet[0].sw ? 0 : 1; o.c[1] = C.feet[1].sw ? 0 : 1;
   fkOf(sk, o, g);
@@ -1008,6 +1008,7 @@ function build(C, m, F, dt) {
     const sep = (p, q) => (((p[0] - q[0]) * lw[0] + (p[1] - q[1]) * lw[1]) * S.sg) / f.k;
     const over = smooth(0.05, -0.2, Math.min(sep([P0.x, P0.y], [P1.x, P1.y]), (sep(end(P0), end(P1)) + sep([P0.x, P0.y], [P1.x, P1.y])) / 2));
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
+    if (!i && dw > 0 && !cast) k += (C.drop.knee || 0) * dw;
     // The back knee drives in toward the target.
     if (i && gw > 0) k += 0.45 * gw * smooth(-0.22, 0.05, cast.fu) * (1 - smooth(0.15, 0.45, cast.fu));
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });

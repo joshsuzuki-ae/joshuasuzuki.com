@@ -1,34 +1,37 @@
 // Shapes a scramble whose speed builds and dies over several strides
-// (../../free-animation.js). How much of this applies follows how gently
-// the simulation's legs start him; abrupt legs keep the stride as it was.
-import * as legs from "../../../../js/sim/free-scramble.js";
+// (../../free-animation.js). On snaps run on the newer physics it follows
+// the acceleration he is seen to have: the gentler he gathers speed, the
+// more of it applies. Earlier legs keep the stride as it was.
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 
 const hyp = Math.hypot;
 
-// 0 for legs that leap off at 3 yd/s, 1 for legs that build from a step.
-const PUSH = legs.FREE && legs.FREE.push > 0 ? legs.FREE.push : 0;
-export const softness = () => (PUSH ? smooth(2.8, 1.6, PUSH) : 0);
+// How much applies at a hardest start of `peak` yd/s²: all of it for legs
+// that build from a step, less for abrupt ones.
+export const softness = (s, peak = 0) => (s && s.physics === 2 ? lerp(1, 0.4, smooth(11.5, 14.5, peak)) : 0);
 
 // Reads how he is gathering or shedding speed. Z.drive, Z.brake, Z.calm
 // 0..1; Z.lead: the speed he is building to.
-export function readEscape(Z, C, dt, init) {
-  const soft = (Z.soft = softness()), sp = hyp(Z.vx, Z.vy), v = sp / C.k;
-  if (!soft) { Z.drive = Z.brake = Z.calm = 0; Z.lead = v; return Z; }
+export function readEscape(Z, C, dt, init, s) {
+  const sp = hyp(Z.vx, Z.vy), v = sp / C.k;
+  if (!softness(s)) { Z.soft = Z.drive = Z.brake = Z.calm = 0; Z.lead = v; return Z; }
   const ux = sp > 0.2 ? Z.vx / sp : 0, uy = sp > 0.2 ? Z.vy / sp : 0;
-  const driveOf = (a) => soft * smooth(1.5, 8, a) * (1 - smooth(4.5, 7, v));
-  if (init) { Z.acc = 0; Z.drive = Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0; }
+  const driveOf = (a) => Z.soft * smooth(1.5, 8, a) * (1 - smooth(4.5, 7, v));
+  if (init) { Z.acc = Z.peak = 0; Z.soft = softness(s); Z.drive = Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0; }
   else if (Z.pvx === undefined) {
     // Just broken out: what he has gained since the frame before.
     Z.acc = clamp((v - hyp(C.vx, C.vy) / C.k) / 0.05 + (C.ax * ux + C.ay * uy) / C.k, 0, 14);
+    Z.peak = 0; Z.soft = softness(s);
     Z.drive = driveOf(Z.acc); Z.brake = Z.calm = 0; Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0;
   } else if ((Z.held += dt) >= 1 / 60 - 1e-4) {
     // Over no less than a tick, so that slow motion reads the same.
     const a = clamp(((Z.vx - Z.pvx) * ux + (Z.vy - Z.pvy) * uy) / Z.held / C.k, -20, 20);
     Z.acc += (a - Z.acc) * damp(0.05, Z.held);
+    if (v > 2.5 && a > Z.peak) Z.peak = Math.min(a, 16);
     Z.pvx = Z.vx; Z.pvy = Z.vy; Z.held = 0;
   }
-  const k = init ? 1 : damp(0.07, dt);
+  Z.soft += (softness(s, Z.peak) - Z.soft) * damp(0.12, dt);
+  const soft = Z.soft, k = init ? 1 : damp(0.07, dt);
   Z.drive += (driveOf(Z.acc) - Z.drive) * k;
   Z.brake += (soft * smooth(2, 9, -Z.acc) - Z.brake) * k;
   Z.calm += (soft * smooth(3.5, 5.5, v) * (1 - smooth(3, 8, Math.abs(Z.acc))) - Z.calm) * (init ? 1 : damp(0.15, dt));
@@ -55,7 +58,7 @@ export function fitEscape(Z, C) {
 // upright once going, and thrown about less by a stop or a cut.
 export function leanEscape(Z, C, o) {
   const k = C.k, r = Z.run, s = Z.soft;
-  const along = 0.012 - 0.02 * Z.calm - 0.006 * s, push = 0.005 - 0.008 * s;
+  const along = 0.012 - 0.018 * Z.calm - 0.003 * s, push = 0.005 - 0.006 * s;
   const into = (0.06 * Z.drive) / (hyp(Z.vx, Z.vy) || 1);
   o[0] = (C.vx / k) * along * r + (C.ax / k) * push + Z.vx * into;
   o[1] = (C.vy / k) * along * r + (C.ay / k) * push + Z.vy * into;

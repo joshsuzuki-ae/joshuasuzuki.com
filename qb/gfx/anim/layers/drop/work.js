@@ -105,7 +105,14 @@ export function stepDrop(C, m, F, dt, init, line) {
     if (gone) leave(D, C, "gone", first);
     else if (t >= G.R.from && (!G.R.from || first || C.fakeDone || t > Math.max(G.R.from, C.met || 0) + 0.2)) {
       if (t >= G.done - 0.05 || (t > G.last && moveBefore(s, t))) {
-        if (speed / u < 1.5 || moveBefore(s, t)) { take(D, C, first, dt); settleIn(D, C, s, t, line, true); }
+        if (first && G.adjust && t < G.adjust.t1 && !moveBefore(s, t) && err < most) {
+          // Cut into the stop: the feet as the drop left them.
+          take(D, C, first, dt); D.ex = ex; D.ey = ey; D.next = G.steps.length; layAt(D, C, t);
+          settleIn(D, C, s, t, line, false);
+          const A = G.adjust, ft = C.feet[0];
+          if (t > A.t0) { D.queue.length = 0; begin(D, C, ft, A, D.ex, D.ey); pose(D, ft, t); }
+          D.lay = false;
+        } else if (speed / u < 1.5 || moveBefore(s, t)) { take(D, C, first, dt); settleIn(D, C, s, t, line, true); }
         else leave(D, C, "fast", first);
       } else if (err > most || (!tape && s.qbSet && t < G.R.end - 0.15)) leave(D, C, "off", first);
       else if (!first && (G.R.from || (D.enter && t > G.t0 + 0.3))) {
@@ -239,7 +246,7 @@ function steer(D, C, s, t, dt, line, first) {
   const set = smooth(G.last - 0.25, G.last + 0.5, t);
   const open = smooth(G.t0, G.first + 0.1, t);
   // In the drop his eyes turn him only a little.
-  const lean2 = rel * lerp(rel < 0 ? 0.4 : 0.55, 1, set);
+  const lean2 = rel * lerp(rel < 0 ? 0.25 : 0.2, 0.8, set);
   let hip = DOWNFIELD - b.hip + lean2 * lerp(0.25, 0.7, set) * open + G.skew * 0.5 * b.go;
   let chest = DOWNFIELD - b.chest + lean2 * lerp(0.4, 0.85, set) * open;
   // Chest square to the snap until it is caught.
@@ -259,8 +266,12 @@ function steer(D, C, s, t, dt, line, first) {
   const kk = first ? 1 : damp(0.08, dt);
   D.square += (square - D.square) * kk; D.push += (push - D.push) * kk; D.dip += (dip - D.dip) * kk;
   hip += D.square; chest += D.square * 0.8;
+  // No further round than lets his head stay downfield.
+  if (chest < DOWNFIELD - 1.52) chest = lerp(chest, Math.max(chest, DOWNFIELD - 1.52), 1 - set);
   chest = hip + clamp(chest - hip, -0.2, 0.8);
   D.hip = hip; D.chest = chest; D.twist = b.twist; D.go = b.go;
+  // In a shuffle the front knee stays over that foot, toward the line.
+  D.knee = G.style === "shuffle" && !G.crossedEnd ? 0.35 * open * (1 - smooth(G.last + 0.2, G.last + 0.8, t)) : 0;
 
   // Weight alive in the pocket: a slow shift between the feet and a soft
   // give in the knees.
@@ -269,12 +280,14 @@ function steer(D, C, s, t, dt, line, first) {
   const give = 0.5 + 0.5 * Math.sin(t * 8.2 + ph + 0.6 * Math.sin(t * 1.9));
   D.give = give * alive;
 
-  D.h = b.h - 0.008 * give * alive - 0.014 * D.dip + 0.006 * D.push;
+  // A move out of the stop lifts him off the back leg.
+  const lift = D.moved && G.adjust ? smooth(D.moved, D.moved + 0.3, t) : 0;
+  D.h = lerp(b.h, 0.955, lift * b.sink) - 0.008 * give * alive - 0.014 * D.dip + 0.006 * D.push;
   D.pulse = D.push;
 
   // Offset of the hips.
   // The hips follow through a spring, so the planned shift is asked early.
-  let back = b.back + (first ? 0 : G.shift(t + 0.08) - G.shift(t)) + 0.035 * shift * alive;
+  let back = b.back + (first ? 0 : G.shift(t + 0.07) - G.shift(t)) + 0.035 * shift * alive;
   let ox = (P.ux * back + G.cx * b.side) * u, oy = (P.uy * back + G.cy * b.side) * u;
   if (D.stage === "pocket") {
     // Over the middle of his feet, and carried into a move.
@@ -282,14 +295,17 @@ function steer(D, C, s, t, dt, line, first) {
     const cx = (lx + rx) / 2 - C.X, cy = (ly + ry) / 2 - C.Y, n = hyp(cx, cy), q = (n > 0.2 * u ? (0.2 * u) / n : 1) * 0.6;
     const c = Math.cos(D.line), sn = Math.sin(D.line), f = -(back - G.rest) * u - 0.01 * u;
     const tx = cx * q + c * f + D.px * 0.05 * u * D.push, ty = cy * q + sn * f + D.py * 0.05 * u * D.push;
-    const mix = D.back ? 1 : smooth(Math.min(G.done, D.since), Math.min(G.done, D.since) + 0.4, t);
+    // Held on the back leg through the stop, unless a move takes him on.
+    let from = G.adjust ? G.adjust.t0 : Math.min(G.done, D.since);
+    if (D.moved) from = Math.min(from, D.moved);
+    const mix = D.back ? 1 : smooth(from, from + 0.4, t);
     ox = lerp(ox, tx, mix); oy = lerp(oy, ty, mix);
   }
   D.ox = ox; D.oy = oy;
 
   // Lean: a few degrees toward the line, a little over his toes.
   const fc = Math.cos(chest), fs = Math.sin(chest), lc = Math.cos(DOWNFIELD + rel * 0.5), ls = Math.sin(DOWNFIELD + rel * 0.5);
-  const lean = b.lean + 0.04 * alive;
+  const lean = b.lean - 0.1 * b.sink * lift + 0.04 * alive;
   D.lx = lc * lean * 0.8 + fc * 0.04 + D.px * 0.08 * D.push;
   D.ly = ls * lean * 0.8 + fs * 0.04 + D.py * 0.08 * D.push;
 }
@@ -329,11 +345,13 @@ function heelAt(G, i, t) {
     if (L[j].t0 > t) { up = L[j].t0; break; }
     down = L[j].t1;
   }
+  if (!i && up === Infinity && G.adjust && G.adjust.t0 > t) up = G.adjust.t0;
   const rest = lerp(0, 0.08, smooth(0, 0.3, t));
   // Pushes off before it leaves.
   const push = up < Infinity ? smooth(0.16, 0, up - t) * (down > -Infinity ? 0.32 : 0.26) : 0;
   // The front heel stays light while the weight is back.
-  const light = i ? 0 : 0.25 * smooth(G.last - 0.1, G.last + 0.15, t) * (1 - smooth(G.last + 0.3, G.last + 0.8, t));
+  const off = G.adjust ? G.adjust.t0 : G.last + 0.3;
+  const light = i ? 0 : 0.32 * smooth(G.last - 0.05, G.last + 0.15, t) * (1 - smooth(off, off + (G.adjust ? 0.2 : 0.5), t));
   return rest + Math.max(push, light);
 }
 
@@ -420,7 +438,7 @@ export function dropFeet(C, m, dt, init) {
     else {
       heel = 0.08 + 0.06 * D.give;
       for (const q of D.queue) if (q.f === ft.i) { heel = Math.max(heel, 0.08 + 0.3 * smooth(0.14, 0, q.t0 - t)); break; }
-      if (!ft.i) heel = Math.max(heel, heelAt(G, 0, t));
+      if (!ft.i && !D.moved) heel = Math.max(heel, heelAt(G, 0, t));
     }
     ft.heel = init ? heel : ft.heel + (heel - ft.heel) * damp(0.035, dt);
     // Pivots on the ball of the foot when the hips have turned past it.
@@ -444,7 +462,7 @@ const lineOf = (line) => DOWNFIELD + clamp(wrap(line - DOWNFIELD), -0.65, 0.65) 
 // `placed`: lay the feet about where he is, rather than keep the drop's.
 function settleIn(D, C, s, t, line, placed) {
   const G = D.G, u = G.u;
-  D.stage = "pocket"; D.since = t; D.queue.length = 0; D.move = null; D.still = 0; C.gait = 0;
+  D.stage = "pocket"; D.since = t; D.queue.length = 0; D.move = null; D.still = 0; C.gait = 0; D.moved = 0;
   D.line = placed ? lineOf(line) : DOWNFIELD;
   D.gx = D.gy = 0;
   // Moves already over are behind him.
@@ -460,8 +478,12 @@ function settleIn(D, C, s, t, line, placed) {
   // The drop's feet stand about where it ends, though he is still drifting there.
   if (!placed) { D.ax = G.end[0] + D.ex; D.ay = G.end[1] + D.ey; D.rest = t + 0.6; }
   else D.rest = 0;
-  // A base left wide at the stop is kept until he next moves.
-  D.slack = placed ? 0 : 0.15 + G.miss;
+  D.slack = placed ? 0 : 0.15;
+  // Out of the long stop the front foot comes in to the set.
+  if (!placed && G.adjust) {
+    const A = G.adjust, t0 = Math.max(A.t0, t);
+    D.queue.push({ ...A, t0, t1: t0 + (A.t1 - A.t0), to: [A.to[0] + D.ex, A.to[1] + D.ey, A.to[2]], share: 1 });
+  }
   if (h && D.seen < 0) {
     const x = ease((t - h.t0) / (hitchEnd(h) - h.t0));
     D.ax = C.X - h.dx * x; D.ay = C.Y - h.dy * x; D.rest = 0;
@@ -477,7 +499,7 @@ function rhythm(D, s) {
   const G = D.G;
   if (G.rhythm) return G.rhythm;
   const B = [], src = Array.isArray(s.beats) ? s.beats : [];
-  let last = Math.max(G.done + 0.1, G.last + 0.3);
+  let last = Math.max(G.done + 0.1, G.last + 0.3, G.adjust ? G.adjust.t1 : 0);
   for (let i = 1; i < src.length && B.length < 2; i++) {
     const at = Math.max(src[i] - 0.2 + vary(G.R.seed, 100 + i, 0.04), last + (B.length ? 0.6 : 0.1));
     if (!Number.isFinite(at)) continue;
@@ -492,6 +514,13 @@ function queue(D, f, t0, dur, x, y, line, wide, h, kind = "gather", share = 1) {
   D.queue.push({ f, t0, t1: t0 + dur, to: g, h: h * D.G.size, kind, bx: 0, by: 0, share });
 }
 
+// A foot in the air goes on to another mark, keeping the pace it had.
+function carryOn(D, C, ft, to, t, dur) {
+  const vx = ft.vx || 0, vy = ft.vy || 0, sp = hyp(vx, vy), most = 8 * C.k, q = (sp > most ? most / sp : 1) * dur;
+  begin(D, C, ft, { f: ft.i, t0: t, t1: t + dur, to, h: 0.02 * D.G.size, kind: "settle", bx: 0, by: 0 }, 0, 0, true);
+  ft.sw.cv = [vx * q, vy * q];
+}
+
 // Lays out the steps of one move from where he is to (x, y).
 function startMove(D, C, h, t) {
   const u = D.G.u, T = clamp(hitchEnd(h) - h.t0, 0.36, 1.2), n = hyp(h.dx, h.dy), len = n / u;
@@ -500,6 +529,11 @@ function startMove(D, C, h, t) {
   D.px = n > 1e-3 ? h.dx / n : c; D.py = n > 1e-3 ? h.dy / n : sn;
   const x0 = D.ax, y0 = D.ay, x1 = x0 + h.dx, y1 = y0 + h.dy;
   D.move = { t0: h.t0, t1: h.t0 + T, dx: h.dx, dy: h.dy, kind, est: !!h.est, ghost: !!h.ghost, x0, y0, x1, y1 };
+  // A front foot still out from the stop, or on its way in, is gathered
+  // in this move.
+  const out = D.queue.length > 0 && !!D.queue[0].adjust, L = C.feet[0];
+  const coming = !!L.sw && !!L.sw.drop && !!L.sw.drop.adjust && L.sw.u < 0.8;
+  if (!D.moved) D.moved = t;
   D.queue.length = 0;
   const t0 = Math.max(h.t0, t), left = Math.max(0.3, h.t0 + T - t0);
   const fwd = D.px * c + D.py * sn;
@@ -508,14 +542,32 @@ function startMove(D, C, h, t) {
   if (kind === "hitch" && len < 0.9) {
     // Off the back foot, which comes under him; then the front foot resets.
     const T2 = clamp(left * 0.85, 0.36, 0.5), d = T2 * 0.52;
-    queue(D, 1, t0, d, x1, y1, D.line, 0.75, lift);
-    queue(D, 0, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
+    const home = setSpot(0, x1, y1, D.line, u, [0, 0, 0]);
+    if (coming) {
+      carryOn(D, C, L, home, t, Math.max(0.18, d));
+      queue(D, 1, t0 + 0.1, d * 1.1, x1, y1, D.line, 1, lift);
+    } else if (out && hyp(home[0] - L.x, home[1] - L.y) / u < 0.14) {
+      // The front foot already stands where this move would put it.
+      queue(D, 1, t0, d * 1.2, x1, y1, D.line, 1, lift);
+    } else if (out && D.G.crossedEnd) {
+      // Uncrosses first.
+      queue(D, 0, t0, d, x1, y1, D.line, 1, lift);
+      queue(D, 1, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
+    } else {
+      queue(D, 1, t0, d, x1, y1, D.line, 0.75, lift);
+      queue(D, 0, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
+    }
   } else if (len < 0.6) {
     // A short slide: the near foot opens and the far one follows.
-    const side = -D.px * sn + D.py * c, f = fwd < -0.5 ? 1 : fwd > 0.5 ? 0 : side > 0 ? 0 : 1;
+    const side = -D.px * sn + D.py * c, f = out && D.G.crossedEnd ? 0 : fwd < -0.5 ? 1 : fwd > 0.5 ? 0 : side > 0 ? 0 : 1;
     const T2 = clamp(left * 0.85, 0.36, 0.5), d = T2 * 0.52;
-    queue(D, f, t0, d, x1, y1, D.line, 1, lift);
-    queue(D, 1 - f, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
+    if (coming) {
+      carryOn(D, C, L, setSpot(0, x1, y1, D.line, u, [0, 0, 0]), t, Math.max(0.18, d));
+      queue(D, 1, t0 + 0.1, d * 1.1, x1, y1, D.line, 1, lift);
+    } else {
+      queue(D, f, t0, d, x1, y1, D.line, 1, lift);
+      queue(D, 1 - f, t0 + T2 * 0.46, T2 * 0.54, x1, y1, D.line, 1, lift);
+    }
   } else {
     const count = clamp(Math.round(Math.max(len / 0.45, left / 0.27)), 2, 5);
     // The foot on the side he goes to leads; going forward the back foot pushes first.
@@ -578,7 +630,7 @@ function pocket(D, C, s, t, dt) {
     if (ft.sw) break;
     D.queue.shift();
     const far = hyp(q.to[0] - ft.x, q.to[1] - ft.y) / u;
-    if (far < (q.kind === "settle" ? 0.08 : 0.04) && Math.abs(wrap(q.to[2] - ft.yaw)) < (q.kind === "settle" ? 0.45 : 0.3)) continue;
+    if (!q.adjust && far < (q.kind === "settle" ? 0.08 : 0.04) && Math.abs(wrap(q.to[2] - ft.yaw)) < (q.kind === "settle" ? 0.45 : 0.3)) continue;
     if (t - q.t0 > 0.04) { const d = q.t1 - q.t0; q.t0 = t; q.t1 = t + Math.max(0.16, d - 0.04); }
     begin(D, C, ft, q, 0, 0);
   }

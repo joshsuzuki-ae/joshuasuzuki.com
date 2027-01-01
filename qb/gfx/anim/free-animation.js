@@ -24,7 +24,7 @@ export function freeQb(C, m, F, dt, init, vx, vy) {
   const v = hyp(vx, vy) / C.k;
   Z.vx = vx; Z.vy = vy;
   if (v > 0.7) Z.dir = Math.atan2(vy, vx);
-  readEscape(Z, C, dt, init);
+  readEscape(Z, C, dt, init, s);
   const run = freeRun(Z.soft ? Z.lead : v);
   Z.run = init ? run : Z.run + (run - Z.run) * damp(0.07, dt);
   Z.at = freeSince(s.free);
