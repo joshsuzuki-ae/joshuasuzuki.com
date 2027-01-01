@@ -203,7 +203,11 @@ export default function create() {
     const near = has ? 1 - smooth(C.near, C.far + 1, Math.min(d, R.soon / k)) : 0;
     // Contact has him: keep to the way it holds him.
     const held = !cut && m.owned > 0.5 && !m.over && m.took && m.took.kind === "block" && m.took.body;
-    if (held && Number.isFinite(held.yaw)) return held.yaw;
+    if (held) {
+      const q = W.byId.get(m.took.partner), b = q && F.last(q.p.id), qb = b && b.owned > 0 && b.took && b.took.body;
+      const qx = qb ? qb.chest[0] : q ? q.x : 0, qy = qb ? qb.chest[1] : q ? q.y : 0;
+      if (q && hyp(qx - held.pelvis[0], qy - held.pelvis[1]) > 0.3 * k) return Math.atan2(qy - held.pelvis[1], qx - held.pelvis[0]);
+    }
     let face;
     switch (R.mode) {
       case ZONE: {
@@ -235,7 +239,10 @@ export default function create() {
         return face;
       }
       case STALK: {
-        const rest = has ? to : W.given && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
+        let rest = has ? to : W.given && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
+        // He keeps the play in front of him unless his man is close.
+        const lim = lerp(1.5, 2.6, near);
+        rest = UP + clamp(wrap(rest - UP), -lim, lim);
         face = mixA(rest, run, smooth(1.5, 3.5, v) * (1 - near * 0.8));
         break;
       }
@@ -245,7 +252,7 @@ export default function create() {
         break;
       }
       default:
-        face = has ? mixA(UP, to, 0.55 + 0.4 * near) : off(call.side, 0.12);
+        face = has ? mixA(UP, UP + clamp(wrap(to - UP), -1.6, 1.6), 0.55 + 0.4 * near) : off(call.side, 0.12);
         face = mixA(face, run, smooth(2, 4, v) * (1 - near) * 0.6);
     }
     // Legs only go sideways or backward so fast.
@@ -441,14 +448,14 @@ export default function create() {
     const have = leanOf(sk, fk, yaw);
     const TK = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && TK !== "space" && TK !== "set" ? m.mix : 0;
     const under = go(o.under, edit, 0.05, dt, fresh);
-    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, -0.1, 0.6), lost = 0;
+    let more = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, 0.6), lost = 0;
     if (more > 0 && room < OPEN) {
       const sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
       let fits = leanRoom(more, tilt, mx * sx + mz * sz, room, B.torso, B.u);
       fits = leanRoom(fits, tilt, g0[18] * sx + g0[20] * sz, room, B.torso + (sk.headAt[1] - sk.shoulder[1]), B.u, HEADS);
       lost = more - fits; more = fits;
     }
-    const add = go(o.add, more, more < o.add.x ? 0.05 : 0.1, dt, fresh);
+    const add = go(o.add, more, more < o.add.x ? 0.06 : 0.1, dt, fresh);
     const sit = go(o.sit, Math.min(0.04, lost * 0.1), 0.1, dt, fresh);
     const H = I.hands, arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);

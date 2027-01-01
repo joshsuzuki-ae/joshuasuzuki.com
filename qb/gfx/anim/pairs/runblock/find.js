@@ -25,7 +25,6 @@ const rushed = (a, b) => !!(a.block && a.block.rusherId === b.id) || !!(b.rush &
 export function findRunBlocks(s, locked, held, skip = () => false) {
   if (!runPlay(s)) return [];
   const c = s.phase === "yac" ? s.byId[s.carrier] || null : null, used = new Set(), out = [], t = s.t || 0;
-  for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
   const down = !!tackleAt(s, t);
   // A defender bearing down on the ball is no blocker's man.
   const bearing = (d, r) => {
@@ -34,6 +33,14 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
     const g = gap(d, c);
     return g < r || soon(d, c, 0.3) < r * 0.8 || (g < r + 1.2 && ((c.x - d.x) * ((d.vx || 0) - (c.vx || 0)) + (c.y - d.y) * ((d.vy || 0) - (c.vy || 0))) / g > 3);
   };
+  // After the handoff the rush's marks stay on men who have come apart.
+  // Such pairs are taken out of `locked`, which the caller made for this.
+  if (c && s.run) for (let i = locked.length - 1; i >= 0; i--) {
+    const { a, b } = locked[i];
+    if (a.screenBlock) continue;
+    if (bearing(b, 1.4) || slip(a, b) > 6 || soon(a, b, 0.2) > 2 || b.y < a.y - 0.9 || crosses(a, b)) locked.splice(i, 1);
+  }
+  for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
   const ok = (a, b) => a !== c && a !== s.qb && b.side !== "O" && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);
   const take = (a, b) => { used.add(a.id); used.add(b.id); out.push({ a, b, run: true }); };
 
@@ -45,7 +52,8 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
     // still stand as a pair. Finer kinds are trusted further.
     const fits = (r, a, b, age) => {
       const g = gap(a, b);
-      if (r.kind !== "run") return g < (age < 0 ? 1.9 : 2.5);
+      // One recorded from the snap on is met when he gets there.
+      if (r.kind !== "run") return age < 0 ? g < 1.5 || (g < 1.9 && t - r.t0 < 0.15) : g < 2.5;
       const back = b.y - a.y;
       if (age < 0) return g < 1.6 && back > -0.4 && slip(a, b) < 4.5 && soon(a, b, 0.35) < 1.8 && b.y + ((b.vy || 0) - (a.vy || 0)) * 0.35 > a.y - 0.6;
       return g < (age < 0.5 ? 1.95 : 1.7) && back > -0.8 && soon(a, b, 0.2) < 2.1 && !crosses(a, b);

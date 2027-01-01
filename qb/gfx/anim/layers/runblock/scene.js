@@ -102,16 +102,17 @@ function spare(W, it) {
 
 // One free lineman at most joins each held defender, the nearest.
 function guessDoubles(W) {
-  if (W.t < 0.3 || W.over) return;
+  // Doubles are made at the line and given up as the back gets there.
+  if (W.t < 0.3 || W.over || W.t > W.mesh + 1) return;
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], id = W.held.get(f.p.id), a = id && W.byId.get(id);
     if (!a || !LINERS[a.p.pos] || gap(a, f) > 1.7) continue;
-    let best = null, bg = 1.7;
+    let best = null, bg = 1.6;
     for (let j = 0; j < W.mates.length; j++) {
       const h = W.mates[j];
       if (h === a || W.doubles.has(h.p.id)) continue;
       const g = gap(h, f);
-      if (g >= bg || gap(h, a) > 2.1 || f.y - h.y < -0.2 || Math.abs(h.x - a.x) < 0.3) continue;
+      if (g >= bg || gap(h, a) > 2 || f.y - h.y < -0.15 || Math.abs(h.x - a.x) < 0.3) continue;
       if (hyp(vxOf(h) - vxOf(f), vyOf(h) - vyOf(f)) > 3.8 || !spare(W, h)) continue;
       best = h; bg = g;
     }
@@ -139,6 +140,7 @@ function pick(W, it, vx, vy, most, was, wide) {
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], q = f.p, dx = f.x - it.x, dy = f.y - it.y, g = hyp(dx, dy);
     if (g > most + 2 || (dy < -1 && !(W.given && g < 2.5))) continue;
+    if (FRONT[q.pos] && wide && g > 3) continue;
     if (W.given && W.seen && hyp(f.x - W.cx, f.y - W.cy) < 1.5) continue;
     let c = g;
     if (dy < 0) c += 1 - dy * 1.5;
@@ -172,16 +174,15 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
     else if (q && first === p.id) R.mate = W.byId.get(q.by) || null;
   } else if (W.doubles.has(p.id)) {
     dbl = W.byId.get(W.doubles.get(p.id)); R.mate = W.byId.get(W.held.get(dbl.p.id)) || null;
-  } else if (mode0 === DOUBLE && was && !r && W.runs && !W.fine && !W.over) {
+  } else if (mode0 === DOUBLE && was && !r && W.runs && !W.fine && !W.over && W.t < W.mesh + 1.3) {
     // Held a little past where it was taken up.
     const o = W.byId.get(was), a = o && W.byId.get(W.held.get(was));
-    if (a && a !== it && gap(it, o) < 2 && o.y - it.y > -0.5 && R.spare) { dbl = o; R.mate = a; }
+    if (a && a !== it && gap(it, o) < 1.9 && gap(a, o) < 1.9 && o.y - it.y > -0.45 && R.spare) { dbl = o; R.mate = a; }
   }
 
   if (dbl) {
     R.mode = DOUBLE; f = dbl;
-    if (R.since > 0.5 || !r) R.eye = backer(W, it, 7, null);
-    if (r && R.since <= 0.5) R.eye = null;
+    if (!r || R.since > 0.5) R.eye = backer(W, it, 7, null);
   } else if (kind === "pull") {
     R.mode = PULL;
     if (Math.abs(vx) > 1) R.way = Math.sign(vx); else if (f) R.way = Math.sign(f.x - it.x) || C.side;
