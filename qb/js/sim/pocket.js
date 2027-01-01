@@ -116,6 +116,18 @@ export const POCKET = {
   warn: 0.8, // share of the time left on a block that counts
   held: 0.7, // seconds more a held rusher needs where another driver reads it
   trail: 5.6, // yd/s a beaten blocker trails a scramble at
+  // Room between bodies in the pocket.
+  body: 0.8, // yards two men in the pocket keep between them
+  bodyLine: 0.7, // and two pairs of the line
+  bodyTwo: 0.65, // and a man doubling from the pair he joined
+  part: 6, // how hard they part (1/s)
+  partTop: 2.6, // fastest they part
+  partEase: 11, // yd/s per second a man parting may change pace at
+  laneRoom: 1.05, // yards a back looks for round the spot he meets his man at
+  laneMost: 1.8, // farthest across from the straight way in he looks
+  laneGo: 2.5, // yd/s that spot shifts at
+  stepOff: 2.2, // yd/s a beaten blocker gives way off his man's path
+  behind: 0.9, // yards behind that man he chases
 };
 
 // How each move is run.
@@ -222,6 +234,7 @@ export function startPocket(state) {
     up: 0, // yards he has climbed on purpose past what the pocket has room for
     give: g.range(-0.25, 0.25),
     timed: false, // whether holds have been fitted to the planned beats
+    partT: 0,
   };
   for (const r of state.rushers) {
     const rs = r.rush;
@@ -302,6 +315,13 @@ function dressBlock(state, b, g) {
   k.dblT = 0;
   k.stepT = -1;
   k.slide = 0;
+  k.laneX = 0; // where a back has shifted his spot to find room
+  k.laneY = 0;
+  k.laneToX = 0;
+  k.laneToY = 0;
+  k.laneT = -1;
+  k.offOf = null;
+  k.offSide = 1;
 }
 
 // ------------------------------------------------------------ the shape
@@ -575,7 +595,252 @@ export function trackBlocks(state) {
       const k = state.byId[e.by].block;
       if (!k || k.dbl !== e.on) e.t1 = state.t;
     }
+    if (shaped(state) && (state.phase === "live" || state.phase === "air")) partBodies(state);
   }
+}
+
+// ------------------------------------------------------------ room
+
+// Scratch for one step.
+const bodies = [];
+const units = []; // the man who carries this body: a pair moves as one
+const mobs = []; // how readily he gives way
+const parted = [];
+const partedWas = [];
+let count = 0;
+
+function body(p, unit, mob) {
+  bodies[count] = p;
+  units[count] = unit;
+  mobs[count++] = mob;
+}
+
+// 2 for a pair of their own, 1 for a man doubling that pair.
+function together(a, b) {
+  const ra = a.rush;
+  const rb = b.rush;
+  if (ra && rb) return 0;
+  if (ra || rb) {
+    const rs = ra || rb;
+    const o = ra ? b : a;
+    if (rs.blockerId === o.id && rs.phase !== "free") return 2;
+    return rs.dbl === o.id ? 1 : 0;
+  }
+  const ka = a.block;
+  const kb = b.block;
+  return (!!ka.dbl && ka.dbl === kb.rusherId) || (!!kb.dbl && kb.dbl === ka.rusherId) ? 1 : 0;
+}
+
+// Blockers and rushers who have come too close step apart. A back gives way
+// to the line, a beaten man to the one who beat him, and two pairs of the
+// line share it.
+function partBodies(state) {
+  const P = state.pocket;
+  const dt = state.t - P.partT;
+  P.partT = state.t;
+  if (!(dt > 0) || dt > 0.1) return;
+  const live = state.phase === "live";
+  count = 0;
+  for (const b of state.blockers) {
+    const k = b.block;
+    if (!k || k.stepT === undefined || state.t - k.stepT > 0.05) continue;
+    const r = k.rusherId ? state.byId[k.rusherId] : null;
+    const on = r && r.rush && r.rush.phase === "engaged" && r.rush.blockerId === b.id;
+    const back = k.role === "back";
+    if (on) {
+      const driven = live && state.t - r.rush.drove < 0.03;
+      if (live && !driven) {
+        body(b, b, 0);
+        body(r, r, 0);
+        continue;
+      }
+      const mob = back ? 4 : 1;
+      const unit = driven ? b : r;
+      body(b, unit, mob);
+      body(r, unit, mob);
+    } else body(b, b, back ? 6 : r && r.rush && r.rush.phase === "approach" ? 1.5 : 4);
+  }
+  for (const r of state.rushers) {
+    const rs = r.rush;
+    if (!rs) continue;
+    if (rs.phase === "engaged") {
+      const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+      if (b && b.block && b.block.stepT !== undefined && state.t - b.block.stepT <= 0.05 && b.block.rusherId === r.id) continue;
+      body(r, r, live ? 0 : 1);
+      continue;
+    }
+    if (!live) body(r, r, 2);
+    else body(r, r, rs.phase === "approach" ? 0.05 : 0);
+  }
+  const n = count;
+  const lim = POCKET.partEase * dt;
+  parted.length = 0;
+  for (let i = 0; i < n; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = bodies[j];
+      const dx = b.x - a.x;
+      if (dx > POCKET.body || dx < -POCKET.body) continue;
+      const dy = b.y - a.y;
+      if (dy > POCKET.body || dy < -POCKET.body) continue;
+      const ua = units[i];
+      const ub = units[j];
+      if (ua === ub) continue;
+      let ma = mobs[i];
+      let mb = mobs[j];
+      if (ma + mb <= 0) continue;
+      // While the ball is in, only a back gives way to a loose rusher.
+      if (live && ((ma < 0.1 && !(b.block && b.block.role === "back")) || (mb < 0.1 && !(a.block && a.block.role === "back")))) continue;
+      const d = hypot(dx, dy);
+      if (d >= POCKET.body) continue;
+      const tie = together(a, b);
+      if (tie === 2) continue;
+      const room = tie ? POCKET.bodyTwo : ma <= 1 && mb <= 1 && live ? POCKET.bodyLine : POCKET.body;
+      if (d >= room) continue;
+      if (tie) {
+        // The man doubling finds his own room.
+        if (a.block && a.block.dbl) mb = 0;
+        else ma = 0;
+      }
+      let nx = d < 0.05 ? 1 : dx / d;
+      let ny = d < 0.05 ? 0 : dy / d;
+      // One running through the other: the one giving way steps aside.
+      const rvx = b.vx - a.vx;
+      const rvy = b.vy - a.vy;
+      const rv = hypot(rvx, rvy);
+      if (rv > 1.5 && (!live || ma === 0 || mb === 0 || ma > mb * 4 || mb > ma * 4)) {
+        const ux = rvx / rv;
+        const uy = rvy / rv;
+        let px = -uy;
+        let py = ux;
+        const side = px * nx + py * ny;
+        if (side < 0) {
+          px = -px;
+          py = -py;
+        }
+        const w = 0.7 * (1 - Math.abs(side));
+        nx += px * w;
+        ny += py * w;
+        const l = hypot(nx, ny) || 1;
+        nx /= l;
+        ny /= l;
+      }
+      const want = Math.min(POCKET.partTop, (room - d) * POCKET.part);
+      const have = rvx * nx + rvy * ny;
+      if (have >= want) continue;
+      const add = Math.min(want - have, lim * 2);
+      const sa = (add * ma) / (ma + mb);
+      const sb = add - sa;
+      if (sa) shift(ua, -nx * sa, -ny * sa);
+      if (sb) shift(ub, nx * sb, ny * sb);
+    }
+  }
+  // No harder than legs can, counting what he was already doing.
+  for (let i = 0; i < parted.length; i++) {
+    const u = parted[i];
+    const k = u.kin;
+    if (!k) continue;
+    const ex = u.vx - k.vx;
+    const ey = u.vy - k.vy;
+    const e = hypot(ex, ey);
+    const most = Math.max(lim, partedWas[i]);
+    if (e > most) {
+      u.vx = k.vx + (ex * most) / e;
+      u.vy = k.vy + (ey * most) / e;
+    }
+  }
+  parted.length = 0;
+  for (let i = 0; i < n; i++) bodies[i] = units[i] = null;
+}
+
+function shift(u, vx, vy) {
+  if (u.kin && !parted.includes(u)) {
+    partedWas[parted.length] = hypot(u.vx - u.kin.vx, u.vy - u.kin.vy);
+    parted.push(u);
+  }
+  u.vx += vx;
+  u.vy += vy;
+}
+
+// How crowded a back's spot is, with his man in front of him.
+function crowd(state, b, r, x, y, ox, oy) {
+  let c = 0;
+  const room = POCKET.laneRoom;
+  let later = false;
+  for (const o of state.blockers) {
+    if (o === b) later = true;
+    if (o === b || !o.block) continue;
+    // Of two backs the later listed gives way.
+    if (later && o.block.role === "back") continue;
+    const px = o.x + o.vx * 0.3;
+    const py = o.y + o.vy * 0.3;
+    const g = hypot(px - x, py - y);
+    if (g < room) c += (room - g) * (room - g);
+    const q = o.block.rusherId ? state.byId[o.block.rusherId] : null;
+    if (!q || q === r || !q.rush || q.rush.phase === "free") continue;
+    let qx = q.x + q.vx * 0.3;
+    let qy = q.y + q.vy * 0.3;
+    if (q.rush.phase === "approach" && hypot(qx - px, qy - py) > 1.2) {
+      qx = px;
+      qy = py + POCKET.gap;
+    }
+    const g2 = hypot(qx - x, qy - y);
+    if (g2 < room) c += (room - g2) * (room - g2);
+    if (r) {
+      const g3 = hypot(qx - x - ox, qy - y - oy);
+      const g4 = hypot(px - x - ox, py - y - oy);
+      if (g3 < room) c += (room - g3) * (room - g3);
+      if (g4 < room) c += (room - g4) * (room - g4);
+    }
+  }
+  return c;
+}
+
+// A back takes the nearest spot with room, in a gap or a step behind the
+// line, and his spot eases over to it.
+function findLane(state, b, r, x, y, dt) {
+  const k = b.block;
+  const P = state.pocket;
+  const qx = P.x + P.shift;
+  const qy = state.los - P.depth;
+  if (state.t - k.laneT > 0.15) {
+    k.laneT = state.t;
+    const l = hypot(x - qx, y - qy) || 1;
+    const ox = ((x - qx) / l) * POCKET.gap;
+    const oy = ((y - qy) / l) * POCKET.gap;
+    const qb = state.qb;
+    let best = 1e9;
+    let bx = 0;
+    let by = 0;
+    for (let j = 0; j <= 3; j++) {
+      const dy = -0.4 * j;
+      for (let i = -4; i <= 4; i++) {
+        const dx = (i / 4) * POCKET.laneMost;
+        const cx = x + dx;
+        const cy = y + dy;
+        let cost = 0.35 * (dx * dx + dy * dy) + 0.5 * hypot(dx - k.laneToX, dy - k.laneToY);
+        if (cost >= best) continue;
+        const near = hypot(cx - qb.x, cy - qb.y);
+        if (near < 1.5) cost += (1.5 - near) * 3;
+        if (cy < qy + 0.8) cost += (qy + 0.8 - cy) * 3;
+        cost += 6 * crowd(state, b, r, cx, cy, ox, oy);
+        if (cost < best) {
+          best = cost;
+          bx = dx;
+          by = dy;
+        }
+      }
+    }
+    k.laneToX = bx;
+    k.laneToY = by;
+  }
+  const ex = k.laneToX - k.laneX;
+  const ey = k.laneToY - k.laneY;
+  const e = hypot(ex, ey);
+  const most = POCKET.laneGo * dt;
+  const f = e > most ? most / e : 1;
+  k.laneX += ex * f;
+  k.laneY += ey * f;
 }
 
 // A held rusher keeps his chest to the quarterback, turned a little to his
@@ -789,6 +1054,10 @@ export function pairStep(state, r, b, dt) {
     if (k.role !== "back") {
       fvx = (B.x - A.x) * 10;
       fvy = (B.y - A.y) * 10;
+    } else if (!state.pocket.boot) {
+      findLane(state, b, r, tx, ty, dt);
+      tx += k.laneX;
+      ty += k.laneY;
     }
     // A tackle rides his man no deeper than the quarterback.
     if (outside && state.qbSet && !state.pocket.boot) {
@@ -1125,8 +1394,10 @@ export function pocketBlock(state, b, dt) {
     b.down = Math.max(0, b.down - dt);
     if (r) {
       face(b, r.x, r.y);
-      if (dist(state.qb, b) > 1.8) ease(b, r.vx * 0.35, r.vy * 0.35, 8, dt);
-      else brake(b, dt, 0.8);
+      if (dist(state.qb, b) > 1.8) {
+        const off = stepOff(state, b, r, A) * POCKET.stepOff;
+        ease(b, r.vx * 0.3 + A.x * off, r.vy * 0.3 + A.y * off, 10, dt);
+      } else brake(b, dt, 0.8);
     } else brake(b, dt, 0.8);
     return;
   }
@@ -1145,12 +1416,42 @@ export function pocketBlock(state, b, dt) {
     const q = dist(qb, b) || 1;
     if (since < 0.4) face(b, r.x, r.y);
     else b.faceTarget = null;
-    if (g > 1.0 && q > 1.5) steer(b, r.x, r.y, dt, { speed: since < 1.2 ? 4.6 : 3.6, vEnd: 1.5, free: true, drive: 1 });
-    else if (since < 1.2 && q > 1.5) ease(b, r.vx * 0.6, r.vy * 0.6, 8, dt);
+    const l = dist(qb, r) || 1;
+    const ux = (r.x - qb.x) / l;
+    const uy = (r.y - qb.y) / l;
+    const off = stepOff(state, b, r, A) * POCKET.stepOff;
+    if ((b.x - r.x) * ux + (b.y - r.y) * uy < 0.2 && g < 2.5) {
+      // Still in his way: let him by.
+      const go = since < 1.2 && q > 1.5 ? 0.3 : 0;
+      ease(b, r.vx * go + A.x * off, r.vy * go + A.y * off, 10, dt);
+      return;
+    }
+    const tx = r.x + ux * POCKET.behind + A.x * 0.3;
+    const ty = r.y + uy * POCKET.behind + A.y * 0.3;
+    if (g > 1.2 && q > 1.8) steer(b, tx, ty, dt, { speed: since < 1.2 ? 4.6 : 3.6, vEnd: 1, free: true, drive: 1 });
+    else if (since < 1.2 && q > 1.8) ease(b, r.vx * 0.5, r.vy * 0.5, 8, dt);
     else brake(b, dt, 0.8);
     return;
   }
   helpStep(state, b, dt);
+}
+
+// The way off the path a rusher is taking to the quarterback, and how much
+// of that way is still to go (0..1).
+function stepOff(state, b, r, out) {
+  const qb = state.qb;
+  const l = dist(qb, r) || 1;
+  const px = -(qb.y - r.y) / l;
+  const py = (qb.x - r.x) / l;
+  const s = (b.x - r.x) * px + (b.y - r.y) * py;
+  const k = b.block;
+  if (k.offOf !== r.id) {
+    k.offOf = r.id;
+    k.offSide = Math.abs(s) < 0.1 ? (-px * (r.rush.winSide || 1) < 0 ? -1 : 1) : s < 0 ? -1 : 1;
+  }
+  out.x = px * k.offSide;
+  out.y = py * k.offSide;
+  return clamp((POCKET.body + 0.1 - s * k.offSide) / 0.5, 0, 1);
 }
 
 function setStep(state, b, r, dt) {
@@ -1170,6 +1471,23 @@ function setStep(state, b, r, dt) {
       const l = dist(qb, r) || 1;
       tx = qb.x + ((r.x - qb.x) / l) * 2.2;
       ty = qb.y + ((r.y - qb.y) / l) * 2.2;
+    } else {
+      findLane(state, b, r, tx, ty, dt);
+      tx += k.laneX;
+      ty += k.laneY;
+    }
+    if (!moved(state)) {
+      // Round behind a lineman in the way.
+      const across = tx - b.x;
+      if (Math.abs(across) > 0.6) {
+        for (const o of state.blockers) {
+          if (o === b || !o.block || o.block.role === "back") continue;
+          const ahead = (o.x - b.x) * Math.sign(across);
+          if (ahead < -0.5 || ahead > Math.min(2.2, Math.abs(across) + 0.3)) continue;
+          const under = o.y + Math.min(0, o.vy) * 0.4 - 1.2;
+          if (ty > under && b.y < o.y + 0.8) ty = Math.max(under, state.los - state.pocket.depth + 1.2);
+        }
+      }
     }
     const g = hypot(tx - b.x, ty - b.y);
     if (g > 3 && !moved(state)) {
@@ -1202,6 +1520,18 @@ function setStep(state, b, r, dt) {
   follow(b, tx, ty, fvx, fvy, outside ? POCKET.setOut : twist ? 4 : POCKET.setIn, POCKET.setEase, dt, 4);
 }
 
+// Whether a back has the room beside this blocker.
+function taken(state, o, side, room = 1.1) {
+  for (const m of state.blockers) {
+    if (!m.block || m.block.role !== "back" || !m.block.rusherId) continue;
+    const r = state.byId[m.block.rusherId];
+    if (!r || !r.rush || r.rush.phase === "free") continue;
+    const x = o.x + side * 0.85;
+    if (hypot(m.x - x, m.y - o.y) < room || (r.rush.phase === "engaged" && hypot(r.x - x, r.y - o.y - 0.3) < room)) return true;
+  }
+  return false;
+}
+
 function helpStep(state, b, dt) {
   const k = b.block;
   const qb = state.qb;
@@ -1221,6 +1551,21 @@ function helpStep(state, b, dt) {
     if (k.dbl) leaveDouble(state, b);
     face(b, near.x, near.y);
     const l = dist(qb, near) || 1;
+    if (near.rush.chipped && near.rush.onT !== null && near.rush.onT !== undefined) {
+      // One who has won his way in goes by off the helper's shoulder.
+      const off = stepOff(state, b, near, A) * POCKET.stepOff;
+      const go = dist(qb, b) > 1.8 ? 0.4 : 0;
+      ease(b, near.vx * go + A.x * off, near.vy * go + A.y * off, 10, dt);
+      return;
+    }
+    if (near.rush.chipped && state.t > near.rush.chipped) {
+      // Chipped and by him: he turns after him from behind.
+      stepOff(state, b, near, A);
+      const ux = (near.x - qb.x) / l;
+      const uy = (near.y - qb.y) / l;
+      steer(b, near.x + ux * 0.8 + A.x * 0.6, near.y + uy * 0.8 + A.y * 0.6, dt, { speed: POCKET.helpGo, free: true });
+      return;
+    }
     steer(b, near.x + ((qb.x - near.x) / l) * 0.9, near.y + ((qb.y - near.y) / l) * 0.9, dt, { speed: POCKET.helpGo, free: true, arrive: false });
     if (nd < 1.1 && !near.rush.chipped) {
       near.rush.chipped = state.t + 0.35;
@@ -1243,7 +1588,7 @@ function helpStep(state, b, dt) {
       if (!o || !o.block || o.block.role === "back") continue;
       // Inside first.
       const g = dist(o, b) + (o.block.role === "out" ? 0.8 : 0);
-      if (g < best) {
+      if (g < best && !taken(state, o, b.x < o.x ? -1 : 1)) {
         best = g;
         r = rr;
       }
@@ -1258,14 +1603,30 @@ function helpStep(state, b, dt) {
       if (o.block.role !== "out" && r.rush.move !== "inside" && r.rush.move !== "speed") r.rush.winSide = -k.dblSide;
     }
   }
+  if (r && state.phase === "live" && taken(state, state.byId[r.rush.blockerId], k.dblSide, 0.8)) {
+    leaveDouble(state, b);
+    r = null;
+  }
   if (r) {
     const o = state.byId[r.rush.blockerId];
     k.dblT = state.t;
     face(b, r.x, r.y);
     // A tackle coming in to help stays on the outside hip.
     const edge = k.role === "out" && o.block.role === "in";
-    const tx = o.x + k.dblSide * (edge ? 0.9 : 0.8);
-    const ty = o.y + (edge ? -0.1 : 0.3);
+    let tx = o.x + k.dblSide * (edge ? 0.9 : 0.8);
+    let ty = o.y + (edge ? -0.1 : 0.3);
+    // Not on the shoulder his man already has.
+    if (r.rush.phase === "engaged" && hypot(tx - r.x, ty - r.y) < 0.85) {
+      const l = dist(o, r) || 1;
+      let px = (r.y - o.y) / l;
+      let py = -(r.x - o.x) / l;
+      if (px * k.dblSide < 0) {
+        px = -px;
+        py = -py;
+      }
+      tx = r.x + px * 0.85 - ((r.x - o.x) / l) * 0.35;
+      ty = r.y + py * 0.85 - ((r.y - o.y) / l) * 0.35;
+    }
     follow(b, tx, ty, o.vx, o.vy, 3.6, 8, dt, 5);
     if (k.dblI < 0 && r.rush.phase === "engaged" && dist(b, r) < 1.5) {
       k.dblI = state.blocks.length;
@@ -1278,6 +1639,11 @@ function helpStep(state, b, dt) {
   spotOf(state, b, null, state.t, A);
   spotOf(state, b, null, state.t + 0.1, B);
   face(b, b.x, b.y + 5);
+  if (k.role === "back" && !moved(state)) {
+    findLane(state, b, null, A.x, A.y, dt);
+    follow(b, A.x + k.laneX, A.y + k.laneY, 0, 0, POCKET.setIn, POCKET.setEase, dt, 4);
+    return;
+  }
   follow(b, A.x, A.y, (B.x - A.x) * 10, (B.y - A.y) * 10, k.role === "out" ? POCKET.setOut : POCKET.setIn, POCKET.setEase, dt, 4);
 }
 

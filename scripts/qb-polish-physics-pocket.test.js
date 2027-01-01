@@ -312,3 +312,35 @@ test("a blitzer met head on doesn't run through his blocker", () => {
   }
   assert.ok(met > 0);
 });
+
+test("blockers and rushers keep out of each other's way", () => {
+  let backs = 0;
+  let worst = 0;
+  let where = "";
+  const plays = ["gunFlex12", "gunTrips", "gunDoubles", "ucDoubles", "gunTrey"].flatMap((f, i) => [
+    [f, "yCross", "cover1Dog", SEEDS[i]],
+    [f, "dagger", i % 2 ? "fireZone" : "cover0", SEEDS[i + 1]],
+  ]);
+  for (const [formation, concept, coverage, seed] of plays) {
+    const s = snap({ formation, concept, coverage, seed });
+    backs += s.blockers.filter((b) => b.block && b.block.role === "back").length;
+    const men = [...s.blockers.filter((b) => b.block), ...s.rushers];
+    const under = new Map();
+    until(s, 6, () => {
+      for (let i = 0; i < men.length; i++) {
+        for (let j = i + 1; j < men.length; j++) {
+          if (gap(men[i], men[j]) >= 0.4) continue;
+          const key = i * 100 + j;
+          const t = (under.get(key) || 0) + DT;
+          under.set(key, t);
+          if (t > worst) {
+            worst = t;
+            where = `${men[i].id} and ${men[j].id} on ${concept} against ${coverage}`;
+          }
+        }
+      }
+    });
+  }
+  assert.ok(backs >= 4, `only ${backs} backs kept in`);
+  assert.ok(worst < 0.5, `${where} share a spot for ${worst} s`);
+});
