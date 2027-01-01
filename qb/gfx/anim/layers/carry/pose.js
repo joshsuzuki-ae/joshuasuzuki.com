@@ -78,11 +78,16 @@ export function tuck(sk, pose, fk, size, w, cover, ride) {
 
 // The free arm: across over the ball (`cover`) or shot out at a tackler
 // (`stiff`). `dir` is the way to him in rig space, `far` how far off he is.
-export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem) {
+// `spot`, when given, is where on him the palm lands.
+export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem, spot = null) {
   const w = Math.min(1, cover + stiff);
   if (w <= 1e-3) return;
   const k = stiff / (cover + stiff);
-  layClav(sk, pose, fk, 0, 0.2 * w, 0.06 * stiff);
+  if (spot && k > 0) {
+    // The shoulder drives out along the push.
+    const g = fk.gp, c = chestYaw(fk), rel = Math.atan2(spot[0] - g[24], spot[2] - g[26]) - c;
+    layClav(sk, pose, fk, 0, lerp(0.2, 0.3 * Math.cos(rel), k) * w, lerp(0, 0.1, k) * w);
+  } else layClav(sk, pose, fk, 0, 0.2 * w, 0.06 * stiff);
   const S = sk.sides[0], A = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a), V = (v) => norm(qv(b.fq, v));
   let wrist, q, pole, via;
   if (k < 1) {
@@ -93,7 +98,15 @@ export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem) {
     via = mad(sh, V([-0.1, -0.45, 1]), 0.55 * A);
   }
   if (k > 0) {
-    const to = mad(sh, dir, clamp(far - 0.4 * A, 0.86 * A, 0.96 * A));
+    let to;
+    if (spot) {
+      const d = sub(spot, sh), n = len(d) || 1, c = chestYaw(fk), off = Math.atan2(d[0], d[2]) - c;
+      const rel = clamp(Math.atan2(Math.sin(off), Math.cos(off)), -0.5, 2.1) + c;
+      const up = clamp(d[1] / n, -0.62, 0.3), flat = Math.sqrt(1 - up * up);
+      dir = [Math.sin(rel) * flat, up, Math.cos(rel) * flat];
+      // Out of reach the arm is nearly straight, waiting for him.
+      to = mad(mad(sh, dir, clamp(n - 0.4 * S.palmLen, 0.55 * A, 0.97 * A)), UP, -0.3 * S.palmLen);
+    } else to = mad(sh, dir, clamp(far - 0.4 * A, 0.86 * A, 0.96 * A));
     // Heel of the hand first, fingers up.
     const fwd = norm(mad(dir, UP, 1.4)), q2 = handQ(S, fwd, norm(perp(dir, fwd), dir));
     const p2 = norm(add(qv(level(fk), [0.45, -1, -0.3]), mul(dir, -0.2))), v2 = mad(sh, norm(add(dir, [0, -0.6, 0])), 0.55 * A);
@@ -107,11 +120,11 @@ export function freeArm(sk, pose, fk, size, b, cover, stiff, dir, far, mem) {
 
 // The free arm thrown out for balance through a move, or reaching to
 // brush off a beaten tackler. `at` is the way to him in rig space.
-export function balanceArm(sk, pose, fk, w, brush, at, spin, mem) {
+export function balanceArm(sk, pose, fk, w, brush, at, mem) {
   if (w <= 1e-3) return;
   const S = sk.sides[0], A = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a), lv = level(fk), V = (v) => norm(qv(lv, v));
-  let dir = V(spin ? [0.85, -0.45, 0.3] : [0.7, -0.55, 0.45]);
-  let reach = (spin ? 0.72 : 0.78) * A, fwd = V([0.35, -0.3, 1]), palm = V([-0.6, -0.8, 0]);
+  let dir = V([0.7, -0.55, 0.45]);
+  let reach = 0.78 * A, fwd = V([0.35, -0.3, 1]), palm = V([-0.6, -0.8, 0]);
   if (brush > 1e-3) {
     const c = chestYaw(fk), a = c + clamp(Math.atan2(Math.sin(at - c), Math.cos(at - c)), 0.2, 1.9);
     const to = norm([Math.sin(a), -0.2, Math.cos(a)]);

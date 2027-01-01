@@ -1,7 +1,7 @@
 // How a ball carrier runs: upright in the open, patient and lower pressing
 // the hole, and the cuts, jukes and spins he makes on the way.
 import { clamp, lerp, wrap, smooth, damp } from "../../locomotion/math.js";
-import { createKin, trackKin, tackleAt, meshOf, blockAt, measured } from "../../sim-read.js";
+import { createKin, trackKin, tackleAt, meshOf, blockAt, measured, replayed } from "../../sim-read.js";
 import { tapedPath, pathAt, otherAt, createWatch, resetWatch, watchPath } from "./path.js";
 import { createKey, keyAt, startOf, endOf } from "./moves.js";
 import { createSteps, planSteps, stepFeet } from "./feet.js";
@@ -9,6 +9,7 @@ import { createShape, createAsk, shapeBody } from "./body.js";
 
 const D = Math.PI / 180;
 export const OPEN = 18 * D, PRESS = 26 * D, COVERED = 29 * D;
+export const SETTLE = 0.06; // seconds the carriage holds through a hit
 const LEAD = 0.2; // seconds from a recorded move's start to its plant
 const TIED = new Set(["block", "set", "help", "chip"]);
 const sp = () => ({ x: 0, y: 0, h: 0, v: 0 });
@@ -20,12 +21,12 @@ export function createRun() {
     kin: createKin(), watch: createWatch(), shape: createShape(), ask: createAsk(), key: createKey(), key2: createKey(), steps: createSteps(),
     // The move under way.
     act: "", dir: 1, t0: 0, rate: 1, h0: 0, h1: 0, gain: 1, slide: 1, fade: 1, quit: false, u: 0, foe: null, src: null, done: -9, doneSrc: null,
-    path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0,
+    path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, since: 9, now: 0,
   };
 }
 export function resetRun(G) {
   G.w = 0; G.seen = false; G.act = ""; G.src = G.doneSrc = null; G.done = -9; G.missed = null; G.missedT = -9; G.foe = null;
-  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false;
+  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = 0;
   resetWatch(G.watch);
 }
 
@@ -100,18 +101,19 @@ function survey(G, m, F, h) {
   G.near = near; G.nearD = nd; G.nearOff = noff; G.fell = miss; G.crowdNow = clamp(crowd, 0, 1);
 }
 
-// The recorded move of `id` that matters at `t`. A replay may see it
-// `ahead` seconds early.
+const endAt = (r) => (Number.isFinite(r.t1) && r.t1 > r.t0 ? r.t1 : r.t0 + 0.6);
+// The recorded move of `id` that matters at `t`: the latest begun, or one
+// known `ahead` seconds early. Records need not be in order of time.
 function recorded(s, id, t, ahead) {
   const L = s.moves;
   if (!L || !L.length) return null;
-  for (let i = L.length - 1; i >= 0; i--) {
+  let best = null;
+  for (let i = 0; i < L.length; i++) {
     const r = L[i];
-    if (!r || r.id !== id || !Number.isFinite(r.t0) || t < r.t0 - ahead) continue;
-    const end = Number.isFinite(r.t1) && r.t1 > r.t0 ? r.t1 : r.t0 + 0.6;
-    if (t <= end + 0.5) return r;
+    if (!r || r.id !== id || !Number.isFinite(r.t0) || t < r.t0 - ahead || t > Math.max(endAt(r), r.t0 + 0.5) + 0.5) continue;
+    if (!best || r.t0 >= best.t0) best = r;
   }
-  return null;
+  return best;
 }
 // Whether a recorded move of `id` falls near `t`.
 function recordedNear(s, id, t, before, after) {
@@ -120,15 +122,33 @@ function recordedNear(s, id, t, before, after) {
   for (let i = 0; i < L.length; i++) { const r = L[i]; if (r && r.id === id && r.t0 > t - before && r.t0 < t + after) return true; }
   return false;
 }
-// The missed tackle a recorded move was made for.
+// Whether `id` has a recorded move after `r` and no later than `t`.
+function laterBy(s, r, t) {
+  const L = s.moves;
+  for (let i = 0; i < L.length; i++) { const o = L[i]; if (o && o !== r && o.id === r.id && o.t0 > r.t0 && o.t0 <= t + 0.02) return true; }
+  return false;
+}
+// The missed tackle a recorded move was made for. The miss may come up to
+// two thirds of a second after the move begins.
 function missOf(s, r) {
   const L = s.misses;
   if (!L) return null;
-  for (let i = L.length - 1; i >= 0; i--) {
+  let best = null;
+  for (let i = 0; i < L.length; i++) {
     const q = L[i];
-    if (q && q.carrier === r.id && q.t0 >= r.t0 - 0.05 && q.t0 <= r.t0 + 0.4) return q;
+    if (!q || q.carrier !== r.id || !(q.t0 >= r.t0 - 0.05 && q.t0 <= r.t0 + 0.72)) continue;
+    if (q.t0 > r.t0 + 0.4 && q.kind && q.kind !== r.kind) continue;
+    if (laterBy(s, r, q.t0)) continue;
+    if (!best || q.t0 < best.t0) best = q;
   }
-  return null;
+  return best;
+}
+// In live play, the man a move just begun is meant to beat, where the
+// simulation says.
+function dodgeOf(m, F, r) {
+  const c = m.it.p.carry, s = F.play;
+  if (!c || typeof c !== "object" || c.dodge == null || F.tape || replayed(s, F.ctx)) return null;
+  return Number.isInteger(c.move) && s.moves[c.move] !== r ? null : c.dodge;
 }
 function missedBy(s, id, t) {
   const L = s.misses;
@@ -142,7 +162,12 @@ function missedBy(s, id, t) {
 const kindOf = (k) => (k === "cut" || k === "juke" || k === "spin" || k === "jump" ? k : k === "jumpcut" || k === "jump-cut" || k === "jumpCut" ? "jump" : "");
 
 let cur = null;
-const shiftAt = (u) => keyAt(cur.key2, cur.act, u).shift * cur.slide;
+// The body's sideways shift at `u`, rig yd toward the cut.
+function shiftOf(G, u, key) {
+  const sh = key * G.slide;
+  return G.away ? sh + G.away * smooth(0, 0.18, u) * (1 - smooth(0.3, 0.62, u)) : sh;
+}
+const shiftAt = (u) => shiftOf(cur, u, keyAt(cur.key2, cur.act, u).shift);
 
 // A plant joined with little warning waits a moment for the right foot.
 function inStep(m, kind, side, t0, t, snap) {
@@ -159,18 +184,19 @@ function begin(G, m, kind, side, t0, rate, h0, h1, gain, slide, t, snap) {
   const u = (t - t0) * rate;
   let v = m.intent.speed;
   if (G.path) v = pathAt(G.path, t0, P0).v;
-  const natural = kind === "jump" ? 0.4 : kind === "spin" ? 0.15 : 0.38;
+  const natural = kind === "jump" ? 0.4 : kind === "spin" ? 0.2 : 0.38;
   // Joined late, the feet get a short run-up of their own.
   const lead = snap || u <= -natural + 0.02 ? natural : Math.max(0.16, -u);
   S.path = G.path;
   planSteps(S, kind, side, t0, rate, h0, h1, v, f.k, rig.legs[0].reach, lead, gain);
   // Entered after its table began, the move eases in.
   G.enter = snap ? 1 : smooth(startOf(kind), startOf(kind) + 0.12, u) > 0 ? 0 : 1;
-  G.by = null;
+  G.by = null; G.away = 0;
   // Harder and faster cuts carry more lean, and no two are quite alike.
-  const hard = clamp((Math.abs(wrap(h1 - h0)) - 0.3) / 0.8, 0, 1), fast = clamp((v - 3.5) / 3.5, 0, 1), load = clamp(0.75 * hard + 0.45 * fast - 0.1, 0, 1);
+  const hard = clamp((Math.abs(wrap(h1 - h0)) - 0.4) / 0.7, 0, 1), fast = clamp((v - 4) / 3.5, 0, 1), load = clamp(0.7 * hard + 0.6 * fast - 0.15, 0, 1);
   const j1 = hash(G.salt, Math.round(t0 * 10)), j2 = hash(G.salt + 7, Math.round(t0 * 10));
-  if (kind === "cut") { G.lean = lerp(0.5, 1.4, load) + (j1 - 0.5) * 0.3; G.bow = lerp(0.7, 1.3, load) + (j2 - 0.5) * 0.3; }
+  if (kind === "cut") { G.lean = lerp(0.45, 1.5, load) + (j1 - 0.5) * 0.3; G.bow = lerp(0.68, 1.4, load) + (j2 - 0.5) * 0.3; }
+  else if (kind === "juke") { G.lean = lerp(0.8, 1.2, load) + (j1 - 0.5) * 0.2; G.bow = lerp(0.86, 1.14, load) + (j2 - 0.5) * 0.1; }
   else { G.lean = 0.85 + 0.3 * j1; G.bow = 0.92 + 0.16 * j2; }
 }
 // Brings the stride beneath into step with a move's last plant while the
@@ -199,7 +225,7 @@ function headings(G, t0, side, size) {
 
 // A free tackler standing in his way at `t`, on the side he cuts away from.
 function inWay(G, m, F, t, h, side, k) {
-  let x = m.frame.x, y = m.frame.y, best = 3.8 * k, foe = null;
+  let x = m.frame.x, y = m.frame.y, best = 4.5 * k, foe = null;
   if (G.path) { pathAt(G.path, t, P2); x = P2.x; y = P2.y; }
   for (let i = 0; i < F.items.length; i++) {
     const it = F.items[i];
@@ -207,10 +233,67 @@ function inWay(G, m, F, t, h, side, k) {
     const o = (G.path && otherAt(G.path, it.p.id, t, P1)) || it, dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy);
     if (d >= best) continue;
     const off = wrap(Math.atan2(dy, dx) - h) * side;
-    if (off < -1.4 || off > 0.5) continue;
+    if (off < -1.6 || off > 0.6) continue;
     best = d; foe = it;
   }
   return foe;
+}
+
+// Where man `it` is from the carrier at `at`, into O: gap in rig yd and
+// angle off his heading. Ahead of now it is read off the tape, or carried
+// on along both men's ways.
+const O = { d: 0, a: 0, x: 0, y: 0 };
+function relAt(G, m, it, t, at) {
+  const f = m.frame, I = m.intent;
+  let x, y, h;
+  if (G.path && otherAt(G.path, it.p.id, at, P1)) {
+    pathAt(G.path, at, P2);
+    x = P1.x - P2.x; y = P1.y - P2.y; h = P2.h;
+  } else {
+    const u = at - t;
+    x = it.x - f.x + ((it.p.vx || 0) - I.vx) * u; y = it.y - f.y + ((it.p.vy || 0) - I.vy) * u; h = G.head;
+  }
+  O.x = x; O.y = y; O.d = Math.hypot(x, y) / f.k; O.a = wrap(Math.atan2(y, x) - h);
+  return O;
+}
+const REACH = 1.4; // rig yd between the two men within which a hand is on him
+const inReach = (d, a) => d < REACH && a > -0.2 && a < 1.95;
+export const STAY = 0.35; // seconds of contact a stiff arm is worth
+// Seconds the free hand could stay on man `it` in one stretch from `from`
+// on. `soon` is how long he may take to come into reach.
+export function stays(G, m, it, t, from, span = 1.1, soon = 0.5) {
+  let n = 0;
+  const end = G.path ? Math.min(from + span, G.path.end) : from + span;
+  for (let u = from; u < end; u += 0.05) {
+    relAt(G, m, it, t, u);
+    if (inReach(O.d, O.a)) n++;
+    else if (n || u - from >= soon) break;
+  }
+  return n * 0.05;
+}
+// Whether man `it` is in reach now or within `lead` seconds.
+export function coming(G, m, it, t, lead) {
+  for (let u = 0; u <= lead + 1e-6; u += lead / 3) { relAt(G, m, it, t, t + u); if (inReach(O.d, O.a)) return true; }
+  return false;
+}
+
+// What a recorded stiff arm is played as. A man gone in a moment is
+// juked, or passed covered up.
+function answerTo(G, m, it, t, at, since) {
+  const from = G.path ? Math.max(at - 0.3, t - since) : t;
+  if (stays(G, m, it, t, from, 1.2, 0.6) >= STAY) return "stiff";
+  const a = Math.abs(relAt(G, m, it, t, G.path ? at - 0.2 : t).a);
+  const room = !G.path || G.path.end - at > 0.5;
+  return a < 1.3 && room && m.intent.speed > 3 && at - (t - since) > 0.4 ? "juke" : "cover";
+}
+
+// How far the body shifts through a cut of `size` radians.
+const slideOf = (size) => lerp(0.25, 1.1, smooth(0.2, 1, size));
+// In a juke his body leans off a tackler he would brush.
+function clearOf(G, m, it, t) {
+  let near = 9;
+  for (let u = 0; u <= 0.3; u += 0.1) near = Math.min(near, relAt(G, m, it, t, G.path ? G.t0 + u : Math.max(t, G.t0 + u)).d);
+  G.away = 0.12 * smooth(1.5, 0.7, near);
 }
 
 function choose(G, m, F, t, dt, snap, run, since) {
@@ -222,58 +305,92 @@ function choose(G, m, F, t, dt, snap, run, since) {
   const turned = G.path ? 0 : watchPath(G.watch, I.vx, I.vy, dt, soft, run, run && depth < 1.5 && depth > -4, m.it.p.side === "D" ? -Math.PI / 2 : Math.PI / 2);
 
   // What the simulation recorded comes first.
-  const r = recorded(s, id, t, G.path ? 0.3 : 0);
-  G.stiffBy = G.stiffAt = G.beat = null;
+  const r = recorded(s, id, t, G.path ? 0.4 : 0.25);
+  G.stiffBy = G.stiffAt = G.beat = null; G.stiffAs = "";
   // Seen whole, he does not cover up for a man he is about to beat.
   if (G.path && s.misses) for (let i = 0; i < s.misses.length; i++) {
     const q = s.misses[i];
     if (q && q.carrier === id && t > q.t0 - 0.7 && t < q.t0 && itemOf(F, q.id)) { G.beat = q.id; break; }
   }
   if (r) {
-    if (r.kind === "stiff") {
-      if (t >= r.t0 && (!Number.isFinite(r.t1) ? t < r.t0 + 0.5 : t <= r.t1)) {
-        const q = missOf(s, r);
-        // Nothing answers a man out of view.
-        if (!q || itemOf(F, q.id)) { G.stiffBy = r; G.stiffAt = q ? q.id : null; }
+    let kind = kindOf(r.kind);
+    const q = missOf(s, r), who = q ? q.id : dodgeOf(m, F, r) ?? (G.src === r ? G.by : G.pick === r ? G.pickBy : null);
+    const by = who != null ? itemOf(F, who) : null;
+    if (who != null && by && !q) G.beat = who;
+    // Seconds from the move's start to the miss.
+    const gap = q ? q.t0 - r.t0 : who != null ? 0.4 : 0.15;
+    let side = r.side < 0 ? -1 : 1;
+    if (r.kind === "stiff" && r !== G.doneSrc) {
+      if (G.pick !== r || (!G.pickAs && by)) {
+        G.pick = r; G.pickBy = who; G.pickAs = "";
+        if (by) G.pickAs = answerTo(G, m, by, t, r.t0 + gap, since);
+      }
+      if (who != null && !by) { G.doneSrc = r; if (q) G.missed = q; }
+      else if (G.pickAs === "juke") {
+        kind = "juke";
+        // Away from him.
+        const a = relAt(G, m, by, t, G.path ? r.t0 + gap - 0.1 : t).a;
+        if (Math.abs(a) > 0.15) side = a > 0 ? -1 : 1;
+      } else {
+        // The arm goes out a little before the two meet.
+        const as = G.pickAs || "any", from = as === "stiff" ? r.t0 + gap - 0.4 : Math.max(r.t0, r.t0 + gap - 0.2);
+        const to = as === "stiff" ? Math.max(endAt(r), r.t0 + gap + 0.7) : Math.max(endAt(r), r.t0 + gap + 0.3);
+        if (t >= from && t <= to) { G.stiffBy = r; G.stiffAt = who; G.stiffAs = as; }
+        else if (t > to) G.doneSrc = r;
       }
     }
-    else {
-      let kind = kindOf(r.kind);
-      // Seen whole, a spin he would be hit in the middle of is a juke.
-      if (kind === "spin" && G.path && G.path.end - r.t0 < 0.85) kind = "juke";
-      if (kind && r !== G.src && r !== G.doneSrc) {
-        const len = Number.isFinite(r.t1) && r.t1 > r.t0 ? r.t1 - r.t0 : 0;
-        const rate = len ? clamp(0.58 / len, 0.8, 1.2) : 1;
-        // He plants about as the tackler misses.
-        const q = missOf(s, r), lead = kind === "spin" ? 0.12 : kind === "jump" ? 0.32 : LEAD;
-        let t0 = q ? q.t0 + (kind === "spin" ? 0 : 0.06) : r.t0 + lead / rate;
-        const side = r.side < 0 ? -1 : 1, late = (t - t0) * rate;
-        const by = q ? itemOf(F, q.id) : null;
-        if (q ? !by : kind !== "cut" && !(G.near && G.nearD < 4) && veiled(m, F)) { G.doneSrc = r; if (q) G.missed = q; }
-        else if (G.act && !G.quit && G.act !== "spin" && (!G.src || G.src.turn !== undefined) && late < 0.1) {
-          // A guessed cut gives way.
-          G.quit = true; G.hurry = true;
-          return;
-        }
-        else if (G.act && G.quit && late < 0.35) return;
-        else if (G.act) { if (late > 0.1) return; }
-        else if (late < (snap ? endOf(kind) - 0.15 : 0.4)) {
-          // Told late, he still gets a step to gather.
-          if (!snap) t0 = Math.max(t0, t + (kind === "spin" ? 0.1 : 0.17) / rate);
-          if (!snap || late < -0.1) t0 = inStep(m, kind, side, t0, t, snap);
-          headings(G, t0, side, 0.8);
-          const real = G.path ? Math.abs(wrap(pathAt(G.path, t0 + 0.35, P2).h - P0.h)) : 0;
-          begin(G, m, kind, side, t0, rate, P0.h, kind === "spin" ? P0.h : P1.h, 1, lerp(kind === "cut" ? 1.5 : 1.2, 0.8, smooth(0.25, 0.7, real)), t, snap);
-          G.src = r;
-          G.foe = by ? q.id : G.near && G.nearD < 4 ? G.near.p.id : null;
-          G.by = by ? q.id : null;
-          if (q) { G.missed = q; G.missedT = q.t0; }
-          return;
-        } else G.doneSrc = r;
+    if (kind && r !== G.src && r !== G.doneSrc) {
+      const len = Number.isFinite(r.t1) && r.t1 > r.t0 ? r.t1 - r.t0 : 0;
+      // A move cut short keeps its own pace.
+      let rate = len > 0.4 ? clamp(0.58 / len, 0.85, 1.15) : 1;
+      const lead = kind === "spin" ? 0.15 : kind === "jump" ? 0.32 : LEAD;
+      // He plants as he leaves his line, near when the tackler misses.
+      let t0 = !q && who == null ? r.t0 + lead / rate : kind === "spin" ? r.t0 + clamp(gap - 0.05, 0.05, 0.4) : r.t0 + clamp(LEAD + 0.5 * (gap - 0.15), 0.14, 0.42);
+      if (kind === "spin") {
+        // The full turn where there is room for it; seen whole, a spin he
+        // would be hit in the middle of is a juke.
+        const room = G.path ? G.path.end - t0 : 9;
+        if (room < 0.6) kind = "juke"; else rate = clamp(0.62 / room, 1, 1.15);
       }
+      const late = (t - t0) * rate;
+      // A dodge at the moment of the catch is the catch's.
+      const early = kind !== "cut" && !run && r.t0 - (t - since) < 0.2;
+      if (early || (who != null ? !by : kind !== "cut" && !(G.near && G.nearD < 4) && veiled(m, F))) { G.doneSrc = r; if (q) G.missed = q; }
+      else if (G.act && !G.quit && G.act !== "spin" && (!G.src || G.src.turn !== undefined || (G.u > 0.3 && kind !== "cut")) && late < 0.1) {
+        // A guessed cut, or one nearly done, gives way.
+        G.quit = true; G.hurry = true;
+        return;
+      }
+      else if (G.act && G.quit && late < 0.35) return;
+      else if (G.act) { if (late > 0.1) return; }
+      else if (late < (snap ? endOf(kind) - 0.15 : 0.4)) {
+        // Told late, he still gets a step to gather.
+        if (!snap) t0 = Math.max(t0, t + (kind === "spin" ? 0.12 : 0.17) / rate);
+        if (!snap || late < -0.1) t0 = inStep(m, kind, side, t0, t, snap);
+        headings(G, t0, side, 0.8);
+        const real = G.path ? Math.abs(wrap(pathAt(G.path, t0 + 0.35, P2).h - P0.h)) : 0;
+        // Now and then a cut at the hole is a jump cut.
+        if (kind === "cut" && run && who == null && real > 0.4 && pathAt(G.path, t0, P2).y - (s.los || 0) < 2 && hash(G.salt + 3, Math.round(r.t0 * 10)) < 0.12 && (t < t0 - 0.3 || snap)) kind = "jump";
+        const plain = kind === "cut" && who == null && !!G.path;
+        const gain = plain ? clamp((real - 0.05) / 0.7, 0.4, 1) : 1;
+        const slide = plain ? slideOf(real) : kind === "juke" ? lerp(1, 0.7, smooth(0.25, 0.7, real)) : lerp(kind === "cut" ? 1.3 : 1.1, 0.8, smooth(0.25, 0.7, real));
+        begin(G, m, kind, side, t0, rate, P0.h, kind === "spin" ? P0.h : P1.h, gain, slide, t, snap);
+        G.src = r;
+        const foe = by || (G.near && G.nearD < 4 ? G.near : null);
+        G.foe = foe ? foe.p.id : null;
+        G.by = by ? who : null;
+        if (kind === "juke" && foe) clearOf(G, m, foe, t);
+        if (q) { G.missed = q; G.missedT = q.t0; }
+        return;
+      } else G.doneSrc = r;
     }
   }
-  if (G.act || t - G.done < 0.25) return;
+  if (G.act) {
+    // A miss that comes after its move began names the man.
+    if (r && G.src === r && G.by == null) { const q = missOf(s, r); if (q) { G.by = G.foe = q.id; G.missed = q; G.missedT = q.t0; } }
+    return;
+  }
+  if (t - G.done < 0.25) return;
   // Recorded moves of this carrier stand in for guessed ones.
   if (r && kindOf(r.kind)) return;
 
@@ -281,7 +398,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
   let miss = null, mt = t, msrc = null;
   if (s.misses && (s.misses.length || (soft && !qb))) {
     const q = missedBy(s, id, t);
-    if (q && q !== G.missed) { msrc = q; mt = q.t0; miss = recordedNear(s, id, mt, 0.5, 0.3) ? null : itemOf(F, q.id); if (!miss) G.missed = q; }
+    if (q && q !== G.missed) { msrc = q; mt = q.t0; miss = recordedNear(s, id, mt, 0.75, 0.3) ? null : itemOf(F, q.id); if (!miss) G.missed = q; }
   } else if (G.fell && G.fell.p.id !== G.missed) {
     miss = G.fell; msrc = G.fell.p.id;
     if (G.fell.p.down > 0 && G.fell.p.down <= 0.55) mt = t - (0.55 - G.fell.p.down);
@@ -301,6 +418,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
         headings(G, t0, side, 0.7);
         begin(G, m, kind, side, inStep(m, kind, side, t0, t, snap), 1, P0.h, spin ? P0.h : P1.h, 1, 1.3, t, snap);
         G.foe = G.by = miss.p.id; G.src = msrc;
+        if (!spin) clearOf(G, m, miss, t);
         return;
       }
     }
@@ -328,20 +446,20 @@ function choose(G, m, F, t, dt, snap, run, since) {
   const roll = hash(G.salt, Math.round(t0 * 10)), size = Math.abs(turn);
   let kind = "cut", foe = null;
   // Now and then, with room to run on, he jukes a man in his way.
-  if (!G.dodged && (!run || y > 4) && size > 0.45 && roll < (cut ? 0.6 : 0.4) && (cut ? G.path.end - t0 > 0.8 : since > 0.7)) {
+  if (!G.dodged && (!run || y > 2) && size > 0.4 && roll < (cut ? 0.8 : 0.5) && (cut ? G.path.end - t0 > 0.7 : since > 0.7)) {
     foe = inWay(G, m, F, cut ? t0 : t, h0, side, k);
     if (foe) { kind = "juke"; G.dodged = true; }
   }
   if (kind === "cut" && run && y < 2 && cut && size > 0.4 && hash(G.salt + 3, Math.round(t0 * 10)) < 0.1 && (t < t0 - 0.3 || snap)) kind = "jump";
   if (cut && !snap && t < t0 + startOf(kind)) { if (foe) G.dodged = false; return; }
-  const gain = clamp((size - (soft ? 0.05 : 0.2)) / 0.7, 0.4, 1);
+  const gain = clamp((size - (soft ? 0.1 : 0.2)) / 0.7, 0.25, 1);
   // A shallow bend moves the body less.
-  const slide = kind === "juke" ? 0.8 : lerp(0.5, 1.1, smooth(0.2, 1, size));
-  if (soft && size < 0.4) h1 = h0 + side * lerp(size, 0.4, 0.6);
+  const slide = kind === "juke" ? 0.8 : kind === "jump" ? lerp(0.6, 1.1, smooth(0.2, 1, size)) : slideOf(size);
   // Seen late out of a catch, the plant waits a step.
   if (cut && !snap && t0 - t < 0.26) t0 = Math.min(t0 + 0.12, t + 0.26);
   begin(G, m, kind, side, cut ? t0 : inStep(m, kind, side, t0, t, snap), 1, h0, h1, gain, slide, t, snap);
   G.src = cut; G.foe = foe && kind === "juke" ? foe.p.id : null;
+  if (G.foe != null) clearOf(G, m, foe, t);
 }
 
 // Steps his running body. `on` says whether it is his to shape.
@@ -350,9 +468,10 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   const s = F.play, I = m.intent, f = m.frame, t = nowOf(F);
   const hit = !snap && m.owned > 0 && !m.over;
   if (snap) { resetRun(G); G.w = on ? 1 : 0; }
-  else if (on) G.w = Math.min(1, G.w + dt / 0.22);
+  else if (on) { G.w = Math.min(1, G.w + dt / 0.22); G.gone = 0; }
   // Under a tackle the pose beneath holds while the tackle takes over.
-  else if (!(hit && m.keeps && m.owned < 1)) {
+  // Otherwise it holds a moment through the jolt of the hit, then fades.
+  else if (!(hit && m.keeps && m.owned < 1) && (G.gone += dt) > SETTLE) {
     G.w = Math.max(0, G.w - dt / (I.down ? 0.2 : 0.3));
     // A spin given up finishes coming round first.
     if (G.act === "spin" && G.seen && Math.abs(wrap(G.ask.spin)) > 0.02) G.w = Math.max(G.w, 0.02);
@@ -365,7 +484,9 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   const v = I.speed, run = isRun(s, m), A = G.ask;
   // Letting go, he keeps the carriage he had through the jolt of a hit.
   const keep = !on && !fresh;
-  const since = s.phase === "yac" && Number.isFinite(s.yacStart) ? t - s.yacStart : 9;
+  G.let = !on;
+  G.now = t;
+  const since = G.since = s.phase === "yac" && Number.isFinite(s.yacStart) ? t - s.yacStart : 9;
   if (v > 1 && !keep) { const h = Math.atan2(I.vy, I.vx); G.head = fresh ? h : G.head + wrap(h - G.head) * damp(0.04, dt); }
   else if (fresh) G.head = f.face;
   G.path = F.tape ? tapedPath(F.tape, s, m.id) : null;
@@ -389,15 +510,18 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   fwd = lerp(6 * D, fwd, going);
   const most = lerp(10, 13, G.press) * D;
   let lat = clamp(Math.atan2(G.kin.lat, 10.7) * 0.45, -most, most) * going;
-  lat += (cover * (0.08 + 0.05 * side) - stiff * 0.14);
-  let hip = lerp(0.9, 0.88, G.press) - 0.03 * cover - 0.01 * G.crowd;
+  // Behind a stiff arm he leans the shoulder into the push.
+  const into = stiff * (0.1 + 0.1 * G.push);
+  lat += cover * (0.08 + 0.05 * side) + into * Math.sin(G.pushAt);
+  fwd += into * Math.max(0, Math.cos(G.pushAt));
+  let hip = lerp(0.9, 0.88, G.press) - 0.03 * cover - 0.01 * G.crowd - 0.02 * stiff;
   if (fresh) { G.fwd = fwd; G.side = lat; G.hip = hip; }
   else if (!keep) { const e = damp(0.08, dt); G.fwd += (fwd - G.fwd) * e; G.side += (lat - G.side) * damp(0.1, dt); G.hip += (hip - G.hip) * e; }
 
   // Moves.
   const able = on && !hit && I.legs && m.wL > 0.5;
   if (able) { choose(G, m, F, t, dt, snap, run, since); if (G.act && G.by != null && !itemOf(F, G.by)) G.quit = true; }
-  else { G.stiffBy = G.beat = null; if (G.act) G.quit = true; }
+  else { G.stiffBy = G.beat = null; if (G.act) G.quit = true; G.stiffAs = ""; }
 
   const up = m.it.p.side === "D" ? -Math.PI / 2 : Math.PI / 2;
   let lx = Math.cos(G.head) * G.fwd - Math.sin(G.head) * G.side, ly = Math.sin(G.head) * G.fwd + Math.cos(G.head) * G.side;
@@ -408,26 +532,28 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   A.chest = G.head + clamp(off * 0.45, -0.4, 0.4) * (1 - smooth(1.3, 1.9, Math.abs(off)));
   A.chestW = G.press * going * 0.8;
   A.yaw = G.head; A.yawW = 0; A.look = 0; A.mix2 = 0;
-  A.twist = cover * lerp(-0.3, -0.2, smooth(-0.5, 0.8, side)) + stiff * 0.18;
+  A.twist = cover * lerp(-0.3, -0.2, smooth(-0.5, 0.8, side)) - stiff * lerp(0.28, 0.08, smooth(0.3, 1.5, G.pushAt));
 
-  let S = null, arm = 0, brush = 0, free = 0;
+  // He gives a little ground toward the man he holds off.
+  if (stiff > 0) { const d = 0.08 * stiff * G.push * f.k, a = G.head + G.pushAt; A.dx = Math.cos(a) * d; A.dy = Math.sin(a) * d; }
+  let S = null, arm = 0, brush = 0, free = 0, hug = 0;
   if (G.act) {
     const u = (G.u = (t - G.t0) * G.rate), kind = G.act, end = endOf(kind);
-    if (G.quit) G.fade = Math.max(0, G.fade - dt / (kind === "spin" ? 0.2 + 0.06 * Math.abs(G.back) : G.hurry ? 0.12 : 0.2));
+    if (G.quit && !(keep && G.gone <= SETTLE)) G.fade = Math.max(0, G.fade - dt / (kind === "spin" ? 0.2 + 0.06 * Math.abs(G.back) : G.hurry ? 0.12 : 0.2));
     G.enter = Math.min(1, G.enter + dt / (kind === "spin" ? 0.25 : 0.2));
     if ((u >= end && !(kind === "spin" && G.quit)) || G.fade <= 0) finish(G, t);
     else {
       const K = keyAt(G.key, kind, u), e = smooth(0, 1, G.fade) * smooth(0, 1, G.enter), w = K.w * e;
       const sd = G.dir, turn = wrap(G.h1 - G.h0), amp = G.lean;
       // The frame the lean is keyed in comes round a little behind the cut.
-      const fr = kind === "spin" ? G.h0 : G.h0 + turn * 0.8 * smooth(-0.05, 0.5, u);
+      const fr = kind === "spin" ? G.h0 : G.h0 + turn * 0.8 * smooth(-0.05, kind === "juke" ? 0.36 : 0.5, u);
       const c = Math.cos(fr), sn = Math.sin(fr);
       const kf = kind === "cut" ? Math.max(K.fwd * G.bow, G.fwd * 0.7) : K.fwd * G.bow, ks = K.side * amp * sd;
       lx = lerp(lx, c * kf - sn * ks, w); ly = lerp(ly, sn * kf + c * ks, w);
       A.hold = lerp(A.hold, 0.9, w);
       A.hip = lerp(A.hip, kind === "cut" ? lerp(0.86, K.hip, G.gain) : K.hip, w); A.hipW = lerp(A.hipW, 1, w);
-      const sh = K.shift * G.slide * sd * f.k * e, c0 = Math.cos(G.h0), s0 = Math.sin(G.h0);
-      A.dx = -s0 * sh; A.dy = c0 * sh;
+      const sh = shiftOf(G, u, K.shift) * sd * f.k * e, c0 = Math.cos(G.h0), s0 = Math.sin(G.h0);
+      A.dx += -s0 * sh; A.dy += c0 * sh;
       if (kind === "spin") {
         A.yaw = G.h0; A.yawW = w; A.chest2 = G.h0; A.chest2W = 1; A.mix2 = w; A.twist *= 1 - w;
         // Given up partway, the turn unwinds the short way, sooner onward.
@@ -438,9 +564,11 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         } else A.spin = G.spun - G.back * (1 - smooth(0, 1, G.fade));
         A.look = 0.5 * sd * Math.sin(Math.PI * clamp(u / 0.6, 0, 1)) * e;
         free = w;
+        // Both hands stay on the ball through the turn.
+        hug = smooth(-0.2, 0.02, u) * (1 - smooth(0.58, 0.85, u)) * e;
       } else {
         // Hips come round through the plant and the drive.
-        const hy = G.h0 + turn * (0.3 * smooth(-0.1, 0.18, u) + 0.7 * smooth(0.12, 0.5, u));
+        const hy = G.h0 + turn * (kind === "juke" ? 0.45 * smooth(-0.06, 0.14, u) + 0.55 * smooth(0.1, 0.36, u) : 0.3 * smooth(-0.1, 0.18, u) + 0.7 * smooth(0.12, 0.5, u));
         A.yaw = hy; A.yawW = 0.7 * w;
         const base = lerp(0, wrap(A.chest - hy), A.chestW * (1 - smooth(-0.1, 0.3, u)));
         A.chest2 = hy + base; A.chest2W = Math.max(A.chestW, 0.85 * w); A.mix2 = smooth(0, 0.5, w);
@@ -463,7 +591,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
       cur = null;
     }
   }
-  G.arm = arm; G.free = free;
+  G.arm = arm; G.free = free; G.hug = hug;
   G.brush = fresh ? brush : clamp(brush, G.brush - dt / 0.15, G.brush + dt / 0.12);
   A.lx = lx; A.ly = ly;
   shapeBody(G.shape, A, m, S, dt, fresh);

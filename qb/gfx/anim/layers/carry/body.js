@@ -67,11 +67,13 @@ export function shapeBody(M, A, m, S, dt, snap) {
   // Feet.
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i], j = i * 3;
-    let x = feet[j] + px * 0.6, y = feet[j + 1], z = feet[j + 2] + pz * 0.6;
-    if (Math.abs(whole) > 1e-4) {
-      const ox = x - g[3], oz = z - g[5], cc = Math.cos(whole), ss = Math.sin(whole);
+    // A foot in the air goes with the hips; one on the turf stays put.
+    const free = spin ? 1 : smooth(0.03, 0.2, (feet[j + 1] - L.ankleH) / leg);
+    let x = feet[j] + px * 0.6 * free, y = feet[j + 1], z = feet[j + 2] + pz * 0.6 * free;
+    if (Math.abs(whole) > 1e-4 && free > 0) {
+      const a = whole * free, ox = x - g[3], oz = z - g[5], cc = Math.cos(a), ss = Math.sin(a);
       x = g[3] + ox * cc + oz * ss; z = g[5] - ox * ss + oz * cc;
-      qaxis(Q, 0, 0, 1, 0, whole); qmul(fq[i], 0, Q, 0, fq[i], 0);
+      qaxis(Q, 0, 0, 1, 0, a); qmul(fq[i], 0, Q, 0, fq[i], 0);
     }
     if (fw > 1e-3) {
       const o = S.out[i], ex = (o.x - f.x) / f.k, ez = (o.y - f.y) / f.k;
@@ -81,9 +83,12 @@ export function shapeBody(M, A, m, S, dt, snap) {
       const toe = rig.rest[L.ba * 3 + 2], drop = -rig.rest[L.ba * 3 + 1], cp = Math.cos(o.pitch), sp = Math.sin(o.pitch);
       const up = toe * sp + drop * (cp - 1), ahead = toe - (toe * cp - drop * sp);
       ax += Math.sin(fy) * ahead; az += Math.cos(fy) * ahead;
+      // A pivot keeps the ball of the foot where it landed.
+      const turnBy = wrap(o.yaw0 - o.yaw);
+      if (turnBy) { ax += (Math.sin(fy + turnBy) - Math.sin(fy)) * toe; az += (Math.cos(fy + turnBy) - Math.cos(fy)) * toe; }
       const ay = L.ankleH + Math.max(0, up) + o.z;
       // A little arc through the hand-over keeps the feet off the turf.
-      const arc = 0.06 * leg * 4 * fw * (1 - fw);
+      const arc = 0.08 * leg * Math.pow(4 * fw * (1 - fw), 0.7);
       x = lerp(x, ax, fw); y = lerp(y, ay, fw) + arc; z = lerp(z, az, fw);
       qaxis(Q, 0, 0, 1, 0, fy); qaxis(Q2, 0, 1, 0, 0, o.pitch); qmul(Q, 0, Q, 0, Q2, 0);
       qnlerp(fq[i], 0, fq[i], 0, Q, 0, fw);
@@ -153,7 +158,8 @@ export function shapeBody(M, A, m, S, dt, snap) {
       // A foot left too far behind is drawn in.
       const hx2 = g[L.th * 3], hy2 = g[L.th * 3 + 1], hz2 = g[L.th * 3 + 2];
       const ox = feet[j] - hx2, oy = feet[j + 1] - hy2, oz = feet[j + 2] - hz2;
-      const d = Math.hypot(ox, oy, oz), r = leg * 0.93, span = leg * 0.06;
+      // Planted, it holds on to the end of the leg's reach.
+      const d = Math.hypot(ox, oy, oz), hold = 1 - smooth(0, 0.08 * leg, S.out[i].z), r = leg * lerp(0.93, 0.975, hold), span = leg * lerp(0.06, 0.02, hold);
       if (d > r) { const k2 = lerp(1, (r + span * (1 - Math.exp((r - d) / span))) / d, fw); feet[j] = hx2 + ox * k2; feet[j + 1] = hy2 + oy * k2; feet[j + 2] = hz2 + oz * k2; }
       // Knees over the toes.
       qrot(V, 0, fq[i], 0, 0, 0, 1);

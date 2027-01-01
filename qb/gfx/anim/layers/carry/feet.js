@@ -5,7 +5,7 @@ import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { pathAt } from "./path.js";
 import { spinAt } from "./moves.js";
 
-const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, down: 0, toe: 0 });
+const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, yaw0: 0, pitch: 0, down: 0, toe: 0 });
 const plant = () => ({ t0: 0, t1: 0, fwd: 0, lat: 0, yaw: 0, x: 0, y: 0, set: false });
 
 export const createSteps = () => ({
@@ -44,7 +44,7 @@ function under(S, u, o) {
 }
 // Scales a tangent so a swing overshoots its ends by little.
 function tame(v, len, S) {
-  const d = Math.hypot(v.x, v.y) * len * 0.148, most = 0.13 * S.z * S.k;
+  const d = Math.hypot(v.x, v.y) * len * 0.148, most = 0.2 * S.z * S.k;
   return len * (d > most ? most / d : 1);
 }
 const VA = { x: 0, y: 0 }, VB = { x: 0, y: 0 };
@@ -64,16 +64,16 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain) 
   // Seconds a planted foot can stay down at this speed.
   const rv = (S.v / k) / rate; // rig yd per table second
   const C = clamp((0.8 * z) / rv, 0.1, 0.2), C2 = clamp((0.65 * z) / rv, 0.09, 0.17);
-  const wide = lerp(0.38, 0.5, gain) * z;
+  const wide = (kind === "cut" ? lerp(0.24, 0.5, gain) : lerp(0.38, 0.5, gain)) * z;
   S.tIn = -lead; S.lift = 0.2 * z; S.ease = clamp(lead + 0.02, 0.18, 0.26);
   if (kind === "spin") {
     // Short quick steps round with the hips.
-    const c = clamp((0.5 * z) / rv, 0.065, 0.12), gap = 0.165;
+    const c = clamp((0.6 * z) / rv, 0.08, 0.13), gap = 0.165;
     for (let i = 0; i < 4; i++) {
-      const mid = 0.06 + i * gap;
+      const mid = 0.05 + i * gap;
       add(S, i % 2 ? inn : out, mid - c / 2, mid + c / 2, 0.03 * z, (i % 2 ? 0.2 : -0.2) * z, 0);
     }
-    S.tOut = 0.06 + 3 * gap; S.end = S.tOut + 0.28; S.lift = 0.15 * z; S.ease = 0.22;
+    S.tOut = 0.05 + 3 * gap + c / 2; S.end = S.tOut + 0.26; S.lift = 0.16 * z; S.ease = clamp(lead, 0.14, 0.2);
     return S;
   }
   if (kind === "jump") {
@@ -86,19 +86,29 @@ export function planSteps(S, kind, side, t0, rate, h0, h1, v, k, z, lead, gain) 
     return S;
   }
   const juke = kind === "juke";
+  if (juke) {
+    // One hard push, then straight back into a running stride.
+    const c = clamp((0.6 * z) / rv, 0.1, 0.13), c2 = clamp((0.6 * z) / rv, 0.09, 0.13);
+    if (lead >= 0.36) { add(S, inn, -0.2, -0.2 + Math.min(c2, 0.1), 0, 0.14 * z, 0); S.ease = 0.2; }
+    add(S, out, 0, c, -0.02 * z, -wide * 0.9, turn * 0.4);
+    const t2 = Math.max(c + 0.08, 0.2);
+    add(S, inn, t2, t2 + c2, 0.04 * z, 0.16 * z, turn);
+    S.tOut = t2 + c2; S.end = S.tOut + 0.26;
+    return S;
+  }
   // A short gather step on the inside foot when there is time for it.
   if (lead >= 0.36) { add(S, inn, -0.2, -0.2 + Math.min(C2, 0.11), 0, 0.14 * z, 0); S.ease = 0.2; }
-  add(S, out, 0, C, -0.04 * z, -(juke ? wide * 1.08 : wide), turn * 0.3);
+  add(S, out, 0, C, -0.04 * z, -wide, turn * 0.3);
   const t2 = Math.max(C + 0.07, 0.2);
-  add(S, inn, t2, t2 + C2, 0.04 * z, (juke ? 0.26 : 0.22) * z * lerp(0.75, 1.1, gain), turn * 0.85);
-  S.tOut = t2 + C2 * 0.6; S.end = S.tOut + 0.28;
+  add(S, inn, t2, t2 + C2, 0.04 * z, 0.22 * z * lerp(0.5, 1.1, gain), turn * 0.85);
+  S.tOut = t2 + C2 * 0.85; S.end = S.tOut + 0.26;
   return S;
 }
 
 // The heading the feet are laid out along at `u`.
 function along(S, u) {
   if (S.kind === "spin") return S.h0 + spinAt(u) * S.side;
-  return S.h0 + wrap(S.h1 - S.h0) * smooth(-0.05, 0.4, u);
+  return S.h0 + wrap(S.h1 - S.h0) * (S.kind === "juke" ? smooth(-0.05, 0.25, u) : smooth(-0.05, 0.4, u));
 }
 
 function place(S, P, shift) {
@@ -136,8 +146,9 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
       o.x = next.x; o.y = next.y; o.z = 0; o.down = 1;
       // In a spin he pivots on the ball of the foot.
       o.yaw = spin ? along(S, u) : S.h0 + next.yaw * S.side;
+      o.yaw0 = spin ? along(S, next.t0) : o.yaw;
       // Heel comes up as he drives off.
-      o.pitch = 0.6 * smooth(0.3, 1, q); o.toe = o.pitch * 0.8;
+      o.pitch = spin ? lerp(0.25, 0.6, q) : 0.6 * smooth(0.3, 1, q); o.toe = o.pitch * 0.8;
       continue;
     }
     // A swing is carried along with the body. It leaves and meets the
@@ -152,13 +163,14 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     let bx, by, bz, byaw, bp, tb;
     if (next) {
       place(S, next, shiftAt(next.t0)); rootAt(S, next.t0, R2);
-      bx = next.x - R2.x; by = next.y - R2.y; bz = 0; byaw = S.h0 + next.yaw * S.side; bp = 0; tb = next.t0;
+      bx = next.x - R2.x; by = next.y - R2.y; bz = 0; byaw = S.h0 + next.yaw * S.side; bp = spin ? 0.25 : 0; tb = next.t0;
       under(S, tb, VB);
     } else {
       // Recovery: the foot comes through under the hip.
-      tb = ta + 0.3;
-      const h = along(S, tb), c = Math.cos(h), s = Math.sin(h), l = (sg * 0.1 * S.z + (spin ? 0 : shiftAt(tb))) * S.side * S.k, f = (sg < 0 && S.kind !== "jump" && !spin ? 0.05 : spin ? 0.08 : 0.2) * S.z * S.k;
-      bx = c * f - s * l; by = s * f + c * l; bz = 0.2 * S.z; byaw = h; bp = 0.5;
+      const juke = S.kind === "juke";
+      tb = ta + (juke ? (sg < 0 ? 0.32 : 0.3) : 0.3);
+      const h = along(S, tb), c = Math.cos(h), s = Math.sin(h), l = (sg * 0.1 * S.z + (spin ? 0 : shiftAt(tb))) * S.side * S.k, f = (juke ? (sg < 0 ? 0.3 : 0.1) : sg < 0 && S.kind !== "jump" && !spin ? 0.05 : spin ? 0.08 : 0.2) * S.z * S.k;
+      bx = c * f - s * l; by = s * f + c * l; bz = (juke && sg < 0 ? 0.12 : 0.2) * S.z; byaw = h; bp = juke && sg < 0 ? 0.15 : 0.5;
       if (spin) { const d = shiftAt(tb) * S.side * S.k; bx -= Math.sin(S.h0) * d; by += Math.cos(S.h0) * d; }
     }
     if (!prev && next) {
@@ -187,15 +199,24 @@ export function stepFeet(S, u, rx, ry, shiftAt) {
     }
     // The plant leg trails behind him a moment after the push.
     const trail = S.kind !== "jump" && !spin && sg < 0 && !!prev && !next;
-    if (trail) { const d = 0.7 * e + 0.3 * q * q; mx = lerp(ax, bx, d); my = lerp(ay, by, d); }
+    if (trail && S.kind === "juke") {
+      // Out of a juke it comes in under him first, then through.
+      const h = along(S, tb), c = Math.cos(h), s = Math.sin(h);
+      const ff = lerp(ax * c + ay * s, bx * c + by * s, e), ll = lerp(-ax * s + ay * c, -bx * s + by * c, smooth(0, 0.75, q));
+      mx = c * ff - s * ll; my = s * ff + c * ll;
+    } else if (trail) { const d = 0.7 * e + 0.3 * q * q; mx = lerp(ax, bx, d); my = lerp(ay, by, d); }
     o.x = rx + mx + VA.x * ka + VB.x * kb;
     o.y = ry + my + VA.y * ka + VB.y * kb;
-    const up = next ? Math.sin(Math.PI * Math.pow(q, 0.8)) : Math.sin(Math.PI * q * 0.75);
+    // Off the turf promptly and down onto it, so a swinging foot never skims.
+    const through = trail && S.kind === "juke";
+    const up = Math.pow(next || through ? Math.sin(Math.PI * Math.pow(q, 0.85)) : Math.sin(Math.PI * q * 0.75), spin || through ? 0.8 : 0.6);
     const hop = S.kind === "jump" && !prev;
-    o.z = lerp(az, bz, e) + S.lift * (across ? 0.85 : trail ? 0.6 : 1) * up * (spin ? 1 : 0.5 + 0.5 * up) * (prev ? 1 : hop ? 1.3 : 0.6);
+    o.z = lerp(az, bz, next ? e : Math.sqrt(e)) + S.lift * (across ? 0.9 : trail ? (through ? 1.1 : 0.7) : 1) * up * (prev ? 1 : hop ? 1.3 : 0.7);
     o.yaw = spin ? along(S, u) : ayaw + wrap(byaw - ayaw) * e;
+    // The heel swings back under the ankle once the foot is off.
+    o.yaw0 = !spin ? o.yaw : prev ? o.yaw + wrap(along(S, prev.t0) - o.yaw) * (1 - smooth(0, 0.6, q)) : o.yaw;
     o.pitch = lerp(ap, bp, e) + 0.25 * arc;
-    o.down = 0; o.toe = prev ? 0.48 * (1 - smooth(0, 0.5, q)) : 0;
+    o.down = 0; o.toe = prev ? 0.48 * (1 - smooth(0, 0.5, q)) : spin && next ? 0.2 * smooth(0.6, 1, q) : 0;
   }
   return S;
 }

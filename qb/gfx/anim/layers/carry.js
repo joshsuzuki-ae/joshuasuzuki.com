@@ -7,7 +7,8 @@ import { norm } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { chestYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm, balanceArm } from "./carry/pose.js";
-import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt } from "./carry/run.js";
+import { createRun, resetRun, stepRun, inMesh, tackled, tiedUp, isRun, keepStep, hash, saltOf, idSalt, stays, coming, STAY, SETTLE } from "./carry/run.js";
+import { createShove, resetShove, aimShove, reaim, holds, shoveWay } from "./carry/shove.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
 const FREE = new Set(["", "catch", "shoved", "shed"]);
@@ -35,12 +36,13 @@ export const createRunner = () => ({
   bend: { b: [null, null], dt: 0 }, into: null, dt: 0, size: 0, share: 1,
   // `act` names the cut, jump cut, juke or spin under way; `run` holds his
   // running body.
-  act: "", run: createRun(), stamp: false, byHead: false, brace: 1, braced: false, told: false, pace: 0, shovedOnce: false, bal: { b: [null, null], dt: 0 },
+  act: "", run: createRun(), stamp: false, byHead: false, brace: 1, braced: false, told: false, pace: 0, shovedOnce: false, shove: createShove(), asked: null, askedAt: -9, bal: { b: [null, null], dt: 0 },
 });
 function reset(R) {
   R.w = R.body = 0; R.on = false; R.move = ""; R.foe = R.shoved = null; R.held = R.rest = 0; R.ride = 0;
   R.stiff = R.cover = R.pace = 0; R.aim.x = R.aim.v = R.side.x = R.side.v = R.far.v = 0; R.far.x = 2;
   R.bend.b[0] = R.bend.b[1] = null; R.bal.b[0] = null; R.told = false; R.braced = false; R.shovedOnce = false;
+  resetShove(R.shove); R.asked = null; R.askedAt = -9;
 }
 
 // Whether he runs with the ball secured.
@@ -112,7 +114,7 @@ export function read(R, m, F, dt, cut) {
   me.x = m.frame.x; me.y = m.frame.y; me.vx = I.vx; me.vy = I.vy;
   const offOf = (it) => wrap(Math.atan2(it.y - me.y, it.x - me.x) - face);
   const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
-  if (G && told(R, m, F, G, dt, cut, offOf, farOf)) return;
+  if (G && told(R, m, F, G, dt, cut, offOf)) return;
   let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
   const reach = G && F.play.physics === 2 ? 1.15 : 0.95;
   // On a run he keeps going through men he is passing, until he is slowed.
@@ -134,88 +136,135 @@ export function read(R, m, F, dt, cut) {
   if (R.move) {
     R.held += dt;
     const stiff = R.move === "stiff";
+    const dodging = !!G && G.free > 0.3 && G.act !== "";
+    let over;
+    if (stiff && G) over = !mine || dodging || !shoving(R, m, F, G, mine, off, dt);
     // A stiff arm is one shove, over once he is past. It stays out while
     // he keeps running alongside.
-    const spent = stiff && ((R.held > 0.35 && (off > 2.2 || off < -0.1)) || R.held > (mine && farOf(mine) < 2 ? (G ? 0.9 : 1.6) : G ? 0.6 : 0.8));
-    const dodging = !!G && G.free > 0.3 && G.act !== "";
-    if (!mine || spent || dodging || (kept < 0.15 && R.held > (G && !stiff ? 0.3 : 0.45)) || (foe && foe !== mine && best > kept + 0.5 && R.held > 0.5)) {
+    else over = !mine || dodging || (stiff && ((R.held > 0.35 && (off > 2.2 || off < -0.1)) || R.held > (mine && farOf(mine) < 2 ? 1.6 : 0.8))) ||
+      (kept < 0.15 && R.held > (G ? 0.3 : 0.45)) || (foe && foe !== mine && best > kept + 0.5 && R.held > 0.5);
+    if (over) {
       if (stiff && mine) { R.rest = 0.6; R.shoved = R.foe; if (foe === mine) foe = null; }
       R.move = ""; R.foe = null;
     }
   }
-  if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin"))) {
+  // A man who will stay alongside on the free side gets the stiff arm.
+  const by = G && !R.move && R.rest <= 0 && I.speed > 3 ? alongside(R, m, F, G, offOf) : null;
+  if (by) {
+    off = offOf(by); mine = by; kept = 1; R.shovedOnce = true;
+    startShove(R, m, F, by, off);
+  } else if (!R.move && foe && best > 0.45 && !(G && (G.act === "juke" || G.act === "spin"))) {
     off = offOf(foe);
-    let move = moveFor(off, I.speed);
-    if (move === "stiff" && (R.rest > 0 || busy || (G && (G.act || G.press > 0.4 || !shoves(R, m, F, G, foe))))) move = "cover";
+    let move = G ? "cover" : moveFor(off, I.speed);
+    if (move === "stiff" && (R.rest > 0 || busy)) move = "cover";
     // The arm waits until he is nearly in reach.
     if (move === "cover" || farOf(foe) < 3.3 / Math.sqrt(k)) {
       R.move = move; R.foe = foe.p.id; R.held = 0; mine = foe; kept = best;
-      if (move === "stiff") R.shovedOnce = true;
       if (R.stiff <= 0) { R.aim.x = clamp(off, 0.2, 1.6); R.aim.v = 0; R.far.x = farOf(mine); R.far.v = 0; }
       if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
     }
   }
   const goal = R.move ? smooth(0.15, 0.55, kept) : 0;
-  const gs = R.move === "stiff" ? (kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
-  R.stiff = cut ? gs : ramp(R.stiff, gs, G && R.cover > 0.1 ? 0.28 : 0.22, 0.4, dt);
+  const gs = R.move === "stiff" ? (G || kept >= 0.15 ? 1 : 0) : 0, gc = R.move === "cover" ? goal : 0;
+  if (G) R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.24 : OUT_IN, BACK, dt);
+  else R.stiff = cut ? gs : ramp(R.stiff, gs, 0.22, 0.4, dt);
   if (cut) { R.cover = gc; R.pace = 0; }
   else if (G) glide(R, gc, 0.26, G.free > 0.3 ? 0.24 : 0.4, dt);
   else R.cover = ramp(R.cover, gc, 0.28, 0.4, dt);
   if (R.move === "stiff") {
-    spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt);
-    spring(R.far, farOf(mine), 0.08, dt);
+    if (!G) { spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt); spring(R.far, farOf(mine), 0.08, dt); }
   } else if (R.move === "cover") spring(R.side, sideOf(off), 0.12, dt);
 }
 
-// A guessed stiff arm is an occasional thing, once a carry and mostly
-// once he has got going.
-function shoves(R, m, F, G, foe) {
-  const s = F.play, since = Number.isFinite(s.yacStart) ? s.t - s.yacStart : 9;
-  if (R.shovedOnce || since < 0.8) return false;
-  return hash(saltOf(s, m), idSalt(foe.p.id)) < lerp(0.2, 0.6, smooth(1, 2.5, since));
+const OUT_IN = 0.2, BACK = 0.22; // seconds for a stiff arm to go out and come back
+
+// A guessed stiff arm is an occasional thing, once a carry, once he has
+// got going, and only at a free man who will stay alongside.
+function alongside(R, m, F, G, offOf) {
+  if (R.shovedOnce || !G.seen || G.act || G.press > 0.4 || G.since < 0.8) return null;
+  const k = m.frame.k;
+  for (let i = 0; i < F.items.length; i++) {
+    const it = F.items[i], p = it.p;
+    if (p.side === m.it.p.side || p.down > 0 || p.id === R.shoved || (it.pose && it.pose.kind === "down")) continue;
+    if (Math.hypot(it.x - me.x, it.y - me.y) > 3 * k) continue;
+    const off = offOf(it);
+    if (off < 0 || off > 1.8) continue;
+    if (R.asked === p.id && G.now - R.askedAt < 0.1) continue;
+    if (hash(saltOf(F.play, m), idSalt(p.id)) > lerp(0.5, 0.9, smooth(1, 2.5, G.since))) continue;
+    R.asked = p.id; R.askedAt = G.now;
+    if (stays(G, m, it, G.now, G.now, 1.1, 0.16) >= STAY && !tied(it, m, F)) return it;
+  }
+  return null;
+}
+
+function startShove(R, m, F, it, off) {
+  const H = R.shove;
+  R.move = "stiff"; R.foe = it.p.id; R.held = 0;
+  const fresh = R.stiff <= 0;
+  if (fresh) resetShove(H);
+  H.on = false; H.gone = 0;
+  aimShove(H, m, F, it, 0, fresh);
+  R.run.pushAt = clamp(off, 0, 1.8);
+}
+
+// Keeps the hand on man `it`. False once he is out of reach.
+function shoving(R, m, F, G, it, off, dt, cut = false) {
+  const H = aimShove(R.shove, m, F, it, dt, cut);
+  const side = off > -0.45 && off < 2.25;
+  const near = side && holds(H, H.on ? 0.15 : 0.05);
+  if (near) { H.on = true; H.gone = 0; }
+  else if (H.on) H.gone += dt;
+  else if (R.held > 0.4 || (R.held > 0.1 && !coming(G, m, it, G.now, 0.3))) return false;
+  H.push = cut ? (near ? 1 : 0) : ramp(H.push, near ? 1 : 0.3, 0.12, 0.2, dt);
+  G.push = H.push;
+  G.pushAt = cut ? clamp(off, 0, 1.8) : G.pushAt + (clamp(off, 0, 1.8) - G.pushAt) * damp(0.08, dt);
+  return H.gone < 0.05 && R.held < 1.3;
 }
 
 // A stiff arm the simulation recorded. The ball rides in the right arm, so
-// the left goes out at the man on that side; a man on the ball side is
-// met covered up. `r.side` is the way the carrier goes, away from him.
-function told(R, m, F, G, dt, cut, offOf, farOf) {
+// the left goes out at the man on that side while he stays in reach; any
+// other is met covered up. `r.side` is the way the carrier goes, away
+// from him.
+function told(R, m, F, G, dt, cut, offOf) {
   const r = G.stiffBy;
-  if (!r) {
+  const end = () => {
     if (R.told) { R.told = false; if (R.move === "stiff") { R.rest = 0.6; R.shoved = R.foe; } R.move = ""; R.foe = null; }
     return false;
+  };
+  if (!r) return end();
+  let it = null;
+  const who = R.told ? R.foe : G.stiffAt;
+  if (who != null) { for (const o of F.items) if (o.p.id === who) { it = o; break; } }
+  else if (!R.told) {
+    let best = 3.5, other = null, ob = 3;
+    for (const o of F.items) {
+      if (o.p.side === m.it.p.side) continue;
+      const d = Math.hypot(o.x - me.x, o.y - me.y), a = offOf(o);
+      if (a > -0.2 && a < 2.4) { if (d < best) { best = d; it = o; } }
+      else if (d < ob) { ob = d; other = o; }
+    }
+    if (other && (r.side > 0 || !it)) it = other;
   }
-  let it = null, best = 3.5, other = null, ob = 3;
-  for (const o of F.items) {
-    if (o.p.side === m.it.p.side) continue;
-    const d = Math.hypot(o.x - me.x, o.y - me.y), a = offOf(o);
-    if (o.p.id === R.foe && R.told) { it = o; best = -1; continue; }
-    if (a > -0.2 && a < 2.4) { if (d < best) { best = d; it = o; } }
-    else if (d < ob) { ob = d; other = o; }
-  }
-  // The man who missed is the one he answers.
-  let by = null;
-  if (G.stiffAt != null && !R.told) for (const o of F.items) if (o.p.id === G.stiffAt) { by = o; break; }
-  let shield = !!other && (r.side > 0 || !it);
-  if (shield) it = other;
-  if (by) { const a = offOf(by); shield = a < -0.5 || a > 2.6; it = by; }
   // With no man in view there is nothing to shove.
-  if (!it) {
-    if (R.told) { R.told = false; R.move = ""; R.foe = null; }
-    return false;
-  }
-  const move = R.told ? R.move : shield ? "cover" : "stiff";
-  const off = offOf(it), far = farOf(it);
+  if (!it) { if (R.told) G.doneSrc = r; return end(); }
+  const off = offOf(it);
   if (!R.told) {
-    R.told = true; R.move = move; R.foe = it.p.id; R.held = 0;
-    if (R.stiff <= 0) { R.aim.x = clamp(off, 0.2, 1.6); R.aim.v = 0; R.far.x = far; R.far.v = 0; }
-    if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
+    const stiff = G.stiffAs === "stiff" || (G.stiffAs === "any" && off > -0.2 && off < 1.9 && stays(G, m, it, G.now, G.now, 1.1, 0.4) >= STAY);
+    // The arm goes out a moment before he comes into reach.
+    if (stiff && !coming(G, m, it, G.now, 0.18)) return false;
+    R.told = true;
+    if (stiff) startShove(R, m, F, it, off);
+    else {
+      R.move = "cover"; R.foe = it.p.id; R.held = 0;
+      if (R.cover <= 0) { R.side.x = sideOf(off); R.side.v = 0; }
+    }
   }
   R.held += dt;
-  const gs = move === "stiff" ? 1 : 0, gc = 1 - gs;
-  R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.26 : 0.18, 0.3, dt);
+  const gs = R.move === "stiff" ? 1 : 0, gc = 1 - gs;
+  if (gs && !shoving(R, m, F, G, it, off, dt, cut)) { G.doneSrc = r; return end(); }
+  R.stiff = cut ? gs : ramp(R.stiff, gs, R.cover > 0.1 ? 0.24 : OUT_IN, BACK, dt);
   if (cut) { R.cover = gc; R.pace = 0; } else glide(R, gc, 0.24, 0.3, dt);
-  if (gs) { spring(R.aim, clamp(off, 0.2, 1.6), 0.08, dt); spring(R.far, far, 0.08, dt); }
-  else spring(R.side, sideOf(off), 0.12, dt);
+  if (!gs) spring(R.side, sideOf(off), 0.12, dt);
   return true;
 }
 
@@ -226,7 +275,7 @@ function unbrace(R, m, dt, cut) {
   if (!((m.owned > 0 || m.leaving > 0) && m.over && m.took && m.took.kind === "anticipate")) return;
   const w = ease(G.w) * m.wL;
   const keep = lerp(1, 0.15 + 0.4 * ease(R.cover), w);
-  R.brace = cut || !R.braced ? keep : R.brace + (keep - R.brace) * damp(0.06, dt);
+  if (!(G.let && G.gone <= SETTLE && R.braced)) R.brace = cut || !R.braced ? keep : R.brace + (keep - R.brace) * damp(0.06, dt);
   R.braced = true;
   if (R.brace > 0.995) return;
   const P = m.pose.p, B = m.base.p, dx = P[0] - B[0], dz = P[2] - B[2];
@@ -238,27 +287,32 @@ function unbrace(R, m, dt, cut) {
 function pose(R, m, dt, size, share) {
   const { sk, pose: P0, fk } = m, w = ease(R.w) * share;
   if (w <= 1e-3) return;
-  const st = ease(R.stiff), cv = ease(R.cover);
+  const G = R.run, st = ease(R.stiff), cv = Math.max(ease(R.cover), G.seen ? G.hug : 0);
   const ride = strideOf(sk, fk) * smooth(1.5, 5, m.intent.speed);
-  R.ride = m.cut ? ride : R.ride + (ride - R.ride) * damp(0.03, dt);
+  R.ride = m.cut ? ride : G.let ? R.ride : R.ride + (ride - R.ride) * damp(0.03, dt);
   // Covered up he bows in behind the free shoulder and turns the ball
-  // away. Behind a stiff arm he leans off the tackler.
-  // The running body carries most of this itself.
-  const G = R.run, left = 1 - (G.seen ? ease(G.w) * m.wL : 0);
+  // away. The running body carries most of this itself.
+  const left = 1 - (G.seen ? ease(G.w) * m.wL : 0);
   const side = R.side.x, c = cv * w, s = st * w, run = smooth(2, 7, m.intent.speed) * w * ease(R.body) * left;
-  bendTrunk(sk, P0, fk,
-    left * (c * lerp(-0.34, -0.24, smooth(-0.5, 0.8, side)) + s * 0.18),
-    0.04 * run + left * c * 0.16,
-    left * (c * (0.12 + 0.08 * side) - s * 0.24));
+  const H = R.shove, spot = H.seen && s > 1e-3 ? H.at : null;
+  if (spot && R.move === "stiff" && !G.let) reaim(H, m, dt);
+  let tw = left * (c * lerp(-0.34, -0.24, smooth(-0.5, 0.8, side)) + (spot ? 0 : s * 0.18)), pt = 0.04 * run + left * c * 0.16, rl = left * (c * (0.12 + 0.08 * side) - (spot ? 0 : s * 0.24));
+  if (spot) {
+    // The upper body reaches after the hand, and down a little with it.
+    const rel = clamp(wrap(shoveWay(H, m) - chestYaw(fk)), -0.3, 1.9), k = s * (0.05 + 0.07 * H.push + 0.06 * smooth(0.8, 1.2, H.far) + 0.08 * smooth(0.3, 0.9, H.low));
+    pt += k * Math.cos(rel); rl += k * Math.sin(rel); tw -= 0.08 * s * H.push;
+  }
+  bendTrunk(sk, P0, fk, tw, pt, rl);
   const b = tuck(sk, P0, fk, size, w, cv, R.ride * (1 - 0.6 * cv));
   R.bend.dt = R.bal.dt = dt;
   const bal = G.seen ? Math.max(G.arm * 0.7, G.brush) * w * (1 - Math.min(1, c + s)) : 0;
-  if (bal > 1e-3) balanceArm(sk, P0, fk, bal, G.brush, wrap(G.brushAt - m.frame.face), G.act === "spin", R.bal);
+  if (bal > 1e-3) balanceArm(sk, P0, fk, bal, G.brush, wrap(G.brushAt - m.frame.face), R.bal);
   else R.bal.b[0] = null;
   if (c + s > 1e-3) {
     const a = (R.byHead ? wrap(G.head - m.frame.face) : R.yaw) + R.aim.x;
-    freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend);
+    freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend, spot);
   } else R.bend.b[0] = null;
+  if (R.stiff <= 0 && H.seen) resetShove(H);
   fkOf(sk, P0, fk);
 }
 
@@ -296,9 +350,15 @@ export default function create() {
       if (inp.gait && G.w > 0 && Number.isFinite(inp.gait.most)) inp.gait.most = Math.min(inp.gait.most, lerp(1, 0.5, G.w));
       // Cuts of his own replace the stride's.
       const st = m.anim.sel && m.anim.sel.st;
-      if (st && st.mode === "loco" && G.w > 0.5) {
-        if (m.intent.speed > 3.2 && st.cool < 0.1) st.cool = 0.1;
-        if (G.act && st.sector === 0) keepStep(G, st, dt);
+      if (st && st.mode === "loco") {
+        if (G.w > 0.5 && !G.let) {
+          if (m.intent.speed > 3.2 && st.cool < 0.1) { st.cool = 0.1; G.held = true; }
+          if (G.act && st.sector === 0) keepStep(G, st, dt);
+        } else if (G.held) {
+          // Hit, he may plant and stop as the stride sees fit.
+          G.held = false;
+          if (st.cool <= 0.1) st.cool = 0;
+        }
       }
     },
     base(m, F, dt) {
@@ -362,7 +422,7 @@ export default function create() {
       // Read off the way he runs more than off his swinging chest.
       const yaw = clamp(chestYaw(m.fk), -0.8, 0.8) * 0.5;
       R.yaw = cut || R.body <= 0.05 ? yaw : R.yaw + (yaw - R.yaw) * damp(0.15, dt);
-      if (on && !early) read(R, m, F, dt, cut);
+      if (on && !early && !(R.run.let && R.run.gone <= SETTLE)) read(R, m, F, dt, cut);
       pose(R, m, dt, size, share);
       if (R.w * share > 0.3) m.layer = "carry";
       return true;

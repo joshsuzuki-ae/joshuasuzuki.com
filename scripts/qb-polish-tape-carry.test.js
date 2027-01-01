@@ -61,7 +61,7 @@ function clear(s, who, near, until) {
   else if (since < OPEN_FOR + 0.05) { const d = s.defense[0]; d.x = c.x; d.y = c.y + 1.2; }
   if (near && s.t < until) {
     const d = s.defense[0], h = Math.atan2(c.vy, c.vx) + near;
-    d.x = c.x + 1.6 * Math.cos(h); d.y = c.y + 1.6 * Math.sin(h); d.vx = c.vx; d.vy = c.vy;
+    d.x = c.x + 1.15 * Math.cos(h); d.y = c.y + 1.15 * Math.sin(h); d.vx = c.vx; d.vy = c.vy;
   }
 }
 
@@ -71,7 +71,7 @@ const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
 const facing = (m) => { const g = m.fk.gp; return m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]); };
 
 // Plays the carry. `stage(s, who, t0)` may add records once he is running.
-function carry({ stage, near = 0, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
+function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, post = 0.5 } = {}) {
   const { play, s, who } = snap(0.3), core = make(), dt = 1 / fps;
   let now = 1, acc = 0, dead = 0, t0 = null;
   const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
@@ -80,7 +80,7 @@ function carry({ stage, near = 0, fps = 60, extra = {}, hide, each, post = 0.5 }
     while (acc > DT - 1e-9) {
       acc -= DT;
       if (s.phase === "dead") dead += DT;
-      else { play.tick(); clear(s, who, near, t0 === null ? 0 : t0 + 0.8); }
+      else { play.tick(); clear(s, who, near, t0 === null ? 0 : t0 + stay); }
     }
     frame(i === 0);
     assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
@@ -114,6 +114,9 @@ test("the phase tables follow the tape", () => {
   assert.ok(Math.abs(at("cut", 0.32).side * D - 20) < 3);
   assert.ok(at("juke", -0.05).hip < 0.76 && at("juke", -0.05).fwd * D > 30);
   assert.ok(Math.abs(at("spin", 0.6).spin - 2 * Math.PI) < 1e-6);
+  // The turn fills its 0.6 s, and a juke is back up in stride by 0.45 s.
+  assert.ok(Math.abs(at("spin", 0.3).spin - Math.PI) < 0.3 && at("spin", 0.1).spin > 0.6);
+  assert.ok(at("juke", 0.45).hip > 0.87 && at("juke", 0.14).twist * D > 20);
   for (const kind of Object.keys(M.moves.TABLES)) assert.equal(at(kind, M.moves.endOf(kind)).w, 0);
 });
 
@@ -132,17 +135,34 @@ test("recorded moves play out: juke, spin and stiff arm", () => {
   carry({ stage: move("juke"), post: 0.1, each({ m, t }) { if (m.runner.act) { act = m.runner.act; if (t < 0.4) low = Math.min(low, hip(m)); } } });
   assert.equal(act, "juke");
   assert.ok(low < 0.8, `hips ${low}`);
-  let turned = 0, last = null;
+  let turned = 0, last = null, apart = 0;
   carry({ stage: move("spin", -1, 0.6), fps: 30, extra: { scale: 1.75 }, post: 0.1, each({ m }) {
     if (m.runner.act !== "spin") return;
+    const g = m.fk.gp, u = m.runner.run.u;
+    if (u > 0.1 && u < 0.5) apart = Math.max(apart, Math.hypot(g[30] - g[81], g[31] - g[82], g[32] - g[83]));
     const f = facing(m);
     if (last !== null) turned += wrap(f - last);
     last = f;
   } });
   assert.ok(turned < -5, `turned ${turned}`);
-  let stiff = 0;
-  carry({ stage: beaten("stiff", -1), near: 1.1, fps: 30, post: 0.1, each({ m }) { stiff = Math.max(stiff, m.runner.stiff); } });
-  assert.ok(stiff > 0.9);
+  assert.ok(apart > 0 && apart < 0.35, `free hand ${apart} off the ball`);
+  let stiff = 0, back = 1;
+  carry({ stage: beaten("stiff", -1), near: 1.1, fps: 30, post: 0.1, each({ m, t }) {
+    if (t > 0.6 && t < 0.8) stiff = Math.max(stiff, m.runner.stiff);
+    if (t > 1.15) back = Math.min(back, m.runner.stiff);
+  } });
+  assert.ok(stiff > 0.9, "the hand stays on a man alongside");
+  assert.equal(back, 0, "and comes back once he is gone");
+});
+
+test("a stiff arm at a man gone at once is played as another move", () => {
+  let answered = "";
+  carry({ stage: beaten("stiff", 1), near: -0.6, stay: 0.4, fps: 30, post: 0.1, each({ m, t }) {
+    if (t > 0.6) return;
+    assert.equal(m.runner.stiff, 0);
+    answered ||= m.runner.act || (m.runner.told ? m.runner.move : "");
+  } });
+  assert.ok(answered === "juke" || answered === "cover", answered);
 });
 
 test("no move answers a defender out of view", () => {
