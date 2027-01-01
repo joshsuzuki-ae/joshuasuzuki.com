@@ -68,7 +68,8 @@ export const FREE = {
   // after he lets go, a blocked rusher he glides past can't sack him.
   brief: 0.3,
   briefNear: 0.6,
-  regain: 5.5,
+  regain: 6,
+  regainOver: 1.8, // yd/s more than the drop's own pace he may use to catch it
   regainAccel: 14,
   regainPlant: 24,
   regainTurn: 0.15,
@@ -236,6 +237,7 @@ export function startFree(state) {
       cutX: 0,
       cutY: 0,
       hard: false,
+      cutDone: false, // the speed this cut costs has been shed
       gx: 0,
       gy: 0,
       goAt: 0,
@@ -378,6 +380,9 @@ function capPace(r, vx, vy, most) {
   r.vy *= s;
 }
 
+// The pace he may catch the drop up at.
+const catchPace = (state, g) => Math.max(FREE.regain, hypot(g.vx, g.vy), Math.min(legsOf(state.qb), hypot(g.vx, g.vy) + FREE.regainOver));
+
 // One tick of catching up with the drop after a brief breakout. `lag` is
 // how far off the drop's path he is and how fast that changes. `g` has
 // taken its velocity for this tick.
@@ -385,11 +390,12 @@ function regain(state, r, dt) {
   const g = r.g;
   const l = r.lag;
   const d = hypot(l.x, l.y);
-  const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.8 * d), d / dt);
+  const spent = state.t > l.until;
+  const close = spent ? 0 : Math.min(Math.sqrt(2 * FREE.regainAccel * 0.5 * d), d * 6, d / dt);
   let wx = g.vx - (d > 1e-6 ? (l.x / d) * close : 0);
   let wy = g.vy - (d > 1e-6 ? (l.y / d) * close : 0);
   const w = hypot(wx, wy);
-  const top = Math.max(FREE.regain, hypot(g.vx, g.vy));
+  const top = catchPace(state, g);
   if (w > top) {
     wx *= top / w;
     wy *= top / w;
@@ -412,14 +418,10 @@ function regain(state, r, dt) {
   l.y += l.vy * dt;
   slow(l.was, FREE.brake, dt);
   const left = hypot(l.vx, l.vy);
-  if ((hypot(l.x, l.y) < 0.08 && left <= FREE.regainAccel * dt) || state.t > l.until) {
+  // Out of time, he keeps what ground is left once his pace has died away.
+  if ((spent || hypot(l.x, l.y) < 0.08) && left <= FREE.regainAccel * dt) {
     r.ox += l.x;
     r.oy += l.y;
-    // What pace is left dies away with the step's.
-    if (left > FREE.regainAccel * dt) {
-      r.vx += l.vx;
-      r.vy += l.vy;
-    }
     r.lag = null;
   }
 }
@@ -494,7 +496,7 @@ export function freeRide(state, mv, dt) {
     }
   }
   capShift(state, r, dt);
-  capPace(r, g.vx + lvx, g.vy + lvy, legs * FREE.pace);
+  capPace(r, g.vx + lvx, g.vy + lvy, legs * (state.dropPlan && state.drop.boot ? FREE.run : FREE.pace));
   r.ox += r.vx * dt;
   r.oy += r.vy * dt;
   qb.vx = (g.x + g.vx * dt + r.ox + lx - qb.x) / dt;
@@ -555,8 +557,7 @@ function keepAlong(qb, ux, uy) {
   qb.vy = uy * along;
 }
 
-// The drop's pace that doesn't go his way dies off over a few ticks. It
-// rides on top of his own stride, which starts as promptly as ever.
+// The drop's pace that doesn't go his way dies off over a few ticks.
 function shedOff(qb, k, vx, vy) {
   const sx = vx - qb.vx;
   const sy = vy - qb.vy;
@@ -564,6 +565,7 @@ function shedOff(qb, k, vx, vy) {
   k.shed = rate > 1e-6 ? { vx: sx, vy: sy, rate, on: null } : null;
 }
 
+// It rides on top of his own stride, which starts as promptly as ever.
 function takeShed(state) {
   const d = state.free.body.shed;
   const qb = state.qb;
@@ -653,11 +655,11 @@ function climbStep(state, f, up, dt) {
     // Off the drop's path after a brief breakout, he comes back to it.
     const l = c.lag;
     const d = hypot(l.x, l.y);
-    const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.8 * d), d / dt);
+    const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.5 * d), d * 6, d / dt);
     let wx = h.vx - (d > 1e-6 ? (l.x / d) * close : 0);
     let wy = h.vy - (d > 1e-6 ? (l.y / d) * close : 0);
     const sp = hypot(wx, wy);
-    const top = Math.max(FREE.regain, hypot(h.vx, h.vy));
+    const top = catchPace(state, h);
     if (sp > top) {
       wx *= top / sp;
       wy *= top / sp;
@@ -899,14 +901,18 @@ function drive(qb, k, ux, uy, want, legs, dt) {
   if (!k.cut || k.cutX * ux + k.cutY * uy < 0.9) {
     // A fresh cut. A stick swept round keeps the speed it began with.
     const from = k.cut ? Math.max(sp, k.cut) : sp;
-    const keep = c >= 0 ? lerp(FREE.keep90, 1, c) : Math.max(FREE.keep180, lerp(FREE.keep90, FREE.keep180, -c));
-    k.cutKeep = k.cut ? Math.min(k.cutKeep, (sp * keep) / from) : keep;
+    const keep = c >= 0 ? lerp(FREE.keep90, 1, 1 - (1 - c) * (1 - c)) : Math.max(FREE.keep180, lerp(FREE.keep90, FREE.keep180, -c));
+    // Cuts stacked on cuts never take more than one right angle would.
+    const stacked = Math.min(k.cutKeep, Math.max((sp * keep) / from, Math.min(keep, FREE.keep90)));
+    k.cutKeep = k.cut ? stacked : keep;
     k.cut = from;
     k.cutX = ux;
     k.cutY = uy;
     k.hard = c < -0.35;
+    k.cutDone = false;
   }
-  const carried = Math.min(want, k.cut * k.cutKeep);
+  // A pocket step's pace comes round any way but back.
+  const carried = Math.min(want, k.hard ? k.cut * k.cutKeep : Math.max(k.cut * k.cutKeep, legs * FREE.step));
   if (k.hard) {
     const next = sp - FREE.cut * dt;
     if (next > FREE.plant * 0.6 && c < 0) {
@@ -934,7 +940,14 @@ function drive(qb, k, ux, uy, want, legs, dt) {
     hy = hx * sa + hy * ca;
     hx = nx;
   }
-  const v = sp > carried ? Math.max(carried, sp - FREE.cut * dt) : k.cut && k.cutKeep < 0.9 ? Math.min(sp, want) : Math.min(want, sp + gain);
+  // He builds on through a bend, less the sharper it is.
+  const on = k.cut ? gain * clamp((c - 0.2) / 0.7, 0, 1) : gain;
+  let v;
+  if (sp > carried + 1e-6 && !k.cutDone) v = Math.max(carried, sp - FREE.cut * dt);
+  else {
+    k.cutDone = true;
+    v = want > sp ? Math.min(want, sp + on) : Math.max(want, sp - FREE.ease * dt);
+  }
   qb.vx = hx * v;
   qb.vy = hy * v;
 }

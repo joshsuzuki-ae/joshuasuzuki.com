@@ -435,8 +435,9 @@ test("early presses for the assisted moves still land while he steers, on every 
   // Setting off after an early E drops it; an E pressed while moving stands.
   const { app, input } = await rig();
   const s = live("verts");
+  to(s, Math.max(0, M.feetAt(s) - M.EARLY + 0.05));
   assert.ok(input.later("scramble", s));
-  to(s, F.freeFrom(s) + 0.02);
+  to(s, Math.max(s.t, F.freeFrom(s)) + 0.02);
   input.steered({ x: 1, y: 0 }, s, true);
   assert.equal(input.st.early, null);
   app.wasd = { right: true };

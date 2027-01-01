@@ -1,0 +1,250 @@
+// The freely steered quarterback on the measured bodies and clock
+// (qb/js/sim/free-scramble*.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSnap, command, step, DT } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { FREE, freeFrom, freeReady } from "../qb/js/sim/free-scramble.js";
+import { DEFEND, freeMiss, freeSlips } from "../qb/js/sim/free-scramble-defense.js";
+import { dodgeAt } from "../qb/js/sim/free-scramble-throw.js";
+
+function snap(more = {}, { rush = true } = {}) {
+  const s = createSnap({ seed: 42, knobs: KNOBS, los: 40, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, scramble: true, freeScramble: true, ...more });
+  command(s, { type: "snap" });
+  if (!rush) for (const r of s.rushers) r.down = 99;
+  return s;
+}
+const speed = (p) => Math.hypot(p.vx, p.vy);
+const steer = (s, x, y, pace) => command(s, pace === undefined ? { type: "move", x, y, manual: true } : { type: "move", x, y, manual: true, pace });
+function wait(s, sec, until = () => false) {
+  for (let i = 0; i < Math.round(sec / DT) && s.phase === "live" && !until(s); i++) step(s);
+  return s;
+}
+function go(s, x, y, sec, pace, until) {
+  steer(s, x, y, pace);
+  return wait(s, sec, until);
+}
+const within = (v, lo, hi, what) => assert.ok(v >= lo && v <= hi, `${what}: ${v} not in ${lo}..${hi}`);
+const tuned = (over, fn) => {
+  const was = { ...DEFEND };
+  Object.assign(DEFEND, over);
+  try {
+    return fn();
+  } finally {
+    Object.assign(DEFEND, was);
+  }
+};
+// Alone on the field at the top of the drop, with room ahead.
+function alone() {
+  const s = snap();
+  for (const d of s.defense) d.down = 99;
+  s.rushers = [];
+  s.hitchN = 1e9;
+  wait(s, s.drop.setTime + 0.3);
+  s.qb.y = s.los - 25;
+  s.setPoint = { x: s.qb.x, y: s.qb.y };
+  return s;
+}
+const set = (more, o) => {
+  const s = snap(more, o);
+  return wait(s, s.drop.setTime + 0.2);
+};
+
+test("his feet are his once the snap has reached him", () => {
+  const s = snap();
+  assert.equal(s.physics, 2);
+  within(freeFrom(s) - s.clock.snap, 0, 0.15, "after the catch");
+  steer(s, 1, 0);
+  wait(s, 2, (q) => !!q.free);
+  within(s.free.since - freeFrom(s), 0, 0.05, "opens");
+  const c = snap({ formation: "ucDoubles" });
+  assert.ok(freeFrom(c) >= c.clock.snap);
+  wait(c, 1, freeReady);
+  assert.ok(freeReady(c));
+});
+
+test("he answers at once and builds speed with weight", () => {
+  const s = alone();
+  go(s, 0, 1, DT);
+  within(speed(s.qb), 0.8, 2, "first step");
+  assert.ok(s.qb.kin.want > 2, "kin.want shows what he is after");
+  const top = 8 * FREE.pace;
+  const t0 = s.t - DT;
+  go(s, 0, 1, 2, undefined, (q) => speed(q.qb) >= 0.9 * top);
+  within(s.t - t0, 0.75, 1.0, "to 90%");
+  go(s, 0, 1, 0.6);
+  within(speed(s.qb), top - 0.05, top + 0.05, "top speed");
+  const y = s.qb.y;
+  go(s, 0, 0, 0.8);
+  assert.equal(speed(s.qb), 0);
+  within(s.qb.y - y, 1.7, 2.6, "stopping distance");
+  assert.equal(s.qb.kin.want, 0);
+});
+
+test("a quick tap is a pocket step and wiggling doesn't stall him", () => {
+  const s = alone();
+  const x = s.qb.x;
+  go(go(s, 1, 0, 0.08), 0, 0, 0.8);
+  within(s.qb.x - x, 0.6, 1.0, "tap");
+  const w = alone();
+  for (let i = 0; i < 10; i++) go(w, i % 2 ? 0.4 : -0.4, 1, 0.15);
+  assert.ok(speed(w.qb) > 5.5, `wiggling at ${speed(w.qb)}`);
+});
+
+test("taking over in the middle of a hitch ends it smoothly", () => {
+  const s = snap({}, { rush: false });
+  wait(s, 5, (q) => !!q.hitch && q.t > q.hitch.t0 + 0.25);
+  assert.ok(s.hitch, "a hitch under way");
+  const h = s.hitches[s.hitches.length - 1];
+  const t1 = h.t1;
+  let { vx, vy } = s.qb;
+  steer(s, 1, 0);
+  for (let i = 0; i < 30; i++) {
+    step(s);
+    assert.ok(Math.hypot(s.qb.vx - vx, s.qb.vy - vy) <= FREE.push + 0.5, "no jump in pace");
+    ({ vx, vy } = s.qb);
+  }
+  assert.equal(s.hitch, null);
+  assert.ok(h.t1 < t1 && h.t1 >= h.t0);
+});
+
+test("stepping through the end of the drop hands over without a jump", () => {
+  for (const [x, y] of [[1, 0], [0, 1], [-0.7, -0.7]]) {
+    const s = snap({ formation: "ucDoubles" }, { rush: false });
+    wait(s, 3, (q) => q.t > q.drop.setTime - 0.3);
+    steer(s, x, y, 0.3);
+    let { vx, vy } = s.qb;
+    let most = 0;
+    for (let i = 0; i < 40; i++) {
+      step(s);
+      if (i > 0) most = Math.max(most, Math.hypot(s.qb.vx - vx, s.qb.vy - vy));
+      ({ vx, vy } = s.qb);
+    }
+    assert.ok(s.qbSet && !s.free.ride);
+    assert.ok(most < 1, `${x},${y} changed ${most} yd/s in a tick`);
+  }
+});
+
+test("an escape from pressure gets a way out for its first steps, once a snap", () => {
+  tuned({ pressed: 99 }, () => {
+    const s = set({}, { rush: false });
+    go(s, 1, 0, 0.3);
+    const D = s.free.def;
+    assert.ok(D.dodge > 0.9 && D.awake === null);
+    const r = s.rushers[0];
+    assert.ok(freeMiss(s, r) > DEFEND.pocketMiss);
+    D.dodged = DEFEND.bDodgeFor;
+    wait(s, DT);
+    assert.equal(D.dodge, 0);
+    const up = go(set({}, { rush: false }), 0, 1, 0.3);
+    assert.ok(up.free.def.dodge > 0 && up.free.def.dodge < 0.9, "less of it straight up");
+    const light = go(set({}, { rush: false }), 1, 0, 0.3, 0.2);
+    assert.equal(light.free.def.dodge, 0, "none for a light step");
+  });
+  const calm = go(set({}, { rush: false }), 1, 0, 0.3);
+  assert.equal(calm.free.def.dodge, 0, "none in a clean pocket");
+});
+
+test("he slips by a rusher his blocker still holds", () => {
+  const s = go(set({}, { rush: false }), 1, 0, 0.3);
+  const r = s.rushers[0];
+  r.rush.phase = "engaged";
+  assert.ok(freeSlips(s, r, 0.7));
+  assert.ok(!freeSlips(s, r, 0.3), "not straight through him");
+  r.rush.phase = "free";
+  assert.ok(!freeSlips(s, r, 0.7));
+});
+
+test("blocks give warning before they are shed, and chasers run on their own bodies", () => {
+  let warned = 0;
+  for (const seed of [1, 2, 3, 4]) {
+    const s = set({ seed });
+    go(s, 1, 0, 2, 1, (q) => q.free && q.free.def && q.free.def.awake !== null);
+    const D = s.free && s.free.def;
+    if (!D || D.awake === null) continue;
+    wait(s, 0.1);
+    for (const r of s.rushers) {
+      const m = D.men[r.id];
+      if (r.rush.phase !== "engaged" || !m || m.shedAt === null) continue;
+      if (r.rush.shedAt !== null && r.rush.shedAt > s.t) warned++;
+      if (D.side) assert.equal(r.rush.winSide, D.side);
+    }
+    go(s, 1, 0.3, 1.2, 1);
+    for (const r of s.rushers) {
+      assert.equal(r.attrs.body, 2);
+      assert.ok(speed(r) <= r.attrs.speed * 1.06, `${r.id} at ${speed(r)}`);
+    }
+  }
+  assert.ok(warned > 0);
+});
+
+test("a runner's hard cut and the tackle that ends his run are on the record", () => {
+  const s = alone();
+  go(s, 0, 1, 6, undefined, (q) => q.qbRunner);
+  go(s, 0, 1, 0.5);
+  go(s, -1, 0, 0.6);
+  const m = s.moves.find((q) => q.id === s.qb.id);
+  assert.ok(m, "a cut recorded");
+  assert.equal(m.kind, "cut");
+  assert.equal(m.side, 1, "to his left");
+  assert.ok(m.t1 > m.t0);
+
+  tuned({ runMiss: 0, runMissSide: 0, missBig: 0, bust: 0 }, () => {
+    const q = alone();
+    go(q, 0, 1, 6, undefined, (z) => z.qbRunner);
+    go(q, 0, 1, 0.5);
+    const d = q.defense[q.defense.length - 1];
+    Object.assign(d, { down: 0, x: q.qb.x + 0.5, y: q.qb.y + 0.6, vx: 0, vy: 0, blockedUntil: 0 });
+    wait(q, 0.2, (z) => !!z.tackle);
+    assert.ok(q.tackle && q.tackle.carrier === q.qb.id);
+    const T = q.tackle;
+    within(Math.hypot(T.spot.x - T.at.x, T.spot.y - T.at.y), 0, 2.5, "ground after contact");
+    assert.equal(q.free.top, 0);
+    wait(q, 3);
+    assert.equal(q.result.kind, "scramble");
+  });
+});
+
+test("a miss behind the line is recorded and a sack's struggle isn't held against him", () => {
+  tuned({ pressed: 99, bPocket: 5, graceMax: 1 }, () => {
+    const s = set({}, { rush: false });
+    go(s, 1, 0, 0.3);
+    const r = s.rushers[0];
+    Object.assign(r, { down: 0, x: s.qb.x + 0.5, y: s.qb.y + 0.3 });
+    r.rush.phase = "free";
+    step(s);
+    assert.ok(r.missed && r.down > 0.6);
+    assert.equal(s.misses[s.misses.length - 1].id, r.id);
+    assert.equal(s.moves[s.moves.length - 1].id, s.qb.id);
+    // Now he is caught.
+    Object.assign(r, { down: 0, x: s.qb.x - 0.5, y: s.qb.y });
+    wait(s, 0.1, (q) => !!q.tackle);
+    const T = s.tackle;
+    assert.equal(T.kind, "sack");
+    assert.ok(T.spot.y <= s.los);
+    s.free.footwork.dodge = { t: T.t0 - 1, pressure: "muddy", ttc: 0.8, rusherId: r.id };
+    wait(s, 3);
+    assert.equal(s.result.kind, "sack");
+    assert.ok(dodgeAt(s, T.t0 + 5), "counted from contact");
+  });
+});
+
+test("pursuers gather, keep their gaits current and bring him down", () => {
+  let gathered = 0;
+  let down = 0;
+  for (const seed of [3, 5, 8, 11, 13]) {
+    const s = set({ seed }, { rush: false });
+    go(s, seed % 2 ? 0.6 : -0.6, 1, 9, 1);
+    assert.equal(s.phase, "dead");
+    if (s.tackle) down++;
+    gathered += s.breakdowns.length;
+    for (const d of s.defense) {
+      if (!d.cover) continue;
+      const g = d.cover.gaits;
+      for (let i = 1; i < g.length; i++) assert.ok(g[i].t >= g[i - 1].t);
+    }
+  }
+  assert.ok(down >= 4, `${down} tackled`);
+  assert.ok(gathered > 0, "someone gathered");
+});
