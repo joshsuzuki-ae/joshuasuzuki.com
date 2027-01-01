@@ -174,11 +174,25 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (R.moved < 0 && v > 1) R.moved = since;
   const back = I.vy;
   const scramble = !!(s.free && s.scramble && (!replayed(s, F.ctx) || t >= (s.scramble.t0 || 0)));
-  // The log goes on through the ball's flight: breaking on it is a run.
-  const ask = (R.asked = told && !scramble ? meant(p, t, R) : ASK.none);
+  // The log goes on through a scramble and through the ball's flight,
+  // where breaking on it is a run.
+  const faces = Number.isFinite(p.facing);
+  const ask = (R.asked = told && (!scramble || (faces && Array.isArray(p.cover.gaits))) ? meant(p, t, R) : ASK.none);
   const logged = ask !== ASK.none;
+  // A scrambling quarterback draws his eyes; his hips keep to the simulation's.
+  if (logged && faces && s.free) T.watch = p.facing;
   const flipAt = p.hipFlipAt, flipped = typeof flipAt === "number" && Number.isFinite(flipAt) && t >= flipAt;
   const away = Math.abs(wrap(T.watch - DOWN));
+  const astray = Math.abs(wrap(T.watch - dir));
+  const isOpen = !fresh && S.tech && S.opened;
+  const aside = logged && ask !== ASK.run && !(R.tech === "bail" && !scramble && openedAt(p, t) && !bailOver(p, t));
+  // Going fast across his chest, the simulation turns him into his run
+  // without logging it.
+  const into = aside && faces && !scramble && !s.rpoRun && v > 4.2 && away > 0.45 && astray < 0.7 && Math.abs(wrap(dir - DOWN)) > 1;
+  // Scrambles and RPOs log a shuffle or a pedal however fast he goes, so
+  // past a shuffle's pace he runs.
+  const fast = aside && (scramble || !!s.rpoRun) && (isOpen ? v > 3.4 : v > 5 && Math.abs(wrap(dir - R.square)) > 0.9);
+  const runs = ask === ASK.run || into || fast;
 
   // ---- Without a record, what he does first tells a bail or a catch.
   if (!told && !R.opened && R.kind !== 2) {
@@ -190,19 +204,22 @@ export function readCover(R, m, F, T, men, qb, dt) {
 
   // ---- Square: to the line, a little toward his man or the quarterback.
   let sq = DOWN;
-  if (scramble || air) sq = DOWN + clamp(wrap(T.watch - DOWN), -1.6, 1.6) * (scramble ? 1 : 0.6);
+  // In a scramble he squares to the quarterback wherever that one has gone.
+  if (scramble && logged && !air) sq = DOWN + clamp(wrap(((runs || away > 1.6) && R.hasQb ? R.toQb : T.watch) - DOWN), -1.6, 1.6);
+  else if (scramble || air) sq = DOWN + clamp(wrap(T.watch - DOWN), -1.6, 1.6) * (scramble && !logged ? 1 : 0.6);
   else if (corner && R.has && R.gap > 0.3) sq = DOWN + clamp(wrap(R.toMan - DOWN), -0.6, 0.6) * (press ? 0.5 : 0.4) + clamp(wrap(T.watch - DOWN), -1.2, 1.2) * (press ? 0 : 0.12);
   else if (!corner) sq = DOWN + clamp(wrap(T.watch - DOWN), -1.3, 1.3) * (away > 1.5 ? 0.3 : logged ? 0.9 : 0.45);
   // Once the simulation opens his hips, square stays where it was.
-  if (logged && !air && !fresh && ask === ASK.run && (away > 0.65 || openedAt(p, t))) sq = R.square;
-  else if (logged && !air && !corner && away > 0.65) sq = fresh ? DOWN + clamp(wrap(T.watch - DOWN), -0.6, 0.6) * (away > 1.5 ? 0.5 : 0.9) : R.square;
+  const keeps = logged && !air && !scramble;
+  if (keeps && !fresh && runs && (away > 0.65 || openedAt(p, t))) sq = R.square;
+  else if (keeps && !corner && away > 0.65) sq = fresh ? DOWN + clamp(wrap(T.watch - DOWN), -0.6, 0.6) * (away > 1.5 ? 0.5 : 0.9) : R.square;
   if (fresh) R.square = since < 0.3 ? DOWN : sq; else R.square += clamp(wrap(sq - R.square), -3 * dt, 3 * dt);
   K.square = R.square;
 
   // ---- What his hips are asked.
   K.on = true; K.ask = ask; K.hold = K.go = false; K.bail = 0; K.chase = false; K.toward = NaN;
   // The simulation's own facing reads the same however the play is shown.
-  K.led = logged && Number.isFinite(p.facing); K.since = 9; K.lane = NaN; K.bailed = 9; K.round = 0; K.steady = 0; K.held = 1;
+  K.led = logged && faces; K.since = 9; K.lane = NaN; K.bailed = 9; K.round = 0; K.steady = 0; K.held = 1;
   if (!logged) R.coming = false;
   K.back = told ? 6.4 : 7.6; K.side = 6.6;
   // Out of a pedal the hips take a little longer than out of press.
@@ -210,7 +227,6 @@ export function readCover(R, m, F, T, men, qb, dt) {
   K.slide = R.kind === 2 ? 1 : R.kind === 1 ? 0.8 : 0.4;
   if (air && !logged) { K.back = 4.5; K.side = 4; }
 
-  const isOpen = !fresh && S.tech && S.opened;
   if (isOpen && (back > 0.5 || S.from !== 0)) R.opened = true;
 
   // Which way to open: toward his man, else inside.
@@ -225,8 +241,9 @@ export function readCover(R, m, F, T, men, qb, dt) {
   if (fresh) R.carried = since < 0.25 && v > 4 && !bail;
   else if (R.carried && (v < 3 || opened || since > 1.5 || air)) R.carried = false;
   if (R.carried) { K.ask = ASK.run; K.chase = true; K.toward = dir; }
+  else if (into || fast) { K.ask = ASK.run; K.chase = true; }
   else if (logged) {
-    if (bail && opened && !bailOver(p, t) && ask === ASK.shuffle) K.bail = 1;
+    if (bail && opened && !scramble && !bailOver(p, t) && ask === ASK.shuffle) K.bail = 1;
     else if (ask === ASK.run) {
       const marks = p.cover.openT === null || typeof p.cover.openT === "number";
       const B = air ? s.ball : null, to = B && B.target;
@@ -251,19 +268,20 @@ export function readCover(R, m, F, T, men, qb, dt) {
       } else if (isOpen) K.chase = true;
       else if (marks && !opened) {
         // A run with his hips never opened is ground taken forward.
-        if (Math.abs(wrap(dir - R.square)) > 1.5 && v < 5.5) K.hold = true;
+        // Unless the simulation has turned him into it, as RPOs do.
+        const swung = K.led && v > 2.5 && away > (s.rpoRun ? 0.6 : 0.8) && astray < (s.rpoRun ? 1.3 : 1);
+        if (Math.abs(wrap(dir - R.square)) > 1.5 && v < 5.5 && !swung) K.hold = true;
         else K.chase = true;
       } else if (opened && t - p.cover.openT < 0.6) K.go = true;
       // The entry that follows openT only notes the turn begun there.
       if (!(to && Number.isFinite(to.x) && Number.isFinite(to.y))) K.since = t - (opened && R.askedT - p.cover.openT < LAG ? p.cover.openT : R.askedT);
-      if (bail && opened && t - R.askedT < 0.6 && !bailOver(p, R.askedT - 0.02)) { K.since = 9; K.bailed = t - R.askedT; }
+      if (bail && opened && !scramble && t - R.askedT < 0.6 && !bailOver(p, R.askedT - 0.02)) { K.since = 9; K.bailed = t - R.askedT; }
     }
-    if (bail && opened && !K.bail && ask !== ASK.run && bailOver(p, t) && t - R.askedT < 1 && !bailOver(p, R.askedT - 0.02)) K.bailed = t - R.askedT;
+    if (bail && opened && !scramble && !K.bail && ask !== ASK.run && bailOver(p, t) && t - R.askedT < 1 && !bailOver(p, R.askedT - 0.02)) K.bailed = t - R.askedT;
     // Pulling up out of a run to come back the way the simulation looks,
     // his hips come round with the plant. Kept until he is going again.
-    const round = Math.abs(wrap(T.watch - dir));
-    if (K.led) R.coming = isOpen && ask === ASK.run && v < 3 && round > 1.2;
-    else if (isOpen && ask === ASK.run && (R.coming ? v < 2.5 && (round > 0.8 || v < 1) : v < 3.2 && round > 1.6 && R.kin.accel < -1.5)) { R.coming = true; K.toward = T.watch; }
+    if (K.led) R.coming = isOpen && ask === ASK.run && v < 3 && astray > 1.2;
+    else if (isOpen && ask === ASK.run && (R.coming ? v < 2.5 && (astray > 0.8 || v < 1) : v < 3.2 && astray > 1.6 && R.kin.accel < -1.5)) { R.coming = true; K.toward = T.watch; }
     else R.coming = false;
   } else if (bail && !told && !air && !scramble) {
     if (!R.done) {
@@ -315,7 +333,7 @@ export function readCover(R, m, F, T, men, qb, dt) {
   const opening = runner && opened && t - p.cover.openT < 0.5;
   // A run logged with his man far off may be a turn away about to come.
   const sure = runner ? (R.has && R.far < 7 && R.gap > -0.5 && (R.seen > 0 || (R.seen === 0 && R.mvy < 2.5 && R.far < 6)) ? 1 : 0) : air || (R.has && R.far < 5.5) ? 1 : 0;
-  readBreak(R, I, v, dt, fresh, (press && !R.opened) || K.bail > 0 || since < 0.6 || scramble || opening, air ? s.ball && s.ball.target : null, logged ? (ask === ASK.run ? sure : -1) : 0, runner);
+  readBreak(R, I, v, dt, fresh, (press && !R.opened) || K.bail > 0 || since < 0.6 || (scramble && !(air && logged)) || opening, air ? s.ball && s.ball.target : null, logged ? (ask === ASK.run ? sure : -1) : 0, runner);
   comeRound(R, m.anim, S, T, I, isOpen && K.bail <= 0);
 
   // ---- Hands ready to strike in press, and the patience of a catch.
