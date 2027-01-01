@@ -21,7 +21,7 @@ test.before(async () => {
   const files = {
     E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "fp/js/view.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
     core: "gfx/anim/core.js", gltf: "gfx/anim/gltf.js", lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js",
-    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js", escape: "gfx/anim/layers/drop/escape.js",
+    read: "gfx/anim/layers/drop/read.js", plan: "gfx/anim/layers/drop/plan.js", escape: "gfx/anim/layers/drop/escape.js", work: "gfx/anim/layers/drop/work.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -338,6 +338,19 @@ test("left alone after a crossover he settles into a normal base", () => {
   assert.ok(set.feet[0][0] < set.feet[1][0] - 0.12 * G.u, "front foot on its own side");
   assert.ok(set.feet[0][1] > set.feet[1][1] + 0.4 * G.u, "and ahead");
   assert.ok(pop(F.slice(5)) < 0.2, `pop ${pop(F.slice(5))}`);
+  // Still braking along his path just after the stop, he keeps these feet.
+  {
+    const Q = snap({ formation: "ucDoubles", style: "crossover", still: true }), draw = drawer(Q);
+    let f = null;
+    for (let i = 0; i < 900 && Q.s.phase === "live" && !(f && f.stage === "pocket"); i++) { Q.tick(); f = draw({ state: Q.s, cut: i === 0 }); }
+    assert.equal(f.stage, "pocket");
+    const C = f.C, path = f.G.P, lim = 2.6 * Math.max(1, f.G.u * 0.85), left = Math.max(0, M.read.speedAt(path, C.t - 0.08));
+    const ask = (ux, uy, v) => { C.vx = ux * v; C.vy = uy * v; M.work.stepDrop(C, {}, { play: Q.s }, DT, false, C.line.x); };
+    ask(path.ux, path.uy, lim + left / 2 - (left > 0.1 ? 0 : 0.2));
+    assert.ok(f.D.on, `braking at ${lim + left / 2} keeps his feet`);
+    ask(-path.uy, path.ux, lim + 0.5);
+    assert.equal(f.D.why, "fast", "carried off sideways he lets go");
+  }
   // Cut into the stop, the feet stand as they did.
   for (let i = 0; i < 900 && P.s.phase !== "dead"; i++) P.tick();
   const cut = taped(P, G.last + 0.1, G.adjust.t1 + 0.3);

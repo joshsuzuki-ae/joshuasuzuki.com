@@ -163,8 +163,12 @@ export function stepDrop(C, m, F, dt, init, line) {
     } else if (D.stage === "pocket") {
       const H = D.move, busy = H && t < H.t1 + 0.3;
       const lim = (busy ? (H.est ? 5 : Math.max(3.6, (hyp(H.dx, H.dy) / (H.t1 - H.t0)) * 2.2)) : 2.6) * Math.max(1, u * 0.85);
-      // Out of a fake he may still be braking hard along his own path.
-      const drift = G.R.from && !D.back && t < D.since + 0.4 ? Math.max(0, speedAt(G.P, t - 0.08)) : 0;
+      // Planted before the top, he may still be braking hard along his own path.
+      let drift = 0;
+      if (!D.back && t < D.since + 0.4) {
+        const along = Math.max(0, C.vx * G.P.ux + C.vy * G.P.uy);
+        drift = Math.min(along, Math.max(0, speedAt(G.P, t - 0.08)));
+      }
       if (speed > lim + drift) leave(D, C, "fast");
     }
   } else if (D.stage === "off" && D.why !== "gone" && !gone && !th && t > G.last + 0.3 && mode === "pocket") {
