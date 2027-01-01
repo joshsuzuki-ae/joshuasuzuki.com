@@ -17,11 +17,12 @@ import { watch } from "../qb/fp/js/camera/watch.js";
 import { fall } from "../qb/fp/js/camera/run.js";
 import { holdOf } from "../qb/fp/js/camera/watch-follow.js";
 import { shakePhase, createShake, stepShake } from "../qb/fp/js/camera/shake.js";
-import { fakes, playOf } from "../qb/fp/js/camera/head-turn.js";
+import { fakes, playOf, passSide } from "../qb/fp/js/camera/head-turn.js";
 import { planTurn } from "../qb/fp/js/camera/head-turn-model.js";
 import { bakeHelmet } from "../qb/fp/js/camera/replay-helmet.js";
 import { createDirector, alongRoute, eligible } from "../qb/gfx/camera/director.js";
 import { track } from "../qb/gfx/camera/qb1-push.js";
+import { createLanes, sideFor } from "../qb/gfx/anim/lanes.js";
 import { basis } from "../qb/gfx/camera/geom.js";
 import { createJerk, pointIn } from "../qb/gfx/camera/metrics.js";
 import { createReplay } from "../qb/gfx/camera/replay.js";
@@ -386,6 +387,57 @@ test("the head turn meets a later fake without waiting for it", () => {
     n++;
   }
   assert.ok(n > 0);
+});
+
+test("the head turn and the lanes follow a fake the simulation lays out", () => {
+  const qb = { id: "q", side: "O", pos: "QB", x: 20, y: 36, vx: 0, vy: 0 };
+  const rb = { id: "r", side: "O", pos: "RB", role: "rb", x: 20, y: 31, vx: 0, vy: 0, home: { x: 20, y: 31 }, route: { pts: [{ x: 23, y: 45 }] } };
+  const fb = { ...rb, id: "f", pos: "FB", role: "fb" };
+  const s = { phase: "live", t: 0, los: 40, dir: 1, qb, qbStart: { x: 20, y: 39 }, dropTarget: { x: 20, y: 32 }, formation: "aceTwins", formDef: { qb: "center" }, dropKey: "paShot", drop: { fake: 1, setTime: 2.6 }, ball: { state: "held" }, offense: [qb, rb], defense: [], byRole: { rb }, byId: { q: qb, r: rb }, reads: [] };
+  const both = (p) => { const side = passSide(s, p); assert.equal(sideFor(s, p, []), side); return side; };
+  // Without one, or with one that can't be read, his route decides.
+  assert.equal(both(rb), 1);
+  for (const none of [null, {}, { side: 0, rb: "r" }, { side: NaN, rb: "r" }, { side: -1, rb: "other" }]) { s.playAction = none; assert.equal(both(rb), 1); }
+  const laid = (more) => (s.playAction = { kind: "drop", side: -1, rb: "r", t: 1, go: 0.2, out: 1.1, then: "route", off: null, cross: false, qb: { x: 20, y: 36 }, at: { x: 19.1, y: 36 }, ...more });
+  laid();
+  assert.equal(both(rb), -1);
+  assert.equal(both(fb), 1, "another back keeps his own side");
+  assert.equal(playOf(s, camera().view, {}, "full").side, 1);
+  // Crossing in front, he is met on the side he comes from.
+  laid({ side: 1, cross: true });
+  assert.equal(both(rb), -1);
+  laid({ rb: null });
+  assert.equal(passSide(s, null), -1);
+  assert.equal(both(rb), 1);
+
+  // He comes up through the mesh on the left, leaning right at first, and
+  // then goes where `then` takes him.
+  const drive = (turn, then) => {
+    laid();
+    const lanes = createLanes(), rows = [];
+    let x = -0.2, y = -5, vx = 0, vy = 5;
+    for (let i = 1; i <= 170; i++) {
+      s.t = i * DT;
+      if (s.t <= 1) { vx = s.t < 0.4 ? 1 : (-0.9 - x) / Math.max(DT, 1 - s.t + DT); vy = 5; }
+      else [vx, vy] = then(s.t - 1, x, y);
+      x += vx * DT; y += vy * DT;
+      Object.assign(rb, { x: 20 + x, y: 36 + y, vx, vy });
+      const it = { p: rb, x: rb.x, y: rb.y, pose: { kind: "run" } };
+      lanes.update([it], s, { eyes: "q", dt: DT, frame: { eyes: "q", state: s, headTurn: turn ? { on: 1, yaw: 1, side: 1 } : undefined } });
+      rows.push({ t: s.t, x, y, off: it.x - rb.x });
+    }
+    for (let i = 1; i < rows.length; i++) assert.ok(Math.abs(rows[i].off - rows[i - 1].off) < 0.11, "no jump");
+    return rows;
+  };
+  for (const turn of [false, true]) {
+    const on = drive(turn, () => [-1, 6]);
+    assert.ok(on.every((r) => r.off <= 0), "held to the laid side");
+    assert.ok(on[59].x + on[59].off < -1.2, `clear at the mesh (${on[59].x + on[59].off})`);
+    // Back across after the fake: let go, and free to pass on the other side.
+    const back = drive(turn, (u, x) => (u < 0.8 ? [3.5, -2] : x > 0.8 ? [-2, 4] : [0, 4]));
+    assert.ok(back.every((r) => r.x < 1.2 || r.off > -0.3), "not dragged back across");
+    assert.ok(back.some((r) => r.t > 1.8 && r.off > 0.2), "passes on the side he went to");
+  }
 });
 
 test("plays on the earlier movement read nothing new", () => {
