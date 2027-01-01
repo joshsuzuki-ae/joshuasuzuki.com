@@ -20,9 +20,9 @@ import { createRng } from "./rng.js";
 import { ROUTES, ROUTE_DEPTH, buildRoutePath } from "./routes.js";
 
 export const RUN = {
-  start: [0.22, 0.42], // seconds from the snap to his first step
-  drive: 0.97, // share of his acceleration off the line
-  recover: 0.62, // and out of a cut
+  start: [0.2, 0.38], // seconds from the snap to his first step
+  drive: 1, // share of his acceleration off the line
+  recover: 0.5, // and out of a cut
   pressDrive: 0.85,
   push: 0.04, // extra share of top speed whose sprint curve he leaves the line on
   vary: 0.04, // pace spread either way
@@ -33,30 +33,32 @@ export const RUN = {
   square: 55, // degrees from which a break is a square cut
   stop: 120, // and a stop
   brakeSquare: 0.45, // share of his braking into a square cut
-  brakeStop: 0.8, // and into a stop
+  brakeStop: 0.92, // and into a stop
   brakeSit: 0.68, // into a window against zone
-  brakeWall: 0.66, // and at the sideline or the end line
+  brakeWall: 0.72, // and at the sideline or the end line
   plant: 1.5, // speed left at the top of a stop
   feet: 2.6, // speed under which he pivots on a planted foot
-  back: 1.8, // speed coming back out of a stop
-  leadK: 1, // share of a true arc's lead he turns on
-  leadSquare: 4.2, // most yards before a corner that he starts to turn
+  back: 2.1, // speed coming back out of a stop
+  step: 7, // how hard he plants and steps off there
+  leadK: 1.05, // share of a true arc's lead he turns on
+  leadSquare: 5.2, // most yards before a corner that he starts to turn
   leadSpeed: 6.5,
-  cutLat: 1.2, // share of his sideways ceiling a planted cut may use
+  cutLat: 1.05, // share of his sideways ceiling a planted cut may use
+  tighten: 1.12, // how far past its planned pull an arc may tighten
   look: 0.4, // seconds ahead he aims along his line
   endSettle: 1.8,
   // Effort grows with the yards run: from `growFrom` to `growTo` yards his
   // pace rises toward `grow` of top speed.
-  growFrom: 14,
-  growTo: 40,
-  grow: 0.885,
-  growMid: 0.04, // most that a route run at less than a vertical's pace adds
-  // Seconds before the break that a ball may leave for him.
-  lead: { speed: 0.25, square: 0.35, stop: 0.5 },
-  // Anticipation throws to deep in-breakers and curls: this share of the
-  // ball's flight, at most `early`.
-  early: 0.75,
-  earlyK: 0.75,
+  growFrom: 18,
+  growTo: 38,
+  grow: 0.89,
+  growMid: 0.03, // most that a route run at less than a vertical's pace adds
+  // Seconds before the break that a throw to him may be called for.
+  lead: { speed: 0.2, square: 0.3, stop: 0.45 },
+  // Anticipation throws to deep in-breakers and stops: this share of the
+  // ball's flight, at most `early` seconds.
+  early: 0.5,
+  earlyK: 0.5,
   space: 1.1, // yards teammates keep between them
   // After the catch, receivers nobody needs run on for this long.
   runOn: 2.2,
@@ -68,24 +70,24 @@ export const RUN = {
 // By position: drive off the line, braking at walls and windows, extra pace.
 const BODY = {
   WR: { drive: 1, brake: 1, pace: 0, grow: 1 },
-  TE: { drive: 1.1, brake: 0.88, pace: 0.03, grow: 0.5 },
-  RB: { drive: 1.1, brake: 0.85, pace: 0.06, grow: 1 },
-  FB: { drive: 1.05, brake: 0.88, pace: 0.05, grow: 0.5 },
+  TE: { drive: 1.15, brake: 0.95, pace: 0.01, grow: 0.5 },
+  RB: { drive: 1.1, brake: 0.9, pace: 0.05, grow: 1 },
+  FB: { drive: 1.1, brake: 0.92, pace: 0.04, grow: 0.5 },
 };
 RUN.body = BODY;
 
 // Cruise speed as a share of top speed.
 const PACE = {
-  go: 0.775, fade: 0.775, seam: 0.775, bendSeam: 0.775, post: 0.775, corner: 0.78, deepCross: 0.8, wheel: 0.79,
-  outUp: 0.78, sluggo: 0.78, sail: 0.76, shallow: 0.8, meshHigh: 0.79, meshLow: 0.79,
-  dig: 0.7, daggerDig: 0.75, basic: 0.7, out: 0.7, comeback: 0.78, curl: 0.76,
-  slant: 0.62, glance: 0.7, quickOut: 0.64, speedOut: 0.64, stickOut: 0.64, whip: 0.62,
-  flat: 0.63, arrow: 0.63, swing: 0.63, angle: 0.7, checkdown: 0.6,
-  hitch: 0.7, stick: 0.7, snag: 0.68,
+  go: 0.755, fade: 0.755, seam: 0.755, bendSeam: 0.755, post: 0.755, corner: 0.765, deepCross: 0.76, wheel: 0.77,
+  outUp: 0.76, sluggo: 0.76, sail: 0.75, shallow: 0.77, meshHigh: 0.77, meshLow: 0.77,
+  dig: 0.67, daggerDig: 0.72, basic: 0.67, out: 0.68, comeback: 0.78, curl: 0.75,
+  slant: 0.6, glance: 0.7, quickOut: 0.64, speedOut: 0.64, stickOut: 0.64, whip: 0.62,
+  flat: 0.63, arrow: 0.63, swing: 0.63, angle: 0.68, checkdown: 0.6,
+  hitch: 0.74, stick: 0.74, snag: 0.68,
 };
 RUN.pace = PACE;
 // Yards taken off the drawn stem of routes that broke late.
-const TRIM = { curl: -0.8, comeback: -1.5, daggerDig: -1, dig: -0.4, basic: -0.6, hitch: -0.4, stick: -0.4 };
+const TRIM = { curl: -0.6, comeback: -1.5, daggerDig: -0.6, dig: 0.3, basic: 0, out: 0.5, hitch: -0.2, stick: -0.2 };
 RUN.trim = TRIM;
 
 // Routes whose drawn shape stays as it is.
@@ -100,8 +102,8 @@ const EARLY = new Set(["dig", "daggerDig", "basic", "curl", "comeback"]);
 
 // Speed kept and sideways acceleration used, by the angle of the cut.
 const CUT = [
-  [0, 1, 4], [30, 1, 4.2], [45, 1, 4.8], [55, 0.97, 5.6], [65, 0.9, 6.2],
-  [75, 0.83, 6.6], [85, 0.77, 7], [105, 0.58, 7], [180, 0.3, 7],
+  [0, 1, 4], [30, 1, 4.2], [45, 1, 4.8], [55, 0.97, 5.4], [65, 0.9, 5.8],
+  [75, 0.81, 6], [85, 0.75, 6.2], [105, 0.56, 6.4], [180, 0.3, 6.4],
 ];
 function cutRow(deg) {
   for (let i = 1; i < CUT.length; i++) {
@@ -112,7 +114,7 @@ function cutRow(deg) {
       return { kept: lerp(a[1], b[1], u), lat: lerp(a[2], b[2], u) };
     }
   }
-  return { kept: 0.3, lat: 7 };
+  return { kept: 0.3, lat: 6.4 };
 }
 
 const DEG = 180 / Math.PI;
@@ -180,9 +182,26 @@ function squeeze(route, x, los) {
   const n = pts.length;
   if (route.vertical && !DOUBLE.has(key) && key !== "wheel") return;
   const spec = ROUTE_DEPTH[key];
-  const b = raw[key === "deepCross" ? 0 : (spec && spec.from) || 0];
+  const b = raw[key === "deepCross" || key === "glance" ? 0 : (spec && spec.from) || 0];
   const diagonal = key === "post" || key === "corner" || key === "sail" || key === "deepCross" || key === "glance";
-  const lim = Math.max(2.5, room - (diagonal ? clamp(room * 0.4, 3, 6) : 1.2));
+  const lim = Math.max(2.5, room - (diagonal ? clamp(room * 0.35, 3, 5) : 1.2));
+  if (key === "post" || key === "corner" || key === "glance") {
+    // A diagonal keeps its angle and ends at the end line.
+    if (raw[n - 1] <= room) return;
+    const drop = Math.max(0, b - lim);
+    let i = 0;
+    for (; i < n && raw[i] - drop <= room; i++) pts[i].y = los + Math.max(Math.min(raw[i], 1), raw[i] - drop);
+    if (i === 0) return;
+    const A = pts[i - 1];
+    const dx = pts[i].x - A.x;
+    const dy = los + raw[i] - drop - A.y;
+    const u = dy > 0.1 ? (top() - A.y) / dy : 1;
+    for (let j = i; j < n; j++) {
+      pts[j].x = A.x + dx * u;
+      pts[j].y = top();
+    }
+    return;
+  }
   if (b > lim || (diagonal && raw[n - 1] > room)) {
     const nb = Math.min(b, lim);
     const s = nb / b;
@@ -215,11 +234,11 @@ function comeback(key, deep, g, thrown) {
   if (key === "comeback") return thrown ? [lerp(1, 1.7, u), lerp(1.5, 2.4, w), 2.8] : [lerp(0.8, 1.4, u), lerp(1, 1.7, w), 2.1];
   if (thrown) {
     if (deep) return [lerp(0.7, 1.5, u), s < 0.85 ? lerp(1.2, 2.4, w) : -lerp(0.4, 1, w), 2.7];
-    return [lerp(0.25, 0.8, u), s < 0.72 ? lerp(0.6, 1.6, w) : -lerp(0.4, 1.1, w), 2];
+    return [lerp(0.25, 0.8, u), s < 0.72 ? lerp(0.8, 1.8, w) : -lerp(0.5, 1.2, w), 2.2];
   }
   const side = s < 0.46 ? 1 : -1;
-  if (deep) return [lerp(0.4, 1.2, u), side * lerp(0.4, 1.4, w), RUN.back];
-  return [lerp(0.1, 0.5, u), side * lerp(0.5, 1.3, w), RUN.back * 0.9];
+  if (deep) return [lerp(0.5, 1.3, u), side * lerp(0.6, 1.6, w), RUN.back];
+  return [lerp(0.1, 0.5, u), side * lerp(0.8, 1.6, w), RUN.back * 0.95];
 }
 
 function reshape(state, r, route, g, edge, run) {
@@ -240,6 +259,11 @@ function reshape(state, r, route, g, edge, run) {
   const last = pts[pts.length - 1];
   const open = END_LINE_OPP - los > 24;
   const free = !FIXED.has(key) && !r.jetSnap;
+  // A slant's first steps go a little deeper.
+  if (free && key === "slant" && !route.customDepth && pts.length > 2) {
+    pts[0].y += 0.9 + dd * 0.6;
+    pts[1].y += 0.5 + dd * 0.4;
+  }
   // A little spread in the stem.
   if (free && gs.length && !route.customDepth && !route.vertical && pts[0].y - los > 4) {
     const k = pts[0].y - los > 9 ? 1.3 : 0.6;
@@ -282,7 +306,7 @@ function reshape(state, r, route, g, edge, run) {
       const deg = Math.abs(turnOf(inx, iny, ox, oy)) * DEG;
       if (iny / li > 0.85 && deg > 74 && deg < 112 && lo > 5) {
         // Digs and outs climb after the break: less on a sharp one.
-        const exit = lerp(87, 76, styles[c.i0]) / DEG;
+        const exit = lerp(87, 74, styles[c.i0]) / DEG;
         const slope = cos(exit) / sin(exit);
         const rise = Math.min(3.2, Math.abs(ox) * slope);
         if (rise > oy) {
@@ -340,7 +364,7 @@ function mkLeg(run, a, i, j, ax, ay, bx, by, prev) {
 // The corners he runs through, without the ones that make no turn.
 function corners(route, run, x, y, from) {
   const pts = route.pts;
-  const reach = DOUBLE.has(route.key) || route.key === "wheel" ? RUN.group : RUN.chain;
+  const reach = DOUBLE.has(route.key) || route.key === "wheel" || route.key === "slant" ? RUN.group : RUN.chain;
   const gs = groups(pts, run.x0, run.y0, reach).filter((c) => c.i1 >= from);
   const n = pts.length;
   gs.push({ i0: n - 1, i1: n - 1 });
@@ -422,6 +446,15 @@ function corners(route, run, x, y, from) {
         continue;
       }
     }
+  }
+  // The angle's two bends back inside are one turn.
+  if (route.key === "angle" && cs.length > 2 && cs[0].i === 0 && cs[1].i === 1) {
+    const C = cs[0];
+    const B = cs[1];
+    C.x = lerp(C.x, B.x, 0.2);
+    C.y = lerp(C.y, B.y, 0.3);
+    C.j = 1;
+    cs.splice(1, 1);
   }
   // A short first step into a bend the same way: he bends from the start.
   if (from === 0 && cs.length > 1 && (ARCS.has(route.key) || CROSS.has(route.key) || route.key === "checkdown")) {
@@ -517,7 +550,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     L.turn = th;
     if (L.wall) {
       L.kind = "stop";
-      L.vEnd = v = 1.3;
+      L.vEnd = v = 1.6;
       continue;
     }
     if (N.end === "stop" && run.idle && N.i === pts.length - 1) {
@@ -554,7 +587,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     } else {
       L.kind = "speed";
       lat *= lerp(1.12, 0.85, L.style);
-      if (arc) lat = Math.max(lat, 5.2);
+      if (arc) lat = Math.max(lat, 5);
       L.vEnd = kept < 1 && v > 4.8 ? v * kept : 99;
       L.dec = a.decel * 0.4;
       N.drive = RUN.drive * run.body.drive * (k === 0 ? 1 : 0.9);
@@ -565,14 +598,14 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     const half = Math.abs(th) / 2;
     const tan = sin(half) / cos(half);
     // The arc has to fit the legs either side of it.
-    const inRoom = (L.l - L.used) * (k === 0 && !lead0 ? 0.6 : 0.85);
+    const inRoom = (L.l - L.used) * (k === 0 && !lead0 ? (L.l < 5 ? 0.4 : 0.6) : 0.85);
     const outRoom = N.l * (N.end && !N.wall ? 0.45 : N.wall ? 0.5 : legs[k + 2] ? 0.5 : 0.8);
     const most = Math.max(0.4, Math.min(inRoom, outRoom, L.kind === "square" ? RUN.leadSquare : RUN.leadSpeed));
     let need = RUN.leadK * ((vc * vc) / lat) * tan;
     if (need > most) {
-      // Tighten the arc first, then slow for it.
-      lat = Math.min(a.lat * (L.kind === "square" || arc ? RUN.cutLat : 0.95), Math.max(lat, (RUN.leadK * vc * vc * tan) / most));
-      const fit = Math.max(2.8, Math.sqrt((lat * most * 1.1) / (tan * RUN.leadK)));
+      // Tighten the arc a little, then slow for it.
+      lat = Math.min(a.lat * (L.kind === "square" || arc ? RUN.cutLat : 0.9), Math.max(lat, Math.min(lat * 1.1, (RUN.leadK * vc * vc * tan) / most)));
+      const fit = Math.max(2.8, Math.sqrt((lat * most * 1.05) / (tan * RUN.leadK)));
       if (vc > fit) {
         vc = fit;
         L.vEnd = fit;
@@ -582,7 +615,7 @@ function layout(r, route, run, x, y, from, lead0 = 0) {
     L.lat = lat;
     N.lat = lat;
     v = vc;
-    L.lead = clamp(need, 0.3, most * 1.15);
+    L.lead = clamp(need, 0.3, most * 1.1);
     N.used = L.lead;
     L.hold = vc;
     L.vEst = vEst;
@@ -690,16 +723,16 @@ function finish(L, legs, run, a, wallDec) {
   const dx = run.qx - L.bx;
   const dy = run.qy - L.by;
   const d = hypot(dx, dy) || 1;
-  const pull = Math.min(1.6, Math.max(0, d - 4));
+  const pull = Math.min(1.3, Math.max(0, d - 4));
   let bx = clampX(L.bx + (dx / d) * pull, run.edge);
   const by = clamp(L.by + (dy / d) * pull, yMin, top());
-  if (Math.abs(bx - L.bx) < 0.9) bx = L.bx + (L.bx < CENTER_X ? 1 : -1) * 1.1;
+  if (Math.abs(bx - L.bx) < 1) bx = L.bx + (L.bx < CENTER_X ? 1 : -1) * 1.1;
   const N = mkLeg(run, a, L.i, L.j, L.bx, L.by, bx, by, L);
   N.end = "stop";
   N.vEnd = 0;
   N.back = true;
   N.wall = "back";
-  N.v = 2.4;
+  N.v = 2.8;
   N.drive = 0.8;
   N.dec = a.decel * 0.6;
   N.drawn = 0;
@@ -751,8 +784,8 @@ export function planRoute(state, r, o = {}) {
   const base = PACE[route.key] ?? (route.depth === "deep" ? 0.78 : route.depth === "mid" ? 0.74 : 0.66);
   const share = clamp(base + body.pace + g.range(-RUN.vary, RUN.vary), 0.5, 0.95);
   run.cruise = r.attrs.speed * share;
-  const fast = base >= 0.77 || route.key === "sail";
-  run.push = r.attrs.speed * (share + (fast ? 0.05 : RUN.push));
+  const fast = base >= 0.75 && !EARLY.has(route.key);
+  run.push = r.attrs.speed * (share + (fast ? 0.1 : RUN.push));
   const room = Math.max(0, RUN.grow - base) * body.grow;
   run.grow = r.attrs.speed * (fast ? room : Math.min(room, RUN.growMid * body.grow));
   run.legs = layout(r, route, run, r.x, r.y, 0);
@@ -766,7 +799,7 @@ export function planRoute(state, r, o = {}) {
   }
   route.run = run;
   const wait = g.range(RUN.start[0], RUN.start[1]);
-  r.startAt = r.jetSnap || speedOf(r) > 1 ? 0 : r3((route.delay || 0) + (route.delay ? wait * 0.5 : wait) + (r.releaseDelay || 0));
+  r.startAt = r.jetSnap || speedOf(r) > 1 ? 0 : r3((route.delay || 0) + (route.delay ? (route.delay < 0.5 ? 0 : wait * 0.5) : wait) + (r.releaseDelay || 0));
   r.breaks = [];
   schedule(r, 0);
 }
@@ -838,7 +871,7 @@ export function runStep(r, t, dt) {
     const gap = hypot(L.bx - r.x, L.by - r.y);
     const since = t - run.cutT;
     let done;
-    if (L.back) done = gap < 0.25 || (left < 0.1 && since > 0.3) || since > (L.wall ? 1.3 : 1);
+    if (L.back) done = gap < 0.3 || (left < 0.1 && since > 0.3) || since > (L.wall ? 0.75 : 1);
     else done = gap < 0.45 || (left < 0.25 && gap < 3) || (v < 0.6 && gap < 1.5 && t > r.startAt + 0.6) || (L.wall && v < 1 && left < 1);
     if (done) {
       route.idx = L.wall ? route.pts.length : L.i;
@@ -904,8 +937,9 @@ export function runStep(r, t, dt) {
       dx = L.ux;
       dy = L.uy;
     }
-    const want = Math.max(1, Math.min(L.v, 0.6 + d * 1.3));
-    go(r, dx, dy, want, run.cruise, dt, 1, 4, a.lat, RUN.feet + 1);
+    const want = Math.max(1, Math.min(L.v, 0.8 + d * 1.6)) * (r.held ?? 1);
+    // On his feet: he plants and steps straight off.
+    shift(r, dx * want, dy * want, RUN.step * dt);
     return "run";
   }
 
@@ -930,16 +964,15 @@ export function runStep(r, t, dt) {
       // The arc that lands on the line from here.
       const inside = off * sg;
       const need = inside > 0.05 ? (v * v * (1 - c)) / inside : 99;
-      const most = a.lat * (C.kind === "square" ? RUN.cutLat : 1);
-      lat = clamp(need, C.lat * 0.6, Math.max(most, C.lat));
-      if (need > lat * 1.15 && rem > 0.25) {
-        want = Math.min(want, Math.max(2.8, C.hold * 0.75, Math.sqrt((lat * Math.max(inside, 0.3)) / Math.max(0.05, 1 - c))));
+      lat = clamp(need, C.lat * 0.6, C.lat * RUN.tighten);
+      if (need > lat * 1.2 && rem > 0.25) {
+        want = Math.min(want, Math.max(2.8, C.hold * 0.85, Math.sqrt((lat * Math.max(inside, 0.3)) / Math.max(0.05, 1 - c))));
         dec = Math.max(dec, a.decel * 0.6);
       }
       // Slowest halfway round, then away again.
       if (C.vEnd < 50) {
         const u = since / Math.max(0.2, C.holdFor);
-        const cap = u < 0.5 ? lerp(C.vIn, C.hold, u * 2) : C.hold + (u - 0.5) * (C.kind === "square" ? 1.6 : 3);
+        const cap = u < 0.5 ? lerp(C.vIn, C.hold, u * 2) : C.hold + (u - 0.5) * (C.kind === "square" ? 1.2 : 3);
         if (cap < want) {
           want = cap;
           dec = Math.max(dec, a.decel * 0.6);
@@ -974,7 +1007,7 @@ export function runStep(r, t, dt) {
       dx /= d;
       dy /= d;
     }
-    lat = since < 1.4 ? Math.max(L.lat, a.lat * 0.6) : a.lat * 0.6;
+    lat = since < 1.4 ? Math.max(L.lat, a.lat * 0.55) : a.lat * 0.6;
     if (run.jet && t < 2.5) lat = a.lat * 0.8;
   }
   if (L.pivot && since < 0.6) feet = RUN.feet;
@@ -1022,12 +1055,14 @@ export function settleSlide(r, x, dt) {
   const run = r.route.run;
   if (run.sitY == null) run.sitY = Math.min(r.y, top());
   const dx = x - r.x;
-  const wx = Math.sign(dx) * Math.min(2.4, Math.sqrt(6 * Math.abs(dx)));
-  const wy = clamp((run.sitY - r.y) * 2, -1.5, 1.5);
+  shift(r, Math.sign(dx) * Math.min(2.4, Math.sqrt(6 * Math.abs(dx))), clamp((run.sitY - r.y) * 2, -1.5, 1.5), 5 * dt);
+}
+
+// Moves his velocity toward (wx, wy) by at most `lim`.
+function shift(r, wx, wy, lim) {
   let ex = wx - r.vx;
   let ey = wy - r.vy;
   const e = hypot(ex, ey);
-  const lim = 5 * dt;
   if (e > lim) {
     ex *= lim / e;
     ey *= lim / e;
@@ -1035,7 +1070,7 @@ export function settleSlide(r, x, dt) {
   r.vx += ex;
   r.vy += ey;
   if (r.kin) {
-    r.kin.want = Math.abs(wx);
+    r.kin.want = hypot(wx, wy);
     r.kin.asked = true;
   }
 }
@@ -1327,6 +1362,8 @@ function readyTime(r) {
   const run = route.run;
   const live = r.breaks.filter((b) => b.off == null);
   let b = live.find((q) => Math.abs(q.turn) > 0.4) || live[0];
+  // His first landmark was only a bend: he is ready as he passes it.
+  if (b && b.idx > 0 && (CROSS.has(route.key) || route.vertical) && !DOUBLE.has(route.key) && route.key !== "wheel") return Infinity;
   if (route.readyAt) {
     // Thrown as he turns in.
     b = live.find((q) => q.idx < route.readyAt) || live[0];
@@ -1339,7 +1376,7 @@ function readyTime(r) {
   else if (EARLY.has(route.key) && b.y - run.los > 8) {
     const d = hypot(b.x - run.qx, b.y - run.qy);
     const flight = 0.2 + d * 0.034;
-    lead = clamp(flight * RUN.earlyK, lead, RUN.early);
+    lead = clamp(flight * RUN.earlyK, lead, Math.max(lead, RUN.early));
   }
   return r3(b.t - lead);
 }

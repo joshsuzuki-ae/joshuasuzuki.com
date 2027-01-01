@@ -44,10 +44,10 @@ export const S0_OVER_TOP = 1.0264;
 //   pace   share of top speed he runs at when nothing presses him
 export const USAGE = {
   QB: { drive: 0.9, brake: 0.85, turn: 0.85, pedal: 0.4, side: 0.5, pace: 0.9 },
-  RB: { drive: 1, brake: 0.66, turn: 0.75, pedal: 0.34, side: 0.45, pace: 0.85 },
-  FB: { drive: 1, brake: 0.7, turn: 0.78, pedal: 0.34, side: 0.45, pace: 0.85 },
+  RB: { drive: 0.93, brake: 0.72, turn: 0.75, pedal: 0.34, side: 0.45, pace: 0.85 },
+  FB: { drive: 0.93, brake: 0.75, turn: 0.78, pedal: 0.34, side: 0.45, pace: 0.85 },
   WR: { drive: 0.96, brake: 0.78, turn: 0.85, pedal: 0.34, side: 0.45, pace: 0.9 },
-  TE: { drive: 1, brake: 0.7, turn: 0.82, pedal: 0.34, side: 0.45, pace: 0.9 },
+  TE: { drive: 0.95, brake: 0.8, turn: 0.82, pedal: 0.34, side: 0.45, pace: 0.9 },
   OL: { drive: 0.85, brake: 0.85, turn: 0.8, pedal: 0.34, side: 0.4, pace: 0.7 },
   DL: { drive: 0.9, brake: 0.85, turn: 0.8, pedal: 0.36, side: 0.45, pace: 0.85 },
   EDGE: { drive: 0.9, brake: 0.85, turn: 0.78, pedal: 0.35, side: 0.45, pace: 0.88 },
