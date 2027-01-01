@@ -7,22 +7,28 @@
 // Whether this is ordinary pass protection on the measured movement.
 export function inPocket(state) {
   if (!state || state.physics !== 2 || state.runBlocking) return false;
-  if (state.screen && !state.screen.option) return false;
+  if ((state.screen && !state.screen.option) || state.dropKey === "screenDrift") return false;
+  const m = state.mesh;
+  if (m && (m.kind === "rpo" || m.kind === "option")) return false;
   const d = state.drop;
   return !(d && (d.run || d.rpo || d.option || d.shovel));
 }
 
 // The shoulder a winner goes by, as motion.js counts it (1 to the left of
 // his way to the quarterback), or `or` when the simulation names none.
-// `qy`: how far up the field the quarterback is from him.
+// `qy`: how far up the field the quarterback is from him. (The side is
+// named before the snap; it counts once the simulation has him winning.)
 export function winShoulder(state, r, qy, or) {
   const side = r.rush.winSide;
-  if (!side || !inPocket(state)) return or;
+  if (!side || !Number.isFinite(r.rush.shedAt) || !inPocket(state)) return or;
   return -qy * side > 0 ? 1 : -1;
 }
 
-const RIGHT = 0.3; // radians outside the right arc that still count as right
-const MOST = 0.6; // and the furthest outside it he is drawn
+// Radians outside the right arc that still count as right, and the furthest
+// outside it he is drawn: on the block, where a chest half turned to his man
+// crosses their arms, and once he is free.
+const HELD = [0.1, 0.2];
+const FREE = [0.3, 0.6];
 const ARC = 1.4; // widest arc from the quarterback to his blocker or his path
 const AFTER = 0.8; // seconds after the win that he is kept on the quarterback
 const EASE = 0.3; // the last of which hand him back
@@ -84,8 +90,11 @@ export function rushFace(p, state) {
   const other = wrap(off - arc);
   if (Math.abs(other) < Math.abs(off)) off = other;
   const a = Math.abs(off);
-  if (!(a > RIGHT)) return face;
-  const kept = RIGHT + (MOST - RIGHT) * (1 - Math.exp((RIGHT - a) / (MOST - RIGHT)));
+  const u = free ? Math.min(1, since / TURNS) : 0;
+  const right = HELD[0] + (FREE[0] - HELD[0]) * u;
+  const most = HELD[1] + (FREE[1] - HELD[1]) * u;
+  if (!(a > right)) return face;
+  const kept = right + (most - right) * (1 - Math.exp((right - a) / (most - right)));
   const w = on ? 1 : free ? Math.min(1, (AFTER - since) / EASE) : 1 - since / TURNS;
   return face - Math.sign(off) * (a - kept) * w;
 }

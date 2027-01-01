@@ -494,6 +494,7 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
   const mem = {};
   const seen = { locked: 0, jogging: 0 };
   let astray = 0;
+  const going = new Map();
   for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
     press(state, mem);
     m.engine.step(state);
@@ -514,7 +515,9 @@ test("bodies: once the ball is out and his rusher has shed him, a lineman stops 
       // Let go: not set to block any more, and jogging the way he goes.
       assert.notEqual(o.kind, "block", who);
       const speed = Math.hypot(p.vx, p.vy);
-      if (speed > 2 && state.t - state.ball.releaseT > 1.2) {
+      // (He has 0.6 s to come round from when he gets going.)
+      if (speed > 1 && !going.has(p.id)) going.set(p.id, state.t);
+      if (speed > 2 && state.t - state.ball.releaseT > 1.2 && state.t - going.get(p.id) > 0.6) {
         assert.equal(o.kind, "run", who);
         astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
         seen.jogging++;

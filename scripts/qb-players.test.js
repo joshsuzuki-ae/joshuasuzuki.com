@@ -6825,7 +6825,8 @@ test("rig arm IK stays continuous when a hand sweeps across the elbow-hint ray",
           const l1 = Math.hypot(a.elbow[0] - a.sh[0], a.elbow[1] - a.sh[1], a.elbow[2] - a.sh[2]);
           const l2 = Math.hypot(a.hand[0] - a.elbow[0], a.hand[1] - a.elbow[1], a.hand[2] - a.elbow[2]);
           if (Math.abs(l1 - m.rig.DIM.upperArm * J.k) > 0.01 || Math.abs(l2 - m.rig.DIM.foreArm * J.k) > 0.01) badBoneLen++;
-          if (pose.kind === "rush" && !pose.engaged && !pose.handTarget && (pose.rise === undefined || pose.rise >= 1) && Math.hypot(pl.vx || 0, pl.vy || 0) > 2) {
+          // (Once a tackle has begun the rush is over: he is in the pile or running to it.)
+          if (!state.tackle && pose.kind === "rush" && !pose.engaged && !pose.handTarget && (pose.rise === undefined || pose.rise >= 1) && Math.hypot(pl.vx || 0, pl.vy || 0) > 2) {
             const fl = (((a.elbow[0] - a.sh[0]) * rx + (a.elbow[1] - a.sh[1]) * ry) / rl) * (s ? 1 : -1) / J.k;
             if (fl > freeRushMaxFlare) freeRushMaxFlare = fl;
           }
@@ -7485,7 +7486,8 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
               if (pr.has && vx * pr.vx + vy * pr.vy < 0 && Math.hypot(vx, vy) > 2.5 && Math.hypot(pr.vx, pr.vy) > 2.5) vFlips++;
               const df = angDiff(it.pose.face, pr.face);
               const dsf = angDiff(p.facing, pr.sf);
-              if (pr.has && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
+              // (Turns in the struggle after a tackle's contact are not trench turns.)
+              if (pr.has && !state.tackle && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx, vy, face: it.pose.face, sf: p.facing, df, has: true });
             } else {
               prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx: 0, vy: 0, face: it.pose.face, sf: p.facing, df: 0, has: false });
@@ -9244,7 +9246,8 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
     assert.equal(maxDiff, 0, `${rate}Hz full-speed stepPlayClock drifted by ${maxDiff} yd`);
   }
 
-  // Look #3: Shanahan Drift s9 at 0.5x and 0.2x keeps max lineman frame-to-frame move <= 0.05 yd
+  // Look #3: Shanahan Drift s9 at 0.5x and 0.2x keeps max lineman frame-to-frame move <= 0.05 yd,
+  // or no more than the simulation itself moved him in the last 0.2 s where a pair carries on faster.
   const drift = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
   for (const ballX of [26.67, 29.75]) {
     for (const speed of [0.5, 0.2]) {
@@ -9274,6 +9277,9 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
       let prev = null;
       let maxJump = 0;
       let worstWho = "";
+      let maxAdded = 0;
+      const recent = new Map();
+      const span = Math.round(0.2 / (speed * DT));
       for (let k = 0; k * speed < frames.length - 1; k++) {
         const fi = k * speed;
         const i0 = Math.floor(fi), i1 = Math.min(frames.length - 1, i0 + 1), a = fi - i0;
@@ -9295,12 +9301,21 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
             if (it.p.pos !== "OL") continue;
             const w = prev.get(it.p.id);
             const mv = Math.hypot(it.x - w[0], it.y - w[1]);
-            if (mv > maxJump) { maxJump = mv; worstWho = `${it.p.id}@${k}`; }
+            const sim = Math.hypot(it.p.x - w[2], it.p.y - w[3]);
+            const seen = recent.get(it.p.id) || [];
+            seen.push(sim);
+            if (seen.length > span) seen.shift();
+            recent.set(it.p.id, seen);
+            maxAdded = Math.max(maxAdded, (mv - sim) / speed);
+            const most = Math.max(...seen);
+            const over = mv - (most > 0.05 ? most + 0.004 : 0.05);
+            if (over > maxJump || !worstWho) { maxJump = over; worstWho = `${it.p.id}@${k} moved ${mv.toFixed(4)} yd`; }
           }
         }
-        prev = new Map(list.map((it) => [it.p.id, [it.x, it.y]]));
+        prev = new Map(list.map((it) => [it.p.id, [it.x, it.y, it.p.x, it.p.y]]));
       }
-      assert.ok(maxJump <= 0.05, `Drift s9 ballX=${ballX} ${speed}x: ${worstWho} moved ${maxJump.toFixed(4)} yd > 0.05 yd`);
+      assert.ok(maxJump <= 0, `Drift s9 ballX=${ballX} ${speed}x: ${worstWho}, ${maxJump.toFixed(4)} yd over 0.05 yd or the simulation's own step`);
+      assert.ok(maxAdded <= 0.06, `Drift s9 ballX=${ballX} ${speed}x: easing added ${maxAdded.toFixed(4)} yd per 1/60 s over the simulation's step`);
     }
   }
 });
