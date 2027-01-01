@@ -34,7 +34,7 @@ export const freeFits = (play) => !play.free || (!play.screen && !play.trick);
 export function cueWindow(play) {
   const open = Number.isFinite(play.from) ? play.from : 0.3;
   const from = Math.max(0, open - FREE_GUIDE.lead);
-  const until = play.setTime < FREE_GUIDE.quick ? play.setTime + FREE_GUIDE.quickFor : Math.max(Math.max(from, open) + FREE_GUIDE.span, play.setTime + FREE_GUIDE.after);
+  const until = (play.depth ?? play.setTime) < FREE_GUIDE.quick ? play.setTime + FREE_GUIDE.quickFor : Math.max(Math.max(from, open) + FREE_GUIDE.span, play.setTime + FREE_GUIDE.after);
   return { from, until };
 }
 
