@@ -1,6 +1,6 @@
 // Who blocks whom on a run. Nothing here writes to simulation state.
 import { hypot2 } from "../../../../js/gameday/hypot.js";
-import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime } from "./read.js";
+import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, tracked, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime } from "./read.js";
 
 // Whether blockers may be paired here: on a handed-off run, before the
 // handoff of a called one, and wherever the simulation records run blocks.
@@ -25,8 +25,49 @@ const parted = new WeakMap();
 
 // Who blocks whom. `held` lists the pairs already made, which are kept a
 // little longer. `skip` rules a man out.
+// Pairs of a snap whose records are the whole truth. Each is taken up as
+// its record begins and let go when it ends. Of two men on one defender
+// the first holds him, and the second takes over when the first leaves.
+function trackedBlocks(s, locked, held, skip) {
+  const t = s.t || 0, L = blocksOf(s), out = [], used = new Set();
+  const ok = (a, b) => !!a && !!b && a.id !== s.carrier && a !== s.qb && b.side !== "O" && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0) && !tackling(s, b.id, t);
+  // Whatever the rush marked that the records don't bear out is dropped.
+  for (let i = locked.length - 1; i >= 0; i--) {
+    const { a, b } = locked[i];
+    if (a.screenBlock) continue;
+    let other = false;
+    for (const h of held) if (h.b === b && h.a !== a && recordOf(s, h.a.id, b.id, t)) other = true;
+    if (other || !recordOf(s, a.id, b.id, t) || !ok(a, b) || gap(a, b) > 2.2) locked.splice(i, 1);
+  }
+  for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
+  const take = (a, b) => { used.add(a.id); used.add(b.id); out.push({ a, b, run: true }); };
+  for (const { a, b } of held) if (ok(a, b) && recordOf(s, a.id, b.id, t) && gap(a, b) < 2.2) take(a, b);
+  for (let i = 0; i < L.length; i++) {
+    const r = L[i];
+    if (!r || !under(r, t) || !runRecord(s, r) || used.has(r.by) || used.has(r.on)) continue;
+    const a = s.byId[r.by], b = s.byId[r.on];
+    if (!ok(a, b) || a.screenBlock || (r.kind === "screen" && s.screen)) continue;
+    // One recorded from afar is met when he gets there.
+    if (gap(a, b) > (r.kind === "run" ? 1.6 : 1.7)) continue;
+    // Handed over at once from his partner; anyone else waits his turn.
+    if (skip(a.id) || (skip(b.id) && !handed(s, r, t))) continue;
+    take(a, b);
+  }
+  return out;
+}
+// Whether record `r` carries on a block his partner has just left.
+function handed(s, r, t) {
+  if (r.kind === "double") return false;
+  const L = blocksOf(s);
+  for (let i = L.length - 1; i >= 0; i--) {
+    const q = L[i];
+    if (q && q !== r && q.by === r.by && q.on === r.on && q.t1 != null && Math.abs(q.t1 - r.t0) < 0.05 && q.t0 < r.t0) return t - r.t0 < 0.6;
+  }
+  return false;
+}
 export function findRunBlocks(s, locked, held, skip = () => false) {
   if (!runPlay(s)) return [];
+  if (tracked(s)) return trackedBlocks(s, locked, held, skip);
   const c = s.phase === "yac" ? s.byId[s.carrier] || null : null, used = new Set(), out = [], t = s.t || 0;
   const down = !!tackleAt(s, t);
   // A defender bearing down on the ball is no blocker's man.

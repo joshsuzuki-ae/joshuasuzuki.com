@@ -165,8 +165,8 @@ export function shape(sk, pose, fk, C) {
       let u = C.chopPh - i; u -= 2 * Math.floor(u / 2);
       if (u >= 1) continue;
       const a = Math.sin(Math.PI * u), lift = a * a * chop;
-      feet[i * 3 + 1] += 0.075 * B.u * lift;
-      feet[i * 3] += fx * 0.03 * B.u * lift; feet[i * 3 + 2] += fz * 0.03 * B.u * lift;
+      feet[i * 3 + 1] += 0.11 * B.u * lift;
+      feet[i * 3] += fx * 0.06 * B.u * lift; feet[i * 3 + 2] += fz * 0.06 * B.u * lift;
       sway += (i ? 1 : -1) * lift;
     }
   }

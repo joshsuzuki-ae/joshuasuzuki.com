@@ -73,7 +73,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
     const err = (f) => { if (f.t < 1) return -1; home(f, bx + vx * 0.06, by + vy * 0.06, o); return hypot2(cx - f.x, cy - f.y) + Math.abs(wrap(yaw + f.S.sg * splay - f.yaw)) * 0.12; };
     const e0 = err(feet[0]), e1 = err(feet[1]), far = Math.max(e0, e1);
     // The other foot may leave before this one lands when he is moving.
-    const gate = lerp(lerp(1, 0.45, sat((sp - 0.8) / 2.4)), 0.5, sat((far - 0.3 * k) / 0.25) * 0.9);
+    const gate = lerp(lerp(o.churn > 0.6 ? 0.85 : 1, 0.45, sat((sp - 0.8) / 2.4)), 0.5, sat((far - 0.3 * k) / 0.25) * 0.9);
     const busy = feet[0].t < gate || feet[1].t < gate;
     st.wait -= DT;
     if (!busy) {
@@ -89,20 +89,20 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
         if (o.free) { f.bias = 0; f.side = 0; }
         else {
           const a = chop * k * (1 - run) * (0.5 + 0.5 * o.churn);
-          f.bias = (f.bias > 0 ? -1 : 1) * a * (0.6 + R() * 0.8); f.side = (R() - 0.4) * a * 0.7;
+          f.bias = (f.bias > 0 ? -1 : 1) * a * (0.8 + R() * 0.6); f.side = (R() - 0.4) * a * 0.7;
         }
         f.fx = f.x; f.fy = f.y; f.y0 = f.yaw; f.t = 0;
         const d0 = lerp(dur * (o.tempo || 1), 0.24, run);
         aim(f, bx, by, vx, vy, d0, o, run);
         f.tx = cx; f.ty = cy;
         const len = hypot2(cx - f.x, cy - f.y);
-        f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.16), 0.12 + len * lerp(0.24, 0.13, run)), 0.16, 0.34);
+        f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.16), 0.1 + len * lerp(0.2, 0.13, run)), 0.14, 0.34);
         f.lift = lift * k * (0.85 + R() * 0.3) * (1 + 0.4 * sat(len / 0.6) + 0.9 * run);
         // A crossing foot swings round in front of the planted one.
         const g = feet[i ^ 1], mx = (f.x + cx) / 2 - g.gx, my = (f.y + cy) / 2 - g.gy;
         f.bow = o.cross && hypot2(mx, my) < 0.3 * k ? 0.14 * k : 0;
         st.last = i; st.count++;
-        st.wait = f.dur + rest * (0.5 + R()) + (1 - o.churn) * 0.5 + (R() < 0.12 ? 0.15 : 0);
+        st.wait = f.dur * (o.churn > 0.6 ? 0.85 : 1) + rest * (0.5 + R()) + (1 - o.churn) * 0.4 + (o.churn < 0.8 && R() < 0.12 ? 0.15 : 0);
       }
     }
     st.load = 0; st.swing = 0;

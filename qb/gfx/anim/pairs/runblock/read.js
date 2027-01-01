@@ -35,20 +35,25 @@ export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : ha
 // The run being blocked: { type, scheme, side }. `side` is +1 toward +x.
 // The call comes first, since a tape holds `s.run` before the handoff.
 export function callOf(s, o = { type: "", scheme: "inside", side: 1 }) {
-  const r = s.run, set = s.setup;
-  let type = (set && set.runType) || (s.book && s.book.runType) || GIVES[s.concept] || (r && r.runType) || "insideZone";
+  const r = s.run, set = s.setup, F = fitOf(s), M = meshOf(s), P = F || (M && M.kind === "handoff" ? M : null);
+  let type = (P && SCHEMES[P.runType] && P.runType) || (set && set.runType) || (s.book && s.book.runType) || GIVES[s.concept] || (r && r.runType) || "insideZone";
   if (!SCHEMES[type]) type = "insideZone";
   o.type = type; o.scheme = SCHEMES[type];
-  o.side = Math.sign((set && set.runSide) || s.dir || (r && r.side) || 1) || 1;
+  o.side = Math.sign((P && Number.isFinite(P.side) && P.side) || (set && set.runSide) || s.dir || (r && r.side) || 1) || 1;
   return o;
 }
 // Whether a free lineman is run blocking, so that no pass set takes him.
-// A draw shows pass protection until the handoff.
+// A draw shows pass protection until the handoff, or until the line
+// turns upfield where the blocking is planned.
 export function offTheBall(s) {
   if (!calledRun(s)) return false;
-  const set = s.setup;
-  return ((set && set.runType) || (s.book && s.book.runType)) !== "draw";
+  const F = fitOf(s), set = s.setup;
+  if (((F && F.runType) || (set && set.runType) || (s.book && s.book.runType)) !== "draw") return true;
+  return !!F && !selling(s);
 }
+// How long into a draw with planned blocking the line shows pass.
+const SELL = 0.8;
+export const selling = (s) => s.phase === "live" && (s.t || 0) < SELL && !recorded(s);
 
 // When the exchange is due, or was made.
 export function meshTime(s) {
@@ -75,6 +80,67 @@ export function recorded(s) {
 export function detailed(s) {
   const L = blocksOf(s), t = s.t || 0;
   for (let i = L.length - 1; i >= 0; i--) { const r = L[i]; if (r && r.t0 <= t && r.kind !== "run" && r.kind !== "screen" && runRecord(s, r)) return true; }
+  return false;
+}
+
+// ---- Planned blocking.
+// The plan of a snap whose blocking is played by scheme: { runType, side,
+// t0, jobs: [{ id, job, on, next }] }, fixed when it is made. Only these
+// fields are read, so replays agree. Null without one, or before it.
+export function fitOf(s, t = s ? s.t || 0 : 0) {
+  const F = s && s.runFit;
+  if (!F || typeof F !== "object" || !Array.isArray(F.jobs) || s.phase === "presnap") return null;
+  return Number.isFinite(F.t0) && F.t0 > 0 && (t < F.t0 || s.phase === "live") ? null : F;
+}
+// The job blocker `id` was given.
+export function jobOf(F, id) {
+  const J = F ? F.jobs : NONE;
+  for (let i = 0; i < J.length; i++) if (J[i] && J[i].id === id) return J[i];
+  return null;
+}
+// The other blocker given the same defender.
+export function mateOf(F, j) {
+  const J = F && j && j.on != null ? F.jobs : NONE;
+  for (let i = 0; i < J.length; i++) if (J[i] && J[i] !== j && J[i].on === j.on) return J[i];
+  return null;
+}
+// Whether the records on this snap are the whole truth about who blocks
+// whom: each begins at contact and ends when the block does. Known from
+// the plan, or from any finer kind of block recorded on a run.
+export function tracked(s) {
+  if (fitOf(s)) return true;
+  return (calledRun(s) || (!!s.run && s.phase !== "live")) && detailed(s);
+}
+// Whether `p` lined up behind the line, as a lead blocker does.
+export const fromBack = (s, p) => !!p.home && Number.isFinite(p.home.y) && p.home.y < (s.los || 0) - 2.6;
+// The latest run block of `by` that has ended by `t`.
+export function lastOf(s, by, t = s.t) {
+  const L = blocksOf(s);
+  for (let i = L.length - 1; i >= 0; i--) {
+    const r = L[i];
+    if (r && r.by === by && r.t1 != null && r.t1 <= t && runRecord(s, r)) return r;
+  }
+  return null;
+}
+// When the unbroken hold that record `r` belongs to began. A hold is
+// written anew each time a second man joins or leaves it.
+export function sinceOf(s, r) {
+  const L = blocksOf(s);
+  let t0 = r.t0;
+  for (let i = L.length - 1; i >= 0; i--) {
+    const q = L[i];
+    if (q && q.by === r.by && q.on === r.on && q.t1 != null && q.t0 < t0 && Math.abs(q.t1 - t0) < 0.05) t0 = q.t0;
+  }
+  return t0;
+}
+// Whether `by` came off a double team when his record `r` ended.
+export function cameOff(s, r) {
+  if (!r || r.t1 == null) return false;
+  const L = blocksOf(s);
+  for (let i = 0; i < L.length; i++) {
+    const q = L[i];
+    if (q && q.on === r.on && q.by !== r.by && q.t0 <= r.t1 + 0.05 && (q.t1 == null || q.t1 > r.t1 + 0.05) && runRecord(s, q)) return true;
+  }
   return false;
 }
 
