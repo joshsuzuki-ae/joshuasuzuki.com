@@ -275,7 +275,48 @@ test("in the shaped pocket the picture underneath sends him by the shoulder show
     assert.ok((chest(c.poses[1])[0] - chest(c.poses[0])[0]) * winSide > 0.3, "follows the side named last");
     assert.ok(freedState(g.s, g.b).by[0] * winSide > 0, "and is drawn going by it");
   }
-  // Level with the quarterback an outside win goes deep.
-  const k = M.read.shoulderOf(4, 0, -1, true);
-  assert.ok(k < 0 && M.read.shoulderOf(4, 0, 1, false) === 1);
+  // Level with the quarterback, or ridden past him, an outside win goes
+  // deep and one inside goes upfield.
+  for (const dy of [0, 2]) assert.ok(M.read.shoulderOf(4, dy, -1, false) === -1 && M.read.shoulderOf(4, dy, 1, false) === 1);
+  // With the quarterback on the run past him he goes by the side named.
+  const g = stage({ winSide: -1, shedAt: 2.4, edge: true, label: "LT" });
+  Object.assign(g.b.rush, { hip: 0, onT: 0, side: -1 });
+  g.s.qb = { x: 24, y: 43, vx: 0, vy: 0 };
+  const read = M.read.createReader(g.spec);
+  assert.equal(read.shoulder(0.6), -1);
+  g.s.qb.vy = 5;
+  assert.equal(read.shoulder(0.6), 1);
+  assert.equal(read.shoulder(3), -1, "not while the win is far off");
+});
+
+test("a pair sliding across keeps stepping and stays up", () => {
+  const g = stage({ move: "speed", edge: true, label: "LT", vy: -1 });
+  Object.assign(g.b.rush, { hip: 0, onT: 0 });
+  const c = M.fight.fight(g.spec);
+  let steps = 0, was = null;
+  for (let i = 0; i < 180; i++) {
+    g.s.t += DT;
+    for (const [m, p] of [[g.A, g.a], [g.B, g.b]]) { m.vx = 2.8; p.x = m.x += m.vx * DT; p.y = m.y += m.vy * DT; }
+    c.step(g.A, g.B, null);
+    if (i < 30) continue;
+    const lag = (c.poses[0].p[1][0] + c.poses[1].p[1][0]) / 2 - g.A.x;
+    assert.ok(Math.abs(lag) < 0.5, `lag ${lag}`);
+    for (const [k, P] of c.poses.entries()) {
+      assert.ok(P.p[1][2] > 0.65 * P.k, `hips at ${P.p[1][2]}`);
+      for (const S of M.rig.SIDES) if (was && P.planted[S.i] && !was[k][S.i]) steps++;
+    }
+    was = c.poses.map((P) => M.rig.SIDES.map((S) => P.planted[S.i]));
+  }
+  assert.ok(steps / 5 > 3, `${steps / 5} steps a second`);
+});
+
+test("RPO pass blocks get a rep, and zone reads and shovels do not", () => {
+  const g = stage();
+  Object.assign(g.s, { physics: 2, drop: { rpo: true }, rpoRun: { fam: "rpo" }, mesh: { kind: "rpo", t: 0.95, given: null } });
+  assert.ok(M.read.isPassRep(g.spec));
+  assert.ok(M.fight.fight(g.spec).rush);
+  g.s.drop = { rpo: true, shovel: true };
+  assert.ok(!M.read.isPassRep(g.spec));
+  Object.assign(g.s, { drop: { option: true }, mesh: { kind: "option", t: 1.1 } });
+  assert.ok(!M.read.isPassRep(g.spec));
 });
