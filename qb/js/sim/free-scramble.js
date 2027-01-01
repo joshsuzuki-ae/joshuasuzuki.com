@@ -37,8 +37,7 @@ import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { OL_SPACING, END_LINE_OWN } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
-import { dropAt, dropStep, rollStep } from "./play-clock.js";
-import { SNAP } from "./play-clock.js";
+import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
