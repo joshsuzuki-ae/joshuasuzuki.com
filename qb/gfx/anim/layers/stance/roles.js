@@ -186,7 +186,7 @@ export function build(B, C, seed, env = {}) {
     s[PY] = (lo + hi) / 2; lay();
   };
   // One number in [-1, 1] that uses its whole range.
-  const spread = (a, b) => clamp(j(a) * 0.8 + j(b) * 0.45, -1, 1);
+  const spread = (a, b) => clamp(j(a) * 0.95 + j(b) * 0.4, -1, 1);
   // Loose arms hanging under the shoulders, a little ahead of them.
   const loose = (sg, fwd = 0.12, out = 0.06, len = 0.95, curl = 0.5) => hand(sg, from(sg, out + clear, -len, fwd), dir(sg, 0.45, 0, -1), { curl });
 
@@ -309,11 +309,11 @@ export function build(B, C, seed, env = {}) {
       // A long stagger with the weight toward the front foot and the back
       // leg reaching behind on its toes. Arms hang loose; eyes in on the ball.
       const on = r === "wide", tight = r === "split";
-      const st = (on ? 0.98 : tight ? 0.82 : 0.94) + j(2) * 0.13, w = (tight ? 0.15 : 0.12) + j(3) * 0.025;
+      const st = (on ? 0.96 : tight ? 0.82 : 0.92) + j(2) * 0.14, w = (tight ? 0.15 : 0.12) + j(3) * 0.025;
       lead = IN;
       // Deeper lean goes with a more bent front knee.
       const low = spread(5, 4), deg = (on ? 28 : tight ? 32 : 26) + low * 13, z = 0.04;
-      const share = 0.43 + j(17) * 0.03;
+      const share = 0.4 + j(17) * 0.03;
       trunk(1.0, z, 0.4, { arch: 0.03 + j(6) * 0.04, yaw: -IN * 0.12, twist: IN * 0.12, nod: 0.12 + j(9) * 0.06, reach: 0.04 });
       s[LOOK] = gaze(IN * ((on ? 0.5 : 0.32) + j(8) * 0.07));
       foot(IN, w, z + st * share, { turn: 0.06, heel: 0.06 + j(10) * 0.05, knee: 0.04 });
