@@ -27,6 +27,16 @@ const PLANT = [
   [0.9, 0.19, 0, 0.28, "drive"],
   [1.11, 0.19, 1, 0.28, "drive"],
 ];
+// Out of a screen he never stops: one short plant and on round.
+const ROLL = [
+  [-0.22, 0.26, 1, 0.12, "set"],
+  [-0.05, 0.26, 0, 0.13, "pivot"],
+  [0.17, 0.2, 1, 0.16, "drive"],
+  [0.37, 0.19, 0, 0.2, "drive"],
+  [0.57, 0.18, 1, 0.24, "drive"],
+  [0.77, 0.18, 0, 0.26, "drive"],
+  [0.97, 0.18, 1, 0.26, "drive"],
+];
 // Both taps are down as the ball arrives: a catch on the line ends the
 // play there, and a tape may stop on that frame.
 const TOE = [
@@ -74,6 +84,15 @@ function choose(C, m, F, f) {
     return;
   }
   if (C.far > 1.9) return;
+  if (C.screen) {
+    if (sp < 2.6 && !(C.hop > 0)) {
+      W.kind = "plant"; W.plan = ROLL; W.end = 0.42;
+      const d = wrap(UPFIELD - C.line);
+      W.way = Math.abs(d) > 2.8 || Math.abs(d) < 0.3 ? (f.dice < 0.5 ? 1 : -1) : Math.sign(d);
+      W.lead = W.way > 0 ? 1 : 0;
+    } else if (sp >= 2.6) { W.kind = "chop"; W.chop = 0.12; }
+    return;
+  }
   const pace = Math.max(sp, m.intent.speed * 0.75);
   if (pace < 3.8 && C.style !== "basket" && C.style !== "back" && !(C.hop > 0)) {
     W.kind = "plant"; W.plan = PLANT; W.end = 0.56;
@@ -148,7 +167,7 @@ export function stepFeet(C, m, F, f, dt, cut, ok) {
     const go = W.held ? smooth(0.6, 2.6, I.speed) : 0;
     const d = smooth(0.1, 0.38, u) * (0.5 + 0.5 * go);
     W.drive = cut ? d : lerp(W.drive, d, damp(0.05, dt));
-    W.lean = 0.3 * W.drive + 0.06 * smooth(-0.4, -0.1, u) * (1 - W.drive);
+    W.lean = (C.screen ? 0.1 : 0.3) * W.drive + 0.06 * smooth(-0.4, -0.1, u) * (1 - W.drive);
     W.twist = 0;
   } else {
     // Shoulders lean out over the line after the ball while the feet stay in.
@@ -179,6 +198,34 @@ export function pivot(C, I, dt) {
   // The game's own heading may lag; he starts round the way he means to.
   const rate = lerp(2, 11, smooth(0.02, 0.14, t)) * dt;
   const mv = clamp(left * damp(0.05, dt), -rate, rate);
+  W.turned += mv;
+  C.face = wrap(C.face + mv);
+  C.turned = wrap(C.face - I.face);
+  return true;
+}
+
+// Out of a screen: round at once toward where his path is bending.
+export function rollOut(C, I, dt) {
+  const W = C.feet, t = C.t;
+  if (t > 0.7) return false;
+  let to = I.face;
+  if (I.speed > 1) {
+    const mv = Math.atan2(I.vy, I.vx), ahead = clamp(wrap(UPFIELD - mv), -0.6, 0.6) * (1 - smooth(0.3, 0.5, t));
+    to = I.face + wrap(mv + ahead - I.face) * (1 - smooth(0.4, 0.65, t));
+  }
+  let d = wrap(to - C.face);
+  if (!W.going) {
+    W.going = true; W.turned = 0;
+    // Settled which way round by where his path will end up.
+    if (Math.abs(d) > 2.5 && I.speed > 1) {
+      const on = wrap(to + clamp(wrap(UPFIELD - to), -1, 1) - C.face);
+      if (d * on < 0) d += Math.sign(on) * 2 * Math.PI;
+    }
+    W.goal = d;
+  } else W.goal += wrap(d - (W.goal - W.turned));
+  const left = W.goal - W.turned;
+  const rate = lerp(3, 9.5, smooth(0, 0.12, t)) * dt;
+  const mv = clamp(left * damp(0.06, dt), -rate, rate);
   W.turned += mv;
   C.face = wrap(C.face + mv);
   C.turned = wrap(C.face - I.face);
@@ -261,7 +308,7 @@ function spot(C, m, i, S, ahead, o) {
       cx = fr.x + W.vx * on; cy = fr.y + W.vy * on;
     } else { wide = 0.4; fwd = 0.04; }
     // At a walk the base narrows.
-    wide *= lerp(1, 0.85, smooth(2.5, 4.5, sp));
+    wide *= C.screen ? 0.75 : lerp(1, 0.85, smooth(2.5, 4.5, sp));
   } else {
     wide = kind === "tap" ? 0.13 : 0.18; fwd = 0.14; splay = 0.08;
     if (kind === "tap") {
@@ -282,7 +329,7 @@ function spot(C, m, i, S, ahead, o) {
   const pre = kind === "pivot" || kind === "set";
   if ((O.down || (pre && O.aimed)) && kind !== "tap") {
     const ox = O.down ? O.x : O.tx, oy = O.down ? O.y : O.ty;
-    const lx = -Math.sin(h), ly = Math.cos(h), sep = ((x - ox) * lx + (y - oy) * ly) * sg, least = (kind === "pivot" || kind === "set" ? 0.45 : 0.2) * L;
+    const lx = -Math.sin(h), ly = Math.cos(h), sep = ((x - ox) * lx + (y - oy) * ly) * sg, least = (kind === "pivot" || kind === "set" ? (C.screen ? 0.32 : 0.45) : 0.2) * L;
     if (sep < least) { const push = Math.min(least - sep, 0.4 * L) * sg; x += lx * push; y += ly * push; }
   }
   // Nor further than a leg reaches as it lands.
@@ -459,14 +506,14 @@ export function layFeet(C, m, dt) {
   let low;
   if (W.kind === "plant") {
     const tall = smooth(0.0, 0.45, C.g.up);
-    low = lerp(0.17, 0.1, tall) + 0.08 * W.drive + 0.02 * smooth(0.0, 0.15, u) * (1 - smooth(0.2, 0.4, u));
+    low = C.screen ? lerp(0.13, 0.08, tall) + 0.03 * W.drive : lerp(0.17, 0.1, tall) + 0.08 * W.drive + 0.02 * smooth(0.0, 0.15, u) * (1 - smooth(0.2, 0.4, u));
   } else low = 0.08 + 0.04 * smooth(-0.15, 0.05, u);
   let bob = 0;
   for (const o of W.f) if (o.swing) bob = Math.max(bob, Math.sin(Math.PI * clamp((u - o.t0) / Math.max(1e-3, o.t1 - o.t0), 0, 1)));
   const want = z.pelvis - low * L + 0.018 * L * bob * smooth(0.5, 3, sp);
   W.h = fresh && m.cut ? want : W.h + (want - W.h) * damp(0.05, dt);
 
-  const tip = 0.14 + 0.22 * W.drive, bank = clamp(-W.spin * 0.02, -0.12, 0.12) * smooth(1, 3, sp);
+  const tip = C.screen ? 0.12 + 0.1 * W.drive : 0.14 + 0.22 * W.drive, bank = clamp(-W.spin * 0.02, -0.12, 0.12) * smooth(1, 3, sp);
   const mine = qm(qa(UP, yaw - fix), qm(qa(LEFT, tip), qa(FWD, -bank)));
   const dyaw = wrap(yaw - h0) * w;
   // Feet in rig space.

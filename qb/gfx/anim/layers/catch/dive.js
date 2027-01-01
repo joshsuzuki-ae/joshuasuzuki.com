@@ -9,6 +9,7 @@ import { q4, v3, qypr, qframe, qmul, qaxis, qrot, qfromto, qmix, setG, getG, get
 import { deadBall } from "../../../../js/gameday/motion.js";
 import { sizeOf } from "./body.js";
 import { looseOf, looseAt } from "./drawn.js";
+import { screenMan } from "./flight.js";
 
 // Body: y hip height and z hips forward in leg lengths, pitch of the
 // trunk, curl of the spine, roll onto the ball's side, twist toward it,
@@ -144,6 +145,8 @@ export function beginDive(C, m, F, f, t = 0) {
   resetDive(D);
   if (C.def || C.lane || f.id !== m.id || f.flip || !f.loose || !tail || f.T < 0.5 || m.it.v || p === s.qb || p.pos === "OL") return false;
   if (ci && ci.rec && (ci.rec.id || ci.rec) !== m.id) return false;
+  // Behind the line on a screen, only a ball truly out of reach.
+  if (screenMan(s, p) && !(ci && ci.dr > 0.9)) return false;
   const was = atMiss(p, tail.missT), el = was ? 0 : Math.min(t, tail.duration || 1.15), q = was || p;
   const vx = q.vx || 0, vy = q.vy || 0, sp = Math.hypot(vx, vy);
   if (sp < 0.3) return false;

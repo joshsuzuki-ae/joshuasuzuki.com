@@ -387,7 +387,14 @@ const mate = { x: 0, y: 0, vx: 0, vy: 0 };
 const ahead = { t: 0, ball: { T: 1, releaseT: 0, targetId: null, from: { x: 0, y: 0 }, target: { x: 0, y: 0 }, throwaway: false }, qb: { x: 0, y: 0 }, los: 0, byId: { mate }, phase: "air", screen: null, throwInfo: null, throwQueue: null };
 const DRIVE = { arrive: false };
 // Whether `p` is the man a called screen on the measured bodies goes to.
-export const screenMan = (s, p) => !!s && !!s.screen && !!s.screen.kind && s.screen.targetId === p.id && measured(s);
+// (Known by his route where the play does not name the kind.)
+export function screenMan(s, p) {
+  const sc = s && s.screen;
+  if (!sc || !p || sc.targetId !== p.id || !measured(s)) return false;
+  if (sc.kind) return true;
+  const key = p.route ? p.route.key : p.routeKey;
+  return !sc.option && !sc.rules && (key === "screen" || key === "bubble");
+}
 const ballSteer = cover.ballSteer;
 const MEETS = typeof screen.meetScreen === "function", COMES = typeof screen.triggerOn === "function", READS = typeof cover.shortReact === "function";
 // Whether the simulation brings him to the ball as a screen man.
@@ -423,8 +430,12 @@ function runOutOf(L, x, y, v, t, cutT, startAt) {
   if (L.back) return gap < 0.3 || (left < 0.1 && since > 0.3) || since > (L.wall ? 0.75 : 1);
   return gap < 0.45 || (left < 0.25 && gap < 3) || (v < 0.6 && gap < 1.5 && t > startAt + 0.6) || (!!L.wall && v < 1 && left < 1);
 }
+// Where that receiver is going, for a caller that has not foreseen it.
+const mateAt = { x: 0, y: 0, vx: 0, vy: 0, face: 0 };
 function runOut(f, s, p, out, def, n, el) {
   const g = body, A = p.attrs;
+  // (Foreseen first: the stand-ins are shared.)
+  const to = def && A.body === 2 && p.legs && f.rec && f.rec.p && Number.isFinite(s.los) ? (f.recAt && f.recT === s.t ? f.recAt : arrival(f, s, f.rec.p, mateAt)) : null;
   const slips = !def && A.body === 2 && meetsScreen(s, p);
   const own = A.body === 2 && (def ? !!p.legs : slips || onRoute(s, p));
   g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
@@ -442,7 +453,7 @@ function runOut(f, s, p, out, def, n, el) {
       react = Number.isFinite(p.legs.read) ? p.legs.read : cover.shortReact(s, p, f.ty, id, react);
     }
     g.legs.inside = p.legs.inside || 1; g.legs.slack = p.legs.slack || 0;
-    if (f.rec && f.recAt && f.recT === s.t && Number.isFinite(s.los)) { r = f.rec.p; B.targetId = "mate"; }
+    if (to) { r = f.rec.p; B.targetId = "mate"; }
     if (COMES && p.ai && s.screen && s.screen.kind && id === s.screen.targetId && Number.isFinite(s.los)) {
       comes = true; g.ai = p.ai; g.rush = p.rush || null;
       ahead.screen = s.screen; ahead.throwInfo = s.throwInfo || null;
@@ -486,7 +497,7 @@ function runOut(f, s, p, out, def, n, el) {
     i += k; e += h; ahead.t = e;
     if (def) {
       if (r) {
-        const u = Math.min(1, i / n), o = f.recAt;
+        const u = Math.min(1, i / n), o = to;
         mate.x = r.x + (o.x - r.x) * u; mate.y = r.y + (o.y - r.y) * u;
         mate.vx = (r.vx || 0) + (o.vx - (r.vx || 0)) * u; mate.vy = (r.vy || 0) + (o.vy - (r.vy || 0)) * u;
       }
@@ -593,6 +604,12 @@ export function ranInto(s, p, o) {
       if (b.kind === "stop" && cf.t - b.t < 1.2 && Number.isFinite(b.out) && Math.sin(b.out) < -0.6) { vx = Math.cos(b.out); vy = Math.sin(b.out); sp = 1; }
       break;
     }
+  }
+  if (v > 1.2 && since > 0.05 && screenMan(s, p) && Number.isFinite(s.screen.side)) {
+    // Out of a screen he bends upfield from the way he was going.
+    const h = Math.atan2(vy, vx), back = Math.min(since, 0.5) * 3.4, out = s.screen.side > 0 ? 0 : Math.PI;
+    const a = Math.atan2(Math.sin(out - h), Math.cos(out - h)), b = h + Math.sign(a) * Math.min(Math.abs(a) + 0.3, back);
+    vx = Math.cos(b); vy = Math.sin(b); sp = 1;
   }
   if (sp < 1e-3) { vx = 0; vy = 1; sp = 1; }
   o.vx = (vx / sp) * v; o.vy = (vy / sp) * v;
