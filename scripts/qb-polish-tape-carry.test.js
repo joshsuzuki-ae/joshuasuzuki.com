@@ -201,3 +201,10 @@ test("an escape plants as its path turns, well before the tackler misses", () =>
   assert.ok(late !== null && late < 0.2, `planted ${late} s in`);
   assert.ok(foe, "against the man who misses");
 });
+
+test("a screen carry is known by its own mark or by the called screen", () => {
+  const s = { physics: 2, screen: { kind: "rb", targetId: "o_RB" } };
+  assert.ok(M.path.onScreen(s, { id: "o_RB", carry: { screen: true } }));
+  assert.ok(M.path.onScreen(s, { id: "o_RB" }));
+  assert.ok(!M.path.onScreen(s, { id: "o_X" }) && !M.path.onScreen({ ...s, physics: 1 }, { id: "o_RB" }));
+});

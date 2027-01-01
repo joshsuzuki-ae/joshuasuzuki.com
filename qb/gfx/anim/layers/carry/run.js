@@ -750,7 +750,8 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         const it = itemOf(F, G.foe);
         if (it) {
           const to = Math.atan2(it.y - f.y, it.x - f.x), rel = wrap(to - (A.chest + A.twist));
-          if (rel > 0.2 && rel < 2.3) { brush = smooth(0.02, 0.15, u) * (1 - smooth(0.3, 0.45, u)) * e; G.brushAt = to; }
+          brush = smooth(0.1, 0.5, rel) * (1 - smooth(1.9, 2.4, rel)) * smooth(0, 0.2, u) * (1 - smooth(0.26, 0.5, u)) * e;
+          if (brush > 0 || G.brush <= 0) G.brushAt = to;
         }
       }
       cur = G;
@@ -761,7 +762,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
     }
   }
   G.arm = arm; G.free = free; G.hug = hug;
-  G.brush = fresh ? brush : clamp(brush, G.brush - dt / 0.15, G.brush + dt / 0.12);
+  G.brush = fresh ? brush : clamp(brush, G.brush - dt / 0.25, G.brush + dt / 0.2);
   A.lx = lx; A.ly = ly;
   shapeBody(G.shape, A, m, S, dt, fresh);
 }
