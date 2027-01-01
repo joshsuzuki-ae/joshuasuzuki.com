@@ -254,8 +254,10 @@ function beneathCast(B, C, dt) {
     if (Math.abs(raw) < 1.5 || (C.drop && C.drop.on && C.drop.w >= 1)) return false;
     B.under = th;
     // Caught with his back to the field, he comes round the way a throw
-    // turns (anticlockwise) rather than the long way back.
-    if (raw > 2.2 && th.t < -0.15 && !th.gone) th.eH -= TAU;
+    // turns (anticlockwise) rather than the long way back. Once his chest
+    // is round toward the field, the throw's own way stands.
+    const away = raw > Math.PI || Math.abs(wrap(C.chest.x - DOWNFIELD)) > 2;
+    if (raw > 2.2 && away && th.t < -0.15 && !th.gone) th.eH -= TAU;
   }
   if (B.under !== th) return false;
   if (dt <= 0) return true;
