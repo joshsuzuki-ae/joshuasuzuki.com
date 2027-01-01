@@ -1408,7 +1408,7 @@ function onTimeAnswer(state, an, ti, view) {
 
 // What a throw's error owes to the player: he could have called protection,
 // set his feet, stayed in the pocket or looked at him. The rest is the dice.
-const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "resetting feet", "throwing across his body", "throwing on the retreat", "throwing on the run", "eyes not on the target"]);
+const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "ahead of his break", "resetting feet", "throwing across his body", "throwing on the retreat", "throwing on the run", "eyes not on the target"]);
 
 function ownError(state, inside = false) {
   const b = state.ball;
