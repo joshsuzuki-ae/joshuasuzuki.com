@@ -24,7 +24,7 @@ export const CARRY = {
   gain: [1.0, 2.5], // yards after contact
   fall: [0.8, 1.1], // seconds from contact to the ground
   reach: 1.1,
-  closing: [2.6, 3.6], // yd/s the tackler means to close at
+  closing: [3, 4], // yd/s the tackler means to close at
   longest: 12, // seconds a carry may take before contact
   miss: 0.5, // chance of a missed tackle on a run of 10+
   edge: 2.5, // yards kept inside the sideline
@@ -110,24 +110,36 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
     }
   }
 
+  // On a loss, the man most likely to make it and how long he needs.
+  let foe = null;
+  let wait = 0;
+  if (yards <= 0 && !td) {
+    const way = Math.abs(cos(head)) > 0.2 ? Math.sign(cos(head)) : side;
+    const gx = rb.x + way * Math.max(1, 3.5 - room * 0.5);
+    const gy = endY - 0.8;
+    let best = Infinity;
+    for (const d of fit.foes) {
+      const q = state.byId[d.id];
+      if (d.lvl > 1 || d.role === "read" || (q.x - rb.x) * way < -1.5) continue;
+      const need = 0.3 + hypot(q.x - gx, q.y - gy) / 5 + (d.by.length ? 0.25 : 0) + (d.lvl ? 0.2 : 0);
+      if (need < best) {
+        best = need;
+        foe = q;
+      }
+    }
+    wait = clamp(best, 0.6, 1.4);
+  }
+  // Ground he covers meanwhile, and a yard after contact.
+  const stretch = wait ? wait * Math.max(3.2, v0 * 0.85) + 1 : 0;
   if (room < 2.8) {
     // Hardly any ground ahead: he works sideways along his track.
     let way = Math.abs(cos(head)) > 0.2 ? Math.sign(cos(head)) : side;
     if (Math.abs(cos(head)) <= 0.2) {
-      if (Math.abs(qb.x - rb.x) > 0.3) way = Math.sign(rb.x - qb.x);
-      let nd = Infinity;
-      for (const d of fit.foes) {
-        const q = state.byId[d.id];
-        if (d.lvl > 0) continue;
-        const dd = dist(q, rb) + (d.by.length ? 1.5 : 0);
-        if (dd < nd && Math.abs(q.x - rb.x) > 0.5) {
-          nd = dd;
-          way = Math.sign(q.x - rb.x);
-        }
-      }
+      if (foe && Math.abs(foe.x - rb.x) > 0.5) way = Math.sign(foe.x - rb.x);
+      else if (Math.abs(qb.x - rb.x) > 0.3) way = Math.sign(rb.x - qb.x);
     }
     if (inWay) way = Math.sign(rb.x - qb.x) || -way;
-    const wide = clamp(5.4 - room, 3, 5);
+    const wide = clamp(Math.max(5.4 - room, Math.sqrt(Math.max(0, stretch * stretch - room * room))), 3, 6);
     if (rb.x + way * wide < C.edge || rb.x + way * wide > FIELD_WIDTH - C.edge) way = -way;
     const e = { x: rb.x + way * wide, y: endY };
     const up = clamp(room / wide, 0, 0.6);
@@ -138,24 +150,14 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   if (yards <= 0) {
     // Met in the backfield, somewhere along his track.
     const u = clamp(room / Math.max(0.5, -f0), 0, 1);
-    let l = lerp(l0, lane.h, u);
     const hl = cos(head) * side;
     const way = hl >= -0.2 ? 1 : -1;
-    const least = Math.max(0, 3 - room);
-    if ((l - l0) * way < least) l = l0 + way * least;
+    const least = Math.min(5, Math.max(0, 3 - room, Math.sqrt(Math.max(0, stretch * stretch - room * room))));
+    let l = lerp(l0, lane.h, u);
     // Toward the man most likely to be there.
-    let ex = X(l);
-    let bd = 5;
-    for (const d of fit.foes) {
-      const q = state.byId[d.id];
-      if (d.lvl > 1 || q.y < endY - 1.5 || (q.x - rb.x) * side * way < -0.5) continue;
-      const dd = hypot(q.x - X(l), q.y - endY) + (d.by.length ? 1.5 : 0) + (d.lvl ? 1.5 : 0);
-      if (dd < bd) {
-        bd = dd;
-        ex = inX(clamp(lerp(X(l), q.x, 0.6), rb.x - room - 1.5, rb.x + room + 1.5));
-        if ((ex - rb.x) * side * way < least) ex = inX(rb.x + side * way * least);
-      }
-    }
+    if (foe) l = clamp(lerp(l, L(foe.x), 0.7), l0 - room - 1.5, l0 + room + 1.5);
+    if ((l - l0) * way < least) l = l0 + way * least;
+    const ex = X(l);
     leg(ex + (ex - rb.x) * 0.5, endY + room * 0.5, C.bend);
   } else {
     const cutY = los - (lane.cut === "bang" ? 2 : 2.6);
@@ -286,6 +288,7 @@ function schedule(state, R, v0, yards, td, g) {
   if (yards <= 0) vMeet = Math.min(vMeet, Math.max(3.2, v0));
   // Ground after contact that he covers slowing evenly from that speed.
   let gain = td ? 0 : Math.min(clamp((vMeet * g.range(C.fall[0], C.fall[1])) / 2, C.gain[0], C.gain[1]), Math.max(0.3, P.len * 0.45));
+  if (yards <= 0) gain = Math.min(gain, 1.2);
   // A short gain is met at the line or just past it.
   if (!td && R.sLine > 0) gain = Math.min(gain, Math.max(1.3, P.len - R.sLine + 0.4));
   vMeet = Math.min(vMeet, Math.max(2.4, (2 * gain) / 0.6));
@@ -424,6 +427,7 @@ export function createCarry(state, run) {
     const q = state.byId[d.id];
     const need = eta(q, c) + (d.by.length ? 0.3 : 0);
     let w = Math.max(0, need - t + 0.8) * 15 + Math.max(0, t - need - 0.8) * 0.3;
+    if (depth <= 0) w += need * 4 + (d.by.length ? 1 : 0);
     const want = depth < 1 ? 0 : depth < 9 ? 1 : 2;
     w += Math.abs(d.lvl - want) * (depth < 1 ? (depth < -1.5 ? 2.5 : 0.9) : 1.3);
     if (d.by.length) w += 0.4 + 0.4 * d.by.length;
@@ -454,7 +458,12 @@ export function createCarry(state, run) {
   const hunter = td ? null : pick(meet, tEnd, yards, null);
   // Nobody near enough yet: he picks his way a little longer.
   let easy = 1;
-  if (hunter && tEnd < 1.6) easy = clamp(tEnd / (eta(state.byId[hunter.id], meet) + 0.2), 0.7, 1);
+  if (hunter && tEnd < 1.6) {
+    const q = state.byId[hunter.id];
+    easy = clamp(tEnd / (eta(q, meet) + 0.2), 0.7, 1);
+    // Into the backfield he needs time to get going and to pull up.
+    if (yards <= 0) easy = Math.min(easy, clamp(tEnd / (0.4 + dist(q, meet) / 5.5), 0.65, 1));
+  }
   // Run down from behind on a long run.
   let down = null;
   if (hunter && yards > 8 && K.tLine >= 0) {
@@ -553,8 +562,9 @@ export function createCarry(state, run) {
       const fy = ey + oy * hold;
       const f = hypot(fx, fy) || 1e-3;
       const v = clamp((f / rem) * 1.4 + 0.8, 2, top);
-      let wx = (fx / f) * Math.min(v, f * 4 + 0.5);
-      let wy = (fy / f) * Math.min(v, f * 4 + 0.5);
+      const go = Math.min(v, f * 4 + 0.5);
+      let wx = (fx / f) * go;
+      let wy = (fy / f) * go;
       // Keep off the carrier's line on the way there.
       if (rem > 0.7 && gap < 5) {
         const w = ((5 - gap) / 5) * 6 * clamp((rem - 0.7) / 0.4, 0, 1);
@@ -588,6 +598,16 @@ export function createCarry(state, run) {
       }
       q.faceTarget = sp < 4.5 ? { x: rb.x, y: rb.y } : null;
       ease(q, wx, wy, dt, rem < 0.8 ? 11 : 8);
+      // Coming in too fast to pull up beside him, he plants harder.
+      const into = ((rb.vx - q.vx) * rx + (rb.vy - q.vy) * ry) / gap;
+      const stop = into > 0 ? (into * into) / (2 * Math.max(0.1, gap - last)) : 0;
+      if (stop > 9) {
+        const cut = Math.min(into, (Math.min(stop * 1.3, 22) - 9) * dt) / gap;
+        if (cut > 0) {
+          q.vx += rx * cut;
+          q.vy += ry * cut;
+        }
+      }
       return true;
     };
   };
@@ -738,6 +758,14 @@ export function createCarry(state, run) {
         if (!fitted && o.id !== state.tackle.by && !joins.includes(o.id) && !(o.blockedUntil > state.t)) o.blockedUntil = state.t + 0.01;
       }
       const over = struggleStep(state, dt);
+      if (!over && !fitted) {
+        // The same struggle, leaving contact at his own speed.
+        const T = state.tackle;
+        const u = clamp((state.t - T.t0) / (T.t1 - T.t0), 0, 1);
+        const s = drag * u * (1 - u) * (1 - u) + smooth(u);
+        rb.vx = (lerp(T.at.x, T.spot.x, s) - rb.x) / dt;
+        rb.vy = (lerp(T.at.y, T.spot.y, s) - rb.y) / dt;
+      }
       // Men joining the pile come onto it without a jolt.
       for (const h of S.holds || []) {
         const i = state.defense.indexOf(state.byId[h.id]);
@@ -748,22 +776,31 @@ export function createCarry(state, run) {
         const T = state.tackle;
         const left = T.t1 - state.t;
         const far = dist(o, rb);
-        const late = h.id === T.by && far > 0.8 && left < 0.5;
+        const late = h.id === T.by && far > (fitted ? 0.8 : 0.9) && left < 0.5;
         if (late) {
-          const k = (1 - 0.7 / far) / Math.max(0.12, left * 0.8);
+          const k = Math.min(8, (far - 0.7) / Math.max(0.12, left * 0.8)) / far;
           wx = rb.vx + (rb.x - o.x) * k;
           wy = rb.vy + (rb.y - o.y) * k;
         } else if (fitted) continue;
-        else if (far < 0.45) {
-          // Out of the carrier's body.
-          const ux = far > 0.05 ? (o.x - rb.x) / far : from.x;
-          const uy = far > 0.05 ? (o.y - rb.y) / far : from.y;
-          wx = rb.vx + ux * (0.5 - far) * 6;
-          wy = rb.vy + uy * (0.5 - far) * 6;
+        else {
+          // Beside the carrier, never inside him.
+          const l = hypot(h.ox, h.oy);
+          const ux = l > 0.1 ? h.ox / l : from.x;
+          const uy = l > 0.1 ? h.oy / l : from.y;
+          const keep = clamp(l, 0.55, 0.7);
+          let ex = (rb.x + ux * keep - o.x) * 7;
+          let ey = (rb.y + uy * keep - o.y) * 7;
+          const e = hypot(ex, ey);
+          if (e > 3) {
+            ex *= 3 / e;
+            ey *= 3 / e;
+          }
+          wx = rb.vx + ex;
+          wy = rb.vy + ey;
         }
         o.vx = prior[2 * i];
         o.vy = prior[2 * i + 1];
-        ease(o, wx, wy, dt, far > 0.8 && left < 0.5 ? 45 : 30);
+        ease(o, wx, wy, dt, late ? 70 : 35);
       }
       if (!fitted) for (const o of state.defense) {
         if (o.down > 0 || S.holds.some((h) => h.id === o.id)) continue;
@@ -777,14 +814,6 @@ export function createCarry(state, run) {
             o.vy -= (rb.y - o.y) * cut;
           }
         }
-      }
-      if (!over && !fitted) {
-        // The same struggle, leaving contact at his own speed.
-        const T = state.tackle;
-        const u = clamp((state.t - T.t0) / (T.t1 - T.t0), 0, 1);
-        const s = drag * u * (1 - u) * (1 - u) + smooth(u);
-        rb.vx = (lerp(T.at.x, T.spot.x, s) - rb.x) / dt;
-        rb.vy = (lerp(T.at.y, T.spot.y, s) - rb.y) / dt;
       }
       qb.vx = qvx;
       qb.vy = qvy;
@@ -857,7 +886,7 @@ export function createCarry(state, run) {
     if (!q) return clock >= tEnd ? finish() : false;
     const gap = dist(q, rb);
     const over = clock >= tEnd - 1e-6;
-    if ((over && gap < CARRY.reach) || (tEnd - clock < 0.1 && gap < 0.8)) tackle(q);
+    if ((over && gap < CARRY.reach) || (tEnd - clock < (yards <= 0 ? 0.25 : 0.1) && gap < (yards <= 0 ? 0.95 : 0.8))) tackle(q);
     else if (over) {
       // Someone else is there first.
       let by = null;

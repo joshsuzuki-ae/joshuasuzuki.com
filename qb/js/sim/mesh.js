@@ -31,8 +31,8 @@ export const MESH = {
   lead: 0.22, // yards short of the closest point he takes it
   ride: { center: 0.16, pistol: 0.2, gun: 0.26 }, // seconds both have hands on it
   spread: { t: 0.07, depth: 0.18, lat: 0.15, v: 0.25 },
-  jab: 0.25, // yards the wrong way on a counter
-  jabFor: 0.45,
+  jab: 0.2, // yards the wrong way on a counter
+  jabFor: 0.55,
   latest: 0.65, // latest the back leaves his stance
   outFor: { center: 1.9, pistol: 1.9, gun: 1.9 },
   outPeak: { center: 4.6, pistol: 3.8, gun: 3.0 },
