@@ -34,7 +34,8 @@ function snap(lead = 0.8) {
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo; i++) play.tick();
-  while (s.ball.releaseT + s.ball.T - s.t > lead) play.tick();
+  assert.ok(s.throwInfo, "the ball is thrown");
+  while (!play.over && s.ball.releaseT + s.ball.T - s.t > lead) play.tick();
   return { play, s, who: s.throwInfo.targetId };
 }
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

@@ -44,11 +44,11 @@ test("the right tackle turns smoothly after an RPO give", () => {
   const draw = (cut = false) => { now += E.DT; return core.update({ state: s, theme: env.theme, now, lead: 0, cut }); };
   draw(true);
   while (s.phase === "presnap" && n < 900) { if (n++ % 27 === 20) E.command(s, { type: "hut" }); E.step(s, E.DT); if (n % 6 === 0 || s.phase !== "presnap") draw(); }
-  while (s.t < 0.4 - 1e-6) { E.step(s, E.DT); draw(); }
+  while (s.phase === "live" && s.t < 0.4 - 1e-6) { E.step(s, E.DT); draw(); }
   assert.ok(E.command(s, { type: "give" }));
   s.runAwaitingFilm = false;
   const film = M.film.createRunFilm(s);
-  while (s.t < 1.1) {
+  for (let k = 0; k < 600 && s.t < 1.1; k++) {
     film.step(E.DT);
     const m = draw().men.find((q) => q.id === "o_RT"), h = heading(m.fk, m.frame.face);
     if (last !== null) { const d = wrap(h - last); worst = Math.max(worst, Math.abs(d)); total += d; }

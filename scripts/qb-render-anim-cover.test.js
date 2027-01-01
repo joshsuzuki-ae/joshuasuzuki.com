@@ -77,7 +77,7 @@ test("a cut, other frame rates, tiny steps and larger figures all give sound pos
     const c = make(), P = snap();
     let now = 1, d, i = 0;
     const show = (h, cut = false) => { now += h; d = c.update({ state: P.state, theme: env.theme, now, lead: 0, cut, scale }); return d; };
-    while (P.state.phase === "presnap" || P.state.t < 1.2) P.tick();
+    P.until((s) => s.phase !== "presnap" && s.t >= 1.2, "1.2 s");
     show(0, true);
     sane(c, d);
     assert.ok(d.men.some((m) => m.layer === "cover"), "a cut into coverage shows it at once");
@@ -99,7 +99,7 @@ test("a defender coming back to coverage mid-play eases in", () => {
   const c = make(), P = snap();
   let now = 1, d;
   const show = (cut = false) => { now += 1 / 60; d = c.update({ state: P.state, theme: env.theme, now, lead: 0, cut }); return d; };
-  while (P.state.phase === "presnap" || P.state.t < 1) P.tick();
+  P.until((s) => s.phase !== "presnap" && s.t >= 1, "1 s");
   show(true);
   const m = d.men.find((x) => x.coverage && x.coverage.on === 1);
   assert.ok(m, "a cut into coverage shows it at once");
@@ -116,7 +116,7 @@ test("a hand carried part way never flips over in one frame", async () => {
   const { carryArm, createArm } = await load("gfx/anim/layers/cover/pose.js");
   const { forward } = await load("gfx/anim/locomotion/rig.js");
   const c = make(), P = snap();
-  while (P.state.phase === "presnap" || P.state.t < 0.5) P.tick();
+  P.until((s) => s.phase !== "presnap" && s.t >= 0.5, "0.5 s");
   const m = c.update({ state: P.state, theme: env.theme, now: 1, lead: 0, cut: true }).men.find((x) => x.coverage);
   const S = m.sk.sides[0], h = S.hand * 4, sh = S.arm.a * 3, reach = S.arm.lu + S.arm.ll;
   const rest = Float32Array.from(m.pose.q);
