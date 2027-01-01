@@ -814,6 +814,7 @@ export function planRoute(state, r, o = {}) {
     clock: o.clock ?? edge < 2, los: state.los, qx: q.x, qy: q.y, jet: !!r.jetSnap, body: { ...body },
     legs: null, k: 0, cutT: -9, rel: null, ready: false, readyT: Infinity, now: 0, d: 0, grow: 0, push: 0,
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
+    key: route.key, shot: false, burst: null, heldUp: false, sitY: null, eased: false,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
@@ -855,12 +856,18 @@ export function planRoute(state, r, o = {}) {
   schedule(r, 0);
 }
 
-// After a waypoint moved (a window picked against zone).
+// After a waypoint moved (a window picked against zone). A copy without
+// `breaks` gets new legs only.
 export function relayRoute(r) {
   const run = r.route.run;
   const L = run.legs[run.k];
   if (!L) return;
   const kept = run.legs.slice(0, run.k);
+  if (!r.breaks) {
+    const route = { ...r.route, key: r.route.key ?? run.key };
+    run.legs = kept.concat(layout(r, route, run, L.ax, L.ay, L.f ?? L.i));
+    return;
+  }
   if (run.cut != null) markBreak(r, run.legs[run.cut], run.now);
   const along = (r.x - L.ax) * L.ux + (r.y - L.ay) * L.uy;
   const moved = along > 0.5;
