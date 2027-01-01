@@ -174,7 +174,7 @@ export function steerRush(R, m, inp, T, W, s, dt, fresh, w) {
   const low = go(R.low, R.legs, 0.1, dt, fresh);
   inp.sink = lerp(inp.sink, low, w);
   const rate = go(R.pace, 1 + (R.rate - 1) * w, 0.06, dt, fresh);
-  paceSteps(R.steps, m.anim, inp, rate, w > 0.5 && R.gather.x > 0.4 && !W.hit);
+  paceSteps(R.steps, m.anim, inp, rate, w > 0.5 && R.gather.x > 0.4 && !W.hit && !(R.won >= 0 && W.t - R.shown < 0.4));
 }
 
 // Fills R's carriage for this frame.
@@ -227,8 +227,12 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
     const soon = (1 - smooth(0.7, 1.1, R.eta)) * (R.shaped && R.won >= 0 ? Math.max(gains, 0.8 * (1 - smooth(4, 6, R.qd))) : gains) * meets * (1 - smooth(6, 8, R.qd));
     // Close by, unless he has run past and is going away.
     const by = 1 - smooth(1, 3, -R.closing);
-    gG = Math.max(soon, (1 - smooth(2, 3.4, R.qd)) * by);
-    wG = Math.max((1 - smooth(0.6, 0.95, R.eta)) * gains * meets * (1 - smooth(5.5, 7.5, R.qd)), (1 - smooth(1.8, 3, R.qd)) * by);
+    // With a blocker still to meet he rushes that man first, however
+    // near a quarterback under center stands.
+    if (R.loose || R.won >= 0 || R.held) {
+      gG = Math.max(soon, (1 - smooth(2, 3.4, R.qd)) * by);
+      wG = Math.max((1 - smooth(0.6, 0.95, R.eta)) * gains * meets * (1 - smooth(5.5, 7.5, R.qd)), (1 - smooth(1.8, 3, R.qd)) * by);
+    }
     const B = s.breakdowns ? breakdownAt(s, p.id, W.t) : null;
     if (B) { gG = 1; wG = Math.max(wG, smooth(0, 0.2, W.t - B.t0)); }
     gG *= facing; wG *= facing;
@@ -316,8 +320,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   R.legs = lerp(lerp(0.04, 0.015, sp) + Math.max(0.03 * drive, 0.02 * bend), 0.05, gather) * (1 - 0.6 * spent);
   // Quicker, shorter steps over a wider base as he gathers for the hit.
   // Driving out he keeps his full stride, which a block taking him over
-  // carries on from.
-  const run = smooth(1.2, 3, v) * (1 - spent);
+  // carries on from, and so he does while a block still lets go of him.
+  const out = R.won >= 0 ? smooth(0.2, 0.5, since) : R.held ? 0 : 1;
+  const run = smooth(1.2, 3, v) * (1 - spent) * out;
   R.rate = 1 + run * 0.35 * gather * (1 - 0.5 * sprint);
   R.spread = 0.15 * gather * (1 - spent) * (1 - 0.3 * sprint);
 

@@ -225,6 +225,16 @@ test("a rusher rips free, gathers to hit and eases off after the throw", () => {
   assert.ok(r.R.hug < 0.1 && r.R.spent.x > 0.8);
 });
 
+test("a rusher with a blocker still to meet does not gather", () => {
+  const r = rusher({ phase: "approach", blockerId: "a", edge: false, move: "power" }, "DL");
+  Object.assign(r.m.intent, { x: 0, y: 4 });
+  r.go(20, down);
+  assert.ok(r.R.qd < 3 && r.R.gather.x < 0.05 && r.R.hug < 0.05, `gather ${r.R.gather.x}, wrap ${r.R.hug}`);
+  r.m.it.p.rush.phase = "free";
+  r.go(15, (I) => { I.vy = -2; I.y += I.vy * DT; });
+  assert.ok(r.R.gather.x > 0.7, `gather ${r.R.gather.x}`);
+});
+
 test("tilt leans him over planted feet", async () => {
   const [core, gltf, lib, sk] = await Promise.all(["gfx/anim/core.js", "gfx/anim/gltf.js", "gfx/anim/locomotion/library.js", "gfx/anim/skeleton.js"].map(load));
   const models = { receiver: await gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) };
