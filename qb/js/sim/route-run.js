@@ -381,6 +381,7 @@ function mkLeg(run, a, i, j, ax, ay, bx, by, prev) {
     v: run.cruise, vEnd: run.cruise, lead: 0, dec: a.decel * RUN.brakeStop, lat: a.lat * 0.7,
     kind: null, turn: 0, hold: 0, holdFor: 0, drive: RUN.drive * run.body.drive, end: null, back: false,
     style: run.styles[i] ?? 0.5, wall: null, drawn: l, b: -1, quiet: false, used: 0,
+    f: null, d0: 0, up: false, pivot: false, vEst: 0, vIn: 0,
   };
 }
 
@@ -1561,7 +1562,18 @@ function closest(A, B, from) {
 export function spaceRoutes(state) {
   const rs = state.receivers.filter((r) => r.route && r.route.run);
   if (rs.length < 2) return;
-  const tr = rs.map((r) => dryRun(r));
+  // Only men whose paths come near each other's need a dry run.
+  const boxes = rs.map(reachOf);
+  const near = rs.map(() => false);
+  for (let i = 0; i < rs.length; i++) {
+    for (let j = i + 1; j < rs.length; j++) {
+      const A = boxes[i];
+      const B = boxes[j];
+      if (A[0] < B[1] && B[0] < A[1] && A[2] < B[3] && B[2] < A[3]) near[i] = near[j] = true;
+    }
+  }
+  if (!near.includes(true)) return;
+  const tr = rs.map((r, i) => (near[i] ? dryRun(r) : []));
   for (let round = 0; round < 2; round++) {
     let any = false;
     for (let i = 0; i < rs.length; i++) {
@@ -1581,6 +1593,24 @@ export function spaceRoutes(state) {
     }
     if (!any) break;
   }
+}
+
+// The ground his legs cover in the first 40 yards: [x0, x1, y0, y1].
+function reachOf(r) {
+  const box = [r.x, r.x, r.y, r.y];
+  let left = 40;
+  for (const L of r.route.run.legs) {
+    const l = Math.min(left, L.l);
+    const x = L.ax + L.ux * l;
+    const y = L.ay + L.uy * l;
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.max(box[1], x);
+    box[2] = Math.min(box[2], y);
+    box[3] = Math.max(box[3], y);
+    left -= l;
+    if (left <= 0) break;
+  }
+  return [box[0] - 2.5, box[1] + 2.5, box[2] - 2.5, box[3] + 2.5];
 }
 
 function dryRun(r) {
