@@ -1,6 +1,7 @@
 import { clamp, lerp } from "./geom.js";
 import { hypot } from "./math.js";
 import { createRng } from "./rng.js";
+import { FIELD_WIDTH } from "./field.js";
 import { ROUTES, SIDELINE_OUTLET, buildRoutePath } from "./routes.js";
 import { runsRoute, planRoute } from "./route-run.js";
 
@@ -24,15 +25,15 @@ export const SHIFT = 0.5;
 
 // Overrides of DROPS. `gun` and `center` override further by alignment.
 // Straight drops are sized to the foot plants counted on tape: about 1, 1.5
-// and 3.2 yards from the gun, 3, 5.2 and 6.8 from under center, at 3.65
+// and 3.2 yards from the gun, 3, 5.4 and 6.8 from under center, at 3.65
 // plants a second. `go` shifts the start, `wide` and `long` are the spread
 // in yards and seconds either way, and `most` the most hitches it takes.
 export const TIMED = {
   gun1: { setDepth: 6.1, setTime: 1.55, hitches: 1, beat: 0.42, steps: 1, go: 0, wide: 0.2, long: 0.08, most: 1 },
   gun3: { setDepth: 6.55, setTime: 1.8, hitches: 2, beat: 0.45, steps: 3, go: 0.02, wide: 0.3, long: 0.1, most: 3 },
-  gun5: { setDepth: 8.2, setTime: 2.22, hitches: 3, beat: 0.45, steps: 5, go: -0.04, wide: 0.5, long: 0.14, most: 3 },
+  gun5: { setDepth: 8.2, setTime: 2.22, hitches: 3, beat: 0.45, steps: 5, go: -0.04, wide: 0.6, long: 0.14, most: 3 },
   uc3: { setDepth: 3.9, setTime: 1.52, hitches: 1, beat: 0.45, steps: 3, go: 0.02, wide: 0.2, long: 0.05, most: 2 },
-  uc5: { setDepth: 6.1, setTime: 2.08, hitches: 2, beat: 0.45, steps: 5, go: 0, wide: 0.35, long: 0.1, most: 3 },
+  uc5: { setDepth: 6.35, setTime: 2.08, hitches: 2, beat: 0.45, steps: 5, go: 0, wide: 0.35, long: 0.1, most: 3 },
   uc7: { setDepth: 7.7, setTime: 2.5, hitches: 3, beat: 0.45, steps: 7, go: 0, wide: 0.4, long: 0.1, most: 3 },
   zoneRead: { setDepth: 5.0, setTime: 0.7, mesh: 1.1, steps: 1 },
   rpo: { setDepth: 5.4, setTime: 0.8, mesh: 1.0, steps: 1 },
@@ -58,7 +59,6 @@ export const DROP = {
   keep: 0.9, // how far off the called count may be and still stand
   stride: { gun: 0.62, center: 1.05 }, // yards a step
   set: 0.25, // seconds before the top that his feet are set to throw
-  deep: { by: 1.0, longer: 0.36, steps: 7 }, // a gun drop built on a deep in-breaker
 };
 
 // Concepts whose routes now break later than their called drop allows.
@@ -66,8 +66,6 @@ export const REFIT = {
   smash: { gun3: "gun5" },
   texas: { gun3: "gun5" },
 };
-// Concepts whose five-step gun drop goes deeper, for a deep in-breaker.
-export const DEEPER = { dagger: true };
 
 // The drop the engine plays for a concept called with `key`.
 export function refitDrop(concept, key, play = null) {
@@ -240,13 +238,7 @@ export function varyDrop(state) {
   if (d.straight) {
     // A deeper drop takes longer, so the pace of his feet holds.
     const u = rng.range(-1, 1) * 0.75 + rng.range(-1, 1) * 0.25;
-    const v = { ...d, varied: true, setDepth: d.setDepth + u * d.wide, setTime: d.setTime + u * d.long + rng.range(-DROP.loose, DROP.loose) };
-    if (state.dropKey === "gun5" && !state.setup.customPlay && DEEPER[state.concept]) {
-      v.setDepth += DROP.deep.by;
-      v.setTime += DROP.deep.longer;
-      v.steps = DROP.deep.steps;
-    }
-    state.drop = v;
+    state.drop = { ...d, varied: true, setDepth: d.setDepth + u * d.wide, setTime: d.setTime + u * d.long + rng.range(-DROP.loose, DROP.loose) };
     return;
   }
   state.drop = { ...d, varied: true, setDepth: d.setDepth + rng.range(-0.3, 0.3), setTime: d.setTime + rng.range(-0.08, 0.08) };
@@ -324,11 +316,13 @@ export const RHYTHM = {
   // Routes that hold the last beat out and stretch the beats apart.
   late: { dig: true, daggerDig: true, basic: true, curl: true, comeback: true, angle: true, out: true },
   reads: 3, // reads that count toward holding it out
+  hold: 0.15, // seconds the last beat is held past such a route's moment
   stretch: 0.52, // longest even gap between beats
+  until: 3.9, // latest the stretch carries the last beat
   least: 0.36, // shortest gap once a beat leans to a route
   widest: 0.6, // and longest
   lean: 0.1, // most a beat leans toward a route's moment
-  extra: 0.2, // how far past the last beat a route asks for one more hitch
+  extra: 0.1, // how far past the last beat that asks for one more hitch
 };
 
 // The press that throws `key` on time, as the route is drawn: no coverage,
@@ -373,8 +367,9 @@ export function planBeats(state) {
   const top = d.setTime;
   let n = d.hitches;
   let gap = d.beat;
-  while (n < (d.most || n) && late > top + n * gap + R.extra) n++;
-  if (late > top + n * gap) gap = Math.min(R.stretch, (late - top) / n);
+  while (n < (d.most || n) && late + R.hold > top + n * gap + R.extra) n++;
+  const want = Math.min(late + R.hold, R.until);
+  if (want > top + n * gap) gap = Math.min(R.stretch, (want - top) / n);
   const beats = [top];
   for (let i = 1; i <= n; i++) {
     const even = top + i * gap;
@@ -382,7 +377,7 @@ export function planBeats(state) {
     for (const m of moments) if (Math.abs(m - even) < gap / 2 && (near === null || Math.abs(m - even) < Math.abs(near - even))) near = m;
     let lean = near === null ? 0 : clamp(near - even, -R.lean, R.lean);
     // The last beat never comes in on the top, or ahead of a late route.
-    if (i === n && (n === 1 || late > even - R.extra)) lean = Math.max(lean, 0);
+    if (i === n && (n === 1 || want > even - 0.2)) lean = Math.max(lean, 0);
     beats.push(clamp(even + lean, beats[i - 1] + R.least, beats[i - 1] + R.widest));
   }
   state.beats = beats;
@@ -399,16 +394,16 @@ export const FEET = {
   hitchT: 0.45, // over this many seconds
   spread: 0.25, // share either way
   lead: 0.28, // seconds before a beat that its hitch starts
-  first: 0.12, // least seconds from the top to the first move
-  rest: 0.08, // least seconds between moves
-  idle: 0.7, // seconds between moves past the last beat
+  first: 0.08, // least seconds from the top to the first move
+  rest: 0.04, // least seconds between moves
+  idle: 0.75,// seconds between moves past the last beat
   idleFor: 3, // seconds past the last beat that he keeps working
   slide: 0.2,  // share of moves that go sideways
   slideLen: 0.45,
-  wide: 0.8, // most yards off his set point sideways
-  most: 1.6, // most yards up from it
+  wide: 0.9, // most yards off his set point sideways
+  most: 1.8, // most yards up from it
   climb: 1.1, // yards a climb gains
-  climbT: 0.7,
+  climbT: 0.75,
   climbSide: 0.35, // and sideways, away from the edge that is deeper
   climbFrom: 1.5, // an edge this close to his depth calls for a climb
   climbLeast: 0.65, // a climb shorter than this is a hitch
@@ -445,6 +440,7 @@ function nextMove(state, qb, t) {
   const f = state.feet || (state.feet = { n: 0, at: state.drop.setTime + F.first, climbed: false });
   if (t < f.at) return null;
   const k = f.n++;
+  const idle = t >= beats[beats.length - 1] - F.lead - 0.2;
   // The next move leads into the next beat, then keeps an easy rhythm.
   let due = beats[beats.length - 1] + F.idle;
   for (let i = 1; i < beats.length; i++) {
@@ -453,7 +449,7 @@ function nextMove(state, qb, t) {
       break;
     }
   }
-  if (t >= beats[beats.length - 1] - F.lead - 0.2) due = t + F.idle;
+  if (idle) due = t + F.idle;
   f.at = due;
   const rng = createRng(`${state.setup.seed ?? 1}:hitch:${k}`);
   const vary = 1 + rng.range(-F.spread, F.spread);
@@ -463,18 +459,19 @@ function nextMove(state, qb, t) {
   const off = qb.x - state.setPoint.x;
   const rush = readRush(state, qb);
   const room = Math.min(rush.ahead - F.room, F.most - up);
-  const back = Math.abs(off) > 0.25 ? -Math.sign(off) : sway < 0 ? -1 : 1;
+  // He keeps sliding one way until he runs out of room.
+  const back = Math.abs(off) > F.wide * 0.5 ? -Math.sign(off) : Math.abs(off) > 0.15 ? Math.sign(off) : sway < 0 ? -1 : 1;
   if (!f.climbed && t >= state.drop.setTime + F.climbAfter && rush.edge < F.climbFrom && room >= F.climbLeast) {
     f.climbed = true;
     const len = Math.min(room, F.climb * (0.8 + 0.2 * vary));
-    const T = F.climbT * clamp(len / F.climb, 0.85, 1.15);
+    const T = F.climbT * clamp(0.4 + 0.6 * (len / F.climb), 0.8, 1.15) * (0.9 + 0.1 * vary);
     const dx = clamp(off - rush.side * F.climbSide * (0.6 + 0.4 * Math.abs(sway)), -F.wide, F.wide) - off;
     return { t0: t, t1: t + T, dx, dy: len, kind: "climb" };
   }
   const len = Math.min(F.hitch * vary, rush.ahead - F.tight, F.most - up);
   if (len < 0.2 || roll < F.slide) {
-    const dx = clamp(off + back * F.slideLen * vary, -F.wide, F.wide) - off;
-    return { t0: t, t1: t + F.hitchT, dx, dy: clamp(rush.ahead - F.tight, 0, 0.08), kind: "slide" };
+    const dx = clamp(off + back * F.slideLen * vary * (idle ? 0.7 : 1), -F.wide, F.wide) - off;
+    return { t0: t, t1: t + F.hitchT * (idle ? 1.2 : 1), dx, dy: clamp(Math.min(rush.ahead - F.tight, F.most - up), 0, 0.12), kind: "slide" };
   }
   return { t0: t, t1: t + F.hitchT, dx: sway * 0.1, dy: len, kind: "hitch" };
 }
@@ -511,4 +508,31 @@ export function driftShare(state) {
   if (!state.hitch || state.platform !== "set") return 1;
   const sp = hypot(state.qb.vx, Math.max(0, state.qb.vy));
   return sp > FEET.calm ? FEET.calm / sp : 1;
+}
+
+// ---------------------------------------------------------------- splits
+
+// A little spread in how wide receivers line up. Nobody crosses one of the
+// widths at which the defense or the box count reads him differently.
+export const SPLIT = { wide: 0.6, slot: 0.4, guard: 0.3, lines: [3, 4.5, 5, 5.8, 6, 8, 12, 14], edge: 4.5 };
+
+// `align` is alignFormation's list for `form`; `key` and `play` the call.
+export function spreadSplits(align, form, ballX, seed, key, play) {
+  if (!key || !TIMED[key] || !onNewClock(key, play) || key === "handoff" || !form || !form.skill) return align;
+  const rng = createRng(`${seed ?? 1}:split`);
+  for (const a of align) {
+    const u = rng.range(-1, 1);
+    const sk = form.skill.find((k) => k.role === a.role);
+    const by = sk && (sk.align === "wide" || sk.align === "slot") ? SPLIT[sk.align] : 0;
+    if (!by) continue;
+    const off = Math.abs(a.x - ballX);
+    let to = off + u * by;
+    for (const L of SPLIT.lines) {
+      if (off >= L) to = Math.max(to, Math.min(off, L + SPLIT.guard));
+      else to = Math.min(to, Math.max(off, L - SPLIT.guard));
+    }
+    const x = ballX + Math.sign(a.x - ballX) * to;
+    a.x = clamp(x, Math.min(a.x, SPLIT.edge), Math.max(a.x, FIELD_WIDTH - SPLIT.edge));
+  }
+  return align;
 }

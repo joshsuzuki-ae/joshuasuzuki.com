@@ -5,7 +5,7 @@ import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
 import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop, dropStep, rollStep, pocketStep } from "./play-clock.js";
-import { refitDrop, fitDrop, planBeats } from "./play-clock.js";
+import { refitDrop, fitDrop, planBeats, spreadSplits } from "./play-clock.js";
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
@@ -107,6 +107,7 @@ export function createSnap(setup) {
   const formDef = resolveFormation(setup.formation, setup.alignment);
   state.formDef = formDef;
   const align = alignFormation(setup.alignment ? formDef : setup.formation, dir, ballX, los, { condensed: !!(setup.alignment ? formDef.condensed : book && book.condensed) });
+  if (!setup.alignment && !setup.customPlay && !(book && book.condensed) && CONCEPTS[setup.concept]) spreadSplits(align, formDef, ballX, setup.seed, dropFor(setup.concept, setup.formation), CONCEPTS[setup.concept]);
   for (const a of align) {
     const pos = a.pos;
     const p = createPlayer({ id: `o_${a.label}`, side: "O", pos, role: a.role, label: a.label, x: a.x, y: a.y, num: JERSEYS[a.label], presnap: true });
