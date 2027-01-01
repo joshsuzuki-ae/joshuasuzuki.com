@@ -239,7 +239,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     on(EV.TOUCHDOWN, (d) => (d.kind === "complete" || (thrown && d.kind === undefined)) && contact());
   }
   on(EV.INCOMPLETE, () => fx("bounce"));
-  on(EV.TACKLE_MISS, () => fx("hit"));
+  on(EV.TACKLE_MISS, () => hit || fx("hit"));
   on(EV.CONTACT, (d) => {
     if (hit) return;
     hit = true;

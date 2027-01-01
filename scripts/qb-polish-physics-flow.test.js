@@ -194,8 +194,11 @@ test("a tackle after the catch is heard once, at contact", () => {
   assert.ok(r, "a catch with a tackle");
   const T = r.app.state.tackle;
   assert.equal(r.of(EV.CONTACT)[0].more.kind, "complete");
+  // (A tackle missed on the same tick has its own hit.)
   const hits = r.of("sfx:hit").filter((e) => e.t >= T.t0 - 1e-6);
-  assert.deepEqual(hits.map((e) => e.phase), ["yac"]);
+  const misses = r.of(EV.TACKLE_MISS).filter((e) => e.t >= T.t0 - 1e-6);
+  assert.ok(hits.every((e) => e.phase === "yac"));
+  assert.ok(hits.length >= 1 && hits.length <= 1 + misses.length, `${hits.length} hits`);
 });
 
 test("once he is hit his controls and cues are off", () => {
