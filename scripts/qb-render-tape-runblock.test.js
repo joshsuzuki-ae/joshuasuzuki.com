@@ -422,3 +422,24 @@ test("feet step across the handover into and out of a stalk block", () => {
     assert.ok(now.jerk < 0.1, `${how}: jerks ${now.jerk}`);
   }
 });
+
+test("a replayed blend takes the short way when the arm under it is unlike the recorded one", () => {
+  const A = { x: 20, y: 40, vx: 0, vy: 0, yaw: 1.57 }, B = { x: 20, y: 41, vx: 0, vy: 0, yaw: -1.57 };
+  const c = M.pair.runBlock({ kind: "block", builds: ["lineman", "lineman"], seed: 2, a: A, b: B, tech: "drive" });
+  for (let i = 0; i < 40; i++) c.step(A, B, null);
+  const P = c.poses[1].clone(), arm = M.rig.B.upperarm_l, hand = M.rig.B.hand_l;
+  // The same pose with the left arm turned `by` radians about one axis.
+  const turned = (by) => {
+    const Q = P.clone(), s = Math.sin(by / 2), k = Math.cos(by / 2);
+    for (let j = arm; j <= hand + 1; j++) { const [x, y, z, w] = P.q[j]; Q.q[j] = [k * x + s * w, k * y - s * z, k * z + s * y, k * w - s * x]; Q.place(j); }
+    return Q;
+  };
+  const way = M.rig.blendWay(turned(4), turned(1.2)), kept = M.rig.followWay(way);
+  let was = null, went = 0;
+  for (let i = 0; i <= 30; i++) {
+    const u = i / 30, h = M.rig.blendPose(M.rig.blankPose(P.build), P, turned(1.2), u, null, kept).p[hand];
+    if (was) went += Math.hypot(h[0] - was[0], h[1] - was[1], h[2] - was[2]);
+    was = h.slice();
+  }
+  assert.ok(went < 1, `the hand went ${went} yd round`);
+});
