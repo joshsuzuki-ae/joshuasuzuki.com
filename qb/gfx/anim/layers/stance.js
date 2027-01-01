@@ -249,7 +249,7 @@ export default function create() {
       else if (mode === "cover" && p.side === "D") P.hold = 0.1;
       if (mode === "cover" && p.side === "O") P.hold = 0.15;
       // Downhill he drives through his first steps before he is let go.
-      if (P.opens > 0) { P.hold = 0.34 + (j - 0.5) * 0.06; P.fade = 0.3; }
+      if (P.opens > 0) { P.hold = 0.34 + (j - 0.5) * 0.06; P.fade = G.laid ? 0.25 : 0.3; }
     }
   }
 

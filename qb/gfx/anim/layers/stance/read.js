@@ -48,8 +48,9 @@ export function downhillAt(s, p, x, y) {
 const laid = (X) => Number.isFinite(X.go) && X.go >= 0 && Number.isFinite(X.reach) && X.reach > 0;
 // When the back's planned path sets off, or -1.
 export const meshGo = (s) => { const X = meshOf(s); return X && Number.isFinite(X.go) && X.go >= 0 ? X.go : -1; };
-// When he opens his arms for a handoff at `at`.
-export const opensAt = (s, at) => { const X = meshOf(s); return X && laid(X) ? Math.min(at, X.reach - 0.05) : at - OPENS; };
+// When he opens his arms for a handoff at `at`. On a laid path they are
+// open by the time the quarterback reaches out.
+export const opensAt = (s, at) => { const X = meshOf(s); return X && laid(X) ? Math.min(at, X.reach - 0.12) : at - OPENS; };
 // The jab the wrong way his path opens with, { t0, t1, dx, dy }, or null.
 export function jabOf(s) {
   const X = meshOf(s), j = X && X.jab;

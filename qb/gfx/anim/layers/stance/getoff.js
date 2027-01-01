@@ -687,7 +687,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   G.open += ((G.way && (G.waitsTo < 0 || !G.job) ? 1 : 0) - G.open) * kq;
   if (G.jab1 > 0) {
     const q = (t - G.jab0) / (G.jab1 - G.jab0);
-    G.jabW += ((q > 0 && q < 1 ? smooth(0, 0.35, q) * (1 - smooth(0.5, 0.95, q)) : 0) - G.jabW) * (dt > 0 ? damp(0.05, dt) : 1);
+    G.jabW += ((q > 0 && q < 1 ? smooth(0, 0.25, q) * (1 - smooth(0.4, 0.8, q)) : 0) - G.jabW) * (dt > 0 ? damp(0.05, dt) : 1);
   }
   // How far across the line he is going.
   const c0 = Math.cos(G.h0), n0 = Math.sin(G.h0), sp0 = G.v * G.k;
@@ -738,7 +738,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
       if (meet > 0) goal += wrap(face - goal) * meet;
     }
   } else if (G.jab1 > 0 && t < G.jab1) {
-    goal = G.h0 + G.jabS * 0.3 * G.jabW;
+    goal = G.h0 + G.jabS * 0.45 * G.jabW; turn = 8;
   } else if (G.loads && G.laid && sp0 > 0.3) {
     // A back crossing over opens his hips the way he goes.
     const r = wrap(face - G.h0), way = clamp(wrap(Math.atan2(G.vy, G.vx) - G.h0), -1.3, 1.3);
@@ -775,7 +775,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     lean += 0.14 * (1 - smooth(0.1, 0.45, tt)) - 0.06 * G.strike;
     // Giving ground on a run he still keeps his pads over his toes.
     lean -= 0.1 * back; hip += 0.03 * back; z += 0.04 * fwd;
-    if (runs) { hip = lerp(hip, 1.0, G.open * (1 - G.strike)); lean = lerp(lean, 0.52, G.open * (1 - G.strike)); z = lerp(z, 0.04, G.open); }
+    if (runs) { hip = lerp(hip, G.job ? 0.97 : 1.0, G.open * (1 - G.strike)); lean = lerp(lean, G.job ? 0.62 : 0.52, G.open * (1 - G.strike)); z = lerp(z, 0.04, G.open); }
     else if (G.way === "zone") lean -= 0.06 * G.open;
     if (G.way === "down") lean += 0.05 * G.open;
     else if (G.job === "hinge") { lean -= 0.1; hip += 0.03; }
