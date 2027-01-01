@@ -1,7 +1,7 @@
 // The pass in the air as it is drawn, shared by everyone going for it.
 // While it flies this reads only the shape of the throw and the players
 // on screen. How it ended is read once it has.
-import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { ballHeightAt, meetSpot } from "../../../../js/sim/ball.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
 import { steer, integrate } from "../../../../js/sim/players.js";
@@ -368,7 +368,10 @@ function runOut(f, s, p, out, def, n, el) {
   g.x = p.x; g.y = p.y; g.vx = out.vx; g.vy = out.vy; g.facing = out.face; g.side = p.side;
   g.fatigue = p.fatigue ?? 1; g.held = 1; g.down = s.tape ? 0 : p.down || 0; g.faceTarget = null;
   ahead.ball.T = f.T; ahead.qb.x = f.fx; ahead.qb.y = f.fy;
-  const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
+  // A receiver beaten by a miss heads for a spot off the ball. (meetSpot
+  // writes to the ball until the simulation has settled `short`.)
+  const b = s.ball, to = !def && b && b.short && b.targetId === p.id ? meetSpot(s, p) : null;
+  const bx = clamp(to ? to.x : f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(to ? to.y : f.ty, END_LINE_OPP - 0.4);
   const react = def && p.ai && p.ai.ballReact > 0 ? p.ai.ballReact + 0.18 : 0;
   const r = def && own && f.rec ? f.rec.p : null;
   ahead.ball.targetId = r ? "r" : ""; ahead.los = s.los || 0;
