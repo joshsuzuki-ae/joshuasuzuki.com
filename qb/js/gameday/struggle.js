@@ -91,8 +91,8 @@ export function struggleFace(state, p) {
 
 const off = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-// The head of the man the camera sits in, going down and lying there after
-// a hit from the side (most sacks now). Nobody sees it but him. It is kept
+// The head of the man the camera sits in, down after a hit from the side
+// (most sacks now). Nobody sees it but him. It is kept
 // within `HELD` radians of downfield, so that a view following it is never
 // drawn round past a quarter turn, where it takes the head for one tipped
 // over the top, and has time to come back downfield as he gets up. The
@@ -109,8 +109,10 @@ export function holdHead(J, held, u, back, len) {
   held.off = was + off(yaw - UP, was);
   const far = Math.abs(held.off), soft = HELD / 2;
   const kept = far <= soft ? far : soft + soft * Math.tanh((far - soft) / soft);
-  // (Eased in as he starts down, before a view follows his head.)
-  const k = Math.min(1, Math.max(0, u / 0.25));
+  // (Left alone for the first part of the fall. Going onto his back it
+  // comes round before his face is to the sky and a view stops following
+  // it; on his front, slowly as he lies, before he may get up at 3.5 s.)
+  const k = Math.min(1, Math.max(0, back ? (u - 0.4) / 0.25 : (u - 1) / 2.3));
   const by = -Math.sign(held.off) * (far - kept) * k * k * (3 - 2 * k);
   held.yaw = yaw + by;
   if (by === 0) return J;
