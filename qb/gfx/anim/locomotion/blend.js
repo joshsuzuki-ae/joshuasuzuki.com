@@ -5,7 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
-import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, swingAbout, outrun, overStride } from "./gait-drive.js";
+import { TUNE, clipGait, hardStart, spent, startRate, overStart, startTip, overOther, swingAbout, outrun, overStride, ladderGait, speedFor, cadAt, leanAt, between, ROW, LEAN, BACK, FORE, MID } from "./gait-drive.js";
 import { createHandoff, handoffDue, beginHandoff, stepHandoff, overHandoff, handoffTip } from "./gait-handoff.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
@@ -177,9 +177,11 @@ export function createBlend(a) {
       const slow = 1 - smooth(2.5, 4.5, v), h = 0.025 + 0.05 * slow, most = (40 - 34 * slow) * h * 1.44;
       u = spring(ease, Math.max(v, ease.x - most), h, dt);
     } else u = ease.x;
-    let i = pick(lad, u);
-    c0 = lad[i]; c1 = lad[Math.min(i + 1, lad.length - 1)]; w = mixOf(c0, c1, u);
-    if (G) { plan(G, v, u); i = pick(lad, mix.cu); c0 = lad[i]; c1 = lad[Math.min(i + 1, lad.length - 1)]; w = mixOf(c0, c1, mix.cu); }
+    let cu = u;
+    if (G) { if (u !== v) plan(G, v, u); cu = mix.cu; }
+    let i = pick(lad, cu);
+    c0 = lad[i]; c1 = lad[Math.min(i + 1, lad.length - 1)]; w = mixOf(c0, c1, cu);
+    const ci = i;
     let dur = c0.dur + (c1.dur - c0.dur) * w, dist = c0.speed * c0.dur * (1 - w) + c1.speed * c1.dur * w;
     duty = dutyOf(c0) + (dutyOf(c1) - dutyOf(c0)) * w;
     d0 = null;
@@ -196,7 +198,7 @@ export function createBlend(a) {
     st.freq = clamp(Math.pow(ratio, 0.7), 0.6, 1.35) / dur;
     if (E.live) st.freq *= E.cadence;
     st.nominal = st.freq * dist;
-    if (G) paced(G, v, dist, dt);
+    if (G) paced(G, v, dist, dt, ci, i);
     if (hand.c && G) G.wantTip = handoffTip(hand, G.wantTip, startTip(G, clipGait(L, hand.c), hand.t, hand.was + hand.age));
     // Steps asked for by a layer, shorter as they quicken.
     let rate = a.gait.rate;
@@ -206,41 +208,29 @@ export function createBlend(a) {
   }
 
   // ---- The driven gait (gait-drive.js).
-  const mix = { cu: 0, du: 0, cad: 0 };
-  let joining = false;
+  const mix = { cu: 0, du: 0, cad: 0, lc: 0, ld: 0 };
+  let joining = false, KC = null, KD = null;
   const hand = createHandoff();
-  // Speed on ladder `lad` whose cycles step `step` long.
-  function speedFor(lad, step) {
-    const n = lad.length;
-    if (n < 2 || step <= clipGait(L, lad[0]).step) return lad[0].speed;
-    for (let i = 1; i < n; i++) {
-      const s1 = clipGait(L, lad[i]).step;
-      if (step <= s1) { const s0 = clipGait(L, lad[i - 1]).step; return lad[i - 1].speed + ((lad[i].speed - lad[i - 1].speed) * (step - s0)) / Math.max(1e-3, s1 - s0); }
-    }
-    return lad[n - 1].speed;
-  }
-  function readAt(lad, v, key) {
-    const i = pick(lad, v), x = lad[i], y = lad[Math.min(i + 1, lad.length - 1)];
-    const p = clipGait(L, x)[key];
-    return p + (clipGait(L, y)[key] - p) * mixOf(x, y, v);
-  }
   function plan(G, v, u) {
-    if (G.pace < 1e-3) { mix.cu = mix.du = u; mix.cad = 0; return; }
-    const lad = ladders[0], nat = readAt(lad, u, "cad");
+    if (!KC) { KC = ladderGait(L, ladders[0]); KD = ladderGait(L, drive); }
+    if (G.pace < 1e-3) { mix.cu = mix.du = u; mix.cad = 0; mix.lc = NaN; return; }
+    const nat = cadAt(KC, u);
     // Quicker than a cruise.
     mix.cad = nat + (Math.max(nat, G.cad) - nat) * G.pace;
     const step = Math.max(v, 0.5) / mix.cad;
-    mix.cu = u + (Math.max(Math.min(u, 3), speedFor(lad, step)) - u) * G.pace * TUNE.byStep;
-    mix.du = u + (speedFor(drive, step) - u) * G.pace;
+    mix.cu = u + (Math.max(Math.min(u, 3), speedFor(KC, step)) - u) * G.pace * TUNE.byStep;
+    mix.du = u + (speedFor(KD, step) - u) * G.pace;
+    mix.lc = NaN;
   }
   // Weight of the drive cycles that gives the lean asked for.
   function driven(G, v) {
     plan(G, v, v);
     if (G.lean < 1e-3) return 0;
-    const room = Math.max(0.2, readAt(drive, mix.du, "lean") - readAt(ladders[0], mix.cu, "lean"));
+    mix.lc = leanAt(KC, mix.cu); mix.ld = leanAt(KD, mix.du);
+    const room = Math.max(0.2, mix.ld - mix.lc);
     return clamp(G.lean / room, 0, 1) * smooth(0.6, 1.8, v);
   }
-  function paced(G, v, dist, dt) {
+  function paced(G, v, dist, dt, ci, di) {
     if (G.pace >= 1e-3) {
       const E = a.effort, style = E.live ? E.cadence : 1;
       st.freq += ((mix.cad / 2) * style - st.freq) * G.pace;
@@ -250,20 +240,20 @@ export function createBlend(a) {
       st.nominal = st.freq * dist * (duty / d);
       duty = d;
     }
-    const k = d0 ? st.drive : 0;
+    const k = d0 ? st.drive : 0, c = ci * ROW, e = di * ROW;
     G.tilt = -0.03 * G.calm; G.wantTip = G.wantOver = 0;
     if (G.lean >= 1e-3) {
-      const lc = readAt(ladders[0], mix.cu, "lean"), ld = d0 ? readAt(drive, mix.du, "lean") : lc, on = smooth(0.6, 1.8, v) * G.facing;
+      const lc = mix.lc === mix.lc ? mix.lc : between(KC, c, w, LEAN), ld = !d0 ? lc : mix.lc === mix.lc ? mix.ld : between(KD, e, dw, LEAN), on = smooth(0.6, 1.8, v) * G.facing;
       if (G.measured) {
         G.wantTip = clamp(G.lean - (ld - lc) * k, 0, TUNE.tip) * on;
-        const mc = readAt(ladders[0], mix.cu, "mid");
-        G.wantOver = overStride(G, d0 ? mc + (readAt(drive, mix.du, "mid") - mc) * k : mc) * on;
+        const mc = between(KC, c, w, MID);
+        G.wantOver = overStride(G, d0 ? mc + (between(KD, e, dw, MID) - mc) * k : mc) * on;
       } else G.tilt += clamp(G.lean - (ld - lc) * k, 0, TUNE.rest) * on;
     }
     G.keep = G.measured ? G.w : 0;
     if (G.pump < 0.005 && G.calm < 0.01 && G.swung) return;
-    let lo = readAt(ladders[0], mix.cu, "lo"), hi = readAt(ladders[0], mix.cu, "hi");
-    if (d0) { lo += (readAt(drive, mix.du, "lo") - lo) * k; hi += (readAt(drive, mix.du, "hi") - hi) * k; }
+    let lo = between(KC, c, w, BACK), hi = between(KC, c, w, FORE);
+    if (d0) { lo += (between(KD, e, dw, BACK) - lo) * k; hi += (between(KD, e, dw, FORE) - hi) * k; }
     swingAbout(G, lo, hi, dt);
   }
   function enter(mode, half) { if (mode !== "loco") { hand.c = null; a.raw.over = null; } st.mode = mode; st.age = 0; st.cut = half; st.wait = 0; st.go = 0; }
