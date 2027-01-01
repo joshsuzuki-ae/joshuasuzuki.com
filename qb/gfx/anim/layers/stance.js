@@ -324,7 +324,7 @@ export default function create() {
       if (P.log) logRelease(P.log, t, dx, dy, I.vx, I.vy, ox, oy);
       stepRelease(E, dx, dy, I.vx, I.vy, ox, oy, t, dt);
     } else stepRelease(E, 0, 9, I.vx, I.vy, 0, 0, t, dt); // out of sight
-    if (E.done && E.w <= 1e-3 && !E.fresh) endRelease(E, m.release);
+    if (E.done && E.w <= 1e-3 && !E.fresh && Math.abs(E.rise.x) + Math.abs(E.tip.x) + Math.abs(E.twist.x) < 4e-3) endRelease(E, m.release);
     else if (E.done && E.fresh) endRelease(E, m.release);
   }
 

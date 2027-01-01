@@ -602,7 +602,8 @@ function driveArm(s, i, p, amp, A, clear) {
   s[A0 + i * AN + CURL] = 0.45;
 }
 
-// Which way a run blocker is headed, read off his first steps.
+// Which way a run blocker is headed. A pull or a climb is one the play
+// names; a zone track is read off his first steps.
 function wayOf(G, tt) {
   if (G.way || G.v < 0.5 || tt > 0.5) return;
   const c = Math.cos(G.h0), n = Math.sin(G.h0), sp = G.v * G.k;
@@ -610,8 +611,7 @@ function wayOf(G, tt) {
   if (G.kind === "pull") { if (Math.abs(l) > 0.3) { G.way = "pull"; G.flow = side; } return; }
   if (G.kind === "climb") { G.way = "climb"; G.flow = Math.abs(l) > 0.25 ? side : 0; return; }
   if (!G.timed) return;
-  if (f < -0.25 && Math.abs(l) > 0.6 && !G.kind) { G.way = "pull"; G.flow = side; }
-  else if (Math.abs(l) > 0.5 && f > -0.3) { G.way = "zone"; G.flow = side; }
+  if (Math.abs(l) > 0.5 && f > -0.3) { G.way = "zone"; G.flow = side; }
 }
 
 // How far the left foot is ahead of the right.
@@ -713,8 +713,8 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
     const deep = (G.timed ? lerp(0.42, 0.76, G.hard) + lerp(-0.08, 0.04, smooth(0.05, 0.35, tt)) : lerp(0.56, 0.72, smooth(0.05, 0.4, tt))) - 0.1 * smooth(0.6, 1.2, tt) + G.j[4] * 0.05;
     hip = 1.07 + 0.03 * run + G.j[3] * 0.015; z = 0.04;
     lean = lerp(Math.max(from[LEAN], 0.36), deep, fwd * G.go);
-    // Contested, he comes up sooner.
-    if (G.pressed) { lean -= (0.12 * smooth(0.15, 0.5, tt) + 0.06 * Math.abs(G.rel)) * G.met; hip -= 0.02 * Math.abs(G.rel) * G.met; }
+    // Contested, he stays down and sinks a little into the move.
+    if (G.pressed) { lean -= 0.05 * Math.abs(G.rel) * G.met; hip -= (0.03 + 0.02 * Math.abs(G.rel)) * G.met; }
   } else if (G.loads) {
     // Downhill to the handoff: a patient start, pads over the toes.
     hip = 1.04 + 0.03 * run + G.j[3] * 0.015; z = 0.04;
