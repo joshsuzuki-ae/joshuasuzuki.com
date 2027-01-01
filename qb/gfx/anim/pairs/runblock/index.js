@@ -617,7 +617,7 @@ export function runBlock(spec) {
 
     // Keep trunks and helmets clear of each other.
     if (!out) {
-      const need = clamp(pressing(poses[0], poses[1], F, hard ? -0.04 + dealt * 0.025 : 0), 0, 0.5);
+      const need = clamp(pressing(poses[0], poses[1], F, hard ? -0.01 + dealt * 0.025 : 0), 0, 0.5);
       if (first) apartO.x = need;
       let ap = Math.max(0, to(apartO, need, need > apartO.x ? 30 : 8));
       if (need - 0.04 > ap) ap = apartO.x = lerp(ap, need - 0.04, 0.5);

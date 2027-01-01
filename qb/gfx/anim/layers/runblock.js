@@ -54,7 +54,7 @@ export default function create() {
       T, C: createShape(), R: createRead(), B, u: B.u, heavy, mode: NONE, was: null, age: 0,
       on: false, w: 0, arms: 1, fresh: true, set: false, steer: false, face: 0, faceV: 0, goal: 0, back: 0, stance: false, took: false, keeps: false,
       j0: jit(seed, 11), j1: jit(seed, 12), j2: jit(seed, 13), j3: jit(seed, 14),
-      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, ax: 0, ay: 0, track: UP, epoch, grip: null, placed: false, next: NONE, nextFor: 0, opened: false, steps: createSteps(), az: 0, vx: 0, vy: 0,
+      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, ax: 0, ay: 0, track: UP, epoch, grip: null, placed: false, next: NONE, nextFor: 0, opened: false, steps: createSteps(), az: 0, vx: 0, vy: 0, left: null,
       hands: [0, 1].map(() => { const h = {}; for (const k of HAND) h[k] = S(); return h; }),
     };
     for (const k of SPRINGS) o[k] = S();
@@ -145,6 +145,7 @@ export default function create() {
       if (R.mode !== o.next) { o.next = R.mode; o.nextFor = 0; }
       if ((o.nextFor += dt) < 0.15) R.mode = o.mode; else o.nextFor = 0;
     }
+    if (R.mode !== o.mode) o.left = !anew && o.mode === DOUBLE && R.mode === CLIMB ? o.was : null;
     if (R.mode !== o.mode) { o.age = cut ? Math.min(R.since, 2) : 0; o.mode = R.mode; } else o.age += dt;
     o.was = R.foe ? R.foe.p.id : null;
     o.has = R.foe ? seen(F, R.foe, cut, o) : false;
@@ -381,18 +382,20 @@ export default function create() {
       const mineFoe = dbl && it === foe;
       // His partner on a double team stands hip to hip with him.
       if (dbl && it === R.mate) continue;
+      // Coming off it, he slips past that defender with his pads down.
+      const past = !dbl && it !== foe && q.side !== p.side && (q.id === R.left || q.id === o.left) ? 1 - smooth(0.7, 1.3, o.age) : 0;
       if (f > -0.2 && f < OPEN && l < 1.2) {
         const closing = Math.max(0, ((I.vx - (q.vx || 0)) * hc + (I.vy - (q.vy || 0)) * hs) / k);
         // He keeps his pads down into the man he is about to hit.
-        const ahead = strikes && it === foe ? Math.max(0, f) + 0.9 : Math.max(0, f - Math.min(0.5, closing * 0.16)) + (mineFoe ? 1 : it === foe && !R.idle ? 0.3 : 0);
+        const ahead = strikes && it === foe ? Math.max(0, f) + 0.9 : Math.max(0, f - Math.min(0.5, closing * 0.16)) + (mineFoe ? 1 : it === foe && !R.idle ? 0.3 : past);
         // Pulling and climbing, he slips past his own men.
-        const by = (mode === PULL || mode === CLIMB) && q.side === p.side ? 0.6 : 1;
+        const by = (mode === PULL || mode === CLIMB) && q.side === p.side ? 0.6 : 1 - 0.4 * past;
         const aside = Math.max(smooth(0.5 * by, 1.2 * by, l), 1 - smooth(-0.1, 0.35, f));
         room = Math.min(room, ahead + (OPEN - ahead) * aside);
       }
       if (f < 2 && f > -2 && l < 2 && it.pose.kind !== "down") {
         const ex = dx - bx, ey = dy - by, d = hyp(ex, ey), lim = (q.side === p.side ? 0.8 : mineFoe ? 0.7 : CLOSE) * o.u;
-        if (q.side !== p.side && !mineFoe && !(strikes && it === foe)) crowd = Math.max(crowd, 1 - smooth(0.8, 1.4, Math.min(d, hyp(f, l))));
+        if (q.side !== p.side && !mineFoe && !(strikes && it === foe)) crowd = Math.max(crowd, (1 - past) * (1 - smooth(0.8, 1.4, Math.min(d, hyp(f, l)))));
         if (d < lim && d > 1e-3) {
           const give = (Math.min(GIVE * o.u, (lim - d) * 0.45) * smooth(0.05, 0.25, d)) / d;
           gx -= ex * give; gy -= ey * give;
@@ -495,7 +498,7 @@ export default function create() {
       go(o.lean, lean, 0.1, dt, fresh);
       go(o.sink, sink, 0.1, dt, fresh);
       go(o.swing, swing * (1 - 0.6 * gone) * clear, 0.12, dt, fresh);
-      go(o.guard, guard, guard > o.guard.x ? 0.06 : 0.12, dt, fresh);
+      go(o.guard, guard, guard > o.guard.x ? 0.06 : mode === CLIMB ? 0.08 : 0.12, dt, fresh);
       go(o.hit, hit * clear, hit > o.hit.x ? 0.05 : 0.12, dt, fresh);
       go(o.bank, bank * clear * (dbl ? 1 : smooth(0.8, 1.8, room)), 0.12, dt, fresh);
       go(o.aim, clamp(aim, -0.4, 0.4), t < 0.5 ? 0.06 : 0.12, dt, fresh);

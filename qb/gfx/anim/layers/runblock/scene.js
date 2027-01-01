@@ -18,7 +18,7 @@ export const createScene = () => ({
 });
 
 // What one blocker is about.
-export const createRead = () => ({ mode: NONE, kind: "", foe: null, mate: null, eye: null, d: 9, soon: 9, since: 0, way: 1, spare: false, gone: 0, sure: false, idle: false });
+export const createRead = () => ({ mode: NONE, kind: "", foe: null, mate: null, eye: null, d: 9, soon: 9, since: 0, way: 1, spare: false, gone: 0, sure: false, idle: false, left: null });
 
 const homeX = (p) => (p.home && Number.isFinite(p.home.x) ? p.home.x : p.x);
 const homeY = (p) => (p.home && Number.isFinite(p.home.y) ? p.home.y : p.y);
@@ -175,7 +175,7 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
   const p = it.p, s = W.s, r = W.mine.get(p.id) || null, kind = (R.kind = r ? r.kind : "");
   const C = W.call, v = hyp(vx, vy), wide = p.pos === "WR" || (!LINERS[p.pos] && p.pos !== "RB");
   R.foe = R.mate = R.eye = null; R.mode = NONE; R.d = R.soon = 9; R.since = r ? W.t - r.t0 : W.t; R.way = C.side; R.gone = 0;
-  R.spare = !wide && spare(W, it); R.sure = R.idle = false;
+  R.spare = !wide && spare(W, it); R.sure = R.idle = false; R.left = null;
   let f = r && r.on != null ? W.byId.get(r.on) || null : null;
   if (f && down(f)) f = null;
   const g0 = f ? gap(it, f) : 99;
@@ -302,7 +302,7 @@ function after(W, R, J, L, it, vx, vy, was, mode0) {
   const C = W.call, age = (R.since = W.t - L.t1);
   if (cameOff(W.s, L) && age < 2.5 && !W.over) {
     // Off a double team and up to the next level.
-    R.mode = CLIMB;
+    R.mode = CLIMB; R.left = L.on;
     let f = J && J.next != null ? up(W, J.next) : null;
     if (f && (W.held.has(f.p.id) || !seeking(W, it, f, vx, vy, was))) f = null;
     return f || sought(W, it, vx, vy, was, L.on) || (J ? null : backer(W, it, 7, was));
