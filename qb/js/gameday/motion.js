@@ -5,6 +5,7 @@ import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
+import { downhill, beforeHandoff } from "./handoff-time.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
@@ -478,6 +479,7 @@ const gave = (state) => state.phase === "dead" && !!state.rpoGave && !state.carr
 // quarterback has it out for him over his last few steps.
 function meshWith(state) {
   const b = riding(state) || gave(state) ? meshBack(state) : null;
+  if (b && beforeHandoff(state, b)) return null;
   return b && hypot2(state.qb.x - b.x, state.qb.y - b.y) < (state.drop.run ? 3.2 : 2.2) ? b : null;
 }
 
@@ -3540,7 +3542,7 @@ function target(p, ctx, r, now, keeps = true) {
     const side = qr < 0 ? -1 : 1;
     o.kind = "mesh";
     o.twist = 0;
-    if (speed < 2) {
+    if (speed < 2 && !(speed > 0.25 && downhill(state, p))) {
       // Set beside him, as in the gun.
       o.pelvisZ = 0.9;
       o.pitch = 0.3;
