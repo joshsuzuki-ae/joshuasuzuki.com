@@ -8,7 +8,7 @@
 // linebackers bite, coming some 2.4 yards by 2.1 s and getting back slowly.
 //
 // State a picture may read:
-//   s.playAction  { kind, side, rb, t, go, out, then, off, qb, at }
+//   s.playAction  { kind, side, rb, t, go, out, then, off, cross, qb, at }
 //   d.ai.bite     { on, t0, peak, t1, x, y, depth }
 
 import { clamp, lerp } from "./geom.js";
@@ -23,8 +23,9 @@ export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
   // digs have broken. `set` and `fake` are seconds added to the drop and
   // the fake (from the gun `fitGun` scales `set` and the fake keeps its
-  // time), `hitches` and `beat` the rhythm after it. `dig` is for concepts that carry a dig, `wheel` for a
-  // back's wheel out of the fake, `shot` for the rest.
+  // time), `hitches` and `beat` the rhythm after it. `dig` is for concepts
+  // that carry a dig, `wheel` for a back's wheel out of the fake, `shot`
+  // for the rest.
   digs: { dig: true, daggerDig: true, basic: true },
   fitGun: 0.6,
   fit: {
@@ -404,14 +405,12 @@ export function fakeRoll(state, p, dt) {
 // The back's route waits for his fake, within one call of planBodies.
 let held = null;
 
-// Plans a receiver's route, holding the faking back's until his fake is laid.
-export function planFakeRoute(state, r, o) {
+// Holds the faking back's route until his fake is laid. True when held.
+export function holdFakeRoute(state, r, o) {
   const F = state.playAction;
-  if (F && F.rb === r.id) {
-    held = { state, r, o };
-    return;
-  }
-  planRoute(state, r, o);
+  if (!F || F.rb !== r.id) return false;
+  held = { state, r, o };
+  return true;
 }
 
 // Share of his mesh speed at share u of the way in. `q` runs from -1 (a
