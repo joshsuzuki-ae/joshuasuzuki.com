@@ -36,7 +36,7 @@ export function fitHeight(C, m, th, pel, pq, feet, h, dt, first) {
   const swing = th.G && !th.G.drift && th.G.kind === "through" && f1.sw && f1.sw.cast && th.fu > th.G.steps[1][th.G.steps[1].length - 1].t0 ? f1.sw.u : -1;
   const most = L1.reach * 0.985, lim = top(hp1, a1, most);
   if (lim < goal) goal = lerp(Math.max(lim, goal - 0.08), goal, give);
-  const into = w * smooth(-0.62, -0.4, th.fu);
+  const into = w * smooth(-0.62, -0.4, th.fu) * (th.on2 ? smooth(0, 1, th.gw) : 1);
   let out = lerp(h, goal, into);
   // Eased a little before the plant so a change of footing does not knock.
   if (first || th.fitH === undefined) th.fitH = out;
@@ -112,6 +112,6 @@ export function fitLead(th, k) {
   const gw = th.gw || 0;
   if (th.G) th.lead = !th.G.drift;
   if (gw <= 0 || !th.lead) return k;
-  const w = gw * smooth(-0.6, -0.35, th.fu) * (1 - smooth(0.5, 0.8, th.t));
+  const w = gw * (th.on2 ? gw : 1) * smooth(-0.6, -0.35, th.fu) * (1 - smooth(0.5, 0.8, th.t));
   return k + wrap(th.aim - 0.35 - k) * 0.7 * w;
 }

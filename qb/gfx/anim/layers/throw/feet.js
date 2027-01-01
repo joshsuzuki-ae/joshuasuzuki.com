@@ -26,7 +26,7 @@ export function brakeOf(qb) {
 // when he goes too far or too far off the line of the throw.
 export function carryOn(at, rest, aim, k) {
   const dx = rest[0] - at[0], dy = rest[1] - at[1], n = hyp(dx, dy);
-  if (n / k > 0.8 || n < 1e-6 || (dx * Math.cos(aim) + dy * Math.sin(aim)) / n < 0.4) return null;
+  if (n / k > 0.8 || n < 1e-6 || (dx * Math.cos(aim) + dy * Math.sin(aim)) / n < lerp(0.2, 0.4, smooth(0.2, 0.5, n / k))) return null;
   // His weight is a little ahead of the spot as he lets go.
   const q = Math.max(0, 1 - (0.12 * k) / n);
   return { A: [at[0] + dx * (1 - q), at[1] + dy * (1 - q)], on: [dx * q, dy * q] };
@@ -113,6 +113,13 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
     front[0] = from[0][0]; front[1] = from[0][1]; front[2] = from[0][2];
     steps[0].push({ t0: u0 - 0.01, t1: u0, to: front, h: 0, heel: from[0][4] });
     down = u0;
+  } else if (on && !quick) {
+    // Taken up late out of a climb, the stride runs on a little and stops short.
+    down = Math.max(down, Math.min(-0.06, l0 + 0.3));
+    const trim = (a, b, most) => { const d = far(a, b), q = d > most ? most / d : 1; b[0] = lerp(a[0], b[0], q); b[1] = lerp(a[1], b[1], q); };
+    trim(from[0], front, Math.max(0.7, (3.4 * (down - l0)) / pace));
+    if (!backStill) trim(from[1], back, Math.max(0.4, (3 * (steps[1][0].t1 - u0)) / pace));
+    steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + far(from[0], front)), 0.05, 0.11) * (up0 ? 0.6 : 1), stride: true, tight: true, v: vel(0) });
   } else if (tight) steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + far(from[0], front)), 0.04, 0.11), stride: true, tight: true, v: vel(0) });
   else steps[0].push({ t0: l0, t1: down, to: front, h: clamp(S.lift * (0.6 + ff), 0.06, 0.14), stride: true, v: vel(0) });
 
