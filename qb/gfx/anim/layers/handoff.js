@@ -11,7 +11,7 @@ import { calmHands } from "./passer/hands.js";
 import { DOWNFIELD, bearing, hasExchange, planFor, createClock, timeIt, near } from "./handoff/plan.js";
 import { createSpace, spaceAt } from "./handoff/space.js";
 import { createGiver, shapeOf, shareAt, stepGiver } from "./handoff/giver.js";
-import { createHands, resetHands, backShare, layHands } from "./handoff/hands.js";
+import { createHands, resetHands, backShare, readyShare, layHands } from "./handoff/hands.js";
 import { handFeet } from "./handoff/body.js";
 
 const OURS = new Set(["ride", "mesh", "ball", "pocket", "flip", "rise", "qbGun", "qbUnder"]);
@@ -190,14 +190,14 @@ export default function create() {
       const q = F.man(X.qb), b = F.man(X.id);
       if (!q) { stop(); over = true; return; }
       const wq = w * (1 - held(q)), wbb = b ? back * (1 - held(b) * (setting(b) ? soft : 1)) : 0;
-      if (wq > 1e-3 || (b && backShare(X, K, t) * wbb > 1e-3)) {
+      if (wq > 1e-3 || (b && Math.max(backShare(X, K, t), readyShare(X, K, t)) * wbb > 1e-3)) {
         let aim = null;
         if (K.flip) { const ti = F.play.throwInfo, ball = F.play.ball, to = ti && (ti.aim || ball.aim || ball.target); if (to) aim = [to.x, to.y]; }
         H.face = steer; H.faceW = smooth(0, 1, steerW);
         layHands(H, q, b, X, shape, K, t, dt, fresh || q.cut || (!!b && b.cut), wq, wbb, aim);
         // Whoever eases his hands next starts from where they are drawn.
         if (q.calm && wq > 0) { q.calm.live = 0; calmHands(q.calm, q, false, dt); }
-      } else if (H.on || H.bon) resetHands(H);
+      } else if (H.on || H.bon || H.ron) resetHands(H);
       fresh = false;
       if (steerW > 0 || faceW > 0 || w > 0 || (b && backShare(X, K, t) * back > 1e-3)) return;
       const left = hyp(S.qx, S.qy) + hyp(S.bx, S.by) > 1e-3;
@@ -249,7 +249,7 @@ export default function create() {
     const I = m.intent, s = F.play, give = K.out === "give";
     const hit = I.down || I.rising > 0 || I.eyes || (give && !!tackleAt(s, t));
     const busy = BUSY.has(I.why) || (!first && held(m) > 0.3 && !setting(m));
-    soft = K.known ? smooth(K.c1, K.c1 + 0.25, t) : 0;
+    soft = K.known ? smooth(K.c1 - 0.05, K.c1 + 0.2, t) : 0;
     // Getting set to block, he finishes the fake first.
     const sets = I.why === "block" && !m.it.pose.engaged && (first || held(m) <= 0.3 || setting(m));
     if (hit || (busy && t > K.c1 + (sets ? 0.05 : -0.05)) || (quit && t < K.c0) || (s.phase === "dead" && !give)) backQuit = true;
@@ -286,7 +286,9 @@ export default function create() {
       const way = near(bearing(I.vx, I.vy), goal);
       if (X.laid || X.timed) goal = lerp(goal, way, smooth(1.2, 2.5, v) * (X.fore && !give ? 0.35 : cross ? 0.5 : 0.6));
       else goal = lerp(goal, way, smooth(2.2, 4, v));
-      goal = DOWNFIELD + clamp(goal + X.near * 0.1, -most, most);
+      // Out of his stance he turns only as he gets going.
+      const going = smooth(0.1, Math.max(0.3, K.c0 - 0.2), t);
+      goal = DOWNFIELD + clamp(goal + X.near * 0.1, -most, most) * lerp(0.4, 1, going);
       steer = first || steerW <= dt / 0.3 + 1e-9 ? goal : steer + wrap(goal - steer) * damp(0.1, dt);
       I.face += wrap(steer - I.face) * smooth(0, 1, steerW);
     }

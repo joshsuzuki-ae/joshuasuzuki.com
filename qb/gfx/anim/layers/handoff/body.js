@@ -148,3 +148,30 @@ export function handFeet(G, m, C, dt) {
   if (Math.hypot(C.vx || 0, C.vy || 0) / k > 1) C.gait = 1;
   G.handed = true;
 }
+
+// Sits a man down into his knees over the feet he stands on and bows him
+// forward, no further than `low` (share of standing height) and `bow`
+// (radians off upright) where the pose beneath already has him there.
+export function crouch(m, w, low, bow) {
+  if (w <= 1e-3) return;
+  const { sk, pose, fk } = m, H0 = sk.rig.world[4];
+  const feet = sk.sides.map((S) => ({ p: P(fk, S.foot), q: Q(fk, S.foot), t: Q(fk, S.toe), k: P(fk, S.leg.b), h: P(fk, S.leg.a) }));
+  const pel = P(fk, 1), neck = P(fk, 5), up = sub(neck, pel);
+  const yaw = yawOf(Q(fk, 1)), fwd = [Math.sin(yaw), 0, Math.cos(yaw)], left = [fwd[2], 0, -fwd[0]];
+  const has = Math.atan2(up[0] * fwd[0] + up[2] * fwd[2], up[1]);
+  const drop = clamp(pose.p[1] - low * H0, 0, 0.2 * H0) * w, pitch = clamp(bow - has, 0, 0.6) * w;
+  if (drop < 1e-4 && pitch < 1e-3) return;
+  const back = -drop * 0.35;
+  pose.p[0] += fwd[0] * back; pose.p[1] -= drop; pose.p[2] += fwd[2] * back;
+  const was = [1, 2, 3, 4, 5, 6].map((b) => Q(fk, b));
+  const share = [0.3, 0.6, 0.85, 1, 0.75, 0.4];
+  for (let i = 0; i < 6; i++) setQ(sk, pose, fk, i + 1, qm(qa(left, pitch * share[i]), was[i]));
+  fkOf(sk, pose, fk);
+  for (let i = 0; i < 2; i++) {
+    const S = sk.sides[i], F = feet[i], n = norm(sub(F.p, F.h), DOWN);
+    const bent = perp(sub(F.k, F.h), n), sure = clamp(len(bent) / 0.12, 0, 1);
+    const hint = norm(perp(mad(fwd, left, S.sg * 0.25), n), fwd);
+    setLeg(sk, pose, fk, i, F.p, norm(mix(hint, norm(bent, hint), 0.8 * sure), hint), F.q, F.t, 0.004);
+  }
+  fkOf(sk, pose, fk);
+}

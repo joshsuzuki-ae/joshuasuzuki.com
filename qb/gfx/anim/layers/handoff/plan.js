@@ -123,7 +123,7 @@ export function planFor(s, F) {
     top: c && num(c.dropEnd) ? c.dropEnd : d.setTime || 1, cx: 0, cy: 0, carried: false, carryFor: 1.2,
     // The back's heading and speed through it, the quarterback's speed,
     // the back's arm nearer him, one hand or two, and the window.
-    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, rel: 5, kept: -2, fore: null, way2: null };
+    dx: 0, dy: 1, v: 4, qvx: 0, qvy: 0, near: 1, one: false, pre: 0, post: 0, mid: 0, lead: 0, off: Infinity, flipSide: 0, leaves: NaN, rel: 5, kept: -2, fore: null, way2: null };
 
   const fake = M ? M.kind === "fake" : !d.mesh;
   if (fake) {
@@ -214,9 +214,10 @@ export function planFor(s, F) {
     X.near = M.near === 1 || M.near === -1 ? M.near : nearOf(X);
     if (num(M.t0) && num(M.t1) && M.t1 > M.t0) {
       X.pre = clamp(M.t - M.t0, 0.05, 0.3); X.post = clamp(M.t1 - M.t, 0.04, 0.25);
-      if (early) { X.pre = 0.18; X.post = 0.08; }
+      if (early || (M.early && M.given != null)) { X.pre = 0.18; X.post = 0.08; }
     } else { X.pre = X.kind === "run" ? 0.1 : 0.18; X.post = 0.08; }
-    if (num(M.reach) && num(M.t0)) X.lead = clamp(M.t0 - M.reach, 0.15, 0.45);
+    if (num(M.reach) && num(M.t0)) X.lead = clamp(X.T - X.pre - M.reach, 0.15, 0.45);
+    if (num(M.go)) X.leaves = M.go;
     X.mid = meetShift(X);
     X.rel = Math.hypot(X.dx * X.v - X.qvx, X.dy * X.v - X.qvy);
   } else {
@@ -340,8 +341,8 @@ export function timeIt(X, s, F, m, mem, K) {
 
   const open = X.style === "open", fake = X.kind === "fake", run = X.kind === "run";
   // Seconds the ball is shared, reached out and brought back.
-  let ride = fake ? 0.2 : open ? (run ? 0.12 : 0.2) : X.style === "cross" ? 0.2 : run ? 0.17 : X.kind === "read" ? 0.17 : 0.2;
-  let reach = X.lead ? clamp(X.lead + 0.12, 0.3, 0.44) : open ? 0.4 : 0.36, pull = fake ? 0.36 : 0.28;
+  let ride = fake ? 0.2 : open ? (run ? 0.13 : 0.2) : X.style === "cross" ? 0.2 : run ? 0.17 : 0.17;
+  let reach = X.lead ? clamp(X.lead + 0.14, 0.32, 0.44) : open ? 0.42 : 0.38, pull = fake ? 0.38 : 0.28;
   let after = fake ? 0.05 : run ? (open ? 0.07 : 0.08) : 0.06;
   const first = X.under ? X.snap + 0.12 : X.snap - 0.02;
 
@@ -358,8 +359,9 @@ export function timeIt(X, s, F, m, mem, K) {
       c0 = mid - ride * (fake ? 0.45 : 0.55);
       after = c0 + ride - T;
     } else {
-      const pre = clamp(X.pre, 0.12, 0.18);
-      c0 = T - pre; after = Math.min(X.post, 0.08);
+      // The pocket passes before the back does, so most of it comes early.
+      const pre = clamp(X.pre - Math.min(0, X.mid) * 0.5, 0.14, 0.22);
+      c0 = T - pre; after = Math.min(X.post, X.mid < -0.06 ? 0.05 : 0.07);
       ride = pre + after;
     }
   } else {
@@ -375,7 +377,7 @@ export function timeIt(X, s, F, m, mem, K) {
     const room = Math.max(0.06, T - first);
     r0 = first;
     reach = Math.min(reach, Math.max(0.1, room * 0.5, T - first - ride));
-    c0 = r0 + reach;
+    c0 = Math.max(c0, r0 + reach);
   }
   K.r0 = r0; K.c0 = c0; K.reach = reach;
 
@@ -384,7 +386,7 @@ export function timeIt(X, s, F, m, mem, K) {
   K.feed = 0;
   if (K.known === "give") {
     const short = Math.max(0, ride - (D - c0));
-    c1 = D + (run ? clamp(after, 0.04, 0.16) : clamp(short, Math.max(0.05, after), 0.08));
+    c1 = D + (run ? clamp(after, 0.04, 0.16) : clamp(short, Math.min(0.05, Math.max(0.03, after)), Math.max(0.05, after)));
     // Given before it was ever out: fed across at once.
     if (D < c0) { K.feed = 0.16; c1 = Math.max(c1, D + 0.2); }
   } else if (fake) c1 = Math.max(c0 + 0.08, D + after);
@@ -424,13 +426,14 @@ export function timeIt(X, s, F, m, mem, K) {
 
   // When the body turns back to whatever comes next, and when it is gone.
   if (K.known === "give") {
-    K.b0 = K.c1 + (open ? (X.reverse ? 0.12 : 0.3) : 0.06); K.b1 = K.c1 + (open ? (X.reverse ? 0.6 : 1.0) : 0.6);
+    // Straight away from the mesh.
+    K.b0 = K.c1 + (open ? 0.02 : 0.04); K.b1 = K.c1 + (open ? (X.reverse ? 0.5 : 0.55) : 0.55);
     K.e0 = Math.max(K.b1, D + X.carryFor + (X.carried ? 0.1 : 0.05)); K.e1 = K.e0 + 0.45;
   } else if (K.known === "keep") {
     if (fake) {
       const spin = X.boot ? clamp(X.top - K.c1 - 0.3, 0.8, 1.1) : open ? 0.45 : 0.35;
       K.b0 = K.c1 + (X.boot ? 0.02 : 0.05); K.b1 = K.b0 + spin;
-      K.e0 = X.boot ? K.b1 - 0.2 : K.c1 + 0.3; K.e1 = K.e0 + 0.35;
+      K.e0 = X.boot ? K.b1 - 0.2 : K.c1 + 0.32; K.e1 = K.e0 + 0.35;
     } else if (X.kind === "read") { K.b0 = K.c1; K.b1 = K.c1 + 0.3; K.e0 = K.c1 + 0.14; K.e1 = K.e0 + 0.28; }
     else if (X.kind === "shovel" && (K.flip || K.rel === Infinity)) {
       const end = K.flip && K.rel < Infinity ? K.rel + 0.45 : Math.max(K.p1 + 0.3, (s.drop.shovel || K.D) + 0.5);
@@ -461,7 +464,7 @@ export function pullAt(K, t) {
   if (K.known !== "keep") return 0;
   // Comes straight back in, easing home.
   const u = clamp((t - K.c1) / Math.max(0.05, K.p1 - K.c1), 0, 1);
-  return lerp(u, u * u * (3 - 2 * u), 0.5);
+  return lerp(u, u * u * (3 - 2 * u), 0.7);
 }
 
 // Where the planned drop has the quarterback.

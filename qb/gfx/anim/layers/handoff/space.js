@@ -16,7 +16,7 @@ export function gapOf(X) {
   return Math.abs(X.mx * -ry + X.my * rx);
 }
 // How far apart the two are wanted on a laid path, in body yards.
-const wantGap = (X) => (X.kind === "fake" ? 0.8 : X.style === "open" ? 0.78 : X.kind === "run" ? 0.74 : 0.7);
+const wantGap = (X) => (X.kind === "fake" ? (X.style === "open" ? 0.92 : 0.86) : X.style === "open" ? 0.88 : X.kind === "run" ? 0.82 : 0.84);
 
 // Where the back is wanted from the quarterback at the exchange, in body yards.
 export function meetOf(X, o) {
@@ -26,14 +26,14 @@ export function meetOf(X, o) {
     return o;
   }
   if (X.style === "open") {
-    if (X.kind === "fake") { o.x = X.side * 0.84; o.y = -0.45; }
-    else if (X.reverse) { o.x = X.side * 0.78; o.y = -0.45; }
-    else { o.x = X.side * 0.84; o.y = -0.3; }
+    if (X.kind === "fake") { o.x = X.side * 0.9; o.y = -0.45; }
+    else if (X.reverse) { o.x = X.side * 0.84; o.y = -0.45; }
+    else { o.x = X.side * 0.9; o.y = -0.3; }
   } else if (X.style === "cross") {
     // Just short of his middle and in front of him.
-    if (X.fore) { o.x = -X.side * 0.12; o.y = 0.72; } else { o.x = X.side * 0.3; o.y = 0.85; }
-  } else if (X.fore) { o.x = X.from * 0.74; o.y = 0.3; }
-  else { o.x = X.from * 0.78; o.y = 0.25; }
+    if (X.fore) { o.x = -X.side * 0.25; o.y = 0.8; } else { o.x = X.side * 0.3; o.y = 0.88; }
+  } else if (X.fore) { o.x = X.from * 0.82; o.y = 0.3; }
+  else { o.x = X.from * (X.timed ? 0.82 : 0.9); o.y = 0.25; }
   return o;
 }
 const W = { x: 0, y: 0 };
@@ -52,7 +52,7 @@ function fixed(X, K, s, t, k, o) {
     const move = clamp(wantGap(X) * k - g, -0.3, 0.75 * k) / g;
     const w = smooth(Math.max(0.05, T - 0.7), T - 0.15, t) * (K.known ? 1 - smooth(D + 0.1, D + 0.8, t) : 1);
     // On a fake the quarterback keeps to his drop.
-    const share = X.kind === "fake" ? 0 : 0.4;
+    const share = X.kind === "fake" ? 0 : X.style === "open" ? 0.4 : 0.7;
     o.qx = -nx * move * share * w; o.qy = -ny * move * share * w;
     o.bx = nx * move * (1 - share) * w; o.by = ny * move * (1 - share) * w;
     return o;
@@ -89,7 +89,7 @@ function fixed(X, K, s, t, k, o) {
     const u = (t - D) / X.carryFor;
     if (X.carried) {
       // Gets going sooner than the path does.
-      const l = Math.hypot(X.cx, X.cy) || 1, lead = (X.style === "open" ? 0.8 : 0) * Math.min(1, l / 2) * smooth(0, 0.9, u) * (1 - smooth(1.0, 2.2, u));
+      const l = Math.hypot(X.cx, X.cy) || 1, lead = (X.style === "open" ? 1.0 : 0) * Math.min(1, l / 2) * smooth(-0.1, 0.8, u) * (1 - smooth(1.0, 2.2, u));
       o.qx += (X.cx / l) * lead; o.qy += (X.cy / l) * lead;
     } else {
       // No path of his own: a few steps away, kept until the whistle.
@@ -106,8 +106,8 @@ function drift(X, s, t, k, o) {
   let ux = b.x - ax, uy = b.y - ay; const l = Math.hypot(ux, uy);
   if (l <= 0.3) return;
   ux /= l; uy /= l;
-  const end = Math.max(X.T, X.top) + 0.35, from = X.top - 0.15;
-  const u = clamp((t - from) / (end - from), 0, 1), lag = 0.6 * k * smooth(X.top - 0.75, from, t) * (1 - u * u * (3 - 2 * u) * 0.5 - u * 0.5);
+  const end = Math.max(X.T, X.top) + 0.3, from = X.top - 0.2;
+  const u = clamp((t - from) / (end - from), 0, 1), lag = 0.85 * k * smooth(X.top - 0.85, from, t) * (1 - u * u * (3 - 2 * u) * 0.5 - u * 0.5);
   o.qx -= ux * lag; o.qy -= uy * lag;
 }
 
@@ -120,13 +120,14 @@ export function spaceAt(X, K, s, t, k, q, b, o) {
   o.qvx = (O1.qx - o.qx) / h; o.qvy = (O1.qy - o.qy) / h; o.bvx = (O1.bx - o.bx) / h; o.bvy = (O1.by - o.by) / h;
   meetOf(X, W);
   const rx = b.x - q.x, ry = b.y - q.y;
-  if (X.laid) return o;
+  if (X.laid) { keepClear(X, K, t, k, rx, ry, o); return o; }
   if (X.kind === "fake") {
     // Going by under center, avoid.js already keeps him at arm's length.
-    if (X.style === "open") return o;
+    if (X.style === "open") { keepClear(X, K, t, k, rx, ry, o); return o; }
     const w = smooth(X.T - 0.75, X.T - 0.3, t) * (1 - smooth(X.T + 0.1, X.T + 0.7, t));
     if (w <= 0) return o;
     o.bx = clamp(W.x * k - rx, -0.5 * k, 0.5 * k) * w; o.by = clamp(W.y * k - ry, -0.4 * k, 0.4 * k) * w;
+    keepClear(X, K, t, k, rx, ry, o);
     return o;
   }
   if (!X.timed && X.kind !== "run") {
@@ -152,5 +153,26 @@ export function spaceAt(X, K, s, t, k, q, b, o) {
     o.bvx = -X.from * 0.14 * k * v * w; o.bvy = 0.55 * k * v * w;
     if (come < 1) { const r = 1.3 / by; o.bvx += dx * (1 - qs) * r; o.bvy += dy * (1 - qs) * r; }
   }
+  keepClear(X, K, t, k, rx, ry, o);
   return o;
+}
+
+// A little daylight between the two wherever the paths would close it.
+// The push leans to the side the back is meant to pass on, so that it
+// never flips over as he goes by.
+function keepClear(X, K, t, k, rx, ry, o) {
+  const D = K.known ? K.D : X.T;
+  const w = smooth(0.05, 0.3, t) * (1 - smooth(D + 0.5, D + 1.1, t));
+  if (w <= 0) return;
+  const dx = (rx + o.bx - o.qx) / k, dy = (ry + o.by - o.qy) / k, d = Math.hypot(dx, dy);
+  const least = X.style === "open" ? 0.8 : 0.76;
+  if (d >= least) return;
+  const n = Math.hypot(W.x, W.y) || 1;
+  let ux = dx + (W.x / n) * 0.25, uy = dy + (W.y / n) * 0.25;
+  const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+  const push = Math.min(0.5, least - d) * w * k;
+  // Mostly the quarterback gives way.
+  const share = X.kind === "fake" ? 0.6 : 0.7;
+  o.qx -= ux * push * share; o.qy -= uy * push * share;
+  o.bx += ux * push * (1 - share); o.by += uy * push * (1 - share);
 }

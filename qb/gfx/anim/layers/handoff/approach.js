@@ -44,7 +44,7 @@ export function layApproach(X, W, k) {
   // The quarterback takes his share. Crossing, he holds his depth where
   // the simulation walks him up, and shades toward the run.
   let qx, qy;
-  if (X.style === "cross") { qx = -dx * 0.45; qy = -clamp(dy * 0.55, -0.2, Math.max(0.2, X.ey - X.ay)); }
+  if (X.style === "cross") { qx = -dx * 0.3; qy = -clamp(dy * 0.55, -0.2, Math.max(0.2, X.ey - X.ay)); }
   else if (X.style === "side") { qx = -dx * 0.4; qy = -clamp(dy * 0.6, -0.2, Math.max(0.2, X.ey - X.ay)); }
   else { qx = -dx * 0.5; qy = -dy * 0.5; }
   const ex = sx + dx + qx, ey = sy + dy + qy;
@@ -53,8 +53,13 @@ export function layApproach(X, W, k) {
   const hx = P.xs[0], hy = P.ys[0], L = Math.hypot(ex - hx, ey - hy);
   const go = Math.max(0.12, Math.min(P.go, T - Math.max(0.55, (2 * L) / Math.max(X.v, 2.5))));
   const span = Math.max(0.3, T - go), v = Math.min(X.v, (2.6 * L) / span);
-  const c1x = lerp(hx, ex, 0.35) - X.dx * L * 0.1, c1y = lerp(hy, ey, 0.35) - X.dy * L * 0.1;
-  const c2x = ex - X.dx * L * 0.4, c2y = ey - X.dy * L * 0.4;
+  let c1x = lerp(hx, ex, 0.35) - X.dx * L * 0.1, c1y = lerp(hy, ey, 0.35) - X.dy * L * 0.1;
+  let c2x = ex - X.dx * L * 0.4, c2y = ey - X.dy * L * 0.4;
+  if (X.style === "cross") {
+    // Upfield first, then across in front of him.
+    c1x = lerp(hx, ex, 0.15); c1y = lerp(hy, ey, 0.75);
+    c2x = ex - X.dx * L * 0.35; c2y = ey - X.dy * L * 0.2;
+  }
   const bez = (a, b, c, d, u) => { const w = 1 - u; return w * w * w * a + 3 * w * w * u * b + 3 * w * u * u * c + u * u * u * d; };
   // Arc length along it.
   const M = 24, arc = new Float64Array(M + 1);
