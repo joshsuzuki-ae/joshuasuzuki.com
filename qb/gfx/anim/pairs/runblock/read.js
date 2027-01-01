@@ -154,7 +154,7 @@ export function beside(h, a, d, more = 0) {
   const g = far(h, d);
   if (g > 1.55 + more || far(h, a) > 2 + more) return false;
   const up = d.y - h.y;
-  if (up < -0.15 - more) return false;
+  if (up < 0.3 - more || d.y < a.y + 0.2 - more) return false;
   // Not from behind his partner.
   const side = Math.abs(h.x - a.x);
   return side > 0.3 - more * 0.5 && rel(h, d) < 3.5 + more * 3;

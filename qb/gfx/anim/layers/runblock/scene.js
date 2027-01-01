@@ -103,7 +103,7 @@ function spare(W, it) {
 // One free lineman at most joins each held defender, the nearest.
 function guessDoubles(W) {
   // Doubles are made at the line and given up as the back gets there.
-  if (W.t < 0.3 || W.over || W.t > W.mesh + 1) return;
+  if (W.t < 0.3 || W.over || W.t > W.mesh + 0.5) return;
   for (let i = 0; i < W.foes.length; i++) {
     const f = W.foes[i], id = W.held.get(f.p.id), a = id && W.byId.get(id);
     if (!a || !LINERS[a.p.pos] || gap(a, f) > 1.7) continue;
@@ -112,7 +112,7 @@ function guessDoubles(W) {
       const h = W.mates[j];
       if (h === a || W.doubles.has(h.p.id)) continue;
       const g = gap(h, f);
-      if (g >= bg || gap(h, a) > 2 || f.y - h.y < -0.15 || Math.abs(h.x - a.x) < 0.3) continue;
+      if (g >= bg || gap(h, a) > 2 || f.y - h.y < 0.3 || f.y < a.y + 0.2 || Math.abs(h.x - a.x) < 0.3) continue;
       if (hyp(vxOf(h) - vxOf(f), vyOf(h) - vyOf(f)) > 3.8 || !spare(W, h)) continue;
       best = h; bg = g;
     }
@@ -157,7 +157,7 @@ function pick(W, it, vx, vy, most, was, wide) {
     if (W.held.has(q.id) && W.held.get(q.id) !== it.p.id) c += 2.2;
     if (wide) { if (FRONT[q.pos]) c += 3; c += Math.abs(dx) * 0.25; }
     if (q.id === own) c -= 1.5;
-    if (q.id === was) c -= 0.8;
+    if (q.id === was) c -= 1.2;
     if (c < bg) { best = f; bg = c; }
   }
   return best;
@@ -183,10 +183,10 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
     else if (q && first === p.id) R.mate = W.byId.get(q.by) || null;
   } else if (W.doubles.has(p.id)) {
     dbl = W.byId.get(W.doubles.get(p.id)); R.mate = W.byId.get(W.held.get(dbl.p.id)) || null;
-  } else if (mode0 === DOUBLE && was && !r && W.runs && !W.fine && !W.over && W.t < W.mesh + 1.3) {
+  } else if (mode0 === DOUBLE && was && !r && W.runs && !W.fine && !W.over && W.t < W.mesh + 1.1) {
     // Held a little past where it was taken up.
     const o = W.byId.get(was), a = o && W.byId.get(W.held.get(was));
-    if (a && a !== it && !W.joined.has(was) && gap(it, o) < 1.9 && gap(a, o) < 1.9 && o.y - it.y > -0.45 && R.spare) { dbl = o; R.mate = a; W.joined.add(was); }
+    if (a && a !== it && !W.joined.has(was) && gap(it, o) < 1.85 && gap(a, o) < 1.9 && o.y - it.y > -0.05 && R.spare) { dbl = o; R.mate = a; W.joined.add(was); }
   }
 
   if (dbl) {

@@ -33,7 +33,7 @@ const mixA = (a, b, k) => a + wrap(b - a) * k;
 // Heading turned `by` radians from straight downfield toward world x `side`.
 const off = (side, by) => UP - side * by;
 
-const SPRINGS = ["lean", "sink", "guard", "hit", "bank", "aim", "look", "add", "beat", "room", "under", "sit", "gx", "gy", "chop", "spread", "pump", "nod", "shrug", "throw", "fit", "gone", "mirror", "ox", "oy"];
+const SPRINGS = ["lean", "sink", "guard", "hit", "bank", "aim", "look", "add", "beat", "room", "under", "sit", "gx", "gy", "chop", "spread", "pump", "nod", "shrug", "throw", "fit", "gone", "mirror", "ox", "oy", "hx", "hy", "hz", "lat"];
 const HAND = ["k", "x", "y", "z", "on", "out", "back", "grip", "most", "curl"];
 
 export default function create() {
@@ -52,7 +52,7 @@ export default function create() {
       T, C: createShape(), R: createRead(), B, u: B.u, heavy, mode: NONE, was: null, age: 0,
       on: false, w: 0, arms: 1, fresh: true, set: false, steer: false, face: 0, faceV: 0, goal: 0, back: 0, stance: false, took: false, keeps: false,
       j0: jit(seed, 11), j1: jit(seed, 12), j2: jit(seed, 13), j3: jit(seed, 14),
-      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, epoch,
+      fx: 0, fy: 0, fz: 1.3, has: false, inner: 1, epoch, grip: null, placed: false, next: NONE, nextFor: 0,
       hands: [0, 1].map(() => { const h = {}; for (const k of HAND) h[k] = S(); return h; }),
     };
     for (const k of SPRINGS) o[k] = S();
@@ -133,6 +133,12 @@ export default function create() {
     }
     o.on = true; o.back = 0;
     const R = readBlocker(W, o.R, m.it, I.vx, I.vy, o.was, o.mode);
+    // A guess must hold a moment before he changes his mind.
+    if (anew || R.mode === o.mode || o.mode === NONE || (R.kind && R.kind !== "run") || o.mode === DOUBLE || R.mode === DOUBLE) o.nextFor = 0;
+    else {
+      if (R.mode !== o.next) { o.next = R.mode; o.nextFor = 0; }
+      if ((o.nextFor += dt) < 0.15) R.mode = o.mode; else o.nextFor = 0;
+    }
     if (R.mode !== o.mode) { o.age = cut ? Math.min(R.since, 2) : 0; o.mode = R.mode; } else o.age += dt;
     o.was = R.foe ? R.foe.p.id : null;
     o.has = R.foe ? seen(F, R.foe, cut, o) : false;
@@ -224,7 +230,7 @@ export default function create() {
         break;
       }
       case DOWN:
-        face = off(-call.side, 0.5);
+        face = off(-call.side, 0.5 * (1 - smooth(W.mesh + 0.4, W.mesh + 1.4, t)));
         if (has) face = mixA(face, to, 0.4 + 0.5 * near);
         break;
       case PULL: {
@@ -240,7 +246,7 @@ export default function create() {
         face = has ? to : UP;
         // Hip to hip, his shoulders stay nearer his partner's line.
         if (has && R.mate) face = mixA(face, Math.atan2(o.fy - R.mate.y, o.fx - R.mate.x), 0.4);
-        return face;
+        return R.kind === "double" ? face : UP + clamp(wrap(face - UP), -1.3, 1.3);
       }
       case STALK: {
         let rest = has ? to : W.given && W.seen ? mixA(UP, Math.atan2(W.cy - I.y, W.cx - I.x), 0.35) : UP;
@@ -261,8 +267,8 @@ export default function create() {
     }
     // Legs only go sideways or backward so fast.
     if (v > 0.5) {
-      const e = wrap(face - run), back = Math.abs(e) > 2.2;
-      const most = lerp(3.2, C.most, smooth(back ? 3 : 2.4, back ? 4.6 : 4, v));
+      const e = wrap(face - run), back = 0.6 * smooth(1.9, 2.5, Math.abs(e));
+      const most = lerp(3.2, C.most, smooth(2.4 + back, 4 + back, v));
       face = run + clamp(e, -most, most);
     }
     return face;
@@ -481,11 +487,26 @@ export default function create() {
     // Hands.
     const guard = clamp(o.guard.x, 0, 1), hit = clamp(o.hit.x, 0, 1), thr = clamp(o.throw.x, 0, 1), mir = clamp(o.mirror.x, 0, 1);
     // Where his man's chest is, in rig space.
-    const rx = -toX * fs + toY * fc, rz = toX * fc + toY * fs, rl = hyp(rx - mx, rz - mz) || 1;
-    const nx = (rx - mx) / rl, nz = (rz - mz) / rl;
-    const cz = o.fz > 0 ? o.fz / k : (g0[25] + g0[55]) / 2;
-    const skin = (o.has ? 0.2 : 0.3) * o.u;
-    const reachOn = Math.max(fit, (1 - smooth(1.0, 1.6, d)) * front * (foe ? 1 : 0) * 0.7);
+    // The hands come off one man before they go to another.
+    const id = foe ? foe.p.id : null;
+    if (fresh || (id !== o.grip && Math.max(o.hands[0].on.x, o.hands[1].on.x) < 0.04)) { o.grip = id; o.hx.v = o.hy.v = o.hz.v = 0; o.placed = false; }
+    const same = !!foe && id === o.grip;
+    if (same) {
+      const rx = -toX * fs + toY * fc, rz = toX * fc + toY * fs, rl = hyp(rx - mx, rz - mz) || 1;
+      const skin = (o.has ? 0.2 : 0.3) * o.u, far = clamp(rl - skin, 0.5 * o.u, 1.1 * o.u);
+      // Kept in front of his chest, in the frame it faces.
+      let ahead = ((rx - mx) * Math.sin(yaw) + (rz - mz) * Math.cos(yaw)) / rl, left = ((rx - mx) * Math.cos(yaw) - (rz - mz) * Math.sin(yaw)) / rl;
+      ahead = Math.max(ahead, 0.5); left = clamp(left, -0.9, 0.9);
+      const nl = hyp(ahead, left); ahead /= nl; left /= nl;
+      const cz = (o.fz > 0 ? o.fz / k : (g0[25] + g0[55]) / 2) - 0.06 * o.u, jump = !o.placed;
+      o.placed = true;
+      go(o.hx, left * far, 0.04, dt, jump); go(o.hz, ahead * far, 0.04, dt, jump); go(o.hy, cz, 0.06, dt, jump);
+      go(o.lat, (dbl ? 0.1 : 0.16) * o.u, 0.08, dt, jump);
+    }
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), hl = hyp(o.hx.x, o.hz.x) || 1;
+    const rx = mx + o.hx.x * cy + o.hz.x * sy, rz = mz - o.hx.x * sy + o.hz.x * cy;
+    const nx = (rx - mx) / hl, nz = (rz - mz) / hl;
+    const reachOn = same ? Math.max(fit, (1 - smooth(1.0, 1.6, d)) * front * 0.7) : 0;
     for (let i = 0; i < 2; i++) {
       const sg = sk.sides[i].sg, bob = (i ? beat : -beat) * 0.07 * (1 - hit);
       let hk = guard, hx = K.wide + 0.03 * hit + 0.1 * mir * (1 - hit), hy = K.high + 0.05 * o.j2 + 0.07 * hit + bob * 0.6, hz = K.fwd + 0.14 * hit + bob - 0.08 * tight * (1 - hit);
@@ -501,18 +522,15 @@ export default function create() {
       } else if (dbl) {
         // The outside hand on his chest, the inside one tucked in tight.
         const inner = sg === o.inner;
-        if (inner) { hx = -0.2; hy = -0.3; hz = 0.5; on = fit * 0.6; out = 0.2; }
-        else { hx = -0.15; hy = -0.15; hz = 0.8; on = fit; out = 0.4; }
+        if (inner) { hx = -0.2; hy = -0.3; hz = 0.5; on = reachOn * 0.6; out = 0.2; }
+        else { hx = -0.15; hy = -0.15; hz = 0.8; out = 0.4; }
         most = 0.9; curl = 0.5;
       } else if (mode === STALK) {
         hy += 0.04 * Math.sin(t * 5 + i * 2 + o.j1 * 3) * mir;
       }
       if (o.on || fresh) hand(o, i, dt, fresh, hk, hx, hy, hz, on, out, bk, grip, most, curl);
-      const Hd = C.hands[i];
-      if (foe) {
-        const lat = (dbl ? 0.1 : 0.16) * sg * o.u;
-        Hd.wx = rx - nx * skin + nz * lat; Hd.wz = rz - nz * skin - nx * lat; Hd.wy = cz - 0.06 * o.u;
-      }
+      const Hd = C.hands[i], lat = o.lat.x * sg;
+      Hd.wx = rx + nz * lat; Hd.wz = rz - nx * lat; Hd.wy = o.hy.x;
       Hd.k = clamp(o.hands[i].k.x, 0, 1) * ease(o.arms);
     }
     shape(sk, m.run, fk, C);

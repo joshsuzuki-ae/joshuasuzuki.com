@@ -20,6 +20,9 @@ const crosses = (p, q) => q.y + ((q.vy || 0) - (p.vy || 0)) * 0.3 < p.y - 0.8 ||
 // Whether the rush holds this pair itself.
 const rushed = (a, b) => !!(a.block && a.block.rusherId === b.id) || !!(b.rush && b.rush.blockerId === a.id);
 
+// Pairs of the rush's that came apart after the handoff, by snap.
+const parted = new WeakMap();
+
 // Who blocks whom. `held` lists the pairs already made, which are kept a
 // little longer. `skip` rules a man out.
 export function findRunBlocks(s, locked, held, skip = () => false) {
@@ -34,12 +37,20 @@ export function findRunBlocks(s, locked, held, skip = () => false) {
     return g < r || soon(d, c, 0.3) < r * 0.8 || (g < r + 1.2 && ((c.x - d.x) * ((d.vx || 0) - (c.vx || 0)) + (c.y - d.y) * ((d.vy || 0) - (c.vy || 0))) / g > 3);
   };
   // After the handoff the rush's marks stay on men who have come apart.
-  // Such pairs are taken out of `locked`, which the caller made for this.
+  // Such pairs are taken out of `locked`, which the caller made for this,
+  // and stay out for the rest of the snap.
   let gone = null;
-  if (c && s.run) for (let i = locked.length - 1, old = t - meshTime(s) > 2; i >= 0; i--) {
-    const { a, b } = locked[i];
-    if (a.screenBlock) continue;
-    if (old || bearing(b, 1.3) || slip(a, b) > 7 || soon(a, b, 0.2) > 2.3 || b.y < a.y - 1) { (gone ||= []).push(a.id); locked.splice(i, 1); }
+  if (c && s.run) {
+    let M = parted.get(s.offense);
+    if (!M || t < M.t - 0.05) parted.set(s.offense, (M = { t, ids: new Set() }));
+    M.t = t;
+    const old = t - meshTime(s) > 2;
+    for (let i = locked.length - 1; i >= 0; i--) {
+      const { a, b } = locked[i];
+      if (a.screenBlock) continue;
+      const key = a.id + "|" + b.id;
+      if (M.ids.has(key) || old || bearing(b, 1.3) || slip(a, b) > 7 || soon(a, b, 0.2) > 2.3 || b.y < a.y - 1) { M.ids.add(key); (gone ||= []).push(a.id); locked.splice(i, 1); }
+    }
   }
   for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
   const ok = (a, b) => a !== c && a !== s.qb && b.side !== "O" && !used.has(a.id) && !(gone && gone.includes(a.id)) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);

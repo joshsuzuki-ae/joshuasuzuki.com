@@ -103,9 +103,21 @@ export function runBlock(spec) {
       const want = clamp(off * (1 - T.square * 0.5), -most, most);
       raw = Math.PI / 2 + off + clamp(want - off, -give, give);
     }
+    // In space the simulation may run one man through the other. The
+    // blocker then keeps driving the way he met him.
+    if (!line && was !== null && home !== null) {
+      const trust = ramp(g, 0.35, 0.9);
+      let aim = was + wrap(raw - was) * trust;
+      const v = hypot2(C.vx, C.vy);
+      if (v > 1) aim += wrap(Math.atan2(C.vy, C.vx) - aim) * (1 - trust) * ramp(v, 1, 3) * 0.8;
+      let off = wrap(aim - home);
+      if (Math.abs(off) > 2.4) off = Math.abs(off) * (Math.sign(wrap(was - home)) || 1);
+      raw = home + clamp(off, -1.1, 1.1);
+    }
     return raw;
   }
   const Q = { surge: fol(), sway: fol(), twist: fol(), open: fol(), cx: fol(), cy: fol(), room: fol(), lev: fol(), ease: fol(), dbl: fol(), lock: fol(), push: fol(), pre: fol(), flow: fol() };
+  let home = null;
   const ax0 = axisOf(A0, B0, null), L0 = dir(ax0 + Math.PI / 2);
   // The play side as one of the blocker's sides.
   const play = Math.abs(L0[0]) > 0.3 ? Math.sign(L0[0] * call.side) : 1;
@@ -191,9 +203,9 @@ export function runBlock(spec) {
         const q = partnerOf(s, r, now);
         h = (q && s.byId[q.by]) || null;
       }
-      if (!h && guess && now > 0.3 && now < meshTime(s) + 1.2) {
+      if (!h && guess && now > 0.3 && now < meshTime(s) + 1) {
         if (mate && !(spare(s, mate, now) && beside(mate, sim.a, sim.b, 0.3))) mate = null;
-        if (!mate && (first || Math.round(t * 60) % 6 === 0)) mate = doublerOf(s, sim.a, sim.b, now);
+        if (!mate && (first || Math.round(t * 60) % 6 === 0) && now < meshTime(s) + 0.5) mate = doublerOf(s, sim.a, sim.b, now);
         h = mate;
       }
       if (h) helper = sideTo(h);
@@ -238,7 +250,7 @@ export function runBlock(spec) {
     const v = clampLen([(A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 0], 5);
     if (first) {
       C.x.x = mx; C.y.x = my; C.x.v = C.vx = v[0] * 0.6; C.y.v = C.vy = v[1] * 0.6;
-      C.axis.x = axisOf(A, Bm, null);
+      C.axis.x = home = axisOf(A, Bm, null);
     }
     C.vx += (v[0] - C.vx) * 0.12; C.vy += (v[1] - C.vy) * 0.12;
     const w = lerp(10, 20, ramp(t, 0, 0.5));
@@ -247,7 +259,8 @@ export function runBlock(spec) {
     C.axis.x = raw + wrap(C.axis.x - raw);
     // Left far behind, it hurries after them.
     const lag = ramp(Math.abs(C.axis.x - raw), 0.5, 1.4);
-    to(C.axis, raw, (line ? 8 : 9) + 6 * lag); C.axis.v = clamp(C.axis.v, -3.5 - 2.5 * lag, 3.5 + 2.5 * lag);
+    const most = line ? 3.5 + 2.5 * lag : 3;
+    to(C.axis, raw, line ? 8 + 6 * lag : 8); C.axis.v = clamp(C.axis.v, -most, most);
     const F = dir(C.axis.x), gg = clamp(C.vx * F[0] + C.vy * F[1], -3, 3), ga = clamp(-C.vx * F[1] + C.vy * F[0], -4, 4);
     if (first) { C.go.x = gg * 0.5; C.across.x = ga * 0.5; }
     to(C.go, gg, 5); to(C.across, ga, 5);
