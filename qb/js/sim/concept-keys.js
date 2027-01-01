@@ -1,9 +1,8 @@
 import { CONCEPTS } from "./offense.js";
 import { DT, autoThrowType, leadPoint, leadArm } from "./engine.js";
-import { closeTime } from "./players.js";
-import { throwSpeed } from "./ball.js";
+import { throwSpeed, flightTime } from "./ball.js";
 import { hypot } from "./math.js";
-import { COVER } from "./cover-move.js";
+import { roomAt, reactOf } from "./ball-read.js";
 
 // A concept's read, as the snap plays it: who the key defender is on this
 // snap, and which of his two moves he has made so far.
@@ -132,7 +131,6 @@ function reachTime(d, P, react) {
   const dist = hypot(dx, dy) || 1e-6;
   let v = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - REACH - v * react);
-  if (d.attrs.body === 2) return closeTime(d, D, v, d.attrs.speed * COVER.ballPace);
   let t = 0;
   if (v < 0) {
     t = -v / d.attrs.decel;
@@ -146,8 +144,35 @@ function reachTime(d, P, react) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
+// On the measured bodies he is run out as the engine's catch contest runs
+// him (ball-read.js roomAt), and the yards left at the catch are put on the
+// scale above. (Not lateFor's: that one is set by how often a ball is caught
+// and stops at ten yards, where this asks only where he will be.)
+export const KEY_REACH = {
+  even: 1.5, // yards left at the catch that read as no time late
+  pace: 5, // yards a second near the ball: 2 yd is KEY_THERE
+  near: 3, // yards inside which that pace holds
+  on: 1, // seconds more he is run out, further off, to see how fast he closes
+  least: 2, // yards a second he is given at the least
+};
+
+function runLate(state, d, r) {
+  const K = KEY_REACH;
+  const type = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
+  const C = leadPoint(state, r, type);
+  const T = flightTime(type, hypot(C.x - state.qb.x, C.y - state.qb.y), leadArm(state, r, C, type));
+  const react = reactOf(d);
+  const room = roomAt(state, d, C, T, react, r.id, type);
+  if (room <= K.near) return (room - K.even) / K.pace;
+  // Further off, how fast he is closing tells a man running onto the route
+  // from one running away from it.
+  const closing = Math.max(K.least, (room - roomAt(state, d, C, T + K.on, react, r.id, type)) / K.on);
+  return (K.near - K.even) / K.pace + (room - K.near) / closing;
+}
+
 // How late he would be to a ball thrown to `r` now: below zero he is there first.
 function lateTo(state, d, r) {
+  if (state.physics === 2) return runLate(state, d, r);
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
   const dist = hypot(C.x - state.qb.x, C.y - state.qb.y);

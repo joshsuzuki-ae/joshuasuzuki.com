@@ -3,12 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { command, step, autoThrowType, earliestRelease, windowAround } from "../qb/js/sim/engine.js";
+import { command, step, autoThrowType, earliestRelease, windowAround, leadPoint, leadArm } from "../qb/js/sim/engine.js";
 import { analyzeSnap, freshSnap } from "../qb/js/sim/oracle.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
 import { readClockInfo } from "../qb/js/sim/clock-grade.js";
-import { keyMove, watchKey } from "../qb/js/sim/concept-keys.js";
-import { newSeries } from "../qb/js/sim/series.js";
+import { keyMove, watchKey, KEY_REACH, KEY_THERE, KEY_GONE } from "../qb/js/sim/concept-keys.js";
+import { newSeries, playDuration, PLAY_PAD } from "../qb/js/sim/series.js";
+import { flightTime } from "../qb/js/sim/ball.js";
+import { roomAt, reactOf } from "../qb/js/sim/ball-read.js";
+import { liveCost, finalCost, createLiveClock } from "../qb/fp/js/scoreboard/clock.js";
 import { WINDUP } from "../qb/js/sim/play-clock.js";
 import { KEY_CLOCK, windupOf, downAt, beatenPress, contactYards, atContact, thrownWhistle } from "../qb/js/sim/key-clock.js";
 
@@ -181,4 +184,50 @@ test("with no key, the press is what is held against the beats", () => {
   assert.ok(Math.abs(z.throwInfo.beatDelta - (z.throwInfo.commandT - s.lastBeat)) < 1e-9);
   z.analysis = null;
   assert.equal(gradeSnap(z).checks.timing, "on");
+});
+
+test("a key defender's lateness comes from running him out to the catch", () => {
+  const s = freshSnap(setup);
+  let k = keyMove(s);
+  for (let i = 0; i < KEY_CLOCK.steps && !k.started; i++) { step(s); k = keyMove(s); }
+  assert.ok(k.started);
+  const d = s.byId[k.id];
+  const role = Object.keys(k.late)[0];
+  const r = s.byRole[role];
+  const type = autoThrowType(s, r);
+  const C = leadPoint(s, r, type);
+  const T = flightTime(type, Math.hypot(C.x - s.qb.x, C.y - s.qb.y), leadArm(s, r, C, type));
+  const put = (off) => { Object.assign(d, { x: C.x, y: C.y + off, vx: 0, vy: 0 }); return keyMove(s).late[role]; };
+  assert.ok(put(0.2) <= KEY_THERE, "standing on the spot he is there");
+  const room = roomAt(s, d, C, T, reactOf(d), r.id, type);
+  assert.ok(Math.abs(keyMove(s).late[role] - (room - KEY_REACH.even) / KEY_REACH.pace) < 1e-9);
+  const far = put(14), further = put(24);
+  assert.ok(far >= KEY_GONE && further > far, `${far} then ${further}`);
+});
+
+test("a play on the measured clock costs the game clock about its own length", () => {
+  // With no snap, and on the earlier model, the two seconds stay.
+  for (const t of [0, 0.4, 1.6, 3.2, 5.5, 9]) {
+    const was = Math.max(2, Math.round((t || 4) + 2));
+    assert.equal(playDuration(t), was);
+    assert.equal(playDuration(t, { physics: 1 }), was);
+    assert.equal(playDuration(t, { physics: 2, run: {} }), was, "a handoff ends at the mesh");
+  }
+  const s = freshSnap(setup);
+  assert.equal(playDuration(5.2, s), Math.round(5.2 + PLAY_PAD.measured));
+  assert.ok(playDuration(5.2, s) < playDuration(5.2));
+  for (let t = 1 / 60; t < 15; t += 1 / 60) {
+    assert.ok(liveCost(t, s) <= finalCost(t, s) + 1e-9, `the shown clock runs past at ${t}`);
+    if (t >= 1.5) assert.ok(finalCost(t, s) - liveCost(t, s) <= 1 + 1e-9);
+  }
+  const app = { game: {} }, clock = createLiveClock();
+  s.t = 5.2;
+  clock.read(app, s);
+  s.phase = "dead"; s.result = { kind: "complete", yards: 8, t: 5.2 };
+  app.postPlay = { state: s, elapsed: 1, whistleAt: 0.5 };
+  assert.equal(clock.read(app, s), playDuration(5.2, s));
+  // Clock grading charges a timed read the same.
+  const ctx = { series: newSeries({ quarter: 4, clock: 60, los: 35, down: 2, togo: 8, us: 20, them: 27, timeouts: 1, twoMinute: true }), goal: { kind: "win", endQuarter: 4 } };
+  const info = readClockInfo(s, { ...key.reads[0], oob: false, air: 6, ypa: 5, comp: 0.8, idealT: 2, span: 3.2 }, ctx);
+  assert.equal(info.rem, 60 - playDuration(5.2, s));
 });

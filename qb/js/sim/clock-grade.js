@@ -28,6 +28,7 @@ const SIDELINE_BAND = 7.5; // yards from sideline (outside the numbers)
 const PAINT_OOB_BAND = 2.8; // yards from sideline where a settled outlet can still step out
 const RUN_OUT_STOP_WEIGHT = 0.85;
 const RUN_OUT_HIGH_STOP = 0.45;
+const MEASURED = { physics: 2 }; // only reads timed on the measured clock carry `span`
 
 // Pre-dice lateral catch coordinate for a read, interpolated along its route
 // waypoints at `los + air`.
@@ -82,7 +83,7 @@ export function readClockInfo(state, rd, clockCtx) {
   const oob = routeGetsOutOfBounds(state, rd);
   const idealT = rd && typeof rd.idealT === "number" ? rd.idealT : 2.0;
   // (On the measured clock the key timed it: windup, flight and carry.)
-  const playTime = playDuration(rd && Number.isFinite(rd.span) ? idealT + rd.span : idealT + Math.min(2.0, air / 20));
+  const playTime = rd && Number.isFinite(rd.span) ? playDuration(idealT + rd.span, MEASURED) : playDuration(idealT + Math.min(2.0, air / 20));
   return clockAssessment(
     clockCtx.series,
     { gain: expGain, td, oob, playTime, comp, kind: "pass" },
@@ -400,7 +401,7 @@ export function applyClockDecision(state, play, ctx, out) {
       const clk = clockText(series.clock);
       if (regime.mode === "hurry") {
         if (!res.oob) {
-          const actualTime = playDuration(res.t ?? state.t ?? PLAY_TIME.pass);
+          const actualTime = playDuration(res.t ?? state.t ?? PLAY_TIME.pass, state);
           const actual = clockAssessment(
             series,
             { gain: res.yards ?? 0, td: false, oob: false, playTime: actualTime, comp: 1, kind: "pass" },
