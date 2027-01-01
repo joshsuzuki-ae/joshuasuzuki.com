@@ -152,7 +152,7 @@ function update(a, inp, dt) {
   a.jump = 0; a.dt = dt; a.match = inp.match || null;
   const E = a.effort;
   stepEffort(a, S, dt);
-  stepGait(a, inp.gait || null, raw0, dt);
+  stepGait(a, inp.gait || null, raw0, dt, S ? S.far : null);
   a.sel.update(dt);
   if (a.gait.on && a.sel.st.mode !== "loco" && a.sel.st.mode !== "start") overOther(a.gait);
   if (E.live) {

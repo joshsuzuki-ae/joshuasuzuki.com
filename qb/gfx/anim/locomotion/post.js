@@ -189,7 +189,7 @@ export function postProcess(body, a, src, dt, opt) {
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
   }
   if (E) shapeUpper(E, rig, P);
-  if (D) swingArms(D, rig, P);
+  if (D) swingArms(D, rig, P, dt);
   // A foot in the air swings about the same line as the tilted body; a
   // planted one stays on the turf.
   if (tilt > 1e-4) {

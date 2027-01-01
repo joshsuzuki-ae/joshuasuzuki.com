@@ -3,7 +3,7 @@
 // forward lean, quick short steps and long arm swing for as long as the
 // acceleration lasts, and rises out of it as he nears his top speed. A
 // cruise at the same speed runs taller and easier.
-import { clamp, smooth, wrap, damp, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
+import { clamp, smooth, damp, spring, qrot, qexp, qmul, qinvmul } from "./math.js";
 import { sample } from "./library.js";
 import { makePose, makeFK, forward } from "./rig.js";
 
@@ -13,44 +13,51 @@ const RAD = Math.PI / 180;
 
 // Tuning.
 export const TUNE = {
-  lo: 0.2, hi: 0.75, // share of available acceleration that counts as driving
-  rise: 0.07, fall: 0.28, drop: 0.07, // half lives of the posture
-  linger: 0.5, // half life of the depth remembered on bodies with constant acceleration
-  cad0: 3.62, cad1: 0.06, // steps a second while driving, by rig speed
-  reach: 0.25, // longest driving step over its natural share
-  duty: 0.5, // share of a stride mismatch taken by contact time
-  pumpF: 0.22, pumpB: 0.4, open: 0.25, // arm swing added in front and behind
+  lo: 0.22, hi: 0.85, // share of available acceleration that counts as driving
+  rise: 0.07, fall: 0.25, drop: 0.07, // half lives of the posture
+  linger: 0.3, flat: 0.75, // bodies with constant acceleration: half life and share of the depth kept
+  cad0: 3.7, cad1: 0.05, // steps a second while driving, by rig speed
+  longest: 2.0, // longest step taken while driving
+  reach: 0.2, // longest driving step over its natural share in a start
+  duty: 0.6, // share of a stride mismatch taken by contact time
+  back: 1.7, fore: 0.8, // radians the upper arm reaches behind and ahead in a full drive
+  pumpB: 0.3, pumpF: 0.14, open: 0.2, // most added to the swing behind and ahead, and at the elbow
   easy: 0.1, // arm swing taken off a cruise
-  leave: 0.95, // seconds into a start at which the cycles take over
-  byStep: 0.6,
-  after: 0.55, // depth kept just out of a break
+  leave: 9, // seconds into a start at which the cycles take over
+  byStep: 0.5,
+  after: 0.6, // depth kept just out of a break
+  rolling: 0.7, // depth kept by a push begun on the move
+  rest: 0.14, // most tilt added beyond what the cycles give
 };
 
 // What a caller fills each frame and passes as inp.gait.
-export const createGaitInput = () => ({ w: 0, arms: 1, most: 1, push: 0, top: TOP, accel: A0, measured: false, hold: 0, known: NaN, was: 0 });
+// `near` 0..1: a break or stop he knows of is close.
+export const createGaitInput = () => ({ w: 0, arms: 1, most: 1, push: 0, near: 0, top: TOP, accel: A0, measured: false, hold: 0, known: NaN, was: 0 });
 
 const S = () => ({ x: 0, v: 0 });
+const SPRINGS = ["sw", "sWork", "sDeep", "sPace", "sArm", "sPump", "sCalm", "sLo", "sHi", "sTurnL", "sTurnR", "sOpenL", "sOpenR"];
 export function createGait() {
   const G = { on: false, fresh: true, age: 0, w: 0, v0: 0, quick: 0, acc: 0, avail: A0, share: 0, effort: 0, work: 0, drive: 0,
     top: TOP, a0: A0, measured: false, hold: 0, u: 0, lean: 0, pace: 0, tilt: 0, keep: 0, calm: 0, bent: 0, cad: 0,
-    mid: 0, half: 1, swung: false, pump: 0, armL: 0, armR: 0, want: 0, deep: 0,
-    sw: S(), sWork: S(), sDeep: S(), sPace: S(), sArm: S(), sMid: S(), sHalf: S(), sPump: S(), sCalm: S() };
+    lo: -1, hi: 0.6, swung: false, pump: 0, armL: 0, armR: 0, deep: 0, from: 0, facing: 0, most: 1, near: 0 };
+  for (const k of SPRINGS) G[k] = S();
   return G;
 }
 export function resetGait(G) {
   G.on = false; G.fresh = true; G.swung = false; G.age = 0; G.w = 0; G.v0 = G.quick = G.acc = 0; G.share = G.effort = G.work = G.drive = 0;
-  G.lean = G.pace = G.tilt = G.keep = G.calm = G.bent = G.pump = G.armL = G.armR = G.want = G.deep = 0; G.hold = 0;
-  G.sw.x = G.sw.v = G.sWork.x = G.sWork.v = G.sDeep.x = G.sDeep.v = G.sPace.x = G.sPace.v = 0;
-  G.sArm.x = G.sArm.v = G.sPump.x = G.sPump.v = G.sCalm.x = G.sCalm.v = G.sMid.v = G.sHalf.v = 0;
+  G.lean = G.pace = G.tilt = G.keep = G.calm = G.bent = G.pump = G.armL = G.armR = G.deep = G.from = G.facing = G.near = 0; G.hold = 0;
+  for (let i = 0; i < SPRINGS.length; i++) { const s = G[SPRINGS[i]]; s.x = 0; s.v = 0; }
 }
 function ease(G, s, goal, half, dt) {
   if (G.fresh) { s.x = goal; s.v = 0; return goal; }
+  const d = s.x - goal;
+  if (d > -1e-4 && d < 1e-4 && s.v > -1e-3 && s.v < 1e-3) { s.x = goal; s.v = 0; return goal; }
   return spring(s, goal, half, dt);
 }
 
 // Degrees a full drive leans beyond a cruise, by share of top speed.
-// About 43 in all near 0.5 s, 38 at 1 s, 32 at 1.5 s, upright by 2.3 s.
-const DEPTH = [0, 18, 0.15, 26, 0.3, 32, 0.42, 32, 0.52, 29, 0.6, 27, 0.7, 22, 0.77, 16, 0.83, 9, 0.88, 4, 0.94, 0, 2, 0];
+// About 43 in all near 0.5 s, 38 at 1 s, 33 at 1.5 s, upright by 2.5 s.
+const DEPTH = [0, 18, 0.15, 26, 0.3, 32, 0.42, 32, 0.52, 30, 0.6, 28, 0.7, 24, 0.77, 18, 0.83, 11, 0.88, 5, 0.94, 0, 2, 0];
 function depthAt(u) {
   for (let i = 2; i < DEPTH.length; i += 2) if (u <= DEPTH[i]) {
     const k = clamp((u - DEPTH[i - 2]) / (DEPTH[i] - DEPTH[i - 2]), 0, 1);
@@ -61,19 +68,20 @@ function depthAt(u) {
 const DEEPEST = 32;
 
 // Steps a second of a committed drive at rig speed v.
-export const driveCadence = (v) => TUNE.cad0 + TUNE.cad1 * clamp(v, 1.5, 10);
+export const driveCadence = (v) => Math.max(TUNE.cad0 + TUNE.cad1 * clamp(v, 1.5, 10), v / TUNE.longest);
 
 // Before the gait is chosen. I is inp.gait or null; v is the input speed.
-export function stepGait(a, I, v, dt) {
+// `far` is a break further off than a.route tells.
+export function stepGait(a, I, v, dt, far) {
   const G = a.gait;
   const want = I && !(a.flags & 57) ? clamp(I.w || 0, 0, 1) : 0;
   if (!G.on) {
     if (want <= 0) return;
     resetGait(G);
-    G.on = true; G.v0 = v;
+    G.on = true; G.v0 = v; G.from = v;
     // Joining a player already running eases in.
     G.fresh = !a.started || v < 0.5;
-    if (I && Number.isFinite(I.known)) G.quick = G.acc = clamp(I.known, -20, 20);
+    if (Number.isFinite(I.known)) { G.quick = G.acc = clamp(I.known, -20, 20); if (G.acc > 1) G.from = Math.max(0, v - G.acc * 0.6); }
   }
   const w = ease(G, G.sw, want, 0.08, dt);
   if (want <= 0 && w < 0.01) { resetGait(G); return; }
@@ -86,9 +94,8 @@ export function stepGait(a, I, v, dt) {
   // Acceleration. The change of speed goes in whole, so that slivers of
   // time and a velocity that steps at 60 Hz read the same.
   if (dt > 0) {
-    const dv = clamp(v - G.v0, -40 * Math.max(dt, 1 / 60), 40 * Math.max(dt, 1 / 60));
-    const k = damp(0.035, dt);
-    G.quick = clamp(G.quick + (dv / dt - G.quick) * k, -25, 25);
+    const most = 40 * Math.max(dt, 1 / 60), dv = clamp(v - G.v0, -most, most);
+    G.quick = clamp(G.quick + (dv / dt - G.quick) * damp(0.035, dt), -25, 25);
     G.acc += (G.quick - G.acc) * damp(0.05, dt);
     G.v0 = v; G.age += dt;
   }
@@ -100,56 +107,72 @@ export function stepGait(a, I, v, dt) {
   G.share = share;
   G.effort = clamp(Math.max(share, u), 0, 1);
 
-  const st = a.sel.st, E = a.effort && a.effort.live ? a.effort : null;
+  const st = a.sel.st, E = a.effort && a.effort.live ? a.effort : null, St = a.steer;
   let go = smooth(TUNE.lo, TUNE.hi, share) * smooth(0.25, 0.8, G.acc);
   if (I && I.push > 0) go = Math.max(go, clamp(I.push, 0, 1));
 
+  // Only running forward shows it: not a backpedal, a shuffle or a hip flip.
+  const mode = st.mode, cyc = mode === "loco" || !mode;
+  const steered = St.live && !St.given;
+  let facing = cyc ? (st.sector === 0 ? 1 : 0) : mode === "start" || mode === "idle" ? 1 : 0;
+  if (steered && (St.way > 0 || St.flip)) facing = 0;
+  else if (steered && St.flipT < 0.7) facing *= smooth(0.25, 0.7, St.flipT);
+  if (cyc && a.speed > 1) facing *= smooth(0.45, 0.8, a.lvz / a.speed);
+  G.facing = facing;
+
   // Braking, hard turns and breaks let go of it.
   const brake = smooth(0.6, 2.5, -Math.min(G.acc, G.quick));
-  let bend = smooth(1.3, 2.8, Math.abs(a.turnRate)) * smooth(2, 3.5, v);
+  let bend = smooth(1.1, 2.6, Math.abs(a.turnRate)) * smooth(2, 3.5, v);
   if (E) bend = Math.max(bend, E.load.x, E.brake.x);
-  const R = a.route;
-  let ahead = 0;
-  if (R && R.sure !== false && Math.abs(R.turn) > 0.8) ahead = R.ahead > 0 ? 1 - smooth(0.15, 0.5, R.ahead / Math.max(3, v)) : 1 - smooth(0.5, 2, -R.ahead);
-  const mode = st.mode, other = mode === "cut" || mode === "stop" || mode === "turn";
-  G.bent = Math.max(G.bent - dt * 1.4, bend, other && mode !== "turn" ? 1 : 0);
-  go *= (1 - brake) * (1 - 0.7 * bend) * (1 - 0.8 * ahead);
+  let ahead = I ? clamp(I.near || 0, 0, 1) : 0;
+  const R = a.route || far;
+  if (R && R.sure !== false && Math.abs(R.turn) > 0.7) {
+    const sharp = 0.3 + 0.7 * smooth(0.7, 1.3, Math.abs(R.turn));
+    ahead = Math.max(ahead, sharp * (R.ahead > 0 ? 1 - smooth(0.4, 0.95, R.ahead / Math.max(3, v)) : 1 - smooth(0.5, 2, -R.ahead)));
+  }
+  G.near = ahead;
+  const other = mode === "cut" || mode === "stop" || mode === "turn";
+  G.bent = Math.max(G.bent - dt * 1.2, bend, other ? 1 : 0, mode === "loco" && st.sector !== 0 ? 0.8 : 0);
+  go *= (1 - brake) * (1 - 0.8 * bend) * (1 - ahead);
+  if (cyc) go *= facing;
 
   const most = I ? clamp(I.most ?? 1, 0, 1) : 0;
+  G.most = most;
   const quit = Math.max(brake, ahead, bend * 0.8);
   const fall = TUNE.fall + (TUNE.drop - TUNE.fall) * quit;
-  const work = ease(G, G.sWork, go, go > G.sWork.x ? TUNE.rise : fall, dt);
+  // The speed this push began from.
+  if (v < G.from || (!G.fresh && G.sWork.x < 0.15 && G.quick < 1)) G.from = v;
+  const work = ease(G, G.sWork, go, go > G.sWork.x ? TUNE.rise + 0.08 * G.bent : fall, dt);
   G.work = clamp(work, 0, 1);
 
   // Depth of the posture. Bodies that gain speed at one rate reach the top
   // in a second; their posture is let down over a while longer.
   let deep = depthAt(u);
   if (!G.measured) {
-    if (G.fresh) G.deep = deep;
-    else if (deep >= G.deep || u < 0.4) G.deep = deep;
+    if (G.fresh || deep >= G.deep || u < 0.4) G.deep = deep;
     else G.deep += (deep - G.deep) * damp(TUNE.linger, dt);
-    deep = G.deep;
+    deep = G.deep * TUNE.flat;
   }
-  const held = 1 - (1 - TUNE.after) * G.bent;
+  const held = (1 - (1 - TUNE.after) * G.bent) * (1 - (1 - TUNE.rolling) * smooth(0.15, 0.45, G.from / G.top));
   const goal = (deep / DEEPEST) * most * held * (other ? 0 : 1);
   const d = ease(G, G.sDeep, goal, goal < G.sDeep.x && (other || most < 0.5) ? 0.08 : 0.1, dt);
   G.drive = clamp(G.work * d, 0, 1) * w;
   G.lean = G.drive * DEEPEST * RAD;
 
-  // Quick steps last until he is nearly up to speed.
-  const pace = G.work * (1 - smooth(0.8, 0.95, u)) * smooth(0.8, 2, a.speed) * most * (1 - 0.6 * G.bent);
+  // Quick steps last until he is nearly up to speed. Older bodies keep
+  // the cadence their bursts were matched to.
+  const pace = G.measured ? G.work * (1 - smooth(0.8, 0.95, u)) * smooth(0.8, 2, a.speed) * most * (1 - 0.6 * G.bent) : 0;
   G.pace = clamp(ease(G, G.sPace, pace, 0.08, dt), 0, 1) * w;
   G.cad = driveCadence(a.speed);
 
-  // Which gait shows it.
-  const fwd = mode === "loco" || !mode ? (st.sector === 0 ? 1 : 0) : mode === "start" ? 1 : 0;
+  const fwd = cyc ? facing : mode === "start" ? 1 : 0;
   const calm = (1 - G.work) * smooth(0.25, 0.4, u) * (1 - smooth(0.62, 0.8, u)) * fwd * most * (1 - G.bent) * (a.flags & 2 ? 0 : 1);
   G.calm = ease(G, G.sCalm, calm, 0.2, dt) * w;
 
   const arms = I ? clamp(I.arms ?? 1, 0, 1) : 0;
-  const free = ease(G, G.sArm, arms * fwd * smooth(1.2, 2.6, a.speed) * (1 - 0.7 * bend), 0.07, dt) * w;
-  const pump = G.work * most * (1 - smooth(0.78, 0.95, u)) * (1 - 0.4 * G.bent);
-  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.1 : 0.2, dt);
+  const free = ease(G, G.sArm, arms * fwd * smooth(1.2, 2.6, a.speed) * (1 - 0.8 * bend) * (1 - ahead), 0.08, dt) * w;
+  const pump = G.work * most * (1 - smooth(0.78, 0.95, u)) * (1 - 0.5 * G.bent);
+  G.pump = ease(G, G.sPump, pump, pump > G.sPump.x ? 0.1 : 0.15, dt);
   const W = a.layerW;
   G.armL = free * (1 - W[0]) * (1 - W[2]);
   G.armR = G.armL * (1 - (a.started ? W[1] : a.flags & 2 ? 1 : 0));
@@ -160,27 +183,29 @@ export function stepGait(a, I, v, dt) {
 const known = new WeakMap();
 const probe = { pose: makePose(), fk: makeFK() };
 const Q = new Float64Array(20), CL = new Float64Array(4), UP = new Float64Array(4), LO = new Float64Array(4);
-const ax = new Float64Array(3), ay = new Float64Array(3), az = new Float64Array(3), U = new Float64Array(3), F = new Float64Array(3);
+const ax = new Float64Array(3), U = new Float64Array(3), F = new Float64Array(3);
 const Rq = new Float64Array(4), Lq = new Float64Array(4), Tq = new Float64Array(4), ID = new Float64Array([0, 0, 0, 1]);
+let hx = 1, hz = 0; // the chest's left, level
 
 function chest(q) {
   for (let i = 0; i < 4; i++) Q[i] = q[4 + i];
   for (let i = 4; i <= 12; i += 4) qmul(Q, i, Q, i - 4, q, i + 4);
-  qrot(ax, 0, Q, 12, 1, 0, 0); qrot(ay, 0, Q, 12, 0, 1, 0); qrot(az, 0, Q, 12, 0, 0, 1);
+  qrot(ax, 0, Q, 12, 1, 0, 0);
+  const n = Math.sqrt(ax[0] * ax[0] + ax[2] * ax[2]) || 1;
+  hx = ax[0] / n; hz = ax[2] / n;
 }
-// Swing of the upper arm in the chest's frame, forward positive.
+// Swing of the upper arm from hanging straight down, forward positive.
 function swingOf(rig, q, A) {
   const r = rig.rest;
   qmul(CL, 0, Q, 12, q, A.cl * 4); qmul(UP, 0, CL, 0, q, A.up * 4);
   let o = A.lo * 3; qrot(U, 0, UP, 0, r[o], r[o + 1], r[o + 2]);
   qmul(LO, 0, UP, 0, q, A.lo * 4);
   o = A.ha * 3; qrot(F, 0, LO, 0, r[o], r[o + 1], r[o + 2]);
-  return Math.atan2(U[0] * az[0] + U[1] * az[1] + U[2] * az[2], -(U[0] * ay[0] + U[1] * ay[1] + U[2] * ay[2]));
+  return Math.atan2(U[2] * hx - U[0] * hz, -U[1]);
 }
 const leanOf = (g) => Math.atan2((g[26] + g[56] - g[38] - g[68]) / 2, (g[25] + g[55] - g[37] - g[67]) / 2);
 
-// { lean, mid, half } of a cycle, or of a start with its lean over time
-// and its cadence.
+// { lean, lo, hi, step, cad } of a cycle, or of a start with its lean over time.
 export function clipGait(lib, c) {
   let K = known.get(c);
   if (K) return K;
@@ -193,7 +218,7 @@ export function clipGait(lib, c) {
   };
   if (c.loop) {
     for (let i = 0; i < 16; i++) lean += look((i / 16) * c.dur, true) / 16;
-    K = { lean, mid: (lo + hi) / 2, half: Math.max(0.3, (hi - lo) / 2), step: (c.speed * c.dur) / 2, curve: null, cad: 2 / c.dur };
+    K = { lean, lo, hi, step: (c.speed * c.dur) / 2, curve: null, cad: 2 / c.dur };
   } else {
     const n = Math.ceil(c.dur * 10) + 1, raw = new Float64Array(n), curve = new Float64Array(n);
     for (let i = 0; i < n; i++) { const t = Math.min(c.dur, i / 10); raw[i] = look(t, t > 0.3); }
@@ -205,8 +230,8 @@ export function clipGait(lib, c) {
       let j = k.length - 1; while (j > i + 1 && k[j][0] > c.dur + 0.15) j--;
       if (k[j][0] > k[i][0]) cad = clamp(Math.abs(k[j][1] - k[i][1]) / (k[j][0] - k[i][0]), 2.5, 6);
     }
-    if (hi < lo) { lo = -0.7; hi = 1.2; }
-    K = { lean: curve[n >> 1], mid: (lo + hi) / 2, half: Math.max(0.3, (hi - lo) / 2), step: 0, curve, cad };
+    if (hi < lo) { lo = -1.5; hi = 0.6; }
+    K = { lean: curve[n >> 1], lo, hi, step: 0, curve, cad };
   }
   known.set(c, K);
   return K;
@@ -218,39 +243,39 @@ export function startLean(K, t) {
 
 // ---- Starts.
 // Whether a start from a ready stance is hard enough to drive out of.
-export const hardStart = (G) => G.quick > 0.45 * G.a0;
-// Whether the push behind a start is over.
-export const spent = (a, G) => a.surge < -20 || (G.age > 0.1 && G.quick < 0.12 * G.a0 && G.acc < 0.2 * G.a0) || (G.sWork.x < 0.15 && a.sel.st.age > 0.3);
+export const hardStart = (G) => G.quick > 0.5 * G.a0;
+// Whether the push behind a start is over, or too easy for the clip.
+export const spent = (a, G) => a.surge < -20 || (G.age > 0.1 && G.quick < 0.12 * G.a0 && G.acc < 0.2 * G.a0)
+  || (a.sel.st.age > 0.25 && G.sWork.x < 0.45 && G.quick < 0.5 * G.a0);
 
 // Playback rate of start clip c at rig speed v and clip speed cs.
-export function startRate(a, G, c, t, age, v, cs, old) {
+export function startRate(a, G, c, age, v, cs, old) {
+  if (!G.measured) return old;
   const K = clipGait(a.lib, c);
   // The first step keeps pace with the body; after that the steps keep
   // a driving rhythm as far as the stride allows.
   const fit = clamp(v / Math.max(1.5, cs), 0.7, 1.4);
   let r = G.cad / K.cad;
   r = clamp(r, fit / (1 + TUNE.reach), fit / 0.8);
-  r = clamp(r, 0.75, 1.4);
-  const k = smooth(0.15, 0.4, age) * G.w;
-  return old + (r - old) * k;
+  r = clamp(r, 0.78, 1.4);
+  return old + (r - old) * smooth(0.15, 0.4, age) * G.w;
 }
 
 // Lean and swing over a start clip.
 export function overStart(a, G, c, t, age, dt) {
   const K = clipGait(a.lib, c), have = startLean(K, t);
-  const cruise = 11 * RAD;
   // Only add to what the clip shows, once the get-off is past; a clip that
   // leans far past the tape is eased up a little.
-  let more = cruise + G.lean - have;
-  more = more > 0 ? Math.min(more, 0.3) * smooth(0.1, 0.6, G.work) : Math.max(more * 0.6, -0.1);
+  let more = 11 * RAD + G.lean - have;
+  more = more > 0 ? Math.min(more, 0.25) * smooth(0.1, 0.6, G.work) : G.measured ? Math.max(more * 0.6, -0.1) : 0;
   G.tilt = more * smooth(0.2, 0.5, age) * G.w;
-  G.keep = G.w;
-  swingAbout(G, K.mid, K.half, dt);
+  G.keep = G.measured ? G.w : 0;
+  swingAbout(G, K.lo, K.hi, dt);
 }
-export function swingAbout(G, mid, half, dt) {
-  if (!dt && !G.swung) { G.sMid.x = mid; G.sHalf.x = half; G.sMid.v = G.sHalf.v = 0; }
-  else { spring(G.sMid, mid, 0.08, dt); spring(G.sHalf, half, 0.08, dt); }
-  G.swung = true; G.mid = G.sMid.x; G.half = G.sHalf.x;
+export function swingAbout(G, lo, hi, dt) {
+  if (!G.swung) { G.sLo.x = lo; G.sHi.x = hi; G.sLo.v = G.sHi.v = 0; G.swung = true; }
+  else if (dt > 0) { spring(G.sLo, lo, 0.1, dt); spring(G.sHi, hi, 0.1, dt); }
+  G.lo = G.sLo.x; G.hi = G.sHi.x;
 }
 // Nothing of it over other clips.
 export function overOther(G) { G.tilt = 0; G.keep = 0; }
@@ -258,32 +283,40 @@ export function overOther(G) { G.tilt = 0; G.keep = 0; }
 // ---- Body.
 // Forward tilt for post.js. The part of `gz` that came from speeding up
 // gives way to the drive's own.
-export function gaitTilt(G, a, gz, g, extra) {
+export function gaitTilt(G, a, gz, g) {
   if (G.keep <= 0 && !G.tilt) return gz;
   const plain = a.accZ > 0 ? Math.min(0.14, a.accZ * 0.016 * g) : 0;
-  const out = gz - plain * G.keep * (G.measured ? 1 : 0.6) + G.tilt * 1.05;
-  return clamp(out, Math.min(gz, -0.16), Math.max(gz, 0.34));
+  const out = gz - plain * G.keep + G.tilt * 1.05;
+  return clamp(out, Math.min(gz, -0.16), Math.max(gz, 0.3));
 }
 
-// Fuller arm swing in a drive, an easier one in a cruise.
-export function swingArms(G, rig, P) {
+// Fuller arm swing in a drive, an easier one in a cruise. Only what the
+// clips fall short of is added, and it follows the arm softly so that a
+// change of clip is never sharpened.
+export function swingArms(G, rig, P, dt) {
   const p = G.pump, e = G.calm * TUNE.easy;
-  if (G.armL < 0.01 || (p < 0.01 && e < 0.003)) return;
+  const idle = G.armL < 0.01 || (p < 0.01 && e < 0.003);
+  if (idle && Math.abs(G.sTurnL.x) + Math.abs(G.sTurnR.x) + Math.abs(G.sOpenL.x) + Math.abs(G.sOpenR.x) < 1e-3) {
+    G.sTurnL.x = G.sTurnR.x = G.sOpenL.x = G.sOpenR.x = G.sTurnL.v = G.sTurnR.v = G.sOpenL.v = G.sOpenR.v = 0;
+    return;
+  }
   const q = P.q;
   chest(q);
+  const mid = (G.lo + G.hi) / 2, half = Math.max(0.3, (G.hi - G.lo) / 2);
+  const back = clamp(TUNE.back + G.lo, 0, TUNE.pumpB) * p - e * half, fore = clamp(TUNE.fore - G.hi, 0, TUNE.pumpF) * p - e * half;
   for (let s = 0; s < 2; s++) {
-    const w = s ? G.armR : G.armL;
-    if (w < 0.01) continue;
-    const A = rig.arms[s];
-    const sw = swingOf(rig, q, A) - G.mid, n = clamp(sw / G.half, -1.2, 1.2);
-    const gain = (n > 0 ? TUNE.pumpF : TUNE.pumpB) * p - e;
-    const turn = clamp(n * G.half * gain, -0.45, 0.4) * w;
-    // About +X the arm goes back.
-    qexp(Rq, 0, -ax[0] * turn, -ax[1] * turn, -ax[2] * turn);
+    const w = idle ? 0 : s ? G.armR : G.armL, A = rig.arms[s], T = s ? G.sTurnR : G.sTurnL, O = s ? G.sOpenR : G.sOpenL;
+    const n = clamp((swingOf(rig, q, A) - mid) / half, -1, 1);
+    const goal = n * (n > 0 ? fore : back) * w;
+    // The elbow opens as the arm drives back, throwing the hand behind the hip.
+    const open = -TUNE.open * p * smooth(0, 1, -n) * w;
+    let turn, hinge;
+    if (dt > 0) { turn = spring(T, goal, 0.025, dt); hinge = spring(O, open, 0.03, dt); }
+    else { turn = T.x = goal; hinge = O.x = open; T.v = O.v = 0; }
+    // About the chest's left the arm goes back.
+    qexp(Rq, 0, -hx * turn, 0, -hz * turn);
     qinvmul(Lq, 0, CL, 0, Rq, 0); qmul(Lq, 0, Lq, 0, CL, 0);
     qmul(q, A.up * 4, Lq, 0, q, A.up * 4);
-    // The elbow opens as the arm drives back, throwing the hand behind the hip.
-    const hinge = -TUNE.open * p * smooth(0.1, 1, -n) * w;
     if (hinge < -1e-3) {
       const nx = U[1] * F[2] - U[2] * F[1], ny = U[2] * F[0] - U[0] * F[2], nz = U[0] * F[1] - U[1] * F[0];
       const m = Math.sqrt(nx * nx + ny * ny + nz * nz);
