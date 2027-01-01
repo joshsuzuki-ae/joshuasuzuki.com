@@ -10,6 +10,8 @@ import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
+import { setBack, nameBack } from "./mesh.js";
+import { planRun, fitStep } from "./run-block.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
@@ -176,6 +178,7 @@ export function createSnap(setup) {
     state.centerCalls = { mikeId: state.mikeId, slide: state.slide };
   }
   if (setup.lineup) applyLineup(state, setup.lineup);
+  setBack(state);
   chooseMotion(state);
   state.audibles = audibleOptions(state);
   rebuildCall(state);
@@ -329,6 +332,7 @@ function rebuildCall(state) {
   // (The RPO's name doesn't say who has the bubble.)
   const option = screenRulesOn(state) && state.concept === "rpo" ? optionMen(Object.entries(routes || conceptRoutes(state.concept, state.formation)).map(([id, key]) => ({ id, key })), CONCEPTS.rpo.reads) : null;
   state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall, ...(option && option.men.length ? { option } : null) });
+  nameBack(state);
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -3218,6 +3222,7 @@ function planBodies(state) {
   }
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
+  planRun(state);
 }
 
 function snap(state) {
@@ -3485,6 +3490,7 @@ function meshPoint(state) {
 function backToMesh(state) {
   const rb = state.byRole.rb;
   if (!state.drop.run || !rb || !takingHandoff(state, rb) || state.t >= state.drop.mesh + MESH_WAIT) return false;
+  if (state.mesh && state.mesh.path) return false;
   const m = meshPoint(state);
   return hypot(rb.x - m.x, rb.y - m.y) > MESH_REACH;
 }
@@ -4295,6 +4301,7 @@ export function step(state, dt = DT) {
   for (const p of state.defense) recordTrail(p, t);
   state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
   if (state.struggle) return struggle(state, dt);
+  if (state.runFit && state.phase === "live") return updateEyes(state, dt), fitStep(state, dt) && handOff(state);
   if (state.phase === "live" || state.phase === "air") {
     updateQb(state, dt);
     if (state.free) freeDefenseTick(state, dt);

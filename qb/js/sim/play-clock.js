@@ -36,7 +36,7 @@ const TIMED = {
   paShot: { setDepth: 8.7, setTime: 2.45, fake: 0.95, steps: 7, gun: { setDepth: 7.3 } },
   paQuick: { setDepth: 7.6, setTime: 2.1, fake: 0.8, hitches: 1, steps: 5, gun: { setDepth: 6.6 } },
   paLong: { setDepth: 8.8, setTime: 2.6, fake: 1.15, steps: 7, gun: { setDepth: 7.5 } },
-  handoff: { setDepth: 4.4, setTime: 0.8, mesh: 1.1, steps: 1, center: { setDepth: 5.2, setTime: 1.15, mesh: 1.4 } },
+  handoff: { setDepth: 5.1, setTime: 1.13, mesh: 1.13, steps: 1, center: { setDepth: 4.9, setTime: 1.4, mesh: 1.4 } },
 };
 
 const kindOf = (qb) => (SNAP[qb] ? qb : "gun");
