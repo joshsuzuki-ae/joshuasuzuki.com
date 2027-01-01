@@ -52,6 +52,9 @@ const reads = (s) => (s.analysis && s.analysis.reads) || [];
 const throwTo = (s, id, throwType) => (s.byId[id] ? command(s, { type: "throw", id, throwType: throwType || autoThrowType(s, s.byId[id]) }) : false);
 const nth = (s, i) => (s.reads.length ? s.reads[i % s.reads.length].id : null);
 
+// A moment set on the earlier clock, moved by how much later this drop is.
+const on = (s, t) => t + (s.clock ? s.clock.shift : 0);
+
 // Each way of playing a snap: calls at the line, then one decision in play.
 export const WAYS = {
   answer: {
@@ -64,26 +67,26 @@ export const WAYS = {
     },
     live(s) {
       const rd = reads(s)[0];
-      if (s.t < (rd ? rd.idealT : 2)) return false;
+      if (s.t < (rd ? rd.idealT : on(s, 2))) return false;
       return throwTo(s, rd ? rd.id : nth(s, 0));
     },
   },
-  late: { live: (s, i) => s.t >= 3.2 && throwTo(s, nth(s, i + 1), "bullet") },
-  early: { live: (s, i) => s.t >= 1.1 && throwTo(s, nth(s, i + 2), "lob") },
+  late: { live: (s, i) => s.t >= on(s, 3.2) && throwTo(s, nth(s, i + 1), "bullet") },
+  early: { live: (s, i) => s.t >= on(s, 1.1) && throwTo(s, nth(s, i + 2), "lob") },
   hold: { live: () => false },
-  away: { live: (s) => s.t >= 2.6 && command(s, { type: "throwAway" }) },
-  run: { live: (s) => s.t >= 2 && command(s, { type: "run", decidedAt: s.t }) },
+  away: { live: (s) => s.t >= on(s, 2.6) && command(s, { type: "throwAway" }) },
+  run: { live: (s) => s.t >= on(s, 2) && command(s, { type: "run", decidedAt: s.t }) },
   escape: {
     live(s, i) {
-      if (s.t >= 1.8 && s.t < 1.82) command(s, { type: "escape", dir: i % 2 ? 1 : -1, decidedAt: s.t });
-      return s.t >= 3 && throwTo(s, nth(s, i));
+      if (s.t >= on(s, 1.8) && s.t < on(s, 1.82)) command(s, { type: "escape", dir: i % 2 ? 1 : -1, decidedAt: s.t });
+      return s.t >= on(s, 3) && throwTo(s, nth(s, i));
     },
   },
   audible: {
     line: (s, i) => s.audibles && s.audibles.length && command(s, { type: "audible", concept: s.audibles[i % s.audibles.length] }),
-    live: (s, i) => s.t >= 2.2 && throwTo(s, nth(s, i)),
+    live: (s, i) => s.t >= on(s, 2.2) && throwTo(s, nth(s, i)),
   },
-  give: { live: (s) => command(s, { type: "give" }) || (s.t >= 2.4 && throwTo(s, nth(s, 0))) },
+  give: { live: (s) => command(s, { type: "give" }) || (s.t >= on(s, 2.4) && throwTo(s, nth(s, 0))) },
   delay: { wait: true },
 };
 
@@ -98,7 +101,7 @@ export function playOne(snap, way, i = 0) {
   if (!w.wait) snapBall(s);
   let done = false;
   for (let k = 0; k < 3000 && s.phase !== "dead"; k++) {
-    if (!done && w.live && s.phase === "live") done = !!w.live(s, i);
+    if (!done && w.live && s.phase === "live" && !s.struggle) done = !!w.live(s, i);
     step(s);
     drain();
   }

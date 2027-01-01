@@ -1,4 +1,5 @@
 import { project } from "./camera.js";
+import { bendPose, waitsInStance, ballAt } from "./body-moment.js";
 
 // Players are drawn from a small skeleton in body space (forward, right, up,
 // in yards) projected through an affine basis taken at the player's feet.
@@ -87,9 +88,9 @@ function gait(p, now) {
 }
 
 // The pose: joints in body space [forward, right, up].
-function pose(p, ctxInfo, ph) {
-  const { state, huddle, deadFor, fallers, replay } = ctxInfo;
-  const phase = state.phase;
+export function pose(p, ctxInfo, ph) {
+  const { state, huddle, deadFor, fallers, replay, moment } = ctxInfo;
+  const phase = moment ? moment.phase : state.phase;
   let sp = Math.hypot(p.vx, p.vy);
   const presnap = phase === "presnap";
   if (phase === "dead" && !replay) sp *= Math.max(0, 1 - deadFor * 2.5);
@@ -121,10 +122,11 @@ function pose(p, ctxInfo, ph) {
     sR,
   };
   const ball = state.ball;
-  const carrying = state.carrier === p.id || (p.side === "O" && p.pos === "QB" && !state.carrier && ball.state === "held");
+  const carrier = moment ? moment.carrier : state.carrier;
+  const carrying = carrier === p.id || (p.side === "O" && p.pos === "QB" && !carrier && (moment ? moment.held : ball.state === "held"));
   const isQb = p === state.qb;
   if (p.down > 0) o.fall = 1.45;
-  else if (fallers && fallers.has(p.id) && !replay) o.fall = Math.min(1.45, Math.max(0, deadFor - 0.05) * 4.2);
+  else if (fallers && fallers.has(p.id) && !replay && !(moment && state.tackle)) o.fall = Math.min(1.45, Math.max(0, deadFor - 0.05) * 4.2);
 
   if (presnap && huddle && sp < 0.6) {
     if (!isQb) {
@@ -133,7 +135,7 @@ function pose(p, ctxInfo, ph) {
       o.lean = 0.3;
       o.hands = [[0.24, -0.15, 0.62], [0.24, 0.15, 0.62]];
     }
-  } else if (presnap && sp < 0.6) {
+  } else if ((presnap && sp < 0.6) || (moment && waitsInStance(p, state, moment))) {
     const uc = isQb && p.y > state.los - 2.2;
     if (p.pos === "OL" || p.pos === "DL" || (p.pos === "EDGE" && p.y - state.los < 1.4)) {
       // Three-point stance.
@@ -175,7 +177,7 @@ function pose(p, ctxInfo, ph) {
     }
   } else if (phase !== "presnap") {
     const ti = state.throwInfo;
-    const since = ti && isQb ? state.t - ti.t : 99;
+    const since = ti && isQb ? (moment ? moment.t : state.t) - ti.t : 99;
     if (isQb && since >= 0 && since < 0.45 && !ti.throwaway) {
       // Release and follow-through with the right arm.
       const k = Math.min(1, since / 0.12);
@@ -184,15 +186,15 @@ function pose(p, ctxInfo, ph) {
       o.hands = [[0.22, -0.2, 1.2 - f * 0.2], hand];
       o.lean = 0.12 + k * 0.12;
     } else if (carrying) {
-      if (isQb && !state.carrier && !state.qbRunner && sp < 4) {
+      if (isQb && !carrier && !state.qbRunner && sp < 4) {
         o.hands = [[0.22, -0.06, 1.34], [0.22, 0.06, 1.36]];
       } else {
         o.hands = [null, [0.16, 0.2, 1.16]];
       }
-    } else if (ball.state === "air" && ti && ti.targetId === p.id) {
+    } else if ((moment ? moment.air : ball.state === "air") && ti && ti.targetId === p.id) {
       const d = Math.hypot(ball.x - p.x, ball.y - p.y);
       if (d < 4.5) {
-        const up = 1.75 + Math.min(0.5, (ball.z || 1.5) - 1.5) * 0.5;
+        const up = moment && ball.catchZ ? Math.max(1.1, Math.min(2.1, ball.catchZ + 0.2)) : 1.75 + Math.min(0.5, (ball.z || 1.5) - 1.5) * 0.5;
         o.hands = [[0.32, -0.1, up], [0.32, 0.1, up]];
       }
     } else if (p.status === "blocking" || (p.pos === "OL" && phase === "live")) {
@@ -208,7 +210,7 @@ function pose(p, ctxInfo, ph) {
       o.hands = [[0.52, -0.16, 1.22], [0.5, 0.16, 1.28]];
     }
   }
-  return o;
+  return moment ? bendPose(o, p, state, moment) : o;
 }
 
 // Body space to screen, with the fall rotating the body forward about the feet.
@@ -464,12 +466,12 @@ export function drawShadows(ctx, cam, players, lights, figScale = 1) {
 }
 
 // Where a ball carrier holds the ball, in world space.
-export function holdPoint(p, state) {
+export function holdPoint(p, state, moment = null) {
   const F = [Math.cos(p.facing), Math.sin(p.facing)];
   const R = [Math.sin(p.facing), -Math.cos(p.facing)];
-  const qbHolding = p === state.qb && !state.carrier && !state.qbRunner && Math.hypot(p.vx, p.vy) < 4;
-  if (qbHolding) return { x: p.x + F[0] * 0.27, y: p.y + F[1] * 0.27, z: 1.36 };
-  return { x: p.x + F[0] * 0.16 + R[0] * 0.19, y: p.y + F[1] * 0.16 + R[1] * 0.19, z: 1.2 };
+  const qbHolding = p === state.qb && !(moment ? moment.carrier : state.carrier) && !state.qbRunner && Math.hypot(p.vx, p.vy) < 4;
+  const at = qbHolding ? { x: p.x + F[0] * 0.27, y: p.y + F[1] * 0.27, z: 1.36 } : { x: p.x + F[0] * 0.16 + R[0] * 0.19, y: p.y + F[1] * 0.16 + R[1] * 0.19, z: 1.2 };
+  return moment ? ballAt(at, p, state, moment) : at;
 }
 
 // A figure drawn flat for sideline sprites: an orthographic side-on view

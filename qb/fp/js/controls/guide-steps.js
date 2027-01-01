@@ -170,7 +170,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       if (l === "move") {
         if (!moveFits(o)) continue;
         // A quick throw leaves no room for a step: wait one snap for a longer one.
-        if (play.setTime < TUNING.moveFrom && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
+        if ((play.depth ?? play.setTime) < TUNING.moveFrom && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
       }
       return l;
     }
