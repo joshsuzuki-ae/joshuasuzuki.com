@@ -144,8 +144,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
   }
   // On the measured legs his technique carries him until he opens his hips,
   // and from there he plays his man in phase.
-  const own = !!d.legs && d.attrs.body === 2 && a === d.ai.assign && !state.scramble && (d.legs.own || !!COVER.man.all);
-  if (own) {
+  if (d.legs && d.attrs.body === 2 && a === d.ai.assign && !state.scramble) {
     if (!squareStep(state, d, r, dt)) manStep(state, d, r, dt, !!a.trail);
     return;
   }
@@ -1107,7 +1106,7 @@ function zoneMatch(state) {
   const los = state.los;
   const men = state.defense.filter((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].kind !== "deep" && !d.rush);
   const pairs = [];
-  const legs = measured(state) && !!COVER.under.on;
+  const legs = measured(state);
   const was = state.zoneMatch;
   for (const d of men) {
     const z = state.zones[d.ai.assign.zone];
@@ -1233,7 +1232,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
   for (const r of state.receivers) {
     if (r.status === "blocking") continue;
     // On the measured legs he drops first and reads who is coming.
-    if (legs && z.kind !== "deep" && COVER.under.on && r.y - los < COVER.under.from) continue;
+    if (legs && z.kind !== "deep" && r.y - los < COVER.under.from) continue;
     const pr = project(r, look);
     // A deep outside third lets a man go into the middle (the post is the
     // middle safety's); other deep zones carry him a little past the edge.
@@ -1260,7 +1259,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
   // zone he is in and nobody else has takes him (zoneMatch).
   if (z.kind !== "deep") {
     const m = zoneMatch(state).get(d.id);
-    if (m && !(best && best.y - los < MATCH_PAST_LINE && !(legs && COVER.under.on))) best = m;
+    if (m && !(best && best.y - los < MATCH_PAST_LINE && !legs)) best = m;
     if (!noHelp) {
       const over = carryCross(state, d, z, best);
       if (over) return sitUnder(state, d, dt, over);
@@ -1321,8 +1320,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
     tx = clamp(tx, Math.max(0.8, z.x0 - 1), Math.min(FIELD_W - 0.8, z.x1 + 1));
   } else {
     d.faceTarget = { x: qb.x, y: qb.y };
-    const under = legs && !!COVER.under.on;
-    if (best && under && !z.robber && climbs(best) && !(d.down > 0) && !(z.flat && best.y - los < 9)) {
+    if (best && legs && !z.robber && climbs(best) && !(d.down > 0) && !(z.flat && best.y - los < 9)) {
       const U = COVER.under;
       const p = ahead(state, best, U.lead, U.see);
       if (!z.flat && Math.abs(best.x - state.ballX) > U.wide) {
@@ -1339,7 +1337,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
         return carryStep(state, d, best, x, land.y - U.hold, los + z.d1 + U.carry, U.over, dt);
       }
     }
-    if (best && under && z.flat && d.legs.on === best.id && best.y - los < 9) {
+    if (best && legs && z.flat && d.legs.on === best.id && best.y - los < 9) {
       // A cloud corner sits on his outside man, inside him, and carries a
       // slant in under him.
       const U = COVER.under;
@@ -1351,7 +1349,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
       return;
     }
     if (best) {
-      const pr = project(best, under ? COVER.under.lead : 0.3);
+      const pr = project(best, legs ? COVER.under.lead : 0.3);
       if (z.flat && best.y - los > 9 && best.vy > 3) {
         // Cover 2 corner: squat, then sink under a vertical #1 to the hole.
         tx = pr.x;
@@ -1369,13 +1367,13 @@ function zoneCover(state, d, dt, z, noHelp = false) {
         const ly = pr.y - qb.y;
         const l = hypot(lx, ly) || 1;
         const U = COVER.under;
-        const wall = under ? (z.flat ? U.squat : toFlat(state, best) ? U.tight : best.y - los < 4 ? 1.3 : U.wall) : best.y - los < 4 ? 1.3 : 2.4;
+        const wall = legs ? (z.flat ? U.squat : toFlat(state, best) ? U.tight : best.y - los < 4 ? 1.3 : U.wall) : best.y - los < 4 ? 1.3 : 2.4;
         tx = pr.x - (lx / l) * wall;
         ty = pr.y - (ly / l) * wall;
         ty = Math.max(ty, los + 2.5);
       }
       if (pull) {
-        const k = under && (z.flat || toFlat(state, best)) ? 0.4 : 1;
+        const k = legs && (z.flat || toFlat(state, best)) ? 0.4 : 1;
         tx = lerp(tx, pull.x, pull.k * 0.35 * k);
         ty = lerp(ty, pull.y, pull.k * 0.2 * k);
       }

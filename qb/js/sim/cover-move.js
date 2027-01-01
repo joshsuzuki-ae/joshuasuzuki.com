@@ -46,7 +46,10 @@ export const COVER = {
   ballMost: 0.98, // and running under a long ball with its receiver
   stride: 4, // yd/s from which a ball is taken in stride
   strideFrom: 12, // and yards downfield
-  strideOff: 0.5, // yards off the spot he keeps, on his own side of it
+  strideOff: 0.4, // yards off the spot he keeps, on his own side of it
+  strideVary: 0.3, // and yards either way from one man to the next
+  strideMid: 1.1, // the same on a ball that comes down at `strideFrom`, easing to `strideOff` by `strideDeep`
+  strideDeep: 21,
   strideCos: 0.6, // how nearly along the receiver's line he has to be going
   strideGain: 1.5,
   most: 0.97, // the most he gives to stay with a fast receiver
@@ -77,6 +80,9 @@ export const COVER = {
     slack: 0.4, // seconds to spare at the place he meets it
     into: 4, later: 0.8, // yards he will go against the route, and seconds later he will meet it to save that
     roll: 0.5, push: 4.5, // his run-up
+    // A route still going at `fast` yd/s past its break gets a longer run-up
+    // and is met further along, no later than `fastBy` s from the last beat.
+    fast: 7.4, fastRoll: 1.2, fastInto: -1, fastLater: 1.6, fastBy: -0.3, fastBack: 2,
     hurry: 1.6, gain: 2.2, look: 0, reread: 0.25,
     after: 1.1, most: 1.2, // how long past the break, and past the last beat, he stays with it
   },
@@ -87,7 +93,7 @@ export const COVER = {
     mid: 1, // and yards past his landmark for a middle safety
     over: 1.6, // yards over the route he settles at
     overMid: 2.4,
-    overCross: 1.5,
+    overCross: 2.6,
     hip: 0.8, // yards inside it
     lead: 0.3, // seconds ahead across the field
     gain: 1.5,
@@ -128,9 +134,8 @@ export const COVER = {
     squat: 1.2, // yards a cloud corner sits off a man who has stopped
     cloud: 4.5, // yards off the line a cloud corner holds at
     tight: 1.4, // yards off a man running into the flat
-    on: 1,
   },
-  // Man coverage once he has read the release.
+  // Man coverage once he has read the release, for every man defender.
   man: {
     lag: 1.1, // share of his reaction time he trails by
     over: 1.7, // yards over a vertical he settles at
@@ -140,17 +145,16 @@ export const COVER = {
     vary: 0.5, // yards either way from one man to the next
     lead: 0.05, // seconds ahead of a break he drives
     gain: 1.8,
-    room: 2.0, // yards he stays off a man who has broken
+    room: 2.3, // yards he stays off a man who has broken
     sink: 1.0, // yd/s his man slows by before he reads a break
     carry: 0.6, // share of his man's speed upfield he keeps as he sinks
     keep: 1, // share of the ground he loses getting up to speed that he allows for
     run: 0.87, // share of top speed in phase
     drive: 0.72, // and driving on a break
     body: 1.0, // yards he keeps between their bodies
-    all: 1, // whether men who start away from their receiver play this way too
     back: 3.5, // yards off the line he waits for a back at
     backOver: 2.2, // and yards over him once he is out
-    behind: 0.16, // seconds he trails a man running across the field
+    behind: 0.22, // seconds he trails a man running across the field
   },
 };
 
@@ -234,7 +238,7 @@ export function startCover(state, d) {
     x0: d.x, y0: d.y, c0: r ? d.y - r.y : 0, lev: r ? clamp(d.x - r.x, -1.2, 1.2) : 0,
     on: r ? r.id : null, own, sq: own, deep, go, at, flip,
     bail: tech === "bail", inside: d.x < state.ballX ? 1 : -1,
-    peak: 0, sink: false, meet: null, path: null, look: true,
+    peak: 0, sink: false, meet: null, roll: 0, fast: false, path: null, look: true,
     slack: g.range(-1, 1), back: a.t === "man" && !!r && r.y < state.los - 2.5, broke: false, low: false,
   };
 }
@@ -915,22 +919,36 @@ export function biteStep(state, d, r, dt) {
     // own side, so that he can turn and run with it.
     const first = Math.max(t, b ? b.t : t) + air * B.lead;
     let m = first;
-    for (let k = 0; k < 12; k++) {
+    // A route still at speed past the break can't be met from a stand. He
+    // meets it further along, with room to get up to speed.
+    const q0 = pathAt(P, first + 0.3);
+    L.fast = hypot(q0.vx, q0.vy) > B.fast;
+    const into0 = L.fast ? B.fastInto : B.into;
+    const later = L.fast ? clamp(state.lastBeat + air * B.lead + B.fastBy - first, B.later, B.fastLater) : B.later;
+    for (let k = 0; k < (L.fast ? 18 : 12); k++) {
       const q = pathAt(P, m);
       const dist = hypot(q.x - d.x, q.y - d.y) || 1e-6;
       const v = (d.vx * (q.x - d.x) + d.vy * (q.y - d.y)) / dist;
       const into = -((q.x - d.x) * q.vx + (q.y - d.y) * q.vy) / (hypot(q.vx, q.vy) || 1);
-      if ((into <= B.into || m >= first + B.later) && closeTime(d, dist, v, top) + B.slack <= m - t) break;
+      if ((into <= into0 || m >= first + later) && closeTime(d, dist, v, top) + B.slack <= m - t) break;
       m += 0.1;
     }
     L.meet = m;
+    if (L.fast) {
+      const q = pathAt(P, m);
+      const qv = hypot(q.vx, q.vy) || 1;
+      const along = ((q.x - d.x) * q.vx + (q.y - d.y) * q.vy) / qv;
+      // No further back for it than `fastBack` yards against the route.
+      const room = Math.max(0, along + B.fastBack);
+      L.roll = clamp(Math.sqrt((2 * room) / B.push), Math.min(B.roll, qv / B.push), B.fastRoll);
+    }
   }
   const p = pathAt(P, Math.max(soon, L.meet));
   const sp = hypot(p.vx, p.vy);
   const ux = sp > 0.5 ? p.vx / sp : 0;
   const uy = sp > 0.5 ? p.vy / sp : 0;
   // He gathers speed over the last `roll` seconds before the ball gets there.
-  const roll = Math.min(B.roll, sp / B.push);
+  const roll = L.fast ? L.roll : Math.min(B.roll, sp / B.push);
   const early = Math.max(0, L.meet - soon);
   const going = roll - early;
   const lag = early <= 0 ? 0 : 0.5 * B.push * (roll * roll - (going > 0 ? going * going : 0));
@@ -1002,8 +1020,11 @@ function inStride(state, d, tx, ty, remain, dt) {
   const ry = ty - r.y;
   const rl = hypot(rx, ry);
   if (rl > 1 && (rx * r.vx + ry * r.vy) / (rl * vr) < COVER.strideCos) return false;
-  // He plays it from his own side of the receiver.
-  const side = clamp(((d.x - r.x) * r.vy - (d.y - r.y) * r.vx) / vr, -1, 1) * COVER.strideOff;
+  // He plays it from his own side of the receiver's line: shoulder to
+  // shoulder on a long ball, a step wider on a shorter one.
+  const off = ((d.x - tx) * r.vy - (d.y - ty) * r.vx) / vr;
+  const room = lerp(COVER.strideMid, COVER.strideOff, clamp((ty - state.los - COVER.strideFrom) / (COVER.strideDeep - COVER.strideFrom), 0, 1));
+  const side = (Math.abs(off) > 0.05 ? Math.sign(off) : d.legs.inside || 1) * Math.max(0, room + (d.legs.slack || 0) * COVER.strideVary);
   const dx = tx + (r.vy / vr) * side - d.x;
   const dy = ty - (r.vx / vr) * side - d.y;
   const dist = hypot(dx, dy);
