@@ -258,7 +258,8 @@ test("the arrival is foreseen without writing to the play", () => {
   };
   const guess = M.flight.arrival(f, view(s), view(me), {});
   assert.deepEqual(guess, M.flight.arrival(f, s, me, {}));
-  for (const d of s.defense) assert.deepEqual(M.flight.arrival(f, view(s), view(d), {}, true), M.flight.arrival(f, s, d, {}, true));
+  const seen = { ...f, rec: { p: view(me) } }, runs = { ...f, rec: { p: me } };
+  for (const d of s.defense) assert.deepEqual(M.flight.arrival(seen, view(s), view(d), {}, true), M.flight.arrival(runs, s, d, {}, true));
   let last = { x: me.x, y: me.y };
   for (let i = 0; i < 120 && s.phase === "air"; i++) { last = { x: me.x, y: me.y }; play.tick(); }
   const miss = Math.hypot(last.x - guess.x, last.y - guess.y);
