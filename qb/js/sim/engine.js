@@ -8,7 +8,7 @@ import { WINDUP, SHIFT, onNewClock, timedDrop, firstRelease, planDrop, varyDrop,
 import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBreaks, settleBreak, dropBreaks } from "./route-run.js";
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
-import { startCarry, stepOut, heldStep, downStep, tryTackle, forcedOut } from "./contact.js";
+import { startCarry, stepOut, downStep, tryTackle, forcedOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
@@ -5939,7 +5939,7 @@ function yacStep(state, dt) {
     ux = c.x < FIELD_WIDTH / 2 ? -1 : 1;
     uy = 0.25;
     if (c.carry) stepOut(c, ux);
-  } else if (!c.carry) {
+  } else {
     for (const d of chasers) {
       const dx = c.x - d.x;
       const dy = c.y - d.y;
@@ -5954,7 +5954,7 @@ function yacStep(state, dt) {
     if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
   }
   const body = state.physics === 2;
-  const reach = body ? CONTACT.dive : 0.95;
+  const reach = body ? CONTACT.reach : 0.95;
   if (body) carryStep(state, c, ux, uy, chasers, yacBoost(state, c), dt);
   else moveDir(c, ux, uy, 0.9 * yacBoost(state, c), dt); // carrying the ball costs a step of speed
   for (const d of chasers) {
@@ -5971,8 +5971,7 @@ function yacStep(state, dt) {
     if (d.blockedUntil > state.t) {
       // Engaged with a blocker: he fights toward the ball at a crawl, and
       // gets an arm on a carrier who runs right past him.
-      if (body) heldStep(state, d, c, dt);
-      else steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
+      steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
       if (offenseBall && hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
@@ -5989,7 +5988,7 @@ function yacStep(state, dt) {
     }
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
     // A chaser who can't close dives at the legs from up to about two yards.
-    if (!body && !closing && dist >= reach && dist < 1.9 && speedOf(d) > 5 && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
+    if ((body ? (dist >= reach && dist < CONTACT.dive) || c.carry.news : !closing && dist >= reach && dist < 1.9 && speedOf(d) > 5) && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
   }
   if (offenseBall && sidelineShove(state, c)) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true, by: c.shovedBy });
   if (offenseBall && state.screen) screenStep(state, c, dt);
