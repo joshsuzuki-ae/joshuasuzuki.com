@@ -14,9 +14,9 @@ import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
+import { fitHeight, fitKnee, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
-import { fitHeight, fitKnee, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
 

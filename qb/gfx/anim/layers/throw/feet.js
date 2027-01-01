@@ -69,7 +69,13 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
     back[0] = from[1][0]; back[1] = from[1][1]; back[2] = from[1][2];
     steps[1].push({ t0: u0 - 0.01, t1: u0, to: back, h: 0, heel: from[1][4] });
   }
-  if (up0 || ff > 0.6 || (quick && room < 0.3)) l0 = u0;
+  if (up0 && !preset && !brisk && !quick && l0 - u0 > 0.1) {
+    // Caught in the air well before the stride, the foot comes down first.
+    const v = vel(0) || [0, 0], mid = [lerp(from[0][0] + v[0] * 0.05, front[0], 0.2), lerp(from[0][1] + v[1] * 0.05, front[1], 0.2), from[0][2] + wrap(front[2] - from[0][2]) * 0.5];
+    const t1 = Math.min(u0 + 0.13, l0 - 0.02);
+    steps[0].push({ t0: u0, t1, to: mid, h: 0, v: vel(0), settle: true });
+    l0 = Math.max(l0, t1);
+  } else if (up0 || ff > 0.6 || (quick && room < 0.3)) l0 = u0;
   else if (brisk) l0 = Math.min(l0, u0 + 0.05);
   l0 = Math.max(l0, u0);
   let down = Math.max(land, l0 + 0.16);
@@ -116,12 +122,13 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
     const b = (0.2 - Math.abs(aside)) * k * way;
     st.by = [-qy * b, qx * b];
   };
-  if (steps[0][0].heel === undefined) bend(steps[0][0], from[0], back, 1);
+  const n0 = steps[0][0].settle ? 1 : 0;
+  if (steps[0][n0].heel === undefined) bend(steps[0][n0], n0 ? steps[0][0].to : from[0], back, 1);
   if (!backStill) {
     bend(steps[1][0], from[1], from[0], -1);
     // Both feet moving at once pass each other where they meet.
     const mid = (a, b) => [lerp(a[0], b[0], 0.5), lerp(a[1], b[1], 0.5)];
-    if (steps[0][0].heel === undefined && steps[0][0].t0 < steps[1][0].t1 - 0.05) {
+    if (!n0 && steps[0][0].heel === undefined && steps[0][0].t0 < steps[1][0].t1 - 0.05) {
       if (!steps[0][0].by) bend(steps[0][0], from[0], mid(from[1], back), 1);
       if (!steps[1][0].by) bend(steps[1][0], from[1], mid(from[0], front), -1);
     }
@@ -179,6 +186,7 @@ export function hurry(st, u, left) {
 // How a planted foot stands at u: [turn on the ball of the foot, heel].
 function stance(G, i, n, u) {
   const kind = G.kind;
+  if (i === 0 && G.steps[0][0].settle && --n < 0) return [0, 0.1];
   if (G.drift && i === 1 && n === 0) { const go = smooth(Math.max(G.steps[1][0].t1, -0.2), G.steps[1][1].t0 + 0.02, u); return [go * 0.4, lerp(0.1, 0.8, go)]; }
   if (i === 1 && n === 0) {
     // The back foot drives: heel up, knee and toe turning in.

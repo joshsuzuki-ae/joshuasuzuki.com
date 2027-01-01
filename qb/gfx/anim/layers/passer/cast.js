@@ -450,6 +450,7 @@ export function over(C, m, th, dt, init) {
   if (th.S.free) [mx, my] = freeThrowLean(th.S.free, C, th.t);
   O.lx = lerp(U.lx.x, la[0] * T.side + fa[0] * T.lean + mx, w); O.ly = lerp(U.ly.x, la[1] * T.side + fa[1] * T.lean + my, w);
 
+  if (still && !th.G && th.P) castFeet(C, m, th, dt, init);
   const g1 = th.G ? 1 : 0;
   th.gw = still ? g1 : clamp(th.gw + clamp(g1 - th.gw, -dt / 0.3, dt / 0.2), 0, 1);
   if (th.G) th.A = th.G.A;
@@ -567,7 +568,14 @@ export function castFeet(C, m, th, dt, init) {
         if (start && u0 > 0) th.freed = true;
         else { th.G = layDrift(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace); th.fu = f0; }
       } else if (start && u0 > (th.K ? -0.2 : -0.24)) th.freed = true;
-      else { th.G = layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !sure, !!th.K); th.fu = f0; }
+      else {
+        // Cut into later, the steps set out from where they did before.
+        const known = P && P.path.known && P.ground >= 0;
+        if (known && start && Math.abs(th.at - P.ground) < 0.06) P.began = { u0, start, pace };
+        const B = known && !start && P.began;
+        th.G = B ? layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], B.u0, B.start, was, B.pace) : layFeet(th.S, th.aim, A, k, m.sk.sides[0].toeOff[2], u0, start, was, pace, !sure, !!th.K);
+        th.fu = f0;
+      }
     }
   }
   if (!th.G) return false;
