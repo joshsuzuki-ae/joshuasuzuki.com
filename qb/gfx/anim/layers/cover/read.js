@@ -310,9 +310,12 @@ export function readCover(R, m, F, T, men, qb, dt) {
   R.out = NaN;
   R.seen = who ? stops(R, who.p, t, dt, fresh) : 0;
   const runner = isOpen && !air;
+  // Still opening his hips out of a pedal, he is turning away, however
+  // his path bends.
+  const opening = runner && opened && t - p.cover.openT < 0.5;
   // A run logged with his man far off may be a turn away about to come.
   const sure = runner ? (R.has && R.far < 7 && R.gap > -0.5 && (R.seen > 0 || (R.seen === 0 && R.mvy < 2.5 && R.far < 6)) ? 1 : 0) : air || (R.has && R.far < 5.5) ? 1 : 0;
-  readBreak(R, I, v, dt, fresh, (press && !R.opened) || K.bail > 0 || since < 0.6 || scramble, air ? s.ball && s.ball.target : null, logged ? (ask === ASK.run ? sure : -1) : 0, runner);
+  readBreak(R, I, v, dt, fresh, (press && !R.opened) || K.bail > 0 || since < 0.6 || scramble || opening, air ? s.ball && s.ball.target : null, logged ? (ask === ASK.run ? sure : -1) : 0, runner);
   comeRound(R, m.anim, S, T, I, isOpen && K.bail <= 0);
 
   // ---- Hands ready to strike in press, and the patience of a catch.
@@ -337,7 +340,7 @@ function stops(R, q, t, dt, fresh) {
     const b = L[i];
     if (!b || !Number.isFinite(b.t) || (b.off != null && t >= b.off)) continue;
     const from = b.covert || !Number.isFinite(b.brakeT) ? b.t : Math.min(b.t, b.brakeT + 0.1);
-    if (t < from) continue;
+    if (t < from || (b.covert && b.made === false)) continue;
     if (t - b.t > 1.6) break;
     if (b.kind === "stop") { if (Number.isFinite(b.out)) R.out = b.out; return 1; }
     if (b.kind === "square") return R.mvy < 1 ? 0 : -1;
