@@ -16,6 +16,7 @@ import { planRun, fitStep, dropFit } from "./run-block.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
+import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -3225,6 +3226,7 @@ function planBodies(state) {
     const covert = !!r.busted || r.route.key !== r.routeKey || !!r.route.vsMan;
     planRoute(state, r, { sits: zoneFor(state, r), edge: sidelineEdge(state), covert, pressed: pressed.has(r.id) });
   }
+  spaceRoutes(state);
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
 }
@@ -3848,6 +3850,7 @@ export function earliestRelease(state) {
 // keys only weigh a throw from here on (oracle.js), and a simulated
 // quarterback waits for it.
 export function routeReady(r) {
+  if (r.route && r.route.run && !r.route.run.left && r.status !== "settled") return runReady(r);
   if (!r.route || r.status === "settled") return true;
   if (r.route.key === "screen") return r.route.idx >= 1;
   if (r.route.readyAt) return r.route.idx >= r.route.readyAt;
@@ -4003,7 +4006,7 @@ function predictPath(r, T, state, thrown) {
     return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
   }
   if (r.route && r.route.run && (r.status === "route" || r.status === "check")) {
-    const at = routeAhead(state, r, T, r.contact && !thrown ? Math.max(0, r.contact.until - state.t) : 0);
+    const at = routeAhead(state, r, T, r.contact && !thrown ? Math.max(0, r.contact.until - state.t) : 0, thrown);
     const minEdge = !r.route.vertical ? Math.min(sidelineEdge(state), Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
     return { x: clamp(at.x, minEdge, FIELD_WIDTH - minEdge), y: Math.min(at.y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
   }
@@ -5043,28 +5046,28 @@ function runRoute(state, r, dt) {
   if (wp.window && run.sits && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK + 1.5) {
     route.pts[L.i] = findWindow(state, r, wp, route);
     if (route.pts[L.i] !== wp) relayRoute(r);
+  } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
+    // A defender sits in his window: he carries on through it.
+    runOn(r);
   }
   const res = runStep(r, state.t, dt);
+  if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
+    const W = run.legs[run.k];
+    route.sideline = { phase: run.wall, x: W.bx, y: W.by };
+    if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
+  } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
     runOn(r);
     runStep(r, state.t, dt);
     return;
   }
-  if (res === "wall" && !wantsClockStop(state)) {
-    const back = sidelineOutletTarget(state, r.x, r.y);
-    route.sideline = { phase: "back", x: back.x, y: back.y };
-    leaveRoute(state, r);
-    brake(r, dt);
-    return;
-  }
+  route.sideline = null;
   r.status = "settled";
   r.settleX = r.x;
   settleBreak(r, state.t);
   brake(r, dt);
 }
-
-const SETTLE_SLIDE = { speed: 2.6, free: true };
 
 function receiverMove(state, r, dt) {
   contactStep(state, r);
@@ -5078,8 +5081,16 @@ function receiverMove(state, r, dt) {
     if (r.status === "check") r.status = "route";
     if (run && !run.left) {
       const b = state.ball;
-      if (state.t - b.releaseT >= CONTACT.read && r.brk) dropBreaks(r, state.t);
-      if (meetBall(state, r, clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4), Math.min(b.target.y, END_LINE_OPP - 0.4), dt)) return;
+      const bx = clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4);
+      const by = Math.min(b.target.y, END_LINE_OPP - 0.4);
+      if (runThrough(state, r, bx, by, dt)) return;
+      if (run.chase.done && r.status !== "settled") {
+        r.status = "settled";
+        r.settleX = r.x;
+        r.route.sideline = null;
+        settleBreak(r, state.t);
+      }
+      if (meetBall(state, r, bx, by, dt)) return;
     } else if (state.t - state.ball.releaseT > 0.12) {
       // Adjust to the ball: get to the catch point when it gets there, staying inside the field.
       const b = state.ball;
@@ -5145,7 +5156,10 @@ function receiverMove(state, r, dt) {
     }
     const lo = Math.max(r.settleX - 2, Math.min(r.settleX, SIDELINE_OUTLET));
     const hi = Math.min(r.settleX + 2, Math.max(r.settleX, FIELD_WIDTH - SIDELINE_OUTLET));
-    if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), r.y, dt, run && !run.left ? SETTLE_SLIDE : { speedFrac: 0.4 });
+    if (run && !run.left) {
+      if (near && nd < 3) settleSlide(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), dt);
+      else brake(r, dt);
+    } else if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), r.y, dt, { speedFrac: 0.4 });
     else brake(r, dt);
     return;
   }
@@ -5227,7 +5241,7 @@ function findWindow(state, r, wp, route) {
   if (gap(wp.x, wp.y) >= 3) return wp;
   let best = { x: wp.x, y: wp.y, g: gap(wp.x, wp.y) };
   for (let dx = -WINDOW_RANGE; dx <= WINDOW_RANGE; dx += 0.5) {
-    const x = clamp(wp.x + dx, state.ballX - 9, state.ballX + 9);
+    const x = route.run ? clamp(wp.x + dx, Math.min(wp.x, state.ballX - 9), Math.max(wp.x, state.ballX + 9)) : clamp(wp.x + dx, state.ballX - 9, state.ballX + 9);
     const g = gap(x, wp.y) - Math.abs(dx) * 0.05;
     if (g > best.g + 0.1) best = { x, y: wp.y, g };
   }
@@ -5593,6 +5607,7 @@ function escortBlocks(state, carrier) {
       }
     }
     if (!near) continue;
+    if (b.route && b.route.run) b.route.run.escortT = state.t;
     if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
@@ -6027,6 +6042,7 @@ function yacStep(state, dt) {
   if (offenseBall && sidelineShove(state, c)) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true, by: c.shovedBy });
   if (offenseBall && state.screen) screenStep(state, c, dt);
   if (offenseBall) escortBlocks(state, c);
+  if (body && offenseBall) afterCatch(state, c, dt);
   for (const p of offenseBall ? [] : state.defense) {
     if (p.id === c.id) continue;
     // Teammates escort toward the nearest threat.
