@@ -1,7 +1,7 @@
 // Fits the throw onto the body being built: hips high enough for a firm
 // front leg, a back foot that gives way to them, and the tilt of the
 // shoulders. Called from qb.js while it builds the pose.
-import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
+import { clamp, lerp, smooth, damp, wrap } from "../../locomotion/math.js";
 import { place } from "../../skeleton.js";
 import { add, qv, qa, qm, get3, put4, FWD } from "../../vec.js";
 
@@ -70,4 +70,20 @@ export function fitShoulders(m, th, o, g) {
   put4(o.q, 7 * 4, qa(FWD, -r * 0.8));
   for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
   return true;
+}
+
+// Where the back knee points: in toward the target as he drives, and on
+// ahead as the leg swings through. `k` is the yaw it would have had.
+// `part` is how far the knees are being held apart, let go once the feet
+// are clear of each other.
+export function fitKnee(th, k, part = null, feet = null, dt = 0) {
+  const gw = th.gw || 0, u = th.fu;
+  if (gw <= 0) return k;
+  if (part && feet && part[1] < 0 && th.G && u > -0.1 && Math.hypot(feet[0].x - feet[1].x, feet[0].y - feet[1].y) / th.G.k > 0.3) part[1] = Math.min(0, part[1] + 5 * dt);
+  k += 0.45 * gw * smooth(-0.22, 0.05, u) * (1 - smooth(0.15, 0.45, u));
+  if (th.G && (th.G.kind === "through" || th.G.kind === "step")) {
+    const w = gw * smooth(th.G.drift ? -0.12 : 0, th.G.drift ? 0.06 : 0.16, u) * (1 - smooth(0.4, 0.7, u));
+    if (w > 0) k += wrap(th.aim - 0.05 - k) * w;
+  }
+  return k;
 }

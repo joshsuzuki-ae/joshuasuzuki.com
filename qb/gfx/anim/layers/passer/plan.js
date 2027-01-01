@@ -10,7 +10,7 @@ import { freeThrown, freePath, freeStyle } from "../../free-animation.js";
 import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.js";
 import { shapeOf, before, after, pace, unpace, BEGIN } from "./stroke.js";
 import { styleOf, keyOf } from "../throw/style.js";
-import { EARLY } from "../throw/feet.js";
+import { EARLY, brakeOf } from "../throw/feet.js";
 import { meshOf, dropEndOf, clockOf as snapClock } from "../../sim-read.js";
 
 export { layFeet, layDrift, hurry, footAt } from "../throw/feet.js";
@@ -50,7 +50,7 @@ function seen(r, t) {
 
 // His path about the throw: recorded where it was seen, guessed elsewhere.
 function pathOf(s, ti, r, at) {
-  const d = s.drop || {}, dec = ((s.qb.attrs && s.qb.attrs.decel) || 13) * 0.96;
+  const d = s.drop || {}, dec = brakeOf(s.qb);
   const rec = seen(r, ti.t);
   if (s.free && freeThrown(s, ti)) {
     const guess = freePath(s, ti, at, rec);
@@ -138,7 +138,7 @@ function makePlan(s, ti, r, seed, k) {
     free = take + 0.02;
   }
   let S = pickThrow(ti, dist, speed / k, seed);
-  const K = styleOf(ti, dist, speed / k, S.name, keyOf(ti, seed), { along: (v0[2] * Math.cos(aim) + v0[3] * Math.sin(aim)) / k, wide: wrap(aim - Math.PI / 2) });
+  const K = styleOf(ti, dist, speed / k, S.name, keyOf(ti, seed), { along: (v0[2] * Math.cos(aim) + v0[3] * Math.sin(aim)) / k, wide: wrap(aim - Math.PI / 2), runs: !!(ran || d.boot || (s.scramble && (s.scramble.t0 || 0) <= ti.t)) });
   const full = -unpace(K, BEGIN);
   const W = clamp(rel - free, 0.14, full);
   const amp = lerp(0.4, 1, smooth(0.2, full - 0.03, W));
@@ -175,10 +175,10 @@ function makePlan(s, ti, r, seed, k) {
     }
   }
   // Drifting to a stop, he gathers his feet just before he lets go.
-  if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.1) {
+  if (P.ground < 0 && S.how === "drift" && !ran && slide < 1.5) {
     for (let t = Math.max(P.from, rel - 0.26); t <= rel - 0.06; t += 1 / 60) {
       const q = path.at(t);
-      if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.8) { P.ground = t; P.drift = true; break; }
+      if (hyp(q[0] - rest[0], q[1] - rest[1]) / k < 0.85) { P.ground = t; P.drift = true; break; }
     }
   }
   return P;

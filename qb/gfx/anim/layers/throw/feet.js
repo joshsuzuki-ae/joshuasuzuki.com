@@ -13,16 +13,22 @@ export const EARLY = -0.68; // and sets out for it about now
 // Where along the stride his spot lies, as a share from the back foot.
 export const MID = 0.52;
 
+// How hard he brakes once the ball is gone, in yd/s².
+export function brakeOf(qb) {
+  const a = (qb && qb.attrs) || {}, dec = a.decel || 13;
+  return a.body === 2 ? dec * ((a.usage && a.usage.brake) || 1) : dec * 0.96;
+}
+
 // Spots are [left, ahead, yaw] in the throw's frame.
 export function spots(S) {
   // More by what the back foot gives up before the release.
   const span = S.span * (S.preset ? 0.96 : 1) + (S.how === "hit" ? 0 : 0.08), back = -MID * span, front = back + span;
-  const wide = S.how === "hit" ? 0.16 : 0.1 + 0.03 * (1 - clamp(S.coil, 0, 1)) + (S.sidearm ? 0.06 : 0);
+  const wide = S.how === "hit" ? 0.16 : 0.1 + 0.03 * (1 - clamp(S.coil, 0, 1)) + (S.sidearm ? 0.12 : 0);
   const end = (w) => back + w * span;
   let over, rest = null;
-  if (S.foot === "through") over = [-0.2, front + lerp(0.14, 0.22, S.deep || 0), 0.1];
+  if (S.foot === "through") over = [-0.18, front + lerp(0.14, 0.22, S.deep || 0), 0.05];
   else if (S.foot === "step") over = [-0.17, front - 0.1, -0.15];
-  else if (S.foot === "drag") { over = [-wide - 0.04, back + 0.27, -0.55]; rest = [0.16, Math.min(front, end(0.72) + 0.22), 0.2]; }
+  else if (S.foot === "drag") { over = [-wide - 0.02, back + 0.2, -0.6]; rest = [0.16, Math.min(front, end(0.72) + 0.22), 0.2]; }
   else over = [-wide - 0.03, back + 0.05, -0.8];
   const base = Math.min(S.base || 0.62, span - 0.2);
   return {
@@ -52,7 +58,7 @@ export function layFeet(S, aim, A, k, toe, u0, start, was, pace = 1, brisk = fal
   // Live, with little warning, the stride takes most of what there is.
   const land = quick ? Math.max(due + 0.04, Math.min(-0.03, u0 + Math.max(0.18, -u0 * 0.62))) : brisk ? u0 + 0.27 : preset ? Math.max(PRESET, u0 + 0.22) : Math.max(due + 0.04, Math.min(-0.04, u0 + 0.2)), room = land - u0;
 
-  let l0 = preset ? u0 : land - clamp(0.22 + 0.12 * (ff - 0.4), 0.2, 0.3);
+  let l0 = preset ? u0 : land - clamp(0.21 + 0.1 * (ff - 0.4), 0.2, 0.27);
   const backStill = fb <= 0.08 && Math.abs(wrap(from[1][2] - back[2])) <= 0.35 && !up1;
   if (!backStill) {
     const dur = clamp(0.14 + fb * 0.2, 0.16, Math.max(0.16, Math.min(0.3, room * 0.75)));
@@ -134,20 +140,30 @@ export function layDrift(S, aim, A, k, toe, u0, start, was, pace = 1) {
   const far = (a, b) => hyp(a[0] - b[0], a[1] - b[1]) / k;
   const vel = (i) => (from[i][5] !== undefined && from[i][3] > 0.02 ? [from[i][5] / pace, from[i][6] / pace] : null);
   const steps = [[], []];
-  let front = W(0.14, 0.2, -0.3), down = Math.max(-0.02, u0 + clamp(0.1 + far(from[0], front) * 0.16, 0.16, 0.26));
+  let front = W(0.14, 0.2, -0.3), down = Math.max(-0.04, u0 + clamp(0.1 + far(from[0], front) * 0.14, 0.16, 0.26) * pace);
   if (from[0][3] <= 0.02 && far(from[0], A) < 0.4) {
     front = [from[0][0], from[0][1], from[0][2]]; down = u0;
     steps[0].push({ t0: u0 - 0.01, t1: u0, to: front, h: 0, heel: from[0][4] });
   } else steps[0].push({ t0: u0, t1: down, to: front, h: clamp(0.04 + far(from[0], front) * 0.1, 0.05, 0.1), stride: true, v: vel(0) });
-  const back = [from[1][0], from[1][1], from[1][2]], planted = from[1][3] <= 0.02 && far(from[1], A) < 0.6;
-  if (planted) steps[1].push({ t0: u0 - 0.01, t1: u0, to: back, h: 0, heel: from[1][4] });
-  const v = off(aim, -0.32 * k, 0.22 * k), over = [front[0] + v[0], front[1] + v[1], aim + 0.1];
+  let back = [from[1][0], from[1][1], from[1][2]], set = u0;
+  // Where a spot lies in the throw's frame about `A`.
+  const c = Math.cos(aim), sn = Math.sin(aim), rel = (p) => { const dx = (p[0] - A[0]) / k, dy = (p[1] - A[1]) / k; return [-dx * sn + dy * c, dx * c + dy * sn]; };
+  const b0 = rel(from[1]), f1 = rel(front);
+  if (from[1][3] <= 0.02 && far(from[1], A) < 0.55 && b0[0] < f1[0] - 0.1 && b0[1] < f1[1] + 0.1) steps[1].push({ t0: u0 - 0.01, t1: u0, to: back, h: 0, heel: from[1][4] });
+  else {
+    // Caught in the air or out of place, the back foot touches down under
+    // him first, so that both feet are close as he lets go.
+    back = W(Math.min(-0.16, f1[0] - 0.34), Math.min(-0.2, f1[1] - 0.28), -0.5);
+    const d = far(from[1], back);
+    set = u0 + clamp(0.1 + d * 0.12, 0.14, 0.26) * pace;
+    steps[1].push({ t0: u0, t1: set, to: back, h: 0.05, v: vel(1) });
+  }
+  const v = off(aim, -0.4 * k, 0.3 * k), over = [front[0] + v[0], front[1] + v[1], aim + 0.1];
   // Not too far from where he ends up.
   const d = far(over, A);
-  if (d > 0.5) { over[0] = lerp(A[0], over[0], 0.5 / d); over[1] = lerp(A[1], over[1], 0.5 / d); }
-  // Caught in the air or left behind, the back leg carries straight through.
-  const o0 = planted ? Math.max(0.02, down - 0.02) : u0, o1 = planted ? o0 + 0.4 : Math.max(0.36, u0 + 0.42);
-  steps[1].push({ t0: o0, t1: o1, to: over, h: Math.max(S.kick, 0.16) * (planted ? 1 : 0.8), over: true, kick: true, v: vel(1) });
+  if (d > 0.55) { over[0] = lerp(A[0], over[0], 0.55 / d); over[1] = lerp(A[1], over[1], 0.55 / d); }
+  const o0 = Math.max(0.03, down - 0.02, set + 0.04), o1 = o0 + 0.38;
+  steps[1].push({ t0: o0, t1: o1, to: over, h: clamp(0.05 + far(back, over) * 0.16, 0.09, clamp(S.kick, 0.14, 0.2)), over: true, kick: true });
   return { S, aim, A, k, toe, from, steps, land: down, end: o1 + 0.05, kind: "through", preset: false, line: null, due: Math.max(down, -0.1), drift: true };
 }
 
@@ -163,7 +179,7 @@ export function hurry(st, u, left) {
 // How a planted foot stands at u: [turn on the ball of the foot, heel].
 function stance(G, i, n, u) {
   const kind = G.kind;
-  if (G.drift && i === 1 && n === 0 && G.steps[1].length === 1) return [0, 0.05];
+  if (G.drift && i === 1 && n === 0) { const go = smooth(Math.max(G.steps[1][0].t1, -0.2), G.steps[1][1].t0 + 0.02, u); return [go * 0.4, lerp(0.1, 0.8, go)]; }
   if (i === 1 && n === 0) {
     // The back foot drives: heel up, knee and toe turning in.
     const go = smooth(Math.min(G.due, -0.1) - 0.02, 0.04, u);
@@ -182,9 +198,10 @@ function stand(G, i, n, p, u, o) {
   o.x = p[0] + a[0] - b[0]; o.y = p[1] + a[1] - b[1];
   if (i === 1 && n === 0 && G.kind !== "stay" && !G.drift) {
     // The toe slides after him as his weight goes forward.
-    const d = off(G.aim, 0.1 * G.k, 0.12 * G.k), q = smooth(-0.14, 0.04, u);
+    const d = off(G.aim, 0.05 * G.k, 0.1 * G.k), q = smooth(-0.14, 0.04, u);
     o.x += d[0] * q; o.y += d[1] * q;
-  } o.yaw = p[2] + turn; o.heel = heel; o.lift = n < 0 ? G.from[i][3] : 0;
+  }
+  o.yaw = p[2] + turn; o.heel = heel; o.lift = n < 0 ? G.from[i][3] : 0;
   return o;
 }
 const A_ = {}, B_ = {};
@@ -206,7 +223,7 @@ export function footAt(G, i, u, o) {
       o.x = lerp(a.x, b.x, e); o.y = lerp(a.y, b.y, e);
       if (st.v) { const c = x * (1 - x) * (1 - x) * (st.D || st.t1 - st.t0); o.x += st.v[0] * c; o.y += st.v[1] * c; }
       if (st.by) { o.x += st.by[0] * soft; o.y += st.by[1] * soft; }
-      if (st.over) { const v = off(G.aim, -(st.kick ? 0.12 : 0.08) * G.k * soft, 0); o.x += v[0]; o.y += v[1]; }
+      if (st.over) { const v = off(G.aim, -0.05 * G.k * soft, 0); o.x += v[0]; o.y += v[1]; }
       o.yaw = a.yaw + wrap(b.yaw - a.yaw) * e;
       // The stride foot rises early and reaches; the back foot kicks up behind.
       let shape;

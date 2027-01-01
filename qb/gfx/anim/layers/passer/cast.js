@@ -9,7 +9,8 @@ import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
 import { planOf, clockOf, layFeet, layDrift, footAt, hurry } from "./plan.js";
 import { meshOf } from "../../sim-read.js";
 import { styleOf, keyOf } from "../throw/style.js";
-import { dueOf, lagFor, lagOf, beganOf, liveClock, liveAt, retime, ampFor } from "../throw/live.js";
+import { brakeOf } from "../throw/feet.js";
+import { dueOf, lagFor, lagOf, beganOf, liveClock, liveAt, retime, ampFor, velAt, goBy } from "../throw/live.js";
 import { freeStyle, freeShapeNow, freePull, freeThrowLean } from "../../free-animation.js";
 
 const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
@@ -131,9 +132,9 @@ export function stepCast(C, m, F, dt, init, ahead, v, since, lead) {
 }
 const UNDER_WAY = ["wide", "coil", "span", "drive", "dip", "slot", "reach", "arch", "side", "amp", "sidearm", "low", "back", "fwd", "sideMax", "tilt", "knee", "wind", "how"];
 const LAID = ["through", "kick", "foot", "out", "deep"];
-function liveShape(ti, dist, v, seed, amp, C, aim) {
-  const S = pickThrow(ti, dist, v, seed), k = C.k || 1;
-  return shapeOf(S, amp, styleOf(ti, dist, v, S.name, keyOf(ti, seed), { along: ((C.vx || 0) * Math.cos(aim) + (C.vy || 0) * Math.sin(aim)) / k, wide: wrap(aim - DOWNFIELD) }));
+function liveShape(ti, dist, v, seed, amp, C, aim, s, vel = [C.vx || 0, C.vy || 0]) {
+  const S = pickThrow(ti, dist, v, seed), k = C.k || 1, runs = !!(C.free || (s.drop && s.drop.boot) || s.scramble);
+  return shapeOf(S, amp, styleOf(ti, dist, v, S.name, keyOf(ti, seed), { along: (vel[0] * Math.cos(aim) + vel[1] * Math.sin(aim)) / k, wide: wrap(aim - DOWNFIELD), runs }));
 }
 const liftOf = (u) => ease((u + 0.3) / 0.2) * (1 - ease((u - 0.08) / 0.25));
 function stop(C) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = 0; T.t = 0; T.kind = ""; }
@@ -146,18 +147,19 @@ function live(C, m, F, th, dt, still, v, since, lead, now) {
     const due = queued ? dueOf(s) : null, lag = lagFor(dist), W = due === null ? 0 : due + lag - now;
     // A short toss leaves too soon after the call for this stroke.
     if (due !== null && W >= 0.16 && dist >= 6) {
-      const sim = { t0: q.t0 ?? s.t, type: q.type2 || q.throwType, platform: s.platform, pressure: s.pressure && s.pressure.level }, aim = aimAt(f, to);
-      let S = liveShape(sim, dist, v, m.seed, ampFor(W), C, aim);
+      const sim = { id: q.id, t0: q.t0 ?? s.t, type: q.type2 || q.throwType, platform: s.platform, pressure: s.pressure && s.pressure.level }, aim = aimAt(f, to);
+      const vel = C.free ? null : velAt(s, due), go = vel && goBy(s, now, due);
+      let S = vel ? liveShape(sim, dist, hyp(vel[0], vel[1]) / (C.k || 1), m.seed, ampFor(W), C, aim, s, vel) : liveShape(sim, dist, v, m.seed, ampFor(W), C, aim, s);
       S.preset = false;
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aim, null));
       if (th) { handBack(C, th); C.jump = true; }
       const K = liveClock(S, now - dt, due + lag, lag), u = liveAt(K, now);
-      th = make(C, S, aim, { id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24) } });
+      th = make(C, S, aim, { stopAt: go && [C.X + go[0], C.Y + go[1]], brake: brakeOf(s.qb), id: q.id, held: 0, gap: 0, quit: false, sim, queued, K, u, fu: u, t: now - K.rel, line: 0.6, into: still ? null : { at: 0, part: 0, take: 0, gather: 0, head: 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.65, 0.12, 0.24) } });
       if (S.free) th.line = 1;
     } else if (dist < 8 || due !== null) { if (!th) return null; }
     else {
-      const sim = { t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
-      let S = liveShape(sim, dist, v, m.seed, 0.85, C, aimAt(f, to));
+      const sim = { id: q.id, t0: q.t0 ?? s.t, type: queued ? q.type2 || q.throwType : q.lob ? "lob" : "bullet", platform: s.platform, pressure: s.pressure && s.pressure.level };
+      let S = liveShape(sim, dist, v, m.seed, 0.85, C, aimAt(f, to), s);
       S.coil *= 0.9; S.drive *= 0.85;
       if (C.free) S = freeStyle(S, freeShapeNow(C, F, aimAt(f, to), null));
       if (th) { handBack(C, th); C.jump = true; }
@@ -174,7 +176,7 @@ function live(C, m, F, th, dt, still, v, since, lead, now) {
       const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = Math.max(releaseLag(s.ball), 0.03);
       const from = clamp(since - dt, 0, lag), span = Math.max(lag - from, 0.02);
       if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
-      let S = liveShape({ ...ti, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed, 0.85, C, to ? aimAt(f, to) : th.aim);
+      let S = liveShape({ ...ti, targetId: th.sim.id, commandT: th.sim.t0 }, to ? hyp(to.x - f.x, to.y - f.y) : 15, v, m.seed, 0.85, C, to ? aimAt(f, to) : th.aim, s);
       const O = th.S;
       if (C.free) { S = freeStyle(S, freeShapeNow(C, F, to ? aimAt(f, to) : th.aim, ti)); if (S.free) th.line = 1; }
       // What is already under way keeps its shape.
@@ -270,7 +272,7 @@ function join(th, s, now) {
   const lag = lagFor(th.S.dist), rel = dueOf(s) + lag, W = rel - now;
   if (W < 0.16) return;
   const T = th.T;
-  th.K = liveClock(th.S, now, rel, lag, th.u); th.queued = true;
+  th.K = liveClock(th.S, now, rel, lag, th.u); th.queued = true; th.brake = brakeOf(s.qb);
   th.into = { at: 0, part: T.part, take: th.took ?? T.take, gather: T.gather, head: th.hw ?? 0, arm: clamp(W * 0.5, 0.1, 0.18), body: clamp(W * 0.6, 0.12, 0.24) };
   th.bu = undefined; th.carry = true; th.span = Math.min(W, 0.2);
   if (th.G) th.G.late = true;
@@ -284,12 +286,13 @@ function timed(C, m, F, th, q, dt, still, v, since, lead, now) {
       const ti = s.throwInfo, to = ti.aim || s.ball.target || s.byId[ti.targetId], lag = lagOf(s.ball);
       if (th.quit || !th.T || (ti.targetId && ti.targetId !== th.id)) return drop(C, th);
       const aim = to ? aimAt(f, to) : th.aim, dist = Number.isFinite(ti.dist) && ti.dist > 0 ? ti.dist : to ? hyp(to.x - f.x, to.y - f.y) : 15;
-      let S = liveShape({ ...ti, commandT: th.sim.t0 ?? beganOf(ti) }, dist, v, m.seed, th.S.amp, C, aim);
+      let S = liveShape({ ...ti, targetId: th.sim.id, commandT: th.sim.t0 ?? beganOf(ti) }, dist, v, m.seed, th.S.amp, C, aim, s);
       const O = th.S;
       if (C.free) { S = freeStyle(S, freeShapeNow(C, F, aim, ti)); if (S.free) th.line = 1; }
       th.S = { ...S, preset: false };
       for (const n of UNDER_WAY) th.S[n] = O[n];
-      if (th.G || S.how !== O.how) for (const n of [...LAID, "past", "turn", "lean"]) th.S[n] = O[n];
+      // So does the finish, which was chosen with it.
+      for (const n of [...LAID, "past", "turn", "lean", "held", "loft", "hold", "tempo"]) th.S[n] = O[n];
       C.pass.kind = S.name;
       th.aimTo = aim;
       th.K = retime(th.K, now - dt, now - since + lag, th.u); th.K.S = th.S;
@@ -538,11 +541,14 @@ export function castFeet(C, m, th, dt, init) {
     else if (th.K) {
       if (th.S.how === "drift" && !C.free && C.v >= 1.2) {
         if (th.t > -0.05) th.freed = true;
-        else if (th.t > -0.24 && C.v < 4.5) {
-          const left = Math.max(0, -th.t) * 0.7 + 0.12;
-          A = [C.X + C.vx * left, C.Y + C.vy * left]; was = [C.X, C.Y]; drift = true;
+        else if (th.t > -0.26 && C.v < 4.5) {
+          // On until he lets go, then braking to a stop.
+          const go = Math.max(0, -th.t - th.K.lag) + hyp(C.vx, C.vy) / (2 * th.brake);
+          const far = (hyp(C.vx, C.vy) * go) / k;
+          if (far < 0.85) { A = [C.X + C.vx * go, C.Y + C.vy * go]; was = [C.X, C.Y]; drift = true; }
         }
       } else if (th.t > -0.2 || th.S.how === "run") th.freed = true;
+      else if (th.stopAt && th.S.how !== "drift" && C.v < 3 && hyp(th.stopAt[0] - C.X, th.stopAt[1] - C.Y) / k < 0.35) { A = th.stopAt; was = [C.X, C.Y]; }
       else if (C.v < 2.2) {
         const left = Math.min(-th.t, 0.3) * 0.6;
         A = [C.X + C.vx * left, C.Y + C.vy * left];

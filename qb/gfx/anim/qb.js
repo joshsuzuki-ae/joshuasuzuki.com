@@ -16,7 +16,7 @@ import { readArms, mixArms } from "./layers/passer/hands.js";
 import { planOf } from "./layers/passer/plan.js";
 import { stepCast, castWaits, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
 import { castArms, gatherAt } from "./layers/passer/arms.js";
-import { fitHeight, fitChest, fitShoulders } from "./layers/throw/body.js";
+import { fitHeight, fitKnee, fitChest, fitShoulders } from "./layers/throw/body.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 import { freeQb, freeLook, freeTurn, freeWay, freeLean, freeStyle, freeShapeNow, freeThrowLean, freeDrive, freeHand, freeLand, freeArc, freeGlide } from "./free-animation.js";
 
@@ -997,7 +997,7 @@ function build(C, m, F, dt) {
     const over = smooth(0.05, -0.2, Math.min(sep([P0.x, P0.y], [P1.x, P1.y]), (sep(end(P0), end(P1)) + sep([P0.x, P0.y], [P1.x, P1.y])) / 2));
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
     // The back knee drives in toward the target.
-    if (i && gw > 0) k += 0.45 * gw * smooth(-0.22, 0.05, cast.fu) * (1 - smooth(0.15, 0.45, cast.fu));
+    if (i && gw > 0) k = fitKnee(cast, k, C.part, C.feet, dt);
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
   }
   const poleOf = (L, k) => { const p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)]; return norm(perp(p, L.dir), p); };
