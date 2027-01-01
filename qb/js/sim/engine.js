@@ -25,7 +25,7 @@ import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { SCREEN, lateBlocks, lateRisk, lateAim, lateNow, inLate, lateStep, optionMen, screenOption, calledScreenMan, screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
-import { RPO, planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
+import { planRpo, rpoReader, planRpoRoute, rpoBackStep, rpoDone, rpoOutlook, rpoHolds, rpoQbStep, rpoDefend, rpoChase, rpoPursue, rpoScreenTimes, rpoRallies, rpoRally } from "./rpo-run.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -3466,7 +3466,7 @@ function keepIt(state, dirX) {
   state.qbSet = true;
   state.qbRunner = true;
   state.outsidePocket = true;
-  oldLegs(state.qb).accel = state.rpoRun ? RPO.keepAccel : 10.5; // already moving downhill out of the mesh
+  oldLegs(state.qb).accel = 10.5; // already moving downhill out of the mesh
   if (state.rpoRun) rpoDone(state, false);
   else if (state.mesh) meshDone(state, false);
   log(state, "scramble", "Pulled it! QB keep.");
@@ -4801,10 +4801,10 @@ function releaseQueuedThrow(state) {
   if (!q) return;
   if (state.phase !== "live" || state.ball.state !== "held" || crossedLine(state)) return (state.throwQueue = null);
   // Pressed before he can let it go: hold the press and throw the first moment he can.
+  if (state.rpoRun && rpoHolds(state, q)) return;
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
-  if (state.rpoRun && rpoHolds(state, q)) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
   if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) {
