@@ -6,7 +6,7 @@ import { createSnap, command, step, leadPoint, leadArm, autoThrowType, catchCont
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRng } from "../qb/js/sim/rng.js";
-import { FLIGHT, AIM, CATCH, wideShare, helpOf, unsetFeet, aheadOfBreak, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
+import { FLIGHT, AIM, CATCH, wideShare, helpOf, unsetFeet, aheadOfBreak, fitTime, flightTime, throwFeel, feelArm, ballHeightAt, launch, meetSpot, inFlightContest, resolveCatch } from "../qb/js/sim/ball.js";
 import { roomAt, lateFor } from "../qb/js/sim/ball-read.js";
 
 function snap(more = {}, clear = true) {
@@ -76,6 +76,7 @@ test("the lead and the throw agree on the flight, and the receiver meets the bal
     assert.ok(Math.abs(ballHeightAt(b, b.T) - b.catchZ) < 1e-6);
     b.target.x = b.aim.x;
     b.target.y = b.aim.y;
+    delete b.short;
     while (s.phase === "air") step(s);
     assert.ok(s.catchInfo.dr < 0.8, `${concept}: ${s.catchInfo.dr} yd off`);
   }
@@ -219,4 +220,74 @@ test("reading the field leaves the snap as it was, and an open man reads open", 
   for (const d of s.defense) Object.assign(d, { x: c.C.x > 26 ? 2 : 50, y: s.los, vx: 0, vy: 0 });
   assert.ok(catchContest(s, r).late > c.late);
   for (const air of [0, 6, 12, 20, 40]) for (let room = 0; room < 10; room += 0.5) assert.ok(lateFor(room + 0.5, air) > lateFor(room, air));
+});
+
+test("whether a miss beats the receiver is settled as it leaves, at the same cost", () => {
+  const before = rates(atCatch(1.8));
+  let made = 0;
+  let beaten = 0;
+  const n = 3000;
+  const rng = createRng("settled");
+  for (let i = 0; i < n; i++) {
+    const s = atCatch(1.8);
+    s.setup = { seed: i };
+    const r = s.receivers[0];
+    const P = meetSpot(s, r);
+    assert.equal(meetSpot(s, r), P);
+    Object.assign(r, { x: P.x, y: P.y });
+    const res = resolveCatch(s, rng);
+    if (s.ball.short.beaten) {
+      beaten++;
+      assert.ok(res.dr >= CATCH.short - 1e-9 && res.dr <= CATCH.shortMost + 1e-9);
+      assert.ok(P.x < s.ball.target.x, "on the side it was aimed at");
+      assert.equal(res.why, "off target");
+    } else {
+      assert.equal(res.dr, 0);
+      if (res.kind === "complete") made++;
+      else assert.equal(res.why, "dropped");
+    }
+  }
+  assert.ok(beaten > 0);
+  assert.ok(Math.abs(made / n - before.complete) < 0.04, `${made / n} against ${before.complete}`);
+  const clean = atCatch(CATCH.offFree);
+  assert.equal(meetSpot(clean, clean.receivers[0]), clean.ball.target);
+  // Thrown straight over him, it still goes by to one side.
+  const long = atCatch(0);
+  long.ball.target.y += 4;
+  for (let i = 0; i < 20; i++) {
+    long.setup = { seed: i };
+    delete long.ball.short;
+    const P = meetSpot(long, long.receivers[0]);
+    if (long.ball.short.beaten) assert.ok(Math.abs(P.x - long.ball.target.x) >= CATCH.short * CATCH.shortWide - 1e-9);
+  }
+});
+
+test("a miss that beats the receiver comes down off him", () => {
+  let seen = 0;
+  let off = 0;
+  for (let seed = 1; seed <= 24; seed++) {
+    for (const concept of ["verts", "smash", "dagger", "slantFlat"]) {
+      const s = until(snap({ seed, concept }), 1.6 + (seed % 5) * 0.25);
+      const r = s.byId[s.reads[seed % s.reads.length].id];
+      if (!command(s, { type: "throw", id: r.id, throwType: "bullet" })) continue;
+      for (let i = 0; i < 120 && s.phase === "live"; i++) step(s);
+      if (s.phase !== "air") continue;
+      const b = s.ball;
+      const a = seed * 2.4;
+      b.target.x = b.aim.x + 2.6 * Math.cos(a);
+      b.target.y = b.aim.y + 2.6 * Math.sin(a);
+      delete b.short;
+      meetSpot(s, r);
+      while (s.phase === "air") step(s);
+      const ci = s.catchInfo;
+      if (!ci || !b.short) continue;
+      if (ci.why === "off target") assert.ok(ci.dr >= 0.65, `${concept} ${seed}: ${ci.dr}`);
+      if (!b.short.beaten) continue;
+      seen++;
+      assert.notEqual(ci.kind, "complete");
+      if (ci.dr >= 0.65) off++;
+    }
+  }
+  assert.ok(seen >= 20, `${seen}`);
+  assert.ok(off >= 0.9 * seen, `${off} of ${seen}`);
 });

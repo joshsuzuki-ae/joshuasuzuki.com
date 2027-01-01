@@ -27,7 +27,7 @@ import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, r
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
-import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel } from "./ball.js";
+import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel, meetSpot } from "./ball.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
 import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
@@ -5035,6 +5035,7 @@ function receiverStep(state, r, dt) {
     trackBreaks(r, state.t);
     return receiverMove(state, r, dt);
   }
+  if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) meetSpot(state, r);
   if (screenLegs(state, r, dt)) return;
   // Screens, stalk blocks and the scramble drill keep the legs they were built on.
   const now = lendLegs(r);
@@ -5099,8 +5100,9 @@ function receiverMove(state, r, dt) {
     if (r.status === "check") r.status = "route";
     if (run && !run.left) {
       const b = state.ball;
-      const bx = clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4);
-      const by = Math.min(b.target.y, END_LINE_OPP - 0.4);
+      const to = meetSpot(state, r);
+      const bx = clamp(to.x, 0.4, FIELD_WIDTH - 0.4);
+      const by = Math.min(to.y, END_LINE_OPP - 0.4);
       if (runThrough(state, r, bx, by, dt)) return;
       if (run.chase.done && r.status !== "settled") {
         r.status = "settled";
@@ -5113,8 +5115,9 @@ function receiverMove(state, r, dt) {
       // Adjust to the ball: get to the catch point when it gets there, staying inside the field.
       const b = state.ball;
       const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
-      const bx = clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4);
-      const by = Math.min(b.target.y, END_LINE_OPP - 0.4);
+      const to = meetSpot(state, r);
+      const bx = clamp(to.x, 0.4, FIELD_WIDTH - 0.4);
+      const by = Math.min(to.y, END_LINE_OPP - 0.4);
       const dx = bx - r.x;
       const dy = by - r.y;
       const need = hypot(dx, dy) / remain;
