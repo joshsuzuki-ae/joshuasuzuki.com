@@ -9,7 +9,7 @@ import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBrea
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
-import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep } from "./screen-play.js";
+import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
@@ -5231,6 +5231,7 @@ const BUBBLE_RALLY = { side: 12, depth: 9 };
 function rallyToBubble(state, d, dt) {
   const sc = state.screen;
   if (sc && sc.option) return rallyToOption(state, d, dt);
+  if (sc && sc.kind && state.phase === "air") return triggerOn(state, d, dt);
   if (!sc || sc.bubbleReadAt == null || state.ball.state !== "held" || state.phase !== "live" || state.t < sc.bubbleReadAt) return false;
   if (d.rush || d.blockedUntil > state.t) return false;
   const r = state.byId[sc.targetId];
@@ -5879,7 +5880,7 @@ function airStep(state, dt) {
     if (stepOutCatch) {
       const outDir = r.x < FIELD_WIDTH / 2 ? -1 : 1;
       if (r.vx * outDir < 5.0) r.vx = outDir * 5.0;
-    } else if (state.screen && state.screen.rules && !(r.carry && r.carry.screen) && screenCarry(state, r)) {
+    } else if (state.screen && state.screen.rules && screenCarry(state, r)) {
       // (Turned upfield with it.)
     } else if (body) {
       // (takeCatch kept what speed that catch keeps.)

@@ -57,7 +57,8 @@ export const SCREEN_PLAY = {
   delay: { rb: 0.55, te: 0.7 },
   ready: { rb: 3.0, te: 2.0 }, // yards short of his first spot that he is out and can be thrown to
   start: 0.15, // seconds from the snap to a bubble man's first step
-  bubbleRead: 0.6, // seconds later the defense reads a bubble
+  flat: -0.8, // deepest a called bubble runs, in yards from the line
+  bubbleRead: 0.45, // seconds later the defense reads a bubble
 
   // The screen man, in yd/s.
   pace: { rb: 5.0, te: 4.4, bubble: 4.8, other: 5.0 },
@@ -91,6 +92,11 @@ export const SCREEN_PLAY = {
   pair: 9, // yd/s per second an engaged pair changes pace
   rally: 6.5, // defenders coming down for a bubble
   rallyAt: 1.0, // and how far from the line they come
+  // Seconds after the release that defenders near a screen break on it
+  // while the ball is in the air, and from how far.
+  trigger: { rb: 0.4, te: 0.3, bubble: 0.25, other: 0.3 },
+  triggerFrom: 14,
+  triggerAt: 1.5, // yards upfield of the catch that they come to
   drive: 2.2, // yd/s a receiver drives his man downfield once the screen is late
 
   // The carry.
@@ -107,8 +113,9 @@ export const SCREEN_PLAY = {
   // The pursuit of a screen: defenders trigger downhill on it.
   pursue: { rb: 0.72, te: 0.82, bubble: 0.7, other: 0.75 }, // share of top speed
   pursueFar: 0.06, // more from far off
-  breakAt: 5, // yards from the carrier that a tackler breaks down
-  breakPace: 2.2, // yd/s he comes in with
+  breakAt: { rb: 5, te: 4.5, bubble: 3.8, other: 4.5 }, // yards from the carrier that a tackler breaks down
+  breakPace: { rb: 2.2, te: 2.6, bubble: 3, other: 2.6 }, // yd/s he comes in with
+  hot: 0.1, // share either way of the pursuit's pace from snap to snap
 
   // Bubble and stalk routes on other plays.
   back: 8, // yards off the ball on the far side from which a stalk blocker stays there
@@ -173,6 +180,8 @@ export function startScreenPlay(state, target) {
   }
   const route = target.route;
   route.vary = g.range(1 - K.vary, 1 + K.vary);
+  // A bubble is caught behind the line. (The route keeps its waypoints.)
+  if (kind === "bubble" && route.pts[route.pts.length - 1].y > state.los + K.flat) route.pts = route.pts.map((p, i) => ({ ...p, y: Math.min(p.y, state.los + K.flat - (route.pts.length - 1 - i) * 0.3) }));
   if (route.key === "screen") {
     route.delay = K.delay[line];
     // A back coming from depth is out, and can be thrown to, on the way to
@@ -182,6 +191,7 @@ export function startScreenPlay(state, target) {
     if (route.pts.length > 1 && hypot(wp.x - target.x, wp.y - target.y) > cut) route.outBy = cut;
     sc.releaseAt = Math.max(sc.releaseAt, readyAt(target) - K.lead[line]);
   }
+  sc.hot = g.range(-1, 1);
 }
 
 // A rusher the releasing line lets through.
@@ -669,10 +679,41 @@ export function backStep(state, b, d, carrier, dt) {
   return true;
 }
 
+// He leaves his coverage to come for the screen: d.cover says he runs.
+function leavesCover(state, d) {
+  const L = d.legs;
+  if (!L || !d.cover) return;
+  L.t = -1;
+  L.sq = false;
+  L.bail = false;
+  if (L.gait === "run" || (L.since > 0 && state.t - L.since < 0.3)) return;
+  L.gait = L.next = "run";
+  L.since = state.t;
+  if (d.cover.gaits.length < 40) d.cover.gaits.push({ t: state.t, gait: "run" });
+}
+
 // A defender coming down for a bubble.
 export function rallyTo(state, d, r, dt) {
+  leavesCover(state, d);
   const ty = Math.max(r.y + r.vy * 0.35 + (isLate(state) ? 3 : 0), state.los + K.rallyAt);
   steer(d, r.x + r.vx * 0.35, ty, dt, { speed: Math.min(K.rally, d.attrs.speed), vEnd: 1.5, drive: 1, turn: 1, free: true });
+}
+
+// A defender breaking on a screen in the air. False when he isn't.
+export function triggerOn(state, d, dt) {
+  const sc = state.screen;
+  const b = state.ball;
+  if (!sc || !sc.kind || state.phase !== "air" || b.targetId !== sc.targetId || b.throwaway || !b.target) return false;
+  if (state.t < b.releaseT + K.trigger[sc.kind] * (d.ai.ballReact ? clamp(d.ai.ballReact / 0.27, 0.7, 1.4) : 1)) return false;
+  if (d.rush || b.target.y > state.los + 2) return false;
+  const tx = b.target.x;
+  const ty = Math.max(b.target.y + K.triggerAt, state.los + 0.5);
+  const g = hypot(tx - d.x, ty - d.y);
+  if (g > K.triggerFrom) return false;
+  leavesCover(state, d);
+  d.faceTarget = g < 4 ? { x: tx, y: b.target.y } : null;
+  comeFor(d, tx, ty, Math.min(pursuit(state, d, g), 2 + g), dt);
+  return true;
 }
 
 // ---------------------------------------------------------------- pursuit
@@ -689,7 +730,7 @@ function comeFor(d, tx, ty, want, dt) {
   go(d, dx, dy, want, dt, 1, 1, 1);
 }
 
-const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + K.pursueFar * clamp((g - 6) / 10, 0, 1));
+const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + K.hot * (state.screen.hot || 0) + K.pursueFar * clamp((g - 6) / 10, 0, 1));
 
 // A defender chasing the screen man after the catch. False for any other run.
 export function screenChase(state, d, c, dt) {
@@ -714,18 +755,19 @@ export function screenChase(state, d, c, dt) {
   t = clamp(t, 0, 2);
   let tx = c.x + c.vx * t;
   let ty = c.y + c.vy * t;
-  if (g < K.breakAt && into > -1) {
+  const at = K.breakAt[state.screen.kind];
+  if (g < at && into > -1) {
     if (d.gathering == null && state.breakdowns && state.breakdowns.length < 30) {
       d.gathering = state.breakdowns.length;
       state.breakdowns.push({ id: d.id, t0: state.t, t1: state.t + 0.3 });
     }
     if (d.gathering != null) state.breakdowns[d.gathering].t1 = Math.max(state.breakdowns[d.gathering].t1, state.t);
-    const come = K.breakPace + Math.max(0, -into);
-    want = lerp(come, want, clamp((g - 1.5) / (K.breakAt - 1.5), 0, 1));
+    const come = K.breakPace[state.screen.kind] + K.hot * 10 * (state.screen.hot || 0) + Math.max(0, -into);
+    want = lerp(come, want, clamp((g - 1.5) / (at - 1.5), 0, 1));
     tx = c.x + c.vx * 0.15;
     ty = c.y + c.vy * 0.15;
   } else {
-    if (d.gathering != null && g > K.breakAt + 1.5) d.gathering = null;
+    if (d.gathering != null && g > at + 1.5) d.gathering = null;
     if (into < -2) want = Math.max(want, Math.min(d.attrs.speed * 0.95, -into + 1.5));
   }
   d.faceTarget = null;

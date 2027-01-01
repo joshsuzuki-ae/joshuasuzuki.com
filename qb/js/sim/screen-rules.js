@@ -383,7 +383,7 @@ export const screenLead = (r, at) => ({ x: at.x, y: Math.min(at.y, r.y + SCREEN.
 // Caught behind the line, he takes the ball already turning upfield.
 export function screenCarry(state, r) {
   const R = rulesFor(state, r);
-  if (!R || r.y > state.los || r.route.idx < 1) return false;
+  if (!R || r.y > state.los || r.route.idx < 1 || (r.carry && r.carry.screen)) return false;
   const carry = SCREEN.carry[R.kind];
   if (!carry) return false;
   const v = Math.max(speedOf(r), carry);
