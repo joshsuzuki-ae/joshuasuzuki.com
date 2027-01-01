@@ -167,9 +167,10 @@ export function observeSnap(state, grade = null) {
   else if (key && targetId) moment = state.lastBeat ?? null;
   else if (best) moment = best.idealT;
   else if (beats) moment = beats.reduce((near, b) => (Math.abs(decisionT - b) < Math.abs(decisionT - near) ? b : near), beats[0]);
-  const gap = moment === null ? null : decisionT - moment;
+  // A press held for the ride leaves when one on his moment does.
   const rode = !!keyed && heldForRide(state, keyed, decisionT);
-  const over = gap === null || credited || rode ? 0 : gap > width ? gap - width : gap < -ON_TIME_EARLY ? gap + ON_TIME_EARLY : 0;
+  const gap = moment === null ? null : rode ? 0 : decisionT - moment;
+  const over = gap === null || credited ? 0 : gap > width ? gap - width : gap < -ON_TIME_EARLY ? gap + ON_TIME_EARLY : 0;
   const right = onAnswer && targeted && over === 0 && !foul;
   if (key || marks) obs.right = right ? 1 : 0;
   if (beats && moment !== null) {
