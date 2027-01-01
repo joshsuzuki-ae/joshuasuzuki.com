@@ -9,7 +9,7 @@ import { runsRoute, planRoute, relayRoute, runOn, runStep, routeAhead, trackBrea
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
-import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase } from "./screen-play.js";
+import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
@@ -3838,7 +3838,7 @@ export function earliestRelease(state) {
 // quarterback waits for it.
 export function routeReady(r) {
   if (!r.route || r.status === "settled") return true;
-  if (r.route.key === "screen") return r.route.idx >= 1;
+  if (r.route.key === "screen") return r.route.idx >= 1 || slippedOut(r);
   if (r.route.readyAt) return r.route.idx >= r.route.readyAt;
   return r.route.depth === "short" || !!r.route.check || r.route.idx >= 1 || !!(r.route.run && r.route.run.ready);
 }
@@ -5423,6 +5423,7 @@ function screenStep(state, carrier, dt) {
       if (r && r.rush && r.rush.blockerId === b.id) {
         r.rush.blockerId = null;
         r.rush.phase = "free";
+        if (body) letThrough(state, r);
       }
     }
     b.block = null;

@@ -35,7 +35,7 @@ export const SCREEN_PLAY = {
   early: 0.5, // share a block made before the throw holds
 
   // On the measured body: scale on the chance a block is won, by screen.
-  odds: { rb: 1.1, te: 1, bubble: 1.2, other: 1 },
+  odds: { rb: 1.1, te: 0.9, bubble: 1.2, other: 1 },
   again: 0.35, // and on a block by a man who has already had one
   renew: 0.6, // share of its full length a block still held at the throw runs from there
   shed: 1.5, // seconds after a block runs out before he can take that man again
@@ -44,22 +44,25 @@ export const SCREEN_PLAY = {
   // The drop on a quick screen, by the drop it is called with.
   drops: {
     gun1: { setDepth: 6.0, setTime: 1.05, hitches: 0, steps: 1 },
-    uc3: { setDepth: 4.8, setTime: 1.35, hitches: 0, steps: 3 },
+    uc3: { setDepth: 5.4, setTime: 1.35, hitches: 0, steps: 3 },
   },
   // Seconds from the snap to the line's release, by who catches it, and the
   // most it goes before he can be thrown to.
   release: { rb: 1.2, te: 1.0 },
   lead: { rb: 0.45, te: 0.35 },
+  // Share of his drive a rusher let through has while the ball is held (1
+  // leaves him as he is): on the short drop he takes a moment to get going.
+  letGo: { rb: 1, te: 0.6 },
   // Seconds the screen man sells the block before he goes.
   delay: { rb: 0.55, te: 0.7 },
-  ready: { rb: 2.2, te: 1.2 }, // yards short of his first spot that he can be thrown to
+  ready: { rb: 3.0, te: 2.0 }, // yards short of his first spot that he is out and can be thrown to
   start: 0.15, // seconds from the snap to a bubble man's first step
   bubbleRead: 0.6, // seconds later the defense reads a bubble
 
   // The screen man, in yd/s.
   pace: { rb: 5.0, te: 4.4, bubble: 4.8, other: 5.0 },
-  show: { rb: 3.2, te: 3.1, bubble: 3.5, other: 3.3 },
-  vary: 0.2, // share either way of that pace from snap to snap // once he is out and showing for the ball
+  show: { rb: 3.2, te: 3.1, bubble: 3.5, other: 3.3 }, // once he is out and showing for the ball
+  vary: 0.2, // share either way of that pace from snap to snap
   through: 3.4, // speed he keeps through the waypoints on the way
   slide: 2.6, // working outward behind the line
   ease: 0.8, // seconds before turnAt that he starts up toward the line
@@ -128,8 +131,12 @@ export function screenDrop(key, d, play) {
 }
 
 // Whether this snap's screen movement is the measured one. (Run-pass
-// options keep their own.)
-export const screenBody = (state) => state.physics === 2 && !!K.on && !(state.drop && (state.drop.rpo || state.drop.option || state.drop.shovel));
+// options and zone reads keep their own.)
+export const screenBody = (state) => {
+  if (state.physics !== 2 || !K.on) return false;
+  const d = state.drop;
+  return !d || !!d.run || !(d.rpo || d.option || d.shovel);
+};
 
 const kindOf = (r) => {
   const key = r.route ? r.route.key : r.routeKey;
@@ -162,24 +169,43 @@ export function startScreenPlay(state, target) {
   route.vary = g.range(1 - K.vary, 1 + K.vary);
   if (route.key === "screen") {
     route.delay = K.delay[line];
-    // A back coming from depth slips out through a spot on the way, and
-    // can be thrown to from there.
+    // A back coming from depth is out, and can be thrown to, on the way to
+    // his first spot. (The route keeps its waypoints.)
     const wp = route.pts[0];
-    const d = hypot(wp.x - target.x, wp.y - target.y);
     const cut = K.ready[line];
-    if (route.pts.length > 1 && d > cut + 0.8) {
-      const u = (d - cut) / d;
-      route.pts = [{ ...wp, x: lerp(target.x, wp.x, u), y: lerp(target.y, wp.y, u), stop: false }, ...route.pts];
-    }
+    if (route.pts.length > 1 && hypot(wp.x - target.x, wp.y - target.y) > cut) route.outBy = cut;
     sc.releaseAt = Math.max(sc.releaseAt, readyAt(target) - K.lead[line]);
   }
 }
 
-// Seconds from the snap until the screen man is at his first spot.
+// A rusher the releasing line lets through.
+export function letThrough(state, r) {
+  if (K.letGo[state.screen.kind === "rb" ? "rb" : "te"] < 1) r.rush.letGo = state.t;
+}
+
+// One step of that rusher while the ball is held. False for any other.
+export function letGoStep(state, r, aim, dt) {
+  const sc = state.screen;
+  if (!sc || !sc.kind || state.qbRunner || state.scramble) return false;
+  const k = K.letGo[sc.kind === "rb" ? "rb" : "te"];
+  go(r, aim.x - r.x, aim.y - r.y, r.attrs.speed * 0.92, dt, 0.8, 1, k);
+  return true;
+}
+
+// Whether the screen man is out: past his first spot, or near enough to it.
+export function screenOut(route, idx, x, y) {
+  if (idx >= 1) return true;
+  if (!route.outBy) return false;
+  const wp = route.pts[0];
+  return hypot(wp.x - x, wp.y - y) < route.outBy;
+}
+export const slippedOut = (r) => screenOut(r.route, r.route.idx, r.x, r.y);
+
+// Seconds from the snap until the screen man is out.
 function readyAt(r) {
   const g = ghostOf(r);
   let t = 0;
-  while (t < 4 && g.idx < 1) {
+  while (t < 4 && !screenOut(r.route, g.idx, g.x, g.y)) {
     t += STEP;
     routeStep(r, g, t, STEP);
     g.x += g.vx * STEP;
@@ -244,11 +270,12 @@ export function feetTo(p, tx, ty, top, vEnd, dt, rate = K.feet) {
   ease(p, ux * want, uy * want, lim, dt);
 }
 
-// His pace on the way to waypoint `i`.
-export function screenPace(r, i = 0) {
+// His pace on the way to waypoint `i` from `at`.
+export function screenPace(r, i, at) {
   const kind = kindOf(r);
   const vary = r.route.vary || 1;
-  return i >= (kind === "bubble" ? 2 : 1) ? K.show[kind] * vary : K.pace[kind] * lerp(1, vary, 0.4);
+  const out = kind === "bubble" ? i >= 2 : screenOut(r.route, i, at.x, at.y);
+  return out ? K.show[kind] * vary : K.pace[kind] * lerp(1, vary, 0.4);
 }
 
 // Where to aim on the way through waypoint `i`, so the path bends through it.
@@ -294,7 +321,7 @@ function routeStep(r, g, t, dt) {
   const last = i === pts.length - 1;
   const wp = pts[i];
   if (g.done) return ease(g, 0, 0, g.attrs.decel, dt);
-  const top = route.key === "stalk" ? K.stalkPace : screenPace(r, i);
+  const top = route.key === "stalk" ? K.stalkPace : screenPace(r, i, g);
   bendTo(pts, i, g.x, g.y, AIM);
   feetTo(g, AIM.x, AIM.y, top, last ? 0 : K.through, dt);
   if (last) {
@@ -316,7 +343,7 @@ export function screenRouteStep(state, r, dt) {
     if (r.status !== "settled") r.settleX = r.x;
     r.status = "settled";
     if (!r.route.stalk) r.faceTarget = { x: state.qb.x, y: state.qb.y };
-  } else if (r.route.key === "screen" && r.route.idx >= 1 && speedOf(r) < 4.5) r.faceTarget = { x: state.qb.x, y: state.qb.y };
+  } else if (r.route.key === "screen" && slippedOut(r) && speedOf(r) < 4.5) r.faceTarget = { x: state.qb.x, y: state.qb.y };
 }
 
 // Where that route has him `T` seconds on.

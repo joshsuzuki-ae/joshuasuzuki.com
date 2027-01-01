@@ -26,7 +26,7 @@ import { hypot } from "./math.js";
 import { LATE } from "./read-ladder.js";
 import { noThrowaway } from "./clock-grade.js";
 import { ROUTES } from "./routes.js";
-import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute, screenRouteStep, meetScreen } from "./screen-play.js";
+import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute, screenRouteStep, meetScreen, screenOut } from "./screen-play.js";
 import { firstRelease } from "./play-clock.js";
 
 export const SCREEN = {
@@ -210,9 +210,10 @@ export function startScreenRules(state, r, side = state.screen.side, spare = fal
 const ghost = (r, body) => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: body ? r.attrs : oldLegs(r), fatigue: r.fatigue, held: 1, down: r.down || 0, side: r.side, route: { idx: r.route.idx }, status: r.status, up: null });
 
 function readyTime(state, r) {
-  const g = ghost(r, rulesFor(state, r).body);
+  const body = rulesFor(state, r).body;
+  const g = ghost(r, body);
   let t = 0;
-  while (t < 4 && g.route.idx < 1) {
+  while (t < 4 && !(body ? screenOut(r.route, g.route.idx, g.x, g.y) : g.route.idx >= 1)) {
     t += STEP;
     move(state, r, g, t, STEP, false);
     integrate(g, STEP);
@@ -250,17 +251,17 @@ function moveBody(state, R, r, g, t, dt, mayTurn) {
     const past = (g.x - wp.x) * R.side > 0 && Math.abs(g.y - wp.y) < 1.5;
     if (last) {
       // Through his spot and on along the line.
-      feetTo(g, inside(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(r, i), K.slide, dt);
+      feetTo(g, inside(R.holdX + R.side * SCREEN.slide * 0.5), holdY, screenPace(r, i, g), K.slide, dt);
       if (hypot(wp.x - g.x, wp.y - g.y) < 0.8 || past) {
         g.route.idx = i + 1;
         g.status = "settled";
       }
     } else {
       bendTo(pts, i, g.x, g.y, AIM);
-      feetTo(g, AIM.x, AIM.y, screenPace(r, i), K.through, dt);
+      feetTo(g, AIM.x, AIM.y, screenPace(r, i, g), K.through, dt);
       if (throughAt(pts, i, g.x, g.y) || past) g.route.idx = i + 1;
     }
-    if (!R.bubble && i >= 1 && speedOf(g) < 4.5) look();
+    if (!R.bubble && screenOut(route, i, g.x, g.y) && speedOf(g) < 4.5) look();
     return;
   }
   g.status = "settled";
