@@ -3,20 +3,21 @@
 import { track } from "../moves.js";
 
 // The four rushes. lean, hip, wide, stag shape the rusher's stance;
-// `give` is what the rush does to the blocker's lean.
+// `give` is what the rush does to the blocker's lean. `half` is how far
+// off the blocker's middle he works; `cant` and `blade` tilt and turn him.
 export const RUSHES = {
-  power: { name: "power", lean: 0.05, hip: -0.03, wide: 0.02, stag: 0.06, stride: 0.9, lift: 0.0, give: -0.06, open: 0.0 },
-  speed: { name: "speed", lean: 0.0, hip: 0.02, wide: -0.04, stag: 0.08, stride: 1.08, lift: 0.03, give: 0.08, open: -0.02 },
-  inside: { name: "inside", lean: -0.08, hip: 0.0, wide: 0.0, stag: 0.03, stride: 0.95, lift: 0.01, give: 0.04, open: 0.0 },
-  swim: { name: "swim", lean: -0.1, hip: 0.03, wide: -0.02, stag: 0.04, stride: 1.0, lift: 0.01, give: 0.05, open: 0.0 },
+  power: { name: "power", lean: 0.06, hip: -0.04, wide: 0.02, stag: 0.06, stride: 0.92, lift: 0.0, give: -0.06, open: 0.0, half: 0.12, cant: 0.04, blade: 0.05 },
+  speed: { name: "speed", lean: 0.02, hip: 0.01, wide: -0.03, stag: 0.1, stride: 1.08, lift: 0.03, give: 0.07, open: -0.02, half: 0.14, cant: -0.06, blade: 0.15 },
+  inside: { name: "inside", lean: -0.07, hip: 0.0, wide: 0.0, stag: 0.03, stride: 0.95, lift: 0.01, give: 0.04, open: 0.0, half: 0.08, cant: 0.06, blade: 0.12 },
+  swim: { name: "swim", lean: -0.09, hip: 0.03, wide: -0.01, stag: 0.04, stride: 1.0, lift: 0.01, give: 0.05, open: 0.0, half: 0.14, cant: 0.08, blade: 0.18 },
 };
 
 // How a blocker carries himself.
 export const BLOCKS = {
-  anchor: { name: "anchor", lean: 0.03, hip: -0.04, wide: 0.05, stag: 0.0, stride: 1.05, flare: 0.3, open: 0.0 },
-  mirror: { name: "mirror", lean: -0.08, hip: 0.01, wide: 0.03, stag: -0.03, stride: 0.92, flare: 0.4, open: 0.01 },
-  punch: { name: "punch", lean: -0.13, hip: 0.03, wide: 0.0, stag: 0.04, stride: 0.97, flare: 0.2, open: 0.04 },
-  drive: { name: "drive", lean: 0.16, hip: -0.01, wide: 0.02, stag: 0.1, stride: 1.0, flare: 0.45, open: -0.03 },
+  anchor: { name: "anchor", lean: 0.03, hip: -0.04, wide: 0.05, stag: 0.0, stride: 1.05, flare: 0.35, open: 0.0, cant: 0.04, blade: 0.04, shift: 0.8 },
+  mirror: { name: "mirror", lean: -0.08, hip: 0.01, wide: 0.03, stag: -0.03, stride: 0.92, flare: 0.45, open: 0.01, cant: 0.1, blade: 0.1, shift: 1.4 },
+  punch: { name: "punch", lean: -0.12, hip: 0.03, wide: 0.0, stag: 0.04, stride: 0.97, flare: 0.3, open: 0.03, cant: 0.08, blade: 0.2, shift: 1.1 },
+  drive: { name: "drive", lean: 0.14, hip: -0.01, wide: 0.03, stag: 0.1, stride: 1.0, flare: 0.55, open: -0.03, cant: 0.12, blade: 0.16, shift: 1.1 },
 };
 const NAMES = Object.keys(BLOCKS);
 // Dealt round the pairs of one snap. Most rushes go into the blocker.
@@ -27,10 +28,10 @@ const INNER = ["power", "swim", "power", "inside", "power", "swim", "power", "in
 export function deal(R, edge, d, named) {
   const n = d ? d.n : Math.floor(R() * 32), o = d ? d.o : Math.floor(R() * 4096);
   const pool = edge ? EDGE : INNER;
-  const rush = named || pool[(n + o) % pool.length];
+  const rush = named || pool[((d && d.r != null ? d.r : n) + o) % pool.length];
   const block = NAMES[(n * 3 + (o >> 3)) % NAMES.length];
   // About one rep in four holds a single fit. A swim is all hands.
-  const q = (n + (o >> 6)) % 7;
+  const q = (n + (o >> 6)) % 6;
   const quiet = rush !== "swim" && (q === 1 || q === 4);
   // Spread of lean between reps, dealt so that each snap has some of both.
   const spread = (((n * 2 + (o >> 9)) % 5) - 2) / 2;
@@ -39,8 +40,8 @@ export function deal(R, edge, d, named) {
 
 // Chance that a blocker's hand lands on the chest, a shoulder or an arm.
 export function fitOdds(edge, rush) {
-  if (edge) return rush === "power" ? [0.5, 0.42, 0.08] : rush === "speed" ? [0.22, 0.62, 0.16] : [0.34, 0.5, 0.16];
-  return rush === "inside" ? [0.6, 0.06, 0.34] : rush === "power" ? [0.84, 0.04, 0.12] : [0.7, 0.08, 0.22];
+  if (edge) return rush === "power" ? [0.48, 0.44, 0.08] : rush === "speed" ? [0.2, 0.66, 0.14] : [0.32, 0.54, 0.14];
+  return rush === "inside" ? [0.68, 0.02, 0.3] : rush === "power" ? [0.88, 0.0, 0.12] : [0.76, 0.02, 0.22];
 }
 
 // ---- Shapes over time.
@@ -63,18 +64,19 @@ export const ARCS = {
   // Under the pads, arms extending, then a long drive.
   power: {
     dur: 1.5, beats: [0.1, 0.85],
-    off: [[0, 0.04], [0.4, 0.06], [1.5, 0.1]],
-    surge: [[0, 0], [0.25, -0.08], [1.0, -0.2], [1.5, -0.2]],
-    open: [[0, -0.05], [0.35, 0.08], [0.9, 0.05], [1.5, 0.03]],
+    off: [[0, 0.0], [0.6, 0.06], [1.1, -0.04], [1.5, 0.04]],
+    surge: [[0, 0], [0.3, -0.14], [0.6, -0.16], [1.0, -0.26], [1.5, -0.24]],
+    sway: [[0, 0], [0.6, 0.08], [1.1, -0.04], [1.5, 0]],
+    open: [[0, -0.06], [0.3, 0.08], [0.7, 0.02], [1.0, 0.07], [1.5, 0.02]],
     fa: [[0, 1]], fb: [[0, 1]],
-    b: { pitch: [[0, 0.06], [0.3, 0.08], [1.0, 0.05], [1.5, 0.03]], rise: [[0, -0.06], [0.35, 0.0], [1.5, -0.02]], turn: [[0, 0], [0.6, 0.12], [1.2, -0.06], [1.5, 0]], roll: [[0, 0], [0.7, 0.06], [1.5, 0]],
-      on: H(null, [[0, -0.08], [0.35, 0.05], [1.5, 0.02]]), off: H(null, [[0, -0.08], [0.35, 0.05], [1.5, 0.02]]) },
-    a: { pitch: [[0, 0.04], [0.35, -0.1], [1.0, -0.08], [1.5, -0.03]], rise: [[0, 0], [0.35, 0.06], [1.0, 0.04], [1.5, 0]], turn: [[0, 0], [0.7, 0.15], [1.5, 0]], roll: [[0, 0], [0.8, 0.06], [1.5, 0]] },
+    b: { pitch: [[0, 0.08], [0.3, 0.1], [0.7, 0.04], [1.0, 0.1], [1.5, 0.04]], rise: [[0, -0.06], [0.3, 0.0], [0.7, -0.05], [1.0, 0.0], [1.5, -0.02]], turn: [[0, 0], [0.6, 0.18], [1.1, -0.12], [1.5, 0]], roll: [[0, 0], [0.6, 0.08], [1.1, -0.05], [1.5, 0]],
+      on: H(null, [[0, -0.08], [0.3, 0.05], [1.5, 0.02]]), off: H(null, [[0, -0.08], [0.3, 0.05], [1.5, 0.02]]) },
+    a: { pitch: [[0, 0.04], [0.3, -0.12], [0.7, -0.05], [1.0, -0.1], [1.5, -0.03]], rise: [[0, 0], [0.3, 0.06], [0.7, 0.01], [1.0, 0.05], [1.5, 0]], turn: [[0, 0], [0.7, 0.2], [1.2, -0.1], [1.5, 0]], roll: [[0, 0], [0.7, 0.08], [1.2, -0.05], [1.5, 0]] },
   },
   // One arm locked out into the middle of the chest.
   long: {
     dur: 1.4, beats: [0.1, 0.8], long: true,
-    off: [[0, 0.05], [0.4, 0.16], [1.4, 0.18]],
+    off: [[0, 0.0], [0.4, 0.1], [1.4, 0.1]],
     surge: [[0, 0], [0.3, -0.1], [1.4, -0.16]],
     open: [[0, 0], [0.3, 0.13], [1.0, 0.1], [1.4, 0.05]],
     fa: [[0, 1]], fb: [[0, 0.8]],
@@ -85,7 +87,7 @@ export const ARCS = {
   // Engaged on the move off the outside shoulder, then the bend.
   speed: {
     dur: 1.7, beats: [0.45, 1.1],
-    off: [[0, 0.2], [0.5, 0.3], [1.1, 0.38], [1.7, 0.36]],
+    off: [[0, 0.12], [0.5, 0.24], [1.1, 0.3], [1.7, 0.26]],
     surge: [[0, 0], [0.8, -0.1], [1.7, -0.16]],
     sway: [[0, 0], [0.8, 0.12], [1.7, 0.1]],
     open: [[0, 0.02], [0.6, 0.0], [1.2, -0.06], [1.7, -0.04]],
@@ -98,7 +100,7 @@ export const ARCS = {
   // Shows the other way, dips, and crosses the face.
   inside: {
     dur: 1.5, beats: [0.15, 0.6],
-    off: [[0, 0], [0.3, -0.24], [0.5, -0.22], [0.95, 0.3], [1.5, 0.26]],
+    off: [[0, 0], [0.3, -0.3], [0.45, -0.28], [0.9, 0.3], [1.5, 0.2]],
     surge: [[0, 0], [0.5, 0.02], [1.0, -0.14], [1.5, -0.14]],
     sway: [[0, 0], [0.45, -0.14], [1.1, 0.1], [1.5, 0.12]],
     open: [[0, 0], [0.5, 0.04], [0.9, -0.05], [1.5, 0]],
@@ -114,7 +116,7 @@ export const ARCS = {
   swim: {
     dur: 1.3, beats: [0.1, 0.75],
     arc: { w: [[0, 0], [0.1, 0], [0.3, 1], [0.7, 1], [1.0, 0]], ang: [[0, -0.3], [0.25, 0.9], [0.42, 1.45], [0.65, 0.6], [0.85, 0.2]] },
-    off: [[0, 0.04], [0.2, -0.04], [0.65, 0.3], [1.3, 0.22]],
+    off: [[0, 0], [0.2, -0.1], [0.65, 0.28], [1.3, 0.16]],
     surge: [[0, 0], [0.2, 0.03], [0.7, -0.14], [1.3, -0.12]],
     sway: [[0, 0], [0.7, 0.1], [1.3, 0.1]],
     open: [[0, 0], [0.2, 0.02], [0.6, -0.08], [1.3, -0.02]],
@@ -129,7 +131,7 @@ export const ARCS = {
   // The blocker sinks his hips and stops the rush.
   anchor: {
     dur: 1.0, beats: [0.1],
-    off: [[0, 0.08], [0.5, 0.02]],
+    off: [[0, 0.04], [0.5, -0.04]],
     surge: [[0, -0.16], [0.5, -0.1], [1.0, -0.06]],
     open: [[0, 0.06], [0.4, -0.02], [1.0, 0.02]],
     fa: [[0, 1]], fb: [[0, 1]],
@@ -139,7 +141,7 @@ export const ARCS = {
   // The blocker gets back in front and rides him past.
   mirror: {
     dur: 1.0, beats: [0.15],
-    off: [[0, 0.28], [0.5, 0.1], [1.0, 0.12]],
+    off: [[0, 0.22], [0.5, 0.0], [1.0, 0.04]],
     surge: [[0, -0.12], [1.0, -0.14]],
     sway: [[0, 0.1], [0.6, 0.2], [1.0, 0.2]],
     open: [[0, 0], [0.4, 0.08], [1.0, 0.05]],
@@ -150,7 +152,7 @@ export const ARCS = {
   // A fresh punch that stands the rusher up.
   punch: {
     dur: 0.9, beats: [0.05],
-    off: [[0, 0.15], [0.4, 0.05]],
+    off: [[0, 0.12], [0.4, 0.0]],
     surge: [[0, -0.12], [0.35, 0.0], [0.9, 0.0]],
     open: [[0, 0], [0.12, -0.04], [0.35, 0.1], [0.9, 0.06]],
     fa: [[0, 1]], fb: [[0, 1]],
@@ -161,7 +163,7 @@ export const ARCS = {
   // The blocker takes ground back.
   drive: {
     dur: 1.1, beats: [0.1],
-    off: [[0, 0.15], [0.6, -0.06], [1.1, -0.04]],
+    off: [[0, 0.12], [0.6, -0.2], [1.1, -0.16]],
     surge: [[0, -0.12], [0.8, 0.1], [1.1, 0.1]],
     open: [[0, 0], [0.4, -0.05], [1.1, -0.02]],
     fa: [[0, 1]], fb: [[0, 1]],
@@ -171,7 +173,7 @@ export const ARCS = {
   // Swats the hands down and rips up through.
   rip: {
     dur: 1.1, beats: [0.1],
-    off: [[0, 0.08], [0.5, 0.3], [1.1, 0.24]],
+    off: [[0, 0.04], [0.5, 0.26], [1.1, 0.16]],
     surge: [[0, -0.06], [0.6, -0.18], [1.1, -0.18]],
     sway: [[0, 0], [0.6, 0.1]],
     open: [[0, 0.04], [0.5, -0.06], [1.1, 0]],
@@ -185,7 +187,7 @@ export const ARCS = {
 for (const [n, A] of Object.entries(ARCS)) A.name = n;
 
 // What follows each rush when the rep goes on.
-export const NEXT = { power: ["rip", "swim", "inside"], speed: ["inside", "rip", "power"], inside: ["rip", "swim", "power"], swim: ["rip", "power", "inside"] };
+export const NEXT = { power: ["rip", "long", "inside"], speed: ["inside", "rip", "power"], inside: ["rip", "power", "swim"], swim: ["rip", "power", "inside"] };
 
 export const blankShape = () => {
   const man = () => ({ pitch: 0, rise: 0, turn: 0, roll: 0, on: { away: 0, up: 0, out: 0 }, off: { away: 0, up: 0, out: 0 } });
@@ -201,7 +203,8 @@ export function shapeAt(S, A, t, side, g) {
   S.arcW = A.arc ? track(A.arc.w, t) : 0; S.arcA = A.arc ? track(A.arc.ang, t) : 0; S.loose = A.loose || 0;
   for (const w of WHO) {
     const D = A[w], o = S[w];
-    o.pitch = track(D.pitch, t) * g2; o.rise = track(D.rise, t) * g2; o.turn = track(D.turn, t) * side * g2; o.roll = track(D.roll, t) * side * g2;
+    const z = w === "a" ? 1.25 : 1.15;
+    o.pitch = track(D.pitch, t) * g2 * z; o.rise = track(D.rise, t) * g2 * z; o.turn = track(D.turn, t) * side * g2 * 1.15; o.roll = track(D.roll, t) * side * g2 * 1.1;
     for (const h of TWO) for (const c of HCH) o[h][c] = D[h] ? track(D[h][c], t) : 0;
   }
   return S;

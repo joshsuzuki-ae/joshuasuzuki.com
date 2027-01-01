@@ -25,7 +25,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
   // Where the ball of foot f belongs under hips at (x, y).
   function home(f, x, y, o) {
     const u = (0.08 - o.back + f.S.sg * st.lead * split) * k + f.bx;
-    const v = (width * o.wide * lerp(1, 0.72, go * (1 - cross)) * k + f.by) * f.S.sg;
+    const v = (width * o.wide * lerp(1, 0.88, go * (1 - cross)) * k + f.by) * f.S.sg;
     H[0] = x + fx * u - fy * v; H[1] = y + fy * u + fx * v;
     return H;
   }
@@ -35,8 +35,8 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     home(f, cx + vx * h, cy + vy * h, o);
     let rx = H[0] - cx, ry = H[1] - cy;
     let u = rx * fx + ry * fy, v = (-rx * fy + ry * fx) * f.S.sg;
-    u = clamp(u, -0.62 * k, 0.55 * k);
-    v = clamp(v, lerp(0.1, 0.04, go) * k, (width + 0.14 + 0.12 * cross) * k);
+    u = clamp(u, -0.7 * k, 0.58 * k);
+    v = clamp(v, lerp(0.12, 0.08, go) * k, (width + 0.14 + 0.12 * cross) * k);
     let gx = cx + fx * u - fy * v * f.S.sg, gy = cy + fy * u + fx * v * f.S.sg;
     const O = o.others;
     if (O) for (let i = 0; i < O.length; i++) {
@@ -99,13 +99,13 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     const side = sp > 0.3 ? Math.abs(-ux * fy + uy * fx) : 0;
     cross += (sat((side - 0.5) / 0.35) * sat(sp / 1) - cross) * 0.1;
     // Travelling, the split gives way to an even stride.
-    split += ((o.split ?? stagger) * lerp(1, 0.35, go) - split) * 0.08;
+    split += ((o.split ?? stagger) * lerp(1, 0.55, go) - split) * 0.08;
     // A full cycle of one foot: shorter as he goes faster, and never so
     // long that the planted foot is left out of reach.
-    const cycle = clamp(lerp(0.6, 0.42, sat((sp - 0.6) / 2.4)) * tempo, 0.4, 0.75);
-    const duty = lerp(0.56, 0.4, sat((sp - 0.8) / 2.4));
-    stance = Math.min(cycle * duty, ((lerp(0.62, 0.4, cross) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
-    swingT = clamp(cycle * (1 - duty), 0.19, 0.28);
+    const cycle = clamp(lerp(0.6, 0.46, sat((sp - 0.6) / 2.4)) * tempo, 0.4, 0.75);
+    const duty = lerp(0.56, 0.42, sat((sp - 0.8) / 2.4));
+    stance = Math.min(cycle * duty, ((lerp(0.72, 0.42, cross) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
+    swingT = clamp(cycle * (1 - duty), 0.19, 0.3);
     const gapT = Math.max(0.1, (stance + swingT) / 2);
     st.landed = -1; st.since += DT;
 
@@ -116,7 +116,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       f.along = dx * ux + dy * uy;
       f.err = hypot2(dx, dy) + Math.abs(wrap(yaw + f.S.sg * splay - f.yaw)) * 0.15;
     }
-    const travelling = sp > 0.55;
+    const travelling = sp > 0.45;
     let i = st.last ^ 1;
     const A = feet[i], B = feet[i ^ 1];
     if (travelling) {
@@ -125,7 +125,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       else if (B.t >= 1 && (B.along > A.along + 0.15 || (cross > 0.5 && st.since > 0.4 && B.S.sg * (-ux * fy + uy * fx) > 0 && B.along > A.along - 0.1))) i ^= 1;
       const f = feet[i], g = feet[i ^ 1];
       if (f.t >= 1) {
-        const due = f.along > half * 0.85 || f.err > half + 0.16 * k;
+        const due = f.along > half * 0.7 || f.err > half + 0.14 * k || (st.since > gapT * 1.3 && f.along > -half * 0.2);
         const clear = st.since >= gapT * 0.8 && (g.t >= 1 || g.t > lerp(0.85, 0.45, go) || sp > 3.2 && g.t > 0.35);
         const urgent = f.err > 0.5 * k && g.t > 0.3;
         if ((due && clear && f.down > 0.05) || urgent) lift1(i, x, y, vx, vy, o, false);
@@ -135,7 +135,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       if (A.t >= 1 && B.t >= 1) {
         if (B.err > A.err + 0.12) i ^= 1;
         const f = feet[i];
-        if ((st.idle -= DT) <= 0) { st.chops = Math.max(st.chops, 1 + Math.floor(R() * 2.5 * chop)); st.idle = (0.35 + R() * 0.6) / chop; }
+        if ((st.idle -= DT) <= 0) { st.chops = Math.max(st.chops, 1 + Math.floor(R() * 2.5 * chop)); st.idle = (0.25 + R() * 0.45) / chop; }
         if (f.err > (o.free ? 0.1 : 0.17) * k) lift1(i, x, y, vx, vy, o, false);
         else if (st.chops > 0 && !o.free && f.down > 0.06 && feet[i ^ 1].down > 0.05) lift1(i, x, y, vx, vy, o, true);
       }

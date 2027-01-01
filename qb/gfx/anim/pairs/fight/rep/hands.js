@@ -12,13 +12,13 @@ const to = (o, g, w) => { for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * 
 
 // Paths a hand takes between holds: [back, up, out] at the middle.
 export const PATHS = {
-  refit: [0.16, -0.06, 0.04],
-  drop: [0.1, -0.2, 0.06],
-  lift: [0.14, 0.1, 0.05],
-  chop: [0.12, 0.16, 0.1],
-  swipe: [0.12, 0.04, 0.2],
-  rip: [0.22, -0.26, 0.04],
-  press: [0.05, 0.03, 0.0],
+  refit: [0.18, -0.07, 0.06],
+  drop: [0.12, -0.2, 0.08],
+  lift: [0.16, 0.07, 0.08],
+  chop: [0.14, 0.1, 0.14],
+  swipe: [0.12, 0.03, 0.22],
+  rip: [0.2, -0.24, 0.06],
+  press: [0.06, 0.03, 0.02],
 };
 
 export const createHand = (S) => ({
@@ -46,28 +46,28 @@ function hold(out, fit, m, o, h, fw, lat, reach) {
   const outer = sat(h.outer.x);
   if (fit.kind === "chest") {
     // The inside hand works low and narrow, the outside one high and wide.
-    const ang = clamp(lerp(0.22, 0.95, outer) + fit.a * 0.2 + (face - 0.4) * 0.6, 0.05, 1.5);
-    const e = onTrunkNow(O, lerp(1.44, 1.66, outer) + (fit.h - 1.55) * 0.6, -S.sg * ang, m.rf * 0.6);
+    const ang = clamp(lerp(0.25, 1.0, outer) + fit.a * 0.25 + (face - 0.4) * 0.7, 0.05, 1.6);
+    const e = onTrunkNow(O, clamp(lerp(1.52, 1.66, outer) + (fit.h - 1.56) * 0.8, 1.42, 1.72), -S.sg * ang, m.rf * 0.5);
     const p = T.own3(e.p), n = T.mul(e.n, -1);
     // Too far off, the hand takes what it can reach nearer the shoulder.
-    const over = len(T.sub(p, so)) - reach * 0.93;
-    const at = over > 0 ? T.add(p, T.clampLen(T.sub(T.madd(sh, fw, -o.ru), p), over * 1.4)) : p;
-    return put(out, at, T.madd(T.madd(n, fw, 0.3), UP, -0.3 * outer), T.madd(T.madd(UP, fw, 0.5 + 0.4 * outer), lat, -0.2 - 0.3 * outer), T.madd(T.madd(T.mul(UP, lerp(-1, -0.25, outer)), lat, lerp(-0.15 + m.flare * 0.3, 1.3, outer)), fw, -0.3));
+    const over = len(T.sub(p, so)) - reach * (0.9 - 0.06 * outer);
+    const at = over > 0 ? T.add(p, T.clampLen(T.sub(T.madd(T.madd(sh, fw, -o.ru * 1.3), lat, o.ru * 0.6 * outer), p), over * 1.5)) : p;
+    return put(out, at, T.madd(T.madd(T.madd(n, fw, 0.3), lat, -0.3 * outer), UP, -0.3 * outer), T.madd(T.madd(UP, fw, 0.45 + 0.5 * outer), lat, -0.15 - 0.3 * outer), T.madd(T.madd(T.mul(UP, lerp(-1, -0.5, outer)), lat, lerp(m.flare * 0.6, 1.3, outer)), fw, -0.35));
   }
   if (fit.kind === "shoulder") {
     // On the front of the pad, over the point of the shoulder.
     const G = GIRTH[O.build];
-    const c = T.vec(os.sg * (G.padHalf * 0.62 + fit.a * 0.06), 0.36 + (fit.h - 1.55) * 0.4, G.chestFront * 0.6);
+    const c = T.vec(os.sg * (G.padHalf * 0.6 + fit.a * 0.1), 0.33 + (fit.h - 1.56) * 0.5, G.chestFront * 0.62);
     let at = T.at(O, 4, c);
     const back = T.norm(T.vec(so[0] - at[0], so[1] - at[1], 0));
-    at = T.madd(T.madd(at, back, m.rf * 0.8), UP, 0.03);
-    return put(out, at, T.madd(T.madd(T.mul(back, -1), lat, -0.35), UP, -0.6), T.madd(T.madd(UP, fw, 1.2), lat, -0.1), T.madd(T.madd(T.mul(UP, -0.4), lat, 1.1 + m.flare * 0.4), fw, -0.2));
+    at = T.madd(T.madd(T.madd(at, back, m.rf * 0.9), lat, 0.04 * k), UP, 0.02);
+    return put(out, at, T.madd(T.madd(T.mul(back, -1), lat, -0.4), UP, -0.5), T.madd(T.madd(UP, fw, 1.0), lat, -0.2), T.madd(T.madd(T.mul(UP, -0.55), lat, 1.1 + m.flare * 0.4), fw, -0.25));
   }
   // Clamped on his arm, nearer the elbow the further off he is.
   const el = o.elbow[os.i] ? T.add(sh, o.elbow[os.i]) : T.madd(T.madd(sh, UP, -0.25 * k), fw, -0.12 * k);
   const far = dot(T.sub(sh, so), fw);
-  const u = clamp(0.35 + (fit.h - 1.5) * 1.5 + (far - 0.55) * 1.8, 0.2, 1.0);
-  const at = T.madd(T.madd(T.madd(T.mix(sh, el, u), lat, o.ru * 1.05 + m.rf * 0.4), UP, o.ru * 0.35), fw, -0.03);
+  const u = clamp(0.3 + (fit.h - 1.5) * 2 + (far - 0.55) * 2, 0.15, 0.85);
+  const at = T.madd(T.madd(T.madd(T.mix(sh, el, u), lat, o.ru * 1.05 + m.rf * 0.3), UP, o.ru * 0.3), fw, -0.04);
   return put(out, at, T.madd(T.madd(T.mul(lat, -1), fw, 0.4), UP, -0.5), T.madd(fw, UP, 0.4), T.madd(T.madd(T.mul(lat, 1.3), UP, -0.6), fw, -0.2));
 }
 
@@ -104,10 +104,13 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
     }
     at = T.madd(T.madd(T.madd(at, fw, -away), UP, up), lat, wide);
     if (up < -0.05) pole = T.norm(T.madd(pole, lat, -up * 3));
+    // Only the swim goes over the helmet.
+    const top = Math.max(so[2], o.P.p[SIDES[S.i ^ 1].arm.a][2]) + 0.12 * k;
+    if (at[2] > top) { const z = at[2] - top; at = T.vec(at[0], at[1], top + 0.06 * (1 - Math.exp(-z / 0.06))); }
     // The swim: up and over the top of the other man's arm.
     const aw = sat(to(h.arcW, h.gArc, 16));
     if (aw > 0.01) {
-      const d = T.norm(T.madd(T.madd(T.mul(fw, Math.cos(h.arcA)), UP, Math.sin(h.arcA)), lat, 0.45));
+      const d = T.norm(T.madd(T.madd(T.mul(fw, Math.cos(h.arcA)), UP, Math.sin(h.arcA)), lat, 0.5));
       at = T.mix(at, T.madd(so, d, reach * 0.85), aw);
       f = T.norm(T.mix(f, d, aw)); n = T.norm(T.madd(T.mix(n, T.mul(lat, -1), aw), UP, -0.8 * aw));
       pole = T.norm(T.mix(pole, T.norm(T.madd(lat, UP, -0.2)), aw));
@@ -138,8 +141,8 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   ARM.at = at; ARM.q = h.q; ARM.pole = h.pole;
   let deep = 0;
   if (yields && off < 0.9) { setArm(P, S, ARM); deep = clamp(tangled(m, o, h) - 0.01, 0, 0.16); }
-  const c0 = Math.max(0, to(h.clear[0], deep * 1.2, deep * 1.2 > h.clear[0].x ? 25 : 10)), c1 = Math.max(0, to(h.clear[1], deep * 0.5, deep * 0.5 > h.clear[1].x ? 25 : 10));
-  at[0] += lat[0] * c0; at[1] += lat[1] * c0; at[2] += c1;
+  const c0 = Math.max(0, to(h.clear[0], deep * 1.2, deep * 1.2 > h.clear[0].x ? 25 : 10)), c1 = Math.max(0, to(h.clear[1], deep * 0.35, deep * 0.35 > h.clear[1].x ? 25 : 10));
+  at[0] += (lat[0] - fw[0] * 0.3) * c0; at[1] += (lat[1] - fw[1] * 0.3) * c0; at[2] += c1;
   setArm(P, S, ARM);
   const ax2 = T.norm(T.sub(P.p[S.hand], P.p[S.arm.b])), r0 = T.reject(T.qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = T.reject(T.qrot(P.q[S.arm.a], S.arm.H), ax2);
   const raw = Math.atan2(dot(T.cross(r1, r0), ax2), dot(r1, r0));
@@ -147,7 +150,7 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   const aim = Math.abs(wrap(raw - h.tw.x)) > 1.6 ? h.tw.x : raw;
   P.q[S.arm.b] = qm(T.qa(ax2, to(h.tw, clamp(aim, -1.1, 1.1), 18) - raw), P.q[S.arm.b]);
   P.curl[S.i] = curl; P.grip[S.i] = at;
-  h.rel = [at[0] - P.p[4][0], at[1] - P.p[4][1], at[2] - P.p[4][2]];
+  T.subTo(h.rel || (h.rel = [0, 0, 0]), at, P.p[4]);
   const el = m.elbow[S.i] || (m.elbow[S.i] = [0, 0, 0]);
   T.subTo(el, P.p[S.arm.b], so);
 }
