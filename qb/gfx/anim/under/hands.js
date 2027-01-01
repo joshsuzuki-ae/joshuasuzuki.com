@@ -87,8 +87,8 @@ function planned(s, X) {
   const K = takeOf(s), d = s.drop || {};
   const mate = (X.rb !== null && (s.offense || []).find((p) => p.id === X.rb)) || (s.byRole && s.byRole.rb) || (s.offense || []).find((p) => p.role === "rb") || null;
   const go = Math.max(K.hit + 0.14, X.go), reach = clamp(X.meet - X.go, 0.16, 0.3);
-  const back = Math.max(X.out, go + reach + 0.08), home = back + (X.gives ? 0.6 : BACK);
-  const from = s.qbStart || s.qb, dx = Number.isFinite(X.x) && from ? X.x - from.x : 0;
+  const back = Math.max(Math.min(X.out, X.cut), go + reach + 0.08), home = back + (X.gives ? 0.6 : BACK);
+  const from = s.qbStart || s.qb, dx = X.way && X.planned ? X.way : Number.isFinite(X.x) && from ? X.x - from.x : 0;
   const usual = s.bootSide ? -Math.sign(s.bootSide) : 1;
   const told = Math.abs(dx) > 0.25;
   const fake = X.kind === "fake" && d.fake > 0 && !meshed(d);
