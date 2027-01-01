@@ -1,9 +1,8 @@
 // What the simulation says about one pass-protection rep. Read only.
 // Fields a snap lacks come back as null, so that the rep can choose for
 // itself.
-import { blockAt, replayed } from "../../../sim-read.js";
+import { blockAt, replayed, meshOf } from "../../../sim-read.js";
 import { hash } from "../../math.js";
-import { POCKET } from "../../../../../js/sim/pocket.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
 export const RUSHES = ["speed", "power", "inside", "swim"];
@@ -24,21 +23,31 @@ function recordOf(s, a, b) {
   return r && (r.on == null || r.on === b.id) ? r : null;
 }
 
+// A called screen, or a man who has turned to block for one. Where the
+// screen is only an option the line stays in and protects.
+function screening(s, a) {
+  const sb = a.screenBlock;
+  if (sb && (sb.engaged || !Number.isFinite(sb.from) || s.t >= sb.from)) return true;
+  if (s.screen) return !s.screen.option;
+  return s.dropKey === "screenDrift" || (!!s.playDef && s.playDef.family === "screen");
+}
+
 // Whether this pair is a rep of pass protection. Run blocks, blocks on a
-// screen and blocks for a ball carrier are not.
+// screen and blocks for a ball carrier are not, whichever clock the snap
+// is played on.
 export function isPassRep(spec) {
   if (spec.run) return false;
   if (!spec.sim) return true;
   const s = stateOf(spec), { a, b } = spec.sim;
   if (!s || !a || !b) return true;
-  if (!b.rush) return false;
+  if (!b.rush || screening(s, a)) return false;
+  const d = s.drop, mesh = meshOf(s);
+  if (s.run || (d && (d.run || d.option || d.shovel)) || (mesh && (mesh.kind === "handoff" || mesh.kind === "option"))) return false;
   const rec = recordOf(s, a, b), kind = rec && rec.kind;
   if (kind === "pass") return true;
   if (kind && kind !== "double") return false;
-  if (a.screenBlock && a.screenBlock.engaged) return false;
   if (b.rush.blockerId !== a.id) return false;
-  const d = s.drop;
-  if (s.run || (d && (d.run || d.option || d.shovel)) || (!replayed(s) && s.runBlocking)) return false;
+  if (!replayed(s) && s.runBlocking) return false;
   return s.phase !== "yac";
 }
 
@@ -50,8 +59,20 @@ export const rushOf = (r) => nameOf(r && r.move);
 // `d.rush.winSide` is +1 or -1 along world x.
 const sideOf = (r) => (r && Number.isFinite(r.winSide) && r.winSide !== 0 ? Math.sign(r.winSide) : 0);
 const sat = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-// How long an ordinary rep holds on the measured clock.
-const USUAL = 2.7 * POCKET.hold + POCKET.holdAdd;
+// How long an ordinary rep holds on the measured clock, should the snap
+// itself say too little.
+const USUAL = 3.6;
+
+// The usual hold, drawn toward what the other rushers of this snap were
+// given, so that it follows however the simulation is tuned.
+function usualOf(s, b) {
+  let sum = USUAL * 2, n = 2;
+  if (s && Array.isArray(s.defense) && !replayed(s)) for (const d of s.defense) {
+    const w = d !== b && d.rush ? d.rush.winT : NaN;
+    if (Number.isFinite(w) && w > 0.5 && w < 12) { sum += w; n++; }
+  }
+  return sum / n;
+}
 
 // A reader for one rep.
 export function createReader(spec) {
@@ -61,8 +82,8 @@ export function createReader(spec) {
   const rec = s0 ? recordOf(s0, a, b) : null;
   const r0 = rush();
   const kept = !!r0 && "shedAt" in r0;
-  let seenAt = null, seenT = 0, creep = 0, was = Infinity, told = sideOf(rec) || sideOf(r0), odds = 0.5;
-  const way = [0, 0, 0], aim = [0, 0, 0];
+  let seenE = -1, seenT = 0, stalled = false, was = Infinity, told = sideOf(rec) || sideOf(r0), odds = 0.5;
+  const way = [0, 0, 0], aim = [0, 0, 0], usual = kept ? usualOf(s0, b) : USUAL;
   const snap = s0 ? `${s0.setup ? s0.setup.seed : ""}|${s0.los}|${s0.togo}` : "";
   // His place among the rushers of the snap, the same however it is drawn.
   let nth = -1, all = -1;
@@ -85,6 +106,23 @@ export function createReader(spec) {
     return at;
   }
 
+  // Seconds left on the clock of a live rep. `shedAt` leaves out the
+  // quarterback's drift and the collapse still to come.
+  function left(s, r, at) {
+    const said = Math.max(0, at - s.t);
+    if (replayed(s) || !Number.isFinite(r.winT) || !Number.isFinite(r.engagedT) || r.phase !== "engaged") return said;
+    if (r.engagedT !== seenE) { seenE = r.engagedT; seenT = s.t; stalled = false; } else if (s.t - seenT > 0.2) stalled = true;
+    if (stalled) return Infinity;
+    const c = s.pocketCollapse || 0, rate = 1 + c * 0.8, need = Math.max(0, r.winT - r.engagedT);
+    const r0 = rate + (s.qbDrift || 0) * 0.6 * (r.edge ? 1 : 0.2);
+    // A clock kept some other way is taken at its word.
+    if (Math.min(Math.abs(need / rate - said), Math.abs(need / r0 - said)) > 0.08) return said;
+    // The collapse grows 0.9 a second up to 1.2, and the clock with it.
+    const g = 0.72, span = c > 0 && c < 1.2 ? (1.2 - c) / 0.9 : 0, got = r0 * span + 0.5 * g * span * span;
+    if (need <= got) return (Math.sqrt(r0 * r0 + 2 * g * need) - r0) / g;
+    return span + (need - got) / (r0 + g * span);
+  }
+
   return {
     // A seed and a turn in the deal that do not hang on the frame rate.
     seed: s0 ? hash(`${snap}|${a.id}|${b.id}`) : spec.seed,
@@ -98,12 +136,7 @@ export function createReader(spec) {
       let due = Infinity;
       if (s && r && kept) {
         const at = shedAt(s, r);
-        if (s.phase === "live" && at !== null && at - s.t > -0.5) {
-          // A time that keeps coming nearer arrives sooner than it says.
-          if (seenAt !== null && s.t > seenT + 1e-4) { const c = Math.min(1, Math.max(0, (seenAt - at) / (s.t - seenT))); creep += (c - creep) * Math.min(1, (s.t - seenT) * 8); }
-          if (seenAt === null || s.t > seenT + 1e-4) { seenAt = at; seenT = s.t; }
-          due = Math.max(0, at - s.t) / (1 + creep);
-        }
+        if (s.phase === "live" && at !== null && at - s.t > -0.5) due = left(s, r, at);
       } else {
         const d = spec.shedIn ? spec.shedIn() : Infinity;
         due = Number.isFinite(d) ? Math.max(0, d) : Infinity;
@@ -119,7 +152,7 @@ export function createReader(spec) {
       if (!s || s.phase !== "live") return odds;
       if (!Number.isFinite(due)) return (odds = 0.2);
       const age = rec && Number.isFinite(rec.t0) ? Math.max(0, s.t - rec.t0) : 0;
-      const base = Math.min(0.8, Math.max(0.2, 0.5 + (USUAL - (age + due)) * 0.35));
+      const base = Math.min(0.8, Math.max(0.2, 0.5 + (usual - (age + due)) * 0.35));
       return (odds = base + (1 - base) * sat(1 - (due - 0.4) / 1.6));
     },
     // Whether a rep that has just ended was won, where the caller did not say so.
@@ -139,6 +172,30 @@ export function createReader(spec) {
         if (l > 1e-3) { const k = (-dy * w - 0.7 * dx) / l > 0 ? 1 : -1; way[0] = (-dy / l) * k; way[1] = (dx / l) * k; return way; }
       }
       return (spec.byWay && spec.byWay()) || null;
+    },
+    // Whether the simulation carries him round the blocker itself.
+    rounds: () => { const r = rush(); return !!r && Number.isFinite(r.hip); },
+    // Where round the blocker that will take him, as a world direction.
+    roundTo(wide) {
+      const s = stateOf(spec), q = s && s.qb, w = sideOf(rec) || sideOf(rush()) || told;
+      if (!q || !w) return null;
+      let ux = a.x - q.x, uy = Math.max(1.5, a.y - q.y);
+      const l = hypot2(ux, uy);
+      ux /= l; uy /= l;
+      // Crossing a tackle's face he goes upfield of him.
+      if (wide && ux * w < -0.3) { ux = 0; uy = 1; }
+      let px = uy, py = -ux;
+      if (px * w < 0) { px = -px; py = -py; }
+      way[0] = ux * 0.3 + px * 0.95; way[1] = uy * 0.3 + py * 0.95;
+      return way;
+    },
+    // Across his way to the quarterback, on the side he is carried round.
+    roundBy(wide) {
+      const T = this.roundTo(wide), s = stateOf(spec), q = s && s.qb;
+      if (!T) return null;
+      const dx = q.x - b.x, dy = q.y - b.y, l = hypot2(dx, dy) || 1, k = -dy * T[0] + dx * T[1] >= 0 ? 1 : -1;
+      way[0] = (-dy / l) * k; way[1] = (dx / l) * k;
+      return way;
     },
     // Whether the simulation itself takes him round that way.
     told: () => !!(sideOf(rec) || sideOf(rush()) || told),

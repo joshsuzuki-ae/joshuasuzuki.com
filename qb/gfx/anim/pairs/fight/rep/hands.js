@@ -12,23 +12,24 @@ const to = (o, g, w) => { for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * 
 
 // Paths a hand takes between holds: [back, up, out] at the middle.
 export const PATHS = {
-  refit: [0.18, -0.07, 0.06],
-  drop: [0.12, -0.2, 0.08],
-  lift: [0.16, 0.07, 0.08],
-  chop: [0.14, 0.1, 0.14],
-  swipe: [0.12, 0.03, 0.22],
-  rip: [0.2, -0.24, 0.06],
-  press: [0.06, 0.03, 0.02],
+  refit: [0.28, -0.16, 0.14],
+  drop: [0.2, -0.3, 0.14],
+  lift: [0.26, -0.14, 0.1],
+  chop: [0.2, 0.18, 0.2],
+  swipe: [0.18, 0.08, 0.3],
+  rip: [0.26, -0.32, 0.1],
+  press: [0.1, 0.06, 0.06],
 };
 
 export const createHand = (S) => ({
-  S, fit: { kind: "chest", h: 1.55, a: 0.45 }, was: null, u: 1, dur: 0.25, path: PATHS.refit, wait: 0,
+  S, fit: { kind: "chest", h: 1.55, a: 0.45 }, was: null, u: 1, dur: 0.25, path: PATHS.refit, wait: 0, amp: 1,
   off: fol(), away: fol(), up: fol(), wide: fol(), gOff: 0, gAway: 0, gUp: 0, gWide: 0,
   arcW: fol(), gArc: 0, arcA: 0, outer: fol(), gOuter: 0, clear: [fol(), fol(), fol()],
   sp: null, pole: null, q: null, tw: null, rel: null,
 });
 
-export function refit(h, fit, path = "refit", dur = 0.25, wait = 0) {
+export function refit(h, fit, path = "refit", dur = 0.25, wait = 0, amp = 1) {
+  h.amp = amp;
   h.was = h.fit; h.fit = fit; h.u = 0; h.dur = dur; h.path = PATHS[path] || PATHS.refit; h.wait = wait;
 }
 
@@ -91,22 +92,24 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   const reach = (S.arm.lu + S.arm.ll) * k * 0.97 + 0.06;
   if (h.u < 1) { if (h.wait > 0) h.wait -= DT; else h.u = Math.min(1, h.u + DT / h.dur); }
   if (!h.sp) h.outer.x = h.gOuter; else to(h.outer, h.gOuter, 14);
-  const off = sat(to(h.off, h.gOff, 14)), away = to(h.away, h.gAway, 20), up = to(h.up, h.gUp, 20), wide = to(h.wide, h.gWide, 20);
+  const off = sat(to(h.off, h.gOff, 14)), away = to(h.away, h.gAway, 26), up = to(h.up, h.gUp, 26), wide = to(h.wide, h.gWide, 26);
   let at, n, f, pole, curl = 0.55;
   if (off < 0.995) {
     const B = hold(A2, h.fit, m, o, h, fw, lat, reach);
     at = B.at; n = B.n; f = B.f; pole = B.p;
     if (h.u < 1 && h.was) {
-      const A = hold(A1, h.was, m, o, h, fw, lat, reach), e = smooth(h.u), s = Math.sin(Math.PI * h.u), b = s * s * k;
-      at = T.madd(T.madd(T.madd(T.mix(A.at, B.at, e), fw, -h.path[0] * b), UP, h.path[1] * b), lat, h.path[2] * b);
+      const A = hold(A1, h.was, m, o, h, fw, lat, reach), e = smooth(h.u), s = Math.sin(Math.PI * h.u), b = s * (0.4 + 0.6 * s) * k * h.amp;
+      // Off quickly and home hard; a chop or swipe comes down through the end.
+      const fall = h.path[1] > 0 ? -0.1 * k * h.amp * Math.sin(Math.PI * sat((h.u - 0.5) * 2)) : 0;
+      at = T.madd(T.madd(T.madd(T.mix(A.at, B.at, e), fw, -h.path[0] * b), UP, h.path[1] * b + fall), lat, h.path[2] * b);
       n = T.norm(T.mix(A.n, B.n, e), B.n); f = T.norm(T.mix(A.f, B.f, e), B.f); pole = T.norm(T.mix(A.p, B.p, e), B.p);
       curl -= 0.35 * s;
     }
     at = T.madd(T.madd(T.madd(at, fw, -away), UP, up), lat, wide);
-    if (up < -0.05) pole = T.norm(T.madd(pole, lat, -up * 3));
+    pole = T.norm(T.madd(pole, lat, Math.max(0, -up) * 2.5 + Math.max(0, away) * 2 + Math.max(0, wide) * 2 + (h.u < 1 ? 0.5 * h.amp * Math.sin(Math.PI * h.u) : 0)));
     // Only the swim goes over the helmet.
-    const top = Math.max(so[2], o.P.p[SIDES[S.i ^ 1].arm.a][2]) + 0.12 * k;
-    if (at[2] > top) { const z = at[2] - top; at = T.vec(at[0], at[1], top + 0.06 * (1 - Math.exp(-z / 0.06))); }
+    const top = Math.max(so[2], o.P.p[SIDES[S.i ^ 1].arm.a][2]) + 0.16 * k;
+    if (at[2] > top) { const z = at[2] - top; at = T.vec(at[0], at[1], top + 0.08 * (1 - Math.exp(-z / 0.08))); }
     // The swim: up and over the top of the other man's arm.
     const aw = sat(to(h.arcW, h.gArc, 22));
     if (aw > 0.01) {
@@ -124,7 +127,7 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
     }
   } else { h.arcW.x = h.arcW.v = 0; at = rest.at; n = rest.n; f = rest.f; pole = rest.p; curl = 0.45; }
 
-  const near = T.sub(at, so), nl = len(near), least = 0.34 * k;
+  const near = T.sub(at, so), nl = len(near), least = (0.34 - 0.06 * sat(away * 5 + (h.u < 1 ? 1 : 0))) * k;
   if (nl < least) at = T.madd(so, T.norm(T.madd(near, fw, 0.25 * (least - nl) / k)), least);
   const q = handFrame(S, T.norm(T.reject(f, n), UP), n);
   const ax = T.norm(T.sub(at, so));
@@ -135,7 +138,7 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   h.q = h.q ? slerp(h.q, q, 0.35) : q;
   const rel = T.qrot(T.qi(P.q[4]), T.sub(at, P.p[4]));
   if (!h.sp) h.sp = [fol(rel[0]), fol(rel[1]), fol(rel[2])];
-  const w = h.u < 1 ? 40 : 32;
+  const w = h.u < 1 || away > 0.03 ? 44 : 34;
   at = [0, 0, 0];
   T.addTo(at, P.p[4], T.qrot(P.q[4], T.vec(to(h.sp[0], rel[0], w), to(h.sp[1], rel[1], w), to(h.sp[2], rel[2], w))));
   ARM.at = at; ARM.q = h.q; ARM.pole = h.pole;
