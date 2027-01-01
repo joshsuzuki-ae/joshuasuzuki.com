@@ -41,8 +41,11 @@ export function speedAt(P, t) { const f = clamp(t * HZ, 0, P.n - 1), i = Math.mi
 // When he has come `a` yards along it.
 export function timeAt(P, a) {
   if (a <= 0) return P.go;
-  for (let i = 1; i < P.n; i++) if (P.a[i] >= a) { const d = P.a[i] - P.a[i - 1]; return (i - 1 + (d > 1e-9 ? (a - P.a[i - 1]) / d : 0)) / HZ; }
-  return P.stop;
+  if (a >= P.a[P.n - 1]) return P.stop;
+  let lo = 0, hi = P.n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (P.a[mid] >= a) hi = mid; else lo = mid; }
+  const d = P.a[hi] - P.a[lo];
+  return (lo + (d > 1e-9 ? (a - P.a[lo]) / d : 0)) / HZ;
 }
 
 // Fills in distance, speed and the moments he sets off and stops.
@@ -62,15 +65,18 @@ function finish(P, from = 0) {
   return P;
 }
 
-function given(L, end) {
+function given(L, end, E = null) {
   if (!Array.isArray(L) || L.length < 2) return null;
   for (const p of L) if (!p || !num(p.t) || !num(p.x) || !num(p.y)) return null;
+  // Sampled short of the top: it ends on the spot he was sent to.
+  const z = L[L.length - 1];
+  if (E && z.t < end - 1e-3 && z.t > end - 0.25 && hyp(E.x - z.x, E.y - z.y) < 0.6) L = [...L, { t: end, x: E.x, y: E.y }];
   // Only as far as the drop goes; what follows is the pocket's.
   let last = L.length - 1;
   while (last > 1 && L[last - 1].t > end + 0.4) last--;
   // A move back upfield after the top is not part of it.
   for (let i = 2; i <= last; i++) if (L[i].t > end - 0.1 && L[i].y > L[i - 1].y + 0.01) { last = i - 1; break; }
-  const T = Math.min(L[last].t, 8), n = Math.max(3, Math.ceil(T * HZ) + 2), P = sampled(n);
+  const T = Math.min(L[last].t, 8), n = Math.max(3, Math.ceil(T * HZ) + 3), P = sampled(n);
   let j = 0;
   for (let i = 0; i < n; i++) {
     const t = i / HZ;
@@ -84,7 +90,7 @@ function given(L, end) {
 
 // The older bodies' drop, as sim/engine.js steers it.
 function steered(s, A, E, top) {
-  const at = (s.qb && s.qb.attrs) || {}, d = s.drop, dt = 1 / HZ;
+  const now = (s.qb && s.qb.attrs) || {}, at = now.was || now, d = s.drop, dt = 1 / HZ;
   const sp = at.speed > 0 ? at.speed : 8, acc = at.accel > 0 ? at.accel : 8.6, dec = at.decel > 0 ? at.decel : 13, turn = dec * (0.75 + 0.35 * (at.agility ?? 0.6));
   const n = Math.ceil((top + 0.8) * HZ), P = sampled(n);
   const rb = d.fake && s.byRole ? s.byRole.rb : null, fx = rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x;
@@ -151,7 +157,7 @@ export function plannable(s) {
 // When a play fake is over, or 0.
 export function fakeOf(s) {
   const d = s && s.drop, M = meshOf(s);
-  return Math.max((d && d.fake) || 0, M ? (num(M.t1) ? M.t1 : M.t) : 0);
+  return Math.max((d && num(d.fake) && d.fake) || 0, M ? M.t : 0);
 }
 
 // ---- His path as it was seen live, for a snap that gives none. Only a
@@ -185,24 +191,26 @@ export function readDrop(s, from = 0, tape = false) {
   const end = dropEndOf(s), start = clamp(dropStartOf(s), 0, Math.max(0, end - 0.2));
   if (!(end > 0.2) || end > 8) return null;
   const fake = fakeOf(s);
-  let P = given(s.dropPath, end);
+  let P = given(s.dropPath, end, s.dropTarget);
   if (!P && (c || measured(s)) && (s.tape || tape)) P = given(seenPath(s, end), end);
   if (!P) {
     if (!c && !measured(s)) P = steered(s, s.qbStart, s.dropTarget, end);
     else {
       const A = from > 0 && fake ? { x: s.qbStart.x, y: s.qbStart.y - Math.min(1, (s.qbStart.y - s.dropTarget.y) * 0.2) } : s.qbStart;
-      P = eased(A, s.dropTarget, from > 0 ? Math.max(start, fake || from) : start, end, under ? 0.5 : 0.4, under ? 0.45 : 0.4);
+      P = eased(A, s.dropTarget, from > 0 ? Math.max(start, fake || from) : start, end, 0.25, 0.32);
       P.guess = true;
     }
   }
   finish(P, from);
-  if (P.D < 0.3 || P.uy > -0.8 || P.bend > 1.2) return null;
-  if (c && num(c.dropStart) && !from && !P.known) P.go = start;
-  return {
-    path: P, start: from || P.go, end, snap, under, from, fake,
-    steps: from ? 0 : calledSteps(s), style: c && STYLES.has(c.style) ? c.style : "",
-    seed: snapSeed(s),
-  };
+  if (P.D < 0.3 || P.uy > (from ? -0.5 : -0.8) || P.bend > 1.2) return null;
+  if (c && num(c.dropStart) && !from) P.go = P.known ? clamp(start, P.go - 0.15, P.go + 0.15) : start;
+  const steps = calledSteps(s);
+  let style = c && STYLES.has(c.style) ? c.style : "";
+  // "backpedal" from under center names the drop, not the footwork, and a
+  // short drop from shotgun is shuffled whatever it is called.
+  if (under && style === "backpedal") style = "";
+  if (!under && style === "crossover" && steps > 0 && steps < 5 && !fake) style = "shuffle";
+  return { path: P, start: from || P.go, end, snap, under, from, fake, steps: from ? 0 : steps, style, seed: snapSeed(s) };
 }
 
 // ---- Pocket moves.
@@ -216,20 +224,20 @@ export const hitchEnd = (h) => (num(h.t1) && h.t1 > h.t0 + 0.05 ? Math.min(h.t1,
 const OLD = new WeakMap();
 export function moveBefore(s, t) {
   const L = hitchesOf(s);
-  if (L) {
-    for (let i = L.length - 1; i >= 0; i--) if (soundHitch(L[i]) && L[i].t0 <= t) return L[i];
-    return null;
-  }
+  let rec = null;
+  if (L) for (let i = L.length - 1; i >= 0; i--) if (soundHitch(L[i]) && L[i].t0 <= t) { rec = L[i]; break; }
   const E = s && s.events;
-  if (!Array.isArray(E)) return null;
+  if (!Array.isArray(E)) return rec;
   for (let i = E.length - 1; i >= 0; i--) {
     const e = E[i];
-    if (!e || (e.kind !== "hitch" && e.kind !== "climb") || e.phase === "presnap" || e.t > t) continue;
+    if (!e || e.phase === "presnap") continue;
+    if (rec && e.t <= rec.t0 + 0.05) return rec;
+    if ((e.kind !== "hitch" && e.kind !== "climb") || e.t > t) continue;
     let h = OLD.get(e);
     if (!h) OLD.set(e, (h = e.kind === "hitch" ? { t0: e.t, t1: e.t + 0.45, dx: 0, dy: 0.6, kind: "hitch", est: true } : { t0: e.t, t1: e.t + 0.7, dx: 0, dy: 1.5, kind: "climb", est: true }));
     return h;
   }
-  return null;
+  return rec;
 }
 // Ground the recorded moves have covered by `t`.
 export function movedBy(s, t, o) {

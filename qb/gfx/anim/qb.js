@@ -962,7 +962,7 @@ function build(C, m, F, dt) {
   }
   const gw = cast ? cast.gw : 0;
   C.deep = first ? gw : C.deep + clamp(gw - C.deep, -dt / 0.4, dt / 0.2);
-  const drop = clamp(h - need, 0, lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.16, C.deep));
+  const drop = clamp(h - need, 0, lerp(lerp(C.drop && C.drop.on ? 0.12 : 0.07, C.drop && C.drop.on ? 0.12 : 0.1, 1 - C.run.x), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
   h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
