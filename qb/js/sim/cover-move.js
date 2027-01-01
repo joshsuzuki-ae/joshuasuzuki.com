@@ -43,6 +43,14 @@ export const COVER = {
   flip: 3.9, // cushion under which an off man turns and runs with a vertical
   ballEnd: 3.5, // speed he comes through the catch point with
   ballPace: 0.92,
+  ballMost: 0.98, // and running under a long ball with its receiver
+  stride: 4, // yd/s from which a ball is taken in stride
+  strideFrom: 12, // and yards downfield
+  strideOff: 0.5, // yards off the spot he keeps, on his own side of it
+  strideCos: 0.6, // how nearly along the receiver's line he has to be going
+  strideGain: 1.5,
+  most: 0.97, // the most he gives to stay with a fast receiver
+  spare: 0.7, // yd/s over that receiver's speed he may use
   // Working backpedal and shuffle, yd/s.
   pedal: { CB: 3.6, S: 3.9, LB: 3.4, EDGE: 3.5 },
   side: { CB: 4.4, S: 4.4, LB: 3.9, EDGE: 3.9 },
@@ -125,14 +133,14 @@ export const COVER = {
   // Man coverage once he has read the release.
   man: {
     lag: 1.1, // share of his reaction time he trails by
-    over: 1.5, // yards over a vertical he settles at
-    overPress: 1.0,
+    over: 1.7, // yards over a vertical he settles at
+    overPress: 1.2,
     under: -0.8, // and in trail technique
     hip: 1.1, // yards inside him
     vary: 0.5, // yards either way from one man to the next
     lead: 0.05, // seconds ahead of a break he drives
     gain: 1.8,
-    room: 1.8, // yards he stays off a man who has broken
+    room: 2.0, // yards he stays off a man who has broken
     sink: 1.0, // yd/s his man slows by before he reads a break
     carry: 0.6, // share of his man's speed upfield he keeps as he sinks
     keep: 1, // share of the ground he loses getting up to speed that he allows for
@@ -142,7 +150,7 @@ export const COVER = {
     all: 1, // whether men who start away from their receiver play this way too
     back: 3.5, // yards off the line he waits for a back at
     backOver: 2.2, // and yards over him once he is out
-    behind: 0.12, // seconds he trails a man running across the field
+    behind: 0.16, // seconds he trails a man running across the field
   },
 };
 
@@ -307,6 +315,10 @@ function lost(d, r, v, vr) {
   return Math.max(0, covered(r.attrs, vr, r.attrs.speed * 0.8, T) - covered(d.attrs, v, d.attrs.speed * 0.88, T));
 }
 
+// The pace he runs with a receiver at: `share` of his top, or what it takes
+// to stay with a faster one.
+const paceWith = (d, share, v) => Math.max(d.attrs.speed * share, Math.min(d.attrs.speed * COVER.most, v + COVER.spare));
+
 const pedalOf = (d) => COVER.pedal[d.pos] || 3.4;
 const sideOf = (d) => COVER.side[d.pos] || 4;
 
@@ -420,7 +432,7 @@ export function manStep(state, d, r, dt, trail) {
     tx = seen.x + inside * M.hip;
     ty = seen.y + over;
     L.broke = false;
-    top = a.speed * M.run;
+    top = paceWith(d, M.run, hypot(r.vx, r.vy));
     if (!L.open && d.y - r.y < L.flip + 0.5 && seen.vy > 3.5) openHips(d, t);
   } else {
     const room = M.room + slack;
@@ -562,7 +574,7 @@ export function deepStep(state, d, r, tx, floor, over, dt) {
   const up = p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.6;
   tx = clamp(tx, 1, FIELD_W - 1);
   const ex = tx - d.x;
-  const top = a.speed * D.run;
+  const top = up ? paceWith(d, D.run, hypot(r.vx, r.vy)) : a.speed * D.run;
   // Across: never faster than he can stop in.
   const cx = Math.min(Math.abs(ex) * D.gain, Math.sqrt(a.decel * 0.9 * Math.abs(ex)), D.drift) * Math.sign(ex);
   let wx = p.vx + cx;
@@ -632,7 +644,7 @@ export function carryStep(state, d, r, tx, floor, most, over, dt) {
   const ty = clamp(r.y + over, floor, most);
   tx = clamp(tx, 1, FIELD_W - 1);
   const ex = tx - d.x;
-  const top = a.speed * U.run;
+  const top = paceWith(d, U.run, hypot(r.vx, r.vy));
   const cx = Math.min(Math.abs(ex) * U.gain, Math.sqrt(a.decel * 1.1 * Math.abs(ex))) * Math.sign(ex);
   let wx = p.vx + cx;
   let wy;
@@ -892,7 +904,7 @@ export function biteStep(state, d, r, dt) {
   const a = d.attrs;
   const t = state.t;
   const b = r.breaks && r.breaks[0];
-  const top = a.speed * B.pace;
+  const top = paceWith(d, B.pace, hypot(r.vx, r.vy));
   if (!L.path || t - L.path.t > B.reread) L.path = pathOf(state, r);
   const P = L.path;
   const air = flight(state, pathAt(P, Math.max(t, b ? b.t : t) + 0.9));
@@ -976,6 +988,39 @@ export function biteStep(state, d, r, dt) {
 }
 
 const BALL = { speed: 0, vEnd: 0, drive: 1, brake: 1, turn: 0.8, free: true };
+const STRIDE = { speed: 0, cruise: 0, drive: 1, brake: 0.8, turn: 0.9, free: true, planned: true };
+// A ball led out in front of a running receiver is taken in stride, and a
+// defender running that way with him runs through the spot too.
+function inStride(state, d, tx, ty, remain, dt) {
+  const b = state.ball;
+  const r = b.targetId && state.byId ? state.byId[b.targetId] : null;
+  if (!r || ty - state.los < COVER.strideFrom) return false;
+  const vr = hypot(r.vx, r.vy);
+  const v = hypot(d.vx, d.vy);
+  if (vr < COVER.stride || v < COVER.stride * 0.75) return false;
+  const rx = tx - r.x;
+  const ry = ty - r.y;
+  const rl = hypot(rx, ry);
+  if (rl > 1 && (rx * r.vx + ry * r.vy) / (rl * vr) < COVER.strideCos) return false;
+  // He plays it from his own side of the receiver.
+  const side = clamp(((d.x - r.x) * r.vy - (d.y - r.y) * r.vx) / vr, -1, 1) * COVER.strideOff;
+  const dx = tx + (r.vy / vr) * side - d.x;
+  const dy = ty - (r.vx / vr) * side - d.y;
+  const dist = hypot(dx, dy);
+  if (dist < 0.3) return false;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  if ((ux * r.vx + uy * r.vy) / vr < COVER.strideCos || (ux * d.vx + uy * d.vy) / v < COVER.strideCos) return false;
+  const need = dist / remain;
+  const top = Math.max(d.attrs.speed * COVER.ballPace, Math.min(d.attrs.speed * COVER.ballMost, vr + COVER.spare));
+  // Close in, the line to the spot swings wide for a small miss.
+  const k = clamp(dist / 2, 0, 1);
+  STRIDE.speed = clamp(v + (need - v) * COVER.strideGain, Math.min(v, vr) * 0.6, top);
+  STRIDE.cruise = top;
+  moveDir(d, lerp(d.vx / v, ux, k), lerp(d.vy / v, uy, k), 1, dt, STRIDE);
+  return true;
+}
+
 // Breaking on a ball in the air: he comes through the catch point.
 export function ballSteer(state, d, tx, ty, dt, opts) {
   const a = d.attrs;
@@ -993,6 +1038,7 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
     const need = hypot(tx - d.x, ty - d.y) / remain;
     BALL.vEnd = clamp(need, 1.5, COVER.ballEnd);
     BALL.speed = Math.min(BALL.speed, Math.max(need * 1.3, 3));
+    if (inStride(state, d, tx, ty, remain, dt)) return;
   }
   steer(d, tx, ty, dt, BALL);
 }
