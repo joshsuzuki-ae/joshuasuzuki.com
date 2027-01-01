@@ -49,6 +49,14 @@ function toBody(p, x, y, face = p.facing, out = [0, 0]) {
 const BODY = [0.5, 0.5], NO_MAN = [9, 0];
 const inBody = (p, x, y, face) => toBody(p, x, y, face, BODY);
 
+// The throw queued at a moment of the tape. Where the simulation plans the
+// release, that is when the ball went.
+function queued(state, ti) {
+  const q = { id: ti.targetId, t0: ti.commandT ?? ti.t };
+  if (state.physics === 2) q.releaseT = ti.t;
+  return q;
+}
+
 // The teach tape hands the picture the finished play with every player put
 // back where he was at one recorded step. What the play was doing at that
 // step comes from the tape (snap-flow's flow.tape, or anything shaped like
@@ -71,14 +79,14 @@ export function momentOf(state, tape) {
   m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.incompleteTail || (state.result && state.result.kind === "incomplete") ? "dead" : "carried";
   m.carrier = phase === "yac" || phase === "dead" ? state.carrier : null;
   // Called for and not yet thrown.
-  m.throwQueue = phase === "live" && ti && ti.targetId && t >= (ti.commandT ?? ti.t) && t < ti.t ? { id: ti.targetId, t0: ti.commandT ?? ti.t } : null;
+  m.throwQueue = phase === "live" && ti && ti.targetId && t >= (ti.commandT ?? ti.t) && t < ti.t ? queued(state, ti) : null;
   // He took off at some point the tape doesn't mark: he is a runner from
   // when he is running, or past the line. A ball he pulled from the mesh
   // came out when the mesh ended.
   const qb = state.qb;
   m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || hypot2(qb.vx || 0, qb.vy || 0) > 4.5);
   // Rounding can put a live step at the very moment of the throw.
-  if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = { id: ti.targetId, t0: ti.commandT ?? ti.t };
+  if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = queued(state, ti);
   // Scrambling freely he runs at that pace with the ball still up.
   if (phase === "live" && state.free && t >= freeSince(state.free) - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
   m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
