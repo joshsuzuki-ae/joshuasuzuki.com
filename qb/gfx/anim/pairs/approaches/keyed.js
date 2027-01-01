@@ -8,7 +8,7 @@ import { clamp, smoother, smooth, wrap, hash, rng } from "../math.js";
 import { STRIDE, makeFrame, sample, sampleTravel, writePose } from "./keyed/clip.js";
 import { getClip, LIB, warmUp as unpack } from "./keyed/store.js";
 import { fight } from "../fight/index.js";
-import { runBlock } from "../runblock/index.js";
+import { runBlock, isRunBlock } from "../runblock/index.js";
 
 export { preload } from "./keyed/store.js";
 
@@ -251,5 +251,5 @@ function down(spec) {
 }
 
 export function keyed(spec) {
-  return spec.kind === "block" ? (spec.run ? runBlock(spec) : fight(spec)) : down(spec);
+  return spec.kind === "block" ? (isRunBlock(spec) ? runBlock(spec) : fight(spec)) : down(spec);
 }
