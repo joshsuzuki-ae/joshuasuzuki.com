@@ -10,16 +10,17 @@
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
 import { pressureRead } from "./rush.js";
+import { POCKET } from "./pocket.js";
 
 export const THROW = {
   // Pace (yd/s) under which his feet are set.
   still: 0.6,
   // A pocket step costs in full from `stepFull` and no more up to `stepTop`.
-  stepFull: 2.5,
-  stepTop: 3.8,
+  stepFull: 2.3,
+  stepTop: 3.4,
   // Pace from which he is running, and from which a run costs all it can.
-  hard: 4.8,
-  runFull: 6.2,
+  hard: 4.5,
+  runFull: 5.9,
   // Backing away is slower: its pace past `stepTop` counts this much more.
   backPace: 0.4,
 
@@ -60,13 +61,14 @@ export const THROW = {
   // Seconds from a rusher under which he had to move (grading.js CLOSE).
   close: 1.4,
   // Pace from which a run has begun, and seconds below `settle` that end it.
-  runFrom: 4,
+  runFrom: 3.7,
+  builtFor: 0.8, // most seconds of building up to that pace
   settle: 1.5,
   settleFor: 0.25,
   // Seconds past the end of his drop in which depth given up is added back.
   grace: 0.3,
   // A hard run in a clean pocket, and what it takes off a plus.
-  hardGrade: 5.2,
+  hardGrade: 4.9,
   // Seconds after a hard run in which a throw still on the run counts as one.
   hardFor: 0.4,
   hardCost: 0.5,
@@ -75,7 +77,7 @@ export const THROW = {
   near: 4,
   // Running into the man who sacks him: pace, share of it toward him, and
   // seconds that count before the sack.
-  intoPace: 4,
+  intoPace: 3.7,
   intoShare: 0.5,
   intoFor: 0.4,
   // Yards run up toward the line from a clean start that count as well,
@@ -92,7 +94,7 @@ export const THROW = {
   // An escape in the pocket: about a yard and a half of his own movement
   // under pressure, at any pace, made within `dodgeOver` seconds. Taps with
   // less than `dodgeGap` seconds between them are one move.
-  dodge: 1.25,
+  dodge: 1.15,
   dodgeOver: 1.2,
   dodgeGap: 0.4,
   // Share of that move away from the rusher, at least: a sidestep across his
@@ -126,6 +128,10 @@ export const THROW = {
 
 // The name of a run's error, by the way he runs.
 const RUN_LABEL = { flow: "throwing on the run", across: "throwing across his body", back: "throwing on the retreat" };
+
+const closeOf = (state, d) => (state.physics === 2 ? POCKET.close : Math.max(4, d.attrs.speed * 0.9));
+// When the tackle that ended the play began: the struggle after it isn't his.
+const hitAt = (state, t) => (state.tackle && state.qb && state.tackle.carrier === state.qb.id ? Math.min(t, state.tackle.t0) : t);
 
 const ramp = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
 const span = (v, [a, b]) => ramp(v, a, b);
@@ -193,7 +199,7 @@ function rushRead(state) {
   if (short <= 0 || d.y <= state.qb.y) return now;
   const dx = d.x - state.qb.x;
   const dy = d.y - state.qb.y;
-  const ttc = now.ttc + (hypot(dx, dy + short) - hypot(dx, dy)) / Math.max(4, d.attrs.speed * 0.9);
+  const ttc = now.ttc + (hypot(dx, dy + short) - hypot(dx, dy)) / closeOf(state, d);
   return { ...now, ttc, pressure: ttc < 0.45 ? "hurried" : ttc < 1 ? "muddy" : "clean" };
 }
 
@@ -304,7 +310,7 @@ export function offSchedule(state) {
 // THROW.escapeFor of `t`.
 export function dodgeAt(state, t) {
   const m = state.free && state.free.footwork;
-  return m && m.dodge && t - m.dodge.t <= THROW.escapeFor ? rush(m.dodge) : null;
+  return m && m.dodge && hitAt(state, t) - m.dodge.t <= THROW.escapeFor ? rush(m.dodge) : null;
 }
 
 // The same before a sack at `t`: an escape he then stood still after excuses
@@ -407,7 +413,7 @@ function seenRush(state) {
     const d = hypot(r.x - state.qb.x, r.y - state.qb.y);
     if (d < best) [near, best] = [r, d];
   }
-  return near ? { t: state.t, pressure: "muddy", ttc: Math.min(p.ttc, best / Math.max(4, near.attrs.speed * 0.9)), rusherId: near.id } : null;
+  return near ? { t: state.t, pressure: "muddy", ttc: Math.min(p.ttc, best / closeOf(state, near)), rusherId: near.id } : null;
 }
 
 // A move away from a rush he saw, begun before his drop was over.
@@ -482,7 +488,7 @@ export function trackFeet(state, dt) {
   }
   if (!m.go && pace >= THROW.runFrom) {
     // The run began with the push that built it.
-    const since = t - Math.min(f.held || 0, 0.6);
+    const since = t - Math.min(f.held || 0, THROW.builtFor);
     const first = m.seen.find((p) => p.t >= since - 0.1) || rushRead(state);
     m.go = rush(first);
     m.hardAt = null;
@@ -587,7 +593,7 @@ export function cutShort(state) {
 export function ranInto(state, id) {
   const m = state.free && state.free.footwork;
   if (!m || !id) return false;
-  if (m.into[id] !== undefined && state.t - m.into[id] <= THROW.intoFor) return true;
+  if (m.into[id] !== undefined && hitAt(state, state.t) - m.into[id] <= THROW.intoFor) return true;
   return !!m.go && m.up >= THROW.charge;
 }
 
