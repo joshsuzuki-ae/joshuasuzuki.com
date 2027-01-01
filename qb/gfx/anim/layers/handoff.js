@@ -35,7 +35,6 @@ const held = (m) => (m.owned > 0 && !m.over && !(m.took && SHIFT.has(m.took.kind
 // A back getting set to block may still finish selling the fake.
 const setting = (m) => !!m.took && m.took.kind === "set";
 
-
 export default function create() {
   const K = createClock(), S = createSpace(), E = createSpace(), H = createHands();
   const mem = { kept: -1, old: false, due: 0 }, calm = createCalm(), mate = { x: 0, y: 0 };
@@ -114,7 +113,7 @@ export default function create() {
       qi = itemOf(F, X.qb); bi = itemOf(F, X.id);
       if (!qi || !bi) { stop(); over = true; return; }
       timeIt(X, s, F, F.last(X.qb), mem, K);
-      if (fresh && K.skip) { stop(); over = true; return; }
+      if (fresh && K.skip && !X.option) { stop(); over = true; return; }
       if (fresh && K.known && t > Math.max(K.e1, K.c1 + 0.8) && (K.known === "keep" || X.carried || X.laid)) { stop(); over = true; return; }
 
       const px = S.qx, py = S.qy, pbx = S.bx, pby = S.by;

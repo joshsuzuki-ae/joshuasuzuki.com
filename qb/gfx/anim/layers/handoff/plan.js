@@ -544,6 +544,8 @@ export function timeIt(X, s, F, m, mem, K) {
       }
     }
   } else { K.b0 = K.b1 = K.e0 = K.e1 = Infinity; }
+  // A planned option's back still runs by, so the two are kept apart.
+  if (K.skip && X.option) { K.none = true; K.c1 = Math.min(K.c1, K.r0); K.p1 = K.c1; K.b0 = K.b1 = K.e0 = K.e1 = -1; }
   return K;
 }
 
