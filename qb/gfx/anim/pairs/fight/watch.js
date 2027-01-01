@@ -15,13 +15,16 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
+import { beat, wonAt, lastBlock, setOf, outOf } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
 // The get-off belongs to whoever draws stances.
 const AFTER = 0.8;
 // Yards a second at which he may settle into his set, and must leave it.
-const ENTER = 4, LEAVE = 5;
+// Sliding back into a deep set, or chasing a man who beat him, he keeps
+// it a little faster.
+const ENTER = 4.4, LEAVE = 5.4, DEEP = 0.8;
 // Ticks he must be free to settle, and may stop being free before he leaves.
 const SETTLE = 6, GRACE = 8;
 const IN = { stiff: 5, ends: true, maxLin: 4, maxV: 8, steady: {}, swing: 0.05, knees: true };
@@ -31,7 +34,7 @@ const DONE = { ...OUT, steady: { most: 1, turn: 2 } };
 
 export function createWatch(host) {
   const { scale, shown, before } = host;
-  const sets = new Map(), rested = new Map(), spans = new Map(), ready = new Map();
+  const sets = new Map(), rested = new Map(), spans = new Map(), ready = new Map(), lost = new Map();
   let s = null, look = null, tick = 0, dealt = 0, salt = 0, seeded = false, showing = null;
 
   const span = (id, P) => { let S = spans.get(id); if (!S) spans.set(id, (S = spanOf(P))); return S; };
@@ -39,11 +42,35 @@ export function createWatch(host) {
   const behind = (P, L) => P.clone().shift([(-L.vx / scale) * DT, (-L.vy / scale) * DT, 0]);
   const input = (L) => ({ x: L.x / scale, y: L.y / scale, vx: L.vx / scale, vy: L.vy / scale, yaw: L.yaw });
 
+  // When he may first settle: after the get-off, later for a late starter.
+  const after = (p) => AFTER + (Number.isFinite(p.startAt) && p.startAt > 0.15 ? Math.min(0.4, p.startAt - 0.15) : 0);
+
   function eligible(p, L, most) {
     if (!L || !L.set || s.phase !== "live" || s.run || p === s.qb || p.id === s.carrier) return false;
     if (p.block && p.block.engaged) return false;
     if (p.screenBlock && p.screenBlock.released) return false;
-    return hypot2(L.vx, L.vy) / scale < most;
+    const v = hypot2(L.vx, L.vy) / scale;
+    if (v < most) return true;
+    return v < most + DEEP && (lost.has(p.id) || (p.pos === "OL" && L.vy / scale < -0.6 * v));
+  }
+
+  // Notes that the rusher of pair `o` has beaten its blocker.
+  function note(o) {
+    if (o.prox || o.noted) return;
+    o.noted = true;
+    if (!beat(s, o.a, o.b, o.c.outcome)) return;
+    const at = wonAt(s, o.b);
+    lost.set(o.a.id, { id: o.b.id, t: at >= 0 && s.t - at < 2 ? at : s.t });
+  }
+  // Who beat him lately, from what was seen or from the snap's records.
+  function loser(p) {
+    let w = lost.get(p.id);
+    if (!w && s.blocks) {
+      const b = lastBlock(s, p.id);
+      const d = b && b.by === p.id && s.t - b.t1 < 2.5 && s.byId ? s.byId[b.on] : null;
+      if (d && look(d.id) && beat(s, p, d, null)) lost.set(p.id, (w = { id: d.id, t: b.t1 }));
+    }
+    return w && s.t - w.t < 2.5 ? w : null;
   }
 
   // Everyone he may watch or must keep clear of. Defenders the game does
@@ -60,7 +87,7 @@ export function createWatch(host) {
       if (g > 10) continue;
       const r = d.rush && d.rush.phase !== "dropped" ? d.rush : null;
       const held = !!r && r.phase === "engaged";
-      const kind = held ? "held" : r && d.id === mine && r.phase !== "free" ? "own" : r ? "free" : "near";
+      const kind = held ? "held" : r && d.id === mine && r.phase !== "free" && d.id !== skip ? "own" : r ? "free" : "near";
       // The man who has just beaten him is let go by.
       foes.push({ id: d.id, x, y, vx: L.vx / scale, vy: L.vy / scale, kind, P: P || null, pass: d.id === skip });
       if (g < 2.4) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
@@ -88,6 +115,7 @@ export function createWatch(host) {
     for (const f of I.foes) {
       const d = hypot2(f.x - I.x, f.y - I.y);
       if (f.kind === "own" && d < 7 && f.y > I.y - 1.5) return Math.atan2(f.y - I.y, f.x - I.x);
+      if (f.kind === "free" && f.pass && lost.has(p.id)) return Math.atan2(f.y - I.y, f.x - I.x);
       if (f.kind === "free" && d < near && (f.pass || (p.block && p.block.help && !p.block.rusherId))) { best = f; near = d; }
     }
     return best ? Math.atan2(best.y - I.y, best.x - I.x) : Math.PI / 2;
@@ -95,7 +123,10 @@ export function createWatch(host) {
 
   function make(p, enter, from, skip = null) {
     if (!seeded) { salt = hash(host.seed()) & 0xffff; seeded = true; }
-    const E = enter || from, c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, deal: { n: dealt++, o: salt } });
+    const E = enter || from, w = loser(p), won = w && (!skip || w.id === skip) ? w : null, held = !!skip;
+    if (won) skip = won.id;
+    const c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, deal: { n: dealt++, o: salt },
+      role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(held ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0 });
     return { p, c, skip, n: 0, ease: null, out: false, off: 0, rise: 0, P: null, was: null, meta: { key: `set@${tick}`, kind: "set", role: "blocker", partner: null, clip: null }, I: null };
   }
 
@@ -197,11 +228,12 @@ export function createWatch(host) {
     // `of` names the showing `l` comes from; left out, it stays the same.
     begin(state, l, t, of = showing) { s = state; look = l; tick = t; showing = of; spans.clear(); },
     // Forgets him without a trace, as a block takes him.
-    forget(id) { sets.delete(id); },
+    forget(id) { sets.delete(id); lost.delete(id); },
 
     // The pose a blocker leaving pair `o` is handed to, or null to leave
     // him to his own.
     exitFor(o) {
+      note(o);
       const L = look && !o.prox && s.t >= AFTER ? look(o.a.id) : null;
       if (!o.set) {
         if (o.set === null || !eligible(o.a, L, ENTER)) { if (o.c.leaving) o.set = null; return null; }
@@ -216,6 +248,7 @@ export function createWatch(host) {
     // Pair `o` is over. True when his set carries on from it. `P` is where
     // it left him, on this tick when `current` and a tick ago otherwise.
     after(o, P, eased, current) {
+      note(o);
       const id = o.a.id, L = o.set && eased ? follow(o.set, id) : look && look(id);
       if (o.set && eased && L) {
         // The step the pair took on this tick is his first here.
@@ -234,6 +267,7 @@ export function createWatch(host) {
         if (sets.has(p.id) || p === s.qb || (p.block && p.block.engaged)) continue;
         if (!p.block && p.pos !== "OL" && p.status !== "blocking") continue;
         if (tick - (rested.get(p.id) ?? -99) < 20) continue;
+        if (s.t < after(p) - (SETTLE - 1) * DT - 1e-6) continue;
         const L = look(p.id);
         if (!eligible(p, L, ENTER) || host.busy(p.id)) { ready.delete(p.id); continue; }
         const n = (ready.get(p.id) || 0) + 1;
@@ -260,6 +294,6 @@ export function createWatch(host) {
       return 0;
     },
     gain: (id) => { const W = sets.get(id); return W && !W.out ? 0.8 * ramp(W.n, 0, 20) : 0.8; },
-    reset() { sets.clear(); rested.clear(); ready.clear(); spans.clear(); dealt = 0; seeded = false; look = null; },
+    reset() { sets.clear(); lost.clear(); rested.clear(); ready.clear(); spans.clear(); dealt = 0; seeded = false; look = null; },
   };
 }
