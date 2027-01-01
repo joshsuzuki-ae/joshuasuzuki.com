@@ -250,6 +250,7 @@ export function gaitCap(p, ux, uy) {
 //   turn    share of his sideways acceleration
 //   free    ignore the cap his facing puts on him
 //   planned the caller plans his speed through turns, so the body adds none
+//   feet    (moveDir) speed under which a planted cut pivots any way
 export function steer(p, tx, ty, dt, opts = {}) {
   if (p.down > 0) {
     p.down = Math.max(0, p.down - dt);
@@ -290,7 +291,7 @@ export function moveDir(p, ux, uy, speedFrac, dt, opts = null) {
     let want = ((opts && opts.speed) ?? a.speed * speedFrac) * k;
     if (p.faceTarget && !(opts && opts.free)) want = Math.min(want, gaitCap(p, hx, hy));
     const cruise = opts && opts.cruise !== undefined ? opts.cruise * k : want;
-    drive(p, hx, hy, want, dt, (opts && opts.drive) ?? u.drive, a.decel * ((opts && opts.brake) ?? u.brake), a.lat * ((opts && opts.turn) ?? u.turn), Infinity, cruise, !!(opts && opts.planned));
+    drive(p, hx, hy, want, dt, (opts && opts.drive) ?? u.drive, a.decel * ((opts && opts.brake) ?? u.brake), a.lat * ((opts && opts.turn) ?? u.turn), Infinity, cruise, !!(opts && opts.planned), (opts && opts.feet) || PLANT);
     return;
   }
   const want = p.attrs.speed * speedFrac * (p.fatigue ?? 1) * (p.held ?? 1);
@@ -350,11 +351,13 @@ function steerBody(p, tx, ty, dt, opts) {
 }
 
 const PLANT = 1.6; // yd/s under which a man steps any way he likes
+const PIVOT = 9; // rad/s a planted cut swings round at
 const REVERSE = -0.6; // cosine of the turn past which he stops and comes back
 
 // One step of the measured body toward heading (ux, uy) at `want`.
-// `d` is how far off the spot is; `cruise` the speed the run is paced at.
-function drive(p, ux, uy, want, dt, push, dec, lat, d, cruise, planned) {
+// `d` is how far off the spot is; `cruise` the speed the run is paced at;
+// `feet` the speed under which he steps any way (a planted cut raises it).
+function drive(p, ux, uy, want, dt, push, dec, lat, d, cruise, planned, feet = PLANT) {
   const a = p.attrs;
   const vx = p.vx;
   const vy = p.vy;
@@ -365,7 +368,32 @@ function drive(p, ux, uy, want, dt, push, dec, lat, d, cruise, planned) {
     p.kin.want = want;
     p.kin.asked = true;
   }
-  if (sp < PLANT) {
+  if (feet > PLANT && sp < feet && sp > 0.4 && want > 0.4) {
+    // Planted for a cut: he swings round on the spot and keeps moving.
+    const hx = vx / sp;
+    const hy = vy / sp;
+    const c = hx * ux + hy * uy;
+    const cross = hx * uy - hy * ux;
+    const w = Math.min(PIVOT, 10 / sp) * dt;
+    const sw = sin(w);
+    let nx = ux;
+    let ny = uy;
+    if (c < 0 || Math.abs(cross) > sw) {
+      const cw = cos(w);
+      const sg = cross < 0 ? -sw : sw;
+      nx = hx * cw - hy * sg;
+      ny = hy * cw + hx * sg;
+      const l = Math.sqrt(nx * nx + ny * ny);
+      nx /= l;
+      ny /= l;
+    }
+    const lim = 3.5 * dt;
+    const v = want > sp ? Math.min(want, sp + lim) : Math.max(want, sp - lim);
+    p.vx = nx * v;
+    p.vy = ny * v;
+    return;
+  }
+  if (sp < feet) {
     // On his feet at walking pace: any direction, limited by his legs.
     const wx = ux * want;
     const wy = uy * want;
