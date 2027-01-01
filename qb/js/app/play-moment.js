@@ -22,7 +22,7 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // Contact has been made and the whistle hasn't blown. `phase` is the phase
 // of the moment drawn, for a tape.
 export function inStruggle(s, phase = s && s.phase) {
-  return !!s && !!s.tackle && (phase === "live" || phase === "yac");
+  return !!s && !!s.tackle && (phase === "live" || phase === "yac") && s.t >= s.tackle.t0 - 1e-6;
 }
 
 // The tackle under way at sim time `t`, or null before contact.
@@ -111,16 +111,14 @@ export const later = (s, t) => t + clockShift(s);
 // The top of the drop on the earlier clock, for telling quick drops from deep ones.
 export const dropClass = (d) => (d ? d.was ?? d.setTime : 0);
 
-// When the play was decided: contact, or the whistle.
-export const decidedAt = (s) => (s.tackle ? s.tackle.t0 : s.result ? s.result.t : s.t);
-
 // Where the rhythm bar's marker stands. On the measured clock it stops at
 // the press, which is what is graded, ahead of the windup.
 export function rhythmTime(s) {
   const ti = s.throwInfo;
   if (ti) return s.clock ? ti.commandT ?? ti.t : ti.t;
   if (s.clock && s.throwQueue && Number.isFinite(s.throwQueue.t0)) return s.throwQueue.t0;
-  return s.tackle ? s.tackle.t0 : s.t;
+  if (!s.tackle) return s.t;
+  return s.tackle.press && Number.isFinite(s.tackle.press.t0) ? s.tackle.press.t0 : s.tackle.t0;
 }
 
 // How long he had the ball: to the throw, the handoff or the hit.

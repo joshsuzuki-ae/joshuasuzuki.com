@@ -1103,7 +1103,6 @@ function refreshKeyline() {
   clear(keyline).append(...items);
 }
 
-
 function refreshHud() {
   const s = app.state;
   if (!s) return;

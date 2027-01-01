@@ -255,7 +255,7 @@ test("what the cards say holds over hundreds of snaps", () => {
     const p = runs.specialOf(s);
     const tag = `${s.concept} in ${s.formation}`;
     if (!p) {
-      assert.ok(!s.drop.run && !s.drop.rpo && !s.drop.boot && O.CONCEPTS[s.concept].family !== "screen" && !(s.drop.fake && s.drop.setTime >= 2 && !O.CONCEPTS[s.concept].trick), `${tag} has no card`);
+      assert.ok(!s.drop.run && !s.drop.rpo && !s.drop.boot && O.CONCEPTS[s.concept].family !== "screen" && !(s.drop.fake && (s.drop.was ?? s.drop.setTime) >= 2 && !O.CONCEPTS[s.concept].trick), `${tag} has no card`);
       return;
     }
     const kind = p.kind || (p.shovel ? "shovel" : p.id);
@@ -277,7 +277,7 @@ test("what the cards say holds over hundreds of snaps", () => {
       assert.equal(GR.gradeSnap(s).play === null, p.called, `${tag} grading`);
     } else if (p.id === "rpo") {
       assert.equal(s.result.kind, "run", tag);
-      assert.ok(s.handoffT < 1, `${tag} hands off at ${s.handoffT}`);
+      assert.ok(s.handoffT < (p.long ? runs.MESH.measured : 1), `${tag} hands off at ${s.handoffT}`);
       if (p.shovel) assert.equal(s.byId[s.reads[0].id].routeKey, "shovel");
       const t = make();
       snap(t);
@@ -328,7 +328,7 @@ test("the timing the cards give matches the shipped answers", () => {
       if (p.id === "playaction") assert.ok(t >= 2, tag);
       if (p.kind === "bubble") assert.ok(t <= 1.1, tag);
       if (p.kind === "back" || p.kind === "end") assert.ok(t >= 1.1, tag);
-      if (p.id === "rpo") assert.ok(t < 1, tag);
+      if (p.id === "rpo") assert.ok(t < (p.long ? M.runs.MESH.measured : 1), tag);
     }
   }
   assert.ok(n > 30, `${n}`);
