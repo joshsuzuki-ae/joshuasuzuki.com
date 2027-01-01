@@ -510,16 +510,32 @@ test("a shallow crosser throttles through the zones, and the pass rush has to sh
   const m = await load();
   const routes = await sim("routes.js");
   assert.ok(routes.ROUTES.shallow.pace < 1 && routes.ROUTES.meshLow.pace < 1);
-  const s = m.engine.createSnap(setup(m, { concept: "slantFlat", coverage: "cover3", auto: true }));
-  m.engine.command(s, { type: "snap" });
-  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
-  const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
-  const target = s.receivers.find((r) => r.readNum);
-  m.engine.command(s, { type: "throw", id: target.id });
-  const t0 = s.t;
-  while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
-  for (const e of engaged) if (e.d.rush.phase === "engaged") assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `${e.d.role} left his block at once`);
-  assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+  let held = 0;
+  let locked = 0;
+  for (const seed of [42, 1, 2, 3, 4, 5]) {
+    const s = m.engine.createSnap(setup(m, { seed, concept: "slantFlat", coverage: "cover3", auto: true }));
+    m.engine.command(s, { type: "snap" });
+    // Thrown once the drop is over, and measured from the release: before
+    // that a rusher is still driving his blocker back.
+    const at = 1.3 + (s.clock ? s.clock.shift : 0);
+    while (s.phase === "live" && s.t < at) m.engine.step(s);
+    const target = s.receivers.find((r) => r.readNum);
+    m.engine.command(s, { type: "throw", id: target.id });
+    for (let i = 0; i < 60 && s.phase === "live"; i++) m.engine.step(s);
+    assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+    if (s.phase !== "air") continue;
+    const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
+    const t0 = s.ball.releaseT;
+    while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
+    locked += engaged.length;
+    for (const e of engaged) {
+      if (e.d.rush.phase !== "engaged") continue;
+      assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `seed ${seed}: ${e.d.role} left his block at once`);
+      held++;
+    }
+  }
+  assert.ok(locked >= 8, `only ${locked} rushers were engaged at the throw`);
+  assert.ok(held >= 0.9 * locked, `only ${held} of ${locked} rushers were still blocked half a second after the throw`);
 });
 
 test("a throw pressed before he can release is held and thrown the first moment he can", async () => {
@@ -7997,7 +8013,23 @@ test("pre-snap motion runs cleanly across the formation without twirling, oversh
 
     assert.ok(s.motion.done, `${tag} did not complete within 450 ticks`);
     assert.ok(Math.abs(deg(mNet)) <= 5, `${tag} net yaw ${deg(mNet).toFixed(1)} deg indicates full twirl`);
-    const absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    let absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    if (mt === "orbit") {
+      // An orbit's legs move with the width of the line, and on a wide one
+      // the path alone turns him past 300 deg. Hold him to what his path
+      // asks for, from facing downfield and back to it, and short of a loop.
+      let need = 0;
+      let head = Math.PI / 2;
+      let prev = s.motion.from;
+      for (const p of path) {
+        const leg = Math.atan2(p.y - prev.y, p.x - prev.x);
+        need += Math.abs(angleDiff(head, leg));
+        head = leg;
+        prev = p;
+      }
+      need += Math.abs(angleDiff(head, Math.PI / 2));
+      absCap = Math.min(330, deg(need) + 10);
+    }
     assert.ok(deg(mAbs) <= absCap, `${tag} total yaw ${deg(mAbs).toFixed(1)} deg > ${absCap} deg`);
     assert.ok(deg(mMaxStep) <= 15, `${tag} single-tick yaw jump ${deg(mMaxStep).toFixed(1)} deg > 15 deg`);
     if (f) {
