@@ -84,7 +84,7 @@ for (const book of books) {
     }
   }
 }
-console.log(`${dates[0]} to ${dates.at(-1)}${snapOptions ? ", first person's options" : ""}: ${total.failed} Dailies failed to build; ${total.snaps} snaps, ${total.keyed} keyed, ${total.clear} clear (${total.twins} with twins)${snapOptions ? `, ${total.replaced} replaced` : ""} (${days} days, ${books.length} books)`);
+console.log(`${dates[0]} to ${dates.at(-1)}${snapOptions ? ", first person's options" : ""}: ${total.failed} Dailies failed to build; ${total.snaps} snaps, ${total.keyed} keyed, ${total.clear} clear${snapOptions ? `, ${total.replaced} replaced` : ""} (${days} days, ${books.length} books${total.twins ? `, ${total.twins} with twins` : ""})`);
 console.log(`past the draw cap: ${Object.keys(fallbacks).length ? Object.entries(fallbacks).map(([k, n]) => `${k} ${n}`).join(", ") : "none"}`);
 for (const m of modes) {
   const o = by[m];
