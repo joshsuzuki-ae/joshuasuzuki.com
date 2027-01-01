@@ -17,7 +17,7 @@
 // what each defender and receiver is doing. All of it is plain data.
 import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
-import { steer, brake, speedOf, delayedState } from "./players.js";
+import { oldSteer as steer, oldBrake as brake, speedOf, delayedState, oldLegs } from "./players.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 
 export const DEFEND = {
@@ -912,10 +912,10 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   if (close > 0 && g > 1e-6) {
     // Running a fleeing quarterback down: close on him whatever his pace.
     const away = Math.max(0, (qb.vx * (qb.x - d.x) + qb.vy * (qb.y - d.y)) / g);
-    const need = (away + close) / (d.attrs.speed * (d.fatigue ?? 1));
+    const need = (away + close) / (oldLegs(d).speed * (d.fatigue ?? 1));
     frac = Math.max(frac, Math.min(DEFEND.fleeMax, need));
   }
-  const s = d.attrs.speed * frac * (d.fatigue ?? 1);
+  const s = oldLegs(d).speed * frac * (d.fatigue ?? 1);
   const rx = qb.x - d.x;
   const ry = qb.y - d.y;
   let t = meet(rx, ry, vx, vy, s * 0.97);
@@ -989,7 +989,7 @@ export function freePressure(state, read) {
     if (!d.rush && !(m && m.chase !== null)) continue;
     const g = gap(d, qb);
     const away = g > 1e-6 ? Math.max(0, (qb.vx * (qb.x - d.x) + qb.vy * (qb.y - d.y)) / g) : 0;
-    const top = Math.max(4, d.attrs.speed * 0.9);
+    const top = Math.max(4, oldLegs(d).speed * 0.9);
     const rs = d.rush;
     let ttc;
     if (inside) {
@@ -1345,13 +1345,13 @@ function track(d, tx, ty, vx, vy, dt, pace) {
   const dx = tx - d.x;
   const dy = ty - d.y;
   const g = hypot(dx, dy);
-  const top = d.attrs.speed * pace * (d.fatigue ?? 1);
+  const top = oldLegs(d).speed * pace * (d.fatigue ?? 1);
   if (g > 5) {
     const t = Math.min(0.8, g / top);
     steer(d, inField(tx + vx * t, 0.8), Math.min(ty + vy * t, END_LINE_OPP - 0.8), dt, { arrive: false, speedFrac: pace });
     return;
   }
-  const close = Math.min(top, Math.sqrt(2 * d.attrs.decel * 0.6 * g), g * 4);
+  const close = Math.min(top, Math.sqrt(2 * oldLegs(d).decel * 0.6 * g), g * 4);
   const wx = vx + (g > 1e-6 ? (dx / g) * close : 0);
   const wy = vy + (g > 1e-6 ? (dy / g) * close : 0);
   const w = hypot(wx, wy);
@@ -1376,14 +1376,14 @@ export function freeCover(state, d, dt, kit) {
   if (!coverStep(state, d, dt, kit)) return false;
   keepInBounds(d, dt);
   // In the red zone he pulls up inside the end line, as in defenderStep.
-  if (state.los >= 80 && d.vy > 0) d.vy = Math.min(d.vy, Math.sqrt(2 * d.attrs.decel * Math.max(0, END_LINE_OPP - 0.6 - d.y)));
+  if (state.los >= 80 && d.vy > 0) d.vy = Math.min(d.vy, Math.sqrt(2 * oldLegs(d).decel * Math.max(0, END_LINE_OPP - 0.6 - d.y)));
   return true;
 }
 
 // Stay inside the sideline floor coverage.js holds defenders to (0.35 yd).
 const FLOOR = 0.4;
 function keepInBounds(d, dt) {
-  const dec = Math.max(1, d.attrs.decel);
+  const dec = Math.max(1, oldLegs(d).decel);
   if (d.vx < 0) d.vx = -Math.min(-d.vx, Math.max(0, (d.x - FLOOR) / dt), Math.sqrt(2 * dec * Math.max(0, d.x - FLOOR)) + 1);
   else if (d.vx > 0) {
     const room = Math.max(0, FIELD_WIDTH - FLOOR - d.x);
@@ -1762,7 +1762,7 @@ function drillStep(p, tx, ty, dt, rail) {
   const pace = lerp(DEFEND.drillNear, rail ? DEFEND.railPace : DEFEND.drillPace, clamp((g - 2) / 6, 0, 1));
   steer(p, tx, ty, dt, { arrive: true, speedFrac: pace, brakeScale: 0.7 });
   // Never carried out of bounds.
-  const stop = (p.vx * p.vx) / (2 * p.attrs.decel);
+  const stop = (p.vx * p.vx) / (2 * oldLegs(p).decel);
   if ((p.vx < 0 && p.x - stop < 1) || (p.vx > 0 && p.x + stop > FIELD_WIDTH - 1)) p.vx *= 0.9;
 }
 
@@ -1790,7 +1790,7 @@ export function freeDrillTarget(state, r, T) {
 }
 
 function drillAhead(r, s, T) {
-  const p = { x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: r.attrs, fatigue: r.fatigue, held: 1, down: r.down, side: r.side };
+  const p = { x: r.x, y: r.y, vx: r.vx, vy: r.vy, facing: r.facing, faceTarget: null, attrs: oldLegs(r), fatigue: r.fatigue, held: 1, down: r.down, side: r.side };
   const dt = 1 / 60;
   for (let t = 0; t < T - 1e-9; t += dt) {
     const h = Math.min(dt, T - t);

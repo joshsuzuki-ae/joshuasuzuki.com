@@ -4,7 +4,7 @@
 import { FIELD_WIDTH, GOAL_OPP } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
 import { hypot, sin, cos } from "../../../qb/js/sim/math.js";
-import { steer, moveDir, speedOf } from "../../../qb/js/sim/players.js";
+import { steer, moveDir, speedOf } from "./classic-players.js";
 
 const THINK = 0.1; // seconds between looks for a lane
 const CARRY = 0.91; // the ball costs him a step of speed
