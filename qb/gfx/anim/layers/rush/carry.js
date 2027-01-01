@@ -283,7 +283,9 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   lean = lerp(0.46, lean, 0.3 + 0.7 * Math.max(fwd, gather, 0.8 * early * (1 - spent)));
   lean = lerp(lean, 0.4 + 0.08 * fwd, spent);
   let sink = lerp(0.05, 0.03, sp) + Math.max(0.08 * push, 0.06 * bend) + 0.02 * load + 0.006 * o.j1;
-  sink = lerp(sink, 0.12, gather);
+  // At a sprint the heel comes up under him and leaves the knee less room.
+  const sprint = smooth(5.5, 8, v);
+  sink = lerp(sink, 0.12, gather) * (1 - 0.4 * sprint);
   sink = lerp(Math.max(sink, 0.07 * (1 - move)), 0.04, spent);
   R.lean = lean; R.sink = sink;
   // Out of the stance he keeps whatever drive his stride has.
@@ -292,8 +294,8 @@ export function carryRush(R, m, o, W, s, head, v, move, fwd, under, dt, fresh) {
   // Quicker, shorter steps out of the stance and as he gathers, over a
   // wider base for the hit.
   const run = smooth(1.2, 3, v) * (1 - spent);
-  R.rate = 1 + run * Math.max(0.12 * push, 0.35 * gather);
-  R.spread = 0.15 * gather * (1 - spent);
+  R.rate = 1 + run * Math.max(0.12 * push, 0.35 * gather) * (1 - 0.6 * sprint);
+  R.spread = 0.15 * gather * (1 - spent) * (1 - 0.4 * sprint);
 
   const still = (1 - smooth(0.8, 2.6, v)) * 0.85 * (1 - 0.6 * spent) * (1 - 0.8 * burst);
   const strike = Math.max(fhit, load * (mv === "power" ? 0.9 : 0.7)) * both;

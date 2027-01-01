@@ -46,8 +46,8 @@ const SETS = [
 // shapes his feet (layers/rush/feet.js), where his hands ride and how far
 // they and his trunk work with each step.
 const ROLES = {
-  tackle: { hip: 0.95, lean: 0.58, width: 0.39, stagger: 0.13, beat: 0.48, stride: 0.44, lift: 0.1, pair: 0.4, open: 0.45, splay: 0.2, keep: 1, apart: 0.46, hands: 0.02, reach: 0, low: 0.02, split: 0.05, gather: 0.035, blade: 0.1, rest: 1, work: 1, turn: 0.45 },
-  guard: { hip: 0.92, lean: 0.6, width: 0.39, stagger: 0.05, beat: 0.4, stride: 0.42, lift: 0.075, pair: 0.47, open: 0.1, splay: 0.3, keep: 0, apart: 0.44, hands: -0.02, reach: 0.02, low: -0.02, split: 0.015, gather: 0.04, blade: 0, rest: 0.7, work: 0.6, turn: 0 },
+  tackle: { hip: 0.95, lean: 0.58, width: 0.37, stagger: 0.13, beat: 0.48, stride: 0.44, lift: 0.1, pair: 0.4, open: 0.45, splay: 0.2, keep: 1, apart: 0.43, hands: 0.02, reach: 0, low: 0.02, split: 0.05, gather: 0.035, blade: 0.1, rest: 1, work: 1, turn: 0.45 },
+  guard: { hip: 0.92, lean: 0.6, width: 0.37, stagger: 0.05, beat: 0.4, stride: 0.42, lift: 0.075, pair: 0.47, open: 0.1, splay: 0.3, keep: 0, apart: 0.42, hands: -0.02, reach: 0.02, low: -0.02, split: 0.015, gather: 0.04, blade: 0, rest: 0.7, work: 0.6, turn: 0 },
   back: { hip: 0.95, lean: 0.56, width: 0.33, stagger: 0.07, beat: 0.4, stride: 0.48, lift: 0.08, pair: 0.46, open: 0.15, splay: 0.22, keep: 0, apart: 0.36, hands: 0, reach: 0, low: 0.02, split: 0.02, gather: 0.04, blade: 0, rest: 0.8, work: 0.7, turn: 0 },
 };
 
@@ -208,8 +208,8 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     if (first) C.yaw.x = from ? yaw + clamp(wrap(from.yaw - yaw), -1.2, 1.2) : yaw;
     C.yaw.x = yaw + wrap(C.yaw.x - yaw);
     const spin0 = C.yaw.v, yaw0 = C.yaw.x;
-    to(C.yaw, yaw, lostG > 0 ? 14 : 10);
-    const spin = lostG > 0 ? 7 : 5.5;
+    to(C.yaw, yaw, lostG > 0 ? 14 : 9);
+    const spin = lostG > 0 ? 7 : 4.5;
     C.yaw.v = clamp(C.yaw.v, -spin, spin);
     if (beaten) { C.yaw.v = clamp(C.yaw.v, spin0 - 0.8, spin0 + 0.8); C.yaw.x = yaw0 + C.yaw.v * DT; }
     const face = C.yaw.x, f = dir(face), l = left(face);
@@ -367,7 +367,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const others = [];
     for (const q of I.around) if (q.feet && Math.abs(q.span.a[0] - x) < 2 && Math.abs(q.span.a[1] - y) < 2) for (const p of q.feet) others.push([p[0], p[1], 0.32]);
     const vel = clampLen([I.vx + C.x.v, I.vy + C.y.v, 0], beaten ? 10 : 7);
-    const wide = to(C.wide, lerp(1.03, 0.97, sat(sp / 4)) + 0.04 * cock, 6);
+    const wide = to(C.wide, lerp(1.06, 0.9, sat(sp / 4)) + 0.03 * cock, 6);
     // Sliding back deep, the split opens; shuffling across, he squares it.
     const stag = to(C.stag, (1 + 0.1 * sat(-vf / 3)) * (1 - 0.5 * sat(Math.abs(vl) / 2.5 - Math.abs(vf) / 5)), 6);
     const plant = (cock > 0.5 || on) && sp < 1.5 ? lead : 0;

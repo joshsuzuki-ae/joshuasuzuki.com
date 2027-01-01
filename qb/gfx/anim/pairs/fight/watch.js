@@ -15,6 +15,7 @@ import { spanOf, spotSpan } from "../space.js";
 import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
+import { keepUp } from "../../layers/rush/feet.js";
 import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
@@ -233,7 +234,7 @@ export function createWatch(host) {
       P = W.ease.apply(new Pose(P.build), under);
       share = mix = W.ease.left;
     } else if (W.ease) {
-      if (W.ease.on) { P = kept = W.ease.apply(new Pose(P.build), P); if (W.rise) mix = Math.max(0.02, smooth(1 - W.ease.left)); }
+      if (W.ease.on) { P = kept = keepUp(W.ease.apply(new Pose(P.build), P), P); if (W.rise) mix = Math.max(0.02, smooth(1 - W.ease.left)); }
       else W.ease = null;
     }
     const first = W.fresh;
