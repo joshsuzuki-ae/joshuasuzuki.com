@@ -35,6 +35,7 @@ import { visionFor, updateMemory } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "./sim/playbooks.js";
 import { createTendencies } from "./app/tendencies.js";
 import { codeFor } from "./sim/audible-codes.js";
+import { pocketTime, rhythmTime } from "./app/play-moment.js";
 import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
@@ -1052,7 +1053,7 @@ function refreshStrip() {
         text = cue.tip;
       }
     }
-  } else if (s.phase === "live") {
+  } else if (s.phase === "live" && !s.tackle) {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
@@ -1087,7 +1088,7 @@ function refreshKeyline() {
     k(["R"], "hear the call again");
     k(["F"], "hot route");
     k(["?"], "all keys");
-  } else if (!between && s.phase === "live") {
+  } else if (!between && s.phase === "live" && !s.tackle) {
     if (!s.noPass && !(s.drop.option && !s.qbPulled)) {
       const n = s.reads.length;
       if (n) k([n > 1 ? `1–${n}` : "1"], "throw");
@@ -1102,11 +1103,6 @@ function refreshKeyline() {
   clear(keyline).append(...items);
 }
 
-// The score bug's clock times the pocket: it stops when the ball leaves his
-// hands (the throw or the handoff).
-function pocketTime(s) {
-  return s.throwInfo ? s.throwInfo.t : s.handoffT ?? s.t;
-}
 
 function refreshHud() {
   const s = app.state;
@@ -1153,7 +1149,7 @@ function tickHud() {
     pc.classList.toggle("low", s.playClock < 5 && (!s.huddleFrozen || isSituation()));
   }
   // The receiver button his eyes are on.
-  const eyesId = s.phase === "live" && s.qbEyes ? s.qbEyes.id : null;
+  const eyesId = s.phase === "live" && !s.tackle && s.qbEyes ? s.qbEyes.id : null;
   if (eyesId !== app.eyesShown) {
     app.eyesShown = eyesId;
     for (const el of actions.querySelectorAll("[data-rcv]")) el.classList.toggle("eyes", el.dataset.rcv === eyesId);
@@ -1188,11 +1184,11 @@ function tickHud() {
       rhythm.dataset.built = String(s.setup.seed);
       rhythm.dataset.span = String(span);
     }
-    const t = s.throwInfo ? s.throwInfo.t : s.t;
-    const out = !!s.throwInfo;
+    const t = rhythmTime(s);
+    const out = !!s.throwInfo || !!s.tackle;
     if (out !== rhythm.classList.contains("out")) {
       rhythm.classList.toggle("out", out);
-      const onBeat = out && s.beats.some((b) => Math.abs((s.throwInfo.commandT ?? t) - b) <= s.knobs.rhythmWidth);
+      const onBeat = !!s.throwInfo && s.beats.some((b) => Math.abs((s.throwInfo.commandT ?? t) - b) <= s.knobs.rhythmWidth);
       rhythm.classList.toggle("on-beat", onBeat);
     }
     const w = rhythm.clientWidth || 1;
@@ -2464,7 +2460,7 @@ function frame(now) {
       hoverId: app.hoverId,
       // No defensive markers before the snap: the defense reads from how it
       // lines up. Live, the RPO or option conflict defender stays ringed.
-      keyDefender: !clean && s.conflictId && s.phase === "live" ? s.conflictId : null,
+      keyDefender: !clean && s.conflictId && s.phase === "live" && !s.tackle ? s.conflictId : null,
       huddle: huddleK < 1,
       vision: clean ? null : visionView(s, pictureNow),
       focusId: clean ? null : presnap ? app.hoverId : s.qbEyes && s.qbEyes.id,
