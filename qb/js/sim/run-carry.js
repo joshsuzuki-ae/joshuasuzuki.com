@@ -95,6 +95,18 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   if (v0 < 0.6) head = toward;
   const legs = [];
   const leg = (x, y, bend, near = 0.9, cut = false) => legs.push({ x, y, bend, near, cut });
+  // The quarterback is right in his path (a give called early): he turns up
+  // in front of him and the quarterback gives ground.
+  const qb = state.qb;
+  const qd = dist(qb, rb);
+  const inWay = !m && qd < 2.5 && qd > 1e-3 && ((qb.x - rb.x) * cos(head) + (qb.y - rb.y) * sin(head)) / qd > 0.5;
+  if (inWay) {
+    fit.giveWay = state.t + 0.6;
+    if (state.carryOut) {
+      state.carryOut.y = Math.min(state.carryOut.y, Math.min(qb.y, rb.y) - 1);
+      delete state.carryOut.shape;
+    }
+  }
 
   if (room < 1.5) {
     // Hardly any ground ahead: he works sideways along his track.
@@ -109,6 +121,7 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
         way = Math.sign(q.x - rb.x);
       }
     }
+    if (inWay) way = Math.sign(rb.x - qb.x) || -way;
     const wide = clamp(3.6 - room, 2.2, 4.5);
     if (rb.x + way * wide < C.edge || rb.x + way * wide > FIELD_WIDTH - C.edge) way = -way;
     const e = { x: rb.x + way * wide, y: endY };
@@ -168,7 +181,12 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
       leg(inX(hx + side * drift * (run / Math.max(far, 1)) * 0.8), los + run, C.bend * 0.7);
     }
   }
-  const { P, marks } = drive(rb.x, rb.y, head, legs, endY, state.qb);
+  if (inWay) {
+    const way = Math.sign(qb.x - rb.x) || side;
+    const up = Math.min(1.3, room * 0.6);
+    legs.unshift({ x: qb.x + way * 0.3, y: Math.max(qb.y, rb.y) + up, bend: 1.8, near: 0.5, cut: false, sharp: true });
+  }
+  const { P, marks } = drive(rb.x, rb.y, head, legs, endY, qb);
   return finishPath(state, m, T, lane, P, marks);
 }
 
@@ -221,7 +239,8 @@ function drive(x, y, a, legs, endY, qb) {
     const err = angleDiff(a, want);
     const most2 = Math.abs(err) > 1.4 ? Math.max(G.bend, 1) : G.bend;
     const ask = clamp(err * 1.2, -most2, most2);
-    w += clamp(ask - w, -1.5 * h, 1.5 * h);
+    const jerk = (G.sharp ? 12 : 1.5) * h;
+    w += clamp(ask - w, -jerk, jerk);
     a += w * h;
     const nx = x + cos(a) * h;
     const ny = y + sin(a) * h;
@@ -597,6 +616,11 @@ export function createCarry(state, run) {
   };
 
   const quarterback = (dt) => {
+    if (fit.giveWay > state.t) {
+      state.qb.faceTarget = null;
+      ease(state.qb, Math.sign(rb.x - state.qb.x) * 1.5, -2.5, dt, 14);
+      return;
+    }
     if (carryOutStep(state, dt)) return;
     const qb = state.qb;
     const C = state.carryOut;
