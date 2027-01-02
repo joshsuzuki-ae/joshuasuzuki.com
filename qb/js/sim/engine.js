@@ -20,7 +20,7 @@ import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from ".
 import { escortReturn } from "./carry-lanes.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
-import { shareMen, missedMan } from "./screen-play.js";
+import { shareMen, missedMan, trailFor } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -34,7 +34,9 @@ import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { drillSpot } from "./route-free.js";
 import { needsClockStop } from "./series.js";
+import { snapKnown } from "./unseen.js";
 import { studiedUntil } from "./unseen.js";
+import { unwatched } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
@@ -3446,6 +3448,7 @@ function snap(state) {
   state.qbSet = false;
   state.platform = "dropping";
   state.qb.faceTarget = null;
+  if (snapKnown(state)) return;
   if (state.physics === 2) planBodies(state);
   if (state.physics === 2) avoidPocket(state);
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
@@ -3887,7 +3890,7 @@ function throwTo(state, cmd) {
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
-    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state, null, chose && chose.type === typeKey ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
+    readSnapshot: studiedUntil(state) === undefined && !(state.solid && unwatched(state)) ? readSnapshot(state, null, chose && chose.type === typeKey ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
     targetClock,
@@ -3902,7 +3905,7 @@ function throwTo(state, cmd) {
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
   const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
-  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(state.throwInfo.lane && state.throwInfo.lane.pace ? { pace: state.throwInfo.lane.pace } : null), ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   if (state.physics === 2) {
     state.throwInfo.windT = cmd.windT ?? state.t;
     state.throwInfo.dist = hypot(aim.x - qb.x, aim.y - qb.y);
@@ -4028,7 +4031,7 @@ export function leadPoint(state, r, typeKey) {
 // watching, tick after tick, where one defender will be.
 export const routeThrow = (state, r) => (state.physics === 2 ? pickThrow(state, r, 1.2 + SHIFT) : autoThrowType(state, r));
 export const routeLead = (state, r, typeKey) => plainLead(state, r, typeKey);
-const LANE_HOW = { lead: plainLead, arm: leadArm, moving: (state, r, type) => !!runFor(state, r, r, type) };
+const LANE_HOW = { lead: plainLead, arm: leadArm, ahead: (state, r, T) => predictRoute(r, T, state, { thrown: true }), moving: (state, r, type) => !!runFor(state, r, r, type) };
 function plainLead(state, r, typeKey) {
   if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
   const qb = state.qb;
@@ -4335,10 +4338,9 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
-const GLANCE = "glance"; // the answer key's cheaper look
 export function catchContest(state, r, thrown = null) {
   if (r.status === "blocking") return null;
-  if (state.solid && readsLanes(state)) return (thrown === GLANCE ? laneGlance : laneContestFor)(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
+  if (state.solid && readsLanes(state)) return (thrown && thrown.glance ? laneGlance : laneContestFor)(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
   if (state.physics === 2) {
     // (A hurried throw is a bullet, whatever was asked for.)
     const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
@@ -4386,7 +4388,7 @@ function laneMan(state, qb, C, type, r) {
 // `only(r)`: just these men, and without their separation (the answer key's scan).
 // `thrown`: { id, type }, a ball chosen as it was pressed to clear a body,
 // whose man is judged on it; or { glance: true } for the answer key's
-// cheaper look.
+// cheaper look (lane-read.js laneScan).
 export function readSnapshot(state, only = null, thrown = null) {
   const out = [];
   const qb = state.qb;
@@ -4405,12 +4407,13 @@ export function readSnapshot(state, only = null, thrown = null) {
     }
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
-    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.glance ? GLANCE : thrown && thrown.id === r.id ? thrown.type : null);
+    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.glance ? thrown : thrown && thrown.id === r.id ? thrown.type : null);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
     if (c && c.risk !== undefined) {
       const look = OPEN_AT_HEAT + OPEN_PER_S * c.late;
       out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open: throughLane(look, c.risk, c.pick), near: near ? near.id : null, contest: c.by, risk: c.risk, look: clamp(look, 0, 1.4) });
+      if (c.held) out[out.length - 1].held = true;
       continue;
     }
     const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;
@@ -5758,6 +5761,12 @@ function escortBlocks(state, carrier) {
     if (state.rpoRun && rpoSells(state, b)) continue;
     let near = null;
     let nd = 9;
+    const own = state.screen && state.screen.space ? trailFor(state, b, carrier, DT) : undefined;
+    if (own !== undefined) {
+      if (!own) continue;
+      near = own;
+      nd = hypot(own.x - b.x, own.y - b.y);
+    } else {
     for (const d of state.defense) {
       if ((d.rush && d.rush.phase === "engaged") || d.ai.optionRead) continue;
       const toCarrier = hypot(d.x - carrier.x, d.y - carrier.y);
@@ -5771,6 +5780,7 @@ function escortBlocks(state, carrier) {
     if (!near) continue;
     b.escortT = state.t;
     if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
+    }
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
       if (state.rng.chance(b.pos === "WR" ? 0.3 : 0.45)) near.blockedUntil = state.t + 0.45;
