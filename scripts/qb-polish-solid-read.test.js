@@ -212,6 +212,14 @@ test("the key's scan glances less often down a clear lane", () => {
   scan.until = s.t;
   assert.ok(glance().held);
   assert.equal(looks, 2);
+  // Looks the key drops don't start the count.
+  let keeps = false;
+  const some = laneScan(Infinity, () => keeps);
+  const next = () => (step(s), !!readSnapshot(s, (p) => p === r, some)[0].held);
+  risk = 0;
+  assert.deepEqual([next(), next()], [true, true]);
+  keeps = true;
+  assert.deepEqual([next(), next(), next(), next()], [false, true, true, false]);
   const curve = steadyLanes([{ open: 1, look: 1 }, { open: 1, look: 1, held: true }, { open: 0.6, look: 1 }]);
   assert.ok(curve[1].open < 0.81 && curve[1].open > 0.6, `${curve[1].open}`);
 });

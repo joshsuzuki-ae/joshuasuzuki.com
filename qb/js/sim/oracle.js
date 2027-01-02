@@ -349,7 +349,8 @@ export function analyzeSnap(setup, opts = {}) {
   const wanted = scanOnly(scan, routeReady);
   // Lanes are read only as far as a moment can be chosen (`last`, below).
   const unbounded = scan.drop.shovel || scan.drop.ride || scan.screen || scan.reads.some((rd) => scan.byId[rd.id] && scan.byId[rd.id].route && scan.byId[rd.id].route.key === "screen");
-  const glance = laneScan(unbounded ? Infinity : Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH)) + scan.knobs.rhythmWidth + wind + 0.15);
+  const kept = new Set(scan.reads.map((rd) => rd.id));
+  const glance = laneScan(unbounded ? Infinity : Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH)) + scan.knobs.rhythmWidth + wind + 0.15, (r) => kept.has(r.id) && routeReady(r));
   const trace = leadTrace(scan);
   const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {

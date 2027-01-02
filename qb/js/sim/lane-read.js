@@ -406,8 +406,10 @@ export function laneContestFor(state, r, plain, how, type = null) {
 
 // What one scan of the answer key hands readSnapshot at each of its
 // moments. It keeps what was last seen down each lane. Past `until` (snap
-// time) the key chooses no moment, so no lane is read there.
-export const laneScan = (until = Infinity) => ({ glance: true, until, seen: {} });
+// time) the key chooses no moment, so no lane is read there. `keeps(r)`
+// says whose looks the key keeps: the count of moments starts with the
+// first of those, whoever else is asked about.
+export const laneScan = (until = Infinity, keeps = null) => ({ glance: true, until, keeps, seen: {} });
 
 // The same for the answer key's scan, which asks hundreds of times: one
 // look down the plain throw's lane, and fewer while that lane is clear.
@@ -416,8 +418,9 @@ export function laneGlance(state, r, plain, how, scan = null) {
   const K = LANE_READ;
   const type = state.pressure.level === "hurried" ? "bullet" : plain;
   const seen = scan && scan.seen;
-  const was = seen ? seen[r.id] : null;
-  if (seen && (state.t > scan.until || (was && was.skip > 0 && state.t > was.t))) {
+  const dropped = !!seen && !!scan.keeps && !scan.keeps(r);
+  const was = seen && !dropped ? seen[r.id] : null;
+  if (seen && (dropped || state.t > scan.until || (was && was.skip > 0 && state.t > was.t))) {
     if (was) {
       was.skip--;
       was.t = state.t;
