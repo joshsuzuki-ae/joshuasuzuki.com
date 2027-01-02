@@ -119,5 +119,5 @@ export function createTackleRoom() {
     return [x, y];
   }
 
-  return { begin, push, holds: (id) => held.has(id) || down.holds(id) };
+  return { begin, push, get all() { return !!plan; }, holds: (id) => held.has(id) || down.holds(id) };
 }

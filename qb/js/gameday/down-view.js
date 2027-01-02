@@ -27,8 +27,8 @@ export function downBy(t, lands, sack) {
   const over = Math.min(lands, sack ? lands : 0.7);
   const fight = lands - over;
   // What the hit itself takes off him.
-  const give = (fight > 0.05 ? 0.22 : 0.1) * (1 - Math.exp(-t * 14));
-  const worn = fight > 0.05 ? 0.12 * smooth(t / fight) : 0;
+  const give = (fight > 0.05 ? 0.18 : 0.12) * smooth(t / 0.2);
+  const worn = fight > 0.05 ? 0.1 * smooth(t / fight) : 0;
   const u = clamp((t - fight) / over, 0, 1);
   // Gathers speed going over and meets the turf moving.
   const fall = 0.55 * u * u + 0.45 * smooth(u);
@@ -56,5 +56,6 @@ export function fallTold(s) {
   const p = s && s.offense ? told.get(s.offense) : null;
   if (!p) return null;
   const T = s.tackle;
-  return T && T.t0 !== p.t0 ? null : p;
+  if (T) return T.t0 === p.t0 ? p : null;
+  return p.t0 === null && s.phase === "dead" && s.t === p.at ? p : null;
 }

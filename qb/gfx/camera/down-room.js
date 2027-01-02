@@ -1,5 +1,5 @@
 // Room round the helmet camera while the quarterback goes down
-// (js/gameday/down-view.js). Defenders who had no part in the hit pull up
+// (js/gameday/down-view.js). Men of either side who had no part in the hit pull up
 // short of the lowered view and drift aside from its middle, so that they
 // are seen standing over him and don't run through the lens. Whoever made
 // the hit is kept off the lens too, nearer.
@@ -8,7 +8,7 @@
 // tackler's; `soft` the band it eases in over; `most` the furthest anyone
 // is moved; `out` yards a second; `aside` how much of the push goes
 // sideways out of the middle of the view.
-export const DOWN_ROOM = Object.freeze({ by: 2.5, hit: 0.95, soft: 0.6, most: 1.8, out: 4.5, back: 1, aside: 0.7 });
+export const DOWN_ROOM = Object.freeze({ by: 2.6, hit: 0.95, soft: 0.6, most: 2, out: 6, back: 1, aside: 0.6 });
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -23,7 +23,7 @@ export function createDownRoom() {
   return {
     drop() { held.clear(); },
     holds: (id) => held.has(id),
-    // [x, y] to move this defender by, or null. `from` is how far he was
+    // [x, y] to move this man by, or null. `from` is how far he was
     // already moved when the fall began.
     push(id, J, plan, dt, k, fresh, from) {
       let H = held.get(id);
@@ -37,13 +37,13 @@ export function createDownRoom() {
       const fx = Math.cos(plan.toYaw), fy = Math.sin(plan.toYaw);
       const ux = d > 1e-3 ? cx / k / d : fx, uy = d > 1e-3 ? cy / k / d : fy;
       // A man already close at the hit is not thrown back the whole way.
-      const goal = hit ? r : Math.min(r, Math.max(H.start + 0.9, 1.6));
+      const goal = hit ? r : Math.min(r, Math.max(H.start + 1.3, 2.3));
       const want = eased(d, goal);
       let gx = 0, gy = 0;
       if (want > d) {
         const along = ux * fx + uy * fy, lat = -ux * fy + uy * fx;
         if (!H.side) H.side = Math.abs(lat) > 0.1 ? Math.sign(lat) : -(plan.side || 1);
-        const w = hit ? 0 : DOWN_ROOM.aside * clamp((along - 0.3) / 0.6, 0, 1);
+        const w = hit ? 0 : DOWN_ROOM.aside * clamp((along - 0.6) / 0.4, 0, 1);
         let ax = ux * (1 - w) - fy * H.side * w, ay = uy * (1 - w) + fx * H.side * w;
         const n = Math.hypot(ax, ay) || 1; ax /= n; ay /= n;
         const x = ux * d, y = uy * d, b = x * ax + y * ay;

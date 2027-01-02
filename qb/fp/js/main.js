@@ -4520,11 +4520,12 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
   const downing = helmet && !filmed && !replay && !preview && !picture.isNew;
-  if (downing && downRoom.hides(s)) hidden.add(s.qb.id);
+  if (helmet && !filmed && !replay && !preview && downRoom.hides(s, downing ? null : picture)) hidden.add(s.qb.id);
   if (filmed) replayCam.hide(hidden);
   const drawState = seriesDeadState(s, ser, replay, deadOverlay);
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
+  if (gainMark && helmet && !filmed && downRoom.over(s)) gainMark = null;
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || (s.phase !== "live" && (replay || !laneKeeps(nearLensMem, s)))) nearLensMem.clear();
@@ -4534,7 +4535,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (downing) nearShifts = downRoom.shift(drawState, dt, nearShifts);
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : downing ? downRoom.extra(s, viewCtx.deadFor) : null) });
   } finally {
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);

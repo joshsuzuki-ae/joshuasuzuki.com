@@ -17,7 +17,7 @@ import { clamp, lerp, smooth, ease, wrap } from "./track.js";
 // `push` yards the eye is carried off the hit. `front`: radians off the
 // view within which the tackler is kept in the picture; `aside` how far
 // off its middle he is held.
-export const FALL = Object.freeze({ low: 0.6, turn: 0.5, knock: 0.16, lean: 0.36, push: 0.3, front: 1.15, aside: 0.34, bounce: 0.05, calm: 0.35 });
+export const FALL = Object.freeze({ low: 0.6, turn: 0.5, knock: 0.14, lean: 0.32, push: 0.15, front: 1.15, aside: 0.28, bounce: 0.05, calm: 0.35 });
 
 // Per kind of tackle: how much of the lean, the knock and the turn it gets,
 // how far the eye travels, and how high it comes to rest.
@@ -56,9 +56,11 @@ function crowd(s, x, y, yaw, skip) {
     for (const p of list) {
       if (p === s.qb || p.id === skip) continue;
       const d = Math.hypot(p.x - x, p.y - y);
-      if (d < 1.8 || d > 22) continue;
+      if (d > 22) continue;
       const off = Math.abs(wrap(Math.atan2(p.y - y, p.x - x) - yaw));
-      if (off < 0.6) n += (1 - off / 0.8) * (d < 10 ? 1 : 0.5);
+      // A body right in front fills the picture.
+      if (d < 2.2) { if (off < 1) n -= 2 * (1 - off); }
+      else if (off < 0.6) n += (1 - off / 0.8) * (d < 10 ? 1 : 0.5);
     }
   }
   return n;
@@ -91,13 +93,14 @@ export function planFall(s, T, id, sack, from, calm = false) {
 
   // Lean away from him. (A positive roll leans to the left.)
   const lying = !sack && lands0 === "side" ? 0.25 : 0;
-  const lean = -side * clamp(FALL.lean * K.lean * (0.6 + 0.5 * across + lying + 0.2 * vary(seed, 2)) * amp, 0, 0.5);
+  const lean = -side * clamp(FALL.lean * K.lean * (0.6 + 0.5 * across + lying + 0.2 * vary(seed, 2)) * amp, 0, 0.42);
 
   // The knock: head snapped back off a hit in front, forward off one behind.
-  const knock = (ahead >= -0.2 ? 1 : -1) * FALL.knock * K.knock * amp * (0.55 + 0.45 * Math.abs(ahead));
+  // (Less forward: looking down early brings his own hands up into view.)
+  const knock = (ahead >= -0.2 ? 1 : -0.5) * FALL.knock * K.knock * amp * (0.55 + 0.45 * Math.abs(ahead));
   // On the way over he tips with his body, then lifts his head.
-  const over = lerp(-0.24, 0.2, back) * amp;
-  const rest = lerp(-0.04, 0.1, back) + (vary(seed, 3) - 0.5) * 0.05;
+  const over = lerp(-0.17, 0.13, back) * amp;
+  const rest = lerp(-0.08, 0.03, back) + (vary(seed, 3) - 0.5) * 0.05;
 
   // Where he ends up looking.
   const most = FALL.turn * K.turn * (calm ? 0.5 : 1);
@@ -113,9 +116,9 @@ export function planFall(s, T, id, sack, from, calm = false) {
     // other men are.
     const size = most * (0.45 + 0.4 * vary(seed, 4)) * (0.6 + 0.4 * force);
     let best = -Infinity;
-    for (const k of [-1, -0.5, 0, 0.6]) {
+    for (const k of [-1, -0.5, 0, 0.5, 1]) {
       const t = k * side * size;
-      const score = crowd(s, from.x, from.y, from.yaw + t, id) - Math.abs(k + 1) * 0.5;
+      const score = crowd(s, from.x, from.y, from.yaw + t, id) - Math.abs(k + 1) * 0.4;
       if (score > best) { best = score; turn = t; }
     }
   }
@@ -127,10 +130,10 @@ export function planFall(s, T, id, sack, from, calm = false) {
     const run = Math.atan2(H.cvy, H.cvx);
     way = run + wrap(way - run) * 0.4;
   }
-  const push = FALL.push * K.push * (0.6 + 0.6 * force) * (calm ? 0.5 : 1);
+  const push = Math.min(0.18, FALL.push * K.push * (0.6 + 0.6 * force)) * (calm ? 0.5 : 1);
 
   return {
-    t0: T ? T.t0 : null, by: id || null, sack, kind, force, lands, span,
+    t0: T ? T.t0 : null, at: s.t, by: id || null, sack, kind, force, lands, span,
     stand: from.z, low: Math.min(from.z, K.low + (vary(seed, 5) - 0.5) * 0.06),
     yaw: from.yaw, toYaw: from.yaw + turn, pitch: from.pitch, roll: from.roll, fov: from.fov,
     toRoll: lean, knock, over, rest: calm ? lerp(from.pitch, rest, 0.5) : rest,
@@ -151,15 +154,17 @@ export function fallAt(F, t, out) {
   const since = t - F.lands;
   const b = rebound(since);
   // Up fast and ringing out.
-  const hit = (1 - Math.exp(-t * 30)) * Math.exp(-t * 7);
-  const tip = Math.sin(Math.PI * clamp(u * 0.95, 0, 1)) * (1 - 0.3 * u);
+  const hit = smooth(t / 0.1) * Math.exp(-Math.max(0, t - 0.1) * 7) * 0.6;
+  // Through the way over itself, which on a long struggle comes late.
+  const w = clamp((t - Math.max(0, F.lands - (F.sack ? F.lands : 0.7))) / Math.min(F.lands, F.sack ? F.lands : 0.7), 0, 1);
+  const tip = Math.sin(Math.PI * clamp(w * 0.95, 0, 1)) * (1 - 0.3 * w);
   const settle = smooth((u - 0.45) / 0.55 + Math.max(0, since) * 2);
   out.z = lerp(F.stand, F.low, d) + F.bounce * b;
   out.pitch = lerp(F.pitch, F.rest, smooth(u)) + F.knock * hit * 1.6 + F.over * tip * (1 - settle * 0.6) + F.bounce * 0.5 * b;
-  const rollIn = 0.35 * (1 - Math.exp(-t * 12)) + 0.65 * smooth(u * 1.1);
+  const rollIn = 0.3 * smooth(t / 0.25) + 0.7 * smooth(w * 1.1);
   out.roll = lerp(F.roll, F.toRoll, rollIn) + F.toRoll * 0.12 * b;
   out.yaw = lerp(F.yaw, F.toYaw, smooth(u * 1.05)) + F.jolt * hit * 1.6;
-  const go = 0.4 * (1 - Math.exp(-t * 10)) + 0.6 * smooth(u);
+  const go = 0.4 * smooth(t / 0.3) + 0.6 * smooth(u);
   out.dx = F.dx * go;
   out.dy = F.dy * go;
   out.fov = F.fov + F.wide * smooth(u * 1.5);
@@ -194,10 +199,13 @@ export function goDown(f, view, s, ctx, g, dt, cut) {
     FROM.roll = cut ? 0 : view.roll;
     FROM.z = cut ? Math.max(src.z, f.seen || 1.8) : view.z;
     const F = (f.fall = planFall(s, W.T, W.id, W.sack, FROM, !!ctx.calm));
-    // Carried over the ground with his body, from wherever the view was.
-    F.ox = src.x - (ctx.qbX ?? s.qb.x);
-    F.oy = src.y - (ctx.qbY ?? s.qb.y);
-    if (Math.hypot(F.ox, F.oy) > 3) F.ox = F.oy = 0;
+    // Carried over the ground with his eye, from wherever the view was.
+    // (Within 0.2 yd the world has carried the camera on already.)
+    const qx = ctx.qbX ?? s.qb.x, qy = ctx.qbY ?? s.qb.y;
+    F.ex = g.x - qx; F.ey = g.y - qy;
+    F.ox = src.x - g.x; F.oy = src.y - g.y;
+    const gap = Math.hypot(F.ox, F.oy);
+    if (gap > 3 || (gap <= 0.2 && ctx.eye)) F.ox = F.oy = 0;
     // First seen after the whistle, he is already down.
     f.since = cut ? F.lands + 0.3 : W.T ? clamp(s.t - W.T.t0, 0, F.lands) : 0;
     if (cut && !W.T) f.since = 0;
@@ -214,8 +222,12 @@ export function goDown(f, view, s, ctx, g, dt, cut) {
   f.free = true;
   f.what = "fall";
   const was = view.yaw;
-  view.x = (ctx.qbX ?? s.qb.x) + F.ox + P.dx;
-  view.y = (ctx.qbY ?? s.qb.y) + F.oy + P.dy;
+  const qx = ctx.qbX ?? s.qb.x, qy = ctx.qbY ?? s.qb.y;
+  // Once his body is left out there is no eye: keep the last offset from him.
+  if (!ctx.eye) F.lost = true;
+  else if (!F.lost) { F.ex = g.x - qx; F.ey = g.y - qy; }
+  view.x = qx + F.ex + F.ox + P.dx;
+  view.y = qy + F.ey + F.oy + P.dy;
   view.z = P.z;
   view.yaw = P.yaw;
   view.pitch = P.pitch;

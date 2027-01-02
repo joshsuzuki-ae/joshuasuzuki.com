@@ -15,14 +15,15 @@ import { fwdOf, B } from "../rig.js";
 const ROOM = { head: 0.95, trunk: 0.85, hand: 0.5, most: 1.4, out: 5, back: 0.8, turn: 2.5 };
 // The man held in front: yards from the eye to his helmet at the hit and
 // once down, how far round he may be brought, and seconds to get there.
-// `join`: yards a later man is kept off.
-export const FRONT = { near: 1.0, far: 1.2, sack: 0.15, most: 0.9, come: 0.3, turn: 4, slant: 0.35, join: 1.9 };
+// `join`: yards a later man is kept off. `edge`, `wide`: radians off the
+// middle of the picture that others keep to.
+export const FRONT = { near: 0.95, far: 1.1, sack: 0.1, most: 0.9, come: 0.3, turn: 5, slant: 0.25, join: 2.2, edge: 1.2, wide: 1.5 };
 const UP = [0, 0, 1];
 
 // The way his body faces over the ground, standing or lying.
 function facing(Q, b) {
   const f = fwdOf(Q.q[B.spine_03]);
-  const x = f[0] + (b.head[0] - b.pelvis[0]) * 1.5, y = f[1] + (b.head[1] - b.pelvis[1]) * 1.5;
+  const x = f[0] * 0.5 + (b.head[0] - b.pelvis[0]) * 2.5, y = f[1] * 0.5 + (b.head[1] - b.pelvis[1]) * 2.5;
   return Math.hypot(x, y) > 0.1 ? Math.atan2(y, x) : Q.yaw;
 }
 
@@ -60,7 +61,7 @@ export function createInside() {
     const want = clamp(wrap(way + Math.PI - seen.side * FRONT.slant - facing(Q, b)), -2.2, 2.2);
     H.turn = H.turn === null ? want * 0.5 : H.turn + clamp(wrap(want - H.turn), -FRONT.turn * dt, FRONT.turn * dt);
     const co = Math.cos(H.turn), si = Math.sin(H.turn);
-    H.px = (b.head[0] + b.chest[0]) / 2; H.py = (b.head[1] + b.chest[1]) / 2;
+    H.px = lerp(b.head[0], b.chest[0], 0.3); H.py = lerp(b.head[1], b.chest[1], 0.3);
     const far = (lerp(FRONT.near, FRONT.far, ease(fall)) + (seen.sack ? FRONT.sack : 0)) * k;
     // His nearest part sets the distance.
     let reach = 0;
@@ -106,6 +107,17 @@ export function createInside() {
       }
       const bx = (b.pelvis[0] + b.head[0]) / 2 - eye[0], by = (b.pelvis[1] + b.head[1]) / 2 - eye[1];
       let way = Math.hypot(bx, by) > 0.15 * k ? Math.atan2(by, bx) : H ? H.way : m.bearing;
+      // Anyone else stays out at the side of the picture or behind it.
+      if (seen) {
+        const off = wrap(way - seen.toYaw), least = m.lead ? FRONT.edge : FRONT.wide;
+        if (!H || H.front || H.side === undefined) {
+          const side = Math.abs(off) > 0.2 ? Math.sign(off) : -(seen.side || 1);
+          held.set(m.id, (H = { way, s: -1, side }));
+          if (Math.abs(off) < least) H.way = seen.toYaw + side * least;
+        }
+        const o = wrap(way - seen.toYaw) * H.side;
+        if (o < least && o > -2) way = seen.toYaw + H.side * least;
+      }
       if (H && !H.front) way = H.way + clamp(wrap(way - H.way), -ROOM.turn * dt, ROOM.turn * dt);
       else held.set(m.id, (H = { way, s: -1 }));
       H.way = way;

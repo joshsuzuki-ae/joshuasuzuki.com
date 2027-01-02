@@ -75,7 +75,7 @@ test("sacked, the view starts down with the hit, lands by the whistle and settle
 
 test("each tackle on a scramble falls its own way", () => {
   const pose = (o) => { const { s, T } = play(o); return fallAt(planFall(s, T, "d", false, FROM), 3, {}); };
-  const mid = (o) => { const { s, T } = play(o); const F = planFall(s, T, "d", false, FROM); return fallAt(F, F.lands * 0.4, {}); };
+  const mid = (o) => { const { s, T } = play(o); const F = planFall(s, T, "d", false, FROM); return fallAt(F, F.lands - Math.min(F.lands, 0.7) * 0.6, {}); };
   const hit = { kind: "hit", off: 0.3, close: 8, fall: "back" }, drag = { kind: "drag", off: 2.8, close: 2.5, fall: "forward", span: 1.3 };
   assert.ok(mid(hit).pitch > 0.05 && mid(drag).pitch < -0.1, "back off a hit in front, forward when dragged from behind");
   assert.ok(pose({ kind: "wrap", off: 1.5, fall: "side" }).roll < 0 && pose({ kind: "wrap", off: -1.5, fall: "side" }).roll > 0);

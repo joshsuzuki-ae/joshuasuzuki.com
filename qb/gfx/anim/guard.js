@@ -54,7 +54,7 @@ export function createDrawnGuard() {
       };
       let o = given && given.get(m.id);
       if (o) for (const p of [J.pelvis, J.chest, J.neck, J.head, ...J.arms.flatMap((A) => [A.sh, A.elbow, A.hand]), ...J.legs.flatMap((L) => [L.hip, L.knee, L.ankle, L.toe])]) { p[0] += o[0]; p[1] += o[1]; }
-      const r = wide && m.it.p.side === "D" ? room.push(m.id, J, eye, view, lens) : null;
+      const r = wide && (m.it.p.side === "D" || room.all) ? room.push(m.id, J, eye, view, lens) : null;
       if (r) o = o ? [o[0] + r[0], o[1] + r[1]] : r;
       list.push({ m, p: m.it.p, build: m.it.build, x: o ? o[0] : 0, y: o ? o[1] : 0, J });
     }
