@@ -27,7 +27,7 @@ import { driveWay } from "../../drive/space.js";
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, `gap` the room left
 // between the drawn trunks.
-const TUNE = { leanA: 0.6, leanB: 0.74, hipA: 0.83, hipB: 0.86, gap: 0.2, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.15, show: 0.72, lo: 0.44, hi: 0.82, most: 0.64, dbl: 0.05, dshare: 0.5, mdbl: 0 };
+const TUNE = { leanA: 0.6, leanB: 0.66, hipA: 0.83, hipB: 0.86, gap: 0.2, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.15, show: 0.72, lo: 0.44, hi: 0.82, most: 0.64, dbl: 0.05, dshare: 0.5, mdbl: 0 };
 // Radians round the blocker, off the line from the quarterback, that each
 // move has gained as it comes free in the shaped pocket.
 const ROUND = { speed: 1.05, power: 0.9, inside: 1.1, swim: 1.0 };
@@ -141,7 +141,7 @@ export function rep(spec) {
   // The hit lands just after the bodies are taken over, so that it is not
   // taken up into the handover.
   const hitAt = spec.enter ? 0.05 : 0.03;
-  let overAt = -1, lastReset = -1, farHigh = R() < (edge ? 0.2 : 0.4) ? 1 : 0, sideAt = 0;
+  let twPh = 0, twRate = 1, twGain = 1, overAt = -1, lastReset = -1, farHigh = R() < (edge ? 0.2 : 0.4) ? 1 : 0, sideAt = 0;
 
   const men = poses.map((P, k) => {
     const Sh = SHAPES[P.build], st = k ? rush : style.a;
@@ -188,6 +188,8 @@ export function rep(spec) {
     if (opens) { if (!won) api.move = name; api.moves.push(name); }
     if (won) return;
     men[B.by].gait.kick(2); men[1 - B.by].gait.kick(1);
+    if (opens) { twRate = 0.8 + R() * 0.4; twGain = 0.75 + R() * 0.45; }
+    let struckBy = null;
     if (B.hit) {
       // One hand of a man leaves at a time, and the grip the quarterback
       // sees stays put.
@@ -195,15 +197,28 @@ export function rep(spec) {
       const kind = !edge && B.hit[1] === "swim" ? "chop" : !k && lane === laneOf(side) ? "press" : B.hit[1];
       if (hand(k, lane ^ 1).u >= 1 && h.gOff < 0.3 && h.gMate < 0.3) {
         strike(h, kind, kind === "swim" ? 0.32 : 0.26, 1.0);
-        fit(k, lane);
+        fit(k, lane); struckBy = h;
         if (t - lastReset > 0.5) { lastReset = t; api.resets++; }
-        return;
       }
     }
-    if (t - lastReset > 0.7) {
+    if (!struckBy && t - lastReset > 0.7) {
       lastReset = t; api.resets++;
       if (R() < 0.25 && (!edge || farHigh || R() < 0.3)) { farHigh ^= 1; fit(0, laneOf(side) ^ 1); fit(1, laneOf(side) ^ 1); }
       else fit(B.by, R() < 0.5 ? 0 : 1);
+    }
+    // Grips move with the beat, the attacker's first, and then hold.
+    const shown = laneOf(side);
+    for (let j = 0; j < 4; j++) {
+      const k = j < 2 ? 0 : 1, lane = j & 1, h = hand(k, lane), mine = k === B.by;
+      const at = h === struckBy ? t : Math.max(t + (mine ? 0 : 0.06), h.until);
+      if (h !== struckBy && (h.due >= 0 || at - t > 0.15 || !mine && R() > 0.85)) continue;
+      const c = k ? (lane === shown ? CH.bou : CH.biu) : (lane === shown ? CH.aou : CH.aiu);
+      // The way the beat drives it, a hand's width or so, near its own place.
+      const du = B.v[c] - h.su * 0.6 + jit(0.6), dv = B.v[c + 1] - h.sv * 0.6 + jit(0.6);
+      const dl = hypot2(du, dv) || 1, go = (0.55 + R() * 0.3) / dl;
+      h.nu = clamp(h.su + du * go, -0.75, 0.75); h.nv = clamp(h.sv + dv * go, -0.75, 0.75);
+      h.nw = clamp(B.v[c + 3] * 0.6 + jit(0.5), -0.6, 0.6);
+      h.due = at; h.until = at + 0.18 + 0.2 + R() * 0.12;
     }
   }
   const beats = driveBeats(spec, () => side, CH, EXCHANGES, createBeats, R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
@@ -345,7 +360,9 @@ export function rep(spec) {
     const wf = t * (9.5 / tempo) + ph[0], wr = Math.sin(wf) * 0.7 + Math.sin(t * 6.1 + ph[1]) * 0.3, wr2 = Math.sin(wf - 1.1);
     const wk = to(Q.work, out || won ? 0 : ramp(t, 0.15, 0.45) * sat(Q.amp.x), 8);
     S.a.roll += 0.06 * wr2 * wk; S.b.roll += 0.06 * wr * wk; S.b.hip += 0.08 * Math.sin(wf * 1.15 + 2) * sg * wk; S.a.hip -= 0.04 * Math.sin(wf * 1.15 + 2) * sg * wk;
-    const tw = Math.sin(wf * 1.05 + 0.7); S.a.turn -= 0.3 * tw * wk; S.b.turn += 0.3 * Math.sin(wf * 1.05 + 1.2) * wk;
+    // Each exchange twists at its own pace and size.
+    twPh += DT * (10 / tempo) * twRate;
+    const tw = Math.sin(twPh + ph[0] + 0.7) * twGain; S.a.turn -= 0.3 * tw * wk; S.b.turn += 0.3 * Math.sin(twPh + ph[0] + 1.2) * twGain * wk;
     S.a.rise += 0.025 * wr * wk; S.b.rise -= 0.025 * wr2 * wk; S.a.pitch += 0.08 * wr2 * wk; S.b.pitch -= 0.06 * wr2 * wk;
     S.ang += (edge ? 0.08 : 0.14) * Math.sin(wf * 1.15 + 2) * wk; S.give = (0.0 + 0.07 * Math.sin(wf * 1.2 + ph[1]) + 0.5 * X[CH.gap]) * wk;
 
@@ -934,23 +951,20 @@ export function rep(spec) {
       const lat = m.lat[i]; lat[0] = -m.fw[1] * sg; lat[1] = m.fw[0] * sg;
       const c = (k ? (lane === shown ? CH.bou : CH.biu) : (lane === shown ? CH.aou : CH.aiu));
       const lock = k && lane === shown;
-      // A locked grip slides less far round.
-      const su = lock ? 0.8 : 1.2;
-      h.gAz = Hd[0] + X[c] * su * live; h.gEl = Math.min(lock ? 0.55 : 1.0, Hd[1] + X[c + 1] * (lock ? 1 : 1.25) * live);
+      // A grip shifts a short way on a beat and then holds its place. The
+      // locked grip the quarterback sees shifts least.
+      if (h.due >= 0 && t >= h.due) { h.su = h.nu; h.sv = h.nv; h.sw = h.nw; h.due = -1; }
+      const su = lock ? 0.8 : 1.1;
       h.inside = !k && lane === shown && !edge && live > 0.5;
-      if (h.inside) { h.gAz = clamp(Hd[0] + X[c] * 0.8, -0.5, 0.8); h.gEl = clamp(Hd[1] + X[c + 1] * 1.1, -0.6, 0.5); }
-      // Each hand keeps working its own way over the body.
-      const wk = Q.work.x * live, fw1 = t * (13 / Math.sqrt(tempo)) + ph[k] + (lane ? 2.6 : 0) + k * 1.3, u1 = Math.sin(fw1), v1 = Math.sin(fw1 * 0.87 + 1.2 + j);
-      h.gAz = lerp(h.gAz, (h.inside ? 0.1 : lock ? 1.5 : 0.5) + (h.inside ? 0.75 : lock ? 0.6 : 1.1) * u1, (lock ? 0.75 : 0.9) * wk); h.gEl = lerp(h.gEl, (lock ? 0.15 : 0.1) + (lock ? 0.65 : 0.95) * v1, (lock ? 0.8 : 0.9) * wk);
-      if (h.inside) h.gAz = clamp(h.gAz, -0.8, 0.7);
-      // The shown hands work down onto his arm and back up.
-      h.gArm = lane === shown ? lerp(Hd[2], smooth(0.4 + v1 * 1.3), wk) : Hd[2];
-      h.gFlare = 0.3 * v1 * wk + m.flare * (lock ? 0.7 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live;
-      h.low = lane === shown ? (k ? 0.6 : 1) : 0; h.gTwist = X[c + 3] * live + 0.5 * u1 * wk;
+      h.gAz = Hd[0] + h.su * su * live; h.gEl = Math.min(lock ? 0.55 : 0.9, Hd[1] + h.sv * su * live);
+      if (h.inside) { h.gAz = clamp(h.gAz, -0.5, 0.7); h.gEl = clamp(h.gEl, -0.6, 0.5); }
+      h.gArm = Hd[2];
+      h.gFlare = m.flare * (lock ? 0.7 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live;
+      h.low = lane === shown ? (k ? 0.6 : 1) : 0; h.gTwist = h.sw * live;
       if (w > 0 && !k && near) { h.gAz = lerp(h.gAz, 0.8, 1 - live); h.gEl = lerp(h.gEl, 0.2, 1 - live); }
       h.gArc = k && !near && !out ? S.arcW : 0;
       if (h.gArc > 0) h.arcA = S.arcA;
-      h.gUp = (k && !near ? -0.26 * S.rip : 0) + 0.08 * v1 * wk; h.gAway = k && !near ? 0.16 * S.rip : 0;
+      h.gUp = k && !near ? -0.26 * S.rip : 0; h.gAway = k && !near ? 0.16 * S.rip : 0;
       h.gMate = k && i === mateHand ? grip : 0;
       let off = 0;
       if (k) off = near ? S.loose : w > 0 ? ramp(w, 0.6, 1) * 0.8 : 0;

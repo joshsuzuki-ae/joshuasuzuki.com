@@ -128,8 +128,8 @@ test("a skipped run keeps its recorded contact, and replayed blocks ease in quic
   for (let i = 0; i < 60; i++) { s.t += DT; C.update({ state: s, dt: DT, frame: { steadyEye: true } }, pose); }
   const at = (t) => C.update({ state: { ...s, t, phase: "yac", tape: {} }, dt: DT, replay: true, frame: {} }, pose);
   Object.assign(s, { t: 4, phase: "dead", result: { kind: "run", yards: 5, oob: true } });
-  const e = at(1.25).get("o_LG");
+  const e = at(1.3).get("o_LG");
   assert.ok(e && e.kind === "block", "contact before the skip is kept");
-  assert.ok(e.w > 0.95, `weight ${e && e.w} after 0.15 s`);
+  assert.ok(e.w > 0.95, `weight ${e && e.w} after 0.2 s`);
   assert.equal(at(3).get("o_LG"), undefined);
 });

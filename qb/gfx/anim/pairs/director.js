@@ -67,7 +67,7 @@ const FRAME = 0.1;
 // Seconds a director may be behind the whistle and still carry on from
 // what it last saw. Further back, the play was skipped.
 const BEHIND = 0.25;
-const BLOCK_FADE = 0.12; // seconds a replayed block eases in over
+const BLOCK_FADE = 0.2; // seconds a replayed block eases in over
 
 // Lays one recorded entry over the pose a man would have.
 export function compose(e, base, out, way = e.way) {
@@ -311,7 +311,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     o.pre = pre;
     if (o.c.core.steps) for (const m of o.meta) m.steps = o.c.core.steps;
     // Recorded from the pose he was seen in, a block needs little easing in.
-    if (covers && block && (has || one)) for (const m of o.meta) m.fade = o.c.core.steps ? BLOCK_FADE * 1.5 : BLOCK_FADE;
+    if (covers && block && (has || one)) for (const m of o.meta) m.fade = BLOCK_FADE;
     if (o.c.core.clip) { memory.avoid = o.c.core.clip; for (const m of o.meta) m.clip = o.c.core.clip; }
     pairs.set(key, o);
     return o;
