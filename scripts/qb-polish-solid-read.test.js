@@ -1,7 +1,7 @@
 // Reading the lane a throw travels on solid bodies (qb/js/sim/lane-read.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step, leadPoint, autoThrowType, catchContest, readSnapshot } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, leadPoint, routeLead, autoThrowType, catchContest, readSnapshot } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { solveArc } from "../qb/js/sim/ball.js";
@@ -158,6 +158,14 @@ test("reading lanes ahead changes nothing about the throw", () => {
   LANE_READ.risk = (s, from, to, type) => ({ risk: type === "lob" ? 0.05 : 0.3 + 0.1 * Math.sin(to.x * 3 + to.y), pick: 0, by: s.defense[0].id, t: 0.4, x: 0, y: 0, z: 2 });
   forgetLanes();
   assert.equal(play(true), play(false));
+  // A lead kept for one moment follows a change of arm within it.
+  const s = snap();
+  const r = s.byId[ID];
+  lane(() => 0);
+  const was = leadPoint(s, r, "bullet");
+  s.knobs = { ...s.knobs, arm: s.knobs.arm * 0.8 };
+  assert.deepEqual(leadPoint(s, r, "bullet"), routeLead(s, r, "bullet"));
+  assert.notDeepEqual(was, routeLead(s, r, "bullet"));
 });
 
 test("switched off, the old reading comes back", () => {

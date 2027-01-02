@@ -122,6 +122,17 @@ const memo = { s: null, t: -1, print: 0, src: null, men: new Map() };
 function printOf(state) {
   let h = state.pressure.level === "hurried" ? 7 : state.pressure.level === "muddy" ? 5 : 3;
   if (state.platform === "dropping") h += 11;
+  else if (state.platform === "moving") h += 13;
+  if (state.knobs) h += (state.knobs.arm || 1) * 17;
+  // (On the run his feet set the arm, apart from where his body is going.)
+  const f = state.free;
+  if (f) {
+    h += 211;
+    const c = f.carry;
+    const p = f.throwPress && f.throwPress.carry;
+    if (c) h += (c.vx || 0) * 1.3 + (c.vy || 0) * 2.9 + (c.speed || 0) * 0.7;
+    if (p) h += 401 + (p.vx || 0) * 1.9 + (p.vy || 0) * 3.7 + (p.speed || 0) * 0.3;
+  }
   if (state.laneShut) h += 101;
   // (laneRisk allows for what is left of the windup.)
   if (state.throwQueue && state.throwQueue.releaseT !== undefined) h += 307 + state.throwQueue.releaseT;

@@ -565,6 +565,8 @@ test("a route is ready to be thrown once it is a quick one, or the receiver is p
   assert.ok(!routeReady({ route: { key: "dig", depth: "mid", idx: 0 } }) && routeReady({ route: { key: "dig", depth: "mid", idx: 1 } }), "the rest at the break");
   assert.ok(!routeReady({ route: { key: "screen", depth: "short", idx: 0 } }) && routeReady({ route: { key: "screen", depth: "short", idx: 1 } }), "a screen once he has slipped out");
   // The answer keys never throw a route before it is ready.
+  // (A key's time is the press; the route has to be ready when the ball leaves.)
+  const { windupOf } = await sim("key-clock.js");
   let n = 0;
   for (const [formation, concept, coverage] of [["gunTrips", "smash", "cover2"], ["ucDoubles", "yankee", "cover3"], ["gunTrey", "rbScreen", "cover1"], ["gunDoubles", "dagger", "cover4"]]) {
     const setup0 = setup(m, { seed: 7, formation, concept, kill: concept, coverage, auto: true });
@@ -572,7 +574,8 @@ test("a route is ready to be thrown once it is a quick one, or the receiver is p
     for (const rd of an.reads) {
       const s = m.engine.createSnap(setup0);
       m.engine.command(s, { type: "snap" });
-      while (s.phase === "live" && s.t < rd.idealT) m.engine.step(s);
+      const wind = windupOf(s), leaves = wind ? rd.idealT + wind + 1e-6 : rd.idealT;
+      while (s.phase === "live" && s.t < leaves) m.engine.step(s);
       if (s.phase !== "live") continue;
       assert.ok(routeReady(s.byId[rd.id]), `${concept}: read ${rd.n} keyed at ${rd.idealT.toFixed(2)} before his route was ready`);
       n++;
