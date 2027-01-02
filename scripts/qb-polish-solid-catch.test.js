@@ -15,6 +15,7 @@ import { CATCH_BODY, contestRoom, closeContest, arriveCatch, savedPick } from ".
 import { CATCH_RULES, catchRule } from "../qb/js/sim/solid-catch.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
 import { resolveCatch } from "../qb/js/sim/ball.js";
+import { createRng } from "../qb/js/sim/rng.js";
 
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover1Blitz", "cover6"];
 const PLAYS = ["verts", "smash", "yankee", "slantFlat", "longDig", "drift"];
@@ -179,7 +180,7 @@ test("a touch in the lane is kept, and a saved pick is a breakup", () => {
   const lane = { t: s.t, by: s.defense[0].id, kind: "tip", lane: true, out: { vx: 1, vy: 1, vz: 1 } };
   const a = copySnap(s);
   a.ballTouch = lane;
-  arriveCatch(a, a.rng);
+  arriveCatch(a, createRng("lane"));
   assert.equal(a.ballTouch, lane);
   const b = copySnap(s);
   b.ballTouch = { t: s.t, by: s.ball.meet.def, kind: "pick", part: "hands", force: 0.3, out: null, lane: false };
