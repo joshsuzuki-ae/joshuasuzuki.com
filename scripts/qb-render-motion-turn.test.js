@@ -4,7 +4,7 @@
 // keeps to the side he was turning to (qb/gfx/anim/layers/stance.js).
 // Where a give waits for the mesh (s.rpoRun.asked), his get-off is over by
 // then. The first test watches the whole line from the handoff on: out of
-// their pass sets the linemen turn smoothly and none of them spins round
+// their blocks the linemen turn smoothly and none of them spins round
 // through the backfield (qb/js/gameday/option-mesh.js and
 // qb/gfx/anim/layers/runblock.js).
 
@@ -41,8 +41,8 @@ const heading = (fk, face) => { const g = fk.gp; return face + Math.atan2(-(g[38
 // handoff is pressed. `runType` and `runSide`, when given, name the run
 // handed off.
 const GIVES = [
-  { date: "2027-01-07", book: "reid", at: 0.4 },
-  { date: "2027-01-18", book: "reid", at: 0.4, runType: "insideZone", runSide: -1 },
+  { date: "2027-01-07", book: "reid", at: 0.4, runType: "insideZone", runSide: -1 },
+  { date: "2027-01-18", book: "reid", at: 0.4 },
 ];
 
 // How each lineman's hips, and the way the game faces him, turn over the
