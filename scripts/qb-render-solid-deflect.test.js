@@ -69,16 +69,17 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, sta
   return { s, lb, r, x: lb.x, y: lb.y, facing: lb.facing, stay: stay && held, run, hide: new Set(others.map((p) => p.id)), done: () => { Object.assign(F, was); B.reach = reach; } };
 }
 
-function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
+function watch(opts, { fps = 60, after = 1, extra = {}, each, view = VIEW, eyes = false, sized = null } = {}) {
   const S = staged(opts), { s, lb, hide } = S, core = make(), motion = M.ctl.createBallMotion(), dt = 1 / fps;
   const out = { S, core, rows: [], up: 0, hand: Infinity, met: null };
   let now = 1, acc = 0, since = -1, film = null;
+  if (eyes) { extra = { ...extra, eyes: s.qb.id }; view = { ...VIEW, at: [s.ball.from.x, s.ball.from.y - 0.6, 1.9] }; }
   try {
     for (let i = 0; i < 400 && since < after; i++) {
       now += dt; acc += dt;
       while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else { M.engine.step(s, DT); if (S.stay) Object.assign(lb, S.stay); if (S.run) Object.assign(lb, { x: S.x, y: (S.y += S.run * DT), vx: 0, vy: S.run, facing: S.facing }); } if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
-      const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra };
-      const d = core.update(frame), ball = motion.step(frame, d, VIEW);
+      const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra, ...(sized ? { ballScale: sized(s) } : {}) };
+      const d = core.update(frame), ball = motion.step(frame, d, view);
       assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
       const m = core.men.get(lb.id), D = m.deflect && m.deflect.on ? m.deflect : null, h = d.info.get(lb.id).hands;
       assert.ok(m.fk.gp.every(Number.isFinite), "finite pose");
@@ -325,6 +326,74 @@ test("a defender with his back turned looks round for the ball, and is not fores
     assert.ok(met.head < 45 && met.head < before.head - 60, what);
     assert.ok(met.chest < 100 && met.chest < before.chest - 45, what);
     assert.ok(o.up > 0.8 && o.hand < 0.25, `${what}: up ${o.up}, hand ${o.hand}`);
+  }
+});
+
+test("a free rusher struck too soon to guard is foreseen taking it on the body", () => {
+  const F = M.body.FLIGHT_BODY, kinds = [];
+  for (const at of [3.1, 3.3, 3.5, 4.5]) {
+    const S = staged({ off: 0.05, at, z: 1.1, sure: -1, stay: true }), { s, lb } = S, b = s.ball;
+    try {
+      lb.rush = { phase: "free" };
+      M.body.launchBody(s, b, { targetId: s.receivers[0].id });
+      const m = b.lane.men.find((q) => q.id === lb.id);
+      Object.assign(m, { guards: true, held: false, done: true });
+      s.reaches = [];
+      const seen = M.read.strikes(s, lb, lb.x, lb.y, 0, 0, 0, 0.3, {});
+      let hit = null;
+      for (let i = 0; i < 30 && !hit; i++) { s.t += DT; hit = M.body.flightBody(s, DT); Object.assign(lb, S.stay, { rush: { phase: "free" } }); }
+      const k = s.ballTouch, e = k ? k.t - b.releaseT : NaN, what = JSON.stringify({ at, e, k });
+      assert.ok(k, what);
+      const early = k.part === "body" || k.part === "helmet";
+      if (early) assert.ok(e < F.guardRushFrom, what);
+      assert.equal(seen, early, what);
+      kinds.push(early);
+    } finally { S.done(); }
+  }
+  assert.ok(kinds.includes(true) && kinds.includes(false));
+});
+
+test("a miss by a man with his back turned has him looking round from the start", () => {
+  let first = null, turned = 0;
+  const o = watch({ off: 0.55, at: 19.8, len: 22, z: 1.3, sure: -1, stay: true, turn: Math.PI, looks: 1, alone: true, rolls: { go: 0, v: 0.5, w: 0.5 } }, { after: 0.3, each({ m }) {
+    const D = m.deflect && m.deflect.on ? m.deflect : null;
+    if (!D) return;
+    if (!first) first = { look: !!(D.r && D.r.look), round: D.round };
+    turned = Math.max(turned, Math.abs(D.turned || 0));
+  } });
+  const r = o.S.s.reaches.find((q) => q.id === o.S.lb.id), what = JSON.stringify({ r, first, turned, up: o.up, k: o.S.s.ballTouch });
+  assert.ok(r && r.look && r.hit === false, what);
+  assert.deepEqual(first, { look: true, round: true }, what);
+  assert.ok(turned > 0.5 && o.up > 0.8, what);
+});
+
+test("a ball met in the lane changes size gently and comes down toward true size", () => {
+  const sm = (t) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
+  // First Person's ramp in flight.
+  const ramp = (s) => {
+    const b = s.ball, t = s.t - b.releaseT, over = Math.min(0.25, b.T / 3);
+    return b.state === "air" ? 1 + 0.5 * sm(t / over) * sm((b.T - t) / over) : 1;
+  };
+  const pick = { pick: 5, off: 0.1, z: 1.1, rolls: { u: 0.2, keep: 0.1 } };
+  const run = (opts, eyes) => {
+    const rows = [];
+    const o = watch(opts, { after: 1, view: eyes ? VIEW : { ...VIEW, at: [26, -10, 30], perYard: 300 }, each({ ball, since }) {
+      if (ball) rows.push({ since, stage: ball.stage, k: ball.size / 0.31 });
+    }, sized: ramp, eyes });
+    let most = 0, after = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const d = Math.abs(rows[i].k / rows[i - 1].k - 1);
+      most = Math.max(most, d);
+      if (rows[i].since > 0) after = Math.max(after, d);
+    }
+    return { kind: o.S.s.ballTouch.kind, most, after, met: rows.find((r) => r.since >= 0).k, end: rows[rows.length - 1].k };
+  };
+  for (const eyes of [true, false]) {
+    const p = run(pick, eyes), t = run({ at: 4.5, len: 30, off: 0.2, z: 1.3 }, eyes), what = JSON.stringify({ eyes, p, t });
+    assert.equal(p.kind, "pick", what);
+    assert.ok(p.most < 0.07 && p.after < (eyes ? 0.018 : 0.026) && Math.abs(p.end - 1) < 0.01, what);
+    assert.ok(t.most < 0.07 && t.after < 0.02, what);
+    if (eyes) assert.ok(t.end < 1.2, what);
   }
 });
 
