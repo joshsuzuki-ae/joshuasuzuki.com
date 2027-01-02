@@ -40,10 +40,11 @@ export const DRIVE = {
   helper: { given: 1.15, found: 1.05, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   // The jolt through a block the ball carrier piles into (pile.js): its
   // size, the least a back's hit shows, yards the pair is knocked along
-  // and across, and radians the far man's pads come up. `back`: yd/s a
+  // and across, radians the far man's pads come up, and the size of what
+  // the struck man himself shows. `back`: yd/s a
   // block ahead of him loses ground at before the defender is shown
   // driving it there.
-  pile: { on: true, gain: 1, least: 0.7, go: 0.26, across: 0.22, rock: 0.38, back: [0.5, 1.4] },
+  pile: { on: true, gain: 1, least: 0.8, go: 0.3, across: 0.26, rock: 0.38, struck: 1, back: [0.5, 1.4] },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.

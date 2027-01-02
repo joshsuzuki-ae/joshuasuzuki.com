@@ -300,7 +300,28 @@ test("a ball carrier piling into a run block jolts both men", () => {
   const T = M.mate.mateTurn(M.mate.createMate(), "b", 1.7, s);
   assert.ok(T.pile && T.pile.hit > 0.3);
   assert.ok(M.mate.mateShape(T, 1, 0, {}).lean > M.mate.mateShape({ ...T, pile: null }, 1, 0, {}).lean + 0.05);
+  // Struck himself, he is the bump layer's.
+  s.bumps = [pile({ b: "c" })];
+  assert.equal(M.mate.mateTurn(M.mate.createMate(), "b", 1.7, s).pile, null);
+  assert.equal(M.pile.pileAt(s, "a", "b", 1.7), s.bumps[0], "and the pair still takes it");
   assert.equal(M.pile.drivePile(stage(null, "run").spec), null);
+});
+
+test("a man held in a run block is jolted by the block alone", () => {
+  const r = { a: "q", b: "a", t0: 1.5, t1: 1.7, kind: "pile", nx: 0, ny: 1, force: 1, side: 1 };
+  const held = { kind: "block", role: "blocker", partner: "b" }, { pileCovers } = M.pile;
+  const { s } = stage(fightOf(same(1), { kind: "run" }), "run");
+  s.t = 1.5;
+  assert.ok(pileCovers(s, r, held));
+  assert.ok(pileCovers(s, { ...r, b: "b" }, { kind: "block", role: "rusher", partner: "a" }));
+  assert.ok(!pileCovers(s, r, null) && !pileCovers(s, r, { ...held, kind: "release" }), "a free man is the bump layer's");
+  assert.ok(!pileCovers(s, { ...r, kind: "hit" }, held));
+  const pass = stage(fightOf()).s;
+  pass.t = 1.5;
+  assert.ok(!pileCovers(pass, r, held), "so is a man in pass protection");
+  assert.ok(!pileCovers(stage(null, "run").s, r, held));
+  M.read.DRIVE.pile.on = false;
+  try { assert.ok(!pileCovers(s, r, held)); } finally { M.read.DRIVE.pile.on = true; }
 });
 
 test("a run block driven back toward the ball carrier shows the defender winning", () => {
