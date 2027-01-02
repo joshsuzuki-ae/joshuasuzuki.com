@@ -14,6 +14,7 @@ import { BENDS, rivalShare, paceX, paceY } from "./drawn.js";
 import { createFeet, resetFeet, feetOn, keepIn, stepFeet, pivot, rollOut, layFeet } from "./feet.js";
 import { createDive, resetDive, beginDive, stepDive, layDive } from "./dive.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
+import { keepStep, layClear, trims } from "./apart-solid.js";
 import { partOf, leaveDuel } from "./contest.js";
 import { joinRec, recStyle, recPicked, recGoing, recTurn, recMeet, recHands, recReach, recEnded, recMiss, recTrunk, recLost, recSpread, recTug, recPull, REC } from "./contest-rec.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
@@ -134,8 +135,8 @@ function read(C, m, F, f) {
   const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux;
   g.stray = ex * rx + ey * ry;
   g.speed = Math.max(sp, now * 0.8); g.src = wrap(src - line);
-  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T;
-  if (C.duel && C.duel.on && recStyle(C, C.duel)) g.foe = Math.min(g.foe, 0.6); g.flip = f.flip; g.true = f.own;
+  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T; g.flip = f.flip; g.true = f.own;
+  if (C.duel && C.duel.on && recStyle(C, C.duel)) g.foe = Math.min(g.foe, 0.6);
   g.lifts = BENDS && !C.def && f.rec === m.it && f.rival < 0.15 && C.far < 1.9 && !C.beaten;
   C.lat = -dx * ry + dy * rx;
   // Which catch it is hangs on where the simulation has him, one step on,
@@ -447,6 +448,7 @@ function going(C, m, F, f, dt, cut) {
     stepFeet(C, m, F, f, dt, cut, free(I));
     gx = keepIn(C, m, f, gx);
   }
+  if (f.duel && f.duel.live) { REC.g[0] = gx; REC.g[1] = gy; keepStep(C, m, F, f, REC.g, C.pred.x, C.pred.y, left); gx = REC.g[0]; gy = REC.g[1]; }
   C.apart.gx = gx; C.apart.gy = gy;
   const placeW = C.screen ? 1 - smooth(0.08, Math.max(0.3, Math.min(0.8, C.span)), left) : lerp(1 - smooth(lead(C, 0.1), lead(C, C.def ? 0.7 : 1.0), left), 1, quick);
   C.apart.ramp = placeW;
@@ -851,7 +853,7 @@ export function poseTrunk(C, m, F, f, dt) {
       sx = sh[0]; sz = sh[2]; sy += dy;
       // Giving way to the other man, he leans less into him.
       const Ap = C.apart;
-      if (Ap.on > 0.01) {
+      if (Ap.on > 0.01 && !trims(f)) {
         const c = Math.cos(m.frame.face), sn = Math.sin(m.frame.face), g = Ap.on * smooth(0.3, 0.85, Ap.give);
         const ax = -Ap.ax * sn + Ap.ay * c, az = Ap.ax * c + Ap.ay * sn, into = Math.min(0, sx * ax + sz * az);
         sx -= ax * into * g; sz -= az * into * g;
@@ -912,7 +914,7 @@ export function poseTrunk(C, m, F, f, dt) {
     o.shift[0] += (sx - o.shift[0]) * e; o.shift[1] += (sy - o.shift[1]) * e; o.shift[2] += (sz - o.shift[2]) * e;
     o.lift = lift; o.knee = knee; o.w = w;
     C.posed = true;
-    layTrunk(sk, base, fk, o);
+    if (f.duel && f.duel.live) layClear(C, m, F, f, o, dt); else layTrunk(sk, base, fk, o);
   } else C.posed = false;
 
   const ew = C.eyes * live;
@@ -1084,12 +1086,13 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
       if (C.two >= 1 && solo <= 0.01) C.one = -1;
     }
     const ideal = [S.at[0] * sx * A, clamp(raw[1], -1.1 * A, 0.95 * A), S.at[2] * A];
-    const room = C.quick > 0.5 ? 0 : ROOM;
+    const duel = C.duel && C.duel.on ? C.duel.w : 0;
+    // A shared ball is met a little nearer the chest.
+    const room = C.quick > 0.5 ? 0 : ROOM * (1 - 0.2 * duel);
     // Over the shoulder, where the drawn ball follows the hands, they hold
     // nearer the spot beside the helmet.
     const over = S === OVER, follow = over && !C.beaten ? 0.6 - 0.4 * C.room : 0.6;
     // (A defender stretches a little further for a ball that bends less to him.)
-    const duel = C.duel && C.duel.on ? C.duel.w : 0;
     const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : C.def && C.g.true ? 0.16 : 0.06 + 0.1 * C.past + 0.1 * duel) * A * C.lock, room);
     if (over) reachOut(goal, sx, A, C.lock * (1 - duel));
     // Just short of a ball that gets by him.

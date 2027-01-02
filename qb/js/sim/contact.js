@@ -14,13 +14,13 @@
 // State a picture may read: s.catchInfo.style and .z, s.moves, s.misses,
 // s.breakdowns and s.tackle.
 
+import { TRAFFIC, trafficOn, seeTraffic, trafficCost, laneTaken, bendRound, fanAim, moveBlocked, beginPass, passDue, passStep, endPass, slideBy } from "./carry-lanes.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos, exp, log } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { moveDir, steer, brake, speedOf } from "./players.js";
 import { createRng } from "./rng.js";
 import { studiedUntil } from "./unseen.js";
-import { TRAFFIC, trafficOn, seeTraffic, trafficCost, laneTaken, bendRound, fanAim, moveBlocked, beginPass, passDue, passStep, endPass, slideBy } from "./carry-lanes.js";
 import { roomOnto } from "./solid-catch.js";
 
 export const CONTACT = {

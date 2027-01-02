@@ -9,9 +9,14 @@ export const BUMP = {
   dv: 4, // yd/s change of velocity that counts as a full blow
   full: 0.6, // recorded force that counts as a full blow
   swerve: 0.12, // radians of lean into a detour
-  tied: 0.7,
+  tied: 0.7, // share of a shove a man tied up in a block shows
   passer: 0.7, // share a scrambling quarterback shows with the ball in both hands
-  escape: 0.6, // share a carrier shows of a blow he is already moving away from // share of a shove a man tied up in a block shows
+  escape: 0.6, // share a carrier shows of a blow he is already moving away from
+  shift: 0.4, // share of the keyed hip shift shown
+  most: 0.04, // most body yards the hips move off his spot
+  room: 0.5, // body yards kept between his trunk and a neighbour's
+  into: 0.3, // and between a piling carrier's and the man he drives into
+  ease: 0.03, // half-life in seconds of the easing over all that is asked
   after: 1.25, // seconds a reaction may outlast the touch
   // Least and most strength each kind shows.
   brush: [0.4, 1], bump: [0.45, 1], hit: [0.8, 1.1], jam: [0.55, 1], pile: [0.75, 1.1],
@@ -127,15 +132,15 @@ export const createAsk = () => ({
   dip: 0, // left shoulder dropped, radians
   shrug: 0,
   bal: 0, // arms thrown out for balance
-  tuck: 0, tuckArm: 0, // one arm drawn in
+  tuck: [0, 0], // each arm drawn in
   reach: [0, 0], who: null, brace: 0, // hands onto another man
   cx: 0, cy: 0, step: 0, foot: 0, // a catching step
   w: 0,
 });
 export function clearAsk(A) {
   A.lx = A.ly = A.hx = A.hy = A.dx = A.dy = A.sink = A.twist = A.hips = A.look = A.dip = A.shrug = 0;
-  A.bal = A.tuck = A.brace = A.cx = A.cy = A.step = A.w = 0;
-  A.reach[0] = A.reach[1] = 0; A.who = null;
+  A.bal = A.brace = A.cx = A.cy = A.step = A.w = 0;
+  A.reach[0] = A.reach[1] = A.tuck[0] = A.tuck[1] = 0; A.who = null;
   return A;
 }
 
@@ -153,7 +158,7 @@ function hands(A, H, l, r, brace = 0) {
   A.reach[0] = l; A.reach[1] = r; A.who = H.who; A.brace = brace;
 }
 // The head lags a blow and then follows it through.
-const whip = (u) => -jolt(u, 0.09, 0.18) + 0.7 * jolt(u - 0.14, 0.12, 0.3);
+const whip = (u) => -jolt(u, 0.13, 0.22) + 0.7 * jolt(u - 0.18, 0.16, 0.3);
 
 // Adds what H asks at `t`. `ball`: he carries the ball in his right arm.
 export function askHit(A, H, t, ball) {
@@ -177,41 +182,41 @@ export function askHit(A, H, t, ball) {
       A.sink += 0.035 * k * e;
       A.look -= roll * 0.3 * k * e;
       nod(A, px, py, 0.12 * k * whip(u));
-      if (e * k > A.tuck && !(ball && near === 1)) { A.tuck = Math.min(1, e * k); A.tuckArm = near; }
+      if (!(ball && near === 1)) A.tuck[near] = Math.max(A.tuck[near], Math.min(1, e * k));
       A.w = Math.max(A.w, e);
       break;
     }
     case "bump": {
-      const e = jolt(u, 0.11, 0.42), back = jolt(u - 0.26, 0.14, 0.28);
+      const e = jolt(u, 0.13, 0.42), back = jolt(u - 0.26, 0.14, 0.28);
       lean(A, px, py, (0.36 * e - 0.1 * back) * k);
       shift(A, px, py, 0.07 * k * jolt(u - 0.02, 0.1, 0.5));
       nod(A, px, py, 0.28 * k * whip(u));
       A.twist += roll * 0.34 * k * e;
       A.sink += 0.06 * k * swell(u - 0.03, 0.1, 0.05 + hold, 0.4);
-      A.bal = Math.max(A.bal, 0.55 * k * swell(u - 0.04, 0.14, 0.08, 0.4));
+      A.bal = Math.max(A.bal, 0.55 * k * swell(u - 0.04, 0.18, 0.06, 0.4));
       catchStep(A, H, 0.17 * k * swell(u, 0.06, 0.2, 0.3));
       A.w = Math.max(A.w, e);
       break;
     }
     case "hit": {
-      const e = jolt(u, 0.11, 0.6), long = swell(u, 0.12, 0.3 + hold, 0.55);
+      const e = jolt(u, 0.14, 0.6), long = swell(u, 0.15, 0.27 + hold, 0.55);
       // Knocked over, he fights back past upright and wobbles out.
       const sway = Math.sin((u - 0.2) * 11) * smooth(0.15, 0.35, u) * (1 - smooth(0.55, 1.0, u));
-      lean(A, px, py, (0.5 * e + 0.14 * long) * k);
+      lean(A, px, py, (0.46 * e + 0.12 * long) * k);
       lean(A, -py, px, 0.16 * k * sway * sd);
       shift(A, px, py, 0.11 * k * swell(u - 0.02, 0.14, 0.15, 0.6));
-      nod(A, px, py, 0.4 * k * whip(u));
+      nod(A, px, py, 0.3 * k * whip(u));
       A.twist += roll * (0.4 * e + 0.2 * long) * k + 0.15 * sway * k;
       A.hips += roll * 0.25 * k * long;
       A.sink += 0.11 * k * long;
       A.look -= roll * 0.35 * k * long;
-      A.bal = Math.max(A.bal, Math.min(1, 1.05 * k * swell(u - 0.03, 0.16, 0.3 + hold, 0.5)));
+      A.bal = Math.max(A.bal, Math.min(1, 1.05 * k * swell(u - 0.03, 0.2, 0.26 + hold, 0.5)));
       catchStep(A, H, 0.24 * k * swell(u, 0.06, 0.45, 0.35));
       A.w = Math.max(A.w, long);
       break;
     }
     case "jam": {
-      const e = jolt(u, 0.11, 0.4), on = swell(u, 0.15, 0.14 + hold, 0.32);
+      const e = jolt(u, 0.12, 0.4), on = swell(u, 0.17, 0.12 + hold, 0.32);
       const square = smooth(0.55, 0.85, H.front);
       if (H.giver) {
         // He punches through and takes the shock in his chest.
@@ -228,7 +233,7 @@ export function askHit(A, H, t, ball) {
         nod(A, px, py, 0.3 * k * whip(u));
         A.twist += roll * 0.35 * k * on;
         A.sink += 0.04 * k * on;
-        const sw = swell(u - 0.04, 0.15, 0.08 + hold, 0.3) * 0.85, far = sw * square * 0.7;
+        const sw = swell(u - 0.03, 0.17, 0.08 + hold, 0.3) * 0.85, far = sw * square * 0.7;
         hands(A, H, near ? far : sw, near ? sw : far, 1);
       }
       A.w = Math.max(A.w, on);
@@ -310,4 +315,43 @@ export function askSwerve(A, v, head, speed) {
   lean(A, -Math.sin(head), Math.cos(head), k);
   A.twist += k * 0.9;
   A.look += k * 1.2;
+}
+
+// Eases all that is asked of a body, so that blows landing together, a
+// change in who has him or room taken away never jerk him.
+const CH = ["lx", "ly", "hx", "hy", "dx", "dy", "sink", "twist", "hips", "look", "dip", "shrug", "bal"];
+const NC = CH.length, ALL = NC + 2;
+export const createEase = () => ({ x: new Float64Array(ALL), v: new Float64Array(ALL), busy: false });
+export function resetEase(E) { E.x.fill(0); E.v.fill(0); E.busy = false; }
+// Up to `knee` as asked, then bending over toward `most`.
+const cap = (x, knee, most) => {
+  const a = Math.abs(x);
+  if (a <= knee) return x;
+  const r = most - knee;
+  return Math.sign(x) * (knee + r * Math.tanh((a - knee) / r));
+};
+const G = new Float64Array(ALL);
+export function easeAsk(E, A, w, dt, snap) {
+  const l = Math.hypot(A.lx, A.ly), kl = l > 1e-6 ? cap(l, 0.45, 0.72) / l : 1;
+  const h = Math.hypot(A.hx, A.hy), kh = h > 1e-6 ? cap(h, 0.25, 0.42) / h : 1;
+  A.lx *= kl; A.ly *= kl; A.hx *= kh; A.hy *= kh;
+  A.twist = cap(A.twist, 0.5, 0.78); A.hips = cap(A.hips, 0.3, 0.48); A.look = cap(A.look, 0.4, 0.6);
+  A.sink = cap(A.sink, 0.12, 0.18); A.dip = cap(A.dip, 0.28, 0.4); A.shrug = cap(A.shrug, 0.2, 0.3); A.bal = Math.min(1, A.bal);
+  for (let i = 0; i < NC; i++) G[i] = A[CH[i]] * w;
+  G[NC] = A.tuck[0] * w; G[NC + 1] = A.tuck[1] * w;
+  const y = 1.3863 / BUMP.ease, e = Math.exp(-y * dt), ya = y * 0.7, ea = Math.exp(-ya * dt);
+  let busy = false;
+  for (let i = 0; i < ALL; i++) {
+    const g = G[i];
+    if (snap) { E.x[i] = g; E.v[i] = 0; }
+    else {
+      const arm = i >= NC - 1, k = arm ? ya : y, d = arm ? ea : e;
+      const j0 = E.x[i] - g, j1 = E.v[i] + j0 * k;
+      E.x[i] = d * (j0 + j1 * dt) + g; E.v[i] = d * (E.v[i] - j1 * k * dt);
+      if (Math.abs(E.x[i]) + Math.abs(E.v[i]) * 0.05 > 2e-3) busy = true;
+    }
+    if (i < NC) A[CH[i]] = E.x[i]; else A.tuck[i - NC] = E.x[i];
+  }
+  E.busy = busy;
+  if (!busy && !snap && w <= 0) resetEase(E);
 }

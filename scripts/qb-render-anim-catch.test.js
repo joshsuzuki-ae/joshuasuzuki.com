@@ -21,6 +21,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", styles: "gfx/anim/layers/catch/styles.js",
     body: "gfx/anim/layers/catch/body.js", drawn: "gfx/anim/layers/catch/drawn.js", ctl: "gfx/anim/ball.js", ball: "js/sim/ball.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js",
     tail: "fp/js/incompletion-tail.js", view: "fp/js/view.js", flight: "gfx/anim/layers/catch/flight.js",
+    solid: "js/sim/solid.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -38,6 +39,31 @@ function snap(spec) {
 const DROP = { date: "2027-01-13", book: "mccarthy", pick: "o_RB", at: 3.8 };
 const HIGH = { date: "2027-01-10", book: "mccarthy", pick: "o_X", at: 2.6 };
 const PICKED = { date: "2027-01-06", book: "reid", pick: "o_H", at: 2.2 };
+// On snaps with solid bodies, the first of these that still ends that way.
+const SOLID_PICKS = [
+  { date: "2027-01-18", book: "shanahan", pick: "o_Z", at: 2.4 },
+  { date: "2027-01-24", book: "mcvay", pick: "o_Z", at: 3.2 },
+  { date: "2027-02-03", book: "reid", pick: "o_Y", at: 3.2 },
+  { date: "2027-02-05", book: "mccarthy", pick: "o_Z", at: 2.4 },
+  { date: "2027-01-02", book: "mcvay", pick: "o_Y", at: 1.6 },
+];
+const SOLID_DROPS = [DROP, { date: "2026-12-28", book: "reid", pick: "o_RB", at: 3.2 }, { date: "2027-01-11", book: "johnson", pick: "o_F", at: 3.2 }];
+
+// Runs `fn` on snaps without solid bodies, where the older behavior holds.
+function unsolid(fn) {
+  const was = M.solid.SOLID.on;
+  M.solid.SOLID.on = false;
+  try { return fn(); } finally { M.solid.SOLID.on = was; }
+}
+function ending(list, kind) {
+  const spec = list.find((q) => {
+    const play = snap(q), s = play.state;
+    for (let i = 0; i < 1200 && !play.over && s.phase !== "yac"; i++) play.tick();
+    return s.solid && s.ballTouch && !s.ballTouch.lane && s.ballTouch.kind === kind;
+  });
+  assert.ok(spec, `no ${kind} left among the snaps listed`);
+  return spec;
+}
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const mid = (h) => [0, 1, 2].map((i) => (h[0][i] + h[1][i]) / 2);
@@ -135,27 +161,45 @@ test("hands meet the ball, the back stays in range and the carry takes over", ()
 });
 
 test("an interception and a drop are played through", () => {
-  let on = false;
-  const pick = watch("pick", { fps: 30, each: ({ d, s }) => { if (s.ball.state === "air" && d.men.some((m) => m.reach && m.reach.on)) on = true; } });
-  assert.ok(on, "a defender going for it says so in m.reach.on");
-  assert.ok(pick.who.startsWith("d_"));
-  assert.equal(pick.mode, "held");
-  assert.ok(!pick.core.men.get(pick.who).reach.on);
-  assert.ok(pick.gap < slack(0.25), `pick gap ${pick.gap}`);
-  let off = NaN;
-  const drop = watch(DROP, { fps: 30, after: 1.4, extra: { tail: true }, each: ({ core, s, d, since, ball }) => {
-    if (since > 0.55 && Number.isNaN(off)) {
-      const C = core.men.get(s.throwInfo.targetId).catcher, i = d.info.get(s.throwInfo.targetId);
-      assert.ok(C.round, "he turns after the ball");
-      const b = ball ? { x: ball[0], y: ball[1] } : M.tail.sampleTailBall(s.incompleteTail, 0.8), a = Math.atan2(i.look[1], i.look[0]) - Math.atan2(b.y - i.eye[1], b.x - i.eye[0]);
-      off = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
-    }
-  } });
-  assert.ok(off < 1.2, `looks ${off} rad off the dropped ball`);
-  assert.equal(drop.mode, "miss");
-  assert.ok(drop.gap < slack(0.25, 0.4), `drop gap ${drop.gap}`);
-  const m = drop.core.men.get(drop.who);
-  assert.ok(!m.catcher.mode || m.catcher.mode === "out");
+  const picked = (spec, going) => {
+    const on = new Set();
+    const pick = watch(spec, { fps: 30, each: ({ d, s }) => { if (s.ball.state === "air") for (const m of d.men) if (going(m)) on.add(m.id); } });
+    assert.ok(pick.who.startsWith("d_"));
+    assert.equal(pick.mode, "held");
+    assert.ok(!pick.core.men.get(pick.who).reach.on);
+    assert.ok(pick.gap < slack(0.25), `pick gap ${pick.gap}`);
+    return { pick, on };
+  };
+  const dropped = (spec) => {
+    let off = NaN;
+    const drop = watch(spec, { fps: 30, after: 1.4, extra: { tail: true }, each: ({ core, s, d, since, ball }) => {
+      if (since > 0.55 && Number.isNaN(off)) {
+        const C = core.men.get(s.throwInfo.targetId).catcher, i = d.info.get(s.throwInfo.targetId);
+        assert.ok(C.round, "he turns after the ball");
+        const b = ball ? { x: ball[0], y: ball[1] } : M.tail.sampleTailBall(s.incompleteTail, 0.8), a = Math.atan2(i.look[1], i.look[0]) - Math.atan2(b.y - i.eye[1], b.x - i.eye[0]);
+        off = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+      }
+    } });
+    assert.ok(off < 1.2, `looks ${off} rad off the dropped ball`);
+    assert.equal(drop.mode, "miss");
+    assert.ok(drop.gap < slack(0.25, 0.4), `drop gap ${drop.gap}`);
+    const m = drop.core.men.get(drop.who);
+    assert.ok(!m.catcher.mode || m.catcher.mode === "out");
+  };
+  unsolid(() => {
+    assert.ok(picked("pick", (m) => m.reach && m.reach.on).on.size, "a defender going for it says so in m.reach.on");
+    dropped(DROP);
+  });
+  // With solid bodies he goes for it in the contest the engine recorded.
+  const { pick, on } = picked(ending(SOLID_PICKS, "pick"), (m) => {
+    const C = m.catcher;
+    return m.reach && C && C.mode === "go" && C.duel && C.duel.on && C.hands * C.live > 0.5;
+  });
+  assert.ok(on.has(pick.who), "the defender who picks it goes up for it in the contest");
+  const m = pick.core.men.get(pick.who);
+  assert.equal(m.catcher.duel.kind, "pick");
+  assert.ok(!m.catcher.mode || m.catcher.mode === "out", "the carry takes over");
+  dropped(ending(SOLID_DROPS, "drop"));
 });
 
 test("slow motion, low frame rates, enlarged figures and a pause", () => {
