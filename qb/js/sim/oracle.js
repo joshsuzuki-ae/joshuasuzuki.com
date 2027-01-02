@@ -7,7 +7,7 @@ import { hypot } from "./math.js";
 import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
 import { SOUND_SHARE, SOUND_INT, isTrap, LEAD } from "./read-ladder.js";
 import { leadTrace, traceLead, leadOf, leadJudged } from "./key-lead.js";
-import { touchedInLane, steadyLanes, clearAnswer } from "./lane-read.js";
+import { touchedInLane, steadyLanes, clearAnswer, laneScan } from "./lane-read.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -325,8 +325,6 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, lef
   return out;
 }
 
-const GLANCE = { glance: true };
-
 export function analyzeSnap(setup, opts = {}) {
   newKey();
   const variants = opts.variants ?? 5;
@@ -349,6 +347,10 @@ export function analyzeSnap(setup, opts = {}) {
   let sackT = Infinity;
   let tick = 0;
   const wanted = scanOnly(scan, routeReady);
+  // Lanes are read only as far as a moment can be chosen (`last`, below).
+  const unbounded = scan.drop.shovel || scan.drop.ride || scan.screen || scan.reads.some((rd) => scan.byId[rd.id] && scan.byId[rd.id].route && scan.byId[rd.id].route.key === "screen");
+  const kept = new Set(scan.reads.map((rd) => rd.id));
+  const glance = laneScan(unbounded ? Infinity : Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH)) + scan.knobs.rhythmWidth + wind + 0.15, (r) => kept.has(r.id) && routeReady(r));
   const trace = leadTrace(scan);
   const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
@@ -359,12 +361,12 @@ export function analyzeSnap(setup, opts = {}) {
     }
     if (trace && scan.t >= traceFrom) traceLead(trace, scan);
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
-      for (const s of readSnapshot(scan, wanted, GLANCE)) {
+      for (const s of readSnapshot(scan, wanted, glance)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
         const c = { t: scan.t - wind, open: s.open, depth: s.depth };
-        if (s.look !== undefined) Object.assign(c, { look: s.look, risk: s.risk });
+        if (s.look !== undefined) Object.assign(c, { look: s.look, risk: s.risk, held: !!s.held });
         curves.get(s.id).push(c);
       }
     }
