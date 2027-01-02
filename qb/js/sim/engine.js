@@ -17,6 +17,7 @@ import { runsRoute, planRoute, runOn, runStep, routeAhead, trackBreaks, settleBr
 import { startCover, COVER } from "./cover-move.js";
 import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, missed, startTackle, struggleStep } from "./contact.js";
 import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from "./contact.js";
+import { escortReturn } from "./carry-lanes.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
 import { shareMen, missedMan } from "./screen-play.js";
@@ -6211,7 +6212,7 @@ function yacStep(state, dt) {
   if (offenseBall && state.screen) screenStep(state, c, dt);
   if (offenseBall) escortBlocks(state, c);
   if (body && offenseBall) afterCatch(state, c, dt);
-  for (const p of offenseBall ? [] : state.defense) {
+  for (const p of offenseBall || (body && escortReturn(state, c, chasers, dt)) ? [] : state.defense) {
     if (p.id === c.id) continue;
     // Teammates escort toward the nearest threat.
     let near = null;
