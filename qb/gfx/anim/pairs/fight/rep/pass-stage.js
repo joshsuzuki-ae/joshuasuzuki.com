@@ -3,6 +3,7 @@
 import { replayed, tackleAt } from "../../../sim-read.js";
 import { scrambling } from "../../../../../js/gameday/free-animation.js";
 import { sat } from "../../math.js";
+import { drawnDx, drawnDy } from "../../drive/sway.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
 const shows = new WeakMap();
@@ -26,7 +27,7 @@ export function createStage(spec) {
       const live = !replayed(s), r = rush(), shown = shows.get(s);
       for (const p of s.offense) {
         if (!p || p === a || p === s.qb || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.down > 0) continue;
-        const dx = (p.x - a.x) / scale, dy = (p.y - a.y) / scale, al = dx * fx + dy * fy, ac = -dx * fy + dy * fx, d = Math.abs(ac);
+        const dx = drawnDx(s, a, p) / scale, dy = drawnDy(s, a, p) / scale, al = dx * fx + dy * fy, ac = -dx * fy + dy * fx, d = Math.abs(ac);
         if (d > 4.5 || al < -3 || al > 3) continue;
         const k = live && p.block, liner = p.pos === "OL" || !!k;
         const free = !!k && !k.engaged && !k.rusherId && (p.pos === "OL" || !!k.help);
@@ -48,7 +49,7 @@ export function createStage(spec) {
       for (const p of s.offense) {
         const k = p && p !== a && p.block;
         if (!k || p.pos !== "OL" || !k.help || k.rusherId || k.role === "out" || (k.dbl && k.dbl !== b.id)) continue;
-        const dx = (p.x - a.x) / scale, dy = (p.y - a.y) / scale, d = k.dbl === b.id ? 0 : hypot2(dx, dy);
+        const dx = drawnDx(s, a, p) / scale, dy = drawnDy(s, a, p) / scale, d = k.dbl === b.id ? 0 : hypot2(dx, dy);
         if (d < best) { best = d; side = -dx * fy + dy * fx > 0 ? 1 : -1; }
       }
       return side;
@@ -67,7 +68,7 @@ export function createStage(spec) {
     bearing() {
       const s = stateOf(spec), q = s && s.qb;
       if (!q || !a || !Number.isFinite(q.x)) return 0;
-      return Math.atan2(-(a.x - q.x), Math.max(0.5, a.y - q.y));
+      return Math.atan2(-drawnDx(s, q, a), Math.max(0.5, drawnDy(s, q, a)));
     },
     // Whether this is protection on a called screen, where holds are short.
     brief: !!S,
