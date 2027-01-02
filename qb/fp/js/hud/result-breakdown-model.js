@@ -6,6 +6,7 @@ import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manO
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
 import { screenNotes, screenSection } from "./screen-card-model.js";
 import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
+import { pressedAt, otherCatchNote, isShovel } from "./result-facts.js";
 import { later } from "../../../js/app/play-moment.js";
 
 const TIMING = {
@@ -25,7 +26,7 @@ function timingOf(c) {
   const k = c.checks;
   if (!c.throw || !k.timing) return null;
   if (c.moving) return ["On the move", ""];
-  if (k.verdict === "late") return k.keeps || k.lateBy <= LATE ? ["A hair late", ""] : ["Late", k.lateBy > 0.8 ? "bad" : "warn"];
+  if (k.verdict === "late") return k.keeps || k.lateBy <= LATE ? ["A hair late", ""] : ["Late", k.lateBy > 0.8 && !(c.play > -1) ? "bad" : "warn"];
   if (TIMING[k.verdict]) return TIMING[k.verdict];
   if (k.timing === "late") return k.lateBy > LATE ? ["Late", "warn"] : ["On time", "good"];
   // A throw with no key is charged for lateness alone; the grade calls the rest on time.
@@ -148,7 +149,7 @@ function answerOf(c) {
     id: x.id || "",
     who: String(x.label || ""),
     route: routeName(x.route),
-    type: x.type ? cap(x.type) : "",
+    type: x.type ? (isShovel(c.s, x.id) ? "Shovel" : cap(x.type)) : "",
     at: num(x.t) ? sec(x.t, 2) : "",
     worth: w,
     tier: w ? tierOf(Number(w)) : "",
@@ -192,14 +193,18 @@ function timingSection(c, notes) {
   const t = c.g.timeToThrow;
   if (num(t) && t > 0) stats.push(stat("Release", sec(t, 2), verdict ? (verdict[1] === "good" ? "" : verdict[1]) : t < later(c.s, 2.5) ? "good" : t < later(c.s, 3) ? "warn" : "bad"));
   const released = stats[0];
+  // The press is what the moment is measured against, so it stands beside
+  // the moment in place of the release.
+  const showPress = (at) => {
+    if (released) Object.assign(released, { label: "You pressed", value: sec(at, 2) });
+    else stats.push(stat("You pressed", sec(at, 2)));
+  };
   if (c.kind === "sack" && num(c.r.t)) stats.push(stat(c.r.blind ? "Blind side" : "Sacked at", sec(sackedAt(c), 2), "bad"));
   for (const n of notes) {
     let m;
     if ((m = /^(Late|A shade early): his moment was ([\d.]+) s and you pressed throw at ([\d.]+) s\.$/.exec(n))) {
       const [a, b] = [Number(m[2]), Number(m[3])];
-      // The press is what the moment is measured against; the release follows it by a hair.
-      if (released && Math.abs(t - b) < 0.25) Object.assign(released, { label: "You pressed", value: sec(b, 2) });
-      else stats.push(stat("You pressed", sec(b, 2)));
+      showPress(b);
       stats.unshift(stat("His moment", sec(a, 2)));
       if (m[1] === "Late" && b > a) stats.push(stat("Late by", sec(b - a, 2), "warn"));
     } else if ((m = /^Early: his moment was ([\d.]+) s\.$/.exec(n))) stats.unshift(stat("His moment", sec(Number(m[1]), 2)));
@@ -210,6 +215,8 @@ function timingSection(c, notes) {
     else rest.push(verdict ? n.replace(/^(Anticipation|Rhythm): (.)/, (_, w, c) => c.toUpperCase()) : n);
   }
   if (c.throw && !c.moving && c.row && num(c.row.idealT) && !stats.some((x) => x.label === "His moment")) stats.unshift(stat("His moment", sec(c.row.idealT, 2)));
+  const at = pressedAt(c.ti);
+  if (at !== null && stats.some((x) => x.label === "His moment") && !stats.some((x) => x.label === "You pressed")) showPress(at);
   if (c.feet) stats.push(...feetStats(c));
   if (!stats.length && !rest.length) return null;
   return { id: "timing", title: "Timing", verdict: verdict && { text: verdict[0], tone: verdict[1] }, stats, notes: rest.map(tighten) };
@@ -416,6 +423,8 @@ export function breakdownOf(s, entry, { eyes = null, mode = "", over = null } = 
     eyes: eyes && eyes.card ? { kind: eyes.kind, good: !!eyes.good, text: clean(eyes.card) } : null,
     notes: decisionNotes(c, home.decision, reason, covers),
   };
+  const stray = otherCatchNote(s, c.r);
+  if (stray) decision.notes.unshift(stray);
   let timing = timingSection(c, home.timing);
   const prot = protectionSection(c, home.protection);
   const defense = defenseSection(c, entry, home.defense);

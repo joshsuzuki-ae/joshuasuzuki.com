@@ -1,6 +1,7 @@
 // The live cue for a screen that risks offensive pass interference, and the
 // words the banner and the toasts use for it. Pure.
 import { FOUL } from "../../../js/sim/screen-rules.js";
+import { bubbleTurn, flagTimes } from "./screen-cue-times.js";
 
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 export const FLAG_BANNER = "Flag: Pass interference";
@@ -74,16 +75,17 @@ export function createCueHold() {
 }
 
 // Before the first snaps of screen practice (screen-practice.js): how to
-// try the rule on the screen called (times from screen-practice.js).
+// try the rule on the screen called (times from screen-practice.js, and on
+// an RPO from the engine).
+// On an RPO the bubble is one throw among several, so the hint names him.
+export const bubbleHint = (who, turn) => `Throw the bubble${who ? ` to ${who}` : ""} right away so he catches it behind the line. ${flagTimes(turn)}`;
 export const PRACTICE_HINTS = {
   bubbleScreen: "Throw within a second so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
   teScreen: "Throw as he slips out so he catches it behind the line. To see a flag, hold it just under 3 seconds.",
   rbScreen: "Throw as he slips out so he catches it behind the line. To see a flag, back up from the snap and hold it just over 3 seconds.",
-  rpo: "Throw the bubble right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
+  rpo: bubbleHint(""),
   shovel: "Flip it right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.",
 };
-// On an RPO the bubble is one throw among several, so the hint names him.
-export const bubbleHint = (who) => `Throw the bubble to ${who} right away so he catches it behind the line. To see a flag, hold it about 2.5 seconds.`;
 function bubbleMan(s) {
   for (const r of s.reads || []) {
     const m = s.byId && s.byId[r.id];
@@ -96,10 +98,7 @@ export function practiceHint(s, game) {
   if (!p || !s || s.phase !== "presnap" || !s.setup || !s.setup.screenRules) return null;
   if (!(game.practiceSnaps <= (p.which === "all" ? 3 : 2))) return null;
   let text = Object.hasOwn(PRACTICE_HINTS, s.concept) ? PRACTICE_HINTS[s.concept] : "";
-  if (text && s.concept === "rpo") {
-    const who = bubbleMan(s);
-    if (who) text = bubbleHint(who);
-  }
+  if (text && s.concept === "rpo") text = bubbleHint(bubbleMan(s), bubbleTurn(s));
   return text ? { id: "practice", label: "Screen practice", text } : null;
 }
 
