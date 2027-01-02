@@ -96,7 +96,11 @@ test("a receiver moved off his line carries the offset and works back smoothly",
     const G = r.route.run.give;
     const held = G ? Math.hypot(G.x, G.y) : 0;
     const tr = [];
-    until(s, 4.6, () => tr.push(Math.abs(across(r) - o0)));
+    const hold = safe(s);
+    until(s, 4.6, () => {
+      hold();
+      tr.push(Math.abs(across(r) - o0));
+    });
     let back = 0;
     for (let i = 12; i < tr.length; i++) back = Math.max(back, (tr[i - 12] - tr[i]) * 5);
     return { r, held, early: tr[15], end: tr[tr.length - 1], back };
@@ -250,11 +254,12 @@ test("teammates cross in a set order and finish apart", () => {
   assert.ok(out.look > 0, "the solver's own detour still applies");
   assert.ok(nearest(s, flat, post, 2.5) > 1);
 
-  // Two snags out of a bunch finish on nearly the same spot on every snap.
-  const routes = { f1: "snag", f2: "snag", f3: "block", b1: "block", b2: "block", rb: "block" };
+  // Two arrow routes out of trips finish close together on every snap.
+  const routes = { f1: "arrow", f2: "block", f3: "arrow", b1: "block", b2: "block", rb: "block" };
   const ends = () => {
-    const q = snap({ formation: "gunBunch", coverage: "cover3", customPlay: { name: "Test", family: "dropback", reads: ["f1"], routes } });
-    return gap(endOf(q.byId.o_Z), endOf(q.byId.o_H));
+    const q = snap({ formation: "gunTrips", coverage: "cover3", customPlay: { name: "Test", family: "dropback", reads: ["f1"], routes } });
+    const [a, b] = q.receivers.filter((r) => r.route.run);
+    return gap(endOf(a), endOf(b));
   };
   const apart = ends();
   const crowded = off(ORDER, ends);
