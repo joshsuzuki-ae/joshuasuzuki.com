@@ -9,7 +9,7 @@ import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
-import { frameSize, further, follow, cockFor, thrownFor, lowerFor, cockBody } from "./ball-size-frame.js";
+import { frameSize, further, follow, cockFor, thrownFor, lowerFor, cockBody, drawnOut, keepIn } from "./ball-size-frame.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -221,6 +221,8 @@ export function carry(K, S, o) {
     A.twist = -(0.25 + 0.1 * feed) * S.side; A.lean = 0.2 + 0.05 * feed;
     mixLayout(o, o, A, S.ride);
   }
+  // Kept in front of a back who meets it close.
+  if (S.keep > 0) keepIn(K, o, S.keep * (S.tight || 0));
 
   // The same on a play fake he turns his head for (turned.js).
   if (S.offer > 0.001) {
@@ -302,14 +304,9 @@ function drawn(K, T, a, w, o) {
   const dip = Math.sin(Math.PI * w);
   const c = mix(a.c, Bk.c, upOf(w));
   c[0] = lerp(a.c[0], Bk.c[0], outOf(w, ramp));
-  // A true-size ball goes out to its throwing depth early, so it does
-  // not swell on screen as it is drawn back.
-  if (K.full > 0) {
-    const k = lerp(upOf(w), outOf(w, ramp), K.full), far = lerp(k, 1 - (1 - k) ** 2, K.full);
-    c[2] = lerp(a.c[2], Bk.c[2], far); c[1] = lerp(a.c[1], Bk.c[1], lerp(upOf(w), k, 0.5));
-  }
   c[2] += 0.03 * K.L * dip;
   set(o.c, mad(c, K.up, -T.dip * K.L * dip));
+  if (K.full > 0) drawnOut(K, o.c, a.c, Bk.c, cockFor(T.let.at[1], K.tall), upOf(w), outOf(w, ramp), dip, T.dip);
   return o;
 }
 // The off hand off the ball: out at the target, then in to the chest.

@@ -21,6 +21,7 @@ import { strokeOf } from "./eyes/stroke.js";
 import { createDrop, readDrop, droppingAt, dropGain, slowGain, createHitch, hitchAt, beatsAt, swingOf, hurryOf, PART, QUICKEST, HELD, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, heldUntil, createMesh, readMesh, meshRide, meshFeed, meshDrive, foldFor, fakeSide } from "./eyes/timing.js";
 import { createGive, aimGive, startGive, stepGive, passBall } from "./eyes/give.js";
 import { createTrack } from "../turn/track.js";
+import { tightAt, easeTight, keptIn } from "./eyes/ball-size-mesh.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
 const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
@@ -142,7 +143,7 @@ export default function create() {
   const passing = { on: [1, 1], fit: null, grow: 1, share: 0, show: 0, locked: false };
   const G = createSteps(), H = createTurnedEyes();
   const D = createDrop(), Hc = createHitch(), X = createMesh(), turn = createTrack();
-  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0, drive: 0, gives: false, to: 0, toX: 0, toY: 0, early: 0 });
+  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0, drive: 0, gives: false, to: 0, toX: 0, toY: 0, early: 0, tight: 0, keep: 0 });
   const Gv = createGive(), let0 = [0, 0, 0], chase = [0, 0, 0];
   let chased = false;
   let pulled = Infinity, due = false;
@@ -154,7 +155,7 @@ export default function create() {
   function reset(m) {
     if (!R || R.sk !== m.sk) R = createRig(m.sk);
     who = m; fresh = true; held = grace = 0; swung = false; S.seed = (m.seed % 100) / 10;
-    pulled = Infinity; due = false; S.cross = S.hurry = 0; S.to = S.drive = 0; Gv.going = false; Gv.ball = false; own.pass = null;
+    pulled = Infinity; due = false; S.cross = S.hurry = 0; S.to = S.drive = S.tight = S.keep = 0; Gv.going = false; Gv.ball = false; own.pass = null;
   }
 
   // His steps, counted every frame from the snap whether or not he is drawn.
@@ -248,6 +249,7 @@ export default function create() {
           S.drive = s.tape || cut || S.ride <= 0.001 ? drive : clamp(drive, S.drive - dt / 0.2, S.drive + dt / 0.15);
           if (t > X.go - 0.1 && (t <= at || cut)) aimAt(s, F, t, dt, cut || S.ride <= 0.001);
           else if (t <= X.go - 0.1) S.to = 0;
+          roomAt(s, F, t, at, dt, cut || S.keep <= 0.001);
         }
         // The plan itself is smooth; only a change of plan is eased.
         S.ride = s.tape || cut ? ride : clamp(ride, S.ride - dt / 0.2, S.ride + dt / 0.15);
@@ -258,6 +260,7 @@ export default function create() {
           const side = sideOf(s, m, F);
           if (side !== null) S.side = d.run || s.tape ? side : ease(S.side, side, 0.15);
         }
+        S.keep = 0;
         S.ride = s.tape ? ride : ease(S.ride, ride, 0.05);
         S.feed = s.tape ? feed : ease(S.feed, feed, 0.05);
       }
@@ -354,6 +357,12 @@ export default function create() {
     return null;
   }
   const posed = (F, it) => (it && F.last ? F.last(it.p.id) : null);
+  // How far a true-size ball keeps in from a back met close.
+  function roomAt(s, F, t, pull, dt, now) {
+    const keep = keptIn(X, t, pull);
+    if (keep > 0 && (now || t <= pull)) S.tight = easeTight(S.tight, tightAt(X, backOf(s, F), V, s.qb || {}, t, playLead(F.ctx)), dt, now);
+    S.keep = s.tape || now ? keep : clamp(keep, S.keep - dt / 0.2, S.keep + dt / 0.15);
+  }
   // Aims the reach at where the back will take the ball.
   function aimAt(s, F, t, dt, now) {
     const it = backOf(s, F), wide = Math.min(1, V.aspect / (16 / 9));
@@ -468,7 +477,7 @@ export default function create() {
     // the hands up in the picture before the snap.
     if (mode === "ready") {
       S.cock = S.down = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = S.roam = S.drift = 0;
-      held = grace = wait = 0; pulled = Infinity; due = false; S.to = S.drive = 0; Gv.going = false; Gv.ball = null; S.cross = S.run = S.hide = S.hurry = 0; S.hit = false;
+      held = grace = wait = 0; pulled = Infinity; due = false; S.to = S.drive = S.tight = S.keep = 0; Gv.going = false; Gv.ball = null; S.cross = S.run = S.hide = S.hurry = 0; S.hit = false;
     }
     // Through the snap and the throw the hands keep close to the picture.
     const want = mode === "throw" ? 1 - smooth(lag + throwLength(T), lag + throwLength(T) + 0.4, since)
@@ -503,7 +512,7 @@ export default function create() {
             S.ride = meshRide(X, at, pull); S.feed = meshFeed(X, Math.min(at, pull));
             meshSide(s, m, F);
             S.gives = X.kind !== "fake"; S.drive = meshDrive(X, Math.min(at, pull));
-            aimAt(s, F, at, dt, true);
+            aimAt(s, F, at, dt, true); roomAt(s, F, at, pull, dt, true);
           } else {
             S.ride = rideAt(s, S.snap, at, g); S.feed = feedAt(s, at, g);
             const side = sideOf(s, m, F);
@@ -553,7 +562,7 @@ export default function create() {
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) { S.lob = lobOf(ti.type); known(s, ti); }
         if (cut) H.clear(S);
-        if (s.tape || cut) { S.hurry = 0; S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
+        if (s.tape || cut) { S.hurry = S.keep = 0; S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;

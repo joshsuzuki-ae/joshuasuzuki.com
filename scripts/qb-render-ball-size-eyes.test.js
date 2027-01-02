@@ -22,7 +22,7 @@ let M, V, sk, f, size, R, src, srcFk, hands;
 test.before(async () => {
   const dir = "gfx/anim/layers/eyes/";
   const files = { pack: "gfx/players/pack.js", H: "gfx/players/hands.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", B: "gfx/football/ball-size.js",
-    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", F: dir + "ball-size-frame.js",
+    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", F: dir + "ball-size-frame.js", N: dir + "ball-size-mesh.js",
     keys: "gfx/anim/under/keys.js", under: "gfx/anim/under/rig.js", guide: "fp/js/controls/guide-place.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, file]) => [k, await load(file)])));
   V = M.vec;
@@ -67,7 +67,7 @@ function solve(K, l) {
   M.rig.solve(R, l, size, [0, 0, 0], 0, 0, src, srcFk, true);
   return sk.sides.map((S, i) => {
     const w = M.sk.P(R.fk, S.hand), e = M.sk.P(R.fk, S.arm.b);
-    return { w, s: M.sk.P(R.fk, S.arm.a), bend: angle(V.sub(w, e), R.h[i].fwd) };
+    return { w, s: M.sk.P(R.fk, S.arm.a), palm: R.h[i].palm, bend: angle(V.sub(w, e), R.h[i].fwd) };
   });
 }
 
@@ -209,6 +209,33 @@ test("tucked and at the mesh, most of the ball stays in view", () => {
     const l = lay({ ride: 1, mesh: 2, side }, K);
     assert.ok(outline(K, l).shown > 0.9, `${outline(K, l).shown} shows`);
     assert.ok(see(K, l.c)[2] > see(K, lay({}, K).c)[2], "held out beyond the carry");
+  }
+});
+
+test("at a mesh the ball keeps in front of a back met close, and stays out where he has room", () => {
+  const X = { one: false, kind: "rpo", planned: true, x: 10.6, y: 20.6, qx: 10, qy: 20, go: 0.4, meet: 0.65, t: 0.9, gives: false };
+  const back = (off) => ({ x: 11 + off, y: 19 + off, p: { x: 11, y: 19, vx: 0, vy: 0 } }), V0 = { at: [10, 20, 1.8] };
+  assert.equal(M.N.tightAt(X, back(0), V0, {}, 0.6), 1);
+  assert.equal(M.N.tightAt(X, back(0.4), V0, {}, 0.6), 0, "drawn further off");
+  assert.equal(M.N.tightAt({ ...X, one: true }, back(0), V0, {}, 0.6), 0, "one hand under center");
+  assert.ok(M.N.keptIn(X, 1.0, 0.9) === 1 && M.N.keptIn(X, 1.5, 0.9) === 0, "out again once he is by");
+  assert.ok(M.N.easeTight(0, 1, 0.02, false) < 0.2 && M.N.easeTight(0, 1, 0.02, true) === 1);
+  const K = frame(), o = { ride: 1, mesh: 2, side: 1, gives: true, drive: 1 }, a = lay(o, K), b = lay({ ...o, keep: 1, tight: 1 }, K);
+  const [p, q] = [see(K, a.c), see(K, b.c)];
+  assert.ok(Math.abs(p[0] - q[0]) < 1e-6 && Math.abs(p[1] - q[1]) < 1e-6, "same place on screen");
+  assert.ok(Math.abs(p[2] / q[2] - 1.32) < 0.01, "no nearer than the smaller ball was held");
+  solve(K, b).forEach((h) => assert.ok(h.bend < 80 && V.dot(h.s, K.floor) < 0));
+});
+
+test("the takeback keeps its path on screen and only goes out", () => {
+  const K = frame(), K0 = Object.assign(M.mo.createFrame(), { aspect: WIDE });
+  const v = Object.assign(M.view.createView(), { fov: FOV, aspect: WIDE, pitch: PITCH, seen: true });
+  M.view.followView(v, 0, true); M.mo.frameFor(K0, v, f, WAS * f.L);
+  for (const lob of [0, 1]) for (let i = 1; i < 10; i++) {
+    const o = { cock: i / 10, lob }, p = see(K, lay(o, K).c), q = see(K0, lay(o, K0).c);
+    assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.01, `lob ${lob}: off the path at ${i}`);
+    const grew = (size / p[2]) / ((WAS * f.L) / q[2]);
+    assert.ok(grew < (i < 4 ? 1.05 : 1.02), `lob ${lob}: ${grew.toFixed(3)} times as large at ${i}`);
   }
 });
 

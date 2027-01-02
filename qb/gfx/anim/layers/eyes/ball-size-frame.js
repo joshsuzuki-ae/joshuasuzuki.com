@@ -76,3 +76,25 @@ export function follow(K, body, c, thrown = 0) {
   }
   return body;
 }
+
+// The takeback of a true-size ball keeps the path it had on screen and
+// only goes out along the line of sight, early, so it does not swell.
+// `a` and `b`: where it starts and where it is cocked, with `thrown`.
+// `up`, `out`, `dip` and `sag` shape the path as motion.js lays it.
+export function drawnOut(K, c, a, b, thrown, up, out, dip, sag) {
+  const ka = K.far / K.laid, kb = lerp(K.far, K.thrown, thrown) / K.laid;
+  const k = lerp(ka, kb, 1 - (1 - out) ** 2);
+  for (let i = 0; i < 3; i++) c[i] = lerp(a[i] / ka, b[i] / kb, i ? up : out) + (i === 2 ? 0.03 * K.L * dip : 0);
+  for (let i = 0; i < 3; i++) c[i] = (c[i] - K.up[i] * sag * K.L * dip) * k;
+  return c;
+}
+
+// Brings a whole hold in along the line of sight, giving up `tight` of
+// the carry's extra depth (ball-size-mesh.js).
+export function keepIn(K, o, tight) {
+  if (K.full > 0 && tight > 0) {
+    const k = lerp(1, K.laid / K.far, tight), c = o.c, d = (k - 1) / K.L;
+    o.body[0] += c[0] * d * 0.8; o.body[1] += Math.min(0, c[1]) * d; o.body[2] += c[2] * d;
+    c[0] *= k; c[1] *= k; c[2] *= k;
+  }
+}
