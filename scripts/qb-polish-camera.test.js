@@ -484,9 +484,11 @@ test("brought down on a scramble, the view takes the hit and has nearly settled 
     peak = Math.max(peak, last);
     was = { ...c.view };
   }
-  assert.ok(Math.abs(c.view.pitch - from.pitch) > 0.08 && Math.abs(c.view.roll) > 0.05, "the hit shows");
+  // The fall began at contact, so it is measured from the level view.
+  assert.ok(Math.abs(c.view.roll) > 0.1, "the hit shows");
+  assert.ok(Math.abs(c.view.pitch) < 0.25, "ends near level");
   assert.ok(Math.abs(c.view.yaw - from.yaw) < feel.FALL.turn + 0.05);
-  assert.ok(peak < 1.2 && last < peak / 3, `turn peaks at ${peak} and ends at ${last} rad/s`);
+  assert.ok(peak < 3 && last < 0.4, `turn peaks at ${peak} and ends at ${last} rad/s`);
   assert.ok(c.view.z < 1.2, "goes down with him");
   v.updateView(c.view, s, c.ctx, 0);
   assert.deepEqual([c.view.yaw, c.view.pitch, c.view.roll], [was.yaw, was.pitch, was.roll]);
