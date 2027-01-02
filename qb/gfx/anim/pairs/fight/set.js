@@ -18,6 +18,7 @@
 // around: [{ span, feet, gain }] bodies he keeps out of.
 // deep: yards behind the line of scrimmage, where downfield is +y.
 // under: how much of him a block he is leaving still shows.
+// job: the double team or loose rusher he goes to work on (double/).
 import { Pose, SIDES, tipped, handFrame, finish, upOf } from "../rig.js";
 import { GIRTH } from "../body.js";
 import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
@@ -25,6 +26,7 @@ import { add, sub, mul, madd, len, mix, norm, clamp, lerp, sat, smooth, wrap, di
 import { DT, UP, osc as fol, drive as to, onTrunk, trunkAngle } from "../approaches/ik/common.js";
 import { spanOf, shove } from "../space.js";
 import { createFeet } from "../../layers/rush/feet.js";
+import { createDouble } from "./double/index.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const folV = (p = [0, 0, 0]) => p.map(fol);
@@ -57,7 +59,7 @@ function wander(R, hz) {
   return (t) => 0.65 * Math.sin(t * a + p) + 0.35 * Math.sin(t * b + q);
 }
 
-export function createSet({ build = "lineman", seed = 1, enter = null, deal = null, from = null, role = null, out = 0, beaten = null, ago = 0, was = null } = {}) {
+export function createSet({ build = "lineman", seed = 1, enter = null, deal = null, from = null, role = null, out = 0, beaten = null, ago = 0, was = null, works = false } = {}) {
   const R = rng(hash(`set|${seed}`)), rr = (a, b) => a + (b - a) * R();
   const P = new Pose(build), k = P.k, G = GIRTH[P.build];
   const n = deal ? deal.n + deal.o : Math.floor(R() * 16);
@@ -74,6 +76,8 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     cock: fol(), brake: fol(), run: fol(), lost: fol(), grab: fol(), stride: fol(), stag: fol(1), slow: fol(), beat: fol(), pulse: fol(), work: fol(), pump: fol(), deep: fol(), hips: fol(), two: fol(), wary: fol() };
   const hands = SIDES.map(() => ({ at: folV(), jab: -1, next: rr(0.2, 1.4), use: fol(), a: wander(R, 1.1), b: wander(R, 0.9), pole: null, q: null, goal: [0, 0, 0], n: [1, 0, 0] }));
   const shade = fol();
+  const dbl = works ? createDouble(P, seed) : null;
+  let dw = 0, alive = 0;
   let t = 0, first = true, foe = null, foeFor = 0, scan = 0, scanT = out ? rr(0.05, 0.25) : rr(0.1, 0.5), scans = 0, span = null;
   let hit = null, cool = rr(0.05, 0.2), grabSide = 0, mirrored = 0, turnSide = 0, lookSide = 0, backSide = 0, seen = 0, chaseV = 0;
   // How long he minds the man who beat him, and how much longer while he
@@ -145,7 +149,16 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const shaped = !!given.shaped;
     if (first) { C.vx.x = I.vx; C.vy.x = I.vy; }
     const vx = to(C.vx, I.vx, 14), vy = to(C.vy, I.vy, 14), sp = hypot2(vx, vy);
-    const o = choose(I);
+    if (dbl) {
+      const f0 = dir(first ? (from ? from.yaw : I.yaw) : C.yaw.x), b0 = Math.sin(Q.lean) * 0.14 * k;
+      if (first && from) { const g = clampLen([from.p[1][0] + f0[0] * b0 - I.x, from.p[1][1] + f0[1] * b0 - I.y, 0], 0.5); C.x.x = g[0]; C.y.x = g[1]; }
+      dbl.step(given.job || null, I, I.x + C.x.x - f0[0] * b0, I.y + C.y.x - f0[1] * b0, I.vx + C.x.v, I.vy + C.y.v, first ? (from ? from.yaw : I.yaw) : C.yaw.x);
+      dw = dbl.w; alive = dbl.live;
+      if (dbl.kick) steps.kick(dbl.kick);
+    }
+    let o = choose(I);
+    const working = dw > 0.5;
+    if (working && dbl.going !== null) { o = I.foes.find((q) => q.id === dbl.going) || o; if (hit) hit.len = Math.min(hit.len, hit.t); }
     let yaw = I.yaw, d = 99, closing = 0, across = 0;
     const since = t + ago;
     if (beaten && o && o.id === beaten && since > MINDS - 0.8 && kept < KEEPS && chaseV > 1.8) kept += DT;
@@ -230,11 +243,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       opened = deep * (1 - smooth((Math.abs(now) - 1.5) / 0.6)) * (1 - two);
       yaw += wrap(DOWN + want * out - yaw) * opened;
     }
+    if (dw > 0.001 && dbl.going !== null) yaw += wrap(dbl.yaw - yaw) * dw;
+    else if (dw > 0.001) yaw += wrap(dbl.yaw - yaw) * dw * 0.5;
     if (first) C.yaw.x = from ? yaw + clamp(wrap(from.yaw - yaw), -1.2, 1.2) : yaw;
     C.yaw.x = yaw + wrap(C.yaw.x - yaw);
     const spin0 = C.yaw.v, yaw0 = C.yaw.x;
-    to(C.yaw, yaw, lostG > 0 ? 14 : 9);
-    const spin = lostG > 0 ? 7 : 4.5;
+    to(C.yaw, yaw, lostG > 0 || working ? 14 : 9);
+    const spin = lostG > 0 || working ? 7 : 4.5;
     C.yaw.v = clamp(C.yaw.v, -spin, spin);
     if (beaten) { C.yaw.v = clamp(C.yaw.v, spin0 - 0.8, spin0 + 0.8); C.yaw.x = yaw0 + C.yaw.v * DT; }
     const face = C.yaw.x, f = dir(face), l = left(face);
@@ -245,7 +260,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const soon = d - Math.max(0, closing) * 0.3;
     const open = o && o.kind !== "held" ? (o.kind === "near" ? 0.5 : 0.45 + 0.55 * sat(closing / 2.5)) * sat(1.6 - Math.abs(rel)) * (1 - lostG) : 0;
     // He gathers and loads his hands as the man comes, then strikes.
-    const meetG = sat((2.2 - soon) / 0.9) * open;
+    const meetG = working ? 0.6 * (1 - dbl.hold) : sat((2.2 - soon) / 0.9) * open;
     const cockG = o && o.two ? (0.6 + 0.3 * wary) * (1 - lostG) : o && (o.kind === "own" || o.kind === "free") ? sat((4 - soon) / 1.3) * sat(1.8 - Math.abs(rel)) * (0.5 + 0.5 * sat(closing / 2)) * (1 - lostG) : o ? 0.7 * wary * sat((4.5 - d) / 1.5) * sat(1.8 - Math.abs(rel)) * (1 - lostG) : 0;
     if (first) { C.ready.x = near; C.meet.x = meetG; C.cock.x = cockG; }
     const meet = sat(to(C.meet, meetG, 18)), ready = sat(to(C.ready, near, 10)), cock = sat(to(C.cock, cockG, 12));
@@ -253,7 +268,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     // A man who comes within reach gets hit.
     cool -= DT;
     let tgt = hit ? I.foes.find((q) => q.id === hit.id) : null;
-    if (!hit && o && o.two && lostG <= 0.5 && d < 2.2) {
+    if (!hit && !working && o && o.two && lostG <= 0.5 && d < 2.2) {
       const b = wrap(Math.atan2(o.y - I.y, o.x - I.x) - face);
       if (Math.abs(b) < 1.6) {
         tgt = o;
@@ -261,7 +276,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
         C.lean.v += 1.2; C.bob.v -= 0.3; steps.kick(2);
       }
     }
-    if (!hit && cool <= 0) {
+    if (!hit && !working && cool <= 0) {
       let bd = 1.55;
       for (const q of I.foes) {
         if (q.kind === "near" || q.down || (q.pass && t < 1) || (q.id === beaten && since < MINDS + kept - 0.4)) continue;
@@ -314,7 +329,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const side = o ? Math.sin(wrap(Math.atan2(o.y - I.y, o.x - I.x) - I.yaw)) : 0, sl = left(I.yaw);
     const mirror = o ? clamp((side * Math.min(d, 3) * 0.09 + across * 0.08) * (0.4 + threat), -0.18, 0.18) * (1 - lost) : 0;
     if (Math.abs(mirror - mirrored) > 0.12) { mirrored = mirror; steps.kick(2); }
-    const sh = to(shade, mirror + (o ? 0 : C.look.x * 0.06) + W.sway(t) * 0.05 * H.shift, 8);
+    const sh = to(shade, mirror + (o ? 0 : C.look.x * 0.06) + W.sway(t) * 0.05 * H.shift + alive * 0.16 * Math.sin(t * 5.5 + ph), 8);
     let want = madd(mul(sl, sh), f, 0.05 * meet - 0.03 * cock * (1 - meet) + W.bob(t) * 0.02);
     if (o && o.kind === "held" && !hit && d < 2.8) {
       // Edging over to help a teammate.
@@ -327,7 +342,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       want = [want[0] + hit.x * into, want[1] + hit.y * into, 0];
     }
     want = add(want, give);
-    if (first && from) {
+    if (first && from && !dbl) {
       const back = Math.sin(Q.lean) * 0.14 * k, g = clampLen([from.p[1][0] + f[0] * back - I.x, from.p[1][1] + f[1] * back - I.y, 0], 0.5);
       C.x.x = g[0]; C.y.x = g[1];
     }
@@ -346,7 +361,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     to(C.slow, sp, 5);
     // Chasing, or running forward to get somewhere, he strides.
     const plainRun = sat((vf - (beaten ? 2.2 : 3)) / 1.2) * (1 - cock);
-    const runG = lostG > 0 ? Math.max(sat((chaseV - 0.6) / 1.2) * lostG, plainRun * (1 - lostG)) : plainRun;
+    const runG = working ? dbl.run : lostG > 0 ? Math.max(sat((chaseV - 0.6) / 1.2) * lostG, plainRun * (1 - lostG)) : plainRun;
     if (first) C.run.x = runG;
     const run = sat(to(C.run, runG, lostG > 0 ? 12 : 7));
     // Beaten, his arms leave their guard at once.
@@ -362,7 +377,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       if (!o && scans % 2 === 0) steps.kick(1);
     }
     const lookG = o ? clamp(rel, -1.2, 1.2) * (lostG > 0 ? 1 : 1 - 0.7 * sat((Math.abs(rel) - 2.2) / 0.8)) : scan;
-    const look = to(C.look, lookG + W.turn(t) * 0.06, 16);
+    const look = to(C.look, (dw > 0.001 ? lerp(lookG, dbl.look, dw) : lookG) + W.turn(t) * 0.06, 16);
     const aim = to(C.aim, clamp(rel, -1, 1), 10);
     // The near hand stays after the man who beat him for a moment, once
     // he is seen. Decided then, so that it plays out whole.
@@ -375,7 +390,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     // The beat of his feet, carried up through trunk and arms.
     const work = to(C.work, sat((sp - 0.4) / 1.2) * Q.work * (1 - run) * (1 - 0.6 * hw), 8);
     const beat = to(C.beat, steps.rhythm, 26), pulse = to(C.pulse, steps.pulse, 22);
-    const twist = to(C.twist, clamp(look * (o ? 0.4 + 0.25 * cock : 0.5) + (hit ? clamp(hit.rel, -1, 1) * 0.3 * hw : 0) + one * 0.2 * hw + grabSide * 0.2 * grab + outside * Q.blade * (1 - cock) * (1 - lost) - stride * 0.16 * run, -0.7, 0.7), 10) - beat * 0.1 * work;
+    let twist = to(C.twist, clamp(look * (o ? 0.4 + 0.25 * cock : 0.5) + (hit ? clamp(hit.rel, -1, 1) * 0.3 * hw : 0) + one * 0.2 * hw + grabSide * 0.2 * grab + outside * Q.blade * (1 - cock) * (1 - lost) - stride * 0.16 * run, -0.7, 0.7), 10) - beat * 0.1 * work;
     const load = to(C.load, steps.load, 14);
     const bounce = Math.sin(t * hz + ph) * H.bounce * (1 - sat(sp / 2));
     to(C.bob, 0, 16, 0.6);
@@ -384,31 +399,43 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const hipG = Q.hip + H.hip - 0.01 * ready - Q.gather * Math.max(cock, hw) - 0.03 * brake + 0.03 * jam + 0.01 * pace + 0.07 * run - 0.02 * lurch;
     if (first) { C.lean.x = leanG; C.hip.x = hipG; }
     // He sits into each plant and comes up a little between them.
-    const pitch = clamp(to(C.lean, leanG, 12, 0.8) + (pulse - 0.4) * 0.08 * work, 0.25, 0.8);
-    const roll = clamp(ll + sh * 0.5 + load * 0.04 + beat * 0.05 * work + one * 0.08 * hw + grabSide * 0.1 * grab, -0.22, 0.22);
-    const hz0 = (to(C.hip, hipG, 10) + bounce + C.bob.x - (pulse - 0.4) * 0.035 * work) * k;
+    let pitch = clamp(to(C.lean, leanG, 12, 0.8) + (pulse - 0.4) * 0.08 * work, 0.25, 0.8);
+    let roll = clamp(ll + sh * 0.5 + load * 0.04 + beat * 0.05 * work + one * 0.08 * hw + grabSide * 0.1 * grab, -0.22, 0.22);
+    let hz0 = (to(C.hip, hipG, 10) + bounce + C.bob.x - (pulse - 0.4) * 0.035 * work) * k;
     const sway = load * 0.02 + beat * 0.025 * work;
     const pos = [x + l[0] * sway - f[0] * Math.sin(pitch) * 0.14 * k, y + l[1] * sway - f[1] * Math.sin(pitch) * 0.14 * k, hz0];
+    if (alive > 0.001) {
+      // Looking for work, he keeps his weight and shoulders going.
+      const a = Math.sin(t * 5.5 + ph), b = Math.sin(t * 8.3 + ph * 2);
+      roll += 0.1 * a * alive; twist += 0.22 * b * alive; pitch += 0.06 * b * alive; pos[2] -= (0.03 + 0.03 * a) * alive * k;
+    }
+    if (dw > 0.001) {
+      pitch = lerp(pitch, dbl.pitch, dw); roll = lerp(roll, dbl.roll + load * 0.04, dw); twist = lerp(twist, dbl.twist, dw);
+      pos[0] = lerp(pos[0], dbl.x, dw); pos[1] = lerp(pos[1], dbl.y, dw); pos[2] = lerp(pos[2], (dbl.hip + C.bob.x) * k, dw);
+    }
     // The hips open a little ahead of the chest.
     const hips = to(C.hips, outside * 0.12 * opened, 8);
     const hip = tipped(face, pitch * 1.1, roll * 0.4, twist * 0.35 + hips), chest = tipped(face, pitch * 0.9, roll, twist);
-    const nod = to(C.nod, -0.06 - 0.05 * ready + 0.06 * jam + W.nod(t) * 0.04, 10);
+    const nod = to(C.nod, working ? dbl.nod : -0.06 - 0.05 * ready + 0.06 * jam + W.nod(t) * 0.04, 10);
     const head = lookFrame(chest, dir(face + look, nod), 1.1, mix(upOf(chest), UP, 0.7));
     const cf = dir(face + twist), cl = left(face + twist);
     const g = { pos, hip, chest, head, yaw: face, reach: 0.5, shrug: 0.1, hands: SIDES.map((S) => ({ at: madd(madd(madd(pos, cf, 0.7), cl, 0.2 * S.sg), UP, 0.45) })) };
     setTrunk(P, g);
     span = spanOf(P);
+    if (dbl && dw > 0.001) dbl.fit(I.around, span);
 
     // Feet.
     if (first) steps.init(from || enter, pos, face, was);
     const others = [];
-    for (const q of I.around) if (q.feet && Math.abs(q.span.a[0] - x) < 2 && Math.abs(q.span.a[1] - y) < 2) for (const p of q.feet) others.push([p[0], p[1], 0.32]);
-    const vel = clampLen([I.vx + C.x.v, I.vy + C.y.v, 0], beaten ? 10 : 7);
-    const wide = to(C.wide, lerp(1.06, 0.9, sat(sp / 4)) + 0.03 * cock, 6);
+    const fx = dw > 0.001 ? pos[0] : x, fy = dw > 0.001 ? pos[1] : y;
+    for (const q of I.around) if (q.feet && Math.abs(q.span.a[0] - fx) < 2 && Math.abs(q.span.a[1] - fy) < 2) for (const p of q.feet) others.push([p[0], p[1], 0.32]);
+    const vel = dw > 0.001 ? clampLen([lerp(I.vx + C.x.v, dbl.vx, dw), lerp(I.vy + C.y.v, dbl.vy, dw), 0], 8) : clampLen([I.vx + C.x.v, I.vy + C.y.v, 0], beaten ? 10 : 7);
+    const wide = to(C.wide, working ? 0.85 : lerp(1.06, 0.9, sat(sp / 4)) + 0.03 * cock, 6);
     // Sliding back deep, the split opens; shuffling across, he squares it.
     const stag = to(C.stag, (1 + 0.1 * sat(-vf / 3)) * (1 - 0.5 * sat(Math.abs(vl) / 2.5 - Math.abs(vf) / 5)), 6);
-    const plant = (cock > 0.5 || on) && sp < 1.5 ? lead : 0;
-    g.feet = steps.update(pos, vel, face, { back: 0.06 + 0.04 * sat(vf * 0.4), wide, stag, heel: 0.03 + 0.05 * pace, others, run, plant, tempo: H.tempo * (1 - 0.08 * ready) });
+    const plant = (cock > 0.5 || on) && sp < 1.5 && !working ? lead : 0;
+    if (alive > 0.5 && (scanT % 0.5) < DT) steps.kick(2);
+    g.feet = steps.update(pos, vel, face, { back: 0.06 + 0.04 * sat(vf * 0.4) + 0.1 * dw, wide, stag: stag + 1.5 * dw, heel: 0.03 + 0.05 * pace + 0.08 * dw, others, run, plant, tempo: H.tempo * (1 - 0.08 * ready) * (1 - 0.15 * dw) });
     if (steps.landed >= 0) C.bob.v = Math.max(-0.6, C.bob.v - 0.2 - 0.15 * pace);
     let drop = 0;
     for (const S of SIDES) {
@@ -426,13 +453,15 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     // Hands.
     const A = P.p[SIDES[0].arm.a], B = P.p[SIDES[1].arm.a], mid = mix(A, B, 0.5);
     const af = dir(face + lerp(twist, aim, 0.6)), al = [-af[1], af[0], 0];
+    const gripping = !!dbl && dbl.hands(), gw2 = dbl ? dbl.hold : 0;
     for (const S of SIDES) {
       const h = hands[S.i], sg = S.sg, so = P.p[S.arm.a], lat = mul(cl, sg);
       const reach = (S.arm.lu + S.arm.ll) * k * 0.96 + 0.05;
       h.next -= DT;
       if (h.jab < 0 && h.next <= 0) {
         h.next = rr(0.6, 1.8) / (0.6 + H.jab);
-        if (!hit && lost < 0.2 && run < 0.3 && R() < H.jab + 0.3 * ready) { h.jab = 0; C.twist.v -= sg * 1.5; if (R() < 0.3 && hands[S.i ^ 1].jab < 0) hands[S.i ^ 1].jab = 0; }
+        if (alive > 0.5) h.next *= 0.4;
+        if (!hit && !working && lost < 0.2 && run < 0.3 && R() < H.jab + 0.3 * ready + alive) { h.jab = 0; C.twist.v -= sg * 1.5; if (R() < 0.3 && hands[S.i ^ 1].jab < 0) hands[S.i ^ 1].jab = 0; }
       }
       let jab = 0;
       if (h.jab >= 0) {
@@ -502,34 +531,43 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
         at = mix(at, add(mid, h.goal), use);
         nrm = norm(mix(nrm, norm(madd(mul(h.n, -1), fw, 0.3)), use), nrm);
       }
+      let pole2 = pole;
+      if (gw2 > 0.005) {
+        const G2 = dbl.grips[S.i];
+        if (gripping) h.held = sub(G2.at, mid);
+        if (h.held) {
+          at = mix(at, add(mid, h.held), gw2);
+          nrm = norm(mix(nrm, G2.n, gw2), nrm); fd = norm(mix(fd, G2.f, gw2), fd); pole2 = norm(mix(pole, G2.pole, gw2), pole);
+        }
+      } else if (h.held) h.held = null;
       fd = norm(reject(fd, nrm), UP);
       // Carried with his shoulders, so that moving does not drag them.
       const dx = at[0] - mid[0], dy = at[1] - mid[1], loc = [dx * f[0] + dy * f[1], dx * l[0] + dy * l[1], at[2] - mid[2]];
       if (first) setV(h.at, loc);
       const c0 = [h.at[0].x, h.at[1].x, h.at[2].x], v0 = [h.at[0].v, h.at[1].v, h.at[2].v];
-      let c = toV(h.at, loc, 30);
+      let c = toV(h.at, loc, 30 + 30 * gw2);
       // No faster, and no more abruptly, than a hand goes.
-      const hv = add(v0, clampLen(sub(clampLen(mul(sub(c, c0), 60), 6), v0), 1.6));
+      const hv = add(v0, clampLen(sub(clampLen(mul(sub(c, c0), 60), 6 + 4 * gw2), v0), 1.6 + 1.4 * gw2));
       c = madd(c0, hv, DT);
       for (let i = 0; i < 3; i++) { h.at[i].x = c[i]; h.at[i].v = hv[i]; }
       at = [mid[0] + f[0] * c[0] + l[0] * c[1], mid[1] + f[1] * c[0] + l[1] * c[1], mid[2] + c[2]];
       let arm = sub(at, so);
-      const ln = len(arm);
-      if (ln > reach) arm = mul(arm, reach / ln);
+      const ln = len(arm), most = gw2 > 0.005 ? reach + 0.03 * gw2 : reach;
+      if (ln > most) arm = mul(arm, most / ln);
       else if (ln < 0.28 * k) arm = mul(norm(madd(arm, cf, (0.28 * k - ln) * 1.5 + 0.02), cf), 0.28 * k);
       at = add(so, arm);
       const ax = norm(arm);
-      let pl = norm(reject(pole, ax), lat);
+      let pl = norm(reject(pole2, ax), lat);
       if (h.pole) { const was = norm(reject(h.pole, ax), pl); pl = norm(add(was, clampLen(sub(pl, was), 0.12)), pl); }
       h.pole = pl;
       const q = handFrame(S, fd, nrm);
       h.q = h.q ? slerp(h.q, q, 0.35) : q;
       setArm(P, S, { at, q: h.q, pole: pl, soft: 0.05 });
-      P.curl[S.i] = 0.3 + 0.2 * use + 0.4 * pw + 0.3 * gw;
+      P.curl[S.i] = 0.3 + 0.2 * use + 0.4 * pw + 0.3 * gw + 0.25 * gw2;
     }
     finish(P);
     first = false; t += DT;
     return P;
   }
-  return { step, pose: P, style: H.name, role: kind, lead, get chasing() { return C.run.x; }, get reaching() { return C.grab.x; }, get recovering() { return minds; }, get span() { return span; }, get foe() { return foe; }, get hitting() { return hit && hit.t < hit.len ? hit.id : null; }, feet: () => steps.spots() };
+  return { step, pose: P, style: H.name, role: kind, lead, get chasing() { return C.run.x; }, get reaching() { return C.grab.x; }, get recovering() { return minds; }, get span() { return span; }, get foe() { return foe; }, get hitting() { return dbl && dbl.id !== null ? dbl.id : hit && hit.t < hit.len ? hit.id : null; }, double: dbl, feet: () => steps.spots() };
 }
