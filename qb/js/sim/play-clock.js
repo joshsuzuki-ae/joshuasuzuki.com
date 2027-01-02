@@ -1,4 +1,5 @@
 import { fitFake, fakeLegs, fakeDropAt, fakeRoll } from "./play-action.js";
+import { stepRoom } from "./backfield-keep.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot } from "./math.js";
 import { createRng } from "./rng.js";
@@ -502,6 +503,15 @@ export function pocketStep(state, qb, dt) {
     h = nextMove(state, qb, t);
     if (!h) return false;
     state.feet.at = Math.max(state.feet.at, h.t1 + FEET.rest);
+    if (state.backfield) {
+      // Not into a body.
+      const k = stepRoom(state, qb, h.dx, h.dy);
+      if (k < 1) {
+        if (hypot(h.dx, h.dy) * k < 0.15) return false;
+        h.dx *= k;
+        h.dy *= k;
+      }
+    }
     state.hitches.push({ ...h });
     state.hitch = h;
   }
