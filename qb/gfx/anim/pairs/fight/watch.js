@@ -257,13 +257,12 @@ export function createWatch(host) {
       // A second blocker stays on through the throw, then steps back over
       // his own ground before he is handed back.
       const ok = eligible(W.p, L, LEAVE);
-      const stays = !ok && !L.down && !(W.p.block && W.p.block.engaged) && !s.run && (s.phase === "air" || s.phase === "live") && (D.busy || D.away > 0.25);
+      const stays = !ok && !L.down && !(W.p.block && W.p.block.engaged) && !s.run && (s.phase === "air" || s.phase === "yac" || s.phase === "live") && D.busy;
       if (stays) {
         W.stay = (W.stay || 0) + DT;
-        if (s.phase !== "air" || W.stay > 1.3) W.home = true;
+        if (s.phase === "live" || W.stay > 1.5) W.home = true;
       } else if (ok) { W.stay = 0; W.home = false; }
-      W.off = ok || (stays && W.stay < 2.2) ? 0 : W.off + 1;
-      if (W.home && s.phase === "live" && !D.busy) W.home = false;
+      W.off = ok || (stays && W.stay < 2.4) ? 0 : W.off + 1;
     } else if (!W.out) W.off = eligible(W.p, L, LEAVE) ? 0 : W.off + 1;
     if (!W.out && W.off && (W.off > GRACE || s.phase !== "live" || L.down || (W.p.block && W.p.block.engaged))) {
       W.out = true;

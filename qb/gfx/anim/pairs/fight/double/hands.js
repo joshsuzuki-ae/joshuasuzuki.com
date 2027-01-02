@@ -24,7 +24,7 @@ const FAR = [
 ];
 
 export const createGrip = (S) => ({ S, i: 0, fit: NEAR[0], was: NEAR[0], u: 1, dur: 0.18,
-  at: [0, 0, 0], n: [1, 0, 0], f: [0, 0, 1], pole: [0, 0, -1], rel: [0, 0, 0], v: [0, 0, 0], set: false, off: 0 });
+  at: [0, 0, 0], n: [1, 0, 0], f: [0, 0, 1], pole: [0, 0, -1], rel: [0, 0, 0], v: [0, 0, 0], set: false });
 
 export function regrip(g, near, dur = 0.18) {
   const L = near ? NEAR : FAR;
@@ -60,14 +60,12 @@ export function placeGrip(g, P, C, near, lift, slide, brace, flare) {
   const S = g.S, so = P.p[S.arm.a], k = P.k, O = C.O;
   const reach = (S.arm.lu + S.arm.ll) * k * 0.97 + 0.07;
   const fw = T.vec(-C.hx, -C.hy, 0), lat = T.vec(C.hy * S.sg, -C.hx * S.sg, 0);
-  const up = lift * 2.5 + (near ? -0.25 * brace : 0.1 * brace);
+  const up = lift * 2.5 + (near ? 0.2 * brace : 0.1 * brace);
   const B = hold(A2, g.fit, C, near, lat, up, slide);
   let at = T.vec(B.at[0], B.at[1], B.at[2]), n = T.vec(B.n[0], B.n[1], B.n[2]);
-  g.off = 0;
   if (g.u < 1) {
     g.u = Math.min(1, g.u + DT / g.dur);
     const A = hold(A1, g.was, C, near, lat, up, slide), e = smooth(g.u), s = Math.sin(Math.PI * g.u);
-    g.off = s;
     // A short, sharp re-grip.
     at = T.madd(T.madd(T.madd(T.mix(A.at, B.at, e), n, 0.14 * s * k), fw, -0.08 * s * k), lat, 0.1 * s * k);
     n = T.norm(T.mix(A.n, B.n, e), B.n);
@@ -82,6 +80,9 @@ export function placeGrip(g, P, C, near, lift, slide, brace, flare) {
   // Kept on its own side of him.
   const across = (at[0] - so[0]) * lat[0] + (at[1] - so[1]) * lat[1], least = -0.22 * k;
   if (across < least) { T.maddTo(at, at, lat, least - across); outside(O, at, SKIN); }
+  // And in front of his chest.
+  const cf = T.vec(Math.cos(P.yaw), Math.sin(P.yaw), 0), ahead = (at[0] - so[0]) * cf[0] + (at[1] - so[1]) * cf[1];
+  if (ahead < 0.15 * k) T.maddTo(at, at, cf, 0.15 * k - ahead);
   at = T.add(so, T.clampLen(T.sub(at, so), reach));
   // Carried in the rusher's frame, so that a hold does not trail him.
   const rel = T.vec(at[0] - C.cx, at[1] - C.cy, at[2] - C.cz);

@@ -243,13 +243,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       opened = deep * (1 - smooth((Math.abs(now) - 1.5) / 0.6)) * (1 - two);
       yaw += wrap(DOWN + want * out - yaw) * opened;
     }
-    if (dw > 0.001 && dbl.going !== null) yaw += wrap(dbl.yaw - yaw) * dw;
-    else if (dw > 0.001) yaw += wrap(dbl.yaw - yaw) * dw * 0.5;
+    if (dbl && dbl.turn > 0.001) yaw = dbl.turn > 0.98 && !first ? C.yaw.x + wrap(dbl.yaw - C.yaw.x) : yaw + clamp(wrap(dbl.yaw - yaw), -2.6, 2.6) * dbl.turn;
     if (first) C.yaw.x = from ? yaw + clamp(wrap(from.yaw - yaw), -1.2, 1.2) : yaw;
     C.yaw.x = yaw + wrap(C.yaw.x - yaw);
     const spin0 = C.yaw.v, yaw0 = C.yaw.x;
-    to(C.yaw, yaw, lostG > 0 || working ? 14 : 9);
-    const spin = lostG > 0 || working ? 7 : 4.5;
+    to(C.yaw, yaw, lostG > 0 ? 14 : dbl && dbl.going !== null ? 14 : 9);
+    const spin = lostG > 0 ? 7 : dbl && dbl.going !== null ? 6.5 : 4.5;
+    if (dbl && !beaten) { C.yaw.v = clamp(C.yaw.v, spin0 - 0.7, spin0 + 0.7); C.yaw.x = yaw0 + C.yaw.v * DT; }
     C.yaw.v = clamp(C.yaw.v, -spin, spin);
     if (beaten) { C.yaw.v = clamp(C.yaw.v, spin0 - 0.8, spin0 + 0.8); C.yaw.x = yaw0 + C.yaw.v * DT; }
     const face = C.yaw.x, f = dir(face), l = left(face);
@@ -276,7 +276,7 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
         C.lean.v += 1.2; C.bob.v -= 0.3; steps.kick(2);
       }
     }
-    if (!hit && !working && cool <= 0) {
+    if (!hit && !working && !(dbl && (dbl.turn > 0.1 || dbl.hold > 0.05)) && cool <= 0) {
       let bd = 1.55;
       for (const q of I.foes) {
         if (q.kind === "near" || q.down || (q.pass && t < 1) || (q.id === beaten && since < MINDS + kept - 0.4)) continue;
@@ -430,12 +430,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
     const fx = dw > 0.001 ? pos[0] : x, fy = dw > 0.001 ? pos[1] : y;
     for (const q of I.around) if (q.feet && Math.abs(q.span.a[0] - fx) < 2 && Math.abs(q.span.a[1] - fy) < 2) for (const p of q.feet) others.push([p[0], p[1], 0.32]);
     const vel = dw > 0.001 ? clampLen([lerp(I.vx + C.x.v, dbl.vx, dw), lerp(I.vy + C.y.v, dbl.vy, dw), 0], 8) : clampLen([I.vx + C.x.v, I.vy + C.y.v, 0], beaten ? 10 : 7);
-    const wide = to(C.wide, working ? 0.85 : lerp(1.06, 0.9, sat(sp / 4)) + 0.03 * cock, 6);
+    const wide = to(C.wide, working ? 0.8 : lerp(1.06, 0.9, sat(sp / 4)) + 0.03 * cock, 6);
     // Sliding back deep, the split opens; shuffling across, he squares it.
     const stag = to(C.stag, (1 + 0.1 * sat(-vf / 3)) * (1 - 0.5 * sat(Math.abs(vl) / 2.5 - Math.abs(vf) / 5)), 6);
     const plant = (cock > 0.5 || on) && sp < 1.5 && !working ? lead : 0;
     if (alive > 0.5 && (scanT % 0.5) < DT) steps.kick(2);
-    g.feet = steps.update(pos, vel, face, { back: 0.06 + 0.04 * sat(vf * 0.4) + 0.1 * dw, wide, stag: stag + 1.5 * dw, heel: 0.03 + 0.05 * pace + 0.08 * dw, others, run, plant, tempo: H.tempo * (1 - 0.08 * ready) * (1 - 0.15 * dw) });
+    const gw3 = dbl ? dbl.hold : 0;
+    g.feet = steps.update(pos, vel, face, { back: 0.06 + 0.04 * sat(vf * 0.4) + 0.08 * gw3, wide, stag: stag + 1.2 * gw3, heel: 0.03 + 0.05 * pace + 0.08 * dw, others, run, plant, hurry: dw, tempo: H.tempo * (1 - 0.08 * ready) * (1 - 0.15 * dw) });
     if (steps.landed >= 0) C.bob.v = Math.max(-0.6, C.bob.v - 0.2 - 0.15 * pace);
     let drop = 0;
     for (const S of SIDES) {
@@ -534,10 +535,13 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       let pole2 = pole;
       if (gw2 > 0.005) {
         const G2 = dbl.grips[S.i];
-        if (gripping) h.held = sub(G2.at, mid);
+        // Kept in his own frame, so that it comes round with him as he lets go.
+        if (gripping) { const gx = G2.at[0] - mid[0], gy = G2.at[1] - mid[1]; h.held = [gx * f[0] + gy * f[1], gx * l[0] + gy * l[1], G2.at[2] - mid[2]]; }
         if (h.held) {
-          at = mix(at, add(mid, h.held), gw2);
-          nrm = norm(mix(nrm, G2.n, gw2), nrm); fd = norm(mix(fd, G2.f, gw2), fd); pole2 = norm(mix(pole, G2.pole, gw2), pole);
+          const q = h.held;
+          at = mix(at, [mid[0] + f[0] * q[0] + l[0] * q[1], mid[1] + f[1] * q[0] + l[1] * q[1], mid[2] + q[2]], gw2);
+          const w3 = gripping ? gw2 : gw2 * gw2;
+          nrm = norm(madd(mix(nrm, G2.n, w3), fw, 0.3 * w3 * (1 - w3)), nrm); fd = norm(madd(mix(fd, G2.f, w3), UP, 0.5 * w3 * (1 - w3)), fd); pole2 = norm(mix(pole, G2.pole, w3), pole);
         }
       } else if (h.held) h.held = null;
       fd = norm(reject(fd, nrm), UP);
@@ -545,16 +549,17 @@ export function createSet({ build = "lineman", seed = 1, enter = null, deal = nu
       const dx = at[0] - mid[0], dy = at[1] - mid[1], loc = [dx * f[0] + dy * f[1], dx * l[0] + dy * l[1], at[2] - mid[2]];
       if (first) setV(h.at, loc);
       const c0 = [h.at[0].x, h.at[1].x, h.at[2].x], v0 = [h.at[0].v, h.at[1].v, h.at[2].v];
-      let c = toV(h.at, loc, 30 + 30 * gw2);
+      const firm = gripping ? gw2 : 0;
+      let c = toV(h.at, loc, 30 + 30 * firm);
       // No faster, and no more abruptly, than a hand goes.
-      const hv = add(v0, clampLen(sub(clampLen(mul(sub(c, c0), 60), 6 + 4 * gw2), v0), 1.6 + 1.4 * gw2));
+      const hv = add(v0, clampLen(sub(clampLen(mul(sub(c, c0), 60), 6 + 3 * firm), v0), 1.6 + 0.8 * firm));
       c = madd(c0, hv, DT);
       for (let i = 0; i < 3; i++) { h.at[i].x = c[i]; h.at[i].v = hv[i]; }
       at = [mid[0] + f[0] * c[0] + l[0] * c[1], mid[1] + f[1] * c[0] + l[1] * c[1], mid[2] + c[2]];
       let arm = sub(at, so);
-      const ln = len(arm), most = gw2 > 0.005 ? reach + 0.03 * gw2 : reach;
+      const ln = len(arm), most = gw2 > 0.005 ? reach + 0.03 * gw2 : reach, least = (0.28 - 0.06 * gw2) * k;
       if (ln > most) arm = mul(arm, most / ln);
-      else if (ln < 0.28 * k) arm = mul(norm(madd(arm, cf, (0.28 * k - ln) * 1.5 + 0.02), cf), 0.28 * k);
+      else if (ln < least) arm = mul(norm(madd(arm, cf, (least - ln) * 1.5 + 0.02), cf), least);
       at = add(so, arm);
       const ax = norm(arm);
       let pl = norm(reject(pole2, ax), lat);
