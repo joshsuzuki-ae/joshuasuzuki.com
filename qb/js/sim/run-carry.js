@@ -3,6 +3,8 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
+import { liftFights, endFights } from "./line-fight.js";
+import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay } from "./carry-lanes.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -10,6 +12,7 @@ import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
 import { startTackle, struggleStep, missed } from "./contact.js";
 import { TRACKS, along, carryOutStep } from "./mesh.js";
+import { heldPairs } from "./line-engine.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
 export const CARRY = {
@@ -94,7 +97,13 @@ function buildPath(state, fit, rb, runType, side, yards, td, g) {
   const v0 = hypot(rb.vx, rb.vy);
   const l0 = L(rb.x);
   const f0 = rb.y - los;
-  const lane = chooseLane(fit, runType, yards, T, g);
+  let lane = chooseLane(fit, runType, yards, T, g);
+  if (state.solid) {
+    const w = fit.wide || 1;
+    const hole = (runType === "power" || runType === "counter") && T.cross > 2.5 ? lerp(T.cross * w, clamp(fit.edge + 1.2, 3.4 * w, 5.5 * w), 0.5) : T.cross * w;
+    const seen = readFront(state, fit, rb, runType, side, yards, { ...lane, aim: T.aim * w + (hole - T.cross * w) * 0.6 }, hole, m ? m.line : Math.max(T.line - 0.1, state.t + 1.1));
+    if (seen.read) lane = seen;
+  }
   const endY = los + (yards > 0 ? (td ? yards + 3 : yards) : yards === 0 ? -0.5 : yards);
   const room = endY - rb.y;
   let head = atan2(rb.vy, rb.vx);
@@ -361,6 +370,8 @@ function schedule(state, R, v0, yards, td, g) {
   if (yards <= 0) gain = Math.min(gain, R.back ? 0.1 : 1.2);
   // A short gain is met at the line or just past it.
   if (!td && R.sLine > 0) gain = Math.min(gain, Math.max(1.3, P.len - R.sLine + 0.4));
+  // Into a crowded front he is met later and falls shorter.
+  if (!td && R.lane.read && R.lane.read.crowded && yards < 6) gain = Math.min(gain, Math.max(0.6, P.len * 0.12));
   vMeet = R.back ? Math.min(vMeet, 3.2) : Math.min(vMeet, Math.max(2.4, (2 * gain) / 0.6));
   const sEnd = Math.max(0.2, P.len - gain);
   const vLine = g.range(C.atLine[0], C.atLine[1]) + clamp((yards - 3) * C.atLineLong, -0.3, 1.2);
@@ -485,8 +496,9 @@ export function createCarry(state, run) {
   if (!state.blocks) state.blocks = [];
   if (state.runFit) resumeFit(state);
   else {
+    const kept = state.rpoRun && state.rpoRun.line ? heldPairs(state) : null;
     for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
-    fitRun(state, runType, side);
+    fitRun(state, runType, side, kept);
     for (const r of state.offense) {
       if (r.breaks) for (const b of r.breaks) if (b.off == null && b.doneT > state.t) b.off = state.t;
       if (r.screenBlock) r.screenBlock.engaged = null;
@@ -658,6 +670,17 @@ export function createCarry(state, run) {
 
   const film = { t: 0, idx: 0, done: false, tackler: hunter ? hunter.id : null, arrivedT: null };
   const view = { rb, t: 0, end: tEnd, left: tEnd, at, tackler: film.tackler, misser: misser ? misser.id : null, spot };
+  // He may leave that track for a gap, or be knocked off it (carry-lanes.js).
+  const W = state.solid ? startWay(state, rb, { sEnd: K.ss[N], yards, side, td, read: R.lane.read }) : null;
+  const goal = { x: 0, y: 0 };
+  const seenAt = { x: 0, y: 0, hx: 0, hy: 1 };
+  if (W) {
+    view.at = (t, out = seenAt) => wayAt(W, at(t, out), out);
+    view.part = (d, q, c) => wayPart(state, W, rb, d, q, c, td ? 9 : view.left);
+    view.room = (p, held, foe, room) => wayRoom(state, W, p, held, foe, room, td ? 9 : view.left);
+  }
+  // How far off the planned meeting he is likely to end up.
+  const drift = (rem) => (W ? W.off * (rem < 0.4 ? 1 : clamp(1 - (rem - 0.4) / 1.2, 0, 1)) : 0);
 
   // Brings a defender to the carrier at time `when`, closing on him from
   // the side (ox, oy).
@@ -673,8 +696,8 @@ export function createCarry(state, run) {
         runTo(q, rb.x + ox * 0.4, rb.y + oy * 0.4, top, dt, top, 0, 0, 12);
         return true;
       }
-      const ex = tx - q.x;
-      const ey = ty - q.y;
+      const ex = tx - q.x + (W ? W.nx * drift(rem) : 0);
+      const ey = ty - q.y + (W ? W.ny * drift(rem) : 0);
       const e = hypot(ex, ey) || 1e-3;
       const need = e / rem;
       // Until he has to go he plays his fit, staying over the top.
@@ -783,8 +806,8 @@ export function createCarry(state, run) {
       const kl = k * k;
       along(R.P, sAt(view.t + ahead) - down.lag * (1 - kl), c);
       const off = down.off * (1 - k) * down.sg;
-      const tx = c.x + c.hy * off + from.x * last * k;
-      const ty = c.y - c.hx * off + from.y * last * k;
+      const tx = c.x + c.hy * off + from.x * last * k + (W ? W.nx * W.off : 0);
+      const ty = c.y - c.hx * off + from.y * last * k + (W ? W.ny * W.off : 0);
       let wx = (tx - q.x) / ahead;
       let wy = (ty - q.y) / ahead;
       const sp = hypot(wx, wy);
@@ -798,17 +821,59 @@ export function createCarry(state, run) {
     };
   };
   if (hunter) view.hunt = down ? runDown(0.6) : approach(meet, tEnd, from.x, from.y, g.range(CARRY.closing[0], CARRY.closing[1]), 0.6, true);
+  let missWay = 1; // +1 when the man who misses is on his left
+  let moved = null;
+  let beaten = null;
   if (misser) {
     const q = state.byId[misser.id];
     const sg = (q.x - missAt.x) * missAt.hy - (q.y - missAt.y) * missAt.hx > 0 ? 1 : -1;
-    view.miss = approach(missAt, tMiss, missAt.hy * sg, -missAt.hx * sg, 3.5, 0.9, false);
+    view.miss = approach(missAt, tMiss, missAt.hy * sg, -missAt.hx * sg, 3.5, W ? LANES.passBy + 0.3 : 0.9, false);
+    missWay = -sg;
+    if (W) {
+      const come = view.miss;
+      view.miss = (o, d, dt) => {
+        const on = come(o, d, dt);
+        if (moved) beside(o, dt);
+        return on;
+      };
+    }
   }
+  // The man beaten goes by on his own side of the carrier.
+  const beside = (o, dt) => {
+    const v = hypot(rb.vx, rb.vy) || 1;
+    const hx = rb.vx / v;
+    const hy = rb.vy / v;
+    const nx = -hy * missWay;
+    const ny = hx * missWay;
+    const rx = o.x - rb.x;
+    const ry = o.y - rb.y;
+    const f = rx * hx + ry * hy;
+    const l = rx * nx + ry * ny;
+    if (f < -1.5 || f > 4 || Math.abs(l) > 3) return;
+    const by = LANES.passBy;
+    const rel = o.vx * nx + o.vy * ny - (rb.vx * nx + rb.vy * ny);
+    const want = clamp((by - l) * 5, -1.5, 5);
+    if (rel < want) {
+      const add = Math.min(want - rel, 30 * dt);
+      o.vx += nx * add;
+      o.vy += ny * add;
+    }
+    // And on past him.
+    const go = (o.vx - rb.vx) * hx + (o.vy - rb.vy) * hy;
+    if (go > -3 && f > -0.5) {
+      const cut = Math.min(go + 3, 12 * dt);
+      o.vx -= hx * cut;
+      o.vy -= hy * cut;
+    }
+  };
 
   const finish = () => {
+    if (W) endWay(state, W);
     film.done = true;
     state.phase = "dead";
     if (R.back) rb.faceTarget = null;
     endFit(state);
+    if (state.fightSim) endFights(state);
     return true;
   };
 
@@ -831,6 +896,11 @@ export function createCarry(state, run) {
     if (q.gathering != null) {
       state.breakdowns[q.gathering].t1 = Math.max(state.t, state.breakdowns[q.gathering].t0 + 0.15);
       q.gathering = null;
+    }
+    if (W) {
+      endWay(state, W);
+      // Off his track, he goes down where that has taken him.
+      if (Math.abs(W.off) > 0.01) spot.x = clamp(spot.x + W.nx * W.off, 1.5, FIELD_WIDTH - 1.5);
     }
     const T = startTackle(state, rb, q, true);
     T.spot = { x: spot.x, y: spot.y };
@@ -886,6 +956,7 @@ export function createCarry(state, run) {
     if (film.done) return true;
     film.t += dt;
     state.t += dt;
+    if (state.fightSim) liftFights(state);
     if (state.struggle) {
       const qb = state.qb;
       const qvx = qb.vx;
@@ -992,20 +1063,28 @@ export function createCarry(state, run) {
     rate += clamp(slowTo - rate, -1.2 * dt, 1 * dt);
     if (rate < 0.95) held += dt;
     const was = clock;
-    clock = Math.min(tEnd, clock + dt * rate);
+    const go = W ? rate * wayStep(state, W, rb, R.P, creep, K.vs[Math.min(N, Math.round(clock / STEP))] * rate, tEnd - clock, view.tackler, view.misser, dt) : rate;
+    clock = Math.min(tEnd, clock + dt * go);
     if (was >= tEnd - 1e-6 && !td) {
       // Still nobody on him: he works on, slower and slower.
       held += dt;
       pace = Math.max(0, Math.min(pace - 5 * dt, (R.P.len - creep) * 2.5));
       creep += pace * dt;
     } else {
-      const next = td ? sAt(clock) : Math.min(R.P.len, sAt(clock) + Math.max(0, was + dt * rate - tEnd) * K.vMeet);
+      const next = td ? sAt(clock) : Math.min(R.P.len, sAt(clock) + Math.max(0, was + dt * go - tEnd) * K.vMeet);
       pace = (next - creep) / dt;
       creep = next;
     }
     const c = along(R.P, creep, buf);
-    rb.vx = (c.x - rb.x) / dt;
-    rb.vy = (c.y - rb.y) / dt;
+    if (W) {
+      wayAt(W, c, goal);
+      rb.vx = (goal.x - rb.x) / dt;
+      rb.vy = (goal.y - rb.y) / dt;
+      wayWent(W, rb, dt);
+    } else {
+      rb.vx = (c.x - rb.x) / dt;
+      rb.vy = (c.y - rb.y) / dt;
+    }
     if (rb.kin) {
       rb.kin.want = hypot(rb.vx, rb.vy);
       rb.kin.asked = true;
@@ -1014,14 +1093,24 @@ export function createCarry(state, run) {
     view.t = clock;
     view.left = tEnd - clock;
 
+    if (W && view.misser && !moved && clock >= tMiss - LANES.moveAt) {
+      const o = state.byId[view.misser];
+      if (dist(o, rb) < 4.5) moved = wayMove(state, W, rb, o, missWay, Math.max(0.1, tMiss - clock));
+    }
     if (view.misser && clock >= tMiss) {
       const o = state.byId[view.misser];
-      if (dist(o, rb) < 1.8) {
-        missed(state, rb, o);
+      if (dist(o, rb) < (moved ? 2.4 : 1.8)) {
+        if (W && !moved) moved = wayMove(state, W, rb, o, missWay, 0.1);
+        missed(state, rb, o, moved);
+        if (W) beaten = { o, until: state.t + 0.8 };
       }
       view.misser = null;
     }
     moveFit(state, dt, view);
+    if (W) {
+      if (beaten && state.t < beaten.until) beside(beaten.o, dt);
+      wayAfter(state, W, rb, view.tackler, view.misser, dt);
+    }
     quarterback(dt);
     if (state.solid) solidStep(state, dt, "carry");
     for (const p of state.offense) integrate(p, dt);

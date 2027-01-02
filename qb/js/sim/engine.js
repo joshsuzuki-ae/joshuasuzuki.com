@@ -1,4 +1,7 @@
+import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
+import { feelPush, markStep } from "./route-run.js";
+import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
@@ -23,6 +26,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
+import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -43,6 +47,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { bentLane } from "./free-scramble.js";
 import { freeTuck } from "./free-scramble.js";
+import { solidLanes, openLane, bendLane } from "./solid-scramble.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
 import { freeSlips, freeMissFrom, freeMissed, freeStruggle, freeClimb } from "./free-scramble-defense.js";
@@ -3748,7 +3753,8 @@ function pocketSteer(state) {
 function runLane(state) {
   const qb = state.qb;
   // A designed boot keeps rolling its way until he's turned the corner.
-  if (state.drop.boot && !state.scramble) return { x: state.bootSide * 0.4, y: 1, sprint: true };
+  if (state.drop.boot && !state.scramble) return solidLanes(state) ? openLane(state, state.bootSide * 0.4, 1, true) : { x: state.bootSide * 0.4, y: 1, sprint: true };
+  if (qb.y < state.los && solidLanes(state)) return openLane(state, 0, 1, false, state.escapeDir || 0);
   if (qb.y < state.los && state.physics === 2 && state.escapeDir && !state.free) return bentLane(state);
   if (qb.y < state.los) {
     const ahead = Math.max(3, state.los + 1.5 - qb.y);
@@ -3788,7 +3794,8 @@ function runLane(state) {
   }
   if (qb.x < 2.5) ux = Math.max(ux, 0.2);
   if (qb.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
-  return { x: clamp(ux, -1.2, 1.2), y: Math.max(uy, 0.3), sprint: true };
+  const way = { x: clamp(ux, -1.2, 1.2), y: Math.max(uy, 0.3), sprint: true };
+  return (solidLanes(state) && bendLane(state, way.x, way.y)) || way;
 }
 
 // ---------------------------------------------------------------- throws
@@ -4381,6 +4388,7 @@ export function step(state, dt = DT) {
   if (state.phase === "presnap") return presnapStep(state, dt);
   state.t += dt;
   const t = state.t;
+  if (state.fightSim) liftFights(state);
   for (const p of state.offense) recordTrail(p, t);
   for (const p of state.defense) recordTrail(p, t);
   state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
@@ -4405,6 +4413,7 @@ export function step(state, dt = DT) {
       }
     }
     if (state.screen) screenStep(state, null, dt);
+    if (state.screen && state.screen.kind) for (const b of state.offense) keepApart(state, b, dt);
     if (state.screen && state.screen.rules) screenContact(state);
     for (const d of state.defense) {
       defenderStep(state, d, dt);
@@ -4787,6 +4796,7 @@ function updateQb(state, dt) {
   }
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
   if (state.optionKeep && !state.rpoRun && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
+  if (state.optionKeep && !state.rpoRun && !mv.manual && (mv.x || mv.y) && solidLanes(state)) mv = openLane(state, mv.x, mv.y, true);
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
   const tackleBox = 2 * LINE_SPLIT + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
@@ -5086,8 +5096,11 @@ function receiverStep(state, r, dt) {
   const run = r.route && r.route.run;
   if (state.playAction && fakeStep(state, r, dt)) return run && trackBreaks(r, state.t);
   if (run && !run.left) {
+    if (state.solid) feelPush(r, state.t, dt);
     trackBreaks(r, state.t);
-    return receiverMove(state, r, dt);
+    receiverMove(state, r, dt);
+    if (state.solid && !run.left) markStep(r, state.t, dt);
+    return;
   }
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) meetSpot(state, r);
   if (screenLegs(state, r, dt)) return;
@@ -5426,6 +5439,7 @@ function setupScreen(state) {
   // expect (screenRead).
   if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
   startScreenPlay(state, target);
+  planQuick(state);
   if (screenRulesOn(state) && calledScreenMan(target.route.key)) startScreenRules(state, target);
 }
 
@@ -6012,8 +6026,8 @@ function airStep(state, dt) {
     endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
     return;
   }
-  if (ballStep(state, dt) !== "arrived") return;
-  const res = resolveCatch(state, state.rng);
+  if (ballStep(state, dt) !== "arrived") return state.solid ? catchBodyStep(state, dt) : undefined;
+  const res = state.solid ? arriveCatch(state, state.rng) : resolveCatch(state, state.rng);
   state.catchInfo = res;
   if (state.screen && state.screen.rules) {
     const call = judgeScreen(state, res.kind === "complete", res.rec ? res.rec.id : null);
@@ -6063,6 +6077,7 @@ function airStep(state, dt) {
     return;
   }
   if (res.kind === "int") {
+    if (state.solid) savedPick(state);
     endPlay(state, { kind: "incomplete", why: "broken up", by: res.def ? res.def.id : null, savedPick: true });
     return;
   }
@@ -6087,6 +6102,7 @@ function startYac(state, carrier, res) {
     for (const p of state.offense) p.faceTarget = null;
     startCarry(state, carrier);
     trackBlocks(state);
+    if (state.rpoRun && state.rpoRun.front) lineCaught(state, res.kind === "complete");
   }
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }
@@ -6131,6 +6147,7 @@ function yacStep(state, dt) {
       else d.down -= dt;
       continue;
     }
+    if (offenseBall && state.rpoRun && state.rpoRun.front && lineAfter(state, d, c, dt)) continue;
     if (offenseBall && stillBlocked(state, d)) {
       brake(d, dt);
       continue;
@@ -6214,6 +6231,10 @@ const ADD_ON_HOLD = 1.6;
 // get off the block.
 const SHED_AFTER_THROW = 0.7;
 function stillBlocked(state, d) {
+  if (state.rpoRun && state.rpoRun.front) {
+    const k = lineKeeps(state, d);
+    if (k !== null) return k;
+  }
   return !!(d.rush && d.rush.phase === "engaged" && state.ball.releaseT != null && state.t < state.ball.releaseT + SHED_AFTER_THROW);
 }
 
@@ -6246,6 +6267,7 @@ function endPlay(state, result) {
   if (state.screen && state.screen.rules) result = enforceScreen(state, result);
   state.phase = "dead";
   if (state.blocks) for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
+  if (state.fightSim) endFights(state);
   // Every result carries a real number of yards.
   const yards = Number.isFinite(result.yards) ? result.yards : 0;
   state.result = { ...result, yards: Math.round(yards * 10) / 10, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };
