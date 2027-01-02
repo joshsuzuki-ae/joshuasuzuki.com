@@ -20,8 +20,8 @@ export const COVER = {
   shed: 0.7,
   // Seconds past that a pair holds on, from the first to let go to the last.
   linger: [0.4, 2.0],
-  // And how much longer two still standing together go on.
-  stay: [0.3, 1.0],
+  // And how much longer two still standing together go on, the first none.
+  stay: [0, 0.8],
   // Yards apart at which a held pair is given up, and how fast the
   // defender may be going or pulling away.
   apart: 1.9, flee: 4.2, pull: 3.4,
