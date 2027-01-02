@@ -1,6 +1,6 @@
 // Hands that stay on the other man. Each grip is a place on the surface of
-// his upper body (pass-shell.js) and fights by sliding, pressing and
-// twisting along it. Only a short strike lifts a hand off.
+// his upper body (pass-shell.js). It fights in short shifts along that
+// surface, holding between them. Only a short strike lifts a hand off.
 import { SIDES, handFrame } from "../../rig.js";
 import { setArm } from "../../poser.js";
 import * as T from "../../scratch.js";
@@ -17,10 +17,12 @@ const STRIKES = { chop: [0.16, 0.26, 0.08], swipe: [0.16, 0.08, 0.24], rip: [0.1
 
 export const createGrip = (S) => ({
   S, az: fol(0.3), el: fol(-0.2), arm: fol(), flare: fol(0.6), twist: fol(), off: fol(), pull: fol(), give: fol(), ta: 0.3, te: 0.2, mate: fol(),
-  gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 30,
+  gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 18,
+  // The shift this grip holds until `until`, and the one asked for at `due`.
+  su: 0, sv: 0, sw: 0, nu: 0, nv: 0, nw: 0, due: -1, until: 0,
   u: 1, dur: 0.2, hit: STRIKES.jab, amp: 1,
   arcW: fol(), gArc: 0, arcA: 0, away: fol(), up: fol(), gAway: 0, gUp: 0,
-  sp: null, pole: null, q: null, tw: null, rel: null, mAz: 0.4, mEl: 0.1, mSg: 1, mAt: [0, 0, 0], mN: [0, 0, 1], hasM: false,
+  sp: null, ride: [0, 0, 0], pole: null, q: null, tw: null, rel: null, mAz: 0.4, mEl: 0.1, mSg: 1, mAt: [0, 0, 0], mN: [0, 0, 1], hasM: false,
 });
 
 export function strike(h, kind, dur = 0.2, amp = 1) { h.u = 0; h.dur = dur; h.hit = STRIKES[kind] || STRIKES.jab; h.amp = amp; }
@@ -99,7 +101,7 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
   const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
   const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.92 + 0.07 * k, most = full * 0.85 + 0.07 * k;
   if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
-  const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
+  const az = to(h.az, h.gAz, h.stiff), el = to(h.el, h.gEl, h.stiff), arm = sat(to(h.arm, h.gArm, 16));
   const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));
   const away = to(h.away, h.gAway, 26), up = to(h.up, h.gUp, 26);
   if (h.u < 1) h.u = Math.min(1, h.u + DT / h.dur);
@@ -156,16 +158,26 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
   const q = handFrame(S, T.norm(T.reject(f, n), UP), n);
   h.q = h.q ? slerp(h.q, q, 0.35) : q;
   // Only the sharpest corners are taken off, so the palm keeps to the body.
-  const rel = T.qrot(T.qi(P.q[4]), T.sub(at, P.p[4]));
+  const inv = T.qi(P.q[4]), rel = T.qrot(inv, T.sub(at, P.p[4]));
+  // A held hand rides with the chest it holds, so that only its own moves
+  // are smoothed.
+  const oi = T.qi(O.q[4]);
   if (!h.sp) h.sp = [fol(rel[0]), fol(rel[1]), fol(rel[2])];
+  else {
+    const on = (1 - off) * (1 - sat(h.mate.x)) * (1 - sat(h.arcW.x));
+    const ride = T.qrot(inv, T.sub(T.add(O.p[4], T.qrot(O.q[4], h.ride)), P.p[4]));
+    const cx = (ride[0] - h.sp[0].x) * on, cy = (ride[1] - h.sp[1].x) * on, cz = (ride[2] - h.sp[2].x) * on, cl = hypot3(cx, cy, cz), cf = cl > 0.06 * k ? (0.06 * k) / cl : 1;
+    h.sp[0].x += cx * cf; h.sp[1].x += cy * cf; h.sp[2].x += cz * cf;
+  }
   const w = off > 0.01 && off < 0.99 ? 40 : 55;
   const goal = [0, 0, 0];
   const sx = h.sp[0].x, sy = h.sp[1].x, sz = h.sp[2].x;
   to(h.sp[0], rel[0], w); to(h.sp[1], rel[1], w); to(h.sp[2], rel[2], w);
   // Never whipped across.
-  const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 4.6 * k * DT;
+  const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 4.0 * k * DT;
   if (sv > top) { const f2 = top / sv; set3(WAS, sx, sy, sz); for (let i = 0; i < 3; i++) { h.sp[i].x = WAS[i] + (h.sp[i].x - WAS[i]) * f2; h.sp[i].v *= f2; } }
   T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(h.sp[0].x, h.sp[1].x, h.sp[2].x)));
+  T.qrotTo(h.ride, oi, T.sub(goal, O.p[4]));
   const held = clear(goal, so, fw, lat, least * 0.95, k);
   set3(goal, held[0], held[1], held[2]);
   // The elbow swings round the line the arm is solved along, no faster
