@@ -30,7 +30,7 @@ async function wholeDaily(knobs, options) {
 
 // The snap flow runs a whole Daily with no DOM: the page's part is the ui
 // hooks, stubbed here to record what they were asked to show.
-function harness(prefs = {}, daily = null) {
+function harness(prefs = {}, daily = null, dateKey = "2026-12-10") {
   const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], captions: {}, summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const events = createGameEvents();
@@ -47,7 +47,7 @@ function harness(prefs = {}, daily = null) {
     prefs,
     savePrefs: () => saves++,
     tendencies,
-    dateKey: "2026-12-10",
+    dateKey,
     ui: {
       refresh: () => seen.refreshed.push(app.state && app.state.phase),
       closeMenu() {},
@@ -873,7 +873,7 @@ async function giveRun(dt) {
     });
   }
   assert.ok(rpoAt >= 0, "a Reid Daily in December has an RPO");
-  const h = harness({ playbook: "reid" });
+  const h = harness({ playbook: "reid" }, null, dateKey);
   const { app, flow } = h;
   await flow.buildDaily(dateKey, "reid");
   await flow.newGame();
