@@ -16,6 +16,7 @@ import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, GRAVITY } from "./field.js";
 import { createRng, copyRng } from "./rng.js";
 import { bulkOf, gapOf } from "./solid-read.js";
+import { meetScreenAhead } from "./screen-play.js";
 import { resolveCatch, meetSpot } from "./ball.js";
 import { ballSteer, shortReact } from "./cover-move.js";
 import { meetBall } from "./contact.js";
@@ -224,6 +225,8 @@ function ahead(state, r, n, dt) {
     }
     return g;
   }
+  // A screen man meets it on his own legs.
+  if (!run && screenThrow(state) && meetScreenAhead(state, r, g, bx, by, n, dt)) return g;
   // Other legs: he makes up what he can toward the spot.
   const dx = bx - r.x;
   const dy = by - r.y;
