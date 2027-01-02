@@ -11,7 +11,7 @@ import { dot, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, ha
 import { spanOf, spotSpan, shove } from "../../space.js";
 import { hypot2, hypot3 } from "../../../../../js/gameday/hypot.js";
 import { createReader } from "./read.js";
-import { createStage } from "./pass-show.js";
+import { createStage, SHOW } from "./pass-show.js";
 import { createGait } from "./gait.js";
 import { createWay, tellMoved } from "./way.js";
 import { createHand, holdOf, refit, placeHand, leanIn } from "./hands.js";
@@ -21,14 +21,15 @@ import { mateNow } from "./mate.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, room between shoulders.
-const TUNE = { leanA: 0.56, leanB: 0.6, spreadA: 0.1, spreadB: 0.1, hipA: 0.85, hipB: 0.85, gap: 0.6, hang: 0.52, build: 0.75, clear: 1.6, onto: 0.95, press: 0.02 };
+const TUNE = { leanA: 0.56, leanB: 0.6, spreadA: 0.1, spreadB: 0.1, hipA: 0.85, hipB: 0.85, gap: 0.6, hang: 0.52, build: 0.75, clear: 1.6, onto: 0.95, press: 0.055 };
 // Radians round the blocker, off the line from the quarterback, that each
 // move has gained as it comes free in the shaped pocket.
 const ROUND = { speed: 1.15, power: 1.05, inside: 1.15, swim: 1.1 };
 
 const fol = (x = 0) => ({ x, v: 0 });
-function to(o, g, w, z = 1) {
-  for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); o.x += o.v * (DT / 2); }
+// `top` caps how fast it moves.
+function to(o, g, w, z = 1, top = 0) {
+  for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); if (top) o.v = clamp(o.v, -top, top); o.x += o.v * (DT / 2); }
   return o.x;
 }
 // Radians off the line from the quarterback at which a held rusher shows
@@ -36,14 +37,14 @@ function to(o, g, w, z = 1) {
 // the bounds that keep him looking held. `plant` is the share of the
 // swing the rusher takes, so the blocker stays on his spot. `faceA`
 // and `faceB` turn each man off the line between them.
-const HELD = { inner: { at: 0.57, swing: 1.15, lo: 0.38, most: 0.74, plant: 0.7, faceA: -0.25, faceB: -0.1 }, outer: { at: 0.5, swing: 1.3, lo: -0.2, most: 1.0, plant: 0.6, faceA: -0.25, faceB: -0.12 } };
+const HELD = { inner: { at: SHOW, swing: 1.6, lo: 0.66, most: 1.15, plant: 0.8, faceA: -0.2, faceB: -0.1 }, outer: { at: 0.74, swing: 1.6, lo: 0.55, most: 1.1, plant: 0.6, faceA: -0.22, faceB: -0.1 }, plain: { at: 0.6, swing: 1.2, lo: 0.4, most: 0.8, plant: 0.7, faceA: -0.25, faceB: -0.1 } };
 const soft = (x, lo, hi, r) => (x < lo + r ? lo + r * Math.exp((x - lo - r) / r) : x > hi - r ? hi - r * Math.exp((hi - r - x) / r) : x);
 
 // Trunk and helmet volumes kept apart.
 const VOL = {};
 for (const [b, S] of Object.entries(SHAPES)) {
   const big = b === "lineman";
-  VOL[b] = [...S.slice(0, 4).map((c) => ({ bone: c.bone, a: c.a, b: c.b, r: c.r - (big ? 0.03 : 0.01) })),
+  VOL[b] = [...S.slice(0, 4).map((c) => ({ bone: c.bone, a: c.a, b: c.b, r: c.r - (big ? 0.01 : 0) })),
     { bone: 4, a: [-0.1, 0.37, 0.06], b: [0.1, 0.37, 0.06], r: big ? 0.12 : 0.1 },
     { bone: 6, a: [0, 0.05, 0.0], b: [0, 0.02, 0.08], r: 0.145 }];
 }
@@ -129,11 +130,11 @@ export function rep(spec) {
   // On the side the rusher shows, his hand clamps the outer or top edge
   // of the blocker's pad, in the quarterback's sight, and the blocker's
   // hand works inside it. On the far side the blocker has the outside.
-  const SEEN_B = ["cap", "rim", "crown"], IN_B = ["high", "chest", "high"], IN_A = ["shoulder", "high", "top"], OUT_A = ["chest", "high", "arm"];
-  const EDGE_A = ["shoulder", "arm", "shoulder"], EDGE_B = ["edge", "top", "edge"];
+  const SEEN_B = ["cap", "rim", "crown"], IN_B = ["high", "chest", "high"], IN_A = ["shoulder", "high", "top"], OUT_A = ["chest", "high", "shoulder"];
+  const EDGE_A = ["shoulder", "arm", "top"], EDGE_B = ["edge", "top", "edge"];
   function pickKind(k, lane, not) {
     const near = lane === laneOf(home);
-    const pool = k ? (near ? (edge ? EDGE_B : SEEN_B) : IN_B) : near ? (edge ? EDGE_A : IN_A) : OUT_A;
+    const pool = k ? (near ? (edge ? EDGE_B : SEEN_B) : IN_B) : near ? (edge ? EDGE_A : IN_A) : edge ? EDGE_A : OUT_A;
     let i = Math.floor(R() * pool.length);
     if (pool[i] === not) i = (i + 1) % pool.length;
     return pool[i];
@@ -154,7 +155,7 @@ export function rep(spec) {
     const fit = fitFor(by, lane, h.fit.kind);
     const hit = strike && t - lastStrike > 0.55;
     if (hit) { lastStrike = t; strikes++; }
-    refit(h, fit, hit ? (by ? "chop" : "refit") : "slide", hit ? 0.17 : 0.2);
+    refit(h, fit, hit ? (by ? "chop" : "refit") : "slide", hit ? 0.2 : 0.22);
     api.fits[by].push(fit.kind);
     if (hit) api.resets++;
   }
@@ -172,7 +173,7 @@ export function rep(spec) {
       if (b.name === "swim" && edge) swimAt = t;
       const m = men[b.by], o = men[1 - b.by], dirn = Math.sign(b.sway || b.off) * home;
       m.gShift = dirn * m.s * 0.05 * m.heft; o.gShift = dirn * o.s * 0.08 * o.heft;
-      MA.gait.kick(2); MB.gait.kick(2);
+      MA.gait.kick(1); MB.gait.kick(1);
     },
   });
 
@@ -211,14 +212,16 @@ export function rep(spec) {
     return c > 0 ? 1 : -1;
   }
 
-  // The side the rusher shows on: toward open space, unless a win is near.
+  // The side the rusher shows on.
   function showSide(A, B) {
     const q = read.aim();
-    if (!q || edge) return meant || side;
+    if (!q) return meant || side;
+    const led = stage.led();
+    if (led) return led;
     if (meant && due < build + 1.2) return meant;
-    const dx = A.x - q[0], dy = A.y - q[1], d = hypot2(dx, dy) || 1, ux = dx / d, uy = dy / d;
-    const skew = wrap(Math.atan2(B.y - A.y, B.x - A.x) - Math.atan2(uy, ux));
-    return stage.room(ux, uy, clamp(skew, -0.6, 0.6) * 0.5 + (meant || side) * 0.1) || meant || side;
+    const skew = wrap(Math.atan2(B.y - A.y, B.x - A.x) - Math.atan2(A.y - q[1], A.x - q[0]));
+    if (edge) return Math.abs(skew) > 0.15 ? Math.sign(skew) : meant || side;
+    return stage.side() || meant || side;
   }
 
   function think(A, B) {
@@ -252,7 +255,7 @@ export function rep(spec) {
   const BODY = ["pitch", "rise", "turn", "roll", "nod"];
   function shape(help) {
     S.drive = 0; S.fa = 1; S.fb = 1; S.loose = 0; S.arcW = 0;
-    fight.step(S, t, !won && !out, stage.loose ? 0.7 : 0.75);
+    fight.step(S, t, !won && !out, stage.loose ? 0.85 : 1.05);
     const hm = first ? (Q.home.x = home) : to(Q.home, home, 8);
     S.off *= hm; S.sway *= hm; S.a.turn *= hm; S.a.roll *= hm; S.b.turn *= hm; S.b.roll *= hm;
     if (edge) {
@@ -315,7 +318,7 @@ export function rep(spec) {
       else S.arcW *= 1 - e;
     }
     // Neighbours and a man running past leave less room to work sideways.
-    const K = 1 - 0.3 * sat(Q.room.x) * (1 - w);
+    const K = 1 - 0.2 * sat(Q.room.x) * (1 - w);
     const Ks = K * (1 - berth.calm * berth.on * (1 - w));
     const Kb = 1 - to(Q.calmB, sat(2.5 * berth.calm * berth.on + 2 * hypot2(berth.at[2], berth.at[3])), 8) * 0.85 * (1 - w);
     if (Kb < 1) for (const c of BODY) { S.a[c] *= Kb; S.b[c] *= Kb; }
@@ -327,14 +330,14 @@ export function rep(spec) {
     S.off *= calm; S.sway *= calm; S.surge *= calm; S.drive *= calm; S.stall *= calm;
     if (calm < 1) for (const c of BODY) { S.a[c] *= calm; S.b[c] *= calm; }
     const hp = to(Q.help, won ? 0 : help, won ? 5 : 8);
-    // A helper who does not fit himself round the pair needs it left
-    // where the simulation has it.
+    // Beside a helper who does not fit himself round the pair, it works
+    // in less room.
     if (mate) fitted = true;
-    const og = out ? Q.old.x : !fitted && spec.around && (help || (rounds && stage.doubled())) ? 1 : 0;
+    const og = out ? Q.old.x : !fitted && spec.around && (help || (rounds && stage.doubled())) ? 0.3 : 0;
     const old = sat(first ? (Q.old.x = og) : to(Q.old, og, og ? 10 : 6));
     if (old > 0) {
       if (hp) S.off = lerp(S.off, hp > 0 ? Math.min(S.off, 0.06) : Math.max(S.off, -0.06), Math.min(1, Math.abs(hp)) * old);
-      S.off *= 1 - 0.5 * old; S.sway *= 1 - 0.6 * old; S.surge *= 1 - 0.5 * old;
+      S.off *= 1 - 1.2 * old; S.sway *= 1 - 1.5 * old; S.surge *= 1 - 1.2 * old;
     }
     return w;
   }
@@ -418,7 +421,9 @@ export function rep(spec) {
     makeWay(around, A, B);
     neighbours(around, fx0, fy0);
     const w = shape(help);
-    const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
+    const set = (o, g, k, z, top) => (first ? (o.x = g) : to(o, g, k, z, top));
+    // Past the hit, bodies move no faster than this.
+    const cap = t < 0.32 ? 3 : 1;
     const off = set(Q.off, S.off * (0.85 + 0.15 * size), 30), surge = set(Q.surge, S.surge * 0.7, 24), sway = set(Q.sway, S.sway, 24), drive = set(Q.drive, S.drive, 14);
     const open = set(Q.open, S.open, 30), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
     const D = Q.D.x;
@@ -454,7 +459,8 @@ export function rep(spec) {
       to(Q.more, more, 20); Q.more.v = clamp(Q.more.v, -4.5, 4.5); th += Q.more.x;
     }
     // All of it together turns no faster than bodies can.
-    if (first) Q.th = th; else Q.th += clamp(th - Q.th, -3.6 * DT, 3.6 * DT);
+    const spin = (won || out || !rounds ? 3.6 : 3.0) * DT;
+    if (first) Q.th = th; else Q.th += clamp(th - Q.th, -spin, spin);
     th = Q.th + berth.turn;
     const tc = Math.cos(berth.turn), ts = Math.sin(berth.turn);
     const line = ax + th, fx = Math.cos(line), fy = Math.sin(line);
@@ -488,12 +494,12 @@ export function rep(spec) {
       tg += (won || home) * (k ? -1 : 1) * m.blade * live * (1 - sat(Math.abs(tg) * 2.5));
       og += ws * m.cant * live * (1 - sat(Math.abs(og) * 5));
       // Each leans off the other's helmet.
-      og -= pass * head.slip * live * (1 - w);
+      og -= pass * head.slip * 0.5 * live * (1 - w);
       const shift = to(m.shift, out ? 0 : m.gShift * (1 - 0.4 * sat(Q.room.x)) * (1 - w), 16);
-      og += shift * 1.2;
+      og += shift * 0.6;
       // Driving forward he leans in; giving ground he sits back a little.
       pg += (go > 0 ? 0.025 : 0.015) * go; rg -= 0.012 * Math.abs(go);
-      og += clamp(C.across.x * s, -3, 3) * 0.03;
+      og += clamp(C.across.x * s, -3, 3) * 0.02;
       if (out === "shed") {
         const e = ramp(ot, 0, 0.5);
         if (k) { tg *= 1 - e; og = -way * -0.14 * (1 - ramp(ot, 0.3, 0.8)); pg = 0.02; rg = 0.02; }
@@ -503,10 +509,10 @@ export function rep(spec) {
       const load = to(m.load, m.gait.load, 14);
       to(m.bob, 0, 16, 0.6);
       const breathe = 0.025 * Math.sin(t * ph[2] * 2 + ph[k]);
-      const pitch = soft(m.lean - m.up.x + set(m.pitch, pg, 40, 0.9) + breathe, 0.1, 1.0, 0.08);
-      const rise = set(m.rise, rg, 40, 0.9);
-      let turn = clamp(set(m.turn, tg, 40, 0.9), -0.6, 0.6);
-      const roll = 0.52 * Math.tanh((set(m.roll, og, 40, 0.9) + load * 0.06) / 0.52);
+      const pitch = soft(m.lean - m.up.x + set(m.pitch, pg, 34, 1, 2.8 * cap) + breathe, 0.15, 0.86, 0.1);
+      const rise = set(m.rise, rg, 34, 1, 1.4 * cap);
+      let turn = clamp(set(m.turn, tg, 34, 1, 4.5 * cap), -0.5, 0.5);
+      const roll = 0.3 * Math.tanh((set(m.roll, og * 0.75, 34, 1, 2.6 * cap) + load * 0.04) / 0.3);
       // Shown on half a man, each keeps some of his squareness, so the
       // helmets pass beside each other.
       const sq = Q.shown.x;
@@ -552,10 +558,14 @@ export function rep(spec) {
       else {
         const r = k ? D * (1 - piv) : -D * piv, hang = (Math.sin(pitch) * TUNE.hang - 0.2 * clamp(m.pitch.x, -0.3, 0.3)) * P.k, sh = load * 0.02 + shift;
         x = cx + fx * r - f[0] * hang + l[0] * sh; y = cy + fy * r - f[1] * hang + l[1] * sh;
+        // Each exchange also carries the rusher across the view.
+        if (sq > 0 && H !== HELD.plain) { const u = ax - Q.skew.x, c = (off + 0.06 * Q.home.x) * (k ? 0.45 : -0.15) * sq; x -= Math.sin(u) * c; y += Math.cos(u) * c; }
         // However the pieces add up, neither body lurches against the pair.
         if (!first && m.ox !== undefined) {
-          const ex = x - C.x - m.ox, ey = y - C.y - m.oy, el = hypot2(ex, ey), lim = 3.3 * DT;
-          if (el > lim) { x = C.x + m.ox + (ex / el) * lim; y = C.y + m.oy + (ey / el) * lim; }
+          let ex = x - C.x - m.ox, ey = y - C.y - m.oy;
+          const el = hypot2(ex, ey), lim = (won || !rounds ? 3.3 : 2.6) * DT;
+          if (el > lim) { ex *= lim / el; ey *= lim / el; }
+          x = C.x + m.ox + ex; y = C.y + m.oy + ey;
         }
       }
       m.raw0 = x; m.raw1 = y;
@@ -584,15 +594,15 @@ export function rep(spec) {
 
     // Spacing.
     if (!out) {
-      const need = clamp(crowding(poses[0], poses[1], fx, fy, TUNE.press, 0.03), -0.6, 0.5);
+      const need = clamp(crowding(poses[0], poses[1], fx, fy, TUNE.press, 0.04), -0.6, 0.5);
       const a0 = poses[0].p, b0 = poses[1].p;
       const now = ((b0[8][0] + b0[18][0] - a0[8][0] - a0[18][0]) * fx + (b0[8][1] + b0[18][1] - a0[8][1] - a0[18][1]) * fy) / 2;
       const close = clamp(gap0 + open - now, -0.5, 0.4);
-      const goal = clamp(D + Math.max(need + 0.01, close), 0.25, 1.4);
+      const goal = clamp(D + Math.max(need + 0.03, close), 0.45, 1.4);
       if (first) Q.D.x = goal;
       else {
-        to(Q.D, goal, goal > D ? 30 : 20);
-        if (Q.D.x < D + need - 0.02) Q.D.x += Math.min(0.03, (D + need - 0.02 - Q.D.x) * 0.5);
+        to(Q.D, goal, goal > D ? 26 : 18, 1, goal > D ? 2.2 : 1.6);
+        if (Q.D.x < D + need - 0.01) Q.D.x += Math.min(0.03, (D + need - 0.01 - Q.D.x) * 0.5);
       }
       const dd = Q.D.x - D;
       MA.fig.pos[0] -= fx * dd * piv; MA.fig.pos[1] -= fy * dd * piv; MB.fig.pos[0] += fx * dd * (1 - piv); MB.fig.pos[1] += fy * dd * (1 - piv);
@@ -619,7 +629,7 @@ export function rep(spec) {
   // quarterback sees them, so that his helmet, shoulder and arm show. The
   // exchanges work him further round and back, never so far that he looks
   // free. Only the build to a win lets this go. Returns what to add to `th`.
-  const H = edge ? HELD.outer : HELD.inner;
+  const H = edge ? HELD.outer : rounds || stage.loose ? HELD.inner : HELD.plain;
   function held(A, th, off, w) {
     const q = !out && read.aim();
     let on = 0, skew = Q.skew.x;
@@ -627,7 +637,7 @@ export function rep(spec) {
       const dx = A.x - q[0], dy = A.y - q[1], d = hypot2(dx, dy);
       skew = wrap(C.axis.x - Math.atan2(dy, dx));
       // A quarterback close by or gone round the side is no guide.
-      on = ramp(d, 1.2, 2.5) * (1 - ramp(Math.abs(skew), 1.3, 2.0));
+      on = ramp(d, 0.6, 1.3) * (1 - ramp(Math.abs(skew), 1.6, 2.3));
       skew = clamp(skew, -1.6, 1.6);
     }
     if (first) { Q.skew.x = skew; Q.square.x = on; }
@@ -638,14 +648,14 @@ export function rep(spec) {
     if (k > 0) {
       const s0 = Q.skew.x, mine = s0 * home;
       // Where the simulation already has him further round, keep some of that.
-      let at = H.at + style.spread * 0.04 + 0.2 * Math.max(0, mine - H.at);
+      let at = H.at + style.spread * 0.03 + 0.2 * Math.max(0, mine - H.at);
       // Doubled from that side, he shows a little less of himself.
-      if (Q.help.x * home > 0) at = lerp(at, 0.5, sat(Math.abs(Q.help.x)));
+      if (Q.help.x * home > 0) at = lerp(at, 0.7, sat(Math.abs(Q.help.x)));
       const want = soft(at + off * home * H.swing, Math.min(H.lo, at), H.most, 0.1) * home;
-      g = clamp(want - s0 - th, -1.4, 1.4) * k;
+      g = clamp(want - s0 - th, -1.6, 1.6) * k;
     }
     if (first) return (Q.back.x = g);
-    to(Q.back, g, won ? 10 : 20); Q.back.v = clamp(Q.back.v, -3, 3);
+    to(Q.back, g, won ? 10 : 18); Q.back.v = clamp(Q.back.v, -3, 3);
     return Q.back.x;
   }
 
@@ -693,6 +703,9 @@ export function rep(spec) {
       going[m.k * 2] = out ? m.ex.v : C.vx; going[m.k * 2 + 1] = out ? m.ey.v : C.vy;
     }
     spots[0] = A.x; spots[1] = A.y; spots[2] = B.x; spots[3] = B.y;
+    // Making way turns a shown rusher no further in behind his blocker.
+    const keepIn = rounds && !won && Q.shown.x > 0.5 ? Math.max(0.1, (Q.skew.x + Q.th) * home - 0.55) : 1;
+    berth.lo = home > 0 ? -keepIn : -1; berth.hi = home < 0 ? keepIn : 1;
     berth.step(read.passers(C.x, C.y, 8), around, trunks, going, !!out, mid0, mid1, spots);
   }
 
@@ -811,7 +824,7 @@ export function rep(spec) {
       // The hand in sight holds its edge and works within it.
       const keep = k && mine ? 0.8 : 1;
       h.eye = q ? eye : null;
-      h.gSeen = k && mine && !edge && q && !(won && w > 0.3) ? 1 : 0;
+      h.gSeen = k && mine && q && !(won && w > 0.3) ? 1 : 0;
       h.gA = gr[0] * mir * keep * live; h.gY = gr[1] * mir * keep * live; h.gTw = gr[2] * mir * live; h.gFl = sat(gr[3] * (mine ? 1 : 0.7)) * live + fight.kick * 0.6;
       h.gArc = k && !near && !out ? S.arcW : 0;
       if (h.gArc > 0) h.arcA = S.arcA;
@@ -839,7 +852,7 @@ export function rep(spec) {
       r.n[0] = -l[0] * sg; r.n[1] = -l[1] * sg; r.n[2] = 0;
       r.f[0] = f[0] * 0.8; r.f[1] = f[1] * 0.8; r.f[2] = 0.6;
       const pw = k ? 0.15 : 0.4; r.p[0] = -f[0] * 0.7 + l[0] * pw * sg; r.p[1] = -f[1] * 0.7 + l[1] * pw * sg; r.p[2] = -0.7;
-      if (k && !edge) leanIn(m, h, h.gSeen && !out ? sat(0.3 + h.pull * 2) : 0);
+      if (k) leanIn(m, h, h.gSeen && !out ? sat(0.3 + h.pull * 2) : 0);
       placeHand(m, o, h, m.fw, lat, r, j >= 2);
       if (k && h.mate.x > 0.01) {
         const miss = hypot3(P.grip[i][0] - h.mateAt[0], P.grip[i][1] - h.mateAt[1], P.grip[i][2] - h.mateAt[2]);

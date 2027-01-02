@@ -42,7 +42,8 @@ export function createWay(size = 1) {
   const lo = [0, 0], hi = [0, 0], on = [0, 0], due = [0, 0], need = [0, 0];
   const T = new Float64Array(8), rel = new Float64Array(2 * (AHEAD.n + 1));
   const taken = [];
-  const api = { step, drop, at, vel, taken, turn: 0, on: 0, calm: WAY.calm };
+  // `lo`, `hi` bound the turn further.
+  const api = { step, drop, at, vel, taken, turn: 0, on: 0, calm: WAY.calm, lo: -WAY.turn, hi: WAY.turn };
   const R = WAY.room * size;
   let tick = 0, spin = 0, wideLo = 0, wideHi = 0;
 
@@ -204,7 +205,7 @@ export function createWay(size = 1) {
         if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
         // Square across it, keep turning the way begun.
         if (W.way && Math.sign(d) !== W.way && Math.abs(d) > 1.2) d += W.way * Math.PI;
-        const turn = clamp(d, -WAY.turn, WAY.turn) * ramp(deep, 0, 0.4);
+        const turn = clamp(d, Math.max(-WAY.turn, api.lo), Math.min(WAY.turn, api.hi)) * ramp(deep, 0, 0.4);
         measure(turned(S, turn, cx, cy), px, py, ux, uy, v);
         const soon = Math.min(due[0], due[1]);
         let sd = W.side;

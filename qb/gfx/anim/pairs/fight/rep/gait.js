@@ -156,8 +156,8 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;
         // Off the turf before it travels and down once it has arrived.
-        const e = smooth((f.t - 0.06) / 0.87);
-        const up = smooth(f.t / 0.3) * (1 - smooth((f.t - 0.62) / 0.38));
+        const e = smooth((f.t - 0.08) / 0.84);
+        const up = smooth(f.t / 0.27) * (1 - smooth((f.t - 0.66) / 0.34));
         gx = lerp(f.fx, f.tx, e); gy = lerp(f.fy, f.ty, e); gz = f.lift * up + f.fz * (1 - e);
         f.yaw = lerpA(f.y0, yaw + f.S.sg * splay * (1 - 0.6 * go), e);
         st.load -= f.S.sg * s; st.bob = Math.max(st.bob, arc);

@@ -26,6 +26,7 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
+import { leadIn } from "./fight/rep/pass-show.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -410,6 +411,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
       if (who && brace && !taken(c.id)) { const D = man(who); want(c.id, "brace", "anticipate", who.id, [D.x, D.y], { w: most * pocket }); }
     }
+    if (extras && get && !bridge) leadIn(s, scale, (id) => busy(id) || loose.has(id), lead);
     if (extras) { spares(); if (s.phase !== "dead") giveWay(); if (fall && fall.on !== false) crowd(); }
     for (const [id, e] of edits) {
       const w = anticipate(e.a, e.goal, DT), j = sat(spring(e.j, e.join, e.join > e.j.x ? 11 : 7, DT));
@@ -467,6 +469,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
     }
   }
+
+  // A rusher coming at his blocker drifts onto the side he will show on.
+  const lead = (id, on, at, dx, dy) => want(id, "rush", "space", on, at, { dx, dy });
 
   // A free man beside a pair gives a little ground.
   function giveWay() {

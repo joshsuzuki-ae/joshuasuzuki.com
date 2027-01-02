@@ -59,9 +59,9 @@ test("a held rusher shows on half his blocker and they trade blows from the star
     });
     assert.ok(g.c.moves.length >= 3, `${move}: ${g.c.moves.join()}`);
     assert.ok(!g.c.quiet);
-    assert.ok(ang / n > 0.35 && ang / n < 1.0, `${move}: ${(ang / n).toFixed(2)} rad off the sightline`);
+    assert.ok(ang / n > 0.5 && ang / n < 1.25, `${move}: ${(ang / n).toFixed(2)} rad off the sightline`);
     assert.ok(hi - lo > 0.15, `${move}: worked across ${hi - lo}`);
-    assert.ok(gap / n < 0.75, `${move}: chests ${gap / n} apart`);
+    assert.ok(gap / n < 0.85, `${move}: chests ${gap / n} apart`);
     assert.ok(on / hands > 0.85, `${move}: ${on / hands} of hands on`);
   }
 });

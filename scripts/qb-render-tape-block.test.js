@@ -441,7 +441,7 @@ function exposure({ move, winSide, seed, skew, shedAt = 4, secs = 4 }) {
     if (i < 20 || g.s.t > 2.8) continue;
     const face = Math.atan2(A.p[18][0] - A.p[8][0], -(A.p[18][1] - A.p[8][1])) - Math.PI / 2;
     o.turn = Math.max(o.turn, Math.abs(Math.atan2(Math.sin(face), Math.cos(face))));
-    o.sum += Math.abs(lat); o.n++; if (Math.abs(lat) > 0.7) o.wide++;
+    o.sum += Math.abs(lat); o.n++; if (Math.abs(lat) > 0.95) o.wide++;
     o.lo = Math.min(o.lo, lat); o.hi = Math.max(o.hi, lat);
   }
   return o;
@@ -458,7 +458,8 @@ test("a held rusher shows no more than about half a man until he builds to a win
       const sq = exposure({ move, winSide, seed, skew: 0, secs: 2.8 });
       assert.ok(sq.hi - sq.lo > 0.15, `${move}: moved only ${sq.hi - sq.lo} yd across`);
     }
-    assert.ok(sum / n < 0.62, `${move}: ${sum / n} yd beside on average`);
+    // Shown well enough to be seen past the blocker, and still covered.
+    assert.ok(sum / n > 0.4 && sum / n < 0.85, `${move}: ${sum / n} yd beside on average`);
     assert.ok(wide / n < 0.3, `${move}: well beside ${wide / n} of the time`);
     assert.ok(late / reps > 0.45, `${move}: ${late / reps} yd onto the hip at the win`);
   }
