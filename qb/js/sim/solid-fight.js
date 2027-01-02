@@ -36,6 +36,7 @@ export const FIGHT_RULES = {
   pacedBend: 0.5, // most yd/s across for each yd/s he is going on at
   pacedMine: 0.4, // share of the way round he takes himself off a locked pair
   pacedLate: 0.6, // seconds past that time he still keeps to it
+  pacedHeld: 0.15, // share of a correction he takes off a locked pair
   // Winning back what the way round costs.
   pace: 1.06, // scale on a winner's closing speed
   burst: 1.25, // scale on the speed he leaves the block with
@@ -99,11 +100,18 @@ export function fightRule(state, a, b, how, out) {
   }
   const r = ca ? a : b;
   const o = ca ? b : a;
-  if (!trench(o) || railed(o)) return false;
+  if (!trench(o)) {
+    // A teammate in coverage lets a blitzer through.
+    if (o.side !== "D" || o.down > 0 || railed(o) || !paced(state, r.rush)) return false;
+    settle(out, a, r, out.gap * K.tight, K.give);
+    out.avoid = true;
+    return true;
+  }
+  if (railed(o)) return false;
   if (o.side === "D" && o.down > 0) return false;
   const O = o.solid;
   if (r.rush.blockerId === o.id || O.was === r.id) return settle(out, a, r, out.gap * K.hip, K.give);
-  return settle(out, a, r, out.gap * K.tight, O.tie !== null ? K.giveHeld : K.giveFree);
+  return settle(out, a, r, out.gap * K.tight, O.tie !== null ? (paced(state, r.rush) ? K.pacedHeld : K.giveHeld) : K.giveFree);
 }
 
 // ------------------------------------------------------------ the way round
