@@ -12,7 +12,8 @@ import { TURN, leaveFor, farFor, topFor, setOff, swing, openFor } from "./watch-
 import { takeOpen } from "./watch-open.js";
 import { LEAN, createSight, leanFor, aimLean, leanTo, leaning, stepLean, leanNow } from "./watch-sight.js";
 import { RUN, OUTSIDE, createRun, handedOff, startRun, stepRun, breakOut, leadOut } from "./watch-run.js";
-import { createClearing, startClearing, stepClearing, clearingTime } from "./watch-clear.js";
+import { createClearing, startClearing, stepClearing, clearingTime, settleRise } from "./watch-clear.js";
+import { stepAhead } from "./watch-ahead.js";
 
 // ------------------------------------------------------------ the lens
 
@@ -376,6 +377,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   if (begin) turn.far = thrown ? thrownFar(s, near) : 0;
   let climbs = false;
   let swung = 0;
+  if (kit.may && thrown && what === "air" && !cut && !run.on) stepAhead(clear.ahead, s, null, ahead, dt);
   if (kit.may && loose && !cut && !run.on) {
     if (!clear.on) {
       const v = leaning(sight) ? sight.k.v : 0;
@@ -412,6 +414,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   }
   if (!kit.may) f.over = 0;
   const down = 1 - smooth(((ctx.deadFor || 0) - kit.hold) / kit.down);
+  if (clear.brake && down >= 1) settleRise(clear, f.high, f.ez + clear.up);
   // (After the whistle the page asks for more when he is still hidden.)
   const over = (run.on ? (kit.may ? RUN.lift * (ctx.calm ? 0.6 : 1) : 0) : clear.on ? clear.up : Math.max(rise, (ctx.calm ? 0.6 : 1) * f.over)) * down;
   const z = f.ez + Math.max(over, Math.min(Math.max(over + 0.3, CLEAR.after), over + (ctx.lift || 0)));
