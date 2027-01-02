@@ -448,6 +448,7 @@ function settle(W, p, c, changed) {
   else if (satA && satB) first = rank(A.r, kit, moved) <= rank(B.r, kit, moved) ? 0 : 1;
   const k1 = first ? p.j : p.i;
   const k2 = first ? p.i : p.j;
+  M[k2].r.route.run.yields = M[k1].r.id;
   let ok = giveWay(W, k2, k1, c, lead != null, false);
   if (ok.changed) changed.add(M[k2].r);
   if (ok.left > 0 && !fixed(M[k1].r)) {
