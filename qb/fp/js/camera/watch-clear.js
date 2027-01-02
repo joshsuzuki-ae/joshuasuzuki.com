@@ -5,7 +5,7 @@
 // (watch-ahead.js), so both are chosen before contact and settle once the
 // tackle begins. Nobody on the field is moved for it.
 import { clamp, lerp, smooth, ease, createTrack, trackSet, trackPlan, trackTo } from "./track.js";
-import { createAhead, stepAhead, endAhead, momentAt, knownTo, knows, working } from "./watch-ahead.js";
+import { createAhead, stepAhead, endAhead, momentAt, knownTo, knows, working, metAt } from "./watch-ahead.js";
 
 // The lean goes `lean` yards either way, `span` at a time, at about `pace`
 // yards a second, and keeps `room` from any body. The rise goes up to
@@ -31,6 +31,12 @@ export const SETTLE = Object.freeze({
   soon: 2, full: 1, weight: 2, stir: 0.1, lost: 0.18, cost: 0.06, gain: 0.05, need: 0.07, more: 0.04, first: 0.6, last: 0.4,
   fade: 0.2, wait: 0.25, least: 0.6, seen: 0.6,
 });
+
+// A tackle foreseen within `within` seconds of the catch leaves no time
+// for the move chosen at the catch, so that one move carries on through
+// contact: up to `lean` yards further to the side and `rise` up, over
+// about `time` seconds. Nothing else begins.
+export const QUICK = Object.freeze({ within: 0.4, lean: 0.8, rise: 0.4, time: 0.8 });
 
 // Without that knowledge: the same, more cautiously, for contact guessed
 // from the nearest chaser.
@@ -69,7 +75,7 @@ let soon = 0;
 let K = SETTLE; // SETTLE, or GUESS when the way ahead is only guessed
 
 export function createClearing() {
-  return { on: false, x: 0, y: 0, ax: 0, ay: 0, rx: 1, ry: 0, k: createTrack(0), want: 0, way: 0, up: 0, base: 0, wait: 0, t: 0, moved: -9, still: 0, grip: 0, ox: 0, oy: 0, turns: 0, doubt: 0, turned: false, rose: false, rest: false, brake: false, ahead: createAhead() };
+  return { on: false, x: 0, y: 0, ax: 0, ay: 0, rx: 1, ry: 0, k: createTrack(0), want: 0, way: 0, up: 0, base: 0, wait: 0, t: 0, moved: -9, still: 0, grip: 0, ox: 0, oy: 0, turns: 0, doubt: 0, turned: false, rose: false, rest: false, brake: false, quick: false, ahead: createAhead() };
 }
 
 // Takes over from a camera at (x, y) beside eyes at (ex, ey), `up` over them.
@@ -93,7 +99,7 @@ export function startClearing(o, ex, ey, x, y, c, up, vx = 0, vy = 0, wx = 0, wy
   o.up = o.base = up;
   o.wait = o.t = o.still = o.grip = o.turns = o.doubt = 0;
   o.moved = -9;
-  o.turned = o.rose = o.rest = o.brake = false;
+  o.turned = o.rose = o.rest = o.brake = o.quick = false;
   const owed = wx * o.rx + wy * o.ry;
   if (Math.abs(owed) > 0.02) {
     o.want = clamp(l + owed, Math.min(l, -CLEARING.lean), Math.max(l, CLEARING.lean));
@@ -603,6 +609,27 @@ function coast(k, goal, T, most) {
   return to;
 }
 
+// Carries a channel on toward `goal` the way it is going, no further than
+// `most`, and brings it to rest there. Returns where it stops, or null
+// when it is going the other way.
+function carryOn(k, goal, T, most) {
+  const by = goal - k.x;
+  const dir = by < 0 ? -1 : 1;
+  const speed = k.v * dir;
+  if (Math.abs(by) < 0.01 || speed < -0.05) return null;
+  const v = Math.max(0, speed) * dir;
+  const d = Math.min(most, Math.abs(by));
+  // (A cubic to rest never turns back while speed times time is under
+  // three times the way.)
+  const span = Math.min(clamp((1.5 * d) / 1.6, 0.6 * T, T), Math.abs(v) > 0.01 ? (2.8 * d) / Math.abs(v) : 9);
+  const to = k.x + dir * d;
+  const e = -dir * d;
+  trackSet(k, k.x, v);
+  k.g = k.raw = to;
+  k.move = { e, v, a: (2 * (-3 * e - 2 * v * span)) / (span * span), c3: (2 * e + v * span) / (span * span * span), c4: 0, c5: 0, T: span, t: 0 };
+  return to;
+}
+
 // The tackle has begun: a lean under way comes to rest.
 function settle(o) {
   const S = SETTLE;
@@ -610,6 +637,11 @@ function settle(o) {
   o.brake = o.rose;
   o.doubt = 0;
   if (Math.abs(o.want - o.k.x) < 1e-4 && Math.abs(o.k.v) < 1e-3) return;
+  const on = o.quick && !o.turned ? carryOn(o.k, o.want, QUICK.time, QUICK.lean) : null;
+  if (on !== null) {
+    o.want = on;
+    return;
+  }
   o.want = o.turned ? coast(o.k, o.want, S.back, S.backMost) : coast(o.k, o.want, S.lean, S.most);
 }
 
@@ -626,7 +658,8 @@ export function settleRise(o, k, z) {
     trackPlan(k, z - left + owed, 0, Math.max(SETTLE.rise, owed), 3);
     return;
   }
-  o.up -= z - coast(k, z, SETTLE.rise, SETTLE.climb);
+  const on = o.quick ? carryOn(k, z, QUICK.time, QUICK.rise) : null;
+  o.up -= z - (on !== null ? on : coast(k, z, SETTLE.rise, SETTLE.climb));
 }
 
 // One frame. (ex, ey) are his eyes and `ez` their height; `spot` is where
@@ -637,7 +670,7 @@ export function stepClearing(o, s, c, spot, still, ex, ey, ez, dt, calm) {
   if (still) o.still += dt;
   else if (o.still > 0) {
     // He has got loose after all: choose afresh.
-    o.rest = o.brake = false;
+    o.rest = o.brake = o.quick = false;
     o.still = o.wait = o.doubt = 0;
   }
   // While nothing is asked of it the view rides with his eyes; once it
@@ -657,7 +690,16 @@ export function stepClearing(o, s, c, spot, still, ex, ey, ez, dt, calm) {
   const a = o.ahead;
   if (!still) stepAhead(a, s, c, 0, dt);
   if (still && o.still > CLEARING.late) {
-    if (!o.rest) settle(o);
+    if (!o.rest) {
+      o.quick = o.t - o.still < QUICK.within && a.of === s && (knows(a, c) || metAt(a, s, c));
+      // Brought down with the catch: the one move is chosen now.
+      if (o.quick && o.t <= dt + 1e-9) {
+        choose(o, s, c, spot, false, ez, calm);
+        known = guessed = soon = 0;
+        meet = 9;
+      }
+      settle(o);
+    }
     endAhead(a);
   } else if (o.wait <= 0 && !(working(a) && o.t < SETTLE.wait && a.hit === Infinity && (!knows(a, c) || knownTo(a) < s.t + 1.2))) {
     // (A moment's wait at the catch for the way ahead to be known.)
