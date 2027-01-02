@@ -3,6 +3,7 @@ import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
+import { looseTouch, looseBall } from "./solid-loose.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
@@ -2819,6 +2820,8 @@ export function deadBall(state, since = 0) {
   o.z = Math.max(REST, b.z || 0);
   o.tumble = 0;
   o.loose = false;
+  const touch = looseTouch(state, b);
+  if (touch) return looseBall(state, touch, since, o);
   if (!b.T || !b.from || !b.target) return o;
   const touched = !!(state.result && OFF_A_HAND[state.result.why]);
   const keep = touched ? 0.1 : 0.7;
