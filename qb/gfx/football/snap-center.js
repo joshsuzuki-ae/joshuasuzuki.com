@@ -5,6 +5,7 @@ import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry,
 import { createAim, glide } from "./handling.js";
 import { HIDDEN_SNAP, STAGED_SNAP, layOut, snapAt, inView, fromView } from "./snap-eyes.js";
 import { UP, SET, gapOf, midOf } from "./stage.js";
+import { heldLength } from "./ball-size.js";
 
 // Seconds after the hidden snap has gone in which a body coming back
 // with its hands in view still brings the ball up into them.
@@ -119,7 +120,7 @@ export function createCenterSnap() {
     seen(c) {
       const { qb, lead, who, hi, last, broken, spot, dt, full, inEyes, o } = c;
       const { k, T } = c.sn;
-      const held = hi.ballSize || full * 0.72;
+      const held = hi.ballSize || heldLength(c.ballK, c.scale);
       if (snap && snap.hidden && (!last || broken)) snap = null;
       if (hand && (c.d.cut || !last)) hand = null;
       if ((snap && snap.hidden) || hand) {

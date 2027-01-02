@@ -139,7 +139,7 @@ export default function create() {
   // What the fingers (players/grip.js) and the drawn ball (anim/ball.js)
   // are told.
   const own = { on: [1, 1], fit: [null, null], grow: GROW, show: 0, wait: 0, locked: true };
-  const passing = { on: [1, 1], fit: null, grow: 1, show: 0, locked: false };
+  const passing = { on: [1, 1], fit: null, grow: 1, share: 0, show: 0, locked: false };
   const G = createSteps(), H = createTurnedEyes();
   const D = createDrop(), Hc = createHitch(), X = createMesh(), turn = createTrack();
   Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0, drive: 0, gives: false, to: 0, toX: 0, toY: 0, early: 0 });
@@ -643,7 +643,7 @@ export default function create() {
       }
       // Handing over, once the hands have sunk out of sight.
       const e = smooth(0, 0.75, w);
-      passing.grow = lerp(1, GROW, e); g.eyes = passing;
+      passing.grow = lerp(1, GROW, e); passing.share = e; g.eyes = passing;
       below();
       const had = g.on > 0, c0 = P(m.fk, B.socket_ball), q0 = Q(m.fk, B.socket_ball);
       blend(m.pose, m.pose, R.pose, e);

@@ -11,9 +11,9 @@ import { onBall, laidOn, attitude, facing, rolledBy } from "./clutch.js";
 const n = (v) => norm(v);
 const free = (at, fwd, palm) => ({ at, fwd: n(fwd), palm: n(palm) });
 
-// How much larger the ball is drawn in his own hands than the game asks,
-// so that it sits in them nearer its true size.
-export const GROW = 1.25;
+// How much larger the ball is drawn in his own hands than the game asks.
+// The game asks for its true size (football/ball-size.js).
+export const GROW = 1;
 
 // How the fingers close (players/hands.js). `air`: room under the palm.
 // f: per finger from the forefinger [spread, bend at the knuckle, bend

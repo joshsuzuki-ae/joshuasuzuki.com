@@ -5,6 +5,7 @@
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, pose as poseOf, flipped, spinSign } from "./flight.js";
 import { viewFrame } from "./handling.js";
 import { LENGTH } from "./stage.js";
+import { EYES_BALL } from "./ball-size.js";
 
 // Seconds until the ball has left the picture, and on a staged snap.
 export const HIDDEN_SNAP = 0.38;
@@ -45,13 +46,13 @@ function handsFrame(view, from) {
 }
 
 // Lays the snap out for this view. start: { from, pose, size }.
-export function layOut(start, view, { staged = false, kneel = false, ballK = 1, eyesBall = 0.78 } = {}) {
+export function layOut(start, view, { staged = false, kneel = false, ballK = 1, eyesBall = EYES_BALL } = {}) {
   const half = view.half, tall = tallOf(half), F = handsFrame(view, start.from), E = view.at, from = start.from;
   const reach = Math.hypot(from[0] - E[0], from[1] - E[1]);
   const D = clamp(reach * 0.45, 0.55, 0.74), narrow = 1 - 0.6 * tall;
   // Its length in the hands as a share of the picture's height.
-  const share = 0.175 * (1 - 0.3 * tall) * clamp((eyesBall / 0.78) * Math.sqrt(ballK), 0.8, 1.3);
-  const held = clamp(share * 2 * half * D, LENGTH * 0.6 * eyesBall, Math.max(start.size, LENGTH * ballK) * 1.05);
+  const share = 0.175 * (1 - 0.3 * tall) * clamp((eyesBall / EYES_BALL) * Math.sqrt(ballK), 0.8, 1.3);
+  const held = clamp(share * 2 * half * D, (LENGTH * 0.468 * eyesBall) / EYES_BALL, Math.max(start.size, LENGTH * ballK) * 1.05);
   const caught = fromView(F, E, half, 0.04 * narrow, -0.6 + 0.1 * tall, D);
   const flat = unit([from[0] - E[0], from[1] - E[1], 0], [0, 1, 0]);
   const clear = along(from, flat, -Math.min(0.62, reach * 0.38));

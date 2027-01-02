@@ -329,7 +329,7 @@ test("the stand-in draws the ball at the real carry's size from the start", () =
     const early = c.at(0.3), late = c.last;
     assert.ok(early.o && early.hidden && !late.o);
     const real = late.real.ballSize * late.told.grow;
-    assert.ok(Math.abs(late.told.grow - M.poses.GROW) < 1e-6 && late.told.grow > 1);
+    assert.ok(Math.abs(late.told.grow - M.poses.GROW) < 1e-6);
     assert.ok(Math.abs(early.ball.size - real) < 1e-6, `${early.ball.size} against ${real}`);
     assert.ok(Math.abs(late.ball.size - real) < 1e-6);
     for (const q of held(c)) assert.ok(Math.abs(q.ball.size - real) < 1e-6, `resized at ${q.t}`);

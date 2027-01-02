@@ -11,6 +11,7 @@ import { steadyPose, flightPose, rateAt, blurFor } from "../football/spiral.js";
 import { createSettle, floorSize, viewFrame } from "../football/handling.js";
 import { restHeight } from "../football/loose.js";
 import { LENGTH, SET, FLAT, TINTS, bindGame, gapOf, hasArc, arcOf, styleFor, plainPose } from "../football/stage.js";
+import { EYES_BALL } from "../football/ball-size.js";
 import { createCenterSnap } from "../football/snap-center.js";
 import { createHands } from "../football/hands.js";
 import { turningSettle } from "../football/snap-turn.js";
@@ -56,7 +57,7 @@ export function viewOf(camera, pxH = 720) {
 // step(f, d, view) -> { at, pose, size, stage, flying, snapping, rate,
 //   smear, vel, far, eyes, grip, dirt, trail } or null when hidden.
 // f: the frame. d: what core.update(f) returned. view: viewOf().
-export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}) {
+export function createBallMotion({ eyesBall = EYES_BALL, kicks = createKicks() } = {}) {
   const settle = turningSettle(createSettle());
   const center = createCenterSnap(), hands = createHands(), catching = createCatch(), swap = createExchange(), fumble = createFumble(), loose = createLoose();
   const replayed = createReplayed(fumble);
@@ -284,7 +285,7 @@ export const loadAnimBall = () => loadBallLook({ progressed }).catch((err) => { 
 // data: what loadAnimBall() resolved to, or null.
 export function createAnimBall(THREE, { light, aniso = 8, core = null, data = null }) {
   const look = createBallLook(THREE, { light, wx: weatherInputs(light), aniso, data });
-  const motion = createBallMotion({ eyesBall: core && core.eyesBall ? core.eyesBall : 0.78 });
+  const motion = createBallMotion({ eyesBall: core && core.eyesBall ? core.eyesBall : EYES_BALL });
   const { group, mesh } = look;
   // First Person reaches the Situations kicks through the drawn mesh.
   Object.defineProperty(mesh.userData, "kicks", { value: motion.kicks, configurable: true });

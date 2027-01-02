@@ -1,6 +1,6 @@
 // Catching the ball: receivers, and defenders going for the same pass.
 // See index.js for the hooks a layer may have.
-import { BALL } from "../grip.js";
+import { heldLength } from "../../football/ball-size.js";
 import { createReach, defend } from "../reach.js";
 import { stepFlight } from "./catch/flight.js";
 import { clearCrowd } from "./catch/apart.js";
@@ -34,18 +34,18 @@ export default function create() {
             stepCatcher(C, m, F, f, dt, cut);
           } else if (f.taker === m.id && f.since < (f.seen ? 0.6 : 0.7) && (cut || f.was || !C)) {
             C = m.catcher ||= createCatcher(m, false);
-            C.size = (BALL * F.ballK * 0.72) / m.frame.k;
+            C.size = heldLength(F.ballK, F.scale) / m.frame.k;
             resume(C, m, F, f);
           } else if (cut && f.loose && f.id === m.id && f.since < 1.2) {
             C = m.catcher ||= createCatcher(m, false);
-            C.size = (BALL * F.ballK * 0.72) / m.frame.k;
+            C.size = heldLength(F.ballK, F.scale) / m.frame.k;
             resumeMiss(C, m, F, f);
           } else return;
         } else return;
       }
       if (!C || !C.mode) return;
       // First Person shrinks the ball back as it arrives.
-      if (C.mode === "go") C.size = (BALL * F.ballK * 0.72) / m.frame.k;
+      if (C.mode === "go") C.size = heldLength(F.ballK, F.scale) / m.frame.k;
       if (C.w > 0.01 || C.mode === "held") m.layer = "catch";
       else if ((!m.layer || m.layer === "loco") && Math.abs(C.apart.x) + Math.abs(C.apart.y) > 0.03) m.layer = "contest";
     },

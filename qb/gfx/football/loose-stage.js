@@ -4,6 +4,7 @@ import { clamp, smooth, length, sub, mix, along, unit, angleAbout, angleBetween,
 import { seedOf, flightPose, rateAt } from "./spiral.js";
 import { looseRun, restHeight, isKnock, melt } from "./loose.js";
 import { GRAVITY, LENGTH, UP, FLAT, BOUNDS, TINTS, hasArc, arcOf, seedFor, styleFor, game } from "./stage.js";
+import { eyesLength } from "./ball-size.js";
 
 const deadBall = (s, since) => game.deadBall(s, since), releaseLag = (b) => game.releaseLag(b), isFlip = (s) => game.isFlip(s);
 
@@ -117,7 +118,7 @@ export function createLoose() {
             const seen = last && !fresh;
             const from = seen ? last.at : eyesId !== null ? along(along(along(view.at, view.f, 0.55), view.u, -0.3), view.r, 0.25) : [b.x, b.y, Math.max(1.2, b.z || 0)];
             const k0 = clamp((1.25 - (b.z ?? 1.25)) / 1.11);
-            spike = { t0: (s.t || 0) - k0 * 0.16, from, pose: seen ? last.pose : poseOf([0, 0.3, -1], UP), s0: seen ? last.size : LENGTH * 0.6 * c.eyesBall, size: LENGTH * scale, to: [s.ballX + 0.3, qb.y + 0.92, 0.14], run: null };
+            spike = { t0: (s.t || 0) - k0 * 0.16, from, pose: seen ? last.pose : poseOf([0, 0.3, -1], UP), s0: seen ? last.size : eyesLength(1, c.eyesBall), size: LENGTH * scale, to: [s.ballX + 0.3, qb.y + 0.92, 0.14], run: null };
           }
           const k = clamp(((s.t || 0) + lead - spike.t0) / 0.16);
           const at = mix(spike.from, spike.to, k);

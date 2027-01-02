@@ -4,6 +4,7 @@
 import { clamp, smooth, sub, mix, along } from "./flight.js";
 import { growShare, eyesSize, reachBend, contestShare, bendShare } from "./handling.js";
 import { LENGTH, gapOf, midOf } from "./stage.js";
+import { heldLength } from "./ball-size.js";
 
 export function createCatch() {
   return {
@@ -60,7 +61,7 @@ export function createCatch() {
     size(c, shot, F, over, at) {
       const { d, qb, scale, ballK, full, view, dt, away, readable } = c;
       const { tt, span, left, eyesThrow, tid, thrownAway, rh, end } = F;
-      const s1 = rh && rh.ballSize ? rh.ballSize : (eyesThrow ? LENGTH * scale : full) * 0.72;
+      const s1 = rh && rh.ballSize ? rh.ballSize : heldLength(eyesThrow ? scale : ballK, scale);
       if (left < over + 0.1) {
         let near = 9;
         for (const it of d.list) {

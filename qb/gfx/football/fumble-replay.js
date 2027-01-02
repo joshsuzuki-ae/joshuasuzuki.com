@@ -5,6 +5,7 @@ import { clamp, smooth, dot, sub, mix, along, unit, turn, cross, flipped, blendP
 import { floorSize } from "./handling.js";
 import { restHeight } from "./loose.js";
 import { GRAVITY, UP, plainPose } from "./stage.js";
+import { heldLength } from "./ball-size.js";
 
 // Seconds after the whistle: first bounce, second bounce, gathered in.
 // The bounces fall where the sound of a strip sack puts them.
@@ -34,7 +35,7 @@ export const looseSize = (c, p) => Math.max(floorSize(c.full, c.away(p), c.view.
 
 // Where the recoverer holds the ball once it is his: { at, pose, size }.
 export function gripFor(c, id, p, h) {
-  const size = h.ballSize || c.full * 0.72;
+  const size = h.ballSize || heldLength(c.ballK, c.scale);
   if (h.ballPose) return { at: h.ball, pose: poseOf(h.ballPose.nose, h.ballPose.lace), size };
   const own = id === c.eyesId, face = Number.isFinite(p.facing) ? p.facing : Math.PI / 2;
   return { at: own ? [h.ball[0], h.ball[1], h.ball[2] - 0.025] : h.ball, pose: plainPose(face, own, true), size };

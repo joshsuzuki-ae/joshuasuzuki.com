@@ -14,7 +14,7 @@ const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
 const DT = 1 / 60, DEG = 180 / Math.PI, WIDE = 16 / 9, PITCH = -0.07, FOV = 66;
-const ASKED = 0.18; // the length the game asks for the ball in his hands
+const ASKED = 0.31 / 1.01; // the length the game asks for the ball in his hands, in rig units
 const S0 = { t: 2, snap: 0.3, under: false, set: 1.3, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, bob: 0, rock: 0, roam: 0, drift: 0 };
 let M, V, head, sk, f, size, R, src, srcFk;
 
