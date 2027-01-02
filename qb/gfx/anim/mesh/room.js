@@ -16,11 +16,11 @@ import { meshOf, tackleAt } from "../sim-read.js";
 import { hasExchange, mateOf, planFor, givenAt, keptAt } from "../layers/handoff/plan.js";
 
 // Yards from the camera to his middle through the exchange (`meet`), as
-// he goes by on a screen (`pass`), the furthest he is moved, and how fast.
+// he goes by once it is pulled (`by`) or on a screen (`pass`), the furthest he is moved, and how fast.
 export const MESH_ROOM = Object.freeze({
-  meet: 1.3, pass: 1.6, most: 1.05, passMost: 1.5,
-  lag: 0.3, // furthest a crossing back is held short of the middle for the exchange
-  short: 0.2, // how far short of the middle he takes it
+  meet: 1.18, by: 1.3, pass: 1.6, most: 1.05, passMost: 1.5,
+  lag: 0.4, // furthest a crossing back is held short of the middle for the exchange
+  short: 0.25, // how far short of the middle he takes it
   lead: 0.2, // how far on along his way one beside the quarterback takes it
   aside: 0.9, // how far he carries on across once the ball is pulled on a shovel
   out: 3.2, home: 1.1, hurry: 3.5, grip: 16,
@@ -83,7 +83,7 @@ export function layRoom(X, cx = 0, cy = 0.15, k = 1, o = {}) {
   const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
   // Enough for the exchange and for the stretch of his way either side.
   let far = 0;
-  for (let i = -2; i <= 4; i++) {
+  for (let i = -2; i <= 3; i++) {
     const u = (i * 0.1 * X.v) * (X.style === "cross" ? 1 : 0.7);
     far = Math.max(far, clearBy(x + hx * u, y + hy * u, nx, ny, r));
   }
@@ -154,9 +154,10 @@ export function withMeshRoom(lanes) {
     if (G.hurry) { G.x = G.y = 0; return; }
     // What the camera's own place asks for, now and a moment on.
     let need = 0;
-    if (t > go && (gone < 0 || t < gone + 0.6)) {
-      const r = R.meet * k, w = smooth(go, Math.max(go + 0.3, X.T - 0.25), t);
-      for (let i = 0; i <= 3; i++) {
+    // Once he has it he is carried no further off.
+    if (t > go && (gone < 0 || (given < 0 && t < gone + 0.6))) {
+      const r = (gone < 0 ? R.meet : R.by) * k, w = smooth(go, Math.max(go + 0.3, X.T - 0.25), t);
+      for (let i = 0; i <= (gone < 0 ? 1 : 3); i++) {
         const u = i * 0.1;
         need = Math.max(need, clearBy(rx + L.lx * come + rvx * u, ry + L.ly * come + rvy * u, L.nx, L.ny, r));
       }
