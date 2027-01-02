@@ -21,7 +21,7 @@ const SHOW = [[1.6, 1.05, 0.2], [1.68, 1.1, 1]];
 // both: the locked hand slides to a new hold too.
 const MOVES = {
   hold: null,
-  punch: { dur: 0.26, off: 0.2, up: -0.06, wide: 0.12 },
+  punch: { dur: 0.28, off: 0.16, up: -0.06, wide: 0.12 },
   swat: { dur: 0.28, off: 0.16, up: 0.12, wide: 0.18 },
   club: { dur: 0.32, off: 0.12, up: 0.18, wide: 0.1, to: 2 },
   swim: { dur: 0.34, off: 0.1, up: 0.2, wide: 0.08, to: 5 },

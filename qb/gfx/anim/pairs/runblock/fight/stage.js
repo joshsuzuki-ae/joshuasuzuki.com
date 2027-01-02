@@ -5,7 +5,7 @@ import { clamp, ramp, wrap } from "../../math.js";
 
 // Least angle between the line through the two bodies and the line of
 // sight, and the most a pair is turned to get there.
-export const STAGE = { least: 0.6, most: 0.4 };
+export const STAGE = { least: 0.5, most: 0.3 };
 
 // Where the play is watched from, in the pair's units, or null.
 export function eyeOf(s, scale, out) {

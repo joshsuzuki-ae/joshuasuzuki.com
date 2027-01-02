@@ -59,9 +59,18 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     // Whoever is taking ground is the one driving, more often than not.
     if (go > 0.8 && last !== "shove" && name !== "stalk" && R() < 0.3) return "shove";
     if (go < -0.8 && last !== "press" && R() < 0.3) return "press";
-    let n = pool[Math.floor(R() * pool.length)];
-    for (let i = 0; i < 6 && (n === last || n === prev); i++) n = pool[Math.floor(R() * pool.length)];
-    return n;
+    // The next exchange turns the last one round.
+    const was = goal[B], far = goal[OPEN];
+    let n = pool[Math.floor(R() * pool.length)], best = n, score = -1;
+    for (let i = 0; i < 8; i++) {
+      if (n !== last && n !== prev) {
+        const D = MOVES[n], v = Math.abs(D.b[0] - was) * 3 + Math.abs(D.open - far) * 6 + Math.abs(D.a[0] - goal[A]) * 3 + R();
+        if (v > score) { score = v; best = n; }
+        if (i >= 3) break;
+      }
+      n = pool[Math.floor(R() * pool.length)];
+    }
+    return best;
   }
   // `go`: speed of the pair toward the defender. `toward`: the side the
   // defender would rather go, or 0. `soon`: he is about to come free.

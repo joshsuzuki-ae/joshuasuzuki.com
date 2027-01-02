@@ -45,6 +45,9 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
       const dx = cx - n[0], dy = cy - n[1], d = hypot2(dx, dy);
       if (d < n[2] && d > 1e-4) { const push = Math.min(n[2] - d, 0.2); cx += (dx / d) * push; cy += (dy / d) * push; }
     }
+    // Feet stay on his own side of the ground between the two.
+    const W = o.wall;
+    if (W) { const over = (cx - W[0]) * W[2] + (cy - W[1]) * W[3]; if (over > 0) { cx -= W[2] * over; cy -= W[3] * over; } }
     const reach = (0.7 + 0.75 * run) * k, dx = cx - f.fx, dy = cy - f.fy, d = hypot2(dx, dy);
     if (d > reach) { cx = f.fx + (dx / d) * reach; cy = f.fy + (dy / d) * reach; }
   }
@@ -65,7 +68,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
     }
   };
 
-  // o: { back, wide, stag, heel, churn 0..1, tempo, others, cross, free, drag }
+  // o: { back, wide, stag, heel, churn 0..1, tempo, others, cross, free, drag, wall: [x, y, nx, ny] }
   st.update = (bx, by, vx, vy, yaw, o) => {
     fx = Math.cos(yaw); fy = Math.sin(yaw);
     const sp = hypot2(vx, vy), run = sat((sp - 1.2) / 2.6);
