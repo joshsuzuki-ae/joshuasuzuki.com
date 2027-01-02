@@ -7,6 +7,8 @@
 // - A run-pass option with a bubble opens toward that side, and a shovel
 //   option keeps the defender he reads in the picture. Both only when the
 //   page asks (`ctx.opens`, the player's setting for turning at the snap).
+//   `ctx.eased` is where the page's own opening turn has put the look, so
+//   any other move of it is the player's.
 //
 // While the view is opened, the man Space throws to and the one lit are
 // picked from where the drawn camera looks (openedBy).
@@ -20,8 +22,10 @@ import { TURN, leaveFor, farFor, topFor, swing } from "./watch-turn.js";
 // the half width; `most` the furthest the head opens; `widen` the share
 // added to the lens. On a shovel the defender read is held `read` off the
 // middle at most, by leaning up to `lean` his way. `home` is the fastest
-// an offset is given back.
-export const OPEN = Object.freeze({ from: 0.1, seat: 0.76, most: 36 * DEG, widen: 0.14, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, reach: 1.45, own: 0.2, speed: 24 });
+// an offset is given back. The player has taken the look once it is
+// `taken` off where the page left it. Steering against a bubble's opening
+// gives up `give` of it per radian, and `reach` bounds the drawn look.
+export const OPEN = Object.freeze({ from: 0.1, seat: 0.76, most: 36 * DEG, widen: 0.14, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, reach: 1.45, taken: 0.03, give: 0.5, own: 0.2, speed: 24 });
 
 const AT = { x: 0, y: 0 };
 const opens = new WeakMap(); // view -> its offset
@@ -33,7 +37,7 @@ export function openedBy(view) {
 }
 
 export function createOpen() {
-  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, held: 0, from: 1, was: 0 };
+  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, holds: false, held: 0, from: 1, was: 0 };
 }
 
 function clear(o) {
@@ -66,6 +70,7 @@ function begin(o, s, ctx, look) {
   o.look = look;
   o.page = ctx.look ? ctx.look.yaw : look;
   o.back = o.held = 0;
+  o.holds = false;
   const d = s.drop;
   if (!ctx.opens || !d || !d.rpo || d.run || s.noPass || !s.reads || !s.byId || s.t > 0.3) return;
   // (An upright screen has an opening turn of its own.)
@@ -125,6 +130,7 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
   let wide = 0;
   let top = OPEN.home;
   let push = OPEN.push;
+  let direct = false;
   const q = kit.aim && s.phase === "live" && s.throwQueue && s.byId ? s.byId[s.throwQueue.id] : null;
   // A throw pressed during a play fake is left to the fake's own turn,
   // whether or not that turn is switched on.
@@ -141,6 +147,8 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
       const to = offOf(AT.x, AT.y + (up * up) / 5, view.x, view.y);
       if (o.queued !== q.id) {
         o.queued = q.id;
+        // (A throw called off leaves the head where it has got to.)
+        o.holds = false;
         const off = wrap(look + k.x - to);
         o.leave = leaveFor(off, wait + flight, flight, room, ctx.calm);
         o.top = topFor(Math.abs(off) - farFor(room), wait + flight * TURN.due, ctx.calm, room);
@@ -153,42 +161,40 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
       wide = o.wide;
     } else {
       o.queued = null;
+      const asked = ctx.look ? ctx.look.yaw : look;
       if (o.kind && !o.own) {
-        // The player has taken the look himself. (On a shovel the page
-        // turns the look away from the defender read in the first moments;
-        // that much is the page's.)
-        const asked = ctx.look ? ctx.look.yaw : look;
-        if (o.kind === "shovel" && s.t < 0.6 && Math.abs(asked) <= 0.46 && Math.abs(asked) >= Math.abs(o.page) - 1e-6) o.page = asked;
-        if (Math.abs(asked - o.page) > 0.06 || gone(s, ctx)) {
+        if (Number.isFinite(ctx.eased)) o.page = ctx.eased;
+        if (Math.abs(asked - o.page) > OPEN.taken || gone(s, ctx)) {
           o.own = true;
-          o.held = o.kind === "bubble" && !gone(s, ctx) ? k.x : 0;
-          o.from = o.held;
+          o.holds = !gone(s, ctx);
+          o.held = o.from = k.x;
           o.was = o.page;
         }
       }
-      if (o.kind && o.own && o.held) {
-        // Taken over by the player. Turning on the same way keeps the
-        // offset, so the picture answers his hand one for one up to where
-        // a head can turn. Turning back gives the offset up as he goes.
-        const asked = ctx.look ? ctx.look.yaw : look;
+      if (o.holds && gone(s, ctx)) o.holds = false;
+      if (o.holds) {
+        // Taken over by the player, the offset stays as it was, so the
+        // picture answers his hand one for one and stops when he does.
+        // On a bubble, turning back gives some of it up as he goes.
         const by = o.side * (asked - o.was);
         o.was = asked;
-        let h = Math.abs(o.held);
-        if (by < 0) h = Math.max(0, h + by);
-        h = Math.min(h, Math.max(0, OPEN.reach - o.side * asked));
-        if (gone(s, ctx) || h < 0.01) o.held = 0;
-        else {
-          o.held = want = o.side * h;
-          wide = (OPEN.widen * h) / Math.abs(o.from);
-          top = OPEN.home;
+        if (o.kind === "bubble") {
+          let h = Math.abs(o.held);
+          if (by < 0) h = Math.max(0, h + by * OPEN.give);
+          o.held = o.side * h;
         }
+        // (Never further round than a head turns.)
+        const lim = Math.max(OPEN.reach, Math.abs(asked));
+        k.x = want = clamp(asked + o.held, -lim, lim) - asked;
+        k.v = 0;
+        if (o.kind === "bubble" && o.from) wide = (OPEN.widen * want) / o.from;
+        direct = true;
       }
       if (o.kind === "shovel" && !o.own) {
         // What the page has turned is taken straight back off.
-        const back = -clamp(look - o.look, -0.5, 0.5);
-        const held = back - o.back;
+        const back = -clamp(look - o.look, -0.7, 0.7);
+        k.x += back - o.back;
         o.back = back;
-        k.x += held;
       }
       if (o.kind && !o.own && s.t >= OPEN.from) {
         const p = o.man;
@@ -211,8 +217,10 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
     o.live = false;
     return;
   }
-  swing(k, want, 0, dt, Math.max(top, Math.min(Math.abs(k.v), TURN.narrow)), push);
-  if (want === 0 && Math.abs(k.x) < 1e-3 && Math.abs(k.v) < 0.02) k.x = k.v = 0;
+  if (!direct) {
+    swing(k, want, 0, dt, Math.max(top, Math.min(Math.abs(k.v), TURN.narrow)), push);
+    if (want === 0 && Math.abs(k.x) < 1e-3 && Math.abs(k.v) < 0.02) k.x = k.v = 0;
+  }
   o.wide += (wide - o.wide) * ease(dt, 3.5);
   if (wide === 0 && o.wide < 1e-3) o.wide = 0;
   o.live = k.x !== 0 || o.wide !== 0;
@@ -236,5 +244,6 @@ export function takeOpen(o, view, s) {
   o.live = false;
   o.own = true;
   o.held = 0;
+  o.holds = false;
   return v;
 }

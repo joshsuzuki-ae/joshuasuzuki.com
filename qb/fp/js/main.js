@@ -3355,6 +3355,7 @@ function lookAtSnap(s) {
   app.mouse.ny = 0;
   app.mouseLook.relevel = true;
   app.ease = null;
+  viewCtx.eased = app.look.yaw;
   if (!ctl.openingTurn) return;
   if (view.mode !== "helmet" || Math.abs(app.look.yaw) > 0.2) return;
   const to = openingYaw(s, aspectNow());
@@ -3565,6 +3566,7 @@ function updateLook(dt) {
         app.ease.to = openingYaw(s, aspectNow(), 3 + 7 * (app.ease.until - s.t), app.ease.aimed ? app.ease.to : null);
         app.ease.aimed = true;
       }
+      const opening = app.ease.opening;
       const turn = (app.ease.to - look.yaw) * (1 - Math.exp(-dt * app.ease.rate));
       look.yaw += app.ease.until ? clamp(turn, -app.ease.most * dt, app.ease.most * dt) : turn;
       if (!following && Math.abs(app.ease.to - look.yaw) < 0.005) {
@@ -3572,6 +3574,7 @@ function updateLook(dt) {
         app.ease = null;
       }
       anchorMouseLook(app.mouseLook, app.mouse.nx, look.yaw);
+      if (opening) viewCtx.eased = look.yaw;
     }
     return;
   }

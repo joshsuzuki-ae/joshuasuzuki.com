@@ -6,6 +6,8 @@ import fs from "node:fs";
 import { command, createSnap, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { startSnap } from "../qb/js/sim/game.js";
+import { practiceScenario, defaultSeed } from "../qb/fp/js/screen-practice.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import { OVER, overLimit } from "../qb/fp/js/camera/watch.js";
@@ -163,7 +165,7 @@ test("with the opening turn off, and on a shovel, the drawn view keeps its place
   const side = Math.sign(v.angleDiff(DOWNFIELD, Math.atan2(key.y - t.qb.y, key.x - t.qb.x)));
   command(t, { type: "pull" });
   for (let i = 0; i < 50; i++) {
-    if (t.t >= 0.15) c.ctx.look.yaw += (to - c.ctx.look.yaw) * (1 - Math.exp(-DT * 16));
+    if (t.t >= 0.15) c.ctx.eased = c.ctx.look.yaw += (to - c.ctx.look.yaw) * (1 - Math.exp(-DT * 16));
     step(t);
     frame(c, t);
     assert.ok(side * v.angleDiff(DOWNFIELD, c.cam.yaw) > -0.03, "never away from the defender read");
@@ -171,6 +173,55 @@ test("with the opening turn off, and on a shovel, the drawn view keeps its place
   assert.ok(Math.abs(onScreen(c.cam, c.ctx.aspect, key.x, key.y, 2).x) < 1);
   const held = { ...c.cam };
   assert.deepEqual(frame(c, t, 0), held, "a held frame holds");
+});
+
+// A shovel with the page's own opening turn, from a look `pre` toward the
+// defender read. `steer(t, side)` adds the player's own turn each frame.
+function shovel(pre, steer = () => 0, until = 1.4) {
+  const game = { knobs: { ...KNOBS }, options: { terminology: "book", snapOptions: { ...SNAP_OPTIONS, playerEyes: true } } };
+  const sc = practiceScenario("shovel", defaultSeed("shovel"), 0, { down: 1, togo: 10, los: 35, ballX: 26.67, quarter: 1, clock: 900, score: 0 }, game.knobs);
+  const s = startSnap(game, { ...sc, analysis: null });
+  command(s, { type: "set" });
+  command(s, { type: "hut" });
+  for (let i = 0; i < 300 && s.phase === "presnap"; i++) step(s);
+  const key = s.byId[s.conflictId];
+  const side = Math.sign(v.angleDiff(DOWNFIELD, Math.atan2(key.y - s.qb.y, key.x - s.qb.x)));
+  const c = camera("helmet", { opens: true, softLook: true, aspect: 1.6 });
+  const to = v.openingYaw(s, c.ctx.aspect);
+  assert.ok(to * side < 0, "the page turns away from him");
+  let look = (c.ctx.eased = pre * side), easing = true;
+  c.ctx.look.yaw = look;
+  frame(c, { ...s, phase: "presnap" });
+  command(s, { type: "pull" });
+  const rows = [];
+  while (s.t < until && s.phase === "live") {
+    const by = steer(s.t) * side * DT;
+    if (by) { easing = false; look += by; }
+    else if (easing && s.t >= 0.15) look = c.ctx.eased = look + (to - look) * (1 - Math.exp(-DT * 16));
+    c.ctx.look.yaw = look;
+    step(s);
+    frame(c, s);
+    rows.push({ t: s.t, look: look * side, drawn: v.angleDiff(DOWNFIELD, c.cam.yaw) * side, x: Math.abs(onScreen(c.cam, c.ctx.aspect, key.x, key.y, 2).x) });
+  }
+  return (t) => rows.find((r) => r.t >= t) || rows[rows.length - 1];
+}
+
+test("shovel framing holds from a look a little toward the defender read", () => {
+  for (const pre of [0.07, 0.12, -0.1]) {
+    const at = shovel(pre);
+    assert.ok(at(0.6).look < -0.1 && at(0.6).drawn > -0.01, `from ${pre}: drawn ${at(0.6).drawn}`);
+    assert.ok(at(0.8).x < 1);
+  }
+});
+
+test("steering on a shovel moves the view one for one and stops with the hand", () => {
+  for (const way of [1, -1]) for (const from of [0.3, 0.7]) {
+    const at = shovel(0, (t) => (t >= from && t < from + 0.25 ? way * 1.2 : 0));
+    const a = at(from), b = at(from + 0.35), c = at(from + 0.65);
+    const input = c.look - a.look, moved = c.drawn - a.drawn;
+    assert.ok(Math.abs(moved - input) < 0.05, `way ${way} at ${from}: ${moved} for ${input}`);
+    assert.ok(Math.abs(c.drawn - b.drawn) < 0.02, `no drift after (${c.drawn - b.drawn})`);
+  }
 });
 
 test("after a handoff the camera stays with the runner", () => {
@@ -216,6 +267,7 @@ test("the same turn at 30 and 120 frames a second", () => {
 test("the page asks for it", () => {
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /viewCtx\.opens = !!ctl\.openingTurn;/);
+  assert.match(main, /if \(opening\) viewCtx\.eased = look\.yaw;/);
   assert.match(main, /aimedReceiver\(s, yaw \+ opened,/);
   assert.match(main, /aimed: seen \? seen\.id : null/);
   assert.match(main, /if \(aimed\) command\(s, \{ type: "look", id: aimed\.id \}\);/);
