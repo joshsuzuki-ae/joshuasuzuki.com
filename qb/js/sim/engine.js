@@ -1,4 +1,3 @@
-import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { feelPush, markStep } from "./route-run.js";
 import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
@@ -29,6 +28,7 @@ import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
 import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
+import { liftFights, asSeen } from "./line-fight.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -6025,7 +6025,7 @@ export function screenCue(state) {
 }
 
 function airStep(state, dt) {
-  const contest = inFlightContest(state, state.rng);
+  const contest = state.fightSim ? asSeen(state, inFlightContest, state.rng) : inFlightContest(state, state.rng);
   if (contest) {
     if (state.screen && state.screen.rules) judgeScreen(state, false, null);
     if (contest.kind === "int" && state.ballTouch && rightReadOnTime(state)) spillPick(state);
@@ -6281,7 +6281,6 @@ function endPlay(state, result) {
   state.phase = "dead";
   if (state.solid) endSolid(state);
   if (state.blocks) for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
-  if (state.fightSim) endFights(state);
   // Every result carries a real number of yards.
   const yards = Number.isFinite(result.yards) ? result.yards : 0;
   state.result = { ...result, yards: Math.round(yards * 10) / 10, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };

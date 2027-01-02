@@ -25,16 +25,25 @@ export const FIGHT = {
   dt: 0.1, // seconds between samples of a track
   // Bodies.
   drive: 9, // force a man drives with per kg (kg yd/s²)
-  vary: 0.04, // share his mass differs from his position's
+  vary: 0.05, // share his mass differs from his position's
   help: 0.55, // share of his drive and mass a second blocker puts in
-  massLean: 1, // how much of a difference in mass tells
+  massLean: 1.6, // how much of a difference in mass tells in an exchange
+  // Ground one side wins over the hold and keeps.
+  ground: 0.3, // yards a clear advantage in mass and leverage wins
+  groundRate: 1.6, // 1/s it is won at
+  massFull: 0.2, // share heavier that is a full advantage
+  levFull: 0.5, // leverage that is a full advantage
+  massShare: 0.6, // weight of mass in it, against leverage's 0.5
+  padVary: 0.4, // how far each man's pad level differs from hold to hold
+  edgeOdds: 0.16, // how much likelier the man with the advantage takes an exchange
   pad: 0.5, // leverage per unit of pad level
   angle: 0.7, // leverage a rusher gains off his blocker's chest
   // Motion about the intended path.
   stiff: 55, // 1/s² the pair is held to that path
   damp: 9, // 1/s
   gain: 4.4, // scale on the net force
-  most: 0.3, // yards off the path at most
+  most: 0.24, // yards off the path at most in an exchange
+  all: 0.42, // and with the ground won
   sideMost: 0.26,
   twist: 0.45, // share of a sideways push the rusher takes alone
   squeeze: 0.07, // yards the gap closes under full load
@@ -49,11 +58,18 @@ export const FIGHT = {
   // The win.
   build: 1.0, // seconds before shedAt that leverage turns
   win: 0.6, // leverage it turns by
-  settle: 0.35, // seconds before shedAt over which the offset comes off
+  settle: 0.4, // seconds before shedAt over which the offset comes off
   out: 7, // 1/s an offset left over comes off after the hold
-  // Where the offset is kept small.
-  near: 2.6, // yards from the ball carrier
-  nearMost: 0.35,
+  // Where the offset comes off altogether, so that what the engine judges
+  // and what is seen agree: [yards with none, yards with all of it].
+  qb: [1.5, 2.6], // a held rusher off the quarterback
+  qbMate: [1.0, 1.8], // and his blocker
+  afoot: [2.0, 3.6], // either off a quarterback on the move
+  carrier: [2.0, 3.8], // either off the ball carrier
+  runCarrier: [1.5, 3.2], // and off the back on a called run
+  target: [2.2, 4.0], // and off the man the ball is thrown to
+  ahead: 0.25, // seconds ahead that man is looked for
+  shoved: 0.8, // seconds the offset stays off after a pile
   screen: 0.6, // share on screen blocks
   rpo: 0.7, // and on RPOs
 };
@@ -68,7 +84,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 function simOf(state) {
   let S = state.fightSim;
   if (!S) {
-    S = state.fightSim = { dice: createRng(`${(state.setup && state.setup.seed) ?? 1}:fight`), live: [], men: [], lifted: false, from: 0, quiet: false };
+    S = state.fightSim = { dice: createRng(`${(state.setup && state.setup.seed) ?? 1}:fight`), live: [], men: [], lifted: false, from: 0, quiet: false, how: "play", bumps: 0 };
   }
   return S;
 }
@@ -78,7 +94,7 @@ function simOf(state) {
 function manOf(S, id) {
   const M = S.men;
   for (let i = 0; i < M.length; i++) if (M[i].id === id) return M[i];
-  const m = { id, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, on: false, bx: 0, by: 0, bvx: 0, bvy: 0, lx: 0, ly: 0, lvx: 0, lvy: 0, bf: 0, lf: 0 };
+  const m = { id, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, on: false, bx: 0, by: 0, bvx: 0, bvy: 0, lx: 0, ly: 0, lvx: 0, lvy: 0, bf: 0, lf: 0, hurry: false };
   M.push(m);
   return m;
 }
@@ -101,6 +117,63 @@ export function liftFights(state) {
   }
 }
 
+// Where `p` is seen to be, whether or not the offsets are off just now.
+// vx, vy stay the pace of the pair's path, which is what carries on past
+// the next exchange. Fills and returns `out`.
+export function truePos(state, p, out = { x: 0, y: 0, vx: 0, vy: 0 }) {
+  out.x = p.x;
+  out.y = p.y;
+  out.vx = p.vx;
+  out.vy = p.vy;
+  const S = state.fightSim;
+  if (!S) return out;
+  const M = S.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    if (m.id !== p.id) continue;
+    if (S.lifted) {
+      out.x += m.x;
+      out.y += m.y;
+    } else {
+      out.vx -= m.vx;
+      out.vy -= m.vy;
+    }
+    break;
+  }
+  return out;
+}
+
+// Runs `test(state, arg)` with every man where he is seen to be. Whatever
+// `test` adds to a man's place is kept.
+export function asSeen(state, test, arg) {
+  const S = state.fightSim;
+  if (!S || !S.lifted || !S.men.length) return test(state, arg);
+  const M = S.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    const p = state.byId[m.id];
+    if (!p) continue;
+    m.bx = p.x;
+    m.by = p.y;
+    m.bf = p.facing;
+    p.x = m.lx = m.bx + m.x;
+    p.y = m.ly = m.by + m.y;
+    p.facing = m.lf;
+  }
+  S.lifted = false;
+  const res = test(state, arg);
+  S.lifted = true;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    const p = state.byId[m.id];
+    if (!p) continue;
+    p.x = p.x === m.lx ? m.bx : p.x - m.x;
+    p.y = p.y === m.ly ? m.by : p.y - m.y;
+    if (p.facing === m.lf) p.facing = m.bf;
+  }
+  return res;
+}
+
 // The way integrate() (players.js) turns a man this step.
 function turned(p, dt) {
   let to;
@@ -120,17 +193,26 @@ function layFights(state, S, dt) {
     const m = M[i];
     const p = state.byId[m.id];
     if (!p) continue;
+    let lim = 3 * dt;
     if (!m.on) {
       const k = Math.max(0, 1 - FIGHT.out * dt);
       m.tx = m.x * k;
       m.ty = m.y * k;
+      // Off the hold and closing on the ball: back where he is judged.
+      const room = roomAt(state, p, p, null, S.how) * FIGHT.all;
+      const l = hypot(m.tx, m.ty);
+      if (l > room) {
+        m.tx *= room / l;
+        m.ty *= room / l;
+        lim = 4 * dt;
+      }
       if (Math.abs(m.tx) + Math.abs(m.ty) < 0.004) m.tx = m.ty = 0;
-    }
+    } else if (m.hurry) lim = 4 * dt;
+    m.hurry = false;
     // No faster than a body is shoved.
     let ex = m.tx - m.x;
     let ey = m.ty - m.y;
     const e = hypot(ex, ey);
-    const lim = 3 * dt;
     if (e > lim) {
       ex *= lim / e;
       ey *= lim / e;
@@ -215,7 +297,10 @@ function begin(state, S, b, d, rec, how) {
     x: 0, v: clamp(both * F.carry, -1.6, 1.6), // along the axis, + the blocker's way
     s: 0, vs: 0, // across it, + to the blocker's left
     c: 0, vc: -close * 0.25, // change of gap
-    padB: g.range(-0.25, 0.25), padD: g.range(-0.25, 0.25),
+    padB: g.range(-1, 1) * F.padVary, padD: g.range(-1, 1) * F.padVary,
+    gr: 0, gv: 0, // ground won over the hold
+    edge: 0, // -1..1 whose advantage in mass and leverage it is
+    hit: -9, // when the pair was last shoved from outside
     lb: 0, ld: 0, // pad level now, + lower
     eb: 0, ed: 0, es: 0, // effort now
     push: 0, lev: 0, side: 0, gap,
@@ -225,6 +310,8 @@ function begin(state, S, b, d, rec, how) {
   };
   // The first exchange is the meeting itself.
   const who = run ? (both > -0.3 ? 1 : -1) : both < 0.6 ? -1 : 1;
+  // A hold that will be lost early starts with the blocker's pads a little high.
+  if (d.rush && state.phase === "live" && !state.runFit && d.rush.winT < 1.6) f.padB -= 0.12;
   if (!S.quiet) {
     f.i = state.fights.length;
     state.fights.push({ by: b.id, on: d.id, help: null, t0: state.t, t1: null, kind: rec.kind, jolt: r2(jolt), beats: [], dt: F.dt, track: [] });
@@ -273,10 +360,10 @@ function nextBeat(state, S, f, b, d, left, build, go) {
   }
   if (left > 1.2) f.won = false;
   // Who takes the next one: mostly the man who just gave ground.
-  let odds = 0.5 + (f.who > 0 ? -1 : 1) * (F.trade - 0.5) + clamp((f.mb + f.mh * F.help - f.md) / 200, -0.15, 0.2) - build * 0.5;
-  if (f.run) odds += clamp(go * 0.1, -0.1, 0.15);
+  let odds = 0.5 + (f.who > 0 ? -1 : 1) * (F.trade - 0.5) + f.edge * F.edgeOdds - build * 0.5;
+  if (f.run) odds += clamp(go * 0.08, -0.08, 0.1);
   const who = g.next() < odds ? 1 : -1;
-  const force = g.range(0.55, 0.95);
+  const force = clamp(g.range(0.55, 0.9) + 0.15 * f.edge * who, 0.4, 1);
   const u = g.next();
   if (who > 0) {
     if (f.who < 0 && (f.bk === "drive" || f.bk === "pull") && u < (f.run ? 0.35 : 0.6)) return start(state, S, f, b, d, 1, "anchor", 0, force);
@@ -325,25 +412,83 @@ function offSquare(state, f, b, d, how) {
   return clamp(1 - (qx * f.ux + qy * f.uy), 0, 1.5);
 }
 
-function shareOf(state, f, b, d, how) {
+const ramp = (g, r) => smooth((g - r[0]) / (r[1] - r[0]));
+// Yards between `p` and `c`, now or a moment on, whichever is less.
+function closing(p, c) {
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  const ex = dx + (p.vx - c.vx) * FIGHT.ahead;
+  const ey = dy + (p.vy - c.vy) * FIGHT.ahead;
+  return Math.sqrt(Math.min(dx * dx + dy * dy, ex * ex + ey * ey));
+}
+
+// The share of an offset `b`, `d` and `h` may show where they stand.
+function roomAt(state, b, d, h, how) {
+  const F = FIGHT;
+  let c = null;
+  let r = F.carrier;
+  let rb = r;
+  if (state.tackle && state.tackle.carrier) c = state.byId[state.tackle.carrier];
+  else if (state.phase === "yac") c = state.carrier ? state.byId[state.carrier] : null;
+  else if (state.phase === "air") {
+    const ball = state.ball;
+    c = ball && ball.targetId ? state.byId[ball.targetId] : null;
+    r = rb = F.target;
+  } else if (state.phase === "live") {
+    if (how === "fit" || state.runFit) {
+      c = state.byRole && state.byRole.rb;
+      r = rb = F.runCarrier;
+    } else {
+      c = state.qb;
+      const afoot = !!state.qbRunner || !!state.scramble || !!(state.qbBody && state.qbBody.on);
+      r = afoot ? F.afoot : F.qb;
+      rb = afoot ? F.afoot : F.qbMate;
+      if (state.rpoRun && state.byRole && state.byRole.rb && state.byRole.rb !== b && !state.qbPulled) {
+        const o = state.byRole.rb;
+        const k = Math.min(ramp(closing(d, o), F.runCarrier), b !== d ? ramp(closing(b, o), F.runCarrier) : 1);
+        return Math.min(k, ramp(closing(d, c), r), b !== d ? ramp(closing(b, c), rb) : 1);
+      }
+    }
+  }
+  if (how === "carry") r = rb = F.runCarrier;
+  if (!c || c === b) return 1;
+  let k = ramp(closing(d, c), r);
+  if (k > 0 && b !== d) k = Math.min(k, ramp(closing(b, c), rb));
+  if (k > 0 && h) k = Math.min(k, ramp(closing(h, c), rb));
+  return k;
+}
+
+function shareOf(state, f) {
   const F = FIGHT;
   let k = 1;
   if (f.kind === "screen" || (f.kind === "stalk" && !state.runFit)) k = F.screen;
   else if (state.rpoRun && !state.runFit) k = F.rpo;
-  // Near the man with the ball, or the one it is going to.
-  let c = null;
-  if (state.phase === "yac" && state.carrier) c = state.byId[state.carrier];
-  else if (state.phase === "air" && state.ball && state.ball.targetId) c = state.byId[state.ball.targetId];
-  else if (how === "fit" || state.rpoRun || state.playAction) c = state.byRole && state.byRole.rb;
-  if (c && c !== b) {
-    const g = Math.min(hypot(c.x - b.x, c.y - b.y), hypot(c.x - d.x, c.y - d.y));
-    k *= F.nearMost + (1 - F.nearMost) * smooth((g - 1) / F.near);
-  }
-  if (state.phase === "live" && !state.runFit) {
-    const g = hypot(state.qb.x - d.x, state.qb.y - d.y);
-    k *= smooth((g - 1.3) / 1.2);
-  }
+  const since = state.t - f.hit;
+  if (since < F.shoved) k *= smooth((since - F.shoved * 0.6) / (F.shoved * 0.4));
   return k;
+}
+
+// A shove from outside (a pile) goes on to the hold's own path, and the
+// offset gives way to it.
+function noteShoves(state, S) {
+  const B = state.bumps;
+  if (!B) return;
+  if (S.bumps > B.length) S.bumps = 0;
+  for (; S.bumps < B.length; S.bumps++) {
+    const u = B[S.bumps];
+    if (u.kind !== "pile" && u.kind !== "hit") continue;
+    for (const f of S.live) {
+      if (f.on === u.a || f.on === u.b || f.by === u.a || f.by === u.b || (f.help && (f.help === u.a || f.help === u.b))) f.hit = state.t;
+    }
+  }
+}
+
+function lay(S, id, x, y, hurry) {
+  const m = manOf(S, id);
+  m.tx = x;
+  m.ty = y;
+  m.on = true;
+  m.hurry = hurry;
 }
 
 function work(state, S, f, b, d, h, dt, how) {
@@ -371,6 +516,13 @@ function work(state, S, f, b, d, h, dt, how) {
   const left = how === "struggle" ? 9 : leftOf(state, b, d, how);
   const live = state.phase === "live" || !!state.runFit || f.kind === "screen" || f.kind === "stalk";
   const build = live && !h ? smooth(1 - left / F.build) : 0;
+  // Whose advantage it is: the heavier side, and the one lower and squarer.
+  const off = h ? 0 : offSquare(state, f, b, d, how);
+  const hip = d.rush && d.rush.hip && state.phase === "live" ? d.rush.hip : 0;
+  const heavy = clamp((f.mb + f.mh * F.help * 0.5 - f.md) / ((f.mb + f.md) / 2) / F.massFull, -1, 1);
+  const low = F.pad * (f.padB - f.padD) - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip + (f.run ? 0.05 : 0);
+  f.edge = clamp(heavy * F.massShare + (low / F.levFull) * 0.6, -1, 1);
+
   if (t >= f.bt + f.bd - 1e-6 || (!f.won && build > 0 && left < 0.55 && t - f.bt > 0.25)) nextBeat(state, S, f, b, d, live && !h ? left : 9, build, go);
 
   // Effort through the exchange: quick on, easing off.
@@ -385,9 +537,7 @@ function work(state, S, f, b, d, h, dt, how) {
   f.ld += ((f.who < 0 ? mv.low * f.bf : -0.2) - f.ld) * Math.min(1, dt * 8);
 
   // Leverage: the lower pads, the squarer man.
-  const off = h ? 0 : offSquare(state, f, b, d, how);
-  const hip = d.rush && d.rush.hip && state.phase === "live" ? d.rush.hip : 0;
-  let lev = F.pad * (f.padB + f.lb - f.padD - f.ld) * 0.6 - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip;
+  let lev = F.pad * (f.padB - f.padD) + F.pad * (f.lb - f.ld) * 0.6 - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip;
   lev += (f.run ? 0.12 : 0.05) + (h ? 0.2 : 0);
   lev = lev * (1 - 0.6 * build) - F.win * build * 1.3;
   lev = clamp(lev, -1, 1);
@@ -395,8 +545,8 @@ function work(state, S, f, b, d, h, dt, how) {
   // Forces. An even pair is matched; mass and leverage tip it.
   const mb = f.mb + f.mh * F.help;
   const mean = (f.mb + f.md) / 2;
-  const wb = mean + (mb - mean) * F.massLean * (h ? 0.3 : 0.7);
-  const wd = mean + (f.md - mean) * F.massLean * 0.7;
+  const wb = mean + (mb - mean) * F.massLean * (h ? 0.2 : 0.5);
+  const wd = mean + (f.md - mean) * F.massLean * 0.5;
   const fb = F.drive * wb * (1 + 0.35 * lev) * (1 + F.surge * f.eb);
   const fd = F.drive * wd * (1 - 0.35 * lev) * (1 + F.surge * f.ed);
   const M = f.mb + f.md + f.mh * F.help;
@@ -407,6 +557,10 @@ function work(state, S, f, b, d, h, dt, how) {
     f.x = clamp(f.x, -F.most, F.most);
     f.v *= 0.5;
   }
+  // Ground the side with the advantage wins slowly and keeps.
+  const gw = f.edge * F.ground;
+  f.gv += ((gw - f.gr) * F.groundRate * 4 - f.gv * 4) * dt;
+  f.gr += f.gv * dt;
   // Sideways: the man driving it, and a winner working to his side.
   let side = f.es * F.sway;
   if (build > 0) side += winDir(f, d, state) * build * 0.3;
@@ -429,7 +583,7 @@ function work(state, S, f, b, d, h, dt, how) {
 
   // What is read of it.
   const scale = (F.drive * mean * 0.5) / M * F.gain;
-  let push = net / scale;
+  let push = net / scale + f.edge * 0.2;
   push += f.run ? clamp(go * 0.25, -0.35, 0.4) : clamp((go + 1.6) * 0.15, -0.2, 0.25);
   push = push * (1 - 0.5 * build) - 0.55 * build;
   const q = Math.min(1, dt * 12);
@@ -442,11 +596,14 @@ function work(state, S, f, b, d, h, dt, how) {
   f.side += (clamp(side * 2.2 + (f.run ? clamp(across * 0.15, -0.3, 0.3) : 0), -1, 1) - f.side) * q;
 
   // Laid on the bodies.
-  let k = shareOf(state, f, b, d, how);
-  if (left < F.settle && how !== "struggle") k *= 0.25 + 0.75 * smooth(left / F.settle);
+  let k = shareOf(state, f);
+  if (left < F.settle && how !== "struggle") k *= smooth(left / F.settle);
   if (how === "struggle") k *= 0.5;
-  f.k += (k - f.k) * Math.min(1, dt * 8);
-  const x = f.x * f.k;
+  const room = roomAt(state, b, d, h, how);
+  k *= room;
+  // Off quickly, on gently.
+  f.k += (k - f.k) * Math.min(1, dt * (k < f.k ? 14 : 5));
+  const x = clamp(f.x + f.gr, -F.all, F.all) * f.k;
   const s = f.s * f.k;
   // The lighter man gives more of the gap.
   const c = f.c * f.k;
@@ -454,20 +611,10 @@ function work(state, S, f, b, d, h, dt, how) {
   const cd = c - cb;
   const sb = s * (1 - F.twist * 0.5);
   const sd = s * (1 + F.twist * 0.5);
-  const A = manOf(S, b.id);
-  A.tx = ux * (x - cb) + lx * sb;
-  A.ty = uy * (x - cb) + ly * sb;
-  A.on = true;
-  const B = manOf(S, d.id);
-  B.tx = ux * (x + cd) + lx * sd;
-  B.ty = uy * (x + cd) + ly * sd;
-  B.on = true;
-  if (h) {
-    const C = manOf(S, h.id);
-    C.tx = ux * x + lx * s;
-    C.ty = uy * x + ly * s;
-    C.on = true;
-  }
+  const hurry = room < 0.5 || t - f.hit < F.shoved;
+  lay(S, b.id, ux * (x - cb) + lx * sb, uy * (x - cb) + ly * sb, hurry);
+  lay(S, d.id, ux * (x + cd) + lx * sd, uy * (x + cd) + ly * sd, hurry);
+  if (h) lay(S, h.id, ux * x + lx * s, uy * x + ly * s, hurry);
   f.gap = gap + c;
   if (f.i >= 0) {
     const K = state.fights[f.i].track;
@@ -494,6 +641,8 @@ export function fightStep(state, dt, how) {
   const S = simOf(state);
   if (!S.lifted) liftFights(state);
   S.quiet = studiedUntil(state) !== undefined;
+  S.how = how;
+  noteShoves(state, S);
   // Who holds whom now.
   let n = 0;
   let from = L.length;
@@ -607,7 +756,12 @@ export function endFights(state) {
     S.lifted = false;
   }
   if (state.handoffT === state.t && state.run) {
-    for (const f of S.live) f.held = state.t;
+    // The carry is planned from where the men are seen: they stand there.
+    S.men.length = 0;
+    for (const f of S.live) {
+      f.held = state.t;
+      f.x = f.v = f.s = f.vs = f.c = f.vc = f.gr = f.gv = f.k = 0;
+    }
     return;
   }
   S.live.length = 0;
