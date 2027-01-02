@@ -25,7 +25,7 @@ export function leadHuddle(H, B, items, dt) {
     const m = B.by.get(p.id);
     c.led = m || null;
     if (!H.broke || !m) { c.gx = c.x0 + c.ox; c.gy = c.y0 + c.oy; c.vx = c.vy = 0; c.moved = c.there = false; continue; }
-    const keep = m.whole ? 1 - ramp(0, 0.8, m.u) : m.hopped ? 0 : 1 - 0.6 * ramp(0, 1, m.u / 0.3);
+    const keep = m.whole ? 1 - ramp(0, 0.8, m.u) : m.hopped ? 0 : (1 - 0.6 * ramp(0, 1, m.u / 0.3)) * (1 - ramp(0.3, 1, m.u));
     c.gx = p.x + c.ox * keep; c.gy = p.y + c.oy * keep;
     c.vx = p.vx || 0; c.vy = p.vy || 0;
     c.moved = m.moving || m.hopped || m.there;

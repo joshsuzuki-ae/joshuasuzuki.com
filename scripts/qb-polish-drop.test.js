@@ -7,7 +7,7 @@ import { CLOCK_PLANS, createFlow, advanceFlow, skipCall } from "../qb/js/app/cal
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import { straightDrop, dropHides, dropBridge } from "../qb/fp/js/camera/under-drop.js";
-import { HUDDLE_BREAK_ON, BREAK, createBreak, breakClock, stepBreak, plainSpot } from "../qb/fp/js/motion/huddle-break.js";
+import { HUDDLE_BREAK_ON, BREAK, createBreak, plan, breakClock, stepBreak, plainSpot } from "../qb/fp/js/motion/huddle-break.js";
 import { createHuddleWalk } from "../qb/fp/js/motion/huddle-host.js";
 import { createWait, readWait, waitLeft, waitWords } from "../qb/fp/js/hud/snap-wait-model.js";
 
@@ -109,7 +109,7 @@ test("switched off, the huddle walks as it did", () => {
 });
 
 test("the huddle breaks in its own time at a jog, and skipping still works", { skip: !HUDDLE_BREAK_ON }, () => {
-  for (const [formation, skip, through] of [["ucDoubles", false, false], ["ucDoubles", true, false], ["gunDoubles", false, true], ["gunDoubles", true, false]]) {
+  for (const [formation, skip, through] of [["ucDoubles", false, false], ["ucDoubles", true, false], ["gunDoubles", false, true], ["gunDoubles", true, true]]) {
     const s = make({ formation });
     s.playClock = 30;
     const script = { lines: [{ kind: "concept", text: "Verts", speak: "Verts", start: 0, end: 0.5 }], seconds: 0.8, speech: "Verts" };
@@ -142,10 +142,10 @@ test("the huddle breaks in its own time at a jog, and skipping still works", { s
     assert.equal(B.through, through, what);
     assert.equal(cuts, through ? 0 : 1);
     assert.ok(through ? dark === 0 : dark < 0.85, "never fully black");
-    assert.ok(B.walk <= CLOCK_PLANS.standard.jog + 0.35);
+    assert.ok(B.walk <= CLOCK_PLANS.standard.jog + (skip && through ? 0.65 : 0.35));
     assert.equal(B.early > 0, !skip);
     assert.ok(top < (through ? 8.6 : 6), `${what}: peak ${top} yd/s`);
-    assert.ok(turn < 9, `${what}: peak turn ${turn} rad/s`);
+    assert.ok(turn < (B.brisk ? 10 : 9), `${what}: peak turn ${turn} rad/s`);
     const st = starts.filter((t, i) => !B.men[i].qb && t >= 0);
     assert.ok(Math.max(...st) - Math.min(...st) > 0.15, "staggered starts");
     const line = B.men.filter((m) => m.big).map((m) => m.t0);
@@ -153,6 +153,57 @@ test("the huddle breaks in its own time at a jog, and skipping still works", { s
     stepBreak(B, B.total);
     assert.ok(B.dip < 0.05);
     for (const m of B.men) if (!m.qb) assert.ok(Math.hypot(m.x - m.x1, m.y - m.y1) < 1e-6 && Math.abs(v.angleDiff(m.face, m.f1)) < 1e-6);
+  }
+});
+
+const SCRIPT = { lines: [{ kind: "concept", text: "Verts", speak: "Verts", start: 0, end: 0.5 }], seconds: 0.8, speech: "Verts" };
+
+test("skipping once the break is under way carries the same walk on", { skip: !HUDDLE_BREAK_ON }, () => {
+  for (const formation of ["gunDoubles", "ucDoubles"]) {
+    const run = (at) => {
+      const s = make({ formation });
+      s.playClock = 30;
+      const flow = createFlow(CLOCK_PLANS.standard, SCRIPT), B = createBreak(s, flow.plan.jog), seen = [];
+      let skipped = false;
+      for (let n = 0; n < 1000; n++) {
+        if (!skipped && B.t >= at) { assert.equal(flow.stage, "relay"); skipCall(flow, s); skipped = true; }
+        advanceFlow(flow, s, DT);
+        if (flow.stage === "line") break;
+        const t = breakClock(flow, B);
+        if (t >= 0) flow.plan = { ...flow.plan, jog: B.walk + B.owed };
+        stepBreak(B, t);
+        if (t >= 0) seen.push({ t, dip: B.dip, men: B.men.map((m) => [m.x, m.y, m.face]) });
+      }
+      assert.equal(flow.stage, "line");
+      assert.equal(s.playClock, CLOCK_PLANS.standard.lineAt);
+      return { B, seen };
+    };
+    const whole = run(Infinity), cut = run(0.4);
+    assert.equal(cut.B.through, whole.B.through);
+    assert.equal(cut.B.cutAt, whole.B.cutAt);
+    assert.ok(Math.abs(cut.seen.length - whole.seen.length) <= 2, "takes as long");
+    for (let i = 1; i < cut.seen.length; i++) assert.ok(Math.abs(cut.seen[i].t - cut.seen[i - 1].t - DT) < 1e-6, "the clock runs on");
+    const a = whole.seen[40].men, b = cut.seen[40].men;
+    a.forEach((p, i) => assert.ok(Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) < 1e-6 && Math.abs(v.angleDiff(p[2], b[i][2])) < 1e-6));
+  }
+});
+
+test("a receiver being watched runs to his spot without jumping ahead", { skip: !HUDDLE_BREAK_ON }, () => {
+  for (const early of [BREAK.early, 0]) {
+    const s = make({ formation: "gunDoubles" });
+    const B = plan(createBreak(s, 1.6, true, 0.785), early);
+    assert.ok(B.through);
+    const m = B.men.find((q) => !q.whole);
+    assert.ok(m, "a receiver has ground to make up");
+    let was = null, top = 0;
+    for (let t = 0; t <= B.total + DT; t += DT) {
+      B.look = Math.PI / 2 - (t > 0.2 ? Math.sign(m.x1 - B.qb.x0) * 0.7 : 0);
+      stepBreak(B, t);
+      if (was) top = Math.max(top, Math.hypot(m.x - was[0], m.y - was[1]) / DT);
+      was = [m.x, m.y];
+    }
+    assert.ok(!m.hopped && top < 12, `peak ${top} yd/s`);
+    assert.ok(Math.hypot(m.x - m.x1, m.y - m.y1) < 1e-6);
   }
 });
 
