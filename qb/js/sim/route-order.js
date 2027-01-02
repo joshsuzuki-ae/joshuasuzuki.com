@@ -14,6 +14,7 @@ export const ORDER = {
   on: true,
   room: 1.25, // yards two runners keep between their middles
   rub: 1.05, // and two who cross by design
+  under: 1.6, // and a flat route going under a teammate
   mesh: 1.5, // yards the high mesh crosser runs over the low one
   spot: 2.6, // yards between two finishes
   lane: 3.2, // yards between two men running the same way
@@ -179,7 +180,9 @@ function moveEnd(r, kit, dx, dy, last) {
 
 // The stretch of a route run after its first break.
 function laneOf(r) {
-  const L = mainLeg(r);
+  let L = mainLeg(r);
+  // (Of a long route, the stretch that gets run.)
+  if (L.d0 > 22) L = r.route.run.legs.find((q) => q.d0 + q.l > 26) || L;
   if (L.l < 6) return null;
   return L;
 }
@@ -339,11 +342,17 @@ export function firstOf(a, b, lead, t, kit, moved) {
   const pa = !!a.route.run.pre;
   const pb = !!b.route.run.pre;
   if (pa !== pb) return pa ? 0 : 1;
+  // A flat route off the line goes under the man releasing upfield.
+  const fa = ARCS.has(a.route.key);
+  if (t < 2.2 && fa !== ARCS.has(b.route.key)) return fa ? 1 : 0;
   // Out of a bunch or a stack the man in front releases first.
   if (t < 1.8 && gap(a.x, a.y, b.x, b.y) < ORDER.bunch) {
-    if (Math.abs(a.y - b.y) > 0.4) return a.y > b.y ? 0 : 1;
     const ra = kit.rank(a);
     const rb = kit.rank(b);
+    // Unless the man in front crosses the other's stem: he goes under it.
+    const ca = CROSS.has(a.route.key);
+    if (ca !== CROSS.has(b.route.key) && ra !== rb) return ra < rb ? 0 : 1;
+    if (Math.abs(a.y - b.y) > 0.4) return a.y > b.y ? 0 : 1;
     if (ra !== rb) return ra < rb ? 0 : 1;
     if (a === moved || b === moved) return a === moved ? 1 : 0;
   }
@@ -359,7 +368,9 @@ export function firstOf(a, b, lead, t, kit, moved) {
 function roomFor(a, b) {
   const ka = a.route.key;
   const kb = b.route.key;
-  return (MESH[ka] && MESH[kb]) || (gap(a.x, a.y, b.x, b.y) < ORDER.bunch && (ARCS.has(ka) || ARCS.has(kb) || CROSS.has(ka) || CROSS.has(kb))) ? ORDER.rub : ORDER.room;
+  // (He needs a little more of it, with the line in his way.)
+  if (ARCS.has(ka) !== ARCS.has(kb) && gap(a.x, a.y, b.x, b.y) < 6) return ORDER.under;
+  return (MESH[ka] && MESH[kb]) || (gap(a.x, a.y, b.x, b.y) < ORDER.bunch && (CROSS.has(ka) || CROSS.has(kb))) ? ORDER.rub : ORDER.room;
 }
 
 function boxOf(r) {

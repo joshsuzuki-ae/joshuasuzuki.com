@@ -71,7 +71,7 @@ function assign(state) {
 // so the spots may be handed out now. A prediction before that reads the
 // spots that would be.
 export function drillSpot(state, r, live = false) {
-  if (!FREE.on || !state.solid) return scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+  if (!FREE.on) return scrambleTarget(r, state.qb, state.los, state.scramble.dir);
   let D = state.drillSpots;
   if (!D || D.t0 !== state.scramble.t0) {
     D = assign(state);
