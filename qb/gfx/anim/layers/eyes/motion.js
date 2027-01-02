@@ -153,11 +153,12 @@ export function carry(K, S, o) {
     keyed(K, CATCH, A, ax, ay, ad);
     if (lean) turnHold(A, qa(UP, 0.5 * lean));
     // Offered with the fingers spread, a little curled, and the thumbs
-    // together, closing round the ball as it comes in.
-    const open = 1 - smooth(S.snap - shut, S.snap + 0.04, t);
+    // together, closing round the ball as it comes in. They wait a little
+    // nearer the eye and go out to meet it.
+    const open = 1 - smooth(S.snap - shut, S.snap + 0.02, t), near = CATCH.offer.near * (1 - smooth(S.snap - shut - 0.02, S.snap, t));
     if (open > 0) for (let i = 0; i < 2; i++) {
       const H = A.hands[i], g = CATCH.offer, sx = i ? 1 : -1;
-      spot(K, g.at, H.at, ax + (sx - 1) * g.at[0] + sx * meet * 0.5, lerp(-0.9, 0, rise) - 0.04 * give + lift(K) * rise + meet * 0.6, lerp(-0.12, 0.03, rise) - 0.12 * give + meet);
+      spot(K, g.at, H.at, ax + (sx - 1) * g.at[0] + sx * meet * 0.5, lerp(-0.9, 0, rise) - 0.04 * give + lift(K) * rise + meet * 0.6, lerp(-0.12, 0.03, rise) - 0.12 * give + meet - near);
       set(H.fwd, [g.fwd[0] * sx, g.fwd[1], g.fwd[2]]); set(H.palm, [g.palm[0] * sx, g.palm[1], g.palm[2]]);
       if (lean) { const q = qa(UP, 0.5 * lean); set(H.fwd, qv(q, H.fwd)); set(H.palm, qv(q, H.palm)); }
       H.on = 1 - open; H.curl = lerp(H.curl, -0.35, open);

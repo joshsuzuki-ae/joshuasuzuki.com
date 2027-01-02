@@ -22,8 +22,9 @@ export const GROW = 1;
 const FIRM = { air: 0.6, f: [[19, 18, 30], [6, 20, 30], [-6, 20, 30], [-18, 22, 28]], t: [70, 60, 10, 0.4, 3, 1] };
 const LIGHT = { air: 0.4, f: [[28, 14, 22, 2, 1], [10, 12, 18, 2, 0.7], [-8, 18, 26, 1.5, 1], [-20, 22, 28, 1.5, 1]], t: [68, 58, 12, 0.15, 3, 1] };
 const SOFT = { air: 0.3, f: [[22, 16, 20], [8, 16, 22], [-6, 18, 22], [-20, 20, 22]], t: [65, 45, 10, 0.2, 3, 0.8] };
-// Taking a snap, the thumbs reach toward each other behind the ball.
-const CUPPED = { ...SOFT, t: [60, 50, 15, 0.5, 3, 0.8] };
+// Taking a snap, the fingers close over the ball and the thumbs reach
+// toward each other behind it.
+const CUPPED = { ...SOFT, f: [[20, 18, 30], [8, 18, 30], [-6, 20, 30], [-18, 22, 30]], t: [60, 50, 15, 0.5, 3, 0.8] };
 const CLAMP = { air: 0, sink: 4, f: [[14, 25, 68, 1.5, 2.5], [6, 25, 68, 1.5, 2.5], [-4, 50, 35, 1.5, 2], [-14, 50, 30, 1.5, 2]], t: [68, 55, 15, 0.2, 1.5, 1.5] };
 
 // The throwing grip, the same from the carry to the throw: the hand on
@@ -55,12 +56,16 @@ export const CARRY = {
 // laces toward the eye, before the hands work them round. `offer`: the
 // right hand as it waits for the snap, back to the eye; the left mirrors it.
 const met = attitude([-0.2, -0.4, 1], [-0.08, 0.92, 0.36]);
-const cup = { at: -0.16, reach: 0.95, side: 0, fit: CUPPED };
+// The palms sit high on its sides, so the fingers reach over the top.
+const cup = { at: -0.18, reach: 0.72, side: 0, fit: CUPPED };
 export const CATCH = {
   at: [0, -0.69, 0.97], ...met, show: 90,
-  r: laidOn(met, [-0.92, 0, -0.2], [-0.1, 0.8, 0.6], cup),
-  l: laidOn(met, [0.9, 0.15, -0.25], [0.1, 0.8, 0.6], { ...cup, at: -0.06 }),
-  offer: free([0.19, -0.95, 0.93], [-0.5, 0.7, 0.5], [0.1, 0.55, 0.8]),
+  r: laidOn(met, [-0.85, 0.15, -0.35], [0.1, 0.8, 0.6], cup),
+  l: laidOn(met, [0.85, 0.28, -0.35], [-0.05, 0.8, 0.6], { ...cup, at: -0.08 }),
+  // Carried further off the hands look smaller, so the wrists wait high
+  // enough for the ball to come in between the fingers. `near`: how much
+  // nearer the eye, in authored depths, they wait before it arrives.
+  offer: { ...free([0.18, -0.84, 0.93], [-0.45, 0.8, 0.4], [0.1, 0.55, 0.8]), near: 0.15 },
   pole: [n([0.5, -0.85, -0.1]), n([-0.5, -0.85, -0.1])], curl: [-0.2, -0.2],
   body: [0, 0, 0], twist: 0, lean: 0.15, roll: 0,
 };
