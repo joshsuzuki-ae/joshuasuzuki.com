@@ -111,7 +111,7 @@ export function driveRhythm(make, R, job) {
     const s = D.side * sideOf(job()) * calm;
     o.next = u < 0 ? -u : Math.max(0, len - t) + 0.1;
     o.beat = brace ? 0 : sat(b * calm); o.load = load * k; o.back = bk;
-    o.into = (M.into * net - 0.03 * ld - 0.06 * bk) * (0.5 + 0.5 * DRIVE.surge) + 0.03 * p;
+    o.into = M.into * net - 0.03 * ld - 0.04 * bk + 0.03 * p + 0.03 * calm;
     o.round = (M.round * sg * (net - 0.5 * ld) - 0.04 * sg * bk) * DRIVE.straight + 0.04 * s;
     o.pitch = M.pitch * net - 0.05 * ld - 0.2 * bk + 0.1 * p;
     o.rise = M.rise * net - 0.05 * ld + 0.04 * bk - 0.035 * l - 0.015 * st;

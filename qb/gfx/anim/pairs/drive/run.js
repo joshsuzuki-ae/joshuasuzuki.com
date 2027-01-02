@@ -100,7 +100,7 @@ export function driveExchange(spec, make, name, R, o = {}) {
     const n = choose(ex), along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
     // Doubled, the defender keeps within reach of the second man.
     const two = !!D.helper || name === "double";
-    begin(n, ex.dir, k, ex.lead, D.swayOf() * (two ? 1 : SWAY_K), two ? along * 0.6 : along);
+    begin(n, ex.dir, k, ex.lead, D.swayOf() * (two ? 1 : SWAY_K), along);
     // The gap gives as the simulation's does, and from one exchange to
     // the next.
     goal[OPEN] += 0.06 * K.open * k;
@@ -110,8 +110,6 @@ export function driveExchange(spec, make, name, R, o = {}) {
       goal[TWIST] = ex.dir * Math.max(0.16 * g, goal[TWIST] * ex.dir);
       goal[SLIP] = (ex.n % 2 ? 0.1 : -0.08) * g;
       goal[OPEN] = ex.n % 2 ? Math.max(goal[OPEN], 0.07 * g) : Math.min(goal[OPEN], -0.07 * g);
-    } else {
-      goal[OPEN] = Math.min(goal[OPEN], 0.02);
     }
     if (ex.kind === "pull") {
       // Pulled on past him, the blocker stumbles forward.
@@ -130,6 +128,8 @@ export function driveExchange(spec, make, name, R, o = {}) {
       goal[B] = clamp(goal[B] + 0.06 * k, 0, 0.2 * k); goal[B + 1] = Math.max(goal[B + 1], 2 * k);
       goal[B + 2] = clamp(goal[B + 2], -0.2, 0.2); goal[B + 3] = clamp(goal[B + 3], -0.15, 0.15);
       goal[TWIST] *= 0.5; goal[OPEN] = Math.min(goal[OPEN], 0);
+      // Two men carry him back, and his own shoves only check that.
+      goal[SURGE] = (ex.lead > 0 ? 0.16 : 0.02) * k;
       if (X.hands[1].kind !== "ride") X.hands[1].kind = "hold";
     }
   }
@@ -170,7 +170,7 @@ export function driveExchange(spec, make, name, R, o = {}) {
     if (X.count) w = Math.min(1, w + DT * 4);
     const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain * (D.helper ? 0.4 : 1), st = D.strain * w;
     for (let i = 0; i < N; i++) now[i] = cur[i];
-    now[SURGE] += (D.helper ? 0.03 : 0.06) * p;
+    now[SURGE] += D.helper ? 0.08 : 0.06 * p;
     now[SWAY] += 0.1 * s;
     now[TWIST] += 0.12 * s;
     now[OPEN] -= 0.01 * st;

@@ -1,6 +1,8 @@
 // Lays the driven pass fight on createBeats() of
 // fight/rep/pass-beats.js. Its tables come in as arguments, so this
 // stands whether or not that scheduler is there.
+import { mateNow } from "../fight/rep/mate.js";
+import { sat } from "../math.js";
 import { createPassDrive } from "./pass.js";
 
 const POOLS = {
@@ -46,8 +48,8 @@ function layoutOf(CH, EX) {
   const hands = ["ao", "ai", "bo", "bi"].map((h) => [CH[h + "u"], CH[h + "v"], CH[h + "e"], CH[h + "w"]]);
   L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, stall: -1, way: CH.ang, a: A, b: B, hands,
     sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, lag: false, pools: POOLS, moves,
-    gain: 1.2, every: 0.22, least: 0.14, swayK: 1.2, offMost: 0.26, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
-    rock: [0.22, 0.09, 0.06, 0.14], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18], handK: 0 };
+    gain: 1.2, doubled: 0.2, every: 0.25, least: 0.22, soon: 0.12, swayK: 1.2, offMost: 0.26, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
+    rock: [0.25, 0.11, 0.06, 0.17, 0.3, 1.2], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18] };
   layouts.set(EX, L);
   return L;
 }
@@ -60,9 +62,12 @@ export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, oth
   if (!P) return make(R, rush, start, onBeat, others, ...more);
   const x = new Float64Array(CH.n);
   const api = { x, name: rush, count: 0, by: 1, jolt: 1, n: 0, drive: P.D, step, open(n) { if (!P.n) { api.name = n; P.rush = n; } } };
-  let struck = -9;
+  let struck = -9, two = 0;
   function step(amp) {
     P.step(true);
+    // Doubled, the rusher keeps a hand on the second man.
+    const M = mateNow(spec.sim.b);
+    two += ((M && M.P ? sat(M.w || 0) : 0) - two) * 0.15;
     api.jolt = P.D.jolt;
     if (P.began) {
       const m = P.move, ex = P.D.ex, opens = !P.fill || !api.count;
@@ -70,13 +75,14 @@ export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, oth
       api.by = P.by; api.n++;
       let hit = m.hit;
       if (!hit && opens) hit = STRIKE[ex.kind] || null;
-      else if (!hit && P.fill && P.n % 3 === 0) hit = P.by ? ["bi", "chop"] : ["ai", "jab"];
+      else if (!hit && P.fill && !P.by && P.n % 3 === 0) hit = ["ai", "jab"];
       if (hit && hit[0][0] !== (P.by ? "b" : "a")) hit = null;
-      if (hit && P.t0 - struck < 0.4) hit = null;
+      if (hit && (P.t0 - struck < 0.4 || (P.by && two > 0.3))) hit = null;
       if (hit) struck = P.t0;
       if (onBeat) onBeat({ hold: P.len, v: P.g, by: P.by, hit }, api.name, opens);
     }
-    for (let i = 0; i < L.n; i++) x[i] = (P.x[i] + P.u[i]) * amp;
+    const kb = amp * (1 - L.doubled * two);
+    for (let i = 0; i < L.n; i++) x[i] = (P.x[i] + P.u[i]) * (i >= CH.apitch && i < CH.bpitch ? amp : kb);
     return x;
   }
   return api;

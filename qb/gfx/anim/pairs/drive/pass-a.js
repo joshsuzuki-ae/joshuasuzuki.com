@@ -40,7 +40,7 @@ function layoutOf(BEATS) {
   L = { n: 23, off: 0, sway: 1, surge: 2, open: 3, stall: 4, way: 1, a: 5, b: 10, hands: [[15, 16, 17, 18], [19, 20, 21, 22]],
     sided: [0, 1, 7, 8, 12, 13], stiff, damp: 0.7, lag: true, pools: POOLS, moves,
     gain: 0.8, every: 0.3, least: 0.18, swayK: 1.2, offMost: 0.18, breathe: 0.02, grip: [0.05, 0.025, 0.35, 0.12], under: 0.8, tremble: 1,
-    rock: [0, 0, 0], reload: 0.5, gape: null, answer: null, handK: 0 };
+    rock: [0, 0, 0], reload: 0.5, gape: null, answer: null };
   layouts.set(BEATS, L);
   return L;
 }

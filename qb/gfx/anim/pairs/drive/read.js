@@ -12,7 +12,7 @@ export const DRIVE = {
   on: true,
   // Strength of the blow at contact: `jolt` of `mid` draws at `at`, each
   // unit of jolt adds `per`, within [lo, hi].
-  jolt: { mid: 0.5, rpo: 0.62, screen: 0.57, at: 1.05, per: 3, pass: 6, lo: 0.7, hi: 1.35 },
+  jolt: { mid: 0.5, held: 0.49, rpo: 0.62, screen: 0.57, at: 1.05, per: 3, pass: 5, lo: 0.75, hi: 1.35 },
   // Size of an exchange for a beat of force 0.55 and 0.95.
   force: [0.85, 1.12],
   // Gain on the recorded push, leverage and sideways pressure, and the
@@ -53,7 +53,7 @@ export const DRIVE = {
     grace: 0.6,
     // Room the second man of a double team keeps from his teammate and
     // from the rusher, and the furthest he gives while he holds on.
-    mate: 0.38, rusher: 0, mateMost: 0.2,
+    mate: 0.38, rusher: 0, mateMost: 0.1,
     // After the whistle: the same room, what is asked ahead of it, the
     // furthest each steps, seconds it comes on over, how lately a block
     // must have held, and when it is let go.
@@ -102,7 +102,7 @@ function beatAt(f, t) {
 
 export function joltOf(s, f) {
   const J = DRIVE.jolt, j = Number.isFinite(f.jolt) ? f.jolt : J.mid;
-  const mid = s && s.rpoRun && s.rpoRun.line ? J.rpo : s && s.screen && s.screen.kind ? J.screen : J.mid;
+  const mid = s && s.rpoRun && s.rpoRun.line ? J.rpo : s && s.screen && s.screen.kind ? J.screen : f.kind === "pass" ? J.held : J.mid;
   return clamp(J.at + (j - mid) * (f.kind === "pass" ? J.pass : J.per), J.lo, J.hi);
 }
 export const forceOf = (force) => DRIVE.force[0] + (DRIVE.force[1] - DRIVE.force[0]) * clamp(((force ?? 0.75) - 0.55) / 0.4, -0.3, 1.1);
