@@ -57,6 +57,7 @@ export const HELD = {
   rush: 5.5, // yards a second that firmer hold may reach
   grip: 80, // and its acceleration
   push: 0.7, // how hard that hold pushes straight off a body
+  brace: 0.4, // share of that left to a man bracing for a tackle
   calm: 0.5, // share of the acceleration left to a man whose own pose is jolting
   calmFor: 0.15, // seconds that lasts after he goes into or out of a hold
   jolt: 150, // yards a second each second of his pose that counts as a jolt
@@ -188,6 +189,8 @@ export function createHeld() {
     H.down = !!I.down || I.rising > 0 || M.low;
     H.give = 1;
     const was = H.kind;
+    // Taken into a tackle, he goes no further.
+    if (M.pile && was !== PILE && !fresh) { H.gx = H.ox; H.gy = H.oy; }
     if (M.pile) { H.kind = PILE; H.cap = 0; }
     else if (posed && mix > 0.3) { H.kind = BLOCK; H.cap = K.most * scale; }
     else if (H.down || M.give <= 0.05) { H.kind = FIXED; H.cap = 0; }
@@ -196,6 +199,7 @@ export function createHeld() {
       H.cap = Math.min(M.lim, K.free * scale);
       if (!dead && M.ball) { H.cap = Math.min(H.cap, (M.qb && s.phase !== "yac" ? 0.15 : K.carry) * scale); H.give = 0.6; }
       if (H.soon) { H.cap *= 0.6; H.give *= 0.6; }
+      else if (T && m.over && T.kind === "anticipate" && T.role === "brace" && m.mix > 0.3) { H.cap *= K.brace; H.give *= K.brace; }
       H.give *= clamp(M.give * 1.5, 0.3, 1);
     }
     if (was !== H.kind && !fresh) H.since = 0;
@@ -790,7 +794,7 @@ export function createHeld() {
                 // Whoever came in from elsewhere eases into the block's motion.
                 tx += (U.ox - H.ox) * 8; ty += (U.oy - H.oy) * 8;
               }
-              follow(H.ox, H.oy, H.wx, H.wy, H.gx, H.gy, tx, ty, dt, U.hard, (H.qwx || H.qwy ? 0.75 : 1) * (H.since < K.calmFor || H.jolt > K.jolt ? K.calm : 1)); H.ox = F.x; H.oy = F.y; H.wx = F.vx; H.wy = F.vy;
+              follow(H.ox, H.oy, H.wx, H.wy, H.gx, H.gy, tx, ty, dt, U.hard, (H.qwx || H.qwy ? 0.75 : 1) * (H.kind !== PILE && (H.since < K.calmFor || H.jolt > K.jolt) ? K.calm : 1)); H.ox = F.x; H.oy = F.y; H.wx = F.vx; H.wy = F.vy;
             }
             if (H.px || H.py || H.qx || H.qy || H.qwx || H.qwy) {
               aim(H.qx, H.qy, H.px, H.py, dt, false, false);
