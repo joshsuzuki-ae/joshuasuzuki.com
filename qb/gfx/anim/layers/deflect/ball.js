@@ -158,6 +158,8 @@ function fit(c, shot, F, inner) {
   const D = meetOf(c, A.id, c.b.releaseT + A.show);
   if (!D) return;
   A.D = D;
+  // The way onto him begins once it is known where he will meet it.
+  if (!A.set) A.from = Math.max(A.from, Math.min(A.show - 0.05, F.since - c.dt));
   // No further off its line than it has time to go cleanly.
   const over = Math.max(0, A.show - A.from), body = D.part === "helmet" || D.part === "body";
   const most = Math.min(DEFLECT.bend, body ? Math.max(0.2, 28 * over * over) : Math.max(0.45, 40 * over * over)) * c.scale;
@@ -309,15 +311,18 @@ export function deflectLoose(inner) {
         fall.way = { t0, go, from: last.at.slice(), held: !L, path: L && mine.path.timed ? L.path : null, end: null };
         if (fall.way.path) { fall.way.end = L.path(show); fall.way.skew = 0; fall.way.fix = sub(last.at, L.path(L.since)); }
       }
+      // The part of a step the game lets fall at the whistle is kept.
+      fall.carry = L && tail && tail.active ? clamp(L.since + c.dt - (show + sinceOf(c, k, late) + late), 0, 1 / 60) : 0;
     }
     const { run, late } = fall;
-    const since = sinceOf(c, k, late), u = since + late;
+    const since = sinceOf(c, k, late) + fall.carry, u = since + late;
     if (!fall.gap || u < 0) {
       let gap = sub(startOf(c, k, fall.L, fall.show), fall.p0);
-      if (k.lane && fall.L && u >= 0 && !fall.way) {
+      if (k.lane && fall.L && (u >= 0 || fall.way)) {
         // Met without warning: from where it was drawn flying.
         const was = fall.L.path(Math.max(fall.L.since, fall.show)), off = sub(along(fall.p0, gap, 1), was), n = length(off);
-        const most = (k.part === "helmet" || k.part === "body" ? 0.3 : 0.5) * scale;
+        const body = k.part === "helmet" || k.part === "body";
+        const most = (body ? (fall.way ? 0.15 + 5 * (fall.show - fall.L.since) : 0.3) : 0.5) * scale;
         if (n > most) gap = sub(along(was, off, most / n), fall.p0);
       }
       if (length(gap) > 3 * scale) gap = [0, 0, drawnZ(src, k.z, k.t, scale) - k.z];
