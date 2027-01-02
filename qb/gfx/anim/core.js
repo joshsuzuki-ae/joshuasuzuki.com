@@ -12,7 +12,8 @@ import { ballInHands } from "../../js/gameday/rig.js";
 import { createDriver } from "./driver.js";
 import { holdFall } from "../camera/hold-fall.js";
 import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
-import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
+import { createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
+import { EYES_BODY, EYES_BALL, heldLength, eyesLength } from "../football/ball-size.js";
 import { createIntent, readIntent } from "./intent.js";
 import { fitLibrary } from "./fit.js";
 import { routeBreak, createBreakHint } from "./route.js";
@@ -40,8 +41,9 @@ const FADE = { in: 0.3, out: 0.2, throw: 0.12, load: 0.14, down: 0.22, contact: 
 const CARRY = [-0.2, 0.13, 0.27];
 // The body hangs this far back and down from the first-person eye.
 // `size` and `ball` scale that body and the ball it holds; what a caller
-// leaves out keeps these.
-export const EYES = { dx: 0, dy: -0.02, dz: -0.04, size: 0.8, ball: 0.78 };
+// leaves out keeps these. By default the ball keeps its true size beside
+// the body.
+export const EYES = { dx: 0, dy: -0.02, dz: -0.04, size: EYES_BODY, ball: EYES_BALL };
 
 // Share of the upper-body weight each bone takes.
 const TOP = Float32Array.from(UPPER); TOP[3] = 0.75; TOP[2] = 0.45; TOP[4] = 1;
@@ -298,7 +300,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     copy(m.prev, m.pose);
     // What carries over leaves out the move off the eye camera.
     if (m.offX || m.offZ) { m.prev.p[0] -= m.offX; m.prev.p[2] -= m.offZ; m.offX = m.offZ = 0; }
-    if (m.anim && it.p.side === "D" && !I.eyes) stepReach((m.reach ||= createReach()), m, F, (BALL * F.ballK * 0.72) / m.frame.k, dt, cut);
+    if (m.anim && it.p.side === "D" && !I.eyes) stepReach((m.reach ||= createReach()), m, F, heldLength(F.ballK, F.scale) / m.frame.k, dt, cut);
     m.layer = ""; I.fade = 0;
     if (hooks.intent.length) over.call("intent", m, F, dt, cut);
     m.frame.x = I.x; m.frame.y = I.y; m.frame.face = I.face;
@@ -552,8 +554,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     let c, down = null;
     if (I.eyes) {
       c = toLocal(m.frame, world);
-      // A smaller ball keeps its top where the full one's was in view.
-      c[1] += ((0.4 * size * (1 - inBall)) / inBall) * weight(grip, eyesOf);
+      // Lifted a little into view over where the plain hold has it.
+      c[1] += ((0.4 * size * 0.132) / inBall) * weight(grip, eyesOf);
     } else {
       const w = m.wT, fresh = m.wL < 1 || m.wT < 1 || m.arm > 0;
       const deep = [CARRY[0] + 0.22 - Math.max(0.22, sk.chest.half), CARRY[1], CARRY[2] + sk.chest.front - 0.22];
@@ -600,7 +602,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     m.room.room = m.cut || grip.on < 0.3 ? want : m.room.room + (want - m.room.room) * damp(0.08, dt);
     const room = m.room;
     if (swing > 0) room.room -= (room.room - want) * damp(0.03, dt);
-    room.snug = I.eyes && inBall < 1;
+    room.snug = I.eyes && inBall < 0.6;
     const r = hold(sk, pose, fk, grip, c, size, fq, down ? down.elbows : [poleOf(m, fk, 0), poleOf(m, fk, 1)], room);
     fkOf(sk, pose, fk);
     setSocket(sk, pose, fk, r.c, r.q, grip.on);
@@ -680,7 +682,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     takeContact();
     info.clear();
     for (const m of list) {
-      const size = BALL * ballK * (m.intent.eyes ? 0.6 * inBall : 0.72);
+      const size = m.intent.eyes ? eyesLength(ballK, inBall) : heldLength(ballK, scale);
       const k = size / m.frame.k;
       holder = m; holdDt = dt; holdK = k;
       if (!hooks.hold.length || !over.hold(m, F, dt, k, below)) holdBall(m, dt, k);
@@ -697,7 +699,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     for (const m of list) info.set(m.id, pace !== null ? pace.report(m, report) : report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
-      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind, owned: 0, contact: null });
+      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: eyesLength(ballK, inBall), kind: eyeMan.pose.kind, owned: 0, contact: null });
     }
     d.men = list; d.info = info;
     return d;
