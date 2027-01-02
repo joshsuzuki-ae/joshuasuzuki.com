@@ -91,6 +91,10 @@ export const ROOM = {
     room: 1.0, // yards off the back the crashing end pulls up
     leave: 3, // yards inside the read end a stalk blocker on a zone read climbs to
     give: 0.8, // share the shovel's end takes going round the man it is flipped to
+    by: 1.5, // yards off the quarterback a back lined up behind him under center goes round
+    up: 1.2, // yards upfield of his spot a stalk blocker is out by
+    aside: 0.35, // seconds a route runner there first steps aside
+    hold: 5, // yards along his route he holds that line
   },
   // A man snapped in jet motion on one of those under center: the
   // quarterback lets him cross behind him before going back to the mesh.
@@ -100,9 +104,6 @@ export const ROOM = {
     pace: 4.6, // most yd/s the shorter drop averages
     late: 0.05, // seconds before the mesh that drop ends
     least: 1.8, // yards back the quarterback still goes
-    by: 1.5, // yards off the quarterback a back behind him goes round
-    up: 1.2, // yards upfield of his spot that back is out by
-    hold: 5, // yards along his route he holds that line
   },
 };
 
