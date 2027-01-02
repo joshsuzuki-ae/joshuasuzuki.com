@@ -7,7 +7,7 @@
 import { clamp, smooth } from "../locomotion/math.js";
 
 export const MEET = Object.freeze({
-  out: 0.3, low: 0.18, // furthest the quarterback puts the ball out beyond his usual reach, in his arm lengths
+  out: 0.3, low: 0.06, // furthest the quarterback puts the ball out beyond his usual reach, in his arm lengths
   share: 0.5, // share of the way to the back's pocket he covers
   carry: 0.22, // seconds the back takes to draw the ball in
   stay: 0.08, // seconds the quarterback's hands stay on it

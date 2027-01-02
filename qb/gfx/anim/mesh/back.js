@@ -161,7 +161,7 @@ export default function create() {
     const mid = midOf(fk), fq = qs(qa(UP, chestYaw(fk)), Q(fk, 4), 0.35), V = (v) => qv(fq, v);
     const top = sg > 0 ? 0 : 1, low = 1 - top;
     // The pocket: against his belly, a little to the quarterback's side.
-    const fit = fitOf(size), base = add(mid, V([sg * (beside ? 0.6 : 0.4) * L, -0.36 * L, z.front + 0.3 * fit - (beside ? 0.1 * L : 0)]));
+    const fit = fitOf(size), base = add(mid, V([sg * (beside ? 0.6 : 0.4) * L, -0.28 * L, z.front + 0.3 * fit - (beside ? 0.1 * L : 0)]));
     const shN = P(fk, sk.sides[top].arm.a), shF = P(fk, sk.sides[low].arm.a);
     // The furthest toward `p` both hands can go from the pocket.
     const within = (p) => {
