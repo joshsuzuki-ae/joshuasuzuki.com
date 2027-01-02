@@ -432,10 +432,9 @@ export function poseMiss(M, m, to, dt, snap, rel = null) {
   lay(m.sk, M.pose, M.fk, ch, laid, M.side, B.on ? M.look - B.swing : M.look, gaze);
   const into = S.up ? 0.16 : B.on ? B.into : Math.min(0.18, M.fall * 0.55);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
-  if (w <= 0) return;
   if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
-  carryOver(m, M, w);
-  // The way he gives moves the body he leaves too.
+  if (w > 0) carryOver(m, M, w);
+  // The way he gives moves the body he leaves too, from the first frame.
   if (B.on && !S.up && (B.ox || B.oy)) {
     const c = Math.cos(m.frame.face), s = Math.sin(m.frame.face), k = (1 - w) * (1 - M.out);
     m.base.p[0] += (B.oy * c - B.ox * s) * k; m.base.p[2] += (B.ox * c + B.oy * s) * k;

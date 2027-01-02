@@ -211,6 +211,14 @@ test("a missed tackler always goes down, beside the carrier", () => {
   M.pass.foreBy(B, 0.5, -1.5, 0, -4, 0, 6, 1);
   M.pass.aimBy(B, -1.2, -Math.PI / 2, 0.55, 0.9, 1, 0.2);
   assert.ok(Math.cos(B.dir) < 0.2, "he falls off the carrier's side");
+  // Crowded from the start, his hips set off gently.
+  let jerk = 0, was = [0, 0, 0, 0];
+  for (let i = 0; i < 20; i++) {
+    M.pass.keepBy(B, B.dir, i / 60, 0.3, 0, 0, 0, 0, 0, 0, -0.5, 1 / 60, false, 1);
+    jerk = Math.max(jerk, Math.hypot(B.ox - 2 * was[0] + was[2], B.oy - 2 * was[1] + was[3]));
+    was = [B.ox, B.oy, was[0], was[1]];
+  }
+  assert.ok(Math.hypot(B.ox, B.oy) > 0.1 && jerk < 0.01, `gives ${Math.hypot(B.ox, B.oy)} with jerk ${jerk}`);
 
   for (const kind of ["juke", "stiff"]) {
     const G = stage(past(kind));

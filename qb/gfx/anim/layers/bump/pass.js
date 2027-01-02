@@ -17,6 +17,7 @@ export const PASS = {
   near: 0.3, // body yards more room he keeps coming in on a man he will miss
   into: 0.24, // seconds a fall takes to take over his body
   yield: 0.08, // half-life of the way he gives
+  onset: 0.1, // seconds over which he starts to give way
   fall: 0.38, // most seconds it takes to reach the turf
   // The carrier.
   spinAt: 0.3, // seconds before the meeting a spin begins
@@ -205,6 +206,8 @@ export function keepBy(B, dir, u, dx, dy, wx, wy, hx, hy, nx, ny, dt, snap, fade
   if (Math.hypot(ox, oy) >= Math.hypot(B.gx, B.gy)) { B.gx = ox; B.gy = oy; } else { B.gx *= back; B.gy *= back; }
   B.gs = Math.abs(swing) >= Math.abs(B.gs) ? swing : B.gs * back;
   B.gt = tuck >= B.gt ? tuck : B.gt * back;
-  B.ox = spring(B.sx, B.gx * fade, PASS.yield, dt); B.oy = spring(B.sy, B.gy * fade, PASS.yield, dt);
+  // Eased in, so that the hips never set off with a jerk.
+  const give = fade * smooth(0, PASS.onset, u);
+  B.ox = spring(B.sx, B.gx * give, PASS.yield, dt); B.oy = spring(B.sy, B.gy * give, PASS.yield, dt);
   B.swing = spring(B.ss, B.gs * fade, PASS.yield * 1.2, dt); B.tuck = spring(B.st, B.gt * fade, 0.08, dt);
 }
