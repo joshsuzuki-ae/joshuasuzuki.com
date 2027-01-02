@@ -19,8 +19,9 @@ export const CONTEST = {
   strike: 0.12, // seconds a single hand drives in over
   down: 0.34, // seconds after the touch the hands are down by
   fight: 0.16, // seconds a defender keeps a hand on a caught ball
-  step: 0.32, // furthest a defender steps off his spot, in yards
-  bend: 0.75, // furthest the drawn ball leaves the end of its arc
+  step: 0.42, // furthest a defender steps off his spot, in yards
+  bend: 0.45, // furthest the drawn ball leaves the end of its arc
+  give: 0.12, // furthest a receiver backs off a ball that comes down on him
   early: 0.5, // seconds before the touch a receiver's hands start up
   // Whether the engine writes these records at all.
   told: typeof engine.arriveCatch === "function",
@@ -48,7 +49,7 @@ export function contestReach(s, id, t, after = 0) {
   return null;
 }
 
-const spot = () => ({ id: "", it: null, r: null, x: 0, y: 0, vx: 0, vy: 0, at: -1, px: 0, py: 0, pvx: 0, pvy: 0, arm: 0.6, mid: 1.58, wide: 0.22, far: 0, face: 0, ix: 0, iy: 0, iz: 0, led: false, run: 0, open: 9 });
+const spot = () => ({ id: "", it: null, r: null, x: 0, y: 0, vx: 0, vy: 0, at: -1, px: 0, py: 0, pvx: 0, pvy: 0, arm: 0.6, mid: 1.58, wide: 0.22, far: 0, face: 0, ix: 0, iy: 0, iz: 0, led: false, run: 0, open: 9, cx: 0, cy: 0 });
 
 function duelOf(f) {
   return (f.duel ||= {
@@ -87,7 +88,7 @@ function take(q, it, F, f) {
 const offX = (it, F) => it.x - it.p.x - (it.p.vx || 0) * (F.ctx.lead || 0);
 const offY = (it, F) => it.y - it.p.y - (it.p.vy || 0) * (F.ctx.lead || 0);
 
-function foresee(D, q, it, F, f, left, r) {
+function foresee(D, q, it, F, f, left, r, cut) {
   const s = F.play, p = it.p, vx = paceX(it), vy = paceY(it);
   const m = take(q, it, F, f);
   const told = Number.isFinite(r.rx + r.ry);
@@ -101,8 +102,9 @@ function foresee(D, q, it, F, f, left, r) {
   const w = told ? smooth(0.12, 0.03, left) : D.play === "pick" ? 1 : smooth(0.3, 0.1, left);
   q.x = lerp(q.px + offX(it, F), it.x + vx * left, w); q.y = lerp(q.py + offY(it, F), it.y + vy * left, w);
   q.vx = lerp(q.pvx, vx, w); q.vy = lerp(q.pvy, vy, w);
-  // Which way his chest will face, and where he likes to take it.
-  const C = m && m.catcher && m.catcher.mode === "go" && m.catcher.key === f.key && !m.catcher.fresh ? m.catcher : null;
+  // Which way his chest will face, and where he likes to take it. (What
+  // was drawn before a cut says nothing of that.)
+  const C = !cut && m && m.catcher && m.catcher.mode === "go" && m.catcher.key === f.key && !m.catcher.fresh ? m.catcher : null;
   q.led = !!C;
   if (C) {
     const S = C.S, k = m.frame.k, side = C.style === "contest" ? -C.foeSide : C.side;
@@ -110,18 +112,20 @@ function foresee(D, q, it, F, f, left, r) {
     const ix = S.at[0] * side * q.arm, iz = S.at[2] * q.arm, c = Math.cos(ch), n = Math.sin(ch);
     const hc = Math.cos(C.face), hn = Math.sin(C.face);
     q.face = ch;
-    q.ix = iz * c - ix * n + (C.mz * hc - C.mx * hn) * k; q.iy = iz * n + ix * c + (C.mz * hn + C.mx * hc) * k;
+    q.cx = (C.mz * hc - C.mx * hn) * k; q.cy = (C.mz * hn + C.mx * hc) * k;
+    q.ix = iz * c - ix * n + q.cx; q.iy = iz * n + ix * c + q.cy;
     q.iz = (heightFor(S, f.z, C.g, f.dice2) - f.z) * k;
   } else {
     const src = Math.atan2(-f.uy, -f.ux), sp = Math.hypot(q.vx, q.vy), run = Math.atan2(q.vy, q.vx);
     q.face = sp > 1 ? run + wrap(src - run) * Math.max(0.6, clamp((5.5 - sp) / 2, 0, 1)) : src;
+    q.cx = q.cy = 0;
     q.ix = Math.cos(q.face) * 0.7 * q.arm; q.iy = Math.sin(q.face) * 0.7 * q.arm; q.iz = 0.12 * f.scale;
   }
 }
 
 // Where the defender will be. The engine closes him onto a spot beside
 // the ball or the receiver, as his play asks.
-function foreseeFoe(D, q, it, F, f, left) {
+function foreseeFoe(D, q, it, F, f, left, cut) {
   take(q, it, F, f);
   const r = q.r, p = it.p, vx = paceX(it), vy = paceY(it), R = D.rec.it ? D.rec : null;
   let x = it.x + vx * left, y = it.y + vy * left;
@@ -166,7 +170,7 @@ function foreseeFoe(D, q, it, F, f, left) {
   }
   q.x = x; q.y = y; q.vx = vx; q.vy = vy;
   // How far round from his run he can open his chest at this pace.
-  const sp = Math.hypot(vx, vy), m = F.last(p.id), C = m && m.catcher && m.catcher.mode === "go" ? m.catcher : null;
+  const sp = Math.hypot(vx, vy), m = cut ? null : F.last(p.id), C = m && m.catcher && m.catcher.mode === "go" ? m.catcher : null;
   q.run = m ? wrap(m.intent.face - (C ? C.turned : 0)) : Math.atan2(vy, vx);
   q.open = sp > 3 ? lerp(9, 2.2, smooth(3, 7.5, sp)) : 9;
 }
@@ -178,12 +182,45 @@ function span(q, z, two) {
 }
 // How near his middle it may come without being inside him.
 const inner = (q, z) => lerp(q.wide + 0.3 * q.arm, 0.3 * q.arm, smooth(0.7, 1.2, (z - q.mid) / q.arm));
+// And how near the receiver can take it in front of his chest.
+const close = (q, z) => lerp(q.wide + 0.28 * q.arm, 0.3 * q.arm, smooth(0.7, 1.2, (z - q.mid) / q.arm));
 
 const goal = [0, 0, 0];
-const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1, gap: 0, side: 1, open: 0, keep: 0.12, run: 0, turn: 9 };
+const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, fx: 1, fy: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1, side: 1, open: 0, keep: 0.12, run: 0, turn: 9,
+  in: 0, out: 0, wo: 1, give: 0, go: 0, room: 0, sx: 0, sy: 0, cap: 1, pref: 0.6 };
+
+// The step the man whose ball it is takes to meet it at (x, y): back off
+// one that comes down on him, out after one beyond his reach.
+function shift(x, y) {
+  W.sx = W.sy = 0;
+  if (!W.give && !W.go) return;
+  let dx = x - W.ox, dy = y - W.oy, d = Math.hypot(dx, dy), n = 0;
+  if (d < W.in) n = -Math.min(W.give, W.in - d);
+  else if (d > W.out) n = Math.min(W.go, d - W.out);
+  if (!n) return;
+  if (d < 0.05 * W.k) { dx = W.fx; dy = W.fy; d = 1; }
+  W.sx = (dx / d) * n; W.sy = (dy / d) * n;
+  if (W.X) {
+    // Short of the other man.
+    const gx = W.X.x - W.ox, gy = W.X.y - W.oy, g = Math.hypot(gx, gy);
+    if (g > 1e-3) {
+      const into = (W.sx * gx + W.sy * gy) / g, room = Math.max(0, g - W.room);
+      if (into > room) { W.sx -= (gx / g) * (into - room); W.sy -= (gy / g) * (into - room); }
+    }
+  }
+}
+
 function cost(D, x, y) {
-  const dx = x - W.ox, dy = y - W.oy, k = W.k;
-  let c = 0.6 * Math.hypot(x - W.rx, y - W.ry) / k;
+  shift(x, y);
+  const ox = W.ox + W.sx, oy = W.oy + W.sy, dx = x - ox, dy = y - oy, k = W.k;
+  const b = Math.hypot(x - D.raw[0], y - D.raw[1]) / k;
+  let c = 0.6 * (b + 2 * b * b) + W.pref * Math.hypot(x - W.rx, y - W.ry) / k;
+  if (W.give || W.go) {
+    const d = Math.hypot(dx, dy) / k, lo = W.in / k, hi = W.out / k;
+    if (d < lo) c += W.wo * (24 * (lo - d) * (lo - d) + (lo - d));
+    if (d > hi) c += W.wo * (8 * (d - hi) * (d - hi) + (d - hi));
+    c += 1.2 * Math.hypot(W.sx, W.sy) / k;
+  }
   const a = Math.atan2(dy, dx);
   const off = Math.max(0, Math.abs(wrap(a - W.face)) - W.slack);
   c += 0.5 * off * off;
@@ -194,31 +231,41 @@ function cost(D, x, y) {
     if (W.turn < 9) {
       // Not behind a man running too fast to come round.
       const back = Math.max(0, Math.abs(wrap(Math.atan2(y - W.X.y, x - W.X.x) - W.run)) - W.turn);
-      c += 0.5 * back + 0.6 * back * back;
+      c += Math.min(1, W.wx + 0.3) * (0.5 * back + 0.6 * back * back);
     }
-    if (W.gap > 0.05) {
+    const gap = Math.hypot(W.X.x - ox, W.X.y - oy);
+    if (gap > 0.05) {
       // Not round the far side of either man, where the other would
       // have to reach through him, nor squeezed in between two bodies.
-      const ux = (W.X.x - W.ox) / W.gap, uy = (W.X.y - W.oy) / W.gap;
+      const ux = (W.X.x - ox) / gap, uy = (W.X.y - oy) / gap;
       const al = dx * ux + dy * uy, ac = Math.abs(dx * uy - dy * ux);
-      const close = 1 - smooth(1.1, 1.7, W.gap / k);
-      const behind = Math.max(0, 0.15 * W.gap - al) / k, past = Math.max(0, al - 0.85 * W.gap) / k;
+      const near = 1 - smooth(1.1, 1.7, gap / k);
+      const behind = Math.max(0, 0.15 * gap - al) / k, past = Math.max(0, al - 0.85 * gap) / k;
       const wide = 1 - smooth(0.3, 0.7, ac / k);
-      c += W.side * close * wide * (1.2 * behind + 3 * behind * behind);
-      c += close * wide * (1.5 * past + 4 * past * past);
+      c += W.side * near * wide * (1.2 * behind + 3 * behind * behind);
+      c += near * wide * (1.5 * past + 4 * past * past);
       const tight = Math.max(0, W.open - ac) / k;
-      if (al > 0 && al < W.gap) c += close * 4 * tight * tight;
+      if (al > 0 && al < gap) c += near * 4 * tight * tight;
     }
   }
-  const b = Math.hypot(x - D.raw[0], y - D.raw[1]) / k;
   if (b > W.most) c += 4 * (b - W.most);
   // Keep to the side chosen.
   if (W.was === W.was) c += W.keep * Math.abs(wrap(a - W.was));
   return c;
 }
 
-// The point the hands meet the ball at. It sits in front of the man
-// whose ball it is, where the other can get a hand to it too.
+const B = { c: 0, x: 0, y: 0 };
+// Tries (x, y), drawn in to no further off the arc than reads as the same throw.
+function tryAt(D, x, y) {
+  const bx = x - D.raw[0], by = y - D.raw[1], b = Math.hypot(bx, by);
+  if (b > W.cap) { x = D.raw[0] + (bx * W.cap) / b; y = D.raw[1] + (by * W.cap) / b; }
+  const c = cost(D, x, y);
+  if (c < B.c) { B.c = c; B.x = x; B.y = y; }
+}
+
+// The point the hands meet the ball at. It stays near the end of the arc,
+// in front of the man whose ball it is and where the other can get a
+// hand to it. On a catch the receiver's hands come first.
 function settle(D, f) {
   const k = f.scale, A = D.foes[0], R = D.rec.it ? D.rec : null, play = D.play;
   const o = goal;
@@ -237,62 +284,79 @@ function settle(D, f) {
   o[2] = clamp(D.raw[2] + lift, 0.9 * k, 2.35 * k);
   const src = Math.atan2(-f.uy, -f.ux);
   const to = O.far > 0.05 ? Math.atan2(D.raw[1] - O.y, D.raw[0] - O.x) : src;
-  const lo = inner(O, o[2]), hi = Math.max(lo + 0.05 * k, span(O, o[2], mine || play === "pick"));
-  W.k = k; W.ox = O.x; W.oy = O.y; W.X = X; W.was = D.ang; W.most = CONTEST.bend; W.gap = 0; W.turn = mine ? A.open : 9; W.run = A.run;
+  const lo = mine ? close(O, o[2]) : inner(O, o[2]), hi = Math.max(lo + 0.05 * k, span(O, o[2], mine || play === "pick"));
+  W.k = k; W.ox = O.x; W.oy = O.y;
+  // His hands go out from his chest, which hangs off his root.
+  if (mine) { W.ox += R.cx * 0.6; W.oy += R.cy * 0.6; }
+  W.X = X; W.was = D.ang; W.cap = CONTEST.bend * k; W.most = CONTEST.bend * 0.8; W.turn = mine ? A.open : 9; W.run = A.run;
   W.keep = lerp(0.12, 0.6, smooth(0.4, 0.15, D.left));
+  W.in = lo; W.out = hi; W.give = W.go = 0;
   if (mine) {
     W.face = R.face; W.slack = 0.45;
-    // As he would take it alone, nearer the arc the further off it is.
+    // A little toward where he would take it alone.
     const far = smooth(0.5, 1.2, R.far);
     W.rx = lerp(R.x + R.ix, D.raw[0], far); W.ry = lerp(R.y + R.iy, D.raw[1], far);
-    W.wx = play === "contest" ? 0.5 : play === "catch" ? 0.7 : 1.4;
-    // A ball well off him: he steps part of the way.
-    const lack = clamp(R.far - hi - CONTEST.bend * k * 0.6, 0, 0.4 * k);
-    if (lack > 0) {
-      D.sx = Math.cos(to) * lack; D.sy = Math.sin(to) * lack;
-      // Short of the man coming for it.
-      const gx = A.x - R.x, gy = A.y - R.y, g = Math.hypot(gx, gy);
-      if (g > 1e-3) {
-        const into = (D.sx * gx + D.sy * gy) / g, room = Math.max(0, g - (A.wide + R.wide) * 1.2);
-        if (into > room) { D.sx -= (gx / g) * (into - room); D.sy -= (gy / g) * (into - room); }
-      }
-      W.ox += D.sx; W.oy += D.sy;
-    }
+    W.pref = 0.5;
+    W.wx = play === "contest" ? 0.5 : play === "catch" ? 0.3 : 1.4;
+    W.wo = play === "catch" ? 2 : play === "contest" ? 1.2 : 0.8;
+    // He gives a little ground to a ball that comes down on him, and
+    // steps out after one well off him.
+    W.give = CONTEST.give * k; W.go = (play === "catch" ? 0.5 : 0.45) * k;
+    W.room = (A.wide + R.wide) * 1.2;
   } else {
     W.face = src + clamp(wrap(to - src), -2.6, 2.6) * 0.7 * smooth(0.1, 0.4, O.far);
     W.slack = 0.6;
-    W.rx = D.raw[0]; W.ry = D.raw[1];
+    W.rx = D.raw[0]; W.ry = D.raw[1]; W.pref = 0.6;
     W.wx = 0;
   }
+  W.fx = Math.cos(W.face); W.fy = Math.sin(W.face);
   if (X) {
     W.lo = inner(X, o[2]) - 0.02 * k;
-    W.hi = span(X, o[2], false) + (play === "contest" ? 0.25 : 0.05) * k;
-    W.gap = Math.hypot(X.x - W.ox, X.y - W.oy);
-    W.side = mine ? (play === "contest" ? 0.6 : 1) : 0.5;
+    // What his step and lean make up.
+    W.hi = span(X, o[2], false) + (play === "contest" ? 0.35 : 0.2) * k;
+    W.side = mine ? (play === "contest" ? 0.6 : play === "catch" ? 0.6 : 1) : 0.5;
     W.open = (O.wide + X.wide) * lerp(0.75, 0.35, smooth(0.5, 1.1, (o[2] - O.mid) / O.arm));
   }
   const mid = mine ? clamp(Math.hypot(R.ix, R.iy), lo, hi) : clamp(O.far, lo, hi);
-  let best = Infinity, ba = W.face, br = mid;
   const N = 24;
-  for (let i = 0; i < N; i++) {
-    const a = W.face + ((i - N / 2) / N) * 2 * Math.PI;
-    for (let j = 0; j < 3; j++) {
-      const r = j === 0 ? mid : j === 1 ? lerp(mid, hi, mine ? 0.6 : 0.8) : lerp(mid, lo, 0.7);
-      const c = cost(D, W.ox + Math.cos(a) * r, W.oy + Math.sin(a) * r);
-      if (c < best) { best = c; ba = a; br = r; }
+  B.c = Infinity; B.x = D.raw[0]; B.y = D.raw[1];
+  if (mine) {
+    tryAt(D, D.raw[0], D.raw[1]);
+    for (let i = 0; i < N; i++) {
+      const a = W.face + ((i - N / 2) / N) * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
+      for (let j = 0; j < 4; j++) {
+        const r = j === 0 ? lo : j === 1 ? Math.max(0.1 * k, lo - W.give) : j === 2 ? lerp(lo, hi, 0.6) : hi + W.go * 0.6;
+        if (j === 3 && R.far < hi) break;
+        tryAt(D, W.ox + ca * r, W.oy + sa * r);
+      }
+      for (let j = 1; j <= 2; j++) tryAt(D, D.raw[0] + ca * W.cap * j * 0.5, D.raw[1] + sa * W.cap * j * 0.5);
+    }
+    for (let st = 0.08 * k; st > 0.008 * k; st /= 2) {
+      const x = B.x, y = B.y;
+      tryAt(D, x + st, y); tryAt(D, x - st, y); tryAt(D, x, y + st); tryAt(D, x, y - st);
+    }
+    shift(B.x, B.y);
+    D.sx = W.sx; D.sy = W.sy;
+  } else {
+    for (let i = 0; i < N; i++) {
+      const a = W.face + ((i - N / 2) / N) * 2 * Math.PI;
+      for (let j = 0; j < 3; j++) {
+        const r = j === 0 ? mid : j === 1 ? lerp(mid, hi, 0.8) : lerp(mid, lo, 0.7);
+        tryAt(D, O.x + Math.cos(a) * r, O.y + Math.sin(a) * r);
+      }
+    }
+    const ba = Math.atan2(B.y - O.y, B.x - O.x), br = Math.hypot(B.x - O.x, B.y - O.y);
+    let at = ba;
+    for (let st = Math.PI / N; st > 0.02; st /= 2) {
+      for (const s of [-1, 1]) {
+        const a = at + s * st, was = B.c;
+        tryAt(D, O.x + Math.cos(a) * br, O.y + Math.sin(a) * br);
+        if (B.c < was) at = a;
+      }
     }
   }
-  for (let st = Math.PI / N; st > 0.02; st /= 2) {
-    for (const s of [-1, 1]) {
-      const a = ba + s * st, c = cost(D, W.ox + Math.cos(a) * br, W.oy + Math.sin(a) * br);
-      if (c < best) { best = c; ba = a; }
-    }
-  }
-  D.ang = ba;
-  o[0] = W.ox + Math.cos(ba) * br; o[1] = W.oy + Math.sin(ba) * br;
-  // No further off the arc than reads as the same throw.
-  const bx = o[0] - D.raw[0], by = o[1] - D.raw[1], b = Math.hypot(bx, by), most = (CONTEST.bend + (his ? 0.25 : 0)) * k;
-  if (b > most) { o[0] = D.raw[0] + (bx * most) / b; o[1] = D.raw[1] + (by * most) / b; }
+  D.ang = Math.atan2(B.y - W.oy - D.sy, B.x - W.ox - D.sx);
+  o[0] = B.x; o[1] = B.y;
   return o;
 }
 
@@ -343,17 +407,19 @@ export function stepDuel(F, f, dt, cut) {
     D.left = Math.max(0, D.t - f.now);
     rawOf(D, f, A.r);
     const wid = idOf(A.r.with), rit = (wid && itemOf(F, wid)) || f.rec;
-    if (rit && rit.p.side !== "D") foresee(D, D.rec, rit, F, f, D.left, A.r);
+    if (rit && rit.p.side !== "D") foresee(D, D.rec, rit, F, f, D.left, A.r, cut);
     else { D.rec.it = null; D.rec.id = ""; }
-    for (let j = 0; j < D.n; j++) foreseeFoe(D, D.foes[j], D.foes[j].it, F, f, D.left);
+    for (let j = 0; j < D.n; j++) foreseeFoe(D, D.foes[j], D.foes[j].it, F, f, D.left, cut);
     flightVel(f, D.t, D.vel);
-    const o = settle(D, f);
+    const sx = D.sx, sy = D.sy, o = settle(D, f);
     const e = !D.set || cut ? 1 : damp(lerp(0.06, 0.02, smooth(0.3, 0.08, D.left)), dt);
     // No faster across than hands can follow.
     const mv = Math.hypot(o[0] - D.at[0], o[1] - D.at[1]) * e, cap = lerp(2.5, 5, smooth(0.25, 0.1, D.left)) * f.scale * dt;
     if (e < 1 && mv > cap) { const q = cap / mv; for (let i = 0; i < 2; i++) o[i] = D.at[i] + (o[i] - D.at[i]) * q; }
-    D.aim.over = Math.min(0.34, Math.max(0.16, D.left + (D.set ? D.age : 0)));
+    const had = D.left + (D.set ? D.age : 0);
+    D.aim.over = had > CONTEST.lead - 0.06 ? CONTEST.lead : Math.max(0.16, had);
     D.age += dt;
+    D.sx = sx + (D.sx - sx) * e; D.sy = sy + (D.sy - sy) * e;
     for (let i = 0; i < 3; i++) D.at[i] += (o[i] - D.at[i]) * e;
     D.set = D.on = true;
     D.aim.x = D.at[0]; D.aim.y = D.at[1]; D.aim.z = D.at[2]; D.aim.t = D.t;
@@ -417,7 +483,7 @@ function stand(q, it, F, f, ago, x, y) {
   q.vx = paceX(it); q.vy = paceY(it);
   const told = Number.isFinite(x + y) && Math.hypot(x - it.x, y - it.y) < 6;
   q.x = told ? x : it.x - q.vx * ago; q.y = told ? y : it.y - q.vy * ago;
-  q.face = Math.atan2(-f.uy, -f.ux); q.led = false; q.open = 9;
+  q.face = Math.atan2(-f.uy, -f.ux); q.led = false; q.open = 9; q.cx = q.cy = 0;
   q.ix = -f.ux * 0.7 * q.arm; q.iy = -f.uy * 0.7 * q.arm; q.iz = 0.12 * f.scale;
 }
 

@@ -115,7 +115,7 @@ function plan(C, J, m, f, snap) {
   const most = lerp(2.9, 1.25, smooth(3, 7.5, I.speed));
   const hand = J.r ? J.r.hand : "";
   let two = hand === "both" || (!hand && far < 0.6 * k);
-  if (two && far > (J.play === "pick" ? 1.6 : 1.3) * A + CONTEST.step * k) two = false;
+  if (two && far > (J.play === "pick" ? 1.6 : 1.3) * A + 0.32 * k) two = false;
   // Round behind him at a run, only one hand gets there.
   if (two && J.play !== "pick" && far > 0.2 * k && Math.abs(off) - most > 1.1) two = false;
   if (!snap && C.hands > 0.1) two = J.one < 0;
@@ -149,15 +149,15 @@ function plan(C, J, m, f, snap) {
   J.hop = f.T > 0.45 ? clamp((up - 0.55) * z.arm * 0.9, 0, 0.3) : 0;
   if (J.hop < 0.05) J.hop = 0;
   C.hop = J.hop; C.trunk.leg = C.side > 0 ? 1 : 0;
-  // Only the step his reach still lacks.
-  const reach = A * (J.one < 0 ? 0.95 : 1.15) - 0.3 * A * Math.min(1, Math.max(0, Math.abs(up) - 0.5));
+  // The step that brings it within an easy reach.
+  const own = J.play === "pick", reach = A * (J.one < 0 ? (own ? 0.95 : 0.85) : own ? 1.15 : 1.0) - 0.3 * A * Math.min(1, Math.max(0, Math.abs(up) - 0.5));
   const lack = clamp(far - reach, 0, CONTEST.step * Math.max(1, k)) * (1 - smooth(1.6, 2.4, far / k));
   let gx = far > 1e-3 ? (dx / far) * lack : 0, gy = far > 1e-3 ? (dy / far) * lack : 0;
   // A second defender reaches from where he is.
   if (J.D && J.D.n > 1 && J.D.foes[0].id !== m.id) gx = gy = 0;
   // Close enough to lay a hand on the other man, he leans in to him.
   if (J.other && J.gap < 1.4 * k) {
-    const into = gx * J.nx + gy * J.ny, room = Math.max(0, J.gap - 0.6 * k) * 0.7;
+    const into = gx * J.nx + gy * J.ny, room = own ? Math.max(0, J.gap - 0.6 * k) * 0.7 : Math.max(0, J.gap - 0.55 * k) * 0.85;
     if (into > room) { gx -= J.nx * (into - room); gy -= J.ny * (into - room); }
   }
   J.gx = gx; J.gy = gy;
@@ -185,7 +185,7 @@ function going(C, J, m, F, f, dt, cut) {
   C.pred.x = q.x; C.pred.y = q.y; C.pred.vx = q.vx; C.pred.vy = q.vy;
   for (let i = 0; i < 3; i++) { J.at[i] = D.at[i]; C.meet[i] = D.at[i]; C.vel[i] = D.vel[i]; }
   if (D.rec.it) {
-    const x = D.rec.x - q.x, y = D.rec.y - q.y, n = Math.hypot(x, y) || 1e-3;
+    const x = D.rec.x + D.sx - q.x, y = D.rec.y + D.sy - q.y, n = Math.hypot(x, y) || 1e-3;
     J.other = D.rec.id; J.nx = x / n; J.ny = y / n; J.gap = n;
   } else { J.other = ""; J.gap = 9; }
   J.age += dt;
@@ -204,13 +204,13 @@ function going(C, J, m, F, f, dt, cut) {
   C.chest = J.chest;
   C.twist = snap ? J.twist : C.twist + (J.twist - C.twist) * damp(0.05, dt);
   // Step.
-  const w = 1 - smooth(0.05, Math.max(0.25, L), left);
+  const w = 1 - smooth(0.08, Math.max(0.25, L), left);
   C.apart.gx = J.gx; C.apart.gy = J.gy; C.apart.ramp = w;
   if (cut) { C.ox = J.gx * w; C.oy = J.gy * w; }
   else {
     const e = damp(0.05, dt);
     let mx = (J.gx * w - C.ox) * e, my = (J.gy * w - C.oy) * e;
-    const lim = (2.4 + 0.2 * I.speed) * k * dt, l = Math.hypot(mx, my);
+    const lim = (2.8 + 0.2 * I.speed) * k * dt, l = Math.hypot(mx, my);
     if (l > lim) { mx *= lim / l; my *= lim / l; }
     C.ox += mx; C.oy += my;
   }
@@ -352,13 +352,14 @@ export function poseDueler(C, m, F, f, dt) {
       twist = clamp(g - hips, -1.05, 1.05);
       const ch = qa(UP, hip + hips + twist), r = qv(qi(ch), sub(ball, mid));
       const flat = Math.hypot(r[0], r[2]), up = (ball[1] - J.hop - mid[1]) / A;
-      const near = 0.35 + 0.65 * C.lock;
-      const over = Math.max(0, flat - (J.one < 0 ? 0.7 : 0.85) * A);
+      // Further after a ball that is the other man's.
+      const more = J.play === "pick" ? 0 : 1, near = lerp(0.35 + 0.05 * more, 1, C.lock);
+      const over = Math.max(0, flat - ((J.one < 0 ? 0.7 : 0.85) - 0.1 * more) * A);
       const dx = flat > 1e-3 ? r[0] / flat : 0, dz = flat > 1e-3 ? r[2] / flat : 1;
-      const lean = clamp(over / A, 0, 0.8) * near;
-      pitch = 0.1 + 0.5 * lean * dz + 0.45 * smooth(-0.4, -1.2, up) - 0.12 * smooth(0.3, 1, up);
-      roll = 0.4 * lean * dx;
-      const sh = qv(ch, [dx * lean * 0.15, 0, dz * lean * 0.15]);
+      const lean = clamp(over / A, 0, 0.8 + 0.1 * more) * near;
+      pitch = 0.1 + (0.5 + 0.1 * more) * lean * dz + 0.45 * smooth(-0.4, -1.2, up) - 0.12 * smooth(0.3, 1, up);
+      roll = (0.4 + 0.08 * more) * lean * dx;
+      const sh = qv(ch, [dx * lean * (0.15 + 0.05 * more), 0, dz * lean * (0.15 + 0.05 * more)]);
       sx = sh[0]; sz = sh[2];
       const tall = clamp(z.pelvis - fk.gp[4], 0, 0.12 * z.leg);
       sy = clamp((up - 0.2) * A * 0.5, -0.2 * z.leg, tall);
@@ -437,6 +438,14 @@ function reachTo(sk, c, one, size) {
   return c;
 }
 
+// On a catch the receiver's hands have the ball: the defender's meets
+// its near side, a little short of them.
+function yieldTo(sk, c, one) {
+  const z = sizeOf(sk), S = [one < 0 ? 0 : (one ? -1 : 1) * z.half * 0.8, 0, 0.03], d = sub(c, S), n = len(d);
+  const back = 0.18 * z.arm, near = smooth(0.85, 0.6, n / z.arm);
+  return mad(c, norm(mix(norm(d, FWD), [0, 1, 0], 0.3 + 0.6 * near), FWD), -back);
+}
+
 function hands(C, J, m, F, f, dt, ball, other, om, lift) {
   const { sk, base: pose, fk } = m, z = sizeOf(sk), A = z.arm, mid = midOf(fk);
   const lv = qa(UP, chestYaw(fk)), inv = qi(lv);
@@ -446,7 +455,7 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
   if (C.mode === "go") {
     const raw = qv(inv, sub(ball, mid));
     raw[1] -= hopAt(J.hop, 0)[0] - lift;
-    const goal = reachTo(sk, raw, J.one, C.size);
+    const goal = reachTo(sk, J.play === "catch" ? yieldTo(sk, raw, J.one) : raw, J.one, C.size);
     if (m.cut || !C.relSet) C.rel = goal;
     else {
       const cy = m.frame.face + chestYaw(fk);
@@ -473,7 +482,7 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
   } else {
     if (!J.set) {
       J.set = true;
-      const now = reachTo(sk, qv(inv, sub(ball, mid)), J.one, C.size);
+      const met = qv(inv, sub(ball, mid)), now = reachTo(sk, J.kind === "catch" ? yieldTo(sk, met, J.one) : met, J.one, C.size);
       // The last frame in the air may have stopped just short of it.
       const was = qv(inv, sub(J.hand, mid));
       J.c0 = C.relSet && J.posed ? toward3(was, mix(was, now, 0.7), 0.08) : now;
@@ -502,7 +511,7 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
       // A hand on it as the receiver rips it away.
       let on = c0;
       if (other && other.grip.on > 0) {
-        on = reachTo(sk, qv(inv, sub(toLocal(m.frame, toWorld(other.frame, P(other.fk, 27))), mid)), J.one, C.size);
+        on = reachTo(sk, yieldTo(sk, qv(inv, sub(toLocal(m.frame, toWorld(other.frame, P(other.fk, 27))), mid)), J.one), J.one, C.size);
         on = toward3(c0, on, 0.45 * A + 0.05);
         // No further back beside him than he met it.
         on = [on[0], on[1], Math.max(on[2], Math.min(c0[2], 0.3 * A))];

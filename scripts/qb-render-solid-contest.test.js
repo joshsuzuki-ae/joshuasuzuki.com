@@ -90,7 +90,7 @@ function watch({ kept, touch }, { fps = 60, after = 0.6, extra = {}, hidden = nu
   while (s.phase === "air" && end - s.t > 0.8) M.engine.step(s);
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p.id !== rec && p.id !== def && Math.hypot(p.x - s.ball.target.x, p.y - s.ball.target.y) > 10).map((p) => p.id));
   if (hidden) hide.add(hidden === "def" ? def : hidden);
-  const out = { core, s, rec, def, kind: "", up: 0, hand: 9, recHand: 9, low: 9, down: 0, jolt: 0, frame: null, joined: false };
+  const out = { core, s, rec, def, kind: "", up: 0, hand: 9, recHand: 9, low: 9, down: 0, jolt: 0, bend: 0, frame: null, joined: false };
   const dt = 1 / fps, near = (d, id, at) => { const h = d.info.get(id); return h ? Math.min(dist(h.hands[0], at), dist(h.hands[1], at)) : 9; };
   let now = 1, acc = 0, since = -1, film = null, at = null, elbows = [];
   for (let i = 0; i < 1000 && since < after; i++) {
@@ -114,7 +114,11 @@ function watch({ kept, touch }, { fps = 60, after = 0.6, extra = {}, hidden = nu
       elbows = [...elbows.slice(-1), e];
     }
     if (s.ball.state === "air") {
-      if (J) { at = [...J.at]; if (end - s.t < 0.15) out.up = Math.max(out.up, C.hands * C.live); }
+      if (J) {
+        at = [...J.at];
+        out.bend = Math.max(out.bend, Math.hypot(at[0] - J.D.raw[0], at[1] - J.D.raw[1]));
+        if (end - s.t < 0.15) out.up = Math.max(out.up, C.hands * C.live);
+      }
     } else if (since < 0) {
       since = 0;
       if (J) out.kind = J.kind;
@@ -136,8 +140,12 @@ test("the defender's hand meets the ball and comes down again", () => {
     assert.equal(r.s.ballTouch.kind, kind);
     assert.equal(r.kind, kind, "he plays out what the engine recorded");
     assert.ok(r.up > 0.8, `${kind}: hands ${r.up} up before the ball arrives`);
-    assert.ok(r.hand < 0.35, `${kind}: defender's hand ${r.hand} from the ball`);
-    assert.ok(r.recHand < (kind === "breakup" ? 0.6 : 0.4), `${kind}: receiver's hand ${r.recHand} from the ball`);
+    // On a catch the receiver's hands have the ball and the defender's
+    // comes in outside them.
+    assert.ok(r.hand < (kind === "catch" ? 0.5 : 0.35), `${kind}: defender's hand ${r.hand} from the ball`);
+    assert.ok(r.recHand < (kind === "breakup" ? 0.6 : kind === "catch" ? 0.25 : 0.4), `${kind}: receiver's hand ${r.recHand} from the ball`);
+    if (kind === "catch") assert.ok(r.recHand < r.hand + 0.05, `catch: receiver's hand ${r.recHand}, defender's ${r.hand} from the ball`);
+    assert.ok(r.bend < 0.46, `${kind}: ball bent ${r.bend} off its arc`);
     assert.ok(r.down < 0.5, `${kind}: hands still up ${r.down} s after`);
     assert.ok(r.jolt < 0.22, `${kind}: elbow jolted ${r.jolt}`);
     assert.ok(r.low > 0.3, `${kind}: trunks ${r.low} apart`);
