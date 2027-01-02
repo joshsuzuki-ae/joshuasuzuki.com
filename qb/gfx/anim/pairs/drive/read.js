@@ -56,6 +56,8 @@ export const DRIVE = {
   // across and off the defender's chest. `lag`: how far behind his spot
   // he is carried along, at up to `carry` yd/s.
   steady: { on: true, spin: [1.3, 2.8], jerk: [1.5, 2.8], hold: 0.6, keep: 0.012, rate: 1.8, most: 2.2, least: 1.4, across: 0.35, brace: [0.5, 0.3, 0.5, 0.9], wide: 0.68, far: 1.02, lag: [0.05, 0.2], carry: 3.5 },
+  // A block cut short on its way in is replayed from where it was shown (handover.js).
+  cut: { on: true },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.

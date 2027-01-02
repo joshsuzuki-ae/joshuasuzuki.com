@@ -14,6 +14,7 @@ import { Pose, blendPose } from "./rig.js";
 import { smoother, ramp } from "./math.js";
 import { createInertia } from "./inertia.js";
 import { createParting } from "./space.js";
+import { driveCut } from "./drive/handover.js";
 
 export const DT = 1 / 60;
 
@@ -89,11 +90,12 @@ function inertial(core, spec) {
   let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null, off = 0;
   const into = core.part && spec.enter && spec.enter[0] && spec.enter[1] ? createParting({ most: 0.3, rate: 3 }) : null;
   const going = core.part ? createParting({ most: 0.8, share: 0.65, rate: 3.5 }) : null;
+  const cut = spec.kind === "block" && spec.enter ? driveCut(spec, inn, into, blendIn) : null;
   const api = {
     core, poses: out, done: false, leaving: false, outcome: null,
     // The same poses without the way out baked in, and how much of them
     // is left: for playback over some other pose.
-    kept: (k) => (phase < 2 ? out[k] : now[k]), get share() { return phase >= 2 ? gone[0].left : 1; },
+    kept: (k) => (phase < 2 ? out[k] : cut && cut.on ? cut.pose(k) : now[k]), get share() { return phase >= 2 ? gone[0].left : 1; },
     get t() { return (n - 1) * DT; },
     end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; hold = Math.min(hold, most); api.leaving = hold <= 0; },
     // Before end(): hands back within `wait` seconds and over `dur`.
@@ -128,6 +130,7 @@ function inertial(core, spec) {
       // Watch the exit poses for one step to learn their speed.
       if (api.leaving && exit && n > 0) phase = Math.min(3, phase + 1);
       else if (phase > 0 && !exit) phase = 3;
+      if (cut && phase === 2) cut.begin(out);
       for (let k = 0; k < 2; k++) {
         // Only a handover reads it, or update().
         if (shown || phase === 1 || phase === 2) prev[k].take(out[k]);
@@ -156,6 +159,7 @@ function inertial(core, spec) {
           going.apply(out[0], out[1], 1 - ramp(off, blendOut * 0.55, blendOut - 2 * DT));
         }
       }
+      if (cut && cut.on) cut.step(now, n);
       n++;
       if ((phase === 3 && !gone[0].on) || (api.leaving && !exit && left >= hold + blendOut) || core.done) api.done = true;
       return out;

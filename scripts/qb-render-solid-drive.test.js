@@ -12,7 +12,7 @@ const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 const DT = 1 / 60, UP = Math.PI / 2;
 let M, dice;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", pile: "drive/pile.js", steady: "drive/steady.js", reader: "fight/rep/read.js", rec: "replay.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", pile: "drive/pile.js", steady: "drive/steady.js", contact: "index.js", reader: "fight/rep/read.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", math: "math.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   ({ rng: dice } = M.math);
@@ -470,4 +470,32 @@ test("the second blocker of a double team stays on his man when the pair is shov
   const plain = M.mate.createMate();
   M.mate.mateTurn(plain, "b", 1, { t: 1 });
   assert.deepEqual(M.mate.mateHold(plain, [-1.3, 1.2], 1, 1), [-1.3, 1.2]);
+});
+
+test("a block that ends on its way in is replayed from where it was shown", () => {
+  const run = (on, after) => {
+    M.read.DRIVE.cut.on = on;
+    try {
+      const g = stage(fightOf(TRADE, { kind: "run" }), "run"), first = M.pair.runBlock(g.spec);
+      first.step(g.A, g.B, null);
+      const enter = [first.poses[0].clone().shift([0.6, -0.2, 0]), first.poses[1].clone().shift([0.6, 0.2, 0])];
+      const c = M.contact.createContact(M.pair.runBlock, { ...g.spec, enter });
+      let was = null, jump = 0, shown = [];
+      for (let i = 0; i < 120 && !c.done; i++) {
+        g.s.t += DT;
+        if (i === after) { c.ease(0.5, 0, {}); c.end("release"); }
+        c.step(g.A, g.B, c.leaving || c.soon ? enter : null);
+        const now = [0, 1].map((k) => c.kept(k).p[1].slice());
+        if (was) for (let k = 0; k < 2; k++) jump = Math.max(jump, Math.hypot(now[k][0] - was[k][0], now[k][1] - was[k][1]));
+        was = now; shown.push(c.poses[1].p[1].slice());
+      }
+      assert.ok(c.done);
+      return { jump, shown };
+    } finally { M.read.DRIVE.cut.on = true; }
+  };
+  const kept = run(true, 1), cut = run(false, 1);
+  assert.ok(cut.jump > 0.3, `${cut.jump} yd jump without`);
+  assert.ok(kept.jump < 0.15, `${kept.jump} yd in one step`);
+  assert.deepEqual(kept.shown, cut.shown, "live play is untouched");
+  assert.equal(run(true, 40).jump, run(false, 40).jump);
 });
