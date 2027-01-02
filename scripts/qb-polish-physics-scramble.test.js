@@ -284,6 +284,9 @@ test("pursuers gather, keep their gaits current and bring him down", () => {
 test("a tackler meeting him head on breaks down and closes at a speed he can tackle at", () => {
   const meet = () => {
     const s = alone();
+    // Near enough the line that they meet well before the whistle.
+    s.qb.y = s.los - 12;
+    s.setPoint = { x: s.qb.x, y: s.qb.y };
     go(s, 0, 1, 6, undefined, (q) => q.qbRunner);
     go(s, 0, 1, 0.8);
     const d = s.defense[s.defense.length - 1];
