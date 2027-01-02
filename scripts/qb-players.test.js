@@ -6613,12 +6613,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s5 curlFlat t=1.8", seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
-    { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
-    { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
-    { label: "s1 stick t=1.8", seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
-    { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
-    { label: "s1 mesh t=1.8", seed: 1, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
+    { seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
+    { seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { seed: 1, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
   ];
 
   let tackles = 0;
@@ -6635,10 +6635,28 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     }
   };
 
+  // Each staged case on the first seed from its own whose catch ends in a
+  // tackle with both men down.
   for (const cfg of explicit) {
-    const res = runTackle(cfg);
-    assert.ok(res && res.a0 > 0.15, `${cfg.label}: expected head-on tackle`);
-    check(cfg.label, res);
+    const { seed: from, formation, concept, coverage, throwAt: at, readIdx } = cfg;
+    const playOut = (state) => {
+      let thrown = false;
+      for (let f = 0; f < 540 && state.phase !== "dead"; f++) {
+        if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = !!m.engine.command(state, { type: "throw", id: state.reads[Math.min(readIdx, state.reads.length - 1)].id, throwType: "bullet" });
+        m.engine.step(state);
+      }
+    };
+    const tackled = (state) => {
+      const T = state.tackle;
+      if (state.phase !== "dead" || state.result.kind !== "complete" || !T || !T.at || !T.spot) return false;
+      const fallers = whoFalls(state);
+      return fallers.has(T.carrier) && fallers.has(T.by);
+    };
+    const seed = seedFor(m, { ...snapSetup(m), los: 35, formation, concept, kill: "verts", coverage, auto: true }, from, playOut, tackled);
+    const label = `s${seed} ${concept} ${coverage} t=${at}`;
+    const res = runTackle({ ...cfg, seed });
+    assert.ok(res && res.a0 > 0.15, `${label}: expected head-on tackle`);
+    check(label, res);
   }
   for (let seed = 1; seed <= 45; seed++) {
     for (const [formation, concept, coverage] of combos) {
