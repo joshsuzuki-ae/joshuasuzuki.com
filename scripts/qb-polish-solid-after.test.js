@@ -101,3 +101,13 @@ test("a chaser far behind four nearer ones eases off whatever his rank", () => {
   for (const o of s.defense.slice(0, 3)) o.down = 1;
   assert.ok(!trailOff(s, d, c, 0, 1, 8, 1 / 60));
 });
+
+test("a drifting receiver keeps his facing until he reads the catch", () => {
+  const { s, c } = staged();
+  const r = s.receivers.find((p) => p !== c && p.route.run && p.escortT !== s.t);
+  Object.assign(r, { x: c.x < FIELD_WIDTH / 2 ? c.x + 24 : c.x - 24, y: c.y + 6, vx: 0, vy: 1.5, facing: -1.2, faceTarget: null });
+  step(s);
+  assert.ok(s.t - s.yacStart < r.afterCatch.read);
+  step(s);
+  assert.ok(Math.abs(r.facing + 1.2) < 0.05, `turned to ${r.facing}`);
+});
