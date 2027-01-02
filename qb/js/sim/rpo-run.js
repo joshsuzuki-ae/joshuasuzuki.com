@@ -39,6 +39,7 @@ import { throwFeel } from "./ball.js";
 import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
+import { planLine, lineFoe, lineMan } from "./line-engine.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -241,6 +242,7 @@ export function planRpo(state) {
       m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
+  planLine(state);
 }
 
 // The quarterback's short step with the run before the mesh.
@@ -597,6 +599,7 @@ function round(state, p, x, y, out) {
 // the backfield. False leaves him to rush.js.
 export function rpoLine(state, b, dt) {
   const P = state.rpoRun;
+  if (P.front && lineMan(state, b, dt)) return true;
   if (P.fam !== "option") return holdOff(state, b, dt);
   if (b.pos === "RB" || !b.block || state.phase !== "live") return false;
   const L = RPO.line;
@@ -1178,6 +1181,7 @@ function defend(state, d, dt) {
   const t = state.t;
   const mesh = state.drop.mesh;
   const live = state.phase === "live" && state.ball.state === "held";
+  if (P.front && d.rush && !(live && state.qbPulled && P.fam === "shovel" && downhill(state, d, dt)) && lineFoe(state, d, dt)) return true;
   if (P.fam === "shovel") {
     const S = RPO.shovel;
     const side = P.flipSide || 1;

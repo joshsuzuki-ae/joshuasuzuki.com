@@ -104,3 +104,10 @@ export function carryLaneAt(s, id, t = s.t) {
   for (let i = L.length - 1; i >= 0; i--) if (L[i].id === id && L[i].t0 <= t) return L[i];
   return null;
 }
+
+// The second blocker in fight `f` at `t`, or null.
+export function fightHelpAt(f, t) {
+  if (!f || !f.help) return null;
+  if (f.helpT0 !== undefined && t < f.helpT0) return null;
+  return f.helpT1 != null && t > f.helpT1 ? null : f.help;
+}
