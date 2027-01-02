@@ -50,7 +50,7 @@ import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
-import { easeAside } from "./camera/watch-sight.js";
+import { openedBy } from "./camera/watch-open.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
@@ -1809,7 +1809,7 @@ function throwToEyes(throwType = "bullet") {
   const s = app.state;
   if (!s || !canPass(s)) return;
   if (s.throwQueue) return;
-  const id = app.aimId || input.fallback(s, (s.qbEyes && s.qbEyes.id) || null);
+  const id = app.aimId || input.fallback(s, (s.qbEyes && !openedBy(view) && s.qbEyes.id) || null);
   if (id && eligible(s, s.byId[id])) throwTo(id, throwType);
   else showBark(input.noTarget(s, app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw."));
 }
@@ -1915,7 +1915,10 @@ function steerEyes(s) {
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue || s.tackle) return;
   // (A thumb turns his head from the film camera too, where the view's own pitch says nothing about his.)
   const aimed = app.lookSource === "touch" && view.mode === "sky" ? aimedReceiver(s, yaw, s.qb.x, s.qb.y) : aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
-  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: aimed ? aimed.id : null });
+  // (The man lit is the one in the middle of the picture; the simulation keeps its own.)
+  const opened = openedBy(view);
+  const seen = opened ? aimedReceiver(s, yaw + opened, s.qb.x, s.qb.y, 0.16, view.pitch, view.z) : aimed;
+  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: seen ? seen.id : null });
   if (aimed) command(s, { type: "look", id: aimed.id });
   // (The simulation's own cos and sin: the point his eyes are sent to is the same on every engine.)
   else command(s, { type: "look", x: s.qb.x + cos(yaw) * 16, y: s.qb.y + sin(yaw) * 16 });
@@ -4506,12 +4509,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const turned = !filmed && !preview && !replay ? headTurn(view) : undefined;
   let nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
   if (downing) nearShifts = downRoom.shift(drawState, dt, nearShifts);
-  const asideShifts = !filmed && !preview && !replay && helmet ? easeAside(view, drawState) : null;
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, huddleBreak: huddle ? huddleWalk.now : null, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
-    restoreNearLens(asideShifts);
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
   }
