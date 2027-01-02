@@ -20,6 +20,7 @@ import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { moveDir, steer, brake, speedOf } from "./players.js";
 import { createRng } from "./rng.js";
 import { studiedUntil } from "./unseen.js";
+import { roomOnto } from "./solid-catch.js";
 
 export const CONTACT = {
   // Meeting the ball.
@@ -304,7 +305,8 @@ export function takeCatch(state, r, res) {
   res.z = b.catchZ;
   // With the step he runs in this tick, the whole move stays a short one.
   const most = Math.min(CONTACT.jump, Math.max(0.15, CONTACT.jumpAll - Math.max(0, (dx * r.vx + dy * r.vy) / (d || 1)) / 60));
-  const k = d > most ? most / d : 1;
+  let k = d > most ? most / d : 1;
+  if (state.solid) k *= roomOnto(state, r, dx * k, dy * k);
   r.x += dx * k;
   r.y += dy * k;
   r.faceTarget = null;
@@ -995,10 +997,10 @@ export function tryTackle(state, c, d) {
   return 1;
 }
 
-export function missed(state, c, d) {
+export function missed(state, c, d, begun) {
   const k = c.carry;
   const q = d.chase;
-  let kind = q && q.kind;
+  let kind = (q && q.kind) || begun;
   if (!kind) {
     const v = len(c.vx, c.vy);
     const hx = v > 0.5 ? c.vx : cos(c.facing);

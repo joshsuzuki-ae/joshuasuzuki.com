@@ -27,6 +27,7 @@
 //               to a throw that waited for the ride), settle { t0, t1, dy },
 //               ran (when the box read him running a kept shovel), ... }.
 
+import { solidLanes, openLane } from "./solid-scramble.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "./field.js";
@@ -545,7 +546,11 @@ export function rpoKeepStep(state, qb, mv, own, dt) {
   }
   qb.faceTarget = null;
   if (!x && !y) return brake(qb, dt, K.brake);
-  if ((since < K.lead || own) && qb.y < state.los + 2) {
+  if ((since < K.lead || own) && solidLanes(state)) {
+    const w = openLane(state, x, y, true);
+    x = w.x;
+    y = w.y;
+  } else if ((since < K.lead || own) && qb.y < state.los + 2) {
     const w = round(state, qb, x, y, side);
     x = w.x;
     y = w.y;

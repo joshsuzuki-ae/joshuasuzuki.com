@@ -24,6 +24,7 @@ import { closeTime } from "./players.js";
 import { routeAhead } from "./route-run.js";
 import { coverSteer, biteStep, deepStep, COVER } from "./cover-move.js";
 import { fitTime } from "./ball.js";
+import { spotFor, spotHeld, unstep, JOB } from "./cover-space.js";
 
 export const PACOVER = {
   on: true,
@@ -289,11 +290,12 @@ function airTo(state, P) {
 
 // ---------------------------------------------------------------- moving
 
-const GO = { speedFrac: 1, arrive: true };
+const GO = { speedFrac: 1, arrive: true, own: true };
 
 // Asks for velocity (wx, wy) through the coverage legs.
 function move(state, d, wx, wy, top, dt, look) {
   const L = d.legs;
+  if (state.solid && !(L.room && L.room.t === state.t)) spotHeld(state, d, JOB.fake, null, d.x + wx * 0.5, d.y + wy * 0.5);
   let w = hypot(wx, wy);
   if (w > top) {
     wx *= top / w;
@@ -317,6 +319,11 @@ function move(state, d, wx, wy, top, dt, look) {
 function ride(state, d, x, y, vx, vy, top, dt, look) {
   x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
   y = Math.min(y, END_LINE_OPP - 1.5);
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.fake, state.byId[d.ai.pc.on], x, y, dt);
+    x = q.x;
+    y = q.y;
+  }
   const ex = x - d.x;
   const ey = y - d.y;
   const e = hypot(ex, ey);
@@ -380,8 +387,13 @@ function meet(state, d, p, P, lead, from, along, up, top, dt) {
   const roll = Math.min(PACOVER.roll, u.sp / PACOVER.push);
   const going = roll - early;
   const lag = early <= 0 ? 0 : 0.5 * PACOVER.push * (roll * roll - (going > 0 ? going * going : 0));
-  const x = clamp(q.x + u.ux * (along - lag), 1.5, FIELD_WIDTH - 1.5);
-  const y = Math.min(END_LINE_OPP - 1.5, Math.max(state.los + 5, q.y + u.uy * (along - lag) + up));
+  let x = clamp(q.x + u.ux * (along - lag), 1.5, FIELD_WIDTH - 1.5);
+  let y = Math.min(END_LINE_OPP - 1.5, Math.max(state.los + 5, q.y + u.uy * (along - lag) + up));
+  if (state.solid) {
+    const o = spotFor(state, d, JOB.fake, state.byId[p.on], x, y, dt);
+    x = o.x;
+    y = o.y;
+  }
   const ex = x - d.x;
   const ey = y - d.y;
   const e = hypot(ex, ey) || 1e-6;
@@ -614,6 +626,7 @@ export function fakeCover(state, d, dt, kit) {
     }
     return false;
   }
+  if (d.legs.room) unstep(d);
   if (C.kind === "dig") return digStep(state, C, d, p, dt, kit);
   return shotStep(state, C, d, p, dt, kit);
 }
