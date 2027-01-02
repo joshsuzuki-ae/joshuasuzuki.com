@@ -12,6 +12,8 @@ const KEYS = ["surge", "sway", "slip", "twist", "open"];
 const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
 // How much of a stance is left once it has been held a while.
 const SETTLE = 0.72;
+// How much of the sideways travel is left: the pair rocks back across.
+const BACK = 0.2;
 
 // Fast out, a little past, and back onto the mark.
 function throwTo(u) {
@@ -34,7 +36,7 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     step, stop,
   };
   let t = 0, t0 = 0, span = 0.2, move = null, start = 0, len = 0, answered = true, g = 1, struck = !(hit > 0), tempo = 0.9 + R() * 0.2;
-  let last = "", prev = "";
+  let last = "", prev = "", spent = false;
 
   function aim(D, side, k, hitT) {
     for (let i = 0; i < N; i++) {
@@ -75,23 +77,24 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
   // `go`: speed of the pair toward the defender. `toward`: the side the
   // defender would rather go, or 0. `soon`: he is about to come free.
   function step(go, toward, soon) {
+    if (!soon) spent = false;
     if (!struck) { if (t >= wait) { struck = true; begin("strike", R() < 0.5 ? 1 : -1, hit); } }
-    else if (soon && !X.breaking && t > 0.25) { X.breaking = true; begin("break", toward || X.side, gain); }
-    else if (X.breaking && !soon) X.breaking = false;
+    else if (soon && !spent && !X.breaking && t > 0.25) { X.breaking = true; begin("break", toward || X.side, gain); }
+    else if (X.breaking && (!soon || t - start > 0.9)) { X.breaking = false; spent = !!soon; }
     else if (!X.breaking) {
       if (move && !answered && t - start >= move.then.at * tempo) { answered = true; aim(move.then, X.side, g, move.then.hit); }
       if (!move || t - start >= len) {
         const n = pick(go);
         // Mostly the other way from the last, so that the pair rocks.
-        let side = R() < 0.7 ? -X.side : X.side;
+        let side = R() < 0.8 ? -X.side : X.side;
         if (toward && (n === "shed" || n === "swim") && R() < 0.6) side = toward;
         begin(n, side, gain * (0.85 + R() * 0.3));
       }
     }
     X.age = t - start;
-    const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
+    const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4)), back = lerp(1, BACK, smooth((t - t0 - span * 0.75) / 0.25));
     for (let i = 0; i < N; i++) {
-      const v = from[i] + (goal[i] * ease - from[i]) * u;
+      const v = from[i] + (goal[i] * (i === SWAY ? back : ease) - from[i]) * u;
       vel[i] = (v - now[i]) / DT;
       now[i] = v;
     }
