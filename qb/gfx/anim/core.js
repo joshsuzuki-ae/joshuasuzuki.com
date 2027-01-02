@@ -28,6 +28,7 @@ import { createLayers } from "./layers/index.js";
 import { createAftermath } from "./aftermath.js";
 import { createHandover } from "../camera/handover-ease.js";
 import { hypot2 } from "../../js/gameday/hypot.js";
+import { createTrunks } from "./solid-drawn.js";
 import { report, tookOf, rebaseFrom, copyFrame, splay, leftOf, easeHands, toldOf, keepArm, mixArm } from "./report.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
@@ -96,6 +97,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const ground = new Map();
   const keepOut = createDrawnGuard(), seat = createSeat();
   let guardT = 0;
+  const trunks = createTrunks();
+  driver.watch(trunks.seen);
   const over = createLayers(locomotion ? layers : false, { builds, theme, eyes: { ...EYES, ...eyes } }), hooks = over.on;
   let lens = null, pace = null;
   Object.assign(F, { frame: null, tape: null, rewound: false, shift: 0, items: [], eye: null, lens: null, windup: null, contact: null,
@@ -693,6 +696,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (f.handover) (handover ||= createHandover())(list, F, dt);
     const from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
+    trunks.note(list, d, view.dt);
     keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut, view, F.lens);
     for (const m of list) info.set(m.id, pace !== null ? pace.report(m, report) : report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
