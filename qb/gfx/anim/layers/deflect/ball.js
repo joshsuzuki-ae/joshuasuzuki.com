@@ -100,7 +100,9 @@ function fit(c, shot, F, inner) {
   if (!D) return;
   A.D = D;
   const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), DEFLECT.bend * c.scale);
-  A.off = A.set ? mix(A.off, want, F.since >= A.show - c.dt * 1.5 ? 1 : 1 - Math.exp(-c.dt * 30)) : want;
+  // Followed no faster than keeps the line clean, closing in at the end.
+  const left = A.show - F.since;
+  A.off = A.set ? mix(A.off, want, left <= c.dt ? 1 : Math.max(1 - Math.exp(-c.dt * 14), c.dt / left)) : want;
   A.set = true;
 }
 
@@ -179,9 +181,16 @@ function onWay(c, fall, t) {
     o.vel = [0, 0, 0];
     return { stage: "loose", out: { at: W.from, pose: c.last ? c.last.pose : flightPose(fall.st, fall.arc.vel(0), 0, 1, fall.phase), size: fall.s0 } };
   }
-  const x = clamp((t - W.go) / Math.max(1e-3, fall.show - W.go)), d = sub(to, W.from), v = along([0, 0, 0], d, 1 / Math.max(1e-3, fall.show - W.go));
+  const over = Math.max(1e-3, fall.show - W.go), x = clamp((t - W.go) / over), d = sub(to, W.from);
+  let v = along([0, 0, 0], d, 1 / over), at = along(W.from, d, x);
+  if (W.path) {
+    // On along the line it was flying.
+    const tt = t + W.skew * x, p = W.path(tt);
+    at = along(along(p, W.fix, 1 - x), sub(to, W.end), x);
+    v = along([0, 0, 0], sub(W.path(tt + 0.005), p), 200);
+  }
   o.vel = v; o.flying = true; o.far = 1;
-  return { stage: "loose", out: { at: along(W.from, d, x), pose: flightPose(fall.st, fall.arc.vel(fall.hit), Math.max(0, t - fall.lag), fall.arc.T - fall.lag, fall.phase), size: fall.s0 } };
+  return { stage: "loose", out: { at, pose: flightPose(fall.st, fall.arc.vel(fall.hit), Math.max(0, t - fall.lag), fall.arc.T - fall.lag, fall.phase), size: fall.s0 } };
 }
 
 // The loose stage, for every touch that knocks the ball loose.
@@ -213,7 +222,8 @@ export function deflectLoose(inner) {
         // Met right in front of the passer: the rest of the way there.
         const t0 = L ? L.since : show + sinceOf(c, k, late) + late - c.dt;
         const go = Math.min(show - 0.02, Math.max(t0, L ? t0 : Math.min(lag, show - 0.04)));
-        fall.way = { t0, go, from: last.at.slice(), held: !L };
+        fall.way = { t0, go, from: last.at.slice(), held: !L, path: L && mine.lane && Math.abs(mine.lane.show - show) < 0.04 ? L.path : null, end: null };
+        if (fall.way.path) { fall.way.end = L.path(mine.lane.show); fall.way.skew = mine.lane.show - show; fall.way.fix = sub(last.at, L.path(L.since)); }
       }
     }
     const { run, late } = fall;

@@ -5,7 +5,7 @@ import { isSolid, reachAt, touchAt, fightAt } from "../../solid-read.js";
 import { blockAt } from "../../sim-read.js";
 import { ballHeightAt } from "../../../../js/sim/ball.js";
 import { FLIGHT_BODY } from "../../../../js/sim/ball-body.js";
-import { lagOf, shownAt, passedAt, waitOf, mayWait } from "../../../../js/gameday/solid-loose.js";
+import { LOOSE, lagOf, shownAt, passedAt, waitOf, mayWait } from "../../../../js/gameday/solid-loose.js";
 import { arcLift } from "../../../football/lift.js";
 
 export const DEFLECT = {
@@ -13,7 +13,7 @@ export const DEFLECT = {
   lead: 0.36, // seconds before the ball arrives that the hands go up
   least: 0.14, // the quickest they go up when told late
   recover: 0.6, // seconds to come back down
-  hop: 0.55, // highest jump, rig units
+  hop: 0.5, // highest jump, rig units
   step: 0.4, // most he shifts toward a ball he meets, rig units
   bend: 1.1, // most the drawn ball leaves the touch point to meet him
   shrink: 0.6, // share of the way to held size the ball comes at a hand
@@ -27,7 +27,7 @@ const heightAt = (b, e) => (b.releaseZ ?? 2.2) + (b.vz0 || 0) * e - 0.5 * GRAVIT
 export const inLane = (r) => !!r && (r.kind === "bat" || r.kind === "lane");
 export const thrown = (s) => { const b = s && s.ball; return !!b && b.state !== "held" && b.T > 0 && !!b.from && !!b.target && Number.isFinite(b.releaseT); };
 
-export const deflects = (s) => DEFLECT.on && isSolid(s);
+export const deflects = (s) => DEFLECT.on && FLIGHT_BODY.on && isSolid(s);
 
 // The touch in the lane once it has happened. Once the flight is over it
 // has, whatever a tape's clock says.
@@ -103,7 +103,8 @@ export function aimOf(s, rec, isTouch, scale, o) {
   if (!thrown(s)) {
     // Wound up for: the ball is still to come from the passer.
     const q = s.qb, dx = q ? rec.x - q.x : 0, dy = q ? rec.y - q.y : 1, n = Math.hypot(dx, dy) || 1;
-    o.t = rec.t; o.e = 0; o.hit = false;
+    const q0 = s.throwQueue, e = q0 && Number.isFinite(q0.releaseT) ? rec.t - q0.releaseT : 0.15;
+    o.t = rec.t + shownAt(e, LOOSE.lag) - e; o.e = 0; o.hit = false;
     o.pt[0] = rec.x; o.pt[1] = rec.y; o.pt[2] = rec.z * (scale || 1);
     o.vel[0] = (dx / n) * 22; o.vel[1] = (dy / n) * 22; o.vel[2] = 2;
     return o;
@@ -111,7 +112,7 @@ export function aimOf(s, rec, isTouch, scale, o) {
   let x = rec.x, y = rec.y, z = rec.z;
   if (isTouch) { o.e = rec.t - b.releaseT; o.t = rec.t + waitOf(s, rec); o.hit = true; }
   else {
-    meeting(b, rec, o);
+    meeting(b, rec, o, s.t);
     const lag = lagOf(s, b);
     x = o.x; y = o.y; z = o.z;
     o.t = b.releaseT + (o.hit ? reachShown(rec, o.e, lag) : passedAt(o.e, b.T, lag));
@@ -125,7 +126,7 @@ export function aimOf(s, rec, isTouch, scale, o) {
 // Whether the ball will meet the hand reach `r` puts out, read off where
 // the hand is going: the record itself says only afterwards. Fills o with
 // { hit, e (arc time), x, y, z } of that meeting, or of the hand.
-export function meeting(b, r, o = {}) {
+export function meeting(b, r, o = {}, now = Infinity) {
   const e = clamp(r.t - b.releaseT, 0, b.T);
   const vx = (b.target.x - b.from.x) / b.T, vy = (b.target.y - b.from.y) / b.T;
   const vz = (b.vz0 || 0) - GRAVITY * e;
@@ -135,7 +136,9 @@ export function meeting(b, r, o = {}) {
   const a = (dx * vx + dy * vy + dz * vz) / v2; // seconds to the nearest pass
   const d2 = Math.max(0, dx * dx + dy * dy + dz * dz - a * a * v2);
   const hr = (r.hand === "both" ? FLIGHT_BODY.hands : FLIGHT_BODY.hand) + FLIGHT_BODY.ball * 0.5;
-  o.hit = d2 < hr * hr && Math.abs(a) < 0.06;
+  // A reach begun in the wind-up is placed on the first step of flight.
+  const placed = r.t0 >= b.releaseT || now > b.releaseT + 0.01;
+  o.hit = placed && d2 < hr * hr && Math.abs(a) < 0.06;
   o.off = Math.sqrt(d2);
   if (o.hit) {
     // (Once met, the record sits on the meeting itself.)
@@ -157,7 +160,7 @@ export function hitReach(s, t) {
     if (!inLane(r) || r.t0 > t + 1e-6 || r.t <= b.releaseT || r.t > b.releaseT + b.T) continue;
     if (r.t1 != null && r.t1 <= r.t + 1e-6) continue;
     if (r.hit === false && r.t <= t + 1e-6) continue;
-    if (!meeting(b, r, M0).hit) continue;
+    if (!meeting(b, r, M0, t).hit) continue;
     if (!best || r.t < best.t) best = r;
   }
   return best;

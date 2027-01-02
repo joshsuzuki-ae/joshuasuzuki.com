@@ -40,7 +40,17 @@ export function stop(D, m) {
   D.on = D.meets = D.holds = D.posed2 = false; D.into = null; D.mode = ""; D.r = D.k = null; D.w = D.body = D.eyes = D.hands = D.turned = D.ox = D.oy = D.hop = 0;
 }
 
-const freeMan = (I) => !I.eyes && !I.down && (!I.why || (I.why === "catch" && I.legs) || I.why === "shoved") && !I.hands.press;
+const LOOSE_WHY = new Set(["", "shoved", "rush", "shed", "rise"]);
+const freeMan = (I) => !I.eyes && !I.down && (LOOSE_WHY.has(I.why) || (I.why === "catch" && I.legs)) && !I.hands.press;
+
+// The way he wants to face a ball coming at him: square to the throw,
+// opened toward one off to a side.
+function faceFor(D, px, py, sc, one) {
+  const src = Math.atan2(-D.vel[1], -D.vel[0]), to = Math.atan2(D.pt[1] - py, D.pt[0] - px);
+  const off = Math.hypot(D.pt[0] - px, D.pt[1] - py) / sc;
+  return src + wrap(to - src) * (one < 0 ? 0.5 : 0.35) * smooth(0.2, 0.6, off);
+}
+const mostTurn = (I, span) => lerp(1.9, 1.0, smooth(3, 7, I.speed)) * lerp(0.5, 1, smooth(0.1, 0.35, span));
 const tiedUp = (s, r, m, t) => heldAt(s, r, m.id, t) || (m.owned > 0.3 && !m.over && !!m.took && TIED.has(m.took.kind)) || !!m.intent.hands.press;
 
 function place(D, s, rec, isTouch, scale, e = 1) {
@@ -69,12 +79,15 @@ export function begin(D, m, F, r, k, now, cut = false) {
   // Which hands.
   const left = Math.max(0, D.t - now), px = I.x + I.vx * left, py = I.y + I.vy * left;
   const dx = (D.pt[0] - px) / m.frame.k, dy = (D.pt[1] - py) / m.frame.k, off = Math.hypot(dx, dy);
-  const side = -dx * Math.sin(I.face) + dy * Math.cos(I.face);
+  // Judged from the way he will face it.
+  let face = I.face;
+  if (!D.tied && freeMan(I)) { const most = mostTurn(I, D.span); face += clamp(wrap(faceFor(D, px, py, m.frame.k, 0) - I.face) * 0.85, -most, most); }
+  const side = -dx * Math.sin(face) + dy * Math.cos(face);
   const hand = r ? r.hand : k.part === "hands" ? "both" : "";
   const near = side >= 0 ? 0 : 1;
   D.one = hand === "left" ? 0 : hand === "right" ? 1 : hand === "both" ? -1 : near;
   // A hand named for the far side of him is not believed.
-  if (D.one >= 0 && Math.abs(side) > 0.35 && D.one !== near && D.tied) D.one = near;
+  if (D.one >= 0 && Math.abs(side) > 0.15 && D.one !== near) D.one = near;
   if (D.one < 0 && (D.tied || off > 0.85)) D.one = near;
   const bat = (r ? r.kind : k.kind) === "bat";
   D.style = !r && (D.part === "helmet" || D.part === "body") ? "struck" : bat ? "swat" : D.one < 0 ? "take" : "tip";
@@ -130,16 +143,20 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   if (D.style !== "struck") {
     if (u < 0 && free) {
       const left = -u, px = I.x + I.vx * left, py = I.y + I.vy * left;
-      const src = Math.atan2(-D.vel[1], -D.vel[0]), to = Math.atan2(D.pt[1] - py, D.pt[0] - px);
+      const to = Math.atan2(D.pt[1] - py, D.pt[0] - px);
       const off = Math.hypot(D.pt[0] - px, D.pt[1] - py) / sc;
-      // Square to the throw, opened toward a ball off to one side.
-      const want = src + wrap(to - src) * (D.one < 0 ? 0.5 : 0.35) * smooth(0.2, 0.6, off);
-      let g = wrap(want - I.face);
+      let g = wrap(faceFor(D, px, py, sc, D.one) - I.face);
       if (!D.way && Math.abs(g) > 2.4) D.way = Math.sign(g);
       if (D.way && g * D.way < -1.6) g += D.way * 2 * Math.PI;
-      const most = lerp(1.9, 0.9, smooth(3, 7, I.speed)) * lerp(0.4, 1, smooth(0.1, 0.35, span));
-      const goal = clamp(g * 0.8, -most, most) * smooth(-span, -span * 0.2, u);
-      D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -11 * dt, 11 * dt);
+      const most = mostTurn(I, span);
+      const goal = clamp(g * 0.85, -most, most) * smooth(-span, -span * 0.35, u);
+      D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -12 * dt, 12 * dt);
+      // He has come round the other side of it: the near hand takes over
+      // while the hands are still low.
+      if (D.one >= 0 && D.hands < 0.35 && u < -0.08) {
+        const f = I.face + clamp(g * 0.85, -most, most), side = (-(D.pt[0] - px) * Math.sin(f) + (D.pt[1] - py) * Math.cos(f)) / sc;
+        if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; D.bend.b[0] = D.bend.b[1] = null; }
+      }
       // Close what his arms cannot.
       const z = sizeOf(m.sk), reach = (D.one < 0 ? 0.62 : 0.95) * z.arm + (D.one < 0 ? 0 : z.half * 0.6);
       const need = clamp(off - reach, 0, D.will ? DEFLECT.step : DEFLECT.step * 0.4) * sc * smooth(-span, -span * 0.15, u) * lerp(1, 0.6, smooth(4, 8, I.speed));
@@ -238,7 +255,7 @@ function trunk(D, m, pose, dt) {
     if (D.tied) twist = clamp(wrap(chestYaw(fk) - hip) + clamp(wrap(g - wrap(chestYaw(fk) - hip)), -0.4, 0.4), -1, 1);
 
     // Height: stand tall, then jump.
-    const top = (D.one < 0 ? 0.72 : 0.88) * A;
+    const top = (D.one < 0 ? 0.85 : 1.02) * A;
     const tall = D.tied ? 0.04 : Math.min(Math.max(0, z.pelvis - fk.gp[4]), 0.12 * z.leg);
     const over = r0[1] - top;
     sy = over > 0 ? Math.min(tall, over) : clamp((r0[1] + 0.55 * A), -0.22 * z.leg, 0) * (D.tied ? 0.3 : 1);
@@ -311,7 +328,7 @@ function fit(sk, c, size, one, more = 0) {
   const z = sizeOf(sk), L = z.arm + 0.1 + more;
   const out = smooth(z.half * 0.8, z.half + 0.3 * z.arm, Math.abs(c[0]));
   c = clearBody(sk, [c[0], c[1], Math.max(c[2], lerp(z.front + 0.08, -0.15 * z.arm, out))], size, 0);
-  c[1] = clamp(c[1], -1.2 * z.arm, 1.15 * z.arm);
+  c[1] = clamp(c[1], -1.2 * z.arm, 1.3 * z.arm);
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 2; i++) {
     if (one >= 0 && one !== i) continue;
     const S = [(i ? -1 : 1) * z.half * 0.85, 0.02, 0.04], d = sub(c, S), n = len(d);
@@ -433,7 +450,7 @@ export function poseDeflect(D, m, F, dt) {
     c = add(mid, qv(qm(qa(UP, lag), lv), D.c0));
   }
   if (w <= 1e-3) {
-    if (u < 0) D.at = add(toWorld(m.frame, c), D.pending);
+    if (u < 0) D.at = D.tied ? add(toWorld(m.frame, c), D.pending) : D.pt.slice();
     D.bend.b[0] = D.bend.b[1] = null;
     return;
   }
@@ -477,8 +494,10 @@ export function poseDeflect(D, m, F, dt) {
   }
   fkOf(sk, pose, fk);
   if (u < 0) {
-    // Where the ball meets the hand as it will be drawn.
-    D.at = add(toWorld(m.frame, c), D.pending);
+    // Where the ball meets the hand as it will be drawn. While he is
+    // still coming round, that is taken to be the point itself.
+    const now = add(toWorld(m.frame, c), D.pending);
+    D.at = mix(D.pt, now, D.tied ? 1 : smooth(0.24, 0.1, -u));
     D.fix = true;
   }
   if (u >= 0 && !D.fixed) { D.fixed = true; if (!D.fix) D.at = toWorld(m.frame, c); }
