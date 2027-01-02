@@ -69,8 +69,17 @@ export const LINE = {
   room: 1.0, // yards a pair keeps off the faking back
 };
 
-// With solid bodies: a hold ends when its man goes down after the catch.
-export const LINE_SOLID = { on: true };
+// With solid bodies.
+export const LINE_SOLID = {
+  on: true,
+  down: true, // a hold ends when its man goes down after the catch
+  // On a quick screen a lineman whose man is beyond the waiting screen man
+  // beside him steps up before he goes across.
+  round: true,
+  roundNear: 1.5, // yards across within which the screen man is in his way
+  roundKeep: 0.2, // share of the step across he keeps while that man is level
+  roundUp: 0.6, // yards ahead he aims meanwhile
+};
 
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
 const GO = { speed: 0, arrive: false, drive: 1, turn: 1, free: true };
@@ -438,7 +447,7 @@ export function lineCaught(state, caught) {
 // A rusher who goes down while still held after the catch is out of the block.
 export function lineDown(state, d) {
   const rs = d.rush;
-  if (!LINE_SOLID.on || state.solid !== 1 || !rs || rs.keepTo === undefined || rs.phase !== "engaged") return;
+  if (!LINE_SOLID.on || !LINE_SOLID.down || state.solid !== 1 || !rs || rs.keepTo === undefined || rs.phase !== "engaged") return;
   const F = state.rpoRun.front;
   const f = foeOf(F, d.id);
   const o = f && manOf(F, f.by);
@@ -806,6 +815,16 @@ export function quickBlock(state, b, r, dt) {
         tx = r.x + (state.qb.x - r.x) * u;
       }
       ty = Math.max(ty, home.y - QUICK.set - 0.4);
+      const man = LINE_SOLID.on && LINE_SOLID.round && state.solid === 1 ? state.byId[state.screen.targetId] : null;
+      if (man && man !== b) {
+        const ox = man.x - b.x;
+        const oy = man.y - b.y;
+        if (Math.abs(ox) < LINE_SOLID.roundNear && oy < 0.3 && oy > -0.9 && (tx - b.x) * ox > 0) {
+          const level = clamp((0.9 + oy) * 2.5, 0, 1) * clamp((LINE_SOLID.roundNear - Math.abs(ox)) * 5, 0, 1);
+          tx = b.x + (tx - b.x) * (1 - (1 - LINE_SOLID.roundKeep) * level);
+          ty = Math.max(ty, Math.min(Math.max(home.y + 0.5, state.los - 0.2), b.y + LINE_SOLID.roundUp * level));
+        }
+      }
       go(b, tx, ty, g > 2.5 ? QUICK.fireFar : QUICK.fire, dt, g > 3 ? 0.3 : 1, QUICK.acc);
       return true;
     }

@@ -1,4 +1,4 @@
-// Holds after the throw on RPOs and shovels (qb/js/sim/line-late.js, line-engine.js).
+// Holds after the throw on RPOs and shovels, and the tackle on bubbles (qb/js/sim/line-late.js, line-engine.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step, autoThrowType } from "../qb/js/sim/engine.js";
@@ -72,4 +72,21 @@ function downed() {
 test("a hold ends when its man goes down after the catch", () => {
   assert.ok(withSet(LINE_SOLID, "on", false, downed).open > 0);
   assert.deepEqual(downed(), { open: 0, phase: "free", engaged: false });
+});
+
+// Bumps between a lineman and the waiting screen man early on a bubble.
+function bumped() {
+  let n = 0;
+  for (let i = 0; i < 8; i++) {
+    const s = snap("bubbleScreen", "gunDoubles", ["cover3", "cover1", "cover4", "cover2"][i % 4], 520 + i * 11);
+    const man = s.screen.targetId;
+    while (s.phase === "live" && s.t < 1) step(s);
+    n += s.bumps.filter((b) => (b.a === man || b.b === man) && s.byId[b.a === man ? b.b : b.a].pos === "OL").length;
+  }
+  return n;
+}
+
+test("on a bubble the tackle steps round the waiting screen man", () => {
+  assert.ok(withSet(LINE_SOLID, "round", false, bumped) > 0, "without the rule he runs into him");
+  assert.equal(bumped(), 0);
 });
