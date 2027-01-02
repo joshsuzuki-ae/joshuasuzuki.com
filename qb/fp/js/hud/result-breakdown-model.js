@@ -6,7 +6,7 @@ import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manO
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
 import { screenNotes, screenSection } from "./screen-card-model.js";
 import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
-import { pressedAt, otherCatchNote, isShovel } from "./result-facts.js";
+import { isUnstudied, pressedAt, otherCatchNote, isShovel } from "./result-facts.js";
 import { later } from "../../../js/app/play-moment.js";
 
 const TIMING = {
@@ -36,6 +36,8 @@ function timingOf(c) {
 
 function decisionOf(c) {
   const why = c.g.why || "";
+  // The key has no verdict on a throw it didn't study.
+  if (isUnstudied(c.g)) return null;
   if (c.throw && c.checks.decision !== "right" && c.checks.decision !== "sound" && sentences(why).some((x) => WORTH.test(bare(x)))) {
     const w = readWord(c, false);
     if (w) return w === "Best left" ? [w, ""] : DECISION[w === "Right read" ? "right" : "sound"];
