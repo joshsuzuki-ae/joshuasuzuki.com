@@ -20,13 +20,15 @@ export const COVER = {
   shed: 0.7,
   // Seconds past that a pair holds on, from the first to let go to the last.
   linger: [0.4, 2.0],
+  // And how much longer two still standing together go on.
+  stay: [0.3, 1.0],
   // Yards apart at which a held pair is given up, and how fast the
   // defender may be going or pulling away.
   apart: 1.9, flee: 4.2, pull: 3.4,
   // The most either body is drawn off its spot, and the spacing kept.
   leash: 0.6, fit: 1.0,
   // Picking a man up: from how far, and how long he is held.
-  reach: 1.4, hold: [0.8, 1.7],
+  reach: 1.5, hold: [0.8, 1.7],
   // Yards from the carrier within which a lineman looks for work, and
   // within which a defender is left to make his play.
   near: 14, clear: 2.8,
@@ -104,7 +106,8 @@ export function createCover() {
   // Whether a pair drawn for the picture may go on.
   function keeps(s, m, F) {
     const { a, b } = m, t = s.t, age = t - m.t0;
-    if (t > m.until || !up(a) || !up(b) || a.id === s.carrier) return false;
+    if (!up(a) || !up(b) || a.id === s.carrier) return false;
+    if (t > m.until && !(m.stay && t < m.until + m.stay && gap(a, b) < 1.4 && slip(a, b) < 2.5)) return false;
     if (a.screenBlock && a.screenBlock.engaged) return false;
     if (m.why === "linger" && leads(s, a)) return false;
     // Well away from the ball a defender jogging off is making no play.
@@ -189,6 +192,7 @@ export function createCover() {
         const [lo, hi] = COVER.linger;
         m = begin(s, a, b, "linger", Math.max(t, thrown + COVER.shed) + lo + (hi - lo) * u);
         m.grip = u * 1.2;
+        m.stay = COVER.stay[0] + (COVER.stay[1] - COVER.stay[0]) * u;
       } else if (out && ph === "yac" && s.run) {
         const late = lateOf(fitOf(s)) || s.yacStart || t;
         if (t - late < 0.4) m = begin(s, a, b, "carry", t + 0.5 + 0.9 * lot(s, a.id, "carry"));

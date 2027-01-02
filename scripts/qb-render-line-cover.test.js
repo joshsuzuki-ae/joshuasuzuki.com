@@ -63,7 +63,7 @@ test("after the throw pairs hold on and let go one at a time, but not a defender
     for (const q of C.step(s, locked(s), host)) ends[q.a.id] = s.t;
   }
   const t = ["o_LG", "o_RG", "o_RT"].map((id) => ends[id]).sort();
-  assert.ok(t[0] > 3 && t[2] < 5, `held to ${t}`);
+  assert.ok(t[0] > 3 && t[2] < 5.9, `held to ${t}`);
   assert.ok(t[2] - t[0] > 0.3, "staggered");
   assert.ok(ends.o_LT < 3.1, `let the runner go at ${ends.o_LT}`);
 });

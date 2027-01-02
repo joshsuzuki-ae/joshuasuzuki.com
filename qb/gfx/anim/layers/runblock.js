@@ -495,7 +495,7 @@ export default function create() {
     const h = o.hands[i], H = o.C.hands[i];
     H.k = clamp(go(h.k, k, k > h.k.x ? 0.06 : 0.12, dt, fresh), 0, 1);
     H.x = go(h.x, x, 0.07, dt, fresh); H.y = go(h.y, y, 0.07, dt, fresh); H.z = go(h.z, z, 0.07, dt, fresh);
-    H.on = clamp(go(h.on, on, 0.08, dt, fresh), 0, 1);
+    H.on = clamp(go(h.on, on, on > h.on.x && o.chip.x > 0.2 ? 0.045 : 0.08, dt, fresh), 0, 1);
     H.out = go(h.out, out, 0.08, dt, fresh); H.back = go(h.back, back, 0.08, dt, fresh);
     H.grip = clamp(go(h.grip, grip, 0.08, dt, fresh), 0, 1); H.most = go(h.most, most, 0.08, dt, fresh); H.curl = go(h.curl, curl, 0.1, dt, fresh);
   }
@@ -568,7 +568,7 @@ export default function create() {
       const big = mode === STALK ? 1 : lerp(0.8, 1, o.heavy);
       const soon = foe ? Math.min(d, lerp(d, R.soon / k, mode === STALK || dbl ? 1 : 0.6)) : 9;
       // Beaten, he reaches after his man only for a moment.
-      const ch = clamp(go(o.chip, foe ? R.chip : 0, R.chip > o.chip.x ? 0.05 : 0.07, dt, fresh), 0, 1);
+      const ch = clamp(go(o.chip, foe ? R.chip : 0, R.chip > o.chip.x ? 0.04 : 0.07, dt, fresh), 0, 1);
       if (R.chip > 0 || fresh) go(o.brush, R.brush, 0.1, dt, fresh);
       const hit = Math.max(ch, foe ? (1 - smooth(K.near, K.far, soon)) * front * (R.idle && mode !== STALK ? 1 - smooth(0.3, 0.8, R.since) : 1) : 0);
       const gone = go(o.gone, mode === EASE ? 0 : R.gone, 0.2, dt, fresh);
@@ -806,7 +806,7 @@ export default function create() {
       let jab = 0, lift = 0;
       if (chipW > 0.01) {
         // The far hand stays in when he is off to one side or going by.
-        const off1 = clamp(-sg * o.side.x * 1.8, 0, 1), less = Math.max(smooth(0.3, 0.9, off1), o.brush.x * (sg * o.side.x < 0 ? 1 : 0)) * chipW;
+        const off1 = clamp(-sg * o.side.x * 1.8, 0, 1), less = Math.max(smooth(0.3, 0.9, off1), o.brush.x * smooth(0.05, 0.4, -sg * o.side.x)) * chipW;
         on *= 1 - less;
         most = lerp(most, 0.93, chipW); out = lerp(out, 0.5, chipW); curl = lerp(curl, 0.45, chipW);
         const u1 = t * 8.5 + i * 2.4 + o.j0 * 4;

@@ -8,7 +8,9 @@ const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const sat = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0);
 
-export const CHIP = { on: 1.35, off: 1.85, look: 0.2 };
+export const CHIP = { on: 1.35, off: 1.85, look: 0.2, most: 0.7 };
+// How near they will be in a moment, looking no further than `most`.
+const ahead = (g, dx, dy, rx, ry) => Math.max(g - CHIP.most, Math.min(g, hyp(dx + rx * CHIP.look, dy + ry * CHIP.look)));
 
 // What kind of loose blocking this moment has: "screen", "rpo" or "".
 export function coverOf(s) {
@@ -64,7 +66,7 @@ export function inReach(W, it, vx, vy, was, k = 1) {
     if (q.id === read || W.taken.has(q.id) || (!W.loose && W.held.has(q.id) && W.held.get(q.id) !== it.p.id)) continue;
     // Rushers let through on purpose as the line leaves.
     if (early && FRONT[q.pos]) continue;
-    const rx = (vxOf(f) - vx) / k, ry = (vyOf(f) - vy) / k, g = hyp(dx, dy), g1 = Math.min(g, hyp(dx + rx * CHIP.look, dy + ry * CHIP.look));
+    const rx = (vxOf(f) - vx) / k, ry = (vyOf(f) - vy) / k, g = hyp(dx, dy), g1 = ahead(g, dx, dy, rx, ry);
     const mine = q.id === was;
     if (g1 > (mine ? CHIP.off + 0.25 : CHIP.off)) continue;
     if (!W.given && !W.loose && dy < -0.6) continue;
@@ -93,7 +95,7 @@ export function chip(W, R, it, vx, vy, was) {
   const f = inReach(W, it, vx, vy, was, W.k);
   if (!f) return;
   const k = W.k, dx = (f.x - it.x) / k, dy = (f.y - it.y) / k, rx = (vxOf(f) - vx) / k, ry = (vyOf(f) - vy) / k;
-  const g = hyp(dx, dy), g1 = Math.min(g, hyp(dx + rx * CHIP.look, dy + ry * CHIP.look));
+  const g = hyp(dx, dy), g1 = ahead(g, dx, dy, rx, ry);
   // His own man, close ahead, comes first.
   if (R.foe && R.foe !== f && R.kind && R.d / k < 2.2) return;
   R.foe = f; R.d = g * k; R.soon = g1 * k;
