@@ -1,0 +1,169 @@
+"use strict";
+
+// Drawn bodies on snaps with solid bodies (qb/gfx/anim/solid-drawn.js,
+// qb/js/gameday/solid-drawn.js, solid-steady.js, tail-bodies.js).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+const DT = 1 / 60;
+const hyp = Math.hypot;
+
+const M = {};
+let make;
+test.before(async () => {
+  const files = {
+    core: "gfx/anim/core.js", drawn: "gfx/anim/solid-drawn.js", room: "gfx/anim/solid-room.js", sk: "gfx/anim/skeleton.js", gltf: "gfx/anim/gltf.js",
+    lib: "gfx/anim/locomotion/library.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
+    guard: "js/gameday/solid-drawn.js", steady: "js/gameday/solid-steady.js", tail: "fp/js/incompletion-tail.js",
+    engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", field: "js/sim/field.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  const theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "drawn", kickoff: "day", weather: { kind: "clear" } });
+  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = (o = {}) => M.core.createCore({ clips, theme, builds, ...o });
+});
+
+function snap(o = {}) {
+  const s = M.engine.createSnap({ seed: 4100, knobs: M.knobs.KNOBS, auto: true, ballX: M.field.CENTER_X, formation: "gunDoubles", dir: 1, concept: "smash", kill: "smash", coverage: "cover3", los: 30, down: 2, togo: 8, motion: null, ...o });
+  M.engine.command(s, { type: "snap" });
+  assert.equal(s.phase, "live");
+  return s;
+}
+const run = (s, t) => { while (s.phase === "live" && s.t < t) M.engine.step(s, DT); return s; };
+
+// Two posed men, far from everyone, to be walked through each other.
+function pair(scale = 1) {
+  const s = run(snap(), 1);
+  const c = make({ layers: false, contact: false });
+  let d;
+  for (let i = 0; i < 6; i++) d = c.update({ state: s, now: 1 + i * DT, cut: i === 0, scale });
+  const [A, B] = d.men.filter((m) => m.it.p.pos === "WR");
+  const men = [A, B].map((m) => ({ ...m, frame: { ...m.frame }, pose: { ...m.pose, p: Float64Array.from(m.pose.p) }, fk: { ...m.fk, gp: Float64Array.from(m.fk.gp) }, it: { ...m.it, pose: { kind: "run" } }, took: null, layer: "", cut: false }));
+  const rest = men.map((m) => [Float64Array.from(m.pose.p), Float64Array.from(m.fk.gp)]);
+  const state = { ...s, blocks: [], fights: [], tackle: null, mesh: null, carrier: null };
+  const trunks = M.drawn.createTrunks();
+  const hip = (m) => M.sk.toWorld(m.frame, M.sk.P(m.fk, M.sk.B.pelvis));
+  // Where each man's hips sit off his root.
+  const off = men.map((m) => { const h = hip(m); return [h[0] - m.frame.x, h[1] - m.frame.y]; });
+  return {
+    men, state, trunks,
+    // One frame with the two hips `gap` apart.
+    step(gap, dt = DT, cut = false) {
+      men.forEach((m, i) => {
+        m.pose.p.set(rest[i][0]); m.fk.gp.set(rest[i][1]); m.offX = m.offZ = 0;
+        m.frame.x = 20 + (i ? gap / 2 : -gap / 2) - off[i][0]; m.frame.y = 80 - off[i][1];
+      });
+      trunks.keep(men, { state, dt, cut, scale, ctx: {} });
+      trunks.note();
+      const a = hip(men[0]), b = hip(men[1]);
+      return hyp(a[0] - b[0], a[1] - b[1]) / men[0].frame.k;
+    },
+    moved: (i) => hyp(...(trunks.of(men[i].id) || [0, 0])),
+  };
+}
+
+test("free men drawn into each other are parted smoothly at every frame rate and scale", () => {
+  for (const [fps, scale] of [[60, 1], [20, 1], [144, 1], [60, 1.75]]) {
+    const P = pair(scale), dt = 1 / fps;
+    let least = 9, jump = 0, was = 0;
+    P.step(1.5 * scale, dt, true);
+    for (let t = 0; t < 1.2; t += dt) {
+      const gap = P.step(Math.max(0.1, 1.5 - t * 2) * scale, dt);
+      least = Math.min(least, gap);
+      const now = P.moved(0);
+      jump = Math.max(jump, (Math.abs(now - was) / dt) / scale);
+      was = now;
+    }
+    assert.ok(least > 0.3, `parted at ${fps} fps, scale ${scale} (${least})`);
+    assert.ok(jump <= M.drawn.DRAWN.rush + 1e-6, `eased (${jump})`);
+    assert.ok(was <= M.drawn.DRAWN.most * scale + 0.05, `bounded (${was})`);
+    // A held frame stands still.
+    const held = P.step(0.1 * scale, 0);
+    assert.equal(P.step(0.1 * scale, 0), held);
+    // Apart again, they come home.
+    for (let t = 0; t < 2; t += dt) P.step(3 * scale, dt);
+    assert.equal(P.moved(0), 0);
+  }
+});
+
+test("a block, a tackle and snaps without solid bodies are left alone", () => {
+  const close = (P) => { P.step(1.2, DT, true); for (let i = 0; i < 60; i++) P.step(Math.max(0.1, 1.2 - i * 0.05)); return P.moved(0) + P.moved(1); };
+  let P = pair();
+  P.state.blocks = [{ by: P.men[0].id, on: P.men[1].id, t0: 0, t1: null }];
+  assert.equal(close(P), 0, "block");
+  P = pair();
+  P.state.tackle = { carrier: P.men[0].id, by: P.men[1].id, t0: 0, t1: 5, helpers: [] };
+  assert.equal(close(P), 0, "tackle");
+  P = pair();
+  delete P.state.solid;
+  assert.equal(close(P), 0, "no solid bodies");
+  P = pair();
+  assert.ok(close(P) > 0.1);
+  P.step(3, DT, true);
+  assert.equal(P.moved(0), 0, "a cut starts over");
+});
+
+test("a sudden stop is eased over a few frames and ordinary running is not", () => {
+  for (const fps of [30, 60, 144]) {
+    const S = M.steady.createSteady(), dt = 1 / fps, p = { id: "a", vx: 0, vy: 0 };
+    let y = 0, most = 0, last = 0, v = 0, worst = 0;
+    const frame = (cut = false) => {
+      const it = { p, x: 0, y, ox: 0, oy: y };
+      S.update([it], 1, dt, cut, () => true);
+      const u = (it.y - last) / dt;
+      if (!cut) worst = Math.max(worst, Math.abs(u - v) / Math.max(dt, DT));
+      v = u; last = it.y; most = Math.max(most, Math.abs(it.y - y));
+      return it;
+    };
+    frame(true);
+    for (let t = 0; t < 1.5; t += dt) { p.vy = Math.min(8, p.vy + 10 * dt); y += p.vy * dt; frame(); }
+    assert.equal(most, 0, "running untouched");
+    worst = 0;
+    p.vy = 0;
+    for (let t = 0; t < 1.5; t += dt) frame();
+    assert.ok(most > 0.03 && most < 0.3, `carried a little past (${most})`);
+    assert.ok(worst < 300, `eased at ${fps} fps (${worst})`);
+    assert.equal(frame().y, y, "settled");
+  }
+});
+
+test("a step aside stops short of a neighbour", () => {
+  const [dx, dy] = M.room.shortOf(0, 0, 0.5, 0, [0.8, 0], 0.55);
+  assert.ok(Math.abs(dx - 0.25) < 1e-6 && dy === 0, `${dx}`);
+  assert.deepEqual(M.room.shortOf(0, 0, -0.3, 0, [0.8, 0], 0.55), [-0.3, 0]);
+});
+
+test("after an incompletion two men closing on one spot stay apart", () => {
+  const s = run(snap(), 1.5);
+  M.engine.command(s, { type: "throwAway" });
+  for (let i = 0; i < 600 && s.phase !== "dead"; i++) M.engine.step(s, DT);
+  assert.equal(s.result.kind, "incomplete");
+  const r = s.offense.find((p) => p.pos === "WR"), d = s.defense.find((p) => p.pos === "CB");
+  Object.assign(r, { x: 20, y: 90, vx: 6, vy: 3, down: 0 });
+  Object.assign(d, { x: 22, y: 90.1, vx: -6, vy: 3, down: 0 });
+  const film = M.tail.createIncompleteTail(s);
+  let least = 9;
+  while (!film.step(DT)) least = Math.min(least, hyp(r.x - d.x, r.y - d.y));
+  assert.ok(least > 0.5, `apart (${least})`);
+});
+
+test("a whole snap draws without errors and leaves the simulation alone", () => {
+  const s = snap(), twin = snap(), c = make();
+  assert.ok(M.drawn.solidDrawn(s) && M.guard.solidDrawn(s));
+  let now = 1;
+  for (let i = 0; i < 150 && s.phase !== "dead"; i++) {
+    M.engine.step(s, DT); M.engine.step(twin, DT); now += DT;
+    const d = c.update({ state: s, now, cut: i === 0, scale: 1.14 });
+    for (const m of d.men) assert.ok(Number.isFinite(m.fk.gp[3] + m.fk.gp[5]));
+  }
+  assert.deepEqual(c.layerErrors, []);
+  assert.deepEqual(s.defense.map((p) => [p.x, p.y]), twin.defense.map((p) => [p.x, p.y]));
+});

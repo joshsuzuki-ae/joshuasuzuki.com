@@ -15,6 +15,7 @@ import { SOLID } from "../sim/solid.js";
 import { onNewClock } from "../sim/play-clock.js";
 import { CONCEPTS } from "../sim/offense.js";
 import { scrambling } from "./free-animation.js";
+import { createSteady } from "./solid-steady.js";
 
 export const GUARD = {
   on: true,
@@ -65,7 +66,7 @@ function tie(m, hold, mate) {
 
 // `posed`: the renderer spaces free men on their finished poses.
 export function createGuard(posed = false) {
-  const men = [], byId = new Map();
+  const men = [], byId = new Map(), steady = createSteady();
   let s = null, t = 0, eyes = null, n = 0, meshA = null, meshB = null, under = false, runner = false;
 
   const manAt = (id) => (id == null ? undefined : byId.get(id));
@@ -160,7 +161,7 @@ export function createGuard(posed = false) {
         const at = b.target;
         if (at && since > -0.8) for (let i = 0; i < n; i++) {
           const m = men[i];
-          if (m.it.p.side === "D" && m.hold === FREE && hyp(m.it.p.x - at.x, m.it.p.y - at.y) < GUARD.near) m.catching = true;
+          if (m.it.p.side === "D" && m.hold === FREE && hyp(m.it.x - at.x, m.it.y - at.y) < GUARD.near) m.catching = true;
         }
       }
     }
@@ -197,6 +198,21 @@ export function createGuard(posed = false) {
     if (A.down || B.down || (A.give <= 0 && B.give <= 0)) return true;
     return kept(A.it, B.it);
   }
+
+  // Whose jolts are eased (solid-steady.js): free men's, but not the
+  // quarterback's, the exchange's or a catch's.
+  const eases = (it) => {
+    const m = it.guard;
+    if (!m || m.eyes || m.qb || m.id === meshB || t < 0.1) return false;
+    if (s.phase === "dead") return !!s.incompleteTail;
+    if (m.hold !== FREE) return false;
+    const ti = s.throwInfo, b = s.ball;
+    if (ti && b && s.phase !== "live" && t >= ti.t - 1e-6) {
+      const since = t - (ti.t + (b.T || 0));
+      if (since > -0.5 && since < 0.3 && (m.id === ti.targetId || (b.target && hyp(it.x - b.target.x, it.y - b.target.y) < GUARD.near))) return false;
+    }
+    return true;
+  };
 
   return {
     // Once a frame before `begin`.
@@ -273,6 +289,9 @@ export function createGuard(posed = false) {
     },
     // Whether this man's offset is eased by `follow`.
     eases(it) { const m = it.guard; return !!m && m.hold === FREE && m.id !== meshB && m.id !== meshA && !(under && m.qb); },
+    // Eases sudden changes of pace, once everyone is placed.
+    steady(list, scale, dt, cut) { if (posed) steady.update(list, scale, dt, cut, eases, s.phase !== "dead"); },
+    reset: steady.reset,
     end() { for (let i = 0; i < n; i++) { men[i].it.guard = null; men[i].it = null; } byId.clear(); n = 0; },
   };
 }

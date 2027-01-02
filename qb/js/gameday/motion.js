@@ -5659,8 +5659,8 @@ export function createApart(posed = false) {
           }
         }
       }
+      if (guarded) { guard.steady(list, scale, pDt, cut); guard.end(); roomFor = null; }
       // His own men make room for him at once.
-      if (guarded) { guard.end(); roomFor = null; }
       if (roomFor) (room ||= createFreeRoom()).update(list, roomFor, scale, pDt, cut, true);
       else if (room) room.settle(list, scale, pDt, cut || !apart);
       for (const it of list) {
@@ -5703,6 +5703,7 @@ export function createApart(posed = false) {
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,
     reset() {
       if (room) room.reset();
+      guard.reset();
       off.clear();
       drawn.clear();
       glides.clear();

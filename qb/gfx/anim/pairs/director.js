@@ -469,13 +469,13 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
   }
 
-  // Where a neighbour stands, for trimming a step aside on solid snaps.
+  // Where a neighbour is drawn, for trimming a step aside on solid snaps.
   const spot = [0, 0];
   const spotOf = (q) => {
     const P = shown.get(q.id);
     if (P) { spot[0] = P.p[1][0]; spot[1] = P.p[1][1]; return spot; }
     if (q.down > 0) return null;
-    spot[0] = q.x / scale; spot[1] = q.y / scale; return spot;
+    const M = man(q); spot[0] = M.x; spot[1] = M.y; return spot;
   };
   // A free man beside a pair gives a little ground.
   function giveWay() {
