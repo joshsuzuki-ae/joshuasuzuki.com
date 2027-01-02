@@ -1,6 +1,7 @@
 "use strict";
 
-// Room between players contesting one pass (qb/gfx/anim/layers/catch/apart.js).
+// Room between players contesting one pass (qb/gfx/anim/layers/catch/apart.js,
+// and apart-solid.js on snaps with solid bodies).
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -16,7 +17,7 @@ const DT = 1 / 60;
 const M = {};
 let make;
 test.before(async () => {
-  const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", view: "fp/js/view.js" };
+  const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js", view: "fp/js/view.js", solid: "js/sim/solid.js", trim: "gfx/anim/layers/catch/apart-solid.js" };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "contest", kickoff: "day", weather: { kind: "clear" } });
@@ -33,6 +34,42 @@ function snap(spec) {
 const BROKEN = { date: "2027-01-11", book: "johnson", pick: "o_X", at: 2.8 };
 const PICKED = { date: "2027-01-06", book: "reid", pick: "o_H", at: 2.2 };
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// Runs `fn` on snaps without solid bodies, where the older correction holds.
+function unsolid(fn) {
+  const was = M.solid.SOLID.on;
+  M.solid.SOLID.on = false;
+  try { return fn(); } finally { M.solid.SOLID.on = was; }
+}
+
+// With solid bodies the simulation keeps players apart and only what
+// overlap is left is trimmed. Enlarged figures leave some to trim.
+const BIG = { scale: 1.75, ballScale: 1.5 };
+const trimMost = (k = 1) => M.trim.TRIM.most * 1.3 * k + 0.05;
+const FOUGHT = [
+  { date: "2026-12-28", book: "reid", pick: "o_Z", at: 2.4 },
+  { date: "2027-01-18", book: "shanahan", pick: "o_X", at: 2.4 },
+  { date: "2026-12-30", book: "shanahan", pick: "o_Z", at: 3.2 },
+  { date: "2027-01-10", book: "mcvay", pick: "o_Z", at: 3.2 },
+  { date: "2027-02-01", book: "mcvay", pick: "o_Z", at: 3.2 },
+  { date: "2027-01-14", book: "mccarthy", pick: "o_H", at: 2.4 },
+  { date: "2027-01-04", book: "johnson", pick: "o_Y", at: 2.4 },
+];
+let fought = null;
+// The first two of those still broken up with the two bodies together.
+function fights() {
+  if (fought) return fought;
+  fought = [];
+  for (const spec of FOUGHT) {
+    const play = snap(spec), s = play.state;
+    for (let i = 0; i < 1200 && !play.over && s.phase !== "yac"; i++) play.tick();
+    const k = s.solid && s.ballTouch;
+    if (k && !k.lane && (k.kind === "breakup" || k.kind === "contest") && k.with === spec.pick && k.gap < 0.7) fought.push(spec);
+    if (fought.length === 2) break;
+  }
+  assert.equal(fought.length, 2, "too few contested passes left among the snaps listed");
+  return fought;
+}
 
 function thrown(spec) {
   const play = snap(spec), s = play.state;
@@ -82,12 +119,26 @@ function watch(spec, { fps = 60, after = 0.8, extra = {}, alone = false } = {}) 
 }
 
 test("players contesting a pass keep out of each other's chests", () => {
-  for (const spec of [BROKEN, PICKED]) {
-    const r = watch(spec);
-    assert.ok(r.moved > 0.1, `${spec.date}: moved ${r.moved}`);
+  unsolid(() => {
+    for (const spec of [BROKEN, PICKED]) {
+      const r = watch(spec);
+      assert.ok(r.moved > 0.1, `${spec.date}: moved ${r.moved}`);
+      assert.ok(r.near > 0.3, `${spec.date}: chests ${r.near} apart`);
+      assert.ok(r.step < 5, `${spec.date}: correction moved at ${r.step} yd/s`);
+    }
+  });
+  const [one, two] = fights();
+  for (const spec of [one, two]) {
+    const r = watch(spec, { after: 0.5 });
+    assert.ok(r.near < 1.5, `${spec.date}: nobody contested it`);
     assert.ok(r.near > 0.3, `${spec.date}: chests ${r.near} apart`);
+    assert.ok(r.moved < trimMost(), `${spec.date}: trimmed ${r.moved}`);
     assert.ok(r.step < 5, `${spec.date}: correction moved at ${r.step} yd/s`);
   }
+  const big = watch(one, { fps: 30, after: 0.3, extra: BIG });
+  assert.ok(big.moved > 0.05 && big.moved < trimMost(BIG.scale), `enlarged: trimmed ${big.moved}`);
+  assert.ok(big.near > 0.3 * BIG.scale, `enlarged: chests ${big.near} apart`);
+  assert.ok(big.step < 9, `enlarged: correction moved at ${big.step} yd/s`);
 });
 
 test("a catch with nobody near is left alone", () => {
@@ -103,35 +154,72 @@ test("low frame rates, enlarged figures and a pause", () => {
   assert.deepEqual(Array.from(m.fk.gp), before);
 });
 
-test("cuts, scrubbing and slow motion on a tape", () => {
-  const { play, s, hide } = thrown(PICKED), id = s.throwInfo.targetId;
+// A tape of the pass and a way to show any moment of it.
+function taped(spec) {
+  const { play, s, hide } = thrown(spec), id = s.throwInfo.targetId;
   while (!play.over && s.ball.state === "air") play.tick();
   const end = play.frames.length / 60;
   play.finish();
   const core = make();
   let now = 1;
-  const show = (sec, cut) => {
+  const show = (sec, cut, extra = {}) => {
     const n = play.frames.length, x = Math.max(0, Math.min(n - 1, sec * 60 - 1)), i = Math.floor(x), f = play.frames[i];
     play.show(i);
     const tape = { t: (x + 1) / 60, step: i, fraction: x - i, phase: ["live", "air", "yac", "dead"][f[f.length - 1]] || "live", holding: false, paused: false, duration: n / 60 };
     now += DT;
-    const d = core.update({ state: M.view.replayViewState(s, tape), theme: M.theme, now, lead: 0, replay: true, tape, hide, cut });
+    const d = core.update({ state: M.view.replayViewState(s, tape), theme: M.theme, now, lead: 0, replay: true, tape, hide, cut, ...extra });
     assert.equal(core.layerErrors.length, 0);
     return d;
   };
-  for (const at of [-0.05, -0.6, -0.1]) {
-    const d = show(end + at, true), A = core.men.get(id).catcher.apart;
-    assert.ok(Math.hypot(A.x, A.y) > 0.05, `cut at ${at}: no correction`);
-    assert.ok(nearest(d, id) > 0.45, `cut at ${at}: chests ${nearest(d, id)} apart`);
+  return { core, id, end, show };
+}
+
+test("cuts, scrubbing and slow motion on a tape", () => {
+  unsolid(() => {
+    const { core, id, end, show } = taped(PICKED);
+    for (const at of [-0.05, -0.6, -0.1]) {
+      const d = show(end + at, true), A = core.men.get(id).catcher.apart;
+      assert.ok(Math.hypot(A.x, A.y) > 0.05, `cut at ${at}: no correction`);
+      assert.ok(nearest(d, id) > 0.45, `cut at ${at}: chests ${nearest(d, id)} apart`);
+    }
+    // Quarter speed up to the catch.
+    show(end - 0.3, true);
+    const A = core.men.get(id).catcher.apart;
+    let x = A.x, y = A.y, near = 9;
+    for (let i = 1; i <= 60; i++) {
+      near = Math.min(near, nearest(show(end - 0.3 + (i * DT) / 4, false), id));
+      assert.ok(Math.hypot(A.x - x, A.y - y) < 0.03, "slow motion step");
+      x = A.x; y = A.y;
+    }
+    assert.ok(near > 0.4, `slow motion: chests ${near} apart`);
+  });
+
+  // With solid bodies either of the two may be the one trimmed.
+  const spec = fights()[0];
+  const trims = (d) => d.men.filter((m) => m.catcher && m.catcher.mode).map((m) => [m.id, m.catcher.apart]);
+  const most = (d) => Math.max(0, ...trims(d).map(([, A]) => Math.hypot(A.x, A.y)));
+  const plain = taped(spec);
+  for (const at of [-0.1, -0.6, -0.2]) {
+    const d = plain.show(plain.end + at, true);
+    assert.ok(most(d) < trimMost(), `cut at ${at}: trimmed ${most(d)}`);
+    assert.ok(nearest(d, plain.id) > 0.35, `cut at ${at}: chests ${nearest(d, plain.id)} apart`);
   }
-  // Quarter speed up to the catch.
-  show(end - 0.3, true);
-  const A = core.men.get(id).catcher.apart;
-  let x = A.x, y = A.y, near = 9;
+  const { id, end, show } = taped(spec), k = BIG.scale;
+  const cuts = [-0.1, -0.2, -0.1].map((at) => {
+    const d = show(end + at, true, BIG);
+    assert.ok(most(d) > 0.03 && most(d) < trimMost(k), `enlarged cut at ${at}: trimmed ${most(d)}`);
+    assert.ok(nearest(d, id) > 0.35 * k, `enlarged cut at ${at}: chests ${nearest(d, id)} apart`);
+    return most(d);
+  });
+  assert.ok(Math.abs(cuts[0] - cuts[2]) < 0.02, `cut back to the same moment: ${cuts[0]} then ${cuts[2]}`);
+  show(end - 0.3, true, BIG);
+  let near = 9, was = new Map();
   for (let i = 1; i <= 60; i++) {
-    near = Math.min(near, nearest(show(end - 0.3 + (i * DT) / 4, false), id));
-    assert.ok(Math.hypot(A.x - x, A.y - y) < 0.03, "slow motion step");
-    x = A.x; y = A.y;
+    const d = show(end - 0.3 + (i * DT) / 4, false, BIG);
+    near = Math.min(near, nearest(d, id));
+    const now = new Map(trims(d).map(([who, A]) => [who, [A.x, A.y]]));
+    for (const [who, [x, y]] of now) { const w = was.get(who); if (w) assert.ok(Math.hypot(x - w[0], y - w[1]) < 0.03, "slow motion step"); }
+    was = now;
   }
-  assert.ok(near > 0.4, `slow motion: chests ${near} apart`);
+  assert.ok(near > 0.35 * k, `enlarged slow motion: chests ${near} apart`);
 });
