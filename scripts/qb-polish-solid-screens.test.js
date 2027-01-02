@@ -441,3 +441,29 @@ test("a rusher bends round the screen man without being knocked back", () => {
   assert.equal(out.give, 1 - SCREENS_RULES.manGive);
   assert.equal(out.soft, 0);
 });
+
+test("a contest for a screen is planned where the screen man will really be", () => {
+  const dt = 1 / 60;
+  const off = [];
+  for (let i = 0; i < 200 && off.length < 16; i++) {
+    const { setup } = screenSetup(i);
+    const s = screenSnap(setup, { calm: true, extra: { throwSeed: 900 + i } });
+    const man = s.byId[s.screen.targetId];
+    let plan = null;
+    playScreen(s, (q) => q.screen.rules.turnAt + 0.3 + (i % 5) * 0.2, { move: 0.8, each: (q) => {
+      const M = q.ball.meet;
+      if (!M || q.phase !== "air") {
+        if (q.phase === "yac") q.phase = "dead";
+        return;
+      }
+      if (!plan && M.rolls && (M.rx || M.ry)) plan = { x: M.rx, y: M.ry, at: M.at };
+      if (plan && q.t + dt > plan.at - dt / 2) {
+        off.push(apart(plan, man));
+        q.phase = "dead";
+      }
+    } });
+  }
+  assert.equal(off.length, 16);
+  off.sort((a, b) => a - b);
+  assert.ok(off[8] < 0.25, `planned ${off[8].toFixed(2)} yd off`);
+});

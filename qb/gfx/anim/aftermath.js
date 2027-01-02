@@ -32,6 +32,7 @@ export function createAftermath(core) {
   const kept = { state: null, id: 0, dt: 0, last: 0, onward: false };
   let news = null, run = null, clock = null, armed = null, slotWas = null;
   let live = null; // { of, s, at }: when the live aftermath of a play began
+  let early = null; // when the last frame before anything was armed was drawn
   // However the time after the whistle is shown, the man who made the
   // tackle is the one down with the carrier.
   if (core.driver && core.driver.setFallers) core.driver.setFallers((s, set) => (core.contact ? fallersOf(s, set) : set));
@@ -73,7 +74,7 @@ export function createAftermath(core) {
     // Every frame core.update() is given, held ones too. Returns the frame
     // to animate, which may be a changed copy of `f`.
     frame(f) {
-      if (!armed) return f;
+      if (!armed) { early = f.now || 0; return f; }
       const n = news, s = f.state, now = f.now || 0;
       const fits = n && s && s.offense === n.state.offense && f.replay && f.tape && f.tape.step === n.last && f.tape.holding &&
         !taken(f) && (f.eyes === undefined || f.eyes === null) && !f.vision && !f.hide && !f.coach;
@@ -94,10 +95,12 @@ export function createAftermath(core) {
         // Straight on from the live picture with no cut: carry on from there,
         // with contact still recording live.
         const on = n.onward && !f.cut && live && live.of === of.offense && clock !== null;
+        // `now` already holds this frame's step, which is added below.
+        const from = clock !== null ? clock : early !== null && !f.cut ? early : now;
         // A situation draws the dead ball through a copy of the state.
         run = on
           ? { id: n.id, on: true, state: live.s === of ? of : { ...of, down: live.down, togo: live.togo, los: live.los }, fallers: whoFalls(of), t: clock - live.at, now: clock }
-          : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: clock === null ? now : clock };
+          : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: from };
         if (n.out) holdOut(run.state.result, n.out);
         live = null;
         if (on || !f.cut) { run.t += step; run.now += step; }

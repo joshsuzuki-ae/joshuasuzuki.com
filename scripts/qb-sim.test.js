@@ -1679,24 +1679,41 @@ test("a screen runs into what the defense expects: a front playing run reads it,
   assert.equal(react(snap({ concept: "stick", runCredibility: 0.9 })), react(snap({ concept: "stick", runCredibility: 0.3 })));
   assert.equal(snap({ concept: "stick" }).screen, null);
   // More of a front playing run sees the linemen release and retraces to the back.
+  // On solid bodies nearly the whole front is free at the release, where
+  // about one man was, so each man's chance is scaled down alike
+  // (screen-space.js `rush.read`) and one man at least keeps coming.
+  const { SCREEN_SPACE } = await sim("screen-space.js");
+  const scaleOf = (s) => (s.screen.space && s.screen.space.rush ? SCREEN_SPACE.rush.read : 1);
   const readers = (runCredibility) => {
     let n = 0;
+    let rolled = 0;
     let of = 0;
+    let snaps = 0;
     for (let seed = 1; seed <= 240; seed++) {
       const s = snap({ seed: 300 + seed * 7919, runCredibility, auto: true });
-      for (let i = 0; i < 110 && s.phase === "live"; i++) m.engine.step(s);
-      if (s.screen.releasedAt == null) continue;
-      for (const r of s.rushers) {
-        if (r.rush.readsScreen === undefined) continue;
-        of++;
-        if (r.rush.readsScreen) n++;
+      assert.ok(Math.abs(s.screen.rushersRead - screenRead(runCredibility).rushersRead * scaleOf(s)) < 1e-9, `chance ${s.screen.rushersRead}`);
+      const count = () => s.rushers.filter((r) => r.rush.readsScreen).length;
+      for (let i = 0; i < 110 && s.phase === "live"; i++) {
+        const before = s.screen.releasedAt == null;
+        m.engine.step(s);
+        if (before && s.screen.releasedAt != null) rolled += count();
       }
+      if (s.screen.releasedAt == null) continue;
+      snaps++;
+      of += s.rushers.filter((r) => r.rush.readsScreen !== undefined).length;
+      n += count();
     }
-    return n / of;
+    return { share: n / of, rolled: rolled / of, each: n / snaps };
   };
   const vsRun = readers(0.9);
   const vsPass = readers(0.3);
-  assert.ok(vsRun > 0.65 && vsPass < 0.35, `${(100 * vsRun).toFixed(0)}% of rushers read it playing run, ${(100 * vsPass).toFixed(0)}% playing pass`);
+  const said = `${(100 * vsRun.share).toFixed(0)}% of rushers read it playing run, ${(100 * vsPass.share).toFixed(0)}% playing pass`;
+  // The rolls follow that chance, and what is left of them keeps the gap.
+  const scale = scaleOf(even);
+  assert.ok(vsRun.rolled > 0.65 * scale && vsPass.rolled < 0.35 * scale, `${(100 * vsRun.rolled).toFixed(0)}% rolled playing run, ${(100 * vsPass.rolled).toFixed(0)}% playing pass`);
+  assert.ok(vsRun.share > 2 * vsPass.share && vsPass.share < 0.35, said);
+  // At least one reader a snap against a front playing run.
+  assert.ok(vsRun.each > 1 && vsPass.each < 0.75, `${vsRun.each.toFixed(2)} readers a snap playing run, ${vsPass.each.toFixed(2)} playing pass`);
 });
 
 test("the hard count never draws a flag, but the first one can make them flinch", async () => {

@@ -7,6 +7,9 @@
 //
 // A defender breaking on a ball in the air gets round others the way a
 // chaser does after the catch: late, close and at full pace.
+//
+// A teammate with no man of his own makes all the room for a man defender,
+// whose line is his receiver's.
 
 import { clamp } from "./geom.js";
 import { spaceAll, atCatch, mateShare, handsOn, keepsOff, onBall, pacedTo, CHASE, JOB } from "./cover-space.js";
@@ -20,6 +23,14 @@ export const COVER_RULES = {
   pressFor: 0.4, // seconds a press jam lasts at most
   pressBy: 1.6, // and seconds after the snap by which it has to start
   after: 0.4, // seconds after a jam that the two may still brush quietly
+  plaster: true, // whether a man defender rides his own man's hip in a scramble too
+};
+
+// A man defender crossing a teammate who has no man of his own, before the
+// throw. Any share at all starts a detour that takes him off his man.
+export const RIGHT_OF_WAY = {
+  on: true,
+  give: 0, // share of a correction the man defender takes
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -169,11 +180,70 @@ function chaseStyle(out, room) {
   return true;
 }
 
+// Whether d is staying on r, his own man, while the quarterback scrambles
+// (plaster in free-scramble-defense.js).
+function plasters(state, d, r) {
+  const D = state.free ? state.free.def : null;
+  if (!D || D.awake === null || d.rush || !d.ai || !d.ai.assign) return false;
+  const a = d.ai.assign;
+  if (a.t !== "man" || a.targetId !== r.id) return false;
+  const m = D.men[d.id];
+  if (!m || m.chase !== null || m.force) return false;
+  const q = r.route;
+  if (!q || r.status === "blocking" || q.block || q.stalk || r.screenBlock) return false;
+  if (d.down > 0 || r.down > 0 || tied(state, d) || tied(state, r)) return false;
+  const A = d.solid;
+  const B = r.solid;
+  return !!A && !!B && A.role === 0 && B.role === 0 && A.seek !== r.id && B.seek !== d.id && !(A.was !== null && A.was === B.was);
+}
+
+// Whether d is a coverage defender free to make room in a scramble.
+function loose(state, D, d) {
+  const s = d.solid;
+  return !!s && s.role === 0 && s.seek === null && !d.rush && !!d.ai && !!d.ai.assign && !!D.men[d.id] && !(d.down > 0) && !tied(state, d);
+}
+const stays = (state, d) => {
+  const a = d.ai.assign;
+  const r = a.t === "man" ? state.byId[a.targetId] : null;
+  return !!r && plasters(state, d, r);
+};
+
+// Two coverage defenders in a scramble. The one staying on his man keeps
+// his line and the other makes the room.
+function scrambleMates(state, a, b, out) {
+  const D = state.free ? state.free.def : null;
+  if (!D || D.awake === null || a.side !== "D" || !loose(state, D, a) || !loose(state, D, b)) return false;
+  const A = stays(state, a);
+  if (A === stays(state, b)) return false;
+  out.give = A ? RIGHT_OF_WAY.give : 1 - RIGHT_OF_WAY.give;
+  return true;
+}
+
+// The same before the scramble.
+function mates(A, B) {
+  if (A.job === JOB.man && B.job < JOB.man) return RIGHT_OF_WAY.give;
+  if (B.job === JOB.man && A.job < JOB.man) return 1 - RIGHT_OF_WAY.give;
+  return -1;
+}
+
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function coverRule(state, a, b, how, out) {
   const A = a.side === "D" ? covering(state, a) : null;
   const B = b.side === "D" ? covering(state, b) : null;
-  if ((!A && !B) || !active(state, how)) return false;
+  if (!A && !B) {
+    // In a scramble too he rides his own man's hip. A swerve off him
+    // carries the defender to the far side as his man breaks.
+    if (!state.scramble || !active(state, how)) return false;
+    if (state.phase !== "live" || state.qbRunner || state.tucked || state.tackle || state.screen || state.runFit) return false;
+    if (a.side === b.side) return RIGHT_OF_WAY.on && scrambleMates(state, a, b, out);
+    if (!COVER_RULES.plaster) return false;
+    const first = a.side === "D";
+    if (!plasters(state, first ? a : b, first ? b : a)) return false;
+    out.give = first ? COVER_RULES.giveHip : 1 - COVER_RULES.giveHip;
+    out.avoid = false;
+    return true;
+  }
+  if (!active(state, how)) return false;
   const K = COVER_RULES;
   const air = state.ball.state === "air";
   if (air && chasing(state, a, A, b, B)) {
@@ -198,7 +268,8 @@ export function coverRule(state, a, b, how, out) {
   }
   if (air && (atCatch(state, a) || atCatch(state, b))) return false;
   if (A && B) {
-    out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
+    const way = !air && RIGHT_OF_WAY.on ? mates(A, B) : -1;
+    out.give = way >= 0 ? way : clamp(mateShare(state, a, b), 0.2, 0.8);
     return true;
   }
   const d = A ? a : b;

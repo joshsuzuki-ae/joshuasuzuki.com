@@ -644,6 +644,29 @@ export function meetScreen(state, r, bx, by, dt) {
   return true;
 }
 
+// Moves the copy `g` of screen man `r` through the next `n` steps of that
+// (catch-body.js). He has steered for the first already. False when other
+// legs have him.
+const AHEAD = { t: 0, ball: null, qb: null };
+export function meetScreenAhead(state, r, g, bx, by, n, dt) {
+  const route = r.route;
+  const sc = state.screen;
+  const R = route && route.legal && sc.rules ? (sc.rules.id === r.id ? sc.rules : sc.men && sc.men[r.id]) : null;
+  if (R ? !R.body : !runsScreenRoute(state, r)) return false;
+  AHEAD.ball = state.ball;
+  AHEAD.qb = state.qb;
+  for (let i = 0; i < n; i++) {
+    if (i) {
+      AHEAD.t = state.t + i * dt;
+      meetScreen(AHEAD, g, bx, by, dt);
+    }
+    g.x += g.vx * dt;
+    g.y += g.vy * dt;
+  }
+  AHEAD.ball = AHEAD.qb = null;
+  return true;
+}
+
 // ---------------------------------------------------------------- the carry
 
 // He has caught a called screen: he turns upfield at once, with the speed

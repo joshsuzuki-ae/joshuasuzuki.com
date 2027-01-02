@@ -470,3 +470,26 @@ test("live play and replays draw each man on the same spot", async () => {
   const on = swayed.get(id).pelvis, plain = bare.get(id).pelvis;
   assert.ok(Math.hypot(on[0] - plain[0] - o.x, on[1] - plain[1] - o.y) < 0.05);
 });
+
+test("a blitzer nobody blocks gets round the pairs in his lane on time", () => {
+  const probes = [["ucDoubles", 101], ["ucDoubles", 1005], ["ucDoubles", 1035], ["iPro", 1035], ["iPro", 1053], ["iPro", 1056], ["gunTrey", 1000], ["gunTrey", 1008]];
+  let rounded = 0;
+  for (const [formation, seed] of probes) {
+    const s = createSnap({ seed, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation, concept: "smash", kill: "stick", coverage: "cover0", shownShell: "0", press: false });
+    command(s, { type: "snap" });
+    let hit = null, closest = 9, round = false;
+    for (let k = 0; k < 480 && s.phase !== "dead" && hit === null; k++) {
+      step(s);
+      if (s.tackle) hit = s.tackle.t0;
+      for (const r of s.rushers) {
+        if (!r.rush || r.rush.due == null || r.rush.phase !== "free") continue;
+        if (r.rush.round) round = true;
+        for (const b of s.offense) if (b.pos === "OL") closest = Math.min(closest, apart(r, b));
+      }
+    }
+    if (round) rounded++;
+    assert.ok(hit !== null && hit - s.clock.dropEnd <= 1.3, `${formation}/${seed} arrived ${hit - s.clock.dropEnd} s after the drop`);
+    assert.ok(closest > 0.5, `${formation}/${seed} came ${closest.toFixed(2)} yd from a lineman`);
+  }
+  assert.ok(rounded >= 6, `${rounded} blitzers went round a body`);
+});
