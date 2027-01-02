@@ -7613,10 +7613,15 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
 
   // 4. Spare-defender help counts threatening routes: 13 Leak Shot with 2-yard flat outlets (7 on 3) still keeps help active.
   //    The bracket is read over the stretch of the route the old 2.5 s and 2.9 s spanned, 11 to 13 yd downfield:
-  //    its tightest point there, and where it stands at 13 yd.
+  //    its tightest point there, and where it stands at 13 yd. A defender standing on the ball at this depth reads
+  //    about 0.35, and the helper sitting underneath seldom gets a hand on it in flight, so the bracket is asked of
+  //    the contest itself: the first defender is within a stride of the catch, and the picture shows it as tight or
+  //    covered. (With spare help off he is over 1.2 yd away and the picture reads about 0.7.)
   {
     let sumLow = 0;
     let sum13 = 0;
+    let roomLow = 0;
+    let room13 = 0;
     let n = 0;
     let sat = 0;
     for (let seed = 10; seed < 18; seed++) {
@@ -7624,23 +7629,31 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
       command(s, { type: "snap" });
       const cross = s.receivers.find((r) => r.routeKey === "deepCross");
       const open = () => readSnapshot(s).find((x) => x.id === cross.id);
+      const room = () => Math.min(10, m.engine.catchContest(s, cross)?.room ?? 10);
       let low = Infinity;
+      let near = Infinity;
       let helped = false;
       for (let i = 0; i < 360 && s.phase === "live" && cross.y - s.los < 13; i++) {
         step(s);
         if (s.helpSitT === s.t && (s.helpSit.has(cross.id) || s.helpSitFlat.has(cross.id))) helped = true;
         if (cross.y - s.los >= 11 && i % 3 === 0) {
           const q = open();
-          if (q) low = Math.min(low, q.open);
+          if (q) (low = Math.min(low, q.open)), (near = Math.min(near, room()));
         }
       }
       assert.ok(s.helpCount >= 5, `spare-defender help should count only the threatening route (helpCount ${s.helpCount})`);
       if (helped) sat++;
       const q13 = open();
-      if (q13 && Number.isFinite(low)) (sumLow += Math.min(low, q13.open)), (sum13 += q13.open), n++;
+      if (q13 && Number.isFinite(low)) {
+        const r13 = room();
+        (sumLow += Math.min(low, q13.open)), (sum13 += q13.open), (roomLow += Math.min(near, r13)), (room13 += r13), n++;
+      }
     }
     assert.ok(sat >= 6, `a spare defender should sit under the 13 Leak Shot deepCross (${sat} of 8 seeds)`);
-    assert.ok(n > 0 && sumLow / n < 0.35 && sum13 / n < 0.85, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (tightest from 11 yd=${(sumLow / Math.max(1, n)).toFixed(2)}, 13 yd=${(sum13 / Math.max(1, n)).toFixed(2)})`);
+    const avg = (x) => (x / Math.max(1, n)).toFixed(2);
+    const said = `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed (tightest from 11 yd=${avg(sumLow)}, ${avg(roomLow)} yd; 13 yd=${avg(sum13)}, ${avg(room13)} yd)`;
+    assert.ok(n > 0 && roomLow / n < 0.8 && room13 / n < 1.6, said);
+    assert.ok(sumLow / n < 0.55 && sum13 / n < 0.85, said);
   }
 
   // 5. No defender steps out of bounds across sideline-pushing deep-cross and boot snaps.
