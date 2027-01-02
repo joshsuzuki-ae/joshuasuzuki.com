@@ -4,7 +4,6 @@
 // they stay down until the game's own fall has caught up, and are then
 // handed back to it.
 import { newPose, copy, fkOf, toLocal } from "../../skeleton.js";
-import { GROW } from "../eyes/poses.js";
 import { EYE, sat, ease, lerp, eyeFrom, eyeFall, fromHelmet } from "./helmet.js";
 
 export function createEyeFall() {
@@ -15,7 +14,7 @@ export function createEyeFall() {
   // themselves, so only what is left of the motion underneath is moved.
   function lower(m, F, N) {
     const g = m.grip && m.grip.eyes, L = F.lens, k = Math.max(1, F.scale || 1);
-    const share = !g ? 1 : g.locked ? 0 : 1 - sat((g.grow - 1) / (GROW - 1));
+    const share = !g ? 1 : g.locked ? 0 : 1 - sat(g.share || 0);
     if (share <= 0) return;
     let { dx, dy, dz } = N;
     // The camera is carried along over the ground and keeps the height it

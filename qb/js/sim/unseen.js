@@ -21,3 +21,15 @@ export function markUnwatched(state) {
 }
 
 export const unwatched = (state) => hidden.has(state) || studied.has(state);
+
+// While the key builds a snap only to time the rush (oracle-replay.js
+// sackSnap): asked at the snap, before its bodies are planned, whether that
+// same snap has been played already. If so the snap is left unplanned and
+// thrown away.
+let asked = null;
+
+export function askAtSnap(fn) {
+  asked = fn;
+}
+
+export const snapKnown = (state) => asked !== null && asked(state);

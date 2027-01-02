@@ -279,7 +279,8 @@ function play(i, each) {
 test("on real snaps free bodies keep apart and every record is closed", () => {
   let swerves = 0;
   let bumps = 0;
-  for (let i = 0; i < 6; i++) {
+  // Six snaps, and more while one kind of record hasn't come up yet.
+  for (let i = 0; i < 6 || (i < 30 && (!swerves || !bumps)); i++) {
     let deep = 0;
     const s = play(i, (s) => {
       if (s.tackle || s.phase === "dead") return;

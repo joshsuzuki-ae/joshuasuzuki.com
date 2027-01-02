@@ -121,7 +121,8 @@ test("a defender gives way to a receiver and rides his own man's hip", () => {
 
 test("a press corner jams at body distance, once", () => {
   let seen = 0;
-  for (let seed = 1; seed <= 30 && seen < 3; seed++) {
+  // About one snap in four has a press corner; the others cost next to nothing.
+  for (let seed = 1; seed <= 60 && seen < 3; seed++) {
     const s = snap("verts", seed % 2 ? "cover1" : "twoMan", seed);
     const P = s.defense.filter((d) => d.ai.assign.press && d.cover.tech === "press");
     if (!P.length) continue;
@@ -146,17 +147,18 @@ test("a cut crosser is met at body distance and carried", () => {
     until(s, 3.6, () => {
       if (hit) return;
       const r = s.receivers.find((q) => q.contact);
-      if (r) hit = { r, d: s.byId[r.contact.by], gap: dist(r, s.byId[r.contact.by]) };
+      if (r) hit = { r, d: s.byId[r.contact.by], gap: dist(r, s.byId[r.contact.by]), t: s.t };
     });
     if (!hit) continue;
     hits++;
     assert.ok(hit.gap < gapOf(hit.d, hit.r) + SPACE.jam.hands + 0.1, `met at ${hit.gap}`);
-    assert.ok(dist(hit.d, hit.r) < 3.5, `carried ${dist(hit.d, hit.r)} off`);
-    // A jam begun just before may still be open.
-    for (let i = 0; i < 120 && jams(s, hit.d, hit.r).some((j) => j.t1 == null); i++) step(s);
+    const carried = dist(hit.d, hit.r);
     const J = jams(s, hit.d, hit.r);
     assert.equal(J.length, 1);
+    // A late cut is still being held: play on until he lets go.
+    if (J[0].t1 == null) until(s, hit.t + 1);
     assert.ok(J[0].t1 - J[0].t0 > 0.3, "the jam lasts while he holds on");
+    assert.ok(carried < 3.5, `carried ${carried} off`);
   }
   assert.ok(hits >= 3, `${hits} cuts`);
 });

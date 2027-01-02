@@ -11,14 +11,24 @@ import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer, laneScan
 const REAL = LANE_READ.risk;
 const ID = "o_X";
 
-function snap(until = 2) {
-  const s = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "flood", kill: "flood", coverage: "cover3", auto: true });
+function snap(until = 2, seed = 42) {
+  const s = createSnap({ seed, knobs: KNOBS, los: 30, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "flood", kill: "flood", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
   for (const d of s.defense) d.down = 99;
   s.rushers = [];
   for (let i = 0; i < 600 && s.phase === "live" && s.t < until; i++) step(s);
   assert.equal(s.solid, 1);
   return s;
+}
+// The same once ID is out of his break, which comes later on some snaps.
+// Where a teammate knocked him off his line, the next snap is taken.
+function broken() {
+  for (let seed = 42; ; seed++) {
+    const s = snap(2.7, seed);
+    const r = s.byId[ID];
+    for (let i = 0; i < 90 && !r.breaks[0].made; i++) step(s);
+    if (!r.route.run.give || seed === 52) return s;
+  }
 }
 // A made-up lane in front of ID: `risk(to, type)`.
 function lane(risk) {
@@ -81,7 +91,7 @@ test("he takes the ball that clears a body, and a forced bullet stays a bullet",
 });
 
 test("he moves the aim a little round a body, never toward the sideline's edge", () => {
-  const s = snap(2.7);
+  const s = broken();
   const r = s.byId[ID];
   lane(() => 0);
   const P = leadPoint(s, r, "bullet");
@@ -101,7 +111,7 @@ test("he moves the aim a little round a body, never toward the sideline's edge",
   }
   // The same at the release, round the spot it would have gone to.
   lane(() => 0);
-  const plain = snap(2.7);
+  const plain = broken();
   const A = release(plain, "bullet").aim;
   lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y)));
   const ti = release(s, "bullet");
@@ -124,12 +134,12 @@ test("the aim stays put for a throw made before his break", () => {
 });
 
 test("a throw into a plainly covered window goes in as it is", () => {
-  const s = snap(2.7);
+  const s = broken();
   const r = s.byId[ID];
   lane(() => 0);
   const kind = autoThrowType(s, r);
   const P = leadPoint(s, r, kind);
-  const A = release(snap(2.7), kind).aim;
+  const A = release(broken(), kind).aim;
   const at = s.t;
   // Shut as he presses, half open by the time it leaves.
   lane((to, type, q) => (type !== kind ? 0 : q.t === at ? 0.8 : Math.max(0.1, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y))));

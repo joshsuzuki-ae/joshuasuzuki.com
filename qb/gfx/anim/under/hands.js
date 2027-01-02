@@ -15,11 +15,13 @@ import { SET } from "../../football/stage.js";
 import { EYES, buildFor } from "../core.js";
 import { sideFor, mayBend } from "../lanes.js";
 import { laidSide } from "../../camera/turn-room.js";
-import { BALL, createGrip, stepGrip } from "../grip.js";
+import { createGrip, stepGrip } from "../grip.js";
+import { eyesLength } from "../../football/ball-size.js";
 import { createIntent } from "../intent.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
+import { farther, UNDER_OFF } from "../layers/eyes/ball-size.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
 import { createTurnedFake } from "./turned.js";
 import { COCKED, foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
@@ -144,7 +146,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const man = { id: qb.id, build: b.name, sk: b.sk, splay: b.splay, it, intent, frame: { x: 0, y: 0, face: Math.PI / 2, k }, pose: R.pose, fk: R.fk, grip: createGrip(), tick: 0, cut: true, dt: 0, size: 0, layer: "eyes", eyes: true };
     stepGrip(man.grip, "eyes", 0, 1, 0, true);
     man.grip.eyes = fingers();
-    const plain = BALL * (f.ballScale || scale) * 0.6 * eyesBall, grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
+    const plain = eyesLength(f.ballScale || scale, eyesBall), grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
     const fake = fakeOf(s), K = takeOf(s), D = readDrop(createDrop(), s);
     // A fake he turns his head for keeps the timing the turn was made with.
     const kept = K !== TAKE ? guessed(s) : fake;
@@ -180,7 +182,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
   // further off, smaller, and to the right of the thumb stick.
   function spot(V, a) {
     const f = T.f, size = T.plain / T.k;
-    const z = a[2] * f.L * (1 + 0.35 * Math.max(0, size / (0.29 * f.L) - 1)) * lerp(1, 1.12, V.tall);
+    const z = a[2] * f.L * farther(size, f.L) * UNDER_OFF * lerp(1, 1.12, V.tall);
     const x = a[0] * V.wide + V.aside * (1 - smooth(0.3, 0.8, Math.abs(a[0])));
     return qv(V.turn, [-x * T.tv * z, (a[1] + V.lift * lerp(0.6, 1, smooth(-0.8, -0.92, a[1]))) * T.tv * z, z]);
   }

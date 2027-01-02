@@ -2,8 +2,9 @@
 // linemen and backs nobody is steering pull up and watch. Receivers with
 // nobody to block leave their routes within a stride or two and turn to the
 // play: one near the carrier goes to work for him, one far off jogs over.
-// Men that escortBlocks (engine.js) sends at a defender, screen blockers and
-// men still in a block are left to the code that moves them. Further down:
+// Men that escortBlocks (engine.js) sends at a defender, screen blockers,
+// men still in a block and linemen going for one (line-late.js) are left to
+// the code that moves them. Further down:
 // chasers with no chance ease off, and a throw pressed with his back to the
 // defense in an under-center fake waits for him to come round.
 //
@@ -18,6 +19,7 @@ import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { hashString } from "./rng.js";
 import { LEAD } from "./read-ladder.js";
+import { afterThrowSeeks } from "./line-late.js";
 
 export const AFTER = {
   // Pulling up.
@@ -44,6 +46,23 @@ export const AFTER = {
   wait: 2.2, // yd/s he drifts across at while the carrier comes up to him
   face: 2.2, // yd/s under which he turns his chest to the play
   spin: 6, // rad/s he turns at
+};
+
+// Room between receivers on solid snaps. Of those on one side of the
+// carrier the innermost keeps the spot above and each further out takes
+// one of his own, wider and a few yards off in depth. On the way there
+// each gives a teammate a berth.
+export const APART = {
+  on: true,
+  flank: 3, // yards further out for each man inside him at work
+  stagger: 2.5, // and further back
+  wide: 5, // yards further out for each man inside him jogging over
+  drop: 0.6, // and seconds less up the carrier's path
+  keep: 1.5, // yards by which a man must pass inside another to swap spots
+  every: 0.2, // seconds between looks at who is inside whom
+  berth: 3, // yards he keeps off a teammate
+  fore: 0.8, // seconds ahead he looks for one
+  give: 1.4, // how hard he bends off him
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -125,6 +144,10 @@ function planOf(state, p, c) {
     jog: AFTER.jog + (own(state, p, "b") - 0.5) * 2 * AFTER.jogVary,
     work: g < AFTER.near, side: p.x < c.x ? -1 : 1, wide: clamp(Math.abs(p.x - c.x) * 0.3, 3, 8), look: { x: c.x, y: c.y },
   };
+  if (m.kind === "run" && state.solid) {
+    m.slot = 0;
+    m.slotT = 0;
+  }
   return m;
 }
 
@@ -135,7 +158,7 @@ export function afterStep(state, c, dt) {
   if (since <= 0 || c === state.qb) return;
   for (const p of state.offense) {
     if (p === c || p.screenBlock) continue;
-    if (p.escortT === state.t || held(state, p)) {
+    if (p.escortT === state.t || held(state, p) || (state.lateHolds && p.pos === "OL" && afterThrowSeeks(state, p))) {
       if (p.afterCatch && p.faceTarget === p.afterCatch.look) p.faceTarget = null;
       continue;
     }
@@ -145,20 +168,107 @@ export function afterStep(state, c, dt) {
       shift(p, 0, 0, 7, dt);
       continue;
     }
-    if (m.kind === "run") runStep(m, p, c, since, dt);
+    if (m.kind === "run") runStep(m, p, c, since, dt, APART.on && state.solid ? state : null);
     else shift(p, 0, 0, m.kind === "qb" ? AFTER.stopQb : AFTER.stop, dt);
     faceUp(m, p, c, since, dt);
   }
 }
 
-function runStep(m, p, c, since, dt) {
+// How far out from the carrier's path a man is, for dealing spots.
+const outOf = (p, c) => Math.abs(p.x - c.x) + 0.25 * Math.abs(p.y - c.y - AFTER.ahead);
+
+// How many teammates on his side of the carrier run inside him.
+function slotOf(state, m, p, c) {
+  if (m.slotT > state.t) return m.slot;
+  const was = m.slot;
+  const me = outOf(p, c);
+  const R = state.receivers;
+  let n = 0;
+  const i0 = R.indexOf(p);
+  for (let i = 0; i < R.length; i++) {
+    const o = R[i];
+    if (o === p || o === c || o.down > 0) continue;
+    const q = o.afterCatch;
+    if (o.escortT > state.t - 0.3 || o.screenBlock) {
+      // One already at work on this shoulder has the inside.
+      if (m.work && (o.x - c.x) * m.side > 0.5 && gapOf(o, c) < 8 && outOf(o, c) < me + 1) n++;
+      continue;
+    }
+    if (!q || q.t0 !== m.t0 || q.kind !== "run" || q.side !== m.side) continue;
+    // A man far behind the play shares no ground with one well ahead.
+    if (!m.work && Math.abs(o.y - p.y) > 12) continue;
+    const his = q.slot;
+    const edge = his < was ? -APART.keep : his > was ? APART.keep : i < i0 ? -0.01 : 0.01;
+    if (outOf(o, c) + edge < me) n++;
+  }
+  m.slot = n;
+  m.slotT = state.t + APART.every;
+  return n;
+}
+
+// Scratch for one call of berth().
+const OFF = { x: 0, y: 0, slow: 1 };
+
+// Which way to bend off teammates near him or soon to be, heading (hx, hy).
+function berth(state, p, c, hx, hy, sp) {
+  OFF.x = OFF.y = 0;
+  OFF.slow = 1;
+  const B = APART.berth;
+  const O = state.offense;
+  const pace = Math.max(sp, 2.5);
+  for (let i = 0; i < O.length; i++) {
+    const o = O[i];
+    if (o === p || o === c) continue;
+    const dx = o.x - p.x;
+    const dy = o.y - p.y;
+    if (dx > 7 || dx < -7 || dy > 7 || dy < -7) continue;
+    const g = len(dx, dy) || 0.01;
+    // Nearest the two come on the way he means to go.
+    const rx = o.vx - hx * pace;
+    const ry = o.vy - hy * pace;
+    const rr = rx * rx + ry * ry;
+    const t = rr > 0.01 ? clamp(-(dx * rx + dy * ry) / rr, 0, APART.fore) : 0;
+    const ex = dx + rx * t;
+    const ey = dy + ry * t;
+    const e = Math.min(g, len(ex, ey));
+    if (e >= B) continue;
+    const w = (1 - e / B) * APART.give * (1 - (0.5 * t) / APART.fore);
+    // Across his heading, away from the side the other passes on.
+    let side = hx * ey - hy * ex;
+    if (Math.abs(side) < 0.3) side = hx * dy - hy * dx;
+    if (Math.abs(side) < 0.05) side = p.solid && o.solid && p.solid.i < o.solid.i ? 1 : -1;
+    const s = side > 0 ? -1 : 1;
+    OFF.x += -hy * s * w;
+    OFF.y += hx * s * w;
+    const fore = (dx * hx + dy * hy) / g;
+    if (fore > 0.3) {
+      // Coming up behind him: he drops in.
+      const on = o.vx * hx + o.vy * hy;
+      OFF.slow = Math.min(OFF.slow, Math.max(0.45, (on + (g - B * 0.6) * 1.5) / pace));
+    } else if (g < B && fore < -0.3) {
+      // The other is coming up behind: he carries on.
+      OFF.x += hx * w * 0.3;
+      OFF.y += hy * w * 0.3;
+    }
+  }
+  const o = len(OFF.x, OFF.y);
+  if (o > 0.9) {
+    OFF.x *= 0.9 / o;
+    OFF.y *= 0.9 / o;
+  }
+  return o > 0 || OFF.slow < 1;
+}
+
+function runStep(m, p, c, since, dt, state) {
   const sp = len(p.vx, p.vy);
   if (since < m.read) return asked(p, sp); // a stride or two before he sees it
   const g = gapOf(p, c);
   if (m.work ? g > AFTER.leave : g < AFTER.near) {
     m.work = !m.work;
     m.side = p.x < c.x ? -1 : 1;
+    if (state) m.slotT = m.slot = 0;
   }
+  const slot = state ? slotOf(state, m, p, c) : 0;
   const cv = len(c.vx, c.vy);
   // Where the carrier is headed.
   const ux = cv > 1.5 ? (c.vx / cv) * 0.6 : 0;
@@ -170,13 +280,25 @@ function runStep(m, p, c, since, dt) {
   let dec = AFTER.ease;
   if (m.work) {
     // He runs with the carrier off his shoulder, a few yards upfield.
-    tx = c.x + ux * AFTER.ahead + m.side * AFTER.flank;
-    ty = c.y + uy * AFTER.ahead;
+    let flank = AFTER.flank;
+    let ahead = AFTER.ahead;
+    if (slot) {
+      flank += slot * APART.flank;
+      ahead -= slot * APART.stagger;
+      // No room outside: he trails instead.
+      const edge = m.side < 0 ? c.x - 1.5 : FIELD_WIDTH - 1.5 - c.x;
+      if (flank > edge) {
+        ahead -= (flank - Math.max(edge, AFTER.flank)) * 1.2;
+        flank = Math.max(AFTER.flank, edge - (slot % 2) * 1.5);
+      }
+    }
+    tx = c.x + ux * ahead + m.side * flank;
+    ty = c.y + uy * ahead;
     const far = len(tx - p.x, ty - p.y);
     const over = p.y - ty;
     if (over > 0) {
       // Well upfield of him: he works across into his path and waits there.
-      tx = c.x + ux * (AFTER.ahead + over) + m.side * AFTER.flank;
+      tx = c.x + ux * (ahead + over) + m.side * flank;
       ty = p.y + 1.5 - Math.min(over, 6) * 0.4;
       want = Math.min(AFTER.work, AFTER.wait + Math.abs(tx - p.x) * 0.7);
     } else {
@@ -188,8 +310,13 @@ function runStep(m, p, c, since, dt) {
     acc = AFTER.workBuild;
     dec = AFTER.easeHard;
   } else {
-    const lead = clamp(g / 8, 0.8, AFTER.lead);
-    tx = c.x + ux * Math.max(cv, 4) * lead + m.side * m.wide;
+    let lead = clamp(g / 8, 0.8, AFTER.lead);
+    let wide = m.wide;
+    if (slot) {
+      wide += slot * APART.wide;
+      lead -= slot * APART.drop * (p.y < c.y + 6 ? 1 : -0.5);
+    }
+    tx = c.x + ux * Math.max(cv, 4) * lead + m.side * wide;
     ty = Math.max(c.y + uy * Math.max(cv, 4) * lead, p.y - Math.abs(tx - p.x) * AFTER.back);
     want = m.jog;
   }
@@ -199,8 +326,16 @@ function runStep(m, p, c, since, dt) {
   const dy = ty - p.y;
   const l = len(dx, dy);
   if (l < 0.2) return shift(p, 0, 0, dec, dt);
-  const hx = dx / l;
-  const hy = dy / l;
+  let hx = dx / l;
+  let hy = dy / l;
+  if (state && berth(state, p, c, hx, hy, sp)) {
+    const bx = hx + OFF.x;
+    const by = hy + OFF.y;
+    const bl = len(bx, by) || 1;
+    hx = bx / bl;
+    hy = by / bl;
+    want *= OFF.slow;
+  }
   if (sp > 1.5) {
     const k = (p.vx * hx + p.vy * hy) / sp;
     // A sharp turn is taken slower.
@@ -254,7 +389,28 @@ export const TRAIL = {
   small: 0.52, // and anyone else
   vary: 0.06,
   ease: 2.5, // yd/s^2 he sheds speed at
+  // On solid snaps a chaser this far behind with `from` men nearer the
+  // carrier eases off whatever his rank, and stays eased. (Chasing a fast
+  // carrier, the time to reach him can put distant linemen first.)
+  byGap: true,
+  lostFrom: 20,
 };
+
+// Whether `n` chasers on their feet are nearer the carrier than `d`, who
+// is far off.
+function lost(state, d, c, g, n) {
+  if (!TRAIL.byGap || !state.solid || g < TRAIL.lostFrom) return false;
+  const D = state.defense;
+  let k = 0;
+  for (let i = 0; i < D.length; i++) {
+    const o = D[i];
+    if (o === d || !o.chase || o.down > 0) continue;
+    const dx = o.x - c.x;
+    const dy = o.y - c.y;
+    if (dx * dx + dy * dy < g * g && ++k >= n) return true;
+  }
+  return false;
+}
 
 // Whether chaser `d` has no real chance at carrier `c`. If so he has taken
 // his easier step toward (gx, gy), and `want` was the speed he meant.
@@ -265,11 +421,14 @@ export function trailOff(state, d, c, gx, gy, want, dt) {
   const g = gapOf(d, c);
   const behind = c.y - d.y;
   if (q.eased) {
-    if (g < TRAIL.back || q.rank < TRAIL.from - 1 || behind < 0) q.eased = false;
-  } else if (g > TRAIL.far && behind > TRAIL.behind && q.rank >= TRAIL.from && state.t - k.t0 > TRAIL.after) {
-    let first = 9;
-    for (const o of state.defense) if (o.chase && o.chase.eta < first) first = o.chase.eta;
-    if (q.eta - first > TRAIL.late) q.eased = true;
+    if (g < TRAIL.back || behind < 0 || (q.rank < TRAIL.from - 1 && !lost(state, d, c, g, TRAIL.from - 1))) q.eased = false;
+  } else if (g > TRAIL.far && behind > TRAIL.behind && state.t - k.t0 > TRAIL.after) {
+    if (q.rank >= TRAIL.from) {
+      let first = 9;
+      for (const o of state.defense) if (o.chase && o.chase.eta < first) first = o.chase.eta;
+      if (q.eta - first > TRAIL.late) q.eased = true;
+    }
+    if (!q.eased && lost(state, d, c, g, TRAIL.from)) q.eased = true;
   }
   if (!q.eased) return false;
   if (q.jog === undefined) {
