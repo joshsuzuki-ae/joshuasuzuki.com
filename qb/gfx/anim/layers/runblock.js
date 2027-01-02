@@ -18,6 +18,7 @@ import { createShape, shape, chestYaw, leanOf, strideOf, open } from "./runblock
 import { createScene, createRead, readScene, readBlocker, blocker, NONE, ZONE, DOWN, PULL, CLIMB, DOUBLE, STALK, CONVOY, EASE } from "./runblock/scene.js";
 import { createMate, mateTurn, mateOpen, mateSpot, mateShape, mateHand } from "./runblock/tandem.js";
 import { CARRY } from "./runblock/carry.js";
+import { roomFrom } from "./runblock/cover.js";
 import { createSteps, startSteps, stepSteps } from "./runblock/steps.js";
 import { BEAT } from "../pairs/runblock/kinds.js";
 
@@ -31,14 +32,14 @@ const ease = (t) => t * t * (3 - 2 * t);
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const S = () => ({ x: 0, v: 0 });
-const AT = new Float64Array(6);
+const AT = new Float64Array(6), ROOM = [0, 0];
 const go = (sp, goal, half, dt, fresh) => { if (fresh) { sp.x = goal; sp.v = 0; return goal; } return spring(sp, goal, half, dt); };
 const SPOT = [0, 0], SHAPE = { lean: 0, low: 0, aim: 0, bank: 0, fwd: 0, side: 0 };
 const mixA = (a, b, k) => a + wrap(b - a) * k;
 // Heading turned `by` radians from straight downfield toward world x `side`.
 const off = (side, by) => UP - side * by;
 
-const SPRINGS = ["lean", "sink", "guard", "hit", "bank", "aim", "look", "add", "beat", "room", "under", "sit", "gx", "gy", "chop", "spread", "pump", "nod", "shrug", "throw", "fit", "gone", "mirror", "ox", "oy", "hx", "hy", "hz", "lat", "swing", "drive", "open", "step", "low", "cap", "now"];
+const SPRINGS = ["lean", "sink", "guard", "hit", "bank", "aim", "look", "add", "beat", "room", "under", "sit", "gx", "gy", "chop", "spread", "pump", "nod", "shrug", "throw", "fit", "gone", "mirror", "ox", "oy", "hx", "hy", "hz", "lat", "swing", "drive", "open", "step", "low", "cap", "now", "chip", "brush", "set2", "side"];
 const HAND = ["k", "x", "y", "z", "on", "out", "back", "grip", "most", "curl"];
 
 export default function create() {
@@ -91,6 +92,12 @@ export default function create() {
     const q = cut ? null : F.last(it.p.id);
     const b = q && q.owned > 0.3 && !q.over && q.took && q.took.body;
     if (b && b.chest && hyp(b.chest[0] - it.x, b.chest[1] - it.y) < 1.5 * q.frame.k) { o.fx = b.chest[0]; o.fy = b.chest[1]; o.fz = b.chest[2]; return true; }
+    // A free man he reaches for: where his shoulders were drawn.
+    if (o.R.chip > 0 && q && q.fk && q.frame) {
+      const g = q.fk.gp, f = q.frame, c = Math.cos(f.face) * f.k, n = Math.sin(f.face) * f.k, mx = (g[24] + g[54]) / 2, mz = (g[26] + g[56]) / 2;
+      const x = f.x + mz * c - mx * n, y = f.y + mz * n + mx * c;
+      if (hyp(x - it.x, y - it.y) < 1.2 * f.k) { o.fx = x; o.fy = y; o.fz = ((g[25] + g[55]) / 2 - 0.12) * f.k; }
+    }
     return false;
   }
 
@@ -263,6 +270,15 @@ export default function create() {
       if (g > most) { gx *= most / g; gy *= most / g; }
       gx *= R.firm; gy *= R.firm;
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
+    } else if (R.chip > 0 && R.foe) {
+      // Half a step in toward the man he puts a hand on.
+      const dx = o.fx - I.x, dy = o.fy - I.y, d = hyp(dx, dy) || 1, go1 = clamp(d - 1.0 * k, -0.15 * k, 0.3 * k) * R.chip * (1 - 0.6 * R.brush);
+      gx = (dx / d) * go1; gy = (dy / d) * go1;
+      if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
+    } else if (R.loose) {
+      roomFrom(W, m.it, I.x, I.y, k, ROOM);
+      gx = ROOM[0]; gy = ROOM[1];
+      if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
     if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; return; }
     const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 : 0.12) : o.guessed ? 0.12 : 0.2;
@@ -283,6 +299,12 @@ export default function create() {
     let face = loose && R.mode !== PULL && R.mode !== CONVOY ? square(o, m, vx, v, run, d, to, near) : facing(o, m, k, vx, v, run, d, to, near);
     const out = loose ? 0 : settling(R.mode);
     if (out > 0) face = outOfSet(o, m, k, vx, v, run, d, to, near, face, out);
+    if (R.loose && R.mode === CONVOY) face = escort(o, m, vx, v, run, d, to);
+    if (R.chip > 0 && has) {
+      // Square up to him as far as his legs allow.
+      const e = wrap(to - face), most = lerp(2.4, 1.1, smooth(2, 5, v / k)) * (1 - 0.4 * R.brush);
+      face += clamp(e, -most, most) * R.chip * (1 - smooth(2.5, 3.1, Math.abs(e)));
+    }
     // Contact has him: keep to the way it holds him, and come round as
     // it lets him go.
     const held = !cut && m.owned > 0.5 && m.mix > 0.3 && !m.over && m.took && m.took.kind === "block" && m.took.body;
@@ -296,6 +318,20 @@ export default function create() {
           : R.mode === STALK || R.mode === CONVOY || R.mode === PULL ? a : UP + clamp(wrap(a - UP), -1.5, 1.5);
         return mixA(face, h, smooth(0.3, 0.9, m.mix));
       }
+    }
+    return face;
+  }
+
+  // Leading a screen: the way he runs, opening to his man as he nears him.
+  function escort(o, m, vx, v, run, d, to) {
+    const I = m.intent, has = to === to, k = m.frame.k || 1;
+    const rest = has ? to : W.seen ? Math.atan2(W.cy - I.y, W.cx - I.x) : I.face;
+    let face = UP + clamp(wrap(rest - UP), -1.9, 1.9);
+    if (v > 0.3) {
+      const go1 = smooth(0.6, 2, v / k) * (has ? lerp(0.35, 1, smooth(1.8, 4.5, d)) : 1);
+      face = mixA(face, run, go1);
+      const most = lerp(2.6, 0.9, smooth(2.5, 4.5, v / k));
+      face = run + clamp(wrap(face - run), -most, most);
     }
     return face;
   }
@@ -472,7 +508,7 @@ export default function create() {
     const h = o.hands[i], H = o.C.hands[i];
     H.k = clamp(go(h.k, k, k > h.k.x ? 0.06 : 0.12, dt, fresh), 0, 1);
     H.x = go(h.x, x, 0.07, dt, fresh); H.y = go(h.y, y, 0.07, dt, fresh); H.z = go(h.z, z, 0.07, dt, fresh);
-    H.on = clamp(go(h.on, on, 0.08, dt, fresh), 0, 1);
+    H.on = clamp(go(h.on, on, on > h.on.x && o.chip.x > 0.2 ? 0.045 : 0.08, dt, fresh), 0, 1);
     H.out = go(h.out, out, 0.08, dt, fresh); H.back = go(h.back, back, 0.08, dt, fresh);
     H.grip = clamp(go(h.grip, grip, 0.08, dt, fresh), 0, 1); H.most = go(h.most, most, 0.08, dt, fresh); H.curl = go(h.curl, curl, 0.1, dt, fresh);
   }
@@ -497,7 +533,7 @@ export default function create() {
 
     // Room ahead and bodies beside him.
     let room = OPEN, crowd = 0, gx = 0, gy = 0;
-    const items = F.items, foe = o.on ? R.foe : null, strikes = !!foe && !R.idle && (mode === PULL || mode === CLIMB || mode === CONVOY);
+    const items = F.items, foe = o.on ? R.foe : null, strikes = !!foe && !R.idle && (mode === PULL || mode === CLIMB || mode === CONVOY || R.chip > 0);
     for (let i = 0; i < items.length; i++) {
       const it = items[i], q = it.p;
       if (q.id === m.id) continue;
@@ -546,7 +582,9 @@ export default function create() {
       const big = mode === STALK ? 1 : lerp(0.8, 1, o.heavy);
       const soon = foe ? Math.min(d, lerp(d, R.soon / k, mode === STALK || dbl ? 1 : 0.6)) : 9;
       // Beaten, he reaches after his man only for a moment.
-      const hit = foe ? (1 - smooth(K.near, K.far, soon)) * front * (R.idle && mode !== STALK ? 1 - smooth(0.3, 0.8, R.since) : 1) : 0;
+      const ch = clamp(go(o.chip, foe ? R.chip : 0, R.chip > o.chip.x ? 0.04 : 0.07, dt, fresh), 0, 1);
+      if (R.chip > 0 || fresh) go(o.brush, R.brush, 0.1, dt, fresh);
+      const hit = Math.max(ch, foe ? (1 - smooth(K.near, K.far, soon)) * front * (R.idle && mode !== STALK ? 1 - smooth(0.3, 0.8, R.since) : 1) : 0);
       const gone = go(o.gone, mode === EASE ? 0 : R.gone, 0.2, dt, fresh);
       let lean = lerp(K.lean, K.leanGo, move) * big + K.gather * hit + 0.05 * o.j0, quick = 1;
       let sink = lerp(K.sink, K.sinkGo, move) + 0.025 * hit + 0.01 * o.j1;
@@ -586,6 +624,19 @@ export default function create() {
         case CLIMB: case CONVOY:
           look = clamp(rel * 0.7, -0.7, 0.7) * see; nod = -0.04 * (1 - hit);
           sink += 0.02 * hit;
+          if (R.loose) {
+            // Pads down and hands ready in front, breaking down as he nears his man.
+            const set = go(o.set2, Math.max(1 - smooth(1.5, 4, v), foe ? 1 - smooth(3.5, 8, soon) : 0), 0.12, dt, fresh);
+            const sway = Math.sin(t * 3.3 + o.j2 * 3);
+            lean = lerp(0.56, 0.68, set) + 0.1 * hit + 0.04 * o.j0;
+            sink = lerp(0.07, 0.12, set) + 0.02 * hit;
+            guard = Math.max(hit, lerp(0.8, 1, set));
+            swing *= 0.6;
+            chop = 0.8 * set * (1 - smooth(0.8, 2.2, v)); spread = 0.06 * set * (1 - move);
+            aim = clamp(rel * 0.45, -0.45, 0.45) * see;
+            bank += 0.04 * sway * set;
+            shrug = 0.03 * set;
+          }
           break;
         case DOUBLE: {
           // Inside shoulder into the defender, hips tight to his partner.
@@ -625,6 +676,16 @@ export default function create() {
         default:
           lean += 0.06 * early;
       }
+      let turn = 0.4;
+      if (ch > 0.01) {
+        // Chest round to him, shoulder into the shove.
+        const shove = Math.sin(t * 9 + o.j1 * 3);
+        turn = lerp(0.4, 0.85, ch);
+        aim = lerp(aim, clamp(rel * 0.7, -0.85, 0.85), ch);
+        look = lerp(look, clamp(rel * 0.5, -0.7, 0.7), ch);
+        lean += (0.08 + 0.05 * shove) * ch; sink += 0.03 * ch; shrug += 0.05 * ch;
+        guard = Math.max(guard, ch);
+      }
       lean = lerp(lean, 0.3, gone * 0.8) * lerp(0.4, 1, clear); sink *= 1 - 0.6 * gone; guard *= (1 - 0.8 * gone) * clear; chop *= 1 - gone;
       go(o.lean, lean, 0.1 * quick, dt, fresh);
       if (duo) go(o.bank, bank * clear, 0.12 * quick, dt, fresh);
@@ -633,7 +694,7 @@ export default function create() {
       go(o.guard, guard, guard > o.guard.x ? 0.06 : mode === CLIMB ? 0.08 : 0.12, dt, fresh);
       go(o.hit, hit * clear, hit > o.hit.x ? 0.05 : 0.12, dt, fresh);
       go(o.bank, bank * clear * (dbl ? 1 : smooth(0.8, 1.8, room)), 0.12, dt, fresh);
-      go(o.aim, clamp(aim, -0.4, 0.4), t < 0.5 ? 0.06 : 0.12, dt, fresh);
+      go(o.aim, clamp(aim, -turn, turn), t < 0.5 ? 0.06 : 0.12, dt, fresh);
       go(o.look, clamp(look, -0.85, 0.85), 0.1, dt, fresh);
       go(o.chop, chop * clear, 0.12, dt, fresh);
       go(o.spread, spread, 0.15, dt, fresh);
@@ -670,7 +731,7 @@ export default function create() {
     const H = I.hands, arms = I.over || H.meet > 0 || H.world > 0 || H.pin > 0 ? 0 : 1;
     o.arms = fresh ? arms : !I.legs ? o.arms : toward(o.arms, arms, dt / 0.25, dt / 0.15);
 
-    const fit = clamp(o.fit.x, 0, 1), calm = 1 - 0.7 * tight * (1 - fit);
+    const fit = clamp(o.fit.x, 0, 1), chipW = clamp(o.chip.x, 0, 1), calm = 1 - 0.7 * tight * (1 - Math.max(fit, chipW));
     const swing = clamp(o.swing.x, 0, 1);
     C.w = w; C.add = add; C.back = BACK * Math.max(0, add) * (1 - 0.5 * fit);
     C.gx = -wx * fs + wy * fc; C.gz = wx * fc + wy * fs;
@@ -717,10 +778,11 @@ export default function create() {
     const same = !!foe && id === o.grip;
     if (same) {
       const rx = -toX * fs + toY * fc, rz = toX * fc + toY * fs, rl = hyp(rx - mx, rz - mz) || 1;
-      const skin = (o.has ? 0.2 : 0.3) * o.u, far = clamp(rl - skin, 0.5 * o.u, 1.1 * o.u);
+      const skin = (o.has ? 0.2 : chipW > 0.05 ? 0.24 : 0.3) * o.u, far = clamp(rl - skin, 0.5 * o.u, 1.1 * o.u);
       // Kept in front of his chest, in the frame it faces.
       let ahead = ((rx - mx) * Math.sin(yaw) + (rz - mz) * Math.cos(yaw)) / rl, left = ((rx - mx) * Math.cos(yaw) - (rz - mz) * Math.sin(yaw)) / rl;
-      ahead = Math.max(ahead, 0.5); left = clamp(left, -0.9, 0.9);
+      go(o.side, left, 0.08, dt, !o.placed);
+      ahead = Math.max(ahead, lerp(0.5, 0.15, chipW)); left = clamp(left, -0.9 - 0.6 * chipW, 0.9 + 0.6 * chipW);
       if (dbl) left = clamp(left, -0.6, 0.6);
       const nl = hyp(ahead, left); ahead /= nl; left /= nl;
       const cz = (o.fz > 0 ? o.fz / k : (g0[25] + g0[55]) / 2) - 0.06 * o.u, jump = !o.placed;
@@ -731,7 +793,7 @@ export default function create() {
     const cy = Math.cos(yaw), sy = Math.sin(yaw), hl = hyp(o.hx.x, o.hz.x) || 1;
     const rx = mx + o.hx.x * cy + o.hz.x * sy, rz = mz - o.hx.x * sy + o.hz.x * cy;
     const nx = (rx - mx) / hl, nz = (rz - mz) / hl;
-    const reachOn = same ? Math.max(fit, (1 - smooth(1.0, 1.6, d)) * front * 0.7 * (R.idle ? 0.5 : 1)) : 0;
+    const reachOn = same ? Math.max(fit, chipW, (1 - smooth(1.0, 1.6, d)) * front * 0.7 * (R.idle ? 0.5 : 1)) : 0;
     // How much of the arm is in its running swing.
     const run1 = swing > 0.01 ? (1 - guard) * swing : 0, all = Math.max(guard, run1);
     const sw = all > 0.01 ? clamp(1 - guard / Math.max(all, 0.3), 0, 1) * (run1 > 0 ? 1 : 0) : 0;
@@ -763,9 +825,18 @@ export default function create() {
       } else if (mode === STALK) {
         hy += 0.04 * Math.sin(t * 5 + i * 2 + o.j1 * 3) * mir;
       }
+      let jab = 0, lift = 0;
+      if (chipW > 0.01) {
+        // The far hand stays in when he is off to one side or going by.
+        const off1 = clamp(-sg * o.side.x * 1.8, 0, 1), less = Math.max(smooth(0.3, 0.9, off1), o.brush.x * smooth(0.05, 0.4, -sg * o.side.x)) * chipW;
+        on *= 1 - less;
+        most = lerp(most, 0.93, chipW); out = lerp(out, 0.5, chipW); curl = lerp(curl, 0.45, chipW);
+        const u1 = t * 8.5 + i * 2.4 + o.j0 * 4;
+        jab = 0.05 * o.u * Math.sin(u1) * chipW; lift = 0.05 * o.u * Math.sin(u1 * 0.7 + 1) * chipW;
+      } else if (R.loose && mode === CONVOY) { hx += 0.14; hy += 0.1; hz += 0.1; out = 0.7; }
       if (o.on || fresh) hand(o, i, dt, fresh, hk, hx, hy, hz, on, out, bk, grip, most, curl);
       const Hd = C.hands[i], lat = o.lat.x * sg;
-      Hd.wx = rx + nz * lat; Hd.wz = rz - nx * lat; Hd.wy = o.hy.x;
+      Hd.wx = rx + nz * lat + nx * jab; Hd.wz = rz - nx * lat + nz * jab; Hd.wy = o.hy.x + lift;
       Hd.k = clamp(o.hands[i].k.x, 0, 1) * ease(o.arms);
       Hd.py = py; Hd.pz = pz;
       if (duoW > 0.001) {
