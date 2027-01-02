@@ -14,14 +14,14 @@ const wrap = (a) => { a = (a + Math.PI) % (Math.PI * 2); return (a < 0 ? a + Mat
 // In seconds and yards a second.
 export const BREAK = Object.freeze({
   early: 0.7, // the most taken from the end of the relay, once "break" is called
-  arrive: 0.58, // shown after the cut
-  dipOut: 0.13, dipIn: 0.2,
+  arrive: 0.5, // shown after the cut
+  dipOut: 0.13, dipIn: 0.18,
   stagger: 0.4,
   turn: 0.3, turnPer: 0.13, // a turn takes turn + turnPer a radian
-  go: 0.45, // share of the turn done when the feet set off
+  go: 0.4, // share of the turn done when the feet set off
   ramp: 0.4, // to full pace
   line: 3.8, skill: 5, back: 3.6, qb: 3.4, // top pace
-  land: 3.2, // pace coming out of the cut
+  land: 3.6, // pace coming out of the cut
   settle: 0.06, // the last man is there this long before the end
 });
 
@@ -127,11 +127,11 @@ export function createBreak(s, jog = 1.6, eyes = true) {
     m.tT = BREAK.turn + BREAK.turnPer * Math.abs(m.swing) + 0.08 * w;
     // The row nearest the line of scrimmage leaves first.
     const far = clamp(D / 16, 0, 1);
-    m.t0 = qb ? 0 : BREAK.stagger * (big ? 0.45 + 0.55 * u : back ? 0.25 * u : 0.5 * u * (1.2 - 0.5 * far));
+    m.t0 = qb ? 0 : BREAK.stagger * (big ? 0.35 + 0.5 * u : back ? 0.25 * u : 0.5 * u * (1.2 - 0.5 * far));
     m.go = qb ? 0.45 : m.t0 + (back ? 0.3 : BREAK.go) * m.tT;
     m.v = (qb ? BREAK.qb : back ? BREAK.back : big ? BREAK.line : BREAK.skill * (0.8 + 0.2 * far)) * (0.93 + 0.14 * z);
-    m.land = (qb ? 2.6 : big ? 2.5 : BREAK.land) * (0.9 + 0.2 * w);
-    m.late = qb ? 0.03 : BREAK.settle + 0.16 * z * (1 - 0.5 * far);
+    m.land = (qb ? 2.8 : big ? 2.9 : BREAK.land) * (0.9 + 0.2 * w);
+    m.late = qb ? 0.03 : BREAK.settle + 0.12 * z * (1 - 0.5 * far);
     B.men.push(m); B.by.set(p.id, m);
   });
   return B;

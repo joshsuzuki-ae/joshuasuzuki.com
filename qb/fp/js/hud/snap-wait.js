@@ -8,22 +8,10 @@ import { armed, createWait, readWait } from "./snap-wait-model.js";
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const pct = (v) => `${(v * 100).toFixed(1)}%`;
 
-function loadStyles(done) {
-  if (document.querySelector("link[data-snap-wait-css]")) return;
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = new URL("../../hud-snap-wait.css", import.meta.url).href;
-  link.dataset.snapWaitCss = "";
-  link.addEventListener("load", done);
-  document.head.append(link);
-}
-
 export function createSnapWait({ app, stage, marks, layout, picture, scale, calm }) {
   const W = createWait();
   let el = null, title, text, track, lane, line, man, bar, tag, tagWho, tagWhat;
   let said = "", seen = -1, k = -1, at = -1, span = "", way = null, up = false;
-
-  loadStyles(() => { seen = -1; });
 
   function build() {
     title = h("b");
