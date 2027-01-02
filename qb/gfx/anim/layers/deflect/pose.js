@@ -117,7 +117,7 @@ export function begin(D, m, F, r, k, now, cut = false) {
   D.size = (BALL * (F.ballK || 1) * 0.72) / m.frame.k;
 
   D.views = viewsOf(D.pt, D.vel, FIELD_WIDTH / 2);
-  D.round = !D.tied && !!(r && r.look); D.aimT = NaN;
+  D.round = !D.tied && !!(r && r.look); D.aimT = NaN; D.joined = NaN;
   // A miss by such a man may turn into one at the last: his eyes at least.
   D.glance = !D.round && !D.tied && looksRound(s, r);
   choose(D, m, r, k, now);
@@ -239,10 +239,13 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       if (now >= D.t) quit(D, now);
     }
   } else if (!D.k && D.r && D.mode === "go" && !D.quit) {
-    if (D.r.look && !D.round && now < D.t) {
-      D.round = true;
-      if (D.hands < 0.3) { choose(D, m, D.r, null, now); D.span = clamp(D.t - now, DEFLECT.least, D.span); D.raw = NaN; }
-      else { D.round = false; D.glance = !D.tied; }
+    if (D.r.look && !D.round && !D.tied && now < D.t) {
+      if (D.hands < 0.05 && Math.abs(D.turned) < 0.05) {
+        D.round = true; choose(D, m, D.r, null, now); D.span = clamp(D.t - now, DEFLECT.least, D.span); D.raw = NaN;
+      } else if (D.one >= 0 && D.hands < 0.5 && now < D.t - 0.14) {
+        // Already reaching: on with that hand, coming round from here.
+        D.round = true; D.pair = false; D.way = D.one ? -1 : 1; D.joined = 0;
+      } else D.glance = true;
     }
     // He has changed his mind about which hands.
     if (D.round) D.hand = D.r.hand;
@@ -282,8 +285,9 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     D.body = u < 0 ? smooth(-span, -span * 0.3, u) : 1 - smooth(R * 0.45, R + 0.1, u);
     D.eyes = u < 0 ? smooth(-span - 0.05, -span * 0.5, u) : 1 - smooth(R * 0.55, R + 0.15, u);
     // Looking round, the head leads.
-    if (D.round && u < 0) { D.eyes = smooth(-span, -span * 0.6, u); D.body = smooth(-span, -span * 0.25, u); }
-    if (D.round && D.late && u < 0.3) D.body *= smooth(0, 0.14, D.age);
+    if (D.joined === D.joined) D.joined += dt;
+    else if (D.round && u < 0) { D.eyes = smooth(-span, -span * 0.6, u); D.body = smooth(-span, -span * 0.25, u); }
+    if (D.round && D.late && u < 0.3 && D.joined !== D.joined) D.body *= smooth(0, 0.14, D.age);
     if (D.quit) { D.hands *= D.quit; D.body *= D.quitB; D.eyes *= D.quitE; }
     else { D.hands *= come; D.body *= come; D.eyes *= come; }
   } else {
@@ -319,8 +323,8 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
         if (D.late) D.turnTo *= smooth(0.08, 0.16, D.come);
         D.aimT = D.aimT === D.aimT && !cut ? D.aimT + (D.turnTo - D.aimT) * damp(0.04, dt) * smooth(-0.08, -0.16, u) : D.turnTo;
         D.turnTo = D.aimT;
-        const goal = D.turnTo * smooth(-span, -span * 0.15, u) * (D.late ? come : 1);
-        D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -14 * dt, 14 * dt);
+        const goal = D.turnTo * smooth(-span, -span * 0.15, u) * (D.late ? come : 1), most1 = (D.joined === D.joined ? 12 * smooth(0, 0.08, D.joined) : 14) * dt;
+        D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -most1, most1);
         D.tv = 0;
       } else {
         if (long && u > -0.16 && !D.fresh) D.turnTo = lerp(D.turned, D.turnTo, smooth(-0.08, -0.16, u));
