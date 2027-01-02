@@ -529,14 +529,14 @@ const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soun
 // Whether a late throw is a danger play: pressed more than LATE_DANGER past
 // its window (read-ladder.js). For a low-risk checkdown the time runs from
 // the end of the progression at the earliest (dangerLateBy), until a
-// defender has got to him (check-track.js).
+// defender has got to him (check-track.js): "shut" in that last case.
 function farLate(state, checks, rd, view) {
   if (!(checks.lateBy > LATE_DANGER)) return false;
   const ti = state.throwInfo;
   const t = ti.commandT ?? ti.t;
   if (dangerLateBy(state, rd, t, view) > LATE_DANGER) return true;
   if (!CHECK_TRACK.on) return false;
-  if (checkShut(state, rd, t, view) !== null) return true;
+  if (checkShut(state, rd, t, view) !== null) return "shut";
   // (Spared on how he stood at the press: the film room doesn't call him
   // tight or covered for what the picture says as the ball leaves.)
   const x = ti.readSnapshot && ti.readSnapshot.find((s) => s.id === ti.targetId);
@@ -1128,7 +1128,8 @@ function throwGrade(state, checks, ctx, out, lift) {
       return out(floor, said);
     }
     const list = wrong.map(([w]) => w).join(", ");
-    return out(v, `${list.charAt(0).toUpperCase()}${list.slice(1)}.${v <= -1 ? " A danger play." : ""}${g < 0 ? ` ${why}` : ""}`);
+    const shut = far === "shut" && wrong[0][0] === "late" ? " A defender had already closed on the back." : "";
+    return out(v, `${list.charAt(0).toUpperCase()}${list.slice(1)}.${shut}${v <= -1 ? " A danger play." : ""}${g < 0 ? ` ${why}` : ""}`);
   }
   // The key's calls at the line are part of its answer: made, they earn
   // nothing extra (missed, they cost above).

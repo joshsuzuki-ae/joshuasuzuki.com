@@ -10,6 +10,8 @@ import { keyView } from "../qb/js/sim/read-ladder.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
 import { CHECK_TRACK, checkSpan, checkShut, trackCheck, awaitCheckKey } from "../qb/js/sim/check-track.js";
+import { reasonOf, breakdownOf, tapeCaption, REASON_ROOM } from "../qb/fp/js/hud/result-model.js";
+import { explainGrade } from "../qb/fp/js/controls/guide-grade.js";
 
 const read = (id, route, idealT, more) => ({ id, route, idealT, value: 1, comp: 0.875, succ: 0.875, conv: 0.875, int: 0, ypa: 12, air: 12, window: 5, grade: "B", type: "bullet", ...more });
 
@@ -98,7 +100,7 @@ test("once a defender has him the lighter charge is gone for good", () => {
     assert.equal(at(k.s, track, mid - 0.2).play, -0.5);
     const g = at(k.s, track, to - 0.05);
     assert.equal(g.play, -1.5, g.why);
-    assert.match(g.why, /danger/);
+    assert.match(g.why, /^Late\. A defender had already closed on the back\. A danger play\. \S+ was the better read/);
     let prev = Infinity;
     for (let t = from - 0.3, i = 0; t < to + 0.3; t += 0.02, i++) {
       const v = at(k.s, track, t, i % 2 ? 0.2 : 1.2).play;
@@ -115,6 +117,28 @@ test("once a defender has him the lighter charge is gone for good", () => {
     assert.equal(at(k.s, blip, to - 0.05).play, -0.5);
   } finally {
     CHECK_TRACK.on = true;
+  }
+});
+
+test("only a throw a defender's closing denied says so, in both games", () => {
+  const k = played(), { from, to } = k.span, shut = madeUp(k, () => 0.4), said = /closed on/;
+  assert.doesNotMatch(at(k.s, madeUp(k, () => 1.2), from + 0.3).why, said);
+  // Past the stretch it is late like any other throw.
+  const past = at(k.s, shut, to + 0.3);
+  assert.equal(past.play, -1.5);
+  assert.match(past.why, /^Late\. A danger play\./);
+  for (const result of [{ kind: "complete", catcher: k.rd.id, yards: 5, t: 6 }, { kind: "incomplete", why: "off target", yards: 0, t: 6 }, { kind: "int", yards: 0, t: 6 }]) {
+    const s = { ...k.s, result }, grade = at(s, shut, from + 0.3);
+    for (const why of [grade.why, grade.why.replace("Late.", "Late, missed the call at the line.")]) {
+      const entry = { result, grade: { ...grade, why } }, r = reasonOf(s, entry);
+      assert.match(r.text, /^[\d.]+ s late: a defender had already closed on the back\./);
+      assert.ok(r.text.length <= REASON_ROOM && r.full.startsWith(r.text));
+      const told = `${r.text} ${breakdownOf(s, entry).sections.map((x) => x.why || "").join(" ")}`;
+      assert.match(told, /was the better read/);
+      if (why !== grade.why) assert.match(told, /Missed protection call/);
+      assert.match(tapeCaption({ title: "Catch point", text: result.kind === "complete" ? "Gain of 5." : "Off target." }, s, entry).text, said);
+      assert.equal(explainGrade(entry.grade, result).id, "late-closed");
+    }
   }
 });
 

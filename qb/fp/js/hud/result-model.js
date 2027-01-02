@@ -400,6 +400,12 @@ function explain(why, c, st) {
       if (out[0].length + out[1].length + 3 > REASON_ROOM) out[1] = out[1].split(": ")[0].replace(/, on the move$/, "");
     }
   }
+  // A late checkdown a defender had closed on (check-track.js): that is why
+  // it is a danger play, so it rides with the lateness and is never cut.
+  if (out[1] === "A defender had already closed on the back") {
+    const [late, ...more] = out[0].replace(/ \(his moment was [^)]+\)$/, "").split(", ");
+    out.splice(0, 2, `${late}: a defender had already closed on the back`, ...more);
+  }
   // A throwaway and the answer it passed up read as one line, as a hold does.
   if (out.length > 1 && /^(Threw it away with time|Left a clean pocket too soon)$/.test(out[0]) && /^\S+ was the answer/.test(out[1])) out.splice(0, 2, `${out[0]}: ${out[1]}`);
   if (!out.length && st.escaped && st.escaped !== true) out.push(cap(st.escaped)), (st.escaped = true);

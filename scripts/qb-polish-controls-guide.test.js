@@ -425,6 +425,7 @@ const GRADED = [
   ["too-early-even", 0, "incomplete", 0.5, {"decision":"right","verdict":"early"}, "Thrown before he was on time (from 0.77 s): the expected play."],
   ["late", -0.5, "complete", 0.5, {"decision":"right","verdict":"late"}, "Late."],
   ["worse", -0.5, "incomplete", 0.5, {"decision":"worse","verdict":"anticipation","keeps":true}, "Y was the better read: caught 88% of the time, against 0% for the go."],
+  ["late-closed", -1.5, "complete", 0.5, {"decision":"worse","verdict":"late"}, "Late. A defender had already closed on the back. A danger play. Y was the better read: caught 88% of the time, against 50% for the flat."],
   ["late-worse", -0.5, "incomplete", 0.5, {"decision":"worse","verdict":"late"}, "Late. Y was the better read: caught 88% of the time, against 0% for the go."],
   ["sack-held", -1, "sack", 0.5, {}, "Held it: Y was the answer at 1.17 s."],
   ["away-early", -0.5, "incomplete/away", 0.5, {}, "Threw it away from a clean pocket. Y was the answer."],
@@ -472,7 +473,7 @@ const GRADED = [
   ["any-minus", -0.5, "complete", 0.5, {}, "Something new."],
 ];
 
-const MINUS = ["clock", "delay", "sack-held", "sack-back", "sack-call", "sack-hot", "away-held", "away-early", "ran-back", "mesh-wrong", "ran-held", "ran-early", "held", "too-early", "early", "late-worse", "late", "call-missed", "risky", "worse", "open-other", "defender", "off-mark", "any-minus"];
+const MINUS = ["clock", "delay", "sack-held", "sack-back", "sack-call", "sack-hot", "away-held", "away-early", "ran-back", "mesh-wrong", "ran-held", "ran-early", "held", "too-early", "early", "late-closed", "late-worse", "late", "call-missed", "risky", "worse", "open-other", "defender", "off-mark", "any-minus"];
 const PLUS = ["ran-plus", "lifted", "deep-missed", "deep", "chains-goal", "chains", "window", "pressure", "capped", "any-plus"];
 const EITHER = ["check-run", "mesh-right", "held-saved"];
 function sound(e, g, r) {
