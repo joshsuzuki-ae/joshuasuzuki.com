@@ -8,7 +8,7 @@ import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepSt
 import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 import { isDrag, dropback } from "./cover-move.js";
-import { spotIs, hipSide, spareZone, handsOn, jamming, JOB, SPACE } from "./cover-space.js";
+import { spotIs, untag, hipSide, spareZone, handsOn, jamming, cutDue, jamOf, holdInside, JOB, SPACE } from "./cover-space.js";
 import { cutStep, cutChance } from "./cover-move.js";
 
 const EDGE_PAD = 0.6;
@@ -241,6 +241,7 @@ function cutCrosser(state, d, dt) {
   if (!cut && solid) {
     // He takes the crosser he can get into the path of.
     if (state.ball.state !== "held" || state.t < SPACE.jam.read) return false;
+    if (!cutDue(state)) return false;
     let best = null;
     let soon = 9;
     for (const r of state.receivers) {
@@ -254,6 +255,7 @@ function cutCrosser(state, d, dt) {
     if (!best) return false;
     best.cutBy = d.id;
     cut = d.ai.cut = { targetId: best.id, trail: true, collided: false };
+    jamOf(state, d, d.legs.room);
   } else if (!cut) {
     if (state.ball.state !== "held") return false;
     let best = null;
@@ -1692,6 +1694,10 @@ function readBall(state, d, dt) {
 const FAKE_KIT = { biteOn, plan: deepPlan, jumps: (state, d) => d.ai.expand < MOF_EYES_SHARE && !seamCarried(state) };
 export function coverageStep(state, d, dt) {
   coverStep(state, d, dt);
+  if (state.solid) {
+    untag();
+    holdInside(state, d);
+  }
   coverFace(state, d, dt);
 }
 
