@@ -6,6 +6,7 @@ import { createSnap, command, step, autoThrowType, earliestRelease } from "../qb
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { freeReady } from "../qb/js/sim/free-scramble.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
 import { fightAt, fightNow, fightHelpAt, fightSway, fightSways, gapOf } from "../qb/js/sim/solid-read.js";
@@ -255,6 +256,42 @@ test("the sway is gone by the time a foreseen hold ends", () => {
   assert.ok(off(fightSway(s, D.id)) < 1e-6);
   const ends = holds().flatMap((h) => h.s.fights.filter((f) => f.sway.length).map((f) => off(fightSway(h.s, f.on, f.t1))));
   assert.ok(ends.length > 10 && ends.filter((e) => e < 0.02).length >= 0.9 * ends.length, `${ends.filter((e) => e >= 0.02).length} of ${ends.length} ends still swayed`);
+});
+
+test("twists and boot ends keep to their own paths", () => {
+  const make = (more) => {
+    const s = createSnap({ knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, coverage: "cover3", auto: true, ...more });
+    command(s, { type: "snap" });
+    return s;
+  };
+  for (const seed of [2, 4, 16, 37]) {
+    const s = make({ seed, formation: "ucDoubles", concept: "verts", kill: "smash", scramble: true, freeScramble: true });
+    const r = s.rushers.find((d) => d.rush.crash);
+    assert.ok(r, `seed ${seed} has a twist`);
+    const run = (n, until = () => false) => {
+      for (let i = 0; i < n && s.phase === "live" && !until(); i++) {
+        step(s);
+        if (r.rush.phase === "approach") assert.ok(!r.rush.round, "the crossing is left to the twist");
+      }
+    };
+    run(120, () => freeReady(s));
+    command(s, { type: "move", x: 1, y: 0, manual: true });
+    run(15);
+    command(s, { type: "move", x: 0, y: 0, manual: true });
+    run(72);
+    assert.notEqual(r.rush.phase, "approach", `seed ${seed}: ${apart(r, s.byId[r.rush.blockerId]).toFixed(1)} yd off his blocker`);
+  }
+  for (const seed of [1, 3]) {
+    const s = make({ seed, los: 30, formation: "iPro", concept: "paBoot", kill: "stick" });
+    const end = s.defense.find((d) => d.rush && (d.rush.contain || d.rush.chaseFake));
+    let at = Infinity;
+    while (s.t < 3.4 && s.phase === "live" && at === Infinity) {
+      step(s);
+      assert.ok(!end.rush.round, "the boot end keeps his path");
+      if (apart(end, s.qb) < 1.2) at = s.t;
+    }
+    assert.ok(end.rush.contain ? at < 3.4 : at > 2.5, `seed ${seed}: there at ${at}`);
+  }
 });
 
 test("after the throw pairs let go in turn", () => {

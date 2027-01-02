@@ -37,6 +37,7 @@ export const FIGHT_RULES = {
   burst: 1.25, // scale on the speed he leaves the block with
   drive: 1.12, // scale on how hard he gathers pace
   plain: 0.04, // more share of top speed in the plainer pocket
+  twistTurn: 1.5, // scale on how hard a crashing tackle turns in to his blocker
   // Before the win.
   round: 1.25, // radians round the blocker an inside winner has come at least
   plainHip: 1.0, // radians the plainer pocket's blocker is turned off his line
@@ -104,6 +105,16 @@ export function fightRule(state, a, b, how, out) {
 const NEAR = []; // scratch for one call
 let near = 0;
 
+// Whether he runs a path of his own, off the straight line at the
+// quarterback or his blocker: the end left alone on a boot, who waits
+// outside or chases the fake, and either man of a twist crossing over.
+// solid.js keeps those clear of other bodies.
+function ownPath(state, rs) {
+  if (rs.contain || rs.chaseFake) return true;
+  if (rs.crash) return rs.phase === "approach";
+  return !!rs.loop && (rs.phase === "approach" || state.t < rs.loop.delay + 0.5);
+}
+
 // Once a step, before any pair is looked at.
 export function fightStep(state, dt, how) {
   if (!K.on || how !== "play" || state.phase !== "live" || state.qbRunner || state.runFit || !(dt > 0)) return;
@@ -116,6 +127,10 @@ export function fightStep(state, dt, how) {
     if (!rs || rs.phase === "engaged") continue;
     const look = (beat + i) % K.every === 0;
     if (!look && !rs.round) continue;
+    if (ownPath(state, rs)) {
+      if (rs.round) rs.round = null;
+      continue;
+    }
     if (coming(state, r)) {
       if (!rs.readsScreen) wayRound(state, r, state.qb, dt, look);
     } else if (nearing(state, r)) {
