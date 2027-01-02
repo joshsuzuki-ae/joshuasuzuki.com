@@ -138,7 +138,16 @@ test("a double team on a run takes its turns from the fight", () => {
   assert.ok(mean(of(-1), "back") > 0.3 && mean(of(1), "back") < 0.05);
   assert.ok(mean(of(1), "both") > 0.2 && mean(of(1), "lead") > mean(of(-1), "lead"));
   assert.ok(mean(rows, "mate") > 0.2 && mean(rows, "lead") > 0.2);
-  assert.equal(M.tan.driveTandem(tandemAt, T, s, "b", 4.3, 0.3).kind, 1, "the second blocker opens his own beat");
+  assert.ok(M.tan.driveTandem(tandemAt, T, s, "b", 4.35, 0.3).mate > 0.5, "the second blocker shoves on his own beat");
+  // Beats that come a little late neither double a shove nor skip a turn.
+  f.beats.forEach((b, i) => { b.t = +(i * 0.64).toFixed(3); });
+  let was = -1, kind = -1;
+  for (let t = 0.01; t < 5; t += DT) {
+    M.tan.driveTandem(tandemAt, T, s, "b", t, 0.3);
+    assert.ok(Math.abs(T.lead - T.mate) < 1.35);
+    if (T.n !== was) { assert.ok(was < 0 || (T.n === was + 1 && T.kind !== kind)); was = T.n; kind = T.kind; }
+  }
+  assert.equal(was, 15);
 });
 
 test("without fights, or switched off, every scheduler is its own", () => {

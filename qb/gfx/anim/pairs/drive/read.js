@@ -21,7 +21,7 @@ export const DRIVE = {
   // Share of the picture's own travel kept, since the simulation already
   // moves the pair: along the line between them, across it when the beat
   // goes sideways, and across it on a straight beat.
-  surge: 0.5, sway: 0.6, straight: 0.85, stall: 0.5,
+  surge: 0.5, sway: 0.6, straight: 0.85,
   // Seconds into a beat before the man winning ground may take it from
   // the one who began it, how clearly he must be winning, and how
   // clearly to take it at once.
@@ -31,7 +31,7 @@ export const DRIVE = {
   // Size of every exchange in pass protection and on runs.
   pass: 1, run: 1.05,
   // Size of the trade across a held run block, and of a double team's turns.
-  trade: 1.2, tandem: 1,
+  trade: 1.35, tandem: 1.12,
   // Seconds a pair waits for its fight to be recorded, and holds on to
   // one that has ended.
   wait: 0.12, after: 0.1,

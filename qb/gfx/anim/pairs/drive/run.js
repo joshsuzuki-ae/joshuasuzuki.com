@@ -123,7 +123,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
       goal[SWAY] = ex.dir * Math.max(0.16 * g, goal[SWAY] * ex.dir);
       goal[TWIST] = ex.dir * Math.max(0.16 * g, goal[TWIST] * ex.dir);
       goal[SLIP] = (ex.n % 2 ? 0.1 : -0.08) * g;
-      goal[OPEN] = ex.n % 2 ? Math.max(goal[OPEN], 0.07 * g) : Math.min(goal[OPEN], -0.07 * g);
+      goal[OPEN] = ex.n % 2 ? Math.max(goal[OPEN], 0.1 * g) : Math.min(goal[OPEN], -0.1 * g);
     }
     if (ex.kind === "pull") {
       // Pulled on past him, the blocker stumbles forward.

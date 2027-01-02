@@ -22,7 +22,7 @@ const POOLS = {
   },
 };
 // The strike that goes with a kind of beat where the move has none.
-const STRIKE = { club: ["bo", "chop"], swim: ["bo", "swim"], rip: ["bi", "rip"], pull: ["bi", "swipe"], reset: ["ai", "jab"] };
+const STRIKE = { club: ["bo", "chop"], swim: ["bo", "swim"], rip: ["bi", "rip"], pull: ["bi", "swipe"] };
 
 const layouts = new WeakMap();
 function layoutOf(CH, EX) {
@@ -46,10 +46,10 @@ function layoutOf(CH, EX) {
   for (let i = 0; i < 6; i++) { stiff[A + i] = 16; stiff[B + i] = 17; }
   stiff[A + 4] = stiff[B + 4] = 14;
   const hands = ["ao", "ai", "bo", "bi"].map((h) => [CH[h + "u"], CH[h + "v"], CH[h + "e"], CH[h + "w"]]);
-  L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, stall: -1, way: CH.ang, a: A, b: B, hands,
-    sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, lag: false, pools: POOLS, moves,
+  L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, way: CH.ang, a: A, b: B, hands,
+    sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, pools: POOLS, moves,
     gain: 1.2, doubled: 0.2, every: 0.25, least: 0.22, soon: 0.12, swayK: 1.2, offMost: 0.26, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
-    rock: [0.25, 0.11, 0.06, 0.17, 0.3, 1.2], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18] };
+    rock: [0.2, 0.1, 0.06, 0.17, 0.26, 1.4, 0.27, 0.38, 0.34], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18] };
   layouts.set(EX, L);
   return L;
 }
@@ -64,7 +64,7 @@ export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, oth
   const api = { x, name: rush, count: 0, by: 1, jolt: 1, n: 0, drive: P.D, step, open(n) { if (!P.n) { api.name = n; P.rush = n; } } };
   let struck = -9, two = 0;
   function step(amp) {
-    P.step(true);
+    P.step();
     // Doubled, the rusher keeps a hand on the second man.
     const M = mateNow(spec.sim.b);
     two += ((M && M.P ? sat(M.w || 0) : 0) - two) * 0.15;
@@ -75,8 +75,9 @@ export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, oth
       api.by = P.by; api.n++;
       let hit = m.hit;
       if (!hit && opens) hit = STRIKE[ex.kind] || null;
-      else if (!hit && P.fill && !P.by && P.n % 3 === 0) hit = ["ai", "jab"];
       if (hit && hit[0][0] !== (P.by ? "b" : "a")) hit = null;
+      // Filling out a beat, the blocker works his hands on the rusher.
+      if (hit && !P.by && P.fill) hit = null;
       if (hit && (P.t0 - struck < 0.4 || (P.by && two > 0.3))) hit = null;
       if (hit) struck = P.t0;
       if (onBeat) onBeat({ hold: P.len, v: P.g, by: P.by, hit }, api.name, opens);
