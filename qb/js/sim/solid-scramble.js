@@ -652,9 +652,9 @@ function meet(state, B, p, dt, again) {
   // Standing, he lets a teammate by on the side that man is headed.
   if (stands && !again) {
     const by = -(rvx * -ny + rvy * nx);
-    if (Math.abs(by) > 0.4 && !c.by) {
+    if (Math.abs(by) > 0.4 && !c.went) {
       c.side = by > 0 ? -1 : 1;
-      c.by = true;
+      c.went = true;
     }
   }
   const tx = -ny * c.side;
@@ -705,7 +705,7 @@ function meet(state, B, p, dt, again) {
   const into = B.ux * nx + B.uy * ny;
   if (!again && into > 0.15 && !down && mesh < 0.5) {
     const top = (state.free && state.free.top) || 7;
-    // Just off his feet, as out of the drop, he doesn't add the pace of a
+    // Just broken out of the drop, he doesn't add the pace of a
     // body moving that way to his own.
     const young = K.slideOwn && state.free && state.free.abandoned && state.t - state.free.abandoned.t < 0.6;
     const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty + (young ? Math.max(0, p.vx * tx + p.vy * ty) : 0);
