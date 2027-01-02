@@ -1,24 +1,30 @@
 // Pair rules for called and option screens. See solid-rules.js.
 //
-// Held pairs, pairs just out of a block, the carrier among teammates and
-// free rushers are left to the solver's defaults. Settled here: the screen
-// man keeps his line on the way out, a blocker and the man he is going for
-// meet without steering off or losing speed, and blockers go round
-// defenders they aren't taking.
+// Held pairs, the carrier among teammates and free rushers are left to the
+// solver's defaults. Settled here: the screen man keeps his line on the way
+// out, a blocker and the man he is going for meet without steering off or
+// losing speed, blockers go round defenders they aren't taking, and men in
+// the crowd round a screen keep a body's width from each other.
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
+import { SCREEN_SPACE } from "./screen-space.js";
 
 export const SCREENS_RULES = {
   on: true,
   hold: 0.45, // yards two men in a block the solver doesn't know of keep at least
   close: 0.6, // and while a blocker closes on his man
-  shed: 0.85, // share of the free gap kept just after a missed block
+  shed: 0.85, // share of the free gap kept just after a missed or shed block
   shedGive: 0.8, // and the blocker's share of getting by
   shedFor: 0.7,
+  least: 0.6, // yards two free bodies keep at least on a called screen
+  pairGive: 0.8, // share a free man takes off someone in a block
+  chaseGive: 0.6, // and a chaser
+  packGive: 0.25, // share the chaser nearer the ball takes off another
+  packNear: 4, // yards from the carrier inside which chasers don't steer round each other
   manGive: 0, // share of a correction the screen man takes before the catch
   heldGive: 0.5, // share the carrier takes from a held defender
-  roundGive: 0.7, // the blocker's share of that
+  roundGive: 0.7, // the blocker's share going round a defender he isn't taking
   slow: 3, // yd/s under which the carrier and chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
   idleRate: 4,
@@ -36,10 +42,43 @@ const set = (out, gap, give, avoid, kind) => {
 };
 const share = (a, x, g) => (a === x ? g : 1 - g);
 
+// Never nearer than `least`, shoulders turned or not.
+function floor(out, gap) {
+  out.gap = Math.max(gap, R.least);
+  out.squeeze = Math.min(1, Math.max(R.shed, R.least / out.gap));
+  return out.gap;
+}
+function style(out, look, room, long, soft, keep) {
+  out.look = look;
+  out.room = room;
+  out.long = long;
+  out.soft = soft;
+  out.keep = keep;
+  out.slip = true;
+  return true;
+}
+const tied = (state, p) => p.solid.tie != null || p.blockedUntil > state.t;
+const d2 = (a, b) => (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+
 // Once a step, before any pair is looked at.
 export function screensStep(state, dt, how) {
   const sc = state.screen;
-  if (!R.on || !sc || how !== "play" || !sc.space || state.phase !== "yac" || state.tackle) return;
+  if (!R.on || !sc || how !== "play" || !sc.space || state.tackle) return;
+  const S = SCREEN_SPACE;
+  if (S.on && S.roundOn && S.own) {
+    // These find their own way round bodies (screen-space.js).
+    const c = state.phase === "yac" ? state.byId[state.carrier] : null;
+    const own = state.phase === "yac" ? !!(c && c.carry && c.carry.screen) : !state.qbRunner && !state.scramble && !(sc.rules && sc.rules.turned);
+    const O = state.offense;
+    for (let i = 0; i < O.length; i++) {
+      const b = O[i];
+      const sb = b.screenBlock;
+      if (!b.solid || !sb || !sb.released || (b.pos === "OL" && !S.roundLine)) continue;
+      if (own) sb.own = b.solid.blind = true;
+      else if (sb.own) sb.own = b.solid.blind = false;
+    }
+  }
+  if (state.phase !== "yac") return;
   const c = state.byId[state.carrier];
   if (!c || !c.carry || !c.carry.screen) return;
   // The carrier or a chaser just getting going, or working round a body,
@@ -89,7 +128,7 @@ export function screensRule(state, a, b, how, out) {
     if (o === state.qb || o.down > 0 || (o.solid && o.solid.tie != null)) return false;
     return set(out, free, share(a, man, R.manGive), true, out.kind);
   }
-  if (a.side === b.side) return false;
+  if (a.side === b.side) return sc.space && a.solid && b.solid ? mates(state, a, b, out, free) : false;
   const o = a.side === "O" ? a : b;
   const d = o === a ? b : a;
   const held = d.blockedUntil > t;
@@ -119,14 +158,60 @@ export function screensRule(state, a, b, how, out) {
     if (held || sb.engaged || d.pos === "DL" || d.pos === "EDGE") return false;
     return missed ? set(out, free * R.shed, share(a, o, R.shedGive), true, "") : set(out, Math.min(free, R.close), -1, false, "");
   }
+  const mine = !!sc.space && !!o.solid && !!d.solid;
   if (!held && !sb.engaged) {
-    if (missed && (sb.missed === d.id || sb.after === d.id)) return set(out, free * R.shed, share(a, o, R.shedGive), true, "");
+    if (missed && (sb.missed === d.id || sb.after === d.id)) return set(out, mine ? floor(out, free * R.shed) : free * R.shed, share(a, o, R.shedGive), true, "");
     if (sb.after === d.id && !missed) return set(out, Math.min(free, R.close), -1, false, "");
+  }
+  // Just out of a block with him: the blocker gives way.
+  if (mine && o.solid.was != null && o.solid.was === d.solid.was) {
+    out.slip = true;
+    return set(out, floor(out, free * R.shed), share(a, o, R.shedGive), false, "");
   }
   // A receiver working downfield on a late screen runs into defenders.
   if (!post && sc.rules && sc.rules.turned) return o.pos !== "OL" && !d.rush && !held ? set(out, free, -1, false, "") : false;
-  if (!sc.space || !o.solid || !d.solid) return false;
-  if (o.solid.was != null && o.solid.was === d.solid.was) return false;
+  if (!mine) return false;
   if (state.phase === "live" && d.rush && d.rush.phase === "free") return false;
-  return set(out, free, share(a, o, R.roundGive), true, out.kind);
+  return set(out, floor(out, free), share(a, o, R.roundGive), true, out.kind);
+}
+
+// Teammates in the crowd round a called screen.
+function mates(state, a, b, out, free) {
+  if (a === state.qb || b === state.qb || a.down > 0 || b.down > 0 || state.qbRunner || state.scramble) return false;
+  const A = a.solid;
+  const B = b.solid;
+  if (A.tie != null && A.tie === B.tie) return false;
+  const post = state.phase === "yac";
+  const ta = tied(state, a);
+  const tb = tied(state, b);
+  const c = post ? state.byId[state.carrier] : null;
+  if (post && (!c || a === c || b === c || !c.carry || !c.carry.screen)) return false;
+  if (!post) {
+    // In the pocket only pairs with a screen blocker or the man he holds.
+    if (!(a.screenBlock && a.screenBlock.released) && !(b.screenBlock && b.screenBlock.released) && !a.heldBy && !b.heldBy) return false;
+    if ((a.rush && a.rush.phase === "free" && !ta) || (b.rush && b.rush.phase === "free" && !tb)) return false;
+  }
+  const gap = floor(out, free);
+  if (ta && tb) {
+    out.slip = true;
+    return set(out, gap, -1, false, "");
+  }
+  const chasers = a.side === "D";
+  if (ta || tb) {
+    set(out, gap, share(a, ta ? b : a, chasers ? R.chaseGive : R.pairGive), true, out.kind);
+    return style(out, 0.45, 0.05, 0.6, 0.3, 0.9);
+  }
+  if (chasers) {
+    if (!c) {
+      set(out, gap, -1, true, out.kind);
+      return true;
+    }
+    const ga = d2(a, c);
+    const gb = d2(b, c);
+    const near = R.packNear * R.packNear;
+    set(out, gap, share(a, ga <= gb ? a : b, R.packGive), ga > near && gb > near, out.kind);
+    return style(out, 0.45, 0, 0.6, 0.3, 1);
+  }
+  set(out, gap, -1, true, out.kind);
+  return style(out, 0.6, 0.08, 0.8, 0.5, 0.6);
 }
