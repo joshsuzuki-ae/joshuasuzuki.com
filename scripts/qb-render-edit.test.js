@@ -2,16 +2,64 @@
 // (qb/gfx/camera/fp-edit-throw.js, fp-edit-sight.js, fp-edit-tip.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DT, SHAPES, played, build, shotAt, inside } from "./qb-camera-plays.js";
+import { DT, SHAPES, played, build, shotAt, inside, snap, reads, record } from "./qb-camera-plays.js";
+import { command, step } from "../qb/js/sim/engine.js";
+import { createIncompleteTail } from "../qb/fp/js/incompletion-tail.js";
 import { createReplay, replayJob, readTape, analyze } from "../qb/gfx/camera/replay.js";
 import { forwardEdit } from "../qb/gfx/camera/fp-edit.js";
-import { FOLLOW, cutAfterThrow } from "../qb/gfx/camera/fp-edit-throw.js";
+import { FOLLOW, cutAfterThrow, muddle, leadOf } from "../qb/gfx/camera/fp-edit-throw.js";
 import { sightOf, hiddenHands, skims, traffic } from "../qb/gfx/camera/fp-edit-sight.js";
 import { readTip } from "../qb/gfx/camera/fp-edit-tip.js";
 
 const SH = SHAPES[0];
 const fresh = { job: (s, frames, o) => replayJob(s, frames, { ...o, recent: [] }) };
-const MID = played("2026-12-29", "reid", "best"), QUICK = played("2027-01-07", "mcvay", "best"), TIP = played("2027-01-25", "mcvay", "best");
+const DAYS = [["2026-12-29", "reid"], ["2027-01-07", "mcvay"], ["2026-12-30", "shanahan"], ["2027-01-02", "shanahan"], ["2027-01-06", "reid"], ["2026-12-31", "johnson"], ["2027-01-10", "reid"]];
+
+// The first of these snaps whose throw fits, so that an engine change
+// which moves one outcome does not strand the test.
+function find(days, fits) {
+  for (const [date, book] of days) {
+    const P = played(date, book, "best"), A = analyze(readTape(P.s, P.frames), { whistle: true });
+    if (A.relT !== null && A.kind !== "away" && fits(A)) return P;
+  }
+  assert.fail("no fitting throw among the fixtures");
+}
+const MID = find(DAYS, (A) => A.T > 0.8 && A.relT > 1.2 && (A.hitT ?? A.end) - A.keyT > 0.2);
+const QUICK = find([DAYS[1], DAYS[5], ...DAYS], (A) => A.T < 0.5 && A.dist < 20 && A.relT > 1.2);
+
+// A throw stopped in the air and marked as tipped by the defender nearest
+// the ball, who is put beside it.
+function tipped() {
+  for (const [date, book] of DAYS) {
+    const s = snap(date, book), frames = [];
+    const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
+    if (!read) continue;
+    let done = false;
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+      if (!done && s.phase === "live") {
+        command(s, { type: "look", id: read.id });
+        if (s.t >= read.idealT) done = command(s, { type: "throw", id: read.id, throwType: "bullet" }) !== false;
+      }
+      step(s);
+      if (s.phase === "air" && s.ball.T > 0.9 && s.t - s.ball.releaseT > s.ball.T * 0.7) {
+        const b = s.ball, far = (d) => Math.hypot(d.x - b.x, d.y - b.y);
+        const by = [...s.defense].sort((p, q) => far(p) - far(q))[0];
+        const dx = b.x + 0.4 - by.x, dy = b.y + 0.3 - by.y, c = (s.offense.length + s.defense.indexOf(by)) * 7;
+        for (const f of frames) { f[c] += dx; f[c + 1] += dy; }
+        by.x += dx; by.y += dy;
+        s.phase = "dead"; b.state = "dead";
+        s.result = { kind: "incomplete", why: "tipped", by: by.id, yards: 0, t: s.t };
+        record(s, frames);
+        const tail = createIncompleteTail(s, { missTapeT: frames.length * DT });
+        while (!tail.done) { tail.step(DT); record(s, frames); }
+        return { s, frames };
+      }
+      record(s, frames);
+    }
+  }
+  assert.fail("no throw long enough to tip among the fixtures");
+}
+const TIP = tipped();
 const cam = (d, t) => d.at(t - DT, SH, 0, true, {});
 
 test("the cut from the passer waits for his follow-through", () => {
@@ -56,7 +104,6 @@ test("a catch is judged hidden from behind and skimming from high behind the pas
 });
 
 test("a tipped pass is followed on the man who tipped it", () => {
-  assert.equal(TIP.s.result.why, "tipped");
   const by = TIP.s.result.by, d = build(TIP, SH, fresh), { play: A, tape } = d.built;
   assert.equal(A.subject, by);
   assert.equal(shotAt(d, A.keyT - DT).subject, by);
@@ -75,4 +122,13 @@ test("a tipped pass is followed on the man who tipped it", () => {
   assert.equal(analyze(plain, { whistle: true }).subject, TIP.s.throwInfo.targetId);
   const other = readTape(MID.s, MID.frames);
   assert.equal(readTip(other, analyze(other, { whistle: true })), null);
+});
+
+test("the passer is harder to pick out against his line, and throws vary their look", () => {
+  const q = { id: "q", x: 25, y: 30 }, line = [q, { id: "a", x: 25, y: 34 }, { id: "b", x: 25.3, y: 35 }];
+  assert.ok(muddle(line, q, 25, 22, 2) > 0.6, "straight behind him");
+  assert.ok(muddle(line, q, 40, 30, 4) < 0.3, "from the side");
+  const looks = new Set();
+  for (let i = 0; i < 40; i++) looks.add(leadOf({ relT: 2 + i * 0.07, from: { x: 20 + i * 0.3 }, to: { y: 50 + i } }));
+  assert.ok(looks.size >= 4);
 });

@@ -7,7 +7,7 @@ import { company, everyoneAt } from "./fp-edit-judge.js";
 import { carryRig, catchRig, carryOnRig, releaseRig, runRig, flightOf } from "./fp-edit-rig.js";
 import { sightOf, sightLean, crowding, sideFor, sideLean } from "./fp-edit-sight.js";
 import { readTip, tipFrame, tipAfter } from "./fp-edit-tip.js";
-import { FOLLOW, cutAfterThrow, diceOf, passerFrame, pocketFrame } from "./fp-edit-throw.js";
+import { FOLLOW, cutAfterThrow, diceOf, passerFrame, pocketFrame, throwRig, throwLean, THROW } from "./fp-edit-throw.js";
 
 export { lean, CROWD } from "./fp-edit-judge.js";
 
@@ -172,43 +172,48 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
       const crowd = C.some((c) => c.near.length) ? C : null;
       // When the ball is near enough to share a close shot, and when it must.
       const near = nearFrom(tape, A, 12, 1.0, aspect);
-      const must = clamp(nearFrom(tape, A, 5.5, 0.35, aspect), A.keyT - 0.35, A.keyT - 0.18);
+      // How high the ball still is half a second out.
+      const drop = aloft(tape, A, A.keyT - 0.5).z, steep = drop > 5.8;
+      const must = steep ? clamp(nearFrom(tape, A, 5.5, 0.35, aspect), A.keyT - 0.35, A.keyT - 0.18) : clamp(nearFrom(tape, A, 4.5, 0.3, aspect), A.keyT - 0.3, A.keyT - 0.16);
       const after = tip ? { after: tipAfter(tip, A) } : null;
       const carry = (t0, how, more = {}) => {
         const c = { subject: A.subject, air: A.airT, key: A.keyT, must, before: t0 < A.airT, how, ...after, ...more };
         return { carry: c, operate: operator(c), seenFrom: c.must, holdsBall: true };
       };
-      // Seen from the side the ball crosses the picture fast, so the lens
-      // closes as it comes in.
-      const CLOSE = { stretch: 0.4, keep: 0.3, gain: 1.3, whole: 0.35, push: 0.45, range: 0.5, rate: 0.55, zoom: 0.25, close: true, sigma: 1.2, lean: 0.6, room: 0.6, take: 0.6, centre: 0.7 };
+      // Seen from the side the ball crosses the picture fast, so the shot
+      // opens wide enough to hold both, turns gently and closes as it comes in.
+      const CLOSE = { stretch: 0.5, keep: 0.5, gain: 1.6, whole: 0.6, push: 0.65, range: 0.75, rate: 1.1, zoom: 0.16, close: true, sigma: 1.6, lean: 0.8, room: 0.7, take: 0.9, centre: 1, over: 1.3 };
       // A steep ball comes down too fast to share a tight frame early.
-      const STEEP = { ...CLOSE, stretch: 0.3, whole: 0.4, push: 0.42, range: 0.48, rate: 0.42 };
-      // How high the ball still is half a second out.
-      const drop = aloft(tape, A, A.keyT - 0.5).z, steep = drop > 5.8;
+      const STEEP = { ...CLOSE, stretch: 0.3, keep: 0.3, gain: 1.3, whole: 0.4, push: 0.42, range: 0.48, rate: 0.42, zoom: 0.25, sigma: 1.2, lean: 0.6, room: 0.6, take: 0.6, centre: 0.7, over: 0.9 };
       const grab = (t0, both = false) => {
         const opens = both ? Math.max(t0, A.relT - 0.3) : t0, G = sightOf(tape, A, opens, { tip: !!tip });
-        const g = { type: "catch", subject: A.subject, other: A.other || null, key: A.keyT, ball: true, frame: tip ? tipFrame(kit, tip, A) : caught(A.subject, A.other || null, 2.5), want: 0.28, scale: 0.9, company: crowd, reopen: 0.3, sight: sightLean(G), sides: true };
+        const g = { type: "catch", subject: A.subject, other: A.other || null, key: A.keyT, ball: true, frame: tip ? tipFrame(kit, tip, A) : caught(A.subject, A.other || null, 2.5), want: 0.3, scale: 0.85, company: crowd, reopen: 0.3, sight: sightLean(G), sides: true };
         const b0 = aloft(tape, A, t0), gap = gapOf(P(A.subject, t0), b0, aspect), far = both || gap > 11;
         const half = tip ? 1.1 : 1;
         if (both) Object.assign(g, carry(t0, { ...CLOSE, stretch: 0.3, range: 0.6, rate: 0.7, sigma: 0.8, lean: 0.5, centre: 0.6 }, { before: true, passer: Math.min(A.relT + 0.22, A.keyT), must: t0, size: 0.26, miss: 1.4, sky: 0.3 }));
-        else Object.assign(g, carry(t0, steep ? STEEP : CLOSE, { size: 0.34, miss: 0.8, sky: 0.3 }));
+        else Object.assign(g, carry(t0, steep ? STEEP : CLOSE, { size: 0.4, miss: 0.8, sky: 0.3 }));
         // Among bodies the low cameras give way to higher ones.
         const packed = crowding(tape, A.subject, opens, A.keyT), jammed = packed > 2.5;
         g.prefer = jammed ? ABOVE : tip ? TIPPED : both ? BOTH : impact(A, far);
         if (both) g.want = 0.2;
         if (far) {
-          g.rig = carryRig({ K, from: b0, line, C: crowd, flight: flightOf(tape, A, Math.max(t0, A.keyT - 1.3), A.keyT), aspect, steep, G, half, want: both ? 0.28 : 0.32, roomy: both, lift: jammed ? 4 : 0 });
+          g.rig = carryRig({ K, from: b0, line, C: crowd, flight: flightOf(tape, A, Math.max(t0, A.keyT - 1.3), A.keyT), aspect, steep, G, half, want: both ? 0.28 : 0.38, roomy: both, lift: jammed ? 4 : 0 });
         } else g.rig = catchRig(crowd, G, { lift: clamp((packed - 1.2) * 1.5, 0, 4), half });
         // Shots before the catch keep to the side it is best seen from.
         const by = sideFor(G);
-        for (const b of beats) { b.keepSide = 2; if (Math.abs(by) > 0.15) b.sight = sideLean(by); }
+        const lean = Math.abs(by) > 0.15 ? sideLean(by) : null;
+        for (const b of beats) {
+          b.keepSide = 2;
+          const own = b.sight;
+          if (lean) b.sight = own ? (sh, bt) => own(sh, bt) + lean(sh, bt) : lean;
+        }
         g.keepSide = 2;
         return g;
       };
       const latest = Math.min(end - lastLeast - 0.01, hit < stop ? hit - 0.4 : Infinity);
       const earliest = S0 + SHORTEST_SHOT;
       const out = cutAfterThrow(A, earliest, latest);
-      const release = { type: "release", subject: A.qb, key: A.relT, ball: true, frame: passerFrame(kit, A), prefer: RELEASE, want: 0.36, face: 0.3, rig: releaseRig };
+      const release = { type: "release", subject: A.qb, key: A.relT, ball: true, frame: passerFrame(kit, A), prefer: THROW, want: 0.34, face: 0.3, rig: throwRig(tape, A, aspect), sight: throwLean(tape, A, aspect), sides: true };
       const pocket = (o = {}) => wide({ subject: A.qb, other: null, frame: pocketFrame(kit, A), ...o });
       if (out !== null) {
         // Mostly close on the passer; now and then a wider look at the pocket.
