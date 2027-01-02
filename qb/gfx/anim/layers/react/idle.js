@@ -4,6 +4,7 @@
 import { clamp, ramp, wrap, damp } from "./kin.js";
 import { flagCall } from "../../../../js/gameday/screen-picture.js";
 import { MOVES } from "./moves.js";
+import { inForeground, armsRoom } from "./foreground.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
 
@@ -80,7 +81,7 @@ function heat(W, c) {
   if (c.side !== "O" || W.side !== "O" || W.gain < 5) return 0;
   return W.gain > Math.max(15, W.togo + 5) ? 2 : 1;
 }
-const cheers = (A, h) => roll(A, 50 + h) < (h > 1 ? 0.75 : 0.5);
+const cheers = (A, h, F) => roll(A, 50 + h) < (h > 1 ? 0.75 : 0.5) && !inForeground(F, A.part.x, A.part.y);
 
 function take(W, A, F, to, blend) {
   const s = F.play, c = A.part, r = roll(A, 200 + A.n);
@@ -88,7 +89,7 @@ function take(W, A, F, to, blend) {
   let mv = null;
   if (s.phase === "yac") {
     const h = heat(W, c);
-    if (h > A.turns) { A.turns = h; if (cheers(A, h)) mv = choose(h > 1 ? SETS.urgeOn : SETS.urge, r, c, W.all, OPT); }
+    if (h > A.turns) { A.turns = h; if (cheers(A, h, F)) mv = choose(h > 1 ? SETS.urgeOn : SETS.urge, r, c, W.all, OPT); }
     if (!mv) mv = c.side === "D" && r < 0.6 ? MOVES.scan : choose(A.still ? SETS.idle : SETS.trail, r, c, W.all, OPT);
   } else if (c.side === "D") mv = MOVES.scan;
   else mv = s.phase === "live" || r < 0.5 ? MOVES.alert : choose(SETS.idle, r * 2 - 1, c, W.all, OPT);
@@ -150,7 +151,7 @@ export function poseIdle(W, m, F, dt, pose) {
       if ((!A.still && A.move.run < 0.5 && A.goFor > 0.12) || (A.still && A.move === MOVES.follow) || A.t > A.dur) take(W, A, F, to, 0.4);
       else if (h > A.turns && A.t > 0.3 + 0.4 * roll(A, 45)) {
         // The run has broken open.
-        if (cheers(A, h)) take(W, A, F, to, 0.35); else A.turns = h;
+        if (cheers(A, h, F)) take(W, A, F, to, 0.35); else A.turns = h;
       }
     }
   }
@@ -169,6 +170,7 @@ export function poseIdle(W, m, F, dt, pose) {
   A.stand = toward(A.stand, A.free && A.still ? 1 : 0, 0.35, 0.22, dt);
   let arms = A.move.easy && !A.still ? 1 - ramp(2.4, 3.8, A.pace) : 1;
   if (F.eye) arms *= ramp(1.3, 2.4, Math.hypot(F.eye[0] - f.x, F.eye[1] - f.y) / (F.scale || 1));
+  if (c.side === "O") arms *= armsRoom(F, A.move, f.x, f.y);
   A.arms = A.w <= 0.1 ? arms : toward(A.arms, arms, 0.4, 0.25, dt);
   draw(A, m, pose, dt);
   if (A.w > 0.3) m.layer = "react";

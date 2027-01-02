@@ -6,7 +6,7 @@ import { onScreen, steered, steeredMiss, turnsBack, nextBack, lastBack, cutInto,
 import { createKey, keyAt, startOf, endOf, spinBy } from "./moves.js";
 import { createSteps, planSteps, rollSteps, tightSteps, stepFeet } from "./feet.js";
 import { createShape, createAsk, shapeBody } from "./body.js";
-import { PASS, passing, runEscape, runLead, swamped, namedBy, guessFoe } from "../bump/pass.js";
+import { PASS, passing, runEscape, runLead, swamped, namedBy, guessFoe, told, toldLead, answers, moveFor } from "../bump/pass.js";
 
 const D = Math.PI / 180, TURN = 2 * Math.PI;
 export const OPEN = 18 * D, PRESS = 26 * D, COVERED = 29 * D;
@@ -150,9 +150,16 @@ function missOf(s, r) {
   if (!L) return null;
   if (steered(s, r.id)) return steeredMiss(s, r) || cutInto(s, r);
   let best = null;
+  // A move that names its man answers to his miss alone.
+  const solid = L.length > 0 && passing(s);
+  if (solid && r.on != null) {
+    for (let i = 0; i < L.length; i++) { const q = L[i]; if (answers(r, q) && q.carrier === r.id && (!best || q.t0 < best.t0)) best = q; }
+    return best;
+  }
   for (let i = 0; i < L.length; i++) {
     const q = L[i];
     if (!q || q.carrier !== r.id || !(q.t0 >= r.t0 - 0.05 && q.t0 <= r.t0 + 1.25)) continue;
+    if (solid && moveFor(s.moves, q, r.id)) continue;
     if (q.t0 > r.t0 + (measured(s) ? 0.05 : 0.4) && q.kind && q.kind !== r.kind) continue;
     if (laterBy(s, r, q.t0)) continue;
     if (!best || q.t0 < best.t0) best = q;
@@ -188,6 +195,7 @@ function passAt(G, m, F, r, it, t, at, known) {
   }
   if (known) return at + 0.03;
   if (runEscape(F.play, r)) return r.t0 + runLead(r) + 0.03;
+  if (told(r)) return r.t0 + toldLead(F.play, r) + 0.03;
   const I = m.intent, dx = it.x - m.frame.x, dy = it.y - m.frame.y, g = Math.hypot(dx, dy) || 1e-3;
   const wx = (it.p.vx || 0) - I.vx, wy = (it.p.vy || 0) - I.vy, close = -(dx * wx + dy * wy) / g;
   // He is usually about to speed up, so the forecast leans on the usual wait.
@@ -574,7 +582,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
     const by = who != null ? itemOf(F, who) : null;
     if (who != null && by && !q) G.beat = who;
     // Seconds from the move's start to the miss.
-    const gap = q ? q.t0 - r.t0 : who != null ? (solid && runEscape(s, r) ? runLead(r) : 0.45) : 0.15;
+    const gap = q ? q.t0 - r.t0 : who != null ? (solid && runEscape(s, r) ? runLead(r) : solid && told(r) ? toldLead(s, r) : 0.45) : 0.15;
     let side = r.side < 0 ? -1 : 1;
     if (r.kind === "stiff" && r !== G.doneSrc) {
       // Live, a man not yet foreseen in reach is looked at again until he misses.
@@ -698,7 +706,9 @@ function choose(G, m, F, t, dt, snap, run, since) {
       // Told at the miss with a cut the same way already driving, he
       // keeps that cut.
       const keeps = timed && rush && kind !== "spin" && G.act && G.act !== "spin" && G.act !== "jump" && G.by == null && G.u > 0 && G.u < 0.35;
-      if ((keeps || (guessed && G.act === kind && G.u > -0.05 && G.u < 0.4)) && !G.quit && G.dir === side) {
+      // A cut made well before a named man is beaten would be spent by then.
+      const spent = timed && !run && r.on != null && !!G.act && meet - G.t0 > 0.4;
+      if (!spent && (keeps || (guessed && G.act === kind && G.u > -0.05 && G.u < 0.4)) && !G.quit && G.dir === side) {
         // The same move, already guessed, stands for this one.
         G.src = r; G.by = by ? who : null; if (by) G.foe = who;
         if (q) { G.missed = q; G.missedT = q.t0; }
@@ -707,7 +717,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       if (early || cramped || (who != null ? !by : kind !== "cut" && !(G.near && G.nearD < 4) && veiled(m, F))) { G.doneSrc = r; if (q) G.missed = q; }
       // The move under way runs on until the next is near.
       else if (quick && G.act && !G.quit && late < -0.22) return;
-      else if (timed && G.act && !G.quit && G.act !== "spin" && G.by == null && (guessed || G.act === "cut") && (guessed || kind !== "cut") && late < 0.3) {
+      else if (timed && G.act && !G.quit && G.act !== "spin" && G.by == null && (guessed || G.act === "cut") && (guessed || kind !== "cut" || spent) && late < 0.3) {
         // A cut of his own makes way for the move that beats a man.
         G.quit = true; G.hurry = true; G.yields = rush;
         return;

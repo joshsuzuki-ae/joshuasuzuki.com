@@ -11,6 +11,7 @@ import { whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { drawnEarly, fallersOf } from "./layers/takedown/early.js";
 import { keepFrames } from "./layers/takedown/frames.js";
+import { runOutOf, holdOut } from "./down-out.js";
 
 // Seconds of aftermath worth holding the replay for.
 export const LENGTH = 1.4;
@@ -54,11 +55,13 @@ export function createAftermath(core) {
     tell(n) {
       news = null; kept.state = null;
       const s = n && n.state;
-      if (!s || !falls(s)) return 0;
+      const out = runOutOf(n);
+      if (!s || !(out || falls(s))) return 0;
       if (n.frames) keepFrames(s, n.frames);
       arm(s);
-      if (n.keep) return LENGTH;
-      news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: !!n.onward });
+      if (n.keep) return out || LENGTH;
+      news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: !!n.onward, out: out ? n.out : null });
+      if (out) return out;
       // Carrying straight on from the live picture, only what is left.
       if (n.onward && live && live.of === s.offense && clock !== null) return Math.max(0.01, LENGTH - (clock - live.at));
       return LENGTH;
@@ -95,6 +98,7 @@ export function createAftermath(core) {
         run = on
           ? { id: n.id, on: true, state: live.s === of ? of : { ...of, down: live.down, togo: live.togo, los: live.los }, fallers: whoFalls(of), t: clock - live.at, now: clock }
           : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: clock === null ? now : clock };
+        if (n.out) holdOut(run.state.result, n.out);
         live = null;
         if (on || !f.cut) { run.t += step; run.now += step; }
       } else { run.t += step; run.now += step; }

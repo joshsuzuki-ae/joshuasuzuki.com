@@ -8,6 +8,7 @@ import { P, Q, at, toWorld, toLocal, dirWorld } from "./skeleton.js";
 import { mix, mul, mad, qv, UP } from "./vec.js";
 import { createTackleRoom } from "../camera/tackle-room.js";
 import { createFreeClear } from "./free-clear.js";
+import { createBystanders } from "./mesh/bystanders.js";
 
 const NEAR = 4; // yards; the guard looks at no one further off
 const SEATED = 0.2; // as world.js carries a camera seated in the eyes
@@ -33,18 +34,20 @@ export function createSeat() {
 }
 
 export function createDrawnGuard() {
-  const guard = createEyeGuard(), room = createTackleRoom(), moved = new Set(), aside = createFreeClear();
+  const guard = createEyeGuard(), room = createTackleRoom(), moved = new Set(), aside = createFreeClear(), by = createBystanders();
   // `me`: the id of the player seen from inside. `now`: seconds of play.
   // `view`, `lens`: given, defenders keep more room on a scramble.
   return function keepOut(men, me, now, eye, cut, view = null, lens = null) {
-    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); room.begin(null, me, null, cut); aside(men, me, null, cut, view); return; }
+    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); room.begin(null, me, null, cut); aside(men, me, null, cut, view); by(men, me, null, cut, view); return; }
     const wide = room.begin(view, me, eye, cut);
-    const given = view && view.state && view.state.free ? aside(men, me, eye, cut, view) : aside(men, me, null, cut, view);
-    const list = [{ p: { id: me } }];
+    let given = view && view.state && view.state.free ? aside(men, me, eye, cut, view) : aside(men, me, null, cut, view);
+    const kept = by(men, me, eye, cut, view, lens);
+    if (kept) given = given ? new Map([...kept, ...given]) : kept;
+    const list = [{ p: { id: me } }], fits = wide && room.fits(view), near = fits ? NEAR + 2.5 * Math.max(1, view.scale || 1) : NEAR;
     for (const m of men) {
       if (m.id === me) continue;
       const W = (b) => toWorld(m.frame, P(m.fk, b)), pelvis = W(1);
-      if (Math.hypot(pelvis[0] - eye[0], pelvis[1] - eye[1]) > NEAR && !moved.has(m.id) && !(given && given.has(m.id))) continue;
+      if (Math.hypot(pelvis[0] - eye[0], pelvis[1] - eye[1]) > near && !moved.has(m.id) && !(given && given.has(m.id))) continue;
       const hq = Q(m.fk, 6), mid = toWorld(m.frame, at(m.fk, 6, m.sk.head.mid)), up = dirWorld(m.frame, qv(hq, UP)), k = m.it.J.k;
       const J = {
         // The guard places the helmet's middle a little above this point.
@@ -54,10 +57,11 @@ export function createDrawnGuard() {
       };
       let o = given && given.get(m.id);
       if (o) for (const p of [J.pelvis, J.chest, J.neck, J.head, ...J.arms.flatMap((A) => [A.sh, A.elbow, A.hand]), ...J.legs.flatMap((L) => [L.hip, L.knee, L.ankle, L.toe])]) { p[0] += o[0]; p[1] += o[1]; }
-      const r = wide && m.it.p.side === "D" ? room.push(m.id, J, eye, view, lens) : null;
+      const r = wide && (m.it.p.side === "D" || room.all) ? room.push(m.id, J, eye, view, lens) : null;
       if (r) o = o ? [o[0] + r[0], o[1] + r[1]] : r;
       list.push({ m, p: m.it.p, build: m.it.build, x: o ? o[0] : 0, y: o ? o[1] : 0, J });
     }
+    if (fits) room.keep(list, view);
     guard.clear(list, me, now, eye, cut);
     moved.clear();
     for (let i = 1; i < list.length; i++) {

@@ -10,8 +10,8 @@ const feet = new Float64Array(6), clear = new Float64Array(2), fq = [new Float64
 const kept = new Float32Array(24), legs = new Float32Array(12);
 const W3 = [0, 0, 0];
 // What each reaching arm remembers from frame to frame.
-export const createReach = () => ({ dt: 0, bend: { b: [null, null], dt: 0 }, a: [0, 1].map(() => ({ w: 0, rel: 0, out: 0, y: 0, on: false, off: false, who: null, s: { x: 0, v: 0 }, r: { x: 0, v: 0 } })) });
-export function resetReach(M) { for (const a of M.a) { a.w = a.s.x = a.s.v = 0; a.on = a.off = false; a.who = null; } M.bend.b[0] = M.bend.b[1] = null; }
+export const createReach = () => ({ dt: 0, drive: 0, bend: { b: [null, null], dt: 0 }, a: [0, 1].map(() => ({ w: 0, rel: 0, out: 0, y: 0, on: false, off: false, push: false, who: null, s: { x: 0, v: 0 }, r: { x: 0, v: 0 } })) });
+export function resetReach(M) { M.drive = 0; for (const a of M.a) { a.w = a.s.x = a.s.v = 0; a.on = a.off = false; a.who = null; } M.bend.b[0] = M.bend.b[1] = null; }
 
 function turn(rig, pose, fk, b) {
   rotateGlobal(pose, fk, b, R);
@@ -105,7 +105,7 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
   const tx = g[15] - g[3], ty = g[16] - g[4], tz = g[17] - g[5], hl = Math.hypot(tx, tz), ang = Math.atan2(hl, ty), sc = hl > 1e-6 ? ang / hl : 0;
   const hx0 = tx * sc, hz0 = tz * sc;
   let l = Math.hypot(lx, lz);
-  const most = lerp(0.75, 0.3, tied);
+  const most = lerp(0.75, 0.3 + 0.12 * mem.drive, tied);
   if (l > most) { lx *= most / l; lz *= most / l; }
   const tot = Math.hypot(hx0 + lx, hz0 + lz), lim = Math.max(1.05, ang);
   if (tot > lim) { const k = lim / tot; lx = (hx0 + lx) * k - hx0; lz = (hz0 + lz) * k - hz0; }
@@ -114,12 +114,12 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
   let px = rx(A.dx, A.dy) * w, pz = rz(A.dx, A.dy) * w;
   l = Math.hypot(px, pz);
   if (l > 0.14) { px *= 0.14 / l; pz *= 0.14 / l; }
-  const sink = clamp(A.sink * w, 0, 0.2) * tall * lerp(1, 0.6, tied);
+  const held = 0.6 + 0.35 * mem.drive, sink = clamp(A.sink * w, 0, 0.2) * tall * lerp(1, held, tied);
   const hips = clamp(A.hips * w, -0.5, 0.5) * loose;
   pose.p[0] += px; pose.p[1] -= sink; pose.p[2] += pz;
   yawBy(rig, pose, fk, 1, hips);
 
-  const tw = clamp(A.twist * w, -0.8, 0.8) * lerp(1, 0.6, tied);
+  const tw = clamp(A.twist * w, -0.8, 0.8) * lerp(1, held, tied);
   const gx = lx * GAIN, gz = lz * GAIN;
   tip(rig, pose, fk, 1, gx * SHARE[1], gz * SHARE[1]);
   for (let b = 2; b <= 4; b++) {
@@ -216,21 +216,24 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
 // Follows where arm i would meet the other man. Returns how far it reaches.
 function aim(m, i, o, w, brace, cy, mem, who) {
   const a = mem.a[i], dt = mem.dt, snap = dt >= 1;
-  if (who != null && who !== a.who) { a.who = who; a.off = false; }
+  if (who != null && who !== a.who) { a.who = who; a.off = false; a.push = brace === 2; }
   let goal = 0;
   if (o && w > 1e-3 && !a.off) {
     const sk = m.sk, fk = m.fk, S = sk.sides[i], L = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a), og = o.fk.gp;
     W3[0] = (og[24] + og[54]) / 2; W3[1] = (og[25] + og[55]) / 2 - 0.08 * o.sk.torso; W3[2] = (og[26] + og[56]) / 2;
+    // A back pushes off the middle of the other man's trunk.
+    if (a.push) for (let j = 0; j < 3; j++) W3[j] = lerp(og[3 + j], W3[j], 0.55);
     toWorldTo(W3, o.frame, W3); toLocalTo(W3, m.frame, W3);
     const k = o.frame.k / m.frame.k;
     const dx = W3[0] - sh[0], dz = W3[2] - sh[2], d = Math.hypot(dx, dz);
     // Only where an arm goes without crossing the chest.
     const rel = wrap(Math.atan2(dx, dz) - cy) * S.sg, gap = d - 0.2 * k;
-    const can = smooth(-0.8, -0.3, rel) * (1 - smooth(1.2, 1.9, rel)) * (1 - smooth(L * 1.1, L * 1.8, gap));
+    const can = a.push ? smooth(-1.5, -0.9, rel) * (1 - smooth(1.9, 2.5, rel)) * (1 - smooth(L * 1.6, L * 2.4, gap))
+      : smooth(-0.8, -0.3, rel) * (1 - smooth(1.2, 1.9, rel)) * (1 - smooth(L * 1.1, L * 1.8, gap));
     // Once he is out of reach the hand comes home for good.
     if (a.on && !snap && can < 0.35) a.off = true;
     else if (a.on || can > 0.5) goal = w * can;
-    const r = clamp(rel, -0.35, 1.3), out = clamp(gap - S.palmLen * 0.6, L * 0.6, L * 0.9);
+    const r = a.push ? clamp(rel, -0.6, 1.6) : clamp(rel, -0.35, 1.3), out = clamp(gap - S.palmLen * 0.6, L * 0.6, L * (a.push ? 0.95 : 0.9));
     const y = clamp(W3[1] - sh[1], -0.4 * L, 0.1 * L) - (brace ? 0.05 : 0.08) * L;
     if (goal > 1e-3) {
       if (!a.on || snap) { a.rel = a.r.x = r; a.r.v = 0; a.out = out; a.y = y; a.on = true; }
@@ -241,7 +244,7 @@ function aim(m, i, o, w, brace, cy, mem, who) {
     }
   }
   if (snap) { a.s.x = goal; a.s.v = 0; a.w = goal; }
-  else a.w = clamp(spring(a.s, goal, goal > a.s.x ? 0.045 : 0.07, dt), 0, 1);
+  else a.w = clamp(spring(a.s, goal, goal > a.s.x ? (a.push ? 0.03 : 0.045) : 0.07, dt), 0, 1);
   if (a.w <= 4e-3 && goal <= 1e-3) { a.w = a.s.x = a.s.v = 0; a.on = false; mem.bend.b[i] = null; }
   return a.w;
 }

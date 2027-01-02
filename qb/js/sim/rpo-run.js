@@ -27,12 +27,12 @@
 //               to a throw that waited for the ride), settle { t0, t1, dy },
 //               ran (when the box read him running a kept shovel), ... }.
 
-import { solidLanes, bendLane } from "./solid-scramble.js";
+import { solidLanes, bendLane, fitDepth } from "./solid-scramble.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { steer, moveDir, brake, delayedState, oldLegs, oldSteer } from "./players.js";
-import { RUN, planRoute, routeAhead } from "./route-run.js";
+import { RUN, planRoute, routeAhead, runTrack, aroundOf, takeAround } from "./route-run.js";
 import { runCall, runOutlook, RUN_TYPES } from "./run-game.js";
 import { createRng } from "./rng.js";
 import { throwFeel } from "./ball.js";
@@ -40,6 +40,7 @@ import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
 import { planLine, lineFoe, lineMan } from "./line-engine.js";
+import { ROOM, roomy, solidNow } from "./backfield-room.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -211,7 +212,14 @@ export function planRpo(state) {
   state.mesh = null;
   state.carryOut = null;
   // Kept in to block, he comes through the mesh all the same.
-  if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) planBack(state, rb, g);
+  if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) {
+    if (roomy(state) && state.clock && state.clock.kind === "center") {
+      if (ROOM.jet.on && state.snapInMotion) letJetBy(state);
+      // Away from the mesh, or on a zone read from where a keep goes.
+      if (ROOM.rpo.on) roundQb(state, rb, fam === "option" ? side : -side);
+    }
+    planBack(state, rb, g);
+  }
   if (fam === "rpo") {
     for (const r of state.receivers) if (r.route && r.route.key === "bubble") shapeBubble(state, r);
     planCover(state);
@@ -242,7 +250,95 @@ export function planRpo(state) {
       m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
+  if (fam === "option" && ROOM.rpo.on && roomy(state)) leaveEnd(state);
   planLine(state);
+}
+
+// On a zone read the man lined up inside the end being read leaves him
+// alone: he releases inside with the run, out of the end's way down the line.
+function leaveEnd(state) {
+  const e = state.byId[state.conflictId];
+  const side = state.readSide;
+  if (!e || !side) return;
+  const K = ROOM.rpo;
+  for (const r of state.receivers) {
+    const route = r.route;
+    if (!route || !route.stalk || route.run || !route.pts.length || r.status === "blocking") continue;
+    const inside = (e.x - r.x) * side;
+    if (inside < -0.3 || inside > K.leave || r.y < state.los - 3) continue;
+    route.pts = route.pts.map((p) => ({ ...p, x: p.x - side * Math.max(0, K.leave - inside) }));
+  }
+}
+
+// Under center a man snapped in jet motion crosses behind the quarterback
+// just as he would go back to the mesh. The quarterback waits for him to
+// come level, then takes a shorter drop.
+function letJetBy(state) {
+  const K = ROOM.jet;
+  const legs = state.dropPlan && state.dropPlan.legs;
+  const r = state.motion && state.byId[state.motion.id];
+  if (!legs || legs.length !== 1 || !r || !r.jetSnap || !r.route || !r.route.run) return;
+  const L = legs[0];
+  const way = state.motion.dir || 1;
+  const n = Math.ceil(K.most * 10);
+  const T = runTrack(r, 0, n);
+  if ((r.x - L.x0) * way >= 0) return;
+  let at = K.most;
+  for (let i = 0; i < n; i++) {
+    const x0 = (T[i * 3] - L.x0) * way;
+    const x1 = (T[i * 3 + 3] - L.x0) * way;
+    if (x1 < 0) continue;
+    at = (i - x0 / (x1 - x0)) / 10;
+    break;
+  }
+  const t0 = r3(Math.min(K.most, at));
+  if (t0 <= L.t0) return;
+  const d = state.drop;
+  const t1 = r3(Math.max(L.t1, d.mesh - K.late));
+  const back = Math.min(L.y0 - L.y1, Math.max(K.least, K.pace * (t1 - t0)));
+  L.t0 = t0;
+  L.t1 = t1;
+  L.y1 = L.y0 - back;
+  state.dropTarget = { x: L.x1, y: L.y1 };
+  state.drop = { ...d, setTime: t1, setDepth: state.los - L.y1 };
+  if (!d.rpo) {
+    state.beats = [t1];
+    state.lastBeat = t1;
+  }
+  state.clock.dropStart = t0;
+  state.clock.dropEnd = t1;
+  const path = [];
+  for (let i = 0; i * 0.1 < t1 - 1e-6; i++) path.push({ t: i * 0.1, ...dropAt(state, i * 0.1) });
+  path.push({ t: t1, x: L.x1, y: L.y1 });
+  state.dropPath = path;
+}
+
+// A back lined up between the quarterback and `rb`, and headed up through
+// him, goes round the quarterback on `side`.
+function roundQb(state, rb, side) {
+  const K = ROOM.rpo;
+  const qx = state.dropTarget.x;
+  for (const r of state.receivers) {
+    const route = r.route;
+    if (r === rb || r.jetSnap || !route || !route.pts.length || route.legal || r.status === "blocking") continue;
+    if (r.y > state.los - 2.5 || r.y < rb.y || Math.abs(r.x - qx) > K.by) continue;
+    const to = route.pts[0];
+    const dx = to.x - r.x;
+    const dy = to.y - r.y;
+    if (dy <= 0 || Math.abs(r.x + (dx * Math.min(1, (state.qb.y - r.y) / dy)) - qx) > K.by) continue;
+    const x = qx + side * K.by - r.x;
+    const run = route.run;
+    if (run) {
+      // He steps aside at once, before the drop reaches him.
+      const had = run.around;
+      const B = { a: -3, b: -2, c: K.hold, d: K.hold + 4, x, y: 0 };
+      const W = { t: 0, x: r.x + x, y: r.y + 0.3 };
+      takeAround(r, aroundOf(had ? [...had.bumps, B] : [B], W), Math.max(r.startAt, K.aside));
+    } else if (route.stalk) {
+      const end = route.pts[route.pts.length - 1];
+      route.pts = [{ ...end, x: r.x + x, y: r.y + K.up, stop: false }, { ...end, x: r.x + x }];
+    }
+  }
 }
 
 // The quarterback's short step with the run before the mesh.
@@ -351,6 +447,8 @@ function backAt(B, t) {
   return AT;
 }
 
+const fitted = (state) => ROOM.rpo.on && solidNow(state);
+
 const SELL = { speed: 0, brake: 0.6, turn: 1, free: true, planned: true };
 // One step of the back. False when something else moves him.
 export function rpoBackStep(state, r, dt) {
@@ -400,7 +498,7 @@ export function rpoBackStep(state, r, dt) {
   }
   if (state.optionKeep && !rpoSells(state, r)) return false;
   const left = hypot(B.sx - r.x, B.sy - r.y);
-  if (P.fam !== "option" && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
+  if ((P.fam !== "option" || (state.optionKeep && fitted(state))) && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
   if (left < 0.3 || state.t > m.at + RPO.sellFor * 1.8) {
     brake(r, dt, 0.8);
     return true;
@@ -423,12 +521,30 @@ function roomOn(state, r, vx, vy) {
       if (g < near) near = g;
     }
   }
+  if (fitted(state)) {
+    // And a defender in his way, other than the end who comes for him.
+    const D = state.defense;
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i];
+      if (Math.abs(o.x - r.x) > 6 || Math.abs(o.y - r.y) > 6 || o.down > 0 || (o.id === state.conflictId && state.optionKeep)) continue;
+      for (let k = 1; k <= 4; k++) {
+        const h = k * RPO.room.look;
+        const g = hypot(r.x + vx * h - o.x - o.vx * h, r.y + vy * h - o.y - o.vy * h);
+        if (g < near) near = g;
+      }
+    }
+  }
   return near;
 }
 // The fake with a lineman in its way: he takes the nearest clear way by
 // and holds it.
+const FITTED = { ...RPO.room };
 function roomStep(state, r, B, left, dt) {
-  const M = RPO.room;
+  let M = RPO.room;
+  if (fitted(state)) {
+    FITTED.gap = ROOM.rpo.gap;
+    M = FITTED;
+  }
   const since = state.t - state.mesh.at;
   let W = B.way;
   if (!W) {
@@ -509,7 +625,7 @@ function passStep(state, r, B, dt) {
     B.sx = r.x + side * Math.max(0.4, ((B.sx - r.x) * side) / l) * RPO.sell;
     B.sy = r.y + Math.max(0.7, (B.sy - r.y) / l) * RPO.sell;
   }
-  ease(r, side * K.pace, clamp((q.y - K.under - r.y) * 3, -1, 1), K.acc, dt);
+  ease(r, side * K.pace, clamp((q.y - (fitted(state) ? ROOM.rpo.under : K.under) - r.y) * 3, -1, 1), K.acc, dt);
   return true;
 }
 
@@ -724,11 +840,12 @@ function crashOn(state, d, dt) {
   const dx = tx - d.x;
   const dy = ty - d.y;
   const g = hypot(dx, dy) || 1;
-  const v = clamp((g - C.room) * C.slow, -2, C.speed);
-  const ride = clamp(1 - (g - C.room) / 2, 0, 1);
+  const room = fitted(state) ? ROOM.rpo.room : C.room;
+  const v = clamp((g - room) * C.slow, -2, C.speed);
+  const ride = clamp(1 - (g - room) / 2, 0, 1);
   let wy = (dy / g) * v + vy * ride;
   const low = underLine(state, d);
-  if (d.y > low - 0.3 && g > C.room + 0.5) wy = Math.min(wy, clamp((low - d.y) * 5, -C.speed, 0));
+  if (d.y > low - 0.3 && g > room + 0.5) wy = Math.min(wy, clamp((low - d.y) * 5, -C.speed, 0));
   ease(d, (dx / g) * v + vx * ride, wy, C.acc, dt);
 }
 // The depth at which the crashing end goes by behind the linemen ahead of him.
@@ -1262,7 +1379,8 @@ function defend(state, d, dt) {
       if (d.ai.rpoSpot === undefined) d.ai.rpoSpot = { x: state.ballX - side * F.x + (d.x - state.ballX) * 0.3, y: state.los + F.y };
       eyes(state, d);
       const on = Math.max(0, since) * F.on;
-      to(d, d.ai.rpoSpot.x - side * on, Math.max(state.los + 0.8, d.ai.rpoSpot.y - on * 0.5), F.speed, dt);
+      const fy = Math.max(state.los + 0.8, d.ai.rpoSpot.y - on * 0.5);
+      to(d, d.ai.rpoSpot.x - side * on, state.optionKeep && state.solid ? fitDepth(state, d, d.ai.rpoSpot.x - side * on, fy) : fy, F.speed, dt);
       return true;
     }
     return false;

@@ -496,7 +496,7 @@ function along(P, dist, out) {
   return out;
 }
 
-const OPTS = { speed: 0, cruise: 7, drive: 1, brake: 1, turn: 1, free: true, planned: true };
+const OPTS = { speed: 0, cruise: 7, drive: 1, brake: 1, turn: 1, free: true, planned: true, feet: 0 };
 
 // The waypoint a route is picked up at from (x, y).
 function pickUp(pts, x, y) {
@@ -519,7 +519,10 @@ function hardStart(rb, most) {
 }
 
 // Lays the back's path through the mesh.
-function layBack(state, rb, F, R, gap, deg, routes, same, aim = null) {
+// `way` (fake-lane.js) is another way out of a wheel from the gun: where
+// he meets the quarterback, his heading and speed there, and where he
+// plants and drives to.
+function layBack(state, rb, F, R, gap, deg, routes, same, aim = null, way = null) {
   const c = state.dropPlan.legs[0].curve;
   const im = Math.round(F.t / H);
   const tm = im * H;
@@ -534,14 +537,15 @@ function layBack(state, rb, F, R, gap, deg, routes, same, aim = null) {
   let ny;
   if (dips) {
     // He steps in front of his shoulder and comes out upfield.
-    const a = (PA.wheel.gunAt + (deg - R.deg) * 0.5) * DEG;
+    const a = ((way ? way.at : PA.wheel.gunAt) + (deg - R.deg) * 0.5) * DEG;
     nx = s * sin(a);
     ny = cos(a);
     const cx = q.x + nx * gap - rb.x;
     const cy = q.y + ny * gap - rb.y;
     const cl = hypot(cx, cy) || 1;
-    ux = lerp(cx / cl, s * sin(PA.wheel.gunDeg * DEG), 0.45);
-    uy = lerp(cy / cl, cos(PA.wheel.gunDeg * DEG), 0.45);
+    const to = (way ? way.deg : PA.wheel.gunDeg) * DEG;
+    ux = lerp(cx / cl, s * sin(to), 0.45);
+    uy = lerp(cy / cl, cos(to), 0.45);
     const l = hypot(ux, uy) || 1;
     ux /= l;
     uy /= l;
@@ -600,7 +604,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same, aim = null) {
   const drives = routes && !!rb.route.vertical && !same;
   const most = Math.max(12, im - Math.round(PA.leave[0] / H));
   const least = clamp(im - Math.round(PA.leave[1] / H), 12, most);
-  let v = dips ? PA.wheel.gunV : R.v;
+  let v = dips ? (way ? way.v : PA.wheel.gunV) : R.v;
   let n = clamp(Math.round(P.l / (MEANS[12] * v) / H), least, most);
   let need = P.l / (n * H) / v;
   if (need > MEANS[19]) {
@@ -651,22 +655,24 @@ function layBack(state, rb, F, R, gap, deg, routes, same, aim = null) {
   const g = { x: mx, y: my, vx: ux * vend, vy: uy * vend, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null };
   OPTS.cruise = drives ? rb.attrs.speed : Math.max(6.5, vend);
   if (routes) {
-    const w = dips ? { x: mx + s * 6, y: my + 4.5 } : sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : aim || pickUp(rb.route.pts, mx, my);
+    const w = dips ? (way ? { x: mx + s * way.x, y: my + way.y } : { x: mx + s * 6, y: my + 4.5 }) : sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : aim || pickUp(rb.route.pts, mx, my);
     for (let i = 1; i * H <= PA.intoMost + 1e-6; i++) {
       const dx = w.x - g.x;
       const dy = w.y - g.y;
       const dl = hypot(dx, dy) || 1;
       const sp = hypot(g.vx, g.vy);
       const cs = sp > 0.1 ? (g.vx * dx + g.vy * dy) / (sp * dl) : 1;
-      if (i * H > (dips ? PA.wheel.gunFor : drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
+      if (way ? i * H > way.hold + 1e-6 : i * H > (dips ? PA.wheel.gunFor : drives ? PA.driveInto : PA.into) && (cs > 0.85 || sp < 1.5)) break;
       OPTS.speed = drives || dips ? rb.attrs.speed * 0.9 : cs > 0.5 ? Math.max(vend, PA.intoV) : 2.5;
       OPTS.turn = 1.1;
+      OPTS.feet = way && cs < 0.9 ? way.feet : 0;
       moveDir(g, dx, dy, 1, H, OPTS);
       g.x += g.vx * H;
       g.y += g.vy * H;
       xs.push(g.x);
       ys.push(g.y);
     }
+    OPTS.feet = 0;
   } else {
     const bx = s * sin(R.bend * DEG);
     const by = cos(R.bend * DEG);
@@ -719,11 +725,17 @@ function planBack(state, F, o, lanes) {
   // Through the mesh toward the gap he will leave by.
   const aim = lanes && routes ? lanes.aim(rb, F, beside) : null;
   if (aim && !beside) deg = clamp(atan2((aim.x - F.qb.x) * F.side - PA.gap, aim.y - F.qb.y) / DEG, 5, 65);
-  let L = layBack(state, rb, F, R, PA.gap, deg, routes, same, aim);
-  for (let i = 1; i <= 4 && L.near < PA.clear; i++) {
-    const M = layBack(state, rb, F, R, PA.gap + 0.03 * i, deg + (F.cross ? -6 : 6) * i, routes, same, aim);
-    if (M.near > L.near) L = M;
-  }
+  const lay = (way) => {
+    let M0 = layBack(state, rb, F, R, PA.gap, deg, routes, same, aim, way);
+    for (let i = 1; i <= 4 && M0.near < PA.clear; i++) {
+      const M = layBack(state, rb, F, R, PA.gap + 0.03 * i, deg + (F.cross ? -6 : 6) * i, routes, same, aim, way);
+      if (M.near > M0.near) M0 = M;
+    }
+    return M0;
+  };
+  let L = lay(null);
+  // Out of a wheel from the gun by whichever way the line leaves open.
+  if (lanes && routes && same && !boot && rb.route.key === "wheel") L = lanes.exit(rb, F, L, lay, PA.clear);
   F.go = r3(L.go);
   F.out = L.out;
   F.then = routes ? "route" : "block";

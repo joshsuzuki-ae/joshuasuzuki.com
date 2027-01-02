@@ -11,7 +11,7 @@ import { PLAYBOOKS, PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied } from "../qb/js/sim/unseen.js";
 import { bulkOf, gapOf } from "../qb/js/sim/solid-read.js";
-import { CATCH_BODY, contestRoom, closeContest, arriveCatch, savedPick } from "../qb/js/sim/catch-body.js";
+import { CATCH_BODY, catchOdds, contestRoom, closeContest, arriveCatch, savedPick } from "../qb/js/sim/catch-body.js";
 import { CATCH_RULES, catchRule } from "../qb/js/sim/solid-catch.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
 import { resolveCatch } from "../qb/js/sim/ball.js";
@@ -243,6 +243,58 @@ test("a defender held off the ball by the receiver's body can still pick it", ()
   assert.ok(share(held, odds, "int") > share(held, null, "int") + 0.03, "more picks at body distance");
   assert.ok(share(held, odds, "int") <= share(0.1, null, "int") + 0.05, "no more than standing on the ball gave");
   for (const kind of ["int", "pbu", "complete"]) assert.equal(share(B.roomOut + 0.05, odds, kind), share(B.roomOut + 0.05, null, kind), kind);
+});
+
+test("on an RPO a defender sitting on the route picks a little more, and only there", () => {
+  const B = CATCH_BODY;
+  const rpo = (i, concept = "rpoSlants") => {
+    const s = createSnap({ seed: 500 + i * 61, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: i % 2 ? -1 : 1, down: 1, togo: 10, formation: "gunTrips", concept, kill: concept, coverage: COVERS[i % COVERS.length], auto: true, motion: null, runCredibility: 0.6 });
+    command(s, { type: "snap" });
+    while (s.phase === "live" && s.t < 0.5) step(s);
+    return s;
+  };
+  let s = null;
+  for (let i = 0; i < 20 && !s; i++) {
+    const q = rpo(i);
+    const d = q.defense.find((o) => o.ai && o.ai.rpoOn && q.reads.some((rd) => rd.id === o.ai.rpoOn));
+    if (!d || !command(q, { type: "throw", id: d.ai.rpoOn, throwType: autoThrowType(q, q.byId[d.ai.rpoOn]) })) continue;
+    while (q.phase === "live" && q.t < 3) step(q);
+    if (q.phase === "air") s = q;
+  }
+  assert.ok(s, "an RPO thrown at a man sitting on the route");
+  const other = contest();
+  assert.equal(catchOdds(5, other).room, B.room[0]);
+  assert.equal(catchOdds(5, rpo(0, "shovel")).room, B.room[0]);
+  assert.ok(B.rpoRoom > 0 && B.rpoRoom <= 0.2);
+  assert.ok(Math.abs(catchOdds(5, s).room - B.room[0] - B.rpoRoom) < 1e-9);
+  assert.equal(catchOdds(5, s).edge, catchOdds(5, other).edge);
+
+  // Settled at arrival with nothing planned: the same dice, with and without.
+  const P = { x: FIELD_WIDTH / 2, y: s.los + 6 };
+  const r = s.byId[s.ball.targetId];
+  const d = s.defense.find((o) => o.ai && o.ai.rpoOn === r.id);
+  s.ball = { ...s.ball, from: { x: P.x, y: s.los - 5 }, target: P, aim: { ...P }, short: null, guess: 0, releaseDef: null, T: 1, meet: undefined };
+  s.ballTouch = null;
+  for (const o of s.defense) o.y = P.y + 30;
+  Object.assign(r, { x: P.x, y: P.y, vx: 0, vy: 0 });
+  const picks = (off, more) => {
+    Object.assign(d, { x: P.x, y: P.y - off, vx: 0, vy: 0, facing: -Math.PI / 2 });
+    const was = B.rpoRoom;
+    B.rpoRoom = more;
+    let n = 0;
+    try {
+      for (let i = 0; i < 200; i++) {
+        const next = () => (i + 0.5) / 200;
+        if (arriveCatch(s, { next, chance: (q) => next() < q }).kind === "int") n++;
+      }
+    } finally {
+      B.rpoRoom = was;
+    }
+    return n / 200;
+  };
+  const held = gapOf(r, d);
+  assert.ok(picks(held, B.rpoRoom) > picks(held, 0), "more picks at body distance");
+  assert.equal(picks(B.roomOut + 0.05, B.rpoRoom), picks(B.roomOut + 0.05, 0), "none added further off");
 });
 
 test("switched off, nothing is planned or recorded", () => {

@@ -2,6 +2,7 @@
 // still walks everyone about; this decides what their bodies do on the way.
 import { clamp, ramp, wrap, damp } from "./kin.js";
 import { SETS, choose, castScene, joinScene, restSet, fitsBall } from "./cast.js";
+import { armsRoom } from "./foreground.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
 
 // The old reactions, which this replaces.
@@ -314,6 +315,7 @@ export function poseAfter(W, m, F, dt, pose) {
   // the quarterback's eye.
   let arms = A.move.easy ? 1 - ramp(2.2, 3.8, A.pace) : 1;
   if (F.eye) arms *= ramp(1.3, 2.4, Math.hypot(F.eye[0] - m.frame.x, F.eye[1] - m.frame.y) / (F.scale || 1));
+  if (c.side === "O" && !c.eyes && W.sc.o.kind !== "score") arms *= armsRoom(F, A.move, m.frame.x, m.frame.y);
   A.arms = A.snap ? arms : toward(A.arms, arms, 0.4, 0.25, dt);
   // Once the throw's own feet are gone and he has walked off, his stance
   // is this layer's.
