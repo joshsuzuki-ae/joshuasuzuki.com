@@ -57,19 +57,45 @@ export function deflectCatch(inner) {
     const o = (inner.fly && inner.fly(c, shot, F, out)) || out;
     if (deflects(c.s)) {
       const over = shot.lane ? shot.lane.over : Math.min(0.22, F.span * 0.5);
-      shot.laneSeen = { since: F.since, path: (tt) => W.path(c, shot, F, over, tt), size: o.size };
+      shot.laneSeen = { since: F.since, path: (tt) => W.path(c, shot, F, over, tt), size: o.size, pose: o.pose, vel: c.o.vel };
     }
     return o;
   };
+  let coming = null;
   W.arrival = (c, shot, out, hv) => {
+    coming = null;
     const k = laneTouch(c.s);
     if (!k || k.by !== c.who || k.out) return inner.arrival(c, shot, out, hv);
     const { last, dt, b } = c, meet = k.t - b.releaseT + waitOf(c.s, k), L = shot && shot.id === b.releaseT ? shot.laneSeen : null;
     const late = L ? L.since + dt - meet : dt;
+    const take = { over: 0.22, wait: 0.05 + clamp(-late, 0, 0.15), keep: 1 };
+    if (L && late < -0.002 && late > -0.15) {
+      // Taken a moment before it is drawn there: on along its line.
+      coming = { L, meet, t: L.since, who: c.who, fix: sub(last.at, L.path(L.since)), end: L.path(meet) };
+      return { take, entry: null };
+    }
     const ago = clamp(late, 0, dt);
-    const from = L && late >= 0 && meet >= L.since - 0.02 ? L.path(meet) : last.at;
+    const from = L && late >= -0.002 && meet >= L.since - 0.02 ? L.path(meet) : last.at;
     const gap = length(sub(from, along(out.at, hv, -ago)));
-    return { take: { over: 0.22, wait: 0.05, keep: 1 }, entry: { over: clamp(Math.max(0.06 + gap * 0.15, 0.04 - late), 0.06, 0.2), sizeOver: 0.25, vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
+    return { take, entry: { over: clamp(0.06 + gap * 0.15, 0.06, 0.2), sizeOver: 0.25, vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
+  };
+  W.after = (c, h) => {
+    inner.after(c, h);
+    const A = coming;
+    if (!A) return;
+    if (c.fresh || c.who !== A.who || !c.last) { coming = null; return; }
+    A.t += c.dt;
+    const L = A.L, left = A.meet - A.t;
+    if (left > 0) {
+      const x = clamp((A.t - L.since) / Math.max(1e-3, A.meet - L.since));
+      const at = along(along(L.path(A.t), A.fix, 1 - x), sub(h.out.at, A.end), x);
+      h.out = { at, pose: h.out.pose, size: L.size };
+      c.o.vel = L.vel; c.o.flying = true; c.o.grip = 0; c.o.far = 1;
+      return;
+    }
+    coming = null;
+    const gap = length(sub(c.last.at, h.out.at));
+    h.entry = { again: true, over: clamp(0.05 + gap * 0.1, 0.05, 0.15), sizeOver: 0.25, vel: sub(L.vel || [0, 0, 0], h.hv), give: 0.05 * c.scale, place: gap < 3.5 };
   };
   return W;
 }
@@ -127,15 +153,18 @@ function aimAt(c, shot, F) {
 
 function fit(c, shot, F, inner) {
   const A = shot.lane;
-  if (A.gone) { A.off = mix(A.off, [0, 0, 0], 1 - Math.exp(-c.dt * 12)); return; }
+  if (A.gone) { A.off = mix(A.off, [0, 0, 0], 1 - Math.exp(-c.dt * 8)); return; }
   if (F.since > A.show + 0.03) return;
   const D = meetOf(c, A.id, c.b.releaseT + A.show);
   if (!D) return;
   A.D = D;
-  const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), DEFLECT.bend * c.scale);
+  // No further off its line than it has time to go cleanly.
+  const over = Math.max(0, A.show - A.from), body = D.part === "helmet" || D.part === "body";
+  const most = Math.min(DEFLECT.bend, body ? Math.max(0.2, 28 * over * over) : Math.max(0.45, 40 * over * over)) * c.scale;
+  const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), most);
   // Followed no faster than keeps the line clean, closing in at the end.
   const left = A.show - F.since;
-  A.off = A.set ? mix(A.off, want, left <= c.dt ? 1 : Math.max(1 - Math.exp(-c.dt * 14), c.dt / left)) : want;
+  A.off = A.set ? mix(A.off, want, left <= c.dt ? 1 : Math.max(1 - Math.exp(-c.dt * 10), c.dt / left)) : want;
   A.set = true;
 }
 
@@ -285,6 +314,12 @@ export function deflectLoose(inner) {
     const since = sinceOf(c, k, late), u = since + late;
     if (!fall.gap || u < 0) {
       let gap = sub(startOf(c, k, fall.L, fall.show), fall.p0);
+      if (k.lane && fall.L && u >= 0 && !fall.way) {
+        // Met without warning: from where it was drawn flying.
+        const was = fall.L.path(Math.max(fall.L.since, fall.show)), off = sub(along(fall.p0, gap, 1), was), n = length(off);
+        const most = (k.part === "helmet" || k.part === "body" ? 0.3 : 0.5) * scale;
+        if (n > most) gap = sub(along(was, off, most / n), fall.p0);
+      }
       if (length(gap) > 3 * scale) gap = [0, 0, drawnZ(src, k.z, k.t, scale) - k.z];
       fall.gap = gap;
     }

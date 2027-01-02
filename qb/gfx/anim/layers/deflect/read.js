@@ -75,6 +75,18 @@ export function ownsLane(s, id, t = s.t) {
   return t < r.t + 0.6 || s.ball.state !== "air";
 }
 
+// Whether the catch has taken him over since reach `r` began.
+export function handedOn(s, r, t = s.t) {
+  const L = s.reaches;
+  if (!L || !r) return false;
+  for (let i = L.length - 1; i >= 0; i--) {
+    const q = L[i];
+    if (q === r) return false;
+    if (q.id === r.id && !inLane(q) && q.t0 <= t + 1e-6 && q.t >= r.t0) return true;
+  }
+  return false;
+}
+
 // Whether he is tied up in a block at `t`.
 export function heldAt(s, r, id, t) {
   if (r && typeof r.held === "boolean") return r.held;
@@ -134,7 +146,10 @@ export function meeting(b, r, o = {}, now = Infinity) {
   const v2 = vx * vx + vy * vy + vz * vz || 1;
   const a = (dx * vx + dy * vy + dz * vz) / v2; // seconds to the nearest pass
   const d2 = Math.max(0, dx * dx + dy * dy + dz * dz - a * a * v2);
-  const hr = (r.hand === "both" ? FLIGHT_BODY.hands : FLIGHT_BODY.hand) + FLIGHT_BODY.ball * 0.5;
+  // (Where hands that will meet it are kept on its line, a near miss is
+  // plainly off it.)
+  const kept = FLIGHT_BODY.settle !== undefined;
+  const hr = ((r.hand === "both" ? FLIGHT_BODY.hands : FLIGHT_BODY.hand) + FLIGHT_BODY.ball * 0.5) * (kept ? 0.6 : 1);
   // A reach begun in the wind-up is placed on the first step of flight.
   const placed = r.t0 >= b.releaseT || now > b.releaseT + 0.01;
   // (A tape has the answer already.)
@@ -143,7 +158,7 @@ export function meeting(b, r, o = {}, now = Infinity) {
   if (o.hit) {
     // (Once met, or where the hand is kept on the line, the record sits
     // on the meeting itself.)
-    const m = r.hit === true || FLIGHT_BODY.settle !== undefined ? e : clamp(e + a - Math.sqrt((hr * hr - d2) / v2), 0, b.T);
+    const m = r.hit === true || kept ? e : clamp(e + a - Math.sqrt((hr * hr - d2) / v2), 0, b.T);
     o.e = m; o.x = b.from.x + vx * m; o.y = b.from.y + vy * m; o.z = heightAt(b, m);
   } else { o.e = e; o.x = r.x; o.y = r.y; o.z = r.z; }
   return o;
@@ -176,12 +191,13 @@ export function touchAhead(s, t) {
 // Whether the ball is about to strike the body of `p`, who stands at
 // (x, y) moving at (vx, vy) `now` seconds into the flight. Fills o with
 // { e, part } and returns true when it will within `ahead` seconds.
-const M1 = {};
+const M1 = {}, STEP = 1 / 60;
 export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   const b = s.ball, F = FLIGHT_BODY;
   if (b.throwaway || p === s.qb || p.id === b.targetId || p.down > 0) return false;
   const dx = b.target.x - b.from.x, dy = b.target.y - b.from.y, len = Math.hypot(dx, dy) || 1, vh = len / b.T, ux = dx / len, uy = dy / len;
-  const rx = x - b.from.x, ry = y - b.from.y, al = rx * ux + ry * uy, va = vx * ux + vy * uy;
+  // (The simulation judges the flight before it moves him on.)
+  const rx = x - vx * STEP - b.from.x, ry = y - vy * STEP - b.from.y, al = rx * ux + ry * uy, va = vx * ux + vy * uy;
   const t = (al - va * now) / Math.max(4, vh - va);
   if (t < now - 0.02 || t > now + ahead) return false;
   const L = s.reaches;
@@ -194,21 +210,28 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   }
   const mate = p.side === "O";
   if (mate && b.lane && b.lane.flip) return false;
-  const end = b.T - (mate || F.bodyYd === undefined ? F.last : Math.min(F.last, F.bodyYd / Math.max(1, vh)));
+  if (b.meet && b.meet.def === p.id && !s.tape) return false;
+  const end = mate ? b.T - F.last : b.lane && b.lane.bodyEnd > 0 ? b.lane.bodyEnd : b.T - F.last;
   if (t - 0.03 > end || t < F.first) return false;
   const left = t - now, off = (ry + vy * left) * ux - (rx + vx * left) * uy;
   const give = mate ? F.give * 0.5 : 0, top = topOf(p) - (mate ? F.duck : 0), crown = F.crown || 0;
   const r = bulkOf(p).r * F.torso + F.ball - give, hr = F.helmet + F.ball + crown * 0.5 - give * 0.5, hz = top - F.helmet + crown * 0.5;
   const w = Math.abs(off);
   if (w > Math.max(r, hr)) return false;
-  const z = heightAt(b, t), neck = top - F.neck;
-  let e, part;
-  if (z <= neck && z >= F.low && w < r) { part = "body"; e = t - Math.sqrt(r * r - w * w) / vh; }
-  else {
-    const d2 = w * w + (z - hz) * (z - hz);
-    if (d2 >= hr * hr) return false;
-    part = "helmet"; e = t - Math.sqrt(hr * hr - d2) / vh;
+  const z = heightAt(b, t), neck = top - F.neck, rel = Math.max(4, vh - va);
+  let e = Infinity, part = "";
+  if (w < r) {
+    const in0 = t - Math.sqrt(r * r - w * w) / rel, z0 = heightAt(b, in0);
+    if (z0 <= neck && z0 >= F.low) { part = "body"; e = in0; }
   }
+  // Nearest the falling line comes to the middle of his helmet.
+  const vz = (b.vz0 || 0) - GRAVITY * t, v2 = rel * rel + vz * vz, dz = z - hz, mid = -(dz * vz) / v2;
+  const d2 = w * w + dz * dz - mid * mid * v2;
+  if (d2 < hr * hr) {
+    const h0 = t + mid - Math.sqrt((hr * hr - d2) / v2);
+    if (h0 < e) { part = "helmet"; e = h0; }
+  }
+  if (!part) return false;
   if (e > end) return false;
   o.e = Math.max(F.first, e); o.part = part;
   return true;

@@ -14,7 +14,7 @@ const posed = (m) => !!m && !!m.fk && !!m.sk && !!m.frame;
 
 // How far a man slowing after the whistle has gone in `u` seconds, in
 // seconds of his pace.
-const coast = (u) => (u < 0.22 ? u : 0.22 + (u - 0.22) * Math.max(0.3, 1 - (u - 0.22) * 0.9));
+const coast = (u) => u * Math.max(0.6, 1 - 0.3 * u);
 
 function bodies(c, x, y, far, skip) {
   const L = [], men = c.d.men || [];
@@ -34,6 +34,7 @@ function bodies(c, x, y, far, skip) {
 // { c, s, lift, lands } to lay over the run with swerve().
 export function swerveFor(c, at, from, lands, r, u0 = 0) {
   const sc = c.scale || 1, end = Math.min(LOOK, Math.max(0.3, lands));
+  r += 0.06 * sc;
   const L = bodies(c, from[0], from[1], 9 * sc);
   if (!L.length) return null;
   const n = Math.ceil(end / STEP), P = new Float64Array(n * 3), o = [0, 0, 0];
@@ -89,8 +90,9 @@ export function swerveVel(W, v, u) {
 }
 
 // ------------------------------------------------------------ in flight
-const AHEAD = 0.3; // seconds ahead a body in the way is seen
-const ROUND = 0.16; // seconds either side of him the ball is off its line
+const AHEAD = 0.4; // seconds ahead a body in the way is seen
+const ROUND = 0.24; // seconds either side of him the ball is off its line
+const BEND = 22; // yards it may leave its line by, per second squared it has to do it in
 
 export const createRound = () => ({ list: [] });
 
@@ -140,9 +142,11 @@ export function lookRound(R, c, path, tt, stop, r, skip) {
       const g = gapTo(S, Q);
       if (g < low) { low = g; when = u; }
     }
-    if (!W && low > r * 0.5) continue;
+    if (!W && low > r * 0.25) continue;
     if (!W) {
-      W = { id: m.id, t: when, pre: Math.max(0.03, Math.min(ROUND, when - tt)), post: Math.max(0.03, Math.min(ROUND, stop - when)), off: [0, 0, 0], way: null };
+      // Too near the end, or seen too late, to go round cleanly.
+      if (stop - when < 0.08 || when - tt < 0.06) continue;
+      W = { id: m.id, t: when, pre: Math.min(ROUND, when - tt), post: Math.min(ROUND, stop - when), off: [0, 0, 0], way: null };
       R.list.push(W);
     }
     const p = path(W.t), g0 = W.t - tt;
@@ -168,8 +172,10 @@ export function lookRound(R, c, path, tt, stop, r, skip) {
     }
     let s = need(W.way);
     if (s === Infinity) s = 0.5 * sc;
+    const half = Math.min(W.pre, W.post);
+    s = Math.min(s, BEND * half * half * sc);
     const want = [W.way[0] * s, W.way[1] * s, W.way[2] * s];
-    const k = W.set ? Math.min(1, Math.max(1 - Math.exp(-c.dt * 20), c.dt / Math.max(c.dt, g0))) : 1;
+    const k = W.set ? 1 - Math.exp(-c.dt * 10) : 1;
     for (let j = 0; j < 3; j++) W.off[j] += (want[j] - W.off[j]) * k;
     W.set = true;
   }

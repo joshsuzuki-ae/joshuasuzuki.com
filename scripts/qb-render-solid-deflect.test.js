@@ -1,0 +1,186 @@
+"use strict";
+
+// A pass met in flight, as drawn (qb/gfx/anim/layers/deflect.js), and the
+// loose ball off any touch (qb/js/gameday/solid-loose.js).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const qb = path.join(__dirname, "..", "qb");
+const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
+const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+const DT = 1 / 60;
+const VIEW = { at: [26, 20, 12], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1], half: 0.5, perYard: 720, pxH: 720 };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+const M = {};
+let make;
+test.before(async () => {
+  const files = {
+    core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
+    lib: "gfx/anim/locomotion/library.js", ctl: "gfx/anim/ball.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js",
+    field: "js/sim/field.js", body: "js/sim/ball-body.js", loose: "js/gameday/solid-loose.js", motion: "js/gameday/motion.js",
+    tail: "fp/js/incompletion-tail.js", read: "gfx/anim/layers/deflect/read.js",
+  };
+  await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
+  M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "deflect", kickoff: "day", weather: { kind: "clear" } });
+  const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
+  make = () => M.core.createCore({ clips, theme: M.theme, builds, layers: ["catch", "carry", "deflect"], passer: false });
+});
+
+// A flat throw down the field with one linebacker standing in its way.
+function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2 } = {}) {
+  const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY;
+  const s = createSnap({ seed: 42, knobs: M.knobs.KNOBS, los: 30, ballX: M.field.FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true });
+  command(s, { type: "snap" });
+  for (let i = 0; i < 80; i++) step(s, DT);
+  const r = s.receivers[0];
+  command(s, { type: "throw", id: r.id, throwType: "bullet" });
+  for (let i = 0; i < 120 && s.ball.state !== "air"; i++) step(s, DT);
+  assert.equal(s.ball.state, "air");
+  const b = s.ball, x = b.from.x, y = b.from.y;
+  const lb = s.defense.find((d) => d.pos === "LB" && !d.rush) || s.defense.find((d) => !d.rush);
+  const others = [...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== r && p !== lb);
+  others.forEach((p, i) => Object.assign(p, { x: 4 + (i % 10) * 4.5, y: y + 45 + (i > 9 ? 5 : 0), vx: 0, vy: 0 }));
+  Object.assign(r, { x, y: y + len, vx: 0, vy: 0 });
+  Object.assign(lb, { x: x + off, y: y + at, vx: 0, vy: 0, facing: -Math.PI / 2, faceTarget: { x, y } });
+  b.target = { x, y: y + len, z };
+  b.T = len / 28; b.dist = len; b.t = 0;
+  b.releaseZ = b.z = b.catchZ = z;
+  b.vz0 = 0.5 * 10.73 * b.T;
+  b.apex = z + (b.vz0 * b.vz0) / (2 * 10.73);
+  b.x = x; b.y = y; b.releaseT = s.t;
+  delete b.meet;
+  s.reaches = []; s.ballTouch = null;
+  const was = { pick: F.pick, sure: F.sure };
+  Object.assign(F, { pick, sure });
+  M.body.launchBody(s, b, { targetId: r.id });
+  return { s, lb, r, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
+}
+
+function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
+  const S = staged(opts), { s, lb, hide } = S, core = make(), motion = M.ctl.createBallMotion(), dt = 1 / fps;
+  const out = { S, core, rows: [], up: 0, hand: Infinity, met: null };
+  let now = 1, acc = 0, since = -1, film = null;
+  try {
+    for (let i = 0; i < 400 && since < after; i++) {
+      now += dt; acc += dt;
+      while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else M.engine.step(s, DT); if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
+      const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra };
+      const d = core.update(frame), ball = motion.step(frame, d, VIEW);
+      assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
+      const m = core.men.get(lb.id), D = m.deflect && m.deflect.on ? m.deflect : null, h = d.info.get(lb.id).hands;
+      assert.ok(m.fk.gp.every(Number.isFinite), "finite pose");
+      const k = s.ballTouch;
+      if (!k && D) out.up = Math.max(out.up, D.hands);
+      if (k) {
+        since = since < 0 ? 0 : since + dt;
+        const u = (film ? film.missT + film.elapsed : s.t) + d.lead - k.t - M.loose.waitOf(s, k);
+        if (!out.met && u >= -1e-4 && ball) out.met = { at: ball.at.slice(), goal: D && D.at.slice(), style: D && D.style, mode: D && D.mode, u };
+        if (ball && Math.abs(u) < 0.08) out.hand = Math.min(out.hand, dist(h[0], ball.at), dist(h[1], ball.at));
+      }
+      if (ball) out.rows.push({ since, at: ball.at.slice(), stage: ball.stage, nose: ball.pose.nose.slice() });
+      if (each) each({ core, motion, frame, d, m, ball, since });
+      out.film = film;
+      if (!k && s.ball.state !== "air") break;
+    }
+  } finally { S.done(); }
+  return out;
+}
+
+const TOUCH = { t: 3, by: "d_MIKE", kind: "tip", part: "hand", x: 26, y: 40, z: 1.8, force: 0.6, lane: true, with: null, out: { vx: 3, vy: 6, vz: 2 } };
+
+test("a loose ball leaves as it was sent, bounces and comes to rest", () => {
+  const run = M.loose.looseRun(TOUCH, { x: 26, y: 30 }), a = { ...run.at(0, {}) }, b = { ...run.at(0.2, {}) };
+  assert.ok(dist([a.x, a.y, a.z], [26, 40, 1.8]) < 1e-6);
+  assert.ok(Math.abs(b.x - 26.6) < 1e-6 && Math.abs(b.y - 41.2) < 1e-6);
+  assert.ok(run.hits.length >= 2, "bounces");
+  const hop = run.at(run.hits[0].t + 0.12, {});
+  assert.ok(hop.z > 0.25, "comes back up off the turf");
+  const end = { ...run.at(20, {}) }, later = run.at(21, {});
+  assert.equal(end.x, later.x);
+  assert.ok(end.z < 0.2);
+  // The same touch gives the same run.
+  const again = M.loose.looseRun({ ...TOUCH }, { x: 26, y: 30 }).at(1.3, {});
+  assert.deepEqual({ ...again }, { ...run.at(1.3, {}) });
+});
+
+test("the flight clock is continuous and can be read both ways", () => {
+  const { flownAt, shownAt } = M.loose;
+  let was = 0;
+  for (let t = 0; t <= 1.5; t += 0.01) {
+    const e = flownAt(t, 1.5, 0.1);
+    assert.ok(e >= was && e - was < 0.014 && e <= t + 1e-9);
+    if (e > 0) assert.ok(Math.abs(shownAt(e, 1.5, 0.1) - t) < 1e-4);
+    was = e;
+  }
+  assert.equal(flownAt(1, 1.5, 0.1), 1);
+});
+
+test("hands go up before the ball, meet it, and it flies on loose", () => {
+  const o = watch({}), k = o.S.s.ballTouch;
+  assert.ok(k && k.lane && k.out, JSON.stringify(k));
+  assert.ok(o.up > 0.9, `hands up ${o.up}`);
+  assert.ok(o.hand < 0.2, `hand ${o.hand} from the ball`);
+  assert.ok(dist(o.met.at, o.met.goal) < 0.25);
+  const L = o.rows.filter((r) => r.stage === "loose");
+  assert.ok(L.length > 40);
+  const a = L[0].at, z = L[L.length - 1].at;
+  assert.ok(Math.hypot(z[0] - a[0], z[1] - a[1]) > 0.5, "travels on");
+  let spin = 0;
+  for (let i = 1; i < L.length; i++) spin += Math.acos(Math.min(1, L[i].nose.reduce((q, v, j) => q + v * L[i - 1].nose[j], 0)));
+  assert.ok(spin > 6, `tumbles ${spin}`);
+  // The tail, deadBall and the drawn ball agree.
+  assert.ok(o.film.touch);
+  const g = M.motion.deadBall(o.S.s, 0.9), t = M.tail.sampleTailBall(o.film, 0.9);
+  assert.ok(g.loose && Math.hypot(g.x - t.x, g.y - t.y) < 0.05);
+});
+
+test("a miss still shows the attempt", () => {
+  const o = watch({ sure: -1, off: 0.6 }, { after: 0.2 });
+  const r = o.S.s.reaches.find((q) => q.id === o.S.lb.id);
+  assert.ok(r && !r.hit);
+  assert.ok(!o.S.s.ballTouch || !o.S.s.ballTouch.lane);
+  assert.ok(o.up > 0.8, `hands up ${o.up}`);
+});
+
+test("a ball picked in the lane is caught where it was met", () => {
+  const o = watch({ pick: 5, off: 0.1, z: 1.1 }, { after: 0.8 });
+  const k = o.S.s.ballTouch;
+  assert.ok(k && k.lane && !k.out, JSON.stringify(k));
+  assert.equal(o.met.mode, "held");
+  assert.ok(o.hand < 0.2, `hand ${o.hand}`);
+  assert.ok(dist(o.met.at, [k.x, k.y, k.z]) < 0.5);
+  assert.equal(o.rows[o.rows.length - 1].stage, `hold:${o.S.lb.id}`);
+});
+
+test("holds up at 20 fps, at 1.75 scale, on a held frame and across a cut", () => {
+  let held = false, cut = false;
+  const o = watch({}, { fps: 20, after: 0.5, extra: { scale: 1.75, ballScale: 3 }, each({ core, motion, frame, m, ball, since }) {
+    if (!held && m.deflect && m.deflect.on && m.deflect.hands > 0.5) {
+      held = true;
+      const was = Array.from(m.fk.gp);
+      const d = core.update({ ...frame, cut: false }), b = motion.step({ ...frame, cut: false }, d, VIEW);
+      assert.ok(was.every((v, i) => Math.abs(v - m.fk.gp[i]) < 1e-3), "still on a held frame");
+      assert.ok(dist(b.at, ball.at) < 1e-3);
+    }
+    if (!cut && since > 0.2) {
+      cut = true;
+      const d = core.update({ ...frame, cut: true }), b = motion.step({ ...frame, cut: true }, d, VIEW);
+      assert.ok(b.at.every(Number.isFinite) && m.fk.gp.every(Number.isFinite));
+    }
+  } });
+  assert.ok(held && cut && o.up > 0.8);
+});
+
+test("without solid bodies nothing of it runs", () => {
+  const s = { solid: false, t: 3, reaches: [{ id: "d_MIKE", t0: 2.6, t: 3, t1: 3.3, kind: "lane", x: 26, y: 40, z: 1.8, hand: "left", hit: true }], ballTouch: TOUCH, ball: { state: "dead", x: 26, y: 40, z: 1.8, T: 1, releaseT: 2.5, from: { x: 26, y: 30 }, target: { x: 26, y: 50, z: 1.5 } } };
+  assert.equal(M.loose.looseTouch(s), null);
+  assert.equal(M.read.laneTouch(s), null);
+  assert.equal(M.read.ownsLane(s, "d_MIKE"), false);
+  assert.equal(M.loose.keepsTime(s), false);
+});

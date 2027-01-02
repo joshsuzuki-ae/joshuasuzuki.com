@@ -19,6 +19,15 @@ const dirLocal = (f, v) => { const c = Math.cos(f.face), s = Math.sin(f.face); r
 const bez = (a, b, c, t) => { const u = 1 - t; return [0, 1, 2].map((i) => u * u * a[i] + 2 * u * t * b[i] + t * t * c[i]); };
 const hopAt = (hop, half, u) => { const x = (u + 0.02) / half; return Math.abs(x) < 1 ? hop * (1 - x * x) : 0; };
 const easeOut = (x) => { x = clamp(x, 0, 1); return 1 - (1 - x) * (1 - x); };
+// Off quickly and to a soft stop, without a jolt at the start.
+const follow = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x) * 0.6 + 0.4 * (1 - (1 - x) * (1 - x)); };
+// A follower that eases into and out of its pace: moves D[f] toward
+// `goal`, keeping its pace in D[g].
+function glide(D, f, g, goal, most, pull, dt) {
+  const d = goal - D[f], want = clamp(d * 14, -most, most);
+  D[g] += clamp(want - D[g], -pull * dt, pull * dt);
+  D[f] += D[g] * dt;
+}
 
 // m.deflect. `at`: where the ball will be met, in world yards; `meets`:
 // whether the drawn ball should come there; `t`: when.
@@ -36,8 +45,8 @@ export function createDeflect() {
 }
 
 export function stop(D, m) {
-  if (D.on && m.reach) { m.reach.w = m.reach.up = m.reach.turned = 0; m.reach.took = -1; m.reach.open = 0; }
-  D.on = D.meets = D.holds = D.posed2 = false; D.into = null; D.mode = ""; D.r = D.k = null; D.w = D.body = D.eyes = D.hands = D.turned = D.ox = D.oy = D.hop = 0;
+  if (D.on && m.reach && !D.yields) { m.reach.w = m.reach.up = m.reach.turned = 0; m.reach.took = -1; m.reach.open = 0; }
+  D.on = D.meets = D.holds = D.posed2 = D.yields = D.ahead = D.struck = D.onBody = false; D.into = null; D.mode = ""; D.r = D.k = null; D.w = D.body = D.eyes = D.hands = D.turned = D.ox = D.oy = D.hop = 0;
 }
 
 const LOOSE_WHY = new Set(["", "shoved", "rush", "shed", "rise"]);
@@ -55,7 +64,7 @@ const tiedUp = (s, r, m, t) => heldAt(s, r, m.id, t) || (m.owned > 0.3 && !m.ove
 
 function place(D, s, rec, isTouch, scale, e = 1) {
   const g = aimOf(s, rec, isTouch, scale, D.goal);
-  D.t = g.t; D.e = g.e; D.will = g.hit;
+  D.t = e < 1 ? D.t + (g.t - D.t) * e * 0.4 : g.t; D.e = g.e; D.will = g.hit;
   for (let i = 0; i < 3; i++) { D.pt[i] += (g.pt[i] - D.pt[i]) * e; D.vel[i] = g.vel[i]; }
 }
 const keyOf = (s) => (thrown(s) ? s.ball.releaseT : -1);
@@ -69,7 +78,11 @@ export function begin(D, m, F, r, k, now, cut = false) {
   D.hit = !!k;
   D.span = r ? clamp(D.t - r.t0, DEFLECT.least, DEFLECT.lead) : DEFLECT.least;
   // Told late, live: the hands still start from where they are.
-  if (r && !k && now - r.t0 > 0.05 && !D.cut) D.span = clamp(D.t - now, DEFLECT.least, D.span);
+  D.age = 0; D.late = false; D.tv = D.vx = D.vy = 0; D.quitB = D.quitE = 0; D.quitU = 0; D.aw = [0, 0];
+  if (r && !k && !D.cut) {
+    if (D.t - now < D.span) D.span = clamp(D.t - now + 0.01, DEFLECT.least, D.span);
+    D.late = D.t - now < D.span - 0.005;
+  }
   D.tied = tiedUp(s, r, m, r ? Math.max(r.t0, Math.min(now, r.t)) : rec.t);
   D.mode = "go"; D.live = 1; D.set = D.posed = D.looked = false; D.fresh = true; D.give = 0; D.way = 0; D.fix = D.fixed = D.took = D.holds = false; D.short = 0; D.rise = 0; D.at = D.pt.slice();
   D.face = I.face; D.look.yaw = D.look.pitch = 0; D.bend.b[0] = D.bend.b[1] = null;
@@ -105,10 +118,16 @@ function choose(D, m, r, k, now) {
 // stand-in { t, x, y, z, part, kind }.
 export function foresee(D, m, F, k, now, cut) {
   const s = F.play;
-  if (!D.on) { begin(D, m, F, null, k, now, cut); D.k = null; D.hit = false; }
+  if (!D.on) { begin(D, m, F, null, k, now, cut); D.k = null; D.hit = false; D.late = !cut; }
   else place(D, s, k, true, F.scale || 1, D.ahead ? damp(0.03, D.dt) : 1);
   D.ahead = true; D.lapse = 0; D.part = k.part; D.will = true;
   if ((k.part === "helmet" || k.part === "body") && D.hands < 0.3) D.style = "struck";
+}
+
+// Called off partway: down again from where he is.
+function quit(D, now) {
+  D.quit = Math.max(0.02, D.hands); D.quitB = D.body; D.quitE = D.eyes; D.quitU = Math.min(0, now - D.t); D.quitL = D.trunk.lift;
+  D.t = now; D.will = false;
 }
 
 // Before he is animated. `k`: the touch, once it is his.
@@ -117,28 +136,40 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   if (D.key < 0 && thrown(s)) {
     // The throw he wound up for has left.
     D.key = b.releaseT;
-    if (D.r) { place(D, s, D.r, false, F.scale || 1, 0.5); D.span = clamp(D.t - D.r.t0, D.span, DEFLECT.lead); }
+    if (D.r) { place(D, s, D.r, false, F.scale || 1, damp(0.03, dt)); D.span = clamp(D.t - D.r.t0, D.span, DEFLECT.lead); }
   }
   if (k && !D.k) {
     D.k = k; D.hit = true; D.part = k.part || "hand";
     if (k.part === "helmet" || k.part === "body") { if (D.hands < 0.3) D.style = "struck"; }
     else if (D.style === "struck" && D.r) choose(D, m, D.r, k, now);
-    D.ahead = false;
+    D.ahead = D.yields = false;
+    if (D.style !== "struck" && (k.part === "helmet" || k.part === "body")) D.struck = true;
+    // (A few hundredths off, his own clock is kept.)
+    const was = D.t, keep = !D.fresh && !cut && D.fix;
+    D.will0 = D.will && !D.ahead;
     place(D, s, k, true, F.scale || 1);
+    if (keep && Math.abs(D.t - was) < 0.06) D.t = was;
+  } else if (D.yields) {
+    D.will = D.meets = false;
+    if (D.live <= 0) { stop(D, m); return; }
   } else if (!D.k && D.ahead) {
     // Foreseen and not come: it went by.
     D.lapse += dt;
     if (D.lapse > 0.05 || now > D.t + 0.08 || b.state !== "air") {
       if (!D.r) { stop(D, m); return; }
       D.ahead = false; D.part = ""; D.meets = false; choose(D, m, D.r, null, now);
-      if (now >= D.t) { D.quit = 0.05; D.t = now; D.will = false; }
+      if (now >= D.t) quit(D, now);
     }
   } else if (!D.k && D.r && D.mode === "go" && !D.quit) {
     // He has changed his mind about which hands.
-    if (D.r.hand !== D.hand && D.hands < 0.6 && now < D.t - 0.12) choose(D, m, D.r, null, now);
+    if (D.r.hand !== D.hand && D.hands < 0.6 && now < D.t - 0.12) {
+      // Both hands already going up stay up.
+      if (D.one < 0 && D.hands > 0.15 && D.r.hand !== "both") D.hand = D.r.hand;
+      else choose(D, m, D.r, null, now);
+    }
     // Called off: the ball went elsewhere, or never came.
     const off = (D.key >= 0 && b.state !== "air") || (D.r.t1 != null && D.r.t1 <= D.r.t + 1e-6 && now >= D.r.t1) || (D.key < 0 && D.r.hit === false && now >= D.r.t1 - 0.15 && !s.throwQueue && !s.tape);
-    if (off && now < D.t - 0.05) { D.quit = Math.max(0.05, D.hands); D.t = now; D.will = false; }
+    if (off && now < D.t - 0.05) quit(D, now);
     else if (now < D.t) place(D, s, D.r, false, F.scale || 1, cut ? 1 : Math.max(damp(0.03, dt), smooth(-0.12, -0.03, now - D.t)));
   }
   const u = (D.u = now - D.t), R = DEFLECT.recover;
@@ -147,10 +178,13 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   else if (!took && D.mode === "held") D.mode = "after";
   else if (D.mode === "go" && u >= 0) D.mode = "after";
 
-  const ok = !I.down && !I.eyes && I.why !== "fall" && I.why !== "rising";
-  D.live = cut || D.fresh ? +ok : clamp(D.live + (ok ? dt / 0.15 : -dt / 0.12), 0, 1);
+  const ok = !I.down && !I.eyes && I.why !== "fall" && I.why !== "rising" && !D.yields;
+  D.live = cut || D.fresh ? +ok : clamp(D.live + (ok ? dt / 0.15 : -dt / (D.yields ? 0.18 : 0.12)), 0, 1);
   const span = D.span;
-  const up = smooth(-span, -span * 0.25, u);
+  const up = smooth(-span, -span * 0.2, u);
+  D.age += dt;
+  // Begun inside its own span, it comes in from nothing.
+  const come = D.late ? smooth(0, Math.max(DEFLECT.least, 0.16), D.age) : 1;
   if (D.style === "struck") {
     D.hands = 0; D.body = u < 0 ? 0 : 1 - smooth(0.25, R, u); D.eyes = 0;
   } else if (D.mode === "held") {
@@ -158,14 +192,15 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     D.body = 1 - smooth(KEEP * 0.6, HELD - 0.02, u);
     D.eyes = 1 - smooth(0.08, 0.3, u);
   } else {
-    const rise = easeOut((u + span) / (span * 0.8));
+    const rise = lerp(clamp((u + span) / (span * 0.85), 0, 1), easeOut((u + span) / (span * 0.85)), 0.5);
     D.hands = u < 0 ? smooth(0, 1, rise) : 1 - smooth(R * 0.3, R * 0.85, u);
     D.body = u < 0 ? up : 1 - smooth(R * 0.3, R, u);
     D.eyes = u < 0 ? smooth(-span - 0.05, -span * 0.5, u) : 1 - smooth(R * 0.6, R + 0.2, u);
+    if (D.quit) { D.hands *= D.quit; D.body *= D.quitB; D.eyes *= D.quitE; }
+    else { D.hands *= come; D.body *= come; D.eyes *= come; }
   }
-  if (D.quit) { D.hands *= D.quit; D.body *= D.quit; D.eyes *= Math.max(D.quit, 0.5); }
   const end = D.mode === "held" ? HELD + 0.15 : R + 0.2;
-  const free = freeMan(I) && !D.tied;
+  const free = freeMan(I) && !D.tied && !D.yields;
 
   // Turn to the ball.
   if (D.style !== "struck") {
@@ -178,44 +213,49 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       if (D.way && g * D.way < -1.6) g += D.way * 2 * Math.PI;
       const most = mostTurn(I, span);
       const goal = clamp(g * 0.85, -most, most) * smooth(-span, -span * 0.35, u);
-      D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -12 * dt, 12 * dt);
+      if (cut) { D.turned = goal; D.tv = 0; } else glide(D, "turned", "tv", goal, 9, 70, dt);
       // He has come round the other side of it: the near hand takes over
       // while the hands are still low.
-      if (D.one >= 0 && D.hands < 0.35 && u < -0.08) {
+      if (D.one >= 0 && D.hands < 0.25 && u < -0.08) {
         const f = I.face + clamp(g * 0.85, -most, most), side = (-(D.pt[0] - px) * Math.sin(f) + (D.pt[1] - py) * Math.cos(f)) / sc;
-        if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; D.bend.b[0] = D.bend.b[1] = null; }
+        if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; }
       }
       // Close what his arms cannot.
       const z = sizeOf(m.sk), reach = (D.one < 0 ? 0.62 : 0.95) * z.arm + (D.one < 0 ? 0 : z.half * 0.6);
-      const need = clamp(off - reach, 0, D.will ? DEFLECT.step : DEFLECT.step * 0.4) * sc * smooth(-span, -span * 0.15, u) * lerp(1, 0.6, smooth(4, 8, I.speed));
-      const gx = Math.cos(to) * need, gy = Math.sin(to) * need, e = cut ? 1 : damp(0.04, dt);
-      D.ox += (gx - D.ox) * e; D.oy += (gy - D.oy) * e;
+      let need = clamp(off - reach, 0, D.will ? DEFLECT.step : DEFLECT.step * 0.4) * sc * smooth(-span, -span * 0.15, u) * lerp(1, 0.6, smooth(4, 8, I.speed));
+      // Ground made up is kept, though the ball turns out to go by.
+      if (!D.will && u > -0.2) need = Math.max(need, Math.hypot(D.ox, D.oy));
+      const gx = Math.cos(to) * need, gy = Math.sin(to) * need;
+      if (cut) { D.ox = gx; D.oy = gy; D.vx = D.vy = 0; }
+      else { glide(D, "ox", "vx", gx, 2.5 * sc, 25 * sc, dt); glide(D, "oy", "vy", gy, 2.5 * sc, 25 * sc, dt); }
       D.face = wrap(I.face + D.turned);
     } else if (u >= 0) {
       if (D.fresh) { D.face = I.face; D.turned = 0; }
       const hold = D.mode === "held" ? 1 - smooth(0.08, 0.45, u) : 1 - smooth(R * 0.25, R, u);
+      D.tv = D.vx = D.vy = 0;
       const rate = (D.mode === "held" ? 7 : 5) * dt;
       // Held where he faced it, then let go back to the game's facing.
       const kept = clamp(wrap(D.face - I.face), -2.2, 2.2);
-      const tr = D.turned + wrap(kept - D.turned) * hold;
+      const tr = D.turned + clamp(wrap(kept - D.turned) * hold, -8 * dt, 8 * dt);
       const go = Math.min(Math.abs(tr), Math.abs(tr) * damp(0.1, dt) * (1 - hold) + 0.6 * dt * (1 - hold), rate);
       D.turned = tr - Math.sign(tr) * go;
       D.face = wrap(I.face + D.turned);
       const n = Math.hypot(D.ox, D.oy);
       if (n > 0) { const f = Math.max(0, n - (0.5 + 0.2 * I.speed) * sc * smooth(0.1, 0.35, u) * dt) / n; D.ox *= f; D.oy *= f; }
     } else {
-      D.turned -= clamp(D.turned, -6 * dt, 6 * dt);
+      D.turned -= clamp(D.turned, -8 * dt, 8 * dt);
       D.face = wrap(I.face + D.turned);
     }
   }
   if (u > end && Math.abs(D.turned) < 0.02 && Math.hypot(D.ox, D.oy) < 0.01) { stop(D, m); return; }
   if (u > end + 1.2) { stop(D, m); return; }
+  if (D.yields) { const g = 1 - damp(0.04, dt); D.ox *= g; D.oy *= g; D.turned *= g; }
   I.x += D.ox; I.y += D.oy;
   if (D.turned) I.face = wrap(I.face + D.turned);
 
   const live = D.live;
   D.w = Math.max(D.hands, D.body * 0.6) * live;
-  if (freeMan(I)) {
+  if (freeMan(I) && !D.yields && !(D.style === "struck" && !D.k)) {
     if (I.over === "upper" || I.over === "right") { I.over = ""; I.legs = true; I.source = "locomotion"; }
     I.hands.world = I.hands.pin = I.hands.reach = 0;
     const c = Math.max(D.body, D.eyes) * live;
@@ -223,12 +263,12 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   }
   D.holds = holds(D) && !!I.ball.on;
   if (D.mode === "held" && I.ball.on && u < HELD) { I.ball.style = "tuck"; I.ball.both = 0; }
-  if (m.reach) {
+  if (m.reach && !D.yields) {
     const Q0 = m.reach;
     Q0.w = D.tied ? 0 : Math.max(D.w, u < 0 ? 0.02 : 0); Q0.up = D.hands * live; Q0.turned = D.turned;
     Q0.took = D.mode === "held" && u < HELD ? u : -1; Q0.open = D.tied ? 0 : D.body * live;
   }
-  if (D.w > 0.05 && !D.tied) m.layer = "deflect";
+  if (D.w > 0.05 && !D.tied && !D.yields && (D.mode !== "held" || D.u < HELD)) m.layer = "deflect";
   D.fresh = false;
 }
 
@@ -288,8 +328,12 @@ function trunk(D, m, pose, dt) {
     const over = r0[1] - top;
     sy = over > 0 ? Math.min(tall, over) : clamp((r0[1] + 0.55 * A), -0.22 * z.leg, 0) * (D.tied ? 0.3 : 1);
     const need = over - sy;
-    const hop = need > 0.03 ? clamp(need + 0.04, 0.08, D.tied ? 0.12 : DEFLECT.hop) : 0;
-    D.hop = D.posed && !m.cut ? D.hop + (hop - D.hop) * damp(0.05, dt) : hop;
+    // No higher than there was time to get up.
+    const high0 = Math.min(D.tied ? 0.12 : DEFLECT.hop, 5.35 * Math.max(0, D.span - 0.02) ** 2 * 1.3);
+    const hop = need > 0.03 && high0 > 0.05 ? clamp(need + 0.04, Math.min(0.08, high0), high0) : 0;
+    // Once off the ground the jump is what it is.
+    const aloft = D.trunk.lift > 0.02;
+    D.hop = D.posed && !m.cut ? D.hop + (hop - D.hop) * damp(aloft ? 0.4 : 0.05, dt) : hop;
 
     // Lean after it.
     const ch = qa(UP, hip + hips + twist), r = qv(qi(ch), r0);
@@ -308,7 +352,7 @@ function trunk(D, m, pose, dt) {
       pitch = lerp(Math.atan2(cl[2], cl[1]), pitch, 0.5); roll = lerp(Math.atan2(cl[0], cl[1]), roll, 0.5);
     }
     const e = D.posed && !m.cut ? damp(0.04, dt) : 1;
-    a.twist += clamp((twist - a.twist) * e, -12 * Math.max(dt, e === 1 ? 1 : 0), 12 * Math.max(dt, e === 1 ? 1 : 0));
+    a.twist += clamp((twist - a.twist) * e, -8 * Math.max(dt, e === 1 ? 1 : 0), 8 * Math.max(dt, e === 1 ? 1 : 0));
     a.hips += (hips - a.hips) * e; a.pitch += (clamp(pitch, -0.2, 0.7) - a.pitch) * e; a.roll += (roll - a.roll) * e;
     a.x += (sx - a.x) * e; a.y += (sy - a.y) * e; a.z += (sz - a.z) * e;
     twist = a.twist; hips = a.hips; pitch = a.pitch; roll = a.roll; sx = a.x; sy = a.y; sz = a.z;
@@ -333,11 +377,13 @@ function trunk(D, m, pose, dt) {
   if (D.hop > 0.01) {
     const half = Math.sqrt((2 * D.hop) / 10.7) + 0.04;
     // Told late, he gets up faster than he comes down.
-    const pre = Math.min(half, Math.max(0.08, D.span));
+    const pre = Math.min(half, Math.max(0.08, D.span - 0.02));
     lift = hopAt(D.hop, u < -0.02 ? pre : half, u);
+    // Called off in the air, he drops from where he was.
+    if (D.quit && D.quitU < 0) lift = D.quitL * Math.max(0, 1 - (u / (half + 0.05)) ** 2);
     if (u < 0) rise = hopAt(D.hop, half, 0) - lift;
-    knee = D.tied ? 0 : smooth(-pre - 0.08, -pre * 0.1, u) * (1 - smooth(half * 0.2, half + 0.12, u)) * smooth(0.05, 0.15, D.hop);
-    if (!D.tied) sy -= 0.07 * Math.exp(-(((u - half - 0.07) / 0.09) ** 2));
+    knee = D.tied ? 0 : smooth(-pre - 0.08, -pre * 0.1, u + (D.quit ? D.quitU : 0)) * (1 - smooth(half * 0.2, half + 0.12, u)) * smooth(0.05, 0.15, D.hop);
+    if (!D.tied) sy -= 0.07 * Math.exp(-(((u - half - 0.07) / 0.09) ** 2)) * smooth(0.05, 0.25, D.hop);
   }
   const keep = 1 - 0.5 * own * (D.tied ? 0 : 1);
   o.twist = twist; o.hips = hips; o.pitch = pitch; o.roll = roll;
@@ -446,13 +492,7 @@ function look(D, m, F, pose, dt) {
 export function poseDeflect(D, m, F, dt) {
   const { sk, fk, pose } = m, z = sizeOf(sk), A = z.arm, u = D.u;
   if (D.style === "struck") {
-    if ((D.k || D.ahead) && !D.set) {
-      const S = shapeOf(m, D.shape), r = 0.32 * BALL * (F.scale || 1), I = m.intent, left = Math.max(0, -u);
-      const go = [I.vx * left, I.vy * left, 0];
-      const q = add(strike(S, sub(D.pt, go), norm(D.vel, [0, 1, 0]), r, D.part === "helmet" ? "helmet" : "body"), go);
-      const off = sub(q, D.pt), n = len(off), most = DEFLECT.bend * (F.scale || 1);
-      D.at = mad(D.pt, off, n > most ? most / n : 1); D.set = u >= 0 && !!D.k; D.meets = true;
-    }
+    if ((D.k || D.ahead) && !D.set) { D.at = struckAt(D, m, F); D.set = u >= 0 && !!D.k; D.meets = true; }
     trunk(D, m, pose, dt);
     return;
   }
@@ -467,7 +507,9 @@ export function poseDeflect(D, m, F, dt) {
     const left = Math.max(0, -u), rise = D.rise || 0;
     const top = [mid[0], mid[1] + rise, mid[2]];
     const want = qv(inv, sub(aheadOf(D, m), top));
-    const rel = qv(inv, sub(within(D, m, add(mid, qv(lv, fit(sk, want, D.size, D.one, 0.1))), mid, lv), mid));
+    let rel = qv(inv, sub(within(D, m, add(mid, qv(lv, fit(sk, want, D.size, D.one, 0.1))), mid, lv), mid));
+    // Hands already up follow a moving point without a jolt.
+    if (w > 0.05 && D.aw && (D.aw[0] > 0 || D.aw[1] > 0) && !m.cut && D.fix) rel = mix(D.rel, rel, Math.max(damp(0.02, dt), smooth(0.12, 0.03, left)));
     D.rel = rel; D.c0 = rel; D.f0 = m.frame.face; D.v0 = qv(inv, dirLocal(m.frame, D.vel));
     D.short = dist(rel, want);
     c = add(mid, qv(lv, rel));
@@ -480,14 +522,20 @@ export function poseDeflect(D, m, F, dt) {
   }
   if (w <= 1e-3) {
     if (u < 0) D.at = D.tied ? add(toWorld(m.frame, c), D.pending) : D.pt.slice();
-    D.bend.b[0] = D.bend.b[1] = null;
+    D.bend.b[0] = D.bend.b[1] = null; D.aw[0] = D.aw[1] = 0;
     return;
   }
 
   // The path of the hands through the point.
   const v = norm(dirLocal(m.frame, D.vel), [0, 0, -1]);
+  const swing = Math.min(0.14, D.span * 0.5), back = D.quit ? -D.quitU : -u;
+  const x = clamp(back / swing, 0, 1) * (D.quit ? 1 - smooth(0, 0.15, u) : 1), go = D.quit ? 0.5 : 1;
   for (let i = 0; i < 2; i++) {
-    if (D.one >= 0 && D.one !== i) {
+    // A hand taken up or let go partway eases across.
+    const on = D.one < 0 || D.one === i ? 1 : 0;
+    D.aw[i] = m.cut || w < 0.08 ? on : D.aw[i] + clamp(on - D.aw[i], -dt / 0.12, dt / 0.12);
+    const wi = w * smooth(0, 1, D.aw[i]);
+    if (wi <= 1e-3) {
       // The free arm balances a one-handed reach.
       if (!D.tied && D.hop > 0.05) {
         const sg = i ? -1 : 1, sh = P(fk, sk.sides[i].arm.a);
@@ -500,36 +548,52 @@ export function poseDeflect(D, m, F, dt) {
     }
     const g = grip(D, m, i, c, mid, lv);
     let off = [0, 0, 0];
-    const swing = Math.min(0.12, D.span * 0.45);
     if (D.style === "swat") {
       const S = stroke(D, m, lv, i);
-      if (u < 0) { const x = clamp(-u / swing, 0, 1); off = mul(S, -0.3 * A * (1 - (1 - x) * (1 - x))); }
-      else off = mul(S, (D.hit ? 0.75 : 0.6) * A * easeOut(u / 0.22));
+      off = mul(S, -0.25 * A * (1 - (1 - x) * (1 - x)));
+      if (u >= 0) off = mad(off, S, go * (D.hit ? 0.7 : 0.55) * A * follow(u / 0.26));
     } else if (D.style === "tip") {
       // Up through it, and on with the ball.
       const S = norm(mad(v, UP, 0.5));
-      if (u < 0) { const x = clamp(-u / swing, 0, 1); off = mul(norm(sub(c, mid)), -0.18 * A * x * x); }
-      else off = mad(mul(S, (D.hit ? 0.4 : 0.3) * A * easeOut(u / 0.25)), UP, -0.25 * A * smooth(0.1, 0.5, u));
+      off = mul(norm(sub(c, mid)), -0.16 * A * x * x);
+      if (u >= 0) off = mad(mad(off, S, go * (D.hit ? 0.4 : 0.3) * A * follow(u / 0.28)), UP, -0.25 * A * smooth(0.1, 0.5, u));
     } else {
       const sg = i ? -1 : 1;
-      if (u < 0) { const x = clamp(-u / swing, 0, 1); off = mad(mul(g.out, 0.07 * x), v, -0.08 * A * x); }
-      else if (D.hit) off = mad(mul(v, 0.3 * A * easeOut(u / 0.15)), qv(lv, [sg * 0.5, -0.8, 0]), 0.3 * A * smooth(0.05, 0.4, u));
-      else off = mad(mul(g.out, -0.06 * easeOut(u / 0.1)), v, 0.3 * A * easeOut(u / 0.3));
+      off = mad(mul(g.out, 0.07 * x), v, -0.08 * A * x);
+      if (u >= 0 && D.hit) off = mad(mad(off, v, 0.3 * A * follow(u / 0.18)), qv(lv, [sg * 0.5, -0.8, 0]), 0.3 * A * smooth(0.05, 0.4, u));
+      else if (u >= 0) off = mad(mad(off, g.out, -0.06 * follow(u / 0.12)), v, go * 0.3 * A * follow(u / 0.3));
     }
     let h = add(c, off);
     if (u > 0) h = mix(h, add(mid, qv(lv, clearBody(sk, qv(inv, sub(h, mid)), D.size))), smooth(0, 0.1, u));
     const wrist = wristFor(D, h, g);
-    lay(D, m, pose, i, wrist, g, mid, lv, w, D.style === "take" && u > 0 ? 0.2 : -0.1);
+    lay(D, m, pose, i, wrist, g, mid, lv, wi, D.style === "take" && u > 0 ? 0.2 : -0.1);
   }
   fkOf(sk, pose, fk);
+  if (D.struck || (D.ahead && (D.part === "helmet" || D.part === "body"))) {
+    // Past his hands and onto his body.
+    // (Found out only as it lands, it meets him where his hands were.)
+    if (!D.onBody || u < 0) { if (!(D.struck && D.fix && D.will0 && dist(D.at, D.pt) < 0.5 * (F.scale || 1))) D.at = struckAt(D, m, F); }
+    D.onBody = !!D.k && u >= 0; D.meets = true; D.fix = D.fixed = true;
+    return;
+  }
   if (u < 0) {
     // Where the ball meets the hand as it will be drawn. While he is
     // still coming round, that is taken to be the point itself.
-    const now = add(toWorld(m.frame, c), D.pending);
-    D.at = mix(D.pt, now, D.tied ? 1 : smooth(0.24, 0.1, -u));
+    // (A reach told late is not yet to be trusted.)
+    const now = add(toWorld(m.frame, c), D.pending), win = Math.min(0.24, D.span * 0.7);
+    D.at = mix(D.pt, now, D.tied ? 1 : smooth(win, win * 0.4, -u) * smooth(0.3, 0.9, D.hands));
     D.fix = true;
   }
   if (u >= 0 && !D.fixed) { D.fixed = true; if (!D.fix) D.at = toWorld(m.frame, c); }
+}
+
+// Where the ball strikes his helmet or pads.
+function struckAt(D, m, F) {
+  const S = shapeOf(m, D.shape), r = 0.32 * BALL * (F.scale || 1), I = m.intent, left = Math.max(0, -D.u);
+  const go = [I.vx * left, I.vy * left, 0];
+  const q = add(strike(S, sub(D.pt, go), norm(D.vel, [0, 1, 0]), r, D.part === "helmet" ? "helmet" : "body"), go);
+  const off = sub(q, D.pt), n = len(off), most = DEFLECT.bend * (F.scale || 1);
+  return mad(D.pt, off, n > most ? most / n : 1);
 }
 
 // Pulls c in until every wrist on it is within its arm's length.

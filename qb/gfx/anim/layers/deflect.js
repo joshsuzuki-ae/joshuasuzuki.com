@@ -1,7 +1,7 @@
 // Hands up in a passing lane, and the touch that decides a throw.
 // Reads s.reaches ("bat", "lane") and s.ballTouch with `lane`.
 // See index.js for the hooks a layer may have.
-import { deflects, laneTouch, touchAhead, reachOf, anyLane, thrown, strikes } from "./deflect/read.js";
+import { deflects, laneTouch, touchAhead, reachOf, handedOn, anyLane, thrown, strikes } from "./deflect/read.js";
 import { ballHeightAt } from "../../../js/sim/ball.js";
 import { createDeflect, foresee, begin, stop, stepDeflect, poseDeflect, holds, holdDeflect } from "./deflect/pose.js";
 
@@ -60,6 +60,9 @@ export default function create() {
       if (I.eyes || m.it.p === s.qb) return;
       const k = touch && touch.by === m.id ? touch : null;
       let r = reachOf(s, m.id, Math.max(now, s.t));
+      // The catch has taken him over: let go of him.
+      if (r && !k && handedOn(s, r, Math.max(now, s.t))) r = null;
+      if (D && D.on && !k && !D.k && D.r && !D.yields && handedOn(s, D.r, Math.max(now, s.t))) { D.yields = true; D.ahead = false; if (m.reach) m.reach.open = 0; }
       const soon = air && !k ? coming(s, m, r) : null;
       if (soon && !(D && D.on && D.mode !== "go" && !D.ahead)) {
         D = m.deflect ||= createDeflect();
