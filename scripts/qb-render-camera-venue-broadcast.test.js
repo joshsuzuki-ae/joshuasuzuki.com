@@ -84,10 +84,13 @@ test("the opening shot puts the venue behind the play", () => {
 });
 
 test("in every venue the play stays in view and on one side of the line", () => {
-  const cases = [[DEEP, SHAPES[0]], [BEST, SHAPES[0]], [BEST, SHAPES[2]], [DEEP, SHAPES[3]]];
+  // Each play leans to one look at the throw, and only some of those are
+  // the venue's own, so more plays are tried than the first two.
+  const more = [["2026-12-29", "reid"], ["2026-12-30", "shanahan"], ["2027-01-01", "johnson"], ["2027-01-06", "reid"]].map(([d, b]) => played(d, b, "best"));
+  const cases = [[DEEP, SHAPES[0]], [BEST, SHAPES[0]], [BEST, SHAPES[2]], [DEEP, SHAPES[3]], ...more.map((P) => [P, SHAPES[0]])];
   let placed = 0;
-  KINDS.forEach((kind, n) => {
-    const [P, sh] = cases[n % cases.length], d = build(P, sh, {}, worldOf(kind)), play = T.readPlay(P.s, P.frames);
+  cases.forEach(([P, sh], n) => {
+    const kind = KINDS[n % KINDS.length], d = build(P, sh, {}, worldOf(kind)), play = T.readPlay(P.s, P.frames);
     for (const s of d.built.shots) {
       assert.ok(SHOTS[s.kind]);
       assert.ok(!s.crossed);
@@ -109,9 +112,19 @@ test("in every venue the play stays in view and on one side of the line", () => 
   assert.ok(placed >= 3, `only ${placed} placed`);
 });
 
+// The edit now opens most throws close on the passer. These two checks of
+// the venue's guard are given the wide opening on the receiver, cut just
+// after the throw, that the guard was written for.
+const wideOpening = (edit) => (tape, A, kit) => {
+  edit(tape, A, kit);
+  const [first, next] = kit.beats, to = A.relT + 0.1;
+  kit.beats[0] = { type: "wide", subject: A.subject, other: A.other, key: null, ball: true, frame: kit.whole, prefer: kit.wide, want: 0.18, scale: 0.72, t0: first.t0, t1: to, aspect: first.aspect, fast: 1, slow: 1, hold: 0, ease: 1.15, width: 0.5 };
+  next.t0 = to;
+};
+
 test("a quick throw stays in view when the opening cuts just after it", () => {
   const P = played("2027-02-01", "mccarthy", "best");
-  const fresh = { job: (s, frames, o) => replayJob(s, frames, { ...o, recent: [] }) };
+  const fresh = { job: (s, frames, o) => replayJob(s, frames, { ...o, recent: [], edit: wideOpening(o.edit) }) };
   const cases = [...KINDS.map((k) => [k, SHAPES[2]]), ["open", SHAPES[0]], ["mast", SHAPES[0]], ["open", SHAPES[3]], ["mast", SHAPES[3]]];
   for (const [kind, sh] of cases) {
     const d = build(P, sh, fresh, worldOf(kind)), { shots, play: A, tape } = d.built;
@@ -140,7 +153,7 @@ test("a camera placed for the venue is dropped when its fitted view loses the th
   const opening = (area) => {
     const stage = stageFor(worldOf("open"), P.s);
     stage.fitWith(() => () => area);
-    const job = (s, frames, o) => replayJob(s, frames, { ...o, stage, recent: [] });
+    const job = (s, frames, o) => replayJob(s, frames, { ...o, stage, recent: [], edit: wideOpening(o.edit) });
     return build(P, sh, { job }, worldOf("open")).built.shots[0];
   };
   assert.ok(own(opening({ left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity })));

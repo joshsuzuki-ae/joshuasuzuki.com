@@ -18,8 +18,10 @@ import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 import { strokeOf } from "./eyes/stroke.js";
+import { followThrough } from "./eyes/follow.js";
 import { createDrop, readDrop, droppingAt, dropGain, slowGain, createHitch, hitchAt, beatsAt, swingOf, hurryOf, PART, QUICKEST, HELD, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, heldUntil, createMesh, readMesh, meshRide, meshFeed, meshDrive, foldFor, fakeSide } from "./eyes/timing.js";
 import { createGive, aimGive, startGive, stepGive, passBall } from "./eyes/give.js";
+import { reachOut, keptOut, stayOn, leanAfter } from "../mesh/meet.js";
 import { createTrack } from "../turn/track.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
@@ -487,6 +489,8 @@ export default function create() {
       swung = false; own.pass = null; Gv.going = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
       carry(K, S, lay);
+      const met = X.on && S.mesh === 2 ? posed(F, backOf(s, F)) : null;
+      if (met && met.meet) reachOut(met.meet, lay, toView(m, met.meet.at), K.L, dt);
       heldT = S.t;
       on = mode === "hold";
     } else if (push) {
@@ -526,12 +530,14 @@ export default function create() {
         const now = S.t; S.t = fromT; S.cock = cock0;
         carry(K, S, from);
         S.t = now;
+        if (Gv.going && Gv.met) keptOut(Gv.met, from, K.L);
         let after2 = null;
         if (Gv.going) {
           // The hands go on with the ball for a moment, as far as they reach.
           const it = backOf(s, F), p = toView(m, stepGive(Gv, V, it, posed(F, it), dt));
           const keep = lerp(0.1, 0.03, Gv.rush), hold = chased ? 1 - smooth(keep, keep + 0.05, since) : 1;
-          if (hold > 0) {
+          if (Gv.met) { stayOn(chase, p, from.c, K.L, since, dt, chased); chased = true; }
+          else if (hold > 0) {
             const d = [p[0] - from.c[0], Math.min(0, p[1] - from.c[1]), Math.min(p[2] - from.c[2], 0.2 * K.L)], l = Math.hypot(d[0], d[1], d[2]), cap = 0.5 * K.L;
             const g = l > 1e-5 ? (cap * Math.tanh(l / cap)) / l : 0, most = 4.5 * K.L * dt * hold;
             for (let i = 0; i < 3; i++) { const was = chased ? chase[i] : 0; chase[i] = clamp(d[i] * g, was - most, was + most); }
@@ -540,6 +546,7 @@ export default function create() {
           after2 = chase;
         }
         pushing(K, mode, from, since, off, lay, fold, after2, after2 ? Gv.rush : 0);
+        if (after2 && Gv.met) leanAfter(lay, after2, K.L, since);
       } else resting(K, S, lay);
       // Looking down after the runner, the dropped hands stay under the picture.
       const low = smooth(0.1, 0.5, V.tilt - V.pitch) * smooth(after * 0.6, after + 0.3, since);
@@ -574,10 +581,11 @@ export default function create() {
     if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
+    if (mode === "throw" || mode === "flip") followThrough(R, lay, K, V, s, mode, since, lag, O, wrap(V.face - m.frame.face), on, w, T, from, cock0);
     if (!gone) { const w0 = toWorld(m.frame, R.c); let0[0] = w0[0]; let0[1] = w0[1]; let0[2] = w0[2]; }
     for (let i = 0; i < 2; i++) { own.on[i] = lay.hands[i].on; own.fit[i] = lay.hands[i].fit; }
     own.on[0] = Math.max(own.on[0], lay.close);
-    own.show = lay.show; own.wait = lay.wait;
+    own.show = lay.show; own.wait = lay.wait; own.loose = mode === "throw" && lay.loose > 0;
     return on;
   }
 
