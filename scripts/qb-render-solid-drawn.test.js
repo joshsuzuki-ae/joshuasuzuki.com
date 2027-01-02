@@ -1,7 +1,7 @@
 "use strict";
 
 // Drawn bodies on snaps with solid bodies (qb/gfx/anim/solid-drawn.js,
-// qb/js/gameday/solid-drawn.js, solid-steady.js, tail-bodies.js).
+// qb/js/gameday/solid-drawn.js, solid-steady.js, solid-jet.js, tail-bodies.js).
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -21,7 +21,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", drawn: "gfx/anim/solid-drawn.js", room: "gfx/anim/solid-room.js", sk: "gfx/anim/skeleton.js", gltf: "gfx/anim/gltf.js",
     lib: "gfx/anim/locomotion/library.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
-    guard: "js/gameday/solid-drawn.js", steady: "js/gameday/solid-steady.js", tail: "fp/js/incompletion-tail.js",
+    guard: "js/gameday/solid-drawn.js", steady: "js/gameday/solid-steady.js", jet: "js/gameday/solid-jet.js", tail: "fp/js/incompletion-tail.js",
     solid: "js/sim/solid-read.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", field: "js/sim/field.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
@@ -170,6 +170,33 @@ test("after an incompletion two men closing on one spot stay apart", () => {
   let least = 9;
   while (!film.step(DT)) least = Math.min(least, hyp(r.x - d.x, r.y - d.y));
   assert.ok(least > 0.5, `apart (${least})`);
+});
+
+test("a man snapped in jet motion under center bends behind the quarterback, however the moment is reached", () => {
+  const s = M.engine.createSnap({ seed: 11, knobs: M.knobs.KNOBS, auto: true, ballX: M.field.CENTER_X, formation: "ucDoubles", dir: 1, concept: "verts", kill: "verts", coverage: "cover3", los: 35, down: 1, togo: 10, motion: { type: "jet" }, snapCount: 1 });
+  M.engine.command(s, { type: "set" });
+  for (let i = 0; i < 500 && !M.engine.readyToSnap(s); i++) M.engine.step(s, DT);
+  M.engine.command(s, { type: "snap" });
+  const id = M.jet.jetMan(s), scale = 1.75, c = make();
+  assert.ok(id);
+  const hips = (d, who) => { const m = d.men.find((o) => o.id === who); return M.sk.toWorld(m.frame, M.sk.P(m.fk, M.sk.B.pelvis)); };
+  let least = 9, most = 0, now = 1, sought = false;
+  for (let i = 0; s.t < 1.2 && s.phase === "live"; i++) {
+    M.engine.step(s, DT); now += DT;
+    const o = M.jet.jetBend(s, s.byId[id], s.t, 0, scale), bend = o ? [o.dx, o.dy] : [0, 0];
+    most = Math.max(most, hyp(...bend));
+    const d = c.update({ state: s, now, cut: i === 0, scale });
+    const a = hips(d, id), q = hips(d, s.qb.id);
+    least = Math.min(least, hyp(a[0] - q[0], a[1] - q[1]));
+    if (!sought && s.t > 0.33) {
+      sought = true;
+      const b = hips(make().update({ state: s, now, cut: true, scale }), id), p = s.byId[id];
+      assert.ok(bend[1] < -0.2 && b[1] - p.y < bend[1] / 2, `sought, he is behind his spot too (${b[1] - p.y})`);
+    }
+  }
+  assert.ok(most > 0.3 && least > 0.5 * scale, `passes ${least} from him`);
+  assert.equal(M.jet.jetBend(s, s.byId[id], s.t, 0, scale), null, "and is back on his line");
+  assert.deepEqual(c.layerErrors, []);
 });
 
 test("a whole snap draws without errors and leaves the simulation alone", () => {

@@ -22,7 +22,7 @@ test.before(async () => {
     three: "js/gameday/vendor/three.module.min.js", I: "gfx/anim/intent.js",
     S: "js/gameday/scene.js", Ov: "js/gameday/overlay.js", P: "gfx/overlay/plan.js",
     L: "js/gameday/laid-lane.js", G: "js/gameday/get-off.js", Lens: "js/gameday/lens-ease.js",
-    Turn: "fp/js/camera/head-turn.js", Lanes: "gfx/anim/lanes.js",
+    Turn: "fp/js/camera/head-turn.js", Lanes: "gfx/anim/lanes.js", Solid: "js/sim/solid.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const b = fs.readFileSync(path.join(qb, "js/gameday/assets/mocap.bin"));
@@ -31,6 +31,20 @@ test.before(async () => {
 
 const snapOf = (more = {}) => M.E.createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3", auto: true, ...more });
 const snapped = (more) => { const s = snapOf(more); M.E.command(s, { type: "snap" }); return s; };
+// Runs `fn` on snaps without solid bodies, where teammates are drawn going
+// round the quarterback.
+function unsolid(fn) {
+  const { SOLID } = M.Solid, was = SOLID.on;
+  SOLID.on = false;
+  try { return fn(); } finally { SOLID.on = was; }
+}
+// The spacing the scene gives solid bodies (gameday/solid-drawn.js), driven
+// as createRoundQb is.
+function spacing() {
+  const A = M.Mo.createApart();
+  let first = true;
+  return { update(list, s, { scale, dt, cut = first }) { first = false; A.frame(s, 0, null); A.update(list, scale, dt, cut, true, dt); } };
+}
 // Steps until `done`, and fails when it never comes.
 function until(s, done, what, each) {
   for (let i = 0; i < 900 && !done(s) && s.phase !== "dead"; i++) { M.E.step(s); if (each) each(s); }
@@ -149,14 +163,14 @@ test("on a downhill handoff the ball comes out shortly before the exchange, live
   assert.equal(picture(g, [g.byId[g.mesh.rb]])()[0].pose.kind, "mesh");
 });
 
-test("a man snapped in jet motion passes clear of the quarterback", () => {
+function jetPast(make, clear) {
   for (const [formation, concept] of [["ucDoubles", "verts"], ["iPro", "drift"], ["aceTwins", "paBoot"]]) for (const scale of [1.14, 1.75]) {
     const s = snapOf({ formation, concept, motion: { type: "jet" }, snapCount: 1 });
     M.E.command(s, { type: "set" });
     for (let i = 0; i < 500 && !M.E.readyToSnap(s); i++) M.E.step(s);
     M.E.command(s, { type: "snap" });
     assert.ok(s.snapInMotion);
-    const man = s.byId[s.motion.id], R = M.Mo.createRoundQb();
+    const man = s.byId[s.motion.id], R = make();
     const list = () => s.offense.map((p) => ({ p, x: p.x, y: p.y }));
     let near = 99, fast = 0, was = [0, 0], n = 0;
     until(s, (s) => s.t > 1.2, "past him", () => {
@@ -164,7 +178,8 @@ test("a man snapped in jet motion passes clear of the quarterback", () => {
       R.update(L, s, { scale, dt: DT });
       const it = L.find((q) => q.p === man), off = [it.x - man.x, it.y - man.y];
       fast = Math.max(fast, Math.hypot(off[0] - was[0], off[1] - was[1]) / DT);
-      near = Math.min(near, Math.hypot(it.x - s.qb.x, it.y - s.qb.y));
+      const q = L.find((o) => o.p === s.qb);
+      near = Math.min(near, Math.hypot(it.x - q.x, it.y - q.y));
       was = off;
       if (++n % 10) return;
       const held = list();
@@ -172,14 +187,18 @@ test("a man snapped in jet motion passes clear of the quarterback", () => {
       const h = held.find((q) => q.p === man);
       assert.ok(Math.hypot(h.x - it.x, h.y - it.y) < 1e-9, "held on a held frame");
       const sought = list();
-      M.Mo.createRoundQb().update(sought, onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
+      make().update(sought, onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
       const o = sought.find((q) => q.p === man);
       assert.ok((o.x - man.x) * off[0] + (o.y - man.y) * off[1] >= -1e-9, "the same side when sought");
     });
-    assert.ok(near > 0.65 * scale, `${formation} ${concept} at ${scale}x: passes ${near.toFixed(2)} from him`);
+    assert.ok(near > clear * scale, `${formation} ${concept} at ${scale}x: passes ${near.toFixed(2)} from him`);
     assert.ok(fast < 9, `${formation} ${concept} at ${scale}x: moved at ${fast.toFixed(1)} yd/s`);
   }
-});
+}
+
+test("a man snapped in jet motion passes clear of the quarterback", () => unsolid(() => jetPast(M.Mo.createRoundQb, 0.65)));
+
+test("with solid bodies a man snapped in jet motion bends clear behind the quarterback", () => jetPast(spacing, 0.55));
 
 test("hands and the drawn ball meet at whatever height a throw arrives", () => {
   const heights = [];
@@ -242,21 +261,26 @@ test("the reading aids go once a sack makes contact, live and on the tape", () =
   assert.deepEqual(aids(onTape(s, s.tackle.t0 + 0.1, "live")), [], "and on into it");
 });
 
-test("a spare back in a shaped pocket is given the side he sets off to", () => {
+function spareSides(solid) {
   // The side the head turn, the lanes and the way round him each give.
+  // Solid bodies are not drawn going round him.
   const sides = (s, p) => {
     const it = { p, x: s.qb.x, y: s.qb.y };
     M.Mo.createRoundQb().update([it], s, { scale: 1.14, dt: 0, cut: true });
-    return [M.Turn.passSide(s, p), M.Lanes.sideFor(s, p, s.defense.map((d) => ({ p: d }))), Math.sign(it.x - s.qb.x)];
+    const two = [M.Turn.passSide(s, p), M.Lanes.sideFor(s, p, s.defense.map((d) => ({ p: d })))];
+    if (!solid) return [...two, Math.sign(it.x - s.qb.x)];
+    assert.equal(it.x, s.qb.x, "no way round him is drawn");
+    return two;
   };
+  const all = (side) => (solid ? [side, side] : [side, side, side]);
   const check = (s, p, name) => {
     const side = M.L.spareSide(s, p);
     assert.ok(side === 1 || side === -1, name);
     assert.equal(M.L.spareSide(onTape(s, 0.5, "live"), p), side, `${name}: the same on the tape`);
     assert.equal(M.L.spareSide(Object.assign(Object.create(s), { physics: 1 }), p), 0);
     until(s, (s) => s.t >= 0.3, "under way");
-    assert.deepEqual(sides(s, p), [side, side, side], `${name}: every lane takes it`);
-    assert.deepEqual(sides(onTape(s, s.t, "live"), p), [side, side, side], `${name}: every lane on the tape`);
+    assert.deepEqual(sides(s, p), all(side), `${name}: every lane takes it`);
+    assert.deepEqual(sides(onTape(s, s.t, "live"), p), all(side), `${name}: every lane on the tape`);
     until(s, (s) => s.t >= s.drop.fake, "the fake");
     assert.equal(Math.sign(p.x - s.qb.x), side, name);
   };
@@ -274,10 +298,14 @@ test("a spare back in a shaped pocket is given the side he sets off to", () => {
     // Whichever way the other back's fake is laid out.
     const side = M.L.spareSide(s, fb);
     const laid = Object.assign(Object.create(s), { playAction: { kind: "drop", side: -side, rb: rb.id, t: 1, go: 0.2, out: 1.1, off: null, cross: false } });
-    assert.deepEqual(sides(laid, fb), [side, side, side], `${name}: beside a laid fake`);
-    assert.deepEqual(sides(laid, rb), [-side, -side, -side], `${name}: the laid side comes first`);
+    assert.deepEqual(sides(laid, fb), all(side), `${name}: beside a laid fake`);
+    assert.deepEqual(sides(laid, rb), all(-side), `${name}: the laid side comes first`);
   }
-});
+}
+
+test("a spare back in a shaped pocket is given the side he sets off to", () => unsolid(() => spareSides(false)));
+
+test("with solid bodies a spare back is given the side the simulation sends him to", () => spareSides(true));
 
 test("a rusher off the ball brakes his turn early until his first block, live and on the tape", () => {
   const s = snapped({ formation: "aceTwins" }), d = s.byId.d_LE;
@@ -362,25 +390,29 @@ test("a defender slowing to a backpedal turns over the shoulder he is looking ov
   }
 });
 
-test("a back the simulation routes round the quarterback gives way on the side he is on", () => {
+function givesWay(make, least, cap = Infinity) {
   for (const side of [1, -1]) for (const scale of [1.14, 1.75]) {
     const s = snapped({ formation: "iPro", concept: "dagger" }), name = `side ${side} at ${scale}x`;
     const p = s.offense.find((p) => p.route && p.route.run && Math.abs(p.x - s.qb.x) < 0.5);
     assert.ok(s.pocket && p, "a back behind him with a planned route");
     until(s, (s) => s.t >= 0.5, "under way");
-    const R = M.Mo.createRoundQb();
+    const R = make(), pair = (it) => [it, { p: s.qb, x: s.qb.x, y: s.qb.y }];
     let most = 0, was = 0;
     // Up past him, half a yard off his line.
     for (let i = 0; i < 120; i++) {
       p.x = s.qb.x + side * 0.5; p.y = s.qb.y - 4 + i * 4 * DT; p.vx = 0; p.vy = 4;
       const it = { p, x: p.x, y: p.y }, o = { p, x: p.x, y: p.y };
-      R.update([it], s, { scale, dt: DT });
-      M.Mo.createRoundQb().update([o], onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
+      R.update(pair(it), s, { scale, dt: DT });
+      make().update(pair(o), onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
       const out = (it.x - p.x) * side;
       assert.ok(out >= 0 && (o.x - p.x) * side >= 0, `${name}: moved across him`);
       assert.ok(Math.abs(out - was) / DT < 4.5 * scale, `${name}: moved at ${(Math.abs(out - was) / DT).toFixed(1)} yd/s`);
       most = Math.max(most, out); was = out;
     }
-    assert.ok(most > 0.3, `${name}: gives way ${most.toFixed(2)}`);
+    assert.ok(most > least && most < cap, `${name}: gives way ${most.toFixed(2)}`);
   }
-});
+}
+
+test("a back the simulation routes round the quarterback gives way on the side he is on", () => unsolid(() => givesWay(M.Mo.createRoundQb, 0.3)));
+
+test("with solid bodies a back routed round the quarterback gives a little way on the side he is on", () => givesWay(spacing, 0.03, 0.45));

@@ -16,6 +16,7 @@ import { onNewClock } from "../sim/play-clock.js";
 import { CONCEPTS } from "../sim/offense.js";
 import { scrambling } from "./free-animation.js";
 import { createSteady } from "./solid-steady.js";
+import { JET, jetMan, jetBend } from "./solid-jet.js";
 
 export const GUARD = {
   on: true,
@@ -67,7 +68,7 @@ function tie(m, hold, mate) {
 // `posed`: the renderer spaces free men on their finished poses.
 export function createGuard(posed = false) {
   const men = [], byId = new Map(), steady = createSteady();
-  let s = null, t = 0, eyes = null, n = 0, meshA = null, meshB = null, under = false, runner = false;
+  let s = null, t = 0, eyes = null, n = 0, meshA = null, meshB = null, under = false, runner = false, jet = null, ahead0 = 0;
 
   const manAt = (id) => (id == null ? undefined : byId.get(id));
   const pair = (a, b, hold) => {
@@ -79,6 +80,8 @@ export function createGuard(posed = false) {
   // Whether these two keep the spacing they always had.
   function kept(a, b) {
     const A = a.guard, B = b.guard;
+    // He bends behind the quarterback himself (solid-jet.js).
+    if (jet !== null && ((A.qb && B.id === jet) || (B.qb && A.id === jet))) return false;
     if (posed) {
       if (meshA !== null && ((A.id === meshA && B.id === meshB) || (A.id === meshB && B.id === meshA))) return true;
       if (under && (A.qb || B.qb) && A.it.p.side === B.it.p.side) return true;
@@ -141,6 +144,7 @@ export function createGuard(posed = false) {
     meshA = meshB = null;
     // Under center he stands close behind the line at the snap.
     under = t < 0.5 && !!s.clock && s.clock.kind === "center";
+    jet = t < JET.gone && !(eyes != null && eyes === qid) ? jetMan(s) : null;
     const M = s.mesh, d = s.drop;
     if (qid !== null) {
       if (M && typeof M === "object" && M.rb != null && Number.isFinite(M.t)) {
@@ -197,6 +201,7 @@ export function createGuard(posed = false) {
   // Whether some other part of the picture keeps these two apart.
   function left(A, B) {
     if (A.down || B.down || (A.give <= 0 && B.give <= 0)) return true;
+    if (jet !== null && ((A.qb && B.id === jet) || (B.qb && A.id === jet))) return true;
     return kept(A.it, B.it);
   }
 
@@ -217,7 +222,7 @@ export function createGuard(posed = false) {
 
   return {
     // Once a frame before `begin`.
-    frame(play, lead = 0, who = null) { s = play || null; t = play ? (play.t || 0) + (lead || 0) : 0; eyes = who ?? null; },
+    frame(play, lead = 0, who = null) { s = play || null; ahead0 = lead || 0; t = play ? (play.t || 0) + ahead0 : 0; eyes = who ?? null; },
     get on() { return solidDrawn(s); },
     // Whether men coming out of a block are spaced here.
     get sheds() { return !(posed && solidDrawn(s)); },
@@ -290,8 +295,15 @@ export function createGuard(posed = false) {
     },
     // Whether this man's offset is eased by `follow`.
     eases(it) { const m = it.guard; return !!m && m.hold === FREE && m.id !== meshB && m.id !== meshA && !(under && m.qb); },
-    // Eases sudden changes of pace, once everyone is placed.
-    steady(list, scale, dt, cut) { if (posed) steady.update(list, scale, dt, cut, eases, s.phase !== "dead"); },
+    // Eases sudden changes of pace, once everyone is placed, and bends a
+    // man in jet motion behind the quarterback.
+    steady(list, scale, dt, cut) {
+      if (posed) steady.update(list, scale, dt, cut, eases, s.phase !== "dead");
+      if (posed || jet === null) return;
+      const m = manAt(jet), o = m && jetBend(s, m.it.p, t, ahead0, scale);
+      if (!o) return;
+      m.it.x += o.dx; m.it.y += o.dy; m.it.bendV = [o.vx, o.vy];
+    },
     reset: steady.reset,
     end() { for (let i = 0; i < n; i++) { men[i].it.guard = null; men[i].it = null; } byId.clear(); n = 0; },
   };

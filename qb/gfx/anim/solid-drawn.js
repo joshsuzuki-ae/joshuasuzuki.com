@@ -9,6 +9,7 @@
 import { B } from "./skeleton.js";
 import { isSolid, bulkOf, fightHelpAt } from "./solid-read.js";
 import { solidDrawn as on, solidAhead } from "../../js/gameday/solid-drawn.js";
+import { JET, jetMan, jetBend } from "../../js/gameday/solid-jet.js";
 import { tackleAt, meshOf } from "./sim-read.js";
 
 export const DRAWN = {
@@ -61,7 +62,7 @@ const makeMan = (slot) => ({
   slot, m: null, id: "", tick: -9, side: "", k: 1, r: 0.2, w: 0.3, px: 1, py: 0, mass: 100,
   ax: 0, ay: 0, az: 0, ux: 0, uy: 0, uz: 0, cx: 0, cy: 0, rx: 0, ry: 0, vx: 0, vy: 0,
   give: 1, cap: 0, lim: 0, held: 0, rest: 0, pile: false, qb: false, ball: false, duel: null, eyes: false, low: false, fresh: false, mate: null, hand: null,
-  gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0, tx: 0, ty: 0, hard: false, lx: 0, lz: 0, c: 1, s: 0,
+  gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0, tx: 0, ty: 0, hard: false, lx: 0, lz: 0, c: 1, s: 0, jx: 0, jy: 0,
 });
 const makePair = () => ({ A: null, B: null, tick: -9, nx: 0, ny: 0, R: 0, full: 0, core: 0, tied: false, live: false, side: 0, sa: 0.5, h: 0, ex: 0, ey: 0, lead: 0 });
 
@@ -103,7 +104,7 @@ function girth(M, nx, ny) {
 
 export function createTrunks() {
   const all = new Map(), pairs = new Map(), tied = new Set(), men = [], act = [];
-  let tick = 0, n = 0, na = 0, of = null, meshA = null, meshB = null, under = false, moved = false;
+  let tick = 0, n = 0, na = 0, of = null, meshA = null, meshB = null, under = false, moved = false, jet = null;
 
   const manAt = (id) => { const M = id == null ? undefined : all.get(id); return M && M.tick === tick ? M : undefined; };
   const bind = (a, b) => { const A = manAt(a), B2 = manAt(b); if (A && B2) tied.add(keyOf(A, B2)); };
@@ -115,7 +116,7 @@ export function createTrunks() {
     const fresh = cut || m.cut || M.tick !== tick - 1 || M.m !== m;
     const f = m.frame, g = m.fk.gp, I = m.intent, p = m.it.p, q = m.it.pose, K = DRAWN;
     const c = Math.cos(f.face), sn = Math.sin(f.face), k = f.k, ck = c * k, sk = sn * k;
-    M.m = m; M.id = m.id; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
+    M.m = m; M.id = m.id; M.jx = M.jy = 0; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
     M.rx = f.x; M.ry = f.y;
     let ax = f.x + g[HIP + 2] * ck - g[HIP] * sk, ay = f.y + g[HIP + 2] * sk + g[HIP] * ck;
     const az = g[HIP + 1] * k;
@@ -198,7 +199,7 @@ export function createTrunks() {
 
   function ties(s, t, pre, dead) {
     const K = DRAWN;
-    meshA = meshB = null;
+    meshA = meshB = jet = null;
     for (let i = 0; i < n; i++) {
       const M = men[i];
       if (M.mate != null) bind(M.id, M.mate);
@@ -210,6 +211,7 @@ export function createTrunks() {
       return;
     }
     under = !!qb && t < 0.5 && !!s.clock && s.clock.kind === "center";
+    if (qb && !qb.eyes && t < JET.gone) jet = jetMan(s);
     // After the whistle only what is still posed holds two men together.
     if (!dead) {
       const L = s.blocks;
@@ -254,6 +256,8 @@ export function createTrunks() {
     if ((A.pile && B2.pile) || tied.has(key)) return 0;
     if (meshA !== null && ((A.id === meshA && B2.id === meshB) || (A.id === meshB && B2.id === meshA))) return 0;
     if (A.side === B2.side) {
+      // Past him in jet motion, whatever his bend (solid-jet.js) left.
+      if (jet !== null && ((A.qb && B2.id === jet) || (B2.qb && A.id === jet))) return 1;
       if (under && (A.qb || B2.qb)) return 0;
       if (A.m.layer === "handoff" && B2.m.layer === "handoff") return 0;
       return 1;
@@ -447,9 +451,17 @@ export function createTrunks() {
     if (!M.gx && !M.gy && !M.hard && hyp(M.ox, M.oy) < 3e-3 && hyp(M.wx, M.wy) < 0.3 * scale) M.ox = M.oy = M.wx = M.wy = 0;
   }
 
+  // Lays the bend of a man in jet motion under whatever else moves him.
+  function bend(s, t, lead, scale) {
+    const M = jet !== null ? manAt(jet) : undefined, o = M && jetBend(s, M.m.it.p, t, lead, scale);
+    if (!o) return;
+    M.jx = o.dx; M.jy = o.dy;
+    M.ax += o.dx; M.ay += o.dy; M.cx += o.dx; M.cy += o.dy; M.rx += o.dx; M.ry += o.dy;
+  }
+
   function place(M) {
-    const m = M.m, k = M.k;
-    const lx = (-M.ox * M.s + M.oy * M.c) / k, lz = (M.ox * M.c + M.oy * M.s) / k;
+    const m = M.m, k = M.k, ox = M.ox + M.jx, oy = M.oy + M.jy;
+    const lx = (-ox * M.s + oy * M.c) / k, lz = (ox * M.c + oy * M.s) / k;
     m.pose.p[0] += lx; m.pose.p[2] += lz;
     const g = m.fk.gp;
     for (let j = 3; j < g.length; j += 3) { g[j] += lx; g[j + 2] += lz; }
@@ -474,6 +486,7 @@ export function createTrunks() {
       tied.clear();
       for (let i = 0; i < list.length; i++) men[n++] = read(list[i], s, dt, cut, pre, dead);
       ties(s, (s.t || 0) + lead, pre, dead);
+      bend(s, (s.t || 0) + lead, lead, scale);
       if (cut || dt > 0) {
         for (let i = 0; i < n; i++) {
           const M = men[i];
@@ -510,7 +523,7 @@ export function createTrunks() {
       for (let i = 0; i < n; i++) {
         const M = men[i];
         M.lx = M.lz = 0;
-        if (M.ox || M.oy) { place(M); moved = true; }
+        if (M.ox || M.oy || M.jx || M.jy) { place(M); moved = true; }
       }
       return moved;
     },

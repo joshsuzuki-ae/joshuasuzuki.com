@@ -23,7 +23,7 @@ test.before(async () => {
     free: "js/gameday/free-animation.js", steps: "js/gameday/free-animation-steps.js",
     core: "gfx/anim/core.js", gltf: "gfx/anim/gltf.js", lib: "gfx/anim/locomotion/library.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js",
     anim: "gfx/anim/free-animation.js", throws: "gfx/anim/qb-throw.js", cover: "gfx/anim/layers/cover.js", layers: "gfx/anim/layers/index.js",
-    clear: "gfx/anim/free-clear.js", guard: "gfx/anim/guard.js", bundled: "gfx/anim/bundled.js", tail: "fp/js/incompletion-tail.js",
+    clear: "gfx/anim/free-clear.js", guard: "gfx/anim/guard.js", bundled: "gfx/anim/bundled.js", tail: "fp/js/incompletion-tail.js", solid: "js/sim/solid.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ quarterback: await M.gltf.parseGlb(bytes("gfx/anim/assets/quarterback_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -483,8 +483,10 @@ test("standard: from inside his helmet the ball stays in front of the view", () 
   }
 });
 
-test("new: bodies in contact are eased off the helmet camera of a scrambling quarterback", async () => {
-  const P = snap(RIGHT), s = P.s, core = make({ contact: (await M.bundled.loadContact())() });
+// `clear`: yards kept from the camera. `goes`: how far the man he blocks
+// moves with him. The guard is tried `near` him and draws him `drawn` off.
+async function offLens(P, { clear, goes, near, drawn }) {
+  const s = P.s, core = make({ contact: (await M.bundled.loadContact())() });
   let d;
   for (let i = 0; s.t < 1.3; i++) { P.tick(); d = core.update({ state: s, theme: M.theme, now: 1 + i * DT, cut: i === 0 }); }
   assert.ok(M.free.scrambling(s));
@@ -507,19 +509,37 @@ test("new: bodies in contact are eased off the helmet camera of a scrambling qua
     return out;
   };
   const F = run(s);
-  assert.ok(Math.min(...F.map((f) => f.gap)) > 0.7, `clear of the camera (${Math.min(...F.map((f) => f.gap))})`);
-  assert.ok(Math.max(...F.map((f) => Math.hypot(...f.q))) > 0.3, "the man he blocks goes with him");
+  assert.ok(Math.min(...F.map((f) => f.gap)) > clear, `clear of the camera (${Math.min(...F.map((f) => f.gap))})`);
+  assert.ok(Math.max(...F.map((f) => Math.hypot(...f.q))) > goes, "the man he blocks goes with him");
   for (const G of [F, run(s, { endAt: 40 })]) for (let i = 2; i < G.length; i++) {
     const jolt = Math.hypot(...[0, 1].map((k) => G[i].o[k] - 2 * G[i - 1].o[k] + G[i - 2].o[k]));
     assert.ok(jolt < 0.03, `no pop (${jolt})`);
   }
-  assert.ok(run(s, { cutAt: 40 })[40].gap > 0.7, "a cut lands clear");
+  assert.ok(run(s, { cutAt: 40 })[40].gap > clear, "a cut lands clear");
   const still = Object.create(s); still.free = undefined;
   assert.ok(run(still).every((f) => !f.o[0] && !f.o[1]), "unsteered, nobody moves");
   // The guard draws him there.
-  const eye = [C[0], C[1] - 0.5, 1.8];
+  const eye = [C[0], C[1] - near, 1.8];
   M.guard.createDrawnGuard()([man, mate], s.qb.id, 0, eye, true, { state: s, frame: {}, dt: DT, scale: 1 });
-  assert.ok(flat(chest(man), eye) > 0.8, `drawn clear (${flat(chest(man), eye)})`);
+  assert.ok(flat(chest(man), eye) > drawn, `drawn clear (${flat(chest(man), eye)})`);
+  return { F, helmet: flat(M.sk.toWorld(man.frame, M.sk.at(man.fk, 6, man.sk.head.mid)), eye) };
+}
+
+test("new: bodies in contact are eased off the helmet camera of a scrambling quarterback", async () => {
+  const { SOLID } = M.solid, was = SOLID.on;
+  let P;
+  SOLID.on = false;
+  try { P = snap(RIGHT); } finally { SOLID.on = was; }
+  await offLens(P, { clear: 0.7, goes: 0.3, near: 0.5, drawn: 0.8 });
+});
+
+test("new: with solid bodies they are eased just far enough off the helmet camera", async () => {
+  const P = snap(RIGHT);
+  assert.equal(P.s.solid, 1);
+  const { F, helmet } = await offLens(P, { clear: 0.25, goes: 0.1, near: 0.2, drawn: 0.28 });
+  const most = Math.max(...F.map((f) => Math.hypot(...f.o)));
+  assert.ok(most <= 0.36, `no further than the lens needs (${most})`);
+  assert.ok(helmet > 0.3, `the camera stays out of his helmet (${helmet})`);
 });
 
 test("standard: a pass that dies mid-throw is followed through", () => {
