@@ -41,16 +41,17 @@ function shift(R, d) {
 
 // Lowers the body until nothing of it is within CLEAR of the picture.
 // `n` is the edge's normal in rig space; `k` eases it in.
+const over = (g, b, n) => g[b * 3] * n[0] + g[b * 3 + 1] * n[1] + g[b * 3 + 2] * n[2];
 function keepUnder(R, O, n, L, k) {
-  const { sk, fk } = R, g = fk.gp, base = dot(O, n);
-  const over = (b) => g[b * 3] * n[0] + g[b * 3 + 1] * n[1] + g[b * 3 + 2] * n[2] - base;
+  if (k <= 0) return;
+  const { sk, fk } = R, g = fk.gp;
   let top = -Infinity;
-  for (let b = 1; b < NB - 1; b++) top = Math.max(top, over(b));
+  for (let b = 1; b < NB - 1; b++) top = Math.max(top, over(g, b, n));
   for (let i = 0; i < 2; i++) {
-    const S = sk.sides[i], w = over(S.hand);
-    top = Math.max(top, w + 2.1 * Math.max(0, over(S.fingers) - w));
+    const S = sk.sides[i], w = over(g, S.hand, n);
+    top = Math.max(top, w + 2.1 * Math.max(0, over(g, S.fingers, n) - w));
   }
-  const need = top + CLEAR * L;
+  const need = top - dot(O, n) + CLEAR * L;
   if (need > 0) shift(R, mul(n, -need * k));
 }
 
