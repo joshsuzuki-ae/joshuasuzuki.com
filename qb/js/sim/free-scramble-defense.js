@@ -23,7 +23,7 @@ import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./p
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
 import { COVER } from "./cover-move.js";
-import { overTop, solidTune } from "./solid-scramble.js";
+import { overTop, jarred } from "./solid-scramble.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -571,6 +571,11 @@ export function freeDefenseTick(state, dt) {
   if (measured(state)) {
     readDodge(state, D, sp, dt);
     readWash(state, D, sp, dt);
+    // Driven out by real pressure, he doesn't knock his own blocks loose.
+    if (state.solid === 1) {
+      const go = f.left || f.go;
+      D.holdOn = (D.awake !== null && D.escape) || (!!go && hot(go, state));
+    }
   }
   if (D.awake === null) {
     if (!left) {
@@ -660,7 +665,7 @@ export function freeDefenseTick(state, dt) {
   if (crossed) D.runAt = t;
   if (!D.sneak && t < DEFEND.sneakBy + later(state) && !state.drop.boot && Math.abs(off) < 4.5 && (state.qbRunner || (qb.vy > DEFEND.threatSpeed && state.los - qb.y < DEFEND.charge + 1))) D.sneak = true;
   if (crossed) {
-    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? solidTune(state, "bust", DEFEND.bBust) : 1) * (outOfEscape(state) ? DEFEND.bTuckBust : 1));
+    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? DEFEND.bBust : 1) * (outOfEscape(state) ? DEFEND.bTuckBust : 1));
     D.bustMissed = 0;
   }
 
@@ -1120,9 +1125,12 @@ function shedTime(state, D, r) {
 // leaves him to rushStep.
 export function freeRush(state, r, dt) {
   const D = awake(state);
+  // The quarterback ran into this block and knocked it loose.
+  const loose = state.qbBody && state.qbBody.jar && r.rush.phase === "engaged" ? jarred(state, r) : -1;
   if (!D) {
     const A = defOf(state);
     if (!A || state.phase !== "live") return false;
+    if (loose >= 0) r.rush.winT = Math.min(r.rush.winT, r.rush.engagedT + loose);
     return (A.dodge > 0 && dodgeStep(state, A, r, dt)) || (A.wash > 0 && washStep(state, A, r, dt));
   }
   if (state.phase !== "live") return false;
@@ -1134,12 +1142,12 @@ export function freeRush(state, r, dt) {
   const m = man(state, D, r);
   const edge = edgeOf(D, r);
   if (m.on === null) m.on = D.awake + (edge ? DEFEND.edgeRead : DEFEND.rushRead) * vary(r);
-  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape)))) return (D.dodge > 0 && dodgeStep(state, D, r, dt)) || (D.wash > 0 && washStep(state, D, r, dt));
+  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape) || loose >= 0))) return (D.dodge > 0 && dodgeStep(state, D, r, dt)) || (D.wash > 0 && washStep(state, D, r, dt));
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
 
   if (b && rs.phase === "engaged") {
     if (m.win0 === null) m.win0 = rs.winT;
-    const due = t + shedTime(state, D, r);
+    const due = t + (loose >= 0 ? Math.min(loose, shedTime(state, D, r)) : shedTime(state, D, r));
     if (m.shedAt === null || due < m.shedAt) m.shedAt = due;
     const rate = 1 + state.pocketCollapse * 0.8 + state.qbDrift * 0.6 * (rs.edge ? 1 : 0.2);
     rs.engagedT += dt * rate;
@@ -2609,7 +2617,7 @@ function runTackle(state, kit) {
     if (edge && g <= DEFEND.squeezeReach && (qb.x - d.x) * edge > 0 && !(d.blockedUntil > t)) return { by: d, oob: true };
     if (d.tackleCd && t < d.tackleCd) continue;
     let make;
-    if (g <= reach) make = 1 - clamp(missChance(state, D, d, DEFEND.runMiss, DEFEND.runMissSide) * (body ? solidTune(state, "runMiss", DEFEND.bRunMiss) : 1), 0, DEFEND.missMax);
+    if (g <= reach) make = 1 - clamp(missChance(state, D, d, DEFEND.runMiss, DEFEND.runMissSide) * (body ? DEFEND.bRunMiss : 1), 0, DEFEND.missMax);
     else if (g < dive && speedOf(d) > (body ? (D.men[d.id] && D.men[d.id].ctl ? DEFEND.bDiveFrom : 4.5) : 5) && !(d.blockedUntil > t)) {
       const closing = (qb.x - d.x) * (qb.vx - d.vx) + (qb.y - d.y) * (qb.vy - d.vy) < -0.5;
       if (closing) continue;

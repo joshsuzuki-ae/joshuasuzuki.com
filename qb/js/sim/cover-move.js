@@ -21,7 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE } from "./cover-space.js";
+import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE, chaseAim } from "./cover-space.js";
 import { gapOf } from "./solid-read.js";
 import { COVERAGES } from "./defense.js";
 
@@ -1418,6 +1418,11 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
     BALL.vEnd = clamp(need, 1.5, COVER.ballEnd);
     BALL.speed = Math.min(BALL.speed, Math.max(need * 1.3, 3));
     if (inStride(state, d, tx, ty, remain, dt)) return;
+    if (state.solid) {
+      const q = chaseAim(state, d, tx, ty, remain, a.speed * COVER.ballPace);
+      tx = q.x;
+      ty = q.y;
+    }
   }
   steer(d, tx, ty, dt, BALL);
 }
