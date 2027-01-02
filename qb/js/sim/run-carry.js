@@ -5,6 +5,7 @@
 import { solidStep } from "./solid.js";
 import { liftFights, endFights } from "./line-fight.js";
 import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay } from "./carry-lanes.js";
+import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -871,6 +872,7 @@ export function createCarry(state, run) {
     if (W) endWay(state, W);
     film.done = true;
     state.phase = "dead";
+    if (state.solid) endSolid(state);
     if (R.back) rb.faceTarget = null;
     endFit(state);
     if (state.fightSim) endFights(state);
