@@ -154,6 +154,9 @@ test("a touchdown plays on into the end zone, at any pace and size", () => {
     Object.assign(R.app.loopReplay, { i: 5, hold: 0 });
     R.draw();
     assert.ok(R.d.cut && !R.d.loose, "a scrub goes back to the tape");
+    // The next showing starts from the whistle again.
+    Object.assign(R.app.loopReplay, { i: SCORE.last, hold: 1 });
+    R.draw();
   }
 });
 
