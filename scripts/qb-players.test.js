@@ -2569,6 +2569,9 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
 // quarterback, a long way back (11 yd from him at most, 23 yd or more up
 // the field from the scorer), to react where they stand. A play where the
 // nearest teammate is 25 yd off shows nobody coming to him.
+// With `together`, that many pairs of those men by the quarterback stand
+// within 3.5 yd of each other at the whistle. They react where they stand,
+// so they are most of the men side by side after a touchdown.
 const SCORES = {
   td: { los: 70, concept: "verts", coverage: "cover1", seed: 2, at: 1.6, which: 0, type: "bullet" },
   int: { los: 35, concept: "flood", coverage: "cover3", seed: 1, at: 2.8, which: 1, type: "lob" },
@@ -2640,7 +2643,7 @@ function shownFrom(J, ex, ey) {
   const line = Math.max(J.arms[0].sh[2], J.arms[1].sh[2]);
   return J.arms.some((a) => a.hand[2] > top || (a.hand[2] > line && (across(a.hand) < lo || across(a.hand) > hi)));
 }
-function scoringSnap(m, kind) {
+function scoringSnap(m, kind, together = 0) {
   const ends = (c) => {
     const state = m.engine.createSnap(scoreSetup(m, c));
     m.engine.command(state, { type: "snap" });
@@ -2651,7 +2654,10 @@ function scoringSnap(m, kind) {
     const mates = (hero.side === "O" ? state.offense : state.defense).filter((p) => p !== hero);
     const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     if (mates.filter((p) => far(p, hero) < 15).length < 2) return false;
-    return kind !== "td" || mates.filter((p) => p !== state.qb && far(p, state.qb) < 11 && hero.y - p.y > 23).length >= 3;
+    if (kind !== "td") return true;
+    const back = mates.filter((p) => p !== state.qb && far(p, state.qb) < 11 && hero.y - p.y > 23);
+    const pairs = back.reduce((n, a, i) => n + back.slice(i + 1).filter((b) => far(a, b) <= 3.5).length, 0);
+    return back.length >= 3 && pairs >= together;
   };
   if (ends(SCORES[kind])) return SCORES[kind];
   for (let seed = 1; seed <= 40; seed++)
@@ -2850,7 +2856,7 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
   // The touchdown from the cameras and from the quarterback's own eyes,
   // and the interception.
   for (const [kind, eyed] of [["td", false], ["td", true], ["int", false]]) {
-    const c = scoringSnap(m, kind);
+    const c = scoringSnap(m, kind, 4);
     const state = m.engine.createSnap(scoreSetup(m, c));
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
@@ -3266,6 +3272,8 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
   // with the ball: 10 seen (1 after an interception, 3 after a touchdown).
   // Men by the quarterback who showed a hand from behind: all but one of
   // three, on each touchdown.
+  // Frames of two men side by side: four pairs of the men by the
+  // quarterback stand so at the whistle of the touchdown picked.
   assert.ok(seen.joined >= 4 && seen.stayed >= 6 && seen.left >= 25 && seen.sulked >= 1 && seen.beside > 5000 && seen.threw >= 6 && seen.behind >= 4 && seen.next > 1500 && seen.made.size === 3, JSON.stringify({ ...seen, made: [...seen.made] }));
 });
 

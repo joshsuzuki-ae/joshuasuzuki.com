@@ -8,6 +8,7 @@ import { createSnap, command, step, autoThrowType } from "../../qb/js/sim/engine
 import { createGame, snapSetup, recordSnap } from "../../qb/js/sim/game.js";
 import { dailyRequest } from "../../qb/js/app/daily-request.js";
 import { unpack } from "../../qb/js/app/first-snaps.js";
+import { GOAL_OPP } from "../../qb/js/sim/field.js";
 import { SNAP_OPTIONS } from "../../qb/fp/js/options.js";
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "qb", "data", "first-snaps");
@@ -124,6 +125,21 @@ export function playedSnaps(count = 300) {
     if (p) out.push(p);
   }
   cache = out;
+  return out;
+}
+
+// Up to `count` touchdowns, from the same snaps moved to the opponent's 5.
+// Few first snaps start near the end zone, so 300 of them hold about three
+// touchdowns and sometimes none. From the 5 about half of them score.
+export function touchdowns(snaps, count = 3, tries = 40) {
+  const los = GOAL_OPP - 5;
+  const out = [];
+  for (let i = 0; i < tries && out.length < count; i++) {
+    const { date, book, game, scenario } = snaps[i % snaps.length];
+    const near = { ...scenario, los, togo: GOAL_OPP - los, analysis: null, analysisPromise: null };
+    const p = playOne({ date, book, game, scenario: near }, "answer", i);
+    if (p && p.state.result.td) out.push(p);
+  }
   return out;
 }
 
