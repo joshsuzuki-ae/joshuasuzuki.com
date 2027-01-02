@@ -26,6 +26,7 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
+import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -221,7 +222,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function around(a, b) {
     const list = [];
     for (const p of everyone()) {
-      if (p === a || p === b || gapOf(p, a) > 3.2 * scale) continue;
+      if (p === a || p === b || gapOf(p, a) > 3.2 * scale || fitted(b, p.id)) continue;
       const P = shown.get(p.id);
       if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
       const d = back(p.id), x = p.x / scale + (d ? d[0] : 0), y = p.y / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
