@@ -1,0 +1,19 @@
+/* The Snap armed button fills while it waits on pre-snap motion (js/hud/snap-wait.js). */
+body.fp .fp-stage .ps-btn.go.wait[data-fill] {
+  overflow: hidden;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hud-accent) 34%, transparent) var(--sw, 0%), var(--hud-accent-soft) var(--sw, 0%));
+}
+body.fp .fp-stage .ps-btn.go.wait[data-fill]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--sw, 0%);
+  height: 4px;
+  background: var(--hud-accent);
+  pointer-events: none;
+}
+body.fp .fp-stage .ps-btn.go.wait[data-fill] .ps-sub {
+  color: var(--hud-text);
+  opacity: 1;
+}

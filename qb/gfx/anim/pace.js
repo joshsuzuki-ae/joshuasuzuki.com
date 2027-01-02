@@ -192,6 +192,7 @@ export function createPace(core, { lean = false } = {}) {
     else if (!huddle && (mk !== mark || s.call !== call || s.concept !== concept)) stir = STIR;
     mark = mk; call = s.call; concept = s.concept;
     if (stir > 0) stir -= dt;
+    if (huddle && !broke && f.huddleBreak && f.huddleBreak.t >= 0) broke = true;
     if (huddle && !broke && s.offense) for (let i = 0; i < s.offense.length; i++) { const p = s.offense[i]; if (p.vx || p.vy) { broke = true; break; } }
     calm = pace.lean && go && phase === "presnap" && !replay && !f.tape && !s.tape && !broke && stir <= 0 && avg < SLOWEST;
   }
