@@ -22,7 +22,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", ctl: "gfx/anim/ball.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js",
-    field: "js/sim/field.js", body: "js/sim/ball-body.js", loose: "js/gameday/solid-loose.js", motion: "js/gameday/motion.js",
+    field: "js/sim/field.js", body: "js/sim/ball-body.js", meet: "js/sim/catch-body.js", loose: "js/gameday/solid-loose.js", motion: "js/gameday/motion.js",
     tail: "fp/js/incompletion-tail.js", read: "gfx/anim/layers/deflect/read.js",
     shape: "gfx/anim/layers/deflect/shape.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", trunk: "gfx/anim/layers/catch/body.js",
   };
@@ -34,8 +34,11 @@ test.before(async () => {
 });
 
 // A flat throw down the field with one linebacker standing in its way.
-function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false, turn = 0, run = 0, looks = 0 } = {}) {
-  const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY;
+// `rolls` fixes the dice drawn for him (ball-body.js launchBody). `alone`
+// keeps his back turned and leaves the catch to the receiver, who would
+// otherwise sometimes be contested by him.
+function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false, turn = 0, run = 0, looks = 0, rolls = null, alone = false } = {}) {
+  const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY, B = M.meet.CATCH_BODY;
   const s = createSnap({ seed: 42, knobs: M.knobs.KNOBS, los: 30, ballX: M.field.FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
   for (let i = 0; i < 80; i++) step(s, DT);
@@ -57,10 +60,13 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, sta
   b.x = x; b.y = y; b.releaseT = s.t;
   delete b.meet;
   s.reaches = []; s.ballTouch = null;
-  const was = { pick: F.pick, sure: F.sure, lookShare: F.lookShare };
+  const was = { pick: F.pick, sure: F.sure, lookShare: F.lookShare }, reach = B.reach;
   Object.assign(F, { pick, sure, lookShare: looks });
+  if (alone) B.reach = -1;
   M.body.launchBody(s, b, { targetId: r.id });
-  return { s, lb, r, x: lb.x, y: lb.y, facing: lb.facing, stay: stay && { x: lb.x, y: lb.y, vx: 0, vy: 0 }, run, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
+  if (rolls) Object.assign(b.lane.men.find((q) => q.id === lb.id), rolls);
+  const held = { x: lb.x, y: lb.y, vx: 0, vy: 0, ...(alone ? { facing: lb.facing } : {}) };
+  return { s, lb, r, x: lb.x, y: lb.y, facing: lb.facing, stay: stay && held, run, hide: new Set(others.map((p) => p.id)), done: () => { Object.assign(F, was); B.reach = reach; } };
 }
 
 function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
@@ -209,7 +215,8 @@ test("a reach told at the last moment starts from where he is", () => {
 });
 
 test("a ball picked in the lane is caught where it was met", () => {
-  const o = watch({ pick: 5, off: 0.1, z: 1.1 }, { after: 0.8 });
+  // (Even a sure catch is held 85% of the time, and less at the fingertips.)
+  const o = watch({ pick: 5, off: 0.1, z: 1.1, rolls: { u: 0.2, keep: 0.1 } }, { after: 0.8 });
   const k = o.S.s.ballTouch;
   assert.ok(k && k.lane && !k.out, JSON.stringify(k));
   assert.equal(o.met.mode, "held");
@@ -281,7 +288,7 @@ test("a defender who guards his helmet with his hands is not foreseen taking a b
 });
 
 test("a defender with his back turned looks round for the ball, and is not foreseen taking it on the body", () => {
-  const back = { off: 0.1, at: 19.8, len: 22, z: 1.3, sure: -1, stay: true, turn: Math.PI, looks: 1 };
+  const back = { off: 0.1, at: 19.8, len: 22, z: 1.3, sure: -1, stay: true, turn: Math.PI, looks: 1, alone: true, rolls: { go: 0.5, v: 0.5, w: 0.5 } };
   const S = staged(back), { s, lb } = S, b = s.ball;
   try {
     const m = b.lane.men.find((q) => q.id === lb.id), now = back.at / 28 - 0.15;

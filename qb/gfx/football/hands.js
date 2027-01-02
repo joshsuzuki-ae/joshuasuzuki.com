@@ -4,7 +4,9 @@
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
 import { rollAt, rateAt } from "./spiral.js";
 import { createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
-import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
+import { GRAVITY, SET, gapOf, midOf, plainPose } from "./stage.js";
+import { heldLength, eyesLength, broadcastBall } from "./ball-size.js";
+import { snapSize, outward, leadOn } from "./ball-size-ease.js";
 import { turningTake, createTurnAim, createRound, roundAngle, roundSnap, clearOfEye } from "./snap-turn.js";
 
 export function createHands() {
@@ -66,9 +68,9 @@ export function createHands() {
         const nose = swing(pose.nose, endToward(hi.ballPose, pose.nose).nose, smooth((k - 0.6) / 0.4) * 0.85);
         pose = { nose, lace: square(nose, carry(pose.lace, pose.nose, nose)) };
       }
-      const held = hi.ballSize || full * 0.72;
-      // Coming at the eye it keeps its size until it is close.
-      const size = own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
+      const held = hi.ballSize || heldLength(c.ballK, c.scale);
+      // Coming at the eye it takes up its held size over the whole way.
+      const size = own && !broadcastBall(c.ballK, c.scale) ? snapSize(snap.size, held, k) : own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
       o.snapping = true; o.vel = round ? sub(bent(Math.min(1, k + 0.02)), bent(Math.max(0, k - 0.02))).map((x) => x / (0.04 * T)) : own ? eyesSnapVel(snap.from, chest, to, k, T, GRAVITY) : vel; o.grip = smooth((k - 0.85) / 0.15); o.eyes = inEyes ? smooth((k - 0.5) / 0.5) : 0;
       return { stage: "snap", out: { at, pose, size } };
     },
@@ -85,7 +87,7 @@ export function createHands() {
     // comes into these hands: `take` for createTake().start() or null,
     // `entry` for createSettle().start().
     hold(c, stage, arrive) {
-      const { b, holder, who, hi, fresh, last, inEyes, dt, now, full, o } = c;
+      const { b, holder, who, hi, fresh, last, inEyes, dt, now, o } = c;
       const carried = b.state === "carried";
       take.see(c);
       const changed = !fresh && last.stage !== stage;
@@ -96,7 +98,7 @@ export function createHands() {
       const hv = c.velOf(who);
       // A body with no socket holds it a touch lower in first person.
       const at = inEyes && !hi.ballPose ? [hi.ball[0], hi.ball[1], hi.ball[2] - 0.025] : hi.ball;
-      const size = hi.ballSize || full * 0.72;
+      const size = hi.ballSize || heldLength(c.ballK, c.scale);
       const own = inEyes && hi.ballPose && c.seenGrip && c.seenGrip.locked ? c.seenGrip : null;
       const held = own && own.show ? { nose: sock.nose, lace: turn(sock.lace, sock.nose, own.show) } : sock;
       const came = changed ? arrive({ at, pose: held, size }, hv) : null;
@@ -137,8 +139,9 @@ export function createHands() {
     // joined partway (shot.seen false) needs shot.path set here.
     // { since, passer, flip }
     begin(c, shot, { since }) {
-      const { last, full } = c;
-      shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall * (c.seenGrip ? c.seenGrip.grow : 1) : full * 0.72;
+      const { last } = c;
+      shot.old = broadcastBall(c.ballK, c.scale);
+      shot.s0 = shot.seen ? last.size : shot.eyes ? eyesLength(1, c.eyesBall) * (c.seenGrip ? c.seenGrip.grow : 1) : heldLength(shot.old ? c.ballK : c.scale, c.scale);
       shot.locked = !!(shot.seen && shot.eyes && c.seenGrip && c.seenGrip.locked);
       shot.grip = since - c.dt;
       shot.gripAt = shot.seen ? last.at : null;
@@ -186,7 +189,9 @@ export function createHands() {
       const off = sub(from, arc.at(0));
       const keep = length(off) > (eyesThrow ? 5 : 2.5 * c.scale) ? [0, 0, 0] : off;
       shot.path = drawnPath(arc, { lag, offset: keep, over: span * (eyesThrow ? 0.6 : 0.8) });
+      if (eyesThrow && !shot.old && shot.st.flip) shot.path = leadOn(shot.path, arc, keep, span * 0.6);
       if (eyesThrow) shot.path = clearOfEye(c, shot.path);
+      if (eyesThrow && !shot.old && span < 0.3 && !shot.st.flip) shot.path = outward(c, shot.path);
       if (!shot.wound || shot.unfinished) return { over: Math.min(shot.wound ? 0.08 : 0.14, 0.6 * span), place: false };
       return null;
     },
