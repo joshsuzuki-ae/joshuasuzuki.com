@@ -107,7 +107,7 @@ function to(o, g, w, z = 1) {
 }
 const pulse = (u) => (u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2);
 // Where the defender holds the second man of a double team.
-const PAL = { skin: 0.05, out: 0.21, up: 0.03 };
+const PAL = { skin: 0.12, out: 0.12, up: -0.04 };
 const mid = (P) => mix(P.p[SIDES[0].arm.a], P.p[SIDES[1].arm.a], 0.5);
 
 export function runBlock(spec) {
