@@ -90,6 +90,7 @@ test("a defender who misses him goes by and costs him speed", () => {
   for (let i = 0; i < 40; i++) step(s);
   const d = s.defense.find((p) => p.pos === "LB");
   Object.assign(d, { x: s.qb.x + 0.1, y: s.qb.y + 1.1, vx: 0, vy: -3, down: 0.8 });
+  s.misses.push({ id: d.id, carrier: s.qb.id, t0: s.t, t1: s.t + 0.8, kind: "juke" });
   const was = speed(s.qb);
   let near = 9;
   let slow = was;
@@ -171,4 +172,21 @@ test("taking the drop up again past a teammate, he turns back smoothly", () => {
     assert.ok(!s.qb.solid.fixed, "the solver has him again");
   }
   assert.ok(n >= 3, `${n} drops resumed`);
+});
+
+test("a defender long down beside his way is no missed tackle", () => {
+  const s = snap(0);
+  for (const d of s.defense) d.down = 99;
+  move(s, 1, 0.6);
+  for (let i = 0; i < 150 && s.qb.y < s.los + 3; i++) step(s);
+  move(s, 0, 1);
+  for (let i = 0; i < 40; i++) step(s);
+  const d = s.defense.find((p) => p.pos === "LB");
+  Object.assign(d, { x: s.qb.x + 1.6, y: s.qb.y + 3, vx: 0, vy: 0 });
+  for (let i = 0; i < 40; i++) {
+    step(s);
+    assert.equal(s.qbBody.beat.length, 0);
+    assert.equal(s.qbBody.feel, null);
+  }
+  assert.ok(d.y < s.qb.y);
 });

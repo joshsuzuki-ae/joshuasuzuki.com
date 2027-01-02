@@ -7,6 +7,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { CONCEPTS, DROPS, dropFor } from "../qb/js/sim/offense.js";
 import { FIELD_WIDTH, END_LINE_OWN } from "../qb/js/sim/field.js";
 import { angleDiff } from "../qb/js/sim/geom.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import { FREE, freeOn, freeFrom, freeReady, startFree, freeMove, freeBrake, freeTrack, freePulls } from "../qb/js/sim/free-scramble.js";
 
 const UP = Math.PI / 2;
@@ -37,6 +38,18 @@ const stop = (s, sec = 1) => go(s, 0, 0, sec);
 const at = (s) => ({ x: s.qb.x, y: s.qb.y });
 const far = (s, o) => Math.hypot(s.qb.x - o.x, s.qb.y - o.y);
 const within = (v, lo, hi, what) => assert.ok(v >= lo && v <= hi, `${what}: ${v} not in ${lo}..${hi}`);
+// Whether he has run into a body since `t`.
+const bumped = (s, t = 0) => (s.bumps || []).some((b) => (b.a === s.qb.id || b.b === s.qb.id) && b.t0 >= t);
+// The same checks on the engine without solid bodies.
+function unsolid(fn) {
+  const was = SOLID.on;
+  SOLID.on = false;
+  try {
+    return fn();
+  } finally {
+    SOLID.on = was;
+  }
+}
 
 // At rest at the top of the drop. `room` moves him deep with space all round.
 function set(more, room = false) {
@@ -552,10 +565,15 @@ test("a sustained breakout leaves the drop at once and for good", () => {
     else assert.ok(gone.short > 1, key);
     go(s, 1, 0, FREE.brief + 0.05, 1);
     const o = at(s);
-    stop(s, 1.5);
+    // Turned aside by a body on the way out, he brakes over a stride.
+    const turned = bumped(s) || Object.keys((s.qbBody && s.qbBody.touch) || {}).length > 0;
+    stop(s, 0.6);
+    const rested = s.qb.y;
+    stop(s, 0.9);
     assert.deepEqual(s.free.abandoned, gone, key);
     assert.ok(!s.free.ride, key);
-    within(Math.abs(s.qb.y - o.y), 0, 0.1, `${key} stays`);
+    within(Math.abs(s.qb.y - o.y), 0, turned ? 0.75 : 0.1, `${key} stays`);
+    within(Math.abs(s.qb.y - rested), 0, 0.1, `${key} stays put once stopped`);
   }
   // Several brief ones add up.
   const s = opened({ formation: "ucDoubles" });
@@ -596,7 +614,8 @@ test("an assisted step up out of the drop goes as it does unsteered", () => {
         pre(s);
         climb(s, share);
         assert.equal(s.free.abandoned, null, what);
-        within(Math.abs(s.qb.y - plain.qb.y), 0, 0.25, `${what} depth`);
+        // Shifted aside, he may meet or miss a lineman the other didn't.
+        within(Math.abs(s.qb.y - plain.qb.y), 0, bumped(s) || bumped(plain) ? 0.5 : 0.25, `${what} depth`);
         assert.ok(s.qbSet && !s.scramble && s.platform === "set", what);
       }
     }
@@ -911,6 +930,7 @@ test("a boot steered along its path stays on schedule", () => {
 });
 
 test("his own blockers slow him a little and never hold him", () => {
+  // Without solid bodies he brushes through one.
   const through = (block) => {
     const s = set({}, true);
     go(s, 0, 1, 1);
@@ -928,10 +948,49 @@ test("his own blockers slow him a little and never hold him", () => {
     assert.ok(Math.abs(s.qb.x - x) < 1e-6);
     return { low, end: speed(s) };
   };
-  const free = through(false);
-  const held = through(true);
-  within(held.low / free.end, 0.8, 0.95, "slowed");
-  within(held.end / free.end, 0.99, 1.01, "slips free");
+  unsolid(() => {
+    const free = through(false);
+    const held = through(true);
+    within(held.low / free.end, 0.8, 0.95, "slowed");
+    within(held.end / free.end, 0.99, 1.01, "slips free");
+  });
+
+  // With them he glances off a blocker standing his ground and runs on.
+  const round = (off) => {
+    const s = set({}, true);
+    go(s, 0, 1, 1.2);
+    const b = s.blockers[0];
+    const o = at(s);
+    const v = speed(s);
+    const spot = { x: o.x + (off ?? 0), y: o.y + 2.5 };
+    let low = v;
+    let near = 9;
+    let bend = 0;
+    let i = 0;
+    for (; i < 150 && s.qb.y < o.y + 10; i++) {
+      if (off !== null) Object.assign(b, spot, { vx: 0, vy: 0 });
+      step(s);
+      low = Math.min(low, speed(s));
+      bend = Math.max(bend, Math.abs(s.qb.x - o.x));
+      if (off !== null) {
+        near = Math.min(near, far(s, b));
+        if (s.qbBody.touch[b.id]) Object.assign(spot, { x: b.x, y: b.y });
+      }
+    }
+    return { low: low / v, end: speed(s) / v, near, bend, t: i * DT };
+  };
+  const clear = round(null);
+  const square = round(0);
+  const glance = round(0.4);
+  for (const r of [square, glance]) {
+    assert.ok(r.near > 0.6, `came within ${r.near}`);
+    within(r.bend, 0.2, 1.3, "goes round him");
+    within(r.end, 0.97, 1.01, "runs on at full speed");
+  }
+  within(square.low, 0.45, 0.85, "slowed by a square hit");
+  within(square.t - clear.t, 0.05, 0.45, "seconds lost");
+  within(glance.low, 0.75, 0.98, "slowed a little by a glance");
+  assert.ok(glance.low > square.low && glance.t < square.t, "a glance costs less");
 });
 
 test("end line and sideline", () => {
@@ -1004,7 +1063,8 @@ test("assisted moves work after he has steered", () => {
   s = tapped();
   command(s, { type: "escape", dir: 1 });
   wait(s, 0.6);
-  go(s, 0, 1, 0.9);
+  // Up to the back of his own tackle.
+  go(s, 0, 1, 0.9, undefined, (q) => q.qb.vy > 6.5);
   assert.equal(s.escapeDir, 0);
   assert.ok(s.qb.vy > 6.5, "steering takes over at pace");
 

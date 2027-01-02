@@ -45,10 +45,11 @@ export const SCRAMBLE_RULES = {
   soft: 0.2, // yards before touching over which a hard hit is taken up
   softDec: 50, // yd/s per second it is taken up at
   glance: 0.4, // share of his share he takes in a glancing brush
-  turn: 0.7, // share of the speed lost into a body that goes on along it
-  turnSquare: 0.5, // share of that kept in a square hit
-  rub: 0.1, // share of the speed along a body lost for each share lost into it
+  turn: 0.85, // share of the speed lost into a body that goes on along it
+  turnSquare: 0.7, // share of that kept in a square hit
+  rub: 0.06, // share of the speed along a body lost for each share lost into it
   slide: 3.0, // yd/s he works off a shoulder at, held against it
+  slideOwn: true, // whether, just broken out of the drop, that is his own pace and not added to the body's
   slideAcc: 18, // yd/s per second he builds that at
   glide: true, // whether coming back round off a body is free of a cut's cost
   ownCut: true, // whether a cut the player has called stays his own through contact
@@ -61,6 +62,15 @@ export const SCRAMBLE_RULES = {
   jamOver: 0.4, // seconds that takes to be full
   squeeze: 0.86, // share of the gap left when he is squeezed through a tight hole
   hard: 9, // yd/s of closing speed that makes a full-force bump
+  openFor: 0.25, // seconds over which the full gap opens when he breaks out from under center
+  openFrom: 0.55, // yards kept off a teammate at the start of that
+  // Let go, he holds his ground against teammates who come into him.
+  stand: true,
+  standShare: 0.05, // share he takes off a free teammate then
+  standPair: 0.4, // and off one in a block
+  standRound: 1.6, // yd/s that teammate goes round him at
+  pressFor: 0.2, // seconds pressed up against a body near the line that commit him
+  pressNear: 1.5, // yards from the line within which that counts
   // Taking his drop up again after a brief breakout.
   back: true,
   backLook: 0.5, // seconds ahead a free teammate steers round him
@@ -81,6 +91,9 @@ export const SCRAMBLE_RULES = {
   carried: true, // whether pass blocks are left to the pocket's own code
   // Missed tackles.
   missNear: 2.4, // yards within which a defender going down missed him
+  missFor: 0.4, // seconds after the miss that it still counts as fresh
+  byGain: 1, // most yd/s going by adds to the pace he came with
+  byFloor: 3.5, // or to this, whichever is more
   byRoom: 0.1, // yards over the gap a beaten man goes by at
   byGap: 0.92, // share of the gap he is kept off at least
   byAcc: 40, // yd/s per second he is turned aside at
@@ -146,7 +159,9 @@ export const solidLanes = (state) => K.on && K.lanes && state.solid === 1;
 function afoot(state) {
   if (state.phase !== "live" || state.struggle || !state.ball || state.ball.state !== "held" || state.qbDown) return false;
   const f = state.free;
-  if (f) return f.broke !== null && !f.ride;
+  // An assisted step up out of the drop is the game's own footwork, left
+  // to the general solver as it is for a quarterback nobody steered.
+  if (f) return f.broke !== null && !f.ride && !(f.body && f.body.climb);
   if (state.drop && state.drop.run) return false;
   if (state.optionKeep) {
     const W = state.rpoRun && state.rpoRun.back && state.rpoRun.back.pass;
@@ -207,7 +222,8 @@ function roomFor(state, B, p) {
     if (!held(state, p)) return Math.min(gap, K.chase);
     return gap * lerp(1, K.squeeze, jamOf(B));
   }
-  const g = gap * lerp(1, K.squeeze, jamOf(B));
+  let g = gap * lerp(1, K.squeeze, jamOf(B));
+  if (B.open && state.t < B.open && p.pos === "OL") g = lerp(g, Math.min(g, K.openFrom), clamp((B.open - state.t) / K.openFor, 0, 1));
   const mesh = meshing(state, p);
   return mesh > 0 ? lerp(g, Math.min(g, K.mesh), mesh) : g;
 }
@@ -270,7 +286,6 @@ function rest(state, B) {
 
 // ------------------------------------------------------------ his feet
 
-// Contact has turned him onto (x, y).
 // Whether the player is in the middle of a cut he called himself. Contact
 // then neither takes that cut over nor spares him its cost.
 function cutting(state, B) {
@@ -284,6 +299,7 @@ function cutting(state, B) {
   return !G && !!k.cut && k.cutKeep < 0.93;
 }
 
+// Contact has turned him onto (x, y).
 function turned(state, B, x, y, on) {
   if (!K.glide || (!B.ux && !B.uy) || !state.free) return;
   if (!on && cutting(state, B)) return;
@@ -373,6 +389,8 @@ export function scrambleStep(state, dt, how) {
   if (!B.on) {
     B.on = true;
     B.spans.push({ t0: state.t, t1: null });
+    // Just off the snap under center he stands close behind his line.
+    B.open = state.t < 0.6 && state.clock && state.clock.kind === "center" ? state.t + K.openFor : 0;
     if (S) {
       // His feet are the player's, or his own lane's, from here.
       if (!S.blind) B.blind = S.blind = true;
@@ -617,6 +635,9 @@ function meet(state, B, p, dt, again) {
   if (!foe || mate) share *= lerp(K.glance, 1, clamp((square - 0.3) / 0.5, 0, 1));
   // A body gives ground at the hit and then digs in.
   if (wall) share = lerp(share, Math.max(share, K.dug), clamp((state.t - c.t0) / K.giveFor, 0, 1));
+  // Let go, he holds his ground: a teammate coming into him goes round.
+  const stands = K.stand && wall && !B.ux && !B.uy && !!state.free && (!foe || !!mate) && !(p.solid && (p.solid.fixed || p.solid.rail || p.solid.role === 5));
+  if (stands) share = Math.min(share, mate || foe || tieOf(p) != null ? K.standPair : K.standShare);
   if (down) share = 0.15;
   else if (loose) share = Math.min(share, 0.3);
   if (mesh > 0) share *= 1 - 0.8 * mesh;
@@ -627,6 +648,14 @@ function meet(state, B, p, dt, again) {
   if (!again && steer < -0.55 && state.t - c.t0 > 0.1) {
     c.side = -c.side;
     c.t0 = state.t;
+  }
+  // Standing, he lets a teammate by on the side that man is headed.
+  if (stands && !again) {
+    const by = -(rvx * -ny + rvy * nx);
+    if (Math.abs(by) > 0.4 && !c.by) {
+      c.side = by > 0 ? -1 : 1;
+      c.by = true;
+    }
   }
   const tx = -ny * c.side;
   const ty = nx * c.side;
@@ -640,16 +669,27 @@ function meet(state, B, p, dt, again) {
   if (close > allow) {
     const ex = close - allow;
     let theirs = ex * (1 - share);
-    const most = down || loose ? 6 : K.giveMost + 2 * jam;
+    const most = down || loose ? 6 : stands ? 4 : K.giveMost + 2 * jam;
     const given = Math.max(0, p.vx * nx + p.vy * ny);
     theirs = Math.min(theirs, Math.max(0, most - given) + (room < -0.1 ? 1 : 0));
-    if (theirs > 0) theirs *= freeTo(p, mate, nx, ny);
+    if (theirs > 0 && stands) {
+      // He can always pull up; only going back needs room behind him.
+      const pull = Math.min(theirs, his);
+      theirs = pull + (theirs - pull) * freeTo(p, mate, nx, ny);
+    } else if (theirs > 0) theirs *= freeTo(p, mate, nx, ny);
     const ours = ex - theirs;
     qb.vx -= nx * ours;
     qb.vy -= ny * ours;
     ox = nx * theirs;
     oy = ny * theirs;
-    if (!again && !down) {
+    if (stands && !again) {
+      const by = -(rvx * tx + rvy * ty);
+      if (by > -K.standRound) {
+        const dv = -Math.min(K.standRound + by, 14 * dt) * freeTo(p, mate, -tx, -ty);
+        ox += tx * dv;
+        oy += ty * dv;
+      }
+    } else if (!again && !down) {
       // Glancing off: some of what was lost goes on along the body, less
       // the squarer the hit, and rubbing costs a little of the rest.
       const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty;
@@ -664,8 +704,11 @@ function meet(state, B, p, dt, again) {
   // Held against him, he works off the shoulder.
   const into = B.ux * nx + B.uy * ny;
   if (!again && into > 0.15 && !down && mesh < 0.5) {
-    const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty;
     const top = (state.free && state.free.top) || 7;
+    // Just off his feet, as out of the drop, he doesn't add the pace of a
+    // body moving that way to his own.
+    const young = K.slideOwn && state.free && state.free.abandoned && state.t - state.free.abandoned.t < 0.6;
+    const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty + (young ? Math.max(0, p.vx * tx + p.vy * ty) : 0);
     const want = Math.min(top, K.slide + 1.5 * jam) * clamp(0.5 + into, 0, 1);
     if (along < want) {
       const dv = Math.min(want - along, K.slideAcc * dt);
@@ -699,7 +742,8 @@ function meet(state, B, p, dt, again) {
       c.fresh = false;
       if (c.hit > 0.6) {
         const force = clamp(c.hit / K.hard, 0, 1) * clamp(mass / 140, 0.7, 1.3);
-        const kind = c.hit < 1.5 || c.sq < 0.5 ? "brush" : "pile";
+        // A teammate walking into him where he stands only brushes by.
+        const kind = c.hit < 1.5 || c.sq < 0.5 || (stands && mine < 1.5) ? "brush" : "pile";
         c.bump = bump(state, qb, p, kind, nx, ny, c.hit, Math.max(kind === "pile" ? 0.3 : 0.1, force), c.side);
       }
     }
@@ -712,6 +756,19 @@ function meet(state, B, p, dt, again) {
     }
   }
   return touching || close > allow;
+}
+
+// Whether he has pressed on up against a body near the line long enough
+// to have committed. Solid bodies keep him further off the line itself.
+export function pressedUp(state) {
+  const B = state.qbBody;
+  if (!B || !B.on || !solidQb(state) || B.uy < 0.5 || state.los - state.qb.y > K.pressNear) return false;
+  for (const id in B.touch) {
+    const c = B.touch[id];
+    const p = state.byId[id];
+    if (p && p.y > state.qb.y && state.t - c.t < 0.05 && state.t - c.t0 >= K.pressFor) return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------------------ stepping aside
@@ -794,6 +851,22 @@ function stepAside(state, B, dt) {
 
 // ------------------------------------------------------------ missed tackles
 
+// Whether `d`, down, has just missed a tackle on the quarterback. A man
+// down for any other reason, or long since, is only a body to get by.
+function missedHim(state, d) {
+  const L = state.misses;
+  if (L) {
+    for (let i = L.length - 1; i >= 0; i--) {
+      const m = L[i];
+      if (state.t - m.t0 > K.missFor) break;
+      if (m.id === d.id && m.carrier === state.qb.id) return true;
+    }
+  }
+  // Misses kept off the record (tackleAttempt and checkSack in engine.js).
+  if (d.down > 0.6) return false;
+  return (d.tackleCd > state.t + 0.7 - K.missFor) || (!!d.missed && d.down > 0.5 - K.missFor && d.down <= 0.5);
+}
+
 function beaten(state, B, dt) {
   const qb = state.qb;
   for (let i = 0; i < NEAR.length; i++) {
@@ -805,7 +878,7 @@ function beaten(state, B, dt) {
     const rx = d.x - qb.x;
     const ry = d.y - qb.y;
     const g = len(rx, ry);
-    if (g > K.missNear) continue;
+    if (g > K.missNear || !missedHim(state, d)) continue;
     const sp = len(qb.vx, qb.vy);
     const hx = sp > 1 ? qb.vx / sp : B.ux || B.uy ? B.ux : cos(qb.facing);
     const hy = sp > 1 ? qb.vy / sp : B.ux || B.uy ? B.uy : sin(qb.facing);
@@ -932,6 +1005,14 @@ function goBy(state, B, m, d, dt) {
       qb.vx -= nx * (ex - theirs);
       qb.vy -= ny * (ex - theirs);
     }
+  }
+  // Going by turns his pace aside more than it adds to it.
+  if (m.top === undefined) m.top = Math.max(K.byFloor, len(v0x, v0y) + K.byGain);
+  const now = len(d.vx, d.vy);
+  const top = Math.max(m.top, len(v0x, v0y));
+  if (now > top) {
+    const k = top / now - 1;
+    push(d, d.vx * k, d.vy * k);
   }
   if (Math.abs(qb.vx - q0x) + Math.abs(qb.vy - q0y) > 0.05) turned(state, B, B.ux, B.uy, false);
   if (m.bump >= 0) {

@@ -39,7 +39,7 @@ import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
-import { solidQb, glideStep, leanOff } from "./solid-scramble.js";
+import { solidQb, glideStep, leanOff, pressedUp } from "./solid-scramble.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
 export const FREE = {
@@ -773,7 +773,7 @@ export function freeResume(state, mv, dt) {
   if (mv && readInput(mv).pace >= FREE.rideBreak) {
     k.spent += dt;
     // Pressed on up into the line, he has committed.
-    if (qb.vy > 0 && state.los - qb.y < FREE.briefNear) k.spent = Math.max(k.spent, FREE.brief);
+    if ((qb.vy > 0 && state.los - qb.y < FREE.briefNear) || (state.qbBody && pressedUp(state))) k.spent = Math.max(k.spent, FREE.brief);
     if (k.spent >= FREE.brief - 1e-6) {
       k.out = false;
       k.path = null;
