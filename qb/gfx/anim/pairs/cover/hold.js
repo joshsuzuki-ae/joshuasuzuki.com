@@ -24,7 +24,7 @@ export const COVER = {
   // defender may be going or pulling away.
   apart: 1.9, flee: 4.2, pull: 3.4,
   // The most either body is drawn off its spot, and the spacing kept.
-  leash: 0.7, fit: 1.0,
+  leash: 0.6, fit: 1.0,
   // Picking a man up: from how far, and how long he is held.
   reach: 1.4, hold: [0.8, 1.7],
   // Yards from the carrier within which a lineman looks for work, and
@@ -242,8 +242,8 @@ export function createCover() {
       if (c && !run && c.y - a.y > 8) continue;
       if (claimed(s, a.id, t)) continue;
       let best = null, bg = COVER.reach + (lead ? 0.15 : 0);
-      for (let k = 0; k < D.length; k++) {
-        const b = D[k];
+      for (let j = 0; j < D.length; j++) {
+        const b = D[j];
         if (Math.abs(b.x - a.x) > bg || Math.abs(b.y - a.y) > bg) continue;
         const g = gap(a, b);
         if (g >= bg || used.has(b.id) || !up(b) || b.id === read || b.side === "O") continue;

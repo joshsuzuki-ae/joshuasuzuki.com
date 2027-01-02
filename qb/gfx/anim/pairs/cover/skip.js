@@ -16,9 +16,10 @@ export function stepsOf(s, tape) {
   return fr;
 }
 
-// Whether the skipped stretch of `s` can be filled in. Only runs, whose
+// Whether the skipped stretch of `s` can be filled in: runs whose
+// fall is drawn from `s.tackle` outside this recording and whose
 // blocks are all in their records.
-export const fillable = (s, fr) => !!fr && !!s.run && !s.throwInfo && s.physics === 2 && !!s.runFit && Array.isArray(s.blocks) && Number.isFinite(s.yacStart) && !!s.byId && !!s.qb;
+export const fillable = (s, fr) => !!fr && !!s.run && !s.throwInfo && s.physics === 2 && !!s.runFit && Array.isArray(s.blocks) && Number.isFinite(s.yacStart) && !!s.byId && !!s.qb && !!s.tackle;
 
 // A stand-in for `s` that can be put at any recorded moment.
 export function createFill(s, fr, from) {

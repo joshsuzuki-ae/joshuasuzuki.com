@@ -131,10 +131,10 @@ export function roomFrom(W, it, x, y, k, out) {
     const d = hyp(dx, dy), want = 0.95 * k;
     if (d >= want) continue;
     if (d < 0.05) { dx = it.p.id < o.p.id ? -1 : 1; dy = 0; } else { dx /= d; dy /= d; }
-    const by = (want - d) * (W.taken.has(o.p.id) ? 0.9 : 0.5);
+    const by = (want - d) * 0.5;
     out[0] += dx * by; out[1] += dy * by;
   }
-  const l = hyp(out[0], out[1]), most = 0.4 * k;
+  const l = hyp(out[0], out[1]), most = 0.3 * k;
   if (l > most) { out[0] *= most / l; out[1] *= most / l; }
   return out;
 }
