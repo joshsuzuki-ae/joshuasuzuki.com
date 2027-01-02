@@ -5,13 +5,12 @@
 //           him a while longer, each pair letting go in its own time
 //   carry   a pair held at the handoff of an RPO whose line fired out
 //           stays together while the two are still together
-//   pick    a free lineman takes a free defender he meets: near the
-//           carrier after a catch, on a run, or leading a screen
+//   late    pairs clear of a tackle let go one after another as it begins
 //
 // `step(s, locked, host)` edits `locked` ({ a, b, run }) in place and adds
 // entries with `cover` set. One instance follows one play.
 import { LINERS, blocksOf, under, runRecord, tackling, tackleAt, fitOf, lateOf, measured, sinceOf } from "../runblock/read.js";
-import { gap, pace, slip, soon, parting, faces, driven, firesOut, lot, calledScreen, leads, releaseOf, spared, letThrough, screenRep } from "./read.js";
+import { gap, pace, slip, soon, parting, driven, firesOut, lot, calledScreen, leads, screenRep } from "./read.js";
 import { clamp, wrap } from "../math.js";
 
 const DT = 1 / 60;
@@ -32,16 +31,8 @@ export const COVER = {
   travel: 1.2,
   // The most either body is drawn off its spot, and the spacing kept.
   leash: 0.3, fit: 1.0,
-  // Picking a man up: from how far, how long he is held, and how squarely
-  // he must face the blocker (cosine).
-  reach: 1.3, hold: [0.8, 1.7], front: 0.6,
-  // Yards from the carrier within which a lineman looks for work, and
-  // within which a defender is left to make his play.
-  near: 14, clear: 2.8,
-  // Seconds a meeting must look good before it is taken, and before the
-  // same man takes another.
-  sure: 0.1, rest: 1.0,
-  most: 2,
+  // Yards from the carrier within which a defender is left to make his play.
+  clear: 2.0,
   // Seconds over which pairs still held when the tackle begins let go.
   late: 0.6,
   // Seconds after a pair on a run came apart within which it is not
@@ -65,9 +56,9 @@ const keyOf = (a, b) => `${a.id}|${b.id}`;
 const up = (p) => !!p && !(p.down > 0);
 
 export function createCover() {
-  const mine = new Map(); // key -> { a, b, why, t0, until, ax, ay, tech, A, B }
-  const was = new Map(); // pairs held on the tick before: key -> { a, b, t0, out }
-  const done = new Set(), rested = new Map(), waits = new Map(), barred = new Set();
+  const mine = new Map(); // key -> { a, b, why, t0, until, ax, A, B }
+  const was = new Map(); // pairs held on the tick before: key -> { a, b, t0, why }
+  const done = new Set(), barred = new Set();
   const used = new Set();
   let order = null, thrown = -1, last = false, dealt = 0, turn = 0;
 
@@ -82,7 +73,6 @@ export function createCover() {
   function focus(s) {
     if (s.phase === "yac") return s.byId[s.carrier] || null;
     if (s.phase === "air") return (s.ball && s.ball.target) || null;
-    if (s.phase === "live" && s.qbRunner) return s.qb;
     return null;
   }
   // Whether the defender is about to make a play on the ball.
@@ -101,17 +91,6 @@ export function createCover() {
     for (let i = L.length - 1; i >= 0; i--) { const r = L[i]; if (r && (r.by === id || r.on === id) && under(r, t)) return r; }
     return null;
   };
-  // Whether the simulation will soon give either man to someone else.
-  function spoken(s, a, b, t) {
-    const L = blocksOf(s);
-    for (let i = 0; i < L.length; i++) {
-      const r = L[i];
-      if (!r || r.t0 <= t || r.t0 > t + 0.5 || (r.by === a.id && r.on === b.id)) continue;
-      if (r.by === a.id || r.on === b.id) return true;
-    }
-    return false;
-  }
-
   // Whether the record now holding `a` on `b` follows an earlier hold
   // of theirs that came apart.
   function regrab(s, a, b, t) {
@@ -125,17 +104,13 @@ export function createCover() {
     return false;
   }
 
-  function begin(s, a, b, why, until, tech = null) {
+  function begin(s, a, b, why, until) {
     const dx = b.x - a.x, dy = b.y - a.y, g = hyp(dx, dy) || 1;
-    const m = { a, b, why, t0: s.t, until, tech, grip: 0.5, stay: 0, x0: (a.x + b.x) / 2, y0: (a.y + b.y) / 2, ax: Math.atan2(dy, dx), g: clamp(g, 0.8, 1.15), A: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, B: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, on: 0, ox: [0, 0, 0, 0] };
+    const m = { a, b, why, t0: s.t, until, grip: 0.5, stay: 0, x0: (a.x + b.x) / 2, y0: (a.y + b.y) / 2, ax: Math.atan2(dy, dx), g: clamp(g, 0.8, 1.15), A: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, B: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, on: 0, ox: [0, 0, 0, 0] };
     mine.set(keyOf(a, b), m);
     return m;
   }
-  function end(s, k, m) {
-    mine.delete(k);
-    done.add(k);
-    rested.set(m.a.id, s.t); rested.set(m.b.id, s.t);
-  }
+  const end = (k) => { mine.delete(k); done.add(k); };
 
   // Whether the two are moving as no pair held only for the picture
   // should: running, drawing apart, or one driving the other backward.
@@ -159,7 +134,7 @@ export function createCover() {
     const g = gap(a, b), most = COVER.apart + 0.15 * m.grip;
     if (g > most || soon(a, b, 0.25) > most + 0.15) return false;
     if (moving(m)) return false;
-    if (makesPlay(s, b, F, s.phase === "air" ? 2.5 : COVER.clear - 0.8)) return false;
+    if (makesPlay(s, b, F, s.phase === "air" ? 2.5 : COVER.clear)) return false;
     if (F && s.phase === "yac" && gap(a, F) < 1.6) return false;
     // One man gone through or round the other.
     if (g > 0.3 && Math.abs(wrap(Math.atan2(b.y - a.y, b.x - a.x) - m.ax)) > 0.9) return false;
@@ -266,25 +241,19 @@ export function createCover() {
         const late = lateOf(fitOf(s)) || s.yacStart || t;
         if (t - late < 0.4) { const u = lot(s, a.id, "carry"); m = begin(s, a, b, "carry", t + 0.5 + 0.9 * u); m.grip = u; }
       }
-      if (m && !keeps(s, m, F)) end(s, k, m);
+      if (m && !keeps(s, m, F)) end(k);
     }
 
     for (const [k, m] of mine) {
       if (used.has(m.a.id) || used.has(m.b.id)) {
         const same = locked.some((q) => q.a === m.a && q.b === m.b);
         if (same) { mine.delete(k); continue; }
-        end(s, k, m); continue;
+        end(k); continue;
       }
-      if (over ? !(t < m.late) || !up(m.a) || !up(m.b) || tackling(s, m.b.id, t) || (host.taken && (host.taken(m.a.id) || host.taken(m.b.id))) || gap(m.a, m.b) > COVER.apart + 0.2 || moving(m) : !keeps(s, m, F)) { end(s, k, m); continue; }
+      if (over ? !(t < m.late) || !up(m.a) || !up(m.b) || tackling(s, m.b.id, t) || (host.taken && (host.taken(m.a.id) || host.taken(m.b.id))) || gap(m.a, m.b) > COVER.apart + 0.2 || moving(m) : !keeps(s, m, F)) { end(k); continue; }
       used.add(m.a.id); used.add(m.b.id);
       locked.push({ a: m.a, b: m.b, run: true, cover: m });
     }
-
-    // New meetings.
-    const run = !!s.run && ph === "yac";
-    // Where the simulation plans the blocking of a run, its records say who takes whom.
-    const open = !over && ((run && !fitOf(s)) || (after && ph === "yac") || (ph === "live" && !!S) || (ph === "air" && !!S));
-    if (open) pick(s, locked, host, F, run, S, out);
 
     was.clear();
     for (const q of locked) {
@@ -294,61 +263,8 @@ export function createCover() {
     return locked;
   }
 
-  function pick(s, locked, host, F, run, S, out) {
-    const t = s.t, ph = s.phase, read = spared(s) || (out ? s.conflictId : null);
-    let n = 0;
-    for (const m of mine.values()) if (m.why === "pick") n++;
-    if (n >= COVER.most) return;
-    const c = ph === "yac" ? F : null;
-    if (ph === "yac" && (!c || c.side !== "O")) return;
-    const O = s.offense, D = s.defense;
-    for (let i = 0; i < O.length; i++) {
-      const a = O[i];
-      if (a.pos !== "OL" || used.has(a.id) || !up(a) || a.id === s.carrier) continue;
-      if (t - (rested.get(a.id) ?? -9) < COVER.rest) continue;
-      const lead = !!S && leads(s, a);
-      if (ph !== "yac" && !run) {
-        // Before the catch only a lineman leading a screen.
-        if (!lead || t < releaseOf(s) + 0.4) continue;
-      }
-      if (c && gap(a, c) > (run ? 14 : COVER.near)) continue;
-      if (c && !run && c.y - a.y > 8) continue;
-      if (claimed(s, a.id, t)) continue;
-      if (pace(a) > 2) { waits.delete(a.id); continue; }
-      let best = null, bg = COVER.reach;
-      for (let j = 0; j < D.length; j++) {
-        const b = D[j];
-        if (Math.abs(b.x - a.x) > bg || Math.abs(b.y - a.y) > bg) continue;
-        const g = gap(a, b);
-        if (g >= bg || used.has(b.id) || !up(b) || b.id === read || b.side === "O") continue;
-        if (done.has(keyOf(a, b)) || t - (rested.get(b.id) ?? -9) < COVER.rest) continue;
-        if (letThrough(s, b) || (b.ai && b.ai.optionRead)) continue;
-        if (g < 0.6 || pace(b) > 1.6 || slip(a, b) > 1.8 || soon(a, b, 0.4) > 1.45 || driven(a, b) > 0.6) continue;
-        // Only a man he meets from the front, standing ahead of him.
-        if (faces(b, a) < COVER.front || faces(a, b) < 0 || b.y < a.y - 0.2) continue;
-        if (c && !run && gap(a, c) > gap(b, c) + 0.8) continue;
-        if (claimed(s, b.id, t) || makesPlay(s, b, F, COVER.clear)) continue;
-        if (spoken(s, a, b, t)) continue;
-        if (host.skip && (host.skip(a.id) || host.skip(b.id))) continue;
-        best = b; bg = g;
-      }
-      if (!best) { waits.delete(a.id); continue; }
-      let w = waits.get(a.id);
-      if (!w || w.b !== best) waits.set(a.id, (w = { b: best, t }));
-      if (t - w.t < COVER.sure) continue;
-      waits.delete(a.id);
-      const [lo, hi] = COVER.hold;
-      const m = begin(s, a, best, "pick", t + lo + (hi - lo) * lot(s, a.id, "hold"), run ? "drive" : "screen");
-      m.grip = 0.5 + 0.5 * lot(s, a.id, "grip");
-      used.add(a.id); used.add(best.id);
-      locked.push({ a, b: best, run: true, cover: m });
-      if (++n >= COVER.most) return;
-    }
-  }
-
   return {
-    step, spots, mine,
-    of: (k) => mine.get(k) || null,
-    reset() { mine.clear(); was.clear(); done.clear(); rested.clear(); waits.clear(); barred.clear(); order = null; thrown = -1; last = false; },
+    step, spots,
+    reset() { mine.clear(); was.clear(); done.clear(); barred.clear(); order = null; thrown = -1; last = false; },
   };
 }

@@ -88,22 +88,15 @@ test("a held pair lets go once it moves off together or the defender is driven b
   assert.equal(held(0, 2), 0);
 });
 
-test("a lineman near the carrier picks up a free defender from the front, never one about to tackle", () => {
-  const run = (more, def = {}) => {
-    const s = field({ phase: "yac", carrier: "o_X", throwInfo: { t: 1 }, blocks: [], ...more });
-    for (const d of s.defense) { d.rush.phase = "free"; d.y += 20; }
-    Object.assign(s.byId.o_RT, { x: 28, y: 43 }); Object.assign(s.byId.d_RE, { x: 27.5, y: 44, ...def });
-    const C = M.hold.createCover();
-    let got = [];
-    for (let i = 0; i < 20; i++) { s.t += DT; got = C.step(s, [], {}); }
-    return got;
-  };
-  const got = run({});
-  assert.equal(got.length, 1);
-  assert.equal(got[0].cover.why, "pick");
-  assert.equal(run({ breakdowns: [{ id: "d_RE", t0: 1.5, t1: 4 }] }).length, 0);
-  assert.equal(run({}, { facing: 1.57 }).length, 0, "not from behind");
-  assert.equal(run({}, { vy: 4, facing: 1.57 }).length, 0, "not one running off");
+test("pairs clear of a tackle let go one after another", () => {
+  const s = field({ phase: "yac", carrier: "o_X", blocks: [] }), C = M.hold.createCover(), ends = {};
+  C.step(s, locked(s), {});
+  s.tackle = { t0: s.t, by: "d_LE", helpers: [] };
+  for (let i = 0; i < 60; i++) { s.t += DT; for (const q of C.step(s, [], {})) ends[q.a.id] = s.t; }
+  const t = Object.values(ends).sort();
+  assert.equal(ends.o_LT, undefined, "the tackler's pair is let go at once");
+  assert.equal(t.length, 3);
+  assert.ok(t[2] - t[0] > 0.3, `let go at ${t}`);
 });
 
 test("free linemen reach for a free defender and lead a screen in a blocking posture", () => {

@@ -253,7 +253,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     return { now, was, late: prior };
   }
 
-  function start(key, kind, a, b, prox = false, cov = null) {
+  function start(key, kind, a, b, prox = false) {
     const block = kind === "block", two = [a, b], inp = (p) => (block ? man(p) : last.get(p.id) || man(p));
     // After the whistle the renderer may already show its own fall, so
     // tackles start from the pose before it. A man coming out of another
@@ -303,7 +303,6 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const L = lines ? boundsOf(s) : null;
       Object.assign(spec, { bounds: L && { lo: L.lo / scale, hi: L.hi / scale }, avoid: memory.avoid, spot: L ? (s.los + (asPlayed(s.result).yards || 0)) / scale : undefined });
     }
-    if (cov) { o.cover = cov; if (cov.tech) spec.tech = cov.tech; spec.cover = cov.why; }
     o.c = createContact(approach, spec);
     o.pre = pre;
     if (o.c.core.steps) for (const m of o.meta) m.steps = o.c.core.steps;
@@ -353,7 +352,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   }) : null;
   let look = null, showing = null;
   const covers = cover && runBlocks && extras ? createCover() : null;
-  const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; }, skip: (id) => !released(id) || loose.has(id) || (!!look && !look(id)) };
+  const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; } };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -628,7 +627,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const key = `${a.id}|${b.id}`, o = pairs.get(key);
       now.add(key);
       // `turn`: pass protection that has become a run block.
-      if (!o || o.c.outcome || (turn && !o.c.core.tech)) start(key, "block", a, b, !!run, cov || null);
+      if (!o || o.c.outcome || (turn && !o.c.core.tech)) start(key, "block", a, b, !!run);
       else if (cov) o.cover = cov;
       else { o.prox = !!run; if (o.cover) o.cover = null; }
     }
@@ -969,7 +968,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
         if (who) for (const p of who.side === "D" ? [who, ...s.offense] : [who, ...s.defense]) if (!h.has(p.id) && gapOf(p, who) <= 4 * scale) note(p.id);
         // And blockers about to meet a man.
         if (s.phase !== "dead") for (const o of s.offense) {
-          if (h.has(o.id) || !(o.block || o.screenBlock || (opts.runBlocks !== false && (runPlay(s) || (opts.cover && s.phase === "yac" && o.pos === "OL")) && /^(OL|TE|FB)$/.test(o.pos))) || (slots.has(o.id) && !slots.get(o.id).edit)) continue;
+          if (h.has(o.id) || !(o.block || o.screenBlock || (opts.runBlocks !== false && runPlay(s) && /^(OL|TE|FB)$/.test(o.pos))) || (slots.has(o.id) && !slots.get(o.id).edit)) continue;
           for (const d of s.defense) if (gapOf(o, d) < 2.6 * scale && !slots.has(d.id)) { if (!h.has(o.id)) note(o.id); if (!h.has(d.id)) note(d.id); }
         }
         hist = [h, hist[0]]; gap = lastT === null ? DT : t - lastT;
