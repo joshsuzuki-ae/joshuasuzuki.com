@@ -1086,12 +1086,13 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
       if (C.two >= 1 && solo <= 0.01) C.one = -1;
     }
     const ideal = [S.at[0] * sx * A, clamp(raw[1], -1.1 * A, 0.95 * A), S.at[2] * A];
-    const room = C.quick > 0.5 ? 0 : ROOM;
+    const duel = C.duel && C.duel.on ? C.duel.w : 0;
+    // A shared ball is met a little nearer the chest.
+    const room = C.quick > 0.5 ? 0 : ROOM * (1 - 0.2 * duel);
     // Over the shoulder, where the drawn ball follows the hands, they hold
     // nearer the spot beside the helmet.
     const over = S === OVER, follow = over && !C.beaten ? 0.6 - 0.4 * C.room : 0.6;
     // (A defender stretches a little further for a ball that bends less to him.)
-    const duel = C.duel && C.duel.on ? C.duel.w : 0;
     const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : C.def && C.g.true ? 0.16 : 0.06 + 0.1 * C.past + 0.1 * duel) * A * C.lock, room);
     if (over) reachOut(goal, sx, A, C.lock * (1 - duel));
     // Just short of a ball that gets by him.
