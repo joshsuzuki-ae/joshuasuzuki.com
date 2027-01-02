@@ -9,6 +9,7 @@ import { tapeEase } from "./ease.js";
 import { sidelineCatch } from "./layers/catch/sideline.js";
 import { rememberApart } from "../../js/gameday/tape-kept.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
+import { trimsRoom } from "./solid-room.js";
 import { createAvoid } from "./avoid.js";
 import { createLanes } from "./lanes.js";
 import { rememberLanes } from "./tape-kept-lanes.js";
@@ -127,7 +128,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     if (around) around(list, ctx, scale, dt, !!ctx.snap || first || rewound);
     const give = clear && loose && !ctx.huddle;
     if (!give || ctx.snap || first) { aside.men.clear(); aside.bodies.length = 0; }
-    if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play) });
+    if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play), solid: trimsRoom(play) });
     aside.bodies.length = 0;
     wasLoose = loose;
     lying.length = 0;
@@ -165,5 +166,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie, watch: apart.watch, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
+  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
 }

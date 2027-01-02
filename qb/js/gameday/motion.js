@@ -4311,7 +4311,8 @@ export function createApart(posed = false) {
       // so plays without a freed rusher follow the exact baseline path.
       let freePairs = null;
       let pairOfBlocker = null;
-      if (apart) {
+      const sheds = guard.sheds;
+      if (apart && sheds) {
         for (const it of list) {
           if (it.p.rush && it.p.rush.phase === "free" && it.pose && (it.pose.freed || it.pose.airFree)) {
             if (!freePairs) {
@@ -4334,14 +4335,14 @@ export function createApart(posed = false) {
       if (apart) {
         // (A rusher going by the man he has beaten is drawn to one side of
         // where he is put, before anyone is eased off anyone. BY.)
-        for (const it of list) {
+        if (sheds) for (const it of list) {
           const to = it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.gives);
           if (to) [it.x, it.y] = [it.x + to[0] * scale, it.y + to[1] * scale];
         }
         // A freely scrambled quarterback stays where he is.
         for (const it of list) if (it.pose && it.pose.room) { roomFor = it; break; }
         const only = guarded ? guard.kept : null;
-        if (guarded) guard.begin(list, cut);
+        if (guarded) guard.begin(list);
         if (roomFor) {
           const was = roomFor.fixed;
           roomFor.fixed = true;
@@ -4376,9 +4377,9 @@ export function createApart(posed = false) {
         const wx = it.x - it.ox;
         const wy = it.y - it.oy;
         // (The two of them move as fast as a man steps to one side.)
-        const liveFreed = (it.pose && it.pose.freed) || null;
+        const liveFreed = (sheds && it.pose && it.pose.freed) || null;
         const steps = (liveFreed && liveFreed.by) || null;
-        const going = !!(steps || (it.pose && it.pose.beaten));
+        const going = !!(steps || (sheds && it.pose && it.pose.beaten));
         const eDt = pDt;
         if (!cut && o && eDt <= 0) {
           if (it.glide) it.glide = null;
@@ -5695,9 +5696,8 @@ export function createApart(posed = false) {
     // How far he was drawn eased off where he is put on the last frame
     // ([dx, dy]), if he was drawn.
     get: (id) => drawn.get(id) || off.get(id),
-    // The play being drawn (solid-drawn.js), and what a posing renderer saw.
+    // The play being drawn (solid-drawn.js).
     frame: guard.frame,
-    watch: guard.watch,
     // How fast that was going ([x, y] yards a second), for a blocker
     // stepping aside: createAfter has him slow from it.
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,

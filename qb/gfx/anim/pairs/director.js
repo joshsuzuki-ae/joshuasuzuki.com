@@ -24,6 +24,7 @@ import { floorFeet } from "./fight/rep/floor.js";
 import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay, oddsOf } from "./sim-adapter.js";
 import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js";
 import { spanOf, spotSpan, shove } from "./space.js";
+import { ROOM, trimsRoom, trimStep } from "../solid-room.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
@@ -468,9 +469,17 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
   }
 
+  // Where a neighbour stands, for trimming a step aside on solid snaps.
+  const spot = [0, 0];
+  const spotOf = (q) => {
+    const P = shown.get(q.id);
+    if (P) { spot[0] = P.p[1][0]; spot[1] = P.p[1][1]; return spot; }
+    if (q.down > 0) return null;
+    spot[0] = q.x / scale; spot[1] = q.y / scale; return spot;
+  };
   // A free man beside a pair gives a little ground.
   function giveWay() {
-    const push = new Map(), all = everyone();
+    const push = new Map(), all = everyone(), trim = trimsRoom(s);
     for (const o of pairs.values()) {
       if (o.kind !== "block") continue;
       const on = ramp(o.n, 0, 12) * (o.c.kept ? o.c.share : 1), S = [null, null];
@@ -479,7 +488,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const U = under(p.id);
         if (!U) continue;
         // The second man of a double team fits in hip to hip.
-        const slack = o.c.core.mate && o.c.core.mate(p) ? -0.3 : 0.06;
+        const slack = o.c.core.mate && o.c.core.mate(p) ? -0.3 : trim ? ROOM.slack : 0.06;
         for (let k = 0; k < 2; k++) {
           const v = shove(U, S[k] || (S[k] = spanOf(o.c.poses[k])), 0, 0, slack);
           if (!v) continue;
@@ -490,7 +499,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
     }
     for (const [id, q] of push) {
-      const [dx, dy] = clampLen([q.x, q.y, 0], 0.35), e = edits.get(id);
+      let [dx, dy] = clampLen([q.x, q.y, 0], 0.35);
+      const e = edits.get(id), U = trim && under(id);
+      if (U) [dx, dy] = trimStep(s.byId[id], U.a[0], U.a[1], dx, dy, ROOM.give, all, spotOf);
       if (e && e.best >= 0) { e.ox += dx; e.oy += dy; e.join *= 1 - 0.5 * ramp(hypot2(q.x, q.y), 0.2, 0.5); } else want(id, "rush", "space", q.who, q.at, { dx, dy });
     }
   }
@@ -499,7 +510,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // beside the pile and reaches over it.
   function crowd() {
     const { c, a: A, b: Bm, sides } = fall, rest = c.core.rest || c.poses, t = c.t;
-    const take = fall.take, lying = rest.map(span), clear = take ? 0.7 : 0.8;
+    const take = fall.take, lying = rest.map(span), trim = trimsRoom(s), clear = trim ? ROOM.clear : take ? 0.7 : 0.8;
     const mid = [(rest[0].p[1][0] + rest[1].p[1][0]) / 2, (rest[0].p[1][1] + rest[1].p[1][1]) / 2];
     // Men still letting go of a block or a set give way too, where the fall is in sight.
     // Before the whistle another block may take him up from where that left him.
@@ -557,6 +568,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       // Round a pile that forms while they are still running, a shorter
       // step aside, taken up gradually.
       if (take) [dx, dy] = clampLen([dx, dy, 0], 0.8 * ramp(t, -0.2, 0.5));
+      if (trim) [dx, dy] = trimStep(p, at[0], at[1], dx, dy, ROOM.crowd, everyone(), spotOf, (q) => q === A || q === Bm || (take && take.ids.has(q.id)));
       if (hypot2(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
