@@ -31,6 +31,10 @@ export function thrownFor(up, tall = 0) {
   return (1 - 0.6 * high) * (1 - 0.5 * tall) - 0.9 * high * tall;
 }
 
+// The same for the stand-in hands under center, whose places were laid
+// out for a depth factor of 1. They go out about as far as the carry's do.
+export const underDepth = (size, L) => depthFor(size, L) / (1 + (BASE - 1) * Math.min(1, fullness(size, L)));
+
 // Factor on depth for an upright phone, whose narrow picture a true-size
 // ball would otherwise fill.
 export const tallDepth = (size, L, tall) => 1 - (0.15 - 0.04 * Math.min(1, fullness(size, L))) * tall;

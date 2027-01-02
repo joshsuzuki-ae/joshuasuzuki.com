@@ -34,7 +34,7 @@ export const MEET = key({
 
 // Pulled in toward the belly.
 export const PULL = key({
-  at: [0.16, -0.93, 0.9], grip: DRAWING,
+  at: [0.16, -0.9, 0.9], grip: DRAWING,
   nose: [-0.45, -0.75, 0.45], over: [-0.88, 0.35, 0.15],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
@@ -43,14 +43,14 @@ export const PULL = key({
 // attitude, turned a little with his shoulders as on the drop.
 const carried = (k) => key({ ...k, curl: CARRY.curl }, { r: CARRY.r, l: CARRY.l });
 export const GATHER = carried({
-  at: [0.33, -0.895, 1.02],
+  at: [0.33, -0.865, 1.1],
   nose: [-0.21, -0.96, 0.14], over: [-0.92, 0, -0.38],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });
 
 // Held at the belly before and after a fake.
 export const BELLY = key({
-  at: [0.08, -0.88, 0.95], grip: OFFERING,
+  at: [0.08, -0.85, 0.95], grip: OFFERING,
   nose: [0.1, -0.95, 0.25], over: [-0.9, 0.05, 0.4],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
@@ -59,12 +59,12 @@ export const BELLY = key({
 // broadside between the hands.
 export const OFFER = {
   1: key({
-    at: [0.88, -0.85, 1.0], grip: OFFERING_RIGHT,
+    at: [0.88, -0.82, 1.0], grip: OFFERING_RIGHT,
     nose: [-0.32, -0.93, 0.17], over: [-0.85, 0.28, 0.45],
     hang: [[0.75, -0.62, -0.25], [0.05, -0.9, -0.42]], twist: -0.5, lean: 0.2,
   }),
   "-1": key({
-    at: [-0.82, -0.85, 1.0], grip: OFFERING,
+    at: [-0.82, -0.82, 1.0], grip: OFFERING,
     nose: [0.45, -0.88, 0.12], over: [-0.8, -0.42, 0.5],
     hang: [[-0.05, -0.9, -0.42], [-0.75, -0.62, -0.25]], twist: 0.5, lean: 0.2,
   }),

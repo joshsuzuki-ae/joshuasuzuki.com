@@ -24,7 +24,7 @@ export { GRIP };
 // a little back and the laces turned away under the fingers. Both thumbs
 // lie on the near side.
 export const CARRY = {
-  at: [0.33, -0.89, 1.0],
+  at: [0.33, -0.86, 1.0],
   ...facing([-0.2, -0.975, 0.1], GRIP, [-0.88, 0, -0.47]),
   r: GRIP, l: STEADY,
   pole: [n([0.45, -0.9, -0.1]), n([-0.55, -0.8, -0.25])], curl: [0.25, 0.25],
@@ -48,13 +48,13 @@ export const CATCH = {
 // and leaned a little, a hand either side. By the time his body is back
 // in view the stand-in hands (anim/under/) have brought it to the carry.
 export const UNDER = {
-  ...CARRY, at: [0.2, -0.93, 0.96],
+  ...CARRY, at: [0.2, -0.9, 0.96],
   ...facing([-0.38, -0.9, 0.2], GRIP, [-0.88, 0.1, -0.45]),
 };
 
 // Held out to the back at the mesh in both hands, in the same grip.
 export const MESH = {
-  at: [0, -0.82, 0.97],
+  at: [0, -0.78, 0.92],
   ...rolledBy(facing([0.1, -0.95, 0.2], GRIP, [-0.88, 0, -0.47]), -30),
   r: GRIP, l: STEADY,
   pole: [n([0.6, -0.8, -0.1]), n([-0.6, -0.8, -0.1])], curl: [0.25, 0.25],
@@ -163,7 +163,7 @@ export const THROWS = {
 // pushed out underhand. `push` is where it leaves them.
 const cupped = attitude([0, 0.1, 1], [-0.87, 0.5, -0.05]);
 export const SHOVEL = {
-  at: [0, -0.86, 0.94], push: [0, -0.73, 1.12], ...cupped,
+  at: [0, -0.83, 0.94], push: [0, -0.73, 1.12], ...cupped,
   ...shovelGrips(cupped),
   pole: [n([0.55, -0.85, -0.1]), n([-0.55, -0.85, -0.1])], curl: [0.1, 0.1],
   body: [0, -0.03, 0], twist: 0, lean: 0.22, roll: 0,

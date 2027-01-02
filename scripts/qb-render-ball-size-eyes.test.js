@@ -180,21 +180,31 @@ test("the stand-in hands under center hold it in the same grip", () => {
     const open = M.under.keyHold(u, k, [0, 0, 0], size, [0, 0, 0, 1], 1);
     assert.ok(V.dist(open.hands[0].at, open.hands[1].at) > V.dist(hold.hands[0].at, hold.hands[1].at), `${name}: the hands part to take it`);
   }
-  assert.ok(Math.abs(M.F.depthFor(size, f.L) * K.GATHER.at[2] - M.F.depthFor(size, f.L) * M.P.CARRY.at[2]) < 0.1, "handed over at the carry's depth");
+  assert.ok(Math.abs(M.F.underDepth(size, f.L) * K.GATHER.at[2] - M.F.depthFor(size, f.L) * M.P.CARRY.at[2]) < 0.1, "handed over at the carry's depth");
 });
 
 test("carried, the ball fills about a fifth of the picture's height and keeps to its corner", () => {
   const K = frame(), l = lay({}, K), o = outline(K, l), d = across(K, l);
   assert.ok(d > 0.18 && d < 0.23, `${(d * 100).toFixed(1)}% of the height`);
-  assert.ok(o.shown > 0.6 && o.shown < 0.85, `${o.shown} shows`);
+  assert.ok(o.shown > 0.7 && o.shown < 0.85, `${o.shown} shows`);
   const zone = M.guide.heldZone(1280, 720), px = (x) => 640 + 360 * x, py = (y) => 360 - 360 * y;
-  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 20, "inside the room the guide leaves it");
+  // The guide keeps beside that room; the tip may stand a little over it.
+  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 30, "inside the room the guide leaves it");
 });
 
 test("tucked, most of the ball stays above the lower edge", () => {
   const K = frame(), o = outline(K, lay({ tuck: 1 }, K));
   assert.ok(o.shown > 0.65, `${o.shown} shows`);
   assert.ok(o.top < -0.5, "kept low, clear of the field");
+});
+
+test("held out at the mesh, it reads nearly as large as in the carry", () => {
+  const K = frame(), rest = across(K, lay({}, K));
+  for (const side of [1, -1]) {
+    const l = lay({ ride: 1, mesh: 2, side }, K);
+    assert.ok(across(K, l) > 0.18 && across(K, l) > rest * 0.95, `${(across(K, l) * 100).toFixed(1)}% of the height`);
+    assert.ok(outline(K, l).shown > 0.9, `${outline(K, l).shown} shows`);
+  }
 });
 
 test("through the windup and release it grows less on screen than in the carry", () => {

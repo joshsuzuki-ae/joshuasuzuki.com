@@ -26,7 +26,7 @@ import { createTurnedFake } from "./turned.js";
 import { COCKED, foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
 import { clockOf, meshOf } from "../sim-read.js";
 import { timed, createDrop, readDrop, createMesh, readMesh, PULL as BACK, fakeSide } from "../layers/eyes/timing.js";
-import { depthFor } from "../layers/eyes/ball-size-frame.js";
+import { underDepth } from "../layers/eyes/ball-size-frame.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
 // Seconds after the snap at which the ball reaches the hands, is pulled
@@ -182,7 +182,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
   // further off, smaller, and to the right of the thumb stick.
   function spot(V, a) {
     const f = T.f, size = T.plain / T.k;
-    const z = a[2] * f.L * depthFor(size, f.L) * lerp(1, 1.12, V.tall);
+    const z = a[2] * f.L * underDepth(size, f.L) * lerp(1, 1.12, V.tall);
     const x = a[0] * V.wide + V.aside * (1 - smooth(0.3, 0.8, Math.abs(a[0])));
     return qv(V.turn, [-x * T.tv * z, (a[1] + V.lift * lerp(0.6, 1, smooth(-0.8, -0.92, a[1]))) * T.tv * z, z]);
   }
