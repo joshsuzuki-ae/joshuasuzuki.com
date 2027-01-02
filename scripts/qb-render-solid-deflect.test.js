@@ -24,6 +24,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", ctl: "gfx/anim/ball.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js",
     field: "js/sim/field.js", body: "js/sim/ball-body.js", loose: "js/gameday/solid-loose.js", motion: "js/gameday/motion.js",
     tail: "fp/js/incompletion-tail.js", read: "gfx/anim/layers/deflect/read.js",
+    shape: "gfx/anim/layers/deflect/shape.js", sk: "gfx/anim/skeleton.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -33,7 +34,7 @@ test.before(async () => {
 });
 
 // A flat throw down the field with one linebacker standing in its way.
-function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false } = {}) {
+function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false, turn = 0, run = 0 } = {}) {
   const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY;
   const s = createSnap({ seed: 42, knobs: M.knobs.KNOBS, los: 30, ballX: M.field.FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
@@ -47,7 +48,7 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, sta
   const others = [...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== r && p !== lb);
   others.forEach((p, i) => Object.assign(p, { x: 4 + (i % 10) * 4.5, y: y + 45 + (i > 9 ? 5 : 0), vx: 0, vy: 0 }));
   Object.assign(r, { x, y: y + len, vx: 0, vy: 0 });
-  Object.assign(lb, { x: x + off, y: y + at, vx: 0, vy: 0, facing: -Math.PI / 2, faceTarget: { x, y } });
+  Object.assign(lb, { x: x + off, y: y + at - run * (at / 28), vx: 0, vy: run, facing: -Math.PI / 2 + turn, faceTarget: turn ? { x: x + off + 10 * Math.sin(turn), y: y + at - 10 * Math.cos(turn) } : { x, y } });
   b.target = { x, y: y + len, z };
   b.T = len / 28; b.dist = len; b.t = 0;
   b.releaseZ = b.z = b.catchZ = z;
@@ -59,7 +60,7 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, sta
   const was = { pick: F.pick, sure: F.sure };
   Object.assign(F, { pick, sure });
   M.body.launchBody(s, b, { targetId: r.id });
-  return { s, lb, r, stay: stay && { x: lb.x, y: lb.y, vx: 0, vy: 0 }, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
+  return { s, lb, r, x: lb.x, y: lb.y, facing: lb.facing, stay: stay && { x: lb.x, y: lb.y, vx: 0, vy: 0 }, run, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
 }
 
 function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
@@ -69,7 +70,7 @@ function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
   try {
     for (let i = 0; i < 400 && since < after; i++) {
       now += dt; acc += dt;
-      while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else { M.engine.step(s, DT); if (S.stay) Object.assign(lb, S.stay); } if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
+      while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else { M.engine.step(s, DT); if (S.stay) Object.assign(lb, S.stay); if (S.run) Object.assign(lb, { x: S.x, y: (S.y += S.run * DT), vx: 0, vy: S.run, facing: S.facing }); } if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
       const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra };
       const d = core.update(frame), ball = motion.step(frame, d, VIEW);
       assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
@@ -138,6 +139,27 @@ test("hands go up before the ball, meet it, and it flies on loose", () => {
   assert.ok(o.film.tail.touch);
   const g = M.motion.deadBall(o.S.s, 0.9), t = M.tail.sampleTailBall(o.film.tail, 0.9);
   assert.ok(g.loose && Math.hypot(g.x - t.x, g.y - t.y) < 0.05);
+});
+
+test("every tip is met by an arm stretched clear of the body, and held out after", () => {
+  // Square on, high, off to a side, and side-on while running away.
+  const cases = [{ off: 0.1, z: 1.4 }, { off: 0.4, z: 1.8 }, { off: 0.9 }, { off: -0.5, z: 1.8, turn: 1.6, run: 4 }, { off: 0.4, z: 1.4, turn: -1.6 }];
+  for (const c of cases) {
+    let met = null, held = 0;
+    const o = watch(c, { after: 0.6, each({ d, m, since }) {
+      if (since < 0 || !m.deflect || !m.deflect.on) return;
+      const B = M.shape.shapeOf(m), h = d.info.get(m.id).hands, k = m.frame.k;
+      const arms = [0, 1].map((i) => { const A = m.sk.sides[i]; return { ext: dist(M.sk.P(m.fk, A.arm.a), M.sk.P(m.fk, A.hand)) / (A.arm.lu + A.arm.ll), room: M.shape.gapTo(B, h[i]) / k }; });
+      const a = m.deflect.one >= 0 ? arms[m.deflect.one] : arms[0].room > arms[1].room ? arms[0] : arms[1];
+      if (!met && m.deflect.u >= 0) met = a;
+      if (met && a.ext > 0.75 && a.room > 0.2) held += DT;
+    } });
+    const k = o.S.s.ballTouch, what = JSON.stringify(c);
+    assert.ok(k && k.kind === "tip", `${what}: ${JSON.stringify(k)}`);
+    assert.ok(met && met.ext > 0.85 && met.room > 0.25, `${what}: ${JSON.stringify(met)}`);
+    assert.ok(held > 0.3, `${what}: held ${held}`);
+    assert.ok(o.hand < 0.25, `${what}: hand ${o.hand}`);
+  }
 });
 
 test("a miss still shows the attempt", () => {

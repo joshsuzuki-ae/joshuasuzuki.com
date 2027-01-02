@@ -13,6 +13,8 @@ export const DEFLECT = {
   lead: 0.36, // seconds before the ball arrives that the hands go up
   least: 0.14, // the quickest they go up when told late
   recover: 0.6, // seconds to come back down
+  show: 0.85, // the same after a reach in the lane, which is held out longer
+  stretch: 0.96, // share of his arm's length a lane reach puts out
   hop: 0.5, // highest jump, rig units
   step: 0.4, // most he shifts toward a ball he meets, rig units
   bend: 1.1, // most the drawn ball leaves the touch point to meet him

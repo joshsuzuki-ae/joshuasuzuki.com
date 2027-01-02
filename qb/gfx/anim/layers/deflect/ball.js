@@ -132,7 +132,7 @@ function aimAt(c, shot, F) {
   else {
     const r = hitReach(s, s.t);
     if (r) { id = r.id; e = meeting(b, r, M0, s.t).e; }
-    if (!r || e - F.since > 0.05) {
+    if (!r || (r.kind !== "lane" && e - F.since > 0.05)) {
       const q = bodyAhead(c, F);
       if (q && (!r || q.e < e)) { id = q.id; e = q.e; }
     }
@@ -161,7 +161,7 @@ function fit(c, shot, F, inner) {
   // The way onto him begins once it is known where he will meet it.
   if (!A.set) A.from = Math.max(A.from, Math.min(A.show - 0.05, F.since - c.dt));
   // No further off its line than it has time to go cleanly.
-  const over = Math.max(0, A.show - A.from), body = D.part === "helmet" || D.part === "body";
+  const over = Math.max(0, A.show - A.from), body = (D.part === "helmet" || D.part === "body") && (D.style === "struck" || D.ahead || D.struck);
   const most = Math.min(DEFLECT.bend, body ? Math.max(0.2, 28 * over * over) : Math.max(0.45, 40 * over * over)) * c.scale;
   const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), most);
   // Followed no faster than keeps the line clean, closing in at the end.
@@ -321,7 +321,7 @@ export function deflectLoose(inner) {
       if (k.lane && fall.L && (u >= 0 || fall.way)) {
         // Met without warning: from where it was drawn flying.
         const was = fall.L.path(Math.max(fall.L.since, fall.show)), off = sub(along(fall.p0, gap, 1), was), n = length(off);
-        const body = k.part === "helmet" || k.part === "body";
+        const body = (k.part === "helmet" || k.part === "body") && k.kind !== "tip";
         const most = (body ? (fall.way ? 0.15 + 5 * (fall.show - fall.L.since) : 0.3) : 0.5) * scale;
         if (n > most) gap = sub(along(was, off, most / n), fall.p0);
       }
