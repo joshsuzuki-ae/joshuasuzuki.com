@@ -38,7 +38,7 @@ function put(p, at, off = 0, back = false) {
 }
 const park = (p) => Object.assign(p, { x: 45, y: 95, vx: 0, vy: 0 });
 
-function fire(S, dist, seed = 1, z = null) {
+function fire(S, dist, seed = 1, z = null, keep = false) {
   const { s, r } = S;
   s.reaches = [];
   s.ballTouch = null;
@@ -53,7 +53,11 @@ function fire(S, dist, seed = 1, z = null) {
     b.vz0 = 0.5 * 10.73 * b.T;
     b.apex = z + (b.vz0 * b.vz0) / (2 * 10.73);
     s.reaches = [];
+    // (Unless asked, the passer leaves it where it was put.)
+    const skim = FLIGHT_BODY.skim;
+    if (!keep) FLIGHT_BODY.skim = 0;
     launchBody(s, b, opts);
+    FLIGHT_BODY.skim = skim;
   }
   return b;
 }
@@ -108,6 +112,49 @@ test("a ball through a body always touches it, and drops off where it met", () =
   fly(S, S.lb);
   assert.equal(S.s.ballTouch.part, "helmet");
   assert.ok(S.s.ballTouch.out.vz > 0);
+});
+
+test("a defender who sees a ball coming at him gets his hands to it", () => {
+  const S = stage();
+  for (const [at, facing] of [[14, -Math.PI / 2], [14, 0], [16.7, -Math.PI / 2], [4, 0]]) {
+    put(S.lb, at, 0.1, true);
+    S.lb.facing = facing;
+    const b = fire(S, 18, 3, 1.2);
+    b.lane.men.find((q) => q.id === S.lb.id).u = 0.999; // his own play would miss
+    const res = fly(S, S.lb);
+    assert.equal(res && res.kind, "tipped", `${at} ${facing}`);
+    assert.equal(S.s.ballTouch.kind, "tip");
+    assert.ok(S.s.ballTouch.part.startsWith("hand"));
+    assert.equal(S.s.reaches.length, 1);
+    assert.equal(S.s.reaches[0].hit, true);
+    assert.ok(S.s.reaches[0].t - S.s.reaches[0].t0 > 0.1);
+    const o = S.s.ballTouch.out;
+    assert.ok(Math.hypot(o.vx, o.vy) <= FLIGHT_BODY.tipMost + 1e-9);
+  }
+});
+
+test("the passer lifts a ball over a helmet he can clear", () => {
+  const S = stage();
+  const over = (p, at, dist) => {
+    put(p, at, 0.05, true);
+    const T = fire(S, dist).T;
+    const t = (T * at) / dist;
+    const z = topOf(p) - 0.1 - 0.5 * 10.73 * t * (T - t);
+    const b = fire(S, dist, 1, z, true);
+    assert.ok(S.s.throwInfo.lane && S.s.throwInfo.lane.lift > 0, `${at}`);
+    assert.ok(b.catchZ <= Math.max(z, FLIGHT_BODY.skimTo) + 1e-9);
+    assert.equal(fly(S, p), null);
+    park(p);
+  };
+  over(S.lb, 12, 14);
+  S.dl.rush.phase = "free";
+  over(S.dl, 4, 6);
+  // One the passer couldn't clear, a free rusher bats.
+  put(S.dl, 4, 0.05);
+  fire(S, 6, 1, 1.3);
+  assert.equal(fly(S, S.dl).kind, "batted");
+  assert.equal(S.s.ballTouch.kind, "bat");
+  assert.equal(S.s.reaches[0].hit, true);
 });
 
 test("hands go up early, and whether they get there follows reach, facing and time", () => {
