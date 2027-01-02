@@ -105,6 +105,21 @@ export const SETTLE = {
   dragFor: 0.25, // after this many seconds of it
 };
 
+// A block that holds gives only so much ground. A beaten one and a draw's
+// rushers still come on.
+export const ANCHOR = {
+  on: true,
+  give: 0.6, // yards a pair may be driven back from the deepest it got
+  two: 0.3, // and a double team
+  lost: 1.3, // and a beaten block
+  vary: 0.3, // how much more or less each pair gives
+  most: 0.8, // yd/s back at most while it has all of that left
+  lostMost: 1.6, // and a beaten block
+  push: 3, // yd/s on for each yard it has been carried past that
+  acc: 10, // yd/s per second it digs in at
+  join: 0.25, // yards more reach for the second man of a double team
+};
+
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${what}`);
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
 
@@ -544,6 +559,7 @@ function engage(state, fit, m, d) {
   const p = state.byId[m.id];
   const q = state.byId[d.id];
   m.since = state.t;
+  if (!d.by.length) d.top = q.y;
   const l = dist(p, q) || 1;
   m.ox = (p.x - q.x) / l;
   m.oy = (p.y - q.y) / l;
@@ -776,6 +792,18 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     vx += c.x * 3;
     vy += c.y * 3;
   }
+  const A = ANCHOR;
+  if (A.on && state.solid && d.lvl === 0 && !(S.kind === "draw" && d.role === "rush")) {
+    // He digs in before he is walked back.
+    if (!(d.top >= q.y)) d.top = q.y;
+    const give = (m.lost ? A.lost : two ? A.two : A.give) * (1 + (m.luck - 0.5) * 2 * A.vary);
+    const left = give - (d.top - q.y);
+    const least = left > 0 ? -(m.lost ? A.lostMost : A.most) * Math.min(1, left / 0.3) : Math.min(1.5, -left * A.push);
+    if (vy < least) {
+      vy = least;
+      if (q.vy < least - 0.3) acc = Math.max(acc, A.acc);
+    }
+  }
   ease(q, vx, vy, dt, acc);
   face(q, bodyOf(state, fit, m));
   if (q.rush) q.rush.engagedT += dt;
@@ -977,7 +1005,8 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
 
   if (q) {
     const gap = dist(p, q);
-    if (gap < B.touch + (d.lvl === 0 ? 0 : 0.1) && t >= m.rest) return engage(state, fit, m, d);
+    const join = d.by.length && ANCHOR.on && state.solid ? ANCHOR.join : 0;
+    if (gap < B.touch + (d.lvl === 0 ? 0 : 0.1) + join && t >= m.rest) return engage(state, fit, m, d);
     // Aim at the half of him he means to take.
     let ax = q.x + q.vx * 0.25;
     let ay = q.y + q.vy * 0.25 - 0.6;
