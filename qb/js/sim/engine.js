@@ -1,7 +1,7 @@
 import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { feelPush, markStep } from "./route-run.js";
-import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
+import { catchBodyStep, arriveCatch, savedPick, closeContest } from "./catch-body.js";
 import { endSolid } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
@@ -6024,6 +6024,7 @@ export function screenCue(state) {
 
 function airStep(state, dt) {
   const contest = inFlightContest(state, state.rng);
+  if (contest && state.solid) closeContest(state);
   if (contest) {
     if (state.screen && state.screen.rules) judgeScreen(state, false, null);
     if (contest.kind === "int" && !rightReadOnTime(state)) {

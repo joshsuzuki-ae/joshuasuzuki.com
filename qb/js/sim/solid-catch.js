@@ -9,9 +9,13 @@ export const CATCH_RULES = {
   on: true,
   fight: 0.8, // share of two free bodies' gap the target and his defender keep
   clear: 0.05, // yards more than that gap anyone else keeps off the target
+  share: 0.15, // share of a crossing the target takes while the ball is far off
+  near: 0.6, // seconds before arrival from which he takes none
   hold: 0.25, // seconds after the catch that the pair may still be that close
 };
 
+// A defender in a block, on the ground or rushing is someone else's.
+const free = (state, d) => covering(d) && !(d.down > 0) && !(d.blockedUntil > state.t) && !(d.solid && d.solid.tie !== null);
 const covering = (d) => !(d.rush && d.rush.phase !== "dropped");
 
 // The defender playing the ball with the target: the one the plan names,
@@ -22,7 +26,7 @@ function foeOf(state, r) {
   let best = null;
   let least = 2.5;
   for (const d of state.defense) {
-    if (!covering(d)) continue;
+    if (!free(state, d)) continue;
     const g = Math.sqrt((d.x - r.x) * (d.x - r.x) + (d.y - r.y) * (d.y - r.y));
     if (g < least) {
       least = g;
@@ -47,11 +51,11 @@ export function catchRule(state, a, b, how, out) {
   if (!R.on || !ball || !ball.targetId || ball.throwaway || how !== "play") return false;
   if (state.phase === "yac") {
     const M = ball.meet;
-    if (!M || !M.def || state.t - M.at > R.hold) return false;
+    if (!M || !M.def || state.tackle || state.t - M.at > R.hold) return false;
     if (!((a.id === M.def && b.id === M.rec) || (b.id === M.def && a.id === M.rec))) return false;
     // Eased back out to arm's length as the run begins.
     const u = Math.min(1, Math.max(0, (state.t - M.at) / R.hold));
-    out.gap = gapOf(a, b) * (R.fight + (1 - R.fight) * u);
+    out.gap = Math.min(0.6, gapOf(a, b)) * (R.fight + (1 - R.fight) * u);
     out.give = a.id === state.carrier ? 0.2 : 0.8;
     out.avoid = false;
     out.kind = "";
@@ -64,13 +68,17 @@ export function catchRule(state, a, b, how, out) {
     // Two defenders going for it: the one playing it has the right of way.
     const M = ball.meet;
     if (M && M.def && a.side === "D" && b.side === "D" && (a.id === M.def || b.id === M.def)) {
+      const o = a.id === M.def ? b : a;
+      if (!free(state, o)) return false;
       out.give = a.id === M.def ? 0.15 : 0.85;
+      out.kind = "";
       return true;
     }
     return false;
   }
   const o = first ? b : a;
-  if (o.screenBlock || o.pos === "OL" || o.pos === "QB") return false;
+  if (o.screenBlock || o.pos === "OL" || o.pos === "QB" || o.status === "blocking") return false;
+  if (o.side === "D" && !free(state, o)) return false;
   if (o.side === "D" && o.id === ball.foe) {
     out.gap = gapOf(a, b) * R.fight;
     out.give = first ? 0.1 : 0.9;
@@ -78,9 +86,15 @@ export function catchRule(state, a, b, how, out) {
     out.kind = "";
     return true;
   }
+  const left = ball.T - (state.t - ball.releaseT);
+  // With time to get back on his line he takes a little of it, so that
+  // the other man isn't shoved aside.
+  const g = left > R.near ? R.share : 0;
   out.gap = gapOf(a, b) + R.clear;
-  out.give = first ? 0 : 1;
-  out.avoid = true;
+  out.give = first ? g : 1 - g;
+  // cover-space.js steers defenders round him until the last moments.
+  const room = o.legs && o.legs.room;
+  out.avoid = !(room && room.t === state.t && left >= R.near);
   return true;
 }
 
