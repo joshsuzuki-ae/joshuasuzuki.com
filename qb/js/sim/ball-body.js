@@ -64,6 +64,11 @@ export const FLIGHT_BODY = {
   guard: 0, // sight over which he does (side-on counts)
   guardFrom: 0.1, // seconds into the flight from which he can
   guardRush: true, // and a free rusher the passer couldn't clear
+  // A chaser with his back turned, near the catch, may look round for it.
+  lookNear: 3, // yards short of the catch inside which he does
+  lookShare: 0.35, // share of such men who do
+  lookFrom: 0.4, // seconds into the flight from which he can
+  lookLead: 0.25, // seconds before the ball that he does
   again: 0.05, // seconds between looks at where the ball will pass him, until then
   after: 0.3, // and how long the hands stay up after it
   tryWide: 0.35, // yards past his reach at which he still puts a hand out
@@ -79,8 +84,6 @@ export const FLIGHT_BODY = {
   bendLook: 0.8, // seconds ahead
   bendNear: 4.5, // yards short of the catch inside which he does
   bendPace: 3, // yd/s along the throw from which he is chasing
-  bendLow: 1.5, // and from which he does for a ball coming at his helmet or back
-  bendLowAcc: 13, // and how hard he bends off then
 
   // Whether a hand gets there.
   sure: 0.97, // square on, set, with time
@@ -126,17 +129,14 @@ export const FLIGHT_BODY = {
   give: 0.3, // and how far he leans out of its way
 
   // Over the helmet of a rusher or of a defender with his back turned.
-  skim: 0.65, // most yards the passer lifts the ball where it passes him
-  skimClear: 0.08, // yards of daylight he wants over it
-  skimWide: 0.15, // yards beside him inside which he still minds him
-  skimMore: 0.7, // and more for each second of flight to a coverage defender
-  skimShort: 1.5, // yards short of the catch that a chaser expected there trails it
-  skimLate: 0.2, // seconds past the end of the judged flight he still counts
-  skimFar: 1.6, // seconds into the flight past which he doesn't foresee it
-  skimLift: 0.6, // most he raises the catch height for it
-  skimTo: 2.2,
+  skim: 0.45, // most yards of lift where it passes him that he tries for
+  skimClear: 0.06, // yards of daylight he wants over it
+  skimWide: 0.15, // yards beside a rusher inside which he still minds him
+  skimMore: 0.15, // and beside a coverage defender for each second of flight
+  skimLift: 0.25, // most he raises the catch height for it, after adding arc
+  skimTo: 2.0,
   skimRound: 0.4, // most yards he moves the aim sideways for it
-  skimRisk: 0.3, // share of such a body hit left when reading ahead
+  skimRisk: 0.5, // share of such a body hit left when reading ahead
 
   // Reading a lane ahead of time.
   carry: 0.25, // seconds past his reaction that he runs on as he was
@@ -404,7 +404,7 @@ export function laneRisk(state, from, to, type = "bullet") {
     }
     let body = z < top + F.ball + F.crown && z > F.low ? within(off, (z > top - F.neck ? F.helmet : B.r * F.torso) + F.ball, ww) : 0;
     // (The passer lifts it over him where a little lift does.)
-    if (body > 0 && !flip && F.skim > 0 && (rush || see <= F.guard) && top + F.ball + F.crown + F.skimClear - z <= F.skim) body *= F.skimRisk;
+    if (body > 0 && !flip && F.skim > 0 && (rush || see <= F.guard) && top + F.ball + F.crown - z <= F.skimLift) body *= F.skimRisk;
     let hand = 0;
     let pick = 0;
     if (rush) {
@@ -614,7 +614,6 @@ function liftOver(state, b, opts, shaped) {
   let need = 0;
   let u = 0;
   let aside = 0;
-  let theirs;
   for (let i = 0; i < D.length; i++) {
     const d = D[i];
     const rx = d.x - fx;
@@ -622,55 +621,43 @@ function liftOver(state, b, opts, shaped) {
     let al = rx * ux + ry * uy;
     let off = ry * ux - rx * uy;
     if (al < 0.5 || al > len + 1) continue;
-    const lim = 1.5 + 5 * T;
-    if (off > lim || off < -lim || down(d)) continue;
     const rush = rushing(d);
-    if (rush ? off > 2.5 || off < -2.5 : sightOf(d, fx, fy) > F.guard) continue;
+    const lim = rush ? 2.5 : 1 + 5 * T;
+    if (off > lim || off < -lim || down(d)) continue;
+    if (!rush && sightOf(d, fx, fy) > F.guard) continue;
     let t = al / vh;
     for (let n = 0; n < 3; n++) {
       expected(d, rush, rx, ry, gx, gy, clamp(t, 0, T));
       al = AHEAD.x * ux + AHEAD.y * uy;
       t = al / vh;
     }
+    if (t < F.first || t > end) continue;
     off = AHEAD.y * ux - AHEAD.x * uy;
-    let wide = F.helmet + F.ball + F.skimWide;
-    if (!rush) {
-      // A chaser expected at the catch with the ball often trails it.
-      if (t > end + F.skimLate || t > F.skimFar) continue;
-      t = Math.min(t, (len - F.skimShort) / vh);
-      // (The man contesting the catch is the catch's.)
-      if (t > T - F.meet) {
-        if (theirs === undefined) theirs = contester(D, b.target.x, b.target.y, T);
-        if (d === theirs) continue;
-      }
-      wide += F.skimMore * t;
-    } else if (t > end) continue;
-    if (t < F.first) continue;
     const w = Math.abs(off);
+    const wide = F.helmet + F.ball + (rush ? F.skimWide : F.skimMore * t);
     if (w > wide) continue;
     const want = topOf(d) + F.ball + F.crown + F.skimClear - zAt(b.releaseZ, b.vz0, t);
-    if (want <= 0.02 || want > F.skim) continue;
+    if (want <= F.skimClear * 0.5 || want > F.skim) continue;
     if (want > need) {
       need = want;
       u = t / T;
-      aside = (off > 0 ? -1 : 1) * ((F.helmet + F.ball + F.skimWide - w) / u);
-      if (w > F.helmet + F.ball + F.skimWide) aside = 0;
+      aside = (off > 0 ? -1 : 1) * ((wide - w) / u);
     }
   }
   if (need <= 0) return shaped;
   const fixed = !!state.screen || opts.maxY != null || opts.minY != null;
-  // Mostly at the catch, then the release, then a little more hang.
-  const up = Math.max(0, Math.min(F.skimLift, F.skimTo - b.catchZ));
-  const dz = Math.min(up, need / u);
-  const ds = Math.max(0, Math.min(F.slot, (need - dz * u) / Math.max(0.05, 1 - u)));
+  // A little more arc first, then the release, then a little at the catch.
   const sag = 0.5 * GRAVITY * T * T * u * (1 - u);
-  const short = need - dz * u - ds * (1 - u);
-  const k = short > 0.02 && !fixed ? Math.min(1 + F.hang, Math.sqrt(1 + short / Math.max(0.02, sag))) : 1;
-  const got = dz * u + ds * (1 - u) + sag * (k * k - 1);
+  const k = fixed ? 1 : Math.min(1 + F.hang, Math.sqrt(1 + need / Math.max(0.02, sag)));
+  let got = sag * (k * k - 1);
+  const ds = Math.max(0, Math.min(F.slot, (need - got) / Math.max(0.05, 1 - u)));
+  got += ds * (1 - u);
+  const dz = Math.max(0, Math.min(F.skimLift, F.skimTo - b.catchZ, (need - got) / u));
+  got += dz * u;
   const lift = shaped ? shaped.lift : 0;
   const round = shaped ? shaped.round : 0;
-  if (got < need - F.skimClear - 0.04) {
-    if (fixed || !aside || Math.abs(aside) > F.skimRound) return shaped;
+  if (got < need - F.skimClear - 0.02) {
+    if (fixed || Math.abs(aside) > F.skimRound) return shaped;
     const x = b.target.x - uy * aside;
     const y = b.target.y + ux * aside;
     if (x < 0.6 || x > FIELD_WIDTH - 0.6 || y > END_LINE_OPP - 0.4) return shaped;
@@ -713,8 +700,14 @@ export function launchBody(state, b, opts = {}) {
     // (A rusher who won't try has no play with his hands.)
     const done = rush && (!!opts.flip || go >= tries);
     const held = heldUp(state, d);
-    const guards = rush ? F.guardRush && !opts.flip : see > F.guard;
-    men.push({ id: d.id, see, react: reactOf(d, see), rush, held, go, u: g.next(), v: g.next(), w: g.next(), keep: g.next(), rec: -1, done, sx: 0, sy: 0, at: -1, side: 0, next: 0, gone: false, guards, guard: false, soft: false });
+    const u = g.next();
+    const v = g.next();
+    const w = g.next();
+    const keep = g.next();
+    // (`keep` is spare for a man who can't pick it.)
+    const looks = !rush && see <= F.guard && keep < F.lookShare;
+    const guards = rush ? F.guardRush && !opts.flip : see > F.guard || looks;
+    men.push({ id: d.id, see, react: reactOf(d, see), rush, held, go, u, v, w, keep, rec: -1, done, sx: 0, sy: 0, at: -1, side: 0, next: 0, gone: false, guards, looks, guard: false, soft: false });
   }
   const vh = len / b.T;
   const end = b.T - tailOf(vh);
@@ -825,6 +818,10 @@ const COMING = { t: 0, al: 0, off: 0, x: 0, y: 0 };
 function strikes(b, m, d, o, pad = 0) {
   const L = b.lane;
   if (o.t < F.guardFrom || o.t - 0.2 / L.vh > L.bodyEnd || (m.rush && d.rush && d.rush.phase === "engaged")) return false;
+  if (m.looks) {
+    if (o.t < F.lookFrom || L.len - o.t * L.vh > F.lookNear || o.t - L.at > F.lookLead + F.again) return false;
+    pad = Math.min(pad, 0.05);
+  }
   const top = topOf(d);
   const z = zAt(b.releaseZ, b.vz0, clamp(o.t, 0, b.T));
   if (z > top + F.ball + F.crown + pad || z < F.low) return false;
@@ -921,8 +918,9 @@ function follow(b, m, rec, d, o, s, t) {
   if (!m.set) {
     m.c = chanceOf(b, m, d, off, z, t, s);
     m.gets = m.u < m.c;
-    if (m.guards && (!m.guard || m.soft)) m.guard = m.soft = !m.gets && strikes(b, m, d, o, 0.03);
+    if (m.guards && (!m.guard || m.soft)) m.guard = m.soft = !m.gets && strikes(b, m, d, o, m.looks ? 0 : 0.03);
     if (m.guard) m.gets = true;
+    if (m.looks && (m.guard || rec.look)) rec.look = m.guard;
     if (m.ca === undefined || t - s > F.handBy) {
       const both = !m.held && off < (m.rush ? 0.4 : F.both) && (m.rush || (m.see > 0.4 && z <= F.pickHigh + 0.15));
       rec.hand = handFor(d, b.from.x + L.ux * L.vh * t, b.from.y + L.uy * L.vh * t, both);
@@ -995,24 +993,19 @@ function bendOff(state, b, m, d, s, dt, o) {
   if (!(F.bend > 0) || state.screen || s < ((d.ai && d.ai.ballReact) || 0.27)) return false;
   if (o.t <= s || o.t > b.T || o.t - s > F.bendLook) return false;
   if (!m.side) {
-    const z = zAt(b.releaseZ, b.vz0, o.t);
-    if (Math.abs(o.off) > F.bend + 0.2 || z > reachOf(d)) return false;
+    if (Math.abs(o.off) > F.bend + 0.2 || zAt(b.releaseZ, b.vz0, o.t) > reachOf(d)) return false;
     // Only a man running on toward a catch the receiver is going for.
-    const low = z < topOf(d) + F.ball + F.crown + 0.05;
-    if ((d.vx || 0) * L.ux + (d.vy || 0) * L.uy < (low ? F.bendLow : F.bendPace) || L.len - o.al > F.bendNear) return false;
+    if ((d.vx || 0) * L.ux + (d.vy || 0) * L.uy < F.bendPace || L.len - o.al > F.bendNear) return false;
     const r = b.targetId && state.byId[b.targetId];
     if (!r) return false;
     const left = b.T - s;
     if (hypot(r.x + (r.vx || 0) * left - b.target.x, r.y + (r.vy || 0) * left - b.target.y) > 2.5) return false;
     m.side = o.off >= 0 ? 1 : -1;
-    m.low = low;
   }
   const bent = m.sy * L.ux - m.sx * L.uy;
   const left = Math.max(0.12, o.t - s);
-  const acc = m.low ? F.bendLowAcc : F.bendAcc;
-  const most = F.bendMost * (acc / F.bendAcc);
-  const want = clamp(bent + (m.side * F.bend - o.off) / left, -most, most);
-  const add = clamp(want - bent, -acc * dt, acc * dt);
+  const want = clamp(bent + (m.side * F.bend - o.off) / left, -F.bendMost, F.bendMost);
+  const add = clamp(want - bent, -F.bendAcc * dt, F.bendAcc * dt);
   d.vx -= L.uy * add;
   d.vy += L.ux * add;
   m.sx -= L.uy * add;
@@ -1200,6 +1193,7 @@ function sweepHands(state, b, m, d, s0, s1) {
     }
     m.guard = true;
     m.miss = m.hr * 0.8;
+    if (m.looks) rec.look = true;
   }
   const k = (at - s0) / (s1 - s0);
   if (k < HIT.k) {
@@ -1363,7 +1357,7 @@ export function flightBody(state, dt = 1 / 60) {
         const wait = t - now;
         let moves = false;
         if (!m.rush && !m.held && t > now) {
-          if (m.see < F.bendFrom) moves = wait <= F.bendLook && t <= T && (m.side !== 0 || (w <= bendWide && va >= F.bendLow && L.len - t * vh <= F.bendNear && !state.screen));
+          if (m.see < F.bendFrom) moves = wait <= F.bendLook && t <= T && (m.side !== 0 || (w <= bendWide && va >= F.bendPace && L.len - t * vh <= F.bendNear && !state.screen));
           else moves = now >= m.react && wait <= stepSoon && t <= end && w > F.stepFrom && w <= STEP_WIDE;
         }
         const plays = m.at >= 0
@@ -1394,7 +1388,7 @@ export function flightBody(state, dt = 1 / 60) {
         const off = (ry + vy * k) * ux - (rx + vx * k) * uy;
         if (off < 0.75 && off > -0.75) {
           COMING.t = t; COMING.al = t * vh; COMING.off = off;
-          if (strikes(b, m, d, COMING, m.set ? 0 : 0.03)) guardUp(state, b, m, d, now, COMING);
+          if (strikes(b, m, d, COMING, m.set || m.looks ? 0 : 0.03)) guardUp(state, b, m, d, now, COMING);
         }
       }
     }
@@ -1409,7 +1403,7 @@ export function flightBody(state, dt = 1 / 60) {
       sweepBody(d, m, bx, by, az, dx, dy, dz, 0, 0, vx * span, vy * span);
       const across = foreAcross(d, ux, uy);
       if (across) sweepFore(d, m, bx, by, az, dx, dy, dz, vx * span, vy * span, -uy * across, ux * across);
-      if (HIT.k < was && HIT.m === m && m.guards && s0 + span * HIT.k >= F.guardFrom - 0.02 && !(m.rush && d.rush && d.rush.phase === "engaged")) {
+      if (HIT.k < was && HIT.m === m && m.guards && s0 + span * HIT.k >= F.guardFrom - 0.02 && !(m.rush && d.rush && d.rush.phase === "engaged") && (!m.looks || (s0 >= F.lookFrom && L.len - s0 * vh <= F.lookNear + 0.4))) {
         // Unforeseen: his hands still take it.
         guardUp(state, b, m, d, now, passBy(d, fx, fy, ux, uy, vh, T, since, COMING));
         m.done = true;
