@@ -37,7 +37,7 @@ function to(o, g, w, z = 1, top = 0) {
 // the bounds that keep him looking held. `plant` is the share of the
 // swing the rusher takes, so the blocker stays on his spot. `faceA`
 // and `faceB` turn each man off the line between them.
-const HELD = { inner: { at: SHOW, swing: 1.6, lo: 0.66, most: 1.15, plant: 0.8, faceA: -0.2, faceB: -0.1 }, outer: { at: 0.74, swing: 1.6, lo: 0.55, most: 1.1, plant: 0.6, faceA: -0.22, faceB: -0.1 }, plain: { at: 0.6, swing: 1.2, lo: 0.4, most: 0.8, plant: 0.7, faceA: -0.25, faceB: -0.1 } };
+const HELD = { inner: { at: SHOW, swing: 1.6, lo: 0.66, most: 1.15, plant: 0.6, faceA: -0.2, faceB: -0.1 }, outer: { at: 0.74, swing: 1.6, lo: 0.55, most: 1.1, plant: 0.6, faceA: -0.22, faceB: -0.1 }, plain: { at: 0.6, swing: 1.2, lo: 0.4, most: 0.8, plant: 0.7, faceA: -0.25, faceB: -0.1 } };
 const soft = (x, lo, hi, r) => (x < lo + r ? lo + r * Math.exp((x - lo - r) / r) : x > hi - r ? hi - r * Math.exp((hi - r - x) / r) : x);
 
 // Trunk and helmet volumes kept apart.
@@ -478,7 +478,11 @@ export function rep(spec) {
     // The rusher swings round a blocker who stays planted.
     const pl = H.plant * Q.shown.x * 0.6 * piv, ux = Math.cos(ax), uy = Math.sin(ax);
     const px = (fx - ux) * pl, py = (fy - uy) * pl;
-    const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + C.lagX + px + fx0 * (surge + drive) - fy0 * sway, cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + C.lagY + py + fy0 * (surge + drive) + fx0 * sway;
+    let ox = Q.cx.x + Q.kx.x + Q.ox.x + C.lagX + px + fx0 * (surge + drive) - fy0 * sway, oy = Q.cy.x + Q.ky.x + Q.oy.x + C.lagY + py + fy0 * (surge + drive) + fx0 * sway;
+    // All told the pair strays only so far from where it is played.
+    const ol = hypot2(ox, oy), leash = 0.45 + 0.4 * w;
+    if (ol > leash) { const c = (leash + 0.25 * Math.tanh((ol - leash) / 0.25)) / ol; ox *= c; oy *= c; }
+    const cx = C.x + ox, cy = C.y + oy;
     mid0 = cx; mid1 = cy;
     // Which way the helmets pass, easing through the middle.
     const pass = clamp(lat / 0.2, -1, 1);
@@ -652,7 +656,8 @@ export function rep(spec) {
       // Doubled from that side, he shows a little less of himself.
       if (Q.help.x * home > 0) at = lerp(at, 0.7, sat(Math.abs(Q.help.x)));
       const want = soft(at + off * home * H.swing, Math.min(H.lo, at), H.most, 0.1) * home;
-      g = clamp(want - s0 - th, -1.6, 1.6) * k;
+      // Nor is he swung too far off where the simulation has him.
+      g = (soft(want - s0, -1.15, 1.15, 0.2) - th) * k;
     }
     if (first) return (Q.back.x = g);
     to(Q.back, g, won ? 10 : 18); Q.back.v = clamp(Q.back.v, -3, 3);
