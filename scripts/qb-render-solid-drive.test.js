@@ -122,6 +122,31 @@ test("run blocks trade across with each exchange", () => {
   assert.ok(mean(left, "trade") < mean(right, "trade"));
 });
 
+test("a driven run block keeps moving without throwing the defender's hips about", () => {
+  const run = (on) => {
+    M.read.DRIVE.on = on;
+    let fast = 0, wide = 0;
+    try {
+      for (let seed = 1; seed <= 4; seed++) {
+        const g = stage(fightOf(TRADE, { kind: "run", force: 0.95 }), "run");
+        g.spec.seed = seed; g.s.setup.seed = seed;
+        const c = M.pair.runBlock(g.spec), H = [];
+        for (let i = 0; i < 270; i++) {
+          g.s.t += DT; c.step(g.A, g.B, null);
+          H.push(c.poses[1].p[1].slice(0, 2));
+          if (i < 42) continue;
+          fast = Math.max(fast, Math.hypot(H[i][0] - H[i - 12][0], H[i][1] - H[i - 12][1]));
+          if (i % 30 === 0 && i >= 60) { const xs = H.slice(i - 30).map((h) => h[0]); wide += (Math.max(...xs) - Math.min(...xs)) / 32; }
+        }
+      }
+    } finally { M.read.DRIVE.on = true; }
+    return { fast, wide };
+  };
+  const own = run(false), mine = run(true);
+  assert.ok(mine.fast < 0.8, `${mine.fast} yd in 0.2 s`);
+  assert.ok(mine.wide > 0.8 * own.wide, `${mine.wide} yd across in 0.5 s against ${own.wide}`);
+});
+
 test("a double team on a run takes its turns from the fight", () => {
   const f = fightOf(TRADE, { kind: "run" }), s = { t: 0, fights: [f] };
   f.help = "c"; f.beats[7].by = "c";
@@ -300,5 +325,56 @@ test("a ball carrier piling into a run block jolts both men", () => {
   const T = M.mate.mateTurn(M.mate.createMate(), "b", 1.7, s);
   assert.ok(T.pile && T.pile.hit > 0.3);
   assert.ok(M.mate.mateShape(T, 1, 0, {}).lean > M.mate.mateShape({ ...T, pile: null }, 1, 0, {}).lean + 0.05);
+  // Struck himself, he is the bump layer's.
+  s.bumps = [pile({ b: "c" })];
+  assert.equal(M.mate.mateTurn(M.mate.createMate(), "b", 1.7, s).pile, null);
+  assert.equal(M.pile.pileAt(s, "a", "b", 1.7), s.bumps[0], "and the pair still takes it");
   assert.equal(M.pile.drivePile(stage(null, "run").spec), null);
+});
+
+test("a man held in a run block is jolted by the block alone", () => {
+  const r = { a: "q", b: "a", t0: 1.5, t1: 1.7, kind: "pile", nx: 0, ny: 1, force: 1, side: 1 };
+  const held = { kind: "block", role: "blocker", partner: "b" }, { pileCovers } = M.pile;
+  const { s } = stage(fightOf(same(1), { kind: "run" }), "run");
+  s.t = 1.5;
+  assert.ok(pileCovers(s, r, held));
+  assert.ok(pileCovers(s, { ...r, b: "b" }, { kind: "block", role: "rusher", partner: "a" }));
+  assert.ok(!pileCovers(s, r, null) && !pileCovers(s, r, { ...held, kind: "release" }), "a free man is the bump layer's");
+  assert.ok(!pileCovers(s, { ...r, kind: "hit" }, held));
+  const pass = stage(fightOf()).s;
+  pass.t = 1.5;
+  assert.ok(!pileCovers(pass, r, held), "so is a man in pass protection");
+  assert.ok(!pileCovers(stage(null, "run").s, r, held));
+  M.read.DRIVE.pile.on = false;
+  try { assert.ok(!pileCovers(s, r, held)); } finally { M.read.DRIVE.pile.on = true; }
+});
+
+test("a run block driven back toward the ball carrier shows the defender winning", () => {
+  const run = (vy, lanes = true) => {
+    const f = fightOf(same(1), { kind: "run" }), g = stage(f, "run"), { s } = g, { a, b } = g.spec.sim;
+    Object.assign(s, { runFit: { live: true }, bumps: [] });
+    if (lanes) s.carryLanes = [];
+    s.qb.y = 36;
+    const X = runOf(g.spec), rows = [];
+    for (let i = 0; i < 150; i++) {
+      s.t += DT; a.vy = b.vy = s.t > 1.3 ? vy : 0;
+      const r = X.step();
+      if (s.t > 1.7) rows.push({ ...r, lead: X.o.drive.ex.lead });
+    }
+    return { rows, s, f };
+  };
+  const held = run(0), lost = run(-2);
+  assert.equal(mean(held.rows, "lead"), 1);
+  assert.equal(mean(lost.rows, "lead"), -1);
+  assert.ok(mean(lost.rows, "surge") < mean(held.rows, "surge") - 0.1);
+  assert.ok(mean(lost.rows, "lean") < mean(held.rows, "lean") - 0.2);
+  assert.equal(mean(run(-2, false).rows, "lead"), 1, "only on carries the simulation steers");
+
+  const { s, f } = lost;
+  assert.equal(M.read.drivenBack(s, f, s.t), 1);
+  f.help = "c";
+  const T = M.tan.driveTandem(M.tandem.tandemAt, M.tandem.createTandem(), s, "b", s.t, 0.3);
+  assert.ok(T.back >= 0.5 && T.both === 0, "and on a double team");
+  s.bumps.push({ a: "q", b: "a", t0: s.t - 0.25, kind: "pile" });
+  assert.equal(M.read.drivenBack(s, f, s.t), 0);
 });

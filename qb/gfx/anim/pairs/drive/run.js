@@ -9,7 +9,11 @@ import { drivePile } from "./pile.js";
 const SURGE = 0, SWAY = 1, SLIP = 2, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
 const KEYS = ["surge", "sway", "slip", "twist", "open"];
 const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
-const SETTLE = 0.75, ROCK = 0.25, ROCK_T = 0.5, SWAY_K = 1.4;
+const SETTLE = 0.75;
+// The rock across and back that comes with each exchange. Exchanges come
+// quicker here than in createExchange and the simulation sways the pair
+// too, so it is capped at ROCK_MOST and takes RISE of ROCK_T to go out.
+const ROCK = 0.2, ROCK_MOST = 0.22, ROCK_T = 0.6, RISE = 0.45;
 
 // Moves for each kind of beat, by who makes it. The second list fills
 // the beat out.
@@ -40,7 +44,7 @@ const val = (M, i) => (i < A ? M[KEYS[i]] || 0 : (i < B ? M.a[i - A] : M.b[i - B
 // `make` is createExchange and `lev()` the side the blocker has leverage
 // on; the rest are createExchange's arguments.
 export function driveExchange(spec, lev, make, name, R, o = {}) {
-  const D = driveOf(spec, { every: 0.34, any: true });
+  const D = driveOf(spec, { every: 0.34, any: true, back: true });
   if (!D) return make(name, R, o);
   const { hit = 1, gain = 1, wait = 0.05, log = null } = o;
   const now = new Float64Array(N), cur = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
@@ -61,7 +65,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     const L = lev() || 1, way = -L * dir, was = Math.sign(tradeBy);
     const sg = was ? -was : way;
     const lean = 1 + 0.2 * -L * sg * D.side + (told ? 0.2 * sg * way : 0);
-    tradeFrom = X.trade; tradeAt = t; tradeT = clamp(len, 0.28, 0.4);
+    tradeFrom = X.trade; tradeAt = t; tradeT = clamp(len, 0.36, 0.45);
     tradeBy = sg * clamp(k, 0.85, 1.15) * (0.9 + 0.2 * D.R()) * lean * DRIVE.trade;
   }
 
@@ -93,7 +97,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     goal[SURGE] *= DRIVE.surge;
     goal[SWAY] *= sway;
     t0 = t; span = hitT / 0.62;
-    rockFrom = X.rock; rockAt = t; rockBy = dir * Math.max(ROCK * Math.min(1.1, k), Math.abs(M.sway * k)) * sway;
+    rockFrom = X.rock; rockAt = t; rockBy = dir * Math.min(ROCK_MOST, Math.max(ROCK * Math.min(1.1, k), Math.abs(M.sway * k)) * sway);
     X.side = side;
   }
   function begin(n, dir, k, lead, sway, along) {
@@ -112,9 +116,8 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
   function play() {
     const ex = D.ex, k = gain * ex.k * DRIVE.run, K = kindOf(ex.kind);
     const n = choose(ex), along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
-    // Doubled, the defender keeps within reach of the second man.
     const two = !!D.helper || name === "double";
-    begin(n, ex.dir, k, ex.lead, D.swayOf() * (two ? 1 : SWAY_K), along);
+    begin(n, ex.dir, k, ex.lead, D.swayOf(), along);
     trade(ex.dir, ex.told && !ex.part && !ex.turned, gain * ex.k * DRIVE.run, ex.len);
     // The gap gives as the simulation's does, and from one exchange to
     // the next.
@@ -146,7 +149,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
       goal[B + 2] = clamp(goal[B + 2], -0.2, 0.2); goal[B + 3] = clamp(goal[B + 3], -0.15, 0.15);
       goal[TWIST] *= 0.5; goal[OPEN] = Math.min(goal[OPEN], 0);
       // Two men carry him back, and his own shoves only check that.
-      goal[SURGE] = (ex.lead > 0 ? 0.16 : 0.02) * k;
+      goal[SURGE] = (ex.lead > 0 ? 0.16 : D.back > 0.5 ? -0.12 : 0.02) * k;
       if (X.hands[1].kind !== "ride") X.hands[1].kind = "hold";
     }
   }
@@ -192,17 +195,17 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
     for (let i = 0; i < N; i++) cur[i] = from[i] + (goal[i] * ease - from[i]) * u;
     const r = (t - rockAt) / ROCK_T;
-    X.rock = rockFrom * (1 - smooth(r / 0.35)) + rockBy * (r < 0.35 ? smooth(r / 0.35) : 1 - smooth((r - 0.35) / 0.65));
+    X.rock = rockFrom * (1 - smooth(r / RISE)) + rockBy * (r < RISE ? smooth(r / RISE) : 1 - smooth((r - RISE) / (1 - RISE)));
 
     // How the fight stands underneath the exchanges.
     if (X.count) w = Math.min(1, w + DT * 4);
     const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain * (D.helper ? 0.4 : 1), st = D.strain * w;
     for (let i = 0; i < N; i++) now[i] = cur[i];
-    now[SURGE] += D.helper ? 0.08 : 0.06 * p;
+    now[SURGE] += D.helper ? 0.08 - 0.16 * D.back : 0.06 * p;
     now[SWAY] += 0.1 * s;
     now[TWIST] += 0.12 * s;
     now[OPEN] -= 0.01 * st;
-    now[A] += 0.12 * p + 0.03 * l; now[B] -= (D.helper || name === "double" ? 0.03 : 0.12) * p + 0.03 * l;
+    now[A] += 0.12 * p + 0.03 * l; now[B] -= (D.helper || name === "double" ? 0.03 + 0.09 * D.back : 0.12) * p + 0.03 * l;
     now[A + 1] += 6 * l + 2 * st; now[B + 1] += -6 * l + 2 * st;
     now[A + 2] += 0.08 * s; now[B + 2] += 0.1 * s;
     now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);

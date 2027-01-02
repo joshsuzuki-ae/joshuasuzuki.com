@@ -693,8 +693,8 @@ export function runBlock(spec) {
       if (jm) { pg += jm.pitch; kg += jm.knee; tg += jm.turn; rg += jm.roll; }
       const load = to(m.load, out ? 0 : m.feet.load, 14);
       // Held, the blocker keeps driving forward and both keep their knees bent.
-      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.2, 0.4 - 0.06 * tan, 1 - blow) : T.lean - 0.07, 0.2, Math.max(free, jw)), 0.86);
-      const bend = clamp(knee + to(m.bend, kg, 22, 0.9), lerp(k ? 46 - 6 * tan : T.knee - 4, 40, Math.max(free, jw)), 76);
+      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.2, 0.4 - 0.06 * tan, 1 - blow) : T.lean - 0.07, 0.2, Math.max(free, jw)), 0.86 + 0.1 * jw);
+      const bend = clamp(knee + to(m.bend, kg, 22, 0.9), lerp(k ? 46 - 6 * tan : T.knee - 4, 40, Math.max(free, jw)), 76 + 8 * jw);
       const tw = to(m.turn, clamp(turn + tg, -0.95, 0.95), 26, 0.9), hp = to(m.hips, hips, 8);
       // Each tips his shoulders out so the helmets pass.
       const rl = clamp(to(m.roll, roll + rg + mine * (0.06 + 0.16 * Q.duck.x) * live + load * 0.06 + clamp(C.across.x * m.s, -2, 2) * 0.03, 26, 0.9), -0.4 - 0.1 * jw, 0.4 + 0.1 * jw);
@@ -758,6 +758,7 @@ export function runBlock(spec) {
         const mineShare = k ? -0.6 * (1 - two) - 0.6 * tan : 0.4 + 0.6 * two - 0.6 * tan;
         const mark = madd(madd(c, F, -m.s * gap / 2), L, lv * half * mineShare + (k ? off1 + shift * 0.6 : -shift * 0.4));
         at = [mark[0] - sh[0] + l[0] * load * 0.03, mark[1] - sh[1] + l[1] * load * 0.03, z];
+        if (jm) { at[0] += (L[0] * jm.slip + F[0] * m.s * jm.fore) * unit; at[1] += (L[1] * jm.slip + F[1] * m.s * jm.fore) * unit; }
       }
       g.pos = [at[0] + m.gx.x, at[1] + m.gy.x, z];
       for (const S of SIDES) { const h = g.hands[S.i].at; g.hands[S.i].at = [h[0] + g.pos[0], h[1] + g.pos[1], h[2]]; }
