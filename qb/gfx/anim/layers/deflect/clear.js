@@ -13,8 +13,12 @@ const smooth = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t
 const posed = (m) => !!m && !!m.fk && !!m.sk && !!m.frame;
 
 // How far a man slowing after the whistle has gone in `u` seconds, in
-// seconds of his pace.
-const coast = (u) => u * Math.max(0.6, 1 - 0.3 * u);
+// seconds of his pace `v` (as incompletion-tail.js eases him).
+function coast(u, v) {
+  if (v < 0.5) return u;
+  const a = Math.min(u, 0.22), b = Math.min(u - a, Math.max(0, (v - 0.66) / 7.2));
+  return (v * a - 1.5 * a * a + (v - 0.66) * b - 3.6 * b * b) / v;
+}
 
 function bodies(c, x, y, far, skip) {
   const L = [], men = c.d.men || [];
@@ -23,7 +27,7 @@ function bodies(c, x, y, far, skip) {
     if (!posed(m) || m.id === c.eyesId || (skip && skip(m))) continue;
     if (Math.abs(m.frame.x - x) > far || Math.abs(m.frame.y - y) > far) continue;
     const I = m.intent, v = I && Number.isFinite(I.vx + I.vy) ? [I.vx, I.vy] : c.velOf(m.id);
-    L.push({ id: m.id, S: shapeOf(m, createShape()), x: m.frame.x, y: m.frame.y, vx: v[0], vy: v[1] });
+    L.push({ id: m.id, S: shapeOf(m, createShape()), x: m.frame.x, y: m.frame.y, vx: v[0], vy: v[1], v: Math.hypot(v[0], v[1]) });
   }
   return L;
 }
@@ -45,11 +49,11 @@ export function swerveFor(c, at, from, lands, r, u0 = 0) {
   const deep = (W, most) => {
     let sum = 0;
     for (let i = 0; i < n; i++) {
-      const u = (i + 1) * STEP, g = coast(u) - coast(u0);
+      const u = (i + 1) * STEP;
       const x = from[0] + P[i * 3] * W.c - P[i * 3 + 1] * W.s, y = from[1] + P[i * 3] * W.s + P[i * 3 + 1] * W.c;
       q[2] = P[i * 3 + 2] + liftAt(W, u);
       for (let j = 0; j < L.length; j++) {
-        const B = L[j];
+        const B = L[j], g = coast(u, B.v) - coast(u0, B.v);
         q[0] = x - B.vx * g; q[1] = y - B.vy * g;
         if (Math.abs(q[0] - B.x) > 1.3 * sc || Math.abs(q[1] - B.y) > 1.3 * sc) continue;
         const need = B.g0 + (r - B.g0) * smooth(u / 0.12), gap = gapTo(B.S, q);

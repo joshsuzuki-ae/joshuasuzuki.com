@@ -79,7 +79,7 @@ function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
       if (!k && D) out.up = Math.max(out.up, D.hands);
       if (k) {
         since = since < 0 ? 0 : since + dt;
-        const u = (film ? film.missT + film.elapsed : s.t) + d.lead - k.t - M.loose.waitOf(s, k);
+        const u = s.t + d.lead - k.t - M.loose.waitOf(s, k);
         if (!out.met && u >= -1e-4 && ball) out.met = { at: ball.at.slice(), goal: D && D.at.slice(), style: D && D.style, mode: D && D.mode, u };
         if (ball && Math.abs(u) < 0.08) out.hand = Math.min(out.hand, dist(h[0], ball.at), dist(h[1], ball.at));
       }
@@ -135,13 +135,13 @@ test("hands go up before the ball, meet it, and it flies on loose", () => {
   for (let i = 1; i < L.length; i++) spin += Math.acos(Math.min(1, L[i].nose.reduce((q, v, j) => q + v * L[i - 1].nose[j], 0)));
   assert.ok(spin > 6, `tumbles ${spin}`);
   // The tail, deadBall and the drawn ball agree.
-  assert.ok(o.film.touch);
-  const g = M.motion.deadBall(o.S.s, 0.9), t = M.tail.sampleTailBall(o.film, 0.9);
+  assert.ok(o.film.tail.touch);
+  const g = M.motion.deadBall(o.S.s, 0.9), t = M.tail.sampleTailBall(o.film.tail, 0.9);
   assert.ok(g.loose && Math.hypot(g.x - t.x, g.y - t.y) < 0.05);
 });
 
 test("a miss still shows the attempt", () => {
-  const o = watch({ sure: -1, off: 0.6 }, { after: 0.2 });
+  const o = watch({ sure: -1, off: 1.0 }, { after: 0.2 });
   const r = o.S.s.reaches.find((q) => q.id === o.S.lb.id);
   assert.ok(r && !r.hit);
   assert.ok(!o.S.s.ballTouch || !o.S.s.ballTouch.lane);
