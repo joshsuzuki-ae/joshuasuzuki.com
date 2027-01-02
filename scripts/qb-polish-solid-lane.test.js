@@ -6,11 +6,12 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRng } from "../qb/js/sim/rng.js";
 import { launch, ballStep, inFlightContest, ballHeightAt, throwFeel } from "../qb/js/sim/ball.js";
-import { FLIGHT_BODY, laneRisk, launchBody, topOf } from "../qb/js/sim/ball-body.js";
+import { FLIGHT_BODY, laneRisk, launchBody, topOf, windUpBody } from "../qb/js/sim/ball-body.js";
 
 const DT = 1 / 60;
 const X = FIELD_WIDTH / 2;
 const Y = 23;
+const dice = createRng("lane-test"); // the flight draws from a stream of its own
 
 function snap(more = {}) {
   const s = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: X, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, ...more });
@@ -37,7 +38,7 @@ function put(p, at, off = 0, back = false) {
 }
 const park = (p) => Object.assign(p, { x: 45, y: 95, vx: 0, vy: 0 });
 
-function fire(S, dist, seed = 1, z = null) {
+function fire(S, dist, seed = 1, z = null, keep = false) {
   const { s, r } = S;
   s.reaches = [];
   s.ballTouch = null;
@@ -52,7 +53,11 @@ function fire(S, dist, seed = 1, z = null) {
     b.vz0 = 0.5 * 10.73 * b.T;
     b.apex = z + (b.vz0 * b.vz0) / (2 * 10.73);
     s.reaches = [];
+    // (Unless asked, the passer leaves it where it was put.)
+    const skim = FLIGHT_BODY.skim;
+    if (!keep) FLIGHT_BODY.skim = 0;
     launchBody(s, b, opts);
+    FLIGHT_BODY.skim = skim;
   }
   return b;
 }
@@ -64,7 +69,7 @@ function fly(S, p) {
   let res = null;
   for (let i = 0; i < 300; i++) {
     s.t += DT;
-    res = inFlightContest(s, s.rng);
+    res = inFlightContest(s, dice);
     if (res || ballStep(s, DT) === "arrived") break;
     if (p) { p.x += p.vx * DT; p.y += p.vy * DT; }
   }
@@ -109,6 +114,49 @@ test("a ball through a body always touches it, and drops off where it met", () =
   assert.ok(S.s.ballTouch.out.vz > 0);
 });
 
+test("a defender who sees a ball coming at him gets his hands to it", () => {
+  const S = stage();
+  for (const [at, facing] of [[14, -Math.PI / 2], [14, 0], [16.7, -Math.PI / 2], [4, 0]]) {
+    put(S.lb, at, 0.1, true);
+    S.lb.facing = facing;
+    const b = fire(S, 18, 3, 1.2);
+    b.lane.men.find((q) => q.id === S.lb.id).u = 0.999; // his own play would miss
+    const res = fly(S, S.lb);
+    assert.equal(res && res.kind, "tipped", `${at} ${facing}`);
+    assert.equal(S.s.ballTouch.kind, "tip");
+    assert.ok(S.s.ballTouch.part.startsWith("hand"));
+    assert.equal(S.s.reaches.length, 1);
+    assert.equal(S.s.reaches[0].hit, true);
+    assert.ok(S.s.reaches[0].t - S.s.reaches[0].t0 > 0.1);
+    const o = S.s.ballTouch.out;
+    assert.ok(Math.hypot(o.vx, o.vy) <= FLIGHT_BODY.tipMost + 1e-9);
+  }
+});
+
+test("the passer lifts a ball over a helmet he can clear", () => {
+  const S = stage();
+  const over = (p, at, dist) => {
+    put(p, at, 0.05, true);
+    const T = fire(S, dist).T;
+    const t = (T * at) / dist;
+    const z = topOf(p) - 0.1 - 0.5 * 10.73 * t * (T - t);
+    const b = fire(S, dist, 1, z, true);
+    assert.ok(S.s.throwInfo.lane && S.s.throwInfo.lane.lift > 0, `${at}`);
+    assert.ok(b.catchZ <= Math.max(z, FLIGHT_BODY.skimTo) + 1e-9);
+    assert.equal(fly(S, p), null);
+    park(p);
+  };
+  over(S.lb, 12, 14);
+  S.dl.rush.phase = "free";
+  over(S.dl, 4, 6);
+  // One the passer couldn't clear, a free rusher bats.
+  put(S.dl, 4, 0.05);
+  fire(S, 6, 1, 1.3);
+  assert.equal(fly(S, S.dl).kind, "batted");
+  assert.equal(S.s.ballTouch.kind, "bat");
+  assert.equal(S.s.reaches[0].hit, true);
+});
+
 test("hands go up early, and whether they get there follows reach, facing and time", () => {
   const S = stage();
   put(S.lb, 12, 0.5);
@@ -117,7 +165,7 @@ test("hands go up early, and whether they get there follows reach, facing and ti
   const t0 = S.s.t;
   for (let i = 0; i < 200; i++) {
     S.s.t += DT;
-    const res = inFlightContest(S.s, S.s.rng);
+    const res = inFlightContest(S.s, dice);
     if (!seen && S.s.reaches.length) seen = { ...S.s.reaches[0] };
     if (res || ballStep(S.s, DT) === "arrived") break;
   }
@@ -208,6 +256,29 @@ test("the defender the catch is moving is left to the catch", () => {
   assert.ok(S.s.reaches.every((q) => q.hit !== null));
 });
 
+test("the flight is judged up to the catch, and no hand reaches past an arm", () => {
+  const S = stage();
+  // A body 1.8 yd short of the catch, inside the last 0.12 s.
+  put(S.lb, 16.2, 0, true);
+  const b = fire(S, 18, 1, 1.0);
+  assert.ok(fly(S, S.lb));
+  assert.ok(b.T - (S.s.ballTouch.t - b.releaseT) < 0.12);
+  // Crossing in front of the ball, his helmet is out ahead of his middle.
+  put(S.lb, 6, -0.42, true);
+  fire(S, 14, 1, 0.9);
+  assert.equal(fly(S, S.lb), null);
+  S.lb.facing = 0;
+  fire(S, 14, 1, 0.9);
+  assert.ok(fly(S, S.lb));
+  let far = 0;
+  for (let i = 1; i <= 40; i++) {
+    put(S.lb, 13, 0.5 + (i % 8) * 0.08);
+    fire(S, 18, i, 1.0 + (i % 5) * 0.15);
+    if (fly(S, S.lb)) far = Math.max(far, Math.hypot(S.s.ballTouch.x - S.lb.x, S.s.ballTouch.y - S.lb.y));
+  }
+  assert.ok(far > 0.4 && far < 0.9, `${far}`);
+});
+
 test("in a real snap a pick in the lane on the right read on time is a tip", () => {
   const run = (guard) => {
     const s = snap({ noPickOnRightRead: guard });
@@ -251,4 +322,32 @@ test("in a real snap a pick in the lane on the right read on time is a tip", () 
   assert.ok(safe.s.result.savedPick);
   assert.equal(safe.s.ballTouch.kind, "tip");
   assert.ok(safe.s.ballTouch.out);
+});
+
+test("a man running in from wide is still met, and an idle wind-up reads no dice", () => {
+  const S = stage();
+  // 5 yd off the line at the release, crossing it as the ball comes.
+  put(S.lb, 10, -5, true);
+  const b = fire(S, 14, 1, 0.8);
+  S.lb.vx = 5 / ((10 / 14) * b.T);
+  S.lb.facing = 0;
+  assert.ok(fly(S, S.lb));
+  assert.equal(S.s.ballTouch.by, S.lb.id);
+
+  const s = S.s;
+  let reads = 0;
+  s.setup = { ...s.setup };
+  Object.defineProperty(s.setup, "throwSeed", { get: () => (reads++, 3), enumerable: true, configurable: true });
+  s.ball = { state: "held" };
+  s.reaches = [];
+  Object.assign(S.r, { x: X, y: Y + 16, vx: 0, vy: 0 });
+  put(S.dl, 4, 0.1);
+  S.dl.rush.phase = "engaged";
+  s.throwQueue = { id: S.r.id, t0: s.t, releaseT: s.t + 0.15, throwType: "bullet" };
+  windUpBody(s);
+  assert.equal(reads, 0);
+  S.dl.rush.phase = "free";
+  s.throwQueue = { id: S.r.id, t0: s.t, releaseT: s.t + 0.15, throwType: "bullet" };
+  windUpBody(s);
+  assert.ok(reads > 0);
 });
