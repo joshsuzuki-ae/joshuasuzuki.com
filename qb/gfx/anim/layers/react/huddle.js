@@ -5,6 +5,7 @@
 import { clamp, ramp, damp, wrap, dice } from "./kin.js";
 import { MOVES } from "./moves.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
+import { ledBy, leadHuddle, ledFace } from "./huddle-led.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
 
 const UP = Math.PI / 2;
@@ -45,13 +46,13 @@ function gather(H, F) {
   const s = F.play, items = F.items;
   H.by.clear(); H.all.length = 0; H.off.length = 0; H.qb = null;
   H.on = true; H.of = s.offense; H.seed = seedFor(s); H.T = H.since = H.k = 0; H.jog = JOG; H.broke = H.known = H.planned = false; H.out = -1; H.next = 0; H.seek.at = -1; H.fwd = H.gap = 0;
-  H.scale = F.scale || 1; H.eyes = !!F.eye;
+  H.scale = F.scale || 1; H.eyes = !!F.eye; H.led = ledBy(F);
   let going = false, n = 0;
   H.cx = H.cy = 0;
   for (const it of items) {
     const c = member(H, it);
     if (c.side !== "O") continue;
-    if (it.p.vx || it.p.vy) going = true;
+    if ((it.p.vx || it.p.vy) && !H.led) going = true;
     if (s.qb && c.id === s.qb.id) { c.qb = true; H.qb = c; } else { H.off.push(c); H.cx += c.x; H.cy += c.y; n++; }
   }
   if (n) { H.cx /= n; H.cy /= n; } else { H.cx = s.ballX || 26; H.cy = (s.los || 50) - 8; }
@@ -61,6 +62,8 @@ function gather(H, F) {
   if (going) {
     H.broke = true; H.since = 1;
     for (const c of H.all) if (c.side === "O") { c.lost = true; c.moved = true; }
+  } else if (H.led && H.led.t >= 0) {
+    H.broke = true; H.since = 1;
   } else if (Q && n) {
     // How far ahead of him the eye sits.
     if (F.eye) H.fwd = clamp(Math.hypot(F.eye[0] - Q.x, F.eye[1] - Q.y), 0, 0.6);
@@ -363,6 +366,8 @@ export function stepHuddle(H, F, dt, cut) {
   H.T += dt;
   H.gap = Math.max(dt, H.gap - 0.1 * dt);
   const items = F.items;
+  const led = ledBy(F);
+  if (led) return leadHuddle(H, led, items, dt);
 
   // How far along each man is.
   let k = -1, any = false;
@@ -525,7 +530,8 @@ export function intentHuddle(H, m, F, dt, cut) {
   if (c.side === "O") {
     I.x = c.gx; I.y = c.gy; I.vx = c.vx; I.vy = c.vy; I.speed = sp;
     if (H.broke) {
-      if (H.known && !c.lost) {
+      if (H.led && c.led) A.face = A.goal = ledFace(H.led, c);
+      else if (H.known && !c.lost) {
         // Carried round on the timetable; what is left over from before eases out.
         const want = faceAt(H, c, H.k);
         if (!A.turned) { A.turned = true; A.goal = wrap(A.face - want); }
@@ -611,16 +617,16 @@ export function poseHuddle(H, m, F, dt, pose) {
         A.resting = true;
         begin(A, c.qb ? MOVES.loose : MOVES.atSpot, 0, 0.35);
       }
-      const timed = H.known && !c.lost, t = timed ? H.k * H.jog : H.since;
-      const going = c.moved || (timed && t >= c.t0);
-      if (A.still && !c.there && c.u2 < 0.7 && (sp > 0.5 || (timed && going && Math.abs(c.swing) > 1 && c.D > 0.3))) A.still = false;
+      const timed = H.known && !c.lost, t = timed ? H.k * H.jog : H.since, L = H.led && c.led;
+      const going = c.moved || (timed && t >= c.t0) || (!!L && L.going);
+      if (A.still && !c.there && c.u2 < 0.7 && (sp > 0.5 || (timed && going && Math.abs(c.swing) > 1 && c.D > 0.3) || (!!L && going && Math.abs(L.swing) > 1))) A.still = false;
       else if (!A.still && (c.there || (c.u2 > 0.7 && sp < 0.8))) A.still = true;
       A.stand = A.snap ? (A.still ? 1 : 0) : toward(A.stand, A.still ? 1 : 0, 0.3, 0.2, dt);
       if (c.there) { A.look = c.end; A.lookW = 0.6; A.down = 0; }
       else if (!going) A.lookW = c.qb ? 0 : 1;
       else {
         // The head leads the way round.
-        A.look = timed ? faceAt(H, c, H.k + 0.12 / H.jog) : wayAt(c, Math.min(1, c.u2 + 0.15)); A.lookW = 0.8; A.down = 0;
+        A.look = L ? ledFace(H.led, c, 0.15) : timed ? faceAt(H, c, H.k + 0.12 / H.jog) : wayAt(c, Math.min(1, c.u2 + 0.15)); A.lookW = 0.8; A.down = 0;
       }
       A.B.amp = 1 - 0.5 * ramp(3, 7, sp);
     }

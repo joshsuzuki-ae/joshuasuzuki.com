@@ -41,7 +41,10 @@ import { createStill } from "./camera/shake-still.js";
 import { laneOn, laneKeeps, laneHides } from "./camera/head-turn-lane.js";
 import { createTurnSetting, turnAsked } from "./camera/head-turn-setting.js";
 import { createTurnTags } from "./camera/head-turn-tags.js";
-import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { dropHides, dropBridge } from "./camera/under-drop.js";
+import { createSnapWait } from "./hud/snap-wait.js";
+import { createHuddleWalk } from "./motion/huddle-host.js";
+import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
@@ -4245,44 +4248,11 @@ const replayCam = connectReplay({
 window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();
 const aftermath = createAftermath({ app, view, carryOn, picture: () => picture, calm: () => reduceMotion.matches });
-const smooth = (t) => t * t * (3 - 2 * t);
-
-// Draw the offense in the huddle, or jogging from it to the line (k: 0..1).
+// Draw the offense in the huddle, or jogging from it to the line.
 // The simulation keeps the real alignment; only the picture moves.
-const savedSpots = [];
-function placeHuddle(s, k) {
-  savedSpots.length = 0;
-  const jog = app.flow.plan.jog || 1;
-  s.offense.forEach((p, i) => {
-    savedSpots.push(p.x, p.y, p.facing, p.vx, p.vy);
-    const hs = huddleSpot(s, p);
-    // The line goes first and the QB last, so nobody jogs through his view.
-    const delay = p.pos === "OL" ? 0 : p.pos === "QB" ? 0.28 : 0.08 + (i % 5) * 0.04;
-    const kk = Math.max(0, Math.min(1, (k - delay) / (1 - 0.28)));
-    const e = smooth(kk);
-    const dx = p.x - hs.x;
-    const dy = p.y - hs.y;
-    p.x = hs.x + dx * e;
-    p.y = hs.y + dy * e;
-    const moving = kk > 0 && kk < 1;
-    const speed = moving ? (Math.hypot(dx, dy) / (jog * 0.72)) * 1.5 * (6 * kk * (1 - kk)) : 0;
-    const ang = Math.atan2(dy, dx);
-    p.vx = Math.cos(ang) * speed;
-    p.vy = Math.sin(ang) * speed;
-    if (moving) p.facing = ang;
-    else if (kk <= 0) p.facing = hs.facing;
-  });
-}
-
-function restorePlayers(s) {
-  s.offense.forEach((p, i) => {
-    p.x = savedSpots[i * 5];
-    p.y = savedSpots[i * 5 + 1];
-    p.facing = savedSpots[i * 5 + 2];
-    p.vx = savedSpots[i * 5 + 3];
-    p.vy = savedSpots[i * 5 + 4];
-  });
-}
+const huddleWalk = createHuddleWalk({ app, view, before: marksEl });
+const placeHuddle = huddleWalk.place;
+const restorePlayers = huddleWalk.restore;
 
 let prevLineK = 1;
 
@@ -4496,9 +4466,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const hideQb =
     helmet &&
     underCenter &&
+    dropHides(replay ? null : view, s,
     (s.phase === "presnap"
       ? cam.y < s.qb.y - 0.15
-      : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
+      : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1)));
   if (hideQb) {
     hidden.add(s.qb.id);
     if (cam.y < s.qb.y - 0.25 && s.phase === "presnap") {
@@ -4523,7 +4494,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, huddleBreak: huddle ? huddleWalk.now : null, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
@@ -4546,6 +4517,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
         app.eyeOff[2] *= decay;
         if (Math.hypot(app.eyeOff[0], app.eyeOff[1], app.eyeOff[2]) < 1e-3) app.eyeOff = null;
       }
+      if (app.qbHidden && app.eyeOff) dropBridge(view, s, app.eyeOff);
       app.eye = app.eyeOff ? [me.eye[0] + app.eyeOff[0], me.eye[1] + app.eyeOff[1], me.eye[2] + app.eyeOff[2]] : me.eye;
     } else {
       app.eye = null;
@@ -4740,6 +4712,8 @@ const more = attachControls({
   isSituation, sitCtrl, situationHold, replayActive: postPlayAll22Active,
 });
 
+const snapWait = createSnapWait({ app, stage, marks: marksEl, layout: hudLayout, picture: () => picture, scale: () => hudScale, calm: () => reduceMotion.matches });
+
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
 let paceOwed = 0;
@@ -4917,6 +4891,7 @@ function frame(now, paint = true) {
   }
   s = app.state;
   if (!s) replayCam.leave();
+  if (!s) huddleWalk.clear();
   if (!s) syncYardage(null);
   if (!s || app.sitSnap) stick.sync(s, false);
   if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
@@ -4956,7 +4931,8 @@ function frame(now, paint = true) {
     }
     prevLineK = k;
     if (k === 1) firstHints(s);
-    if (k < 1) placeHuddle(s, k);
+    if (k < 1) placeHuddle(s);
+    else huddleWalk.clear();
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;
     if (gfx) tellBall(s, isReplaying);
@@ -5028,6 +5004,7 @@ function frame(now, paint = true) {
     liveHud.keepClear();
   }
   more.tick(dtReal);
+  snapWait.tick();
   if (!rest) guide.tick(drawDt);
   else if (pacing.still) guide.tick(Math.min(0.25, gap / 1000)); // its cards still time out over a held picture
   syncAudio();

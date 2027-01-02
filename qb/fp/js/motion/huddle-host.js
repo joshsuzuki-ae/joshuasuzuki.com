@@ -1,0 +1,57 @@
+// Draws the offense through the huddle and its break (huddle-break.js).
+// The simulation keeps the real alignment; only the picture moves.
+import { createBreak, breakClock, stepBreak } from "./huddle-break.js";
+
+// `before`: the element the dip goes under. Returns { place, restore, now }.
+export function createHuddleWalk({ app, view, before }) {
+  const saved = [];
+  let B = null, of = null, on = null, dip = null, shown = 0;
+
+  function shade(k) {
+    const v = Math.round(k * 100) / 100;
+    if (v === shown) return;
+    shown = v;
+    if (!dip) {
+      dip = document.createElement("div");
+      dip.setAttribute("aria-hidden", "true");
+      dip.dataset.huddleDip = "";
+      dip.style.cssText = "position:absolute;inset:0;background:#05070a;pointer-events:none;";
+      before.before(dip);
+    }
+    dip.style.opacity = String(v);
+    dip.style.display = v > 0 ? "" : "none";
+  }
+
+  return {
+    // What the renderer is told while they are placed.
+    get now() { return on; },
+    place(s) {
+      const flow = app.flow;
+      if (!B || B.of !== s.offense || of !== flow) { B = createBreak(s, flow.plan.jog || 1); of = flow; }
+      const t = breakClock(flow, B);
+      if (stepBreak(B, t)) {
+        view.snapped = true;
+        app.cut = true;
+        app.eye = app.head = null;
+        app.qbHidden = false;
+        app.eyeOff = null;
+      }
+      shade(B.dip);
+      on = B;
+      saved.length = 0;
+      for (let i = 0; i < s.offense.length; i++) {
+        const p = s.offense[i], m = B.men[i];
+        saved.push(p.x, p.y, p.facing, p.vx, p.vy);
+        p.x = m.x; p.y = m.y; p.facing = m.face; p.vx = m.vx; p.vy = m.vy;
+      }
+    },
+    restore(s) {
+      on = null;
+      for (let i = 0; i < s.offense.length; i++) {
+        const p = s.offense[i], j = i * 5;
+        p.x = saved[j]; p.y = saved[j + 1]; p.facing = saved[j + 2]; p.vx = saved[j + 3]; p.vy = saved[j + 4];
+      }
+    },
+    clear() { if (shown) shade(0); },
+  };
+}

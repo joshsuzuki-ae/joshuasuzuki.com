@@ -8,7 +8,9 @@ import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/inter
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 import { spareScreenMan } from "../../js/sim/screen-rules.js";
 import { markGlide } from "./camera/carry-on.js";
-import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
+import { seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
+import { huddleSpot } from "./motion/huddle-break.js";
+import { dropBack, dropOver, dropLensOf, dropReset } from "./camera/under-drop.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 import { dropShake } from "./camera/shake.js";
 import { sacking, tackling, seeFall } from "./camera/measured.js";
@@ -271,6 +273,7 @@ function goal(view, s, ctx, out) {
   const under = snapDuration(s) <= SNAP_TIME.center;
   const upright = ctx.frame ? uprightness(ctx.aspect) : 0;
   if (s.phase === "presnap") {
+    dropReset(view);
     if (under && Number.isFinite(s.los)) {
       const approach = smooth((out.y - (s.los - 6)) / (6 - UC_BACK));
       if (approach > 0) {
@@ -284,20 +287,16 @@ function goal(view, s, ctx, out) {
   }
 
   out.fov = FOV.live;
-  // Hold the camera behind its pre-snap under-center offset until the dropback
-  // naturally passes it, so the snap glides backward instead of lunging forward.
-  if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) {
-    const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(out.y, s.qb.y));
-    const floorY = s.los - UC_BACK - dropSoFar * 0.12;
-    const was = out.y;
-    if (out.y > floorY) out.y = floorY;
-    if (!view.snapped && !(s.moveInput && s.moveInput.y > 0) && out.y > view.y) out.y = view.y;
-    heldBack(view, s, out.y, was);
-  } else if (under) letGo(view, s, ctx, out);
+  // From its pre-snap under-center offset the camera rides back with the
+  // drop (camera/under-drop.js) instead of lunging forward.
+  if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) dropBack(view, s, ctx, out, UC_BACK);
+  else if (under) dropOver(view, s, ctx, out);
   if (s.free && s.phase === "live") seat(view, s, ctx, out);
   const ucKeep = under && s.phase === "live" && !s.qbRunner && s.t < UC_FOV_BLEND ? 1 - smooth(s.t / UC_FOV_BLEND) : 0;
-  if (ucKeep > 0) {
-    out.fov = FOV.live + (FOV.underCenter - FOV.live) * ucKeep;
+  const lensKeep = under && s.phase === "live" && !s.qbRunner ? dropLensOf(view, s, ctx) : -1;
+  const fovKeep = lensKeep >= 0 ? lensKeep : ucKeep;
+  if (fovKeep > 0) {
+    out.fov = FOV.live + (FOV.underCenter - FOV.live) * fovKeep;
     if (!view.snapped && view.fov > FOV.live) out.fov = Math.min(view.fov, out.fov);
   }
   out.z += deepBallRise(s, ctx.deadFor, ctx.glide ? ctx.lead || 0 : 0);
@@ -1337,18 +1336,8 @@ export function aimedReceiver(s, yaw, x, y, tol = 0.16, pitch = null, eyeZ = STA
   return aimedAt(s.offense.filter((p) => eligible(s, p)), yaw, x, y, tol, pitch, eyeZ);
 }
 
-// The huddle before the call is done: the QB a few yards behind the ball,
-// facing the defense, and his teammates in two rows facing him.
-export function huddleSpot(s, p) {
-  const cx = s.ballX;
-  const cy = s.los - 8;
-  if (p.pos === "QB") return { x: cx, y: cy - 3.6, facing: DOWNFIELD };
-  const line = p.pos === "OL";
-  const row = s.offense.filter((q) => (q.pos === "OL") === line && q.pos !== "QB");
-  const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : 1.1);
-  const y = line ? cy + 0.5 - Math.abs(x) * 0.22 : cy + 1.7 - Math.abs(x) * 0.2;
-  return { x: cx + x, y, facing: -DOWNFIELD };
-}
+// The huddle before the call is done (motion/huddle-break.js).
+export { huddleSpot };
 
 // Standing on his own sideline (x = 0 for home, x = FIELD_WIDTH for road)
 // looking diagonally across the turf toward the far end-zone videoboard during
