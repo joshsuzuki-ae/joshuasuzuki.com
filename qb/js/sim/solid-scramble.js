@@ -136,6 +136,7 @@ export const SCRAMBLE_RULES = {
   over: true, // whether pursuers on a keep go over the top of the line
   overRoom: 1.3, // yards over the deepest man of it they run at
   overLook: 4, // yards along their way they look for it
+  overUp: 0.6, // most yards deeper than them that a block off the line counts as part of it
   overAcc: 16, // yd/s per second they turn onto that way with
   overFrom: 4, // yards from him beyond which they do
   overPace: 0.9, // share of their chase pace meanwhile
@@ -1488,6 +1489,8 @@ export function overTop(state, d, tx, ty, v, dt) {
       // The height of his straight way there.
       const way = d.y + ((ty - d.y) * clamp(along, 0, far)) / (Math.abs(dx) || 1);
       if (py + K.overRoom < way || py > d.y + 2.5) continue;
+      // A block further downfield is gone round, not climbed over.
+      if (py > d.y + K.overUp && !big(p)) continue;
       if (py > top) {
         top = py;
         at = along;
