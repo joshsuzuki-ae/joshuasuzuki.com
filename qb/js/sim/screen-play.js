@@ -1103,7 +1103,7 @@ export function letBy(state, free, dt) {
   const sc = state.screen;
   if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
   if (spaced(state)) {
-    // The solver takes the two past each other.
+    // easeLine in screen-space.js takes the two past each other.
     for (const b of free) if (b.pos === "OL" && !b.screenBlock.engaged && speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
     return;
   }
@@ -1277,6 +1277,7 @@ export function screenChase(state, d, c, dt) {
   const dy = c.y - d.y;
   const g = hypot(dx, dy) || 1e-6;
   let want = pursuit(state, d, g);
+  if (spaced(state) && (d.pos === "DL" || d.pos === "EDGE")) want -= d.attrs.speed * G.front[state.screen.kind];
   const into = -(c.vx * dx + c.vy * dy) / g;
   // Where the two meet.
   const A = c.vx * c.vx + c.vy * c.vy - want * want;

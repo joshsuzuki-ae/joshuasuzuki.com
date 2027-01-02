@@ -5,7 +5,7 @@ import { step } from "../qb/js/sim/engine.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
-import { SCREEN_SPACE, spaced, roundAim, carryWay } from "../qb/js/sim/screen-space.js";
+import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine } from "../qb/js/sim/screen-space.js";
 import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
@@ -32,10 +32,16 @@ function play(i, fp) {
   const run = new Map();
   const cuts = { at: null, way: 0, t: -9, back: 0, walk: 0, slow: 0 };
   row.cuts = cuts;
+  row.lurch = 0;
+  const paces = sc.ol.map((id) => ({ p: s.byId[id], v: [] }));
   playScreen(s, onTime, {
     each: (q) => {
       if (q.tackle) return;
       const post = q.phase === "yac";
+      for (const { p, v } of paces) {
+        v.push(Math.hypot(p.vx, p.vy));
+        if (v.length > 12) row.lurch = Math.max(row.lurch, Math.abs(v.at(-1) - v.at(-13)) / 0.2);
+      }
       if (!post) row.qb = Math.min(row.qb, apart(man, q.qb));
       if (backs.length === 2 && q.t > 1 && q.t < 1.5) row.split = Math.max(row.split, Math.abs(backs[0].x - backs[1].x));
       if (q.phase === "live" || post) {
@@ -206,6 +212,43 @@ test("pair rules keep free bodies apart and let a blocker meet his man", () => {
   } finally {
     SCREENS_RULES.on = true;
   }
+});
+
+test("released linemen ease past bodies without a jolt", () => {
+  const jolted = PLAYED.filter((r) => r.lurch > 15).length;
+  assert.ok(jolted <= 1, `${jolted} screens with a lineman jolted`);
+  let s;
+  for (let i = 0; !s || !s.screen.ol.length; i++) s = screenSnap(screenSetup(i).setup);
+  while (s.screen.releasedAt == null) step(s);
+  const all = [...s.offense, ...s.defense];
+  all.forEach((p, i) => {
+    Object.assign(p, { x: 3 + i * 2, y: 100, vx: 0, vy: 0 });
+    Object.assign(p.solid, { tie: null, was: null });
+  });
+  const b = s.byId[s.screen.ol[0]];
+  const o = s.byId[s.screen.stalk[0]];
+  Object.assign(b.screenBlock, { released: true, engaged: null, after: null, by: null });
+  Object.assign(o.screenBlock, { engaged: null });
+  Object.assign(b, { x: 20, y: 50, vx: 0, vy: 5 });
+  Object.assign(o, { x: 20.2, y: 53.5, vx: 0, vy: -2 });
+  const dt = 1 / 60;
+  let near = 99;
+  for (let i = 0; i < 50; i++) {
+    s.t += dt;
+    const v0 = Math.hypot(b.vx, b.vy);
+    easeLine(s, dt);
+    assert.ok(Math.abs(Math.hypot(b.vx, b.vy) - v0) / dt <= SCREEN_SPACE.ease.most + 1e-6);
+    for (const p of [b, o]) { p.x += p.vx * dt; p.y += p.vy * dt; }
+    near = Math.min(near, apart(b, o));
+  }
+  assert.ok(near > b.solid.r + o.solid.r, `passed ${near} yd apart`);
+  assert.ok(b.x < o.x, "by the nearer side");
+  Object.assign(b, { x: 20, y: 50, vx: 0, vy: 5 });
+  Object.assign(o, { x: 20, y: 51, vx: 0, vy: -2 });
+  const out = clearPair(createPair(), gapOf(b, o));
+  assert.ok(screensRule(s, b, o, "play", out));
+  assert.ok(!out.avoid && out.kind === "" && out.gap * out.squeeze >= SCREENS_RULES.least - 1e-9);
+  assert.ok(out.give * 7 <= SCREENS_RULES.lineMost + 1e-9, `takes ${out.give}`);
 });
 
 test("a snap copied mid-play goes on the same", () => {

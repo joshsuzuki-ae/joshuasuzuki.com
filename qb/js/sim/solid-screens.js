@@ -1,14 +1,15 @@
 // Pair rules for called and option screens. See solid-rules.js.
 //
-// Held pairs and free rushers are left to the solver's defaults. Settled
-// here: the screen man keeps his line on the way out and in the lane he
-// picks with the ball, a blocker and the man he is going for meet without
-// steering off or losing speed, blockers go round defenders they aren't
-// taking, and men in the crowd round a screen keep a body's width apart.
+// Held pairs are left to the solver's defaults. Settled here: the screen
+// man keeps his line on the way out and in the lane he picks with the ball,
+// a blocker and the man he is going for meet without steering off or losing
+// speed, blockers go round defenders they aren't taking, released linemen
+// ease past bodies without a jolt, and men in the crowd round a screen keep
+// a body's width apart.
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
-import { SCREEN_SPACE } from "./screen-space.js";
+import { SCREEN_SPACE, easeLine, easeKind, easesBy, easing } from "./screen-space.js";
 
 export const SCREENS_RULES = {
   on: true,
@@ -26,6 +27,10 @@ export const SCREENS_RULES = {
   heldGive: 0.4, // share the carrier takes from a held defender
   mateGive: 0.3, // from a free teammate
   tiedGive: 0.5, // and from one in a block
+  lineMost: 1.4, // most yd/s a touch changes a released lineman's pace by
+  lineGive: 0.5, // and his share of a soft one
+  lineHeld: 0.8, // off a held pair
+  lineRush: 0.4, // and off a rusher let through
   roundGive: 0.7, // the blocker's share going round a defender he isn't taking
   slow: 3, // yd/s under which chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
@@ -98,6 +103,7 @@ export function screensStep(state, dt, how) {
       rs.roundSide = left * sc.side > 0 ? -1 : 1;
     }
   }
+  if (dt > 0) easeLine(state, dt);
   if (state.phase !== "yac") return;
   const c = state.byId[state.carrier];
   if (!c || !c.carry || !c.carry.screen) return;
@@ -136,6 +142,38 @@ export function screensStep(state, dt, how) {
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function screensRule(state, a, b, how, out) {
+  const free = out.gap;
+  const done = settle(state, a, b, how, out);
+  if ((a.pos !== "OL" && b.pos !== "OL") || how !== "play" || !R.on) return done;
+  const la = easesBy(a);
+  const lb = easesBy(b);
+  if ((!la && !lb) || !a.solid || !b.solid || !easing(state)) return done;
+  const l = la ? a : b;
+  const o = la ? b : a;
+  const kind = easeKind(state, l, o);
+  if (!kind) return done;
+  // They ease past each other themselves (screen-space.js). A touch that
+  // still comes moves the lineman only so far.
+  const dx = o.x - l.x;
+  const dy = o.y - l.y;
+  const close = -((o.vx - l.vx) * dx + (o.vy - l.vy) * dy) / (hypot(dx, dy) || 1);
+  const mine = tied(state, l) || !!l.screenBlock.engaged;
+  let give = kind === 1 ? 1 - (state.phase === "yac" ? R.mateGive : R.manGive) : kind === 2 ? R.lineRush : kind === 5 ? R.lineHeld : R.lineGive;
+  if (mine) give = kind === 5 ? 0.5 : 0.2;
+  if (close > 0.5) {
+    const most = R.lineMost / close;
+    // The screen man keeps his line until the catch.
+    if (kind === 1) give = state.phase === "yac" ? Math.max(0.4, Math.min(give, most)) : give;
+    else if (la && lb) give = clamp(give, 1 - Math.max(0.5, most), Math.max(0.5, most));
+    else give = Math.max(0.1, Math.min(give, most));
+  }
+  out.slip = true;
+  out.soft = 0;
+  const gap = done ? out.gap : floor(out, free * R.shed);
+  return set(out, gap, share(a, l, give), false, "");
+}
+
+function settle(state, a, b, how, out) {
   const sc = state.screen;
   if (!R.on || !sc || how !== "play" || state.tackle) return false;
   const t = state.t;

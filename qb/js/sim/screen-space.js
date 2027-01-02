@@ -120,6 +120,31 @@ export const SCREEN_SPACE = {
   slipFor: 0.6,
 
   settle: 8, // yd/s per second a lineman changes pace at in a hold
+  // A released lineman and whoever he is about to meet ease past each
+  // other before they touch.
+  ease: {
+    on: true,
+    look: 0.9, // seconds ahead
+    room: 0.2, // yards beyond touching they aim for
+    bend: 3.2, // most yd/s apart across
+    acc: 10, // yd/s per second he changes pace at for it
+    most: 12, // and all told meanwhile
+    accOther: 14, // a free man passing him
+    accHeld: 5, // and a held pair
+    brake: 8, // yd/s per second closing speed is planned to be shed at
+    left: 1.2, // yd/s of it left at the touch
+    rush: 0.5, // his share of the way across off a rusher let through
+    rushOwn: 0.8, // and off one who finds his own way round
+    foe: 0.4, // off another free defender
+    held: 0.9, // and off a held pair
+    inside: 0.3, // yards of lean that send a rusher by inside him
+    early: 0.5, // seconds before the release he starts off the line of a rusher still coming
+    earlyAcc: 9,
+    earlyRush: 0.4, // share of that the rusher takes
+  },
+  // Less of their top speed down linemen have in pursuit. Without solid
+  // bodies they ran on through the line and deeper into the backfield.
+  front: { rb: 0.1, te: 0, bubble: 0, other: 0 },
 
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
@@ -730,6 +755,299 @@ function sealOff(sb, d, b, along, off, ux, uy, out) {
     out.y -= uy * back;
   }
   return out;
+}
+
+// ---------------------------------------------------------------- easing past
+
+const tiedUp = (state, p) => p.solid.tie != null || p.blockedUntil > state.t || !!(p.screenBlock && p.screenBlock.engaged) || !!(p.rush && p.rush.phase === "engaged" && p.rush.blockerId);
+export const easesBy = (p) => p.pos === "OL" && !!p.screenBlock && !!p.screenBlock.released && !(p.down > 0);
+
+// The other man of the pair `p` is held in.
+function mateOf(state, p) {
+  const id = p.heldBy || (p.screenBlock && p.screenBlock.engaged) || (p.rush && p.rush.phase === "engaged" && p.rush.blockerId) || (p.solid.tie !== p.id && p.solid.tie);
+  const m = id ? state.byId[id] : null;
+  return m && m !== p ? m : null;
+}
+
+// How lineman `b` and `o` pass: 0 left alone, 1 `o` goes through and `b`
+// makes way (the screen man), 2 a rusher let through before the throw,
+// 3 a free defender, 4 a free teammate, 5 someone held in a block.
+export function easeKind(state, b, o) {
+  if (o === state.qb || o.down > 0 || !o.solid || o.solid.fixed || o.solid.rail || o.solid.role === 5) return 0; // 5: on a planned path (ROLE.rail)
+  const sc = state.screen;
+  const sb = b.screenBlock;
+  const mine = tiedUp(state, b);
+  if (o.side === "D") {
+    if (sb.engaged === o.id || (b.solid.tie != null && b.solid.tie === o.solid.tie)) return 0;
+    if (tiedUp(state, o)) return 5;
+    if (sb.after === o.id && !(sb.missedAt > state.t - G.rest)) return 0;
+    return o.rush && o.rush.phase === "free" && state.phase === "live" ? 2 : 3;
+  }
+  if (o.id === sc.targetId || (state.phase === "yac" && o.id === state.carrier)) return mine ? 0 : 1;
+  return tiedUp(state, o) ? 5 : 4;
+}
+
+// Whether linemen ease past others on this snap now.
+export function easing(state) {
+  const sc = state.screen;
+  if (!G.ease.on || !spaced(state) || sc.releasedAt == null || state.tackle || state.qbRunner || state.scramble) return false;
+  if (state.phase !== "yac") return true;
+  const c = state.byId[state.carrier];
+  return !!c && !!c.carry && !!c.carry.screen;
+}
+
+function nudge(state, p, x, y, held) {
+  p.vx += x;
+  p.vy += y;
+  const m = held ? mateOf(state, p) : null;
+  if (m) {
+    m.vx += x;
+    m.vy += y;
+  }
+}
+
+// Just before the release: a lineman whose rusher won't reach him in time
+// to be met opens off that rusher's line, so the two pass cleanly.
+function openEarly(state, dt) {
+  const E = G.ease;
+  const sc = state.screen;
+  const wait = sc.releaseAt - state.t;
+  if (wait > E.early || state.phase !== "live" || state.qbRunner || state.scramble) return;
+  for (let k = 0; k < sc.ol.length; k++) {
+    const b = state.byId[sc.ol[k]];
+    const r = b && b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
+    if (!r || !r.rush || r.rush.phase !== "approach" || r.rush.blockerId !== b.id || !b.solid || !r.solid || b.down > 0) continue;
+    const sb = b.screenBlock;
+    const v = len(r.vx, r.vy);
+    if (v < 1.5) continue;
+    // In the frame easePast uses: from `b` back up the rusher's lane.
+    const ux = -r.vx / v;
+    const uy = -r.vy / v;
+    const lx = -uy;
+    const ly = ux;
+    const dx = r.x - b.x;
+    const dy = r.y - b.y;
+    const along = dx * ux + dy * uy;
+    if (along < 0) continue;
+    const close = (b.vx - r.vx) * ux + (b.vy - r.vy) * uy;
+    if (close < 1) continue;
+    const gap = b.solid.r + r.solid.r;
+    const t = Math.max(0.15, (along - gap * 0.6) / close);
+    // Met before the release (rush.js locks them up at 1.15 yd), the two
+    // lock up as ever.
+    if (sb.by !== r.id && (len(dx, dy) - 1.15) / close < wait + 0.05) continue;
+    const off = dx * lx + dy * ly;
+    const lat = (r.vx - b.vx) * lx + (r.vy - b.vy) * ly;
+    const soon = off + lat * t;
+    let way;
+    if (sb.by === r.id && sb.byAt > state.t - 0.4) way = sb.byWay;
+    else {
+      const mid = soon - lx * sc.side * E.inside;
+      way = Math.abs(mid) > 0.05 ? Math.sign(mid) : 1;
+    }
+    sb.by = r.id;
+    sb.byWay = way;
+    sb.byAt = state.t;
+    const add = Math.min(E.bend, Math.max(0, gap + E.room - soon * way) / t);
+    if (add <= 0) continue;
+    const mine = Math.min(add * (1 - E.earlyRush), E.earlyAcc * dt) * way;
+    const his = Math.min(add * E.earlyRush, E.earlyAcc * dt) * way;
+    b.vx -= lx * mine;
+    b.vy -= ly * mine;
+    r.vx += lx * his;
+    r.vy += ly * his;
+    const w = len(r.vx, r.vy);
+    r.vx *= v / w;
+    r.vy *= v / w;
+  }
+}
+
+// Once a step after everyone has chosen how to move: each released lineman
+// and the bodies he is about to meet open a way past each other, and shed
+// closing speed, a little at a time.
+export function easeLine(state, dt) {
+  if (state.screen.releasedAt == null) {
+    if (G.ease.on && spaced(state)) openEarly(state, dt);
+    return;
+  }
+  if (!easing(state)) return;
+  const E = G.ease;
+  const L = state.screen.ol;
+  for (let k = 0; k < L.length; k++) {
+    const b = state.byId[L[k]];
+    if (!b || !b.solid || !easesBy(b) || b.solid.fixed) continue;
+    const sb = b.screenBlock;
+    const was = sb.easeAt > state.t - 0.1;
+    const x0 = was ? sb.easeX : b.vx;
+    const y0 = was ? sb.easeY : b.vy;
+    let left = E.acc * dt;
+    let busy = false;
+    for (let n = 0; n < 2; n++) {
+      const M = n ? state.defense : state.offense;
+      for (let i = 0; i < M.length; i++) {
+        const o = M[i];
+        const dx = o.x - b.x;
+        if (dx > 6 || dx < -6) continue;
+        const dy = o.y - b.y;
+        if (dy > 6 || dy < -6 || o === b) continue;
+        const wx = b.vx - o.vx;
+        const wy = b.vy - o.vy;
+        const toward = dx * wx + dy * wy;
+        if (toward <= 0) continue;
+        const w2 = wx * wx + wy * wy;
+        const tc = toward / w2;
+        if (tc > E.look) continue;
+        const gap = b.solid.r + (o.solid ? o.solid.r : 0.35);
+        const kept = sb.by != null && sb.byAt > state.t - 0.3;
+        const clear = gap + E.room + (kept ? 0.25 : 0);
+        const mx = dx - wx * tc;
+        const my = dy - wy * tc;
+        if (mx * mx + my * my > clear * clear) continue;
+        // Two of them: the first sees to both.
+        if (!n && easesBy(o) && L.indexOf(o.id) < k) continue;
+        const kind = easeKind(state, b, o);
+        if (!kind) continue;
+        busy = true;
+        left = easePast(state, b, o, kind, dx, dy, wx, wy, tc, gap, left, dt);
+      }
+    }
+    if (busy || was) {
+      // All told he changes pace no faster than `most`.
+      const ex = b.vx - x0;
+      const ey = b.vy - y0;
+      const e = len(ex, ey);
+      const lim = E.most * dt;
+      if (was && e > lim) {
+        b.vx = x0 + (ex * lim) / e;
+        b.vy = y0 + (ey * lim) / e;
+      }
+      sb.easeX = b.vx;
+      sb.easeY = b.vy;
+      if (busy) sb.easeAt = state.t;
+    }
+  }
+}
+
+function easePast(state, b, o, kind, dx, dy, wx, wy, tc, gap, left, dt) {
+  const E = G.ease;
+  const sc = state.screen;
+  const sb = b.screenBlock;
+  const mineHeld = tiedUp(state, b);
+  const hisHeld = kind === 5;
+  const d = len(dx, dy) || 1e-3;
+  const w = len(wx, wy) || 1e-3;
+  const vb = len(b.vx, b.vy);
+  const vo = len(o.vx, o.vy);
+  // The lane they part across: the way the one going through runs, turned
+  // to point the way `b` moves against `o`.
+  let ux = wx / w;
+  let uy = wy / w;
+  const through = !hisHeld && vo > 1.5 && (kind === 2 || kind === 1 ? vo > vb * 0.6 || mineHeld : mineHeld || vo > vb * 1.3);
+  if (through) {
+    ux = -o.vx / vo;
+    uy = -o.vy / vo;
+  } else if (!mineHeld && vb > 1.5 && (hisHeld || vb > vo * 1.3)) {
+    ux = b.vx / vb;
+    uy = b.vy / vb;
+  }
+  const lx = -uy;
+  const ly = ux;
+  const off = dx * lx + dy * ly;
+  const lat = -(wx * lx + wy * ly); // o's drift across, against b
+  const room = Math.max(0, d - gap);
+  const t = Math.max(0.15, tc * (room / d) + 0.1);
+  const soon = off + lat * t;
+  const m = hisHeld ? mateOf(state, o) : null;
+  const key = m ? (o.side === "D" ? o.id : m.id) : o.id;
+  // `way`: the side `o` ends up on, across the lane.
+  let way;
+  if (sb.by === key && sb.byAt > state.t - 0.4) way = sb.byWay;
+  else {
+    let mid = soon;
+    if (m && m !== b) mid = (soon + off + (m.x - o.x) * lx + (m.y - o.y) * ly + lat * t) / 2;
+    // A rusher let through goes by inside; the lineman releases outside him.
+    if (kind === 2) mid -= lx * sc.side * E.inside;
+    else if (kind === 3 && o.rush && state.phase !== "yac") mid -= lx * sc.side * E.inside;
+    way = Math.abs(mid) > 0.05 ? Math.sign(mid) : b.id < o.id ? 1 : -1;
+    const px = b.x - lx * way;
+    if (px < 1 || px > FIELD_WIDTH - 1) way = -way;
+    if (kind === 2 && o.rush.round === b.id && o.rush.roundSide) {
+      // The side he has already taken round him (solid-fight.js).
+      const qx = state.qb.x - o.x;
+      const qy = state.qb.y - o.y;
+      way = (-qy * lx + qx * ly) * o.rush.roundSide >= 0 ? 1 : -1;
+    }
+  }
+  sb.by = key;
+  sb.byWay = way;
+  sb.byAt = state.t;
+  const sx = lx * way;
+  const sy = ly * way;
+  const need = Math.max(0, gap + E.room - soon * way);
+  const add = Math.min(E.bend, need / t, Math.max(0, E.bend - lat * way));
+  // Closing speed that can still be shed before they touch.
+  const nx = dx / d;
+  const ny = dy / d;
+  const close = wx * nx + wy * ny;
+  const meets = soon * way < gap + 0.05;
+  const may = Math.sqrt(E.left * E.left + 2 * E.brake * Math.max(0, room - 0.04));
+  const over = meets ? Math.max(0, close - may) : 0;
+
+  const own = kind === 2 && !o.rush.readsScreen;
+  let s = kind === 1 ? 1 : kind === 2 ? (own ? E.rushOwn : E.rush) : kind === 3 ? E.foe : kind === 4 ? 0.5 : E.held;
+  if (mineHeld) s = hisHeld ? 0.5 : 0.1;
+  // Braking: whoever is running into the other sheds it.
+  const into = Math.max(0, b.vx * nx + b.vy * ny);
+  const from = Math.max(0, -(o.vx * nx + o.vy * ny));
+  let q = into + from > 0.1 ? into / (into + from) : 0.5;
+  // Overtaken by the screen man, he steps across rather than being driven on.
+  if (kind === 1) q = through ? Math.min(1, into / (close || 1)) : 1;
+  else if (kind === 2) q = mineHeld ? 0 : 1; // the rusher keeps coming
+  else if (hisHeld) q = mineHeld ? 0.5 : 1;
+  else if (mineHeld) q = 0;
+
+  let bx = -sx * add * s - nx * over * q;
+  let by = -sy * add * s - ny * over * q;
+  let ox = sx * add * (1 - s) + nx * over * (1 - q);
+  let oy = sy * add * (1 - s) + ny * over * (1 - q);
+  let c = len(bx, by);
+  const cap = mineHeld ? Math.min(left, E.accHeld * dt) : left;
+  if (c > cap) {
+    // What he can't take, a free man takes.
+    const rest = 1 - cap / c;
+    if (kind >= 3 && !hisHeld) {
+      ox -= bx * rest;
+      oy -= by * rest;
+    }
+    bx *= 1 - rest;
+    by *= 1 - rest;
+    c = cap;
+  }
+  if (c > 1e-4) {
+    let px = b.vx + bx;
+    let py = b.vy + by;
+    const v1 = len(px, py);
+    // Bending round gains him no pace.
+    if (!mineHeld && vb > 2 && v1 > vb) {
+      px *= vb / v1;
+      py *= vb / v1;
+    }
+    nudge(state, b, px - b.vx, py - b.vy, mineHeld);
+  }
+  const h = len(ox, oy);
+  if (h > 1e-4) {
+    const lim = (hisHeld || easesBy(o) ? (hisHeld ? E.accHeld : E.acc) : E.accOther) * dt;
+    const f = h > lim ? lim / h : 1;
+    let px = o.vx + ox * f;
+    let py = o.vy + oy * f;
+    const v1 = len(px, py);
+    if (!hisHeld && vo > 2 && v1 > vo) {
+      px *= vo / v1;
+      py *= vo / v1;
+    }
+    nudge(state, o, px - o.vx, py - o.vy, hisHeld);
+  }
+  return left - c;
 }
 
 // ---------------------------------------------------------------- pursuit
