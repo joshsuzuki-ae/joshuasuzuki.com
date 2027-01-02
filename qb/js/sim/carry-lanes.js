@@ -29,17 +29,17 @@ export const LANES = {
   home: 1.6, // yd/s back to his track
   early: 0.5, // seconds out of the mesh before he can be hit
   // Into the pile.
-  crowd: [0.5, 0.04], // chance the front is crowded on a short gain, and on a long one
-  crowdTo: [2, 9], // the gains between which that falls
+  crowd: [0.5, 0.03], // chance the front is crowded on a short gain, and on a long one
+  crowdTo: [3, 9], // the gains between which that falls
   tight: 0.7, // yards he looks either way when it is crowded
-  stuck: 0.2, // share of other carries on which, shut in, he runs into it
-  drive: 2.2, // yd/s a block is driven back into him
+  stuck: 0.15, // share of other carries on which, shut in, he runs into it
+  drive: 1.8, // yd/s a block is driven back into him
   keep: [0.38, 0.55], // share of his pace left after a hard hit, and a soft one
   stop: 14, // yd/s per second the hit takes off him
   hold: 0.2, // seconds he stays checked
   gather: 5, // yd/s per second he gets going again
   knock: 3.2, // yd/s across he is turned off at
-  shove: 2.6, // yd/s a hard hit shoves the man he ran into
+  shove: 2.3, // yd/s a hard hit shoves the man he ran into
   touch: 0.08, // yards beyond touching at which the hit begins
   least: 1.8, // yd/s a hit never takes him below
   // Getting a tackler to him on time.
@@ -53,7 +53,7 @@ export const LANES = {
   // Moves at a man who misses.
   moveAt: 0.32, // seconds before the miss that the move begins
   moveBy: 0.55, // yards he steps away
-  passBy: 1.0, // yards between them as the man goes by
+  passBy: 0.9, // yards between them as the man goes by
 };
 
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${state.setup.throwSeed ?? 0}:${what}`);
@@ -179,11 +179,11 @@ export function readFront(state, fit, rb, runType, side, yards, lane, hole, line
   if (cut === "bend") dir = -g.range(0.2, 0.6);
   else if (cut === "bounce") dir = g.range(0.4, 0.9);
   else dir = clamp(lane.dir, -0.4, 0.6) * 0.7 + moved * 0.2;
-  return { cut, h: best, aim: cut === "bend" ? Math.max(aim, best + 0.8) : cut === "bounce" ? Math.min(aim, best - 1) : lerp(aim, best, 0.4), dir, read: { kind, closed, crowded, called, room, mark: mark ? mark.id : null, luck: g.next(), keep: g.next(), tie: g.chance(0.5) ? 1 : -1 } };
+  return { cut, h: best, aim: cut === "bend" ? Math.max(aim, best + 0.8) : cut === "bounce" ? Math.min(aim, best - 1) : lerp(aim, best, 0.4), dir, read: { kind, closed, crowded, called, room, mark: mark ? mark.id : null, luck: g.next() / Math.max(0.25, 0.25 + 0.75 * short), keep: g.next(), tie: g.chance(0.5) ? 1 : -1 } };
 }
 
-// Sets up the carry's own steering off its track. `o`: { P, sEnd, yards,
-// side, td, read, tMiss }.
+// Sets up the carry's own steering off its track. `o`: { sEnd, yards,
+// side, td, read }.
 export function startWay(state, rb, o) {
   if (!lanesOn(state)) return null;
   const r = o.read;
@@ -205,30 +205,38 @@ let nNear = 0;
 function near(state, rb, tackler, misser, far) {
   const fit = state.runFit;
   nNear = 0;
-  const add = (p, held, soft, group) => {
-    const dx = p.x - rb.x;
-    const dy = p.y - rb.y;
-    if (dx > far || dx < -far || dy > far || dy < -2.5) return;
-    const b = NEAR[nNear] || (NEAR[nNear] = {});
-    nNear++;
-    b.p = p;
-    b.g = gapOf(rb, p);
-    b.held = held;
-    b.soft = soft;
-    b.group = group;
-  };
-  for (const m of fit.men) {
+  const r = bulkOf(rb).r;
+  const M = fit.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
     const p = state.byId[m.id];
-    if (p.down > 0) continue;
+    const dx = p.x - rb.x;
+    if (dx > far || dx < -far) continue;
+    const dy = p.y - rb.y;
+    if (dy > far || dy < -2 || p.down > 0) continue;
     const held = m.rec >= 0;
-    add(p, held, held ? 0 : m.job === "pull" || m.job === "lead" || m.job === "climb" ? 0.5 : 1, held ? m.on : m.id);
+    addNear(p, r, held, held ? 0 : m.job === "pull" || m.job === "lead" || m.job === "climb" ? 0.5 : 1, held ? m.on : m.id);
   }
-  for (const d of fit.foes) {
+  const F = fit.foes;
+  for (let i = 0; i < F.length; i++) {
+    const d = F[i];
     if (!d.by.length || d.id === tackler || d.id === misser) continue;
     const q = state.byId[d.id];
-    if (q.down > 0) continue;
-    add(q, true, 0, d.id);
+    const dx = q.x - rb.x;
+    if (dx > far || dx < -far) continue;
+    const dy = q.y - rb.y;
+    if (dy > far || dy < -2 || q.down > 0) continue;
+    addNear(q, r, true, 0, d.id);
   }
+}
+function addNear(p, r, held, soft, group) {
+  const b = NEAR[nNear] || (NEAR[nNear] = { p: null, g: 0, held: false, soft: 0, group: null });
+  nNear++;
+  b.p = p;
+  b.g = r + bulkOf(p).r;
+  b.held = held;
+  b.soft = soft;
+  b.group = group;
 }
 
 const A = { x: 0, y: 0, hx: 0, hy: 1 };
@@ -308,6 +316,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   W.tackler = tackler;
   W.misser = misser;
   W.left = left;
+  if (!W.on) return 1;
   along(P, s, A);
   // Whatever moved him off where he meant to be is carried.
   if (W.seen) {
@@ -322,7 +331,8 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   const M = W.move;
   const moving = M && t < M.t1;
 
-  near(state, rb, tackler, misser, 8);
+  const looking = t >= W.lookT && !moving && t > W.holdT;
+  near(state, rb, tackler, misser, looking ? 8 : 1.2);
 
   if (W.on && !W.told && (since > 0.35 || state.los - rb.y < 3.2)) {
     W.told = true;
@@ -338,18 +348,18 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     noteLane(state, rb.id, gx, gy, W.kind, W.closed);
   }
 
-  const canHit = W.on && W.hits === 0 && since > L.early && ending > 0.22 && rb.y < state.los + 5;
-  const mayHit = W.on && W.hits === 0 && ending > 0.4 && rb.y < state.los + 4;
+  const canHit = W.hits === 0 && since > L.early && ending > 0.3 && rb.y < state.los + 5;
+  const mayHit = W.hits === 0 && ending > 0.45 && rb.y < state.los + 4;
 
   // A crowded front: the block in front of him is driven back into him.
-  if (mayHit && W.crowded && W.drive !== "" && !W.into) {
+  if (looking && mayHit && W.crowded && W.drive !== "" && !W.into && rb.y > state.los - 5) {
     let pick = null;
     let bd = 3;
     for (let j = 0; j < nNear; j++) {
       const b = NEAR[j];
       if (b.p.side !== "O" || b.soft >= 1) continue;
       const f = b.p.y - rb.y;
-      if (f < 0.9) continue;
+      if (f < 0.9 || b.p.y < state.los - 2.2) continue;
       along(P, Math.min(P.len, s + f * 1.1), A);
       const d = Math.abs(b.p.x + b.p.vx * 0.3 - (A.x + W.nx * W.off)) + (b.p.id === W.mark ? -0.5 : 0) + (b.held ? 0 : 0.8) + f * 0.1;
       if (d < bd) {
@@ -359,17 +369,18 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     }
     along(P, s, A);
     if (pick) {
-      if (pick.held && W.drive !== pick.group) {
+      if (pick.held && W.drive !== pick.group && pick.p.y - rb.y < 5) {
         W.drive = pick.group;
         W.driveT = t;
       }
       const f = pick.p.y - rb.y;
-      if (f < 3.4 && Math.abs(pick.p.x - rb.x) < 0.6 + f * 0.7) commit(state, W, rb, pick, A.hx, A.hy);
+      if (f < 3.2 && Math.abs(pick.p.x - rb.x) < 0.6 + f * 0.7) commit(state, W, rb, pick, A.hx, A.hy);
     }
   }
 
   // Looks for a way through.
-  if (W.on && t >= W.lookT && !moving && t > W.holdT) {
+  if (looking && !nNear && !W.into && Math.abs(W.to) < 0.01 && W.swerve < 0) W.lookT = t + L.look;
+  else if (looking) {
     W.lookT = t + L.look;
     const span = Math.min(L.ahead, Math.max(0.2, ending - 0.1));
     let n = 0;
@@ -411,7 +422,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
         let best = W.to;
         let bs = Math.min(here, want) * 4 + (here < 0 ? here * 6 : 0);
         let bc = here;
-        for (let d = 0.25; d <= range + 1e-6; d += 0.25) {
+        for (let d = 0.3; d <= range + 1e-6; d += 0.3) {
           for (let sg = -1; sg <= 1; sg += 2) {
             const to = W.off + sg * d;
             if (Math.abs(to) > L.most + 0.6) continue;
@@ -471,32 +482,31 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   }
 
   // Contact.
-  if (W.on) {
-    for (let j = 0; j < nNear; j++) {
-      const b = NEAR[j];
-      const p = b.p;
-      const dx = p.x - rb.x;
-      const dy = p.y - rb.y;
-      const d = len(dx, dy) || 1e-3;
-      if (d > b.g + L.touch) continue;
-      const ux = dx / d;
-      const uy = dy / d;
-      const close = (rb.vx - p.vx) * ux + (rb.vy - p.vy) * uy;
-      const fore = ux * A.hx + uy * A.hy;
-      if (canHit && close > 0.8 && fore > 0.35 && (W.into === p.id || (b.held && W.into && b.group === W.intoG) || (b.held && fore > 0.7 && W.luck < L.stuck))) {
-        pile(state, W, rb, b, ux, uy, close, A.hx, A.hy, v);
-        break;
-      }
-      // Brushing past: he gives a little and the other man the rest.
-      if (d < b.g && fore > -0.3 && p.id !== W.hitId && !W.into && t > W.hitT + 0.45) {
-        const lat = dx * W.nx + dy * W.ny;
-        const way = Math.abs(lat) > 0.05 ? -Math.sign(lat) : W.tie;
-        if (ending > 0.2) W.to = W.off + way * Math.max(0.15, b.g - Math.abs(lat)) * 0.8;
-        if (t > W.hitT + 0.5 && close > 1.5 && !state.bumps.some((r) => r.b === p.id && t - r.t0 < 1)) {
-          const force = clamp(close / 8, 0.1, 0.5);
-          state.bumps.push({ a: rb.id, b: p.id, t0: t, t1: t + 0.15, kind: "brush", x: rb.x + ux * d * 0.5, y: rb.y + uy * d * 0.5, nx: ux, ny: uy, close, force, da: { vx: W.nx * way * 0.8, vy: W.ny * way * 0.8 }, db: { vx: -W.nx * way * 1.2, vy: -W.ny * way * 1.2 } });
-          shove(state, W, b, -W.nx * way * 1.4, -W.ny * way * 1.4, 0.3);
-        }
+  for (let j = 0; j < nNear; j++) {
+    const b = NEAR[j];
+    const p = b.p;
+    const dx = p.x - rb.x;
+    const dy = p.y - rb.y;
+    if (dx > 1 || dx < -1 || dy > 1 || dy < -1) continue;
+    const d = len(dx, dy) || 1e-3;
+    if (d > b.g + L.touch) continue;
+    const ux = dx / d;
+    const uy = dy / d;
+    const close = (rb.vx - p.vx) * ux + (rb.vy - p.vy) * uy;
+    const fore = ux * A.hx + uy * A.hy;
+    if (canHit && close > 0.8 && fore > 0.35 && (W.into === p.id || (b.held && W.into && b.group === W.intoG) || (b.held && fore > 0.7 && W.luck < L.stuck))) {
+      pile(state, W, rb, b, ux, uy, close, A.hx, A.hy, v);
+      break;
+    }
+    // Brushing past: he gives a little and the other man the rest.
+    if (d < b.g && fore > -0.3 && p.id !== W.hitId && !W.into && t > W.hitT + 0.45) {
+      const lat = dx * W.nx + dy * W.ny;
+      const way = Math.abs(lat) > 0.05 ? -Math.sign(lat) : W.tie;
+      if (ending > 0.2) W.to = W.off + way * Math.max(0.15, b.g - Math.abs(lat)) * 0.8;
+      if (t > W.hitT + 0.5 && close > 1.5 && !state.bumps.some((r) => r.b === p.id && t - r.t0 < 1)) {
+        const force = clamp(close / 8, 0.1, 0.5);
+        state.bumps.push({ a: rb.id, b: p.id, t0: t, t1: t + 0.15, kind: "brush", x: rb.x + ux * d * 0.5, y: rb.y + uy * d * 0.5, nx: ux, ny: uy, close, force, da: { vx: W.nx * way * 0.8, vy: W.ny * way * 0.8 }, db: { vx: -W.nx * way * 1.2, vy: -W.ny * way * 1.2 } });
+        shove(state, W, b, -W.nx * way * 1.4, -W.ny * way * 1.4, 0.3);
       }
     }
   }
@@ -514,7 +524,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   // Pace.
   const after = t - W.hitT;
   const ref = Math.max(3, v);
-  if (after < L.hold + 0.1 && W.kTo < 1) W.k = Math.max(W.kTo, W.k - (L.stop / ref) * dt);
+  if (after < L.hold + 0.1 && W.kTo < 1 && ending > 0.15) W.k = Math.max(Math.min(1, Math.max(W.kTo, L.least / Math.max(1, v))), W.k - (L.stop / ref) * dt);
   else {
     W.kTo = 1;
     // Stepping across costs a little of his pace down the track.
@@ -681,8 +691,9 @@ export function wayRoom(state, W, p, held, foe, room, left) {
   return 0.9;
 }
 
-// After everyone else has steered: shoves land and bodies stay out of him.
-export function wayAfter(state, W, rb, tackler, misser, dt) {
+// After everyone else has steered: shoves land. solid.js keeps the bodies
+// apart.
+export function wayAfter(state, W, dt) {
   const t = state.t;
   for (let i = W.shoves.length - 1; i >= 0; i--) {
     const S = W.shoves[i];
@@ -699,25 +710,6 @@ export function wayAfter(state, W, rb, tackler, misser, dt) {
     const want = l * (0.4 + 0.6 * u);
     if (has < want) {
       const add = Math.min(want - has, 30 * dt);
-      p.vx += ux * add;
-      p.vy += uy * add;
-    }
-  }
-  if (!W.on) return;
-  near(state, rb, tackler, misser, 2);
-  for (let j = 0; j < nNear; j++) {
-    const b = NEAR[j];
-    const p = b.p;
-    const dx = p.x - rb.x;
-    const dy = p.y - rb.y;
-    const d = len(dx, dy) || 1e-3;
-    if (d > b.g + 0.1) continue;
-    const ux = dx / d;
-    const uy = dy / d;
-    const out = (p.vx - rb.vx) * ux + (p.vy - rb.vy) * uy;
-    const want = (b.g - d) * 8;
-    if (out < want) {
-      const add = Math.min(want - out, (d < b.g * 0.85 ? 60 : 30) * dt);
       p.vx += ux * add;
       p.vy += uy * add;
     }
@@ -801,7 +793,7 @@ export function anyTaker(state, W, rb, q) {
     }
   }
   if (bd < 1.1 + W.waited) return best;
-  if (W.waited > LANES.waitMost && (bd < 2.2 || W.waited > 0.9)) return best;
+  if (W.waited > LANES.waitMost && (bd < 1.8 || W.waited > 0.9)) return best;
   return null;
 }
 
@@ -834,7 +826,7 @@ export function endWay(state, W) {
 // picks a lane clear of teammates and blocked pairs and bends round any
 // still in his way; pursuers spread into lanes of their own; escorts on a
 // return each take a man; a tackler who misses goes by beside the carrier.
-// contact.js calls in. Working state is c.carry.way and d.chase.by.
+// contact.js calls in. Working state is c.carry.thruWay and d.chase.passBy.
 
 export const TRAFFIC = {
   on: true,
@@ -854,7 +846,7 @@ export const TRAFFIC = {
   fan: 1.5, // yards beside the first pursuer's line the next ones take
   fanFrom: [3, 9], // yards from the carrier over which that opens up
   space: 1.8, // yards two pursuers keep between them
-  spaceNear: 1.0, // and close to the carrier
+  spaceNear: 0.8, // and close to the carrier
   spread: 2.4, // most yd/s across a pursuer gives
   spreadAcc: 12,
   // Escorts on a return.
@@ -864,12 +856,9 @@ export const TRAFFIC = {
   // Misses.
   settleAt: 0.65, // seconds before contact an escape is settled
   lead: 0.25, // least seconds the move is under way before the miss
-  pass: 1.05, // yards between them as the beaten man goes by
-  passArm: 0.9, // and on a stiff arm or a spin
+  pass: 0.92, // yards between them as the beaten man goes by
+  passArm: 0.82, // and on a stiff arm or a spin
   passAcc: 30,
-  // Winning back what giving way costs.
-  chase: 1,
-  carry: 1,
 };
 
 const T = TRAFFIC;
@@ -881,7 +870,7 @@ export const trafficOn = (state, c) => T.on && LANES.on && state.solid === 1 && 
 
 export function wayOf(c) {
   const k = c.carry;
-  return k.way || (k.way = { of: null, side: 0, t0: 0, until: 0, bend: 0, off: 0, rec: -1, noted: -9, shut: false, tight: false, escT: 0 });
+  return k.thruWay || (k.thruWay = { of: null, side: 0, t0: 0, until: 0, bend: 0, off: 0, rec: -1, noted: -9, shut: false, tight: false, escT: 0 });
 }
 
 // Whether a chaser is held in a block after the catch.
@@ -924,11 +913,11 @@ function bodies(state, c, far) {
       let held = false;
       if (s) {
         if (heldUp(state, p)) held = true;
-        else if (p.down > 0 && !(p.chase && p.chase.by && state.t - p.chase.by.t < 1.2)) w = 0.5;
+        else if (p.down > 0 && !(p.chase && p.chase.passBy && state.t - p.chase.passBy.t < 1.2)) w = 0.5;
         else continue;
       } else if (p.down > 0) w = 0.5;
       else if (tying(state, p)) held = true;
-      const b = B[nB] || (B[nB] = {});
+      const b = B[nB] || (B[nB] = { p: null, x: 0, y: 0, vx: 0, vy: 0, g: 0, w: 1, held: false });
       nB++;
       b.p = p;
       b.x = dx;
@@ -1076,7 +1065,7 @@ export function bendRound(state, c, k, tx, ty, v, dt, out) {
       hx /= h;
       hy /= h;
     }
-    let s = clearAlong(hx, hy, sp, T.ahead);
+    const s = clearAlong(hx, hy, sp, T.ahead);
     let b = s.b;
     if (W.of !== null) {
       // Keep to the side taken round the same man until past him.
@@ -1174,7 +1163,7 @@ export function fanAim(state, d, c, k, mx, my, g, out) {
       const al = len(ax, ay) || 1;
       const lat = (-(d.x - lead.x) * ay + (d.y - lead.y) * ax) / al;
       let sd = lat >= 0 ? 1 : -1;
-      if (Math.abs(lat) < 0.3) sd = q.fanSide || (q.rank % 2 ? 1 : -1);
+      if (Math.abs(lat) < 0.5) sd = q.fanSide || (q.rank % 2 ? 1 : -1);
       q.fanSide = sd;
       q.fan = sd * T.fan * clamp(1.5 - best / 5, 0.4, 1.2) * (q.rank > 2 ? 1.4 : 1);
     }
@@ -1210,7 +1199,7 @@ function spreadOut(state, c, dt) {
       if (g >= T.space) continue;
       if (heldUp(state, a) || heldUp(state, b)) continue;
       const far = len((a.x + b.x) / 2 - c.x, (a.y + b.y) / 2 - c.y);
-      const room = lerp(T.spaceNear, T.space, clamp((far - 2.5) / 4, 0, 1));
+      const room = lerp(T.spaceNear, T.space, clamp((far - 3) / 4, 0, 1));
       if (g >= room) continue;
       const first = qa.rank <= qb.rank ? a : b;
       const next = first === a ? b : a;
@@ -1220,20 +1209,13 @@ function spreadOut(state, c, dt) {
       }
       // Across the way the second man is running.
       const v = len(next.vx, next.vy);
-      let hx;
-      let hy;
-      if (v > 1) {
-        hx = next.vx / v;
-        hy = next.vy / v;
-      } else {
-        const e = len(c.x - next.x, c.y - next.y) || 1;
-        hx = (c.x - next.x) / e;
-        hy = (c.y - next.y) / e;
-      }
+      if (v < 2) continue;
+      const hx = next.vx / v;
+      const hy = next.vy / v;
       const lat = -dx * hy + dy * hx;
       const qn = next.chase;
       let sd = lat >= 0 ? 1 : -1;
-      if (Math.abs(lat) < 0.25 && qn.fanSide) sd = qn.fanSide;
+      if (Math.abs(lat) < 0.4 && qn.fanSide) sd = qn.fanSide;
       qn.fanSide = sd;
       const nx = -hy * sd;
       const ny = hx * sd;
@@ -1278,8 +1260,8 @@ export function escortReturn(state, c, chasers, dt) {
     for (let i = 0; i < M.length; i++) {
       const p = M[i];
       if (p === c) continue;
-      const was = p.escort;
-      p.escort = null;
+      const was = p.escortOn;
+      p.escortOn = null;
       const g = len(p.x - c.x, p.y - c.y);
       if (g > T.escortRange || p.down > 0) continue;
       let best = 14;
@@ -1294,10 +1276,10 @@ export function escortReturn(state, c, chasers, dt) {
         const e = len(d.x - p.x, d.y - p.y) * 0.6 + dc * 0.4 + cross + back - (d.id === was ? 2 : 0);
         if (e < best) {
           best = e;
-          p.escort = d.id;
+          p.escortOn = d.id;
         }
       }
-      if (p.escort !== null) TAKEN.push(p.escort);
+      if (p.escortOn !== null) TAKEN.push(p.escortOn);
     }
   }
   for (let i = 0; i < M.length; i++) {
@@ -1306,7 +1288,7 @@ export function escortReturn(state, c, chasers, dt) {
     let rx = p.x - c.x;
     let ry = p.y - c.y;
     const g = len(rx, ry);
-    if (g > T.escortRange + 6 && !p.escort) {
+    if (g > T.escortRange + 6 && !p.escortOn) {
       // Too far to matter: he follows the play in his own lane.
       steer(p, lerp(p.x, c.x, 0.5), c.y + hy * 4, dt, ESC);
       continue;
@@ -1315,7 +1297,7 @@ export function escortReturn(state, c, chasers, dt) {
     const sd = lat >= 0 ? 1 : -1;
     let tx;
     let ty;
-    const d = p.escort ? state.byId[p.escort] : null;
+    const d = p.escortOn ? state.byId[p.escortOn] : null;
     if (d && !(d.down > 0)) {
       // Between his man and the ball, nearer his man.
       tx = d.x + d.vx * 0.3 + (c.x - d.x) * 0.25;
@@ -1367,19 +1349,19 @@ export function moveBlocked(state, c, head, side) {
 export function beginPass(state, c, d, head, side, kind) {
   const m = state.moves[c.carry.move];
   m.t1 += 0.15;
-  d.chase.by = { t: state.t, hx: cos(head), hy: sin(head), side: -side, gap: kind === "stiff" || kind === "spin" ? T.passArm : T.pass, done: false };
+  d.chase.passBy = { t: state.t, hx: cos(head), hy: sin(head), side: -side, gap: kind === "stiff" || kind === "spin" ? T.passArm : T.pass, done: false };
 }
 
 // Whether the miss may be recorded yet.
 export function passDue(state, c, d, g, closing) {
   const q = d.chase;
-  const P = q.by;
+  const P = q.passBy;
   const s = state.t - q.ft;
   if (s < T.lead) return false;
   if (s > 0.75) return true;
   const f = (d.x - c.x) * P.hx + (d.y - c.y) * P.hy;
   // Level with him, or as near as he will come.
-  return (g < 1.7 && f < 0.9) || (g < 1.5 && closing < 1) || (closing < 0.3 && g < 2.2);
+  return (g < 1.5 && f < 0.7) || (g < 1.4 && closing < 1) || (closing < 0.3 && g < 2);
 }
 
 // Keeps the beaten man on his side of the carrier's line.
@@ -1403,7 +1385,7 @@ function keepBeside(c, d, P, dt, acc) {
 // One step of a tackler about to miss. False leaves it to contact.js.
 export function passStep(state, d, c, dt) {
   const q = d.chase;
-  const P = q.by;
+  const P = q.passBy;
   if (!P || P.done || !T.on) return false;
   const v = len(c.vx, c.vy);
   if (v > 2) {
@@ -1455,7 +1437,7 @@ export function passStep(state, d, c, dt) {
 }
 
 export function endPass(state, d) {
-  const P = d.chase && d.chase.by;
+  const P = d.chase && d.chase.passBy;
   if (P && !P.done) {
     P.done = true;
     P.t = state.t;
@@ -1464,7 +1446,7 @@ export function endPass(state, d) {
 
 // After the miss he slides on past. False leaves it to contact.js.
 export function slideBy(state, d, c, dt) {
-  const P = d.chase && d.chase.by;
+  const P = d.chase && d.chase.passBy;
   if (!P || !P.done || !T.on || state.t - P.t > 0.8 || state.struggle) return false;
   const v = len(d.vx, d.vy);
   if (v > 0.01) {
@@ -1486,7 +1468,7 @@ export function carryLaneStep(state, dt, how) {
   if (!T.on || !LANES.on) return;
   if (how === "struggle") {
     const c = state.tackle && state.byId[state.tackle.carrier];
-    if (c && c.carry && c.carry.way && c.carry.way.of !== null) endBend(state, c.carry.way);
+    if (c && c.carry && c.carry.thruWay && c.carry.thruWay.of !== null) endBend(state, c.carry.thruWay);
     return;
   }
   if (how !== "play" || state.phase !== "yac") return;

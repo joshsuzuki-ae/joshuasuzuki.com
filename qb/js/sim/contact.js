@@ -527,9 +527,7 @@ function settle(state, c, k, d, chasers, late) {
   q.fvx = cos(head) * fv;
   q.fvy = sin(head) * fv;
   q.ft = state.t;
-  if (solid) {
-    beginPass(state, c, d, head, side, kind);
-  }
+  if (solid) beginPass(state, c, d, head, side, kind);
 }
 
 // Rank the pursuers by how soon each could reach the carrier.
@@ -636,7 +634,7 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
         } else if (t - o.chase.ft > 0.9 || (closing < -2 && g > 3)) {
           o.chase.roll = 0;
           o.chase.kind = "";
-          if (o.chase.by) o.chase.by = null;
+          if (o.chase.passBy) o.chase.passBy = null;
           k.dodge = null;
         }
       } else if (t - o.chase.ft > 1.2) {
@@ -678,7 +676,7 @@ export function carryStep(state, c, ux, uy, chasers, boost, dt) {
   if (wide > 0 && t - k.cutT > 0.35) k.lane -= Math.sign(k.lane) * Math.min(wide, CONTACT.laneBack * dt);
 
   const open = clamp((k.room - CONTACT.room[0]) / (CONTACT.room[1] - CONTACT.room[0]), 0, 1);
-  const cruise = a.speed * Math.min(0.95, (lerp(CONTACT.carry, CONTACT.carryOpen, open) + k.legs) * boost * (solid ? TRAFFIC.carry : 1));
+  const cruise = a.speed * Math.min(0.95, (lerp(CONTACT.carry, CONTACT.carryOpen, open) + k.legs) * boost);
   const move = k.move >= 0 && t < state.moves[k.move].t1 ? state.moves[k.move] : null;
   const dodging = k.dodge !== null;
 
@@ -833,7 +831,7 @@ export function chaseStep(state, d, c, tx, ty, dt) {
 
   // Beaten by a move: he lunges where the carrier was headed.
   if (q.roll === 2) {
-    if (q.by && passStep(state, d, c, dt)) return;
+    if (q.passBy && passStep(state, d, c, dt)) return;
     const s = t - q.ft + 0.15;
     let fx = q.fx + q.fvx * s - d.x;
     let fy = q.fy + q.fvy * s - d.y;
@@ -936,7 +934,7 @@ export function chaseStep(state, d, c, tx, ty, dt) {
   }
   if (d.gathering != null && g > 4) endBreak(state, d);
   d.faceTarget = null;
-  let want = solid ? cruise * TRAFFIC.chase : cruise;
+  let want = cruise;
   if (front > 0.3) {
     // In his way further off: arrive under control.
     const room = gap * clamp(1 - into / Math.max(closing, into + 2, 3), 0.4, 1);
@@ -967,7 +965,7 @@ export function downStep(state, d, dt) {
   d.down = Math.max(0, d.down - dt);
   const c = state.carrier && state.byId[state.carrier];
   if (c && c !== d) {
-    if (d.chase && d.chase.by && slideBy(state, d, c, dt)) return;
+    if (d.chase && d.chase.passBy && slideBy(state, d, c, dt)) return;
     const dx = d.x - c.x;
     const dy = d.y - c.y;
     const g = len(dx, dy);
@@ -1005,7 +1003,7 @@ export function tryTackle(state, c, d) {
     return dice(state, `arm:${k.rolls++}`).chance(0.5) ? 1 : 0;
   }
   if (q.roll === 2) {
-    if (q.by && !q.by.done) {
+    if (q.passBy && !q.passBy.done) {
       if (!passDue(state, c, d, g, closing)) return 0;
       missed(state, c, d);
       return 2;
@@ -1068,7 +1066,7 @@ export function missed(state, c, d, begun) {
   endBreak(state, d);
   d.faceTarget = null;
   if (q) {
-    if (q.by) endPass(state, d);
+    if (q.passBy) endPass(state, d);
     q.roll = 0;
     q.kind = "";
     q.near = false;

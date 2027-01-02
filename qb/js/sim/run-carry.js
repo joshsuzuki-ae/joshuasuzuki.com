@@ -1125,7 +1125,7 @@ export function createCarry(state, run) {
     moveFit(state, dt, view);
     if (W) {
       if (beaten && state.t < beaten.until) beside(beaten.o, dt);
-      wayAfter(state, W, rb, view.tackler, view.misser, dt);
+      if (W.shoves.length) wayAfter(state, W, dt);
     }
     quarterback(dt);
     if (state.solid) solidStep(state, dt, "carry");

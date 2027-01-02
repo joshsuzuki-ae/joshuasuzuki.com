@@ -4,7 +4,7 @@
 // for the carrier, and among pursuers the one with the best chance keeps
 // his line.
 
-import { TRAFFIC, trafficOn, heldUp } from "./carry-lanes.js";
+import { TRAFFIC, heldUp } from "./carry-lanes.js";
 
 export const CARRY_RULES = {
   on: true,
@@ -38,23 +38,7 @@ const tied = (p) => !!p.solid && p.solid.tie != null;
 const dist = (p, q) => Math.sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y));
 
 // Once a step, before any pair is looked at.
-export function carryStep(state, dt, how) {
-  if (!R.on) return;
-  if (how === "struggle") {
-    const c = state.tackle && state.byId[state.tackle.carrier];
-    if (c && c.solid && c.carry && c.carry.blinded) {
-      c.solid.blind = false;
-      c.carry.blinded = false;
-    }
-    return;
-  }
-  if (how !== "play" || state.phase !== "yac") return;
-  const c = state.byId[state.carrier];
-  if (!trafficOn(state, c) || !c.carry.own || !c.solid || c.carry.blinded) return;
-  // He finds his own way round bodies (carry-lanes.js).
-  c.solid.blind = true;
-  c.carry.blinded = true;
-}
+export function carryStep(state, dt, how) {}
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function carryRule(state, a, b, how, out) {
@@ -72,7 +56,7 @@ export function carryRule(state, a, b, how, out) {
     const o = a === c ? b : a;
     if (o.side !== c.side) {
       const q = o.chase;
-      if (q && (q.roll === 2 || (o.down > 0 && q.by))) return set(out, Math.max(free, R.miss), share(a, c, R.missGive), false, "");
+      if (q && (q.roll === 2 || (o.down > 0 && q.passBy))) return set(out, Math.max(free, R.miss), share(a, c, R.missGive), false, "");
       if (o.down > 0) return set(out, free * 0.8, share(a, c, 0.6), false, "");
       if (heldUp(state, o) || tied(o)) return set(out, Math.min(free, R.held), share(a, c, R.heldGive), false, "");
       return set(out, Math.min(free, R.chase), share(a, c, R.chaseGive), false, "");
@@ -101,7 +85,7 @@ export function carryRule(state, a, b, how, out) {
     if (d.blockedUntil > t) return dist(d, m) < 1.5 ? set(out, Math.min(free, 0.5), -1, false, "") : false;
     if (d.solid && d.solid.was != null && m.solid && d.solid.was === m.solid.was) return false;
     // Escorts on a return go at their man.
-    if (c.side !== "O") return set(out, free, share(a, d, 0.4), m.escort !== d.id && TRAFFIC.on && dist(d, c) > R.close, null);
+    if (c.side !== "O") return set(out, free, share(a, d, 0.4), m.escortOn !== d.id && TRAFFIC.on && dist(d, c) > R.close, null);
     // Close to the ball a pursuer goes through.
     if (dist(d, c) < R.close) return set(out, free, share(a, d, 0.3), false, null);
   }
@@ -128,7 +112,7 @@ function runRule(state, a, b, out) {
   if (o.id === W.tackler) return set(out, Math.min(free, R.chase), share(a, c, 0), false, "");
   if (o.id === W.misser || (W.move && o.id === W.move.id)) return set(out, free, share(a, c, 0), false, "");
   if (o.down > 0) return set(out, free * 0.8, share(a, c, 0), false, "");
-  if (!W.on) return set(out, o.side === c.side ? free : Math.min(free, 0.6), share(a, c, 0), o.side === c.side, o.side === c.side ? null : "");
+  if (!W.on) return set(out, o.side === c.side ? free : Math.min(free, 0.6), share(a, c, 0), o.side === c.side, o.side === c.side ? "brush" : "");
   if (o.side !== c.side && !tied(o)) return set(out, Math.min(free, 0.6), share(a, c, 0), false, "");
   // Going into the pile, or just knocked off it.
   const hit = o.id === W.into || (W.into && tied(o) && o.solid.tie === W.intoG) || (W.hits && state.t - W.hitT < 0.6);
