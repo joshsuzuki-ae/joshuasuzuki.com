@@ -77,10 +77,10 @@ export function recTurn(C, J, want, dt, snap) {
     if (d > 0.1) {
       const slack = C.S === OVER || C.style === "back" ? 0.8 : 0.5;
       const to = wrap(Math.atan2(dy, dx) - C.line - want);
-      adj = clamp(to - clamp(to, -slack, slack), -0.9, 0.9) * J.w;
+      adj = clamp(to - clamp(to, -slack, slack), -1.2, 1.2) * J.w;
     }
   }
-  J.turn = snap ? adj : J.turn + clamp((adj - J.turn) * damp(0.06, dt), -5 * dt, 5 * dt);
+  J.turn = snap ? adj : J.turn + clamp((adj - J.turn) * damp(0.05, dt), -7 * dt, 7 * dt);
   return J.turn;
 }
 

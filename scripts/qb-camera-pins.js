@@ -31,7 +31,7 @@ export const PINS = {
   downedSack: ["2026-12-30", "shanahan", "hold"],
   // [date, book, at, who] for the helmet replay's crossings.
   crossThrown: ["2027-01-07", "mcvay", "o_X", 0.6, "bullet", "d_RDT"],
-  crossEscape: ["2026-12-28", "johnson", 1.6, "o_RT"],
+  crossEscape: ["2026-12-28", "johnson", 1.8, "o_RT"],
   crossStep: ["2026-12-19", "johnson", 1.6, "d_RDT"],
   // [date, book, turn] for the head turn's tags.
   tagsMouse: ["2026-12-27", "shanahan"],

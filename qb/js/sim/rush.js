@@ -289,6 +289,9 @@ function rushAim(state, r) {
 // the blocker instead, and is picked up as he draws level with him.
 const MEET_MISS = 0.9; // yards off his path from which the blocker would be missed
 const MEET_REACH = 2.2; // yards from which the blocker gets a hand on him as he draws level
+// A tackle who crashed out on a twist plants and turns in harder, to win
+// back what bodies cost him on the way across.
+const TWIST_GO = { arrive: false, speedFrac: 0.92, turn: 1 };
 function meetBlocker(state, r, b, aim, dt) {
   // (Linemen releasing on a screen let their men through.)
   if (!b.block || (state.screen && state.screen.ol.includes(b.id))) return false;
@@ -308,6 +311,11 @@ function meetBlocker(state, r, b, aim, dt) {
     return true;
   }
   if (off < MEET_MISS && along > 0 && along < l) return false;
+  if (r.rush.crash && wayOn(state)) {
+    TWIST_GO.turn = FIGHT_RULES.twistTurn;
+    steer(r, b.x, b.y, dt, TWIST_GO);
+    return true;
+  }
   steer(r, b.x, b.y, dt, { arrive: false, speedFrac: 0.92 });
   return true;
 }
