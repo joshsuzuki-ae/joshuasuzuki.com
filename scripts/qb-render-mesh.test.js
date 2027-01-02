@@ -19,7 +19,7 @@ let M, E, make;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
-    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js" };
+    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js", sk: "gfx/anim/skeleton.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   E = M.engine;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -91,6 +91,27 @@ test("through a shotgun handoff the back keeps his room, runs on smoothly and ho
     assert.ok(o.posed, `${concept}: makes a pocket`);
     assert.ok(o.held > 0 && o.held < 0.25, `${concept}: ball ${o.held} from his hand`);
   }
+});
+
+test("the back takes the ball out of the quarterback's hands with his hips along his path", () => {
+  const s = snap("rpoStick", "gunTrips");
+  let was = null, gap = null, off = null, step = 0, prev = null;
+  watch(s, s.drop.mesh + 0.3, { act: "give", each({ b, d }) {
+    const I = d.info.get(b.id);
+    if (s.carrier !== b.id) { was = d.info.get(s.qb.id).ball.slice(); return; }
+    if (gap === null) {
+      gap = dist(was, I.ball);
+      assert.ok(b.meet && b.meet.held, "taken hand to hand");
+      const at = (n) => M.sk.toWorld(b.frame, M.sk.P(b.fk, M.sk.B[n])), l = at("thigh_l"), r = at("thigh_r");
+      const turn = Math.atan2(r[0] - l[0], l[1] - r[1]) - Math.atan2(b.intent.vy, b.intent.vx);
+      off = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+    }
+    if (prev) step = Math.max(step, dist(prev, I.ball));
+    prev = I.ball.slice();
+  } });
+  assert.ok(gap < 0.15, `ball jumps ${gap}`);
+  assert.ok(off < 0.6, `hips ${off} off his path`);
+  assert.ok(step < 0.25, `ball moves ${step} in a frame`);
 });
 
 test("a held frame stays still", () => {
