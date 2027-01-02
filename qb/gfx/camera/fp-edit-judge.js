@@ -200,8 +200,11 @@ export function lean(shot, beat, tape) {
   }
   // A catch shot that must whip across the field to follow the ball gives
   // way to a calmer one. Kept small enough to seldom cross the line.
-  const swept = beat.carry && beat.type === "catch" ? Math.min(2, Math.max(0, rush - 5) * 1.5) : 0;
+  // One judged on its view of the catch starts paying sooner.
+  const hurry = beat.sight ? Math.max(0, rush - 3.4) * 0.8 : 0;
+  const swept = beat.carry && beat.type === "catch" ? Math.min(2, Math.max(hurry, Math.max(0, rush - 5) * 1.5)) : 0;
   // Large costs are pressed together so they seldom send a cut across the
   // line. Part of an overlap at the catch stands outside that.
-  return -(apart + swept + (cost < 1 ? cost : 1 + (cost - 1) * 0.45));
+  const seen = beat.sight ? beat.sight(shot, beat) : 0;
+  return seen - (apart + swept + (cost < 1 ? cost : 1 + (cost - 1) * 0.45));
 }
