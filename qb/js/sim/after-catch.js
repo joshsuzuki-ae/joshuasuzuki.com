@@ -3,7 +3,9 @@
 // nobody to block leave their routes within a stride or two and turn to the
 // play: one near the carrier goes to work for him, one far off jogs over.
 // Men that escortBlocks (engine.js) sends at a defender, screen blockers and
-// men still in a block are left to the code that moves them.
+// men still in a block are left to the code that moves them. Further down:
+// chasers with no chance ease off, and a throw pressed with his back to the
+// defense in an under-center fake waits for him to come round.
 //
 // Figures from NFL tracking (2022, week 1): a receiver running downfield at
 // the catch is a yard a second slower 0.3 s later and eases from about 6 to
@@ -15,6 +17,7 @@ import { clamp, lerp, rotateToward } from "./geom.js";
 import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { hashString } from "./rng.js";
+import { LEAD } from "./read-ladder.js";
 
 export const AFTER = {
   // Pulling up.
@@ -234,4 +237,163 @@ function faceUp(m, p, c, since, dt) {
   m.look.x = p.x + p.vx * dt + cos(f) * 5;
   m.look.y = p.y + p.vy * dt + sin(f) * 5;
   p.faceTarget = m.look;
+}
+
+// ------------------------------------------------------------ pursuit
+
+// Real pass rushers chase a catch at about 4 yd/s and coverage defenders
+// far off at about 5 (NFL tracking, 2022 week 1).
+export const TRAIL = {
+  from: 4, // the first this many chasers by rank always run hard
+  far: 12, // yards from the carrier beyond which a chaser may ease off
+  behind: 3, // and yards he has to be behind him
+  back: 9, // nearer than this he chases hard again
+  late: 1.2, // seconds behind the first chaser
+  after: 0.3, // seconds into the carry
+  big: 0.44, // share of top speed a rusher eases to
+  small: 0.52, // and anyone else
+  vary: 0.06,
+  ease: 2.5, // yd/s^2 he sheds speed at
+};
+
+// Whether chaser `d` has no real chance at carrier `c`. If so he has taken
+// his easier step toward (gx, gy), and `want` was the speed he meant.
+export function trailOff(state, d, c, gx, gy, want, dt) {
+  const k = c.carry;
+  const q = d.chase;
+  if (!k.own || c.side !== "O" || state.catchKind !== "complete" || q.roll) return false;
+  const g = gapOf(d, c);
+  const behind = c.y - d.y;
+  if (q.eased) {
+    if (g < TRAIL.back || q.rank < TRAIL.from - 1 || behind < 0) q.eased = false;
+  } else if (g > TRAIL.far && behind > TRAIL.behind && q.rank >= TRAIL.from && state.t - k.t0 > TRAIL.after) {
+    let first = 9;
+    for (const o of state.defense) if (o.chase && o.chase.eta < first) first = o.chase.eta;
+    if (q.eta - first > TRAIL.late) q.eased = true;
+  }
+  if (!q.eased) return false;
+  if (q.jog === undefined) {
+    const big = d.pos === "DL" || d.pos === "EDGE";
+    q.jog = d.attrs.speed * ((big ? TRAIL.big : TRAIL.small) + (own(state, d, "c") - 0.5) * 2 * TRAIL.vary);
+  }
+  d.faceTarget = null;
+  bend(d, gx, gy, Math.min(want, q.jog), 3, TRAIL.ease, d.attrs.lat, dt);
+  return true;
+}
+
+// ------------------------------------------------------------ out of a fake
+
+// Under center the quarterback turns his back on the defense to sell the
+// fake. A throw the player presses while turned away waits until he has
+// come round. The turn is the one First Person draws (fp/js/camera/
+// head-turn-model.js and HURRY.throw in head-turn.js), in outline.
+//   far    degrees off downfield at the mesh
+//   out    seconds to get round
+//   hold   seconds past the fake he stays
+//   due    seconds before he is set that he is back within 30 degrees
+export const FAKE_HOLD = {
+  on: true,
+  kinds: {
+    boot: { far: 180, out: 1.15, hold: 0, due: 0.66, round: true },
+    deep: { far: 140, out: 1.15, hold: 0, due: 0.85 },
+    long: { far: 145, out: 1.2, hold: -0.08, due: 0.86 },
+    quick: { far: 60, out: 0.95, hold: 0.05, due: 0.7 },
+  },
+  least: 40, // degrees turned away from which a throw waits
+  speed: 340, // degrees a second he hurries round at
+  most: 0.55, // seconds that takes at most
+  share: 0.85, // share of that turn made before the ball leaves
+  windup: 0.15,
+  step: 1 / 60,
+  // The ball goes at once when a rusher could be on him this soon.
+  rush: 0.35, // seconds by the pressure read
+  room: 1.6, // yards from a free rusher
+  close: 9, // yd/s a free rusher is given to close at
+  soon: 0.12, // seconds of that closing kept in hand
+};
+
+const smooth = (u) => {
+  const x = clamp(u, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
+// About how many degrees he has to turn to face downfield at `t`.
+export function turnedAway(state, t) {
+  const d = state.drop;
+  const key = state.dropKey;
+  const K = FAKE_HOLD.kinds[d.boot ? "boot" : key === "paQuick" ? "quick" : key === "paLong" ? "long" : "deep"];
+  const due = d.setTime - K.due;
+  if (K.round) {
+    const mid = due * 0.56;
+    if (t < mid) return K.far * clamp((t - 0.1) / (mid - 0.1), 0, 1);
+    return Math.max(0, K.far - (K.far - 30) * ((t - mid) / (due - mid)));
+  }
+  const leave = clamp(d.fake + K.hold, K.out * 0.9, Math.max(K.out * 0.9, due - 0.3));
+  if (t < leave) return K.far * smooth((t - 0.1) / (Math.min(K.out, leave) - 0.1));
+  return Math.max(0, K.far - (K.far - 30) * ((t - leave) / Math.max(0.2, due - leave)));
+}
+
+// Whether a rusher may reach him before a held ball is out.
+function rushed(state) {
+  const H = FAKE_HOLD;
+  const P = state.pressure;
+  if (P && P.ttc < H.rush) return true;
+  const qb = state.qb;
+  for (const r of state.rushers) {
+    if (r.down > 0) continue;
+    const g = gapOf(r, qb);
+    if (g < 1.3) return true;
+    if (r.rush && r.rush.phase === "engaged") continue;
+    if (g < H.room || (g - 0.85) / (H.close + len(qb.vx, qb.vy)) < H.soon) return true;
+  }
+  return false;
+}
+
+const moved = (state) => !!(state.free || state.steered || state.scramble || state.qbRunner || state.tucked || state.escapeDir || state.climbs || state.qbSet);
+
+// When a throw pressed now may leave at the earliest, or 0 for no wait.
+function holdUntil(state, q) {
+  const H = FAKE_HOLD;
+  const d = state.drop;
+  if (!H.on || !state.setup.playerEyes || state.physics !== 2 || q.releaseT === undefined) return 0;
+  if (!(d.fake > 0) || d.mesh || d.run || d.rpo || d.option || d.shovel || state.rpoRun || state.screen || state.noPass) return 0;
+  if (!state.formDef || state.formDef.qb !== "center" || moved(state)) return 0;
+  // Only a press made before any window of this read opens, and the ball
+  // is gone no later than one pressed at his first moment.
+  const an = state.analysis;
+  const rd = an && an.reads && an.reads.find((x) => x.id === q.id);
+  if (!rd || !Number.isFinite(rd.idealT)) return 0;
+  const first = Math.min(rd.idealT, rd.other && Number.isFinite(rd.other.t) ? rd.other.t : Infinity);
+  if (q.t0 >= first - LEAD - 0.05) return 0;
+  const off = turnedAway(state, q.t0);
+  if (off < H.least) return 0;
+  const turn = Math.min(H.most, off / H.speed + 0.1) * H.share;
+  let until = Math.min(q.t0 + turn, first + H.windup);
+  if (Number.isFinite(an.sackT)) until = Math.min(until, an.sackT - 0.5);
+  until = q.t0 + Math.floor((until - q.t0) / H.step + 1e-6) * H.step;
+  return until > q.releaseT + 1e-6 && !rushed(state) ? until : 0;
+}
+
+// Whether the queued throw `q` waits for him to come round. Called as it is
+// queued and, while `q.fakeHold` is set, on each step after. The press keeps its own time (q.t0), which
+// is what the grade reads. Once the wait is over the ball leaves at once.
+export function fakeHolds(state, q) {
+  const F = q.fakeHold;
+  if (!F) {
+    const until = holdUntil(state, q);
+    if (!until) return false;
+    q.fakeHold = { was: q.releaseT, until };
+    q.releaseT = until;
+    return true;
+  }
+  if (state.t >= F.until - 1e-6) return false;
+  if (moved(state) || rushed(state)) {
+    // Before it would have left anyway, it goes as any other throw.
+    if (state.t < F.was - 1e-6) {
+      q.releaseT = F.was;
+      q.fakeHold = null;
+    } else q.releaseT = F.until = state.t;
+    return false;
+  }
+  return true;
 }
