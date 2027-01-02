@@ -32,7 +32,7 @@ import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { steer, moveDir, brake, delayedState, oldLegs, oldSteer } from "./players.js";
-import { RUN, planRoute, routeAhead } from "./route-run.js";
+import { RUN, planRoute, routeAhead, runTrack, aroundOf, takeAround } from "./route-run.js";
 import { runCall, runOutlook, RUN_TYPES } from "./run-game.js";
 import { createRng } from "./rng.js";
 import { throwFeel } from "./ball.js";
@@ -212,7 +212,13 @@ export function planRpo(state) {
   state.mesh = null;
   state.carryOut = null;
   // Kept in to block, he comes through the mesh all the same.
-  if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) planBack(state, rb, g);
+  if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) {
+    if (ROOM.jet.on && state.snapInMotion && roomy(state) && state.clock && state.clock.kind === "center") {
+      letJetBy(state);
+      roundQb(state, rb, -side);
+    }
+    planBack(state, rb, g);
+  }
   if (fam === "rpo") {
     for (const r of state.receivers) if (r.route && r.route.key === "bubble") shapeBubble(state, r);
     planCover(state);
@@ -260,6 +266,71 @@ function leaveEnd(state) {
     const inside = (e.x - r.x) * side;
     if (inside < -0.3 || inside > K.leave || r.y < state.los - 3) continue;
     route.pts = route.pts.map((p) => ({ ...p, x: p.x - side * Math.max(0, K.leave - inside) }));
+  }
+}
+
+// Under center a man snapped in jet motion crosses behind the quarterback
+// just as he would go back to the mesh. The quarterback waits for him to
+// come level, then takes a shorter drop.
+function letJetBy(state) {
+  const K = ROOM.jet;
+  const legs = state.dropPlan && state.dropPlan.legs;
+  const r = state.motion && state.byId[state.motion.id];
+  if (!legs || legs.length !== 1 || !r || !r.jetSnap || !r.route || !r.route.run) return;
+  const L = legs[0];
+  const way = state.motion.dir || 1;
+  const n = Math.ceil(K.most * 10);
+  const T = runTrack(r, 0, n);
+  if ((r.x - L.x0) * way >= 0) return;
+  let at = K.most;
+  for (let i = 0; i < n; i++) {
+    const x0 = (T[i * 3] - L.x0) * way;
+    const x1 = (T[i * 3 + 3] - L.x0) * way;
+    if (x1 < 0) continue;
+    at = (i - x0 / (x1 - x0)) / 10;
+    break;
+  }
+  const t0 = r3(Math.min(K.most, at));
+  if (t0 <= L.t0) return;
+  const d = state.drop;
+  const t1 = r3(Math.max(L.t1, d.mesh - K.late));
+  const back = Math.min(L.y0 - L.y1, Math.max(K.least, K.pace * (t1 - t0)));
+  L.t0 = t0;
+  L.t1 = t1;
+  L.y1 = L.y0 - back;
+  state.dropTarget = { x: L.x1, y: L.y1 };
+  state.drop = { ...d, setTime: t1, setDepth: state.los - L.y1 };
+  if (!d.rpo) {
+    state.beats = [t1];
+    state.lastBeat = t1;
+  }
+  state.clock.dropStart = t0;
+  state.clock.dropEnd = t1;
+  const path = [];
+  for (let i = 0; i * 0.1 < t1 - 1e-6; i++) path.push({ t: i * 0.1, ...dropAt(state, i * 0.1) });
+  path.push({ t: t1, x: L.x1, y: L.y1 });
+  state.dropPath = path;
+}
+
+// A back lined up between the quarterback and `rb` goes round the
+// quarterback on `side`, away from the mesh.
+function roundQb(state, rb, side) {
+  const K = ROOM.jet;
+  const qx = state.dropTarget.x;
+  for (const r of state.receivers) {
+    const route = r.route;
+    if (r === rb || r.jetSnap || !route || !route.pts.length || route.legal || r.status === "blocking") continue;
+    if (r.y > state.los - 2.5 || r.y < rb.y || Math.abs(r.x - qx) > K.by) continue;
+    const x = qx + side * K.by - r.x;
+    const run = route.run;
+    if (run) {
+      const had = run.around;
+      const B = { a: -1.5, b: K.up, c: K.hold, d: K.hold + 4, x, y: 0 };
+      takeAround(r, aroundOf(had ? [...had.bumps, B] : [B], had ? had.step : null), r.startAt);
+    } else if (route.stalk) {
+      const end = route.pts[route.pts.length - 1];
+      route.pts = [{ ...end, x: r.x + x, y: r.y + K.up, stop: false }, { ...end, x: r.x + x }];
+    }
   }
 }
 
