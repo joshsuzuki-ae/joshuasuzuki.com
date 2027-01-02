@@ -28,7 +28,7 @@ import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { createCover } from "./cover/hold.js";
-import { stepsOf, fillable, createFill } from "./cover/skip.js";
+import { FILL, stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
@@ -292,7 +292,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     };
     // The simulation behind the pair, to read only. Its yards are `scale`
     // times the pair's.
-    spec.sim = { state: () => s, a, b, scale };
+    spec.sim = o.sim = { state: () => s, a, b, scale };
     if (block) Object.assign(spec, { edge: !!(b.rush && b.rush.edge), out: outsideOf(s, a, b), shedIn: () => shedIn(s, b), around: extras ? () => around(a, b) : null, help: () => o.help,
       run: prox || !!s.run, byWay: () => byWay(s, b), urgent: () => urgent(b) || taken(a.id) || taken(b.id),
       // Once the ball is out the rep stays as it stood.
@@ -762,7 +762,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     slotsAt(t, poseOf, fade, kept) { return replayAt(recording, t, poseOf, fade, kept); },
     // Moves every pair over to other objects standing for the same men.
     swap(to) {
-      for (const o of pairs.values()) { o.a = to(o.a.id) || o.a; o.b = to(o.b.id) || o.b; }
+      for (const o of pairs.values()) { o.a = o.sim.a = to(o.a.id) || o.a; o.b = o.sim.b = to(o.b.id) || o.b; }
       if (covers) covers.reset();
     },
     // Leaves out the stretch up to the whistle of `state`. What was
@@ -855,6 +855,14 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
     } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
     else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);
   };
+  // Plays a few more ticks of a skipped stretch. Shown from its end, or
+  // from too far ahead to catch up, the rest is left out.
+  const fillOn = (c, t) => {
+    const d = c.dir, F = c.fill;
+    if (t !== Infinity && t - d.time > FILL.ahead) F.stop();
+    for (let n = 0; n < FILL.ticks && !F.done; n++) d.update(DT, F.state, null, { t: F.next(), blind: true });
+    if (F.done) { c.fill = null; d.skipTo(c.state); }
+  };
   // Carries a skipped fall through to the ground.
   const finish = (c) => {
     const d = c.dir, s = c.state;
@@ -896,12 +904,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
           if (fillable(c.state, fr) && c.dir.time >= c.state.yacStart) { c.fill = createFill(c.state, fr, c.dir.time); c.dir.swap(c.fill.stand); }
           else c.dir.skipTo(c.state);
         }
-        if (c && c.fill) {
-          // Ahead of what is shown, and all of it once the end is wanted.
-          const all = s.phase === "dead" || !f.frame;
-          for (let n = 0; !c.fill.done && (all || n < 6 || c.dir.time < t + 0.5); n++) c.dir.update(DT, c.fill.state, null, { t: c.fill.next(), blind: true });
-          if (c.fill.done) { c.fill = null; c.dir.skipTo(c.state); }
-        }
+        if (c && c.fill) fillOn(c, s.phase === "dead" ? Infinity : t);
         // Never followed live, or left far behind: begin at the whistle.
         if (mine && (!c || c.state.offense !== key || c.scale !== scale || (!c.kept && !c.pace && P.state.t - c.dir.time > 0.25))) {
           if (c && c.state.offense === key) c.dir.reset();
@@ -910,6 +913,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
         }
         if (!c || c.scale !== scale) return none();
         c.away = true;
+        if (c.fill && s.phase === "dead") return none();
         if (P && s.phase === "dead" && c.state.offense === key) paceOn(c, P, t, f, read, mine);
         if (s.phase === "dead") { finish(c); if (c.unseen) return none(); }
         lastT = null; hist = [];
@@ -929,7 +933,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
       }
       // Back from a replay to a finished play: show it as recorded. If the
       // replay had frozen it early, the bodies stay where they came down.
-      if (c && c.fill) { while (!c.fill.done) c.dir.update(DT, c.fill.state, null, { t: c.fill.next(), blind: true }); c.fill = null; c.dir.skipTo(c.state); }
+      if (c && c.fill) { fillOn(c, Infinity); if (c.fill) return none(); }
       if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { if (c.pace) carry(c, t + 4 * DT, 1e9); finish(c); if (c.unseen) return none(); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
       if (!c || c.scale !== scale) {
         if (c) c.dir.reset();

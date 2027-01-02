@@ -10,7 +10,7 @@
 //
 // `step(s, locked, host)` edits `locked` ({ a, b, run }) in place and adds
 // entries with `cover` set. One instance follows one play.
-import { LINERS, FRONT, blocksOf, under, runRecord, tackling, tackleAt, fitOf, jobOf, lateOf, measured, } from "../runblock/read.js";
+import { LINERS, blocksOf, under, runRecord, tackling, tackleAt, fitOf, lateOf, measured } from "../runblock/read.js";
 import { gap, pace, slip, soon, parting, firesOut, lot, calledScreen, leads, releaseOf, spared, letThrough, screenRep } from "./read.js";
 import { clamp, wrap } from "../math.js";
 
@@ -19,20 +19,20 @@ export const COVER = {
   // Seconds after the release that the simulation lets every pair go.
   shed: 0.7,
   // Seconds past that a pair holds on, from the first to let go to the last.
-  linger: [0.1, 1.6],
+  linger: [0.4, 2.0],
   // Yards apart at which a held pair is given up, and how fast the
   // defender may be going or pulling away.
   apart: 1.9, flee: 4.2, pull: 3.4,
   // The most either body is drawn off its spot, and the spacing kept.
   leash: 0.7, fit: 1.0,
   // Picking a man up: from how far, and how long he is held.
-  reach: 1.35, hold: [0.8, 1.7],
+  reach: 1.4, hold: [0.8, 1.7],
   // Yards from the carrier within which a lineman looks for work, and
   // within which a defender is left to make his play.
   near: 14, clear: 2.8,
   // Seconds a meeting must look good before it is taken, and before the
   // same man takes another.
-  sure: 0.05, rest: 0.6,
+  sure: 0.03, rest: 0.5,
   most: 3,
 };
 
@@ -90,7 +90,7 @@ export function createCover() {
 
   function begin(s, a, b, why, until, tech = null) {
     const dx = b.x - a.x, dy = b.y - a.y, g = hyp(dx, dy) || 1;
-    const m = { a, b, why, t0: s.t, until, tech, ax: Math.atan2(dy, dx), g: clamp(g, 0.8, 1.15), A: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, B: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, on: 0 };
+    const m = { a, b, why, t0: s.t, until, tech, grip: 0, ax: Math.atan2(dy, dx), g: clamp(g, 0.8, 1.15), A: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, B: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, on: 0 };
     mine.set(keyOf(a, b), m);
     return m;
   }
@@ -107,11 +107,12 @@ export function createCover() {
     if (t > m.until || !up(a) || !up(b) || a.id === s.carrier) return false;
     if (a.screenBlock && a.screenBlock.engaged) return false;
     if (m.why === "linger" && leads(s, a)) return false;
-    const g = gap(a, b), far = !F || gap(b, F) > 10 ? 1 : 0;
     // Well away from the ball a defender jogging off is making no play.
+    // Each pair also gives up at its own stretch, so that they part in turn.
+    const g = gap(a, b), far = (!F || gap(b, F) > 10 ? 1 : 0) + m.grip;
     const most = COVER.apart + 0.3 * far;
     if (g > most || soon(a, b, 0.2) > most + 0.4) return false;
-    if (pace(b) > COVER.flee + far + (m.why === "pick" ? 0.6 : 0) && parting(a, b) > 1) return false;
+    if (pace(b) > COVER.flee + far + (m.why === "pick" ? 0.8 : 0) && parting(a, b) > 1.2) return false;
     if (age > 0.1 && parting(a, b) > COVER.pull + far && g > 1.3) return false;
     if (makesPlay(s, b, F, s.phase === "air" ? 2.5 : COVER.clear - 0.8)) return false;
     if (F && s.phase === "yac" && gap(a, F) < 1.6) return false;
@@ -187,6 +188,7 @@ export function createCover() {
         const u = order.has(k) ? order.get(k) : lot(s, a.id, "go");
         const [lo, hi] = COVER.linger;
         m = begin(s, a, b, "linger", Math.max(t, thrown + COVER.shed) + lo + (hi - lo) * u);
+        m.grip = u * 1.2;
       } else if (out && ph === "yac" && s.run) {
         const late = lateOf(fitOf(s)) || s.yacStart || t;
         if (t - late < 0.4) m = begin(s, a, b, "carry", t + 0.5 + 0.9 * lot(s, a.id, "carry"));
@@ -207,7 +209,8 @@ export function createCover() {
 
     // New meetings.
     const run = !!s.run && ph === "yac";
-    const open = !over && (run || (after && ph === "yac") || (ph === "live" && (out || !!S)) || (ph === "air" && !!S));
+    // Where the simulation plans the blocking of a run, its records say who takes whom.
+    const open = !over && ((run && !fitOf(s)) || (after && ph === "yac") || (ph === "live" && !!S) || (ph === "air" && !!S));
     if (open) pick(s, locked, host, F, run, S, out);
 
     was.clear();
@@ -219,7 +222,7 @@ export function createCover() {
   }
 
   function pick(s, locked, host, F, run, S, out) {
-    const t = s.t, ph = s.phase, read = spared(s) || (out && ph === "live" ? s.conflictId : null), fit = run ? fitOf(s) : null;
+    const t = s.t, ph = s.phase, read = spared(s) || (out ? s.conflictId : null);
     let n = 0;
     for (const m of mine.values()) if (m.why === "pick") n++;
     if (n >= COVER.most) return;
@@ -232,19 +235,13 @@ export function createCover() {
       if (t - (rested.get(a.id) ?? -9) < COVER.rest) continue;
       const lead = !!S && leads(s, a);
       if (ph !== "yac" && !run) {
-        // Before the catch only a lineman leading a screen, or one with
-        // nobody of his own on a line that fired out.
-        if (lead ? t < releaseOf(s) + 0.8 : !out || t < 0.6 || (a.block && a.block.rusherId)) continue;
+        // Before the catch only a lineman leading a screen.
+        if (!lead || t < releaseOf(s) + 0.4) continue;
       }
       if (c && gap(a, c) > (run ? 14 : COVER.near)) continue;
       if (c && !run && c.y - a.y > 8) continue;
       if (claimed(s, a.id, t)) continue;
-      if (fit) {
-        const j = jobOf(fit, a.id), o = j && j.on != null ? s.byId[j.on] : null;
-        // On his way to the man he was given.
-        if (o && t - (fit.t0 || 0) < 1.2 && !used.has(o.id) && gap(a, o) < 4 && !rested.has(a.id) && !hadBlock(s, a.id)) continue;
-      }
-      let best = null, bg = COVER.reach;
+      let best = null, bg = COVER.reach + (lead ? 0.15 : 0);
       for (let k = 0; k < D.length; k++) {
         const b = D[k];
         if (Math.abs(b.x - a.x) > bg || Math.abs(b.y - a.y) > bg) continue;
@@ -252,13 +249,11 @@ export function createCover() {
         if (g >= bg || used.has(b.id) || !up(b) || b.id === read || b.side === "O") continue;
         if (done.has(keyOf(a, b)) || t - (rested.get(b.id) ?? -9) < COVER.rest) continue;
         if (letThrough(s, b) || (b.ai && b.ai.optionRead)) continue;
-        if (ph !== "yac" && !lead && b.rush && b.rush.blockerId && b.rush.phase !== "free") continue;
-        if (slip(a, b) > 3 || pace(b) > 4.5 || soon(a, b, 0.5) > 1.8 || g < 0.4) continue;
+        if (slip(a, b) > (lead ? 4.5 : 3.2) || pace(b) > (lead ? 6 : 4.5) || soon(a, b, 0.35) > (lead ? 2.1 : 1.9) || g < 0.4) continue;
         // Not from behind him, and not one already past.
-        if (b.y < a.y - (c && !run ? 0.9 : 0.1)) continue;
+        if (b.y < a.y - (c && !run ? 1.2 : lead ? 0.6 : 0.1)) continue;
         if (c && !run && gap(a, c) > gap(b, c) + 1.2) continue;
-        if (claimed(s, b.id, t) || makesPlay(s, b, F, COVER.clear + 0.6)) continue;
-        if (fit && (fit.tackler === b.id || fit.misser === b.id)) continue;
+        if (claimed(s, b.id, t) || makesPlay(s, b, F, COVER.clear)) continue;
         if (spoken(s, a, b, t)) continue;
         if (host.skip && (host.skip(a.id) || host.skip(b.id))) continue;
         best = b; bg = g;
@@ -268,8 +263,9 @@ export function createCover() {
       if (!w || w.b !== best) waits.set(a.id, (w = { b: best, t }));
       if (t - w.t < COVER.sure) continue;
       waits.delete(a.id);
-      const [lo, hi] = COVER.hold, front = FRONT[best.pos] && best.y - a.y > 0.5 && best.y - (s.los || 0) < 2.5;
-      const m = begin(s, a, best, "pick", t + lo + (hi - lo) * lot(s, a.id, "hold"), run && front ? "drive" : "screen");
+      const [lo, hi] = COVER.hold;
+      const m = begin(s, a, best, "pick", t + lo + (hi - lo) * lot(s, a.id, "hold"), run ? "drive" : "screen");
+      if (lead) m.grip = 1.2;
       used.add(a.id); used.add(best.id);
       locked.push({ a, b: best, run: true, cover: m });
       if (++n >= COVER.most) return;
@@ -281,10 +277,4 @@ export function createCover() {
     of: (k) => mine.get(k) || null,
     reset() { mine.clear(); was.clear(); done.clear(); gone.clear(); rested.clear(); waits.clear(); barred.clear(); order = null; thrown = -1; },
   };
-}
-
-function hadBlock(s, id) {
-  const L = blocksOf(s);
-  for (let i = L.length - 1; i >= 0; i--) if (L[i] && L[i].by === id) return true;
-  return false;
 }

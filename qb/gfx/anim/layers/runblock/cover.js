@@ -68,6 +68,9 @@ export function inReach(W, it, vx, vy, was, k = 1) {
     const mine = q.id === was;
     if (g1 > (mine ? CHIP.off + 0.25 : CHIP.off)) continue;
     if (!W.given && !W.loose && dy < -0.6) continue;
+    // Gone by behind him at pace.
+    const v = hyp(vx, vy);
+    if (v > 2.5 && (dx * vx + dy * vy) / ((g * v) || 1) < (mine ? -0.6 : -0.3)) continue;
     if (W.given && W.seen && hyp(f.x - W.cx, f.y - W.cy) < 1.8) continue;
     if (tackling(s, q.id, W.t)) continue;
     // One free man to each defender: the nearest.
@@ -116,4 +119,22 @@ export function convoyFoe(W, it, vx, vy, was) {
     if (c < bc && !tackling(s, q.id, W.t)) { best = f; bc = c; }
   }
   return best;
+}
+
+// A step aside from a teammate he is running into, into `out`.
+export function roomFrom(W, it, x, y, k, out) {
+  out[0] = out[1] = 0;
+  for (let i = 0; i < W.mates.length; i++) {
+    const o = W.mates[i];
+    if (o.p.id === it.p.id) continue;
+    let dx = x - o.x, dy = y - o.y;
+    const d = hyp(dx, dy), want = 0.95 * k;
+    if (d >= want) continue;
+    if (d < 0.05) { dx = it.p.id < o.p.id ? -1 : 1; dy = 0; } else { dx /= d; dy /= d; }
+    const by = (want - d) * (W.taken.has(o.p.id) ? 0.9 : 0.5);
+    out[0] += dx * by; out[1] += dy * by;
+  }
+  const l = hyp(out[0], out[1]), most = 0.4 * k;
+  if (l > most) { out[0] *= most / l; out[1] *= most / l; }
+  return out;
 }

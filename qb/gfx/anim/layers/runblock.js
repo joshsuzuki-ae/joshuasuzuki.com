@@ -17,6 +17,7 @@ import { leanRoom } from "./trench.js";
 import { createShape, shape, chestYaw, leanOf, strideOf, open } from "./runblock/shape.js";
 import { createScene, createRead, readScene, readBlocker, blocker, NONE, ZONE, DOWN, PULL, CLIMB, DOUBLE, STALK, CONVOY, EASE } from "./runblock/scene.js";
 import { CARRY } from "./runblock/carry.js";
+import { roomFrom } from "./runblock/cover.js";
 import { createSteps, startSteps, stepSteps } from "./runblock/steps.js";
 import { BEAT } from "../pairs/runblock/kinds.js";
 
@@ -30,7 +31,7 @@ const ease = (t) => t * t * (3 - 2 * t);
 const toward = (v, goal, up, down) => clamp(goal, v - down, v + up);
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const S = () => ({ x: 0, v: 0 });
-const AT = new Float64Array(6);
+const AT = new Float64Array(6), ROOM = [0, 0];
 const go = (sp, goal, half, dt, fresh) => { if (fresh) { sp.x = goal; sp.v = 0; return goal; } return spring(sp, goal, half, dt); };
 const mixA = (a, b, k) => a + wrap(b - a) * k;
 // Heading turned `by` radians from straight downfield toward world x `side`.
@@ -259,8 +260,12 @@ export default function create() {
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     } else if (R.chip > 0 && R.foe) {
       // Half a step in toward the man he puts a hand on.
-      const dx = o.fx - I.x, dy = o.fy - I.y, d = hyp(dx, dy) || 1, go1 = clamp(d - 0.95 * k, 0, 0.3 * k) * R.chip * (1 - 0.6 * R.brush);
+      const dx = o.fx - I.x, dy = o.fy - I.y, d = hyp(dx, dy) || 1, go1 = clamp(d - 1.0 * k, -0.15 * k, 0.3 * k) * R.chip * (1 - 0.6 * R.brush);
       gx = (dx / d) * go1; gy = (dy / d) * go1;
+      if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
+    } else if (R.loose) {
+      roomFrom(W, m.it, I.x, I.y, k, ROOM);
+      gx = ROOM[0]; gy = ROOM[1];
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
     if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; return; }
