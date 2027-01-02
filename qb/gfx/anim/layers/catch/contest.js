@@ -441,13 +441,13 @@ export function createPart() {
   return { on: false, D: null, r: null, m: null, play: "", w: 0, kind: "", force: 0, nx: 0, ny: 0, gap: 9, other: "", left: 0,
     one: -1, two: 1, brace: 0, age: 0, span: 0.45, hop: 0, set: false, posed: false, took: false, fresh: true,
     at: [0, 0, 0], c0: [0, 0, 0], thru: [0, 0, 0], hand: [0, 0, 0], was: [0, 0, 0],
-    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0, lag: 0, bw: 0, bt: [0, 0, 0] };
+    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0, lag: 0, bw: 0, bt: [0, 0, 0], arm: null, held: null, room: 0 };
 }
 export function joinDuel(C, D, m) {
   const J = (C.duel ||= createPart());
   J.on = true; J.D = D; J.r = null; J.m = m; J.play = D.play; J.w = 0; J.kind = ""; J.force = 0; J.other = "";
   J.one = -1; J.two = 1; J.brace = J.age = J.hop = J.way = J.off = J.lunge = J.gx = J.gy = J.px = J.py = J.turn = J.twist = J.shared = J.tug = J.left = J.bw = J.lag = 0;
-  J.jolt = 1; J.set = J.took = J.posed = false; J.fresh = true; J.nx = J.ny = 0; J.gap = 9; J.lead = C.lead;
+  J.jolt = 1; J.set = J.took = J.posed = false; J.arm = J.held = null; J.room = 0; J.fresh = true; J.nx = J.ny = 0; J.gap = 9; J.lead = C.lead;
   return J;
 }
 export function leaveDuel(C) {

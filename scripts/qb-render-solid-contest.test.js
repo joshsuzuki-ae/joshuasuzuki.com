@@ -24,7 +24,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", ctl: "gfx/anim/ball.js", contest: "gfx/anim/layers/catch/contest.js",
     engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", field: "js/sim/field.js", books: "js/sim/playbooks.js",
-    copy: "js/sim/oracle-replay.js", solid: "js/sim/solid-read.js", tail: "fp/js/incompletion-tail.js", bodies: "js/gameday/tail-bodies.js",
+    copy: "js/sim/oracle-replay.js", body: "gfx/anim/layers/catch/body.js", solid: "js/sim/solid-read.js", tail: "fp/js/incompletion-tail.js", bodies: "js/gameday/tail-bodies.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -90,9 +90,9 @@ function watch({ kept, touch }, { fps = 60, after = 0.6, extra = {}, hidden = nu
   while (s.phase === "air" && end - s.t > 0.8) M.engine.step(s);
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p.id !== rec && p.id !== def && Math.hypot(p.x - s.ball.target.x, p.y - s.ball.target.y) > 10).map((p) => p.id));
   if (hidden) hide.add(hidden === "def" ? def : hidden);
-  const out = { core, s, rec, def, kind: "", up: 0, hand: 9, recHand: 9, low: 9, down: 0, frame: null, joined: false };
+  const out = { core, s, rec, def, kind: "", up: 0, hand: 9, recHand: 9, low: 9, down: 0, jolt: 0, frame: null, joined: false };
   const dt = 1 / fps, near = (d, id, at) => { const h = d.info.get(id); return h ? Math.min(dist(h.hands[0], at), dist(h.hands[1], at)) : 9; };
-  let now = 1, acc = 0, since = -1, film = null, at = null;
+  let now = 1, acc = 0, since = -1, film = null, at = null, elbows = [];
   for (let i = 0; i < 1000 && since < after; i++) {
     now += dt; acc += dt;
     while (acc > DT - 1e-9) {
@@ -108,6 +108,11 @@ function watch({ kept, touch }, { fps = 60, after = 0.6, extra = {}, hidden = nu
     const D = d.men.find((m) => m.id === def), R = d.men.find((m) => m.id === rec), C = D && D.catcher;
     const J = C && C.mode && C.duel && C.duel.on ? C.duel : null;
     if (J) out.joined = true;
+    if (D && C && C.mode) {
+      const c = M.body.midOf(D.fk), e = [9, 19].map((b) => [0, 1, 2].map((k) => D.fk.gp[b * 3 + k] - c[k]));
+      if (elbows.length === 2 && C.hands > 0.3 && C.live === 1 && since < 0.3) for (const i of [0, 1]) out.jolt = Math.max(out.jolt, Math.hypot(...[0, 1, 2].map((k) => e[i][k] - 2 * elbows[1][i][k] + elbows[0][i][k])));
+      elbows = [...elbows.slice(-1), e];
+    }
     if (s.ball.state === "air") {
       if (J) { at = [...J.at]; if (end - s.t < 0.15) out.up = Math.max(out.up, C.hands * C.live); }
     } else if (since < 0) {
@@ -134,6 +139,7 @@ test("the defender's hand meets the ball and comes down again", () => {
     assert.ok(r.hand < 0.35, `${kind}: defender's hand ${r.hand} from the ball`);
     assert.ok(r.recHand < (kind === "breakup" ? 0.6 : 0.4), `${kind}: receiver's hand ${r.recHand} from the ball`);
     assert.ok(r.down < 0.5, `${kind}: hands still up ${r.down} s after`);
+    assert.ok(r.jolt < 0.22, `${kind}: elbow jolted ${r.jolt}`);
     assert.ok(r.low > 0.3, `${kind}: trunks ${r.low} apart`);
   }
 });
