@@ -110,7 +110,8 @@ test("banners, toasts and yardage over hundreds of finished snaps", async () => 
   const m = await mods();
   const { W, L, F, Y, V } = m;
   const seen = new Set();
-  for (const { state: s, entry, events } of F.playedSnaps(300)) {
+  const played = F.playedSnaps(300);
+  for (const { state: s, entry, events } of [...played, ...F.touchdowns(played, 3)]) {
     const r = s.result;
     for (const ev of events) if (SHOWN.has(ev.kind)) assert.ok(checkToast(m, ev.text, ev.kind).icon !== "info", `no rule for "${ev.text}"`);
     if (r.kind === "delay") {
