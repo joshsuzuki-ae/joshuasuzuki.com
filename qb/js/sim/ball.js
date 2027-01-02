@@ -4,6 +4,7 @@ import { hypot, atan2, sin, cos, log, exp } from "./math.js";
 import { createRng } from "./rng.js";
 import { driftShare } from "./play-clock.js";
 import { flightOn, launchBody, flightBody } from "./ball-body.js";
+import { asSeen } from "./line-fight.js";
 
 // `time`: flight time as a share of the measured fit (fitTime), every 5 yards
 // from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
@@ -382,7 +383,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     touched: [],
     releaseDef,
   };
-  if (state.solid) launchBody(state, state.ball, opts);
+  if (state.solid) state.fightSim ? asSeen(state, launchBody, state.ball, opts) : launchBody(state, state.ball, opts);
   return state.ball;
 }
 

@@ -25,15 +25,16 @@ export const FIGHT = {
   dt: 0.1, // seconds between samples of a track
   // Bodies.
   drive: 9, // force a man drives with per kg (kg yd/s²)
-  vary: 0.05, // share his mass differs from his position's
+  vary: 0.08, // share his mass differs from his position's
   help: 0.55, // share of his drive and mass a second blocker puts in
   massLean: 1.6, // how much of a difference in mass tells in an exchange
   // Ground one side wins over the hold and keeps.
-  ground: 0.3, // yards a clear advantage in mass and leverage wins
+  ground: 0.26, // yards a clear advantage in mass and leverage wins
   groundRate: 1.6, // 1/s it is won at
-  massFull: 0.2, // share heavier that is a full advantage
+  massFull: 0.22, // share heavier that is a full advantage
+  rushLean: 0.06, // share of mass a rusher's run at the blocker is worth
   levFull: 0.5, // leverage that is a full advantage
-  massShare: 0.6, // weight of mass in it, against leverage's 0.5
+  massShare: 0.75, // weight of mass in it, against leverage's 0.5
   padVary: 0.4, // how far each man's pad level differs from hold to hold
   edgeOdds: 0.16, // how much likelier the man with the advantage takes an exchange
   pad: 0.5, // leverage per unit of pad level
@@ -143,12 +144,33 @@ export function truePos(state, p, out = { x: 0, y: 0, vx: 0, vy: 0 }) {
   return out;
 }
 
-// Runs `test(state, arg)` with every man where he is seen to be. Whatever
-// `test` adds to a man's place is kept.
-export function asSeen(state, test, arg) {
+// Runs `test(state, arg, more)` with every man where he is seen to be, at
+// the pace of his path. Whatever `test` adds to a man's place or pace is kept.
+export function asSeen(state, test, arg, more) {
   const S = state.fightSim;
-  if (!S || !S.lifted || !S.men.length) return test(state, arg);
+  if (!S || !S.men.length) return test(state, arg, more);
   const M = S.men;
+  if (!S.lifted) {
+    // Between steps: only the pace of the swing comes off.
+    for (let i = 0; i < M.length; i++) {
+      const m = M[i];
+      const p = state.byId[m.id];
+      if (!p) continue;
+      m.svx = p.vx;
+      m.svy = p.vy;
+      p.vx = m.qvx = p.vx === m.lvx ? m.bvx : p.vx - m.vx;
+      p.vy = m.qvy = p.vy === m.lvy ? m.bvy : p.vy - m.vy;
+    }
+    const res = test(state, arg, more);
+    for (let i = 0; i < M.length; i++) {
+      const m = M[i];
+      const p = state.byId[m.id];
+      if (!p) continue;
+      p.vx = p.vx === m.qvx ? m.svx : p.vx + m.vx;
+      p.vy = p.vy === m.qvy ? m.svy : p.vy + m.vy;
+    }
+    return res;
+  }
   for (let i = 0; i < M.length; i++) {
     const m = M[i];
     const p = state.byId[m.id];
@@ -161,7 +183,7 @@ export function asSeen(state, test, arg) {
     p.facing = m.lf;
   }
   S.lifted = false;
-  const res = test(state, arg);
+  const res = test(state, arg, more);
   S.lifted = true;
   for (let i = 0; i < M.length; i++) {
     const m = M[i];
@@ -515,15 +537,17 @@ function work(state, S, f, b, d, h, dt, how) {
 
   const left = how === "struggle" ? 9 : leftOf(state, b, d, how);
   const live = state.phase === "live" || !!state.runFit || f.kind === "screen" || f.kind === "stalk";
-  const build = live && !h ? smooth(1 - left / F.build) : 0;
+  // (In the pocket a second blocker only puts the win off.)
+  const due = live && (!h || (!!state.pocket && !state.runFit));
+  const build = due ? smooth(1 - left / F.build) : 0;
   // Whose advantage it is: the heavier side, and the one lower and squarer.
   const off = h ? 0 : offSquare(state, f, b, d, how);
   const hip = d.rush && d.rush.hip && state.phase === "live" ? d.rush.hip : 0;
-  const heavy = clamp((f.mb + f.mh * F.help * 0.5 - f.md) / ((f.mb + f.md) / 2) / F.massFull, -1, 1);
-  const low = F.pad * (f.padB - f.padD) - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip + (f.run ? 0.05 : 0);
+  const heavy = clamp(((f.mb + f.mh * F.help * 0.5 - f.md) / ((f.mb + f.md) / 2) - (f.run ? 0.03 : F.rushLean)) / F.massFull, -1, 1);
+  const low = F.pad * (f.padB - f.padD) - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip + 0.05;
   f.edge = clamp(heavy * F.massShare + (low / F.levFull) * 0.6, -1, 1);
 
-  if (t >= f.bt + f.bd - 1e-6 || (!f.won && build > 0 && left < 0.55 && t - f.bt > 0.25)) nextBeat(state, S, f, b, d, live && !h ? left : 9, build, go);
+  if (t >= f.bt + f.bd - 1e-6 || (!f.won && build > 0 && left < 0.55 && t - f.bt > 0.25)) nextBeat(state, S, f, b, d, due ? left : 9, build, go);
 
   // Effort through the exchange: quick on, easing off.
   const mv = MOVES[f.bk];
@@ -584,7 +608,7 @@ function work(state, S, f, b, d, h, dt, how) {
   // What is read of it.
   const scale = (F.drive * mean * 0.5) / M * F.gain;
   let push = net / scale + f.edge * 0.2;
-  push += f.run ? clamp(go * 0.25, -0.35, 0.4) : clamp((go + 1.6) * 0.15, -0.2, 0.25);
+  push += f.run ? clamp(go * 0.25, -0.35, 0.4) : clamp((go + 1.2) * 0.15, -0.2, 0.25);
   push = push * (1 - 0.5 * build) - 0.55 * build;
   const q = Math.min(1, dt * 12);
   if (f.n === 1 && t === f.t0) {

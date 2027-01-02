@@ -4937,7 +4937,7 @@ function queueThrow(state, cmd) {
 }
 
 function releaseQueuedThrow(state) {
-  if (state.solid && (state.throwQueue || state.reaches.length)) windUpBody(state);
+  if (state.solid && (state.throwQueue || state.reaches.length)) state.fightSim ? asSeen(state, windUpBody) : windUpBody(state);
   const q = state.throwQueue;
   if (!q) return;
   if (state.phase !== "live" || state.ball.state !== "held" || crossedLine(state)) return (state.throwQueue = null);
