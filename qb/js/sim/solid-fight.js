@@ -32,6 +32,10 @@ export const FIGHT_RULES = {
   make: 16, // yd/s per second the other man makes way at
   makeMost: 3, // most yd/s
   makeHeld: 1.6, // and a locked pair
+  // A rusher nobody blocked, paced to arrive on time (rs.due in pocket.js).
+  pacedBend: 0.5, // most yd/s across for each yd/s he is going on at
+  pacedMine: 0.4, // share of the way round he takes himself off a locked pair
+  pacedLate: 0.6, // seconds past that time he still keeps to it
   // Winning back what the way round costs.
   pace: 1.06, // scale on a winner's closing speed
   burst: 1.25, // scale on the speed he leaves the block with
@@ -58,6 +62,8 @@ function coming(state, p) {
 }
 // Or on his way to the man who will block him.
 const nearing = (state, p) => !!p.rush && p.rush.phase === "approach" && !!p.rush.blockerId && !(p.down > 0) && !(p.blockedUntil > state.t);
+// Whether nobody blocked him and he is paced to his time at the quarterback.
+const paced = (state, rs) => rs.due != null && state.t < rs.due + K.pacedLate && !(rs.blockerId && rs.onT != null && rs.shedAt != null);
 const trench = (p) => p.pos === "OL" || !!p.rush || (p.side === "O" && !!p.block && p.status === "blocking");
 const railed = (o) => (!!o.screenBlock && !!o.screenBlock.engaged) || (!!o.solid && (o.solid.role === 5 || o.solid.fixed || o.solid.rail));
 
@@ -249,11 +255,22 @@ function wayRound(state, r, qb, dt, look) {
   const rate = Math.min(5, want / Math.max(0.15, soon + 0.1));
   const short = rate - ((r.vx - o.vx) * sx + (r.vy - o.vy) * sy);
   if (short <= 0) return;
-  const mine = fixed ? 1 : held ? K.mineHeld : K.mine;
+  const timed = !toBlock && paced(state, rs);
+  const mine = fixed ? 1 : held ? (timed ? K.pacedMine : K.mineHeld) : K.mine;
   // His own bend, keeping his pace.
   const lat = r.vx * sx + r.vy * sy;
-  const put = clamp(K.bendMost - lat, 0, Math.min(short * mine, K.bend * dt));
-  if (put > 0) {
+  const put = clamp((timed ? Math.min(K.bendMost, K.pacedBend * Math.max(go, 2)) : K.bendMost) - lat, 0, Math.min(short * mine, K.bend * dt));
+  if (timed && put > 0) {
+    // Held back to his time, he goes on at that pace while he bends.
+    const top = Math.max(len(r.vx, r.vy), r.attrs.speed);
+    r.vx += sx * put;
+    r.vy += sy * put;
+    const w = len(r.vx, r.vy);
+    if (w > top) {
+      r.vx *= top / w;
+      r.vy *= top / w;
+    }
+  } else if (put > 0) {
     const v = Math.max(2, len(r.vx, r.vy));
     r.vx += sx * put;
     r.vy += sy * put;

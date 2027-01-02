@@ -1879,6 +1879,14 @@ function freeStep(state, r, b, dt) {
     steer(r, ax, ay, dt, { arrive: false, speed, turn: 1.4, drive });
     return;
   }
+  if (free && state.t >= rs.wait && !state.moveUntil && !(r.down > 0) && wayOn(state) && state.t < rs.due + FIGHT_RULES.pacedLate) {
+    // With solid bodies he comes straight on as a winner does, so that
+    // bending round a pair neither holds him up nor carries him by.
+    const l = hypot(ax - r.x, ay - r.y) || 1;
+    const v = speed * (r.fatigue ?? 1) * (r.held ?? 1);
+    ease(r, ((ax - r.x) / l) * v, ((ay - r.y) / l) * v, POCKET.square, dt);
+    return;
+  }
   steer(r, ax, ay, dt, { arrive: false, speed, turn: away ? 1.1 : 1.3, drive });
 }
 
