@@ -40,8 +40,10 @@ export const DRIVE = {
   helper: { given: 1.15, found: 1.05, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   // The jolt through a block the ball carrier piles into (pile.js): its
   // size, the least a back's hit shows, yards the pair is knocked along
-  // and across, and radians the far man's pads come up.
-  pile: { on: true, gain: 1, least: 0.7, go: 0.26, across: 0.22, rock: 0.38 },
+  // and across, and radians the far man's pads come up. `back`: yd/s a
+  // block ahead of him loses ground at before the defender is shown
+  // driving it there.
+  pile: { on: true, gain: 1, least: 0.7, go: 0.26, across: 0.22, rock: 0.38, back: [0.5, 1.4] },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.
@@ -112,6 +114,29 @@ export function joltOf(s, f) {
 }
 export const forceOf = (force) => DRIVE.force[0] + (DRIVE.force[1] - DRIVE.force[0]) * clamp(((force ?? 0.75) - 0.55) / 0.4, -0.3, 1.1);
 
+// 0..1: how hard the block of fight `f` is being driven back into the
+// ball carrier's path on a run. The fight's own record knows nothing of
+// that, so it is read off the way the pair travels.
+export function drivenBack(s, f, t) {
+  const P = DRIVE.pile;
+  if (!P.on || !P.back || !f || f.kind !== "run" || s.phase !== "yac" || !s.carryLanes || !s.runFit || !s.runFit.live || !s.byId) return 0;
+  const c = s.byId[s.carrier], a = s.byId[f.by], b = s.byId[f.on];
+  if (!c || !a || !b || c === a) return 0;
+  const vy = ((a.vy || 0) + (b.vy || 0)) / 2;
+  if (vy >= -P.back[0]) return 0;
+  const ahead = a.y - c.y, off = Math.abs(a.x - c.x), up = a.y - s.los;
+  if (ahead < 0 || ahead > 7 || off > 4 || up > 4 || t - f.t0 < 0.3) return 0;
+  const dx = b.x - a.x, dy = b.y - a.y, l = Math.sqrt(dx * dx + dy * dy) || 1;
+  const along = -((((a.vx || 0) + (b.vx || 0)) / 2) * dx + vy * dy) / l;
+  const v = Math.min(-vy, along + 0.3);
+  // Once he has hit, what moves the pair is the shove.
+  const L = s.bumps;
+  let left = 1;
+  if (L) for (let i = L.length - 1; i >= 0; i--) if (L[i].kind === "pile" && L[i].t0 <= t) { left = sat(1 - (t - L[i].t0) / 0.2); break; }
+  const edge = (x, lo, hi, w) => sat((x - lo) / w) * sat((hi - x) / w);
+  return left * sat((v - P.back[0]) / (P.back[1] - P.back[0])) * edge(ahead, 0, 7, 0.4) * sat((4 - off) / 1) * sat((4 - up) / 1) * sat((t - f.t0 - 0.3) / 0.2);
+}
+
 // What the man winning ground does when he takes over another's beat.
 const OWN = ["drive", "lean", "club", "reset", "rip", "anchor"];
 
@@ -119,6 +144,7 @@ const OWN = ["drive", "lean", "club", "reset", "rip", "anchor"];
 //   every   seconds an exchange of the picture lasts at least; a beat
 //           long enough for two is filled out with a second
 //   any     follow the fight on `on` whoever holds him
+//   back    give the fight to the defender while drivenBack() says so
 //
 // After each `step()`:
 //   live    a fight is being read
@@ -142,11 +168,11 @@ const OWN = ["drive", "lean", "club", "reset", "rip", "anchor"];
 //     win     the defender's winning move
 //     own     made up after the fight ended
 //     n       count of exchanges
-export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 1 } = {}) {
+export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 1, back = false } = {}) {
   const R = rng(hash(`drive|${by}|${on}`));
   const now = createFightNow();
   const ex = { by: 1, lead: 1, kind: "drive", dir: 1, told: false, k: 1, len: 0.4, part: 0, turned: false, help: false, first: false, win: false, own: false, n: 0, at: 0, beat: null };
-  const D = { live: false, seen: false, waiting: true, f: null, t: 0, age: 0, push: 0, lev: 0, side: 0, gap: 0, strain: 0, jolt: 1, helper: null, began: false, ex, R, step, swayOf };
+  const D = { live: false, seen: false, waiting: true, f: null, t: 0, age: 0, push: 0, lev: 0, side: 0, gap: 0, strain: 0, jolt: 1, back: 0, helper: null, began: false, ex, R, step, swayOf };
   let clock = null, raw = null, beat = null, parts = 1, span = 0.4, ownAt = 0, lost = 0, eased = false;
 
   function swayOf() { return ex.told ? DRIVE.sway : DRIVE.straight; }
@@ -215,24 +241,35 @@ export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 
       D.live = D.seen = true; D.waiting = false; lost = 0;
       fightNow(f, t, now);
       D.gap = now.gap; D.helper = fightHelpAt(f, t);
+      // Driven back toward the ball carrier, the defender has the fight.
+      let push = now.push;
+      if (back) {
+        const g = drivenBack(s, f, st);
+        D.back += clamp(g - D.back, -DT * 4, DT * 6);
+        if (D.back > 0) push += (Math.min(push, -0.9) - push) * D.back;
+      }
       const b = beatAt(f, t);
-      if (b && b !== beat) open(f, b, t);
-      else if (b && ex.beat === b) {
+      if (b && b !== beat) {
+        open(f, b, t);
+        if (D.back > 0.5 && ex.lead > 0) { ex.by = ex.lead = -1; ex.kind = "drive"; ex.turned = true; ex.help = false; }
+      } else if (b && ex.beat === b) {
         const age = t - b.t, part = Math.min(parts - 1, Math.floor(age / span));
-        const against = -ex.lead * now.push;
-        if (!ex.turned && !ex.win && (age > DRIVE.turnAfter || against > DRIVE.turnNow) && against > DRIVE.turn && (b.dur || 0.6) - age > 0.15) {
+        const against = -ex.lead * push;
+        if (D.back > 0.5 && ex.lead > 0 && t - ex.at > 0.1) fill(Math.max(part, Math.min(parts - 1, ex.part + 1)), -1);
+        else if (!ex.turned && !ex.win && (age > DRIVE.turnAfter || against > DRIVE.turnNow) && against > DRIVE.turn && (b.dur || 0.6) - age > 0.15) {
           // Taken early, it stands for the exchange that was to follow.
           fill(Math.max(part, Math.min(parts - 1, ex.part + 1)), -ex.lead);
         } else if (part > ex.part) fill(part, 0);
       }
-      gp = clamp(now.push * DRIVE.push, -1, 1);
+      gp = clamp(push * DRIVE.push, -1, 1);
       gl = clamp((now.lev - DRIVE.levMid) * DRIVE.lev, -1, 1);
+      if (D.back > 0) gl += (Math.min(gl, -0.6) - gl) * D.back;
       gs = clamp(now.side * DRIVE.side, -1, 1);
       gw = sat(0.35 + 0.4 * Math.abs(now.push) + 0.3 * Math.abs(now.side) + 0.3 * ((b ? b.force : 0.7) - 0.55) * 2);
       if (!eased) { D.push = gp; D.lev = gl; D.side = gs; D.strain = gw; eased = true; }
     } else if (D.seen || D.age > DRIVE.wait) {
       // A pair the simulation records no fight for trades on by itself.
-      D.live = D.waiting = false; lost += DT;
+      D.live = D.waiting = false; lost += DT; D.back = Math.max(0, D.back - DT * 4);
       if (!ex.n) { begin(lead0, "drive", 0, 1, every * 1.3, 0); ex.own = ex.first = true; ownAt = t + ex.len; }
       else if (lost > 0.2 && t >= ownAt && t - ex.at > every) alone();
       gp = ex.lead * 0.4;

@@ -40,7 +40,7 @@ const val = (M, i) => (i < A ? M[KEYS[i]] || 0 : (i < B ? M.a[i - A] : M.b[i - B
 // `make` is createExchange and `lev()` the side the blocker has leverage
 // on; the rest are createExchange's arguments.
 export function driveExchange(spec, lev, make, name, R, o = {}) {
-  const D = driveOf(spec, { every: 0.34, any: true });
+  const D = driveOf(spec, { every: 0.34, any: true, back: true });
   if (!D) return make(name, R, o);
   const { hit = 1, gain = 1, wait = 0.05, log = null } = o;
   const now = new Float64Array(N), cur = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
@@ -146,7 +146,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
       goal[B + 2] = clamp(goal[B + 2], -0.2, 0.2); goal[B + 3] = clamp(goal[B + 3], -0.15, 0.15);
       goal[TWIST] *= 0.5; goal[OPEN] = Math.min(goal[OPEN], 0);
       // Two men carry him back, and his own shoves only check that.
-      goal[SURGE] = (ex.lead > 0 ? 0.16 : 0.02) * k;
+      goal[SURGE] = (ex.lead > 0 ? 0.16 : D.back > 0.5 ? -0.12 : 0.02) * k;
       if (X.hands[1].kind !== "ride") X.hands[1].kind = "hold";
     }
   }
@@ -198,11 +198,11 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     if (X.count) w = Math.min(1, w + DT * 4);
     const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain * (D.helper ? 0.4 : 1), st = D.strain * w;
     for (let i = 0; i < N; i++) now[i] = cur[i];
-    now[SURGE] += D.helper ? 0.08 : 0.06 * p;
+    now[SURGE] += D.helper ? 0.08 - 0.16 * D.back : 0.06 * p;
     now[SWAY] += 0.1 * s;
     now[TWIST] += 0.12 * s;
     now[OPEN] -= 0.01 * st;
-    now[A] += 0.12 * p + 0.03 * l; now[B] -= (D.helper || name === "double" ? 0.03 : 0.12) * p + 0.03 * l;
+    now[A] += 0.12 * p + 0.03 * l; now[B] -= (D.helper || name === "double" ? 0.03 + 0.09 * D.back : 0.12) * p + 0.03 * l;
     now[A + 1] += 6 * l + 2 * st; now[B + 1] += -6 * l + 2 * st;
     now[A + 2] += 0.08 * s; now[B + 2] += 0.1 * s;
     now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);

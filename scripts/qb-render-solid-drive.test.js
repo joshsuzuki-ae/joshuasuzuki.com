@@ -302,3 +302,33 @@ test("a ball carrier piling into a run block jolts both men", () => {
   assert.ok(M.mate.mateShape(T, 1, 0, {}).lean > M.mate.mateShape({ ...T, pile: null }, 1, 0, {}).lean + 0.05);
   assert.equal(M.pile.drivePile(stage(null, "run").spec), null);
 });
+
+test("a run block driven back toward the ball carrier shows the defender winning", () => {
+  const run = (vy, lanes = true) => {
+    const f = fightOf(same(1), { kind: "run" }), g = stage(f, "run"), { s } = g, { a, b } = g.spec.sim;
+    Object.assign(s, { runFit: { live: true }, bumps: [] });
+    if (lanes) s.carryLanes = [];
+    s.qb.y = 36;
+    const X = runOf(g.spec), rows = [];
+    for (let i = 0; i < 150; i++) {
+      s.t += DT; a.vy = b.vy = s.t > 1.3 ? vy : 0;
+      const r = X.step();
+      if (s.t > 1.7) rows.push({ ...r, lead: X.o.drive.ex.lead });
+    }
+    return { rows, s, f };
+  };
+  const held = run(0), lost = run(-2);
+  assert.equal(mean(held.rows, "lead"), 1);
+  assert.equal(mean(lost.rows, "lead"), -1);
+  assert.ok(mean(lost.rows, "surge") < mean(held.rows, "surge") - 0.1);
+  assert.ok(mean(lost.rows, "lean") < mean(held.rows, "lean") - 0.2);
+  assert.equal(mean(run(-2, false).rows, "lead"), 1, "only on carries the simulation steers");
+
+  const { s, f } = lost;
+  assert.equal(M.read.drivenBack(s, f, s.t), 1);
+  f.help = "c";
+  const T = M.tan.driveTandem(M.tandem.tandemAt, M.tandem.createTandem(), s, "b", s.t, 0.3);
+  assert.ok(T.back >= 0.5 && T.both === 0, "and on a double team");
+  s.bumps.push({ a: "q", b: "a", t0: s.t - 0.25, kind: "pile" });
+  assert.equal(M.read.drivenBack(s, f, s.t), 0);
+});

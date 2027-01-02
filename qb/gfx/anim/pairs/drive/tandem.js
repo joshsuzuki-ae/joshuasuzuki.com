@@ -4,7 +4,7 @@
 // and the second blocker agree.
 import { fightNow, createFightNow } from "../../solid-read.js";
 import { clamp, smooth } from "../math.js";
-import { DRIVE, driven, fightOf, forceOf } from "./read.js";
+import { DRIVE, driven, drivenBack, fightOf, forceOf } from "./read.js";
 import { pileMate } from "./pile.js";
 
 const EVERY = 0.33;
@@ -63,6 +63,13 @@ export function driveTandem(make, T, s, on, t, seed) {
   else if (i > 0) turn(T, f, i - 1, n - 1, k, Math.max(0, t - B[i - 1].t) / spanOf(B[i - 1]) - k);
   T.lead = Math.min(T.lead, 1.3); T.mate = Math.min(T.mate, 1.3);
   T.both = Math.min(T.both, 1.15); T.back = Math.min(T.back, 1.15);
+  // Driven back toward the ball carrier, the defender has the turns.
+  const g = drivenBack(s, f, t);
+  if (g > 0) {
+    const swell = Math.min(1, T.lead + T.mate + T.back);
+    T.back = Math.min(1.15, T.back + (Math.max(T.back, 0.5 + 0.6 * swell) - T.back) * g);
+    T.both *= 1 - g; T.lead *= 1 - 0.5 * g; T.mate *= 1 - 0.5 * g;
+  }
   T.pile = pileMate(s, f, on, t, T.pile);
   return T;
 }
