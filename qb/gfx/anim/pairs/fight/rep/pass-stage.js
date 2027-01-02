@@ -1,6 +1,7 @@
 // What the snap says about staging one rep for the quarterback's eyes.
 // Read only.
 import { replayed, tackleAt } from "../../../sim-read.js";
+import { scrambling } from "../../../../../js/gameday/free-animation.js";
 import { sat } from "../../math.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
@@ -73,6 +74,8 @@ export function createStage(spec) {
     // Whether the blocker means to let his rusher through, so that coming
     // free is no win.
     yields: !!S && Array.isArray(S.ol) && S.ol.includes(a.id),
+    // Whether the quarterback has broken out of his drop.
+    loose() { const s = stateOf(spec); return !!s && !!s.free && scrambling(s); },
     // Whether the ball is in the air or caught and nobody is going down.
     thrown() { const s = stateOf(spec); return !!s && (s.phase === "air" || s.phase === "yac") && !tackleAt(s); },
   };

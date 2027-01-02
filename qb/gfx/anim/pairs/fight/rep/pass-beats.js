@@ -30,7 +30,7 @@ const N = CH.n;
 // How stiffly each channel follows. The blocker answers a touch later.
 const STIFF = new Float64Array(N).fill(24);
 STIFF[CH.ang] = 17; STIFF[CH.sway] = 16; STIFF[CH.surge] = 13; STIFF[CH.gap] = 20;
-for (const c of BODY) { STIFF[CH["a" + c]] = 16; STIFF[CH["b" + c]] = c === "hip" ? 16 : 19; }
+for (const c of BODY) { STIFF[CH["a" + c]] = c === "hip" ? 14 : 15; STIFF[CH["b" + c]] = c === "hip" ? 14 : 16; }
 STIFF[CH.anod] = 14; STIFF[CH.bnod] = 14;
 
 // One beat: `hold` seconds, then the channels named.
@@ -82,14 +82,14 @@ export const EXCHANGES = {
   wrench: [
     beat(0.26, { by: 0, ang: -0.3, sway: 0.14, surge: 0.04, gap: -0.04, a: [0.12, -0.08, -0.45, -0.28, 0.05, 0.08], b: [0.14, -0.06, -0.45, -0.32, -0.1, -0.06], ao: [0.5, -0.35, 0.9, 0.8], ai: [-0.2, 0.4, 0.5, -0.8], bo: [0.4, -0.2, 0.6], bi: [0.4, 0.2, 0.6] }),
     beat(0.26, { ang: 0.22, sway: -0.1, surge: -0.14, gap: -0.04, b: [0.04, 0.05, 0.4, 0.28, 0.15, 0.08], a: [-0.14, 0.07, 0.35, 0.26, 0.2, -0.04], bo: [0.4, 0.35, 0.7, -0.7], bi: [-0.1, -0.3, 0.3, 0.6], ao: [0.1, 0.35, 0.6], ai: [0.4, -0.2, 0.7] }),
-    beat(0.16, { by: 0, ang: 0.02, sway: 0.04, surge: 0, a: [0.08, -0.04, 0.05, 0.06], b: [0.04, -0.02, 0, -0.06], ao: [0, 0, 0.3], bo: [0, 0.1, 0.3] }),
+    beat(0.18, { by: 0, ang: -0.06, sway: 0.04, surge: 0.05, a: [0.12, -0.06, -0.2, -0.16], b: [-0.06, 0.02, -0.2, -0.18], ao: [0, 0.2, 0.6], bo: [0, -0.2, 0.5] }),
   ],
   // A club to the shoulder that knocks the blocker round; he answers with
   // a fresh punch.
   club: [
     beat(0.24, { ang: 0.18, sway: -0.12, surge: -0.12, gap: -0.05, hit: ["bo", "chop"], b: [0.12, -0.03, -0.4, -0.24, 0, 0.04], a: [0.08, -0.06, 0.45, -0.3, -0.1, -0.06], bo: [0.3, -0.1, 0.8, 0.7], ao: [0.3, -0.4, 0.8], bi: [0.2, 0.2, 0.4], ai: [0.3, 0.2, 0.6] }),
     beat(0.26, { by: 0, ang: -0.14, sway: 0.1, surge: 0.14, gap: 0.03, hit: ["ai", "jab"], a: [0.1, 0.03, -0.3, 0.2, 0.1, 0.06], b: [-0.26, 0.09, -0.3, 0.26, 0.3, 0.04], ai: [0, 0.4, 0.5, 0.6], ao: [0.1, 0.3, 0.6, -0.6], bo: [0.5, 0.1, 0.7], bi: [0.4, -0.1, 0.6] }),
-    beat(0.16, { ang: 0.06, surge: -0.06, gap: -0.03, b: [0.1, -0.05, 0.1, -0.1], a: [0.04, -0.03, 0.05, -0.06], bo: [0, 0, 0.3] }),
+    beat(0.18, { ang: 0.08, surge: -0.08, gap: -0.03, b: [0.12, -0.06, 0.25, -0.18], a: [-0.06, 0.02, 0.2, -0.16], bo: [0, 0.2, 0.5], ao: [0.2, -0.2, 0.6] }),
   ],
   // Two heaves one after the other, stalling and surging.
   bull: [
@@ -99,9 +99,9 @@ export const EXCHANGES = {
   ],
   // The blocker snaps him down and forward; the rusher comes up fighting.
   snap: [
-    beat(0.26, { by: 0, ang: 0.1, sway: 0.08, surge: -0.08, gap: -0.02, a: [0.06, -0.08, 0.3, 0.24, 0.1, 0.06], b: [0.22, -0.1, 0.3, 0.1, -0.2, 0.03], ao: [0.5, 0.5, 0.9, 0.7], ai: [0.3, 0.5, 0.7, -0.6], bo: [0.2, -0.4, 0.6], bi: [0.3, -0.4, 0.6] }),
-    beat(0.26, { ang: 0.2, sway: -0.1, surge: -0.12, gap: -0.05, hit: ["bo", "rip"], b: [0.02, 0.08, -0.2, 0.1, 0.2, 0.05], a: [-0.14, 0.07, -0.25, -0.22, 0.2, -0.05], bo: [0.3, 0.4, 0.7, -0.6], bi: [0, 0.4, 0.5], ao: [0.4, -0.1, 0.8], ai: [0.3, 0, 0.6] }),
-    beat(0.16, { by: 0, ang: -0.06, surge: 0.04, a: [0.1, -0.05, 0.1, 0.08], b: [0, 0, 0.05, 0.05], ao: [0, 0.1, 0.3] }),
+    beat(0.24, { by: 0, ang: -0.14, sway: 0.08, surge: -0.06, gap: -0.02, a: [0.1, -0.06, -0.35, -0.26, 0.1, 0.06], b: [0.22, -0.1, -0.35, -0.26, -0.2, -0.03], ao: [0.5, 0.5, 0.9, 0.7], ai: [0.3, 0.5, 0.7, -0.6], bo: [0.2, -0.4, 0.6], bi: [0.3, -0.4, 0.6] }),
+    beat(0.24, { ang: 0.14, sway: -0.08, surge: -0.12, gap: -0.05, hit: ["bo", "rip"], b: [0.04, 0.07, 0.3, 0.26, 0.2, 0.05], a: [-0.12, 0.05, 0.3, 0.24, 0.2, -0.05], bo: [0.3, 0.4, 0.7, -0.6], bi: [0, 0.4, 0.5], ao: [0.4, -0.1, 0.8], ai: [0.3, 0, 0.6] }),
+    beat(0.18, { by: 0, ang: -0.08, surge: 0.06, a: [0.14, -0.06, -0.2, -0.16], b: [-0.08, 0.03, -0.2, -0.18, 0.15], ao: [0, 0.3, 0.6], bo: [0.2, -0.2, 0.5] }),
   ],
 };
 
@@ -115,7 +115,7 @@ const NEXT = {
 // `onBeat(beat, name)` is called as each beat begins.
 export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
   const x = new Float64Array(N), v = new Float64Array(N), g = new Float64Array(N);
-  let name = rush, list = null, i = 0, left = start, gain = 1, rate = 1, count = 0, last = "", fresh = false;
+  let drift = 0, name = rush, list = null, i = 0, left = start, gain = 1, rate = 1, count = 0, last = "", fresh = false;
   const api = { x, name, count: 0, by: 1, step, open(n) { if (!list) name = n; } };
   function next() {
     if (count) {
@@ -127,7 +127,7 @@ export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
     }
     // The first attack comes straight off the hit.
     list = EXCHANGES[name] || EXCHANGES.power; last = name; i = !count && list.length > 2 && list[0].hold < 0.2 ? 0 : -1; count++; fresh = true; api.count = count; api.name = name;
-    gain = (count <= 2 ? 1.1 : 0.9) + R() * 0.2; rate = (0.9 + R() * 0.2) * tempo;
+    gain = 1.05 + R() * 0.2; rate = (0.85 + R() * 0.3) * tempo; drift = (R() - 0.5) * 0.3;
   }
   // `amp` sizes the whole fight.
   function step(amp) {
@@ -138,6 +138,7 @@ export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
       const B = list[i];
       left += B.hold * rate;
       for (let c = 0; c < N; c++) g[c] = B.v[c] * gain;
+      g[CH.ang] += drift;
       api.by = B.by;
       onBeat(B, name, fresh); fresh = false;
     }

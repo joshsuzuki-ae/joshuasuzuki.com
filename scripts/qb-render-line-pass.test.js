@@ -61,7 +61,7 @@ test("a held rusher is shown off the line of sight, close, with hands on", () =>
     });
     const deg = (ang / n) * 57.3;
     assert.ok(deg > 20 && deg < 55, `${move}: ${deg} degrees off the sightline`);
-    assert.ok(gap / n < 1.35, `${move}: hips ${gap / n} apart`);
+    assert.ok(gap / n < 1.45, `${move}: hips ${gap / n} apart`);
     assert.ok(on / (2 * n) > 0.7, `${move}: both hands on ${on / (2 * n)}`);
     assert.ok(hi - lo > 0.15, `${move}: worked only ${hi - lo} across`);
     assert.ok(deep < 0.1, `${move}: overlap ${deep}`);

@@ -81,7 +81,7 @@ export function onShell(p, n, P, sg, az, el, lift = 0) {
 // ---- Volumes for spacing, fitted to the drawn trunks.
 const REST = { 1: [1.135, 0], 3: [1.311, -0.027], 4: [1.383, -0.036] };
 const cap = (bone, y, half, zc, r) => { const o = REST[bone], h = Math.max(0.01, half - r); return { bone, a: [-h, y - o[0], zc - o[1]], b: [h, y - o[0], zc - o[1]], r }; };
-const HEAD = { bone: 6, a: [0, 0.07, -0.01], b: [0, 0.02, 0.07], r: 0.14 };
+const HEAD = { bone: 6, a: [0, 0.08, -0.01], b: [0, 0.06, 0.08], r: 0.15 };
 const VOLS = {
   lineman: [cap(1, 1.2, 0.25, 0.05, 0.2), cap(3, 1.36, 0.26, 0.04, 0.2), cap(4, 1.52, 0.28, 0.035, 0.225), cap(4, 1.66, 0.4, 0.03, 0.16), cap(4, 1.66, 0.22, 0.04, 0.18), HEAD],
   receiver: [cap(1, 1.2, 0.19, 0.02, 0.14), cap(3, 1.36, 0.18, 0.03, 0.14), cap(4, 1.52, 0.23, 0.025, 0.17), cap(4, 1.67, 0.36, 0.02, 0.13), cap(4, 1.66, 0.18, 0.03, 0.15), HEAD],

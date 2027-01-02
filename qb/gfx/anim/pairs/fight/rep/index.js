@@ -24,7 +24,7 @@ import { CH, createBeats } from "./pass-beats.js";
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, `gap` the room left
 // between the drawn trunks.
-const TUNE = { leanA: 0.58, leanB: 0.6, hipA: 0.86, hipB: 0.88, gap: 0.32, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.1, show: 0.68, lo: 0.4, hi: 0.9, most: 0.7, dbl: 0.15, dshare: 0.6, mdbl: 0.1 };
+const TUNE = { leanA: 0.6, leanB: 0.74, hipA: 0.83, hipB: 0.86, gap: 0.2, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.15, show: 0.7, lo: 0.38, hi: 0.86, most: 0.68, dbl: 0.05, dshare: 0.5, mdbl: 0 };
 // Radians round the blocker, off the line from the quarterback, that each
 // move has gained as it comes free in the shaped pocket.
 const ROUND = { speed: 1.05, power: 0.9, inside: 1.1, swim: 1.0 };
@@ -46,9 +46,9 @@ const INNER = ["power", "swim", "power", "inside", "power", "swim", "power", "in
 // Where hands hold: [round, up, on the arm, kind].
 const HOLDS = {
   // The rusher's hand on the side he shows, round the outer edge of the pad.
-  lock: [[1.6, 0.15, 0, "shoulder"], [1.8, 0.4, 0, "shoulder"], [1.0, 0.3, 1, "arm"], [1.75, 0.0, 0, "shoulder"]],
+  lock: [[1.65, 0.2, 0, "shoulder"], [1.85, 0.4, 0, "shoulder"], [1.0, 0.3, 1, "arm"], [1.8, 0.05, 0, "shoulder"]],
   // The blocker's under it, into the rusher's chest.
-  under: [[0.3, -0.1, 0, "chest"], [0.6, -0.25, 0, "chest"], [0.1, 0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
+  under: [[0.4, -0.1, 0, "chest"], [0.6, -0.25, 0, "chest"], [0.2, 0.1, 0, "chest"], [0.55, 0.1, 0, "chest"]],
   edgeUnder: [[0.5, 0.2, 0, "shoulder"], [0.8, 0.1, 0, "shoulder"], [0.3, -0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
   // The far side, one high and one low.
   high: [[0.55, 0.45, 0, "shoulder"], [0.8, 0.75, 0, "shoulder"], [0.3, 0.3, 0, "chest"], [0.9, 0.4, 1, "arm"]],
@@ -111,7 +111,10 @@ export function rep(spec) {
   const style = { b: rush, a: BLOCKS[(dn * 3 + (dO >> 3)) % BLOCKS.length], quiet: false, head: { name: "beside" } };
   const jit = (a) => (R() - 0.5) * a;
   const gap0 = (TUNE.gap + jit(0.03)) * size;
-  const show0 = (edge ? 0.6 : TUNE.show) + jit(0.08);
+  // Each pair of a snap is dealt its own angle and rhythm.
+  const lot = (dn + (dO >> 7)) % 4, lot2 = (dn * 3 + (dO >> 9)) % 4;
+  const show0 = (edge ? 0.6 : TUNE.show) + [-0.18, 0.1, -0.05, 0.18][lot] + jit(0.06);
+  const tempo = [0.85, 1.08, 0.98, 0.92][lot2] * (0.95 + R() * 0.1);
   const ph = [R() * 6.28, R() * 6.28, 1.2 + R() * 1.2];
   // Where the first rush goes when nothing else decides it.
   const own = R();
@@ -124,8 +127,8 @@ export function rep(spec) {
   const letAt = 0.15 + turnOf * 0.6, drops = R() < 0.5;
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0, u0: null, du: 0, want: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.55), push: fol(), round: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol(), skew: fol(), square: fol(), th: fol(), slip: fol(), stall: fol(), mate: fol(), knock: fol(), gone: fol(), amp: fol(1), dodge: fol(), trim: fol(), piv: fol(0.3) };
-  const S = { off: 0, surge: 0, drive: 0, sway: 0, open: 0, fa: 1, fb: 1, arcW: 0, arcA: 0, loose: 0, ang: 0, rip: 0, a: blankMan(), b: blankMan() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.55), push: fol(), round: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol(), skew: fol(), square: fol(), th: fol(), slip: fol(), stall: fol(), mate: fol(), knock: fol(), gone: fol(), amp: fol(1), dodge: fol(), trim: fol(), roam: fol(), give: fol(), work: fol(), piv: fol(0.3) };
+  const S = { off: 0, surge: 0, drive: 0, sway: 0, open: 0, fa: 1, fb: 1, arcW: 0, arcA: 0, loose: 0, ang: 0, rip: 0, give: 0, hard: 1, a: blankMan(), b: blankMan() };
   let t = 0, first = true, out = null, ot = 0, way = 0;
   let due = Infinity, won = 0, winAt = 0, from = 0;
   const rounds = read.rounds();
@@ -141,7 +144,7 @@ export function rep(spec) {
     const Sh = SHAPES[P.build], st = k ? rush : style.a;
     const enter = spec.enter && spec.enter[k];
     const lead = !k && edge ? -outward : R() < 0.5 ? 1 : -1;
-    const gait = createGait(P, rng(hash(`gait|${read.seed}|${k}`)), { width: (k ? 0.22 : 0.25) + st.wide + jit(0.03), stagger: (k ? 0.14 : edge ? 0.15 : 0.11) + st.stag + jit(0.04), lead, stride: st.stride * (0.92 + R() * 0.08), lift: 0.065 + (st.lift || 0) + R() * 0.015, splay: 0.14 + R() * 0.14 });
+    const gait = createGait(P, rng(hash(`gait|${read.seed}|${k}`)), { width: (k ? 0.23 : 0.28) + st.wide + jit(0.03), stagger: (k ? 0.14 : edge ? 0.15 : 0.11) + st.stag + jit(0.04), lead, stride: st.stride * (0.92 + R() * 0.08), lift: 0.065 + (st.lift || 0) + R() * 0.015, splay: 0.14 + R() * 0.14 });
     return {
       k, P, s: k ? -1 : 1, ru: Sh[5].r * P.k, rf: Sh[6].r * P.k, flare: k ? 0.75 + R() * 0.2 : st.flare, gait, enter,
       lean: (k ? TUNE.leanB : TUNE.leanA) + st.lean + jit(0.08),
@@ -186,9 +189,9 @@ export function rep(spec) {
       // One hand of a man leaves at a time, and the grip the quarterback
       // sees stays put.
       const k = B.hit[0][0] === "b" ? 1 : 0, lane = k && !edge ? laneFor("i") : laneFor(B.hit[0][1]), h = hand(k, lane);
-      const kind = !edge && B.hit[1] === "swim" ? "chop" : B.hit[1];
+      const kind = !edge && B.hit[1] === "swim" ? "chop" : !k && lane === laneOf(side) ? "press" : B.hit[1];
       if (hand(k, lane ^ 1).u >= 1 && h.gOff < 0.3 && h.gMate < 0.3) {
-        strike(h, kind, kind === "swim" ? 0.28 : 0.18, 0.9);
+        strike(h, kind, kind === "swim" ? 0.32 : 0.26, 1.0);
         fit(k, lane);
         if (t - lastReset > 0.5) { lastReset = t; api.resets++; }
         return;
@@ -200,7 +203,7 @@ export function rep(spec) {
       else fit(B.by, R() < 0.5 ? 0 : 1);
     }
   }
-  const beats = createBeats(R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, stage.brief ? 0.75 : 1);
+  const beats = createBeats(R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
   const oddsNow = () => {
     const o = clamp(read.odds(due) * 2 - 1, -1, 1);
     return Number.isFinite(due) ? Math.max(o, clamp(1 - (due - 0.5) / 1.2, -1, 1)) : o;
@@ -275,7 +278,7 @@ export function rep(spec) {
       if (helpFor > 0 && t < 0.2 && !edge) { turnTo(-side); Q.home.x = side; }
       else if (helpFor > (coming ? 0.05 : 0.35) && t - sideAt > 0.6 && !edge) turnTo(-side);
       // Before a win he comes over to the side he will take.
-      else if (meant && meant !== side && due < build + 0.7 && t - sideAt > 0.4) turnTo(meant);
+      else if (meant && meant !== side && due < build + 1.0 && due > build * 0.6 && t - sideAt > 0.4) turnTo(meant);
     }
     if (!won && (due < build || (rounds && read.hip() > 0.05 && due < build + 0.3))) {
       // Decided once, as the build begins, so that nothing switches midway.
@@ -300,7 +303,7 @@ export function rep(spec) {
 
   // ---- Shape.
   function body(G, X, o, sg) {
-    G.pitch = X[o] * 0.8; G.rise = X[o + 1] * 0.8; G.turn = X[o + 2] * sg * 0.6; G.roll = X[o + 3] * sg * 0.75; G.nod = X[o + 4] * 0.7; G.hip = X[o + 5] * sg;
+    G.pitch = X[o] * 0.8; G.rise = X[o + 1] * 0.7; G.turn = X[o + 2] * sg * 0.85; G.roll = X[o + 3] * sg * 0.75; G.nod = X[o + 4] * 0.7; G.hip = X[o + 5] * sg;
   }
   function shape(help, M) {
     // With the ball gone they fight on a little less, each pair letting go
@@ -309,31 +312,38 @@ export function rep(spec) {
     if (over && overAt < 0) overAt = t;
     const since = overAt < 0 ? 0 : t - overAt;
     const gone = to(Q.gone, overAt >= 0 && !won && stage.thrown() ? ramp(since, letAt, letAt + 0.3) : out ? Q.gone.x : 0, 10);
-    const calm = to(Q.calm, !won && !out && over ? (stage.thrown() ? 0.3 + 0.7 * gone : 1) : out ? Q.calm.x : 0, 6);
-    const X = beats.step(to(Q.amp, (1 - 0.3 * calm) * (1 - 0.3 * sat(Q.mate.x)) * (coming ? 1 : 1 - 0.15 * sat(Math.abs(Q.help.x))), 8));
-    const sg = to(Q.home, side, 10);
+    const calm = to(Q.calm, !won && !out && over ? (stage.thrown() ? 0.3 + 0.7 * gone : 1) : out ? Q.calm.x : 0, 4);
+    const X = beats.step(to(Q.amp, (1 - 0.3 * calm) * (1 - 0.05 * sat(Q.mate.x)), 8));
+    const sg = pace(Q.home, side, 8, 3.2);
     body(S.a, X, CH.apitch, sg); body(S.b, X, CH.bpitch, sg);
     // Locked together, they rock more nearly as one.
     const rr = (S.a.roll + S.b.roll) / 2, tt = (S.a.turn + S.b.turn) / 2, pp = (S.a.pitch - S.b.pitch) / 2;
-    S.a.roll = lerp(S.a.roll, rr, 0.4); S.b.roll = lerp(S.b.roll, rr, 0.4);
-    S.a.turn = lerp(S.a.turn, tt, 0.3); S.b.turn = lerp(S.b.turn, tt, 0.3);
-    S.a.pitch = lerp(S.a.pitch, pp + 0.03, 0.5); S.b.pitch = lerp(S.b.pitch, 0.03 - pp, 0.5);
-    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 1.2 : 1.4); S.sway = X[CH.sway] * sg * 1.25; S.surge = X[CH.surge] * 0.8; S.open = X[CH.gap] * 1.8;
+    S.a.roll = lerp(S.a.roll, rr, 0.35); S.b.roll = lerp(S.b.roll, rr, 0.35);
+    S.a.turn = lerp(S.a.turn, tt, 0.15); S.b.turn = lerp(S.b.turn, tt, 0.15);
+    S.a.pitch = lerp(S.a.pitch, pp + 0.03, 0.5); S.b.pitch = lerp(S.b.pitch, 0.03 - pp, 0.5) * 0.8 + 0.03;
+    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 1.3 : 1.2); S.sway = X[CH.sway] * sg * 1.1; S.surge = X[CH.surge] * 0.6; S.open = X[CH.gap] * 1.5;
     S.fa = TUNE.fa; S.fb = TUNE.fb; S.arcW = 0; S.loose = 0; S.rip = 0; S.off = 0;
 
     // The hit: they close hard, are pressed together, and the blocker is
     // thrown up and sideways.
-    const u = t - hitAt;
+    const u = t - hitAt; S.hard = 1;
     if (u < 0.7) {
-      const press = pulse(u, 0.08, 0.16), kick = pulse(u - 0.07, 0.09, 0.34), snap = pulse(u - 0.07, 0.07, 0.25);
+      const press = pulse(u, 0.07, 0.12), kick = pulse(u - 0.06, 0.08, 0.16), snap = pulse(u - 0.06, 0.07, 0.16);
+      const hard = 1 + 0.5 * (1 - ramp(t, 0.25, 0.4)); S.hard = hard;
       S.open += 0.03 * (1 - smooth(u / 0.1)) - 0.1 * press - 0.06 * kick;
-      S.a.rise += 0.16 * kick - 0.08 * press; S.a.pitch += 0.16 * (1 - smooth(u / 0.12)) - 0.16 * kick; S.a.roll -= 0.42 * sg * kick; S.a.turn -= 0.25 * sg * kick; S.a.nod += 0.5 * snap;
-      S.b.rise += 0.08 * kick - 0.08 * (1 - smooth(u / 0.12)); S.b.pitch += 0.2 * (1 - smooth(u / 0.16)) + 0.08 * kick; S.b.roll -= 0.3 * sg * kick; S.b.turn += 0.2 * sg * kick; S.b.nod += 0.4 * snap;
-      S.sway -= 0.1 * sg * kick; S.ang += 0.1 * kick;
+      S.a.rise += 0.18 * kick - 0.1 * press; S.a.pitch += 0.2 * (1 - smooth(u / 0.12)) - 0.24 * kick; S.a.roll -= 0.48 * sg * kick; S.a.turn -= 0.25 * sg * kick; S.a.nod += 0.5 * snap;
+      S.b.rise += 0.1 * kick - 0.1 * (1 - smooth(u / 0.12)); S.b.pitch += 0.2 * (1 - smooth(u / 0.16)) + 0.08 * kick; S.b.roll -= 0.3 * sg * kick; S.b.turn += 0.2 * sg * kick; S.b.nod += 0.4 * snap;
+      S.sway -= 0.06 * sg * kick;
     }
     // Strain between beats.
     const tr = Math.sin(t * 17 + ph[0]) * 0.5 + Math.sin(t * 11.3 + ph[1]) * 0.5;
     S.a.roll += 0.015 * tr; S.b.roll -= 0.015 * tr;
+    // Shoulders keep working against each other under the beats.
+    const wf = t * (9.5 / tempo) + ph[0], wr = Math.sin(wf) * 0.7 + Math.sin(t * 6.1 + ph[1]) * 0.3, wr2 = Math.sin(wf - 1.1);
+    const wk = to(Q.work, out || won ? 0 : ramp(t, 0.15, 0.45) * sat(Q.amp.x), 8);
+    S.a.roll += 0.06 * wr2 * wk; S.b.roll += 0.06 * wr * wk; S.b.hip += 0.08 * Math.sin(wf * 1.15 + 2) * sg * wk; S.a.hip -= 0.04 * Math.sin(wf * 1.15 + 2) * sg * wk; const tw = Math.sin(wf * 1.05 + 0.7); S.a.turn -= 0.32 * tw * wk; S.b.turn += 0.32 * Math.sin(wf * 1.05 + 2.6) * wk;
+    S.a.rise += 0.025 * wr * wk; S.b.rise -= 0.025 * wr2 * wk; S.a.pitch += 0.08 * wr2 * wk; S.b.pitch -= 0.06 * wr2 * wk;
+    S.ang += (edge ? 0.08 : 0.14) * Math.sin(wf * 1.15 + 2) * wk; S.give = (0.01 + 0.08 * Math.sin(wf * 1.2 + ph[1]) + 0.5 * X[CH.gap]) * wk;
 
     // Who has the leverage.
     const od = Q.odds.x;
@@ -387,13 +397,14 @@ export function rep(spec) {
       S.rip = Math.sin(PI * sat((w - 0.1) / 0.7));
     }
     // Neighbours and a man running past leave less room to work sideways.
-    const K = 1 - 0.2 * sat(Q.room.x) * (1 - w);
+    const K = 1 - 0.05 * sat(Q.room.x) * (1 - w);
     const Ks = K * (1 - berth.calm * berth.on * (1 - w));
     S.off *= Ks; S.sway *= Ks; S.ang *= Ks; S.surge *= K * (S.surge < 0 ? 1 - Q.near.x : 1);
     if (S.drive < 0) S.drive *= 1 - Q.near.x;
     // They settle back over their own ground before being handed back.
     const c = 1 - 0.8 * calm;
-    S.sway *= c; S.surge *= c; S.drive *= c;
+    const c2 = c * (1 - 0.8 * sat(Q.roam.x));
+    S.sway *= c2; S.surge *= c2; S.drive *= c; S.give *= 1 - sat(Q.roam.x);
     to(Q.help, won ? 0 : help, won ? 5 : 8);
     return w;
   }
@@ -405,16 +416,16 @@ export function rep(spec) {
     if (!out && sp > 0.3) {
       const k = Math.min(sp, 3) / 3, u = t - hitAt;
       // Checked by the hit.
-      g += 0.3 * k * pulse(u, 0.16, 0.35);
+      g += 0.2 * k * pulse(u, 0.16, 0.4);
       // Held up while the blocker answers, let run while the rusher drives.
-      g += clamp(S.surge * 0.7, -0.13, 0.13) * k * (1 - sat(Q.win.x * 2)) * (1 - Q.calm.x);
+      g += clamp(S.surge * 0.7, -0.1, 0.1) * k * (1 - sat(Q.win.x * 2)) * (1 - Q.calm.x);
     }
-    return pace(Q.stall, g, 14, 1.3);
+    return pace(Q.stall, g * (1 - sat(Q.roam.x)), 14, 1.3);
   }
 
   const api = {
     poses, move: "hold", moves: [], style, rush: rush.name, quiet: false, resets: 0, fits: [[], []],
-    blendIn: stage.brief ? 0.22 : 0.28, blendOut: rounds ? 0.42 : 0.5, holdOut: 0.2,
+    blendIn: stage.brief ? 0.24 : 0.32, blendOut: rounds ? 0.42 : 0.5, holdOut: 0.2,
     holdFor: { get shed() { return rounds ? 0.1 : 0.15; }, get release() { return read.won() && !stage.yields ? (rounds ? 0.1 : 0.15) : stage.brief ? 0.15 : stage.thrown() ? 0.2 + 0.35 * turnOf : 0.3; } },
     inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4.5, ends: true, maxLin: 5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
@@ -434,7 +445,7 @@ export function rep(spec) {
     step,
     dispose() { if (gave[0] || gave[1]) tellMoved(spec.sim.b, null); const m = spec.sim && mateNow(spec.sim.b); if (m) { m.on = 0; m.push = 0; } },
   };
-  let wideIn = false, helpFor = 0, span = 0.9, aimA = 0, mateSide = 0, M = null, mateHand = -1, coming = 0, struck = false, answerAt = -9, answer = 0;
+  let th0 = null, wideIn = false, helpFor = 0, span = 0.9, aimA = 0, mateSide = 0, M = null, mateHand = -1, coming = 0, struck = false, answerAt = -9, answer = 0;
 
   function step(A, B, outcome) {
     if (outcome && !out) leave(A, B, outcome);
@@ -484,6 +495,11 @@ export function rep(spec) {
         if (meant && due < build + 0.7) side = meant;
         Q.home.x = side; Q.help.x = help;
         openHands();
+        const E = spec.enter;
+        if (E && E[0] && E[1]) {
+          const p = E[0].p, o = E[1].p, ex = (o[1][0] + o[5][0] - p[1][0] - p[5][0]) / 2, ey = (o[1][1] + o[5][1] - p[1][1] - p[5][1]) / 2;
+          if (hypot2(ex, ey) > 0.3) th0 = clamp(wrap(Math.atan2(ey, ex) - C.axis.x), -0.8, 0.8);
+        }
       }
       to(C.go, gg, 6); to(C.across, ga, 6);
       to(Q.odds, oddsNow(), 4);
@@ -496,8 +512,8 @@ export function rep(spec) {
     neighbours(around, fx0, fy0);
     const w = shape(help, M);
     const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
-    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 16, 1.3), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 18, 1.6), drive = set(Q.drive, S.drive, 14);
-    const open = set(Q.open, S.open, 30), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
+    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 14, 1.0), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 16, 1.4), drive = set(Q.drive, S.drive, 14);
+    const open = set(Q.open, S.open, 22), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
     const D = Q.D.x;
     // Held, he stands off the line of sight. Winning, he comes round.
     const view = sight(A);
@@ -538,19 +554,20 @@ export function rep(spec) {
     const base = ax - Q.skew.x * view * (1 - smooth(w));
     const rel = th - berth.turn - (base - ax);
     // The blocker stays planted and the rusher swings round him.
-    const piv = set(Q.piv, lerp(lerp(TUNE.share, coming ? TUNE.share : TUNE.dshare, sat(Math.abs(Q.help.x))), 0.45, smooth(w)), 8);
+    const piv = set(Q.piv, lerp(lerp(lerp(TUNE.share, coming ? TUNE.share : TUNE.dshare, sat(Math.abs(Q.help.x))), 0.5, sat(Q.roam.x)), 0.45, smooth(w)), 8);
     clearOf(fx0, fy0);
     if (rounds && !out) onto(B, w);
     const lag = stall(), cs = hypot2(C.vx, C.vy) || 1;
     const bx = -Math.sin(base), by = Math.cos(base);
     // Sway runs across the line of sight.
     const anchor = (0.5 - piv) * D;
+    const give = to(Q.give, out ? 0 : S.give * (1 - into), 20) * size;
     const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + fx0 * (surge + drive) + bx * sway - (C.vx / cs) * lag - fx0 * anchor;
     const cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + fy0 * (surge + drive) + by * sway - (C.vy / cs) * lag - fy0 * anchor;
     mid0 = cx; mid1 = cy;
     // Which way the helmets pass, easing through the middle.
     const pass = clamp(lerp(Q.home.x * 0.5 + rel, rel, into) / 0.3, -1, 1);
-    const slip = set(Q.slip, (TUNE.slip + Q.dodge.x) * pass * size * (1 - into), 12);
+    const slip = set(Q.slip, (TUNE.slip + Q.dodge.x) * pass * size * (1 - into) * (1 - 0.6 * sat(Q.roam.x)), 12);
     if (!out) stage.tell(bx * side, by * side);
     const free = out ? smooth(ot / 0.4) : 0;
     const travel = sat(hypot2(C.vx, C.vy) / 3);
@@ -558,10 +575,10 @@ export function rep(spec) {
     for (const m of men) {
       const k = m.k, P = m.P, G = k ? S.b : S.a, I = k ? B : A, s = m.s;
       const go = clamp(C.go.x * s, -3.5, 3.5);
-      let pg = G.pitch, rg = G.rise, tg = G.turn * (k ? -1 : 1), og = G.roll * s;
+      let pg = G.pitch + (k ? 0 : 0.1) * sat(Q.roam.x), rg = G.rise - 0.04 * sat(Q.roam.x), tg = G.turn * (k ? -1 : 1), og = G.roll * s;
       // Each leans off the other's helmet.
-      og -= pass * 0.1 * (1 - free) * (1 - w);
-      const shift = pace(m.shift, out ? 0 : G.hip * s * 0.8, 14, 0.8);
+      og -= pass * 0.13 * (1 - free) * (1 - w);
+      const shift = pace(m.shift, out ? 0 : G.hip * s * (k ? 0.9 : 0.6) * (1 - sat(Q.roam.x)), 14, 0.9);
       // Driving forward he leans in; giving ground he sits back a little.
       pg += (go > 0 ? 0.025 : 0.015) * go; rg -= 0.012 * Math.abs(go);
       og += clamp(C.across.x * s, -3, 3) * 0.02;
@@ -573,10 +590,10 @@ export function rep(spec) {
       const load = to(m.load, m.gait.load, 14);
       to(m.bob, 0, 16, 0.6);
       const breathe = 0.02 * Math.sin(t * ph[2] * 2 + ph[k]);
-      const pitch = soft(m.lean - m.up.x + set(m.pitch, pg, 40, 0.9) + breathe, 0.12, 1.0, 0.08);
-      const rise = set(m.rise, rg, 40, 0.9);
-      const turn = clamp(set(m.turn, tg, 36, 0.9), -0.75, 0.75);
-      const roll = 0.42 * Math.tanh((set(m.roll, og, 36, 0.9) + load * 0.05) / 0.42);
+      const pitch = soft(m.lean - m.up.x + set(m.pitch, pg, 24 * S.hard, 0.9) + breathe, 0.12, k ? 1.1 : 1.0, 0.08);
+      const rise = set(m.rise, rg, 28 * S.hard, 0.9);
+      const turn = 0.8 * Math.tanh(set(m.turn, tg, 22, 0.9) / 0.8);
+      const roll = 0.4 * Math.tanh((set(m.roll, og, 22 * S.hard, 0.9) + load * 0.05) / 0.4);
       let yaw = base + (k ? PI + rel * fb : rel * fa);
       if (rounds && w > 0) {
         // Carried round, the rusher keeps his chest to the quarterback.
@@ -611,13 +628,13 @@ export function rep(spec) {
       } else { yaw += berth.turn; m.yaw.v = first ? 0 : clamp(wrap(yaw - m.yaw.x) / DT, -5, 5); m.yaw.x = yaw; }
       const f = m.f, l = m.l;
       f[0] = Math.cos(yaw); f[1] = Math.sin(yaw); l[0] = -f[1]; l[1] = f[0];
-      const hz = soft(m.hip + rise + m.bob.x, 0.78, 1.04, 0.04) * P.k;
+      const hz = soft(m.hip + rise + m.bob.x, 0.75, k ? 1.02 : 0.97 + 0.1 * (S.hard - 1), 0.04) * P.k;
       let x, y;
       if (out) { exitAt(m, I, A, B); x = m.ex.x; y = m.ey.x; }
       else {
         // Hips ride under the chest, so that a rock of the shoulders
         // leaves the feet where they are.
-        const r = k ? D * (1 - piv) : -D * piv, hang = (Math.sin(m.lean) * 0.5 + (m.pitch.x < 0 ? 0.4 : 0.15) * clamp(m.pitch.x, -0.3, 0.3)) * P.k, sh = load * 0.02 + shift;
+        const r = k ? D * (1 - piv) + give * 0.6 : -D * piv - give * 0.4, hang = lerp(Math.sin(m.lean) * 0.5 + (m.pitch.x < 0 ? 0.25 : 0.12) * clamp(m.pitch.x, -0.3, 0.3), Math.sin(pitch) * 0.52, sat(Q.roam.x)) * P.k, sh = load * 0.02 + shift;
         const sl = (k ? 0.6 : -0.4) * slip;
         x = cx + fx * r - f[0] * hang + l[0] * sh + bx * sl; y = cy + fy * r - f[1] * hang + l[1] * sh + by * sl;
       }
@@ -630,7 +647,7 @@ export function rep(spec) {
       fig.chest = tipped(yaw, pitch * 0.86 - 0.1, roll, turn);
       // Eyes past the other helmet, on the side each has free.
       const glance = clamp(-pass * 0.3, -0.35, 0.35) * (1 - free);
-      const chin = lerp(m.chin + set(m.nod, G.nod, 30), 0, free);
+      const chin = lerp(m.chin + set(m.nod, G.nod, 22 * S.hard), 0, free);
       const look = dir(yaw + turn * 0.6 + (k ? -glance * 0.8 : glance * 0.9), chin);
       fig.head = lookFrame(fig.chest, look, 1.2, mix(upOf(fig.chest), UP, 0.6));
       fig.shrug = 0.1 + 0.12 * sat(Math.abs(m.roll.x) * 3 + Math.abs(m.rise.x) * 6);
@@ -646,20 +663,20 @@ export function rep(spec) {
 
     // Spacing, by the room between the drawn trunks.
     if (!out) {
-      const room = spacing(poses[0], poses[1], fx, fy, Math.max(0.06, gap0 + open) * (1 - 0.4 * w), 0.04);
+      const room = spacing(poses[0], poses[1], fx, fy, Math.max(0.12, gap0 + open + 0.2 * sat(Q.roam.x)) * (1 - 0.4 * w), 0.095);
       const need = Math.max(room.trunk, room.head);
       // Helmets in the way slip further past each other.
-      to(Q.dodge, clamp(Q.dodge.x + (room.head - room.trunk) * 0.3 - 0.002, 0, 0.14), 10);
+      to(Q.dodge, clamp(Q.dodge.x + (room.head - room.trunk + 0.06) * 0.3 - 0.002, 0, 0.16), 10);
       // Nor so far apart that the arms lock out.
       const pa = poses[0].p, pb = poses[1].p;
       const s0 = hypot3(pa[8][0] - pb[18][0], pa[8][1] - pb[18][1], pa[8][2] - pb[18][2]), s1 = hypot3(pa[18][0] - pb[8][0], pa[18][1] - pb[8][1], pa[18][2] - pb[8][2]);
-      const tight = Math.min(0, (0.75 * size - Math.max(s0, s1)) * 1.2) * (1 - into);
-      const goal = clamp(D + clamp(Math.max(room.head, Math.min(need, Math.max(tight, room.trunk - 0.12 * size))), -0.4, 0.5), 0.36 * size, 1.2);
+      const tight = Math.min(0, (0.74 * size - Math.max(s0, s1)) * 1.2) * (1 - into) * (1 - sat(Q.roam.x));
+      const goal = clamp(D + give + clamp(Math.max(room.head - give * 0.2, Math.min(need, Math.max(tight, room.trunk - 0.04 * size))), -0.4, 0.5), 0.36 * size, 1.2);
       if (first) Q.D.x = goal;
       else {
-        to(Q.D, goal, goal > D ? 30 : 24);
-        Q.D.x = clamp(Q.D.x, D - 0.03, D + 0.04);
-        if (Q.D.x < D + need - 0.06) Q.D.x = Math.min(D + 0.05, lerp(Q.D.x, D + need - 0.06, 0.5));
+        to(Q.D, goal, goal > D ? 26 : 22);
+        Q.D.x = clamp(Q.D.x, D - 0.025, D + 0.03);
+        if (Q.D.x < D + need - 0.08) Q.D.x = Math.min(D + 0.035, lerp(Q.D.x, D + need - 0.08, 0.3));
       }
       const dd = Q.D.x - D;
       MA.fig.pos[0] -= fx * dd * piv; MA.fig.pos[1] -= fy * dd * piv; MB.fig.pos[0] += fx * dd * (1 - piv); MB.fig.pos[1] += fy * dd * (1 - piv);
@@ -693,6 +710,11 @@ export function rep(spec) {
       on = ramp(d, 0.8, 1.7) * (1 - ramp(Math.abs(skew), edge ? 1.5 : 1.3, edge ? 2.2 : 2.0));
       skew = clamp(skew, -1.6, 1.6);
     }
+    // A scrambling quarterback runs among them: the pair stays on its own
+    // ground, where room is made for him.
+    const roams = out ? Q.roam.x : stage.loose() ? 1 : 0;
+    if (first) Q.roam.x = roams; else to(Q.roam, roams, 6);
+    on *= 1 - sat(Q.roam.x);
     if (first) { Q.skew.x = skew; Q.square.x = on; }
     else { pace(Q.skew, skew, 8, 2.5); to(Q.square, on, 6); }
     return sat(Q.square.x);
@@ -714,8 +736,10 @@ export function rep(spec) {
     // Unguided, he only works a little off the line between them.
     const most = edge ? 0.45 : 1.0;
     // Less what the slip of the chests already turns them.
-    const g = clamp(lerp(a * 0.4, a - Q.slip.x / Math.max(0.7, span) - Q.skew.x + Q.trim.x, view), -most, most);
-    return first ? (Q.th.x = g) : pace(Q.th, g, 20, 2.8);
+    const g = (1 - sat(Q.roam.x)) * clamp(lerp(a * 0.4, a - Q.slip.x / Math.max(0.7, span) - Q.skew.x + Q.trim.x, view), -most, most);
+    // Taken over from where they stood, he works round over the first beats.
+    if (first) return (Q.th.x = th0 === null ? g : lerp(th0, g, 0.15));
+    return pace(Q.th, g, t < 0.5 && th0 !== null ? 9 : 18, t < 0.5 && th0 !== null ? 1.4 : 2.2);
   }
   // Brings the bodies as drawn round to the angle asked for, seen from
   // the quarterback.
@@ -805,7 +829,7 @@ export function rep(spec) {
     }
     // Held, the pair gives way together, so that one is not shoved in
     // front of the other.
-    const one = out ? 0 : 1 - sat(Q.win.x * 2), all = 0.5 + 0.2 * one;
+    const one = out ? 0 : (1 - sat(Q.win.x * 2)) * (1 - sat(Q.roam.x)), all = 0.5 + 0.2 * one;
     if (out) { to(Q.cx, Q.cx.x * 0.97, 10); to(Q.cy, Q.cy.x * 0.97, 10); }
     else { const nd = clampLen([(push[0] + push[2]) * all, (push[1] + push[3]) * all, 0], 0.55); to(Q.cx, nd[0], 12); to(Q.cy, nd[1], 12); }
     for (const m of men) {
@@ -828,7 +852,7 @@ export function rep(spec) {
     else if (m.was) {
       let ex = (p[0] - m.was[0]) / DT - C.vx, ey = (p[1] - m.was[1]) / DT - C.vy;
       const e = hypot2(ex, ey); if (e > 3) { ex *= 3 / e; ey *= 3 / e; }
-      m.vel[0] += (C.vx + ex * 0.6 - m.vel[0]) * 0.2; m.vel[1] += (C.vy + ey * 0.6 - m.vel[1]) * 0.2;
+      m.vel[0] += (C.vx + ex * 0.4 - m.vel[0]) * 0.15; m.vel[1] += (C.vy + ey * 0.4 - m.vel[1]) * 0.15;
     } else { m.vel[0] = C.vx; m.vel[1] = C.vy; }
     if (!m.was) m.was = [0, 0];
     m.was[0] = p[0]; m.was[1] = p[1];
@@ -845,7 +869,7 @@ export function rep(spec) {
       m.gait.init(m.enter, p, fig.yaw, backG);
     }
     o.back = to(m.back, backG, 8);
-    o.wide = to(m.wide, 1 - 0.25 * sat(Q.room.x), 6);
+    o.wide = to(m.wide, 1 - 0.12 * sat(Q.room.x), 6);
     o.heel = out ? 0 : 0.04 + 0.12 * drive;
     o.free = !!out;
     const O = m.others, sp = men[1 - k].gait.spots();
@@ -905,11 +929,18 @@ export function rep(spec) {
       // A locked grip slides less far round.
       const su = lock ? 0.8 : 1.2;
       h.gAz = Hd[0] + X[c] * su * live; h.gEl = Math.min(lock ? 0.55 : 1.0, Hd[1] + X[c + 1] * (lock ? 1 : 1.25) * live);
-      h.gArm = Hd[2]; h.gFlare = m.flare * (lock ? 0.7 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live; h.low = lane === shown ? (k ? 0.6 : 1) : 0; h.gTwist = X[c + 3] * live;
+      h.inside = !k && lane === shown && !edge && live > 0.5;
+      if (h.inside) { h.gAz = clamp(Hd[0] + X[c] * 0.8, -0.5, 0.8); h.gEl = clamp(Hd[1] + X[c + 1] * 1.1, -0.6, 0.5); }
+      // Each hand keeps working its own way over the body.
+      const wk = Q.work.x * live, fw1 = t * (13 / Math.sqrt(tempo)) + ph[k] + (lane ? 2.6 : 0) + k * 1.3, u1 = Math.sin(fw1), v1 = Math.sin(fw1 * 0.87 + 1.2 + j);
+      h.gAz = lerp(h.gAz, (h.inside ? 0.2 : lock ? 1.5 : 0.5) + (h.inside ? 0.8 : lock ? 0.6 : 1.1) * u1, (lock ? 0.75 : 0.9) * wk); h.gEl = lerp(h.gEl, (lock ? 0.15 : 0.1) + (lock ? 0.65 : 0.95) * v1, (lock ? 0.8 : 0.9) * wk);
+      if (h.inside) h.gAz = clamp(h.gAz, -0.8, 0.85);
+      // The shown hands work down onto his arm and back up.
+      h.gArm = lane === shown ? lerp(Hd[2], smooth(0.4 + v1 * 1.3), wk) : Hd[2]; h.gFlare = 0.3 * v1 * wk + m.flare * (lock ? 0.7 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live; h.low = lane === shown ? (k ? 0.6 : 1) : 0; h.gTwist = X[c + 3] * live + 0.5 * u1 * wk;
       if (w > 0 && !k && near) { h.gAz = lerp(h.gAz, 0.8, 1 - live); h.gEl = lerp(h.gEl, 0.2, 1 - live); }
       h.gArc = k && !near && !out ? S.arcW : 0;
       if (h.gArc > 0) h.arcA = S.arcA;
-      h.gUp = k && !near ? -0.26 * S.rip : 0; h.gAway = k && !near ? 0.16 * S.rip : 0;
+      h.gUp = (k && !near ? -0.26 * S.rip : 0) + 0.08 * v1 * wk; h.gAway = k && !near ? 0.16 * S.rip : 0;
       h.gMate = k && i === mateHand ? grip : 0;
       let off = 0;
       if (k) off = near ? S.loose : w > 0 ? ramp(w, 0.6, 1) * 0.8 : 0;

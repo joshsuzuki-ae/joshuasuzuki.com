@@ -5,7 +5,7 @@ import { SIDES, handFrame } from "../../rig.js";
 import { setArm } from "../../poser.js";
 import * as T from "../../scratch.js";
 import { dot, len, norm, clamp, lerp, sat, smooth, wrap, qm, slerp } from "../../math.js";
-import { hypot2 } from "../../../../../js/gameday/hypot.js";
+import { hypot2, hypot3 } from "../../../../../js/gameday/hypot.js";
 import { onShell, AZ_LO, AZ_HI, EL_LO, EL_HI } from "./pass-shell.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
@@ -13,11 +13,11 @@ const fol = (x = 0) => ({ x, v: 0 });
 const to = (o, g, w, z = 1) => { for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); o.x += o.v * (DT / 2); } return o.x; };
 
 // Strikes: [off the surface, up, out] at their height.
-const STRIKES = { chop: [0.13, 0.16, 0.08], swipe: [0.12, 0.04, 0.16], rip: [0.13, -0.16, 0.06], jab: [0.16, -0.08, 0.05], swim: [0.1, 0.3, 0.12] };
+const STRIKES = { chop: [0.16, 0.26, 0.08], swipe: [0.16, 0.08, 0.24], rip: [0.16, -0.26, 0.06], jab: [0.26, -0.12, 0.04], swim: [0.1, 0.3, 0.12], press: [0.24, -0.16, -0.06] };
 
 export const createGrip = (S) => ({
   S, az: fol(0.3), el: fol(-0.2), arm: fol(), flare: fol(0.6), twist: fol(), off: fol(), pull: fol(), give: fol(), ta: 0.3, te: 0.2, mate: fol(),
-  gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 22,
+  gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 30,
   u: 1, dur: 0.2, hit: STRIKES.jab, amp: 1,
   arcW: fol(), gArc: 0, arcA: 0, away: fol(), up: fol(), gAway: 0, gUp: 0,
   sp: null, pole: null, q: null, tw: null, rel: null, mAz: 0.4, mEl: 0.1, mSg: 1, mAt: [0, 0, 0], mN: [0, 0, 1], hasM: false,
@@ -27,10 +27,13 @@ export function strike(h, kind, dur = 0.2, amp = 1) { h.u = 0; h.dur = dur; h.hi
 
 const P0 = T.v3(), N0 = T.v3(), P1 = T.v3(), N1 = T.v3(), C0 = T.v3(), CQ = T.v4(), D0 = T.v3();
 const CEN = [[0.14, 0.237, 0.056], [-0.14, 0.237, 0.056]];
-const LIFT = 0.02;
+const LIFT = 0.02, WAS = [0, 0, 0];
+const set3 = (o, x, y, z) => { o[0] = x; o[1] = y; o[2] = z; };
 
 // Places a grip falls back to when its own is out of reach.
-const NEAR = [[-0.8, -0.2], [-0.5, 0.2], [-0.4, -0.5], [0, -0.3], [0.3, 0.2], [0.7, 0.5], [1.1, 0.6], [0.6, -0.4], [1.5, 0.4], [0.4, 0.7], [1.3, 0.75], [1.9, 0.5]];
+const NEAR = [[-0.8, -0.2], [-0.5, 0.2], [-0.4, -0.5], [0, -0.3], [0.3, 0.2], [0.7, 0.5], [1.1, 0.6], [0.6, -0.4], [1.5, 0.4], [0.4, 0.7], [1.3, 0.75], [1.9, 0.5], [1.0, -0.1], [1.4, -0.1], [1.0, -0.6], [-0.3, -0.8], [0.3, -0.8], [0.0, 0.9]];
+// And for a grip kept inside, on the near half of his chest.
+const INSIDE = [[-0.9, -0.2], [-0.9, 0.2], [-0.6, -0.5], [-0.5, 0.1], [-0.4, 0.5], [-0.1, -0.3], [0.1, 0.2], [0.3, -0.1], [0.2, 0.55], [0.55, 0.0], [0.55, 0.4], [0.8, 0.1], [0.8, 0.45], [-0.8, -0.6], [-0.7, 0.6], [-0.2, -0.8], [0.4, -0.8], [0.0, 0.9], [-0.5, 0.9]];
 const far = (a, b) => len(T.subTo(D0, a, b));
 
 // The grip on O's side `sg` nearest (az, el) that a shoulder at `so` reaches.
@@ -40,21 +43,22 @@ function reachFor(O, sg, az, el, so, most, least, h) {
   if (d > most) {
     // The nearest place in reach that is least far from the one asked for.
     let best = 1e9, ba = h.ta, be = h.te;
-    for (let i = -1; i < NEAR.length; i++) {
-      const ca = i < 0 ? h.ta : NEAR[i][0], ce = i < 0 ? h.te : NEAR[i][1];
+    const L = h.inside ? INSIDE : NEAR;
+    for (let i = -1; i < L.length; i++) {
+      const ca = i < 0 ? (h.inside ? Math.min(h.ta, 0.85) : h.ta) : L[i][0], ce = i < 0 ? h.te : L[i][1];
       const dc = far(onShell(P1, null, O, sg, ca, ce, LIFT), so);
-      const cost = Math.max(0, dc - most * 0.95) * 12 + hypot2(ca - az, ce - el) * 0.25 + (i < 0 ? -0.08 : 0);
+      const cost = Math.max(0, dc - most * 0.95) * 12 + hypot2(ca - az, (ce - el) * 2) * 0.3 + (i < 0 ? -0.08 : 0);
       if (cost < best) { best = cost; ba = ca; be = ce; }
     }
-    if (h.pull.x < 0.05 || !h.sp) { h.ta = ba; h.te = be; } else { h.ta += (ba - h.ta) * 0.15; h.te += (be - h.te) * 0.15; }
+    if (h.pull.x < 0.05 || !h.sp) { h.ta = ba; h.te = be; } else { h.ta += (ba - h.ta) * 0.2; h.te += (be - h.te) * 0.25; }
     const dc = far(onShell(P1, null, O, sg, h.ta, h.te, LIFT), so);
     want = d - dc > 1e-3 ? sat(((d - most) / (d - dc)) * 1.15) : 0;
   }
   const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 30 : 8)) : (h.pull.x = want);
   if (k > 0.001) { az = lerp(az, h.ta, k); el = lerp(el, h.te, k); onShell(P0, N0, O, sg, az, el, LIFT); d = far(P0, so); }
   // Crowded: the hand gives way outward and down along the body.
-  const c = h.sp ? sat(to(h.give, sat((least - d) / (0.2 * O.k)), 14)) : 0;
-  if (c > 0.001) { onShell(P0, N0, O, sg, clamp(az + 0.5 * c, AZ_LO, AZ_HI), clamp(el - 0.5 * c, EL_LO, EL_HI), LIFT); d = far(P0, so); }
+  const c = h.sp ? sat(to(h.give, sat((least - d) / (0.2 * O.k)) * 0.6, 14)) : 0;
+  if (c > 0.001) { onShell(P0, N0, O, sg, clamp(az + (h.inside ? 0.15 : 0.5) * c, AZ_LO, AZ_HI), clamp(el - 0.5 * c, EL_LO, EL_HI), LIFT); d = far(P0, so); }
   return d - most;
 }
 
@@ -82,7 +86,7 @@ const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
 export function placeGrip(m, o, h, fw, lat, rest, M) {
   T.rewind();
   const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
-  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.93 + 0.07 * k, most = full * 0.84 + 0.07 * k;
+  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.95 + 0.07 * k, most = full * 0.9 + 0.07 * k;
   if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
   const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
   const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));
@@ -95,13 +99,13 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
     if (arm > 0.01) {
       // Clamped round the outside of his upper arm.
       const sh = O.p[os.arm.a], elb = o.elbow[os.i] ? T.add(sh, o.elbow[os.i]) : T.madd(T.madd(sh, UP, -0.25 * O.k), fw, -0.1 * O.k);
-      const ax = T.norm(T.sub(elb, sh)), u = clamp(0.45 - el * 0.5, 0.2, 0.85);
-      const out = T.norm(T.reject(T.madd(T.madd(lat, UP, 0.35), fw, -0.5), ax), lat);
+      const ax = T.norm(T.sub(elb, sh)), u = clamp(0.75 - el * 0.4, 0.4, 1.0);
+      const out = T.norm(T.reject(h.inside ? T.madd(T.madd(T.mul(lat, 0.2), UP, -0.5), fw, -0.8) : T.madd(T.madd(lat, UP, 0.35), fw, -0.5), ax), lat);
       const q = T.madd(T.mix(sh, elb, u), out, o.ru * 0.95 + 0.02 * k);
       at = T.mix(at, q, arm); n = T.norm(T.mix(n, T.mul(out, -1), arm), n);
     }
     const mw = sat(to(h.mate, M ? h.gMate : 0, 12));
-    if (M) onMate(h, M, so, most, twist);
+    if (M) onMate(h, M, so, most, twist * 1.6);
     if (mw > 0.01 && h.hasM) { at = T.madd(T.mix(at, h.mAt, mw), UP, 0.06 * Math.sin(Math.PI * mw)); n = T.norm(T.mix(n, T.mul(h.mN, -1), mw), n); }
     // Fingers run on from the forearm, up the chest or over the pad.
     const line = T.norm(T.sub(at, so), fw);
@@ -112,7 +116,7 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
     pole = T.norm(T.madd(T.madd(T.mul(lat, 0.3 + flare), UP, lerp(-1.0, -0.5, sat(high * 0.4 + (flare - 0.8))) - 0.4 * (h.low || 0)), fw, -0.3));
     if (h.u < 1) {
       // Off quickly and home hard.
-      const s = Math.sin(Math.PI * Math.pow(h.u, 0.8)) * k * h.amp, H = h.hit;
+      const s0 = Math.sin(Math.PI * h.u), s = s0 * s0 * k * h.amp, H = h.hit;
       at = T.madd(T.madd(T.madd(T.madd(at, n, -H[0] * s), fw, -0.04 * s), UP, H[1] * s), lat, H[2] * s);
       pole = T.norm(T.madd(T.madd(pole, lat, 0.5 * s), UP, H[1] * 3 * s));
       curl -= 0.35 * s;
@@ -146,9 +150,14 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
   // Only the sharpest corners are taken off, so the palm keeps to the body.
   const rel = T.qrot(T.qi(P.q[4]), T.sub(at, P.p[4]));
   if (!h.sp) h.sp = [fol(rel[0]), fol(rel[1]), fol(rel[2])];
-  const w = off > 0.01 && off < 0.99 ? 40 : 60;
+  const w = off > 0.01 && off < 0.99 ? 40 : 55;
   const goal = [0, 0, 0];
-  T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(to(h.sp[0], rel[0], w), to(h.sp[1], rel[1], w), to(h.sp[2], rel[2], w))));
+  const sx = h.sp[0].x, sy = h.sp[1].x, sz = h.sp[2].x;
+  to(h.sp[0], rel[0], w); to(h.sp[1], rel[1], w); to(h.sp[2], rel[2], w);
+  // Never whipped across.
+  const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 5.0 * k * DT;
+  if (sv > top) { const f2 = top / sv; set3(WAS, sx, sy, sz); for (let i = 0; i < 3; i++) { h.sp[i].x = WAS[i] + (h.sp[i].x - WAS[i]) * f2; h.sp[i].v *= f2; } }
+  T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(h.sp[0].x, h.sp[1].x, h.sp[2].x)));
   ARM.at = goal; ARM.q = h.q; ARM.pole = h.pole;
   setArm(P, S, ARM);
   const ax2 = T.norm(T.sub(P.p[S.hand], P.p[S.arm.b])), r0 = T.reject(T.qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = T.reject(T.qrot(P.q[S.arm.a], S.arm.H), ax2);
