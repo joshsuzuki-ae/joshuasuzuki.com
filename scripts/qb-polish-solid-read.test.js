@@ -1,22 +1,22 @@
 // Reading the lane a throw travels on solid bodies (qb/js/sim/lane-read.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step, leadPoint, autoThrowType, catchContest, readSnapshot } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, leadPoint, routeLead, autoThrowType, catchContest, readSnapshot } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { solveArc } from "../qb/js/sim/ball.js";
 import { inLane } from "../qb/js/sim/ball-read.js";
-import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer } from "../qb/js/sim/lane-read.js";
+import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer, laneScan } from "../qb/js/sim/lane-read.js";
 
 const REAL = LANE_READ.risk;
 const ID = "o_X";
 
-function snap() {
+function snap(until = 2) {
   const s = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "flood", kill: "flood", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
   for (const d of s.defense) d.down = 99;
   s.rushers = [];
-  for (let i = 0; i < 600 && s.phase === "live" && s.t < 2; i++) step(s);
+  for (let i = 0; i < 600 && s.phase === "live" && s.t < until; i++) step(s);
   assert.equal(s.solid, 1);
   return s;
 }
@@ -81,7 +81,7 @@ test("he takes the ball that clears a body, and a forced bullet stays a bullet",
 });
 
 test("he moves the aim a little round a body, never toward the sideline's edge", () => {
-  const s = snap();
+  const s = snap(2.7);
   const r = s.byId[ID];
   lane(() => 0);
   const P = leadPoint(s, r, "bullet");
@@ -89,7 +89,7 @@ test("he moves the aim a little round a body, never toward the sideline's edge",
   lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - P.x, to.y - P.y)));
   const Q = leadPoint(s, r, "bullet");
   const moved = Math.hypot(Q.x - P.x, Q.y - P.y);
-  assert.ok(moved > 0.2 && moved <= 0.71, `${moved}`);
+  assert.ok(moved > 0.2 && moved <= 0.61, `${moved}`);
   assert.ok(catchContest(s, r, "bullet").risk < 0.4);
   const edge = LANE_READ.edge;
   try {
@@ -101,24 +101,41 @@ test("he moves the aim a little round a body, never toward the sideline's edge",
   }
   // The same at the release, round the spot it would have gone to.
   lane(() => 0);
-  const A = release(snap(), "bullet").aim;
+  const plain = snap(2.7);
+  const A = release(plain, "bullet").aim;
   lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y)));
   const ti = release(s, "bullet");
   assert.ok(ti.lane && ti.lane.shift && ti.lane.risk < ti.lane.was);
+  // The flight is timed so he meets it in stride.
+  assert.ok(ti.lane.pace > 0.85 && ti.lane.pace < 1.15, `${ti.lane.pace}`);
+  const on = ((ti.lane.shift.x * r.vx + ti.lane.shift.y * r.vy) / Math.hypot(r.vx, r.vy));
+  assert.ok((s.ball.T - plain.ball.T) * on > 0, `${s.ball.T} ${plain.ball.T} ${on}`);
+  for (const q of [plain, s]) for (let i = 0; i < 200 && q.phase === "air"; i++) step(q);
+  assert.ok(s.catchInfo.dr < plain.catchInfo.dr + 0.2, `${s.catchInfo.dr} ${plain.catchInfo.dr}`);
 });
 
-test("a throw into a plainly covered window goes in as it is", () => {
+test("the aim stays put for a throw made before his break", () => {
   const s = snap();
   const r = s.byId[ID];
   lane(() => 0);
   const P = leadPoint(s, r, "bullet");
-  const A = release(snap(), "bullet").aim;
+  lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - P.x, to.y - P.y)));
+  assert.deepEqual(leadPoint(s, r, "bullet"), P);
+});
+
+test("a throw into a plainly covered window goes in as it is", () => {
+  const s = snap(2.7);
+  const r = s.byId[ID];
+  lane(() => 0);
+  const kind = autoThrowType(s, r);
+  const P = leadPoint(s, r, kind);
+  const A = release(snap(2.7), kind).aim;
   const at = s.t;
   // Shut as he presses, half open by the time it leaves.
-  lane((to, type, q) => (type !== "bullet" ? 0 : q.t === at ? 0.8 : Math.max(0.1, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y))));
-  assert.equal(autoThrowType(s, r), "bullet");
-  assert.deepEqual(leadPoint(s, r, "bullet"), P);
-  const ti = release(s, "bullet");
+  lane((to, type, q) => (type !== kind ? 0 : q.t === at ? 0.8 : Math.max(0.1, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y))));
+  assert.equal(autoThrowType(s, r), kind);
+  assert.deepEqual(leadPoint(s, r, kind), P);
+  const ti = release(s, kind);
   assert.equal(ti.lane.shift, null);
   assert.equal(s.laneShut, undefined);
 });
@@ -141,6 +158,14 @@ test("reading lanes ahead changes nothing about the throw", () => {
   LANE_READ.risk = (s, from, to, type) => ({ risk: type === "lob" ? 0.05 : 0.3 + 0.1 * Math.sin(to.x * 3 + to.y), pick: 0, by: s.defense[0].id, t: 0.4, x: 0, y: 0, z: 2 });
   forgetLanes();
   assert.equal(play(true), play(false));
+  // A lead kept for one moment follows a change of arm within it.
+  const s = snap();
+  const r = s.byId[ID];
+  lane(() => 0);
+  const was = leadPoint(s, r, "bullet");
+  s.knobs = { ...s.knobs, arm: s.knobs.arm * 0.8 };
+  assert.deepEqual(leadPoint(s, r, "bullet"), routeLead(s, r, "bullet"));
+  assert.notDeepEqual(was, routeLead(s, r, "bullet"));
 });
 
 test("switched off, the old reading comes back", () => {
@@ -162,4 +187,39 @@ test("keys pass over a gap open for an instant and a beat that gets tipped", () 
   assert.equal(clearAnswer(a, [{ ...b, int: 0.125 }]), a);
   const c = { ...a, touched: 0.125 };
   assert.equal(clearAnswer(c, [b]), c);
+});
+
+test("the key's scan glances less often down a clear lane", () => {
+  const s = snap();
+  const r = s.byId[ID];
+  let looks = 0;
+  let risk = 0;
+  lane(() => (looks++, risk));
+  const scan = laneScan(s.t + 1);
+  const glance = () => {
+    for (let i = 0; i < 3; i++) step(s);
+    return readSnapshot(s, (p) => p === r, scan)[0];
+  };
+  const seen = Array.from({ length: 9 }, glance);
+  assert.equal(looks, 3);
+  assert.deepEqual(seen.slice(0, 4).map((x) => !!x.held), [false, true, true, false]);
+  risk = 0.8;
+  while (glance().held);
+  looks = 0;
+  const shut = [glance(), glance()];
+  assert.equal(looks, 2);
+  assert.ok(shut.every((x) => !x.held && x.open < x.look));
+  scan.until = s.t;
+  assert.ok(glance().held);
+  assert.equal(looks, 2);
+  // Looks the key drops don't start the count.
+  let keeps = false;
+  const some = laneScan(Infinity, () => keeps);
+  const next = () => (step(s), !!readSnapshot(s, (p) => p === r, some)[0].held);
+  risk = 0;
+  assert.deepEqual([next(), next()], [true, true]);
+  keeps = true;
+  assert.deepEqual([next(), next(), next(), next()], [false, true, true, false]);
+  const curve = steadyLanes([{ open: 1, look: 1 }, { open: 1, look: 1, held: true }, { open: 0.6, look: 1 }]);
+  assert.ok(curve[1].open < 0.81 && curve[1].open > 0.6, `${curve[1].open}`);
 });

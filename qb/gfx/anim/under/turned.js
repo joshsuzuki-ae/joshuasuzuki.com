@@ -8,15 +8,8 @@ import { mix } from "../vec.js";
 import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf, passedBack } from "../turn/track.js";
 import { createRound, roundAngle, roundPath } from "../../football/snap-turn.js";
 import { inView, fromView } from "../../football/snap-eyes.js";
-import { BELLY, GATHER, OFFER, key } from "./keys.js";
+import { BELLY, GATHER, OFFER, AHEAD } from "./keys.js";
 import { mixHold } from "./rig.js";
-
-// Held out straight ahead, the ball standing between the hands.
-const AHEAD = key({
-  at: [0.04, -0.7, 1.2], grip: OFFER[-1].grip,
-  nose: [0.05, -0.97, 0.22], over: [-0.9, 0.02, 0.42],
-  hang: [[0.5, -0.82, -0.3], [-0.45, -0.84, -0.3]], twist: 0, lean: 0.22,
-});
 
 // The fake's timing with the head turned. It reaches out a little sooner,
 // while he looks back at the back, and stays out until they meet.
