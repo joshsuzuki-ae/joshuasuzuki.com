@@ -1,7 +1,7 @@
 // The end of a contested throw on snaps with solid bodies. The catch
 // layer settles one point where the hands of both men meet the ball
 // (anim/layers/catch/contest.js); the drawn ball bends exactly there.
-import { mix, sub } from "./flight.js";
+import { clamp, mix, sub } from "./flight.js";
 
 function shared(c) {
   const L = c.d.men;
@@ -27,10 +27,18 @@ export function contestAim(c, shot, F) {
   const want = sub([a.x, a.y, a.z], F.end);
   if (shot.duel === undefined) {
     // Once the usual bend is under way it keeps its time.
-    shot.duel = shot.aiming ? Math.min(0.22, F.span * 0.5) : Math.max(0.05, Math.min(a.over, F.span * 0.6));
+    shot.duel = shot.aiming ? Math.min(0.22, F.span * 0.5) : Math.max(0.05, Math.min(a.over, F.span * 0.8));
+    shot.duelLate = !!shot.aiming;
     shot.duelFrom = shot.aiming ? shot.bend : [0, 0, 0];
   }
   shot.bend = a.w >= 1 ? want : mix(shot.duelFrom, want, a.w);
   shot.aiming = true;
   return shot.duel;
+}
+
+// Share of the bend in with `left` seconds to go. It comes in evenly
+// over the whole of `over`, easing off the arc.
+export function contestBend(left, over) {
+  const u = clamp(1 - left / over);
+  return u * u * (2.2 - 1.2 * u);
 }

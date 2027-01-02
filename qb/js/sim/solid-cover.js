@@ -13,7 +13,6 @@ export const COVER_RULES = {
   give: 0.9, // share of a correction a defender takes against a receiver
   giveHip: 0.85, // and against the man he covers
   giveJam: 0.7, // and in a jam
-  look: 0.7, // seconds ahead a coverage defender sees a crossing
   legal: 5, // yards past the line where contact is legal
   pressFor: 0.4, // seconds a press jam lasts at most
   pressBy: 1.6, // and seconds after the snap by which it has to start
@@ -27,11 +26,12 @@ const covering = (state, d) => {
   return R && R.t === state.t && !d.rush && !(d.down > 0) ? R : null;
 };
 const running = (r) => r.status === "route" || r.status === "settled";
-const active = (state, how) => COVER_RULES.on && how === "play" && (state.phase === "live" || state.phase === "air") && !state.drop.run && !state.screen && !state.scramble && !state.qbRunner && !state.tucked;
+// (Records are on defenders' legs only while this applies: cover-space.js.)
+const active = (state, how) => COVER_RULES.on && how === "play" && (state.phase === "live" || state.phase === "air");
 
 // Opens a jam record between defender d and receiver r. The jam is recorded
 // here so that it lasts as long as his hands are on.
-function jam(state, d, r, R) {
+function jam(state, d, r, J) {
   const dx = r.x - d.x;
   const dy = r.y - d.y;
   const g = len(dx, dy) || 1;
@@ -46,7 +46,7 @@ function jam(state, d, r, R) {
   const kr = hit - kd;
   const dd = { vx: r3(-nx * kd), vy: r3(-ny * kd) };
   const dr = { vx: r3(nx * kr), vy: r3(ny * kr) };
-  R.jam = state.bumps.length;
+  J.rec = state.bumps.length;
   state.bumps.push({
     a: first ? r.id : d.id, b: first ? d.id : r.id, t0: r3(state.t), t1: null, kind: "jam",
     x: r3((d.x + r.x) / 2), y: r3((d.y + r.y) / 2), nx: r3(nx * s), ny: r3(ny * s),
@@ -54,67 +54,87 @@ function jam(state, d, r, R) {
   });
 }
 
-function endJam(state, R) {
-  const j = state.bumps[R.jam];
+function endJam(state, J) {
+  const j = state.bumps[J.rec];
   if (j && j.t1 == null) j.t1 = r3(state.t);
-  R.jam = -1;
-  R.jamEnd = state.t;
+  J.rec = -1;
+  J.end = state.t;
 }
 
-function jams(state, d, R) {
+// Opens and closes d's jam. False once he has no more to do with jams.
+function jams(state, d, R, J) {
   const K = COVER_RULES;
   const held = state.ball.state === "held";
   const cut = d.ai.cut;
-  if (R.jam >= 0) {
-    const j = state.bumps[R.jam];
+  if (J.rec >= 0) {
+    const j = state.bumps[J.rec];
     const r = state.byId[j.a === d.id ? j.b : j.a];
     const on = cut && cut.targetId === r.id ? !!r.contact && r.contact.by === d.id : state.t - j.t0 < K.pressFor && len(r.x - d.x, r.y - d.y) < handsOn(d, r) + 0.25;
-    if (!held || !on || r.y - state.los > K.legal + 1) endJam(state, R);
-    return;
+    if (held && on && r.y - state.los <= K.legal + 1) return true;
+    endJam(state, J);
+    return false;
   }
-  if (!held) return;
-  if (cut && cut.collided) {
-    if (cut.jammed) return;
+  if (!held) return false;
+  if (cut) {
+    if (!cut.collided) return !cut.quit;
     const r = state.byId[cut.targetId];
-    if (r && r.contact && r.contact.by === d.id) {
-      cut.jammed = true;
-      jam(state, d, r, R);
-    }
-    return;
+    if (r && r.contact && r.contact.by === d.id) jam(state, d, r, J);
+    return J.rec >= 0;
   }
-  if (R.pressed || state.t > K.pressBy || d.cover.tech !== "press") return;
+  if (J.done || state.t > K.pressBy || d.cover.tech !== "press") return false;
   const r = state.byId[d.ai.assign.targetId];
-  if (!r || !running(r) || r.y - state.los > K.legal) return;
-  if (len(r.x - d.x, r.y - d.y) < handsOn(d, r) + 0.03) {
-    R.pressed = true;
-    jam(state, d, r, R);
+  if (!r) return false;
+  if (!running(r) || r.y - state.los > K.legal) return true;
+  const dx = r.x - d.x;
+  const dy = r.y - d.y;
+  if (dx * dx + dy * dy < 2.25 && len(dx, dy) < handsOn(d, r) + 0.03) {
+    J.done = true;
+    jam(state, d, r, J);
   }
+  return true;
 }
 
 // Once a step, before any pair is looked at.
 export function coverStep(state, dt, how) {
+  const C = state.spacing;
+  if (C === undefined) return;
   spaceAll(state, dt);
-  if (!COVER_RULES.on) return;
-  const on = active(state, how);
-  const D = state.defense;
-  for (let i = 0; i < D.length; i++) {
-    const d = D[i];
-    const R = d.legs ? d.legs.room : null;
-    if (!R) continue;
-    const now = on && R.t === state.t;
-    if (d.solid) d.solid.look = now ? COVER_RULES.look : -1;
-    if (now) jams(state, d, R);
-    else if (R.jam >= 0) endJam(state, R);
+  const H = C.hands;
+  if (H.length === 0) return;
+  if (C.off) {
+    for (let i = 0; i < H.length; i++) {
+      const J = C.recs[C.men.indexOf(H[i])].jam;
+      if (J.rec >= 0) endJam(state, J);
+    }
+    H.length = 0;
+    return;
+  }
+  if (!active(state, how)) {
+    for (let i = 0; i < H.length; i++) if (H[i].legs.room.jam.rec >= 0) endJam(state, H[i].legs.room.jam);
+    H.length = 0;
+    return;
+  }
+  for (let i = H.length - 1; i >= 0; i--) {
+    const d = H[i];
+    const R = d.legs.room;
+    const J = R.jam;
+    let more = false;
+    if (R.t === state.t) more = jams(state, d, R, J);
+    else if (J.rec >= 0) endJam(state, J);
+    else more = state.ball.state === "held" && state.t - R.t < 0.5;
+    if (!more) {
+      H[i] = H[H.length - 1];
+      H.pop();
+    }
   }
 }
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function coverRule(state, a, b, how, out) {
-  if (!active(state, how)) return false;
-  const K = COVER_RULES;
   const A = a.side === "D" ? covering(state, a) : null;
   const B = b.side === "D" ? covering(state, b) : null;
-  if (!A && !B) return false;
+  if ((!A && !B) || !active(state, how)) return false;
+  const K = COVER_RULES;
   const air = state.ball.state === "air";
   if (air && (atCatch(state, a) || atCatch(state, b))) return false;
   if (A && B) {
@@ -126,10 +146,15 @@ export function coverRule(state, a, b, how, out) {
   const R = A || B;
   if (r.side !== "O" || !running(r) || (r.solid && r.solid.role === 5)) return false;
   let give = K.give;
-  const cut = d.ai.cut;
-  const cutting = !!cut && cut.targetId === r.id && !air && (cut.collided ? !!r.contact && r.contact.by === d.id : !cut.quit && r.y - state.los <= K.legal);
-  const pressing = d.cover.tech === "press" && r.id === d.ai.assign.targetId && !air && !R.pressed && state.t <= K.pressBy && r.y - state.los <= K.legal;
-  if (cutting || pressing || (R.jam >= 0 && (state.bumps[R.jam].a === r.id || state.bumps[R.jam].b === r.id))) {
+  const J = R.jam;
+  let jamming = false;
+  if (!air) {
+    const cut = d.ai.cut;
+    if (cut && cut.targetId === r.id && (cut.collided ? !!r.contact && r.contact.by === d.id : !cut.quit && r.y - state.los <= K.legal)) jamming = true;
+    else if (state.t <= K.pressBy && d.cover.tech === "press" && r.id === d.ai.assign.targetId && !(J && J.done) && r.y - state.los <= K.legal) jamming = true;
+    else if (J && J.rec >= 0) jamming = state.bumps[J.rec].a === r.id || state.bumps[J.rec].b === r.id;
+  }
+  if (jamming) {
     // The jam has its own record.
     give = K.giveJam;
     out.kind = "";
@@ -138,7 +163,7 @@ export function coverRule(state, a, b, how, out) {
     // On his hip: he rides it, and neither swerves off the other.
     give = K.giveHip;
     if (keepsOff(state, d, r)) out.avoid = false;
-    if (R.jamEnd >= 0 && state.t - R.jamEnd < K.after) out.kind = "";
+    if (J && J.end >= 0 && state.t - J.end < K.after) out.kind = "";
   }
   out.give = A ? give : 1 - give;
   return true;
