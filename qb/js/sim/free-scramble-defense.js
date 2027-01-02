@@ -23,6 +23,7 @@ import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./p
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
 import { COVER } from "./cover-move.js";
+import { overTop } from "./solid-scramble.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -1483,6 +1484,11 @@ export function keepGather(state, d, dt, tx, ty, v) {
   const K = state.rpoRun.meet || (state.rpoRun.meet = { men: {} });
   const qb = state.qb;
   const g = hypot(qb.x - d.x, qb.y - d.y);
+  if (state.solid && !(K.men[d.id] && K.men[d.id].ctl) && overTop(state, d, tx, ty, v, dt)) {
+    if (d.gathering != null) ungather(state, d);
+    noteGait(state, d);
+    return true;
+  }
   if (g > 1e-6 && !(d.tackleCd && state.t < d.tackleCd) && control(state, K, d, dt, tx, ty, v, 0, g, qb, 0, DEFEND.bKeepReach)) {
     noteGait(state, d);
     return true;

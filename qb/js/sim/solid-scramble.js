@@ -17,9 +17,10 @@
 //   beat    [{ id, t0, side, hx, hy, hit, bump }] defenders who missed him
 //   aside   { id: { t0, side, off, rec } } teammates stepping out of his way
 //   feel    { until, loss, cap, vx, vy } what a missed tackle costs him
-//   glide   { x, y, ux, uy, until, on } the way contact turned his feet
+//   glide   { x, y, ux, uy, until, hold, on } the way contact turned his feet
 //   jam     seconds he has been held up against bodies
 //   lane    the way through bodies he picked for himself (openLane)
+//   over    { id: { t0, until } } pursuers on a keep going over the line
 
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { atan2, sin, cos } from "./math.js";
@@ -33,7 +34,8 @@ export const SCRAMBLE_RULES = {
   backstop: 0.05, // yards inside the gap the general solver still holds
   chase: 0.62, // most yards a free defender is kept off him, inside every tackle's reach
   mesh: 0.5, // yards kept off the back just out of the exchange
-  meshFor: 0.5, // seconds that eases out to the full gap over
+  meshHold: 0.5, // seconds after it that the general solver keeps the two
+  meshFor: 0.3, // seconds that then eases out to the full gap over
   brace: 1.3, // times the mass of a blocked pair, set on its feet
   planted: 1.15, // and of a lineman alone
   giveMost: 2.6, // most yd/s a body is shoved at
@@ -49,7 +51,8 @@ export const SCRAMBLE_RULES = {
   slide: 3.0, // yd/s he works off a shoulder at, held against it
   slideAcc: 18, // yd/s per second he builds that at
   glide: true, // whether coming back round off a body is free of a cut's cost
-  round: 9, // rad/s his feet come back round at
+  round: 6, // rad/s his feet come back round at
+  hold: 0.06, // seconds his feet keep the way contact gave them
   roundFor: 0.45, // seconds they have for that
   skin: 0.08, // yards outside touching within which he still counts as against it
   keep: 0.4, // seconds the side he took is kept after parting
@@ -83,17 +86,36 @@ export const SCRAMBLE_RULES = {
   every: 0.05, // seconds between looks
   laneStep: 0.1, // seconds a look ahead steps by
   laneFor: 1.0, // seconds looked ahead
-  laneAcc: 12, // yd/s per second his course is expected to bend
+  laneAcc: 25, // yd/s per second his course is expected to bend
   laneRoom: 0.1, // yards over the gap that make a way between bodies open
   laneGive: 0.15, // yards he counts on a teammate giving
-  laneFree: 0.3, // and on one in no block, who steps aside
+  laneFree: 0.2, // and on one in no block, who steps aside
   laneHit: 3, // what each yard short of `laneRoom` costs
   laneStay: 0.35, // what staying in the present lane is worth
   laneEase: true, // whether he bends onto a new lane without paying for a cut
   keepWide: 0.6, // most radians off a given way
-  keepBend: 1.5, // what each of them costs
+  keepBend: 1.0, // what each of them costs
+  keepHit: 1.6, // times `laneHit` on a given way
   keepFoe: 2, // yards from a defender that count on a given way
   keepFoeW: 0.3, // and how much
+  laneTurn: 5, // rad/s the way he picks comes round at
+  laneLat: 28, // most yd/s per second across his feet bend onto it with
+  keepHold: 0.2, // seconds a bend round a body is held before it may change
+  // Pursuers.
+  pack: true,
+  packRoom: 1.5, // yards two pursuers keep between them away from the ball
+  packNear: 2.5, // yards from him inside which they close in together
+  packTail: 1.2, // and the least two trailing him keep there
+  packV: 2.4, // most yd/s they part at
+  packAcc: 26, // yd/s per second
+  packLead: 0.25, // share of that the one nearer him takes
+  over: true, // whether pursuers on a keep go over the top of the line
+  overRoom: 1.3, // yards over the deepest man of it they run at
+  overLook: 4, // yards along their way they look for it
+  overAcc: 16, // yd/s per second they turn onto that way with
+  overFrom: 4, // yards from him beyond which they do
+  overPace: 0.9, // share of their chase pace meanwhile
+  fitRoom: 1.5, // yards over the line a man still flowing with the fake stays
 };
 
 const K = SCRAMBLE_RULES;
@@ -117,7 +139,7 @@ function afoot(state) {
 }
 
 function bodyOf(state) {
-  return state.qbBody || (state.qbBody = { since: state.t, spans: [], on: false, touch: {}, beat: [], aside: {}, feel: null, glide: null, jam: 0, lane: null, ux: 0, uy: 0, blind: false });
+  return state.qbBody || (state.qbBody = { since: state.t, spans: [], on: false, touch: {}, beat: [], aside: {}, feel: null, glide: null, jam: 0, lane: null, over: {}, ux: 0, uy: 0, blind: false });
 }
 
 const gapTo = (qb, p) => gapOf(qb, p) + K.pad;
@@ -149,12 +171,12 @@ function partnerOf(state, p) {
 const held = (state, d) => (!!d.rush && d.rush.phase === "engaged" && !!d.rush.blockerId) || d.blockedUntil > state.t || tieOf(d) != null;
 
 // 0..1: how far the back he has just come off the mesh with still has the
-// exchange's own room.
+// exchange's own room. At 1 the pair is left to the general solver.
 function meshing(state, p) {
   const m = state.mesh;
   if (!m || p.id !== m.rb) return 0;
   const W = state.rpoRun && state.rpoRun.back && state.rpoRun.back.pass;
-  let from = Math.max(m.t1 ?? m.t ?? 0, state.optionKeep && state.scramble ? state.scramble.t0 : 0);
+  let from = Math.max(m.t1 ?? m.t ?? 0, state.optionKeep && state.scramble ? state.scramble.t0 : 0) + K.meshHold;
   if (W) from = Math.max(from, W.until);
   return clamp(1 - (state.t - from) / K.meshFor, 0, 1);
 }
@@ -235,7 +257,8 @@ function rest(state, B) {
 // Contact has turned him onto (x, y).
 function turned(state, B, x, y, on) {
   if (!K.glide || (!B.ux && !B.uy) || !state.free) return;
-  const G = B.glide || (B.glide = { x, y, ux: B.ux, uy: B.uy, until: 0, on });
+  const G = B.glide || (B.glide = { x, y, ux: B.ux, uy: B.uy, until: 0, hold: 0, on });
+  if (!on) G.hold = state.t + K.hold;
   if (G.on && !on) return;
   G.x = x;
   G.y = y;
@@ -258,8 +281,8 @@ export function glideStep(state, ux, uy, want, gain, dt) {
     const L = B.lane;
     if (!K.laneEase || !L || state.t - L.at > 0.05 || !state.free.body.assist || want < 1e-6 || sp < 0.9) return false;
     const c = (qb.vx * ux + qb.vy * uy) / sp;
-    if (c > 0.995 || c < 0.6) return false;
-    comeRound(qb, sp, ux, uy, c, want, gain, K.round * 0.7 * dt, dt);
+    if (c < 0.6 || state.free.body.cut) return false;
+    comeRound(qb, sp, ux, uy, c, want, gain, Math.min(K.round * 0.7, K.laneLat / sp) * dt, dt);
     return true;
   }
   // Steered another way, his feet answer as ever.
@@ -270,15 +293,17 @@ export function glideStep(state, ux, uy, want, gain, dt) {
   }
   const hx = qb.vx / sp;
   const hy = qb.vy / sp;
-  const tx = G.on ? G.x : ux;
-  const ty = G.on ? G.y : uy;
+  // Still being turned, his feet go with it.
+  const carried = !G.on && state.t <= G.hold;
+  const tx = G.on ? G.x : carried ? hx : ux;
+  const ty = G.on ? G.y : carried ? hy : uy;
   const c = clamp(hx * tx + hy * ty, -1, 1);
-  if ((!G.on && c > 0.995) || c < -0.2) {
+  if ((!G.on && !carried && c > 0.9995) || c < -0.2) {
     B.glide = null;
     return false;
   }
   const top = G.on ? Math.max(sp, Math.min(want, K.slide)) : want;
-  comeRound(qb, sp, tx, ty, c, top, gain, K.round * dt, dt);
+  comeRound(qb, sp, tx, ty, c, top, gain, (own ? Math.min(K.round, (K.laneLat * 1.2) / sp) : K.round) * dt, dt);
   return true;
 }
 
@@ -304,7 +329,10 @@ const NEAR = []; // scratch, filled and emptied within one step
 export function scrambleStep(state, dt, how) {
   if (!solidQb(state) || !(dt > 0)) return;
   if (how !== "play" || !afoot(state)) {
-    if (state.qbBody) rest(state, state.qbBody);
+    if (state.qbBody) {
+      rest(state, state.qbBody);
+      if (K.pack && how === "struggle" && state.struggle && state.tackle && state.tackle.carrier === state.qb.id) spread(state, dt);
+    }
     return;
   }
   const B = bodyOf(state);
@@ -331,6 +359,7 @@ export function scrambleStep(state, dt, how) {
   gather(state.defense, qb);
   if (B.glide) B.glide.on = false;
 
+  if (K.pack && (state.qbRunner || state.scramble || state.tucked)) spread(state, dt);
   beaten(state, B, dt);
   feelIt(state, B, dt);
   if (K.aside) stepAside(state, B, dt);
@@ -364,7 +393,10 @@ export function scrambleStep(state, dt, how) {
       k.shed = null;
     }
     if (K.glide && !B.glide) turned(state, B, B.ux, B.uy, false);
-    else if (B.glide) B.glide.until = state.t + K.roundFor;
+    else if (B.glide) {
+      B.glide.until = state.t + K.roundFor;
+      B.glide.hold = state.t + K.hold;
+    }
   }
   // Never shoved back through the end line or, with a throw waiting, over the line.
   if (qb.y + qb.vy * dt < END_LINE_OWN + 0.5 && qb.vy < 0) qb.vy = Math.max(qb.vy, (END_LINE_OWN + 0.5 - qb.y) / dt);
@@ -389,6 +421,7 @@ export function scrambleRule(state, a, b, how, out) {
   const qb = state.qb;
   if (a !== qb && b !== qb) return false;
   const o = a === qb ? b : a;
+  if (o.side !== "D" && meshing(state, o) === 1) return false;
   out.kind = "";
   if (!(K.backstop > 0)) {
     out.gap = 0;
@@ -504,6 +537,7 @@ function meet(state, B, p, dt, again) {
   if (down) for (let j = 0; j < B.beat.length; j++) if (B.beat[j].id === p.id) return false;
   const loose = foe && !down && !held(state, p);
   const mesh = foe ? 0 : meshing(state, p);
+  if (mesh === 1) return false;
   const wall = !loose && !down && mesh === 0;
   const gap = roomFor(state, B, p);
   const room = d - gap;
@@ -621,8 +655,8 @@ function meet(state, B, p, dt, again) {
       }
     }
     // His feet drive along the body, leaning a little into it.
-    const gx = tx + nx * 0.2;
-    const gy = ty + ny * 0.2;
+    const gx = tx + nx * 0.08;
+    const gy = ty + ny * 0.08;
     const gl = len(gx, gy);
     if (!B.glide || !B.glide.on) turned(state, B, gx / gl, gy / gl, true);
   }
@@ -856,7 +890,7 @@ function goBy(state, B, m, d, dt) {
     const k = nx * lx + ny * ly;
     if (k > 0.3) {
       const dv = Math.min(ex / k, 6);
-      apart(qb, d, lx, ly, dv, mine);
+      apart(qb, d, lx, ly, dv, Math.min(mine, (K.byAcc * 0.5 * dt) / dv));
       ex -= dv * k;
     }
     if (ex > 1e-6) {
@@ -866,7 +900,7 @@ function goBy(state, B, m, d, dt) {
       qb.vy -= ny * (ex - theirs);
     }
   }
-  if (qb.vx !== q0x || qb.vy !== q0y) turned(state, B, B.ux, B.uy, false);
+  if (Math.abs(qb.vx - q0x) + Math.abs(qb.vy - q0y) > 0.05) turned(state, B, B.ux, B.uy, false);
   if (m.bump >= 0) {
     const r = state.bumps[m.bump];
     if (state.t - r.t0 < 0.15) {
@@ -929,7 +963,7 @@ function obstacle(state, qb, p) {
   const near = dy > -2 && dx * dx + dy * dy < 81;
   // A free defender is kept away from; everyone else is a body to get by.
   const tied = foe ? held(state, p) : tieOf(p) != null;
-  const body = near && (!foe || down || tied) && (foe || meshing(state, p) < 0.5);
+  const body = near && (!foe || (down && !passing(state, p)) || tied) && (foe || meshing(state, p) < 0.5);
   const threat = foe && !down && dy >= -1;
   if (!body && !threat) return;
   const o = OBS[nObs] || (OBS[nObs] = { x: 0, y: 0, vx: 0, vy: 0, foe: false, body: false, gap: 0 });
@@ -1018,14 +1052,49 @@ const crowd = (clear) => (clear >= K.laneRoom ? 0 : (K.laneRoom - Math.max(clear
 function laneOf(state, kind) {
   const B = bodyOf(state);
   let L = B.lane;
-  if (!L) L = B.lane = { kind, dx: 0, dy: 1, off: 0, ux: 0, uy: 1, look: -9, at: -9, noted: null, notedAt: -9, shut: false };
-  if (state.t - L.at > 0.3 || L.kind !== kind) {
+  if (!L) L = B.lane = { kind, dx: 0, dy: 1, off: 0, bent: -9, ux: 0, uy: 1, ang: 0, dt: 0, fresh: true, look: -9, at: -9, noted: null, notedAt: -9, shut: false };
+  const gone = state.t - L.at > 0.3;
+  if (gone || L.kind !== kind) {
     L.look = -9;
     L.off = 0;
     L.kind = kind;
   }
+  if (gone) L.fresh = true;
+  L.dt = gone ? 0 : Math.min(state.t - L.at, 0.05);
   L.at = state.t;
   return L;
+}
+
+// Whether `p` has just missed him and is being taken by.
+function passing(state, p) {
+  const B = state.qbBody;
+  if (!B || !K.keepHold) return false;
+  for (let i = 0; i < B.beat.length; i++) if (B.beat[i].id === p.id) return true;
+  return false;
+}
+
+// Eases the way handed out toward (ux, uy), into L.ux, L.uy. True once there.
+function easeTo(state, L, ux, uy) {
+  const to = atan2(uy, ux);
+  if (L.fresh) {
+    L.fresh = false;
+    const qb = state.qb;
+    const sp = len(qb.vx, qb.vy);
+    const was = sp > 3 ? atan2(qb.vy, qb.vx) : to;
+    L.ang = Math.abs(angleDiff(to, was)) < 0.9 ? was : to;
+  }
+  const d = angleDiff(L.ang, to);
+  const most = K.laneTurn > 0 ? K.laneTurn * L.dt : 9;
+  if (Math.abs(d) <= most) {
+    L.ang = to;
+    L.ux = ux;
+    L.uy = uy;
+    return true;
+  }
+  L.ang += d > 0 ? most : -most;
+  L.ux = cos(L.ang);
+  L.uy = sin(L.ang);
+  return false;
 }
 
 function scan(state) {
@@ -1087,7 +1156,9 @@ export function openLane(state) {
     state.runLaneDx = pick;
     take(state, L, pick, ahead, gx, gy, shut);
   }
-  return { x: L.dx, y: ahead, sprint: true };
+  const l = len(L.dx, ahead);
+  if (easeTo(state, L, L.dx / l, ahead / l)) return { x: L.dx, y: ahead, sprint: true };
+  return { x: L.ux * l, y: L.uy * l, sprint: true };
 }
 
 // The given way `way` ({ x, y }) of a designed keep, or of his own run past
@@ -1099,7 +1170,7 @@ export function bendLane(state, way) {
   const L = laneOf(state, "keep");
   const ux = way.x / l;
   const uy = way.y / l;
-  if (due(state, L)) {
+  if (due(state, L) && !(L.off && state.t - L.bent < K.keepHold)) {
     L.look = state.t;
     let off = 0;
     if (inWay(state, qb, ux, uy)) {
@@ -1114,7 +1185,7 @@ export function bendLane(state, way) {
       for (let i = 0; i <= 2 * n; i++) {
         const o = ((i & 1 ? 1 : -1) * ((i + 1) >> 1) * K.keepWide) / n;
         const r = lookAlong(qb, cos(base + o) * 5, sin(base + o) * 5, 7.5);
-        const v = Math.min(r.room, K.keepFoe) * K.keepFoeW - crowd(r.clear) - Math.abs(o) * K.keepBend + (was ? K.laneStay * clamp(1 - Math.abs(o - was) / 0.3, 0, 1) : 0);
+        const v = Math.min(r.room, K.keepFoe) * K.keepFoeW - crowd(r.clear) * K.keepHit - Math.abs(o) * K.keepBend + (was ? K.laneStay * clamp(1 - Math.abs(o - was) / 0.3, 0, 1) : 0);
         if (v > best + 1e-9) {
           best = v;
           off = o;
@@ -1126,17 +1197,12 @@ export function bendLane(state, way) {
       nObs = nBody = 0;
       if (off) take(state, L, cos(base + off), sin(base + off), gx, gy, shut);
     }
+    if (off !== L.off) L.bent = state.t;
     L.off = off;
-  }
-  if (!L.off) {
-    L.ux = ux;
-    L.uy = uy;
-    return way;
   }
   const c = cos(L.off);
   const s = sin(L.off);
-  L.ux = ux * c - uy * s;
-  L.uy = ux * s + uy * c;
+  if (easeTo(state, L, ux * c - uy * s, ux * s + uy * c) && !L.off) return way;
   return { x: L.ux * l, y: L.uy * l, sprint: true };
 }
 
@@ -1149,9 +1215,203 @@ function inWay(state, qb, ux, uy) {
       const ry = p.y - qb.y;
       const along = rx * ux + ry * uy;
       if (along < -0.2 || along > 6 || Math.abs(rx * uy - ry * ux) > 1.4 || p.id === qb.id) continue;
-      if (i && !(p.down > 0) && !held(state, p)) continue;
+      if (i && (!(p.down > 0) || passing(state, p)) && !held(state, p)) continue;
       return true;
     }
   }
   return false;
+}
+
+// ------------------------------------------------------------ pursuers
+
+const big = (p) => p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE";
+const PACK = []; // scratch, filled and emptied within one step
+
+// 0..1: how free a pursuer is to make room for another. -1: not in it.
+function spare(state, d) {
+  const s = d.solid;
+  if (!s || s.fixed || s.rail || s.tie != null || d.blockedUntil > state.t) return -1;
+  if (d.rush && d.rush.phase !== "free" && d.rush.phase !== "dropped") return -1;
+  return s.role === 2 || s.role === 3 ? 0 : 1;
+}
+
+// Pursuers on their way to him, and those pulling up round the tackle,
+// keep a stride of room between them. The one with further to go gives
+// most of it.
+function spread(state, dt) {
+  const qb = state.qb;
+  const D = state.defense;
+  const R = K.packRoom;
+  PACK.length = 0;
+  for (let i = 0; i < D.length; i++) if (!big(D[i]) && spare(state, D[i]) >= 0) PACK.push(D[i]);
+  for (let i = 0; i < PACK.length; i++) {
+    const a = PACK[i];
+    for (let j = i + 1; j < PACK.length; j++) {
+      const b = PACK[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      if (dx > R + 1 || dx < -R - 1 || dy > R + 1 || dy < -R - 1) continue;
+      const g = len(dx, dy);
+      if (g > R + 0.8) continue;
+      const fa = spare(state, a);
+      const fb = spare(state, b);
+      if (!fa && !fb) continue;
+      const ga = len(a.x - qb.x, a.y - qb.y) || 1e-3;
+      const gb = len(b.x - qb.x, b.y - qb.y) || 1e-3;
+      const lead = ga <= gb ? a : b;
+      const gl = Math.min(ga, gb);
+      const pile = !!state.tackle;
+      // Trailing him they keep most of it; meeting him they close in.
+      const behind = (lead.x - qb.x) * qb.vx + (lead.y - qb.y) * qb.vy < 0;
+      const room = pile ? R : lerp(Math.min(R, behind ? K.packTail : 0.8), R, clamp((gl - K.packNear) / 2.5, 0, 1));
+      // Where they will be a moment on.
+      const rvx = b.vx - a.vx;
+      const rvy = b.vy - a.vy;
+      const fx = dx + rvx * 0.25;
+      const fy = dy + rvy * 0.25;
+      const soon = len(fx, fy);
+      const near = Math.min(g, soon);
+      if (near >= room) continue;
+      // The way to him, and across it.
+      const ux = (qb.x - lead.x) / gl;
+      const uy = (qb.y - lead.y) / gl;
+      let nx = g > 1e-3 ? dx / g : 1;
+      let ny = g > 1e-3 ? dy / g : 0;
+      if (pile && (!fa || !fb)) {
+        // Off a man in the tackle, and out from the pile.
+        const f = fa ? a : b;
+        const k = fa ? -1 : 1;
+        const gf = fa ? ga : gb;
+        nx = nx * 0.6 + ((k * (f.x - qb.x)) / gf) * 0.8;
+        ny = ny * 0.6 + ((k * (f.y - qb.y)) / gf) * 0.8;
+        const l = len(nx, ny) || 1;
+        nx /= l;
+        ny /= l;
+      }
+      // Running the same way, they part across it more than along it.
+      const moving = pile && (!fa || !fb) ? 0 : clamp((a.vx * ux + a.vy * uy + b.vx * ux + b.vy * uy) / 8, 0, 1);
+      if (moving > 0) {
+        const across = (dx + fx) * -uy + (dy + fy) * ux;
+        const side = Math.abs(across) > 0.05 ? (across > 0 ? 1 : -1) : (i + j) & 1 ? 1 : -1;
+        const w = moving * 0.7;
+        nx = lerp(nx, -uy * side, w);
+        ny = lerp(ny, ux * side, w);
+        const l = len(nx, ny) || 1;
+        nx /= l;
+        ny /= l;
+      }
+      const want = Math.min(K.packV, (room - near) * 5);
+      const now = rvx * nx + rvy * ny;
+      if (now >= want) continue;
+      const dv = Math.min(want - now, K.packAcc * dt);
+      let sa = !fa ? 0 : !fb ? 1 : lead === a ? K.packLead : 1 - K.packLead;
+      if (fa && fb && Math.abs(ga - gb) < 0.3) sa = 0.5;
+      partPair(a, b, nx, ny, a.down > 0 || b.down > 0 ? dv * 0.6 : dv, sa);
+    }
+  }
+  PACK.length = 0;
+}
+function partPair(a, b, nx, ny, dv, sa) {
+  if (sa > 0) push(a, -nx * dv * sa, -ny * dv * sa);
+  if (sa < 1) push(b, nx * dv * (1 - sa), ny * dv * (1 - sa));
+}
+
+// Whether `p` is part of the pile along the line on a keep.
+function inPile(state, p) {
+  if (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE") return p.y > state.los - 1.5 && p.y < state.los + 5;
+  return tieOf(p) != null || p.blockedUntil > state.t || (p.side !== "D" && p.status === "blocking");
+}
+
+// The least depth at which a man still flowing with the fake on a keep
+// stays off the backs of the line at x.
+export function fitDepth(state, d, x, y) {
+  if (!K.over || !solidQb(state)) return y;
+  let top = y;
+  for (let i = 0; i < 2; i++) {
+    const list = i ? state.defense : state.offense;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
+      if (p === d || p.y > d.y + 0.5 || !inPile(state, p)) continue;
+      const px = p.x + p.vx * 0.4;
+      if (Math.abs(px - x) > 1.6 && Math.abs(px - d.x) > 1.4) continue;
+      top = Math.max(top, p.y + Math.max(0, p.vy) * 0.4 + K.fitRoom);
+    }
+  }
+  return top;
+}
+
+// One step of a pursuer of a quarterback who kept it, bound for (tx, ty)
+// at `v`. With the pile along the line in his way he goes over the top of
+// it, as a backside linebacker scrapes. False leaves him to his chase.
+export function overTop(state, d, tx, ty, v, dt) {
+  if (!K.over || !solidQb(state) || !d.solid || d.down > 0) return false;
+  const qb = state.qb;
+  const g = len(qb.x - d.x, qb.y - d.y);
+  const B = bodyOf(state);
+  let o = B.over[d.id];
+  if (g < K.overFrom || d.y > state.los + 7) {
+    if (o) delete B.over[d.id];
+    return false;
+  }
+  const dx = tx - d.x;
+  const side = dx >= 0 ? 1 : -1;
+  const far = Math.min(Math.abs(dx), K.overLook);
+  // The deepest body between him and where he is going.
+  let top = -Infinity;
+  let at = 0;
+  for (let i = 0; i < 2; i++) {
+    const list = i ? state.defense : state.offense;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
+      if (p === d || p === qb || !inPile(state, p)) continue;
+      const px = p.x + p.vx * 0.3;
+      const py = p.y + Math.max(0, p.vy) * 0.3;
+      const along = (px - d.x) * side;
+      if (along < -0.6 || along > far + 0.5) continue;
+      // The height of his straight way there.
+      const way = d.y + ((ty - d.y) * clamp(along, 0, far)) / (Math.abs(dx) || 1);
+      if (py + K.overRoom < way || py > d.y + 2.5) continue;
+      if (py > top) {
+        top = py;
+        at = along;
+      }
+    }
+  }
+  if (top === -Infinity || Math.abs(dx) < 2) {
+    if (!o || state.t > o.until) {
+      if (o) delete B.over[d.id];
+      return false;
+    }
+    top = o.top;
+    at = 0.5;
+  } else {
+    if (!o) o = B.over[d.id] = { t0: state.t, until: 0, top };
+    o.until = state.t + 0.15;
+    o.top = top;
+  }
+  const rise = top + K.overRoom - d.y;
+  // Climb first when the body is close, then run along over it.
+  const run = clamp(at, 0.6, 2.5);
+  let wx = side * run;
+  let wy = rise > 0 ? rise * 1.3 : Math.max(rise, -0.3);
+  const l = len(wx, wy) || 1;
+  const sp = v * K.overPace;
+  wx = (wx / l) * sp;
+  wy = (wy / l) * sp;
+  let ex = wx - d.vx;
+  let ey = wy - d.vy;
+  const e = len(ex, ey);
+  const lim = K.overAcc * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  d.vx += ex;
+  d.vy += ey;
+  d.faceTarget = null;
+  if (d.kin) {
+    d.kin.want = sp;
+    d.kin.asked = true;
+  }
+  return true;
 }

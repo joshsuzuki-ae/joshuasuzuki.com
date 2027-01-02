@@ -27,7 +27,7 @@
 //               to a throw that waited for the ride), settle { t0, t1, dy },
 //               ran (when the box read him running a kept shovel), ... }.
 
-import { solidLanes, bendLane } from "./solid-scramble.js";
+import { solidLanes, bendLane, fitDepth } from "./solid-scramble.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "./field.js";
@@ -1262,7 +1262,8 @@ function defend(state, d, dt) {
       if (d.ai.rpoSpot === undefined) d.ai.rpoSpot = { x: state.ballX - side * F.x + (d.x - state.ballX) * 0.3, y: state.los + F.y };
       eyes(state, d);
       const on = Math.max(0, since) * F.on;
-      to(d, d.ai.rpoSpot.x - side * on, Math.max(state.los + 0.8, d.ai.rpoSpot.y - on * 0.5), F.speed, dt);
+      const fy = Math.max(state.los + 0.8, d.ai.rpoSpot.y - on * 0.5);
+      to(d, d.ai.rpoSpot.x - side * on, state.optionKeep && state.solid ? fitDepth(state, d, d.ai.rpoSpot.x - side * on, fy) : fy, F.speed, dt);
       return true;
     }
     return false;
