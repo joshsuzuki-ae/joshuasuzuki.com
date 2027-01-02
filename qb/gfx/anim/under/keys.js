@@ -17,8 +17,14 @@ const grip = (r, l = {}) => ({ r: { ...GRIP.r, ...r }, l: { ...GRIP.l, ...l } })
 // little toward the tail and the hands sit a touch back.
 const TAKING = grip({ at: -0.19, turn: -110, reach: 1.0 }, { at: 0.01, turn: 118 });
 const DRAWING = grip({ at: -0.21, turn: -106, reach: 0.98 }, { at: 0.01, turn: 116 });
-// Held out, the hands sit a little nearer the middle and further back.
-const OFFERING = grip({ at: -0.19, turn: -106, reach: 1.02 }, { at: 0.03, round: 238, turn: 120, reach: 1.08 });
+// Through a fake both hands cup the ball, one up either side with the
+// fingers running along it toward the tail. The laces stay about where
+// the carry has them between the hands.
+const cupping = (r = {}, l = {}) => grip(
+  { at: -0.13, round: 84, turn: -146, reach: 1.05, side: 0.1, roll: 4, cup: 0, cock: 4, ...r },
+  { at: 0.01, round: 214, turn: 150, reach: 1.05, side: 0.1, roll: -4, cup: 0, cock: 4, ...l },
+);
+const OFFERING = cupping();
 
 // `hang` runs from each wrist to its elbow, left then right.
 const DOWN = [[0.55, -0.8, -0.2], [-0.35, -0.9, -0.2]];
@@ -60,7 +66,7 @@ export const GATHER = key({
 // Held at the belly before and after a fake.
 export const BELLY = key({
   at: [0.08, -0.88, 0.95], grip: OFFERING,
-  nose: [0.1, -0.95, 0.25], over: [-0.95, 0.05, 0.25],
+  nose: [0.1, -0.95, 0.25], over: [-1, 0.05, -0.3],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
 
@@ -68,13 +74,13 @@ export const BELLY = key({
 // broadside between the hands.
 export const OFFER = {
   1: key({
-    at: [0.88, -0.85, 1.0], grip: grip({ at: -0.17, turn: -104, reach: 1.05 }, { at: 0.04, round: 242, turn: 120, reach: 1.08 }),
-    nose: [-0.32, -0.93, 0.17], over: [-0.88, 0.28, 0.35],
+    at: [0.88, -0.85, 1.0], grip: cupping({}, { round: 208 }),
+    nose: [-0.32, -0.93, 0.17], over: [-0.95, 0.1, -0.1],
     hang: [[0.75, -0.62, -0.25], [0.05, -0.9, -0.42]], twist: -0.5, lean: 0.2,
   }),
   "-1": key({
     at: [-0.82, -0.85, 1.0], grip: OFFERING,
-    nose: [0.45, -0.88, 0.12], over: [-0.82, -0.42, 0.4],
+    nose: [0.45, -0.88, 0.12], over: [-0.95, -0.25, -0.2],
     hang: [[-0.05, -0.9, -0.42], [-0.75, -0.62, -0.25]], twist: 0.5, lean: 0.2,
   }),
 };
@@ -82,6 +88,6 @@ export const OFFER = {
 // Held out straight ahead, the ball standing between the hands.
 export const AHEAD = key({
   at: [0.04, -0.7, 1.2], grip: OFFERING,
-  nose: [0.05, -0.97, 0.22], over: [-0.95, 0.02, 0.28],
+  nose: [0.05, -0.97, 0.22], over: [-1, 0.02, -0.3],
   hang: [[0.5, -0.82, -0.3], [-0.45, -0.84, -0.3]], twist: 0, lean: 0.22,
 });

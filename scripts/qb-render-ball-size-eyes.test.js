@@ -146,9 +146,24 @@ test("the stand-in hands under center close on it too", () => {
       seated(r, `${name} ${i}`);
       if (i) {
         const tip = V.qv(V.qi(M.C.ballFrame(h.nose, h.lace)), r.J[3][3]);
-        assert.ok(Math.abs(roundOf(tip)) < 30, `${name}: the ring finger is ${roundOf(tip).toFixed(0)}° off the laces`);
+        // Cupping the ball through a fake, the hands come round toward the eye.
+        assert.ok(Math.abs(roundOf(tip)) < (["meet", "pull", "gather"].includes(name) ? 30 : 40), `${name}: the ring finger is ${roundOf(tip).toFixed(0)}° off the laces`);
       }
     }
+  }
+});
+
+test("through a fake one hand cups each side of the ball, fingers up along it", () => {
+  const K = M.keys, u = M.under.fitOf(sk);
+  const hold = (k) => M.under.keyHold(u, k, [0, 0, 0], size, [0, 0, 0, 1]);
+  const laces = (h) => (V.angleAbout(V.norm(V.perp(h.lace, h.nose)), V.norm(V.perp(V.sub(h.hands[1].at, h.hands[0].at), h.nose)), h.nose) * DEG);
+  const carried = laces(hold(K.GATHER));
+  for (const [name, k] of Object.entries({ belly: K.BELLY, right: K.OFFER[1], left: K.OFFER[-1], ahead: K.AHEAD })) {
+    const h = hold(k), across = (h.hands[0].at[0] - h.hands[1].at[0]) / size;
+    assert.ok(across > 0.5, `${name}: the hands are ${across.toFixed(2)} ball lengths apart across the picture`);
+    assert.ok(Math.abs(k.grip.l.at - k.grip.r.at) < 0.15, `${name}: one hand sits well below the other`);
+    for (const g of [k.l, k.r]) assert.ok(V.dot(g.along, k.nose) < -0.6, `${name}: the fingers run across the ball`);
+    assert.ok(Math.abs(laces(h) - carried) < 15, `${name}: the laces roll ${laces(h) - carried}° into the carry`);
   }
 });
 
