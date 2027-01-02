@@ -516,7 +516,10 @@ function others(state, r, left) {
   return recs;
 }
 
-function plan(state, n, dt, M) {
+// What he is seen going for: a pick that will be saved is a breakup.
+const shown = (state, M, saves) => (M.play === "pick" && saves && saves(state) ? "breakup" : M.play);
+
+function plan(state, n, dt, M, saves) {
   const B = CATCH_BODY;
   const b = state.ball;
   const P = b.target;
@@ -604,7 +607,7 @@ function plan(state, n, dt, M) {
       M.t0 = state.t;
       M.others = M.others.filter((o) => o.id !== d.id);
       const k = state.reaches[M.reach];
-      if (k) k.play = M.play;
+      if (k) k.play = shown(state, M, saves);
     }
   } else if (again) {
     const lost = M.lost;
@@ -680,10 +683,11 @@ function handFor(d, x, y, both) {
   return cos(d.facing) * (y - d.y) - sin(d.facing) * (x - d.x) > 0 ? "left" : "right";
 }
 
-function raise(state, M, d) {
+function raise(state, M, d, saves) {
   const b = state.ball;
+  const play = shown(state, M, saves);
   M.reach = state.reaches.length;
-  state.reaches.push({ id: d.id, t0: state.t, t: M.at, t1: M.at + CATCH_BODY.after, kind: "contest", x: b.target.x, y: b.target.y, z: b.catchZ ?? 1.5, hand: handFor(d, b.target.x, b.target.y, M.play === "pick" || M.play === "contest"), hit: null, play: M.play, with: M.rec, ax: d.x, ay: d.y, rx: M.rx, ry: M.ry });
+  state.reaches.push({ id: d.id, t0: state.t, t: M.at, t1: M.at + CATCH_BODY.after, kind: "contest", x: b.target.x, y: b.target.y, z: b.catchZ ?? 1.5, hand: handFor(d, b.target.x, b.target.y, play === "pick" || play === "contest"), hit: null, play, with: M.rec, ax: d.x, ay: d.y, rx: M.rx, ry: M.ry });
 }
 
 // Where the two will be when the ball arrives, for whoever draws it.
@@ -774,7 +778,8 @@ function note(W, p) {
 }
 
 // Once a step while the ball is in the air, after everyone has steered.
-export function catchBodyStep(state, dt) {
+// `saves(state)` says whether a pick on this throw will be broken up instead.
+export function catchBodyStep(state, dt, saves = null) {
   const B = CATCH_BODY;
   const b = state.ball;
   if (!B.on || b.throwaway || !b.target || !state.reaches) return;
@@ -784,7 +789,7 @@ export function catchBodyStep(state, dt) {
   const left = n * dt;
   const r = b.targetId ? state.byId[b.targetId] : null;
   if (!r) return;
-  if (!b.meet && left <= B.lead && (since >= B.soonest || left <= 0.3)) plan(state, n, dt, null);
+  if (!b.meet && left <= B.lead && (since >= B.soonest || left <= 0.3)) plan(state, n, dt, null, saves);
   const M = b.meet;
   if (!M) {
     if (left < B.lead + 0.05 || left <= 0.35) remember(state, r);
@@ -792,7 +797,7 @@ export function catchBodyStep(state, dt) {
   }
   if (M.again && left <= B.again) {
     M.again = false;
-    plan(state, n, dt, M);
+    plan(state, n, dt, M, saves);
   }
   if (!M.def && !M.others.length) {
     if (M.again) remember(state, r);
@@ -845,7 +850,7 @@ export function catchBodyStep(state, dt) {
     } else close(d, S.x, S.y, E.x, E.y, left, dt, B.burst, topOf(d));
     keepOff(d, r, gap, dt, B.burst);
     if (len(d.vx, d.vy) < 4) face(d, b.from.x, b.from.y, dt);
-    if (M.reach < 0 && left <= B.hands) raise(state, M, d);
+    if (M.reach < 0 && left <= B.hands) raise(state, M, d, saves);
     if (M.reach >= 0) foretell(state, M, d, rx, ry, left);
   }
   for (const o of M.others) {
@@ -1002,6 +1007,7 @@ function record(state, M, res, man) {
     reach.t = t;
     reach.t1 = t + B.after;
     reach.hit = hit && reach.id === by.id;
+    if (by && reach.id === by.id) reach.play = kind;
     const d = state.byId[reach.id];
     const w = state.byId[reach.with];
     reach.ax = d.x;
@@ -1109,6 +1115,7 @@ export function savedPick(state) {
   const g = dice(state, "saved");
   const side = g.next() < 0.5 ? -1 : 1;
   k.kind = "breakup";
+  for (const q of state.reaches || []) if (q.kind === "contest" && q.id === k.by && q.t === k.t) q.play = "breakup";
   k.part = "hand";
   k.force = Math.max(k.force, 0.5);
   k.out = leaves(((fx / fl) * 0.6 - (fy / fl) * side * 0.8) * 4.5 + d.vx * 0.3, ((fy / fl) * 0.6 + (fx / fl) * side * 0.8) * 4.5 + d.vy * 0.3, 1 + 2 * g.next(), fx / fl, fy / fl);

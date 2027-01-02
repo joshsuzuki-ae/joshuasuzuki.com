@@ -6060,7 +6060,7 @@ function airStep(state, dt) {
     endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : contest.kind === "mate" ? "uncatchable" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
     return;
   }
-  if (ballStep(state, dt) !== "arrived") return state.solid ? catchBodyStep(state, dt) : undefined;
+  if (ballStep(state, dt) !== "arrived") return state.solid ? catchBodyStep(state, dt, rightReadOnTime) : undefined;
   const res = state.solid ? arriveCatch(state, state.rng) : resolveCatch(state, state.rng);
   state.catchInfo = res;
   if (state.screen && state.screen.rules) {

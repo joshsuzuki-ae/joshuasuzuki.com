@@ -111,6 +111,7 @@ test("every play credited to a defender comes from real contact", () => {
     const reach = s.reaches.find((x) => x.kind === "contest" && x.id === d.id && x.t === k.t);
     assert.ok(reach, "he reached for it");
     assert.equal(reach.hit, k.kind === "breakup" || k.kind === "pick");
+    assert.equal(reach.play, k.kind);
     assert.ok(reach.t0 < reach.t && reach.t1 > reach.t);
     for (const f of ["ax", "ay", "rx", "ry"]) assert.ok(Number.isFinite(reach[f]), f);
     if (raised) assert.equal(raised.hit, null);
@@ -179,8 +180,12 @@ test("a touch in the lane is kept, and a saved pick is a breakup", () => {
   assert.equal(a.ballTouch, lane);
   const b = copySnap(s);
   b.ballTouch = { t: s.t, by: s.ball.meet.def, kind: "pick", part: "hands", force: 0.3, out: null, lane: false };
+  const k = b.reaches[b.ball.meet.reach];
+  k.t = s.t;
+  k.play = "pick";
   savedPick(b);
   assert.equal(b.ballTouch.kind, "breakup");
+  assert.equal(k.play, "breakup");
   assert.ok(b.ballTouch.out);
 });
 
