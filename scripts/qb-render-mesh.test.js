@@ -19,7 +19,7 @@ let M, E, make;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
-    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js", sk: "gfx/anim/skeleton.js", home: "gfx/anim/mesh/home.js" };
+    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js", sk: "gfx/anim/skeleton.js", home: "gfx/anim/mesh/home.js", mate: "gfx/anim/pairs/fight/rep/mate.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   E = M.engine;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -183,4 +183,34 @@ test("nobody is hidden in one frame in live play on the default renderer", () =>
     was = now;
   }
   assert.ok(was > 0.4, `eased ${was}`);
+});
+
+test("a close man in the line of sight steps to one side with his partner and keeps that side", () => {
+  const qb = { id: "q" }, T = { id: "x", x: 0, y: 10, vx: 0, vy: 0 };
+  const s = { qb, offense: [qb], byId: { x: T }, phase: "air", carrier: null, throwInfo: { targetId: "x" }, ball: { target: { x: 0, y: 10 } } };
+  const man = (id, x, y, partner = null) => {
+    const gp = new Float32Array(84); gp[13] = 1.3; gp[19] = 1.7;
+    return { id, frame: { x, y, face: 0, k: 1 }, fk: { gp }, intent: { vx: 0, vy: 0, down: false }, owned: partner ? 1 : 0, mix: 1, took: partner ? { partner } : null };
+  };
+  const view = { state: s, frame: { eyes: "q", steadyEye: true }, dt: DT, scale: 1 }, clear = M.by.createBystanders();
+  const a = man("a", 0.1, 0.9, "b"), b = man("b", 0.2, 1.5, "a"), c = man("c", 0.3, 1.9), far = man("f", 0, 4), men = [a, b, c, far];
+  s.byId.b = { id: "b" };
+  Object.assign(M.mate.mateOf(s.byId.b), { id: "c", P: {}, w: 1 });
+  let was = [0, 0], got;
+  for (let i = 0; i < 60; i++) {
+    got = clear(men, "q", [0, 0, 1.75], false, view, null);
+    const now = got.get("a");
+    assert.ok(Math.hypot(now[0] - was[0], now[1] - was[1]) <= M.by.ASIDE.out * DT * 1.1);
+    was = now.slice();
+  }
+  const side = Math.sign(a.frame.x + was[0]);
+  assert.ok((a.frame.x + was[0]) * side > 0.6, `aside ${was}`);
+  assert.ok(Math.hypot(...was) <= M.by.ASIDE.total + 0.05);
+  assert.ok(Math.hypot(got.get("b")[0] - was[0], got.get("b")[1] - was[1]) < 0.05, "partner goes along");
+  assert.ok(Math.hypot(got.get("c")[0] - was[0], got.get("c")[1] - was[1]) < 0.05, "second blocker goes along");
+  assert.ok(!got.has("f"), "a man further off stays");
+  // Drifted across the line, he still goes the same way.
+  a.frame.x = b.frame.x = c.frame.x = -0.2 * side;
+  for (let i = 0; i < 40; i++) got = clear(men, "q", [0, 0, 1.75], false, view, null);
+  assert.ok(got.get("a")[0] * side > 0.5, `kept side ${got.get("a")}`);
 });
