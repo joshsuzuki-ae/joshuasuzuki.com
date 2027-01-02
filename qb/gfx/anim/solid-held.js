@@ -57,6 +57,10 @@ export const HELD = {
   rush: 5.5, // yards a second that firmer hold may reach
   grip: 80, // and its acceleration
   push: 0.7, // how hard that hold pushes straight off a body
+  calm: 0.5, // share of the acceleration left to a man whose own pose is jolting
+  calmFor: 0.15, // seconds that lasts after he goes into or out of a hold
+  jolt: 150, // yards a second each second of his pose that counts as a jolt
+  turn: 0.3, // what another way apart must save for two men letting go
   rise: 2.2, // yards a second the spacing grows once two men let go
   touch: 0.8, // share of spacing kept where hands reach out with no block behind them
   lens: 0.5, // yards a block keeps off the camera inside the quarterback
@@ -104,7 +108,7 @@ const makeMan = (slot) => ({
   mix: 0, top: 0, fall: 0, going: false, mate: null, with: null, U: null, cap: 0, give: 1, gone: false,
   gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0,
   px: 0, py: 0, qx: 0, qy: 0, qwx: 0, qwy: 0,
-  fresh: false, G: null, half: 0, lens: false, soon: false, side: "", ball: false, down: false,
+  fresh: false, since: 9, jolt: 0, jx: 0, jy: 0, jolted: false, G: null, half: 0, lens: false, soon: false, side: "", ball: false, down: false,
 });
 const makeUnit = () => ({ men: [], n: 0, gx: 0, gy: 0, ox: 0, oy: 0, tx: 0, ty: 0, kind: FREE, hard: false, key: 0, busy: 0 });
 const QX = new Float64Array(16), QY = new Float64Array(16);
@@ -150,14 +154,18 @@ export function createHeld() {
     if (fresh) {
       H.gx = H.gy = H.ox = H.oy = H.wx = H.wy = H.px = H.py = H.qx = H.qy = H.qwx = H.qwy = 0;
       H.top = H.fall = H.mix = 0; H.going = false; H.with = null;
-      H.vx = I.vx || 0; H.vy = I.vy || 0; H.sx = H.sy = 0;
+      H.vx = I.vx || 0; H.vy = I.vy || 0; H.sx = H.sy = 0; H.since = 9; H.jolt = 0; H.jolted = false;
     } else if (dt > 1e-4) {
       // How his spot travels, and how his pose travels over it.
       const e = ease, top = 12 * scale, sway = 7 * scale;
       let vx = (H.rx - H.lx) / dt, vy = (H.ry - H.ly) / dt, sp = hyp(vx, vy);
       if (sp > top) { vx *= top / sp; vy *= top / sp; }
       H.vx += (vx - H.vx) * e; H.vy += (vy - H.vy) * e;
+      const jx = vx, jy = vy;
       vx = (mx - H.mx) / dt; vy = (my - H.my) / dt; sp = hyp(vx, vy);
+      // How abruptly his pose itself moves.
+      H.jolt = H.jolted ? Math.max(hyp(jx + vx - H.jx, jy + vy - H.jy) / dt / scale, H.jolt * Math.exp(-dt / 0.05)) : 0;
+      H.jx = jx + vx; H.jy = jy + vy; H.jolted = true; H.since += dt;
       if (sp > sway) { vx *= sway / sp; vy *= sway / sp; }
       H.sx += (vx - H.sx) * e; H.sy += (vy - H.sy) * e;
     }
@@ -179,6 +187,7 @@ export function createHeld() {
     H.ball = M.ball;
     H.down = !!I.down || I.rising > 0 || M.low;
     H.give = 1;
+    const was = H.kind;
     if (M.pile) { H.kind = PILE; H.cap = 0; }
     else if (posed && mix > 0.3) { H.kind = BLOCK; H.cap = K.most * scale; }
     else if (H.down || M.give <= 0.05) { H.kind = FIXED; H.cap = 0; }
@@ -189,6 +198,7 @@ export function createHeld() {
       if (H.soon) { H.cap *= 0.6; H.give *= 0.6; }
       H.give *= clamp(M.give * 1.5, 0.3, 1);
     }
+    if (was !== H.kind && !fresh) H.since = 0;
     return H;
   }
 
@@ -278,8 +288,8 @@ export function createHeld() {
     // Where a man letting go is headed: back over his own spot.
     for (let i = 0; i < n; i++) {
       const H = men[i];
-      if (!H.gone || !(H.mix > 0.02)) continue;
-      const u = H.going ? clamp((Math.max(H.fall, 1.5) * 0.3) / H.mix, 0, 1) : 0.3;
+      if (!H.gone || !H.going || !(H.mix > 0.02)) continue;
+      const u = clamp((Math.max(H.fall, 1.5) * 0.3) / H.mix, 0, 1);
       H.ex = -H.mx * u; H.ey = -H.my * u;
     }
     let nb = 0;
@@ -344,9 +354,9 @@ export function createHeld() {
       };
       for (let q = 0; q < DIRS; q++) { const c = cost(DX[q], DY[q]); if (c < best) { best = c; bx = DX[q]; by = DY[q]; } }
       if (!was) { Q.nx = bx; Q.ny = by; }
-      else if (cost(Q.nx, Q.ny) > best + 0.15 * scale) {
+      else if (cost(Q.nx, Q.ny) > best + K.turn * scale) {
         const ang = Math.atan2(Q.nx * by - Q.ny * bx, Q.nx * bx + Q.ny * by), lim = 6 * dt;
-        if (Math.abs(ang) <= lim || (Math.abs(ang) > 1.8 && d > 0.3 * scale)) { Q.nx = bx; Q.ny = by; }
+        if (Math.abs(ang) <= lim || (Math.abs(ang) > 1.8 && d > full)) { Q.nx = bx; Q.ny = by; }
         else if (Math.abs(ang) <= 1.8) {
           const a = ang < 0 ? -lim : lim, c = Math.cos(a), s = Math.sin(a), x = Q.nx;
           Q.nx = x * c - Q.ny * s; Q.ny = x * s + Q.ny * c;
@@ -780,7 +790,7 @@ export function createHeld() {
                 // Whoever came in from elsewhere eases into the block's motion.
                 tx += (U.ox - H.ox) * 8; ty += (U.oy - H.oy) * 8;
               }
-              follow(H.ox, H.oy, H.wx, H.wy, H.gx, H.gy, tx, ty, dt, U.hard, H.qwx || H.qwy ? 0.75 : 1); H.ox = F.x; H.oy = F.y; H.wx = F.vx; H.wy = F.vy;
+              follow(H.ox, H.oy, H.wx, H.wy, H.gx, H.gy, tx, ty, dt, U.hard, (H.qwx || H.qwy ? 0.75 : 1) * (H.since < K.calmFor || H.jolt > K.jolt ? K.calm : 1)); H.ox = F.x; H.oy = F.y; H.wx = F.vx; H.wy = F.vy;
             }
             if (H.px || H.py || H.qx || H.qy || H.qwx || H.qwy) {
               aim(H.qx, H.qy, H.px, H.py, dt, false, false);
