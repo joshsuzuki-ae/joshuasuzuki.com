@@ -281,7 +281,7 @@ export function runBlock(spec) {
     step(A, Bm, outcome) {
       if (outcome && !out) leave(A, Bm, outcome);
       const inp = [A, Bm];
-      if (X.pile) { X.pile.step(C.axis.x, Q.dbl.x, !!out); X.steady.step(A, Bm, X.pile.on && X.pile.u < 0.5 ? 1 : 0, !!out || X.breaking); }
+      if (X.pile) { X.pile.step(C.axis.x, Q.dbl.x, !!out); X.steady.step(A, Bm, X.pile.on && X.pile.u < 0.5 ? 1 : 0, !!out || X.breaking, X.pile.soon); }
       if (!out) follow(A, Bm); else { ot += DT; X.stop(0.08); for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
       // Two men on one defender keep the same beat.
       const s = sim && stateOf(spec);

@@ -194,7 +194,8 @@ export default function create() {
     fitTo(o, m, F, dt, cut, k);
     I.x += o.ox.x; I.y += o.oy.x;
     // Settling back into a fit is no reason to backpedal.
-    I.vx += o.ox.v * 0.6; I.vy += o.oy.v > 0 ? o.oy.v * 0.6 : 0; I.speed = hyp(I.vx, I.vy);
+    const hd = o.M.hold, vy1 = o.oy.v + hd.cy;
+    I.vx += (o.ox.v + hd.cx) * 0.6; I.vy += vy1 > 0 ? vy1 * 0.6 : 0; I.speed = hyp(I.vx, I.vy);
 
     o.goal = heading(o, m, F, k, cut);
     if (!o.steer) {
@@ -283,7 +284,7 @@ export default function create() {
       gx = ROOM[0]; gy = ROOM[1];
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
-    if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; o.M.hold.on = false; return; }
+    if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; o.M.hold.on = false; o.M.hold.cx = o.M.hold.cy = 0; return; }
     const keep = mateKeep(o.M, o.ox, o.oy, gx, gy, dt, k, o.M.on && o.age > 0.3);
     const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 - 0.03 * keep : 0.12) : o.guessed ? 0.12 : 0.2;
     spring(o.ox, gx, half, dt); spring(o.oy, gy, half, dt);
@@ -763,7 +764,7 @@ export default function create() {
         }
         startSteps(St, AT, head);
       }
-      stepSteps(St, px, py, o.on ? o.vx + o.ox.v : I.vx, o.on ? o.vy + o.oy.v : I.vy, head, u, t * BEAT, dt);
+      stepSteps(St, px, py, o.on ? o.vx + o.ox.v + o.M.hold.cx : I.vx, o.on ? o.vy + o.oy.v + o.M.hold.cy : I.vy, head, u, t * BEAT, dt);
       for (let i = 0; i < 2; i++) {
         const f = St.feet[i], dx = (f.x - x) / k, dy = (f.y - y) / k;
         C.at[i * 3] = -dx * fs + dy * fc; C.at[i * 3 + 1] = L0.ankleH + 0.02 * o.u + f.z / k; C.at[i * 3 + 2] = dx * fc + dy * fs;

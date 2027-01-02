@@ -49,11 +49,13 @@ export const DRIVE = {
   // (steady.js). `spin` rad/s and `jerk` yd/s of sudden change at which
   // it begins and is full; seconds it lasts after; share of the
   // picture's own motion let through each step; rad/s the pair follows
-  // and turns in all; yd/s the defender crosses his blocker.
+  // and turns in all (`least` while the simulation holds it square); yd/s the defender crosses his blocker. `brace`:
+  // seconds before the ball carrier reaches the blocker at which the
+  // pair begins to set itself and is set, and how far off his path (yd).
   // `wide`, `far`: furthest the second blocker of a double team stands
   // across and off the defender's chest. `lag`: how far behind his spot
   // he is carried along, at up to `carry` yd/s.
-  steady: { on: true, spin: [1.3, 2.8], jerk: [1.5, 2.8], hold: 0.6, keep: 0.012, rate: 1.8, most: 2.2, across: 0.35, wide: 0.68, far: 1.02, lag: [0.05, 0.2], carry: 3.5 },
+  steady: { on: true, spin: [1.3, 2.8], jerk: [1.5, 2.8], hold: 0.6, keep: 0.012, rate: 1.8, most: 2.2, least: 1.4, across: 0.35, brace: [0.5, 0.3, 0.5, 0.9], wide: 0.68, far: 1.02, lag: [0.05, 0.2], carry: 3.5 },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.

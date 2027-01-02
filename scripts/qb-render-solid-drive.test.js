@@ -418,6 +418,13 @@ test("a run block the simulation spins round is not whipped further by the pictu
   let tw = 0;
   for (let i = 0; i < 150; i++) { g.s.t += DT; tw = Math.max(tw, Math.abs(J.step(UP, 0, false).twist)); }
   assert.ok(tw > 0.05 && tw < 0.25, `${tw} rad of twist`);
+  // The pair sets itself as the ball carrier bears down on it, and not
+  // as he runs by.
+  const q = g.s.qb, a = g.spec.sim.a; g.s.t += 1; J.step(UP, 0, false);
+  Object.assign(q, { x: a.x + 0.2, y: a.y - 1.8, vx: 0, vy: 5 });
+  assert.ok(J.step(UP, 0, false).soon > 0.9);
+  q.x = a.x + 1.5;
+  assert.equal(J.step(UP, 0, false).soon, 0);
 });
 
 test("the second blocker of a double team stays on his man when the pair is shoved", () => {

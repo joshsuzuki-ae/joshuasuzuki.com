@@ -9,7 +9,7 @@ import { fightAt, fightHelpAt } from "../../solid-read.js";
 import { clamp, lerp, sat, smooth, ramp } from "../math.js";
 import { anyRecord, runRecord, calledRun, screening } from "../runblock/read.js";
 import { DRIVE, DT, driven, drivenSpec } from "./read.js";
-import { spinOf } from "./steady.js";
+import { spinOf, comingAt } from "./steady.js";
 
 const SPAN = 1.1; // seconds the whole reaction lasts
 const LAG = 0.06; // seconds the blow takes to cross the pair
@@ -110,6 +110,7 @@ const man = () => ({ pitch: 0, knee: 0, turn: 0, roll: 0, nod: 0, tilt: 0, look:
 // The jolt for a run block solver's pair, or null where the solver is
 // left alone. After `step(axis, two, free)`:
 //   on      whether anything is asked
+//   soon    0..1 the ball carrier about to run into the blocker
 //   w       0..1 how much of the pair's own fighting gives way
 //   surge, sway, twist, open   as the exchange's channels
 //   men     [blocker, defender]: pitch, knee, turn, roll in each man's
@@ -119,7 +120,7 @@ const man = () => ({ pitch: 0, knee: 0, turn: 0, roll: 0, nod: 0, tilt: 0, look:
 export function drivePile(spec) {
   if (!drivenSpec(spec)) return null;
   const { a, b } = spec.sim, way = [0, 1];
-  const J = { on: false, began: false, w: 0, u: 0, k: 0, first: 0, surge: 0, sway: 0, twist: 0, open: 0, men: [man(), man()], step };
+  const J = { on: false, began: false, soon: 0, w: 0, u: 0, k: 0, first: 0, surge: 0, sway: 0, twist: 0, open: 0, men: [man(), man()], step };
   let rec = null, clock = null, raw = null, along = 1, across = 0, side = 1, share = 1, inn = 1, keep = 1, done = -1;
   // What the simulation already does to the pair is not done twice.
   let vx = 0, vy = 0, known = false, v0x = 0, v0y = 0, moved = 0, spun = 0, mv = 0, sp = 0;
@@ -134,6 +135,7 @@ export function drivePile(spec) {
   function step(axis, two, free) {
     const s = spec.sim.state();
     J.began = false;
+    J.soon = free || rec || !DRIVE.pile.on ? 0 : comingAt(s, a);
     const mx = ((a.vx || 0) + (b.vx || 0)) / 2, my = ((a.vy || 0) + (b.vy || 0)) / 2;
     if (!rec) { if (!known) { known = true; vx = mx; vy = my; } vx += (mx - vx) * 0.06; vy += (my - vy) * 0.06; }
     if (!s || !s.bumps || !s.bumps.length) { if (J.on) clear(); rec = null; return J; }

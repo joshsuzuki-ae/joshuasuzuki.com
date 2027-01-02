@@ -15,16 +15,31 @@ export function spinOf(a, b) {
   return (dx * ((b.vy || 0) - (a.vy || 0)) - dy * ((b.vx || 0) - (a.vx || 0))) / g;
 }
 
+// 0..1: how surely the ball carrier is about to run into blocker `a`.
+// Read off where the two are and how they move.
+export function comingAt(s, a) {
+  const c = s && s.phase === "yac" && s.carrier && s.byId && s.byId[s.carrier];
+  if (!c || c === a || c.id === a.id) return 0;
+  const dx = a.x - c.x, dy = a.y - c.y;
+  if (dy < 0 || dy > 4 || Math.abs(dx) > 2.5) return 0;
+  const vx = (c.vx || 0) - (a.vx || 0), vy = (c.vy || 0) - (a.vy || 0), v = hyp(vx, vy);
+  if (v < 2) return 0;
+  const along = (dx * vx + dy * vy) / v, off = Math.abs(dx * vy - dy * vx) / v, R = DRIVE.steady.brace;
+  if (along <= 0) return 0;
+  return (1 - ramp(Math.max(0, along - 0.7) / v, R[1], R[0])) * (1 - ramp(off, R[2], R[3])) * ramp(v, 2, 3);
+}
+
 // After `step(A, B, hit)`:
 //   w      0..1 how hard the pair is being thrown about
 //   keep   share of a step's change in the picture's own motion let through
 //   spin   rad/s the simulation turns the pair, eased
 export function createSteady() {
   const S = { w: 0, keep: 1, spin: 0, step, rate, turn, shift, hips };
-  let t = 0, vx = 0, vy = 0, on = false, held = 0, was = null, side = null, hip = null;
+  let t = 0, vx = 0, vy = 0, on = false, held = 0, was = null, side = null, hip = null, top = 0;
 
-  // `hit`: 0..1 a ball carrier's blow under way. `free`: he is getting off it.
-  function step(A, B, hit, free) {
+  // `hit`: 0..1 a ball carrier's blow under way. `free`: he is getting
+  // off it. `soon`: 0..1 such a blow about to land.
+  function step(A, B, hit, free, soon = 0) {
     const K = DRIVE.steady;
     const mx = ((A.vx || 0) + (B.vx || 0)) / 2, my = ((A.vy || 0) + (B.vy || 0)) / 2;
     if (!on) { on = true; vx = mx; vy = my; }
@@ -34,7 +49,10 @@ export function createSteady() {
     vx += (mx - vx) * 0.08; vy += (my - vy) * 0.08;
     // Meeting, the two may close and turn as they like.
     const ripe = ramp(t, 0.35, 0.55);
-    const want = K.on ? Math.max(hit, free ? 0 : ripe * Math.max(ramp(Math.abs(S.spin), K.spin[0], K.spin[1]), ramp(jerk, K.jerk[0], K.jerk[1]))) : 0;
+    const want = K.on ? Math.max(hit, free ? 0 : ripe * Math.max(soon, ramp(Math.abs(S.spin), K.spin[0], K.spin[1]), ramp(jerk, K.jerk[0], K.jerk[1]))) : 0;
+    // Less of a turn where the simulation itself turns them little.
+    const may = clamp(Math.abs(S.spin) + 0.8, K.least, K.most);
+    top = may > top ? may : Math.max(may, top - DT * 2);
     held = want >= held ? want : Math.max(want, held - (DT / K.hold) * (free ? 3 : 1));
     S.w += clamp(held - S.w, -1, DT * 20);
     // Held at once; let go of gently.
@@ -46,12 +64,12 @@ export function createSteady() {
   function rate(most) { return lerp(most, Math.min(most, DRIVE.steady.rate), sat(S.w)); }
 
   // The turn added to the pair's line `axis`, held so that the two
-  // together turn no faster than `most` while the pair is thrown about.
+  // together turn no faster than `most` (`least` when square) while the pair is thrown about.
   function turn(axis, add) {
     if (was === null) { was = axis + add; return add; }
     let d = wrap(axis + add - was);
     if (S.w > 0.001) {
-      const lim = (DRIVE.steady.most / Math.max(0.2, S.w)) * DT;
+      const lim = (top / Math.max(0.2, S.w)) * DT;
       d = clamp(d, -lim, lim);
     }
     const out = add + clamp(wrap(was + d - axis - add), -0.5, 0.5);
@@ -72,7 +90,7 @@ export function createSteady() {
   function hips(dx, dy) {
     const a = Math.atan2(dy, dx);
     if (hip === null || S.w <= 0.001) { hip = a; return 0; }
-    const lim = (DRIVE.steady.most / Math.max(0.25, S.w)) * DT, d = wrap(a - hip);
+    const lim = (top / Math.max(0.25, S.w)) * DT, d = wrap(a - hip);
     const by = clamp(clamp(d, -lim, lim) - d, -0.4, 0.4);
     hip = a + by;
     return by;
@@ -99,7 +117,7 @@ export function holdMate(spot, sd, k) {
 // Carries the second blocker's offset (springs ox, oy) along with a goal
 // (gx, gy) that runs off from him, so that he stays on his man. `H` is
 // his own memory of it. Returns how much quicker to close, 0..1.
-export const createHold = () => ({ x: 0, y: 0, vx: 0, vy: 0, on: false, w: 0, sx: 0, sy: 0 });
+export const createHold = () => ({ x: 0, y: 0, vx: 0, vy: 0, on: false, w: 0, sx: 0, sy: 0, cx: 0, cy: 0 });
 
 // How far the held man `q` was drawn off the spot contact gave him, to
 // make room for others. Eased into H.sx, H.sy.
@@ -119,6 +137,7 @@ export function movedBy(H, q, dt, on) {
 }
 export function holdOn(H, ox, oy, gx, gy, dt, k, on) {
   const K = DRIVE.steady;
+  H.cx = H.cy = 0;
   if (!on || !K.on || !(dt > 0)) { H.on = false; H.vx = H.vy = 0; H.w = Math.max(0, H.w - dt * 3); return H.w; }
   if (!H.on) { H.on = true; H.x = gx; H.y = gy; H.vx = H.vy = 0; }
   const e = 1 - Math.exp(-dt * 25);
@@ -129,7 +148,9 @@ export function holdOn(H, ox, oy, gx, gy, dt, k, on) {
   if (H.w <= 0) return 0;
   // Only the part that runs away from him.
   const l = lag * k || 1, away = Math.max(0, (H.vx * ex + H.vy * ey) / l);
-  const c = Math.min(away, K.carry * k) * H.w * dt;
-  ox.x += (ex / l) * c; oy.x += (ey / l) * c;
+  const c = Math.min(away, K.carry * k) * H.w;
+  // H.cx, H.cy: the pace that carries him at, for his feet.
+  H.cx = (ex / l) * c; H.cy = (ey / l) * c;
+  ox.x += H.cx * dt; oy.x += H.cy * dt;
   return H.w;
 }
